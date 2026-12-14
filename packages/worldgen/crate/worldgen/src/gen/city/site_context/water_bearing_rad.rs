@@ -238,32 +238,40 @@ impl SiteBuild<'_> {
         } else {
             self.harbor_waterfront.as_ref().map(|hw| math::atan2(hw.water_normal[1], hw.water_normal[0]))
         };
-        // Build dryEnvelope by pulling ocean/lake water vertices radially inward (never collapsing across internal rivers)
-        let dry_envelope: Vec<Pt> = if self.q.full_box_dry_land {
+        // Build dryEnvelope by pulling ocean/lake water vertices — AND unbridged opposite-bank
+        // vertices on single-bank wide-estuary cities — radially inward toward `q.center`!
+        let [cx0, cy0] = self.q.center;
+        let single_bank = self.q.is_single_bank_estuary();
+        let dry_envelope: Vec<Pt> = if self.q.full_box_dry_land && !single_bank {
             self.envelope.clone()
         } else {
             self.envelope
                 .iter()
                 .map(|&[vx, vy]| {
-                    if !self.q.is_in_ocean_or_lake(vx, vy) {
+                    let blocked = |x: f64, y: f64| -> bool {
+                        self.q.is_in_ocean_or_lake(x, y)
+                            || (single_bank && (self.q.is_in_river(x, y, 4.0) || !self.q.is_on_allowed_bank(x, y)))
+                    };
+                    if !blocked(vx, vy) {
                         return [vx, vy];
                     }
                     let mut lo = 0.05;
                     let mut hi = 1.0;
                     for _ in 0..10 {
                         let mid = (lo + hi) * 0.5;
-                        if self.q.is_in_ocean_or_lake(vx * mid, vy * mid) {
+                        let px = cx0 + (vx - cx0) * mid;
+                        let py = cy0 + (vy - cy0) * mid;
+                        if blocked(px, py) {
                             hi = mid;
                         } else {
                             lo = mid;
                         }
                     }
-                    [vx * lo, vy * lo]
+                    [cx0 + (vx - cx0) * lo, cy0 + (vy - cy0) * lo]
                 })
                 .collect()
         };
-        // Ensure central plaza sits on dry land (shift onto riverbank when settlement center sits directly on a river vertex)
-        self.q.center = [0.0, 0.0];
+        // Keep `self.q.center` already resolved onto dry mainland by `resolve_dry_center_and_banks`.
         self.distinct_rail_branches = distinct_rail_branches;
         self.rail_branch_count = rail_branch_count;
         self.rail_service_count = rail_service_count;

@@ -30,7 +30,8 @@ import {
   mapRendererPatchTileLayers,
   mapRendererUploadGlyphAtlas,
 } from './map-renderer-patch-tile-layers.js';
-import { mapRendererEnsureMrtFramebuffer, mapRendererQueryVisibleSymbolAt } from './map-renderer-query-visible-symbol-at.js';
+import { mapRendererQueryVisibleSymbolAt } from './map-renderer-query-visible-symbol-at.js';
+import { mapRendererEnsureMrtFramebuffer } from './mrt-framebuffer.js';
 import { mapRendererRenderFrame } from './map-renderer-render-frame.js';
 import { mapRendererUploadTile } from './map-renderer-upload-tile.js';
 import type { GeoBounds, TileCoord } from '@fantasy-maps/core';
@@ -53,6 +54,11 @@ export class MapRenderer {
   glyphAtlasTex: WebGLTexture | null = null;
   unitQuadVao: WebGLVertexArrayObject | null = null;
   unitQuadVbo: WebGLBuffer | null = null;
+  mrtMsaaFbo: WebGLFramebuffer | null = null;
+  mrtMsaaColorRb: WebGLRenderbuffer | null = null;
+  mrtMsaaAuxRb: WebGLRenderbuffer | null = null;
+  mrtMsaaDepthStencilRb: WebGLRenderbuffer | null = null;
+  mrtMsaaSamples = 0;
   mrtFbo: WebGLFramebuffer | null = null;
   mrtColorTex: WebGLTexture | null = null;
   mrtAuxTex: WebGLTexture | null = null;

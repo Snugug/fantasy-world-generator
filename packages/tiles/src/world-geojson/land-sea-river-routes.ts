@@ -4,6 +4,7 @@ import { clipCoastlineMouths } from './clip-coastline-mouths.js';
 import { buildRiverLineFeatures, buildWaterfallFeatures } from './emit-rivers-and-waterfalls.js';
 import { extractSmoothedRegionGraph } from './extract-smoothed-region-graph.js';
 import { appendInteriorCoastlineArcs, groupRingsIntoPolygons, type Point2D } from './group-rings-into-polygons.js';
+import { getLakeFillOwner } from './lake-fill-owner.js';
 import { deriveSeed } from '@fantasy-maps/core';
 
 /** Part of `buildWorldGeoJsonSources`: `meta`, `mesh`, `cells`, `bounds`, `minLon`, `minLat` and what goes with them. */
@@ -53,23 +54,32 @@ export function worldGeoJsonSourcesLandSeaRiverRoutes(args: BuildWorldGeoJsonSou
   }
   for (const w of state.waterbodies) {
     if (w.kind === 'ocean') continue;
+    const isSalt = w.kind === 'saltwater-lake';
+    const lakeCat = isSalt ? 3 : 2;
+    const lakeSal = isSalt ? 1 : 0;
     for (const ring of w.polygonRings) {
-      appendInteriorCoastlineArcs(ring, bounds, epsLon, epsLat, 2, rawCoastlineFeatures);
+      appendInteriorCoastlineArcs(ring, bounds, epsLon, epsLat, lakeCat, rawCoastlineFeatures, lakeSal);
     }
   }
   const coastlineFeatures = clipCoastlineMouths(rawCoastlineFeatures, state.rivers, meta.planetRadiusMeters);
   const lakeFeatures: GeoJSON.Feature[] = state.waterbodies
     .filter((w) => w.kind !== 'ocean')
-    .flatMap((w) =>
-      groupRingsIntoPolygons(w.polygonRings).map((polyRings) => ({
+    .flatMap((w) => {
+      const isSalt = w.kind === 'saltwater-lake';
+      return groupRingsIntoPolygons(w.polygonRings).map((polyRings) => ({
         type: 'Feature' as const,
         id: w.id,
-        properties: { category: 2, scalarA: w.surfaceElevationMeters, scalarB: 0 },
+        properties: {
+          category: isSalt ? 3 : 2,
+          scalarA: w.surfaceElevationMeters,
+          scalarB: isSalt ? 1 : 0,
+        },
         geometry: { type: 'Polygon' as const, coordinates: polyRings },
-      })),
-    );
+      }));
+    });
   // Shared Voronoi topological dissolution & chain smoothing for biomes, polities, and borders
   const topo = buildVoronoiTopology(state);
+  const fillOwner = getLakeFillOwner(state);
   const biomePrecipSum = new Float64Array(32);
   const biomeTempSum = new Float64Array(32);
   const biomeCellCount = new Uint32Array(32);
@@ -84,8 +94,10 @@ export function worldGeoJsonSourcesLandSeaRiverRoutes(args: BuildWorldGeoJsonSou
   const biomeGraph = extractSmoothedRegionGraph(
     state,
     topo,
-    (c) =>
-      cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1 ? cells.biomeId[c]! + 1 : 0,
+    (c) => {
+      const src = fillOwner[c]!;
+      return src >= 0 ? cells.biomeId[src]! + 1 : 0;
+    },
     deriveSeed(meta.worldSeed, 'tiles:biomes'),
   );
   const biomeFeatures: GeoJSON.Feature[] = [];
@@ -107,7 +119,10 @@ export function worldGeoJsonSourcesLandSeaRiverRoutes(args: BuildWorldGeoJsonSou
   const polityGraph = extractSmoothedRegionGraph(
     state,
     topo,
-    (c) => (cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1 ? cells.polityId[c]! : 0),
+    (c) => {
+      const src = fillOwner[c]!;
+      return src >= 0 ? cells.polityId[src]! : 0;
+    },
     deriveSeed(meta.worldSeed, 'tiles:polities'),
   );
   const polityFeatures: GeoJSON.Feature[] = [];

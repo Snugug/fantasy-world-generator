@@ -106,6 +106,7 @@ export interface WorldCells {
 export interface Waterbody {
   id: number;
   kind: 'ocean' | 'freshwater-lake' | 'saltwater-lake';
+  name?: string;
   surfaceElevationMeters: number;
   polygonRings: Array<Array<[number, number]>>;
 }

@@ -5,6 +5,7 @@
 
 use super::cell_runoff::HydrologyCellRunoff;
 use super::major_basins::HydrologyMajorBasins;
+use super::ria_morphology::{coastal_relief_near, offshore_shelf_depth_near};
 use super::terrain_surface::HydroSurface;
 use crate::core::{RiverMouthKind, WorldState};
 use crate::gen::spline::Point2D;
@@ -54,11 +55,27 @@ pub fn classify_river_mouth(
         return RiverMouthKind::Lake;
     }
 
-    if mouth_flux >= 75.0 && (relief >= 150.0 || mouth_flux >= 130.0) && s_coast < 0.0024 && h_mouth <= 40.0 {
+    let p_mouth = *pts.last().unwrap_or(&pts[0]);
+    let relief_r = (surf.avg_cell_spacing_m * 2.2).clamp(22_000.0, 42_000.0);
+    let coastal_relief = coastal_relief_near(surf, p_mouth, relief_r);
+    let shelf_depth = offshore_shelf_depth_near(surf, p_mouth);
+    // Dimensionless offshore seabed slope (resolution-invariant across 6k..64k meshes!).
+    let shelf_slope = (-shelf_depth).max(0.0) / surf.avg_cell_spacing_m.max(1000.0);
+
+    if mouth_flux >= 75.0
+        && (relief >= 150.0 || mouth_flux >= 130.0)
+        && s_coast < 0.0024
+        && h_mouth <= 35.0
+        && shelf_slope < 0.020
+    {
         RiverMouthKind::Delta
-    } else if mouth_flux >= 52.0 && s_coast < 0.0032 {
+    } else if mouth_flux >= 65.0 && s_coast < 0.0032 && h_mouth <= 35.0 && shelf_slope < 0.016 {
         RiverMouthKind::Estuary
-    } else if mouth_flux >= 38.0 && s_coast < 0.0090 {
+    } else if mouth_flux >= 18.0
+        && (shelf_slope >= 0.020
+            || (shelf_slope >= 0.0115 && s_coast >= 0.00032)
+            || (coastal_relief >= 45.0 && s_coast >= 0.00050 && s_coast <= 0.018))
+    {
         RiverMouthKind::Ria
     } else {
         RiverMouthKind::Simple
@@ -209,14 +226,49 @@ pub fn prograde_delta_shelf_cells(
         let max_fan = if flux >= 180.0 { 7 } else { 5 };
         fan_cells.truncate(max_fan);
 
-        // Promote fan cells to genuine low-lying fertile alluvial delta land.
+        // Morphologically close any 1-cell trapped ocean pocket surrounded on >= 50% of sides
+        // by land or prograded fan cells so concave `-220 m` ocean pockets never sit inside a delta!
+        let mut fan_set: rustc_hash::FxHashSet<usize> = fan_cells.iter().map(|&(c, _)| c).collect();
+        let mut enclosed_ocean: Vec<(usize, f64)> = Vec::new();
+        for &(fc, _) in &fan_cells {
+            let sf = state.mesh.cell_neighbor_offsets[fc] as usize;
+            let ef = state.mesh.cell_neighbor_offsets[fc + 1] as usize;
+            for j in sf..ef {
+                let nb = state.mesh.cell_neighbor_ids[j] as usize;
+                if state.cells.waterbody_id[nb] != 0 || fan_set.contains(&nb) {
+                    continue;
+                }
+                let sn = state.mesh.cell_neighbor_offsets[nb] as usize;
+                let en = state.mesh.cell_neighbor_offsets[nb + 1] as usize;
+                let deg = (en - sn).max(1);
+                let land_nbs = (sn..en)
+                    .filter(|&k| {
+                        let u = state.mesh.cell_neighbor_ids[k] as usize;
+                        state.cells.waterbody_id[u] != 0 || fan_set.contains(&u)
+                    })
+                    .count();
+                if land_nbs * 2 >= deg && land_nbs >= 3 {
+                    let rx = (state.mesh.cell_lon[nb] as f64 - mx) * m_lon;
+                    let ry = (state.mesh.cell_lat[nb] as f64 - my) * m_per_deg_lat;
+                    enclosed_ocean.push((nb, rx.hypot(ry)));
+                }
+            }
+        }
+        for (oc, d) in enclosed_ocean {
+            if fan_set.insert(oc) {
+                fan_cells.push((oc, d));
+            }
+        }
+
+        // Promote fan cells strictly DOWNHILL of `mouth_c` (never creating a +1.2..3.5 m uphill dam!).
+        let mouth_elev = (state.cells.elevation_meters[mouth_c] as f64).max(0.5);
+        let max_fan_elev = (mouth_elev - 0.15).max(0.25);
         for &(fc, dist) in &fan_cells {
             let t = (dist / fan_radius).clamp(0.0, 1.0);
-            let delta_elev = (3.5 - 2.2 * t).clamp(1.2, 3.5);
+            let delta_elev = (mouth_elev * (0.85 - 0.55 * t)).clamp(0.20, max_fan_elev);
             state.cells.waterbody_id[fc] = -1;
             state.cells.elevation_meters[fc] = delta_elev as f32;
             state.cells.runoff_flux[fc] = (flux * (0.45 + 0.35 * (1.0 - t))) as f32;
-            // Boost moisture slightly so coastal delta plain becomes fertile alluvial green/wetland!
             state.cells.precip_mm[fc] = (state.cells.precip_mm[fc] as f64).max(880.0) as f32;
             mb.filled[fc] = delta_elev;
         }

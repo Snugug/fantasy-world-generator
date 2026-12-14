@@ -13,8 +13,8 @@ impl StreetNetworkState {
     pub(crate) fn step(&mut self, ctx: &CitySiteContext) {
         use CityStreetTier as T;
         let profile = self.profile;
-        let (allow_alley, cx, cy, inner_ring_r, is_village, outer_ring_r, primary_axis_rad) =
-            (self.allow_alley, self.cx, self.cy, self.inner_ring_r, self.is_village, self.outer_ring_r, self.primary_axis_rad);
+        let (allow_alley, cx, cy, inner_ring_r, is_village, outer_ring_r) =
+            (self.allow_alley, self.cx, self.cy, self.inner_ring_r, self.is_village, self.outer_ring_r);
         let (core_outer_ring_r, is_rect_grid, rect_half_h, rect_half_w) =
             (self.core_outer_ring_r, self.is_rect_grid, self.rect_half_h, self.rect_half_w);
         let step = profile.block_size_m;
@@ -34,16 +34,8 @@ impl StreetNetworkState {
             (tier, if is_major { profile.secondary_width_m } else { profile.alley_width_m })
         };
         if is_rect_grid {
-            // Rectangular Perimeter Boulevard hugging cleanly inside rectangular city walls
-            let pts = vec![
-                self.rot_pt(-rect_half_w, -rect_half_h),
-                self.rot_pt(rect_half_w, -rect_half_h),
-                self.rot_pt(rect_half_w, rect_half_h),
-                self.rot_pt(-rect_half_w, rect_half_h),
-                self.rot_pt(-rect_half_w, -rect_half_h),
-            ];
-            self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m, true, false, false);
-            // Inner Civic Square Boulevard around dry central plaza
+            // 1. Inner Civic Square Boulevard & Cardinal Cross Avenues FIRST so interior arterials
+            //    propose aligned bridges cleanly inside the walls before the outer perimeter runs!
             let pts = vec![
                 self.rot_pt(-inner_sq, -inner_sq),
                 self.rot_pt(inner_sq, -inner_sq),
@@ -52,63 +44,64 @@ impl StreetNetworkState {
                 self.rot_pt(-inner_sq, -inner_sq),
             ];
             self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m * 0.9, true, false, false);
-            // Inner orthogonal cross inside civic square + adaptive outer cardinal avenues
-            let pts = vec![self.rot_pt(-inner_sq, 0.0), self.rot_pt(inner_sq, 0.0)];
+            // Full orthogonal cardinal axes through the civic core out to the perimeter gates
+            let pts = vec![self.rot_pt(-rect_half_w, 0.0), self.rot_pt(rect_half_w, 0.0)];
             self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m, true, false, false);
-            let pts = vec![self.rot_pt(0.0, -inner_sq), self.rot_pt(0.0, inner_sq)];
+            let pts = vec![self.rot_pt(0.0, -rect_half_h), self.rot_pt(0.0, rect_half_h)];
             self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m, true, false, false);
-            let m = self.match_external_approaches_to_axes(ctx, 0.78, fmg_js::min(rect_half_w, rect_half_h) * 0.72);
-            let inner_starts: [Pt; 4] =
-                [self.rot_pt(inner_sq, 0.0), self.rot_pt(0.0, inner_sq), self.rot_pt(-inner_sq, 0.0), self.rot_pt(0.0, -inner_sq)];
+            let outer_ends: [Pt; 4] = [
+                self.rot_pt(rect_half_w, 0.0),
+                self.rot_pt(0.0, rect_half_h),
+                self.rot_pt(-rect_half_w, 0.0),
+                self.rot_pt(0.0, -rect_half_h),
+            ];
+            let p = self.primary_axis_rad;
+            let nom_angles: [f64; 4] = [p, p + std::f64::consts::FRAC_PI_2, p + std::f64::consts::PI, p - std::f64::consts::FRAC_PI_2];
             for k in 0..4 {
-                let nom_a = m.nom_angles[k];
-                let target_a = m.arm_targets[k].unwrap_or(nom_a);
-                let p3 = self.ray_to_rect_perim(target_a);
-                let pts = sample_adaptive_curve(inner_starts[k], nom_a, p3, target_a, 12);
-                self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m, true, false, false);
-                self.gate_points.push(GatePoint { pos: p3, angle_rad: target_a });
+                self.gate_points.push(GatePoint { pos: outer_ends[k], angle_rad: nom_angles[k] });
             }
+            // Extra external highway gates join the outer rectangular perimeter boulevard cleanly
+            // without slashing diagonal gashes across the interior orthogonal block grid.
+            let m = self.match_external_approaches_to_axes(ctx, 0.30, fmg_js::min(rect_half_w, rect_half_h) * 0.72);
             for &extra_a in &m.extra_gate_angles {
                 let p3 = self.ray_to_rect_perim(extra_a);
-                let lx = math::cos(extra_a - primary_axis_rad);
-                let ly = math::sin(extra_a - primary_axis_rad);
-                let t_in = fmg_js::min(
-                    if lx.abs() > 1e-6 { inner_sq / lx.abs() } else { f64::INFINITY },
-                    if ly.abs() > 1e-6 { inner_sq / ly.abs() } else { f64::INFINITY },
-                );
-                let p_in = self.rot_pt(lx * t_in, ly * t_in);
-                self.add_line(ctx, T::Arterial, vec![p_in, p3], profile.arterial_width_m * 0.94, true, false, false);
                 self.gate_points.push(GatePoint { pos: p3, angle_rad: extra_a });
             }
 
-            let n_x = fmg_js::max(1.0, fmg_js::min(9.0, ((rect_half_w * 0.94) / step).floor()));
-            let n_y = fmg_js::max(1.0, fmg_js::min(9.0, ((rect_half_h * 0.94) / step).floor()));
-            let mut k = -n_x;
-            while k <= n_x {
-                if k != 0.0 {
-                    let off = k * step;
-                    let (tier, w) = tier_of(k);
-                    let pts = vec![self.rot_pt(off, -rect_half_h), self.rot_pt(off, rect_half_h)];
-                    self.add_line(ctx, tier, pts, w, true, false, false);
+            // 2. Interior grid avenues ordered from nearest-to-center outward so major interior
+            //    Secondary avenues propose aligned river crossings before outer wall-hugging streets.
+            let n_x = fmg_js::max(1.0, fmg_js::min(9.0, ((rect_half_w * 0.94) / step).floor())) as i32;
+            let n_y = fmg_js::max(1.0, fmg_js::min(9.0, ((rect_half_h * 0.94) / step).floor())) as i32;
+            let max_n = n_x.max(n_y);
+            for mag in 1..=max_n {
+                for sgn in [1, -1] {
+                    let k = (mag * sgn) as f64;
+                    if mag <= n_x {
+                        let off = k * step;
+                        let (tier, w) = tier_of(k);
+                        let pts = vec![self.rot_pt(off, -rect_half_h), self.rot_pt(off, rect_half_h)];
+                        self.add_line(ctx, tier, pts, w, true, false, false);
+                    }
+                    if mag <= n_y {
+                        let off = k * step;
+                        let (tier, w) = tier_of(k);
+                        let pts = vec![self.rot_pt(-rect_half_w, off), self.rot_pt(rect_half_w, off)];
+                        self.add_line(ctx, tier, pts, w, true, false, false);
+                    }
                 }
-                k += 1.0;
             }
-            let mut k = -n_y;
-            while k <= n_y {
-                if k != 0.0 {
-                    let off = k * step;
-                    let (tier, w) = tier_of(k);
-                    let pts = vec![self.rot_pt(-rect_half_w, off), self.rot_pt(rect_half_w, off)];
-                    self.add_line(ctx, tier, pts, w, true, false, false);
-                }
-                k += 1.0;
-            }
+            // 3. Rectangular Perimeter Boulevard hugging cleanly inside rectangular city walls
+            let pts = vec![
+                self.rot_pt(-rect_half_w, -rect_half_h),
+                self.rot_pt(rect_half_w, -rect_half_h),
+                self.rot_pt(rect_half_w, rect_half_h),
+                self.rot_pt(-rect_half_w, rect_half_h),
+                self.rot_pt(-rect_half_w, -rect_half_h),
+            ];
+            self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m, true, false, false);
         } else {
             let half_span = core_outer_ring_r;
-            // Smooth circular Perimeter Boulevard sized to the unstretched town core
-            self.add_arc_ring(ctx, outer_ring_r, if is_village { 32.0 } else { 56.0 }, T::Arterial, profile.arterial_width_m, 0.0);
-
-            // Adaptive Cardo & Decumanus.
+            // 1. Adaptive Cardo & Decumanus FIRST so main through-axes claim central bridges.
             let m = self.match_external_approaches_to_axes(ctx, 0.84, half_span * 0.72);
             let build_arm_pts = |k: usize| -> (Vec<Pt>, Pt, f64) {
                 let nom_a = m.nom_angles[k];
@@ -132,17 +125,18 @@ impl StreetNetworkState {
                 self.gate_points.push(GatePoint { pos: a.1, angle_rad: a.2 });
                 self.gate_points.push(GatePoint { pos: b.1, angle_rad: b.2 });
             }
-            // Extra external highway gates not claimed by the 4 main arms converge into the central Forum
+            // Extra external highway gates merge cleanly onto the circular Perimeter Boulevard
+            // instead of slicing diagonally across orthogonal city blocks.
             for &extra_a in &m.extra_gate_angles {
                 let end_pt: Pt = [cx + math::cos(extra_a) * half_span, cy + math::sin(extra_a) * half_span];
-                self.add_line(ctx, T::Arterial, vec![[cx, cy], end_pt], profile.arterial_width_m * 0.94, true, false, false);
                 self.gate_points.push(GatePoint { pos: end_pt, angle_rad: extra_a });
             }
 
-            let n_lines = fmg_js::max(1.0, fmg_js::min(9.0, ((half_span * 0.94) / step).floor()));
-            let mut k = -n_lines;
-            while k <= n_lines {
-                if k != 0.0 {
+            // 2. Interior orthogonal grid avenues ordered from center outward
+            let n_lines = fmg_js::max(1.0, fmg_js::min(9.0, ((half_span * 0.94) / step).floor())) as i32;
+            for mag in 1..=n_lines {
+                for sgn in [1, -1] {
+                    let k = (mag * sgn) as f64;
                     let off = k * step;
                     let chord = fmg_js::max(0.0, half_span * half_span - off * off).sqrt();
                     if chord >= step * 0.65 {
@@ -153,8 +147,9 @@ impl StreetNetworkState {
                         self.add_line(ctx, tier, pts, w, true, false, false);
                     }
                 }
-                k += 1.0;
             }
+            // 3. Smooth circular Perimeter Boulevard sized to the unstretched town core
+            self.add_arc_ring(ctx, outer_ring_r, if is_village { 32.0 } else { 56.0 }, T::Arterial, profile.arterial_width_m, 0.0);
         }
     }
 }

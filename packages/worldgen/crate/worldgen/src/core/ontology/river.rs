@@ -61,6 +61,7 @@ pub struct RiverChannel {
 pub struct RiverWaterPolygon {
     pub outer_ring: Float32Array,
     pub outer_mouth_blend: Float32Array,
+    /// Target color for mouth_blend=1: `0 = ocean`, `1 = freshwater-lake`, `2 = saltwater-lake`.
     pub mouth_target: u8,
     pub islands: Vec<Float32Array>,
     pub island_kinds: Vec<RiverIslandKind>,
@@ -82,6 +83,10 @@ pub struct River {
     pub mouth_kind: Option<RiverMouthKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mouth_opening_span: Option<[[f64; 2]; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_lake_waterbody_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_opening_span: Option<[[f64; 2]; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_river_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

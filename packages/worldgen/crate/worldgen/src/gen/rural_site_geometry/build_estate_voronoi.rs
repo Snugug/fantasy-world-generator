@@ -47,9 +47,6 @@ impl<'a> RuralSiteGeometry<'a> {
         rot_offset: f64,
     ) {
         let [cx, cy] = to_world(lx, ly, self.cos_a, self.sin_a);
-        if math::hypot2(cx, cy) > 55.0 && !self.is_on_landmass(cx, cy) {
-            return;
-        }
         let b_ang = self.ang + rot_offset;
         let mut hole: Option<Vec<Pt>> = None;
         let outer: Vec<Pt> = match shape {
@@ -67,6 +64,10 @@ impl<'a> RuralSiteGeometry<'a> {
         let Some(clean) = ensure_closed_unique_ring(&outer, 4.0) else {
             return;
         };
+        // Unconditional dry-land (ocean, lakes, rendered river polygons/channels) & highway clearance!
+        if !self.is_poly_dry(&clean, true) || !self.is_poly_clear_of_road_corridors(&clean, 3.0) {
+            return;
+        }
         let clean_hole = hole.and_then(|h| ensure_closed_unique_ring(&h, 2.0));
         let id = self.b_id;
         self.b_id += 1;
@@ -112,12 +113,8 @@ impl<'a> RuralSiteGeometry<'a> {
     ) {
         let [cx, cy] = to_world(lx, ly, self.cos_a, self.sin_a);
         let poly = rect_poly(w, d, self.ang + rot_offset, cx, cy);
-        let dist_from_center = math::hypot2(cx, cy);
-        if if dist_from_center > 75.0 {
-            !self.is_poly_dry(&poly, true)
-        } else {
-            dist_from_center > 25.0 && !self.is_poly_dry(&poly, false)
-        } {
+        // Unconditional dry-land (including rivers!) and passing road/rail corridor clearance!
+        if !self.is_poly_dry(&poly, true) || !self.is_poly_clear_of_road_corridors(&poly, 2.0) {
             return;
         }
         let site = self.site;

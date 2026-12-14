@@ -17,12 +17,13 @@ describe('calibrated river hydraulic width', () => {
     const huge = computeRiverWidthMeters(5000);
 
     expect(tiny).toBeGreaterThanOrEqual(MIN_RIVER_WIDTH_METERS);
-    expect(brook).toBeGreaterThan(50);
-    expect(brook).toBeLessThan(110);
-    expect(regional).toBeGreaterThan(170);
-    expect(regional).toBeLessThan(240);
-    expect(trunk).toBeGreaterThan(360);
-    expect(trunk).toBeLessThan(460);
+    // Moody & Troutman calibration: Q_mean = Q * 3.35, W = 7.2 * sqrt(Q_mean) ≈ 13.18 * sqrt(Q)
+    expect(brook).toBeGreaterThan(35);
+    expect(brook).toBeLessThan(65);
+    expect(regional).toBeGreaterThan(95);
+    expect(regional).toBeLessThan(135);
+    expect(trunk).toBeGreaterThan(190);
+    expect(trunk).toBeLessThan(245);
     expect(huge).toBe(MAX_FLUVIAL_RIVER_WIDTH_METERS);
     expect(computeRiverHalfWidthM(100)).toBeCloseTo(computeRiverWidthMeters(100) * 0.5, 6);
   });

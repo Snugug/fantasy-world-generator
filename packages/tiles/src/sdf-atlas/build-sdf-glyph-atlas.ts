@@ -156,7 +156,7 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
       const ruralCat = ([40, 41, 42, 43, 44] as const).find(
         (k) => RURAL_SITE_MARKER_CHARS[k] === ch,
       );
-      const naturalCat = ([60, 61, 62] as const).find(
+      const naturalCat = ([60, 61, 62, 63] as const).find(
         (k) => NATURAL_MARKER_CHARS[k] === ch,
       );
       if (rank) {

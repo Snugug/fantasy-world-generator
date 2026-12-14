@@ -3,6 +3,7 @@ import { buildingRoleCode, clipPolylineToRect, projectQuantizedPairs, shiftProje
 import type { CompileCityTileLayersArgs } from './compile-city-tile-layers-args.js';
 import type { CityTileLayersPushClippedPoly } from './push-clipped-poly.js';
 import type { CityTileLayersRuralCandidates } from './rural-candidates.js';
+import { RAIL_BRIDGE_DECK_LINE_KIND } from './split-at-throat.js';
 import { CITY_LINE_KIND, CITY_POLY_ROLE, degToRad, lonLatToTileLocal, type RealizedRuralSiteGeometry } from '@fantasy-maps/core';
 
 /** Part of `compileCityTileLayers`: Set-up. */
@@ -13,8 +14,8 @@ export function cityTileLayersCityTileLayersPart3(
   const { coord, resolveRuralSiteGeometry, state } = args;
   const { ruralCandidates } = ruralCandidatesPart;
   const {
-    buildingFeats, groundFeats, microLabelFeats, pushClippedPoly, pushClippedProjectedPoly, pushClosedOutline, radiusM, shadowFeats,
-    streetFeats, wallFeats, waterFeats, zoomMax,
+    buildingFeats, groundFeats, microLabelFeats, pushClippedPoly, pushClippedProjectedPoly, pushClosedOutline, radiusM, railTrackFeats,
+    shadowFeats, streetFeats, wallFeats, waterFeats, zoomMax,
   } = pushClippedPolyPart;
   // Countryside RuralSite complexes (farms, orchards, pastures, mines, quarries, saltworks, mills, kilns, smelters, tanneries)
   for (const site of ruralCandidates) {
@@ -212,6 +213,14 @@ export function cityTileLayersCityTileLayersPart3(
         lineKindPriority(Number(a.tags?.scalarB ?? 0)) -
         lineKindPriority(Number(b.tags?.scalarB ?? 0)),
     );
+  }
+  // Ensure railway bridge stone decks render cleanly beneath the tracks they carry.
+  if (railTrackFeats.length > 1) {
+    railTrackFeats.sort((a, b) => {
+      const ka = Number(a.tags?.scalarB ?? 0) === RAIL_BRIDGE_DECK_LINE_KIND ? 0 : 1;
+      const kb = Number(b.tags?.scalarB ?? 0) === RAIL_BRIDGE_DECK_LINE_KIND ? 0 : 1;
+      return ka - kb;
+    });
   }
 }
 

@@ -82,7 +82,7 @@ export class TilePipeline {
           tolerance: 0.25,
           extent: 4096,
           buffer:
-            name === 'country-labels' || name === 'city-labels' || name === 'rivers'
+            name === 'country-labels' || name === 'city-labels' || name === 'rivers' || name === 'waterfalls'
               ? 1024
               : name === 'volcanoes' || name === 'rural-sites' || name === 'mines-quarries' || name === 'waterfall-labels'
                 ? 512

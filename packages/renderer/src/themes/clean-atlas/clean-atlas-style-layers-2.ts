@@ -1,5 +1,5 @@
 // `CLEAN_ATLAS_STYLE_LAYERS_2`, `CLEAN_ATLAS_STYLE_LAYERS_3`, `CLEAN_ATLAS_STYLE`, `BUILT_IN_STYLES`.
-import { createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
+import { createCityRailTracksLayer, createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
 import { COASTAL_SHELF_FRAG, createWaterfallLabelLayer } from '../../default-shaders.js';
 import type { MapStyleSpec } from '../../style-spec.js';
 import { BIOMES_CLIMATE_STYLE } from '../biomes-climate.js';
@@ -58,6 +58,7 @@ const CLEAN_ATLAS_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
     },
   },
   createCityStreetsLayer(0),
+  createCityRailTracksLayer(0),
   {
     id: 'routes',
     source: 'routes',
@@ -142,7 +143,9 @@ const CLEAN_ATLAS_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
       u_lineWidthPx: 1.25,
       u_taperByScalarA: 0,
       u_routeMode: 0,
+      u_protectCoastAux: 1,
       u_strokeColor: [0.18, 0.27, 0.38, 1.0],
+      u_saltCoastColor: [0.20, 0.35, 0.37, 1.0],
       u_dashPeriod: 0,
     },
   },

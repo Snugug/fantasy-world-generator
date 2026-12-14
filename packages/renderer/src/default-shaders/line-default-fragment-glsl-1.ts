@@ -10,6 +10,9 @@ uniform vec4 u_seaStrokeColor;
 uniform vec4 u_accentColor;
 uniform vec4 u_oceanColor;
 uniform vec4 u_lakeColor;
+uniform vec4 u_saltLakeColor;
+uniform vec4 u_saltCoastColor;
+uniform float u_protectCoastAux;
 uniform float u_dashPeriod;
 uniform float u_routeMode;
 uniform float u_borderMode;
@@ -19,6 +22,7 @@ in vec2 v_uv;
 in vec2 v_lineMetrics;
 in vec4 v_meta;
 in vec2 v_tunnel;
+in vec2 v_aaBand;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 void main() {
@@ -39,6 +43,12 @@ void main() {
   bool isWaterfall = u_routeMode > 5.5;
 
   float aa = 1.0 - smoothstep(0.55, 1.0, absY);
+  if (v_aaBand.y > 0.001) {
+    float dpr = max(u_pixelRatio, 1.0);
+    float distPx = absY * v_lineMetrics.y;
+    float aaHalf = 0.65 / dpr;
+    aa = 1.0 - smoothstep(max(0.0, v_aaBand.x - aaHalf), v_aaBand.x + aaHalf, distPx);
+  }
 
   if (isBorder) {
     // 3-tier administrative border hierarchy (visually distinct from plain-dashed roads & trails):
@@ -136,7 +146,7 @@ void main() {
     stroke.rgb = mix(stroke.rgb, vec3(0.98, 0.98, 0.96), bandEdge * asStripe * edgeOpacity);
     stroke.a = 0.95;
     aa = mix(1.0 - smoothstep(0.86, 1.0, absY), stripeAA, asStripe);
-  } else if (isRail && v_tunnel.x > 0.5) {
+  } else if (isRail && v_tunnel.x > 0.5 && v_tunnel.x < 4.5) {
     // Railway tunnel: the track continues as a lighter dashed line through the hill, with a
     // solid tick across the line at each portal (code = 1 + start portal + 2 * end portal).
     // The vertex shader widens tunnel quads 1.8x, so absY 0.34 is the open track's half width.
@@ -232,6 +242,17 @@ void main() {
         stroke.rgb = mix(stroke.rgb, col2, splitBlend);
         aa = mix(aa, bed2, splitBlend);
       }
+    }
+    if (v_tunnel.x > 4.5) {
+      // World railway river bridge (scalarB == 5): dark stone parapets + pale coping framing track deck.
+      vec3 parapet = vec3(0.14, 0.10, 0.07);
+      vec3 coping = vec3(0.86, 0.83, 0.76);
+      float trackIn = 1.0 - smoothstep(0.68 - aaY, 0.68 + aaY, absY);
+      float copingIn = 1.0 - smoothstep(0.79 - aaY, 0.79 + aaY, absY);
+      float deckMask = 1.0 - smoothstep(0.95 - aaY, 1.0, absY);
+      vec3 bridgeCol = mix(parapet, coping, copingIn);
+      stroke.rgb = mix(bridgeCol, stroke.rgb, trackIn);
+      aa = max(aa * trackIn, deckMask);
     }
     if (aa < 0.02) discard;
 `;

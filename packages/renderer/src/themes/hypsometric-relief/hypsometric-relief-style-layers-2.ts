@@ -1,5 +1,5 @@
 // `HYPSOMETRIC_RELIEF_STYLE_LAYERS_2`, `HYPSOMETRIC_RELIEF_STYLE_LAYERS_3`, `HYPSOMETRIC_RELIEF_STYLE`.
-import { createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
+import { createCityRailTracksLayer, createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
 import { COASTAL_SHELF_FRAG, createWaterfallLabelLayer } from '../../default-shaders.js';
 import type { MapStyleSpec } from '../../style-spec.js';
 import { HYPSOMETRIC_RELIEF_STYLE_LAYERS_1 } from './hypsometric-relief-style-layers-1.js';
@@ -55,6 +55,7 @@ const HYPSOMETRIC_RELIEF_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> =
     },
   },
   createCityStreetsLayer(2),
+  createCityRailTracksLayer(2),
   {
     id: 'routes',
     source: 'routes',
@@ -139,7 +140,9 @@ const HYPSOMETRIC_RELIEF_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> =
       u_lineWidthPx: 1.2,
       u_taperByScalarA: 0,
       u_routeMode: 0,
+      u_protectCoastAux: 1,
       u_strokeColor: [0.15, 0.26, 0.38, 1.0],
+      u_saltCoastColor: [0.18, 0.34, 0.36, 1.0],
       u_dashPeriod: 0,
     },
   },

@@ -9,7 +9,9 @@ use crate::core::{
     CityWaterArea, CityWaterLine, Prng, RuralSite, TradeGood, WallMaterial, WorldState,
 };
 
-use super::push_ground::LonLatRingIndex;
+use super::water_mask::LonLatRingIndex;
+use crate::gen::city::site_context::get_world_water_index::LocalRiverRun;
+use crate::gen::city::site_context::river_polygons::LocalRiverWaterPoly;
 
 /// The arguments of `synthesizeRuralSiteGeometry`, as its parts take them.
 #[derive(Clone, Copy)]
@@ -44,9 +46,12 @@ pub struct RuralSiteGeometry<'a> {
     pub planet_r: f64,
     pub local_land_rings: Vec<LonLatRingIndex<'a>>,
     pub local_lake_rings: Vec<LonLatRingIndex<'a>>,
-    /// `[ax, ay, bx, by, clearHalfW]`.
+    /// `[ax, ay, bx, by, clearHalfW]` (roads + rails + rivers for Voronoi field splitting).
     pub site_corridors: Vec<[f64; 5]>,
-    pub site_river_segs: Vec<[f64; 5]>,
+    /// `[ax, ay, bx, by, clearHalfW]` (passing trunk roads & rails only, for building/parcel clearance).
+    pub site_road_corridors: Vec<[f64; 5]>,
+    pub local_river_runs: Vec<LocalRiverRun>,
+    pub local_river_polys: Vec<LocalRiverWaterPoly>,
     pub id_base: u32,
     pub g_id: u32,
     pub w_id: u32,

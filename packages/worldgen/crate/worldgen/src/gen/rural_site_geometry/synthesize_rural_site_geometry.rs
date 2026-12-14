@@ -9,7 +9,7 @@ use crate::core::{
     RuralSiteKind, TradeGood, WorldState,
 };
 use crate::gen::city::cadastral_fields::resolve_parcel_produce;
-use crate::gen::city::geom_helpers::{rect_poly, regular_poly};
+use crate::gen::city::geom_helpers::regular_poly;
 use fmg_js::math;
 use std::f64::consts::PI;
 
@@ -115,36 +115,7 @@ pub fn synthesize_rural_site_geometry(state: &WorldState, site: &RuralSite) -> R
         }
 
         RuralSiteKind::Saltworks => {
-            // Geometric grid of rectangular brine evaporation pans + feeder canals + salt storehouse
-            let cols = 4;
-            let rows = 3;
-            let pan_w = 46.0;
-            let pan_h = 34.0;
-            let pan_label = if site.site_context.on_coast { "Sea Salt Pans" } else { "Brine Salt Pans" };
-            for rr in 0..rows {
-                for c in 0..cols {
-                    let lx = -96.0 + c as f64 * (pan_w + 6.0);
-                    let ly = -44.0 + rr as f64 * (pan_h + 6.0);
-                    g.push_parcel(
-                        lx,
-                        ly,
-                        pan_w,
-                        pan_h,
-                        GK::SaltPan,
-                        ((rr + c) % 4) as f64,
-                        false,
-                        0.0,
-                        Some(pan_label),
-                        Some(TradeGood::Salt),
-                        Some("Saltworks"),
-                    );
-                }
-            }
-            g.push_water_line(&[w(-130.0, -24.0), w(120.0, -24.0)], CityWaterKind::Canal, 4.0, 10.0);
-            g.push_water_line(&[w(-130.0, 16.0), w(120.0, 16.0)], CityWaterKind::Canal, 4.0, 10.0);
-            g.push_parcel(112.0, 0.0, 56.0, 68.0, GK::IndustrialYard, 0.0, true, 0.0, Some("Salt Yard"), Some(TradeGood::Salt), Some("Saltworks"));
-            g.push_building(110.0, 14.0, 24.0, 14.0, BK::Warehouse, Sh::Rect, 2, 0.0, 0.0);
-            g.push_building(110.0, -14.0, 18.0, 12.0, BK::Kiln, Sh::Rect, 2, 2.0, 0.0);
+            g.synthesize_saltworks();
         }
 
         RuralSiteKind::LoggingCamp => {
@@ -183,21 +154,7 @@ pub fn synthesize_rural_site_geometry(state: &WorldState, site: &RuralSite) -> R
         }
 
         RuralSiteKind::Watermill => {
-            // Millrace diversion + millpond + wheelhouse straddling the leat + adjacent yard/meadow
-            g.push_water_line(
-                &[w(-r * 0.85, -8.0), w(-36.0, 12.0), w(36.0, 12.0), w(r * 0.85, -8.0)],
-                CityWaterKind::Canal,
-                7.5,
-                10.0,
-            );
-            let [mpx, mpy] = w(-58.0, 14.0);
-            g.push_water_area(&regular_poly(12.0, 22.0, ang, mpx, mpy), CityWaterKind::Pond, 10.0);
-            g.push_parcel(10.0, -24.0, 72.0, 48.0, GK::IndustrialYard, 0.0, true, 0.0, Some("Mill Yard"), primary_good, Some(site_type_label));
-            g.push_parcel(10.0, 62.0, 124.0, 56.0, GK::Pasture, 1.0, true, 0.0, Some("Mill Meadow"), Some(TradeGood::Livestock), Some("Water-meadow"));
-            g.push_lane(&[w(-30.0, -28.0), w(r * 0.82, -28.0)], 3.5, 11.0);
-            g.push_building(0.0, 4.0, 24.0, 15.0, if site_type_label == "Sawmill" { BK::Sawmill } else { BK::Mill }, Sh::L, 3, 1.0, 0.0);
-            g.push_building(28.0, -22.0, 18.0, 12.0, if site_type_label == "Watermill" { BK::Granary } else { BK::Barn }, Sh::Rect, 2, 2.0, 0.0);
-            g.push_building(-12.0, -24.0, 15.0, 11.0, BK::Residential, Sh::Rect, 2, 0.0, 0.0);
+            g.synthesize_watermill();
         }
 
         RuralSiteKind::Windmill => {
@@ -268,30 +225,7 @@ pub fn synthesize_rural_site_geometry(state: &WorldState, site: &RuralSite) -> R
         }
 
         RuralSiteKind::TanneryDyeworks => {
-            // Riverfront channel + vat rows + beam-house & slatted drying loft
-            g.push_water_line(&[w(-r * 0.82, 26.0), w(r * 0.82, 26.0)], CityWaterKind::Canal, 6.5, 10.0);
-            g.push_parcel(
-                0.0,
-                -16.0,
-                118.0,
-                68.0,
-                GK::IndustrialYard,
-                1.0,
-                true,
-                0.0,
-                Some(if site_type_label == "Dyeworks" { "Dye Yard" } else { "Tanning Yard" }),
-                primary_good,
-                Some(site_type_label),
-            );
-            // Rows of sunken lime/bark soaking vats
-            for i in -2i32..=2 {
-                let [vx, vy] = w(i as f64 * 18.0, 6.0);
-                g.push_water_area(&rect_poly(12.0, 9.0, ang, vx, vy), CityWaterKind::Pond, 11.0);
-            }
-            g.push_lane(&[w(-r * 0.75, -48.0), w(r * 0.75, -48.0)], 3.6, 11.0);
-            g.push_building(-22.0, -24.0, 28.0, 14.0, BK::Tannery, Sh::Rect, 2, 2.0, 0.0);
-            g.push_building(18.0, -22.0, 26.0, 14.0, BK::Tannery, Sh::L, 3, 1.0, 0.0);
-            g.push_building(44.0, -24.0, 14.0, 11.0, BK::Warehouse, Sh::Rect, 1, 0.0, 0.0);
+            g.synthesize_tannery_dyeworks();
         }
     }
     let bounds = g.rural_site_geometry_bounds();

@@ -20,6 +20,8 @@ pub struct RiverMouthExit {
     pub mouth_ocean_cell: usize,
     pub mouth_sea_pt: Point2D,
     pub river_end_idx: usize,
+    /// Unit downstream exit tangent `(east, north)` at `river_end_idx` in meter-scaled directions.
+    pub exit_dir: [f64; 2],
 }
 
 /// The values `routesResolveRiverMouthExitResolveRiverMouthExit` adds to the parts it is given
@@ -67,9 +69,8 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
 
         let mut mouth_cell = find_nearest_cell(mesh, pre_lon, pre_lat, hint_cell as f64);
         if is_ocean_cell(state, mouth_cell) {
-            let lo = (vc as i64 - 6).max(0);
             let mut vi = vc as i64 - 3;
-            while vi >= lo {
+            while vi >= 0 {
                 let v = vi as usize;
                 let cid = find_nearest_cell(mesh, c(v * 2), c(v * 2 + 1), mouth_cell as f64);
                 if !is_ocean_cell(state, cid) {
@@ -95,23 +96,77 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
             }
         }
 
-        let cos_lat = fmg_js::max(0.15, det_cos(mouth_lat * DEG_TO_RAD));
-        let t_dx = (mouth_lon - pre_lon) * cos_lat;
-        let t_dy = mouth_lat - pre_lat;
+        let mut river_end_idx = vc - 1;
+        if !land_idx.empty {
+            // Prefer forward scan across the final coastal reach (within `<= 3.5 km` of mouth) so
+            // we clamp at the FIRST drawn-ocean shoreline crossing (never exiting at a second dip
+            // across a dry peninsula!). Fall back to standard backward scan if no earlier hit.
+            let scan_start = vc.saturating_sub(24).max(1);
+            let m_lat_r = std::f64::consts::PI * meta.planet_radius_meters / 180.0;
+            let m_lon_r = m_lat_r * det_cos(mouth_lat * DEG_TO_RAD).max(0.15);
+            let mut first_ocean: Option<usize> = None;
+            for vi in scan_start..vc {
+                let vx = c(vi * 2);
+                let vy = c(vi * 2 + 1);
+                let d_mouth = ((vx - mouth_lon) * m_lon_r).hypot((vy - mouth_lat) * m_lat_r);
+                if d_mouth <= 3500.0 && is_point_in_drawn_ocean(state, [vx, vy], best_mouth_oc) {
+                    first_ocean = Some(vi);
+                    break;
+                }
+            }
+            if let Some(fo) = first_ocean {
+                let fo_end = fo.saturating_sub(1).max(1);
+                let mut cand_mc = mouth_cell;
+                let mut cand_oc = best_mouth_oc;
+                let cc = find_nearest_cell(mesh, c(fo_end * 2), c(fo_end * 2 + 1), mouth_cell as f64);
+                if !is_ocean_cell(state, cc) {
+                    let cadj = get_adjacent_ocean_cells(state, cc);
+                    if !cadj.is_empty() {
+                        cand_mc = cc;
+                        let mut best_d = f64::INFINITY;
+                        for &oc in &cadj {
+                            if let Some(edge) = get_shared_voronoi_edge(mesh, cand_mc, oc) {
+                                let d = fmg_js::math::hypot2(edge.midpoint[0] - c(fo * 2), edge.midpoint[1] - c(fo * 2 + 1));
+                                if d < best_d {
+                                    best_d = d;
+                                    cand_oc = oc;
+                                }
+                            }
+                        }
+                    }
+                }
+                // Only commit `fo_end` if `fo` actually has an ocean sightline out of `cand_oc`;
+                // otherwise keep the main mouth exit so coastal harbors never lose connectivity.
+                let fo_pt = [fround(c(fo * 2)), fround(c(fo * 2 + 1))];
+                let oc_at_fo = find_nearest_cell(mesh, fo_pt[0], fo_pt[1], cand_oc as f64);
+                let oc_center = [mesh.cell_lon[oc_at_fo] as f64, mesh.cell_lat[oc_at_fo] as f64];
+                if is_ocean_cell(state, oc_at_fo) && segment_stays_ocean(state, fo_pt, oc_center, oc_at_fo) {
+                    river_end_idx = fo_end;
+                    mouth_cell = cand_mc;
+                    best_mouth_oc = cand_oc;
+                } else {
+                    while river_end_idx > 1 && is_point_in_drawn_ocean(state, [c(river_end_idx * 2), c(river_end_idx * 2 + 1)], best_mouth_oc) {
+                        river_end_idx -= 1;
+                    }
+                }
+            }
+        }
+
+        let end_lon = c(river_end_idx * 2);
+        let end_lat = c(river_end_idx * 2 + 1);
+        let tan_start = river_end_idx.saturating_sub(3);
+        let tan_end = (river_end_idx + 1).min(vc - 1);
+        let cos_lat = fmg_js::max(0.15, det_cos(end_lat * DEG_TO_RAD));
+        let t_dx = (c(tan_end * 2) - c(tan_start * 2)) * cos_lat;
+        let t_dy = c(tan_end * 2 + 1) - c(tan_start * 2 + 1);
         let t_len = fmg_js::math::hypot2(t_dx, t_dy);
         if t_len < 1e-9 {
             return None;
         }
-        let u_lon = (t_dx / t_len) / cos_lat;
-        let u_lat = t_dy / t_len;
+        let exit_dir = [t_dx / t_len, t_dy / t_len];
+        let u_lon = exit_dir[0] / cos_lat;
+        let u_lat = exit_dir[1];
         let meters_to_deg_lat = 180.0 / (std::f64::consts::PI * meta.planet_radius_meters);
-
-        let mut river_end_idx = vc - 1;
-        if !land_idx.empty {
-            while river_end_idx > 1 && is_point_in_drawn_ocean(state, [c(river_end_idx * 2), c(river_end_idx * 2 + 1)], best_mouth_oc) {
-                river_end_idx -= 1;
-            }
-        }
 
         let try_ocean_exit_candidate = |cand: Point2D| -> Option<RiverMouthExit> {
             if !is_point_in_drawn_ocean(state, cand, best_mouth_oc) {
@@ -127,7 +182,20 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
             if segment_stays_ocean(state, cand, oc_center, oc_at_cand)
                 || (segment_stays_ocean(state, cand, h_pt, oc_at_cand) && segment_stays_ocean(state, h_pt, oc_center, oc_at_cand))
             {
-                return Some(RiverMouthExit { mouth_cell, mouth_ocean_cell: oc_at_cand, mouth_sea_pt: cand, river_end_idx });
+                return Some(RiverMouthExit { mouth_cell, mouth_ocean_cell: oc_at_cand, mouth_sea_pt: cand, river_end_idx, exit_dir });
+            }
+            // Relaxed 2-segment ocean-safe exit: step further seaward along exit_dir to clear coves.
+            for lead_m in [350.0, 750.0, 1400.0] {
+                let mid: Point2D = [
+                    fround(cand[0] + u_lon * lead_m * meters_to_deg_lat),
+                    fround(cand[1] + u_lat * lead_m * meters_to_deg_lat),
+                ];
+                if segment_stays_ocean(state, cand, mid, oc_at_cand)
+                    && (segment_stays_ocean(state, mid, oc_center, oc_at_cand)
+                        || (segment_stays_ocean(state, mid, h_pt, oc_at_cand) && segment_stays_ocean(state, h_pt, oc_center, oc_at_cand)))
+                {
+                    return Some(RiverMouthExit { mouth_cell, mouth_ocean_cell: oc_at_cand, mouth_sea_pt: cand, river_end_idx, exit_dir });
+                }
             }
             None
         };
@@ -139,20 +207,20 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         }
 
         let step_m = fmg_js::max(40.0, self.avg_cell_span_meters * 0.004);
-        let max_steps = 40;
-        for step in 0..=max_steps {
+        let max_steps = 48;
+        for step in 1..=max_steps {
             let dist_deg = step as f64 * step_m * meters_to_deg_lat;
-            let cand: Point2D = [fround(mouth_lon + u_lon * dist_deg), fround(mouth_lat + u_lat * dist_deg)];
+            let cand: Point2D = [fround(end_lon + u_lon * dist_deg), fround(end_lat + u_lat * dist_deg)];
             if let Some(found) = try_ocean_exit_candidate(cand) {
                 return Some(found);
             }
         }
 
         if !land_idx.empty {
-            let max_deg = fmg_js::max(1200.0, self.avg_cell_span_meters * 0.15) * meters_to_deg_lat;
-            if let Some(coast) = find_nearest_drawn_coast_point(land_idx, mouth_lon, mouth_lat, max_deg, &meta.bounds) {
+            let max_deg = fmg_js::max(1400.0, self.avg_cell_span_meters * 0.18) * meters_to_deg_lat;
+            if let Some(coast) = find_nearest_drawn_coast_point(land_idx, end_lon, end_lat, max_deg, &meta.bounds) {
                 let [nx, ny] = coast.outward_normal;
-                for dist_m in [65.0, 120.0, 220.0, 400.0] {
+                for dist_m in [65.0, 120.0, 220.0, 400.0, 700.0] {
                     let cand: Point2D =
                         [fround(coast.pt[0] + (nx * dist_m * meters_to_deg_lat) / cos_lat), fround(coast.pt[1] + ny * dist_m * meters_to_deg_lat)];
                     if let Some(found) = try_ocean_exit_candidate(cand) {
@@ -163,7 +231,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         } else {
             let edge = get_shared_voronoi_edge(mesh, mouth_cell, best_mouth_oc);
             let h_pt = pick_safe_harbor_point(state, best_mouth_oc, edge.as_ref());
-            return Some(RiverMouthExit { mouth_cell, mouth_ocean_cell: best_mouth_oc, mouth_sea_pt: h_pt, river_end_idx });
+            return Some(RiverMouthExit { mouth_cell, mouth_ocean_cell: best_mouth_oc, mouth_sea_pt: h_pt, river_end_idx, exit_dir });
         }
         None
     }

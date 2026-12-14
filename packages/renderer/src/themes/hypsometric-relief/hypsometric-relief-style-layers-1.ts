@@ -1,5 +1,5 @@
 // `HYPSOMETRIC_TINT_FRAG`, `HYPSOMETRIC_RELIEF_STYLE_LAYERS_1`.
-import { createCityGroundLayer, createCityWaterLayer } from '../../city-shaders.js';
+import { createCityGroundLayer, createCityRailGroundLayer, createCityWaterLayer } from '../../city-shaders.js';
 import {
   createRiverHydrologyLayers,
   createWaterfallBarLayer,
@@ -12,6 +12,7 @@ const HYPSOMETRIC_RIVER_PALETTE: RiverThemePalette = {
   riverColor: [0.19, 0.43, 0.70, 1.0],
   oceanColor: [0.24, 0.42, 0.64, 1.0],
   lakeColor: [0.32, 0.54, 0.78, 1.0],
+  saltLakeColor: [0.47, 0.73, 0.72, 1.0],
   shallowTint: [0.42, 0.66, 0.82, 1.0],
   gravelBarColor: [0.76, 0.73, 0.65, 1.0],
   waterfallShadowColor: [0.13, 0.31, 0.54, 0.96],
@@ -68,8 +69,9 @@ export const HYPSOMETRIC_RELIEF_STYLE_LAYERS_1: NonNullable<(MapStyleSpec)["laye
     uniforms: {
       u_useCategoryPalette: 0,
       u_useBiomePalette: 0,
+      u_writeOceanAux: 1,
       u_writeLandAux: 0,
-      u_clearLandAux: 1,
+      u_clearLandAux: 0,
       u_fillColor: [0.24, 0.42, 0.64, 1.0],
     },
   },
@@ -238,18 +240,21 @@ export const HYPSOMETRIC_RELIEF_STYLE_LAYERS_1: NonNullable<(MapStyleSpec)["laye
     fragmentShader: RELIEF_HILLSHADE_FRAG,
   },
   createCityGroundLayer(2),
+  createCityRailGroundLayer(2),
   {
     id: 'lakes',
     source: 'lakes',
     primitive: 'polygon',
     stencilMode: 'clear-mask',
     visible: true,
-    opacity: 0.96,
+    opacity: 1.0,
     uniforms: {
       u_useCategoryPalette: 0,
       u_useBiomePalette: 0,
+      u_useLakeSalinity: 1,
       u_clearLandAux: 1,
       u_fillColor: [0.32, 0.54, 0.78, 1.0],
+      u_saltLakeColor: [0.47, 0.73, 0.72, 1.0],
     },
   },
   ...createRiverHydrologyLayers(HYPSOMETRIC_RIVER_PALETTE),

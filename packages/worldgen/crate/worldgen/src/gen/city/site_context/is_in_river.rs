@@ -17,11 +17,60 @@ use crate::gen::terrain_ground::ground_elevation_at;
 use fmg_js::math;
 use std::f64::consts::PI;
 
+fn resolve_dry_land_biome(state: &WorldState, cell_id: usize) -> Biome {
+    let cells = &state.cells;
+    let raw = if cell_id < cells.biome_id.len() {
+        BIOMES.get(cells.biome_id[cell_id] as usize).copied().unwrap_or(Biome::TemperateDeciduousForest)
+    } else {
+        Biome::TemperateDeciduousForest
+    };
+    if !matches!(raw, Biome::Ocean | Biome::Lake) {
+        return raw;
+    }
+    let mesh = &state.mesh;
+    if cell_id < mesh.cell_count as usize && cell_id + 1 < mesh.cell_neighbor_offsets.len() {
+        let sx = mesh.cell_lon[cell_id] as f64;
+        let sy = mesh.cell_lat[cell_id] as f64;
+        let mut best_non_ice: Option<(f64, Biome)> = None;
+        let mut best_any: Option<(f64, Biome)> = None;
+        let mut consider = |nb: usize| {
+            let Some(&bid) = cells.biome_id.get(nb) else { return };
+            let Some(&b) = BIOMES.get(bid as usize) else { return };
+            if matches!(b, Biome::Ocean | Biome::Lake) {
+                return;
+            }
+            let d2 = (mesh.cell_lon[nb] as f64 - sx).powi(2) + (mesh.cell_lat[nb] as f64 - sy).powi(2);
+            if b != Biome::Ice && best_non_ice.is_none_or(|(bd, _)| d2 < bd) {
+                best_non_ice = Some((d2, b));
+            }
+            if best_any.is_none_or(|(bd, _)| d2 < bd) {
+                best_any = Some((d2, b));
+            }
+        };
+        let s0 = mesh.cell_neighbor_offsets[cell_id] as usize;
+        let e0 = mesh.cell_neighbor_offsets[cell_id + 1] as usize;
+        for &nb in &mesh.cell_neighbor_ids[s0..e0] {
+            let nbi = nb as usize;
+            consider(nbi);
+            if nbi + 1 < mesh.cell_neighbor_offsets.len() {
+                let s1 = mesh.cell_neighbor_offsets[nbi] as usize;
+                let e1 = mesh.cell_neighbor_offsets[nbi + 1] as usize;
+                for &nb2 in &mesh.cell_neighbor_ids[s1..e1] {
+                    consider(nb2 as usize);
+                }
+            }
+        }
+        if let Some((_, b)) = best_non_ice.or(best_any) {
+            return b;
+        }
+    }
+    Biome::TemperateDeciduousForest
+}
+
 impl<'a> SiteBuild<'a> {
     /// Part of `buildCitySiteContext`: `meta`, `cells`, `radiusM`, `culture`, `style`, `styleIndex` and what goes with them.
     pub(crate) fn city_site_context_is_in_river(state: &'a WorldState, settlement: &'a Settlement, caches: &'a CityCaches) -> Self {
         let meta = &state.meta;
-        let cells = &state.cells;
         let radius_m = meta.planet_radius_meters;
         let culture = state.cultures.iter().find(|c| c.id == settlement.culture_id);
         let style: ArchitecturalStyle = settlement
@@ -34,11 +83,7 @@ impl<'a> SiteBuild<'a> {
         let style_spec = get_architectural_style_spec(style);
         let palimpsest = resolve_city_palimpsest(state, settlement, style);
         let scale_band = resolve_settlement_scale_band(settlement.population, settlement.administrative_tier);
-        let biome: Biome = if (settlement.cell_id as usize) < cells.biome_id.len() {
-            BIOMES.get(cells.biome_id[settlement.cell_id as usize] as usize).copied().unwrap_or(Biome::TemperateDeciduousForest)
-        } else {
-            Biome::TemperateDeciduousForest
-        };
+        let biome = resolve_dry_land_biome(state, settlement.cell_id as usize);
         let raw_mult = style_spec.tile_anchor.footprint_scale_multiplier;
         // Calibrate city physical span (~3,200 people/km^2 pre-industrial density) while honoring cultural multiplier
         let scale_mult = 1.65 * raw_mult;
@@ -255,6 +300,7 @@ impl<'a> SiteBuild<'a> {
             deflected_rail_corridors: Vec::new(),
             skyport_hub_meters: None,
             skyport_deflect_radius_m: 0.0,
+            spring_sanctuary: None,
         }
     }
 

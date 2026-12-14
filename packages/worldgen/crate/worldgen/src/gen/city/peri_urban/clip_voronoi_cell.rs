@@ -9,41 +9,38 @@ use crate::gen::city::cadastral_fields::{
     clip_poly_outside_wall_segment, clip_polygon_half_plane, inset_convex_poly, polygon_stats,
 };
 use crate::gen::city::geom_helpers::Pt;
-use crate::gen::city::station_layout::on_station_footprint;
 use fmg_js::math;
 use std::f64::consts::PI;
 
 impl PeriUrbanBelt<'_, '_> {
-    /// Gently trims wet shoreline corners inward toward dry ground; returns empty if still wet.
-    /// (`trimPolyToDryLand(poly, marginM = 6)`.)
+    /// Gently trims wet shoreline corners inward toward dry ground using exact stream half-widths
+    /// (unified with `collect_passing_routes` split clearance so narrow streams never carve blank trenches).
     pub fn trim_poly_to_dry_land(&self, poly: Vec<Pt>, margin_m: f64) -> Vec<Pt> {
         if poly.len() < 3 {
             return Vec::new();
         }
-        let ctx = self.ctx;
         let mut cur = poly;
-        for _pass in 0..3 {
+        for _pass in 0..6 {
             let st = polygon_stats(&cur);
-            if !ctx.is_dry(st.cx, st.cy, margin_m) {
+            if !self.is_pt_peri_dry(st.cx, st.cy, margin_m) {
                 return Vec::new();
             }
             let mut wet_idx: Option<usize> = None;
             for (i, v) in cur.iter().enumerate() {
-                if !ctx.is_dry(v[0], v[1], margin_m) {
+                if !self.is_pt_peri_dry(v[0], v[1], margin_m) {
                     wet_idx = Some(i);
                     break;
                 }
             }
             let Some(wet_idx) = wet_idx else { break };
             let wv = cur[wet_idx];
-            // Binary-search the shoreline point between dry centroid and wet vertex, then clip cleanly inland!
             let mut lo = 0.0;
             let mut hi = 1.0;
             for _b in 0..7 {
                 let mid = (lo + hi) * 0.5;
                 let px = st.cx + (wv[0] - st.cx) * mid;
                 let py = st.cy + (wv[1] - st.cy) * mid;
-                if ctx.is_dry(px, py, margin_m + 2.0) {
+                if self.is_pt_peri_dry(px, py, margin_m + 1.5) {
                     lo = mid;
                 } else {
                     hi = mid;
@@ -62,7 +59,7 @@ impl PeriUrbanBelt<'_, '_> {
                 return Vec::new();
             }
         }
-        if self.is_poly_strictly_dry(&cur, margin_m) {
+        if self.is_poly_peri_dry(&cur, margin_m) {
             cur
         } else {
             Vec::new()
@@ -83,7 +80,6 @@ impl PeriUrbanBelt<'_, '_> {
 
     /// One parcel per call (`clipVoronoiCell(ci)`).
     fn clip_voronoi_cell(&mut self, ci: usize) {
-        let ctx = self.ctx;
         let center = self.center;
         let seed = self.voronoi_cells[ci].seed.clone();
         let seed_ang = math::atan2(seed.y - center[1], seed.x - center[0]);
@@ -126,11 +122,11 @@ impl PeriUrbanBelt<'_, '_> {
             return;
         }
 
-        // Split across ALL roads, rivers, and rails preserving BOTH abutting halves!
-        let pieces = split_poly_across_segments(initial, &self.corridor_segs, &self.corridor_split_boxes, 1200.0);
+        // Split across roads and rivers preserving BOTH abutting halves (never rails, for Rail-OFF continuity).
+        let pieces = split_poly_across_segments(initial, &self.corridor_segs, &self.corridor_split_boxes, 850.0);
 
         for (pi, piece) in pieces.into_iter().enumerate() {
-            let dry_raw = self.trim_poly_to_dry_land(piece, 6.0);
+            let dry_raw = self.trim_poly_to_dry_land(piece, 4.5);
             if dry_raw.len() < 3 {
                 continue;
             }
@@ -138,7 +134,7 @@ impl PeriUrbanBelt<'_, '_> {
             if poly.len() < 3 {
                 continue;
             }
-            if !self.is_poly_strictly_dry(&poly, 5.0) {
+            if !self.is_poly_peri_dry(&poly, 4.0) {
                 continue;
             }
             if self.poly_crosses_corridor(&poly) {
@@ -146,13 +142,10 @@ impl PeriUrbanBelt<'_, '_> {
             }
 
             let stats = polygon_stats(&poly);
-            if stats.area < 1800.0 {
+            if stats.area < 950.0 {
                 continue;
             }
-            if stats.area / fmg_js::max(1.0, poly_perimeter(&poly)) < 8.5 {
-                continue;
-            }
-            if on_station_footprint(ctx.station.as_ref(), stats.cx, stats.cy, 12.0, false) {
+            if stats.area / fmg_js::max(1.0, poly_perimeter(&poly)) < 6.2 {
                 continue;
             }
 
@@ -164,13 +157,7 @@ impl PeriUrbanBelt<'_, '_> {
                 continue;
             }
 
-            // Realistic railway geography: reject cramped trackside slivers and flag tight wedges between 2 rail lines!
             let rail_info = self.rail_proximity_info(stats.cx, stats.cy);
-            if rail_info.min_dist < 42.0
-                && (stats.area < 2600.0 || stats.area / fmg_js::max(1.0, poly_perimeter(&poly)) < 10.5)
-            {
-                continue;
-            }
 
             let dist_river = min_dist_to_segs(stats.cx, stats.cy, &self.river_segs);
             let dist_road = min_dist_to_segs(stats.cx, stats.cy, &self.road_segs);
@@ -213,7 +200,7 @@ impl PeriUrbanBelt<'_, '_> {
         self.wants_mine = self.wants_gems || s("ore") > 3.0 || p("ore") > 12.0 || sec("mining") >= 0.16;
         let wants_quarry =
             !self.wants_mine && (s("stone") > 10.0 || sec("quarrying") >= 0.14 || (self.elev >= 450.0 && self.has_bluffs));
-        let wants_salt = !self.wants_mine && !wants_quarry && (s("salt") > 1.5 || p("salt") > 4.0);
+        let wants_salt = !self.wants_mine && !wants_quarry && self.on_coast && (s("salt") > 1.5 || p("salt") > 4.0);
         self.extractive_kind = if self.wants_mine {
             Some(ExtractiveKind::Mine)
         } else if wants_quarry {
@@ -241,12 +228,14 @@ impl PeriUrbanBelt<'_, '_> {
                     } else {
                         -1.2
                     };
-                    let off_highway_bonus = if cell.dist_road >= 75.0 && cell.dist_road <= 280.0 {
-                        1.1
-                    } else if cell.dist_road < 50.0 {
-                        -1.4
+                    // Keep extractive complexes reachable by haul lane (dist_road <= 220 m preferred)
+                    // while still sitting off the trunk highway centerline.
+                    let off_highway_bonus = if cell.dist_road >= 45.0 && cell.dist_road <= 220.0 {
+                        1.4
+                    } else if cell.dist_road < 45.0 {
+                        -0.6
                     } else {
-                        0.2
+                        -1.2
                     };
                     let river_pen = if cell.dist_river < 90.0 { -1.5 } else { 0.0 };
                     let slope_align = if extractive_kind == ExtractiveKind::Salt {

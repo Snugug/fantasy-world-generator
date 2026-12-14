@@ -56,7 +56,7 @@ layout(location = 0) in vec2 a_unitQuad;
 out vec2 v_texUv;
 void main() {
   vec2 texDim = vec2(textureSize(u_terrainTex, 0));
-  v_texUv = (a_unitQuad * (texDim - 2.0) + 1.0) / max(texDim, vec2(2.0));
+  v_texUv = (a_unitQuad * max(texDim - 4.0, vec2(0.0)) + 2.0) / max(texDim, vec2(4.0));
   gl_Position = u_tileMatrix * vec4(a_unitQuad * 4096.0, 0.0, 1.0);
 }
 `;
@@ -74,10 +74,9 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 void main() {
   vec2 texDim = vec2(textureSize(u_terrainTex, 0));
-  float interior = max(texDim.x - 2.0, 1.0);
-  // Neighbour samples on texel centres inside the texture (its skirt included), the slope divided by
-  // their true spacing: at a tile's edge the outer sample would otherwise clamp half a texel short
-  // and the slope read a quarter too gentle, drawing a seam along every tile edge.
+  float interior = max(texDim.x - 4.0, 1.0);
+  // With a 2-texel skirt on every side, tcPx stays in [2.0, texDim - 2.0] so tcPx +- 1.0
+  // stays strictly inside [1.0, texDim - 1.0] (never clamping!) with identical Sobel taps across tile edges.
   vec2 tcPx = v_texUv * texDim;
   float uL = max(tcPx.x - 1.0, 0.5) / texDim.x;
   float uR = min(tcPx.x + 1.0, texDim.x - 0.5) / texDim.x;
@@ -137,10 +136,9 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 void main() {
   vec2 texDim = vec2(textureSize(u_terrainTex, 0));
-  float interior = max(texDim.x - 2.0, 1.0);
-  // Neighbour samples on texel centres inside the texture (its skirt included), the slope divided by
-  // their true spacing: at a tile's edge the outer sample would otherwise clamp half a texel short
-  // and the slope read a quarter too gentle, drawing a seam along every tile edge.
+  float interior = max(texDim.x - 4.0, 1.0);
+  // With a 2-texel skirt on every side, tcPx stays in [2.0, texDim - 2.0] so tcPx +- 1.0
+  // stays strictly inside [1.0, texDim - 1.0] (never clamping!) with identical Sobel taps across tile edges.
   vec2 tcPx = v_texUv * texDim;
   float uL = max(tcPx.x - 1.0, 0.5) / texDim.x;
   float uR = min(tcPx.x + 1.0, texDim.x - 0.5) / texDim.x;
@@ -179,8 +177,9 @@ void main() {
   float flatRef = L1.z * 0.75 + L2.z * 0.25;
   float illum = dot(normal, L1) * 0.75 + dot(normal, L2) * 0.25 - flatRef;
 
-  float shadow = clamp(-illum * 1.65 + slope * 0.75, 0.0, 1.0) * smoothstep(60.0, 520.0, h);
-  float highlight = clamp(illum * 1.45, 0.0, 1.0) * smoothstep(180.0, 950.0, h) * smoothstep(0.03, 0.22, slope);
+  float cliffGate = smoothstep(0.08, 0.35, slope);
+  float shadow = clamp(-illum * 1.65 + slope * 0.75, 0.0, 1.0) * max(smoothstep(60.0, 520.0, h), cliffGate);
+  float highlight = clamp(illum * 1.45, 0.0, 1.0) * max(smoothstep(180.0, 950.0, h), cliffGate) * smoothstep(0.03, 0.22, slope);
   float alpine = smoothstep(2450.0, 3250.0, h) * 0.38;
 
   vec3 shadowCol = vec3(0.055, 0.075, 0.110);
@@ -222,11 +221,11 @@ void main() {
   vec4 aux = texture(u_sceneAuxTex, v_uv);
   vec3 col = scene.rgb;
 
-  // Gate bathymetric coastal shelf inside map bounds (aux.a > 0.5) with C1-smooth estuary blend (aux.g < 0.98)
-  if (aux.a > 0.5 && aux.g < 0.98) {
-    float waterWeight = 1.0 - smoothstep(0.05, 0.95, aux.g);
-    float bgMatch = (1.0 - smoothstep(0.05, 0.24, length(col - u_oceanBgColor))) * waterWeight;
-    if (bgMatch > 0.01) {
+  // Gate bathymetric coastal shelf strictly on open ocean pixels (aux.a > 0.5 && aux.r > 0.5):
+  // river water, river mouths, and lakes all have aux.r == 0.0 so zero milky-cyan peak or lake wash can occur!
+  if (aux.a > 0.5 && aux.r > 0.5) {
+    float oceanWeight = smoothstep(0.5, 0.95, aux.r);
+    if (oceanWeight > 0.01) {
       float dpr = max(u_pixelRatio, 1.0);
       vec2 px = 1.0 / max(u_viewportSize, vec2(1.0));
 
@@ -249,7 +248,7 @@ void main() {
       shelfCol = mix(shelfCol, innerCol, innerBand * 0.58);
       shelfCol = mix(shelfCol, vec3(0.78, 0.90, 0.97), smoothstep(0.18, 0.55, field) * 0.25);
 
-      col = mix(col, shelfCol, bgMatch);
+      col = mix(col, shelfCol, oceanWeight);
     }
   }
 

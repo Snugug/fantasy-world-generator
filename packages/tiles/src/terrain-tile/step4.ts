@@ -4,6 +4,8 @@ import type { TerrainFieldTileLoadTri } from './load-tri.js';
 import type { TerrainFieldTileLonOfCol } from './lon-of-col.js';
 import type { TerrainFieldTileTryWalkTri } from './try-walk-tri.js';
 import {
+  applyWaterfallEscarpmentElevation,
+  collectTileWaterfallEscarpments,
   filterGroundCandidatesForBox,
   groundCandidatesOf,
   smoothGroundElevationWithCandidates,
@@ -15,17 +17,22 @@ export function terrainFieldTileStep4(
   args: BuildTerrainFieldTileArgs, lonOfColPart: TerrainFieldTileLonOfCol, loadTriPart: TerrainFieldTileLoadTri,
   tryWalkTriPart: TerrainFieldTileTryWalkTri,
 ) {
-  const { state } = args;
-  const { decayCutoff, kd, latOfRow, lonOfCol, maxLat, maxLon, minLat, minLon, out, terrain } = lonOfColPart;
+  const { coord, state } = args;
+  const { decayCutoff, kd, latOfRow, lonOfCol, maxLat, maxLon, minLat, minLon, out, terrain, tileMaxLat, tileMaxLon, tileMinLat, tileMinLon } = lonOfColPart;
   const {
     avgSpacing, candTable, cellElev, cellLat, cellLon, curTri, delaunay, elev, fullyInside, gradLat, gradLon, ground, hitWa, hitWb,
     hitWc, invDecayScale, landEdgeMaxDist, lastCell, loadTri, minHalfDistSq, precip, pts, qBoxMaxLat, qBoxMaxLon, qBoxMinLat, qBoxMinLon,
     realCellCount, siteStartTri, tValid, ta, tax, tay, tb, tc, temp, tileCandMap, tinvDen, tpa, tpb, tpc, triCount, tta, ttb, ttc, tv0x,
     tv0y, tv1x, tv1y,
   } = loadTriPart;
+  const tileEscarpments =
+    coord.z >= 7
+      ? collectTileWaterfallEscarpments(state, tileMinLon, tileMaxLon, tileMinLat, tileMaxLat, ground)
+      : [];
+  const hasEscarpments = tileEscarpments.length > 0;
   const { lastCandCell, lastCandElev, lastCandLat, lastCandLon, lastCandObj, rowStartCell, rowStartTri, tryWalkTri } = tryWalkTriPart;
-  // Row/col 1..256 cover [0..1] inside tile at texel centers ((i - 0.5) / 256).
-  // Row/col 0 samples (-0.5 / 256) == neighbor tile's col 256 ((255.5 / 256) - 1), guaranteeing exact skirt equality!
+  // Row/col 2..257 cover [0..1] inside tile at texel centers ((i - 1.5) / 256).
+  // Row/col 0..1 sample (-1.5..-0.5 / 256) == neighbor tile's col 256..257, giving a full 2-texel Sobel skirt!
   for (let row = 0; row < TERRAIN_TILE_SIZE; row++) {
     const lat = latOfRow[row]!;
     const dyOut = fullyInside ? 0 : Math.max(0, minLat - lat, lat - maxLat);
@@ -114,7 +121,10 @@ export function terrainFieldTileStep4(
             if (dx * dx + dy * dy < 1e-11) exactCell = tc.now;
           }
           if (exactCell >= 0) {
-            const h = elev[exactCell]!;
+            let h = elev[exactCell]!;
+            if (hasEscarpments) {
+              h = applyWaterfallEscarpmentElevation(h, tileEscarpments, lon, lat);
+            }
             out[base] = h;
             out[base + 1] = precip[exactCell]!;
             out[base + 2] = temp[exactCell]!;
@@ -229,6 +239,8 @@ export function terrainFieldTileStep4(
         finalElev = finalElev + (-2400 - finalElev) * abyssMix;
         finalPrecip = finalPrecip + (400 - finalPrecip) * abyssMix;
         finalTemp = finalTemp + (12 - finalTemp) * abyssMix;
+      } else if (hasEscarpments) {
+        finalElev = applyWaterfallEscarpmentElevation(finalElev, tileEscarpments, lon, lat);
       }
 
       out[base] = finalElev;

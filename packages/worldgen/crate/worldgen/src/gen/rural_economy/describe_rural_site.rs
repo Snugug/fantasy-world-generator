@@ -105,9 +105,11 @@ pub fn describe_rural_site(
             }
         }
         RuralSiteKind::Watermill => {
+            let is_wooded = super::resolve_mine_deposit::FOREST_BIOMES.contains(&biome);
+            let is_arid_or_barren = matches!(biome, Biome::Desert | Biome::Tundra | Biome::Alpine | Biome::Ice);
             let fulling = roll < 0.24;
-            let paper = !fulling && roll < 0.48;
-            let saw = !fulling && !paper && biome.as_str().contains("forest") && roll < 0.72;
+            let paper = !fulling && !is_arid_or_barren && roll < 0.48;
+            let saw = !fulling && !paper && is_wooded && roll < 0.72;
             SiteDescriptor {
                 specialty: if fulling {
                     "Wool Cloth"

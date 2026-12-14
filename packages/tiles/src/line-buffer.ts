@@ -148,15 +148,18 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
         let hasPrev = false;
         let dpX = 0;
         let dpY = 0;
+        let lenPrev = Infinity;
         let hasNext = false;
         let dnX = 0;
         let dnY = 0;
+        let lenNext = Infinity;
 
         if (i > 0) {
           const prev = pts[i - 1]!;
           const dx = cx - prev[0];
           const dy = cy - prev[1];
           const l = Math.sqrt(dx * dx + dy * dy);
+          lenPrev = l;
           distAlong += l;
           const invL = l > 0 ? 1 / l : 1;
           dpX = dx * invL;
@@ -168,6 +171,7 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
           const dx = next[0] - cx;
           const dy = next[1] - cy;
           const l = Math.sqrt(dx * dx + dy * dy);
+          lenNext = l;
           const invL = l > 0 ? 1 / l : 1;
           dnX = dx * invL;
           dnY = dy * invL;
@@ -189,8 +193,10 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
         }
 
         const dirDot = hasPrev && hasNext ? dpX * dnX + dpY * dnY : 1;
-        // Smooth 2-segment rounded outer-bend join for sharp tapered river bends (> 25 deg).
-        if (isTaperedRiver && hasPrev && hasNext && dirDot < 0.906) {
+        const minSegLen = Math.min(lenPrev, lenNext);
+        // Apply fold-free bevel / 2-segment round joins to ALL polyline layers whenever turning > 25 deg
+        // (or on dense fractal segments < 12 tu where sharp miters would fold into bowtie quads!).
+        if (hasPrev && hasNext && (dirDot < 0.906 || (minSegLen < 12 && dirDot < 0.995))) {
           const n1x = -dpY;
           const n1y = dpX;
           const n2x = -dnY;
@@ -205,40 +211,68 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
             nmx /= nmLen;
             nmy /= nmLen;
           }
-          const miterDot = Math.max(0.55, nmx * n1x + nmy * n1y);
-          const innerScale = Math.min(1.8, 1 / miterDot);
-          const inX = nmx * innerScale;
-          const inY = nmy * innerScale;
           const cross = dpX * dnY - dpY * dnX;
+          // On short segments (e.g. dense fractal lake rings at z8..z9) or acute reversals,
+          // disconnect incoming/outgoing quads at perpendicular normals with a center-anchored round
+          // fan so extruded triangles can NEVER invert into bowties at any line width.
+          const useCenterBevel = minSegLen < 16 || dirDot <= -0.25;
 
-          if (cross > 0) {
-            // CCW turn: right (+n) is inner corner, left (-n) is outer bend
-            const vIn = emitVertex(cx, cy, inX, inY, distAlong, 1, vertexScalarA, vertexScalarB);
-            const vOut1 = emitVertex(cx, cy, -n1x, -n1y, distAlong, -1, vertexScalarA, vertexScalarB);
-            const vOutM = emitVertex(cx, cy, -nmx, -nmy, distAlong, -1, vertexScalarA, vertexScalarB);
-            const vOut2 = emitVertex(cx, cy, -n2x, -n2y, distAlong, -1, vertexScalarA, vertexScalarB);
+          if (useCenterBevel) {
+            const vL1 = emitVertex(cx, cy, -n1x, -n1y, distAlong, -1, vertexScalarA, vertexScalarB);
+            const vR1 = emitVertex(cx, cy, n1x, n1y, distAlong, 1, vertexScalarA, vertexScalarB);
             if (prevLeftV >= 0) {
-              pushTri(prevLeftV, prevRightV, vOut1);
-              pushTri(prevRightV, vIn, vOut1);
+              pushTri(prevLeftV, prevRightV, vL1);
+              pushTri(prevRightV, vR1, vL1);
             }
-            pushTri(vOut1, vIn, vOutM);
-            pushTri(vOutM, vIn, vOut2);
-            prevLeftV = vOut2;
-            prevRightV = vIn;
+            const vC = emitVertex(cx, cy, 0, 0, distAlong, 0, vertexScalarA, vertexScalarB);
+            const vL2 = emitVertex(cx, cy, -n2x, -n2y, distAlong, -1, vertexScalarA, vertexScalarB);
+            const vR2 = emitVertex(cx, cy, n2x, n2y, distAlong, 1, vertexScalarA, vertexScalarB);
+            if (cross > 0) {
+              const vOutM = emitVertex(cx, cy, -nmx, -nmy, distAlong, -1, vertexScalarA, vertexScalarB);
+              pushTri(vL1, vC, vOutM);
+              pushTri(vOutM, vC, vL2);
+            } else {
+              const vOutM = emitVertex(cx, cy, nmx, nmy, distAlong, 1, vertexScalarA, vertexScalarB);
+              pushTri(vC, vR1, vOutM);
+              pushTri(vC, vOutM, vR2);
+            }
+            prevLeftV = vL2;
+            prevRightV = vR2;
           } else {
-            // CW turn: left (-n) is inner corner, right (+n) is outer bend
-            const vIn = emitVertex(cx, cy, -inX, -inY, distAlong, -1, vertexScalarA, vertexScalarB);
-            const vOut1 = emitVertex(cx, cy, n1x, n1y, distAlong, 1, vertexScalarA, vertexScalarB);
-            const vOutM = emitVertex(cx, cy, nmx, nmy, distAlong, 1, vertexScalarA, vertexScalarB);
-            const vOut2 = emitVertex(cx, cy, n2x, n2y, distAlong, 1, vertexScalarA, vertexScalarB);
-            if (prevLeftV >= 0) {
-              pushTri(prevLeftV, prevRightV, vIn);
-              pushTri(prevRightV, vOut1, vIn);
+            const miterDot = Math.max(0.55, nmx * n1x + nmy * n1y);
+            const innerScale = Math.min(1.4, 1 / miterDot);
+            const inX = nmx * innerScale;
+            const inY = nmy * innerScale;
+
+            if (cross > 0) {
+              // CCW turn: right (+n) is inner corner, left (-n) is outer bend
+              const vIn = emitVertex(cx, cy, inX, inY, distAlong, 1, vertexScalarA, vertexScalarB);
+              const vOut1 = emitVertex(cx, cy, -n1x, -n1y, distAlong, -1, vertexScalarA, vertexScalarB);
+              const vOutM = emitVertex(cx, cy, -nmx, -nmy, distAlong, -1, vertexScalarA, vertexScalarB);
+              const vOut2 = emitVertex(cx, cy, -n2x, -n2y, distAlong, -1, vertexScalarA, vertexScalarB);
+              if (prevLeftV >= 0) {
+                pushTri(prevLeftV, prevRightV, vOut1);
+                pushTri(prevRightV, vIn, vOut1);
+              }
+              pushTri(vOut1, vIn, vOutM);
+              pushTri(vOutM, vIn, vOut2);
+              prevLeftV = vOut2;
+              prevRightV = vIn;
+            } else {
+              // CW turn: left (-n) is inner corner, right (+n) is outer bend
+              const vIn = emitVertex(cx, cy, -inX, -inY, distAlong, -1, vertexScalarA, vertexScalarB);
+              const vOut1 = emitVertex(cx, cy, n1x, n1y, distAlong, 1, vertexScalarA, vertexScalarB);
+              const vOutM = emitVertex(cx, cy, nmx, nmy, distAlong, 1, vertexScalarA, vertexScalarB);
+              const vOut2 = emitVertex(cx, cy, n2x, n2y, distAlong, 1, vertexScalarA, vertexScalarB);
+              if (prevLeftV >= 0) {
+                pushTri(prevLeftV, prevRightV, vIn);
+                pushTri(prevRightV, vOut1, vIn);
+              }
+              pushTri(vIn, vOut1, vOutM);
+              pushTri(vIn, vOutM, vOut2);
+              prevLeftV = vIn;
+              prevRightV = vOut2;
             }
-            pushTri(vIn, vOut1, vOutM);
-            pushTri(vIn, vOutM, vOut2);
-            prevLeftV = vIn;
-            prevRightV = vOut2;
           }
           continue;
         }

@@ -8,6 +8,7 @@ pub mod build_landmark_parts;
 pub mod core_kinds;
 pub mod is_blocked_spot;
 pub mod landmark_parts_part2;
+pub mod landmarks_init;
 pub mod parts_2;
 pub mod parts;
 pub mod place_city_landmarks_args;

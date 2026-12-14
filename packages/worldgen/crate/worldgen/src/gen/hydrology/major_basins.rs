@@ -1,11 +1,12 @@
 //! Port of packages/generator/src/hydrology/major-basins.ts.
 
+use super::coastal_breach::breach_shallow_coastal_rims;
 use super::extract_contour_polygons::flood_fill_ocean;
+use super::extract_lake_contours::select_geomorphic_lakes;
 use super::fractal_displace_chain::clamp;
 use crate::core::{create_prng, derive_seed, Prng, Waterbody, WaterbodyKind, WorldState, PIN_ELEVATION};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::noise::create_noise_2d;
-use fmg_js::sort::v8_sort_copy;
 use fmg_js::{max, round};
 
 #[derive(Clone, Debug)]
@@ -48,8 +49,13 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
     cells.runoff_flux.fill(0.0);
     // 1. Flood-fill boundary-connected ocean (waterbodyId = 0)
     flood_fill_ocean(mesh, cells);
-    let waterbodies: Vec<Waterbody> =
-        vec![Waterbody { id: 0, kind: WaterbodyKind::Ocean, surface_elevation_meters: 0.0, polygon_rings: Vec::new() }];
+    let waterbodies: Vec<Waterbody> = vec![Waterbody {
+        id: 0,
+        kind: WaterbodyKind::Ocean,
+        name: None,
+        surface_elevation_meters: 0.0,
+        polygon_rings: Vec::new(),
+    }];
     // 2. Barnes (2014) Two-Queue Priority-Flood with 0..0.35m 2D FBM micro-relief
     let b = &meta.bounds;
     let span_lon = max(1e-6, b.max_lon - b.min_lon);
@@ -69,6 +75,7 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
             work_elev[c] = cells.elevation_meters[c] as f64 + fbm_tie;
         }
     }
+    breach_shallow_coastal_rims(mesh, cells, &mut work_elev);
     let tie_of = |c: usize| (relief_noise.fbm(norm_x[c] as f64 * 4.7 - 3.1, norm_y[c] as f64 * 4.7 + 2.9, 2) + 1.0) * 1e-4;
     let mut filled = vec![0f64; n];
     let mut flood_parent = vec![-1i32; n];
@@ -78,6 +85,7 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
     let mut pit_head = 0;
     let mut pit_tail = 0;
     let mut ocean_seed_count = 0;
+    let boundary_open = crate::gen::topology::is_boundary_open(meta.params.template);
     for c in 0..n {
         if cells.waterbody_id[c] == 0 {
             let tie = tie_of(c);
@@ -85,6 +93,13 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
             visited[c] = 1;
             open_heap.push(c as u32, filled[c]);
             ocean_seed_count += 1;
+        } else if boundary_open && mesh.cell_boundary_flags[c] == 1 {
+            // Boundary-open templates (Mediterranean, OldWorld, etc.) drain off the map frame
+            // instead of ponding against the 90-degree rectangular map border.
+            let tie = tie_of(c);
+            filled[c] = work_elev[c] + tie;
+            visited[c] = 1;
+            open_heap.push(c as u32, filled[c]);
         }
     }
     let mut endorheic_sink_cells: Vec<usize> = Vec::new();
@@ -259,29 +274,8 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
         }
         basins.push(BasinComponent { cell_ids, max_depth, surface_elev, min_filled });
     }
-    // Cap individual lakes to realistic continental lake sizes (~4..24 cells on a 32k mesh,
-    // never 90-120+ cell inland seas that bisect continents). Larger depressions are filled to
-    // their spill elevation so natural continental river valleys drain across those lowlands.
-    let max_allowed_lake_cells = clamp(round(n as f64 * 0.00075), 10.0, 24.0) as usize;
-    let mut major: Vec<usize> = (0..basins.len())
-        .filter(|&i| {
-            let b = &basins[i];
-            let count = b.cell_ids.len();
-            count <= max_allowed_lake_cells
-                && ((count >= 4 && b.max_depth >= 16.0) || (count >= 7 && b.max_depth >= 9.0))
-        })
-        .collect();
-    v8_sort_copy(&mut major, |a, b| {
-        let (ba, bb) = (&basins[a], &basins[b]);
-        // Favor well-formed moderate basins across lowlands and foothills that collect real
-        // river catchments rather than tiny summit pits or sprawling shallow puddles.
-        let score = |x: &BasinComponent| {
-            let elev_pref = if x.surface_elev < 1200.0 { 1.35 } else { 0.85 };
-            (x.cell_ids.len().min(20) as f64).powf(0.85) * x.max_depth.sqrt() * elev_pref
-        };
-        score(bb) - score(ba)
-    });
-    major.truncate(if !endorheic_sink_cells.is_empty() { 9 } else { 10 });
+    let max_lakes = if !endorheic_sink_cells.is_empty() { 9 } else { 10 };
+    let major = select_geomorphic_lakes(meta, mesh, cells, &filled, &flood_parent, &basins, max_lakes);
     let mut kept = vec![false; basins.len()];
     for &i in &major {
         kept[i] = true;

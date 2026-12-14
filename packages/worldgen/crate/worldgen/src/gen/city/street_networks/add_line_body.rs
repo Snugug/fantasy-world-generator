@@ -44,6 +44,16 @@ impl StreetNetworkState {
     /// `insideEnv`.
     #[inline]
     fn alb_inside_env(&self, ctx: &CitySiteContext, clip_to_city: bool, x: f64, y: f64) -> bool {
+        if !ctx.is_on_allowed_bank(x, y) {
+            return false;
+        }
+        if let Some(sp) = ctx.spring_sanctuary {
+            let sdx = x - sp.center[0];
+            let sdy = y - sp.center[1];
+            if sdx * sdx + sdy * sdy < sp.exclusion_radius_m * sp.exclusion_radius_m {
+                return false;
+            }
+        }
         if !clip_to_city || ctx.dry_envelope.len() < 3 {
             return true;
         }
@@ -105,7 +115,7 @@ impl StreetNetworkState {
         let allow_bridge = check_water
             && ctx.has_rivers()
             && (tier == T::Arterial || tier == T::Secondary || tier == T::Causeway || tier == T::CanopyWalk);
-        let has_water_hazard = check_water && (ctx.has_ocean_or_lake_water || ctx.has_rivers());
+        let has_water_hazard = check_water && (ctx.has_ocean_or_lake_water || ctx.has_rivers() || ctx.spring_sanctuary.is_some());
         if !has_water_hazard && !clip_to_city && !check_rail {
             self.raw_lines.push(raw_line(tier, pts, width_m));
             return;
@@ -241,7 +251,10 @@ impl StreetNetworkState {
                         }
                         let bank_a_len = polyline_length(&run);
                         self.alb_finalize_run(ctx, tier, width_m, &mut run, &mut active_bank_b_bridge);
-                        if allow_bridge && in_env && in_river && !in_ocean && bank_a_len >= 6.0 {
+                        // Initiate a river crossing ONLY when actually entering strict interior river water
+                        // (not merely grazing the 0.5 m bank margin!).
+                        let strict_in_river = in_river && ctx.is_in_river(px, py, 0.0);
+                        if allow_bridge && in_env && strict_in_river && !in_ocean && bank_a_len >= 6.0 {
                             crossing = Some((p_exit, bank_a_len));
                         } else {
                             crossing = None;

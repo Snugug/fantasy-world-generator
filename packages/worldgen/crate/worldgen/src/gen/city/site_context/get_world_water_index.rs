@@ -6,6 +6,7 @@
 //! (`queries`, the caches' contents) but must not change the public ones.
 
 use super::is_in_river::SiteQueries;
+use super::spring_sanctuary::SpringSanctuary;
 use crate::core::{
     ArchitecturalStyle, Biome, CityTransitHubs, LandRouteSurface, Settlement, SettlementScaleBand, WaterbodyKind, WorldState,
 };
@@ -185,6 +186,9 @@ pub struct LocalRiverRun {
     pub name: String,
     pub pts: Vec<Pt>,
     pub half_width_m: f64,
+    pub half_widths_m: Vec<f64>,
+    pub mouth_blends: Vec<f64>,
+    pub seg_covered_by_poly: Vec<bool>,
     pub discharge: f64,
     pub bbox: [f64; 4],
 }
@@ -277,6 +281,7 @@ pub struct CitySiteContext<'a> {
     pub contour_angle_rad: f64,
     pub all_dry: bool,
     pub has_ocean_or_lake_water: bool,
+    pub spring_sanctuary: Option<SpringSanctuary>,
     /// What the TS closures `isInOceanOrLake`, `isInRiver`, `isInsideEnvelope`, `sampleElevation` capture.
     pub(crate) queries: SiteQueries,
 }
@@ -294,19 +299,36 @@ impl CitySiteContext<'_> {
     pub fn box_near_river(&self, min_x: f64, min_y: f64, max_x: f64, max_y: f64, extra_margin_m: f64) -> bool {
         self.queries.box_near_river(min_x, min_y, max_x, max_y, extra_margin_m)
     }
-    /// `isInRiver(x, y, extraMarginM = 0)`: pass `0.0` where the TS omits it.
     #[inline]
     pub fn is_in_river(&self, x: f64, y: f64, extra_margin_m: f64) -> bool {
         self.queries.is_in_river(x, y, extra_margin_m)
     }
-    /// `isInWater(x, y, extraMarginM = 0)`.
+    #[inline]
+    pub fn is_in_river_exact(&self, x: f64, y: f64, extra_margin_m: f64) -> bool {
+        self.queries.is_in_river_exact(x, y, extra_margin_m)
+    }
+    #[inline]
+    pub fn is_on_allowed_bank(&self, x: f64, y: f64) -> bool {
+        self.queries.is_on_allowed_bank(x, y)
+    }
+    #[inline]
+    pub fn is_single_bank_estuary(&self) -> bool {
+        self.queries.is_single_bank_estuary()
+    }
+    #[inline]
+    pub fn bank_grid(&self) -> Option<&super::bank_topology::BankMaskGrid> {
+        self.queries.bank_grid.as_ref()
+    }
     #[inline]
     pub fn is_in_water(&self, x: f64, y: f64, extra_margin_m: f64) -> bool {
         self.is_in_ocean_or_lake(x, y) || self.is_in_river(x, y, extra_margin_m)
     }
-    /// `isDry(x, y, extraMarginM = 0)`.
     #[inline]
     pub fn is_dry(&self, x: f64, y: f64, extra_margin_m: f64) -> bool {
+        !self.is_in_water(x, y, extra_margin_m) && self.is_on_allowed_bank(x, y)
+    }
+    #[inline]
+    pub fn is_dry_any_bank(&self, x: f64, y: f64, extra_margin_m: f64) -> bool {
         !self.is_in_water(x, y, extra_margin_m)
     }
     #[inline]

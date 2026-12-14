@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { getRiverPeakWidthMeters, haversineMeters, type River, type WorldState } from '@fantasy-maps/core';
+import {
+  computeGroundField,
+  getRiverPeakWidthMeters,
+  haversineMeters,
+  smoothGroundElevation,
+  type River,
+  type WorldState,
+} from '@fantasy-maps/core';
 import { generateWorld, synthesizeSettlementGeometry } from '../src/index.js';
 
 function segmentTurnStats(river: River, planetRadiusM: number) {
@@ -297,7 +304,9 @@ describe('realistic meandering, branching, deltaic, estuarine, and waterfall riv
       expect(cells).toBeLessThanOrEqual(24);
     }
 
-    // 3. Every waterfall sits on a genuine Voronoi elevation drop and is ordered upstream -> downstream
+    // 3. Every waterfall sits on a genuine continuous incised terrain drop (matching its 4-regime kind)
+    //    and is ordered upstream -> downstream along its river
+    const groundField = computeGroundField(world);
     const nearestCellEuclid = (lon: number, lat: number) => {
       let best = 0;
       let bestD = Infinity;
@@ -307,14 +316,57 @@ describe('realistic meandering, branching, deltaic, estuarine, and waterfall riv
       }
       return best;
     };
+    const sampleGround = (lon: number, lat: number) =>
+      smoothGroundElevation(world, groundField, nearestCellEuclid(lon, lat), lon, lat);
+    const lastVertByRiver = new Map<number, number>();
     for (const wf of world.waterfalls ?? []) {
       const rv = world.rivers.find((r) => r.id === wf.riverId)!;
       const n = rv.coordinates.length >> 1;
-      const upIdx = Math.max(0, wf.vertexIndex - 2);
-      const dnIdx = Math.min(n - 1, wf.vertexIndex + 2);
-      const upElev = world.cells.elevationMeters[nearestCellEuclid(rv.coordinates[upIdx * 2]!, rv.coordinates[upIdx * 2 + 1]!)]!;
-      const dnElev = world.cells.elevationMeters[nearestCellEuclid(rv.coordinates[dnIdx * 2]!, rv.coordinates[dnIdx * 2 + 1]!)]!;
-      expect(upElev - dnElev).toBeGreaterThanOrEqual(24);
+      const vi = wf.vertexIndex;
+      const prevVi = lastVertByRiver.get(wf.riverId);
+      if (prevVi !== undefined) {
+        expect(vi).toBeGreaterThan(prevVi);
+      }
+      lastVertByRiver.set(wf.riverId, vi);
+
+      // Strictly downhill locally across the knickpoint crest
+      const upIdx = Math.max(0, vi - 2);
+      const dnIdx = Math.min(n - 1, vi + 2);
+      const localUp = sampleGround(rv.coordinates[upIdx * 2]!, rv.coordinates[upIdx * 2 + 1]!);
+      const localDn = sampleGround(rv.coordinates[dnIdx * 2]!, rv.coordinates[dnIdx * 2 + 1]!);
+      expect(localUp).toBeGreaterThan(localDn);
+
+      // Continuous incised-profile drop over the ±1600 m knickpoint window meets per-regime physical floors
+      let lo = vi;
+      let accUp = 0;
+      while (lo > 0 && accUp < 1600) {
+        accUp += haversineMeters(
+          rv.coordinates[(lo - 1) * 2]!,
+          rv.coordinates[(lo - 1) * 2 + 1]!,
+          rv.coordinates[lo * 2]!,
+          rv.coordinates[lo * 2 + 1]!,
+          world.meta.planetRadiusMeters,
+        );
+        lo--;
+      }
+      let hi = vi;
+      let accDn = 0;
+      while (hi + 1 < n && accDn < 1600) {
+        accDn += haversineMeters(
+          rv.coordinates[hi * 2]!,
+          rv.coordinates[hi * 2 + 1]!,
+          rv.coordinates[(hi + 1) * 2]!,
+          rv.coordinates[(hi + 1) * 2 + 1]!,
+          world.meta.planetRadiusMeters,
+        );
+        hi++;
+      }
+      const contDrop =
+        sampleGround(rv.coordinates[lo * 2]!, rv.coordinates[lo * 2 + 1]!) -
+        sampleGround(rv.coordinates[hi * 2]!, rv.coordinates[hi * 2 + 1]!);
+      const minDropForKind =
+        wf.kind === 'plunge' ? 24 : wf.kind === 'cascade' || wf.kind === 'cataract' ? 14 : 8;
+      expect(contDrop).toBeGreaterThanOrEqual(minDropForKind);
     }
 
     // 4. Watermills never sit on headwater spring sources

@@ -5,7 +5,16 @@ import { terrainFieldTileLoadTri } from './load-tri.js';
 import { terrainFieldTileLonOfCol } from './lon-of-col.js';
 import { terrainFieldTileStep4 } from './step4.js';
 import { terrainFieldTileTryWalkTri } from './try-walk-tri.js';
-import { filterGroundCandidatesForBox, findSurfaceTriangle, groundCandidatesOf, type TileCoord, type WorldState } from '@fantasy-maps/core';
+import {
+  applyCoastalShelfElevation,
+  applyWaterfallEscarpmentElevation,
+  collectTileWaterfallEscarpments,
+  filterGroundCandidatesForBox,
+  findSurfaceTriangle,
+  groundCandidatesOf,
+  type TileCoord,
+  type WorldState,
+} from '@fantasy-maps/core';
 
 export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Float32Array {
   const args: BuildTerrainFieldTileArgs = { state, coord };
@@ -26,10 +35,15 @@ export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Floa
     ta, tax, tay, tb, tc, tinvDen, tpa, tpb, tpc, triCount, tta, ttb, ttc, tv0x, tv0y, tv1x, tv1y,
   } = loadTriPart;
   const { latOfRow, lonOfCol, terrain, tileMaxLat, tileMaxLon, tileMinLat, tileMinLon } = lonOfColPart;
+  const tileEscarpments =
+    coord.z >= 7
+      ? collectTileWaterfallEscarpments(state, tileMinLon, tileMaxLon, tileMinLat, tileMaxLat, ground)
+      : [];
+  const hasEscarpments = tileEscarpments.length > 0;
   // Convexity fast path for interior high-zoom tiles (z >= 8):
   // Both Voronoi cells and Delaunay triangles are convex, so if all 4 tile corners share the
   // exact same enclosing triangle and nearest real cell (and none of the triangle's 3 vertices
-  // falls inside the tile), every single pixel in the 258x258 tile has the same triangle & cell!
+  // falls inside the tile), every single pixel in the 260x260 tile has the same triangle & cell!
   if (fullyInside && coord.z >= 8 && triCount > 0) {
     const c00 = delaunay.find(tileMinLon, tileMinLat, lastCell.now);
     if (c00 < realCellCount) {
@@ -148,17 +162,10 @@ export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Floa
                   }
                 }
                 if (!exactHit && wSum > 0) {
-                  const raw = hSum / wSum;
-                  const landShare = landW / wSum;
-                  if (landShare <= 0.3) {
-                    finalElev = raw;
-                  } else {
-                    const landAvg = landW > 0 ? landH / landW : 0;
-                    const coastalFloor = landShare > 0.42 ? landAvg * ((landShare - 0.42) / 0.58) : 0;
-                    const u = Math.max(0, Math.min(1, (landShare - 0.3) / 0.16));
-                    const shelfBlend = u * u * (3 - 2 * u);
-                    finalElev = raw + (Math.max(coastalFloor, raw) - raw) * shelfBlend;
-                  }
+                  finalElev = applyCoastalShelfElevation(hSum / wSum, landW, landH, wSum);
+                }
+                if (hasEscarpments) {
+                  finalElev = applyWaterfallEscarpmentElevation(finalElev, tileEscarpments, lon, lat);
                 }
 
                 out[base] = finalElev;

@@ -60,6 +60,7 @@ impl<'a, 's> PeriUrbanBelt<'a, 's> {
             water_lines: Vec::new(),
             enclosures: Vec::new(),
             peri_buildings: Vec::new(),
+            haul_streets: Vec::new(),
             fence_mat: WallMaterial::LivingThorn,
             ward_id: String::new(),
             g_id: 0,

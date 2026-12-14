@@ -1,6 +1,7 @@
 import { tileKey } from '../tile-cache.js';
 import { AUX_CLEAR_ZERO, type GpuTileEntry } from './extract-symbol-boxes.js';
 import type { MapRendererRenderFrameArgs } from './map-renderer-render-frame-args.js';
+import { mapRendererResolveMrtFramebuffer } from './mrt-framebuffer.js';
 import type { TileCoord } from '@fantasy-maps/core';
 
 export interface PreparedSlot {
@@ -79,7 +80,7 @@ export function mapRendererRenderFrameGetTileMat(args: MapRendererRenderFrameArg
   const activePostPasses = (self.style.postProcess ?? []).filter((p) => p.enabled !== false);
   if (activePostPasses.length > 0) {
     self.ensureMrtFramebuffer(width, height);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, self.mrtFbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, self.mrtMsaaFbo ?? self.mrtFbo);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
   } else {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -94,7 +95,11 @@ export function mapRendererRenderFrameGetTileMat(args: MapRendererRenderFrameArg
     gl.clearBufferfv?.(gl.COLOR ?? 0x1800, 1, AUX_CLEAR_ZERO);
   }
   gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  if (typeof gl.blendFuncSeparate === 'function') {
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE ?? 1, gl.ONE_MINUS_SRC_ALPHA);
+  } else {
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  }
   const cosLat = Math.max(0.15, Math.cos((self.camera.centerLat * Math.PI) / 180));
   const pxPerMeter =
     (512 * 2 ** self.camera.zoom) / (2 * Math.PI * self.planetRadiusMeters * cosLat);
@@ -168,30 +173,57 @@ export function mapRendererRenderFrameGetTileMat(args: MapRendererRenderFrameArg
       gl.bindTexture(gl.TEXTURE_2D, self.glyphAtlasTex);
       gl.uniform1i(self.getUniformLocationCached(prog, 'u_glyphAtlasTex'), 0);
 
-      gl.disable?.(scissorCap);
-      for (let i = 0; i < resolvedSymbols.length; i++) {
-        const { coord, gpu, mat } = resolvedSymbols[i]!;
-        const mesh = gpu.symbols.get(layer.source);
-        if (!mesh) continue;
-        gl.uniformMatrix4fv(uTileMatrixLoc, false, mat);
-        gl.uniform3f(uTileCoordLoc, coord.z, coord.x, coord.y);
-        gl.bindVertexArray(mesh.vao);
-        gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
-        gl.bindVertexArray(null);
-      }
-      if (fallbackSymbolSlots.length > 0) {
-        gl.enable?.(scissorCap);
-        for (let i = 0; i < fallbackSymbolSlots.length; i++) {
-          const { dataCoord, gpu, sx, sy, sw, sh, mat } = fallbackSymbolSlots[i]!;
+      const drawSymbolPass = () => {
+        gl.disable?.(scissorCap);
+        for (let i = 0; i < resolvedSymbols.length; i++) {
+          const { coord, gpu, mat } = resolvedSymbols[i]!;
           const mesh = gpu.symbols.get(layer.source);
           if (!mesh) continue;
-          gl.scissor?.(sx, sy, sw, sh);
           gl.uniformMatrix4fv(uTileMatrixLoc, false, mat);
-          gl.uniform3f(uTileCoordLoc, dataCoord.z, dataCoord.x, dataCoord.y);
+          gl.uniform3f(uTileCoordLoc, coord.z, coord.x, coord.y);
           gl.bindVertexArray(mesh.vao);
           gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
           gl.bindVertexArray(null);
         }
+        if (fallbackSymbolSlots.length > 0) {
+          gl.enable?.(scissorCap);
+          for (let i = 0; i < fallbackSymbolSlots.length; i++) {
+            const { dataCoord, gpu, sx, sy, sw, sh, mat } = fallbackSymbolSlots[i]!;
+            const mesh = gpu.symbols.get(layer.source);
+            if (!mesh) continue;
+            gl.scissor?.(sx, sy, sw, sh);
+            gl.uniformMatrix4fv(uTileMatrixLoc, false, mat);
+            gl.uniform3f(uTileCoordLoc, dataCoord.z, dataCoord.x, dataCoord.y);
+            gl.bindVertexArray(mesh.vao);
+            gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_INT, 0);
+            gl.bindVertexArray(null);
+          }
+        }
+      };
+
+      const uClearOceanAuxLoc = self.getUniformLocationCached(prog, 'u_clearOceanAux');
+      if (activePostPasses.length > 0 && (!layer.stencilMode || layer.stencilMode === 'none') && uClearOceanAuxLoc) {
+        const stencilCap = gl.STENCIL_TEST ?? 0x0b90;
+        const equal = gl.EQUAL ?? 0x0202;
+        const keep = gl.KEEP ?? 0x1e00;
+        gl.enable(stencilCap);
+        gl.stencilOp?.(keep, keep, keep);
+        gl.stencilMask?.(0x00);
+        // Ocean/lake pixels (bit 0 == 0): clear aux.r so coastal-shelf post-process never tints labels over coastal ocean.
+        gl.stencilFunc?.(equal, 0x00, 0x01);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        gl.uniform1f(uClearOceanAuxLoc, 1.0);
+        drawSymbolPass();
+        // Land pixels (bit 0 == 1): disable aux write so dryLandMask (aux.g) stays 100% intact.
+        gl.stencilFunc?.(equal, 0x01, 0x01);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.NONE ?? 0]);
+        gl.uniform1f(uClearOceanAuxLoc, 0.0);
+        drawSymbolPass();
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        gl.disable?.(stencilCap);
+      } else {
+        if (uClearOceanAuxLoc) gl.uniform1f(uClearOceanAuxLoc, 0.0);
+        drawSymbolPass();
       }
     } else if (layer.primitive === 'terrain-field') {
       const uTerrainLoc = self.getUniformLocationCached(prog, 'u_terrainTex');
@@ -245,6 +277,7 @@ export function mapRendererRenderFrameGetTileMat(args: MapRendererRenderFrameArg
   gl.disable?.(scissorCap);
   gl.disable?.(gl.STENCIL_TEST ?? 0x0b90);
   if (activePostPasses.length > 0) {
+    mapRendererResolveMrtFramebuffer(self, width, height);
     gl.disable?.(gl.BLEND);
     let inputColorTex = self.mrtColorTex;
     for (let i = 0; i < activePostPasses.length; i++) {

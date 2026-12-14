@@ -1,4 +1,4 @@
-// `mapRendererQueryVisibleSymbolAt`, `mapRendererEnsureMrtFramebuffer`.
+// `mapRendererQueryVisibleSymbolAt`.
 import { tileKey } from '../tile-cache.js';
 import { type GpuTileEntry, smoothstep01, type VisibleSymbolHit } from './extract-symbol-boxes.js';
 import type { MapRenderer } from './map-renderer.js';
@@ -223,76 +223,4 @@ export function mapRendererQueryVisibleSymbolAt(
   }
 
   return best;
-}
-
-/** `MapRenderer.ensureMrtFramebuffer`. */
-export function mapRendererEnsureMrtFramebuffer(self: MapRenderer, width: number, height: number): void {
-  if (self.mrtFbo && self.mrtWidth === width && self.mrtHeight === height) return;
-  const { gl } = self;
-  if (self.mrtFbo) gl.deleteFramebuffer(self.mrtFbo);
-  if (self.mrtColorTex) gl.deleteTexture(self.mrtColorTex);
-  if (self.mrtAuxTex) gl.deleteTexture(self.mrtAuxTex);
-  if (self.mrtDepthStencilRb) gl.deleteRenderbuffer?.(self.mrtDepthStencilRb);
-  if (self.pingPongFbo) gl.deleteFramebuffer(self.pingPongFbo);
-  if (self.pingPongColorTex) gl.deleteTexture(self.pingPongColorTex);
-
-  const makeTex = () => {
-    const t = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    return t;
-  };
-
-  self.mrtColorTex = makeTex();
-  self.mrtAuxTex = makeTex();
-  self.mrtFbo = gl.createFramebuffer()!;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, self.mrtFbo);
-  gl.framebufferTexture2D(
-    gl.FRAMEBUFFER,
-    gl.COLOR_ATTACHMENT0,
-    gl.TEXTURE_2D,
-    self.mrtColorTex,
-    0,
-  );
-  gl.framebufferTexture2D(
-    gl.FRAMEBUFFER,
-    gl.COLOR_ATTACHMENT1,
-    gl.TEXTURE_2D,
-    self.mrtAuxTex,
-    0,
-  );
-
-  const rb = gl.createRenderbuffer?.() ?? null;
-  if (rb) {
-    const renderbufferTarget = gl.RENDERBUFFER ?? 0x8d41;
-    const depth24Stencil8 = gl.DEPTH24_STENCIL8 ?? 0x88f0;
-    const depthStencilAttach = gl.DEPTH_STENCIL_ATTACHMENT ?? 0x821a;
-    gl.bindRenderbuffer?.(renderbufferTarget, rb);
-    gl.renderbufferStorage?.(renderbufferTarget, depth24Stencil8, width, height);
-    gl.framebufferRenderbuffer?.(gl.FRAMEBUFFER, depthStencilAttach, renderbufferTarget, rb);
-    gl.bindRenderbuffer?.(renderbufferTarget, null);
-    self.mrtDepthStencilRb = rb;
-  }
-
-  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-
-  self.pingPongColorTex = makeTex();
-  self.pingPongFbo = gl.createFramebuffer()!;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, self.pingPongFbo);
-  gl.framebufferTexture2D(
-    gl.FRAMEBUFFER,
-    gl.COLOR_ATTACHMENT0,
-    gl.TEXTURE_2D,
-    self.pingPongColorTex,
-    0,
-  );
-  gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
-
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  self.mrtWidth = width;
-  self.mrtHeight = height;
 }

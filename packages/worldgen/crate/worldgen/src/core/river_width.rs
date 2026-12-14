@@ -2,15 +2,22 @@
 
 use crate::core::River;
 
-pub const MIN_RIVER_WIDTH_METERS: f64 = 8.0;
-pub const MAX_FLUVIAL_RIVER_WIDTH_METERS: f64 = 720.0;
+pub const MIN_RIVER_WIDTH_METERS: f64 = 6.0;
+pub const MAX_FLUVIAL_RIVER_WIDTH_METERS: f64 = 420.0;
+
+/// Converts model runoff flux into physical mean annual discharge (`m³/s`), scaled by map area.
+#[inline]
+pub fn compute_river_mean_discharge_m3s(discharge: f64, map_width_km: f64) -> f64 {
+    let raw_area = (map_width_km / 3200.0) * (map_width_km / 3200.0);
+    let area_factor = if raw_area.is_finite() { raw_area.clamp(0.25, 2.25) } else { 1.0 };
+    let q = if discharge.is_finite() { discharge.max(0.05) } else { 0.05 };
+    q * 3.35 * area_factor
+}
 
 #[inline]
 pub fn compute_river_width_meters(discharge: f64, map_width_km: f64) -> f64 {
-    let raw_area = (map_width_km / 3200.0) * (map_width_km / 3200.0);
-    let area_factor = if raw_area.is_finite() { raw_area.clamp(0.25, 2.25) } else { 1.0 };
-    let q_bkf = if discharge.is_finite() { discharge.max(0.05) } else { 0.05 } * 22.0 * area_factor;
-    (5.2 * q_bkf.sqrt()).clamp(MIN_RIVER_WIDTH_METERS, MAX_FLUVIAL_RIVER_WIDTH_METERS)
+    let q_mean_m3s = compute_river_mean_discharge_m3s(discharge, map_width_km);
+    (7.2 * q_mean_m3s.sqrt()).clamp(MIN_RIVER_WIDTH_METERS, MAX_FLUVIAL_RIVER_WIDTH_METERS)
 }
 
 #[inline]

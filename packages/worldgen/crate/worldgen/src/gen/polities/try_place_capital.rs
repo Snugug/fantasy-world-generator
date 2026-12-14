@@ -141,20 +141,27 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
     let used_polity_names: NameSet = polities.iter().map(|p| p.name.clone()).collect();
     let next_settlement_id = settlements.iter().fold(0, |m, s| m.max(s.id)) + 1;
     let next_polity_id = polities.iter().fold(0, |m, p| m.max(p.id)) + 1;
-    // Map coastal cells that host an ocean river mouth -> exact mouth coordinates for estuary snapping
+    // Map coastal cells that host an ocean river mouth (and flanking coastal reach cells) -> exact
+    // shoreline mouth point so coastal river-mouth ports anchor right onto their bank/waterfront.
     let mut river_mouth_by_cell: FxHashMap<usize, [f64; 2]> = FxHashMap::default();
     for river in &state.rivers {
         if river.mouth_waterbody_id != 0 || river.coordinates.len() < 4 {
             continue;
         }
-        let len = river.coordinates.len();
-        let mx = river.coordinates[len - 2] as f64;
-        let my = river.coordinates[len - 1] as f64;
-        let px = river.coordinates[len - 4] as f64;
-        let py = river.coordinates[len - 3] as f64;
-        let c_pre = find_nearest_cell(&state.mesh, px, py, 0.0);
-        if is_coastal_land_cell(state, c_pre) && !river_mouth_by_cell.contains_key(&c_pre) {
-            river_mouth_by_cell.insert(c_pre, [mx, my]);
+        let vc = river.coordinates.len() >> 1;
+        // Prefer exact shoreline mouth point (second-to-last vertex before seaward ext_pt) or opening span midpoint.
+        let mouth_pt = river
+            .mouth_opening_span
+            .map(|sp| [(sp[0][0] + sp[1][0]) * 0.5, (sp[0][1] + sp[1][1]) * 0.5])
+            .unwrap_or([river.coordinates[(vc - 2) * 2] as f64, river.coordinates[(vc - 2) * 2 + 1] as f64]);
+        let start_v = vc.saturating_sub(5);
+        for vi in (start_v..vc).rev() {
+            let px = river.coordinates[vi * 2] as f64;
+            let py = river.coordinates[vi * 2 + 1] as f64;
+            let c_pre = find_nearest_cell(&state.mesh, px, py, 0.0);
+            if is_coastal_land_cell(state, c_pre) {
+                river_mouth_by_cell.entry(c_pre).or_insert(mouth_pt);
+            }
         }
     }
     // 1. Place Polity Capitals, anchored in distinct cultural heartlands where possible

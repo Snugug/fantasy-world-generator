@@ -175,13 +175,16 @@ export function emptyCityLayers(): CityCompiledTileLayers {
   return {
     polygons: {
       'city-ground': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
+      'city-rail-ground': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
       'city-water': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
       'city-buildings': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
     },
     lines: {
       'city-streets': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
+      'city-rail-tracks': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
       'city-walls': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
       'city-details': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
+      'city-rail-details': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
     },
     symbols: {
       'city-micro-labels': { vertices: new Float32Array(0), indices: new Uint32Array(0) },

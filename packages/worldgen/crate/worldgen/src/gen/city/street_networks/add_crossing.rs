@@ -38,9 +38,57 @@ impl StreetNetworkState {
         for gate in &ctx.road_gate_entries {
             let ux = math::cos(gate.angle_rad);
             let uy = math::sin(gate.angle_rad);
-            // Overlap 18m outward across the macro roadHandOffRadiusM clip boundary for a 0.0 px seamless handoff
-            let outer_overlap_pt: Pt = [gate.pos[0] + ux * 18.0, gate.pos[1] + uy * 18.0];
+            // Overlap outward across the urban hull handoff boundary while staying dry for a 0.0 px seamless handoff
+            let mut overlap_m = 28.0;
+            while overlap_m > 4.0 && !ctx.is_dry(gate.pos[0] + ux * overlap_m, gate.pos[1] + uy * overlap_m, 1.0) {
+                overlap_m -= 6.0;
+            }
+            let outer_overlap_pt: Pt = [gate.pos[0] + ux * overlap_m, gate.pos[1] + uy * overlap_m];
             let w = fmg_js::max(profile.arterial_width_m, gate.width_m);
+
+            // For orthogonal rectangular East Asian / CardinalWard grids, route oblique gates onto
+            // the outer perimeter boulevard (or along an orthogonal L-dogleg), NEVER slashing a
+            // diagonal highway chord across interior courtyard blocks!
+            if self.is_rect_grid {
+                let dx = gate.pos[0] - cx;
+                let dy = gate.pos[1] - cy;
+                let lx = dx * self.cos_a + dy * self.sin_a;
+                let ly = -dx * self.sin_a + dy * self.cos_a;
+                let clamped_x = lx.clamp(-self.rect_half_w, self.rect_half_w);
+                let clamped_y = ly.clamp(-self.rect_half_h, self.rect_half_h);
+                // Project onto nearest edge of the outer rectangular perimeter boulevard
+                let d_x = (self.rect_half_w - clamped_x.abs()).abs();
+                let d_y = (self.rect_half_h - clamped_y.abs()).abs();
+                let perim_pt = if lx.abs() > self.rect_half_w || ly.abs() > self.rect_half_h {
+                    self.rot_pt(clamped_x, clamped_y)
+                } else if d_x <= d_y {
+                    self.rot_pt(if lx >= 0.0 { self.rect_half_w } else { -self.rect_half_w }, ly)
+                } else {
+                    self.rot_pt(lx, if ly >= 0.0 { self.rect_half_h } else { -self.rect_half_h })
+                };
+                if !Self::segment_crosses_ocean_or_lake(ctx, gate.pos, perim_pt)
+                    && ctx.is_dry(perim_pt[0], perim_pt[1], 0.5)
+                {
+                    let mut pts = vec![outer_overlap_pt, gate.pos];
+                    if math::hypot2(perim_pt[0] - gate.pos[0], perim_pt[1] - gate.pos[1]) > 4.0 {
+                        pts.push(perim_pt);
+                    }
+                    self.add_line(ctx, CityStreetTier::Arterial, pts, w, true, false, true);
+                } else {
+                    // Fallback orthogonal L-dogleg to nearest cardinal axis (never diagonal!)
+                    let elbow = if lx.abs() >= ly.abs() { self.rot_pt(lx, 0.0) } else { self.rot_pt(0.0, ly) };
+                    let pts = if ctx.is_dry(elbow[0], elbow[1], 1.0)
+                        && !Self::segment_crosses_ocean_or_lake(ctx, gate.pos, elbow)
+                    {
+                        vec![outer_overlap_pt, gate.pos, elbow]
+                    } else {
+                        vec![outer_overlap_pt, gate.pos]
+                    };
+                    self.add_line(ctx, CityStreetTier::Arterial, pts, w, true, false, true);
+                }
+                self.gate_points.push(GatePoint { pos: gate.pos, angle_rad: gate.angle_rad });
+                continue;
+            }
 
             // Cast inward along the gate ray toward `center` to find the first real emitted arterial/causeway.
             let comps = self.compute_main_road_components();

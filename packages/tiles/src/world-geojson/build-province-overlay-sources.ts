@@ -4,6 +4,7 @@ import { buildVoronoiTopology } from './build-voronoi-topology.js';
 import { computePolityLabelAnchors } from './compute-polity-label-anchors.js';
 import { extractSmoothedRegionGraph } from './extract-smoothed-region-graph.js';
 import type { Point2D, VoronoiTopology } from './group-rings-into-polygons.js';
+import { getLakeFillOwner } from './lake-fill-owner.js';
 import { deriveSeed, type WorldState } from '@fantasy-maps/core';
 
 export function computeRegionLabelAnchors(
@@ -140,10 +141,14 @@ export function buildProvinceOverlaySources(
   for (const p of provinces) provById.set(p.id, p);
 
   const topo = prebuiltTopo ?? buildVoronoiTopology(state);
+  const fillOwner = getLakeFillOwner(state);
   const graph = extractSmoothedRegionGraph(
     state,
     topo,
-    (c) => (cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1 ? cells.provinceId[c]! : 0),
+    (c) => {
+      const src = fillOwner[c]!;
+      return src >= 0 ? cells.provinceId[src]! : 0;
+    },
     deriveSeed(meta.worldSeed, 'tiles:polities'),
   );
 

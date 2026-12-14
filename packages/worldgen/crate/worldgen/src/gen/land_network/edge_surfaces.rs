@@ -1,10 +1,8 @@
 //! Port of packages/generator/src/land-network/edge-surfaces.ts.
 
+pub use super::edge_surfaces_map::EdgeSurfaces;
 use crate::core::{Biome, LandRouteSurface, WorldState};
-use crate::gen::road_graph::{get_route_spatial_cache, PlanarRoadGraphState, RoadEdgeKey, RouteSpatialCache};
-use fmg_js::JsMap;
-use std::ops::Deref;
-use std::rc::Rc;
+use crate::gen::road_graph::{get_river_crossing_index, get_route_spatial_cache, PlanarRoadGraphState, RouteSpatialCache};
 
 /// `'trail' | 'unpaved-road' | 'paved-road'`.
 pub type RoadSurface = LandRouteSurface;
@@ -189,7 +187,27 @@ pub fn trail_cost_per_meter(
     } else {
         1.0
     };
-    let ford = if cells.runoff_flux[v] as f64 > river_threshold { TRAIL_FORD_FACTOR } else { 1.0 };
+    let hydro_idx = get_river_crossing_index(state);
+    let hydro = if step {
+        hydro_idx.edge_hydro_cost_cached(state, u, v, half_edge_index)
+    } else {
+        hydro_idx.edge_hydro_cost(state, u, v)
+    };
+    if hydro.near_waterfall && Some(v) != context.goal_cell {
+        return f64::INFINITY;
+    }
+    let mut ford = if cells.runoff_flux[v] as f64 > river_threshold { TRAIL_FORD_FACTOR } else { 1.0 };
+    if hydro.channel_count > 0 {
+        let ch_mult = 1.0 + 0.75 * (hydro.channel_count as f64);
+        let wide_mult = if hydro.max_width_m > 300.0 {
+            14.0
+        } else if hydro.max_width_m > 160.0 {
+            2.6
+        } else {
+            1.0
+        };
+        ford = ford.max(ch_mult * wide_mult);
+    }
     let reuse = if context.road_graph.is_some_and(|g| {
         if step {
             g.edge_by_half_edge[half_edge_index]
@@ -249,13 +267,34 @@ fn build_cost_uncached(state: &WorldState, u: usize, v: usize, half_edge_index: 
     } else {
         1.0
     };
+    let hydro_idx = get_river_crossing_index(state);
+    let hydro = if is_step(state, u, v, half_edge_index) {
+        hydro_idx.edge_hydro_cost_cached(state, u, v, half_edge_index)
+    } else {
+        hydro_idx.edge_hydro_cost(state, u, v)
+    };
+    if hydro.near_waterfall {
+        return f64::INFINITY;
+    }
     let flux = cells.runoff_flux[v] as f64;
-    let crossing = if flux > river_threshold {
+    let base_crossing = if flux > river_threshold {
         ((RIVER_CROSSING_BASE_COST * build_cost_per_km(tier)) / RIVER_CROSSING_REFERENCE_PER_KM)
             * fmg_js::min(RIVER_CROSSING_MAX_FLUX_RATIO, flux / river_threshold)
     } else {
         0.0
     };
+    let hydro_crossing = if hydro.channel_count > 0 {
+        let per_ch = (RIVER_CROSSING_BASE_COST * build_cost_per_km(tier)) / RIVER_CROSSING_REFERENCE_PER_KM;
+        let width_scale = if hydro.max_width_m > 300.0 {
+            12.0 + (hydro.total_width_m / 120.0)
+        } else {
+            1.0 + (hydro.total_width_m / 180.0)
+        };
+        per_ch * (hydro.channel_count as f64) * width_scale
+    } else {
+        0.0
+    };
+    let crossing = base_crossing.max(hydro_crossing);
     road_effective_km(state, u, v, half_edge_index, tier) * build_cost_per_km(tier) * switchback_factor(grade, tier) * terrain + crossing
 }
 
@@ -265,112 +304,4 @@ pub struct LandLink {
     pub from_settlement_id: u32,
     pub to_settlement_id: u32,
     pub cells: Vec<usize>,
-}
-
-fn surface_code(s: RoadSurface) -> u8 {
-    match s {
-        RoadSurface::Trail => 1,
-        RoadSurface::UnpavedRoad => 2,
-        RoadSurface::PavedRoad => 3,
-    }
-}
-
-fn surface_of_code(c: u8) -> Option<RoadSurface> {
-    match c {
-        1 => Some(RoadSurface::Trail),
-        2 => Some(RoadSurface::UnpavedRoad),
-        3 => Some(RoadSurface::PavedRoad),
-        _ => None,
-    }
-}
-
-/// A network's road surfaces by edge key (a JS `Map` subclass), also kept by mesh half-edge.
-/// Reads go through `Deref` to the map (insertion order = the TS Map's); writes through
-/// `set` / `delete` / `clear`, which keep the half-edge mirror.
-#[derive(Clone, Debug)]
-pub struct EdgeSurfaces {
-    map: JsMap<RoadEdgeKey, RoadSurface>,
-    by_half_edge: Vec<u8>,
-    offsets: Rc<[u32]>,
-    ids: Rc<[u32]>,
-    cell_count: usize,
-}
-
-impl Deref for EdgeSurfaces {
-    type Target = JsMap<RoadEdgeKey, RoadSurface>;
-    fn deref(&self) -> &Self::Target {
-        &self.map
-    }
-}
-
-impl EdgeSurfaces {
-    pub fn new(mesh: &crate::core::MeshGraph) -> Self {
-        EdgeSurfaces {
-            map: JsMap::default(),
-            by_half_edge: vec![0; mesh.cell_neighbor_ids.len()],
-            offsets: Rc::from(&mesh.cell_neighbor_offsets[..]),
-            ids: Rc::from(&mesh.cell_neighbor_ids[..]),
-            cell_count: mesh.cell_count as usize,
-        }
-    }
-
-    fn mirror(&mut self, key: RoadEdgeKey, code: u8) {
-        let (u, v) = key;
-        if !(u < self.cell_count && v < self.cell_count) {
-            return;
-        }
-        for i in self.offsets[u] as usize..self.offsets[u + 1] as usize {
-            if self.ids[i] as usize == v {
-                self.by_half_edge[i] = code;
-            }
-        }
-        for i in self.offsets[v] as usize..self.offsets[v + 1] as usize {
-            if self.ids[i] as usize == u {
-                self.by_half_edge[i] = code;
-            }
-        }
-    }
-
-    pub fn set(&mut self, key: RoadEdgeKey, surface: RoadSurface) {
-        self.map.insert(key, surface);
-        self.mirror(key, surface_code(surface));
-    }
-
-    pub fn delete(&mut self, key: RoadEdgeKey) -> bool {
-        self.mirror(key, 0);
-        self.map.shift_remove(&key).is_some()
-    }
-
-    pub fn clear(&mut self) {
-        self.by_half_edge.fill(0);
-        self.map.clear();
-    }
-
-    pub fn has(&self, key: &RoadEdgeKey) -> bool {
-        self.map.contains_key(key)
-    }
-
-    /// `get(key)` by value. When the key's cells are mesh neighbours the half-edge mirror (kept
-    /// equal to the map by `set` / `delete` / `clear`) answers without hashing.
-    #[inline]
-    pub fn surface_of_key(&self, key: &RoadEdgeKey) -> Option<RoadSurface> {
-        let (u, v) = *key;
-        // Keys are `roadEdgeKey`s (low, high); only those are answered from the mirror.
-        if u < v && v < self.cell_count {
-            for i in self.offsets[u] as usize..self.offsets[u + 1] as usize {
-                if self.ids[i] as usize == v {
-                    return surface_of_code(self.by_half_edge[i]);
-                }
-            }
-        }
-        self.map.get(key).copied()
-    }
-
-    /// The surface of the edge that half-edge `i` (from `u` to its neighbour `v`) lies on.
-    pub fn of_step(&self, u: usize, v: usize, i: usize) -> Option<RoadSurface> {
-        if self.ids.get(i).map(|&x| x as usize) != Some(v) || i < self.offsets[u] as usize || i >= self.offsets[u + 1] as usize {
-            return self.map.get(&crate::gen::road_graph::road_edge_key(u, v)).copied();
-        }
-        surface_of_code(self.by_half_edge[i])
-    }
 }

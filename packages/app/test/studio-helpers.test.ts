@@ -179,14 +179,21 @@ describe('map overlays', () => {
   });
 
   it.each([
-    ['trains', 'rails'],
-    ['airships', 'airships'],
-    ['teleportation', 'teleportation'],
-  ])('turning the %s overlay on shows the %s layer and leaves the other transport overlays off', (overlayId, layerId) => {
+    ['trains', ['rails', 'city-rail-ground', 'city-rail-tracks', 'city-rail-details']],
+    ['airships', ['airships']],
+    ['teleportation', ['teleportation']],
+  ])('turning the %s overlay on shows its layers and leaves the other transport overlays off', (overlayId, expectedLayers) => {
     const style = structuredClone(CLEAN_ATLAS_STYLE);
-    expect(applyOverlayVisibility(style, overlayId, true)).toEqual([layerId]);
+    expect(applyOverlayVisibility(style, overlayId, true)).toEqual(expectedLayers);
+    for (const lid of expectedLayers) {
+      expect(layerVisible(style, lid)).toBe(true);
+    }
     const checked = ['trains', 'airships', 'teleportation'].filter((id) => isOverlayChecked(style, id));
     expect(checked).toEqual([overlayId]);
+    applyOverlayVisibility(style, overlayId, false);
+    for (const lid of expectedLayers) {
+      expect(layerVisible(style, lid)).toBe(false);
+    }
   });
 
   it('hiding country labels leaves city labels showing', () => {
@@ -225,7 +232,21 @@ describe('map overlays', () => {
     for (const id of ['trains', 'airships', 'teleportation']) applyOverlayVisibility(style, id, true);
 
     const drawn = applyTransportTechToStyle(style, railOnly);
-    expect(['rails', 'airships', 'teleportation'].map((id) => layerVisible(drawn, id))).toEqual([true, false, false]);
+    expect(['rails', 'city-rail-ground', 'city-rail-tracks', 'city-rail-details', 'airships', 'teleportation'].map((id) => layerVisible(drawn, id))).toEqual([
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+    ]);
+    const noRail = applyTransportTechToStyle(style, { ...railOnly, rail: false });
+    expect(['rails', 'city-rail-ground', 'city-rail-tracks', 'city-rail-details'].map((id) => layerVisible(noRail, id))).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
     expect(['airships', 'teleportation'].map((id) => layerVisible(style, id))).toEqual([true, true]);
   });
 

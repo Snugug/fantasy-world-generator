@@ -306,6 +306,10 @@ js_ordered_struct! {
         /// that run on another stretch's track; the rest is track of its own. Track is counted once: a
         /// measure of how much track there is skips these spans. Absent or empty means all its own.
         "sharedSpans" opt shared_spans: Vec<[u32; 2]>,
+        /// Inclusive vertex ranges `[a, b]` where a land/rail route crosses a river on a bridge.
+        "bridgeSpans" opt bridge_spans: Vec<[u32; 2]>,
+        /// Inclusive vertex ranges `[a, b]` where a land route crosses a wide waterway by ferry.
+        "ferrySpans" opt ferry_spans: Vec<[u32; 2]>,
         "fromSettlementId" req from_settlement_id: i32,
         /// `-1` on a rural spur road.
         "toSettlementId" req to_settlement_id: i32,

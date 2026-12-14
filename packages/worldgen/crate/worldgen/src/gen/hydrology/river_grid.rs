@@ -1,6 +1,10 @@
 //! Fast uniform spatial grid for river polylines: neck-cutoff detection, confluence vertex lookup,
 //! and cross-river intersection checks.
 
+pub use super::oxbow_validate::sweep_excised_oxbow_polygons;
+pub use super::oxbows_and_pruning::{
+    excise_neck_cutoffs, prune_local_self_crossings, relax_sharp_bends, ExcisedOxbow,
+};
 use super::terrain_surface::{closest_point_on_segment, segments_cross, HydroSurface};
 use crate::core::GeoBounds;
 use crate::gen::spline::Point2D;
@@ -9,6 +13,7 @@ use crate::gen::spline::Point2D;
 pub struct RiverSegmentRef {
     pub river_idx: usize,
     pub seg_idx: usize,
+    pub is_main_stem: bool,
     pub p0: Point2D,
     pub p1: Point2D,
 }
@@ -50,10 +55,18 @@ impl RiverSpatialGrid {
     }
 
     pub fn insert_polyline(&mut self, river_idx: usize, pts: &[Point2D]) {
+        self.insert_polyline_tagged(river_idx, pts, true);
+    }
+
+    pub fn insert_channel_polyline(&mut self, river_idx: usize, pts: &[Point2D]) {
+        self.insert_polyline_tagged(river_idx, pts, false);
+    }
+
+    fn insert_polyline_tagged(&mut self, river_idx: usize, pts: &[Point2D], is_main_stem: bool) {
         for i in 0..pts.len().saturating_sub(1) {
             let p0 = pts[i];
             let p1 = pts[i + 1];
-            let sref = RiverSegmentRef { river_idx, seg_idx: i, p0, p1 };
+            let sref = RiverSegmentRef { river_idx, seg_idx: i, is_main_stem, p0, p1 };
             let (x0, x1, y0, y1) = self.cell_range(p0, p1);
             for gy in y0..=y1 {
                 for gx in x0..=x1 {
@@ -63,7 +76,7 @@ impl RiverSpatialGrid {
         }
     }
 
-    /// Finds the nearest already-registered parent river segment/vertex to `target` within `max_dist_m`.
+    /// Finds the nearest already-registered parent main-stem segment/vertex to `target` within `max_dist_m`.
     pub fn find_nearest_parent(
         &self,
         surf: &HydroSurface<'_>,
@@ -77,6 +90,9 @@ impl RiverSpatialGrid {
         for gy in y0..=y1 {
             for gx in x0..=x1 {
                 for &seg in &self.buckets[gy * self.cols + gx] {
+                    if !seg.is_main_stem {
+                        continue;
+                    }
                     let pt = closest_point_on_segment(target, seg.p0, seg.p1);
                     let d = surf.dist_m(target, pt);
                     if d <= max_dist_m && best.is_none_or(|(_, _, _, bd)| d < bd) {
@@ -92,17 +108,21 @@ impl RiverSpatialGrid {
         best
     }
 
-    /// True if segment `a -> b` crosses any registered river (ignoring segments incident to
-    /// `(ignore_river, ignore_v)` so a tributary can terminate cleanly on its confluence vertex).
+    /// True if segment `a -> b` crosses any registered river (ignoring ONLY the exact 2 main-stem
+    /// segments incident to `(ignore_river, ignore_v)` so a tributary terminates cleanly on its
+    /// confluence vertex without crossing nearby parent segments; `ignore_v == usize::MAX` ignores
+    /// all segments of `ignore_river`).
     pub fn crosses_any_river(&self, a: Point2D, b: Point2D, ignore_river: Option<usize>, ignore_v: usize) -> bool {
         let (x0, x1, y0, y1) = self.cell_range(a, b);
         for gy in y0..=y1 {
             for gx in x0..=x1 {
                 for &seg in &self.buckets[gy * self.cols + gx] {
-                    if ignore_river == Some(seg.river_idx)
-                        && (seg.seg_idx.abs_diff(ignore_v) <= 2 || (seg.seg_idx + 1).abs_diff(ignore_v) <= 2)
-                    {
-                        continue;
+                    if ignore_river == Some(seg.river_idx) {
+                        if ignore_v == usize::MAX
+                            || (seg.is_main_stem && (seg.seg_idx == ignore_v || seg.seg_idx + 1 == ignore_v))
+                        {
+                            continue;
+                        }
                     }
                     if segments_cross(a, b, seg.p0, seg.p1) {
                         return true;
@@ -114,8 +134,21 @@ impl RiverSpatialGrid {
     }
 
     /// Scans polyline `pts` from upstream to downstream for the earliest segment crossing ANY
-    /// already-registered river. Returns `(seg_idx, hit_river_idx, hit_vertex_idx)`.
-    pub fn find_first_crossing(&self, pts: &[Point2D]) -> Option<(usize, usize, usize)> {
+    /// already-registered river. Returns `(seg_idx, hit_river_idx, hit_vertex_idx, is_main_stem)`.
+    pub fn find_first_crossing(&self, pts: &[Point2D]) -> Option<(usize, usize, usize, bool)> {
+        self.find_first_crossing_except(pts, None, 0)
+    }
+
+    /// Scans polyline `pts` from upstream to downstream for the earliest crossing with any segment
+    /// (excluding ONLY the 2 main-stem segments incident to `(ignore_river, ignore_v)` on the
+    /// terminal segment of `pts`, or all of `ignore_river` when `ignore_v == usize::MAX`).
+    pub fn find_first_crossing_except(
+        &self,
+        pts: &[Point2D],
+        ignore_river: Option<usize>,
+        ignore_v: usize,
+    ) -> Option<(usize, usize, usize, bool)> {
+        let last_seg = pts.len().saturating_sub(2);
         for i in 0..pts.len().saturating_sub(1) {
             let a = pts[i];
             let b = pts[i + 1];
@@ -123,14 +156,44 @@ impl RiverSpatialGrid {
             for gy in y0..=y1 {
                 for gx in x0..=x1 {
                     for &seg in &self.buckets[gy * self.cols + gx] {
+                        if ignore_river == Some(seg.river_idx) {
+                            if ignore_v == usize::MAX
+                                || (i == last_seg
+                                    && seg.is_main_stem
+                                    && (seg.seg_idx == ignore_v || seg.seg_idx + 1 == ignore_v))
+                            {
+                                continue;
+                            }
+                        }
                         if segments_cross(a, b, seg.p0, seg.p1) {
-                            return Some((i, seg.river_idx, seg.seg_idx + 1));
+                            return Some((i, seg.river_idx, seg.seg_idx + 1, seg.is_main_stem));
                         }
                     }
                 }
             }
         }
         None
+    }
+
+    /// Exact minimum point-to-segment distance from `p` to ANY registered river/channel segment
+    /// within `max_dist_m` (returns `f64::INFINITY` if none within `max_dist_m`).
+    pub fn min_dist_to_any_segment(&self, surf: &HydroSurface<'_>, p: Point2D, max_dist_m: f64) -> f64 {
+        let d_lon = max_dist_m / surf.m_per_deg_lon(p[1]);
+        let d_lat = max_dist_m / surf.m_per_deg_lat;
+        let (x0, x1, y0, y1) = self.cell_range([p[0] - d_lon, p[1] - d_lat], [p[0] + d_lon, p[1] + d_lat]);
+        let mut best = f64::INFINITY;
+        for gy in y0..=y1 {
+            for gx in x0..=x1 {
+                for &seg in &self.buckets[gy * self.cols + gx] {
+                    let q = closest_point_on_segment(p, seg.p0, seg.p1);
+                    let d = surf.dist_m(p, q);
+                    if d < best {
+                        best = d;
+                    }
+                }
+            }
+        }
+        if best <= max_dist_m { best } else { f64::INFINITY }
     }
 
     /// True if segment `a -> b` crosses any registered segment of `river_idx` (except segments incident to `ignore_v`).
@@ -140,12 +203,26 @@ impl RiverSpatialGrid {
 
     /// True if point `p` comes within `min_dist_m` of any OTHER registered river.
     pub fn too_close_to_other_river(&self, surf: &HydroSurface<'_>, p: Point2D, min_dist_m: f64) -> bool {
+        self.too_close_to_other_river_except(surf, p, min_dist_m, None)
+    }
+
+    /// True if point `p` comes within `min_dist_m` of any registered river other than `ignore_river`.
+    pub fn too_close_to_other_river_except(
+        &self,
+        surf: &HydroSurface<'_>,
+        p: Point2D,
+        min_dist_m: f64,
+        ignore_river: Option<usize>,
+    ) -> bool {
         let d_lon = min_dist_m / surf.m_per_deg_lon(p[1]);
         let d_lat = min_dist_m / surf.m_per_deg_lat;
         let (x0, x1, y0, y1) = self.cell_range([p[0] - d_lon, p[1] - d_lat], [p[0] + d_lon, p[1] + d_lat]);
         for gy in y0..=y1 {
             for gx in x0..=x1 {
                 for &seg in &self.buckets[gy * self.cols + gx] {
+                    if ignore_river == Some(seg.river_idx) {
+                        continue;
+                    }
                     let pt = closest_point_on_segment(p, seg.p0, seg.p1);
                     if surf.dist_m(p, pt) < min_dist_m {
                         return true;
@@ -154,190 +231,5 @@ impl RiverSpatialGrid {
             }
         }
         false
-    }
-}
-
-/// An abandoned horseshoe meander bend genuinely excised during Howard–Knutson neck cutoff.
-#[derive(Clone, Debug)]
-pub struct ExcisedOxbow {
-    pub pts: Vec<Point2D>,
-    pub width_m: f64,
-}
-
-/// Checks if a single polyline has a neck cutoff (two non-adjacent vertices separated by at least
-/// `min_index_sep` coming closer than `cutoff_dist_m`), excises pinched loops cleanly, and returns
-/// the excised horseshoe arcs so mature alluvial meanders form real detached oxbow lakes.
-pub fn excise_neck_cutoffs(
-    surf: &HydroSurface<'_>,
-    pts: &mut Vec<Point2D>,
-    flux: &mut Vec<f64>,
-    widths: &mut Vec<f64>,
-    cutoff_scale: f64,
-    capture_oxbows: bool,
-) -> Vec<ExcisedOxbow> {
-    let mut oxbows = Vec::new();
-    let mut guard = 0usize;
-    while pts.len() >= 10 && guard < 18 {
-        guard += 1;
-        let mut found: Option<(usize, usize)> = None;
-        let n = pts.len();
-        // 1. Exact segment-segment self-intersection check first (guarantees 0 figure-8 pretzels!).
-        'self_x: for i in 0..n.saturating_sub(4) {
-            for j in (i + 2)..n.saturating_sub(1) {
-                if segments_cross(pts[i], pts[i + 1], pts[j], pts[j + 1]) {
-                    found = Some((i, j + 1));
-                    break 'self_x;
-                }
-            }
-        }
-        // 2. Neck-pinch cutoff proximity check for mature alluvial loops.
-        if found.is_none() && n >= 14 {
-            let min_sep = 6usize;
-            'outer: for i in 1..n.saturating_sub(min_sep + 1) {
-                let cut_m = (widths[i] * cutoff_scale).max(460.0);
-                for j in (i + min_sep)..(n - 1) {
-                    if surf.dist_m(pts[i], pts[j]) < cut_m {
-                        found = Some((i, j));
-                        break 'outer;
-                    }
-                }
-            }
-        }
-        let Some((i, j)) = found else { break };
-
-        if capture_oxbows {
-            // Preserve genuine horseshoe bends as close-by sediment-plugged crescent oxbow lakes.
-            let loop_slice = &pts[i..=j];
-            let mut loop_len = 0.0;
-            for w in loop_slice.windows(2) {
-                loop_len += surf.dist_m(w[0], w[1]);
-            }
-            let avg_w = (widths[i] + widths[j]) * 0.5;
-            if loop_slice.len() >= 8 && loop_slice.len() <= 44 && loop_len >= (avg_w * 4.5).max(1800.0) {
-                let trim = ((loop_slice.len() as f64) * 0.11).round().max(1.0) as usize;
-                if loop_slice.len() > trim * 2 + 4 {
-                    let ox_pts = loop_slice[trim..loop_slice.len() - trim].to_vec();
-                    oxbows.push(ExcisedOxbow { pts: ox_pts, width_m: (avg_w * 0.88).clamp(38.0, 260.0) });
-                }
-            }
-        }
-
-        // Keep monotonic flux across the cutoff seam
-        let post_flux = flux[j].max(flux[i]);
-        let mut next_pts = Vec::with_capacity(n - (j - i - 1));
-        let mut next_flux = Vec::with_capacity(n - (j - i - 1));
-        let mut next_widths = Vec::with_capacity(n - (j - i - 1));
-        next_pts.extend_from_slice(&pts[..=i]);
-        next_flux.extend_from_slice(&flux[..=i]);
-        next_widths.extend_from_slice(&widths[..=i]);
-        next_pts.extend_from_slice(&pts[j..]);
-        for k in j..n {
-            next_flux.push(flux[k].max(post_flux));
-            next_widths.push(widths[k]);
-        }
-        *pts = next_pts;
-        *flux = next_flux;
-        *widths = next_widths;
-
-        // Smooth 2 passes locally across the cutoff seam (keeping dry land)
-        let seam = i;
-        for _ in 0..2 {
-            let lo = seam.saturating_sub(3).max(1);
-            let hi = (seam + 3).min(pts.len().saturating_sub(2));
-            let prev = pts.clone();
-            for k in lo..=hi {
-                let c = [
-                    0.25 * prev[k - 1][0] + 0.5 * prev[k][0] + 0.25 * prev[k + 1][0],
-                    0.25 * prev[k - 1][1] + 0.5 * prev[k][1] + 0.25 * prev[k + 1][1],
-                ];
-                if surf.is_dry_land(c[0], c[1], surf.nearest_cell(c[0], c[1], 0)) {
-                    pts[k] = c;
-                }
-            }
-        }
-    }
-    oxbows
-}
-
-/// Sweeps genuinely excised mature horseshoe loops into close-by crescent oxbow lakes with
-/// rounded alluvial-plug tips (never stranded > 500 m away from their parent channel or reduced
-/// to tiny disconnected slivers!).
-pub fn sweep_excised_oxbow_polygons(
-    surf: &HydroSurface<'_>,
-    oxbows: &[ExcisedOxbow],
-    live_pts: &[Point2D],
-) -> Vec<crate::core::RiverWaterPolygon> {
-    let mut polys = Vec::new();
-    let dist_to_live = |p: Point2D| -> f64 {
-        live_pts.iter().map(|&lp| surf.dist_m(p, lp)).fold(f64::INFINITY, f64::min)
-    };
-    for ox in oxbows.iter().take(5) {
-        let m = ox.pts.len();
-        if m < 6 {
-            continue;
-        }
-        let mut arc_len = 0.0;
-        for w in ox.pts.windows(2) {
-            arc_len += surf.dist_m(w[0], w[1]);
-        }
-        let chord = surf.dist_m(ox.pts[0], ox.pts[m - 1]);
-        // Must be a true U/C-shaped horseshoe crescent (not a straight scrap or sliver).
-        if arc_len < (ox.width_m * 5.0).max(1400.0) || chord > arc_len * 0.62 {
-            continue;
-        }
-        // Both horns must sit close to the live channel (unmistakably the abandoned bend of THIS
-        // river — never stranded 1-2 km away in empty countryside!), while the outer apex stays clear.
-        let max_horn_d = (ox.width_m * 3.0).clamp(240.0, 460.0);
-        let d_start = dist_to_live(ox.pts[0]);
-        let d_end = dist_to_live(ox.pts[m - 1]);
-        let d_mid = dist_to_live(ox.pts[m / 2]);
-        if d_start > max_horn_d || d_end > max_horn_d {
-            continue;
-        }
-        if d_mid < (ox.width_m * 1.15).max(150.0) || d_mid > (ox.width_m * 6.5).clamp(650.0, 1250.0) {
-            continue;
-        }
-        let mut lhw = Vec::with_capacity(m);
-        for k in 0..m {
-            let u = k as f64 / (m - 1) as f64;
-            let taper = (u * std::f64::consts::PI).sin().max(0.0).powf(0.45);
-            lhw.push((ox.width_m * 0.5 * taper).max(12.0));
-        }
-        let blends = vec![0.0_f64; m];
-        if let Some(poly) = super::bank_polygons::sweep_river_ribbon(surf, &ox.pts, &lhw, &lhw, &blends, 1, Vec::new()) {
-            polys.push(poly);
-        }
-    }
-    polys
-}
-
-/// Removes any local self-crossing loop (`<= 32` vertices) introduced during delta/outlet snapping.
-pub fn prune_local_self_crossings(
-    pts: &mut Vec<Point2D>,
-    flux: &mut Vec<f64>,
-    widths: &mut Vec<f64>,
-    blends: &mut Vec<f64>,
-) {
-    let mut guard = 0usize;
-    while pts.len() >= 6 && guard < 8 {
-        guard += 1;
-        let n = pts.len();
-        let mut hit = None;
-        'outer: for i in 0..n.saturating_sub(4) {
-            let max_j = (i + 32).min(n - 1);
-            for j in (i + 2)..max_j {
-                if segments_cross(pts[i], pts[i + 1], pts[j], pts[j + 1]) {
-                    hit = Some((i, j + 1));
-                    break 'outer;
-                }
-            }
-        }
-        let Some((i, j)) = hit else { break };
-        pts.drain((i + 1)..j);
-        flux.drain((i + 1)..j);
-        widths.drain((i + 1)..j);
-        if j <= blends.len() {
-            blends.drain((i + 1)..j);
-        }
     }
 }

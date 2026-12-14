@@ -13,17 +13,30 @@ export function mapRendererApplyStencilMode(self: MapRenderer, mode?: StencilMod
 
   if (mode === 'write-mask') {
     gl.enable(stencilCap);
-    gl.stencilFunc?.(always, 1, 0xff);
+    gl.stencilFunc?.(always, 0x01, 0xff);
     gl.stencilOp?.(keep, keep, replace);
     gl.stencilMask?.(0xff);
   } else if (mode === 'clear-mask') {
     gl.enable(stencilCap);
-    gl.stencilFunc?.(always, 0, 0xff);
+    gl.stencilFunc?.(always, 0x00, 0xff);
     gl.stencilOp?.(keep, keep, replace);
     gl.stencilMask?.(0xff);
   } else if (mode === 'test-mask') {
+    // Test bit 0 (landmass) only so river pixels that also set bit 1 (0x03) still pass land layers.
     gl.enable(stencilCap);
-    gl.stencilFunc?.(equal, 1, 0xff);
+    gl.stencilFunc?.(equal, 0x01, 0x01);
+    gl.stencilOp?.(keep, keep, keep);
+    gl.stencilMask?.(0x00);
+  } else if (mode === 'write-water-mask') {
+    // Pass where landmass bit 0 == 1 and set bit 1 (0x02) -> stencil becomes 0x03 on river water.
+    gl.enable(stencilCap);
+    gl.stencilFunc?.(equal, 0x03, 0x01);
+    gl.stencilOp?.(keep, keep, replace);
+    gl.stencilMask?.(0x02);
+  } else if (mode === 'test-water-mask') {
+    // Clip waterfalls strictly inside rendered river water pixels (landmass bit 0 | river bit 1 == 0x03).
+    gl.enable(stencilCap);
+    gl.stencilFunc?.(equal, 0x03, 0x03);
     gl.stencilOp?.(keep, keep, keep);
     gl.stencilMask?.(0x00);
   } else {

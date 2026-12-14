@@ -231,6 +231,35 @@ pub fn generate_topology(state: &mut WorldState) {
         gen.modify(ModifyTarget::Land, 6.0, 1.38);
     }
 
+    let mut coast_hops = vec![u16::MAX; n];
+    let mut coast_q: Vec<usize> = Vec::with_capacity(n / 2);
+    for c in 0..n {
+        let is_sea = (gen.h[c] as f64) < 20.0 || (!boundary_open && mesh.cell_boundary_flags[c] == 1);
+        if is_sea {
+            coast_hops[c] = 0;
+            coast_q.push(c);
+        }
+    }
+    let mut cqi = 0usize;
+    while cqi < coast_q.len() {
+        let u = coast_q[cqi];
+        cqi += 1;
+        let next_hop = coast_hops[u].saturating_add(1);
+        if next_hop > 16 {
+            continue;
+        }
+        let s = mesh.cell_neighbor_offsets[u] as usize;
+        let e = mesh.cell_neighbor_offsets[u + 1] as usize;
+        for i in s..e {
+            let nb = mesh.cell_neighbor_ids[i] as usize;
+            if coast_hops[nb] == u16::MAX {
+                coast_hops[nb] = next_hop;
+                coast_q.push(nb);
+            }
+        }
+    }
+    let avg_cell_km = meta.params.map_width_km.unwrap_or(3200.0) / (n as f64).sqrt().max(10.0);
+
     let sea_off = meta.params.sea_level_offset_meters;
     for c in 0..n {
         if (cells.pinned_mask[c] & PIN_ELEVATION) != 0 {
@@ -249,8 +278,18 @@ pub fn generate_topology(state: &mut WorldState) {
 
         let base_meters = fmg_height_to_meters(h_val);
         let mountain_relief = if base_meters > 900.0 { (ridge_detail - 0.35) * 260.0 } else { 0.0 };
-        let mut elev_meters =
-            base_meters + (if base_meters >= 0.0 { detail * 26.0 + mountain_relief } else { detail * 90.0 }) + sea_off;
+        let land_detail_amp = 3.0 + (base_meters / 300.0).clamp(0.0, 1.0) * 23.0;
+        let coastal_macro_slope = if h_val >= 20.0 && base_meters < 80.0 && coast_hops[c] != u16::MAX {
+            let fade = ((80.0 - base_meters) / 80.0).clamp(0.0, 1.0);
+            let inland_km = (coast_hops[c].min(9) as f64) * avg_cell_km;
+            inland_km * 0.16 * fade
+        } else {
+            0.0
+        };
+        let mut elev_meters = base_meters
+            + coastal_macro_slope
+            + (if base_meters >= 0.0 { detail * land_detail_amp + mountain_relief } else { detail * 90.0 })
+            + sea_off;
 
         if h_val >= 20.0 && sea_off >= 0.0 && elev_meters < 5.0 {
             elev_meters = 5.0;

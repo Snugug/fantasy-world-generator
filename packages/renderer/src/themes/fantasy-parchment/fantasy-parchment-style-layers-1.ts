@@ -1,5 +1,5 @@
 // `FANTASY_PARCHMENT_STYLE_LAYERS_1`.
-import { createCityGroundLayer, createCityWaterLayer } from '../../city-shaders.js';
+import { createCityGroundLayer, createCityRailGroundLayer, createCityWaterLayer } from '../../city-shaders.js';
 import {
   createRiverHydrologyLayers,
   createWaterfallBarLayer,
@@ -12,6 +12,7 @@ const PARCHMENT_RIVER_PALETTE: RiverThemePalette = {
   riverColor: [0.36, 0.50, 0.54, 1.0],
   oceanColor: [0.835, 0.78, 0.639, 1.0],
   lakeColor: [0.604, 0.69, 0.678, 1.0],
+  saltLakeColor: [0.735, 0.775, 0.695, 1.0],
   shallowTint: [0.58, 0.66, 0.62, 1.0],
   gravelBarColor: [0.84, 0.77, 0.63, 1.0],
   waterfallShadowColor: [0.24, 0.35, 0.40, 0.92],
@@ -30,8 +31,9 @@ export const FANTASY_PARCHMENT_STYLE_LAYERS_1: NonNullable<(MapStyleSpec)["layer
     uniforms: {
       u_useCategoryPalette: 0,
       u_useBiomePalette: 0,
+      u_writeOceanAux: 1,
       u_writeLandAux: 0,
-      u_clearLandAux: 1,
+      u_clearLandAux: 0,
       u_fillColor: [0.835, 0.78, 0.639, 1.0],
     },
   },
@@ -191,18 +193,21 @@ export const FANTASY_PARCHMENT_STYLE_LAYERS_1: NonNullable<(MapStyleSpec)["layer
     fragmentShader: PARCHMENT_TERRAIN_FRAG,
   },
   createCityGroundLayer(1),
+  createCityRailGroundLayer(1),
   {
     id: 'lakes',
     source: 'lakes',
     primitive: 'polygon',
     stencilMode: 'clear-mask',
     visible: true,
-    opacity: 0.94,
+    opacity: 1.0,
     uniforms: {
       u_useCategoryPalette: 0,
       u_useBiomePalette: 0,
+      u_useLakeSalinity: 1,
       u_clearLandAux: 1,
       u_fillColor: [0.604, 0.69, 0.678, 1.0],
+      u_saltLakeColor: [0.735, 0.775, 0.695, 1.0],
     },
   },
   ...createRiverHydrologyLayers(PARCHMENT_RIVER_PALETTE),

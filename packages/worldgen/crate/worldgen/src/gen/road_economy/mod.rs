@@ -1,8 +1,10 @@
 //! Port of packages/generator/src/road-economy.ts (barrel) and the road-economy/ directory.
 
+pub mod bend_lines;
 pub mod build_transport;
 pub mod consolidate_redundant_roads;
 pub mod find_upgrade_line;
+pub mod post_roads;
 pub mod reroute_onto_existing_road;
 pub mod run_paved_step;
 pub mod run_road_economy;

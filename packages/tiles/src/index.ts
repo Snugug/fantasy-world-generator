@@ -3,6 +3,7 @@ export * from './rail-service-colors.js';
 export * from './world-geojson.js';
 export * from './polygon-buffer.js';
 export * from './river-water-buffer.js';
+export * from './river-line-buffer.js';
 export * from './line-buffer.js';
 export * from './service-stripes.js';
 export * from './sdf-atlas.js';

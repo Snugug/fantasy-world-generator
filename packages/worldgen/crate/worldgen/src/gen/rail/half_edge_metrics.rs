@@ -12,6 +12,8 @@ use crate::core::{Biome, WorldState, BIOMES};
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::rail_economics::stage1_grade_penalty;
 use crate::gen::rail_ground::{ground_profile_of_piece, GroundProfile};
+use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
+use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use fmg_js::{max, min};
@@ -104,6 +106,7 @@ pub struct HalfEdgeGround {
     pub highest_meters: Vec<f32>,
     pub tunnel_meters: Vec<f32>,
     pub profiles: HalfEdgeProfiles,
+    pub origin: Rc<Vec<u32>>,
 }
 
 /// `createHalfEdgeGround(total)`.
@@ -119,6 +122,7 @@ pub fn create_half_edge_ground(total: usize) -> HalfEdgeGround {
         highest_meters: vec![0.0; total],
         tunnel_meters: vec![0.0; total],
         profiles: HalfEdgeProfiles::default(),
+        origin: Rc::new(Vec::new()),
     }
 }
 
@@ -135,20 +139,27 @@ pub fn precompute_half_edge_metrics<'a>(
 ) -> HalfEdgeMetrics<'a> {
     let mesh = &state.mesh;
     let total = mesh.cell_neighbor_ids.len();
-    let mut origin = vec![0u32; total];
-    for u in 0..mesh.cell_count as usize {
-        for he in mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize {
-            origin[he] = u as u32;
+    let has_kept = kept.is_some();
+    let ground = kept.unwrap_or_else(|| Rc::new(RefCell::new(HalfEdgeGround::default())));
+    let origin = {
+        let mut g = ground.borrow_mut();
+        if g.origin.len() != total {
+            let mut orig = vec![0u32; total];
+            for u in 0..mesh.cell_count as usize {
+                for he in mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize {
+                    orig[he] = u as u32;
+                }
+            }
+            g.origin = Rc::new(orig);
         }
-    }
+        g.origin.clone()
+    };
     let mut barred_flag = vec![0u8; total];
     for he in barred {
         if let Some(f) = barred_flag.get_mut(he as usize) {
             *f = 1;
         }
     }
-    let has_kept = kept.is_some();
-    let ground = kept.unwrap_or_else(|| Rc::new(RefCell::new(HalfEdgeGround::default())));
     HalfEdgeMetrics {
         state,
         tg,
@@ -166,6 +177,8 @@ pub fn precompute_half_edge_metrics<'a>(
         climb_meters: vec![0.0; total],
         highest_meters: vec![0.0; total],
         tunnel_meters: vec![0.0; total],
+        river_idx: get_river_crossing_index(state),
+        lake_idx: get_lake_polygon_index(state),
         on_fill: None,
     }
 }
@@ -198,16 +211,13 @@ impl HalfEdgeMetrics<'_> {
         self.filled[h] = 1;
         let state = self.state;
         // What an earlier plan read of this step on the ground, where one did: the same but for the barred steps.
-        let known = if self.has_kept { self.ground.borrow().stage[h] } else { 0 };
-        if known != 0 {
-            if known == 1 {
-                return 0;
-            }
-            if self.barred[h] == 1 {
-                return 0;
-            }
-            {
-                let kept = self.ground.borrow();
+        if self.has_kept {
+            let kept = self.ground.borrow();
+            let known = kept.stage[h];
+            if known != 0 {
+                if known == 1 || self.barred[h] == 1 {
+                    return 0;
+                }
                 self.raw_slope[h] = kept.raw_slope[h];
                 self.climb_meters[h] = kept.climb_meters[h];
                 self.highest_meters[h] = kept.highest_meters[h];
@@ -219,18 +229,36 @@ impl HalfEdgeMetrics<'_> {
                 self.dist_meters[h] = kept.dist_meters[h];
                 self.steep[h] = kept.steep[h];
                 self.static_multiplier[h] = kept.static_multiplier[h];
+                drop(kept);
+                self.call_on_fill(h);
+                return self.valid_dry[h];
             }
-            self.call_on_fill(h);
-            return self.valid_dry[h];
         }
         let mesh = &state.mesh;
         let u = self.origin[h];
         let v = mesh.cell_neighbor_ids[h];
-        if !is_dry_land_cell(state, u) || !is_dry_land_cell(state, v) || get_shared_voronoi_edge(mesh, u as usize, v as usize).is_none() {
+        let shared_edge = get_shared_voronoi_edge(mesh, u as usize, v as usize);
+        if !is_dry_land_cell(state, u) || !is_dry_land_cell(state, v) || shared_edge.is_none() {
             if self.has_kept {
                 self.ground.borrow_mut().stage[h] = 1;
             }
             return 0;
+        }
+        // Forbid rail steps whose direct and shared-edge crossings cut across any smoothed lake polygon.
+        let p_u = [mesh.cell_lon[u as usize] as f64, mesh.cell_lat[u as usize] as f64];
+        let p_v = [mesh.cell_lon[v as usize] as f64, mesh.cell_lat[v as usize] as f64];
+        if self.lake_idx.segment_crosses_any_lake(p_u, p_v) {
+            let edge = shared_edge.unwrap();
+            let has_dry_gate = STEP_CROSSINGS.iter().any(|&t| {
+                let g = [edge.v0[0] + (edge.v1[0] - edge.v0[0]) * t, edge.v0[1] + (edge.v1[1] - edge.v0[1]) * t];
+                !self.lake_idx.segment_crosses_any_lake(p_u, g) && !self.lake_idx.segment_crosses_any_lake(g, p_v)
+            });
+            if !has_dry_gate {
+                if self.has_kept {
+                    self.ground.borrow_mut().stage[h] = 1;
+                }
+                return 0;
+            }
         }
         // A step the drawn line could not keep within the ruling grade on the ground.
         if self.barred[h] == 1 {
@@ -277,7 +305,22 @@ impl HalfEdgeMetrics<'_> {
         if p.sustained_grade > RAILWAY_ENGINEERING_RULES.ruling_gradient {
             self.steep[h] = 1;
         }
-        self.static_multiplier[h] = step_static_multiplier(state, u, v, self.river_threshold, elevation_penalty_of(raw_elev)) as f32;
+        let hydro = self.river_idx.edge_hydro_cost_cached(state, ui, vi, h);
+        let mut hydro_mult = 1.0;
+        if hydro.near_waterfall {
+            hydro_mult *= 3.0;
+        }
+        if hydro.channel_count > 0 {
+            hydro_mult *= 1.0 + (hydro.channel_count as f64) * 0.22 + (hydro.max_width_m / 240.0).min(1.2);
+        }
+        let flux_v = state.cells.runoff_flux[vi] as f64;
+        let v_in_river = hydro.channel_count > 0
+            || (flux_v > 3.0
+                && flux_v <= self.river_threshold
+                && self.river_idx.seg_bbox_hits_hydro(p_v, p_v, 45.0, 10.0)
+                && self.river_idx.query_river_water(p_v[0], p_v[1], 45.0, 10.0).is_some());
+        self.static_multiplier[h] =
+            (step_static_multiplier(state, u, v, self.river_threshold, elevation_penalty_of(raw_elev), v_in_river) * hydro_mult) as f32;
         if self.has_kept {
             let mut kept = self.ground.borrow_mut();
             kept.valid_dry[h] = self.valid_dry[h];

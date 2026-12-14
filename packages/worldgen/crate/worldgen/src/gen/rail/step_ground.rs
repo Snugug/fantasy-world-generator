@@ -9,6 +9,8 @@ use crate::core::{Biome, WorldState, BIOMES};
 use crate::gen::det_geo::{haversine_meters, mercator_normalized_to_lon_lat};
 use crate::gen::rail_economics::{stage1_grade_penalty, tunnel_cap_meters, tunnel_cost_factor, RAIL_ECONOMICS};
 use crate::gen::rail_ground::{ground_profile_of_piece, GroundProfile};
+use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
+use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
 use fmg_js::{max, min};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -131,7 +133,7 @@ pub struct HalfEdgeMetrics<'a> {
     pub(crate) ground: Rc<RefCell<HalfEdgeGround>>,
     pub(crate) has_kept: bool,
     pub(crate) filled: Vec<u8>,
-    pub origin: Vec<u32>,
+    pub origin: Rc<Vec<u32>>,
     /// Filled for a half-edge the first time `ensure` is asked for it: read the other arrays only after `ensure`.
     pub valid_dry: Vec<u8>,
     pub dist_meters: Vec<f32>,
@@ -143,6 +145,9 @@ pub struct HalfEdgeMetrics<'a> {
     pub climb_meters: Vec<f32>,
     pub highest_meters: Vec<f32>,
     pub tunnel_meters: Vec<f32>,
+    /// Cached hydrographic indices fetched once per plan (zero per-half-edge stamp overhead).
+    pub river_idx: Rc<RiverCrossingIndex>,
+    pub lake_idx: Rc<LakePolygonIndex>,
     /// `onFill`: called once for each buildable half-edge as it is filled (the planner's tunnel rules).
     pub on_fill: Option<TunnelOnFill>,
 }
@@ -248,14 +253,23 @@ pub fn elevation_penalty_of(raw_elev: f64) -> f64 {
 
 static ALPINE_BIOME_IDX: LazyLock<i32> = LazyLock::new(|| BIOMES.iter().position(|b| *b == Biome::Alpine).map_or(-1, |i| i as i32));
 
-/// `stepStaticMultiplier(state, u, v, riverThreshold, elevPenalty)`.
-pub fn step_static_multiplier(state: &WorldState, u: u32, v: u32, river_threshold: f64, elev_penalty: f64) -> f64 {
+/// `stepStaticMultiplier(state, u, v, riverThreshold, elevPenalty, vInRiver)`.
+#[inline]
+pub fn step_static_multiplier(
+    state: &WorldState,
+    u: u32,
+    v: u32,
+    river_threshold: f64,
+    elev_penalty: f64,
+    v_in_river: bool,
+) -> f64 {
     let cells = &state.cells;
     let alpine = *ALPINE_BIOME_IDX;
     let alpine_penalty = if cells.biome_id[u as usize] as i32 == alpine || cells.biome_id[v as usize] as i32 == alpine { 4.2 } else { 1.0 };
     let flux_v = cells.runoff_flux[v as usize] as f64;
-    let valley_bonus = if flux_v > 3.0 && flux_v <= river_threshold { 0.76 } else { 1.0 };
-    let bridge_penalty = if flux_v > river_threshold { 2.15 } else { 1.0 };
+    // Only grant a mild valley-flank bonus on DRY cells — never pull tracks onto river channels!
+    let valley_bonus = if !v_in_river && flux_v > 3.0 && flux_v <= river_threshold { 0.88 } else { 1.0 };
+    let bridge_penalty = if flux_v > river_threshold || v_in_river { 1.55 } else { 1.0 };
     elev_penalty * alpine_penalty * valley_bonus * bridge_penalty * RAILWAY_ENGINEERING_RULES.political_border_penalty
 }
 

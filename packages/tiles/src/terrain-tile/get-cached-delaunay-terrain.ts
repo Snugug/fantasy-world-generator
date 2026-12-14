@@ -5,9 +5,9 @@ import KDBush from 'kdbush';
 
 export const TERRAIN_TILE_INNER = 256;
 
-export const TERRAIN_TILE_SIZE = TERRAIN_TILE_INNER + 2;
+export const TERRAIN_TILE_SKIRT = 2;
 
- // 258x258 with 1px neighbor skirt
+export const TERRAIN_TILE_SIZE = TERRAIN_TILE_INNER + TERRAIN_TILE_SKIRT * 2; // 260x260 with 2px neighbor skirt
 
 export interface StampedKdEntry {
   stamp: string;

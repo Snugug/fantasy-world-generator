@@ -2,6 +2,7 @@
 import { compileCityAdjustedMacroLines, compileCityTileLayers, type MacroTransitSource } from '../city-tile.js';
 import { extrudeVtLines, type LineGpuBuffers } from '../line-buffer.js';
 import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } from '../polygon-buffer.js';
+import { compileRiverLinesTile } from '../river-line-buffer.js';
 import { compileRiverWaterTile } from '../river-water-buffer.js';
 import { createSymbolCollisionTree, layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
 import { buildTerrainFieldTile } from '../terrain-tile.js';
@@ -118,6 +119,12 @@ export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { pay
   }
 
   for (const src of LINE_SOURCES) {
+    if (src === 'rivers') {
+      const buf = compileRiverLinesTile(self.state, coord);
+      lines[src] = buf;
+      pushBuf(buf);
+      continue;
+    }
     let adjusted: VtLikeFeature[] | null = null;
     if (coord.z >= 7 && MACRO_TRANSIT_SOURCES.has(src)) {
       const indexed = self.macroTransitIndexes.get(src as MacroTransitSource);

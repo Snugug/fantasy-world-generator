@@ -19,6 +19,9 @@ uniform float u_useSeismicPalette;
 uniform float u_useLandUsePalette;
 uniform float u_useLanguagePalette;
 uniform float u_useCulturePalette;
+uniform float u_useLakeSalinity;
+uniform vec4 u_saltLakeColor;
+uniform float u_writeOceanAux;
 uniform float u_writeLandAux;
 uniform float u_clearLandAux;
 flat in vec4 v_meta;
@@ -152,12 +155,24 @@ void main() {
     rgb = biomeColor(v_meta.y);
   } else if (u_useCategoryPalette > 0.5) {
     rgb = polityColor(v_meta.y);
+  } else if (u_useLakeSalinity > 0.5 && v_meta.y > 2.5 && u_saltLakeColor.a > 0.01) {
+    rgb = u_saltLakeColor.rgb;
   } else {
     rgb = u_fillColor.rgb;
   }
   outColor = vec4(rgb, u_fillColor.a * u_layerOpacity);
-  if (u_writeLandAux > 0.5) {
-    outAux = vec4(0.5, 1.0, 0.0, 1.0);
+  // Semantic 4-channel MRT u_sceneAuxTex contract:
+  //   r = oceanMask (1.0 ONLY on map-ocean; 0.0 on landmass, lakes, rivers, river-water)
+  //   g = dryLandMask (1.0 ONLY on dry landmass; 0.0 on ocean, lakes, and all rivers/river-water)
+  //   b = lakeSalinityMask (0.0 non-lake, 0.5 freshwater lake, 1.0 saltwater lake)
+  //   a = mapSheetMask (1.0 for base mask writers, 0.0 for overlays preserving aux)
+  if (u_writeOceanAux > 0.5) {
+    outAux = vec4(1.0, 0.0, 0.0, 1.0);
+  } else if (u_writeLandAux > 0.5) {
+    outAux = vec4(0.0, 1.0, 0.0, 1.0);
+  } else if (u_useLakeSalinity > 0.5) {
+    float salinity = v_meta.y > 2.5 ? 1.0 : 0.5;
+    outAux = vec4(0.0, 0.0, salinity, 1.0);
   } else if (u_clearLandAux > 0.5) {
     outAux = vec4(0.0, 0.0, 0.0, 1.0);
   } else {

@@ -161,25 +161,28 @@ impl StreetNetworkState {
             if lm.kind == InstitutionKind::RailStation {
                 continue;
             }
+            // Connect transit hubs, major/monumental landmarks, AND any non-park/non-garden/non-plaza
+            // outer landmark sitting > 35 m from an existing street so zero buildings/institutions
+            // are stranded unreachable on the outer urban fringe!
+            if lm.kind == InstitutionKind::Park || lm.kind == InstitutionKind::Garden || lm.kind == InstitutionKind::Plaza {
+                continue;
+            }
             let is_transit = is_transit_kind(lm.kind);
-            let is_major_civic = (lm.scale == InstitutionScale::Monumental || lm.scale == InstitutionScale::Major)
-                && lm.kind != InstitutionKind::Park
-                && lm.kind != InstitutionKind::Garden;
-            if !is_transit && !is_major_civic {
+            let is_major_civic = lm.scale == InstitutionScale::Monumental || lm.scale == InstitutionScale::Major;
+            let near_thresh = if is_transit || is_major_civic { 20.0 } else { 34.0 };
+            if self.main_road_near(&o, i, near_thresh) {
                 continue;
             }
-            // Already on a main road: its edge within 20 m of one.
-            if self.main_road_near(&o, i, 20.0) {
-                continue;
-            }
+            let spur_tier = if is_transit || is_major_civic { CityStreetTier::Arterial } else { CityStreetTier::Secondary };
+            let spur_w = if is_transit || is_major_civic { spur_width } else { fmg_js::max(5.5, spur_width * 0.72) };
             let [min_x, min_y, max_x, max_y] = lm.bounds_meters;
             let rim_r = fmg_js::max(12.0, fmg_js::min(32.0, ((max_x - min_x) + (max_y - min_y)) * 0.22));
             let before = self.raw_lines.len();
             self.connect_point_to_main_road_network(
                 ctx,
                 lm.centroid,
-                CityStreetTier::Arterial,
-                spur_width,
+                spur_tier,
+                spur_w,
                 ConnectOptions {
                     allow_station: Some(true),
                     edge_offset_m: Some(0.0),
@@ -250,6 +253,7 @@ impl StreetNetworkState {
                 self.sync_bridge_pts(k);
             }
         }
+        self.connect_all_bridgeheads_to_streets(ctx);
         // A bridge laid for a road that is not built goes with it.
         let touches_road = |raw_lines: &[super::raw_street_line::RawStreetLine], p: Pt, self_idx: usize| -> bool {
             raw_lines.iter().enumerate().any(|(oi, other)| {

@@ -90,18 +90,23 @@ export function clipCoastlineMouths(
     const midLat = (ly + ry) * 0.5;
     const mPerDegLon = mPerDegLat * Math.max(0.15, Math.cos((midLat * Math.PI) / 180));
     const halfSpan = Math.hypot((rx - lx) * mPerDegLon, (ry - ly) * mPerDegLat) * 0.5;
-    if (halfSpan < 20) return;
+    const isLake = mouthWid >= 1;
+    // Allow narrow lake mouths/outflows down to 1 m (never drop lake outlets!), while guarding against degenerate 0-span.
+    if (halfSpan < (isLake ? 1 : 8)) return;
     openings.push({
       midLon,
       midLat,
-      radiusM: Math.max(halfSpan * 1.22, 48),
+      radiusM: Math.max(halfSpan * 1.06, isLake ? 18 : 36),
       mPerDegLon,
-      coastCategory: mouthWid === 0 ? 1 : 2,
+      coastCategory: isLake ? 2 : 1,
     });
   };
 
   for (const r of rivers) {
     addOpening(r.mouthOpeningSpan, r.mouthWaterbodyId);
+    if (r.sourceLakeWaterbodyId !== undefined && r.sourceLakeWaterbodyId >= 1) {
+      addOpening(r.sourceOpeningSpan, r.sourceLakeWaterbodyId);
+    }
     for (const ch of r.channels ?? []) {
       addOpening(ch.mouthOpeningSpan, ch.mouthWaterbodyId);
     }
@@ -110,12 +115,14 @@ export function clipCoastlineMouths(
     for (const poly of r.waterPolygons ?? []) {
       const ring = poly.outerRing;
       if (ring.length < 6) continue;
-      let maxB = 0;
-      for (let i = 0; i < poly.outerMouthBlend.length; i++) {
-        if (poly.outerMouthBlend[i]! > maxB) maxB = poly.outerMouthBlend[i]!;
-      }
-      if (maxB < 0.25) continue;
       const coastCat: 1 | 2 = poly.mouthTarget === 0 ? 1 : 2;
+      if (coastCat === 1) {
+        let maxB = 0;
+        for (let i = 0; i < poly.outerMouthBlend.length; i++) {
+          if (poly.outerMouthBlend[i]! > maxB) maxB = poly.outerMouthBlend[i]!;
+        }
+        if (maxB < 0.25) continue;
+      }
       let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
       for (let i = 0; i + 1 < ring.length; i += 2) {
         const x = ring[i]!, y = ring[i + 1]!;
@@ -138,7 +145,9 @@ export function clipCoastlineMouths(
       out.push(feat);
       continue;
     }
-    const cat = Number((feat.properties as Record<string, unknown> | null)?.category ?? 1);
+    const rawCat = Number((feat.properties as Record<string, unknown> | null)?.category ?? 1);
+    // Clip both freshwater (category 2) and saltwater (category 3) lake shorelines against lake openings.
+    const coastGroup: 1 | 2 = rawCat === 2 || rawCat === 3 ? 2 : 1;
     const coords = feat.geometry.coordinates as Point2D[];
     if (coords.length < 2) continue;
 
@@ -151,13 +160,13 @@ export function clipCoastlineMouths(
     }
 
     const localOpenings = openings.filter((o) => {
-      if (o.coastCategory !== cat) return false;
+      if (o.coastCategory !== coastGroup) return false;
       const rLat = o.radiusM / mPerDegLat;
       const rLon = o.radiusM / o.mPerDegLon;
       return !(o.midLon + rLon < minLon || o.midLon - rLon > maxLon || o.midLat + rLat < minLat || o.midLat - rLat > maxLat);
     });
     const localPolys = polyMasks.filter(
-      (pm) => pm.coastCategory === cat && !(pm.maxLon < minLon || pm.minLon > maxLon || pm.maxLat < minLat || pm.minLat > maxLat),
+      (pm) => pm.coastCategory === coastGroup && !(pm.maxLon < minLon || pm.minLon > maxLon || pm.maxLat < minLat || pm.minLat > maxLat),
     );
     if (localOpenings.length === 0 && localPolys.length === 0) {
       out.push({ ...feat, id: nextId++ });

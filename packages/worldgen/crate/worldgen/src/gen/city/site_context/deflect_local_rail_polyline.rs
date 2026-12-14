@@ -2,125 +2,13 @@
 
 use super::build_city_site_context_args::SiteBuild;
 use super::push_gate_entry::avg_angle;
+use super::rail_bank_guard::guard_same_bank_rail_branch;
+use super::station_throat::{guard_rail_plaza_and_harbor, StationThroat};
 use crate::core::InstitutionKind;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
 use crate::gen::city::station_layout::on_station_footprint;
 use fmg_js::math;
 use std::f64::consts::PI;
-
-/// `stationThroat`: the line bent about the rail node onto the hub and swung onto the station axis.
-struct StationThroat {
-    cx: f64,
-    cy: f64,
-    sx: f64,
-    sy: f64,
-    bell_r: f64,
-    hx: f64,
-    hy: f64,
-    ux: f64,
-    uy: f64,
-    la: f64,
-    lb: f64,
-    lead: f64,
-    bend: f64,
-    reach: f64,
-}
-
-impl StationThroat {
-    fn throat_side(&self, dx: f64, dy: f64) -> f64 {
-        if self.la > 0.0 && self.lb > 0.0 {
-            return if dx * self.ux + dy * self.uy >= 0.0 { 1.0 } else { -1.0 };
-        }
-        if self.la > 0.0 {
-            1.0
-        } else {
-            -1.0
-        }
-    }
-
-    fn onto_axis(&self, x: f64, y: f64) -> Pt {
-        let dx = x - self.hx;
-        let dy = y - self.hy;
-        let r = math::hypot2(dx, dy);
-        if r >= self.reach || r == 0.0 {
-            return [x, y];
-        }
-        let side = self.throat_side(dx, dy);
-        let ex = self.ux * side;
-        let ey = self.uy * side;
-        let inner = (if side > 0.0 { self.la } else { self.lb }) + self.lead;
-        if r <= inner {
-            return [self.hx + ex * r, self.hy + ey * r];
-        }
-        if r >= inner + self.bend {
-            return [x, y];
-        }
-        let g = 0.5 * (1.0 + math::cos((PI * (r - inner)) / self.bend));
-        let phi = math::atan2(ex * dy - ey * dx, ex * dx + ey * dy) * (1.0 - g);
-        let c = math::cos(phi);
-        let sn = math::sin(phi);
-        [self.hx + r * (c * ex - sn * ey), self.hy + r * (c * ey + sn * ex)]
-    }
-
-    fn inside_throat(&self, p: Pt) -> bool {
-        let dx = p[0] - self.hx;
-        let dy = p[1] - self.hy;
-        let len = if self.throat_side(dx, dy) > 0.0 { self.la } else { self.lb };
-        dx * dx + dy * dy < len * len
-    }
-
-    fn deflect_through_throat(&self, raw_pts: &[Pt], base_radius_m: f64) -> Vec<Vec<Pt>> {
-        // Finely only where the city is (as the old bend did); far segments keep their ends.
-        let step = 24.0;
-        let keep = base_radius_m * 1.25;
-        let mut sub: Vec<Pt> = vec![[raw_pts[0][0], raw_pts[0][1]]];
-        for w in raw_pts.windows(2) {
-            let a = w[0];
-            let b = w[1];
-            if fmg_js::max(a[0], b[0]) < -keep
-                || fmg_js::min(a[0], b[0]) > keep
-                || fmg_js::max(a[1], b[1]) < -keep
-                || fmg_js::min(a[1], b[1]) > keep
-            {
-                sub.push([b[0], b[1]]);
-                continue;
-            }
-            let len = math::hypot2(b[0] - a[0], b[1] - a[1]);
-            let n = fmg_js::max(1.0, fmg_js::min(48.0, (len / step).ceil()));
-            let mut k = 1.0;
-            while k <= n {
-                sub.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
-                k += 1.0;
-            }
-        }
-        let mut out: Vec<Vec<Pt>> = Vec::new();
-        let mut cur: Vec<Pt> = Vec::new();
-        for p in sub {
-            let r = math::hypot2(p[0] - self.cx, p[1] - self.cy);
-            let mut x = p[0];
-            let mut y = p[1];
-            if r < self.bell_r {
-                let w = 0.5 * (1.0 + math::cos((PI * r) / self.bell_r));
-                x += w * self.sx;
-                y += w * self.sy;
-            }
-            let q = self.onto_axis(x, y);
-            if self.inside_throat(q) {
-                if cur.len() >= 2 {
-                    out.push(std::mem::take(&mut cur));
-                } else {
-                    cur.clear();
-                }
-            } else {
-                cur.push(q);
-            }
-        }
-        if cur.len() >= 2 {
-            out.push(cur);
-        }
-        out
-    }
-}
 
 impl SiteBuild<'_> {
     /// `deflectLocalRailPolyline(rawPts)`.
@@ -177,9 +65,17 @@ impl SiteBuild<'_> {
                         p[1] += w * hy;
                     }
                 }
+                let mut guarded =
+                    guard_same_bank_rail_branch(&self.q, sub, [hx, hy], deflect_r.max(self.base_radius_m * 1.15));
+                guard_rail_plaza_and_harbor(&self.q, &mut guarded, raw_pts, self.base_radius_m, self.harbor_waterfront.as_ref());
+                return guarded;
             }
         }
-        sub
+        let hub = self.rail_hub_meters.unwrap_or(self.q.center);
+        let mut guarded =
+            guard_same_bank_rail_branch(&self.q, sub, hub, self.rail_deflect_radius_m.max(self.base_radius_m * 1.15));
+        guard_rail_plaza_and_harbor(&self.q, &mut guarded, raw_pts, self.base_radius_m, self.harbor_waterfront.as_ref());
+        guarded
     }
 
     /// `isClearOfMajorCorridors(px, py, roadClearM)`.
@@ -325,7 +221,12 @@ impl SiteBuild<'_> {
                 continue;
             }
             if let Some(st) = &station_throat {
-                deflected_rail_corridors.extend(st.deflect_through_throat(&corr.pts, self.base_radius_m));
+                deflected_rail_corridors.extend(st.deflect_through_throat(
+                    &self.q,
+                    &corr.pts,
+                    self.base_radius_m,
+                    self.harbor_waterfront.as_ref(),
+                ));
             } else {
                 deflected_rail_corridors.push(self.deflect_local_rail_polyline(&corr.pts));
             }

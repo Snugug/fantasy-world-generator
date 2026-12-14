@@ -189,6 +189,7 @@ export function appendInteriorCoastlineArcs(
   epsLat: number,
   category: number,
   outFeatures: GeoJSON.Feature[],
+  scalarB: number = 0,
 ): void {
   if (ring.length < 2) return;
   let m = ring.length;
@@ -226,7 +227,7 @@ export function appendInteriorCoastlineArcs(
     outFeatures.push({
       type: 'Feature',
       id: outFeatures.length + 1,
-      properties: { category, scalarA: 1, scalarB: 0 },
+      properties: { category, scalarA: 1, scalarB },
       geometry: { type: 'LineString', coordinates: closedCoords },
     });
     return;
@@ -260,7 +261,7 @@ export function appendInteriorCoastlineArcs(
       outFeatures.push({
         type: 'Feature',
         id: outFeatures.length + 1,
-        properties: { category, scalarA: 1, scalarB: 0 },
+        properties: { category, scalarA: 1, scalarB },
         geometry: { type: 'LineString', coordinates: arc },
       });
     }

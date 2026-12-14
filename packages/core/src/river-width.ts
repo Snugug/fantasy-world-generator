@@ -5,19 +5,19 @@ export interface RiverWidthOptions {
   mapWidthKm?: number;
 }
 
-export const MIN_RIVER_WIDTH_METERS = 8;
-export const MAX_FLUVIAL_RIVER_WIDTH_METERS = 720;
+export const MIN_RIVER_WIDTH_METERS = 6;
+export const MAX_FLUVIAL_RIVER_WIDTH_METERS = 420;
 
 /**
- * Calibrated Moody & Troutman (2002) bankfull hydraulic geometry (W proportional to Q^0.50).
+ * Calibrated Moody & Troutman (2002) hydraulic geometry (W = 7.2 * sqrt(Q_mean), Q_mean = discharge * 3.35 * areaFactor).
  * Single source of truth shared across core, tiles, renderer fallback, and Rust worldgen.
  */
 export function computeRiverWidthMeters(discharge: number, options?: RiverWidthOptions): number {
   const mapWidthKm = options?.mapWidthKm ?? 3200;
   const rawArea = (mapWidthKm / 3200) ** 2;
   const areaFactor = Math.max(0.25, Math.min(2.25, Number.isFinite(rawArea) ? rawArea : 1));
-  const qBkf = Math.max(0.05, Number.isFinite(discharge) ? discharge : 0.05) * 22 * areaFactor;
-  const rawWidthM = 5.2 * Math.sqrt(qBkf);
+  const qMeanM3s = Math.max(0.05, Number.isFinite(discharge) ? discharge : 0.05) * 3.35 * areaFactor;
+  const rawWidthM = 7.2 * Math.sqrt(qMeanM3s);
   return Math.max(MIN_RIVER_WIDTH_METERS, Math.min(MAX_FLUVIAL_RIVER_WIDTH_METERS, rawWidthM));
 }
 

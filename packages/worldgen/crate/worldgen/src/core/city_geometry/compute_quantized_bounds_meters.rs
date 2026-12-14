@@ -146,6 +146,8 @@ pub struct CityPeriUrbanBelt {
     pub water_lines: Vec<CityWaterLine>,
     pub enclosures: Vec<CityWallSegment>,
     pub buildings: Vec<CityBuildingFootprint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streets: Option<Vec<CityStreetSegment>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

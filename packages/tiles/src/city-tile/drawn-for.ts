@@ -7,11 +7,23 @@ import {
   deflectPolylineToHub,
   minDistSqPolylineToPoint,
 } from './clip-polyline-outside-convex.js';
+import { clipPolylineOutsidePolygon } from './clip-polyline-outside-polygon.js';
 import { clipPolylineToRect } from './clip-polyline-to-rect.js';
 import type { CompileCityAdjustedMacroLinesArgs } from './compile-city-adjusted-macro-lines-args.js';
 import type { CityAdjustedMacroLinesOverlappingFeatures } from './overlapping-features.js';
 import { pushStationServicePieces, railStationsOf } from './push-station-service-pieces.js';
-import { mapOntoStationAxis, splitAtThroat, STATION_THROUGH_SCALAR_B, subdivideAboutStation } from './split-at-throat.js';
+import {
+  getCityLocalRiverGuard,
+  guardSameBankRailPoint,
+  mapAndGuardThroatPoint,
+  type RailDeflectionBell,
+} from './rail-river-guard.js';
+import {
+  splitAtThroat,
+  STATION_THROUGH_SCALAR_B,
+  subdivideAboutStation,
+} from './split-at-throat.js';
+import { RAIL_BRIDGE_SCALAR_B, tagWarpedRailBridges } from './tag-warped-rail-bridges.js';
 
 /** Part of `compileCityAdjustedMacroLines`: `out`, `drawnFor`, `serviceTags`. */
 export function cityAdjustedMacroLinesDrawnFor(
@@ -22,8 +34,8 @@ export function cityAdjustedMacroLinesDrawnFor(
   const { overlappingFeatures } = overlappingFeaturesPart;
   const { activeById, activeCities } = activeCityHubPart;
   const out: VtLikeFeature[] = [];
-  const drawnFor =
-    source === 'rails' ? railStationsOf(state).rails : source === 'rail-services' ? railStationsOf(state).services : null;
+  const railStations = source === 'rails' || source === 'rail-services' ? railStationsOf(state) : null;
+  const drawnFor = source === 'rails' ? railStations!.rails : source === 'rail-services' ? railStations!.services : null;
   /** Each service's tags (colour, look), for its pieces along station tracks. */
   const serviceTags = new Map<number, Record<string, unknown>>();
   let keepMinX = CLIP_MIN;
@@ -106,22 +118,45 @@ export function cityAdjustedMacroLinesDrawnFor(
     const isTunnel = Number(f.tags.tunnel ?? 0) === 1;
 
     const isWaterRoute = source === 'routes' && cat > 3.5;
+    const routeScalarB = source === 'routes' ? Number(f.tags.scalarB ?? 0) : 0;
+    const isBridgeOrFerrySpan = source === 'routes' && cat <= 3.5 && (routeScalarB === 3 || routeScalarB === 4);
 
-    if (isWaterRoute) {
-      // Sea and river routes already follow water channels and offshore harbor approaches —
-      // NEVER deflect them laterally onto dry land!
+    if (isWaterRoute || isBridgeOrFerrySpan) {
+      // Sea/river routes and world bridge/ferry spans (`scalarB === 3 | 4`) are NEVER deflected
+      // onto dry land or sliced mid-river by city clip perimeters!
     } else if (source === 'routes' && cat <= 3.5) {
-      // Regional land highways hand off cleanly at roadHandOffRadiusM into city gate avenues
+      // Regional land highways hand off cleanly at the realized inhabited dry-bank urban hull
+      // (`urban-pad`), NEVER clipping highways across outer rivers, moats, or empty far-bank loops.
       for (let ci = 0; ci < activeCities.length; ci++) {
         const city = activeCities[ci]!;
-        const nextRuns: Pt2[][] = [];
-        for (const run of runs) {
-          const rCheck = city.roadHandOffR;
-          if (minDistSqPolylineToPoint(run, city.originX, city.originY) < rCheck * rCheck) {
-            const clipped = clipPolylineOutsideCircle(run, city.originX, city.originY, rCheck);
+        let nextRuns: Pt2[][] = [];
+        if (city.urbanHull && city.urbanHullBox) {
+          for (const run of runs) {
+            const clipped = clipPolylineOutsidePolygon(run, city.urbanHull, city.urbanHullBox);
             for (const c of clipped) nextRuns.push(c);
-          } else {
-            nextRuns.push(run);
+          }
+        } else {
+          const rCheck = city.roadHandOffR;
+          for (const run of runs) {
+            if (minDistSqPolylineToPoint(run, city.originX, city.originY) < rCheck * rCheck) {
+              const clipped = clipPolylineOutsideCircle(run, city.originX, city.originY, rCheck);
+              for (const c of clipped) nextRuns.push(c);
+            } else {
+              nextRuns.push(run);
+            }
+          }
+          if (city.realizedCoreR > 0 && nextRuns.length > 0) {
+            const coreRuns: Pt2[][] = [];
+            const rCore = city.realizedCoreR;
+            for (const run of nextRuns) {
+              if (minDistSqPolylineToPoint(run, city.realizedCenterX, city.realizedCenterY) < rCore * rCore) {
+                const clipped = clipPolylineOutsideCircle(run, city.realizedCenterX, city.realizedCenterY, rCore);
+                for (const c of clipped) coreRuns.push(c);
+              } else {
+                coreRuns.push(run);
+              }
+            }
+            nextRuns = coreRuns;
           }
         }
         runs = nextRuns;
@@ -139,6 +174,27 @@ export function cityAdjustedMacroLinesDrawnFor(
         // Rail drawn for this station is bent to its hub however far short of the town it stops.
         const forThisStation = drawnFor?.get(f.id)?.includes(city.settlementId) ?? false;
         const throat = city.throat;
+        const guardRailWater = source === 'rails' || source === 'rail-services';
+        const maxInfluenceM = city.maxInfluence / Math.max(1e-9, city.scale);
+        const riverGuard = guardRailWater
+          ? getCityLocalRiverGuard(state, city.settlementId, city.lon, city.lat, maxInfluenceM, city.geom)
+          : null;
+        const activeGuard = riverGuard && !riverGuard.isEmpty ? riverGuard : null;
+        const bell: RailDeflectionBell = throat
+          ? { cx: throat.cx, cy: throat.cy, sx: throat.sx, sy: throat.sy, bellR: throat.bellR, hx: throat.hx, hy: throat.hy }
+          : {
+              cx: city.originX,
+              cy: city.originY,
+              sx: city.hubShiftX,
+              sy: city.hubShiftY,
+              bellR: city.deflectR,
+              hx: city.originX + city.hubShiftX,
+              hy: city.originY + city.hubShiftY,
+            };
+        const guardBent = (piece: Pt2[]): Pt2[] =>
+          activeGuard
+            ? piece.map((p) => guardSameBankRailPoint(p, p, bell, city.originX, city.originY, city.scale, activeGuard))
+            : piece;
         const nextRuns: Pt2[][] = [];
         for (let ri = 0; ri < runs.length; ri++) {
           const run = runs[ri]!;
@@ -151,27 +207,48 @@ export function cityAdjustedMacroLinesDrawnFor(
             }
             const bent = deflectPolylineToHub(run, throat.cx, throat.cy, throat.sx, throat.sy, throat.bellR, maxStep);
             if (minDistSqPolylineToPoint(bent, throat.hx, throat.hy) >= throat.reach * throat.reach) {
-              nextRuns.push(bent);
+              nextRuns.push(guardBent(bent));
               continue;
             }
             // Onto the station's axis, out to its throat ends (and, for bare track, left out or faded
             // out between them where the station's own tracks are drawn: throatBetween).
+            // Use the authoritative throat end from Rust's station layout (`routeEnds`) for routes
+            // that terminate at this station so local approach curvature near 90° never flips a
+            // route onto the opposite throat end from the station's service paths.
+            const stretchRouteId = source === 'rails' ? f.id : source === 'rail-services' ? Number(f.tags.route ?? -1) : -1;
+            const endsHere = stretchRouteId >= 0 && (railStations?.rails.get(stretchRouteId)?.includes(city.settlementId) ?? false);
+            const assignedEnd = endsHere ? city.routeEnds?.[stretchRouteId] : undefined;
+            const forcedSide: 1 | -1 | 0 = assignedEnd === 'a' ? 1 : assignedEnd === 'b' ? -1 : 0;
             const fine = subdivideAboutStation(bent, throat, Math.max(6, Math.min(maxStep, 12 * city.scale)));
-            const onAxis = (piece: Pt2[]): Pt2[] => piece.map((p) => mapOntoStationAxis(throat, p[0], p[1]));
+            const onAxis = (piece: Pt2[], applyGuard: boolean): Pt2[] =>
+              piece.map((p) =>
+                mapAndGuardThroatPoint(
+                  p,
+                  throat,
+                  forcedSide,
+                  bell,
+                  city.originX,
+                  city.originY,
+                  city.scale,
+                  applyGuard ? activeGuard : null,
+                ),
+              );
             // A service gives way to its stripes along the station's tracks only where it has them there.
             const between = source === 'rail-services' && !city.servicesOnTracks.has(f.id) ? 'keep' : throat.between;
             if (between === 'keep' || (between === 'fade' && isTunnel)) {
-              nextRuns.push(onAxis(fine));
+              nextRuns.push(onAxis(fine, true));
             } else {
               const outside: Pt2[][] = [];
               const inside: Pt2[][] | null = between === 'fade' ? [] : null;
-              splitAtThroat(fine, throat, outside, inside);
-              for (const piece of outside) nextRuns.push(onAxis(piece));
-              for (const piece of inside ?? []) throughRuns.push(onAxis(piece));
+              splitAtThroat(fine, throat, outside, inside, forcedSide);
+              for (const piece of outside) nextRuns.push(onAxis(piece, true));
+              for (const piece of inside ?? []) throughRuns.push(onAxis(piece, false));
             }
           } else if (forThisStation || minDistSqPolylineToPoint(run, city.originX, city.originY) <= visitThreshSq) {
             nextRuns.push(
-              deflectPolylineToHub(run, city.originX, city.originY, city.hubShiftX, city.hubShiftY, city.deflectR, maxStep),
+              guardBent(
+                deflectPolylineToHub(run, city.originX, city.originY, city.hubShiftX, city.hubShiftY, city.deflectR, maxStep),
+              ),
             );
           } else {
             nextRuns.push(run);
@@ -213,19 +290,33 @@ export function cityAdjustedMacroLinesDrawnFor(
       }
     }
 
-    // Clip final runs cleanly to the tile buffer [CLIP_MIN, CLIP_MAX]
+    // Clip final runs cleanly to the tile buffer [CLIP_MIN, CLIP_MAX].
+    // For post-warp open `rails` inside city influence, split river/estuary crossings into scalarB = 5 bridge decks.
+    const shouldTagRailBridges =
+      source === 'rails' && !isTunnel && Number(f.tags.scalarB ?? 0) === 0 && runs.length > 0;
+    const { plainRuns, bridgeRuns } = shouldTagRailBridges
+      ? tagWarpedRailBridges(runs, activeCities, state)
+      : { plainRuns: runs, bridgeRuns: [] as Pt2[][] };
     const clippedAll: Pt2[][] = [];
-    for (const run of runs) {
-      const pieces = clipPolylineToRect(run, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
-      for (const p of pieces) clippedAll.push(p);
+    for (const run of plainRuns) {
+      for (const p of clipPolylineToRect(run, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX)) clippedAll.push(p);
     }
     if (clippedAll.length > 0) {
-      out.push({
-        id: f.id,
-        type: 2,
-        tags: f.tags,
-        geometry: clippedAll,
-      });
+      out.push({ id: f.id, type: 2, tags: f.tags, geometry: clippedAll });
+    }
+    if (bridgeRuns.length > 0) {
+      const clippedBridges: Pt2[][] = [];
+      for (const run of bridgeRuns) {
+        for (const p of clipPolylineToRect(run, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX)) clippedBridges.push(p);
+      }
+      if (clippedBridges.length > 0) {
+        out.push({
+          id: f.id,
+          type: 2,
+          tags: { ...f.tags, scalarB: RAIL_BRIDGE_SCALAR_B, bridge: 1 },
+          geometry: clippedBridges,
+        });
+      }
     }
     if (throughRuns.length > 0) {
       const clippedThrough: Pt2[][] = [];

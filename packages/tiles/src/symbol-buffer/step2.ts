@@ -51,12 +51,12 @@ export function layoutTileSymbolsStep2(args: LayoutTileSymbolsArgs, emitCentered
       const halfIcon = iconSize * 0.5;
       const haloWidth = isNaturalFeature ? 1.9 : 1.85;
       const markerKey = isNaturalFeature
-        ? (Math.max(60, Math.min(62, Math.round(category))) as 60 | 61 | 62)
+        ? (Math.max(60, Math.min(63, Math.round(category))) as 60 | 61 | 62 | 63)
         : (Math.max(40, Math.min(44, Math.round(category))) as 40 | 41 | 42 | 43 | 44);
-      const iconCategory = markerKey + 10; // 50..54 rural, 70..72 natural
-      const textCategory = markerKey; // 40..44 rural, 60..62 natural
+      const iconCategory = markerKey + 10; // 50..54 rural, 70..73 natural
+      const textCategory = markerKey; // 40..44 rural, 60..63 natural
       const markerChar = isNaturalFeature
-        ? NATURAL_MARKER_CHARS[markerKey as 60 | 61 | 62]
+        ? NATURAL_MARKER_CHARS[markerKey as 60 | 61 | 62 | 63]
         : RURAL_SITE_MARKER_CHARS[markerKey as 40 | 41 | 42 | 43 | 44];
 
       const iconPad = (halfIcon + 1.5) * pxToTile;

@@ -18,6 +18,7 @@ import {
   groupRingsIntoPolygons,
   sampleWorldTerrainAt,
   TERRAIN_TILE_INNER,
+  TERRAIN_TILE_SKIRT,
   TERRAIN_TILE_SIZE,
   TilePipeline,
 } from '../src/index.js';
@@ -52,13 +53,22 @@ describe('terrain surface', () => {
     const left = buildTerrainFieldTile(world, leftTile);
     const right = buildTerrainFieldTile(world, rightTile);
 
-    // Column 0 and column SIZE-1 are the border; columns 1..INNER are the tile itself.
+    // Columns 0..SKIRT-1 and INNER+SKIRT..SIZE-1 are the 2-texel skirt; columns SKIRT..INNER+SKIRT-1 are the tile itself.
     const elevationColumn = (buf: Float32Array, col: number) =>
-      Array.from({ length: TERRAIN_TILE_INNER }, (_, i) => buf[((i + 1) * TERRAIN_TILE_SIZE + col) * 4]!);
+      Array.from(
+        { length: TERRAIN_TILE_INNER },
+        (_, i) => buf[((i + TERRAIN_TILE_SKIRT) * TERRAIN_TILE_SIZE + col) * 4]!,
+      );
     const closeTo = (values: number[]) => values.map((v) => expect.closeTo(v, 4));
 
     expect(elevationColumn(right, 0)).toEqual(closeTo(elevationColumn(left, TERRAIN_TILE_INNER)));
-    expect(elevationColumn(left, TERRAIN_TILE_INNER + 1)).toEqual(closeTo(elevationColumn(right, 1)));
+    expect(elevationColumn(right, 1)).toEqual(closeTo(elevationColumn(left, TERRAIN_TILE_INNER + 1)));
+    expect(elevationColumn(left, TERRAIN_TILE_INNER + TERRAIN_TILE_SKIRT)).toEqual(
+      closeTo(elevationColumn(right, TERRAIN_TILE_SKIRT)),
+    );
+    expect(elevationColumn(left, TERRAIN_TILE_INNER + TERRAIN_TILE_SKIRT + 1)).toEqual(
+      closeTo(elevationColumn(right, TERRAIN_TILE_SKIRT + 1)),
+    );
   });
 
   // Guards against a small flat pimple at every cell centre on the hillshade.

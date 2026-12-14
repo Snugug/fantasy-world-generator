@@ -1,5 +1,5 @@
 // `BIOMES_CLIMATE_STYLE_LAYERS_2`, `BIOMES_CLIMATE_STYLE_LAYERS_3`, `BIOMES_CLIMATE_STYLE`.
-import { createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
+import { createCityRailTracksLayer, createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
 import { COASTAL_SHELF_FRAG, createWaterfallLabelLayer } from '../../default-shaders.js';
 import type { MapStyleSpec } from '../../style-spec.js';
 import { BIOMES_CLIMATE_STYLE_LAYERS_1 } from './biomes-climate-style-layers-1.js';
@@ -55,6 +55,7 @@ const BIOMES_CLIMATE_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
     },
   },
   createCityStreetsLayer(3),
+  createCityRailTracksLayer(3),
   {
     id: 'routes',
     source: 'routes',
@@ -139,7 +140,9 @@ const BIOMES_CLIMATE_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
       u_lineWidthPx: 1.25,
       u_taperByScalarA: 0,
       u_routeMode: 0,
+      u_protectCoastAux: 1,
       u_strokeColor: [0.18, 0.27, 0.38, 1.0],
+      u_saltCoastColor: [0.20, 0.35, 0.37, 1.0],
       u_dashPeriod: 0,
     },
   },

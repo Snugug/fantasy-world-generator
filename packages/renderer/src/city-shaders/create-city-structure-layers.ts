@@ -20,6 +20,21 @@ export function createCityGroundLayer(themeMode: 0 | 1 | 2 | 3): StyleLayerSpec 
   };
 }
 
+export function createCityRailGroundLayer(themeMode: 0 | 1 | 2 | 3): StyleLayerSpec {
+  return {
+    id: 'city-rail-ground',
+    source: 'city-rail-ground',
+    primitive: 'polygon',
+    stencilMode: 'test-mask',
+    minZoom: 7,
+    visible: false,
+    opacity: 1.0,
+    uniforms: { u_themeMode: themeMode },
+    vertexShader: CITY_POLYGON_VERTEX_GLSL,
+    fragmentShader: CITY_POLYGON_FRAGMENT_GLSL,
+  };
+}
+
 export function createCityWaterLayer(themeMode: 0 | 1 | 2 | 3): StyleLayerSpec {
   return {
     id: 'city-water',
@@ -41,6 +56,34 @@ export function createCityStreetsLayer(themeMode: 0 | 1 | 2 | 3): StyleLayerSpec
     primitive: 'line',
     minZoom: 7,
     visible: true,
+    opacity: 1.0,
+    uniforms: { u_themeMode: themeMode },
+    vertexShader: CITY_LINE_VERTEX_GLSL,
+    fragmentShader: CITY_LINE_FRAGMENT_GLSL,
+  };
+}
+
+export function createCityRailTracksLayer(themeMode: 0 | 1 | 2 | 3): StyleLayerSpec {
+  return {
+    id: 'city-rail-tracks',
+    source: 'city-rail-tracks',
+    primitive: 'line',
+    minZoom: 7,
+    visible: false,
+    opacity: 1.0,
+    uniforms: { u_themeMode: themeMode },
+    vertexShader: CITY_LINE_VERTEX_GLSL,
+    fragmentShader: CITY_LINE_FRAGMENT_GLSL,
+  };
+}
+
+export function createCityRailDetailsLayer(themeMode: 0 | 1 | 2 | 3): StyleLayerSpec {
+  return {
+    id: 'city-rail-details',
+    source: 'city-rail-details',
+    primitive: 'line',
+    minZoom: 7,
+    visible: false,
     opacity: 1.0,
     uniforms: { u_themeMode: themeMode },
     vertexShader: CITY_LINE_VERTEX_GLSL,
@@ -83,18 +126,21 @@ export function createCityStructureLayers(themeMode: 0 | 1 | 2 | 3): StyleLayerS
       vertexShader: CITY_LINE_VERTEX_GLSL,
       fragmentShader: CITY_LINE_FRAGMENT_GLSL,
     },
+    createCityRailDetailsLayer(themeMode),
   ];
 }
 
 /**
- * Builds the 6 street-level city WebGL2 layers (`z10..z20`) parameterized by theme mode:
+ * Builds the street-level city WebGL2 layers (`z7..z20`) parameterized by theme mode:
  * `0` = Clean Atlas, `1` = Fantasy Parchment, `2` = Hypsometric Relief, `3` = Biomes Climate.
  */
 export function createCityLayers(themeMode: 0 | 1 | 2 | 3): StyleLayerSpec[] {
   return [
     createCityGroundLayer(themeMode),
+    createCityRailGroundLayer(themeMode),
     createCityWaterLayer(themeMode),
     createCityStreetsLayer(themeMode),
+    createCityRailTracksLayer(themeMode),
     ...createCityStructureLayers(themeMode),
   ];
 }

@@ -59,7 +59,9 @@ pub fn clip_poly_outside_wall_segment(
             min_out = sd;
         }
     }
-    if t_max < -0.05 || t_min > 1.05 {
+    // Do not clip exterior parcels that lie strictly past either endpoint of this wall segment
+    // (otherwise long straight walls carve 50 m corner wedges out of farmland outside adjacent wall faces).
+    if t_max <= 0.0 || t_min >= 1.0 {
         return poly.to_vec();
     }
     if min_out >= clear_half_w {
@@ -110,7 +112,8 @@ pub fn slice_convex_poly_into_strips(poly: &[Pt], angle_rad: f64, count: f64, ga
         }
         let mut strip = clip_polygon_half_plane(poly, nx * lo, ny * lo, nx, ny);
         strip = clip_polygon_half_plane(&strip, nx * hi, ny * hi, -nx, -ny);
-        if strip.len() >= 3 && polygon_stats(&strip).area >= 750.0 {
+        // Keep valid corner strips down to 160 m² so convex-parcel end-caps never leave 30 m blank notches.
+        if strip.len() >= 3 && polygon_stats(&strip).area >= 160.0 {
             out.push(strip);
         }
         i += 1.0;

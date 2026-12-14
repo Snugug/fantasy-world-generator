@@ -2,9 +2,9 @@
 import { degToRad, radToDeg, type RuralSite, type Settlement, type WorldState } from '@fantasy-maps/core';
 import RBush from 'rbush';
 
-export const CITY_POLYGON_SOURCES = ['city-ground', 'city-water', 'city-buildings'] as const;
+export const CITY_POLYGON_SOURCES = ['city-ground', 'city-rail-ground', 'city-water', 'city-buildings'] as const;
 
-export const CITY_LINE_SOURCES = ['city-streets', 'city-walls', 'city-details'] as const;
+export const CITY_LINE_SOURCES = ['city-streets', 'city-rail-tracks', 'city-walls', 'city-details', 'city-rail-details'] as const;
 
 export const CITY_SYMBOL_SOURCES = ['city-micro-labels'] as const;
 

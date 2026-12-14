@@ -63,10 +63,21 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
     let meters_to_deg_lat = 180.0 / (std::f64::consts::PI * meta.planet_radius_meters);
     let meters_to_deg_lon = meters_to_deg_lat / cos_lat;
 
-    let can_reach_ocean_cell = |sea_pt: Point2D, oc: usize, edge: Option<&SharedVoronoiEdge>| -> bool {
+    let can_reach_ocean_cell = |sea_pt: Point2D, oc: usize, edge: Option<&SharedVoronoiEdge>, out_n: Option<[f64; 2]>| -> bool {
         let center: Point2D = [mesh.cell_lon[oc] as f64, mesh.cell_lat[oc] as f64];
         if segment_stays_ocean(state, sea_pt, center, oc) {
             return true;
+        }
+        if let Some([nx, ny]) = out_n {
+            for step_m in [220.0, 480.0] {
+                let mid: Point2D = [
+                    fround(sea_pt[0] + nx * step_m * meters_to_deg_lon),
+                    fround(sea_pt[1] + ny * step_m * meters_to_deg_lat),
+                ];
+                if segment_stays_ocean(state, sea_pt, mid, oc) && segment_stays_ocean(state, mid, center, oc) {
+                    return true;
+                }
+            }
         }
         if let Some(edge) = edge {
             let harbor_pt = pick_safe_harbor_point(state, oc, Some(edge));
@@ -89,7 +100,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
             let [nx, ny] = coast.outward_normal;
             let angles = [0.0, 0.35, -0.35, 0.7, -0.7];
             let dists_m = [65.0, 110.0, 180.0, 320.0, 600.0, 1200.0];
-            let mut chosen: Option<(Point2D, Vec<usize>)> = None;
+            let mut chosen: Option<(Point2D, Vec<usize>, [f64; 2])> = None;
             'outer: for dist_m in dists_m {
                 for ang in angles {
                     let ca = fmg_js::math::cos(ang);
@@ -103,21 +114,21 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
                     let oc_at_cand = find_nearest_cell(mesh, cand[0], cand[1], ranked_adj[0].oc as f64);
                     let mut valid: Vec<usize> = Vec::new();
                     for r in &ranked_adj {
-                        if can_reach_ocean_cell(cand, r.oc, r.edge.as_ref()) {
+                        if can_reach_ocean_cell(cand, r.oc, r.edge.as_ref(), Some([dx, dy])) {
                             valid.push(r.oc);
                         }
                     }
-                    if valid.is_empty() && is_ocean_cell(state, oc_at_cand) && can_reach_ocean_cell(cand, oc_at_cand, None) {
+                    if valid.is_empty() && is_ocean_cell(state, oc_at_cand) && can_reach_ocean_cell(cand, oc_at_cand, None, Some([dx, dy])) {
                         valid.push(oc_at_cand);
                     }
                     if !valid.is_empty() {
-                        chosen = Some((cand, valid));
+                        chosen = Some((cand, valid, [dx, dy]));
                         break 'outer;
                     }
                 }
             }
-            if let Some((sea_pt, ocean_cells)) = chosen {
-                return Some(Rc::new(ResolvedHarbor { sea_pt, ocean_cells }));
+            if let Some((sea_pt, ocean_cells, outward_normal)) = chosen {
+                return Some(Rc::new(ResolvedHarbor { sea_pt, ocean_cells, outward_normal }));
             }
         }
     }
@@ -126,12 +137,16 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
     let fallback_pt = pick_safe_harbor_point(state, primary.oc, primary.edge.as_ref());
     let mut valid_fallback: Vec<usize> = Vec::new();
     for r in &ranked_adj {
-        if can_reach_ocean_cell(fallback_pt, r.oc, r.edge.as_ref()) {
+        if can_reach_ocean_cell(fallback_pt, r.oc, r.edge.as_ref(), None) {
             valid_fallback.push(r.oc);
         }
     }
+    let fdx = (fallback_pt[0] - settlement.lon) * cos_lat;
+    let fdy = fallback_pt[1] - settlement.lat;
+    let fl = fdx.hypot(fdy).max(1e-9);
     Some(Rc::new(ResolvedHarbor {
         sea_pt: fallback_pt,
         ocean_cells: if !valid_fallback.is_empty() { valid_fallback } else { vec![primary.oc] },
+        outward_normal: [fdx / fl, fdy / fl],
     }))
 }

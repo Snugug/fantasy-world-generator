@@ -9,7 +9,7 @@ use super::register_endpoint::{MediumSet, SettlementOntologiesRegisterEndpoint};
 use crate::core::{
     create_prng, resolve_settlement_scale_band, resolve_style_default_wall_topology, AdministrativeTier,
     ArchitecturalStyle, ArchitectureLayeringMode, Biome, Institution, InstitutionDistribution, InstitutionDomain,
-    InstitutionKind, InstitutionScale, ManmadeWaterFeature, PolityRegime, Prng, Settlement, SettlementArchitecture,
+    InstitutionKind, InstitutionScale, PolityRegime, Prng, Settlement, SettlementArchitecture,
     SettlementPhysicalForm, SettlementTerrainFeature, WallTopology, WallTopologyOptions, WorldState, BIOMES,
 };
 use crate::gen::architectural_styles::get_architectural_style_spec;
@@ -81,6 +81,19 @@ impl SettlementOntologiesAddWardWallTopology {
     pub fn regime(&self, state: &WorldState) -> Option<PolityRegime> {
         self.polity.map(|p| state.polities[p].regime)
     }
+
+    fn push_inst(
+        &mut self,
+        domain: InstitutionDomain,
+        kind: InstitutionKind,
+        scale: InstitutionScale,
+        distribution: InstitutionDistribution,
+        fortified: bool,
+        tag_val: Option<Option<String>>,
+    ) {
+        let id = self.next_inst_id();
+        self.institutions.push(institution(id, domain, kind, scale, distribution, fortified, tag_val));
+    }
 }
 
 pub fn settlement_ontologies_add_ward_wall_topology(
@@ -151,41 +164,22 @@ pub fn settlement_ontologies_add_ward_wall_topology(
     let biome = BIOMES[cells.biome_id[cell] as usize];
     let tier = s.administrative_tier;
     let pop = s.population;
-    let mut water_features: Vec<ManmadeWaterFeature> = Vec::new();
-    if has(SettlementTerrainFeature::Canals)
-        || biome == Biome::Wetland
-        || (elev < 140.0
-            && (has(SettlementTerrainFeature::RiverCrossing) || has(SettlementTerrainFeature::Harbor))
-            && land_trade + sea_trade >= 0.85
-            && pop >= 2_200.0)
-    {
-        water_features.push(ManmadeWaterFeature::Canal);
-    }
-    if wall_topology != WallTopology::Unwalled
-        && !has(SettlementTerrainFeature::Bluffs)
-        && elev < 550.0
-        && (flux > 4.0 || precip > 600.0 || has(SettlementTerrainFeature::RiverCrossing))
-        && (tier == AdministrativeTier::Capital || tier == AdministrativeTier::Provincial || rng.next() < 0.45)
-    {
-        water_features.push(ManmadeWaterFeature::Moat);
-    }
-    if pop >= 6_000.0
-        && (precip < 580.0
-            || has(SettlementTerrainFeature::Bluffs)
-            || (tier == AdministrativeTier::Capital && precip < 800.0))
-    {
-        water_features.push(ManmadeWaterFeature::Aqueduct);
-    }
-    if ((elev > 400.0 || precip < 500.0) && pop >= 2_200.0)
-        || (pop >= 9_000.0 && !has(SettlementTerrainFeature::RiverCrossing))
-    {
-        water_features.push(ManmadeWaterFeature::Reservoir);
-    }
-    if (tier == AdministrativeTier::Capital && (prosperity > 0.5 || pop >= 26_000.0))
-        || (tier == AdministrativeTier::Provincial && prosperity > 0.58)
-    {
-        water_features.push(ManmadeWaterFeature::ArtificialLake);
-    }
+    let water_features = super::water_features::select_settlement_water_features(
+        wall_style_for_topology,
+        scale_band,
+        wall_topology,
+        &features,
+        biome,
+        elev,
+        precip,
+        flux,
+        tier,
+        pop,
+        prosperity,
+        land_trade,
+        sea_trade,
+        &mut rng,
+    );
     s.physical_form =
         SettlementPhysicalForm { wall_topology, terrain_features: features.clone(), water_features };
     // 3. Normalized Wealth Shares
@@ -246,102 +240,80 @@ pub fn settlement_ontologies_add_ward_wall_topology(
         } else {
             K::Palace
         };
-        let id = part.next_inst_id();
-        part.institutions.push(institution(
-            id,
+        part.push_inst(
             Dom::Civic,
             ruler_seat,
             if pop > 40_000.0 { Sc::Monumental } else { Sc::Major },
             D::Compound,
             ruler_seat == K::Palace && regime != Some(PolityRegime::Theocracy),
             None,
-        ));
-        let id = part.next_inst_id();
-        part.institutions.push(institution(id, Dom::Civic, K::Chancellery, Sc::Major, D::Compound, false, None));
-        let id = part.next_inst_id();
-        part.institutions.push(institution(id, Dom::Civic, K::Treasury, Sc::Standard, D::Landmark, true, None));
-        let id = part.next_inst_id();
-        part.institutions.push(institution(id, Dom::Civic, K::Mint, Sc::Standard, D::Landmark, true, None));
-        let id = part.next_inst_id();
-        part.institutions.push(institution(id, Dom::Civic, K::Courthouse, Sc::Major, D::Landmark, false, None));
-        let id = part.next_inst_id();
-        part.institutions.push(institution(
-            id,
+        );
+        part.push_inst(Dom::Civic, K::Chancellery, Sc::Major, D::Compound, false, None);
+        part.push_inst(Dom::Civic, K::Treasury, Sc::Standard, D::Landmark, true, None);
+        part.push_inst(Dom::Civic, K::Mint, Sc::Standard, D::Landmark, true, None);
+        part.push_inst(Dom::Civic, K::Courthouse, Sc::Major, D::Landmark, false, None);
+        part.push_inst(
             Dom::Civic,
             K::Garden,
             if pop > 35_000.0 { Sc::Major } else { Sc::Standard },
             D::Compound,
             false,
             tag(if ruler_seat == K::Palace { "Palace Gardens" } else { "Botanical Gardens" }),
-        ));
-        let id = part.next_inst_id();
-        part.institutions.push(institution(id, Dom::Civic, K::Park, Sc::Major, D::Compound, false, tag("Grand Commons")));
+        );
+        part.push_inst(Dom::Civic, K::Park, Sc::Major, D::Compound, false, tag("Grand Commons"));
         part.parkland_name = Some(if ruler_seat == K::Palace { "Royal Gardens" } else { "Botanical Green" });
         if pop > 25_000.0 {
-            let id = part.next_inst_id();
-            part.institutions.push(institution(id, Dom::Civic, K::Embassy, Sc::Standard, D::Clustered, false, None));
+            part.push_inst(Dom::Civic, K::Embassy, Sc::Standard, D::Clustered, false, None);
         }
     } else if tier == AdministrativeTier::Provincial || tier == AdministrativeTier::Municipal {
-        let id = part.next_inst_id();
-        part.institutions.push(institution(
-            id,
+        part.push_inst(
             Dom::Civic,
             K::TownHall,
             if tier == AdministrativeTier::Provincial { Sc::Major } else { Sc::Standard },
             D::Landmark,
             false,
             None,
-        ));
+        );
         if tier == AdministrativeTier::Provincial {
-            let id = part.next_inst_id();
-            part.institutions.push(institution(id, Dom::Civic, K::Courthouse, Sc::Standard, D::Landmark, false, None));
-            let id = part.next_inst_id();
-            part.institutions.push(institution(id, Dom::Civic, K::Park, Sc::Standard, D::Compound, false, None));
+            part.push_inst(Dom::Civic, K::Courthouse, Sc::Standard, D::Landmark, false, None);
+            part.push_inst(Dom::Civic, K::Park, Sc::Standard, D::Compound, false, None);
             if prosperity > 0.55 {
-                let id = part.next_inst_id();
-                part.institutions.push(institution(id, Dom::Civic, K::Garden, Sc::Standard, D::Landmark, false, None));
+                part.push_inst(Dom::Civic, K::Garden, Sc::Standard, D::Landmark, false, None);
             }
             part.parkland_name = Some("Commons Park");
         } else if prosperity >= 0.45 && pop >= 2_500.0 {
-            let id = part.next_inst_id();
             let kind = if part.rng.next() < 0.6 { K::Park } else { K::Garden };
-            part.institutions.push(institution(id, Dom::Civic, kind, Sc::Minor, D::Dispersed, false, None));
+            part.push_inst(Dom::Civic, kind, Sc::Minor, D::Dispersed, false, None);
             part.parkland_name = Some("Commons Park");
         }
     }
     // Military (Guardhouses + Barracks / Fortified Compound)
     if pop >= 1_800.0 {
-        let id = part.next_inst_id();
-        part.institutions.push(institution(
-            id,
+        part.push_inst(
             Dom::Military,
             K::Guardhouse,
             if pop > 12_000.0 { Sc::Standard } else { Sc::Minor },
             if wall_topology == WallTopology::Unwalled { D::Dispersed } else { D::Portal },
             wall_topology != WallTopology::Unwalled,
             None,
-        ));
+        );
     }
     if tier == AdministrativeTier::Capital
         || tier == AdministrativeTier::Provincial
         || regime == Some(PolityRegime::Stratocracy)
     {
-        let id = part.next_inst_id();
-        part.institutions.push(institution(
-            id,
+        part.push_inst(
             Dom::Military,
             K::Barracks,
             if tier == AdministrativeTier::Capital { Sc::Major } else { Sc::Standard },
             D::Compound,
             true,
             tag("Citadel Garrison"),
-        ));
-        let id = part.next_inst_id();
-        part.institutions.push(institution(id, Dom::Military, K::Armory, Sc::Standard, D::Landmark, true, None));
+        );
+        part.push_inst(Dom::Military, K::Armory, Sc::Standard, D::Landmark, true, None);
     }
     if part.features.contains(&SettlementTerrainFeature::Harbor) && pop > 10_000.0 {
-        let id = part.next_inst_id();
-        part.institutions.push(institution(id, Dom::Military, K::NavalYard, Sc::Major, D::Portal, true, None));
+        part.push_inst(Dom::Military, K::NavalYard, Sc::Major, D::Portal, true, None);
     }
     // Religious (Proportional multi-faith institutions grounded in state.religions)
     part.hearth_rel = rep.hearth_religion_by_settlement.get(&s.id).copied();

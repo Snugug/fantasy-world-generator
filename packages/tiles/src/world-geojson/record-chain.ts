@@ -37,11 +37,8 @@ export function extractSmoothedRegionGraphRecordChain(args: ExtractSmoothedRegio
     const dryR =
       cRight >= 0 && cells.elevationMeters[cRight]! >= 0 && cells.waterbodyId[cRight] === -1;
     const isSmoothable = dryL && dryR;
-    const isLandBorder =
-      cLeft >= 0 &&
-      cRight >= 0 &&
-      cells.elevationMeters[cLeft]! >= 0 &&
-      cells.elevationMeters[cRight]! >= 0;
+    // Only strictly dry land-to-land edges are terrestrial borders — never lake or ocean shorelines!
+    const isLandBorder = dryL && dryR;
 
     const eIdx = edges.length;
     edges.push({

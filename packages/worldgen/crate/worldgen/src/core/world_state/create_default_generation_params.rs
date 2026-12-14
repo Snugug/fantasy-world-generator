@@ -103,6 +103,8 @@ js_string_enum! {
 pub struct Waterbody {
     pub id: u32,
     pub kind: WaterbodyKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub surface_elevation_meters: f64,
     pub polygon_rings: Vec<Vec<[f64; 2]>>,
 }

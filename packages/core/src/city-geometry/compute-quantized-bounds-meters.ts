@@ -124,6 +124,7 @@ export interface CityPeriUrbanBelt {
   waterLines: CityWaterLine[];
   enclosures: CityWallSegment[];
   buildings: CityBuildingFootprint[];
+  streets?: CityStreetSegment[];
 }
 
 export interface RealizedSettlementGeometry {

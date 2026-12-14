@@ -3,10 +3,14 @@ export const CITY_POLYGON_VERTEX_GLSL = `#version 300 es
 layout(location = 0) in vec2 a_pos;
 layout(location = 1) in vec4 a_meta;
 out vec4 v_meta;
-out vec2 v_tilePos;
+out vec2 v_worldPos;
 void main() {
   v_meta = a_meta;
-  v_tilePos = a_pos;
+  // Continuous z14-referenced world-Mercator coordinates wrapped modulo P = 2^max(0, tileZ - 14)
+  // so all 7 procedural city patterns stay 100% zoom-invariant and seamless across tile edges!
+  float wrapP = exp2(max(0.0, u_tileCoord.x - 14.0));
+  float invScale = exp2(14.0 - u_tileCoord.x);
+  v_worldPos = (mod(u_tileCoord.yz, wrapP) + a_pos / 4096.0) * invScale * 4096.0;
   gl_Position = u_tileMatrix * vec4(a_pos, 0.0, 1.0);
 }
 `;

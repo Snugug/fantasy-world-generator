@@ -1,5 +1,5 @@
 // `FANTASY_PARCHMENT_STYLE_LAYERS_2`, `FANTASY_PARCHMENT_STYLE_LAYERS_3`, `FANTASY_PARCHMENT_STYLE`.
-import { createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
+import { createCityRailTracksLayer, createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
 import { createWaterfallLabelLayer } from '../../default-shaders.js';
 import type { MapStyleSpec } from '../../style-spec.js';
 import { FANTASY_PARCHMENT_STYLE_LAYERS_1 } from './fantasy-parchment-style-layers-1.js';
@@ -56,6 +56,7 @@ const FANTASY_PARCHMENT_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = 
     },
   },
   createCityStreetsLayer(1),
+  createCityRailTracksLayer(1),
   {
     id: 'routes',
     source: 'routes',
@@ -140,7 +141,9 @@ const FANTASY_PARCHMENT_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = 
       u_lineWidthPx: 1.45,
       u_taperByScalarA: 0,
       u_routeMode: 0,
+      u_protectCoastAux: 1,
       u_strokeColor: [0.227, 0.165, 0.102, 1.0],
+      u_saltCoastColor: [0.28, 0.24, 0.16, 1.0],
       u_dashPeriod: 0,
     },
   },

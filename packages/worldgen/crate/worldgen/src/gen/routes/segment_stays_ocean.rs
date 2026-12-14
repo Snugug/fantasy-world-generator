@@ -138,6 +138,8 @@ pub struct ResolvedHarbor {
     pub sea_pt: Point2D,
     /// Adjacent ocean cells reachable directly from `sea_pt` without crossing land.
     pub ocean_cells: Vec<usize>,
+    /// Unit outward shore-normal pointing from the harbor into open ocean.
+    pub outward_normal: [f64; 2],
 }
 
 pub fn find_safe_ocean_crossing(state: &WorldState, u: usize, v: usize) -> Option<OceanCrossing> {

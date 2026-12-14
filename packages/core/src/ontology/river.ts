@@ -28,8 +28,8 @@ export interface RiverWaterPolygon {
   outerRing: Float32Array;
   /** Per-vertex mouthBlend (0..1) aligned 1:1 with outerRing vertices. */
   outerMouthBlend: Float32Array;
-  /** Target color for mouthBlend=1: 0 = ocean, 1 = lake. */
-  mouthTarget: 0 | 1;
+  /** Target color for mouthBlend=1: 0 = ocean, 1 = freshwater-lake, 2 = saltwater-lake. */
+  mouthTarget: 0 | 1 | 2;
   /** Strictly disjoint enclosed dry-land islands / gravel bars (CW closed rings as flat [lon, lat, ...]). */
   islands: Float32Array[];
   /** Substrate classification aligned 1:1 with `islands`. */
@@ -51,6 +51,10 @@ export interface River {
   mouthKind?: RiverMouthKind;
   /** Exact coastline opening [leftBankPt, rightBankPt] for ocean/lake mouth coastline clipping. */
   mouthOpeningSpan?: [[number, number], [number, number]];
+  /** Waterbody ID of the lake from which this river originates (if lake-fed). */
+  sourceLakeWaterbodyId?: number;
+  /** Exact shoreline opening [leftBankPt, rightBankPt] where a lake outflow exits the lake. */
+  sourceOpeningSpan?: [[number, number], [number, number]];
   /** Directed confluence link into parent river (present iff mouthWaterbodyId === -1). */
   parentRiverId?: number;
   confluenceVertexIndex?: number;

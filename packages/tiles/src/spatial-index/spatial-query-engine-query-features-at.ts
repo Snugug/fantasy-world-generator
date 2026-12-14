@@ -3,6 +3,7 @@ import type { HitTestResult } from './get-building-bboxes.js';
 import { spatialQueryEngineQueryFeaturesAtInBounds } from './in-bounds.js';
 import { spatialQueryEngineQueryFeaturesAtProvId } from './prov-id.js';
 import { spatialQueryEngineQueryFeaturesAtRawLandUseCode } from './raw-land-use-code.js';
+import { sampleContinuousSurfaceElevation } from './sample-surface-elevation.js';
 import { spatialQueryEngineQueryFeaturesAtSHits } from './s-hits.js';
 import type { SpatialQueryEngineQueryFeaturesAtArgs } from './spatial-query-engine-query-features-at-args.js';
 import type { SpatialQueryEngine } from './spatial-query-engine.js';
@@ -72,14 +73,21 @@ export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon:
   } = provIdPart;
   const { bestRuralSite, bestVolcano, bestWaterfall, languages, rawSeismic, ruralLandUse, tectonicPlateName } = rawLandUseCodePart;
   const riverMeta = bestRiver.now ? self.riverMetaById.get(bestRiver.now.id) : undefined;
+  const rawCellElev = cells.elevationMeters[cellId.now]!;
+  let elevationMeters: number;
+  if (surfaceOverrideBiome.now === 'ocean') {
+    elevationMeters = Math.min(-50, rawCellElev);
+  } else if (resolvedBiome === 'ocean' || resolvedBiome === 'lake' || rawCellElev < 0) {
+    elevationMeters = rawCellElev;
+  } else {
+    const smoothElev = sampleContinuousSurfaceElevation(self.state, cellId.now, lon, lat);
+    elevationMeters = smoothElev >= 0 ? smoothElev : Math.max(0.5, rawCellElev);
+  }
   return {
     lon,
     lat,
     cellId: cellId.now,
-    elevationMeters:
-      surfaceOverrideBiome.now === 'ocean'
-        ? Math.min(-50, cells.elevationMeters[cellId.now]!)
-        : cells.elevationMeters[cellId.now]!,
+    elevationMeters,
     tempMeanC: cells.tempMeanC[cellId.now]!,
     precipMm: cells.precipMm[cellId.now]!,
     biome: resolvedBiome,

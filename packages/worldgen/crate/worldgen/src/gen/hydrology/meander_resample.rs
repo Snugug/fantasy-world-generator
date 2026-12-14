@@ -2,7 +2,7 @@
 
 use super::terrain_surface::HydroSurface;
 use crate::core::compute_river_width_meters;
-use crate::gen::spline::Point2D;
+use crate::gen::spline::{eval_barry_goldman, Point2D};
 
 pub const MAX_RIVER_VERTICES: usize = 2400;
 
@@ -25,10 +25,11 @@ pub fn floodplain_freedom(slope: f64) -> f64 {
     }
 }
 
-/// Valley confinement width factor (1.0 in open floodplains, 0.68 in steep bedrock canyons).
+/// Valley confinement width factor (1.0 in open floodplains, 0.82 in steep bedrock canyons).
+/// Gentle valley-scale confinement prevents local slope steps from inverting confluence widths.
 #[inline]
 pub fn canyon_width_factor(slope: f64) -> f64 {
-    1.0 - 0.32 * smoothstep(0.0015, 0.015, slope)
+    1.0 - 0.18 * smoothstep(0.004, 0.020, slope)
 }
 
 /// Relax raw Voronoi chain vertices strictly downhill on dry land before resampling.
@@ -172,8 +173,10 @@ pub fn refine_adaptive(
 
         for s in 1..=sub {
             let t = s as f64 / sub as f64;
-            let cand = catmull_rom_point(p0, p1, p2, p3, t);
-            let p = if s == sub || surf.is_dry_land(cand[0], cand[1], surf.nearest_cell(cand[0], cand[1], 0)) {
+            let cand = eval_barry_goldman(p0, p1, p2, p3, t);
+            let p = if s == sub {
+                p2
+            } else if surf.is_strictly_inland(cand, surf.nearest_cell(cand[0], cand[1], 0)) {
                 cand
             } else {
                 [p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t]
@@ -186,19 +189,6 @@ pub fn refine_adaptive(
     (out_pts, out_flux)
 }
 
-#[inline]
-fn catmull_rom_point(p0: Point2D, p1: Point2D, p2: Point2D, p3: Point2D, t: f64) -> Point2D {
-    let t2 = t * t;
-    let t3 = t2 * t;
-    let f = |a: f64, b: f64, c: f64, d: f64| {
-        0.5 * ((2.0 * b)
-            + (-a + c) * t
-            + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2
-            + (-a + 3.0 * b - 3.0 * c + d) * t3)
-    };
-    [f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])]
-}
-
 /// Computes local valley slopes (positive downhill) and baseline hydraulic widths along `pts`.
 pub fn compute_slopes_and_widths(
     surf: &HydroSurface<'_>,
@@ -206,27 +196,43 @@ pub fn compute_slopes_and_widths(
     flux: &[f64],
     is_lake_outlet: bool,
 ) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    compute_slopes_and_widths_capped(surf, pts, flux, is_lake_outlet, None)
+}
+
+/// Same as `compute_slopes_and_widths`, optionally capping the headwater spring taper strictly
+/// upstream of `first_confluence_idx` so a parent stem is NEVER spring-tapered at a confluence.
+pub fn compute_slopes_and_widths_capped(
+    surf: &HydroSurface<'_>,
+    pts: &[Point2D],
+    flux: &[f64],
+    is_lake_outlet: bool,
+    first_confluence_idx: Option<usize>,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let n = pts.len();
-    let elevs: Vec<f64> = pts.iter().map(|&p| surf.sample_elev(p[0], p[1])).collect();
+    let elevs: Vec<f64> = surf.sample_elevs_chain(pts);
     let mut slopes = vec![0.0; n];
-    let win = (n / 30).clamp(1, 5);
+    // Wider valley-scale window prevents single-cell steps from creating width pinches at confluences.
+    let win = (n / 18).clamp(4, 14).min(n.saturating_sub(1).max(1));
     for i in 0..n {
         let lo = i.saturating_sub(win);
         let hi = (i + win).min(n - 1);
-        let dist = surf.dist_m(pts[lo], pts[hi]).max(120.0);
+        let dist = surf.dist_m(pts[lo], pts[hi]).max(200.0);
         slopes[i] = ((elevs[lo] - elevs[hi]) / dist).max(0.0);
     }
-    let taper_end = ((n as f64 * 0.22).ceil() as usize).max(4).min(n.saturating_sub(1));
+    let mut taper_end = ((n as f64 * 0.20).ceil() as usize).max(4).min(n.saturating_sub(1));
+    if let Some(fc) = first_confluence_idx {
+        taper_end = taper_end.min(fc.saturating_sub(2));
+    }
     let mut widths = Vec::with_capacity(n);
     for i in 0..n {
         let base_w = compute_river_width_meters(flux[i], surf.map_width_km);
-        let spring = if is_lake_outlet || i >= taper_end {
+        let spring = if is_lake_outlet || taper_end == 0 || i >= taper_end {
             1.0
         } else {
             let u = i as f64 / taper_end.max(1) as f64;
-            0.09 + 0.91 * (u * u * (3.0 - 2.0 * u))
+            0.12 + 0.88 * (u * u * (3.0 - 2.0 * u))
         };
-        widths.push((base_w * spring * canyon_width_factor(slopes[i])).max(5.0));
+        widths.push((base_w * spring * canyon_width_factor(slopes[i])).max(6.0));
     }
     (elevs, slopes, widths)
 }
@@ -269,4 +275,60 @@ pub fn offset_spring_from_cell_center(surf: &HydroSurface<'_>, src: usize, next_
     let radius_m = surf.avg_cell_spacing_m * (0.24 + 0.18 * ((hash * 7.3).fract()));
     let cand = surf.offset_m(c0, ang.cos() * radius_m, ang.sin() * radius_m);
     if surf.is_dry_land(cand[0], cand[1], src) { cand } else { c0 }
+}
+
+/// Applies gentle dry-land & elevation-monotonic Laplacian smoothing to a river centerline (endpoints pinned).
+pub fn smooth_centerline_dry(surf: &HydroSurface<'_>, pts: &mut [Point2D], passes: usize, alpha: f64) {
+    let n = pts.len();
+    if n < 5 {
+        return;
+    }
+    for _ in 0..passes {
+        let prev = pts.to_vec();
+        let elevs = surf.sample_elevs_chain(&prev);
+        let mut run_min = elevs[0];
+        let mut cell_hint = surf.nearest_cell(prev[0][0], prev[0][1], 0);
+        for i in 1..n - 1 {
+            let h_prev = elevs[i];
+            run_min = run_min.min(elevs[i - 1]);
+            let mid_x = 0.5 * (prev[i - 1][0] + prev[i + 1][0]);
+            let mid_y = 0.5 * (prev[i - 1][1] + prev[i + 1][1]);
+            let cand = [
+                prev[i][0] + (mid_x - prev[i][0]) * alpha,
+                prev[i][1] + (mid_y - prev[i][1]) * alpha,
+            ];
+            let c = surf.nearest_cell(cand[0], cand[1], cell_hint);
+            cell_hint = c;
+            if surf.is_strictly_inland(cand, c) {
+                let h_cand = surf.sample_elev_at_cell(c, cand[0], cand[1]);
+                let coast_ok = i + 5 >= n
+                    || !surf.is_near_ocean_cell(c)
+                    || !surf.water_boundary.has_shoreline_within(cand, 200.0, 0)
+                    || surf.water_boundary.has_shoreline_within(prev[i], 200.0, 0);
+                if coast_ok && h_cand <= h_prev + 0.5 && h_cand <= run_min + 1.2 {
+                    pts[i] = cand;
+                }
+            }
+        }
+    }
+}
+
+/// Cumulative arc distance from each vertex downstream to the river mouth (meters).
+pub fn compute_dist_to_mouth(surf: &HydroSurface<'_>, pts: &[Point2D]) -> Vec<f64> {
+    let n = pts.len();
+    let mut db = vec![0.0_f64; n];
+    for i in (0..n.saturating_sub(1)).rev() {
+        db[i] = db[i + 1] + surf.dist_m(pts[i], pts[i + 1]);
+    }
+    db
+}
+
+/// Smoothstep coastal tidal/backwater damping factor (`0` at mouth, `1` beyond `damp_len`).
+#[inline]
+pub fn coastal_smoothstep(dist_m: f64, damp_len: f64) -> f64 {
+    if damp_len <= 1.0 {
+        return 1.0;
+    }
+    let u = (dist_m / damp_len).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
 }

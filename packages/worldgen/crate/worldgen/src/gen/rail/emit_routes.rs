@@ -239,6 +239,8 @@ impl Emit<'_, '_> {
                 coordinates: Float32Array::from(parts),
                 tunnel_spans: if !spans.is_empty() { Some(spans) } else { None },
                 shared_spans: if !shared_spans.is_empty() { Some(shared_spans) } else { None },
+                bridge_spans: None,
+                ferry_spans: None,
                 from_settlement_id: s_u.id as i32,
                 to_settlement_id: s_v.id as i32,
                 to_rural_site_id: None,

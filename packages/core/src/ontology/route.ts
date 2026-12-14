@@ -193,6 +193,10 @@ export interface Route {
    * measure of how much track there is skips these spans. Absent or empty means all its own.
    */
   sharedSpans?: ReadonlyArray<readonly [number, number]>;
+  /** Inclusive vertex ranges `[a, b]` where a land or rail route crosses a river on a bridge. */
+  bridgeSpans?: ReadonlyArray<readonly [number, number]>;
+  /** Inclusive vertex ranges `[a, b]` where a land route crosses a wide waterway via ferry. */
+  ferrySpans?: ReadonlyArray<readonly [number, number]>;
   lengthMeters?: number;
   fromSettlementId: number;
   toSettlementId: number;

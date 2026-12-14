@@ -293,6 +293,12 @@ void main() {
   float finalAlpha = alpha * mask * v_meta.w * u_layerOpacity;
   if (finalAlpha < 0.01) discard;
   outColor = vec4(col, finalAlpha);
-  outAux = vec4(0.0, 0.0, 0.0, 0.0);
+  if (lineKind == 3 || lineKind == 35 || (lineKind >= 26 && lineKind <= 29)) {
+    outAux = vec4(0.0, 0.0, 0.0, finalAlpha);
+  } else if (lineKind >= 10 && lineKind <= 19) {
+    outAux = vec4(0.0, 1.0, 0.0, finalAlpha);
+  } else {
+    outAux = vec4(0.0, 0.0, 0.0, 0.0);
+  }
 }
 `;

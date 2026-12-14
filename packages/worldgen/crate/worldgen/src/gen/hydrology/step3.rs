@@ -1,5 +1,6 @@
-//! Main-stem river evolution stage: drainage-order sorting, two-scale non-periodic HK meandering,
-//! acute tangential confluences, and handoff to `step3_finalize`.
+//! Main-stem river evolution stage: drainage-order sorting, pure tributary discharge,
+//! two-scale non-periodic HK meandering with uniform resampling, acute tangential confluences,
+//! and handoff (with live `RiverSpatialGrid` and mutable `TerrainGround`) to `step3_finalize`.
 
 use super::cell_runoff::HydrologyCellRunoff;
 use super::confluence_join::attach_acute_confluence;
@@ -13,11 +14,11 @@ use super::outlets_and_banks::classify_river_mouth;
 use super::river_grid::RiverSpatialGrid;
 use super::sanitize_river_polyline::{clean_river_cell_chain, sanitize_river_polyline};
 use super::step3_finalize::{finalize_evolved_rivers, EvolvedMainStem};
+use super::step3_trace::{rank_river_sources, trace_river_cell_chain};
 use super::terrain_surface::HydroSurface;
-use crate::core::{haversine_meters, River, RiverMouthKind, WorldState};
+use crate::core::{compute_river_width_meters, haversine_meters, River, RiverMouthKind, WorldState};
 use crate::gen::spline::Point2D;
 use crate::gen::terrain_ground::TerrainGround;
-use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use fmg_js::jsb::Float32Array;
 use fmg_js::{fround, max};
 
@@ -25,35 +26,9 @@ use fmg_js::{fround, max};
 /// Assumes `state.waterbodies` and initial `state.landmass_polygons` are already extracted.
 pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr: &mut HydrologyCellRunoff) {
     let n = mb.n;
-    let tg = TerrainGround::new();
+    let mut tg = TerrainGround::new();
 
-    // Sort river sources descending by downstream mouth flux, then path length, then elevation
-    // so major continental trunks always claim the main valley before tributaries.
-    let mut source_ranks: Vec<(usize, f64, usize, f64)> = cr
-        .sources
-        .iter()
-        .map(|&src| {
-            let mut cur = src as i32;
-            let mut max_q = state.cells.runoff_flux[src] as f64;
-            let mut hops = 0usize;
-            while cur >= 0 && hops < n {
-                let u = cur as usize;
-                if state.cells.waterbody_id[u] != -1 || (state.cells.elevation_meters[u] as f64) < 0.0 {
-                    break;
-                }
-                max_q = max_q.max(state.cells.runoff_flux[u] as f64);
-                cur = cr.downhill[u];
-                hops += 1;
-            }
-            (src, max_q, hops, mb.filled[src])
-        })
-        .collect();
-    source_ranks.sort_by(|a, b| {
-        b.1.total_cmp(&a.1)
-            .then_with(|| b.2.cmp(&a.2))
-            .then_with(|| b.3.total_cmp(&a.3))
-            .then_with(|| a.0.cmp(&b.0))
-    });
+    let source_ranks = rank_river_sources(state, mb, cr);
 
     let mut grid = RiverSpatialGrid::new(&state.meta.bounds, 64, 48);
     let mut pending_deltas: Vec<(usize, i32)> = Vec::new();
@@ -69,75 +44,29 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
             if cells.waterbody_id[src] != -1 || (cells.elevation_meters[src] as f64) < 0.0 {
                 continue;
             }
-            cr.previously_visited.copy_from_slice(&cr.visited_river_cell);
-            let mut raw_chain: Vec<usize> = Vec::new();
-            let mut cur: i64 = src as i64;
-            let mut mouth_wid: i32 = -1;
-            let mut terminal_pt: Option<Point2D> = None;
-            let mut terminal_flux = cells.runoff_flux[src] as f64;
-            let mut hit_confluence = false;
-            let mut guard = 0usize;
-
-            while cur >= 0
-                && cells.waterbody_id[cur as usize] == -1
-                && cells.elevation_meters[cur as usize] as f64 >= 0.0
-                && guard < n
-            {
-                guard += 1;
-                let cu = cur as usize;
-                raw_chain.push(cu);
-                cr.visited_river_cell[cu] = 1;
-
-                let nxt = cr.downhill[cu];
-                if nxt < 0 {
-                    break;
-                }
-                let nx = nxt as usize;
-                let nxt_wid = cells.waterbody_id[nx];
-                let midpoint_or_avg = |a: usize, b: usize| -> Point2D {
-                    match get_shared_voronoi_edge(mesh, a, b) {
-                        Some(edge) => edge.midpoint,
-                        None => [
-                            (mesh.cell_lon[a] as f64 + mesh.cell_lon[b] as f64) * 0.5,
-                            (mesh.cell_lat[a] as f64 + mesh.cell_lat[b] as f64) * 0.5,
-                        ],
-                    }
-                };
-                if nxt_wid >= 1 {
-                    mouth_wid = nxt_wid;
-                    terminal_pt = Some(midpoint_or_avg(cu, nx));
-                    terminal_flux = cells.runoff_flux[cu] as f64;
-                    break;
-                }
-                if nxt_wid == 0 || (cells.elevation_meters[nx] as f64) < 0.0 {
-                    mouth_wid = 0;
-                    terminal_pt = Some(midpoint_or_avg(cu, nx));
-                    terminal_flux = cells.runoff_flux[cu] as f64;
-                    break;
-                }
-                if cr.previously_visited[nx] == 1 {
-                    raw_chain.push(nx);
-                    mouth_wid = -1;
-                    hit_confluence = true;
-                    terminal_pt = None;
-                    break;
-                }
-                cur = nxt as i64;
-            }
-
-            let chain = clean_river_cell_chain(
-                mesh,
-                &raw_chain,
-                &cr.in_river_count,
-                &cr.previously_visited,
-                &mut cr.visited_river_cell,
-            );
-            if chain.len() < 2 || (chain.len() == 2 && terminal_pt.is_none()) {
+            let src_lake_wid = cr.lake_outlet_wid.get(&src).copied();
+            if cr.cell_owner_river_id[src] != 0 && src_lake_wid.is_none() {
                 continue;
             }
+            let traced = trace_river_cell_chain(state, cr, src, n);
+            let mouth_wid = traced.mouth_wid;
+            let terminal_pt = traced.terminal_pt;
+            let terminal_flux = traced.terminal_flux;
+            let hit_confluence = traced.hit_confluence;
+            let candidate_parent_id = traced.candidate_parent_id;
+            let confluence_approx_target = traced.confluence_approx_target;
 
-            let source_lake_wid = cr.lake_outlet_wid.get(&chain[0]).copied();
+            let chain = clean_river_cell_chain(mesh, &traced.raw_chain, &cr.in_river_count);
+            let source_lake_wid = chain.first().and_then(|c0| cr.lake_outlet_wid.get(c0).copied());
             let is_lake_outlet = source_lake_wid.is_some();
+            // Reject dry-sink stubs that reached neither a waterbody nor an owned parent river.
+            if mouth_wid == -1 && !hit_confluence {
+                continue;
+            }
+            let min_cells = if mouth_wid >= 1 || is_lake_outlet { 1 } else { 2 };
+            if chain.len() < min_cells || (chain.len() < 2 && terminal_pt.is_none() && !is_lake_outlet) {
+                continue;
+            }
             let mut valley_pts: Vec<Point2D> = Vec::with_capacity(chain.len() + 2);
             let mut valley_hints: Vec<usize> = Vec::with_capacity(chain.len() + 2);
             let mut valley_flux: Vec<f64> = Vec::with_capacity(chain.len() + 2);
@@ -147,7 +76,6 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                 run_q = cells.runoff_flux[chain[0]] as f64;
                 let c0_pt = [mesh.cell_lon[chain[0]] as f64, mesh.cell_lat[chain[0]] as f64];
                 let sill_pt = cr.lake_outlet_start_pt.get(&chain[0]).copied().unwrap_or(c0_pt);
-                // Snap the lake outlet start directly onto the lake's ACTUAL rendered polygon ring!
                 let lake_shore = surf
                     .find_coastline_crossing(c0_pt, sill_pt, lake_wid)
                     .map(|(p, _, _)| p)
@@ -159,8 +87,6 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
             for (ci_idx, &cid) in chain.iter().enumerate() {
                 run_q = max(run_q, cells.runoff_flux[cid] as f64);
                 let mut pt = [mesh.cell_lon[cid] as f64, mesh.cell_lat[cid] as f64];
-                // Offset non-lake springs organically onto an uphill ridge flank inside the source
-                // cell (never pinned dead-center on the Voronoi centroid right under forest labels!).
                 if ci_idx == 0 && !is_lake_outlet {
                     pt = offset_spring_from_cell_center(&surf, cid, chain.get(1).copied());
                 }
@@ -181,13 +107,14 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
             let h_source = surf.sample_elev(valley_pts[0][0], valley_pts[0][1]);
             relax_valley_axis(&surf, &mut valley_pts, &valley_hints, h_source);
 
+            let is_ocean_mouth = mouth_wid == 0;
             let macro_ds = (surf.avg_cell_spacing_m * 0.16).clamp(1150.0, 2200.0);
             let (mut pts, mut flux) = resample_river_uniform(&surf, &valley_pts, &valley_flux, macro_ds, 800);
-            // Gently relax Voronoi corners without flattening genuine valley bends before HK evolution.
-            super::meander_evolution::smooth_centerline_dry(&surf, &mut pts, 5, 0.34);
+            super::meander_evolution::smooth_centerline_dry(&surf, &mut pts, 4, 0.32);
             let valley_axis_a = pts.clone();
-            let valley_elev_a: Vec<f64> = valley_axis_a.iter().map(|&p| surf.sample_elev(p[0], p[1])).collect();
-            let mut excised_oxbows = run_hk_meander_stage(
+            let valley_elev_a = monotonic_valley_elev(&surf, &valley_axis_a);
+            // Coarse macro HK pass: NEVER capture oxbows (eliminates coarse pretzel/coastal oxbows!).
+            let _ = run_hk_meander_stage(
                 &surf,
                 &grid,
                 &mut pts,
@@ -196,6 +123,8 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                 &valley_elev_a,
                 h_source,
                 is_lake_outlet,
+                is_ocean_mouth,
+                false,
                 32,
                 (macro_ds * 1.7).max(3000.0),
                 23.0,
@@ -205,8 +134,12 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
 
             let (mut pts, mut flux) = refine_adaptive(&surf, &pts, &flux);
             let valley_axis_b = pts.clone();
-            let valley_elev_b: Vec<f64> = valley_axis_b.iter().map(|&p| surf.sample_elev(p[0], p[1])).collect();
-            let fine_oxbows = run_hk_meander_stage(
+            let valley_elev_b = monotonic_valley_elev(&surf, &valley_axis_b);
+            let avg_q = flux.iter().sum::<f64>() / flux.len().max(1) as f64;
+            let avg_w = compute_river_width_meters(avg_q, surf.map_width_km);
+            let fine_ds = (avg_w * 2.4).clamp(280.0, 520.0);
+            let fine_decay = (avg_w * 5.2).clamp(700.0, 1400.0);
+            let excised_oxbows = run_hk_meander_stage(
                 &surf,
                 &grid,
                 &mut pts,
@@ -215,22 +148,29 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                 &valley_elev_b,
                 h_source,
                 is_lake_outlet,
-                8,
-                1450.0,
-                11.0,
-                0.28,
-                None,
+                is_ocean_mouth,
+                true,
+                22,
+                fine_decay,
+                16.0,
+                1.10,
+                Some(fine_ds),
             );
-            excised_oxbows.extend(fine_oxbows);
 
             let mut parent_river_id = None;
             let mut confluence_vertex_index = None;
             if hit_confluence {
-                let approx = *pts.last().unwrap();
-                if let Some(conf) = attach_acute_confluence(&surf, &grid, &cr.rivers, &mut pts, &mut flux, approx) {
+                let approx = confluence_approx_target.unwrap_or_else(|| *pts.last().unwrap());
+                if let Some(conf) =
+                    attach_acute_confluence(&surf, &grid, &cr.rivers, &mut pts, &mut flux, approx, candidate_parent_id)
+                {
                     parent_river_id = Some(conf.parent_river_id);
                     confluence_vertex_index = Some(conf.confluence_vertex_index);
                 }
+            }
+            // Hard contract: NEVER emit an orphan confluence (`mouth_wid == -1 && parent_river_id.is_none()`)!
+            if mouth_wid == -1 && parent_river_id.is_none() {
+                continue;
             }
 
             let mut raw_coords = Vec::with_capacity(pts.len() * 2);
@@ -254,7 +194,14 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                 );
                 k += 2;
             }
-            if path_len_m < 5000.0 {
+            let min_len_m = if is_lake_outlet {
+                1200.0
+            } else if mouth_wid >= 1 {
+                2200.0
+            } else {
+                5000.0
+            };
+            if path_len_m < min_len_m {
                 continue;
             }
 
@@ -275,6 +222,12 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
             let b = *mb.rng.pick(SYLLABLES_B);
             let name = format!("{a}{b} River");
 
+            // Commit atomic cell ownership ONLY AFTER river passes ALL acceptance checks!
+            for &cid in &chain {
+                if cr.cell_owner_river_id[cid] == 0 {
+                    cr.cell_owner_river_id[cid] = id;
+                }
+            }
             let r_idx = cr.rivers.len();
             grid.insert_polyline(r_idx, &clean_pts);
 
@@ -288,6 +241,8 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                 mouth_waterbody_id: mouth_wid,
                 mouth_kind: Some(mouth_kind),
                 mouth_opening_span: None,
+                source_lake_waterbody_id: source_lake_wid.map(|w| w as u32),
+                source_opening_span: None,
                 parent_river_id,
                 confluence_vertex_index,
                 channels: None,
@@ -309,10 +264,22 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
                 mouth_kind,
                 parent_river_id,
                 confluence_vertex_index,
+                confluence_approx_target,
                 excised_oxbows,
             });
         }
     }
 
-    finalize_evolved_rivers(state, &tg, mb, cr, evolved, &pending_deltas, river_nav_threshold);
+    finalize_evolved_rivers(state, &mut tg, mb, cr, evolved, &pending_deltas, river_nav_threshold);
+}
+
+fn monotonic_valley_elev(surf: &HydroSurface<'_>, axis: &[Point2D]) -> Vec<f64> {
+    let mut out = Vec::with_capacity(axis.len());
+    let mut run_min = f64::INFINITY;
+    for &p in axis {
+        let h = surf.sample_elev(p[0], p[1]);
+        run_min = run_min.min(h);
+        out.push(run_min);
+    }
+    out
 }

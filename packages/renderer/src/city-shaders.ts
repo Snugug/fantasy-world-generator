@@ -3,5 +3,6 @@ export { CITY_POLYGON_FRAGMENT_GLSL } from './city-shaders/city-polygon-fragment
 export { CITY_LINE_VERTEX_GLSL } from './city-shaders/city-line-vertex-glsl.js';
 export { CITY_LINE_FRAGMENT_GLSL } from './city-shaders/city-line-fragment-glsl.js';
 export {
-  createCityGroundLayer, createCityWaterLayer, createCityStreetsLayer, createCityStructureLayers, createCityLayers,
+  createCityGroundLayer, createCityRailGroundLayer, createCityWaterLayer, createCityStreetsLayer, createCityRailTracksLayer,
+  createCityRailDetailsLayer, createCityStructureLayers, createCityLayers,
 } from './city-shaders/create-city-structure-layers.js';

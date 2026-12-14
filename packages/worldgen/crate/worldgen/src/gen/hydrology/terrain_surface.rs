@@ -2,10 +2,13 @@
 //! bank erodibility, and exact fractal-coastline intersection helpers for hydrology.
 
 use super::sanitize_river_polyline::is_dry_land_at_float32;
+use super::water_boundary_index::WaterBoundaryIndex;
+use super::water_boundary_queries::build_near_ocean_mask;
+use crate::core::terrain_surface::ground_candidates_of::smooth_ground_elevation;
 use crate::core::{derive_seed, WorldState};
 use crate::gen::noise::{create_noise_2d, Noise2D};
 use crate::gen::spline::Point2D;
-use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
+use crate::gen::terrain_ground::{ground_elevation_at, ground_sampler, TerrainGround};
 use crate::gen::voronoi_geom::find_nearest_cell;
 
 /// Shared metric & terrain query context for one world's hydrology pass.
@@ -22,6 +25,10 @@ pub struct HydroSurface<'a> {
     pub bank_noise: Noise2D,
     /// Downstream hops to ocean/lake/sink (strictly decreasing downhill on flat filled plains).
     pub topo_rank: Vec<u32>,
+    /// Fast spatial index over rendered `landmass_polygons` and lake `polygon_rings`.
+    pub water_boundary: WaterBoundaryIndex,
+    /// `1` iff Voronoi cell is within 2 graph hops of ocean (`waterbody_id == 0`).
+    near_ocean_cell: Vec<u8>,
     /// Uniform `64x48` spatial seed grid so `nearest_cell` starts O(1) locally instead of walking from cell 0.
     cell_grid: Vec<u32>,
     grid_cols: usize,
@@ -105,6 +112,9 @@ impl<'a> HydroSurface<'a> {
             }
         }
 
+        let water_boundary = WaterBoundaryIndex::new(state, m_per_deg_lat);
+        let near_ocean_cell = build_near_ocean_mask(state);
+
         Self {
             state,
             tg,
@@ -117,6 +127,8 @@ impl<'a> HydroSurface<'a> {
             belt_noise,
             bank_noise,
             topo_rank,
+            water_boundary,
+            near_ocean_cell,
             cell_grid,
             grid_cols,
             grid_rows,
@@ -150,9 +162,43 @@ impl<'a> HydroSurface<'a> {
         ground_elevation_at(self.tg, self.state, lon, lat)
     }
 
+    /// Evaluates continuous ground elevation when nearest cell `c` is already known (avoids duplicate walk).
+    #[inline]
+    pub fn sample_elev_at_cell(&self, c: usize, lon: f64, lat: f64) -> f64 {
+        let g = self.tg.get(self.state);
+        smooth_ground_elevation(self.state, &g.field, &g.table, c as u32, lon, lat)
+    }
+
+    /// Hoisted chain sampler reusing `GroundCandidates` across consecutive vertices in the same cell.
+    pub fn sample_elevs_chain(&self, pts: &[Point2D]) -> Vec<f64> {
+        let mut sampler = ground_sampler(self.tg, self.state);
+        pts.iter().map(|&p| sampler.sample(p[0], p[1])).collect()
+    }
+
     #[inline]
     pub fn is_dry_land(&self, lon: f64, lat: f64, hint: usize) -> bool {
         is_dry_land_at_float32(&self.state.mesh, &self.state.cells, lon, lat, hint)
+    }
+
+    /// Unified inland test: strictly dry on Voronoi AND inside rendered `landmass_polygons`
+    /// AND outside all rendered lake `polygon_rings`.
+    #[inline]
+    pub fn is_strictly_inland(&self, p: Point2D, hint: usize) -> bool {
+        self.is_dry_land(p[0], p[1], hint)
+            && self.water_boundary.is_inside_landmass(self.state, p)
+            && self.water_boundary.containing_lake(self.state, p).is_none()
+    }
+
+    /// True iff `p` lies strictly inside the rendered target ocean or lake polygon.
+    #[inline]
+    pub fn is_inside_target_water(&self, p: Point2D, mouth_wid: i32) -> bool {
+        self.water_boundary.is_inside_target_water(self.state, p, mouth_wid)
+    }
+
+    /// True iff Voronoi cell `c` lies within 2 graph hops of the ocean (`waterbody_id == 0`).
+    #[inline]
+    pub fn is_near_ocean_cell(&self, c: usize) -> bool {
+        self.near_ocean_cell.get(c).copied().unwrap_or(0) != 0
     }
 
     #[inline]
@@ -220,50 +266,29 @@ impl<'a> HydroSurface<'a> {
         self.bank_noise.fbm(x, y, 3).clamp(-1.0, 1.0)
     }
 
-    /// Finds the exact coastline ring point nearest to segment `p_in -> p_out` on `landmass_polygons`
-    /// (`mouth_wid == 0`) or lake `polygon_rings` (`mouth_wid >= 1`). Returns `(shore_pt, ring_idx, seg_idx)`.
+    /// Finds the exact coastline ring crossing for segment `p_in -> p_out` on rendered
+    /// `landmass_polygons` (`mouth_wid == 0`) or lake `polygon_rings` (`mouth_wid >= 1`).
+    /// Falls back ONLY to a forward-cone raycast (`dot >= 0.35`, never 20 km sideways jumps!).
     pub fn find_coastline_crossing(
         &self,
         p_in: Point2D,
         p_out: Point2D,
         mouth_wid: i32,
     ) -> Option<(Point2D, usize, usize)> {
-        let rings: &[Vec<[f64; 2]>] = if mouth_wid == 0 {
-            &self.state.landmass_polygons
-        } else {
-            let wb = self.state.waterbodies.iter().find(|w| w.id as i32 == mouth_wid)?;
-            &wb.polygon_rings
-        };
-        let search_r = (self.avg_cell_spacing_m * 1.5).max(self.dist_m(p_in, p_out) * 2.2);
-        let mid = [(p_in[0] + p_out[0]) * 0.5, (p_in[1] + p_out[1]) * 0.5];
-        let mut best_hit: Option<(f64, Point2D, usize, usize)> = None;
-        let mut best_near: Option<(f64, Point2D, usize, usize)> = None;
-
-        for (ri, ring) in rings.iter().enumerate() {
-            if ring.len() < 3 {
-                continue;
-            }
-            for si in 0..ring.len() {
-                let a = ring[si];
-                let b = ring[(si + 1) % ring.len()];
-                if self.dist_m(mid, a) > search_r && self.dist_m(mid, b) > search_r {
-                    continue;
-                }
-                if let Some((t, pt)) = segment_intersection(p_in, p_out, a, b) {
-                    if best_hit.is_none_or(|(bt, _, _, _)| t < bt) {
-                        best_hit = Some((t, pt, ri, si));
-                    }
-                }
-                let near = closest_point_on_segment(p_out, a, b);
-                let d = self.dist_m(p_out, near);
-                if d <= search_r && best_near.is_none_or(|(bd, _, _, _)| d < bd) {
-                    best_near = Some((d, near, ri, si));
-                }
-            }
+        if let Some((_, pt, ri, si, _)) = self.water_boundary.exact_segment_crossing(self.state, p_in, p_out, mouth_wid) {
+            return Some((pt, ri, si));
         }
-        best_hit
-            .map(|(_, pt, ri, si)| (pt, ri, si))
-            .or_else(|| best_near.map(|(_, pt, ri, si)| (pt, ri, si)))
+        let m_lon = self.m_per_deg_lon(p_in[1]);
+        let dx = (p_out[0] - p_in[0]) * m_lon;
+        let dy = (p_out[1] - p_in[1]) * self.m_per_deg_lat;
+        let dl = (dx * dx + dy * dy).sqrt();
+        if dl < 1.0 {
+            return None;
+        }
+        let max_d = (dl * 3.0).clamp(600.0, self.avg_cell_spacing_m * 0.85);
+        self.water_boundary
+            .raycast_shoreline(self.state, p_in, [dx / dl, dy / dl], max_d, 0.35, mouth_wid)
+            .map(|(pt, ri, si, _, _)| (pt, ri, si))
     }
 }
 

@@ -1,17 +1,16 @@
 //! Port of packages/generator/src/city/buildings/try-place-building.ts.
 
 use super::build_footprint_geometry::{
-    build_footprint_geometry, find_ward_id_at, resolve_ward_building_kind, target_range_by_band, WardEntryWithBbox,
+    build_footprint_geometry, find_ward_id_at, resolve_ward_building_kind, WardEntryWithBbox,
 };
-use super::generate_city_buildings_args::GenerateCityBuildingsArgs;
+pub use super::buildings_init::city_buildings_try_place_building;
 use crate::core::{
-    dequantize_city_meters, encode_meter_ring, CityBuildingFootprint, CityBuildingKind, CityStreetTier, InstitutionKind, Prng,
-    SettlementScaleBand, Ward, WardLandUse,
+    encode_meter_ring, CityBuildingFootprint, CityBuildingKind, Prng, SettlementScaleBand, Ward, WardLandUse,
 };
-use crate::gen::city::geom_helpers::{point_in_poly, ring_bbox, CircleOccupancyGrid, Pt, SegmentClearanceGrid};
+use crate::gen::city::geom_helpers::{point_in_poly, CircleOccupancyGrid, Pt, SegmentClearanceGrid};
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::station_layout::on_station_footprint;
-use crate::gen::city::style_profiles::{BuildingArchetype, CityStyleProfile};
+use crate::gen::city::style_profiles::CityStyleProfile;
 use fmg_js::math;
 use rustc_hash::FxHashMap;
 
@@ -44,13 +43,13 @@ pub struct StreetSeg {
 /// boxes are plain fields).
 pub struct CityBuildingsTryPlaceBuilding<'a, 'c> {
     pub ctx: &'a CitySiteContext<'c>,
-    clearance_grid: SegmentClearanceGrid,
-    water_area_entries: Vec<WaterAreaEntry<'a>>,
-    check_ocean_lake: bool,
-    ward_by_id: FxHashMap<&'c str, (&'c Ward, usize)>,
-    freight_hubs: Vec<Pt>,
-    grain_hubs: Vec<Pt>,
-    craft_hubs: Vec<Pt>,
+    pub(super) clearance_grid: SegmentClearanceGrid,
+    pub(super) water_area_entries: Vec<WaterAreaEntry<'a>>,
+    pub(super) check_ocean_lake: bool,
+    pub(super) ward_by_id: FxHashMap<&'c str, (&'c Ward, usize)>,
+    pub(super) freight_hubs: Vec<Pt>,
+    pub(super) grain_hubs: Vec<Pt>,
+    pub(super) craft_hubs: Vec<Pt>,
     pub band_size_mult: f64,
     pub base_radius_m: f64,
     pub bldg_id: u32,
@@ -175,8 +174,13 @@ impl CityBuildingsTryPlaceBuilding<'_, '_> {
         }
         let footprint_radius = math::hypot2(w, d) * 0.46;
         let river_pad = footprint_radius * 1.18 + 1.0;
-        if !ctx.local_river_runs.is_empty() && ctx.is_in_river(px, py, river_pad) {
+        if ctx.has_rivers() && ctx.is_in_river(px, py, river_pad) {
             return false;
+        }
+        if let Some(sp) = ctx.spring_sanctuary {
+            if math::hypot2(px - sp.center[0], py - sp.center[1]) < sp.exclusion_radius_m + footprint_radius {
+                return false;
+            }
         }
         if self.check_ocean_lake && ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(px, py) {
             return false;
@@ -262,179 +266,5 @@ impl CityBuildingsTryPlaceBuilding<'_, '_> {
             style_index: Some(active_ward_style.style_index),
         });
         true
-    }
-}
-
-/// Part of `generateCityBuildings`: `style`, `scaleBand`, `center`, `baseRadiusM`, `primaryAxisRad`, `contourAngleRad` and what goes with them.
-pub fn city_buildings_try_place_building<'a, 'c>(
-    args: &mut GenerateCityBuildingsArgs<'a, 'c>,
-) -> CityBuildingsTryPlaceBuilding<'a, 'c> {
-    let ctx: &'a CitySiteContext<'c> = args.ctx;
-    let landmarks = args.landmarks;
-    let profile = args.profile;
-    let streets = args.streets;
-    let walls_water = args.walls_water;
-    let ward_part = args.ward_part;
-    let scale_band = ctx.scale_band;
-    let center = ctx.center;
-    let base_radius_m = ctx.base_radius_m;
-    let primary_axis_rad = ctx.primary_axis_rad;
-    let contour_angle_rad = ctx.contour_angle_rad;
-    let [min_target, max_target, ideal_target] = target_range_by_band(scale_band);
-    let [cx, cy] = center;
-    // Build fast O(1) street, wall, and eminent-domain rail corridor clearance grid
-    // (skip subterranean corridors so surface buildings can sit above them!)
-    let mut clearance_grid = SegmentClearanceGrid::new(96.0);
-    for line in &streets.raw_lines {
-        if line.tier == CityStreetTier::Subterranean {
-            continue;
-        }
-        // Station tracks are cleared through the station footprint below.
-        if line.tier == CityStreetTier::RailSpur {
-            continue;
-        }
-        let clear_r = fmg_js::max(4.5, line.width_m * 0.6);
-        for i in 0..line.pts.len().saturating_sub(1) {
-            let a = line.pts[i];
-            let b = line.pts[i + 1];
-            clearance_grid.insert_segment(a[0], a[1], b[0], b[1], clear_r);
-        }
-    }
-    // Eminent-domain railway right-of-way clearance (strictly outside trackside vegetated embankments)
-    if !ctx.deflected_rail_corridors.is_empty() {
-        let rail_clear_r = 24.0;
-        let city_bound = base_radius_m * 1.1;
-        for corr_pts in &ctx.deflected_rail_corridors {
-            for i in 0..corr_pts.len().saturating_sub(1) {
-                let a = corr_pts[i];
-                let b = corr_pts[i + 1];
-                if (a[0] < -city_bound && b[0] < -city_bound)
-                    || (a[0] > city_bound && b[0] > city_bound)
-                    || (a[1] < -city_bound && b[1] < -city_bound)
-                    || (a[1] > city_bound && b[1] > city_bound)
-                {
-                    continue;
-                }
-                clearance_grid.insert_segment(a[0], a[1], b[0], b[1], rail_clear_r);
-            }
-        }
-    }
-    for w in &walls_water.walls {
-        let n = w.coords.len() >> 1;
-        let clear_r = fmg_js::max(5.0, w.thickness_meters * 0.75);
-        for i in 0..n.saturating_sub(1) {
-            let ax = dequantize_city_meters(w.coords[i * 2] as f64);
-            let ay = dequantize_city_meters(w.coords[i * 2 + 1] as f64);
-            let bx = dequantize_city_meters(w.coords[(i + 1) * 2] as f64);
-            let by = dequantize_city_meters(w.coords[(i + 1) * 2 + 1] as f64);
-            clearance_grid.insert_segment(ax, ay, bx, by, clear_r);
-        }
-    }
-    let water_area_entries: Vec<WaterAreaEntry<'a>> = walls_water
-        .water_area_rings
-        .iter()
-        .map(|w| WaterAreaEntry { ring: &w.ring, hole: w.hole.as_deref(), bbox: ring_bbox(&w.ring) })
-        .collect();
-    let check_ocean_lake = !ctx.all_dry;
-    let ward_entries: Vec<WardEntryWithBbox> = ward_part
-        .ward_rings_by_id
-        .iter()
-        .map(|(id, ring)| WardEntryWithBbox { id: id.clone(), ring: ring.clone(), bbox: ring_bbox(ring) })
-        .collect();
-    let mut ward_by_id: FxHashMap<&'c str, (&'c Ward, usize)> = FxHashMap::default();
-    let settlement = ctx.settlement;
-    for (wi, w) in settlement.wards.iter().enumerate() {
-        ward_by_id.insert(w.id.as_str(), (w, wi));
-    }
-    let is_radial_pattern = matches!(
-        profile.archetype,
-        BuildingArchetype::GerTent
-            | BuildingArchetype::FloraPod
-            | BuildingArchetype::ClockworkGear
-            | BuildingArchetype::LotusCourt
-            | BuildingArchetype::CanopyDeck
-    );
-    let band_size_mult = match scale_band {
-        SettlementScaleBand::Metropolis => 1.48,
-        SettlementScaleBand::City => 1.50,
-        SettlementScaleBand::Town => 1.40,
-        SettlementScaleBand::Village => 1.18,
-    };
-    let max_profile_w = fmg_js::max(profile.bldg_max_w, ctx.palimpsest.substrate_profile.map_or(0.0, |p| p.bldg_max_w));
-    let max_profile_d = fmg_js::max(profile.bldg_max_d, ctx.palimpsest.substrate_profile.map_or(0.0, |p| p.bldg_max_d));
-    let max_clamped_w = fmg_js::max(max_profile_w * band_size_mult * 1.35, 36.0);
-    let max_clamped_d = fmg_js::max(max_profile_d * band_size_mult * 1.35, 36.0);
-    // Pre-collect functional hub centroids so support buildings naturally cluster around them:
-    // warehouses & dockhouses by harbors/rail stations/markets, granaries & bakeries by mills,
-    // and workshops/warehouses around craft & industrial landmarks!
-    let mut freight_hubs: Vec<Pt> = Vec::new();
-    let mut grain_hubs: Vec<Pt> = Vec::new();
-    let mut craft_hubs: Vec<Pt> = Vec::new();
-    for lm in landmarks {
-        use InstitutionKind as I;
-        if matches!(lm.kind, I::Harbor | I::NavalYard | I::RailStation | I::Market) {
-            freight_hubs.push(lm.centroid);
-        }
-        if matches!(lm.kind, I::Mill | I::Granary) {
-            grain_hubs.push(lm.centroid);
-        }
-        if matches!(
-            lm.kind,
-            I::Smithy
-                | I::Kiln
-                | I::Tannery
-                | I::Brewery
-                | I::Distillery
-                | I::Carpenter
-                | I::Tailor
-                | I::Glassworks
-                | I::Stonemason
-                | I::PaperMill
-                | I::Manufactory
-        ) {
-            craft_hubs.push(lm.centroid);
-        }
-    }
-    // Phase A: Core-first street-fronted buildings balanced evenly across ALL inner streets & rings (~56% of target)
-    let frontage_target = fmg_js::min(max_target, (ideal_target * 0.56).floor());
-    let frontage_gap = match scale_band {
-        SettlementScaleBand::Village => 3.2,
-        SettlementScaleBand::Town => 2.0,
-        _ => 1.3,
-    };
-    let frontage_step_mult = 1.14 * if scale_band == SettlementScaleBand::Village { 1.35 } else { 1.02 };
-    let setback = if profile.archetype == BuildingArchetype::CanopyDeck { 4.5 } else { 3.0 };
-    let max_core_frontage_r = base_radius_m * 0.78;
-    CityBuildingsTryPlaceBuilding {
-        ctx,
-        clearance_grid,
-        water_area_entries,
-        check_ocean_lake,
-        ward_by_id,
-        freight_hubs,
-        grain_hubs,
-        craft_hubs,
-        band_size_mult,
-        base_radius_m,
-        bldg_id: 1,
-        buildings: Vec::new(),
-        contour_angle_rad,
-        cx,
-        cy,
-        frontage_gap,
-        frontage_step_mult,
-        frontage_target,
-        ideal_target,
-        is_radial_pattern,
-        max_clamped_d,
-        max_clamped_w,
-        max_core_frontage_r,
-        max_target,
-        min_target,
-        primary_axis_rad,
-        scale_band,
-        setback,
-        street_segs: Vec::new(),
-        ward_entries,
     }
 }

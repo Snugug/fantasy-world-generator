@@ -19,8 +19,8 @@ import { CITY_LINE_KIND, CITY_METER_SCALE, CITY_POLY_ROLE } from '@fantasy-maps/
  */
 export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeomBuildingFeats, bMinXPart: CityTileLayersGeomBMinX) {
   const {
-    buildingFeats, coord, detailFeats, geom, groundFeats, pushClippedPoly, pushClosedOutline, streetFeats, wallFeats, waterFeats,
-    zoomMax,
+    buildingFeats, coord, geom, groundFeats, pushClippedPoly, pushClosedOutline, railDetailFeats, railGroundFeats, railTrackFeats,
+    streetFeats, wallFeats, waterFeats, zoomMax,
   } = buildingFeatsPart;
   const { originX, originY, tileUnitsPerMeter } = bMinXPart;
   // Tile clip rect in quantized city coordinates (with 1-unit rounding slack for exactness)
@@ -57,8 +57,12 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
       continue;
     }
     const gStyleIdx = g.styleIndex ?? wardStyleIndexById.get(g.wardId) ?? styleIndex;
+    const isRailGround =
+      g.kind === 'platform' ||
+      (g.kind === 'park' && g.tone === 2 && g.minZoom <= 9) ||
+      (g.kind === 'canopy-zone' && g.tone === 3 && g.styleIndex === undefined);
     const projOuter = pushClippedPoly(
-      groundFeats,
+      isRailGround ? railGroundFeats : groundFeats,
       g.id,
       g.ring,
       g.holes,
@@ -69,9 +73,9 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
       CITY_POLY_ROLE[g.kind],
       g.minZoom * 10 + (g.tone & 3),
     );
-    // A platform's edge: its coping, drawn with the station's tracks (city-streets).
+    // A platform's edge: its coping, emitted into Rail-toggle-gated city-rail-details.
     if (projOuter && g.kind === 'platform') {
-      pushClosedOutline(g.id, projOuter, gStyleIdx, PLATFORM_EDGE_WIDTH_M * tileUnitsPerMeter, PLATFORM_EDGE_LINE_KIND, streetFeats);
+      pushClosedOutline(g.id, projOuter, gStyleIdx, PLATFORM_EDGE_WIDTH_M * tileUnitsPerMeter, PLATFORM_EDGE_LINE_KIND, railDetailFeats);
     }
   }
   // 2. Water areas
@@ -143,10 +147,10 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
     const proj = projectQuantizedPairs(st.coords, originX, originY, tileUnitsPerMeter);
     const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
     if (runs.length > 0 && st.railCrossing && coord.z >= 10) {
-      // Over the railway: drawn above the rail layers (city-details), the street running on beneath.
+      // Over the railway: drawn above the rail layers (city-rail-details), the street running on beneath.
       const tierKey = st.tier === 'secondary' || st.tier === 'alley' || st.tier === 'canopy-walk' ? st.tier : 'arterial';
       const bridge = st.railCrossing === 'bridge';
-      detailFeats.push({
+      railDetailFeats.push({
         id: st.id,
         type: 2,
         tags: {
@@ -160,6 +164,18 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
         },
         geometry: runs,
       });
+    } else if (runs.length > 0 && (st.railBridge || st.freight || st.tier === 'rail-spur')) {
+      // Station tracks, spurs, freight branches, and railway bridge decks: Rail-toggle-gated.
+      railTrackFeats.push({
+        id: st.id,
+        type: 2,
+        tags: {
+          category: streetStyleIdx,
+          scalarA: st.widthMeters * tileUnitsPerMeter,
+          scalarB: st.railBridge ? RAIL_BRIDGE_DECK_LINE_KIND : st.freight ? FREIGHT_TRACK_LINE_KIND : CITY_LINE_KIND[st.tier],
+        },
+        geometry: runs,
+      });
     } else if (runs.length > 0) {
       streetFeats.push({
         id: st.id,
@@ -167,7 +183,7 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
         tags: {
           category: streetStyleIdx,
           scalarA: st.widthMeters * tileUnitsPerMeter,
-          scalarB: st.railBridge ? RAIL_BRIDGE_DECK_LINE_KIND : st.freight ? FREIGHT_TRACK_LINE_KIND : CITY_LINE_KIND[st.tier],
+          scalarB: CITY_LINE_KIND[st.tier],
         },
         geometry: runs,
       });

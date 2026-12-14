@@ -215,6 +215,23 @@ export function cityTileLayersGeomCityTileLayersGeomPart4(
           geometry: runs,
         });
       }
+      for (const st of pu.streets ?? []) {
+        if (st.minZoom > zoomMax) continue;
+        const proj = projectQuantizedPairs(st.coords, originX, originY, tileUnitsPerMeter);
+        const runs = clipPolylineToRect(proj);
+        if (runs.length === 0) continue;
+        streetFeats.push({
+          id: 1_500_000 + st.id,
+          type: 2,
+          tags: {
+            category: styleIndex,
+            scalarA: Math.max(1.2, st.widthMeters * tileUnitsPerMeter),
+            // Unpaved peri-urban haul tracks / quarry cart lanes (matches rural dirt track kind 39).
+            scalarB: 39,
+          },
+          geometry: runs,
+        });
+      }
       for (const enc of pu.enclosures) {
         if (enc.minZoom > zoomMax) continue;
         const proj = projectQuantizedPairs(enc.coords, originX, originY, tileUnitsPerMeter);

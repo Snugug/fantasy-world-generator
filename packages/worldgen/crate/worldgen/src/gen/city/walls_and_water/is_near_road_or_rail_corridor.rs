@@ -1,15 +1,14 @@
 //! Port of packages/generator/src/city/walls-and-water/is-near-road-or-rail-corridor.ts.
 
 use super::build_wall_circuit_ring::{always_unwalled_styles_has, build_wall_circuit_ring, WaterAreaMask};
+use super::fort_nodes::{emit_wall_anchored_fort_nodes, CircuitSpec, GateState, WallRun};
 use super::generate_walls_and_water_args::GenerateWallsAndWaterArgs;
 use crate::core::{
-    encode_meter_polyline, encode_meter_ring, AdministrativeTier, ArchitecturalStyle, ArchitectureLayeringMode, Biome,
-    CityFortNode, CityFortNodeKind, CityStreetTier, CityWallSegment, CityWaterArea, CityWaterLine, ManmadeWaterFeature,
-    Settlement, SettlementScaleBand, SettlementTerrainFeature, WallMaterial, WallTopology,
+    AdministrativeTier, ArchitecturalStyle, ArchitectureLayeringMode, Biome, CityFortNode, CityStreetTier, CityWallSegment,
+    CityWaterArea, CityWaterLine, ManmadeWaterFeature, Settlement, SettlementScaleBand, SettlementTerrainFeature,
+    WallMaterial, WallTopology,
 };
-use crate::gen::city::geom_helpers::{
-    dist_point_to_segment_sq, ensure_closed_unique_ring, rect_poly, regular_poly, segment_intersection, Pt,
-};
+use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, segment_intersection, Pt};
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::station_layout::on_station_footprint;
 use crate::gen::city::street_networks::RawStreetLine;
@@ -27,6 +26,8 @@ pub struct WallsAndWaterIsNearRoadOrRailCorridor<'a, 'c> {
     pub cy: f64,
     pub fort_nodes: Vec<CityFortNode>,
     pub outer_wall_scale: f64,
+    pub outer_wall_thickness: f64,
+    pub outer_wall_ring: Vec<Pt>,
     pub primary_axis_rad: f64,
     pub scale_band: SettlementScaleBand,
     pub settlement: &'c Settlement,
@@ -74,92 +75,6 @@ fn seg_entry(ax: f64, ay: f64, bx: f64, by: f64, extra: f64) -> [f64; 9] {
         if ay > by { ay } else { by },
         extra,
     ]
-}
-
-/// `{ scale, rank, thickness }` of a wall circuit.
-#[derive(Clone, Copy)]
-struct CircuitSpec {
-    scale: f64,
-    rank: u32,
-    thickness: f64,
-}
-
-/// The state `flushWallRun` closes over.
-struct WallRun {
-    run: Vec<Pt>,
-    was_ok: bool,
-    last_x: f64,
-    last_y: f64,
-}
-
-impl WallRun {
-    #[allow(clippy::too_many_arguments)]
-    fn flush_wall_run(
-        &mut self,
-        walls: &mut Vec<CityWallSegment>,
-        wall_id: &mut u32,
-        material: WallMaterial,
-        c_spec: CircuitSpec,
-        wall_style_index: u32,
-        is_ruined_circuit: bool,
-    ) {
-        if self.was_ok && !self.run.is_empty() {
-            let tail = self.run[self.run.len() - 1];
-            if math::hypot2(self.last_x - tail[0], self.last_y - tail[1]) >= 1.0 {
-                self.run.push([self.last_x, self.last_y]);
-            }
-        }
-        if self.run.len() >= 2 {
-            walls.push(CityWallSegment {
-                id: *wall_id,
-                coords: encode_meter_polyline(&self.run),
-                material,
-                thickness_meters: c_spec.thickness,
-                enclosure_rank: c_spec.rank,
-                min_zoom: if c_spec.rank == 1 { 8 } else { 9 },
-                style_index: Some(wall_style_index),
-                ruined: if is_ruined_circuit { Some(true) } else { None },
-            });
-            *wall_id += 1;
-        }
-        self.run = Vec::new();
-        self.was_ok = false;
-    }
-}
-
-/// The state `addGate` closes over.
-struct GateState {
-    placed_gates: Vec<Pt>,
-    material: WallMaterial,
-    thickness: f64,
-    wall_style_index: u32,
-}
-
-impl GateState {
-    #[allow(clippy::too_many_arguments)]
-    fn add_gate(&mut self, ctx: &CitySiteContext, fort_nodes: &mut Vec<CityFortNode>, fort_id: &mut u32, gx: f64, gy: f64, g_ang: f64) {
-        if ctx.is_in_water(gx, gy, 5.0) {
-            return;
-        }
-        if self.placed_gates.iter().any(|pg| math::hypot2(pg[0] - gx, pg[1] - gy) < 35.0) {
-            return;
-        }
-        self.placed_gates.push([gx, gy]);
-        let gate_poly = rect_poly(self.thickness * 2.4, self.thickness * 1.8, g_ang, gx, gy);
-        let clean_gate = ensure_closed_unique_ring(&gate_poly, 2.0);
-        if let Some(clean_gate) = clean_gate {
-            fort_nodes.push(CityFortNode {
-                id: *fort_id,
-                kind: CityFortNodeKind::Gatehouse,
-                material: self.material,
-                ring: encode_meter_ring(&clean_gate),
-                min_zoom: 11,
-                style_index: Some(self.wall_style_index),
-                ruined: None,
-            });
-            *fort_id += 1;
-        }
-    }
 }
 
 /// Part of `generateWallsAndWater`: `settlement`, `scaleBand`, `center`, `baseRadiusM`, `primaryAxisRad`, `biome` and what goes with them.
@@ -225,6 +140,8 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
         cy,
         fort_nodes: Vec::new(),
         outer_wall_scale,
+        outer_wall_thickness: 8.0,
+        outer_wall_ring: Vec::new(),
         primary_axis_rad,
         scale_band,
         settlement,
@@ -279,6 +196,10 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
             if pts.len() < 3 {
                 continue;
             }
+            if c_spec.rank == 1 {
+                part.outer_wall_ring = pts.clone();
+                part.outer_wall_thickness = c_spec.thickness;
+            }
             part.wall_radii.push(base_radius_m * c_spec.scale);
 
             let is_closed_loop = profile.wall_shape != WallShape::Semicircle;
@@ -287,12 +208,11 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
                 raw_loop.push(pts[0]);
             }
 
-            // Trim wall runs cleanly across rivers, ocean, lakes, incoming roads, and rail corridors
-            // while keeping only true polygon corners and cut endpoints (no redundant collinear vertices)
+            let walls_start_idx = part.walls.len();
+            // Trim wall runs cleanly across rivers, ocean, lakes, unbridged banks, and road/rail corridors
             let mut wr = WallRun { run: Vec::new(), was_ok: false, last_x: 0.0, last_y: 0.0 };
             let is_ruined_circuit = is_reoccupied_ruin;
             for seg in 0..raw_loop.len() - 1 {
-                // Reoccupied ruins have ancient crumbled breaches along their perimeter rather than intact rings
                 if is_ruined_circuit && (seg % 3 == 1 || (ruin_only_circuit && seg % 5 == 3)) {
                     wr.flush_wall_run(&mut part.walls, &mut wall_id, material, c_spec, wall_style_index, is_ruined_circuit);
                     continue;
@@ -308,7 +228,9 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
                     let t = s / steps;
                     let px = a[0] + dx * t;
                     let py = a[1] + dy * t;
-                    let ok = !ctx.is_in_water(px, py, 7.0) && !part.is_near_road_or_rail_corridor(px, py, 13.0);
+                    let ok = !ctx.is_in_water(px, py, 7.0)
+                        && ctx.is_on_allowed_bank(px, py)
+                        && !part.is_near_road_or_rail_corridor(px, py, 13.0);
                     if ok {
                         if !wr.was_ok || s == steps {
                             wr.run.push([px, py]);
@@ -324,48 +246,22 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
             }
             wr.flush_wall_run(&mut part.walls, &mut wall_id, material, c_spec, wall_style_index, is_ruined_circuit);
 
-            // Towers / Bastions on dry vertices of outer & major circuits
-            let tower_radius = c_spec.thickness * if is_bastion_style { 1.15 } else { 0.9 };
-            let divisor = if ruin_only_circuit {
-                4
-            } else if c_spec.rank == 1 {
-                10
-            } else {
-                6
-            };
-            let step = 1.max(pts.len() / divisor);
-            let mut i = 0;
-            while i < pts.len() {
-                if is_ruined_circuit && i % 2 == 1 {
-                    i += step;
-                    continue;
-                }
-                let p = pts[i];
-                if ctx.is_in_water(p[0], p[1], 6.0) || part.is_near_road_or_rail_corridor(p[0], p[1], 12.0) {
-                    i += step;
-                    continue;
-                }
-                let ang = math::atan2(p[1] - cy, p[0] - cx);
-                let node_poly = if is_bastion_style {
-                    regular_poly(5.0, tower_radius, ang, p[0], p[1])
-                } else {
-                    regular_poly(8.0, tower_radius, ang, p[0], p[1])
-                };
-                let clean = ensure_closed_unique_ring(&node_poly, 1.5);
-                if let Some(clean) = clean {
-                    part.fort_nodes.push(CityFortNode {
-                        id: fort_id,
-                        kind: if is_bastion_style { CityFortNodeKind::Bastion } else { CityFortNodeKind::Tower },
-                        material,
-                        ring: encode_meter_ring(&clean),
-                        min_zoom: 11,
-                        style_index: Some(wall_style_index),
-                        ruined: if is_ruined_circuit { Some(true) } else { None },
-                    });
-                    fort_id += 1;
-                }
-                i += step;
-            }
+            // Anchor EVERY Bastion/Tower strictly onto realized CityWallSegment vertices (0 floating pentagons!)
+            emit_wall_anchored_fort_nodes(
+                &part.walls,
+                walls_start_idx,
+                &mut part.fort_nodes,
+                &mut fort_id,
+                cx,
+                cy,
+                c_spec.thickness,
+                c_spec.rank,
+                material,
+                wall_style_index,
+                is_bastion_style,
+                is_ruined_circuit,
+                ruin_only_circuit,
+            );
 
             // Gatehouses at exact intersections of incoming highways & major axes with outer wall circuit
             if c_spec.rank == 1 && !ruin_only_circuit {
@@ -391,7 +287,15 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
                             );
                             if let Some(hit) = hit {
                                 let seg_ang = math::atan2(l.pts[ri + 1][1] - l.pts[ri][1], l.pts[ri + 1][0] - l.pts[ri][0]);
-                                gs.add_gate(ctx, &mut part.fort_nodes, &mut fort_id, hit.x, hit.y, seg_ang);
+                                gs.add_gate(
+                                    ctx,
+                                    &part.walls[walls_start_idx..],
+                                    &mut part.fort_nodes,
+                                    &mut fort_id,
+                                    hit.x,
+                                    hit.y,
+                                    seg_ang,
+                                );
                             }
                         }
                     }
@@ -400,6 +304,7 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
                     for g in streets.gate_points.iter().take(4) {
                         gs.add_gate(
                             ctx,
+                            &part.walls[walls_start_idx..],
                             &mut part.fort_nodes,
                             &mut fort_id,
                             cx + math::cos(g.angle_rad) * base_radius_m * c_spec.scale * 0.94,

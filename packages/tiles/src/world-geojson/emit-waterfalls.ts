@@ -1,76 +1,164 @@
 import type { River, Waterfall } from '@fantasy-maps/core';
 import type { Point2D } from './group-rings-into-polygons.js';
 
+interface WaterfallSliceResult {
+  coords: Point2D[];
+  widthStart: number;
+  widthEnd: number;
+  blendStart: number;
+  blendEnd: number;
+}
+
+const CREST_UFLOW = 0.24;
+
 /**
- * Extracts a curved sub-polyline strictly along a river's actual centerline vertices spanning
- * `[upLenM upstream .. downLenM downstream]` around `centerIdx` so waterfall whitewater follows
- * river bends seamlessly instead of sticking out as a straight tangent bar.
+ * Extracts a curved sub-polyline strictly along a river's actual centerline anchored directly at
+ * `[wf.lon, wf.lat]` (`p_crest`), spanning `[upLenM upstream .. downLenM downstream]` so that
+ * `uFlow === 0.24` (`crest1`) lands at exact 0 m offset on `[wf.lon, wf.lat]` and widths match
+ * `river.widthMetersAtVertex` with zero dry-bank inflation.
  */
 function sliceRiverAlongWaterfall(
   river: River,
-  centerIdx: number,
+  wf: Waterfall,
   upLenM: number,
   downLenM: number,
   mPerDegLat: number,
-): Point2D[] {
+): WaterfallSliceResult | null {
   const coords = river.coordinates;
   const n = coords.length >> 1;
-  if (n < 2) return [];
-  const ci = Math.max(0, Math.min(n - 1, centerIdx));
+  if (n < 2) return null;
+  const widths = river.widthMetersAtVertex;
   const ptAt = (k: number): Point2D => [coords[k * 2]!, coords[k * 2 + 1]!];
+  const widthAt = (k: number): number => {
+    const w = widths?.[Math.max(0, Math.min(n - 1, k))];
+    return w !== undefined && Number.isFinite(w) && w > 0 ? w : Math.max(4, wf.widthMeters);
+  };
   const segDist = (a: Point2D, b: Point2D): number => {
     const mLon = mPerDegLat * Math.max(0.15, Math.cos(((a[1] + b[1]) * 0.5 * Math.PI) / 180));
     return Math.hypot((b[0] - a[0]) * mLon, (b[1] - a[1]) * mPerDegLat);
   };
 
+  // Project `[wf.lon, wf.lat]` onto the closest river segment near `wf.vertexIndex` (exact p_crest anchor).
+  const searchLo = Math.max(0, Math.min(n - 2, wf.vertexIndex - 6));
+  const searchHi = Math.max(searchLo, Math.min(n - 2, wf.vertexIndex + 6));
+  const cosRef = Math.max(0.15, Math.cos((wf.lat * Math.PI) / 180));
+  const mPerDegLonRef = mPerDegLat * cosRef;
+  let bestSeg = Math.max(0, Math.min(n - 2, wf.vertexIndex - 1));
+  let bestT = 0.5;
+  let bestD2 = Infinity;
+  for (let s = searchLo; s <= searchHi; s++) {
+    const a = ptAt(s);
+    const b = ptAt(s + 1);
+    const ax = (a[0] - wf.lon) * mPerDegLonRef;
+    const ay = (a[1] - wf.lat) * mPerDegLat;
+    const vx = (b[0] - a[0]) * mPerDegLonRef;
+    const vy = (b[1] - a[1]) * mPerDegLat;
+    const lenSq = vx * vx + vy * vy;
+    const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, -(ax * vx + ay * vy) / lenSq)) : 0;
+    const dx = ax + vx * t;
+    const dy = ay + vy * t;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestSeg = s;
+      bestT = t;
+    }
+  }
+
+  const sA = ptAt(bestSeg);
+  const sB = ptAt(bestSeg + 1);
+  const crestPt: Point2D = [sA[0] + (sB[0] - sA[0]) * bestT, sA[1] + (sB[1] - sA[1]) * bestT];
+  const crestW = widthAt(bestSeg) + (widthAt(bestSeg + 1) - widthAt(bestSeg)) * bestT;
+
+  // Walk upstream from crestPt along `(bestSeg + 1) -> bestSeg -> ... -> 0`.
   const upPts: Point2D[] = [];
-  let acc = 0;
-  let k = ci;
-  while (k > 0 && acc < upLenM) {
-    const a = ptAt(k);
-    const b = ptAt(k - 1);
-    const d = segDist(a, b);
-    if (d < 1e-3) {
-      k--;
-      continue;
+  let actualUpM = 0;
+  let widthStart = crestW;
+  {
+    let curPt = crestPt;
+    let curW = crestW;
+    let targetIdx = bestSeg;
+    while (targetIdx >= 0 && actualUpM < upLenM) {
+      const nxtPt = ptAt(targetIdx);
+      const nxtW = widthAt(targetIdx);
+      const d = segDist(curPt, nxtPt);
+      if (d < 1e-3) {
+        curPt = nxtPt;
+        curW = nxtW;
+        targetIdx--;
+        continue;
+      }
+      if (actualUpM + d >= upLenM) {
+        const t = (upLenM - actualUpM) / d;
+        upPts.push([curPt[0] + (nxtPt[0] - curPt[0]) * t, curPt[1] + (nxtPt[1] - curPt[1]) * t]);
+        widthStart = curW + (nxtW - curW) * t;
+        actualUpM = upLenM;
+        break;
+      }
+      upPts.push(nxtPt);
+      widthStart = nxtW;
+      actualUpM += d;
+      curPt = nxtPt;
+      curW = nxtW;
+      targetIdx--;
     }
-    if (acc + d >= upLenM) {
-      const t = (upLenM - acc) / d;
-      upPts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-      break;
-    }
-    upPts.push(b);
-    acc += d;
-    k--;
   }
   upPts.reverse();
 
-  const out: Point2D[] = [...upPts, ptAt(ci)];
-  acc = 0;
-  k = ci;
-  while (k + 1 < n && acc < downLenM) {
-    const a = ptAt(k);
-    const b = ptAt(k + 1);
-    const d = segDist(a, b);
-    if (d < 1e-3) {
-      k++;
-      continue;
+  // Walk downstream from crestPt along `bestSeg -> (bestSeg + 1) -> ... -> (n - 1)`.
+  const out: Point2D[] = [...upPts, crestPt];
+  let actualDownM = 0;
+  let widthEnd = crestW;
+  {
+    let curPt = crestPt;
+    let curW = crestW;
+    let targetIdx = bestSeg + 1;
+    while (targetIdx < n && actualDownM < downLenM) {
+      const nxtPt = ptAt(targetIdx);
+      const nxtW = widthAt(targetIdx);
+      const d = segDist(curPt, nxtPt);
+      if (d < 1e-3) {
+        curPt = nxtPt;
+        curW = nxtW;
+        targetIdx++;
+        continue;
+      }
+      if (actualDownM + d >= downLenM) {
+        const t = (downLenM - actualDownM) / d;
+        out.push([curPt[0] + (nxtPt[0] - curPt[0]) * t, curPt[1] + (nxtPt[1] - curPt[1]) * t]);
+        widthEnd = curW + (nxtW - curW) * t;
+        actualDownM = downLenM;
+        break;
+      }
+      out.push(nxtPt);
+      widthEnd = nxtW;
+      actualDownM += d;
+      curPt = nxtPt;
+      curW = nxtW;
+      targetIdx++;
     }
-    if (acc + d >= downLenM) {
-      const t = (downLenM - acc) / d;
-      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-      break;
-    }
-    out.push(b);
-    acc += d;
-    k++;
   }
-  return out;
+
+  if (out.length < 2 || actualUpM + actualDownM < 1) return null;
+
+  // Parameterize blendStart..blendEnd so uFlow === CREST_UFLOW (0.24) lands EXACTLY at crestPt
+  // even when truncated near a river source or mouth!
+  const blendStart = Math.max(0, CREST_UFLOW * (1 - actualUpM / Math.max(upLenM, 1)));
+  const blendEnd = Math.min(1, CREST_UFLOW + (1 - CREST_UFLOW) * (actualDownM / Math.max(downLenM, 1)));
+
+  return {
+    coords: out,
+    widthStart: Math.max(4, widthStart),
+    widthEnd: Math.max(4, widthEnd),
+    blendStart,
+    blendEnd,
+  };
 }
 
 /**
  * Builds in-water waterfall whitewater cascade segments following each river's actual curved
- * centerline (strictly inside the river's physical width) plus point label features (`category = 63`).
+ * centerline (using exact per-vertex `widthMetersAtVertex` and anchored on `[wf.lon, wf.lat]`)
+ * plus point label features (`category = 63`).
  */
 export function buildWaterfallFeatures(
   waterfalls: readonly Waterfall[] | undefined,
@@ -89,15 +177,33 @@ export function buildWaterfallFeatures(
   for (const wf of waterfalls) {
     const kindCode =
       wf.kind === 'cataract' ? 1 : wf.kind === 'plunge' ? 2 : wf.kind === 'cascade' ? 3 : 4;
-    const upLenM = Math.max(70, Math.min(200, wf.widthMeters * 0.95));
-    const downLenM = Math.max(150, Math.min(440, wf.dropMeters * 7.5 + wf.widthMeters * 1.6));
-    // Full bank-to-bank width (1.04x) so whitewater spans edge-to-edge without leaving two
-    // parallel dark-blue margins framing a recessed sticker!
-    const inWaterW = Math.max(12, wf.widthMeters * 1.04);
+    const totalLen =
+      kindCode === 1
+        ? Math.max(240, Math.min(620, wf.dropMeters * 6.5 + wf.widthMeters * 2.4))
+        : kindCode === 2
+          ? Math.max(180, Math.min(480, wf.dropMeters * 5.0 + wf.widthMeters * 1.8))
+          : kindCode === 3
+            ? Math.max(220, Math.min(560, wf.dropMeters * 7.5 + wf.widthMeters * 2.0))
+            : Math.max(260, Math.min(660, wf.dropMeters * 8.5 + wf.widthMeters * 2.6));
+    const upLenM = CREST_UFLOW * totalLen;
+    const downLenM = (1 - CREST_UFLOW) * totalLen;
 
     const rv = riverById.get(wf.riverId);
-    let lineCoords = rv ? sliceRiverAlongWaterfall(rv, wf.vertexIndex, upLenM, downLenM, mPerDegLat) : [];
-    if (lineCoords.length < 2) {
+    const sliced = rv ? sliceRiverAlongWaterfall(rv, wf, upLenM, downLenM, mPerDegLat) : null;
+
+    let lineCoords: Point2D[];
+    let widthStart: number;
+    let widthEnd: number;
+    let blendStart: number;
+    let blendEnd: number;
+
+    if (sliced) {
+      lineCoords = sliced.coords;
+      widthStart = sliced.widthStart;
+      widthEnd = sliced.widthEnd;
+      blendStart = sliced.blendStart;
+      blendEnd = sliced.blendEnd;
+    } else {
       const cosLat = Math.max(0.15, Math.cos((wf.lat * Math.PI) / 180));
       const mPerDegLon = mPerDegLat * cosLat;
       const fx = Math.cos(wf.bearingRad);
@@ -107,6 +213,10 @@ export function buildWaterfallFeatures(
         [wf.lon, wf.lat],
         [wf.lon + (fx * downLenM) / mPerDegLon, wf.lat + (fy * downLenM) / mPerDegLat],
       ];
+      widthStart = Math.max(4, wf.widthMeters);
+      widthEnd = widthStart;
+      blendStart = 0;
+      blendEnd = 1;
     }
 
     bars.push({
@@ -114,12 +224,12 @@ export function buildWaterfallFeatures(
       id: barId++,
       properties: {
         category: kindCode,
-        scalarA: inWaterW,
-        scalarB: inWaterW,
-        widthStart: inWaterW,
-        widthEnd: inWaterW * 0.96,
-        blendStart: 0,
-        blendEnd: 1,
+        scalarA: widthEnd,
+        scalarB: widthStart,
+        widthStart,
+        widthEnd,
+        blendStart,
+        blendEnd,
         isWaterfall: 1,
         isTaperedRiver: 1,
         name: wf.name,

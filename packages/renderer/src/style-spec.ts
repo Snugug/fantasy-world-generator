@@ -1,6 +1,12 @@
 export type PrimitiveKind = 'terrain-field' | 'polygon' | 'line' | 'symbol';
 
-export type StencilMode = 'none' | 'write-mask' | 'test-mask' | 'clear-mask';
+export type StencilMode =
+  | 'none'
+  | 'write-mask'
+  | 'test-mask'
+  | 'clear-mask'
+  | 'write-water-mask'
+  | 'test-water-mask';
 
 export interface MapStyleSpec {
   id: string;

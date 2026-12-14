@@ -198,7 +198,7 @@ pub fn rural_economy_is_too_close(
         let biome = BIOMES[cells.biome_id[c] as usize];
         let on_road = b_part.on_land_route[c] == 1;
         let coast = b_part.touches_coast[c] == 1;
-        let lake = b_part.touches_lake[c] == 1;
+        let salt_lake = b_part.touches_salt_lake[c] == 1;
         let seismic = if b_part.has_seismic { cells.seismic_hazard[c] as f64 } else { 0.0 };
         let jitter = rng.next() * 0.35;
         let near_road_network = r_hops <= 1 && hops <= 4;
@@ -218,7 +218,7 @@ pub fn rural_economy_is_too_close(
         let on_road_f = |v: f64| if on_road { v } else { 0.0 };
 
         if lu == code(L::MiningQuarry) {
-            if (coast || lake) && SALT_BIOMES.contains(&biome) && (hops <= 6 || r_hops <= 2) {
+            if (coast || salt_lake) && SALT_BIOMES.contains(&biome) && (hops <= 6 || r_hops <= 2) {
                 push(&mut buckets, c, K::Saltworks, 1.2 + on_road_f(0.35) + prox_bonus + jitter);
             } else if elev >= 640.0 || seismic >= 115.0 {
                 push(
@@ -247,7 +247,7 @@ pub fn rural_economy_is_too_close(
             if r_hops <= 2 && hops <= 5 {
                 push(&mut buckets, c, K::PastoralRanch, 0.9 + on_road_f(0.35) + prox_bonus + jitter);
             }
-            if flux >= 6.0 && r_hops <= 1 && hops <= 3 {
+            if flux >= 4.0 && r_hops <= 1 && hops <= 3 {
                 push(&mut buckets, c, K::TanneryDyeworks, 1.05 + on_road_f(0.25) + prox_bonus + jitter);
             }
             continue;
@@ -277,7 +277,7 @@ pub fn rural_economy_is_too_close(
                 1.0 + on_road_f(0.4) + (if flux >= 5.0 { 0.25 } else { 0.0 }) + prox_bonus + jitter,
             );
         }
-        if flux >= 14.0 && near_road_network {
+        if flux >= 8.0 && near_road_network {
             push(&mut buckets, c, K::Watermill, 1.1 + min(0.4, flux / 40.0) + on_road_f(0.3) + prox_bonus + jitter);
         } else if flux < 4.0
             && slope < 0.03
@@ -297,7 +297,7 @@ pub fn rural_economy_is_too_close(
         if r_hops <= 1 && hops <= 3 && on_road && rng.next() < 0.28 {
             push(&mut buckets, c, K::BreweryWinery, 0.85 + prox_bonus + jitter);
         }
-        if r_hops <= 1 && hops <= 3 && flux >= 6.0 && rng.next() < 0.24 {
+        if r_hops <= 1 && hops <= 3 && flux >= 4.0 && rng.next() < 0.28 {
             push(&mut buckets, c, K::TanneryDyeworks, 0.88 + prox_bonus + jitter);
         }
         if r_hops <= 1 && hops <= 3 && on_road && rng.next() < 0.22 {

@@ -47,7 +47,10 @@ export function buildVoronoiTopology(state: WorldState): VoronoiTopology {
       vids.reverse();
     }
 
-    const isDryLand = cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1;
+    const wid = cells.waterbodyId[c]!;
+    const isLake = wid >= 1;
+    const isDryLand = cells.elevationMeters[c]! >= 0 && wid === -1;
+    const isOcean = !isDryLand && !isLake;
     const cLon = mesh.cellLon[c]!;
     const cLat = mesh.cellLat[c]!;
 
@@ -66,9 +69,9 @@ export function buildVoronoiTopology(state: WorldState): VoronoiTopology {
         undirectedPairs.push([uMin, uMax]);
       }
 
-      if (isDryLand) {
+      if (isDryLand || isLake) {
         touchesDryLand[u] = 1;
-      } else {
+      } else if (isOcean) {
         sumWaterLon[u] = sumWaterLon[u]! + cLon;
         sumWaterLat[u] = sumWaterLat[u]! + cLat;
         waterCnt[u] = waterCnt[u]! + 1;
@@ -88,8 +91,9 @@ export function buildVoronoiTopology(state: WorldState): VoronoiTopology {
       continue;
     }
 
-    // Push coastal/lake-shore vertices slightly outward into adjacent water cells (homothetic 36% < 50%
+    // Push ocean-shoreline vertices slightly outward into adjacent ocean cells (homothetic 36% < 50%
     // so opposite shores can never cross!) to guarantee 100% biome/polity coverage on rounded fractal headlands.
+    // Land-to-lake vertices stay unshifted because lake cells inherit continuous shore fill underneath `lakes`.
     const wc = waterCnt[v]!;
     if (touchesDryLand[v] === 1 && wc > 0) {
       const wx = sumWaterLon[v]! / wc;
