@@ -1,7 +1,24 @@
 // `CLEAN_ATLAS_STYLE_LAYERS_1`.
-import { createCityGroundLayer, createCityWaterLayer } from '../../city-shaders.js';
-import { RELIEF_HILLSHADE_FRAG } from '../../default-shaders.js';
+import { createCityGroundLayer, createCityRailGroundLayer, createCityWaterLayer } from '../../city-shaders.js';
+import {
+  createRiverHydrologyLayers,
+  createWaterfallBarLayer,
+  RELIEF_HILLSHADE_FRAG,
+  type RiverThemePalette,
+} from '../../default-shaders.js';
 import type { MapStyleSpec } from '../../style-spec.js';
+
+const CLEAN_ATLAS_RIVER_PALETTE: RiverThemePalette = {
+  riverColor: [0.24, 0.45, 0.68, 1.0],
+  oceanColor: [0.33, 0.47, 0.66, 1.0],
+  lakeColor: [0.36, 0.53, 0.74, 1.0],
+  saltLakeColor: [0.50, 0.72, 0.71, 1.0],
+  shallowTint: [0.46, 0.68, 0.80, 1.0],
+  gravelBarColor: [0.77, 0.74, 0.66, 1.0],
+  waterfallShadowColor: [0.16, 0.34, 0.54, 0.95],
+  waterfallFoamColor: [0.96, 0.99, 1.0, 1.0],
+  riverOpacity: 0.94,
+};
 
 export const CLEAN_ATLAS_STYLE_LAYERS_1: NonNullable<(MapStyleSpec)["layers"]> = [
   {
@@ -14,8 +31,9 @@ export const CLEAN_ATLAS_STYLE_LAYERS_1: NonNullable<(MapStyleSpec)["layers"]> =
     uniforms: {
       u_useCategoryPalette: 0,
       u_useBiomePalette: 0,
+      u_writeOceanAux: 1,
       u_writeLandAux: 0,
-      u_clearLandAux: 1,
+      u_clearLandAux: 0,
       u_fillColor: [0.33, 0.47, 0.66, 1.0],
     },
   },
@@ -175,36 +193,26 @@ export const CLEAN_ATLAS_STYLE_LAYERS_1: NonNullable<(MapStyleSpec)["layers"]> =
     fragmentShader: RELIEF_HILLSHADE_FRAG,
   },
   createCityGroundLayer(0),
+  createCityRailGroundLayer(0, true),
   {
     id: 'lakes',
     source: 'lakes',
     primitive: 'polygon',
     stencilMode: 'clear-mask',
     visible: true,
-    opacity: 0.96,
+    opacity: 1.0,
     uniforms: {
       u_useCategoryPalette: 0,
       u_useBiomePalette: 0,
+      u_useLakeSalinity: 1,
       u_clearLandAux: 1,
       u_fillColor: [0.36, 0.53, 0.74, 1.0],
+      u_saltLakeColor: [0.50, 0.72, 0.71, 1.0],
     },
   },
-  {
-    id: 'rivers',
-    source: 'rivers',
-    primitive: 'line',
-    stencilMode: 'test-mask',
-    visible: true,
-    opacity: 0.92,
-    uniforms: {
-      u_lineWidthPx: 1.15,
-      u_taperByScalarA: 1,
-      u_routeMode: 0,
-      u_strokeColor: [0.22, 0.43, 0.66, 1.0],
-      u_dashPeriod: 0,
-    },
-  },
+  ...createRiverHydrologyLayers(CLEAN_ATLAS_RIVER_PALETTE),
   createCityWaterLayer(0),
+  createWaterfallBarLayer(CLEAN_ATLAS_RIVER_PALETTE),
   {
     id: 'municipality-borders',
     source: 'municipality-borders',

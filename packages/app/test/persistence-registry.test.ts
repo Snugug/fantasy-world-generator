@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BUILT_IN_STYLES, CLEAN_ATLAS_STYLE } from '@fantasy-maps/renderer';
 import {
   createDefaultBackend,
   IdbBackend,
@@ -7,6 +8,8 @@ import {
   type PersistenceBackend,
   type StoredRecord,
 } from '../src/lib/persistence/index';
+import { applyStyleOverrides } from '../src/lib/persistence/slices/view-style';
+import { CARTOGRAPHIC_OVERLAYS } from '../src/lib/studioHelpers/cartographic-overlays';
 
 interface Prefs {
   n: number;
@@ -408,5 +411,49 @@ describe('createDefaultBackend', () => {
     const outcome = await reg.hydrate();
     expect(outcome.ok).toBe(false);
     expect(String((outcome as { error: unknown }).error)).toContain('not available');
+  });
+});
+
+describe('applyStyleOverrides multi-layer overlay evolution', () => {
+  it('propagates legacy { rails: true } to all city-rail-* sibling layers across all built-in styles', () => {
+    for (const preset of BUILT_IN_STYLES) {
+      const { style, pruned } = applyStyleOverrides(preset, { rails: true });
+      for (const lid of ['rails', 'city-rail-ground', 'city-rail-tracks', 'city-rail-details']) {
+        const layer = style.layers.find((l) => l.id === lid);
+        expect(layer, `${preset.id} missing layer ${lid}`).toBeDefined();
+        expect(layer!.visible, `${preset.id}:${lid} should inherit visible: true`).toBe(true);
+        expect(pruned[lid], `${preset.id}:${lid} should be persisted in pruned`).toBe(true);
+      }
+    }
+  });
+
+  it('inherits primary saved visibility for every multi-layer overlay group while respecting explicit sibling overrides', () => {
+    for (const def of CARTOGRAPHIC_OVERLAYS) {
+      if (def.layerIds.length <= 1) continue;
+      const primary = def.layerIds[0]!;
+      const { style, pruned } = applyStyleOverrides(CLEAN_ATLAS_STYLE, { [primary]: true });
+      for (const lid of def.layerIds) {
+        const layer = style.layers.find((l) => l.id === lid);
+        if (!layer) continue;
+        expect(layer.visible, `${def.id}:${lid}`).toBe(true);
+        expect(pruned[lid], `pruned ${def.id}:${lid}`).toBe(true);
+      }
+    }
+
+    const { style, pruned } = applyStyleOverrides(CLEAN_ATLAS_STYLE, {
+      rails: true,
+      'city-rail-details': false,
+      'stale-removed-layer': true,
+    });
+    expect(style.layers.find((l) => l.id === 'rails')?.visible).toBe(true);
+    expect(style.layers.find((l) => l.id === 'city-rail-ground')?.visible).toBe(true);
+    expect(style.layers.find((l) => l.id === 'city-rail-tracks')?.visible).toBe(true);
+    expect(style.layers.find((l) => l.id === 'city-rail-details')?.visible).toBe(false);
+    expect(pruned).toEqual({
+      rails: true,
+      'city-rail-ground': true,
+      'city-rail-tracks': true,
+      'city-rail-details': false,
+    });
   });
 });

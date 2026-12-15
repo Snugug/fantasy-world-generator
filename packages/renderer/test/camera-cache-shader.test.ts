@@ -259,10 +259,13 @@ describe('guarded shader compiler', () => {
     getShaderParameter: (sh: { src: string }) => !sh.src.includes('SYNTAX_ERROR_HERE'),
     getShaderInfoLog: () => 'ERROR: 0:14: undeclared identifier SYNTAX_ERROR_HERE',
     deleteShader: () => {},
-    createProgram: () => ({ ok: true }),
-    attachShader: () => {},
+    createProgram: () => ({ shaders: [] as Array<{ src: string }> }),
+    attachShader: (prog: { shaders: Array<{ src: string }> }, sh: { src: string }) => {
+      prog.shaders.push(sh);
+    },
     linkProgram: () => {},
-    getProgramParameter: () => true,
+    getProgramParameter: (prog: { shaders: Array<{ src: string }> }) =>
+      prog.shaders.every((sh) => !sh.src.includes('SYNTAX_ERROR_HERE')),
     getProgramInfoLog: () => '',
     deleteProgram: () => {},
   } as unknown as WebGL2RenderingContext;

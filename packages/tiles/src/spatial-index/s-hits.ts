@@ -3,6 +3,7 @@ import {
   type HitBuildingDetails,
   type HitLandmarkDetails,
   type HitWardDetails,
+  pointInFlatRing,
   pointInRing,
   pointToSegmentDistSq,
 } from './get-building-bboxes.js';
@@ -236,18 +237,39 @@ export function spatialQueryEngineQueryFeaturesAtSHits(
   const lineTolMeters = degToRad(lineTolLat) * meta.planetRadiusMeters;
   const lineTolMetersSq = lineTolMeters * lineTolMeters;
   const bestRiver: { now: River | null } = { now: null };
-  let bestRivD = lineTolSq;
-  for (const item of self.riverSegmentTree.search({
-    minX: lon - lineTolLon,
-    minY: lat - lineTolLat,
-    maxX: lon + lineTolLon,
-    maxY: lat + lineTolLat,
-  })) {
-    const { river, ax, ay, bx, by } = item.entity;
-    const d = pointToSegmentDistSq(qLonScaled, lat, ax * cosLat, ay, bx * cosLat, by);
-    if (d <= bestRivD) {
-      bestRivD = d;
+  let insideDryRiverIsland = false;
+  for (const item of self.riverPolygonTree.search({ minX: lon, minY: lat, maxX: lon, maxY: lat })) {
+    const { river, poly } = item.entity;
+    if (!pointInFlatRing(lon, lat, poly.outerRing)) continue;
+    let inIsland = false;
+    for (let ii = 0; ii < poly.islands.length; ii++) {
+      if (pointInFlatRing(lon, lat, poly.islands[ii]!)) {
+        inIsland = true;
+        break;
+      }
+    }
+    if (inIsland) {
+      insideDryRiverIsland = true;
+    } else {
       bestRiver.now = river;
+      insideDryRiverIsland = false;
+      break;
+    }
+  }
+  if (!bestRiver.now && !insideDryRiverIsland) {
+    let bestRivD = lineTolSq;
+    for (const item of self.riverSegmentTree.search({
+      minX: lon - lineTolLon,
+      minY: lat - lineTolLat,
+      maxX: lon + lineTolLon,
+      maxY: lat + lineTolLat,
+    })) {
+      const { river, ax, ay, bx, by } = item.entity;
+      const d = pointToSegmentDistSq(qLonScaled, lat, ax * cosLat, ay, bx * cosLat, by);
+      if (d <= bestRivD) {
+        bestRivD = d;
+        bestRiver.now = river;
+      }
     }
   }
   // At z >= 11, cities deflect regional railways onto their physical station hub/axis and hand off

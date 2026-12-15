@@ -1,6 +1,8 @@
 //! Port of packages/generator/src/polities/resolve-settlement-anchor.ts.
 
-use crate::core::{Biome, PolityRegime, WaterbodyKind, WorldState, BIOMES, DEFAULT_MAP_WIDTH_KM};
+use super::rendered_dry_land::{bisect_inland_from_shore, near_any_waterfall};
+pub use super::rendered_dry_land::is_on_rendered_dry_land;
+use crate::core::{Biome, PolityRegime, WorldState, BIOMES, DEFAULT_MAP_WIDTH_KM};
 use crate::gen::cultures::count_adjacent_ocean_cells;
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
 use fmg_js::{fround, math, max, min, round};
@@ -27,88 +29,128 @@ pub fn is_coastal_land_cell(state: &WorldState, c: usize) -> bool {
     count_adjacent_ocean_cells(state, c) > 0
 }
 
-/// `pointInRing`.
-fn point_in_ring(lon: f64, lat: f64, ring: &[[f64; 2]]) -> bool {
-    let mut inside = false;
-    let len = ring.len();
-    if len == 0 {
-        return false;
-    }
-    let mut j = len - 1;
-    for i in 0..len {
-        let xi = ring[i][0];
-        let yi = ring[i][1];
-        let xj = ring[j][0];
-        let yj = ring[j][1];
-        if (yi > lat) != (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
-/// `isOnRenderedDryLand`.
-fn is_on_rendered_dry_land(state: &WorldState, lon: f64, lat: f64) -> bool {
-    if state.landmass_polygons.is_empty() {
-        return true;
-    }
-    let mut parity = 0;
-    for ring in &state.landmass_polygons {
-        if point_in_ring(lon, lat, ring) {
-            parity ^= 1;
-        }
-    }
-    if parity != 1 {
-        return false;
-    }
-    for wb in &state.waterbodies {
-        if wb.kind == WaterbodyKind::Ocean {
-            continue;
-        }
-        let mut lake_parity = 0;
-        for ring in &wb.polygon_rings {
-            if point_in_ring(lon, lat, ring) {
-                lake_parity ^= 1;
-            }
-        }
-        if lake_parity == 1 {
-            return false;
-        }
-    }
-    true
-}
-
-const ALPHAS: [f64; 6] = [0.84, 0.74, 0.64, 0.52, 0.40, 0.28];
-
 /// `resolveSettlementAnchor`.
 pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_cell: &FxHashMap<usize, [f64; 2]>) -> [f64; 2] {
     let mesh = &state.mesh;
     let cells = &state.cells;
     let cx = mesh.cell_lon[c] as f64;
     let cy = mesh.cell_lat[c] as f64;
+    let m_per_deg_lat = state.meta.planet_radius_meters * std::f64::consts::PI / 180.0;
+    let m_per_deg_lon = m_per_deg_lat * (cy * std::f64::consts::PI / 180.0).cos().max(0.15);
+
+    // Helper: cell `c` or an immediate 1-ring dry Voronoi neighbor (so rivers hugging cell borders
+    // never strand river-valley settlements 500 m – 1.5 km off the bank!).
+    let s_nb = mesh.cell_neighbor_offsets[c] as usize;
+    let e_nb = mesh.cell_neighbor_offsets[c + 1] as usize;
+    let in_c_or_1ring = |cid: usize| -> bool {
+        if cid == c {
+            return true;
+        }
+        (s_nb..e_nb).any(|i| mesh.cell_neighbor_ids[i] as usize == cid && cells.waterbody_id[cid] == -1)
+    };
+
     if !is_coastal_land_cell(state, c) {
+        let mut best_rv: Option<(f64, f64, f64, f64, f64, f64, usize)> = None;
+        for rv in &state.rivers {
+            let vc = rv.coordinates.len() >> 1;
+            if vc < 4 {
+                continue;
+            }
+            for vi in 0..vc {
+                let rx = rv.coordinates[vi * 2] as f64;
+                let ry = rv.coordinates[vi * 2 + 1] as f64;
+                let d = math::hypot2((rx - cx) * m_per_deg_lon, (ry - cy) * m_per_deg_lat);
+                if d > 11_000.0 || best_rv.is_some_and(|(bd, ..)| d >= bd) {
+                    continue;
+                }
+                let near_c = find_nearest_cell(mesh, rx, ry, c as f64);
+                if !in_c_or_1ring(near_c) {
+                    continue;
+                }
+                if near_c != c && d > 4_800.0 {
+                    continue;
+                }
+                if near_any_waterfall(state, rx, ry, m_per_deg_lon, m_per_deg_lat) {
+                    continue;
+                }
+                let p_prev = vi.saturating_sub(1);
+                let p_next = (vi + 1).min(vc - 1);
+                let tx = (rv.coordinates[p_next * 2] as f64 - rv.coordinates[p_prev * 2] as f64) * m_per_deg_lon;
+                let ty = (rv.coordinates[p_next * 2 + 1] as f64 - rv.coordinates[p_prev * 2 + 1] as f64) * m_per_deg_lat;
+                let hw = rv
+                    .width_meters_at_vertex
+                    .as_ref()
+                    .and_then(|w| w.get(vi).copied())
+                    .map_or(28.0, |w| (w as f64) * 0.5);
+                best_rv = Some((d, rx, ry, tx, ty, hw, vi));
+            }
+        }
+        if let Some((_, rx, ry, tx, ty, hw, vi)) = best_rv {
+            let tl = math::hypot2(tx, ty).max(1.0);
+            let ux = tx / tl;
+            let uy = ty / tl;
+            let nx = -uy;
+            let ny = ux;
+            // Varied terrain/hash spring anchoring (civic springhead 60-180 m OR downstream terrace 550-1400 m).
+            let h = ((c as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as f64 / (u32::MAX as f64);
+            let h2 = ((c as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 32) as f64 / (u32::MAX as f64);
+            let (down_shift, setback_base) = if vi <= 1 {
+                if h < 0.52 {
+                    (55.0 + h2 * 95.0, 50.0 + h * 75.0)
+                } else {
+                    (560.0 + h2 * 780.0, 85.0 + h * 95.0)
+                }
+            } else {
+                (0.0, (hw * 0.25 + 80.0).clamp(75.0, 155.0))
+            };
+            let side_dir = if (cx - rx) * m_per_deg_lon * nx + (cy - ry) * m_per_deg_lat * ny >= 0.0 { 1.0 } else { -1.0 };
+            for sgn in [side_dir, -side_dir] {
+                // Probe outward from real half-width `hw` until strictly on rendered dry land,
+                // then step `setback_base` inland onto solid riverbank ground.
+                let mut dry_edge = hw;
+                let max_probe = (hw * 2.5 + 320.0).clamp(180.0, 2200.0);
+                let mut found_edge = false;
+                let mut probe = hw.max(12.0);
+                while probe <= max_probe {
+                    let px = rx + (ux * down_shift + nx * sgn * probe) / m_per_deg_lon;
+                    let py = ry + (uy * down_shift + ny * sgn * probe) / m_per_deg_lat;
+                    if is_on_rendered_dry_land(state, px, py) {
+                        dry_edge = probe;
+                        found_edge = true;
+                        break;
+                    }
+                    probe += 24.0;
+                }
+                if !found_edge {
+                    continue;
+                }
+                for extra in [setback_base, setback_base + 70.0, setback_base + 150.0] {
+                    let off = dry_edge + extra;
+                    let lx = fround(rx + (ux * down_shift + nx * sgn * off) / m_per_deg_lon);
+                    let ly = fround(ry + (uy * down_shift + ny * sgn * off) / m_per_deg_lat);
+                    if in_c_or_1ring(find_nearest_cell(mesh, lx, ly, c as f64))
+                        && is_on_rendered_dry_land(state, lx, ly)
+                        && !near_any_waterfall(state, lx, ly, m_per_deg_lon, m_per_deg_lat)
+                    {
+                        return [lx, ly];
+                    }
+                }
+            }
+        }
         return [cx, cy];
     }
 
-    // 1. If an ocean-draining river mouths through cell `c`, snap right onto the estuary waterfront!
-    if let Some(mouth) = river_mouth_by_cell.get(&c) {
-        for alpha in ALPHAS {
-            let lx = fround(cx + (mouth[0] - cx) * alpha);
-            let ly = fround(cy + (mouth[1] - cy) * alpha);
-            if find_nearest_cell(mesh, lx, ly, c as f64) == c && is_on_rendered_dry_land(state, lx, ly) {
-                return [lx, ly];
-            }
+    // 1. Coastal river-mouth port: place 120–240 m inland from the exact rendered dry bank/coastline!
+    if let Some(&mouth) = river_mouth_by_cell.get(&c) {
+        if let Some(pt) = bisect_inland_from_shore(state, cx, cy, mouth, 175.0, m_per_deg_lon, m_per_deg_lat) {
+            return pt;
         }
     }
 
-    // 2. FMG-style haven/shoreline snap: pick the best sheltered coastal edge & snap onto the waterfront
-    let s = mesh.cell_neighbor_offsets[c] as usize;
-    let e = mesh.cell_neighbor_offsets[c + 1] as usize;
+    // 2. Haven / coastal shoreline snap via exact dry-land bisection (160–220 m inland from coast).
     let mut best_target: Option<[f64; 2]> = None;
     let mut best_haven_score = f64::NEG_INFINITY;
-
-    for i in s..e {
+    for i in s_nb..e_nb {
         let nb = mesh.cell_neighbor_ids[i] as usize;
         if cells.waterbody_id[nb] != 0 {
             continue;
@@ -139,13 +181,8 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
                 }
             }
         }
-
-        for alpha in ALPHAS {
-            let lx = fround(cx + (shore_target[0] - cx) * alpha);
-            let ly = fround(cy + (shore_target[1] - cy) * alpha);
-            if find_nearest_cell(mesh, lx, ly, c as f64) == c && is_on_rendered_dry_land(state, lx, ly) {
-                return [lx, ly];
-            }
+        if let Some(pt) = bisect_inland_from_shore(state, cx, cy, shore_target, 185.0, m_per_deg_lon, m_per_deg_lat) {
+            return pt;
         }
     }
 

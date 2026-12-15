@@ -1,6 +1,6 @@
 import { lonLatToTileXY, type Settlement, type WorldState } from '@fantasy-maps/core';
 import { describe, expect, it } from 'vitest';
-import { RAIL_WORLDS, railWorld } from '../../generator/test/helpers/rail-worlds.js';
+import { RAIL_WORLDS, railWorld } from '../../worldgen/test/helpers/rail-worlds.js';
 import { STATION_THROUGH_SCALAR_B, stationTracksApartZoom } from '../src/index.js';
 import {
   cutByTileEdge,
@@ -120,14 +120,29 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: the line drawn into a station', (na
           const by = Math.max(-128, Math.min(4224, st.hub[1]));
           if (Math.hypot(st.hub[0] - bx, st.hub[1] - by) > near) continue;
           const throatEnds = [st.endA, st.endB].filter((e): e is TilePt => e !== null);
-          for (const run of bareTrack(compile('rails', coord))) {
+          const allRuns = bareTrack(compile('rails', coord));
+          for (let ri = 0; ri < allRuns.length; ri++) {
+            const run = allRuns[ri]!;
             for (const atStart of [true, false]) {
               const e = atStart ? run[0]! : run[run.length - 1]!;
               if (cutByTileEdge(e)) continue;
-              if (Math.hypot(e[0] - st.hub[0], e[1] - st.hub[1]) > near) continue;
+              const dHub = Math.hypot(e[0] - st.hub[0], e[1] - st.hub[1]);
+              if (dHub > near) continue;
               const at = throatEnds.find((t) => Math.hypot(e[0] - t[0], e[1] - t[1]) <= UNITS_PER_PX);
               if (!at) {
-                problems.push(`${town.name}: track ends ${(Math.hypot(e[0] - st.hub[0], e[1] - st.hub[1]) / st.perMetre).toFixed(0)} m from the hub, not at a throat end`);
+                // A shared-track junction outside the throat on its side lies directly on another track piece.
+                const side = (e[0] - st.hub[0]) * st.axis[0] + (e[1] - st.hub[1]) * st.axis[1] >= 0 ? THROAT_A : THROAT_B;
+                const onOtherTrack =
+                  dHub >= side * st.perMetre - UNITS_PER_PX &&
+                  allRuns.some((other, oi) => {
+                    if (oi === ri) return false;
+                    for (let k = 0; k + 1 < other.length; k++) {
+                      if (distToSegment(e, other[k]!, other[k + 1]!) <= UNITS_PER_PX) return true;
+                    }
+                    return false;
+                  });
+                if (onOtherTrack) continue;
+                problems.push(`${town.name}: track ends ${(dHub / st.perMetre).toFixed(0)} m from the hub, not at a throat end`);
                 continue;
               }
               reached++;

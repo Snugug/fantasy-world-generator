@@ -1,7 +1,6 @@
-// `planTransport`, `dropTransportJob`, `openKeptWorld`, `buildWorld`.
+// `dropTransportJob`, `openKeptWorld`, `buildWorld`.
 import { loadCachedGlyphAtlas, saveCachedGlyphAtlas } from '../glyph-atlas-cache.js';
 import type { GenerateParams, WorkerGenerationMode, WorkerResponse } from '../protocol.js';
-import type { TransportJob, TransportJobResult } from '../transport.worker.js';
 import { loadCachedWorld } from '../world-cache.js';
 import {
   buildingRequestId,
@@ -18,66 +17,16 @@ import {
   transportJobId,
 } from './handle-tile-request.js';
 import {
-  adoptCompleteWorld,
   installActiveWorldPipeline,
   keepWorld,
   postError,
-  postProgress,
   transportWorker,
 } from './install-active-world-pipeline.js';
-import { cityGeometryCache, resolveRuralSiteGeometry, resolveSettlementGeometry, spatialIndex } from './resolve-rural-site-geometry.js';
-import type { WorldState } from '@fantasy-maps/core';
-import { completeTransportNetworks } from '@fantasy-maps/worldgen';
-import { collectWorldAtlasCharset, invalidateWorldTerrainCache, SpatialQueryEngine, TilePipeline } from '@fantasy-maps/tiles';
+import { cityGeometryCache, resolveRuralSiteGeometry, resolveSettlementGeometry } from './resolve-rural-site-geometry.js';
+import { collectWorldAtlasCharset, invalidateWorldTerrainCache, TilePipeline } from '@fantasy-maps/tiles';
+import { waitForWasmThreadPool } from '@fantasy-maps/worldgen';
 
-/**
- * Plans the transport networks of the world just shown, on a second worker so this one keeps
- * serving tiles; where no second worker can be made, here.
- */
-function planTransport(requestId: number, state: WorldState, build: NonNullable<typeof transportBuild.now>): void {
-  transportJobId.now = requestId;
-  transportBuild.now = build;
-  postProgress(requestId, 'transport-networks', 'start', 0);
-  const inline = (): void => {
-    try {
-      const t0 = performance.now();
-      completeTransportNetworks(state);
-      adoptCompleteWorld(requestId, state, performance.now() - t0);
-    } catch (err) {
-      postError(requestId, err);
-    }
-  };
-  try {
-    // One planner at a time: a newer world's job replaces an older one still running.
-    transportWorker.now?.terminate();
-    const worker = new Worker(new URL('../transport.worker.ts', import.meta.url), { type: 'module' });
-    transportWorker.now = worker;
-    worker.onmessage = (event: MessageEvent<TransportJobResult>) => {
-      const result = event.data;
-      if (transportWorker.now === worker) transportWorker.now = null;
-      worker.terminate();
-      try {
-        if ('error' in result) postError(result.jobId, result.error);
-        else adoptCompleteWorld(result.jobId, result.state, result.elapsedMs);
-      } catch (err) {
-        postError(requestId, err);
-      }
-    };
-    worker.onerror = () => {
-      if (transportWorker.now === worker) transportWorker.now = null;
-      worker.terminate();
-      // The second worker failed to load or crashed: plan here instead.
-      if (requestId === transportJobId.now) inline();
-    };
-    const job: TransportJob = { jobId: requestId, state };
-    worker.postMessage(job);
-  } catch {
-    transportWorker.now = null;
-    inline();
-  }
-}
-
-/** Forgets any transport job under way: the world it was for is being replaced or edited. */
+/** Cancels any lingering transport job state when a world is replaced or edited. */
 export function dropTransportJob(): void {
   transportJobId.now = -1;
   transportBuild.now = null;
@@ -95,12 +44,15 @@ export function openKeptWorld(
   recipeKey: string | undefined,
   mode: WorkerGenerationMode,
   world: { worldSeed: number; params: GenerateParams },
-  otherwise: () => void,
+  otherwise: () => void | Promise<void>,
 ): void {
   const fallBack = (): void => {
     if (requestId !== latestWorldRequestId.now) return;
     try {
-      otherwise();
+      const res = otherwise();
+      if (res && typeof (res as Promise<void>).catch === 'function') {
+        void (res as Promise<void>).catch((err) => postError(requestId, err));
+      }
     } catch (err) {
       postError(requestId, err);
     }
@@ -115,13 +67,11 @@ export function openKeptWorld(
       self.postMessage(kept);
       cityGeometryCache.clear();
       const nat = getNaturalLandmarksBundle(state);
-      // Reuse a cached glyph atlas ONLY if it matches this world's exact sorted character set;
-      // otherwise build a fresh atlas for this world's names and cache it for subsequent loads.
       const charsetKey = collectWorldAtlasCharset(state, nat.extraChars);
-      const cachedAtlas = (await loadCachedGlyphAtlas(charsetKey)) ?? undefined;
+      const [cachedAtlas] = await Promise.all([loadCachedGlyphAtlas(charsetKey), waitForWasmThreadPool()]);
       if (requestId !== latestWorldRequestId.now) return;
       const nextPipeline = timed(requestId, 'tile-pipeline', () =>
-        new TilePipeline(state, cachedAtlas, resolveSettlementGeometry, {
+        new TilePipeline(state, cachedAtlas ?? undefined, resolveSettlementGeometry, {
           naturalLandmarksSource: nat.source,
           extraAtlasChars: nat.extraChars,
           resolveRuralSiteGeometry,
@@ -130,15 +80,25 @@ export function openKeptWorld(
       if (!cachedAtlas) {
         void saveCachedGlyphAtlas(charsetKey, nextPipeline.glyphAtlas);
       }
-      spatialIndex.now = timed(
-        requestId,
-        'spatial-index',
-        () => new SpatialQueryEngine(state, resolveSettlementGeometry, resolveRuralSiteGeometry),
+      installActiveWorldPipeline(
+        state,
+        nextPipeline,
+        recipeKey,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
       );
-      installActiveWorldPipeline(state, nextPipeline, recipeKey, true);
-      // The world of these settings, so later changes resume from it as from the world built here.
-      stages.keep(world.worldSeed, world.params, state);
       postGenerated(requestId, mode, state, nextPipeline, true);
+      setTimeout(() => {
+        if (requestId === latestWorldRequestId.now) stages.keep(world.worldSeed, world.params, state);
+      }, 600);
     } catch (err) {
       postError(requestId, err);
     }
@@ -146,16 +106,19 @@ export function openKeptWorld(
 }
 
 /**
- * Builds the world of `msg`'s settings by the fixed route and shows it. A fresh base world is
- * shown before its transport networks are planned, then finished on the transport worker.
+ * Builds the complete world (including railways, sea lanes, airships, and teleportation) in a
+ * single pass before revealing the map — no secondary post-reveal generation.
  */
-export function buildWorld(msg: PipelineRequest): void {
+export async function buildWorld(msg: PipelineRequest): Promise<void> {
   const { requestId, worldSeed, params, cacheKey, type: mode } = msg;
   buildingRequestId.now = requestId;
-  const { state, unfinished } = stages.build(worldSeed, params, { stageTransport: true });
+  const { state } = await stages.buildAsync(worldSeed, params, { deferKeepLast: true });
+  if (requestId !== latestWorldRequestId.now) return;
   invalidateWorldTerrainCache(state);
-  // A fresh glyph atlas: a world built here may have names the world shown before did not.
   const nat = getNaturalLandmarksBundle(state);
+  const atlasCharset = collectWorldAtlasCharset(state, nat.extraChars);
+  // Skip cold IndexedDB lookup for the glyph atlas on fresh generation: prewarmed glyphs in
+  // memory pack in < 5 ms, whereas opening a cold IDB database just to get a cache miss costs ~45 ms.
   const nextPipeline = timed(requestId, 'tile-pipeline', () =>
     new TilePipeline(state, undefined, resolveSettlementGeometry, {
       naturalLandmarksSource: nat.source,
@@ -163,14 +126,14 @@ export function buildWorld(msg: PipelineRequest): void {
       resolveRuralSiteGeometry,
     }),
   );
-  void saveCachedGlyphAtlas(collectWorldAtlasCharset(state, nat.extraChars), nextPipeline.glyphAtlas);
-  spatialIndex.now = timed(
-    requestId,
-    'spatial-index',
-    () => new SpatialQueryEngine(state, resolveSettlementGeometry, resolveRuralSiteGeometry),
-  );
-  installActiveWorldPipeline(state, nextPipeline, cacheKey, !unfinished);
-  postGenerated(requestId, mode, state, nextPipeline, !unfinished);
-  if (unfinished) planTransport(requestId, state, { worldSeed, params, type: mode, cacheKey });
-  else keepWorld(requestId, cacheKey, state);
+  installActiveWorldPipeline(state, nextPipeline, cacheKey, true);
+  postGenerated(requestId, mode, state, nextPipeline, true);
+  keepWorld(requestId, cacheKey, state);
+  const atlasToSave = nextPipeline.glyphAtlas;
+  setTimeout(() => {
+    if (requestId === latestWorldRequestId.now) {
+      stages.keep(worldSeed, params, state);
+      void saveCachedGlyphAtlas(atlasCharset, atlasToSave);
+    }
+  }, 1500);
 }

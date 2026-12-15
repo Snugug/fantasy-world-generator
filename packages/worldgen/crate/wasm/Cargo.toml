@@ -9,8 +9,13 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+default = []
+parallel = ["fmg-worldgen/parallel", "dep:wasm-bindgen-rayon"]
+
 [dependencies]
 fmg-js = { path = "../js" }
-fmg-worldgen = { path = "../worldgen" }
+fmg-worldgen = { path = "../worldgen", default-features = false }
 wasm-bindgen = "=0.2.130"
 js-sys = "0.3"
+wasm-bindgen-rayon = { version = "1.3", optional = true }

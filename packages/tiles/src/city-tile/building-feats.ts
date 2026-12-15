@@ -9,13 +9,13 @@ export function cityTileLayersGeomBuildingFeats(given: CityTileLayersGeomArgs) {
   const { coord, resolveSettlementGeometry, state } = args;
   const {
     buildingFeats, detailFeats, groundFeats, microLabelFeats, pushClippedPoly, pushClippedProjectedPoly, pushClosedOutline, radiusM,
-    shadowFeats, streetFeats, wallFeats, waterFeats, zoomMax,
+    railDetailFeats, railGroundFeats, railTrackFeats, shadowFeats, streetFeats, wallFeats, waterFeats, zoomMax,
   } = pushClippedPolyPart;
   const geom: RealizedSettlementGeometry | null =
     s.realizedGeometry ?? resolveSettlementGeometry?.(state, s) ?? null;
   return {
     buildingFeats, coord, detailFeats, geom, groundFeats, microLabelFeats, pushClippedPoly, pushClippedProjectedPoly, pushClosedOutline,
-    radiusM, shadowFeats, streetFeats, wallFeats, waterFeats, zoomMax,
+    radiusM, railDetailFeats, railGroundFeats, railTrackFeats, shadowFeats, streetFeats, wallFeats, waterFeats, zoomMax,
   };
 }
 

@@ -1,6 +1,6 @@
 import type { WorldState } from '@fantasy-maps/core';
 import { describe, expect, it } from 'vitest';
-import { OWNER_WORLD, railWorld } from '../../generator/test/helpers/rail-worlds.js';
+import { OWNER_WORLD, railWorld } from '../../worldgen/test/helpers/rail-worlds.js';
 import { buildWorldGeoJsonSources, SpatialQueryEngine } from '../src/index.js';
 
 // Owner, 2026-11-25: passenger and goods services are separate train lines over the same track,

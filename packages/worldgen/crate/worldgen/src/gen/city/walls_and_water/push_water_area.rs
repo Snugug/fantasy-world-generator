@@ -1,8 +1,12 @@
 //! Port of packages/generator/src/city/walls-and-water/push-water-area.ts.
 
-use super::build_wall_circuit_ring::{build_wall_circuit_ring, WaterAreaMask};
+use super::build_wall_circuit_ring::WaterAreaMask;
 use super::generate_walls_and_water_args::GenerateWallsAndWaterArgs;
 use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
+use super::moat_builder::emit_river_integrated_moat;
+use super::urban_basins::emit_urban_basins;
+use super::urban_canals::emit_connected_urban_canals;
+use super::urban_embankments::{emit_reserved_spring_sanctuary, emit_urban_river_embankments};
 use crate::core::{
     encode_meter_polyline, encode_meter_ring, ArchitecturalStyle, Biome, CityWaterArea, CityWaterKind, CityWaterLine,
     InstitutionKind, ManmadeWaterFeature, SettlementScaleBand, SettlementTerrainFeature,
@@ -37,7 +41,6 @@ pub fn walls_and_water_push_water_area(
 ) -> WallsAndWaterPushWaterArea {
     let ctx = args.ctx;
     let profile = args.profile;
-    let allow_walls = part.allow_walls;
     let base_radius_m = part.base_radius_m;
     let biome = part.biome;
     let cx = part.cx;
@@ -48,20 +51,14 @@ pub fn walls_and_water_push_water_area(
     let style = part.style;
     let terrain_features = part.terrain_features;
     let water_features = part.water_features;
-    // Moat strictly outside outer wall & avoiding existing rivers/ocean
-    if allow_walls
-        && (water_features.contains(&ManmadeWaterFeature::Moat)
-            || (style == ArchitecturalStyle::SoutheastAsian && ctx.local_river_runs.is_empty()))
-        && ctx.all_dry
-    {
-        let outer_pts = ensure_winding(&build_wall_circuit_ring(ctx, profile, part.outer_wall_scale + 0.055, args.rng), true);
-        let inner_pts = ensure_winding(&build_wall_circuit_ring(ctx, profile, part.outer_wall_scale + 0.02, args.rng), false);
-        let outer_clean = ensure_closed_unique_ring(&outer_pts, 20.0);
-        let inner_clean = ensure_closed_unique_ring(&inner_pts, 10.0);
-        if let (Some(outer_clean), Some(inner_clean)) = (outer_clean, inner_clean) {
-            part.push_water_area(CityWaterKind::Moat, &outer_clean, 10, Some(&inner_clean));
-        }
-    }
+    let m_per_deg_lat = ctx.state.meta.planet_radius_meters * std::f64::consts::PI / 180.0;
+    let m_per_deg_lon = m_per_deg_lat * (settlement.lat * std::f64::consts::PI / 180.0).cos().max(0.15);
+    emit_reserved_spring_sanctuary(part, ctx, m_per_deg_lon, m_per_deg_lat);
+
+    // 2. River- & coast-integrated moat derived directly from realized `outer_wall_ring`!
+    emit_river_integrated_moat(part, ctx, profile.wall_shape, m_per_deg_lon, m_per_deg_lat);
+    // Continuous stone riverbank embankments along urban river reaches.
+    emit_urban_river_embankments(part, ctx);
     // Harbor waterfront quay, ocean breakwaters, and water-facing piers/river jetties
     let has_port_feature = terrain_features.contains(&SettlementTerrainFeature::Harbor)
         || settlement.institutions.iter().any(|inst| inst.kind == InstitutionKind::Harbor || inst.kind == InstitutionKind::NavalYard);
@@ -90,22 +87,38 @@ pub fn walls_and_water_push_water_area(
         };
         let quay_w = if is_ocean { 22.0 } else { 11.0 };
         let blocks_river_mouth =
-            |x: f64, y: f64, margin_m: f64| -> bool { is_ocean && !ctx.local_river_runs.is_empty() && ctx.is_in_river(x, y, margin_m) };
+            |x: f64, y: f64, margin_m: f64| -> bool { is_ocean && ctx.has_rivers() && ctx.is_in_river(x, y, margin_m) };
 
-        // Emit stone quay apron strictly on dry coast clear of any river mouth
-        if !blocks_river_mouth(anchor_point[0], anchor_point[1], 16.0)
-            && !blocks_river_mouth(anchor_point[0] + tx * (quay_len * 0.25), anchor_point[1] + ty * (quay_len * 0.25), 12.0)
-            && !blocks_river_mouth(anchor_point[0] - tx * (quay_len * 0.25), anchor_point[1] - ty * (quay_len * 0.25), 12.0)
-            && !blocks_river_mouth(anchor_point[0] + tx * (quay_len * 0.48), anchor_point[1] + ty * (quay_len * 0.48), 10.0)
-            && !blocks_river_mouth(anchor_point[0] - tx * (quay_len * 0.48), anchor_point[1] - ty * (quay_len * 0.48), 10.0)
-        {
+        // Emit bank-conforming dry quay apron: check ALL corners and edges against river mouths & rail!
+        let quay_clear = |len_m: f64| -> bool {
+            let poly = rect_poly(len_m, quay_w, tangent_angle_rad, anchor_point[0] - nx * 4.0, anchor_point[1] - ny * 4.0);
+            if blocks_river_mouth(anchor_point[0], anchor_point[1], 16.0) {
+                return false;
+            }
+            for i in 0..poly.len() {
+                let a = poly[i];
+                let b = poly[(i + 1) % poly.len()];
+                if blocks_river_mouth(a[0], a[1], 12.0) || !ctx.is_on_allowed_bank(a[0], a[1]) {
+                    return false;
+                }
+                let steps = ((math::hypot2(b[0] - a[0], b[1] - a[1]) / 18.0).ceil() as usize).clamp(1, 24);
+                for s in 0..=steps {
+                    let t = s as f64 / steps as f64;
+                    if part.is_near_road_or_rail_corridor(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 4.0) {
+                        return false;
+                    }
+                }
+            }
+            true
+        };
+        if quay_clear(quay_len) {
             part.push_water_area(
                 CityWaterKind::Quay,
                 &rect_poly(quay_len, quay_w, tangent_angle_rad, anchor_point[0] - nx * 4.0, anchor_point[1] - ny * 4.0),
                 8,
                 None,
             );
-        } else if !blocks_river_mouth(anchor_point[0], anchor_point[1], 16.0) {
+        } else if quay_clear(quay_len * 0.45) {
             part.push_water_area(
                 CityWaterKind::Quay,
                 &rect_poly(quay_len * 0.45, quay_w, tangent_angle_rad, anchor_point[0] - nx * 4.0, anchor_point[1] - ny * 4.0),
@@ -144,7 +157,13 @@ pub fn walls_and_water_push_water_area(
             let py = root_y + ny * (pier_len * 0.45);
             let tip_x = root_x + nx * (pier_len * 0.85);
             let tip_y = root_y + ny * (pier_len * 0.85);
-            if blocks_river_mouth(root_x, root_y, 16.0) || blocks_river_mouth(px, py, 16.0) || blocks_river_mouth(tip_x, tip_y, 16.0) {
+            if blocks_river_mouth(root_x, root_y, 16.0)
+                || blocks_river_mouth(px, py, 16.0)
+                || blocks_river_mouth(tip_x, tip_y, 16.0)
+                || part.is_near_road_or_rail_corridor(root_x, root_y, 8.0)
+                || part.is_near_road_or_rail_corridor(px, py, 8.0)
+                || part.is_near_road_or_rail_corridor(tip_x, tip_y, 8.0)
+            {
                 continue;
             }
             if is_ocean || ctx.is_in_water(tip_x, tip_y, 0.0) {
@@ -163,6 +182,9 @@ pub fn walls_and_water_push_water_area(
                 if blocks_river_mouth(bw_root_x, bw_root_y, 18.0)
                     || blocks_river_mouth(bx, by, 18.0)
                     || blocks_river_mouth(bw_tip_x, bw_tip_y, 18.0)
+                    || part.is_near_road_or_rail_corridor(bw_root_x, bw_root_y, 10.0)
+                    || part.is_near_road_or_rail_corridor(bx, by, 10.0)
+                    || part.is_near_road_or_rail_corridor(bw_tip_x, bw_tip_y, 10.0)
                 {
                     continue;
                 }
@@ -208,34 +230,10 @@ pub fn walls_and_water_push_water_area(
                 }
             }
         }
-    } else if water_features.contains(&ManmadeWaterFeature::Canal)
-        && style != ArchitecturalStyle::CentralMexican
-        && style != ArchitecturalStyle::NagaAmphibious
-    {
-        // Only emit feeder canals anchored to a real river or waterfront
-        let anchor: Option<Pt> = match ctx.harbor_waterfront.as_ref() {
-            Some(hw) => Some(hw.anchor_point),
-            None => ctx.local_river_runs.first().and_then(|r| r.pts.first().copied()),
-        };
-        if let Some(anchor) = anchor {
-            let to_center_ang = math::atan2(cy - anchor[1], cx - anchor[0]);
-            let p0: Pt = anchor;
-            let p1: Pt = [
-                anchor[0] + math::cos(to_center_ang) * fmg_js::min(240.0, base_radius_m * 0.38),
-                anchor[1] + math::sin(to_center_ang) * fmg_js::min(240.0, base_radius_m * 0.38),
-            ];
-            if math::hypot2(p1[0] - cx, p1[1] - cy) > 85.0 {
-                part.water_lines.push(CityWaterLine {
-                    id: part.water_line_id,
-                    kind: CityWaterKind::Canal,
-                    coords: encode_meter_polyline(&[p0, p1]),
-                    width_meters: 10.0,
-                    min_zoom: 11,
-                });
-                part.water_line_id += 1;
-            }
-        }
+    } else {
+        emit_connected_urban_canals(part, ctx);
     }
+    emit_urban_basins(part, ctx);
     // Southeast Asian rectilinear hydraulic Baray reservoir
     if style == ArchitecturalStyle::SoutheastAsian && scale_band != SettlementScaleBand::Village {
         let baray_dist = base_radius_m * 0.58;

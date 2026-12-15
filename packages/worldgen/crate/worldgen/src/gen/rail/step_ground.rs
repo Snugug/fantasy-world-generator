@@ -9,7 +9,9 @@ use crate::core::{Biome, WorldState, BIOMES};
 use crate::gen::det_geo::{haversine_meters, mercator_normalized_to_lon_lat};
 use crate::gen::rail_economics::{stage1_grade_penalty, tunnel_cap_meters, tunnel_cost_factor, RAIL_ECONOMICS};
 use crate::gen::rail_ground::{ground_profile_of_piece, GroundProfile};
-use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
+use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
+use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
+use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
 use fmg_js::{max, min};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
@@ -40,8 +42,9 @@ pub fn ground_profile_of_cell_pair(tg: &TerrainGround, state: &WorldState, cache
 pub fn segment_keeps_to_ground(tg: &TerrainGround, ax: f64, ay: f64, bx: f64, by: f64, state: &WorldState) -> bool {
     let [lon0, lat0] = mercator_normalized_to_lon_lat(ax, ay);
     let [lon1, lat1] = mercator_normalized_to_lon_lat(bx, by);
-    let h0 = max(0.0, ground_elevation_at(tg, state, lon0, lat0));
-    let h1 = max(0.0, ground_elevation_at(tg, state, lon1, lat1));
+    let mut sampler = ground_sampler(tg, state);
+    let h0 = max(0.0, sampler.sample(lon0, lat0));
+    let h1 = max(0.0, sampler.sample(lon1, lat1));
     let hi = max(h0, h1) + EARTHWORKS_METERS;
     let lo = min(h0, h1) - EARTHWORKS_METERS;
     let run_all = haversine_meters(lon0, lat0, lon1, lat1, state.meta.planet_radius_meters);
@@ -52,7 +55,7 @@ pub fn segment_keeps_to_ground(tg: &TerrainGround, ax: f64, ay: f64, bx: f64, by
     for s in 1..steps {
         let t = s as f64 / steps_f;
         let [lon, lat] = mercator_normalized_to_lon_lat(ax + (bx - ax) * t, ay + (by - ay) * t);
-        let hs = max(0.0, ground_elevation_at(tg, state, lon, lat));
+        let hs = max(0.0, sampler.sample(lon, lat));
         if hs > hi || hs < lo {
             return false;
         }
@@ -131,7 +134,7 @@ pub struct HalfEdgeMetrics<'a> {
     pub(crate) ground: Rc<RefCell<HalfEdgeGround>>,
     pub(crate) has_kept: bool,
     pub(crate) filled: Vec<u8>,
-    pub origin: Vec<u32>,
+    pub origin: Rc<Vec<u32>>,
     /// Filled for a half-edge the first time `ensure` is asked for it: read the other arrays only after `ensure`.
     pub valid_dry: Vec<u8>,
     pub dist_meters: Vec<f32>,
@@ -143,6 +146,9 @@ pub struct HalfEdgeMetrics<'a> {
     pub climb_meters: Vec<f32>,
     pub highest_meters: Vec<f32>,
     pub tunnel_meters: Vec<f32>,
+    /// Cached hydrographic indices fetched once per plan (zero per-half-edge stamp overhead).
+    pub river_idx: std::sync::Arc<RiverCrossingIndex>,
+    pub lake_idx: std::sync::Arc<LakePolygonIndex>,
     /// `onFill`: called once for each buildable half-edge as it is filled (the planner's tunnel rules).
     pub on_fill: Option<TunnelOnFill>,
 }
@@ -229,33 +235,42 @@ impl TunnelOnFill {
 pub const RAIL_HEIGHT_CUTOFF_METERS: f64 = 2800.0;
 
 /// How much dearer track is where the highest ground along a step stands this high.
+#[inline]
 pub fn elevation_penalty_of(raw_elev: f64) -> f64 {
-    use fmg_js::math::pow;
     let r = &RAILWAY_ENGINEERING_RULES;
     if raw_elev <= 500.0 {
         1.0
     } else if raw_elev <= 1150.0 {
-        1.0 + pow((raw_elev - 500.0) / 205.0, 2.2)
+        1.0 + ((raw_elev - 500.0) / 205.0).powf(2.2)
     } else if raw_elev <= r.max_pass_elev_meters {
-        9.5 + pow((raw_elev - 1150.0) / 88.0, 2.45)
+        9.5 + ((raw_elev - 1150.0) / 88.0).powf(2.45)
     } else if raw_elev <= r.max_base_tunnel_elev_meters {
         // Single-cell narrow base-tunnel saddle (consecutive >1650m cells are forbidden in Pass 1!)
-        145.0 + pow((raw_elev - r.max_pass_elev_meters) / 75.0, 2.5)
+        145.0 + ((raw_elev - r.max_pass_elev_meters) / 75.0).powf(2.5)
     } else {
-        420.0 + pow((raw_elev - r.max_base_tunnel_elev_meters) / 70.0, 2.6)
+        420.0 + ((raw_elev - r.max_base_tunnel_elev_meters) / 70.0).powf(2.6)
     }
 }
 
 static ALPINE_BIOME_IDX: LazyLock<i32> = LazyLock::new(|| BIOMES.iter().position(|b| *b == Biome::Alpine).map_or(-1, |i| i as i32));
 
-/// `stepStaticMultiplier(state, u, v, riverThreshold, elevPenalty)`.
-pub fn step_static_multiplier(state: &WorldState, u: u32, v: u32, river_threshold: f64, elev_penalty: f64) -> f64 {
+/// `stepStaticMultiplier(state, u, v, riverThreshold, elevPenalty, vInRiver)`.
+#[inline]
+pub fn step_static_multiplier(
+    state: &WorldState,
+    u: u32,
+    v: u32,
+    river_threshold: f64,
+    elev_penalty: f64,
+    v_in_river: bool,
+) -> f64 {
     let cells = &state.cells;
     let alpine = *ALPINE_BIOME_IDX;
     let alpine_penalty = if cells.biome_id[u as usize] as i32 == alpine || cells.biome_id[v as usize] as i32 == alpine { 4.2 } else { 1.0 };
     let flux_v = cells.runoff_flux[v as usize] as f64;
-    let valley_bonus = if flux_v > 3.0 && flux_v <= river_threshold { 0.76 } else { 1.0 };
-    let bridge_penalty = if flux_v > river_threshold { 2.15 } else { 1.0 };
+    // Only grant a mild valley-flank bonus on DRY cells — never pull tracks onto river channels!
+    let valley_bonus = if !v_in_river && flux_v > 3.0 && flux_v <= river_threshold { 0.88 } else { 1.0 };
+    let bridge_penalty = if flux_v > river_threshold || v_in_river { 1.55 } else { 1.0 };
     elev_penalty * alpine_penalty * valley_bonus * bridge_penalty * RAILWAY_ENGINEERING_RULES.political_border_penalty
 }
 

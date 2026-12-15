@@ -10,7 +10,7 @@
 // The time budget for pointing at the map is tested once, in city-tile.test.ts.
 import { describe, expect, it } from 'vitest';
 import { lonLatToTileXY, type WorldState } from '@fantasy-maps/core';
-import { generateWorld, recomputeWorldClimate, rescaleWorldState, rotateWorldState } from '@fantasy-maps/generator';
+import { generateWorld, recomputeWorldClimate, rescaleWorldState, rotateWorldState } from '@fantasy-maps/worldgen';
 import {
   buildNaturalLandmarksGeoJsonSource,
   buildSdfGlyphAtlas,

@@ -1,6 +1,6 @@
 import { localMetersToLonLat, lonLatToTileLocal, type TileCoord, type WorldState } from '@fantasy-maps/core';
 import { describe, expect, it } from 'vitest';
-import { OWNER_WORLD, railWorld } from '../../generator/test/helpers/rail-worlds.js';
+import { OWNER_WORLD, railWorld } from '../../worldgen/test/helpers/rail-worlds.js';
 import { geometryResolver, macroLineCompiler, runsOf, tilesRoundStations, type Resolver, type TilePt } from './helpers/rail-tiles.js';
 
 // Owner 2026-11-25: no regional road (nor a river or sea route) is drawn across a station at street

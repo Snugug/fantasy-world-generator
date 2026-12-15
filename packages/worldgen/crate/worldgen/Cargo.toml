@@ -8,8 +8,13 @@ license.workspace = true
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[features]
+default = ["parallel"]
+parallel = ["dep:rayon"]
+
 [dependencies]
 fmg-js = { path = "../js" }
 serde.workspace = true
 indexmap.workspace = true
 rustc-hash.workspace = true
+rayon = { workspace = true, optional = true }

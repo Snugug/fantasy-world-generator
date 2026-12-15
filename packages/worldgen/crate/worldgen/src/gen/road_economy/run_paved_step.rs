@@ -2,7 +2,7 @@
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 use super::build_transport::TransportBuild;
-use super::find_upgrade_line::{apply_upgrade_line, find_upgrade_line, UpgradeLine};
+use super::find_upgrade_line::{apply_upgrade_line_with_users, build_edge_users, find_upgrade_line, UpgradeLine};
 use super::through_towns_on_the_way::link_is_at_least;
 use crate::core::{AdministrativeTier, Settlement, WorldState};
 use crate::gen::economy_trade::{
@@ -16,53 +16,8 @@ use fmg_js::JsMap;
 use rustc_hash::FxHashMap;
 
 /// Capitals of polities that share a border, low id first.
-pub fn bordering_capital_pairs(state: &WorldState) -> Vec<[u32; 2]> {
-    let mesh = &state.mesh;
-    let cells = &state.cells;
-    // `borders`: a Set of `${pu}:${pv}` strings, iterated in insertion order.
-    let mut borders: fmg_js::JsSet<(u32, u32)> = fmg_js::collections::js_set();
-    for u in 0..mesh.cell_count as usize {
-        let pu = cells.polity_id[u] as u32;
-        if pu == 0 {
-            continue;
-        }
-        for i in mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize {
-            let pv = cells.polity_id[mesh.cell_neighbor_ids[i] as usize] as u32;
-            if pv != 0 && pv > pu {
-                borders.insert((pu, pv));
-            }
-        }
-    }
-    let mut capital: FxHashMap<u32, u32> = FxHashMap::default();
-    let mut sorted: Vec<&Settlement> = state.settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut sorted, |a, b| a.id as f64 - b.id as f64);
-    for s in sorted {
-        if s.administrative_tier == AdministrativeTier::Capital && !capital.contains_key(&s.polity_id) {
-            capital.insert(s.polity_id, s.id);
-        }
-    }
-    let mut pairs: JsMap<(u32, u32), [u32; 2]> = js_map();
-    for &(pa, pb) in &borders {
-        let (Some(&ca), Some(&cb)) = (capital.get(&pa), capital.get(&pb)) else { continue };
-        if ca == cb {
-            continue;
-        }
-        let pair = if ca < cb { [ca, cb] } else { [cb, ca] };
-        pairs.insert((pair[0], pair[1]), pair);
-    }
-    let mut out: Vec<[u32; 2]> = pairs.into_values().collect();
-    fmg_js::sort::v8_sort_copy(&mut out, |a, b| {
-        let d = a[0] as f64 - b[0] as f64;
-        if d != 0.0 {
-            d
-        } else {
-            a[1] as f64 - b[1] as f64
-        }
-    });
-    out
-}
+pub use super::settlement_cells_cache::bordering_capital_pairs;
 
-/// Length-weighted mean of the assigned traffic, by class, over the link's mesh edges.
 pub fn link_traffic(state: &WorldState, cells: &[usize], transport: &TransportBuild, assignment: &AssignmentResult) -> TrafficByClass {
     let spatial = get_route_spatial_cache(state);
     let dist = &spatial.half_edge_dist_meters;
@@ -220,6 +175,7 @@ pub fn run_cart_step(
         }
     }
     let mut decisions: Vec<UpgradeDecision> = Vec::new();
+    let mut edge_users = build_edge_users(net);
     searches += greedy_upgrades(
         state,
         net,
@@ -232,7 +188,7 @@ pub fn run_cart_step(
             let built = d.built;
             decisions.push(d);
             if built {
-                apply_upgrade_line(state, net, li, line, UpgradeTier::UnpavedRoad);
+                apply_upgrade_line_with_users(state, net, li, line, UpgradeTier::UnpavedRoad, Some(&mut edge_users));
             }
             built
         },
@@ -310,6 +266,7 @@ pub fn run_paved_step(
     };
 
     let mut decisions: Vec<UpgradeDecision> = Vec::new();
+    let mut edge_users = build_edge_users(net);
     searches += greedy_upgrades(
         state,
         net,
@@ -321,7 +278,7 @@ pub fn run_paved_step(
             let d = decide_paved_upgrades(std::slice::from_ref(&line.candidate), &mut available).remove(0);
             let built = d.built;
             if built {
-                apply_upgrade_line(state, net, li, line, UpgradeTier::PavedRoad);
+                apply_upgrade_line_with_users(state, net, li, line, UpgradeTier::PavedRoad, Some(&mut edge_users));
                 let paid = d.paid_by_polity.as_ref().unwrap_or(&d.candidate.build_cost_by_polity);
                 for (&polity, &cost) in paid {
                     let prev = committed.get(&polity).copied().unwrap_or(0.0);

@@ -5,6 +5,7 @@
 use super::generate_args::GenerateRailArgs;
 use super::plan::RailReports;
 use super::plan_memo::ServicesAsked;
+use super::rail_river_bridges::sanitize_and_bridge_rail_routes;
 use super::replan_checks::ReplanChecks;
 use super::replan_loop::ReplanLoop;
 use super::replan_main_lines::ReplanMainLines;
@@ -85,7 +86,8 @@ pub fn generate_engineered_rail_routes<'a>(
         reports: std::mem::take(reports),
     };
     replan.replan_loop();
-    let Replan { state: st, loop_, reports: mut rep, .. } = replan;
+    let Replan { state: st, mut loop_, reports: mut rep, .. } = replan;
+    sanitize_and_bridge_rail_routes(state, &mut loop_.out);
     if let Some(final_report) = rep.report.as_mut() {
         if !st.barred_log.is_empty() {
             final_report.barred_lines = Some(st.barred_log);

@@ -253,6 +253,12 @@
             <dt>Tributaries</dt>
             <dd>{meta.tributaryCount}</dd>
           </div>
+          {#if (meta.channelCount ?? 0) > 0}
+            <div>
+              <dt>Channels</dt>
+              <dd>{(meta.channelCount ?? 0) + 1}</dd>
+            </div>
+          {/if}
         </dl>
       {/if}
       {#if riverSettlements.length > 0}

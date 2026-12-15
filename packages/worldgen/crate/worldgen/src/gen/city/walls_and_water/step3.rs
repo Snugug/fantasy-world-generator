@@ -95,22 +95,28 @@ pub fn walls_and_water_step3(args: &mut GenerateWallsAndWaterArgs, part: &mut Wa
             }
         }
     }
-    // Aqueduct line when site has aqueduct water feature (approaches uphill cleanly inside the built city)
+    // Aqueduct line when site has aqueduct water feature (terminates cleanly in a stone cistern basin)
     if water_features.contains(&ManmadeWaterFeature::Aqueduct) {
         let aq_ang = ctx.uphill_angle_rad;
-        part.water_lines.push(CityWaterLine {
-            id: part.water_line_id,
-            kind: CityWaterKind::Aqueduct,
-            coords: encode_meter_polyline(&[
-                [
-                    cx + math::cos(aq_ang) * fmg_js::max(95.0, base_radius_m * 0.22),
-                    cy + math::sin(aq_ang) * fmg_js::max(95.0, base_radius_m * 0.22),
-                ],
-                [cx + math::cos(aq_ang) * base_radius_m * 0.70, cy + math::sin(aq_ang) * base_radius_m * 0.70],
-            ]),
-            width_meters: 4.5,
-            min_zoom: 12,
-        });
-        part.water_line_id += 1;
+        let inner_pt = [
+            cx + math::cos(aq_ang) * fmg_js::max(95.0, base_radius_m * 0.22),
+            cy + math::sin(aq_ang) * fmg_js::max(95.0, base_radius_m * 0.22),
+        ];
+        let outer_pt = [
+            cx + math::cos(aq_ang) * base_radius_m * 0.70,
+            cy + math::sin(aq_ang) * base_radius_m * 0.70,
+        ];
+        if ctx.is_dry(inner_pt[0], inner_pt[1], 14.0) {
+            let cistern = regular_poly(8.0, 14.0, aq_ang, inner_pt[0], inner_pt[1]);
+            part.push_water_area(CityWaterKind::Pond, &cistern, 11, None);
+            part.water_lines.push(CityWaterLine {
+                id: part.water_line_id,
+                kind: CityWaterKind::Aqueduct,
+                coords: encode_meter_polyline(&[inner_pt, outer_pt]),
+                width_meters: 4.5,
+                min_zoom: 12,
+            });
+            part.water_line_id += 1;
+        }
     }
 }

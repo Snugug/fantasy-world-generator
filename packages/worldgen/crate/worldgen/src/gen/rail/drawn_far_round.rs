@@ -149,145 +149,26 @@ fn far_round_pairs(
             turns_at[mi] = true;
         }
     }
-    let mut seen = vec![0.0f64; rail.len() * 2];
-    let mut state_km: Vec<f64> = Vec::new();
-    let mut state_track: Vec<usize> = Vec::new();
-    let mut heap = MinHeap::new();
-    let no_tracks: Vec<usize> = Vec::new();
-    // `run(from, turns)`'s map from station to km, by the station's index in `tracks`: `order` holds
-    // the stations in the map's insertion order, `km[i]` the value, `stamp[i] == gen` membership.
-    struct Reached {
-        order: Vec<usize>,
-        km: Vec<f64>,
-        stamp: Vec<u32>,
-        gen: u32,
-    }
-    impl Reached {
-        fn new(n: usize) -> Self {
-            Reached { order: Vec::new(), km: vec![0.0; n], stamp: vec![0; n], gen: 0 }
-        }
-        #[inline]
-        fn get(&self, i: usize) -> Option<f64> {
-            if self.stamp[i] == self.gen {
-                Some(self.km[i])
-            } else {
-                None
-            }
-        }
-    }
-    let mut run = |from: i32, turns: bool, best: &mut Reached| {
-        best.gen += 1;
-        best.order.clear();
-        seen.fill(f64::INFINITY);
-        state_km.clear();
-        state_track.clear();
-        heap.clear();
-        for &ti in tracks.get(&from).unwrap_or(&no_tracks) {
-            let t = &all[ti];
-            let k = t.km;
-            if seen[t.slot] <= k {
-                continue;
-            }
-            seen[t.slot] = k;
-            state_km.push(k);
-            state_track.push(ti);
-            heap.push((state_km.len() - 1) as u32, k);
-        }
-        let mut id = heap.pop_id();
-        while id >= 0 {
-            let k = state_km[id as usize];
-            let arrived = &all[state_track[id as usize]];
-            if seen[arrived.slot] < k {
-                id = heap.pop_id();
-                continue;
-            }
-            let at_i = arrived.next;
-            let had = best.get(at_i);
-            if k < had.unwrap_or(f64::INFINITY) {
-                if had.is_none() {
-                    best.stamp[at_i] = best.gen;
-                    best.order.push(at_i);
-                }
-                best.km[at_i] = k;
-            }
-            let via = rail[arrived.route];
-            let in_tangent = arrived.in_tangent;
-            let turn = turns && turns_at[at_i];
-            let list = &tracks[arrived.next];
-            for &ti in list {
-                let t = &all[ti];
-                if std::ptr::eq(rail[t.route], via) || (!turn && !carries(in_tangent, t.tangent)) {
-                    continue;
-                }
-                let nk = k + t.km;
-                if seen[t.slot] <= nk {
-                    continue;
-                }
-                seen[t.slot] = nk;
-                state_km.push(nk);
-                state_track.push(ti);
-                heap.push((state_km.len() - 1) as u32, nk);
-            }
-            id = heap.pop_id();
-        }
-    };
-    let straight_between = |kept: &mut Option<&mut DrawnReadings>, from: i32, to: i32, a: (f64, f64), b: (f64, f64)| -> f64 {
-        if let Some(k) = kept.as_deref_mut() {
-            if from >= 0 && to < 0x4000000 {
-                let key = from as i64 * 0x4000000 + to as i64;
-                if let Some(&straight) = k.straight_km.get(&key) {
-                    return straight;
-                }
-                let straight = haversine_meters(a.0, a.1, b.0, b.1, r_m) / 1000.0;
-                k.straight_km.insert(key, straight);
-                return straight;
-            }
-        }
-        haversine_meters(a.0, a.1, b.0, b.1, r_m) / 1000.0
-    };
-    let over_limit = |straight: f64, by_rail: f64| -> bool {
-        (straight < limits.neighbour_km && by_rail / straight > limits.neighbour_detour)
-            || (straight < limits.far_km && by_rail / straight > limits.far_detour)
-    };
     let mut out: JsSet<String> = js_set();
     let mut froms: Vec<i32> = tracks.keys().copied().collect();
     fmg_js::sort::v8_sort_copy(&mut froms, |a, b| a as f64 - b as f64);
-    let mut linked = Reached::new(tracks.len());
-    let mut shortest = Reached::new(tracks.len());
-    for from in froms {
-        run(from, false, &mut linked);
-        let a = settlement_of(state, &by_id, from as i64);
-        // `run(from, true)` never exceeds `linked`: run it only if some station in `linked` exceeds a limit.
-        let mut best_ran = false;
-        for oi in 0..linked.order.len() {
-            let to_i = linked.order[oi];
-            let linked_km = linked.km[to_i];
-            let to = *tracks.get_index(to_i).unwrap().0;
-            if to <= from {
-                continue;
-            }
-            let b = settlement_of(state, &by_id, to as i64);
-            let straight = straight_between(&mut kept, from, to, (a.lon, a.lat), (b.lon, b.lat));
-            if !over_limit(straight, linked_km) {
-                continue;
-            }
-            if !best_ran {
-                run(from, true, &mut shortest);
-                best_ran = true;
-            }
-            let by_rail = shortest.get(to_i).unwrap_or(f64::NAN);
-            if over_limit(straight, by_rail) {
-                let key = format!("{from}~{to}");
-                if within.is_some_and(|w| !w.contains(&key)) {
-                    keep_settlements_by_id(kept, by_id);
-                    return None;
-                }
-                out.insert(key);
+    if within.is_none() && froms.len() >= 32 {
+        let per_station = super::drawn_far_round_par::evaluate_far_round_stations(
+            state, &by_id, &tracks, &all, rail, &turns_at, &froms, limits, carry_cos, r_m,
+        );
+        for pairs in per_station {
+            for (from, to) in pairs {
+                out.insert(format!("{from}~{to}"));
             }
         }
+        keep_settlements_by_id(kept, by_id);
+        return Some(out);
     }
+    let ok = super::drawn_far_round_par::evaluate_far_round_seq_within(
+        state, &by_id, &tracks, &all, rail, &turns_at, &froms, limits, carry_cos, r_m, within, &mut out,
+    );
     keep_settlements_by_id(kept, by_id);
-    Some(out)
+    if ok { Some(out) } else { None }
 }
 
 /// Ends of lines on the drawn track pointed (within `coneDeg` of the track carried on past the end) at
@@ -316,16 +197,16 @@ pub fn drawn_stop_short_ends(
         }
     }
     let cone_cos = det_cos((cone_deg * PI) / 180.0);
-    let mut out: JsSet<String> = js_set();
-    let mut entries: Vec<(i32, &Vec<usize>)> = count.iter().map(|(&k, v)| (k, v)).collect();
+    let mut entries: Vec<(i32, usize)> = count
+        .iter()
+        .filter(|(_, v)| v.len() == 1)
+        .map(|(&k, v)| (k, v[0]))
+        .collect();
     fmg_js::sort::sort_by(&mut entries, |p, q| p.0 as f64 - q.0 as f64);
     let no_links: Vec<(i32, f64)> = Vec::new();
-    for (id, list) in entries {
-        if list.len() != 1 {
-            continue;
-        }
+    let eval_end = |&(id, ri): &(i32, usize)| -> Vec<(i32, i32)> {
         let me = settlement_of(state, &by_id, id as i64);
-        let t = tangent_at(rail[list[0]], id);
+        let t = tangent_at(rail[ri], id);
         // Carried on past the end, north up: the tangent is in Mercator (y grows southward) and `v` below
         // is east/north km, so y changes sign (Zelia's line, heading north-north-west, read as heading
         // south-south-west at Yarrosamelv).
@@ -346,6 +227,7 @@ pub fn drawn_stop_short_ends(
             }
         }
         let cos = det_cos((me.lat * PI) / 180.0);
+        let mut hits = Vec::new();
         for (&o, &by_rail) in best.iter() {
             if o == id {
                 continue;
@@ -357,8 +239,15 @@ pub fn drawn_stop_short_ends(
                 continue;
             }
             if (ahead[0] * v[0] + ahead[1] * v[1]) / straight >= cone_cos {
-                out.insert(format!("{id}>{o}"));
+                hits.push((id, o));
             }
+        }
+        hits
+    };
+    let mut out: JsSet<String> = js_set();
+    for entry in &entries {
+        for (id, o) in eval_end(entry) {
+            out.insert(format!("{id}>{o}"));
         }
     }
     keep_settlements_by_id(kept, by_id);

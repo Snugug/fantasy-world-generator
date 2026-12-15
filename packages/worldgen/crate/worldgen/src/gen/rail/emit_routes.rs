@@ -5,10 +5,10 @@ use super::emit::{crosses_track, Emit};
 use super::emit_trunks::{OnTrunk, JUNCTION_THROATS_M};
 use super::lay_layers::JunctionEnds;
 use super::lay_stretch::lay_stretch;
+use super::plan_memo::LaidKey;
 use crate::core::{Route, RouteMedium, RouteTraffic};
 use crate::gen::land_routes::scale_traffic;
 use fmg_js::jsb::{Float32Array, Uint32Array};
-use fmg_js::num::number_to_string;
 
 /// A laid stretch as this part reads it (copied out of the memo's `LaidStretch`).
 #[derive(Clone, Debug)]
@@ -50,7 +50,7 @@ fn add_point(t: &mut Route, k: i64, p: [f64; 2]) {
 }
 
 /// `layWith`'s memo key: the laid line is a function of these alone (and the world).
-fn lay_key(
+pub(super) fn lay_key(
     cells_in: &[u32],
     start: [f64; 2],
     end: [f64; 2],
@@ -60,35 +60,8 @@ fn lay_key(
     t: bool,
     throat_meters: f64,
     smooth: bool,
-) -> String {
-    let mut key = String::with_capacity(cells_in.len() * 6 + 96);
-    for (i, c) in cells_in.iter().enumerate() {
-        if i > 0 {
-            key.push(',');
-        }
-        key.push_str(&c.to_string());
-    }
-    let pair = |p: [f64; 2]| format!("{},{}", number_to_string(p[0]), number_to_string(p[1]));
-    key.push('|');
-    key.push_str(&pair(start));
-    key.push('|');
-    key.push_str(&pair(end));
-    key.push('|');
-    if let Some(d) = start_out {
-        key.push_str(&pair(d));
-    }
-    key.push('|');
-    if let Some(d) = end_out {
-        key.push_str(&pair(d));
-    }
-    key.push('|');
-    key.push(if h { '1' } else { '0' });
-    key.push(if t { '1' } else { '0' });
-    key.push('|');
-    key.push_str(&number_to_string(throat_meters));
-    key.push('|');
-    key.push(if smooth { '1' } else { '0' });
-    key
+) -> LaidKey {
+    LaidKey::new(cells_in, start, end, start_out, end_out, h, t, throat_meters, smooth)
 }
 
 impl Emit<'_, '_> {
@@ -96,6 +69,7 @@ impl Emit<'_, '_> {
     pub fn emit_routes(&mut self) {
         let sbc = self.args.settlement_by_cell;
         let chains = std::mem::take(&mut self.chains.chains);
+        super::emit_routes_par::prelay_independent_chains(self, &chains);
         for ch in &chains {
             let (Some(s_u), Some(s_v)) = (sbc(ch.u), sbc(ch.v)) else { continue };
             if s_u.id == s_v.id {
@@ -239,6 +213,8 @@ impl Emit<'_, '_> {
                 coordinates: Float32Array::from(parts),
                 tunnel_spans: if !spans.is_empty() { Some(spans) } else { None },
                 shared_spans: if !shared_spans.is_empty() { Some(shared_spans) } else { None },
+                bridge_spans: None,
+                ferry_spans: None,
                 from_settlement_id: s_u.id as i32,
                 to_settlement_id: s_v.id as i32,
                 to_rural_site_id: None,

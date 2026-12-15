@@ -1,6 +1,6 @@
 // `CLEAN_ATLAS_STYLE_LAYERS_2`, `CLEAN_ATLAS_STYLE_LAYERS_3`, `CLEAN_ATLAS_STYLE`, `BUILT_IN_STYLES`.
-import { createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
-import { COASTAL_SHELF_FRAG } from '../../default-shaders.js';
+import { createCityRailTracksLayer, createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
+import { COASTAL_SHELF_FRAG, createWaterfallLabelLayer } from '../../default-shaders.js';
 import type { MapStyleSpec } from '../../style-spec.js';
 import { BIOMES_CLIMATE_STYLE } from '../biomes-climate.js';
 import { FANTASY_PARCHMENT_STYLE } from '../fantasy-parchment.js';
@@ -73,11 +73,12 @@ const CLEAN_ATLAS_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
       u_dashPeriod: 0,
     },
   },
+  createCityRailTracksLayer(0, true),
   {
     id: 'rails',
     source: 'rails',
     primitive: 'line',
-    visible: false,
+    visible: true,
     opacity: 0.96,
     uniforms: {
       u_lineWidthPx: 3.8,
@@ -142,7 +143,9 @@ const CLEAN_ATLAS_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
       u_lineWidthPx: 1.25,
       u_taperByScalarA: 0,
       u_routeMode: 0,
+      u_protectCoastAux: 1,
       u_strokeColor: [0.18, 0.27, 0.38, 1.0],
+      u_saltCoastColor: [0.20, 0.35, 0.37, 1.0],
       u_dashPeriod: 0,
     },
   },
@@ -160,7 +163,7 @@ const CLEAN_ATLAS_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
       u_dashPeriod: 0,
     },
   },
-  ...createCityStructureLayers(0),
+  ...createCityStructureLayers(0, true),
   {
     id: 'municipality-labels',
     source: 'municipality-labels',
@@ -195,6 +198,7 @@ const CLEAN_ATLAS_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
     opacity: 1.0,
     uniforms: { u_textColor: [0.24, 0.12, 0.1, 1.0], u_haloColor: [0.99, 0.97, 0.94, 0.95] },
   },
+  createWaterfallLabelLayer([0.11, 0.34, 0.55, 1.0], [0.99, 0.99, 0.97, 0.95]),
   {
     id: 'country-labels',
     source: 'country-labels',

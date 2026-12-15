@@ -24,14 +24,17 @@ function keepSegmentsInRect(
   y0: number,
   x1: number,
   y1: number,
-): number[][][] {
-  const out: number[][][] = [];
+): Array<{ pts: number[][]; startDist: number }> {
+  const out: Array<{ pts: number[][]; startDist: number }> = [];
   let cur: number[][] = [];
+  let curStartDist = 0;
+  let cumDist = 0;
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = pts[i]!;
     const b = pts[i + 1]!;
     const dx = b[0]! - a[0]!;
     const dy = b[1]! - a[1]!;
+    const segLen = Math.hypot(dx, dy);
     let t0 = 0;
     let t1 = 1;
     let ok = true;
@@ -50,14 +53,19 @@ function keepSegmentsInRect(
       else t1 = Math.min(t1, r);
     }
     if (!ok || t0 > t1) {
-      if (cur.length >= 2) out.push(cur);
+      if (cur.length >= 2) out.push({ pts: cur, startDist: curStartDist });
       cur = [];
+      cumDist += segLen;
       continue;
     }
-    if (cur.length === 0) cur.push([...a]);
+    if (cur.length === 0) {
+      curStartDist = cumDist;
+      cur.push([...a]);
+    }
     cur.push([...b]);
+    cumDist += segLen;
   }
-  if (cur.length >= 2) out.push(cur);
+  if (cur.length >= 2) out.push({ pts: cur, startDist: curStartDist });
   return out;
 }
 
@@ -126,6 +134,7 @@ const openEndBandsCache = new WeakMap<ReadonlyArray<IndexedMacroLineFeature>, Ma
 
 export function openLineEndBands(
   indexed: ReadonlyArray<IndexedMacroLineFeature>,
+  state: WorldState,
   s: Settlement,
   hubs: NonNullable<RealizedSettlementGeometry['transitHubs']>,
 ): Map<string, Array<[number, number]>> {
@@ -138,10 +147,53 @@ export function openLineEndBands(
   const routeEnds = hubs.railServices?.routeEnds;
   if (!routeEnds) return out;
   const services = new Set((hubs.railServices?.paths ?? []).map((p) => p.serviceId));
+  const node = railStationsOf(state).nodes.get(s.id) ?? [s.lon, s.lat];
+  const mPerDegLat = (state.meta.planetRadiusMeters * Math.PI) / 180;
+  const mPerDegLon = mPerDegLat * Math.max(0.15, Math.cos((node[1] * Math.PI) / 180));
+  const maxReachM = Math.max(hubs.railThroatEndsM?.a ?? 0, hubs.railThroatEndsM?.b ?? 0) + 1200;
+  const maxReachLon = maxReachM / mPerDegLon;
+  const maxReachLat = maxReachM / mPerDegLat;
+  const maxReachSq = maxReachM * maxReachM;
+
   for (const f of indexed) {
     if (!services.has(f.id) || !(Number(f.tags.lanes ?? 0) > 0)) continue;
     const end = routeEnds[Number(f.tags.route ?? -1)];
     if (!end) continue;
+    // Ignore divergent shared-route sub-pieces that start kilometers away and never touch this station's throat!
+    if (
+      f.maxLon < node[0] - maxReachLon ||
+      f.minLon > node[0] + maxReachLon ||
+      f.maxLat < node[1] - maxReachLat ||
+      f.minLat > node[1] + maxReachLat
+    ) {
+      continue;
+    }
+    let touchesStation = false;
+    for (let i = 0; i < f.coords.length; i++) {
+      const a = f.coords[i]!;
+      const ax = (a[0] - node[0]) * mPerDegLon;
+      const ay = (a[1] - node[1]) * mPerDegLat;
+      if (ax * ax + ay * ay <= maxReachSq) {
+        touchesStation = true;
+        break;
+      }
+      if (i + 1 < f.coords.length) {
+        const b = f.coords[i + 1]!;
+        const bx = (b[0] - node[0]) * mPerDegLon;
+        const by = (b[1] - node[1]) * mPerDegLat;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 1e-6 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+        const cx = ax + dx * t;
+        const cy = ay + dy * t;
+        if (cx * cx + cy * cy <= maxReachSq) {
+          touchesStation = true;
+          break;
+        }
+      }
+    }
+    if (!touchesStation) continue;
     const band: [number, number] = [Number(f.tags.band ?? 0), Number(f.tags.lanes ?? 1)];
     const key = `${f.id}|${end}`;
     const list = out.get(key);
@@ -166,6 +218,8 @@ export function pushStationServicePieces(
   serviceTags: ReadonlyMap<number, Record<string, unknown>>,
   stationShown: boolean,
   out: VtLikeFeature[],
+  clipMin: number = CLIP_MIN,
+  clipMax: number = CLIP_MAX,
 ): void {
   // A station's trip train (generator station-layout.ts `tripServiceIdFor`: the train working its
   // goods branch between its exchange sidings and its depot) is no world service: it is drawn as a
@@ -188,14 +242,14 @@ export function pushStationServicePieces(
     used[colour]!++;
     tagsOf.set(path.serviceId, { category: 9, scalarA: colour, scalarB: 0, serviceId: path.serviceId, goods: 1, trip: 1 });
   }
-  const byService = new Map<number, Array<Array<[number, number, number]>>>();
+  const byService = new Map<number, { runs: Array<Array<[number, number, number]>>; startDists: number[] }>();
   for (const path of paths) {
     if (!tagsOf.has(path.serviceId)) continue;
     // A path on the goods branch or depot is drawn from the zoom the branch is (with the rest of the
     // town's tracks); one on the station's own tracks once those are told apart (owner 2026-11-26).
     if (!stationShown && !path.freight) continue;
-    let list = byService.get(path.serviceId);
-    if (!list) byService.set(path.serviceId, (list = []));
+    let bucket = byService.get(path.serviceId);
+    if (!bucket) byService.set(path.serviceId, (bucket = { runs: [], startDists: [] }));
     const at = (end: 'a' | 'b' | null, own: [number, number] | null): Array<[number, number]> =>
       end ? (openEnds.get(`${path.serviceId}|${end}`) ?? [own ?? path.trackBand]) : [path.trackBand];
     const [kT, nT] = path.trackBand;
@@ -207,18 +261,26 @@ export function pushStationServicePieces(
           const [k1, n1] = q < 0 ? [kF, nF] : [kE, nE];
           return [city.originX + x * city.scale, city.originY - y * city.scale, kT + (k1 - kT) * w, nT + (n1 - nT) * w];
         });
-        for (const run of keepSegmentsInRect(pts, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX)) {
-          list.push(run.map((p): [number, number, number] => [p[0]!, p[1]!, serviceStationCode(p[2]!, p[3]!, path.freight === true)]));
+        for (const run of keepSegmentsInRect(pts, clipMin, clipMin, clipMax, clipMax)) {
+          bucket.runs.push(
+            run.pts.map((p): [number, number, number] => [p[0]!, p[1]!, serviceStationCode(p[2]!, p[3]!, path.freight === true)]),
+          );
+          bucket.startDists.push(run.startDist);
         }
       }
     }
   }
-  for (const [sv, runs] of byService) {
-    if (runs.length === 0) continue;
+  for (const [sv, bucket] of byService) {
+    if (bucket.runs.length === 0) continue;
     // Not an open-line piece: no copies (line-buffer.ts), its code per point.
     const { lanes: _lanes, band: _band, ...tags } = tagsOf.get(sv)!;
     void _lanes;
     void _band;
-    out.push({ id: sv, type: 2, tags: { ...tags, scalarB: 0, stationService: 1 }, geometry: runs as unknown as Pt2[][] });
+    out.push({
+      id: sv,
+      type: 2,
+      tags: { ...tags, scalarB: 0, stationService: 1, runStartDists: bucket.startDists },
+      geometry: bucket.runs as unknown as Pt2[][],
+    });
   }
 }

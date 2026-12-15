@@ -6,7 +6,8 @@
 use std::sync::LazyLock;
 
 use crate::gen::det_math::det_cos;
-use crate::gen::rail::dry_land::{edge_key, is_dry_land_cell, unit_vec};
+use crate::indexed_heap::IndexedHeap;
+use crate::gen::rail::dry_land::{edge_key, unit_vec};
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_memo::{mix_bits, mix_float};
@@ -88,6 +89,11 @@ pub struct PlanLegs {
     pub(crate) barred_sig: Vec<i32>,
     pub(crate) leg_sig_a: i32,
     pub(crate) leg_sig_b: i32,
+    pub(crate) leg_heap: IndexedHeap,
+    pub(crate) leg_bfs_a: Vec<u32>,
+    pub(crate) leg_bfs_b: Vec<u32>,
+    pub(crate) leg_distinct_stamp: Vec<u32>,
+    pub(crate) leg_distinct_gen: u32,
 }
 
 impl PlanLegs {
@@ -239,13 +245,10 @@ impl<'a> Plan<'a> {
         }
         let turn_base = memo.turn_base.take().unwrap();
         let turn_of = memo.turn_of.take().unwrap();
+        let sc = super::plan_memo::PlanLegsScratch::take_or_init(&mut memo.legs_scratch, state, total, cell_count);
         let mut settlement_cell_flag = vec![0u8; cell_count];
         for &c in &self.world.settlement_cells {
             settlement_cell_flag[c as usize] = 1;
-        }
-        let mut dry_flag = vec![0u8; cell_count];
-        for c in 0..cell_count {
-            dry_flag[c] = if is_dry_land_cell(state, c as u32) { 1 } else { 0 };
         }
         // Barred steps, summed per cell they leave.
         let mut barred_sig = vec![0i32; cell_count];
@@ -256,31 +259,36 @@ impl<'a> Plan<'a> {
         self.legs = PlanLegs {
             lands,
             head_on_left,
-            leg_scratch_g: vec![0.0; total],
-            leg_scratch_prev: vec![0; total],
-            leg_scratch_stamp: vec![0; total],
+            leg_scratch_g: sc.leg_scratch_g,
+            leg_scratch_prev: sc.leg_scratch_prev,
+            leg_scratch_stamp: sc.leg_scratch_stamp,
             leg_gen: 0,
             leg_stats: String::new(),
-            he_dir_x: vec![f64::NAN; total],
-            he_dir_y: vec![0.0; total],
+            he_dir_x: sc.he_dir_x,
+            he_dir_y: sc.he_dir_y,
             turn_base,
             turn_of,
             settlement_cell_flag,
-            dry_flag,
-            heur_of: vec![0.0; cell_count],
-            heur_stamp: vec![0; cell_count],
+            dry_flag: sc.dry_flag,
+            heur_of: sc.heur_of,
+            heur_stamp: sc.heur_stamp,
             junctions_allowed: true,
             villages_passed_as_last_resort: false,
             villages_to_pass: JsSet::default(),
-            leg_touch_stamp: vec![0; cell_count],
-            goal_stamp: vec![0; cell_count],
-            goal_extra: vec![0.0; cell_count],
-            junction_stamp: vec![0; cell_count],
-            end_zone_stamp: vec![0; cell_count],
+            leg_touch_stamp: sc.leg_touch_stamp,
+            goal_stamp: sc.goal_stamp,
+            goal_extra: sc.goal_extra,
+            junction_stamp: sc.junction_stamp,
+            end_zone_stamp: sc.end_zone_stamp,
             leg_touched: Vec::new(),
             barred_sig,
             leg_sig_a: 0,
             leg_sig_b: 0,
+            leg_heap: sc.leg_heap,
+            leg_bfs_a: Vec::with_capacity(64),
+            leg_bfs_b: Vec::with_capacity(64),
+            leg_distinct_stamp: sc.leg_distinct_stamp,
+            leg_distinct_gen: 0,
         };
     }
 

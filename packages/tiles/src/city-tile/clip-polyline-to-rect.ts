@@ -20,7 +20,7 @@ function clipSegmentLiangBarsky(
   minY: number,
   maxX: number,
   maxY: number,
-): [Pt2, Pt2, boolean, boolean] | null {
+): [Pt2, Pt2, boolean, boolean, number] | null {
   const dx = bx - ax;
   const dy = by - ay;
   let t0 = 0;
@@ -75,7 +75,55 @@ function clipSegmentLiangBarsky(
     [ax + t1 * dx, ay + t1 * dy],
     t0 > 1e-6,
     t1 < 1 - 1e-6,
+    t0,
   ];
+}
+
+export interface ClippedPolylineRun {
+  pts: Pt2[];
+  /** Cumulative arc-length in tile units from `pts[0]` of the unclipped polyline to the start of this run. */
+  startDist: number;
+}
+
+export function clipPolylineToRectWithDistances(
+  pts: ReadonlyArray<Pt2>,
+  minX: number = CLIP_MIN,
+  minY: number = CLIP_MIN,
+  maxX: number = CLIP_MAX,
+  maxY: number = CLIP_MAX,
+): ClippedPolylineRun[] {
+  const runs: ClippedPolylineRun[] = [];
+  let current: Pt2[] = [];
+  let currentStartDist = 0;
+  let cumDist = 0;
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]!;
+    const b = pts[i + 1]!;
+    const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const clipped = clipSegmentLiangBarsky(a[0], a[1], b[0], b[1], minX, minY, maxX, maxY);
+    if (!clipped) {
+      if (current.length >= 2) runs.push({ pts: current, startDist: currentStartDist });
+      current = [];
+      cumDist += segLen;
+      continue;
+    }
+    const [p0, p1, clippedStart, clippedEnd, t0] = clipped;
+    if (clippedStart || current.length === 0) {
+      if (current.length >= 2) runs.push({ pts: current, startDist: currentStartDist });
+      currentStartDist = cumDist + t0 * segLen;
+      current = [p0, p1];
+    } else {
+      current.push(p1);
+    }
+    if (clippedEnd) {
+      if (current.length >= 2) runs.push({ pts: current, startDist: currentStartDist });
+      current = [];
+    }
+    cumDist += segLen;
+  }
+  if (current.length >= 2) runs.push({ pts: current, startDist: currentStartDist });
+  return runs;
 }
 
 export function clipPolylineToRect(
@@ -85,32 +133,7 @@ export function clipPolylineToRect(
   maxX: number = CLIP_MAX,
   maxY: number = CLIP_MAX,
 ): Pt2[][] {
-  const runs: Pt2[][] = [];
-  let current: Pt2[] = [];
-
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i]!;
-    const b = pts[i + 1]!;
-    const clipped = clipSegmentLiangBarsky(a[0], a[1], b[0], b[1], minX, minY, maxX, maxY);
-    if (!clipped) {
-      if (current.length >= 2) runs.push(current);
-      current = [];
-      continue;
-    }
-    const [p0, p1, clippedStart, clippedEnd] = clipped;
-    if (clippedStart || current.length === 0) {
-      if (current.length >= 2) runs.push(current);
-      current = [p0, p1];
-    } else {
-      current.push(p1);
-    }
-    if (clippedEnd) {
-      if (current.length >= 2) runs.push(current);
-      current = [];
-    }
-  }
-  if (current.length >= 2) runs.push(current);
-  return runs;
+  return clipPolylineToRectWithDistances(pts, minX, minY, maxX, maxY).map((r) => r.pts);
 }
 
 export function projectQuantizedPairs(
@@ -175,13 +198,16 @@ export function emptyCityLayers(): CityCompiledTileLayers {
   return {
     polygons: {
       'city-ground': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
+      'city-rail-ground': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
       'city-water': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
       'city-buildings': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
     },
     lines: {
       'city-streets': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
+      'city-rail-tracks': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
       'city-walls': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
       'city-details': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
+      'city-rail-details': { vertices: new Float32Array(0), indices: new Uint32Array(0) },
     },
     symbols: {
       'city-micro-labels': { vertices: new Float32Array(0), indices: new Uint32Array(0) },

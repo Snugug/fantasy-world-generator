@@ -4,6 +4,7 @@ import type { SubdivisionOverlaySources } from './build-share-overlay-geo-json-s
 import { buildVoronoiTopology } from './build-voronoi-topology.js';
 import { extractSmoothedRegionGraph } from './extract-smoothed-region-graph.js';
 import { flatCoordsToLine, type Point2D, type VoronoiTopology } from './group-rings-into-polygons.js';
+import { getLakeFillOwner } from './lake-fill-owner.js';
 import { deriveSeed, type WorldState } from '@fantasy-maps/core';
 
 /**
@@ -30,10 +31,14 @@ export function buildMunicipalityOverlaySources(
   for (const m of municipalities) muniById.set(m.id, m);
 
   const topo = prebuiltTopo ?? buildVoronoiTopology(state);
+  const fillOwner = getLakeFillOwner(state);
   const graph = extractSmoothedRegionGraph(
     state,
     topo,
-    (c) => (cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1 ? muniArr[c]! : 0),
+    (c) => {
+      const src = fillOwner[c]!;
+      return src >= 0 ? muniArr[src]! : 0;
+    },
     deriveSeed(meta.worldSeed, 'tiles:polities'),
   );
 
@@ -256,10 +261,14 @@ export function buildLandUseGeoJsonSource(
   }
 
   const topo = prebuiltTopo ?? buildVoronoiTopology(state);
+  const fillOwner = getLakeFillOwner(state);
   const luGraph = extractSmoothedRegionGraph(
     state,
     topo,
-    (c) => (cells.elevationMeters[c]! >= 0 && cells.waterbodyId[c] === -1 ? lu[c]! : 0),
+    (c) => {
+      const src = fillOwner[c]!;
+      return src >= 0 ? lu[src]! : 0;
+    },
     deriveSeed(meta.worldSeed, 'tiles:land-use'),
   );
 

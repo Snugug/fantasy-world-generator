@@ -2,6 +2,7 @@
 
 pub mod compute_cell_elevation_gradients;
 pub mod ground_candidates_of;
+pub mod ground_refresh;
 pub mod volcanic_relief;
 pub mod volcanic_relief_profiles;
 pub mod volcanic_relief_spec;

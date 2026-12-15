@@ -1,9 +1,0 @@
-export {
-  type RoadSurface, MAX_GRADE, SWITCHBACK_GRADE, RISE_AND_FALL_KM_PER_METER, BUILD_COST_PER_KM, GRADE_MIN_RUN_METERS,
-  GRADE_MAX_RUN_METERS, TRAIL_GRADE_FACTOR, TRAIL_ALTITUDE_FREE_METERS, TRAIL_ALTITUDE_SCALE_METERS, TRAIL_BIOME_FACTOR,
-  TRAIL_SUMMIT_FACTOR, TRAIL_SUB_SUMMIT_FACTOR, TRAIL_FORD_FACTOR, TRAIL_REUSE_FACTOR, BUILD_WETLAND_FACTOR, BUILD_FOREST_FACTOR,
-  RIVER_CROSSING_BASE_COST, RIVER_CROSSING_REFERENCE_PER_KM, RIVER_CROSSING_MAX_FLUX_RATIO, DELAUNAY_DETOUR_RATIO,
-  halfEdgeRiseFallMeters, halfEdgeGrade, switchbackFactor, roadEffectiveKm, isTrailForbiddenCell, trailCostPerMeter, buildCost,
-  type LandLink, EdgeSurfaces,
-} from './land-network/edge-surfaces.js';
-export { type LandNetwork, buildTrailWeb } from './land-network/build-trail-web.js';

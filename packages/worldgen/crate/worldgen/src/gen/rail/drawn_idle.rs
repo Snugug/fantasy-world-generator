@@ -120,10 +120,7 @@ pub fn drawn_idle_rail_stretches(
     };
     let all = adj_of(true);
     let no_rail = adj_of(false);
-    let mut done = vec![0u8; n];
-    let mut heap = MinHeap::new();
-    // Fills `hours` (Infinity: not reached) and `via` (the route taken into each place, by index) from place `from`.
-    let mut fastest = |adj: &Adjacency, from: usize, hours: &mut [f64], via: &mut [i32]| {
+    let fastest_with = |adj: &Adjacency, from: usize, hours: &mut [f64], via: &mut [i32], done: &mut [u8], heap: &mut MinHeap| {
         hours.fill(f64::INFINITY);
         done.fill(0);
         hours[from] = 0.0;
@@ -152,75 +149,81 @@ pub fn drawn_idle_rail_stretches(
             u = heap.pop_id();
         }
     };
-    // `Set<Route>`: by the route objects' identity.
-    let mut used: FxHashSet<*const Route> = FxHashSet::default();
     let mut by_source: JsMap<i64, Vec<i64>> = js_map();
     for (a, b) in pairs {
         by_source.entry(a).or_default().push(b);
     }
-    let mut with_hours = vec![0.0f64; n];
-    let mut with_via = vec![0i32; n];
-    let mut without_hours = vec![0.0f64; n];
-    let mut without_via = vec![0i32; n];
-    // The route a step back from `at` came in by, and the place before it.
     let step_back = |at: usize, k: usize| -> usize {
-        if from_place[k] == at {
-            to_place[k]
-        } else {
-            from_place[k]
-        }
+        if from_place[k] == at { to_place[k] } else { from_place[k] }
     };
-    for (a_id, targets) in by_source.iter() {
-        if used.len() == rail_count {
-            break;
-        }
-        // A place no route joins reaches nothing.
-        let Some(&a) = place_of.get(a_id) else { continue };
-        fastest(&all, a, &mut with_hours, &mut with_via);
+    let is_rail: Vec<bool> = usable.iter().map(|r| r.medium == RouteMedium::Rail).collect();
+    let sources: Vec<(usize, Vec<usize>)> = by_source
+        .iter()
+        .filter_map(|(a_id, targets)| {
+            let &a = place_of.get(a_id)?;
+            let ts: Vec<usize> = targets.iter().filter_map(|b_id| place_of.get(b_id).copied()).collect();
+            Some((a, ts))
+        })
+        .collect();
+    let eval_source = |(with_h, with_v, without_h, without_v, done, heap): &mut (Vec<f64>, Vec<i32>, Vec<f64>, Vec<i32>, Vec<u8>, MinHeap),
+                       (a, targets): &(usize, Vec<usize>)|
+     -> Vec<usize> {
+        let a = *a;
+        fastest_with(&all, a, with_h, with_v, done, heap);
         let mut ran_no_rail = false;
-        for b_id in targets {
-            let Some(&b) = place_of.get(b_id) else { continue };
-            let h = with_hours[b];
+        let mut local_used: Vec<usize> = Vec::new();
+        for &b in targets {
+            let h = with_h[b];
             if h == f64::INFINITY {
                 continue;
             }
-            let mut has_new_rail = false;
+            let mut has_rail = false;
             let mut at = b;
             let mut guard = 0;
             while at != a && guard < 10_000 {
-                let k = with_via[at] as usize;
-                if usable[k].medium == RouteMedium::Rail && !used.contains(&(usable[k] as *const Route)) {
-                    has_new_rail = true;
+                let k = with_v[at] as usize;
+                if is_rail[k] {
+                    has_rail = true;
                     break;
                 }
                 at = step_back(at, k);
                 guard += 1;
             }
-            if !has_new_rail {
+            if !has_rail {
                 continue;
             }
             if !ran_no_rail {
-                fastest(&no_rail, a, &mut without_hours, &mut without_via);
+                fastest_with(&no_rail, a, without_h, without_v, done, heap);
                 ran_no_rail = true;
             }
-            if !(h < without_hours[b] - 1e-9) {
+            if !(h < without_h[b] - 1e-9) {
                 continue;
             }
             let mut at = b;
             let mut guard = 0;
             while at != a && guard < 10_000 {
-                let k = with_via[at] as usize;
-                if usable[k].medium == RouteMedium::Rail {
-                    used.insert(usable[k] as *const Route);
+                let k = with_v[at] as usize;
+                if is_rail[k] {
+                    local_used.push(k);
                 }
                 at = step_back(at, k);
                 guard += 1;
             }
         }
+        local_used
+    };
+    let make_sc = || (vec![0.0f64; n], vec![0i32; n], vec![0.0f64; n], vec![0i32; n], vec![0u8; n], MinHeap::new());
+    let mut sc = make_sc();
+    let used_batches: Vec<Vec<usize>> = sources.iter().map(|s| eval_source(&mut sc, s)).collect();
+    let mut used_idx = vec![false; usable.len()];
+    for batch in used_batches {
+        for k in batch {
+            used_idx[k] = true;
+        }
     }
     let mut idle: JsSet<String> = js_set();
-    for r in &usable {
-        if r.medium == RouteMedium::Rail && !used.contains(&(*r as *const Route)) {
+    for (k, r) in usable.iter().enumerate() {
+        if is_rail[k] && !used_idx[k] {
             idle.insert(format!(
                 "{}:{}",
                 r.from_settlement_id.min(r.to_settlement_id),

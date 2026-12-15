@@ -103,6 +103,15 @@ export const LEVEL_CROSSING_LINE_KIND = { arterial: 30, secondary: 31, alley: 32
 
 export const CROSSING_RAILS_LINE_KIND = 34;
 
+/** City line kind of a dead-end railway buffer stop crossbar (renderer city-line-fragment-glsl.ts). */
+export const BUFFER_STOP_LINE_KIND = 40;
+/** Diverging/crossing track segment overlapping a base track: ballast + steel rails only (no conflicting sleepers). */
+export const SWITCH_RAILS_LINE_KIND = 41;
+/** Unified perpendicular switch timber (bearer) spanning across overlapping tracks in Pass 5. */
+export const SWITCH_TIMBER_LINE_KIND = 42;
+/** Check rail (guard rail) opposite a rail-crossing frog in Pass 6. */
+export const CHECK_RAIL_LINE_KIND = 43;
+
 /** A bridge's line is this much wider than its deck: the shadow it casts beside it. */
 export const RAIL_BRIDGE_SHADOW_SCALE = 1.25;
 
@@ -123,21 +132,31 @@ export function stationTracksApartZoom(latDeg: number, planetRadiusM: number): n
 /** Straight running line beyond a throat end before lines part (metres). */
 export const THROAT_LEAD_M = 60;
 
+/** Physical switch heel beyond each throat end where the track leaves strictly tangent to the station axis (metres). */
+export const THROAT_SWITCH_HEEL_M = 10;
+
 /** Shortest curve over which a line swings from the station axis to its own heading (metres). */
 export const THROAT_BEND_MIN_M = 320;
 
 /** Which throat end a point is drawn to: +1 the `a` end, -1 the `b` end. */
-function throatSideOf(st: StationThroat, dx: number, dy: number): 1 | -1 {
+function throatSideOf(st: StationThroat, dx: number, dy: number, forcedSide: 1 | -1 | 0 = 0): 1 | -1 {
+  if (forcedSide === 1 && st.la > 0) return 1;
+  if (forcedSide === -1 && st.lb > 0) return -1;
   if (st.la > 0 && st.lb > 0) return dx * st.ux + dy * st.uy >= 0 ? 1 : -1;
   return st.la > 0 ? 1 : -1;
 }
 
-export function mapOntoStationAxis(st: StationThroat, x: number, y: number): Pt2 {
+/** Throat radius (`la` or `lb`) for the side `(dx, dy)` belongs to. */
+export function throatEndRadius(st: StationThroat, dx: number, dy: number, forcedSide: 1 | -1 | 0 = 0): number {
+  return throatSideOf(st, dx, dy, forcedSide) > 0 ? st.la : st.lb;
+}
+
+export function mapOntoStationAxis(st: StationThroat, x: number, y: number, forcedSide: 1 | -1 | 0 = 0): Pt2 {
   const dx = x - st.hx;
   const dy = y - st.hy;
   const r = Math.hypot(dx, dy);
   if (r >= st.reach || r === 0) return [x, y];
-  const side = throatSideOf(st, dx, dy);
+  const side = throatSideOf(st, dx, dy, forcedSide);
   const ex = st.ux * side;
   const ey = st.uy * side;
   const inner = (side > 0 ? st.la : st.lb) + st.lead;
@@ -151,10 +170,10 @@ export function mapOntoStationAxis(st: StationThroat, x: number, y: number): Pt2
 }
 
 /** Between the throat ends: where the station's own tracks are drawn. */
-function insideThroat(st: StationThroat, p: Pt2): boolean {
+function insideThroat(st: StationThroat, p: Pt2, forcedSide: 1 | -1 | 0 = 0): boolean {
   const dx = p[0] - st.hx;
   const dy = p[1] - st.hy;
-  const len = throatSideOf(st, dx, dy) > 0 ? st.la : st.lb;
+  const len = throatEndRadius(st, dx, dy, forcedSide);
   return dx * dx + dy * dy < len * len;
 }
 
@@ -164,7 +183,15 @@ function insideThroat(st: StationThroat, p: Pt2): boolean {
  * the axis).
  */
 export function subdivideAboutStation(pts: ReadonlyArray<Pt2>, st: StationThroat, step: number): Pt2[] {
-  const radii = [st.la, st.la + st.lead, st.lb, st.lb + st.lead].filter((r, i, all) => r > 0 && all.indexOf(r) === i);
+  const heel = Math.min(st.lead * 0.25, (st.lead / THROAT_LEAD_M) * THROAT_SWITCH_HEEL_M);
+  const radii = [
+    st.la,
+    st.la > 0 ? st.la + heel : 0,
+    st.la + st.lead,
+    st.lb,
+    st.lb > 0 ? st.lb + heel : 0,
+    st.lb + st.lead,
+  ].filter((r, i, all) => r > 0 && all.indexOf(r) === i);
   const out: Pt2[] = [[pts[0]![0], pts[0]![1]]];
   const ts: number[] = [];
   for (let i = 0; i + 1 < pts.length; i++) {
@@ -202,13 +229,19 @@ export function subdivideAboutStation(pts: ReadonlyArray<Pt2>, st: StationThroat
  * A run split at the station's throat edge: the parts outside it and (when `inside` is given) the
  * parts between the throat ends, each ending exactly at the edge, so the two join end to end.
  */
-export function splitAtThroat(pts: ReadonlyArray<Pt2>, st: StationThroat, outside: Pt2[][], inside: Pt2[][] | null): void {
+export function splitAtThroat(
+  pts: ReadonlyArray<Pt2>,
+  st: StationThroat,
+  outside: Pt2[][],
+  inside: Pt2[][] | null,
+  forcedSide: 1 | -1 | 0 = 0,
+): void {
   let cur: Pt2[] = [];
   const push = (p: Pt2): void => {
     const prev = cur[cur.length - 1];
     if (!prev || Math.abs(p[0] - prev[0]) + Math.abs(p[1] - prev[1]) > 1e-6) cur.push(p);
   };
-  let prevIn = insideThroat(st, pts[0]!);
+  let prevIn = insideThroat(st, pts[0]!, forcedSide);
   const flush = (): void => {
     const into = prevIn ? inside : outside;
     if (into && cur.length >= 2) into.push(cur);
@@ -217,14 +250,14 @@ export function splitAtThroat(pts: ReadonlyArray<Pt2>, st: StationThroat, outsid
   if (!prevIn || inside) push(pts[0]!);
   for (let i = 1; i < pts.length; i++) {
     const q = pts[i]!;
-    const qIn = insideThroat(st, q);
+    const qIn = insideThroat(st, q, forcedSide);
     if (qIn !== prevIn) {
       // The edge, bisected; the end of the bracket outside the throat.
       let lo: Pt2 = pts[i - 1]!;
       let hi: Pt2 = q;
       for (let k = 0; k < 40; k++) {
         const mid: Pt2 = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
-        if (insideThroat(st, mid) === prevIn) lo = mid;
+        if (insideThroat(st, mid, forcedSide) === prevIn) lo = mid;
         else hi = mid;
       }
       const edge = prevIn ? hi : lo;

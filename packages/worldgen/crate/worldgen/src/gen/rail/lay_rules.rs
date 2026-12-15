@@ -3,18 +3,20 @@
 //! The rules a stretch is laid by, and the chord between two of its stations.
 
 use std::cell::RefCell;
-use std::fmt::Write as _;
-use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::WorldState;
 use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::{det_acos, det_cos};
+use crate::gen::det_math::det_cos;
+use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
+pub use crate::gen::rail::lay_cand_key::{key_lt, offset_point, turn_at, unit_local, Cand, CandKey, Layers};
 use crate::gen::rail::lay_layers::{GateSteps, GateStepsKey};
 use crate::gen::rail::step_ground::{elevation_penalty_of, step_static_multiplier};
 use crate::gen::rail_economics::{tunnel_cap_meters, tunnel_cost_factor, RAIL_ECONOMICS};
-use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
+use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
+use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
+use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
 use fmg_js::{max, min};
 
 /// `LayRules`: rules the layer needs from the planner.
@@ -47,8 +49,9 @@ pub struct LayRules {
 
 impl LayRules {
     /// `staticMultiplier(cell, highestMeters)`: multiplier of open line in one cell whose highest ground is `highest_meters`.
-    pub fn static_multiplier(&self, state: &WorldState, c: u32, highest: f64) -> f64 {
-        step_static_multiplier(state, c, c, self.river_threshold, elevation_penalty_of(highest))
+    #[inline]
+    pub fn static_multiplier(&self, state: &WorldState, c: u32, highest: f64, in_river: bool) -> f64 {
+        step_static_multiplier(state, c, c, self.river_threshold, elevation_penalty_of(highest), in_river)
     }
 
     fn tunneller(&self, state: &WorldState, c: u32) -> bool {
@@ -137,6 +140,11 @@ pub struct Chord {
     pub tunnel_from: f64,
     pub tunnel_to: f64,
     pub tunnel_meters: f64,
+    /// Surface hydrographic exposure along this chord (rivers, longitudinal immersion, ocean/lake).
+    pub river_wet_meters: f64,
+    pub river_parallel_meters: f64,
+    pub river_crossings: u16,
+    pub ocean_lake_meters: f64,
 }
 
 /// `chordCache.get(state)`: chords by `${lowKey}|${highKey}` (see `CandKey`), the pair ordered as
@@ -145,17 +153,85 @@ pub struct Chord {
 /// lay_layers::LaidGround) and cleared by `forget_laid_ground`.
 pub type ChordCache = FxHashMap<(CandKey, CandKey), Chord>;
 
+/// Read-only parameters `read_chord` needs from `LayRules` (`Copy + Send + Sync`).
+#[derive(Clone, Copy, Debug)]
+pub struct ReadChordParams {
+    pub earthworks_meters: f64,
+    pub ruling_gradient: f64,
+    pub tunnel_grade: Option<f64>,
+}
+
+impl ReadChordParams {
+    #[inline]
+    pub fn from_rules(rules: &LayRules) -> Self {
+        Self {
+            earthworks_meters: rules.earthworks_meters,
+            ruling_gradient: rules.ruling_gradient,
+            tunnel_grade: rules.tunnel_grade,
+        }
+    }
+}
+
 /// `readChord`.
-pub fn read_chord(state: &WorldState, tg: &TerrainGround, rules: &LayRules, h: &mut Vec<f64>, lon0: f64, lat0: f64, lon1: f64, lat1: f64) -> Chord {
+#[allow(clippy::too_many_arguments)]
+pub fn read_chord(
+    state: &WorldState,
+    tg: &TerrainGround,
+    rules: &LayRules,
+    river_idx: &RiverCrossingIndex,
+    lake_idx: &LakePolygonIndex,
+    dry_idx: &RenderedDryLandIndex,
+    check_hydro: bool,
+    h: &mut Vec<f64>,
+    lon0: f64,
+    lat0: f64,
+    lon1: f64,
+    lat1: f64,
+) -> Chord {
+    read_chord_with(
+        state,
+        tg,
+        ReadChordParams::from_rules(rules),
+        river_idx,
+        lake_idx,
+        dry_idx,
+        check_hydro,
+        h,
+        lon0,
+        lat0,
+        lon1,
+        lat1,
+    )
+}
+
+/// Thread-safe (`Sync`) core of `read_chord` for parallel batch chord evaluation.
+#[allow(clippy::too_many_arguments)]
+pub fn read_chord_with(
+    state: &WorldState,
+    tg: &TerrainGround,
+    rules: ReadChordParams,
+    river_idx: &RiverCrossingIndex,
+    lake_idx: &LakePolygonIndex,
+    dry_idx: &RenderedDryLandIndex,
+    check_hydro: bool,
+    h: &mut Vec<f64>,
+    lon0: f64,
+    lat0: f64,
+    lon1: f64,
+    lat1: f64,
+) -> Chord {
     let length_meters = haversine_meters(lon0, lat0, lon1, lat1, state.meta.planet_radius_meters);
     let nf = max(1.0, (length_meters / SAMPLE_METERS).ceil());
     let n = nf as usize;
     let spacing = length_meters / nf;
     h.clear();
     h.resize(n + 1, 0.0);
+    let mut sampler = ground_sampler(tg, state);
+    let d_lon = lon1 - lon0;
+    let d_lat = lat1 - lat0;
     for i in 0..=n {
         let t = i as f64 / nf;
-        h[i] = max(0.0, ground_elevation_at(tg, state, lon0 + (lon1 - lon0) * t, lat0 + (lat1 - lat0) * t));
+        h[i] = max(0.0, sampler.sample(lon0 + d_lon * t, lat0 + d_lat * t));
     }
     let mut climb_meters = 0.0;
     let mut highest_meters = h[0];
@@ -213,221 +289,59 @@ pub fn read_chord(state: &WorldState, tg: &TerrainGround, rules: &LayRules, h: &
             }
         }
     }
-    Chord { length_meters, climb_meters, sustained_grade, highest_meters, tunnel_from, tunnel_to, tunnel_meters }
-}
-
-/// A candidate's `key` string, kept structured: each variant prints as the TS template did.
-/// Equality/hash are those of the printed string (numbers compare as JS prints them: -0 = 0,
-/// NaN = NaN); ordering (`key_lt`) prints both keys and compares the strings, as JS `<` does.
-#[derive(Clone, Copy, Debug)]
-pub enum CandKey {
-    /// `s${cell}`: a station.
-    Station(u32),
-    /// `${tag}${n}:${lon}:${lat}`: a throat end (`t`/`u`, n = cell), a slid gate (`r`, n = layer) or a smoothed gate (`s`, n = layer).
-    Point { tag: u8, n: u32, lon: f64, lat: f64 },
-    /// `g${lo}_${hi}_${j}`: a gate point.
-    Gate { lo: u32, hi: u32, j: u32 },
-    /// `m${lo}_${hi}`: the midpoint where two cells share no edge.
-    Mid { lo: u32, hi: u32 },
-}
-
-fn canon(x: f64) -> u64 {
-    if x == 0.0 {
-        0
-    } else if x.is_nan() {
-        f64::NAN.to_bits()
-    } else {
-        x.to_bits()
-    }
-}
-
-impl PartialEq for CandKey {
-    fn eq(&self, other: &Self) -> bool {
-        use CandKey::*;
-        match (*self, *other) {
-            (Station(a), Station(b)) => a == b,
-            (Point { tag: t0, n: n0, lon: x0, lat: y0 }, Point { tag: t1, n: n1, lon: x1, lat: y1 }) => {
-                t0 == t1 && n0 == n1 && canon(x0) == canon(x1) && canon(y0) == canon(y1)
-            }
-            (Gate { lo: a, hi: b, j: c }, Gate { lo: d, hi: e, j: f }) => a == d && b == e && c == f,
-            (Mid { lo: a, hi: b }, Mid { lo: c, hi: d }) => a == c && b == d,
-            _ => false,
-        }
-    }
-}
-impl Eq for CandKey {}
-
-impl Hash for CandKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        match *self {
-            CandKey::Station(c) => {
-                0u8.hash(state);
-                c.hash(state);
-            }
-            CandKey::Point { tag, n, lon, lat } => {
-                1u8.hash(state);
-                tag.hash(state);
-                n.hash(state);
-                canon(lon).hash(state);
-                canon(lat).hash(state);
-            }
-            CandKey::Gate { lo, hi, j } => {
-                2u8.hash(state);
-                lo.hash(state);
-                hi.hash(state);
-                j.hash(state);
-            }
-            CandKey::Mid { lo, hi } => {
-                3u8.hash(state);
-                lo.hash(state);
-                hi.hash(state);
+    let mut river_wet_meters = 0.0;
+    let mut river_parallel_meters = 0.0;
+    let mut river_crossings = 0u16;
+    let mut ocean_lake_meters = 0.0;
+    if check_hydro {
+        let p0 = [lon0, lat0];
+        let p1 = [lon1, lat1];
+        let has_hydro = river_idx.seg_bbox_hits_hydro(p0, p1, 0.0, 10.0);
+        let has_lake = lake_idx.bbox_hits_any_lake(p0, p1);
+        let check_ocean = lowest_meters <= 15.0 && dry_idx.bbox_may_have_water(p0, p1);
+        if has_hydro || has_lake || check_ocean {
+            let cos_lat = det_cos(((lat0 + lat1) * 0.5) * std::f64::consts::PI / 180.0).max(0.15);
+            let u_dir = unit_local(lon0, lat0, lon1, lat1, cos_lat);
+            let r_steps = 2usize;
+            let step_m = length_meters * 0.5;
+            let mut in_river = false;
+            for s in 1..r_steps {
+                let t = s as f64 / r_steps as f64;
+                let lon = lon0 + (lon1 - lon0) * t;
+                let lat = lat0 + (lat1 - lat0) * t;
+                let rv_hit = if has_hydro { river_idx.query_river_water(lon, lat, 0.0, 10.0) } else { None };
+                if let Some(hit) = rv_hit {
+                    river_wet_meters += step_m;
+                    let par = (u_dir[0] * hit.tangent[0] + u_dir[1] * hit.tangent[1]).abs();
+                    if par > 0.65 {
+                        river_parallel_meters += step_m;
+                    }
+                    if !in_river {
+                        in_river = true;
+                        river_crossings = river_crossings.saturating_add(1);
+                    }
+                } else {
+                    in_river = false;
+                    if (has_lake && lake_idx.point_in_any_lake(lon, lat))
+                        || (check_ocean && !dry_idx.is_dry_land(lon, lat))
+                    {
+                        ocean_lake_meters += step_m;
+                    }
+                }
             }
         }
     }
-}
-
-impl CandKey {
-    /// The key's first character (`key.charCodeAt(0)`, `key.startsWith(..)`).
-    pub fn first_char(&self) -> u8 {
-        match *self {
-            CandKey::Station(_) => b's',
-            CandKey::Point { tag, .. } => tag,
-            CandKey::Gate { .. } => b'g',
-            CandKey::Mid { .. } => b'm',
-        }
+    Chord {
+        length_meters,
+        climb_meters,
+        sustained_grade,
+        highest_meters,
+        tunnel_from,
+        tunnel_to,
+        tunnel_meters,
+        river_wet_meters,
+        river_parallel_meters,
+        river_crossings,
+        ocean_lake_meters,
     }
-
-    /// Writes the TS key string into `buf` (cleared first).
-    pub fn write_to(&self, buf: &mut String) {
-        buf.clear();
-        match *self {
-            CandKey::Station(c) => {
-                let _ = write!(buf, "s{c}");
-            }
-            CandKey::Point { tag, n, lon, lat } => {
-                buf.push(tag as char);
-                let _ = write!(buf, "{n}:{}:{}", fmg_js::num::number_to_string(lon), fmg_js::num::number_to_string(lat));
-            }
-            CandKey::Gate { lo, hi, j } => {
-                let _ = write!(buf, "g{lo}_{hi}_{j}");
-            }
-            CandKey::Mid { lo, hi } => {
-                let _ = write!(buf, "m{lo}_{hi}");
-            }
-        }
-    }
-}
-
-/// A key without a number to print as JS prints a float (`s`, `g`, `m` keys), written into `buf`
-/// as its TS string; its length, or None for a point key.
-fn int_key_bytes(k: &CandKey, buf: &mut [u8; 40]) -> Option<usize> {
-    fn put(buf: &mut [u8; 40], at: &mut usize, mut x: u32) {
-        let mut tmp = [0u8; 10];
-        let mut n = 0;
-        loop {
-            tmp[n] = b'0' + (x % 10) as u8;
-            n += 1;
-            x /= 10;
-            if x == 0 {
-                break;
-            }
-        }
-        while n > 0 {
-            n -= 1;
-            buf[*at] = tmp[n];
-            *at += 1;
-        }
-    }
-    let mut at = 1;
-    match *k {
-        CandKey::Station(c) => {
-            buf[0] = b's';
-            put(buf, &mut at, c);
-        }
-        CandKey::Gate { lo, hi, j } => {
-            buf[0] = b'g';
-            put(buf, &mut at, lo);
-            buf[at] = b'_';
-            at += 1;
-            put(buf, &mut at, hi);
-            buf[at] = b'_';
-            at += 1;
-            put(buf, &mut at, j);
-        }
-        CandKey::Mid { lo, hi } => {
-            buf[0] = b'm';
-            put(buf, &mut at, lo);
-            buf[at] = b'_';
-            at += 1;
-            put(buf, &mut at, hi);
-        }
-        CandKey::Point { .. } => return None,
-    }
-    Some(at)
-}
-
-/// JS `a.key < b.key` (keys are ASCII: byte order is UTF-16 code-unit order). `bufs` are scratch.
-pub fn key_lt(a: &CandKey, b: &CandKey, bufs: &mut (String, String)) -> bool {
-    let (fa, fb) = (a.first_char(), b.first_char());
-    if fa != fb {
-        return fa < fb;
-    }
-    // Keys of whole numbers only: the same bytes, written without a formatter.
-    let mut ba = [0u8; 40];
-    let mut bb = [0u8; 40];
-    if let (Some(la), Some(lb)) = (int_key_bytes(a, &mut ba), int_key_bytes(b, &mut bb)) {
-        return ba[..la] < bb[..lb];
-    }
-    a.write_to(&mut bufs.0);
-    b.write_to(&mut bufs.1);
-    bufs.0.as_bytes() < bufs.1.as_bytes()
-}
-
-/// `Cand`: a candidate point of the line: where it may cross a gate (or a fixed point: a station, a throat end).
-/// `id` numbers the candidate objects of one layStretch call (the TS keys its per-stretch chord memo by object).
-#[derive(Clone, Copy, Debug)]
-pub struct Cand {
-    pub lon: f64,
-    pub lat: f64,
-    pub key: CandKey,
-    pub id: u32,
-}
-
-/// `Layers`: the chain's points: fixed ends, throats, and the candidates on every gate.
-#[derive(Clone, Debug)]
-pub struct Layers {
-    pub cands: Vec<Vec<Cand>>,
-    /// Cell the chords from layer i to layer i+1 lie in.
-    pub cell_of: Vec<u32>,
-    /// Whether the first / last chord is a station throat (straight along the station's axis).
-    pub throat_start: bool,
-    pub throat_end: bool,
-}
-
-/// `unitLocal`.
-pub fn unit_local(lon0: f64, lat0: f64, lon1: f64, lat1: f64, cos_lat: f64) -> [f64; 2] {
-    let dx = (lon1 - lon0) * cos_lat;
-    let dy = lat1 - lat0;
-    let len = (dx * dx + dy * dy).sqrt();
-    if len > 0.0 {
-        [dx / len, dy / len]
-    } else {
-        [0.0, 0.0]
-    }
-}
-
-/// `turnAt`: turn at b between a→b and b→c, radians.
-pub fn turn_at(a: &Cand, b: &Cand, c: &Cand) -> f64 {
-    let cos_lat = det_cos((b.lat * std::f64::consts::PI) / 180.0);
-    let u = unit_local(a.lon, a.lat, b.lon, b.lat, cos_lat);
-    let v = unit_local(b.lon, b.lat, c.lon, c.lat, cos_lat);
-    let d = u[0] * v[0] + u[1] * v[1];
-    det_acos(max(-1.0, min(1.0, d)))
-}
-
-/// `offsetPoint`: a point `meters` from (lon, lat) along a (lon, lat)-space direction scaled to local metres.
-pub fn offset_point(state: &WorldState, lon: f64, lat: f64, dir: [f64; 2], meters: f64) -> [f64; 2] {
-    let deg_per_meter = 180.0 / (std::f64::consts::PI * state.meta.planet_radius_meters);
-    let cos_lat = det_cos((lat * std::f64::consts::PI) / 180.0);
-    [lon + (dir[0] * meters * deg_per_meter) / max(1e-6, cos_lat), lat + dir[1] * meters * deg_per_meter]
 }

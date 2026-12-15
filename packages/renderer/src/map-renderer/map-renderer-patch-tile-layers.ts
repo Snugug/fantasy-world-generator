@@ -1,7 +1,7 @@
 // `mapRendererInitSharedGpuResources`, `mapRendererGetOrCompileProgram`, `mapRendererCompileActiveStyle`, `mapRendererGetUniformLocationCached`, `mapRendererPatchTileLayers`, `mapRendererUploadGlyphAtlas`.
 import { getDefaultShadersForPrimitive, POSTPROCESS_PASSTHROUGH_FRAGMENT_GLSL, POSTPROCESS_VERTEX_GLSL } from '../default-shaders.js';
 import { compileGuardedProgram } from '../shader-compiler.js';
-import type { ShaderDiagnostic } from '../style-spec.js';
+import type { PostProcessPassSpec, ShaderDiagnostic, StyleLayerSpec } from '../style-spec.js';
 import { tileKey } from '../tile-cache.js';
 import { extractSymbolBoxes, type GlyphAtlasUpload, type GpuMeshEntry, type RawIndexedBuffers } from './extract-symbol-boxes.js';
 import type { MapRenderer } from './map-renderer.js';
@@ -46,13 +46,50 @@ export function mapRendererGetOrCompileProgram(self: MapRenderer, passId: string
   return { program: res.program, diagnostic: res.diagnostic };
 }
 
+/** Lazily compiles a single deferred layer shader program on first use. */
+export function mapRendererEnsureLayerProgram(self: MapRenderer, layer: StyleLayerSpec): WebGLProgram {
+  const existing = self.layerPrograms.get(layer.id);
+  if (existing) return existing;
+  const defaults = getDefaultShadersForPrimitive(layer.primitive);
+  const res = self.getOrCompileProgram(
+    layer.id,
+    layer.vertexShader ?? defaults.vertex,
+    layer.fragmentShader ?? defaults.fragment,
+    defaults.vertex,
+    defaults.fragment,
+  );
+  self.layerPrograms.set(layer.id, res.program);
+  return res.program;
+}
+
+/** Lazily compiles a single deferred post-process pass program on first use. */
+export function mapRendererEnsurePostProgram(self: MapRenderer, pass: PostProcessPassSpec): WebGLProgram {
+  const existing = self.postPrograms.get(pass.id);
+  if (existing) return existing;
+  const res = self.getOrCompileProgram(
+    pass.id,
+    POSTPROCESS_VERTEX_GLSL,
+    pass.fragmentShader,
+    POSTPROCESS_VERTEX_GLSL,
+    POSTPROCESS_PASSTHROUGH_FRAGMENT_GLSL,
+  );
+  self.postPrograms.set(pass.id, res.program);
+  return res.program;
+}
+
 /** `MapRenderer.compileActiveStyle`. */
 export function mapRendererCompileActiveStyle(self: MapRenderer): ShaderDiagnostic[] {
   self.layerPrograms.clear();
   self.postPrograms.clear();
 
   const diagnostics: ShaderDiagnostic[] = [];
+  const eagerAll = Boolean(self.options.onShaderDiagnostics);
   for (const layer of self.style.layers) {
+    // Defer hidden overlays and z7+ street-level city shaders until first drawn unless a shader
+    // diagnostic listener requested eager validation of every pass.
+    if (!eagerAll && (layer.visible === false || (layer.minZoom !== undefined && layer.minZoom >= 6.5))) {
+      continue;
+    }
     const defaults = getDefaultShadersForPrimitive(layer.primitive);
     const res = self.getOrCompileProgram(
       layer.id,
@@ -66,6 +103,7 @@ export function mapRendererCompileActiveStyle(self: MapRenderer): ShaderDiagnost
   }
 
   for (const pass of self.style.postProcess ?? []) {
+    if (!eagerAll && pass.enabled === false) continue;
     const res = self.getOrCompileProgram(
       pass.id,
       POSTPROCESS_VERTEX_GLSL,

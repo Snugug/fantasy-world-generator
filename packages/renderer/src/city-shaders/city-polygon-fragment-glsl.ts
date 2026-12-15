@@ -6,7 +6,7 @@ precision highp float;
 uniform float u_themeMode;
 uniform float u_pxPerMeter;
 in vec4 v_meta;
-in vec2 v_tilePos;
+in vec2 v_worldPos;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 
@@ -32,9 +32,10 @@ void main() {
     col = blockCol * (0.97 + fidHash * 0.06);
     alpha = 0.38;
   } else if (role == 2) {
-    // Paved plaza flagstone texture (derivative-antialiased so it resolves cleanly without zoom fade)
-    float pFreq = max(fwidth(v_tilePos.x * 0.18), fwidth(v_tilePos.y * 0.18));
-    float pGrid = smoothstep(0.92, 1.0, max(abs(fract(v_tilePos.x * 0.18) - 0.5), abs(fract(v_tilePos.y * 0.18) - 0.5)) * 2.0);
+    // Paved plaza flagstone texture (zoom-invariant world-space grid, integer-periodic on 4096 z14 units)
+    vec2 pGridPos = v_worldPos * 0.1875;
+    float pFreq = max(fwidth(pGridPos.x), fwidth(pGridPos.y));
+    float pGrid = smoothstep(0.92, 1.0, max(abs(fract(pGridPos.x) - 0.5), abs(fract(pGridPos.y) - 0.5)) * 2.0);
     col = mix(plaza, plaza * 0.90, pGrid * (1.0 - smoothstep(0.20, 0.55, pFreq)) * 0.45);
     alpha = 0.88;
   } else if (role == 3) {
@@ -50,9 +51,10 @@ void main() {
     col = mix(flora, accent, 0.14);
     alpha = 0.56;
   } else if (role == 5) {
-    // Arable field parcel: tone-varied crop/fallow palette (wheat gold, spring green, ploughed loam, barley straw) + anti-aliased furrows
-    float fFreq = fwidth((v_tilePos.x + v_tilePos.y) * 0.45);
-    float furrow = 0.5 + 0.5 * sin((v_tilePos.x + v_tilePos.y) * 0.45);
+    // Arable field parcel: tone-varied crop/fallow palette + zoom-invariant periodic furrows
+    float furrowPhase = (v_worldPos.x + v_worldPos.y) * (288.0 * 6.28318530718 / 4096.0);
+    float fFreq = fwidth(furrowPhase);
+    float furrow = 0.5 + 0.5 * sin(furrowPhase);
     vec3 cropCol = vec3(0.79, 0.72, 0.44);
     if (tone >= 0.5 && tone < 1.5) cropCol = mix(flora, vec3(0.62, 0.75, 0.42), 0.55);
     else if (tone >= 1.5 && tone < 2.5) cropCol = mix(ground, vec3(0.66, 0.55, 0.38), 0.52);
@@ -146,7 +148,7 @@ void main() {
     alpha = 0.98;
   } else if (role == 43) {
     // Ancient bleached precursor ruin masonry: high-contrast pale weathered limestone with subtle moss flecks
-    float moss = smoothstep(0.62, 0.96, fract(sin(dot(floor(v_tilePos * 0.22), vec2(12.9898, 78.233))) * 43758.5453));
+    float moss = smoothstep(0.62, 0.96, fract(sin(dot(floor(v_worldPos * 0.25), vec2(12.9898, 78.233))) * 43758.5453));
     vec3 limestone = vec3(0.84, 0.81, 0.74);
     vec3 rubble = vec3(0.71, 0.68, 0.61);
     if (tone < 0.5) {
@@ -164,13 +166,13 @@ void main() {
     }
   } else if (role == 44) {
     // Grazing pasture / meadow: lush soft pasture green with delicate organic grass mottling
-    float grassMottle = fract(sin(dot(floor(v_tilePos * 0.14), vec2(12.9898, 78.233))) * 43758.5453);
+    float grassMottle = fract(sin(dot(floor(v_worldPos * 0.125), vec2(12.9898, 78.233))) * 43758.5453);
     vec3 meadow = mix(flora, vec3(0.64, 0.79, 0.46), 0.52);
     col = meadow * (0.94 + (fidHash * 0.06 + grassMottle * 0.05));
     alpha = 0.58;
   } else if (role == 45) {
     // Orchard / vineyard / tea grove: cultivated warm ground with crisp derivative-antialiased canopy/vine dots
-    vec2 gPos = v_tilePos * 0.24;
+    vec2 gPos = v_worldPos * 0.25;
     float gFreq = max(fwidth(gPos.x), fwidth(gPos.y));
     vec2 cellUv = fract(gPos) - 0.5;
     float dotMask = (1.0 - smoothstep(0.20, 0.34, length(cellUv))) * (1.0 - smoothstep(0.28, 0.65, gFreq));
@@ -180,15 +182,17 @@ void main() {
     alpha = 0.64;
   } else if (role == 46) {
     // Flooded rice paddy / chinampa bed: glistening shallow water tinted with emerald-jade shoots
-    float pFreq = fwidth(v_tilePos.y * 0.35);
-    float sheen = 0.5 + 0.5 * sin(v_tilePos.y * 0.35 + v_tilePos.x * 0.08);
+    float paddyPhase = (v_worldPos.y * 224.0 + v_worldPos.x * 48.0) * (6.28318530718 / 4096.0);
+    float pFreq = fwidth(paddyPhase);
+    float sheen = 0.5 + 0.5 * sin(paddyPhase);
     vec3 paddyBase = mix(waterCol, flora, 0.42 + clamp(tone, 0.0, 3.0) * 0.06);
     col = mix(paddyBase, vec3(0.76, 0.88, 0.82), sheen * 0.14 * (1.0 - smoothstep(0.30, 0.85, pFreq)));
     alpha = 0.74;
   } else if (role == 47) {
     // Quarry pit / mine bench excavation: stepped cut-rock mineral strata
-    float qFreq = fwidth(v_tilePos.y * 0.42);
-    float strata = 0.5 + 0.5 * sin(v_tilePos.y * 0.42 + tone * 1.4);
+    float strataPhase = v_worldPos.y * (272.0 * 6.28318530718 / 4096.0) + tone * 1.4;
+    float qFreq = fwidth(strataPhase);
+    float strata = 0.5 + 0.5 * sin(strataPhase);
     vec3 rockLight = vec3(0.66, 0.62, 0.55);
     vec3 rockDark = vec3(0.46, 0.43, 0.39);
     col = mix(rockLight, rockDark, clamp(tone / 3.0, 0.0, 1.0)) * (0.93 + strata * 0.09 * (1.0 - smoothstep(0.35, 0.90, qFreq)));
@@ -209,6 +213,13 @@ void main() {
   float finalAlpha = alpha * u_layerOpacity;
   if (finalAlpha < 0.01) discard;
   outColor = vec4(col, finalAlpha);
-  outAux = vec4(0.0, 0.0, 0.0, 0.0);
+  // Protect stone quays/piers (role 15) & solid urban structures (buildings/landmarks/forts) from coastal-shelf wash.
+  if (role == 15 || (role >= 21 && role <= 43)) {
+    outAux = vec4(0.0, 1.0, 0.0, finalAlpha);
+  } else if (role >= 10 && role <= 17) {
+    outAux = vec4(0.0, 0.0, 0.0, finalAlpha);
+  } else {
+    outAux = vec4(0.0, 0.0, 0.0, 0.0);
+  }
 }
 `;

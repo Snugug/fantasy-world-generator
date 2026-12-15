@@ -1,6 +1,6 @@
 import { lonLatToTileXY, type Settlement, type WorldState } from '@fantasy-maps/core';
 import { describe, expect, it } from 'vitest';
-import { RAIL_WORLDS, railWorld } from '../../generator/test/helpers/rail-worlds.js';
+import { RAIL_WORLDS, railWorld } from '../../worldgen/test/helpers/rail-worlds.js';
 import { serviceLaneCode, stationTracksApartZoom, stripeLeftOffsetPx } from '../src/index.js';
 import {
   cutByTileEdge,
@@ -100,6 +100,8 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: train services along a station\'s t
               const e = atStart ? run[0]! : run[run.length - 1]!;
               if (cutByTileEdge(e as unknown as TilePt)) continue;
               if (isService(f)) {
+                // Local goods-yard trip trains (trip === 1) never leave the station onto an open line.
+                if (Number(f.tags?.trip ?? 0) === 1) continue;
                 // A station path starts on its running line, beside the throat end.
                 if (!ends.some((t) => Math.hypot(e[0]! - t[0], e[1]! - t[1]) < 3.5 * st.perMetre)) continue;
                 const p = stripeEnd(run, atStart, e[2]!, ppm);

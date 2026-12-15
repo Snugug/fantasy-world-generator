@@ -4,7 +4,7 @@ use super::volcanic_relief_profiles::{sample_volcano_spec_canonical, VolcanoReli
 use super::volcanic_relief_spec::{build_volcano_relief_spec, unrotate_volcano_uv_cw};
 use crate::core::{
     default_map_width_km_for_template, get_format_landscape_ratio, lon_lat_to_mercator_normalized,
-    GeoBounds, LandmassTemplate, MapFormatId, Volcano,
+    GeoBounds, LandmassTemplate, MapFormatId, Volcano, WorldState,
 };
 
 pub struct VolcanoReliefField {
@@ -103,6 +103,21 @@ pub fn build_volcano_relief_field_from_parts(
     }
 }
 
+pub fn build_volcano_relief_field(state: &WorldState) -> VolcanoReliefField {
+    let format_id = state.meta.params.format_id.unwrap_or(MapFormatId::R16x9);
+    let rot = state.meta.params.rotation_quarter_turns.unwrap_or(0);
+    build_volcano_relief_field_from_parts(
+        &state.volcanoes,
+        state.meta.world_seed,
+        state.meta.params.template,
+        format_id,
+        rot,
+        &state.meta.bounds,
+        state.mesh.canonical_cell_u.as_ref().map(|v| v.as_slice()),
+        state.mesh.canonical_cell_v.as_ref().map(|v| v.as_slice()),
+    )
+}
+
 pub fn evaluate_volcanic_relief_at_canonical(field: &VolcanoReliefField, cx: f64, cy: f64) -> f64 {
     if field.specs.is_empty() {
         return 0.0;
@@ -113,6 +128,64 @@ pub fn evaluate_volcanic_relief_at_canonical(field: &VolcanoReliefField, cx: f64
     let mut total = 0.0;
     for spec in &field.specs {
         total += sample_volcano_spec_canonical(spec, cx, cy);
+    }
+    total
+}
+
+pub fn filter_volcano_specs_for_box<'a>(
+    field: &'a VolcanoReliefField,
+    min_lon: f64,
+    max_lon: f64,
+    min_lat: f64,
+    max_lat: f64,
+) -> Vec<&'a VolcanoReliefSpec> {
+    field
+        .specs
+        .iter()
+        .filter(|s| s.max_lon >= min_lon && s.min_lon <= max_lon && s.max_lat >= min_lat && s.min_lat <= max_lat)
+        .collect()
+}
+
+pub fn evaluate_volcanic_relief_specs_at_lon_lat(
+    field: &VolcanoReliefField,
+    specs: &[&VolcanoReliefSpec],
+    lon: f64,
+    lat: f64,
+) -> f64 {
+    if specs.is_empty() {
+        return 0.0;
+    }
+    let [nx, ny] = lon_lat_to_mercator_normalized(lon, lat);
+    let su = (nx - field.nx_min) * field.inv_span_nx;
+    let sv = (ny - field.ny_south) * field.inv_span_ny;
+    let (cu, cv) = unrotate_volcano_uv_cw(su, sv, field.rot);
+    let cx = cu * field.aspect_ratio;
+    let mut total = 0.0;
+    for spec in specs {
+        total += sample_volcano_spec_canonical(spec, cx, cv);
+    }
+    total
+}
+
+pub fn evaluate_volcanic_relief_at_lon_lat(field: &VolcanoReliefField, lon: f64, lat: f64) -> f64 {
+    if field.specs.is_empty() {
+        return 0.0;
+    }
+    if !field
+        .specs
+        .iter()
+        .any(|s| lon >= s.min_lon && lon <= s.max_lon && lat >= s.min_lat && lat <= s.max_lat)
+    {
+        return 0.0;
+    }
+    let [nx, ny] = lon_lat_to_mercator_normalized(lon, lat);
+    let su = (nx - field.nx_min) * field.inv_span_nx;
+    let sv = (ny - field.ny_south) * field.inv_span_ny;
+    let (cu, cv) = unrotate_volcano_uv_cw(su, sv, field.rot);
+    let cx = cu * field.aspect_ratio;
+    let mut total = 0.0;
+    for spec in &field.specs {
+        total += sample_volcano_spec_canonical(spec, cx, cv);
     }
     total
 }

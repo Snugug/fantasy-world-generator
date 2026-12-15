@@ -132,7 +132,15 @@ impl<'a> Plan<'a> {
     /// `planCorridor(args, reportPart, worldPart, pathsPart, defectsPart, economyPart, callsPart)`.
     pub fn plan_corridor(&mut self) {
         let total = self.args.state.mesh.cell_neighbor_ids.len();
-        self.corridor = PlanCorridor { plain_step_costs: vec![f64::NAN; total], ..Default::default() };
+        let plain_step_costs = self
+            .args
+            .memo
+            .plain_step_costs
+            .take()
+            .filter(|v| v.len() == total)
+            .unwrap_or_else(|| vec![f64::NAN; total]);
+        let bridge_spans = std::mem::take(&mut self.args.memo.bridge_spans);
+        self.corridor = PlanCorridor { bridge_spans, plain_step_costs, ..Default::default() };
     }
 
     /// `bridgeSpan(a, b)`.

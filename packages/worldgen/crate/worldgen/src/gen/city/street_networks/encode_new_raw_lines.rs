@@ -165,7 +165,7 @@ impl StreetNetworkState {
             let Some(r0) = transit_precinct_radius_m(ctx, kind) else { continue };
             let mut kept: Vec<RawStreetLine> = Vec::with_capacity(self.raw_lines.len());
             for item in std::mem::take(&mut self.raw_lines) {
-                if item.tier == CityStreetTier::RailSpur || item.tier == CityStreetTier::Subterranean {
+                if matches!(item.tier, CityStreetTier::RailSpur | CityStreetTier::Subterranean | CityStreetTier::Bridge) {
                     kept.push(item);
                     continue;
                 }
@@ -240,27 +240,35 @@ impl StreetNetworkState {
             self.bridge_of_raw.clear();
             self.yard_raw.clear();
         }
-        // A freight branch's river bridge: its deck, first so it is drawn beneath the track it carries.
+        self.connect_all_bridgeheads_to_streets(ctx);
+        let (sanitized, mut bridge_decks) =
+            super::sanitize_rail_spurs::sanitize_rail_spurs_over_water(ctx, std::mem::take(&mut self.raw_lines));
+        self.raw_lines = sanitized;
+
+        // A freight branch's or sanitized track's river bridge: its deck, first so it is drawn beneath the track it carries.
         if let Some(st) = station {
             for t in &st.tracks {
                 for span in t.bridges.iter().flatten() {
                     if span.len() < 2 || polyline_length(span) < 1.0 {
                         continue;
                     }
-                    let id = self.id_seq;
-                    self.id_seq += 1;
-                    self.streets.push(CityStreetSegment {
-                        id,
-                        tier: CityStreetTier::RailSpur,
-                        coords: encode_meter_polyline(span),
-                        width_meters: STATION_TRACK_DRAW_WIDTH_M + 2.0 * RAIL_BRIDGE_PARAPET_M,
-                        min_zoom: min_zoom_of(CityStreetTier::RailSpur),
-                        rail_crossing: None,
-                        freight: Some(true),
-                        rail_bridge: Some(true),
-                    });
+                    bridge_decks.push((span.clone(), Some(true)));
                 }
             }
+        }
+        for (span, freight) in bridge_decks {
+            let id = self.id_seq;
+            self.id_seq += 1;
+            self.streets.push(CityStreetSegment {
+                id,
+                tier: CityStreetTier::RailSpur,
+                coords: encode_meter_polyline(&span),
+                width_meters: STATION_TRACK_DRAW_WIDTH_M + 2.0 * RAIL_BRIDGE_PARAPET_M,
+                min_zoom: min_zoom_of(CityStreetTier::RailSpur),
+                rail_crossing: None,
+                freight,
+                rail_bridge: Some(true),
+            });
         }
         // Lines are encoded as they are laid: streets joining key landmarks are added after the first pass.
         self.encode_new_raw_lines();

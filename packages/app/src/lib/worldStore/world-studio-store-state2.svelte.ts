@@ -3,6 +3,7 @@ import type { WorkerGenerationMode, WorkerRequest, WorkerResponse } from '../../
 import type { CityA11yCacheEntry, CityItemRef } from '../map-a11y/model.js';
 import { mirrorStudioToSlices } from '../persistence/studio-session.svelte.js';
 import { WorkerHost } from '../worker-host.js';
+import { takeOrCreateWorldWorker } from '../world-worker-preload.js';
 import { WorldStudioStoreState1 } from './world-studio-store-state1.svelte.js';
 import type { TileCoord } from '@fantasy-maps/core';
 
@@ -47,6 +48,8 @@ export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
   queuedTileKeys = new Set<string>();
 
   inFlightVisibleCoords = new Map<string, TileCoord>();
+
+  inFlightTileRequestIds = new Map<number, string>();
 
   inFlightTiles = 0;
 
@@ -115,7 +118,7 @@ export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
     store.init();
     mirrorStudioToSlices(store, this.atlasViewportDefault);
     this.worker = new WorkerHost(
-      () => new Worker(new URL('../../worker/world.worker.ts', import.meta.url), { type: 'module' }),
+      () => takeOrCreateWorldWorker(),
       {
         onMessage: (msg) => store.handleWorkerMessage(msg),
         onCrash: (message) => store.handleWorkerCrash(message),

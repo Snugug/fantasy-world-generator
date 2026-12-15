@@ -19,7 +19,6 @@
   },
   "dependencies": {
     "@fantasy-maps/core": "workspace:*",
-    "@fantasy-maps/generator": "workspace:*",
     "@fantasy-maps/renderer": "workspace:*",
     "@fantasy-maps/tiles": "workspace:*",
     "@fantasy-maps/worldgen": "workspace:*",

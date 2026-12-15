@@ -11,15 +11,20 @@ import type { WorldState } from '@fantasy-maps/core';
 
 export function buildWorldGeoJsonSources(
   state: WorldState,
+  options?: { skipRivers?: boolean; skipStaticLayers?: boolean },
 ): WorldGeoJsonCollections {
-  const args: BuildWorldGeoJsonSourcesArgs = { state };
+  const args: BuildWorldGeoJsonSourcesArgs = {
+    state,
+    skipRivers: options?.skipRivers,
+    skipStaticLayers: options?.skipStaticLayers,
+  };
   const landSeaRiverRoutesPart = worldGeoJsonSourcesLandSeaRiverRoutes(args);
   const railServiceFeaturesPart = worldGeoJsonSourcesRailServiceFeatures(args, landSeaRiverRoutesPart);
   const step3Part = worldGeoJsonSourcesStep3(args, railServiceFeaturesPart);
   const settlementPointsPart = worldGeoJsonSourcesSettlementPoints(args, landSeaRiverRoutesPart);
   const {
     biomeFeatures, borderFeatures, coastlineFeatures, lakeFeatures, landmassFeatures, mapFrameFeatures, mapOceanFeatures, polityFeatures,
-    riverFeatures, routeFeatures,
+    riverFeatures, routeFeatures, waterfallFeatures, waterfallLabelFeatures,
   } = landSeaRiverRoutesPart;
   const { railFeatures, railServiceFeatures } = railServiceFeaturesPart;
   const { airshipFeatures, polityLabelPoints, settlementPoints, teleportationFeatures } = settlementPointsPart;
@@ -32,6 +37,8 @@ export function buildWorldGeoJsonSources(
     polities: { type: 'FeatureCollection', features: polityFeatures },
     borders: { type: 'FeatureCollection', features: borderFeatures },
     rivers: { type: 'FeatureCollection', features: riverFeatures },
+    waterfalls: { type: 'FeatureCollection', features: waterfallFeatures },
+    'waterfall-labels': { type: 'FeatureCollection', features: waterfallLabelFeatures },
     routes: { type: 'FeatureCollection', features: routeFeatures },
     rails: { type: 'FeatureCollection', features: railFeatures },
     'rail-services': { type: 'FeatureCollection', features: railServiceFeatures },

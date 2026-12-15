@@ -12,6 +12,7 @@ pub fn build_city_site_context<'a>(
     caches: &'a CityCaches,
 ) -> CitySiteContext<'a> {
     let mut b = SiteBuild::city_site_context_is_in_river(state, settlement, caches);
+    b.resolve_dry_center_and_banks();
     b.city_site_context_scan_shore_rings();
     b.city_site_context_water_bearing_rad();
     b.city_site_context_push_gate_entry();
@@ -19,6 +20,7 @@ pub fn build_city_site_context<'a>(
         b.city_site_context_road_conflict_at();
     }
     b.city_site_context_deflect_local_rail_polyline();
+    b.detect_spring_sanctuary();
     let transit_hubs = b.city_site_context_transit_hubs();
     let q = b.q;
     CitySiteContext {
@@ -61,6 +63,7 @@ pub fn build_city_site_context<'a>(
         contour_angle_rad: b.contour_angle_rad,
         all_dry: b.all_dry,
         has_ocean_or_lake_water: !q.full_box_dry_land,
+        spring_sanctuary: b.spring_sanctuary,
         queries: q,
     }
 }

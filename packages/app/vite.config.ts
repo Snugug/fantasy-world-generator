@@ -48,8 +48,23 @@ function cacheVersionPlugin(): Plugin {
   };
 }
 
+const crossOriginIsolationHeaders = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+};
+
 export default defineConfig({
   base: process.env.BASE_PATH || '/',
+  server: {
+    headers: crossOriginIsolationHeaders,
+  },
+  preview: {
+    headers: crossOriginIsolationHeaders,
+  },
+  build: {
+    target: 'es2022',
+  },
   plugins: [svelte(), cacheVersionPlugin()],
   worker: {
     format: 'es',

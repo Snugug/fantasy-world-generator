@@ -85,6 +85,7 @@ impl SiteBuild<'_> {
                         .collect(),
                 }
             })),
+            rail_approaches: self.rail_approaches.clone().map(Some),
             harbor_hub_meters: self.harbor_hub_meters,
             harbor_deflect_radius_m: self.harbor_deflect_radius_m,
             skyport_hub_meters: self.skyport_hub_meters,

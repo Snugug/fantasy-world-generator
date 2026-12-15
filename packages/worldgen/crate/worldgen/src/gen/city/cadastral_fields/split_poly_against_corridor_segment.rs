@@ -308,16 +308,38 @@ pub fn split_poly_against_corridor_segment(
     }
 
     let mut out: Vec<Vec<Pt>> = Vec::new();
-    if max_signed > clear_half_w {
-        let pos = clip_polygon_half_plane(poly, ax + nx0 * clear_half_w, ay + ny0 * clear_half_w, nx0, ny0);
-        if pos.len() >= 3 && polygon_stats(&pos).area >= min_area {
-            out.push(pos);
+    // Preserve intact field caps strictly behind open corridor endpoints (e.g., river source tips
+    // at Ingen / Wuwei) so finite segments NEVER project blank trenches past their endpoints!
+    let ux = dx / len;
+    let uy = dy / len;
+    let end_t_pad = clear_half_w / len;
+    let mut body: Vec<Pt> = poly.to_vec();
+    if t_min < -end_t_pad - 0.01 {
+        let cap_a = clip_polygon_half_plane(&body, ax - ux * clear_half_w, ay - uy * clear_half_w, -ux, -uy);
+        if cap_a.len() >= 3 && polygon_stats(&cap_a).area >= min_area {
+            out.push(cap_a);
         }
+        body = clip_polygon_half_plane(&body, ax - ux * clear_half_w, ay - uy * clear_half_w, ux, uy);
     }
-    if min_signed < -clear_half_w {
-        let neg = clip_polygon_half_plane(poly, ax - nx0 * clear_half_w, ay - ny0 * clear_half_w, -nx0, -ny0);
-        if neg.len() >= 3 && polygon_stats(&neg).area >= min_area {
-            out.push(neg);
+    if body.len() >= 3 && t_max > 1.0 + end_t_pad + 0.01 {
+        let cap_b = clip_polygon_half_plane(&body, bx + ux * clear_half_w, by + uy * clear_half_w, ux, uy);
+        if cap_b.len() >= 3 && polygon_stats(&cap_b).area >= min_area {
+            out.push(cap_b);
+        }
+        body = clip_polygon_half_plane(&body, bx + ux * clear_half_w, by + uy * clear_half_w, -ux, -uy);
+    }
+    if body.len() >= 3 {
+        if max_signed > clear_half_w {
+            let pos = clip_polygon_half_plane(&body, ax + nx0 * clear_half_w, ay + ny0 * clear_half_w, nx0, ny0);
+            if pos.len() >= 3 && polygon_stats(&pos).area >= min_area {
+                out.push(pos);
+            }
+        }
+        if min_signed < -clear_half_w {
+            let neg = clip_polygon_half_plane(&body, ax - nx0 * clear_half_w, ay - ny0 * clear_half_w, -nx0, -ny0);
+            if neg.len() >= 3 && polygon_stats(&neg).area >= min_area {
+                out.push(neg);
+            }
         }
     }
     out

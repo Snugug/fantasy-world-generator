@@ -133,8 +133,8 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                         for &b in top_b {
                             let dist = haversine_meters(a.lon, a.lat, b.lon, b.lat, r);
                             let prominence = (tier_weight(a) + tier_weight(b)) * 0.5
-                                + fmg_js::math::log10(fmg_js::max(100.0, a.population + b.population)) * 0.18;
-                            pair_cands.push(PairCand { a, b, dist, score: prominence / fmg_js::math::pow(fmg_js::max(50_000.0, dist), 0.55) });
+                                + (a.population + b.population).max(100.0).log10() * 0.18;
+                            pair_cands.push(PairCand { a, b, dist, score: prominence / dist.max(50_000.0).powf(0.55) });
                         }
                     }
                     fmg_js::sort::sort_by(&mut pair_cands, |x, y| y.score - x.score);

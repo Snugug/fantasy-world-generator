@@ -188,10 +188,6 @@ impl PeriUrbanBelt<'_, '_> {
             }
             return;
         }
-        // Never maroon plowed cropland or livestock pastures in a narrow spark-prone wedge between two rail lines!
-        if body.squeezed_between_rails {
-            return;
-        }
         // Contiguous Orchard / Vineyard cluster (seamless plot with exterior-only perimeter wall & 100% fill!)
         if let Some(orchard_cluster) = body.orchard_cluster {
             let is_a = orchard_cluster == OrchardCluster::A;

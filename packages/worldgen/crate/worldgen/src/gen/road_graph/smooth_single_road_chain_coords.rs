@@ -1,6 +1,7 @@
 //! Port of packages/generator/src/road-graph/smooth-single-road-chain-coords.ts.
 
 use super::get_route_spatial_cache::{find_terrain_deflected_land_crossing, get_route_spatial_cache, segment_stays_dry_land};
+use super::river_crossing_index::get_river_crossing_index;
 use crate::core::{Settlement, WorldState};
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
@@ -138,6 +139,10 @@ pub fn smooth_single_road_chain_coords(state: &WorldState, chain_cells: &[usize]
         hints.push(v);
     }
 
+    let hydro = get_river_crossing_index(state);
+    let smooth_seg_ok = |p0: Point2D, p1: Point2D, hint: usize| -> bool {
+        segment_stays_dry_land(state, p0, p1, hint) && !hydro.segment_near_waterfall(p0, p1, 0.0)
+    };
     for _pass in 0..3 {
         if pts.len() < 3 {
             break;
@@ -152,13 +157,13 @@ pub fn smooth_single_road_chain_coords(state: &WorldState, chain_cells: &[usize]
             let q: Point2D = [fround(a[0] * 0.75 + b[0] * 0.25), fround(a[1] * 0.75 + b[1] * 0.25)];
             let r: Point2D = [fround(a[0] * 0.25 + b[0] * 0.75), fround(a[1] * 0.25 + b[1] * 0.75)];
             if i == 0 {
-                if segment_stays_dry_land(state, a, r, h_a) && segment_stays_dry_land(state, r, b, h_b) {
+                if smooth_seg_ok(a, r, h_a) && smooth_seg_ok(r, b, h_b) {
                     next_pts.push(r);
                     next_hints.push(h_b);
                 }
             } else if i == pts.len() - 2 {
                 let prev_accepted = next_pts[next_pts.len() - 1];
-                if segment_stays_dry_land(state, prev_accepted, q, h_a) && segment_stays_dry_land(state, q, b, h_b) {
+                if smooth_seg_ok(prev_accepted, q, h_a) && smooth_seg_ok(q, b, h_b) {
                     next_pts.push(q);
                     next_pts.push(b);
                 } else {
@@ -169,9 +174,9 @@ pub fn smooth_single_road_chain_coords(state: &WorldState, chain_cells: &[usize]
                 next_hints.push(h_b);
             } else {
                 let prev_accepted = next_pts[next_pts.len() - 1];
-                if segment_stays_dry_land(state, prev_accepted, q, h_a)
-                    && segment_stays_dry_land(state, q, r, h_a)
-                    && segment_stays_dry_land(state, r, b, h_b)
+                if smooth_seg_ok(prev_accepted, q, h_a)
+                    && smooth_seg_ok(q, r, h_a)
+                    && smooth_seg_ok(r, b, h_b)
                 {
                     next_pts.push(q);
                     next_pts.push(r);

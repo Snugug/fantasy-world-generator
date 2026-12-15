@@ -5,11 +5,15 @@
 use crate::core::WorldState;
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::det_cos;
+use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::rail::lay_rules::{
     offset_point, Cand, CandKey, ChordCache, Layers, GATE_MARGIN, GATE_POINTS, JUNCTION_THROAT_METERS, THROAT_METERS,
 };
+use crate::gen::road_graph::lake_dry_index::{get_lake_polygon_index, LakePolygonIndex};
+use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
 use fmg_js::min;
+use std::sync::Arc;
 
 /// layStretch's `junctionEnds` (`{ start?: boolean; end?: boolean; throatMeters?: number }`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -187,13 +191,16 @@ pub fn is_gate_layer(layer: &[Cand]) -> bool {
 /// persists across plans, like the TS WeakMaps), and passes it to every `lay_stretch` call. Chord
 /// hits can change results (keys are not always injective on coordinates), so never drop or
 /// recreate it mid-stage; `forget_laid_ground` empties it where the TS calls `forgetLaidGround`.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct LaidGround {
     pub chords: ChordCache,
-    dry: Vec<u8>,
+    pub(crate) dry: Vec<u8>,
     /// Scratch: key strings for `key_lt`, ground samples for `read_chord`.
     pub(crate) key_bufs: (String, String),
     pub(crate) samples: Vec<f64>,
+    pub(crate) river_idx: Option<Arc<RiverCrossingIndex>>,
+    pub(crate) lake_idx: Option<Arc<LakePolygonIndex>>,
+    pub(crate) dry_idx: Option<Arc<RenderedDryLandIndex>>,
 }
 
 impl LaidGround {
@@ -201,11 +208,16 @@ impl LaidGround {
         Self::default()
     }
 
-    /// Builds the dry-cell table when absent (the TS builds it on the first `isDry`).
+    /// Builds the dry-cell table and caches world spatial indices once for the whole transport stage.
     pub fn ensure_dry(&mut self, state: &WorldState) {
         if self.dry.is_empty() && state.mesh.cell_count > 0 {
             let n = state.mesh.cell_count as usize;
             self.dry = (0..n).map(|k| u8::from(state.cells.elevation_meters[k] >= 0.0 && state.cells.waterbody_id[k] == -1)).collect();
+        }
+        if self.river_idx.is_none() {
+            self.river_idx = Some(get_river_crossing_index(state));
+            self.lake_idx = Some(get_lake_polygon_index(state));
+            self.dry_idx = Some(get_rendered_dry_land_index(state));
         }
     }
 }
@@ -214,6 +226,9 @@ impl LaidGround {
 pub fn forget_laid_ground(laid: &mut LaidGround) {
     laid.chords.clear();
     laid.dry.clear();
+    laid.river_idx = None;
+    laid.lake_idx = None;
+    laid.dry_idx = None;
 }
 
 /// `isDry` (call `laid.ensure_dry(state)` first).

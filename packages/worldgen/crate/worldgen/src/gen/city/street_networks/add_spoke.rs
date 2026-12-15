@@ -80,7 +80,7 @@ impl StreetNetworkState {
         let mut eff_start = r_start;
         // If innerRingR dips inside a river, step slightly inward toward dry center so the spoke
         // begins on dry ground and emits a flush bank-to-bank bridge as it crosses the river!
-        if !ctx.local_river_runs.is_empty()
+        if ctx.has_rivers()
             && (tier == CityStreetTier::Arterial || tier == CityStreetTier::Secondary || tier == CityStreetTier::Causeway)
         {
             let sx0 = cx + math::cos(angle) * eff_start;
@@ -233,7 +233,7 @@ impl StreetNetworkState {
 
     /// `segmentCrossesRiver`.
     pub(crate) fn segment_crosses_river(ctx: &CitySiteContext, a: Pt, b: Pt) -> bool {
-        if ctx.local_river_runs.is_empty() {
+        if !ctx.has_rivers() {
             return false;
         }
         let len = math::hypot2(b[0] - a[0], b[1] - a[1]);

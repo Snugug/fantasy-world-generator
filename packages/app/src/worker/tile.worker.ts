@@ -7,15 +7,43 @@ import type {
   TileCoord,
   WorldState,
 } from '@fantasy-maps/core';
-import { synthesizeRuralSiteGeometry, synthesizeSettlementGeometry } from '@fantasy-maps/worldgen';
 import {
+  buildTerrainFieldTileWasm,
+  compileRiverLinesTileWasm,
+  compileRiverWaterTileWasm,
+  compileStaticVectorTileWasm,
+  compileTileBundleWasm,
+  earcutWasm,
+  preTriangulateRiversWasm,
+  registerWorldJsbBytes,
+  synthesizeRuralSiteGeometry,
+  synthesizeSettlementGeometry,
+} from '@fantasy-maps/worldgen';
+import {
+  seedPreTriangulatedRivers,
+  setEarcutAccelerator,
+  setRiverLineTileAccelerator,
+  setRiverTriangulateAccelerator,
+  setRiverWaterTileAccelerator,
+  setStaticVectorTileAccelerator,
+  setTerrainTileAccelerator,
+  setTileBundleAccelerator,
   TilePipeline,
   type CompiledTilePayload,
+  type PreTriangulatedRiverPoly,
   type SdfGlyphAtlas,
   type SubdivisionOverlaySources,
   type TerrainCacheSnapshot,
   type WorldGeoJsonCollections,
 } from '@fantasy-maps/tiles';
+
+setTerrainTileAccelerator(buildTerrainFieldTileWasm);
+setEarcutAccelerator(earcutWasm);
+setRiverTriangulateAccelerator(preTriangulateRiversWasm);
+setRiverWaterTileAccelerator(compileRiverWaterTileWasm);
+setRiverLineTileAccelerator(compileRiverLinesTileWasm);
+setStaticVectorTileAccelerator(compileStaticVectorTileWasm);
+setTileBundleAccelerator(compileTileBundleWasm);
 
 export type TileWorkerRequest =
   | {
@@ -24,7 +52,9 @@ export type TileWorkerRequest =
       state: WorldState;
       glyphAtlas: SdfGlyphAtlas;
       precomputedSources: WorldGeoJsonCollections;
-      terrainSnapshot: TerrainCacheSnapshot;
+      terrainSnapshot?: TerrainCacheSnapshot;
+      worldJsbBytes?: Uint8Array;
+      preTriangulatedRivers?: readonly PreTriangulatedRiverPoly[];
       religionsSource?: GeoJSON.FeatureCollection | null;
       languagesSource?: GeoJSON.FeatureCollection | null;
       culturesSource?: GeoJSON.FeatureCollection | null;
@@ -170,6 +200,12 @@ self.onmessage = (event: MessageEvent<TileWorkerRequest>) => {
       activeWorldGen = msg.worldGen;
       cityGeometryCache.clear();
       ruralSiteGeometryCache.clear();
+      if (msg.worldJsbBytes) {
+        registerWorldJsbBytes(msg.state, msg.worldJsbBytes);
+      }
+      if (msg.preTriangulatedRivers) {
+        seedPreTriangulatedRivers(msg.state, msg.preTriangulatedRivers);
+      }
       pipeline = new TilePipeline(msg.state, msg.glyphAtlas, resolveSettlementGeometry, {
         precomputedSources: msg.precomputedSources,
         terrainSnapshot: msg.terrainSnapshot,

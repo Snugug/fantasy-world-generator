@@ -2,6 +2,7 @@
 import type { GpuTileEntry } from './extract-symbol-boxes.js';
 import { mapRendererCompileActiveStyle, mapRendererInitSharedGpuResources } from './map-renderer-patch-tile-layers.js';
 import type { MapRenderer } from './map-renderer.js';
+import { mapRendererDisposeMrtResources } from './mrt-framebuffer.js';
 
 /** Handles `webglcontextrestored` by rebuilding WebGL resources and re-uploading retained tiles. */
 export function mapRendererHandleContextRestored(self: MapRenderer): void {
@@ -12,6 +13,11 @@ export function mapRendererHandleContextRestored(self: MapRenderer): void {
   self.postPrograms.clear();
   self.programCache.clear();
   self.glyphAtlasTex = null;
+  self.mrtMsaaFbo = null;
+  self.mrtMsaaColorRb = null;
+  self.mrtMsaaAuxRb = null;
+  self.mrtMsaaDepthStencilRb = null;
+  self.mrtMsaaSamples = 0;
   self.mrtFbo = null;
   self.mrtColorTex = null;
   self.mrtAuxTex = null;
@@ -77,12 +83,7 @@ export function mapRendererDestroy(self: MapRenderer): void {
   self.highlightProgram = null;
   self.highlightVao = null;
   self.highlightVbo = null;
-  if (self.mrtFbo) gl.deleteFramebuffer(self.mrtFbo);
-  if (self.mrtColorTex) gl.deleteTexture(self.mrtColorTex);
-  if (self.mrtAuxTex) gl.deleteTexture(self.mrtAuxTex);
-  if (self.mrtDepthStencilRb) gl.deleteRenderbuffer?.(self.mrtDepthStencilRb);
-  if (self.pingPongFbo) gl.deleteFramebuffer(self.pingPongFbo);
-  if (self.pingPongColorTex) gl.deleteTexture(self.pingPongColorTex);
+  mapRendererDisposeMrtResources(self);
   self.htmlOverlayPass?.destroy();
   self.htmlOverlayPass = null;
 }

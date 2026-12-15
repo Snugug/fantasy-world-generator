@@ -103,26 +103,17 @@ export function extractNaturalLandmarks(state: WorldState): {
       pid > 0 ? ctx.majorityPositive(ownerCells.map((c) => cells.municipalityId?.[c] ?? 0)) : 0;
     const cultureCell = shoreCells.find((c) => (cells.cultureId[c] ?? 0) > 0) ?? shoreCells[0] ?? refCell;
 
-    const word = ctx.pickWord(cultureCell, lon, lat);
-    const candidates =
-      w.kind === 'saltwater-lake'
-        ? ctx.prioritizeCandidate(
-            [`${word} Salt Lake`, `${word} Salt Sea`, `${word} Basin`],
-            [0.45, 0.35, 0.2],
-          )
-        : ctx.prioritizeCandidate(
-            [`Lake ${word}`, `${word} Mere`, `${word} Tarn`, `${word} Loch`],
-            [0.58, 0.18, 0.14, 0.1],
-          );
-    const name = ctx.makeUniqueName(candidates);
-    lakeNames[w.id] = name;
-
+    // Prefer the exact rendered smoothed lake contour rings (`w.polygonRings`) so inspector & hover
+    // outlines match WebGL lakes/coastlines identically; only fall back to Voronoi cells if absent.
+    const polyOutlines = (w.polygonRings ?? [])
+      .filter((ring) => ring.length >= 3)
+      .map((ring) => ring.flatMap(([rx, ry]) => [rx, ry]));
     const outlines =
-      cids.length > 0
-        ? extractCellsBoundaryRings(mesh, cids, meta.bounds)
-        : (w.polygonRings ?? [])
-            .filter((ring) => ring.length >= 3)
-            .map((ring) => ring.flatMap(([rx, ry]) => [rx, ry]));
+      polyOutlines.length > 0
+        ? polyOutlines
+        : cids.length > 0
+          ? extractCellsBoundaryRings(mesh, cids, meta.bounds)
+          : [];
     if (outlines.length > 0) {
       lakeOutlines[w.id] = outlines;
     }
@@ -133,6 +124,32 @@ export function extractNaturalLandmarks(state: WorldState): {
       measuredArea > 0
         ? Math.max(1, Math.round(measuredArea))
         : Math.round(Math.max(1, cids.length) * ctx.avgCellAreaKm2);
+
+    const rustName = typeof w.name === 'string' ? w.name.trim() : '';
+    let name: string;
+    if (rustName.length > 0) {
+      name = rustName;
+    } else {
+      const word = ctx.pickWord(cultureCell, lon, lat);
+      const allowTarn = w.surfaceElevationMeters >= 900 && areaKm2 <= 180;
+      const candidates =
+        w.kind === 'saltwater-lake'
+          ? ctx.prioritizeCandidate(
+              [`${word} Salt Lake`, `${word} Salt Sea`, `${word} Basin`],
+              [0.45, 0.35, 0.2],
+            )
+          : allowTarn
+            ? ctx.prioritizeCandidate(
+                [`Lake ${word}`, `${word} Tarn`, `${word} Loch`, `${word} Mere`],
+                [0.48, 0.24, 0.16, 0.12],
+              )
+            : ctx.prioritizeCandidate(
+                [`Lake ${word}`, `${word} Mere`, `${word} Loch`],
+                [0.64, 0.22, 0.14],
+              );
+      name = ctx.makeUniqueName(candidates);
+    }
+    lakeNames[w.id] = name;
     const lakeSummary: NaturalLandmarkSummary = {
       id: `lake:${w.id}`,
       kind: 'lake',

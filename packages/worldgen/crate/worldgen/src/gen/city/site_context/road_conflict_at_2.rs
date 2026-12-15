@@ -2,14 +2,14 @@
 
 use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
 use super::road_conflict_at::SitingRoadSeg;
+pub(crate) use super::road_conflict_helpers::box_of;
+use super::site_hub::max_hub_from_center;
 use crate::core::LandRouteSurface;
-use crate::gen::city::geom_helpers::dist_point_to_segment_sq;
 use crate::gen::city::station_layout::{
-    footprint_outline_samples, on_station_footprint, on_station_street_block, segment_near_station, FootprintSeg, StationLayout,
-    STATION_BANK_CLEARANCE_M,
+    footprint_outline_samples, on_station_footprint, on_station_street_block, segment_near_station, FootprintSeg,
+    StationLayout,
 };
 use fmg_js::math;
-use std::borrow::Cow;
 use std::f64::consts::PI;
 
 /// The site the search keeps (`stationLayout.now`): the first layout itself, or one laid out elsewhere.
@@ -25,97 +25,7 @@ enum Site {
     At(usize),
 }
 
-/// `boxOf(pts)`.
-pub(crate) fn box_of(pts: &[f64]) -> [f64; 4] {
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    let mut i = 0;
-    while i < pts.len() {
-        let x = pts[i];
-        let y = pts[i + 1];
-        if x < min_x {
-            min_x = x;
-        }
-        if y < min_y {
-            min_y = y;
-        }
-        if x > max_x {
-            max_x = x;
-        }
-        if y > max_y {
-            max_y = y;
-        }
-        i += 2;
-    }
-    [min_x, min_y, max_x, max_y]
-}
-
 impl RoadConflictAtState<'_, '_> {
-    /// `wetAt(ox, oy, pts)` (`bx` = `boxOf(pts)`).
-    pub(crate) fn wet_at(&self, ox: f64, oy: f64, pts: &[f64], bx: [f64; 4]) -> bool {
-        let n = pts.len() >> 1;
-        if n == 0 {
-            return false;
-        }
-        let q = &self.b.q;
-        let [min_x, min_y, max_x, max_y] = bx;
-        let river_near = q.box_near_river(min_x + ox, min_y + oy, max_x + ox, max_y + oy, STATION_BANK_CLEARANCE_M);
-        if q.full_box_dry_land && !river_near {
-            return false;
-        }
-        // The river segments that come within reach of the samples' box: only those are tested.
-        let mut segs: Vec<[f64; 5]> = Vec::new();
-        if river_near {
-            for run in &q.local_river_runs {
-                let reach = run.half_width_m + STATION_BANK_CLEARANCE_M;
-                for w in run.pts.windows(2) {
-                    let a = w[0];
-                    let b = w[1];
-                    if fmg_js::min(a[0], b[0]) > max_x + ox + reach || fmg_js::max(a[0], b[0]) < min_x + ox - reach {
-                        continue;
-                    }
-                    if fmg_js::min(a[1], b[1]) > max_y + oy + reach || fmg_js::max(a[1], b[1]) < min_y + oy - reach {
-                        continue;
-                    }
-                    segs.push([a[0], a[1], b[0], b[1], reach * reach]);
-                }
-            }
-        }
-        let in_near_river = |x: f64, y: f64| -> bool {
-            segs.iter().any(|s| dist_point_to_segment_sq(x, y, s[0], s[1], s[2], s[3]) <= s[4])
-        };
-        let last_wet = self.last_wet.get();
-        let k0 = if last_wet < n { last_wet } else { 0 };
-        for k in 0..n {
-            let i = (k0 + k) % n;
-            let x = pts[i * 2] + ox;
-            let y = pts[i * 2 + 1] + oy;
-            if (!segs.is_empty() && in_near_river(x, y)) || self.is_sea(x, y) {
-                self.last_wet.set(i);
-                return true;
-            }
-        }
-        false
-    }
-
-    /// `plazaHit(lay, ox, oy)`.
-    pub(crate) fn plaza_hit(&self, lay: &StationLayout, ox: f64, oy: f64) -> bool {
-        let center = self.b.q.center;
-        on_station_footprint(Some(lay), center[0] - ox, center[1] - oy, self.plaza_keep_r, false)
-    }
-
-    /// `notBridged(lay)`: the footprint less a freight branch's river bridge (plan rule 9d), which
-    /// stands over water. (The TS filters by segment identity; a bridge segment is never equal in
-    /// value to another footprint segment.)
-    pub(crate) fn not_bridged<'l>(&self, lay: &'l StationLayout) -> Cow<'l, [FootprintSeg]> {
-        if lay.bridge_segs.is_empty() {
-            return Cow::Borrowed(&lay.footprint_segs);
-        }
-        Cow::Owned(lay.footprint_segs.iter().filter(|sg| !lay.bridge_segs.contains(sg)).copied().collect())
-    }
-
     /// `wetAt(0, 0, footprintOutlineSamples(segs, 8))`.
     pub(crate) fn wet_footprint(&self, segs: &[FootprintSeg]) -> bool {
         let pts = footprint_outline_samples(segs, 8.0);
@@ -123,12 +33,12 @@ impl RoadConflictAtState<'_, '_> {
         self.wet_at(0.0, 0.0, &pts, bx)
     }
 
-    /// The whole footprint on dry land and off the plaza (the first layout's core was just tested in place).
+    /// The whole footprint plus both throat lead-ins on dry land and off the plaza.
     fn fully_clear(&self, lay: &StationLayout) -> bool {
         if lay.building.is_none() || self.plaza_hit(lay, 0.0, 0.0) {
             return false;
         }
-        !self.wet_footprint(&self.not_bridged(lay))
+        !self.wet_footprint(&self.not_bridged(lay)) && self.throat_leads_dry(lay)
     }
 
     /// `roadConflictAt(lay, ox, oy, includeTrails)`.
@@ -276,7 +186,7 @@ impl RoadConflictAtState<'_, '_> {
             0.0, 30.0, -30.0, 60.0, -60.0, 100.0, -100.0, 150.0, -150.0, 220.0, -220.0, 300.0, -300.0, 400.0, -400.0, 520.0, -520.0,
             680.0, -680.0, 850.0, -850.0,
         ] {
-            for across_m in [0.0, 20.0, -20.0, 45.0, -45.0, 80.0, -80.0, 130.0, -130.0] {
+            for across_m in [0.0, 20.0, -20.0, 45.0, -45.0, 80.0, -80.0, 130.0, -130.0, 200.0, -200.0, 290.0, -290.0] {
                 // Strongly prefer sliding along the arriving track over bending sideways across it
                 offsets.push([along, across_m, math::hypot2(along, across_m * 2.2)]);
             }
@@ -297,12 +207,22 @@ impl RoadConflictAtState<'_, '_> {
         let mut road_tries = 0;
         let max_road_shift_m = fmg_js::max(260.0, b.base_radius_m * 0.65);
         let max_road_tries = 4;
+        let base_core_r = max_hub_from_center(b.base_radius_m, b.rail_is_through)
+            .max(math::hypot2(st.hub0[0] - center[0], st.hub0[1] - center[1]) + 40.0);
+        let max_hub_core_r = if st.fully_clear(first) {
+            base_core_r
+        } else {
+            base_core_r.max(fmg_js::min(b.base_radius_m * 0.74, 880.0))
+        };
         let site_complete = |lay: &StationLayout| -> bool {
             lay.goods_fallback.is_none() && lay.turntable_fallback.is_none() && lay.exchange_fallback.is_none()
         };
         for &[along, across_m, dist] in &st.offsets {
             let ox = st.rux2 * along - st.ruy2 * across_m;
             let oy = st.ruy2 * along + st.rux2 * across_m;
+            if math::hypot2(st.hub0[0] + ox - center[0], st.hub0[1] + oy - center[1]) > max_hub_core_r {
+                continue;
+            }
             if st.plaza_hit(first, ox, oy) || st.wet_at(ox, oy, &st.outline, st.outline_box) {
                 continue;
             }
@@ -388,7 +308,7 @@ impl RoadConflictAtState<'_, '_> {
                 }
             } else {
                 tries += 1;
-                if tries >= 6 {
+                if tries >= 64 {
                     break;
                 }
             }

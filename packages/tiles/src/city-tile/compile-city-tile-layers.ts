@@ -33,17 +33,23 @@ export function compileCityTileLayers(
     cityTileLayersGeom(args, pushClippedPolyPart, s);
   }
   const cityTileLayersPart3Part = cityTileLayersCityTileLayersPart3(args, ruralCandidatesPart, pushClippedPolyPart);
-  const { buildingFeats, detailFeats, groundFeats, microLabelFeats, shadowFeats, streetFeats, wallFeats, waterFeats } = pushClippedPolyPart;
+  const {
+    buildingFeats, detailFeats, groundFeats, microLabelFeats, railDetailFeats, railGroundFeats, railTrackFeats, shadowFeats,
+    streetFeats, wallFeats, waterFeats,
+  } = pushClippedPolyPart;
   return {
     polygons: {
       'city-ground': triangulateVtPolygons(groundFeats),
+      'city-rail-ground': triangulateVtPolygons(railGroundFeats),
       'city-water': triangulateVtPolygons(waterFeats),
       'city-buildings': triangulateVtPolygons([...shadowFeats, ...buildingFeats]),
     },
     lines: {
       'city-streets': extrudeVtLines(streetFeats),
+      'city-rail-tracks': extrudeVtLines(railTrackFeats),
       'city-walls': extrudeVtLines(wallFeats),
       'city-details': extrudeVtLines(detailFeats),
+      'city-rail-details': extrudeVtLines(railDetailFeats),
     },
     symbols: {
       'city-micro-labels': layoutTileSymbols(microLabelFeats, atlas, coord.z),

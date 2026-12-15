@@ -2,6 +2,7 @@
 
 pub mod b;
 pub mod brewery_winery;
+pub mod cell_precompute;
 pub mod default_radius_meters_for;
 pub mod describe_rural_site;
 pub mod describe_rural_site_args;
@@ -14,7 +15,11 @@ pub mod pastoral_ranch;
 pub mod push_rural_route;
 pub mod remap_rural_sites;
 pub mod resolve_mine_deposit;
+pub mod route_clearance;
 pub mod routes;
+pub mod snap_shoreline;
+pub mod snap_waterfront;
+pub mod spur_detour;
 pub mod spur_priority;
 
 pub use generate_rural_economy::generate_rural_economy;

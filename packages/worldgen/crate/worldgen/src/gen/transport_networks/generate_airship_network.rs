@@ -1,11 +1,12 @@
 //! Port of packages/generator/src/transport-networks/generate-airship-network.ts.
 //!
-//! `generateAirshipNetwork`, `generateTeleportationNetwork`, `generateTransportNetworks`, `STAGES`.
+//! `generateAirshipNetwork`, `generateTransportNetworks`, `STAGES`.
 
 use super::compute_city_metrics::{
-    build_bowed_arc_coordinates, build_straight_line_coordinates, compute_city_metrics, endpoints_of,
-    generate_rail_network, pair_key, pairs_of, TransportContext, TransportNetwork, TRANSPORT_NETWORK_ORDER,
+    build_bowed_arc_coordinates, compute_city_metrics, endpoints_of, generate_rail_network, pair_key, pairs_of,
+    TransportContext, TransportNetwork, TRANSPORT_NETWORK_ORDER,
 };
+use super::generate_teleportation_network::{generate_teleportation_network, new_transport_route};
 use super::upgrade_station_feeders::shares_road_component_with_another;
 use crate::core::{AdministrativeTier, RailService, Route, RouteMedium, RouteTraffic, Settlement, WorldState};
 use crate::gen::det_geo::haversine_meters;
@@ -13,35 +14,7 @@ use crate::gen::land_routes::road_components;
 use crate::gen::rail::plan::RailReports;
 use crate::gen::road_graph::compute_dry_land_components;
 use crate::gen::terrain_ground::TerrainGround;
-use fmg_js::jsb::Uint32Array;
 use fmg_js::sort::sort_by;
-
-fn new_route(
-    id: u32,
-    medium: RouteMedium,
-    a: &Settlement,
-    b: &Settlement,
-    coordinates: fmg_js::jsb::Float32Array,
-    traffic: RouteTraffic,
-) -> Route {
-    Route {
-        id,
-        medium,
-        surface: None,
-        cell_path: Uint32Array::from(vec![a.cell_id, b.cell_id]),
-        coordinates,
-        tunnel_spans: None,
-        shared_spans: None,
-        from_settlement_id: a.id as i32,
-        to_settlement_id: b.id as i32,
-        to_rural_site_id: None,
-        traffic,
-        pinned: false,
-        length_meters: None,
-        surface_before_rail: None,
-        key_order: Vec::new(),
-    }
-}
 
 /// Airship skyways (`'airship'`, surface: null, 20-vertex bowed arcs ~8% of chord).
 /// - Skyports (owner's rule, §6.9): only at a settlement with a rail station; with rail switched
@@ -205,7 +178,7 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
         let coords = build_bowed_arc_coordinates(a, b, 0.08, &meta.bounds, 20);
         let id = ctx.next_route_id;
         ctx.next_route_id += 1;
-        routes.push(new_route(
+        routes.push(new_transport_route(
             id,
             RouteMedium::Airship,
             a,
@@ -215,74 +188,6 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
         ));
         connected_pairs.insert(air_key);
         air_count += 1;
-    }
-}
-
-/// Arcane teleportation (`'teleportation'`, surface: null, straight Mercator ley lines).
-/// - Every polity capital receives a circle connected directly to every other capital (K_n).
-/// - Non-capital additions (only on tiny <3-polity worlds) come from skyport / rail cities first.
-/// - Explicitly NOT trade routes (`trade: 0`).
-fn generate_teleportation_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &mut TransportContext) {
-    if state.settlements.len() < 3 {
-        return;
-    }
-    let city_metrics = &ctx.city_metrics;
-    let ordered_settlements = &ctx.ordered_settlements;
-    let rail_connected_set = endpoints_of(routes.iter(), RouteMedium::Rail);
-    let skyport_connected_set = endpoints_of(routes.iter(), RouteMedium::Airship);
-    let mut connected_pairs = pairs_of(routes, RouteMedium::Teleportation);
-
-    let mut arcane_seats: Vec<&Settlement> =
-        ordered_settlements.iter().copied().filter(|s| s.administrative_tier == AdministrativeTier::Capital).collect();
-    // On tiny <3-polity worlds, supplement strictly from top Major Skyport / rail cities
-    let want = 3usize.min(ordered_settlements.len());
-    if arcane_seats.len() < want {
-        let mut skyport_ranked: Vec<&Settlement> = ordered_settlements
-            .iter()
-            .copied()
-            .filter(|s| skyport_connected_set.contains(&(s.id as i32)) || rail_connected_set.contains(&(s.id as i32)))
-            .collect();
-        sort_by(&mut skyport_ranked, |a, b| {
-            let d = city_metrics[&b.id].mass - city_metrics[&a.id].mass;
-            if fmg_js::truthy(d) {
-                d
-            } else {
-                a.id as f64 - b.id as f64
-            }
-        });
-        for s in skyport_ranked.iter().copied().chain(ordered_settlements.iter().copied()) {
-            if arcane_seats.len() >= want {
-                break;
-            }
-            if !arcane_seats.iter().any(|x| x.id == s.id) {
-                arcane_seats.push(s);
-            }
-        }
-    }
-
-    // Every circle connects directly via straight Mercator ley line to every other circle
-    for i in 0..arcane_seats.len() {
-        for j in i + 1..arcane_seats.len() {
-            let a = arcane_seats[i];
-            let b = arcane_seats[j];
-            let tele_key = pair_key(a.id as i32, b.id as i32);
-            if connected_pairs.contains(&tele_key) {
-                continue;
-            }
-
-            let coords = build_straight_line_coordinates(a, b, 16);
-            let id = ctx.next_route_id;
-            ctx.next_route_id += 1;
-            routes.push(new_route(
-                id,
-                RouteMedium::Teleportation,
-                a,
-                b,
-                coords,
-                RouteTraffic { trade: 0.0, administrative: 0.9, pilgrimage: 0.55, military: 0.65 },
-            ));
-            connected_pairs.insert(tele_key);
-        }
     }
 }
 

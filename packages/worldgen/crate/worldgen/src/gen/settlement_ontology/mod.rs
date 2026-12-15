@@ -11,6 +11,7 @@ pub mod register_endpoint;
 pub mod settlement_map;
 pub mod synthesize_settlement_ontologies;
 pub mod wall_topology;
+pub mod water_features;
 
 pub use rebuild_transport_networks::{complete_transport_networks, generate_routes_and_economies, rebuild_transport_networks};
 pub use synthesize_settlement_ontologies::synthesize_settlement_ontologies;

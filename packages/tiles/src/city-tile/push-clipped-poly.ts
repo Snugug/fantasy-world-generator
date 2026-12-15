@@ -9,12 +9,15 @@ import type { CompileCityTileLayersArgs } from './compile-city-tile-layers-args.
 export function cityTileLayersPushClippedPoly(args: CompileCityTileLayersArgs) {
   const { coord, state } = args;
   const groundFeats: VtLikeFeature[] = [];
+  const railGroundFeats: VtLikeFeature[] = [];
   const waterFeats: VtLikeFeature[] = [];
   const shadowFeats: VtLikeFeature[] = [];
   const buildingFeats: VtLikeFeature[] = [];
   const streetFeats: VtLikeFeature[] = [];
+  const railTrackFeats: VtLikeFeature[] = [];
   const wallFeats: VtLikeFeature[] = [];
   const detailFeats: VtLikeFeature[] = [];
+  const railDetailFeats: VtLikeFeature[] = [];
   const microLabelFeats: VtLikeFeature[] = [];
   const radiusM = state.meta.planetRadiusMeters;
   const zoomMax = coord.z + 1;
@@ -92,7 +95,7 @@ export function cityTileLayersPushClippedPoly(args: CompileCityTileLayersArgs) {
       const closed: Pt2[] = new Array(rawRing.length + 1);
       for (let i = 0; i < rawRing.length; i++) closed[i] = rawRing[i]!;
       closed[rawRing.length] = rawRing[0]!;
-      detailFeats.push({
+      target.push({
         id,
         type: 2,
         tags: { category: styleIndex, scalarA: widthTileUnits, scalarB: lineKind },
@@ -112,7 +115,7 @@ export function cityTileLayersPushClippedPoly(args: CompileCityTileLayersArgs) {
   };
   return {
     buildingFeats, detailFeats, groundFeats, microLabelFeats, pushClippedPoly, pushClippedProjectedPoly, pushClosedOutline, radiusM,
-    shadowFeats, streetFeats, wallFeats, waterFeats, zoomMax,
+    railDetailFeats, railGroundFeats, railTrackFeats, shadowFeats, streetFeats, wallFeats, waterFeats, zoomMax,
   };
 }
 

@@ -23,7 +23,7 @@ export function isStageTimings(v: unknown): v is StageTimings {
 
 export const perfStageTimingsSlice = defineSlice<StageTimings>({
   key: 'perf.stageTimings',
-  version: 1,
+  version: 7,
   defaults: () => ({ samples: {} }),
   validate: isStageTimings,
 });

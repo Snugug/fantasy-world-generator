@@ -1,5 +1,6 @@
 // `estimateCityGeometryBytes`, `cloneTilePayload`, `collectTileTransferables`, `tileDbKey`, `cityDbKey`, `TileCacheDb` and what goes with them.
 import {
+  CITY_META_STORE,
   CITY_STORE,
   DB_NAME,
   DB_VERSION,
@@ -11,6 +12,7 @@ import {
   IDX_USED,
   type KeptCityRecord,
   type KeptTileRecord,
+  TILE_META_STORE,
   TILE_STORE,
   type TileCacheDbOptions,
   WRITE_FLUSH_DELAY_MS,
@@ -106,6 +108,7 @@ export class TileCacheDb {
   pendingTiles = new Map<string, KeptTileRecord>();
   pendingCities = new Map<string, KeptCityRecord>();
   flushTimer: ReturnType<typeof setTimeout> | null = null;
+  flushPaused = false;
   flushing: Promise<void> = Promise.resolve();
 
   constructor(options: TileCacheDbOptions = {}) {
@@ -161,8 +164,15 @@ export class TileCacheDb {
     return tileCacheDbQueueCitySave(this, scopeKey, settlementId, signature, geometry);
   }
 
+  setFlushPaused(paused: boolean): void {
+    this.flushPaused = paused;
+    if (!paused && (this.pendingTiles.size > 0 || this.pendingCities.size > 0)) {
+      this.scheduleFlush();
+    }
+  }
+
   scheduleFlush(): void {
-    if (this.flushTimer !== null) return;
+    if (this.flushPaused || this.flushTimer !== null) return;
     if (this.pendingTiles.size + this.pendingCities.size >= 16) {
       void this.flush();
       return;
@@ -207,20 +217,40 @@ export function tileCacheDbOpen(self: TileCacheDb): Promise<IDBDatabase> {
   self.opening ??= new Promise<IDBDatabase>((resolve, reject) => {
     try {
       const req = self.idbFactory!.open(self.dbName, DB_VERSION);
-      req.onupgradeneeded = () => {
+      req.onupgradeneeded = (ev) => {
         const db = req.result;
+        const tx = req.transaction;
+        const oldVer = (ev as IDBVersionChangeEvent | undefined)?.oldVersion ?? 0;
+        const upgradedFromV1 = oldVer > 0 && oldVer < 2;
         if (!db.objectStoreNames.contains(TILE_STORE)) {
-          const tileStore = db.createObjectStore(TILE_STORE);
-          tileStore.createIndex(IDX_SCOPE, 'scopeKey', { unique: false });
-          tileStore.createIndex(IDX_USED, 'lastUsedAt', { unique: false });
+          db.createObjectStore(TILE_STORE);
+        } else if (upgradedFromV1 && tx) {
+          tx.objectStore(TILE_STORE).clear();
         }
         if (!db.objectStoreNames.contains(CITY_STORE)) {
-          const cityStore = db.createObjectStore(CITY_STORE);
-          cityStore.createIndex(IDX_SCOPE, 'scopeKey', { unique: false });
-          cityStore.createIndex(IDX_USED, 'lastUsedAt', { unique: false });
+          db.createObjectStore(CITY_STORE);
+        } else if (upgradedFromV1 && tx) {
+          tx.objectStore(CITY_STORE).clear();
+        }
+        if (!db.objectStoreNames.contains(TILE_META_STORE)) {
+          const tileMetaStore = db.createObjectStore(TILE_META_STORE);
+          tileMetaStore.createIndex(IDX_SCOPE, 'scopeKey', { unique: false });
+          tileMetaStore.createIndex(IDX_USED, 'lastUsedAt', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(CITY_META_STORE)) {
+          const cityMetaStore = db.createObjectStore(CITY_META_STORE);
+          cityMetaStore.createIndex(IDX_SCOPE, 'scopeKey', { unique: false });
+          cityMetaStore.createIndex(IDX_USED, 'lastUsedAt', { unique: false });
         }
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          self.opening = null;
+        };
+        resolve(db);
+      };
       req.onerror = () => {
         self.disabled = true;
         reject(req.error ?? new Error('IndexedDB open failed'));

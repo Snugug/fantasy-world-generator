@@ -22,13 +22,7 @@ pub fn is_dry_land_at_float32(
     cells.waterbody_id[owner] == -1 && cells.elevation_meters[owner] as f64 >= 0.0
 }
 
-pub fn clean_river_cell_chain(
-    mesh: &MeshGraph,
-    raw_chain: &[usize],
-    in_river_count: &[u8],
-    previously_visited: &[u8],
-    visited_river_cell: &mut [u8],
-) -> Vec<usize> {
+pub fn clean_river_cell_chain(mesh: &MeshGraph, raw_chain: &[usize], in_river_count: &[u8]) -> Vec<usize> {
     // 1. Excise any repeated cell cycles
     let mut chain: Vec<usize> = Vec::new();
     let mut index_by_cell: rustc_hash::FxHashMap<usize, usize> = rustc_hash::FxHashMap::default();
@@ -37,9 +31,6 @@ pub fn clean_river_cell_chain(
             for k in prev_idx + 1..chain.len() {
                 let dropped = chain[k];
                 index_by_cell.remove(&dropped);
-                if previously_visited[dropped] == 0 {
-                    visited_river_cell[dropped] = 0;
-                }
             }
             chain.truncate(prev_idx + 1);
         } else {
@@ -67,9 +58,6 @@ pub fn clean_river_cell_chain(
                     let dot = (ux * vx + uy * vy) / (lu * lv);
                     if dot < -0.15 {
                         chain.remove(i);
-                        if previously_visited[curr] == 0 {
-                            visited_river_cell[curr] = 0;
-                        }
                         changed = true;
                         continue;
                     }

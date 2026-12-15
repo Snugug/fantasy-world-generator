@@ -1,11 +1,12 @@
 //! Port of packages/generator/src/rural-economy/spur-priority.ts.
 
 use super::b::RuralEconomyB;
-use super::default_radius_meters_for::default_radius_meters_for;
+use super::default_radius_meters_for::{default_radius_meters_for, or_num, spur_priority};
 use super::describe_rural_site::describe_rural_site;
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use super::is_too_close::{RuralEconomyIsTooClose, SiteCandidate};
 use super::resolve_mine_deposit::{resolve_agrarian_regime, FOREST_BIOMES};
+use super::route_clearance::RouteClearanceIndex;
 use super::routes::RuralEconomyRoutes;
 use crate::core::{
     create_prng, derive_seed, rural_site_category_of, ArchitecturalStyle, RouteMedium, RuralSite, RuralSiteContext,
@@ -34,23 +35,6 @@ pub struct RuralEconomySpurPriority {
     pub sites_for_spurs: Vec<usize>,
 }
 
-fn spur_priority(k: RuralSiteKind) -> f64 {
-    match k {
-        RuralSiteKind::Mine | RuralSiteKind::Quarry | RuralSiteKind::Saltworks => 0.0,
-        RuralSiteKind::Smelter | RuralSiteKind::KilnWorks | RuralSiteKind::BreweryWinery => 1.0,
-        _ => 2.0,
-    }
-}
-
-/// `a || b` on numbers.
-fn or_num(a: f64, b: f64) -> f64 {
-    if fmg_js::truthy(a) {
-        a
-    } else {
-        b
-    }
-}
-
 /// Part of `generateRuralEconomy`: `nextSiteId`, `usedNames`, `usedSiteCells`, `placedOreMineCells`,
 /// `seenGemSpecialties`, `settlementByCell` and what goes with them.
 pub fn rural_economy_spur_priority(
@@ -68,6 +52,7 @@ pub fn rural_economy_spur_priority(
     let mut used_site_cells: FxHashSet<u32> = occupied_cells.clone();
     let mut placed_ore_mine_cells: Vec<u32> = Vec::new();
     let mut seen_gem_specialties: FxHashSet<&'static str> = FxHashSet::default();
+    let route_clear = RouteClearanceIndex::new(state);
     for &(kind, quota) in quotas.iter() {
         // Smelters / bloomeries are sited strictly within 1-2 cells of an actual placed ore mine
         if kind == RuralSiteKind::Smelter && !placed_ore_mine_cells.is_empty() {
@@ -132,14 +117,18 @@ pub fn rural_economy_spur_priority(
         while i < list.len() && placed_for_kind < quota {
             let cand = list[i];
             i += 1;
-            let c = cand.cell_id;
-            let cu = c as usize;
-            if used_site_cells.contains(&c) {
+            let orig_c = cand.cell_id;
+            if used_site_cells.contains(&orig_c) {
                 continue;
             }
-            let lon = mesh.cell_lon[cu] as f64;
-            let lat = mesh.cell_lat[cu] as f64;
-            if is_too_close.call(lon, lat, spacing_mult) {
+            let (raw_lon, raw_lat) = (mesh.cell_lon[orig_c as usize] as f64, mesh.cell_lat[orig_c as usize] as f64);
+            let Some((c, lon, lat, waterfront_orient, on_river, on_coast_opt)) =
+                route_clear.resolve_rural_site_coords(state, kind, raw_lon, raw_lat, orig_c)
+            else {
+                continue;
+            };
+            let cu = c as usize;
+            if used_site_cells.contains(&c) || is_too_close.call(lon, lat, spacing_mult) {
                 continue;
             }
 
@@ -153,7 +142,7 @@ pub fn rural_economy_spur_priority(
             let precip = cells.precip_mm[cu] as f64;
             let flux = cells.runoff_flux[cu] as f64;
             let slope = b_part.slope_grade[cu] as f64;
-            let on_coast = b_part.touches_coast[cu] == 1;
+            let on_coast = on_coast_opt.unwrap_or(b_part.touches_coast[cu] == 1);
             let regime = resolve_agrarian_regime(style, biome, precip, flux, slope);
 
             let site_seed = derive_seed(b_part.seed as f64, &format!("rural-site:{}:{}", c, kind.as_str()));
@@ -223,8 +212,10 @@ pub fn rural_economy_spur_priority(
             }
             used_names.insert(full_name.clone());
 
-            // Orientation aligned to river flow, hillslope contour, or gentle deterministic angle
-            let orientation_rad = if flux >= 6.0 {
+            // Canonical waterfront orientation (+y waterward) or terrain/flow alignment
+            let orientation_rad = if let Some(fang) = waterfront_orient {
+                fang
+            } else if on_river {
                 b_part.flow_angle[cu] as f64
             } else if slope >= 0.025 {
                 b_part.flow_angle[cu] as f64 + PI * 0.5
@@ -257,7 +248,7 @@ pub fn rural_economy_spur_priority(
                 site_seed,
                 goods: goods.clone(),
                 site_context: RuralSiteContext {
-                    on_river: flux >= 6.0,
+                    on_river,
                     on_coast,
                     near_road: on_land_route,
                     slope_grade: string_to_number(&to_fixed(slope, 4)),
@@ -266,6 +257,7 @@ pub fn rural_economy_spur_priority(
                 pinned: false,
             });
 
+            used_site_cells.insert(orig_c);
             used_site_cells.insert(c);
             if kind == RuralSiteKind::Mine && goods.contains(&TradeGood::Ore) {
                 placed_ore_mine_cells.push(c);

@@ -10,6 +10,7 @@ import {
   type RuralLandUseKind,
   type RuralSite,
   type Volcano,
+  type Waterfall,
 } from '@fantasy-maps/core';
 
 /**
@@ -77,6 +78,23 @@ export function spatialQueryEngineQueryFeaturesAtRawLandUseCode(
       if (d <= bestVolcD) {
         bestVolcD = d;
         bestVolcano.now = v;
+      }
+    }
+  }
+  const bestWaterfall: { now: Waterfall | null } = { now: null };
+  if ((self.state.waterfalls?.length ?? 0) > 0) {
+    let bestWfD = markerTolSq;
+    for (const item of self.waterfallTree.search({
+      minX: lon - markerTolLon,
+      minY: lat - markerTolLat,
+      maxX: lon + markerTolLon,
+      maxY: lat + markerTolLat,
+    })) {
+      const wf = item.entity;
+      const d = (wf.lon * cosLat - qLonScaled) ** 2 + (wf.lat - lat) ** 2;
+      if (d <= bestWfD) {
+        bestWfD = d;
+        bestWaterfall.now = wf;
       }
     }
   }
@@ -181,7 +199,7 @@ export function spatialQueryEngineQueryFeaturesAtRawLandUseCode(
     }
     languages.sort((a, b) => b.share - a.share || a.language.id - b.language.id);
   }
-  return { bestRuralSite, bestVolcano, languages, rawSeismic, ruralLandUse, tectonicPlateName };
+  return { bestRuralSite, bestVolcano, bestWaterfall, languages, rawSeismic, ruralLandUse, tectonicPlateName };
 }
 
 export type SpatialQueryEngineQueryFeaturesAtRawLandUseCode = ReturnType<typeof spatialQueryEngineQueryFeaturesAtRawLandUseCode>;

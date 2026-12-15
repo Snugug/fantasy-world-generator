@@ -3,14 +3,16 @@
 //! What one planning of a world keeps between its plans, so a later plan does not work out again
 //! what cannot have changed.
 
-use super::graph::RingCache;
+use super::graph::{PlanarRailGraphState, RingCache};
 use super::half_edge_metrics::HalfEdgeGround;
+use super::lay_layers::{GateSteps, GateStepsKey};
 use super::lay_rules::LaidStretch;
 use super::rules::RAILWAY_ENGINEERING_RULES;
+use super::step_ground::HalfEdgeMetrics;
 use crate::core::{Route, Settlement};
 use crate::gen::rail_economics::{RailEconomy, RAIL_ECONOMICS};
 use crate::gen::rail_ground::{GroundProfile, GroundProfileOpts};
-use fmg_js::{JsMap, JsSet};
+use fmg_js::JsSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -34,13 +36,15 @@ pub type PairProfiles = FxHashMap<u64, GroundProfile>;
 /// alive, so an address names one mask).
 pub type Mask = Rc<Vec<u8>>;
 
-/// `memo.nodes`: where track through each cell runs: Mercator x and y, and lon and lat.
+/// `memo.nodes`: where track through each cell runs: Mercator x and y, lon/lat, and 64×64 spatial bucket coords.
 #[derive(Clone, Debug, Default)]
 pub struct RailNodes {
     pub nx: Vec<f64>,
     pub ny: Vec<f64>,
     pub lon: Vec<f64>,
     pub lat: Vec<f64>,
+    pub cell_bx: Vec<u16>,
+    pub cell_by: Vec<u16>,
 }
 
 /// An entry of `memo.taken`: a line taken into the hours, and the cells of the hours it changed.
@@ -63,6 +67,8 @@ pub struct ServicesAsked {
     pub bulk_ids: JsSet<u32>,
 }
 
+pub use super::plan_memo_keys::{GoalsKey, LaidKey, LegMemoKey, PlanLegsScratch};
+
 /// `RailPlanMemo`: results kept from one plan of the network to the next.
 #[derive(Default)]
 pub struct RailPlanMemo<'a> {
@@ -73,13 +79,33 @@ pub struct RailPlanMemo<'a> {
     /// rasterLine, by `a * cellCount + b`.
     pub raster: FxHashMap<u64, Option<Vec<u32>>>,
     /// layStretch, by its arguments.
-    pub laid: FxHashMap<String, LaidStretch>,
+    pub laid: FxHashMap<LaidKey, LaidStretch>,
+    /// `LayRules::gate_steps` persisted across replans (depends only on immutable world + tech rules).
+    pub gate_steps: FxHashMap<GateStepsKey, GateSteps>,
+    /// Reusable `HalfEdgeMetrics` buffers (including `TunnelOnFill`) across replan rounds.
+    pub he_metrics: Option<HalfEdgeMetrics<'a>>,
+    /// Reusable `PlanarRailGraphState` buffers across replan rounds.
+    pub rail_graph: Option<PlanarRailGraphState<'a>>,
+    /// Reusable `plan_built` rolling & built graph buffers across replan rounds.
+    pub built_scratch: Option<super::plan_built_graphs::PlanBuiltScratch<'a>>,
+    /// Reusable `PlanCorridor::plain_step_costs` buffer (`192k * 8 B`) across replan rounds.
+    pub plain_step_costs: Option<Vec<f64>>,
+    /// Barred half-edges reflected in cached `he_metrics` / `plain_step_costs` (for sparse delta invalidation).
+    pub prev_barred: Vec<u32>,
+    /// Cached `PlanCorridor::bridge_spans` across replan rounds (depends only on immutable mesh/elevation).
+    pub bridge_spans: FxHashMap<(u32, u32), Option<super::plan_corridor::BridgeSpan>>,
     /// routeLine's ellipse of cells between two places, by `a>b` / `a>b:w` (settlement ids).
     pub ellipse: FxHashMap<String, Mask>,
     /// gapCorridor, by `a>b` (settlement ids) as `(a, b)`.
     pub corridor: FxHashMap<(u32, u32), Mask>,
     /// searchLeg, by what the search was asked.
-    pub legs: JsMap<String, Vec<LegMemoEntry>>,
+    pub legs: FxHashMap<LegMemoKey, Vec<LegMemoEntry>>,
+    /// Cached dry-land component IDs across replan rounds (mesh & waterbodies never change).
+    pub land_comp: Option<Vec<i32>>,
+    /// Reusable search scratch across replan rounds.
+    pub rail_scratch: Option<super::search_types::RailSearchScratch>,
+    /// Reusable `PlanLegs` scratch arrays across replan rounds.
+    pub legs_scratch: Option<PlanLegsScratch>,
     /// How many plans have been made with this memo.
     pub round: u32,
     /// buildRailEconomy for the world and the routes rail is planned over.
@@ -124,6 +150,53 @@ pub struct LegMemoEntry {
     pub out: Option<Vec<u32>>,
     pub stats: String,
     pub round: u32,
+}
+
+/// Incrementally updates `he_metrics` and `plain_step_costs` for ONLY the half-edges whose barred status changed.
+pub(crate) fn sync_half_edge_metrics_for_plan(
+    m: &mut HalfEdgeMetrics<'_>,
+    prev_barred: &mut Vec<u32>,
+    mut plain_step_costs: Option<&mut [f64]>,
+    new_barred: &JsSet<u32>,
+) {
+    let invalidate = |m: &mut HalfEdgeMetrics<'_>, psc: &mut Option<&mut [f64]>, h: usize| {
+        m.filled[h] = 0;
+        m.valid_dry[h] = 0;
+        m.dist_meters[h] = 0.0;
+        m.static_multiplier[h] = 0.0;
+        m.raw_slope[h] = 0.0;
+        m.steep[h] = 0;
+        m.climb_meters[h] = 0.0;
+        m.highest_meters[h] = 0.0;
+        m.tunnel_meters[h] = 0.0;
+        if let Some(f) = m.on_fill.as_mut() {
+            f.rules.meters[h] = 0.0;
+            f.rules.cap_meters[h] = 0.0;
+            f.rules.cost_per_meter[h] = 0.0;
+            f.tunneller_half_edge[h] = 0;
+        }
+        if let Some(costs) = psc.as_deref_mut() {
+            if h < costs.len() {
+                costs[h] = f64::NAN;
+            }
+        }
+    };
+    for &he in prev_barred.iter() {
+        let h = he as usize;
+        if h < m.barred.len() && !new_barred.contains(&he) {
+            m.barred[h] = 0;
+            invalidate(m, &mut plain_step_costs, h);
+        }
+    }
+    for &he in new_barred.iter() {
+        let h = he as usize;
+        if h < m.barred.len() && m.barred[h] == 0 {
+            m.barred[h] = 1;
+            invalidate(m, &mut plain_step_costs, h);
+        }
+    }
+    prev_barred.clear();
+    prev_barred.extend(new_barred.iter().copied());
 }
 
 /// `createRailPlanMemo()`.

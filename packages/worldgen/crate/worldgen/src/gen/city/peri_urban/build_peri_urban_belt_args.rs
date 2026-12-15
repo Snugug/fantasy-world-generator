@@ -8,8 +8,8 @@
 use super::populate_orchard_canopies::ClippedParcel;
 use super::split_poly_across_segments::CorridorSeg;
 use crate::core::{
-    AgrarianRegime, ArchitecturalStyle, Biome, CityBuildingFootprint, CityGroundArea, CityLandmarkFeature, CityWallSegment,
-    CityWaterLine, Prng, Settlement, SettlementScaleBand, WallMaterial, WorldState,
+    AgrarianRegime, ArchitecturalStyle, Biome, CityBuildingFootprint, CityGroundArea, CityLandmarkFeature,
+    CityStreetSegment, CityWallSegment, CityWaterLine, Prng, Settlement, SettlementScaleBand, WallMaterial, WorldState,
 };
 use crate::gen::city::cadastral_fields::{OrganicVoronoiCell, ParcelProduceInfo, VoronoiParcelSeed};
 use crate::gen::city::geom_helpers::Pt;
@@ -87,6 +87,7 @@ pub struct PeriUrbanBelt<'a, 's> {
     pub water_lines: Vec<CityWaterLine>,
     pub enclosures: Vec<CityWallSegment>,
     pub peri_buildings: Vec<CityBuildingFootprint>,
+    pub haul_streets: Vec<CityStreetSegment>,
     pub fence_mat: WallMaterial,
     pub ward_id: String,
     pub g_id: u32,

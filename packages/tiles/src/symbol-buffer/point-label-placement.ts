@@ -126,7 +126,7 @@ export function classifyPointSymbol(
   if (isNaturalFeature || isRuralSite) {
     const iconSize = isNaturalFeature ? 12.8 : 13.0;
     const markerKey = isNaturalFeature
-      ? (Math.max(60, Math.min(62, Math.round(category))) as 60 | 61 | 62)
+      ? (Math.max(60, Math.min(63, Math.round(category))) as 60 | 61 | 62 | 63)
       : (Math.max(40, Math.min(44, Math.round(category))) as 40 | 41 | 42 | 43 | 44);
     return {
       pt,
@@ -143,7 +143,7 @@ export function classifyPointSymbol(
       iconCategory: markerKey + 10,
       textCategory: markerKey,
       markerChar: isNaturalFeature
-        ? NATURAL_MARKER_CHARS[markerKey as 60 | 61 | 62]
+        ? NATURAL_MARKER_CHARS[markerKey as 60 | 61 | 62 | 63]
         : RURAL_SITE_MARKER_CHARS[markerKey as 40 | 41 | 42 | 43 | 44],
       fontSize: isNaturalFeature ? 12.5 : 12.2,
       showLabel: isNaturalFeature ? tileZoom >= Math.max(4, minZoom) : tileZoom >= 6,

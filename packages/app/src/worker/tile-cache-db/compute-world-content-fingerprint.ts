@@ -1,6 +1,7 @@
 // `KeptTileRecord`, `KeptCityRecord`, `TileCacheDbOptions`, `fnv1aUpdate`, `fnv1aString`, `computeWorldContentFingerprint` and what goes with them.
 import { DEFAULT_WORLD_TONE, type RealizedSettlementGeometry, type Settlement, type WorldState } from '@fantasy-maps/core';
 import type { CompiledTilePayload, SdfGlyphAtlas } from '@fantasy-maps/tiles';
+import { getDeferredRiverCounts } from '@fantasy-maps/worldgen';
 
 /**
  * Reload-resistant, edit-safe IndexedDB cache for compiled GPU tiles and synthesized city geometries.
@@ -21,17 +22,21 @@ import type { CompiledTilePayload, SdfGlyphAtlas } from '@fantasy-maps/tiles';
  */
 export const DB_NAME = 'fantasy-maps-tile-cache';
 
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export const TILE_STORE = 'tiles';
 
 export const CITY_STORE = 'cities';
 
+export const TILE_META_STORE = 'tileMeta';
+
+export const CITY_META_STORE = 'cityMeta';
+
 export const IDX_SCOPE = 'byScope';
 
 export const IDX_USED = 'byUsed';
 
-const CACHE_SCHEMA_TAG = 'v1';
+const CACHE_SCHEMA_TAG = 'v2';
 
 export const DEFAULT_MAX_TILE_BYTES = 128 * 1024 * 1024;
 
@@ -42,7 +47,7 @@ export const DEFAULT_MAX_CITY_ENTRIES = 256;
 
 export const WRITE_FLUSH_DELAY_MS = 250;
 
-export interface KeptTileRecord {
+export interface KeptTileMeta {
   scopeKey: string;
   z: number;
   x: number;
@@ -53,14 +58,20 @@ export interface KeptTileRecord {
   maxLat: number;
   byteLength: number;
   lastUsedAt: number;
+}
+
+export interface KeptTileRecord extends KeptTileMeta {
   payload: CompiledTilePayload;
 }
 
-export interface KeptCityRecord {
+export interface KeptCityMeta {
   scopeKey: string;
   settlementId: number;
   byteLength: number;
   lastUsedAt: number;
+}
+
+export interface KeptCityRecord extends KeptCityMeta {
   geometry: RealizedSettlementGeometry;
 }
 
@@ -109,6 +120,22 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
   h = fnv1aUpdate(h, state.languages.length);
   h = fnv1aUpdate(h, state.settlements.length);
   h = fnv1aUpdate(h, state.rivers.length);
+  h = fnv1aUpdate(h, state.waterfalls?.length ?? 0);
+  const deferredCounts = getDeferredRiverCounts(state);
+  let riverChannels = 0;
+  let riverPolys = 0;
+  if (deferredCounts) {
+    riverChannels = deferredCounts.riverChannels;
+    riverPolys = deferredCounts.riverPolys;
+  } else {
+    for (let i = 0; i < state.rivers.length; i++) {
+      const r = state.rivers[i]!;
+      riverChannels += r.channels?.length ?? 0;
+      riverPolys += r.waterPolygons?.length ?? 0;
+    }
+  }
+  h = fnv1aUpdate(h, riverChannels);
+  h = fnv1aUpdate(h, riverPolys);
   h = fnv1aUpdate(h, state.routes.length);
   h = fnv1aUpdate(h, state.railServices?.length ?? 0);
   const spheres = state.architecturalSpheres ?? [];

@@ -1,150 +1,6 @@
-// `LINE_DEFAULT_FRAGMENT_GLSL_2`, `LINE_DEFAULT_FRAGMENT_GLSL`, `SYMBOL_VERTEX_GLSL`, `SYMBOL_DEFAULT_FRAGMENT_GLSL`, `POSTPROCESS_VERTEX_GLSL`.
+// `LINE_DEFAULT_FRAGMENT_GLSL`, `SYMBOL_VERTEX_GLSL`, `SYMBOL_DEFAULT_FRAGMENT_GLSL`, `POSTPROCESS_VERTEX_GLSL`.
 import { LINE_DEFAULT_FRAGMENT_GLSL_1 } from './line-default-fragment-glsl-1.js';
-
-const LINE_DEFAULT_FRAGMENT_GLSL_2 = `  } else if (isAirship) {
-    // High-contrast white-cased royal cobalt corridor bar + navigator diamond (━━ ◆ ━━)
-    float localX = mod(sPx, 24.0);
-    float barDistX = abs(localX - 7.75);
-    float barCore = (1.0 - smoothstep(5.75 - 0.42, 5.75 + 0.42, barDistX))
-      * (1.0 - smoothstep(0.34 - aaY, 0.34 + aaY, absY));
-    float barMask = (1.0 - smoothstep(6.35 - 0.42, 6.35 + 0.42, barDistX))
-      * (1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY));
-
-    float manhattan = abs(localX - 19.0) / 3.4 + absY / 0.92;
-    float diaCore = 1.0 - smoothstep(0.68 - 0.08, 0.68 + 0.08, manhattan);
-    float diaMask = 1.0 - smoothstep(1.0 - 0.08, 1.0 + 0.08, manhattan);
-
-    float airMask = max(barMask, diaMask);
-    if (airMask < 0.02) discard;
-    vec3 airCasing = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.97, 0.99, 1.0);
-    vec3 diaTint = mix(stroke.rgb, vec3(0.05, 0.52, 0.92), 0.25);
-    vec3 coreCol = mix(stroke.rgb, diaTint, clamp(diaCore, 0.0, 1.0));
-    stroke.rgb = mix(airCasing, coreCol, clamp(max(barCore, diaCore), 0.0, 1.0));
-    aa = airMask;
-  } else if (isTeleport) {
-    // High-contrast royal magenta + luminous pale-gold/ivory ring-and-bead ley chain (◯ · ◯) & hub sigil circles
-    vec3 teleAccent = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(1.0, 0.96, 0.76);
-    if (cat > 7.5) {
-      float hubMask = 1.0 - smoothstep(0.74 - aaY, 0.74 + aaY, absY);
-      float hubCore = 1.0 - smoothstep(0.36 - aaY, 0.36 + aaY, absY);
-      float runeDist = abs(mod(sPx, 9.0) - 4.5);
-      float runeNotch = (1.0 - smoothstep(0.75, 1.45, runeDist))
-        * (1.0 - smoothstep(0.86 - aaY, 0.96, absY));
-      float sigilMask = max(hubMask, runeNotch);
-      if (sigilMask < 0.02) discard;
-      stroke.rgb = mix(teleAccent, stroke.rgb, clamp(hubCore * (1.0 - runeNotch * 0.55), 0.0, 1.0));
-      aa = sigilMask;
-    } else {
-      // Continuous luminous arcane ley filament + pale-gold-cased royal-magenta pulse bars & sigil stars (━━✦━━)
-      float localX = mod(sPx, 20.0);
-      float filament = (1.0 - smoothstep(0.24 - aaY, 0.24 + aaY, absY)) * 0.46;
-
-      float barDistX = abs(localX - 6.6);
-      float barCore = (1.0 - smoothstep(4.6 - 0.40, 4.6 + 0.40, barDistX))
-        * (1.0 - smoothstep(0.32 - aaY, 0.32 + aaY, absY));
-      float barMask = (1.0 - smoothstep(5.15 - 0.40, 5.15 + 0.40, barDistX))
-        * (1.0 - smoothstep(0.58 - aaY, 0.58 + aaY, absY));
-
-      float sigilManhattan = abs(localX - 15.6) / 2.7 + absY / 0.84;
-      float sigilCore = 1.0 - smoothstep(0.64 - 0.08, 0.64 + 0.08, sigilManhattan);
-      float sigilMask = 1.0 - smoothstep(0.98 - 0.08, 0.98 + 0.08, sigilManhattan);
-
-      float teleMask = max(filament, max(barMask, sigilMask));
-      if (teleMask < 0.02) discard;
-      float coreWeight = clamp(max(filament * 0.85, max(barCore, sigilCore)), 0.0, 1.0);
-      vec3 runeTint = mix(stroke.rgb, vec3(0.88, 0.14, 0.62), clamp(sigilCore, 0.0, 1.0) * 0.35);
-      stroke.rgb = mix(teleAccent, runeTint, coreWeight);
-      aa = teleMask * 0.88;
-    }
-  } else if (u_routeMode > 0.5) {
-    bool passCasing = u_roadPass > 0.5 && u_roadPass < 1.5;
-    bool passDeck = u_roadPass > 1.5;
-    if (cat > 3.5) {
-      if (passDeck) discard;
-      // Delicate dashed maritime sea lanes (12px screen-pixel period)
-      stroke = u_seaStrokeColor.a > 0.001 ? u_seaStrokeColor : vec4(0.88, 0.94, 1.0, 0.62);
-      if (fract(sPx / 12.0) > 0.48) discard;
-    } else if (cat > 2.5) {
-      // Major paved highways: dark umber outer kerbs framing warm amber-terracotta roadway
-      // Harmonized with city arterial kerb/deck ratio at street zooms so gate handoffs weld invisibly!
-      if (u_dashPeriod > 0.5 && fract(sPx / (u_dashPeriod * 1.8)) > 0.78) discard;
-      float coreEdge = mix(0.48, 0.56, smoothstep(8.0, 12.0, u_zoom));
-      float casingMask = 1.0 - smoothstep(0.88 - aaY, 1.0, absY);
-      float coreMask = 1.0 - smoothstep(coreEdge - aaY, coreEdge + aaY, absY);
-      vec3 kerbCol = vec3(0.26, 0.13, 0.06);
-      vec3 roadFill = mix(stroke.rgb, vec3(0.85, 0.53, 0.20), mix(0.72, 1.0, smoothstep(8.0, 12.0, u_zoom)));
-      stroke.a = max(stroke.a, 0.96);
-      if (passCasing) {
-        if (casingMask < 0.02) discard;
-        stroke.rgb = kerbCol;
-        aa = casingMask;
-      } else if (passDeck) {
-        if (coreMask < 0.02) discard;
-        stroke.rgb = roadFill;
-        aa = coreMask;
-      } else {
-        if (casingMask < 0.02) discard;
-        stroke.rgb = mix(kerbCol, roadFill, clamp(coreMask, 0.0, 1.0));
-        aa = casingMask;
-      }
-    } else if (cat > 1.5) {
-      if (passDeck) discard;
-      // Secondary unpaved roads: 11px screen-pixel period
-      float p = u_dashPeriod > 0.5 ? u_dashPeriod : 11.0;
-      if (fract(sPx / p) > 0.60) discard;
-      stroke.a *= 0.85;
-    } else {
-      if (passDeck) discard;
-      // Minor trails: 6.5px screen-pixel period
-      float p = u_dashPeriod > 0.5 ? u_dashPeriod * 0.75 : 6.5;
-      if (fract(sPx / p) > 0.45) discard;
-      stroke.a *= 0.66;
-    }
-  } else if (u_taperByScalarA > 0.5 && !isBorder && u_routeMode < 0.5) {
-    // Hydrological river channels: pixel-accurate crisp bank AA at all zooms + street-level bank & current detail
-    float pxHalfW = max(v_lineMetrics.y, 0.75);
-    float edgeAa = clamp(1.05 / pxHalfW, 0.0025, 0.36);
-    aa = 1.0 - smoothstep(1.0 - edgeAa, 1.0, absY);
-
-    float detail = smoothstep(2.0, 5.5, pxHalfW);
-    if (detail > 0.01) {
-      float distFromBankPx = max(0.0, (1.0 - absY) * pxHalfW);
-      // Shallow sunlit shelf near banks transitioning to richer deeper thalweg center
-      float shallow = smoothstep(0.66, 0.94, absY);
-      float thalweg = 1.0 - smoothstep(0.0, 0.54, absY);
-      vec3 deepCol = stroke.rgb * 0.84;
-      vec3 shallowCol = mix(stroke.rgb * 1.12, vec3(0.46, 0.72, 0.80), 0.18);
-      vec3 riverCol = mix(stroke.rgb, deepCol, thalweg * 0.78);
-      riverCol = mix(riverCol, shallowCol, shallow * 0.65);
-
-      // Subtle flowing current striations & shoreline water-line shimmer once river width resolves cleanly
-      float flowVis = detail * smoothstep(4.5, 9.0, pxHalfW);
-      if (flowVis > 0.01) {
-        float w1 = sin(sPx * 0.085 + sin(v_uv.y * 5.5) * 1.6) * sin(v_uv.y * 12.0 + sPx * 0.02);
-        float w2 = sin(sPx * 0.19 - v_uv.y * 17.0) * 0.5;
-        float ripple = clamp((w1 * 0.65 + w2 * 0.35) * (1.0 - smoothstep(0.75, 0.96, absY)), -1.0, 1.0);
-        riverCol *= 1.0 + ripple * 0.055 * flowVis;
-        float bankGlint = exp(-pow((distFromBankPx - 4.0) / 1.8, 2.0)) * (0.55 + 0.45 * sin(sPx * 0.14));
-        riverCol = mix(riverCol, vec3(0.86, 0.94, 0.98), bankGlint * 0.24 * flowVis);
-      }
-
-      // Crisp 2.2 px riverbank rim so water meets city embankments and bridge abutments cleanly
-      float bankRim = 1.0 - smoothstep(0.9, 2.5, distFromBankPx);
-      vec3 rimCol = mix(stroke.rgb * 0.52, vec3(0.28, 0.25, 0.20), 0.42);
-      riverCol = mix(riverCol, rimCol, bankRim * 0.78);
-
-      stroke.rgb = mix(stroke.rgb, riverCol, detail);
-    }
-  } else if (u_dashPeriod > 0.5 && fract(sPx / (u_dashPeriod * 0.5)) > 0.58) {
-    discard;
-  }
-
-  float alpha = stroke.a * u_layerOpacity * aa * v_meta.w;
-  if (alpha < 0.01) discard;
-  outColor = vec4(stroke.rgb, alpha);
-  outAux = vec4(0.0);
-}
-`;
+import { LINE_DEFAULT_FRAGMENT_GLSL_2 } from './line-default-fragment-glsl-2.js';
 
 export const LINE_DEFAULT_FRAGMENT_GLSL = LINE_DEFAULT_FRAGMENT_GLSL_1 + LINE_DEFAULT_FRAGMENT_GLSL_2;
 
@@ -196,6 +52,7 @@ precision highp float;
 uniform sampler2D u_glyphAtlasTex;
 uniform vec4 u_textColor;
 uniform vec4 u_haloColor;
+uniform float u_clearOceanAux;
 in vec2 v_uv;
 in vec4 v_sdfParams;
 layout(location = 0) out vec4 outColor;
@@ -275,18 +132,20 @@ void main() {
     int nc = int(floor(cat + 0.5));
     if (nc == 70) inkRgb = vec3(0.36, 0.30, 0.26);      // mountain peak
     else if (nc == 71) inkRgb = vec3(0.18, 0.42, 0.22); // forest
+    else if (nc == 73) inkRgb = vec3(0.08, 0.36, 0.62); // waterfall cascade
     else inkRgb = vec3(0.16, 0.42, 0.62);               // lake
   } else if (isNaturalText > 0.5) {
     int nt = int(floor(cat + 0.5));
     if (nt == 60) inkRgb = vec3(0.30, 0.25, 0.22);      // peak label
     else if (nt == 61) inkRgb = vec3(0.15, 0.34, 0.18); // forest label
+    else if (nt == 63) inkRgb = vec3(0.11, 0.34, 0.55); // waterfall label
     else inkRgb = vec3(0.14, 0.36, 0.54);               // lake label
   }
   vec3 col = mix(u_haloColor.rgb, inkRgb, fillAlpha);
   float a = max(haloAlpha * u_haloColor.a, fillAlpha * u_textColor.a) * u_layerOpacity;
   if (a < 0.02) discard;
   outColor = vec4(col, a);
-  outAux = vec4(0.0, 0.0, 0.0, 0.0);
+  outAux = u_clearOceanAux > 0.5 ? vec4(0.0, 0.0, 0.0, a) : vec4(0.0, 0.0, 0.0, 0.0);
 }
 `;
 

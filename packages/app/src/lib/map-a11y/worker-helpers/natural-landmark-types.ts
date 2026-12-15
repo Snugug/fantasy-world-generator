@@ -7,7 +7,7 @@ import {
   type GeoBounds,
   type WorldState,
 } from '@fantasy-maps/core';
-import { generateMarkovWord } from '@fantasy-maps/generator';
+import { generateMarkovWordForWorld } from '@fantasy-maps/worldgen';
 
 export const FOREST_BIOMES = new Set<Biome>([
   'boreal-forest',
@@ -175,7 +175,7 @@ export function createNaturalLandmarkContext(state: WorldState) {
     const nbId = cultureById.get(cid)?.namebaseId;
     const nb = (nbId ? namebaseById.get(nbId) : undefined) ?? defaultNamebase;
     if (!nb) return `Land${usedWords.size + 1}`;
-    return generateMarkovWord(nb, rng, usedWords);
+    return generateMarkovWordForWorld(state, nb, rng, usedWords);
   };
 
   const makeUniqueName = (candidates: string[]): string => {

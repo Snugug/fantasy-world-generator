@@ -52,7 +52,9 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
             return false;
         }
     }
-    let span = fmg_js::math::hypot2(x1 - x0, y1 - y0);
+    let dx_s = x1 - x0;
+    let dy_s = y1 - y0;
+    let span = (dx_s * dx_s + dy_s * dy_s).sqrt();
     let steps = fmg_js::max(48.0, fmg_js::min(512.0, (span / 0.00075).ceil()));
     let clearance = ocean_clearance_of(state);
     let step_deg = span / steps;
@@ -69,7 +71,9 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
         {
             let bx = clamp_floor((lon64 - clearance.min_lon) * clearance.inv_step_lon, clearance.size) as usize;
             let by = clamp_floor((lat64 - clearance.min_lat) * clearance.inv_step_lat, clearance.size) as usize;
-            let d = fmg_js::math::hypot2(mesh.cell_lon[hint] as f64 - lon64, mesh.cell_lat[hint] as f64 - lat64);
+            let dx_c = mesh.cell_lon[hint] as f64 - lon64;
+            let dy_c = mesh.cell_lat[hint] as f64 - lat64;
+            let d = (dx_c * dx_c + dy_c * dy_c).sqrt();
             let mut reach = (clearance.clear_deg[by * clearance.size + bx] as f64 - d) / 2.0 - 2e-4;
             if !(reach > 0.0) {
                 reach = (land_clearance_at(state, &clearance, lon64, lat64) * (1.0 - 1e-9) - d) / 2.0 - 2e-4;
@@ -138,6 +142,8 @@ pub struct ResolvedHarbor {
     pub sea_pt: Point2D,
     /// Adjacent ocean cells reachable directly from `sea_pt` without crossing land.
     pub ocean_cells: Vec<usize>,
+    /// Unit outward shore-normal pointing from the harbor into open ocean.
+    pub outward_normal: [f64; 2],
 }
 
 pub fn find_safe_ocean_crossing(state: &WorldState, u: usize, v: usize) -> Option<OceanCrossing> {

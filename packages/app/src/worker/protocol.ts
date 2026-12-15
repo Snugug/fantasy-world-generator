@@ -18,7 +18,7 @@ import type {
   WorldGenerationParams,
   WorldMeta,
 } from '@fantasy-maps/core';
-import type { GenerationStage } from '@fantasy-maps/generator';
+import type { GenerationStage } from '@fantasy-maps/worldgen';
 import type {
   CompiledTilePayload,
   HitTestResult,
@@ -81,6 +81,7 @@ export type WorkerRequest =
   | { type: 'invalidateRegion'; bounds: GeoBounds }
   | { type: 'invalidateSettlement'; settlementId: number; bounds?: GeoBounds }
   | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number }
+  | { type: 'firstTilesReady' }
   | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number }
   /** Lazily builds the Religions GeoJSON overlay (0 ms when unused) and patches cached tiles. */
   | { type: 'enableReligionsOverlay'; epoch: number; coords: TileCoord[] }
@@ -250,7 +251,7 @@ export type WorkerResponse =
       source: 'volcanoes' | 'rural-sites';
       buffer: SymbolGpuBuffers;
     }
-  | { type: 'hitResult'; requestId: number; result: HitTestResult }
+  | { type: 'hitResult'; requestId: number; result: HitTestResult | null }
   | {
       type: 'cityA11y';
       requestId: number;

@@ -11,7 +11,12 @@ export {
   mapRendererPatchTileLayers, mapRendererUploadGlyphAtlas,
 } from './map-renderer/map-renderer-patch-tile-layers.js';
 export { mapRendererUploadTile } from './map-renderer/map-renderer-upload-tile.js';
-export { mapRendererQueryVisibleSymbolAt, mapRendererEnsureMrtFramebuffer } from './map-renderer/map-renderer-query-visible-symbol-at.js';
+export { mapRendererQueryVisibleSymbolAt } from './map-renderer/map-renderer-query-visible-symbol-at.js';
+export {
+  mapRendererEnsureMrtFramebuffer,
+  mapRendererResolveMrtFramebuffer,
+  mapRendererDisposeMrtResources,
+} from './map-renderer/mrt-framebuffer.js';
 export { mapRendererApplyStencilMode, mapRendererApplyProgramUniforms } from './map-renderer/map-renderer-apply-program-uniforms.js';
 export { mapRendererRenderFrame } from './map-renderer/map-renderer-render-frame.js';
 export { mapRendererHandleContextRestored, mapRendererDisposeGpuTile, mapRendererDestroy } from './map-renderer/map-renderer-destroy.js';

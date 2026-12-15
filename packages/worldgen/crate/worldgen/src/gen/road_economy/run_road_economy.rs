@@ -135,6 +135,7 @@ pub fn run_road_economy(
         {
             let transport = build_transport(&net, state, lanes, river_threshold);
             let mut paths = TransportPaths::new(&transport.graph);
+            paths.precompute_for_pairs(&transport.graph, &pairs);
             assignment = assign_traffic(&transport.graph, &pairs, &mut paths);
             if pass >= FIRST_PAVING_PASS {
                 let mut paved_weight: FxHashMap<u32, f64> = FxHashMap::default();
@@ -200,6 +201,7 @@ pub fn run_road_economy(
     tidy_roads(state, &mut net, river_threshold);
     let transport = build_transport(&net, state, lanes, river_threshold);
     let mut paths = TransportPaths::new(&transport.graph);
+    paths.precompute_for_pairs(&transport.graph, &pairs);
     let assignment = assign_traffic(&transport.graph, &pairs, &mut paths);
     let mut edge_traffic = FxHashMap::default();
     for (&key, &id) in &transport.edge_of_mesh_edge {

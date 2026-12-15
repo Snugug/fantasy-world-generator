@@ -13,6 +13,7 @@ import {
   type River,
   type Route,
   type Settlement,
+  type Waterfall,
 } from '../ontology.js';
 import type { RailServiceKind } from '../rail-stations.js';
 import type { RuralSite } from '../rural-economy.js';
@@ -106,6 +107,7 @@ export interface WorldCells {
 export interface Waterbody {
   id: number;
   kind: 'ocean' | 'freshwater-lake' | 'saltwater-lake';
+  name?: string;
   surfaceElevationMeters: number;
   polygonRings: Array<Array<[number, number]>>;
 }
@@ -117,6 +119,8 @@ export interface WorldState {
   waterbodies: Waterbody[];
   landmassPolygons: Array<Array<[number, number]>>;
   rivers: River[];
+  /** Geomorphic waterfalls and cascades along river knickpoints. */
+  waterfalls?: Waterfall[];
   architecturalSpheres?: ArchitecturalSphere[];
   tectonicPlates: TectonicPlate[];
   tectonicBoundaries: TectonicBoundary[];

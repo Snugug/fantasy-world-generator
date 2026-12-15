@@ -10,6 +10,26 @@ import type geojsonvt from 'geojson-vt';
 
 export interface TilePipelineInitOptions {
   precomputedSources?: WorldGeoJsonCollections;
+  /** Reuse static (non-transport) GeoJSON sources and geojson-vt indexes from a staged pipeline. */
+  reuseStaticFrom?: {
+    readonly geoJsonSources: WorldGeoJsonCollections;
+    readonly vtIndexes: ReadonlyMap<string, ReturnType<typeof geojsonvt>>;
+    readonly religionsVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly languagesVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly culturesVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly provincesVt: SubdivisionVtBundle | null;
+    readonly municipalitiesVt: SubdivisionVtBundle | null;
+    readonly volcanoesVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly volcanoesSourceOverride: GeoJSON.FeatureCollection | null;
+    readonly seismicZonesVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly faultLinesVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly cellsVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly landUseVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly ruralSitesVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly ruralSitesSourceOverride: GeoJSON.FeatureCollection | null;
+    readonly naturalLandmarksVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly naturalLandmarksSource: GeoJSON.FeatureCollection | null;
+  };
   terrainSnapshot?: TerrainCacheSnapshot;
   /** Optional lazy Religions GeoJSON collection; omit on cold load for 0 ms overhead. */
   religionsSource?: GeoJSON.FeatureCollection | null;
@@ -62,6 +82,7 @@ export const LINE_SOURCES = [
   'coastlines',
   'borders',
   'rivers',
+  'waterfalls',
   'routes',
   'rails',
   'rail-services',
@@ -98,6 +119,7 @@ export function collectWorldAtlasCharset(state: WorldState, extraChars = ''): st
     (state.provinces ?? []).map((p) => p.name + p.name.toUpperCase()).join('') +
     (state.municipalities ?? []).map((m) => m.name).join('') +
     state.rivers.map((r) => r.name).join('') +
+    (state.waterfalls ?? []).map((w) => w.name).join('') +
     (state.volcanoes ?? []).map((v) => v.name).join('') +
     (state.ruralSites ?? []).map((rs) => rs.name).join('') +
     extraChars;

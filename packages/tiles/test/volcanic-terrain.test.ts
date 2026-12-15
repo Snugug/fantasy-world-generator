@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildVolcanoReliefField, lonLatToTileXY } from '@fantasy-maps/core';
-import { generateWorld } from '@fantasy-maps/generator';
+import { generateWorld } from '@fantasy-maps/worldgen';
 import {
   buildTerrainFieldTile,
   getCellKdIndex,

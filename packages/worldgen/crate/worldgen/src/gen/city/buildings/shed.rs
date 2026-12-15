@@ -260,19 +260,23 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
         let ring = ensure_closed_unique_ring(&ensure_winding(shed, true), 4.0);
         if let Some(ring) = ring {
             let c = polygon_centroid(&ring);
-            let id = part.bldg_id;
-            part.bldg_id += 1;
-            part.buildings.push(CityBuildingFootprint {
-                id,
-                ward_id: find_ward_id_at(c[0], c[1], &part.ward_entries).to_string(),
-                kind: CityBuildingKind::Warehouse,
-                ring: encode_meter_ring(&ring),
-                holes: None,
-                roof_tone: 2,
-                height_class: 2,
-                min_zoom: 10,
-                style_index: Some(ctx.style_index),
-            });
+            let shed_ok = ctx.is_dry(c[0], c[1], 1.5)
+                && ring.iter().all(|p| ctx.is_dry(p[0], p[1], 0.5));
+            if shed_ok {
+                let id = part.bldg_id;
+                part.bldg_id += 1;
+                part.buildings.push(CityBuildingFootprint {
+                    id,
+                    ward_id: find_ward_id_at(c[0], c[1], &part.ward_entries).to_string(),
+                    kind: CityBuildingKind::Warehouse,
+                    ring: encode_meter_ring(&ring),
+                    holes: None,
+                    roof_tone: 2,
+                    height_class: 2,
+                    min_zoom: 10,
+                    style_index: Some(ctx.style_index),
+                });
+            }
         }
     }
 }

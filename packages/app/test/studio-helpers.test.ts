@@ -178,15 +178,41 @@ describe('map overlays', () => {
     expect(overlay('city-labels')?.layerIds).toEqual(['city-labels', 'city-micro-labels']);
   });
 
+  it('Political style defaults to showing Rail (but not Train Routes) when rail is enabled, and hides Rail when rail is disabled', () => {
+    expect(isOverlayChecked(CLEAN_ATLAS_STYLE, 'trains')).toBe(true);
+    expect(isOverlayChecked(CLEAN_ATLAS_STYLE, 'train-routes')).toBe(false);
+
+    const withRail = applyTransportTechToStyle(CLEAN_ATLAS_STYLE, railOnly);
+    expect(
+      ['rails', 'city-rail-ground', 'city-rail-tracks', 'city-rail-details', 'rail-services'].map(
+        (id) => layerVisible(withRail, id),
+      ),
+    ).toEqual([true, true, true, true, false]);
+
+    const withoutRail = applyTransportTechToStyle(CLEAN_ATLAS_STYLE, { ...railOnly, rail: false });
+    expect(
+      ['rails', 'city-rail-ground', 'city-rail-tracks', 'city-rail-details', 'rail-services'].map(
+        (id) => layerVisible(withoutRail, id),
+      ),
+    ).toEqual([false, false, false, false, false]);
+  });
+
   it.each([
-    ['trains', 'rails'],
-    ['airships', 'airships'],
-    ['teleportation', 'teleportation'],
-  ])('turning the %s overlay on shows the %s layer and leaves the other transport overlays off', (overlayId, layerId) => {
-    const style = structuredClone(CLEAN_ATLAS_STYLE);
-    expect(applyOverlayVisibility(style, overlayId, true)).toEqual([layerId]);
+    ['trains', ['rails', 'city-rail-ground', 'city-rail-tracks', 'city-rail-details']],
+    ['airships', ['airships']],
+    ['teleportation', ['teleportation']],
+  ])('turning the %s overlay on shows its layers and leaves the other transport overlays off', (overlayId, expectedLayers) => {
+    const style = structuredClone(HYPSOMETRIC_RELIEF_STYLE);
+    expect(applyOverlayVisibility(style, overlayId, true)).toEqual(expectedLayers);
+    for (const lid of expectedLayers) {
+      expect(layerVisible(style, lid)).toBe(true);
+    }
     const checked = ['trains', 'airships', 'teleportation'].filter((id) => isOverlayChecked(style, id));
     expect(checked).toEqual([overlayId]);
+    applyOverlayVisibility(style, overlayId, false);
+    for (const lid of expectedLayers) {
+      expect(layerVisible(style, lid)).toBe(false);
+    }
   });
 
   it('hiding country labels leaves city labels showing', () => {
@@ -225,7 +251,21 @@ describe('map overlays', () => {
     for (const id of ['trains', 'airships', 'teleportation']) applyOverlayVisibility(style, id, true);
 
     const drawn = applyTransportTechToStyle(style, railOnly);
-    expect(['rails', 'airships', 'teleportation'].map((id) => layerVisible(drawn, id))).toEqual([true, false, false]);
+    expect(['rails', 'city-rail-ground', 'city-rail-tracks', 'city-rail-details', 'airships', 'teleportation'].map((id) => layerVisible(drawn, id))).toEqual([
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+    ]);
+    const noRail = applyTransportTechToStyle(style, { ...railOnly, rail: false });
+    expect(['rails', 'city-rail-ground', 'city-rail-tracks', 'city-rail-details'].map((id) => layerVisible(noRail, id))).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
     expect(['airships', 'teleportation'].map((id) => layerVisible(style, id))).toEqual([true, true]);
   });
 

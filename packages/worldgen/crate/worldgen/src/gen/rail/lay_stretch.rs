@@ -5,129 +5,16 @@
 use rustc_hash::FxHashMap;
 
 use crate::core::WorldState;
-use crate::gen::det_math::{det_acos, det_cos, det_sin};
+use crate::gen::det_math::{det_acos, det_cos};
+use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
 use crate::gen::rail::lay_draw::draw_laid;
-use crate::gen::rail::lay_layers::{build_layers, gate_steps_of, is_dry, is_gate_layer, JunctionEnds, LaidGround};
-use crate::gen::rail::lay_rules::{
-    key_lt, read_chord, turn_at, unit_local, Cand, CandKey, Chord, LaidStretch, LayRules, MAX_TURN_RAD, RAD30, SMOOTH_COST_SHARE,
-    TURN_COST_30DEG_METERS,
-};
-use crate::gen::rail_economics::stage1_grade_penalty;
+use crate::gen::rail::lay_layers::{build_layers, gate_steps_of, is_gate_layer, JunctionEnds, LaidGround};
+use crate::gen::rail::lay_pricer::{slide_and_smooth_gates, turn_cost, Pricer};
+use crate::gen::rail::lay_rules::{unit_local, Cand, Chord, ChordCache, LaidStretch, LayRules, MAX_TURN_RAD};
+use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
+use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::terrain_ground::TerrainGround;
 use fmg_js::{max, min};
-
-/// What one layStretch call reads its chords and prices through (the TS closures `chordOf`,
-/// `chordOfAnew`, `chordCost`, `chordCostOf`).
-struct Pricer<'a> {
-    state: &'a WorldState,
-    tg: &'a TerrainGround,
-    rules: &'a LayRules,
-    laid: &'a mut LaidGround,
-    /// `chordsHere`, by the two candidates' ids (the TS keys it by the candidate objects). A pure
-    /// memo of `chord_of_anew`: the world cache never changes an entry once made.
-    here: FxHashMap<(u32, u32), Chord>,
-}
-
-impl Pricer<'_> {
-    fn chord_of(&mut self, a: &Cand, b: &Cand) -> Chord {
-        if let Some(c) = self.here.get(&(a.id, b.id)) {
-            return *c;
-        }
-        let c = self.chord_of_anew(a, b);
-        self.here.insert((a.id, b.id), c);
-        c
-    }
-
-    fn chord_of_anew(&mut self, a: &Cand, b: &Cand) -> Chord {
-        let lt = key_lt(&a.key, &b.key, &mut self.laid.key_bufs);
-        let key: (CandKey, CandKey) = if lt { (a.key, b.key) } else { (b.key, a.key) };
-        let c = match self.laid.chords.get(&key) {
-            Some(c) => *c,
-            None => {
-                let c = if lt {
-                    read_chord(self.state, self.tg, self.rules, &mut self.laid.samples, a.lon, a.lat, b.lon, b.lat)
-                } else {
-                    read_chord(self.state, self.tg, self.rules, &mut self.laid.samples, b.lon, b.lat, a.lon, a.lat)
-                };
-                self.laid.chords.insert(key, c);
-                c
-            }
-        };
-        if lt {
-            return c;
-        }
-        // Seen from the other end, the tunnel's fractions are mirrored.
-        Chord { tunnel_from: 1.0 - c.tunnel_to, tunnel_to: 1.0 - c.tunnel_from, ..c }
-    }
-
-    /// `chordCost`: cost of the chord a→b in `cell` after a turn of `turn` at a; (cost, breach).
-    fn chord_cost(&mut self, a: &Cand, b: &Cand, cell: u32, turn: f64) -> (f64, f64) {
-        let ch = self.chord_of(a, b);
-        self.chord_cost_of(&ch, cell, turn)
-    }
-
-    /// `chordCostOf` for a chord whatever the turn into it, where that is so: over water, or where
-    /// even the sharpest turn (`sin(turn / 2)` at most 1, the grade compensation growing with it,
-    /// rounding being monotone) keeps the compensated grade within the ruling gradient, so that
-    /// `chordCostOf` takes its last branch, which reads no turn. None: the turn matters.
-    fn chord_cost_turnless(&self, ch: &Chord, cell: u32) -> Option<(f64, f64)> {
-        let rules = self.rules;
-        let d = ch.length_meters;
-        if !is_dry(self.laid, cell) {
-            return Some((d * rules.bridge_cost_factor, 0.0));
-        }
-        let comp_most = ch.sustained_grade * (1.0 + rules.curve_grade_compensation_factor * 1.0);
-        if !(ch.sustained_grade >= 0.0 && rules.curve_grade_compensation_factor >= 0.0 && comp_most <= rules.ruling_gradient) {
-            return None;
-        }
-        let mut breach = 0.0;
-        if ch.highest_meters > rules.height_cutoff_meters {
-            breach += 1.0;
-        }
-        let mult = rules.static_multiplier(self.state, cell, ch.highest_meters);
-        Some((d * mult * stage1_grade_penalty(ch.sustained_grade, rules.steep_grade_onset) + ch.climb_meters * rules.climb_cost_meters_per_meter, breach))
-    }
-
-    /// `chordCostOf`: chordCost for a chord already read.
-    fn chord_cost_of(&self, ch: &Chord, cell: u32, turn: f64) -> (f64, f64) {
-        let rules = self.rules;
-        let state = self.state;
-        let d = ch.length_meters;
-        if !is_dry(self.laid, cell) {
-            return (d * rules.bridge_cost_factor, 0.0);
-        }
-        let mut breach = 0.0;
-        if ch.highest_meters > rules.height_cutoff_meters {
-            breach += 1.0;
-        }
-        let comp = ch.sustained_grade * (1.0 + rules.curve_grade_compensation_factor * det_sin(turn * 0.5));
-        let mult = rules.static_multiplier(state, cell, ch.highest_meters);
-        if comp > rules.ruling_gradient {
-            let tunnel_grade = match rules.tunnel_grade {
-                Some(g) if ch.tunnel_meters > 0.0 => g,
-                _ => {
-                    // Too steep to climb in the open and no tunnel: the least bad line pays for the excess.
-                    breach += 1.0 + (comp - rules.ruling_gradient) * 100.0;
-                    return (d * mult * stage1_grade_penalty(comp, rules.steep_grade_onset) + ch.climb_meters * rules.climb_cost_meters_per_meter, breach);
-                }
-            };
-            if ch.tunnel_meters > rules.tunnel_cap_meters(state, cell) {
-                breach += 1.0 + (ch.tunnel_meters - rules.tunnel_cap_meters(state, cell)) / 1000.0;
-            }
-            let under = ch.tunnel_meters;
-            let cost = (d - under) * mult * stage1_grade_penalty(tunnel_grade, rules.steep_grade_onset)
-                + under * rules.tunnel_cost_per_meter(state, cell)
-                + tunnel_grade * d * rules.climb_cost_meters_per_meter;
-            return (cost, breach);
-        }
-        (d * mult * stage1_grade_penalty(ch.sustained_grade, rules.steep_grade_onset) + ch.climb_meters * rules.climb_cost_meters_per_meter, breach)
-    }
-}
-
-#[inline]
-fn turn_cost(t: f64) -> f64 {
-    TURN_COST_30DEG_METERS * (t / RAD30) * (t / RAD30)
-}
 
 /// `layStretch`: lays the stretch through `cells` (stage 1's cells, in order) from `start` to `end`
 /// (lon, lat). `start_out` / `end_out` are the directions (lon·cos lat, lat) the track leaves each
@@ -151,22 +38,91 @@ pub fn lay_stretch(
     smooth: bool,
 ) -> LaidStretch {
     laid.ensure_dry(state);
+    let river_idx = laid.river_idx.clone().expect("ensure_dry initializes river_idx");
+    let lake_idx = laid.lake_idx.clone().expect("ensure_dry initializes lake_idx");
+    let dry_idx = laid.dry_idx.clone().expect("ensure_dry initializes dry_idx");
+    lay_stretch_core(
+        state,
+        tg,
+        &laid.dry,
+        None,
+        &mut laid.chords,
+        &mut laid.key_bufs,
+        &mut laid.samples,
+        &river_idx,
+        &lake_idx,
+        &dry_idx,
+        rules,
+        cells,
+        start,
+        end,
+        start_out,
+        end_out,
+        junction_ends,
+        smooth,
+    )
+}
+
+/// Core stretch-laying routine taking borrowed `Sync` world indices + caller-owned scratch/chords,
+/// so `emit_routes_par` can lay independent stretches in parallel across Rayon threads.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lay_stretch_core(
+    state: &WorldState,
+    tg: &TerrainGround,
+    dry: &[u8],
+    parent_chords: Option<&ChordCache>,
+    chords_cache: &mut ChordCache,
+    key_bufs: &mut (String, String),
+    samples: &mut Vec<f64>,
+    river_idx: &RiverCrossingIndex,
+    lake_idx: &LakePolygonIndex,
+    dry_idx: &RenderedDryLandIndex,
+    rules: &LayRules,
+    cells: &[u32],
+    start: [f64; 2],
+    end: [f64; 2],
+    start_out: Option<[f64; 2]>,
+    end_out: Option<[f64; 2]>,
+    junction_ends: &JunctionEnds,
+    smooth: bool,
+) -> LaidStretch {
     let mut next_id: u32 = 0;
     let layers = build_layers(state, cells, start, end, start_out, end_out, junction_ends, &mut next_id);
     let cands = &layers.cands;
     let cell_of = &layers.cell_of;
     let (throat_start, throat_end) = (layers.throat_start, layers.throat_end);
     let l = cands.len();
-    let mut pr = Pricer { state, tg, rules, laid, here: FxHashMap::default() };
+    let mut pr = Pricer {
+        state,
+        tg,
+        rules,
+        dry,
+        parent_chords,
+        chords: chords_cache,
+        key_bufs,
+        samples,
+        river_idx,
+        lake_idx,
+        dry_idx,
+        here: FxHashMap::default(),
+    };
 
     // DP over (layer, candidate, previous candidate). Breaches are minimised first, then cost.
+    // Reuse ping-pong layer buffers & flat back/tunnel tables instead of 4 heap Vecs per layer.
     const BIG: f64 = 1e12;
-    let mut prev_breach: Vec<f64> = vec![0.0];
-    let mut prev_cost: Vec<f64> = vec![0.0];
-    let mut back: Vec<Vec<i32>> = Vec::with_capacity(l);
-    back.push(vec![-1]);
-    let mut tunnelled: Vec<Vec<u8>> = Vec::with_capacity(l);
-    tunnelled.push(vec![0]);
+    let mut prev_breach: Vec<f64> = Vec::with_capacity(64);
+    prev_breach.push(0.0);
+    let mut prev_cost: Vec<f64> = Vec::with_capacity(64);
+    prev_cost.push(0.0);
+    let mut cur_breach: Vec<f64> = Vec::with_capacity(64);
+    let mut cur_cost: Vec<f64> = Vec::with_capacity(64);
+    let mut layer_off: Vec<usize> = Vec::with_capacity(l + 1);
+    layer_off.push(0);
+    let mut back_buf: Vec<i32> = Vec::with_capacity(l * 49);
+    back_buf.push(-1);
+    let mut tun_buf: Vec<u8> = Vec::with_capacity(l * 49);
+    tun_buf.push(0);
+    layer_off.push(1);
     let mut prev_k = 1usize; // candidates of layer i-1 (for layer 0: one virtual predecessor)
     let mut in_u: Vec<[f64; 2]> = Vec::new();
     {
@@ -176,10 +132,15 @@ pub fn lay_stretch(
             let b_layer = &cands[i];
             let ka = a_layer.len();
             let kb = b_layer.len();
-            let mut cur_breach = vec![BIG; kb * ka];
-            let mut cur_cost = vec![BIG; kb * ka];
-            let mut bk = vec![-1i32; kb * ka];
-            let mut tun = vec![0u8; kb * ka];
+            let cells_layer = kb * ka;
+            cur_breach.clear();
+            cur_breach.resize(cells_layer, BIG);
+            cur_cost.clear();
+            cur_cost.resize(cells_layer, BIG);
+            let cur_off = back_buf.len();
+            back_buf.resize(cur_off + cells_layer, -1i32);
+            tun_buf.resize(cur_off + cells_layer, 0u8);
+            let prev_tun_off = layer_off[i - 1];
             let cell = cell_of[i - 1];
             let p_layer: Option<&Vec<Cand>> = if i >= 2 { Some(&cands[i - 2]) } else { None };
             // Between three gates the turn and the chord's cost are the same every time these cells are laid: kept.
@@ -250,7 +211,7 @@ pub fn lay_stretch(
                             };
                             cc = priced.0;
                             cb = priced.1;
-                            is_tun = u8::from(ch.tunnel_meters > 0.0 && rules.tunnel_grade.is_some() && ch.sustained_grade > rules.ruling_gradient && is_dry(pr.laid, cell));
+                            is_tun = u8::from(ch.tunnel_meters > 0.0 && rules.tunnel_grade.is_some() && ch.sustained_grade > rules.ruling_gradient && pr.is_dry_cell(cell));
                             if let Some(s) = steps.as_deref_mut() {
                                 s.turn[at] = turn;
                                 s.cost[at] = cc;
@@ -264,7 +225,7 @@ pub fn lay_stretch(
                         }
                         br += cb;
                         // Two tunnels back to back are one tunnel: together they keep to the cap.
-                        if is_tun != 0 && tunnelled[i - 1][a * prev_k + p] == 1 {
+                        if is_tun != 0 && tun_buf[prev_tun_off + a * prev_k + p] == 1 {
                             if let Some(pl) = p_layer {
                                 let ch = match ch_ab {
                                     Some(c) => c,
@@ -290,14 +251,13 @@ pub fn lay_stretch(
                     }
                     cur_breach[b * ka + a] = best_br;
                     cur_cost[b * ka + a] = best_c;
-                    bk[b * ka + a] = best_p;
-                    tun[b * ka + a] = best_tun;
+                    back_buf[cur_off + b * ka + a] = best_p;
+                    tun_buf[cur_off + b * ka + a] = best_tun;
                 }
             }
-            prev_breach = cur_breach;
-            prev_cost = cur_cost;
-            back.push(bk);
-            tunnelled.push(tun);
+            std::mem::swap(&mut prev_breach, &mut cur_breach);
+            std::mem::swap(&mut prev_cost, &mut cur_cost);
+            layer_off.push(back_buf.len());
             prev_k = ka;
         }
     }
@@ -320,129 +280,11 @@ pub fn lay_stretch(
         let b = pick[i];
         let a = pick[i - 1];
         let ka = cands[i - 1].len();
-        pick[i - 2] = back[i][b * ka + a] as usize;
+        pick[i - 2] = back_buf[layer_off[i] + b * ka + a] as usize;
         i -= 1;
     }
     let mut pts: Vec<Cand> = pick.iter().enumerate().map(|(i, &k)| cands[i][k]).collect();
-    // Each chosen gate slides along its edge, between its neighbours, wherever that makes its part of the line cheaper.
-    {
-        // Breach and cost of chords lo..hi (each after its turn), with the turns at their starts.
-        let part_cost = |pr: &mut Pricer, pts: &[Cand], lo: usize, hi: usize| -> (f64, f64) {
-            let mut br = 0.0;
-            let mut c = 0.0;
-            let top = (l - 2).min(hi);
-            let mut k = lo;
-            while k <= top {
-                let turn = if k > 0 { turn_at(&pts[k - 1], &pts[k], &pts[k + 1]) } else { 0.0 };
-                if turn > MAX_TURN_RAD {
-                    br += 1.0 + (turn - MAX_TURN_RAD);
-                }
-                let (cc, cb) = pr.chord_cost(&pts[k], &pts[k + 1], cell_of[k], turn);
-                br += cb;
-                c += cc + turn_cost(turn);
-                k += 1;
-            }
-            (br, c)
-        };
-        for _sweep in 0..2 {
-            let mut i = 1;
-            while i + 1 < l {
-                let layer = &cands[i];
-                let j = pick[i];
-                if layer.len() < 3 || layer[j].key.first_char() != b'g' {
-                    i += 1;
-                    continue;
-                }
-                let lo = layer[j.saturating_sub(1)];
-                let hi = layer[(layer.len() - 1).min(j + 1)];
-                let (mut best_br, mut best_c) = part_cost(&mut pr, &pts, i - 1, i + 1);
-                let mut best = pts[i];
-                for step in [0.5, 0.25, 0.125, 0.0625] {
-                    for dir in [-1, 1] {
-                        let from = best;
-                        let to = if dir < 0 { lo } else { hi };
-                        let lon = from.lon + (to.lon - from.lon) * step;
-                        let lat = from.lat + (to.lat - from.lat) * step;
-                        let cand = Cand { lon, lat, key: CandKey::Point { tag: b'r', n: i as u32, lon, lat }, id: next_id };
-                        next_id += 1;
-                        pts[i] = cand;
-                        let (br, c) = part_cost(&mut pr, &pts, i - 1, i + 1);
-                        if br < best_br - 1e-9 || ((br - best_br).abs() <= 1e-9 && c < best_c - 1e-6) {
-                            best_br = br;
-                            best_c = c;
-                            best = cand;
-                        }
-                        pts[i] = best;
-                    }
-                }
-                i += 1;
-            }
-        }
-    }
-    // Smoothing: each gate slides along its edge to bend the line less, where that costs at most
-    // SMOOTH_COST_SHARE more on the ground nearby and breaks no rule.
-    {
-        let bend_of = |pts: &[Cand], k: usize| -> f64 { if k > 0 && k + 1 < l { turn_at(&pts[k - 1], &pts[k], &pts[k + 1]) } else { 0.0 } };
-        // Bending around gate i: the squared bends at it and its neighbours.
-        let bending = |pts: &[Cand], i: usize| -> f64 {
-            let mut e = 0.0;
-            for k in (i - 1)..=(i + 1) {
-                e += bend_of(pts, k) * bend_of(pts, k);
-            }
-            e
-        };
-        let ground_around = |pr: &mut Pricer, pts: &[Cand], i: usize| -> (f64, f64) {
-            let mut br = 0.0;
-            let mut c = 0.0;
-            let top = (l - 2).min(i);
-            let mut k = i - 1;
-            while k <= top {
-                let (cc, cb) = pr.chord_cost(&pts[k], &pts[k + 1], cell_of[k], bend_of(pts, k));
-                br += cb;
-                c += cc;
-                k += 1;
-            }
-            (br, c)
-        };
-        for _sweep in 0..(if smooth { 5 } else { 0 }) {
-            // Not beside a station or junction, where other tracks run in alongside.
-            let mut i = 3;
-            while i + 3 < l {
-                let layer = &cands[i];
-                let j = pick[i];
-                if layer.len() < 3 || (layer[j].key.first_char() != b'g' && pts[i].key.first_char() != b'r') {
-                    i += 1;
-                    continue;
-                }
-                let lo = layer[0];
-                let hi = layer[layer.len() - 1];
-                let (br0, c0) = ground_around(&mut pr, &pts, i);
-                let mut best_e = bending(&pts, i);
-                let mut best = pts[i];
-                for step in [0.25, 0.125, 0.0625, 0.03125] {
-                    for dir in [-1, 1] {
-                        let from = best;
-                        let to = if dir < 0 { lo } else { hi };
-                        let lon = from.lon + (to.lon - from.lon) * step;
-                        let lat = from.lat + (to.lat - from.lat) * step;
-                        let cand = Cand { lon, lat, key: CandKey::Point { tag: b's', n: i as u32, lon, lat }, id: next_id };
-                        next_id += 1;
-                        pts[i] = cand;
-                        let e = bending(&pts, i);
-                        if e < best_e - 1e-9 {
-                            let (br, c) = ground_around(&mut pr, &pts, i);
-                            if br <= br0 + 1e-9 && c <= c0 * (1.0 + SMOOTH_COST_SHARE) {
-                                best_e = e;
-                                best = cand;
-                            }
-                        }
-                        pts[i] = best;
-                    }
-                }
-                i += 1;
-            }
-        }
-    }
+    slide_and_smooth_gates(&mut pr, cands, cell_of, &pick, &mut pts, &mut next_id, smooth);
     let mut chords: Vec<Chord> = Vec::with_capacity(l - 1);
     for i in 0..l - 1 {
         chords.push(pr.chord_of(&pts[i], &pts[i + 1]));
@@ -450,7 +292,7 @@ pub fn lay_stretch(
     let tunnel_on: Vec<bool> = chords
         .iter()
         .enumerate()
-        .map(|(i, ch)| rules.tunnel_grade.is_some() && ch.tunnel_meters > 0.0 && ch.sustained_grade > rules.ruling_gradient && is_dry(pr.laid, cell_of[i]))
+        .map(|(i, ch)| rules.tunnel_grade.is_some() && ch.tunnel_meters > 0.0 && ch.sustained_grade > rules.ruling_gradient && pr.is_dry_cell(cell_of[i]))
         .collect();
     draw_laid(state, tg, rules, &pts, &chords, &tunnel_on, cell_of, holds, throat_start, throat_end, junction_ends)
 }

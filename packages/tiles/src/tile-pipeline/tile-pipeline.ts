@@ -13,15 +13,15 @@ import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } fro
 import { buildSdfGlyphAtlas, type SdfGlyphAtlas } from '../sdf-atlas.js';
 import type { SymbolGpuBuffers } from '../symbol-buffer.js';
 import { hydrateTerrainCache } from '../terrain-tile.js';
-import { buildWorldGeoJsonSources, type SubdivisionOverlaySources, type WorldGeoJsonCollections } from '../world-geojson.js';
+import type { SubdivisionOverlaySources, WorldGeoJsonCollections } from '../world-geojson.js';
 import {
   collectWorldAtlasCharset,
   type CompiledTileLayerPatch,
   type CompiledTilePayload,
-  MACRO_TRANSIT_SOURCES,
   type SubdivisionVtBundle,
   type TilePipelineInitOptions,
 } from './collect-world-atlas-charset.js';
+import { initTilePipelineSourcesAndOverlays } from './tile-pipeline-init.js';
 import {
   tilePipelineBuildSubdivisionVtBundle,
   tilePipelineCompileLandUseTile,
@@ -36,10 +36,7 @@ import {
   tilePipelineSetSeismicSources,
   tilePipelineSetVolcanoesSource,
 } from './tile-pipeline-build-subdivision-vt-bundle.js';
-import {
-  MONOTONIC_POINT_SOURCES,
-  rebuildMonotonicPointIndexes,
-} from './rebuild-monotonic-point-indexes.js';
+import { rebuildMonotonicPointIndexes } from './rebuild-monotonic-point-indexes.js';
 import { tilePipelineGetTile } from './tile-pipeline-get-tile.js';
 import type { RuralSiteGeometryResolver, SettlementGeometryResolver, TileCoord, WorldState } from '@fantasy-maps/core';
 import geojsonvt from 'geojson-vt';
@@ -77,64 +74,10 @@ export class TilePipeline {
     if (options?.terrainSnapshot) {
       hydrateTerrainCache(state, options.terrainSnapshot);
     }
-    const sources = options?.precomputedSources ?? buildWorldGeoJsonSources(state);
-    this.geoJsonSources = sources;
-    for (const [name, collection] of Object.entries(sources)) {
-      if (MONOTONIC_POINT_SOURCES.has(name)) continue;
-      this.vtIndexes.set(
-        name,
-        geojsonvt(collection, {
-          maxZoom: 20,
-          indexMaxZoom: 7,
-          indexMaxPoints: 200_000,
-          tolerance: 0.25,
-          extent: 4096,
-          buffer: name === 'country-labels' || name === 'rivers' ? 1024 : 128,
-          lineMetrics: true,
-        }),
-      );
-      if (MACRO_TRANSIT_SOURCES.has(name)) {
-        this.macroTransitIndexes.set(
-          name as MacroTransitSource,
-          indexMacroLineCollection(collection),
-        );
-      }
+    this.geoJsonSources = initTilePipelineSourcesAndOverlays(this, state, options);
+    if (!options?.reuseStaticFrom) {
+      rebuildMonotonicPointIndexes(this);
     }
-
-    if (options?.religionsSource) {
-      this.setReligionsSource(options.religionsSource);
-    }
-    if (options?.languagesSource) {
-      this.setLanguagesSource(options.languagesSource);
-    }
-    if (options?.culturesSource) {
-      this.setCulturesSource(options.culturesSource);
-    }
-    if (options?.provincesSources) {
-      this.setProvincesSources(options.provincesSources);
-    }
-    if (options?.municipalitiesSources) {
-      this.setMunicipalitiesSources(options.municipalitiesSources);
-    }
-    if (options?.volcanoesSource && options.volcanoesSource.features.length > 0) {
-      this.volcanoesSourceOverride = options.volcanoesSource;
-    }
-    if (options?.seismicZonesSource || options?.faultLinesSource) {
-      this.setSeismicSources(options.seismicZonesSource ?? null, options.faultLinesSource ?? null);
-    }
-    if (options?.cellsSource) {
-      this.setCellsSource(options.cellsSource);
-    }
-    if (options?.landUseSource) {
-      this.setLandUseSources(options.landUseSource, null);
-    }
-    if (options?.ruralSitesSource && options.ruralSitesSource.features.length > 0) {
-      this.ruralSitesSourceOverride = options.ruralSitesSource;
-    }
-    if (options?.naturalLandmarksSource && options.naturalLandmarksSource.features.length > 0) {
-      this.naturalLandmarksSource = options.naturalLandmarksSource;
-    }
-    rebuildMonotonicPointIndexes(this);
     this.resolveRuralSiteGeometry = options?.resolveRuralSiteGeometry;
 
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);
@@ -147,6 +90,17 @@ export class TilePipeline {
         collectWorldAtlasCharset(state, options?.extraAtlasChars ?? ''),
       );
     }
+  }
+
+  getMacroTransitIndex(name: MacroTransitSource): IndexedMacroLineFeature[] | undefined {
+    let indexed = this.macroTransitIndexes.get(name);
+    if (!indexed) {
+      const collection = this.geoJsonSources[name];
+      if (!collection || collection.features.length === 0) return undefined;
+      indexed = indexMacroLineCollection(collection);
+      this.macroTransitIndexes.set(name, indexed);
+    }
+    return indexed;
   }
 
   getSourceFeatures(

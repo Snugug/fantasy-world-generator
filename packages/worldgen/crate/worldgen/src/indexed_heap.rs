@@ -52,6 +52,26 @@ impl IndexedHeap {
         self.sift_up(idx, id, key);
     }
 
+    /// Inserts `id` with `key` if absent, or lowers its key only when `key` is strictly smaller
+    /// than its current queued key (matches lazy `MinHeap` pop order even when non-decreasing keys
+    /// can be pushed for an already-queued id).
+    #[inline]
+    pub fn push_min(&mut self, id: u32, key: f64) {
+        let p = self.pos[id as usize];
+        let idx = if p == u32::MAX {
+            self.keys.push(key);
+            self.ids.push(id);
+            self.keys.len() - 1
+        } else {
+            let idx = p as usize;
+            if key >= self.keys[idx] {
+                return;
+            }
+            idx
+        };
+        self.sift_up(idx, id, key);
+    }
+
     fn sift_up(&mut self, mut idx: usize, id: u32, key: f64) {
         while idx > 0 {
             let parent = (idx - 1) >> 2;

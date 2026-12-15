@@ -1,6 +1,5 @@
-// Loaded with dynamic import() by template-previews.ts, so the generator's preview
-// code (topology + d3-delaunay) stays out of the main chunk.
-import { renderTemplatePreviewRgba } from '@fantasy-maps/generator';
+// Loaded with dynamic import() by template-previews.ts, so WASM preview rendering stays out of the main chunk.
+import { renderTemplatePreviewRgba } from '@fantasy-maps/worldgen';
 import type { CanonicalLandmassTemplate } from './studioHelpers.js';
 
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);

@@ -1,155 +1,76 @@
 //! Port of packages/generator/src/city/site-context/is-in-river.ts.
 
 use super::build_city_site_context_args::SiteBuild;
-use super::clip_world_ring_to_local_box::{
-    build_ring_bands, clip_coords_to_local_runs, clip_world_ring_to_local_box, compute_river_half_width_m, point_in_banded_ring,
-    point_in_ring_with_bbox, RingBands,
-};
-use super::get_world_water_index::{bbox_overlaps_range, get_world_water_index, CityCaches, LocalRiverRun, MeterRingWithBbox, RailStationMode};
+use super::clip_world_ring_to_local_box::{build_ring_bands, clip_world_ring_to_local_box, RingBands};
+use super::get_world_water_index::{bbox_overlaps_range, get_world_water_index, CityCaches, MeterRingWithBbox, RailStationMode};
+use super::river_polygons::extract_local_rivers_and_polys;
+pub use super::site_queries::SiteQueries;
 use crate::core::geo::{deg_to_rad, rad_to_deg};
 use crate::core::{
     local_meters_to_lon_lat, lon_lat_to_local_meters, resolve_settlement_scale_band, ArchitecturalStyle, Biome, Settlement,
     SettlementTerrainFeature, WorldState, BIOMES,
 };
 use crate::gen::architectural_styles::get_architectural_style_spec;
-use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, ensure_closed_unique_ring, point_in_poly, ring_bbox, Pt};
+use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, ring_bbox, Pt};
 use crate::gen::city::palimpsest::{resolve_city_palimpsest, style_index_of};
 use crate::gen::terrain_ground::ground_elevation_at;
 use fmg_js::math;
 use std::f64::consts::PI;
 
-/// What the site context's water/envelope/elevation closures capture.
-#[derive(Clone, Debug, Default)]
-pub struct SiteQueries {
-    pub(crate) full_box_dry_land: bool,
-    pub(crate) has_landmass_polys: bool,
-    pub(crate) landmass_rings: Vec<MeterRingWithBbox>,
-    pub(crate) lake_rings: Vec<MeterRingWithBbox>,
-    pub(crate) landmass_bands: Vec<Option<RingBands>>,
-    pub(crate) lake_bands: Vec<Option<RingBands>>,
-    pub(crate) local_river_runs: Vec<LocalRiverRun>,
-    /// `sampleElevation`'s plane: `e0 + dEdx * x + dEdy * y`.
-    pub(crate) e0: f64,
-    pub(crate) d_edx: f64,
-    pub(crate) d_edy: f64,
-    /// `isInsideEnvelope` (citySiteContextPushGateEntry): the final envelope, its box, `center` and
-    /// the inscribed-circle fast path.
-    pub(crate) envelope: Vec<Pt>,
-    pub(crate) env_min_x: f64,
-    pub(crate) env_min_y: f64,
-    pub(crate) env_max_x: f64,
-    pub(crate) env_max_y: f64,
-    pub(crate) center: Pt,
-    pub(crate) env_safe_r_sq: f64,
-}
-
-#[inline]
-fn in_ring(x: f64, y: f64, item: &MeterRingWithBbox, bands: &Option<RingBands>) -> bool {
-    match bands {
-        Some(b) => point_in_banded_ring(x, y, item, b),
-        None => point_in_ring_with_bbox(x, y, item),
+fn resolve_dry_land_biome(state: &WorldState, cell_id: usize) -> Biome {
+    let cells = &state.cells;
+    let raw = if cell_id < cells.biome_id.len() {
+        BIOMES.get(cells.biome_id[cell_id] as usize).copied().unwrap_or(Biome::TemperateDeciduousForest)
+    } else {
+        Biome::TemperateDeciduousForest
+    };
+    if !matches!(raw, Biome::Ocean | Biome::Lake) {
+        return raw;
     }
-}
-
-impl SiteQueries {
-    pub fn is_in_ocean_or_lake(&self, x: f64, y: f64) -> bool {
-        if self.full_box_dry_land {
-            return false;
-        }
-        if self.has_landmass_polys {
-            let mut inside_count = 0u32;
-            for i in 0..self.landmass_rings.len() {
-                if in_ring(x, y, &self.landmass_rings[i], &self.landmass_bands[i]) {
-                    inside_count += 1;
-                }
+    let mesh = &state.mesh;
+    if cell_id < mesh.cell_count as usize && cell_id + 1 < mesh.cell_neighbor_offsets.len() {
+        let sx = mesh.cell_lon[cell_id] as f64;
+        let sy = mesh.cell_lat[cell_id] as f64;
+        let mut best_non_ice: Option<(f64, Biome)> = None;
+        let mut best_any: Option<(f64, Biome)> = None;
+        let mut consider = |nb: usize| {
+            let Some(&bid) = cells.biome_id.get(nb) else { return };
+            let Some(&b) = BIOMES.get(bid as usize) else { return };
+            if matches!(b, Biome::Ocean | Biome::Lake) {
+                return;
             }
-            if inside_count % 2 == 0 {
-                return true;
+            let d2 = (mesh.cell_lon[nb] as f64 - sx).powi(2) + (mesh.cell_lat[nb] as f64 - sy).powi(2);
+            if b != Biome::Ice && best_non_ice.is_none_or(|(bd, _)| d2 < bd) {
+                best_non_ice = Some((d2, b));
             }
-        } else if self.sample_elevation(x, y) < 0.0 {
-            return true;
-        }
-        for i in 0..self.lake_rings.len() {
-            if in_ring(x, y, &self.lake_rings[i], &self.lake_bands[i]) {
-                return true;
+            if best_any.is_none_or(|(bd, _)| d2 < bd) {
+                best_any = Some((d2, b));
             }
-        }
-        false
-    }
-
-    pub fn is_in_river(&self, x: f64, y: f64, extra_margin_m: f64) -> bool {
-        for run in &self.local_river_runs {
-            let reach = run.half_width_m + extra_margin_m;
-            let [b_min_x, b_min_y, b_max_x, b_max_y] = run.bbox;
-            if x < b_min_x - reach || x > b_max_x + reach || y < b_min_y - reach || y > b_max_y + reach {
-                continue;
-            }
-            let reach_sq = reach * reach;
-            for w in run.pts.windows(2) {
-                let a = w[0];
-                let b = w[1];
-                // Off the segment's box by more than the reach: not within it.
-                if (x < a[0] - reach && x < b[0] - reach) || (x > a[0] + reach && x > b[0] + reach) {
-                    continue;
-                }
-                if (y < a[1] - reach && y < b[1] - reach) || (y > a[1] + reach && y > b[1] + reach) {
-                    continue;
-                }
-                if dist_point_to_segment_sq(x, y, a[0], a[1], b[0], b[1]) <= reach_sq {
-                    return true;
+        };
+        let s0 = mesh.cell_neighbor_offsets[cell_id] as usize;
+        let e0 = mesh.cell_neighbor_offsets[cell_id + 1] as usize;
+        for &nb in &mesh.cell_neighbor_ids[s0..e0] {
+            let nbi = nb as usize;
+            consider(nbi);
+            if nbi + 1 < mesh.cell_neighbor_offsets.len() {
+                let s1 = mesh.cell_neighbor_offsets[nbi] as usize;
+                let e1 = mesh.cell_neighbor_offsets[nbi + 1] as usize;
+                for &nb2 in &mesh.cell_neighbor_ids[s1..e1] {
+                    consider(nb2 as usize);
                 }
             }
         }
-        false
-    }
-
-    /// Whether a box (local metres) comes within `extraMarginM` of any river's box: if not, no point in it is in a river.
-    pub fn box_near_river(&self, min_x: f64, min_y: f64, max_x: f64, max_y: f64, extra_margin_m: f64) -> bool {
-        for run in &self.local_river_runs {
-            let reach = run.half_width_m + extra_margin_m;
-            let [b_min_x, b_min_y, b_max_x, b_max_y] = run.bbox;
-            if max_x >= b_min_x - reach && min_x <= b_max_x + reach && max_y >= b_min_y - reach && min_y <= b_max_y + reach {
-                return true;
-            }
+        if let Some((_, b)) = best_non_ice.or(best_any) {
+            return b;
         }
-        false
     }
-
-    #[inline]
-    pub fn is_in_water(&self, x: f64, y: f64, extra_margin_m: f64) -> bool {
-        self.is_in_ocean_or_lake(x, y) || self.is_in_river(x, y, extra_margin_m)
-    }
-
-    #[inline]
-    pub fn is_dry(&self, x: f64, y: f64, extra_margin_m: f64) -> bool {
-        !self.is_in_water(x, y, extra_margin_m)
-    }
-
-    /// `isInsideEnvelope` (citySiteContextPushGateEntry).
-    pub fn is_inside_envelope(&self, x: f64, y: f64) -> bool {
-        let dx = x - self.center[0];
-        let dy = y - self.center[1];
-        if dx * dx + dy * dy <= self.env_safe_r_sq {
-            return true;
-        }
-        x >= self.env_min_x
-            && x <= self.env_max_x
-            && y >= self.env_min_y
-            && y <= self.env_max_y
-            && point_in_poly(x, y, &self.envelope)
-    }
-
-    #[inline]
-    pub fn sample_elevation(&self, x: f64, y: f64) -> f64 {
-        self.e0 + self.d_edx * x + self.d_edy * y
-    }
+    Biome::TemperateDeciduousForest
 }
 
 impl<'a> SiteBuild<'a> {
     /// Part of `buildCitySiteContext`: `meta`, `cells`, `radiusM`, `culture`, `style`, `styleIndex` and what goes with them.
     pub(crate) fn city_site_context_is_in_river(state: &'a WorldState, settlement: &'a Settlement, caches: &'a CityCaches) -> Self {
         let meta = &state.meta;
-        let cells = &state.cells;
         let radius_m = meta.planet_radius_meters;
         let culture = state.cultures.iter().find(|c| c.id == settlement.culture_id);
         let style: ArchitecturalStyle = settlement
@@ -162,11 +83,7 @@ impl<'a> SiteBuild<'a> {
         let style_spec = get_architectural_style_spec(style);
         let palimpsest = resolve_city_palimpsest(state, settlement, style);
         let scale_band = resolve_settlement_scale_band(settlement.population, settlement.administrative_tier);
-        let biome: Biome = if (settlement.cell_id as usize) < cells.biome_id.len() {
-            BIOMES.get(cells.biome_id[settlement.cell_id as usize] as usize).copied().unwrap_or(Biome::TemperateDeciduousForest)
-        } else {
-            Biome::TemperateDeciduousForest
-        };
+        let biome = resolve_dry_land_biome(state, settlement.cell_id as usize);
         let raw_mult = style_spec.tile_anchor.footprint_scale_multiplier;
         // Calibrate city physical span (~3,200 people/km^2 pre-industrial density) while honoring cultural multiplier
         let scale_mult = 1.65 * raw_mult;
@@ -287,47 +204,22 @@ impl<'a> SiteBuild<'a> {
             });
         let landmass_bands: Vec<Option<RingBands>> = landmass_rings.iter().map(build_ring_bands).collect();
         let lake_bands: Vec<Option<RingBands>> = lake_rings.iter().map(build_ring_bands).collect();
-        // Extract local rivers via exact Liang-Barsky segment clipping so long river reaches never disappear
-        let mut local_river_runs: Vec<LocalRiverRun> = Vec::new();
+        // Extract local rivers, secondary channels, and asymmetric bank polygons into local meters
         let river_limit = clip_bound_m;
-        for r in &water_idx.rivers {
-            if r.max_lon < q_min_lon || r.min_lon > q_max_lon || r.max_lat < q_min_lat || r.min_lat > q_max_lat {
-                continue;
-            }
-            let river = &state.rivers[r.river];
-            let coords = &river.coordinates;
-            let runs = clip_coords_to_local_runs(coords, settlement.lon, settlement.lat, m_per_deg_lon, m_per_deg_lat, river_limit);
-            if runs.is_empty() {
-                continue;
-            }
-            let mut max_q = 0.6;
-            let count = coords.len() >> 1;
-            for i in 0..count {
-                let rx = (coords[i * 2] as f64 - settlement.lon) * m_per_deg_lon;
-                let ry = (coords[i * 2 + 1] as f64 - settlement.lat) * m_per_deg_lat;
-                if rx.abs() <= river_limit * 1.8 && ry.abs() <= river_limit * 1.8 {
-                    let q = river.discharge_at_vertex.get(i).map(|&v| v as f64).unwrap_or(0.6);
-                    if q > max_q {
-                        max_q = q;
-                    }
-                }
-            }
-            let half_width_m = compute_river_half_width_m(max_q);
-            // `state.rivers.find((rv) => rv.coordinates === r.coords)`: the river the entry was made from.
-            for pts in runs {
-                let bbox = ring_bbox(&pts);
-                local_river_runs.push(LocalRiverRun {
-                    river_id: river.id,
-                    name: river.name.clone(),
-                    pts,
-                    half_width_m,
-                    discharge: max_q,
-                    bbox,
-                });
-            }
-        }
+        let (local_river_runs, local_river_polys) = extract_local_rivers_and_polys(
+            state,
+            water_idx,
+            settlement,
+            m_per_deg_lon,
+            m_per_deg_lat,
+            river_limit,
+            q_min_lon,
+            q_max_lon,
+            q_min_lat,
+            q_max_lat,
+        );
         let local_rivers: Vec<Vec<Pt>> = local_river_runs.iter().map(|run| run.pts.clone()).collect();
-        let all_dry = full_box_dry_land && local_river_runs.is_empty();
+        let all_dry = full_box_dry_land && local_river_runs.is_empty() && local_river_polys.is_empty();
         let shore_search_r = if has_harbor {
             fmg_js::min(clip_bound_m - 40.0, 3_600.0)
         } else {
@@ -342,6 +234,7 @@ impl<'a> SiteBuild<'a> {
             landmass_bands,
             lake_bands,
             local_river_runs,
+            local_river_polys,
             e0,
             d_edx,
             d_edy,
@@ -405,8 +298,10 @@ impl<'a> SiteBuild<'a> {
             rail_is_through: false,
             is_central_station: false,
             deflected_rail_corridors: Vec::new(),
+            rail_approaches: None,
             skyport_hub_meters: None,
             skyport_deflect_radius_m: 0.0,
+            spring_sanctuary: None,
         }
     }
 

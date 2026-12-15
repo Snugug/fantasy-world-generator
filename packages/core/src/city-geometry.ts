@@ -5,7 +5,8 @@ export {
   type CityFortNode, type CityBuildingFootprint, type CityLandmarkPart, type CityLandmarkFeature,
 } from './city-geometry/city-poly-role.js';
 export {
-  type CityMicroLabel, TRIP_SERVICE_ID_BASE, tripServiceIdFor, isTripServiceId, type CityRailServicePath, type CityTransitHubs,
+  type CityMicroLabel, TRIP_SERVICE_ID_BASE, tripServiceIdFor, isTripServiceId, type CityRailApproach,
+  type CityTransitRailApproaches, type CityRailServicePath, type CityTransitHubs,
   type CityPeriUrbanBelt, type RealizedSettlementGeometry, type SettlementGeometryResolver, quantizeCityMeters, dequantizeCityMeters,
   localMetersToLonLat, lonLatToLocalMeters, encodeMeterRing, decodeMeterRing, encodeMeterPolyline, decodeMeterPolyline,
   computeQuantizedBoundsMeters, pointInQuantizedRing, pointInQuantizedPolygon,

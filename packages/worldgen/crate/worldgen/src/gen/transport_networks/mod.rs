@@ -3,6 +3,7 @@
 pub mod compute_city_metrics;
 pub mod upgrade_station_feeders;
 pub mod generate_airship_network;
+pub mod generate_teleportation_network;
 
 pub use compute_city_metrics::{compute_city_metrics, TransportNetwork, SKYPORT_POPULATION_SCALE, TRANSPORT_NETWORK_ORDER};
 pub use generate_airship_network::generate_transport_networks;

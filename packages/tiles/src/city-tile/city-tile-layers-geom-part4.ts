@@ -4,11 +4,11 @@ import type { CityTileLayersGeomArgs } from './city-tile-layers-geom-args.js';
 import { CLIP_MAX, CLIP_MIN } from './clip-polygon-to-rect.js';
 import {
   buildingRoleCode,
-  clipPolylineToRect,
   landmarkRoleCode,
   projectQuantizedPairs,
   shiftProjectedRing,
 } from './clip-polyline-to-rect.js';
+import { clipRunsToTileWithPhase } from './clip-runs-with-phase.js';
 import type { CityTileLayersGeomInvScaleQ } from './inv-scale-q.js';
 import { CITY_LINE_KIND, CITY_POLY_ROLE } from '@fantasy-maps/core';
 
@@ -22,7 +22,7 @@ export function cityTileLayersGeomCityTileLayersGeomPart4(
     buildingFeats, coord, detailFeats, geom, groundFeats, microLabelFeats, pushClippedPoly, pushClippedProjectedPoly, pushClosedOutline,
     shadowFeats, streetFeats, wallFeats, zoomMax,
   } = buildingFeatsPart;
-  const { originX, originY, tileUnitsPerMeter } = bMinXPart;
+  const { lineClipMax, lineClipMin, originX, originY, tileUnitsPerMeter } = bMinXPart;
   const {
     lmOutlineWidth, maxShQ, outlineWidth, qBoxes, qStrictMaxX, qStrictMaxY, qStrictMinX, qStrictMinY, qTileMaxX, qTileMaxY, qTileMinX,
     qTileMinY, styleIndex, wardStyleIndexById,
@@ -183,7 +183,7 @@ export function cityTileLayersGeomCityTileLayersGeomPart4(
     const ptMaxX = originX + pMaxX * tileUnitsPerMeter;
     const ptMinY = originY - pMaxY * tileUnitsPerMeter;
     const ptMaxY = originY - pMinY * tileUnitsPerMeter;
-    if (!(ptMaxX < CLIP_MIN || ptMinX > CLIP_MAX || ptMaxY < CLIP_MIN || ptMinY > CLIP_MAX)) {
+    if (!(ptMaxX < lineClipMin || ptMinX > lineClipMax || ptMaxY < lineClipMin || ptMinY > lineClipMax)) {
       for (const g of pu.groundAreas) {
         if (g.minZoom > zoomMax) continue;
         pushClippedPoly(
@@ -202,8 +202,8 @@ export function cityTileLayersGeomCityTileLayersGeomPart4(
       for (const wl of pu.waterLines) {
         if (wl.minZoom > zoomMax) continue;
         const proj = projectQuantizedPairs(wl.coords, originX, originY, tileUnitsPerMeter);
-        const runs = clipPolylineToRect(proj);
-        if (runs.length === 0) continue;
+        const clipped = clipRunsToTileWithPhase([proj], lineClipMin, lineClipMax);
+        if (clipped.geometry.length === 0) continue;
         streetFeats.push({
           id: wl.id,
           type: 2,
@@ -211,15 +211,34 @@ export function cityTileLayersGeomCityTileLayersGeomPart4(
             category: styleIndex,
             scalarA: Math.max(1.2, wl.widthMeters * tileUnitsPerMeter),
             scalarB: CITY_LINE_KIND['water-line'],
+            runStartDists: clipped.runStartDists,
           },
-          geometry: runs,
+          geometry: clipped.geometry,
+        });
+      }
+      for (const st of pu.streets ?? []) {
+        if (st.minZoom > zoomMax) continue;
+        const proj = projectQuantizedPairs(st.coords, originX, originY, tileUnitsPerMeter);
+        const clipped = clipRunsToTileWithPhase([proj], lineClipMin, lineClipMax);
+        if (clipped.geometry.length === 0) continue;
+        streetFeats.push({
+          id: 1_500_000 + st.id,
+          type: 2,
+          tags: {
+            category: styleIndex,
+            scalarA: Math.max(1.2, st.widthMeters * tileUnitsPerMeter),
+            // Unpaved peri-urban haul tracks / quarry cart lanes (matches rural dirt track kind 39).
+            scalarB: 39,
+            runStartDists: clipped.runStartDists,
+          },
+          geometry: clipped.geometry,
         });
       }
       for (const enc of pu.enclosures) {
         if (enc.minZoom > zoomMax) continue;
         const proj = projectQuantizedPairs(enc.coords, originX, originY, tileUnitsPerMeter);
-        const runs = clipPolylineToRect(proj);
-        if (runs.length === 0) continue;
+        const clipped = clipRunsToTileWithPhase([proj], lineClipMin, lineClipMax);
+        if (clipped.geometry.length === 0) continue;
         // Field enclosures (enclosureRank 0) use dedicated physical-width line kinds (36 hedgerow,
         // 37 dry-stone field wall, 38 timber/earthen fence) so they scale smoothly like a real map.
         const matKind =
@@ -239,8 +258,9 @@ export function cityTileLayersGeomCityTileLayersGeomPart4(
             category: enc.styleIndex ?? styleIndex,
             scalarA: enc.thicknessMeters * tileUnitsPerMeter,
             scalarB: matKind,
+            runStartDists: clipped.runStartDists,
           },
-          geometry: runs,
+          geometry: clipped.geometry,
         });
       }
       for (const b of pu.buildings) {

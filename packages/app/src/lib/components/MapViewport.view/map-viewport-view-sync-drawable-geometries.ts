@@ -10,6 +10,16 @@ import {
 import type { MapViewportView } from './map-viewport-view.svelte.js';
 import type { MapRenderer } from '@fantasy-maps/renderer';
 
+const paintWatchdogByView = new WeakMap<MapViewportView, number>();
+
+function cancelPaintWatchdog(self: MapViewportView): void {
+  const id = paintWatchdogByView.get(self);
+  if (id !== undefined) {
+    paintWatchdogByView.delete(self);
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
+  }
+}
+
 /** `MapViewportView.schedulePaint`. */
 export function mapViewportViewSchedulePaint(self: MapViewportView) {
   const r = self.props.store.getRenderer();
@@ -18,10 +28,27 @@ export function mapViewportViewSchedulePaint(self: MapViewportView) {
     const htmlCanvas = self.canvasEl as HtmlInCanvasElement | undefined;
     if (typeof htmlCanvas?.requestPaint === 'function') {
       htmlCanvas.requestPaint();
+      // Guard against dropped/suppressed `onpaint` callbacks (e.g. inert/occluded canvas or tab
+      // switches): if `handleCanvasPaint` hasn't run within 2 animation frames, paint directly.
+      if (typeof requestAnimationFrame === 'function' && !paintWatchdogByView.has(self)) {
+        const outer = requestAnimationFrame(() => {
+          const inner = requestAnimationFrame(() => {
+            paintWatchdogByView.delete(self);
+            const cur = self.props.store.getRenderer();
+            if (!cur) return;
+            cur.renderFrame(performance.now());
+            self.props.store.notifyPaintRendered();
+          });
+          paintWatchdogByView.set(self, inner);
+        });
+        paintWatchdogByView.set(self, outer);
+      }
       return;
     }
   }
+  cancelPaintWatchdog(self);
   r.renderFrame(performance.now());
+  self.props.store.notifyPaintRendered();
 }
 
 /** `MapViewportView.applyCanvasSize`. */
@@ -128,6 +155,7 @@ export function mapViewportViewSyncDrawableGeometries(self: MapViewportView, htm
 
 /** `MapViewportView.handleCanvasPaint`. */
 export function mapViewportViewHandleCanvasPaint(self: MapViewportView, event: CanvasPaintEventLike) {
+  cancelPaintWatchdog(self);
   const r = self.props.store.getRenderer();
   if (!r) return;
 

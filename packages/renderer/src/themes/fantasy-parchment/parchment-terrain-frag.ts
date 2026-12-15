@@ -9,10 +9,9 @@ layout(location = 1) out vec4 outAux;
 
 void main() {
   vec2 texDim = vec2(textureSize(u_terrainTex, 0));
-  float interior = max(texDim.x - 2.0, 1.0);
-  // Neighbour samples on texel centres inside the texture (its skirt included), the slope divided by
-  // their true spacing: at a tile's edge the outer sample would otherwise clamp half a texel short
-  // and the slope read a quarter too gentle, drawing a seam along every tile edge.
+  float interior = max(texDim.x - 4.0, 1.0);
+  // With a 2-texel skirt on every side, tcPx stays in [2.0, texDim - 2.0] so tcPx +- 1.0
+  // stays strictly inside [1.0, texDim - 1.0] (never clamping!) with identical Sobel taps across tile edges.
   vec2 tcPx = v_texUv * texDim;
   float uL = max(tcPx.x - 1.0, 0.5) / texDim.x;
   float uR = min(tcPx.x + 1.0, texDim.x - 0.5) / texDim.x;
@@ -51,8 +50,9 @@ void main() {
   float flatRef = L1.z * 0.75 + L2.z * 0.25;
   float illum = dot(normal, L1) * 0.75 + dot(normal, L2) * 0.25 - flatRef;
 
-  float shadow = clamp(-illum * 1.65 + slope * 0.75, 0.0, 1.0) * smoothstep(60.0, 520.0, h);
-  float highlight = clamp(illum * 1.45, 0.0, 1.0) * smoothstep(180.0, 950.0, h) * smoothstep(0.03, 0.22, slope);
+  float cliffGate = smoothstep(0.08, 0.35, slope);
+  float shadow = clamp(-illum * 1.65 + slope * 0.75, 0.0, 1.0) * max(smoothstep(60.0, 520.0, h), cliffGate);
+  float highlight = clamp(illum * 1.45, 0.0, 1.0) * max(smoothstep(180.0, 950.0, h), cliffGate) * smoothstep(0.03, 0.22, slope);
   float alpine = smoothstep(2450.0, 3250.0, h) * 0.38;
 
   vec3 shadowCol = vec3(0.165, 0.110, 0.065);
@@ -102,10 +102,10 @@ void main() {
   vec4 aux = texture(u_sceneAuxTex, v_uv);
   vec3 col = scene.rgb;
 
-  // Strictly gate sepia shoreline wash & smooth ripple contours inside map bounds (aux.a > 0.5) and water (aux.g < 0.5)
-  if (aux.a > 0.5 && aux.g < 0.5) {
-    float bgMatch = 1.0 - smoothstep(0.05, 0.20, length(col - u_oceanBaseColor));
-    if (bgMatch > 0.01) {
+  // Gate sepia shoreline wash & ripple contours strictly on open ocean pixels (aux.a > 0.5 && aux.r > 0.5).
+  if (aux.a > 0.5 && aux.r > 0.5) {
+    float oceanWeight = smoothstep(0.5, 0.95, aux.r);
+    if (oceanWeight > 0.01) {
       float dpr = max(u_pixelRatio, 1.0);
       vec2 px = 1.0 / max(u_viewportSize, vec2(1.0));
 
@@ -117,11 +117,11 @@ void main() {
       vec3 shallows = vec3(0.898, 0.851, 0.733);
       vec3 waveInk = vec3(0.545, 0.455, 0.333);
 
-      col = mix(col, shallows, smoothstep(0.02, 0.36, coastField) * 0.48 * bgMatch);
+      col = mix(col, shallows, smoothstep(0.02, 0.36, coastField) * 0.48 * oceanWeight);
       float d1 = (coastField - 0.26) / 0.055;
       float d2 = (coastField - 0.11) / 0.042;
       float ripple = clamp(exp(-d1 * d1) * 0.62 + exp(-d2 * d2) * 0.44, 0.0, 1.0);
-      col = mix(col, waveInk, ripple * 0.34 * bgMatch);
+      col = mix(col, waveInk, ripple * 0.34 * oceanWeight);
     }
   }
 

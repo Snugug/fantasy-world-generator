@@ -223,10 +223,37 @@ impl<'a> Plan<'a> {
         let mut memo = std::mem::take(&mut self.args.memo);
         memo.dist_of = Some(std::mem::take(&mut self.world.dist_of));
         memo.dist_rows = Some(self.world.dist_rows.take());
+        memo.land_comp = Some(std::mem::take(&mut self.world.land_comp));
+        memo.rail_scratch = Some(std::mem::take(&mut self.world.rail_scratch));
+        memo.gate_steps = self.world.lay_rules.gate_steps.take();
+        memo.he_metrics = Some(self.world.he_metrics);
+        memo.rail_graph = Some(self.world.rail_graph);
+        if let Some(bg) = self.built.built_graph.take() {
+            memo.built_scratch.get_or_insert_with(Default::default).built_graph = Some(bg);
+        }
+        memo.plain_step_costs = Some(std::mem::take(&mut self.corridor.plain_step_costs));
+        memo.bridge_spans = std::mem::take(&mut self.corridor.bridge_spans);
         // (planPaths and planLegs always ran: `run` returns only after planBuilt.)
         memo.step_meters = Some(self.paths.step_meters.take());
         memo.turn_base = Some(std::mem::take(&mut self.legs.turn_base));
         memo.turn_of = Some(std::mem::take(&mut self.legs.turn_of));
+        memo.legs_scratch = Some(super::plan_memo::PlanLegsScratch {
+            leg_scratch_g: std::mem::take(&mut self.legs.leg_scratch_g),
+            leg_scratch_prev: std::mem::take(&mut self.legs.leg_scratch_prev),
+            leg_scratch_stamp: std::mem::take(&mut self.legs.leg_scratch_stamp),
+            he_dir_x: std::mem::take(&mut self.legs.he_dir_x),
+            he_dir_y: std::mem::take(&mut self.legs.he_dir_y),
+            dry_flag: std::mem::take(&mut self.legs.dry_flag),
+            heur_of: std::mem::take(&mut self.legs.heur_of),
+            heur_stamp: std::mem::take(&mut self.legs.heur_stamp),
+            leg_touch_stamp: std::mem::take(&mut self.legs.leg_touch_stamp),
+            goal_stamp: std::mem::take(&mut self.legs.goal_stamp),
+            goal_extra: std::mem::take(&mut self.legs.goal_extra),
+            junction_stamp: std::mem::take(&mut self.legs.junction_stamp),
+            end_zone_stamp: std::mem::take(&mut self.legs.end_zone_stamp),
+            leg_heap: std::mem::take(&mut self.legs.leg_heap),
+            leg_distinct_stamp: std::mem::take(&mut self.legs.leg_distinct_stamp),
+        });
         let mut reports = std::mem::take(&mut self.reports);
         reports.report = Some(std::mem::replace(&mut self.report.report, RailPlanReport::new()));
         let spur_steps = std::mem::take(&mut self.args.spur_steps);

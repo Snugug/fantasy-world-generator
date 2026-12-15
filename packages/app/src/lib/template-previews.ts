@@ -28,7 +28,14 @@ function scheduleIdle(task: () => void): () => void {
 }
 
 const defaultDeps: PreviewLoaderDeps = {
-  loadRenderer: () => import('./template-preview-render.js').then((m) => m.renderTemplatePreviewUrl),
+  loadRenderer: async () => {
+    const [{ initWorldgen }, { renderTemplatePreviewUrl }] = await Promise.all([
+      import('@fantasy-maps/worldgen'),
+      import('./template-preview-render.js'),
+    ]);
+    await initWorldgen();
+    return renderTemplatePreviewUrl;
+  },
   scheduleIdle,
 };
 

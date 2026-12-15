@@ -168,7 +168,7 @@ describe('loading-progress', () => {
     for (const stage of ['mesh', 'topology', 'climate-hydrology', 'biomes', 'settlements-polities', 'routes-economies'] as const) {
       expect(s.done.has(stage), stage).toBe(true);
     }
-    for (const stage of ['tile-pipeline', 'spatial-index', 'first-tiles'] as const) expect(s.done.has(stage), stage).toBe(false);
+    for (const stage of ['tile-pipeline', 'first-tiles'] as const) expect(s.done.has(stage), stage).toBe(false);
     // Nothing was measured, so nothing reaches the timing history.
     expect(s.actualMs).toEqual({});
   });

@@ -32,3 +32,15 @@ pub fn coarse_cluster_hash(lon: f64, lat: f64, seed: f64, freq: f64) -> f64 {
     h ^= (h as u32 >> 16) as i32;
     (h as u32) as f64 / 4294967296.0
 }
+
+pub fn spur_priority(k: RuralSiteKind) -> f64 {
+    match k {
+        RuralSiteKind::Mine | RuralSiteKind::Quarry | RuralSiteKind::Saltworks => 0.0,
+        RuralSiteKind::Smelter | RuralSiteKind::KilnWorks | RuralSiteKind::BreweryWinery => 1.0,
+        _ => 2.0,
+    }
+}
+
+pub fn or_num(a: f64, b: f64) -> f64 {
+    if fmg_js::truthy(a) { a } else { b }
+}

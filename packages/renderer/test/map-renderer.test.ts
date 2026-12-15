@@ -28,6 +28,7 @@ function createMockWebGL2() {
   let lastProgramSrc = '';
   const drawEvents: Array<{ op: 'arrays' | 'elements'; programSrc: string }> = [];
   const listeners = new Map<string, Array<(e: Event) => void>>();
+  let boundDrawFbo: unknown = null;
 
   const gl = {
     VERTEX_SHADER: 0x8b31,
@@ -43,7 +44,10 @@ function createMockWebGL2() {
     TEXTURE_2D: 0x0de1,
     TEXTURE0: 0x84c0,
     TEXTURE1: 0x84c1,
+    NONE: 0x0000,
+    BACK: 0x0405,
     RGBA32F: 0x8814,
+    RGBA8: 0x8058,
     RGBA: 0x1908,
     R8: 0x8229,
     RED: 0x1903,
@@ -62,6 +66,8 @@ function createMockWebGL2() {
     COLOR_BUFFER_BIT: 0x4000,
     STENCIL_BUFFER_BIT: 0x0400,
     FRAMEBUFFER: 0x8d40,
+    READ_FRAMEBUFFER: 0x8ca8,
+    DRAW_FRAMEBUFFER: 0x8ca9,
     RENDERBUFFER: 0x8d41,
     DEPTH24_STENCIL8: 0x88f0,
     DEPTH_STENCIL_ATTACHMENT: 0x821a,
@@ -103,6 +109,7 @@ function createMockWebGL2() {
       linkedPrograms++;
     },
     getProgramParameter: (prog: { shaders: Array<{ src: string }> }) => {
+      if (!prog.shaders.every((sh) => gl.getShaderParameter(sh))) return false;
       if (prog.shaders.length !== 2) return true;
       const [vs, fs] = prog.shaders;
       const vertOuts = new Map<string, string>();
@@ -157,14 +164,30 @@ function createMockWebGL2() {
     activeTexture: () => {},
     deleteTexture: () => {},
     createFramebuffer: () => ({}),
-    bindFramebuffer: () => {},
+    bindFramebuffer: (target: number, fbo: unknown) => {
+      if (target === 0x8d40 || target === 0x8ca9) boundDrawFbo = fbo;
+    },
     framebufferTexture2D: () => {},
     createRenderbuffer: () => ({}),
     bindRenderbuffer: () => {},
     renderbufferStorage: () => {},
     framebufferRenderbuffer: () => {},
     deleteRenderbuffer: () => {},
-    drawBuffers: () => {},
+    drawBuffers: (bufs: number[]) => {
+      if (boundDrawFbo === null) {
+        if (bufs.length > 1 || (bufs.length === 1 && bufs[0] !== 0x0405 && bufs[0] !== 0x0000)) {
+          throw new Error(`GL_INVALID_OPERATION: drawBuffers invalid on default framebuffer`);
+        }
+        return;
+      }
+      for (let i = 0; i < bufs.length; i++) {
+        if (bufs[i] !== 0x0000 && bufs[i] !== 0x8ce0 + i) {
+          throw new Error(
+            `GL_INVALID_OPERATION: drawBuffers[${i}] = 0x${bufs[i]!.toString(16)} must be NONE or COLOR_ATTACHMENT${i}`,
+          );
+        }
+      }
+    },
     deleteFramebuffer: () => {},
     viewport: () => {},
     clearColor: () => {},
@@ -392,21 +415,42 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
 
   it('draws rail, train services, airships and teleportation straight after roads, in that order', () => {
     const routes = at('routes');
-    expect(ids.slice(routes + 1, routes + 5)).toEqual(['rails', 'rail-services', 'airships', 'teleportation']);
+    expect(ids.slice(routes + 1, routes + 6)).toEqual([
+      'city-rail-tracks',
+      'rails',
+      'rail-services',
+      'airships',
+      'teleportation',
+    ]);
   });
 
   it('draws the map frame straight after the coastlines', () => {
     expect(at('map-frame')).toBe(at('coastlines') + 1);
   });
 
-  it('draws city layers from the ground up: ground, water, streets, walls, buildings, details', () => {
-    const order = ['city-ground', 'city-water', 'city-streets', 'city-walls', 'city-buildings', 'city-details'];
+  it('draws city layers from the ground up: ground, rail-ground, water, streets, rail-tracks, walls, buildings, details, rail-details', () => {
+    const order = [
+      'city-ground',
+      'city-rail-ground',
+      'city-water',
+      'city-streets',
+      'city-rail-tracks',
+      'city-walls',
+      'city-buildings',
+      'city-details',
+      'city-rail-details',
+    ];
     expect(order.every((id) => ids.includes(id))).toBe(true);
     expect([...order].sort((a, b) => at(a) - at(b))).toEqual(order);
+    expect(at('city-rail-ground')).toBeLessThan(at('lakes'));
+    expect(at('city-rail-tracks')).toBeGreaterThan(at('routes'));
+    expect(at('city-rail-tracks')).toBe(at('rails') - 1);
+    expect(at('city-rail-details')).toBeGreaterThan(at('rails'));
+    expect(at('city-rail-details')).toBeGreaterThan(at('rail-services'));
   });
 
   it('draws country and city labels over all city geometry, small city labels straight after city labels', () => {
-    expect(at('country-labels')).toBeGreaterThan(at('city-details'));
+    expect(at('country-labels')).toBeGreaterThan(at('city-rail-details'));
     expect(at('city-labels')).toBeGreaterThan(at('country-labels'));
     expect(at('city-micro-labels')).toBe(at('city-labels') + 1);
   });
@@ -421,7 +465,7 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     'religions',
     'languages',
     'cultures',
-    'rails',
+    'rail-services',
     'airships',
     'teleportation',
   ])('keeps the %s layer hidden until the user turns it on', (id) => {
@@ -429,6 +473,15 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     expect(layer).toBeDefined();
     expect(layer?.visible).toBe(false);
   });
+
+  it.each(['rails', 'city-rail-ground', 'city-rail-tracks', 'city-rail-details'])(
+    'shows %s by default only on the Political style (hidden on non-political styles)',
+    (id) => {
+      const layer = style.layers.find((l) => l.id === id);
+      expect(layer).toBeDefined();
+      expect(layer?.visible).toBe(style.id === 'clean-atlas');
+    },
+  );
 });
 
 describe('tile requests', () => {

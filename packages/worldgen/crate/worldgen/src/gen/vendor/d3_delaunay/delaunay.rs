@@ -211,7 +211,6 @@ impl Delaunay {
 
     /// `delaunay._step(i, x, y)`.
     pub(crate) fn step(&self, i: i32, x: f64, y: f64) -> i32 {
-        use fmg_js::math::pow;
         let points = &self.points;
         if points.len() < 2 {
             return -1;
@@ -221,13 +220,17 @@ impl Delaunay {
             return (i + 1) % (points.len() >> 1) as i32;
         }
         let mut c = i;
-        let mut dc = pow(x - points[iu * 2], 2.0) + pow(y - points[iu * 2 + 1], 2.0);
+        let dx0 = x - points[iu * 2];
+        let dy0 = y - points[iu * 2 + 1];
+        let mut dc = dx0 * dx0 + dy0 * dy0;
         let e0 = self.inedges[iu];
         let mut e = e0;
         loop {
             let t = self.triangles[e as usize];
             let tu = t as usize;
-            let dt = pow(x - points[tu * 2], 2.0) + pow(y - points[tu * 2 + 1], 2.0);
+            let dxt = x - points[tu * 2];
+            let dyt = y - points[tu * 2 + 1];
+            let dt = dxt * dxt + dyt * dyt;
             if dt < dc {
                 dc = dt;
                 c = t;
@@ -241,7 +244,9 @@ impl Delaunay {
                 e = self.hull[((self.hull_index[iu] + 1) as usize) % self.hull.len()] as i32;
                 if e != t {
                     let eu = e as usize;
-                    if pow(x - points[eu * 2], 2.0) + pow(y - points[eu * 2 + 1], 2.0) < dc {
+                    let dxe = x - points[eu * 2];
+                    let dye = y - points[eu * 2 + 1];
+                    if dxe * dxe + dye * dye < dc {
                         return e;
                     }
                 }

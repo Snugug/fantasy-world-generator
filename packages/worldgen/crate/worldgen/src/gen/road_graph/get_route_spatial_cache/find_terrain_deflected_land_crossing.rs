@@ -1,6 +1,8 @@
 //! Port of packages/generator/src/road-graph/get-route-spatial-cache/find-terrain-deflected-land-crossing.ts.
 
 use crate::core::{Settlement, WorldState};
+use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
+use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use crate::gen::road_graph::smooth_single_road_chain_coords::compute_dry_step_waypoints;
 use crate::gen::spline::{sample_centripetal_catmull_rom_spans, Point2D};
 use crate::gen::voronoi_geom::{get_shared_voronoi_edge, NearestCellIndex};
@@ -33,10 +35,35 @@ fn segment_stays_dry_land_uncached(state: &WorldState, p0: Point2D, p1: Point2D,
     let y0 = fround(p0[1]);
     let x1 = fround(p1[0]);
     let y1 = fround(p1[1]);
-    let eps = 2.5e-5;
+    let lake_idx = get_lake_polygon_index(state);
+    if lake_idx.segment_crosses_any_lake([x0, y0], [x1, y1]) {
+        return false;
+    }
     let nearest = NearestCellIndex::new(&state.mesh);
-    let mut hint = hint_cell;
-    for s in 0..=16 {
+    // Fast path: if both endpoints fall in deep-dry cells that are identical or 1-ring neighbors,
+    // every Voronoi cell along the segment is guaranteed dry land (skips 27 redundant nearest walks).
+    let spatial = super::get_route_spatial_cache(state);
+    let c0 = nearest.find(x0, y0, hint_cell as f64);
+    if !is_dry_land_cell(state, c0) {
+        return false;
+    }
+    let c1 = nearest.find(x1, y1, c0 as f64);
+    if !is_dry_land_cell(state, c1) {
+        return false;
+    }
+    if spatial.deep_dry[c0] == 1 && spatial.deep_dry[c1] == 1 {
+        if c0 == c1 {
+            return true;
+        }
+        let s = state.mesh.cell_neighbor_offsets[c0] as usize;
+        let e = state.mesh.cell_neighbor_offsets[c0 + 1] as usize;
+        if state.mesh.cell_neighbor_ids[s..e].contains(&(c1 as u32)) {
+            return true;
+        }
+    }
+    let eps = 2.5e-5;
+    let mut hint = c0;
+    for s in 1..16 {
         let t = s as f64 / 16.0;
         let lon = fround(x0 + (x1 - x0) * t);
         let lat = fround(y0 + (y1 - y0) * t);
@@ -90,8 +117,12 @@ pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usi
         }
         let wx = mesh.cell_lon[w] as f64;
         let wy = mesh.cell_lat[w] as f64;
-        let d0 = fmg_js::math::pow(wx - edge.v0[0], 2.0) + fmg_js::math::pow(wy - edge.v0[1], 2.0);
-        let d1 = fmg_js::math::pow(wx - edge.v1[0], 2.0) + fmg_js::math::pow(wy - edge.v1[1], 2.0);
+        let dx0 = wx - edge.v0[0];
+        let dy0 = wy - edge.v0[1];
+        let d0 = dx0 * dx0 + dy0 * dy0;
+        let dx1 = wx - edge.v1[0];
+        let dy1 = wy - edge.v1[1];
+        let d1 = dx1 * dx1 + dy1 * dy1;
         let w_dry = is_dry_land_cell(state, w);
         let w_h = if w_dry { fmg_js::max(0.0, cells.elevation_meters[w] as f64) } else { 99_999.0 };
         if d0 <= d1 {
@@ -121,6 +152,9 @@ pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usi
 
     let edge_weight = if (h0 - h1).abs() > 180.0 { 0.86 } else { 0.72 };
     let center_weight = 1.0 - edge_weight;
+    let hydro = get_river_crossing_index(state);
+    // Prefer candidates that stay clear of waterfalls and do not land inside wide river polygons.
+    let mut fallback_dry: Option<Point2D> = None;
     for alpha in [preferred_alpha, 0.5, 0.38, 0.62, 0.25, 0.75, 0.15, 0.85] {
         let ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha;
         let ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha;
@@ -129,8 +163,20 @@ pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usi
             fround(ey * edge_weight + (p_u[1] + p_v[1]) * 0.5 * center_weight),
         ];
         if segment_stays_dry_land(state, p_u, cand, u) && segment_stays_dry_land(state, cand, p_v, v) {
-            return Some(cand);
+            let wf_clear = !hydro.near_waterfall(cand[0], cand[1], 0.0)
+                && !hydro.segment_near_waterfall(p_u, cand, 0.0)
+                && !hydro.segment_near_waterfall(cand, p_v, 0.0);
+            let out_of_river = hydro.query_river_water(cand[0], cand[1], 12.0, 22.0).is_none();
+            if wf_clear && out_of_river {
+                return Some(cand);
+            }
+            if fallback_dry.is_none() && wf_clear {
+                fallback_dry = Some(cand);
+            }
         }
+    }
+    if let Some(cand) = fallback_dry {
+        return Some(cand);
     }
 
     for alpha in [0.5, 0.35, 0.65, 0.2, 0.8] {

@@ -3,6 +3,7 @@ import { buildVoronoiTopology } from './build-voronoi-topology.js';
 import { buildWorldGeoJsonSources } from './build-world-geo-json-sources.js';
 import { extractSmoothedRegionGraph } from './extract-smoothed-region-graph.js';
 import type { VoronoiTopology } from './group-rings-into-polygons.js';
+import { getLakeFillOwner } from './lake-fill-owner.js';
 import { CULTURE_PALETTE, deriveSeed, LANGUAGE_PALETTE, RELIGION_PALETTE, type WorldState } from '@fantasy-maps/core';
 
 /**
@@ -148,6 +149,14 @@ function buildShareOverlayGeoJsonSource(
       regPacked.push([w0, w1, w2]);
     }
     cellReg[c] = regId;
+  }
+
+  const fillOwner = getLakeFillOwner(state);
+  for (let c = 0; c < n; c++) {
+    if (cells.waterbodyId[c]! >= 1) {
+      const src = fillOwner[c]!;
+      cellReg[c] = src >= 0 ? cellReg[src]! : 0;
+    }
   }
 
   const topo = config.prebuiltTopo ?? buildVoronoiTopology(state);

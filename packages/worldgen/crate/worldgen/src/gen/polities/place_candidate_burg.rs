@@ -2,14 +2,14 @@
 
 use super::create_stub_settlement::create_stub_settlement;
 use super::enforce_polity_culture_majority::enforce_polity_culture_majority;
+use super::name_hydro_and_volcanoes::assign_river_waterfall_and_volcano_names;
 use super::resolve_settlement_anchor::{is_coastal_land_cell, resolve_settlement_anchor, terrain_expansion_multiplier};
 use super::try_place_capital::{first_living_culture_id, SettlementsAndPolitiesTryPlaceCapital};
-use crate::core::{create_prng, derive_seed, haversine_meters, AdministrativeTier, WorldState, PIN_POLITY};
+use crate::core::{haversine_meters, AdministrativeTier, WorldState, PIN_POLITY};
 use crate::gen::cultures::is_cell_too_close;
 use crate::gen::languages::resolve_culture_language_namebase;
-use crate::gen::naming::{generate_burg_name, generate_river_name, generate_volcano_name, NameSet};
-use crate::gen::voronoi_geom::find_nearest_cell;
-use fmg_js::{math, max, min, round, JsMap};
+use crate::gen::naming::generate_burg_name;
+use fmg_js::{max, min, round, JsMap};
 use rustc_hash::FxHashMap;
 
 /// What `settlementsAndPolitiesPlaceCandidateBurg` hands on.
@@ -82,85 +82,7 @@ pub fn settlements_and_polities_place_candidate_burg(
     }
     // Enforce > 50% primary culture share per unpinned polity around its capital core
     enforce_polity_culture_majority(state, &mut tp.polities, &tp.settlements, &tp.best_cost);
-    // Assign culturally matched Markov river names post-culture spread using a decoupled PRNG
-    let mut river_rng = create_prng(derive_seed(world_seed as f64, "stage:river-names"));
-    let mut used_river_names: NameSet = state.rivers.iter().filter(|r| r.pinned).map(|r| r.name.clone()).collect();
-    for ri in 0..state.rivers.len() {
-        let river = &state.rivers[ri];
-        if river.pinned || river.coordinates.len() < 2 {
-            continue;
-        }
-        let len = river.coordinates.len();
-        let sample_idx = if len >= 4 { len - 4 } else { 0 };
-        let river_cell = find_nearest_cell(
-            &state.mesh,
-            river.coordinates[sample_idx] as f64,
-            river.coordinates[sample_idx + 1] as f64,
-            0.0,
-        );
-        let mut culture_id = state.cells.culture_id[river_cell] as u32;
-        if culture_id == 0 {
-            let mid_idx = (len / 4) * 2;
-            let mid_cell = find_nearest_cell(
-                &state.mesh,
-                river.coordinates[mid_idx] as f64,
-                river.coordinates[mid_idx + 1] as f64,
-                river_cell as f64,
-            );
-            culture_id = state.cells.culture_id[mid_cell] as u32;
-        }
-        if culture_id == 0 {
-            culture_id = first_living_culture_id(state);
-        }
-        let name = generate_river_name(
-            resolve_culture_language_namebase(state, Some(culture_id)),
-            &mut river_rng,
-            Some(&mut used_river_names),
-        );
-        state.rivers[ri].name = name;
-    }
-    // Assign culturally matched Markov volcano names post-culture spread using a decoupled PRNG
-    let mut volcano_rng = create_prng(derive_seed(world_seed as f64, "stage:volcano-names"));
-    let mut used_volcano_names: NameSet = NameSet::default();
-    let fallback_volcano_culture_id = first_living_culture_id(state);
-    for vi in 0..state.volcanoes.len() {
-        let volcano = &state.volcanoes[vi];
-        let vc = volcano.cell_id as usize;
-        let mut culture_id: u32 = if vc < n { state.cells.culture_id[vc] as u32 } else { 0 };
-        if culture_id == 0 && vc < n {
-            let s = state.mesh.cell_neighbor_offsets[vc] as usize;
-            let e = state.mesh.cell_neighbor_offsets[vc + 1] as usize;
-            for i in s..e {
-                let nb = state.mesh.cell_neighbor_ids[i] as usize;
-                let nb_culture = state.cells.culture_id[nb] as u32;
-                if nb_culture > 0 {
-                    culture_id = nb_culture;
-                    break;
-                }
-            }
-        }
-        if culture_id == 0 && !tp.settlements.is_empty() {
-            let mut best_dist = f64::INFINITY;
-            for s in &tp.settlements {
-                let d = math::pow(s.lon - volcano.lon, 2.0) + math::pow(s.lat - volcano.lat, 2.0);
-                if d < best_dist {
-                    best_dist = d;
-                    culture_id = s.culture_id;
-                }
-            }
-        }
-        if culture_id == 0 {
-            culture_id = fallback_volcano_culture_id;
-        }
-        let kind = volcano.kind;
-        let name = generate_volcano_name(
-            resolve_culture_language_namebase(state, Some(culture_id)),
-            kind,
-            &mut volcano_rng,
-            Some(&mut used_volcano_names),
-        );
-        state.volcanoes[vi].name = name;
-    }
+    assign_river_waterfall_and_volcano_names(state, &tp.settlements, n, world_seed);
     // 3. Place secondary settlements (provincial -> municipal -> none) with adaptive landmass spacing
     //    AND dedicated Christaller agricultural market-town distribution across fertile inland plains/savannas
     let state: &WorldState = state;

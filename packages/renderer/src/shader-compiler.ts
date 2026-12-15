@@ -25,35 +25,37 @@ function tryCompileRaw(
   const vs = gl.createShader(gl.VERTEX_SHADER)!;
   gl.shaderSource(vs, vertSrc);
   gl.compileShader(vs);
-  if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(vs) ?? 'Vertex shader compilation failed';
-    gl.deleteShader(vs);
-    return { program: null, diagnostic: { passId, stage: 'vertex', line: extractErrorLine(log), message: log } };
-  }
 
   const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
   gl.shaderSource(fs, fragSrc);
   gl.compileShader(fs);
-  if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(fs) ?? 'Fragment shader compilation failed';
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    return { program: null, diagnostic: { passId, stage: 'fragment', line: extractErrorLine(log), message: log } };
-  }
 
   const prog = gl.createProgram()!;
   gl.attachShader(prog, vs);
   gl.attachShader(prog, fs);
   gl.linkProgram(prog);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
 
+  // Only query link status (avoids 2 synchronous shader-compile pipeline stalls per program).
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(prog) ?? 'Program link failed';
+    let diagnostic: ShaderDiagnostic;
+    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(vs) ?? 'Vertex shader compilation failed';
+      diagnostic = { passId, stage: 'vertex', line: extractErrorLine(log), message: log };
+    } else if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(fs) ?? 'Fragment shader compilation failed';
+      diagnostic = { passId, stage: 'fragment', line: extractErrorLine(log), message: log };
+    } else {
+      const log = gl.getProgramInfoLog(prog) ?? 'Program link failed';
+      diagnostic = { passId, stage: 'link', line: null, message: log };
+    }
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
     gl.deleteProgram(prog);
-    return { program: null, diagnostic: { passId, stage: 'link', line: null, message: log } };
+    return { program: null, diagnostic };
   }
 
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
   return { program: prog, diagnostic: null };
 }
 

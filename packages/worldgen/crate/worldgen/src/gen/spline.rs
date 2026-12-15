@@ -9,7 +9,7 @@ fn knot_step(a: Point2D, b: Point2D) -> f64 {
     fmg_js::max(1e-4, d.sqrt())
 }
 
-fn eval_barry_goldman(p0: Point2D, p1: Point2D, p2: Point2D, p3: Point2D, u: f64) -> Point2D {
+pub(crate) fn eval_barry_goldman(p0: Point2D, p1: Point2D, p2: Point2D, p3: Point2D, u: f64) -> Point2D {
     let t0 = 0.0;
     let t1 = t0 + knot_step(p0, p1);
     let t2 = t1 + knot_step(p1, p2);

@@ -1,5 +1,6 @@
 // `FANTASY_PARCHMENT_STYLE_LAYERS_2`, `FANTASY_PARCHMENT_STYLE_LAYERS_3`, `FANTASY_PARCHMENT_STYLE`.
-import { createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
+import { createCityRailTracksLayer, createCityStreetsLayer, createCityStructureLayers } from '../../city-shaders.js';
+import { createWaterfallLabelLayer } from '../../default-shaders.js';
 import type { MapStyleSpec } from '../../style-spec.js';
 import { FANTASY_PARCHMENT_STYLE_LAYERS_1 } from './fantasy-parchment-style-layers-1.js';
 import { PARCHMENT_GRAIN_POSTPROCESS_FRAG } from './parchment-terrain-frag.js';
@@ -70,6 +71,7 @@ const FANTASY_PARCHMENT_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = 
       u_dashPeriod: 0,
     },
   },
+  createCityRailTracksLayer(1),
   {
     id: 'rails',
     source: 'rails',
@@ -139,7 +141,9 @@ const FANTASY_PARCHMENT_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = 
       u_lineWidthPx: 1.45,
       u_taperByScalarA: 0,
       u_routeMode: 0,
+      u_protectCoastAux: 1,
       u_strokeColor: [0.227, 0.165, 0.102, 1.0],
+      u_saltCoastColor: [0.28, 0.24, 0.16, 1.0],
       u_dashPeriod: 0,
     },
   },
@@ -192,6 +196,7 @@ const FANTASY_PARCHMENT_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = 
     opacity: 1.0,
     uniforms: { u_textColor: [0.24, 0.1, 0.07, 1.0], u_haloColor: [0.96, 0.92, 0.82, 0.94] },
   },
+  createWaterfallLabelLayer([0.16, 0.31, 0.38, 1.0], [0.96, 0.92, 0.82, 0.94]),
   {
     id: 'country-labels',
     source: 'country-labels',

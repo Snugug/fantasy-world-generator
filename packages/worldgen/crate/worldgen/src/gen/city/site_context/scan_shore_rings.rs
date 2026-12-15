@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/city/site-context/scan-shore-rings.ts.
 
 use super::build_city_site_context_args::{BestShore, SiteBuild};
-use super::get_world_water_index::{HarborWaterfront, LocalRiverRun};
+use super::get_world_water_index::HarborWaterfront;
 use crate::core::SettlementTerrainFeature;
 use crate::gen::city::geom_helpers::{ring_bbox, Pt};
 use fmg_js::math;
@@ -17,11 +17,29 @@ pub(crate) fn or_one(x: f64) -> f64 {
 }
 
 impl SiteBuild<'_> {
+    fn dry_path_crosses_river(&self, from: Pt, to: Pt) -> bool {
+        if self.q.local_river_runs.is_empty() && self.q.local_river_polys.is_empty() {
+            return false;
+        }
+        let d = math::hypot2(to[0] - from[0], to[1] - from[1]);
+        let steps = ((d / 20.0).ceil() as usize).clamp(3, 80);
+        for s in 1..steps {
+            let t = s as f64 / steps as f64;
+            let x = from[0] + (to[0] - from[0]) * t;
+            let y = from[1] + (to[1] - from[1]) * t;
+            if self.q.is_in_river(x, y, 0.0) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// `scanShoreRings(rings, isOcean, riverMouthClearM)`: `rings` is `landmassRings` when `isOcean`, else `lakeRings`.
     fn scan_shore_rings(&self, is_ocean: bool, river_mouth_clear_m: f64, best_shore: &mut Option<BestShore>) {
         let rings = if is_ocean { &self.q.landmass_rings } else { &self.q.lake_rings };
-        let local_river_runs = &self.q.local_river_runs;
+        let has_rivers = !self.q.local_river_runs.is_empty() || !self.q.local_river_polys.is_empty();
         let shore_search_r_sq = self.shore_search_r_sq;
+        let [cx0, cy0] = self.q.center;
         for (ri, item) in rings.iter().enumerate() {
             let ring = &item.ring;
             let n = ring.len();
@@ -37,17 +55,22 @@ impl SiteBuild<'_> {
                 if l2 < 1e-4 {
                     continue;
                 }
-                let u_closest = fmg_js::max(0.0, fmg_js::min(1.0, (-a[0] * dx - a[1] * dy) / l2));
+                let u_closest = fmg_js::max(0.0, fmg_js::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
                 let near_x = a[0] + u_closest * dx;
                 let near_y = a[1] + u_closest * dy;
-                if near_x * near_x + near_y * near_y > shore_search_r_sq * 1.44 {
+                let near_d_sq = (near_x - cx0) * (near_x - cx0) + (near_y - cy0) * (near_y - cy0);
+                if near_d_sq > shore_search_r_sq * 1.44 {
                     continue;
                 }
 
-                if river_mouth_clear_m <= 0.0 || local_river_runs.is_empty() {
-                    let d_sq = near_x * near_x + near_y * near_y;
-                    if d_sq <= shore_search_r_sq && best_shore.as_ref().is_none_or(|bs| d_sq < bs.dist_sq) {
-                        *best_shore = Some(BestShore { ring: ri, edge_idx: i, anchor: [near_x, near_y], dist_sq: d_sq, is_ocean });
+                if river_mouth_clear_m <= 0.0 || !has_rivers {
+                    if near_d_sq <= shore_search_r_sq
+                        && best_shore.as_ref().is_none_or(|bs| near_d_sq < bs.dist_sq)
+                        && (!has_rivers
+                            || (self.q.same_bank_as_center(near_x, near_y)
+                                && !self.dry_path_crosses_river([cx0, cy0], [near_x, near_y])))
+                    {
+                        *best_shore = Some(BestShore { ring: ri, edge_idx: i, anchor: [near_x, near_y], dist_sq: near_d_sq, is_ocean });
                     }
                     continue;
                 }
@@ -59,7 +82,7 @@ impl SiteBuild<'_> {
                     let t = s / samples;
                     let cx_pt = a[0] + t * dx;
                     let cy_pt = a[1] + t * dy;
-                    let d_sq = cx_pt * cx_pt + cy_pt * cy_pt;
+                    let d_sq = (cx_pt - cx0) * (cx_pt - cx0) + (cy_pt - cy0) * (cy_pt - cy0);
                     s += 1.0;
                     if d_sq > shore_search_r_sq {
                         continue;
@@ -68,6 +91,10 @@ impl SiteBuild<'_> {
                         continue;
                     }
                     if self.q.is_in_river(cx_pt, cy_pt, river_mouth_clear_m) {
+                        continue;
+                    }
+                    // Enforce same-bank dry connectivity: never jump across a river onto an empty far-bank cape!
+                    if !self.q.same_bank_as_center(cx_pt, cy_pt) && self.dry_path_crosses_river([cx0, cy0], [cx_pt, cy_pt]) {
                         continue;
                     }
                     *best_shore = Some(BestShore { ring: ri, edge_idx: i, anchor: [cx_pt, cy_pt], dist_sq: d_sq, is_ocean });
@@ -79,9 +106,10 @@ impl SiteBuild<'_> {
     /// Part of `buildCitySiteContext`: `scanShoreRings`, `harborWaterfront`, `envMinX`, `envMinY`, `envMaxX`, `envMaxY` and what goes with them.
     pub(crate) fn city_site_context_scan_shore_rings(&mut self) {
         let settlement = self.settlement;
+        let has_rivers = !self.q.local_river_runs.is_empty() || !self.q.local_river_polys.is_empty();
         if !self.q.full_box_dry_land {
-            // Keep ocean/lake port docks & breakwaters clear of river mouths (relaxing only if no open coast exists)
-            let mouth_clears: &[f64] = if !self.q.local_river_runs.is_empty() { &[220.0, 120.0, 48.0, 0.0] } else { &[0.0] };
+            // Keep ocean/lake port docks & breakwaters strictly clear of river mouths (never relaxing to 0.0).
+            let mouth_clears: &[f64] = if has_rivers { &[220.0, 120.0, 48.0, 18.0] } else { &[0.0] };
             let mut best = self.best_shore.take();
             for &clear_m in mouth_clears {
                 self.scan_shore_rings(true, clear_m, &mut best);
@@ -93,7 +121,6 @@ impl SiteBuild<'_> {
             self.best_shore = best;
         }
         self.harbor_waterfront = None;
-        let has_rivers = !self.q.local_river_runs.is_empty();
         if let Some(found_shore) = self.best_shore {
             let BestShore { ring: ring_idx, edge_idx, anchor, is_ocean, .. } = found_shore;
             let ring: &[Pt] =
@@ -165,13 +192,32 @@ impl SiteBuild<'_> {
             } else {
                 [anchor[0] - nx * 4.0, anchor[1] - ny * 4.0]
             };
-            self.harbor_waterfront = Some(HarborWaterfront {
-                is_ocean,
-                shore_arc: if arc.len() >= 2 { arc } else { vec![edge_a, edge_b] },
-                anchor_point: clean_anchor,
-                water_normal: [nx, ny],
-                tangent_angle_rad: math::atan2(-nx, ny),
-            });
+            let safe_arc: Vec<Pt> = if arc.len() >= 2 {
+                arc
+            } else {
+                // Build a short dry tangent arc around `clean_anchor` clear of river mouths
+                // (never falling back to an unclipped mouth-spanning coastline chord!).
+                let tx = -ny;
+                let ty = nx;
+                let mut pts = Vec::new();
+                for off in [-45.0, 0.0, 45.0] {
+                    let px = clean_anchor[0] + tx * off;
+                    let py = clean_anchor[1] + ty * off;
+                    if !has_rivers || !self.q.is_in_river(px, py, 14.0) {
+                        pts.push([px, py]);
+                    }
+                }
+                if pts.len() >= 2 { pts } else { vec![clean_anchor] }
+            };
+            if safe_arc.len() >= 2 {
+                self.harbor_waterfront = Some(HarborWaterfront {
+                    is_ocean,
+                    shore_arc: safe_arc,
+                    anchor_point: clean_anchor,
+                    water_normal: [nx, ny],
+                    tangent_angle_rad: math::atan2(-nx, ny),
+                });
+            }
 
             // Harbor settlements extend their urban perimeter cleanly out to the oceanfront!
             let anchor_dist = math::hypot2(anchor[0], anchor[1]);
@@ -205,55 +251,7 @@ impl SiteBuild<'_> {
         } else if (self.has_harbor || settlement.physical_form.terrain_features.contains(&SettlementTerrainFeature::RiverCrossing))
             && has_rivers
         {
-            // River port / wharf along nearest navigable river bank
-            struct BestRiv<'r> {
-                run: &'r LocalRiverRun,
-                pt: Pt,
-                ux: f64,
-                uy: f64,
-                d_sq: f64,
-            }
-            let mut best_riv: Option<BestRiv> = None;
-            for run in &self.q.local_river_runs {
-                for w in run.pts.windows(2) {
-                    let a = w[0];
-                    let b = w[1];
-                    let dx = b[0] - a[0];
-                    let dy = b[1] - a[1];
-                    let l2 = dx * dx + dy * dy;
-                    if l2 < 1e-4 {
-                        continue;
-                    }
-                    let u = fmg_js::max(0.0, fmg_js::min(1.0, (-a[0] * dx - a[1] * dy) / l2));
-                    let px = a[0] + u * dx;
-                    let py = a[1] + u * dy;
-                    let d_sq = px * px + py * py;
-                    if best_riv.as_ref().is_none_or(|br| d_sq < br.d_sq) {
-                        let l = l2.sqrt();
-                        best_riv = Some(BestRiv { run, pt: [px, py], ux: dx / l, uy: dy / l, d_sq });
-                    }
-                }
-            }
-            if let Some(BestRiv { run, pt, ux, uy, .. }) = best_riv {
-                // Pick the riverbank closest to settlement center (fallback: left normal)
-                let mut dry_nx = -uy;
-                let mut dry_ny = ux;
-                if pt[0] * dry_nx + pt[1] * dry_ny > 0.0 {
-                    dry_nx = -dry_nx;
-                    dry_ny = -dry_ny;
-                }
-                let bank_x = pt[0] + dry_nx * run.half_width_m;
-                let bank_y = pt[1] + dry_ny * run.half_width_m;
-                let water_nx = -dry_nx;
-                let water_ny = -dry_ny;
-                self.harbor_waterfront = Some(HarborWaterfront {
-                    is_ocean: false,
-                    shore_arc: vec![[bank_x - ux * 80.0, bank_y - uy * 80.0], [bank_x, bank_y], [bank_x + ux * 80.0, bank_y + uy * 80.0]],
-                    anchor_point: [bank_x, bank_y],
-                    water_normal: [water_nx, water_ny],
-                    tangent_angle_rad: math::atan2(-water_nx, water_ny),
-                });
-            }
+            self.resolve_same_bank_river_wharf();
         }
         let [env_min_x, env_min_y, env_max_x, env_max_y] = ring_bbox(&self.envelope);
         self.q.env_min_x = env_min_x;

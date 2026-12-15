@@ -3,6 +3,10 @@ import type { GeoBounds } from '@fantasy-maps/core';
 
 /** scalarB tag on open-line passing loop / intermediate refuge features in the `rails` source (mirrored in renderer default-shaders.ts). */
 export const PASSING_LOOP_SCALAR_B = -2;
+/** scalarB tag on single-track open running rail lines (2.7 m physical single track; mirrored in renderer default-shaders.ts). */
+export const SINGLE_TRACK_RAIL_SCALAR_B = -3;
+/** scalarB tag on single-track railway river bridges (2.7 m single track inside stone parapets; mirrored in renderer default-shaders.ts). */
+export const SINGLE_TRACK_BRIDGE_SCALAR_B = 6;
 
 export type Point2D = [number, number];
 
@@ -55,9 +59,16 @@ function normalizeClosedRing(raw: ReadonlyArray<Point2D>, wantCcw: boolean): Arr
   return ring;
 }
 
+const groupedRingsCache = new WeakMap<
+  ReadonlyArray<ReadonlyArray<Point2D>>,
+  Array<Array<Array<Point2D>>>
+>();
+
 export function groupRingsIntoPolygons(
   rings: ReadonlyArray<ReadonlyArray<Point2D>>,
 ): Array<Array<Array<Point2D>>> {
+  const cached = groupedRingsCache.get(rings);
+  if (cached) return cached;
   interface RingInfo {
     ring: ReadonlyArray<Point2D>;
     minX: number;
@@ -85,8 +96,19 @@ export function groupRingsIntoPolygons(
     infos.push({ ring, minX, minY, maxX, maxY, absArea });
   }
 
-  if (infos.length === 0) return [];
-  if (infos.length === 1) return [[normalizeClosedRing(infos[0]!.ring, true)]];
+  if (infos.length === 0) {
+    const empty: Array<Array<Array<Point2D>>> = [];
+    groupedRingsCache.set(rings, empty);
+    return empty;
+  }
+  if (infos.length === 1) {
+    const single = [[normalizeClosedRing(infos[0]!.ring, true)]];
+    groupedRingsCache.set(rings, single);
+    return single;
+  }
+
+  // Sort by absArea descending: any container of `i` MUST have index `j < i`.
+  infos.sort((a, b) => b.absArea - a.absArea);
 
   const contains = (outerIdx: number, innerIdx: number): boolean => {
     const outer = infos[outerIdx]!;
@@ -111,36 +133,34 @@ export function groupRingsIntoPolygons(
     return votes >= 2;
   };
 
+  // Single pass: because `infos` is sorted descending by area, the last container `j < i`
+  // with even depth is automatically the smallest-area containing outer ring!
   const depths = new Int32Array(infos.length);
+  const smallestEvenContainer = new Int32Array(infos.length);
+  smallestEvenContainer.fill(-1);
   for (let i = 0; i < infos.length; i++) {
     let d = 0;
-    for (let j = 0; j < infos.length; j++) {
-      if (i !== j && contains(j, i)) d++;
+    let bestOuter = -1;
+    for (let j = 0; j < i; j++) {
+      if (contains(j, i)) {
+        d++;
+        if ((depths[j]! & 1) === 0) bestOuter = j;
+      }
     }
     depths[i] = d;
+    smallestEvenContainer[i] = bestOuter;
   }
 
   const outerPolyByIdx = new Map<number, Array<Array<Point2D>>>();
   const polygons: Array<Array<Array<Point2D>>> = [];
 
   for (let i = 0; i < infos.length; i++) {
-    if (depths[i]! % 2 === 0) {
+    if ((depths[i]! & 1) === 0) {
       const poly: Array<Array<Point2D>> = [normalizeClosedRing(infos[i]!.ring, true)];
       outerPolyByIdx.set(i, poly);
       polygons.push(poly);
-    }
-  }
-
-  for (let i = 0; i < infos.length; i++) {
-    if (depths[i]! % 2 === 1) {
-      let bestOuter = -1;
-      let bestArea = Infinity;
-      for (let j = 0; j < infos.length; j++) {
-        if (depths[j]! % 2 === 0 && contains(j, i) && infos[j]!.absArea < bestArea) {
-          bestArea = infos[j]!.absArea;
-          bestOuter = j;
-        }
-      }
+    } else {
+      const bestOuter = smallestEvenContainer[i]!;
       if (bestOuter >= 0) {
         outerPolyByIdx.get(bestOuter)!.push(normalizeClosedRing(infos[i]!.ring, false));
       } else {
@@ -149,6 +169,7 @@ export function groupRingsIntoPolygons(
     }
   }
 
+  groupedRingsCache.set(rings, polygons);
   return polygons;
 }
 
@@ -189,6 +210,7 @@ export function appendInteriorCoastlineArcs(
   epsLat: number,
   category: number,
   outFeatures: GeoJSON.Feature[],
+  scalarB: number = 0,
 ): void {
   if (ring.length < 2) return;
   let m = ring.length;
@@ -226,7 +248,7 @@ export function appendInteriorCoastlineArcs(
     outFeatures.push({
       type: 'Feature',
       id: outFeatures.length + 1,
-      properties: { category, scalarA: 1, scalarB: 0 },
+      properties: { category, scalarA: 1, scalarB },
       geometry: { type: 'LineString', coordinates: closedCoords },
     });
     return;
@@ -260,7 +282,7 @@ export function appendInteriorCoastlineArcs(
       outFeatures.push({
         type: 'Feature',
         id: outFeatures.length + 1,
-        properties: { category, scalarA: 1, scalarB: 0 },
+        properties: { category, scalarA: 1, scalarB },
         geometry: { type: 'LineString', coordinates: arc },
       });
     }
@@ -269,9 +291,31 @@ export function appendInteriorCoastlineArcs(
 
 export interface VoronoiTopology {
   vStride: number;
-  halfEdgeOwner: Map<number, number>;
-  undirectedPairs: Array<[number, number]>;
+  edgeCount: number;
+  edgeU: Int32Array;
+  edgeV: Int32Array;
+  edgeLeft: Int32Array;
+  edgeRight: Int32Array;
   dispLon: Float64Array;
   dispLat: Float64Array;
   onMapBound: Uint8Array;
+}
+
+/** Zero-allocation numeric undirected-segment deduplication (`lo -> hi | hi[]`). */
+export function markSegmentSeen(seen: Map<number, number | number[]>, ka: number, kb: number): boolean {
+  const lo = ka < kb ? ka : kb;
+  const hi = ka < kb ? kb : ka;
+  const cur = seen.get(lo);
+  if (cur === undefined) {
+    seen.set(lo, hi);
+    return false;
+  }
+  if (typeof cur === 'number') {
+    if (cur === hi) return true;
+    seen.set(lo, [cur, hi]);
+    return false;
+  }
+  if (cur.includes(hi)) return true;
+  cur.push(hi);
+  return false;
 }

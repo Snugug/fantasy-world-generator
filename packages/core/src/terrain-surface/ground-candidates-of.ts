@@ -150,6 +150,35 @@ export function filterGroundCandidatesForBox(
   return { ids, count: kept, data };
 }
 
+export const COASTAL_SHELF_START_SHARE = 0.12;
+export const COASTAL_SHELF_FLOOR_SHARE = 0.36;
+export const COASTAL_SHELF_FLOOR_SPAN = 0.64;
+export const COASTAL_SHELF_BLEND_SPAN = 0.08;
+
+/**
+ * Shared coastal-shelf elevation adjustment keeping land above sea level where nearby cells are
+ * mostly land. Used identically by both `smoothGroundElevationWithCandidates` and the high-zoom
+ * convexity fast path in `buildTerrainFieldTile` so `z13.9 -> z14.0` has zero elevation jump.
+ */
+export function applyCoastalShelfElevation(
+  raw: number,
+  landW: number,
+  landH: number,
+  wSum: number,
+): number {
+  const landShare = landW / wSum;
+  if (landShare <= COASTAL_SHELF_START_SHARE) return raw;
+  const landAvg = landW > 0 ? landH / landW : 0;
+  const coastalFloor =
+    landShare > COASTAL_SHELF_FLOOR_SHARE
+      ? landAvg * ((landShare - COASTAL_SHELF_FLOOR_SHARE) / COASTAL_SHELF_FLOOR_SPAN)
+      : 0;
+  const shelfBlend = smoothstep01(
+    (landShare - COASTAL_SHELF_START_SHARE) / COASTAL_SHELF_BLEND_SPAN,
+  );
+  return raw + (Math.max(coastalFloor, raw) - raw) * shelfBlend;
+}
+
 /** Evaluates smooth ground elevation from pre-packed candidates (identical to `smoothGroundElevation`). */
 export function smoothGroundElevationWithCandidates(
   candidates: GroundCandidates,
@@ -190,13 +219,7 @@ export function smoothGroundElevationWithCandidates(
     }
   }
   if (wSum <= 0) return nearElev;
-  const raw = hSum / wSum;
-  const landShare = landW / wSum;
-  if (landShare <= 0.12) return raw;
-  const landAvg = landW > 0 ? landH / landW : 0;
-  const coastalFloor = landShare > 0.36 ? landAvg * ((landShare - 0.36) / 0.64) : 0;
-  const shelfBlend = smoothstep01((landShare - 0.12) / 0.08);
-  return raw + (Math.max(coastalFloor, raw) - raw) * shelfBlend;
+  return applyCoastalShelfElevation(hSum / wSum, landW, landH, wSum);
 }
 
 /**

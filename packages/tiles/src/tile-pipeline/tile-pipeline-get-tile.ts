@@ -2,6 +2,8 @@
 import { compileCityAdjustedMacroLines, compileCityTileLayers, type MacroTransitSource } from '../city-tile.js';
 import { extrudeVtLines, type LineGpuBuffers } from '../line-buffer.js';
 import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } from '../polygon-buffer.js';
+import { compileRiverLinesTile } from '../river-line-buffer.js';
+import { compileRiverWaterTile } from '../river-water-buffer.js';
 import { layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
 import { compileTilePointSymbolLayers } from './rebuild-monotonic-point-indexes.js';
 import { buildTerrainFieldTile } from '../terrain-tile.js';
@@ -11,12 +13,19 @@ import {
   MACRO_TRANSIT_SOURCES,
   POLYGON_SOURCES,
 } from './collect-world-atlas-charset.js';
+import {
+  getStaticVectorTileAccelerator,
+  getTileBundleAccelerator,
+  STATIC_LINE_LAYERS,
+} from './static-vector-accel.js';
 import type { TilePipeline } from './tile-pipeline.js';
 import type { TileCoord } from '@fantasy-maps/core';
 
 /** `TilePipeline.getTile`. */
 export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { payload: CompiledTilePayload; transferables: ArrayBuffer[] } {
-  const terrainField = buildTerrainFieldTile(self.state, coord);
+  const bundleAccel = getTileBundleAccelerator();
+  const bundle = bundleAccel ? bundleAccel(self.state, coord) : null;
+  const terrainField = bundle ? bundle.terrainField : buildTerrainFieldTile(self.state, coord);
   const polygons: Record<string, PolygonGpuBuffers> = {};
   const lines: Record<string, LineGpuBuffers> = {};
   const symbols: Record<string, SymbolGpuBuffers> = {};
@@ -36,12 +45,31 @@ export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { pay
     }
   };
 
-  for (const src of POLYGON_SOURCES) {
-    const vtTile = self.vtIndexes.get(src)?.getTile(coord.z, coord.x, coord.y);
-    const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
-    polygons[src] = buf;
-    pushBuf(buf);
+  const staticAccel = bundle ? null : getStaticVectorTileAccelerator();
+  const staticBuffers = bundle ? bundle.staticVectors : staticAccel ? staticAccel(self.state, coord) : null;
+
+  if (staticBuffers) {
+    for (const src of POLYGON_SOURCES) {
+      const buf = staticBuffers.polygons[src];
+      polygons[src] = buf;
+      pushBuf(buf);
+    }
+  } else {
+    for (const src of POLYGON_SOURCES) {
+      const vtTile = self.vtIndexes.get(src)?.getTile(coord.z, coord.x, coord.y);
+      const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
+      polygons[src] = buf;
+      pushBuf(buf);
+    }
   }
+
+  const { riverWater, riverBars } = bundle
+    ? { riverWater: bundle.riverWater, riverBars: bundle.riverBars }
+    : compileRiverWaterTile(self.state, coord);
+  polygons['river-water'] = riverWater;
+  pushBuf(riverWater);
+  polygons['river-bars'] = riverBars;
+  pushBuf(riverBars);
 
   if (self.religionsVtIndex) {
     const vtTile = self.religionsVtIndex.getTile(coord.z, coord.x, coord.y);
@@ -111,9 +139,21 @@ export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { pay
   }
 
   for (const src of LINE_SOURCES) {
+    if (src === 'rivers') {
+      const buf = bundle ? bundle.riverLines : compileRiverLinesTile(self.state, coord);
+      lines[src] = buf;
+      pushBuf(buf);
+      continue;
+    }
+    if (staticBuffers && STATIC_LINE_LAYERS.has(src)) {
+      const buf = staticBuffers.lines[src as 'coastlines' | 'borders' | 'map-frame'];
+      lines[src] = buf;
+      pushBuf(buf);
+      continue;
+    }
     let adjusted: VtLikeFeature[] | null = null;
     if (coord.z >= 7 && MACRO_TRANSIT_SOURCES.has(src)) {
-      const indexed = self.macroTransitIndexes.get(src as MacroTransitSource);
+      const indexed = self.getMacroTransitIndex(src as MacroTransitSource);
       if (indexed) {
         adjusted = compileCityAdjustedMacroLines(
           src as MacroTransitSource,

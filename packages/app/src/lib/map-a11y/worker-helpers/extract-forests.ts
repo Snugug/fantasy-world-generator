@@ -5,9 +5,9 @@ import {
   computeRingsBounds,
   extractCellsBoundaryRings,
 } from './boundary-rings.js';
+import { buildMajorRiverForestBankIndex } from './forest-river-bank.js';
 import {
   type DeferredForest,
-  FOREST_BIOMES,
   type NaturalLandmarkContext,
   popHeap,
   pushHeap,
@@ -23,91 +23,21 @@ export function extractForestTracts(
   const pendingForests: DeferredForest[] = [];
   if (!ctx.hasNeighbors || mesh.cellCount <= 0) return pendingForests;
 
-  const GW = 64;
-  const GH = 36;
-  const lonSpan = Math.max(1e-4, ctx.maxLon - ctx.minLon);
-  const latSpan = Math.max(1e-4, ctx.maxLat - ctx.minLat);
-  const gridBuckets: number[][] = Array.from({ length: GW * GH }, () => []);
-  for (let c = 0; c < mesh.cellCount; c++) {
-    const gx = Math.max(
-      0,
-      Math.min(GW - 1, Math.floor(((mesh.cellLon[c]! - ctx.minLon) / lonSpan) * GW)),
-    );
-    const gy = Math.max(
-      0,
-      Math.min(GH - 1, Math.floor(((mesh.cellLat[c]! - ctx.minLat) / latSpan) * GH)),
-    );
-    gridBuckets[gy * GW + gx]!.push(c);
-  }
-
-  const rankedRivers = (state.rivers ?? [])
-    .filter((rv) => rv.coordinates.length >= 4)
-    .map((rv) => {
-      let maxQ = 0;
-      for (let i = 0; i < rv.dischargeAtVertex.length; i++) {
-        if (rv.dischargeAtVertex[i]! > maxQ) maxQ = rv.dischargeAtVertex[i]!;
-      }
-      return { rv, score: maxQ > 0 ? maxQ : rv.coordinates.length };
-    })
-    .sort((a, b) => b.score - a.score);
-  const majorRiverCutoff = Math.max(1, Math.ceil(rankedRivers.length * 0.45));
-  const majorRivers = rankedRivers.slice(0, majorRiverCutoff).map((x) => x.rv);
-
-  const cellRiverBank = new Map<number, { riverId: number; side: number; dist2: number }>();
-  const cellNamedRiver = new Map<number, string>();
-  const searchDeg = Math.max(lonSpan / GW, latSpan / GH) * 0.9;
-  const searchD2 = searchDeg * searchDeg;
-
-  for (const rv of majorRivers) {
-    const coords = rv.coordinates;
-    for (let i = 0; i + 3 < coords.length; i += 2) {
-      const ax = coords[i]!;
-      const ay = coords[i + 1]!;
-      const bx = coords[i + 2]!;
-      const by = coords[i + 3]!;
-      const mx = (ax + bx) * 0.5;
-      const my = (ay + by) * 0.5;
-      const gx0 = Math.max(0, Math.min(GW - 1, Math.floor(((mx - ctx.minLon) / lonSpan) * GW)));
-      const gy0 = Math.max(0, Math.min(GH - 1, Math.floor(((my - ctx.minLat) / latSpan) * GH)));
-      const dx = bx - ax;
-      const dy = by - ay;
-      if (dx === 0 && dy === 0) continue;
-
-      for (let gy = Math.max(0, gy0 - 1); gy <= Math.min(GH - 1, gy0 + 1); gy++) {
-        for (let gx = Math.max(0, gx0 - 1); gx <= Math.min(GW - 1, gx0 + 1); gx++) {
-          for (const c of gridBuckets[gy * GW + gx]!) {
-            const cx = mesh.cellLon[c]!;
-            const cy = mesh.cellLat[c]!;
-            const d2 = (cx - mx) ** 2 + (cy - my) ** 2;
-            if (d2 > searchD2) continue;
-            if (!cellNamedRiver.has(c) && rv.name) cellNamedRiver.set(c, rv.name);
-            const cross = dx * (cy - ay) - dy * (cx - ax);
-            const side = cross >= 0 ? 1 : -1;
-            const prev = cellRiverBank.get(c);
-            if (!prev || d2 < prev.dist2) {
-              cellRiverBank.set(c, { riverId: rv.id, side, dist2: d2 });
-            }
-          }
-        }
-      }
-    }
-  }
+  const cellCount = mesh.cellCount;
+  const { isForestCell, majorRivers, bankRiverId, bankSide, namedRiverIdx } =
+    buildMajorRiverForestBankIndex(state, ctx);
 
   const crossesMajorRiver = (u: number, v: number): boolean => {
-    const bu = cellRiverBank.get(u);
-    const bv = cellRiverBank.get(v);
-    return Boolean(bu && bv && bu.riverId === bv.riverId && bu.side !== bv.side);
+    const ru = bankRiverId[u]!;
+    return ru !== 0 && ru === bankRiverId[v]! && bankSide[u] !== bankSide[v];
   };
 
   const reliefTier = (c: number): number => ((cells.elevationMeters[c] ?? 0) >= 550 ? 1 : 0);
-  const visited = new Uint8Array(mesh.cellCount);
+  const visited = new Uint8Array(cellCount);
   const rawComponents: number[][] = [];
 
-  for (let c = 0; c < mesh.cellCount; c++) {
-    if (visited[c]) continue;
-    if ((cells.elevationMeters[c] ?? -1) < 0 || (cells.waterbodyId[c] ?? -1) !== -1) continue;
-    const biome = BIOMES[cells.biomeId[c]!];
-    if (!biome || !FOREST_BIOMES.has(biome)) continue;
+  for (let c = 0; c < cellCount; c++) {
+    if (visited[c] || !isForestCell[c]) continue;
 
     const bId = cells.biomeId[c]!;
     const rTier = reliefTier(c);
@@ -285,8 +215,11 @@ export function extractForestTracts(
     let riverStem: string | null = null;
     const riverCounts = new Map<string, number>();
     for (const c of tract) {
-      const rn = cellNamedRiver.get(c);
-      if (rn) riverCounts.set(rn, (riverCounts.get(rn) ?? 0) + 1);
+      const rIdx = namedRiverIdx[c]!;
+      if (rIdx >= 0) {
+        const rn = majorRivers[rIdx]!.name;
+        if (rn) riverCounts.set(rn, (riverCounts.get(rn) ?? 0) + 1);
+      }
     }
     if (riverCounts.size > 0) {
       const bestRiver = Array.from(riverCounts.entries()).sort((a, b) => b[1] - a[1])[0]![0];

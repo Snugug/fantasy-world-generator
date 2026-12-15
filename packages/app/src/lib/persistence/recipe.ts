@@ -1,5 +1,5 @@
 import { computeWorldBounds, resolveAspectId } from '@fantasy-maps/core';
-import { canonicalJson } from '@fantasy-maps/generator';
+import { canonicalJson } from '../../worker/world-stages';
 import type { WorkerGenerationMode, WorkerRequest } from '../../worker/protocol';
 import {
   isV7WorldRecipe,

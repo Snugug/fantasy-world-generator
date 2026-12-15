@@ -6,85 +6,15 @@ use std::f64::consts::PI;
 
 use crate::core::WorldState;
 use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::{det_acos, det_cos, det_sin};
+use crate::gen::det_math::{det_cos, det_sin};
+use crate::gen::rail::lay_draw_curve::{bezier_by_angle, tightest_radius, Curve};
 use crate::gen::rail::lay_layers::JunctionEnds;
 use crate::gen::rail::lay_rules::{
-    turn_at, Cand, Chord, LaidStretch, LayRules, ARC_STEP_RAD, MAX_RADIUS_METERS, MIN_RADIUS_METERS, PLATFORM_METERS,
+    turn_at, Cand, Chord, LaidStretch, LayRules, MAX_RADIUS_METERS, MIN_RADIUS_METERS, PLATFORM_METERS,
 };
-use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
+use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
 use crate::gen::voronoi_geom::find_nearest_cell;
 use fmg_js::{fround, max, min, min_n};
-
-/// `tightestRadius`: tightest radius of a drawn curve, m: each inner point's shorter piece over the angle it turns.
-fn tightest_radius(planet_radius: f64, pts: &[[f64; 2]]) -> f64 {
-    let mut best = f64::INFINITY;
-    let mut k = 1;
-    while k + 1 < pts.len() {
-        let [x0, y0] = pts[k - 1];
-        let [x1, y1] = pts[k];
-        let [x2, y2] = pts[k + 1];
-        k += 1;
-        let cos_lat = det_cos((y1 * PI) / 180.0);
-        let ax = (x1 - x0) * cos_lat;
-        let ay = y1 - y0;
-        let bx = (x2 - x1) * cos_lat;
-        let by = y2 - y1;
-        let la = (ax * ax + ay * ay).sqrt();
-        let lb = (bx * bx + by * by).sqrt();
-        if la == 0.0 || lb == 0.0 {
-            continue;
-        }
-        let turn = det_acos(max(-1.0, min(1.0, (ax * bx + ay * by) / (la * lb))));
-        if turn <= 1e-6 {
-            continue;
-        }
-        let piece = min(haversine_meters(x0, y0, x1, y1, planet_radius), haversine_meters(x1, y1, x2, y2, planet_radius));
-        best = min(best, piece / turn);
-    }
-    best
-}
-
-/// `bezierByAngle`: inner points of the quadratic Bézier p0–ctrl–p2, placed so the heading turns at most ARC_STEP_RAD between them.
-fn bezier_by_angle(p0: [f64; 2], ctrl: [f64; 2], p2: [f64; 2]) -> Vec<[f64; 2]> {
-    let cos_lat = det_cos((ctrl[1] * PI) / 180.0);
-    let at = |t: f64| -> [f64; 2] {
-        let u = 1.0 - t;
-        [u * u * p0[0] + 2.0 * u * t * ctrl[0] + t * t * p2[0], u * u * p0[1] + 2.0 * u * t * ctrl[1] + t * t * p2[1]]
-    };
-    let dir_at = |t: f64| -> [f64; 2] {
-        let dx = (2.0 * (1.0 - t) * (ctrl[0] - p0[0]) + 2.0 * t * (p2[0] - ctrl[0])) * cos_lat;
-        let dy = 2.0 * (1.0 - t) * (ctrl[1] - p0[1]) + 2.0 * t * (p2[1] - ctrl[1]);
-        let l = (dx * dx + dy * dy).sqrt();
-        if l > 0.0 {
-            [dx / l, dy / l]
-        } else {
-            [0.0, 0.0]
-        }
-    };
-    let mut out: Vec<[f64; 2]> = Vec::new();
-    const FINE: usize = 256;
-    let mut last = dir_at(0.0);
-    let mut prev_t = 0.0;
-    for k in 1..FINE {
-        let t = k as f64 / FINE as f64;
-        let d = dir_at(t);
-        let turn = det_acos(max(-1.0, min(1.0, d[0] * last[0] + d[1] * last[1])));
-        // Emit the point half way (in angle) between the last kept tangent and here, once the step is full.
-        if turn >= ARC_STEP_RAD {
-            out.push(at((prev_t + t) / 2.0));
-            last = d;
-            prev_t = t;
-        }
-    }
-    out.push(at((prev_t + 1.0) / 2.0));
-    out
-}
-
-struct Curve {
-    fa: f64,
-    fb: f64,
-    pts: Vec<[f64; 2]>,
-}
 
 #[inline]
 fn lerp(a: &Cand, b: &Cand, t: f64) -> [f64; 2] {
@@ -172,6 +102,7 @@ pub fn draw_laid(
     // Where each chord's drawn part starts (after the previous bend's curve), as a fraction of the chord.
     let mut start_frac = 0.0;
     let mut curve_buf: Vec<[f64; 2]> = Vec::new();
+    let mut sampler = ground_sampler(tg, state);
     let mut i = 0usize;
     while i + 1 < pts.len() {
         let a = &pts[i];
@@ -251,15 +182,15 @@ pub fn draw_laid(
                         for [x0, y0, x1, y1] in [[p0[0], p0[1], b.lon, b.lat], [b.lon, b.lat, p2[0], p2[1]]] {
                             for s in 0..=4 {
                                 let s = s as f64;
-                                corner_hi = max(corner_hi, ground_elevation_at(tg, state, x0 + ((x1 - x0) * s) / 4.0, y0 + ((y1 - y0) * s) / 4.0));
+                                corner_hi = max(corner_hi, sampler.sample(x0 + ((x1 - x0) * s) / 4.0, y0 + ((y1 - y0) * s) / 4.0));
                             }
                         }
                         let mut ok = true;
-                        let mut h_prev = max(0.0, ground_elevation_at(tg, state, p0[0], p0[1]));
+                        let mut h_prev = max(0.0, sampler.sample(p0[0], p0[1]));
                         let mut run = 0.0;
                         let mut k = 1;
                         while k < curve_buf.len() && ok {
-                            let h = max(0.0, ground_elevation_at(tg, state, curve_buf[k][0], curve_buf[k][1]));
+                            let h = max(0.0, sampler.sample(curve_buf[k][0], curve_buf[k][1]));
                             if h > corner_hi + rules.earthworks_meters {
                                 ok = false;
                             }

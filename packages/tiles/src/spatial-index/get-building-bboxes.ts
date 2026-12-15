@@ -16,6 +16,7 @@ import {
   type RealizedSettlementGeometry,
   type Religion,
   type River,
+  type RiverMouthKind,
   type Route,
   type RuralLandUseKind,
   type RuralSite,
@@ -26,6 +27,7 @@ import {
   type Volcano,
   type WardCultureTag,
   type WardLandUse,
+  type Waterfall,
   type WealthStratum,
 } from '@fantasy-maps/core';
 import RBush from 'rbush';
@@ -70,8 +72,10 @@ export interface HitRiverMeta {
   lengthKm: number;
   approxWidthM: number;
   mouthKind: 'ocean' | 'freshwater-lake' | 'saltwater-lake' | 'confluence';
+  mouthForm?: RiverMouthKind;
   confluenceRiverName?: string;
   tributaryCount: number;
+  channelCount?: number;
   settlementIds: number[];
 }
 
@@ -105,6 +109,7 @@ export interface HitTestResult {
   building: HitBuildingDetails | null;
   river: River | null;
   riverMeta?: HitRiverMeta;
+  waterfall: Waterfall | null;
   route: Route | null;
   volcano: Volcano | null;
   ruralLandUse: RuralLandUseKind;
@@ -157,6 +162,21 @@ export function pointInRing(px: number, py: number, ring: ReadonlyArray<[number,
     const yi = ring[i]![1];
     const xj = ring[j]![0];
     const yj = ring[j]![1];
+    const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+export function pointInFlatRing(px: number, py: number, flat: Float32Array): boolean {
+  const n = flat.length >> 1;
+  if (n < 3) return false;
+  let inside = false;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = flat[i * 2]!;
+    const yi = flat[i * 2 + 1]!;
+    const xj = flat[j * 2]!;
+    const yj = flat[j * 2 + 1]!;
     const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
     if (intersect) inside = !inside;
   }

@@ -8,5 +8,7 @@ pub mod orchard_estate;
 pub mod push_ground;
 pub mod synthesize_rural_site_geometry_args;
 pub mod synthesize_rural_site_geometry;
+pub mod water_mask;
+pub mod waterfront_sites;
 
 pub use synthesize_rural_site_geometry::synthesize_rural_site_geometry;

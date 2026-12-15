@@ -2,16 +2,22 @@
 
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use super::is_too_close::RuralEconomyIsTooClose;
+use super::route_clearance::compound_clear_m;
 use super::routes::RuralEconomyRoutes;
+use super::spur_detour::{deflect_spur_around_rural_sites, nearest_point_on, step_back_along_polyline};
 use super::spur_priority::RuralEconomySpurPriority;
 use crate::core::{
-    LandRouteSurface, Route, RouteMedium, RouteTraffic, RuralSite, RuralSiteKind, WorldState, RURAL_ROUTE_KEY_ORDER,
+    LandRouteSurface, Route, RouteKey, RouteMedium, RouteTraffic, RuralSite, RuralSiteKind, WorldState,
+    RURAL_ROUTE_KEY_ORDER,
 };
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::det_cos;
 use crate::gen::min_heap::MinHeap;
+use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
+use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
+use crate::gen::road_graph::route_river_bridges::sanitize_and_bridge_land_route;
 use crate::gen::road_graph::smooth_single_road_chain_coords::{smooth_single_road_chain_coords, SettlementByCell};
-use fmg_js::jsb::{Float32Array, Uint32Array};
+use fmg_js::jsb::Uint32Array;
 use fmg_js::math::hypot2;
 use fmg_js::{fround, max};
 use std::f64::consts::PI;
@@ -23,6 +29,7 @@ fn push_rural_route(
     settlement_by_cell: &SettlementByCell,
     r: f64,
     rural_routes: &mut Vec<Route>,
+    rural_sites: &[RuralSite],
     site: &RuralSite,
     cell_chain_from_network: &[u32],
     start_coord: [f64; 2],
@@ -46,15 +53,32 @@ fn push_rural_route(
     if smooth_pts.len() < 2 {
         return Vec::new();
     }
-    let mut flat = Float32Array::zeros(smooth_pts.len() * 2);
+    deflect_spur_around_rural_sites(state, &mut smooth_pts, rural_sites, site.id);
+    let mut raw_flat: Vec<f32> = Vec::with_capacity(smooth_pts.len() * 2);
+    for p in &smooth_pts {
+        raw_flat.push(p[0] as f32);
+        raw_flat.push(p[1] as f32);
+    }
+    let bridged = sanitize_and_bridge_land_route(state, &raw_flat, surface == LandRouteSurface::PavedRoad);
+    let flat = bridged.coordinates;
+    let out_count = flat.len() >> 1;
+    let mut out_pts: Vec<[f64; 2]> = Vec::with_capacity(out_count);
     let mut length_m = 0.0;
-    for i in 0..smooth_pts.len() {
-        flat[i * 2] = smooth_pts[i][0] as f32;
-        flat[i * 2 + 1] = smooth_pts[i][1] as f32;
+    for i in 0..out_count {
+        let pt = [flat[i * 2] as f64, flat[i * 2 + 1] as f64];
         if i > 0 {
-            length_m +=
-                haversine_meters(smooth_pts[i - 1][0], smooth_pts[i - 1][1], smooth_pts[i][0], smooth_pts[i][1], r);
+            length_m += haversine_meters(out_pts[i - 1][0], out_pts[i - 1][1], pt[0], pt[1], r);
         }
+        out_pts.push(pt);
+    }
+    let bridge_spans = (!bridged.bridge_spans.is_empty()).then_some(bridged.bridge_spans);
+    let ferry_spans = (!bridged.ferry_spans.is_empty()).then_some(bridged.ferry_spans);
+    let mut key_order = RURAL_ROUTE_KEY_ORDER.to_vec();
+    if bridge_spans.is_some() {
+        key_order.push(RouteKey::bridge_spans);
+    }
+    if ferry_spans.is_some() {
+        key_order.push(RouteKey::ferry_spans);
     }
     let route = Route {
         id: 900_000 + site.id,
@@ -64,6 +88,8 @@ fn push_rural_route(
         coordinates: flat,
         tunnel_spans: None,
         shared_spans: None,
+        bridge_spans,
+        ferry_spans,
         from_settlement_id,
         to_settlement_id: -1,
         to_rural_site_id: Some(site.id),
@@ -76,29 +102,10 @@ fn push_rural_route(
         pinned: false,
         length_meters: Some(length_m),
         surface_before_rail: None,
-        key_order: RURAL_ROUTE_KEY_ORDER.to_vec(),
+        key_order,
     };
     rural_routes.push(route);
-    smooth_pts
-}
-
-/// The point of the polyline `pts` nearest `p` (planar in degrees, as the TS spur geometry is).
-fn nearest_point_on(pts: &[[f64; 2]], p: [f64; 2]) -> [f64; 2] {
-    let mut best = pts[0];
-    let mut best_d = f64::INFINITY;
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let l2 = dx * dx + dy * dy;
-        let t = if l2 == 0.0 { 0.0 } else { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) };
-        let q = [a[0] + t * dx, a[1] + t * dy];
-        let d = (q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]);
-        if d < best_d {
-            best_d = d;
-            best = q;
-        }
-    }
-    best
+    out_pts
 }
 
 /// Part of `generateRuralEconomy`: `pushRuralRoute`.
@@ -125,6 +132,8 @@ pub fn rural_economy_push_rural_route(
         sites_for_spurs,
     } = spur_priority_part;
     let (mesh, cells) = (&state.mesh, &state.cells);
+    let river_idx = get_river_crossing_index(state);
+    let lake_idx = get_lake_polygon_index(state);
     let mut heap = MinHeap::new();
     // `settlementByCell` as road-graph takes it (cell -> settlement; the last settlement on a cell wins).
     let mut smooth_sbc: SettlementByCell = SettlementByCell::default();
@@ -150,24 +159,30 @@ pub fn rural_economy_push_rural_route(
         );
         let spur_surface = if is_cart_spur { LandRouteSurface::UnpavedRoad } else { LandRouteSurface::Trail };
 
-        if let Some(&direct_target) = network_coord_by_cell.get(&start_cell) {
-            let d = hypot2(direct_target[0] - site.lon, direct_target[1] - site.lat);
-            if d > 0.0004 {
-                let from_id =
-                    network_sett_by_cell.get(&start_cell).copied().unwrap_or(site.nearest_settlement_id as i32);
-                push_rural_route(
-                    state,
-                    &smooth_sbc,
-                    r,
-                    &mut rural_routes,
-                    site,
-                    &[start_cell],
-                    direct_target,
-                    from_id,
-                    spur_surface,
-                );
+        let direct_candidate = network_coord_by_cell.get(&start_cell).copied();
+        if let Some(direct_target) = direct_candidate {
+            let crosses_river = river_idx.segment_crosses_river(direct_target, [site.lon, site.lat], 14.0);
+            let crosses_lake = lake_idx.segment_crosses_any_lake(direct_target, [site.lon, site.lat]);
+            if !crosses_river && !crosses_lake {
+                let d = hypot2(direct_target[0] - site.lon, direct_target[1] - site.lat);
+                if d > 0.0004 {
+                    let from_id =
+                        network_sett_by_cell.get(&start_cell).copied().unwrap_or(site.nearest_settlement_id as i32);
+                    push_rural_route(
+                        state,
+                        &smooth_sbc,
+                        r,
+                        &mut rural_routes,
+                        &rural_sites,
+                        site,
+                        &[start_cell],
+                        direct_target,
+                        from_id,
+                        spur_surface,
+                    );
+                }
+                continue;
             }
-            continue;
         }
 
         // Bounded Dijkstra over dry land cells to the nearest road/settlement/trunk-spur cell
@@ -208,11 +223,29 @@ pub fn rural_economy_push_rural_route(
                 if v_elev < 0.0 || cells.waterbody_id[v] != -1 {
                     continue;
                 }
-                let dx = (mesh.cell_lon[v] as f64 - u_lon) * cos_lat;
-                let dy = mesh.cell_lat[v] as f64 - u_lat;
+                let v_lon = mesh.cell_lon[v] as f64;
+                let v_lat = mesh.cell_lat[v] as f64;
+                if lake_idx.point_in_any_lake(v_lon, v_lat)
+                    || lake_idx.segment_crosses_any_lake([u_lon, u_lat], [v_lon, v_lat])
+                {
+                    continue;
+                }
+                let dx = (v_lon - u_lon) * cos_lat;
+                let dy = v_lat - u_lat;
                 let step_dist = hypot2(dx, dy);
                 let climb = (v_elev - u_elev).abs();
-                let river_pen = if cells.runoff_flux[v] as f64 >= 14.0 { 0.55 } else { 0.0 };
+                let hydro = river_idx.edge_hydro_cost_cached(state, u, v, k);
+                if hydro.near_waterfall {
+                    continue;
+                }
+                let river_pen = if hydro.channel_count > 0 {
+                    let wide = if hydro.max_width_m > 300.0 { 16.0 } else if hydro.max_width_m >= 25.0 { 6.5 } else { 3.0 };
+                    wide * hydro.channel_count as f64
+                } else if cells.runoff_flux[v] as f64 >= 14.0 {
+                    0.55
+                } else {
+                    0.0
+                };
                 let step_cost = step_dist * (1.0 + climb / 260.0 + river_pen);
                 let nd = d_u + step_cost;
 
@@ -252,6 +285,7 @@ pub fn rural_economy_push_rural_route(
                 &smooth_sbc,
                 r,
                 &mut rural_routes,
+                &rural_sites,
                 site,
                 &cell_chain_from_network,
                 start_coord,
@@ -260,14 +294,17 @@ pub fn rural_economy_push_rural_route(
             );
 
             // Register spur cells so neighboring mines/smelters branch cleanly off this haulage road
+            // outside the compound instead of starting in the middle of its yard/pit.
+            let branch_back_m = compound_clear_m(site.kind) + 40.0;
             for &cid in &cell_chain_from_network[1..] {
                 if let std::collections::hash_map::Entry::Vacant(e) = network_coord_by_cell.entry(cid) {
                     let centre = [mesh.cell_lon[cid as usize] as f64, mesh.cell_lat[cid as usize] as f64];
-                    e.insert(if cid == start_cell {
+                    e.insert(if cid == start_cell && spur_pts.len() >= 2 {
+                        step_back_along_polyline(&spur_pts, branch_back_m, r)
+                    } else if cid == start_cell {
                         [site.lon, site.lat]
-                    } else if !crate::compat::ts_compat() && spur_pts.len() >= 2 {
-                        // Fix (crate::compat): a spur that later branches here starts on this
-                        // spur's road, not at the cell centre the road does not pass through.
+                    } else if spur_pts.len() >= 2 {
+                        // A spur that later branches here starts on this spur's road, not at the cell centre.
                         nearest_point_on(&spur_pts, centre)
                     } else {
                         centre
@@ -275,6 +312,25 @@ pub fn rural_economy_push_rural_route(
                     network_sett_by_cell.insert(cid, from_id);
                 }
             }
+        } else if let Some(direct_target) = direct_candidate
+            .filter(|&dt| !lake_idx.segment_crosses_any_lake(dt, [site.lon, site.lat]))
+        {
+            // Unavoidable river crossing when no same-bank network road exists within max_spur_hops;
+            // `push_rural_route` snaps it perpendicularly and emits a proper bridge/ferry span.
+            let from_id =
+                network_sett_by_cell.get(&start_cell).copied().unwrap_or(site.nearest_settlement_id as i32);
+            push_rural_route(
+                state,
+                &smooth_sbc,
+                r,
+                &mut rural_routes,
+                &rural_sites,
+                site,
+                &[start_cell],
+                direct_target,
+                from_id,
+                spur_surface,
+            );
         }
     }
     // Deterministic ordering by id

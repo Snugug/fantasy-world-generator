@@ -6,7 +6,7 @@ import {
   type RealizedSettlementGeometry,
   type TileCoord,
 } from '@fantasy-maps/core';
-import { generateWorld } from '@fantasy-maps/generator';
+import { generateWorld } from '@fantasy-maps/worldgen';
 import { buildSdfGlyphAtlas, type CompiledTilePayload } from '@fantasy-maps/tiles';
 import {
   computeOverviewTiles,
@@ -22,7 +22,7 @@ import {
 } from '../src/worker/tile-cache-db';
 
 /** Minimal in-memory IDBFactory fake supporting object stores, secondary indexes, and cursors. */
-function createFakeIndexedDB(): IDBFactory {
+function createFakeIndexedDB(stats?: { valueCursorCalls: Record<string, number> }): IDBFactory {
   const databases = new Map<
     string,
     Map<string, { entries: Map<string, unknown>; indexes: Map<string, string> }>
@@ -129,8 +129,12 @@ function createFakeIndexedDB(): IDBFactory {
                     return rows;
                   };
                   return {
-                    openCursor: (_range?: IDBKeyRange, direction?: IDBCursorDirection) =>
-                      makeCursorReq(sortRows(direction), false),
+                    openCursor: (_range?: IDBKeyRange, direction?: IDBCursorDirection) => {
+                      if (stats) {
+                        stats.valueCursorCalls[storeName] = (stats.valueCursorCalls[storeName] ?? 0) + 1;
+                      }
+                      return makeCursorReq(sortRows(direction), false);
+                    },
                     openKeyCursor: (_range?: IDBKeyRange, direction?: IDBCursorDirection) =>
                       makeCursorReq(sortRows(direction), true),
                   };
@@ -142,6 +146,9 @@ function createFakeIndexedDB(): IDBFactory {
                   },
                   delete: (key: string) => {
                     storeData.entries.delete(key);
+                  },
+                  clear: () => {
+                    storeData.entries.clear();
                   },
                   index: makeIndex,
                 };
@@ -262,6 +269,23 @@ describe('TileCacheDb (reload-resistant, edit-safe tile & city caching)', () => 
     expect(await db2.loadTile('scope-A', { z: 4, x: 1, y: 1 })).toBeNull();
     expect((await db2.loadTile('scope-A', { z: 4, x: 2, y: 1 }))?.terrainField[0]).toBe(2);
     expect((await db2.loadTile('scope-A', { z: 4, x: 3, y: 1 }))?.terrainField[0]).toBe(3);
+  });
+
+  it('never scans binary tile or city payload stores with value cursors during flush or invalidation', async () => {
+    const stats = { valueCursorCalls: {} as Record<string, number> };
+    const idb = createFakeIndexedDB(stats);
+    const db = new TileCacheDb({ indexedDB: idb, maxTileEntries: 2, flushDelayMs: 5 });
+    const t1 = lonLatToTileXY(-20, 40, 5);
+    const t2 = lonLatToTileXY(40, 40, 5);
+    db.queueTileSave('scope-A', makeFakePayload(t1, 1));
+    db.queueTileSave('scope-A', makeFakePayload(t2, 2));
+    db.queueCitySave('scope-A', 10, 'sig-a', makeFakeCity(1));
+    await db.flush();
+    await db.invalidateRegion('scope-A', tileXYToBounds(t1));
+    await db.invalidateSettlement('scope-A', 10);
+
+    expect(stats.valueCursorCalls['tiles'] ?? 0).toBe(0);
+    expect(stats.valueCursorCalls['cities'] ?? 0).toBe(0);
   });
 
   it('degrades silently when IndexedDB is unavailable or throws', async () => {

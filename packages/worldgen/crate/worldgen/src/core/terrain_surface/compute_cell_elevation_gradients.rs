@@ -5,6 +5,8 @@
 
 use crate::core::WorldState;
 use fmg_js::jsb::Float32Array;
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
 
 /// A Delaunay triangulation as d3-delaunay exposes it.
 pub trait SurfaceTriangulation {
@@ -21,86 +23,118 @@ pub struct CellElevationGradients {
     pub grad_lat: Float32Array,
 }
 
-/// Each cell's elevation slope (metres per degree of lon and lat): a least-squares plane through its
-/// neighbours, damped, and limited so the plane never overshoots a neighbour at the midpoint toward it.
-pub fn compute_cell_elevation_gradients(state: &WorldState) -> CellElevationGradients {
+/// Computes `(grad_lon, grad_lat)` for a single cell `c` from its 1-ring neighborhood using `elev`.
+#[inline]
+pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], c: usize) -> (f32, f32) {
     let mesh = &state.mesh;
-    let cells = &state.cells;
-    let n = mesh.cell_count as usize;
-    let mut grad_lon = Float32Array::zeros(n);
-    let mut grad_lat = Float32Array::zeros(n);
-    for c in 0..n {
-        let lon = mesh.cell_lon[c] as f64;
-        let lat = mesh.cell_lat[c] as f64;
-        let h0 = cells.elevation_meters[c] as f64;
-        let is_land0 = h0 >= 0.0;
-        let ns = mesh.cell_neighbor_offsets[c] as usize;
-        let ne = mesh.cell_neighbor_offsets[c + 1] as usize;
+    let lon = mesh.cell_lon[c] as f64;
+    let lat = mesh.cell_lat[c] as f64;
+    let h0 = elev[c] as f64;
+    let is_land0 = h0 >= 0.0;
+    let ns = mesh.cell_neighbor_offsets[c] as usize;
+    let ne = mesh.cell_neighbor_offsets[c + 1] as usize;
 
-        let mut sxx = 0.0;
-        let mut sxy = 0.0;
-        let mut syy = 0.0;
-        let mut sxz = 0.0;
-        let mut syz = 0.0;
-        let mut min_dh = 0.0;
-        let mut max_dh = 0.0;
-        let mut count = 0u32;
+    let mut sxx = 0.0;
+    let mut sxy = 0.0;
+    let mut syy = 0.0;
+    let mut sxz = 0.0;
+    let mut syz = 0.0;
+    let mut min_dh = 0.0;
+    let mut max_dh = 0.0;
+    let mut count = 0u32;
 
+    for i in ns..ne {
+        let nb = mesh.cell_neighbor_ids[i] as usize;
+        let dx = mesh.cell_lon[nb] as f64 - lon;
+        let dy = mesh.cell_lat[nb] as f64 - lat;
+        let d2 = dx * dx + dy * dy;
+        if d2 < 1e-12 {
+            continue;
+        }
+
+        let h_nb_raw = elev[nb] as f64;
+        let mut h_nb = h_nb_raw;
+        if is_land0 && h_nb_raw < 0.0 {
+            h_nb = fmg_js::max(-12.0, h_nb_raw * 0.04);
+        } else if !is_land0 && h_nb_raw >= 0.0 {
+            h_nb = fmg_js::min(12.0, h_nb_raw * 0.04);
+        }
+
+        let dh = h_nb - h0;
+        if dh < min_dh {
+            min_dh = dh;
+        }
+        if dh > max_dh {
+            max_dh = dh;
+        }
+
+        let w = 1.0 / fmg_js::max(1e-6, d2);
+        sxx += w * dx * dx;
+        sxy += w * dx * dy;
+        syy += w * dy * dy;
+        sxz += w * dx * dh;
+        syz += w * dy * dh;
+        count += 1;
+    }
+
+    let det = sxx * syy - sxy * sxy;
+    if count >= 2 && det > 1e-12 {
+        let gx = ((syy * sxz - sxy * syz) / det) * 0.8;
+        let gy = ((sxx * syz - sxy * sxz) / det) * 0.8;
+
+        let mut alpha = 1.0;
         for i in ns..ne {
             let nb = mesh.cell_neighbor_ids[i] as usize;
-            let dx = mesh.cell_lon[nb] as f64 - lon;
-            let dy = mesh.cell_lat[nb] as f64 - lat;
-            let d2 = dx * dx + dy * dy;
-            if d2 < 1e-12 {
-                continue;
+            let mx = (mesh.cell_lon[nb] as f64 - lon) * 0.5;
+            let my = (mesh.cell_lat[nb] as f64 - lat) * 0.5;
+            let delta = gx * mx + gy * my;
+            if delta > max_dh && delta > 1e-9 {
+                alpha = fmg_js::min(alpha, max_dh / delta);
+            } else if delta < min_dh && delta < -1e-9 {
+                alpha = fmg_js::min(alpha, min_dh / delta);
             }
-
-            let h_nb_raw = cells.elevation_meters[nb] as f64;
-            let mut h_nb = h_nb_raw;
-            if is_land0 && h_nb_raw < 0.0 {
-                h_nb = fmg_js::max(-12.0, h_nb_raw * 0.04);
-            } else if !is_land0 && h_nb_raw >= 0.0 {
-                h_nb = fmg_js::min(12.0, h_nb_raw * 0.04);
-            }
-
-            let dh = h_nb - h0;
-            if dh < min_dh {
-                min_dh = dh;
-            }
-            if dh > max_dh {
-                max_dh = dh;
-            }
-
-            let w = 1.0 / fmg_js::max(1e-6, d2);
-            sxx += w * dx * dx;
-            sxy += w * dx * dy;
-            syy += w * dy * dy;
-            sxz += w * dx * dh;
-            syz += w * dy * dh;
-            count += 1;
         }
 
-        let det = sxx * syy - sxy * sxy;
-        if count >= 2 && det > 1e-12 {
-            let gx = ((syy * sxz - sxy * syz) / det) * 0.8;
-            let gy = ((sxx * syz - sxy * sxz) / det) * 0.8;
+        ((gx * alpha) as f32, (gy * alpha) as f32)
+    } else {
+        (0.0, 0.0)
+    }
+}
 
-            let mut alpha = 1.0;
-            for i in ns..ne {
-                let nb = mesh.cell_neighbor_ids[i] as usize;
-                let mx = (mesh.cell_lon[nb] as f64 - lon) * 0.5;
-                let my = (mesh.cell_lat[nb] as f64 - lat) * 0.5;
-                let delta = gx * mx + gy * my;
-                if delta > max_dh && delta > 1e-9 {
-                    alpha = fmg_js::min(alpha, max_dh / delta);
-                } else if delta < min_dh && delta < -1e-9 {
-                    alpha = fmg_js::min(alpha, min_dh / delta);
+#[inline]
+pub fn compute_single_cell_gradient(state: &WorldState, c: usize) -> (f32, f32) {
+    compute_single_cell_gradient_with_elev(state, state.cells.elevation_meters.as_slice(), c)
+}
+
+pub fn compute_cell_elevation_gradients(state: &WorldState) -> CellElevationGradients {
+    compute_cell_elevation_gradients_with_elev(state, state.cells.elevation_meters.as_slice())
+}
+
+pub fn compute_cell_elevation_gradients_with_elev(state: &WorldState, elev: &[f32]) -> CellElevationGradients {
+    let n = state.mesh.cell_count as usize;
+    let mut grad_lon = Float32Array::zeros(n);
+    let mut grad_lat = Float32Array::zeros(n);
+    #[cfg(feature = "parallel")]
+    {
+        grad_lon
+            .as_mut_slice()
+            .par_chunks_mut(2048)
+            .zip(grad_lat.as_mut_slice().par_chunks_mut(2048))
+            .enumerate()
+            .for_each(|(ci, (glon_c, glat_c))| {
+                let base = ci * 2048;
+                for off in 0..glon_c.len() {
+                    let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, base + off);
+                    glon_c[off] = gx;
+                    glat_c[off] = gy;
                 }
-            }
-
-            grad_lon[c] = (gx * alpha) as f32;
-            grad_lat[c] = (gy * alpha) as f32;
-        }
+            });
+    }
+    #[cfg(not(feature = "parallel"))]
+    for c in 0..n {
+        let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, c);
+        grad_lon[c] = gx;
+        grad_lat[c] = gy;
     }
     CellElevationGradients { grad_lon, grad_lat }
 }

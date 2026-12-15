@@ -12,26 +12,29 @@
 
 use crate::core::terrain_surface::compute_cell_elevation_gradients::GroundField;
 use crate::core::terrain_surface::ground_candidates_of::{
-    compute_ground_field, get_ground_candidates_table, ground_candidates_of, smooth_ground_elevation_with_candidates,
-    GroundCandidates, GroundCandidatesTable,
+    compute_ground_field, get_ground_candidates_table, ground_candidates_of, refresh_ground_for_dirty_cells,
+    smooth_ground_elevation_with_candidates, GroundCandidates, GroundCandidatesTable,
 };
 use crate::core::WorldState;
 use crate::gen::voronoi_geom::find_nearest_cell;
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::Cell;
+use std::sync::OnceLock;
 
-/// The per-world ground: the field, its candidates table, and the nearest-cell walk hint.
+thread_local! {
+    /// Per-thread nearest-cell walk hint (eliminates cross-core cache-line bouncing across Rayon workers).
+    static GROUND_HINT: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The per-world ground: the field and its candidates table.
 pub struct Ground {
     pub field: GroundField,
     pub table: GroundCandidatesTable,
-    pub hint: Cell<usize>,
 }
 
 /// The cache of one world's `Ground` (the TS module-level WeakMap entry), built on first use.
 #[derive(Default)]
 pub struct TerrainGround {
-    ground: OnceCell<Ground>,
-    /// Scratch for `rail_ground::ground_profile_of_piece` (its per-call `h` array).
-    pub(crate) profile_scratch: RefCell<Vec<f64>>,
+    ground: OnceLock<Ground>,
 }
 
 impl TerrainGround {
@@ -43,14 +46,22 @@ impl TerrainGround {
     pub fn get(&self, state: &WorldState) -> &Ground {
         self.ground.get_or_init(|| {
             let field = compute_ground_field(state);
-            Ground { field, table: get_ground_candidates_table(state), hint: Cell::new(0) }
+            Ground { field, table: get_ground_candidates_table(state) }
         })
+    }
+
+    /// Incrementally refreshes cached gradients and candidate values after cell elevations changed
+    /// in `dirty_cells` (no-op if the ground has not been initialized yet).
+    pub fn refresh_elevations(&mut self, state: &WorldState, dirty_cells: &[usize]) {
+        if let Some(g) = self.ground.get_mut() {
+            refresh_ground_for_dirty_cells(state, &mut g.field, &mut g.table, dirty_cells);
+        }
     }
 }
 
 /// Drops the ground kept for the world: its cells have moved.
 pub fn forget_ground(tg: &mut TerrainGround) {
-    tg.ground = OnceCell::new();
+    tg.ground = OnceLock::new();
 }
 
 /// Elevation of the ground at (lon, lat), metres.
@@ -58,8 +69,9 @@ pub fn ground_elevation_at(tg: &TerrainGround, state: &WorldState, lon: f64, lat
     let g = tg.get(state);
     let mesh = &state.mesh;
     let cells = &state.cells;
-    let c = find_nearest_cell(mesh, lon, lat, g.hint.get() as f64);
-    g.hint.set(c);
+    let hint = GROUND_HINT.with(|h| h.get());
+    let c = find_nearest_cell(mesh, lon, lat, hint as f64);
+    GROUND_HINT.with(|h| h.set(c));
     let cands = ground_candidates_of(state, &g.field, c as u32, &g.table);
     smooth_ground_elevation_with_candidates(
         cands,
@@ -89,10 +101,11 @@ impl<'a> GroundSampler<'a> {
         let state = self.state;
         let g = self.g;
         let mesh = &state.mesh;
-        let c = find_nearest_cell(mesh, lon, lat, g.hint.get() as f64);
-        g.hint.set(c);
+        let hint = if self.last_cell != usize::MAX { self.last_cell } else { GROUND_HINT.with(|h| h.get()) };
+        let c = find_nearest_cell(mesh, lon, lat, hint as f64);
         if c != self.last_cell {
             self.last_cell = c;
+            GROUND_HINT.with(|h| h.set(c));
             self.last_cands = Some(ground_candidates_of(state, &g.field, c as u32, &g.table));
         }
         smooth_ground_elevation_with_candidates(

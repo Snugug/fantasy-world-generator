@@ -24,7 +24,8 @@ impl StreetNetworkState {
         );
         // 1. Inner Ring Boulevard encircling the civic core
         self.add_arc_ring(ctx, inner_ring_r, if is_village { 18.0 } else { 28.0 }, CityStreetTier::Arterial, profile.arterial_width_m, 0.02);
-        // 2. Concentric neighborhood ring boulevards strictly inside outer wall
+        // 2. Interior concentric rings (< 0.68 R) and radial spokes BEFORE outer perimeter ring so
+        //    interior radial avenues claim river crossings inside the walls first.
         let outer_fracs: &[f64] = if is_village {
             &[0.58]
         } else if scale_band == SettlementScaleBand::Town {
@@ -34,8 +35,10 @@ impl StreetNetworkState {
         };
         let mut ring_radii: Vec<f64> = vec![inner_ring_r];
         ring_radii.extend(outer_fracs.iter().map(|f| base_radius_m * f));
-        for r in 1..ring_radii.len() {
-            self.add_arc_ring(ctx, ring_radii[r], if is_village { 20.0 } else { 32.0 }, CityStreetTier::Secondary, profile.secondary_width_m, 0.025);
+        for (idx, &f) in outer_fracs.iter().enumerate() {
+            if f < 0.68 {
+                self.add_arc_ring(ctx, ring_radii[idx + 1], if is_village { 20.0 } else { 32.0 }, CityStreetTier::Secondary, profile.secondary_width_m, 0.025);
+            }
         }
         // 3. Connected radial neighborhood streets filling gaps between real Gate Avenues
         let mut spoke_angles: Vec<f64> = self.real_gate_angles.clone();
@@ -59,6 +62,11 @@ impl StreetNetworkState {
                 self.add_spoke(ctx, cand, inner_ring_r, outer_ring_r, CityStreetTier::Secondary, profile.secondary_width_m, curve, true);
             }
             i += 1;
+        }
+        for (idx, &f) in outer_fracs.iter().enumerate() {
+            if f >= 0.68 {
+                self.add_arc_ring(ctx, ring_radii[idx + 1], if is_village { 20.0 } else { 32.0 }, CityStreetTier::Secondary, profile.secondary_width_m, 0.025);
+            }
         }
         fmg_js::sort::v8_sort_copy(&mut spoke_angles, |a, b| a - b);
         // 4. Connected sub-block lanes spanning strictly from ring to ring or spoke to spoke

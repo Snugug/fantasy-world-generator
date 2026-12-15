@@ -14,7 +14,7 @@ use crate::core::MeshGraph;
 use crate::gen::det_math::{det_cos, det_sin};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::rail_economics::stage1_grade_penalty;
-use fmg_js::math::{hypot2, pow};
+use fmg_js::math::hypot2;
 use fmg_js::JsMap;
 use rustc_hash::FxHashSet;
 
@@ -208,7 +208,8 @@ impl FindPathCosts {
         let grade_penalty = stage1_grade_penalty(comp_slope, r.steep_grade_onset);
 
         let curve_penalty = if turn_angle_rad > 0.0 {
-            1.0 + 2.5 * pow(turn_angle_rad / (if at_station { STATION_CURVE_REFERENCE_RAD } else { std::f64::consts::PI / 3.0 }), 2.5)
+            let x = turn_angle_rad / (if at_station { STATION_CURVE_REFERENCE_RAD } else { std::f64::consts::PI / 3.0 });
+            1.0 + 2.5 * (x * x * x.sqrt())
                 + (if turn_angle_rad > r.max_running_deflection_deg * DEG_TO_RAD { 9.0 } else { 0.0 })
         } else {
             1.0

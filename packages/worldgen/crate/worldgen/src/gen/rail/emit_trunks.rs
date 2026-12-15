@@ -1,15 +1,10 @@
 //! Port of packages/generator/src/rail/emit-trunks.ts.
 
 use super::emit::Emit;
-use super::rules::{STATION_OFF_CENTRE_SHARE, STATION_SIGHT_CELLS};
-use super::services_rules::THROUGH_RUNNING_MAX_TURN_DEG;
 use crate::core::{Route, Settlement};
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::{det_cos, det_sin};
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
-use fmg_js::collections::js_map;
-use fmg_js::math::hypot2;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
 
@@ -60,103 +55,7 @@ struct Sample {
 impl Emit<'_, '_> {
     /// `emitTrunks(args, chainsPart)`: where each station stands on its track, and the trunk a branch leaves at a junction.
     pub fn emit_trunks(&mut self) {
-        let state = self.args.state;
-        let rail_graph = self.args.rail_graph;
-        let sbc = self.args.settlement_by_cell;
-        let mesh = &state.mesh;
-        let meta = &state.meta;
-        // A line runs through a town where it runs straightest, not through its exact centre (owner,
-        // 2026-11-23: "instead of trying to get the trains to pass through the exact center of a city, just
-        // make sure they pass through the bounds of the city in a logical place"). At a station two of whose
-        // tracks leave by opposite ends (a station with just those two), the station point is the point of the straight chord between those
-        // tracks STATION_SIGHT_CELLS cells out nearest the town's centre, at most STATION_OFF_CENTRE_SHARE of
-        // the town's radius from it (the radius the city layout gives a town of its population). Every
-        // stretch there is laid from that point, so the tracks still meet. Ends of lines and stations on
-        // pinned track keep the centre.
-        let mut station_point: FxHashMap<u32, [f64; 2]> = FxHashMap::default();
-        {
-            let mut pinned_at: FxHashSet<u32> = FxHashSet::default();
-            for r in self.args.existing_pinned_rail_routes {
-                for &c in r.cell_path.iter() {
-                    if sbc(c).is_some() {
-                        pinned_at.insert(c);
-                    }
-                }
-            }
-            // (first, sight) of each way out of each station.
-            let mut ways: JsMap<u32, Vec<(u32, u32)>> = js_map();
-            for ch in &self.chains.chains {
-                let n = ch.cells.len();
-                let k = (STATION_SIGHT_CELLS as usize).min(n - 1);
-                ways.entry(ch.u).or_default().push((ch.cells[1], ch.cells[k]));
-                ways.entry(ch.v).or_default().push((ch.cells[n - 2], ch.cells[n - 1 - k]));
-            }
-            for (&station, list) in ways.iter() {
-                if list.len() != 2 || pinned_at.contains(&station) || !rail_graph.station_axis.contains_key(&station) {
-                    continue;
-                }
-                let st = sbc(station).unwrap();
-                let cl = det_cos((st.lat * PI) / 180.0);
-                let m = (PI / 180.0) * meta.planet_radius_meters;
-                let xy = |c: u32| -> [f64; 2] {
-                    [
-                        (mesh.cell_lon[c as usize] as f64 - st.lon) * cl * m,
-                        (mesh.cell_lat[c as usize] as f64 - st.lat) * m,
-                    ]
-                };
-                let mut best: Option<[f64; 4]> = None;
-                let mut best_cos = f64::INFINITY;
-                for i in 0..list.len() {
-                    for j in i + 1..list.len() {
-                        let a = list[i];
-                        let b = list[j];
-                        if self.side_of_start(station, a.0) == self.side_of_start(station, b.0) {
-                            continue;
-                        }
-                        let [ax, ay] = xy(a.1);
-                        let [bx, by] = xy(b.1);
-                        let c = (ax * bx + ay * by) / fmg_js::max(1e-9, hypot2(ax, ay) * hypot2(bx, by));
-                        if c < best_cos {
-                            best_cos = c;
-                            best = Some([ax, ay, bx, by]);
-                        }
-                    }
-                }
-                let Some([ax, ay, bx, by]) = best else { continue };
-                if best_cos > -det_cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0) {
-                    continue;
-                }
-                let dx = bx - ax;
-                let dy = by - ay;
-                let t = fmg_js::max(0.0, fmg_js::min(1.0, -(ax * dx + ay * dy) / (dx * dx + dy * dy)));
-                let mut px = ax + t * dx;
-                let mut py = ay + t * dy;
-                let town_r = fmg_js::max(
-                    160.0,
-                    (((fmg_js::max(500.0, st.population) / 3_200.0) * 1_000_000.0) / PI).sqrt(),
-                );
-                let off = hypot2(px, py);
-                let max_off = STATION_OFF_CENTRE_SHARE * town_r;
-                if off < 1.0 {
-                    continue;
-                }
-                if off > max_off {
-                    px *= max_off / off;
-                    py *= max_off / off;
-                }
-                // Keep the shifted station point strictly inside its own Voronoi cell so both track throats stay valid.
-                for _shrink in 0..8 {
-                    let cand_lon = st.lon + px / (cl * m);
-                    let cand_lat = st.lat + py / m;
-                    if find_nearest_cell(mesh, cand_lon, cand_lat, station as f64) == station as usize {
-                        station_point.insert(station, [cand_lon, cand_lat]);
-                        break;
-                    }
-                    px *= 0.5;
-                    py *= 0.5;
-                }
-            }
-        }
+        let station_point = self.compute_station_points();
         let mut emitted_pairs: FxHashSet<(i32, i32)> = FxHashSet::default();
         for r in self.args.existing_pinned_rail_routes {
             emitted_pairs.insert((

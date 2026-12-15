@@ -10,6 +10,10 @@ import { handleRequestEnableReligionsOverlay } from './enable-religions-overlay.
 import { handleRequestEnableSeismicOverlay } from './enable-seismic-overlay.js';
 import { handleRequestEnableVolcanoesOverlay } from './enable-volcanoes-overlay.js';
 import type { HandleRequestArgs } from './handle-request-args.js';
+import {
+  ensurePoolHydratedForCurrentWorld,
+  poolHydrationDeferredGen,
+} from './ensure-pool-hydrated-for-current-world.js';
 import { handleTileRequest } from './handle-tile-request.js';
 import { beginWorldRequest } from './install-active-world-pipeline.js';
 import { handleRequestInvalidateSettlement } from './invalidate-settlement.js';
@@ -20,12 +24,21 @@ import {
   activeTileScopeKey,
   cancelledKeysByEpoch,
   cityGeometryCache,
+  currentState,
   editRevision,
+  firstTilesReady,
   minActiveEpoch,
+  pendingTileQueue,
+  poolSlots,
+  resolveRuralSiteGeometry,
+  resolveSettlementGeometry,
   spatialIndex,
   tileCacheDb,
   tileCoordKey,
+  worldGeneration,
 } from './resolve-rural-site-geometry.js';
+import { SpatialQueryEngine } from '@fantasy-maps/tiles';
+import { hydrateDeferredWorldGeometry } from '@fantasy-maps/worldgen';
 
 /** Acts on one request from the page. */
 export function handleRequest(msg: WorkerRequest): void {
@@ -124,8 +137,36 @@ export function handleRequest(msg: WorkerRequest): void {
     const handleRequestEnableLandUseOverlayOut = handleRequestEnableLandUseOverlay(args);
     if (handleRequestEnableLandUseOverlayOut === 'return') return;
   }
+  if (msg.type === 'firstTilesReady') {
+    firstTilesReady.now = true;
+    if (currentState.now) {
+      hydrateDeferredWorldGeometry(currentState.now);
+    }
+    tileCacheDb.setFlushPaused(false);
+    if (poolHydrationDeferredGen.now === worldGeneration.now) {
+      ensurePoolHydratedForCurrentWorld();
+    }
+    return;
+  }
   if (msg.type === 'hitTest') {
-    if (!spatialIndex.now) return;
+    if (!spatialIndex.now) {
+      // Never stall initial visible tile compilation or first paint to build the RBush spatial index.
+      if (
+        !firstTilesReady.now ||
+        !currentState.now ||
+        pendingTileQueue.length > 0 ||
+        poolSlots.now.some((s) => s.busyJob !== null)
+      ) {
+        const empty: WorkerResponse = { type: 'hitResult', requestId: msg.requestId, result: null };
+        self.postMessage(empty);
+        return;
+      }
+      spatialIndex.now = new SpatialQueryEngine(
+        currentState.now,
+        resolveSettlementGeometry,
+        resolveRuralSiteGeometry,
+      );
+    }
     const result = spatialIndex.now.queryFeaturesAt(msg.lon, msg.lat, msg.zoom);
     const response: WorkerResponse = {
       type: 'hitResult',

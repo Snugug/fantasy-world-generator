@@ -13,6 +13,7 @@ import geojsonvt from 'geojson-vt';
 export const MONOTONIC_POINT_SOURCES = new Set([
   'city-labels',
   'volcanoes',
+  'waterfall-labels',
   'mines-quarries',
   'rural-sites',
 ]);
@@ -41,6 +42,7 @@ export function rebuildMonotonicPointIndexes(self: TilePipeline): void {
   const inputs: MonotonicPointSourceInput[] = [
     { name: 'city-labels', collection: self.geoJsonSources['city-labels'] },
     { name: 'volcanoes', collection: self.volcanoesSourceOverride ?? self.geoJsonSources.volcanoes },
+    { name: 'waterfall-labels', collection: self.geoJsonSources['waterfall-labels'] },
   ];
   if (self.naturalLandmarksSource && self.naturalLandmarksSource.features.length > 0) {
     inputs.push({ name: 'natural-landmarks', collection: self.naturalLandmarksSource });
@@ -62,6 +64,13 @@ export function rebuildMonotonicPointIndexes(self: TilePipeline): void {
   self.vtIndexes.set('volcanoes', volcanoesIdx);
   self.volcanoesVtIndex =
     self.volcanoesSourceOverride && solvedVolcanoes.features.length > 0 ? volcanoesIdx : null;
+
+  const solvedWaterfalls = solved.get('waterfall-labels');
+  if (solvedWaterfalls && solvedWaterfalls.features.length > 0) {
+    self.vtIndexes.set('waterfall-labels', indexPointCollection(solvedWaterfalls, 1024));
+  } else {
+    self.vtIndexes.delete('waterfall-labels');
+  }
 
   const solvedNatural = solved.get('natural-landmarks');
   self.naturalLandmarksVtIndex =
@@ -86,6 +95,7 @@ export function compileTilePointSymbolLayers(
   const pointLayers: PointSymbolLayerInput[] = [
     { name: 'city-labels', features: self.getSourceFeatures(null, 'city-labels', coord) },
     { name: 'volcanoes', features: self.getSourceFeatures(self.volcanoesVtIndex, 'volcanoes', coord) },
+    { name: 'waterfall-labels', features: self.getSourceFeatures(null, 'waterfall-labels', coord) },
   ];
   if (self.naturalLandmarksVtIndex) {
     pointLayers.push({

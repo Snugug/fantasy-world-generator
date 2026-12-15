@@ -1,10 +1,13 @@
 // `tileCacheDbLoadCity`, `tileCacheDbQueueCitySave`, `tileCacheDbFlush`, `tileCacheDbInvalidateRegion`, `tileCacheDbInvalidateSettlement`.
 import {
+  CITY_META_STORE,
   CITY_STORE,
   IDX_SCOPE,
   IDX_USED,
+  type KeptCityMeta,
   type KeptCityRecord,
-  type KeptTileRecord,
+  type KeptTileMeta,
+  TILE_META_STORE,
   TILE_STORE,
 } from './compute-world-content-fingerprint.js';
 import { cityDbKey, estimateCityGeometryBytes, type TileCacheDb } from './tile-cache-db.js';
@@ -67,25 +70,42 @@ export function tileCacheDbFlush(self: TileCacheDb): Promise<void> {
       const db = await self.open();
       await new Promise<void>((resolve) => {
         const storeNames: string[] = [];
-        if (tilesBatch.length > 0) storeNames.push(TILE_STORE);
-        if (citiesBatch.length > 0) storeNames.push(CITY_STORE);
+        if (tilesBatch.length > 0) storeNames.push(TILE_STORE, TILE_META_STORE);
+        if (citiesBatch.length > 0) storeNames.push(CITY_STORE, CITY_META_STORE);
         const tx = db.transaction(storeNames, 'readwrite');
 
         if (tilesBatch.length > 0) {
           const tileStore = tx.objectStore(TILE_STORE);
+          const tileMetaStore = tx.objectStore(TILE_META_STORE);
           for (const [key, rec] of tilesBatch) {
-            tileStore.put(rec, key);
+            const meta: KeptTileMeta = {
+              scopeKey: rec.scopeKey,
+              z: rec.z,
+              x: rec.x,
+              y: rec.y,
+              minLon: rec.minLon,
+              minLat: rec.minLat,
+              maxLon: rec.maxLon,
+              maxLat: rec.maxLat,
+              byteLength: rec.byteLength,
+              lastUsedAt: rec.lastUsedAt,
+            };
+            tileStore.put({ payload: rec.payload }, key);
+            tileMetaStore.put(meta, key);
           }
+          // Walk ONLY the lightweight metadata store (~150 B/tile) so LRU eviction never
+          // deserializes megabytes of binary tile payloads into worker memory.
           let seenCount = 0;
           let seenBytes = 0;
-          const cursorReq = tileStore.index(IDX_USED).openCursor(null, 'prev');
+          const cursorReq = tileMetaStore.index(IDX_USED).openCursor(null, 'prev');
           cursorReq.onsuccess = () => {
             const cur = cursorReq.result;
             if (!cur) return;
-            const rec = cur.value as KeptTileRecord;
+            const meta = cur.value as KeptTileMeta;
             seenCount++;
-            seenBytes += rec.byteLength || 0;
+            seenBytes += meta.byteLength || 0;
             if (seenCount > self.maxTileEntries || seenBytes > self.maxTileBytes) {
+              tileMetaStore.delete(cur.primaryKey);
               tileStore.delete(cur.primaryKey);
             }
             cur.continue();
@@ -94,15 +114,24 @@ export function tileCacheDbFlush(self: TileCacheDb): Promise<void> {
 
         if (citiesBatch.length > 0) {
           const cityStore = tx.objectStore(CITY_STORE);
+          const cityMetaStore = tx.objectStore(CITY_META_STORE);
           for (const [key, rec] of citiesBatch) {
-            cityStore.put(rec, key);
+            const meta: KeptCityMeta = {
+              scopeKey: rec.scopeKey,
+              settlementId: rec.settlementId,
+              byteLength: rec.byteLength,
+              lastUsedAt: rec.lastUsedAt,
+            };
+            cityStore.put({ geometry: rec.geometry }, key);
+            cityMetaStore.put(meta, key);
           }
           let seenCities = 0;
-          const cursorReq = cityStore.index(IDX_USED).openKeyCursor(null, 'prev');
+          const cursorReq = cityMetaStore.index(IDX_USED).openKeyCursor(null, 'prev');
           cursorReq.onsuccess = () => {
             const cur = cursorReq.result;
             if (!cur) return;
             if (++seenCities > self.maxCityEntries) {
+              cityMetaStore.delete(cur.primaryKey);
               cityStore.delete(cur.primaryKey);
             }
             cur.continue();
@@ -144,22 +173,24 @@ export async function tileCacheDbInvalidateRegion(self: TileCacheDb, scopeKey: s
     const db = await self.open();
     const dbRemoved = await new Promise<number>((resolve) => {
       let count = 0;
-      const tx = db.transaction(TILE_STORE, 'readwrite');
-      const store = tx.objectStore(TILE_STORE);
+      const tx = db.transaction([TILE_STORE, TILE_META_STORE], 'readwrite');
+      const tileStore = tx.objectStore(TILE_STORE);
+      const tileMetaStore = tx.objectStore(TILE_META_STORE);
       const range = typeof IDBKeyRange !== 'undefined' ? IDBKeyRange.only(scopeKey) : undefined;
-      const cursorReq = store.index(IDX_SCOPE).openCursor(range);
+      const cursorReq = tileMetaStore.index(IDX_SCOPE).openCursor(range);
       cursorReq.onsuccess = () => {
         const cur = cursorReq.result;
         if (!cur) return;
-        const rec = cur.value as KeptTileRecord;
+        const meta = cur.value as KeptTileMeta;
         if (
-          rec.scopeKey === scopeKey &&
-          rec.maxLon >= bounds.minLon &&
-          rec.minLon <= bounds.maxLon &&
-          rec.maxLat >= bounds.minLat &&
-          rec.minLat <= bounds.maxLat
+          meta.scopeKey === scopeKey &&
+          meta.maxLon >= bounds.minLon &&
+          meta.minLon <= bounds.maxLon &&
+          meta.maxLat >= bounds.minLat &&
+          meta.minLat <= bounds.maxLat
         ) {
-          store.delete(cur.primaryKey);
+          tileMetaStore.delete(cur.primaryKey);
+          tileStore.delete(cur.primaryKey);
           count++;
         }
         cur.continue();
@@ -192,16 +223,18 @@ export async function tileCacheDbInvalidateSettlement(self: TileCacheDb, scopeKe
   try {
     const db = await self.open();
     await new Promise<void>((resolve) => {
-      const tx = db.transaction(CITY_STORE, 'readwrite');
-      const store = tx.objectStore(CITY_STORE);
+      const tx = db.transaction([CITY_STORE, CITY_META_STORE], 'readwrite');
+      const cityStore = tx.objectStore(CITY_STORE);
+      const cityMetaStore = tx.objectStore(CITY_META_STORE);
       const range = typeof IDBKeyRange !== 'undefined' ? IDBKeyRange.only(scopeKey) : undefined;
-      const cursorReq = store.index(IDX_SCOPE).openCursor(range);
+      const cursorReq = cityMetaStore.index(IDX_SCOPE).openCursor(range);
       cursorReq.onsuccess = () => {
         const cur = cursorReq.result;
         if (!cur) return;
-        const rec = cur.value as KeptCityRecord;
-        if (rec.scopeKey === scopeKey && rec.settlementId === settlementId) {
-          store.delete(cur.primaryKey);
+        const meta = cur.value as KeptCityMeta;
+        if (meta.scopeKey === scopeKey && meta.settlementId === settlementId) {
+          cityMetaStore.delete(cur.primaryKey);
+          cityStore.delete(cur.primaryKey);
         }
         cur.continue();
       };

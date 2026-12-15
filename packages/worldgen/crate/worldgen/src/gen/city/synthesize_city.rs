@@ -8,7 +8,9 @@ use super::site_context::{build_city_site_context, CityCaches};
 use super::street_networks::generate_street_network;
 use super::style_profiles::city_style_profiles;
 use super::walls_and_water::generate_walls_and_water;
-use super::wards_and_blocks::{append_arboreal_canopy_crowns, build_realized_urban_pad, partition_city_wards};
+use super::wards_and_blocks::{
+    append_arboreal_canopy_crowns, build_realized_urban_pad, enforce_outer_sprawl_outside_walls, partition_city_wards,
+};
 use crate::core::{
     compute_quantized_bounds_meters, create_prng, dequantize_city_meters, derive_seed, encode_meter_ring, ArchitecturalStyle,
     CityGroundArea, CityGroundKind, CityMicroLabel, CityMicroLabelKind, InstitutionScale, RealizedSettlementGeometry,
@@ -132,6 +134,9 @@ pub fn synthesize_settlement_geometry_upto(
             water_area_rings: Vec::new(),
         }
     };
+    if upto >= CityStage::Walls {
+        enforce_outer_sprawl_outside_walls(&ctx, &walls_water, &mut ward_part);
+    }
 
     let mut occupancy = CircleOccupancyGrid::new(fmg_js::max(24.0, profile.block_size_m * 0.5));
     let landmarks = if upto >= CityStage::Landmarks {
@@ -143,6 +148,25 @@ pub fn synthesize_settlement_geometry_upto(
     // arterial road network before ordinary buildings are packed around the streets.
     if upto >= CityStage::Connect {
         streets.connect_key_landmarks(&ctx, &landmarks);
+    }
+    // Clip realized streets cleanly outside any `ArtificialLake` / `Reservoir` (`CityWaterKind::Pond`)
+    // basins so zero city streets ever slash across a royal pleasure lake or urban pond!
+    if !walls_water.water_areas.is_empty() {
+        let pond_rings: Vec<Vec<[f64; 2]>> = walls_water
+            .water_areas
+            .iter()
+            .filter(|wa| wa.kind == crate::core::CityWaterKind::Pond && wa.ring.len() >= 6)
+            .map(|wa| {
+                let n = wa.ring.len() >> 1;
+                (0..n)
+                    .map(|i| [
+                        crate::core::dequantize_city_meters(wa.ring[i * 2] as f64),
+                        crate::core::dequantize_city_meters(wa.ring[i * 2 + 1] as f64),
+                    ])
+                    .collect()
+            })
+            .collect();
+        super::street_networks::sanitize_rail_spurs::clip_encoded_streets_outside_ponds(&mut streets.streets, &pond_rings);
     }
     let buildings = if upto >= CityStage::Buildings {
         generate_city_buildings(
@@ -166,6 +190,13 @@ pub fn synthesize_settlement_geometry_upto(
     if upto >= CityStage::Pad && (profile.emit_urban_pad || ctx.style == ArchitecturalStyle::NagaAmphibious || ctx.style == ArchitecturalStyle::Nomadic)
     {
         if let Some(pad_poly) = build_realized_urban_pad(&ctx, &streets, &walls_water, &landmarks, &buildings) {
+            super::street_networks::highway_handoff::splice_regional_highway_handoffs(
+                &ctx,
+                profile,
+                &pad_poly,
+                &walls_water.water_areas,
+                &mut streets,
+            );
             ward_part.ground_areas.insert(
                 0,
                 CityGroundArea {

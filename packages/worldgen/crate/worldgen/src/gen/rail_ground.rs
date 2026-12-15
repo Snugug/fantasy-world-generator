@@ -49,7 +49,11 @@ pub fn ground_profile_of_piece(
     let spacing = length_meters / n_f;
     let n = n_f as usize;
     let mut sampler = ground_sampler(tg, state);
-    let mut h_buf = tg.profile_scratch.borrow_mut();
+    thread_local! {
+        static PROFILE_H_SCRATCH: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    PROFILE_H_SCRATCH.with(|cell| {
+    let mut h_buf = cell.borrow_mut();
     let h = &mut *h_buf;
     h.clear();
     h.resize(n + 1, 0.0);
@@ -125,4 +129,5 @@ pub fn ground_profile_of_piece(
         tunnel_meters: underground_samples as f64 * spacing,
         samples: if opts.samples { Some(h.clone()) } else { None },
     }
+    })
 }

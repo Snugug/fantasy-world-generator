@@ -1,8 +1,9 @@
 // `NATURAL_MARKER_CHARS`, `renderNaturalMarkerGlyph`.
-export const NATURAL_MARKER_CHARS: Record<60 | 61 | 62, string> = {
+export const NATURAL_MARKER_CHARS: Record<60 | 61 | 62 | 63, string> = {
   60: '\uE020', // mountain peak: crisp double-peak alpine triangle
   61: '\uE021', // forest: three-crown woodland canopy cluster
   62: '\uE022', // lake: twin cartographic water wave ribbons
+  63: '\uE023', // waterfall: stepped cascade crest with falling streams and plunge mist
 };
 
 function pointToSegDist(
@@ -43,14 +44,14 @@ function sdTriangle(
   return inside ? minDist : -minDist;
 }
 
-export function renderNaturalMarkerGlyph(category: 60 | 61 | 62) {
+export function renderNaturalMarkerGlyph(category: 60 | 61 | 62 | 63) {
   // Analytical 28x28 SDF cartographic markers matching rural-site icon density & halo calibration.
   const size = 28;
   const center = (size - 1) * 0.5;
   const data = new Uint8ClampedArray(size * size);
 
   const waveXs: number[] = [];
-  if (category === 62) {
+  if (category === 62 || category === 63) {
     for (let i = 0; i <= 16; i++) {
       waveXs.push(-9.2 + (18.4 * i) / 16);
     }
@@ -75,6 +76,22 @@ export function renderNaturalMarkerGlyph(category: 60 | 61 | 62) {
         const sideCrowns = Math.min(Math.max(leftCrown, rightCrown), -(centerCrown + 1.45));
         const centerTrunk = Math.min(1.55 - Math.abs(dx), 2.6 - Math.abs(dy - 7.2));
         sd = Math.max(centerCrown, centerTrunk, sideCrowns);
+      } else if (category === 63) {
+        // Waterfall: stepped top cliff crest + three vertical pouring cascade streams + bottom splash arc
+        const crestBar = 1.45 - pointToSegDist(dx, dy, -7.8, -6.8, 7.8, -6.8);
+        const dropL = 1.35 - pointToSegDist(dx, dy, -4.6, -6.4, -5.6, 3.6);
+        const dropC = 1.45 - pointToSegDist(dx, dy, 0.0, -6.4, 0.0, 4.4);
+        const dropR = 1.35 - pointToSegDist(dx, dy, 4.6, -6.4, 5.6, 3.6);
+        let minSplashDist = Infinity;
+        for (let i = 0; i < waveXs.length - 1; i++) {
+          const x0 = waveXs[i]!;
+          const x1 = waveXs[i + 1]!;
+          const sy0 = 7.2 + 1.15 * Math.cos(x0 * 0.55);
+          const sy1 = 7.2 + 1.15 * Math.cos(x1 * 0.55);
+          minSplashDist = Math.min(minSplashDist, pointToSegDist(dx, dy, x0, sy0, x1, sy1));
+        }
+        const splashArc = 1.45 - minSplashDist;
+        sd = Math.max(crestBar, dropL, dropC, dropR, splashArc);
       } else {
         // Lake: twin horizontal cartographic water-wave ribbons
         let minCurveDist = Infinity;

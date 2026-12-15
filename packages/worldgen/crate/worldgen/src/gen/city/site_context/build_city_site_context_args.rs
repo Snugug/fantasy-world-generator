@@ -6,7 +6,8 @@
 
 use super::get_world_water_index::{CityCaches, HarborWaterfront, LocalRailCorridor, LocalRoadCorridor, RailStationMode, RoadGateEntry};
 use super::is_in_river::SiteQueries;
-use crate::core::{ArchitecturalStyle, Biome, Settlement, SettlementScaleBand, WorldState};
+use super::spring_sanctuary::SpringSanctuary;
+use crate::core::{ArchitecturalStyle, Biome, CityTransitRailApproaches, Settlement, SettlementScaleBand, WorldState};
 use crate::gen::architectural_styles::ArchitecturalStyleSpec;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::palimpsest::CityPalimpsest;
@@ -92,6 +93,8 @@ pub(crate) struct SiteBuild<'a> {
 
     // citySiteContextDeflectLocalRailPolyline
     pub deflected_rail_corridors: Vec<Vec<Pt>>,
+    pub rail_approaches: Option<CityTransitRailApproaches>,
     pub skyport_hub_meters: Option<Pt>,
     pub skyport_deflect_radius_m: f64,
+    pub spring_sanctuary: Option<SpringSanctuary>,
 }

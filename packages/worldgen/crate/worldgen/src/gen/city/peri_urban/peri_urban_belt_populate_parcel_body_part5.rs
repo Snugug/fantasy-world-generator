@@ -13,19 +13,40 @@ use fmg_js::math;
 
 impl PeriUrbanBelt<'_, '_> {
     fn push_canal(&mut self, body: &ParcelBody, max_half_span: f64, width_meters: f64) {
+        // Only emit field irrigation canals when genuinely fed by a nearby river corridor
+        // (eliminating isolated 2-point dry-field floating canal stubs!).
+        if self.river_segs.is_empty() {
+            return;
+        }
         let stats = &body.stats;
-        let cos_a = math::cos(body.cell_ang);
-        let sin_a = math::sin(body.cell_ang);
-        let half_span = fmg_js::min(max_half_span, stats.area.sqrt() * 0.42);
+        let mut best_pt: Option<(f64, [f64; 2])> = None;
+        for s in &self.river_segs {
+            let dx = s[2] - s[0];
+            let dy = s[3] - s[1];
+            let l2 = dx * dx + dy * dy;
+            let t = if l2 > 1e-6 {
+                (((stats.cx - s[0]) * dx + (stats.cy - s[1]) * dy) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let rx = s[0] + dx * t;
+            let ry = s[1] + dy * t;
+            let d = math::hypot2(stats.cx - rx, stats.cy - ry);
+            if d <= max_half_span * 1.45 && best_pt.is_none_or(|(bd, _)| d < bd) {
+                best_pt = Some((d, [rx, ry]));
+            }
+        }
+        let Some((d, r_pt)) = best_pt else { return };
+        if d < 16.0 {
+            return;
+        }
+        let mid = [(stats.cx + r_pt[0]) * 0.5, (stats.cy + r_pt[1]) * 0.5];
         let id = self.wl_id;
         self.wl_id += 1;
         self.water_lines.push(CityWaterLine {
             id,
             kind: CityWaterKind::Canal,
-            coords: encode_meter_polyline(&[
-                [stats.cx - cos_a * half_span, stats.cy - sin_a * half_span],
-                [stats.cx + cos_a * half_span, stats.cy + sin_a * half_span],
-            ]),
+            coords: encode_meter_polyline(&[r_pt, mid, [stats.cx, stats.cy]]),
             width_meters,
             min_zoom: 10,
         });

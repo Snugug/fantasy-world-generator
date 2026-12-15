@@ -155,8 +155,9 @@ pub fn find_sea_path(
                 came_from[nb] = cur as i32;
                 g_score[nb] = tentative_g;
                 raw_meters[nb] = cur_m + dist;
-                let h = fmg_js::math::hypot2((mesh.cell_lon[nb] as f64 - to_settlement.lon) * cos_min_lat, mesh.cell_lat[nb] as f64 - to_settlement.lat)
-                    * heuristic_factor;
+                let dx_h = (mesh.cell_lon[nb] as f64 - to_settlement.lon) * cos_min_lat;
+                let dy_h = mesh.cell_lat[nb] as f64 - to_settlement.lat;
+                let h = (dx_h * dx_h + dy_h * dy_h).sqrt() * heuristic_factor;
                 open.push(nb as u32, tentative_g + h);
             }
         }

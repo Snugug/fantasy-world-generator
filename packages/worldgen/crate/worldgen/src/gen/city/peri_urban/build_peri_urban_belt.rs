@@ -29,6 +29,7 @@ pub fn build_peri_urban_belt(
     belt.cluster_a_polys_part();
     belt.lay_out_intramural_plots_part();
     belt.peri_urban_belt_part9();
+    belt.emit_peri_urban_haul_lanes();
     if belt.ground_areas.is_empty() && belt.peri_buildings.is_empty() {
         return None;
     }
@@ -43,5 +44,6 @@ pub fn build_peri_urban_belt(
         water_lines: belt.water_lines,
         enclosures: belt.enclosures,
         buildings: belt.peri_buildings,
+        streets: if belt.haul_streets.is_empty() { None } else { Some(belt.haul_streets) },
     })
 }

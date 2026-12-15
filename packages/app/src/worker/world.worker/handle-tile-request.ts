@@ -17,9 +17,11 @@ import {
 import {
   activeRecipeKey,
   activeTileScopeKey,
+  activeWorldFromCache,
   cancelledKeysByEpoch,
   currentState,
   editRevision,
+  firstTilesReady,
   isJobCancelled,
   minActiveEpoch,
   nextTileJobId,
@@ -30,8 +32,22 @@ import {
   worldGeneration,
 } from './resolve-rural-site-geometry.js';
 import type { WorldState } from '@fantasy-maps/core';
-import { generateWorld, recomputeWorldClimate, rescaleWorldState } from '@fantasy-maps/worldgen';
-import { buildNaturalLandmarksGeoJsonSource, type TilePipeline } from '@fantasy-maps/tiles';
+import {
+  decodeWorldFromJsb,
+  generateWorld,
+  generateWorldAsync,
+  getCachedWorldJsbBytes,
+  getWorldJsbBytes,
+  hasResidentWorldHandle,
+  hydrateDeferredWorldGeometry,
+  recomputeWorldClimate,
+  rescaleWorldState,
+} from '@fantasy-maps/worldgen';
+import {
+  buildNaturalLandmarksGeoJsonSource,
+  prewarmDefaultSdfGlyphs,
+  type TilePipeline,
+} from '@fantasy-maps/tiles';
 import tileVersion from 'virtual:tile-cache-version';
 import worldVersion from 'virtual:world-cache-version';
 
@@ -45,6 +61,9 @@ export function handleTileRequest(msg: Extract<WorkerRequest, { type: 'requestTi
   const scopeKey = activeTileScopeKey.now;
   const state = currentState.now;
   const pipeline = tilePipeline.now;
+  if (msg.coord.z >= 7) {
+    hydrateDeferredWorldGeometry(state);
+  }
 
   const enqueueCompile = (overlappingSettlementIds: number[]): void => {
     if (gen !== worldGeneration.now || isJobCancelled(msg.epoch, coordKey)) return;
@@ -62,7 +81,7 @@ export function handleTileRequest(msg: Extract<WorkerRequest, { type: 'requestTi
     drainTileQueue();
   };
 
-  if (!scopeKey) {
+  if (!scopeKey || (!activeWorldFromCache.now && !firstTilesReady.now)) {
     const candidates = findOverlappingSettlements(pipeline, msg.coord);
     enqueueCompile(candidates.filter((s) => !s.realizedGeometry).map((s) => s.id));
     return;
@@ -123,6 +142,31 @@ function generateWithProgress(
   });
 }
 
+function generateWithProgressAsync(
+  requestId: number,
+  options: Parameters<typeof generateWorld>[0],
+  stopBeforeTransport = false,
+): Promise<WorldState> {
+  const starts = new Map<LoadStage, number>();
+  return generateWorldAsync(options, {
+    stopBeforeTransport,
+    deferHeavyGeometry: true,
+    onIdleWhilePoolBoots: prewarmDefaultSdfGlyphs,
+    onProgress: (e) => {
+      const now = performance.now();
+      if (e.phase === 'start') starts.set(e.stage, now);
+      const response: WorkerResponse = {
+        type: 'progress',
+        requestId,
+        stage: e.stage,
+        phase: e.phase,
+        elapsedMs: e.phase === 'start' ? 0 : now - (starts.get(e.stage) ?? now),
+      };
+      self.postMessage(response);
+    },
+  });
+}
+
 const naturalLandmarksCache = new WeakMap<
   WorldState,
   {
@@ -141,6 +185,13 @@ export function getNaturalLandmarksBundle(state: WorldState) {
   const entry = { extracted, source, extraChars };
   naturalLandmarksCache.set(state, entry);
   return entry;
+}
+
+/** Shares an already-extracted natural-landmarks bundle when adopting transport-completed state. */
+export function reuseNaturalLandmarksBundle(from: WorldState | null, to: WorldState): void {
+  if (!from || from === to) return;
+  const cached = naturalLandmarksCache.get(from);
+  if (cached) naturalLandmarksCache.set(to, cached);
 }
 
 export function postGenerated(
@@ -206,9 +257,16 @@ export const buildingRequestId = { now: -1 };
 export const stages = new WorldStages({
   generate: (seed, params, o) =>
     generateWithProgress(buildingRequestId.now, { worldSeed: seed, ...params }, o?.stopBeforeTransport),
+  generateAsync: (seed, params, o) =>
+    generateWithProgressAsync(buildingRequestId.now, { worldSeed: seed, ...params }, o?.stopBeforeTransport),
   rescale: (state, mapWidthKm) => void timed(buildingRequestId.now, 'remap', () => rescaleWorldState(state, mapWidthKm)),
   climate: (state, o) => void timed(buildingRequestId.now, 'climate', () => recomputeWorldClimate(state, o)),
-  clone: (state) => structuredClone(state),
+  clone: (state) => {
+    hydrateDeferredWorldGeometry(state);
+    return structuredClone(state);
+  },
+  snapshot: (state) => getCachedWorldJsbBytes(state) ?? (hasResidentWorldHandle(state) ? getWorldJsbBytes(state) : undefined),
+  restore: (bytes) => decodeWorldFromJsb(bytes),
 });
 
 /** The newest request that makes or opens a world: an answer for an older one is dropped. */

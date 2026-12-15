@@ -3,53 +3,13 @@
 use super::build_peri_urban_belt_args::{PeriUrbanBelt, SECTORS};
 use super::split_poly_across_segments::CorridorSeg;
 use crate::core::{
-    dequantize_city_meters, lon_lat_to_local_meters, CityStreetTier, InstitutionKind, LandRouteSurface, RouteMedium,
-    SettlementScaleBand, SettlementTerrainFeature,
+    lon_lat_to_local_meters, CityStreetTier, LandRouteSurface, RouteMedium, SettlementScaleBand, SettlementTerrainFeature,
 };
-use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
 use crate::gen::city::station_layout::on_station_footprint;
 use crate::gen::rural_economy::resolve_agrarian_regime;
 use fmg_js::math;
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
-
-fn record_radial_point(center: Pt, x: f64, y: f64, target: &mut [f64; SECTORS], max_r: f64) {
-    let dx = x - center[0];
-    let dy = y - center[1];
-    let r = math::hypot2(dx, dy);
-    if r >= max_r {
-        return;
-    }
-    let mut a = math::atan2(dy, dx);
-    if a < 0.0 {
-        a += PI * 2.0;
-    }
-    let idx = ((a / (PI * 2.0)) * SECTORS as f64).floor() as usize % SECTORS;
-    if r > target[idx] {
-        target[idx] = r;
-    }
-}
-
-fn scan_ring_into(center: Pt, buf: &[i16], target: &mut [f64; SECTORS], max_r: f64, densify: bool) {
-    let n_pts = buf.len() >> 1;
-    for i in 0..n_pts {
-        let ax = dequantize_city_meters(buf[i * 2] as f64);
-        let ay = dequantize_city_meters(buf[i * 2 + 1] as f64);
-        record_radial_point(center, ax, ay, target, max_r);
-        if densify && i + 1 < n_pts {
-            let bx = dequantize_city_meters(buf[(i + 1) * 2] as f64);
-            let by = dequantize_city_meters(buf[(i + 1) * 2 + 1] as f64);
-            let seg_len = math::hypot2(bx - ax, by - ay);
-            let steps = fmg_js::max(1.0, (seg_len / 10.0).ceil());
-            let mut s = 1.0;
-            while s < steps {
-                let t = s / steps;
-                record_radial_point(center, ax + (bx - ax) * t, ay + (by - ay) * t, target, max_r);
-                s += 1.0;
-            }
-        }
-    }
-}
 
 fn sample_sector(arr: &[f64; SECTORS], ang: f64) -> f64 {
     let mut a = ang % (PI * 2.0);
@@ -70,7 +30,6 @@ impl PeriUrbanBelt<'_, '_> {
         let state = self.state;
         let settlement = self.settlement;
         let center = self.center;
-        let base_radius_m = self.base_radius_m;
         let cell_id = settlement.cell_id as usize;
         self.cell_id = cell_id;
         self.temp_c = state.cells.temp_mean_c.get(cell_id).map_or(12.0, |v| *v as f64);
@@ -87,63 +46,8 @@ impl PeriUrbanBelt<'_, '_> {
         };
         self.regime = resolve_agrarian_regime(self.style, self.biome, self.precip, self.flux, approx_slope);
         // 1. Measure both the built-up urban perimeter AND continuous outer wall circuit across 72 angular sectors
-        let mut built_sector_r = [base_radius_m * 0.52; SECTORS];
-        let mut wall_sector_r = [0.0; SECTORS];
-        let max_built_r = base_radius_m * 2.4;
-        let max_wall_r = fmg_js::min(4800.0, base_radius_m * 4.5);
-        for b in self.buildings {
-            scan_ring_into(center, &b.ring, &mut built_sector_r, max_built_r, false);
-        }
-        for lm in self.landmarks {
-            if matches!(lm.kind, InstitutionKind::Harbor | InstitutionKind::RailStation | InstitutionKind::Skyport) {
-                continue;
-            }
-            for p in &lm.parts {
-                scan_ring_into(center, &p.ring, &mut built_sector_r, max_built_r, false);
-            }
-        }
-        let mut wall_segs: Vec<CorridorSeg> = Vec::new();
-        for w in &self.walls_water.walls {
-            scan_ring_into(center, &w.coords, &mut wall_sector_r, max_wall_r, true);
-            let n_pts = w.coords.len() >> 1;
-            let clear = fmg_js::max(6.5, w.thickness_meters + 4.0);
-            for i in 0..n_pts.saturating_sub(1) {
-                let ax = dequantize_city_meters(w.coords[i * 2] as f64);
-                let ay = dequantize_city_meters(w.coords[i * 2 + 1] as f64);
-                let bx = dequantize_city_meters(w.coords[(i + 1) * 2] as f64);
-                let by = dequantize_city_meters(w.coords[(i + 1) * 2 + 1] as f64);
-                wall_segs.push([ax, ay, bx, by, clear]);
-            }
-        }
-        // Fill any single-bin gate gap in wallSectorR from immediate neighbors so gates don't pull fields inward
-        for _pass in 0..2 {
-            for i in 0..SECTORS {
-                let prev = wall_sector_r[(i + SECTORS - 1) % SECTORS];
-                let next = wall_sector_r[(i + 1) % SECTORS];
-                if prev > 0.0 && next > 0.0 && wall_sector_r[i] < fmg_js::min(prev, next) * 0.85 {
-                    wall_sector_r[i] = (prev + next) * 0.5;
-                }
-            }
-        }
-        let mut sector_r = [0.0; SECTORS];
-        for i in 0..SECTORS {
-            sector_r[i] = fmg_js::max_n(&[base_radius_m * 0.78, built_sector_r[i], wall_sector_r[i]]);
-        }
-        // Light 1-pass circular smoothing + 14 m fringe margin
-        let mut mean_urban_r = 0.0;
-        for i in 0..SECTORS {
-            let prev = (i + SECTORS - 1) % SECTORS;
-            let next = (i + 1) % SECTORS;
-            let r = fmg_js::min(
-                3600.0,
-                fmg_js::max(sector_r[i], (sector_r[prev] + sector_r[i] * 2.0 + sector_r[next]) * 0.25) + 14.0,
-            );
-            self.smooth_inner_r[i] = r;
-            self.smooth_wall_r[i] = wall_sector_r[i];
-            mean_urban_r += r;
-        }
-        mean_urban_r /= SECTORS as f64;
-        self.mean_urban_r = mean_urban_r;
+        let wall_segs = self.measure_urban_sector_radii();
+        let mean_urban_r = self.mean_urban_r;
         // Undulating organic outer agrarian apron depth (wider around big cities, irregular silhouette)
         self.ph1 = self.rng.range(0.0, PI * 2.0);
         self.ph2 = self.rng.range(0.0, PI * 2.0);
@@ -174,7 +78,6 @@ impl PeriUrbanBelt<'_, '_> {
             for i in 0..rail.len().saturating_sub(1) {
                 let a = rail[i];
                 let b = rail[i + 1];
-                corridor_segs.push([a[0], a[1], b[0], b[1], 16.0]);
                 line_segs.push([a[0], a[1], b[0], b[1]]);
             }
             if !line_segs.is_empty() {
@@ -217,7 +120,7 @@ impl PeriUrbanBelt<'_, '_> {
                     _ => 8.5,
                 }
             } else {
-                16.0
+                7.0
             };
             let mut extra_rail_segs: Vec<[f64; 4]> = Vec::new();
             let mut k = 0;
@@ -243,8 +146,8 @@ impl PeriUrbanBelt<'_, '_> {
                 {
                     continue;
                 }
-                corridor_segs.push([p0[0], p0[1], p1[0], p1[1], clear]);
                 if is_land {
+                    corridor_segs.push([p0[0], p0[1], p1[0], p1[1], clear]);
                     road_segs.push([p0[0], p0[1], p1[0], p1[1]]);
                 } else {
                     extra_rail_segs.push([p0[0], p0[1], p1[0], p1[1]]);
@@ -255,24 +158,30 @@ impl PeriUrbanBelt<'_, '_> {
             }
         }
         for river in &ctx.local_river_runs {
-            let clear = fmg_js::max(13.0, river.half_width_m + 8.0);
             for i in 0..river.pts.len().saturating_sub(1) {
                 let a = river.pts[i];
                 let b = river.pts[i + 1];
+                let hw0 = river.half_widths_m.get(i).copied().unwrap_or(river.half_width_m);
+                let hw1 = river.half_widths_m.get(i + 1).copied().unwrap_or(hw0);
+                // Unified riparian clearance: `split_clear >= dry_margin (4.5) + inset (2.5) + 3.0`
+                // using real stream half-width (eliminating the ~200 m blank field trench!).
+                let clear = hw0.max(hw1).max(3.0) + 10.5;
                 corridor_segs.push([a[0], a[1], b[0], b[1], clear]);
                 river_segs.push([a[0], a[1], b[0], b[1]]);
             }
         }
         // Keep outer urban arterials, secondary bypasses, bridges, and rail spurs clear too
         for st in &self.streets.raw_lines {
-            if !matches!(
-                st.tier,
-                CityStreetTier::Arterial | CityStreetTier::Secondary | CityStreetTier::Bridge | CityStreetTier::RailSpur
-            ) {
+            if st.rail_crossing.is_some()
+                || !matches!(
+                    st.tier,
+                    CityStreetTier::Arterial | CityStreetTier::Secondary | CityStreetTier::Bridge | CityStreetTier::RailSpur
+                )
+            {
                 continue;
             }
             let clear = if st.tier == CityStreetTier::RailSpur {
-                12.0
+                7.0
             } else {
                 fmg_js::max(7.5, st.width_m * 0.8 + 3.5)
             };
@@ -288,10 +197,16 @@ impl PeriUrbanBelt<'_, '_> {
                         continue;
                     }
                 }
-                corridor_segs.push([a[0], a[1], b[0], b[1], clear]);
                 if st.tier == CityStreetTier::RailSpur {
                     spur_segs.push([a[0], a[1], b[0], b[1]]);
                 } else {
+                    // Never let rail-station yard/forecourt roads split underlying farmland ground polygons (Rail-OFF continuity!).
+                    let mx = (a[0] + b[0]) * 0.5;
+                    let my = (a[1] + b[1]) * 0.5;
+                    if on_station_footprint(ctx.station.as_ref(), mx, my, 24.0, false) {
+                        continue;
+                    }
+                    corridor_segs.push([a[0], a[1], b[0], b[1], clear]);
                     road_segs.push([a[0], a[1], b[0], b[1]]);
                 }
             }
@@ -329,32 +244,6 @@ impl PeriUrbanBelt<'_, '_> {
             + 0.08 * math::sin(5.0 * ang + self.ph3);
         fmg_js::min(6800.0, self.inner_r_at(ang) + self.base_depth * m)
     }
-
-    pub fn is_point_corridor_blocked(&self, x: f64, y: f64, extra_r: f64) -> bool {
-        if on_station_footprint(self.ctx.station.as_ref(), x, y, extra_r + 14.0, false) {
-            return true;
-        }
-        for s in &self.corridor_segs {
-            let r = s[4] + extra_r;
-            if dist_point_to_segment_sq(x, y, s[0], s[1], s[2], s[3]) < r * r {
-                return true;
-            }
-        }
-        false
-    }
 }
 
-pub fn min_dist_to_segs(x: f64, y: f64, segs: &[[f64; 4]]) -> f64 {
-    let mut best_sq = f64::INFINITY;
-    for s in segs {
-        let d2 = dist_point_to_segment_sq(x, y, s[0], s[1], s[2], s[3]);
-        if d2 < best_sq {
-            best_sq = d2;
-        }
-    }
-    if best_sq < f64::INFINITY {
-        best_sq.sqrt()
-    } else {
-        f64::INFINITY
-    }
-}
+pub use super::haul_lanes::min_dist_to_segs;

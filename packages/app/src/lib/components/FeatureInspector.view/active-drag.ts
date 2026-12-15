@@ -34,6 +34,7 @@ export type SubjectKind =
   | 'landmark'
   | 'building'
   | 'river'
+  | 'waterfall'
   | 'route'
   | 'volcano'
   | 'natural-landmark'

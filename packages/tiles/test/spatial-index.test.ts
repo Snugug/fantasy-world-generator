@@ -1,6 +1,6 @@
 import type { WorldState } from '@fantasy-maps/core';
 import { describe, expect, it } from 'vitest';
-import { OWNER_WORLD, RAIL_WORLDS } from '../../generator/test/helpers/rail-worlds.js';
+import { OWNER_WORLD, RAIL_WORLDS } from '../../worldgen/test/helpers/rail-worlds.js';
 import {
   RAIL_SERVICE_PALETTE_HEX,
   SpatialQueryEngine,

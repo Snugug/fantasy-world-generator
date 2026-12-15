@@ -1,16 +1,15 @@
 //! Port of packages/generator/src/polities/try-place-capital.ts.
 
-use super::create_stub_settlement::create_stub_settlement;
-use super::resolve_settlement_anchor::{compute_auto_settlement_count, is_coastal_land_cell, resolve_settlement_anchor, PALETTE, REGIMES};
+use super::capital_placer::CapitalPlacer;
+use super::resolve_settlement_anchor::{compute_auto_settlement_count, is_coastal_land_cell};
 use crate::core::{
-    create_prng, derive_seed, haversine_meters, is_living_culture, AdministrativeTier, Polity, PolityRegime,
+    create_prng, derive_seed, haversine_meters, is_living_culture, Polity,
     PolitySovereignty, Prng, Settlement, SettlementCountParam, WorldState, PIN_POLITY,
 };
-use crate::gen::cultures::{generate_cultures, is_cell_too_close, score_cell_habitability};
-use crate::gen::languages::resolve_culture_language_namebase;
+use crate::gen::cultures::{generate_cultures, score_cell_habitability};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::namebases::clone_built_in_namebases;
-use crate::gen::naming::{generate_burg_name, generate_polity_name, NameSet, PolityNameOptions};
+use crate::gen::naming::NameSet;
 use crate::gen::voronoi_geom::find_nearest_cell;
 use fmg_js::{math, max, min, round};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -66,107 +65,6 @@ pub fn first_living_culture_id(state: &WorldState) -> u32 {
         .unwrap_or(0)
 }
 
-/// The state the `tryPlaceCapital` closure captures.
-struct CapitalPlacer<'a> {
-    state: &'a WorldState,
-    river_mouth_by_cell: &'a FxHashMap<usize, [f64; 2]>,
-    rng: &'a mut Prng,
-    toponym_rng: &'a mut Prng,
-    placed_cells: Vec<usize>,
-    placed_cell_set: FxHashSet<usize>,
-    settlements: Vec<Settlement>,
-    polities: Vec<Polity>,
-    used_settlement_names: NameSet,
-    used_polity_names: NameSet,
-    next_settlement_id: u32,
-    next_polity_id: u32,
-    city_state_count: u32,
-    target_capitals: f64,
-    used_capital_cultures: FxHashSet<u32>,
-}
-
-impl CapitalPlacer<'_> {
-    fn try_place_capital(&mut self, c: usize, spacing: f64, require_distinct_culture: bool) -> bool {
-        let state = self.state;
-        let cells = &state.cells;
-        let meta = &state.meta;
-        if self.placed_cell_set.contains(&c) {
-            return false;
-        }
-        let cell_culture = cells.culture_id[c] as u32;
-        if require_distinct_culture && (cell_culture == 0 || self.used_capital_cultures.contains(&cell_culture)) {
-            return false;
-        }
-        if is_cell_too_close(&state.mesh, c, &self.placed_cells, spacing, meta.planet_radius_meters) {
-            return false;
-        }
-
-        let [lon, lat] = resolve_settlement_anchor(state, c, self.river_mouth_by_cell);
-        let sid = self.next_settlement_id;
-        self.next_settlement_id += 1;
-        let pid = self.next_polity_id;
-        self.next_polity_id += 1;
-        let first_living = first_living_culture_id(state);
-        let dominant_culture_id = if cell_culture > 0 { cell_culture } else { first_living };
-        let sub_cid = cells.substrate_culture_id[c] as u32;
-        let sub_str = cells.substrate_strength[c];
-        let use_substrate_toponym = sub_cid > 0 && sub_str >= 150 && self.toponym_rng.next() < 0.55;
-        let cap_namebase = resolve_culture_language_namebase(state, Some(dominant_culture_id));
-        let burg_toponym_base =
-            if use_substrate_toponym { resolve_culture_language_namebase(state, Some(sub_cid)) } else { cap_namebase };
-        let cap_name = generate_burg_name(burg_toponym_base, self.rng, Some(&mut self.used_settlement_names));
-        let regime = *self.rng.pick(&REGIMES);
-        let is_city_state = regime == PolityRegime::Oligarchy
-            && self.city_state_count == 0
-            && self.target_capitals >= 5.0
-            && self.rng.next() < 0.25;
-        if is_city_state {
-            self.city_state_count += 1;
-        }
-
-        if dominant_culture_id > 0 {
-            self.used_capital_cultures.insert(dominant_culture_id);
-        }
-
-        let (polity_name, _) = generate_polity_name(
-            cap_namebase,
-            regime,
-            &cap_name,
-            self.rng,
-            PolityNameOptions { is_city_state, used_names: Some(&mut self.used_polity_names) },
-        );
-
-        self.placed_cells.push(c);
-        self.placed_cell_set.insert(c);
-        self.settlements.push(create_stub_settlement(
-            sid,
-            cap_name,
-            c,
-            lon,
-            lat,
-            pid,
-            cell_culture,
-            meta.world_seed,
-            AdministrativeTier::Capital,
-        ));
-        self.polities.push(Polity {
-            id: pid,
-            name: polity_name,
-            color_hex: PALETTE[((pid - 1) as usize) % PALETTE.len()].to_string(),
-            sovereignty: PolitySovereignty::Sovereign,
-            suzerain_polity_id: None,
-            regime,
-            capital_settlement_id: sid,
-            dominant_culture_id,
-            official_language_ids: Vec::new(),
-            official_religion_ids: Vec::new(),
-            state_religion_id: None,
-            pinned: false,
-        });
-        true
-    }
-}
-
 /// Part of `generateSettlementsAndPolities`: `meta`, `mesh`, `cells`, `rng`, `toponymRng`, `n` and
 /// what goes with them.
 pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> SettlementsAndPolitiesTryPlaceCapital {
@@ -180,9 +78,36 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
     let mut toponym_rng = create_prng(derive_seed(state.meta.world_seed as f64, "stage:polities:toponyms"));
     let n = state.mesh.cell_count as usize;
     let mut scores = vec![0f32; n];
-    let mut candidates: Vec<usize> = Vec::new();
     for c in 0..n {
         scores[c] = score_cell_habitability(state, c) as f32;
+    }
+    // Fall-line settlement bonus: dry cells immediately downstream of navigation-blocking waterfalls
+    // are historic break-of-bulk / portage / waterpower hubs.
+    if let Some(ref waterfalls) = state.waterfalls {
+        for wf in waterfalls {
+            if !wf.blocks_navigation {
+                continue;
+            }
+            let c_wf = find_nearest_cell(&state.mesh, wf.lon, wf.lat, 0.0);
+            if c_wf < n && state.cells.waterbody_id[c_wf] == -1 && scores[c_wf] > 0.08 {
+                scores[c_wf] = (scores[c_wf] * 1.48).min(1.85);
+            }
+            let s = state.mesh.cell_neighbor_offsets[c_wf] as usize;
+            let e = state.mesh.cell_neighbor_offsets[c_wf + 1] as usize;
+            for i in s..e {
+                let nb = state.mesh.cell_neighbor_ids[i] as usize;
+                if nb < n
+                    && state.cells.waterbody_id[nb] == -1
+                    && state.cells.elevation_meters[nb] <= state.cells.elevation_meters[c_wf]
+                    && scores[nb] > 0.08
+                {
+                    scores[nb] = (scores[nb] * 1.32).min(1.80);
+                }
+            }
+        }
+    }
+    let mut candidates: Vec<usize> = Vec::new();
+    for c in 0..n {
         if scores[c] as f64 > 0.12 {
             candidates.push(c);
         }
@@ -216,20 +141,27 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
     let used_polity_names: NameSet = polities.iter().map(|p| p.name.clone()).collect();
     let next_settlement_id = settlements.iter().fold(0, |m, s| m.max(s.id)) + 1;
     let next_polity_id = polities.iter().fold(0, |m, p| m.max(p.id)) + 1;
-    // Map coastal cells that host an ocean river mouth -> exact mouth coordinates for estuary snapping
+    // Map coastal cells that host an ocean river mouth (and flanking coastal reach cells) -> exact
+    // shoreline mouth point so coastal river-mouth ports anchor right onto their bank/waterfront.
     let mut river_mouth_by_cell: FxHashMap<usize, [f64; 2]> = FxHashMap::default();
     for river in &state.rivers {
         if river.mouth_waterbody_id != 0 || river.coordinates.len() < 4 {
             continue;
         }
-        let len = river.coordinates.len();
-        let mx = river.coordinates[len - 2] as f64;
-        let my = river.coordinates[len - 1] as f64;
-        let px = river.coordinates[len - 4] as f64;
-        let py = river.coordinates[len - 3] as f64;
-        let c_pre = find_nearest_cell(&state.mesh, px, py, 0.0);
-        if is_coastal_land_cell(state, c_pre) && !river_mouth_by_cell.contains_key(&c_pre) {
-            river_mouth_by_cell.insert(c_pre, [mx, my]);
+        let vc = river.coordinates.len() >> 1;
+        // Prefer exact shoreline mouth point (second-to-last vertex before seaward ext_pt) or opening span midpoint.
+        let mouth_pt = river
+            .mouth_opening_span
+            .map(|sp| [(sp[0][0] + sp[1][0]) * 0.5, (sp[0][1] + sp[1][1]) * 0.5])
+            .unwrap_or([river.coordinates[(vc - 2) * 2] as f64, river.coordinates[(vc - 2) * 2 + 1] as f64]);
+        let start_v = vc.saturating_sub(5);
+        for vi in (start_v..vc).rev() {
+            let px = river.coordinates[vi * 2] as f64;
+            let py = river.coordinates[vi * 2 + 1] as f64;
+            let c_pre = find_nearest_cell(&state.mesh, px, py, 0.0);
+            if is_coastal_land_cell(state, c_pre) {
+                river_mouth_by_cell.entry(c_pre).or_insert(mouth_pt);
+            }
         }
     }
     // 1. Place Polity Capitals, anchored in distinct cultural heartlands where possible

@@ -175,29 +175,48 @@ pub fn complete_transport_networks_jsb(state: &[u8]) -> Result<Vec<u8>, String> 
     encode(&s, "world")
 }
 
-/// A decoded world kept for repeated per-settlement synthesis, with the per-world caches the TS
-/// keeps at module level (`CityCaches`), so they live exactly as long as the world they describe.
-pub struct LoadedWorld {
-    pub state: WorldState,
-    caches: crate::gen::city::CityCaches,
+/// Renders a `(width × height × 4)` RGBA preview of a landmass template's procedural heightmap.
+pub fn render_template_preview_rgba_jsb(template: &[u8], width: u32, height: u32, seed: u32) -> Result<Vec<u8>, String> {
+    let tmpl: LandmassTemplate = decode(template, "template")?;
+    Ok(crate::gen::topology::render_template_preview_rgba(tmpl, width, height, seed))
 }
 
-impl LoadedWorld {
-    pub fn from_jsb(bytes: &[u8]) -> Result<Self, String> {
-        Ok(LoadedWorld { state: decode(bytes, "world")?, caches: crate::gen::city::CityCaches::new() })
-    }
-
-    /// `synthesizeSettlementGeometry(state, state.settlements[index])`.
-    pub fn synthesize_settlement_geometry_jsb(&mut self, index: usize) -> Result<Vec<u8>, String> {
-        let settlement = self.state.settlements.get(index).ok_or_else(|| format!("no settlement at index {index}"))?;
-        let geometry = crate::gen::city::synthesize_city::synthesize_settlement_geometry(&self.state, settlement, &self.caches);
-        encode(&geometry, "settlement geometry")
-    }
-
-    /// `synthesizeRuralSiteGeometry(state, state.ruralSites[index])`.
-    pub fn synthesize_rural_site_geometry_jsb(&mut self, index: usize) -> Result<Vec<u8>, String> {
-        let site = self.state.rural_sites.as_deref().unwrap_or(&[]).get(index).ok_or_else(|| format!("no rural site at index {index}"))?;
-        let geometry = crate::gen::rural_site_geometry::synthesize_rural_site_geometry(&self.state, site);
-        encode(&geometry, "rural site geometry")
-    }
+/// Minimal `Namebase` fields needed by `generate_markov_word`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkovNamebaseInput {
+    #[serde(default)]
+    words: Vec<String>,
+    #[serde(default = "default_min_len")]
+    min_length: u32,
+    #[serde(default = "default_max_len")]
+    max_length: u32,
+    #[serde(default)]
+    repeatable_letters: String,
 }
+
+fn default_min_len() -> u32 { 4 }
+fn default_max_len() -> u32 { 10 }
+
+/// Generates a Markov word from a `Namebase` using a deterministic seed and optional used-word set.
+pub fn generate_markov_word_jsb(namebase: &[u8], seed: u32, used_names: &[u8]) -> Result<String, String> {
+    let input: MarkovNamebaseInput = decode(namebase, "namebase")?;
+    let base = crate::core::Namebase {
+        id: String::new(),
+        name: String::new(),
+        architectural_style_hint: None,
+        words: input.words,
+        min_length: input.min_length,
+        max_length: input.max_length,
+        repeatable_letters: input.repeatable_letters,
+        state_suffix_rules: Vec::new(),
+        regime_titles: fmg_js::JsObject::default(),
+        pinned: None,
+    };
+    let used_vec: Vec<String> = decode(used_names, "usedNames")?;
+    let mut rng = crate::core::create_prng(seed);
+    let mut used: crate::gen::naming::NameSet = used_vec.into_iter().collect();
+    Ok(crate::gen::naming::generate_markov_word(&base, &mut rng, Some(&mut used)))
+}
+
+pub use crate::loaded_world::LoadedWorld;
