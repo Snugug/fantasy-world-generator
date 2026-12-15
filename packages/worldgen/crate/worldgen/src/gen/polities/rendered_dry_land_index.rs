@@ -5,10 +5,10 @@
 use crate::core::{RiverIslandKind, WaterbodyKind, WorldState};
 use crate::gen::hydrology::ring_spatial::{collect_covered_grid_cells_f32, GridParityRing, YStripRing};
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
-const COLS: usize = 128;
-const ROWS: usize = 96;
+const COLS: usize = 256;
+const ROWS: usize = 192;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ShoreEdge {
@@ -38,8 +38,10 @@ pub struct RenderedDryLandIndex {
     cell_may_have_water: Vec<u8>,
 }
 
+static SHARED_DRY_IDX: Mutex<Option<Arc<RenderedDryLandIndex>>> = Mutex::new(None);
+
 thread_local! {
-    static LAST_DRY_IDX: RefCell<Option<Rc<RenderedDryLandIndex>>> = const { RefCell::new(None) };
+    static LAST_DRY_IDX: RefCell<Option<Arc<RenderedDryLandIndex>>> = const { RefCell::new(None) };
 }
 
 fn compute_stamp(state: &WorldState) -> [usize; 8] {
@@ -58,12 +60,17 @@ fn compute_stamp(state: &WorldState) -> [usize; 8] {
     [lm_ptr, lm_len, lm_first, wb_ptr, wb_len, rv_ptr, rv_len, rv_first_wp]
 }
 
-pub fn get_rendered_dry_land_index(state: &WorldState) -> Rc<RenderedDryLandIndex> {
+pub fn get_rendered_dry_land_index(state: &WorldState) -> Arc<RenderedDryLandIndex> {
     let st = compute_stamp(state);
     if let Some(hit) = LAST_DRY_IDX.with(|c| c.borrow().as_ref().filter(|x| x.stamp == st).cloned()) {
         return hit;
     }
-    let built = Rc::new(build_index(state, st));
+    if let Some(hit) = SHARED_DRY_IDX.lock().unwrap().as_ref().filter(|x| x.stamp == st).cloned() {
+        LAST_DRY_IDX.with(|c| *c.borrow_mut() = Some(hit.clone()));
+        return hit;
+    }
+    let built = Arc::new(build_index(state, st));
+    *SHARED_DRY_IDX.lock().unwrap() = Some(built.clone());
     LAST_DRY_IDX.with(|c| *c.borrow_mut() = Some(built.clone()));
     built
 }

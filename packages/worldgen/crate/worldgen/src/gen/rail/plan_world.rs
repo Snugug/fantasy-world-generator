@@ -9,7 +9,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::{AdministrativeTier, CultureStatus, Settlement, WorldState};
-use crate::gen::det_geo::{haversine_meters, lon_lat_to_mercator_normalized};
+use crate::gen::det_geo::lon_lat_to_mercator_normalized;
 use crate::gen::rail::dry_land::{edge_key, unit_vec};
 use crate::gen::rail::graph::{PlanarRailGraphState, RingCache};
 use crate::gen::rail::half_edge_metrics::{create_half_edge_ground, precompute_half_edge_metrics};
@@ -121,20 +121,11 @@ impl<'a> PlanWorld<'a> {
         memo.round += 1;
         memo.services_asked = None;
         {
-            let round = memo.round;
-            let mut i = 0;
-            while i < memo.legs.len() {
-                let list = &memo.legs[i];
-                let kept_n = list.iter().filter(|e| e.round as f64 >= round as f64 - 2.0).count();
-                if kept_n == 0 {
-                    memo.legs.shift_remove_index(i);
-                    continue;
-                } else if kept_n != list.len() {
-                    let list = &mut memo.legs[i];
-                    list.retain(|e| e.round as f64 >= round as f64 - 2.0);
-                }
-                i += 1;
-            }
+            let min_round = memo.round.saturating_sub(2);
+            memo.legs.retain(|_, list| {
+                list.retain(|e| e.round >= min_round);
+                !list.is_empty()
+            });
         }
         let r = state.meta.planet_radius_meters;
         let mut settlement_by_cell: FxHashMap<u32, &'a Settlement> = FxHashMap::default();
@@ -150,28 +141,40 @@ impl<'a> PlanWorld<'a> {
         let nodes: Rc<RailNodes> = match &memo.nodes {
             Some(n) => n.clone(),
             None => {
+                let bounds = &state.meta.bounds;
+                let [bx0, by0] = lon_lat_to_mercator_normalized(bounds.min_lon, bounds.min_lat);
+                let [bx1, by1] = lon_lat_to_mercator_normalized(bounds.max_lon, bounds.max_lat);
+                let grid_max = crate::gen::rail::graph::RAIL_GRID_SIZE;
+                let grid_f = grid_max as f64;
+                let min_nx = fmg_js::min(bx0, bx1);
+                let min_ny = fmg_js::min(by0, by1);
+                let inv_span_nx = grid_f / fmg_js::max(1e-6, (bx1 - bx0).abs());
+                let inv_span_ny = grid_f / fmg_js::max(1e-6, (by1 - by0).abs());
+                let clamp_b = |v: f64, min_v: f64, inv_span: f64| -> u16 {
+                    let b = ((v - min_v) * inv_span).floor();
+                    if b < 0.0 { 0 } else if b >= grid_f { (grid_max - 1) as u16 } else { b as u16 }
+                };
                 let mut n = RailNodes {
                     nx: vec![0.0; cell_count],
                     ny: vec![0.0; cell_count],
                     lon: vec![0.0; cell_count],
                     lat: vec![0.0; cell_count],
+                    cell_bx: vec![0; cell_count],
+                    cell_by: vec![0; cell_count],
                 };
                 for c in 0..cell_count {
                     let s = settlement_by_cell.get(&(c as u32)).copied();
-                    let [nx, ny] = match s {
-                        Some(s) => lon_lat_to_mercator_normalized(s.lon, s.lat),
-                        None => lon_lat_to_mercator_normalized(mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64),
+                    let (clon, clat) = match s {
+                        Some(s) => (s.lon, s.lat),
+                        None => (mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64),
                     };
+                    let [nx, ny] = lon_lat_to_mercator_normalized(clon, clat);
                     n.nx[c] = nx;
                     n.ny[c] = ny;
-                    n.lon[c] = match s {
-                        Some(s) => s.lon,
-                        None => mesh.cell_lon[c] as f64,
-                    };
-                    n.lat[c] = match s {
-                        Some(s) => s.lat,
-                        None => mesh.cell_lat[c] as f64,
-                    };
+                    n.lon[c] = clon;
+                    n.lat[c] = clat;
+                    n.cell_bx[c] = clamp_b(nx, min_nx, inv_span_nx);
+                    n.cell_by[c] = clamp_b(ny, min_ny, inv_span_ny);
                 }
                 let n = Rc::new(n);
                 memo.nodes = Some(n.clone());
@@ -183,8 +186,6 @@ impl<'a> PlanWorld<'a> {
         let capital_cells: Rc<FxHashSet<u32>> = Rc::new(capitals.iter().map(|s| s.cell_id).collect());
         let total = mesh.cell_neighbor_ids.len();
         let kept_ground = memo.ground.get_or_insert_with(|| Rc::new(RefCell::new(create_half_edge_ground(total)))).clone();
-        let mut he_metrics =
-            precompute_half_edge_metrics(args.ground, state, river_threshold, args.barred.iter().copied(), Some(kept_ground));
         let mut settlement_by_id: FxHashMap<u32, &'a Settlement> = FxHashMap::default();
         for &s in ordered {
             // `new Map(entries)`: a later entry of the same id wins.
@@ -210,7 +211,26 @@ impl<'a> PlanWorld<'a> {
             .collect();
         let tunneller_polities: FxHashSet<u32> =
             state.polities.iter().filter(|p| tunneller_cultures.contains(&p.dominant_culture_id)).map(|p| p.id).collect();
-        if tech.rail_tunnels {
+        let mut he_metrics = match memo.he_metrics.take() {
+            Some(mut m) if m.filled.len() == total => {
+                crate::gen::rail::plan_memo::sync_half_edge_metrics_for_plan(
+                    &mut m,
+                    &mut memo.prev_barred,
+                    memo.plain_step_costs.as_deref_mut(),
+                    &args.barred,
+                );
+                m
+            }
+            _ => {
+                memo.prev_barred = args.barred.iter().copied().collect();
+                let mut m = precompute_half_edge_metrics(args.ground, state, river_threshold, args.barred.iter().copied(), Some(kept_ground));
+                if tech.rail_tunnels {
+                    m.on_fill = Some(TunnelOnFill::new(total, tunnel_grade, tunneller_polities.clone(), tech.rail_maturity, river_threshold));
+                }
+                m
+            }
+        };
+        if tech.rail_tunnels && he_metrics.on_fill.is_none() {
             he_metrics.on_fill =
                 Some(TunnelOnFill::new(total, tunnel_grade, tunneller_polities.clone(), tech.rail_maturity, river_threshold));
         }
@@ -227,12 +247,18 @@ impl<'a> PlanWorld<'a> {
             river_threshold,
             rail_maturity: tech.rail_maturity,
             tunneller_polities,
-            gate_steps: Default::default(),
+            gate_steps: RefCell::new(std::mem::take(&mut memo.gate_steps)),
         };
-        let rail_scratch = create_rail_search_scratch(total);
+        let rail_scratch = memo.rail_scratch.take().unwrap_or_else(|| create_rail_search_scratch(total));
         let ring_cache = memo.rings.get_or_insert_with(|| Rc::new(RingCache::default())).clone();
-        let rail_graph = PlanarRailGraphState::new(args.ground, state, nodes.clone(), capital_cells.clone(), ring_cache.clone());
-        let land_comp = compute_dry_land_components(state);
+        let rail_graph = match memo.rail_graph.take() {
+            Some(mut g) => {
+                g.reset_for_plan(capital_cells.clone());
+                g
+            }
+            None => PlanarRailGraphState::new(args.ground, state, nodes.clone(), capital_cells.clone(), ring_cache.clone()),
+        };
+        let land_comp = memo.land_comp.take().unwrap_or_else(|| compute_dry_land_components(state));
         // Straight distances between settlements, kept by id (see the TS).
         if memo.dist_of.is_none() {
             let mut dist_of: Vec<Option<&'a Settlement>> = Vec::new();
@@ -317,191 +343,5 @@ impl<'a> PlanWorld<'a> {
             }
         }
         world
-    }
-
-    /// `dist(a, b)`: straight metres between two settlements (kept by id, see the TS).
-    pub fn dist(&self, a: &Settlement, b: &Settlement) -> f64 {
-        let i = a.id as usize;
-        let j = b.id as usize;
-        let same = |k: usize, s: &Settlement| matches!(self.dist_of.get(k), Some(Some(x)) if std::ptr::eq(*x, s));
-        if !same(i, a) || !same(j, b) {
-            return haversine_meters(a.lon, a.lat, b.lon, b.lat, self.r);
-        }
-        let mut rows = self.dist_rows.borrow_mut();
-        if rows.len() <= i {
-            rows.resize(i + 1, None);
-        }
-        let row = rows[i].get_or_insert_with(|| vec![f64::NAN; self.id_span as usize]);
-        let mut m = row[j];
-        if m.is_nan() {
-            m = haversine_meters(a.lon, a.lat, b.lon, b.lat, self.r);
-            row[j] = m;
-        }
-        m
-    }
-
-    /// `find(x)` (union-find with path compression).
-    pub fn find(&mut self, x: u32) -> u32 {
-        let mut root = x;
-        while self.parent.get(&root).copied().unwrap_or(root) != root {
-            root = self.parent[&root];
-        }
-        let mut cur = x;
-        while cur != root {
-            let next = self.parent.get(&cur).copied().unwrap_or(cur);
-            self.parent.insert(cur, root);
-            cur = next;
-        }
-        root
-    }
-
-    /// `union(a, b)`.
-    pub fn union(&mut self, a: u32, b: u32) {
-        let ra = self.find(a);
-        let rb = self.find(b);
-        if ra == rb {
-            return;
-        }
-        let (keep, drop) = if ra < rb { (ra, rb) } else { (rb, ra) };
-        self.parent.insert(drop, keep);
-        if self.seed_root.contains(&drop) {
-            self.seed_root.remove(&drop);
-            self.seed_root.insert(keep);
-        }
-    }
-
-    /// `splitAtStations(path)`: the pieces of `path` between consecutive settlement cells (inclusive).
-    pub fn split_at_stations(&self, path: &[u32]) -> Vec<Vec<u32>> {
-        let mut out = Vec::new();
-        let mut start: i64 = -1;
-        for i in 0..path.len() {
-            if !self.settlement_cells.contains(&path[i]) {
-                continue;
-            }
-            if start >= 0 && i as i64 > start {
-                out.push(path[start as usize..=i].to_vec());
-            }
-            start = i as i64;
-        }
-        out
-    }
-
-    /// Same pieces as `split_at_stations`, as index ranges `(start, end)` inclusive (no copies).
-    pub fn split_ranges_at_stations(&self, path: &[u32]) -> Vec<(usize, usize)> {
-        let mut out = Vec::new();
-        let mut start: i64 = -1;
-        for i in 0..path.len() {
-            if !self.settlement_cells.contains(&path[i]) {
-                continue;
-            }
-            if start >= 0 && i as i64 > start {
-                out.push((start as usize, i));
-            }
-            start = i as i64;
-        }
-        out
-    }
-
-    /// `registerPath(path)`.
-    pub fn register_path(&mut self, path: &[u32]) {
-        for &c in path {
-            if let Some(s) = self.settlement_by_cell.get(&c).copied() {
-                self.stations.insert(s.id);
-                self.rail_graph.mark_station(c);
-            }
-        }
-        for (lo, hi) in self.split_ranges_at_stations(path) {
-            let seg = &path[lo..=hi];
-            let a = self.settlement_by_cell[&seg[0]];
-            let b = self.settlement_by_cell[&seg[seg.len() - 1]];
-            if a.id == b.id {
-                continue;
-            }
-            let key = pair_key_of(a.id, b.id);
-            if !self.chain_by_pair.contains_key(&key) {
-                let chain: Vec<u32> = if a.id < b.id { seg.to_vec() } else { seg.iter().rev().copied().collect() };
-                self.chain_by_pair.insert(key, self.chain_list.len());
-                self.chain_list.push(Chain {
-                    lo: a.id.min(b.id),
-                    hi: a.id.max(b.id),
-                    chain,
-                    meters: Cell::new(f64::NAN),
-                    bbox: Cell::new(None),
-                });
-                self.joined_of.entry(a.id).or_default().push(b.id);
-                self.joined_of.entry(b.id).or_default().push(a.id);
-            }
-            self.union(a.id, b.id);
-        }
-    }
-
-    /// `chainByPair.get(pairKeyOf(a, b))`.
-    #[inline]
-    pub fn chain_of(&self, a: u32, b: u32) -> Option<&Vec<u32>> {
-        self.chain_by_pair.get(&pair_key_of(a, b)).map(|&i| &self.chain_list[i].chain)
-    }
-
-    /// `chainByPair.clear(); chainList.length = 0; joinedOf.clear()` (planBuilt).
-    pub fn clear_chains(&mut self) {
-        self.chain_by_pair.clear();
-        self.chain_list.clear();
-        self.joined_of.clear();
-    }
-
-    /// `halfEdgeOf(u, v)`: the half-edge from `u` to its neighbour `v`, or -1.
-    #[inline]
-    pub fn half_edge_of(&self, u: u32, v: u32) -> i32 {
-        let mesh = &self.state.mesh;
-        let e = mesh.cell_neighbor_offsets[u as usize + 1];
-        let mut he = mesh.cell_neighbor_offsets[u as usize];
-        while he < e {
-            if mesh.cell_neighbor_ids[he as usize] == v {
-                return he as i32;
-            }
-            he += 1;
-        }
-        -1
-    }
-
-    /// `isNeighbour(u, v)`.
-    #[inline]
-    pub fn is_neighbour(&self, u: u32, v: u32) -> bool {
-        self.half_edge_of(u, v) >= 0
-    }
-
-    /// `tunnelMetersOfHalfEdge(u, v)`.
-    pub fn tunnel_meters_of_half_edge(&mut self, u: u32, v: u32) -> f64 {
-        let he = self.half_edge_of(u, v);
-        if he >= 0 && self.he_metrics.tunnel().is_some() && self.he_metrics.ensure(he as u32) > 0 && self.he_metrics.steep[he as usize] == 1 {
-            self.he_metrics.tunnel().unwrap().meters[he as usize] as f64
-        } else {
-            0.0
-        }
-    }
-
-    /// `tunnelCostOfStep(u, v)`.
-    pub fn tunnel_cost_of_step(&mut self, u: u32, v: u32) -> f64 {
-        let he = self.half_edge_of(u, v);
-        if he >= 0 && self.he_metrics.tunnel().is_some() && self.he_metrics.ensure(he as u32) > 0 {
-            self.he_metrics.tunnel().unwrap().cost_per_meter[he as usize] as f64
-        } else {
-            0.0
-        }
-    }
-
-    /// `tunnelRules.now !== undefined`.
-    #[inline]
-    pub fn tunnels_on(&self) -> bool {
-        self.he_metrics.tunnel().is_some()
-    }
-
-    /// `nodeNx[c]` etc.
-    #[inline]
-    pub fn node_nx(&self, c: u32) -> f64 {
-        self.nodes.nx[c as usize]
-    }
-    #[inline]
-    pub fn node_ny(&self, c: u32) -> f64 {
-        self.nodes.ny[c as usize]
     }
 }

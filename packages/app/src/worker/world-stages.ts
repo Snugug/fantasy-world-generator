@@ -26,9 +26,13 @@ export interface StageFns {
    * are planned (`generateWorld`'s option); finishing it then gives the one-go world.
    */
   generate(seed: number, params: StageGenerateParams, o?: { stopBeforeTransport?: boolean }): WorldState;
+  generateAsync?(seed: number, params: StageGenerateParams, o?: { stopBeforeTransport?: boolean }): Promise<WorldState>;
   rescale(state: WorldState, mapWidthKm: number): void;
   climate(state: WorldState, o: { climateBand: ClimateBandId; temperatureOffsetC: number }): void;
   clone(state: WorldState): WorldState;
+  /** Optional zero-copy immutable snapshot/restore (e.g. cached JSB bytes) avoiding 100ms+ `structuredClone`. */
+  snapshot?(state: WorldState): Uint8Array | undefined;
+  restore?(bytes: Uint8Array): WorldState;
 }
 
 const BASE_CLIMATE_BAND: ClimateBandId = 'temperate';
@@ -76,6 +80,11 @@ export interface BuildOptions {
    * Latitude/Regime act on the finished base.
    */
   stageTransport?: boolean;
+  /**
+   * When true and the world is a base world with no post-base stages, defers `keepStage('base')`
+   * so the caller can snapshot it after first paint instead of serializing/cloning on the hot path.
+   */
+  deferKeepLast?: boolean;
 }
 
 export interface Built {
@@ -88,7 +97,8 @@ export interface Built {
 
 interface Kept {
   key: string;
-  state: WorldState;
+  state?: WorldState;
+  snap?: Uint8Array;
 }
 
 /**
@@ -116,10 +126,10 @@ export class WorldStages {
     let resumedFrom: StageName | null;
     if (resumeAt > 0) {
       resumedFrom = route[resumeAt - 1]!.name;
-      state = this.fns.clone(this.kept.get(resumedFrom)!.state);
+      state = this.restoreStage(this.kept.get(resumedFrom)!);
     } else if (this.kept.get('base')?.key === baseKey) {
       resumedFrom = 'base';
-      state = this.fns.clone(this.kept.get('base')!.state);
+      state = this.restoreStage(this.kept.get('base')!);
     } else {
       // A new base: the stages kept are of another base, and are dropped before it is made.
       this.kept.clear();
@@ -128,6 +138,42 @@ export class WorldStages {
       state = this.fns.generate(seed, baseParams, unfinished ? { stopBeforeTransport: true } : undefined);
       if (unfinished) return { state, resumedFrom, unfinished };
       this.keepStage('base', baseKey, state);
+    }
+
+    for (const stage of route.slice(resumeAt)) {
+      stage.run(state);
+      this.keepStage(stage.name, stage.key, state);
+    }
+    return { state, resumedFrom, unfinished: false };
+  }
+
+  /** Async variant allowing `generateAsync` to overlap Rayon thread-pool boot with single-threaded `mesh`. */
+  async buildAsync(seed: number, params: StageGenerateParams, opts: BuildOptions = {}): Promise<Built> {
+    if (!this.fns.generateAsync) return this.build(seed, params, opts);
+    const { baseParams, baseKey, route } = this.routeOf(seed, params);
+
+    let resumeAt = route.length;
+    while (resumeAt > 0 && this.kept.get(route[resumeAt - 1]!.name)?.key !== route[resumeAt - 1]!.key) {
+      resumeAt -= 1;
+    }
+
+    let state: WorldState;
+    let resumedFrom: StageName | null;
+    if (resumeAt > 0) {
+      resumedFrom = route[resumeAt - 1]!.name;
+      state = this.restoreStage(this.kept.get(resumedFrom)!);
+    } else if (this.kept.get('base')?.key === baseKey) {
+      resumedFrom = 'base';
+      state = this.restoreStage(this.kept.get('base')!);
+    } else {
+      this.kept.clear();
+      resumedFrom = null;
+      const unfinished = opts.stageTransport === true && route.length === 0;
+      state = await this.fns.generateAsync(seed, baseParams, unfinished ? { stopBeforeTransport: true } : undefined);
+      if (unfinished) return { state, resumedFrom, unfinished };
+      if (!(opts.deferKeepLast === true && route.length === 0)) {
+        this.keepStage('base', baseKey, state);
+      }
     }
 
     for (const stage of route.slice(resumeAt)) {
@@ -153,7 +199,17 @@ export class WorldStages {
   }
 
   private keepStage(name: StageName, key: string, state: WorldState): void {
-    this.kept.set(name, { key, state: this.fns.clone(state) });
+    const snap = this.fns.snapshot && this.fns.restore ? this.fns.snapshot(state) : undefined;
+    if (snap) {
+      this.kept.set(name, { key, snap });
+    } else {
+      this.kept.set(name, { key, state: this.fns.clone(state) });
+    }
+  }
+
+  private restoreStage(entry: Kept): WorldState {
+    if (entry.snap && this.fns.restore) return this.fns.restore(entry.snap);
+    return this.fns.clone(entry.state!);
   }
 
   /** The base params and key of `params`, and the stages after the base, each keyed by all it depends on. */

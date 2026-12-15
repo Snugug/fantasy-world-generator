@@ -1,6 +1,16 @@
-import { GENERATION_STAGES } from '@fantasy-maps/worldgen';
+import type { GenerationStage } from '@fantasy-maps/worldgen';
 import type { LoadStage, WorkerGenerationMode } from '../worker/protocol';
 import type { StageTimings } from './persistence/slices/perf-stage-timings';
+
+// Kept inline so the main bundle does not statically pull in `@fantasy-maps/worldgen` WASM glue.
+const GENERATION_STAGES: readonly GenerationStage[] = [
+  'mesh',
+  'topology',
+  'climate-hydrology',
+  'biomes',
+  'settlements-polities',
+  'routes-economies',
+];
 
 export const STAGE_LABELS: Record<LoadStage, string> = {
   mesh: 'Laying the mesh',
@@ -8,7 +18,7 @@ export const STAGE_LABELS: Record<LoadStage, string> = {
   'climate-hydrology': 'Running climate & rivers',
   biomes: 'Painting biomes',
   'settlements-polities': 'Founding realms',
-  'routes-economies': 'Building roads & trade',
+  'routes-economies': 'Building roads, rail & trade',
   'transport-networks': 'Planning railways',
   remap: 'Reshaping the map',
   climate: 'Recomputing climate',
@@ -17,7 +27,7 @@ export const STAGE_LABELS: Record<LoadStage, string> = {
   'first-tiles': 'Drawing the map',
 };
 
-const TAIL_STAGES: LoadStage[] = ['tile-pipeline', 'spatial-index', 'first-tiles'];
+const TAIL_STAGES: LoadStage[] = ['tile-pipeline', 'first-tiles'];
 
 export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
   const head: LoadStage[] =
@@ -29,25 +39,22 @@ export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
   return [...head, ...TAIL_STAGES];
 }
 
-// Measured (ms) on cold loads of the default 32k-cell world, production build, desktop Chrome.
-// routes-economies (roads and sea lanes only), tile-pipeline and spatial-index: one cold load on
-// 2026-11-24 with the staged reveal; first-tiles: mean of two cold loads that day (TODO.md). The rest: medians of five cold loads
-// (docs/perf/2026-11-16-load-audit.md); climate/remap: medians of in-app edits.
+// Measured (ms) on unloaded cold single-pass loads of the default 32k-cell world, production build,
+// desktop Chrome with multi-threaded Rayon WASM (COOP/COEP crossOriginIsolated).
+// `spatial-index` is built lazily on demand after initial tiles paint and is omitted from TAIL_STAGES.
 export const DEFAULT_STAGE_WEIGHTS_MS: Record<LoadStage, number> = {
-  mesh: 223,
-  topology: 212,
-  'climate-hydrology': 850,
-  biomes: 11,
-  'settlements-polities': 68,
-  // Roads and sea lanes only: the map is shown before rail is planned (transport-networks, below).
-  'routes-economies': 1750,
-  // Not part of the loading overlay: planned after the map is shown.
-  'transport-networks': 5000,
+  mesh: 105,
+  topology: 125,
+  'climate-hydrology': 580,
+  biomes: 2,
+  'settlements-polities': 90,
+  'routes-economies': 3100,
+  'transport-networks': 1800,
   remap: 29,
   climate: 96,
-  'tile-pipeline': 410,
-  'spatial-index': 85,
-  'first-tiles': 1100,
+  'tile-pipeline': 115,
+  'spatial-index': 1,
+  'first-tiles': 470,
 };
 
 // Round to the nearest power-of-two thousand (1k, 2k, 4k, ... 32k, 64k).

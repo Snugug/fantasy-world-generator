@@ -1,26 +1,22 @@
 //! Main-stem river evolution stage: drainage-order sorting, pure tributary discharge,
-//! two-scale non-periodic HK meandering with uniform resampling, acute tangential confluences,
-//! and handoff (with live `RiverSpatialGrid` and mutable `TerrainGround`) to `step3_finalize`.
+//! deterministic wave-parallel two-scale non-periodic HK meandering with uniform resampling,
+//! acute tangential confluences, and handoff to `step3_finalize`.
 
 use super::cell_runoff::HydrologyCellRunoff;
-use super::confluence_join::attach_acute_confluence;
 use super::fractal_displace_chain::{SYLLABLES_A, SYLLABLES_B};
+use super::hydro_static::HydroStaticData;
 use super::major_basins::HydrologyMajorBasins;
-use super::meander_evolution::{
-    compute_river_slopes_and_widths, refine_adaptive, relax_valley_axis, resample_river_uniform, run_hk_meander_stage,
-};
-use super::meander_resample::offset_spring_from_cell_center;
-use super::outlets_and_banks::classify_river_mouth;
 use super::river_grid::RiverSpatialGrid;
-use super::sanitize_river_polyline::{clean_river_cell_chain, sanitize_river_polyline};
+use super::step3_evolve::{
+    compute_chain_bbox, run_evolution_wave, try_prepare_task, EvolvedRiverOutput, PaddedBbox, RiverTask,
+};
 use super::step3_finalize::{finalize_evolved_rivers, EvolvedMainStem};
-use super::step3_trace::{rank_river_sources, trace_river_cell_chain};
+use super::step3_trace::rank_river_sources;
 use super::terrain_surface::HydroSurface;
-use crate::core::{compute_river_width_meters, haversine_meters, River, RiverMouthKind, WorldState};
-use crate::gen::spline::Point2D;
+use crate::core::{River, RiverMouthKind, WorldState};
 use crate::gen::terrain_ground::TerrainGround;
 use fmg_js::jsb::Float32Array;
-use fmg_js::{fround, max};
+use rustc_hash::FxHashSet;
 
 /// Synthesizes realistic meandering, branching, deltaic, estuarine, and waterfall rivers.
 /// Assumes `state.waterbodies` and initial `state.landmass_polygons` are already extracted.
@@ -30,256 +26,197 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
 
     let source_ranks = rank_river_sources(state, mb, cr);
 
-    let mut grid = RiverSpatialGrid::new(&state.meta.bounds, 64, 48);
+    let mut grid = RiverSpatialGrid::new(&state.meta.bounds, 256, 192);
     let mut pending_deltas: Vec<(usize, i32)> = Vec::new();
     let river_nav_threshold = 22.0;
     let mut evolved: Vec<EvolvedMainStem> = Vec::new();
 
+    let hydro_static = HydroStaticData::new(state, &cr.downhill, mb.hydro_seed);
     {
-        let surf = HydroSurface::new(state, &tg, &mb.filled, &cr.downhill, mb.hydro_seed);
-        let mesh = &state.mesh;
-        let cells = &state.cells;
+        let surf = HydroSurface::from_static(state, &tg, &mb.filled, &cr.downhill, &hydro_static);
+        let pad_m = surf.avg_cell_spacing_m * 1.65 + 1500.0;
+        let total_ranks = source_ranks.len();
+        let mut ready: Vec<Option<(Option<EvolvedRiverOutput>, Vec<usize>, PaddedBbox)>> =
+            (0..total_ranks).map(|_| None).collect();
+        let mut task_cache: Vec<Option<(RiverTask, PaddedBbox)>> = (0..total_ranks).map(|_| None).collect();
+        let mut barrier_cells: FxHashSet<usize> = FxHashSet::default();
+        let mut barrier_bboxes: Vec<PaddedBbox> = Vec::new();
+        let mut cursor = 0usize;
 
-        for (src, _, _, _) in source_ranks {
-            if cells.waterbody_id[src] != -1 || (cells.elevation_meters[src] as f64) < 0.0 {
-                continue;
-            }
-            let src_lake_wid = cr.lake_outlet_wid.get(&src).copied();
-            if cr.cell_owner_river_id[src] != 0 && src_lake_wid.is_none() {
-                continue;
-            }
-            let traced = trace_river_cell_chain(state, cr, src, n);
-            let mouth_wid = traced.mouth_wid;
-            let terminal_pt = traced.terminal_pt;
-            let terminal_flux = traced.terminal_flux;
-            let hit_confluence = traced.hit_confluence;
-            let candidate_parent_id = traced.candidate_parent_id;
-            let confluence_approx_target = traced.confluence_approx_target;
-
-            let chain = clean_river_cell_chain(mesh, &traced.raw_chain, &cr.in_river_count);
-            let source_lake_wid = chain.first().and_then(|c0| cr.lake_outlet_wid.get(c0).copied());
-            let is_lake_outlet = source_lake_wid.is_some();
-            // Reject dry-sink stubs that reached neither a waterbody nor an owned parent river.
-            if mouth_wid == -1 && !hit_confluence {
-                continue;
-            }
-            let min_cells = if mouth_wid >= 1 || is_lake_outlet { 1 } else { 2 };
-            if chain.len() < min_cells || (chain.len() < 2 && terminal_pt.is_none() && !is_lake_outlet) {
-                continue;
-            }
-            let mut valley_pts: Vec<Point2D> = Vec::with_capacity(chain.len() + 2);
-            let mut valley_hints: Vec<usize> = Vec::with_capacity(chain.len() + 2);
-            let mut valley_flux: Vec<f64> = Vec::with_capacity(chain.len() + 2);
-            let mut run_q = 0.0;
-
-            if let Some(lake_wid) = source_lake_wid {
-                run_q = cells.runoff_flux[chain[0]] as f64;
-                let c0_pt = [mesh.cell_lon[chain[0]] as f64, mesh.cell_lat[chain[0]] as f64];
-                let sill_pt = cr.lake_outlet_start_pt.get(&chain[0]).copied().unwrap_or(c0_pt);
-                let lake_shore = surf
-                    .find_coastline_crossing(c0_pt, sill_pt, lake_wid)
-                    .map(|(p, _, _)| p)
-                    .unwrap_or(sill_pt);
-                valley_pts.push(lake_shore);
-                valley_hints.push(chain[0]);
-                valley_flux.push(run_q);
-            }
-            for (ci_idx, &cid) in chain.iter().enumerate() {
-                run_q = max(run_q, cells.runoff_flux[cid] as f64);
-                let mut pt = [mesh.cell_lon[cid] as f64, mesh.cell_lat[cid] as f64];
-                if ci_idx == 0 && !is_lake_outlet {
-                    pt = offset_spring_from_cell_center(&surf, cid, chain.get(1).copied());
-                }
-                valley_pts.push(pt);
-                valley_hints.push(cid);
-                valley_flux.push(run_q);
-            }
-            if let Some(tp) = terminal_pt {
-                run_q = max(run_q, terminal_flux);
-                valley_pts.push(tp);
-                valley_hints.push(*chain.last().unwrap());
-                valley_flux.push(run_q);
-            }
-            if valley_pts.len() < 2 {
-                continue;
-            }
-
-            let h_source = surf.sample_elev(valley_pts[0][0], valley_pts[0][1]);
-            relax_valley_axis(&surf, &mut valley_pts, &valley_hints, h_source);
-
-            let is_ocean_mouth = mouth_wid == 0;
-            let macro_ds = (surf.avg_cell_spacing_m * 0.16).clamp(1150.0, 2200.0);
-            let (mut pts, mut flux) = resample_river_uniform(&surf, &valley_pts, &valley_flux, macro_ds, 800);
-            super::meander_evolution::smooth_centerline_dry(&surf, &mut pts, 4, 0.32);
-            let valley_axis_a = pts.clone();
-            let valley_elev_a = monotonic_valley_elev(&surf, &valley_axis_a);
-            // Coarse macro HK pass: NEVER capture oxbows (eliminates coarse pretzel/coastal oxbows!).
-            let _ = run_hk_meander_stage(
-                &surf,
-                &grid,
-                &mut pts,
-                &mut flux,
-                &valley_axis_a,
-                &valley_elev_a,
-                h_source,
-                is_lake_outlet,
-                is_ocean_mouth,
-                false,
-                32,
-                (macro_ds * 1.7).max(3000.0),
-                23.0,
-                1.05,
-                Some(macro_ds),
-            );
-
-            let (mut pts, mut flux) = refine_adaptive(&surf, &pts, &flux);
-            let valley_axis_b = pts.clone();
-            let valley_elev_b = monotonic_valley_elev(&surf, &valley_axis_b);
-            let avg_q = flux.iter().sum::<f64>() / flux.len().max(1) as f64;
-            let avg_w = compute_river_width_meters(avg_q, surf.map_width_km);
-            let fine_ds = (avg_w * 2.4).clamp(280.0, 520.0);
-            let fine_decay = (avg_w * 5.2).clamp(700.0, 1400.0);
-            let excised_oxbows = run_hk_meander_stage(
-                &surf,
-                &grid,
-                &mut pts,
-                &mut flux,
-                &valley_axis_b,
-                &valley_elev_b,
-                h_source,
-                is_lake_outlet,
-                is_ocean_mouth,
-                true,
-                22,
-                fine_decay,
-                16.0,
-                1.10,
-                Some(fine_ds),
-            );
-
-            let mut parent_river_id = None;
-            let mut confluence_vertex_index = None;
-            if hit_confluence {
-                let approx = confluence_approx_target.unwrap_or_else(|| *pts.last().unwrap());
-                if let Some(conf) =
-                    attach_acute_confluence(&surf, &grid, &cr.rivers, &mut pts, &mut flux, approx, candidate_parent_id)
-                {
-                    parent_river_id = Some(conf.parent_river_id);
-                    confluence_vertex_index = Some(conf.confluence_vertex_index);
+        while cursor < total_ranks {
+            // 1. Commit any contiguous already-evolved prefix in exact `source_ranks` order.
+            while cursor < total_ranks {
+                let Some((out_opt, _, _)) = ready[cursor].take() else { break };
+                cursor += 1;
+                if let Some(out) = out_opt {
+                    commit_evolved_river(
+                        out,
+                        &mut mb.rng,
+                        &mut cr.next_river_id,
+                        &mut cr.cell_owner_river_id,
+                        &mut cr.rivers,
+                        &mut grid,
+                        &mut pending_deltas,
+                        &mut evolved,
+                    );
                 }
             }
-            // Hard contract: NEVER emit an orphan confluence (`mouth_wid == -1 && parent_river_id.is_none()`)!
-            if mouth_wid == -1 && parent_river_id.is_none() {
-                continue;
+            if cursor >= total_ranks {
+                break;
             }
 
-            let mut raw_coords = Vec::with_capacity(pts.len() * 2);
-            for p in &pts {
-                raw_coords.push(fround(p[0]));
-                raw_coords.push(fround(p[1]));
-            }
-            let sanitized = sanitize_river_polyline(mesh, cells, &raw_coords, &flux, chain[0]);
-            if sanitized.discharges.len() < 5 {
-                continue;
-            }
-            let mut path_len_m = 0.0;
-            let mut k = 0usize;
-            while k + 3 < sanitized.coords.len() {
-                path_len_m += haversine_meters(
-                    sanitized.coords[k],
-                    sanitized.coords[k + 1],
-                    sanitized.coords[k + 2],
-                    sanitized.coords[k + 3],
-                    state.meta.planet_radius_meters,
+            // Helper: get cached task for `k` if none of its raw_chain cells were newly claimed, else trace once.
+            let get_or_trace = |k: usize,
+                                cache: &mut [Option<(RiverTask, PaddedBbox)>],
+                                cr_ref: &HydrologyCellRunoff|
+             -> Option<(RiverTask, PaddedBbox)> {
+                if let Some((t, b)) = cache[k].take() {
+                    let src = source_ranks[k].0;
+                    let src_ok = cr_ref.cell_owner_river_id[src] == 0 || cr_ref.lake_outlet_wid.contains_key(&src);
+                    let chain_clean = src_ok && t.traced.raw_chain.iter().all(|&c| cr_ref.cell_owner_river_id[c] == 0);
+                    if chain_clean {
+                        return Some((t, b));
+                    }
+                }
+                let t = try_prepare_task(state, cr_ref, k, source_ranks[k].0, n)?;
+                let b = compute_chain_bbox(
+                    &surf,
+                    &t.traced.raw_chain,
+                    t.traced.terminal_pt,
+                    t.traced.confluence_approx_target,
+                    pad_m,
                 );
-                k += 2;
-            }
-            let min_len_m = if is_lake_outlet {
-                1200.0
-            } else if mouth_wid >= 1 {
-                2200.0
-            } else {
-                5000.0
-            };
-            if path_len_m < min_len_m {
-                continue;
-            }
-
-            let clean_pts: Vec<Point2D> = (0..sanitized.discharges.len())
-                .map(|j| [sanitized.coords[j * 2], sanitized.coords[j * 2 + 1]])
-                .collect();
-            let clean_flux = sanitized.discharges;
-            let (_, slopes, widths) = compute_river_slopes_and_widths(&surf, &clean_pts, &clean_flux, is_lake_outlet);
-            let mouth_kind = if hit_confluence {
-                RiverMouthKind::Confluence
-            } else {
-                classify_river_mouth(&surf, &clean_pts, &clean_flux, mouth_wid)
+                Some((t, b))
             };
 
-            let id = cr.next_river_id;
-            cr.next_river_id += 1;
-            let a = *mb.rng.pick(SYLLABLES_A);
-            let b = *mb.rng.pick(SYLLABLES_B);
-            let name = format!("{a}{b} River");
+            // 2. Skip any immediate `cursor` sources that fail pre-checks before forming a wave.
+            let mut first_pair: Option<(RiverTask, PaddedBbox)> = None;
+            while cursor < total_ranks {
+                if ready[cursor].is_some() {
+                    break;
+                }
+                if let Some(pair) = get_or_trace(cursor, &mut task_cache, cr) {
+                    first_pair = Some(pair);
+                    break;
+                }
+                cursor += 1;
+            }
+            let Some((first, first_bbox)) = first_pair else { continue };
 
-            // Commit atomic cell ownership ONLY AFTER river passes ALL acceptance checks!
-            for &cid in &chain {
-                if cr.cell_owner_river_id[cid] == 0 {
-                    cr.cell_owner_river_id[cid] = id;
+            // 3. Collect a wave of spatially- and cell-disjoint river tasks for parallel evolution.
+            barrier_cells.clear();
+            barrier_bboxes.clear();
+            for &c in &first.traced.raw_chain {
+                barrier_cells.insert(c);
+            }
+            barrier_bboxes.push(first_bbox);
+
+            let mut wave: Vec<RiverTask> = Vec::with_capacity(16);
+            let mut wave_meta: Vec<(usize, Vec<usize>, PaddedBbox)> = Vec::with_capacity(16);
+            wave_meta.push((first.rank_idx, first.traced.raw_chain.clone(), first_bbox));
+            wave.push(first);
+
+            let mut blocked_valid = 0usize;
+            for k in (cursor + 1)..total_ranks {
+                if wave.len() >= 16 || blocked_valid >= 96 {
+                    break;
+                }
+                if let Some((_, ref r_chain, r_bbox)) = ready[k] {
+                    for &c in r_chain {
+                        barrier_cells.insert(c);
+                    }
+                    barrier_bboxes.push(r_bbox);
+                    blocked_valid += 1;
+                    continue;
+                }
+                let Some((task, bbox)) = get_or_trace(k, &mut task_cache, cr) else { continue };
+                let cell_hit = task.traced.raw_chain.iter().any(|c| barrier_cells.contains(c));
+                let bbox_hit = !cell_hit && barrier_bboxes.iter().any(|b| b.overlaps(&bbox));
+                for &c in &task.traced.raw_chain {
+                    barrier_cells.insert(c);
+                }
+                barrier_bboxes.push(bbox);
+                if !cell_hit && !bbox_hit {
+                    wave_meta.push((task.rank_idx, task.traced.raw_chain.clone(), bbox));
+                    wave.push(task);
+                } else {
+                    task_cache[k] = Some((task, bbox));
+                    blocked_valid += 1;
                 }
             }
-            let r_idx = cr.rivers.len();
-            grid.insert_polyline(r_idx, &clean_pts);
 
-            cr.rivers.push(River {
-                id,
-                name: name.clone(),
-                coordinates: Float32Array::from(sanitized.coords.iter().map(|&v| v as f32).collect::<Vec<_>>()),
-                discharge_at_vertex: Float32Array::from(clean_flux.iter().map(|&v| v as f32).collect::<Vec<_>>()),
-                width_meters_at_vertex: Some(Float32Array::from(widths.iter().map(|&v| v as f32).collect::<Vec<_>>())),
-                mouth_blend_at_vertex: None,
-                mouth_waterbody_id: mouth_wid,
-                mouth_kind: Some(mouth_kind),
-                mouth_opening_span: None,
-                source_lake_waterbody_id: source_lake_wid.map(|w| w as u32),
-                source_opening_span: None,
-                parent_river_id,
-                confluence_vertex_index,
-                channels: None,
-                water_polygons: None,
-                pinned: false,
-            });
-            if mouth_kind == RiverMouthKind::Delta && mouth_wid == 0 {
-                pending_deltas.push((evolved.len(), mouth_wid));
+            // 4. Evolve all disjoint tasks in the wave concurrently against read-only `grid`/`cr.rivers`.
+            let results = run_evolution_wave(state, &surf, &grid, &cr.rivers, &cr.lake_outlet_start_pt, wave);
+            for ((idx, out_opt), (m_idx, raw_chain, bbox)) in results.into_iter().zip(wave_meta) {
+                debug_assert_eq!(idx, m_idx);
+                ready[idx] = Some((out_opt, raw_chain, bbox));
             }
-            evolved.push(EvolvedMainStem {
-                id,
-                name,
-                pts: clean_pts,
-                flux: clean_flux,
-                widths,
-                slopes,
-                source_lake_wid,
-                mouth_wid,
-                mouth_kind,
-                parent_river_id,
-                confluence_vertex_index,
-                confluence_approx_target,
-                excised_oxbows,
-            });
         }
     }
 
-    finalize_evolved_rivers(state, &mut tg, mb, cr, evolved, &pending_deltas, river_nav_threshold);
+    finalize_evolved_rivers(state, &mut tg, &hydro_static, mb, cr, evolved, &pending_deltas, river_nav_threshold);
 }
 
-fn monotonic_valley_elev(surf: &HydroSurface<'_>, axis: &[Point2D]) -> Vec<f64> {
-    let mut out = Vec::with_capacity(axis.len());
-    let mut run_min = f64::INFINITY;
-    for &p in axis {
-        let h = surf.sample_elev(p[0], p[1]);
-        run_min = run_min.min(h);
-        out.push(run_min);
+#[allow(clippy::too_many_arguments)]
+fn commit_evolved_river(
+    out: EvolvedRiverOutput,
+    rng: &mut crate::core::Prng,
+    next_river_id: &mut u32,
+    cell_owner_river_id: &mut [u32],
+    rivers: &mut Vec<River>,
+    grid: &mut RiverSpatialGrid,
+    pending_deltas: &mut Vec<(usize, i32)>,
+    evolved: &mut Vec<EvolvedMainStem>,
+) {
+    let id = *next_river_id;
+    *next_river_id += 1;
+    let a = *rng.pick(SYLLABLES_A);
+    let b = *rng.pick(SYLLABLES_B);
+    let name = format!("{a}{b} River");
+
+    // Commit atomic cell ownership ONLY AFTER river passes ALL acceptance checks!
+    for &cid in &out.chain {
+        if cell_owner_river_id[cid] == 0 {
+            cell_owner_river_id[cid] = id;
+        }
     }
-    out
+    let r_idx = rivers.len();
+    grid.insert_polyline(r_idx, &out.clean_pts);
+
+    rivers.push(River {
+        id,
+        name: name.clone(),
+        coordinates: Float32Array::from(out.sanitized_coords.iter().map(|&v| v as f32).collect::<Vec<_>>()),
+        discharge_at_vertex: Float32Array::from(out.clean_flux.iter().map(|&v| v as f32).collect::<Vec<_>>()),
+        width_meters_at_vertex: Some(Float32Array::from(out.widths.iter().map(|&v| v as f32).collect::<Vec<_>>())),
+        mouth_blend_at_vertex: None,
+        mouth_waterbody_id: out.mouth_wid,
+        mouth_kind: Some(out.mouth_kind),
+        mouth_opening_span: None,
+        source_lake_waterbody_id: out.source_lake_wid.map(|w| w as u32),
+        source_opening_span: None,
+        parent_river_id: out.parent_river_id,
+        confluence_vertex_index: out.confluence_vertex_index,
+        channels: None,
+        water_polygons: None,
+        pinned: false,
+    });
+    if out.mouth_kind == RiverMouthKind::Delta && out.mouth_wid == 0 {
+        pending_deltas.push((evolved.len(), out.mouth_wid));
+    }
+    evolved.push(EvolvedMainStem {
+        id,
+        name,
+        pts: out.clean_pts,
+        flux: out.clean_flux,
+        widths: out.widths,
+        slopes: out.slopes,
+        source_lake_wid: out.source_lake_wid,
+        mouth_wid: out.mouth_wid,
+        mouth_kind: out.mouth_kind,
+        parent_river_id: out.parent_river_id,
+        confluence_vertex_index: out.confluence_vertex_index,
+        confluence_approx_target: out.confluence_approx_target,
+        excised_oxbows: out.excised_oxbows,
+    });
 }

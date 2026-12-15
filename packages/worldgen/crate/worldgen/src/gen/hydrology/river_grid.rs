@@ -25,6 +25,7 @@ pub struct RiverSpatialGrid {
     inv_dy: f64,
     cols: usize,
     rows: usize,
+    has_any: bool,
     buckets: Vec<Vec<RiverSegmentRef>>,
 }
 
@@ -41,6 +42,7 @@ impl RiverSpatialGrid {
             inv_dy: rows as f64 / span_lat,
             cols,
             rows,
+            has_any: false,
             buckets: vec![Vec::new(); cols * rows],
         }
     }
@@ -63,6 +65,9 @@ impl RiverSpatialGrid {
     }
 
     fn insert_polyline_tagged(&mut self, river_idx: usize, pts: &[Point2D], is_main_stem: bool) {
+        if pts.len() >= 2 {
+            self.has_any = true;
+        }
         for i in 0..pts.len().saturating_sub(1) {
             let p0 = pts[i];
             let p1 = pts[i + 1];
@@ -178,17 +183,38 @@ impl RiverSpatialGrid {
     /// Exact minimum point-to-segment distance from `p` to ANY registered river/channel segment
     /// within `max_dist_m` (returns `f64::INFINITY` if none within `max_dist_m`).
     pub fn min_dist_to_any_segment(&self, surf: &HydroSurface<'_>, p: Point2D, max_dist_m: f64) -> f64 {
-        let d_lon = max_dist_m / surf.m_per_deg_lon(p[1]);
-        let d_lat = max_dist_m / surf.m_per_deg_lat;
+        let m_lon = surf.m_per_deg_lon(p[1]);
+        let m_lat = surf.m_per_deg_lat;
+        let d_lon = (max_dist_m / m_lon) * 1.05;
+        let d_lat = (max_dist_m / m_lat) * 1.05;
         let (x0, x1, y0, y1) = self.cell_range([p[0] - d_lon, p[1] - d_lat], [p[0] + d_lon, p[1] + d_lat]);
         let mut best = f64::INFINITY;
+        let mut bound_sq = (max_dist_m * 1.05) * (max_dist_m * 1.05);
         for gy in y0..=y1 {
             for gx in x0..=x1 {
                 for &seg in &self.buckets[gy * self.cols + gx] {
+                    // Cheap bbox reject in degrees before closest-point math.
+                    let smin_x = seg.p0[0].min(seg.p1[0]);
+                    let smax_x = seg.p0[0].max(seg.p1[0]);
+                    if p[0] + d_lon < smin_x || p[0] - d_lon > smax_x {
+                        continue;
+                    }
+                    let smin_y = seg.p0[1].min(seg.p1[1]);
+                    let smax_y = seg.p0[1].max(seg.p1[1]);
+                    if p[1] + d_lat < smin_y || p[1] - d_lat > smax_y {
+                        continue;
+                    }
                     let q = closest_point_on_segment(p, seg.p0, seg.p1);
+                    let dx = (q[0] - p[0]) * m_lon;
+                    let dy = (q[1] - p[1]) * m_lat;
+                    if dx * dx + dy * dy > bound_sq {
+                        continue;
+                    }
                     let d = surf.dist_m(p, q);
                     if d < best {
                         best = d;
+                        let b = d * 1.05;
+                        bound_sq = b * b;
                     }
                 }
             }
@@ -214,8 +240,15 @@ impl RiverSpatialGrid {
         min_dist_m: f64,
         ignore_river: Option<usize>,
     ) -> bool {
-        let d_lon = min_dist_m / surf.m_per_deg_lon(p[1]);
-        let d_lat = min_dist_m / surf.m_per_deg_lat;
+        if !self.has_any {
+            return false;
+        }
+        let m_lon = surf.m_per_deg_lon(p[1]);
+        let m_lat = surf.m_per_deg_lat;
+        let d_lon = (min_dist_m / m_lon) * 1.05;
+        let d_lat = (min_dist_m / m_lat) * 1.05;
+        let upper_sq = (min_dist_m * 1.05) * (min_dist_m * 1.05);
+        let lower_sq = (min_dist_m * 0.95) * (min_dist_m * 0.95);
         let (x0, x1, y0, y1) = self.cell_range([p[0] - d_lon, p[1] - d_lat], [p[0] + d_lon, p[1] + d_lat]);
         for gy in y0..=y1 {
             for gx in x0..=x1 {
@@ -223,8 +256,24 @@ impl RiverSpatialGrid {
                     if ignore_river == Some(seg.river_idx) {
                         continue;
                     }
+                    let smin_x = seg.p0[0].min(seg.p1[0]);
+                    let smax_x = seg.p0[0].max(seg.p1[0]);
+                    if p[0] + d_lon < smin_x || p[0] - d_lon > smax_x {
+                        continue;
+                    }
+                    let smin_y = seg.p0[1].min(seg.p1[1]);
+                    let smax_y = seg.p0[1].max(seg.p1[1]);
+                    if p[1] + d_lat < smin_y || p[1] - d_lat > smax_y {
+                        continue;
+                    }
                     let pt = closest_point_on_segment(p, seg.p0, seg.p1);
-                    if surf.dist_m(p, pt) < min_dist_m {
+                    let dx = (pt[0] - p[0]) * m_lon;
+                    let dy = (pt[1] - p[1]) * m_lat;
+                    let d2 = dx * dx + dy * dy;
+                    if d2 < lower_sq {
+                        return true;
+                    }
+                    if d2 <= upper_sq && surf.dist_m(p, pt) < min_dist_m {
                         return true;
                     }
                 }

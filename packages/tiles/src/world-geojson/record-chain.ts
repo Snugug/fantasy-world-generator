@@ -17,7 +17,7 @@ export interface DirectedHalfChain {
 export function extractSmoothedRegionGraphRecordChain(args: ExtractSmoothedRegionGraphArgs) {
   const { layerSeed, regionOfCell, state, topo } = args;
   const { cells } = state;
-  const { vStride, halfEdgeOwner, undirectedPairs, dispLon, dispLat, onMapBound } = topo;
+  const { edgeCount, edgeU, edgeV, edgeLeft, edgeRight, dispLon, dispLat, onMapBound } = topo;
   const edges: BoundaryEdge[] = [];
   const adj = new Map<number, number[]>();
   const addAdj = (vid: number, eIdx: number): void => {
@@ -25,13 +25,14 @@ export function extractSmoothedRegionGraphRecordChain(args: ExtractSmoothedRegio
     if (list) list.push(eIdx);
     else adj.set(vid, [eIdx]);
   };
-  for (let i = 0; i < undirectedPairs.length; i++) {
-    const [uMin, uMax] = undirectedPairs[i]!;
-    const cLeft = halfEdgeOwner.get(uMin * vStride + uMax) ?? -1;
-    const cRight = halfEdgeOwner.get(uMax * vStride + uMin) ?? -1;
+  for (let i = 0; i < edgeCount; i++) {
+    const cLeft = edgeLeft[i]!;
+    const cRight = edgeRight[i]!;
     const regL = cLeft >= 0 ? regionOfCell(cLeft) : 0;
     const regR = cRight >= 0 ? regionOfCell(cRight) : 0;
     if (regL === regR) continue;
+    const uMin = edgeU[i]!;
+    const uMax = edgeV[i]!;
 
     const dryL = cLeft >= 0 && cells.elevationMeters[cLeft]! >= 0 && cells.waterbodyId[cLeft] === -1;
     const dryR =

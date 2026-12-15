@@ -10,6 +10,7 @@ use super::confluence_hydraulics::{
     project_confluence_targets, reconcile_freshwater_lakes, topological_order_stems,
 };
 use super::confluence_join::attach_acute_confluence_to_parent;
+use super::hydro_static::HydroStaticData;
 use super::major_basins::HydrologyMajorBasins;
 use super::meander_resample::compute_slopes_and_widths_capped;
 use super::outlets_and_banks::build_outlets_and_trunk_polygons;
@@ -51,6 +52,7 @@ pub struct EvolvedMainStem {
 pub fn finalize_evolved_rivers(
     state: &mut WorldState,
     tg: &mut TerrainGround,
+    hydro_static: &HydroStaticData,
     mb: &mut HydrologyMajorBasins,
     cr: &mut HydrologyCellRunoff,
     evolved: Vec<EvolvedMainStem>,
@@ -68,7 +70,7 @@ pub fn finalize_evolved_rivers(
     let mut pending_oxbows: Vec<PendingOxbows> = Vec::new();
 
     // Brand-new empty spatial grid: ONLY finalized stems & channels are inserted after finalization!
-    let mut finalized_grid = RiverSpatialGrid::new(&state.meta.bounds, 64, 48);
+    let mut finalized_grid = RiverSpatialGrid::new(&state.meta.bounds, 256, 192);
     for pi in 0..pinned_offset {
         let ppts = unpack_river_pts(&cr.rivers[pi]);
         finalized_grid.insert_polyline(pi, &ppts);
@@ -76,7 +78,7 @@ pub fn finalize_evolved_rivers(
     }
 
     {
-        let surf = HydroSurface::new(state, tg, &mb.filled, &cr.downhill, mb.hydro_seed);
+        let surf = HydroSurface::from_static(state, tg, &mb.filled, &cr.downhill, hydro_static);
         for ev in &evolved {
             let (first_c, all_c) = collect_parent_confluence_verts(&surf, ev, &evolved);
             if let Some(fc) = first_c {
@@ -291,12 +293,12 @@ pub fn finalize_evolved_rivers(
     // Phase 6c: Reconcile FreshwaterLake waterbodies (100% must have >= 1 finalized outlet river).
     reconcile_freshwater_lakes(&mut state.waterbodies, &cr.rivers);
 
-    // Phase 7: Multi-pass topological valley incision across ALL stems + channels + `forget_ground(tg)`!
-    incise_all_river_valleys(state, tg, &cr.rivers);
+    // Phase 7: Multi-pass topological valley incision across ALL stems + channels with incremental ground refresh!
+    incise_all_river_valleys(state, tg, hydro_static, &cr.rivers);
 
-    // Phase 8: Continuous incised-profile 4-regime waterfall detection on rebuilt `TerrainGround`.
+    // Phase 8: Continuous incised-profile 4-regime waterfall detection on incrementally refreshed `TerrainGround`.
     let waterfalls = {
-        let surf = HydroSurface::new(state, tg, &mb.filled, &cr.downhill, mb.hydro_seed);
+        let surf = HydroSurface::from_static(state, tg, &mb.filled, &cr.downhill, hydro_static);
         detect_waterfalls(&surf, &cr.rivers)
     };
     state.set_waterfalls(waterfalls);

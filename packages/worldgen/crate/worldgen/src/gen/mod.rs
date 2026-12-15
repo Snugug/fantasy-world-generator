@@ -40,6 +40,7 @@ pub mod voronoi_geom;
 pub mod bulk_exporters;
 pub mod rail_drawn_journeys;
 pub mod rail_economics;
+pub mod rail_economics_costs;
 pub mod rail_ground;
 pub mod rail_lay;
 pub mod rail_service_levels;

@@ -2,33 +2,10 @@ import {
   computeRiverWidthMeters,
   type WorldState,
 } from '@fantasy-maps/core';
+import { getYStripFlatRing, type YStripFlatRing } from '../y-strip-ring.js';
 import { flatCoordsToLine, type Point2D } from './group-rings-into-polygons.js';
 
 export { buildWaterfallFeatures } from './emit-waterfalls.js';
-
-interface WaterPolyBox {
-  ring: Float32Array;
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-}
-
-function pointInFlatRing(x: number, y: number, ring: Float32Array): boolean {
-  const n = ring.length >> 1;
-  if (n < 3) return false;
-  let inside = false;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const xi = ring[i * 2]!;
-    const yi = ring[i * 2 + 1]!;
-    const xj = ring[j * 2]!;
-    const yj = ring[j * 2 + 1]!;
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-18) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
 
 /**
  * Emits tapered river centerline reaches (main stems + secondary channels) carrying physical
@@ -57,7 +34,7 @@ export function buildRiverLineFeatures(state: WorldState): GeoJSON.Feature[] {
     widths: Float32Array | undefined,
     blends: Float32Array | undefined,
     mouthWid: number,
-    waterPolyBoxes: readonly WaterPolyBox[],
+    waterPolyBoxes: readonly YStripFlatRing[],
     reachStep: number,
     isSecondaryChannel: boolean,
   ) => {
@@ -94,8 +71,7 @@ export function buildRiverLineFeatures(state: WorldState): GeoJSON.Feature[] {
       const mx = (a[0] + b[0]) * 0.5;
       const my = (a[1] + b[1]) * 0.5;
       for (const box of waterPolyBoxes) {
-        if (mx < box.minX || mx > box.maxX || my < box.minY || my > box.maxY) continue;
-        if (pointInFlatRing(mx, my, box.ring)) return true;
+        if (box.contains(mx, my)) return true;
       }
       return false;
     };
@@ -191,22 +167,10 @@ export function buildRiverLineFeatures(state: WorldState): GeoJSON.Feature[] {
   for (const r of state.rivers) {
     // Include ALL RiverWaterPolygons (both island-free trunks/braids AND island-bearing polygons)
     // so `rivers` fades out everywhere `river-water` polygons provide exact bank geometry.
-    const waterPolyBoxes: WaterPolyBox[] = [];
+    const waterPolyBoxes: YStripFlatRing[] = [];
     for (const poly of r.waterPolygons ?? []) {
-      if (poly.outerRing.length < 6) continue;
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (let k = 0; k + 1 < poly.outerRing.length; k += 2) {
-        const x = poly.outerRing[k]!;
-        const y = poly.outerRing[k + 1]!;
-        if (x < minX) minX = x;
-        if (y < minY) minY = y;
-        if (x > maxX) maxX = x;
-        if (y > maxY) maxY = y;
-      }
-      waterPolyBoxes.push({ ring: poly.outerRing, minX, minY, maxX, maxY });
+      const indexed = getYStripFlatRing(poly.outerRing);
+      if (indexed) waterPolyBoxes.push(indexed);
     }
     emitPolyline(
       r.id,

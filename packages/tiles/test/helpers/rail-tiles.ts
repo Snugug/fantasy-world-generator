@@ -116,10 +116,11 @@ export function stationInTile(world: WorldState, town: Settlement, coord: TileCo
 
 /** Builds only the macro transit line collections (`routes`, `rails`, `rail-services`, `airships`, `teleportation`) without Voronoi polygon dissolution. */
 function buildTransitSourcesOnly(state: WorldState): Record<MacroTransitSource, GeoJSON.FeatureCollection> {
-  const quantPt = (p: Point2D): string => `${Math.round(p[0] * 1e5)}:${Math.round(p[1] * 1e5)}`;
+  const quantPt = (p: Point2D): number =>
+    (Math.round(p[0] * 1e5) + 20_000_000) * 25_000_000 + (Math.round(p[1] * 1e5) + 10_000_000);
   const routeFeatures: GeoJSON.Feature[] = [];
-  const seenLandSegments = new Set<string>();
-  const seenSeaSegments = new Set<string>();
+  const seenLandSegments = new Map<number, number | number[]>();
+  const seenSeaSegments = new Map<number, number | number[]>();
   const allSurfaceRoutes = state.ruralRoutes?.length ? [...state.routes, ...state.ruralRoutes] : state.routes;
   const landSeaRiverRoutes = allSurfaceRoutes
     .filter((r) => r.medium === 'land' || r.medium === 'sea' || r.medium === 'river')

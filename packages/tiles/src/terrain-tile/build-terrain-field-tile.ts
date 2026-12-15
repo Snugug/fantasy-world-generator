@@ -16,7 +16,20 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 
+export type TerrainFieldTileAccelerator = (state: WorldState, coord: TileCoord) => Float32Array | null;
+
+let terrainTileAccelerator: TerrainFieldTileAccelerator | null = null;
+
+/** Registers an optional WASM accelerator for `buildTerrainFieldTile`. */
+export function setTerrainTileAccelerator(fn: TerrainFieldTileAccelerator | null): void {
+  terrainTileAccelerator = fn;
+}
+
 export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Float32Array {
+  if (terrainTileAccelerator) {
+    const accelerated = terrainTileAccelerator(state, coord);
+    if (accelerated) return accelerated;
+  }
   const args: BuildTerrainFieldTileArgs = { state, coord };
   const lonOfColPart = terrainFieldTileLonOfCol(args);
   const { decayCutoff, out, tileDxOut, tileDyOut } = lonOfColPart;

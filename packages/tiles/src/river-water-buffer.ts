@@ -1,88 +1,120 @@
 import type { TileCoord, WorldState } from '@fantasy-maps/core';
 import type { PolygonGpuBuffers } from './polygon-buffer.js';
-import { getPreTriangulatedRivers, type PreTriangulatedRiverPoly } from './river-water-triangulate.js';
+import {
+  getPreTriangulatedRivers,
+  seedPreTriangulatedRivers,
+  setRiverTriangulateAccelerator,
+  type PreTriangulatedRiverPoly,
+  type RiverTriangulateAccelerator,
+} from './river-water-triangulate.js';
+export {
+  getPreTriangulatedRivers,
+  seedPreTriangulatedRivers,
+  setRiverTriangulateAccelerator,
+  type PreTriangulatedRiverPoly,
+  type RiverTriangulateAccelerator,
+};
+
+export type RiverWaterTileAccelerator = (
+  state: WorldState,
+  coord: TileCoord,
+) => { riverWater: PolygonGpuBuffers; riverBars: PolygonGpuBuffers } | null;
+
+let riverWaterTileAccelerator: RiverWaterTileAccelerator | null = null;
+
+/** Registers an optional WASM accelerator for `compileRiverWaterTile` (Rust/Rayon clipping). */
+export function setRiverWaterTileAccelerator(fn: RiverWaterTileAccelerator | null): void {
+  riverWaterTileAccelerator = fn;
+}
 
 const TILE_EXTENT = 4096;
 const TILE_BUFFER = 128;
 const CLIP_MIN = -TILE_BUFFER;
 const CLIP_MAX = TILE_EXTENT + TILE_BUFFER;
 
-interface ClipPt {
-  x: number;
-  y: number;
-  b: number;
-}
+// Zero-GC ping-pong scratch buffers (max 7 vertices after clipping a triangle against 4 half-planes; stride 3: x, y, b).
+const CLIP_A = new Float64Array(24);
+const CLIP_B = new Float64Array(24);
 
-/** Clips a convex polygon (starting from a world-space triangle) against one half-plane with exact linear `b` interpolation. */
-function clipConvexHalfPlane(
-  pts: readonly ClipPt[],
-  inside: (p: ClipPt) => boolean,
-  intersect: (a: ClipPt, b: ClipPt) => ClipPt,
-): ClipPt[] {
-  const n = pts.length;
-  if (n < 3) return [];
-  const out: ClipPt[] = [];
-  let prev = pts[n - 1]!;
-  let prevIn = inside(prev);
-  for (let i = 0; i < n; i++) {
-    const curr = pts[i]!;
-    const currIn = inside(curr);
-    if (currIn) {
-      if (!prevIn) out.push(intersect(prev, curr));
-      out.push(curr);
-    } else if (prevIn) {
-      out.push(intersect(prev, curr));
+function clipFlatHalfPlane(
+  src: Float64Array,
+  srcCount: number,
+  dst: Float64Array,
+  axis: 0 | 1,
+  limit: number,
+  isMin: boolean,
+): number {
+  if (srcCount < 3) return 0;
+  let outCount = 0;
+  let px = src[(srcCount - 1) * 3]!;
+  let py = src[(srcCount - 1) * 3 + 1]!;
+  let pb = src[(srcCount - 1) * 3 + 2]!;
+  let prevIn = isMin ? (axis === 0 ? px >= limit : py >= limit) : axis === 0 ? px <= limit : py <= limit;
+
+  for (let i = 0; i < srcCount; i++) {
+    const cx = src[i * 3]!;
+    const cy = src[i * 3 + 1]!;
+    const cb = src[i * 3 + 2]!;
+    const currIn = isMin ? (axis === 0 ? cx >= limit : cy >= limit) : axis === 0 ? cx <= limit : cy <= limit;
+    if (currIn !== prevIn) {
+      const denom = axis === 0 ? cx - px : cy - py;
+      const t = (limit - (axis === 0 ? px : py)) / (denom || 1e-12);
+      const o = outCount * 3;
+      dst[o] = axis === 0 ? limit : px + (cx - px) * t;
+      dst[o + 1] = axis === 1 ? limit : py + (cy - py) * t;
+      dst[o + 2] = pb + (cb - pb) * t;
+      outCount++;
     }
-    prev = curr;
+    if (currIn) {
+      const o = outCount * 3;
+      dst[o] = cx;
+      dst[o + 1] = cy;
+      dst[o + 2] = cb;
+      outCount++;
+    }
+    px = cx;
+    py = cy;
+    pb = cb;
     prevIn = currIn;
   }
-  return out;
+  return outCount;
 }
 
-function clipConvexTriangleToTileBox(a: ClipPt, b: ClipPt, c: ClipPt): ClipPt[] {
-  let pts: ClipPt[] = [a, b, c];
-  pts = clipConvexHalfPlane(
-    pts,
-    (p) => p.x >= CLIP_MIN,
-    (u, v) => {
-      const t = (CLIP_MIN - u.x) / (v.x - u.x || 1e-12);
-      return { x: CLIP_MIN, y: u.y + (v.y - u.y) * t, b: u.b + (v.b - u.b) * t };
-    },
-  );
-  if (pts.length < 3) return pts;
-  pts = clipConvexHalfPlane(
-    pts,
-    (p) => p.x <= CLIP_MAX,
-    (u, v) => {
-      const t = (CLIP_MAX - u.x) / (v.x - u.x || 1e-12);
-      return { x: CLIP_MAX, y: u.y + (v.y - u.y) * t, b: u.b + (v.b - u.b) * t };
-    },
-  );
-  if (pts.length < 3) return pts;
-  pts = clipConvexHalfPlane(
-    pts,
-    (p) => p.y >= CLIP_MIN,
-    (u, v) => {
-      const t = (CLIP_MIN - u.y) / (v.y - u.y || 1e-12);
-      return { x: u.x + (v.x - u.x) * t, y: CLIP_MIN, b: u.b + (v.b - u.b) * t };
-    },
-  );
-  if (pts.length < 3) return pts;
-  return clipConvexHalfPlane(
-    pts,
-    (p) => p.y <= CLIP_MAX,
-    (u, v) => {
-      const t = (CLIP_MAX - u.y) / (v.y - u.y || 1e-12);
-      return { x: u.x + (v.x - u.x) * t, y: CLIP_MAX, b: u.b + (v.b - u.b) * t };
-    },
-  );
+/** Clips triangle into `CLIP_A`, returning the clipped vertex count (0 if culled). */
+function clipConvexTriangleToTileBoxFlat(
+  x0: number,
+  y0: number,
+  b0: number,
+  x1: number,
+  y1: number,
+  b1: number,
+  x2: number,
+  y2: number,
+  b2: number,
+): number {
+  CLIP_A[0] = x0;
+  CLIP_A[1] = y0;
+  CLIP_A[2] = b0;
+  CLIP_A[3] = x1;
+  CLIP_A[4] = y1;
+  CLIP_A[5] = b1;
+  CLIP_A[6] = x2;
+  CLIP_A[7] = y2;
+  CLIP_A[8] = b2;
+  let n = clipFlatHalfPlane(CLIP_A, 3, CLIP_B, 0, CLIP_MIN, true);
+  if (n < 3) return 0;
+  n = clipFlatHalfPlane(CLIP_B, n, CLIP_A, 0, CLIP_MAX, false);
+  if (n < 3) return 0;
+  n = clipFlatHalfPlane(CLIP_A, n, CLIP_B, 1, CLIP_MIN, true);
+  if (n < 3) return 0;
+  return clipFlatHalfPlane(CLIP_B, n, CLIP_A, 1, CLIP_MAX, false);
 }
 
 class TriBuilder {
-  private vertCap = 256 * 6;
+  private vertCap = 4096 * 6;
   private vertLen = 0;
   private verts = new Float32Array(this.vertCap);
-  private idxCap = 512;
+  private idxCap = 8192;
   private idxLen = 0;
   private indices = new Uint32Array(this.idxCap);
   private vCount = 0;
@@ -147,18 +179,16 @@ class TriBuilder {
     this.indices[this.idxLen++] = baseV + 2;
   }
 
-  pushConvexFan(pts: readonly ClipPt[], fid: number, cat: number, mouthTarget: number): void {
-    const n = pts.length;
+  pushConvexFanFlat(pts: Float64Array, n: number, fid: number, cat: number, mouthTarget: number): void {
     if (n < 3) return;
     const baseV = this.vCount;
     this.ensureVerts(n * 6);
     for (let i = 0; i < n; i++) {
-      const p = pts[i]!;
-      this.verts[this.vertLen++] = p.x;
-      this.verts[this.vertLen++] = p.y;
+      this.verts[this.vertLen++] = pts[i * 3]!;
+      this.verts[this.vertLen++] = pts[i * 3 + 1]!;
       this.verts[this.vertLen++] = fid;
       this.verts[this.vertLen++] = cat;
-      this.verts[this.vertLen++] = p.b;
+      this.verts[this.vertLen++] = pts[i * 3 + 2]!;
       this.verts[this.vertLen++] = mouthTarget;
     }
     this.vCount += n;
@@ -212,13 +242,9 @@ function appendPreTriangulatedPoly(
     if (minX >= CLIP_MIN && maxX <= CLIP_MAX && minY >= CLIP_MIN && maxY <= CLIP_MAX) {
       waterBuilder.pushRawTri(x0, y0, b0, x1, y1, b1, x2, y2, b2, pre.riverId, 1, pre.mouthTarget);
     } else {
-      const clipped = clipConvexTriangleToTileBox(
-        { x: x0, y: y0, b: b0 },
-        { x: x1, y: y1, b: b1 },
-        { x: x2, y: y2, b: b2 },
-      );
-      if (clipped.length >= 3) {
-        waterBuilder.pushConvexFan(clipped, pre.riverId, 1, pre.mouthTarget);
+      const clippedN = clipConvexTriangleToTileBoxFlat(x0, y0, b0, x1, y1, b1, x2, y2, b2);
+      if (clippedN >= 3) {
+        waterBuilder.pushConvexFanFlat(CLIP_A, clippedN, pre.riverId, 1, pre.mouthTarget);
       }
     }
   }
@@ -244,13 +270,9 @@ function appendPreTriangulatedPoly(
     if (minX >= CLIP_MIN && maxX <= CLIP_MAX && minY >= CLIP_MIN && maxY <= CLIP_MAX) {
       barsBuilder.pushRawTri(x0, y0, 0, x1, y1, 0, x2, y2, 0, pre.riverId, 1, 0);
     } else {
-      const clipped = clipConvexTriangleToTileBox(
-        { x: x0, y: y0, b: 0 },
-        { x: x1, y: y1, b: 0 },
-        { x: x2, y: y2, b: 0 },
-      );
-      if (clipped.length >= 3) {
-        barsBuilder.pushConvexFan(clipped, pre.riverId, 1, 0);
+      const clippedN = clipConvexTriangleToTileBoxFlat(x0, y0, 0, x1, y1, 0, x2, y2, 0);
+      if (clippedN >= 3) {
+        barsBuilder.pushConvexFanFlat(CLIP_A, clippedN, pre.riverId, 1, 0);
       }
     }
   }
@@ -265,6 +287,10 @@ export function compileRiverWaterTile(
   state: WorldState,
   coord: TileCoord,
 ): { riverWater: PolygonGpuBuffers; riverBars: PolygonGpuBuffers } {
+  if (riverWaterTileAccelerator) {
+    const fast = riverWaterTileAccelerator(state, coord);
+    if (fast) return fast;
+  }
   const waterBuilder = new TriBuilder();
   const barsBuilder = new TriBuilder();
   const scale = 2 ** coord.z;

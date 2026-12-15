@@ -1,0 +1,107 @@
+//! Incremental elevation/gradient refresh for memoized `GroundCandidatesTable` entries.
+
+use super::compute_cell_elevation_gradients::{
+    compute_cell_elevation_gradients, compute_single_cell_gradient, GroundField, GROUND_CANDIDATE_RINGS, GROUND_REACH_FACTOR,
+};
+use super::ground_candidates_of::{classify_land_mode, GroundCandidatesTable};
+use crate::core::WorldState;
+use fmg_js::jsb::Float32Array;
+
+pub fn compute_ground_field(state: &WorldState) -> GroundField {
+    let mesh = &state.mesh;
+    let g = compute_cell_elevation_gradients(state);
+    let n = mesh.cell_count as usize;
+    let mut reach_vec = vec![0.0f32; n];
+    for (c, out) in reach_vec.iter_mut().enumerate() {
+        let mut far = 0.0_f64;
+        let s = mesh.cell_neighbor_offsets[c] as usize;
+        let e = mesh.cell_neighbor_offsets[c + 1] as usize;
+        let cx = mesh.cell_lon[c] as f64;
+        let cy = mesh.cell_lat[c] as f64;
+        for i in s..e {
+            let nb = mesh.cell_neighbor_ids[i] as usize;
+            let dx = mesh.cell_lon[nb] as f64 - cx;
+            let dy = mesh.cell_lat[nb] as f64 - cy;
+            far = far.max((dx * dx + dy * dy).sqrt());
+        }
+        *out = fmg_js::max(1e-6, far * GROUND_REACH_FACTOR) as f32;
+    }
+    GroundField { grad_lon: g.grad_lon, grad_lat: g.grad_lat, reach: Float32Array::from(reach_vec) }
+}
+
+/// Incrementally updates `field` gradients and already-memoized `table` entries affected by
+/// elevation changes in `dirty_elev_cells`, producing bit-identical results to a full rebuild.
+pub fn refresh_ground_for_dirty_cells(
+    state: &WorldState,
+    field: &mut GroundField,
+    table: &mut GroundCandidatesTable,
+    dirty_elev_cells: &[usize],
+) {
+    if dirty_elev_cells.is_empty() {
+        return;
+    }
+    let mesh = &state.mesh;
+    let cells = &state.cells;
+    let n = mesh.cell_count as usize;
+    let mut seen = vec![0u8; n];
+    let mut grad_dirty: Vec<usize> = Vec::with_capacity(dirty_elev_cells.len() * 6);
+    for &c in dirty_elev_cells {
+        if c < n && seen[c] == 0 {
+            seen[c] = 1;
+            grad_dirty.push(c);
+        }
+        if c < n {
+            let s = mesh.cell_neighbor_offsets[c] as usize;
+            let e = mesh.cell_neighbor_offsets[c + 1] as usize;
+            for i in s..e {
+                let nb = mesh.cell_neighbor_ids[i] as usize;
+                if seen[nb] == 0 {
+                    seen[nb] = 1;
+                    grad_dirty.push(nb);
+                }
+            }
+        }
+    }
+    for &c in &grad_dirty {
+        let (gx, gy) = compute_single_cell_gradient(state, c);
+        field.grad_lon[c] = gx;
+        field.grad_lat[c] = gy;
+    }
+
+    let mut frontier = grad_dirty;
+    let mut affected: Vec<usize> = frontier.clone();
+    for _r in 0..GROUND_CANDIDATE_RINGS {
+        let mut next: Vec<usize> = Vec::new();
+        for &c in &frontier {
+            let s = mesh.cell_neighbor_offsets[c] as usize;
+            let e = mesh.cell_neighbor_offsets[c + 1] as usize;
+            for i in s..e {
+                let nb = mesh.cell_neighbor_ids[i] as usize;
+                if seen[nb] == 0 {
+                    seen[nb] = 2;
+                    next.push(nb);
+                    affected.push(nb);
+                }
+            }
+        }
+        frontier = next;
+    }
+
+    for &c in &affected {
+        if let Some(cands) = table[c].get_mut() {
+            let mut touched = false;
+            for e in &mut cands.entries {
+                let nb = e.id as usize;
+                if seen[nb] == 1 {
+                    e.h0 = cells.elevation_meters[nb];
+                    e.gx = field.grad_lon[nb];
+                    e.gy = field.grad_lat[nb];
+                    touched = true;
+                }
+            }
+            if touched {
+                cands.land_mode = classify_land_mode(&cands.entries);
+            }
+        }
+    }
+}

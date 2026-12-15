@@ -2,14 +2,13 @@
 //!
 //! The network as built: its charged length by land, the built graph and the axis of each station.
 
-use rustc_hash::{FxHashMap, FxHashSet};
-
-use crate::gen::rail::dry_land::edge_key;
+use rustc_hash::FxHashMap;
 
 use crate::core::WorldState;
 use crate::gen::economy_trade::TrafficByClass;
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
+use crate::gen::rail::plan_built_graphs::LineGraphs;
 use crate::gen::rail::plan_economy::{rail_meters_over, RailLinks};
 use crate::gen::rail::report::{RailLineKind, ReportLine};
 use crate::gen::rail_economics::{rail_journey_cost, share_by_rail, RailEconomy};
@@ -70,231 +69,6 @@ impl FeederTonnes {
 
 const THROUGH_SIGHT_M: f64 = 20_000.0;
 
-/// The graphs planBuilt squares each line against: the pinned routes and every line but that one,
-/// with the stations of every line marked. The TS builds one afresh per line; here one graph is
-/// rolled from line to line (the line just squared goes in as it now is, the next comes out), kept
-/// by counts so that every mark the readers use comes out as a fresh build leaves it:
-/// * nodes and their ring marks follow from which cells are on track (counts per cell);
-/// * edges, half-edges, segments and the squares' sums follow from which edges are laid (a count per
-///   edge); a segment taken up leaves its squares (the crossing test reads no order among them);
-/// * a node's neighbours are listed again, whenever a path through it comes or goes, in the order a
-///   fresh build adds them: the paths in build order (pinned routes, then lines by index), each
-///   path's edges in order;
-/// * station rings follow from which settlement cells are on some line (counts).
-///
-/// Only the Map's node order is not kept (the readers only look nodes up; NodeNbs panics if it is
-/// iterated).
-struct LineGraphs<'a> {
-    g: PlanarRailGraphState<'a>,
-    /// Paths by slot: pinned routes first, then the lines.
-    paths: Vec<Vec<u32>>,
-    /// The first line's slot.
-    first_line: usize,
-    /// Slots of the paths on track through each cell, ascending (one entry per path).
-    slots_of: Vec<Vec<u32>>,
-    c1: Vec<u32>,
-    c2: Vec<u32>,
-    /// Lines whose path holds each settlement cell (one per line).
-    station_lines: FxHashMap<u32, u32>,
-    ring_cnt: Vec<u32>,
-    /// Laid edges: (paths laying it, its segment).
-    edge_cnt: FxHashMap<u64, (u32, u32)>,
-    ring_dirty: Vec<u32>,
-    ring_flag: Vec<u8>,
-    nb_dirty: Vec<u32>,
-    nb_flag: Vec<u8>,
-    seen: Vec<u32>,
-    seen_gen: u32,
-    scratch: Vec<u32>,
-}
-
-impl<'a> LineGraphs<'a> {
-    fn new(g: PlanarRailGraphState<'a>, existing: &[&[u32]], lines: &[Vec<u32>]) -> Self {
-        let n = g.state.mesh.cell_count as usize;
-        let mut paths: Vec<Vec<u32>> = existing.iter().map(|p| p.to_vec()).collect();
-        let first_line = paths.len();
-        paths.extend(lines.iter().cloned());
-        LineGraphs {
-            g,
-            paths,
-            first_line,
-            slots_of: vec![Vec::new(); n],
-            c1: vec![0; n],
-            c2: vec![0; n],
-            station_lines: FxHashMap::default(),
-            ring_cnt: vec![0; n],
-            edge_cnt: FxHashMap::default(),
-            ring_dirty: Vec::new(),
-            ring_flag: vec![0; n],
-            nb_dirty: Vec::new(),
-            nb_flag: vec![0; n],
-            seen: vec![0; n],
-            seen_gen: 0,
-            scratch: Vec::new(),
-        }
-    }
-
-    fn next_gen(&mut self) -> u32 {
-        self.seen_gen = self.seen_gen.wrapping_add(1);
-        if self.seen_gen == 0 {
-            self.seen.fill(0);
-            self.seen_gen = 1;
-        }
-        self.seen_gen
-    }
-
-    #[inline]
-    fn ring_mark(&mut self, c: u32) {
-        if self.ring_flag[c as usize] == 0 {
-            self.ring_flag[c as usize] = 1;
-            self.ring_dirty.push(c);
-        }
-    }
-
-    /// Cell `c` comes onto track (`on`) or leaves it: the counts round it.
-    fn node_turn(&mut self, c: u32, on: bool) {
-        let state = self.g.state;
-        let mesh = &state.mesh;
-        self.ring_mark(c);
-        for k in mesh.cell_neighbor_offsets[c as usize] as usize..mesh.cell_neighbor_offsets[c as usize + 1] as usize {
-            let x = mesh.cell_neighbor_ids[k];
-            self.ring_mark(x);
-            let before = self.c1[x as usize];
-            self.c1[x as usize] = if on { before + 1 } else { before - 1 };
-            let now = self.c1[x as usize];
-            if (before == 0) != (now == 0) {
-                for k2 in mesh.cell_neighbor_offsets[x as usize] as usize..mesh.cell_neighbor_offsets[x as usize + 1] as usize {
-                    let y = mesh.cell_neighbor_ids[k2];
-                    self.ring_mark(y);
-                    if now > 0 {
-                        self.c2[y as usize] += 1;
-                    } else {
-                        self.c2[y as usize] -= 1;
-                    }
-                }
-            }
-        }
-    }
-
-    /// Slot `slot`'s path goes on track (`on`) or comes off it.
-    fn track(&mut self, slot: usize, on: bool) {
-        let gen = self.next_gen();
-        let path = std::mem::take(&mut self.paths[slot]);
-        for &c in &path {
-            let cu = c as usize;
-            if self.nb_flag[cu] == 0 {
-                self.nb_flag[cu] = 1;
-                self.nb_dirty.push(c);
-            }
-            if self.seen[cu] == gen {
-                continue;
-            }
-            self.seen[cu] = gen;
-            let slots = &mut self.slots_of[cu];
-            let at = slots.partition_point(|&x| (x as usize) < slot);
-            if on {
-                slots.insert(at, slot as u32);
-            } else {
-                slots.remove(at);
-            }
-            let len = slots.len();
-            if (on && len == 1) || (!on && len == 0) {
-                self.node_turn(c, on);
-            }
-        }
-        for i in 0..path.len().saturating_sub(1) {
-            let (u, v) = (path[i], path[i + 1]);
-            if u == v {
-                continue;
-            }
-            let key = edge_key(u, v);
-            if on {
-                let e = self.edge_cnt.entry(key).or_insert((0, 0));
-                e.0 += 1;
-                if e.0 == 1 {
-                    e.1 = self.g.edge_on(u, v);
-                }
-            } else {
-                let e = self.edge_cnt.get_mut(&key).expect("edge laid");
-                e.0 -= 1;
-                if e.0 == 0 {
-                    let seg = e.1;
-                    self.edge_cnt.remove(&key);
-                    self.g.edge_off(u, v, seg);
-                }
-            }
-        }
-        self.paths[slot] = path;
-    }
-
-    /// Line slot `slot`'s stations marked (`on`) or unmarked.
-    fn stations(&mut self, slot: usize, on: bool, settlement_cells: &FxHashSet<u32>) {
-        let gen = self.next_gen();
-        let path = std::mem::take(&mut self.paths[slot]);
-        for &c in &path {
-            if self.seen[c as usize] == gen || !settlement_cells.contains(&c) {
-                continue;
-            }
-            self.seen[c as usize] = gen;
-            let cnt = self.station_lines.entry(c).or_insert(0);
-            let flips = if on {
-                *cnt += 1;
-                *cnt == 1
-            } else {
-                *cnt -= 1;
-                *cnt == 0
-            };
-            if flips {
-                let ring = self.g.ring_of(c);
-                for &x in ring.iter() {
-                    let r = &mut self.ring_cnt[x as usize];
-                    if on {
-                        *r += 1;
-                    } else {
-                        *r -= 1;
-                    }
-                    let lit = *r > 0;
-                    self.g.set_station_ring(x, lit);
-                }
-            }
-        }
-        self.paths[slot] = path;
-    }
-
-    /// The marks and neighbour lists of the cells touched since the last flush.
-    fn flush(&mut self) {
-        for i in 0..self.ring_dirty.len() {
-            let c = self.ring_dirty[i];
-            self.ring_flag[c as usize] = 0;
-            let on = !self.slots_of[c as usize].is_empty();
-            self.g.set_ring_marks(c, on, self.c1[c as usize], self.c2[c as usize]);
-        }
-        self.ring_dirty.clear();
-        for i in 0..self.nb_dirty.len() {
-            let c = self.nb_dirty[i];
-            self.nb_flag[c as usize] = 0;
-            // The order a fresh build adds them in: paths in slot order, edges along each path.
-            self.scratch.clear();
-            for &slot in &self.slots_of[c as usize] {
-                let p = &self.paths[slot as usize];
-                for k in 0..p.len() {
-                    if p[k] != c {
-                        continue;
-                    }
-                    if k > 0 && p[k - 1] != c && !self.scratch.contains(&p[k - 1]) {
-                        self.scratch.push(p[k - 1]);
-                    }
-                    if k + 1 < p.len() && p[k + 1] != c && !self.scratch.contains(&p[k + 1]) {
-                        self.scratch.push(p[k + 1]);
-                    }
-                }
-            }
-            self.g.node_neighbors.replace(c, &self.scratch);
-        }
-        self.nb_dirty.clear();
-    }
-}
-
 impl<'a> Plan<'a> {
     /// `planBuilt(...)`. Returns whether the built graph has any edge (plan.ts returns `[]` otherwise).
     pub fn plan_built(&mut self) -> bool {
@@ -313,7 +87,14 @@ impl<'a> Plan<'a> {
         if n_lines > 0 {
             let existing_paths: Vec<&[u32]> = existing.iter().map(|r| &r.cell_path[..]).collect();
             let lines: Vec<Vec<u32>> = self.route_line.line_paths.iter().map(|l| l.path.clone()).collect();
-            let mut rolled = LineGraphs::new(self.new_rail_graph(), &existing_paths, &lines);
+            let mut rolled = self
+                .args
+                .memo
+                .built_scratch
+                .as_mut()
+                .and_then(|s| s.rolled.take())
+                .unwrap_or_else(|| LineGraphs::new(self.new_rail_graph()));
+            rolled.reset(self.world.capital_cells.clone(), &existing_paths, &lines);
             let first = rolled.first_line;
             for k in 0..first {
                 rolled.track(k, true);
@@ -354,6 +135,7 @@ impl<'a> Plan<'a> {
                     rolled.flush();
                 }
             }
+            self.args.memo.built_scratch.get_or_insert_with(Default::default).rolled = Some(rolled);
         }
         let _ = tg;
         // ---- What is built: the whole plan (one network; maturity is parked).
@@ -373,7 +155,13 @@ impl<'a> Plan<'a> {
             self.report.report.charged_km.insert_num(land as f64, km);
         }
         // The built network: its own graph, with the station layouts of the mature plan.
-        let mut built_graph = self.new_rail_graph();
+        let mut built_graph = match self.args.memo.built_scratch.as_mut().and_then(|s| s.built_graph.take()) {
+            Some(mut bg) => {
+                bg.reset_for_plan(self.world.capital_cells.clone());
+                bg
+            }
+            None => self.new_rail_graph(),
+        };
         self.world.clear_chains();
         for r in existing {
             let path: Vec<u32> = r.cell_path.to_vec();

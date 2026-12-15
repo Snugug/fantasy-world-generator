@@ -1,4 +1,5 @@
 // `renderRuralSiteMarkerGlyph`, `RawGlyph`, `sharedTinySdf`, `renderedGlyphCache`, `getSharedTinySdf`, `buildSdfGlyphAtlas` and what goes with them.
+import { ARCHITECTURAL_LABEL_EXTRA_CHARS } from '@fantasy-maps/core';
 import { NATURAL_MARKER_CHARS, renderNaturalMarkerGlyph } from './render-natural-marker-glyph.js';
 import {
   DEFAULT_CHARSET,
@@ -124,6 +125,20 @@ function getSharedTinySdf(): TinySDF | null {
     }
   }
   return sharedTinySdf;
+}
+
+let defaultGlyphsWarmed = false;
+
+/**
+ * Pre-renders the base ASCII + accented + cartographic marker glyphs into `renderedGlyphCache`
+ * once per worker. Safe to invoke during otherwise-idle cold-start windows (e.g. while awaiting
+ * Rayon thread-pool boot) so `buildSdfGlyphAtlas` during `tile-pipeline` only packs cached glyphs.
+ */
+export function prewarmDefaultSdfGlyphs(): void {
+  if (defaultGlyphsWarmed) return;
+  defaultGlyphsWarmed = true;
+  if (!getSharedTinySdf()) return;
+  buildSdfGlyphAtlas(DEFAULT_CHARSET + ARCHITECTURAL_LABEL_EXTRA_CHARS);
 }
 
 export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphAtlas {

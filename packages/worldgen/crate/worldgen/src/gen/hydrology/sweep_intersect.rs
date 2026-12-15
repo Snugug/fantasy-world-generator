@@ -266,8 +266,9 @@ pub fn find_first_neck_pinch(
         max_abs_lat = max_abs_lat.max(p[1].abs());
     }
     let m_lon_min = surf.m_per_deg_lon(max_abs_lat);
+    let m_lat = surf.m_per_deg_lat;
     let max_dx_deg = max_cut_m / m_lon_min + 1e-6;
-    let max_dy_deg = max_cut_m / surf.m_per_deg_lat + 1e-6;
+    let max_dy_deg = max_cut_m / m_lat + 1e-6;
 
     let mut cum_s = vec![0.0_f64; n];
     for i in 1..n {

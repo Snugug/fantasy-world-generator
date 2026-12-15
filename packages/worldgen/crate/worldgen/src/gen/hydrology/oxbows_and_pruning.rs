@@ -168,15 +168,21 @@ fn smooth_cutoff_neck_alignment(surf: &HydroSurface<'_>, pts: &mut [Point2D], wi
         }
     }
 
+    let win_start = lo - 1;
+    let win_end = hi + 1;
+    let mut prev_win = Vec::with_capacity(win_end - win_start + 1);
     for pass in 0..20 {
         let mut worst_turn = 0.0_f64;
-        let prev = pts.to_vec();
+        prev_win.clear();
+        prev_win.extend_from_slice(&pts[win_start..=win_end]);
         for k in lo..=hi {
+            let pk = k - win_start;
             let c = [
-                0.25 * prev[k - 1][0] + 0.5 * prev[k][0] + 0.25 * prev[k + 1][0],
-                0.25 * prev[k - 1][1] + 0.5 * prev[k][1] + 0.25 * prev[k + 1][1],
+                0.25 * prev_win[pk - 1][0] + 0.5 * prev_win[pk][0] + 0.25 * prev_win[pk + 1][0],
+                0.25 * prev_win[pk - 1][1] + 0.5 * prev_win[pk][1] + 0.25 * prev_win[pk + 1][1],
             ];
-            if surf.is_strictly_inland(c, surf.nearest_cell(c[0], c[1], 0)) {
+            let cell = surf.nearest_cell(c[0], c[1], 0);
+            if surf.is_strictly_inland_at_cell(c, cell) {
                 pts[k] = c;
             }
             let turn = vertex_turn_deg(surf, pts[k - 1], pts[k], pts[k + 1]);

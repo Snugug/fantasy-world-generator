@@ -15,13 +15,7 @@ import {
   type RiverPt,
 } from './river-line-mesh.js';
 
-interface PolyBox {
-  ring: Float32Array;
-  minLon: number;
-  minLat: number;
-  maxLon: number;
-  maxLat: number;
-}
+import { getYStripFlatRing, type YStripFlatRing } from './y-strip-ring.js';
 
 interface PreprojectedRiverLine {
   id: number;
@@ -40,50 +34,29 @@ interface PreprojectedRiverLine {
   segPolyBacked: Uint8Array;
 }
 
-const riverLineCache = new WeakMap<WorldState, PreprojectedRiverLine[]>();
+export type RiverLineTileAccelerator = (state: WorldState, coord: TileCoord) => LineGpuBuffers | null;
 
-function pointInFlatRing(x: number, y: number, ring: Float32Array): boolean {
-  const n = ring.length >> 1;
-  if (n < 3) return false;
-  let inside = false;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const xi = ring[i * 2]!;
-    const yi = ring[i * 2 + 1]!;
-    const xj = ring[j * 2]!;
-    const yj = ring[j * 2 + 1]!;
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-18) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
+let riverLineTileAccelerator: RiverLineTileAccelerator | null = null;
+
+/** Registers an optional WASM accelerator for `compileRiverLinesTile` (Rust/Rayon preprojection & clipping). */
+export function setRiverLineTileAccelerator(fn: RiverLineTileAccelerator | null): void {
+  riverLineTileAccelerator = fn;
 }
 
-function buildPolyBoxes(polys: readonly RiverWaterPolygon[] | undefined): PolyBox[] {
-  const boxes: PolyBox[] = [];
+const riverLineCache = new WeakMap<WorldState, PreprojectedRiverLine[]>();
+
+function buildPolyBoxes(polys: readonly RiverWaterPolygon[] | undefined): YStripFlatRing[] {
+  const boxes: YStripFlatRing[] = [];
   for (const poly of polys ?? []) {
-    if (poly.outerRing.length < 6) continue;
-    let minLon = Infinity;
-    let minLat = Infinity;
-    let maxLon = -Infinity;
-    let maxLat = -Infinity;
-    for (let k = 0; k + 1 < poly.outerRing.length; k += 2) {
-      const lon = poly.outerRing[k]!;
-      const lat = poly.outerRing[k + 1]!;
-      if (lon < minLon) minLon = lon;
-      if (lat < minLat) minLat = lat;
-      if (lon > maxLon) maxLon = lon;
-      if (lat > maxLat) maxLat = lat;
-    }
-    boxes.push({ ring: poly.outerRing, minLon, minLat, maxLon, maxLat });
+    const indexed = getYStripFlatRing(poly.outerRing);
+    if (indexed) boxes.push(indexed);
   }
   return boxes;
 }
 
-function isPointCoveredByPolys(lon: number, lat: number, boxes: readonly PolyBox[]): boolean {
+function isPointCoveredByPolys(lon: number, lat: number, boxes: readonly YStripFlatRing[]): boolean {
   for (let i = 0; i < boxes.length; i++) {
-    const b = boxes[i]!;
-    if (lon < b.minLon || lon > b.maxLon || lat < b.minLat || lat > b.maxLat) continue;
-    if (pointInFlatRing(lon, lat, b.ring)) return true;
+    if (boxes[i]!.contains(lon, lat)) return true;
   }
   return false;
 }
@@ -95,7 +68,7 @@ function preprojectPolyline(
   rawWidths: Float32Array | undefined,
   rawBlends: Float32Array | undefined,
   mouthKind: 0 | 1 | 2,
-  polyBoxes: readonly PolyBox[],
+  polyBoxes: readonly YStripFlatRing[],
   mapWidthKm: number,
 ): PreprojectedRiverLine | null {
   const n = coords.length >> 1;
@@ -201,6 +174,10 @@ function getPreprojectedRiverLines(state: WorldState): readonly PreprojectedRive
  * physical widths, `mouthBlend`, and continuous world-space arc length across tile seams.
  */
 export function compileRiverLinesTile(state: WorldState, coord: TileCoord): LineGpuBuffers {
+  if (riverLineTileAccelerator) {
+    const fast = riverLineTileAccelerator(state, coord);
+    if (fast) return fast;
+  }
   const builder = new RiverLineMeshBuilder();
   const scale = 2 ** coord.z;
   const tileMinNx = (coord.x + RIVER_CLIP_MIN / RIVER_TILE_EXTENT) / scale;

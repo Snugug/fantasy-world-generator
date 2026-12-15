@@ -1,5 +1,39 @@
 import earcut, { flatten } from 'earcut';
 
+export type EarcutAccelerator = (coords: Float64Array, holeIndices?: Uint32Array) => Uint32Array;
+
+let earcutAccel: EarcutAccelerator | null = null;
+const EMPTY_HOLES_U32 = new Uint32Array(0);
+let f64Scratch = new Float64Array(4096);
+let u32Scratch = new Uint32Array(64);
+
+/** Registers a native WASM `earcut` accelerator for large polygon triangulation. */
+export function setEarcutAccelerator(fn: EarcutAccelerator | null): void {
+  earcutAccel = fn;
+}
+
+/** Triangulates flat 2D coordinates, routing non-trivial rings to the WASM accelerator when registered. */
+export function runEarcut2D(flatVerts: readonly number[], holes?: readonly number[]): ArrayLike<number> {
+  if (earcutAccel && flatVerts.length >= 48) {
+    const n = flatVerts.length;
+    if (f64Scratch.length < n) {
+      let cap = f64Scratch.length;
+      while (cap < n) cap *= 2;
+      f64Scratch = new Float64Array(cap);
+    }
+    for (let i = 0; i < n; i++) f64Scratch[i] = flatVerts[i]!;
+    let hSlice = EMPTY_HOLES_U32;
+    if (holes && holes.length > 0) {
+      const hn = holes.length;
+      if (u32Scratch.length < hn) u32Scratch = new Uint32Array(Math.max(hn, u32Scratch.length * 2));
+      for (let i = 0; i < hn; i++) u32Scratch[i] = holes[i]!;
+      hSlice = u32Scratch.subarray(0, hn);
+    }
+    return earcutAccel(f64Scratch.subarray(0, n), hSlice);
+  }
+  return earcut(flatVerts, holes, 2);
+}
+
 export interface VtLikeFeature {
   id?: number | string;
   type: 1 | 2 | 3;
@@ -20,7 +54,13 @@ function signedRingArea(ring: ReadonlyArray<[number, number]>): number {
   return area;
 }
 
+const EMPTY_POLY_F32 = new Float32Array(0);
+const EMPTY_POLY_U32 = new Uint32Array(0);
+
 export function triangulateVtPolygons(features: ReadonlyArray<VtLikeFeature>): PolygonGpuBuffers {
+  if (features.length === 0) {
+    return { vertices: EMPTY_POLY_F32, indices: EMPTY_POLY_U32 };
+  }
   let vertCap = 256 * 6;
   let vertLen = 0;
   let verts = new Float32Array(vertCap);
@@ -98,7 +138,7 @@ export function triangulateVtPolygons(features: ReadonlyArray<VtLikeFeature>): P
         holes = flat.holes;
       }
 
-      const tris = earcut(flatVerts, holes, 2);
+      const tris = runEarcut2D(flatVerts, holes);
       const tLen = tris.length;
       if (tLen === 0) continue;
 

@@ -11,8 +11,13 @@ import type { WorldState } from '@fantasy-maps/core';
 
 export function buildWorldGeoJsonSources(
   state: WorldState,
+  options?: { skipRivers?: boolean; skipStaticLayers?: boolean },
 ): WorldGeoJsonCollections {
-  const args: BuildWorldGeoJsonSourcesArgs = { state };
+  const args: BuildWorldGeoJsonSourcesArgs = {
+    state,
+    skipRivers: options?.skipRivers,
+    skipStaticLayers: options?.skipStaticLayers,
+  };
   const landSeaRiverRoutesPart = worldGeoJsonSourcesLandSeaRiverRoutes(args);
   const railServiceFeaturesPart = worldGeoJsonSourcesRailServiceFeatures(args, landSeaRiverRoutesPart);
   const step3Part = worldGeoJsonSourcesStep3(args, railServiceFeaturesPart);

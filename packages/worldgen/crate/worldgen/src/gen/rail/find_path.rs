@@ -2,20 +2,18 @@
 //!
 //! The turn-constrained search that finds one leg of a line over the mesh.
 
-use super::dry_land::is_dry_land_cell;
 use super::find_path_args::FindPathArgs;
 use super::find_path_costs::{find_path_costs, find_path_options};
 use super::graph::PlanarRailGraphState;
 use super::rules::{COS_MAX_RUNNING, COS_MAX_STATION, COS_RELAXED_RUNNING, RAILWAY_ENGINEERING_RULES};
-use super::search_types::{create_rail_search_scratch, grade_forbids, EngineeredPathResult, RailSearchOptions, RailSearchScratch, REFUSED};
+use super::search_types::{grade_forbids, EngineeredPathResult, RailSearchOptions, RailSearchScratch, REFUSED};
 use super::step_ground::{HalfEdgeMetrics, TunnelRules};
-use crate::core::WorldState;
 use crate::gen::det_math::det_acos;
-use fmg_js::math::hypot2;
-use rustc_hash::FxHashSet;
+
+pub use super::find_path_entry::find_engineered_rail_path;
 
 /// How a search ended: with an answer (a path or a give-up), or with every state settled.
-enum SearchEnd {
+pub(super) enum SearchEnd {
     Done(Option<EngineeredPathResult>),
     Exhausted,
 }
@@ -31,47 +29,7 @@ fn tunnel_of<'m>(m: &'m HalfEdgeMetrics, use_tunnel: bool) -> Option<&'m TunnelR
 
 /// `findEngineeredRailPath(state, heMetrics, startCell, goalCell, railState, settlementCells, opts = {}, relaxedTurnPass = false)`.
 /// In the TS only `planPaths.routeLeg` calls it (and nothing calls routeLeg).
-#[allow(clippy::too_many_arguments)]
-pub fn find_engineered_rail_path(
-    state: &WorldState,
-    he_metrics: &mut HalfEdgeMetrics,
-    start_cell: u32,
-    goal_cell: u32,
-    rail_state: &mut PlanarRailGraphState,
-    settlement_cells: &FxHashSet<u32>,
-    opts: &mut RailSearchOptions,
-    relaxed_turn_pass: bool,
-) -> Option<EngineeredPathResult> {
-    let args = FindPathArgs { state, start_cell, goal_cell, settlement_cells, relaxed_turn_pass };
-    let options_part = find_path_options(opts);
-    if start_cell == goal_cell {
-        return None;
-    }
-    if !is_dry_land_cell(state, start_cell) || (options_part.goals.is_none() && !is_dry_land_cell(state, goal_cell)) {
-        return None;
-    }
-    // `opts.scratch ?? createRailSearchScratch(totalHalfEdges)`: the given scratch is taken out of
-    // `opts` for the search and put back after it.
-    let mut given = opts.scratch.take();
-    let mut own: Option<RailSearchScratch> = None;
-    let scratch: &mut RailSearchScratch = match given.as_deref_mut() {
-        Some(s) => s,
-        None => own.insert(create_rail_search_scratch(state.mesh.cell_neighbor_ids.len())),
-    };
-    let end = search(&args, he_metrics, rail_state, opts, scratch);
-    opts.scratch = given;
-    match end {
-        SearchEnd::Done(r) => r,
-        SearchEnd::Exhausted => {
-            if !relaxed_turn_pass && opts.new_only != Some(true) {
-                return find_engineered_rail_path(state, he_metrics, start_cell, goal_cell, rail_state, settlement_cells, opts, true);
-            }
-            None
-        }
-    }
-}
-
-fn search(
+pub(super) fn search(
     args: &FindPathArgs,
     he_metrics: &mut HalfEdgeMetrics,
     rail_state: &mut PlanarRailGraphState,
@@ -220,7 +178,7 @@ fn search(
 
         let v1x = rail_state.node_nx(cur) - rail_state.node_nx(prev);
         let v1y = rail_state.node_ny(cur) - rail_state.node_ny(prev);
-        let l1 = hypot2(v1x, v1y);
+        let l1 = (v1x * v1x + v1y * v1y).sqrt();
         let in_shared = rail_state.built_half_edge[he_in] == 1;
         let cur_is_station = settlement_cells.contains(&cur);
 
@@ -273,7 +231,7 @@ fn search(
 
             let v2x = rail_state.node_nx(nb) - rail_state.node_nx(cur);
             let v2y = rail_state.node_ny(nb) - rail_state.node_ny(cur);
-            let l2 = hypot2(v2x, v2y);
+            let l2 = (v2x * v2x + v2y * v2y).sqrt();
             let mut cos_turn = 1.0;
             if l1 > 1e-12 && l2 > 1e-12 {
                 cos_turn = fmg_js::max(-1.0, fmg_js::min(1.0, (v1x * v2x + v1y * v2y) / (l1 * l2)));
@@ -308,7 +266,9 @@ fn search(
                 }
             } else {
                 // Forbid 1-cell switchback spikes on unshared or countryside transitions
-                let d_prev_nb = hypot2(rail_state.node_nx(nb) - rail_state.node_nx(prev), rail_state.node_ny(nb) - rail_state.node_ny(prev));
+                let dpnx = rail_state.node_nx(nb) - rail_state.node_nx(prev);
+                let dpny = rail_state.node_ny(nb) - rail_state.node_ny(prev);
+                let d_prev_nb = (dpnx * dpnx + dpny * dpny).sqrt();
                 if !both_shared && d_prev_nb < 0.90 * fmg_js::max(l1, l2) {
                     continue;
                 }

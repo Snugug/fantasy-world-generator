@@ -1,16 +1,13 @@
 //! Chord pricing (including hydrographic penalties for ocean/lake intrusion and longitudinal
 //! river immersion) and post-DP gate sliding / smoothing sweeps split from `lay_stretch.rs`.
 
-use std::rc::Rc;
-
 use rustc_hash::FxHashMap;
 
 use crate::core::WorldState;
 use crate::gen::det_math::det_sin;
 use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
-use crate::gen::rail::lay_layers::{is_dry, LaidGround};
 use crate::gen::rail::lay_rules::{
-    key_lt, read_chord, turn_at, Cand, CandKey, Chord, LayRules, MAX_TURN_RAD, RAD30, SMOOTH_COST_SHARE,
+    key_lt, read_chord, turn_at, Cand, CandKey, Chord, ChordCache, LayRules, MAX_TURN_RAD, RAD30, SMOOTH_COST_SHARE,
     TURN_COST_30DEG_METERS,
 };
 use crate::gen::rail_economics::stage1_grade_penalty;
@@ -43,14 +40,23 @@ pub(crate) struct Pricer<'a> {
     pub(crate) state: &'a WorldState,
     pub(crate) tg: &'a TerrainGround,
     pub(crate) rules: &'a LayRules,
-    pub(crate) laid: &'a mut LaidGround,
-    pub(crate) river_idx: Rc<RiverCrossingIndex>,
-    pub(crate) lake_idx: Rc<LakePolygonIndex>,
-    pub(crate) dry_idx: Rc<RenderedDryLandIndex>,
+    pub(crate) dry: &'a [u8],
+    pub(crate) parent_chords: Option<&'a ChordCache>,
+    pub(crate) chords: &'a mut ChordCache,
+    pub(crate) key_bufs: &'a mut (String, String),
+    pub(crate) samples: &'a mut Vec<f64>,
+    pub(crate) river_idx: &'a RiverCrossingIndex,
+    pub(crate) lake_idx: &'a LakePolygonIndex,
+    pub(crate) dry_idx: &'a RenderedDryLandIndex,
     pub(crate) here: FxHashMap<(u32, u32), Chord>,
 }
 
 impl Pricer<'_> {
+    #[inline]
+    pub(crate) fn is_dry_cell(&self, c: u32) -> bool {
+        self.dry[c as usize] == 1
+    }
+
     pub(crate) fn chord_of(&mut self, a: &Cand, b: &Cand) -> Chord {
         if let Some(c) = self.here.get(&(a.id, b.id)) {
             return *c;
@@ -64,57 +70,22 @@ impl Pricer<'_> {
         let ephemeral = matches!(a.key.first_char(), b'r' | b's') || matches!(b.key.first_char(), b'r' | b's');
         if ephemeral {
             return read_chord(
-                self.state,
-                self.tg,
-                self.rules,
-                &self.river_idx,
-                &self.lake_idx,
-                &self.dry_idx,
-                false,
-                &mut self.laid.samples,
-                a.lon,
-                a.lat,
-                b.lon,
-                b.lat,
+                self.state, self.tg, self.rules, self.river_idx, self.lake_idx, self.dry_idx,
+                false, self.samples, a.lon, a.lat, b.lon, b.lat,
             );
         }
-        let lt = key_lt(&a.key, &b.key, &mut self.laid.key_bufs);
+        let lt = key_lt(&a.key, &b.key, self.key_bufs);
         let key: (CandKey, CandKey) = if lt { (a.key, b.key) } else { (b.key, a.key) };
-        let c = match self.laid.chords.get(&key) {
-            Some(c) => *c,
+        let existing = self.chords.get(&key).copied().or_else(|| self.parent_chords.and_then(|p| p.get(&key).copied()));
+        let c = match existing {
+            Some(c) => c,
             None => {
-                let c = if lt {
-                    read_chord(
-                        self.state,
-                        self.tg,
-                        self.rules,
-                        &self.river_idx,
-                        &self.lake_idx,
-                        &self.dry_idx,
-                        true,
-                        &mut self.laid.samples,
-                        a.lon,
-                        a.lat,
-                        b.lon,
-                        b.lat,
-                    )
-                } else {
-                    read_chord(
-                        self.state,
-                        self.tg,
-                        self.rules,
-                        &self.river_idx,
-                        &self.lake_idx,
-                        &self.dry_idx,
-                        true,
-                        &mut self.laid.samples,
-                        b.lon,
-                        b.lat,
-                        a.lon,
-                        a.lat,
-                    )
-                };
-                self.laid.chords.insert(key, c);
+                let (lon0, lat0, lon1, lat1) = if lt { (a.lon, a.lat, b.lon, b.lat) } else { (b.lon, b.lat, a.lon, a.lat) };
+                let c = read_chord(
+                    self.state, self.tg, self.rules, self.river_idx, self.lake_idx, self.dry_idx,
+                    true, self.samples, lon0, lat0, lon1, lat1,
+                );
+                self.chords.insert(key, c);
                 c
             }
         };
@@ -140,7 +111,7 @@ impl Pricer<'_> {
     pub(crate) fn chord_cost_turnless(&self, ch: &Chord, cell: u32) -> Option<(f64, f64)> {
         let rules = self.rules;
         let d = ch.length_meters;
-        if !is_dry(self.laid, cell) {
+        if !self.is_dry_cell(cell) {
             return Some((d * rules.bridge_cost_factor, 0.0));
         }
         let comp_most = ch.sustained_grade * (1.0 + rules.curve_grade_compensation_factor * 1.0);
@@ -165,7 +136,7 @@ impl Pricer<'_> {
         let rules = self.rules;
         let state = self.state;
         let d = ch.length_meters;
-        if !is_dry(self.laid, cell) {
+        if !self.is_dry_cell(cell) {
             return (d * rules.bridge_cost_factor, 0.0);
         }
         let mut breach = 0.0;

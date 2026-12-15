@@ -17,6 +17,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "test": "vitest run",
+    "test:perf": "cargo test --manifest-path packages/worldgen/crate/Cargo.toml --release -p fmg-worldgen --test perf_regression_ratchet -- --test-threads=1 --nocapture && vitest run packages/app/test/perf-regression-ratchet.test.ts packages/tiles/test/earcut-and-tile-ratchet.test.ts",
     "test:coverage": "rm -rf node_modules/.cache/fantasy-maps-test-worlds && vitest run --coverage --poolOptions.forks.isolate=true",
     "bench": "vitest bench --run",
     "test:e2e": "pnpm --filter @fantasy-maps/app test:e2e",

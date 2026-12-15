@@ -18,6 +18,7 @@ import {
   pendingSave,
   postGenerated,
   resolvedTileVersion,
+  reuseNaturalLandmarksBundle,
   SAVE_DELAY_MS,
   stages,
   timed,
@@ -28,6 +29,7 @@ import {
   activeRecipeKey,
   activeTileScopeKey,
   activeWorldComplete,
+  activeWorldFromCache,
   cachedCellsSource,
   cachedCulturesSource,
   cachedFaultLinesSource,
@@ -52,6 +54,7 @@ import {
   culturesOverlayEnabledGen,
   currentState,
   editRevision,
+  firstTilesReady,
   landUseOverlayActive,
   landUseOverlayEnabledGen,
   languagesOverlayActive,
@@ -71,13 +74,15 @@ import {
   seismicOverlayEnabledGen,
   spatialIndex,
   synthesizingCityIds,
+  tileCacheDb,
   tilePipeline,
   volcanoesOverlayActive,
   volcanoesOverlayEnabledGen,
   worldGeneration,
 } from './resolve-rural-site-geometry.js';
 import type { WorldState } from '@fantasy-maps/core';
-import { SpatialQueryEngine, TilePipeline } from '@fantasy-maps/tiles';
+import { TilePipeline } from '@fantasy-maps/tiles';
+import { hydrateDeferredWorldGeometry } from '@fantasy-maps/worldgen';
 
 export function installActiveWorldPipeline(
   state: WorldState,
@@ -92,6 +97,7 @@ export function installActiveWorldPipeline(
   preserveTectonicSources = false,
   preserveCellsSource = false,
   preserveLandUseSources = false,
+  fromCache = false,
 ): void {
   worldGeneration.now++;
   cachedVoronoiTopo.now = null;
@@ -173,6 +179,10 @@ export function installActiveWorldPipeline(
   activeWorldComplete.now = complete;
   currentState.now = state;
   tilePipeline.now = pipeline;
+  spatialIndex.now = null;
+  firstTilesReady.now = false;
+  activeWorldFromCache.now = fromCache;
+  tileCacheDb.setFlushPaused(true);
   activeRecipeKey.now = recipeKey;
   activeTileScopeKey.now = complete
     ? buildTileScopeKey(resolvedTileVersion.now, recipeKey, state, true, pipeline.glyphAtlas, editRevision.now)
@@ -185,7 +195,10 @@ export function keepWorld(requestId: number, recipeKey: string | undefined, stat
   pendingSave.now = setTimeout(() => {
     pendingSave.now = undefined;
     void cacheKeyOf(recipeKey).then((key) => {
-      if (requestId === latestWorldRequestId.now && currentState.now === state) void saveCachedWorld(key, state);
+      if (requestId === latestWorldRequestId.now && currentState.now === state) {
+        hydrateDeferredWorldGeometry(state);
+        void saveCachedWorld(key, state);
+      }
     });
   }, SAVE_DELAY_MS);
 }
@@ -216,7 +229,8 @@ export function adoptCompleteWorld(requestId: number, state: WorldState, plannin
   transportJobId.now = -1;
   transportBuild.now = null;
   postProgress(requestId, 'transport-networks', 'end', planningMs);
-  const reusableAtlas = tilePipeline.now?.glyphAtlas;
+  const prevPipeline = tilePipeline.now;
+  const reusableAtlas = prevPipeline?.glyphAtlas;
   const preservedReligions = religionsOverlayActive.now ? cachedReligionsSource.now : null;
   const preservedLanguages = languagesOverlayActive.now ? cachedLanguagesSource.now : null;
   const preservedCultures = culturesOverlayActive.now ? cachedCulturesSource.now : null;
@@ -228,11 +242,13 @@ export function adoptCompleteWorld(requestId: number, state: WorldState, plannin
   const preservedCells = cellsOverlayActive.now ? cachedCellsSource.now : null;
   const preservedLandUse = landUseOverlayActive.now ? cachedLandUseSource.now : null;
   const preservedRuralSites = landUseOverlayActive.now ? cachedRuralSitesSource.now : null;
+  reuseNaturalLandmarksBundle(currentState.now, state);
   const nat = getNaturalLandmarksBundle(state);
   cityGeometryCache.clear();
   ruralSiteGeometryCache.clear();
   const nextPipeline = timed(requestId, 'tile-pipeline', () =>
     new TilePipeline(state, reusableAtlas, resolveSettlementGeometry, {
+      reuseStaticFrom: prevPipeline ?? undefined,
       religionsSource: preservedReligions,
       languagesSource: preservedLanguages,
       culturesSource: preservedCultures,
@@ -248,11 +264,6 @@ export function adoptCompleteWorld(requestId: number, state: WorldState, plannin
       extraAtlasChars: nat.extraChars,
       resolveRuralSiteGeometry,
     }),
-  );
-  spatialIndex.now = timed(
-    requestId,
-    'spatial-index',
-    () => new SpatialQueryEngine(state, resolveSettlementGeometry, resolveRuralSiteGeometry),
   );
   installActiveWorldPipeline(
     state,

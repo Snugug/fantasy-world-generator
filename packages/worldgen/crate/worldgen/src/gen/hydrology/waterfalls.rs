@@ -35,14 +35,12 @@ pub fn predetect_knickpoint_verts(surf: &HydroSurface<'_>, pts: &[Point2D], flux
 /// Detects 4-regime waterfalls & rapids (`Cataract`, `Plunge`, `Cascade`, navigable `Rapids`)
 /// directly on the FINAL incised continuous terrain profile with exact `p_crest = pts[vi]` registration.
 pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Waterfall> {
-    let mut waterfalls = Vec::new();
-    let mut next_id: u32 = 1;
     let boundaries = &surf.state.tectonic_boundaries;
-
-    for river in rivers {
+    let detect_one = |river: &River| -> Vec<Waterfall> {
+        let mut out = Vec::new();
         let n = river.coordinates.len() / 2;
         if n < 10 {
-            continue;
+            return out;
         }
         let pts: Vec<Point2D> = (0..n)
             .map(|i| [river.coordinates[i * 2] as f64, river.coordinates[i * 2 + 1] as f64])
@@ -70,7 +68,7 @@ pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Water
             }
         }
         if reach_slopes.is_empty() {
-            continue;
+            return out;
         }
         reach_slopes.sort_by(|a, b| a.total_cmp(b));
         let med_slope = reach_slopes[reach_slopes.len() / 2].max(1.5e-4);
@@ -203,8 +201,8 @@ pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Water
             let base_name = river.name.trim_end_matches(" River");
             let name = format!("{base_name} {suffix}");
 
-            waterfalls.push(Waterfall {
-                id: next_id,
+            out.push(Waterfall {
+                id: 0,
                 name,
                 river_id: river.id,
                 vertex_index: vi as u32,
@@ -217,7 +215,17 @@ pub fn detect_waterfalls(surf: &HydroSurface<'_>, rivers: &[River]) -> Vec<Water
                 kind,
                 blocks_navigation: blocks_nav,
             });
+        }
+        out
+    };
+    let per_river: Vec<Vec<Waterfall>> = rivers.iter().map(detect_one).collect();
+    let mut waterfalls = Vec::new();
+    let mut next_id: u32 = 1;
+    for batch in per_river {
+        for mut wf in batch {
+            wf.id = next_id;
             next_id += 1;
+            waterfalls.push(wf);
         }
     }
 

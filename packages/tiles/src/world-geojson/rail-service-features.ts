@@ -1,5 +1,5 @@
 import type { BuildWorldGeoJsonSourcesArgs } from './build-world-geo-json-sources-args.js';
-import { clamp, flatCoordsToLine, PASSING_LOOP_SCALAR_B, type Point2D } from './group-rings-into-polygons.js';
+import { clamp, flatCoordsToLine, markSegmentSeen, PASSING_LOOP_SCALAR_B, type Point2D } from './group-rings-into-polygons.js';
 import type { WorldGeoJsonSourcesLandSeaRiverRoutes } from './land-sea-river-routes.js';
 import { goodsTrainLengthFor, railStretchCapacities, VICTORIAN_RAIL_PARAMS } from '@fantasy-maps/core';
 
@@ -53,11 +53,9 @@ export function worldGeoJsonSourcesRailServiceFeatures(
       const ka = quantPt(a);
       const kb = quantPt(b);
       if (ka === kb) continue;
-      const segKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-      if (seenSet.has(segKey)) {
+      if (markSegmentSeen(seenSet, ka, kb)) {
         flushLandRun();
       } else {
-        seenSet.add(segKey);
         const segB = segSpanKind ? (segSpanKind[i] || baseScalarB) : baseScalarB;
         if (run.length > 0 && segB !== runScalarB) flushLandRun();
         if (run.length === 0) {
@@ -70,7 +68,7 @@ export function worldGeoJsonSourcesRailServiceFeatures(
     }
     flushLandRun();
   }
-  const seenRailSegments = new Set<string>();
+  const seenRailSegments = new Map<number, number | number[]>();
   const railFeatures: GeoJSON.Feature[] = [];
   // Defer macro rail bridge feature-splitting within 1,100 m of rail station centers so city-tile
   // throat cutting & post-warp `tagWarpedRailBridges` (which covers >= 1,100 m) never inherit stale
@@ -162,11 +160,9 @@ export function worldGeoJsonSourcesRailServiceFeatures(
       const ka = quantPt(a);
       const kb = quantPt(b);
       if (ka === kb) continue;
-      const segKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-      if (seenRailSegments.has(segKey)) {
+      if (markSegmentSeen(seenRailSegments, ka, kb)) {
         flush();
       } else {
-        seenRailSegments.add(segKey);
         const curMode = segMode[i]!;
         if (run.length > 0 && curMode !== runMode) flush();
         if (run.length === 0) {

@@ -11,6 +11,8 @@ use crate::gen::det_geo::haversine_meters;
 use crate::gen::rail_economics::{tunnel_cap_meters, RAIL_ECONOMICS};
 use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
 use crate::gen::voronoi_geom::find_nearest_cell;
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 /// `twinHalfEdge(state, he)`: the half-edge the other way over the same edge, or -1.
@@ -199,7 +201,6 @@ pub struct SteepKept {
 
 #[derive(PartialEq, Eq, Hash)]
 struct SteepKey {
-    hint: usize,
     path: Vec<u32>,
     coords: Vec<u32>,
     tunnels: Option<Vec<[u32; 2]>>,
@@ -207,27 +208,44 @@ struct SteepKey {
 
 /// [`steps_too_steep_as_drawn`], each route's reading kept in `kept` for the world's later rounds.
 pub fn steps_too_steep_as_drawn_kept(tg: &TerrainGround, state: &WorldState, routes: &[&Route], kept: &mut SteepKept) -> Vec<u32> {
-    let mut out: Vec<u32> = Vec::new();
-    for r in routes {
-        let hint = &tg.get(state).hint;
-        let key = SteepKey {
-            hint: hint.get(),
+    let keys: Vec<SteepKey> = routes
+        .iter()
+        .map(|r| SteepKey {
             path: r.cell_path.to_vec(),
             coords: r.coordinates.iter().map(|x| x.to_bits()).collect(),
             tunnels: r.tunnel_spans.clone(),
-        };
-        let found = match kept.kept.get(&key) {
-            Some(&(found, hint_after)) => {
-                hint.set(hint_after);
-                found
+        })
+        .collect();
+    #[cfg(feature = "parallel")]
+    {
+        let missing: Vec<usize> = (0..routes.len()).filter(|&i| !kept.kept.contains_key(&keys[i])).collect();
+        if missing.len() >= 4 {
+            let _ = tg.get(state);
+            let computed: Vec<(usize, Option<u32>)> = missing.par_iter().map(|&i| (i, steep_step_of(tg, state, routes[i]))).collect();
+            let mut res: Vec<Option<u32>> = vec![None; routes.len()];
+            for (i, found) in computed {
+                res[i] = found;
             }
-            None => {
-                let found = steep_step_of(tg, state, r);
-                kept.kept.insert(key, (found, hint.get()));
-                found
+            let mut out = Vec::new();
+            for (i, key) in keys.into_iter().enumerate() {
+                let found = match kept.kept.get(&key) {
+                    Some(&(f, _)) => f,
+                    None => {
+                        let f = res[i];
+                        kept.kept.insert(key, (f, 0));
+                        f
+                    }
+                };
+                if let Some(he) = found {
+                    out.push(he);
+                }
             }
-        };
-        if let Some(he) = found {
+            return out;
+        }
+    }
+    let mut out = Vec::new();
+    for (r, key) in routes.iter().zip(keys.into_iter()) {
+        if let Some(he) = kept.kept.entry(key).or_insert_with(|| (steep_step_of(tg, state, r), 0)).0 {
             out.push(he);
         }
     }
@@ -239,94 +257,85 @@ fn steep_step_of(tg: &TerrainGround, state: &WorldState, r: &Route) -> Option<u3
     let mesh = &state.mesh;
     let cells = &state.cells;
     let r_m = state.meta.planet_radius_meters;
-    let no_tunnels: Vec<[u32; 2]> = Vec::new();
-    {
-        let path: &[u32] = &r.cell_path;
-        if path.len() < 2 {
-            return None;
+    let path: &[u32] = &r.cell_path;
+    if path.len() < 2 {
+        return None;
+    }
+    let c: &[f32] = &r.coordinates;
+    let n = c.len() / 2;
+    let tunnels: &[[u32; 2]] = r.tunnel_spans.as_deref().unwrap_or(&[]);
+    let in_tunnel = |k: usize| -> bool { tunnels.iter().any(|&[a, b]| k >= a.min(b) as usize && k <= a.max(b) as usize) };
+    let mut h: Vec<f64> = Vec::new();
+    let mut at: Vec<f64> = Vec::new();
+    let mut ok: Vec<bool> = Vec::new();
+    let mut cell_at: Vec<u32> = Vec::new();
+    let mut hint = path[0] as usize;
+    for k in 0..n {
+        let seg = if k == 0 {
+            0.0
+        } else {
+            haversine_meters(c[2 * k - 2] as f64, c[2 * k - 1] as f64, c[2 * k] as f64, c[2 * k + 1] as f64, r_m)
+        };
+        let steps = if k == 0 { 1.0 } else { fmg_js::max(1.0, (seg / 1000.0).ceil()) };
+        let mut s = 1.0;
+        while s <= steps {
+            let t = s / steps;
+            let lon = if k == 0 { c[0] as f64 } else { c[2 * k - 2] as f64 + (c[2 * k] as f64 - c[2 * k - 2] as f64) * t };
+            let lat = if k == 0 { c[1] as f64 } else { c[2 * k - 1] as f64 + (c[2 * k + 1] as f64 - c[2 * k - 1] as f64) * t };
+            at.push(if k == 0 { 0.0 } else { at[at.len() - 1] + seg / steps });
+            h.push(fmg_js::max(0.0, ground_elevation_at(tg, state, lon, lat)));
+            ok.push(if k == 0 { !in_tunnel(0) } else { !in_tunnel(k - 1) && !in_tunnel(k) });
+            hint = find_nearest_cell(mesh, fmg_js::fround(lon), fmg_js::fround(lat), hint as f64);
+            cell_at.push(hint as u32);
+            s += 1.0;
         }
-        let c: &[f32] = &r.coordinates;
-        let n = c.len() / 2;
-        let tunnels = r.tunnel_spans.as_ref().unwrap_or(&no_tunnels);
-        let in_tunnel = |k: usize| -> bool { tunnels.iter().any(|&[a, b]| k >= a.min(b) as usize && k <= a.max(b) as usize) };
-        let mut h: Vec<f64> = Vec::new();
-        let mut at: Vec<f64> = Vec::new();
-        let mut ok: Vec<bool> = Vec::new();
-        let mut cell_at: Vec<u32> = Vec::new();
-        let mut hint = path[0] as usize;
-        for k in 0..n {
-            let seg = if k == 0 {
-                0.0
-            } else {
-                haversine_meters(c[2 * k - 2] as f64, c[2 * k - 1] as f64, c[2 * k] as f64, c[2 * k + 1] as f64, r_m)
-            };
-            let steps = if k == 0 { 1.0 } else { fmg_js::max(1.0, (seg / 1000.0).ceil()) };
-            let mut s = 1.0;
-            while s <= steps {
-                let t = s / steps;
-                let lon = if k == 0 { c[0] as f64 } else { c[2 * k - 2] as f64 + (c[2 * k] as f64 - c[2 * k - 2] as f64) * t };
-                let lat =
-                    if k == 0 { c[1] as f64 } else { c[2 * k - 1] as f64 + (c[2 * k + 1] as f64 - c[2 * k - 1] as f64) * t };
-                at.push(if k == 0 { 0.0 } else { at[at.len() - 1] + seg / steps });
-                h.push(fmg_js::max(0.0, ground_elevation_at(tg, state, lon, lat)));
-                ok.push(if k == 0 { !in_tunnel(0) } else { !in_tunnel(k - 1) && !in_tunnel(k) });
-                hint = find_nearest_cell(mesh, fmg_js::fround(lon), fmg_js::fround(lat), hint as f64);
-                cell_at.push(hint as u32);
-                s += 1.0;
-            }
+    }
+    let mut worst = 0.0;
+    let mut wi: i64 = -1;
+    let mut wj: i64 = -1;
+    for i in 0..h.len() {
+        if !ok[i] {
+            continue;
         }
-        let mut worst = 0.0;
-        let mut wi: i64 = -1;
-        let mut wj: i64 = -1;
-        for i in 0..h.len() {
-            if !ok[i] {
-                continue;
+        let mut j = i + 1;
+        while j < h.len() && ok[j] {
+            let run = at[j] - at[i];
+            if run > 30_000.0 {
+                break;
             }
-            let mut j = i + 1;
-            while j < h.len() && ok[j] {
-                let run = at[j] - at[i];
-                if run > 30_000.0 {
-                    break;
-                }
-                if run < 2000.0 {
-                    j += 1;
-                    continue;
-                }
+            if run >= 2000.0 {
                 let g = fmg_js::max(0.0, (h[j] - h[i]).abs() - 2.0 * EARTHWORKS_METERS) / run;
                 if g > worst {
                     worst = g;
                     wi = i as i64;
                     wj = j as i64;
                 }
-                j += 1;
             }
+            j += 1;
         }
-        if worst <= RAILWAY_ENGINEERING_RULES.ruling_gradient {
-            return None;
-        }
-        let near: FxHashSet<u32> = cell_at[wi as usize..(wj + 1) as usize].iter().copied().collect();
-        let mut best: i64 = -1;
-        let mut best_fall = -1.0;
-        for i in 0..path.len() - 1 {
-            let u = path[i];
-            let v = path[i + 1];
-            if !near.contains(&u) && !near.contains(&v) {
-                continue;
-            }
-            let fall = (cells.elevation_meters[v as usize] as f64 - cells.elevation_meters[u as usize] as f64).abs();
-            if fall <= best_fall {
-                continue;
-            }
-            for k in mesh.cell_neighbor_offsets[u as usize]..mesh.cell_neighbor_offsets[u as usize + 1] {
-                if mesh.cell_neighbor_ids[k as usize] == v {
-                    best = k as i64;
-                    best_fall = fall;
-                }
-            }
-        }
-        if best >= 0 {
-            return Some(best as u32);
-        }
-        None
     }
+    if worst <= RAILWAY_ENGINEERING_RULES.ruling_gradient {
+        return None;
+    }
+    let near: FxHashSet<u32> = cell_at[wi as usize..(wj + 1) as usize].iter().copied().collect();
+    let mut best: i64 = -1;
+    let mut best_fall = -1.0;
+    for i in 0..path.len() - 1 {
+        let u = path[i];
+        let v = path[i + 1];
+        if !near.contains(&u) && !near.contains(&v) {
+            continue;
+        }
+        let fall = (cells.elevation_meters[v as usize] as f64 - cells.elevation_meters[u as usize] as f64).abs();
+        if fall <= best_fall {
+            continue;
+        }
+        for k in mesh.cell_neighbor_offsets[u as usize]..mesh.cell_neighbor_offsets[u as usize + 1] {
+            if mesh.cell_neighbor_ids[k as usize] == v {
+                best = k as i64;
+                best_fall = fall;
+            }
+        }
+    }
+    (best >= 0).then_some(best as u32)
 }

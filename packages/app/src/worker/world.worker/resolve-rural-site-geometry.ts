@@ -9,7 +9,11 @@ import type {
   TileCoord,
   WorldState,
 } from '@fantasy-maps/core';
-import { synthesizeRuralSiteGeometry, synthesizeSettlementGeometry } from '@fantasy-maps/worldgen';
+import {
+  hydrateDeferredWorldGeometry,
+  synthesizeRuralSiteGeometry,
+  synthesizeSettlementGeometry,
+} from '@fantasy-maps/worldgen';
 import type { SpatialQueryEngine, SubdivisionOverlaySources, TilePipeline, VoronoiTopology } from '@fantasy-maps/tiles';
 
 const MAX_CACHED_CITIES = 256;
@@ -37,6 +41,11 @@ export const currentState: { now: WorldState | null } = { now: null };
 export const tilePipeline: { now: TilePipeline | null } = { now: null };
 
 export const spatialIndex: { now: SpatialQueryEngine | null } = { now: null };
+
+export const firstTilesReady = { now: false };
+
+/** True when the active world was hydrated from IndexedDB (`openKeptWorld`), false on fresh generation. */
+export const activeWorldFromCache = { now: false };
 
 export const minActiveEpoch = { now: 0 };
 
@@ -79,6 +88,7 @@ export function resolveSettlementGeometry(
   settlement: Settlement,
 ): RealizedSettlementGeometry {
   if (settlement.realizedGeometry) return settlement.realizedGeometry;
+  hydrateDeferredWorldGeometry(state);
   if (cityGeometryState.now !== state) {
     cityGeometryState.now = state;
     cityGeometryCache.clear();
@@ -99,6 +109,7 @@ export function resolveRuralSiteGeometry(
   state: WorldState,
   site: RuralSite,
 ): RealizedRuralSiteGeometry {
+  hydrateDeferredWorldGeometry(state);
   if (ruralSiteGeometryState.now !== state) {
     ruralSiteGeometryState.now = state;
     ruralSiteGeometryCache.clear();

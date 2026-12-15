@@ -43,8 +43,8 @@ impl Noise2D {
     pub fn noise_2d(&self, x: f64, y: f64) -> f64 {
         let fx = x.floor();
         let fy = y.floor();
-        let xi = (fmg_js::to_int32(fx) & 255) as usize;
-        let yi = (fmg_js::to_int32(fy) & 255) as usize;
+        let xi = (fx as i32 & 255) as usize;
+        let yi = (fy as i32 & 255) as usize;
         let xf = x - fx;
         let yf = y - fy;
         let u = fade(xf);

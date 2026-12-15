@@ -6,7 +6,7 @@ use crate::core::{WaterbodyKind, WorldState};
 use crate::gen::hydrology::ring_spatial::YStripRing;
 use crate::gen::spline::Point2D;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 pub struct LakePolygonIndex {
     stamp: [usize; 3],
@@ -14,20 +14,26 @@ pub struct LakePolygonIndex {
     lakes: Vec<YStripRing>,
 }
 
+static SHARED_LAKE_IDX: Mutex<Option<Arc<LakePolygonIndex>>> = Mutex::new(None);
+
 thread_local! {
-    static LAST_LAKE_IDX: RefCell<Option<Rc<LakePolygonIndex>>> = const { RefCell::new(None) };
+    static LAST_LAKE_IDX: RefCell<Option<Arc<LakePolygonIndex>>> = const { RefCell::new(None) };
 }
 
 fn compute_stamp(state: &WorldState) -> [usize; 3] {
     let ptr = state.waterbodies.as_ptr() as usize;
     let len = state.waterbodies.len();
-    let rings: usize = state.waterbodies.iter().map(|w| w.polygon_rings.iter().map(|r| r.len()).sum::<usize>()).sum();
-    [ptr, len, rings]
+    let first_rings = state.waterbodies.first().map_or(0, |w| w.polygon_rings.len());
+    [ptr, len, first_rings]
 }
 
-pub fn get_lake_polygon_index(state: &WorldState) -> Rc<LakePolygonIndex> {
+pub fn get_lake_polygon_index(state: &WorldState) -> Arc<LakePolygonIndex> {
     let st = compute_stamp(state);
     if let Some(hit) = LAST_LAKE_IDX.with(|c| c.borrow().as_ref().filter(|x| x.stamp == st).cloned()) {
+        return hit;
+    }
+    if let Some(hit) = SHARED_LAKE_IDX.lock().unwrap().as_ref().filter(|x| x.stamp == st).cloned() {
+        LAST_LAKE_IDX.with(|c| *c.borrow_mut() = Some(hit.clone()));
         return hit;
     }
     let mut lakes = Vec::new();
@@ -46,7 +52,8 @@ pub fn get_lake_polygon_index(state: &WorldState) -> Rc<LakePolygonIndex> {
         gbb[3] = gbb[3].max(ys.bb[3]);
         lakes.push(ys);
     }
-    let built = Rc::new(LakePolygonIndex { stamp: st, global_bb: gbb, lakes });
+    let built = Arc::new(LakePolygonIndex { stamp: st, global_bb: gbb, lakes });
+    *SHARED_LAKE_IDX.lock().unwrap() = Some(built.clone());
     LAST_LAKE_IDX.with(|c| *c.borrow_mut() = Some(built.clone()));
     built
 }
@@ -95,17 +102,28 @@ impl LakePolygonIndex {
 
     /// True if segment `[p0, p1]` enters any smoothed lake polygon ring.
     pub fn segment_crosses_any_lake(&self, p0: Point2D, p1: Point2D) -> bool {
-        if !self.bbox_hits_any_lake(p0, p1) {
+        if self.lakes.is_empty() {
             return false;
         }
-        let span = (p1[0] - p0[0]).hypot(p1[1] - p0[1]);
+        let min_x = p0[0].min(p1[0]);
+        let max_x = p0[0].max(p1[0]);
+        let min_y = p0[1].min(p1[1]);
+        let max_y = p0[1].max(p1[1]);
+        if max_x < self.global_bb[0] || min_x > self.global_bb[2] || max_y < self.global_bb[1] || min_y > self.global_bb[3] {
+            return false;
+        }
+        let dx = p1[0] - p0[0];
+        let dy = p1[1] - p0[1];
+        let span = (dx * dx + dy * dy).sqrt();
         let steps = ((span / 0.0005).ceil() as usize).clamp(4, 64);
-        for s in 0..=steps {
-            let t = s as f64 / steps as f64;
-            let lon = p0[0] + (p1[0] - p0[0]) * t;
-            let lat = p0[1] + (p1[1] - p0[1]) * t;
-            for lake in &self.lakes {
-                if lake.contains(lon, lat) {
+        let inv_steps = 1.0 / steps as f64;
+        for lake in &self.lakes {
+            if max_x < lake.bb[0] || min_x > lake.bb[2] || max_y < lake.bb[1] || min_y > lake.bb[3] {
+                continue;
+            }
+            for s in 0..=steps {
+                let t = s as f64 * inv_steps;
+                if lake.contains(p0[0] + dx * t, p0[1] + dy * t) {
                     return true;
                 }
             }

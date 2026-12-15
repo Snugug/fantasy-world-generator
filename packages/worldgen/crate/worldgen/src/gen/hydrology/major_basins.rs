@@ -4,10 +4,11 @@ use super::coastal_breach::breach_shallow_coastal_rims;
 use super::extract_contour_polygons::flood_fill_ocean;
 use super::extract_lake_contours::select_geomorphic_lakes;
 use super::fractal_displace_chain::clamp;
+use super::major_basins_relief::{compute_micro_relief_fields, MicroReliefFields};
 use crate::core::{create_prng, derive_seed, Prng, Waterbody, WaterbodyKind, WorldState, PIN_ELEVATION};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::noise::create_noise_2d;
-use fmg_js::{max, round};
+use fmg_js::round;
 
 #[derive(Clone, Debug)]
 pub struct BasinComponent {
@@ -57,26 +58,10 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
         polygon_rings: Vec::new(),
     }];
     // 2. Barnes (2014) Two-Queue Priority-Flood with 0..0.35m 2D FBM micro-relief
-    let b = &meta.bounds;
-    let span_lon = max(1e-6, b.max_lon - b.min_lon);
-    let span_lat = max(1e-6, b.max_lat - b.min_lat);
-    let mut work_elev = vec![0f64; n];
-    let mut norm_x = vec![0f32; n];
-    let mut norm_y = vec![0f32; n];
-    for c in 0..n {
-        let nx = (mesh.cell_lon[c] as f64 - b.min_lon) / span_lon;
-        let ny = (mesh.cell_lat[c] as f64 - b.min_lat) / span_lat;
-        norm_x[c] = nx as f32;
-        norm_y[c] = ny as f32;
-        if cells.waterbody_id[c] == 0 {
-            work_elev[c] = cells.elevation_meters[c] as f64;
-        } else {
-            let fbm_tie = (relief_noise.fbm(nx * 3.4 + 2.1, ny * 3.4 - 1.7, 3) * 0.5 + 0.5) * 0.35;
-            work_elev[c] = cells.elevation_meters[c] as f64 + fbm_tie;
-        }
-    }
+    let MicroReliefFields { mut work_elev, norm_x, norm_y, ties } =
+        compute_micro_relief_fields(meta, mesh, cells, &relief_noise);
     breach_shallow_coastal_rims(mesh, cells, &mut work_elev);
-    let tie_of = |c: usize| (relief_noise.fbm(norm_x[c] as f64 * 4.7 - 3.1, norm_y[c] as f64 * 4.7 + 2.9, 2) + 1.0) * 1e-4;
+    let tie_of = |c: usize| ties[c];
     let mut filled = vec![0f64; n];
     let mut flood_parent = vec![-1i32; n];
     let mut visited = vec![0u8; n];

@@ -56,8 +56,6 @@ pub fn drawn_crowded(
     }
     let mut ids: Vec<i32> = tracks_at.keys().copied().collect();
     fmg_js::sort::v8_sort_copy(&mut ids, |a, b| a as f64 - b as f64);
-    let mut cache: FxHashMap<i32, FxHashMap<i32, f64>> = FxHashMap::default();
-    let mut links: Option<FxHashMap<i32, Vec<(i32, f64)>>> = None;
     let shared = |r: &Route, i: usize| -> bool {
         r.shared_spans.as_ref().is_some_and(|sp| {
             sp.iter().any(|&[a, b]| i >= a.min(b) as usize && i < a.max(b) as usize)
@@ -97,6 +95,8 @@ pub fn drawn_crowded(
     }
     // Clear by a margin, so no piece left out could have counted.
     let reach_km = radius_km * 1.01 + 1.0;
+    let mut links: Option<FxHashMap<i32, Vec<(i32, f64)>>> = None;
+    let mut rail_km_cache: FxHashMap<i32, FxHashMap<i32, f64>> = FxHashMap::default();
     let mut out: JsSet<String> = js_set();
     for &cid in &ids {
         let c = settlement_of(state, &by_id, cid as i64);
@@ -116,20 +116,8 @@ pub fn drawn_crowded(
             {
                 let lo = xy(boxes[k * 4], boxes[k * 4 + 2]);
                 let hi = xy(boxes[k * 4 + 1], boxes[k * 4 + 3]);
-                let gap_x = if lo[0] > 0.0 {
-                    lo[0]
-                } else if hi[0] < 0.0 {
-                    -hi[0]
-                } else {
-                    0.0
-                };
-                let gap_y = if lo[1] > 0.0 {
-                    lo[1]
-                } else if hi[1] < 0.0 {
-                    -hi[1]
-                } else {
-                    0.0
-                };
+                let gap_x = if lo[0] > 0.0 { lo[0] } else if hi[0] < 0.0 { -hi[0] } else { 0.0 };
+                let gap_y = if lo[1] > 0.0 { lo[1] } else if hi[1] < 0.0 { -hi[1] } else { 0.0 };
                 if gap_x > reach_km || gap_y > reach_km || gap_x * gap_x + gap_y * gap_y > reach_km * reach_km {
                     continue;
                 }
@@ -169,16 +157,13 @@ pub fn drawn_crowded(
         let mut best: FxHashMap<i32, f64> = FxHashMap::default();
         let mut last = inside[0];
         while in_tree.len() < inside.len() {
-            if !cache.contains_key(&last) {
-                if links.is_none() {
-                    links = Some(rail_links_of(rail, |r| match r.length_meters {
-                        Some(lm) => lm / 1000.0,
-                        None => coordinate_meters(r, radius_m, kept.as_deref_mut()) / 1000.0,
-                    }));
-                }
-                cache.insert(last, rail_km_from(links.as_ref().unwrap(), last));
-            }
-            let from_last = &cache[&last];
+            let lref = links.get_or_insert_with(|| {
+                rail_links_of(rail, |r| match r.length_meters {
+                    Some(lm) => lm / 1000.0,
+                    None => coordinate_meters(r, radius_m, kept.as_deref_mut()) / 1000.0,
+                })
+            });
+            let from_last = rail_km_cache.entry(last).or_insert_with(|| rail_km_from(lref, last));
             for &id in &inside {
                 if !in_tree.contains(&id) {
                     let v = fmg_js::min(

@@ -4,38 +4,20 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::core::{LandRouteSurface, Route, RouteMedium, Settlement};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::min_heap::MinHeap;
+use crate::core::Settlement;
 use crate::gen::rail::plan::Plan;
+use crate::gen::rail::plan_hours_matrix::compute_road_hours;
+pub use crate::gen::rail::plan_hours_matrix::{
+    route_km_of, speed_of, LegHours, BRANCH_SHARE, RAIL_TARGET_SHARE, SPEED_AIRSHIP, SPEED_PAVED_ROAD, SPEED_RAIL,
+    SPEED_RIVER, SPEED_SEA, SPEED_TRAIL, SPEED_UNPAVED_ROAD, STOP_HOURS,
+};
 use crate::gen::rail::plan_memo::TakenLine;
 use crate::gen::rail::plan_route_line::{RouteLineOpts, RouteLineResult};
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
 use fmg_js::{JsMap, JsSet};
 
-/// `DEFAULT_TRAVEL_SPEEDS_KMH` (core), the modes the planner reads.
-pub const SPEED_SEA: f64 = 9.0;
-pub const SPEED_RIVER: f64 = 6.0;
-pub const SPEED_TRAIL: f64 = 4.0;
-pub const SPEED_UNPAVED_ROAD: f64 = 5.0;
-pub const SPEED_PAVED_ROAD: f64 = 7.0;
-pub const SPEED_RAIL: f64 = 60.0;
-pub const SPEED_AIRSHIP: f64 = 90.0;
-/// Hours a train loses at each stretch's station stop.
-pub const STOP_HOURS: f64 = 0.25;
-/// Rail a landmass is built to, as a share of its paved road before rail.
-pub const RAIL_TARGET_SHARE: f64 = 0.5;
-/// Branches and other lines laid after the capitals are joined, as a share of the main lines that join them.
-pub const BRANCH_SHARE: f64 = 1.0;
 /// Most cells of the hours kept in `memo.taken`.
 const TAKEN_CELLS_MOST: usize = 12_000_000;
-
-/// `legHoursOf`'s result.
-#[derive(Clone, Debug, Default)]
-pub struct LegHours {
-    pub stops: Vec<u32>,
-    pub hours: Vec<f64>,
-}
 
 /// `planHours`'s part.
 #[derive(Default)]
@@ -44,7 +26,7 @@ pub struct PlanHours {
     pub(crate) idx: FxHashMap<u32, usize>,
     /// `H`: hours between every two settlements (by index of sorted id), row-major.
     pub(crate) h: Vec<f64>,
-    pub(crate) demand_by: JsMap<usize, Vec<(usize, f64)>>,
+    pub(crate) demand_by: Vec<(usize, Vec<(usize, f64)>)>,
     pub(crate) taken_at: usize,
     pub(crate) taken_follows: bool,
     pub(crate) taken_keeps: bool,
@@ -52,37 +34,6 @@ pub struct PlanHours {
     pub(crate) row_before: Vec<f64>,
     pub(crate) changed_cells: Vec<u32>,
     pub(crate) changed_hours: Vec<f64>,
-}
-
-/// `routeKmOf(r)`.
-pub fn route_km_of(r: &Route, r_planet: f64) -> f64 {
-    if r.length_meters.unwrap_or(0.0) > 0.0 {
-        return r.length_meters.unwrap() / 1000.0;
-    }
-    let c = &r.coordinates;
-    let mut m = 0.0;
-    let mut i = 0;
-    while i + 3 < c.len() {
-        m += haversine_meters(c[i] as f64, c[i + 1] as f64, c[i + 2] as f64, c[i + 3] as f64, r_planet);
-        i += 2;
-    }
-    m / 1000.0
-}
-
-/// `speedOf(r)`.
-pub fn speed_of(r: &Route) -> f64 {
-    match r.medium {
-        RouteMedium::Land => {
-            if r.surface == Some(LandRouteSurface::PavedRoad) {
-                SPEED_PAVED_ROAD
-            } else {
-                SPEED_UNPAVED_ROAD
-            }
-        }
-        RouteMedium::Sea => SPEED_SEA,
-        RouteMedium::River => SPEED_RIVER,
-        _ => 0.0,
-    }
 }
 
 impl<'a> Plan<'a> {
@@ -100,47 +51,23 @@ impl<'a> Plan<'a> {
         let h: Vec<f64> = match &memo.road_hours {
             Some(rh) => rh.clone(),
             None => {
-                let mut adj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-                for r in self.args.base_routes {
-                    let v = speed_of(r);
-                    let a = idx.get(&(r.from_settlement_id as u32)).copied().filter(|_| r.from_settlement_id >= 0);
-                    let b = idx.get(&(r.to_settlement_id as u32)).copied().filter(|_| r.to_settlement_id >= 0);
-                    let (Some(a), Some(b)) = (a, b) else { continue };
-                    if !(v > 0.0) || a == b {
-                        continue;
-                    }
-                    let hr = route_km_of(r, r_planet) / v;
-                    adj[a].push((b, hr));
-                    adj[b].push((a, hr));
-                }
-                let mut h = vec![f64::INFINITY; n * n];
-                for s in 0..n {
-                    let mut heap = MinHeap::new();
-                    h[s * n + s] = 0.0;
-                    heap.push(s as u32, 0.0);
-                    while let Some((u, key)) = heap.pop() {
-                        let u = u as usize;
-                        if key > h[s * n + u] + 1e-12 {
-                            continue;
-                        }
-                        for &(v, hr) in &adj[u] {
-                            let nh = key + hr;
-                            if nh < h[s * n + v] - 1e-12 {
-                                h[s * n + v] = nh;
-                                heap.push(v as u32, nh);
-                            }
-                        }
-                    }
-                }
+                let h = compute_road_hours(n, &idx, self.args.base_routes, r_planet);
                 memo.road_hours = Some(h.clone());
                 h
             }
         };
-        // Demand, grouped by origin.
-        let mut demand_by: JsMap<usize, Vec<(usize, f64)>> = JsMap::default();
+        // Demand, grouped by origin in first-seen insertion order (flat Vec for cache-friendly scan).
+        let mut demand_slot: Vec<usize> = vec![usize::MAX; n];
+        let mut demand_by: Vec<(usize, Vec<(usize, f64)>)> = Vec::new();
         for p in &self.economy().pairs {
             let (Some(&a), Some(&b)) = (idx.get(&p.a), idx.get(&p.b)) else { continue };
-            demand_by.entry(a).or_default().push((b, p.tonnes));
+            let slot = demand_slot[a];
+            if slot == usize::MAX {
+                demand_slot[a] = demand_by.len();
+                demand_by.push((a, vec![(b, p.tonnes)]));
+            } else {
+                demand_by[slot].1.push((b, p.tonnes));
+            }
         }
         let taken = self.args.memo.taken.get_or_insert_with(Vec::new);
         let taken_cells: usize = taken.iter().map(|t| t.cells.len()).sum();
@@ -206,39 +133,68 @@ impl<'a> Plan<'a> {
         let n = hp.n;
         let h = &hp.h;
         let k = stops.len();
-        let at: Vec<usize> = stops.iter().map(|id| hp.idx[id]).collect();
+        let mut at = Vec::with_capacity(k);
+        let mut row_offs = Vec::with_capacity(k);
+        for id in stops {
+            let idx = hp.idx[id];
+            at.push(idx);
+            row_offs.push(idx * n);
+        }
         let mut along: Vec<f64> = Vec::with_capacity(leg_hours.len() + 1);
         along.push(0.0);
-        for i in 0..leg_hours.len() {
-            along.push(along[i] + leg_hours[i]);
+        for &lh in leg_hours {
+            along.push(along[along.len() - 1] + lh);
         }
-        let mut saved = 0.0;
-        let mut entry = vec![0.0f64; k];
-        for (&a, list) in &hp.demand_by {
-            // Best time from a to each station of the line, by the line itself from where a joins it.
+        let eval_origin = |entry: &mut [f64], a: usize, list: &[(usize, f64)]| -> f64 {
+            let row_a = &h[a * n..a * n + n];
+            let mut min_entry = f64::INFINITY;
             for j in 0..k {
+                let aj = along[j];
                 let mut best = f64::INFINITY;
                 for i in 0..k {
-                    let t = h[a * n + at[i]] + (along[j] - along[i]).abs();
+                    let t = row_a[at[i]] + (aj - along[i]).abs();
                     if t < best {
                         best = t;
                     }
                 }
                 entry[j] = best;
+                if best < min_entry {
+                    min_entry = best;
+                }
             }
+            if !min_entry.is_finite() {
+                return 0.0;
+            }
+            let mut local = 0.0;
             for &(b, tonnes) in list {
-                let now = h[a * n + b];
+                let now = row_a[b];
+                if min_entry >= now {
+                    continue;
+                }
                 let mut best = now;
                 for j in 0..k {
-                    let t = entry[j] + h[at[j] * n + b];
+                    let t = entry[j] + h[row_offs[j] + b];
                     if t < best {
                         best = t;
                     }
                 }
                 if best < now {
-                    saved += tonnes * (if now.is_finite() { now - best } else { 24.0 * 30.0 });
+                    local += tonnes * (if now.is_finite() { now - best } else { 24.0 * 30.0 });
                 }
             }
+            local
+        };
+        let mut saved = 0.0;
+        let mut stack_entry = [0.0f64; 64];
+        let mut heap_entry: Vec<f64> = Vec::new();
+        let entry: &mut [f64] = if k <= stack_entry.len() {
+            &mut stack_entry[..k]
+        } else {
+            heap_entry.resize(k, 0.0);
+            &mut heap_entry
+        };
+        for (a, list) in &hp.demand_by {
+            saved += eval_origin(entry, *a, list);
         }
         saved
     }

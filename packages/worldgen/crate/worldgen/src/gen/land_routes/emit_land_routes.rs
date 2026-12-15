@@ -9,13 +9,17 @@ use crate::core::{Route, RouteMedium, RouteTraffic, Settlement, WorldState};
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::economy_trade::TrafficByClass;
 use crate::gen::land_network::RoadSurface;
+use crate::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index;
 use crate::gen::road_economy::{EdgeSurfacesExt, RoadEconomyResult};
+use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
 use crate::gen::road_graph::{
-    get_route_spatial_cache, half_edge_index, road_edge_key, sanitize_and_bridge_land_route,
-    smooth_single_road_chain_coords, RoadEdgeKey, SettlementByCell,
+    get_river_crossing_index, get_route_spatial_cache, half_edge_index, road_edge_key,
+    sanitize_and_bridge_land_route_with, smooth_single_road_chain_coords, RoadEdgeKey, SettlementByCell,
 };
 use fmg_js::collections::js_map;
 use fmg_js::jsb::{Float32Array, Uint32Array};
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// `classOfEdge` of emitLandRoutes: `p` (pinned), the owning link id, or `o`, with the surface.
@@ -181,11 +185,9 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
     }
 
     let road_degree = |c: usize| net.road_graph.node_neighbors.get(&c).map_or(0, |n| n.len());
-    let routes: Vec<Route> = pieces
+    let raw_per_piece: Vec<(Float32Array, bool)> = pieces
         .iter()
-        .enumerate()
-        .map(|(i, piece)| {
-            let t = &tonnage[i];
+        .map(|piece| {
             let raw_coords = assemble_road_coords(state, &chain_by_edge, &settlement_by_cell, &piece.cells, &road_degree).unwrap_or_else(|| {
                 let pts = smooth_single_road_chain_coords(state, &piece.cells, &settlement_by_cell);
                 let mut flat: Vec<f32> = Vec::with_capacity(pts.len() * 2);
@@ -195,8 +197,37 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
                 }
                 Float32Array::from(flat)
             });
-            let is_paved = piece.surface == RoadSurface::PavedRoad;
-            let bridged = sanitize_and_bridge_land_route(state, &raw_coords[..], is_paved);
+            (raw_coords, piece.surface == RoadSurface::PavedRoad)
+        })
+        .collect();
+    let river_idx_rc = get_river_crossing_index(state);
+    let dry_idx_rc = get_rendered_dry_land_index(state);
+    let _lake_idx_warm = get_lake_polygon_index(state);
+    let river_idx = river_idx_rc.as_ref();
+    let dry_idx = dry_idx_rc.as_ref();
+    #[cfg(feature = "parallel")]
+    let bridged_all = if raw_per_piece.len() >= 16 {
+        raw_per_piece
+            .par_iter()
+            .map(|(rc, is_paved)| sanitize_and_bridge_land_route_with(state, river_idx, dry_idx, &rc[..], *is_paved))
+            .collect::<Vec<_>>()
+    } else {
+        raw_per_piece
+            .iter()
+            .map(|(rc, is_paved)| sanitize_and_bridge_land_route_with(state, river_idx, dry_idx, &rc[..], *is_paved))
+            .collect::<Vec<_>>()
+    };
+    #[cfg(not(feature = "parallel"))]
+    let bridged_all = raw_per_piece
+        .iter()
+        .map(|(rc, is_paved)| sanitize_and_bridge_land_route_with(state, river_idx, dry_idx, &rc[..], *is_paved))
+        .collect::<Vec<_>>();
+    let routes: Vec<Route> = pieces
+        .iter()
+        .zip(bridged_all)
+        .enumerate()
+        .map(|(i, (piece, bridged))| {
+            let t = &tonnage[i];
             Route {
                 id: next_route_id + i as u32,
                 medium: RouteMedium::Land,

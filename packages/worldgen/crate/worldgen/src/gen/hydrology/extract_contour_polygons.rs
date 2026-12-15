@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub fn extract_contour_polygons(
     meta: &WorldMeta,
     mesh: &MeshGraph,
-    is_inside: impl Fn(usize) -> bool,
+    is_inside: impl Fn(usize) -> bool + Sync,
     contour_seed: u32,
 ) -> Vec<Vec<[f64; 2]>> {
     let b = &meta.bounds;
@@ -18,54 +18,77 @@ pub fn extract_contour_polygons(
     let eps_lon = (max_lon - min_lon) * 1e-4;
     let eps_lat = (max_lat - min_lat) * 1e-4;
     let v_stride: u64 = max(134_217_728.0, mesh.vertex_count as f64 + 16.0) as u64;
+    let cell_count = mesh.cell_count as usize;
+    let inside_flags: Vec<u8> = (0..cell_count).map(|c| u8::from(is_inside(c))).collect();
+
+    // Parallel chunked boundary-edge extraction (<=32 chunk Vecs instead of 32k per-cell Vecs).
+    let scan_chunk = |range: std::ops::Range<usize>| -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        let mut stack_edges = [0u64; 64];
+        let mut spill: Vec<u64> = Vec::new();
+        for c in range {
+            if inside_flags[c] == 0 {
+                continue;
+            }
+            let v_start = mesh.cell_vertex_offsets[c] as usize;
+            let v_end = mesh.cell_vertex_offsets[c + 1] as usize;
+            let v_count = v_end - v_start;
+            if v_count < 3 {
+                continue;
+            }
+            let mut stack_len = 0usize;
+            spill.clear();
+            let n_start = mesh.cell_neighbor_offsets[c] as usize;
+            let n_end = mesh.cell_neighbor_offsets[c + 1] as usize;
+            for ni in n_start..n_end {
+                let nb = mesh.cell_neighbor_ids[ni] as usize;
+                if inside_flags[nb] == 0 {
+                    continue;
+                }
+                let nv_s = mesh.cell_vertex_offsets[nb] as usize;
+                let nv_e = mesh.cell_vertex_offsets[nb + 1] as usize;
+                let nv_count = nv_e - nv_s;
+                for k in 0..nv_count {
+                    let a = mesh.cell_vertex_ids[nv_s + k] as u64;
+                    let b = mesh.cell_vertex_ids[nv_s + ((k + 1) % nv_count)] as u64;
+                    let key = if a < b { a * v_stride + b } else { b * v_stride + a };
+                    if spill.is_empty() && stack_len < stack_edges.len() {
+                        stack_edges[stack_len] = key;
+                        stack_len += 1;
+                    } else {
+                        if spill.is_empty() {
+                            spill.extend_from_slice(&stack_edges[..stack_len]);
+                        }
+                        spill.push(key);
+                    }
+                }
+            }
+            let nb_edges: &[u64] = if spill.is_empty() { &stack_edges[..stack_len] } else { &spill };
+            for k in 0..v_count {
+                let va = mesh.cell_vertex_ids[v_start + k];
+                let vb = mesh.cell_vertex_ids[v_start + ((k + 1) % v_count)];
+                let (a, b) = (va as u64, vb as u64);
+                let undirected = if a < b { a * v_stride + b } else { b * v_stride + a };
+                if !nb_edges.contains(&undirected) {
+                    out.push((va, vb));
+                }
+            }
+        }
+        out
+    };
+    let per_cell_edges: Vec<Vec<(u32, u32)>> = vec![scan_chunk(0..cell_count)];
 
     let mut next_vertex: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     let mut start_edges: Vec<(u32, u32)> = Vec::new();
-    let mut inside_neighbor_edges: FxHashSet<u64> = FxHashSet::default();
-
-    for c in 0..mesh.cell_count as usize {
-        if !is_inside(c) {
-            continue;
-        }
-        let v_start = mesh.cell_vertex_offsets[c] as usize;
-        let v_end = mesh.cell_vertex_offsets[c + 1] as usize;
-        let v_count = v_end - v_start;
-        if v_count < 3 {
-            continue;
-        }
-
-        inside_neighbor_edges.clear();
-        let n_start = mesh.cell_neighbor_offsets[c] as usize;
-        let n_end = mesh.cell_neighbor_offsets[c + 1] as usize;
-        for ni in n_start..n_end {
-            let nb = mesh.cell_neighbor_ids[ni] as usize;
-            if !is_inside(nb) {
-                continue;
-            }
-            let nv_s = mesh.cell_vertex_offsets[nb] as usize;
-            let nv_e = mesh.cell_vertex_offsets[nb + 1] as usize;
-            let nv_count = nv_e - nv_s;
-            for k in 0..nv_count {
-                let a = mesh.cell_vertex_ids[nv_s + k] as u64;
-                let b = mesh.cell_vertex_ids[nv_s + ((k + 1) % nv_count)] as u64;
-                inside_neighbor_edges.insert(if a < b { a * v_stride + b } else { b * v_stride + a });
-            }
-        }
-
-        for k in 0..v_count {
-            let va = mesh.cell_vertex_ids[v_start + k];
-            let vb = mesh.cell_vertex_ids[v_start + ((k + 1) % v_count)];
-            let (a, b) = (va as u64, vb as u64);
-            let undirected = if a < b { a * v_stride + b } else { b * v_stride + a };
-            if !inside_neighbor_edges.contains(&undirected) {
-                next_vertex.entry(va).or_default().push(vb);
-                start_edges.push((va, vb));
-            }
+    for edges in per_cell_edges {
+        for (va, vb) in edges {
+            next_vertex.entry(va).or_default().push(vb);
+            start_edges.push((va, vb));
         }
     }
 
     let mut used: FxHashSet<u64> = FxHashSet::default();
-    let mut rings: Vec<Vec<[f64; 2]>> = Vec::new();
+    let mut raw_rings: Vec<Vec<u32>> = Vec::new();
 
     for &(s_a, s_b) in &start_edges {
         let first_key = s_a as u64 * v_stride + s_b as u64;
@@ -100,13 +123,16 @@ pub fn extract_contour_polygons(
         if ring_ids.len() < 4 || curr != s_a {
             continue;
         }
+        ring_ids.pop();
+        raw_rings.push(ring_ids);
+    }
 
-        let unique_ids = &ring_ids[..ring_ids.len() - 1];
+    let smooth_ring = |unique_ids: Vec<u32>| -> Option<Vec<[f64; 2]>> {
         let m = unique_ids.len();
         let mut raw_pts: Vec<Point2D> = Vec::with_capacity(m);
         let mut on_bound: Vec<bool> = Vec::with_capacity(m);
 
-        for &vid in unique_ids {
+        for &vid in &unique_ids {
             let x = clamp(mesh.vertex_lon[vid as usize] as f64, min_lon, max_lon);
             let y = clamp(mesh.vertex_lat[vid as usize] as f64, min_lat, max_lat);
             raw_pts.push([x, y]);
@@ -136,16 +162,15 @@ pub fn extract_contour_polygons(
             }
             if cl >= 4 {
                 curved[cl - 1] = curved[0];
-                rings.push(curved);
+                return Some(curved);
             }
-            continue;
+            return None;
         }
 
         if !has_interior_edge {
-            let mut closed_box: Vec<[f64; 2]> = raw_pts.clone();
+            let mut closed_box: Vec<[f64; 2]> = raw_pts;
             closed_box.push(closed_box[0]);
-            rings.push(closed_box);
-            continue;
+            return Some(closed_box);
         }
 
         let mut start_idx = 0;
@@ -189,9 +214,13 @@ pub fn extract_contour_polygons(
 
         if out_pts.len() >= 3 {
             out_pts.push(out_pts[0]);
-            rings.push(out_pts);
+            Some(out_pts)
+        } else {
+            None
         }
-    }
+    };
+
+    let rings: Vec<Vec<[f64; 2]>> = raw_rings.into_iter().filter_map(smooth_ring).collect();
 
     rings
 }

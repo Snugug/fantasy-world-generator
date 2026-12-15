@@ -1,15 +1,17 @@
 //! Spatial hydrographic index over all finalized rivers (main stems, secondary channels,
 //! `water_polygons`, and `waterfalls`) used by land-route pathfinding, smoothing, and bridging.
+//! Uses a flat CSR `512×512` grid for zero per-cell heap allocations and tiny bucket sizes.
 
 use crate::core::WorldState;
 use crate::gen::det_math::det_cos;
 use crate::gen::hydrology::ring_spatial::{collect_covered_grid_cells_f32, YStripRing};
 use crate::gen::spline::Point2D;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::sync::OnceLock;
 
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
-pub(crate) const GRID_RES: usize = 128;
+pub(crate) const GRID_RES: usize = 512;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RiverWaterHit {
@@ -58,16 +60,20 @@ pub struct RiverCrossingIndex {
     pub(crate) inv_dy: f64,
     pub(crate) m_per_deg_lat: f64,
     pub(crate) segs: Vec<IndexedSeg>,
-    pub(crate) seg_cells: Vec<Vec<u32>>,
+    pub(crate) seg_offsets: Vec<u32>,
+    pub(crate) seg_indices: Vec<u32>,
     pub(crate) polys: Vec<IndexedPoly>,
-    pub(crate) poly_cells: Vec<Vec<u32>>,
+    pub(crate) poly_offsets: Vec<u32>,
+    pub(crate) poly_indices: Vec<u32>,
     pub(crate) has_hydro_cell: Vec<u8>,
     pub(crate) waterfalls: Vec<IndexedWaterfall>,
-    pub(crate) half_edge_hydro: RefCell<Vec<Option<EdgeHydroCost>>>,
+    pub(crate) half_edge_hydro: OnceLock<Vec<OnceLock<EdgeHydroCost>>>,
 }
 
+static SHARED_HYDRO_IDX: Mutex<Option<Arc<RiverCrossingIndex>>> = Mutex::new(None);
+
 thread_local! {
-    static LAST_HYDRO_IDX: RefCell<Option<Rc<RiverCrossingIndex>>> = const { RefCell::new(None) };
+    static LAST_HYDRO_IDX: RefCell<Option<Arc<RiverCrossingIndex>>> = const { RefCell::new(None) };
 }
 
 fn stamp_of(state: &WorldState) -> [usize; 8] {
@@ -82,12 +88,17 @@ fn stamp_of(state: &WorldState) -> [usize; 8] {
     [r_ptr, r_len, first_v, last_v, wf_ptr, wf_len, nb_ptr, nb_len]
 }
 
-pub fn get_river_crossing_index(state: &WorldState) -> Rc<RiverCrossingIndex> {
+pub fn get_river_crossing_index(state: &WorldState) -> Arc<RiverCrossingIndex> {
     let st = stamp_of(state);
     if let Some(hit) = LAST_HYDRO_IDX.with(|c| c.borrow().as_ref().filter(|x| x.stamp == st).cloned()) {
         return hit;
     }
-    let built = Rc::new(build_index(state, st));
+    if let Some(hit) = SHARED_HYDRO_IDX.lock().unwrap().as_ref().filter(|x| x.stamp == st).cloned() {
+        LAST_HYDRO_IDX.with(|c| *c.borrow_mut() = Some(hit.clone()));
+        return hit;
+    }
+    let built = Arc::new(build_index(state, st));
+    *SHARED_HYDRO_IDX.lock().unwrap() = Some(built.clone());
     LAST_HYDRO_IDX.with(|c| *c.borrow_mut() = Some(built.clone()));
     built
 }
@@ -101,24 +112,11 @@ fn build_index(state: &WorldState, stamp: [usize; 8]) -> RiverCrossingIndex {
     let inv_dx = GRID_RES as f64 / span_lon;
     let inv_dy = GRID_RES as f64 / span_lat;
     let m_per_deg_lat = std::f64::consts::PI * state.meta.planet_radius_meters / 180.0;
+    let n_cells = GRID_RES * GRID_RES;
 
-    let mut segs: Vec<IndexedSeg> = Vec::new();
-    let mut seg_cells: Vec<Vec<u32>> = vec![Vec::new(); GRID_RES * GRID_RES];
-    let mut polys: Vec<IndexedPoly> = Vec::new();
-    let mut poly_cells: Vec<Vec<u32>> = vec![Vec::new(); GRID_RES * GRID_RES];
-
-    let insert_bb = |bb: [f64; 4], idx: u32, grid: &mut [Vec<u32>]| {
-        let x0 = ((bb[0] - min_lon) * inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-        let x1 = ((bb[2] - min_lon) * inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-        let y0 = ((bb[1] - min_lat) * inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-        let y1 = ((bb[3] - min_lat) * inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-        for gy in y0..=y1 {
-            let row = gy * GRID_RES;
-            for gx in x0..=x1 {
-                grid[row + gx].push(idx);
-            }
-        }
-    };
+    let mut segs: Vec<IndexedSeg> = Vec::with_capacity(32_768);
+    let mut seg_counts: Vec<u32> = vec![0; n_cells];
+    let mut seg_ranges: Vec<(u16, u16, u16, u16)> = Vec::with_capacity(32_768);
 
     let mut push_polyline = |river_id: u32, coords: &[f32], widths: Option<&[f32]>, disch: &[f32]| {
         let vc = coords.len() / 2;
@@ -137,27 +135,34 @@ fn build_index(state: &WorldState, stamp: [usize; 8]) -> RiverCrossingIndex {
             let dy = (b_pt[1] - a[1]) * m_per_deg_lat;
             let len = (dx * dx + dy * dy).sqrt();
             let tangent = if len > 1e-3 { [dx / len, dy / len] } else { [1.0, 0.0] };
-            let raw_bb = [
-                a[0].min(b_pt[0]),
-                a[1].min(b_pt[1]),
-                a[0].max(b_pt[0]),
-                a[1].max(b_pt[1]),
-            ];
             let pad_lat = (w * 0.65 + 40.0) / m_per_deg_lat;
             let pad_lon = pad_lat / cos_lat;
             let padded_bb = [
-                raw_bb[0] - pad_lon,
-                raw_bb[1] - pad_lat,
-                raw_bb[2] + pad_lon,
-                raw_bb[3] + pad_lat,
+                a[0].min(b_pt[0]) - pad_lon,
+                a[1].min(b_pt[1]) - pad_lat,
+                a[0].max(b_pt[0]) + pad_lon,
+                a[1].max(b_pt[1]) + pad_lat,
             ];
-            let idx = segs.len() as u32;
+            let x0 = ((padded_bb[0] - min_lon) * inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
+            let x1 = ((padded_bb[2] - min_lon) * inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
+            let y0 = ((padded_bb[1] - min_lat) * inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
+            let y1 = ((padded_bb[3] - min_lat) * inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
+            for gy in y0..=y1 {
+                let row = gy * GRID_RES;
+                for gx in x0..=x1 {
+                    seg_counts[row + gx] += 1;
+                }
+            }
             segs.push(IndexedSeg { river_id, a, b: b_pt, bb: padded_bb, width_m: w, tangent });
-            insert_bb(padded_bb, idx, &mut seg_cells);
+            seg_ranges.push((x0 as u16, x1 as u16, y0 as u16, y1 as u16));
         }
     };
 
-    let mut covered_scratch = Vec::with_capacity(64);
+    let mut polys: Vec<IndexedPoly> = Vec::new();
+    let mut poly_pairs: Vec<(u32, u32)> = Vec::with_capacity(4096);
+    let mut poly_counts: Vec<u32> = vec![0; n_cells];
+    let mut covered_scratch = Vec::with_capacity(256);
+
     for rv in &state.rivers {
         push_polyline(
             rv.id,
@@ -191,7 +196,7 @@ fn build_index(state: &WorldState, stamp: [usize; 8]) -> RiverCrossingIndex {
                     .map(|r| YStripRing::from_f32_flat(&r[..]))
                     .filter(|ys| !ys.is_empty())
                     .collect();
-                let idx = polys.len() as u32;
+                let pidx = polys.len() as u32;
                 collect_covered_grid_cells_f32(
                     &wp.outer_ring[..],
                     &outer,
@@ -204,18 +209,49 @@ fn build_index(state: &WorldState, stamp: [usize; 8]) -> RiverCrossingIndex {
                     &mut covered_scratch,
                 );
                 for &ci in &covered_scratch {
-                    poly_cells[ci].push(idx);
+                    poly_counts[ci] += 1;
+                    poly_pairs.push((ci as u32, pidx));
                 }
                 polys.push(IndexedPoly { river_id: rv.id, outer, islands });
             }
         }
     }
 
-    let mut has_hydro_cell = vec![0u8; GRID_RES * GRID_RES];
-    for ci in 0..(GRID_RES * GRID_RES) {
-        if !seg_cells[ci].is_empty() || !poly_cells[ci].is_empty() {
+    let mut seg_offsets = vec![0u32; n_cells + 1];
+    let mut poly_offsets = vec![0u32; n_cells + 1];
+    let mut has_hydro_cell = vec![0u8; n_cells];
+    for ci in 0..n_cells {
+        let sc = seg_counts[ci];
+        let pc = poly_counts[ci];
+        seg_offsets[ci + 1] = seg_offsets[ci] + sc;
+        poly_offsets[ci + 1] = poly_offsets[ci] + pc;
+        if sc != 0 || pc != 0 {
             has_hydro_cell[ci] = 1;
         }
+    }
+
+    let mut seg_cursor = seg_offsets[..n_cells].to_vec();
+    let mut seg_indices = vec![0u32; seg_offsets[n_cells] as usize];
+    for (si, &(x0, x1, y0, y1)) in seg_ranges.iter().enumerate() {
+        let idx = si as u32;
+        for gy in y0 as usize..=y1 as usize {
+            let row = gy * GRID_RES;
+            for gx in x0 as usize..=x1 as usize {
+                let ci = row + gx;
+                let pos = seg_cursor[ci] as usize;
+                seg_indices[pos] = idx;
+                seg_cursor[ci] = (pos + 1) as u32;
+            }
+        }
+    }
+
+    let mut poly_cursor = poly_offsets[..n_cells].to_vec();
+    let mut poly_indices = vec![0u32; poly_offsets[n_cells] as usize];
+    for (ci, pidx) in poly_pairs {
+        let c = ci as usize;
+        let pos = poly_cursor[c] as usize;
+        poly_indices[pos] = pidx;
+        poly_cursor[c] = (pos + 1) as u32;
     }
 
     let mut waterfalls = Vec::new();
@@ -237,19 +273,34 @@ fn build_index(state: &WorldState, stamp: [usize; 8]) -> RiverCrossingIndex {
         inv_dy,
         m_per_deg_lat,
         segs,
-        seg_cells,
+        seg_offsets,
+        seg_indices,
         polys,
-        poly_cells,
+        poly_offsets,
+        poly_indices,
         has_hydro_cell,
         waterfalls,
-        half_edge_hydro: RefCell::new(Vec::new()),
+        half_edge_hydro: OnceLock::new(),
     }
 }
 
 impl RiverCrossingIndex {
+    #[inline]
+    pub(crate) fn seg_bucket(&self, ci: usize) -> &[u32] {
+        let s = self.seg_offsets[ci] as usize;
+        let e = self.seg_offsets[ci + 1] as usize;
+        &self.seg_indices[s..e]
+    }
+
+    #[inline]
+    pub(crate) fn poly_bucket(&self, ci: usize) -> &[u32] {
+        let s = self.poly_offsets[ci] as usize;
+        let e = self.poly_offsets[ci + 1] as usize;
+        &self.poly_indices[s..e]
+    }
+
     /// Exact AABB pre-filter against river segments (`width >= min_width_m`) and water polygons
-    /// in the grid cells overlapping `(p0, p1)` padded by `pad_m`. Avoids running 256-probe loops
-    /// on long segments that merely share a coarse grid cell with a distant river.
+    /// in the grid cells overlapping `(p0, p1)` padded by `pad_m`.
     pub fn seg_bbox_hits_hydro(&self, p0: Point2D, p1: Point2D, pad_m: f64, min_width_m: f64) -> bool {
         let mid_lat = (p0[1] + p1[1]) * 0.5;
         let cos_lat = det_cos(mid_lat * DEG_TO_RAD).max(0.15);
@@ -270,7 +321,7 @@ impl RiverCrossingIndex {
                 if self.has_hydro_cell[ci] == 0 {
                     continue;
                 }
-                for &si in &self.seg_cells[ci] {
+                for &si in self.seg_bucket(ci) {
                     let s = &self.segs[si as usize];
                     if s.width_m >= min_width_m
                         && s.bb[2] >= q0
@@ -281,7 +332,7 @@ impl RiverCrossingIndex {
                         return true;
                     }
                 }
-                for &pi in &self.poly_cells[ci] {
+                for &pi in self.poly_bucket(ci) {
                     let bb = self.polys[pi as usize].outer.bb;
                     if bb[2] >= q0 && bb[0] <= q2 && bb[3] >= q1 && bb[1] <= q3 {
                         return true;

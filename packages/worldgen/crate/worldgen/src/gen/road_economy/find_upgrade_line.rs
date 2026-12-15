@@ -5,34 +5,18 @@ use super::build_transport::{
     link_current_cost, mode_of_surface, per_tonne_cost, scratch_for, surface_changes_per_tonne, surface_rank,
     REUSE_TRAVEL_SHARE, SETTLEMENT_PULL_SHARE, UPGRADE_SEARCH_BOUND_RATIO,
 };
-use super::reroute_onto_existing_road::PostRoadPair;
+use super::settlement_cells_cache::settlement_cells_for;
+pub use super::settlement_cells_cache::{tier_surface, RoadEconomyResult, UpgradeLine};
 use super::through_towns_on_the_way::{
     charge_build_cost, end_polities, ends_joined_by_road, link_is_at_least, network_per_tonne, through_towns_on_the_way,
 };
 use crate::core::WorldState;
-use crate::gen::economy_trade::{
-    mode_cost_per_tonne_km, SettlementGoods, TrafficByClass, UpgradeCandidate, UpgradeDecision, UpgradeTier,
-};
+use crate::gen::economy_trade::{mode_cost_per_tonne_km, UpgradeCandidate, UpgradeTier};
 use crate::gen::land_network::{build_cost, build_cost_per_km, road_effective_km, LandNetwork, RoadSurface};
 use crate::gen::road_graph::{find_mesh_path, half_edge_index, road_edge_key, RoadEdgeKey, FindMeshPathOpts};
 use fmg_js::collections::js_map;
 use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
-
-/// An `UpgradeTier` as the land surface of the same name.
-pub fn tier_surface(t: UpgradeTier) -> RoadSurface {
-    match t {
-        UpgradeTier::UnpavedRoad => RoadSurface::UnpavedRoad,
-        UpgradeTier::PavedRoad => RoadSurface::PavedRoad,
-    }
-}
-
-/// `UpgradeLine`: `{ cells, builtEdges, candidate }` (`builtEdges` is also `candidate.built_edges`).
-#[derive(Clone, Debug)]
-pub struct UpgradeLine {
-    pub cells: Vec<usize>,
-    pub candidate: UpgradeCandidate,
-}
 
 /// What `onLine` returns for an edge on the upgraded line.
 struct OnLine {
@@ -99,10 +83,8 @@ pub fn find_upgrade_line(
     let (current_length_km, current_per_tonne) = link_current_cost(state, net, link, river_threshold);
     let status_quo = w
         * fmg_js::min(current_per_tonne, network_per_tonne(state, net, start, goal, river_threshold, current_per_tonne));
-    let mut is_settlement_cell = vec![0u8; state.mesh.cell_count as usize];
-    for s in &state.settlements {
-        is_settlement_cell[s.cell_id as usize] = 1;
-    }
+    let sett_lookup = settlement_cells_for(state);
+    let is_settlement_cell = &sett_lookup.mask;
     let link_id = link.id as u32;
     let has_pinned = !net.pinned_edges.is_empty();
     let tier_rank = surface_rank(tier);
@@ -156,12 +138,11 @@ pub fn find_upgrade_line(
         )
     };
     let found = found?;
-    let settlement_cells: FxHashSet<usize> = state.settlements.iter().map(|s| s.cell_id as usize).collect();
     let (path, _) = through_towns_on_the_way(
         state,
         net,
         &found.path,
-        &settlement_cells,
+        &sett_lookup.set,
         &|net, u, v, i, _t| on_line(state, net, tier, river_threshold, u, v, i).build.is_finite(),
         &|_net, _p, _a, _b| Some(tier),
     );
@@ -319,6 +300,17 @@ pub fn settle_surfaces(net: &mut LandNetwork, keys: &[RoadEdgeKey], users: Optio
 /// §6.6 steps 3–4: add the line, raise every edge of it below `tier` to `tier`, and move the link
 /// onto it. Road on the old line falls back to what the links still using it need.
 pub fn apply_upgrade_line(state: &WorldState, net: &mut LandNetwork, link_idx: usize, line: &UpgradeLine, tier_u: UpgradeTier) {
+    apply_upgrade_line_with_users(state, net, link_idx, line, tier_u, None);
+}
+
+pub fn apply_upgrade_line_with_users(
+    state: &WorldState,
+    net: &mut LandNetwork,
+    link_idx: usize,
+    line: &UpgradeLine,
+    tier_u: UpgradeTier,
+    users: Option<&mut EdgeUsers>,
+) {
     let tier = tier_surface(tier_u);
     net.road_graph.add_path(state, &line.cells);
     for k in 0..line.cells.len() - 1 {
@@ -330,22 +322,15 @@ pub fn apply_upgrade_line(state: &WorldState, net: &mut LandNetwork, link_idx: u
             net.surface_of_edge.set(key, tier);
         }
     }
-    let old = std::mem::replace(&mut net.links[link_idx].cells, line.cells.clone());
+    let old = if let Some(u) = users {
+        let prev = net.links[link_idx].cells.clone();
+        move_link(u, net, link_idx, line.cells.clone());
+        let keys = edge_keys_of(&prev);
+        settle_surfaces(net, &keys, Some(u));
+        return;
+    } else {
+        std::mem::replace(&mut net.links[link_idx].cells, line.cells.clone())
+    };
     let keys = edge_keys_of(&old);
     settle_surfaces(net, &keys, None);
-}
-
-/// `RoadEconomyResult` (see the TS). `edge_traffic` and `lane_traffic` are read by key only.
-pub struct RoadEconomyResult {
-    pub net: LandNetwork,
-    pub population: FxHashMap<u32, f64>,
-    pub prosperity: FxHashMap<u32, f64>,
-    pub goods: FxHashMap<u32, SettlementGoods>,
-    pub throughput: FxHashMap<u32, f64>,
-    pub edge_traffic: FxHashMap<RoadEdgeKey, TrafficByClass>,
-    /// key = `${mode}:${low}-${high}`: (is sea, low, high). Insertion-ordered (its values are scanned).
-    pub lane_traffic: JsMap<(bool, i32, i32), TrafficByClass>,
-    pub decisions: Vec<UpgradeDecision>,
-    pub post_roads: Vec<PostRoadPair>,
-    pub searches_per_pass: Vec<u32>,
 }

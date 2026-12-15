@@ -16,7 +16,7 @@ use crate::gen::rail::step_ground::{elevation_penalty_of, step_static_multiplier
 use crate::gen::rail_economics::{tunnel_cap_meters, tunnel_cost_factor, RAIL_ECONOMICS};
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
-use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
+use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
 use fmg_js::{max, min};
 
 /// `LayRules`: rules the layer needs from the planner.
@@ -153,6 +153,25 @@ pub struct Chord {
 /// lay_layers::LaidGround) and cleared by `forget_laid_ground`.
 pub type ChordCache = FxHashMap<(CandKey, CandKey), Chord>;
 
+/// Read-only parameters `read_chord` needs from `LayRules` (`Copy + Send + Sync`).
+#[derive(Clone, Copy, Debug)]
+pub struct ReadChordParams {
+    pub earthworks_meters: f64,
+    pub ruling_gradient: f64,
+    pub tunnel_grade: Option<f64>,
+}
+
+impl ReadChordParams {
+    #[inline]
+    pub fn from_rules(rules: &LayRules) -> Self {
+        Self {
+            earthworks_meters: rules.earthworks_meters,
+            ruling_gradient: rules.ruling_gradient,
+            tunnel_grade: rules.tunnel_grade,
+        }
+    }
+}
+
 /// `readChord`.
 #[allow(clippy::too_many_arguments)]
 pub fn read_chord(
@@ -169,15 +188,50 @@ pub fn read_chord(
     lon1: f64,
     lat1: f64,
 ) -> Chord {
+    read_chord_with(
+        state,
+        tg,
+        ReadChordParams::from_rules(rules),
+        river_idx,
+        lake_idx,
+        dry_idx,
+        check_hydro,
+        h,
+        lon0,
+        lat0,
+        lon1,
+        lat1,
+    )
+}
+
+/// Thread-safe (`Sync`) core of `read_chord` for parallel batch chord evaluation.
+#[allow(clippy::too_many_arguments)]
+pub fn read_chord_with(
+    state: &WorldState,
+    tg: &TerrainGround,
+    rules: ReadChordParams,
+    river_idx: &RiverCrossingIndex,
+    lake_idx: &LakePolygonIndex,
+    dry_idx: &RenderedDryLandIndex,
+    check_hydro: bool,
+    h: &mut Vec<f64>,
+    lon0: f64,
+    lat0: f64,
+    lon1: f64,
+    lat1: f64,
+) -> Chord {
     let length_meters = haversine_meters(lon0, lat0, lon1, lat1, state.meta.planet_radius_meters);
     let nf = max(1.0, (length_meters / SAMPLE_METERS).ceil());
     let n = nf as usize;
     let spacing = length_meters / nf;
     h.clear();
     h.resize(n + 1, 0.0);
+    let mut sampler = ground_sampler(tg, state);
+    let d_lon = lon1 - lon0;
+    let d_lat = lat1 - lat0;
     for i in 0..=n {
         let t = i as f64 / nf;
-        h[i] = max(0.0, ground_elevation_at(tg, state, lon0 + (lon1 - lon0) * t, lat0 + (lat1 - lat0) * t));
+        h[i] = max(0.0, sampler.sample(lon0 + d_lon * t, lat0 + d_lat * t));
     }
     let mut climb_meters = 0.0;
     let mut highest_meters = h[0];

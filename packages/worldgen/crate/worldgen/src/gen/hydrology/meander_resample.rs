@@ -132,11 +132,12 @@ pub fn refine_adaptive(
     let mut seg_lens = Vec::with_capacity(pts.len() - 1);
     let mut seg_targets = Vec::with_capacity(pts.len() - 1);
     let mut est_total = 1.0;
+    let mut sampler = crate::gen::terrain_ground::ground_sampler(surf.tg, surf.state);
 
     for i in 0..pts.len() - 1 {
         let len = surf.dist_m(pts[i], pts[i + 1]);
         let mid = [(pts[i][0] + pts[i + 1][0]) * 0.5, (pts[i][1] + pts[i + 1][1]) * 0.5];
-        let elev = surf.sample_elev(mid[0], mid[1]);
+        let elev = sampler.sample(mid[0], mid[1]);
         let target = if elev < 650.0 {
             let w = compute_river_width_meters(flux[i], surf.map_width_km);
             (w * 1.35).clamp(190.0, 320.0)
@@ -160,6 +161,7 @@ pub fn refine_adaptive(
     out_flux.push(flux[0]);
     let mut max_f = flux[0];
 
+    let mut cell_hint = surf.nearest_cell(pts[0][0], pts[0][1], 0);
     for i in 0..pts.len() - 1 {
         let len = seg_lens[i];
         let target = seg_targets[i] * scale;
@@ -176,10 +178,13 @@ pub fn refine_adaptive(
             let cand = eval_barry_goldman(p0, p1, p2, p3, t);
             let p = if s == sub {
                 p2
-            } else if surf.is_strictly_inland(cand, surf.nearest_cell(cand[0], cand[1], 0)) {
-                cand
             } else {
-                [p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t]
+                cell_hint = surf.nearest_cell(cand[0], cand[1], cell_hint);
+                if surf.is_strictly_inland_at_cell(cand, cell_hint) {
+                    cand
+                } else {
+                    [p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t]
+                }
             };
             max_f = max_f.max(f0 + (f1 - f0) * t);
             out_pts.push(p);
@@ -209,9 +214,8 @@ pub fn compute_slopes_and_widths_capped(
     first_confluence_idx: Option<usize>,
 ) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let n = pts.len();
-    let elevs: Vec<f64> = surf.sample_elevs_chain(pts);
+    let elevs = surf.sample_elevs_chain(pts);
     let mut slopes = vec![0.0; n];
-    // Wider valley-scale window prevents single-cell steps from creating width pinches at confluences.
     let win = (n / 18).clamp(4, 14).min(n.saturating_sub(1).max(1));
     for i in 0..n {
         let lo = i.saturating_sub(win);
@@ -299,7 +303,7 @@ pub fn smooth_centerline_dry(surf: &HydroSurface<'_>, pts: &mut [Point2D], passe
             ];
             let c = surf.nearest_cell(cand[0], cand[1], cell_hint);
             cell_hint = c;
-            if surf.is_strictly_inland(cand, c) {
+            if surf.is_strictly_inland_at_cell(cand, c) {
                 let h_cand = surf.sample_elev_at_cell(c, cand[0], cand[1]);
                 let coast_ok = i + 5 >= n
                     || !surf.is_near_ocean_cell(c)

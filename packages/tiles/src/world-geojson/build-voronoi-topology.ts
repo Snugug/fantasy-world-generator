@@ -1,8 +1,13 @@
 // `buildVoronoiTopology`, `vertexPairHash`, `chaikinOpenKeepEndpoints`, `chaikinClosedLoop`, `BoundaryEdge`, `SmoothedChain` and what goes with them.
+import { chaikinClosedLoop, chaikinOpenKeepEndpoints, vertexPairHash } from './chaikin-helpers.js';
 import { clamp, isPointOnBounds, type Point2D, type VoronoiTopology } from './group-rings-into-polygons.js';
 import type { WorldState } from '@fantasy-maps/core';
 
+const voronoiTopologyCache = new WeakMap<WorldState, VoronoiTopology>();
+
 export function buildVoronoiTopology(state: WorldState): VoronoiTopology {
+  const cached = voronoiTopologyCache.get(state);
+  if (cached) return cached;
   const { meta, mesh, cells } = state;
   const { bounds } = meta;
   const epsLon = Math.max(1e-5, (bounds.maxLon - bounds.minLon) * 1e-4);
@@ -10,21 +15,48 @@ export function buildVoronoiTopology(state: WorldState): VoronoiTopology {
 
   const vCount = mesh.vertexCount;
   const vStride = vCount + 1;
-  const halfEdgeOwner = new Map<number, number>();
-  const undirectedSeen = new Set<number>();
-  const undirectedPairs: Array<[number, number]> = [];
+  // Flat 4-slot open table per vertex (Voronoi vertices have degree <= 3) avoids 192k Map + 96k Set + 96k tuple allocs.
+  const slotOther = new Int32Array(vCount * 4);
+  slotOther.fill(-1);
+  const slotEdge = new Int32Array(vCount * 4);
+  let overflow: Map<number, number> | null = null;
+
+  let cap = Math.max(64, mesh.cellCount * 3 + 256);
+  let edgeCount = 0;
+  let edgeU = new Int32Array(cap);
+  let edgeV = new Int32Array(cap);
+  let edgeLeft = new Int32Array(cap);
+  let edgeRight = new Int32Array(cap);
+
+  const growEdges = (): void => {
+    const nextCap = cap * 2;
+    const nu = new Int32Array(nextCap);
+    const nv = new Int32Array(nextCap);
+    const nl = new Int32Array(nextCap);
+    const nr = new Int32Array(nextCap);
+    nu.set(edgeU);
+    nv.set(edgeV);
+    nl.set(edgeLeft);
+    nr.set(edgeRight);
+    edgeU = nu;
+    edgeV = nv;
+    edgeLeft = nl;
+    edgeRight = nr;
+    cap = nextCap;
+  };
 
   const touchesDryLand = new Uint8Array(vCount);
   const sumWaterLon = new Float64Array(vCount);
   const sumWaterLat = new Float64Array(vCount);
   const waterCnt = new Uint16Array(vCount);
+  const vids: number[] = [];
 
   for (let c = 0; c < mesh.cellCount; c++) {
     const s = mesh.cellVertexOffsets[c]!;
     const e = mesh.cellVertexOffsets[c + 1]!;
     if (e - s < 3) continue;
 
-    const vids: number[] = [];
+    vids.length = 0;
     for (let i = s; i < e; i++) {
       const vid = mesh.cellVertexIds[i]!;
       if (vids.length === 0 || vids[vids.length - 1] !== vid) {
@@ -60,14 +92,47 @@ export function buildVoronoiTopology(state: WorldState): VoronoiTopology {
       const v = vids[(k + 1) % kLen]!;
       if (u === v) continue;
 
-      halfEdgeOwner.set(u * vStride + v, c);
-      const uMin = u < v ? u : v;
-      const uMax = u < v ? v : u;
-      const uKey = uMin * vStride + uMax;
-      if (!undirectedSeen.has(uKey)) {
-        undirectedSeen.add(uKey);
-        undirectedPairs.push([uMin, uMax]);
+      const isForward = u < v;
+      const uMin = isForward ? u : v;
+      const uMax = isForward ? v : u;
+      const base = uMin << 2;
+      let ei = -1;
+      for (let slot = 0; slot < 4; slot++) {
+        const other = slotOther[base + slot]!;
+        if (other === uMax) {
+          ei = slotEdge[base + slot]!;
+          break;
+        }
+        if (other === -1) {
+          if (edgeCount === cap) growEdges();
+          ei = edgeCount++;
+          slotOther[base + slot] = uMax;
+          slotEdge[base + slot] = ei;
+          edgeU[ei] = uMin;
+          edgeV[ei] = uMax;
+          edgeLeft[ei] = -1;
+          edgeRight[ei] = -1;
+          break;
+        }
       }
+      if (ei === -1) {
+        const uKey = uMin * vStride + uMax;
+        if (!overflow) overflow = new Map();
+        const hit = overflow.get(uKey);
+        if (hit !== undefined) {
+          ei = hit;
+        } else {
+          if (edgeCount === cap) growEdges();
+          ei = edgeCount++;
+          overflow.set(uKey, ei);
+          edgeU[ei] = uMin;
+          edgeV[ei] = uMax;
+          edgeLeft[ei] = -1;
+          edgeRight[ei] = -1;
+        }
+      }
+      if (isForward) edgeLeft[ei] = c;
+      else edgeRight[ei] = c;
 
       if (isDryLand || isLake) {
         touchesDryLand[u] = 1;
@@ -103,76 +168,19 @@ export function buildVoronoiTopology(state: WorldState): VoronoiTopology {
     }
   }
 
-  return { vStride, halfEdgeOwner, undirectedPairs, dispLon, dispLat, onMapBound };
-}
-
-function vertexPairHash(va: number, vb: number, subIdx: number, seed: number): number {
-  const lo = va < vb ? va : vb;
-  const hi = va < vb ? vb : va;
-  let h =
-    (seed ^
-      Math.imul(lo + 1, 0x9e3779b1) ^
-      Math.imul(hi + 1, 0x85ebca77) ^
-      Math.imul(subIdx + 17, 0xc2b2ae35)) >>>
-    0;
-  h ^= h >>> 15;
-  h = Math.imul(h, 0x2c1b3c6d);
-  h ^= h >>> 12;
-  return (h >>> 0) / 4294967296 - 0.5;
-}
-
-function chaikinOpenKeepEndpoints(points: ReadonlyArray<Point2D>, passes: number): Array<Point2D> {
-  if (points.length <= 2 || passes <= 0) {
-    return points.map((p) => [p[0], p[1]]);
-  }
-  let cur: Array<Point2D> = points.map((p) => [p[0], p[1]]);
-  for (let pass = 0; pass < passes; pass++) {
-    const next: Array<Point2D> = [[cur[0]![0], cur[0]![1]]];
-    for (let i = 0; i < cur.length - 1; i++) {
-      const p0 = cur[i]!;
-      const p1 = cur[i + 1]!;
-      if (i > 0) {
-        next.push([0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]]);
-      }
-      if (i < cur.length - 2) {
-        next.push([0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]]);
-      }
-    }
-    next.push([cur[cur.length - 1]![0], cur[cur.length - 1]![1]]);
-    cur = next;
-  }
-  return cur;
-}
-
-function chaikinClosedLoop(points: ReadonlyArray<Point2D>, passes: number): Array<Point2D> {
-  let m = points.length;
-  if (
-    m >= 2 &&
-    Math.abs(points[0]![0] - points[m - 1]![0]) <= 1e-12 &&
-    Math.abs(points[0]![1] - points[m - 1]![1]) <= 1e-12
-  ) {
-    m -= 1;
-  }
-  if (m < 3 || passes <= 0) {
-    const copy: Array<Point2D> = points.slice(0, m).map((p) => [p[0], p[1]]);
-    if (copy.length > 0) copy.push([copy[0]![0], copy[0]![1]]);
-    return copy;
-  }
-
-  let cur: Array<Point2D> = points.slice(0, m).map((p) => [p[0], p[1]]);
-  for (let pass = 0; pass < passes; pass++) {
-    const next: Array<Point2D> = [];
-    const len = cur.length;
-    for (let i = 0; i < len; i++) {
-      const p0 = cur[i]!;
-      const p1 = cur[(i + 1) % len]!;
-      next.push([0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]]);
-      next.push([0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]]);
-    }
-    cur = next;
-  }
-  cur.push([cur[0]![0], cur[0]![1]]);
-  return cur;
+  const topo: VoronoiTopology = {
+    vStride,
+    edgeCount,
+    edgeU: edgeU.subarray(0, edgeCount),
+    edgeV: edgeV.subarray(0, edgeCount),
+    edgeLeft: edgeLeft.subarray(0, edgeCount),
+    edgeRight: edgeRight.subarray(0, edgeCount),
+    dispLon,
+    dispLat,
+    onMapBound,
+  };
+  voronoiTopologyCache.set(state, topo);
+  return topo;
 }
 
 export interface BoundaryEdge {

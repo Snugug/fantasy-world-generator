@@ -122,11 +122,11 @@ export class WorldStudioStoreState1 {
 
   worldTone = $state<WorldTone>(DEFAULT_WORLD_TONE);
 
-  summary = $state<WorldSummary | null>(null);
+  summary = $state.raw<WorldSummary | null>(null);
 
   activeStyle = $state<MapStyleSpec>(structuredClone(CLEAN_ATLAS_STYLE));
 
-  hoveredHit = $state<HitTestResult | null>(null);
+  hoveredHit = $state.raw<HitTestResult | null>(null);
 
   /**
    * The place the inspector shows: where the map was last clicked (or the town whose name or marker

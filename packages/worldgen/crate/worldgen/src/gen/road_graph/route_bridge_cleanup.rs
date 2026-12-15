@@ -71,22 +71,9 @@ pub(crate) fn smooth_deflected_bank_run(
     }
 }
 
-fn seg_has_river_water(idx: &RiverCrossingIndex, a: Point2D, b: Point2D, r: f64, min_bridge_w: f64) -> bool {
-    if !idx.seg_bbox_hits_hydro(a, b, 0.0, min_bridge_w) {
-        return false;
-    }
-    let len_m = haversine_meters(a[0], a[1], b[0], b[1], r);
-    let probes = ((len_m / 12.0).ceil() as usize).clamp(3, 256);
-    for s in 1..probes {
-        let t = s as f64 / probes as f64;
-        if idx
-            .query_river_water(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0.0, min_bridge_w)
-            .is_some()
-        {
-            return true;
-        }
-    }
-    false
+#[inline]
+fn seg_has_river_water(idx: &RiverCrossingIndex, a: Point2D, b: Point2D, _r: f64, min_bridge_w: f64) -> bool {
+    idx.segment_crosses_river(a, b, min_bridge_w)
 }
 
 /// Removes local folded backtrack loops (`Route #446` confluence triangle), collapses same-bank
@@ -282,22 +269,20 @@ pub(crate) fn extract_bridge_and_ferry_spans(
     for k in 0..n_seg {
         let a = clean[k];
         let b = clean[k + 1];
-        let has_hydro = idx.seg_bbox_hits_hydro(a, b, 0.0, min_bridge_w);
-        let may_water = dry_idx.bbox_may_have_water(a, b);
-        if !has_hydro && !may_water {
+        if idx.segment_crosses_river(a, b, min_bridge_w) {
+            seg_is_wet[k] = true;
+            continue;
+        }
+        if !dry_idx.bbox_may_have_water(a, b) {
             continue;
         }
         let len_m = haversine_meters(a[0], a[1], b[0], b[1], r);
-        let step_m = if has_hydro { 12.0 } else { 40.0 };
-        let max_p = if has_hydro { 256 } else { 64 };
-        let probes = ((len_m / step_m).ceil() as usize).clamp(3, max_p);
-        let dry_stride = if has_hydro { 4 } else { 1 };
+        let probes = ((len_m / 40.0).ceil() as usize).clamp(3, 64);
         for s in 1..probes {
             let t = s as f64 / probes as f64;
             let px = a[0] + (b[0] - a[0]) * t;
             let py = a[1] + (b[1] - a[1]) * t;
-            let in_river = has_hydro && idx.query_river_water(px, py, 0.0, min_bridge_w).is_some();
-            if in_river || (may_water && (s % dry_stride == 0 || s == 1 || s + 1 == probes) && !dry_idx.is_dry_land(px, py)) {
+            if !dry_idx.is_dry_land(px, py) {
                 seg_is_wet[k] = true;
                 break;
             }
@@ -324,4 +309,41 @@ pub(crate) fn extract_bridge_and_ferry_spans(
         k = e_idx;
     }
     (bridge_spans, ferry_spans)
+}
+
+/// Returns true if any deflected chord still runs longitudinally along a curving meander.
+pub(super) fn needs_longitudinal_refinement(
+    idx: &RiverCrossingIndex,
+    clean: &[Point2D],
+    min_bridge_w: f64,
+    r: f64,
+    m_per_deg: f64,
+) -> bool {
+    let mut run_m = 0.0;
+    let mut run_max_w = 0.0f64;
+    let mut run_par_w = 0.0;
+    for w in clean.windows(2) {
+        let len_m = haversine_meters(w[0][0], w[0][1], w[1][0], w[1][1], r);
+        let mid = [(w[0][0] + w[1][0]) * 0.5, (w[0][1] + w[1][1]) * 0.5];
+        if let Some(h) = idx.query_river_water(mid[0], mid[1], 0.0, min_bridge_w) {
+            let cos_lat = det_cos(mid[1] * DEG_TO_RAD).max(0.15);
+            let sdx = (w[1][0] - w[0][0]) * m_per_deg * cos_lat;
+            let sdy = (w[1][1] - w[0][1]) * m_per_deg;
+            let sl = (sdx * sdx + sdy * sdy).sqrt().max(1e-6);
+            let par = ((sdx / sl) * h.tangent[0] + (sdy / sl) * h.tangent[1]).abs();
+            run_m += len_m;
+            run_par_w += par * len_m;
+            run_max_w = run_max_w.max(h.width_m);
+            if (run_m > (run_max_w * 1.45).max(220.0) && (run_par_w / run_m) > 0.45)
+                || run_m > (run_max_w * 3.0).max(500.0)
+            {
+                return true;
+            }
+            continue;
+        }
+        run_m = 0.0;
+        run_max_w = 0.0;
+        run_par_w = 0.0;
+    }
+    false
 }

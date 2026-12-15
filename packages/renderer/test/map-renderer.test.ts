@@ -109,6 +109,7 @@ function createMockWebGL2() {
       linkedPrograms++;
     },
     getProgramParameter: (prog: { shaders: Array<{ src: string }> }) => {
+      if (!prog.shaders.every((sh) => gl.getShaderParameter(sh))) return false;
       if (prog.shaders.length !== 2) return true;
       const [vs, fs] = prog.shaders;
       const vertOuts = new Map<string, string>();

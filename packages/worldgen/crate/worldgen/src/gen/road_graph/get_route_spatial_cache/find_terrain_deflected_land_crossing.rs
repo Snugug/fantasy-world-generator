@@ -39,10 +39,31 @@ fn segment_stays_dry_land_uncached(state: &WorldState, p0: Point2D, p1: Point2D,
     if lake_idx.segment_crosses_any_lake([x0, y0], [x1, y1]) {
         return false;
     }
-    let eps = 2.5e-5;
     let nearest = NearestCellIndex::new(&state.mesh);
-    let mut hint = hint_cell;
-    for s in 0..=16 {
+    // Fast path: if both endpoints fall in deep-dry cells that are identical or 1-ring neighbors,
+    // every Voronoi cell along the segment is guaranteed dry land (skips 27 redundant nearest walks).
+    let spatial = super::get_route_spatial_cache(state);
+    let c0 = nearest.find(x0, y0, hint_cell as f64);
+    if !is_dry_land_cell(state, c0) {
+        return false;
+    }
+    let c1 = nearest.find(x1, y1, c0 as f64);
+    if !is_dry_land_cell(state, c1) {
+        return false;
+    }
+    if spatial.deep_dry[c0] == 1 && spatial.deep_dry[c1] == 1 {
+        if c0 == c1 {
+            return true;
+        }
+        let s = state.mesh.cell_neighbor_offsets[c0] as usize;
+        let e = state.mesh.cell_neighbor_offsets[c0 + 1] as usize;
+        if state.mesh.cell_neighbor_ids[s..e].contains(&(c1 as u32)) {
+            return true;
+        }
+    }
+    let eps = 2.5e-5;
+    let mut hint = c0;
+    for s in 1..16 {
         let t = s as f64 / 16.0;
         let lon = fround(x0 + (x1 - x0) * t);
         let lat = fround(y0 + (y1 - y0) * t);
@@ -96,8 +117,12 @@ pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usi
         }
         let wx = mesh.cell_lon[w] as f64;
         let wy = mesh.cell_lat[w] as f64;
-        let d0 = fmg_js::math::pow(wx - edge.v0[0], 2.0) + fmg_js::math::pow(wy - edge.v0[1], 2.0);
-        let d1 = fmg_js::math::pow(wx - edge.v1[0], 2.0) + fmg_js::math::pow(wy - edge.v1[1], 2.0);
+        let dx0 = wx - edge.v0[0];
+        let dy0 = wy - edge.v0[1];
+        let d0 = dx0 * dx0 + dy0 * dy0;
+        let dx1 = wx - edge.v1[0];
+        let dy1 = wy - edge.v1[1];
+        let d1 = dx1 * dx1 + dy1 * dy1;
         let w_dry = is_dry_land_cell(state, w);
         let w_h = if w_dry { fmg_js::max(0.0, cells.elevation_meters[w] as f64) } else { 99_999.0 };
         if d0 <= d1 {

@@ -9,7 +9,7 @@ use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use rustc_hash::FxHashMap;
 use std::f64::consts::PI;
 
-const GRID_RES: usize = 64;
+const GRID_RES: usize = 128;
 const DEG_TO_RAD: f64 = PI / 180.0;
 
 #[derive(Clone, Copy)]
@@ -147,8 +147,9 @@ impl RouteClearanceIndex {
         let mut best_d = f64::INFINITY;
         let mut best_tan: Option<[f64; 2]> = None;
         for gy in gy0..=gy1 {
+            let row = gy * GRID_RES;
             for gx in gx0..=gx1 {
-                for &si in &self.buckets[gy * GRID_RES + gx] {
+                for &si in &self.buckets[row + gx] {
                     let s = self.segs[si];
                     let abx = (s.bx - s.ax) * m_lon;
                     let aby = (s.by - s.ay) * m_lat;
@@ -158,7 +159,12 @@ impl RouteClearanceIndex {
                     let t = if ab2 > 1e-6 { ((apx * abx + apy * aby) / ab2).clamp(0.0, 1.0) } else { 0.0 };
                     let dx = apx - abx * t;
                     let dy = apy - aby * t;
-                    let d = dx.hypot(dy) - s.half_w_m;
+                    let d2 = dx * dx + dy * dy;
+                    let limit = best_d + s.half_w_m;
+                    if best_d.is_finite() && (limit <= 0.0 || d2 >= limit * limit) {
+                        continue;
+                    }
+                    let d = d2.sqrt() - s.half_w_m;
                     if d < best_d {
                         best_d = d;
                         let l = ab2.sqrt().max(1e-6);
@@ -173,19 +179,42 @@ impl RouteClearanceIndex {
     /// True if `(lon, lat)` is clear of every passing trunk road/rail segment by `clear_m`
     /// and clear of every `>= 3`-way junction by `clear_m + 35 m`.
     pub fn is_clear_of_routes(&self, lon: f64, lat: f64, clear_m: f64) -> bool {
-        let (d_seg, _) = self.nearest_route_edge(lon, lat, clear_m + 40.0);
-        if d_seg < clear_m {
-            return false;
-        }
-        let j_clear = clear_m + 35.0;
         let cos_lat = det_cos(lat * DEG_TO_RAD).max(0.15);
         let m_lon = self.m_per_deg_lat * cos_lat;
         let m_lat = self.m_per_deg_lat;
+        if !self.segs.is_empty() {
+            let (gx0, gx1, gy0, gy1) = self.grid_range(lon, lat, clear_m + 40.0 + 25.0);
+            for gy in gy0..=gy1 {
+                let row = gy * GRID_RES;
+                for gx in gx0..=gx1 {
+                    for &si in &self.buckets[row + gx] {
+                        let s = self.segs[si];
+                        let limit = clear_m + s.half_w_m;
+                        if limit <= 0.0 {
+                            continue;
+                        }
+                        let abx = (s.bx - s.ax) * m_lon;
+                        let aby = (s.by - s.ay) * m_lat;
+                        let apx = (lon - s.ax) * m_lon;
+                        let apy = (lat - s.ay) * m_lat;
+                        let ab2 = abx * abx + aby * aby;
+                        let t = if ab2 > 1e-6 { ((apx * abx + apy * aby) / ab2).clamp(0.0, 1.0) } else { 0.0 };
+                        let dx = apx - abx * t;
+                        let dy = apy - aby * t;
+                        if dx * dx + dy * dy < limit * limit {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        let j_clear = clear_m + 35.0;
         let (gx0, gx1, gy0, gy1) = self.grid_range(lon, lat, j_clear + 20.0);
         let j2 = j_clear * j_clear;
         for gy in gy0..=gy1 {
+            let row = gy * GRID_RES;
             for gx in gx0..=gx1 {
-                for &ji in &self.junc_buckets[gy * GRID_RES + gx] {
+                for &ji in &self.junc_buckets[row + gx] {
                     let jp = self.junctions[ji];
                     let dx = (lon - jp[0]) * m_lon;
                     let dy = (lat - jp[1]) * m_lat;

@@ -2,7 +2,7 @@
 
 use crate::core::MeshGraph;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SharedVoronoiEdge {
@@ -62,10 +62,11 @@ pub struct CellSpatialGrid {
     safe_radius_sq: Vec<f32>,
 }
 
+static GLOBAL_GRID_CACHE: Mutex<Option<Arc<CellSpatialGrid>>> = Mutex::new(None);
+
 thread_local! {
-    /// The TS keeps a `WeakMap<MeshGraph, grid>` checked against the mesh's first and last cell
-    /// position; here the mesh's identity is its `cellLon` buffer address, with the same check.
-    static GRID_CACHE: RefCell<Option<Rc<CellSpatialGrid>>> = const { RefCell::new(None) };
+    /// Per-thread fast mirror of `GLOBAL_GRID_CACHE` so hot queries never touch the mutex.
+    static GRID_CACHE: RefCell<Option<Arc<CellSpatialGrid>>> = const { RefCell::new(None) };
 }
 
 fn grid_key(mesh: &MeshGraph) -> (usize, usize, f64, f64, f64, f64) {
@@ -83,11 +84,22 @@ fn clamp_bucket(v: f64, max: i64) -> i64 {
     fmg_js::max(0.0, fmg_js::min((max - 1) as f64, v.floor())) as i64
 }
 
-fn get_cell_spatial_grid(mesh: &MeshGraph) -> Rc<CellSpatialGrid> {
+pub(crate) fn get_cell_spatial_grid(mesh: &MeshGraph) -> Arc<CellSpatialGrid> {
     let key = grid_key(mesh);
     if let Some(g) = GRID_CACHE.with(|c| c.borrow().clone()) {
         if g.key == key && key.1 > 0 {
             return g;
+        }
+    }
+    if key.1 > 0 {
+        if let Ok(guard) = GLOBAL_GRID_CACHE.lock() {
+            if let Some(g) = guard.as_ref() {
+                if g.key == key {
+                    let hit = Arc::clone(g);
+                    GRID_CACHE.with(|c| *c.borrow_mut() = Some(Arc::clone(&hit)));
+                    return hit;
+                }
+            }
         }
     }
     let n = mesh.cell_count as usize;
@@ -184,7 +196,7 @@ fn get_cell_spatial_grid(mesh: &MeshGraph) -> Rc<CellSpatialGrid> {
         safe_radius_sq[c] = if min_d2.is_finite() { (min_d2 * 0.249) as f32 } else { 0.0 };
     }
 
-    let built = Rc::new(CellSpatialGrid {
+    let built = Arc::new(CellSpatialGrid {
         key,
         min_lon,
         min_lat,
@@ -196,7 +208,10 @@ fn get_cell_spatial_grid(mesh: &MeshGraph) -> Rc<CellSpatialGrid> {
         bucket_cells,
         safe_radius_sq,
     });
-    GRID_CACHE.with(|c| *c.borrow_mut() = Some(built.clone()));
+    if let Ok(mut guard) = GLOBAL_GRID_CACHE.lock() {
+        *guard = Some(Arc::clone(&built));
+    }
+    GRID_CACHE.with(|c| *c.borrow_mut() = Some(Arc::clone(&built)));
     built
 }
 
@@ -212,7 +227,7 @@ pub fn find_nearest_cell(mesh: &MeshGraph, lon: f64, lat: f64, hint_cell: f64) -
 /// [`find_nearest_cell`] for many lookups on one mesh: holds the mesh's spatial grid.
 pub struct NearestCellIndex<'m> {
     mesh: &'m MeshGraph,
-    grid: Option<Rc<CellSpatialGrid>>,
+    grid: Option<Arc<CellSpatialGrid>>,
 }
 
 impl<'m> NearestCellIndex<'m> {
@@ -231,7 +246,7 @@ impl<'m> NearestCellIndex<'m> {
     }
 }
 
-fn find_nearest_cell_in(grid: &CellSpatialGrid, mesh: &MeshGraph, lon: f64, lat: f64, hint_cell: f64) -> usize {
+pub(crate) fn find_nearest_cell_in(grid: &CellSpatialGrid, mesh: &MeshGraph, lon: f64, lat: f64, hint_cell: f64) -> usize {
     let n = mesh.cell_count as usize;
     let mut cur = fmg_js::max(0.0, fmg_js::min((n - 1) as f64, hint_cell)) as usize;
     let dx = mesh.cell_lon[cur] as f64 - lon;
@@ -246,6 +261,25 @@ fn find_nearest_cell_in(grid: &CellSpatialGrid, mesh: &MeshGraph, lon: f64, lat:
     // `cur` and the safe-radius test below returns it.
     let safe = grid.safe_radius_sq[cur] as f64;
     if best_dist <= safe && safe >= 1e-11 {
+        return cur;
+    }
+
+    // Check the single spatial bucket containing (lon, lat) to teleport past distant hints in O(1).
+    let bx = clamp_bucket((lon - grid.min_lon) * grid.inv_step_lon, grid.cols);
+    let by = clamp_bucket((lat - grid.min_lat) * grid.inv_step_lat, grid.rows);
+    let b_self = (by * grid.cols + bx) as usize;
+    for k in grid.bucket_offsets[b_self] as usize..grid.bucket_offsets[b_self + 1] as usize {
+        let cid = grid.bucket_cells[k] as usize;
+        let cdx = mesh.cell_lon[cid] as f64 - lon;
+        let cdy = mesh.cell_lat[cid] as f64 - lat;
+        let d = cdx * cdx + cdy * cdy;
+        if d < best_dist - 1e-14 || ((d - best_dist).abs() <= 1e-14 && cid < cur) {
+            best_dist = d;
+            cur = cid;
+        }
+    }
+    let safe_cur = grid.safe_radius_sq[cur] as f64;
+    if best_dist <= safe_cur && safe_cur >= 1e-11 {
         return cur;
     }
 

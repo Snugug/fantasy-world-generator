@@ -12,6 +12,7 @@ serde = { version = "1", features = ["derive"] }
 indexmap = "2"
 rustc-hash = "2"
 ryu-js = "1"
+rayon = "1"
 
 [profile.dev]
 # Debug builds are used by the differential harness; keep them fast enough to run whole stages.
@@ -35,3 +36,4 @@ lto = true
 codegen-units = 1
 incremental = false
 panic = "abort"
+strip = "debuginfo"

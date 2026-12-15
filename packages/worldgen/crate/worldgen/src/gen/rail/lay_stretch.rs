@@ -6,10 +6,13 @@ use rustc_hash::FxHashMap;
 
 use crate::core::WorldState;
 use crate::gen::det_math::{det_acos, det_cos};
+use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
 use crate::gen::rail::lay_draw::draw_laid;
-use crate::gen::rail::lay_layers::{build_layers, gate_steps_of, is_dry, is_gate_layer, JunctionEnds, LaidGround};
+use crate::gen::rail::lay_layers::{build_layers, gate_steps_of, is_gate_layer, JunctionEnds, LaidGround};
 use crate::gen::rail::lay_pricer::{slide_and_smooth_gates, turn_cost, Pricer};
-use crate::gen::rail::lay_rules::{unit_local, Cand, Chord, LaidStretch, LayRules, MAX_TURN_RAD};
+use crate::gen::rail::lay_rules::{unit_local, Cand, Chord, ChordCache, LaidStretch, LayRules, MAX_TURN_RAD};
+use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
+use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::terrain_ground::TerrainGround;
 use fmg_js::{max, min};
 
@@ -35,20 +38,69 @@ pub fn lay_stretch(
     smooth: bool,
 ) -> LaidStretch {
     laid.ensure_dry(state);
+    let river_idx = laid.river_idx.clone().expect("ensure_dry initializes river_idx");
+    let lake_idx = laid.lake_idx.clone().expect("ensure_dry initializes lake_idx");
+    let dry_idx = laid.dry_idx.clone().expect("ensure_dry initializes dry_idx");
+    lay_stretch_core(
+        state,
+        tg,
+        &laid.dry,
+        None,
+        &mut laid.chords,
+        &mut laid.key_bufs,
+        &mut laid.samples,
+        &river_idx,
+        &lake_idx,
+        &dry_idx,
+        rules,
+        cells,
+        start,
+        end,
+        start_out,
+        end_out,
+        junction_ends,
+        smooth,
+    )
+}
+
+/// Core stretch-laying routine taking borrowed `Sync` world indices + caller-owned scratch/chords,
+/// so `emit_routes_par` can lay independent stretches in parallel across Rayon threads.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lay_stretch_core(
+    state: &WorldState,
+    tg: &TerrainGround,
+    dry: &[u8],
+    parent_chords: Option<&ChordCache>,
+    chords_cache: &mut ChordCache,
+    key_bufs: &mut (String, String),
+    samples: &mut Vec<f64>,
+    river_idx: &RiverCrossingIndex,
+    lake_idx: &LakePolygonIndex,
+    dry_idx: &RenderedDryLandIndex,
+    rules: &LayRules,
+    cells: &[u32],
+    start: [f64; 2],
+    end: [f64; 2],
+    start_out: Option<[f64; 2]>,
+    end_out: Option<[f64; 2]>,
+    junction_ends: &JunctionEnds,
+    smooth: bool,
+) -> LaidStretch {
     let mut next_id: u32 = 0;
     let layers = build_layers(state, cells, start, end, start_out, end_out, junction_ends, &mut next_id);
     let cands = &layers.cands;
     let cell_of = &layers.cell_of;
     let (throat_start, throat_end) = (layers.throat_start, layers.throat_end);
     let l = cands.len();
-    let river_idx = laid.river_idx.clone().expect("ensure_dry initializes river_idx");
-    let lake_idx = laid.lake_idx.clone().expect("ensure_dry initializes lake_idx");
-    let dry_idx = laid.dry_idx.clone().expect("ensure_dry initializes dry_idx");
     let mut pr = Pricer {
         state,
         tg,
         rules,
-        laid,
+        dry,
+        parent_chords,
+        chords: chords_cache,
+        key_bufs,
+        samples,
         river_idx,
         lake_idx,
         dry_idx,
@@ -56,13 +108,21 @@ pub fn lay_stretch(
     };
 
     // DP over (layer, candidate, previous candidate). Breaches are minimised first, then cost.
+    // Reuse ping-pong layer buffers & flat back/tunnel tables instead of 4 heap Vecs per layer.
     const BIG: f64 = 1e12;
-    let mut prev_breach: Vec<f64> = vec![0.0];
-    let mut prev_cost: Vec<f64> = vec![0.0];
-    let mut back: Vec<Vec<i32>> = Vec::with_capacity(l);
-    back.push(vec![-1]);
-    let mut tunnelled: Vec<Vec<u8>> = Vec::with_capacity(l);
-    tunnelled.push(vec![0]);
+    let mut prev_breach: Vec<f64> = Vec::with_capacity(64);
+    prev_breach.push(0.0);
+    let mut prev_cost: Vec<f64> = Vec::with_capacity(64);
+    prev_cost.push(0.0);
+    let mut cur_breach: Vec<f64> = Vec::with_capacity(64);
+    let mut cur_cost: Vec<f64> = Vec::with_capacity(64);
+    let mut layer_off: Vec<usize> = Vec::with_capacity(l + 1);
+    layer_off.push(0);
+    let mut back_buf: Vec<i32> = Vec::with_capacity(l * 49);
+    back_buf.push(-1);
+    let mut tun_buf: Vec<u8> = Vec::with_capacity(l * 49);
+    tun_buf.push(0);
+    layer_off.push(1);
     let mut prev_k = 1usize; // candidates of layer i-1 (for layer 0: one virtual predecessor)
     let mut in_u: Vec<[f64; 2]> = Vec::new();
     {
@@ -72,10 +132,15 @@ pub fn lay_stretch(
             let b_layer = &cands[i];
             let ka = a_layer.len();
             let kb = b_layer.len();
-            let mut cur_breach = vec![BIG; kb * ka];
-            let mut cur_cost = vec![BIG; kb * ka];
-            let mut bk = vec![-1i32; kb * ka];
-            let mut tun = vec![0u8; kb * ka];
+            let cells_layer = kb * ka;
+            cur_breach.clear();
+            cur_breach.resize(cells_layer, BIG);
+            cur_cost.clear();
+            cur_cost.resize(cells_layer, BIG);
+            let cur_off = back_buf.len();
+            back_buf.resize(cur_off + cells_layer, -1i32);
+            tun_buf.resize(cur_off + cells_layer, 0u8);
+            let prev_tun_off = layer_off[i - 1];
             let cell = cell_of[i - 1];
             let p_layer: Option<&Vec<Cand>> = if i >= 2 { Some(&cands[i - 2]) } else { None };
             // Between three gates the turn and the chord's cost are the same every time these cells are laid: kept.
@@ -146,7 +211,7 @@ pub fn lay_stretch(
                             };
                             cc = priced.0;
                             cb = priced.1;
-                            is_tun = u8::from(ch.tunnel_meters > 0.0 && rules.tunnel_grade.is_some() && ch.sustained_grade > rules.ruling_gradient && is_dry(pr.laid, cell));
+                            is_tun = u8::from(ch.tunnel_meters > 0.0 && rules.tunnel_grade.is_some() && ch.sustained_grade > rules.ruling_gradient && pr.is_dry_cell(cell));
                             if let Some(s) = steps.as_deref_mut() {
                                 s.turn[at] = turn;
                                 s.cost[at] = cc;
@@ -160,7 +225,7 @@ pub fn lay_stretch(
                         }
                         br += cb;
                         // Two tunnels back to back are one tunnel: together they keep to the cap.
-                        if is_tun != 0 && tunnelled[i - 1][a * prev_k + p] == 1 {
+                        if is_tun != 0 && tun_buf[prev_tun_off + a * prev_k + p] == 1 {
                             if let Some(pl) = p_layer {
                                 let ch = match ch_ab {
                                     Some(c) => c,
@@ -186,14 +251,13 @@ pub fn lay_stretch(
                     }
                     cur_breach[b * ka + a] = best_br;
                     cur_cost[b * ka + a] = best_c;
-                    bk[b * ka + a] = best_p;
-                    tun[b * ka + a] = best_tun;
+                    back_buf[cur_off + b * ka + a] = best_p;
+                    tun_buf[cur_off + b * ka + a] = best_tun;
                 }
             }
-            prev_breach = cur_breach;
-            prev_cost = cur_cost;
-            back.push(bk);
-            tunnelled.push(tun);
+            std::mem::swap(&mut prev_breach, &mut cur_breach);
+            std::mem::swap(&mut prev_cost, &mut cur_cost);
+            layer_off.push(back_buf.len());
             prev_k = ka;
         }
     }
@@ -216,7 +280,7 @@ pub fn lay_stretch(
         let b = pick[i];
         let a = pick[i - 1];
         let ka = cands[i - 1].len();
-        pick[i - 2] = back[i][b * ka + a] as usize;
+        pick[i - 2] = back_buf[layer_off[i] + b * ka + a] as usize;
         i -= 1;
     }
     let mut pts: Vec<Cand> = pick.iter().enumerate().map(|(i, &k)| cands[i][k]).collect();
@@ -228,7 +292,7 @@ pub fn lay_stretch(
     let tunnel_on: Vec<bool> = chords
         .iter()
         .enumerate()
-        .map(|(i, ch)| rules.tunnel_grade.is_some() && ch.tunnel_meters > 0.0 && ch.sustained_grade > rules.ruling_gradient && is_dry(pr.laid, cell_of[i]))
+        .map(|(i, ch)| rules.tunnel_grade.is_some() && ch.tunnel_meters > 0.0 && ch.sustained_grade > rules.ruling_gradient && pr.is_dry_cell(cell_of[i]))
         .collect();
     draw_laid(state, tg, rules, &pts, &chords, &tunnel_on, cell_of, holds, throat_start, throat_end, junction_ends)
 }

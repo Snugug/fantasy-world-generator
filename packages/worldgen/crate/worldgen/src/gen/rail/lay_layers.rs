@@ -13,7 +13,7 @@ use crate::gen::road_graph::lake_dry_index::{get_lake_polygon_index, LakePolygon
 use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
 use fmg_js::min;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// layStretch's `junctionEnds` (`{ start?: boolean; end?: boolean; throatMeters?: number }`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -194,13 +194,13 @@ pub fn is_gate_layer(layer: &[Cand]) -> bool {
 #[derive(Default)]
 pub struct LaidGround {
     pub chords: ChordCache,
-    dry: Vec<u8>,
+    pub(crate) dry: Vec<u8>,
     /// Scratch: key strings for `key_lt`, ground samples for `read_chord`.
     pub(crate) key_bufs: (String, String),
     pub(crate) samples: Vec<f64>,
-    pub(crate) river_idx: Option<Rc<RiverCrossingIndex>>,
-    pub(crate) lake_idx: Option<Rc<LakePolygonIndex>>,
-    pub(crate) dry_idx: Option<Rc<RenderedDryLandIndex>>,
+    pub(crate) river_idx: Option<Arc<RiverCrossingIndex>>,
+    pub(crate) lake_idx: Option<Arc<LakePolygonIndex>>,
+    pub(crate) dry_idx: Option<Arc<RenderedDryLandIndex>>,
 }
 
 impl LaidGround {

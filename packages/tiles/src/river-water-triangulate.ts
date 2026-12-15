@@ -1,9 +1,10 @@
-import earcut from 'earcut';
 import {
   lonLatToMercatorNormalized,
   type RiverWaterPolygon,
   type WorldState,
 } from '@fantasy-maps/core';
+import { runEarcut2D } from './polygon-buffer.js';
+import { buildOuterEdgeBuckets, projectBlendWithBuckets } from './y-strip-ring.js';
 
 export interface MercPt {
   x: number;
@@ -25,6 +26,15 @@ export interface PreTriangulatedRiverPoly {
 }
 
 const preTriangulatedCache = new WeakMap<WorldState, PreTriangulatedRiverPoly[]>();
+
+export type RiverTriangulateAccelerator = (state: WorldState) => PreTriangulatedRiverPoly[] | null;
+
+let riverTriangulateAccelerator: RiverTriangulateAccelerator | null = null;
+
+/** Installs an optional WASM accelerator for `getPreTriangulatedRivers` (e.g. parallel Rayon triangulation). */
+export function setRiverTriangulateAccelerator(fn: RiverTriangulateAccelerator | null): void {
+  riverTriangulateAccelerator = fn;
+}
 
 function signedRingArea(pts: readonly MercPt[]): number {
   let area = 0;
@@ -187,7 +197,7 @@ function triangulateWithEarcut(outer: readonly MercPt[], holes: readonly (readon
       blends.push(p.b);
     }
   }
-  const indices = earcut(flatXY, holeStarts.length > 0 ? holeStarts : undefined, 2);
+  const indices = runEarcut2D(flatXY, holeStarts.length > 0 ? holeStarts : undefined);
   if (indices.length === 0) return new Float64Array(0);
   const tris = new Float64Array((indices.length / 3) * 9);
   let outIdx = 0;
@@ -229,11 +239,16 @@ function preTriangulateSinglePoly(
   const holes: MercPt[][] = [];
   const barTriList: number[] = [];
 
+  const outerBuckets = poly.islands.length > 0 && outer.length > 48
+    ? buildOuterEdgeBuckets(outer, minNy, maxNy)
+    : null;
   for (let ii = 0; ii < poly.islands.length; ii++) {
     const islPts = projectFlatToMercator(poly.islands[ii]!, null);
     if (islPts.length < 3) continue;
     for (const pt of islPts) {
-      pt.b = projectBlendOntoOuterEdges(outer, pt.x, pt.y);
+      pt.b =
+        (outerBuckets ? projectBlendWithBuckets(outer, outerBuckets, pt.x, pt.y) : null) ??
+        projectBlendOntoOuterEdges(outer, pt.x, pt.y);
     }
     holes.push(islPts);
 
@@ -242,7 +257,7 @@ function preTriangulateSinglePoly(
       for (let k = islPts.length - 1; k >= 0; k--) {
         flatBar.push(islPts[k]!.x, islPts[k]!.y);
       }
-      const bIdx = earcut(flatBar, undefined, 2);
+      const bIdx = runEarcut2D(flatBar);
       for (let k = 0; k < bIdx.length; k += 3) {
         const i0 = bIdx[k]!;
         const i1 = bIdx[k + 1]!;
@@ -277,10 +292,22 @@ function preTriangulateSinglePoly(
   };
 }
 
+/** Seeds the per-world pre-triangulated river cache (used by tile workers hydrated from world.worker). */
+export function seedPreTriangulatedRivers(state: WorldState, polys: readonly PreTriangulatedRiverPoly[]): void {
+  preTriangulatedCache.set(state, polys as PreTriangulatedRiverPoly[]);
+}
+
 /** Pre-triangulates all `RiverWaterPolygon`s in `state` ONCE in normalized Mercator space (cached via `WeakMap`). */
 export function getPreTriangulatedRivers(state: WorldState): readonly PreTriangulatedRiverPoly[] {
   let cached = preTriangulatedCache.get(state);
   if (cached) return cached;
+  if (riverTriangulateAccelerator) {
+    const accel = riverTriangulateAccelerator(state);
+    if (accel) {
+      preTriangulatedCache.set(state, accel);
+      return accel;
+    }
+  }
   cached = [];
   for (const river of state.rivers) {
     const polys = river.waterPolygons;

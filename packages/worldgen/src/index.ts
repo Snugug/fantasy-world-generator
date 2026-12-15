@@ -19,10 +19,55 @@ import type {
   WorldGenerationOverrides,
   WorldState,
 } from '@fantasy-maps/core';
-import initWasm, * as wasm from '../wasm/fmg_wasm.js';
+import {
+  getWasm,
+  getWasmThreadPoolSize,
+  initWorldgen,
+  waitForWasmThreadPool,
+  type InitWorldgenOptions,
+} from './init-wasm.js';
 import { decodeJsb, encodeJsb } from './jsb.js';
+import {
+  getWorldJsbBytes,
+  handleOf,
+  handles,
+  markDeferredHeavyGeometry,
+  releaseWorld,
+  worldJsbBytes,
+} from './tile-accel.js';
 
 export { decodeJsb, encodeJsb } from './jsb.js';
+export {
+  getWasmThreadPoolSize,
+  initWorldgen,
+  waitForWasmThreadPool,
+  type InitWorldgenOptions,
+} from './init-wasm.js';
+export type {
+  WasmLineGpuBuffers,
+  WasmPreTriangulatedRiverPoly,
+  WasmRiverWaterTileBuffers,
+  WasmStaticVectorTileBuffers,
+  WasmTileBundleBuffers,
+} from './river-triangulate-decode.js';
+export {
+  buildTerrainFieldTileWasm,
+  compileRiverLinesTileWasm,
+  compileRiverWaterTileWasm,
+  compileStaticVectorTileWasm,
+  compileTileBundleWasm,
+  decodeWorldFromJsb,
+  getCachedWorldJsbBytes,
+  getDeferredRiverCounts,
+  getWorldJsbBytes,
+  hasDeferredHeavyGeometry,
+  hasResidentWorldHandle,
+  hydrateDeferredWorldGeometry,
+  preTriangulateRiversWasm,
+  registerWorldJsbBytes,
+  releaseWorld,
+  type DeferredRiverCounts,
+} from './tile-accel.js';
 
 export type GenerationStage =
   | 'mesh'
@@ -51,27 +96,24 @@ export interface GenerationProgressEvent {
 export interface GenerateWorldOptions {
   onProgress?: (e: GenerationProgressEvent) => void;
   stopBeforeTransport?: boolean;
-}
-
-let ready: Promise<void> | null = null;
-
-/**
- * Loads and instantiates the WASM module. `source` defaults to the module next to this package's
- * glue (a URL in browsers and workers; pass the bytes in Node).
- */
-export function initWorldgen(source?: Parameters<typeof initWasm>[0]): Promise<void> {
-  ready ??= initWasm(source === undefined ? undefined : { module_or_path: source } as never).then(() => undefined);
-  return ready;
+  /** Runs synchronously on the worker thread while awaiting Rayon pool boot (hides cold-start JS work). */
+  onIdleWhilePoolBoots?: () => void;
+  /**
+   * When true, omits heavy vector geometry (`landmassPolygons`, `rivers[i].waterPolygons`,
+   * `rivers[i].channels`) from initial JSB decode; call `hydrateDeferredWorldGeometry(state)`
+   * after first paint (or before reading those fields in JS).
+   */
+  deferHeavyGeometry?: boolean;
 }
 
 /** Replaces `target`'s own properties with `next`'s, keeping `target`'s identity. */
-function replaceInPlace(target: WorldState, next: WorldState): WorldState {
+function replaceInPlace(target: WorldState, next: WorldState, nextBytes?: Uint8Array): WorldState {
   const t = target as unknown as Record<string, unknown>;
   const n = next as unknown as Record<string, unknown>;
-  // The WASM copy made for city synthesis shows the old world now.
   releaseWorld(target);
   for (const k of Object.keys(t)) if (!(k in n)) delete t[k];
   for (const k of Object.keys(n)) t[k] = n[k];
+  if (nextBytes) worldJsbBytes.set(target, nextBytes);
   return target;
 }
 
@@ -86,18 +128,85 @@ export function generateWorld(
     ? (index: number, end: boolean) =>
         onProgress({ stage: GENERATION_STAGES[index]!, index, total, phase: end ? 'end' : 'start' })
     : undefined;
-  const bytes = wasm.generate_world(encodeJsb(options), hooks?.stopBeforeTransport === true, progress);
-  return decodeJsb(bytes) as WorldState;
+  const handle = getWasm().WorldHandle.generate(encodeJsb(options), hooks?.stopBeforeTransport === true, progress);
+  if (hooks?.deferHeavyGeometry) {
+    const counts = handle.deferred_river_counts();
+    const lightBytes = handle.encode_world_light_jsb();
+    const state = decodeJsb(lightBytes) as WorldState;
+    handles.set(state, handle);
+    markDeferredHeavyGeometry(state, { riverChannels: counts[0] ?? 0, riverPolys: counts[1] ?? 0 });
+    return state;
+  }
+  const bytes = handle.encode_world_jsb();
+  const state = decodeJsb(bytes) as WorldState;
+  handles.set(state, handle);
+  worldJsbBytes.set(state, bytes);
+  return state;
+}
+
+/**
+ * Generates a full world while overlapping Rayon worker pool initialization with stage 0 (`mesh`,
+ * which is single-threaded), hiding ~150 ms of sub-worker spawn latency on cold loads.
+ */
+export async function generateWorldAsync(
+  options: WorldGenerationOverrides & { worldSeed: number },
+  hooks?: GenerateWorldOptions,
+): Promise<WorldState> {
+  const total = GENERATION_STAGES.length;
+  const onProgress = hooks?.onProgress;
+  const progress = onProgress
+    ? (index: number, end: boolean) =>
+        onProgress({ stage: GENERATION_STAGES[index]!, index, total, phase: end ? 'end' : 'start' })
+    : undefined;
+  const wasm = getWasm();
+  progress?.(0, false);
+  const handle = wasm.WorldHandle.generate_mesh(encodeJsb(options));
+  progress?.(0, true);
+  hooks?.onIdleWhilePoolBoots?.();
+  await waitForWasmThreadPool();
+  handle.finish_generate(hooks?.stopBeforeTransport === true, progress);
+  if (hooks?.deferHeavyGeometry) {
+    const counts = handle.deferred_river_counts();
+    const lightBytes = handle.encode_world_light_jsb();
+    const state = decodeJsb(lightBytes) as WorldState;
+    handles.set(state, handle);
+    markDeferredHeavyGeometry(state, { riverChannels: counts[0] ?? 0, riverPolys: counts[1] ?? 0 });
+    return state;
+  }
+  const bytes = handle.encode_world_jsb();
+  const state = decodeJsb(bytes) as WorldState;
+  handles.set(state, handle);
+  worldJsbBytes.set(state, bytes);
+  return state;
 }
 
 /** Completes transport networks (changes `state` in place). */
 export function completeTransportNetworks(state: WorldState): void {
-  replaceInPlace(state, decodeJsb(wasm.complete_transport_networks(encodeJsb(state))) as WorldState);
+  const handle = handles.get(state);
+  const bytes = handle
+    ? handle.complete_transport_networks()
+    : getWasm().complete_transport_networks(getWorldJsbBytes(state));
+  const next = decodeJsb(bytes) as WorldState;
+  if (handle) {
+    const t = state as unknown as Record<string, unknown>;
+    const n = next as unknown as Record<string, unknown>;
+    for (const k of Object.keys(t)) if (!(k in n)) delete t[k];
+    for (const k of Object.keys(n)) t[k] = n[k];
+    worldJsbBytes.set(state, bytes);
+  } else {
+    replaceInPlace(state, next, bytes);
+  }
+}
+
+/** Completes transport networks directly from JSB bytes (zero JS decode/encode on transport worker). */
+export function completeTransportNetworksFromJsb(bytes: Uint8Array): Uint8Array {
+  return getWasm().complete_transport_networks(bytes);
 }
 
 /** Rescales a world to `mapWidthKm` (changes `state` in place and returns it). */
 export function rescaleWorldState(state: WorldState, mapWidthKm: number): WorldState {
-  return replaceInPlace(state, decodeJsb(wasm.rescale_world_state(encodeJsb(state), mapWidthKm)) as WorldState);
+  const bytes = getWasm().rescale_world_state(getWorldJsbBytes(state), mapWidthKm);
+  return replaceInPlace(state, decodeJsb(bytes) as WorldState, bytes);
 }
 
 /** Recomputes climate for a world (changes `state` in place and returns it). */
@@ -105,34 +214,14 @@ export function recomputeWorldClimate(
   state: WorldState,
   options: { climateBand: ClimateBandId; temperatureOffsetC: number },
 ): WorldState {
-  return replaceInPlace(state, decodeJsb(wasm.recompute_world_climate(encodeJsb(state), encodeJsb(options))) as WorldState);
+  const bytes = getWasm().recompute_world_climate(getWorldJsbBytes(state), encodeJsb(options));
+  return replaceInPlace(state, decodeJsb(bytes) as WorldState, bytes);
 }
 
 /** Rotates a world by quarter turns clockwise (changes `state` in place and returns it). */
 export function rotateWorldState(state: WorldState, quarterTurnsCw: 0 | 1 | 2 | 3): WorldState {
-  return replaceInPlace(state, decodeJsb(wasm.rotate_world_state(encodeJsb(state), quarterTurnsCw)) as WorldState);
-}
-
-/**
- * The WASM copy of a world, for city and rural-site synthesis: decoding a whole world for every
- * settlement would cost more than the synthesis. It reflects `state` as it was when made; a world
- * that changes afterwards needs a new handle (`releaseWorld` / the next call re-makes it).
- */
-const handles = new WeakMap<WorldState, wasm.WorldHandle>();
-
-function handleOf(state: WorldState): wasm.WorldHandle {
-  let h = handles.get(state);
-  if (!h) {
-    h = new wasm.WorldHandle(encodeJsb(state));
-    handles.set(state, h);
-  }
-  return h;
-}
-
-/** Drops the WASM copy of `state` (call after changing a world that cities were synthesized from). */
-export function releaseWorld(state: WorldState): void {
-  handles.get(state)?.free();
-  handles.delete(state);
+  const bytes = getWasm().rotate_world_state(getWorldJsbBytes(state), quarterTurnsCw);
+  return replaceInPlace(state, decodeJsb(bytes) as WorldState, bytes);
 }
 
 /** Synthesizes street-level geometry for `settlement`. */
@@ -151,7 +240,7 @@ export function renderTemplatePreviewRgba(
 ): Uint8ClampedArray {
   const w = Math.max(8, Math.round(width));
   const h = Math.max(8, Math.round(height));
-  const bytes = wasm.render_template_preview_rgba(encodeJsb(template), w >>> 0, h >>> 0, seed >>> 0);
+  const bytes = getWasm().render_template_preview_rgba(encodeJsb(template), w >>> 0, h >>> 0, seed >>> 0);
   return new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
@@ -162,8 +251,27 @@ export function generateMarkovWord(
   usedNames?: Set<string>,
 ): string {
   const seed = rng.int(0, 0x7fffffff) >>> 0;
-  const word = wasm.generate_markov_word(
+  const word = getWasm().generate_markov_word(
     encodeJsb(namebase),
+    seed,
+    encodeJsb(usedNames ? Array.from(usedNames) : []),
+  );
+  usedNames?.add(word);
+  return word;
+}
+
+/** Generates a Markov word using the resident `WorldHandle`'s namebase (zero Namebase JSB encoding). */
+export function generateMarkovWordForWorld(
+  state: WorldState,
+  namebase: Namebase,
+  rng: Prng,
+  usedNames?: Set<string>,
+): string {
+  const handle = handles.get(state);
+  if (!handle) return generateMarkovWord(namebase, rng, usedNames);
+  const seed = rng.int(0, 0x7fffffff) >>> 0;
+  const word = handle.generate_markov_word_by_id(
+    namebase.id,
     seed,
     encodeJsb(usedNames ? Array.from(usedNames) : []),
   );
@@ -176,4 +284,11 @@ export function synthesizeRuralSiteGeometry(state: WorldState, site: RuralSite):
   const index = (state.ruralSites ?? []).indexOf(site);
   if (index < 0) throw new Error(`synthesizeRuralSiteGeometry: rural site ${site.id} is not in this world`);
   return decodeJsb(handleOf(state).synthesize_rural_site_geometry(index)) as RealizedRuralSiteGeometry;
+}
+
+const EMPTY_U32 = new Uint32Array(0);
+
+/** Fast flat-arena 2D polygon triangulation (`earcut`) running in Rust/WASM. */
+export function earcutWasm(coords: Float64Array, holeIndices?: Uint32Array): Uint32Array {
+  return getWasm().earcut_2d(coords, holeIndices ?? EMPTY_U32);
 }

@@ -1,6 +1,7 @@
 import { tileKey } from '../tile-cache.js';
 import { AUX_CLEAR_ZERO, type GpuTileEntry } from './extract-symbol-boxes.js';
 import type { MapRendererRenderFrameArgs } from './map-renderer-render-frame-args.js';
+import { mapRendererEnsureLayerProgram, mapRendererEnsurePostProgram } from './map-renderer-patch-tile-layers.js';
 import { mapRendererResolveMrtFramebuffer } from './mrt-framebuffer.js';
 import type { TileCoord } from '@fantasy-maps/core';
 
@@ -110,7 +111,7 @@ export function mapRendererRenderFrameGetTileMat(args: MapRendererRenderFrameArg
     if (layer.minZoom !== undefined && self.camera.zoom < layer.minZoom) continue;
     if (layer.maxZoom !== undefined && self.camera.zoom > layer.maxZoom) continue;
 
-    const prog = self.layerPrograms.get(layer.id);
+    const prog = self.layerPrograms.get(layer.id) ?? mapRendererEnsureLayerProgram(self, layer);
     if (!prog) continue;
 
     // Skip binding program & uniforms when no visible tile has geometry for this layer
@@ -283,7 +284,7 @@ export function mapRendererRenderFrameGetTileMat(args: MapRendererRenderFrameArg
     for (let i = 0; i < activePostPasses.length; i++) {
       const pass = activePostPasses[i]!;
       const isLast = i === activePostPasses.length - 1;
-      const prog = self.postPrograms.get(pass.id)!;
+      const prog = self.postPrograms.get(pass.id) ?? mapRendererEnsurePostProgram(self, pass);
 
       if (isLast) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);

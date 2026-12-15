@@ -106,6 +106,7 @@ export class TileCacheDb {
   pendingTiles = new Map<string, KeptTileRecord>();
   pendingCities = new Map<string, KeptCityRecord>();
   flushTimer: ReturnType<typeof setTimeout> | null = null;
+  flushPaused = false;
   flushing: Promise<void> = Promise.resolve();
 
   constructor(options: TileCacheDbOptions = {}) {
@@ -161,8 +162,15 @@ export class TileCacheDb {
     return tileCacheDbQueueCitySave(this, scopeKey, settlementId, signature, geometry);
   }
 
+  setFlushPaused(paused: boolean): void {
+    this.flushPaused = paused;
+    if (!paused && (this.pendingTiles.size > 0 || this.pendingCities.size > 0)) {
+      this.scheduleFlush();
+    }
+  }
+
   scheduleFlush(): void {
-    if (this.flushTimer !== null) return;
+    if (this.flushPaused || this.flushTimer !== null) return;
     if (this.pendingTiles.size + this.pendingCities.size >= 16) {
       void this.flush();
       return;

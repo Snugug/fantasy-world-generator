@@ -24,6 +24,7 @@ import {
   clearPoolHydrationTimers,
   culturesOverlayEnabledGen,
   currentState,
+  firstTilesReady,
   isJobCancelled,
   landUseOverlayEnabledGen,
   languagesOverlayEnabledGen,
@@ -46,30 +47,40 @@ import {
   worldGeneration,
 } from './resolve-rural-site-geometry.js';
 import { type Settlement, type TileCoord, tileXYToBounds, type WorldState } from '@fantasy-maps/core';
-import { exportTerrainCacheSnapshot, type TilePipeline } from '@fantasy-maps/tiles';
+import { getWorldJsbBytes, hydrateDeferredWorldGeometry } from '@fantasy-maps/worldgen';
+import { type TilePipeline } from '@fantasy-maps/tiles';
+
+export const poolHydrationDeferredGen = { now: -1 };
 
 /**
  * Lazily and staggeredly hydrates the parallel tile worker pool for a completed world.
- * Never runs while staged transport planning is in progress (`complete === false`) or on warm
- * IndexedDB reloads where every visible tile hits cache.
+ * Never runs during initial `first-tiles` compilation (avoids synchronous `structuredClone` stalls
+ * on `world.worker`), while staged transport planning is in progress, or on warm IndexedDB reloads
+ * where every visible tile hits cache.
  */
 export function ensurePoolHydratedForCurrentWorld(): void {
   if (poolDisabled.now || !activeWorldComplete.now || !currentState.now || !tilePipeline.now) return;
   const targetGen = worldGeneration.now;
+  if (!firstTilesReady.now) {
+    poolHydrationDeferredGen.now = targetGen;
+    return;
+  }
   if (poolHydrationStartedGen.now === targetGen) return;
   poolHydrationStartedGen.now = targetGen;
+  poolHydrationDeferredGen.now = -1;
   clearPoolHydrationTimers();
 
   const state = currentState.now;
+  hydrateDeferredWorldGeometry(state);
   const pipeline = tilePipeline.now;
-  const terrainSnapshot = exportTerrainCacheSnapshot(state);
+  const worldJsbBytes = getWorldJsbBytes(state);
   const initMsg: TileWorkerRequest = {
     type: 'initWorld',
     worldGen: targetGen,
     state,
     glyphAtlas: pipeline.glyphAtlas,
     precomputedSources: pipeline.geoJsonSources,
-    terrainSnapshot,
+    worldJsbBytes,
     religionsSource: religionsOverlayEnabledGen.now === targetGen ? cachedReligionsSource.now : null,
     languagesSource: languagesOverlayEnabledGen.now === targetGen ? cachedLanguagesSource.now : null,
     culturesSource: culturesOverlayEnabledGen.now === targetGen ? cachedCulturesSource.now : null,
@@ -192,7 +203,30 @@ export function drainTileQueue(): void {
     postError(job.requestId, err);
   }
   if (pendingTileQueue.length > 0) {
-    setTimeout(drainTileQueue, 0);
+    scheduleDrainTileQueue();
+  }
+}
+
+let drainScheduled = false;
+const drainChannel = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
+if (drainChannel) {
+  drainChannel.port1.onmessage = () => {
+    drainScheduled = false;
+    drainTileQueue();
+  };
+}
+
+/** Yields to incoming worker messages without hitting Chrome's 4 ms nested `setTimeout` clamping. */
+function scheduleDrainTileQueue(): void {
+  if (drainScheduled) return;
+  drainScheduled = true;
+  if (drainChannel) {
+    drainChannel.port2.postMessage(null);
+  } else {
+    setTimeout(() => {
+      drainScheduled = false;
+      drainTileQueue();
+    }, 0);
   }
 }
 

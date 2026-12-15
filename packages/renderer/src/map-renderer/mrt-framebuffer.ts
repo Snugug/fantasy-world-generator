@@ -57,19 +57,11 @@ export function mapRendererEnsureMrtFramebuffer(self: MapRenderer, width: number
   gl.bindFramebuffer(gl.FRAMEBUFFER, self.mrtFbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, self.mrtColorTex, 0);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, self.mrtAuxTex, 0);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
 
   const renderbufferTarget = gl.RENDERBUFFER ?? 0x8d41;
   const depth24Stencil8 = gl.DEPTH24_STENCIL8 ?? 0x88f0;
   const depthStencilAttach = gl.DEPTH_STENCIL_ATTACHMENT ?? 0x821a;
-  const rb = gl.createRenderbuffer?.() ?? null;
-  if (rb) {
-    gl.bindRenderbuffer?.(renderbufferTarget, rb);
-    gl.renderbufferStorage?.(renderbufferTarget, depth24Stencil8, width, height);
-    gl.framebufferRenderbuffer?.(gl.FRAMEBUFFER, depthStencilAttach, renderbufferTarget, rb);
-    gl.bindRenderbuffer?.(renderbufferTarget, null);
-    self.mrtDepthStencilRb = rb;
-  }
-  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
 
   // Allocate 4x MSAA MRT renderbuffers when supported by WebGL2 so hardware antialiasing stays active
   // even when post-processing passes are enabled (eliminating z8-z9 lake stippling & thin-line aliasing).
@@ -123,6 +115,20 @@ export function mapRendererEnsureMrtFramebuffer(self: MapRenderer, width: number
       if (colorRb) gl.deleteRenderbuffer(colorRb);
       if (auxRb) gl.deleteRenderbuffer(auxRb);
       if (dsRb) gl.deleteRenderbuffer(dsRb);
+    }
+  }
+
+  // Only attach a single-sample depth-stencil RB to `mrtFbo` when MSAA is unavailable;
+  // otherwise `mrtFbo` is strictly a color blit resolve target and needs no depth-stencil RB.
+  if (!self.mrtMsaaFbo) {
+    const rb = gl.createRenderbuffer?.() ?? null;
+    if (rb) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, self.mrtFbo);
+      gl.bindRenderbuffer?.(renderbufferTarget, rb);
+      gl.renderbufferStorage?.(renderbufferTarget, depth24Stencil8, width, height);
+      gl.framebufferRenderbuffer?.(gl.FRAMEBUFFER, depthStencilAttach, renderbufferTarget, rb);
+      gl.bindRenderbuffer?.(renderbufferTarget, null);
+      self.mrtDepthStencilRb = rb;
     }
   }
 

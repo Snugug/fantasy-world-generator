@@ -1,15 +1,14 @@
 //! Continuous `TerrainGround`-backed elevation, monotonic filled-potential, non-periodic fBm
 //! bank erodibility, and exact fractal-coastline intersection helpers for hydrology.
 
+use super::hydro_static::HydroStaticData;
 use super::sanitize_river_polyline::is_dry_land_at_float32;
-use super::water_boundary_index::WaterBoundaryIndex;
-use super::water_boundary_queries::build_near_ocean_mask;
 use crate::core::terrain_surface::ground_candidates_of::smooth_ground_elevation;
-use crate::core::{derive_seed, WorldState};
-use crate::gen::noise::{create_noise_2d, Noise2D};
+use crate::core::WorldState;
 use crate::gen::spline::Point2D;
 use crate::gen::terrain_ground::{ground_elevation_at, ground_sampler, TerrainGround};
-use crate::gen::voronoi_geom::find_nearest_cell;
+use crate::gen::voronoi_geom::find_nearest_cell_in;
+use std::ops::Deref;
 
 /// Shared metric & terrain query context for one world's hydrology pass.
 pub struct HydroSurface<'a> {
@@ -17,126 +16,28 @@ pub struct HydroSurface<'a> {
     pub tg: &'a TerrainGround,
     pub filled: &'a [f64],
     pub downhill: &'a [i32],
-    pub avg_cell_spacing_m: f64,
-    pub m_per_deg_lat: f64,
-    pub map_width_km: f64,
-    pub erodibility_noise: Noise2D,
-    pub belt_noise: Noise2D,
-    pub bank_noise: Noise2D,
-    /// Downstream hops to ocean/lake/sink (strictly decreasing downhill on flat filled plains).
-    pub topo_rank: Vec<u32>,
-    /// Fast spatial index over rendered `landmass_polygons` and lake `polygon_rings`.
-    pub water_boundary: WaterBoundaryIndex,
-    /// `1` iff Voronoi cell is within 2 graph hops of ocean (`waterbody_id == 0`).
-    near_ocean_cell: Vec<u8>,
-    /// Uniform `64x48` spatial seed grid so `nearest_cell` starts O(1) locally instead of walking from cell 0.
-    cell_grid: Vec<u32>,
-    grid_cols: usize,
-    grid_rows: usize,
-    grid_min_lon: f64,
-    grid_min_lat: f64,
-    grid_inv_dx: f64,
-    grid_inv_dy: f64,
+    pub static_data: &'a HydroStaticData,
+}
+
+impl<'a> Deref for HydroSurface<'a> {
+    type Target = HydroStaticData;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.static_data
+    }
 }
 
 impl<'a> HydroSurface<'a> {
-    pub fn new(state: &'a WorldState, tg: &'a TerrainGround, filled: &'a [f64], downhill: &'a [i32], hydro_seed: u32) -> Self {
-        let meta = &state.meta;
-        let mesh = &state.mesh;
-        let n = mesh.cell_count as usize;
-        let m_per_deg_lat = meta.planet_radius_meters * std::f64::consts::PI / 180.0;
-        let map_width_km = meta.params.map_width_km.unwrap_or(3200.0);
-        let bounds = &meta.bounds;
-        let mid_lat = (bounds.min_lat + bounds.max_lat) * 0.5;
-        let cos_mid = (mid_lat * std::f64::consts::PI / 180.0).cos().max(0.2);
-        let width_m = (bounds.max_lon - bounds.min_lon) * m_per_deg_lat * cos_mid;
-        let height_m = (bounds.max_lat - bounds.min_lat) * m_per_deg_lat;
-        let area_m2 = (width_m * height_m).max(1.0);
-        let avg_cell_spacing_m = (area_m2 / (n.max(1) as f64)).sqrt().max(500.0);
-
-        let mut topo_rank = vec![u32::MAX; n];
-        let mut stack: Vec<usize> = Vec::with_capacity(64);
-        for c in 0..n {
-            if topo_rank[c] != u32::MAX {
-                continue;
-            }
-            stack.clear();
-            let mut cur = c;
-            let base_rank = loop {
-                if topo_rank[cur] != u32::MAX {
-                    break topo_rank[cur];
-                }
-                if state.cells.waterbody_id[cur] != -1 || downhill[cur] < 0 {
-                    break 0;
-                }
-                topo_rank[cur] = u32::MAX - 1; // in-stack cycle sentinel
-                stack.push(cur);
-                let nxt = downhill[cur] as usize;
-                if topo_rank[nxt] == u32::MAX - 1 {
-                    break 0;
-                }
-                cur = nxt;
-            };
-            let mut r = base_rank;
-            while let Some(u) = stack.pop() {
-                r = r.saturating_add(1);
-                topo_rank[u] = r;
-            }
-        }
-
-        let erodibility_noise = create_noise_2d(derive_seed(hydro_seed as f64, "river:erodibility"));
-        let belt_noise = create_noise_2d(derive_seed(hydro_seed as f64, "river:belt"));
-        let bank_noise = create_noise_2d(derive_seed(hydro_seed as f64, "river:bank"));
-
-        let grid_cols = 64usize;
-        let grid_rows = 48usize;
-        let grid_min_lon = bounds.min_lon;
-        let grid_min_lat = bounds.min_lat;
-        let grid_inv_dx = grid_cols as f64 / (bounds.max_lon - bounds.min_lon).max(1e-6);
-        let grid_inv_dy = grid_rows as f64 / (bounds.max_lat - bounds.min_lat).max(1e-6);
-        let mut cell_grid = vec![u32::MAX; grid_cols * grid_rows];
-        for c in 0..n {
-            let gx = (((mesh.cell_lon[c] as f64 - grid_min_lon) * grid_inv_dx).floor() as isize)
-                .clamp(0, (grid_cols - 1) as isize) as usize;
-            let gy = (((mesh.cell_lat[c] as f64 - grid_min_lat) * grid_inv_dy).floor() as isize)
-                .clamp(0, (grid_rows - 1) as isize) as usize;
-            cell_grid[gy * grid_cols + gx] = c as u32;
-        }
-        // Fill any empty bins from nearest populated neighbor so every bin has a valid local seed.
-        let mut last_valid = 0u32;
-        for slot in &mut cell_grid {
-            if *slot == u32::MAX {
-                *slot = last_valid;
-            } else {
-                last_valid = *slot;
-            }
-        }
-
-        let water_boundary = WaterBoundaryIndex::new(state, m_per_deg_lat);
-        let near_ocean_cell = build_near_ocean_mask(state);
-
-        Self {
-            state,
-            tg,
-            filled,
-            downhill,
-            avg_cell_spacing_m,
-            m_per_deg_lat,
-            map_width_km,
-            erodibility_noise,
-            belt_noise,
-            bank_noise,
-            topo_rank,
-            water_boundary,
-            near_ocean_cell,
-            cell_grid,
-            grid_cols,
-            grid_rows,
-            grid_min_lon,
-            grid_min_lat,
-            grid_inv_dx,
-            grid_inv_dy,
-        }
+    #[inline]
+    pub fn from_static(
+        state: &'a WorldState,
+        tg: &'a TerrainGround,
+        filled: &'a [f64],
+        downhill: &'a [i32],
+        static_data: &'a HydroStaticData,
+    ) -> Self {
+        Self { state, tg, filled, downhill, static_data }
     }
 
     #[inline]
@@ -180,6 +81,17 @@ impl<'a> HydroSurface<'a> {
         is_dry_land_at_float32(&self.state.mesh, &self.state.cells, lon, lat, hint)
     }
 
+    /// Unified inland test when nearest cell `c` is already known (avoids duplicate work on deep inland cells).
+    #[inline]
+    pub fn is_strictly_inland_at_cell(&self, p: Point2D, c: usize) -> bool {
+        if self.deep_inland_cell[c] != 0 {
+            return true;
+        }
+        self.is_dry_land(p[0], p[1], c)
+            && self.water_boundary.is_inside_landmass(self.state, p)
+            && self.water_boundary.containing_lake(self.state, p).is_none()
+    }
+
     /// Unified inland test: strictly dry on Voronoi AND inside rendered `landmass_polygons`
     /// AND outside all rendered lake `polygon_rings`.
     #[inline]
@@ -212,7 +124,7 @@ impl<'a> HydroSurface<'a> {
         } else {
             hint
         };
-        find_nearest_cell(&self.state.mesh, lon, lat, seed as f64)
+        find_nearest_cell_in(&self.spatial_grid, &self.state.mesh, lon, lat, seed as f64)
     }
 
     /// Continuous depression-filled potential in meters with a tiny topological rank tie-breaker

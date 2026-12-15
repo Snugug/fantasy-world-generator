@@ -13,7 +13,7 @@ export interface RiverPt {
   d: number;
 }
 
-/** Liang-Barsky segment clip against `[RIVER_CLIP_MIN, RIVER_CLIP_MAX]^2`, returning `[t0, t1]` or `null`. */
+/** Allocation-free Liang-Barsky segment clip against `[RIVER_CLIP_MIN, RIVER_CLIP_MAX]^2`. */
 export function clipRiverSegInterval(
   ax: number,
   ay: number,
@@ -24,38 +24,49 @@ export function clipRiverSegInterval(
   const dy = by - ay;
   let t0 = 0;
   let t1 = 1;
-  const p = [-dx, dx, -dy, dy];
-  const q = [
-    ax - RIVER_CLIP_MIN,
-    RIVER_CLIP_MAX - ax,
-    ay - RIVER_CLIP_MIN,
-    RIVER_CLIP_MAX - ay,
-  ];
-  for (let k = 0; k < 4; k++) {
-    const pk = p[k]!;
-    const qk = q[k]!;
-    if (Math.abs(pk) < 1e-12) {
-      if (qk < 0) return null;
-    } else {
-      const t = qk / pk;
-      if (pk < 0) {
-        if (t > t1) return null;
-        if (t > t0) t0 = t;
-      } else {
-        if (t < t0) return null;
-        if (t < t1) t1 = t;
-      }
+
+  // Left: -dx * t <= ax - RIVER_CLIP_MIN
+  if (Math.abs(dx) < 1e-12) {
+    if (ax < RIVER_CLIP_MIN || ax > RIVER_CLIP_MAX) return null;
+  } else {
+    const invDx = 1 / dx;
+    let tx0 = (RIVER_CLIP_MIN - ax) * invDx;
+    let tx1 = (RIVER_CLIP_MAX - ax) * invDx;
+    if (tx0 > tx1) {
+      const tmp = tx0;
+      tx0 = tx1;
+      tx1 = tmp;
     }
+    if (tx0 > t0) t0 = tx0;
+    if (tx1 < t1) t1 = tx1;
+    if (t0 > t1) return null;
   }
+
+  if (Math.abs(dy) < 1e-12) {
+    if (ay < RIVER_CLIP_MIN || ay > RIVER_CLIP_MAX) return null;
+  } else {
+    const invDy = 1 / dy;
+    let ty0 = (RIVER_CLIP_MIN - ay) * invDy;
+    let ty1 = (RIVER_CLIP_MAX - ay) * invDy;
+    if (ty0 > ty1) {
+      const tmp = ty0;
+      ty0 = ty1;
+      ty1 = tmp;
+    }
+    if (ty0 > t0) t0 = ty0;
+    if (ty1 < t1) t1 = ty1;
+    if (t0 > t1) return null;
+  }
+
   return t1 > t0 + 1e-9 ? [t0, t1] : null;
 }
 
 /** Fold-free extruded GPU line mesh builder for continuous per-vertex tapered river runs. */
 export class RiverLineMeshBuilder {
-  private vertCap = 256 * 10;
+  private vertCap = 4096 * 10;
   private vertLen = 0;
   private verts = new Float32Array(this.vertCap);
-  private idxCap = 512;
+  private idxCap = 8192;
   private idxLen = 0;
   private indices = new Uint32Array(this.idxCap);
   private vCount = 0;
@@ -127,7 +138,7 @@ export class RiverLineMeshBuilder {
         const prev = pts[i - 1]!;
         const dx = curr.x - prev.x;
         const dy = curr.y - prev.y;
-        lenPrev = Math.hypot(dx, dy);
+        lenPrev = Math.sqrt(dx * dx + dy * dy);
         if (lenPrev > 1e-6) {
           dpX = dx / lenPrev;
           dpY = dy / lenPrev;
@@ -138,7 +149,7 @@ export class RiverLineMeshBuilder {
         const next = pts[i + 1]!;
         const dx = next.x - curr.x;
         const dy = next.y - curr.y;
-        lenNext = Math.hypot(dx, dy);
+        lenNext = Math.sqrt(dx * dx + dy * dy);
         if (lenNext > 1e-6) {
           dnX = dx / lenNext;
           dnY = dy / lenNext;
@@ -155,7 +166,7 @@ export class RiverLineMeshBuilder {
         const n2y = dnX;
         let nmx = n1x + n2x;
         let nmy = n1y + n2y;
-        const nmLen = Math.hypot(nmx, nmy);
+        const nmLen = Math.sqrt(nmx * nmx + nmy * nmy);
         if (nmLen < 1e-4) {
           nmx = dpX;
           nmy = dpY;
@@ -238,7 +249,7 @@ export class RiverLineMeshBuilder {
         const n2y = dnX;
         let mx = n1x + n2x;
         let my = n1y + n2y;
-        const mLen = Math.hypot(mx, my);
+        const mLen = Math.sqrt(mx * mx + my * my);
         if (mLen < 1e-4) {
           ex = n1x;
           ey = n1y;

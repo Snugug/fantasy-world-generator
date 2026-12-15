@@ -7,22 +7,28 @@
 
   let { store }: { store: WorldStudioStore } = $props();
 
-  // Rendered in idle time once the world worker is running, so they neither block
-  // first paint nor delay the worker's start (see template-previews.ts).
+  // Rendered in idle time ONLY after the initial map is visible (`store.progress === null`),
+  // or immediately when the picker is opened, so the main thread never fetches/compiles WASM
+  // while the first map is generating and rendering.
   let previewUrls = $state<Partial<Record<CanonicalLandmassTemplate, string>>>({});
+  let previewsStarted = false;
+  let stopPreviews: (() => void) | null = null;
+  function ensurePreviewsStarted() {
+    if (previewsStarted) return;
+    previewsStarted = true;
+    stopPreviews = loadTemplatePreviews(
+      [activeOption.id, ...LANDMASS_TEMPLATE_OPTIONS.map((o) => o.id)],
+      (id, url) => (previewUrls[id] = url),
+    );
+  }
+  $effect(() => {
+    if (!previewsStarted && store.progress === null && store.summary !== null) {
+      ensurePreviewsStarted();
+    }
+  });
   onMount(() => {
-    let stop: (() => void) | null = null;
-    let unmounted = false;
-    void store.workerStarted.then(() => {
-      if (unmounted) return;
-      stop = loadTemplatePreviews(
-        [activeOption.id, ...LANDMASS_TEMPLATE_OPTIONS.map((o) => o.id)],
-        (id, url) => (previewUrls[id] = url),
-      );
-    });
     return () => {
-      unmounted = true;
-      stop?.();
+      stopPreviews?.();
     };
   });
 
@@ -52,6 +58,7 @@
   }
 
   function openPicker() {
+    ensurePreviewsStarted();
     if (!popoverEl) return;
     focusedIndex = activeIndex;
     if (!open) {

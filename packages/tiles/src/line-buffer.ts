@@ -9,7 +9,13 @@ export interface LineGpuBuffers {
 
 const MAX_MITER_LENGTH = 2.5;
 
+const EMPTY_LINE_F32 = new Float32Array(0);
+const EMPTY_LINE_U32 = new Uint32Array(0);
+
 export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuBuffers {
+  if (features.length === 0) {
+    return { vertices: EMPTY_LINE_F32, indices: EMPTY_LINE_U32 };
+  }
   let vertCap = 256 * 10;
   let vertLen = 0;
   let verts = new Float32Array(vertCap);
@@ -67,14 +73,22 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
     const lanes = Number(f.tags?.lanes ?? 0);
     const band = Number(f.tags?.band ?? 0);
     const stationService = Number(f.tags?.stationService ?? 0) === 1;
-    const copies: Array<number | null> =
+    const copyCount = lanes > 0 ? 2 : 1;
+    const copy0 =
       lanes > 0
-        ? [1, 2].map((copy) => serviceLaneCode(copy as 1 | 2, scalarB, lanes, band, Number(f.tags?.stationThrough ?? 0) === 1))
-        : [null];
-    const drawn = copies.flatMap((copyCode) => lines.map((rawPts) => ({ copyCode, rawPts })));
-    for (const { copyCode, rawPts } of drawn) {
-      // Deduplicate zero-length consecutive points
-      const pts: Array<[number, number]> = [];
+        ? serviceLaneCode(1, scalarB, lanes, band, Number(f.tags?.stationThrough ?? 0) === 1)
+        : null;
+    const copy1 =
+      lanes > 0
+        ? serviceLaneCode(2, scalarB, lanes, band, Number(f.tags?.stationThrough ?? 0) === 1)
+        : null;
+    const pts: Array<[number, number]> = [];
+    for (let ci = 0; ci < copyCount; ci++) {
+      const copyCode = ci === 0 ? copy0 : copy1;
+      for (let li = 0; li < lines.length; li++) {
+        const rawPts = lines[li]!;
+        // Deduplicate zero-length consecutive points (reusing `pts` array across lines/copies).
+        pts.length = 0;
       let lastX = 0;
       let lastY = 0;
       for (let pi = 0; pi < rawPts.length; pi++) {
@@ -314,6 +328,7 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
         }
         prevLeftV = vL;
         prevRightV = vR;
+      }
       }
     }
   }

@@ -7,24 +7,19 @@ use super::river_bridge_probes::{
 };
 use super::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use super::route_bridge_cleanup::{
-    extract_bridge_and_ferry_spans, smooth_deflected_bank_run, unfold_and_collapse_v_spikes,
+    extract_bridge_and_ferry_spans, needs_longitudinal_refinement, smooth_deflected_bank_run,
+    unfold_and_collapse_v_spikes,
 };
 use super::terminal_wet_bridge::emit_terminal_wet_run;
 use crate::core::WorldState;
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::det_cos;
-use crate::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index;
+use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::spline::Point2D;
 use fmg_js::jsb::Float32Array;
 
+pub use super::river_bridge_probes::{BridgedLandRoute, MAX_WORLD_BRIDGE_SPAN_M};
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
-pub const MAX_WORLD_BRIDGE_SPAN_M: f64 = 300.0;
-
-pub struct BridgedLandRoute {
-    pub coordinates: Float32Array,
-    pub bridge_spans: Vec<[u32; 2]>,
-    pub ferry_spans: Vec<[u32; 2]>,
-}
 
 fn deflect_and_snap_pass(
     state: &WorldState,
@@ -36,13 +31,7 @@ fn deflect_and_snap_pass(
 ) -> Vec<Point2D> {
     let wet_hits: Vec<Option<super::river_crossing_index::RiverWaterHit>> = dense
         .iter()
-        .map(|p| {
-            if idx.bbox_has_hydro(*p, *p, 0.0) {
-                idx.query_river_water(p[0], p[1], 0.0, min_bridge_w)
-            } else {
-                None
-            }
-        })
+        .map(|p| idx.query_river_water(p[0], p[1], 0.0, min_bridge_w))
         .collect();
 
     let mut clean: Vec<Point2D> = Vec::with_capacity(dense.len() + 16);
@@ -244,78 +233,64 @@ fn deflect_and_snap_pass(
 /// Resamples long segments near rivers/waterfalls, deflects longitudinal river immersion &
 /// waterfall grazes onto dry valley flanks (with second-pass chord cleanup), snaps transverse
 /// river crossings perpendicularly bank-to-bank, and emits `bridge_spans` / `ferry_spans`.
-pub fn sanitize_and_bridge_land_route(state: &WorldState, raw_coords: &[f32], _is_paved: bool) -> BridgedLandRoute {
+pub fn sanitize_and_bridge_land_route(state: &WorldState, raw_coords: &[f32], is_paved: bool) -> BridgedLandRoute {
+    let idx = get_river_crossing_index(state);
+    let dry_idx = get_rendered_dry_land_index(state);
+    sanitize_and_bridge_land_route_with(state, &idx, &dry_idx, raw_coords, is_paved)
+}
+
+/// Thread-safe (`Sync`) core of `sanitize_and_bridge_land_route` taking pre-resolved indices.
+pub fn sanitize_and_bridge_land_route_with(
+    state: &WorldState,
+    idx: &RiverCrossingIndex,
+    dry_idx: &RenderedDryLandIndex,
+    raw_coords: &[f32],
+    _is_paved: bool,
+) -> BridgedLandRoute {
     let n_raw = raw_coords.len() / 2;
     if n_raw < 2 {
+        return BridgedLandRoute { coordinates: Float32Array::from(raw_coords.to_vec()), bridge_spans: Vec::new(), ferry_spans: Vec::new() };
+    }
+    let r = state.meta.planet_radius_meters;
+    let m_per_deg = std::f64::consts::PI * r / 180.0;
+    let min_bridge_w = 8.0;
+
+    let raw_pts: Vec<Point2D> = (0..n_raw).map(|i| [raw_coords[i * 2] as f64, raw_coords[i * 2 + 1] as f64]).collect();
+    // Exact AABB fast-path: skip dense hydro subdivision/cleanup when no segment comes near any river, waterfall, or waterbody.
+    if !raw_pts.windows(2).any(|w| {
+        idx.seg_bbox_hits_hydro(w[0], w[1], 120.0, min_bridge_w)
+            || idx.segment_near_waterfall(w[0], w[1], 120.0)
+            || dry_idx.bbox_may_have_water(w[0], w[1])
+    }) {
         return BridgedLandRoute {
             coordinates: Float32Array::from(raw_coords.to_vec()),
             bridge_spans: Vec::new(),
             ferry_spans: Vec::new(),
         };
     }
-
-    let idx = get_river_crossing_index(state);
-    let r = state.meta.planet_radius_meters;
-    let m_per_deg = std::f64::consts::PI * r / 180.0;
-    let min_bridge_w = 8.0;
-
-    let raw_pts: Vec<Point2D> = (0..n_raw).map(|i| [raw_coords[i * 2] as f64, raw_coords[i * 2 + 1] as f64]).collect();
     // Subdivide segments near rivers finely (~36 m) so even narrow streams cannot slip between
     // consecutive vertices and leave long unsnapped crossing chords!
-    let mut dense = subdivide_near_hydro(&raw_pts, &idx, r, min_bridge_w, 36.0);
+    let mut dense = subdivide_near_hydro(&raw_pts, idx, r, min_bridge_w, 36.0);
 
     // Deflect interior points out of waterfall exclusion zones (pinning endpoints).
     for i in 1..dense.len().saturating_sub(1) {
         if idx.near_waterfall(dense[i][0], dense[i][1], 0.0) {
-            dense[i] = deflect_around_waterfall(state, &idx, dense[i], m_per_deg);
+            dense[i] = deflect_around_waterfall(state, idx, dense[i], m_per_deg);
         }
     }
 
     // Pass 1: deflect longitudinal runs & snap transverse crossings.
-    let mut clean = deflect_and_snap_pass(state, &idx, &dense, min_bridge_w, r, m_per_deg);
+    let mut clean = deflect_and_snap_pass(state, idx, &dense, min_bridge_w, r, m_per_deg);
 
     // Pass 2: verify no deflected chord still runs longitudinally along a curving meander!
-    // (Skip perpendicular wide-estuary ferry crossings where |dot(dir, tangent)| < 0.45.)
-    let mut run_m = 0.0;
-    let mut run_max_w = 0.0f64;
-    let mut run_par_w = 0.0;
-    let mut needs_refine = false;
-    for w in clean.windows(2) {
-        let len_m = haversine_meters(w[0][0], w[0][1], w[1][0], w[1][1], r);
-        let mid = [(w[0][0] + w[1][0]) * 0.5, (w[0][1] + w[1][1]) * 0.5];
-        if idx.bbox_has_hydro(mid, mid, 0.0) {
-            if let Some(h) = idx.query_river_water(mid[0], mid[1], 0.0, min_bridge_w) {
-                let cos_lat = det_cos(mid[1] * DEG_TO_RAD).max(0.15);
-                let sdx = (w[1][0] - w[0][0]) * m_per_deg * cos_lat;
-                let sdy = (w[1][1] - w[0][1]) * m_per_deg;
-                let sl = sdx.hypot(sdy).max(1e-6);
-                let par = ((sdx / sl) * h.tangent[0] + (sdy / sl) * h.tangent[1]).abs();
-                run_m += len_m;
-                run_par_w += par * len_m;
-                run_max_w = run_max_w.max(h.width_m);
-                if (run_m > (run_max_w * 1.45).max(220.0) && (run_par_w / run_m) > 0.45)
-                    || run_m > (run_max_w * 3.0).max(500.0)
-                {
-                    needs_refine = true;
-                    break;
-                }
-                continue;
-            }
-        }
-        run_m = 0.0;
-        run_max_w = 0.0;
-        run_par_w = 0.0;
+    if needs_longitudinal_refinement(idx, &clean, min_bridge_w, r, m_per_deg) {
+        let refined = subdivide_near_hydro(&clean, idx, r, min_bridge_w, 24.0);
+        clean = deflect_and_snap_pass(state, idx, &refined, min_bridge_w, r, m_per_deg);
     }
-    if needs_refine {
-        let refined = subdivide_near_hydro(&clean, &idx, r, min_bridge_w, 24.0);
-        clean = deflect_and_snap_pass(state, &idx, &refined, min_bridge_w, r, m_per_deg);
-    }
-
-    let dry_idx = get_rendered_dry_land_index(state);
 
     // Unfold confluence backtrack triangles (`Route #446`), collapse same-bank V-spikes (`Qinan`),
     // and simplify rapid multi-bridge zigzags (`Tovala Flour Mill`).
-    clean = unfold_and_collapse_v_spikes(state, &idx, clean, min_bridge_w, r, m_per_deg);
+    clean = unfold_and_collapse_v_spikes(state, idx, clean, min_bridge_w, r, m_per_deg);
 
     // Trim any remaining long crossing segments strictly to exact bank abutments so dry approaches
     // are never bundled into bridge/ferry spans.
@@ -325,7 +300,7 @@ pub fn sanitize_and_bridge_land_route(state: &WorldState, raw_coords: &[f32], _i
         for w in clean.windows(2) {
             let len_m = haversine_meters(w[0][0], w[0][1], w[1][0], w[1][1], r);
             if len_m > 110.0 {
-                if let Some((p0, p1)) = trim_crossing_to_banks(&idx, &dry_idx, w[0], w[1], len_m, min_bridge_w) {
+                if let Some((p0, p1)) = trim_crossing_to_banks(idx, dry_idx, w[0], w[1], len_m, min_bridge_w) {
                     push_pt_dedup(&mut trimmed, p0);
                     push_pt_dedup(&mut trimmed, p1);
                 }
@@ -336,7 +311,7 @@ pub fn sanitize_and_bridge_land_route(state: &WorldState, raw_coords: &[f32], _i
     clean = trimmed;
 
     let (bridge_spans, ferry_spans) =
-        extract_bridge_and_ferry_spans(&idx, &dry_idx, &clean, min_bridge_w, r, MAX_WORLD_BRIDGE_SPAN_M);
+        extract_bridge_and_ferry_spans(idx, dry_idx, &clean, min_bridge_w, r, MAX_WORLD_BRIDGE_SPAN_M);
 
     let mut flat: Vec<f32> = Vec::with_capacity(clean.len() * 2);
     for p in clean {

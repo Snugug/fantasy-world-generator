@@ -6,6 +6,7 @@ pub mod get_route_spatial_cache;
 pub mod lake_dry_index;
 pub mod planar_road_graph_state_add_path;
 pub mod river_bridge_probes;
+pub mod river_crossing_edge;
 pub mod river_crossing_index;
 pub mod river_crossing_queries;
 pub mod route_bridge_cleanup;

@@ -219,29 +219,4 @@ pub fn generate_markov_word_jsb(namebase: &[u8], seed: u32, used_names: &[u8]) -
     Ok(crate::gen::naming::generate_markov_word(&base, &mut rng, Some(&mut used)))
 }
 
-/// A decoded world kept for repeated per-settlement synthesis, with the per-world caches the TS
-/// keeps at module level (`CityCaches`), so they live exactly as long as the world they describe.
-pub struct LoadedWorld {
-    pub state: WorldState,
-    caches: crate::gen::city::CityCaches,
-}
-
-impl LoadedWorld {
-    pub fn from_jsb(bytes: &[u8]) -> Result<Self, String> {
-        Ok(LoadedWorld { state: decode(bytes, "world")?, caches: crate::gen::city::CityCaches::new() })
-    }
-
-    /// `synthesizeSettlementGeometry(state, state.settlements[index])`.
-    pub fn synthesize_settlement_geometry_jsb(&mut self, index: usize) -> Result<Vec<u8>, String> {
-        let settlement = self.state.settlements.get(index).ok_or_else(|| format!("no settlement at index {index}"))?;
-        let geometry = crate::gen::city::synthesize_city::synthesize_settlement_geometry(&self.state, settlement, &self.caches);
-        encode(&geometry, "settlement geometry")
-    }
-
-    /// `synthesizeRuralSiteGeometry(state, state.ruralSites[index])`.
-    pub fn synthesize_rural_site_geometry_jsb(&mut self, index: usize) -> Result<Vec<u8>, String> {
-        let site = self.state.rural_sites.as_deref().unwrap_or(&[]).get(index).ok_or_else(|| format!("no rural site at index {index}"))?;
-        let geometry = crate::gen::rural_site_geometry::synthesize_rural_site_geometry(&self.state, site);
-        encode(&geometry, "rural site geometry")
-    }
-}
+pub use crate::loaded_world::LoadedWorld;

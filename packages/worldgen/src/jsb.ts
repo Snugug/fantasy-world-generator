@@ -43,7 +43,10 @@ const KINDS: Array<[number, string, new (b: ArrayBuffer) => TypedArray, number]>
   [9, 'Float64Array', Float64Array, 8],
 ];
 const KIND_BY_NAME = new Map(KINDS.map(([k, n]) => [n, k]));
-const CTOR_BY_KIND = new Map(KINDS.map(([k, , c, s]) => [k, [c, s] as const]));
+
+const te = new TextEncoder();
+
+export { decodeJsb } from './jsb-decode.js';
 
 class Out {
   buf = new Uint8Array(1 << 20);
@@ -63,12 +66,15 @@ class Out {
     this.buf[this.len++] = b;
   }
   varint(n: number): void {
-    do {
-      let b = n % 128;
+    this.ensure(5);
+    const buf = this.buf;
+    let len = this.len;
+    while (n >= 128) {
+      buf[len++] = (n & 0x7f) | 0x80;
       n = Math.floor(n / 128);
-      if (n > 0) b |= 0x80;
-      this.byte(b);
-    } while (n > 0);
+    }
+    buf[len++] = n;
+    this.len = len;
   }
   f64(x: number): void {
     this.ensure(8);
@@ -81,7 +87,31 @@ class Out {
     this.len += b.length;
   }
   str(s: string): void {
-    const b = new TextEncoder().encode(s);
+    const n = s.length;
+    if (n === 0) {
+      this.byte(0);
+      return;
+    }
+    // Fast inline ASCII path (covers >99% of keys and identifiers without TextEncoder overhead).
+    if (n < 128) {
+      this.ensure(1 + n);
+      const buf = this.buf;
+      const start = this.len + 1;
+      for (let i = 0; i < n; i++) {
+        const c = s.charCodeAt(i);
+        if (c >= 0x80) {
+          const b = te.encode(s);
+          this.varint(b.length);
+          this.bytes(b);
+          return;
+        }
+        buf[start + i] = c;
+      }
+      buf[this.len] = n;
+      this.len = start + n;
+      return;
+    }
+    const b = te.encode(s);
     this.varint(b.length);
     this.bytes(b);
   }
@@ -92,7 +122,7 @@ export function encodeJsb(value: unknown): Uint8Array {
   const out = new Out();
   for (const b of MAGIC) out.byte(b);
   const stack = new Set<object>();
-  const walk = (v: unknown, path: string): void => {
+  const walk = (v: unknown): void => {
     if (v === undefined) return out.byte(T.undefined);
     if (v === null) return out.byte(T.null);
     switch (typeof v) {
@@ -107,15 +137,15 @@ export function encodeJsb(value: unknown): Uint8Array {
       case 'object':
         break;
       default:
-        throw new Error(`encodeJsb: unsupported ${typeof v} at ${path}`);
+        throw new Error(`encodeJsb: unsupported ${typeof v}`);
     }
     const o = v as object;
-    if (stack.has(o)) throw new Error(`encodeJsb: cycle at ${path}`);
+    if (stack.has(o)) throw new Error('encodeJsb: cycle detected');
     stack.add(o);
     try {
       if (ArrayBuffer.isView(o)) {
         const kind = KIND_BY_NAME.get(o.constructor.name);
-        if (kind === undefined) throw new Error(`encodeJsb: unsupported view ${o.constructor.name} at ${path}`);
+        if (kind === undefined) throw new Error(`encodeJsb: unsupported view ${o.constructor.name}`);
         const ta = o as TypedArray;
         out.byte(T.typed);
         out.byte(kind);
@@ -124,127 +154,36 @@ export function encodeJsb(value: unknown): Uint8Array {
       } else if (Array.isArray(o)) {
         out.byte(T.array);
         out.varint(o.length);
-        for (let i = 0; i < o.length; i++) walk(o[i], `${path}[${i}]`);
+        for (let i = 0; i < o.length; i++) walk(o[i]);
       } else if (o instanceof Map) {
         out.byte(T.map);
         out.varint(o.size);
-        let i = 0;
         for (const [k, val] of o) {
-          walk(k, `${path}<key ${i}>`);
-          walk(val, `${path}.get(${String(k)})`);
-          i++;
+          walk(k);
+          walk(val);
         }
       } else if (o instanceof Set) {
         out.byte(T.set);
         out.varint(o.size);
-        let i = 0;
-        for (const val of o) walk(val, `${path}<item ${i++}>`);
+        for (const val of o) walk(val);
       } else {
         const proto = Object.getPrototypeOf(o);
         if (proto !== Object.prototype && proto !== null) {
-          throw new Error(`encodeJsb: unsupported ${o.constructor?.name} at ${path}`);
+          throw new Error(`encodeJsb: unsupported ${o.constructor?.name}`);
         }
         const keys = Object.keys(o);
         out.byte(T.object);
         out.varint(keys.length);
-        for (const k of keys) {
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i]!;
           out.str(k);
-          walk((o as Record<string, unknown>)[k], `${path}.${k}`);
+          walk((o as Record<string, unknown>)[k]);
         }
       }
     } finally {
       stack.delete(o);
     }
   };
-  walk(value, '$');
-  return out.buf.slice(0, out.len);
-}
-
-/** Decodes a JSB file into fresh JS values (plain objects, arrays, typed arrays, Maps, Sets). */
-export function decodeJsb(bytes: Uint8Array): unknown {
-  for (let i = 0; i < 4; i++) if (bytes[i] !== MAGIC[i]) throw new Error('decodeJsb: not a JSB file');
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const td = new TextDecoder();
-  let pos = 4;
-  const varint = (): number => {
-    let n = 0;
-    let mul = 1;
-    for (;;) {
-      const b = bytes[pos++]!;
-      n += (b & 0x7f) * mul;
-      if ((b & 0x80) === 0) return n;
-      mul *= 128;
-    }
-  };
-  const str = (): string => {
-    const n = varint();
-    const s = td.decode(bytes.subarray(pos, pos + n));
-    pos += n;
-    return s;
-  };
-  const read = (): unknown => {
-    const t = bytes[pos++];
-    switch (t) {
-      case T.undefined:
-        return undefined;
-      case T.null:
-        return null;
-      case T.false:
-        return false;
-      case T.true:
-        return true;
-      case T.number: {
-        const x = dv.getFloat64(pos, true);
-        pos += 8;
-        return x;
-      }
-      case T.string:
-        return str();
-      case T.array: {
-        const n = varint();
-        const a = new Array(n);
-        for (let i = 0; i < n; i++) a[i] = read();
-        return a;
-      }
-      case T.object: {
-        const n = varint();
-        const o: Record<string, unknown> = {};
-        for (let i = 0; i < n; i++) {
-          const k = str();
-          o[k] = read();
-        }
-        return o;
-      }
-      case T.typed: {
-        const kind = bytes[pos++]!;
-        const n = varint();
-        const [Ctor, size] = CTOR_BY_KIND.get(kind)!;
-        // A fresh, aligned buffer (`bytes` may be a Node Buffer, whose `slice` is a view, not a copy).
-        const copy = new Uint8Array(n * size);
-        copy.set(bytes.subarray(pos, pos + n * size));
-        pos += n * size;
-        return new Ctor(copy.buffer);
-      }
-      case T.map: {
-        const n = varint();
-        const m = new Map();
-        for (let i = 0; i < n; i++) {
-          const k = read();
-          m.set(k, read());
-        }
-        return m;
-      }
-      case T.set: {
-        const n = varint();
-        const s = new Set();
-        for (let i = 0; i < n; i++) s.add(read());
-        return s;
-      }
-      default:
-        throw new Error(`decodeJsb: bad tag ${t} at ${pos - 1}`);
-    }
-  };
-  const v = read();
-  if (pos !== bytes.length) throw new Error(`decodeJsb: trailing bytes at ${pos}`);
-  return v;
+  walk(value);
+  return out.buf.subarray(0, out.len);
 }

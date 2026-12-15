@@ -210,3 +210,39 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });
+
+test('single-pass cold reveal emits zero secondary transport stages and skips spatial-index pre-paint', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      const locUrl = msg.location().url ?? '';
+      if (locUrl.includes('fonts.googleapis.com') || locUrl.includes('fonts.gstatic.com')) return;
+      consoleErrors.push(msg.text());
+    }
+  });
+
+  await page.goto('/');
+  await waitForWorld(page);
+  await page.waitForTimeout(1500);
+
+  const marks = await page.evaluate(() =>
+    performance.getEntriesByType('mark').map((m) => ({ name: m.name, t: m.startTime })),
+  );
+  const byName = new Map(marks.map((m) => [m.name, m.t]));
+  expect(byName.has('fm:first-tiles')).toBe(true);
+  // Single-pass invariant: no secondary post-reveal world completion or pre-paint spatial-index stage.
+  expect(byName.has('fm:world-complete')).toBe(false);
+  expect(byName.has('fm:stage:spatial-index:start')).toBe(false);
+  expect(byName.has('fm:stage:transport-networks:start')).toBe(false);
+  if (byName.has('fm:stage:routes-economies:end') && byName.has('fm:generated')) {
+    expect(byName.get('fm:stage:routes-economies:end')!).toBeLessThanOrEqual(
+      byName.get('fm:generated')!,
+    );
+  }
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});

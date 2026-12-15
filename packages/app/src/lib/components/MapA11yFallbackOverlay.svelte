@@ -49,15 +49,31 @@
     badgeEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - anchorY).toFixed(1)}px, 0) translateX(-50%)`;
   });
 
+  let cachedBtnEntries: Array<{ btn: HTMLElement; lon: number; lat: number }> = [];
+
+  $effect(() => {
+    void groups;
+    if (!navEl) {
+      cachedBtnEntries = [];
+      return;
+    }
+    const entries: Array<{ btn: HTMLElement; lon: number; lat: number }> = [];
+    for (const btn of navEl.querySelectorAll<HTMLElement>('[data-map-feature-id]')) {
+      const feature = featureById.get(btn.dataset.mapFeatureId ?? '');
+      if (feature) entries.push({ btn, lon: feature.lon, lat: feature.lat });
+    }
+    cachedBtnEntries = entries;
+  });
+
   $effect(() => {
     void cameraKey;
     void groups;
-    if (!navEl) return;
+    if (cachedBtnEntries.length === 0) return;
     const vw = viewportWidth;
     const vh = viewportHeight;
-    for (const btn of navEl.querySelectorAll<HTMLElement>('[data-map-feature-id]')) {
-      const feature = featureById.get(btn.dataset.mapFeatureId ?? '');
-      const pos = feature ? projectFeature(feature.lon, feature.lat) : null;
+    for (let i = 0; i < cachedBtnEntries.length; i++) {
+      const entry = cachedBtnEntries[i]!;
+      const pos = projectFeature(entry.lon, entry.lat);
       if (
         pos &&
         Number.isFinite(pos[0]) &&
@@ -67,9 +83,9 @@
         pos[1] >= -64 &&
         pos[1] <= vh + 64
       ) {
-        btn.style.transform = `translate3d(${pos[0].toFixed(1)}px, ${pos[1].toFixed(1)}px, 0) translate(-50%, -50%)`;
+        entry.btn.style.transform = `translate3d(${pos[0].toFixed(1)}px, ${pos[1].toFixed(1)}px, 0) translate(-50%, -50%)`;
       } else {
-        btn.style.transform = 'translate3d(-999px, -999px, 0)';
+        entry.btn.style.transform = 'translate3d(-999px, -999px, 0)';
       }
     }
   });

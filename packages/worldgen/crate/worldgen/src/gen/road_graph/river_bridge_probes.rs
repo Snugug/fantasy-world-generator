@@ -8,8 +8,16 @@ use crate::gen::det_math::det_cos;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::spline::Point2D;
 use fmg_js::fround;
+use fmg_js::jsb::Float32Array;
 
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
+pub const MAX_WORLD_BRIDGE_SPAN_M: f64 = 300.0;
+
+pub struct BridgedLandRoute {
+    pub coordinates: Float32Array,
+    pub bridge_spans: Vec<[u32; 2]>,
+    pub ferry_spans: Vec<[u32; 2]>,
+}
 
 /// Moves a river-immersed waypoint onto the dry valley flank on the same side as `ref_dry`
 /// (strictly one-sided unless `allow_opposite_side` is true, preventing cross-river ping-pong!).
@@ -166,7 +174,7 @@ pub(crate) fn trim_crossing_to_banks(
     len_m: f64,
     min_bridge_w: f64,
 ) -> Option<(Point2D, Point2D)> {
-    let has_hydro = idx.seg_bbox_hits_hydro(a, b, 0.0, min_bridge_w);
+    let has_hydro = idx.segment_crosses_river(a, b, min_bridge_w);
     let may_water = dry_idx.bbox_may_have_water(a, b);
     if !has_hydro && !may_water {
         return None;

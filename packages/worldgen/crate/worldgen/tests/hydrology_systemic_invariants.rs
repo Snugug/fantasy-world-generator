@@ -575,21 +575,18 @@ fn audit_world(state: &WorldState) -> WorldAuditReport {
                         run_ground = ge;
                     } else if ge > run_ground + 1.05 {
                         if rep.ground_uphill_violations < 3 {
-                            use fmg_worldgen::core::terrain_surface::ground_candidates_of::{
-                                ground_candidates_of, GROUND_CAND_STRIDE,
-                            };
+                            use fmg_worldgen::core::terrain_surface::ground_candidates_of::ground_candidates_of;
                             let grd = tg.get(state);
                             let cands = ground_candidates_of(state, &grd.field, hint as u32, &grd.table);
                             let mut hi = Vec::new();
-                            for kk in 0..cands.count {
-                                let b = kk * GROUND_CAND_STRIDE;
-                                let nb = cands.ids[kk] as usize;
-                                let dx = p[0] - cands.data[b + 1] as f64;
-                                let dy = p[1] - cands.data[b + 2] as f64;
-                                let rad = cands.data[b + 3] as f64;
+                            for e in &cands.entries {
+                                let nb = e.id as usize;
+                                let dx = p[0] - e.cx as f64;
+                                let dy = p[1] - e.cy as f64;
+                                let rad = e.r as f64;
                                 let d = dx.hypot(dy);
-                                let h0 = cands.data[b + 4] as f64;
-                                let pl = h0 + cands.data[b + 5] as f64 * dx + cands.data[b + 6] as f64 * dy;
+                                let h0 = e.h0 as f64;
+                                let pl = h0 + e.gx as f64 * dx + e.gy as f64 * dy;
                                 if d < rad && (h0 > run_ground + 0.5 || pl > run_ground + 0.5) {
                                     hi.push(format!("nb={nb}(wb={} h0={h0:.1} pl={pl:.1} d/r={:.2})", state.cells.waterbody_id[nb], d / rad));
                                 }

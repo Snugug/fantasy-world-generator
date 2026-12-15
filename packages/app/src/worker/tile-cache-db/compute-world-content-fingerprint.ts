@@ -1,6 +1,7 @@
 // `KeptTileRecord`, `KeptCityRecord`, `TileCacheDbOptions`, `fnv1aUpdate`, `fnv1aString`, `computeWorldContentFingerprint` and what goes with them.
 import { DEFAULT_WORLD_TONE, type RealizedSettlementGeometry, type Settlement, type WorldState } from '@fantasy-maps/core';
 import type { CompiledTilePayload, SdfGlyphAtlas } from '@fantasy-maps/tiles';
+import { getDeferredRiverCounts } from '@fantasy-maps/worldgen';
 
 /**
  * Reload-resistant, edit-safe IndexedDB cache for compiled GPU tiles and synthesized city geometries.
@@ -110,12 +111,18 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
   h = fnv1aUpdate(h, state.settlements.length);
   h = fnv1aUpdate(h, state.rivers.length);
   h = fnv1aUpdate(h, state.waterfalls?.length ?? 0);
+  const deferredCounts = getDeferredRiverCounts(state);
   let riverChannels = 0;
   let riverPolys = 0;
-  for (let i = 0; i < state.rivers.length; i++) {
-    const r = state.rivers[i]!;
-    riverChannels += r.channels?.length ?? 0;
-    riverPolys += r.waterPolygons?.length ?? 0;
+  if (deferredCounts) {
+    riverChannels = deferredCounts.riverChannels;
+    riverPolys = deferredCounts.riverPolys;
+  } else {
+    for (let i = 0; i < state.rivers.length; i++) {
+      const r = state.rivers[i]!;
+      riverChannels += r.channels?.length ?? 0;
+      riverPolys += r.waterPolygons?.length ?? 0;
+    }
   }
   h = fnv1aUpdate(h, riverChannels);
   h = fnv1aUpdate(h, riverPolys);

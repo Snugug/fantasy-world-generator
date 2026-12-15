@@ -234,6 +234,7 @@ export function worldStudioStoreStartFirstTiles(self: WorldStudioStore): void {
 export function worldStudioStoreFinishFirstTiles(self: WorldStudioStore, timedOut: boolean): void {
   self.awaitingFirstPaint = false;
   self.clearFirstTilesTimer();
+  self.post({ type: 'firstTilesReady' });
   const p = self.progress;
   if (!p || p.error !== null) return;
   const now = performance.now();

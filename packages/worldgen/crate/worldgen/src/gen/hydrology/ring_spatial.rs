@@ -140,6 +140,19 @@ impl YStripRing {
             }
         }
 
+        // Sort each strip by max(xi, xj) descending so ray-cast queries break early once max_x < lon.
+        for s in 0..strip_count {
+            let a = offsets[s] as usize;
+            let b = offsets[s + 1] as usize;
+            if b - a > 1 {
+                edges[a..b].sort_unstable_by(|u, v| {
+                    let mu = if u[0] > u[2] { u[0] } else { u[2] };
+                    let mv = if v[0] > v[2] { v[0] } else { v[2] };
+                    mv.total_cmp(&mu)
+                });
+            }
+        }
+
         Self { bb, inv_sy, strip_count, offsets, edges }
     }
 
@@ -169,11 +182,16 @@ impl YStripRing {
         let mut inside = false;
         for edge in &self.edges[s..e] {
             let xi = edge[0];
-            let yi = edge[1];
             let xj = edge[2];
+            let max_x = if xi > xj { xi } else { xj };
+            if max_x < lon {
+                break;
+            }
+            let yi = edge[1];
             let yj = edge[3];
-            if (yi > lat) != (yj > lat) && (lon <= xi || lon <= xj) {
-                if lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi {
+            if (yi > lat) != (yj > lat) {
+                let min_x = if xi < xj { xi } else { xj };
+                if lon < min_x - 1e-12 || lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi {
                     inside = !inside;
                 }
             }
