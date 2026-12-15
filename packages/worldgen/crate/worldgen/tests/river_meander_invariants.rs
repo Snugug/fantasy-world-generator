@@ -18,6 +18,7 @@ use fmg_worldgen::gen::hydrology::generate_climate_and_hydrology::generate_clima
 use fmg_worldgen::gen::spline::Point2D;
 use fmg_worldgen::gen::terrain_ground::{ground_elevation_at, TerrainGround};
 use fmg_worldgen::gen::topology::generate_topology::generate_topology;
+use fmg_worldgen::gen::world::recompute_world_climate::rescale_world_state;
 use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
 
 fn build_world(seed: u32, template: LandmassTemplate, target_cell_count: u32) -> WorldState {
@@ -51,6 +52,18 @@ struct BendSample {
     mean_width_m: f64,
     mean_ds_m: f64,
     mean_slope: f64,
+    start_pt: Point2D,
+    end_pt: Point2D,
+}
+
+struct SineWaveWindowHit {
+    river_id: u32,
+    start_bend: usize,
+    mean_hw_m: f64,
+    mean_exc_deg: f64,
+    hw_cv: f64,
+    exc_cv: f64,
+    axis_ratio: f64,
 }
 
 struct RiverMeanderMetrics {
@@ -344,6 +357,8 @@ fn analyze_river(state: &WorldState, tg: &TerrainGround, r: &River) -> Option<Ri
             mean_width_m: mw,
             mean_ds_m: mds,
             mean_slope: mslope,
+            start_pt: pts[i0],
+            end_pt: pts[i1],
         });
     }
 
@@ -546,17 +561,91 @@ fn audit_meander_geometry(label: &str, state: &WorldState) {
         );
     }
 
-    // 4. Anti-periodic-sine-wave check: bends must be non-periodic & organically irregular.
+    // 4. Anti-periodic-sine-wave check: bends must be non-periodic & organically irregular,
+    //    BOTH world-wide AND on every individual river and every 8-bend sliding reach window!
     if all_hw_m.len() >= 8 {
         assert!(
-            hw_cv >= 0.20,
-            "{label}: bend half-wavelength CV {hw_cv:.2} < 0.20 (suspiciously periodic sine-wave bends!)"
+            hw_cv >= 0.25,
+            "{label}: bend half-wavelength CV {hw_cv:.2} < 0.25 (suspiciously periodic sine-wave bends!)"
         );
         assert!(
-            exc_cv >= 0.20,
-            "{label}: bend excursion CV {exc_cv:.2} < 0.20 (suspiciously uniform sine-wave amplitude!)"
+            exc_cv >= 0.25,
+            "{label}: bend excursion CV {exc_cv:.2} < 0.25 (suspiciously uniform sine-wave amplitude!)"
         );
     }
+    let mut sine_hits: Vec<SineWaveWindowHit> = Vec::new();
+    for m in &metrics {
+        if m.bends.len() >= 16 {
+            let r_hws: Vec<f64> = m.bends.iter().map(|b| b.half_wave_m).collect();
+            let r_excs: Vec<f64> = m.bends.iter().map(|b| b.excursion_deg).collect();
+            let r_hw_cv = coeff_of_variation(&r_hws);
+            let r_exc_cv = coeff_of_variation(&r_excs);
+            assert!(
+                r_hw_cv >= 0.22 && r_exc_cv >= 0.20 && (r_hw_cv + r_exc_cv) >= 0.50,
+                "{label}: river r{} ({} bends) has periodic/uniform bends cv(hw={r_hw_cv:.2} exc={r_exc_cv:.2})",
+                m.river_id,
+                m.bends.len()
+            );
+        }
+        let mut worst: Option<SineWaveWindowHit> = None;
+        for &win in &[8usize, 10usize] {
+            if m.bends.len() < win {
+                continue;
+            }
+            for k in 0..=m.bends.len() - win {
+                let sl = &m.bends[k..k + win];
+                let hws: Vec<f64> = sl.iter().map(|b| b.half_wave_m).collect();
+                let excs: Vec<f64> = sl.iter().map(|b| b.excursion_deg).collect();
+                let mean_hw_m = hws.iter().sum::<f64>() / win as f64;
+                let mean_exc_deg = excs.iter().sum::<f64>() / win as f64;
+                if mean_exc_deg < 50.0 {
+                    continue;
+                }
+                let w_hw_cv = coeff_of_variation(&hws);
+                let w_exc_cv = coeff_of_variation(&excs);
+                let inf_path: f64 = sl.iter().map(|b| dist_m(state, b.start_pt, b.end_pt)).sum();
+                let end_chord = dist_m(state, sl[0].start_pt, sl[win - 1].end_pt).max(1.0);
+                let axis_ratio = inf_path / end_chord;
+                let flagged = if win == 8 {
+                    axis_ratio < 1.030 && w_hw_cv < 0.22 && w_exc_cv < 0.18
+                } else {
+                    (axis_ratio < 1.035 && w_hw_cv < 0.26 && w_exc_cv < 0.22)
+                        || (w_hw_cv < 0.22 && w_exc_cv < 0.20)
+                };
+                if flagged {
+                    let cand = SineWaveWindowHit {
+                        river_id: m.river_id,
+                        start_bend: k,
+                        mean_hw_m,
+                        mean_exc_deg,
+                        hw_cv: w_hw_cv,
+                        exc_cv: w_exc_cv,
+                        axis_ratio,
+                    };
+                    if worst.as_ref().is_none_or(|w| cand.exc_cv + cand.hw_cv < w.exc_cv + w.hw_cv) {
+                        worst = Some(cand);
+                    }
+                }
+            }
+        }
+        if let Some(hit) = worst {
+            sine_hits.push(hit);
+        }
+    }
+    assert!(
+        sine_hits.is_empty(),
+        "{label}: {} river(s) contain periodic sine-wave reaches (8-bend window): {}",
+        sine_hits.len(),
+        sine_hits
+            .iter()
+            .take(6)
+            .map(|h| format!(
+                "r{}[b{}] hw={:.0}m exc={:.1}° cv(hw={:.2} exc={:.2}) axis={:.3}",
+                h.river_id, h.start_bend, h.mean_hw_m, h.mean_exc_deg, h.hw_cv, h.exc_cv, h.axis_ratio
+            ))
+            .collect::<Vec<_>>()
+            .join("; ")
+    );
 
     // 5. Slope-dependent sinuosity bounds (anti-straight CAD AND anti-spaghetti).
     assert!(
@@ -588,10 +677,16 @@ fn audit_meander_geometry(label: &str, state: &WorldState) {
 }
 
 #[test]
-fn test_meander_invariants_continents_16k_seed_2026_and_42() {
-    for &seed in &[2026u32, 42u32] {
-        let state = build_world(seed, LandmassTemplate::Continents, 16_000);
-        audit_meander_geometry(&format!("continents:{seed}@16k"), &state);
+fn test_meander_invariants_continents_32k_and_16k_seed_2026_and_42() {
+    for &cells in &[16_000u32, 32_000u32] {
+        for &seed in &[2026u32, 42u32] {
+            let mut state = build_world(seed, LandmassTemplate::Continents, cells);
+            audit_meander_geometry(&format!("continents:{seed}@{}k", cells / 1000), &state);
+            if cells == 32_000 && seed == 2026 {
+                rescale_world_state(&mut state, 3200.0);
+                audit_meander_geometry("continents:2026@32k->rescale(3200)", &state);
+            }
+        }
     }
 }
 

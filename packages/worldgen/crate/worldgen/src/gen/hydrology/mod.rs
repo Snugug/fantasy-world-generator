@@ -36,6 +36,7 @@ pub mod meander_confinement;
 pub mod meander_evolution;
 pub mod meander_oxbow_cutoff;
 pub mod meander_resample;
+pub mod meander_seed;
 pub mod outlets_and_banks;
 pub mod oxbow_crescent;
 pub mod oxbow_validate;

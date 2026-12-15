@@ -97,7 +97,7 @@ pub fn generate_river_branching(
         // Calibrated van den Berg / Leopold–Wolman braided transition on piedmont/alluvial plains
         // (excluding high steep mountain canyons where valley walls prevent braiding).
         let q_bkf = (compute_river_mean_discharge_m3s(f, surf.map_width_km) * 2.8).max(1.0);
-        let s_crit = (0.0046 * q_bkf.powf(-0.24)).clamp(0.00065, 0.0021);
+        let s_crit = (0.0046 * q_bkf.powf(-0.24)).clamp(0.00042, 0.0021);
         if w >= 48.0
             && f >= 14.0
             && s >= s_crit

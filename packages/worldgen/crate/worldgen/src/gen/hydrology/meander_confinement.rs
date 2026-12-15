@@ -1,7 +1,6 @@
 //! Geometric curvature, single-octave smooth asymmetry/erodibility sampling, and hybrid
 //! valley-wall + width-scaled alluvial terrace-belt confinement for Howard–Knutson meandering.
 
-use super::meander_resample::{coastal_smoothstep, floodplain_freedom, smoothstep};
 use super::river_grid::RiverSpatialGrid;
 use super::terrain_surface::HydroSurface;
 use crate::gen::spline::Point2D;
@@ -15,15 +14,34 @@ pub(super) fn smooth_seed_noise(surf: &HydroSurface<'_>, p: Point2D, scale_m: f6
     surf.bank_noise.fbm(x, y, 1).clamp(-1.0, 1.0)
 }
 
-/// Smooth two-octave geologic bank erodibility in `[0.45, 1.55]` sampled at bend scale.
-/// Keeps explicit 2-segment HK strictly inside the monotonic Von Neumann stability window
-/// while creating genuine non-periodic alluvial contrast between soft basins and firm terraces.
+/// Intermittent geologic bank erodibility in `[0.10, 1.75]`.
+/// Combines a broad reach-scale alluvial activity envelope (creating natural calm sweeping reaches
+/// alternating with active meander belts) and bend-scale substrate heterogeneity so HK migration
+/// never produces uniform-amplitude sine-wave trains.
 #[inline]
 pub(super) fn smooth_erodibility(surf: &HydroSurface<'_>, p: Point2D, scale_m: f64) -> f64 {
-    let inv = 1.0 / scale_m.max(1800.0);
-    let x = p[0] * surf.m_per_deg_lon(p[1]) * inv;
-    let y = p[1] * surf.m_per_deg_lat * inv;
-    (1.0 + surf.erodibility_noise.fbm(x, y, 2) * 0.55).clamp(0.45, 1.55)
+    let inv_local = 1.0 / scale_m.max(1800.0);
+    let inv_reach = 1.0 / (scale_m * 2.1).max(18_000.0);
+    let m_lon = surf.m_per_deg_lon(p[1]);
+    let reach_n = surf.erodibility_noise.fbm(p[0] * m_lon * inv_reach + 11.4, p[1] * surf.m_per_deg_lat * inv_reach - 7.9, 2);
+    let reach_u = (reach_n * 0.5 + 0.5).clamp(0.0, 1.0);
+    let reach_act = 0.22 + 1.50 * reach_u.powf(1.25);
+    let local_n = surf.erodibility_noise.fbm(p[0] * m_lon * inv_local, p[1] * surf.m_per_deg_lat * inv_local, 2);
+    let local_fac = (1.0 + local_n * 0.54).clamp(0.46, 1.54);
+    // Upper clamp `1.55` stays strictly inside explicit 2-segment HK Von Neumann stability.
+    (reach_act * local_fac).clamp(0.16, 1.55)
+}
+
+/// Spatially heterogeneous HK curvature-decay multiplier in `[0.48, 2.05]`.
+/// Varies the effective bend friction length smoothly over multi-bend scales so the HK convolution
+/// cannot lock onto a single monochromatic resonant wavelength along long uniform plains.
+#[inline]
+pub(super) fn substrate_decay_factor(surf: &HydroSurface<'_>, p: Point2D, scale_m: f64) -> f64 {
+    let inv = 1.0 / (scale_m * 2.1).max(14_000.0);
+    let x = p[0] * surf.m_per_deg_lon(p[1]) * inv - 23.7;
+    let y = p[1] * surf.m_per_deg_lat * inv + 14.9;
+    let n = surf.belt_noise.fbm(x, y, 2).clamp(-1.0, 1.0);
+    (0.95 * (0.76 * n).exp()).clamp(0.48, 2.05)
 }
 
 /// Local left-hand unit normal and average adjacent segment spacing `ds` (meters).
@@ -73,7 +91,7 @@ pub(super) fn fine_width_gate_bounds(surf: &HydroSurface<'_>) -> (f64, f64) {
     (34.0 * s, 64.0 * s)
 }
 
-/// Unmodulated alluvial meander-belt base half-width (meters) before the `[0.55, 1.75]` fBm terrace factor.
+/// Unmodulated alluvial meander-belt base half-width (meters) before the `[0.32, 2.05]` fBm terrace factor.
 #[inline]
 pub(super) fn belt_base_half_width_m(
     surf: &HydroSurface<'_>,
@@ -88,7 +106,10 @@ pub(super) fn belt_base_half_width_m(
         let flat_floor = 2200.0 * w_gate * freedom * freedom;
         (width_m * belt_mult).max(flat_floor).max(width_m * 6.0)
     } else {
-        (width_m * belt_mult).max(2800.0)
+        // Valley-floor scale so Pass-1 bends develop asymmetric regional sweeps instead of
+        // slamming symmetrically into a narrow `±2.8 km` tube along straight Voronoi chords.
+        let valley_floor = surf.avg_cell_spacing_m * (0.20 + 0.28 * freedom * freedom);
+        (width_m * 34.0).max(valley_floor).max(4_500.0)
     }
 }
 
@@ -102,7 +123,7 @@ pub(super) fn belt_min_half_width_m(
     is_fine_pass: bool,
 ) -> f64 {
     let max_belt_upper = surf.avg_cell_spacing_m * 1.15;
-    (belt_base_half_width_m(surf, width_m, freedom, belt_mult, is_fine_pass) * 0.55).min(max_belt_upper)
+    (belt_base_half_width_m(surf, width_m, freedom, belt_mult, is_fine_pass) * 0.42).min(max_belt_upper)
 }
 
 /// Alluvial meander-belt half-width (meters): width-proportional on the fine alluvial pass
@@ -184,7 +205,7 @@ pub(super) fn is_valid_migration_pt(
 /// pinning a single vertex into a sharp sawtooth spike while neighbors migrate past it.
 pub(super) fn taper_wall_blocked_disp(disp: &mut [f64], blocked: &[bool]) {
     let n = disp.len();
-    const TAPER: [f64; 2] = [0.0, 0.45];
+    const TAPER: [f64; 3] = [0.0, 0.35, 0.72];
     for i in 0..n {
         if !blocked[i] {
             continue;
@@ -197,103 +218,6 @@ pub(super) fn taper_wall_blocked_disp(disp: &mut [f64], blocked: &[bool]) {
             if i + d < n {
                 disp[i + d] *= f;
             }
-        }
-    }
-}
-
-/// Seeds smooth single-octave non-periodic asymmetry before Howard–Knutson migration,
-/// tapering displacements cleanly around any valley-wall or clearance-blocked vertices.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn seed_meander_asymmetry(
-    surf: &HydroSurface<'_>,
-    grid: &RiverSpatialGrid,
-    pts: &mut [Point2D],
-    valley_axis: &[Point2D],
-    valley_elev: &[f64],
-    elevs0: &[f64],
-    slopes0: &[f64],
-    widths0: &[f64],
-    dist_mouth0: &[f64],
-    damp_len0: f64,
-    h_source: f64,
-    is_ocean_mouth: bool,
-    capture_oxbows: bool,
-    decay_min_m: f64,
-    belt_mult: f64,
-) {
-    let n0 = pts.len();
-    let init_pts = pts.to_vec();
-    let taper_div = ((n0 as f64) / 6.0).clamp(2.0, 4.0);
-    let mut run_min0 = elevs0[0];
-    let mut cell_hint0 = surf.nearest_cell(init_pts[0][0], init_pts[0][1], 0);
-    let mut seed_disp = vec![0.0_f64; n0];
-    let mut seed_norm = vec![[0.0_f64; 2]; n0];
-    let mut seed_blocked = vec![false; n0];
-    let ws = compact_width_scale(surf);
-    for i in 1..n0.saturating_sub(1) {
-        run_min0 = run_min0.min(elevs0[i - 1]);
-        let freedom = floodplain_freedom(slopes0[i] * ws);
-        let min_free = if capture_oxbows { 0.55 } else { 0.12 };
-        if freedom < min_free {
-            continue;
-        }
-        let end_taper = ((i.min(n0 - 1 - i) as f64) / taper_div).clamp(0.0, 1.0)
-            * coastal_smoothstep(dist_mouth0[i], damp_len0);
-        if end_taper <= 1e-4 {
-            continue;
-        }
-        let (nx, ny, ds) = local_normal_and_ds(surf, &init_pts, i);
-        seed_norm[i] = [nx, ny];
-        let disp = if capture_oxbows {
-            let (w_lo, w_hi) = fine_width_gate_bounds(surf);
-            let inland_ok = !is_ocean_mouth || dist_mouth0[i] > (damp_len0 * 1.8).max(12_000.0 * compact_width_scale(surf));
-            let width_gate = smoothstep(w_lo, w_hi, widths0[i]);
-            if !inland_ok || width_gate <= 1e-4 {
-                continue;
-            }
-            let base_l = (widths0[i] * 1.85).max(ds * 2.75).max(decay_min_m);
-            let scale_a = (base_l * 5.0).max(widths0[i] * 14.0).max(ds * 13.5);
-            let scale_b = scale_a * 1.9;
-            let seed_val = 0.65 * smooth_seed_noise(surf, init_pts[i], scale_a, 3.1)
-                + 0.35 * smooth_seed_noise(surf, init_pts[i], scale_b, 17.3);
-            let amp = (widths0[i] * 3.0).max(ds * 0.95 * width_gate).min(ds * 1.30);
-            (seed_val * amp * freedom * width_gate * end_taper).clamp(-ds * 0.68, ds * 0.68)
-        } else {
-            let scale_a = (widths0[i] * 20.0).max(decay_min_m * 1.20).max(ds * 3.6);
-            let scale_b = scale_a * 2.15;
-            let seed_val = 0.65 * smooth_seed_noise(surf, init_pts[i], scale_a, 3.1)
-                + 0.35 * smooth_seed_noise(surf, init_pts[i], scale_b, 17.3);
-            (seed_val * ds * 0.62 * freedom * end_taper).clamp(-ds * 0.65, ds * 0.65)
-        };
-        if disp.abs() < 1.5 {
-            continue;
-        }
-        let cand = surf.offset_m(init_pts[i], nx * disp, ny * disp);
-        if is_valid_migration_pt(
-            surf,
-            grid,
-            cand,
-            valley_axis,
-            valley_elev,
-            h_source,
-            run_min0,
-            freedom,
-            widths0[i],
-            belt_mult,
-            capture_oxbows,
-            i,
-            n0,
-            &mut cell_hint0,
-        ) {
-            seed_disp[i] = disp;
-        } else {
-            seed_blocked[i] = true;
-        }
-    }
-    taper_wall_blocked_disp(&mut seed_disp, &seed_blocked);
-    for i in 1..n0.saturating_sub(1) {
-        if seed_disp[i].abs() >= 1.0 {
-            pts[i] = surf.offset_m(init_pts[i], seed_norm[i][0] * seed_disp[i], seed_norm[i][1] * seed_disp[i]);
         }
     }
 }

@@ -195,14 +195,15 @@ pub(super) fn evolve_single_river(
     relax_valley_axis(surf, &mut valley_pts, &valley_hints, h_source);
 
     let is_ocean_mouth = mouth_wid == 0;
-    let macro_ds = (surf.avg_cell_spacing_m * 0.16).clamp(1150.0, 2200.0);
+    let macro_hi = 2200.0 * (surf.map_width_km / 3200.0).clamp(1.0, 1.25);
+    let macro_ds = (surf.avg_cell_spacing_m * 0.16).clamp(1150.0, macro_hi);
     let (mut pts, mut flux) = resample_river_uniform(surf, &valley_pts, &valley_flux, macro_ds, 800);
     smooth_centerline_dry(surf, &mut pts, 5, 0.34);
     let valley_axis_a = pts.clone();
     let valley_elev_a = monotonic_valley_elev(surf, &valley_axis_a);
     let _ = run_hk_meander_stage(
         surf, grid, &mut pts, &mut flux, &valley_axis_a, &valley_elev_a, h_source,
-        is_lake_outlet, is_ocean_mouth, false, 18, (macro_ds * 1.65).max(2800.0), 18.0, 1.05, Some(macro_ds),
+        is_lake_outlet, is_ocean_mouth, false, 7, (macro_ds * 1.65).max(2800.0), 18.0, 0.95, Some(macro_ds),
     );
 
     let (mut pts, mut flux) = refine_adaptive(surf, &pts, &flux);
@@ -214,7 +215,7 @@ pub(super) fn evolve_single_river(
     let fine_decay = (avg_w * 1.85).max(fine_ds * 2.75).max(700.0);
     let excised_oxbows = run_hk_meander_stage(
         surf, grid, &mut pts, &mut flux, &valley_axis_b, &valley_elev_b, h_source,
-        is_lake_outlet, is_ocean_mouth, true, 26, fine_decay, 16.0, 1.05, Some(fine_ds),
+        is_lake_outlet, is_ocean_mouth, true, 34, fine_decay, 16.0, 1.05, Some(fine_ds),
     );
 
     let mut parent_river_id = None;

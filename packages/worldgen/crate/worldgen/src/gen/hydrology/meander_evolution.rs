@@ -4,13 +4,14 @@
 
 use super::meander_confinement::{
     belt_half_width_m, belt_min_half_width_m, compact_width_scale, fine_width_gate_bounds, is_valid_migration_pt,
-    local_normal_and_ds, seed_meander_asymmetry, signed_curvature_m, smooth_erodibility, taper_wall_blocked_disp,
+    local_normal_and_ds, signed_curvature_m, smooth_erodibility, substrate_decay_factor, taper_wall_blocked_disp,
 };
 use super::meander_oxbow_cutoff::mature_floodplain_bend_cutoffs;
 use super::meander_resample::{
     coastal_smoothstep, compute_dist_to_mouth, compute_slopes_and_widths, floodplain_freedom, resample_uniform,
     smoothstep, MAX_RIVER_VERTICES,
 };
+use super::meander_seed::seed_meander_asymmetry;
 use super::river_grid::{excise_neck_cutoffs, ExcisedOxbow, RiverSpatialGrid};
 use super::terrain_surface::HydroSurface;
 use crate::gen::spline::Point2D;
@@ -176,14 +177,13 @@ pub fn run_hk_meander_stage(
         for i in 2..n - 2 {
             run_min_e = run_min_e.min(elevs[i - 1]);
             let ds = seg_ds[i].max(80.0);
-            // Leopold-Wolman dominant wavelength `lambda_dom = 7.93 * inv_alpha`:
-            // `inv_alpha >= max(1.85 * W, 2.75 * ds, decay_min_m)` yields `lambda_dom >= 5.5 km`
-            // (`L_half >= 2.75 km >= 11 * ds`, cutoff `L_half >= 1.71 km`) — zero dense squiggles!
-            let inv_alpha = if capture_oxbows {
+            let base_decay = if capture_oxbows {
                 (widths[i] * 1.85).max(ds * 2.75).max(decay_min_m)
             } else {
                 (ds * 1.95).max(widths[i] * 3.0).max(decay_min_m)
             };
+            let sub_fac = substrate_decay_factor(surf, prev[i], base_decay);
+            let inv_alpha = base_decay * if capture_oxbows { sub_fac.max(0.92) } else { sub_fac.max(0.65) };
             let freedom = floodplain_freedom(slopes[i] * ws);
             if freedom < 0.10 {
                 continue;

@@ -160,13 +160,13 @@ impl<'a> HydroSurface<'a> {
         (1.0 + n * 0.72).clamp(0.35, 1.65)
     }
 
-    /// Non-periodic fBm alluvial terrace half-width multiplier in `[0.55, 1.75]`.
+    /// Non-periodic fBm alluvial terrace half-width multiplier in `[0.42, 2.05]`.
     #[inline]
     pub fn terrace_belt_factor(&self, lon: f64, lat: f64) -> f64 {
         let inv = 1.0 / (self.avg_cell_spacing_m * 1.6).max(3000.0);
         let x = lon * self.m_per_deg_lon(lat) * inv;
         let y = lat * self.m_per_deg_lat * inv;
-        (1.12 + self.belt_noise.fbm(x + 17.3, y - 9.1, 3) * 0.7).clamp(0.55, 1.75)
+        (1.12 + self.belt_noise.fbm(x + 17.3, y - 9.1, 3) * 1.05).clamp(0.42, 2.05)
     }
 
     /// Non-periodic asymmetric bank offset factor in `[-1.0, 1.0]` for estuary/braid sculpting.
