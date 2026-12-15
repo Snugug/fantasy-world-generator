@@ -156,12 +156,16 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await expect(politiesPill).toHaveAttribute('aria-pressed', 'true');
 
   const trainsPill = page.getByTestId('overlay-toggle-trains');
+  const trainRoutesPill = page.getByTestId('overlay-toggle-train-routes');
   const airshipsPill = page.getByTestId('overlay-toggle-airships');
   const teleportPill = page.getByTestId('overlay-toggle-teleportation');
-  await expect(trainsPill).toHaveAttribute('aria-pressed', 'false');
+  await expect(trainsPill).toHaveAttribute('aria-pressed', 'true');
+  await expect(trainRoutesPill).toHaveAttribute('aria-pressed', 'false');
   await expect(airshipsPill).toHaveAttribute('aria-pressed', 'false');
   await expect(teleportPill).toHaveAttribute('aria-pressed', 'false');
 
+  await trainsPill.click();
+  await expect(trainsPill).toHaveAttribute('aria-pressed', 'false');
   await trainsPill.click();
   await airshipsPill.click();
   await teleportPill.click();

@@ -465,10 +465,7 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     'religions',
     'languages',
     'cultures',
-    'rails',
-    'city-rail-ground',
-    'city-rail-tracks',
-    'city-rail-details',
+    'rail-services',
     'airships',
     'teleportation',
   ])('keeps the %s layer hidden until the user turns it on', (id) => {
@@ -476,6 +473,15 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     expect(layer).toBeDefined();
     expect(layer?.visible).toBe(false);
   });
+
+  it.each(['rails', 'city-rail-ground', 'city-rail-tracks', 'city-rail-details'])(
+    'shows %s by default only on the Political style (hidden on non-political styles)',
+    (id) => {
+      const layer = style.layers.find((l) => l.id === id);
+      expect(layer).toBeDefined();
+      expect(layer?.visible).toBe(style.id === 'clean-atlas');
+    },
+  );
 });
 
 describe('tile requests', () => {

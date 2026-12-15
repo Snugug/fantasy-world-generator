@@ -73,12 +73,12 @@ const CLEAN_ATLAS_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
       u_dashPeriod: 0,
     },
   },
-  createCityRailTracksLayer(0),
+  createCityRailTracksLayer(0, true),
   {
     id: 'rails',
     source: 'rails',
     primitive: 'line',
-    visible: false,
+    visible: true,
     opacity: 0.96,
     uniforms: {
       u_lineWidthPx: 3.8,
@@ -163,7 +163,7 @@ const CLEAN_ATLAS_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
       u_dashPeriod: 0,
     },
   },
-  ...createCityStructureLayers(0),
+  ...createCityStructureLayers(0, true),
   {
     id: 'municipality-labels',
     source: 'municipality-labels',

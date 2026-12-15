@@ -193,7 +193,7 @@ export const CLEAN_ATLAS_STYLE_LAYERS_1: NonNullable<(MapStyleSpec)["layers"]> =
     fragmentShader: RELIEF_HILLSHADE_FRAG,
   },
   createCityGroundLayer(0),
-  createCityRailGroundLayer(0),
+  createCityRailGroundLayer(0, true),
   {
     id: 'lakes',
     source: 'lakes',
