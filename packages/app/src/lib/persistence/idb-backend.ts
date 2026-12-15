@@ -23,6 +23,11 @@ export class IdbBackend implements PersistenceBackend {
           };
           req.onsuccess = () => {
             this.db = req.result;
+            this.db.onversionchange = () => {
+              this.db?.close();
+              this.db = null;
+              this.dbPromise = null;
+            };
             resolve(req.result);
           };
           req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));

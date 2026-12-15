@@ -26,7 +26,14 @@ function open(): Promise<IDBDatabase> {
       req.onupgradeneeded = () => {
         req.result.createObjectStore(STORE).createIndex(BY_AGE, BY_AGE);
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          opening = null;
+        };
+        resolve(db);
+      };
       req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
       req.onblocked = () => reject(new Error('IndexedDB open blocked'));
     } catch (err) {

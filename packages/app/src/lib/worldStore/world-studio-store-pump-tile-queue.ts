@@ -101,9 +101,11 @@ export function worldStudioStorePumpPrefetchQueue(self: WorldStudioStore): void 
     self.queuedPrefetchKeys.delete(k);
     if (self.renderer?.hasFreshTile(coord) || self.inFlightVisibleCoords.has(k)) continue;
     self.inFlightPrefetchKeys.add(k);
+    const reqId = self.nextRequestId++;
+    self.inFlightTileRequestIds.set(reqId, k);
     self.post({
       type: 'requestTile',
-      requestId: self.nextRequestId++,
+      requestId: reqId,
       epoch: self.tileEpoch,
       coord,
       priority: 'prefetch',
@@ -195,8 +197,19 @@ export function worldStudioStorePreparePipelineTransition(self: WorldStudioStore
 
 /** `WorldStudioStore.requestTile`. */
 export function worldStudioStoreRequestTile(self: WorldStudioStore, coord: TileCoord): void {
+  if (self.isGenerating || !self.summary) {
+    // Keep renderer.pendingTiles in sync: never strand pre-world or mid-generation tiles in the queue.
+    self.renderer?.cancelTile(coord);
+    return;
+  }
   const key = tileCoordKey(coord);
-  if (self.queuedTileKeys.has(key) || self.inFlightVisibleCoords.has(key)) return;
+  if (self.inFlightVisibleCoords.has(key)) return;
+  if (self.queuedTileKeys.has(key)) {
+    if (self.inFlightTiles < (self.constructor as typeof WorldStudioStore).MAX_CONCURRENT_TILE_REQUESTS) {
+      self.pumpTileQueue();
+    }
+    return;
+  }
   // If already in-flight as a background prefetch, promote it to visible without duplicating work.
   if (self.inFlightPrefetchKeys.has(key)) {
     self.inFlightVisibleCoords.set(key, coord);
@@ -214,7 +227,7 @@ export function worldStudioStoreRequestTile(self: WorldStudioStore, coord: TileC
 /** `WorldStudioStore.pumpTileQueue`. */
 export function worldStudioStorePumpTileQueue(self: WorldStudioStore): void {
   if (self.isGenerating) return;
-  const targetZ = Math.max(0, Math.floor(self.zoom));
+  const targetZ = Math.min(20, Math.max(0, Math.floor(self.zoom)));
   if (self.tileRequestQueue.length > 0 || self.inFlightVisibleCoords.size > 0) {
     // Prune queued and in-flight tiles at obsolete zooms after rapid wheel zoom
     const kept: TileCoord[] = [];

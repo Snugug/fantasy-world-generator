@@ -124,6 +124,7 @@ export function worldStudioStoreHandleWorkerMessage(self: WorldStudioStore, msg:
 
     if (self.renderer) {
       self.syncRendererTransportLayers();
+      self.resetTileQueues();
       self.renderer.clearTiles();
       self.renderer.setPlanetRadiusMeters(msg.summary.meta.planetRadiusMeters);
       self.renderer.uploadGlyphAtlas(msg.summary.glyphAtlas);

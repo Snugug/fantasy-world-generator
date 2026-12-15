@@ -22,11 +22,15 @@ import { getDeferredRiverCounts } from '@fantasy-maps/worldgen';
  */
 export const DB_NAME = 'fantasy-maps-tile-cache';
 
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export const TILE_STORE = 'tiles';
 
 export const CITY_STORE = 'cities';
+
+export const TILE_META_STORE = 'tileMeta';
+
+export const CITY_META_STORE = 'cityMeta';
 
 export const IDX_SCOPE = 'byScope';
 
@@ -43,7 +47,7 @@ export const DEFAULT_MAX_CITY_ENTRIES = 256;
 
 export const WRITE_FLUSH_DELAY_MS = 250;
 
-export interface KeptTileRecord {
+export interface KeptTileMeta {
   scopeKey: string;
   z: number;
   x: number;
@@ -54,14 +58,20 @@ export interface KeptTileRecord {
   maxLat: number;
   byteLength: number;
   lastUsedAt: number;
+}
+
+export interface KeptTileRecord extends KeptTileMeta {
   payload: CompiledTilePayload;
 }
 
-export interface KeptCityRecord {
+export interface KeptCityMeta {
   scopeKey: string;
   settlementId: number;
   byteLength: number;
   lastUsedAt: number;
+}
+
+export interface KeptCityRecord extends KeptCityMeta {
   geometry: RealizedSettlementGeometry;
 }
 
