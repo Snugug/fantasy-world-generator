@@ -9,6 +9,7 @@ import {
   applyCoastalShelfElevation,
   applyWaterfallEscarpmentElevation,
   collectTileWaterfallEscarpments,
+  evaluateVolcanicReliefSpecsAtLonLat,
   filterGroundCandidatesForBox,
   findSurfaceTriangle,
   groundCandidatesOf,
@@ -44,8 +45,8 @@ export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Floa
   }
   const loadTriPart = terrainFieldTileLoadTri(args, lonOfColPart);
   const {
-    candTable, cellElev, cellLat, cellLon, delaunay, fullyInside, ground, lastCell, loadTri, pts, realCellCount, siteStartTri, tValid,
-    ta, tax, tay, tb, tc, tinvDen, tpa, tpb, tpc, triCount, tta, ttb, ttc, tv0x, tv0y, tv1x, tv1y,
+    baseElev, candTable, cellElev, cellLat, cellLon, delaunay, fullyInside, ground, lastCell, loadTri, pts, realCellCount, siteStartTri, tValid,
+    ta, tax, tay, tb, tc, tileVolcanoSpecs, tinvDen, tpa, tpb, tpc, triCount, tta, ttb, ttc, tv0x, tv0y, tv1x, tv1y, volcanoRelief,
   } = loadTriPart;
   const { latOfRow, lonOfCol, terrain, tileMaxLat, tileMaxLon, tileMinLat, tileMinLon } = lonOfColPart;
   const tileEscarpments =
@@ -112,7 +113,7 @@ export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Floa
             );
           };
           if (!vNearTile(ta.now) && !vNearTile(tb.now) && !vNearTile(tc.now)) {
-            const fullCands = groundCandidatesOf(state, ground, c00, candTable);
+            const fullCands = groundCandidatesOf(state, ground, c00, candTable, baseElev);
             const filtered = filterGroundCandidatesForBox(
               fullCands,
               tileMinLon,
@@ -179,6 +180,10 @@ export function buildTerrainFieldTile(state: WorldState, coord: TileCoord): Floa
                 }
                 if (hasEscarpments) {
                   finalElev = applyWaterfallEscarpmentElevation(finalElev, tileEscarpments, lon, lat);
+                }
+
+                if (tileVolcanoSpecs.length > 0) {
+                  finalElev += evaluateVolcanicReliefSpecsAtLonLat(volcanoRelief, tileVolcanoSpecs, lon, lat);
                 }
 
                 out[base] = finalElev;

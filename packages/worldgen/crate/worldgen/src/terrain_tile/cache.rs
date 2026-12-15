@@ -3,7 +3,10 @@
 use super::escarpment::{build_world_escarpments, WaterfallEscarpmentRecord};
 use crate::core::terrain_surface::compute_cell_elevation_gradients::GroundField;
 use crate::core::terrain_surface::ground_candidates_of::{
-    compute_ground_field, get_ground_candidates_table, GroundCandidatesTable,
+    compute_ground_field_with_elev, get_ground_candidates_table, GroundCandidatesTable,
+};
+use crate::core::terrain_surface::volcanic_relief::{
+    build_volcano_relief_field, evaluate_volcanic_relief_at_lon_lat, VolcanoReliefField,
 };
 use crate::core::WorldState;
 use crate::gen::vendor::d3_delaunay::Delaunay;
@@ -74,6 +77,8 @@ pub struct TerrainTileCache {
     pub real_cell_count: usize,
     pub pts: Vec<f64>,
     pub elev: Vec<f32>,
+    pub base_elev: Vec<f32>,
+    pub volcano_relief: VolcanoReliefField,
     pub precip: Vec<f32>,
     pub temp: Vec<f32>,
     pub grad_lon: Vec<f32>,
@@ -186,6 +191,21 @@ impl TerrainTileCache {
         let mut grad_lon = vec![0.0_f32; total];
         let mut grad_lat = vec![0.0_f32; total];
 
+        let volcano_relief = build_volcano_relief_field(state);
+        let mut base_elev = cells.elevation_meters.as_slice().to_vec();
+        if !volcano_relief.specs.is_empty() {
+            for c in 0..n {
+                let delta = evaluate_volcanic_relief_at_lon_lat(
+                    &volcano_relief,
+                    mesh.cell_lon[c] as f64,
+                    mesh.cell_lat[c] as f64,
+                );
+                if delta > 0.0 {
+                    base_elev[c] = (cells.elevation_meters[c] as f64 - delta) as f32;
+                }
+            }
+        }
+
         for c in 0..n {
             pts[c * 2] = mesh.cell_lon[c] as f64;
             pts[c * 2 + 1] = mesh.cell_lat[c] as f64;
@@ -193,7 +213,7 @@ impl TerrainTileCache {
             precip[c] = cells.precip_mm[c];
             temp[c] = cells.temp_mean_c[c];
         }
-        let ground = compute_ground_field(state);
+        let ground = compute_ground_field_with_elev(state, &base_elev);
         grad_lon[..n].copy_from_slice(&ground.grad_lon[..n]);
         grad_lat[..n].copy_from_slice(&ground.grad_lat[..n]);
 
@@ -251,6 +271,8 @@ impl TerrainTileCache {
             real_cell_count: n,
             pts,
             elev,
+            base_elev,
+            volcano_relief,
             precip,
             temp,
             grad_lon,

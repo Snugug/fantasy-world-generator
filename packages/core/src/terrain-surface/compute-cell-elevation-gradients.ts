@@ -22,15 +22,19 @@ export interface SurfaceTriangulation {
  * it (a Barth–Jespersen limiter: no invented peaks or pits between cells). A land cell treats a sea
  * neighbour as near sea level, and the other way round, so coasts do not pull slopes steep.
  */
-export function computeCellElevationGradients(state: WorldState): { gradLon: Float32Array; gradLat: Float32Array } {
+export function computeCellElevationGradients(
+  state: WorldState,
+  elevOverride?: Float32Array,
+): { gradLon: Float32Array; gradLat: Float32Array } {
   const { mesh, cells } = state;
+  const elev = elevOverride ?? cells.elevationMeters;
   const n = mesh.cellCount;
   const gradLon = new Float32Array(n);
   const gradLat = new Float32Array(n);
   for (let c = 0; c < n; c++) {
     const lon = mesh.cellLon[c]!;
     const lat = mesh.cellLat[c]!;
-    const h0 = cells.elevationMeters[c]!;
+    const h0 = elev[c]!;
     const isLand0 = h0 >= 0;
     const ns = mesh.cellNeighborOffsets[c]!;
     const ne = mesh.cellNeighborOffsets[c + 1]!;
@@ -51,7 +55,7 @@ export function computeCellElevationGradients(state: WorldState): { gradLon: Flo
       const d2 = dx * dx + dy * dy;
       if (d2 < 1e-12) continue;
 
-      const hNbRaw = cells.elevationMeters[nb]!;
+      const hNbRaw = elev[nb]!;
       let hNb = hNbRaw;
       if (isLand0 && hNbRaw < 0) {
         hNb = Math.max(-12, hNbRaw * 0.04);

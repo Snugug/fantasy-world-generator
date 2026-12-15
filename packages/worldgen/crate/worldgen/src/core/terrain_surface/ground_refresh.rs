@@ -1,15 +1,19 @@
 //! Incremental elevation/gradient refresh for memoized `GroundCandidatesTable` entries.
 
 use super::compute_cell_elevation_gradients::{
-    compute_cell_elevation_gradients, compute_single_cell_gradient, GroundField, GROUND_CANDIDATE_RINGS, GROUND_REACH_FACTOR,
+    compute_cell_elevation_gradients_with_elev, compute_single_cell_gradient, GroundField, GROUND_CANDIDATE_RINGS, GROUND_REACH_FACTOR,
 };
 use super::ground_candidates_of::{classify_land_mode, GroundCandidatesTable};
 use crate::core::WorldState;
 use fmg_js::jsb::Float32Array;
 
 pub fn compute_ground_field(state: &WorldState) -> GroundField {
+    compute_ground_field_with_elev(state, state.cells.elevation_meters.as_slice())
+}
+
+pub fn compute_ground_field_with_elev(state: &WorldState, elev: &[f32]) -> GroundField {
     let mesh = &state.mesh;
-    let g = compute_cell_elevation_gradients(state);
+    let g = compute_cell_elevation_gradients_with_elev(state, elev);
     let n = mesh.cell_count as usize;
     let mut reach_vec = vec![0.0f32; n];
     for (c, out) in reach_vec.iter_mut().enumerate() {

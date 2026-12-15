@@ -1,7 +1,11 @@
 // `tilePipelineSetLanguagesSource`, `tilePipelineSetCulturesSource`, `tilePipelineBuildSubdivisionVtBundle`, `tilePipelineCompileSubdivisionBundle`, `tilePipelineSetVolcanoesSource`, `tilePipelineSetSeismicSources` and what goes with them.
 import { extrudeVtLines, type LineGpuBuffers } from '../line-buffer.js';
 import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } from '../polygon-buffer.js';
-import { createSymbolCollisionTree, layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
+import { layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
+import {
+  compileTilePointSymbolLayers,
+  rebuildMonotonicPointIndexes,
+} from './rebuild-monotonic-point-indexes.js';
 import type { SubdivisionOverlaySources } from '../world-geojson.js';
 import type { CompiledTileLayerPatch, SubdivisionVtBundle } from './collect-world-atlas-charset.js';
 import type { TilePipeline } from './tile-pipeline.js';
@@ -132,19 +136,8 @@ export function tilePipelineCompileSubdivisionBundle(self: TilePipeline, vt: Sub
 
 /** Installs or clears the lazy Volcanoes symbol vector-tile index on demand. */
 export function tilePipelineSetVolcanoesSource(self: TilePipeline, collection: GeoJSON.FeatureCollection | null): void {
-  if (!collection || collection.features.length === 0) {
-    self.volcanoesVtIndex = null;
-    return;
-  }
-  self.volcanoesVtIndex = geojsonvt(collection, {
-    maxZoom: 20,
-    indexMaxZoom: 7,
-    indexMaxPoints: 200_000,
-    tolerance: 0.25,
-    extent: 4096,
-    buffer: 1024,
-    lineMetrics: false,
-  });
+  self.volcanoesSourceOverride = collection && collection.features.length > 0 ? collection : null;
+  rebuildMonotonicPointIndexes(self);
 }
 
 /** Installs or clears the lazy Seismic Zones + Fault Lines vector-tile indexes on demand. */
@@ -226,38 +219,16 @@ export function tilePipelineSetLandUseSources(self: TilePipeline, landUse: GeoJS
           lineMetrics: false,
         })
       : null;
-  self.ruralSitesVtIndex =
-    ruralSites && ruralSites.features.length > 0
-      ? geojsonvt(ruralSites, {
-          maxZoom: 20,
-          indexMaxZoom: 7,
-          indexMaxPoints: 200_000,
-          tolerance: 0.25,
-          extent: 4096,
-          buffer: 512,
-          lineMetrics: false,
-        })
-      : null;
+  self.ruralSitesSourceOverride = ruralSites && ruralSites.features.length > 0 ? ruralSites : null;
+  rebuildMonotonicPointIndexes(self);
 }
 
-/** Compiles the `volcanoes` symbol buffer for `coord`, respecting higher-priority settlements. */
+/** Compiles the `volcanoes` symbol buffer for `coord`, respecting global monotonic icon layout. */
 export function tilePipelineCompileVolcanoesTile(
   self: TilePipeline,
   coord: TileCoord,
 ): { buffer: SymbolGpuBuffers; transferables: ArrayBuffer[] } {
-  const sharedTree = createSymbolCollisionTree();
-  layoutTileSymbols(
-    self.getSourceFeatures(null, 'city-labels', coord),
-    self.glyphAtlas,
-    coord.z,
-    sharedTree,
-  );
-  const buffer = layoutTileSymbols(
-    self.getSourceFeatures(self.volcanoesVtIndex, 'volcanoes', coord),
-    self.glyphAtlas,
-    coord.z,
-    sharedTree,
-  );
+  const buffer = compileTilePointSymbolLayers(self, coord)['volcanoes']!;
   const transferables: ArrayBuffer[] = [];
   if (buffer.vertices.byteLength > 0) transferables.push(buffer.vertices.buffer as ArrayBuffer);
   if (buffer.indices.byteLength > 0) transferables.push(buffer.indices.buffer as ArrayBuffer);
@@ -269,18 +240,8 @@ export function tilePipelineSetNaturalLandmarksSource(
   self: TilePipeline,
   collection: GeoJSON.FeatureCollection | null,
 ): void {
-  self.naturalLandmarksVtIndex =
-    collection && collection.features.length > 0
-      ? geojsonvt(collection, {
-          maxZoom: 20,
-          indexMaxZoom: 7,
-          indexMaxPoints: 200_000,
-          tolerance: 0.25,
-          extent: 4096,
-          buffer: 512,
-          lineMetrics: false,
-        })
-      : null;
+  self.naturalLandmarksSource = collection && collection.features.length > 0 ? collection : null;
+  rebuildMonotonicPointIndexes(self);
 }
 
 /** Compiles ONLY the lazy `land-use` polygon and `rural-sites` symbol buffers for `coord`. */
@@ -291,34 +252,7 @@ export function tilePipelineCompileLandUseTile(self: TilePipeline, coord: TileCo
   } {
   const luTile = self.landUseVtIndex?.getTile(coord.z, coord.x, coord.y);
   const landUse = triangulateVtPolygons((luTile?.features ?? []) as unknown as VtLikeFeature[]);
-  const sharedTree = createSymbolCollisionTree();
-  layoutTileSymbols(self.getSourceFeatures(null, 'city-labels', coord), self.glyphAtlas, coord.z, sharedTree);
-  layoutTileSymbols(
-    self.getSourceFeatures(self.volcanoesVtIndex, 'volcanoes', coord),
-    self.glyphAtlas,
-    coord.z,
-    sharedTree,
-  );
-  if (self.naturalLandmarksVtIndex) {
-    layoutTileSymbols(
-      self.getSourceFeatures(self.naturalLandmarksVtIndex, undefined, coord),
-      self.glyphAtlas,
-      coord.z,
-      sharedTree,
-    );
-  }
-  layoutTileSymbols(
-    self.getSourceFeatures(null, 'mines-quarries', coord),
-    self.glyphAtlas,
-    coord.z,
-    sharedTree,
-  );
-  const ruralSites = layoutTileSymbols(
-    self.getSourceFeatures(self.ruralSitesVtIndex, 'rural-sites', coord),
-    self.glyphAtlas,
-    coord.z,
-    sharedTree,
-  );
+  const ruralSites = compileTilePointSymbolLayers(self, coord)['rural-sites']!;
   const transferables: ArrayBuffer[] = [];
   const push = (buf: { vertices: Float32Array; indices: Uint32Array }) => {
     if (buf.vertices.byteLength > 0) transferables.push(buf.vertices.buffer as ArrayBuffer);

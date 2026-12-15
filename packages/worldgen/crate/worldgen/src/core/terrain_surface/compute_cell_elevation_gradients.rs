@@ -23,14 +23,13 @@ pub struct CellElevationGradients {
     pub grad_lat: Float32Array,
 }
 
-/// Computes `(grad_lon, grad_lat)` for a single cell `c` from its 1-ring neighborhood.
+/// Computes `(grad_lon, grad_lat)` for a single cell `c` from its 1-ring neighborhood using `elev`.
 #[inline]
-pub fn compute_single_cell_gradient(state: &WorldState, c: usize) -> (f32, f32) {
+pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], c: usize) -> (f32, f32) {
     let mesh = &state.mesh;
-    let cells = &state.cells;
     let lon = mesh.cell_lon[c] as f64;
     let lat = mesh.cell_lat[c] as f64;
-    let h0 = cells.elevation_meters[c] as f64;
+    let h0 = elev[c] as f64;
     let is_land0 = h0 >= 0.0;
     let ns = mesh.cell_neighbor_offsets[c] as usize;
     let ne = mesh.cell_neighbor_offsets[c + 1] as usize;
@@ -53,7 +52,7 @@ pub fn compute_single_cell_gradient(state: &WorldState, c: usize) -> (f32, f32) 
             continue;
         }
 
-        let h_nb_raw = cells.elevation_meters[nb] as f64;
+        let h_nb_raw = elev[nb] as f64;
         let mut h_nb = h_nb_raw;
         if is_land0 && h_nb_raw < 0.0 {
             h_nb = fmg_js::max(-12.0, h_nb_raw * 0.04);
@@ -102,9 +101,16 @@ pub fn compute_single_cell_gradient(state: &WorldState, c: usize) -> (f32, f32) 
     }
 }
 
-/// Each cell's elevation slope (metres per degree of lon and lat): a least-squares plane through its
-/// neighbours, damped, and limited so the plane never overshoots a neighbour at the midpoint toward it.
+#[inline]
+pub fn compute_single_cell_gradient(state: &WorldState, c: usize) -> (f32, f32) {
+    compute_single_cell_gradient_with_elev(state, state.cells.elevation_meters.as_slice(), c)
+}
+
 pub fn compute_cell_elevation_gradients(state: &WorldState) -> CellElevationGradients {
+    compute_cell_elevation_gradients_with_elev(state, state.cells.elevation_meters.as_slice())
+}
+
+pub fn compute_cell_elevation_gradients_with_elev(state: &WorldState, elev: &[f32]) -> CellElevationGradients {
     let n = state.mesh.cell_count as usize;
     let mut grad_lon = Float32Array::zeros(n);
     let mut grad_lat = Float32Array::zeros(n);
@@ -118,7 +124,7 @@ pub fn compute_cell_elevation_gradients(state: &WorldState) -> CellElevationGrad
             .for_each(|(ci, (glon_c, glat_c))| {
                 let base = ci * 2048;
                 for off in 0..glon_c.len() {
-                    let (gx, gy) = compute_single_cell_gradient(state, base + off);
+                    let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, base + off);
                     glon_c[off] = gx;
                     glat_c[off] = gy;
                 }
@@ -126,7 +132,7 @@ pub fn compute_cell_elevation_gradients(state: &WorldState) -> CellElevationGrad
     }
     #[cfg(not(feature = "parallel"))]
     for c in 0..n {
-        let (gx, gy) = compute_single_cell_gradient(state, c);
+        let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, c);
         grad_lon[c] = gx;
         grad_lat[c] = gy;
     }

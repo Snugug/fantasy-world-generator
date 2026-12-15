@@ -36,6 +36,7 @@ import {
   tilePipelineSetSeismicSources,
   tilePipelineSetVolcanoesSource,
 } from './tile-pipeline-build-subdivision-vt-bundle.js';
+import { rebuildMonotonicPointIndexes } from './rebuild-monotonic-point-indexes.js';
 import { tilePipelineGetTile } from './tile-pipeline-get-tile.js';
 import type { RuralSiteGeometryResolver, SettlementGeometryResolver, TileCoord, WorldState } from '@fantasy-maps/core';
 import geojsonvt from 'geojson-vt';
@@ -55,6 +56,9 @@ export class TilePipeline {
   landUseVtIndex: ReturnType<typeof geojsonvt> | null = null;
   ruralSitesVtIndex: ReturnType<typeof geojsonvt> | null = null;
   naturalLandmarksVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  volcanoesSourceOverride: GeoJSON.FeatureCollection | null = null;
+  ruralSitesSourceOverride: GeoJSON.FeatureCollection | null = null;
+  naturalLandmarksSource: GeoJSON.FeatureCollection | null = null;
   readonly resolveRuralSiteGeometry?: RuralSiteGeometryResolver;
   public readonly settlementBboxIndex: SettlementBBoxIndex;
   public readonly ruralSiteBboxIndex: RuralSiteBBoxIndex;
@@ -71,6 +75,9 @@ export class TilePipeline {
       hydrateTerrainCache(state, options.terrainSnapshot);
     }
     this.geoJsonSources = initTilePipelineSourcesAndOverlays(this, state, options);
+    if (!options?.reuseStaticFrom) {
+      rebuildMonotonicPointIndexes(this);
+    }
     this.resolveRuralSiteGeometry = options?.resolveRuralSiteGeometry;
 
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);

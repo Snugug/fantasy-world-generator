@@ -183,7 +183,25 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
     ctx.args.gen.apply_coastal_detail(if is_cont { 11.0 } else { 10.0 });
     ctx.args.gen.smooth(2.0);
     if tpl == T::Pangea {
-        ctx.args.gen.mask(1.16);
+        let mesh = ctx.mesh;
+        for c in 0..n {
+            let cu = ctx.cell_u[c] as f64;
+            let cv = ctx.cell_v[c] as f64;
+            let raw_edge = min_n(&[cu, 1.0 - cu, cv, 1.0 - cv]);
+            let dx_e = (cu - 0.5) * 2.0;
+            let dy_e = (cv - 0.5) * 2.0;
+            let ellip_clear = (1.0 - hypot2(dx_e, dy_e)) * 0.5;
+            let edge_warp = 0.065 * ctx.noise.fbm(ctx.cell_x[c] as f64 * 2.1 + 1.9, ctx.cell_y[c] as f64 * 2.1 - 2.3, 3);
+            let eff_clear = ellip_clear + edge_warp;
+            let abyss = 2.6 + 1.6 * (0.5 + 0.5 * ctx.detail_noise.fbm(ctx.cell_x[c] as f64 * 3.8 - 1.3, ctx.cell_y[c] as f64 * 3.8 + 2.7, 2));
+            let h = &mut ctx.args.gen.h;
+            if mesh.cell_boundary_flags[c] == 1 || raw_edge < 0.052 {
+                h[c] = min(h[c] as f64, abyss) as f32;
+            } else if eff_clear < 0.095 {
+                let t = smoothstep(0.0, 0.095, eff_clear);
+                h[c] = min(h[c] as f64, abyss + (h[c] as f64 - abyss) * t) as f32;
+            }
+        }
     } else if tpl == T::Shattered {
         ctx.args.gen.mask(1.12);
     } else if regime.sea_ringed {

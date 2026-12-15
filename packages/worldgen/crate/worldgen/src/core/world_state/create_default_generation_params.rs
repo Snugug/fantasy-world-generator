@@ -1,9 +1,10 @@
 //! Port of packages/core/src/world-state/create-default-generation-params.ts.
 
 use super::compute_world_bounds::{WorldGenerationOverrides, WorldGenerationParams};
+pub use super::rail_service_types::{RailService, RailServicePattern, RailShortWorking, RailThroughPortion};
+use super::template_map_width::default_map_width_km_for_template;
 pub use super::world_state_struct::{WorldState, WorldStateKey};
 use crate::core::geo::GeoBounds;
-use crate::core::rail_stations::RailServiceKind;
 use fmg_js::js_string_enum;
 use fmg_js::jsb::{Float32Array, Int32Array, Uint16Array, Uint32Array, Uint8Array};
 use serde::{Deserialize, Serialize};
@@ -109,74 +110,6 @@ pub struct Waterbody {
     pub polygon_rings: Vec<Vec<[f64; 2]>>,
 }
 
-/// A train service: its trains call at `stationIds` in order, running over the rail routes
-/// `routeIds` (one per stretch between consecutive stations). Several services may share a route.
-///
-/// Key order: an express is created with `pattern` after `trainsPerDay`; `shortWorkings` and
-/// `throughPortions` are added later, to all-stations and goods services only.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct RailService {
-    pub id: u32,
-    pub station_ids: Vec<u32>,
-    pub route_ids: Vec<u32>,
-    /// Passengers or goods; both run over the same track (rail-stations.ts).
-    pub kind: RailServiceKind,
-    /// Trains a day in each direction, the same both ways (Victorian all-day service, no rush hour).
-    pub trains_per_day: f64,
-    /// How its trains stop (rail-service-patterns.ts). 'stopping' (the default when absent): an
-    /// all-stations service, calling at every station on its routes, `routeIds[k]` joining
-    /// `stationIds[k]` and `stationIds[k + 1]`. 'express': a limited-stop passenger service, calling
-    /// only at `stationIds` (in order) while running over every stretch in `routeIds`; the stations
-    /// on those stretches that are not in `stationIds` it passes without stopping (StationCall
-    /// `stops: false`; core `stationsAlongService` lists them).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern: Option<RailServicePattern>,
-    /// Shorter services folded into this one (rule 1 of rail-service-patterns.ts): each ran over a run
-    /// of this service's stations (or that run and one station beyond its end), and is shown as trains
-    /// of this line, not as a line of its own. `trainsPerDay` is the trains a day it adds over its own
-    /// stretches beyond this service's `trainsPerDay` (0 where this service's trains carry its riders).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub short_workings: Option<Vec<RailShortWorking>>,
-    /// Through carriages onto this branch (rule 3 of rail-service-patterns.ts): main-line service
-    /// `serviceId`'s trains carry carriages for this branch, detached (slipped) at `junctionId` and
-    /// worked on along this service; `trainsPerDay` of that service's trains a day carry one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub through_portions: Option<Vec<RailThroughPortion>>,
-}
-
-js_string_enum! {
-    /// A train service's stopping pattern (see `RailService.pattern`).
-    pub enum RailServicePattern {
-        Stopping = "stopping",
-        Express = "express",
-    }
-}
-
-/// A short working folded into its parent line (see `RailService.shortWorkings`).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct RailShortWorking {
-    /// Every station it calls at, in order (all stations along its routes).
-    pub station_ids: Vec<u32>,
-    /// Its stretches, `routeIds[k]` joining `stationIds[k]` and `stationIds[k + 1]`.
-    pub route_ids: Vec<u32>,
-    /// Trains a day each way it adds over its stretches, beyond the parent's.
-    pub trains_per_day: f64,
-}
-
-/// Through carriages from a main-line service onto a branch (see `RailService.throughPortions`).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct RailThroughPortion {
-    /// The main-line service (express or all-stations) whose trains carry the carriages.
-    pub service_id: u32,
-    /// The junction station where the carriages leave the main-line train for the branch.
-    pub junction_id: u32,
-    /// Trains a day each way, of the main-line service's, carrying a through carriage for the branch.
-    pub trains_per_day: f64,
-}
-
 pub const GENERATOR_VERSION: &str = "0.1.0";
 
 /// `createDefaultGenerationParams(overrides = {}, planetRadiusMeters = EARTH_RADIUS_METERS)`.
@@ -207,7 +140,8 @@ pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, pl
         rotation_quarter_turns = if orientation == MapOrientation::Portrait { 1 } else { 0 };
     }
 
-    let map_width_km = overrides.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
+    let template = overrides.template.unwrap_or(LandmassTemplate::Continents);
+    let map_width_km = overrides.map_width_km.unwrap_or_else(|| default_map_width_km_for_template(template));
     let climate_band = overrides.climate_band.unwrap_or(ClimateBandId::Temperate);
     let temperature_offset_c = overrides.temperature_offset_c.unwrap_or(0.0);
 
@@ -284,7 +218,7 @@ pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, pl
 
     WorldGenerationParams {
         target_cell_count: overrides.target_cell_count.unwrap_or(DEFAULT_TARGET_CELL_COUNT),
-        template: overrides.template.unwrap_or(LandmassTemplate::Continents),
+        template,
         polity_count: overrides.polity_count.unwrap_or(8),
         settlement_count: overrides.settlement_count.unwrap_or(SettlementCountParam::Auto),
         sea_level_offset_meters: overrides.sea_level_offset_meters.unwrap_or(0.0),

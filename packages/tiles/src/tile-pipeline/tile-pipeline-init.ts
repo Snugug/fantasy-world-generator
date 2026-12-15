@@ -7,6 +7,7 @@ import {
   type WorldGeoJsonCollections,
 } from '../world-geojson.js';
 import { MACRO_TRANSIT_SOURCES, type TilePipelineInitOptions } from './collect-world-atlas-charset.js';
+import { MONOTONIC_POINT_SOURCES } from './rebuild-monotonic-point-indexes.js';
 import { hasStaticVectorTileAccelerator } from './static-vector-accel.js';
 import type { TilePipeline } from './tile-pipeline.js';
 
@@ -61,12 +62,15 @@ export function initTilePipelineSourcesAndOverlays(
     pipeline.provincesVt = prev.provincesVt;
     pipeline.municipalitiesVt = prev.municipalitiesVt;
     pipeline.volcanoesVtIndex = prev.volcanoesVtIndex;
+    pipeline.volcanoesSourceOverride = prev.volcanoesSourceOverride;
     pipeline.seismicZonesVtIndex = prev.seismicZonesVtIndex;
     pipeline.faultLinesVtIndex = prev.faultLinesVtIndex;
     pipeline.cellsVtIndex = prev.cellsVtIndex;
     pipeline.landUseVtIndex = prev.landUseVtIndex;
     pipeline.ruralSitesVtIndex = prev.ruralSitesVtIndex;
+    pipeline.ruralSitesSourceOverride = prev.ruralSitesSourceOverride;
     pipeline.naturalLandmarksVtIndex = prev.naturalLandmarksVtIndex;
+    pipeline.naturalLandmarksSource = prev.naturalLandmarksSource;
     return sources;
   }
 
@@ -77,8 +81,8 @@ export function initTilePipelineSourcesAndOverlays(
       skipStaticLayers: hasStaticVectorTileAccelerator(),
     });
   for (const [name, collection] of Object.entries(sources)) {
-    // `rivers` is compiled directly from `state.rivers`, never from `vtIndexes`; empty collections need no index.
-    if (name === 'rivers' || collection.features.length === 0) continue;
+    // `rivers` is compiled directly from `state.rivers`; monotonic point layers are indexed together below.
+    if (name === 'rivers' || MONOTONIC_POINT_SOURCES.has(name) || collection.features.length === 0) continue;
     pipeline.vtIndexes.set(name, createVtIndex(name, collection));
   }
   if (options?.religionsSource) pipeline.setReligionsSource(options.religionsSource);
@@ -86,14 +90,19 @@ export function initTilePipelineSourcesAndOverlays(
   if (options?.culturesSource) pipeline.setCulturesSource(options.culturesSource);
   if (options?.provincesSources) pipeline.setProvincesSources(options.provincesSources);
   if (options?.municipalitiesSources) pipeline.setMunicipalitiesSources(options.municipalitiesSources);
-  if (options?.volcanoesSource) pipeline.setVolcanoesSource(options.volcanoesSource);
+  if (options?.volcanoesSource && options.volcanoesSource.features.length > 0) {
+    pipeline.volcanoesSourceOverride = options.volcanoesSource;
+  }
   if (options?.seismicZonesSource || options?.faultLinesSource) {
     pipeline.setSeismicSources(options.seismicZonesSource ?? null, options.faultLinesSource ?? null);
   }
   if (options?.cellsSource) pipeline.setCellsSource(options.cellsSource);
-  if (options?.landUseSource || options?.ruralSitesSource) {
-    pipeline.setLandUseSources(options.landUseSource ?? null, options.ruralSitesSource ?? null);
+  if (options?.landUseSource) pipeline.setLandUseSources(options.landUseSource, null);
+  if (options?.ruralSitesSource && options.ruralSitesSource.features.length > 0) {
+    pipeline.ruralSitesSourceOverride = options.ruralSitesSource;
   }
-  if (options?.naturalLandmarksSource) pipeline.setNaturalLandmarksSource(options.naturalLandmarksSource);
+  if (options?.naturalLandmarksSource && options.naturalLandmarksSource.features.length > 0) {
+    pipeline.naturalLandmarksSource = options.naturalLandmarksSource;
+  }
   return sources;
 }

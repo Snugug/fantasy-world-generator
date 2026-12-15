@@ -12,3 +12,8 @@ export {
   WATERFALL_ESCARPMENT_RADIUS_M, type WaterfallEscarpmentRecord, getWorldWaterfallEscarpments,
   collectTileWaterfallEscarpments, evaluateWaterfallEscarpmentDelta, applyWaterfallEscarpmentElevation,
 } from './terrain-surface/waterfall-escarpment.js';
+export {
+  type VolcanoReliefSpec, type VolcanoReliefField, sampleVolcanoSpecCanonical, buildVolcanoReliefFieldFromParts,
+  buildVolcanoReliefField, evaluateVolcanicReliefAtCanonical, filterVolcanoSpecsForBox,
+  evaluateVolcanicReliefSpecsAtLonLat, evaluateVolcanicReliefAtLonLat,
+} from './terrain-surface/volcanic-relief.js';

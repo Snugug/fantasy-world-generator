@@ -6,7 +6,10 @@ use super::escarpment::{apply_waterfall_escarpment_elevation, WaterfallEscarpmen
 use super::tri::LoadedTri;
 use crate::core::terrain_surface::compute_cell_elevation_gradients::surface_elevation_in_triangle;
 use crate::core::terrain_surface::ground_candidates_of::{
-    filter_ground_candidates_for_box, ground_candidates_of, smooth_ground_elevation_with_candidates, GroundCandidates,
+    filter_ground_candidates_for_box, ground_candidates_of_with_elev, smooth_ground_elevation_with_candidates, GroundCandidates,
+};
+use crate::core::terrain_surface::volcanic_relief::{
+    evaluate_volcanic_relief_specs_at_lon_lat, filter_volcano_specs_for_box,
 };
 use crate::core::WorldState;
 #[cfg(feature = "parallel")]
@@ -76,13 +79,13 @@ pub fn build_terrain_field_tile(state: &WorldState, cache: &mut TerrainTileCache
     let inv_decay_scale = 1.0 / cache.decay_scale;
     let land_edge_max_dist = cache.avg_spacing * 0.45;
     let mesh = &state.mesh;
-    let cells = &state.cells;
 
     let use_filtered = z >= 6;
     let q_min_lon = if fully_inside { tile_min_lon } else { tile_min_lon.clamp(min_lon, max_lon) };
     let q_max_lon = if fully_inside { tile_max_lon } else { tile_max_lon.clamp(min_lon, max_lon) };
     let q_min_lat = if fully_inside { tile_min_lat } else { tile_min_lat.clamp(min_lat, max_lat) };
     let q_max_lat = if fully_inside { tile_max_lat } else { tile_max_lat.clamp(min_lat, max_lat) };
+    let tile_volcano_specs = filter_volcano_specs_for_box(&cache.volcano_relief, q_min_lon, q_max_lon, q_min_lat, q_max_lat);
 
     const BAND_ROWS: usize = 16;
     let init_tri = cache.last_tri;
@@ -244,10 +247,12 @@ pub fn build_terrain_field_tile(state: &WorldState, cache: &mut TerrainTileCache
                             last_cand_cell = near;
                             last_cand_lon = mesh.cell_lon[near] as f64;
                             last_cand_lat = mesh.cell_lat[near] as f64;
-                            last_cand_elev = cells.elevation_meters[near] as f64;
+                            last_cand_elev = cache_ref.base_elev[near] as f64;
                             if use_filtered {
                                 let entry = tile_cand_map.entry(near).or_insert_with(|| {
-                                    let full = ground_candidates_of(state, &cache_ref.ground, near as u32, &cache_ref.cand_table);
+                                    let full = ground_candidates_of_with_elev(
+                                        state, &cache_ref.ground, near as u32, &cache_ref.cand_table, &cache_ref.base_elev,
+                                    );
                                     match filter_ground_candidates_for_box(full, q_min_lon, q_max_lon, q_min_lat, q_max_lat) {
                                         Cow::Borrowed(b) => b.clone(),
                                         Cow::Owned(o) => o,
@@ -260,11 +265,21 @@ pub fn build_terrain_field_tile(state: &WorldState, cache: &mut TerrainTileCache
                         }
                         let cands: &GroundCandidates = match &last_cand_owned {
                             Some(o) => o,
-                            None => ground_candidates_of(state, &cache_ref.ground, near as u32, &cache_ref.cand_table),
+                            None => ground_candidates_of_with_elev(
+                                state, &cache_ref.ground, near as u32, &cache_ref.cand_table, &cache_ref.base_elev,
+                            ),
                         };
                         final_elev = smooth_ground_elevation_with_candidates(
                             cands, last_cand_lon, last_cand_lat, last_cand_elev, q_lon, q_lat,
                         );
+                        if !tile_volcano_specs.is_empty() {
+                            final_elev += evaluate_volcanic_relief_specs_at_lon_lat(
+                                &cache_ref.volcano_relief,
+                                &tile_volcano_specs,
+                                q_lon,
+                                q_lat,
+                            );
+                        }
                     } else {
                         final_elev = surface_elevation_in_triangle(
                             &cache_ref.pts, &cache_ref.elev, &cache_ref.grad_lon, &cache_ref.grad_lat,

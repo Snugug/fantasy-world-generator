@@ -86,8 +86,8 @@ table(
 );
 
 describe('world.settings extras', () => {
-  it('uses settings version 4', () => {
-    expect(worldSettingsSliceDef.version).toBe(4);
+  it('uses settings version 5', () => {
+    expect(worldSettingsSliceDef.version).toBe(5);
   });
   it('accepts a consistent portrait rotation', () => {
     expect(
@@ -151,6 +151,19 @@ describe('world.settings extras', () => {
     const slice = reg.define(worldSettingsSliceDef);
     await reg.hydrate();
     expect(slice.value).toEqual({ ...v3Base, worldTone: 'high-fantasy' });
+  });
+  it('v4 settings snap mapWidthKm to the automatic width for their template', async () => {
+    const backend = new MemoryBackend();
+    const v4Base = { ...worldSettingsSlice.value, template: 'pangea' as const, mapWidthKm: 3200 };
+    backend.records.set('world.settings', {
+      version: 4,
+      savedAt: 1,
+      value: v4Base,
+    });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(worldSettingsSliceDef);
+    await reg.hydrate();
+    expect(slice.value).toEqual({ ...v4Base, mapWidthKm: 9600 });
   });
   it('v1 settings that are out of range are dropped, leaving the defaults', async () => {
     const backend = new MemoryBackend();

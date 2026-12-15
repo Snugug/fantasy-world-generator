@@ -20,12 +20,15 @@ export interface TilePipelineInitOptions {
     readonly provincesVt: SubdivisionVtBundle | null;
     readonly municipalitiesVt: SubdivisionVtBundle | null;
     readonly volcanoesVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly volcanoesSourceOverride: GeoJSON.FeatureCollection | null;
     readonly seismicZonesVtIndex: ReturnType<typeof geojsonvt> | null;
     readonly faultLinesVtIndex: ReturnType<typeof geojsonvt> | null;
     readonly cellsVtIndex: ReturnType<typeof geojsonvt> | null;
     readonly landUseVtIndex: ReturnType<typeof geojsonvt> | null;
     readonly ruralSitesVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly ruralSitesSourceOverride: GeoJSON.FeatureCollection | null;
     readonly naturalLandmarksVtIndex: ReturnType<typeof geojsonvt> | null;
+    readonly naturalLandmarksSource: GeoJSON.FeatureCollection | null;
   };
   terrainSnapshot?: TerrainCacheSnapshot;
   /** Optional lazy Religions GeoJSON collection; omit on cold load for 0 ms overhead. */

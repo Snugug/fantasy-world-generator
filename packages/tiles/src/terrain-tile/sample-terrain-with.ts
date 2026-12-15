@@ -8,6 +8,8 @@ import {
   type TerrainCacheSnapshot,
 } from './get-cached-delaunay-terrain.js';
 import {
+  buildVolcanoReliefField,
+  evaluateVolcanicReliefAtLonLat,
   findSurfaceTriangle,
   type GroundField,
   siteStartTriangles,
@@ -28,6 +30,7 @@ export function exportTerrainCacheSnapshot(state: WorldState): TerrainCacheSnaps
     totalSiteCount: terrain.totalSiteCount,
     pts: terrain.pts,
     elev: terrain.elev,
+    baseElev: terrain.baseElev,
     precip: terrain.precip,
     temp: terrain.temp,
     gradLon: terrain.gradLon,
@@ -57,6 +60,8 @@ export function hydrateTerrainCache(state: WorldState, snap: TerrainCacheSnapsho
       totalSiteCount: snap.totalSiteCount,
       pts: snap.pts,
       elev: snap.elev,
+      baseElev: snap.baseElev,
+      volcanoRelief: buildVolcanoReliefField(state),
       precip: snap.precip,
       temp: snap.temp,
       gradLon: snap.gradLon,
@@ -155,8 +160,11 @@ function sampleTerrainWith(
       // The triangle's own surface only where no real cell is near (it is not read otherwise).
       finalElev =
         near < realCellCount
-          ? smoothGroundElevation(state, cache.ground, near, qLon, qLat)
+          ? smoothGroundElevation(state, cache.ground, near, qLon, qLat, cache.baseElev)
           : surfaceElevationInTriangle(pts, elev, gradLon, gradLat, a, b, c, rawWa, rawWb, rawWc, lon, lat);
+      if (cache.volcanoRelief.specs.length > 0 && near < realCellCount) {
+        finalElev += evaluateVolcanicReliefAtLonLat(cache.volcanoRelief, qLon, qLat);
+      }
     }
     const cwa = Math.max(0, rawWa);
     const cwb = Math.max(0, rawWb);

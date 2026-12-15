@@ -21,9 +21,9 @@ import type { TectonicBoundary, TectonicPlate, Volcano } from '../tectonics.js';
 import {
   computeWorldBounds,
   decomposeAspectId,
-  DEFAULT_MAP_WIDTH_KM,
   DEFAULT_TARGET_CELL_COUNT,
   DEFAULT_TRANSPORT_TECH,
+  type LandmassTemplate,
   type MapAspectId,
   type MapFormatId,
   type MapOrientation,
@@ -31,6 +31,7 @@ import {
   type WorldGenerationOverrides,
   type WorldGenerationParams,
 } from './compute-world-bounds.js';
+import { getDefaultMapWidthKmForTemplate } from './template-map-width.js';
 
 export interface WorldMeta {
   worldSeed: number;
@@ -230,7 +231,8 @@ export function createDefaultGenerationParams(
     rotationQuarterTurns = orientation === 'portrait' ? 1 : 0;
   }
 
-  const mapWidthKm = overrides.mapWidthKm ?? DEFAULT_MAP_WIDTH_KM;
+  const template: LandmassTemplate = overrides.template ?? 'continents';
+  const mapWidthKm = overrides.mapWidthKm ?? getDefaultMapWidthKmForTemplate(template);
   const climateBand = overrides.climateBand ?? 'temperate';
   const temperatureOffsetC = overrides.temperatureOffsetC ?? 0;
 
@@ -246,7 +248,7 @@ export function createDefaultGenerationParams(
 
   return {
     targetCellCount: DEFAULT_TARGET_CELL_COUNT,
-    template: 'continents',
+    template,
     polityCount: 8,
     settlementCount: 'auto',
     seaLevelOffsetMeters: 0,

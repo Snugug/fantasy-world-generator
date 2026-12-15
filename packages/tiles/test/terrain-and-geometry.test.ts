@@ -77,8 +77,10 @@ describe('terrain surface', () => {
     const kd = getCellKdIndex(world);
     const { mesh, cells } = world;
 
+    const volcanoCells = new Set((world.volcanoes ?? []).map((v) => v.cellId));
     let testedCells = 0;
     for (let c = 0; c < mesh.cellCount && testedCells < 20; c++) {
+      if (volcanoCells.has(c)) continue;
       const h0 = cells.elevationMeters[c]!;
       if (h0 < 80 || cells.waterbodyId[c] !== -1 || mesh.cellBoundaryFlags[c] === 1) continue;
 

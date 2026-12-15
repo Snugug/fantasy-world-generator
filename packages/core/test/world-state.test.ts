@@ -10,10 +10,13 @@ import {
   CULTURE_PALETTE_RGB,
   CULTURE_STATUSES,
   DEFAULT_WORLD_TONE,
+  LANDMASS_TEMPLATES,
   LANGUAGE_KINDS,
   LANGUAGE_PALETTE,
   LANGUAGE_PALETTE_RGB,
   LANGUAGE_STATUSES,
+  MAX_MAP_WIDTH_KM,
+  MIN_MAP_WIDTH_KM,
   PIN_BIOME,
   PIN_CLIMATE,
   PIN_CULTURE,
@@ -42,6 +45,7 @@ import {
   createEmptyWorldState,
   createWorldMeta,
   deriveSubdivisionColorHex,
+  getDefaultMapWidthKmForTemplate,
   getStylesForTone,
   haversineMeters,
   isLivingCulture,
@@ -119,6 +123,33 @@ describe('map sheet shape, size and position', () => {
     const meta = createWorldMeta(2026, { formatId: 'a4', orientation: 'portrait' });
     expect(meta.params.rotationQuarterTurns).toBe(1);
     expect(meta.params.aspectPreset).toBe('a4-portrait');
+  });
+
+  it('automatically selects a realistic physical width for every landmass template', () => {
+    for (const tpl of LANDMASS_TEMPLATES) {
+      const widthKm = getDefaultMapWidthKmForTemplate(tpl);
+      expect(widthKm, tpl).toBeGreaterThanOrEqual(MIN_MAP_WIDTH_KM);
+      expect(widthKm, tpl).toBeLessThanOrEqual(MAX_MAP_WIDTH_KM);
+      const params = createDefaultGenerationParams({ template: tpl });
+      expect(params.mapWidthKm, tpl).toBe(widthKm);
+    }
+    expect(getDefaultMapWidthKmForTemplate('pangea')).toBeGreaterThan(
+      getDefaultMapWidthKmForTemplate('continents'),
+    );
+    expect(getDefaultMapWidthKmForTemplate('continents')).toBeGreaterThan(
+      getDefaultMapWidthKmForTemplate('mediterranean'),
+    );
+    expect(getDefaultMapWidthKmForTemplate('mediterranean')).toBeGreaterThan(
+      getDefaultMapWidthKmForTemplate('archipelago'),
+    );
+    expect(getDefaultMapWidthKmForTemplate('archipelago')).toBeGreaterThan(
+      getDefaultMapWidthKmForTemplate('high-island'),
+    );
+    expect(getDefaultMapWidthKmForTemplate('high-island')).toBeGreaterThan(
+      getDefaultMapWidthKmForTemplate('atoll'),
+    );
+    // Explicit override (e.g. saved worlds / rescale tests) still wins over template default.
+    expect(createDefaultGenerationParams({ template: 'atoll', mapWidthKm: 2400 }).mapWidthKm).toBe(2400);
   });
 });
 

@@ -17,6 +17,7 @@ import {
   buildTerrainFieldTile,
   createSymbolCollisionTree,
   groupRingsIntoPolygons,
+  layoutPointSymbolLayers,
   layoutTileSymbols,
   NATURAL_MARKER_CHARS,
   RANK_MARKER_CHARS,
@@ -403,5 +404,216 @@ describe('natural landmark markers and layout', () => {
     );
     expect(naturalBuf.indices.length).toBeGreaterThan(0);
     expect(hiddenRuralBuf.indices.length).toBe(0);
+  });
+
+  it('keeps volcano icons visible when a nearby settlement sits directly south and routes labels around icons', () => {
+    const atlas = buildSdfGlyphAtlas('Toro Mount Belgoroslado ');
+    const cityFeats = [
+      {
+        id: 1,
+        type: 1 as const,
+        tags: { name: 'Toro', category: 3, priority: 20.5, minZoom: 4 },
+        geometry: [[2100, 2205]] as Array<[number, number]>,
+      },
+    ];
+    const volcFeats = [
+      {
+        id: 2,
+        type: 1 as const,
+        tags: { name: 'Mount Belgoroslado', category: 31, priority: 114, minZoom: 0 },
+        geometry: [[2000, 2000]] as Array<[number, number]>,
+      },
+    ];
+
+    // At z6, Toro is ~205 tile units south of Mount Belgoroslado — previously Toro's north-placed
+    // text label overlapped Mount Belgoroslado's iconBox and erased the volcano entirely.
+    const buffers = layoutPointSymbolLayers(
+      [
+        { name: 'city-labels', features: cityFeats },
+        { name: 'volcanoes', features: volcFeats },
+      ],
+      atlas,
+      6,
+    );
+    const cityCats = new Set(column(buffers['city-labels']!, 9));
+    const volcCats = new Set(column(buffers['volcanoes']!, 9));
+    expect(cityCats.has(13)).toBe(true); // Toro icon
+    expect(cityCats.has(3)).toBe(true); // Toro label (shifted below/beside)
+    expect(volcCats.has(33)).toBe(true); // Mount Belgoroslado active volcano icon
+    expect(volcCats.has(31)).toBe(true); // Mount Belgoroslado label
+
+    // Verify Toro's text offsets shifted below its marker (positive offsetY) rather than covering the volcano north of it
+    const cityVerts = buffers['city-labels']!.vertices;
+    const textOffsetYs: number[] = [];
+    for (let i = 0; i < cityVerts.length; i += 10) {
+      if (cityVerts[i + 9] === 3) textOffsetYs.push(cityVerts[i + 3]!);
+    }
+    expect(textOffsetYs.length).toBeGreaterThan(0);
+    expect(Math.min(...textOffsetYs)).toBeGreaterThan(0);
+  });
+
+  it('places volcano labels via 4-way fallback at z5 when settlements crowd the north side', () => {
+    const atlas = buildSdfGlyphAtlas('Grodub Crater Pukhoronezh Zverod ');
+    const cityFeats = [
+      {
+        id: 1,
+        type: 1 as const,
+        tags: { name: 'Pukhoronezh', category: 1, priority: 20.4, minZoom: 4 },
+        geometry: [[1750, 1740]] as Array<[number, number]>,
+      },
+      {
+        id: 2,
+        type: 1 as const,
+        tags: { name: 'Zverod', category: 1, priority: 20.3, minZoom: 4 },
+        geometry: [[2220, 1730]] as Array<[number, number]>,
+      },
+    ];
+    const volcFeats = [
+      {
+        id: 3,
+        type: 1 as const,
+        tags: { name: 'Grodub Crater', category: 30, priority: 61, minZoom: 0 },
+        geometry: [[2000, 2000]] as Array<[number, number]>,
+      },
+    ];
+
+    const buffers = layoutPointSymbolLayers(
+      [
+        { name: 'city-labels', features: cityFeats },
+        { name: 'volcanoes', features: volcFeats },
+      ],
+      atlas,
+      5,
+    );
+    const volcCats = new Set(column(buffers['volcanoes']!, 9));
+    expect(volcCats.has(32)).toBe(true); // dormant volcano icon
+    expect(volcCats.has(30)).toBe(true); // dormant volcano label placed cleanly below/beside at z5
+  });
+
+  it('preserves zoom monotonicity so an active volcano icon does not vanish when non-capital settlements activate at z4', () => {
+    const atlas = buildSdfGlyphAtlas('Toro Mount Belgoroslado ');
+    // Simulate zoom progression from z3..z7 where Toro starts 57 tile units away at z4 and doubles each zoom.
+    for (const z of [3, 4, 5, 6, 7]) {
+      const scale = 2 ** (z - 4);
+      const cityFeats = [
+        {
+          id: 1,
+          type: 1 as const,
+          tags: { name: 'Toro', category: 3, priority: 20.5, minZoom: 4 },
+          geometry: [[2000 + Math.round(26 * scale), 2000 + Math.round(51 * scale)]] as Array<[number, number]>,
+        },
+      ];
+      const volcFeats = [
+        {
+          id: 2,
+          type: 1 as const,
+          tags: { name: 'Mount Belgoroslado', category: 31, priority: 114, minZoom: 0 },
+          geometry: [[2000, 2000]] as Array<[number, number]>,
+        },
+      ];
+      const buffers = layoutPointSymbolLayers(
+        [
+          { name: 'city-labels', features: cityFeats },
+          { name: 'volcanoes', features: volcFeats },
+        ],
+        atlas,
+        z,
+      );
+      const volcCats = new Set(column(buffers['volcanoes']!, 9));
+      expect(volcCats.has(33), `volcano icon at z=${z}`).toBe(true);
+      if (z >= 5) {
+        expect(volcCats.has(31), `volcano label at z=${z}`).toBe(true);
+      }
+    }
+  });
+
+  it('guarantees strict icon zoom monotonicity across all point layers in TilePipeline (z0..z8)', () => {
+    const world = generateWorld({
+      worldSeed: 2026,
+      template: 'continents',
+      targetCellCount: 2500,
+      polityCount: 6,
+      settlementCount: 45,
+      transportTech: { rail: false },
+    });
+    const fakeLandmarks = world.settlements.slice(0, 15).map((s, idx) => ({
+      id: `forest:${idx}`,
+      kind: 'forest' as const,
+      name: `Test Forest ${idx}`,
+      lon: s.lon + 0.08,
+      lat: s.lat + 0.06,
+      areaKm2: 7500,
+    }));
+    const pipe = new TilePipeline(world, undefined, undefined, {
+      naturalLandmarksSource: buildNaturalLandmarksGeoJsonSource(fakeLandmarks),
+    });
+
+    const tileCache = new Map<string, ReturnType<TilePipeline['getTile']>['payload']>();
+    const getTile = (z: number, x: number, y: number) => {
+      const k = `${z}/${x}/${y}`;
+      let t = tileCache.get(k);
+      if (!t) {
+        t = pipe.getTile({ z, x, y }).payload;
+        tileCache.set(k, t);
+      }
+      return t;
+    };
+
+    const hasIconAt = (layer: string, lon: number, lat: number, z: number, minCat: number, maxCat: number) => {
+      const coord = lonLatToTileXY(lon, lat, z);
+      const buf = getTile(coord.z, coord.x, coord.y).symbols[layer];
+      if (!buf) return false;
+      const n = 2 ** z;
+      const tx = (((lon + 180) / 360) * n - coord.x) * 4096;
+      const latRad = (lat * Math.PI) / 180;
+      const ty = (((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n - coord.y) * 4096;
+      const vb = buf.vertices;
+      for (let i = 0; i < vb.length; i += 40) {
+        const cat = vb[i + 9]!;
+        if (cat >= minCat && cat <= maxCat && Math.hypot(vb[i]! - tx, vb[i + 1]! - ty) < 4) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const assertMonotonic = (
+      layer: string,
+      items: ReadonlyArray<{ name: string; lon: number; lat: number }>,
+      minCat: number,
+      maxCat: number,
+    ) => {
+      const popOuts: string[] = [];
+      for (const item of items) {
+        let seen = false;
+        const trace: string[] = [];
+        for (let z = 0; z <= 8; z++) {
+          const vis = hasIconAt(layer, item.lon, item.lat, z, minCat, maxCat);
+          trace.push(vis ? String(z) : '.');
+          if (vis) seen = true;
+          else if (seen) {
+            popOuts.push(`${item.name}: ${trace.join('')}`);
+            break;
+          }
+        }
+      }
+      expect(popOuts, `${layer} icon pop-outs`).toEqual([]);
+    };
+
+    assertMonotonic('volcanoes', world.volcanoes, 32, 33);
+    assertMonotonic('city-labels', world.settlements, 11, 14);
+    assertMonotonic('natural-landmarks', fakeLandmarks, 70, 72);
+    assertMonotonic(
+      'mines-quarries',
+      (world.ruralSites ?? []).filter((s) => s.category === 'mining'),
+      50,
+      54,
+    );
+    assertMonotonic(
+      'rural-sites',
+      (world.ruralSites ?? []).filter((s) => s.category !== 'mining'),
+      50,
+      54,
+    );
   });
 });

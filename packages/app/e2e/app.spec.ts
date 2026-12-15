@@ -222,7 +222,8 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await expect(page.getByTestId('metric-elevation')).toContainText(' m');
   await expect(page.getByTestId('metric-temperature')).toContainText('°C');
   await expect(page.getByTestId('metric-precipitation')).toContainText(' mm/yr');
-  await expect(page.getByTestId('map-width-readout')).toHaveText('3,200 km');
+  await expect(page.getByTestId('map-width-readout')).toHaveText('6,400 km');
+  await expect(page.getByTestId('map-width-slider')).toHaveCount(0);
 
   await page.getByTestId('atlas-tab-units').click();
   await page.getByTestId('distance-unit-imperial').click();
@@ -235,7 +236,7 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
 
   // The map width readout lives in the Geography tab.
   await page.getByTestId('atlas-tab-geography').click();
-  await expect(page.getByTestId('map-width-readout')).toHaveText('1,988 mi');
+  await expect(page.getByTestId('map-width-readout')).toHaveText('3,977 mi');
 
   await page.getByTestId('atlas-tab-units').click();
   await page.getByTestId('distance-unit-metric').click();

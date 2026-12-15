@@ -39,10 +39,11 @@ import {
   worldStudioStoreSyncCameraFromRenderer,
   worldStudioStoreWriteSave,
 } from './world-studio-store.js';
-import type {
-  ClimateBandId,
-  LandmassTemplate,
-  MapFormatId,
+import {
+  getDefaultMapWidthKmForTemplate,
+  type ClimateBandId,
+  type LandmassTemplate,
+  type MapFormatId,
   SettlementCountParam,
   TransportTechParams,
   WorldTone,
@@ -233,6 +234,7 @@ export class WorldStudioStoreActions1 extends WorldStudioStoreState2 {
 
   setTemplate(this: WorldStudioStore, tpl: LandmassTemplate): void {
     this.template = tpl;
+    this.mapWidthKm = getDefaultMapWidthKmForTemplate(tpl);
   }
 
   setFormatId(this: WorldStudioStore, fmt: MapFormatId): void {

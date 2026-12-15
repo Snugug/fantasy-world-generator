@@ -4,7 +4,8 @@ import { extrudeVtLines, type LineGpuBuffers } from '../line-buffer.js';
 import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } from '../polygon-buffer.js';
 import { compileRiverLinesTile } from '../river-line-buffer.js';
 import { compileRiverWaterTile } from '../river-water-buffer.js';
-import { createSymbolCollisionTree, layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
+import { layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
+import { compileTilePointSymbolLayers } from './rebuild-monotonic-point-indexes.js';
 import { buildTerrainFieldTile } from '../terrain-tile.js';
 import {
   type CompiledTilePayload,
@@ -19,7 +20,6 @@ import {
 } from './static-vector-accel.js';
 import type { TilePipeline } from './tile-pipeline.js';
 import type { TileCoord } from '@fantasy-maps/core';
-import type geojsonvt from 'geojson-vt';
 
 /** `TilePipeline.getTile`. */
 export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { payload: CompiledTilePayload; transferables: ArrayBuffer[] } {
@@ -198,29 +198,9 @@ export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { pay
   symbols['country-labels'] = countryBuf;
   pushBuf(countryBuf);
 
-  const sharedPointTree = createSymbolCollisionTree();
-  const pointOrder: Array<{
-    name: string;
-    primary: ReturnType<typeof geojsonvt> | null;
-    fallback?: string;
-    requirePrimary?: boolean;
-  }> = [
-    { name: 'city-labels', primary: null, fallback: 'city-labels' },
-    { name: 'volcanoes', primary: self.volcanoesVtIndex, fallback: 'volcanoes' },
-    { name: 'waterfall-labels', primary: null, fallback: 'waterfall-labels' },
-    { name: 'natural-landmarks', primary: self.naturalLandmarksVtIndex, requirePrimary: true },
-    { name: 'mines-quarries', primary: null, fallback: 'mines-quarries' },
-    { name: 'rural-sites', primary: self.ruralSitesVtIndex, fallback: 'rural-sites' },
-  ];
-  for (const entry of pointOrder) {
-    if (entry.requirePrimary && !entry.primary) continue;
-    const buf = layoutTileSymbols(
-      self.getSourceFeatures(entry.primary, entry.fallback, coord),
-      self.glyphAtlas,
-      coord.z,
-      sharedPointTree,
-    );
-    symbols[entry.name] = buf;
+  const pointBuffers = compileTilePointSymbolLayers(self, coord);
+  for (const [name, buf] of Object.entries(pointBuffers)) {
+    symbols[name] = buf;
     pushBuf(buf);
   }
 

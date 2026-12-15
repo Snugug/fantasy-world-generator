@@ -6,7 +6,7 @@
 //! blending for ~85% of cells with mathematically identical output.
 
 use super::compute_cell_elevation_gradients::{smoothstep01, GroundField, GROUND_CANDIDATE_RINGS};
-pub use super::ground_refresh::{compute_ground_field, refresh_ground_for_dirty_cells};
+pub use super::ground_refresh::{compute_ground_field, compute_ground_field_with_elev, refresh_ground_for_dirty_cells};
 use crate::core::WorldState;
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -65,9 +65,8 @@ pub(super) fn classify_land_mode(entries: &[GroundCand]) -> u8 {
     if all_ocean { 0 } else if all_pos_land { 1 } else { 2 }
 }
 
-fn build_ground_candidates(state: &WorldState, field: &GroundField, nearest_cell: u32) -> GroundCandidates {
+fn build_ground_candidates(state: &WorldState, field: &GroundField, nearest_cell: u32, elev: &[f32]) -> GroundCandidates {
     let mesh = &state.mesh;
-    let cells = &state.cells;
     let mut stack_seen = [0u32; 96];
     let mut stack_len = 1usize;
     stack_seen[0] = nearest_cell;
@@ -119,7 +118,7 @@ fn build_ground_candidates(state: &WorldState, field: &GroundField, nearest_cell
             cx: cx as f32,
             cy: cy as f32,
             r: r as f32,
-            h0: cells.elevation_meters[c],
+            h0: elev[c],
             gx: field.grad_lon[c],
             gy: field.grad_lat[c],
             id: c_u32,
@@ -135,7 +134,17 @@ pub fn ground_candidates_of<'t>(
     nearest_cell: u32,
     table: &'t GroundCandidatesTable,
 ) -> &'t GroundCandidates {
-    table[nearest_cell as usize].get_or_init(|| build_ground_candidates(state, field, nearest_cell))
+    ground_candidates_of_with_elev(state, field, nearest_cell, table, state.cells.elevation_meters.as_slice())
+}
+
+pub fn ground_candidates_of_with_elev<'t>(
+    state: &WorldState,
+    field: &GroundField,
+    nearest_cell: u32,
+    table: &'t GroundCandidatesTable,
+    elev: &[f32],
+) -> &'t GroundCandidates {
+    table[nearest_cell as usize].get_or_init(|| build_ground_candidates(state, field, nearest_cell, elev))
 }
 
 /// Exact subset of `candidates` whose reach disks intersect the box, preserving `slack` order.

@@ -126,7 +126,7 @@ export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldR
   const base = isWorldSettings(rawBase)
     ? rawBase
     : fromVersion < 10
-      ? migrateWorldSettings(rawBase, 3)
+      ? migrateWorldSettings(rawBase, 3, { preserveMapWidth: true })
       : undefined;
   if (!base) return undefined;
   const candidate = { base, edits: stored.edits };

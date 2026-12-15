@@ -70,7 +70,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                             damp *= 0.22;
                         }
                     } else if self.plates[nb_plate_id as usize - 1].crust_kind == TectonicCrustKind::Oceanic {
-                        step_pow = min(base_pow, self.shelf_blob_power);
+                        step_pow = min(base_pow, if tpl == T::Pangea { self.line_power } else { self.shelf_blob_power });
                     }
                 }
 
@@ -83,6 +83,16 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                     let eff_clear = ellip_dist * 0.5 + edge_warp;
                     if eff_clear < 0.095 {
                         damp *= 0.20 + 0.80 * smoothstep(-0.02, 0.095, eff_clear);
+                    }
+                } else if tpl == T::Pangea {
+                    let dx_e = (self.cell_u[nb] as f64 - 0.5) * 2.0;
+                    let dy_e = (self.cell_v[nb] as f64 - 0.5) * 2.0;
+                    let ellip_dist = 1.0 - hypot2(dx_e, dy_e);
+                    let edge_warp = 0.11 * self.noise.fbm(cx * 2.4 + 2.1, cy * 2.4 - 1.7, 3)
+                        + 0.035 * self.detail_noise.fbm(cx * 6.2 - 2.9, cy * 6.2 + 3.8, 2);
+                    let eff_clear = ellip_dist * 0.5 + edge_warp;
+                    if eff_clear < 0.145 {
+                        damp *= 0.16 + 0.84 * smoothstep(0.015, 0.145, eff_clear);
                     }
                 }
 
@@ -113,7 +123,13 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             if sharp_peak {
                 h[c] = min(96.0, cur + delta) as f32;
             } else {
-                let max_shield = if tpl == T::OldWorld || tpl == T::Pangea { 49.0 } else { 47.0 };
+                let max_shield = if tpl == T::Pangea {
+                    42.0
+                } else if tpl == T::OldWorld {
+                    49.0
+                } else {
+                    47.0
+                };
                 let headroom = max(0.0, (max_shield - cur) / max_shield);
                 let eff_delta = if cur < 24.0 { delta } else { delta * (0.34 + 0.66 * headroom) };
                 h[c] = min(max_shield, cur + eff_delta * (if cur < 23.0 { 1.0 } else { max(0.14, headroom * 1.22) })) as f32;
