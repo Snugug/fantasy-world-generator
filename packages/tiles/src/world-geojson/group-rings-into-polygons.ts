@@ -3,6 +3,10 @@ import type { GeoBounds } from '@fantasy-maps/core';
 
 /** scalarB tag on open-line passing loop / intermediate refuge features in the `rails` source (mirrored in renderer default-shaders.ts). */
 export const PASSING_LOOP_SCALAR_B = -2;
+/** scalarB tag on single-track open running rail lines (2.7 m physical single track; mirrored in renderer default-shaders.ts). */
+export const SINGLE_TRACK_RAIL_SCALAR_B = -3;
+/** scalarB tag on single-track railway river bridges (2.7 m single track inside stone parapets; mirrored in renderer default-shaders.ts). */
+export const SINGLE_TRACK_BRIDGE_SCALAR_B = 6;
 
 export type Point2D = [number, number];
 

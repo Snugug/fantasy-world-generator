@@ -415,7 +415,13 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
 
   it('draws rail, train services, airships and teleportation straight after roads, in that order', () => {
     const routes = at('routes');
-    expect(ids.slice(routes + 1, routes + 5)).toEqual(['rails', 'rail-services', 'airships', 'teleportation']);
+    expect(ids.slice(routes + 1, routes + 6)).toEqual([
+      'city-rail-tracks',
+      'rails',
+      'rail-services',
+      'airships',
+      'teleportation',
+    ]);
   });
 
   it('draws the map frame straight after the coastlines', () => {
@@ -437,7 +443,8 @@ describe.each(BUILT_IN_STYLES.map((s) => [s.name, s] as const))('layer order of 
     expect(order.every((id) => ids.includes(id))).toBe(true);
     expect([...order].sort((a, b) => at(a) - at(b))).toEqual(order);
     expect(at('city-rail-ground')).toBeLessThan(at('lakes'));
-    expect(at('city-rail-tracks')).toBeLessThan(at('routes'));
+    expect(at('city-rail-tracks')).toBeGreaterThan(at('routes'));
+    expect(at('city-rail-tracks')).toBe(at('rails') - 1);
     expect(at('city-rail-details')).toBeGreaterThan(at('rails'));
     expect(at('city-rail-details')).toBeGreaterThan(at('rail-services'));
   });

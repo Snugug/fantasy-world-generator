@@ -278,7 +278,7 @@ pub fn diverge_pts(s0: f64, y0: f64, dir_s: f64, delta: f64, n: f64) -> Vec<[f64
     if total <= 0.0 {
         return vec![[s0, y0]];
     }
-    let steps = fmg_js::max(2.0, (total / 6.0).ceil());
+    let steps = fmg_js::max(4.0, (total / 3.0).ceil());
     let sign = if delta >= 0.0 { 1.0 } else { -1.0 };
     let mut i = 0.0;
     while i <= steps {

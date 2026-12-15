@@ -151,9 +151,8 @@ void main() {
     stroke.a = 0.95;
     aa = mix(1.0 - smoothstep(0.86, 1.0, absY), stripeAA, asStripe);
   } else if (isRail && v_tunnel.x > 0.5 && v_tunnel.x < 4.5) {
-    // Railway tunnel: the track continues as a lighter dashed line through the hill, with a
-    // solid tick across the line at each portal (code = 1 + start portal + 2 * end portal).
-    // The vertex shader widens tunnel quads 1.8x, so absY 0.34 is the open track's half width.
+    // Railway tunnel: drawn in Pass 6 (or single-pass fallback) so ballast/sleeper passes skip it.
+    if (u_roadPass > 3.5 && u_roadPass < 5.5) discard;
     vec3 railDark = stroke.rgb;
     vec3 railLight = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.98, 0.99, 1.0);
     float code = floor(v_tunnel.x + 0.5) - 1.0;
@@ -178,35 +177,46 @@ void main() {
     stroke.rgb = mix(stroke.rgb, railDark, clamp(portalTick, 0.0, 1.0));
     aa = tunnelMask;
   } else if (isRail) {
-    // High-contrast double-track + wide perpendicular sleeper cross-ties (╫—╫—╫)
+    // Synchronized 3-pass physical railway compositing:
+    //   u_roadPass == 4.0 -> Pass 1: bridge decks + continuous fused ballast bed
+    //   u_roadPass == 5.0 -> Pass 2: cross-ties / sleepers (never overdrawing steel rails)
+    //   u_roadPass == 6.0 -> Pass 3: continuous steel running rails
+    bool railPassBallast = u_roadPass > 3.5 && u_roadPass < 4.5;
+    bool railPassSleepers = u_roadPass > 4.5 && u_roadPass < 5.5;
+    bool railPassRails = u_roadPass > 5.5;
+    bool isRailBridge = v_tunnel.x > 4.5;
+    bool isPassingLoop = v_tunnel.x > -2.5 && v_tunnel.x < -1.5;
+    bool isSingleOpen = v_tunnel.x < -2.5 || v_tunnel.x > 5.5;
+
     vec3 railDark = stroke.rgb;
+    vec3 railSleeper = mix(railDark, vec3(0.32, 0.29, 0.26), 0.34);
     vec3 railLight = u_accentColor.a > 0.001 ? u_accentColor.rgb : vec3(0.98, 0.99, 1.0);
 
-    float spineMask = 1.0 - smoothstep(0.62 - aaY, 0.62 + aaY, absY);
-    float innerBed = 1.0 - smoothstep(0.22 - aaY, 0.22 + aaY, absY);
-    float twinRail = (1.0 - innerBed) * (1.0 - smoothstep(0.48 - aaY, 0.48 + aaY, absY));
+    // Rescale bridge cross-section by 1.38x (matching vertex widening) so track gauge stays 1:1 invariant.
+    float trackAbsY = isRailBridge ? absY * 1.38 : absY;
+    float trackHalfW = isRailBridge ? v_lineMetrics.y / 1.38 : v_lineMetrics.y;
+    float trackAaY = clamp(0.70 / max(trackHalfW, 1.5), 0.003, 0.12);
+
+    float spineMask = 1.0 - smoothstep(0.62 - trackAaY, 0.62 + trackAaY, trackAbsY);
+    float innerBed = 1.0 - smoothstep(0.22 - trackAaY, 0.22 + trackAaY, trackAbsY);
+    float twinRail = (1.0 - innerBed) * (1.0 - smoothstep(0.48 - trackAaY, 0.48 + trackAaY, trackAbsY));
 
     float tieDistPx = abs(mod(sPx, 10.5) - 5.25);
-    float tieWidthPx = 2.2;
-    float tieCoreHalf = tieWidthPx * 0.5;
-    float tieCaseHalf = tieCoreHalf + 0.6;
+    float tieCoreHalf = 1.1;
+    float tieCaseHalf = 1.7;
     float crosstie = (1.0 - smoothstep(tieCoreHalf - 0.40, tieCoreHalf + 0.40, tieDistPx))
-      * (1.0 - smoothstep(0.90 - aaY, 0.90 + aaY, absY));
+      * (1.0 - smoothstep(0.90 - trackAaY, 0.90 + trackAaY, trackAbsY));
     float tieMask = (1.0 - smoothstep(tieCaseHalf - 0.40, tieCaseHalf + 0.40, tieDistPx))
-      * (1.0 - smoothstep(0.96 - aaY, 0.96 + aaY, absY));
+      * (1.0 - smoothstep(0.96 - trackAaY, 0.96 + trackAaY, trackAbsY));
 
-    float railMask = max(spineMask, tieMask);
-    float darkFactor = clamp(max(twinRail * spineMask, crosstie), 0.0, 1.0);
-    stroke.rgb = mix(railLight, railDark, darkFactor);
-    aa = railMask;
-    // From city approach zoom (v_tunnel.y = 1.0) the line is its two running tracks at true physical
-    // spacing, resolving seamlessly from a tight double-track line to individual rails & sleepers as you zoom in.
+    float bedMask = max(spineMask, tieMask);
+    float tieVal = crosstie;
+    float railVal = twinRail * spineMask;
     float twoTracks = v_tunnel.y;
-    // Single-track passing loops & intermediate refuges (v_tunnel.x < -1.5) render as one physical track
-    // with twin rails & sleepers matching station tracks (city-shaders.ts lineKind 7).
-    if (v_tunnel.x < -1.5) {
-      float t = absY;
-      float trHalfPx = v_lineMetrics.y;
+
+    if (isPassingLoop || isSingleOpen) {
+      float t = trackAbsY;
+      float trHalfPx = trackHalfW;
       float detail = smoothstep(1.1, 1.8, trHalfPx);
       float aaR = clamp(0.6 / max(trHalfPx, 0.5), 0.02, 0.4);
       float railHalf = max(0.13, 0.6 / max(trHalfPx, 0.5));
@@ -217,19 +227,17 @@ void main() {
       float tieHalf = max(0.85, tiePeriod * 0.16);
       float tieD = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
       float tie1 = (1.0 - smoothstep(tieHalf - 0.45, tieHalf + 0.45, tieD)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, t));
-      float dark1 = clamp(max(rails1, tie1), 0.0, 1.0);
       float bed1 = 1.0 - smoothstep(1.0 - aaR, 1.0 + aaR, t);
-      stroke.rgb = mix(railLight, railDark, dark1);
-      aa = bed1;
+      float split1 = isPassingLoop ? 1.0 : smoothstep(1.6, 2.6, trHalfPx) * step(0.5, twoTracks);
+      bedMask = mix(bedMask, bed1, split1);
+      tieVal = mix(tieVal, tie1, split1);
+      railVal = mix(railVal, rails1, split1);
     } else {
-      // Smoothly morph from the overview ladder symbol into two individual physical running tracks
-      // only as the physical half-width (v_lineMetrics.y) widens past 2.15 px (~z15.2..z16.0),
-      // eliminating the abrupt visual snap at z11 while preserving true 1:1 twin tracks at street zoom.
-      float splitBlend = smoothstep(2.15, 3.6, v_lineMetrics.y) * step(0.5, twoTracks);
+      float splitBlend = smoothstep(2.15, 3.6, trackHalfW) * step(0.5, twoTracks);
       if (splitBlend > 0.001) {
         float halfM = OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M;
-        float t = abs(absY * halfM - OPEN_TRACK_CENTRE_M) / OPEN_TRACK_HALF_M;
-        float trHalfPx = v_lineMetrics.y * (OPEN_TRACK_HALF_M / halfM);
+        float t = abs(trackAbsY * halfM - OPEN_TRACK_CENTRE_M) / OPEN_TRACK_HALF_M;
+        float trHalfPx = trackHalfW * (OPEN_TRACK_HALF_M / halfM);
         float detail = smoothstep(1.1, 1.8, trHalfPx);
         float aaR = clamp(0.6 / max(trHalfPx, 0.5), 0.02, 0.4);
         float railHalf = max(0.13, 0.6 / max(trHalfPx, 0.5));
@@ -240,23 +248,47 @@ void main() {
         float tieHalf = max(0.85, tiePeriod * 0.16);
         float tieD = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
         float tie2 = (1.0 - smoothstep(tieHalf - 0.45, tieHalf + 0.45, tieD)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, t));
-        float dark2 = clamp(max(rails2, tie2), 0.0, 1.0);
         float bed2 = 1.0 - smoothstep(1.0 - aaR, 1.0 + aaR, t);
-        vec3 col2 = mix(railLight, railDark, dark2);
-        stroke.rgb = mix(stroke.rgb, col2, splitBlend);
-        aa = mix(aa, bed2, splitBlend);
+        bedMask = mix(bedMask, bed2, splitBlend);
+        tieVal = mix(tieVal, tie2, splitBlend);
+        railVal = mix(railVal, rails2, splitBlend);
       }
     }
-    if (v_tunnel.x > 4.5) {
-      // World railway river bridge (scalarB == 5): dark stone parapets + pale coping framing track deck.
-      vec3 parapet = vec3(0.14, 0.10, 0.07);
-      vec3 coping = vec3(0.86, 0.83, 0.76);
-      float trackIn = 1.0 - smoothstep(0.68 - aaY, 0.68 + aaY, absY);
-      float copingIn = 1.0 - smoothstep(0.79 - aaY, 0.79 + aaY, absY);
-      float deckMask = 1.0 - smoothstep(0.95 - aaY, 1.0, absY);
-      vec3 bridgeCol = mix(parapet, coping, copingIn);
-      stroke.rgb = mix(bridgeCol, stroke.rgb, trackIn);
-      aa = max(aa * trackIn, deckMask);
+
+    float bridgeTrackIn = isRailBridge ? (1.0 - smoothstep(0.73 - aaY, 0.73 + aaY, absY)) : 1.0;
+    if (railPassBallast) {
+      if (isRailBridge) {
+        vec3 parapet = vec3(0.14, 0.10, 0.07);
+        vec3 coping = vec3(0.86, 0.83, 0.76);
+        float copingIn = 1.0 - smoothstep(0.81 - aaY, 0.81 + aaY, absY);
+        float deckMask = 1.0 - smoothstep(0.95 - aaY, 1.0, absY);
+        vec3 bridgeCol = mix(parapet, coping, copingIn);
+        stroke.rgb = mix(bridgeCol, railLight, bridgeTrackIn * bedMask);
+        aa = max(bedMask * bridgeTrackIn, deckMask);
+      } else {
+        stroke.rgb = railLight;
+        aa = bedMask;
+      }
+    } else if (railPassSleepers) {
+      stroke.rgb = railSleeper;
+      aa = tieVal * bridgeTrackIn * 0.92;
+    } else if (railPassRails) {
+      stroke.rgb = railDark;
+      aa = railVal * bridgeTrackIn;
+    } else {
+      vec3 trackCol = mix(mix(railLight, railSleeper, tieVal), railDark, railVal);
+      if (isRailBridge) {
+        vec3 parapet = vec3(0.14, 0.10, 0.07);
+        vec3 coping = vec3(0.86, 0.83, 0.76);
+        float copingIn = 1.0 - smoothstep(0.81 - aaY, 0.81 + aaY, absY);
+        float deckMask = 1.0 - smoothstep(0.95 - aaY, 1.0, absY);
+        vec3 bridgeCol = mix(parapet, coping, copingIn);
+        stroke.rgb = mix(bridgeCol, trackCol, bridgeTrackIn);
+        aa = max(bedMask * bridgeTrackIn, deckMask);
+      } else {
+        stroke.rgb = trackCol;
+        aa = bedMask;
+      }
     }
     if (aa < 0.02) discard;
 `;

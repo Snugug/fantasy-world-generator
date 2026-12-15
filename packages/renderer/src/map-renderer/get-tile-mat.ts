@@ -3,6 +3,7 @@ import { AUX_CLEAR_ZERO, type GpuTileEntry } from './extract-symbol-boxes.js';
 import type { MapRendererRenderFrameArgs } from './map-renderer-render-frame-args.js';
 import { mapRendererEnsureLayerProgram, mapRendererEnsurePostProgram } from './map-renderer-patch-tile-layers.js';
 import { mapRendererResolveMrtFramebuffer } from './mrt-framebuffer.js';
+import { isRailCompositeLayer, renderRailLayerGroup } from './render-rail-group.js';
 import type { TileCoord } from '@fantasy-maps/core';
 
 export interface PreparedSlot {
@@ -106,7 +107,19 @@ export function mapRendererRenderFrameGetTileMat(args: MapRendererRenderFrameArg
     (512 * 2 ** self.camera.zoom) / (2 * Math.PI * self.planetRadiusMeters * cosLat);
   const scissorCap = gl.SCISSOR_TEST ?? 0x0c11;
   let highlightDrawn = false;
-  for (const layer of self.style.layers) {
+  for (let layerIdx = 0; layerIdx < self.style.layers.length; layerIdx++) {
+    const layer = self.style.layers[layerIdx]!;
+    if (isRailCompositeLayer(layer)) {
+      const group = [layer];
+      while (
+        layerIdx + 1 < self.style.layers.length &&
+        isRailCompositeLayer(self.style.layers[layerIdx + 1]!)
+      ) {
+        group.push(self.style.layers[++layerIdx]!);
+      }
+      renderRailLayerGroup(self, group, resolvedSlots, nowMs, dpr, pxPerMeter, scissorCap);
+      continue;
+    }
     if (layer.visible === false) continue;
     if (layer.minZoom !== undefined && self.camera.zoom < layer.minZoom) continue;
     if (layer.maxZoom !== undefined && self.camera.zoom > layer.maxZoom) continue;

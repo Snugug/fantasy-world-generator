@@ -215,9 +215,9 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
 
         const dirDot = hasPrev && hasNext ? dpX * dnX + dpY * dnY : 1;
         const minSegLen = Math.min(lenPrev, lenNext);
-        // Apply fold-free bevel / 2-segment round joins to ALL polyline layers whenever turning > 25 deg
-        // (or on dense fractal segments < 12 tu where sharp miters would fold into bowtie quads!).
-        if (hasPrev && hasNext && (dirDot < 0.906 || (minSegLen < 12 && dirDot < 0.995))) {
+        // Apply fold-free bevel / 2-segment round joins whenever turning > 25 deg
+        // (or on dense fractal segments < 12 tu turning > 15 deg where sharp miters would fold).
+        if (hasPrev && hasNext && (dirDot < 0.906 || (minSegLen < 12 && dirDot < 0.966))) {
           const n1x = -dpY;
           const n1y = dpX;
           const n2x = -dnY;
@@ -236,7 +236,7 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
           // On short segments (e.g. dense fractal lake rings at z8..z9) or acute reversals,
           // disconnect incoming/outgoing quads at perpendicular normals with a center-anchored round
           // fan so extruded triangles can NEVER invert into bowties at any line width.
-          const useCenterBevel = minSegLen < 16 || dirDot <= -0.25;
+          const useCenterBevel = (minSegLen < 16 && dirDot < 0.94) || dirDot <= -0.25;
 
           if (useCenterBevel) {
             const vL1 = emitVertex(cx, cy, -n1x, -n1y, distAlong, -1, vertexScalarA, vertexScalarB);

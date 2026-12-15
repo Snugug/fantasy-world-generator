@@ -5,6 +5,7 @@ import type { MacroTransitSource } from './clip-polyline-outside-convex.js';
 import { clipPolylineToRectWithDistances } from './clip-polyline-to-rect.js';
 import { STATION_THROUGH_SCALAR_B } from './split-at-throat.js';
 import { RAIL_BRIDGE_SCALAR_B } from './tag-warped-rail-bridges.js';
+import { SINGLE_TRACK_BRIDGE_SCALAR_B, SINGLE_TRACK_RAIL_SCALAR_B } from '../world-geojson/group-rings-into-polygons.js';
 
 /**
  * Common physical phase wrap period (meters) shared by rail sleepers (1.62 m x 40) and physical
@@ -149,10 +150,17 @@ export function emitClippedMacroRuns(
   if (bridgeRuns.length > 0) {
     const clippedBridges = clipRunsToTileWithPhase(bridgeRuns, clipMin, clipMax, phaseWrap);
     if (clippedBridges.geometry.length > 0) {
+      const isSingleTrack =
+        Number(tags.scalarB ?? 0) === SINGLE_TRACK_RAIL_SCALAR_B || Number(tags.singleTrack ?? 0) === 1;
       out.push({
         id: featureId,
         type: 2,
-        tags: { ...tags, scalarB: RAIL_BRIDGE_SCALAR_B, bridge: 1, runStartDists: clippedBridges.runStartDists },
+        tags: {
+          ...tags,
+          scalarB: isSingleTrack ? SINGLE_TRACK_BRIDGE_SCALAR_B : RAIL_BRIDGE_SCALAR_B,
+          bridge: 1,
+          runStartDists: clippedBridges.runStartDists,
+        },
         geometry: clippedBridges.geometry,
       });
     }

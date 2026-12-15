@@ -122,26 +122,32 @@ void main() {
     if (svcThrough > 0.5) visibility *= 1.0 - stripe;
     if (svcCopy > 1.5) visibility *= stripe * trackSplit;
   } else if (isRail) {
-    bool isPassingLoop = a_meta.w < -1.5;
+    bool isPassingLoop = a_meta.w > -2.5 && a_meta.w < -1.5;
+    bool isSingleTrack = a_meta.w < -2.5 || a_meta.w > 5.5;
+    bool isStationThrough = a_meta.w > -1.5 && a_meta.w < -0.5;
     if (isPassingLoop) {
       // Open-line passing loop or intermediate refuge siding: single 2.7 m track shown from track-detail zoom.
       float physSinglePx = u_pxPerMeter > 0.0 ? max(2.0 * OPEN_TRACK_HALF_M * u_pxPerMeter, 1.4) : 1.4;
       desiredWidthPx = physSinglePx;
       visibility = u_pxPerMeter > 0.0 ? stationTracksShown(u_pxPerMeter) : 0.0;
     } else {
-      // Bold at macro overview (<= z6.5) for distance legibility, smoothly converging into true 1:1 street scale.
+      // Bold at macro overview (<= z6.5) for distance legibility, smoothly converging into true 1:1 street scale
+      // (single 2.7 m track for single-track lines, 6.1 m twin tracks for double-track lines).
       float railLowBoost = mix(1.25, 1.0, smoothstep(5.5, 8.2, u_zoom));
-      desiredWidthPx = max(u_lineWidthPx * 0.92, 3.3) * railLowBoost;
+      desiredWidthPx = max(u_lineWidthPx * (isSingleTrack ? 0.80 : 0.92), isSingleTrack ? 2.8 : 3.3) * railLowBoost;
       if (u_pxPerMeter > 0.0) {
-        float railFloorPx = mix(3.75, 4.0, smoothstep(8.0, 14.5, u_zoom));
-        float physDoublePx = max(2.0 * (OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M) * u_pxPerMeter, railFloorPx);
-        desiredWidthPx = mix(desiredWidthPx, physDoublePx, smoothstep(7.5, 9.5, u_zoom));
+        float railFloorPx = isSingleTrack
+          ? mix(2.9, 3.0, smoothstep(8.0, 14.5, u_zoom))
+          : mix(3.75, 4.0, smoothstep(8.0, 14.5, u_zoom));
+        float physTrackM = isSingleTrack ? (2.0 * OPEN_TRACK_HALF_M) : (2.0 * (OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M));
+        float physRailPx = max(physTrackM * u_pxPerMeter, railFloorPx);
+        desiredWidthPx = mix(desiredWidthPx, physRailPx, smoothstep(7.5, 9.5, u_zoom));
       }
-      // Tunnel pieces (1..4) get a wider quad for portal ticks; rail bridges (> 4.5) widen for deck & parapets.
+      // Tunnel pieces (1..4) get a wider quad for portal ticks; rail bridges (5 double / 6 single) widen for deck & parapets.
       if (a_meta.w > 0.5 && a_meta.w < 4.5) desiredWidthPx *= 1.8;
       else if (a_meta.w > 4.5) desiredWidthPx *= 1.38;
       // The running line between a station's throat ends gives way cleanly to the station's own tracks
-      if (a_meta.w < -0.5) visibility = 1.0 - stationTracksShown(u_pxPerMeter);
+      if (isStationThrough) visibility = 1.0 - stationTracksShown(u_pxPerMeter);
     }
   } else if (isAirship) {
     desiredWidthPx = max(u_lineWidthPx, 3.8) * pow(1.25, clamp(u_zoom - 4.5, -1.0, 5.5));

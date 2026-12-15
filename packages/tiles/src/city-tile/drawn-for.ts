@@ -26,6 +26,7 @@ import {
 } from './rail-river-guard.js';
 import { splitAtThroat, subdivideAboutStation } from './split-at-throat.js';
 import { tagWarpedRailBridges } from './tag-warped-rail-bridges.js';
+import { SINGLE_TRACK_RAIL_SCALAR_B } from '../world-geojson/group-rings-into-polygons.js';
 
 /** Part of `compileCityAdjustedMacroLines`: `out`, `drawnFor`, `serviceTags`. */
 export function cityAdjustedMacroLinesDrawnFor(
@@ -299,8 +300,12 @@ export function cityAdjustedMacroLinesDrawnFor(
 
     // Clip final runs cleanly to the width-aware tile buffer [clipMin, clipMax] with continuous phase.
     // For post-warp open `rails` inside city influence, split river/estuary crossings into scalarB = 5 bridge decks.
+    const railScalarB = Number(f.tags.scalarB ?? 0);
     const shouldTagRailBridges =
-      source === 'rails' && !isTunnel && Number(f.tags.scalarB ?? 0) === 0 && runs.length > 0;
+      source === 'rails' &&
+      !isTunnel &&
+      (railScalarB === 0 || railScalarB === SINGLE_TRACK_RAIL_SCALAR_B) &&
+      runs.length > 0;
     const { plainRuns, bridgeRuns } = shouldTagRailBridges
       ? tagWarpedRailBridges(runs, activeCities, state)
       : { plainRuns: runs, bridgeRuns: [] as Pt2[][] };

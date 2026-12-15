@@ -103,6 +103,9 @@ export const LEVEL_CROSSING_LINE_KIND = { arterial: 30, secondary: 31, alley: 32
 
 export const CROSSING_RAILS_LINE_KIND = 34;
 
+/** City line kind of a dead-end railway buffer stop crossbar (renderer city-line-fragment-glsl.ts). */
+export const BUFFER_STOP_LINE_KIND = 40;
+
 /** A bridge's line is this much wider than its deck: the shadow it casts beside it. */
 export const RAIL_BRIDGE_SHADOW_SCALE = 1.25;
 

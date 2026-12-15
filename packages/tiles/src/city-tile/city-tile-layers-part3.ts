@@ -4,7 +4,7 @@ import { clipRunsToTileWithPhase } from './clip-runs-with-phase.js';
 import type { CompileCityTileLayersArgs } from './compile-city-tile-layers-args.js';
 import type { CityTileLayersPushClippedPoly } from './push-clipped-poly.js';
 import type { CityTileLayersRuralCandidates } from './rural-candidates.js';
-import { RAIL_BRIDGE_DECK_LINE_KIND } from './split-at-throat.js';
+import { BUFFER_STOP_LINE_KIND, RAIL_BRIDGE_DECK_LINE_KIND } from './split-at-throat.js';
 import { CITY_LINE_KIND, CITY_POLY_ROLE, degToRad, lonLatToTileLocal, type RealizedRuralSiteGeometry } from '@fantasy-maps/core';
 
 /** Part of `compileCityTileLayers`: Set-up. */
@@ -221,13 +221,11 @@ export function cityTileLayersCityTileLayersPart3(
         lineKindPriority(Number(b.tags?.scalarB ?? 0)),
     );
   }
-  // Ensure railway bridge stone decks render cleanly beneath the tracks they carry.
+  // Ensure railway bridge stone decks render beneath tracks, and dead-end buffer stops render last.
   if (railTrackFeats.length > 1) {
-    railTrackFeats.sort((a, b) => {
-      const ka = Number(a.tags?.scalarB ?? 0) === RAIL_BRIDGE_DECK_LINE_KIND ? 0 : 1;
-      const kb = Number(b.tags?.scalarB ?? 0) === RAIL_BRIDGE_DECK_LINE_KIND ? 0 : 1;
-      return ka - kb;
-    });
+    const railOrder = (k: number): number =>
+      k === RAIL_BRIDGE_DECK_LINE_KIND ? 0 : k === BUFFER_STOP_LINE_KIND ? 2 : 1;
+    railTrackFeats.sort((a, b) => railOrder(Number(a.tags?.scalarB ?? 0)) - railOrder(Number(b.tags?.scalarB ?? 0)));
   }
 }
 

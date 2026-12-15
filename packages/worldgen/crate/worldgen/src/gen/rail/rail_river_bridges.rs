@@ -8,6 +8,7 @@ use super::rail_bridge_spans::{
     spans_to_seg_flags, StretchKey,
 };
 use super::rail_curve_fairing::fair_macro_rail_curves;
+use super::rail_junction_fillet::fillet_rail_junction_turnouts;
 use rustc_hash::FxHashMap;
 use super::rail_hydro_deflect::{
     collapse_same_bank_meanders, deflect_ocean_and_lake_grazes, push_pt_tun, subdivide_wet_neighborhoods,
@@ -332,4 +333,5 @@ pub(crate) fn sanitize_and_bridge_rail_routes(state: &WorldState, routes: &mut [
             });
         apply_sanitized_route_output(route, &raw_pts, &out_pts, &out_tun, &out_br);
     }
+    fillet_rail_junction_turnouts(routes, &idx, &dry_idx, &lake_idx, r);
 }

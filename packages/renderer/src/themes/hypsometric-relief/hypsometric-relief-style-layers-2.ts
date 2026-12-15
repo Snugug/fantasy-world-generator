@@ -55,7 +55,6 @@ const HYPSOMETRIC_RELIEF_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> =
     },
   },
   createCityStreetsLayer(2),
-  createCityRailTracksLayer(2),
   {
     id: 'routes',
     source: 'routes',
@@ -71,6 +70,7 @@ const HYPSOMETRIC_RELIEF_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> =
       u_dashPeriod: 0,
     },
   },
+  createCityRailTracksLayer(2),
   {
     id: 'rails',
     source: 'rails',

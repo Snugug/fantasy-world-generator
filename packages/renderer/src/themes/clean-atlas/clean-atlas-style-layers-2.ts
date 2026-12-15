@@ -58,7 +58,6 @@ const CLEAN_ATLAS_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
     },
   },
   createCityStreetsLayer(0),
-  createCityRailTracksLayer(0),
   {
     id: 'routes',
     source: 'routes',
@@ -74,6 +73,7 @@ const CLEAN_ATLAS_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
       u_dashPeriod: 0,
     },
   },
+  createCityRailTracksLayer(0),
   {
     id: 'rails',
     source: 'rails',

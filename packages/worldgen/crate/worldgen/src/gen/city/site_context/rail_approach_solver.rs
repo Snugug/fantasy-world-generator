@@ -9,13 +9,13 @@ use super::rail_approach_helpers::{
     append_straight_lead, corridor_bank_info, cum_arc, points_same_bank, route_local_from_station,
     sample_at_arc, splice_wrong_bank,
 };
+use super::rail_approach_junctions::{finalize_merged_approach, solve_converging_approach};
 use crate::core::{CityRailApproach, CityTransitRailApproaches, RailThroatEnd, RailThroatEnds};
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::station_layout::station_calls::end_of;
 use crate::gen::city::station_layout::StationEnd;
 use crate::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index;
 use rustc_hash::FxHashMap;
-use std::cmp::Ordering;
 
 const THROAT_LEAD_M: f64 = 40.0;
 
@@ -153,69 +153,36 @@ pub(crate) fn solve_city_rail_approaches(
                     solved_by_idx.insert(idx, (app, trunk_splice_s));
                     continue;
                 }
-                let t_cum = cum_arc(&trunk_app.pts);
-                let t_tot = *t_cum.last().unwrap_or(&1.0);
                 let base_frac = (1.0 - (j_arc / trunk_splice_s.max(1.0))).clamp(0.08, 0.82);
                 let base_b_s = (j_arc + 460.0).max(min_r_hub).max(min_dry_s.unwrap_or(0.0)).min(max_s);
-                let mut b_best: Option<(Vec<Pt>, Pt, f64, usize, usize, f64)> = None;
-                for &frac in &[base_frac, (base_frac * 0.52).max(0.06)] {
-                    let target_s = t_tot * frac;
-                    let j_idx = t_cum
-                        .iter()
-                        .enumerate()
-                        .min_by(|a, b| (a.1 - target_s).abs().partial_cmp(&(b.1 - target_s).abs()).unwrap_or(Ordering::Equal))
-                        .map(|(i, _)| i.clamp(1, trunk_app.pts.len().saturating_sub(2)))
-                        .unwrap_or(1);
-                    let j_prime = trunk_app.pts[j_idx];
-                    let jp_next = trunk_app.pts[(j_idx + 1).min(trunk_app.pts.len() - 1)];
-                    let jdx = jp_next[0] - j_prime[0];
-                    let jdy = jp_next[1] - j_prime[1];
-                    let jl = jdx.hypot(jdy).max(1e-6);
-                    let t_j = [jdx / jl, jdy / jl];
-                    for &delta in &[0.0_f64, 280.0, 620.0, 1_040.0, 1_560.0] {
-                        let b_s = (base_b_s + delta).clamp(j_arc + 220.0, max_s);
-                        let (sp_pt, sp_t, sp_seg) = sample_at_arc(&ent.pts, &ent.cum, b_s);
-                        let same_bank = sb_comp.is_some()
-                            || points_same_bank(&b.q, sp_pt, j_prime, &ent.pts[j_raw_idx..=(sp_seg + 1).min(ent.pts.len() - 1)]);
-                        let obs = make_obs(same_bank);
-                        let (curve, _) = solve_smooth_dry_approach(sp_pt, sp_t, j_prime, t_j, &obs);
-                        let mut chk = Vec::with_capacity(curve.len() + 2);
-                        if sp_seg + 1 < ent.pts.len() {
-                            chk.push(ent.pts[sp_seg + 1]);
-                        }
-                        chk.extend_from_slice(&curve);
-                        if j_idx + 1 < trunk_app.pts.len() {
-                            chk.push(trunk_app.pts[j_idx + 1]);
-                        }
-                        let (_, mut cost) = evaluate_curve_tiered_cost(&chk, &obs);
-                        if splice_wrong_bank(&b.q, sp_pt, sb_comp) || min_dry_s.is_some_and(|ds| b_s + 5.0 < ds) {
-                            cost += 15_000_000.0;
-                        }
-                        if is_sharp_raw_neighborhood(&ent.pts, sp_seg) {
-                            cost += 2_500.0;
-                        }
-                        if b_best.as_ref().is_none_or(|(_, _, _, _, _, bc)| cost < *bc) {
-                            b_best = Some((curve, sp_pt, b_s, sp_seg, j_idx, cost));
-                        }
-                    }
-                    if b_best.as_ref().is_some_and(|(_, _, _, _, _, bc)| *bc < 45_000.0) {
-                        break;
-                    }
+                if let Some(best) = solve_converging_approach(
+                    &b.q, &make_obs, &ent.pts, &ent.cum, &trunk_app,
+                    &[base_frac, (base_frac * 0.52).max(0.06), (base_frac * 1.25).min(0.88)],
+                    base_b_s, j_arc + 220.0, max_s, j_raw_idx, sb_comp, min_dry_s,
+                ) {
+                    let (app, sp_s, sp_seg) = finalize_merged_approach(ent.route_id, ent.end, ent.pts[j_raw_idx], &trunk_app, best);
+                    deflected_corridors.push(stitch_deflected(&ent.pts, sp_seg, &app.pts));
+                    solved_by_idx.insert(idx, (app, sp_s));
+                    continue;
                 }
-                let (mut curve, sp_pt, b_splice_s, sp_seg, j_idx, _) = b_best.unwrap();
-                let j_out_idx = curve.len().saturating_sub(1);
-                curve.extend_from_slice(&trunk_app.pts[j_idx + 1..]);
-                let app = CityRailApproach {
-                    route_id: ent.route_id,
-                    end: ent.end,
-                    splice_meters: sp_pt,
-                    station_end_meters: ent.pts[j_raw_idx],
-                    pts: curve,
-                    junction_idx: Some(j_out_idx as u32),
-                };
-                deflected_corridors.push(stitch_deflected(&ent.pts, sp_seg, &app.pts));
-                solved_by_idx.insert(idx, (app, b_splice_s));
-                continue;
+            }
+        } else if let Some(same_end_trunk_i) = (0..idx).find(|&pi| {
+            entries[pi].end == ent.end && solved_by_idx.get(&pi).is_some_and(|(a, _)| a.junction_idx.is_none())
+        }) {
+            // Secondary route entering the same station end: try merging tangentially onto the primary
+            // trunk approach outside the throat so only one double-track line enters `throat_pt`.
+            let (trunk_app, _) = solved_by_idx.get(&same_end_trunk_i).cloned().unwrap();
+            let base_b_s = (min_r_hub + 220.0).max(min_dry_s.unwrap_or(0.0)).min(max_s);
+            if let Some(best) = solve_converging_approach(
+                &b.q, &make_obs, &ent.pts, &ent.cum, &trunk_app,
+                &[0.55, 0.35, 0.75], base_b_s, 260.0, max_s, 0, sb_comp, min_dry_s,
+            ) {
+                if !best.crossed_trunk && best.blocked == 0 && best.min_radius_m >= 135.0 && best.cost < 55_000.0 {
+                    let (app, sp_s, sp_seg) = finalize_merged_approach(ent.route_id, ent.end, ent.pts[0], &trunk_app, best);
+                    deflected_corridors.push(stitch_deflected(&ent.pts, sp_seg, &app.pts));
+                    solved_by_idx.insert(idx, (app, sp_s));
+                    continue;
+                }
             }
         }
 

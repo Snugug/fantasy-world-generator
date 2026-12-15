@@ -59,6 +59,9 @@ void main() {
   } else if (lineKind == 39) {
     // Unpaved rural dirt track / cart lane through countryside sites (matches incoming trail/cart road)
     desiredWidthPx = max(physWidthPx, mix(0.65, 1.5, smoothstep(8.5, 15.0, u_zoom)));
+  } else if (lineKind == 40) {
+    // Dead-end railway buffer stop beam: pure physical scale, fading in smoothly at street zoom.
+    desiredWidthPx = physWidthPx;
   }
 
   float minRasterPx = 1.15 / max(u_pixelRatio, 1.0);

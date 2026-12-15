@@ -1,7 +1,14 @@
 import type { BuildWorldGeoJsonSourcesArgs } from './build-world-geo-json-sources-args.js';
-import { clamp, flatCoordsToLine, markSegmentSeen, PASSING_LOOP_SCALAR_B, type Point2D } from './group-rings-into-polygons.js';
+import {
+  flatCoordsToLine,
+  markSegmentSeen,
+  SINGLE_TRACK_BRIDGE_SCALAR_B,
+  SINGLE_TRACK_RAIL_SCALAR_B,
+  type Point2D,
+} from './group-rings-into-polygons.js';
 import type { WorldGeoJsonSourcesLandSeaRiverRoutes } from './land-sea-river-routes.js';
-import { goodsTrainLengthFor, railStretchCapacities, VICTORIAN_RAIL_PARAMS } from '@fantasy-maps/core';
+import { appendRailPassingLoops } from './rail-passing-loops.js';
+import { railStretchCapacities } from '@fantasy-maps/core';
 
 /** Part of `buildWorldGeoJsonSources`: `seenRailSegments`, `railFeatures`, `railServiceFeatures`, `BRANCH_LEFT_SLOT_SIGN`. */
 export function worldGeoJsonSourcesRailServiceFeatures(
@@ -105,10 +112,15 @@ export function worldGeoJsonSourcesRailServiceFeatures(
     }
     return false;
   };
-  for (const r of state.routes) {
-    if (r.medium !== 'rail') continue;
+  const capacities = railStretchCapacities(state);
+  // Process double-track routes before single-track routes so any shared stem stays double-track.
+  const railRoutes = state.routes
+    .filter((r) => r.medium === 'rail')
+    .sort((a, b) => Number(capacities.get(a.id)?.singleTrack ?? false) - Number(capacities.get(b.id)?.singleTrack ?? false));
+  for (const r of railRoutes) {
     const pts = flatCoordsToLine(r.coordinates);
     if (pts.length < 2) continue;
+    const isSingleTrack = capacities.get(r.id)?.singleTrack ?? false;
     const scalarA = r.traffic.trade + r.traffic.administrative;
     // Segment i (point i to point i + 1) is underground when a tunnel span covers it (1),
     // or on a river bridge when a bridge span covers it (2). Tunnel takes priority if both overlap.
@@ -150,8 +162,19 @@ export function worldGeoJsonSourcesRailServiceFeatures(
                   portalEnd: portal[runEndIdx]!,
                 }
               : runMode === 2
-                ? { category: 5, scalarA, scalarB: 5, bridge: 1 }
-                : { category: 5, scalarA, scalarB: 0 },
+                ? {
+                    category: 5,
+                    scalarA,
+                    scalarB: isSingleTrack ? SINGLE_TRACK_BRIDGE_SCALAR_B : 5,
+                    bridge: 1,
+                    ...(isSingleTrack ? { singleTrack: 1 } : {}),
+                  }
+                : {
+                    category: 5,
+                    scalarA,
+                    scalarB: isSingleTrack ? SINGLE_TRACK_RAIL_SCALAR_B : 0,
+                    ...(isSingleTrack ? { singleTrack: 1 } : {}),
+                  },
           geometry: { type: 'LineString', coordinates: run },
         });
       }
@@ -181,153 +204,7 @@ export function worldGeoJsonSourcesRailServiceFeatures(
     }
     flush();
   }
-  // Open-line passing loops (single track) and intermediate refuges (double track) from railStretchCapacities.
-  // Drawn as single 2.7 m tracks (scalarB = PASSING_LOOP_SCALAR_B) visible from track-detail zoom.
-  {
-    const capacities = railStretchCapacities(state);
-    const radiusM = meta.planetRadiusMeters;
-    const mPerDegLat = (radiusM * Math.PI) / 180;
-    const trackSpacingM = VICTORIAN_RAIL_PARAMS.trackSpacingM;
-    const openTrackCentreM = trackSpacingM * 0.5;
-    const divM = 30;
-    const goodsLenM = goodsTrainLengthFor(VICTORIAN_RAIL_PARAMS);
-    const minStationClearM = 1_200;
-    let loopSeq = 0;
-
-    for (const r of state.routes) {
-      if (r.medium !== 'rail') continue;
-      const cap = capacities.get(r.id);
-      if (!cap || cap.holdingAlongM.length === 0) continue;
-      const pts = flatCoordsToLine(r.coordinates);
-      if (pts.length < 2) continue;
-
-      const cumM = new Float64Array(pts.length);
-      for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1]!;
-        const b = pts[i]!;
-        const midLatRad = ((a[1] + b[1]) * 0.5 * Math.PI) / 180;
-        const mPerDegLon = Math.max(1e-3, mPerDegLat * Math.cos(midLatRad));
-        cumM[i] = cumM[i - 1]! + Math.hypot((b[0] - a[0]) * mPerDegLon, (b[1] - a[1]) * mPerDegLat);
-      }
-      const totalM = cumM[pts.length - 1]!;
-      const standM = cap.singleTrack ? Math.min(200, goodsLenM) : goodsLenM;
-      const halfSpanM = standM * 0.5 + divM;
-      const clearFromM = Math.max(minStationClearM, stationDeferById.get(r.fromSettlementId) ?? 0);
-      const clearToM = Math.max(minStationClearM, stationDeferById.get(r.toSettlementId) ?? 0);
-      if (totalM < clearFromM + clearToM + 2 * halfSpanM) continue;
-
-      const blockedSeg = new Uint8Array(pts.length);
-      for (const [a, b] of r.tunnelSpans ?? []) {
-        const lo = Math.max(0, Math.min(a, b));
-        const hi = Math.min(pts.length - 1, Math.max(a, b));
-        for (let i = lo; i < hi; i++) blockedSeg[i] = 1;
-      }
-      for (const [a, b] of r.bridgeSpans ?? []) {
-        const lo = Math.max(0, Math.min(a, b));
-        const hi = Math.min(pts.length - 1, Math.max(a, b));
-        for (let i = lo; i < hi; i++) blockedSeg[i] = 1;
-      }
-      for (const [a, b] of r.sharedSpans ?? []) {
-        const lo = Math.max(0, Math.min(a, b));
-        const hi = Math.min(pts.length - 1, Math.max(a, b));
-        for (let i = lo; i < hi; i++) blockedSeg[i] = 1;
-      }
-      const spanHasBlockedSeg = (sStart: number, sEnd: number): boolean => {
-        for (let i = 0; i < pts.length - 1; i++) {
-          if (blockedSeg[i] === 1 && cumM[i + 1]! > sStart && cumM[i]! < sEnd) return true;
-        }
-        return false;
-      };
-
-      const sampleAt = (sM: number): { lon: number; lat: number; nx: number; ny: number; mPerDegLon: number; blocked: boolean } => {
-        const s = clamp(sM, 0, totalM);
-        let lo = 0;
-        let hi = pts.length - 2;
-        while (lo < hi) {
-          const mid = (lo + hi + 1) >> 1;
-          if (cumM[mid]! <= s) lo = mid;
-          else hi = mid - 1;
-        }
-        const segLen = Math.max(1e-6, cumM[lo + 1]! - cumM[lo]!);
-        const t = clamp((s - cumM[lo]!) / segLen, 0, 1);
-        const a = pts[lo]!;
-        const b = pts[lo + 1]!;
-        const lon = a[0] + (b[0] - a[0]) * t;
-        const lat = a[1] + (b[1] - a[1]) * t;
-        const mPerDegLon = Math.max(1e-3, mPerDegLat * Math.cos((lat * Math.PI) / 180));
-        const dxM = (b[0] - a[0]) * mPerDegLon;
-        const dyM = (b[1] - a[1]) * mPerDegLat;
-        const lenM = Math.max(1e-6, Math.hypot(dxM, dyM));
-        // Left unit normal in local east/north metres.
-        const nx = -dyM / lenM;
-        const ny = dxM / lenM;
-        return { lon, lat, nx, ny, mPerDegLon, blocked: blockedSeg[lo] === 1 };
-      };
-
-      const scalarA = r.traffic.trade + r.traffic.administrative;
-      const offsets: ReadonlyArray<readonly [number, number]> = cap.singleTrack
-        ? [[0, trackSpacingM]]
-        : [
-            [openTrackCentreM, trackSpacingM],
-            [-openTrackCentreM, -trackSpacingM],
-          ];
-
-      for (const centerM of cap.holdingAlongM) {
-        if (centerM - halfSpanM < clearFromM || centerM + halfSpanM > totalM - clearToM) continue;
-        const s0 = centerM - halfSpanM;
-        const s1 = centerM + halfSpanM;
-        if (spanHasBlockedSeg(s0, s1)) continue;
-        const steps = Math.max(8, Math.ceil((2 * halfSpanM) / 45));
-        const samples: Array<{ u: number; p: ReturnType<typeof sampleAt> }> = [];
-        let blocked = false;
-        for (let k = 0; k <= steps; k++) {
-          const frac = k / steps;
-          const u = frac * 2 * halfSpanM;
-          const p = sampleAt(s0 + u);
-          if (p.blocked) {
-            blocked = true;
-            break;
-          }
-          samples.push({ u, p });
-        }
-        if (blocked || samples.length < 4) continue;
-        // Include exact end samples at s0, s0 + divM, s1 - divM, s1 for crisp turnout knees.
-        const keyOffsets = [0, divM * 0.5, divM, 2 * halfSpanM - divM, 2 * halfSpanM - divM * 0.5, 2 * halfSpanM];
-        const allU = Array.from(new Set([...samples.map((x) => x.u), ...keyOffsets])).sort((a, b) => a - b);
-        const evaluated = allU.map((u) => ({ u, p: sampleAt(s0 + u) }));
-        if (evaluated.some((x) => x.p.blocked)) continue;
-        const totalSpan = s1 - s0;
-
-        for (const [baseOff, latOff] of offsets) {
-          const coords: Point2D[] = [];
-          for (const { u, p } of evaluated) {
-            let blend = 1;
-            if (u < divM) {
-              blend = 0.5 * (1 - Math.cos((Math.PI * u) / divM));
-            } else if (u > totalSpan - divM) {
-              blend = 0.5 * (1 - Math.cos((Math.PI * (totalSpan - u)) / divM));
-            }
-            const offM = baseOff + latOff * blend;
-            coords.push([p.lon + (p.nx * offM) / p.mPerDegLon, p.lat + (p.ny * offM) / mPerDegLat]);
-          }
-          loopSeq++;
-          railFeatures.push({
-            type: 'Feature',
-            id: -(100_000 + loopSeq),
-            properties: {
-              category: 5,
-              scalarA,
-              scalarB: PASSING_LOOP_SCALAR_B,
-              passingLoop: 1,
-              singleTrack: cap.singleTrack ? 1 : 0,
-              routeId: r.id,
-            },
-            geometry: { type: 'LineString', coordinates: coords },
-          });
-        }
-      }
-    }
-  }
+  appendRailPassingLoops(state, capacities, stationDeferById, railFeatures);
   // Train services: one piece per service per stretch it runs over, with the service's index (its
   // colour) and its slot among the services sharing that stretch (drawn side by side).
   const railServiceFeatures: GeoJSON.Feature[] = [];

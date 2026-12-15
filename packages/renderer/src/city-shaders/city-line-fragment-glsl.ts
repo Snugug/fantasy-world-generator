@@ -18,16 +18,22 @@ void main() {
   int styleIdx = clamp(int(floor(v_meta.y + 0.5)), 0, 26);
   int lineKind = int(floor(v_meta.z + 0.5));
 
-  // Multi-pass road compositing for city-streets:
-  //   u_roadPass == 1.0 -> casing pass (all road kerbs/borders beneath decks)
-  //   u_roadPass == 2.0 -> deck pass (all road inner pavements fused cleanly across intersections)
-  //   u_roadPass == 3.0 -> bridges & rail spurs cleanly on top
+  // Multi-pass compositing:
+  //   u_roadPass == 1.0 -> road casing pass (city-streets)
+  //   u_roadPass == 2.0 -> road deck pass (city-streets)
+  //   u_roadPass == 3.0 -> road bridge/overpass pass (city-streets)
+  //   u_roadPass == 4.0 -> rail substructure pass (bridge decks & fused ballast beds)
+  //   u_roadPass == 5.0 -> rail sleeper pass (cross-ties beneath all steel rails)
+  //   u_roadPass == 6.0 -> rail steel pass (continuous running rails & dead-end buffer stops)
   //   u_roadPass == 0.0 -> single-pass default (walls, details, or fallback callers)
   bool passCasing = u_roadPass > 0.5 && u_roadPass < 1.5;
   bool passDeck = u_roadPass > 1.5 && u_roadPass < 2.5;
-  bool passOver = u_roadPass > 2.5;
-  if (passCasing && (lineKind == 3 || lineKind == 7 || lineKind == 25)) discard;
-  if (passDeck && (lineKind == 3 || lineKind == 5 || lineKind == 7 || lineKind == 25 || lineKind == 8)) discard;
+  bool passOver = u_roadPass > 2.5 && u_roadPass < 3.5;
+  bool railPassBallast = u_roadPass > 3.5 && u_roadPass < 4.5;
+  bool railPassSleepers = u_roadPass > 4.5 && u_roadPass < 5.5;
+  bool railPassRails = u_roadPass > 5.5;
+  if (passCasing && (lineKind == 3 || lineKind == 7 || lineKind == 25 || lineKind == 35 || lineKind == 40)) discard;
+  if (passDeck && (lineKind == 3 || lineKind == 5 || lineKind == 7 || lineKind == 25 || lineKind == 8 || lineKind == 35 || lineKind == 40)) discard;
   if (passOver && (lineKind != 3 && lineKind != 7)) discard;
 
   vec3 ground, blockCol, plaza, flora, roofA, roofB, accent, waterCol;
@@ -133,15 +139,14 @@ void main() {
       col = mix(kerb, deck, core);
     }
   } else if (lineKind == 7 || lineKind == 25) {
-    // One station track in the overworld rail's language (default-shaders.ts isRail): a light bed,
-    // two dark rails at gauge (about half the sleeper length apart) and dark sleepers across it.
-    // Always drawn at full opacity; resolves smoothly from a crisp dark rail core to twin rails as pixel width grows.
+    // One station/freight track in the overworld rail's language, split into physical Z-passes:
+    //   Pass 4: fused ballast bed, Pass 5: cross-ties, Pass 6: continuous steel running rails.
     vec3 railDark = vec3(0.07, 0.09, 0.12);
+    vec3 railSleeper = mix(railDark, vec3(0.32, 0.29, 0.26), 0.34);
     vec3 railLight = vec3(0.98, 0.99, 1.0);
     float pxHalfW = v_lineMetrics.y;
     float detail = smoothstep(1.1, 1.8, pxHalfW);
     float aaR = clamp(0.6 / max(pxHalfW, 0.5), 0.02, 0.4);
-    // Each rail at least 1.2 px thick so it reads on a light ground
     float railHalf = max(0.13, 0.6 / max(pxHalfW, 0.5));
     float twinRail = 1.0 - smoothstep(railHalf - aaR, railHalf + aaR, abs(absY - 0.53));
     float core = 1.0 - smoothstep(0.7 - aaR, 0.7 + aaR, absY);
@@ -150,8 +155,17 @@ void main() {
     float tieHalf = max(0.85, tiePeriod * 0.16);
     float tieDist = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
     float tie = (1.0 - smoothstep(tieHalf - 0.45, tieHalf + 0.45, tieDist)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, absY));
-    float dark = clamp(max(rails, tie), 0.0, 1.0);
-    outColor = vec4(mix(railLight, railDark, dark), 0.98 * mask * v_meta.w * u_layerOpacity);
+    float baseA = mask * v_meta.w * u_layerOpacity;
+    if (railPassBallast) {
+      outColor = vec4(railLight, 0.98 * baseA);
+    } else if (railPassSleepers) {
+      outColor = vec4(railSleeper, 0.92 * tie * baseA);
+    } else if (railPassRails) {
+      outColor = vec4(railDark, 0.98 * rails * baseA);
+    } else {
+      vec3 c = mix(mix(railLight, railSleeper, tie), railDark, rails);
+      outColor = vec4(c, 0.98 * baseA);
+    }
     if (outColor.a < 0.01) discard;
     outAux = vec4(0.0, 0.0, 0.0, 0.0);
     return;
@@ -201,9 +215,9 @@ void main() {
     alpha = rail * 0.95;
     mask = 1.0;
   } else if (lineKind == 35) {
-    // A railway bridge's deck beneath the freight track it carries: dark parapets along both edges
-    // with a pale stone coping inside them and the deck's stone between, so the track reads carried
-    // over the water (as a river bridge's deck, kind 3, reads for a street)
+    // A railway bridge's deck beneath the freight track it carries: drawn in Pass 4 (substructure)
+    // before sleepers and steel rails so crossing/branch tracks sit cleanly on top of the deck.
+    if (railPassSleepers || railPassRails) discard;
     float aaB = clamp(0.8 / halfW, 0.02, 0.2);
     vec3 parapet = vec3(0.14, 0.10, 0.07);
     vec3 coping = vec3(0.88, 0.85, 0.78);
@@ -231,6 +245,12 @@ void main() {
     float rut = 0.08 * smoothstep(0.18, 0.44, absY) * (1.0 - smoothstep(0.44, 0.68, absY));
     col = mix(vec3(0.56, 0.45, 0.34), vec3(0.44, 0.33, 0.23), rut * 3.5);
     alpha = 0.72 * edgeFade;
+  } else if (lineKind == 40) {
+    // Railway buffer stop beam across dead-end bay/siding/headshunt tracks (drawn in Pass 6 on top of rails)
+    if (railPassBallast || railPassSleepers) discard;
+    float core = 1.0 - smoothstep(0.48 - aaY, 0.48 + aaY, absY);
+    col = mix(vec3(0.08, 0.09, 0.11), vec3(0.44, 0.16, 0.12), core);
+    alpha = 0.98;
   } else if (lineKind == 8) {
     // Water conduit / urban canal line
     alpha = 0.94;

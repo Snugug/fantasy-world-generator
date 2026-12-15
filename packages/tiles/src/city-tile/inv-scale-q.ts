@@ -4,6 +4,7 @@ import { CLIP_MAX, CLIP_MIN } from './clip-polygon-to-rect.js';
 import { getCityQuantizedBBoxes, projectQuantizedPairs } from './clip-polyline-to-rect.js';
 import { clipRunsToTileWithPhase } from './clip-runs-with-phase.js';
 import {
+  BUFFER_STOP_LINE_KIND,
   CROSSING_RAILS_LINE_KIND,
   FREIGHT_TRACK_LINE_KIND,
   LEVEL_CROSSING_LINE_KIND,
@@ -13,6 +14,7 @@ import {
   RAIL_BRIDGE_LINE_KIND,
   RAIL_BRIDGE_SHADOW_SCALE,
 } from './split-at-throat.js';
+import { getSettlementBufferStops } from './station-buffer-stops.js';
 import { CITY_LINE_KIND, CITY_METER_SCALE, CITY_POLY_ROLE } from '@fantasy-maps/core';
 
 /**
@@ -196,6 +198,38 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
           runStartDists: clipped.runStartDists,
         },
         geometry: runs,
+      });
+    }
+  }
+  if (coord.z >= 14) {
+    const bufferStops = getSettlementBufferStops(geom!);
+    for (let bi = 0; bi < bufferStops.length; bi++) {
+      const stop = bufferStops[bi]!;
+      const p0: [number, number] = [
+        originX + stop.bar[0][0] * tileUnitsPerMeter,
+        originY - stop.bar[0][1] * tileUnitsPerMeter,
+      ];
+      const p1: [number, number] = [
+        originX + stop.bar[1][0] * tileUnitsPerMeter,
+        originY - stop.bar[1][1] * tileUnitsPerMeter,
+      ];
+      if (
+        Math.max(p0[0], p1[0]) < lineClipMin ||
+        Math.min(p0[0], p1[0]) > lineClipMax ||
+        Math.max(p0[1], p1[1]) < lineClipMin ||
+        Math.min(p0[1], p1[1]) > lineClipMax
+      ) {
+        continue;
+      }
+      railTrackFeats.push({
+        id: 1_950_000 + bi,
+        type: 2,
+        tags: {
+          category: streetStyleIdx,
+          scalarA: 0.9 * tileUnitsPerMeter,
+          scalarB: BUFFER_STOP_LINE_KIND,
+        },
+        geometry: [[p0, p1]],
       });
     }
   }

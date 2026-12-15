@@ -55,7 +55,6 @@ const BIOMES_CLIMATE_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
     },
   },
   createCityStreetsLayer(3),
-  createCityRailTracksLayer(3),
   {
     id: 'routes',
     source: 'routes',
@@ -71,6 +70,7 @@ const BIOMES_CLIMATE_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = [
       u_dashPeriod: 0,
     },
   },
+  createCityRailTracksLayer(3),
   {
     id: 'rails',
     source: 'rails',

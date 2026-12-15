@@ -15,6 +15,7 @@ pub mod push_gate_entry;
 pub mod rail_approach_curve;
 pub mod rail_approach_grid;
 pub mod rail_approach_helpers;
+pub mod rail_approach_junctions;
 pub mod rail_approach_solver;
 pub mod rail_bank_guard;
 pub mod ring_box_helpers;

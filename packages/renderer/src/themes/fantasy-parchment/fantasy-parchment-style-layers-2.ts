@@ -56,7 +56,6 @@ const FANTASY_PARCHMENT_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = 
     },
   },
   createCityStreetsLayer(1),
-  createCityRailTracksLayer(1),
   {
     id: 'routes',
     source: 'routes',
@@ -72,6 +71,7 @@ const FANTASY_PARCHMENT_STYLE_LAYERS_2: NonNullable<(MapStyleSpec)["layers"]> = 
       u_dashPeriod: 0,
     },
   },
+  createCityRailTracksLayer(1),
   {
     id: 'rails',
     source: 'rails',
