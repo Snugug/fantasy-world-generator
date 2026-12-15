@@ -258,9 +258,11 @@ export function worldStudioStorePumpTileQueue(self: WorldStudioStore): void {
     self.queuedTileKeys.delete(k);
     self.inFlightVisibleCoords.set(k, coord);
     self.inFlightTiles = self.inFlightVisibleCoords.size;
+    const reqId = self.nextRequestId++;
+    self.inFlightTileRequestIds.set(reqId, k);
     self.post({
       type: 'requestTile',
-      requestId: self.nextRequestId++,
+      requestId: reqId,
       epoch: self.tileEpoch,
       coord,
       priority: 'visible',

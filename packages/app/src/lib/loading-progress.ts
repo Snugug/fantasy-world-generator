@@ -43,18 +43,18 @@ export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
 // desktop Chrome with multi-threaded Rayon WASM (COOP/COEP crossOriginIsolated).
 // `spatial-index` is built lazily on demand after initial tiles paint and is omitted from TAIL_STAGES.
 export const DEFAULT_STAGE_WEIGHTS_MS: Record<LoadStage, number> = {
-  mesh: 105,
-  topology: 125,
-  'climate-hydrology': 580,
+  mesh: 95,
+  topology: 135,
+  'climate-hydrology': 760,
   biomes: 2,
-  'settlements-polities': 90,
-  'routes-economies': 3100,
-  'transport-networks': 1800,
+  'settlements-polities': 95,
+  'routes-economies': 2100,
+  'transport-networks': 1500,
   remap: 29,
   climate: 96,
-  'tile-pipeline': 115,
+  'tile-pipeline': 110,
   'spatial-index': 1,
-  'first-tiles': 470,
+  'first-tiles': 330,
 };
 
 // Round to the nearest power-of-two thousand (1k, 2k, 4k, ... 32k, 64k).

@@ -224,14 +224,52 @@ impl StaticVectorTileCache {
     ///   5: `coastlines`, 6: `borders`, 7: `map-frame`
     /// Followed by each layer's `verts: [f32; vlen]` and `indices: [u32; ilen]`.
     pub fn compile_tile_binary(&self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        let p0 = clip_static_polys_for_tile(&self.map_ocean, z, x, y);
-        let p1 = clip_static_polys_for_tile(&self.landmass, z, x, y);
-        let p2 = clip_static_polys_for_tile(&self.lakes, z, x, y);
-        let p3 = clip_static_polys_for_tile(&self.biomes, z, x, y);
-        let p4 = clip_static_polys_for_tile(&self.polities, z, x, y);
-        let l0 = compile_static_lines_for_tile(&self.coastlines, z, x, y);
-        let l1 = compile_static_lines_for_tile(&self.borders, z, x, y);
-        let l2 = compile_static_lines_for_tile(&self.map_frame, z, x, y);
+        #[cfg(feature = "parallel")]
+        let ((p0, p1, p2), ((p3, p4), (l0, l1, l2))) = rayon::join(
+            || {
+                (
+                    clip_static_polys_for_tile(&self.map_ocean, z, x, y),
+                    clip_static_polys_for_tile(&self.landmass, z, x, y),
+                    clip_static_polys_for_tile(&self.lakes, z, x, y),
+                )
+            },
+            || {
+                rayon::join(
+                    || {
+                        (
+                            clip_static_polys_for_tile(&self.biomes, z, x, y),
+                            clip_static_polys_for_tile(&self.polities, z, x, y),
+                        )
+                    },
+                    || {
+                        (
+                            compile_static_lines_for_tile(&self.coastlines, z, x, y),
+                            compile_static_lines_for_tile(&self.borders, z, x, y),
+                            compile_static_lines_for_tile(&self.map_frame, z, x, y),
+                        )
+                    },
+                )
+            },
+        );
+        #[cfg(not(feature = "parallel"))]
+        let ((p0, p1, p2), ((p3, p4), (l0, l1, l2))) = (
+            (
+                clip_static_polys_for_tile(&self.map_ocean, z, x, y),
+                clip_static_polys_for_tile(&self.landmass, z, x, y),
+                clip_static_polys_for_tile(&self.lakes, z, x, y),
+            ),
+            (
+                (
+                    clip_static_polys_for_tile(&self.biomes, z, x, y),
+                    clip_static_polys_for_tile(&self.polities, z, x, y),
+                ),
+                (
+                    compile_static_lines_for_tile(&self.coastlines, z, x, y),
+                    compile_static_lines_for_tile(&self.borders, z, x, y),
+                    compile_static_lines_for_tile(&self.map_frame, z, x, y),
+                ),
+            ),
+        );
 
         let pairs: [(&[f32], &[u32]); 8] = [
             (&p0.verts, &p0.indices),

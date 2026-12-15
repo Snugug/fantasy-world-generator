@@ -234,6 +234,10 @@ export function worldStudioStoreStartFirstTiles(self: WorldStudioStore): void {
 export function worldStudioStoreFinishFirstTiles(self: WorldStudioStore, timedOut: boolean): void {
   self.awaitingFirstPaint = false;
   self.clearFirstTilesTimer();
+  if (self.renderer) {
+    self.renderer.renderFrame(performance.now());
+    self.renderScheduler?.();
+  }
   self.post({ type: 'firstTilesReady' });
   const p = self.progress;
   if (!p || p.error !== null) return;
@@ -259,6 +263,7 @@ export function worldStudioStoreResetTileQueues(self: WorldStudioStore): void {
   self.tileRequestQueue = [];
   self.queuedTileKeys.clear();
   self.inFlightVisibleCoords.clear();
+  self.inFlightTileRequestIds.clear();
   self.inFlightTiles = 0;
   self.pendingTileCount = 0;
   self.cancelPendingPrefetch();

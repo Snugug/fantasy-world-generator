@@ -5,16 +5,19 @@ import { clampLat, type GeoBounds, lonLatToMercatorNormalized, mercatorNormalize
 
 /** Coalesces rapid parallel tile arrivals into one WebGL frame per display refresh. */
 export function worldStudioStoreScheduleTileRender(self: WorldStudioStore, flushNow: boolean): void {
-  if (self.renderScheduler) {
-    self.renderScheduler();
-    return;
-  }
   if (flushNow || typeof requestAnimationFrame !== 'function') {
     if (self.tileRenderRafId !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(self.tileRenderRafId);
       self.tileRenderRafId = null;
     }
+    // Draw synchronously into the WebGL framebuffer before hiding the loading overlay so a
+    // coalesced/dropped async `requestPaint()` can never reveal a blank canvas.
     self.renderer?.renderFrame(performance.now());
+    self.renderScheduler?.();
+    return;
+  }
+  if (self.renderScheduler) {
+    self.renderScheduler();
     return;
   }
   if (self.tileRenderRafId !== null) return;

@@ -36,6 +36,23 @@ export function worldStudioStoreHandleWorkerMessage(self: WorldStudioStore, msg:
   }
 
   if (msg.type === 'error') {
+    const failedTileKey = self.inFlightTileRequestIds.get(msg.requestId);
+    if (failedTileKey !== undefined) {
+      self.inFlightTileRequestIds.delete(msg.requestId);
+      const coord = self.inFlightVisibleCoords.get(failedTileKey);
+      self.inFlightVisibleCoords.delete(failedTileKey);
+      self.inFlightTiles = self.inFlightVisibleCoords.size;
+      self.pumpTileQueue();
+      self.pendingTileCount = self.tileRequestQueue.length + self.inFlightTiles;
+      if (self.tileRequestQueue.length === 0 && self.inFlightTiles === 0) {
+        self.scheduleTileRender(self.firstTilesTimer !== null);
+        self.maybeFinishFirstTiles();
+      }
+      // Clear pending marker AFTER finishing first-tiles so a failing tile cannot loop infinitely
+      // during initial paint, while still allowing retry on subsequent camera movement.
+      if (coord) self.renderer?.cancelTile(coord);
+      return;
+    }
     const route = routePipelineReply(msg, self.pipelineRouting());
     if (route === 'ignore') return;
     if (self.progress && msg.requestId === self.activePipelineRequestId) {
@@ -151,8 +168,13 @@ export function worldStudioStoreHandleWorkerMessage(self: WorldStudioStore, msg:
       self.ensureMunicipalitiesOverlayLoaded();
       self.ensureLandUseOverlayLoaded();
       self.ensureVisibleCityA11y();
-      self.awaitingFirstPaint = self.renderScheduler !== null;
-      self.requestRender();
+      // Discover and dispatch visible tiles synchronously instead of gating on async `onpaint`
+      // (which can stall 10s if hidden/occluded/dropped in HTML-in-Canvas mode).
+      self.awaitingFirstPaint = false;
+      self.renderer.renderFrame(performance.now());
+      if (self.renderScheduler) {
+        self.renderScheduler();
+      }
     }
     self.renderedFingerprint = renderedWorldFingerprint(msg.summary.meta, self.builtSettings ?? worldSettingsOf(self));
     self.saveCamera();
@@ -161,6 +183,7 @@ export function worldStudioStoreHandleWorkerMessage(self: WorldStudioStore, msg:
   }
 
   if (msg.type === 'tile') {
+    self.inFlightTileRequestIds.delete(msg.requestId);
     if (msg.epoch < self.tileEpoch) return;
     const key = tileCoordKey(msg.payload.coord);
     const wasVisible = self.inFlightVisibleCoords.delete(key);
@@ -168,16 +191,21 @@ export function worldStudioStoreHandleWorkerMessage(self: WorldStudioStore, msg:
     self.inFlightTiles = self.inFlightVisibleCoords.size;
 
     const pinned = self.overviewTileKeys.has(key);
+    // Dispatch the next queued tile to the worker BEFORE uploading to WebGL so CPU tiling overlaps GPU upload.
+    self.pumpTileQueue();
+    self.pendingTileCount = self.tileRequestQueue.length + self.inFlightTiles;
+    const allVisibleSettled = self.tileRequestQueue.length === 0 && self.inFlightTiles === 0;
     if (self.renderer) {
       self.renderer.uploadTile(msg.payload, { pinned });
       if (msg.priority !== 'prefetch' || wasVisible) {
-        const allVisibleSettled = self.tileRequestQueue.length === 0 && self.inFlightTiles === 0;
-        self.scheduleTileRender(allVisibleSettled && self.firstTilesTimer !== null);
+        const hiddenBehindFullModal =
+          self.firstTilesTimer !== null && self.progress?.mode === 'generate' && !allVisibleSettled;
+        if (!hiddenBehindFullModal) {
+          self.scheduleTileRender(allVisibleSettled && self.firstTilesTimer !== null);
+        }
       }
     }
-    self.pumpTileQueue();
-    self.pendingTileCount = self.tileRequestQueue.length + self.inFlightTiles;
-    if (self.tileRequestQueue.length === 0 && self.inFlightTiles === 0) {
+    if (allVisibleSettled) {
       if (self.hasStalePlaceholderTiles && self.renderer) {
         self.hasStalePlaceholderTiles = false;
         self.renderer.purgeStaleTiles();

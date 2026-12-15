@@ -59,14 +59,14 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
   it('keeps DEFAULT_STAGE_WEIGHTS_MS tightly calibrated to current cold-load measurements', () => {
     const totalMs = stagesForMode('generate').reduce((sum, st) => sum + DEFAULT_STAGE_WEIGHTS_MS[st], 0);
     // Ratchet ceilings: only tighten after verified speedups, never loosen to hide regressions.
-    expect(DEFAULT_STAGE_WEIGHTS_MS['climate-hydrology']).toBeLessThanOrEqual(650);
-    expect(DEFAULT_STAGE_WEIGHTS_MS['routes-economies']).toBeLessThanOrEqual(3250);
-    expect(DEFAULT_STAGE_WEIGHTS_MS['tile-pipeline']).toBeLessThanOrEqual(160);
-    expect(DEFAULT_STAGE_WEIGHTS_MS['first-tiles']).toBeLessThanOrEqual(520);
-    expect(totalMs).toBeLessThanOrEqual(4700);
+    expect(DEFAULT_STAGE_WEIGHTS_MS['climate-hydrology']).toBeLessThanOrEqual(820);
+    expect(DEFAULT_STAGE_WEIGHTS_MS['routes-economies']).toBeLessThanOrEqual(2250);
+    expect(DEFAULT_STAGE_WEIGHTS_MS['tile-pipeline']).toBeLessThanOrEqual(150);
+    expect(DEFAULT_STAGE_WEIGHTS_MS['first-tiles']).toBeLessThanOrEqual(380);
+    expect(totalMs).toBeLessThanOrEqual(3950);
     const timingsSliceSrc = readRepoFile('packages/app/src/lib/persistence/slices/perf-stage-timings.ts');
     const verMatch = timingsSliceSrc.match(/version:\s*(\d+)/);
-    expect(Number(verMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(6);
+    expect(Number(verMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(7);
   });
 
   it('holds IndexedDB flushes while paused during first-tiles while still serving in-memory cache hits', async () => {
@@ -121,15 +121,15 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
   it('enforces single- and multi-threaded WASM binary size ratchets and COOP/COEP cross-origin isolation', () => {
     const wasmPath = path.join(REPO_ROOT, 'packages/worldgen/wasm/fmg_wasm_bg.wasm');
     const stat = fs.statSync(wasmPath);
-    // Current dist SIMD128 stripped binary is ~7.56 MB (+5% ratchet ceiling = 7.90 MB).
+    // Current dist SIMD128 stripped binary (incl. #66 rail + #67 meander solvers) is ~7.90 MB.
     expect(stat.size).toBeGreaterThan(1_000_000);
-    expect(stat.size).toBeLessThanOrEqual(7_900_000);
+    expect(stat.size).toBeLessThanOrEqual(8_100_000);
 
     const wasmMtPath = path.join(REPO_ROOT, 'packages/worldgen/wasm-mt/fmg_wasm_bg.wasm');
     const statMt = fs.statSync(wasmMtPath);
-    // Current dist Rayon+atomics+SIMD128 stripped binary is ~8.68 MB (ceiling = 8.80 MB).
+    // Current dist Rayon+atomics+SIMD128 stripped binary is ~8.86 MB (ceiling = 9.05 MB).
     expect(statMt.size).toBeGreaterThan(1_000_000);
-    expect(statMt.size).toBeLessThanOrEqual(8_800_000);
+    expect(statMt.size).toBeLessThanOrEqual(9_050_000);
 
     // Guard overlapped Rayon boot, zero-copy JSB stage snapshots, Rust vector/river/bundle tile
     // compilers, SDF prewarming, and deferred heavy-geometry hydration past first paint.

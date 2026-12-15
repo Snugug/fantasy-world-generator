@@ -49,6 +49,8 @@ export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
 
   inFlightVisibleCoords = new Map<string, TileCoord>();
 
+  inFlightTileRequestIds = new Map<number, string>();
+
   inFlightTiles = 0;
 
   pendingTileCount = $state(0);
