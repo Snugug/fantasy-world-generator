@@ -62,11 +62,20 @@ void main() {
   } else if (lineKind == 40) {
     // Dead-end railway buffer stop beam: pure physical scale, fading in smoothly at street zoom.
     desiredWidthPx = physWidthPx;
+  } else if (lineKind == 41) {
+    // Switch/crossing overlap rails (ballast + steel rails, no duplicate sleepers): exact track width.
+    desiredWidthPx = max(physWidthPx, 1.4);
+  } else if (lineKind == 42 || lineKind == 43) {
+    // Unified switch timbers (42) and frog check rails (43): physical scale, fading in smoothly at street zoom.
+    desiredWidthPx = physWidthPx;
   }
 
   float minRasterPx = 1.15 / max(u_pixelRatio, 1.0);
   float geomWidthPx = max(desiredWidthPx, minRasterPx);
   float subpixelAlpha = clamp(desiredWidthPx / max(geomWidthPx, 0.001), 0.0, 1.0);
+  if ((lineKind == 42 || lineKind == 43) && u_pxPerMeter > 0.0) {
+    subpixelAlpha *= smoothstep(1.9, 2.75, u_pxPerMeter);
+  }
 
   v_meta = vec4(a_meta.x, a_meta.y, a_meta.w, subpixelAlpha);
   v_lineMetrics = vec2(a_uv.x * pxPerTileUnit, geomWidthPx * 0.5);

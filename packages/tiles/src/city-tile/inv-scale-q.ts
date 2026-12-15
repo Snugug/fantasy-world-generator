@@ -6,7 +6,6 @@ import { clipRunsToTileWithPhase } from './clip-runs-with-phase.js';
 import {
   BUFFER_STOP_LINE_KIND,
   CROSSING_RAILS_LINE_KIND,
-  FREIGHT_TRACK_LINE_KIND,
   LEVEL_CROSSING_LINE_KIND,
   PLATFORM_EDGE_LINE_KIND,
   PLATFORM_EDGE_WIDTH_M,
@@ -15,6 +14,7 @@ import {
   RAIL_BRIDGE_SHADOW_SCALE,
 } from './split-at-throat.js';
 import { getSettlementBufferStops } from './station-buffer-stops.js';
+import { emitStationTrackworkFeatures } from './station-trackwork-emit.js';
 import { CITY_LINE_KIND, CITY_METER_SCALE, CITY_POLY_ROLE } from '@fantasy-maps/core';
 
 /**
@@ -174,19 +174,21 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
         },
         geometry: runs,
       });
-    } else if (runs.length > 0 && (st.railBridge || st.freight || st.tier === 'rail-spur')) {
-      // Station tracks, spurs, freight branches, and railway bridge decks: Rail-toggle-gated.
+    } else if (runs.length > 0 && st.railBridge) {
+      // Railway bridge deck beneath freight tracks: Rail-toggle-gated.
       railTrackFeats.push({
         id: st.id,
         type: 2,
         tags: {
           category: streetStyleIdx,
           scalarA: st.widthMeters * tileUnitsPerMeter,
-          scalarB: st.railBridge ? RAIL_BRIDGE_DECK_LINE_KIND : st.freight ? FREIGHT_TRACK_LINE_KIND : CITY_LINE_KIND[st.tier],
+          scalarB: RAIL_BRIDGE_DECK_LINE_KIND,
           runStartDists: clipped.runStartDists,
         },
         geometry: runs,
       });
+    } else if (st.freight || st.tier === 'rail-spur') {
+      // Handled cohesively by `emitStationTrackworkFeatures` (unified switch timbers, check rails, throat continuity).
     } else if (runs.length > 0) {
       streetFeats.push({
         id: st.id,
@@ -201,6 +203,18 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
       });
     }
   }
+  emitStationTrackworkFeatures(
+    geom!,
+    zoomMax,
+    coord.z,
+    originX,
+    originY,
+    tileUnitsPerMeter,
+    lineClipMin,
+    lineClipMax,
+    streetStyleIdx,
+    railTrackFeats,
+  );
   if (coord.z >= 14) {
     const bufferStops = getSettlementBufferStops(geom!);
     for (let bi = 0; bi < bufferStops.length; bi++) {

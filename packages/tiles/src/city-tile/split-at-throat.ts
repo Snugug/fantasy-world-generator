@@ -105,6 +105,12 @@ export const CROSSING_RAILS_LINE_KIND = 34;
 
 /** City line kind of a dead-end railway buffer stop crossbar (renderer city-line-fragment-glsl.ts). */
 export const BUFFER_STOP_LINE_KIND = 40;
+/** Diverging/crossing track segment overlapping a base track: ballast + steel rails only (no conflicting sleepers). */
+export const SWITCH_RAILS_LINE_KIND = 41;
+/** Unified perpendicular switch timber (bearer) spanning across overlapping tracks in Pass 5. */
+export const SWITCH_TIMBER_LINE_KIND = 42;
+/** Check rail (guard rail) opposite a rail-crossing frog in Pass 6. */
+export const CHECK_RAIL_LINE_KIND = 43;
 
 /** A bridge's line is this much wider than its deck: the shadow it casts beside it. */
 export const RAIL_BRIDGE_SHADOW_SCALE = 1.25;

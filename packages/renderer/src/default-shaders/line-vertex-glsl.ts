@@ -204,7 +204,9 @@ void main() {
   v_tunnel = vec2(a_meta.w, a_meta.z * pxPerTileUnit);
   float tilePerPx = 1.0 / pxPerTileUnit;
   vec2 offsetPos = a_pos + a_extrude * (geomWidthPx * 0.5 * tilePerPx);
-  if (isRail && (a_meta.w < 0.5 || a_meta.w > 4.5) && u_pxPerMeter > 0.0) v_tunnel.y = stationTracksShown(u_pxPerMeter);
+  if (isRail && !(a_meta.w > -2.5 && a_meta.w < -1.5) && (a_meta.w < 0.5 || a_meta.w > 4.5) && u_pxPerMeter > 0.0) {
+    v_tunnel.y = stationTracksShown(u_pxPerMeter);
+  }
   if (isService) {
     // Services sharing a stretch are drawn side by side without any sudden snap at z11:
     // - Below z10.5, overview lane spacing & order smoothly converge to exact band order (svcK)

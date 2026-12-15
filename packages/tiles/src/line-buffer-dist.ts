@@ -20,3 +20,34 @@ export function resolveClippedLineStartDist(
   }
   return 0;
 }
+
+/** Deduplicates zero-length consecutive vertices into `out` and optionally returns total polyline length. */
+export function dedupeLinePoints(
+  rawPts: ReadonlyArray<[number, number]>,
+  out: Array<[number, number]>,
+  computeLen: boolean,
+): number {
+  out.length = 0;
+  let lastX = 0;
+  let lastY = 0;
+  let totalLen = 0;
+  for (let pi = 0; pi < rawPts.length; pi++) {
+    const p = rawPts[pi]!;
+    if (out.length === 0) {
+      out.push(p);
+      lastX = p[0];
+      lastY = p[1];
+    } else {
+      const dx = p[0] - lastX;
+      const dy = p[1] - lastY;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > 1e-6) {
+        out.push(p);
+        if (computeLen) totalLen += Math.sqrt(d2);
+        lastX = p[0];
+        lastY = p[1];
+      }
+    }
+  }
+  return totalLen;
+}

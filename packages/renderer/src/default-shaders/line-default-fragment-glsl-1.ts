@@ -227,6 +227,10 @@ void main() {
       float tieHalf = max(0.85, tiePeriod * 0.16);
       float tieD = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
       float tie1 = (1.0 - smoothstep(tieHalf - 0.45, tieHalf + 0.45, tieD)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, t));
+      if (isPassingLoop && u_pxPerMeter > 0.0) {
+        // Suppress conflicting sleepers across passing-loop turnout overlap zones (ends within ~18 m of mainline).
+        tie1 *= smoothstep(12.0 * u_pxPerMeter, 20.0 * u_pxPerMeter, v_tunnel.y);
+      }
       float bed1 = 1.0 - smoothstep(1.0 - aaR, 1.0 + aaR, t);
       float split1 = isPassingLoop ? 1.0 : smoothstep(1.6, 2.6, trHalfPx) * step(0.5, twoTracks);
       bedMask = mix(bedMask, bed1, split1);

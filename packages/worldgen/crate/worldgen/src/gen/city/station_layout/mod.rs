@@ -19,6 +19,7 @@ pub mod segment_near_station;
 pub mod service_paths;
 pub mod station_calls;
 pub mod station_layout;
+pub mod turnout_curve;
 pub mod yard_choice;
 
 pub use segment_near_station::{

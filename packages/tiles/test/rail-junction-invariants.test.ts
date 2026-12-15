@@ -15,6 +15,7 @@ import {
   SINGLE_TRACK_RAIL_SCALAR_B,
 } from '../src/index.js';
 import { detectStationBufferStops } from '../src/city-tile/station-buffer-stops.js';
+import { compileStationTrackwork } from '../src/city-tile/station-trackwork.js';
 
 function makeRailWorldForParity(): WorldState {
   const meta = createWorldMeta(99, { targetCellCount: 16 });
@@ -184,5 +185,53 @@ describe('systemic rail junction tile invariants', () => {
     expect(stops.length).toBe(1);
     expect(stops[0]!.center[0]).toBeCloseTo(-30, 3);
     expect(stops[0]!.center[1]).toBeCloseTo(3.4, 3);
+  });
+
+  it('splits overlapping switch tracks, emits unified 1.62m switch timbers, check rails, and bridges throat quantization gaps', () => {
+    // Primary straight running track from (-80, 0) to (80, 0) + diverging 1:8 crossover to (80, 3.4)
+    const straight: Array<[number, number]> = [[-80, 0], [80, 0]];
+    const diverging: Array<[number, number]> = [];
+    for (let i = 0; i <= 12; i++) {
+      const x = -20 + i * 3;
+      const t = i / 12;
+      const y = 3.4 * (t * t * (3 - 2 * t));
+      // Inject 0.25m quantization jitter
+      diverging.push([Math.round(x * 4) / 4, Math.round(y * 4) / 4]);
+    }
+    diverging.push([80, 3.4]);
+
+    const tw = compileStationTrackwork(
+      [
+        { id: 1, freight: false, widthMeters: 2.7, minZoom: 10, pts: straight },
+        { id: 2, freight: false, widthMeters: 2.7, minZoom: 10, pts: diverging },
+      ],
+      {
+        hub: [0, 0],
+        axisUx: 1,
+        axisUy: 0,
+        throatA: 80,
+        throatB: 80,
+      },
+    );
+
+    // Diverging track must have an overlap run (suppressing conflicting sleepers) AND a clear run
+    const divEntry = tw.tracks.find((t) => t.id === 2)!;
+    expect(divEntry.overlapRuns.length).toBeGreaterThan(0);
+    expect(divEntry.clearRuns.length).toBeGreaterThan(0);
+
+    // Unified long switch timbers locked to 1.62m spacing must span across both tracks (> 2.35m)
+    expect(tw.switchTimbers.length).toBeGreaterThan(5);
+    const maxTimberLen = Math.max(
+      ...tw.switchTimbers.map((bar) => Math.hypot(bar[1][0] - bar[0][0], bar[1][1] - bar[0][1])),
+    );
+    expect(maxTimberLen).toBeGreaterThan(2.5);
+
+    // Frog crossing (~1.435m lateral separation) must emit check rails (guard rails)
+    expect(tw.checkRails.length).toBeGreaterThanOrEqual(2);
+
+    // Throat endpoints on straight running track must extend outward by >= 0.5m to bridge 0.25m quantization
+    const mainRun = tw.tracks.find((t) => t.id === 1)!.clearRuns[0]!.pts;
+    expect(mainRun[0]![0]).toBeLessThanOrEqual(-80.5);
+    expect(mainRun[mainRun.length - 1]![0]).toBeGreaterThanOrEqual(80.5);
   });
 });

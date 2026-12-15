@@ -213,8 +213,13 @@ describe('systemic rail junction multi-pass compositing', () => {
     expect(CITY_LINE_FRAGMENT_GLSL).toContain('railPassBallast');
     expect(CITY_LINE_FRAGMENT_GLSL).toContain('railPassSleepers');
     expect(CITY_LINE_FRAGMENT_GLSL).toContain('railPassRails');
-    // Dead-end buffer stop support (lineKind 40)
+    // Dead-end buffer stop (40), overlap switch rails (41), switch timbers (42), check rails (43)
     expect(CITY_LINE_FRAGMENT_GLSL).toContain('lineKind == 40');
+    expect(CITY_LINE_FRAGMENT_GLSL).toContain('lineKind == 41');
+    expect(CITY_LINE_FRAGMENT_GLSL).toContain('lineKind == 42');
+    expect(CITY_LINE_FRAGMENT_GLSL).toContain('lineKind == 43');
+    // Street over-bridges over rail must always be 100% opaque on their decks/parapets (no ghosted rails)
+    expect(CITY_LINE_FRAGMENT_GLSL).toContain('alpha = bridge ? 1.0');
 
     expect(LINE_DEFAULT_FRAGMENT_GLSL).toContain('railPassBallast');
     expect(LINE_DEFAULT_FRAGMENT_GLSL).toContain('railPassSleepers');

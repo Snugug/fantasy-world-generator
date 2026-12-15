@@ -32,8 +32,8 @@ void main() {
   bool railPassBallast = u_roadPass > 3.5 && u_roadPass < 4.5;
   bool railPassSleepers = u_roadPass > 4.5 && u_roadPass < 5.5;
   bool railPassRails = u_roadPass > 5.5;
-  if (passCasing && (lineKind == 3 || lineKind == 7 || lineKind == 25 || lineKind == 35 || lineKind == 40)) discard;
-  if (passDeck && (lineKind == 3 || lineKind == 5 || lineKind == 7 || lineKind == 25 || lineKind == 8 || lineKind == 35 || lineKind == 40)) discard;
+  if (passCasing && (lineKind == 3 || lineKind == 7 || lineKind == 25 || lineKind == 35 || lineKind >= 40)) discard;
+  if (passDeck && (lineKind == 3 || lineKind == 5 || lineKind == 7 || lineKind == 25 || lineKind == 8 || lineKind == 35 || lineKind >= 40)) discard;
   if (passOver && (lineKind != 3 && lineKind != 7)) discard;
 
   vec3 ground, blockCol, plaza, flora, roofA, roofB, accent, waterCol;
@@ -138,8 +138,8 @@ void main() {
     } else {
       col = mix(kerb, deck, core);
     }
-  } else if (lineKind == 7 || lineKind == 25) {
-    // One station/freight track in the overworld rail's language, split into physical Z-passes:
+  } else if (lineKind == 7 || lineKind == 25 || lineKind == 41) {
+    // Station/freight track (7, 25) or overlap switch rails (41: zero duplicate sleepers):
     //   Pass 4: fused ballast bed, Pass 5: cross-ties, Pass 6: continuous steel running rails.
     vec3 railDark = vec3(0.07, 0.09, 0.12);
     vec3 railSleeper = mix(railDark, vec3(0.32, 0.29, 0.26), 0.34);
@@ -151,10 +151,13 @@ void main() {
     float twinRail = 1.0 - smoothstep(railHalf - aaR, railHalf + aaR, abs(absY - 0.53));
     float core = 1.0 - smoothstep(0.7 - aaR, 0.7 + aaR, absY);
     float rails = mix(core, twinRail, detail);
-    float tiePeriod = max(4.5, 1.20 * pxHalfW);
-    float tieHalf = max(0.85, tiePeriod * 0.16);
-    float tieDist = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
-    float tie = (1.0 - smoothstep(tieHalf - 0.45, tieHalf + 0.45, tieDist)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, absY));
+    float tie = 0.0;
+    if (lineKind != 41) {
+      float tiePeriod = max(4.5, 1.20 * pxHalfW);
+      float tieHalf = max(0.85, tiePeriod * 0.16);
+      float tieDist = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
+      tie = (1.0 - smoothstep(tieHalf - 0.45, tieHalf + 0.45, tieDist)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, absY));
+    }
     float baseA = mask * v_meta.w * u_layerOpacity;
     if (railPassBallast) {
       outColor = vec4(railLight, 0.98 * baseA);
@@ -169,6 +172,17 @@ void main() {
     if (outColor.a < 0.01) discard;
     outAux = vec4(0.0, 0.0, 0.0, 0.0);
     return;
+  } else if (lineKind == 42 || lineKind == 43) {
+    // 42 = unified perpendicular switch timber (Pass 5), 43 = frog check rail (Pass 6).
+    if (lineKind == 42 && (railPassBallast || railPassRails)) discard;
+    if (lineKind == 43 && (railPassBallast || railPassSleepers)) discard;
+    vec3 railDark = vec3(0.07, 0.09, 0.12);
+    vec3 railCol = lineKind == 42 ? mix(railDark, vec3(0.32, 0.29, 0.26), 0.34) : railDark;
+    float a = (lineKind == 42 ? 0.92 : 0.96) * mask * v_meta.w * u_layerOpacity;
+    if (a < 0.01) discard;
+    outColor = vec4(railCol, a);
+    outAux = vec4(0.0, 0.0, 0.0, 0.0);
+    return;
   } else if (lineKind == 24) {
     // Platform edge: dark coping stone
     col = mix(vec3(0.33, 0.31, 0.29), plaza, 0.15);
@@ -180,7 +194,7 @@ void main() {
     bool bridge = lineKind <= 29;
     vec3 kerb = t == 0 ? vec3(0.26, 0.13, 0.06) : t == 1 ? vec3(0.36, 0.21, 0.11) : t == 2 ? vec3(0.46, 0.31, 0.19) : roofB * 0.55;
     vec3 road = t == 0 ? vec3(0.85, 0.53, 0.20) : t == 1 ? vec3(0.91, 0.72, 0.44) : t == 2 ? vec3(0.90, 0.79, 0.59) : roofA;
-    alpha = t == 2 ? 0.90 : t == 3 ? 0.95 : 1.0;
+    alpha = bridge ? 1.0 : (t == 2 ? 0.90 : t == 3 ? 0.95 : 1.0);
     if (bridge) {
       // uv.y in [-1, 1] over deck and shadow: the deck to 0.8 (1 / RAIL_BRIDGE_SHADOW_SCALE), its
       // dark parapets from 0.52 with a pale stone coping inside them, the shadow beyond on the +y
