@@ -14,7 +14,45 @@ permissions:
   contents: read
 
 jobs:
+  wasm:
+    name: Build WASM Generator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/worldgen/crate -> target
+
+      - name: Install wasm-bindgen CLI (matches the crate's wasm-bindgen)
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: wasm-bindgen@0.2.130
+
+      - name: Fetch crates
+        run: cargo fetch --locked --manifest-path packages/worldgen/crate/Cargo.toml
+
+      - name: Build WASM
+        env:
+          FMG_BUILD_LOCK: ${{ runner.temp }}/fmg-cargo.lock
+        run: packages/worldgen/scripts/build-wasm.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worldgen-wasm
+          path: packages/worldgen/wasm/
+          if-no-files-found: error
+          retention-days: 3
+
   check-and-unit:
+    needs: [wasm]
     name: Typecheck, Build & Unit Tests
     runs-on: ubuntu-latest
     env:
@@ -23,6 +61,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: worldgen-wasm
+          path: packages/worldgen/wasm
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -73,6 +116,7 @@ jobs:
           retention-days: 3
 
   coverage:
+    needs: [wasm]
     name: Code Coverage
     runs-on: ubuntu-latest
     env:
@@ -81,6 +125,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: worldgen-wasm
+          path: packages/worldgen/wasm
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -110,6 +159,7 @@ jobs:
           retention-days: 3
 
   e2e:
+    needs: [wasm]
     name: Playwright E2E (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     strategy:
@@ -120,6 +170,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: worldgen-wasm
+          path: packages/worldgen/wasm
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 

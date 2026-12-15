@@ -55,7 +55,6 @@ const crossOriginIsolationHeaders = {
 };
 
 export default defineConfig({
-  base: process.env.BASE_PATH || '/',
   server: {
     headers: crossOriginIsolationHeaders,
   },
