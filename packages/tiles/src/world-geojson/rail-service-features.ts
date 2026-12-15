@@ -82,22 +82,26 @@ export function worldGeoJsonSourcesRailServiceFeatures(
     }
   }
   const railMPerDegLat = (meta.planetRadiusMeters * Math.PI) / 180;
-  const railStationsPos: Array<{ lon: number; lat: number; mPerDegLon: number }> = [];
+  const railStationsPos: Array<{ lon: number; lat: number; mPerDegLon: number; deferR2: number }> = [];
+  const stationDeferById = new Map<number, number>();
   for (const s of state.settlements) {
     if (!railStationIds.has(s.id)) continue;
+    const estTownR = Math.max(160, Math.sqrt(((Math.max(500, s.population) / 3_200) * 1_000_000) / Math.PI));
+    const deferM = Math.max(3_600, Math.min(4_800, estTownR * 1.8));
+    stationDeferById.set(s.id, deferM);
     railStationsPos.push({
       lon: s.lon,
       lat: s.lat,
       mPerDegLon: Math.max(1e-3, railMPerDegLat * Math.cos((s.lat * Math.PI) / 180)),
+      deferR2: deferM * deferM,
     });
   }
   const nearRailStation = (p: Point2D): boolean => {
-    const r2 = RAIL_STATION_BRIDGE_DEFER_M * RAIL_STATION_BRIDGE_DEFER_M;
     for (let i = 0; i < railStationsPos.length; i++) {
       const s = railStationsPos[i]!;
       const dx = (p[0] - s.lon) * s.mPerDegLon;
       const dy = (p[1] - s.lat) * railMPerDegLat;
-      if (dx * dx + dy * dy <= r2) return true;
+      if (dx * dx + dy * dy <= s.deferR2) return true;
     }
     return false;
   };
@@ -208,7 +212,9 @@ export function worldGeoJsonSourcesRailServiceFeatures(
       const totalM = cumM[pts.length - 1]!;
       const standM = cap.singleTrack ? Math.min(200, goodsLenM) : goodsLenM;
       const halfSpanM = standM * 0.5 + divM;
-      if (totalM < 2 * minStationClearM + 2 * halfSpanM) continue;
+      const clearFromM = Math.max(minStationClearM, stationDeferById.get(r.fromSettlementId) ?? 0);
+      const clearToM = Math.max(minStationClearM, stationDeferById.get(r.toSettlementId) ?? 0);
+      if (totalM < clearFromM + clearToM + 2 * halfSpanM) continue;
 
       const blockedSeg = new Uint8Array(pts.length);
       for (const [a, b] of r.tunnelSpans ?? []) {
@@ -267,7 +273,7 @@ export function worldGeoJsonSourcesRailServiceFeatures(
           ];
 
       for (const centerM of cap.holdingAlongM) {
-        if (centerM - halfSpanM < minStationClearM || centerM + halfSpanM > totalM - minStationClearM) continue;
+        if (centerM - halfSpanM < clearFromM || centerM + halfSpanM > totalM - clearToM) continue;
         const s0 = centerM - halfSpanM;
         const s1 = centerM + halfSpanM;
         if (spanHasBlockedSeg(s0, s1)) continue;

@@ -16,10 +16,42 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
     /// `fullBoxDryLand`, `isDry` and what goes with them (the second half: what `layoutAt` takes).
     pub(crate) fn city_site_context_road_conflict_at_layout_at(b: &'s SiteBuild<'a>) -> Self {
         let state = b.state;
+        let hub_now = b.rail_hub_meters.unwrap();
+        let hub0: Pt = [hub_now[0], hub_now[1]];
+        let probe_outer = fmg_js::max(b.base_radius_m * 0.85, 1_100.0);
         let mut approaches: Vec<StationApproach> = Vec::new();
         for corr in &b.rail_corridors {
-            for &a in &corr.entry_angles {
-                approaches.push(StationApproach { route_id: corr.route_id, bearing_rad: a });
+            let mut from_hub_bearing: Option<f64> = None;
+            if corr.pts.len() >= 2 && corr.entry_angles.len() == 1 {
+                let first = corr.pts[0];
+                let last = corr.pts[corr.pts.len() - 1];
+                let outer = if math::hypot2(first[0] - hub0[0], first[1] - hub0[1])
+                    >= math::hypot2(last[0] - hub0[0], last[1] - hub0[1])
+                {
+                    // Walk outward from the station end to `probe_outer`
+                    corr.pts
+                        .iter()
+                        .rev()
+                        .copied()
+                        .find(|p| math::hypot2(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
+                        .unwrap_or(first)
+                } else {
+                    corr.pts
+                        .iter()
+                        .copied()
+                        .find(|p| math::hypot2(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
+                        .unwrap_or(last)
+                };
+                if math::hypot2(outer[0] - hub0[0], outer[1] - hub0[1]) > 150.0 {
+                    from_hub_bearing = Some(math::atan2(outer[1] - hub0[1], outer[0] - hub0[0]));
+                }
+            }
+            if let Some(bearing_rad) = from_hub_bearing {
+                approaches.push(StationApproach { route_id: corr.route_id, bearing_rad });
+            } else {
+                for &a in &corr.entry_angles {
+                    approaches.push(StationApproach { route_id: corr.route_id, bearing_rad: a });
+                }
             }
         }
         let mut rail_route_ends: FxHashMap<u32, [u32; 2]> = FxHashMap::default();
@@ -29,8 +61,6 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
             }
         }
         let plaza_keep_r = fmg_js::max(16.0, fmg_js::min(84.0, b.base_radius_m * 0.16)) * 1.3 + 20.0;
-        let hub_now = b.rail_hub_meters.unwrap();
-        let hub0: Pt = [hub_now[0], hub_now[1]];
         RoadConflictAtState {
             b,
             approaches,

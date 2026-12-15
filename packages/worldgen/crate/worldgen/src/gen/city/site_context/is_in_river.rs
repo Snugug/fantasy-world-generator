@@ -298,6 +298,7 @@ impl<'a> SiteBuild<'a> {
             rail_is_through: false,
             is_central_station: false,
             deflected_rail_corridors: Vec::new(),
+            rail_approaches: None,
             skyport_hub_meters: None,
             skyport_deflect_radius_m: 0.0,
             spring_sanctuary: None,

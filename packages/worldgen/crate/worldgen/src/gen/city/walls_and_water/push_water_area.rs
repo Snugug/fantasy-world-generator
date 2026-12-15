@@ -89,11 +89,27 @@ pub fn walls_and_water_push_water_area(
         let blocks_river_mouth =
             |x: f64, y: f64, margin_m: f64| -> bool { is_ocean && ctx.has_rivers() && ctx.is_in_river(x, y, margin_m) };
 
-        // Emit bank-conforming dry quay apron: check ALL corners (never suspending ends over an estuary!)
+        // Emit bank-conforming dry quay apron: check ALL corners and edges against river mouths & rail!
         let quay_clear = |len_m: f64| -> bool {
             let poly = rect_poly(len_m, quay_w, tangent_angle_rad, anchor_point[0] - nx * 4.0, anchor_point[1] - ny * 4.0);
-            !blocks_river_mouth(anchor_point[0], anchor_point[1], 16.0)
-                && poly.iter().all(|p| !blocks_river_mouth(p[0], p[1], 12.0) && ctx.is_on_allowed_bank(p[0], p[1]))
+            if blocks_river_mouth(anchor_point[0], anchor_point[1], 16.0) {
+                return false;
+            }
+            for i in 0..poly.len() {
+                let a = poly[i];
+                let b = poly[(i + 1) % poly.len()];
+                if blocks_river_mouth(a[0], a[1], 12.0) || !ctx.is_on_allowed_bank(a[0], a[1]) {
+                    return false;
+                }
+                let steps = ((math::hypot2(b[0] - a[0], b[1] - a[1]) / 18.0).ceil() as usize).clamp(1, 24);
+                for s in 0..=steps {
+                    let t = s as f64 / steps as f64;
+                    if part.is_near_road_or_rail_corridor(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 4.0) {
+                        return false;
+                    }
+                }
+            }
+            true
         };
         if quay_clear(quay_len) {
             part.push_water_area(
@@ -141,7 +157,13 @@ pub fn walls_and_water_push_water_area(
             let py = root_y + ny * (pier_len * 0.45);
             let tip_x = root_x + nx * (pier_len * 0.85);
             let tip_y = root_y + ny * (pier_len * 0.85);
-            if blocks_river_mouth(root_x, root_y, 16.0) || blocks_river_mouth(px, py, 16.0) || blocks_river_mouth(tip_x, tip_y, 16.0) {
+            if blocks_river_mouth(root_x, root_y, 16.0)
+                || blocks_river_mouth(px, py, 16.0)
+                || blocks_river_mouth(tip_x, tip_y, 16.0)
+                || part.is_near_road_or_rail_corridor(root_x, root_y, 8.0)
+                || part.is_near_road_or_rail_corridor(px, py, 8.0)
+                || part.is_near_road_or_rail_corridor(tip_x, tip_y, 8.0)
+            {
                 continue;
             }
             if is_ocean || ctx.is_in_water(tip_x, tip_y, 0.0) {
@@ -160,6 +182,9 @@ pub fn walls_and_water_push_water_area(
                 if blocks_river_mouth(bw_root_x, bw_root_y, 18.0)
                     || blocks_river_mouth(bx, by, 18.0)
                     || blocks_river_mouth(bw_tip_x, bw_tip_y, 18.0)
+                    || part.is_near_road_or_rail_corridor(bw_root_x, bw_root_y, 10.0)
+                    || part.is_near_road_or_rail_corridor(bx, by, 10.0)
+                    || part.is_near_road_or_rail_corridor(bw_tip_x, bw_tip_y, 10.0)
                 {
                     continue;
                 }

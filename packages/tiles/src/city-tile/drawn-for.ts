@@ -1,5 +1,6 @@
 import type { VtLikeFeature } from '../polygon-buffer.js';
 import type { CityAdjustedMacroLinesActiveCityHub } from './active-city-hub.js';
+import { applyRailApproachToRun } from './apply-rail-approach.js';
 import { CLIP_MAX, CLIP_MIN, type Pt2 } from './clip-polygon-to-rect.js';
 import {
   clipPolylineOutsideCircle,
@@ -199,8 +200,16 @@ export function cityAdjustedMacroLinesDrawnFor(
         for (let ri = 0; ri < runs.length; ri++) {
           const run = runs[ri]!;
           if (throat) {
-            // A station with a throat: rail drawn for it (or through its rail node) is brought to the
-            // hub about the node, then onto the axis.
+            const stretchRouteId = source === 'rails' ? f.id : source === 'rail-services' ? Number(f.tags.route ?? -1) : -1;
+            const solvedApproach = stretchRouteId >= 0 ? city.railApproaches?.get(stretchRouteId) : undefined;
+            const between = source === 'rail-services' && !city.servicesOnTracks.has(f.id) ? 'keep' : throat.between;
+            if (solvedApproach) {
+              const effBetween = between === 'fade' && isTunnel ? 'keep' : between;
+              const replaced = applyRailApproachToRun(run, solvedApproach, city, effBetween, source === 'rail-services', throughRuns);
+              if (replaced === null) nextRuns.push(run);
+              else if (replaced.length >= 2) nextRuns.push(replaced);
+              continue;
+            }
             if (!forThisStation && minDistSqPolylineToPoint(run, throat.cx, throat.cy) > visitThreshSq) {
               nextRuns.push(run);
               continue;
@@ -210,31 +219,14 @@ export function cityAdjustedMacroLinesDrawnFor(
               nextRuns.push(guardBent(bent));
               continue;
             }
-            // Onto the station's axis, out to its throat ends (and, for bare track, left out or faded
-            // out between them where the station's own tracks are drawn: throatBetween).
-            // Use the authoritative throat end from Rust's station layout (`routeEnds`) for routes
-            // that terminate at this station so local approach curvature near 90° never flips a
-            // route onto the opposite throat end from the station's service paths.
-            const stretchRouteId = source === 'rails' ? f.id : source === 'rail-services' ? Number(f.tags.route ?? -1) : -1;
             const endsHere = stretchRouteId >= 0 && (railStations?.rails.get(stretchRouteId)?.includes(city.settlementId) ?? false);
             const assignedEnd = endsHere ? city.routeEnds?.[stretchRouteId] : undefined;
             const forcedSide: 1 | -1 | 0 = assignedEnd === 'a' ? 1 : assignedEnd === 'b' ? -1 : 0;
             const fine = subdivideAboutStation(bent, throat, Math.max(6, Math.min(maxStep, 12 * city.scale)));
             const onAxis = (piece: Pt2[], applyGuard: boolean): Pt2[] =>
               piece.map((p) =>
-                mapAndGuardThroatPoint(
-                  p,
-                  throat,
-                  forcedSide,
-                  bell,
-                  city.originX,
-                  city.originY,
-                  city.scale,
-                  applyGuard ? activeGuard : null,
-                ),
+                mapAndGuardThroatPoint(p, throat, forcedSide, bell, city.originX, city.originY, city.scale, applyGuard ? activeGuard : null),
               );
-            // A service gives way to its stripes along the station's tracks only where it has them there.
-            const between = source === 'rail-services' && !city.servicesOnTracks.has(f.id) ? 'keep' : throat.between;
             if (between === 'keep' || (between === 'fade' && isTunnel)) {
               nextRuns.push(onAxis(fine, true));
             } else {

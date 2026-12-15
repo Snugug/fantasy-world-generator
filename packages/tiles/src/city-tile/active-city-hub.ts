@@ -5,6 +5,7 @@ import type { CityAdjustedMacroLinesOverlappingFeatures } from './overlapping-fe
 import { openLineEndBands, railStationsOf } from './push-station-service-pieces.js';
 import { stationServicePaths, type StationThroat, THROAT_BEND_MIN_M, THROAT_LEAD_M, throatBetween } from './split-at-throat.js';
 import {
+  type CityRailApproach,
   type CityRailServicePath,
   degToRad,
   dequantizeCityMeters,
@@ -45,6 +46,8 @@ export interface ActiveCityHub {
   servicesOnTracks: Set<number>;
   /** Authoritative throat end ('a' | 'b') per incoming rail route id from Rust station layout. */
   routeEnds: Readonly<Record<number, 'a' | 'b'>> | null;
+  /** Authoritative Rust-solved dry minimum-radius approach curves keyed by route id, when matching throat ends. */
+  railApproaches: ReadonlyMap<number, CityRailApproach> | null;
   /** Realized settlement geometry for local quay/plaza/station-outline rail guard indexing. */
   geom: RealizedSettlementGeometry | null;
 }
@@ -195,6 +198,26 @@ export function cityAdjustedMacroLinesActiveCityHub(
         }
       }
     }
+    let railApproaches: Map<number, CityRailApproach> | null = null;
+    let approachReach = 0;
+    const rawApproaches = (source === 'rails' || source === 'rail-services') && throat ? hubs.railApproaches : null;
+    if (
+      rawApproaches &&
+      rawApproaches.approaches.length > 0 &&
+      Math.abs(rawApproaches.throatEndsM.a - throatA) <= 1e-6 &&
+      Math.abs(rawApproaches.throatEndsM.b - throatB) <= 1e-6
+    ) {
+      railApproaches = new Map();
+      for (const app of rawApproaches.approaches) {
+        railApproaches.set(app.routeId, app);
+        for (const p of app.pts) {
+          const r = Math.hypot(p[0], p[1]) * scale;
+          if (r > approachReach) approachReach = r;
+        }
+        const sr = Math.hypot(app.spliceMeters[0], app.spliceMeters[1]) * scale;
+        if (sr > approachReach) approachReach = sr;
+      }
+    }
     const stationReach = station
       ? station.reduce((best, p) => Math.max(best, Math.hypot(p[0] - originX, p[1] - originY)), 0)
       : 0;
@@ -206,6 +229,7 @@ export function cityAdjustedMacroLinesActiveCityHub(
       realizedCoreR > 0 ? centerShiftM * scale + realizedCoreR : 0,
       deflectR > 0 ? deflectR + hubShiftMag + bellMargin : 0,
       serviceReach,
+      approachReach > 0 ? approachReach + Math.max(bellMargin, 320) : 0,
       stationReach,
       throat
         ? Math.hypot(throat.cx - originX, throat.cy - originY) +
@@ -251,6 +275,7 @@ export function cityAdjustedMacroLinesActiveCityHub(
       openEnds: servicePaths && stationPathsShown && hubs ? openLineEndBands(indexedFeatures, state, s, hubs) : new Map(),
       servicesOnTracks: new Set(servicePaths?.map((p) => p.serviceId) ?? []),
       routeEnds: hubs.railServices?.routeEnds ?? null,
+      railApproaches,
       geom,
     };
     activeCities.push(entry);

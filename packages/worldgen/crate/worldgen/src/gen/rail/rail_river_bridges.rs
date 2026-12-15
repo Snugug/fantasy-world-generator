@@ -3,7 +3,12 @@
 //! deflection, meander collapse, exact bank abutment insertion (`+6 m` dry overlap), and
 //! `Route.bridge_spans` population for every non-tunnel `RouteMedium::Rail` crossing.
 
-use super::rail_bridge_spans::{map_spans_to_sanitized, seg_flags_to_spans, spans_to_seg_flags};
+use super::rail_bridge_spans::{
+    apply_sanitized_route_output, bridge_elbow_ok, collect_rail_junction_vertices, sanitize_route_by_shared_stretches,
+    spans_to_seg_flags, StretchKey,
+};
+use super::rail_curve_fairing::fair_macro_rail_curves;
+use rustc_hash::FxHashMap;
 use super::rail_hydro_deflect::{
     collapse_same_bank_meanders, deflect_ocean_and_lake_grazes, push_pt_tun, subdivide_wet_neighborhoods,
     DEG_TO_RAD, RAIL_MIN_BRIDGE_W_M,
@@ -19,7 +24,6 @@ use crate::gen::road_graph::river_bridge_probes::{
 use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use crate::gen::road_graph::route_bridge_cleanup::smooth_deflected_bank_run;
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
 
 fn deflect_longitudinal_river_pass(
     state: &WorldState,
@@ -99,6 +103,10 @@ fn deflect_longitudinal_river_pass(
                     let ph = wet_hits[pk].unwrap();
                     let app = deflected.get(pk - rs).copied().or_else(|| deflected.last().copied()).unwrap_or(entry_dry);
                     if let Some((b0, b1, sp)) = snap_perpendicular_crossing(state, idx, app, pts[pk], exit_dry, ph.tangent, ph.width_m, m_per_deg) {
+                        let app_prev = if pk > rs { deflected.get(pk - rs - 1).copied().unwrap_or(entry_dry) } else { entry_dry };
+                        if !bridge_elbow_ok(app_prev, b0, b1, exit_dry) {
+                            continue;
+                        }
                         if best_x.is_none_or(|(_, _, bs, _)| sp < bs) {
                             best_x = Some((b0, b1, sp, pk - rs));
                         }
@@ -215,7 +223,7 @@ fn subdivide_exact_bridge_abutments(
                 s += 1;
             }
             let lw = s;
-            let t0 = (fw as f64 / probes as f64 - overlap_t).clamp(0.0, 1.0);
+            let t0 = ((fw - 1) as f64 / probes as f64 - overlap_t).clamp(0.0, 1.0);
             let t1 = ((lw + 1) as f64 / probes as f64 + overlap_t).clamp(0.0, 1.0);
             if let Some(last) = intervals.last_mut() {
                 if t0 <= last.1 + 0.01 {
@@ -294,12 +302,8 @@ fn sanitize_run_core(
     if hydro_changed {
         (pts, seg_tun) = deflect_ocean_and_lake_grazes(idx, dry_idx, lake_idx, pts, seg_tun, r, m_per_deg);
     }
-    if any_may_water || any_hydro {
-        subdivide_exact_bridge_abutments(&pts, &seg_tun, idx, dry_idx, lake_idx, r)
-    } else {
-        let n_seg = seg_tun.len();
-        (pts, seg_tun, vec![false; n_seg])
-    }
+    (pts, seg_tun) = fair_macro_rail_curves(idx, dry_idx, lake_idx, pts, seg_tun, r);
+    subdivide_exact_bridge_abutments(&pts, &seg_tun, idx, dry_idx, lake_idx, r)
 }
 
 /// Post-convergence hydrographic sanitization & `Route.bridge_spans` population for all finalized
@@ -310,6 +314,8 @@ pub(crate) fn sanitize_and_bridge_rail_routes(state: &WorldState, routes: &mut [
     let lake_idx = get_lake_polygon_index(state);
     let r = state.meta.planet_radius_meters;
     let m_per_deg = std::f64::consts::PI * r / 180.0;
+    let junctions = collect_rail_junction_vertices(routes);
+    let mut stretch_cache: FxHashMap<StretchKey, (Vec<Point2D>, Vec<bool>, Vec<bool>)> = FxHashMap::default();
 
     for route in routes.iter_mut() {
         if route.medium != RouteMedium::Rail || route.coordinates.len() < 4 {
@@ -321,18 +327,9 @@ pub(crate) fn sanitize_and_bridge_rail_routes(state: &WorldState, routes: &mut [
             .collect();
         let tun_flags = spans_to_seg_flags(n, route.tunnel_spans.as_deref().unwrap_or(&[]));
         let (out_pts, out_tun, out_br) =
-            sanitize_run_core(state, &idx, &dry_idx, &lake_idx, &raw_pts, &tun_flags, r, m_per_deg);
-        let mut flat = Vec::with_capacity(out_pts.len() * 2);
-        for p in &out_pts {
-            flat.push(p[0] as f32);
-            flat.push(p[1] as f32);
-        }
-        let old_shared = route.shared_spans.as_deref().unwrap_or(&[]);
-        route.shared_spans = map_spans_to_sanitized(&raw_pts, &out_pts, old_shared);
-        route.coordinates = Float32Array::from(flat);
-        let t_sp = seg_flags_to_spans(&out_tun);
-        route.tunnel_spans = if t_sp.is_empty() { None } else { Some(t_sp) };
-        let b_sp = seg_flags_to_spans(&out_br);
-        route.bridge_spans = if b_sp.is_empty() { None } else { Some(b_sp) };
+            sanitize_route_by_shared_stretches(&raw_pts, &tun_flags, &junctions, &mut stretch_cache, |sp, st| {
+                sanitize_run_core(state, &idx, &dry_idx, &lake_idx, sp, st, r, m_per_deg)
+            });
+        apply_sanitized_route_output(route, &raw_pts, &out_pts, &out_tun, &out_br);
     }
 }

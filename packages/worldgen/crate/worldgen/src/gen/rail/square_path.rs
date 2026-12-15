@@ -92,6 +92,9 @@ impl<'a> Plan<'a> {
                     let jj = j;
                     j -= 1;
                     let Some(line) = self.raster_line(r[i], r[jj], 0) else { continue };
+                    if line.len() < 2 {
+                        continue;
+                    }
                     let used: FxHashSet<u32> = tight.iter().chain(r[jj..].iter()).copied().collect();
                     let mut ok = true;
                     let mut k = 1;

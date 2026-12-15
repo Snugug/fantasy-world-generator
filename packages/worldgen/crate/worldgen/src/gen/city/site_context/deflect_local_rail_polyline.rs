@@ -2,6 +2,7 @@
 
 use super::build_city_site_context_args::SiteBuild;
 use super::push_gate_entry::avg_angle;
+use super::rail_approach_solver::solve_city_rail_approaches;
 use super::rail_bank_guard::guard_same_bank_rail_branch;
 use super::station_throat::{guard_rail_plaza_and_harbor, StationThroat};
 use crate::core::InstitutionKind;
@@ -178,60 +179,60 @@ impl SiteBuild<'_> {
     /// Part of `buildCitySiteContext`: `deflectedRailCorridors`, `deflectLocalRailPolyline`, `throatEnds`, `stationThroat`, `throatSide`, `ontoAxis` and what goes with them.
     pub(crate) fn city_site_context_deflect_local_rail_polyline(&mut self) {
         let settlement = self.settlement;
-        // Compute deflected rail track centerlines in local city meters matching `city-tile.ts` bit-for-bit
-        // so eminent-domain building/landmark clearance, wall viaduct openings, and trackside vegetation
-        // align directly with the rendered railway curves.
-        //
-        // Where the station has a throat the drawn line (tiles/src/city-tile.ts) is bent about the rail node
-        // onto the hub, then swung onto the station axis out to each throat end (and a 60 m lead), curving
-        // back to its own heading over max(320 m, 1.5 × the longer throat end), and left out between the
-        // throat ends where the station's own tracks are drawn. Mirrored here so clearances follow it.
-        let station_throat: Option<StationThroat> = match (&self.station_layout, self.rail_node, self.rail_hub_meters) {
-            (Some(lay), Some(rail_node), Some(rail_hub))
-                if self.rail_deflect_radius_m > 0.0 && (lay.throat_ends_m.a > 0.0 || lay.throat_ends_m.b > 0.0) =>
-            {
-                let throat_ends = lay.throat_ends_m;
-                let sx = rail_hub[0] - rail_node[0];
-                let sy = rail_hub[1] - rail_node[1];
-                let axis_to_a = lay.axis_rad + PI;
-                let lead = 60.0;
-                let bend = fmg_js::max(320.0, 1.5 * fmg_js::max(throat_ends.a, throat_ends.b));
-                Some(StationThroat {
-                    cx: rail_node[0],
-                    cy: rail_node[1],
-                    sx,
-                    sy,
-                    bell_r: fmg_js::max(self.rail_deflect_radius_m, 2.5 * math::hypot2(sx, sy)),
-                    hx: rail_hub[0],
-                    hy: rail_hub[1],
-                    ux: math::cos(axis_to_a),
-                    uy: math::sin(axis_to_a),
-                    la: throat_ends.a,
-                    lb: throat_ends.b,
-                    lead,
-                    bend,
-                    reach: fmg_js::max(throat_ends.a, throat_ends.b) + lead + bend,
-                })
+        // Single-source-of-truth dry minimum-radius railway approach solver shared by Rust city
+        // generation (`deflected_rail_corridors`) and TS tile compilation (`transitHubs.railApproaches`).
+        if let Some((approaches, deflected)) = solve_city_rail_approaches(self) {
+            self.rail_approaches = Some(approaches);
+            self.deflected_rail_corridors = deflected;
+        } else {
+            let station_throat: Option<StationThroat> = match (&self.station_layout, self.rail_node, self.rail_hub_meters) {
+                (Some(lay), Some(rail_node), Some(rail_hub))
+                    if self.rail_deflect_radius_m > 0.0 && (lay.throat_ends_m.a > 0.0 || lay.throat_ends_m.b > 0.0) =>
+                {
+                    let throat_ends = lay.throat_ends_m;
+                    let sx = rail_hub[0] - rail_node[0];
+                    let sy = rail_hub[1] - rail_node[1];
+                    let axis_to_a = lay.axis_rad + PI;
+                    let lead = 60.0;
+                    let bend = fmg_js::max(320.0, 1.5 * fmg_js::max(throat_ends.a, throat_ends.b));
+                    Some(StationThroat {
+                        cx: rail_node[0],
+                        cy: rail_node[1],
+                        sx,
+                        sy,
+                        bell_r: fmg_js::max(self.rail_deflect_radius_m, 2.5 * math::hypot2(sx, sy)),
+                        hx: rail_hub[0],
+                        hy: rail_hub[1],
+                        ux: math::cos(axis_to_a),
+                        uy: math::sin(axis_to_a),
+                        la: throat_ends.a,
+                        lb: throat_ends.b,
+                        lead,
+                        bend,
+                        reach: fmg_js::max(throat_ends.a, throat_ends.b) + lead + bend,
+                    })
+                }
+                _ => None,
+            };
+            let mut deflected_rail_corridors: Vec<Vec<Pt>> = Vec::new();
+            for corr in &self.rail_corridors {
+                if corr.pts.len() < 2 {
+                    continue;
+                }
+                if let Some(st) = &station_throat {
+                    deflected_rail_corridors.extend(st.deflect_through_throat(
+                        &self.q,
+                        &corr.pts,
+                        self.base_radius_m,
+                        self.harbor_waterfront.as_ref(),
+                    ));
+                } else {
+                    deflected_rail_corridors.push(self.deflect_local_rail_polyline(&corr.pts));
+                }
             }
-            _ => None,
-        };
-        let mut deflected_rail_corridors: Vec<Vec<Pt>> = Vec::new();
-        for corr in &self.rail_corridors {
-            if corr.pts.len() < 2 {
-                continue;
-            }
-            if let Some(st) = &station_throat {
-                deflected_rail_corridors.extend(st.deflect_through_throat(
-                    &self.q,
-                    &corr.pts,
-                    self.base_radius_m,
-                    self.harbor_waterfront.as_ref(),
-                ));
-            } else {
-                deflected_rail_corridors.push(self.deflect_local_rail_polyline(&corr.pts));
-            }
+            self.rail_approaches = None;
+            self.deflected_rail_corridors = deflected_rail_corridors;
         }
-        self.deflected_rail_corridors = deflected_rail_corridors;
         self.skyport_hub_meters = None;
         self.skyport_deflect_radius_m = 0.0;
         let has_airship_hub =

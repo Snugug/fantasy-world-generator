@@ -61,7 +61,7 @@ impl SiteBuild<'_> {
                 }
             }
         }
-        self.q.bank_grid = build_bank_mask_grid(&self.q, self.base_radius_m, self.max_extent_m);
+        self.q.bank_grid = build_bank_mask_grid(&self.q, self.base_radius_m, self.max_extent_m, self.clip_bound_m);
 
         // Genuine `SingleBank` estuary / wide-river cities (`single_bank_estuary == true`):
         // re-center `self.q.center` inland onto `primary_bank` by `~0.42..0.52 * base_radius_m`

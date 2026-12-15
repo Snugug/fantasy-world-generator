@@ -68,6 +68,20 @@ export interface CityRailServicePath {
   freight?: boolean;
 }
 
+export interface CityRailApproach {
+  routeId: number;
+  end: 'a' | 'b';
+  spliceMeters: [number, number];
+  stationEndMeters: [number, number];
+  pts: Array<[number, number]>;
+  junctionIdx?: number;
+}
+
+export interface CityTransitRailApproaches {
+  throatEndsM: { a: number; b: number };
+  approaches: CityRailApproach[];
+}
+
 export interface CityTransitHubs {
   /** Radius (meters from settlement origin) where regional land highways hand off to city gate avenues. */
   roadHandOffRadiusM: number;
@@ -103,6 +117,8 @@ export interface CityTransitHubs {
     routeEnds?: Record<number, 'a' | 'b'>;
     paths: CityRailServicePath[];
   } | null;
+  /** Authoritative solved rail approach centerlines shared by Rust city generation and TS tile compilation. */
+  railApproaches?: CityTransitRailApproaches | null;
   /** Maritime / river harbor dock approach point in local meters, or null if no harbor. */
   harborHubMeters: [number, number] | null;
   /** Radius of smooth C1 sea-lane deflection influence in local meters. */
