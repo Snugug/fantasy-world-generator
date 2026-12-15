@@ -22,6 +22,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # Nightly (with rust-src) builds the threaded `wasm-mt/`; stable builds the single-threaded `wasm/`.
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: nightly-2026-12-07
+          targets: wasm32-unknown-unknown
+          components: rust-src
+
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.1
@@ -29,25 +36,28 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: packages/worldgen/crate -> target
+          workspaces: |
+            packages/worldgen/crate -> target
+            packages/worldgen/crate -> target-mt
 
       - name: Install wasm-bindgen CLI (matches the crate's wasm-bindgen)
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: wasm-bindgen@0.2.130
 
-      - name: Fetch crates
-        run: cargo fetch --locked --manifest-path packages/worldgen/crate/Cargo.toml
-
-      - name: Build WASM
+      - name: Build WASM (single-threaded and threaded)
         env:
           FMG_BUILD_LOCK: ${{ runner.temp }}/fmg-cargo.lock
+          FMG_NIGHTLY: nightly-2026-12-07
+          FMG_CARGO_ONLINE: '1'
         run: packages/worldgen/scripts/build-wasm.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: worldgen-wasm
-          path: packages/worldgen/wasm/
+          path: |
+            packages/worldgen/wasm/
+            packages/worldgen/wasm-mt/
           if-no-files-found: error
           retention-days: 3
 
@@ -65,7 +75,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: worldgen-wasm
-          path: packages/worldgen/wasm
+          path: packages/worldgen
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -129,7 +139,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: worldgen-wasm
-          path: packages/worldgen/wasm
+          path: packages/worldgen
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -174,7 +184,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: worldgen-wasm
-          path: packages/worldgen/wasm
+          path: packages/worldgen
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
