@@ -58,16 +58,33 @@ pub(super) fn signed_curvature_m(surf: &HydroSurface<'_>, a: Point2D, b: Point2D
     cross.atan2(dot) / (0.5 * (la + lb))
 }
 
+/// Compact-map scale factor in `[0.55, 1.0]` for templates narrower than `3,200 km`
+/// (e.g. `2,400 km` Archipelago, `1,800 km` Peninsula, `1,000 km` HighIsland).
+#[inline]
+pub(super) fn compact_width_scale(surf: &HydroSurface<'_>) -> f64 {
+    (surf.map_width_km / 3200.0).clamp(0.55, 1.0)
+}
+
+/// Pass-2 alluvial width gate `(w_lo, w_hi)` scaled for compact island/archipelago maps
+/// where `compute_river_width_meters` shrinks channel widths proportionally to `map_width_km`.
+#[inline]
+pub(super) fn fine_width_gate_bounds(surf: &HydroSurface<'_>) -> (f64, f64) {
+    let s = compact_width_scale(surf);
+    (34.0 * s, 64.0 * s)
+}
+
 /// Unmodulated alluvial meander-belt base half-width (meters) before the `[0.55, 1.75]` fBm terrace factor.
 #[inline]
 pub(super) fn belt_base_half_width_m(
+    surf: &HydroSurface<'_>,
     width_m: f64,
     freedom: f64,
     belt_mult: f64,
     is_fine_pass: bool,
 ) -> f64 {
     if is_fine_pass {
-        let w_gate = ((width_m - 34.0) / 30.0).clamp(0.0, 1.0);
+        let (w_lo, w_hi) = fine_width_gate_bounds(surf);
+        let w_gate = ((width_m - w_lo) / (w_hi - w_lo)).clamp(0.0, 1.0);
         let flat_floor = 2200.0 * w_gate * freedom * freedom;
         (width_m * belt_mult).max(flat_floor).max(width_m * 6.0)
     } else {
@@ -85,7 +102,7 @@ pub(super) fn belt_min_half_width_m(
     is_fine_pass: bool,
 ) -> f64 {
     let max_belt_upper = surf.avg_cell_spacing_m * 1.15;
-    (belt_base_half_width_m(width_m, freedom, belt_mult, is_fine_pass) * 0.55).min(max_belt_upper)
+    (belt_base_half_width_m(surf, width_m, freedom, belt_mult, is_fine_pass) * 0.55).min(max_belt_upper)
 }
 
 /// Alluvial meander-belt half-width (meters): width-proportional on the fine alluvial pass
@@ -101,7 +118,7 @@ pub(super) fn belt_half_width_m(
     is_fine_pass: bool,
 ) -> f64 {
     let max_belt_upper = surf.avg_cell_spacing_m * 1.15;
-    let base = belt_base_half_width_m(width_m, freedom, belt_mult, is_fine_pass);
+    let base = belt_base_half_width_m(surf, width_m, freedom, belt_mult, is_fine_pass);
     (base * surf.terrace_belt_factor(p[0], p[1])).min(max_belt_upper)
 }
 
@@ -212,9 +229,10 @@ pub(super) fn seed_meander_asymmetry(
     let mut seed_disp = vec![0.0_f64; n0];
     let mut seed_norm = vec![[0.0_f64; 2]; n0];
     let mut seed_blocked = vec![false; n0];
+    let ws = compact_width_scale(surf);
     for i in 1..n0.saturating_sub(1) {
         run_min0 = run_min0.min(elevs0[i - 1]);
-        let freedom = floodplain_freedom(slopes0[i]);
+        let freedom = floodplain_freedom(slopes0[i] * ws);
         let min_free = if capture_oxbows { 0.55 } else { 0.12 };
         if freedom < min_free {
             continue;
@@ -227,8 +245,9 @@ pub(super) fn seed_meander_asymmetry(
         let (nx, ny, ds) = local_normal_and_ds(surf, &init_pts, i);
         seed_norm[i] = [nx, ny];
         let disp = if capture_oxbows {
-            let inland_ok = !is_ocean_mouth || dist_mouth0[i] > (damp_len0 * 1.8).max(12_000.0);
-            let width_gate = smoothstep(34.0, 64.0, widths0[i]);
+            let (w_lo, w_hi) = fine_width_gate_bounds(surf);
+            let inland_ok = !is_ocean_mouth || dist_mouth0[i] > (damp_len0 * 1.8).max(12_000.0 * compact_width_scale(surf));
+            let width_gate = smoothstep(w_lo, w_hi, widths0[i]);
             if !inland_ok || width_gate <= 1e-4 {
                 continue;
             }

@@ -48,33 +48,40 @@ pub fn classify_river_mouth(
     let (s_coast, h_mouth) = dry_coastal_slope(surf, pts);
     let relief = (h_source - h_mouth).max(0.0);
 
+    let width_scale = (surf.map_width_km / 3200.0).clamp(0.4, 3.0);
+    let s_coast_ref = s_coast * width_scale;
+
     if mouth_wid >= 1 {
-        if mouth_flux >= 95.0 && (relief >= 180.0 || mouth_flux >= 140.0) && s_coast < 0.0022 {
+        if mouth_flux >= 95.0 && (relief >= 180.0 || mouth_flux >= 140.0) && s_coast_ref < 0.0022 {
             return RiverMouthKind::Delta;
         }
         return RiverMouthKind::Lake;
     }
 
     let p_mouth = *pts.last().unwrap_or(&pts[0]);
-    let relief_r = (surf.avg_cell_spacing_m * 2.2).clamp(22_000.0, 42_000.0);
+    let relief_r = (surf.avg_cell_spacing_m * 2.2).clamp(22_000.0 * width_scale, 42_000.0 * width_scale);
     let coastal_relief = coastal_relief_near(surf, p_mouth, relief_r);
     let shelf_depth = offshore_shelf_depth_near(surf, p_mouth);
-    // Dimensionless offshore seabed slope (resolution-invariant across 6k..64k meshes!).
-    let shelf_slope = (-shelf_depth).max(0.0) / surf.avg_cell_spacing_m.max(1000.0);
+    // Normalize horizontal distance to the 3,200 km heightmap reference frame so coastal/shelf
+    // slope classification stays invariant across both cell counts (6k..64k) and template widths
+    // (400 km Atoll .. 9,600 km Pangea), because heightmap vertical relief is width-independent.
+    let ref_cell_spacing_m = (surf.avg_cell_spacing_m / width_scale).max(1000.0);
+    let shelf_slope = (-shelf_depth).max(0.0) / ref_cell_spacing_m;
 
     if mouth_flux >= 75.0
         && (relief >= 150.0 || mouth_flux >= 130.0)
-        && s_coast < 0.0024
+        && s_coast_ref < 0.0024
         && h_mouth <= 35.0
         && shelf_slope < 0.020
     {
         RiverMouthKind::Delta
-    } else if mouth_flux >= 65.0 && s_coast < 0.0032 && h_mouth <= 35.0 && shelf_slope < 0.016 {
+    } else if mouth_flux >= 65.0 && s_coast_ref < 0.0032 && h_mouth <= 35.0 && shelf_slope < 0.016 {
         RiverMouthKind::Estuary
     } else if mouth_flux >= 18.0
         && (shelf_slope >= 0.020
-            || (shelf_slope >= 0.0115 && s_coast >= 0.00032)
-            || (coastal_relief >= 45.0 && s_coast >= 0.00050 && s_coast <= 0.018))
+            || (shelf_slope >= 0.0115 && s_coast_ref >= 0.00032)
+            || (shelf_slope >= 0.0065 && coastal_relief >= 25.0 && s_coast_ref >= 0.00060)
+            || (coastal_relief >= 45.0 && s_coast_ref >= 0.00050 && s_coast_ref <= 0.018))
     {
         RiverMouthKind::Ria
     } else {

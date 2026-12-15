@@ -3,8 +3,8 @@
 //! CFL stability caps, and neck-cutoff excision.
 
 use super::meander_confinement::{
-    belt_half_width_m, belt_min_half_width_m, is_valid_migration_pt, local_normal_and_ds, seed_meander_asymmetry,
-    signed_curvature_m, smooth_erodibility, taper_wall_blocked_disp,
+    belt_half_width_m, belt_min_half_width_m, compact_width_scale, fine_width_gate_bounds, is_valid_migration_pt,
+    local_normal_and_ds, seed_meander_asymmetry, signed_curvature_m, smooth_erodibility, taper_wall_blocked_disp,
 };
 use super::meander_oxbow_cutoff::mature_floodplain_bend_cutoffs;
 use super::meander_resample::{
@@ -51,12 +51,11 @@ pub fn run_hk_meander_stage(
     // Seed non-periodic smooth single-octave asymmetry (ZERO high-frequency sub-octaves!).
     // Pass 1 gently seeds valley-scale bends; Pass 2 seeds ONLY wide flat lowland alluvial reaches
     // at long Leopold-Wolman scales (`>= 11 * ds`) so narrow creeks & uplands never squiggle.
+    let ws = compact_width_scale(surf);
+    let (w_lo, w_hi) = fine_width_gate_bounds(surf);
     let (elevs0, slopes0, widths0) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
     if capture_oxbows
-        && !widths0
-            .iter()
-            .zip(slopes0.iter())
-            .any(|(&w, &s)| w > 34.0 && floodplain_freedom(s) >= 0.25)
+        && !widths0.iter().zip(slopes0.iter()).any(|(&w, &s)| w > w_lo && floodplain_freedom(s * ws) >= 0.25)
     {
         smooth_centerline_dry(surf, pts, 1, 0.16);
         return oxbows;
@@ -64,7 +63,7 @@ pub fn run_hk_meander_stage(
     let dist_mouth0 = compute_dist_to_mouth(surf, pts);
     let avg_w0 = widths0.iter().sum::<f64>() / widths0.len().max(1) as f64;
     let damp_len0 = if is_ocean_mouth {
-        (avg_w0 * 28.0).clamp(4500.0, 12000.0).min(dist_mouth0[0] * 0.30)
+        (avg_w0 * 28.0).clamp(4500.0 * ws, 12000.0 * ws).min(dist_mouth0[0] * 0.30)
     } else {
         0.0
     };
@@ -115,7 +114,7 @@ pub fn run_hk_meander_stage(
             dist_mouth = compute_dist_to_mouth(surf, pts);
             let avg_w = widths.iter().sum::<f64>() / widths.len().max(1) as f64;
             damp_len = if is_ocean_mouth {
-                (avg_w * 28.0).clamp(4500.0, 12000.0).min(dist_mouth[0] * 0.30)
+                (avg_w * 28.0).clamp(4500.0 * ws, 12000.0 * ws).min(dist_mouth[0] * 0.30)
             } else {
                 0.0
             };
@@ -134,7 +133,7 @@ pub fn run_hk_meander_stage(
 
         let mut first_active = n;
         for i in 2..n - 2 {
-            if floodplain_freedom(slopes[i]) >= 0.10 && (!capture_oxbows || widths[i] > 34.0) {
+            if floodplain_freedom(slopes[i] * ws) >= 0.10 && (!capture_oxbows || widths[i] > w_lo) {
                 first_active = i;
                 break;
             }
@@ -185,15 +184,16 @@ pub fn run_hk_meander_stage(
             } else {
                 (ds * 1.95).max(widths[i] * 3.0).max(decay_min_m)
             };
-            let freedom = floodplain_freedom(slopes[i]);
+            let freedom = floodplain_freedom(slopes[i] * ws);
             if freedom < 0.10 {
                 continue;
             }
-            let width_gate = if capture_oxbows { smoothstep(34.0, 64.0, widths[i]) } else { 1.0 };
+            let width_gate = if capture_oxbows { smoothstep(w_lo, w_hi, widths[i]) } else { 1.0 };
             if width_gate <= 1e-4 {
                 continue;
             }
-            let end_taper = ((i.min(n - 1 - i) as f64) / 5.0).clamp(0.0, 1.0)
+            let end_taper_div = ((n as f64) / 6.0).clamp(2.0, 5.0);
+            let end_taper = ((i.min(n - 1 - i) as f64) / end_taper_div).clamp(0.0, 1.0)
                 * coastal_smoothstep(dist_mouth[i], damp_len);
             if end_taper <= 1e-4 {
                 continue;
@@ -216,7 +216,7 @@ pub fn run_hk_meander_stage(
             let r_eff = omega * r0[i] + gamma * (r_sum / w_sum.max(1e-9));
             let slope_act = if capture_oxbows { freedom * freedom.sqrt() } else { freedom };
             let maturity_gain = if capture_oxbows {
-                let inland_ox = !is_ocean_mouth || dist_mouth[i] > (damp_len * 2.0).max(16_000.0);
+                let inland_ox = !is_ocean_mouth || dist_mouth[i] > (damp_len * 2.0).max(16_000.0 * ws);
                 if inland_ox {
                     let k_mat = smoothstep(0.00022, 0.00085, smooth_k[i].abs());
                     let flat_w = smoothstep(0.62, 0.90, freedom);

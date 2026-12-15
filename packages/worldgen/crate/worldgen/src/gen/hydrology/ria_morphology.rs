@@ -60,11 +60,13 @@ pub fn offshore_shelf_depth_near(surf: &HydroSurface<'_>, p: Point2D) -> f64 {
     seen.insert(c0);
     let mut head = 0usize;
 
+    let width_scale = (surf.map_width_km / 3200.0).clamp(0.4, 3.0);
+    let max_r = (surf.avg_cell_spacing_m * 1.55).min(30_000.0 * width_scale);
     while head < queue.len() && queue.len() < 32 {
         let u = queue[head];
         head += 1;
         let up = [mesh.cell_lon[u] as f64, mesh.cell_lat[u] as f64];
-        if surf.dist_m(p, up) > (surf.avg_cell_spacing_m * 1.55).min(30_000.0) {
+        if surf.dist_m(p, up) > max_r {
             continue;
         }
         if cells.waterbody_id[u] == 0 {
