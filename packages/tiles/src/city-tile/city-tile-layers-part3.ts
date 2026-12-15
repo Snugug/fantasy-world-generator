@@ -1,5 +1,6 @@
-import { CLIP_MAX, CLIP_MIN } from './clip-polygon-to-rect.js';
-import { buildingRoleCode, clipPolylineToRect, projectQuantizedPairs, shiftProjectedRing } from './clip-polyline-to-rect.js';
+import { CLIP_MAX, CLIP_MIN, lineClipMargin } from './clip-polygon-to-rect.js';
+import { buildingRoleCode, projectQuantizedPairs, shiftProjectedRing } from './clip-polyline-to-rect.js';
+import { clipRunsToTileWithPhase } from './clip-runs-with-phase.js';
 import type { CompileCityTileLayersArgs } from './compile-city-tile-layers-args.js';
 import type { CityTileLayersPushClippedPoly } from './push-clipped-poly.js';
 import type { CityTileLayersRuralCandidates } from './rural-candidates.js';
@@ -25,12 +26,15 @@ export function cityTileLayersCityTileLayersPart3(
     const [originX, originY] = lonLatToTileLocal(site.lon, site.lat, coord, 4096);
     const cosLat = Math.max(1e-4, Math.cos(degToRad(site.lat)));
     const tileUnitsPerMeter = (4096 * 2 ** coord.z) / (2 * Math.PI * radiusM * cosLat);
+    const ruralLinePad = lineClipMargin(tileUnitsPerMeter, 8);
+    const ruralLineMin = -ruralLinePad;
+    const ruralLineMax = 4096 + ruralLinePad;
     const [rMinX, rMinY, rMaxX, rMaxY] = rGeom.boundsMeters;
     const rtMinX = originX + rMinX * tileUnitsPerMeter;
     const rtMaxX = originX + rMaxX * tileUnitsPerMeter;
     const rtMinY = originY - rMaxY * tileUnitsPerMeter;
     const rtMaxY = originY - rMinY * tileUnitsPerMeter;
-    if (rtMaxX < CLIP_MIN || rtMinX > CLIP_MAX || rtMaxY < CLIP_MIN || rtMinY > CLIP_MAX) {
+    if (rtMaxX < ruralLineMin || rtMinX > ruralLineMax || rtMaxY < ruralLineMin || rtMinY > ruralLineMax) {
       continue;
     }
 
@@ -70,8 +74,8 @@ export function cityTileLayersCityTileLayersPart3(
     for (const wl of rGeom.waterLines) {
       if (wl.minZoom > zoomMax) continue;
       const proj = projectQuantizedPairs(wl.coords, originX, originY, tileUnitsPerMeter);
-      const runs = clipPolylineToRect(proj);
-      if (runs.length === 0) continue;
+      const clipped = clipRunsToTileWithPhase([proj], ruralLineMin, ruralLineMax);
+      if (clipped.geometry.length === 0) continue;
       streetFeats.push({
         id: 2_200_000 + wl.id,
         type: 2,
@@ -79,15 +83,16 @@ export function cityTileLayersCityTileLayersPart3(
           category: rStyleIdx,
           scalarA: Math.max(1.2, wl.widthMeters * tileUnitsPerMeter),
           scalarB: CITY_LINE_KIND['water-line'],
+          runStartDists: clipped.runStartDists,
         },
-        geometry: runs,
+        geometry: clipped.geometry,
       });
     }
     for (const st of rGeom.streets) {
       if (st.minZoom > zoomMax) continue;
       const proj = projectQuantizedPairs(st.coords, originX, originY, tileUnitsPerMeter);
-      const runs = clipPolylineToRect(proj);
-      if (runs.length === 0) continue;
+      const clipped = clipRunsToTileWithPhase([proj], ruralLineMin, ruralLineMax);
+      if (clipped.geometry.length === 0) continue;
       streetFeats.push({
         id: 2_300_000 + st.id,
         type: 2,
@@ -97,15 +102,16 @@ export function cityTileLayersCityTileLayersPart3(
           // Render countryside internal farm/mine/ranch lanes as unpaved dirt tracks (lineKind 39)
           // matching incoming trails & cart roads instead of bright paved urban streets!
           scalarB: 39,
+          runStartDists: clipped.runStartDists,
         },
-        geometry: runs,
+        geometry: clipped.geometry,
       });
     }
     for (const w of rGeom.walls) {
       if (w.minZoom > zoomMax) continue;
       const proj = projectQuantizedPairs(w.coords, originX, originY, tileUnitsPerMeter);
-      const runs = clipPolylineToRect(proj);
-      if (runs.length === 0) continue;
+      const clipped = clipRunsToTileWithPhase([proj], ruralLineMin, ruralLineMax);
+      if (clipped.geometry.length === 0) continue;
       const matKind =
         w.enclosureRank === 0
           ? w.material === 'living-thorn'
@@ -123,8 +129,9 @@ export function cityTileLayersCityTileLayersPart3(
           category: w.styleIndex ?? rStyleIdx,
           scalarA: w.thicknessMeters * tileUnitsPerMeter,
           scalarB: matKind,
+          runStartDists: clipped.runStartDists,
         },
-        geometry: runs,
+        geometry: clipped.geometry,
       });
     }
     for (const b of rGeom.buildings) {

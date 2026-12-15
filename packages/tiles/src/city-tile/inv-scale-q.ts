@@ -1,7 +1,8 @@
 import type { CityTileLayersGeomBMinX } from './b-min-x.js';
 import type { CityTileLayersGeomBuildingFeats } from './building-feats.js';
 import { CLIP_MAX, CLIP_MIN } from './clip-polygon-to-rect.js';
-import { clipPolylineToRect, getCityQuantizedBBoxes, projectQuantizedPairs } from './clip-polyline-to-rect.js';
+import { getCityQuantizedBBoxes, projectQuantizedPairs } from './clip-polyline-to-rect.js';
+import { clipRunsToTileWithPhase } from './clip-runs-with-phase.js';
 import {
   CROSSING_RAILS_LINE_KIND,
   FREIGHT_TRACK_LINE_KIND,
@@ -22,13 +23,17 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
     buildingFeats, coord, geom, groundFeats, pushClippedPoly, pushClosedOutline, railDetailFeats, railGroundFeats, railTrackFeats,
     streetFeats, wallFeats, waterFeats, zoomMax,
   } = buildingFeatsPart;
-  const { originX, originY, tileUnitsPerMeter } = bMinXPart;
+  const { lineClipMax, lineClipMin, originX, originY, tileUnitsPerMeter } = bMinXPart;
   // Tile clip rect in quantized city coordinates (with 1-unit rounding slack for exactness)
   const invScaleQ = CITY_METER_SCALE / tileUnitsPerMeter;
   const qTileMinX = (CLIP_MIN - originX) * invScaleQ - 1;
   const qTileMaxX = (CLIP_MAX - originX) * invScaleQ + 1;
   const qTileMinY = (originY - CLIP_MAX) * invScaleQ - 1;
   const qTileMaxY = (originY - CLIP_MIN) * invScaleQ + 1;
+  const qLineMinX = (lineClipMin - originX) * invScaleQ - 1;
+  const qLineMaxX = (lineClipMax - originX) * invScaleQ + 1;
+  const qLineMinY = (originY - lineClipMax) * invScaleQ - 1;
+  const qLineMaxY = (originY - lineClipMin) * invScaleQ + 1;
   // Strict interior bounds (no clipping needed when inside)
   const qStrictMinX = (CLIP_MIN - originX) * invScaleQ + 1;
   const qStrictMaxX = (CLIP_MAX - originX) * invScaleQ - 1;
@@ -110,16 +115,16 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
     if (wl.minZoom > zoomMax) continue;
     const bb = wli * 4;
     if (
-      qBoxes.waterLines[bb + 2]! < qTileMinX ||
-      qBoxes.waterLines[bb]! > qTileMaxX ||
-      qBoxes.waterLines[bb + 3]! < qTileMinY ||
-      qBoxes.waterLines[bb + 1]! > qTileMaxY
+      qBoxes.waterLines[bb + 2]! < qLineMinX ||
+      qBoxes.waterLines[bb]! > qLineMaxX ||
+      qBoxes.waterLines[bb + 3]! < qLineMinY ||
+      qBoxes.waterLines[bb + 1]! > qLineMaxY
     ) {
       continue;
     }
     const proj = projectQuantizedPairs(wl.coords, originX, originY, tileUnitsPerMeter);
-    const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
-    if (runs.length > 0) {
+    const clipped = clipRunsToTileWithPhase([proj], lineClipMin, lineClipMax);
+    if (clipped.geometry.length > 0) {
       streetFeats.push({
         id: wl.id,
         type: 2,
@@ -127,8 +132,9 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
           category: wallStyleIdx,
           scalarA: wl.widthMeters * tileUnitsPerMeter,
           scalarB: CITY_LINE_KIND['water-line'],
+          runStartDists: clipped.runStartDists,
         },
-        geometry: runs,
+        geometry: clipped.geometry,
       });
     }
   }
@@ -137,15 +143,16 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
     if (st.minZoom > zoomMax) continue;
     const bb = sti * 4;
     if (
-      qBoxes.streets[bb + 2]! < qTileMinX ||
-      qBoxes.streets[bb]! > qTileMaxX ||
-      qBoxes.streets[bb + 3]! < qTileMinY ||
-      qBoxes.streets[bb + 1]! > qTileMaxY
+      qBoxes.streets[bb + 2]! < qLineMinX ||
+      qBoxes.streets[bb]! > qLineMaxX ||
+      qBoxes.streets[bb + 3]! < qLineMinY ||
+      qBoxes.streets[bb + 1]! > qLineMaxY
     ) {
       continue;
     }
     const proj = projectQuantizedPairs(st.coords, originX, originY, tileUnitsPerMeter);
-    const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
+    const clipped = clipRunsToTileWithPhase([proj], lineClipMin, lineClipMax);
+    const runs = clipped.geometry;
     if (runs.length > 0 && st.railCrossing && coord.z >= 10) {
       // Over the railway: drawn above the rail layers (city-rail-details), the street running on beneath.
       const tierKey = st.tier === 'secondary' || st.tier === 'alley' || st.tier === 'canopy-walk' ? st.tier : 'arterial';
@@ -161,6 +168,7 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
             : st.railCrossing === 'level'
               ? LEVEL_CROSSING_LINE_KIND[tierKey]
               : CROSSING_RAILS_LINE_KIND,
+          runStartDists: clipped.runStartDists,
         },
         geometry: runs,
       });
@@ -173,6 +181,7 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
           category: streetStyleIdx,
           scalarA: st.widthMeters * tileUnitsPerMeter,
           scalarB: st.railBridge ? RAIL_BRIDGE_DECK_LINE_KIND : st.freight ? FREIGHT_TRACK_LINE_KIND : CITY_LINE_KIND[st.tier],
+          runStartDists: clipped.runStartDists,
         },
         geometry: runs,
       });
@@ -184,6 +193,7 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
           category: streetStyleIdx,
           scalarA: st.widthMeters * tileUnitsPerMeter,
           scalarB: CITY_LINE_KIND[st.tier],
+          runStartDists: clipped.runStartDists,
         },
         geometry: runs,
       });
@@ -195,16 +205,16 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
     if (wall.minZoom > zoomMax) continue;
     const bb = wi * 4;
     if (
-      qBoxes.walls[bb + 2]! < qTileMinX ||
-      qBoxes.walls[bb]! > qTileMaxX ||
-      qBoxes.walls[bb + 3]! < qTileMinY ||
-      qBoxes.walls[bb + 1]! > qTileMaxY
+      qBoxes.walls[bb + 2]! < qLineMinX ||
+      qBoxes.walls[bb]! > qLineMaxX ||
+      qBoxes.walls[bb + 3]! < qLineMinY ||
+      qBoxes.walls[bb + 1]! > qLineMaxY
     ) {
       continue;
     }
     const proj = projectQuantizedPairs(wall.coords, originX, originY, tileUnitsPerMeter);
-    const runs = clipPolylineToRect(proj, CLIP_MIN, CLIP_MIN, CLIP_MAX, CLIP_MAX);
-    if (runs.length > 0) {
+    const clipped = clipRunsToTileWithPhase([proj], lineClipMin, lineClipMax);
+    if (clipped.geometry.length > 0) {
       const lineKind = wall.ruined
         ? CITY_LINE_KIND['ruined-wall']
         : wall.material === 'none'
@@ -217,8 +227,9 @@ export function cityTileLayersGeomInvScaleQ(buildingFeatsPart: CityTileLayersGeo
           category: wall.styleIndex ?? wallStyleIdx,
           scalarA: wall.thicknessMeters * tileUnitsPerMeter,
           scalarB: lineKind,
+          runStartDists: clipped.runStartDists,
         },
-        geometry: runs,
+        geometry: clipped.geometry,
       });
     }
   }

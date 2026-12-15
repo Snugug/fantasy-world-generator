@@ -48,7 +48,8 @@ void main() {
     float core = 1.0 - smoothstep(0.56 - aaY, 0.56 + aaY, absY);
     vec3 kerb = vec3(0.26, 0.13, 0.06);
     vec3 road = vec3(0.85, 0.53, 0.20);
-    float centerDash = (1.0 - smoothstep(0.08, 0.15, absY)) * step(0.45, fract(sPx / 16.0)) * smoothstep(3.5, 5.0, halfW);
+    float dashPeriod = max(16.0, halfW * 1.4);
+    float centerDash = (1.0 - smoothstep(0.08, 0.15, absY)) * step(0.45, fract(sPx / dashPeriod)) * smoothstep(3.5, 5.0, halfW);
     road = mix(road, kerb, centerDash * 0.22);
     if (passCasing) {
       col = kerb;
@@ -92,7 +93,9 @@ void main() {
     float deck = 1.0 - smoothstep(0.56 - aaY, 0.56 + aaY, absY);
     vec3 parapet = vec3(0.20, 0.11, 0.06);
     vec3 deckCol = vec3(0.86, 0.56, 0.23);
-    float joint = (1.0 - smoothstep(0.8, 1.6, abs(mod(sPx, 14.0) - 7.0))) * smoothstep(3.0, 4.5, halfW);
+    float jointPeriod = max(14.0, halfW * 1.2);
+    float jointHalf = max(0.8, jointPeriod * 0.055);
+    float joint = (1.0 - smoothstep(jointHalf, jointHalf + 0.8, abs(mod(sPx, jointPeriod) - jointPeriod * 0.5))) * smoothstep(3.0, 4.5, halfW);
     deckCol = mix(deckCol, parapet, joint * 0.18);
     col = mix(parapet, deckCol, deck);
   } else if (lineKind == 4) {
@@ -143,10 +146,10 @@ void main() {
     float twinRail = 1.0 - smoothstep(railHalf - aaR, railHalf + aaR, abs(absY - 0.53));
     float core = 1.0 - smoothstep(0.7 - aaR, 0.7 + aaR, absY);
     float rails = mix(core, twinRail, detail);
-    float tiePeriod = clamp(2.8 * pxHalfW, 4.5, 10.5);
-    float tieHalf = min(1.1, tiePeriod * 0.2);
+    float tiePeriod = max(4.5, 1.20 * pxHalfW);
+    float tieHalf = max(0.85, tiePeriod * 0.16);
     float tieDist = abs(mod(sPx, tiePeriod) - tiePeriod * 0.5);
-    float tie = (1.0 - smoothstep(tieHalf - 0.4, tieHalf + 0.4, tieDist)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, absY));
+    float tie = (1.0 - smoothstep(tieHalf - 0.45, tieHalf + 0.45, tieDist)) * (1.0 - smoothstep(0.86 - aaR, 0.86 + aaR, absY));
     float dark = clamp(max(rails, tie), 0.0, 1.0);
     outColor = vec4(mix(railLight, railDark, dark), 0.98 * mask * v_meta.w * u_layerOpacity);
     if (outColor.a < 0.01) discard;

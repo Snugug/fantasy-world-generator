@@ -125,11 +125,15 @@ export const LINE_DEFAULT_FRAGMENT_GLSL_2 = `  } else if (isWaterfall) {
       vec3 parapet = vec3(0.14, 0.08, 0.05);
       vec3 coping = cat > 2.5 ? vec3(0.92, 0.88, 0.80) : vec3(0.84, 0.78, 0.68);
       vec3 deckCol = cat > 2.5 ? vec3(0.88, 0.62, 0.30) : vec3(0.78, 0.65, 0.46);
-      float plank = (1.0 - smoothstep(0.75, 1.45, abs(mod(sPx, 9.0) - 4.5))) * smoothstep(2.0, 3.6, halfW);
+      float plankPeriod = max(9.0, halfW * 0.85);
+      float plankHalf = max(0.75, plankPeriod * 0.085);
+      float plank = (1.0 - smoothstep(plankHalf, plankHalf + 0.70, abs(mod(sPx, plankPeriod) - plankPeriod * 0.5))) * smoothstep(2.0, 3.6, halfW);
       deckCol = mix(deckCol, parapet, plank * 0.24);
       // Stone abutment end-tick at span start + subtle buttress piers along outer parapet wall
       float abutmentTick = (1.0 - smoothstep(2.4, 3.8, sPx)) * (1.0 - deckMask);
-      float pierNotch = (1.0 - smoothstep(0.9, 1.6, abs(mod(sPx, 18.0) - 9.0))) * (1.0 - copingMask);
+      float pierPeriod = plankPeriod * 2.0;
+      float pierHalf = max(0.9, pierPeriod * 0.055);
+      float pierNotch = (1.0 - smoothstep(pierHalf, pierHalf + 0.70, abs(mod(sPx, pierPeriod) - pierPeriod * 0.5))) * (1.0 - copingMask);
       vec3 wallCol = mix(parapet, coping, clamp(copingMask * (1.0 - abutmentTick * 0.85), 0.0, 1.0));
       wallCol = mix(wallCol, parapet * 0.75, pierNotch * 0.5);
       stroke.a = 1.0;

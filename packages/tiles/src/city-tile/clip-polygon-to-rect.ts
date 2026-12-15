@@ -12,6 +12,18 @@ export const CLIP_MIN = -128;
 
 export const CLIP_MAX = 4224;
 
+/**
+ * Tile-unit clip margin around `[0, 4096]` so an extruded polyline of physical half-extent
+ * `maxHalfExtentMeters` (including lateral offsets or bridge shadows) keeps its square butt-cap
+ * completely outside the scissored `[0, 4096]` tile interior at any diagonal angle.
+ */
+export function lineClipMargin(tileUnitsPerMeter: number, maxHalfExtentMeters: number): number {
+  if (!Number.isFinite(tileUnitsPerMeter) || tileUnitsPerMeter <= 0 || maxHalfExtentMeters <= 0) {
+    return 128;
+  }
+  return Math.min(2048, Math.max(128, Math.ceil(maxHalfExtentMeters * tileUnitsPerMeter * 1.35)));
+}
+
 export type Pt2 = [number, number];
 
 export interface IndexedSettlementBox {

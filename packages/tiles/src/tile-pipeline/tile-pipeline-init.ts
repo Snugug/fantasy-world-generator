@@ -18,7 +18,12 @@ function createVtIndex(name: string, collection: GeoJSON.FeatureCollection): Ret
     tolerance: 0.25,
     extent: 4096,
     buffer:
-      name === 'country-labels' || name === 'city-labels' || name === 'waterfalls'
+      name === 'country-labels' ||
+      name === 'city-labels' ||
+      name === 'waterfalls' ||
+      name === 'routes' ||
+      name === 'rails' ||
+      name === 'rail-services'
         ? 1024
         : name === 'volcanoes' || name === 'rural-sites' || name === 'mines-quarries' || name === 'waterfall-labels'
           ? 512

@@ -1,3 +1,4 @@
+import { resolveClippedLineStartDist } from './line-buffer-dist.js';
 import type { VtLikeFeature } from './polygon-buffer.js';
 import { serviceLaneCode } from './service-stripes.js';
 
@@ -57,6 +58,9 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
     const rawClipEnd = Number(f.tags?.mapbox_clip_end ?? 1);
     const clipStart = Number.isFinite(rawClipStart) ? rawClipStart : 0;
     const clipEnd = Number.isFinite(rawClipEnd) ? rawClipEnd : 1;
+    const runStartDists = Array.isArray(f.tags?.runStartDists)
+      ? (f.tags.runStartDists as readonly number[])
+      : undefined;
     // Rail tunnels: scalarB = 1 + (start is a portal) + 2 * (end is a portal), where an end the
     // tile clipped away is not a portal; scalarA per vertex becomes the distance left to the end
     // of the piece, so the shader can draw the far portal tick.
@@ -111,7 +115,8 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
       if (pLen < 2) continue;
 
       let totalLen = 0;
-      if (isTaperedRiver || isTunnel) {
+      const needTotalLen = isTaperedRiver || isTunnel || (runStartDists === undefined && clipStart > 1e-9 && clipEnd - clipStart > 1e-6);
+      if (needTotalLen) {
         for (let i = 1; i < pLen; i++) {
           const dx = pts[i]![0] - pts[i - 1]![0];
           const dy = pts[i]![1] - pts[i - 1]![1];
@@ -119,7 +124,8 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
         }
       }
 
-      let distAlong = 0;
+      const startDist = resolveClippedLineStartDist(runStartDists, li, clipStart, clipEnd, totalLen);
+      let localDist = 0;
       let prevLeftV = -1;
       let prevRightV = -1;
 
@@ -174,12 +180,13 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
           const dy = cy - prev[1];
           const l = Math.sqrt(dx * dx + dy * dy);
           lenPrev = l;
-          distAlong += l;
+          localDist += l;
           const invL = l > 0 ? 1 / l : 1;
           dpX = dx * invL;
           dpY = dy * invL;
           hasPrev = true;
         }
+        const distAlong = startDist + localDist;
         if (i < pLen - 1) {
           const next = pts[i + 1]!;
           const dx = next[0] - cx;
@@ -195,14 +202,14 @@ export function extrudeVtLines(features: ReadonlyArray<VtLikeFeature>): LineGpuB
         let vertexScalarA = scalarA;
         let vertexScalarB = copyCode ?? scalarB;
         if (isTaperedRiver) {
-          const tLocal = totalLen > 0 ? distAlong / totalLen : 0;
+          const tLocal = totalLen > 0 ? localDist / totalLen : 0;
           const tGlobal = Math.max(0, Math.min(1, clipStart + tLocal * (clipEnd - clipStart)));
           vertexScalarA = widthStart + (widthEnd - widthStart) * tGlobal;
           vertexScalarB = blendStart + (blendEnd - blendStart) * tGlobal;
         }
         if (stationService) vertexScalarB = (curr as unknown as number[])[2] ?? scalarB;
         if (isTunnel) {
-          vertexScalarA = Math.max(0, totalLen - distAlong);
+          vertexScalarA = Math.max(0, totalLen - localDist);
           vertexScalarB = tunnelCode;
         }
 
