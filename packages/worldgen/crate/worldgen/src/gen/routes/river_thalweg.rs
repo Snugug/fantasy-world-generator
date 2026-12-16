@@ -7,27 +7,6 @@ use crate::gen::hydrology::ring_spatial::YStripRing;
 use crate::gen::spline::Point2D;
 use fmg_js::fround;
 
-/// Even-odd point-in-ring test for a flat `[lon0, lat0, lon1, lat1, ...]` `Float32Array` ring.
-pub fn point_in_flat_ring(x: f64, y: f64, ring: &[f32]) -> bool {
-    let n = ring.len() / 2;
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let xi = ring[i * 2] as f64;
-        let yi = ring[i * 2 + 1] as f64;
-        let xj = ring[j * 2] as f64;
-        let yj = ring[j * 2 + 1] as f64;
-        if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
 struct IslandPolyRef {
     outer: YStripRing,
     islands: Vec<YStripRing>,

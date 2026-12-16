@@ -273,22 +273,6 @@ pub fn last_segment_has_vowel(chars: &[char]) -> bool {
     false
 }
 
-/// `VOWEL_START_RE.test(s)`.
-pub fn vowel_start(s: &str) -> bool {
-    s.chars().next().is_some_and(is_vowel_char)
-}
-
-/// `\p{L}` (a Unicode letter). Approximated by `char::is_alphabetic` minus the combining diacritical
-/// marks (which are Alphabetic but not letters); exact for every character in the namebases.
-pub fn is_unicode_letter(c: char) -> bool {
-    c.is_alphabetic() && !('\u{0300}'..='\u{036F}').contains(&c)
-}
-
-/// `containsVowel` on a string.
-pub fn contains_vowel_str(s: &str) -> bool {
-    s.chars().any(is_vowel_char)
-}
-
 pub const MONOTHEISM_EPITHETS: &[&str] = &[
     "The Eternal One",
     "Maker of All",

@@ -150,16 +150,6 @@ impl<'a> HydroSurface<'a> {
         if w_sum > 0.0 { v_sum / w_sum } else { self.filled[c] }
     }
 
-    /// Non-periodic multi-octave bank erodibility in `[0.35, 1.65]`.
-    #[inline]
-    pub fn erodibility_at(&self, lon: f64, lat: f64, scale_m: f64) -> f64 {
-        let inv = 1.0 / scale_m.max(800.0);
-        let x = lon * self.m_per_deg_lon(lat) * inv;
-        let y = lat * self.m_per_deg_lat * inv;
-        let n = self.erodibility_noise.fbm(x, y, 4);
-        (1.0 + n * 0.72).clamp(0.35, 1.65)
-    }
-
     /// Non-periodic fBm alluvial terrace half-width multiplier in `[0.42, 2.05]`.
     #[inline]
     pub fn terrace_belt_factor(&self, lon: f64, lat: f64) -> f64 {

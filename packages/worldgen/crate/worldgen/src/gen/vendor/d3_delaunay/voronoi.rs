@@ -170,31 +170,6 @@ impl<'a> Voronoi<'a> {
         self.delaunay.step(i as i32, x, y) == i as i32
     }
 
-    /// `voronoi.neighbors(i)`: the Delaunay neighbors whose clipped cells share an edge with `i`.
-    pub fn neighbors(&self, i: usize) -> Vec<i32> {
-        let mut out = Vec::new();
-        let Some(ci) = self.clip(i) else { return out };
-        for j in self.delaunay.neighbors(i) {
-            let Some(cj) = self.clip(j as usize) else { continue };
-            // find the common edge
-            let li = ci.len();
-            let lj = cj.len();
-            'outer: for ai in (0..li).step_by(2) {
-                for aj in (0..lj).step_by(2) {
-                    if ci[ai] == cj[aj]
-                        && ci[ai + 1] == cj[aj + 1]
-                        && ci[(ai + 2) % li] == cj[(aj + lj - 2) % lj]
-                        && ci[(ai + 3) % li] == cj[(aj + lj - 1) % lj]
-                    {
-                        out.push(j);
-                        break 'outer;
-                    }
-                }
-            }
-        }
-        out
-    }
-
     fn cell(&self, i: usize) -> Option<Vec<f64>> {
         let Delaunay { inedges, halfedges, triangles, .. } = self.delaunay;
         let circumcenters = &self.circumcenters;

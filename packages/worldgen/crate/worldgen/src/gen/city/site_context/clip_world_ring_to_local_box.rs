@@ -291,10 +291,6 @@ pub fn clip_coords_to_local_runs(
     runs
 }
 
-pub fn compute_river_half_width_m(discharge: f64) -> f64 {
-    crate::core::compute_river_half_width_m(discharge, 3200.0)
-}
-
 pub fn extract_route_bearing(
     coords: &[f32],
     from_start: bool,

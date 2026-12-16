@@ -1,9 +1,8 @@
 //! Port of packages/core/src/world-state/create-default-generation-params.ts.
 
 use super::compute_world_bounds::{WorldGenerationOverrides, WorldGenerationParams};
-pub use super::rail_service_types::{RailService, RailServicePattern, RailShortWorking, RailThroughPortion};
+pub use super::rail_service_types::RailService;
 use super::template_map_width::default_map_width_km_for_template;
-pub use super::world_state_struct::{WorldState, WorldStateKey};
 use crate::core::geo::GeoBounds;
 use fmg_js::js_string_enum;
 use fmg_js::jsb::{Float32Array, Int32Array, Uint16Array, Uint32Array, Uint8Array};

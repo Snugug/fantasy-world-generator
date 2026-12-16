@@ -3,25 +3,15 @@
 use super::architectural_style_specs_13::architectural_style_specs;
 use super::architectural_style_specs_1::matches_site_condition;
 use super::ward::{
-    fantasy_style_set_has, is_scale_at_least, scale_band_rank, ArchitecturalStyleSpec, SignatureInstitutionContext,
-    SignatureInstitutionRule, WardPlacementRule,
+    is_scale_at_least, scale_band_rank, ArchitecturalStyleSpec, SignatureInstitutionContext,
+    SignatureInstitutionRule,
 };
-use crate::core::{resolve_institution_label, ArchitecturalStyle, InstitutionKind, SettlementScaleBand, ARCHITECTURAL_STYLES};
+use crate::core::{resolve_institution_label, ArchitecturalStyle, InstitutionKind};
 use fmg_js::JsMap;
 
 /// Returns the full architectural grammar, tile-anchoring rules, and citations for a style.
 pub fn get_architectural_style_spec(style: ArchitecturalStyle) -> &'static ArchitecturalStyleSpec {
     architectural_style_specs(style)
-}
-
-/// Returns all ward placement rules active at or below the given settlement scale band.
-pub fn select_style_wards_for_scale(style: ArchitecturalStyle, scale_band: SettlementScaleBand) -> Vec<WardPlacementRule> {
-    architectural_style_specs(style)
-        .wards
-        .iter()
-        .copied()
-        .filter(|rule| is_scale_at_least(scale_band, rule.min_scale_band))
-        .collect()
 }
 
 /// `SignatureInstitutionRule & { localizedLabel }`.
@@ -63,12 +53,3 @@ pub fn select_style_signature_institutions(
         .collect()
 }
 
-/// Returns true if the architectural style is one of the 9 fantasy/non-human traditions.
-pub fn is_fantasy_architectural_style(style: ArchitecturalStyle) -> bool {
-    fantasy_style_set_has(style)
-}
-
-/// Returns all 27 canonical architectural styles (18 historical + 9 fantasy).
-pub fn get_all_architectural_styles() -> &'static [ArchitecturalStyle] {
-    ARCHITECTURAL_STYLES
-}

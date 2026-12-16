@@ -108,11 +108,6 @@ pub fn dist_point_to_segment_sq(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by:
     (px - cx) * (px - cx) + (py - cy) * (py - cy)
 }
 
-#[inline]
-pub fn dist_point_to_segment(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
-    dist_point_to_segment_sq(px, py, ax, ay, bx, by).sqrt()
-}
-
 /// `segmentIntersection`'s result `{ t, u, x, y }`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SegmentHit {

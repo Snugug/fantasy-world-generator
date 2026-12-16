@@ -32,4 +32,4 @@ pub mod street_network_patterns;
 pub mod tail_to_junction;
 
 pub use generate_street_network::generate_street_network;
-pub use raw_street_line::{GatePoint, RailAnchorMode, RailStationAnchor, RawStreetLine, StreetNetworkResult};
+pub use raw_street_line::{RailAnchorMode, RawStreetLine, StreetNetworkResult};

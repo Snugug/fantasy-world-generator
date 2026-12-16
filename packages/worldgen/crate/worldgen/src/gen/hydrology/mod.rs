@@ -62,5 +62,3 @@ pub mod water_boundary_index;
 pub mod water_boundary_queries;
 pub mod waterfalls;
 
-pub use generate_climate_and_hydrology::generate_climate_and_hydrology;
-pub use generate_hydrology::generate_hydrology;

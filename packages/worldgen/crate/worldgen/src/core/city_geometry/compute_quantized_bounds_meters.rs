@@ -5,9 +5,8 @@ use super::city_poly_role::{
     CityWardPolygon, CityWaterArea, CityWaterLine,
 };
 pub use super::transit_hubs::{
-    is_trip_service_id, trip_service_id_for, CityRailApproach, CityRailServiceEndBands, CityRailServicePath,
-    CityTransitHubs, CityTransitRailApproaches, CityTransitRailServices, RailThroatEnd, RailThroatEnds,
-    TRIP_SERVICE_ID_BASE,
+    trip_service_id_for,
+    CityTransitHubs,
 };
 use crate::core::ontology::{ArchitecturalStyle, SettlementScaleBand};
 use crate::core::rural_economy::AgrarianRegime;
@@ -125,12 +124,6 @@ fn encode_meter_pairs(pts: &[[f64; 2]]) -> fmg_js::jsb::Int16Array {
     out.into()
 }
 
-fn decode_meter_pairs(arr: &[i16]) -> Vec<[f64; 2]> {
-    let count = arr.len() / 2;
-    let s = super::city_poly_role::CITY_METER_SCALE;
-    (0..count).map(|i| [arr[i * 2] as f64 / s, arr[i * 2 + 1] as f64 / s]).collect()
-}
-
 pub fn encode_meter_ring(pts: &[[f64; 2]]) -> fmg_js::jsb::Int16Array {
     let mut len = pts.len();
     if len >= 2 && (pts[0][0] - pts[len - 1][0]).abs() < 1e-6 && (pts[0][1] - pts[len - 1][1]).abs() < 1e-6 {
@@ -139,16 +132,8 @@ pub fn encode_meter_ring(pts: &[[f64; 2]]) -> fmg_js::jsb::Int16Array {
     encode_meter_pairs(&pts[..len])
 }
 
-pub fn decode_meter_ring(arr: &[i16]) -> Vec<[f64; 2]> {
-    decode_meter_pairs(arr)
-}
-
 pub fn encode_meter_polyline(pts: &[[f64; 2]]) -> fmg_js::jsb::Int16Array {
     encode_meter_pairs(pts)
-}
-
-pub fn decode_meter_polyline(arr: &[i16]) -> Vec<[f64; 2]> {
-    decode_meter_pairs(arr)
 }
 
 pub fn compute_quantized_bounds_meters(ring: &[i16]) -> [f64; 4] {
@@ -181,45 +166,3 @@ pub fn compute_quantized_bounds_meters(ring: &[i16]) -> [f64; 4] {
     [min_x, min_y, max_x, max_y]
 }
 
-pub fn point_in_quantized_ring(x_m: f64, y_m: f64, ring: &[i16]) -> bool {
-    let n = ring.len() / 2;
-    if n < 3 {
-        return false;
-    }
-    let s = super::city_poly_role::CITY_METER_SCALE;
-    let px = x_m * s;
-    let py = y_m * s;
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let xi = ring[i * 2] as f64;
-        let yi = ring[i * 2 + 1] as f64;
-        let xj = ring[j * 2] as f64;
-        let yj = ring[j * 2 + 1] as f64;
-        let intersect = (yi > py) != (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
-        if intersect {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
-pub fn point_in_quantized_polygon(
-    x_m: f64,
-    y_m: f64,
-    ring: &[i16],
-    holes: Option<&[fmg_js::jsb::Int16Array]>,
-) -> bool {
-    if !point_in_quantized_ring(x_m, y_m, ring) {
-        return false;
-    }
-    if let Some(holes) = holes {
-        for h in holes {
-            if point_in_quantized_ring(x_m, y_m, h) {
-                return false;
-            }
-        }
-    }
-    true
-}

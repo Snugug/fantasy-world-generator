@@ -176,19 +176,6 @@ pub fn steps_tunnelled_over_cap(
     out
 }
 
-/// For each drawn line that climbs faster than the ruling gradient on the ground the map shows
-/// (earthworks allowed, over 2–30 km, outside its tunnels; the measure the drawing is held to), the
-/// half-edge of its planned step with the greatest fall where it does so.
-pub fn steps_too_steep_as_drawn(tg: &TerrainGround, state: &WorldState, routes: &[&Route]) -> Vec<u32> {
-    let mut out: Vec<u32> = Vec::new();
-    for r in routes {
-        if let Some(he) = steep_step_of(tg, state, r) {
-            out.push(he);
-        }
-    }
-    out
-}
-
 /// What one route reads as in [`steps_too_steep_as_drawn`], by what it reads: the ground's shared
 /// nearest-cell hint as the route is begun (the walk to each sample's cell starts from it), the
 /// route's cells, its drawn coordinates and its tunnels. The reading is a function of these and the

@@ -157,39 +157,4 @@ impl<'a> PlanWorld<'a> {
         self.half_edge_of(u, v) >= 0
     }
 
-    /// `tunnelMetersOfHalfEdge(u, v)`.
-    pub fn tunnel_meters_of_half_edge(&mut self, u: u32, v: u32) -> f64 {
-        let he = self.half_edge_of(u, v);
-        if he >= 0 && self.he_metrics.tunnel().is_some() && self.he_metrics.ensure(he as u32) > 0 && self.he_metrics.steep[he as usize] == 1 {
-            self.he_metrics.tunnel().unwrap().meters[he as usize] as f64
-        } else {
-            0.0
-        }
-    }
-
-    /// `tunnelCostOfStep(u, v)`.
-    pub fn tunnel_cost_of_step(&mut self, u: u32, v: u32) -> f64 {
-        let he = self.half_edge_of(u, v);
-        if he >= 0 && self.he_metrics.tunnel().is_some() && self.he_metrics.ensure(he as u32) > 0 {
-            self.he_metrics.tunnel().unwrap().cost_per_meter[he as usize] as f64
-        } else {
-            0.0
-        }
-    }
-
-    /// `tunnelRules.now !== undefined`.
-    #[inline]
-    pub fn tunnels_on(&self) -> bool {
-        self.he_metrics.tunnel().is_some()
-    }
-
-    /// `nodeNx[c]` etc.
-    #[inline]
-    pub fn node_nx(&self, c: u32) -> f64 {
-        self.nodes.nx[c as usize]
-    }
-    #[inline]
-    pub fn node_ny(&self, c: u32) -> f64 {
-        self.nodes.ny[c as usize]
-    }
 }

@@ -14,13 +14,6 @@ pub struct GeoBounds {
     pub max_lat: f64,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
-pub struct TileCoord {
-    pub z: u32,
-    pub x: u32,
-    pub y: u32,
-}
-
 pub fn deg_to_rad(deg: f64) -> f64 {
     (deg * std::f64::consts::PI) / 180.0
 }
@@ -69,26 +62,3 @@ pub fn mercator_normalized_to_lon_lat(nx: f64, ny: f64) -> [f64; 2] {
     [lon, lat]
 }
 
-pub fn lon_lat_to_tile_xy(lon: f64, lat: f64, z: u32) -> TileCoord {
-    let scale = fmg_js::math::pow(2.0, z as f64);
-    let [nx, ny] = lon_lat_to_mercator_normalized(lon, lat);
-    let x = fmg_js::min(scale - 1.0, fmg_js::max(0.0, (nx * scale).floor()));
-    let y = fmg_js::min(scale - 1.0, fmg_js::max(0.0, (ny * scale).floor()));
-    TileCoord { z, x: x as u32, y: y as u32 }
-}
-
-pub fn tile_xy_to_bounds(coord: TileCoord) -> GeoBounds {
-    let scale = fmg_js::math::pow(2.0, coord.z as f64);
-    let [min_lon, max_lat] = mercator_normalized_to_lon_lat(coord.x as f64 / scale, coord.y as f64 / scale);
-    let [max_lon, min_lat] = mercator_normalized_to_lon_lat((coord.x as f64 + 1.0) / scale, (coord.y as f64 + 1.0) / scale);
-    GeoBounds { min_lon, min_lat, max_lon, max_lat }
-}
-
-/// `lonLatToTileLocal(lon, lat, coord, extent = 4096)`.
-pub fn lon_lat_to_tile_local(lon: f64, lat: f64, coord: TileCoord, extent: f64) -> [f64; 2] {
-    let scale = fmg_js::math::pow(2.0, coord.z as f64);
-    let [nx, ny] = lon_lat_to_mercator_normalized(lon, lat);
-    let lx = (nx * scale - coord.x as f64) * extent;
-    let ly = (ny * scale - coord.y as f64) * extent;
-    [lx, ly]
-}

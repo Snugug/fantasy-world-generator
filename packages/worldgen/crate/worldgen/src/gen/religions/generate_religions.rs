@@ -24,17 +24,3 @@ pub fn generate_religions(state: &mut WorldState) {
     run_spread_and_finalize(state, &graph, true, &mut rng);
 }
 
-/// Recomputes religious spread, holy sites, pilgrimage, and cell projections from the current
-/// `state.religions` without spawning extra faiths (full `generate_religions` when there are none).
-pub fn recompute_religions(state: &mut WorldState) {
-    if state.religions.is_empty() {
-        generate_religions(state);
-        return;
-    }
-    let mut rng = create_prng(derive_seed(state.meta.world_seed as f64, "stage:religions:recompute"));
-    let graph = build_settlement_graph(state, false);
-    let religions = std::mem::take(&mut state.religions);
-    assign_state_religions(state, &religions, &graph, &mut rng);
-    state.religions = religions;
-    run_spread_and_finalize(state, &graph, false, &mut rng);
-}

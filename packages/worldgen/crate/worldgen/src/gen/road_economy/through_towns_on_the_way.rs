@@ -1,32 +1,19 @@
 //! Port of packages/generator/src/road-economy/through-towns-on-the-way.ts.
 
 use super::build_transport::{
-    build_transport, per_tonne_cost, surface_change, surface_of, surface_rank, trail_terrain_factor, WaterLane,
+    per_tonne_cost, surface_change, surface_of, surface_rank, trail_terrain_factor,
     REDUNDANT_DETOUR_RATIO,
 };
 use crate::core::WorldState;
-use crate::gen::economy_trade::TransportGraph;
 use crate::gen::land_network::{LandLink, LandNetwork, RoadSurface};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::road_graph::{
-    get_route_spatial_cache, half_edge_index, has_dry_cell_crossing, is_dry_land_cell, river_threshold_for,
+    get_route_spatial_cache, half_edge_index, has_dry_cell_crossing, is_dry_land_cell,
     road_edge_key, RoadEdgeKey, SettlementByCell,
 };
 use fmg_js::collections::js_map;
 use fmg_js::JsMap;
-use rustc_hash::{FxHashMap, FxHashSet};
-
-/// Contracts the land network plus water lanes into a TransportGraph (and the edge ids per link).
-pub fn to_transport_graph(
-    net: &LandNetwork,
-    state: &WorldState,
-    lanes: &[WaterLane],
-    river_threshold: Option<f64>,
-) -> (TransportGraph, FxHashMap<u32, Vec<usize>>) {
-    let rt = river_threshold.unwrap_or_else(|| river_threshold_for(state));
-    let b = build_transport(net, state, lanes, rt);
-    (b.graph, b.edges_of_link)
-}
+use rustc_hash::FxHashSet;
 
 /// Settlement polity ids at the two ends of a link (0 when a settlement is missing or unclaimed).
 pub fn end_polities(state: &WorldState, link: &LandLink) -> [u32; 2] {

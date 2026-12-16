@@ -12,7 +12,5 @@ pub mod preview;
 pub mod run_template_script;
 pub mod template_script_part1;
 
-pub use generate_topology::generate_topology;
-pub use get_blob_power::{get_blob_power, get_line_power, is_boundary_open, BOUNDARY_OPEN_TEMPLATES};
-pub use heightmap_generator::HeightmapGenerator;
+pub use get_blob_power::is_boundary_open;
 pub use preview::render_template_preview_rgba;

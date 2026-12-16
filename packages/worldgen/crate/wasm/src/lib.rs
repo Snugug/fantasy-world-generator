@@ -17,19 +17,6 @@ fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }
 
-/// `generateWorld({ worldSeed, ...overrides }, { stopBeforeTransport, onProgress })`.
-/// `params` is the JSB of the options object; `on_progress(stageIndex, isEnd)` is called around each
-/// stage (may be undefined).
-#[wasm_bindgen]
-pub fn generate_world(params: &[u8], stop_before_transport: bool, on_progress: Option<js_sys::Function>) -> Result<Vec<u8>, JsError> {
-    let mut progress = |index: usize, end: bool| {
-        if let Some(f) = &on_progress {
-            let _ = f.call2(&JsValue::NULL, &JsValue::from(index as u32), &JsValue::from(end));
-        }
-    };
-    pipeline::generate_world_jsb(params, stop_before_transport, &mut progress).map_err(err)
-}
-
 /// `completeTransportNetworks(state)`: returns the finished world.
 #[wasm_bindgen]
 pub fn complete_transport_networks(state: &[u8]) -> Result<Vec<u8>, JsError> {

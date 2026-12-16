@@ -15,7 +15,4 @@ pub mod delaunay;
 pub mod robust_predicates;
 pub mod voronoi;
 
-pub use delaunator::Delaunator;
 pub use delaunay::Delaunay;
-pub use robust_predicates::orient2d;
-pub use voronoi::Voronoi;

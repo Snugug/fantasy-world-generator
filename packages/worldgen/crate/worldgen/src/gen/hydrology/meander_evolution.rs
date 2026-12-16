@@ -17,7 +17,7 @@ use super::terrain_surface::HydroSurface;
 use crate::gen::spline::Point2D;
 
 pub use super::meander_resample::{
-    canyon_width_factor as river_canyon_width_factor, compute_slopes_and_widths as compute_river_slopes_and_widths,
+    compute_slopes_and_widths as compute_river_slopes_and_widths,
     refine_adaptive, relax_valley_axis, resample_uniform as resample_river_uniform, smooth_centerline_dry,
 };
 

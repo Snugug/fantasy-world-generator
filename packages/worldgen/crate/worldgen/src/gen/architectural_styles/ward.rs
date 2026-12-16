@@ -6,8 +6,7 @@
 use crate::core::{
     AdministrativeTier, ArchitecturalStyle, Biome, InstitutionDistribution, InstitutionDomain, InstitutionKind,
     InstitutionScale, ManmadeWaterFeature, SettlementScaleBand, SettlementTerrainFeature, UrbanDensity, WallMaterial,
-    WardLandUse, WealthStratum, FANTASY_ARCHITECTURAL_STYLES,
-};
+    WardLandUse, WealthStratum, };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreetNetworkPattern {
@@ -207,11 +206,6 @@ const fn institution_domain_by_kind(kind: InstitutionKind) -> InstitutionDomain 
         | K::Kiln | K::Carpenter | K::Tailor | K::Jeweler | K::GeneralStore | K::Glassworks | K::Stonemason
         | K::PaperMill | K::RailStation | K::Skyport | K::TeleportationCircle => InstitutionDomain::Commercial,
     }
-}
-
-/// `FANTASY_STYLE_SET.has(style)`.
-pub fn fantasy_style_set_has(style: ArchitecturalStyle) -> bool {
-    FANTASY_ARCHITECTURAL_STYLES.contains(&style)
 }
 
 /// The `biases` argument of `ward` with every bias given (absent biases are 0 in the TS).

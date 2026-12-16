@@ -1,7 +1,6 @@
 //! Fast uniform spatial grid for river polylines: neck-cutoff detection, confluence vertex lookup,
 //! and cross-river intersection checks.
 
-pub use super::oxbow_validate::sweep_excised_oxbow_polygons;
 pub use super::oxbows_and_pruning::{
     excise_neck_cutoffs, prune_local_self_crossings, relax_sharp_bends, ExcisedOxbow,
 };
@@ -220,11 +219,6 @@ impl RiverSpatialGrid {
             }
         }
         if best <= max_dist_m { best } else { f64::INFINITY }
-    }
-
-    /// True if segment `a -> b` crosses any registered segment of `river_idx` (except segments incident to `ignore_v`).
-    pub fn crosses_river(&self, a: Point2D, b: Point2D, river_idx: usize, ignore_v: usize) -> bool {
-        self.crosses_any_river(a, b, Some(river_idx), ignore_v)
     }
 
     /// True if point `p` comes within `min_dist_m` of any OTHER registered river.

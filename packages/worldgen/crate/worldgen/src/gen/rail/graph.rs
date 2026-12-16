@@ -6,15 +6,14 @@ use super::dry_land::unit_vec;
 use super::graph_axis::settle_station_axis;
 use super::graph_nodes::BucketSeg;
 use super::plan_memo::RailNodes;
-use super::rules::{COS_MIN_CAPITAL_SECTOR, COS_MIN_STATION_SECTOR, STATION_START_COS_TIERS};
-use super::search_types::REFUSED;
+use super::rules::{STATION_START_COS_TIERS};
 use crate::core::WorldState;
 use crate::gen::terrain_ground::TerrainGround;
 use fmg_js::{JsMap, JsSet};
 use rustc_hash::FxHashSet;
 use std::rc::Rc;
 
-pub use super::graph_nodes::{NbSet, NodeNbs, RailSegmentMerc, RingCache};
+pub use super::graph_nodes::{NodeNbs, RailSegmentMerc, RingCache};
 
 pub(crate) const RAIL_GRID_SIZE: usize = 64;
 
@@ -188,62 +187,6 @@ impl<'a> PlanarRailGraphState<'a> {
         let Some(axis) = self.station_axis.get(&station) else { return 0 };
         let d = self.dir_from(station, nb);
         if d[0] * axis[0] + d[1] * axis[1] >= 0.0 { 1 } else { -1 }
-    }
-
-    /// `admitNewTrack(station, nb, partners?)`: the cosine of the new track's deflection from the
-    /// partner's straight-on, or REFUSED.
-    pub fn admit_new_track(&self, station: u32, nb: u32, partners: Option<&FxHashSet<u32>>) -> f64 {
-        let existing = self.node_neighbors.get(&station);
-        if existing.is_some_and(|e| e.contains(&nb)) {
-            return 1.0;
-        }
-        let d = self.dir_from(station, nb);
-        let existing = match existing {
-            Some(e) if !e.is_empty() => e,
-            _ => {
-                let Some(planned) = self.planned_axis.get(&station) else { return 1.0 };
-                if let Some(partner) = self.planned_partner.get(&station) {
-                    return if d[0] * planned[0] + d[1] * planned[1] >= 0.999 || d[0] * partner[0] + d[1] * partner[1] >= 0.999 {
-                        1.0
-                    } else {
-                        REFUSED
-                    };
-                }
-                return if (d[0] * planned[0] + d[1] * planned[1]).abs() >= self.start_cos { 1.0 } else { REFUSED };
-            }
-        };
-        let min_separation_cos = if self.capital_cells.contains(&station) { *COS_MIN_CAPITAL_SECTOR } else { *COS_MIN_STATION_SECTOR };
-        if self.head_on.contains(&station) {
-            if existing.len() >= 2 {
-                return REFUSED;
-            }
-            for &t in existing {
-                let e = self.dir_from(station, t);
-                if d[0] * e[0] + d[1] * e[1] > min_separation_cos {
-                    return REFUSED;
-                }
-            }
-            return 1.0;
-        }
-        let side = self.side_of(station, nb);
-        let mut best = REFUSED;
-        for &t in existing {
-            let e = self.dir_from(station, t);
-            let cos = d[0] * e[0] + d[1] * e[1];
-            if cos > min_separation_cos {
-                return REFUSED;
-            }
-            if partners.is_some_and(|p| !p.contains(&t)) {
-                continue;
-            }
-            if side != 0 && self.side_of(station, t) == side {
-                continue;
-            }
-            if -cos >= self.start_cos && -cos > best {
-                best = -cos;
-            }
-        }
-        best
     }
 
     /// Rolled graphs (plan_built's `LineGraphs`): a cell's node and ring marks as `add_path` leaves them.

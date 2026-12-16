@@ -33,10 +33,6 @@ impl EndFan {
     pub fn straight_has(&self, run_y: f64) -> bool {
         self.straight.iter().any(|&(y, _)| y == run_y)
     }
-    /// `innermost.get(runY)`.
-    pub fn innermost_get(&self, run_y: f64) -> Option<f64> {
-        self.innermost.iter().find(|&&(y, _)| y == run_y).map(|&(_, t)| t)
-    }
 }
 
 /// `{ y, lane }` of `outerOn`.

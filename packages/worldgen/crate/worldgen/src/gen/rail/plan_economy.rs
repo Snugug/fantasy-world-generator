@@ -13,18 +13,6 @@ use crate::gen::rail::plan_paths::cell_meters;
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail_economics::{build_rail_economy, paved_km_by_polity_land, rail_journey_cost, share_by_rail, RailEconomy};
 
-/// `Assessment`: what a line is worth.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Assessment {
-    /// Kilometres of new track.
-    pub km: f64,
-    /// Cost in kilometres of level line.
-    pub cost_km: f64,
-    /// Tonnes a year the line would carry that do not go by rail today.
-    pub tonnes: f64,
-    pub score: f64,
-}
-
 /// Station id → [station id, metres of track] (`Map<number, Array<[number, number]>>`).
 pub type RailLinks = JsMap<u32, Vec<(u32, f64)>>;
 
@@ -92,11 +80,6 @@ impl<'a> Plan<'a> {
             }
         }
         links
-    }
-
-    /// `railMetersOver(links, from)`.
-    pub fn rail_meters_over(&self, links: &RailLinks, from: u32) -> RailMeters {
-        rail_meters_over(links, from)
     }
 
     /// `trafficOver(links)`: what each stretch of `links` carries, by `pairKeyOf`.

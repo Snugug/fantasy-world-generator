@@ -75,16 +75,6 @@ impl EdgeSurfaces {
         self.mirror(key, surface_code(surface));
     }
 
-    pub fn delete(&mut self, key: RoadEdgeKey) -> bool {
-        self.mirror(key, 0);
-        self.map.shift_remove(&key).is_some()
-    }
-
-    pub fn clear(&mut self) {
-        self.by_half_edge.fill(0);
-        self.map.clear();
-    }
-
     pub fn has(&self, key: &RoadEdgeKey) -> bool {
         self.map.contains_key(key)
     }

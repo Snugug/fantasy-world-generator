@@ -5,7 +5,7 @@ use super::emit_sea_route::RoutesEmitSeaRoute;
 use super::find_sea_path::find_sea_path;
 use super::land_clearance_at::DEG_TO_RAD;
 use super::resolve_river_mouth_exit_2::RiverMouthExit;
-pub use super::river_thalweg::{append_river_span_thalweg, point_in_flat_ring, push_dedup_f32};
+pub use super::river_thalweg::{append_river_span_thalweg, push_dedup_f32};
 use super::sea_loop_prune::{eliminate_offshore_hairpins, prune_sea_self_crossings};
 use super::sea_smooth::{pick_tangent_lead_to_target, turn_angle_deg};
 use super::segment_stays_ocean::{segment_stays_ocean, ResolvedHarbor};

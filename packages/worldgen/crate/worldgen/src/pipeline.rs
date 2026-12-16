@@ -94,9 +94,6 @@ impl GenerateWorldParams {
     }
 }
 
-/// `GENERATION_STAGES` of world/remap-world-geometry.ts, in order.
-pub const GENERATION_STAGES: [&str; 6] = ["mesh", "topology", "climate-hydrology", "biomes", "settlements-polities", "routes-economies"];
-
 /// `generateWorld(options, { stopBeforeTransport, onProgress })`. `progress(stageIndex, isEnd)` is
 /// called around every stage, like `onProgress`.
 pub fn generate_world(params: &GenerateWorldParams, stop_before_transport: bool, progress: &mut dyn FnMut(usize, bool)) -> WorldState {
@@ -138,12 +135,6 @@ fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8], what: &str) -> Result<T, S
 
 fn encode<T: Serialize>(value: &T, what: &str) -> Result<Vec<u8>, String> {
     jsb::to_bytes(value).map_err(|e| format!("{what}: encode: {e}"))
-}
-
-/// `generateWorld` on JSB options, giving the JSB world.
-pub fn generate_world_jsb(params: &[u8], stop_before_transport: bool, progress: &mut dyn FnMut(usize, bool)) -> Result<Vec<u8>, String> {
-    let params: GenerateWorldParams = decode(params, "generateWorld options")?;
-    encode(&generate_world(&params, stop_before_transport, progress), "world")
 }
 
 /// `rescaleWorldState` on a JSB world.

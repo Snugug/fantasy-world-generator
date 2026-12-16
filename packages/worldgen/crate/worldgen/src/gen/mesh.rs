@@ -2,11 +2,10 @@
 
 use crate::core::{
     create_prng, decompose_aspect_id, derive_seed, get_format_landscape_ratio, lon_lat_to_mercator_normalized,
-    mercator_normalized_to_lon_lat, GeoBounds, LandmassTemplate, MapAspectId, MapOrientation, MeshGraph, WorldMeta,
+    mercator_normalized_to_lon_lat, GeoBounds, MapAspectId, MapOrientation, MeshGraph, WorldMeta,
 };
 use crate::gen::vendor::d3_delaunay::Delaunay;
 use fmg_js::jsb::Typed;
-use fmg_js::math::{exp, hypot2, pow};
 use fmg_js::{max, min, round, JsMap};
 
 /// `rotateSheetUvCw(u, v, rot)`.
@@ -45,40 +44,6 @@ pub fn project_sheet_uv_to_bounds(su: f64, sv: f64, bounds: &GeoBounds, nx_min: 
         lat = bounds.max_lat;
     }
     [lon, lat]
-}
-
-pub fn evaluate_template_mask(nx: f64, ny: f64, template: LandmassTemplate, fbm_val: f64) -> f64 {
-    use fmg_js::math::{cos, sin};
-    let dx = (nx - 0.5) * 2.0;
-    let dy = (ny - 0.5) * 2.0;
-    let dist = hypot2(dx, dy);
-
-    match template {
-        LandmassTemplate::Continents | LandmassTemplate::Continent => 0.52 - 0.82 * dist * dist + 0.65 * fbm_val,
-        LandmassTemplate::OldWorld => 0.48 + 0.28 * dx - 0.32 * dy * dy + 0.6 * fbm_val,
-        LandmassTemplate::Pangea => 0.68 - 0.72 * dist * dist + 0.55 * fbm_val,
-        LandmassTemplate::Archipelago => 0.12 - 0.55 * dist * dist + 0.95 * fbm_val,
-        LandmassTemplate::Shattered => {
-            0.34 - 0.62 * dist * dist + 0.85 * fbm_val - 0.35 * sin(dx * 3.1 + dy * 2.4).abs()
-        }
-        LandmassTemplate::Fractious => 0.44 - 0.35 * dist * dist + 0.8 * fbm_val - 0.28 * cos(dx * 4.0 - dy * 3.2),
-        LandmassTemplate::Mediterranean | LandmassTemplate::InlandSea => {
-            0.42 - 0.95 * exp(-dist * dist * 4.5) - 0.35 * pow(max(dx.abs(), dy.abs()), 4.0) + 0.55 * fbm_val
-        }
-        LandmassTemplate::Peninsula => 0.45 - 0.7 * (dy + 0.25 * dx).abs() - 0.35 * max(0.0, dx - 0.3) + 0.55 * fbm_val,
-        LandmassTemplate::Isthmus => {
-            let band = (dy - 0.35 * sin(dx * 2.2)).abs();
-            0.38 - 1.15 * band + 0.5 * fbm_val
-        }
-        LandmassTemplate::HighIsland => 0.42 - 1.05 * dist * dist + 0.6 * fbm_val,
-        LandmassTemplate::LowIsland => 0.38 - 0.98 * dist * dist + 0.55 * fbm_val,
-        LandmassTemplate::Volcano => 0.32 - 1.25 * dist * dist + 0.5 * fbm_val,
-        LandmassTemplate::Atoll => {
-            let ring = exp(-pow(dist - 0.52, 2.0) * 18.0);
-            -0.22 + 0.68 * ring + 0.45 * fbm_val
-        }
-        LandmassTemplate::Taklamakan => 0.62 - 0.38 * exp(-dist * dist * 5.0) + 0.45 * fbm_val,
-    }
 }
 
 /// The sheet rotation of `meta.params`: `rotationQuarterTurns ?? (orientation === 'portrait' ? 1 : 0)`,

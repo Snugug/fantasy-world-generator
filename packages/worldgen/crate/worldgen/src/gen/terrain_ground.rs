@@ -59,11 +59,6 @@ impl TerrainGround {
     }
 }
 
-/// Drops the ground kept for the world: its cells have moved.
-pub fn forget_ground(tg: &mut TerrainGround) {
-    tg.ground = OnceLock::new();
-}
-
 /// Elevation of the ground at (lon, lat), metres.
 pub fn ground_elevation_at(tg: &TerrainGround, state: &WorldState, lon: f64, lat: f64) -> f64 {
     let g = tg.get(state);

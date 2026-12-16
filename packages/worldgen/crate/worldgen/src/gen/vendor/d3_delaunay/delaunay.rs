@@ -183,13 +183,6 @@ impl Delaunay {
         }
     }
 
-    /// `[...delaunay.neighbors(i)]`.
-    pub fn neighbors(&self, i: usize) -> Vec<i32> {
-        let mut out = Vec::new();
-        self.for_each_neighbor(i, |p| out.push(p));
-        out
-    }
-
     /// `delaunay.find(x, y, i = 0)`.
     pub fn find(&self, x: f64, y: f64, i: i32) -> i32 {
         if x.is_nan() || y.is_nan() {
@@ -259,27 +252,4 @@ impl Delaunay {
         c
     }
 
-    /// `delaunay.hullPolygon()`: the hull ring, closed (null → `None` when the hull is empty).
-    pub fn hull_polygon(&self) -> Option<Vec<[f64; 2]>> {
-        if self.hull.is_empty() {
-            // `hull[0] * 2` is NaN: moveTo(undefined, undefined), then closePath.
-            return Some(vec![[f64::NAN, f64::NAN], [f64::NAN, f64::NAN]]);
-        }
-        let mut out = Vec::with_capacity(self.hull.len() + 1);
-        for &h in &self.hull {
-            let h = 2 * h as usize;
-            out.push([self.points[h], self.points[h + 1]]);
-        }
-        out.push(out[0]);
-        Some(out)
-    }
-
-    /// `delaunay.trianglePolygon(i)`: the closed triangle ring.
-    pub fn triangle_polygon(&self, i: usize) -> Vec<[f64; 2]> {
-        let p = |k: usize| {
-            let t = self.triangles[3 * i + k] as usize * 2;
-            [self.points[t], self.points[t + 1]]
-        };
-        vec![p(0), p(1), p(2), p(0)]
-    }
 }

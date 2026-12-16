@@ -77,29 +77,11 @@ fn interpolate(table: &[(f64, f64)], x: f64) -> f64 {
     last.1
 }
 
-/// Main-line rail length a polity may have per unit of its paved road length, at `maturity` (0..1).
-pub fn rail_share(maturity: f64) -> f64 {
-    interpolate(RAIL_ECONOMICS.share_by_maturity, maturity)
-}
-
 /// Longest single tunnel, metres, at `maturity` (0..1), for a tunnelling people or not.
 pub fn tunnel_cap_meters(maturity: f64, tunneller: bool) -> f64 {
     interpolate(RAIL_ECONOMICS.tunnel_cap_km_by_maturity, maturity)
         * 1000.0
         * (if tunneller { RAIL_ECONOMICS.tunneller_cap_factor } else { 1.0 })
-}
-
-/// Metres of a step that run underground when the step is too steep to climb in the open.
-pub fn tunnel_meters_of_step(rise_meters: f64, run_meters: f64, tunnel_grade: f64) -> f64 {
-    let rise = rise_meters.abs();
-    if !(run_meters > 0.0) || !(rise > 0.0) {
-        return 0.0;
-    }
-    let slope = rise / run_meters;
-    if slope <= tunnel_grade {
-        return 0.0;
-    }
-    run_meters * (1.0 - tunnel_grade / slope)
 }
 
 /// How much dearer a metre of open line is on ground of sustained grade `slope` than on the level.
@@ -111,32 +93,12 @@ pub fn stage1_grade_penalty(slope: f64, onset: f64) -> f64 {
     1.0 + base + extra
 }
 
-/// Cost of a kilometre of surface line on a step of this grade, in kilometres of level line.
-pub fn terrain_cost_factor(grade: f64) -> f64 {
-    if grade >= RAIL_ECONOMICS.mountain_grade {
-        return RAIL_ECONOMICS.terrain_cost.mountain;
-    }
-    if grade >= RAIL_ECONOMICS.foothill_grade {
-        return RAIL_ECONOMICS.terrain_cost.foothill;
-    }
-    RAIL_ECONOMICS.terrain_cost.level
-}
-
 /// Cost of a kilometre of tunnel, in kilometres of level line.
 pub fn tunnel_cost_factor(ground_factor: f64, tunneller: bool) -> f64 {
     let drive = RAIL_ECONOMICS.tunnel_cost_factor
         * ground_factor
         * (if tunneller { RAIL_ECONOMICS.tunneller_cost_factor } else { 1.0 });
     drive + (RAIL_ECONOMICS.tunnel_upkeep_factor - 1.0) * RAIL_ECONOMICS.surface_upkeep_share
-}
-
-/// Tonnes a year per kilometre-of-level-line of cost.
-pub fn line_score(tonnes: f64, cost_km: f64) -> f64 {
-    if cost_km > 0.0 {
-        tonnes / cost_km
-    } else {
-        0.0
-    }
 }
 
 /// Share of a pair's traffic that goes by rail.

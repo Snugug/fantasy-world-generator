@@ -12,11 +12,9 @@ use rayon::prelude::*;
 /// `DEFAULT_TRAVEL_SPEEDS_KMH` (core), the modes the planner reads.
 pub const SPEED_SEA: f64 = 9.0;
 pub const SPEED_RIVER: f64 = 6.0;
-pub const SPEED_TRAIL: f64 = 4.0;
 pub const SPEED_UNPAVED_ROAD: f64 = 5.0;
 pub const SPEED_PAVED_ROAD: f64 = 7.0;
 pub const SPEED_RAIL: f64 = 60.0;
-pub const SPEED_AIRSHIP: f64 = 90.0;
 /// Hours a train loses at each stretch's station stop.
 pub const STOP_HOURS: f64 = 0.25;
 /// Rail a landmass is built to, as a share of its paved road before rail.

@@ -7,7 +7,7 @@ use std::f64::consts::PI;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::triangle_chord_build::{build_chord_route, crosses_existing_seg, heading, len_or_1, meet_deg, Seg};
-pub use super::triangle_chord_build::{DetourLimits, JunctionTriangleRules, Leg, JUNCTION_TRIANGLE_RULES};
+pub use super::triangle_chord_build::{DetourLimits, Leg, JUNCTION_TRIANGLE_RULES};
 use crate::core::{Route, Settlement, WorldState};
 use crate::gen::det_math::{det_acos, det_atan2, det_cos};
 use crate::gen::rail::triangle_detours::detour_breaches;

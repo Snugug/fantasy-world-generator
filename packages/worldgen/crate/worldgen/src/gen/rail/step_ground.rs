@@ -7,7 +7,7 @@ use super::plan_memo::{PairProfiles, EARTHWORKS_METERS, GROUND_PROFILE_OPTS};
 use super::rules::RAILWAY_ENGINEERING_RULES;
 use crate::core::{Biome, WorldState, BIOMES};
 use crate::gen::det_geo::{haversine_meters, mercator_normalized_to_lon_lat};
-use crate::gen::rail_economics::{stage1_grade_penalty, tunnel_cap_meters, tunnel_cost_factor, RAIL_ECONOMICS};
+use crate::gen::rail_economics::{tunnel_cap_meters, tunnel_cost_factor, RAIL_ECONOMICS};
 use crate::gen::rail_ground::{ground_profile_of_piece, GroundProfile};
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
@@ -279,47 +279,3 @@ pub fn step_static_multiplier(
 /// dropping it.
 pub type HalfEdgeProfiles = FxHashMap<u64, GroundProfile>;
 
-/// `railGroundCostOfLine(state, pts, pieceMeters = 10_000)`: the planner's price on the ground of
-/// the line through `pts` (lon, lat pairs), metres of level line.
-pub fn rail_ground_cost_of_line(tg: &TerrainGround, state: &WorldState, pts: &[f64], piece_meters: f64) -> f64 {
-    let r = state.meta.planet_radius_meters;
-    let n = pts.len() / 2;
-    let mut along: Vec<f64> = Vec::with_capacity(n.max(1));
-    along.push(0.0);
-    for k in 1..n {
-        let prev = along[k - 1];
-        along.push(prev + haversine_meters(pts[2 * k - 2], pts[2 * k - 1], pts[2 * k], pts[2 * k + 1], r));
-    }
-    // `along[n - 1]` (undefined -> NaN for an empty line).
-    let total = if n >= 1 { along[n - 1] } else { f64::NAN };
-    let at = |d: f64| -> [f64; 2] {
-        let mut k = 1usize;
-        while k + 1 < n && along[k] < d {
-            k += 1;
-        }
-        // With fewer than two points the TS reads past the ends: NaN.
-        let ak = along.get(k).copied().unwrap_or(f64::NAN);
-        let ak1 = along.get(k - 1).copied().unwrap_or(f64::NAN);
-        let t = if ak > ak1 { (d - ak1) / (ak - ak1) } else { 0.0 };
-        let p = |i: usize| pts.get(i).copied().unwrap_or(f64::NAN);
-        [p(2 * k - 2) + (p(2 * k) - p(2 * k - 2)) * t, p(2 * k - 1) + (p(2 * k + 1) - p(2 * k - 1)) * t]
-    };
-    let pieces = max(1.0, fmg_js::round(total / piece_meters));
-    let mut cost = 0.0;
-    let mut prev = at(0.0);
-    let mut i = 1.0;
-    while i <= pieces {
-        let next = at((total * i) / pieces);
-        let p = ground_profile_of_piece(tg, state, prev[0], prev[1], next[0], next[1], &GROUND_PROFILE_OPTS);
-        if p.sustained_grade > RAILWAY_ENGINEERING_RULES.ruling_gradient {
-            return f64::INFINITY;
-        }
-        cost += p.length_meters
-            * elevation_penalty_of(p.highest_meters)
-            * stage1_grade_penalty(p.sustained_grade, RAILWAY_ENGINEERING_RULES.steep_grade_onset)
-            + p.climb_meters * RAILWAY_ENGINEERING_RULES.climb_cost_meters_per_meter;
-        prev = next;
-        i += 1.0;
-    }
-    cost
-}

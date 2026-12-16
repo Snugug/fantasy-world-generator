@@ -129,7 +129,3 @@ pub fn trip_service_id_for(settlement_id: u32) -> u32 {
     TRIP_SERVICE_ID_BASE + settlement_id
 }
 
-/// `isTripServiceId(id)`.
-pub fn is_trip_service_id(id: u32) -> bool {
-    id >= TRIP_SERVICE_ID_BASE
-}

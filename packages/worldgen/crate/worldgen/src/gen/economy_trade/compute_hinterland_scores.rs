@@ -50,14 +50,6 @@ impl GoodTonnes {
         self.vals[g as usize] = v;
     }
 
-    pub fn len(&self) -> usize {
-        self.order.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.order.is_empty()
-    }
-
     /// Entries in JS key order.
     pub fn iter(&self) -> impl Iterator<Item = (TradeGood, f64)> + '_ {
         self.order.iter().map(move |&g| (g, self.vals[g as usize]))
@@ -132,11 +124,6 @@ pub const WOOL_LIVESTOCK_FRACTION: f64 = 0.3;
 /// `SALT_BIOMES.has(b)`.
 pub fn is_salt_biome(b: Biome) -> bool {
     matches!(b, Biome::Desert | Biome::MediterraneanScrub | Biome::Savanna)
-}
-
-/// `WOOL_BIOMES.has(b)`.
-pub fn is_wool_biome(b: Biome) -> bool {
-    matches!(b, Biome::TemperateGrassland | Biome::Tundra | Biome::Alpine)
 }
 
 /// `SPICE_BIOMES.has(b)`.

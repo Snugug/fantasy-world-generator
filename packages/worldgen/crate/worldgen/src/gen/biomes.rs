@@ -46,10 +46,6 @@ fn idx() -> Idx {
     }
 }
 
-pub fn classify_whittaker_biome(temp_mean_c: f64, precip_mm: f64, elevation_meters: f64, runoff_flux: f64, is_lake: bool) -> u8 {
-    classify(&idx(), temp_mean_c, precip_mm, elevation_meters, runoff_flux, is_lake)
-}
-
 fn classify(x: &Idx, temp_mean_c: f64, precip_mm: f64, elevation_meters: f64, runoff_flux: f64, is_lake: bool) -> u8 {
     if elevation_meters < 0.0 {
         return x.ocean;

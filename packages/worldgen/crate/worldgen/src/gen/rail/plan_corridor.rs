@@ -143,29 +143,6 @@ impl<'a> Plan<'a> {
         self.corridor = PlanCorridor { bridge_spans, plain_step_costs, ..Default::default() };
     }
 
-    /// `bridgeSpan(a, b)`.
-    pub fn bridge_span(&mut self, a: u32, b: u32) -> Option<BridgeSpan> {
-        let (world, paths) = (&self.world, &self.paths);
-        self.corridor.bridge_span_in(world, |u, v| crate::gen::rail::plan_paths::cell_meters(world, paths, u, v), a, b)
-    }
-
-    /// `plainStepCost(he, v)`.
-    pub fn plain_step_cost(&mut self, he: u32, v: u32) -> f64 {
-        self.corridor.plain_step_cost_in(&mut self.world, he, v)
-    }
-
-    /// `stationsNear(s, km, pool)`.
-    pub fn stations_near(&self, s: &Settlement, km: f64, pool: impl IntoIterator<Item = u32>) -> Vec<&'a Settlement> {
-        let mut out = Vec::new();
-        for id in pool {
-            let o = self.world.settlement_by_id[&id];
-            if o.id != s.id && self.world.dist(o, s) < km * 1000.0 {
-                out.push(o);
-            }
-        }
-        out
-    }
-
     /// `ringClosedBy(path)`: shortest ring, metres of track, that laying `path` would close (Infinity when none).
     pub fn ring_closed_by(&self, path: &[u32]) -> f64 {
         let w = &self.world;

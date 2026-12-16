@@ -77,11 +77,6 @@ fn is_forest_biome(biome_id: u8) -> bool {
     Biome::ALL.get(biome_id as usize).is_some_and(|b| b.as_str().contains("forest"))
 }
 
-/// Climb plus descent (metres) over a half-edge's effective crossing height.
-pub fn half_edge_rise_fall_meters(state: &WorldState, u: usize, v: usize, half_edge_index: usize) -> f64 {
-    rise_fall_on(&get_route_spatial_cache(state), u, v, half_edge_index)
-}
-
 fn rise_fall_on(spatial: &RouteSpatialCache, u: usize, v: usize, half_edge_index: usize) -> f64 {
     let eff = spatial.half_edge_eff_elev[half_edge_index] as f64;
     let elev_u = fmg_js::max(0.0, spatial.cell_visual_elev[u] as f64);

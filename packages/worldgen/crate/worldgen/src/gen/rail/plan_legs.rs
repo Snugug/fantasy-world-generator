@@ -321,11 +321,6 @@ impl<'a> Plan<'a> {
         dir_of(&self.world, a, b)
     }
 
-    /// `admit(station, nb)` on `railGraph.now`.
-    pub fn admit(&self, station: u32, nb: u32) -> f64 {
-        admit_with(&self.world, &self.world.rail_graph, self.world.rail_graph.start_cos, station, nb)
-    }
-
     /// `admit(station, nb, g)`.
     pub fn admit_in(&self, g: &PlanarRailGraphState<'_>, station: u32, nb: u32) -> f64 {
         admit_with(&self.world, g, self.world.rail_graph.start_cos, station, nb)

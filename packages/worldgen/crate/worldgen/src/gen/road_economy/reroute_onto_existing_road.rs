@@ -6,7 +6,7 @@ use super::consolidate_redundant_roads::{
     bend_lines_through_towns, consolidate_redundant_roads, median_dry_edge_km, SMALL_LOOP_EDGES,
 };
 use super::find_upgrade_line::{build_edge_users, edge_keys_of, move_link, settle_surfaces, EdgeUsers};
-pub use super::post_roads::{build_post_roads, clamp, PostRoadPair, PostRoadStatus};
+pub use super::post_roads::{build_post_roads, clamp, PostRoadPair};
 use super::run_paved_step::{links_by_id, without_loops};
 use super::through_towns_on_the_way::pop_cell;
 use crate::core::WorldState;

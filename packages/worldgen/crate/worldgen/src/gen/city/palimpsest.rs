@@ -224,9 +224,6 @@ impl CityPalimpsest {
     pub fn ward_style_spec(&self, ward: &Ward, idx: usize) -> &'static ArchitecturalStyleSpec {
         get_architectural_style_spec(self.ward_style(ward, idx))
     }
-    pub fn ward_profile(&self, ward: &Ward, idx: usize) -> &'static CityStyleProfile {
-        city_style_profiles(self.ward_style(ward, idx))
-    }
 
     /// `buildingStyle(ward, wardIndex, xMeters, yMeters, buildingSeq)`.
     pub fn building_style(

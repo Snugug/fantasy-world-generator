@@ -328,16 +328,8 @@ impl CitySiteContext<'_> {
         !self.is_in_water(x, y, extra_margin_m) && self.is_on_allowed_bank(x, y)
     }
     #[inline]
-    pub fn is_dry_any_bank(&self, x: f64, y: f64, extra_margin_m: f64) -> bool {
-        !self.is_in_water(x, y, extra_margin_m)
-    }
-    #[inline]
     pub fn is_inside_envelope(&self, x: f64, y: f64) -> bool {
         self.queries.is_inside_envelope(x, y)
-    }
-    #[inline]
-    pub fn sample_elevation(&self, x: f64, y: f64) -> f64 {
-        self.queries.sample_elevation(x, y)
     }
 }
 

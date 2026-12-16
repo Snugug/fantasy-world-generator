@@ -25,4 +25,3 @@ pub mod settlement;
 pub mod split_poly_across_segments;
 
 pub use build_peri_urban_belt::build_peri_urban_belt;
-pub mod probe;

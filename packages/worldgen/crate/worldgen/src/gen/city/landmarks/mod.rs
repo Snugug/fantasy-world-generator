@@ -22,5 +22,5 @@ pub mod street_segment_index;
 pub use place_city_landmarks::place_city_landmarks;
 pub use rail_station_building::rail_station_building;
 pub use street_segment_index::{
-    landmark_part_ring, polygon_segment_distance, transit_precinct_radius_m, LANDMARK_STREET_MARGIN_M,
+    landmark_part_ring, transit_precinct_radius_m, LANDMARK_STREET_MARGIN_M,
 };

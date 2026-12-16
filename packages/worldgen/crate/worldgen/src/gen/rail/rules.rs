@@ -60,12 +60,6 @@ pub const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 pub static COS_MAX_RUNNING: LazyLock<f64> =
     LazyLock::new(|| det_cos(RAILWAY_ENGINEERING_RULES.max_running_deflection_deg * DEG_TO_RAD));
 
-pub static COS_MIN_CAPITAL_SECTOR: LazyLock<f64> =
-    LazyLock::new(|| det_cos(RAILWAY_ENGINEERING_RULES.min_capital_divergence_deg * DEG_TO_RAD));
-
-pub static COS_MIN_STATION_SECTOR: LazyLock<f64> =
-    LazyLock::new(|| det_cos(RAILWAY_ENGINEERING_RULES.min_station_divergence_deg * DEG_TO_RAD));
-
 pub static COS_MAX_STATION: LazyLock<f64> =
     LazyLock::new(|| det_cos(RAILWAY_ENGINEERING_RULES.max_station_deflection_deg * DEG_TO_RAD));
 
@@ -73,17 +67,6 @@ pub static COS_MAX_STATION: LazyLock<f64> =
 pub static STATION_START_COS_TIERS: LazyLock<[f64; 2]> = LazyLock::new(|| {
     [*COS_MAX_STATION, det_cos(RAILWAY_ENGINEERING_RULES.max_station_start_deflection_deg * DEG_TO_RAD)]
 });
-
-pub static COS_RELAXED_RUNNING: LazyLock<f64> = LazyLock::new(|| det_cos(104.0 * DEG_TO_RAD));
-
-/// Least a metre of new track costs in the search, as a share of its length.
-pub const NEW_TRACK_HEURISTIC_SCALE: f64 = 0.39;
-
-/// The same for a search for a line of its own (rail round 5): a weighted search.
-pub const NEW_ONLY_HEURISTIC_SCALE: f64 = 0.8;
-
-pub static COS_SIDE_BY_SIDE: LazyLock<f64> =
-    LazyLock::new(|| det_cos(RAILWAY_ENGINEERING_RULES.side_by_side_deg * DEG_TO_RAD));
 
 /// Most a line may turn carrying straight on from another track at a station.
 const LINE_CARRY_ON_DEG: f64 = 45.0;
@@ -95,9 +78,6 @@ pub const BRANCH_REATTACH_SHARE: f64 = 2.0;
 
 /// Most a seat's rail journey to its capital over its own country's stations may be, times the straight line.
 pub const HOME_DETOUR: f64 = 1.5;
-
-/// The curve cost reaches at this turn through a station what it reaches at 60° in open country.
-pub const STATION_CURVE_REFERENCE_RAD: f64 = RAILWAY_ENGINEERING_RULES.station_curve_reference_deg * DEG_TO_RAD;
 
 /// The type of `RAIL_NETWORK_RULES`.
 #[derive(Clone, Copy, Debug)]

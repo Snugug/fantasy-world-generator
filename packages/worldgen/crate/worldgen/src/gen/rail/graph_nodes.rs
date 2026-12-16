@@ -129,24 +129,10 @@ impl NodeNbs {
     pub fn contains_key(&self, c: &u32) -> bool {
         self.get(c).is_some()
     }
-    #[inline]
-    pub fn len(&self) -> usize {
-        assert!(!self.order_lost, "node order of a rolled graph");
-        self.keys.len()
-    }
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        assert!(!self.order_lost, "node order of a rolled graph");
-        self.keys.is_empty()
-    }
     /// `(node, neighbours)` in the Map's order.
     pub fn iter(&self) -> impl Iterator<Item = (&u32, &NbSet)> + '_ {
         assert!(!self.order_lost, "node order of a rolled graph");
         self.keys.iter().zip(self.sets.iter())
-    }
-    pub fn keys(&self) -> impl Iterator<Item = &u32> + '_ {
-        assert!(!self.order_lost, "node order of a rolled graph");
-        self.keys.iter()
     }
     /// Sets node `c`'s neighbours to `list` (in that order; none: `c` leaves the Map). Lookups
     /// stay exact; the order of the Map's nodes is no longer kept (`iter`/`keys`/`len` panic).

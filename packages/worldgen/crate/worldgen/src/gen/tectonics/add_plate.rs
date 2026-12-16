@@ -45,15 +45,6 @@ pub fn regime_plates_add_plate(args: &mut BuildRegimePlatesArgs<'_>) -> RegimePl
     }
 }
 
-/// `tier` default of `addPlate`: `crustKind === 'continental' ? 'secondary' : 'none'`.
-pub fn default_tier(crust_kind: TectonicCrustKind) -> ContinentTier {
-    if crust_kind == TectonicCrustKind::Continental {
-        ContinentTier::Secondary
-    } else {
-        ContinentTier::None
-    }
-}
-
 impl RegimePlatesAddPlate {
     /// `addPlate(cx, cy, crustKind, vx, vy, weight = 1.0, subSeedSpread = 0.22, tier, hemisphere = 0)`;
     /// returns the new plate's index in `plates`.

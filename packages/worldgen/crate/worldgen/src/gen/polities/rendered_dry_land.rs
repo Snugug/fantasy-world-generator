@@ -5,26 +5,6 @@ use super::rendered_dry_land_index::get_rendered_dry_land_index;
 use crate::core::WorldState;
 use fmg_js::{fround, math};
 
-pub fn point_in_flat_f32_ring(lon: f64, lat: f64, flat: &[f32]) -> bool {
-    let n = flat.len() >> 1;
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let xi = flat[i * 2] as f64;
-        let yi = flat[i * 2 + 1] as f64;
-        let xj = flat[j * 2] as f64;
-        let yj = flat[j * 2 + 1] as f64;
-        if ((yi > lat) != (yj > lat)) && lon < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-18) + xi {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
 /// True iff `(lon, lat)` lies inside `landmass_polygons`, outside all lakes, and outside all river
 /// `water_polygons` (keeping non-gravel-bar alluvial/delta islands buildable).
 #[inline]

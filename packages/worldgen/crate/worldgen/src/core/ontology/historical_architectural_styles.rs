@@ -39,8 +39,6 @@ js_string_enum! {
 
 /// `HISTORICAL_ARCHITECTURAL_STYLES`.
 pub const HISTORICAL_ARCHITECTURAL_STYLES: &[ArchitecturalStyle] = &ArchitecturalStyle::ALL_HISTORICAL;
-/// `FANTASY_ARCHITECTURAL_STYLES`.
-pub const FANTASY_ARCHITECTURAL_STYLES: &[ArchitecturalStyle] = &ArchitecturalStyle::ALL_FANTASY;
 /// `ARCHITECTURAL_STYLES`.
 pub const ARCHITECTURAL_STYLES: &[ArchitecturalStyle] = ArchitecturalStyle::ALL;
 
@@ -50,15 +48,6 @@ impl ArchitecturalStyle {
         let mut i = 0;
         while i < 18 {
             out[i] = ArchitecturalStyle::ALL[i];
-            i += 1;
-        }
-        out
-    };
-    const ALL_FANTASY: [ArchitecturalStyle; 9] = {
-        let mut out = [ArchitecturalStyle::GrecoRoman; 9];
-        let mut i = 0;
-        while i < 9 {
-            out[i] = ArchitecturalStyle::ALL[18 + i];
             i += 1;
         }
         out

@@ -1,13 +1,11 @@
 //! Port of packages/generator/src/road-graph/get-route-spatial-cache/find-terrain-deflected-land-crossing.ts.
 
-use crate::core::{Settlement, WorldState};
+use crate::core::WorldState;
 use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
-use crate::gen::road_graph::smooth_single_road_chain_coords::compute_dry_step_waypoints;
-use crate::gen::spline::{sample_centripetal_catmull_rom_spans, Point2D};
+use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::{get_shared_voronoi_edge, NearestCellIndex};
 use fmg_js::fround;
-use fmg_js::jsb::Float32Array;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 
@@ -194,79 +192,6 @@ pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usi
     }
 
     Some([fround(edge.midpoint[0]), fround(edge.midpoint[1])])
-}
-
-pub fn build_safe_land_coordinates(
-    state: &WorldState,
-    cell_path: &[usize],
-    from_settlement: &Settlement,
-    to_settlement: &Settlement,
-) -> Float32Array {
-    let mesh = &state.mesh;
-    let cell_pt = |idx: usize| -> Point2D {
-        if idx == 0 {
-            return [fround(from_settlement.lon), fround(from_settlement.lat)];
-        }
-        if idx == cell_path.len() - 1 {
-            return [fround(to_settlement.lon), fround(to_settlement.lat)];
-        }
-        let c = cell_path[idx];
-        [mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64]
-    };
-
-    let mut anchors: Vec<Point2D> = vec![cell_pt(0)];
-    let mut hints: Vec<usize> = vec![cell_path[0]];
-
-    for i in 0..cell_path.len().saturating_sub(1) {
-        let u = cell_path[i];
-        let v = cell_path[i + 1];
-        let p_u = cell_pt(i);
-        let p_v = cell_pt(i + 1);
-        if let Some(waypoints) = compute_dry_step_waypoints(state, u, v, p_u, p_v) {
-            for wp in waypoints {
-                anchors.push(wp.pt);
-                hints.push(wp.hint);
-            }
-        }
-        anchors.push(p_v);
-        hints.push(v);
-    }
-
-    let spans = sample_centripetal_catmull_rom_spans(&anchors, 4.0);
-    let mut out: Vec<f32> = vec![anchors[0][0] as f32, anchors[0][1] as f32];
-
-    for (k, span) in spans.iter().enumerate() {
-        let hint = hints[k];
-        let mut span_dry = true;
-        for s in 0..span.len() - 1 {
-            let q0: Point2D = [fround(span[s][0]), fround(span[s][1])];
-            let q1: Point2D = [fround(span[s + 1][0]), fround(span[s + 1][1])];
-            if !segment_stays_dry_land(state, q0, q1, hint) {
-                span_dry = false;
-                break;
-            }
-        }
-        if span_dry {
-            for p in &span[1..] {
-                out.push(p[0] as f32);
-                out.push(p[1] as f32);
-            }
-        } else {
-            let a0 = anchors[k];
-            let a1 = anchors[k + 1];
-            if segment_stays_dry_land(state, a0, a1, hint) {
-                for s in 1..=4 {
-                    let u = s as f64 / 4.0;
-                    out.push((a0[0] + (a1[0] - a0[0]) * u) as f32);
-                    out.push((a0[1] + (a1[1] - a0[1]) * u) as f32);
-                }
-            } else {
-                out.push(a1[0] as f32);
-                out.push(a1[1] as f32);
-            }
-        }
-    }
-    Float32Array::from(out)
 }
 
 /// Scratch buffers for the A* searches (`gen` stamps validity per search).

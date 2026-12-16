@@ -80,10 +80,6 @@ struct Home<'r> {
 }
 
 impl<'a> Replan<'a> {
-    /// `[...existingPinnedRailRoutes, ...routes]`.
-    pub fn all_rail<'s>(&'s self, routes: &'s [Route]) -> Vec<&'s Route> {
-        self.args.existing_pinned_rail_routes.iter().chain(routes.iter()).collect()
-    }
 
     /// `seatsPassedOverIn(routes)`: provincial seats without rail while a place of their polity under
     /// 5,000 on their landmass ends a line, in `routes` (the pinned rail routes are put before them).

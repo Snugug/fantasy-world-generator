@@ -24,6 +24,6 @@ pub mod sculpt_tectonic_ridge;
 pub mod step3;
 pub mod strait_block;
 
-pub use build_warp_grid::{is_tectonic_template, tectonic_regime, TectonicRegimeConfig, TECTONIC_TEMPLATES};
+pub use build_warp_grid::is_tectonic_template;
 pub use finalize_tectonic_volcanoes::finalize_tectonic_volcanoes;
 pub use generate_tectonic_topology::generate_tectonic_topology;

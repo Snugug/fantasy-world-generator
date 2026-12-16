@@ -67,21 +67,6 @@ pub enum CityStage {
 }
 
 impl CityStage {
-    pub fn parse(s: &str) -> Option<CityStage> {
-        Some(match s {
-            "ctx" => CityStage::Ctx,
-            "wards" => CityStage::Wards,
-            "streets" => CityStage::Streets,
-            "walls" => CityStage::Walls,
-            "landmarks" => CityStage::Landmarks,
-            "connect" => CityStage::Connect,
-            "buildings" => CityStage::Buildings,
-            "canopy" => CityStage::Canopy,
-            "pad" => CityStage::Pad,
-            "all" | "peri" => CityStage::All,
-            _ => return None,
-        })
-    }
 }
 
 /// `synthesize_settlement_geometry`, stopping after `upto`.

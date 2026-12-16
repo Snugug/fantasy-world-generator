@@ -339,10 +339,6 @@ impl SiteQueries {
         Some((pa, pb, span))
     }
 
-    pub fn shortest_river_crossing(&self, p_in: Pt, p_out: Pt) -> Option<(Pt, Pt, f64)> {
-        self.resolve_verified_river_crossing(p_in, p_out, 300.0)
-    }
-
     #[inline]
     pub fn sample_elevation(&self, x: f64, y: f64) -> f64 {
         self.e0 + self.d_edx * x + self.d_edy * y

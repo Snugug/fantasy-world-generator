@@ -215,11 +215,6 @@ impl<'a> Plan<'a> {
         best
     }
 
-    /// `passedWithoutCall(path, soft)`: the first place `path` passes without calling.
-    pub fn passed_without_call(&self, path: &[u32], soft: Option<&SoftCalls<'_, 'a>>) -> Option<CallNeed<'a>> {
-        self.places_passed(path, soft).into_iter().next()
-    }
-
     /// `placesPassed(path, soft)`: every place `path` passes without calling, in order along it.
     pub fn places_passed(&self, path: &[u32], soft: Option<&SoftCalls<'_, 'a>>) -> Vec<CallNeed<'a>> {
         if soft.is_some() {

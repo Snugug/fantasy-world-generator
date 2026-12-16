@@ -228,9 +228,6 @@ js_ordered_struct! {
     }
 }
 
-/// `GenerationParams`.
-pub type GenerationParams = WorldGenerationParams;
-
 /// `MapAspectPreset` (without the UI labels).
 #[derive(Clone, Copy, Debug)]
 pub struct MapAspectPreset {
@@ -354,23 +351,3 @@ pub fn compute_world_bounds(options: WorldBoundsOptions) -> GeoBounds {
     }
 }
 
-pub fn compute_bounds_for_aspect(aspect: AspectParam, center_lon: f64, center_lat: f64) -> GeoBounds {
-    use crate::core::geo::{lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat};
-    use fmg_js::{max, min, round};
-    let ratio = match aspect {
-        AspectParam::Ratio(r) => max(0.25, min(4.0, r)),
-        AspectParam::Id(id) => MAP_ASPECT_PRESETS.iter().find(|p| p.id == id).map(|p| p.ratio).unwrap_or(16.0 / 9.0),
-    };
-    let base_mercator_area = 0.015625;
-    let span_nx = (base_mercator_area * ratio).sqrt();
-    let span_ny = (base_mercator_area / ratio).sqrt();
-    let [cx, cy] = lon_lat_to_mercator_normalized(center_lon, center_lat);
-    let [min_lon, max_lat] = mercator_normalized_to_lon_lat(cx - span_nx * 0.5, cy - span_ny * 0.5);
-    let [max_lon, min_lat] = mercator_normalized_to_lon_lat(cx + span_nx * 0.5, cy + span_ny * 0.5);
-    GeoBounds {
-        min_lon: round(min_lon * 1000.0) / 1000.0,
-        min_lat: round(min_lat * 1000.0) / 1000.0,
-        max_lon: round(max_lon * 1000.0) / 1000.0,
-        max_lat: round(max_lat * 1000.0) / 1000.0,
-    }
-}

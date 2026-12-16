@@ -11,5 +11,4 @@ pub mod project_religions_to_cells;
 pub mod seed_founding_religions;
 pub mod spawn_emergent_religions;
 
-pub use generate_religions::{generate_religions, recompute_religions};
-pub use project_religions_to_cells::project_religions_to_cells;
+pub use generate_religions::{generate_religions};

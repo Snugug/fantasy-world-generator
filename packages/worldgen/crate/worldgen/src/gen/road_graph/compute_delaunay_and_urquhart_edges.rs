@@ -3,9 +3,7 @@
 use super::get_route_spatial_cache::DEG_TO_RAD;
 use super::planar_road_graph_state_add_path::planar_road_graph_state_crosses_since;
 use super::planar_road_graph_state_add_path::{
-    planar_road_graph_state_add_path, planar_road_graph_state_collapse_short_bypass_chords, planar_road_graph_state_crosses_existing,
-    planar_road_graph_state_find_short_existing_subpath,
-};
+    planar_road_graph_state_add_path, };
 use crate::core::{Settlement, WorldState};
 use crate::gen::det_geo::{haversine_meters, lon_lat_to_mercator_normalized};
 use crate::gen::det_math::det_cos;
@@ -302,19 +300,6 @@ impl PlanarRoadGraphState {
         planar_road_graph_state_add_path(self, state, cell_path)
     }
 
-    pub fn would_cross_existing(&self, u: usize, v: usize) -> bool {
-        let known_key = u * self.cell_count + v;
-        let segments_now = self.segments.len();
-        if let Some(&(segs, crossed)) = self.cross_known.borrow().get(&known_key) {
-            if segs == segments_now {
-                return crossed;
-            }
-        }
-        let crosses = planar_road_graph_state_crosses_existing(self, u, v);
-        self.cross_known.borrow_mut().insert(known_key, (segments_now, crosses));
-        crosses
-    }
-
     /// `wouldCrossExisting(u, v)` for the half-edge `i` from `u` to its neighbour `v`: the same
     /// answer, kept incrementally. The test is "some segment not touching u or v properly crosses
     /// (u, v)", unless (u, v) is itself an edge; segments and edges are only ever added. So a step
@@ -342,15 +327,4 @@ impl PlanarRoadGraphState {
         crosses
     }
 
-    pub fn find_short_existing_subpath(&self, start_c: usize, goal_c: usize, max_hops: usize) -> Option<Vec<usize>> {
-        planar_road_graph_state_find_short_existing_subpath(self, start_c, goal_c, max_hops)
-    }
-
-    pub fn has_short_existing_hop_path(&self, start_c: usize, goal_c: usize, max_hops: usize) -> bool {
-        self.find_short_existing_subpath(start_c, goal_c, max_hops).is_some()
-    }
-
-    pub fn collapse_short_bypass_chords(&self, state: &WorldState, cell_path: &[usize], settlement_cells: &FxHashSet<usize>) -> Vec<usize> {
-        planar_road_graph_state_collapse_short_bypass_chords(self, state, cell_path, settlement_cells)
-    }
 }

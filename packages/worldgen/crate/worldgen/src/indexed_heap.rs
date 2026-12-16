@@ -34,11 +34,6 @@ impl IndexedHeap {
         }
     }
 
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.ids.is_empty()
-    }
-
     /// Inserts `id` with `key`, or lowers its key when it is already in the heap.
     pub fn push_or_decrease(&mut self, id: u32, key: f64) {
         let p = self.pos[id as usize];

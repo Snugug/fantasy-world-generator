@@ -8,8 +8,7 @@ use crate::core::Settlement;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_hours_matrix::compute_road_hours;
 pub use crate::gen::rail::plan_hours_matrix::{
-    route_km_of, speed_of, LegHours, BRANCH_SHARE, RAIL_TARGET_SHARE, SPEED_AIRSHIP, SPEED_PAVED_ROAD, SPEED_RAIL,
-    SPEED_RIVER, SPEED_SEA, SPEED_TRAIL, SPEED_UNPAVED_ROAD, STOP_HOURS,
+    LegHours, BRANCH_SHARE, RAIL_TARGET_SHARE, SPEED_RAIL, STOP_HOURS,
 };
 use crate::gen::rail::plan_memo::TakenLine;
 use crate::gen::rail::plan_route_line::{RouteLineOpts, RouteLineResult};

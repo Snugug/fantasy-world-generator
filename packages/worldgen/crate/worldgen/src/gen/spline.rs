@@ -148,33 +148,3 @@ pub fn chaikin_smooth_open(points: &[Point2D], passes: u32) -> Vec<Point2D> {
     cur
 }
 
-pub fn chaikin_smooth_closed(points: &[Point2D], passes: u32) -> Vec<Point2D> {
-    if points.is_empty() {
-        return Vec::new();
-    }
-    let mut m = points.len();
-    if m >= 2 && hypot2(points[0][0] - points[m - 1][0], points[0][1] - points[m - 1][1]) <= 1e-9 {
-        m -= 1;
-    }
-    if m < 3 || passes == 0 {
-        let mut copy: Vec<Point2D> = points[..m].to_vec();
-        if !copy.is_empty() {
-            copy.push(copy[0]);
-        }
-        return copy;
-    }
-    let mut cur: Vec<Point2D> = points[..m].to_vec();
-    for _ in 0..passes {
-        let len = cur.len();
-        let mut next: Vec<Point2D> = Vec::with_capacity(len * 2);
-        for i in 0..len {
-            let p0 = cur[i];
-            let p1 = cur[(i + 1) % len];
-            next.push([0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]]);
-            next.push([0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]]);
-        }
-        cur = next;
-    }
-    cur.push(cur[0]);
-    cur
-}

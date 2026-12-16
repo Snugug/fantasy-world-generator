@@ -204,9 +204,6 @@ pub struct LaidGround {
 }
 
 impl LaidGround {
-    pub fn new() -> Self {
-        Self::default()
-    }
 
     /// Builds the dry-cell table and caches world spatial indices once for the whole transport stage.
     pub fn ensure_dry(&mut self, state: &WorldState) {
@@ -222,17 +219,3 @@ impl LaidGround {
     }
 }
 
-/// `forgetLaidGround`: drops the chords and dry cells kept for the world: its cells have moved (see `forget_ground`).
-pub fn forget_laid_ground(laid: &mut LaidGround) {
-    laid.chords.clear();
-    laid.dry.clear();
-    laid.river_idx = None;
-    laid.lake_idx = None;
-    laid.dry_idx = None;
-}
-
-/// `isDry` (call `laid.ensure_dry(state)` first).
-#[inline]
-pub fn is_dry(laid: &LaidGround, c: u32) -> bool {
-    laid.dry[c as usize] == 1
-}
