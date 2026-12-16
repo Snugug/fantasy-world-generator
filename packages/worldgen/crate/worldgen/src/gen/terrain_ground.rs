@@ -16,19 +16,20 @@ use crate::core::terrain_surface::ground_candidates_of::{
     smooth_ground_elevation_with_candidates, GroundCandidates, GroundCandidatesTable,
 };
 use crate::core::WorldState;
-use crate::gen::voronoi_geom::find_nearest_cell;
+use crate::gen::voronoi_geom::{find_nearest_cell_in, get_cell_spatial_grid, CellSpatialGrid};
 use std::cell::Cell;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 thread_local! {
     /// Per-thread nearest-cell walk hint (eliminates cross-core cache-line bouncing across Rayon workers).
     static GROUND_HINT: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The per-world ground: the field and its candidates table.
+/// The per-world ground: the field, its candidates table and the index of the cell sites.
 pub struct Ground {
     pub field: GroundField,
     pub table: GroundCandidatesTable,
+    sites: Arc<CellSpatialGrid>,
 }
 
 /// The cache of one world's `Ground` (the TS module-level WeakMap entry), built on first use.
@@ -46,7 +47,7 @@ impl TerrainGround {
     pub fn get(&self, state: &WorldState) -> &Ground {
         self.ground.get_or_init(|| {
             let field = compute_ground_field(state);
-            Ground { field, table: get_ground_candidates_table(state) }
+            Ground { field, table: get_ground_candidates_table(state), sites: get_cell_spatial_grid(&state.mesh) }
         })
     }
 
@@ -65,7 +66,7 @@ pub fn ground_elevation_at(tg: &TerrainGround, state: &WorldState, lon: f64, lat
     let mesh = &state.mesh;
     let cells = &state.cells;
     let hint = GROUND_HINT.with(|h| h.get());
-    let c = find_nearest_cell(mesh, lon, lat, hint as f64);
+    let c = find_nearest_cell_in(&g.sites, mesh, lon, lat, hint as f64);
     GROUND_HINT.with(|h| h.set(c));
     let cands = ground_candidates_of(state, &g.field, c as u32, &g.table);
     smooth_ground_elevation_with_candidates(
@@ -97,7 +98,7 @@ impl<'a> GroundSampler<'a> {
         let g = self.g;
         let mesh = &state.mesh;
         let hint = if self.last_cell != usize::MAX { self.last_cell } else { GROUND_HINT.with(|h| h.get()) };
-        let c = find_nearest_cell(mesh, lon, lat, hint as f64);
+        let c = find_nearest_cell_in(&g.sites, mesh, lon, lat, hint as f64);
         if c != self.last_cell {
             self.last_cell = c;
             GROUND_HINT.with(|h| h.set(c));
