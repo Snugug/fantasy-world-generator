@@ -207,6 +207,20 @@ fn dist_of<'a>(ordered: &[&'a Settlement], id_span: u32) -> Vec<Option<&'a Settl
     dist_of
 }
 
+/// The memo's graph made ready for a new plan (or a new one), and the rings it shares.
+fn rail_graph<'a>(args: &mut RailPlanArgs<'a>, nodes: &Rc<RailNodes>, capital_cells: &Rc<FxHashSet<u32>>) -> (PlanarRailGraphState<'a>, Rc<RingCache>) {
+    let memo = &mut args.memo;
+    let ring_cache = memo.rings.get_or_insert_with(|| Rc::new(RingCache::default())).clone();
+    let graph = match memo.rail_graph.take() {
+        Some(mut g) => {
+            g.reset_for_plan(capital_cells.clone());
+            g
+        }
+        None => PlanarRailGraphState::new(args.ground, args.state, nodes.clone(), capital_cells.clone(), ring_cache.clone()),
+    };
+    (graph, ring_cache)
+}
+
 impl<'a> PlanWorld<'a> {
     /// The world for one plan. Mutates the memo (round, legs pruning, nodes, ground, rings) and moves
     /// its kept pieces into the world.
@@ -232,16 +246,9 @@ impl<'a> PlanWorld<'a> {
         let tunnellers = tunneller_polities(state);
         let he_metrics = half_edge_metrics(args, &tunnellers);
         let lay_rules = lay_rules(args, tunnellers);
+        let (rail_graph, ring_cache) = rail_graph(args, &nodes, &capital_cells);
         let memo = &mut args.memo;
         let rail_scratch = memo.rail_scratch.take().unwrap_or_else(|| create_rail_search_scratch(total));
-        let ring_cache = memo.rings.get_or_insert_with(|| Rc::new(RingCache::default())).clone();
-        let rail_graph = match memo.rail_graph.take() {
-            Some(mut g) => {
-                g.reset_for_plan(capital_cells.clone());
-                g
-            }
-            None => PlanarRailGraphState::new(args.ground, state, nodes.clone(), capital_cells.clone(), ring_cache.clone()),
-        };
         let land_comp = memo.land_comp.take().unwrap_or_else(|| compute_dry_land_components(state));
         let dist_of = memo.dist_of.take().unwrap_or_else(|| dist_of(ordered, id_span));
         let mut world = PlanWorld {

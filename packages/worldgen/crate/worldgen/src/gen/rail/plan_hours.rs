@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/rail/plan-hours.ts.
-//!
 //! The line to a place that keeps neighbours near, and the hours a line saves the journeys that trade.
 
 use rustc_hash::FxHashMap;
@@ -7,99 +5,183 @@ use rustc_hash::FxHashMap;
 use crate::core::Settlement;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_hours_matrix::compute_road_hours;
-pub use crate::gen::rail::plan_hours_matrix::{
-    LegHours, BRANCH_SHARE, RAIL_TARGET_SHARE, SPEED_RAIL, STOP_HOURS,
-};
+pub use crate::gen::rail::plan_hours_matrix::{LegHours, BRANCH_SHARE, RAIL_TARGET_SHARE, SPEED_RAIL, STOP_HOURS};
 use crate::gen::rail::plan_memo::TakenLine;
 use crate::gen::rail::plan_route_line::{RouteLineOpts, RouteLineResult};
+use crate::gen::rail::plan_world::PlanWorld;
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
+use crate::math::cmp_f64;
 use fmg_js::{JsMap, JsSet};
 
 /// Most cells of the hours kept in `memo.taken`.
 const TAKEN_CELLS_MOST: usize = 12_000_000;
 
-/// `planHours`'s part.
+/// The hours part: hours between every two settlements as lines are taken in, and the trade between them.
 #[derive(Default)]
 pub struct PlanHours {
     pub(crate) n: usize,
     pub(crate) idx: FxHashMap<u32, usize>,
-    /// `H`: hours between every two settlements (by index of sorted id), row-major.
+    /// Hours between every two settlements (by index of sorted id), row-major.
     pub(crate) h: Vec<f64>,
+    /// Tonnes between settlements, grouped by origin in first-seen order.
     pub(crate) demand_by: Vec<(usize, Vec<(usize, f64)>)>,
+    /// How many lines this plan has taken in, whether they follow the memo's so far, and whether
+    /// what they change is still kept.
     pub(crate) taken_at: usize,
     pub(crate) taken_follows: bool,
     pub(crate) taken_keeps: bool,
     pub(crate) taken_cells: usize,
     pub(crate) row_before: Vec<f64>,
-    pub(crate) changed_cells: Vec<u32>,
-    pub(crate) changed_hours: Vec<f64>,
+}
+
+/// A line's stops (as hour-matrix indices) and the hours along it to each.
+struct LineStops {
+    at: Vec<usize>,
+    along: Vec<f64>,
+}
+
+impl LineStops {
+    fn new(idx: &FxHashMap<u32, usize>, stops: &[u32], leg_hours: &[f64]) -> Self {
+        let mut along: Vec<f64> = Vec::with_capacity(leg_hours.len() + 1);
+        along.push(0.0);
+        for &lh in leg_hours {
+            along.push(along[along.len() - 1] + lh);
+        }
+        LineStops { at: stops.iter().map(|id| idx[id]).collect(), along }
+    }
+
+    /// Hours from the settlement whose hours are `row` to stop `j`, boarding the line at its best stop.
+    #[inline]
+    fn to_stop(&self, row: &[f64], j: usize) -> f64 {
+        let mut best = f64::INFINITY;
+        for i in 0..self.at.len() {
+            let t = row[self.at[i]] + (self.along[j] - self.along[i]).abs();
+            if t < best {
+                best = t;
+            }
+        }
+        best
+    }
+
+    /// Tonne-hours the line saves the trade out of settlement `a` (`entry`: scratch, one per stop).
+    fn origin_saving(&self, h: &[f64], n: usize, entry: &mut [f64], a: usize, list: &[(usize, f64)]) -> f64 {
+        let row_a = &h[a * n..a * n + n];
+        let mut min_entry = f64::INFINITY;
+        for (j, e) in entry.iter_mut().enumerate() {
+            *e = self.to_stop(row_a, j);
+            if *e < min_entry {
+                min_entry = *e;
+            }
+        }
+        if !min_entry.is_finite() {
+            return 0.0;
+        }
+        let mut local = 0.0;
+        for &(b, tonnes) in list {
+            let now = row_a[b];
+            if min_entry >= now {
+                continue;
+            }
+            let mut best = now;
+            for (j, &e) in entry.iter().enumerate() {
+                let t = e + h[self.at[j] * n + b];
+                if t < best {
+                    best = t;
+                }
+            }
+            if best < now {
+                local += tonnes * (if now.is_finite() { now - best } else { 24.0 * 30.0 });
+            }
+        }
+        local
+    }
+}
+
+/// Settlements nearer `t` first (by id among equals).
+fn by_distance_to<'w>(w: &'w PlanWorld<'_>, t: &'w Settlement) -> impl Fn(&&Settlement, &&Settlement) -> std::cmp::Ordering + 'w {
+    move |a, b| cmp_f64(w.dist(a, t), w.dist(b, t)).then(a.id.cmp(&b.id))
+}
+
+impl PlanHours {
+    /// Replays a line the memo kept at this step, if it is the same line: whether it was.
+    fn replay(&mut self, had: Option<&TakenLine>, stops: &[u32], leg_hours: &[f64]) -> bool {
+        let Some(had) = had.filter(|had| had.stops == stops && had.hours == leg_hours) else { return false };
+        for (&c, &v) in had.cells.iter().zip(&had.values) {
+            self.h[c as usize] = v;
+        }
+        true
+    }
+
+    /// Takes the line into the hours: every journey that is quicker by it. The cells it changed
+    /// and their new hours, when `keeping`.
+    fn relax_through(&mut self, line: &LineStops, keeping: bool) -> (Vec<u32>, Vec<f64>) {
+        let (n, k) = (self.n, line.at.len());
+        let h = &mut self.h;
+        let mut to_line = vec![0.0f64; n * k];
+        for a in 0..n {
+            for j in 0..k {
+                to_line[a * k + j] = line.to_stop(&h[a * n..a * n + n], j);
+            }
+        }
+        let from_line: Vec<f64> = line.at.iter().flat_map(|&s| h[s * n..s * n + n].iter().copied()).collect();
+        let (mut cells, mut hours) = (Vec::new(), Vec::new());
+        for a in 0..n {
+            let row = a * n;
+            if keeping {
+                self.row_before.copy_from_slice(&h[row..row + n]);
+            }
+            for j in 0..k {
+                let to = to_line[a * k + j];
+                // No way to the line here: nothing it leads to is nearer.
+                if to == f64::INFINITY {
+                    continue;
+                }
+                for b in 0..n {
+                    let t = to + from_line[j * n + b];
+                    if t < h[row + b] {
+                        h[row + b] = t;
+                    }
+                }
+            }
+            if keeping {
+                for b in (0..n).filter(|&b| h[row + b] != self.row_before[b]) {
+                    cells.push((row + b) as u32);
+                    hours.push(h[row + b]);
+                }
+            }
+        }
+        (cells, hours)
+    }
 }
 
 impl<'a> Plan<'a> {
-    /// `planHours(args, worldPart, economyPart, callsPart, corridorPart, routeLinePart)`.
+    /// The hours part: the hours by road and water (kept in the memo), and the trade by origin.
     pub fn plan_hours(&mut self) {
-        let r_planet = self.world.r;
         let mut ids: Vec<u32> = self.args.ordered_settlements.iter().map(|s| s.id).collect();
-        ids.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+        ids.sort_unstable();
         let n = ids.len();
-        let mut idx: FxHashMap<u32, usize> = FxHashMap::default();
-        for (i, &id) in ids.iter().enumerate() {
-            idx.insert(id, i);
-        }
-        let memo = &mut self.args.memo;
-        let h: Vec<f64> = match &memo.road_hours {
-            Some(rh) => rh.clone(),
-            None => {
-                let h = compute_road_hours(n, &idx, self.args.base_routes, r_planet);
-                memo.road_hours = Some(h.clone());
-                h
-            }
-        };
-        // Demand, grouped by origin in first-seen insertion order (flat Vec for cache-friendly scan).
+        let idx: FxHashMap<u32, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+        let (base_routes, r) = (self.args.base_routes, self.world.r);
+        let h = self.args.memo.road_hours.get_or_insert_with(|| compute_road_hours(n, &idx, base_routes, r)).clone();
         let mut demand_slot: Vec<usize> = vec![usize::MAX; n];
         let mut demand_by: Vec<(usize, Vec<(usize, f64)>)> = Vec::new();
         for p in &self.economy().pairs {
             let (Some(&a), Some(&b)) = (idx.get(&p.a), idx.get(&p.b)) else { continue };
-            let slot = demand_slot[a];
-            if slot == usize::MAX {
+            if demand_slot[a] == usize::MAX {
                 demand_slot[a] = demand_by.len();
-                demand_by.push((a, vec![(b, p.tonnes)]));
-            } else {
-                demand_by[slot].1.push((b, p.tonnes));
+                demand_by.push((a, Vec::new()));
             }
+            demand_by[demand_slot[a]].1.push((b, p.tonnes));
         }
-        let taken = self.args.memo.taken.get_or_insert_with(Vec::new);
-        let taken_cells: usize = taken.iter().map(|t| t.cells.len()).sum();
-        self.hours = PlanHours {
-            n,
-            idx,
-            h,
-            demand_by,
-            taken_at: 0,
-            taken_follows: true,
-            taken_keeps: true,
-            taken_cells,
-            row_before: vec![0.0; n],
-            changed_cells: Vec::with_capacity(1024),
-            changed_hours: Vec::with_capacity(1024),
-        };
+        let taken_cells = self.args.memo.taken.get_or_insert_with(Vec::new).iter().map(|t| t.cells.len()).sum();
+        self.hours = PlanHours { n, idx, h, demand_by, taken_at: 0, taken_follows: true, taken_keeps: true, taken_cells, row_before: vec![0.0; n] };
     }
 
-    /// `lineTo(t, pool, maxKm, exclude, wholeLand)`: a line from `t` to the nearest stations in `pool`.
+    /// A line from `t` to the nearest stations in `pool` (not `exclude`d), within `max_km`;
+    /// searched in the corridor to the farthest of them unless `whole_land`.
     pub fn line_to(&mut self, t: &'a Settlement, pool: &[&'a Settlement], max_km: f64, exclude: Option<&JsSet<u32>>, whole_land: bool) -> RouteLineResult {
         let mut cand: Vec<&'a Settlement> = pool.iter().copied().filter(|x| !exclude.is_some_and(|e| e.contains(&x.id))).collect();
-        {
-            let w = &self.world;
-            let cmp = |a: &&Settlement, b: &&Settlement| {
-                let d = w.dist(a, t) - w.dist(b, t);
-                if crate::truthy(d) {
-                    d
-                } else {
-                    a.id as f64 - b.id as f64
-                }
-            };
-            cand.sort_by(|a, b| crate::ord(cmp(a, b)));
-        }
+        cand.sort_by(by_distance_to(&self.world, t));
         let mut goals: JsMap<u32, f64> = JsMap::default();
         for &s in cand.iter().take(RAIL_PLAN_RULES.attach_stations as usize) {
             if s.id != t.id && self.world.dist(s, t) <= max_km * 1000.0 {
@@ -110,113 +192,29 @@ impl<'a> Plan<'a> {
             return RouteLineResult { path: None, why: "no station in reach".to_string() };
         }
         let mut by_near: Vec<&'a Settlement> = goals.keys().map(|c| self.world.settlement_by_cell[c]).collect();
-        {
-            let w = &self.world;
-            by_near.sort_by(|a, b| crate::ord({
-                let d = w.dist(a, t) - w.dist(b, t);
-                if crate::truthy(d) {
-                    d
-                } else {
-                    a.id as f64 - b.id as f64
-                }
-            }));
-        }
+        by_near.sort_by(by_distance_to(&self.world, t));
         let area = if whole_land { None } else { Some(self.gap_corridor(t, by_near[by_near.len() - 1])) };
         let opts = RouteLineOpts { end_goals: Some(&goals), ..Default::default() };
         self.route_line(&[t, by_near[0]], area, &opts)
     }
 
-    /// `hoursSaved(stops, legHours)`: tonne-hours a year a line through `stops` would save.
+    /// Tonne-hours a year a line through `stops` (with `leg_hours` between them) would save.
     pub fn hours_saved(&self, stops: &[u32], leg_hours: &[f64]) -> f64 {
         let hp = &self.hours;
-        let n = hp.n;
-        let h = &hp.h;
-        let k = stops.len();
-        let mut at = Vec::with_capacity(k);
-        let mut row_offs = Vec::with_capacity(k);
-        for id in stops {
-            let idx = hp.idx[id];
-            at.push(idx);
-            row_offs.push(idx * n);
-        }
-        let mut along: Vec<f64> = Vec::with_capacity(leg_hours.len() + 1);
-        along.push(0.0);
-        for &lh in leg_hours {
-            along.push(along[along.len() - 1] + lh);
-        }
-        let eval_origin = |entry: &mut [f64], a: usize, list: &[(usize, f64)]| -> f64 {
-            let row_a = &h[a * n..a * n + n];
-            let mut min_entry = f64::INFINITY;
-            for j in 0..k {
-                let aj = along[j];
-                let mut best = f64::INFINITY;
-                for i in 0..k {
-                    let t = row_a[at[i]] + (aj - along[i]).abs();
-                    if t < best {
-                        best = t;
-                    }
-                }
-                entry[j] = best;
-                if best < min_entry {
-                    min_entry = best;
-                }
-            }
-            if !min_entry.is_finite() {
-                return 0.0;
-            }
-            let mut local = 0.0;
-            for &(b, tonnes) in list {
-                let now = row_a[b];
-                if min_entry >= now {
-                    continue;
-                }
-                let mut best = now;
-                for j in 0..k {
-                    let t = entry[j] + h[row_offs[j] + b];
-                    if t < best {
-                        best = t;
-                    }
-                }
-                if best < now {
-                    local += tonnes * (if now.is_finite() { now - best } else { 24.0 * 30.0 });
-                }
-            }
-            local
-        };
-        let mut saved = 0.0;
-        let mut stack_entry = [0.0f64; 64];
-        let mut heap_entry: Vec<f64> = Vec::new();
-        let entry: &mut [f64] = if k <= stack_entry.len() {
-            &mut stack_entry[..k]
-        } else {
-            heap_entry.resize(k, 0.0);
-            &mut heap_entry
-        };
-        for (a, list) in &hp.demand_by {
-            saved += eval_origin(entry, *a, list);
-        }
-        saved
+        let line = LineStops::new(&hp.idx, stops, leg_hours);
+        let mut entry = vec![0.0f64; stops.len()];
+        hp.demand_by.iter().fold(0.0, |saved, (a, list)| saved + line.origin_saving(&hp.h, hp.n, &mut entry, *a, list))
     }
 
-    /// `takeLine(stops, legHours)`: the hours of the whole system once a line through `stops` is laid.
+    /// Takes a line through `stops` into the hours of the whole system (read back from the memo
+    /// where the plan so far follows the last one).
     pub fn take_line(&mut self, stops: &[u32], leg_hours: &[f64]) {
         let Plan { hours: hp, args, .. } = self;
         let taken = args.memo.taken.get_or_insert_with(Vec::new);
         let step = hp.taken_at;
         hp.taken_at += 1;
-        if hp.taken_follows {
-            if let Some(had) = taken.get(step) {
-                if had.stops.len() == stops.len()
-                    && had.hours.len() == leg_hours.len()
-                    && had.stops.iter().zip(stops).all(|(x, y)| x == y)
-                    && had.hours.iter().zip(leg_hours).all(|(x, y)| x == y)
-                {
-                    for i in 0..had.cells.len() {
-                        hp.h[had.cells[i] as usize] = had.values[i];
-                    }
-                    return;
-                }
-            }
+        if hp.taken_follows && hp.replay(taken.get(step), stops, leg_hours) {
+            return;
         }
         // From here this plan is its own: what later lines change is kept anew.
         hp.taken_follows = false;
@@ -226,91 +224,30 @@ impl<'a> Plan<'a> {
         }
         // Only while every line of this plan so far is kept.
         let keeping = hp.taken_keeps && taken.len() == step;
-        if !keeping {
-            hp.taken_keeps = false;
-        }
-        hp.changed_cells.clear();
-        hp.changed_hours.clear();
-        let n = hp.n;
-        let k = stops.len();
-        let at: Vec<usize> = stops.iter().map(|id| hp.idx[id]).collect();
-        let mut along: Vec<f64> = Vec::with_capacity(leg_hours.len() + 1);
-        along.push(0.0);
-        for i in 0..leg_hours.len() {
-            along.push(along[i] + leg_hours[i]);
-        }
-        let h = &mut hp.h;
-        let mut to_line = vec![0.0f64; n * k];
-        for a in 0..n {
-            for j in 0..k {
-                let mut best = f64::INFINITY;
-                for i in 0..k {
-                    let t = h[a * n + at[i]] + (along[j] - along[i]).abs();
-                    if t < best {
-                        best = t;
-                    }
-                }
-                to_line[a * k + j] = best;
-            }
-        }
-        let mut from_line = vec![0.0f64; k * n];
-        for j in 0..k {
-            for b in 0..n {
-                from_line[j * n + b] = h[at[j] * n + b];
-            }
-        }
-        for a in 0..n {
-            let row = a * n;
-            if keeping {
-                hp.row_before.copy_from_slice(&h[row..row + n]);
-            }
-            for j in 0..k {
-                let to = to_line[a * k + j];
-                // No way to the line here: nothing it leads to is nearer.
-                if to == f64::INFINITY {
-                    continue;
-                }
-                let line = j * n;
-                for b in 0..n {
-                    let t = to + from_line[line + b];
-                    if t < h[row + b] {
-                        h[row + b] = t;
-                    }
-                }
-            }
-            if keeping {
-                for b in 0..n {
-                    if h[row + b] == hp.row_before[b] {
-                        continue;
-                    }
-                    hp.changed_cells.push((row + b) as u32);
-                    hp.changed_hours.push(h[row + b]);
-                }
-            }
-        }
+        hp.taken_keeps = keeping;
+        let line = LineStops::new(&hp.idx, stops, leg_hours);
+        let (cells, values) = hp.relax_through(&line, keeping);
         if !keeping {
             return;
         }
-        let changed = hp.changed_cells.len();
-        taken.push(TakenLine { stops: stops.to_vec(), hours: leg_hours.to_vec(), cells: hp.changed_cells.clone(), values: hp.changed_hours.clone() });
-        hp.taken_cells += changed;
+        hp.taken_cells += cells.len();
+        taken.push(TakenLine { stops: stops.to_vec(), hours: leg_hours.to_vec(), cells, values });
         // Past this much kept, the rest of this plan's lines are worked out each time.
         if hp.taken_cells > TAKEN_CELLS_MOST {
             hp.taken_keeps = false;
         }
     }
 
-    /// `legHoursOf(path)`.
+    /// The stations along `path` and the hours of each stretch between them.
     pub fn leg_hours_of(&self, path: &[u32]) -> LegHours {
         let mut stops: Vec<u32> = Vec::new();
         let mut hours: Vec<f64> = Vec::new();
         for (lo, hi) in self.world.split_ranges_at_stations(path) {
-            let seg = &path[lo..=hi];
             if stops.is_empty() {
-                stops.push(self.world.settlement_by_cell[&seg[0]].id);
+                stops.push(self.world.settlement_by_cell[&path[lo]].id);
             }
-            stops.push(self.world.settlement_by_cell[&seg[seg.len() - 1]].id);
-            hours.push(self.world.path_meters(seg) / 1000.0 / SPEED_RAIL + STOP_HOURS);
+            stops.push(self.world.settlement_by_cell[&path[hi]].id);
+            hours.push(self.world.path_meters(&path[lo..=hi]) / 1000.0 / SPEED_RAIL + STOP_HOURS);
         }
         LegHours { stops, hours }
     }

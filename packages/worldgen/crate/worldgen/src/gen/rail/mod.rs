@@ -48,6 +48,7 @@ pub mod plan_hours_matrix;
 pub mod plan_hours;
 pub mod plan_leg_search_seed;
 pub mod plan_leg_search;
+pub mod plan_leg_search_step;
 pub mod plan_legs;
 pub mod plan_memo;
 pub mod plan_memo_keys;

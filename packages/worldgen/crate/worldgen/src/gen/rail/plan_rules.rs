@@ -45,13 +45,13 @@ impl<'a> Plan<'a> {
         let mut links: Option<RailLinks> = None;
         if side_by_side_in && !second_pass {
             let l = self.links_for(&mut links, path);
-            if !self.side_by_side_ok(path, Some(l)) {
+            if !self.side_by_side_ok(path, l) {
                 return self.corridor.neighbours_why.clone();
             }
         }
         if crowding_in && !second_pass {
             let l = self.links_for(&mut links, path);
-            if !self.density_ok(path, Some(l)) {
+            if !self.density_ok(path, l) {
                 return self.corridor.neighbours_why.clone();
             }
         }
