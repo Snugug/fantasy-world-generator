@@ -19,9 +19,10 @@ pub(super) use par::prelay_independent_chains;
 mod par {
     use super::super::dry_land::edge_key;
     use super::super::emit_routes::{laid_extent, new_stretch};
-    use super::super::lay_layers::{GateSteps, GateStepsKey, JunctionEnds};
+    use super::super::lay_layers::{GateSteps, GateStepsKey, JunctionEnds, LayScratch};
+    use super::super::lay_pricer::Pricer;
     use super::super::lay_rules::{ChordCache, LaidStretch, LayRules};
-    use super::super::lay_stretch::lay_stretch_core;
+    use super::super::lay_stretch::{lay_stretch_core, StretchSpec};
     use super::super::plan_memo::LaidKey;
     use super::{Chain, Emit};
     use rayon::prelude::*;
@@ -98,12 +99,9 @@ mod par {
     fn lay_jobs(emit: &mut Emit<'_, '_>, jobs: &[ParLayJob<'_>]) -> Vec<Batch> {
         let (state, tg) = (emit.args.state, emit.args.ground);
         let _ = tg.get(state);
-        emit.args.laid_ground.ensure_dry(state);
+        emit.args.laid_ground.ensure_world(state);
         let laid = &*emit.args.laid_ground;
-        let dry: &[u8] = &laid.dry;
-        let river_idx = laid.river_idx.as_deref().expect("ensure_dry initializes river_idx");
-        let lake_idx = laid.lake_idx.as_deref().expect("ensure_dry initializes lake_idx");
-        let dry_idx = laid.dry_idx.as_deref().expect("ensure_dry initializes dry_idx");
+        let world = laid.world();
         let rules: &LayRules = emit.args.lay_rules;
         let ends = JunctionEnds::default();
         let n_chunks = rayon::current_num_threads().clamp(1, 8).min(jobs.len());
@@ -117,15 +115,14 @@ mod par {
             .zip(local)
             .map(|((chunk_idx, chunk), local_rules)| {
                 let mut local_chords = ChordCache::default();
-                let (mut key_bufs, mut samples) = ((String::new(), String::new()), Vec::new());
+                let mut scratch = LayScratch::default();
                 let out = chunk
                     .iter()
                     .enumerate()
                     .map(|(offset, job)| {
-                        let stretch = lay_stretch_core(
-                            state, tg, dry, Some(&laid.chords), &mut local_chords, &mut key_bufs, &mut samples, river_idx, lake_idx,
-                            dry_idx, &local_rules, job.cells, job.start, job.end, job.start_out, job.end_out, &ends, true,
-                        );
+                        let pr = Pricer::new(state, tg, &local_rules, world, Some(&laid.chords), &mut local_chords, &mut scratch);
+                        let spec = StretchSpec { cells: job.cells, start: job.start, end: job.end, start_out: job.start_out, end_out: job.end_out, junction_ends: ends, smooth: true };
+                        let stretch = lay_stretch_core(pr, &spec);
                         (chunk_idx * chunk_size + offset, stretch)
                     })
                     .collect();

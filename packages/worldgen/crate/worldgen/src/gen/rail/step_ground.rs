@@ -198,20 +198,6 @@ impl TunnelOnFill {
         }
     }
 
-    /// planWorld's `groundFactor(u, v)`: ground a tunnel is driven through: 1 sound rock, 2 wet, 3 water-bearing.
-    pub fn ground_factor(&self, state: &WorldState, u: u32, v: u32) -> f64 {
-        let cells = &state.cells;
-        let (u, v) = (u as usize, v as usize);
-        if cells.runoff_flux[u] as f64 > self.river_threshold || cells.runoff_flux[v] as f64 > self.river_threshold {
-            return 3.0;
-        }
-        if cells.precip_mm[u] as f64 > RAIL_ECONOMICS.wet_ground_precip_mm || cells.precip_mm[v] as f64 > RAIL_ECONOMICS.wet_ground_precip_mm {
-            2.0
-        } else {
-            1.0
-        }
-    }
-
     /// The body of the onFill closure for half-edge `he` from `u` (its origin); `steep` and
     /// `tunnel_meters` are the metrics' values for it.
     pub fn fill(&mut self, state: &WorldState, he: u32, u: u32, steep: u8, tunnel_meters: f32) {
@@ -227,7 +213,22 @@ impl TunnelOnFill {
         if tunneller {
             self.tunneller_half_edge[h] = 1;
         }
-        self.rules.cost_per_meter[h] = tunnel_cost_factor(self.ground_factor(state, u, v), tunneller) as f32;
+        self.rules.cost_per_meter[h] = tunnel_cost_factor(ground_factor(state, self.river_threshold, u, v), tunneller) as f32;
+    }
+}
+
+/// Ground a tunnel between cells `u` and `v` is driven through: 1 sound rock, 2 wet (heavy rain), 3
+/// water-bearing (a river over it).
+pub fn ground_factor(state: &WorldState, river_threshold: f64, u: u32, v: u32) -> f64 {
+    let cells = &state.cells;
+    let (u, v) = (u as usize, v as usize);
+    if cells.runoff_flux[u] as f64 > river_threshold || cells.runoff_flux[v] as f64 > river_threshold {
+        return 3.0;
+    }
+    if cells.precip_mm[u] as f64 > RAIL_ECONOMICS.wet_ground_precip_mm || cells.precip_mm[v] as f64 > RAIL_ECONOMICS.wet_ground_precip_mm {
+        2.0
+    } else {
+        1.0
     }
 }
 

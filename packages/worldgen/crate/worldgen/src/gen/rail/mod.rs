@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rail.ts (barrel) and the rail/ directory.
+//! The railway: planning the network, laying and drawing its track, and the services on it.
 
 pub mod drawn_crowding;
 pub mod drawn_far_round;
@@ -14,10 +14,6 @@ mod emit_routes_par;
 pub mod emit_station_points;
 pub mod emit_trunks;
 pub mod emit;
-pub mod find_path_args;
-pub mod find_path_costs;
-pub mod find_path_entry;
-pub mod find_path;
 pub mod generate_args;
 pub mod generate;
 pub mod graph_axis;
@@ -26,8 +22,10 @@ pub mod graph_spatial;
 pub mod graph;
 pub mod half_edge_metrics;
 pub mod lay_cand_key;
+pub mod lay_chord;
 pub mod lay_draw_curve;
 pub mod lay_draw;
+pub mod lay_gates;
 pub mod lay_layers;
 pub mod lay_pricer;
 pub mod lay_rules;

@@ -5,7 +5,7 @@ use super::emit::{crosses_track, crosses_track_boxed, track_box, Emit};
 use super::emit_chains::Chain;
 use super::emit_trunks::{OnTrunk, JUNCTION_THROATS_M};
 use super::lay_layers::JunctionEnds;
-use super::lay_stretch::lay_stretch;
+use super::lay_stretch::{lay_stretch, StretchSpec};
 use super::plan_memo::LaidKey;
 use crate::core::{Route, RouteMedium, RouteTraffic, Settlement};
 use crate::gen::land_routes::scale_traffic;
@@ -237,9 +237,10 @@ impl Emit<'_, '_> {
         // The laid line is a function of these alone (and the world), so a later plan reads it back.
         let key = LaidKey::new(cells_in, start, end, start_out, end_out, h.is_some(), t.is_some(), throat_meters, smooth);
         if !self.args.memo.laid.contains_key(&key) {
-            let junction = JunctionEnds { start: h.is_some(), end: t.is_some(), throat_meters: (throat_meters > 0.0).then_some(throat_meters) };
+            let junction_ends = JunctionEnds { start: h.is_some(), end: t.is_some(), throat_meters: (throat_meters > 0.0).then_some(throat_meters) };
+            let spec = StretchSpec { cells: cells_in, start, end, start_out, end_out, junction_ends, smooth };
             let a = &mut self.args;
-            let stretch = lay_stretch(a.state, a.ground, a.laid_ground, a.lay_rules, cells_in, start, end, start_out, end_out, &junction, smooth);
+            let stretch = lay_stretch(a.state, a.ground, a.laid_ground, a.lay_rules, &spec);
             self.args.memo.laid.insert(key.clone(), stretch);
         }
         let stretch = &self.args.memo.laid[&key];

@@ -4,15 +4,17 @@ use std::f64::consts::PI;
 
 use crate::core::geo::haversine_meters;
 use crate::gen::rail::lay_rules::ARC_STEP_RAD;
+use crate::math::{clamp_acos, dot};
 
-
+/// A curve round a bend: where it leaves the chord before (`fa` of it) and meets the one after
+/// (`fb` of it), and its inner points.
 pub(crate) struct Curve {
     pub(crate) fa: f64,
     pub(crate) fb: f64,
     pub(crate) pts: Vec<[f64; 2]>,
 }
 
-/// `tightestRadius`: tightest radius of a drawn curve, m: each inner point's shorter piece over the angle it turns.
+/// Tightest radius of a drawn curve, m: each inner point's shorter piece over the angle it turns.
 pub(crate) fn tightest_radius(planet_radius: f64, pts: &[[f64; 2]]) -> f64 {
     let mut best = f64::INFINITY;
     let mut k = 1;
@@ -31,7 +33,7 @@ pub(crate) fn tightest_radius(planet_radius: f64, pts: &[[f64; 2]]) -> f64 {
         if la == 0.0 || lb == 0.0 {
             continue;
         }
-        let turn = f64::acos(f64::max(-1.0, f64::min(1.0, (ax * bx + ay * by) / (la * lb))));
+        let turn = clamp_acos(dot([ax, ay], [bx, by]) / (la * lb));
         if turn <= 1e-6 {
             continue;
         }
@@ -41,7 +43,7 @@ pub(crate) fn tightest_radius(planet_radius: f64, pts: &[[f64; 2]]) -> f64 {
     best
 }
 
-/// `bezierByAngle`: inner points of the quadratic Bézier p0–ctrl–p2, placed so the heading turns at most ARC_STEP_RAD between them.
+/// Inner points of the quadratic Bézier p0–ctrl–p2, placed so the heading turns at most ARC_STEP_RAD between them.
 pub(crate) fn bezier_by_angle(p0: [f64; 2], ctrl: [f64; 2], p2: [f64; 2]) -> Vec<[f64; 2]> {
     let cos_lat = f64::cos((ctrl[1] * PI) / 180.0);
     let at = |t: f64| -> [f64; 2] {
@@ -66,8 +68,8 @@ pub(crate) fn bezier_by_angle(p0: [f64; 2], ctrl: [f64; 2], p2: [f64; 2]) -> Vec
     for k in 1..FINE {
         let t = k as f64 / FINE as f64;
         let d = dir_at(t);
-        let dot_v = f64::max(-1.0, f64::min(1.0, d[0] * last[0] + d[1] * last[1]));
-        // `det_acos` is strictly decreasing on [-1, 1], so only evaluate it inside the 1e-12 boundary band.
+        let dot_v = f64::max(-1.0, f64::min(1.0, dot(d, last)));
+        // `acos` is strictly decreasing on [-1, 1], so it is only worked out inside the 1e-12 band at the step.
         let stepped = if dot_v < cos_arc - 1e-12 {
             true
         } else if dot_v > cos_arc + 1e-12 {

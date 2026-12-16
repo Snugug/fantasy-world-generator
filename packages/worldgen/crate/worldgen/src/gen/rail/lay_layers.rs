@@ -1,19 +1,21 @@
-//! Port of packages/generator/src/rail/lay-layers.ts.
-//!
-//! The layers a stretch is searched in, and the steps through a station gate.
+//! The layers a stretch is searched in (its stations, throats and gates), the gate steps kept
+//! between plans, and the ground a stretch is laid on.
 
-use crate::core::WorldState;
+use std::sync::Arc;
+
 use crate::core::geo::haversine_meters;
+use crate::core::WorldState;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
-use crate::gen::rail::lay_rules::{
-    offset_point, Cand, CandKey, ChordCache, Layers, GATE_MARGIN, GATE_POINTS, JUNCTION_THROAT_METERS, THROAT_METERS,
-};
+use crate::gen::rail::lay_cand_key::{offset_point, Cand, CandKey, Layers};
+use crate::gen::rail::lay_rules::{ChordCache, GATE_MARGIN, GATE_POINTS, JUNCTION_THROAT_METERS, THROAT_METERS};
+use crate::gen::rail::lay_stretch::StretchSpec;
+use crate::gen::rail::rail_water::{lerp, midpoint};
 use crate::gen::road_graph::lake_dry_index::{get_lake_polygon_index, LakePolygonIndex};
 use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
-use std::sync::Arc;
 
-/// layStretch's `junctionEnds` (`{ start?: boolean; end?: boolean; throatMeters?: number }`).
+/// Which ends of a stretch are junctions on track (their throats run beside it), and how long a
+/// junction's throat is (default `JUNCTION_THROAT_METERS`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct JunctionEnds {
     pub start: bool,
@@ -21,141 +23,140 @@ pub struct JunctionEnds {
     pub throat_meters: Option<f64>,
 }
 
-/// `buildLayers`. `next_id` numbers the candidates made (see `Cand::id`).
-#[allow(clippy::too_many_arguments)]
-pub fn build_layers(
-    state: &WorldState,
-    cells: &[u32],
-    start: [f64; 2],
-    end: [f64; 2],
-    start_out: Option<[f64; 2]>,
-    end_out: Option<[f64; 2]>,
-    junction_ends: &JunctionEnds,
-    next_id: &mut u32,
-) -> Layers {
-    let mesh = &state.mesh;
-    let mut new_cand = |lon: f64, lat: f64, key: CandKey| -> Cand {
-        let id = *next_id;
-        *next_id += 1;
+/// A throat leaves by the end of the station the planner chose for it unless the way this far out
+/// says that is a hairpin, m.
+const SIGHT_M: f64 = 30_000.0;
+
+/// Builds one stretch's layers, numbering its candidates from `next_id`.
+struct LayerBuilder<'b> {
+    state: &'b WorldState,
+    spec: &'b StretchSpec<'b>,
+    next_id: &'b mut u32,
+    layers: Layers,
+}
+
+impl LayerBuilder<'_> {
+    fn cand(&mut self, [lon, lat]: [f64; 2], key: CandKey) -> Cand {
+        let id = *self.next_id;
+        *self.next_id += 1;
         Cand { lon, lat, key, id }
-    };
-    let mut cands: Vec<Vec<Cand>> = Vec::with_capacity(cells.len() + 3);
-    let mut cell_of: Vec<u32> = Vec::with_capacity(cells.len() + 3);
-    let first = cells[0];
-    let last = cells[cells.len() - 1];
-    cands.push(vec![new_cand(start[0], start[1], CandKey::Station(first))]);
-    cell_of.push(first);
-    let throat = |new_cand: &mut dyn FnMut(f64, f64, CandKey) -> Cand, at: [f64; 2], dir: [f64; 2], cell: u32, tag: u8, on_track: bool| -> Option<Cand> {
-        // A junction's throat is short: the branch begins curving off the track at once.
-        let len0 = if on_track { junction_ends.throat_meters.unwrap_or(JUNCTION_THROAT_METERS) } else { THROAT_METERS };
-        // Shorter where the station stands near its cell's edge, down to about 100 m.
-        let mut m = len0;
-        while m >= f64::min(100.0, len0 / 4.0) {
-            let p = offset_point(state, at[0], at[1], dir, m);
-            // At a junction the throat is the track the branch runs beside: it may run on into the track's next cell.
-            if on_track || find_nearest_cell(mesh, p[0], p[1], cell as f64) == cell as usize {
-                return Some(new_cand(p[0], p[1], CandKey::Point { tag, n: cell, lon: p[0], lat: p[1] }));
-            }
-            m /= 2.0;
+    }
+
+    fn push(&mut self, layer: Vec<Cand>, cell: u32) {
+        self.layers.cands.push(layer);
+        self.layers.cell_of.push(cell);
+    }
+
+    /// Cell `k` of the way on from the start (`cells[1..]`) or, `rev`, from the end.
+    fn way_at(&self, rev: bool, k: usize) -> u32 {
+        let cells = self.spec.cells;
+        if rev {
+            cells[cells.len() - 2 - k]
+        } else {
+            cells[1 + k]
         }
-        None
-    };
-    let mut throat_start = false;
-    let mut throat_end = false;
-    // A throat leaves by the end of the station the planner chose for it, unless that is a hairpin.
-    const SIGHT_M: f64 = 30_000.0;
-    let r = state.meta.planet_radius_meters;
-    // `way` is cells[1..] (rev = false) or cells[..len-1] reversed (rev = true).
-    let way_at = |rev: bool, k: usize| -> u32 { if rev { cells[cells.len() - 2 - k] } else { cells[1 + k] } };
-    let way_len = cells.len() - 1;
-    let sight = |at: [f64; 2], rev: bool| -> u32 {
-        for k in 0..way_len {
-            let c = way_at(rev, k) as usize;
-            if haversine_meters(at[0], at[1], mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64, r) >= SIGHT_M {
-                return c as u32;
-            }
-        }
-        way_at(rev, way_len - 1)
-    };
-    // Returns the direction and whether it was turned round (`!== dir`).
-    let facing = |at: [f64; 2], dir: [f64; 2], toward_cell: u32| -> ([f64; 2], bool) {
+    }
+
+    /// The first cell of the way at least `SIGHT_M` from `at`, else its last.
+    fn sight(&self, at: [f64; 2], rev: bool) -> u32 {
+        let mesh = &self.state.mesh;
+        let r = self.state.meta.planet_radius_meters;
+        let n = self.spec.cells.len() - 1;
+        let far = |c: &u32| haversine_meters(at[0], at[1], mesh.cell_lon[*c as usize] as f64, mesh.cell_lat[*c as usize] as f64, r) >= SIGHT_M;
+        (0..n).map(|k| self.way_at(rev, k)).find(far).unwrap_or_else(|| self.way_at(rev, n - 1))
+    }
+
+    /// `dir`, turned round where it faces away from cell `toward`; and whether it was.
+    fn facing(&self, at: [f64; 2], dir: [f64; 2], toward: u32) -> ([f64; 2], bool) {
+        let mesh = &self.state.mesh;
         let cos_lat = f64::cos((at[1] * std::f64::consts::PI) / 180.0);
-        let dx = (mesh.cell_lon[toward_cell as usize] as f64 - at[0]) * cos_lat;
-        let dy = mesh.cell_lat[toward_cell as usize] as f64 - at[1];
+        let dx = (mesh.cell_lon[toward as usize] as f64 - at[0]) * cos_lat;
+        let dy = mesh.cell_lat[toward as usize] as f64 - at[1];
         let l = (dx * dx + dy * dy).sqrt();
         if l > 0.0 && (dx * dir[0] + dy * dir[1]) / l < -0.17 {
             ([-dir[0], -dir[1]], true)
         } else {
             (dir, false)
         }
-    };
-    let hairpin = |at: [f64; 2], dir: [f64; 2], rev: bool| -> [f64; 2] {
-        let (near, turned) = facing(at, dir, way_at(rev, 0));
-        if turned && facing(at, dir, sight(at, rev)).1 {
+    }
+
+    /// The way a throat leaves `at`: `dir`, unless both the next cell and the way further out lie behind it.
+    fn unhairpinned(&self, at: [f64; 2], dir: [f64; 2], rev: bool) -> [f64; 2] {
+        let (near, turned) = self.facing(at, dir, self.way_at(rev, 0));
+        if turned && self.facing(at, dir, self.sight(at, rev)).1 {
             near
         } else {
             dir
         }
-    };
-    let mut start_out = start_out;
-    let mut end_out = end_out;
-    if let Some(so) = start_out {
-        if cells.len() >= 2 && !junction_ends.start {
-            start_out = Some(hairpin(start, so, false));
-        }
     }
-    if let Some(eo) = end_out {
-        if cells.len() >= 2 && !junction_ends.end {
-            end_out = Some(hairpin(end, eo, true));
-        }
-    }
-    if let Some(so) = start_out {
-        if let Some(t) = throat(&mut new_cand, start, so, first, b't', junction_ends.start) {
-            cands.push(vec![t]);
-            cell_of.push(first);
-            throat_start = true;
-        }
-    }
-    for i in 0..cells.len().saturating_sub(1) {
-        let u = cells[i];
-        let v = cells[i + 1];
-        let edge = get_shared_voronoi_edge(mesh, u as usize, v as usize);
-        let lo = u.min(v);
-        let hi = u.max(v);
-        let layer: Vec<Cand> = if let Some(edge) = edge {
-            let mut layer = Vec::with_capacity(GATE_POINTS);
-            // Always ordered from the lower cell's view so the candidate keys are shared by both directions.
-            let (a, b) = if edge.v0[0] < edge.v1[0] || (edge.v0[0] == edge.v1[0] && edge.v0[1] <= edge.v1[1]) { (edge.v0, edge.v1) } else { (edge.v1, edge.v0) };
-            for j in 0..GATE_POINTS {
-                let t = GATE_MARGIN + ((1.0 - 2.0 * GATE_MARGIN) * j as f64) / (GATE_POINTS - 1) as f64;
-                layer.push(new_cand(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, CandKey::Gate { lo, hi, j: j as u32 }));
+
+    /// The throat end off a station at `at` along `dir`: shorter where the station stands near its
+    /// cell's edge, down to about 100 m. A junction's throat is short (the branch curves off the
+    /// track at once) and may run on into the track's next cell.
+    fn throat(&mut self, at: [f64; 2], dir: [f64; 2], cell: u32, tag: u8, on_track: bool) -> Option<Cand> {
+        let len0 = if on_track { self.spec.junction_ends.throat_meters.unwrap_or(JUNCTION_THROAT_METERS) } else { THROAT_METERS };
+        let mut m = len0;
+        while m >= f64::min(100.0, len0 / 4.0) {
+            let p = offset_point(self.state, at[0], at[1], dir, m);
+            if on_track || find_nearest_cell(&self.state.mesh, p[0], p[1], cell as f64) == cell as usize {
+                return Some(self.cand(p, CandKey::point(tag, cell, p[0], p[1])));
             }
-            layer
-        } else {
-            let (u, v) = (u as usize, v as usize);
-            vec![new_cand(
-                (mesh.cell_lon[u] as f64 + mesh.cell_lon[v] as f64) / 2.0,
-                (mesh.cell_lat[u] as f64 + mesh.cell_lat[v] as f64) / 2.0,
-                CandKey::Mid { lo, hi },
-            )]
-        };
-        cands.push(layer);
-        cell_of.push(v);
-    }
-    if let Some(eo) = end_out {
-        if let Some(t) = throat(&mut new_cand, end, eo, last, b'u', junction_ends.end) {
-            cands.push(vec![t]);
-            cell_of.push(last);
-            throat_end = true;
+            m /= 2.0;
         }
+        None
     }
-    cands.push(vec![new_cand(end[0], end[1], CandKey::Station(last))]);
-    Layers { cands, cell_of, throat_start, throat_end }
+
+    /// The candidates where the line crosses from cell `u` to `v`: points along their shared edge
+    /// (ordered from the lower cell's view, so both directions share their keys), or their midpoint.
+    fn gate(&mut self, u: u32, v: u32) -> Vec<Cand> {
+        let mesh = &self.state.mesh;
+        let (lo, hi) = (u.min(v), u.max(v));
+        let Some(edge) = get_shared_voronoi_edge(mesh, u as usize, v as usize) else {
+            let (u, v) = (u as usize, v as usize);
+            let mid = midpoint([mesh.cell_lon[u] as f64, mesh.cell_lat[u] as f64], [mesh.cell_lon[v] as f64, mesh.cell_lat[v] as f64]);
+            return vec![self.cand(mid, CandKey::Mid { lo, hi })];
+        };
+        let (a, b) = if edge.v0[0] < edge.v1[0] || (edge.v0[0] == edge.v1[0] && edge.v0[1] <= edge.v1[1]) { (edge.v0, edge.v1) } else { (edge.v1, edge.v0) };
+        (0..GATE_POINTS)
+            .map(|j| {
+                let t = GATE_MARGIN + ((1.0 - 2.0 * GATE_MARGIN) * j as f64) / (GATE_POINTS - 1) as f64;
+                self.cand(lerp(a, b, t), CandKey::Gate { lo, hi, j: j as u32 })
+            })
+            .collect()
+    }
 }
 
-/// `GateSteps`: for three gates in a row (and the cell between the last two), by `p`, `a`, `b`:
-/// the turn at the middle gate, the cost and breach of the chord on from it, and whether that chord
-/// is tunnelled. NaN in `turn`: not yet worked out.
+/// The layers of the stretch `spec`; `next_id` numbers the candidates made (see `Cand::id`).
+pub fn build_layers(state: &WorldState, spec: &StretchSpec<'_>, next_id: &mut u32) -> Layers {
+    let cells = spec.cells;
+    let (first, last) = (cells[0], cells[cells.len() - 1]);
+    let ends = spec.junction_ends;
+    let layers = Layers { cands: Vec::with_capacity(cells.len() + 3), cell_of: Vec::with_capacity(cells.len() + 3), throat_start: false, throat_end: false };
+    let mut b = LayerBuilder { state, spec, next_id, layers };
+    let start = b.cand(spec.start, CandKey::Station(first));
+    b.push(vec![start], first);
+    let start_out = spec.start_out.map(|so| if cells.len() >= 2 && !ends.start { b.unhairpinned(spec.start, so, false) } else { so });
+    let end_out = spec.end_out.map(|eo| if cells.len() >= 2 && !ends.end { b.unhairpinned(spec.end, eo, true) } else { eo });
+    if let Some(t) = start_out.and_then(|so| b.throat(spec.start, so, first, b't', ends.start)) {
+        b.push(vec![t], first);
+        b.layers.throat_start = true;
+    }
+    for w in cells.windows(2) {
+        let gate = b.gate(w[0], w[1]);
+        b.push(gate, w[1]);
+    }
+    if let Some(t) = end_out.and_then(|eo| b.throat(spec.end, eo, last, b'u', ends.end)) {
+        b.push(vec![t], last);
+        b.layers.throat_end = true;
+    }
+    let end = b.cand(spec.end, CandKey::Station(last));
+    b.layers.cands.push(vec![end]);
+    b.layers
+}
+
+/// For three gates in a row (and the cell between the last two), by `p`, `a`, `b`: the turn at the
+/// middle gate, the cost and breach of the chord on from it, and whether that chord is tunnelled.
+/// NaN in `turn`: not yet worked out.
 #[derive(Clone, Debug)]
 pub struct GateSteps {
     pub turn: Vec<f64>,
@@ -164,11 +165,10 @@ pub struct GateSteps {
     pub tunnel: Vec<u8>,
 }
 
-/// The TS key `${P[0].key}|${A[0].key}|${B[0].key}|${cell}` (gate layers only).
+/// The first keys of three gate layers in a row, and the cell between the last two.
 pub type GateStepsKey = (CandKey, CandKey, CandKey, u32);
 
-/// `gateStepsOf(rules, key, pairs, into)`: kept for one set of rules (in `rules.gate_steps`).
-/// Returns the entry of `all` (= `rules.gate_steps.borrow_mut()`).
+/// The gate steps kept under `key` (in `rules.gate_steps`), made empty when first asked for.
 pub fn gate_steps_of(all: &mut rustc_hash::FxHashMap<GateStepsKey, GateSteps>, key: GateStepsKey, pairs: usize, into: usize) -> &mut GateSteps {
     all.entry(key).or_insert_with(|| GateSteps {
         turn: vec![f64::NAN; pairs * into],
@@ -178,42 +178,60 @@ pub fn gate_steps_of(all: &mut rustc_hash::FxHashMap<GateStepsKey, GateSteps>, k
     })
 }
 
-/// `isGateLayer`: whether a layer's points are a gate's (fixed by the two cells it lies between), not a station's or a throat's.
+/// Whether a layer's points are a gate's (fixed by the two cells it lies between), not a station's or a throat's.
 pub fn is_gate_layer(layer: &[Cand]) -> bool {
-    let first = layer[0].key.first_char();
-    first == b'g' || first == b'm'
+    matches!(layer[0].key, CandKey::Gate { .. } | CandKey::Mid { .. })
 }
 
-/// What lay-rules.ts `chordCache` and lay-layers.ts `DRY_CACHE` keep for one world
-/// (`WeakMap<WorldState, ..>`). The caller owns ONE per world for the whole transport stage (it
-/// persists across plans, like the TS WeakMaps), and passes it to every `lay_stretch` call. Chord
-/// hits can change results (keys are not always injective on coordinates), so never drop or
-/// recreate it mid-stage; `forget_laid_ground` empties it where the TS calls `forgetLaidGround`.
+/// The world's ground a stretch is laid on: which cells are dry land, and the water indices.
+pub(crate) struct LaidWorld {
+    pub(crate) dry: Vec<u8>,
+    pub(crate) river_idx: Arc<RiverCrossingIndex>,
+    pub(crate) lake_idx: Arc<LakePolygonIndex>,
+    pub(crate) dry_idx: Arc<RenderedDryLandIndex>,
+}
+
+/// Scratch a stretch is laid with: key strings for `key_lt`, ground samples for `read_chord`.
+#[derive(Default)]
+pub(crate) struct LayScratch {
+    pub(crate) key_bufs: (String, String),
+    pub(crate) samples: Vec<f64>,
+}
+
+/// What laying keeps for one world: the chords read and the ground. The caller owns ONE per world
+/// for the whole transport stage (it persists across plans) and passes it to every `lay_stretch`;
+/// never drop or recreate it mid-stage.
 #[derive(Default)]
 pub struct LaidGround {
     pub chords: ChordCache,
-    pub(crate) dry: Vec<u8>,
-    /// Scratch: key strings for `key_lt`, ground samples for `read_chord`.
-    pub(crate) key_bufs: (String, String),
-    pub(crate) samples: Vec<f64>,
-    pub(crate) river_idx: Option<Arc<RiverCrossingIndex>>,
-    pub(crate) lake_idx: Option<Arc<LakePolygonIndex>>,
-    pub(crate) dry_idx: Option<Arc<RenderedDryLandIndex>>,
+    pub(crate) scratch: LayScratch,
+    world: Option<LaidWorld>,
 }
 
 impl LaidGround {
+    /// Reads the world's dry cells and water indices, once for the whole transport stage.
+    pub fn ensure_world(&mut self, state: &WorldState) {
+        if self.world.is_some() {
+            return;
+        }
+        let n = state.mesh.cell_count as usize;
+        let dry = (0..n).map(|k| u8::from(state.cells.elevation_meters[k] >= 0.0 && state.cells.waterbody_id[k] == -1)).collect();
+        self.world = Some(LaidWorld {
+            dry,
+            river_idx: get_river_crossing_index(state),
+            lake_idx: get_lake_polygon_index(state),
+            dry_idx: get_rendered_dry_land_index(state),
+        });
+    }
 
-    /// Builds the dry-cell table and caches world spatial indices once for the whole transport stage.
-    pub fn ensure_dry(&mut self, state: &WorldState) {
-        if self.dry.is_empty() && state.mesh.cell_count > 0 {
-            let n = state.mesh.cell_count as usize;
-            self.dry = (0..n).map(|k| u8::from(state.cells.elevation_meters[k] >= 0.0 && state.cells.waterbody_id[k] == -1)).collect();
-        }
-        if self.river_idx.is_none() {
-            self.river_idx = Some(get_river_crossing_index(state));
-            self.lake_idx = Some(get_lake_polygon_index(state));
-            self.dry_idx = Some(get_rendered_dry_land_index(state));
-        }
+    /// The world read by `ensure_world`.
+    #[cfg(feature = "parallel")]
+    pub(crate) fn world(&self) -> &LaidWorld {
+        self.world.as_ref().expect("ensure_world reads the world first")
+    }
+
+    /// The parts a stretch is laid with: the world, the chords kept, and the scratch.
+    pub(crate) fn parts(&mut self) -> (&LaidWorld, &mut ChordCache, &mut LayScratch) {
+        (self.world.as_ref().expect("ensure_world reads the world first"), &mut self.chords, &mut self.scratch)
     }
 }
-
