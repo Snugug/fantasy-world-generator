@@ -1,47 +1,22 @@
-//! Port of packages/generator/src/rail/drawn-readings.ts.
+//! What is read once of each drawn route and kept for the checks, and the helpers the drawn
+//! readings share.
 //!
-//! What is read once of each drawn route and kept for the checks.
-//!
-//! The TS keeps its readings in `WeakMap`s keyed by the identity of a route's `coordinates` array.
-//! Every reading kept is a pure function of the coordinates' values (and of the planet radius, which
-//! does not change), so the port keys them by the coordinates' contents (their bits) instead: a hit
-//! gives exactly what recomputing would, as an identity hit does in the TS.
+//! Readings are kept by the contents (bits) of a route's coordinates: every reading kept is a pure
+//! function of them (and of the planet radius, which does not change).
 
-use crate::core::{Route, Settlement, WorldState};
 use crate::core::geo::{flat_line_meters, lon_lat_to_mercator_normalized};
-use fmg_js::collections::JsSet;
+use crate::core::{Route, Settlement, WorldState};
+use crate::gen::min_heap::MinHeap;
+use fmg_js::collections::{js_map, JsSet};
 use fmg_js::JsMap;
 use indexmap::Equivalent;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::hash::{Hash, Hasher};
 
-/// `ReadonlySet<number>` of settlement ids, as the drawn readings take them (a Set read only by `has`).
-pub trait IdSet {
-    fn has(&self, id: i64) -> bool;
-}
-
-impl IdSet for JsSet<u32> {
-    fn has(&self, id: i64) -> bool {
-        id >= 0 && id <= u32::MAX as i64 && self.contains(&(id as u32))
-    }
-}
-
-impl IdSet for FxHashSet<u32> {
-    fn has(&self, id: i64) -> bool {
-        id >= 0 && id <= u32::MAX as i64 && self.contains(&(id as u32))
-    }
-}
-
-impl IdSet for JsSet<i32> {
-    fn has(&self, id: i64) -> bool {
-        id >= i32::MIN as i64 && id <= i32::MAX as i64 && self.contains(&(id as i32))
-    }
-}
-
-impl IdSet for FxHashSet<i32> {
-    fn has(&self, id: i64) -> bool {
-        id >= i32::MIN as i64 && id <= i32::MAX as i64 && self.contains(&(id as i32))
-    }
+/// Whether settlement `id` is in `set`.
+#[inline]
+pub fn has(set: &JsSet<u32>, id: i32) -> bool {
+    u32::try_from(id).is_ok_and(|id| set.contains(&id))
 }
 
 /// Unit tangent of `route` at `stationId` as drawn, pointing away from the station (Mercator).
@@ -49,7 +24,7 @@ pub fn tangent_at(route: &Route, station_id: i32) -> [f64; 2] {
     tangent_of_coords(&route.coordinates, route.from_settlement_id == station_id)
 }
 
-/// `tangentAt` on coordinates `c`, read from the start (`fwd`) or from the end.
+/// [`tangent_at`] on coordinates `c`, read from the start (`fwd`) or from the end.
 pub fn tangent_of_coords(c: &[f32], fwd: bool) -> [f64; 2] {
     let n = c.len() / 2;
     let at = |k: usize| -> [f64; 2] {
@@ -67,8 +42,8 @@ pub fn tangent_of_coords(c: &[f32], fwd: bool) -> [f64; 2] {
     [0.0, 0.0]
 }
 
-/// `Track`: a route out of a station (see drawn-far-round). `route` is the index of the route in the
-/// list read; `next` is the index (in the station map) of the tracks at `to`.
+/// A route out of a station. `route` is the index of the route in the list read; `next` is the
+/// index (in the station map) of the tracks at `to`.
 #[derive(Clone, Debug)]
 pub struct Track {
     pub route: usize,
@@ -122,7 +97,7 @@ impl Equivalent<CoordsKey> for CoordsRef<'_> {
     }
 }
 
-/// `DrawnReadings`: what the readings work out about routes and settlements that does not change
+/// What the readings work out about routes and settlements that does not change
 /// while both stay as they are, kept from one reading to the next. Whoever makes one must drop it
 /// before any settlement's place changes (the planner makes one for the plans of one network).
 #[derive(Debug, Default)]
@@ -139,21 +114,17 @@ pub struct DrawnReadings {
     pub by_id: Option<FxHashMap<i64, usize>>,
 }
 
-/// `createDrawnReadings()`.
+/// Empty readings.
 pub fn create_drawn_readings() -> DrawnReadings {
     DrawnReadings::default()
 }
 
-/// `new Map(state.settlements.map((s) => [s.id, s]))`, as indexes (a later settlement of the same id wins).
+/// Settlement id -> index into `state.settlements` (a later settlement of the same id wins).
 fn settlement_index(state: &WorldState) -> FxHashMap<i64, usize> {
-    let mut m = FxHashMap::default();
-    for (i, s) in state.settlements.iter().enumerate() {
-        m.insert(s.id as i64, i);
-    }
-    m
+    state.settlements.iter().enumerate().map(|(i, s)| (s.id as i64, i)).collect()
 }
 
-/// `settlementsById(state, kept)`: settlement id -> index into `state.settlements`. With `kept`, the
+/// Settlement id -> index into `state.settlements`. With `kept`, the
 /// map kept there is taken out (made first if there is none); give it back with
 /// [`keep_settlements_by_id`] when done.
 pub fn settlements_by_id(state: &WorldState, kept: Option<&mut DrawnReadings>) -> FxHashMap<i64, usize> {
@@ -170,13 +141,12 @@ pub fn keep_settlements_by_id(kept: Option<&mut DrawnReadings>, by_id: FxHashMap
     }
 }
 
-/// `byId.get(id)!`.
 #[inline]
 pub fn settlement_of<'s>(state: &'s WorldState, by_id: &FxHashMap<i64, usize>, id: i64) -> &'s Settlement {
     &state.settlements[by_id[&id]]
 }
 
-/// `coordinateMeters(r, R, kept)`: metres along `r`'s coordinates.
+/// Metres along `r`'s coordinates.
 pub fn coordinate_meters(r: &Route, radius: f64, kept: Option<&mut DrawnReadings>) -> f64 {
     let c: &[f32] = &r.coordinates;
     if let Some(k) = kept.as_ref() {
@@ -191,7 +161,7 @@ pub fn coordinate_meters(r: &Route, radius: f64, kept: Option<&mut DrawnReadings
     m
 }
 
-/// `FarRoundLimits`.
+/// How far round by rail stations near each other may be.
 #[derive(Clone, Copy, Debug)]
 pub struct FarRoundLimits {
     pub neighbour_km: f64,
@@ -201,4 +171,42 @@ pub struct FarRoundLimits {
     /// A train runs straight on through a station within this, degrees (the drawn-line limit).
     pub through_deg: f64,
     pub major_population: f64,
+}
+
+/// Km of route `r`: its set length, else its length as drawn.
+pub fn drawn_route_km(r: &Route, radius: f64, kept: Option<&mut DrawnReadings>) -> f64 {
+    match r.length_meters {
+        Some(lm) => lm / 1000.0,
+        None => coordinate_meters(r, radius, kept) / 1000.0,
+    }
+}
+
+/// For each station, the stations a route joins it to and the route's km.
+pub fn rail_links_of(rail: &[&Route], mut km_of: impl FnMut(&Route) -> f64) -> FxHashMap<i32, Vec<(i32, f64)>> {
+    let mut links: FxHashMap<i32, Vec<(i32, f64)>> = FxHashMap::default();
+    for r in rail {
+        let km = km_of(r);
+        links.entry(r.from_settlement_id).or_default().push((r.to_settlement_id, km));
+        links.entry(r.to_settlement_id).or_default().push((r.from_settlement_id, km));
+    }
+    links
+}
+
+/// Shortest km by rail from station `from` over `links` to each station it reaches, in the order reached.
+pub fn rail_km_from(links: &FxHashMap<i32, Vec<(i32, f64)>>, from: i32) -> JsMap<i32, f64> {
+    let mut best: JsMap<i32, f64> = js_map();
+    best.insert(from, 0.0);
+    let mut heap = MinHeap::new();
+    heap.push(from as u32, 0.0);
+    while let Some((u, _)) = heap.pop() {
+        let u = u as i32;
+        let d = best[&u];
+        for &(v, km) in links.get(&u).into_iter().flatten() {
+            if best.get(&v).copied().unwrap_or(f64::INFINITY) > d + km {
+                best.insert(v, d + km);
+                heap.push(v as u32, d + km);
+            }
+        }
+    }
+    best
 }

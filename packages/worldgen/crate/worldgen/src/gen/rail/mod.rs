@@ -2,7 +2,7 @@
 
 pub mod drawn_crowding;
 pub mod drawn_far_round;
-mod drawn_far_round_par;
+mod drawn_far_round_search;
 pub mod drawn_idle;
 pub mod drawn_readings;
 pub mod drawn_steps;
