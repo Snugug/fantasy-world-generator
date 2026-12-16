@@ -8,15 +8,7 @@ import {
   type WorldState,
 } from '@fantasy-maps/core';
 import { generateWorld } from '@fantasy-maps/worldgen';
-import {
-  buildTerrainFieldTile,
-  buildWorldGeoJsonSources,
-  compileRiverLinesTile,
-  TERRAIN_TILE_INNER,
-  TERRAIN_TILE_SKIRT,
-  TERRAIN_TILE_SIZE,
-} from '../src/index.js';
-import { buildRiverLineFeatures } from '../src/world-geojson/emit-rivers-and-waterfalls.js';
+import { polygonCoverage, TERRAIN_TILE_SIZE, TERRAIN_TILE_SKIRT, terrainFieldTile, tileBundle } from './helpers/wasm-tiles.js';
 import { buildProvinceOverlaySources } from '../src/world-geojson/build-province-overlay-sources.js';
 import { buildVoronoiTopology } from '../src/world-geojson/build-voronoi-topology.js';
 import { extractSmoothedRegionGraph } from '../src/world-geojson/extract-smoothed-region-graph.js';
@@ -132,6 +124,159 @@ function isPointCovered(lon: number, lat: number, entries: readonly PolyEntry[])
   return false;
 }
 
+function nearestDryCell(w: WorldState, lon: number, lat: number): number {
+  const { mesh, cells } = w;
+  let best = -1;
+  let bestD2 = Infinity;
+  for (let c = 0; c < mesh.cellCount; c++) {
+    if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) continue;
+    const d2 = (mesh.cellLon[c]! - lon) ** 2 + (mesh.cellLat[c]! - lat) ** 2;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/**
+ * For about 24 segments of every lake ring, the two points 50 m off the segment's middle on either
+ * side (inside the map), in that order.
+ */
+function lakeShoreProbePairs(w: WorldState): Array<Array<[number, number]>> {
+  const mPerDegLat = (w.meta.planetRadiusMeters * Math.PI) / 180;
+  const { minLon, maxLon, minLat, maxLat } = w.meta.bounds;
+  const out: Array<Array<[number, number]>> = [];
+  for (const lake of w.waterbodies.filter((wb) => wb.kind !== 'ocean')) {
+    for (const ring of lake.polygonRings) {
+      if (ring.length < 4) continue;
+      const step = Math.max(1, Math.floor(ring.length / 24));
+      for (let i = 0; i + 1 < ring.length; i += step) {
+        const [p0, p1] = [ring[i]!, ring[i + 1]!];
+        const mx = (p0[0] + p1[0]) * 0.5;
+        const my = (p0[1] + p1[1]) * 0.5;
+        const mPerDegLon = mPerDegLat * Math.max(0.15, Math.cos((my * Math.PI) / 180));
+        const dxM = (p1[0] - p0[0]) * mPerDegLon;
+        const dyM = (p1[1] - p0[1]) * mPerDegLat;
+        const segLen = Math.hypot(dxM, dyM);
+        if (segLen < 1e-3) continue;
+        const pair = [1, -1].map((sign): [number, number] => [
+          mx + (sign * (-dyM / segLen) * 50) / mPerDegLon,
+          my + (sign * (dxM / segLen) * 50) / mPerDegLat,
+        ]);
+        out.push(pair.filter(([px, py]) => px > minLon && px < maxLon && py > minLat && py < maxLat));
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Probes just outside every lake on dry land (whichever side of the shore is outside lake fills
+ * and inside land fills), and how many of them the biome, country and province fills miss.
+ */
+function lakeShoreFillCoverage(w: WorldState) {
+  // One tile over the whole world: every fill, uncut by tile edges.
+  const wholeWorld = { z: 0, x: 0, y: 0 };
+  const { polygons } = tileBundle(w, wholeWorld).staticVectors;
+  const biomeCovers = polygonCoverage(polygons.biomes, wholeWorld);
+  const polityCovers = polygonCoverage(polygons.polities, wholeWorld);
+  const landCovers = polygonCoverage(polygons.landmass, wholeWorld);
+  const lakeCovers = polygonCoverage(polygons.lakes, wholeWorld);
+  const hasLakes = w.waterbodies.some((wb) => wb.kind !== 'ocean');
+  const provincePolys = hasLakes ? indexPolygonFeatures(buildProvinceOverlaySources(w).polygons) : [];
+  const c = { probes: 0, claimedProbes: 0, missingBiome: 0, missingPolity: 0, missingProvince: 0 };
+  for (const pair of lakeShoreProbePairs(w)) {
+    const probe = pair.find(([px, py]) => !lakeCovers(px, py) && landCovers(px, py));
+    if (!probe) continue;
+    const [px, py] = probe;
+    c.probes++;
+    if (!biomeCovers(px, py)) c.missingBiome++;
+    const nearDry = nearestDryCell(w, px, py);
+    if (nearDry < 0 || w.cells.polityId[nearDry]! === 0) continue;
+    c.claimedProbes++;
+    if (!polityCovers(px, py)) c.missingPolity++;
+    if (w.cells.provinceId[nearDry]! > 0 && provincePolys.length > 0 && !isPointCovered(px, py, provincePolys)) c.missingProvince++;
+  }
+  return c;
+}
+
+/** Land-border chains of the country graph (lake cells filled by their owner) that are not smoothable. */
+function landBordersOverLakeWater(w: WorldState) {
+  const topo = buildVoronoiTopology(w);
+  const fillOwner = getLakeFillOwner(w);
+  const polityGraph = extractSmoothedRegionGraph(
+    w,
+    topo,
+    (c) => {
+      const src = fillOwner[c]!;
+      return src >= 0 ? w.cells.polityId[src]! : 0;
+    },
+    12345,
+  );
+  return polityGraph.chains.filter((ch) => ch.isLandBorder && !ch.isSmoothable);
+}
+
+/** A braided river along `lat0` with one braidplain water polygon, a braid thread partly outside it and an anabranch. */
+function braidedRiver(lon0: number, lat0: number): River {
+  // Unified braidplain waterPolygon covers lat in [lat0 - 0.01, lat0 + 0.01].
+  const polyRing = new Float32Array([
+    lon0 - 0.04, lat0 + 0.01,
+    lon0 + 0.04, lat0 + 0.01,
+    lon0 + 0.04, lat0 - 0.01,
+    lon0 - 0.04, lat0 - 0.01,
+  ]);
+  // Deliberately place a Braid thread partially OUTSIDE the polygon (lat0 + 0.025) to verify the guard!
+  const braidCoords = new Float32Array([
+    lon0 - 0.03, lat0 + 0.025,
+    lon0, lat0 + 0.025,
+    lon0 + 0.03, lat0 + 0.025,
+  ]);
+  // Place an anabranch channel outside the polygon to verify non-braid channels still emit normally.
+  const anabranchCoords = new Float32Array([
+    lon0 - 0.03, lat0 - 0.025,
+    lon0, lat0 - 0.025,
+    lon0 + 0.03, lat0 - 0.025,
+  ]);
+
+  return {
+    id: 77,
+    name: 'Braided Floodplain River',
+    coordinates: new Float32Array([lon0 - 0.035, lat0, lon0, lat0, lon0 + 0.035, lat0]),
+    dischargeAtVertex: new Float32Array([120, 130, 140]),
+    widthMetersAtVertex: new Float32Array([120, 130, 140]),
+    mouthWaterbodyId: 0,
+    channels: [
+      {
+        kind: 'braid',
+        coordinates: braidCoords,
+        dischargeAtVertex: new Float32Array([25, 25, 25]),
+        widthMetersAtVertex: new Float32Array([18, 18, 18]),
+        mouthWaterbodyId: -1,
+        navigable: false,
+      },
+      {
+        kind: 'anabranch',
+        coordinates: anabranchCoords,
+        dischargeAtVertex: new Float32Array([40, 40, 40]),
+        widthMetersAtVertex: new Float32Array([30, 30, 30]),
+        mouthWaterbodyId: -1,
+        navigable: true,
+      },
+    ],
+    waterPolygons: [
+      {
+        outerRing: polyRing,
+        outerMouthBlend: new Float32Array([0, 0, 0, 0]),
+        mouthTarget: 0,
+        islands: [],
+        islandKinds: [],
+      },
+    ],
+    pinned: false,
+  };
+}
+
 describe('Wave 6B systemic invariants: 2-texel Sobel continuity, lake Voronoi fill continuity, and braid line guard', () => {
   const world2026 = generateWorld({
     worldSeed: 2026,
@@ -143,9 +288,6 @@ describe('Wave 6B systemic invariants: 2-texel Sobel continuity, lake Voronoi fi
   });
 
   it('produces mathematically identical (< 1e-4) Sobel gradients across adjacent z14 terrain tiles crossing a waterfall', () => {
-    expect(TERRAIN_TILE_SKIRT).toBe(2);
-    expect(TERRAIN_TILE_SIZE).toBe(TERRAIN_TILE_INNER + 4);
-
     const ground = computeGroundField(world2026);
     // Find a steep upland cell so the waterfall gorge has strong curvature right across a z14 tile boundary.
     let bestCell = -1;
@@ -188,9 +330,9 @@ describe('Wave 6B systemic invariants: 2-texel Sobel continuity, lake Voronoi fi
     };
     const wfWorld: WorldState = { ...world2026, waterfalls: [wf] };
 
-    const tl = buildTerrainFieldTile(wfWorld, baseCoord);
-    const tr = buildTerrainFieldTile(wfWorld, { z, x: baseCoord.x + 1, y: baseCoord.y });
-    const bl = buildTerrainFieldTile(wfWorld, { z, x: baseCoord.x, y: baseCoord.y + 1 });
+    const tl = terrainFieldTile(wfWorld, baseCoord);
+    const tr = terrainFieldTile(wfWorld, { z, x: baseCoord.x + 1, y: baseCoord.y });
+    const bl = terrainFieldTile(wfWorld, { z, x: baseCoord.x, y: baseCoord.y + 1 });
 
     // Check 64 sample points along the shared vertical seam (tl right edge qx=1 vs tr left edge qx=0)
     // and 64 points along the shared horizontal seam (tl bottom edge qy=1 vs bl top edge qy=0).
@@ -233,106 +375,14 @@ describe('Wave 6B systemic invariants: 2-texel Sobel continuity, lake Voronoi fi
               settlementCount: 12,
               transportTech: { rail: false, airship: false, teleportation: false },
             });
-      const sources = buildWorldGeoJsonSources(w);
-      const biomePolys = indexPolygonFeatures(sources.biomes);
-      const polityPolys = indexPolygonFeatures(sources.polities);
-      const landPolys = indexPolygonFeatures(sources.landmass);
-      const lakePolys = indexPolygonFeatures(sources.lakes);
-      const mPerDegLat = (w.meta.planetRadiusMeters * Math.PI) / 180;
-      const { mesh, cells } = w;
-
-      const findNearestDryCell = (lon: number, lat: number): number => {
-        let best = -1;
-        let bestD2 = Infinity;
-        for (let c = 0; c < mesh.cellCount; c++) {
-          if (cells.elevationMeters[c]! < 0 || cells.waterbodyId[c] !== -1) continue;
-          const d2 = (mesh.cellLon[c]! - lon) ** 2 + (mesh.cellLat[c]! - lat) ** 2;
-          if (d2 < bestD2) {
-            bestD2 = d2;
-            best = c;
-          }
-        }
-        return best;
-      };
-
-      const lakes = w.waterbodies.filter((wb) => wb.kind !== 'ocean');
-      const provincePolys =
-        lakes.length > 0 ? indexPolygonFeatures(buildProvinceOverlaySources(w).polygons) : [];
-      let missingBiome = 0;
-      let missingPolity = 0;
-      let missingProvince = 0;
-
-      for (const lake of lakes) {
-        for (const ring of lake.polygonRings) {
-          if (ring.length < 4) continue;
-          const step = Math.max(1, Math.floor(ring.length / 24));
-          for (let i = 0; i + 1 < ring.length; i += step) {
-            const p0 = ring[i]!;
-            const p1 = ring[i + 1]!;
-            const mx = (p0[0] + p1[0]) * 0.5;
-            const my = (p0[1] + p1[1]) * 0.5;
-            const cosLat = Math.max(0.15, Math.cos((my * Math.PI) / 180));
-            const mPerDegLon = mPerDegLat * cosLat;
-            const dxM = (p1[0] - p0[0]) * mPerDegLon;
-            const dyM = (p1[1] - p0[1]) * mPerDegLat;
-            const segLen = Math.hypot(dxM, dyM);
-            if (segLen < 1e-3) continue;
-            const nxM = -dyM / segLen;
-            const nyM = dxM / segLen;
-
-            // Test both normals at 50 m offset; pick whichever lies strictly outside lake polygons and inside landmass.
-            for (const sign of [1, -1]) {
-              const px = mx + (sign * nxM * 50) / mPerDegLon;
-              const py = my + (sign * nyM * 50) / mPerDegLat;
-              if (
-                px <= w.meta.bounds.minLon ||
-                px >= w.meta.bounds.maxLon ||
-                py <= w.meta.bounds.minLat ||
-                py >= w.meta.bounds.maxLat
-              ) {
-                continue;
-              }
-              if (isPointCovered(px, py, lakePolys)) continue;
-              if (!isPointCovered(px, py, landPolys)) continue;
-
-              totalProbes++;
-              if (!isPointCovered(px, py, biomePolys)) {
-                missingBiome++;
-              }
-              const nearDry = findNearestDryCell(px, py);
-              if (nearDry >= 0 && cells.polityId[nearDry]! > 0) {
-                totalClaimedProbes++;
-                if (!isPointCovered(px, py, polityPolys)) {
-                  missingPolity++;
-                }
-                if (cells.provinceId[nearDry]! > 0 && provincePolys.length > 0 && !isPointCovered(px, py, provincePolys)) {
-                  missingProvince++;
-                }
-              }
-              break;
-            }
-          }
-        }
-      }
-
-      expect(missingBiome, `template ${template}: exposed cream wedges missing biome fill`).toBe(0);
-      expect(missingPolity, `template ${template}: exposed cream wedges missing polity fill`).toBe(0);
-      expect(missingProvince, `template ${template}: exposed cream wedges missing province fill`).toBe(0);
-
-      // Verify terrestrial political borders NEVER draw across lake water even with lake fill continuity enabled.
-      const topo = buildVoronoiTopology(w);
-      const fillOwner = getLakeFillOwner(w);
-      const polityGraph = extractSmoothedRegionGraph(
-        w,
-        topo,
-        (c) => {
-          const src = fillOwner[c]!;
-          return src >= 0 ? cells.polityId[src]! : 0;
-        },
-        12345,
-      );
-      const nonSmoothLandBorders = polityGraph.chains.filter((ch) => ch.isLandBorder && !ch.isSmoothable);
-      expect(nonSmoothLandBorders, `template ${template}: border drawn over lake water`).toEqual([]);
+      const c = lakeShoreFillCoverage(w);
+      totalProbes += c.probes;
+      totalClaimedProbes += c.claimedProbes;
+      expect(c.missingBiome, `template ${template}: exposed cream wedges missing biome fill`).toBe(0);
+      expect(c.missingPolity, `template ${template}: exposed cream wedges missing polity fill`).toBe(0);
+      expect(c.missingProvince, `template ${template}: exposed cream wedges missing province fill`).toBe(0);
+      // Terrestrial political borders NEVER draw across lake water even with lake fill continuity enabled.
+      expect(landBordersOverLakeWater(w), `template ${template}: border drawn over lake water`).toEqual([]);
     }
 
     expect(totalProbes).toBeGreaterThan(50);
@@ -347,73 +397,12 @@ describe('Wave 6B systemic invariants: 2-texel Sobel continuity, lake Voronoi fi
     const [nx0] = lonLatToMercatorNormalized(lon0, lat0);
     expect(nx0).toBeGreaterThan(0);
 
-    // Unified braidplain waterPolygon covers lat in [lat0 - 0.01, lat0 + 0.01].
-    const polyRing = new Float32Array([
-      lon0 - 0.04, lat0 + 0.01,
-      lon0 + 0.04, lat0 + 0.01,
-      lon0 + 0.04, lat0 - 0.01,
-      lon0 - 0.04, lat0 - 0.01,
-    ]);
-    // Deliberately place a Braid thread partially OUTSIDE the polygon (lat0 + 0.025) to verify the guard!
-    const braidCoords = new Float32Array([
-      lon0 - 0.03, lat0 + 0.025,
-      lon0, lat0 + 0.025,
-      lon0 + 0.03, lat0 + 0.025,
-    ]);
-    // Place an anabranch channel outside the polygon to verify non-braid channels still emit normally.
-    const anabranchCoords = new Float32Array([
-      lon0 - 0.03, lat0 - 0.025,
-      lon0, lat0 - 0.025,
-      lon0 + 0.03, lat0 - 0.025,
-    ]);
-
-    const riverWithPolys: River = {
-      id: 77,
-      name: 'Braided Floodplain River',
-      coordinates: new Float32Array([lon0 - 0.035, lat0, lon0, lat0, lon0 + 0.035, lat0]),
-      dischargeAtVertex: new Float32Array([120, 130, 140]),
-      widthMetersAtVertex: new Float32Array([120, 130, 140]),
-      mouthWaterbodyId: 0,
-      channels: [
-        {
-          kind: 'braid',
-          coordinates: braidCoords,
-          dischargeAtVertex: new Float32Array([25, 25, 25]),
-          widthMetersAtVertex: new Float32Array([18, 18, 18]),
-          mouthWaterbodyId: -1,
-          navigable: false,
-        },
-        {
-          kind: 'anabranch',
-          coordinates: anabranchCoords,
-          dischargeAtVertex: new Float32Array([40, 40, 40]),
-          widthMetersAtVertex: new Float32Array([30, 30, 30]),
-          mouthWaterbodyId: -1,
-          navigable: true,
-        },
-      ],
-      waterPolygons: [
-        {
-          outerRing: polyRing,
-          outerMouthBlend: new Float32Array([0, 0, 0, 0]),
-          mouthTarget: 0,
-          islands: [],
-          islandKinds: [],
-        },
-      ],
-      pinned: false,
-    };
+    const riverWithPolys = braidedRiver(lon0, lat0);
 
     const stateWithPolys: WorldState = { ...world2026, rivers: [riverWithPolys] };
-    // 1. GeoJSON feature builder skips braid channel (id = 77*1000 + 1 = 77001), keeps main (77) + anabranch (77002).
-    const geoFeats = buildRiverLineFeatures(stateWithPolys);
-    const featIds = new Set(geoFeats.map((f) => Number(f.id)));
-    expect(featIds.has(77)).toBe(true);
-    expect(featIds.has(77001)).toBe(false);
-    expect(featIds.has(77002)).toBe(true);
-
-    // 2. Direct continuous river-line GPU buffer skips braid channel (77001) completely!
-    const gpuBuf = compileRiverLinesTile(stateWithPolys, coord);
+    // 1. The drawn river lines skip the braid channel (id = 77*1000 + 1 = 77001) and keep the
+    //    main stem (77) and the anabranch (77002).
+    const gpuBuf = tileBundle(stateWithPolys, coord).riverLines;
     const gpuIds = new Set<number>();
     for (let i = 6; i < gpuBuf.vertices.length; i += 10) {
       gpuIds.add(gpuBuf.vertices[i]!);
@@ -422,12 +411,10 @@ describe('Wave 6B systemic invariants: 2-texel Sobel continuity, lake Voronoi fi
     expect(gpuIds.has(77001)).toBe(false);
     expect(gpuIds.has(77002)).toBe(true);
 
-    // 3. When a river has NO waterPolygons, braid channels ARE still emitted cleanly.
+    // 2. When a river has NO waterPolygons, braid channels ARE still drawn.
     const riverNoPolys: River = { ...riverWithPolys, waterPolygons: [] };
     const stateNoPolys: WorldState = { ...world2026, rivers: [riverNoPolys] };
-    const noPolyFeats = buildRiverLineFeatures(stateNoPolys);
-    expect(noPolyFeats.some((f) => Number(f.id) === 77001)).toBe(true);
-    const noPolyGpu = compileRiverLinesTile(stateNoPolys, coord);
+    const noPolyGpu = tileBundle(stateNoPolys, coord).riverLines;
     const noPolyGpuIds = new Set<number>();
     for (let i = 6; i < noPolyGpu.vertices.length; i += 10) {
       noPolyGpuIds.add(noPolyGpu.vertices[i]!);

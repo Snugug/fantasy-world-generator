@@ -8,7 +8,6 @@ import {
 } from '../world-geojson.js';
 import { MACRO_TRANSIT_SOURCES, type TilePipelineInitOptions } from './collect-world-atlas-charset.js';
 import { MONOTONIC_POINT_SOURCES } from './rebuild-monotonic-point-indexes.js';
-import { hasStaticVectorTileAccelerator } from './static-vector-accel.js';
 import type { TilePipeline } from './tile-pipeline.js';
 
 function createVtIndex(name: string, collection: GeoJSON.FeatureCollection): ReturnType<typeof geojsonvt> {
@@ -33,56 +32,58 @@ function createVtIndex(name: string, collection: GeoJSON.FeatureCollection): Ret
   });
 }
 
+/** Reuses the static layer indexes and overlays of `prev`, rebuilding only the transport layers. */
+function reuseStaticSources(
+  pipeline: TilePipeline,
+  state: WorldState,
+  prev: NonNullable<TilePipelineInitOptions['reuseStaticFrom']>,
+): WorldGeoJsonCollections {
+  const transport = buildTransportGeoJsonSources(state);
+  const sources: WorldGeoJsonCollections = {
+    ...prev.geoJsonSources,
+    ...transport,
+  };
+  for (const [name, idx] of prev.vtIndexes) {
+    if (!MACRO_TRANSIT_SOURCES.has(name)) {
+      pipeline.vtIndexes.set(name, idx);
+    }
+  }
+  for (const name of MACRO_TRANSIT_SOURCES) {
+    const collection = sources[name as keyof WorldGeoJsonCollections];
+    if (collection && collection.features.length > 0) {
+      pipeline.vtIndexes.set(name, createVtIndex(name, collection));
+    }
+  }
+  pipeline.religionsVtIndex = prev.religionsVtIndex;
+  pipeline.languagesVtIndex = prev.languagesVtIndex;
+  pipeline.culturesVtIndex = prev.culturesVtIndex;
+  pipeline.provincesVt = prev.provincesVt;
+  pipeline.municipalitiesVt = prev.municipalitiesVt;
+  pipeline.volcanoesVtIndex = prev.volcanoesVtIndex;
+  pipeline.volcanoesSourceOverride = prev.volcanoesSourceOverride;
+  pipeline.seismicZonesVtIndex = prev.seismicZonesVtIndex;
+  pipeline.faultLinesVtIndex = prev.faultLinesVtIndex;
+  pipeline.cellsVtIndex = prev.cellsVtIndex;
+  pipeline.landUseVtIndex = prev.landUseVtIndex;
+  pipeline.ruralSitesVtIndex = prev.ruralSitesVtIndex;
+  pipeline.ruralSitesSourceOverride = prev.ruralSitesSourceOverride;
+  pipeline.naturalLandmarksVtIndex = prev.naturalLandmarksVtIndex;
+  pipeline.naturalLandmarksSource = prev.naturalLandmarksSource;
+  return sources;
+}
+
 export function initTilePipelineSourcesAndOverlays(
   pipeline: TilePipeline,
   state: WorldState,
   options?: TilePipelineInitOptions,
 ): WorldGeoJsonCollections {
   const prev = options?.reuseStaticFrom;
-  if (prev) {
-    const transport = buildTransportGeoJsonSources(state);
-    const sources: WorldGeoJsonCollections = {
-      ...prev.geoJsonSources,
-      ...transport,
-    };
-    for (const [name, idx] of prev.vtIndexes) {
-      if (!MACRO_TRANSIT_SOURCES.has(name)) {
-        pipeline.vtIndexes.set(name, idx);
-      }
-    }
-    for (const name of MACRO_TRANSIT_SOURCES) {
-      const collection = sources[name as keyof WorldGeoJsonCollections];
-      if (collection && collection.features.length > 0) {
-        pipeline.vtIndexes.set(name, createVtIndex(name, collection));
-      }
-    }
-    pipeline.religionsVtIndex = prev.religionsVtIndex;
-    pipeline.languagesVtIndex = prev.languagesVtIndex;
-    pipeline.culturesVtIndex = prev.culturesVtIndex;
-    pipeline.provincesVt = prev.provincesVt;
-    pipeline.municipalitiesVt = prev.municipalitiesVt;
-    pipeline.volcanoesVtIndex = prev.volcanoesVtIndex;
-    pipeline.volcanoesSourceOverride = prev.volcanoesSourceOverride;
-    pipeline.seismicZonesVtIndex = prev.seismicZonesVtIndex;
-    pipeline.faultLinesVtIndex = prev.faultLinesVtIndex;
-    pipeline.cellsVtIndex = prev.cellsVtIndex;
-    pipeline.landUseVtIndex = prev.landUseVtIndex;
-    pipeline.ruralSitesVtIndex = prev.ruralSitesVtIndex;
-    pipeline.ruralSitesSourceOverride = prev.ruralSitesSourceOverride;
-    pipeline.naturalLandmarksVtIndex = prev.naturalLandmarksVtIndex;
-    pipeline.naturalLandmarksSource = prev.naturalLandmarksSource;
-    return sources;
-  }
+  if (prev) return reuseStaticSources(pipeline, state, prev);
 
-  const sources =
-    options?.precomputedSources ??
-    buildWorldGeoJsonSources(state, {
-      skipRivers: true,
-      skipStaticLayers: hasStaticVectorTileAccelerator(),
-    });
+  const sources = options?.precomputedSources ?? buildWorldGeoJsonSources(state);
   for (const [name, collection] of Object.entries(sources)) {
-    // `rivers` is compiled directly from `state.rivers`; monotonic point layers are indexed together below.
-    if (name === 'rivers' || MONOTONIC_POINT_SOURCES.has(name) || collection.features.length === 0) continue;
+    // Monotonic point layers are indexed together below.
+    if (MONOTONIC_POINT_SOURCES.has(name) || collection.features.length === 0) continue;
     pipeline.vtIndexes.set(name, createVtIndex(name, collection));
   }
   if (options?.religionsSource) pipeline.setReligionsSource(options.religionsSource);

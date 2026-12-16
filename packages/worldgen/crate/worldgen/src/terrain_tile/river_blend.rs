@@ -1,5 +1,4 @@
-//! Y-bucketed orthogonal outer-edge projection for river island `mouthBlend` interpolation,
-//! matching `packages/tiles/src/y-strip-ring.ts` (`buildOuterEdgeBuckets`, `projectBlendWithBuckets`).
+//! Y-bucketed orthogonal outer-edge projection for river island `mouthBlend` interpolation.
 
 #[derive(Clone, Copy)]
 pub(super) struct MercPt {

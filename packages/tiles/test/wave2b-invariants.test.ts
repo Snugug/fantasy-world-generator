@@ -3,7 +3,6 @@ import {
   computeGroundField,
   lonLatToMercatorNormalized,
   lonLatToTileXY,
-  smoothGroundElevation,
   type CityPeriUrbanBelt,
   type RealizedSettlementGeometry,
   type River,
@@ -16,23 +15,27 @@ import {
   buildSdfGlyphAtlas,
   buildWorldGeoJsonSources,
   compileCityTileLayers,
-  compileRiverLinesTile,
-  compileRiverWaterTile,
   extrudeVtLines,
   layoutTileSymbols,
   NATURAL_MARKER_CHARS,
   buildSettlementBBoxIndex,
   buildRuralSiteBBoxIndex,
-  buildTerrainFieldTile,
-  TERRAIN_TILE_INNER,
-  TERRAIN_TILE_SKIRT,
-  TERRAIN_TILE_SIZE,
 } from '../src/index.js';
-import { clipCoastlineMouths } from '../src/world-geojson/clip-coastline-mouths.js';
-import { buildRiverLineFeatures } from '../src/world-geojson/emit-rivers-and-waterfalls.js';
+import { sampleContinuousSurfaceElevation } from '../src/spatial-index/sample-surface-elevation.js';
 import { buildWaterfallFeatures } from '../src/world-geojson/emit-waterfalls.js';
 import { buildVoronoiTopology } from '../src/world-geojson/build-voronoi-topology.js';
 import { extractSmoothedRegionGraph } from '../src/world-geojson/extract-smoothed-region-graph.js';
+import {
+  drawnLineSegments,
+  lineVertexAttr,
+  nearestDrawnSegmentMeters,
+  POLYGON_VERTEX_FLOATS,
+  TERRAIN_TILE_INNER,
+  TERRAIN_TILE_SIZE,
+  TERRAIN_TILE_SKIRT,
+  terrainFieldTile,
+  tileBundle,
+} from './helpers/wasm-tiles.js';
 
 function evalMouthBlendAtX(
   verts: Float32Array,
@@ -66,6 +69,138 @@ function evalMouthBlendAtX(
   return null;
 }
 
+/** A river ribbon along latitude 20°N straddling longitude 0, its mouth blend rising downstream. */
+function seamRiver(): River {
+  const lons = [-0.18, -0.09, 0.0, 0.09, 0.18];
+  const blends = [0.0, 0.25, 0.52, 0.78, 1.0];
+  const hw = 0.03;
+  const outerRing: number[] = [];
+  const outerMouthBlend: number[] = [];
+  for (let i = 0; i < lons.length; i++) {
+    outerRing.push(lons[i]!, 20 + hw);
+    outerMouthBlend.push(blends[i]!);
+  }
+  for (let i = lons.length - 1; i >= 0; i--) {
+    outerRing.push(lons[i]!, 20 - hw);
+    outerMouthBlend.push(blends[i]!);
+  }
+  return {
+    id: 88,
+    name: 'Seam Test River',
+    coordinates: new Float32Array([-0.18, 20, -0.09, 20, 0.0, 20, 0.09, 20, 0.18, 20]),
+    dischargeAtVertex: new Float32Array([100, 110, 120, 130, 140]),
+    widthMetersAtVertex: new Float32Array([120, 130, 140, 150, 160]),
+    mouthBlendAtVertex: new Float32Array(blends),
+    mouthWaterbodyId: 0,
+    waterPolygons: [
+      {
+        outerRing: Float32Array.from(outerRing),
+        outerMouthBlend: Float32Array.from(outerMouthBlend),
+        mouthTarget: 0,
+        islands: [],
+        islandKinds: [],
+      },
+    ],
+    pinned: false,
+  };
+}
+
+/** `world` with a square saltwater lake, a paved road with a bridge and a ferry span, and a rail bridge. */
+function saltLakeAndSpansWorld(world: WorldState): WorldState {
+  return {
+    ...world,
+    waterbodies: [
+      ...world.waterbodies,
+      {
+        id: 999,
+        kind: 'saltwater-lake',
+        name: 'Alkali Basin',
+        surfaceElevationMeters: 120,
+        polygonRings: [
+          [
+            [1.0, 1.0],
+            [1.2, 1.0],
+            [1.2, 1.2],
+            [1.0, 1.2],
+            [1.0, 1.0],
+          ],
+        ],
+      },
+    ],
+    routes: [
+      {
+        id: 7001,
+        medium: 'land',
+        surface: 'paved-road',
+        cellPath: new Uint32Array([0, 1, 2, 3, 4]),
+        coordinates: new Float32Array([2.0, 2.0, 2.02, 2.0, 2.04, 2.0, 2.06, 2.0, 2.08, 2.0]),
+        bridgeSpans: [[1, 2]],
+        ferrySpans: [[3, 4]],
+        fromSettlementId: 1,
+        toSettlementId: 2,
+        traffic: { trade: 50, administrative: 20, pilgrimage: 5, military: 5 },
+        pinned: false,
+      } satisfies Route,
+      {
+        id: 7002,
+        medium: 'rail',
+        surface: null,
+        cellPath: new Uint32Array([0, 1, 2, 3]),
+        coordinates: new Float32Array([3.0, 2.0, 3.02, 2.0, 3.04, 2.0, 3.06, 2.0]),
+        bridgeSpans: [[1, 2]],
+        fromSettlementId: 1,
+        toSettlementId: 2,
+        traffic: { trade: 40, administrative: 10, pilgrimage: 0, military: 0 },
+        pinned: false,
+      } satisfies Route,
+    ],
+  };
+}
+
+/** `world` whose first settlement is a small town with an open-field peri-urban belt and one haul track. */
+function periUrbanTownWorld(world: WorldState): WorldState {
+  const s0 = world.settlements[0]!;
+  const periUrban: CityPeriUrbanBelt = {
+    regime: 'open-field-strips',
+    boundsMeters: [-500, -500, 500, 500],
+    groundAreas: [],
+    waterLines: [],
+    enclosures: [],
+    buildings: [],
+    streets: [
+      {
+        id: 42,
+        tier: 'alley',
+        widthMeters: 4,
+        minZoom: 9,
+        coords: new Int16Array([0, 0, 800, 0]),
+      },
+    ],
+  };
+  const fakeGeom: RealizedSettlementGeometry = {
+    version: 1,
+    style: 'medieval-european',
+    styleIndex: 1,
+    scaleBand: 'town',
+    boundsMeters: [-200, -200, 200, 200],
+    wards: [],
+    groundAreas: [],
+    waterAreas: [],
+    waterLines: [],
+    streets: [],
+    walls: [],
+    fortNodes: [],
+    buildings: [],
+    landmarks: [],
+    labels: [],
+    periUrban,
+  };
+  return {
+    ...world,
+    settlements: [{ ...s0, realizedGeometry: fakeGeom }],
+  };
+}
+
 describe('Wave 2B tile, shader-data & geometry invariants', () => {
   const world2026 = generateWorld({
     worldSeed: 2026,
@@ -76,9 +211,8 @@ describe('Wave 2B tile, shader-data & geometry invariants', () => {
     transportTech: { rail: false, airship: false, teleportation: false },
   });
 
-  it('terrain fast-path at z14 matches smoothGroundElevation identically (|diff| < 1e-4 m)', () => {
+  it('the z14 terrain tile matches the ground elevation the map reports where it is pointed at (|diff| < 1e-4 m)', () => {
     const worldNoWf: WorldState = { ...world2026, waterfalls: [] };
-    const ground = computeGroundField(worldNoWf);
     const { mesh, cells } = worldNoWf;
     // Pick a coastal land cell so the coastal-shelf path is actively exercised.
     let targetCell = -1;
@@ -99,7 +233,7 @@ describe('Wave 2B tile, shader-data & geometry invariants', () => {
     const lon = mesh.cellLon[targetCell]! + 0.004;
     const lat = mesh.cellLat[targetCell]! + 0.004;
     const coord = lonLatToTileXY(lon, lat, 14);
-    const tile = buildTerrainFieldTile(worldNoWf, coord);
+    const tile = terrainFieldTile(worldNoWf, coord);
 
     // Sample interior texel (row=128, col=128) -> u = (128 - (SKIRT - 0.5)) / INNER
     const scale = 2 ** coord.z;
@@ -117,7 +251,7 @@ describe('Wave 2B tile, shader-data & geometry invariants', () => {
         nearest = c;
       }
     }
-    const expectedElev = smoothGroundElevation(worldNoWf, ground, nearest, sampleLon, sampleLat);
+    const expectedElev = sampleContinuousSurfaceElevation(worldNoWf, nearest, sampleLon, sampleLat);
     const tileElev = tile[(128 * TERRAIN_TILE_SIZE + 128) * 4]!;
     expect(Math.abs(tileElev - expectedElev)).toBeLessThan(1e-4);
   });
@@ -157,8 +291,8 @@ describe('Wave 2B tile, shader-data & geometry invariants', () => {
     const worldWithWf: WorldState = { ...world2026, waterfalls: [wf] };
     const worldWithoutWf: WorldState = { ...world2026, waterfalls: [] };
     const coord = lonLatToTileXY(wfLon, wfLat, 14);
-    const tWith = buildTerrainFieldTile(worldWithWf, coord);
-    const tBase = buildTerrainFieldTile(worldWithoutWf, coord);
+    const tWith = terrainFieldTile(worldWithWf, coord);
+    const tBase = terrainFieldTile(worldWithoutWf, coord);
 
     let maxPosDiff = -Infinity;
     let maxNegDiff = Infinity;
@@ -307,45 +441,14 @@ describe('Wave 2B tile, shader-data & geometry invariants', () => {
     const [, nyCenter] = lonLatToMercatorNormalized(0, 20);
     const ty = Math.floor(nyCenter * (1 << z));
 
-    const lons = [-0.18, -0.09, 0.0, 0.09, 0.18];
-    const blends = [0.0, 0.25, 0.52, 0.78, 1.0];
-    const hw = 0.03;
-    const outerRing: number[] = [];
-    const outerMouthBlend: number[] = [];
-    for (let i = 0; i < lons.length; i++) {
-      outerRing.push(lons[i]!, 20 + hw);
-      outerMouthBlend.push(blends[i]!);
-    }
-    for (let i = lons.length - 1; i >= 0; i--) {
-      outerRing.push(lons[i]!, 20 - hw);
-      outerMouthBlend.push(blends[i]!);
-    }
-    const synthRiver: River = {
-      id: 88,
-      name: 'Seam Test River',
-      coordinates: new Float32Array([-0.18, 20, -0.09, 20, 0.0, 20, 0.09, 20, 0.18, 20]),
-      dischargeAtVertex: new Float32Array([100, 110, 120, 130, 140]),
-      widthMetersAtVertex: new Float32Array([120, 130, 140, 150, 160]),
-      mouthBlendAtVertex: new Float32Array(blends),
-      mouthWaterbodyId: 0,
-      waterPolygons: [
-        {
-          outerRing: Float32Array.from(outerRing),
-          outerMouthBlend: Float32Array.from(outerMouthBlend),
-          mouthTarget: 0,
-          islands: [],
-          islandKinds: [],
-        },
-      ],
-      pinned: false,
-    };
+    const synthRiver = seamRiver();
     const synthState = {
       ...world2026,
       rivers: [synthRiver],
     };
 
-    const leftTile = compileRiverWaterTile(synthState, { z, x: txLeft, y: ty }).riverWater;
-    const rightTile = compileRiverWaterTile(synthState, { z, x: txRight, y: ty }).riverWater;
+    const leftTile = tileBundle(synthState, { z, x: txLeft, y: ty }).riverWater;
+    const rightTile = tileBundle(synthState, { z, x: txRight, y: ty }).riverWater;
     expect(leftTile.indices.length).toBeGreaterThan(0);
     expect(rightTile.indices.length).toBeGreaterThan(0);
 
@@ -364,61 +467,66 @@ describe('Wave 2B tile, shader-data & geometry invariants', () => {
     expect(checked).toBeGreaterThan(4);
     expect(maxDiff).toBeLessThan(1e-5);
 
-    // Verify island-free RiverWaterPolygon reaches are tagged polyBacked (category === 2, NOT 1)!
-    const geoLines = buildRiverLineFeatures(synthState);
-    expect(geoLines.length).toBeGreaterThan(0);
-    expect(geoLines.every((f) => f.properties?.category === 2)).toBe(true);
-    // And direct continuous river-line compilation emits category === 2 too!
-    const directLines = compileRiverLinesTile(synthState, { z, x: txLeft, y: ty });
+    // Island-free RiverWaterPolygon reaches are drawn as polyBacked river lines (category 2, not 1).
+    const directLines = tileBundle(synthState, { z, x: txLeft, y: ty }).riverLines;
     expect(directLines.vertices.length).toBeGreaterThan(0);
     for (let i = 7; i < directLines.vertices.length; i += 10) {
       expect(directLines.vertices[i]).toBe(2);
     }
   });
 
-  it('clips both category 2 (fresh) and category 3 (salt) lake coastlines at narrow outflows & inflows', () => {
-    const freshLakeCoast: GeoJSON.Feature = {
-      type: 'Feature',
-      id: 1,
-      properties: { category: 2, scalarA: 1, scalarB: 0 },
-      geometry: { type: 'LineString', coordinates: [[0.0, 0.0], [0.05, 0.0], [0.1, 0.0]] },
-    };
-    const saltLakeCoast: GeoJSON.Feature = {
-      type: 'Feature',
-      id: 2,
-      properties: { category: 3, scalarA: 1, scalarB: 1 },
-      geometry: { type: 'LineString', coordinates: [[1.0, 0.0], [1.05, 0.0], [1.1, 0.0]] },
-    };
+  it('leaves both fresh (category 2) and salt (category 3) lake shores open at narrow outflows & inflows', () => {
+    const { minLon, maxLon, minLat, maxLat } = world2026.meta.bounds;
+    const lat = (minLat + maxLat) / 2;
+    const freshLon = minLon + (maxLon - minLon) * 0.3;
+    const saltLon = minLon + (maxLon - minLon) * 0.7;
+    const square = (lon: number): Array<[number, number]> => [
+      [lon - 0.05, lat], [lon + 0.05, lat], [lon + 0.05, lat + 0.1], [lon - 0.05, lat + 0.1], [lon - 0.05, lat],
+    ];
+    // ~11 m full span: a half-span of ~5.5 m, under the old 20 m drop threshold.
     const narrowSpan = (lon: number): [[number, number], [number, number]] => [
-      [lon - 0.00005, 0.0], // ~11 m full span (halfSpan ~5.5 m < old 20 m drop threshold!)
-      [lon + 0.00005, 0.0],
+      [lon - 0.00005, lat],
+      [lon + 0.00005, lat],
+    ];
+    const lakes: WorldState['waterbodies'] = [
+      { id: 9001, kind: 'freshwater-lake', surfaceElevationMeters: 200, polygonRings: [square(freshLon)] },
+      { id: 9002, kind: 'saltwater-lake', surfaceElevationMeters: 120, polygonRings: [square(saltLon)] },
     ];
     const rivers: River[] = [
       {
         id: 1,
         name: 'Outflow',
-        coordinates: new Float32Array([0.05, 0.0, 0.05, -0.05]),
+        coordinates: new Float32Array([freshLon, lat, freshLon, lat - 0.05]),
         dischargeAtVertex: new Float32Array([10, 12]),
         mouthWaterbodyId: 0,
-        sourceLakeWaterbodyId: 4,
-        sourceOpeningSpan: narrowSpan(0.05),
+        sourceLakeWaterbodyId: 9001,
+        sourceOpeningSpan: narrowSpan(freshLon),
         pinned: false,
       },
       {
         id: 2,
         name: 'Salt Inflow',
-        coordinates: new Float32Array([1.05, 0.05, 1.05, 0.0]),
+        coordinates: new Float32Array([saltLon, lat - 0.05, saltLon, lat]),
         dischargeAtVertex: new Float32Array([8, 10]),
-        mouthWaterbodyId: 9,
-        mouthOpeningSpan: narrowSpan(1.05),
+        mouthWaterbodyId: 9002,
+        mouthOpeningSpan: narrowSpan(saltLon),
         pinned: false,
       },
     ];
-    const clipped = clipCoastlineMouths([freshLakeCoast, saltLakeCoast], rivers, 6_371_000);
-    const freshPieces = clipped.filter((f) => f.properties?.category === 2);
-    const saltPieces = clipped.filter((f) => f.properties?.category === 3);
-    expect(freshPieces.length).toBe(2);
-    expect(saltPieces.length).toBe(2);
+    // Distance (m) from the opening's middle to the nearest drawn lake-shore segment of `category`.
+    const shoreGap = (state: WorldState, lon: number, category: number): number => {
+      const coord = lonLatToTileXY(lon, lat, 15);
+      const coasts = tileBundle(state, coord).staticVectors.lines.coastlines;
+      return nearestDrawnSegmentMeters(coasts, coord, lon, lat, category, state.meta.planetRadiusMeters);
+    };
+    const withoutRivers: WorldState = { ...world2026, waterbodies: [...world2026.waterbodies, ...lakes], rivers: [] };
+    const withRivers: WorldState = { ...withoutRivers, rivers };
+    // Without the rivers each shore runs straight through the opening's middle.
+    expect(shoreGap(withoutRivers, freshLon, 2)).toBeLessThan(1);
+    expect(shoreGap(withoutRivers, saltLon, 3)).toBeLessThan(1);
+    // With them, no shore is drawn across the narrow opening.
+    expect(shoreGap(withRivers, freshLon, 2)).toBeGreaterThan(5);
+    expect(shoreGap(withRivers, saltLon, 3)).toBeGreaterThan(5);
   });
 
   it('emits 0 lake-shore Voronoi border chains (isLandBorder === dryL && dryR) across all 5 templates', () => {
@@ -449,62 +557,20 @@ describe('Wave 2B tile, shader-data & geometry invariants', () => {
   });
 
   it('emits category 3 for saltwater-lake, route bridge/ferry spans, and peri-urban haul tracks (kind 39)', () => {
-    const saltWorld: WorldState = {
-      ...world2026,
-      waterbodies: [
-        ...world2026.waterbodies,
-        {
-          id: 999,
-          kind: 'saltwater-lake',
-          name: 'Alkali Basin',
-          surfaceElevationMeters: 120,
-          polygonRings: [
-            [
-              [1.0, 1.0],
-              [1.2, 1.0],
-              [1.2, 1.2],
-              [1.0, 1.2],
-              [1.0, 1.0],
-            ],
-          ],
-        },
-      ],
-      routes: [
-        {
-          id: 7001,
-          medium: 'land',
-          surface: 'paved-road',
-          cellPath: new Uint32Array([0, 1, 2, 3, 4]),
-          coordinates: new Float32Array([2.0, 2.0, 2.02, 2.0, 2.04, 2.0, 2.06, 2.0, 2.08, 2.0]),
-          bridgeSpans: [[1, 2]],
-          ferrySpans: [[3, 4]],
-          fromSettlementId: 1,
-          toSettlementId: 2,
-          traffic: { trade: 50, administrative: 20, pilgrimage: 5, military: 5 },
-          pinned: false,
-        } satisfies Route,
-        {
-          id: 7002,
-          medium: 'rail',
-          surface: null,
-          cellPath: new Uint32Array([0, 1, 2, 3]),
-          coordinates: new Float32Array([3.0, 2.0, 3.02, 2.0, 3.04, 2.0, 3.06, 2.0]),
-          bridgeSpans: [[1, 2]],
-          fromSettlementId: 1,
-          toSettlementId: 2,
-          traffic: { trade: 40, administrative: 10, pilgrimage: 0, military: 0 },
-          pinned: false,
-        } satisfies Route,
-      ],
-    };
+    const saltWorld = saltLakeAndSpansWorld(world2026);
+
+    const { staticVectors } = tileBundle(saltWorld, lonLatToTileXY(1.1, 1.1, 8));
+    // Polygon vertices: x, y, id, category, scalarA, scalarB.
+    const lakeVerts = staticVectors.polygons.lakes.vertices;
+    const saltLakeVerts: number[] = [];
+    for (let i = 0; i < lakeVerts.length; i += POLYGON_VERTEX_FLOATS) if (lakeVerts[i + 2] === 999) saltLakeVerts.push(i);
+    expect(saltLakeVerts.length).toBeGreaterThan(0);
+    expect(saltLakeVerts.every((i) => lakeVerts[i + 3] === 3 && lakeVerts[i + 5] === 1)).toBe(true);
+    const coasts = staticVectors.lines.coastlines;
+    const saltShore = drawnLineSegments(coasts, lonLatToTileXY(1.1, 1.1, 8)).filter((seg) => lineVertexAttr(coasts, seg.vertex, 7) === 3);
+    expect(saltShore.length).toBeGreaterThan(0);
 
     const sources = buildWorldGeoJsonSources(saltWorld);
-    const saltLakeFeats = sources.lakes.features.filter((f) => f.id === 999);
-    expect(saltLakeFeats.length).toBeGreaterThan(0);
-    expect(saltLakeFeats[0]!.properties?.category).toBe(3);
-    expect(saltLakeFeats[0]!.properties?.scalarB).toBe(1);
-    const saltCoastFeats = sources.coastlines.features.filter((f) => f.properties?.category === 3);
-    expect(saltCoastFeats.length).toBeGreaterThan(0);
 
     const route7001 = sources.routes.features.filter((f) => f.id === 7001);
     const scalarBs = new Set(route7001.map((f) => f.properties?.scalarB));
@@ -516,46 +582,8 @@ describe('Wave 2B tile, shader-data & geometry invariants', () => {
     expect(rail7002.some((f) => f.properties?.scalarB === 5 && f.properties?.bridge === 1)).toBe(true);
 
     // Verify CityPeriUrbanBelt.streets emits lineKind 39 into city-streets!
-    const s0 = world2026.settlements[0]!;
-    const periUrban: CityPeriUrbanBelt = {
-      regime: 'open-field-strips',
-      boundsMeters: [-500, -500, 500, 500],
-      groundAreas: [],
-      waterLines: [],
-      enclosures: [],
-      buildings: [],
-      streets: [
-        {
-          id: 42,
-          tier: 'alley',
-          widthMeters: 4,
-          minZoom: 9,
-          coords: new Int16Array([0, 0, 800, 0]),
-        },
-      ],
-    };
-    const fakeGeom: RealizedSettlementGeometry = {
-      version: 1,
-      style: 'medieval-european',
-      styleIndex: 1,
-      scaleBand: 'town',
-      boundsMeters: [-200, -200, 200, 200],
-      wards: [],
-      groundAreas: [],
-      waterAreas: [],
-      waterLines: [],
-      streets: [],
-      walls: [],
-      fortNodes: [],
-      buildings: [],
-      landmarks: [],
-      labels: [],
-      periUrban,
-    };
-    const cityWorld: WorldState = {
-      ...world2026,
-      settlements: [{ ...s0, realizedGeometry: fakeGeom }],
-    };
+    const cityWorld = periUrbanTownWorld(world2026);
+    const s0 = cityWorld.settlements[0]!;
     const coord = lonLatToTileXY(s0.lon, s0.lat, 12);
     const atlas = buildSdfGlyphAtlas('A');
     const compiled = compileCityTileLayers(

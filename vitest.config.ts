@@ -18,7 +18,7 @@ export default defineConfig({
   },
   test: {
     include: ['packages/*/test/**/*.test.ts'],
-    setupFiles: ['packages/worldgen/test/setup-wasm.ts'],
+    setupFiles: ['packages/worldgen/test/setup-wasm.ts', 'packages/tiles/test/setup-tile-bundle.ts'],
     // A worker loads the generator once and runs its test files one after another on it, instead of
     // loading it afresh for each of ninety files. Test files therefore share module state within a
     // worker: a shared world (helpers/rail-worlds.ts) is only read, and a test that changes a world

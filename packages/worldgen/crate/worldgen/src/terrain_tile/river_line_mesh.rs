@@ -1,5 +1,5 @@
 //! Fold-free extruded GPU line mesh builder and Liang-Barsky tile clipper for continuous tapered
-//! river runs, bit-identical to `packages/tiles/src/river-line-mesh.ts`.
+//! river runs.
 
 pub const RIVER_TILE_EXTENT: f64 = 4096.0;
 pub const RIVER_TILE_BUFFER: f64 = 1024.0;

@@ -10,11 +10,10 @@
 // The time budget for pointing at the map is tested once, in city-tile.test.ts.
 import { describe, expect, it } from 'vitest';
 import { lonLatToTileXY, type WorldState } from '@fantasy-maps/core';
-import { generateWorld, recomputeWorldClimate, rescaleWorldState, rotateWorldState } from '@fantasy-maps/worldgen';
+import { generateWorld, recomputeWorldClimate, rescaleWorldState } from '@fantasy-maps/worldgen';
 import {
   buildNaturalLandmarksGeoJsonSource,
   buildSdfGlyphAtlas,
-  buildTerrainFieldTile,
   createSymbolCollisionTree,
   groupRingsIntoPolygons,
   layoutPointSymbolLayers,
@@ -24,6 +23,7 @@ import {
   SpatialQueryEngine,
   TilePipeline,
 } from '../src/index.js';
+import { terrainFieldTile } from './helpers/wasm-tiles.js';
 
 // Symbol vertices are ten numbers each: [anchorX, anchorY, offsetX, offsetY, u, v, size, halo,
 // priority, category]. A quad is four vertices and six indices.
@@ -241,9 +241,9 @@ describe('pointing at the map', () => {
     expect(hit.biome).toBe('ocean');
   });
 
-  // Guards against lookups cached for the old map being reused after the map is resized,
-  // moved to another climate band and turned, as the studio controls do in place.
-  it('after the map is resized, given a new climate and turned, no dry land is reported as ocean', () => {
+  // Guards against lookups cached for the old map being reused after the map is resized and
+  // moved to another climate band, as the studio controls do in place.
+  it('after the map is resized and given a new climate, no dry land is reported as ocean', () => {
     const world = generateWorld({
       worldSeed: 908626,
       template: 'old-world',
@@ -258,12 +258,10 @@ describe('pointing at the map', () => {
     });
     // Fill the caches for the map as first generated.
     new SpatialQueryEngine(world).queryFeaturesAt(world.settlements[0]!.lon, world.settlements[0]!.lat, 6);
-    buildTerrainFieldTile(world, lonLatToTileXY(world.settlements[0]!.lon, world.settlements[0]!.lat, 5));
+    terrainFieldTile(world, lonLatToTileXY(world.settlements[0]!.lon, world.settlements[0]!.lat, 5));
 
     rescaleWorldState(world, 6600);
     recomputeWorldClimate(world, { climateBand: 'subtropical', temperatureOffsetC: 0 });
-    rotateWorldState(world, 1);
-    rotateWorldState(world, 1);
 
     const spatial = new SpatialQueryEngine(world);
     const { mesh, cells } = world;

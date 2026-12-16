@@ -1,4 +1,4 @@
-//! Port of packages/core/src/terrain-surface/volcanic-relief-profiles.ts.
+//! Relief profiles of each volcano kind: stratovolcano, caldera, shield and rift fissure.
 
 use crate::core::VolcanoKind;
 use std::f64::consts::PI;

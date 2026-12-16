@@ -1,6 +1,5 @@
 //! Fast Rust/Rayon per-tile clipping of pre-triangulated river water & gravel-bar meshes
-//! (`PreTriPoly`) into WebGL2-ready interleaved `PolygonGpuBuffers`, bit-identical to
-//! `packages/tiles/src/river-water-buffer.ts`.
+//! (`PreTriPoly`) into WebGL2-ready interleaved `PolygonGpuBuffers`.
 
 use super::river_triangulate::PreTriPoly;
 

@@ -1,5 +1,5 @@
-//! Interior coastline arc extraction and analytical river/estuary/delta mouth opening clipping,
-//! mirroring `appendInteriorCoastlineArcs` (`group-rings-into-polygons.ts`) and `clipCoastlineMouths`.
+//! Interior coastline arc extraction (no coast drawn along the map edge) and analytical
+//! river/estuary/delta mouth opening clipping.
 
 use super::flat_clip_ring::FlatClipRing;
 use super::voronoi_topo::Pt;

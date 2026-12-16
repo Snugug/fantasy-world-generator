@@ -5,7 +5,6 @@
 // If one fails, fix the code or change the spec first. Do not edit a value to match the output.
 import { describe, expect, it } from 'vitest';
 import {
-  ARCHITECTURAL_STYLES,
   CULTURE_PALETTE,
   CULTURE_PALETTE_RGB,
   CULTURE_STATUSES,
@@ -38,32 +37,24 @@ import {
   SUBDIVISION_TINT_SHIFTS_RGB,
   WORLD_TONES,
   computeBoundsForAspect,
-  computeSettlementTechLevel,
   computeWorldBounds,
-  createDefaultGenerationParams,
   createEmptyWorldCells,
   createEmptyWorldState,
-  createWorldMeta,
-  deriveSubdivisionColorHex,
   getDefaultMapWidthKmForTemplate,
-  getStylesForTone,
   haversineMeters,
   isLivingCulture,
   lonLatToMercatorNormalized,
   resolveInstitutionLabel,
   resolveLandmarkPalimpsestStyle,
   resolveSettlementScaleBand,
-  resolveStyleDefaultWallTopology,
-  validateSettlementInvariants,
   type GeoBounds,
-  type InstitutionKind,
   type Language,
   type MapAspectId,
   type MeshGraph,
   type Religion,
-  type Settlement,
   type SettlementArchitecture,
 } from '../src/index.js';
+import { fixtureWorldMeta } from './fixtures/world-meta.js';
 
 /** Width divided by height of a map sheet as drawn (Web Mercator). */
 function sheetRatio(b: GeoBounds): number {
@@ -106,32 +97,11 @@ describe('map sheet shape, size and position', () => {
     expect(Math.abs(sheetRatio(b) - 4 / 3)).toBeLessThan(0.01);
   });
 
-  it.each([
-    [1, 'letter', 'portrait', 'letter-portrait'],
-    [2, '4:3', 'landscape', '4:3'],
-    [3, 'a4', 'portrait', 'a4-portrait'],
-  ] as const)(
-    '%i quarter turn(s) of a %s sheet leave it %s',
-    (rotationQuarterTurns, formatId, orientation, aspectPreset) => {
-      const params = createDefaultGenerationParams({ formatId, rotationQuarterTurns });
-      expect(params.orientation).toBe(orientation);
-      expect(params.aspectPreset).toBe(aspectPreset);
-    },
-  );
-
-  it('asking for a portrait sheet records one quarter turn', () => {
-    const meta = createWorldMeta(2026, { formatId: 'a4', orientation: 'portrait' });
-    expect(meta.params.rotationQuarterTurns).toBe(1);
-    expect(meta.params.aspectPreset).toBe('a4-portrait');
-  });
-
   it('automatically selects a realistic physical width for every landmass template', () => {
     for (const tpl of LANDMASS_TEMPLATES) {
       const widthKm = getDefaultMapWidthKmForTemplate(tpl);
       expect(widthKm, tpl).toBeGreaterThanOrEqual(MIN_MAP_WIDTH_KM);
       expect(widthKm, tpl).toBeLessThanOrEqual(MAX_MAP_WIDTH_KM);
-      const params = createDefaultGenerationParams({ template: tpl });
-      expect(params.mapWidthKm, tpl).toBe(widthKm);
     }
     expect(getDefaultMapWidthKmForTemplate('pangea')).toBeGreaterThan(
       getDefaultMapWidthKmForTemplate('continents'),
@@ -148,203 +118,6 @@ describe('map sheet shape, size and position', () => {
     expect(getDefaultMapWidthKmForTemplate('high-island')).toBeGreaterThan(
       getDefaultMapWidthKmForTemplate('atoll'),
     );
-    // Explicit override (e.g. saved worlds / rescale tests) still wins over template default.
-    expect(createDefaultGenerationParams({ template: 'atoll', mapWidthKm: 2400 }).mapWidthKm).toBe(2400);
-  });
-});
-
-describe('generation parameters', () => {
-  it('editing the transport settings of one world does not change the defaults of the next', () => {
-    const first = createDefaultGenerationParams();
-    first.transportTech.rail = false;
-    expect(createDefaultGenerationParams().transportTech.rail).toBe(true);
-  });
-
-  it('turning off one transport technology leaves the others at their defaults', () => {
-    const defaults = createDefaultGenerationParams().transportTech;
-    const params = createDefaultGenerationParams({ transportTech: { rail: false } });
-    expect(params.transportTech).toEqual({ ...defaults, rail: false });
-  });
-
-  it('a negative world seed is stored as its unsigned 32-bit value', () => {
-    expect(createWorldMeta(-1).worldSeed).toBe(0xffffffff);
-  });
-
-  it("a world's bounds are a copy, so editing them does not edit the generation parameters", () => {
-    const meta = createWorldMeta(7);
-    meta.bounds.minLon = 999;
-    expect(meta.params.bounds.minLon).not.toBe(999);
-  });
-});
-
-const validCity: Settlement = {
-  id: 1,
-  name: 'Candlehaven',
-  cellId: 42,
-  lon: 12.5,
-  lat: 48.2,
-  polityId: 1,
-  cultureId: 1,
-  religionShares: { 1: 0.7, 2: 0.3 },
-  languageShares: { 1: 0.8, 2: 0.2 },
-  citySeed: 99911,
-  population: 18500,
-  administrativeTier: 'capital',
-  boundaryPolygon: [
-    [12.49, 48.19],
-    [12.51, 48.19],
-    [12.51, 48.21],
-    [12.49, 48.21],
-    [12.49, 48.19],
-  ],
-  physicalForm: {
-    wallTopology: 'ward-walls',
-    terrainFeatures: ['bluffs', 'harbor'],
-    waterFeatures: ['canal', 'artificial-lake'],
-  },
-  economy: {
-    prosperity: 0.78,
-    inequality: 0.52,
-    wealthShares: { destitute: 0.1, poor: 0.35, modest: 0.3, affluent: 0.18, elite: 0.07 },
-    sectors: { 'maritime-trade': 0.4, scholarship: 0.35, administration: 0.25 },
-    production: { grain: 1.2, wool: 0.8, textiles: 0.9 },
-    demand: { grain: 0.9, wool: 0.5, textiles: 0.3 },
-    surplusDeficit: { grain: 0.3, wool: 0.3, textiles: 0.6 },
-    tradeThroughput: 2.4,
-  },
-  institutions: [
-    {
-      id: 'inst-1',
-      domain: 'education',
-      kind: 'library',
-      scale: 'monumental',
-      distribution: 'compound',
-      fortified: true,
-      tag: 'Great Keep Archive',
-      anchoredWardId: 'ward-1',
-      pinned: false,
-    },
-    {
-      id: 'inst-2',
-      domain: 'religious',
-      kind: 'shrine',
-      scale: 'minor',
-      distribution: 'dispersed',
-      fortified: false,
-      pinned: false,
-    },
-  ],
-  wards: [
-    {
-      id: 'ward-1',
-      name: 'High Archive Ward',
-      landUse: 'academic',
-      wealth: 'elite',
-      density: 'moderate',
-      enclosureRank: 2,
-      institutionIds: ['inst-1'],
-      pinned: false,
-    },
-  ],
-  realizedGeometry: null,
-  pinned: false,
-};
-
-const withEconomy = (patch: Partial<Settlement['economy']>): Settlement => ({
-  ...validCity,
-  economy: { ...validCity.economy, ...patch },
-});
-
-describe('settlement rules', () => {
-  it('a settlement that follows every rule has no errors', () => {
-    expect(validateSettlementInvariants(validCity)).toEqual([]);
-  });
-
-  it.each<[string, Settlement, RegExp]>([
-    ['has no people', { ...validCity, population: 0 }, /population/],
-    [
-      'has a boundary that is not a closed ring of at least four points',
-      { ...validCity, boundaryPolygon: validCity.boundaryPolygon.slice(0, 3) },
-      /boundaryPolygon/,
-    ],
-    [
-      'has wealth shares that do not add up to 1',
-      withEconomy({ wealthShares: { destitute: 0.5, poor: 0.5, modest: 0.5, affluent: 0, elite: 0 } }),
-      /wealthShares/,
-    ],
-    ['has religion shares that do not add up to 1', { ...validCity, religionShares: { 1: 0.7, 2: 0.5 } }, /religionShares sum/],
-    ['has negative trade throughput', withEconomy({ tradeThroughput: -0.5 }), /tradeThroughput/],
-    ['produces a negative amount of a good', withEconomy({ production: { grain: -1 }, demand: {}, surplusDeficit: {} }), /production for grain/],
-    ['demands a negative amount of a good', withEconomy({ production: {}, demand: { wool: -0.2 }, surplusDeficit: {} }), /demand for wool/],
-    [
-      'has an institution anchored to a ward it does not have',
-      { ...validCity, institutions: [{ ...validCity.institutions[0]!, anchoredWardId: 'missing-ward' }] },
-      /missing-ward/,
-    ],
-    [
-      'has a ward listing an institution it does not have',
-      { ...validCity, wards: [{ ...validCity.wards[0]!, institutionIds: ['missing-inst'] }] },
-      /missing-inst/,
-    ],
-  ])('a settlement that %s gets exactly one error, naming the problem', (_defect, settlement, problem) => {
-    const errors = validateSettlementInvariants(settlement);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(problem);
-  });
-
-  it('a negative religion share is reported even when the shares add up to 1', () => {
-    const errors = validateSettlementInvariants({ ...validCity, religionShares: { 1: 1.1, 2: -0.1 } });
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(/religion 2/);
-  });
-
-  it('a trade balance must be production minus demand: 2.0 made and 0.5 used cannot leave 0.2', () => {
-    const errors = validateSettlementInvariants(
-      withEconomy({ production: { grain: 2.0 }, demand: { grain: 0.5 }, surplusDeficit: { grain: 0.2 } }),
-    );
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(/expected 1\.5/);
-  });
-
-  it('a settlement with no religion shares yet is valid until religions are required', () => {
-    const unseeded: Settlement = { ...validCity, religionShares: {} };
-    expect(validateSettlementInvariants(unseeded)).toEqual([]);
-    expect(validateSettlementInvariants(unseeded, { requireReligionShares: true })).toHaveLength(1);
-  });
-
-  it('validates languageShares sum, non-negativity, and optional requirement', () => {
-    expect(
-      validateSettlementInvariants({ ...validCity, languageShares: { 1: 0.6, 2: 0.4 } }),
-    ).toEqual([]);
-    const badSum = validateSettlementInvariants({ ...validCity, languageShares: { 1: 0.7, 2: 0.5 } });
-    expect(badSum).toHaveLength(1);
-    expect(badSum[0]).toMatch(/languageShares sum/);
-
-    const negShare = validateSettlementInvariants({ ...validCity, languageShares: { 1: 1.1, 2: -0.1 } });
-    expect(negShare).toHaveLength(1);
-    expect(negShare[0]).toMatch(/language 2/);
-
-    const unseeded: Settlement = { ...validCity, languageShares: {} };
-    expect(validateSettlementInvariants(unseeded)).toEqual([]);
-    expect(validateSettlementInvariants(unseeded, { requireLanguageShares: true })).toHaveLength(1);
-  });
-});
-
-describe('tech level from institutions', () => {
-  const kinds = (...list: InstitutionKind[]) => list.map((kind) => ({ kind }));
-
-  it.each([
-    ['no institutions', kinds(), 'agrarian'],
-    ['only shrines, taverns, arenas and the like', kinds('shrine', 'racecourse', 'arena', 'theater', 'bathhouse', 'plaza', 'tavern', 'inn'), 'agrarian'],
-    // A manufactory alone is craft work, not the rail age.
-    ['a manufactory', kinds('manufactory'), 'craft-guild'],
-    ['a university', kinds('university'), 'scholarly'],
-    ['a university and an arcane spire', kinds('university', 'arcane-spire'), 'arcane'],
-    ['a rail station beside a university and an arcane spire', kinds('university', 'arcane-spire', 'rail-station'), 'industrial'],
-    ['a skyport beside a rail station', kinds('rail-station', 'skyport'), 'aeronautical'],
-    ['a teleportation circle beside a skyport and a rail station', kinds('rail-station', 'skyport', 'teleportation-circle'), 'arcane-nexus'],
-  ] as const)('a settlement with %s is %s: the most advanced institution decides', (_label, institutions, level) => {
-    expect(computeSettlementTechLevel(institutions)).toBe(level);
   });
 });
 
@@ -356,30 +129,6 @@ describe('settlement size bands and default walls', () => {
     [36_000, 'metropolis'],
   ] as const)('%i people make a %s', (population, band) => {
     expect(resolveSettlementScaleBand(population)).toBe(band);
-  });
-
-  it.each(ARCHITECTURAL_STYLES)('a %s village has no walls', (style) => {
-    expect(resolveStyleDefaultWallTopology(style, 'village')).toBe('unwalled');
-  });
-
-  it.each(['maya', 'polynesian', 'hillside-burrow', 'sylvan-canopy', 'naga-amphibious'] as const)(
-    'a %s capital metropolis still has no walls',
-    (style) => {
-      expect(resolveStyleDefaultWallTopology(style, 'metropolis', { administrativeTier: 'capital' })).toBe('unwalled');
-    },
-  );
-
-  it.each([
-    ['town', undefined, 'unwalled'],
-    ['city', 'none', 'unwalled'],
-    ['city', 'capital', 'ward-walls'],
-  ] as const)('a nomadic %s (seat: %s) is %s: only a capital city walls its core', (band, tier, walls) => {
-    expect(resolveStyleDefaultWallTopology('nomadic', band, tier ? { administrativeTier: tier } : {})).toBe(walls);
-  });
-
-  it('a town that is no seat of government is unwalled, and the same town as a local seat is walled', () => {
-    expect(resolveStyleDefaultWallTopology('greco-roman', 'town', { administrativeTier: 'none' })).toBe('unwalled');
-    expect(resolveStyleDefaultWallTopology('greco-roman', 'town', { administrativeTier: 'municipal' })).not.toBe('unwalled');
   });
 });
 
@@ -516,7 +265,7 @@ describe('language ontology, palette, and cell arrays', () => {
     expect(PIN_LANGUAGE).toBe(1 << 6);
     expect(PIN_LANGUAGE & otherPins).toBe(0);
 
-    const state = createEmptyWorldState(createWorldMeta(42), makeTinyMesh(10));
+    const state = createEmptyWorldState(fixtureWorldMeta(42), makeTinyMesh(10));
     expect(state.languages).toEqual([]);
     expect(state.cells.languageId).toBeInstanceOf(Uint16Array);
     expect(state.cells.languageId).toHaveLength(10);
@@ -541,16 +290,9 @@ describe('language ontology, palette, and cell arrays', () => {
 });
 
 describe('world tone, culture palette, architectural palimpsest & cell arrays', () => {
-  it('filters architectural styles cleanly by WorldTone', () => {
+  it('lists the three world tones, high fantasy by default', () => {
     expect(WORLD_TONES).toEqual(['historical', 'low-fantasy', 'high-fantasy']);
     expect(DEFAULT_WORLD_TONE).toBe('high-fantasy');
-    expect(getStylesForTone('historical')).toHaveLength(18);
-    expect(getStylesForTone('low-fantasy')).toHaveLength(23);
-    expect(getStylesForTone('high-fantasy')).toHaveLength(27);
-    expect(getStylesForTone('low-fantasy')).not.toContain('clockwork-automaton');
-    expect(getStylesForTone('low-fantasy')).not.toContain('insectoid-hive');
-    expect(getStylesForTone('low-fantasy')).toContain('subterranean-hold');
-    expect(getStylesForTone('low-fantasy')).toContain('sylvan-canopy');
   });
 
   it('exports 16-slot CULTURE_PALETTE and initializes culture share & substrate cell arrays', () => {
@@ -566,7 +308,7 @@ describe('world tone, culture palette, architectural palimpsest & cell arrays', 
       expect(Math.round(b * 255)).toBe(parseInt(hex.slice(5, 7), 16));
     }
 
-    const state = createEmptyWorldState(createWorldMeta(7), makeTinyMesh(5));
+    const state = createEmptyWorldState(fixtureWorldMeta(7), makeTinyMesh(5));
     expect(state.architecturalSpheres).toEqual([]);
     expect(state.meta.params.worldTone).toBe('high-fantasy');
     expect(state.cells.cultureShareOffsets).toBeInstanceOf(Uint32Array);
@@ -583,30 +325,6 @@ describe('world tone, culture palette, architectural palimpsest & cell arrays', 
     expect(isLivingCulture({ status: 'living' })).toBe(true);
     expect(isLivingCulture({ status: 'subsumed' })).toBe(false);
     expect(isLivingCulture({ status: 'extinct' })).toBe(false);
-  });
-
-  it('validates settlement cultureShares sums and SettlementArchitecture invariants', () => {
-    expect(validateSettlementInvariants({ ...validCity, cultureShares: { 1: 0.7, 2: 0.3 } })).toEqual([]);
-    expect(validateSettlementInvariants({ ...validCity, cultureShares: { 1: 0.5, 2: 0.2 } }).length).toBeGreaterThan(0);
-    expect(validateSettlementInvariants({ ...validCity, cultureShares: {} }, { requireCultureShares: true }).length).toBeGreaterThan(0);
-    expect(
-      validateSettlementInvariants({
-        ...validCity,
-        architecture: { primaryStyle: 'east-asian', substrateStyle: 'greco-roman', layeringMode: 'native' },
-      }).length,
-    ).toBeGreaterThan(0);
-    expect(
-      validateSettlementInvariants({
-        ...validCity,
-        architecture: { primaryStyle: 'east-asian', substrateStyle: 'east-asian', layeringMode: 'conquest-overlay' },
-      }).length,
-    ).toBeGreaterThan(0);
-    expect(
-      validateSettlementInvariants({
-        ...validCity,
-        architecture: { primaryStyle: 'east-asian', substrateStyle: 'greco-roman', layeringMode: 'conquest-overlay' },
-      }),
-    ).toEqual([]);
   });
 
   it('resolves palimpsest landmark styles cleanly across all 5 layering modes', () => {
@@ -649,7 +367,7 @@ describe('world tone, culture palette, architectural palimpsest & cell arrays', 
 
 describe('province and municipality schema, palette, and cell arrays', () => {
   it('allocates provinces, municipalities, municipalityId, Uint16Array pinnedMask, and disjoint PIN_PROVINCE/PIN_MUNICIPALITY', () => {
-    const state = createEmptyWorldState(createWorldMeta(123), makeTinyMesh(12));
+    const state = createEmptyWorldState(fixtureWorldMeta(123), makeTinyMesh(12));
     expect(state.provinces).toEqual([]);
     expect(state.municipalities).toEqual([]);
     expect(state.cells.provinceId).toBeInstanceOf(Uint16Array);
@@ -668,19 +386,8 @@ describe('province and municipality schema, palette, and cell arrays', () => {
     expect(state.cells.pinnedMask[0]).toBe((1 << 7) | (1 << 8));
   });
 
-  it('exports 12-entry POLITY_FILL_PALETTE_RGB and derives distinct tonal hex colors for slots 0..5', () => {
+  it('has a 12-entry country fill palette and one tint shift per subdivision tint', () => {
     expect(POLITY_FILL_PALETTE_RGB).toHaveLength(12);
     expect(SUBDIVISION_TINT_SHIFTS_RGB).toHaveLength(SUBDIVISION_TINT_COUNT);
-    const provColors = Array.from({ length: SUBDIVISION_TINT_COUNT }, (_, t) =>
-      deriveSubdivisionColorHex(1, t, 'province'),
-    );
-    const muniColors = Array.from({ length: SUBDIVISION_TINT_COUNT }, (_, t) =>
-      deriveSubdivisionColorHex(1, t, 'municipality'),
-    );
-    for (const hex of [...provColors, ...muniColors]) {
-      expect(hex).toMatch(/^#[0-9a-f]{6}$/);
-    }
-    expect(new Set(provColors).size).toBe(SUBDIVISION_TINT_COUNT);
-    expect(provColors[0]).toBe(muniColors[0]);
   });
 });

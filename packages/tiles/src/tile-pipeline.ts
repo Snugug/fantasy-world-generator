@@ -22,11 +22,8 @@ export {
 } from './tile-pipeline/tile-pipeline-build-subdivision-vt-bundle.js';
 export { tilePipelineGetTile } from './tile-pipeline/tile-pipeline-get-tile.js';
 export {
-  setStaticVectorTileAccelerator,
   setTileBundleAccelerator,
-  hasStaticVectorTileAccelerator,
-  type StaticVectorTileAccelerator,
   type StaticVectorTileBuffers,
   type TileBundleAccelerator,
   type TileBundleBuffers,
-} from './tile-pipeline/static-vector-accel.js';
+} from './tile-pipeline/tile-bundle-accel.js';

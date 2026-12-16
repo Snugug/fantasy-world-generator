@@ -5,11 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ARCHITECTURAL_LABEL_EXTRA_CHARS,
   ARCHITECTURAL_STYLES,
-  computeQuantizedBoundsMeters,
-  decodeMeterPolyline,
   dequantizeCityMeters,
-  encodeMeterPolyline,
-  encodeMeterRing,
   localMetersToLonLat,
   lonLatToLocalMeters,
   pointInQuantizedPolygon,
@@ -101,6 +97,10 @@ const SQUARE_HOLE: Array<[number, number]> = [
   [30, -30],
 ];
 
+/** A shape as the generator stores it: whole quarter metres in a 16-bit array. */
+const storedMetres = (quarterMetres: number[]) => Int16Array.from(quarterMetres);
+const storedRing = (ring: Array<[number, number]>) => storedMetres(ring.flat().map((m) => m * 4));
+
 describe('city shapes stored as quarter-metre integers', () => {
   it('a stored distance reads back within half a step (0.125 m) of the original', () => {
     const errors: number[] = [];
@@ -117,16 +117,10 @@ describe('city shapes stored as quarter-metre integers', () => {
     expect(quantizeCityMeters(metres)).toBe(stored);
   });
 
-  it('points on the quarter-metre grid survive storing and reading exactly', () => {
-    const line: Array<[number, number]> = [
-      [0, 0],
-      [50.25, -20.5],
-    ];
-    expect(decodeMeterPolyline(encodeMeterPolyline(line))).toEqual(line);
-  });
-
-  it('the bounds of a stored ring are its smallest and largest metres on each axis', () => {
-    expect(computeQuantizedBoundsMeters(encodeMeterRing(SQUARE))).toEqual([-100, -100, 100, 100]);
+  // Shapes are stored by the Rust generator (claims in
+  // packages/worldgen/crate/worldgen/tests/world_settings_claims.rs); the map reads them back here.
+  it('stored quarter-metre integers read back as exact metres', () => {
+    expect(Array.from(storedMetres([0, 0, 201, -82]), dequantizeCityMeters)).toEqual([0, 0, 50.25, -20.5]);
   });
 
   it.each([
@@ -134,8 +128,8 @@ describe('city shapes stored as quarter-metre integers', () => {
     ['inside the hole', 0, 0, false],
     ['outside the outer ring', 150, 0, false],
   ])('a point %s of a courtyard shape is inside: %s', (_where, x, y, inside) => {
-    const outer = encodeMeterRing(SQUARE);
-    const hole = encodeMeterRing(SQUARE_HOLE);
+    const outer = storedRing(SQUARE);
+    const hole = storedRing(SQUARE_HOLE);
     expect(pointInQuantizedPolygon(x, y, outer, [hole])).toBe(inside);
   });
 });

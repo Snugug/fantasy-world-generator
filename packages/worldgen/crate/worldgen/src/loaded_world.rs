@@ -1,14 +1,12 @@
-//! Resident `LoadedWorld` handle kept in WASM memory across terrain tiling, vector tile
-//! compilation, Markov naming, city/rural-site synthesis, and in-place transport completion.
+//! Resident `LoadedWorld` handle kept in WASM memory across tile bundle compilation, Markov
+//! naming, and city/rural-site synthesis.
 
 use crate::core::WorldState;
 use crate::gen::biomes::generate_biomes;
 use crate::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use crate::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
 use crate::gen::routes::GenerateRoutesOpts;
-use crate::gen::settlement_ontology::rebuild_transport_networks::{
-    complete_transport_networks, generate_routes_and_economies,
-};
+use crate::gen::settlement_ontology::rebuild_transport_networks::generate_routes_and_economies;
 use crate::gen::topology::generate_topology::generate_topology;
 use crate::gen::world::remap_world_geometry::initial_world_state;
 use crate::pipeline::{generate_world, GenerateWorldParams};
@@ -23,8 +21,8 @@ fn encode<T: Serialize>(value: &T, what: &str) -> Result<Vec<u8>, String> {
     jsb::to_bytes(value).map_err(|e| format!("{what}: encode: {e}"))
 }
 
-/// A decoded or freshly generated world kept in WASM memory for repeated terrain & vector tile
-/// compilation, per-settlement city synthesis, and in-place transport completion without re-encoding.
+/// A decoded or freshly generated world kept in WASM memory for repeated tile bundle compilation
+/// and per-settlement city synthesis without re-encoding.
 pub struct LoadedWorld {
     pub state: WorldState,
     caches: crate::gen::city::CityCaches,
@@ -245,48 +243,6 @@ impl LoadedWorld {
         out.extend_from_slice(&rw_bytes);
         out.extend_from_slice(&rl_bytes);
         out
-    }
-
-    /// Rasterizes a `260×260` RGBA32F terrain field tile (`[elev, precip, temp, isLand]`) in Rust.
-    pub fn build_terrain_field_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<f32> {
-        let cache = self.terrain_tile.get_or_insert_with(|| crate::terrain_tile::TerrainTileCache::build(&self.state));
-        crate::terrain_tile::build_terrain_field_tile(&self.state, cache, z, x, y)
-    }
-
-    /// Pre-triangulates all river water polygons in parallel and returns an 8-byte-aligned LE buffer.
-    pub fn pre_triangulate_rivers(&self) -> Vec<u8> {
-        crate::terrain_tile::pre_triangulate_rivers_binary(&self.state)
-    }
-
-    /// Clips pre-triangulated river water & gravel-bar polygons for tile `(z, x, y)` in Rust/Rayon.
-    pub fn compile_river_water_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        let polys = self
-            .pre_tri_rivers
-            .get_or_insert_with(|| crate::terrain_tile::pre_triangulate_rivers(&self.state));
-        crate::terrain_tile::compile_river_water_tile_binary(polys, z, x, y)
-    }
-
-    /// Clips & extrudes tapered river centerlines for tile `(z, x, y)` directly in Rust/Rayon.
-    pub fn compile_river_lines_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        let lines = self
-            .pre_river_lines
-            .get_or_insert_with(|| crate::terrain_tile::preproject_river_lines(&self.state));
-        crate::terrain_tile::compile_river_lines_tile_binary(lines, z, x, y)
-    }
-
-    /// Compiles all 8 static map vector layers (`map-ocean`, `landmass`, `lakes`, `biomes`,
-    /// `polities`, `coastlines`, `borders`, `map-frame`) for tile `(z, x, y)` directly in Rust/Rayon.
-    pub fn compile_static_vector_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        let cache = self
-            .static_vector_tiles
-            .get_or_insert_with(|| crate::vector_tile::StaticVectorTileCache::build(&self.state));
-        cache.compile_tile_binary(z, x, y)
-    }
-
-    /// Completes transport networks in place on the resident world and returns its JSB bytes.
-    pub fn complete_transport_networks_jsb(&mut self) -> Result<Vec<u8>, String> {
-        complete_transport_networks(&mut self.state);
-        encode(&self.state, "world")
     }
 
     /// Generates a Markov word using the resident world's `namebase_id` (avoids serializing the Namebase).

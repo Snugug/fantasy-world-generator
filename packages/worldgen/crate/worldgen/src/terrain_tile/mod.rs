@@ -15,4 +15,4 @@ pub use cache::TerrainTileCache;
 pub use render::build_terrain_field_tile;
 pub use river_line_tile::{compile_river_lines_tile_binary, preproject_river_lines, PreprojectedRiverLine};
 pub use river_tile_clip::compile_river_water_tile_binary;
-pub use river_triangulate::{pre_triangulate_rivers, pre_triangulate_rivers_binary, PreTriPoly};
+pub use river_triangulate::{pre_triangulate_rivers, PreTriPoly};

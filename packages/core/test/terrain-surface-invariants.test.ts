@@ -6,24 +6,20 @@ import {
   COASTAL_SHELF_FLOOR_SHARE,
   COASTAL_SHELF_FLOOR_SPAN,
   COASTAL_SHELF_START_SHARE,
-  collectTileWaterfallEscarpments,
   computeGroundField,
-  createWorldMeta,
   evaluateWaterfallEscarpmentDelta,
+  getWorldWaterfallEscarpments,
   smoothGroundElevation,
   type Waterfall,
   type WorldState,
 } from '../src/index.js';
+import { fixtureWorldMeta } from './fixtures/world-meta.js';
 
-function makeGridWorldWithWaterfall(
-  elevAt: (ix: number, iy: number) => number,
-  wfOverrides: Partial<Waterfall> = {},
-): { state: WorldState; wf: Waterfall; centerCell: number; mPerDegLat: number; mPerDegLon: number } {
+/** A 5×5 grid of cells 0.08° apart around (12°E, 45°N), each joined to its eight neighbours. */
+function gridMesh(elevAt: (ix: number, iy: number) => number) {
   const nx = 5;
   const ny = 5;
   const cellCount = nx * ny;
-  const centerLon = 12.0;
-  const centerLat = 45.0;
   const stepDeg = 0.08; // ~6-9 km cell spacing
   const cellLon = new Float32Array(cellCount);
   const cellLat = new Float32Array(cellCount);
@@ -34,8 +30,8 @@ function makeGridWorldWithWaterfall(
   for (let iy = 0; iy < ny; iy++) {
     for (let ix = 0; ix < nx; ix++) {
       const id = iy * nx + ix;
-      cellLon[id] = centerLon + (ix - 2) * stepDeg;
-      cellLat[id] = centerLat + (iy - 2) * stepDeg;
+      cellLon[id] = 12.0 + (ix - 2) * stepDeg;
+      cellLat[id] = 45.0 + (iy - 2) * stepDeg;
       elevationMeters[id] = elevAt(ix, iy);
       offsets[id] = neighborIds.length;
       for (let dy = -1; dy <= 1; dy++) {
@@ -51,6 +47,16 @@ function makeGridWorldWithWaterfall(
     }
   }
   offsets[cellCount] = neighborIds.length;
+  return { cellCount, cellLon, cellLat, elevationMeters, offsets, neighborIds };
+}
+
+function makeGridWorldWithWaterfall(
+  elevAt: (ix: number, iy: number) => number,
+  wfOverrides: Partial<Waterfall> = {},
+): { state: WorldState; wf: Waterfall; centerCell: number; mPerDegLat: number; mPerDegLon: number } {
+  const centerLon = 12.0;
+  const centerLat = 45.0;
+  const { cellCount, cellLon, cellLat, elevationMeters, offsets, neighborIds } = gridMesh(elevAt);
 
   const wf: Waterfall = {
     id: 7,
@@ -67,7 +73,7 @@ function makeGridWorldWithWaterfall(
     blocksNavigation: true,
     ...wfOverrides,
   };
-  const meta = createWorldMeta(2026);
+  const meta = fixtureWorldMeta(2026);
   const mPerDegLat = (meta.planetRadiusMeters * Math.PI) / 180;
   const mPerDegLon = mPerDegLat * Math.cos((wf.lat * Math.PI) / 180);
   const state = {
@@ -87,6 +93,25 @@ function makeGridWorldWithWaterfall(
     waterfalls: [wf],
   } as unknown as WorldState;
   return { state, wf, centerCell: 12, mPerDegLat, mPerDegLon };
+}
+
+/** Across the gorge at `lon`: never a raised mound, and untouched beyond `latGuardM` metres. */
+function expectNoLateralMound(
+  escarpments: ReturnType<typeof getWorldWaterfallEscarpments>,
+  lon: number,
+  centerLat: number,
+  latGuardM: number,
+  mPerDegLat: number,
+  s: number,
+): void {
+  for (const tM of [-320, -latGuardM - 1, -40, 40, latGuardM + 1, 320]) {
+    const lat = centerLat + tM / mPerDegLat;
+    const dt = evaluateWaterfallEscarpmentDelta(escarpments, lon, lat);
+    expect(dt, `positive delta at (s=${s}, t=${tM}): ${dt}`).toBeLessThanOrEqual(0.01);
+    if (Math.abs(tM) > latGuardM) {
+      expect(dt, `lateral spill beyond ${latGuardM}m at (s=${s}, t=${tM})`).toBe(0);
+    }
+  }
 }
 
 describe('terrain-surface coastal-shelf & waterfall escarpment invariants', () => {
@@ -121,9 +146,9 @@ describe('terrain-surface coastal-shelf & waterfall escarpment invariants', () =
       kind: 'plunge',
       blocksNavigation: true,
     };
-    const meta = createWorldMeta(2026);
+    const meta = fixtureWorldMeta(2026);
     const state = { meta, waterfalls: [wf] } as unknown as WorldState;
-    const escarpments = collectTileWaterfallEscarpments(state, 11.9, 12.1, 44.9, 45.1);
+    const escarpments = getWorldWaterfallEscarpments(state).filter((rec) => rec.active);
     expect(escarpments).toHaveLength(1);
     const rec = escarpments[0]!;
     expect(rec.latHalfW).toBeLessThanOrEqual(220);
@@ -160,14 +185,7 @@ describe('terrain-surface coastal-shelf & waterfall escarpment invariants', () =
       }
       prevH = h;
 
-      for (const tM of [-320, -latGuardM - 1, -40, 40, latGuardM + 1, 320]) {
-        const lat = wf.lat + tM / mPerDegLat;
-        const dt = evaluateWaterfallEscarpmentDelta(escarpments, lon, lat);
-        expect(dt, `positive delta at (s=${s}, t=${tM}): ${dt}`).toBeLessThanOrEqual(0.01);
-        if (Math.abs(tM) > latGuardM) {
-          expect(dt, `lateral spill beyond ${latGuardM}m at (s=${s}, t=${tM})`).toBe(0);
-        }
-      }
+      expectNoLateralMound(escarpments, lon, wf.lat, latGuardM, mPerDegLat, s);
     }
     expect(firstH - lastH).toBeGreaterThan(wf.dropMeters);
 
@@ -198,7 +216,7 @@ describe('terrain-surface coastal-shelf & waterfall escarpment invariants', () =
         widthMeters,
       });
       const ground = computeGroundField(state);
-      const escarpments = collectTileWaterfallEscarpments(state, 11.9, 12.1, 44.9, 45.1, ground);
+      const escarpments = getWorldWaterfallEscarpments(state, ground).filter((rec) => rec.active);
       expect(escarpments.length).toBeGreaterThanOrEqual(1);
       const rec = escarpments[0]!;
       const latGuardM = Math.max(widthMeters * 2.5, 260);

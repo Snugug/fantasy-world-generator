@@ -1,4 +1,4 @@
-// `computeGroundField`, `GroundCandidates`, `groundCandidates`, `getGroundCandidatesTable`, `groundCandidatesOf`, `filterGroundCandidatesForBox` and what goes with them.
+// `computeGroundField`, `GroundCandidates`, `groundCandidates`, `getGroundCandidatesTable`, `groundCandidatesOf` and what goes with them.
 import type { WorldState } from '../world-state.js';
 import {
   computeCellElevationGradients,
@@ -103,53 +103,6 @@ export function groundCandidatesOf(
   return list;
 }
 
-/**
- * Exact subset of `candidates` whose reach disks intersect `[minLon, maxLon] x [minLat, maxLat]`,
- * preserving summation order so floating-point results remain identical.
- */
-export function filterGroundCandidatesForBox(
-  cands: GroundCandidates,
-  minLon: number,
-  maxLon: number,
-  minLat: number,
-  maxLat: number,
-): GroundCandidates {
-  const len = cands.count;
-  const src = cands.data;
-  let kept = 0;
-  const keepIdx = new Int32Array(len);
-  for (let k = 0; k < len; k++) {
-    const base = k * GROUND_CAND_STRIDE;
-    const cx = src[base + 1]!;
-    const cy = src[base + 2]!;
-    const R = src[base + 3]!;
-    const bx = cx < minLon ? minLon : cx > maxLon ? maxLon : cx;
-    const by = cy < minLat ? minLat : cy > maxLat ? maxLat : cy;
-    const dx = cx - bx;
-    const dy = cy - by;
-    if (dx * dx + dy * dy <= R * R * 1.000001) {
-      keepIdx[kept++] = k;
-    }
-  }
-  if (kept === len) return cands;
-  const ids = new Int32Array(kept);
-  const data = new Float32Array(kept * GROUND_CAND_STRIDE);
-  for (let i = 0; i < kept; i++) {
-    const k = keepIdx[i]!;
-    ids[i] = cands.ids[k]!;
-    const sBase = k * GROUND_CAND_STRIDE;
-    const dBase = i * GROUND_CAND_STRIDE;
-    data[dBase] = src[sBase]!;
-    data[dBase + 1] = src[sBase + 1]!;
-    data[dBase + 2] = src[sBase + 2]!;
-    data[dBase + 3] = src[sBase + 3]!;
-    data[dBase + 4] = src[sBase + 4]!;
-    data[dBase + 5] = src[sBase + 5]!;
-    data[dBase + 6] = src[sBase + 6]!;
-  }
-  return { ids, count: kept, data };
-}
-
 export const COASTAL_SHELF_START_SHARE = 0.12;
 export const COASTAL_SHELF_FLOOR_SHARE = 0.36;
 export const COASTAL_SHELF_FLOOR_SPAN = 0.64;
@@ -157,8 +110,8 @@ export const COASTAL_SHELF_BLEND_SPAN = 0.08;
 
 /**
  * Shared coastal-shelf elevation adjustment keeping land above sea level where nearby cells are
- * mostly land. Used identically by both `smoothGroundElevationWithCandidates` and the high-zoom
- * convexity fast path in `buildTerrainFieldTile` so `z13.9 -> z14.0` has zero elevation jump.
+ * mostly land. Used by `smoothGroundElevationWithCandidates`; the terrain tiles use the same rule in
+ * Rust (core/terrain_surface/ground_candidates_of.rs), so hover and tiles agree near coasts.
  */
 export function applyCoastalShelfElevation(
   raw: number,

@@ -158,14 +158,6 @@ export function buildPolityRealmLabels(state: WorldState): GeoJSON.Feature[] {
 }
 
 export interface WorldGeoJsonCollections {
-  'map-ocean': GeoJSON.FeatureCollection;
-  landmass: GeoJSON.FeatureCollection;
-  coastlines: GeoJSON.FeatureCollection;
-  lakes: GeoJSON.FeatureCollection;
-  biomes: GeoJSON.FeatureCollection;
-  polities: GeoJSON.FeatureCollection;
-  borders: GeoJSON.FeatureCollection;
-  rivers: GeoJSON.FeatureCollection;
   waterfalls: GeoJSON.FeatureCollection;
   'waterfall-labels': GeoJSON.FeatureCollection;
   routes: GeoJSON.FeatureCollection;
@@ -173,7 +165,6 @@ export interface WorldGeoJsonCollections {
   'rail-services': GeoJSON.FeatureCollection;
   airships: GeoJSON.FeatureCollection;
   teleportation: GeoJSON.FeatureCollection;
-  'map-frame': GeoJSON.FeatureCollection;
   'country-labels': GeoJSON.FeatureCollection;
   'city-labels': GeoJSON.FeatureCollection;
   'mines-quarries': GeoJSON.FeatureCollection;

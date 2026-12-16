@@ -1,8 +1,5 @@
 import {
-  createEmptyWorldCells,
-  createWorldMeta,
   haversineMeters,
-  type MeshGraph,
   type Route,
   type Settlement,
   type WorldState,
@@ -16,52 +13,13 @@ import {
 } from '../src/index.js';
 import { detectStationBufferStops } from '../src/city-tile/station-buffer-stops.js';
 import { compileStationTrackwork } from '../src/city-tile/station-trackwork.js';
+import { fixtureWorldMeta } from '../../core/test/fixtures/world-meta.js';
+import { plainTown, railOnlyWorld } from './helpers/minimal-rail-world.js';
 
 function makeRailWorldForParity(): WorldState {
-  const meta = createWorldMeta(99, { targetCellCount: 16 });
-  const mesh: MeshGraph = {
-    cellCount: 0,
-    vertexCount: 0,
-    cellLon: new Float32Array(0),
-    cellLat: new Float32Array(0),
-    vertexLon: new Float32Array(0),
-    vertexLat: new Float32Array(0),
-    cellVertexOffsets: new Uint32Array([0]),
-    cellVertexIds: new Uint32Array(0),
-    cellNeighborOffsets: new Uint32Array([0]),
-    cellNeighborIds: new Uint32Array(0),
-    cellBoundaryFlags: new Uint8Array(0),
-  };
-  const mkSett = (id: number, lon: number, pop: number, tier: Settlement['administrativeTier']): Settlement => ({
-    id,
-    name: `T${id}`,
-    cellId: id,
-    lon,
-    lat: 40,
-    polityId: 1,
-    cultureId: 1,
-    administrativeTier: tier,
-    population: pop,
-    citySeed: id * 13,
-    religionShares: {},
-    languageShares: {},
-    boundaryPolygon: [],
-    physicalForm: { terrainFeatures: [], waterFeatures: [], wallTopology: 'unwalled' },
-    economy: {
-      prosperity: 0.6,
-      inequality: 0.3,
-      wealthShares: { destitute: 0.1, poor: 0.35, modest: 0.35, affluent: 0.15, elite: 0.05 },
-      sectors: { 'crop-farming': 1 },
-      production: {},
-      demand: {},
-      surplusDeficit: {},
-      tradeThroughput: 100,
-    },
-    institutions: [],
-    wards: [],
-    realizedGeometry: null,
-    pinned: false,
-  });
+  const meta = fixtureWorldMeta(99, { targetCellCount: 16 });
+  const mkSett = (id: number, lon: number, pop: number, tier: Settlement['administrativeTier']): Settlement =>
+    plainTown({ id, name: `T${id}`, citySeed: id * 13, lon }, pop, tier);
 
   const s1 = mkSett(1, 0.0, 40_000, 'capital');
   const s2 = mkSett(2, 0.45, 1_200, 'none');
@@ -102,31 +60,11 @@ function makeRailWorldForParity(): WorldState {
     pinned: false,
   };
 
-  return {
-    meta,
-    mesh,
-    cells: createEmptyWorldCells(0),
-    waterbodies: [],
-    landmassPolygons: [],
-    rivers: [],
-    cultures: [],
-    languages: [],
-    religions: [],
-    namebases: [],
-    polities: [],
-    provinces: [],
-    municipalities: [],
-    settlements: [s1, s2, s3],
-    routes: [branch, mainline],
-    railServices: [
-      { id: 1, kind: 'passenger', routeIds: [10], stationIds: [1, 2], trainsPerDay: 4 },
-      { id: 2, kind: 'passenger', pattern: 'express', routeIds: [20], stationIds: [1, 3], trainsPerDay: 22 },
-      { id: 3, kind: 'goods', routeIds: [20], stationIds: [1, 3], trainsPerDay: 14 },
-    ],
-    tectonicPlates: [],
-    tectonicBoundaries: [],
-    volcanoes: [],
-  };
+  return railOnlyWorld(meta, [s1, s2, s3], [branch, mainline], [
+    { id: 1, kind: 'passenger', routeIds: [10], stationIds: [1, 2], trainsPerDay: 4 },
+    { id: 2, kind: 'passenger', pattern: 'express', routeIds: [20], stationIds: [1, 3], trainsPerDay: 22 },
+    { id: 3, kind: 'goods', routeIds: [20], stationIds: [1, 3], trainsPerDay: 14 },
+  ]);
 }
 
 describe('systemic rail junction tile invariants', () => {

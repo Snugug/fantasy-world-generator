@@ -45,16 +45,10 @@ export {
 } from './init-wasm.js';
 export type {
   WasmLineGpuBuffers,
-  WasmPreTriangulatedRiverPoly,
-  WasmRiverWaterTileBuffers,
   WasmStaticVectorTileBuffers,
   WasmTileBundleBuffers,
 } from './river-triangulate-decode.js';
 export {
-  buildTerrainFieldTileWasm,
-  compileRiverLinesTileWasm,
-  compileRiverWaterTileWasm,
-  compileStaticVectorTileWasm,
   compileTileBundleWasm,
   decodeWorldFromJsb,
   getCachedWorldJsbBytes,
@@ -63,7 +57,6 @@ export {
   hasDeferredHeavyGeometry,
   hasResidentWorldHandle,
   hydrateDeferredWorldGeometry,
-  preTriangulateRiversWasm,
   registerWorldJsbBytes,
   releaseWorld,
   type DeferredRiverCounts,
@@ -182,20 +175,8 @@ export async function generateWorldAsync(
 
 /** Completes transport networks (changes `state` in place). */
 export function completeTransportNetworks(state: WorldState): void {
-  const handle = handles.get(state);
-  const bytes = handle
-    ? handle.complete_transport_networks()
-    : getWasm().complete_transport_networks(getWorldJsbBytes(state));
-  const next = decodeJsb(bytes) as WorldState;
-  if (handle) {
-    const t = state as unknown as Record<string, unknown>;
-    const n = next as unknown as Record<string, unknown>;
-    for (const k of Object.keys(t)) if (!(k in n)) delete t[k];
-    for (const k of Object.keys(n)) t[k] = n[k];
-    worldJsbBytes.set(state, bytes);
-  } else {
-    replaceInPlace(state, next, bytes);
-  }
+  const bytes = getWasm().complete_transport_networks(getWorldJsbBytes(state));
+  replaceInPlace(state, decodeJsb(bytes) as WorldState, bytes);
 }
 
 /** Completes transport networks directly from JSB bytes (zero JS decode/encode on transport worker). */
@@ -215,12 +196,6 @@ export function recomputeWorldClimate(
   options: { climateBand: ClimateBandId; temperatureOffsetC: number },
 ): WorldState {
   const bytes = getWasm().recompute_world_climate(getWorldJsbBytes(state), encodeJsb(options));
-  return replaceInPlace(state, decodeJsb(bytes) as WorldState, bytes);
-}
-
-/** Rotates a world by quarter turns clockwise (changes `state` in place and returns it). */
-export function rotateWorldState(state: WorldState, quarterTurnsCw: 0 | 1 | 2 | 3): WorldState {
-  const bytes = getWasm().rotate_world_state(getWorldJsbBytes(state), quarterTurnsCw);
   return replaceInPlace(state, decodeJsb(bytes) as WorldState, bytes);
 }
 

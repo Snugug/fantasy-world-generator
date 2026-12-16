@@ -1,37 +1,23 @@
 // `WorldMeta`, `MeshGraph`, `WorldCells`, `Waterbody`, `WorldState`, `RailService` and what goes with them.
-import { EARTH_RADIUS_METERS, type GeoBounds } from '../geo.js';
-import {
-  type ArchitecturalSphere,
-  type Culture,
-  DEFAULT_WORLD_TONE,
-  type Language,
-  type Municipality,
-  type Namebase,
-  type Polity,
-  type Province,
-  type Religion,
-  type River,
-  type Route,
-  type Settlement,
-  type Waterfall,
+import type { GeoBounds } from '../geo.js';
+import type {
+  ArchitecturalSphere,
+  Culture,
+  Language,
+  Municipality,
+  Namebase,
+  Polity,
+  Province,
+  Religion,
+  River,
+  Route,
+  Settlement,
+  Waterfall,
 } from '../ontology.js';
 import type { RailServiceKind } from '../rail-stations.js';
 import type { RuralSite } from '../rural-economy.js';
 import type { TectonicBoundary, TectonicPlate, Volcano } from '../tectonics.js';
-import {
-  computeWorldBounds,
-  decomposeAspectId,
-  DEFAULT_TARGET_CELL_COUNT,
-  DEFAULT_TRANSPORT_TECH,
-  type LandmassTemplate,
-  type MapAspectId,
-  type MapFormatId,
-  type MapOrientation,
-  resolveAspectId,
-  type WorldGenerationOverrides,
-  type WorldGenerationParams,
-} from './compute-world-bounds.js';
-import { getDefaultMapWidthKmForTemplate } from './template-map-width.js';
+import type { WorldGenerationParams } from './compute-world-bounds.js';
 
 export interface WorldMeta {
   worldSeed: number;
@@ -199,88 +185,4 @@ export interface RailThroughPortion {
   junctionId: number;
   /** Trains a day each way, of the main-line service's, carrying a through carriage for the branch. */
   trainsPerDay: number;
-}
-
-export const GENERATOR_VERSION = '0.1.0';
-
-export function createDefaultGenerationParams(
-  overrides: WorldGenerationOverrides = {},
-  planetRadiusMeters: number = EARTH_RADIUS_METERS,
-): WorldGenerationParams {
-  let formatId: MapFormatId = overrides.formatId ?? '16:9';
-  let orientation: MapOrientation = overrides.orientation ?? 'landscape';
-  let aspectPreset: MapAspectId;
-
-  if (overrides.aspectPreset && !overrides.formatId && !overrides.orientation) {
-    aspectPreset = overrides.aspectPreset;
-    const decomposed = decomposeAspectId(aspectPreset);
-    formatId = decomposed.format;
-    orientation = decomposed.orientation;
-  } else if (overrides.formatId || overrides.orientation) {
-    aspectPreset = overrides.aspectPreset ?? resolveAspectId(formatId, orientation);
-  } else {
-    aspectPreset = overrides.aspectPreset ?? '16:9';
-  }
-
-  let rotationQuarterTurns: 0 | 1 | 2 | 3;
-  if (overrides.rotationQuarterTurns !== undefined) {
-    rotationQuarterTurns = (((overrides.rotationQuarterTurns % 4) + 4) % 4) as 0 | 1 | 2 | 3;
-    orientation = rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
-    aspectPreset = resolveAspectId(formatId, orientation);
-  } else {
-    rotationQuarterTurns = orientation === 'portrait' ? 1 : 0;
-  }
-
-  const template: LandmassTemplate = overrides.template ?? 'continents';
-  const mapWidthKm = overrides.mapWidthKm ?? getDefaultMapWidthKmForTemplate(template);
-  const climateBand = overrides.climateBand ?? 'temperate';
-  const temperatureOffsetC = overrides.temperatureOffsetC ?? 0;
-
-  const computedBounds =
-    overrides.bounds !== undefined
-      ? { ...overrides.bounds }
-      : computeWorldBounds({
-          aspect: aspectPreset,
-          mapWidthKm,
-          climateBand,
-          planetRadiusMeters,
-        });
-
-  return {
-    targetCellCount: DEFAULT_TARGET_CELL_COUNT,
-    template,
-    polityCount: 8,
-    settlementCount: 'auto',
-    seaLevelOffsetMeters: 0,
-    rainfallMultiplier: 1.0,
-    ...overrides,
-    worldTone: overrides.worldTone ?? DEFAULT_WORLD_TONE,
-    transportTech: {
-      ...DEFAULT_TRANSPORT_TECH,
-      ...overrides.transportTech,
-    },
-    aspectPreset,
-    formatId,
-    orientation,
-    rotationQuarterTurns,
-    mapWidthKm,
-    climateBand,
-    temperatureOffsetC,
-    bounds: computedBounds,
-  };
-}
-
-export function createWorldMeta(
-  worldSeed: number,
-  overrides: WorldGenerationOverrides = {},
-  planetRadiusMeters: number = EARTH_RADIUS_METERS,
-): WorldMeta {
-  const params = createDefaultGenerationParams(overrides, planetRadiusMeters);
-  return {
-    worldSeed: worldSeed >>> 0,
-    generatorVersion: GENERATOR_VERSION,
-    planetRadiusMeters,
-    bounds: { ...params.bounds },
-    params,
-  };
 }

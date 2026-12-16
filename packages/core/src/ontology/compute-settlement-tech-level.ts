@@ -1,4 +1,4 @@
-// `Polity`, `deriveSubdivisionColorHex`, `Province`, `Municipality`, `AdministrativeTier`, `InstitutionDomain` and what goes with them.
+// `Polity`, `Province`, `Municipality`, `AdministrativeTier`, `InstitutionDomain` and what goes with them.
 import type { PolityRegime, PolitySovereignty } from './historical-architectural-styles.js';
 
 export interface Polity {
@@ -34,7 +34,7 @@ export const POLITY_FILL_PALETTE_RGB: readonly (readonly [number, number, number
 
 export const SUBDIVISION_TINT_COUNT = 6;
 
-/** Exact 6-slot RGB shifts shared between `deriveSubdivisionColorHex` and WebGL `subdivisionColor`. */
+/** Exact 6-slot RGB shifts of the WebGL `subdivisionColor`. */
 export const SUBDIVISION_TINT_SHIFTS_RGB: readonly (readonly [number, number, number])[] = [
   [0.0, 0.0, 0.0],
   [0.14, 0.11, 0.04],
@@ -43,26 +43,6 @@ export const SUBDIVISION_TINT_SHIFTS_RGB: readonly (readonly [number, number, nu
   [-0.08, -0.13, -0.15],
   [0.16, 0.16, 0.12],
 ] as const;
-
-export function deriveSubdivisionColorHex(
-  polityId: number,
-  tintIndex: number,
-  tier: 'province' | 'municipality',
-): string {
-  const n = POLITY_FILL_PALETTE_RGB.length;
-  const baseIdx = ((Math.floor(polityId) % n) + n) % n;
-  const base = POLITY_FILL_PALETTE_RGB[baseIdx]!;
-  const slot =
-    ((Math.floor(tintIndex) % SUBDIVISION_TINT_COUNT) + SUBDIVISION_TINT_COUNT) %
-    SUBDIVISION_TINT_COUNT;
-  const shift = SUBDIVISION_TINT_SHIFTS_RGB[slot]!;
-  const amp = tier === 'municipality' ? 0.75 : 1.0;
-  const toByte = (v: number): string =>
-    Math.round(Math.max(0.04, Math.min(0.98, v)) * 255)
-      .toString(16)
-      .padStart(2, '0');
-  return `#${toByte(base[0] + shift[0] * amp)}${toByte(base[1] + shift[1] * amp)}${toByte(base[2] + shift[2] * amp)}`;
-}
 
 export interface Province {
   /** 1-indexed unique province ID (0 = unclaimed / no province). */
@@ -200,52 +180,6 @@ export const SETTLEMENT_TECH_LEVELS = [
 ] as const;
 
 export type SettlementTechLevel = (typeof SETTLEMENT_TECH_LEVELS)[number];
-
-const SCHOLARLY_TECH_KINDS: ReadonlySet<InstitutionKind> = new Set<InstitutionKind>([
-  'university',
-  'academy',
-  'observatory',
-  'archive',
-]);
-
-const CRAFT_GUILD_TECH_KINDS: ReadonlySet<InstitutionKind> = new Set<InstitutionKind>([
-  'guildhall',
-  'manufactory',
-  'mint',
-  'bank',
-  'naval-yard',
-  'waterworks',
-  'courthouse',
-  'chancellery',
-  'caravanserai',
-]);
-
-/** Derives a settlement's technological/magical capability tier from its present institutions. */
-export function computeSettlementTechLevel(
-  institutions: readonly Pick<Institution, 'kind'>[],
-): SettlementTechLevel {
-  let hasSkyport = false;
-  let hasRail = false;
-  let hasArcaneSpire = false;
-  let hasScholarly = false;
-  let hasCraftGuild = false;
-
-  for (const inst of institutions) {
-    if (inst.kind === 'teleportation-circle') return 'arcane-nexus';
-    if (inst.kind === 'skyport') hasSkyport = true;
-    else if (inst.kind === 'rail-station') hasRail = true;
-    else if (inst.kind === 'arcane-spire') hasArcaneSpire = true;
-    else if (SCHOLARLY_TECH_KINDS.has(inst.kind)) hasScholarly = true;
-    else if (CRAFT_GUILD_TECH_KINDS.has(inst.kind)) hasCraftGuild = true;
-  }
-
-  if (hasSkyport) return 'aeronautical';
-  if (hasRail) return 'industrial';
-  if (hasArcaneSpire) return 'arcane';
-  if (hasScholarly) return 'scholarly';
-  if (hasCraftGuild) return 'craft-guild';
-  return 'agrarian';
-}
 
 export type InstitutionScale = 'minor' | 'standard' | 'major' | 'monumental';
 

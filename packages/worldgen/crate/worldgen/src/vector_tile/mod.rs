@@ -2,8 +2,8 @@
 //! - Polygons (5): `map-ocean`, `landmass`, `lakes`, `biomes`, `polities`
 //! - Lines (3): `coastlines`, `borders`, `map-frame`
 //!
-//! Replaces JS `buildVoronoiTopology`, `extractSmoothedRegionGraph`, `clipCoastlineMouths`,
-//! 8× `geojson-vt` index builds, and per-tile JS `triangulateVtPolygons` / `extrudeVtLines`.
+//! Builds the Voronoi topology, smoothed region graphs and mouth-clipped coastlines once per world,
+//! then clips, triangulates and extrudes them per tile.
 
 mod coastlines;
 mod flat_clip_ring;

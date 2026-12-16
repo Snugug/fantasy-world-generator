@@ -9,10 +9,6 @@ import earcutJs from 'earcut';
 import { performance } from 'node:perf_hooks';
 import { describe, expect, it } from 'vitest';
 import {
-  buildTerrainFieldTileWasm,
-  compileRiverLinesTileWasm,
-  compileRiverWaterTileWasm,
-  compileStaticVectorTileWasm,
   compileTileBundleWasm,
   earcutWasm,
   generateWorld,
@@ -20,21 +16,8 @@ import {
   hasDeferredHeavyGeometry,
   hydrateDeferredWorldGeometry,
   initWorldgen,
-  preTriangulateRiversWasm,
 } from '@fantasy-maps/worldgen';
-import {
-  buildSdfGlyphAtlas,
-  compileRiverLinesTile,
-  compileRiverWaterTile,
-  getPreTriangulatedRivers,
-  setEarcutAccelerator,
-  setRiverLineTileAccelerator,
-  setRiverTriangulateAccelerator,
-  setRiverWaterTileAccelerator,
-  setStaticVectorTileAccelerator,
-  setTileBundleAccelerator,
-  TilePipeline,
-} from '../src/index.js';
+import { buildSdfGlyphAtlas, setEarcutAccelerator, TilePipeline } from '../src/index.js';
 
 function triArea(coords: ArrayLike<number>, indices: ArrayLike<number>): number {
   let sum = 0;
@@ -175,146 +158,8 @@ describe('WASM earcut and TilePipeline performance ratchet', () => {
     expect(tilesMs / refMs).toBeLessThan(260);
     expect(pipeInitMs + tilesMs).toBeLessThan(6000);
 
-    // Verify WASM `preTriangulateRiversWasm` matches JS `getPreTriangulatedRivers` bit-for-bit on bbox & area.
-    setRiverTriangulateAccelerator(null);
-    const jsPolys = getPreTriangulatedRivers(state);
-    const wasmPolys = preTriangulateRiversWasm(state);
-    expect(wasmPolys).not.toBeNull();
-    expect(wasmPolys!.length).toBe(jsPolys.length);
-    const waterTriArea = (tris: Float64Array): number => {
-      let a = 0;
-      for (let i = 0; i < tris.length; i += 9) {
-        a +=
-          Math.abs(
-            (tris[i + 3]! - tris[i]!) * (tris[i + 7]! - tris[i + 1]!) -
-              (tris[i + 4]! - tris[i + 1]!) * (tris[i + 6]! - tris[i]!),
-          ) * 0.5;
-      }
-      return a;
-    };
-    for (let i = 0; i < jsPolys.length; i++) {
-      const jp = jsPolys[i]!;
-      const wp = wasmPolys![i]!;
-      expect(wp.riverId).toBe(jp.riverId);
-      expect(wp.mouthTarget).toBe(jp.mouthTarget);
-      expect(Math.abs(wp.minNx - jp.minNx)).toBeLessThan(1e-12);
-      expect(Math.abs(wp.maxNx - jp.maxNx)).toBeLessThan(1e-12);
-      expect(Math.abs(wp.minNy - jp.minNy)).toBeLessThan(1e-12);
-      expect(Math.abs(wp.maxNy - jp.maxNy)).toBeLessThan(1e-12);
-      const ja = waterTriArea(jp.waterTris);
-      const wa = waterTriArea(wp.waterTris);
-      expect(Math.abs(wa - ja) / Math.max(1e-12, ja)).toBeLessThan(1e-9);
-    }
-
-    // Verify WASM `compileRiverWaterTileWasm` matches JS `compileRiverWaterTile` vertex-for-vertex on z=2 tiles.
-    setRiverWaterTileAccelerator(null);
-    for (const coord of [
-      { z: 2, x: 1, y: 1 },
-      { z: 2, x: 2, y: 1 },
-      { z: 2, x: 1, y: 2 },
-      { z: 2, x: 2, y: 2 },
-    ]) {
-      const jsTile = compileRiverWaterTile(state, coord);
-      const wasmTile = compileRiverWaterTileWasm(state, coord);
-      expect(wasmTile).not.toBeNull();
-      expect(wasmTile!.riverWater.indices.length).toBe(jsTile.riverWater.indices.length);
-      expect(wasmTile!.riverBars.indices.length).toBe(jsTile.riverBars.indices.length);
-      const areaOf = (v: Float32Array, idx: Uint32Array): number => {
-        let a = 0;
-        for (let i = 0; i < idx.length; i += 3) {
-          const i0 = idx[i]! * 6;
-          const i1 = idx[i + 1]! * 6;
-          const i2 = idx[i + 2]! * 6;
-          a += Math.abs((v[i1]! - v[i0]!) * (v[i2 + 1]! - v[i0 + 1]!) - (v[i1 + 1]! - v[i0 + 1]!) * (v[i2]! - v[i0]!)) * 0.5;
-        }
-        return a;
-      };
-      const jsA = areaOf(jsTile.riverWater.vertices, jsTile.riverWater.indices);
-      const wA = areaOf(wasmTile!.riverWater.vertices, wasmTile!.riverWater.indices);
-      expect(Math.abs(wA - jsA) / Math.max(1e-6, jsA)).toBeLessThan(1e-5);
-    }
-
-    // Verify WASM `compileRiverLinesTileWasm` matches JS `compileRiverLinesTile` on index count & geometry.
-    setRiverLineTileAccelerator(null);
-    for (const coord of [
-      { z: 2, x: 1, y: 1 },
-      { z: 2, x: 2, y: 1 },
-      { z: 2, x: 1, y: 2 },
-      { z: 2, x: 2, y: 2 },
-    ]) {
-      const jsLine = compileRiverLinesTile(state, coord);
-      const wasmLine = compileRiverLinesTileWasm(state, coord);
-      expect(wasmLine).not.toBeNull();
-      expect(wasmLine!.indices.length).toBe(jsLine.indices.length);
-      expect(wasmLine!.vertices.length).toBe(jsLine.vertices.length);
-    }
-
-    // Verify WASM `compileStaticVectorTileWasm` matches JS `TilePipeline` on all 8 static layers.
-    setStaticVectorTileAccelerator(null);
-    const jsPipe = new TilePipeline(state, buildSdfGlyphAtlas());
-    setStaticVectorTileAccelerator(compileStaticVectorTileWasm);
-    const wasmPipe = new TilePipeline(state, buildSdfGlyphAtlas());
-    const polyArea = (v: Float32Array, idx: Uint32Array): number => {
-      let a = 0;
-      for (let i = 0; i < idx.length; i += 3) {
-        const i0 = idx[i]! * 6;
-        const i1 = idx[i + 1]! * 6;
-        const i2 = idx[i + 2]! * 6;
-        a += Math.abs((v[i1]! - v[i0]!) * (v[i2 + 1]! - v[i0 + 1]!) - (v[i1 + 1]! - v[i0 + 1]!) * (v[i2]! - v[i0]!)) * 0.5;
-      }
-      return a;
-    };
-    const polyNames = ['map-ocean', 'landmass', 'lakes', 'biomes', 'polities'] as const;
-    const lineNames = ['coastlines', 'borders', 'map-frame'] as const;
-    for (const coord of [
-      { z: 2, x: 1, y: 1 },
-      { z: 2, x: 2, y: 1 },
-      { z: 2, x: 1, y: 2 },
-      { z: 2, x: 2, y: 2 },
-    ]) {
-      setStaticVectorTileAccelerator(null);
-      const jsPayload = jsPipe.getTile(coord).payload;
-      setStaticVectorTileAccelerator(compileStaticVectorTileWasm);
-      const wasmPayload = wasmPipe.getTile(coord).payload;
-      for (const name of polyNames) {
-        const j = jsPayload.polygons[name]!;
-        const w = wasmPayload.polygons[name]!;
-        const ja = polyArea(j.vertices, j.indices);
-        const wa = polyArea(w.vertices, w.indices);
-        if (ja > 10) {
-          expect(Math.abs(wa - ja) / ja).toBeLessThan(0.015);
-        }
-      }
-      for (const name of lineNames) {
-        const j = jsPayload.lines[name]!;
-        const w = wasmPayload.lines[name]!;
-        if (j.indices.length > 0) {
-          expect(w.indices.length).toBeGreaterThan(0);
-        }
-      }
-    }
-    setStaticVectorTileAccelerator(null);
-
-    // Verify fused `compileTileBundleWasm` matches individual WASM compilers bit-for-bit.
     const bundleCoord = { z: 2, x: 1, y: 1 };
-    const bundle = compileTileBundleWasm(state, bundleCoord);
-    expect(bundle).not.toBeNull();
-    const expectedTerrain = buildTerrainFieldTileWasm(state, bundleCoord)!;
-    const expectedStatic = compileStaticVectorTileWasm(state, bundleCoord)!;
-    const expectedRw = compileRiverWaterTileWasm(state, bundleCoord)!;
-    const expectedRl = compileRiverLinesTileWasm(state, bundleCoord)!;
-    expect(bundle!.terrainField).toEqual(expectedTerrain);
-    for (const name of polyNames) {
-      expect(bundle!.staticVectors.polygons[name]!.indices).toEqual(expectedStatic.polygons[name]!.indices);
-      expect(bundle!.staticVectors.polygons[name]!.vertices).toEqual(expectedStatic.polygons[name]!.vertices);
-    }
-    for (const name of lineNames) {
-      expect(bundle!.staticVectors.lines[name]!.indices).toEqual(expectedStatic.lines[name]!.indices);
-      expect(bundle!.staticVectors.lines[name]!.vertices).toEqual(expectedStatic.lines[name]!.vertices);
-    }
-    expect(bundle!.riverWater.indices).toEqual(expectedRw.riverWater.indices);
-    expect(bundle!.riverBars.indices).toEqual(expectedRw.riverBars.indices);
-    expect(bundle!.riverLines.indices).toEqual(expectedRl.indices);
+    const bundle = compileTileBundleWasm(state, bundleCoord)!;
 
     // Verify `deferHeavyGeometry: true` + `hydrateDeferredWorldGeometry` parity with full state.
     const deferred = generateWorld({ targetCellCount: 4000, worldSeed: 2026 }, { deferHeavyGeometry: true });
@@ -324,11 +169,9 @@ describe('WASM earcut and TilePipeline performance ratchet', () => {
     const fullPolys = state.rivers.reduce((sum, r) => sum + (r.waterPolygons?.length ?? 0), 0);
     expect(getDeferredRiverCounts(deferred)).toEqual({ riverChannels: fullChannels, riverPolys: fullPolys });
     // Fused WASM tile bundle works BEFORE JS heavy-geometry hydration (reads directly from Rust).
-    setTileBundleAccelerator(compileTileBundleWasm);
     const deferredBundle = compileTileBundleWasm(deferred, bundleCoord)!;
-    expect(deferredBundle.staticVectors.polygons.landmass.indices).toEqual(expectedStatic.polygons.landmass.indices);
-    expect(deferredBundle.riverWater.indices).toEqual(expectedRw.riverWater.indices);
-    setTileBundleAccelerator(null);
+    expect(deferredBundle.staticVectors.polygons.landmass.indices).toEqual(bundle.staticVectors.polygons.landmass.indices);
+    expect(deferredBundle.riverWater.indices).toEqual(bundle.riverWater.indices);
     // After hydration, JS fields match full state identically.
     hydrateDeferredWorldGeometry(deferred);
     expect(hasDeferredHeavyGeometry(deferred)).toBe(false);

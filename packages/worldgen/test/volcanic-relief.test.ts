@@ -1,29 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildVolcanoReliefField,
-  evaluateVolcanicReliefAtLonLat,
-  type LandmassTemplate,
-} from '@fantasy-maps/core';
-import { generateWorld } from '../src/index.js';
+import { type LandmassTemplate, lonLatToTileXY, type WorldState } from '@fantasy-maps/core';
+import { compileTileBundleWasm, generateWorld } from '../src/index.js';
+
+const terrainOf = (state: WorldState, coord: { z: number; x: number; y: number }) => compileTileBundleWasm(state, coord)!.terrainField;
 
 describe('volcanic relief worldgen invariants', () => {
   it.each<LandmassTemplate>(['continents', 'pangea', 'shattered', 'fractious'])(
-    '%s generates volcanoes with analytical volcanic relief applied to cell elevations',
+    '%s generates volcanoes whose relief raises the drawn terrain',
     (template) => {
       const state = generateWorld(
         { worldSeed: 2026, template, targetCellCount: 2500 },
         { stopBeforeTransport: true },
       );
-
       expect(state.volcanoes.length).toBeGreaterThan(0);
-      const field = buildVolcanoReliefField(state);
-      expect(field.specs.length).toBe(state.volcanoes.length);
-      let anyPositiveDelta = false;
+      // The same world with no volcanoes: terrain tiles show only the ground surface.
+      const bare: WorldState = { ...state, volcanoes: [] };
+      let maxRise = 0;
       for (const v of state.volcanoes) {
-        const delta = evaluateVolcanicReliefAtLonLat(field, v.lon, v.lat);
-        if (delta > 0) anyPositiveDelta = true;
+        const coord = lonLatToTileXY(v.lon, v.lat, 10);
+        const withRelief = terrainOf(state, coord);
+        const without = terrainOf(bare, coord);
+        for (let i = 0; i < withRelief.length; i += 4) maxRise = Math.max(maxRise, withRelief[i]! - without[i]!);
       }
-      expect(anyPositiveDelta).toBe(true);
+      expect(maxRise).toBeGreaterThan(100);
     },
   );
 });

@@ -8,7 +8,7 @@
  * 3. Stalling pre-paint `first-tiles` with `SpatialQueryEngine`, `tile.worker` `structuredClone`
  *    hydration, or IndexedDB flush transactions before `firstTilesReady`.
  * 4. WASM binary size bloat (`fmg_wasm_bg.wasm`) or re-introducing slow math primitives
- *    (`pow(dx, 2.0)` in `Delaunay::step`, `Math.hypot` in `river-line-mesh.ts`, `.hypot` in `route_clearance.rs`).
+ *    (`pow(dx, 2.0)` in `Delaunay::step`, `.hypot` in `river_line_mesh.rs` and `route_clearance.rs`).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -131,14 +131,11 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
     expect(statMt.size).toBeGreaterThan(1_000_000);
     expect(statMt.size).toBeLessThanOrEqual(9_050_000);
 
-    // Guard overlapped Rayon boot, zero-copy JSB stage snapshots, Rust vector/river/bundle tile
-    // compilers, SDF prewarming, and deferred heavy-geometry hydration past first paint.
+    // Guard overlapped Rayon boot, zero-copy JSB stage snapshots, the Rust tile bundle compiler,
+    // SDF prewarming, and deferred heavy-geometry hydration past first paint.
     const initMt = readRepoFile('packages/app/src/worker/init-worldgen-mt.ts');
     expect(initMt).toMatch(/deferThreadPool\s*:\s*true/);
     const worldWorker = readRepoFile('packages/app/src/worker/world.worker.ts');
-    expect(worldWorker).toMatch(/setRiverWaterTileAccelerator\s*\(\s*compileRiverWaterTileWasm\s*\)/);
-    expect(worldWorker).toMatch(/setRiverLineTileAccelerator\s*\(\s*compileRiverLinesTileWasm\s*\)/);
-    expect(worldWorker).toMatch(/setStaticVectorTileAccelerator\s*\(\s*compileStaticVectorTileWasm\s*\)/);
     expect(worldWorker).toMatch(/setTileBundleAccelerator\s*\(\s*compileTileBundleWasm\s*\)/);
     const handleTile = readRepoFile('packages/app/src/worker/world.worker/handle-tile-request.ts');
     expect(handleTile).toMatch(/deferHeavyGeometry\s*:\s*true/);
@@ -173,8 +170,8 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
     const stepFn = delaunaySrc.slice(delaunaySrc.indexOf('pub(crate) fn step('));
     expect(stepFn.slice(0, stepFn.indexOf('pub fn hull_polygon'))).not.toMatch(/\bpow\(/);
 
-    const riverMeshSrc = readRepoFile('packages/tiles/src/river-line-mesh.ts');
-    expect(riverMeshSrc).not.toMatch(/\bMath\.hypot\(/);
+    const riverMeshSrc = readRepoFile('packages/worldgen/crate/worldgen/src/terrain_tile/river_line_mesh.rs');
+    expect(riverMeshSrc).not.toMatch(/\.hypot\(/);
 
     const clearanceSrc = readRepoFile(
       'packages/worldgen/crate/worldgen/src/gen/rural_economy/route_clearance.rs',

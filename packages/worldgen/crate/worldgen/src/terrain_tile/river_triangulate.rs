@@ -1,6 +1,5 @@
-//! Parallel Rust/WASM river water polygon pre-triangulation (`PreTriangulatedRiverPoly`),
-//! mirroring `packages/tiles/src/river-water-triangulate.ts` bit-for-bit and running all
-//! river polygons in parallel via Rayon.
+//! Parallel Rust/WASM river water polygon pre-triangulation (`PreTriPoly`), running all river
+//! polygons in parallel via Rayon.
 
 use super::river_blend::{project_blend_linear, MercPt, OuterEdgeBuckets};
 use crate::core::geo::lon_lat_to_mercator_normalized;
@@ -252,36 +251,4 @@ pub fn pre_triangulate_rivers(state: &WorldState) -> Vec<PreTriPoly> {
             .filter_map(|&(river_id, poly)| pre_triangulate_single(river_id, poly))
             .collect()
     }
-}
-
-/// Pre-triangulates all river water polygons in `state` in parallel and packs them into an
-/// 8-byte-aligned little-endian binary buffer for zero-copy JS decoding.
-pub fn pre_triangulate_rivers_binary(state: &WorldState) -> Vec<u8> {
-    let results = pre_triangulate_rivers(state);
-
-    let total_bytes: usize = 8
-        + results
-            .iter()
-            .map(|p| 48 + (p.water_tris.len() + p.bar_tris.len()) * 8)
-            .sum::<usize>();
-    let mut out = Vec::with_capacity(total_bytes);
-    out.extend_from_slice(&(results.len() as u32).to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    for p in &results {
-        out.extend_from_slice(&p.river_id.to_le_bytes());
-        out.extend_from_slice(&(p.mouth_target as u32).to_le_bytes());
-        out.extend_from_slice(&(p.water_tris.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(p.bar_tris.len() as u32).to_le_bytes());
-        out.extend_from_slice(&p.min_nx.to_le_bytes());
-        out.extend_from_slice(&p.min_ny.to_le_bytes());
-        out.extend_from_slice(&p.max_nx.to_le_bytes());
-        out.extend_from_slice(&p.max_ny.to_le_bytes());
-        for &v in &p.water_tris {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        for &v in &p.bar_tris {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-    }
-    out
 }

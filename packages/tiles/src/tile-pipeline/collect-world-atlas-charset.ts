@@ -3,7 +3,6 @@ import type { LineGpuBuffers } from '../line-buffer.js';
 import type { PolygonGpuBuffers } from '../polygon-buffer.js';
 import { NATURAL_MARKER_CHARS } from '../sdf-atlas.js';
 import type { SymbolGpuBuffers } from '../symbol-buffer.js';
-import type { TerrainCacheSnapshot } from '../terrain-tile.js';
 import type { SubdivisionOverlaySources, WorldGeoJsonCollections } from '../world-geojson.js';
 import { ARCHITECTURAL_LABEL_EXTRA_CHARS, type RuralSiteGeometryResolver, type TileCoord, type WorldState } from '@fantasy-maps/core';
 import type geojsonvt from 'geojson-vt';
@@ -30,7 +29,6 @@ export interface TilePipelineInitOptions {
     readonly naturalLandmarksVtIndex: ReturnType<typeof geojsonvt> | null;
     readonly naturalLandmarksSource: GeoJSON.FeatureCollection | null;
   };
-  terrainSnapshot?: TerrainCacheSnapshot;
   /** Optional lazy Religions GeoJSON collection; omit on cold load for 0 ms overhead. */
   religionsSource?: GeoJSON.FeatureCollection | null;
   /** Optional lazy Languages GeoJSON collection; omit on cold load for 0 ms overhead. */

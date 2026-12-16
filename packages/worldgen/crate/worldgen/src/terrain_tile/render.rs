@@ -1,5 +1,4 @@
-//! Fast Rust/WASM `260×260` RGBA32F terrain field tile rasterizer (`[elev, precip, temp, isLand]`),
-//! mirroring `packages/tiles/src/terrain-tile/{build-terrain-field-tile,step4}.ts`.
+//! Fast Rust/WASM `260×260` RGBA32F terrain field tile rasterizer (`[elev, precip, temp, isLand]`).
 
 use super::cache::{TerrainTileCache, TERRAIN_TILE_INNER, TERRAIN_TILE_SIZE, TERRAIN_TILE_SKIRT};
 use super::escarpment::{apply_waterfall_escarpment_elevation, WaterfallEscarpmentRecord};

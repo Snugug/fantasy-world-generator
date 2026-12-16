@@ -205,67 +205,6 @@ export function lonLatToLocalMeters(
   return [dxMeters, dyMeters];
 }
 
-function encodeMeterPairs(pts: ReadonlyArray<readonly [number, number]>): Int16Array {
-  const out = new Int16Array(pts.length * 2);
-  for (let i = 0; i < pts.length; i++) {
-    out[i * 2] = quantizeCityMeters(pts[i]![0]);
-    out[i * 2 + 1] = quantizeCityMeters(pts[i]![1]);
-  }
-  return out;
-}
-
-function decodeMeterPairs(arr: Int16Array): Array<[number, number]> {
-  const count = arr.length >>> 1;
-  const out: Array<[number, number]> = new Array(count);
-  for (let i = 0; i < count; i++) {
-    out[i] = [arr[i * 2]! / CITY_METER_SCALE, arr[i * 2 + 1]! / CITY_METER_SCALE];
-  }
-  return out;
-}
-
-export function encodeMeterRing(pts: ReadonlyArray<readonly [number, number]>): Int16Array {
-  let len = pts.length;
-  if (
-    len >= 2 &&
-    Math.abs(pts[0]![0] - pts[len - 1]![0]) < 1e-6 &&
-    Math.abs(pts[0]![1] - pts[len - 1]![1]) < 1e-6
-  ) {
-    len -= 1;
-  }
-  return encodeMeterPairs(len === pts.length ? pts : pts.slice(0, len));
-}
-
-export function decodeMeterRing(arr: Int16Array): Array<[number, number]> {
-  return decodeMeterPairs(arr);
-}
-
-export function encodeMeterPolyline(pts: ReadonlyArray<readonly [number, number]>): Int16Array {
-  return encodeMeterPairs(pts);
-}
-
-export function decodeMeterPolyline(arr: Int16Array): Array<[number, number]> {
-  return decodeMeterPairs(arr);
-}
-
-export function computeQuantizedBoundsMeters(
-  ring: Int16Array,
-): [number, number, number, number] {
-  if (ring.length < 2) return [0, 0, 0, 0];
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (let i = 0; i + 1 < ring.length; i += 2) {
-    const x = ring[i]! / CITY_METER_SCALE;
-    const y = ring[i + 1]! / CITY_METER_SCALE;
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-  }
-  return [minX, minY, maxX, maxY];
-}
-
 export function pointInQuantizedRing(xM: number, yM: number, ring: Int16Array): boolean {
   const n = ring.length >>> 1;
   if (n < 3) return false;

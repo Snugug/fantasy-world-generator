@@ -1,43 +1,4 @@
-export interface WasmPreTriangulatedRiverPoly {
-  riverId: number;
-  mouthTarget: 0 | 1 | 2;
-  minNx: number;
-  minNy: number;
-  maxNx: number;
-  maxNy: number;
-  waterTris: Float64Array;
-  barTris: Float64Array;
-}
-
-/** Decodes the 8-byte-aligned LE binary buffer emitted by `WorldHandle::pre_triangulate_rivers()`. */
-export function decodePreTriangulatedRivers(bytes: Uint8Array): WasmPreTriangulatedRiverPoly[] {
-  if (bytes.byteLength < 8) return [];
-  const aligned = bytes.byteOffset % 8 === 0 ? bytes : bytes.slice();
-  const dv = new DataView(aligned.buffer, aligned.byteOffset, aligned.byteLength);
-  const count = dv.getUint32(0, true);
-  const out: WasmPreTriangulatedRiverPoly[] = new Array(count);
-  let off = 8;
-  for (let i = 0; i < count; i++) {
-    const riverId = dv.getUint32(off, true);
-    const mouthTarget = dv.getUint32(off + 4, true) as 0 | 1 | 2;
-    const waterLen = dv.getUint32(off + 8, true);
-    const barLen = dv.getUint32(off + 12, true);
-    const minNx = dv.getFloat64(off + 16, true);
-    const minNy = dv.getFloat64(off + 24, true);
-    const maxNx = dv.getFloat64(off + 32, true);
-    const maxNy = dv.getFloat64(off + 40, true);
-    off += 48;
-    const waterTris = new Float64Array(aligned.buffer, aligned.byteOffset + off, waterLen);
-    off += waterLen * 8;
-    const barTris =
-      barLen > 0 ? new Float64Array(aligned.buffer, aligned.byteOffset + off, barLen) : new Float64Array(0);
-    off += barLen * 8;
-    out[i] = { riverId, mouthTarget, minNx, minNy, maxNx, maxNy, waterTris, barTris };
-  }
-  return out;
-}
-
-export interface WasmRiverWaterTileBuffers {
+interface WasmRiverWaterTileBuffers {
   riverWater: { vertices: Float32Array; indices: Uint32Array };
   riverBars: { vertices: Float32Array; indices: Uint32Array };
 }
@@ -85,8 +46,8 @@ export function decodeCompiledTileBundle(bytes: Uint8Array): WasmTileBundleBuffe
   return { terrainField, staticVectors, riverWater, riverBars, riverLines };
 }
 
-/** Decodes the 4-byte-aligned LE binary buffer emitted by `WorldHandle::compile_river_lines_tile()`. */
-export function decodeCompiledRiverLinesTile(bytes: Uint8Array): WasmLineGpuBuffers {
+/** Decodes the river-lines section of a tile bundle (4-byte-aligned LE). */
+function decodeCompiledRiverLinesTile(bytes: Uint8Array): WasmLineGpuBuffers {
   if (bytes.byteLength < 8) return { vertices: EMPTY_F32, indices: EMPTY_U32 };
   const aligned = bytes.byteOffset % 4 === 0 ? bytes : bytes.slice();
   const dv = new DataView(aligned.buffer, aligned.byteOffset, aligned.byteLength);
@@ -99,8 +60,8 @@ export function decodeCompiledRiverLinesTile(bytes: Uint8Array): WasmLineGpuBuff
   return { vertices, indices };
 }
 
-/** Decodes the 8-layer LE binary buffer emitted by `WorldHandle::compile_static_vector_tile()`. */
-export function decodeCompiledStaticVectorTile(bytes: Uint8Array): WasmStaticVectorTileBuffers {
+/** Decodes the 8-layer static-vector section of a tile bundle (LE). */
+function decodeCompiledStaticVectorTile(bytes: Uint8Array): WasmStaticVectorTileBuffers {
   const empty = () => ({ vertices: EMPTY_F32, indices: EMPTY_U32 });
   if (bytes.byteLength < 64) {
     return {
@@ -145,8 +106,8 @@ export function decodeCompiledStaticVectorTile(bytes: Uint8Array): WasmStaticVec
   };
 }
 
-/** Decodes the 4-byte-aligned LE binary buffer emitted by `WorldHandle::compile_river_water_tile()`. */
-export function decodeCompiledRiverWaterTile(bytes: Uint8Array): WasmRiverWaterTileBuffers {
+/** Decodes the river water & gravel-bar section of a tile bundle (4-byte-aligned LE). */
+function decodeCompiledRiverWaterTile(bytes: Uint8Array): WasmRiverWaterTileBuffers {
   if (bytes.byteLength < 16) {
     return {
       riverWater: { vertices: EMPTY_F32, indices: EMPTY_U32 },

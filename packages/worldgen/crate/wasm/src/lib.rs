@@ -35,12 +35,6 @@ pub fn recompute_world_climate(state: &[u8], options: &[u8]) -> Result<Vec<u8>, 
     pipeline::recompute_world_climate_jsb(state, options).map_err(err)
 }
 
-/// `rotateWorldState(state, quarterTurnsCw)`.
-#[wasm_bindgen]
-pub fn rotate_world_state(state: &[u8], quarter_turns_cw: u32) -> Result<Vec<u8>, JsError> {
-    pipeline::rotate_world_state_jsb(state, quarter_turns_cw).map_err(err)
-}
-
 /// `renderTemplatePreviewRgba(template, width, height, seed)`.
 #[wasm_bindgen]
 pub fn render_template_preview_rgba(template: &[u8], width: u32, height: u32, seed: u32) -> Result<Vec<u8>, JsError> {
@@ -122,37 +116,6 @@ impl WorldHandle {
     /// Compiles terrain field + 8 static vector layers + river water/bars + river lines in ONE call.
     pub fn compile_tile_bundle(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
         self.world.compile_tile_bundle(z, x, y)
-    }
-
-    /// Rasterizes a `260×260` RGBA32F terrain field tile (`[elev, precip, temp, isLand]`) directly in WASM.
-    pub fn build_terrain_field_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<f32> {
-        self.world.build_terrain_field_tile(z, x, y)
-    }
-
-    /// Pre-triangulates all river water polygons in parallel into an 8-byte-aligned LE binary buffer.
-    pub fn pre_triangulate_rivers(&self) -> Vec<u8> {
-        self.world.pre_triangulate_rivers()
-    }
-
-    /// Compiles clipped river water & gravel-bar GPU buffers for tile `(z, x, y)` directly in Rust/Rayon.
-    pub fn compile_river_water_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        self.world.compile_river_water_tile(z, x, y)
-    }
-
-    /// Compiles clipped & extruded river centerlines for tile `(z, x, y)` directly in Rust/Rayon.
-    pub fn compile_river_lines_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        self.world.compile_river_lines_tile(z, x, y)
-    }
-
-    /// Compiles all 8 static vector layers (`map-ocean`, `landmass`, `lakes`, `biomes`, `polities`,
-    /// `coastlines`, `borders`, `map-frame`) for tile `(z, x, y)` directly in Rust/Rayon.
-    pub fn compile_static_vector_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        self.world.compile_static_vector_tile(z, x, y)
-    }
-
-    /// Completes transport networks in place on the resident world and returns its JSB bytes.
-    pub fn complete_transport_networks(&mut self) -> Result<Vec<u8>, JsError> {
-        self.world.complete_transport_networks_jsb().map_err(err)
     }
 
     /// Generates a Markov word from the resident world's namebase (avoids serializing the Namebase).

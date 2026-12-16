@@ -1,87 +1,11 @@
-// `StationLoads`, `stationLoads`, `tracksForLoad`, `platformLengthFor`, `stretchIsSingleTrack`, `planGoods` and what goes with them.
-import {
-  DEFAULT_ENGINE_LENGTH_M,
-  MAX_GOODS_SIDINGS,
-  NO_GOODS_TONNES_PER_DAY,
-  type StationCall,
-  type StationPlan,
-} from './max-goods-sidings.js';
+// `stretchIsSingleTrack`, `engineLengthFor`, `stretchCapacity` and what goes with them.
+import { DEFAULT_ENGINE_LENGTH_M, type StationPlan } from './max-goods-sidings.js';
 import { type RailEraParams, VICTORIAN_RAIL_PARAMS } from './rail-era-params.js';
 
-/** Erlang loads at a station, by direction (a→b, b→a) and by the end trains turn back at. */
-export interface StationLoads {
-  /** Stopping trains that run through, on their platform tracks. */
-  stopping: { aToB: number; bToA: number };
-  /** Trains that pass without stopping. */
-  passing: { aToB: number; bToA: number };
-  /** Passenger trains turning back, by the end they come in and go out by. */
-  turnback: { a: number; b: number };
-  /** Whether any train (stopping or not) runs through from one end to the other. */
-  throughRunning: boolean;
-  /** Whether any train stopping here turns back (passenger or goods). */
-  anyTurnback: boolean;
-  /** Whether any goods train stops here. */
-  goodsStops: boolean;
-}
-
-/** Loads on each group of tracks at a station, in erlangs (rules 1, 2, 4). O(calls). */
-export function stationLoads(
-  calls: readonly StationCall[],
-  params: RailEraParams = VICTORIAN_RAIL_PARAMS,
-): StationLoads {
-  const loads: StationLoads = {
-    stopping: { aToB: 0, bToA: 0 },
-    passing: { aToB: 0, bToA: 0 },
-    turnback: { a: 0, b: 0 },
-    throughRunning: false,
-    anyTurnback: false,
-    goodsStops: false,
-  };
-  const hours = Math.max(params.operatingHours, 1e-9);
-  for (const call of calls) {
-    if (!(call.trainsPerDay > 0)) continue;
-    const toA = call.ends.includes('a');
-    const toB = call.ends.includes('b');
-    if (!toA && !toB) continue;
-    const weight = call.kind === 'goods' ? params.goodsPathWeight : 1;
-    const perHour = (call.trainsPerDay / hours) * weight;
-    if (toA && toB) {
-      loads.throughRunning = true;
-      const minutes = call.stops
-        ? params.dwellMinutes + params.approachClearMinutes
-        : params.approachClearMinutes;
-      const erlangs = (perHour * minutes) / 60;
-      const group = call.stops ? loads.stopping : loads.passing;
-      group.aToB += erlangs;
-      group.bToA += erlangs;
-    } else if (call.stops) {
-      // A train that comes in and goes back out without stopping is no train here.
-      loads.anyTurnback = true;
-      if (call.kind === 'passenger') {
-        const erlangs = (perHour * (params.turnbackMinutes + params.approachClearMinutes)) / 60;
-        if (toA) loads.turnback.a += erlangs;
-        else loads.turnback.b += erlangs;
-      }
-    }
-    if (call.stops && call.kind === 'goods') loads.goodsStops = true;
-  }
-  return loads;
-}
-
 /** Smallest track count ≥ `floor` that keeps `erlangs` per track at or below `cap` (rule 3). */
-export function tracksForLoad(erlangs: number, cap: number, floor: number): number {
+function tracksForLoad(erlangs: number, cap: number, floor: number): number {
   if (!(erlangs > 0)) return floor;
   return Math.max(floor, Math.ceil(erlangs / Math.max(cap, 1e-9) - 1e-9));
-}
-
-/** Platform length for a main-line or a branch train, metres (rule 8). */
-export function platformLengthFor(params: RailEraParams = VICTORIAN_RAIL_PARAMS, mainLine = false): number {
-  const carriages = mainLine ? params.carriagesPerMainTrain : params.carriagesPerBranchTrain;
-  return (
-    carriages * params.carriageLengthM +
-    (params.engineLengthM ?? DEFAULT_ENGINE_LENGTH_M) +
-    params.platformMarginM
-  );
 }
 
 /** Whether a stretch is laid single (rule 13), from its traffic and whether a main-line service runs over it. */
@@ -93,40 +17,6 @@ export function stretchIsSingleTrack(
   if (mainLine) return false;
   const single = stretchCapacity({ ...traffic, singleTrack: true }, params);
   return !single.overCapacity && single.holdingPoints <= params.maxPassingLoopsPerStretch;
-}
-
-/** Goods facilities from the goods handled and whether goods trains call (rule 9). */
-export function planGoods(
-  goodsTonnesPerDay: number,
-  goodsStops: boolean,
-  params: RailEraParams = VICTORIAN_RAIL_PARAMS,
-  quayDistanceM: number | null = null,
-): StationPlan['goods'] {
-  const tonnes = Number.isFinite(goodsTonnesPerDay) ? Math.max(0, goodsTonnesPerDay) : 0;
-  if (!goodsStops && tonnes <= NO_GOODS_TONNES_PER_DAY) {
-    return { kind: 'none', separateReason: null, sidings: 0, shed: false, cattleDock: false, reversingAccess: false };
-  }
-  const sidings = Math.min(
-    MAX_GOODS_SIDINGS,
-    Math.max(1, Math.ceil(tonnes / Math.max(params.goodsTonnesPerSiding, 1e-9) - 1e-9)),
-  );
-  const separateReason: StationPlan['goods']['separateReason'] =
-    sidings > params.maxYardSidings
-      ? 'sidings'
-      : quayDistanceM !== null &&
-          Number.isFinite(quayDistanceM) &&
-          quayDistanceM >= params.dockBranchMinDistanceM &&
-          sidings >= params.dockBranchMinSidings
-        ? 'dock'
-        : null;
-  return {
-    kind: separateReason ? 'separate' : 'yard',
-    separateReason,
-    sidings,
-    shed: sidings >= 2,
-    cattleDock: sidings >= 2,
-    reversingAccess: true,
-  };
 }
 
 /** Length of the era's engine (with tender), metres. */

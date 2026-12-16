@@ -23,7 +23,7 @@ import {
   transportWorker,
 } from './install-active-world-pipeline.js';
 import { cityGeometryCache, resolveRuralSiteGeometry, resolveSettlementGeometry } from './resolve-rural-site-geometry.js';
-import { collectWorldAtlasCharset, invalidateWorldTerrainCache, TilePipeline } from '@fantasy-maps/tiles';
+import { collectWorldAtlasCharset, TilePipeline } from '@fantasy-maps/tiles';
 import { waitForWasmThreadPool } from '@fantasy-maps/worldgen';
 
 /** Cancels any lingering transport job state when a world is replaced or edited. */
@@ -114,7 +114,6 @@ export async function buildWorld(msg: PipelineRequest): Promise<void> {
   buildingRequestId.now = requestId;
   const { state } = await stages.buildAsync(worldSeed, params, { deferKeepLast: true });
   if (requestId !== latestWorldRequestId.now) return;
-  invalidateWorldTerrainCache(state);
   const nat = getNaturalLandmarksBundle(state);
   const atlasCharset = collectWorldAtlasCharset(state, nat.extraChars);
   // Skip cold IndexedDB lookup for the glyph atlas on fresh generation: prewarmed glyphs in

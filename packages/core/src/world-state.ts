@@ -13,8 +13,8 @@ export {
 } from './world-state/template-map-width.js';
 export {
   type WorldMeta, type MeshGraph, type WorldCells, type Waterbody, type WorldState, type RailService, type RailServicePattern,
-  type RailShortWorking, type RailThroughPortion, GENERATOR_VERSION, createDefaultGenerationParams, createWorldMeta,
+  type RailShortWorking, type RailThroughPortion,
 } from './world-state/create-default-generation-params.js';
 export {
-  createEmptyWorldCells, createEmptyWorldState, validateSettlementInvariants,
+  createEmptyWorldCells, createEmptyWorldState,
 } from './world-state/validate-settlement-invariants.js';

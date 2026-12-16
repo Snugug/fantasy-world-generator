@@ -1,5 +1,5 @@
 import type { WorldState } from '@fantasy-maps/core';
-import { generateWorld, recomputeWorldClimate, rescaleWorldState, rotateWorldState } from '../../src/index.js';
+import { generateWorld, recomputeWorldClimate, rescaleWorldState } from '../../src/index.js';
 import { cachedWorld, hasCachedWorld } from './world-cache.js';
 
 const buildContinents2026 = (): WorldState => generateWorld({ worldSeed: 2026, template: 'continents' });
@@ -15,7 +15,6 @@ export const GOLDEN_WORLDS: Readonly<Record<string, () => WorldState>> = {
       climateBand: 'subarctic',
       temperatureOffsetC: -5,
     }),
-  'rotate-2026-1': () => rotateWorldState(cachedWorld('continents-2026', buildContinents2026), 1),
 };
 
 export const CALIBRATION_BUILDERS: Readonly<Record<string, () => WorldState>> = {

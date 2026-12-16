@@ -12,7 +12,7 @@ use crate::gen::polities::generate_settlements_and_polities::generate_settlement
 use crate::gen::routes::GenerateRoutesOpts;
 use crate::gen::settlement_ontology::rebuild_transport_networks::{complete_transport_networks, generate_routes_and_economies};
 use crate::gen::topology::generate_topology::generate_topology;
-use crate::gen::world::recompute_world_climate::{recompute_world_climate, rescale_world_state, rotate_world_state};
+use crate::gen::world::recompute_world_climate::{recompute_world_climate, rescale_world_state};
 use crate::gen::world::remap_world_geometry::initial_world_state;
 use fmg_js::{jsb, js_ordered_struct};
 use serde::{Deserialize, Serialize};
@@ -149,13 +149,6 @@ pub fn recompute_world_climate_jsb(state: &[u8], options: &[u8]) -> Result<Vec<u
     let mut s: WorldState = decode(state, "world")?;
     let o: ClimateUpdate = decode(options, "recomputeWorldClimate options")?;
     recompute_world_climate(&mut s, o.climate_band, o.temperature_offset_c);
-    encode(&s, "world")
-}
-
-/// `rotateWorldState` on a JSB world.
-pub fn rotate_world_state_jsb(state: &[u8], quarter_turns_cw: u32) -> Result<Vec<u8>, String> {
-    let mut s: WorldState = decode(state, "world")?;
-    rotate_world_state(&mut s, quarter_turns_cw as i32);
     encode(&s, "world")
 }
 

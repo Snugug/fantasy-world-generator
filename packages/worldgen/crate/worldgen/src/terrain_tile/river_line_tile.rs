@@ -1,5 +1,4 @@
-//! Parallel Rust/Rayon river centerline preprojection and per-tile GPU line compilation,
-//! mirroring `packages/tiles/src/river-line-buffer.ts` bit-for-bit.
+//! Parallel Rust/Rayon river centerline preprojection and per-tile GPU line compilation.
 
 use super::river_line_mesh::{
     clip_river_seg_interval, RiverLineMeshBuilder, RiverPt, RIVER_CLIP_MAX, RIVER_CLIP_MIN, RIVER_TILE_EXTENT,

@@ -1,86 +1,8 @@
-// `planStation`, `RailStretchCapacity`, `RailCapacityState`, `mainLineServiceMemo`, `railMainLineServiceIds`, `stretchCapacityMemo` and what goes with them.
+// `RailStretchCapacity`, `RailCapacityState`, `mainLineServiceMemo`, `railMainLineServiceIds`, `stretchCapacityMemo` and what goes with them.
 import { resolveSettlementScaleBand } from '../ontology.js';
 import type { WorldState } from '../world-state.js';
-import type { StationCall, StationPlan, StationSite } from './max-goods-sidings.js';
 import { type RailEraParams, VICTORIAN_RAIL_PARAMS } from './rail-era-params.js';
-import {
-  planGoods,
-  platformLengthFor,
-  stationLoads,
-  stretchCapacity,
-  type StretchCapacity,
-  stretchIsSingleTrack,
-  tracksForLoad,
-} from './stretch-capacity.js';
-
-/** What a station is built with, from the trains that use it and the goods it handles. O(calls). */
-export function planStation(
-  calls: readonly StationCall[],
-  goodsTonnesPerDay: number,
-  params: RailEraParams = VICTORIAN_RAIL_PARAMS,
-  site: StationSite = {},
-): StationPlan {
-  const loads = stationLoads(calls, params);
-  const goods = planGoods(goodsTonnesPerDay, loads.goodsStops, params, site.quayDistanceM ?? null);
-  const refugeLoops = {
-    aToB: Math.max(0, Math.round(site.refugeLoops?.aToB ?? 0)),
-    bToA: Math.max(0, Math.round(site.refugeLoops?.bToA ?? 0)),
-  };
-  const platformLengthM = platformLengthFor(
-    params,
-    calls.some((c) => c.kind === 'passenger' && c.stops && c.trainsPerDay > 0 && c.mainLine === true),
-  );
-  const cap = params.utilisationCap;
-  // Rule 6: goods trains run round at a station whose goods go to a separate goods station.
-  const branchRunRound = goods.kind === 'separate';
-
-  if (!loads.throughRunning && !loads.anyTurnback) {
-    // Rule 10: a halt.
-    return {
-      platformTracks: { aToB: 1, bToA: 1 },
-      bays: { a: 0, b: 0 },
-      throughTracks: 0,
-      runRound: branchRunRound,
-      runRoundFor: { turnback: false, branch: branchRunRound },
-      platformLengthM,
-      island: false,
-      goods,
-      refugeLoops,
-    };
-  }
-
-  const floor = loads.throughRunning ? 1 : 0;
-  const aToB = tracksForLoad(loads.stopping.aToB, cap, floor);
-  const bToA = tracksForLoad(loads.stopping.bToA, cap, floor);
-  const bays = {
-    a: tracksForLoad(loads.turnback.a, cap, 0),
-    b: tracksForLoad(loads.turnback.b, cap, 0),
-  };
-
-  // Rule 5: one through track a direction where passing trains would find the platform roads full.
-  const needsBypass = (stopping: number, passing: number, tracks: number) =>
-    stopping > 0 && passing > 0 && tracks > 0 && (stopping + passing) / tracks > cap;
-  const throughTracks =
-    needsBypass(loads.stopping.aToB, loads.passing.aToB, aToB) ||
-    needsBypass(loads.stopping.bToA, loads.passing.bToA, bToA)
-      ? 1
-      : 0;
-
-  const island =
-    Math.max(aToB, bToA) >= 2 || (!loads.throughRunning && Math.max(bays.a, bays.b) >= 2);
-
-  return {
-    platformTracks: { aToB, bToA },
-    bays,
-    throughTracks,
-    runRound: loads.anyTurnback || branchRunRound,
-    runRoundFor: { turnback: loads.anyTurnback, branch: branchRunRound },
-    platformLengthM,
-    island,
-    goods,
-    refugeLoops,
-  };
-}
+import { stretchCapacity, type StretchCapacity, stretchIsSingleTrack } from './stretch-capacity.js';
 
 export interface RailStretchCapacity extends StretchCapacity {
   routeId: number;

@@ -1,4 +1,4 @@
-//! Port of packages/core/src/terrain-surface/volcanic-relief-spec.ts.
+//! The size, shape and orientation of one volcano's relief, seeded from the volcano.
 
 use super::volcanic_relief_profiles::VolcanoReliefSpec;
 use crate::core::{
