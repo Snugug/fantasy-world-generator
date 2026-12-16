@@ -6,9 +6,6 @@ use super::generate_args::GenerateRailArgs;
 use super::plan::RailReports;
 use super::plan_memo::ServicesAsked;
 use super::rail_river_bridges::sanitize_and_bridge_rail_routes;
-use super::replan_checks::ReplanChecks;
-use super::replan_loop::ReplanLoop;
-use super::replan_main_lines::ReplanMainLines;
 use super::replan_state::{replan_state, Replan};
 use crate::core::rail_stations::rail_era_params::VICTORIAN_RAIL_PARAMS;
 use crate::core::{RailService, Route, Settlement, TransportTechParams, WorldState};
@@ -80,14 +77,12 @@ pub fn generate_engineered_rail_routes<'a>(
     let mut replan = Replan {
         args,
         state: state_part,
-        checks: ReplanChecks,
-        main_lines: ReplanMainLines,
-        loop_: ReplanLoop::default(),
+        out: Vec::new(),
         reports: std::mem::take(reports),
     };
     replan.replan_loop();
-    let Replan { state: st, mut loop_, reports: mut rep, .. } = replan;
-    sanitize_and_bridge_rail_routes(state, &mut loop_.out);
+    let Replan { state: st, mut out, reports: mut rep, .. } = replan;
+    sanitize_and_bridge_rail_routes(state, &mut out);
     if let Some(final_report) = rep.report.as_mut() {
         if !st.barred_log.is_empty() {
             final_report.barred_lines = Some(st.barred_log);
@@ -96,5 +91,5 @@ pub fn generate_engineered_rail_routes<'a>(
     *reports = rep;
     // The services of the plan kept (see RailPlanMemo.servicesOnAsk).
     let rail_services = st.memo.services_asked.as_ref().map(|asked| run_services_asked(state, asked, water_port_ids));
-    GeneratedRail { routes: loop_.out, rail_services }
+    GeneratedRail { routes: out, rail_services }
 }

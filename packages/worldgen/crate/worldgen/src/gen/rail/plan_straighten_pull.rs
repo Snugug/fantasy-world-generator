@@ -151,7 +151,7 @@ impl<'a> Plan<'a> {
                 let mut found: Option<Vec<u32>> = None;
                 let mut j = n;
                 while j > i + 1 {
-                    if let Some(r) = self.raster_line(seg[i], seg[j], 0) {
+                    if let Some(r) = self.raster_line(seg[i], seg[j]) {
                         let so_far = &pulled[..pulled.len() - 1];
                         let so_far = so_far.to_vec();
                         if self.pull_fits(&ps, &r, i, j, &so_far, g) {
@@ -169,7 +169,7 @@ impl<'a> Plan<'a> {
                 }
                 if i == 0 && j != n {
                     // Not straight end to end: the rule that held the straight line back, for the report.
-                    let r = self.raster_line(seg[0], seg[n], 0);
+                    let r = self.raster_line(seg[0], seg[n]);
                     let own0: FxHashSet<u32> = own.clone();
                     let why: String = match r {
                         None => "no straight run of cells".to_string(),

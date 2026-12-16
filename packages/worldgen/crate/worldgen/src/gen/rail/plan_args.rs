@@ -35,8 +35,8 @@ pub struct RailPlanArgs<'a> {
     pub no_home_seats: JsSet<u32>,
     /// Provincial seats a smaller place of theirs was put before in an earlier plan: joined in the second pass.
     pub seats_first: JsSet<u32>,
-    /// The exact TS strings (`seat>x`, `seat>a+b`, `seat>a+b+beside`, `end>to`).
-    pub late_banned: JsSet<String>,
+    /// What seats' second-pass lines and moved branches are barred from.
+    pub late_banned: rustc_hash::FxHashSet<crate::gen::rail::replan_state::LateBan>,
     /// `end>station` as `(end, station)`.
     pub run_on_first: JsSet<(u32, u32)>,
     /// `a:b` (station ids, a < b) as `(a, b)`.

@@ -91,7 +91,7 @@ impl<'a> Plan<'a> {
                 while j > i + 1 {
                     let jj = j;
                     j -= 1;
-                    let Some(line) = self.raster_line(r[i], r[jj], 0) else { continue };
+                    let Some(line) = self.raster_line(r[i], r[jj]) else { continue };
                     if line.len() < 2 {
                         continue;
                     }

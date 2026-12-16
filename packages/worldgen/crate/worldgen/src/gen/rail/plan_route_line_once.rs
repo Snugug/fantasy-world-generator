@@ -223,7 +223,7 @@ impl<'a> Plan<'a> {
             if path.len() < 2 {
                 return (RouteLineResult { path: None, why: "no line".to_string() }, dropped_order);
             }
-            let all_passed = self.places_passed(&path, None);
+            let all_passed = self.places_passed(&path);
             // A settlement previously dropped as a call must stay clear of the line.
             if let Some(brushed) = all_passed.iter().find(|n| cleared.contains(&n.s.id) && !pass_by.is_some_and(|pb| pb.contains(&n.s.id))) {
                 return (RouteLineResult { path: None, why: format!("could not keep clear of {}", brushed.s.name) }, dropped_order);
