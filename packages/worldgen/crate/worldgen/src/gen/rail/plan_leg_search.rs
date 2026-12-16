@@ -12,6 +12,9 @@ use crate::gen::rail::rules::{COS_MAX_STATION, DEG_TO_RAD};
 use crate::gen::rail::search_types::REFUSED;
 use crate::math::dot;
 
+/// Most half-edges a leg search settles.
+const MAX_STATES: u64 = 120_000;
+
 /// `acos`, its argument clamped to [-1, 1].
 #[inline]
 pub(super) fn clamp_acos(x: f64) -> f64 {
@@ -93,7 +96,6 @@ impl<'s, 'a> LegSearch<'s, 'a> {
     /// Settles half-edges cheapest first until the best end can no longer be beaten (or the cap is
     /// reached): how many were settled, and the nearest estimate to the goals reached.
     fn run(&mut self) -> (u64, f64) {
-        let max_states = self.q.max_states.unwrap_or(120_000.0);
         let (mut settled, mut closest) = (0u64, f64::INFINITY);
         let has_junction_goals = !self.junction_goal.is_empty();
         while let Some((he, top_key)) = self.legs.scratch.heap.pop() {
@@ -108,7 +110,7 @@ impl<'s, 'a> LegSearch<'s, 'a> {
                 break;
             }
             settled += 1;
-            if settled as f64 > max_states {
+            if settled > MAX_STATES {
                 break;
             }
             let u = self.world.he_metrics.origin[h];
@@ -126,8 +128,8 @@ impl<'s, 'a> LegSearch<'s, 'a> {
 
     /// The cosine of the turn at `at` from `from` onto the way to the cell after the goal, if there is one.
     fn onward_cos(&self, from: u32, at: u32) -> Option<f64> {
-        let after = self.q.after;
-        (after >= 0 && after as u32 != at).then(|| dot(self.world.dir_of(from, at), self.world.dir_of(at, after as u32)))
+        let after = self.q.after.filter(|&a| a != at)?;
+        Some(dot(self.world.dir_of(from, at), self.world.dir_of(at, after)))
     }
 
     /// Notes an end at cost `cost` by half-edge `he` if it beats the best so far.
@@ -229,10 +231,9 @@ impl<'a> Plan<'a> {
         if let Some(end) = search.best_end {
             return search.trace(end);
         }
-        let max_states = q.max_states.unwrap_or(120_000.0);
         search.legs.leg_stats = format!(
             "settled {settled}{}, starts {}, arrivals refused {}, closest {} km",
-            if settled as f64 > max_states { " (cap)" } else { "" },
+            if settled > MAX_STATES { " (cap)" } else { "" },
             search.leg_starts,
             search.refused,
             crate::num_str((closest / 750.0).round()),

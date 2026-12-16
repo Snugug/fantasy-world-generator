@@ -155,14 +155,14 @@ impl<'a> Plan<'a> {
             self.lay_line(path, RailLineKind::Main, None);
             return;
         }
-        if self.legs.head_on_left <= 0.0 {
+        if self.legs.head_on_left == 0 {
             return;
         }
         self.world.rail_graph.head_on.insert(c.cell_id);
         match self.capital_run_on(c, &on_land, back, 0.5) {
             Some(path) => {
                 self.lay_line(path, RailLineKind::Main, None);
-                self.legs.head_on_left -= 1.0;
+                self.legs.head_on_left -= 1;
             }
             None => {
                 self.world.rail_graph.head_on.shift_remove(&c.cell_id);

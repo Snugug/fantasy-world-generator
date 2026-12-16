@@ -26,9 +26,8 @@ pub enum GoalsKey {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LegMemoKey {
     pub from: u32,
-    pub after: i32,
+    pub after: Option<u32>,
     pub land: i32,
-    pub max_states_bits: u64,
     pub start_cos_bits: u64,
     pub junctions_allowed: bool,
     pub in_dir_bits: Option<[u64; 2]>,
@@ -48,7 +47,6 @@ impl LegMemoKey {
             from: q.from,
             after: q.after,
             land: q.land,
-            max_states_bits: key_bits(q.max_states.unwrap_or(0.0)),
             start_cos_bits: key_bits(start_cos),
             junctions_allowed,
             in_dir_bits: q.in_dir.map(|d| [key_bits(d[0]), key_bits(d[1])]),

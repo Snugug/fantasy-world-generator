@@ -111,7 +111,7 @@ pub struct RailPlanMemo<'a> {
     /// The settlement of each id (identity compared with `std::ptr::eq`).
     pub dist_of: Option<Vec<Option<&'a Settlement>>>,
     pub dist_rows: Option<Vec<Option<Vec<f64>>>>,
-    /// The cells within two cells of a cell (`ringOf`), shared by every graph of the planning.
+    /// The cells within two cells of a cell, shared by every graph of the planning.
     pub rings: Option<Rc<RingCache>>,
     /// What each line taken into the hours changed there, in the order the last plan took them.
     pub taken: Option<Vec<TakenLine>>,

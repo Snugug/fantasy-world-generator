@@ -31,12 +31,11 @@ pub struct LegQuery<'q> {
     pub in_dir: Option<[f64; 2]>,
     /// Goal cells and an extra cost for ending there.
     pub goals: &'q JsMap<u32, f64>,
-    /// Where the line goes after the goal, or -1.
-    pub after: i32,
+    /// Where the line goes after the goal.
+    pub after: Option<u32>,
     pub band: Option<&'q [u8]>,
     pub forbid: Option<&'q [u8]>,
     pub land: i32,
-    pub max_states: Option<f64>,
 }
 
 /// The leg searches' part: the lands rail is planned on, the rules the searches run under now, and
@@ -45,7 +44,7 @@ pub struct LegQuery<'q> {
 pub struct PlanLegs {
     pub lands: Vec<i32>,
     /// Head-on termini still to be had.
-    pub head_on_left: f64,
+    pub head_on_left: u32,
     /// Why the last search found no leg.
     pub leg_stats: String,
     pub junctions_allowed: bool,
@@ -129,7 +128,7 @@ impl<'a> Plan<'a> {
         }
         self.legs = PlanLegs {
             lands,
-            head_on_left: (n_paved as f64 / 6.0).ceil(),
+            head_on_left: n_paved.div_ceil(6) as u32,
             junctions_allowed: true,
             scratch: LegScratch::take_or_init(&mut self.args.memo.legs_scratch, state),
             settlement_cell_flag,

@@ -130,11 +130,10 @@ impl<'a> Plan<'a> {
                 from: path[path.len() - 1],
                 in_dir,
                 goals,
-                after: if last { -1 } else { r.stops[i + 1].cell_id as i32 },
+                after: (!last).then(|| r.stops[i + 1].cell_id),
                 band: leg_band.as_deref().map(|v| v.as_slice()),
                 forbid: Some(&r.forbid),
                 land: r.land,
-                max_states: None,
             };
             let Some(leg) = self.search_leg(&q) else { return (path, Some(i)) };
             // Track laid so far by this line is off limits to its own later legs.
