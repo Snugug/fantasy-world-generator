@@ -17,13 +17,12 @@ use fmg_worldgen::gen::city::site_context::get_world_water_index::CityCaches;
 use fmg_worldgen::gen::city::street_networks::river_crossing_plan::bridge_decks_conflict;
 use fmg_worldgen::gen::city::synthesize_city::synthesize_settlement_geometry;
 use fmg_worldgen::gen::city::walls_and_water::build_wall_circuit_ring::always_unwalled_styles_has;
-use fmg_worldgen::gen::det_geo::haversine_meters;
+use fmg_worldgen::core::geo::haversine_meters;
 use fmg_worldgen::gen::polities::rendered_dry_land::is_on_rendered_dry_land;
 use fmg_worldgen::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index;
 use fmg_worldgen::gen::road_graph::lake_dry_index::get_lake_polygon_index;
 use fmg_worldgen::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use fmg_worldgen::gen::routes::resolve_settlement_harbor::resolve_settlement_harbor;
-use fmg_worldgen::gen::routes::river_thalweg::point_in_flat_ring;
 use fmg_worldgen::gen::rural_economy::resolve_mine_deposit::FOREST_BIOMES;
 use fmg_worldgen::gen::rural_economy::route_clearance::RouteClearanceIndex;
 use fmg_worldgen::gen::rural_site_geometry::synthesize_rural_site_geometry;
@@ -2032,4 +2031,19 @@ fn wave4b_32k_invariants() {
         }
     }
     assert!(failures.is_empty(), "Wave 4B 32k invariant failures:\n  {}", failures.join("\n  "));
+}
+
+/// Even-odd point-in-ring test for a flat `[lon0, lat0, lon1, lat1, ...]` ring.
+fn point_in_flat_ring(x: f64, y: f64, ring: &[f32]) -> bool {
+    let n = ring.len() / 2;
+    let mut inside = false;
+    let mut j = n.wrapping_sub(1);
+    for i in 0..n {
+        let (xi, yi, xj, yj) = (ring[i * 2] as f64, ring[i * 2 + 1] as f64, ring[j * 2] as f64, ring[j * 2 + 1] as f64);
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    n >= 3 && inside
 }

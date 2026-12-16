@@ -1,8 +1,7 @@
 //! Port of packages/generator/src/settlement-ontology/detect-terrain-features.ts.
 
 use crate::core::{DeityRank, InstitutionKind, Religion, ReligionForm, SettlementTerrainFeature, WorldState};
-use crate::gen::det_geo::offset_lon_lat_meters;
-use crate::gen::det_math::{det_cos, det_sin};
+use crate::core::geo::offset_lon_lat_meters;
 use crate::gen::spline::{sample_centripetal_catmull_rom, Point2D};
 use fmg_js as js;
 
@@ -147,7 +146,7 @@ pub fn build_settlement_boundary(
     while i < vertices {
         let angle = (i / vertices) * std::f64::consts::PI * 2.0;
         let r = base_radius_m * (0.86 + rng_next() * 0.28);
-        control_pts.push(offset_lon_lat_meters(lon, lat, det_cos(angle) * r, det_sin(angle) * r, planet_radius_meters));
+        control_pts.push(offset_lon_lat_meters(lon, lat, libm::cos(angle) * r, libm::sin(angle) * r, planet_radius_meters));
         i += 1.0;
     }
     sample_centripetal_catmull_rom(&control_pts, 3.0, true)

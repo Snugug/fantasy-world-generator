@@ -7,8 +7,6 @@ pub mod biomes;
 pub mod city;
 pub mod climate;
 pub mod cultures;
-pub mod det_geo;
-pub mod det_math;
 pub mod economy_trade;
 pub mod hydrology;
 pub mod land_network;

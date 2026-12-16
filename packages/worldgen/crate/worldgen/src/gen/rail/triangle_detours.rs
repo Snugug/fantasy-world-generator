@@ -7,7 +7,6 @@ use std::f64::consts::PI;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::{Route, Settlement, WorldState};
-use crate::gen::det_math::{det_asin, det_cos, det_sin};
 use crate::gen::rail::triangle_chords::DetourLimits;
 use libm::{hypot, pow};
 use fmg_js::min;
@@ -32,7 +31,7 @@ pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: &d
         let cf = |i: usize| c[i] as f64;
         let n = c.len() / 2;
         let fwd = pow(cf(0) - s.lon, 2.0) + pow(cf(1) - s.lat, 2.0) <= pow(cf(2 * n - 2) - s.lon, 2.0) + pow(cf(2 * n - 1) - s.lat, 2.0);
-        let cos = det_cos((s.lat * PI) / 180.0);
+        let cos = libm::cos((s.lat * PI) / 180.0);
         let i0 = if fwd { 0 } else { n - 1 };
         for k in 1..n {
             let i = if fwd { k } else { n - 1 - k };
@@ -54,7 +53,7 @@ pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: &d
         let mut m = 0.0;
         let mut k = 0;
         while k + 3 < c.len() {
-            let cos = det_cos((c[k + 1] as f64 * PI) / 180.0);
+            let cos = libm::cos((c[k + 1] as f64 * PI) / 180.0);
             m += hypot((c[k + 2] as f64 - c[k] as f64) * cos, c[k + 3] as f64 - c[k + 1] as f64) * (PI / 180.0) * r_km;
             k += 2;
         }
@@ -65,7 +64,7 @@ pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: &d
             legs.entry(st).or_default().push(DLeg { r: ri, to, t });
         }
     }
-    let cos_limit = det_cos(((180.0 - l.through_deg) * PI) / 180.0);
+    let cos_limit = libm::cos(((180.0 - l.through_deg) * PI) / 180.0);
     let through = |a: [f64; 2], b: [f64; 2]| -> bool { a[0] * b[0] + a[1] * b[1] <= cos_limit };
     let mut turns_at: FxHashSet<u32> = FxHashSet::default();
     for (&id, list) in &legs {
@@ -155,6 +154,6 @@ fn haversine_km(a: &Settlement, b: &Settlement, r: f64) -> f64 {
     let to_rad = PI / 180.0;
     let d_lat = (b.lat - a.lat) * to_rad;
     let d_lon = (b.lon - a.lon) * to_rad;
-    let h = pow(det_sin(d_lat / 2.0), 2.0) + det_cos(a.lat * to_rad) * det_cos(b.lat * to_rad) * pow(det_sin(d_lon / 2.0), 2.0);
-    2.0 * r * det_asin(min(1.0, h.sqrt()))
+    let h = pow(libm::sin(d_lat / 2.0), 2.0) + libm::cos(a.lat * to_rad) * libm::cos(b.lat * to_rad) * pow(libm::sin(d_lon / 2.0), 2.0);
+    2.0 * r * libm::asin(min(1.0, h.sqrt()))
 }

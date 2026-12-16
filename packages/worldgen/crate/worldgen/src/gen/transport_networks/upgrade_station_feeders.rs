@@ -4,7 +4,7 @@
 
 use super::compute_city_metrics::endpoints_of;
 use crate::core::{LandRouteSurface, Route, RouteKey, RouteMedium, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::economy_trade::{decide_cart_upgrades, mode_cost_per_tonne_km, TransportMode, UpgradeCandidate, UpgradeTier};
 use crate::gen::land_network::build_cost;
 use crate::gen::min_heap::MinHeap;

@@ -1,6 +1,6 @@
 [package]
 name = "fmg-js"
-description = "JavaScript (V8) semantics for the byte-identical world generator port: math, sort, numbers, collections, JSB codec"
+description = "JS boundary of the world generator: JSB codec, JS-ordered collections and string unions"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

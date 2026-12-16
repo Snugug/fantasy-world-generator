@@ -2,7 +2,6 @@
 
 use super::is_style_biomically_plausible::DEG_TO_RAD;
 use crate::core::{is_living_culture, WorldState, PIN_CULTURE};
-use crate::gen::det_math::det_cos;
 use fmg_js::jsb::{Uint16Array, Uint32Array, Uint8Array};
 
 /// `projectCulturesToCells`: projects settlement `cultureShares` onto the `WorldCells` CSR arrays
@@ -179,7 +178,7 @@ pub fn project_cultures_to_cells(state: &mut WorldState) {
         mean_lat += s_lat[i];
     }
     mean_lat /= fmg_js::max(1.0, s_count as f64);
-    let cos_lat = fmg_js::max(0.2, det_cos(mean_lat * DEG_TO_RAD));
+    let cos_lat = fmg_js::max(0.2, libm::cos(mean_lat * DEG_TO_RAD));
     let cos_lat_sq = cos_lat * cos_lat;
 
     let pin_arr = &cells.pinned_mask;

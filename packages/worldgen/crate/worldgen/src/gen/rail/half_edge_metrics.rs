@@ -9,7 +9,7 @@ use super::step_ground::{
     elevation_penalty_of, step_static_multiplier, HalfEdgeMetrics, HalfEdgeProfiles, RAIL_HEIGHT_CUTOFF_METERS,
 };
 use crate::core::{Biome, WorldState, BIOMES};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::rail_economics::stage1_grade_penalty;
 use crate::gen::rail_ground::{ground_profile_of_piece, GroundProfile};
 use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;

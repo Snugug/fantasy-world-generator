@@ -7,8 +7,7 @@ use super::rail_bridge_spans::{
 };
 use super::rail_hydro_deflect::{DEG_TO_RAD, RAIL_MIN_BRIDGE_W_M};
 use crate::core::{Route, RouteMedium};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
@@ -20,7 +19,7 @@ const MIN_KINK_DEG: f64 = 1.5;
 const MAX_KINK_DEG: f64 = 42.0;
 
 fn unit_vec_m(a: Point2D, b: Point2D, m_per_deg: f64) -> Option<([f64; 2], f64)> {
-    let cos_lat = det_cos(a[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(a[1] * DEG_TO_RAD).max(0.15);
     let dx = (b[0] - a[0]) * m_per_deg * cos_lat;
     let dy = (b[1] - a[1]) * m_per_deg;
     let len = dx.hypot(dy);
@@ -78,7 +77,7 @@ pub(crate) fn build_tangent_turnout_arc(
     t_end: [f64; 2],
     m_per_deg: f64,
 ) -> Vec<Point2D> {
-    let cos_lat = det_cos(p0[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(p0[1] * DEG_TO_RAD).max(0.15);
     let m_lon = m_per_deg * cos_lat;
     let ex = (p_end[0] - p0[0]) * m_lon;
     let ey = (p_end[1] - p0[1]) * m_per_deg;

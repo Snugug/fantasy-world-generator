@@ -9,7 +9,6 @@ use fmg_js::{JsMap, JsSet};
 use rustc_hash::FxHashSet;
 
 use crate::core::Settlement;
-use crate::gen::det_math::det_cos;
 use crate::gen::rail::dry_land::unit_vec;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_legs::dot;
@@ -63,7 +62,7 @@ impl<'a> Plan<'a> {
     fn tidy_bearing(&self, from: u32, to: u32) -> [f64; 2] {
         let a = self.world.settlement_by_cell[&from];
         let b = self.world.settlement_by_cell[&to];
-        unit_vec((b.lon - a.lon) * det_cos(a.lat * DEG_TO_RAD), b.lat - a.lat)
+        unit_vec((b.lon - a.lon) * libm::cos(a.lat * DEG_TO_RAD), b.lat - a.lat)
     }
 
     /// `carriesOn(at, to, others)`: whether a track from `at` towards `to` carries straight on from one of `others` there.
@@ -272,7 +271,7 @@ impl<'a> Plan<'a> {
         }
         // ---- Seats called at by a stretch passing them.
         {
-            let carry = -det_cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0);
+            let carry = -libm::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0);
             let mut on_lines: JsSet<u32> = JsSet::default();
             for l in &self.route_line.line_paths {
                 for &c in &l.path {

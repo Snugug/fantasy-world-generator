@@ -10,8 +10,7 @@ use crate::core::{
     LandRouteSurface, Route, RouteKey, RouteMedium, RouteTraffic, RuralSite, RuralSiteKind, WorldState,
     RURAL_ROUTE_KEY_ORDER,
 };
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
@@ -214,7 +213,7 @@ pub fn rural_economy_push_rural_route(
             let u_lon = mesh.cell_lon[u] as f64;
             let u_lat = mesh.cell_lat[u] as f64;
             let u_elev = cells.elevation_meters[u] as f64;
-            let cos_lat = max(0.2, det_cos((u_lat * PI) / 180.0));
+            let cos_lat = max(0.2, libm::cos((u_lat * PI) / 180.0));
             let s_off = mesh.cell_neighbor_offsets[u] as usize;
             let e_off = mesh.cell_neighbor_offsets[u + 1] as usize;
             for k in s_off..e_off {

@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_world::PlanWorld;
 

@@ -4,7 +4,7 @@
 //! See the TS file for the sources of each figure.
 
 use crate::core::{Route, RouteMedium, LandRouteSurface, TradeGood, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::economy_trade::{
     build_demand, settlement_cost_matrices, EconSettlement, GoodTonnes, SettlementGoods, TrafficClass, TransportEdge,
     TransportGraph, TransportMode, TransportPaths,

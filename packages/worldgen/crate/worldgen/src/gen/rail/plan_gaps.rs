@@ -8,7 +8,6 @@ use std::marker::PhantomData;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::{AdministrativeTier, Settlement};
-use crate::gen::det_math::det_cos;
 use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::dry_land::edge_key;
 use crate::gen::rail::plan::Plan;
@@ -68,7 +67,7 @@ impl<'a> Plan<'a> {
             }
         }
         let mut out: FxHashSet<RoundaboutKey> = FxHashSet::default();
-        let cone_cos = det_cos((rules.stop_short_cone_deg * PI) / 180.0);
+        let cone_cos = libm::cos((rules.stop_short_cone_deg * PI) / 180.0);
         for &c in at {
             // Journeys without reversing: a state is a station and the cell the train came in by.
             let mut by: FxHashMap<u32, f64> = FxHashMap::default();
@@ -179,7 +178,7 @@ impl<'a> Plan<'a> {
         // straight line; where it is more, a line is laid from the seat to a station joined to the
         // capital that shortens that journey most.
         {
-            let carry_cos = -det_cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0);
+            let carry_cos = -libm::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0);
             let mut caps: Vec<&'a Settlement> = self.world.capitals.clone();
             caps.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
             for cap in caps {
@@ -299,7 +298,7 @@ impl<'a> Plan<'a> {
         // ---- Run on: a line ending pointed (within stopShortConeDeg) at a station under farKm ahead
         // that it does not reach runs on to it, straight, where the extension keeps every rule.
         {
-            let cone_cos = det_cos((rules.stop_short_cone_deg * PI) / 180.0);
+            let cone_cos = libm::cos((rules.stop_short_cone_deg * PI) / 180.0);
             let mut tried: FxHashSet<(u32, u32)> = FxHashSet::default();
             let n_lines = self.route_line.line_paths.len();
             for li in 0..n_lines {

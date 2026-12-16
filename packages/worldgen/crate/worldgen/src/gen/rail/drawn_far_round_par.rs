@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 
 use super::drawn_readings::{settlement_of, FarRoundLimits, Track};
 use crate::core::{Route, Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 use fmg_js::JsMap;
 

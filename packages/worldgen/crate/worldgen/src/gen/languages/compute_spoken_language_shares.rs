@@ -4,7 +4,6 @@ use super::assign_official_languages::{
     has_adjacent_ocean_cell, language_index, official_tier_weight, resolve_living_language_id, OFFICIAL_SLOT_SCALE,
 };
 use crate::core::{AdministrativeTier, LanguageStatus, RouteMedium, WorldState};
-use crate::gen::det_math::det_exp;
 use crate::gen::settlement_graph::SettlementGraph;
 use fmg_js::{max, min, JsMap, JsObject, JsSet};
 
@@ -135,7 +134,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
                 || is_harbor[i] == 1;
             let mul = if is_port_or_border { 1.35 } else { 1.0 };
             let contact =
-                min(0.45, det_exp(-e1.base_cost / 420.0) * (0.4 + 0.6 * trade_factor) * pop_ratio * mul);
+                min(0.45, libm::exp(-e1.base_cost / 420.0) * (0.4 + 0.6 * trade_factor) * pop_ratio * mul);
             add_weight(&mut weights, nb_lid, contact * 0.42);
 
             if allow_two_hop {
@@ -153,7 +152,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
                     let t2 = max(0.0, min(1.0, min(e1.trade, e2.trade)));
                     let c2 = min(
                         0.2,
-                        det_exp(-total_cost / 420.0) * (0.35 + 0.65 * t2) * (max(200.0, nb2.population) / s_pop).sqrt(),
+                        libm::exp(-total_cost / 420.0) * (0.35 + 0.65 * t2) * (max(200.0, nb2.population) / s_pop).sqrt(),
                     );
                     add_weight(&mut weights, nb2_lid, c2 * 0.22);
                 }

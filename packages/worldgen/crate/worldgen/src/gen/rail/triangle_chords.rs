@@ -9,7 +9,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::triangle_chord_build::{build_chord_route, crosses_existing_seg, heading, len_or_1, meet_deg, Seg};
 pub use super::triangle_chord_build::{DetourLimits, Leg, JUNCTION_TRIANGLE_RULES};
 use crate::core::{Route, Settlement, WorldState};
-use crate::gen::det_math::{det_acos, det_atan2, det_cos};
 use crate::gen::rail::triangle_detours::detour_breaches;
 use crate::gen::road_graph::is_dry_land_cell;
 use crate::gen::voronoi_geom::find_nearest_cell;
@@ -47,7 +46,7 @@ pub fn junction_triangle_chords(
             let d1 = pow(cf(2 * n - 2) - s.lon, 2.0) + pow(cf(2 * n - 1) - s.lat, 2.0);
             let fwd = d0 <= d1;
             let index = |k: usize| -> usize { if fwd { k } else { n - 1 - k } };
-            let cos = det_cos((s.lat * PI) / 180.0);
+            let cos = libm::cos((s.lat * PI) / 180.0);
             let r_km = state.meta.planet_radius_meters / 1000.0;
             // Measured from where the track meets the station.
             let lon0 = cf(2 * index(0));
@@ -93,7 +92,7 @@ pub fn junction_triangle_chords(
         }
         let mut laid_here = false;
         let s = by_id[&station];
-        let cos = det_cos((s.lat * PI) / 180.0);
+        let cos = libm::cos((s.lat * PI) / 180.0);
         let r_km = state.meta.planet_radius_meters / 1000.0;
         let [olon, olat] = legs[0].ll[0];
         let to_lon_lat = |p: [f64; 2]| -> [f64; 2] { [olon + (p[0] / (r_km * cos)) * (180.0 / PI), olat + (p[1] / r_km) * (180.0 / PI)] };
@@ -107,7 +106,7 @@ pub fn junction_triangle_chords(
         let meet_at = |a: &Leg, b: &Leg| -> f64 {
             let x = bearing(a);
             let y = bearing(b);
-            det_acos(max(-1.0, min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
+            libm::acos(max(-1.0, min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
         };
         // Where two pairs qualify, the chord goes to the lines meeting nearest a right angle.
         let mut order: Vec<(usize, usize)> = Vec::new();
@@ -175,7 +174,7 @@ pub fn junction_triangle_chords(
                 let ta = unit([a.km[ka + 1][0] - a.km[ka - 1][0], a.km[ka + 1][1] - a.km[ka - 1][1]]);
                 let tb = unit([b.km[kb + 1][0] - b.km[kb - 1][0], b.km[kb + 1][1] - b.km[kb - 1][1]]);
                 // The tracks themselves must part at minMeetDeg where the chord leaves them.
-                if meet_deg(det_atan2(ta[1], ta[0]), det_atan2(tb[1], tb[0])) < rules.min_meet_deg {
+                if meet_deg(libm::atan2(ta[1], ta[0]), libm::atan2(tb[1], tb[0])) < rules.min_meet_deg {
                     continue;
                 }
                 // C = P - s·ta = Q - t·tb with s, t > 0: the corner the curve turns through.

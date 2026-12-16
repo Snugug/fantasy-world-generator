@@ -4,8 +4,7 @@
 
 use super::rail_bridge_spans::seg_has_any_water;
 use super::rail_hydro_deflect::{push_pt_tun, DEG_TO_RAD, RAIL_MIN_BRIDGE_W_M};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
@@ -13,7 +12,7 @@ use crate::gen::spline::Point2D;
 use fmg_js::fround;
 
 fn turn_deg_geo(a: Point2D, b: Point2D, c: Point2D) -> f64 {
-    let cos_lat = det_cos(b[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(b[1] * DEG_TO_RAD).max(0.15);
     let v1x = (b[0] - a[0]) * cos_lat;
     let v1y = b[1] - a[1];
     let v2x = (c[0] - b[0]) * cos_lat;

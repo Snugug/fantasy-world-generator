@@ -9,7 +9,6 @@ use super::resolve_settlement_architecture::{
     substrate_urban_mult,
 };
 use crate::core::{is_living_culture, AdministrativeTier, RouteMedium, WorldState};
-use crate::gen::det_math::det_exp;
 use crate::gen::settlement_graph::build_settlement_graph;
 use fmg_js::{max, min, JsMap, JsSet};
 
@@ -120,7 +119,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
             }
 
             let trade_factor = min(1.0, max(0.0, edge.trade));
-            let raw_contact = det_exp(-edge.base_cost / 440.0)
+            let raw_contact = libm::exp(-edge.base_cost / 440.0)
                 * (0.35 + 0.65 * trade_factor)
                 * (max(100.0, nb.population) / max(600.0, s.population)).sqrt();
             let mut contact = min(0.38, max(0.0, raw_contact));
@@ -150,7 +149,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
                     }
                     let total_cost = e1.base_cost + e2.base_cost;
                     let trade_factor = min(1.0, max(0.0, min(e1.trade, e2.trade)));
-                    let raw_contact = det_exp(-total_cost / 440.0)
+                    let raw_contact = libm::exp(-total_cost / 440.0)
                         * (0.35 + 0.65 * trade_factor)
                         * (max(100.0, nb2.population) / max(600.0, s.population)).sqrt();
                     let mut contact = min(0.38, max(0.0, raw_contact)) * 0.35;

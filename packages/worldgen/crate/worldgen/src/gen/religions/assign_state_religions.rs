@@ -6,7 +6,7 @@ use super::ecological_compatibility::{
 use crate::core::{
     AdministrativeTier, Biome, Polity, PolityRegime, Prng, Religion, ReligionExclusivity, ReligionForm, WorldState,
 };
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::settlement_graph::SettlementGraph;
 use fmg_js::{JsMap, JsObject};
 use rustc_hash::FxHashSet;

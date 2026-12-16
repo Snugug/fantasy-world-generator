@@ -3,7 +3,7 @@
 //! A whole line routed through its calls, leg by leg, and laid.
 
 use crate::core::Settlement;
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::is_calling_place;
 use crate::gen::rail::plan_legs::LegQuery;

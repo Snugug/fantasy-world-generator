@@ -2,7 +2,6 @@
 
 use super::ecological_compatibility::exclusivity_exponent;
 use crate::core::{Religion, ReligionForm, WorldState};
-use crate::gen::det_math::det_pow;
 use fmg_js::{round, JsMap, JsObject};
 
 struct Entry {
@@ -46,7 +45,7 @@ pub fn normalize_settlement_shares(
                 continue;
             }
             let exp = exclusivity_exponent(religions[ri].exclusivity);
-            let w = det_pow(v, exp);
+            let w = libm::pow(v, exp);
             weights[ri] = w;
             total += w;
         }

@@ -8,8 +8,7 @@ use super::services_rules::{
     THROUGH_RUNNING_MAX_TURN_DEG,
 };
 use crate::core::{AdministrativeTier, Settlement};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_acos;
+use crate::core::geo::haversine_meters;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
 
@@ -86,7 +85,7 @@ pub struct ServicesNetwork {
 }
 
 fn turn_of(x: [f64; 2], y: [f64; 2]) -> f64 {
-    180.0 - det_acos(fmg_js::max(-1.0, fmg_js::min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
+    180.0 - libm::acos(fmg_js::max(-1.0, fmg_js::min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
 }
 
 impl<'a> Services<'a> {

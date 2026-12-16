@@ -6,7 +6,7 @@ use super::road_components::{
     LAND_PILGRIMAGE_PLACEHOLDER,
 };
 use crate::core::{Route, RouteMedium, RouteTraffic, Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::economy_trade::TrafficByClass;
 use crate::gen::land_network::RoadSurface;
 use crate::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index;

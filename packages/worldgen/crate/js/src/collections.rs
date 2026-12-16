@@ -3,7 +3,6 @@
 //! * [`JsMap`] / [`JsSet`]: JS `Map` / `Set` — iteration in insertion order. Deleting must use
 //!   `shift_remove` (never `swap_remove`, which reorders); re-inserting a deleted key appends it at
 //!   the end, as in JS. Inserting an existing key keeps its position (as `Map.prototype.set` does).
-//! * [`NumKey`]: a JS number as a `Map`/`Set` key (SameValueZero: -0 is +0, NaN equals NaN).
 //! * [`JsObject`]: a plain JS object used as a dictionary (`Record<string, T>`, `Record<number, T>`,
 //!   `{}` with computed keys). Property order is JS's: array-index keys ("0".."4294967294") first in
 //!   ascending numeric order, then the other keys in insertion order.
@@ -15,7 +14,6 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::hash::{Hash, Hasher};
 
 /// JS `Map<K, V>`: insertion-ordered. Use `shift_remove` for `delete`.
 pub type JsMap<K, V> = IndexMap<K, V, FxBuildHasher>;
@@ -30,35 +28,6 @@ pub fn js_map<K, V>() -> JsMap<K, V> {
 /// A new empty [`JsSet`].
 pub fn js_set<K>() -> JsSet<K> {
     IndexSet::with_hasher(FxBuildHasher)
-}
-
-/// A JS number used as a `Map`/`Set` key, compared by SameValueZero.
-#[derive(Clone, Copy, Debug)]
-pub struct NumKey(pub f64);
-
-impl NumKey {
-    #[inline]
-    fn canon(self) -> u64 {
-        if self.0 == 0.0 {
-            0 // +0 and -0 are the same key
-        } else if self.0.is_nan() {
-            0x7ff8_0000_0000_0000
-        } else {
-            self.0.to_bits()
-        }
-    }
-}
-
-impl PartialEq for NumKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.canon() == other.canon()
-    }
-}
-impl Eq for NumKey {}
-impl Hash for NumKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.canon().hash(state)
-    }
 }
 
 /// If `key` is a JS array index ("0", "1", ..., "4294967294" in canonical form), its value.
@@ -258,17 +227,6 @@ mod tests {
         o.insert("b", 7);
         let keys: Vec<String> = o.iter().map(|(k, _)| k.into_owned()).collect();
         assert_eq!(keys, ["2", "10", "a", "-1", "01", "b"]);
-    }
-
-    #[test]
-    fn numkey_same_value_zero() {
-        let mut m: JsMap<NumKey, i32> = js_map();
-        m.insert(NumKey(-0.0), 1);
-        m.insert(NumKey(0.0), 2);
-        m.insert(NumKey(f64::NAN), 3);
-        m.insert(NumKey(f64::NAN), 4);
-        assert_eq!(m.len(), 2);
-        assert_eq!(m[&NumKey(0.0)], 2);
     }
 }
 

@@ -7,7 +7,7 @@
 
 use super::find_terrain_deflected_land_crossing::{is_dry_land_cell, is_ocean_cell, RouteSpatialCache};
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use std::cell::RefCell;
 use std::rc::Rc;
 

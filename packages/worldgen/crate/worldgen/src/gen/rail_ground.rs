@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/rail-ground.ts.
 
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
 
 /// What the ground itself does along a piece of line, measured on the surface the map draws.

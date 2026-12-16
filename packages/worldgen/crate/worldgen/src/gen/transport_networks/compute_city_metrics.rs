@@ -6,7 +6,7 @@ use super::upgrade_station_feeders::{pave_for_rail, upgrade_station_feeders};
 use crate::core::{
     AdministrativeTier, GeoBounds, PolityRegime, Route, RouteMedium, Settlement, TransportTechParams, WorldState,
 };
-use crate::gen::det_geo::{lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat};
+use crate::core::geo::{lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat};
 use crate::gen::rail::commodities::compute_settlement_commodity_profiles;
 use crate::gen::rail::generate::generate_engineered_rail_routes;
 use crate::gen::rail::plan::RailReports;

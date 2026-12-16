@@ -2,7 +2,7 @@
 
 use super::edge_surfaces::{trail_cost_per_meter, EdgeSurfaces, LandLink, RoadSurface, TrailCostContext, DELAUNAY_DETOUR_RATIO, TRAIL_REUSE_FACTOR};
 use crate::core::{RouteMedium, Settlement, WorldState};
-use crate::gen::det_geo::{haversine_meters, lon_lat_to_mercator_normalized};
+use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::road_graph::{
     compute_delaunay_and_urquhart_edges, compute_dry_land_components, create_route_search_scratch, find_mesh_path, get_route_spatial_cache,

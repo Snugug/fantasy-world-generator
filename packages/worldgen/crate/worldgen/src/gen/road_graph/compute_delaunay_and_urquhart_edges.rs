@@ -5,8 +5,7 @@ use super::planar_road_graph_state_add_path::planar_road_graph_state_crosses_sin
 use super::planar_road_graph_state_add_path::{
     planar_road_graph_state_add_path, };
 use crate::core::{Settlement, WorldState};
-use crate::gen::det_geo::{haversine_meters, lon_lat_to_mercator_normalized};
-use crate::gen::det_math::det_cos;
+use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
 use crate::gen::vendor::d3_delaunay::Delaunay;
 use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -122,7 +121,7 @@ pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_
     for n in nodes {
         lat_sum += n.lat;
     }
-    let cos_lat = fmg_js::max(0.15, det_cos((lat_sum / count as f64) * DEG_TO_RAD));
+    let cos_lat = fmg_js::max(0.15, libm::cos((lat_sum / count as f64) * DEG_TO_RAD));
 
     let del = Delaunay::from(nodes, |s| s.lon * cos_lat, |s| s.lat);
     let pair_key = |i: usize, j: usize| if i < j { (i, j) } else { (j, i) };

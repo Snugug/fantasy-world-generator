@@ -9,7 +9,7 @@ use super::compute_city_metrics::{
 use super::generate_teleportation_network::{generate_teleportation_network, new_transport_route};
 use super::upgrade_station_feeders::shares_road_component_with_another;
 use crate::core::{AdministrativeTier, RailService, Route, RouteMedium, RouteTraffic, Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::land_routes::road_components;
 use crate::gen::rail::plan::RailReports;
 use crate::gen::road_graph::compute_dry_land_components;

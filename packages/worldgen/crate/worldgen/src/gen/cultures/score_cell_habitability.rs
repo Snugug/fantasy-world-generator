@@ -2,7 +2,7 @@
 
 use super::is_style_biomically_plausible::{count_adjacent_ocean_cells, DEG_TO_RAD};
 use crate::core::{Biome, MeshGraph, WorldState, BIOMES};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use fmg_js::{max, min};
 
 /// `scoreCellHabitability`.

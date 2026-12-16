@@ -4,7 +4,6 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::gen::det_math::{det_atan2, det_cos};
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_economy::{rail_meters_over, RailLinks};
 use crate::gen::rail::rules::{RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};
@@ -37,14 +36,14 @@ impl<'a> Plan<'a> {
             }
         };
         for me in self.stops_on(path) {
-            let cos_lat = det_cos((me.lat * PI) / 180.0);
+            let cos_lat = libm::cos((me.lat * PI) / 180.0);
             let degs: Vec<f64> = links
                 .get(&me.id)
                 .map(|list| {
                     list.iter()
                         .map(|&(o, _)| {
                             let t = self.world.settlement_by_id[&o];
-                            (det_atan2(t.lat - me.lat, (t.lon - me.lon) * cos_lat) * 180.0) / PI
+                            (libm::atan2(t.lat - me.lat, (t.lon - me.lon) * cos_lat) * 180.0) / PI
                         })
                         .collect()
                 })
@@ -86,7 +85,7 @@ impl<'a> Plan<'a> {
         let node_lon = &w.nodes.lon;
         let node_lat = &w.nodes.lat;
         for c in self.stops_on(path) {
-            let cos_lat = det_cos((c.lat * PI) / 180.0);
+            let cos_lat = libm::cos((c.lat * PI) / 180.0);
             let c_lon = c.lon;
             let c_lat = c.lat;
             let x_of = |lon: f64| ((lon - c_lon) * PI) / 180.0 * r * cos_lat;

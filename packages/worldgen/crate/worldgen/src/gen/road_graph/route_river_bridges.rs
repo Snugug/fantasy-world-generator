@@ -12,8 +12,7 @@ use super::route_bridge_cleanup::{
 };
 use super::terminal_wet_bridge::emit_terminal_wet_run;
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::spline::Point2D;
 use fmg_js::jsb::Float32Array;
@@ -80,7 +79,7 @@ fn deflect_and_snap_pass(
         let mid_hit = wet_hits[mid_idx].unwrap();
         let entry_to_exit_m = haversine_meters(entry_dry[0], entry_dry[1], exit_dry[0], exit_dry[1], r);
 
-        let cos_lat = det_cos(mid_hit.axis_pt[1] * DEG_TO_RAD).max(0.15);
+        let cos_lat = libm::cos(mid_hit.axis_pt[1] * DEG_TO_RAD).max(0.15);
         let m_lon = m_per_deg * cos_lat;
         let nx = -mid_hit.tangent[1];
         let ny = mid_hit.tangent[0];

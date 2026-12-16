@@ -4,7 +4,6 @@
 
 use super::rules::RAILWAY_ENGINEERING_RULES;
 use super::step_ground::{HalfEdgeMetrics, TunnelRules};
-use crate::gen::det_math::det_sin;
 
 /// `admitNewTrack` result for track a station cannot take.
 pub const REFUSED: f64 = -2.0;
@@ -46,6 +45,6 @@ pub fn grade_forbids(he_metrics: &HalfEdgeMetrics, tunnel: Option<&TunnelRules>,
         return meters > cap;
     }
     let comp_slope = he_metrics.raw_slope[h] as f64
-        * (1.0 + RAILWAY_ENGINEERING_RULES.curve_grade_compensation_factor * det_sin(turn_angle_rad * 0.5));
+        * (1.0 + RAILWAY_ENGINEERING_RULES.curve_grade_compensation_factor * libm::sin(turn_angle_rad * 0.5));
     comp_slope > RAILWAY_ENGINEERING_RULES.ruling_gradient
 }

@@ -5,7 +5,6 @@
 use super::drawn_far_round::rail_links_of;
 use super::drawn_readings::{coordinate_meters, keep_settlements_by_id, settlement_of, settlements_by_id, DrawnReadings, IdSet};
 use crate::core::{AdministrativeTier, Route, WorldState};
-use crate::gen::det_math::det_cos;
 use crate::gen::min_heap::MinHeap;
 use fmg_js::collections::{js_map, js_set, JsSet};
 use fmg_js::JsMap;
@@ -100,7 +99,7 @@ pub fn drawn_crowded(
     let mut out: JsSet<String> = js_set();
     for &cid in &ids {
         let c = settlement_of(state, &by_id, cid as i64);
-        let cos = det_cos((c.lat * PI) / 180.0);
+        let cos = libm::cos((c.lat * PI) / 180.0);
         let xy = |lon: f64, lat: f64| -> [f64; 2] { [(((lon - c.lon) * PI) / 180.0) * rk * cos, (((lat - c.lat) * PI) / 180.0) * rk] };
         let inside: Vec<i32> = ids
             .iter()

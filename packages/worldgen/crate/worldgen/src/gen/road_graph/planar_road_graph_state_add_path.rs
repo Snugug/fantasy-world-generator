@@ -2,7 +2,7 @@
 
 use super::compute_delaunay_and_urquhart_edges::{road_edge_key, segments_properly_cross_2d, NeighborDist, PlanarRoadGraphState, RoadSegment, ROAD_GRID_SIZE};
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use fmg_js::JsSet;
 
 /// `PlanarRoadGraphState.addPath`.

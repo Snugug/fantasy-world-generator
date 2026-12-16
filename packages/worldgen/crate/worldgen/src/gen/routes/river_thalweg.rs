@@ -2,7 +2,6 @@
 
 use super::land_clearance_at::DEG_TO_RAD;
 use crate::core::River;
-use crate::gen::det_math::det_cos;
 use crate::gen::hydrology::ring_spatial::YStripRing;
 use crate::gen::spline::Point2D;
 use fmg_js::fround;
@@ -69,7 +68,7 @@ fn deflect_point_to_thalweg(
     m_per_deg_lat: f64,
     poly: &IslandPolyRef,
 ) -> Point2D {
-    let cos_lat = det_cos(pt[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(pt[1] * DEG_TO_RAD).max(0.15);
     let m_per_deg_lon = m_per_deg_lat * cos_lat;
     let tx = tangent[0] * m_per_deg_lon;
     let ty = tangent[1] * m_per_deg_lat;

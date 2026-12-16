@@ -4,7 +4,7 @@
 
 use super::step_ground::segment_keeps_to_ground;
 use crate::core::WorldState;
-use crate::gen::det_geo::mercator_normalized_to_lon_lat;
+use crate::core::geo::mercator_normalized_to_lon_lat;
 use crate::gen::terrain_ground::TerrainGround;
 use crate::gen::voronoi_geom::find_nearest_cell;
 use fmg_js::fround;

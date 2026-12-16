@@ -10,8 +10,7 @@ use super::sea_loop_prune::{eliminate_offshore_hairpins, prune_sea_self_crossing
 use super::sea_smooth::{pick_tangent_lead_to_target, turn_angle_deg};
 use super::segment_stays_ocean::{segment_stays_ocean, ResolvedHarbor};
 use crate::core::{River, Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::spline::Point2D;
 use fmg_js::fround;
 
@@ -86,7 +85,7 @@ pub fn append_mouth_to_harbor_connector<'s>(
     }
     push_dedup_f32(coords, mouth_exit.mouth_sea_pt);
 
-    let cos_lat = det_cos(mouth_exit.mouth_sea_pt[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(mouth_exit.mouth_sea_pt[1] * DEG_TO_RAD).max(0.15);
     let m_per_deg = std::f64::consts::PI * r / 180.0;
     let dx = (port_harbor.sea_pt[0] - mouth_exit.mouth_sea_pt[0]) * cos_lat;
     let dy = port_harbor.sea_pt[1] - mouth_exit.mouth_sea_pt[1];
@@ -236,7 +235,7 @@ fn sanitize_offshore_tail_f32(state: &WorldState, coords: &mut Vec<f32>, seam_id
                 }
             }
             if !fixed && idx >= seam_off && tail_pts.len() >= 4 {
-                let cos_lat = det_cos(b[1] * DEG_TO_RAD).max(0.15);
+                let cos_lat = libm::cos(b[1] * DEG_TO_RAD).max(0.15);
                 let la = ((a[0] - b[0]) * cos_lat).hypot(a[1] - b[1]);
                 let lb = ((c[0] - b[0]) * cos_lat).hypot(c[1] - b[1]);
                 let min_l = la.min(lb);

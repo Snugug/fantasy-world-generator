@@ -6,8 +6,7 @@ use super::service_levels_goods::{derive_goods_services, goods_trains_per_day};
 use super::service_levels_passengers::{passenger_trains_per_day, service_level_context};
 use crate::core::rail_stations::rail_era_params::RailEraParams;
 use crate::core::{RailService, RailServiceKind, Route, RouteMedium, WorldState};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::{det_exp, det_log};
+use crate::core::geo::haversine_meters;
 use crate::gen::rail_service_patterns::{add_through_portions, derive_expresses, fold_short_workings};
 use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -227,7 +226,7 @@ pub fn with_service_levels(
 }
 
 pub fn pow_km(km: f64, gamma: f64) -> f64 {
-    det_exp(gamma * det_log(km))
+    libm::exp(gamma * libm::log(km))
 }
 
 pub fn line_meters(coords: &[f32], r: f64) -> f64 {

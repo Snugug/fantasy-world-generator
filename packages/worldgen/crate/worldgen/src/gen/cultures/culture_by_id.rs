@@ -9,7 +9,6 @@ use super::pinned_cultures::CulturesPinnedCultures;
 use super::score_cell_habitability::is_cell_too_close;
 use super::score_style_ecological_fit::{derive_culture_type, score_style_ecological_fit, select_namebase_id_for_style};
 use crate::core::{Biome, Culture, CultureStatus, CultureType, WorldState, BIOMES, CULTURE_PALETTE, PIN_CULTURE};
-use crate::gen::det_math::det_pow;
 use crate::gen::min_heap::MinHeap;
 use fmg_js::{max, min};
 use rustc_hash::FxHashMap;
@@ -184,7 +183,7 @@ pub fn cultures_culture_by_id(
     for &ci in &ac.living_cultures {
         culture_by_id.insert(ac.arena[ci].id, ci);
     }
-    let river_threshold = min(26.0, max(9.5, 13.5 * det_pow(max(1.0, n as f64) / 4000.0, -0.22)));
+    let river_threshold = min(26.0, max(9.5, 13.5 * libm::pow(max(1.0, n as f64) / 4000.0, -0.22)));
     let major_river_flux = river_threshold * 1.5;
     let mut epoch1_cost = vec![1e15f64; n];
     let mut epoch1_owner = vec![0u16; n];

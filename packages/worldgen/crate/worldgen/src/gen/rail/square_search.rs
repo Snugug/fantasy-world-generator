@@ -4,7 +4,6 @@
 //! of the station, and the run to the cheapest square arrival. The search's scratch (`sqG`,
 //! `sqPrev`, `sqStamp`, `sqGen`) is planStraighten's (`self.straighten`).
 
-use crate::gen::det_math::det_acos;
 use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::dry_land::is_dry_land_cell;
 use crate::gen::rail::graph::PlanarRailGraphState;
@@ -232,7 +231,7 @@ impl<'a> Plan<'a> {
                                 continue;
                             }
                             let c1 = self.sq_step_cost(st, g, v, w, h2);
-                            let tj = det_acos(fmg_js::max(-1.0, fmg_js::min(1.0, cj)));
+                            let tj = libm::acos(fmg_js::max(-1.0, fmg_js::min(1.0, cj)));
                             let ng = gc + c1 + jg.extra + tj * tj * TURN_COST_PER_RAD2 * self.cell_meters(v, w);
                             let h2u = h2 as usize;
                             if ng.is_finite() && (self.straighten.sq_stamp[h2u] != gen || self.straighten.sq_g[h2u] > ng) {
@@ -271,7 +270,7 @@ impl<'a> Plan<'a> {
                 if !c1.is_finite() {
                     continue;
                 }
-                let turn = det_acos(fmg_js::max(-1.0, fmg_js::min(1.0, cos)));
+                let turn = libm::acos(fmg_js::max(-1.0, fmg_js::min(1.0, cos)));
                 let ng = gc + c1 + turn * turn * TURN_COST_PER_RAD2 * self.cell_meters(v, w);
                 let h2u = h2 as usize;
                 if self.straighten.sq_stamp[h2u] == gen && self.straighten.sq_g[h2u] <= ng {

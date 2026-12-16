@@ -1,6 +1,6 @@
 [package]
 name = "fmg-worldgen"
-description = "Byte-identical Rust port of the fantasy-maps world generator (core + generator packages)"
+description = "Deterministic fantasy world generator (Rust/WASM)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

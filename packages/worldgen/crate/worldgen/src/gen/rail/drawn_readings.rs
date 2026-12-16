@@ -8,7 +8,7 @@
 //! gives exactly what recomputing would, as an identity hit does in the TS.
 
 use crate::core::{Route, Settlement, WorldState};
-use crate::gen::det_geo::{haversine_meters, lon_lat_to_mercator_normalized};
+use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
 use fmg_js::collections::JsSet;
 use fmg_js::JsMap;
 use indexmap::Equivalent;

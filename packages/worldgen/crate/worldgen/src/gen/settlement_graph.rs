@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/settlement-graph.ts.
 
-use super::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
 use fmg_js::JsMap;
 

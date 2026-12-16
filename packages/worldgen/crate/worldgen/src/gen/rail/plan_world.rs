@@ -9,7 +9,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::{AdministrativeTier, CultureStatus, Settlement, WorldState};
-use crate::gen::det_geo::lon_lat_to_mercator_normalized;
+use crate::core::geo::lon_lat_to_mercator_normalized;
 use crate::gen::rail::dry_land::{edge_key, unit_vec};
 use crate::gen::rail::graph::{PlanarRailGraphState, RingCache};
 use crate::gen::rail::half_edge_metrics::{create_half_edge_ground, precompute_half_edge_metrics};

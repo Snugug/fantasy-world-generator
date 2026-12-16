@@ -5,8 +5,7 @@ use super::ecological_compatibility::{
     biome_of, border_multiplier, derive_religion_ecology, ecological_compatibility, settlement_has_harbor, ReligionEcology,
 };
 use crate::core::{AdministrativeTier, Biome, Polity, Religion, ReligionForm, RouteMedium, WorldState};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_exp;
+use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 use crate::gen::settlement_graph::{GraphMedium, SettlementGraph};
 use fmg_js::JsMap;
@@ -178,7 +177,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                 && (eff_d <= max_reach_eff
                     || is_state_faith
                     || (r.form == ReligionForm::Veneration && Some(s.culture_id) == r.origin_culture_id));
-            let mut score = if within_reach && eff_d.is_finite() { det_exp(-eff_d / scale_km) } else { 0.0 };
+            let mut score = if within_reach && eff_d.is_finite() { libm::exp(-eff_d / scale_km) } else { 0.0 };
 
             if i == hearth_idx {
                 score = fmg_js::max(
@@ -203,7 +202,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
             match r.form {
                 ReligionForm::Patron => {
                     let direct_km = haversine_meters(hearth.lon, hearth.lat, s.lon, s.lat, radius) / 1000.0;
-                    patron_radial = det_exp(-direct_km / (210.0 * expansionism));
+                    patron_radial = libm::exp(-direct_km / (210.0 * expansionism));
                     score = score * 0.55 + patron_radial * 0.75 * (if i == hearth_idx { 2.0 } else { 1.0 });
                     if r_ecology != ReligionEcology::Universal && i != hearth_idx {
                         score *= 0.45 + 0.55 * i_eco_compat;
@@ -211,14 +210,14 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                 }
                 ReligionForm::Animism => {
                     if i_eco_compat >= 0.85 && eff_d < 520.0 {
-                        score += if i == hearth_idx { 0.5 } else { 0.28 * det_exp(-eff_d / 360.0) };
+                        score += if i == hearth_idx { 0.5 } else { 0.28 * libm::exp(-eff_d / 360.0) };
                     } else if i_eco_compat < 0.85 {
                         score *= i_eco_compat;
                     }
                 }
                 ReligionForm::Veneration => {
                     if Some(s.culture_id) == r.origin_culture_id {
-                        score += if i == hearth_idx { 0.45 } else { 0.32 * det_exp(-eff_d / 520.0) };
+                        score += if i == hearth_idx { 0.45 } else { 0.32 * libm::exp(-eff_d / 520.0) };
                     } else {
                         score *= 0.22;
                     }

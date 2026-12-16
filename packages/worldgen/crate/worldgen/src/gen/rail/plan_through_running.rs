@@ -5,8 +5,7 @@
 //! lives in [`PlanThroughRunning`].
 
 use crate::core::{AdministrativeTier, Settlement};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_corridor::StopsShort;
@@ -276,7 +275,7 @@ impl<'a> Plan<'a> {
             }
         }
         // Lines that stop short: every station with one track, near the path.
-        let cone_cos = det_cos((RULES.stop_short_cone_deg * std::f64::consts::PI) / 180.0);
+        let cone_cos = libm::cos((RULES.stop_short_cone_deg * std::f64::consts::PI) / 180.0);
         for (&id, list) in links.iter() {
             if list.len() != 1 {
                 continue;

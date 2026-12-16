@@ -2,8 +2,7 @@
 
 use super::dry_land::edge_key;
 use super::emit::Emit;
-use crate::gen::det_geo::{haversine_meters, mercator_normalized_to_lon_lat};
-use crate::gen::det_math::{det_acos, det_cos};
+use crate::core::geo::{haversine_meters, mercator_normalized_to_lon_lat};
 use fmg_js::collections::js_map;
 use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -177,7 +176,7 @@ impl Emit<'_, '_> {
                     .enumerate()
                     .filter(|&(oi, _)| oi != li)
                     .map(|(oi, o)| {
-                        (oi, det_acos(fmg_js::max(-1.0, fmg_js::min(1.0, -(l.d[0] * o.d[0] + l.d[1] * o.d[1])))))
+                        (oi, libm::acos(fmg_js::max(-1.0, fmg_js::min(1.0, -(l.d[0] * o.d[0] + l.d[1] * o.d[1])))))
                     })
                     .collect();
                 ranked.sort_by(|x, y| crate::ord({
@@ -267,7 +266,7 @@ impl Emit<'_, '_> {
         let ny = self.args.node_ny[station as usize];
         let [lon0, lat0] = mercator_normalized_to_lon_lat(nx, ny);
         let [lon1, lat1] = mercator_normalized_to_lon_lat(nx + d[0] * 1e-5, ny + d[1] * 1e-5);
-        let dx = (lon1 - lon0) * det_cos((lat0 * PI) / 180.0);
+        let dx = (lon1 - lon0) * libm::cos((lat0 * PI) / 180.0);
         let dy = lat1 - lat0;
         let len = (dx * dx + dy * dy).sqrt();
         if len > 0.0 {

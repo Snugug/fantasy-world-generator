@@ -3,7 +3,6 @@
 
 use super::river_crossing_index::{EdgeHydroCost, RiverCrossingIndex};
 use crate::core::WorldState;
-use crate::gen::det_math::det_cos;
 use crate::gen::spline::Point2D;
 
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
@@ -13,7 +12,7 @@ impl RiverCrossingIndex {
         if self.waterfalls.is_empty() {
             return false;
         }
-        let cos_lat = det_cos(lat * DEG_TO_RAD).max(0.15);
+        let cos_lat = libm::cos(lat * DEG_TO_RAD).max(0.15);
         let m_lon = self.m_per_deg_lat * cos_lat;
         for wf in &self.waterfalls {
             let r_m = wf.excl_m + pad_m;
@@ -35,7 +34,7 @@ impl RiverCrossingIndex {
             return false;
         }
         let mid_lat = (p0[1] + p1[1]) * 0.5;
-        let cos_lat = det_cos(mid_lat * DEG_TO_RAD).max(0.15);
+        let cos_lat = libm::cos(mid_lat * DEG_TO_RAD).max(0.15);
         let m_lat = self.m_per_deg_lat;
         let m_lon = m_lat * cos_lat;
         let min_y = p0[1].min(p1[1]);
@@ -100,7 +99,7 @@ impl RiverCrossingIndex {
         if !self.seg_bbox_hits_hydro(p0, p1, 0.0, 14.0) {
             return EdgeHydroCost::default();
         }
-        let cos_lat = det_cos((p0[1] + p1[1]) * 0.5 * DEG_TO_RAD).max(0.15);
+        let cos_lat = libm::cos((p0[1] + p1[1]) * 0.5 * DEG_TO_RAD).max(0.15);
         let dx = (p1[0] - p0[0]) * self.m_per_deg_lat * cos_lat;
         let dy = (p1[1] - p0[1]) * self.m_per_deg_lat;
         let len_m = (dx * dx + dy * dy).sqrt();

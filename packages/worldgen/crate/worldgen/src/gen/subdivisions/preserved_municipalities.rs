@@ -8,7 +8,7 @@ use crate::core::{
     derive_subdivision_color_hex, AdministrativeTier, Municipality, SubdivisionTier, WorldState, PIN_MUNICIPALITY,
     PIN_PROVINCE,
 };
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::languages::resolve_culture_language_namebase;
 use crate::gen::naming::{generate_province_name, NameSet, ProvinceNamingOptions};
 use fmg_js::JsMap;

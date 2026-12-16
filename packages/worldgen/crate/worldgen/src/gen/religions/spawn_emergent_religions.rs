@@ -6,7 +6,7 @@ use crate::core::{
     AdministrativeTier, PolityRegime, Prng, Religion, ReligionExclusivity, ReligionForm, ReligionOriginKind, ReligionOutreach,
     WorldState,
 };
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::naming::{generate_deity_set, generate_religion_name, generate_religion_tenets};
 use crate::gen::settlement_graph::SettlementGraph;
 use fmg_js::{JsMap, JsObject};

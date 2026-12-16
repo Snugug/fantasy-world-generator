@@ -5,7 +5,6 @@ use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use super::resolve_mine_deposit::SALT_BIOMES;
 use super::routes::RuralEconomyRoutes;
 use crate::core::{Biome, RuralLandUseKind, RuralSite, RuralSiteKind, BIOMES, PIN_RURAL_LAND_USE};
-use crate::gen::det_math::det_cos;
 use fmg_js::{max, min, round};
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
@@ -29,7 +28,7 @@ pub struct IsTooClose {
 impl IsTooClose {
     /// `isTooClose(lon, lat, mult = 1.0)`.
     pub fn call(&self, lon: f64, lat: f64, mult: f64) -> bool {
-        let cos_l = max(0.2, det_cos((lat * PI) / 180.0));
+        let cos_l = max(0.2, libm::cos((lat * PI) / 180.0));
         for p in &self.settlement_coords {
             let dx = (lon - p[0]) * cos_l;
             let dy = lat - p[1];

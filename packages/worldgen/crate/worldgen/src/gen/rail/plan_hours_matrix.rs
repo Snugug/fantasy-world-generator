@@ -3,7 +3,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::core::{LandRouteSurface, Route, RouteMedium};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 
 #[cfg(feature = "parallel")]

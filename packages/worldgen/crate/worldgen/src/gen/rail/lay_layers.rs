@@ -3,8 +3,7 @@
 //! The layers a stretch is searched in, and the steps through a station gate.
 
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::rail::lay_rules::{
     offset_point, Cand, CandKey, ChordCache, Layers, GATE_MARGIN, GATE_POINTS, JUNCTION_THROAT_METERS, THROAT_METERS,
@@ -81,7 +80,7 @@ pub fn build_layers(
     };
     // Returns the direction and whether it was turned round (`!== dir`).
     let facing = |at: [f64; 2], dir: [f64; 2], toward_cell: u32| -> ([f64; 2], bool) {
-        let cos_lat = det_cos((at[1] * std::f64::consts::PI) / 180.0);
+        let cos_lat = libm::cos((at[1] * std::f64::consts::PI) / 180.0);
         let dx = (mesh.cell_lon[toward_cell as usize] as f64 - at[0]) * cos_lat;
         let dy = mesh.cell_lat[toward_cell as usize] as f64 - at[1];
         let l = (dx * dx + dy * dy).sqrt();

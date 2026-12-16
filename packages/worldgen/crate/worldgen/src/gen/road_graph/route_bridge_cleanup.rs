@@ -5,8 +5,7 @@ use super::lake_dry_index::get_lake_polygon_index;
 use super::river_bridge_probes::{deflect_out_of_water, push_pt_dedup, snap_perpendicular_crossing};
 use super::river_crossing_index::RiverCrossingIndex;
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::spline::Point2D;
 use fmg_js::fround;
@@ -14,7 +13,7 @@ use fmg_js::fround;
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 
 fn turn_angle_deg(a: Point2D, b: Point2D, c: Point2D) -> f64 {
-    let cos_lat = det_cos(b[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(b[1] * DEG_TO_RAD).max(0.15);
     let v1x = (b[0] - a[0]) * cos_lat;
     let v1y = b[1] - a[1];
     let v2x = (c[0] - b[0]) * cos_lat;
@@ -193,7 +192,7 @@ pub(crate) fn unfold_and_collapse_v_spikes(
             // Case B: Try a 3-point Bank-A deflected bypass keeping entirely on `p_start`'s bank!
             let mid = [(p_start[0] + p_end[0]) * 0.5, (p_start[1] + p_end[1]) * 0.5];
             if let Some(h) = idx.query_river_water(mid[0], mid[1], 140.0, min_bridge_w) {
-                let cos_lat = det_cos(h.axis_pt[1] * DEG_TO_RAD).max(0.15);
+                let cos_lat = libm::cos(h.axis_pt[1] * DEG_TO_RAD).max(0.15);
                 let m_lon = m_per_deg * cos_lat;
                 let nx = -h.tangent[1];
                 let ny = h.tangent[0];
@@ -326,7 +325,7 @@ pub(super) fn needs_longitudinal_refinement(
         let len_m = haversine_meters(w[0][0], w[0][1], w[1][0], w[1][1], r);
         let mid = [(w[0][0] + w[1][0]) * 0.5, (w[0][1] + w[1][1]) * 0.5];
         if let Some(h) = idx.query_river_water(mid[0], mid[1], 0.0, min_bridge_w) {
-            let cos_lat = det_cos(mid[1] * DEG_TO_RAD).max(0.15);
+            let cos_lat = libm::cos(mid[1] * DEG_TO_RAD).max(0.15);
             let sdx = (w[1][0] - w[0][0]) * m_per_deg * cos_lat;
             let sdy = (w[1][1] - w[0][1]) * m_per_deg;
             let sl = (sdx * sdx + sdy * sdy).sqrt().max(1e-6);

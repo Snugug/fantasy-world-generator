@@ -3,7 +3,6 @@
 //! One leg searched anew: its start and goal sectors, the track it may share, and the searches tried
 //! in turn.
 
-use crate::gen::det_math::det_cos;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_leg_search_seed::{cell_ok, clamp_acos, seed_leg_search, Heur};
 use crate::gen::rail::plan_legs::{admit_with, dir_of, dot, LegQuery, PARALLEL_COST, TURN_COST_PER_RAD2};
@@ -63,7 +62,7 @@ impl<'a> Plan<'a> {
         } else {
             None
         };
-        let cos_lat = det_cos(mesh.cell_lat[q.from as usize] as f64 * DEG_TO_RAD);
+        let cos_lat = libm::cos(mesh.cell_lat[q.from as usize] as f64 * DEG_TO_RAD);
         let heur = Heur { mesh, goal_cells: &goal_cells, single_goal, cos_lat, scale: km_per_deg * 1000.0 * 0.75, gen };
 
         let seeded = seed_leg_search(mesh, world, legs, corridor, paths, q, &heur, &goal_cells, max_station_turn_cos);

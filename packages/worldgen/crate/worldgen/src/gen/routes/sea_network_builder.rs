@@ -6,7 +6,7 @@ use super::find_sea_path::{find_sea_path, shortest_land_network_distance};
 use super::resolve_settlement_harbor::resolve_settlement_harbor;
 use super::segment_stays_ocean::find_safe_ocean_crossing;
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldState};
-use crate::gen::det_geo::{haversine_lat_lower_bound_meters, haversine_meters};
+use crate::core::geo::{haversine_lat_lower_bound_meters, haversine_meters};
 use crate::gen::road_graph::is_ocean_cell;
 use fmg_js::{JsMap, JsSet};
 use rustc_hash::FxHashSet;

@@ -5,7 +5,6 @@
 use super::emit::Emit;
 use super::rules::{STATION_OFF_CENTRE_SHARE, STATION_SIGHT_CELLS};
 use super::services_rules::THROUGH_RUNNING_MAX_TURN_DEG;
-use crate::gen::det_math::det_cos;
 use crate::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index;
 use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
@@ -57,7 +56,7 @@ impl Emit<'_, '_> {
 
         for (&station, list) in ways.iter() {
             let Some(st) = sbc(station) else { continue };
-            let cl = det_cos((st.lat * PI) / 180.0).max(0.15);
+            let cl = libm::cos((st.lat * PI) / 180.0).max(0.15);
             let m = (PI / 180.0) * meta.planet_radius_meters;
 
             // Ensure even unshifted coastal/riverside stations snap onto dry land inside their cell!
@@ -106,7 +105,7 @@ impl Emit<'_, '_> {
                 }
             }
             let Some([ax, ay, bx, by]) = best else { continue };
-            if best_cos > -det_cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0) {
+            if best_cos > -libm::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0) {
                 continue;
             }
             let dx = bx - ax;

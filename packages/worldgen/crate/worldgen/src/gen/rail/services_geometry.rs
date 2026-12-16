@@ -2,8 +2,7 @@
 //!
 //! The direction a stretch leaves a station in, and its length.
 
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use std::f64::consts::PI;
 
 /// `coords[i]` as JS reads it (`undefined` -> NaN past either end).
@@ -27,7 +26,7 @@ pub fn leaving_direction(coords: &[f32], lon: f64, lat: f64, km: f64) -> [f64; 2
         [at_or_nan(coords, 2 * i), at_or_nan(coords, 2 * i + 1)]
     };
     let [lon0, lat0] = at(0);
-    let cos = det_cos((lat0 * PI) / 180.0);
+    let cos = libm::cos((lat0 * PI) / 180.0);
     let mut dx = 0.0;
     let mut dy = 0.0;
     for k in 1..n {

@@ -9,8 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::{AdministrativeTier, Settlement};
 use crate::gen::bulk_exporters::bulk_exporter_ids;
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::rail::dry_land::is_dry_land_cell;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_memo::Mask;
@@ -191,7 +190,7 @@ impl<'a> Plan<'a> {
 
     /// `kmToPath(lon, lat, path)`: least distance, km, from the point to the polyline through `path`'s cells.
     pub fn km_to_path(&self, lon: f64, lat: f64, path: &[u32]) -> f64 {
-        let cos = det_cos(lat * DEG_TO_RAD);
+        let cos = libm::cos(lat * DEG_TO_RAD);
         let kpd = self.calls.km_per_deg;
         let mut best = f64::INFINITY;
         let mut px = 0.0;

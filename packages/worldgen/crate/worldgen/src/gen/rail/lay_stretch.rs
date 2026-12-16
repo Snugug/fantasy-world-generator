@@ -5,7 +5,6 @@
 use rustc_hash::FxHashMap;
 
 use crate::core::WorldState;
-use crate::gen::det_math::{det_acos, det_cos};
 use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
 use crate::gen::rail::lay_draw::draw_laid;
 use crate::gen::rail::lay_layers::{build_layers, gate_steps_of, is_gate_layer, JunctionEnds, LaidGround};
@@ -186,7 +185,7 @@ pub(crate) fn lay_stretch_core(
                         } else {
                             if let Some(pl) = p_layer {
                                 if !have_in_u {
-                                    cos_lat_a = det_cos((a_layer[a].lat * std::f64::consts::PI) / 180.0);
+                                    cos_lat_a = libm::cos((a_layer[a].lat * std::f64::consts::PI) / 180.0);
                                     in_u.clear();
                                     for q in 0..prev_k {
                                         in_u.push(unit_local(pl[q].lon, pl[q].lat, a_layer[a].lon, a_layer[a].lat, cos_lat_a));
@@ -194,7 +193,7 @@ pub(crate) fn lay_stretch_core(
                                     have_in_u = true;
                                 }
                                 let ov = *out_v.get_or_insert_with(|| unit_local(a_layer[a].lon, a_layer[a].lat, b_layer[b].lon, b_layer[b].lat, cos_lat_a));
-                                turn = det_acos(max(-1.0, min(1.0, in_u[p][0] * ov[0] + in_u[p][1] * ov[1])));
+                                turn = libm::acos(max(-1.0, min(1.0, in_u[p][0] * ov[0] + in_u[p][1] * ov[1])));
                             }
                             let ch = match ch_ab {
                                 Some(c) => c,

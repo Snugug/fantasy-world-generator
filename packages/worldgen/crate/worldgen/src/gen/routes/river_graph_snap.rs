@@ -2,7 +2,7 @@
 
 use super::resolve_river_mouth_exit_2::{RiverMouthExit, RoutesResolveRiverMouthExitResolveRiverMouthExit};
 use crate::core::{river_vertex_width_meters, Settlement, WorldState};
-use crate::gen::det_geo::{haversine_lat_lower_bound_meters, haversine_meters};
+use crate::core::geo::{haversine_lat_lower_bound_meters, haversine_meters};
 use crate::gen::voronoi_geom::find_nearest_cell;
 
 /// Physical minimum navigable channel width (meters) for commercial barge trade routes.

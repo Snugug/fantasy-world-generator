@@ -3,7 +3,6 @@
 use rustc_hash::FxHashMap;
 
 use crate::core::MeshGraph;
-use crate::gen::det_math::det_acos;
 use crate::gen::rail::dry_land::edge_key;
 use crate::gen::rail::plan_corridor::PlanCorridor;
 use crate::gen::rail::plan_legs::{
@@ -106,7 +105,7 @@ pub(super) fn through_onto(world: &PlanWorld<'_>, station: u32, t: u32) -> bool 
 
 #[inline]
 pub(super) fn clamp_acos(x: f64) -> f64 {
-    det_acos(fmg_js::max(-1.0, fmg_js::min(1.0, x)))
+    libm::acos(fmg_js::max(-1.0, fmg_js::min(1.0, x)))
 }
 
 pub(super) struct SeedState {

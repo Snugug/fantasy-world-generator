@@ -4,7 +4,7 @@ use super::emit_sea_route::{pair_key_for, RoutesEmitSeaRoute};
 use super::find_sea_path::{find_sea_path, shortest_land_network_distance};
 use super::generate_routes_args::GenerateRoutesArgs;
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use fmg_js::{JsMap, JsSet};
 
 fn tier_weight(s: &Settlement) -> f64 {

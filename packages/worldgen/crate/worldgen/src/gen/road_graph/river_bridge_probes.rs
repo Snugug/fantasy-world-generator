@@ -3,8 +3,7 @@
 
 use super::river_crossing_index::{RiverCrossingIndex, RiverWaterHit};
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::spline::Point2D;
 use fmg_js::fround;
@@ -33,7 +32,7 @@ pub(crate) fn deflect_out_of_water(
     m_per_deg: f64,
     allow_opposite_side: bool,
 ) -> Option<Point2D> {
-    let cos_lat = det_cos(pt[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(pt[1] * DEG_TO_RAD).max(0.15);
     let m_lon = m_per_deg * cos_lat;
     let nx = -tangent[1];
     let ny = tangent[0];
@@ -92,7 +91,7 @@ pub(crate) fn deflect_around_waterfall(
     if !idx.near_waterfall(pt[0], pt[1], 0.0) {
         return pt;
     }
-    let cos_lat = det_cos(pt[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(pt[1] * DEG_TO_RAD).max(0.15);
     let m_lon = m_per_deg * cos_lat;
     let dry_idx = get_rendered_dry_land_index(state);
     for r_m in [420.0, 560.0, 750.0, 1050.0] {
@@ -126,7 +125,7 @@ pub(crate) fn snap_perpendicular_crossing(
     width_m: f64,
     m_per_deg: f64,
 ) -> Option<(Point2D, Point2D, f64)> {
-    let cos_lat = det_cos(mid[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(mid[1] * DEG_TO_RAD).max(0.15);
     let m_lon = m_per_deg * cos_lat;
     let nx = -tangent[1];
     let ny = tangent[0];
@@ -263,7 +262,7 @@ pub(crate) fn compute_wet_run_alignment(
         let Some(h) = wet_hits[k] else { continue };
         let a = dense[k.saturating_sub(1)];
         let b = dense[(k + 1).min(dense.len() - 1)];
-        let cl = det_cos(h.axis_pt[1] * DEG_TO_RAD).max(0.15);
+        let cl = libm::cos(h.axis_pt[1] * DEG_TO_RAD).max(0.15);
         let dx = (b[0] - a[0]) * m_per_deg * cl;
         let dy = (b[1] - a[1]) * m_per_deg;
         let dl = dx.hypot(dy);
@@ -302,7 +301,7 @@ pub(crate) fn emit_smooth_dry_approach(
         return;
     }
     let abut = if abut_is_to { to_pt } else { from_pt };
-    let cos_lat = det_cos(abut[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(abut[1] * DEG_TO_RAD).max(0.15);
     let m_lon = m_per_deg * cos_lat;
     let lead = (dist * 0.34).clamp(18.0, (max_w * 1.5).clamp(45.0, 160.0));
     let mut ctrl = [

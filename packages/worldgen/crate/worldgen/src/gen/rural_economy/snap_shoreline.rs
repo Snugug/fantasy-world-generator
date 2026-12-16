@@ -4,7 +4,6 @@
 use super::route_clearance::{compound_clear_m, RouteClearanceIndex};
 use super::snap_waterfront::{waterfront_footprint_is_dry, waterward_orientation, WaterfrontSnap};
 use crate::core::{RuralSiteKind, WorldState};
-use crate::gen::det_math::det_cos;
 use crate::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index;
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use std::f64::consts::PI;
@@ -24,7 +23,7 @@ pub fn snap_saltworks_to_shoreline(
     let river_idx = get_river_crossing_index(state);
     let dry_idx = get_rendered_dry_land_index(state);
     let m_lat = state.meta.planet_radius_meters * DEG_TO_RAD;
-    let m_lon = m_lat * det_cos(lat * DEG_TO_RAD).max(0.15);
+    let m_lon = m_lat * libm::cos(lat * DEG_TO_RAD).max(0.15);
     let clear_m = compound_clear_m(RuralSiteKind::Saltworks);
     let salt_probes: &[[f64; 2]] = &[
         [0.0, 0.0],
@@ -115,7 +114,7 @@ pub fn find_nearest_dry_cell(state: &WorldState, lon: f64, lat: f64, hint_cell: 
     if n == 0 {
         return hint_cell;
     }
-    let cos_lat = det_cos(lat * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(lat * DEG_TO_RAD).max(0.15);
     let dist_sq = |c: usize| -> f64 {
         let dx = (mesh.cell_lon[c] as f64 - lon) * cos_lat;
         let dy = mesh.cell_lat[c] as f64 - lat;

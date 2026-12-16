@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use super::plan_world::{pair_key_of, Chain, PlanWorld};
 use crate::core::Settlement;
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 
 impl<'a> PlanWorld<'a> {
     /// `dist(a, b)`: straight metres between two settlements (kept by id, see the TS).

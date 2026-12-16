@@ -7,7 +7,7 @@ use super::plan_memo::{PairProfiles, EARTHWORKS_METERS};
 use super::rules::RAILWAY_ENGINEERING_RULES;
 use super::step_ground::ground_profile_of_cell_pair;
 use crate::core::{CultureStatus, Route, TransportTechParams, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::rail_economics::{tunnel_cap_meters, RAIL_ECONOMICS};
 use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
 use crate::gen::voronoi_geom::find_nearest_cell;

@@ -8,7 +8,6 @@ use crate::core::{
     create_prng, deg_to_rad, MeshGraph, derive_seed, derive_subdivision_color_hex, AdministrativeTier, Prng, Province,
     SubdivisionTier, WorldState, PIN_MUNICIPALITY, PIN_PROVINCE,
 };
-use crate::gen::det_math::{det_cos, det_pow};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::namebases::clone_built_in_namebases;
 use fmg_js::{max, min, JsMap};
@@ -93,7 +92,7 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
     for (i, s) in state.settlements.iter().enumerate() {
         settlement_by_id.insert(s.id, i);
     }
-    let river_threshold = min(26.0, max(9.5, 13.5 * det_pow(max(1.0, n as f64) / 4000.0, -0.22)));
+    let river_threshold = min(26.0, max(9.5, 13.5 * libm::pow(max(1.0, n as f64) / 4000.0, -0.22)));
     let major_river_flux = river_threshold * 1.5;
     let inv_major_river2 = 1.0 / (major_river_flux * 2.0);
     let biome_mult = biome_mult_table();
@@ -125,7 +124,7 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
                 let pid = cells.polity_id[c] as u32;
                 if pid > 0 {
                     *dry_count_by_polity.entry(pid).or_insert(0) += 1;
-                    cos_lat_arr[c] = det_cos(deg_to_rad(state.mesh.cell_lat[c] as f64)) as f32;
+                    cos_lat_arr[c] = libm::cos(deg_to_rad(state.mesh.cell_lat[c] as f64)) as f32;
                     let bm = biome_mult.get(cells.biome_id[c] as usize).copied().unwrap_or(1.0) as f64;
                     let flux = cells.runoff_flux[c] as f64;
                     let rf = if flux > major_river_flux {

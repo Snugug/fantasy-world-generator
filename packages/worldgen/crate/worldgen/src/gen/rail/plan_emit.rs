@@ -10,7 +10,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::rail_stations::rail_era_params::VICTORIAN_RAIL_PARAMS;
 use crate::core::{AdministrativeTier, RailService, Route, Settlement};
-use crate::gen::det_math::det_cos;
 use crate::gen::rail::emit::emit_station_to_station_routes;
 use crate::gen::rail::emit_args::EmitRailArgs;
 use crate::gen::rail::graph::PlanarRailGraphState;
@@ -236,7 +235,7 @@ impl<'a> Plan<'a> {
                 let cf = |i: usize| c[i] as f64;
                 let n = c.len() / 2;
                 let fwd = pow(cf(0) - st.lon, 2.0) + pow(cf(1) - st.lat, 2.0) <= pow(cf(2 * n - 2) - st.lon, 2.0) + pow(cf(2 * n - 1) - st.lat, 2.0);
-                let cos = det_cos((st.lat * PI) / 180.0);
+                let cos = libm::cos((st.lat * PI) / 180.0);
                 let mut v = [0.0, 0.0];
                 for k in 1..n {
                     let i = if fwd { k } else { n - 1 - k };

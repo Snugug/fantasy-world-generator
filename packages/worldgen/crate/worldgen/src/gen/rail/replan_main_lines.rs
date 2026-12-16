@@ -8,7 +8,7 @@ use super::replan_state::Replan;
 use super::report::RailLineKind;
 use super::rules::{DENSITY_KM, DENSITY_LIMIT, RAIL_PLAN_RULES};
 use crate::core::{AdministrativeTier, Route, Settlement};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::rail_drawn_journeys::{
     drawn_bad_ends, drawn_capitals_apart, drawn_crowded, drawn_far_round_pairs, drawn_far_round_pairs_within, drawn_stop_short_ends,
 };

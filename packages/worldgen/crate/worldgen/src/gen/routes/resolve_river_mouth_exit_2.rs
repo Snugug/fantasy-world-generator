@@ -7,7 +7,6 @@ use super::landmass_index_of::landmass_index_of;
 use super::routes_resolve_river_mouth_exit_args::RoutesResolveRiverMouthExitArgs;
 use super::segment_stays_ocean::{is_point_in_drawn_ocean, pick_safe_harbor_point, segment_stays_ocean};
 use crate::core::{River, WorldState};
-use crate::gen::det_math::det_cos;
 use crate::gen::road_graph::is_ocean_cell;
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
@@ -103,7 +102,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
             // across a dry peninsula!). Fall back to standard backward scan if no earlier hit.
             let scan_start = vc.saturating_sub(24).max(1);
             let m_lat_r = std::f64::consts::PI * meta.planet_radius_meters / 180.0;
-            let m_lon_r = m_lat_r * det_cos(mouth_lat * DEG_TO_RAD).max(0.15);
+            let m_lon_r = m_lat_r * libm::cos(mouth_lat * DEG_TO_RAD).max(0.15);
             let mut first_ocean: Option<usize> = None;
             for vi in scan_start..vc {
                 let vx = c(vi * 2);
@@ -156,7 +155,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         let end_lat = c(river_end_idx * 2 + 1);
         let tan_start = river_end_idx.saturating_sub(3);
         let tan_end = (river_end_idx + 1).min(vc - 1);
-        let cos_lat = fmg_js::max(0.15, det_cos(end_lat * DEG_TO_RAD));
+        let cos_lat = fmg_js::max(0.15, libm::cos(end_lat * DEG_TO_RAD));
         let t_dx = (c(tan_end * 2) - c(tan_start * 2)) * cos_lat;
         let t_dy = c(tan_end * 2 + 1) - c(tan_start * 2 + 1);
         let t_len = libm::hypot(t_dx, t_dy);

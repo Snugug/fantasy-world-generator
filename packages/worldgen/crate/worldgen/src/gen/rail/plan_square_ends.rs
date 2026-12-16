@@ -3,7 +3,6 @@
 //! A line squared up to the stations it ends at and runs through. `squareLine`'s closures read the
 //! plan and the caller's graph `g` only, so they are methods of [`SquareLine`] taking both.
 
-use crate::gen::det_math::det_cos;
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_legs::dot;
@@ -197,11 +196,11 @@ impl<'a> Plan<'a> {
         SquareLine {
             path,
             own_line,
-            cos_sq: det_cos(SQUARE_DEG * DEG_TO_RAD),
+            cos_sq: libm::cos(SQUARE_DEG * DEG_TO_RAD),
             land: self.world.land_comp[path[0] as usize],
             segs: self.world.split_at_stations(path),
-            spur_way_on_cos: det_cos(100.0 * DEG_TO_RAD),
-            own_through_cos: det_cos(45.0 * DEG_TO_RAD),
+            spur_way_on_cos: libm::cos(100.0 * DEG_TO_RAD),
+            own_through_cos: libm::cos(45.0 * DEG_TO_RAD),
         }
     }
 

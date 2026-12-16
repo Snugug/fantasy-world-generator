@@ -7,7 +7,6 @@ use super::service_levels_passengers::{km_along, ServiceLevelContext, ServiceSto
 use crate::core::rail_stations::rail_era_params::RailEraParams;
 use crate::core::{RailService, RailServiceKind, RailServicePattern, Route, RouteMedium, Settlement};
 use crate::gen::bulk_exporters::BULK_EXPORT_GOODS;
-use crate::gen::det_math::det_acos;
 use crate::gen::rail_services::{leaving_direction, JUNCTION_RUN_ON_MAX_TURN_DEG, THROUGH_RUNNING_MAX_TURN_DEG};
 use fmg_js::{JsSet, JsObject};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -152,7 +151,7 @@ fn bulk_spare(s: &Settlement) -> f64 {
 }
 
 fn dir_turn_deg(a: [f64; 2], b: [f64; 2]) -> f64 {
-    180.0 - det_acos(fmg_js::max(-1.0, fmg_js::min(1.0, a[0] * b[0] + a[1] * b[1]))) * (180.0 / PI)
+    180.0 - libm::acos(fmg_js::max(-1.0, fmg_js::min(1.0, a[0] * b[0] + a[1] * b[1]))) * (180.0 / PI)
 }
 
 /// The goods services over the track the passenger services run on: pick-up goods over every

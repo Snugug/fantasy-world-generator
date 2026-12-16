@@ -4,7 +4,6 @@
 use std::f64::consts::PI;
 
 use crate::core::{Route, RouteMedium, RouteTraffic};
-use crate::gen::det_math::det_atan2;
 use fmg_js::jsb::{Float32Array, Uint32Array};
 use libm::hypot;
 use fmg_js::{max, min, truthy};
@@ -98,7 +97,7 @@ pub(super) fn point_at(leg: &Leg, d: f64) -> [f64; 2] {
 
 pub(super) fn heading(leg: &Leg, d: f64) -> f64 {
     let p = point_at(leg, d);
-    det_atan2(p[1], p[0])
+    libm::atan2(p[1], p[0])
 }
 
 /// `Math.hypot(..) || 1`.

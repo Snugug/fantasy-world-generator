@@ -3,7 +3,7 @@
 //! Rail traffic assigned again once the roads rail made are paved.
 
 use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::economy_trade::{mode_cost_per_tonne_km, TrafficByClass, TransportMode};
 use crate::gen::land_routes::scale_traffic;
 use crate::gen::rail_economics::{build_rail_economy_kept, rail_journey_cost, share_by_rail, RailEconomyCache};

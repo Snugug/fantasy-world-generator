@@ -4,13 +4,12 @@
 use super::land_clearance_at::DEG_TO_RAD;
 use super::segment_stays_ocean::segment_stays_ocean;
 use crate::core::WorldState;
-use crate::gen::det_math::det_cos;
 use crate::gen::spline::Point2D;
 use fmg_js::fround;
 
 /// Cosine-weighted turn angle (degrees) at vertex `b` along `a -> b -> c`.
 pub(super) fn turn_angle_deg(a: Point2D, b: Point2D, c: Point2D) -> f64 {
-    let cos_lat = det_cos(b[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(b[1] * DEG_TO_RAD).max(0.15);
     let v1x = (b[0] - a[0]) * cos_lat;
     let v1y = b[1] - a[1];
     let v2x = (c[0] - b[0]) * cos_lat;
@@ -34,7 +33,7 @@ pub(super) fn pick_tangent_lead_to_target(
     target: Point2D,
     hint_cell: usize,
 ) -> Option<Point2D> {
-    let cos_lat = fmg_js::max(0.15, det_cos(sea_pt[1] * DEG_TO_RAD));
+    let cos_lat = fmg_js::max(0.15, libm::cos(sea_pt[1] * DEG_TO_RAD));
     let m_per_deg = std::f64::consts::PI * state.meta.planet_radius_meters / 180.0;
     let try_dir = |dir: [f64; 2]| -> Option<(f64, Point2D)> {
         let mut best: Option<(f64, Point2D)> = None;
@@ -112,7 +111,7 @@ pub(super) fn relax_sharp_sea_corners(
                 }
                 // Otherwise isosceles equal-length bevel `(q, r)` splits ANY corner (even 50:1 leg ratio!)
                 // into two equal angles `ang / 2`!
-                let cos_lat = det_cos(b[1] * DEG_TO_RAD).max(0.15);
+                let cos_lat = libm::cos(b[1] * DEG_TO_RAD).max(0.15);
                 let la = ((a[0] - b[0]) * cos_lat).hypot(a[1] - b[1]);
                 let lb = ((c[0] - b[0]) * cos_lat).hypot(c[1] - b[1]);
                 let min_l = la.min(lb);

@@ -6,8 +6,7 @@ use super::land_clearance_at::DEG_TO_RAD;
 use super::landmass_index_of::landmass_index_of;
 use super::segment_stays_ocean::{is_point_in_drawn_ocean, pick_safe_harbor_point, segment_stays_ocean, ResolvedHarbor};
 use crate::core::{Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::road_graph::is_ocean_cell;
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge, SharedVoronoiEdge};
@@ -59,7 +58,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
     ranked_adj.sort_by(|a, b| crate::ord(a.d - b.d));
 
     let land_idx = landmass_index_of(state);
-    let cos_lat = fmg_js::max(0.15, det_cos(settlement.lat * DEG_TO_RAD));
+    let cos_lat = fmg_js::max(0.15, libm::cos(settlement.lat * DEG_TO_RAD));
     let meters_to_deg_lat = 180.0 / (std::f64::consts::PI * meta.planet_radius_meters);
     let meters_to_deg_lon = meters_to_deg_lat / cos_lat;
 

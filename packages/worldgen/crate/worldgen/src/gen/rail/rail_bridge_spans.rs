@@ -2,8 +2,7 @@
 
 use super::rail_hydro_deflect::{DEG_TO_RAD, RAIL_MIN_BRIDGE_W_M};
 use crate::core::{Route, RouteMedium};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
@@ -141,7 +140,7 @@ pub(super) fn sanitize_route_by_shared_stretches(
 /// Returns true if a snapped perpendicular river bridge `app_prev -> b0 -> b1 -> exit_dry`
 /// enters and exits without folding backwards or forming a `> 60°` railway elbow.
 pub(super) fn bridge_elbow_ok(app_prev: Point2D, b0: Point2D, b1: Point2D, exit_dry: Point2D) -> bool {
-    let cos_lat = det_cos(b0[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = libm::cos(b0[1] * DEG_TO_RAD).max(0.15);
     let v0 = ((b0[0] - app_prev[0]) * cos_lat, b0[1] - app_prev[1]);
     let v1 = ((b1[0] - b0[0]) * cos_lat, b1[1] - b0[1]);
     let v2 = ((exit_dry[0] - b1[0]) * cos_lat, exit_dry[1] - b1[1]);

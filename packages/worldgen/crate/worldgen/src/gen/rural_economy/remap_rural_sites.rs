@@ -1,8 +1,7 @@
 //! Port of packages/generator/src/rural-economy/remap-rural-sites.ts.
 
 use crate::core::{RouteKey, WorldState};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::{det_atan2, det_cos, det_sin};
+use crate::core::geo::haversine_meters;
 
 /// Remaps `state.ruralSites` lon/lat, `orientationRad`, and `state.ruralRoutes` during world
 /// rescale/rotation.
@@ -16,7 +15,7 @@ pub fn remap_rural_sites(state: &mut WorldState, remap_point: &impl Fn(f64, f64)
                 site.lat = lat;
                 if quarter_turns_cw != 0 {
                     site.orientation_rad =
-                        det_atan2(det_sin(site.orientation_rad + rot_delta), det_cos(site.orientation_rad + rot_delta));
+                        libm::atan2(libm::sin(site.orientation_rad + rot_delta), libm::cos(site.orientation_rad + rot_delta));
                 }
             }
         }

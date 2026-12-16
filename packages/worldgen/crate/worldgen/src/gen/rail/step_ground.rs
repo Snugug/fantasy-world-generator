@@ -6,7 +6,7 @@ use super::half_edge_metrics::HalfEdgeGround;
 use super::plan_memo::{PairProfiles, EARTHWORKS_METERS, GROUND_PROFILE_OPTS};
 use super::rules::RAILWAY_ENGINEERING_RULES;
 use crate::core::{Biome, WorldState, BIOMES};
-use crate::gen::det_geo::{haversine_meters, mercator_normalized_to_lon_lat};
+use crate::core::geo::{haversine_meters, mercator_normalized_to_lon_lat};
 use crate::gen::rail_economics::{tunnel_cap_meters, tunnel_cost_factor, RAIL_ECONOMICS};
 use crate::gen::rail_ground::{ground_profile_of_piece, GroundProfile};
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;

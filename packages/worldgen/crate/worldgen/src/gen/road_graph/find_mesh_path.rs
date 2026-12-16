@@ -4,8 +4,7 @@ use super::compute_delaunay_and_urquhart_edges::PlanarRoadGraphState;
 use super::get_route_spatial_cache::{create_route_search_scratch, get_route_spatial_cache, is_dry_land_cell, RouteSearchScratch, DEG_TO_RAD};
 use super::smooth_single_road_chain_coords::{has_dry_cell_crossing, MeshPathResult, SettlementByCell};
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::indexed_heap::OpenSet;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use fmg_js::JsSet;
@@ -147,7 +146,7 @@ pub fn find_mesh_path(
             let tentative_g = cur_g + step_cost;
             let best_nb_g = if stamp[nb] == gen { g_score[nb] } else { f64::INFINITY };
             if tentative_g < best_nb_g {
-                let cos_upper = det_cos(fmg_js::min(89.9, fmg_js::max(nb_lat.abs(), goal_lat.abs())) * DEG_TO_RAD);
+                let cos_upper = libm::cos(fmg_js::min(89.9, fmg_js::max(nb_lat.abs(), goal_lat.abs())) * DEG_TO_RAD);
                 let dx_h = (nb_lon - goal_lon) * cos_upper;
                 let dy_h = nb_lat - goal_lat;
                 let h = (dx_h * dx_h + dy_h * dy_h).sqrt() * heuristic_factor;

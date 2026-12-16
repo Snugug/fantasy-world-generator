@@ -5,7 +5,6 @@ use super::land_clearance_at::DEG_TO_RAD;
 use super::sea_smooth::turn_angle_deg;
 use super::segment_stays_ocean::segment_stays_ocean;
 use crate::core::WorldState;
-use crate::gen::det_math::det_cos;
 use crate::gen::spline::Point2D;
 use fmg_js::fround;
 
@@ -236,7 +235,7 @@ pub(super) fn eliminate_offshore_hairpins(
             }
             // 3. Isosceles equal-length bevel `(q, r)` ONLY when it strictly reduces BOTH turn angles.
             if pts.len() < max_pts {
-                let cos_lat = det_cos(b[1] * DEG_TO_RAD).max(0.15);
+                let cos_lat = libm::cos(b[1] * DEG_TO_RAD).max(0.15);
                 let la = ((a[0] - b[0]) * cos_lat).hypot(a[1] - b[1]);
                 let lb = ((c[0] - b[0]) * cos_lat).hypot(c[1] - b[1]);
                 let min_l = la.min(lb);

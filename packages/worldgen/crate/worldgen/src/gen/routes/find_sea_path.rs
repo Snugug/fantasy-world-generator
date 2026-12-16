@@ -4,8 +4,7 @@ use super::land_clearance_at::DEG_TO_RAD;
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
 use super::segment_stays_ocean::find_safe_ocean_crossing_in;
 use crate::core::{Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 use crate::indexed_heap::OpenSet;
 use crate::gen::road_graph::{create_route_search_scratch, get_route_spatial_cache, is_ocean_cell, RouteSearchScratch};
@@ -73,7 +72,7 @@ pub fn find_sea_path(
     let gen = active.gen;
     let RouteSearchScratch { g_score, raw_meters, came_from, closed, stamp, heap, .. } = active;
 
-    let cos_min_lat = fmg_js::min(det_cos(from_settlement.lat * DEG_TO_RAD), det_cos(to_settlement.lat * DEG_TO_RAD));
+    let cos_min_lat = fmg_js::min(libm::cos(from_settlement.lat * DEG_TO_RAD), libm::cos(to_settlement.lat * DEG_TO_RAD));
     let heuristic_factor = DEG_TO_RAD * meta.planet_radius_meters * 0.9 * 0.10;
 
     // A start ocean listed twice would queue two keys for one id (the lazy heap keeps both):

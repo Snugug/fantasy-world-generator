@@ -16,8 +16,7 @@ use crate::core::{
     get_styles_for_tone, is_living_culture, ArchitecturalSphere, ArchitecturalStyle, Biome, Culture, CultureStatus,
     WorldState, BIOMES, CULTURE_PALETTE, DEFAULT_MAP_WIDTH_KM, DEFAULT_WORLD_TONE, PIN_CULTURE,
 };
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_exp;
+use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 use fmg_js::{max, min, round};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -250,7 +249,7 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
             }
             if part.dry_land_mask[curr] == 1 && (cells.pinned_mask[curr] & PIN_CULTURE) == 0 {
                 let norm = min(1.0, key / max(1.0, max_cost));
-                let strength = max(36.0, min(255.0, round(255.0 * det_exp(-1.85 * norm * norm))));
+                let strength = max(36.0, min(255.0, round(255.0 * libm::exp(-1.85 * norm * norm))));
                 if strength > cells.substrate_strength[curr] as f64 {
                     cells.substrate_culture_id[curr] = precursor_id as u16;
                     cells.substrate_strength[curr] = fmg_js::to_uint8(strength);

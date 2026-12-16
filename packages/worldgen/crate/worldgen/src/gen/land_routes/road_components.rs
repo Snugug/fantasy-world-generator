@@ -1,7 +1,6 @@
 //! Port of packages/generator/src/land-routes/road-components.ts.
 
 use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
-use crate::gen::det_math::det_log1p;
 use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::road_economy::RoadEconomyResult;
 use crate::gen::road_graph::{road_edge_key, segment_stays_dry_land, smooth_single_road_chain_coords, RoadEdgeKey, SettlementByCell};
@@ -46,7 +45,7 @@ pub fn scale_traffic(tonnes: f64, max_tonnes: f64) -> f64 {
     if !(max_tonnes > 0.0) {
         return 0.0;
     }
-    let v = det_log1p(fmg_js::max(0.0, tonnes)) / det_log1p(max_tonnes);
+    let v = libm::log1p(fmg_js::max(0.0, tonnes)) / libm::log1p(max_tonnes);
     fmg_js::min(1.0, fmg_js::max(0.0, v))
 }
 
