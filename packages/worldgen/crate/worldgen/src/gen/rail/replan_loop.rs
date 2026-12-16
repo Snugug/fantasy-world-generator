@@ -16,6 +16,26 @@ use rustc_hash::FxHashSet;
 const HOME_FAR_ROUND: &str = "home line far round on the drawn network";
 
 impl ReplanState<'_> {
+    /// Bars seat line `b` from being laid again as it was; whether that barred anything new.
+    fn bar_home(&mut self, b: &HomeBad) -> bool {
+        if b.call {
+            let (lo, hi) = pair_key_of(b.stations[0], b.stations[1]);
+            return self.late_banned.insert(LateBan::Call(b.seat, lo, hi));
+        }
+        if !b.late {
+            return self.no_home_seats.insert(b.seat);
+        }
+        let mut fresh = false;
+        for &x in &b.stations {
+            fresh |= self.late_banned.insert(LateBan::To(b.seat, x));
+        }
+        if b.stations.len() == 2 {
+            let (lo, hi) = pair_key_of(b.stations[0], b.stations[1]);
+            fresh |= self.late_banned.insert(LateBan::Beside(b.seat, lo, hi));
+        }
+        fresh
+    }
+
     /// Puts a line barred between plans on the log.
     pub fn log(&mut self, what: &str, ids: Vec<u32>, check: &str, faults: Vec<DrawnFault>) {
         self.barred_log.push(BarredLine { what: what.to_string(), ids, check: check.to_string(), faults });
@@ -70,13 +90,17 @@ impl<'a> Replan<'a> {
     }
 
     /// Each check of a round in turn; whether one barred something (or freed steps), so the
-    /// network is planned again.
+    /// network is planned again. Where none changed what the planner reads, the next plan would be
+    /// this one again: the loop has settled.
     fn replan_round(&mut self, out: &[Route], seats: &FxHashSet<u32>) -> bool {
         // A home line that makes a journey far round on the drawn track (a loop a train runs round
-        // without reversing, where the plan's reading of station sides saw none) is not laid.
+        // without reversing, where the plan's reading of station sides saw none) is not laid. Every
+        // seat flagged is dealt with in the same round.
         let home_bad = self.home_lines_far_round(out);
-        self.bar_exhausted_homes(&home_bad)
-            || self.bar_retried_homes(&home_bad)
+        let exhausted = self.bar_exhausted_homes(&home_bad);
+        let retried = self.bar_retried_homes(&home_bad);
+        exhausted
+            || retried
             || self.join_passed_seats_first(out)
             || self.bar_moved_branches(out)
             || self.bar_crowding_line(out)
@@ -86,7 +110,7 @@ impl<'a> Replan<'a> {
             || self.free_lost_seats(out, seats)
     }
 
-    /// Seats out of rounds get no home or late line.
+    /// Seats out of rounds get no home or late line; whether any did.
     fn bar_exhausted_homes(&mut self, home_bad: &[HomeBad]) -> bool {
         let st = &mut self.state;
         let rounds = |seat: &u32| st.seat_home_rounds.get(seat).copied().unwrap_or(0);
@@ -101,29 +125,26 @@ impl<'a> Replan<'a> {
     }
 
     /// A seat's second-pass line is barred to the stations it reached, so the next plan tries the
-    /// next way; a home line's seat gets none.
+    /// next way; a home line's seat gets none. A seat whose line that bars nothing new would get
+    /// the same line again: it is out of ways, and gets no home or late line. Whether any seat's
+    /// lines changed.
     fn bar_retried_homes(&mut self, home_bad: &[HomeBad]) -> bool {
         let st = &mut self.state;
         let retry: Vec<&HomeBad> = home_bad.iter().filter(|b| st.seat_home_rounds.get(&b.seat).copied().unwrap_or(0) < MAX_HOME_REPLANS).collect();
-        for b in &retry {
+        let mut changed = false;
+        for b in retry {
             *st.seat_home_rounds.entry(b.seat).or_insert(0) += 1;
-            let ids = std::iter::once(b.seat).chain(b.stations.iter().copied()).collect();
+            let ids: Vec<u32> = std::iter::once(b.seat).chain(b.stations.iter().copied()).collect();
             let what = if b.call { "seat call" } else if b.late { "late line" } else { "home line" };
-            st.log(what, ids, HOME_FAR_ROUND, b.faults.clone());
-            if b.call {
-                let (lo, hi) = pair_key_of(b.stations[0], b.stations[1]);
-                st.late_banned.insert(LateBan::Call(b.seat, lo, hi));
-            } else if b.late {
-                st.late_banned.extend(b.stations.iter().map(|&x| LateBan::To(b.seat, x)));
-                if b.stations.len() == 2 {
-                    let (lo, hi) = pair_key_of(b.stations[0], b.stations[1]);
-                    st.late_banned.insert(LateBan::Beside(b.seat, lo, hi));
-                }
-            } else {
-                st.no_home_seats.insert(b.seat);
+            if st.bar_home(b) {
+                st.log(what, ids, HOME_FAR_ROUND, b.faults.clone());
+                changed = true;
+            } else if st.no_home_seats.insert(b.seat) {
+                st.log("seat gets no line (out of ways)", ids, HOME_FAR_ROUND, b.faults.clone());
+                changed = true;
             }
         }
-        !retry.is_empty()
+        changed
     }
 
     /// A provincial seat without rail while a place of its polity under 5,000 on its landmass ends
