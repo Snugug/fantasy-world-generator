@@ -31,9 +31,9 @@ fn peak_candidates(ctx: &LandmarkContext) -> Vec<u32> {
 }
 
 /// `candidates`, highest first, keeping only those at least 45 km from every higher one kept.
-fn spaced_peaks(ctx: &LandmarkContext, candidates: Vec<u32>) -> Vec<u32> {
+fn spaced_peaks(ctx: &LandmarkContext, mut candidates: Vec<u32>) -> Vec<u32> {
     let elev = &ctx.state.cells.elevation_meters;
-    let candidates = crate::stable_sorted(candidates, &|&a, &b| crate::ord(elev[b as usize] as f64 - elev[a as usize] as f64).then(a.cmp(&b)));
+    candidates.sort_by(|&a, &b| crate::ord(elev[b as usize] as f64 - elev[a as usize] as f64).then(a.cmp(&b)));
     let mut picked: Vec<u32> = Vec::new();
     for c in candidates {
         let (lon, lat) = ctx.cell_lon_lat(c as usize);

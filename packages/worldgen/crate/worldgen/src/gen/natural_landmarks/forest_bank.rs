@@ -69,7 +69,7 @@ impl Grid {
 
 /// Rivers of at least two segments, largest peak discharge first; the top 45% are major.
 fn major_rivers(rivers: &[River]) -> Vec<&River> {
-    let ranked: Vec<(&River, f64)> = rivers
+    let mut ranked: Vec<(&River, f64)> = rivers
         .iter()
         .filter(|rv| rv.coordinates.len() >= 4)
         .map(|rv| {
@@ -77,7 +77,7 @@ fn major_rivers(rivers: &[River]) -> Vec<&River> {
             (rv, if max_q > 0.0 { max_q } else { rv.coordinates.len() as f64 })
         })
         .collect();
-    let ranked = crate::stable_sorted(ranked, &|a, b| crate::ord(b.1 - a.1));
+    ranked.sort_by(|a, b| crate::ord(b.1 - a.1));
     let cutoff = f64::max(1.0, (ranked.len() as f64 * 0.45).ceil()) as usize;
     ranked.into_iter().take(cutoff).map(|(rv, _)| rv).collect()
 }

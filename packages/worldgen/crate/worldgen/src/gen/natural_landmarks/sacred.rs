@@ -159,11 +159,11 @@ fn mark_sacred(build: &mut LandmarkBuild, idx: usize, rid: u32) {
 fn sacred_sites_of(ctx: &LandmarkContext, cands: &[SacredCandidate], counts: &[FxHashMap<u32, usize>], r: &Religion, rel_cells: usize) -> Vec<usize> {
     let profile = ReligionProfile::new(ctx, r, rel_cells);
     let summit = highest_summit(ctx.state, cands, counts, r.id);
-    let scored: Vec<(usize, f64)> = (0..cands.len())
+    let mut scored: Vec<(usize, f64)> = (0..cands.len())
         .filter_map(|i| score_candidate(ctx, &profile, cands, counts, i, summit).map(|s| (i, s)))
         .filter(|&(_, s)| s >= profile.min_score)
         .collect();
-    let scored = crate::stable_sorted(scored, &|a, b| crate::ord(b.1 - a.1).then(a.0.cmp(&b.0)));
+    scored.sort_by(|a, b| crate::ord(b.1 - a.1).then(a.0.cmp(&b.0)));
     let min_spacing_m = f64::min(150.0, ctx.width_km * 0.12) * 1000.0;
     pick_sites(cands, &profile, scored, min_spacing_m, ctx.planet_r)
 }

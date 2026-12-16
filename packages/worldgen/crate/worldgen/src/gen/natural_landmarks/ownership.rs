@@ -54,8 +54,8 @@ fn majority_owner(vals: &[u32]) -> u32 {
 fn overlapping_polities(vals: &[u32]) -> Vec<u32> {
     let counts = counts_of(vals.iter().copied().filter(|&v| v > 0));
     let min_cells = f64::max(1.0, (vals.len() as f64 * 0.15).ceil()) as usize;
-    let kept: Vec<(u32, usize)> = counts.into_iter().filter(|&(_, n)| n >= min_cells).collect();
-    let kept = crate::stable_sorted(kept, &|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let mut kept: Vec<(u32, usize)> = counts.into_iter().filter(|&(_, n)| n >= min_cells).collect();
+    kept.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     kept.into_iter().map(|(id, _)| id).collect()
 }
 
