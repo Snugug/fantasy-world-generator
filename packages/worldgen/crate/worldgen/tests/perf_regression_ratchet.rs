@@ -14,19 +14,18 @@ mod perf_ratchet;
 
 use std::hint::black_box;
 
-use fmg_worldgen::core::{create_prng, LandmassTemplate, WorldGenerationOverrides};
+use fmg_worldgen::core::{create_prng, GeoBounds, LandmassTemplate, WorldGenerationOverrides, WorldState};
 use fmg_worldgen::earcut::earcut_2d;
 use fmg_worldgen::gen::biomes::generate_biomes;
 use fmg_worldgen::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use fmg_worldgen::gen::hydrology::ring_spatial::YStripRing;
 use fmg_worldgen::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
-use fmg_worldgen::gen::routes::GenerateRoutesOpts;
-use fmg_worldgen::gen::settlement_ontology::rebuild_transport_networks::generate_routes_and_economies;
+use fmg_worldgen::gen::settlement_ontology::generate_routes_and_economies;
 use fmg_worldgen::gen::topology::generate_topology::generate_topology;
 use fmg_worldgen::gen::voronoi_geom::find_nearest_cell;
 use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
 use fmg_worldgen::terrain_tile::{build_terrain_field_tile, TerrainTileCache};
-use perf_ratchet::{calibrate_ref_secs, measure, ring_area_f64, tris_area_f64, CountingAlloc};
+use perf_ratchet::{calibrate_ref_secs, measure, ring_area_f64, tris_area_f64, CountingAlloc, StageSample};
 
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
@@ -68,13 +67,40 @@ const BASE_TOTAL_UNITS: f64 = 165.0;
 #[test]
 fn seed_2026_32k_anti_papercut_ratchet() {
     let ref_before = calibrate_ref_secs();
+    let (state, mut samples) = measure_worldgen();
+    samples.extend(measure_terrain_tiles(&state));
+    samples.push(measure_earcut_rivers(&state));
+    samples.extend(measure_spatial_queries(&state));
+    let ref_after = calibrate_ref_secs();
+    let ref_secs = 0.5 * (ref_before + ref_after);
 
+    eprintln!(
+        "\n=== Anti-Papercut Perf Ratchet (seed=2026 @ 32k | ref_kernel={:.4}s) ===",
+        ref_secs
+    );
+    let mut failures = stage_failures(&samples, ref_secs);
+    failures.extend(total_failures(&samples, ref_secs));
+
+    // Deterministic world sanity (guards against silent shortcutting).
+    assert_eq!(state.rivers.len(), 48);
+    assert_eq!(state.settlements.len(), 206);
+    assert_eq!(state.routes.len(), 769);
+    assert_eq!(state.rural_sites.as_ref().map_or(0, |v| v.len()), 202);
+
+    assert!(
+        failures.is_empty(),
+        "Anti-papercut performance regression ratchet tripped:\n  - {}",
+        failures.join("\n  - ")
+    );
+}
+
+/// The six generation stages of the 32k `seed=2026` world, measured one by one.
+fn measure_worldgen() -> (WorldState, Vec<StageSample>) {
     let overrides = WorldGenerationOverrides {
         target_cell_count: Some(32_000),
         template: Some(LandmassTemplate::Continents),
         ..Default::default()
     };
-
     let (mut state, s_mesh) = measure("mesh", || initial_world_state(2026.0, &overrides));
     let ((), s_topo) = measure("topology", || generate_topology(&mut state));
     let ((), s_ch) = measure("climate-hydrology", || generate_climate_and_hydrology(&mut state));
@@ -82,22 +108,29 @@ fn seed_2026_32k_anti_papercut_ratchet() {
     let ((), s_pol) = measure("settlements-polities", || generate_settlements_and_polities(&mut state));
     // Single-pass complete worldgen (including railways & full transport networks, matching production).
     let ((), s_re) = measure("routes-economies", || {
-        generate_routes_and_economies(&mut state, GenerateRoutesOpts { transport: Some(true) });
+        generate_routes_and_economies(&mut state);
     });
+    (state, vec![s_mesh, s_topo, s_ch, s_bio, s_pol, s_re])
+}
 
-    // Terrain tile cache + 4 visible z=2 tiles (matching initial viewport load).
-    let (mut tile_cache, s_tcache) = measure("terrain-cache-init", || TerrainTileCache::build(&state));
+/// Terrain tile cache + 4 visible z=2 tiles (matching initial viewport load).
+fn measure_terrain_tiles(state: &WorldState) -> [StageSample; 2] {
+    let (mut tile_cache, s_tcache) = measure("terrain-cache-init", || TerrainTileCache::build(state));
     let (tile_checksum, s_tiles) = measure("terrain-tiles-4x", || {
         let mut acc = 0.0_f64;
         for &(x, y) in &[(1u32, 1u32), (2, 1), (1, 2), (2, 2)] {
-            let field = build_terrain_field_tile(&state, &mut tile_cache, 2, x, y);
+            let field = build_terrain_field_tile(state, &mut tile_cache, 2, x, y);
             acc += field[0] as f64 + field[field.len() - 4] as f64;
         }
         acc
     });
     black_box(tile_checksum);
+    [s_tcache, s_tiles]
+}
 
-    // Pre-build flat river polygon inputs so `earcut-rivers` measures pure `earcut_2d` work.
+/// Flat river polygon inputs (outer ring, then island holes) and their expected areas, built
+/// beforehand so `earcut-rivers` measures pure `earcut_2d` work.
+fn river_earcut_inputs(state: &WorldState) -> Vec<(Vec<f64>, Vec<u32>, f64)> {
     let mut river_inputs: Vec<(Vec<f64>, Vec<u32>, f64)> = Vec::new();
     for r in &state.rivers {
         let Some(ref polys) = r.water_polygons else { continue };
@@ -115,22 +148,19 @@ fn seed_2026_32k_anti_papercut_ratchet() {
                 if n < 3 {
                     continue;
                 }
-                let start = (flat.len() >> 1) as u32;
-                holes.push(start);
-                let mut h_flat = Vec::with_capacity(n * 2);
-                for i in 0..n {
-                    let x = isl[i * 2] as f64;
-                    let y = isl[i * 2 + 1] as f64;
-                    flat.push(x);
-                    flat.push(y);
-                    h_flat.push(x);
-                    h_flat.push(y);
-                }
+                holes.push((flat.len() >> 1) as u32);
+                let h_flat: Vec<f64> = isl[..n * 2].iter().map(|&v| v as f64).collect();
+                flat.extend_from_slice(&h_flat);
                 expected_area -= ring_area_f64(&h_flat);
             }
             river_inputs.push((flat, holes, expected_area));
         }
     }
+    river_inputs
+}
+
+fn measure_earcut_rivers(state: &WorldState) -> StageSample {
+    let river_inputs = river_earcut_inputs(state);
     let ((total_tris, max_rel_area_err), s_earcut) = measure("earcut-rivers", || {
         let mut tris_total = 0usize;
         let mut max_err = 0.0_f64;
@@ -147,13 +177,21 @@ fn seed_2026_32k_anti_papercut_ratchet() {
     });
     assert!(total_tris > 100_000, "unexpectedly low river triangle count: {total_tris}");
     assert!(max_rel_area_err < 1e-4, "earcut river area drift: {max_rel_area_err:.3e}");
+    s_earcut
+}
 
-    // Spatial micro-benchmarks catching algorithmic regressions in nearest-cell & YStripRing.
+fn random_points(rng: &mut impl FnMut() -> f64, b: &GeoBounds, n: usize) -> Vec<(f64, f64)> {
+    (0..n)
+        .map(|_| (b.min_lon + (b.max_lon - b.min_lon) * rng(), b.min_lat + (b.max_lat - b.min_lat) * rng()))
+        .collect()
+}
+
+/// Spatial micro-benchmarks catching algorithmic regressions in nearest-cell & YStripRing.
+fn measure_spatial_queries(state: &WorldState) -> [StageSample; 2] {
     let b = &state.meta.bounds;
-    let mut rng = create_prng(2026_999);
-    let queries_10k: Vec<(f64, f64)> = (0..10_000)
-        .map(|_| (b.min_lon + (b.max_lon - b.min_lon) * rng.next(), b.min_lat + (b.max_lat - b.min_lat) * rng.next()))
-        .collect();
+    let mut prng = create_prng(2026_999);
+    let mut rng = || prng.next();
+    let queries_10k = random_points(&mut rng, b, 10_000);
     // Warm spatial grid once before measuring queries.
     black_box(find_nearest_cell(&state.mesh, queries_10k[0].0, queries_10k[0].1, 0.0));
     let (cell_sum, s_near) = measure("nearest-cell-10k", || {
@@ -166,9 +204,7 @@ fn seed_2026_32k_anti_papercut_ratchet() {
     black_box(cell_sum);
 
     let ystrip = YStripRing::from_f64_rings(&state.landmass_polygons);
-    let queries_50k: Vec<(f64, f64)> = (0..50_000)
-        .map(|_| (b.min_lon + (b.max_lon - b.min_lon) * rng.next(), b.min_lat + (b.max_lat - b.min_lat) * rng.next()))
-        .collect();
+    let queries_50k = random_points(&mut rng, b, 50_000);
     let (inside_cnt, s_ystrip) = measure("ystrip-50k", || {
         let mut hits = 0u32;
         for &(lon, lat) in &queries_50k {
@@ -179,25 +215,16 @@ fn seed_2026_32k_anti_papercut_ratchet() {
         hits
     });
     assert!(inside_cnt > 5_000 && inside_cnt < 45_000, "unexpected landmass hits: {inside_cnt}");
+    [s_near, s_ystrip]
+}
 
-    let ref_after = calibrate_ref_secs();
-    let ref_secs = 0.5 * (ref_before + ref_after);
-
-    let samples = [s_mesh, s_topo, s_ch, s_bio, s_pol, s_re, s_tcache, s_tiles, s_earcut, s_near, s_ystrip];
-    let mut total_secs = 0.0;
-    let mut total_allocs = 0u64;
-    let mut total_bytes = 0u64;
+/// Each stage against its baseline: allocations and bytes at +5%, calibrated CPU units at +35%.
+fn stage_failures(samples: &[StageSample], ref_secs: f64) -> Vec<String> {
     let mut failures: Vec<String> = Vec::new();
-    eprintln!(
-        "\n=== Anti-Papercut Perf Ratchet (seed=2026 @ 32k | ref_kernel={:.4}s) ===",
-        ref_secs
-    );
+    assert_eq!(samples.len(), BASELINES.len());
     for (s, base) in samples.iter().zip(BASELINES.iter()) {
         assert_eq!(s.name, base.name);
         let units = s.secs / ref_secs;
-        total_secs += s.secs;
-        total_allocs += s.allocs;
-        total_bytes += s.bytes;
         let max_allocs = if base.allocs == 0 { 0 } else { (base.allocs as f64 * 1.05).ceil() as u64 };
         let max_bytes = if base.bytes == 0 { 0 } else { (base.bytes as f64 * 1.05).ceil() as u64 };
         let max_units = base.units * 1.35 + 0.30;
@@ -225,6 +252,14 @@ fn seed_2026_32k_anti_papercut_ratchet() {
             ));
         }
     }
+    failures
+}
+
+/// The sums over every stage: allocations and bytes at +2%, calibrated CPU units at +15%.
+fn total_failures(samples: &[StageSample], ref_secs: f64) -> Vec<String> {
+    let total_secs: f64 = samples.iter().map(|s| s.secs).sum();
+    let total_allocs: u64 = samples.iter().map(|s| s.allocs).sum();
+    let total_bytes: u64 = samples.iter().map(|s| s.bytes).sum();
     let total_units = total_secs / ref_secs;
     let max_total_allocs = (BASE_TOTAL_ALLOCS as f64 * 1.02).ceil() as u64;
     let max_total_bytes = (BASE_TOTAL_BYTES as f64 * 1.02).ceil() as u64;
@@ -233,7 +268,7 @@ fn seed_2026_32k_anti_papercut_ratchet() {
         "  {:<22} {:6.3}s  ({:6.2} / {:6.2} u)  allocs={:>9} / {:>9}  bytes={:>11} / {:>11}",
         "TOTAL", total_secs, total_units, max_total_units, total_allocs, max_total_allocs, total_bytes, max_total_bytes
     );
-
+    let mut failures: Vec<String> = Vec::new();
     if total_allocs > max_total_allocs {
         failures.push(format!(
             "[total-alloc-count] {} > {} (baseline {} +2%)",
@@ -258,16 +293,5 @@ fn seed_2026_32k_anti_papercut_ratchet() {
             failures.push(format!("[total-wall-clock] {:.3}s > 6.000s release safety ceiling", total_secs));
         }
     }
-
-    // Deterministic world sanity (guards against silent shortcutting).
-    assert_eq!(state.rivers.len(), 48);
-    assert_eq!(state.settlements.len(), 206);
-    assert_eq!(state.routes.len(), 769);
-    assert_eq!(state.rural_sites.as_ref().map_or(0, |v| v.len()), 202);
-
-    assert!(
-        failures.is_empty(),
-        "Anti-papercut performance regression ratchet tripped:\n  - {}",
-        failures.join("\n  - ")
-    );
+    failures
 }

@@ -166,36 +166,10 @@ test('per-style overlay toggles survive style switching', async ({ page }) => {
   await expect(polities).toHaveAttribute('aria-pressed', 'false');
 });
 
-// Combined cold-boot test: modal loading overlay (stages, progress, inert) + staged world reveal
-// (design 2026-11-24: map shown before rail is planned, toast shown, Regenerate waits, then finished).
-coldTest('loading overlay shows stages and progress, map reveals before rail is planned, then finished world arrives', async ({
-  page,
-}) => {
+// Cold boot: the modal loading overlay shows its stages and progress, and the map is uncovered
+// with the whole world built.
+coldTest('loading overlay shows stages and progress, then uncovers the finished world', async ({ page }) => {
   coldTest.setTimeout(180_000);
-  await page.addInitScript(() => {
-    interface Seen {
-      overlay: boolean;
-      shown: boolean;
-      finished: boolean;
-      pending: string | null;
-      regenerateWaits: boolean;
-    }
-    const seen: Seen[] = [];
-    (window as unknown as { __seen: Seen[] }).__seen = seen;
-    const read = (): void => {
-      const summary = document.querySelector('[data-testid="world-summary"]');
-      const pending = document.querySelector('[data-testid="transport-pending"]');
-      const regenerate = document.querySelector<HTMLButtonElement>('[data-testid="regenerate"]');
-      seen.push({
-        overlay: document.querySelector('[data-testid="loading-overlay"]') !== null,
-        shown: summary?.getAttribute('data-map-shown') === 'true',
-        finished: summary?.hasAttribute('data-settlements') ?? false,
-        pending: pending ? pending.getAttribute('aria-label') : null,
-        regenerateWaits: regenerate?.disabled ?? false,
-      });
-    };
-    new MutationObserver(read).observe(document, { subtree: true, childList: true, attributes: true });
-  });
   await page.goto('/');
 
   const overlay = page.getByTestId('loading-overlay');
@@ -213,23 +187,7 @@ coldTest('loading overlay shows stages and progress, map reveals before rail is 
   await expect(overlay).toHaveCount(0, { timeout: READY_TIMEOUT });
   await expect(page.getByTestId('loading-backdrop')).toHaveCount(0);
   await expect(page.getByTestId('studio-content')).not.toHaveAttribute('inert');
-  await expect(page.getByTestId('transport-pending')).toHaveCount(0);
   await expect(page.getByTestId('regenerate')).toBeEnabled();
-
-  const seen = await page.evaluate(
-    () =>
-      (window as unknown as { __seen: Array<{ overlay: boolean; shown: boolean; finished: boolean; pending: string | null; regenerateWaits: boolean }> })
-        .__seen,
-  );
-  const unfinished = seen.filter((s) => s.shown && !s.finished);
-  // The map was shown while the world was not yet finished.
-  expect(unfinished.length).toBeGreaterThan(0);
-  // Whenever the unfinished map was uncovered, the toast said so and Regenerate waited.
-  const uncovered = unfinished.filter((s) => !s.overlay);
-  expect(uncovered.filter((s) => s.pending !== 'Planning railways')).toEqual([]);
-  expect(uncovered.filter((s) => !s.regenerateWaits)).toEqual([]);
-  // The toast never outlived the planning.
-  expect(seen.filter((s) => s.finished && s.pending !== null)).toEqual([]);
 });
 
 // World cache (owner, 2026-11-25): opening the studio again shows the saved world without building

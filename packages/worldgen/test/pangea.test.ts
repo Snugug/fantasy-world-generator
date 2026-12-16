@@ -2,15 +2,21 @@ import { describe, expect, it } from 'vitest';
 import type { MapAspectId, WorldState } from '@fantasy-maps/core';
 import { generateWorld } from '../src/index.js';
 
+const NO_TRANSPORT = { rail: false, airship: false, teleportation: false };
+
 function makePangea(
   seed: number,
   targetCellCount: number = 4000,
   aspectPreset: MapAspectId = '16:9',
 ): WorldState {
-  return generateWorld(
-    { worldSeed: seed, targetCellCount, template: 'pangea', aspectPreset },
-    { stopBeforeTransport: true },
-  );
+  // Landform claims only: no rail, airships or teleportation to plan.
+  return generateWorld({
+    worldSeed: seed,
+    targetCellCount,
+    template: 'pangea',
+    aspectPreset,
+    transportTech: NO_TRANSPORT,
+  });
 }
 
 interface PangeaMetrics {

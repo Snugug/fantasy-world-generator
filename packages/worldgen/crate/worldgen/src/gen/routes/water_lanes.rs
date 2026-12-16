@@ -2,7 +2,6 @@
 
 use super::emit_sea_route::set_route_length;
 use super::find_sea_path::polyline_length_meters;
-use super::generate_routes_args::GenerateRoutesOpts;
 use crate::core::{Route, RouteMedium, WorldState};
 use crate::gen::economy_trade::TransportMode;
 use crate::gen::land_network::LandNetwork;
@@ -17,7 +16,7 @@ pub struct WaterLanesInput {
     pub routes: Vec<Route>,
 }
 
-pub fn routes_water_lanes(state: &mut WorldState, opts: GenerateRoutesOpts, input: WaterLanesInput) {
+pub fn routes_water_lanes(state: &mut WorldState, input: WaterLanesInput) {
     let WaterLanesInput { land_network, mut next_route_id, river_threshold, mut routes } = input;
     let radius = state.meta.planet_radius_meters;
     let memo = crate::memo::MemoScope::enter();
@@ -43,15 +42,8 @@ pub fn routes_water_lanes(state: &mut WorldState, opts: GenerateRoutesOpts, inpu
     apply_water_lane_traffic(&mut routes, &road_economy, busiest_tonnes);
     // The transport stage below may reshape the world: no memo across it.
     drop(memo);
-    if opts.transport != Some(false) {
-        // Rail, airships and teleportation follow the roads and the transport-tech toggles (§6.9). A caller
-        // may leave them for later (`completeTransportNetworks`), to show the world before rail is planned.
-        crate::gen::transport_networks::generate_transport_networks(
-            state,
-            &mut routes,
-            crate::gen::transport_networks::TransportNetwork::Rail,
-        );
-    }
+    // Rail, airships and teleportation follow the roads and the transport-tech toggles (§6.9).
+    crate::gen::transport_networks::generate_transport_networks(state, &mut routes);
     for r in routes.iter_mut() {
         if r.length_meters.is_none() {
             let len = polyline_length_meters(&r.coordinates, radius);

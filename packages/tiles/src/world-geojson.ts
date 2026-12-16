@@ -13,7 +13,6 @@ export {
   type LabelAnchors,
 } from './world-geojson/label-anchor-accel.js';
 export { buildWorldGeoJsonSources } from './world-geojson/build-world-geo-json-sources.js';
-export { buildTransportGeoJsonSources, type TransportGeoJsonCollections } from './world-geojson/build-transport-geo-json-sources.js';
 export {
   buildCellsGeoJsonSource,
   buildWorldGeoJson,

@@ -106,7 +106,6 @@ export interface GenerationProgressEvent {
 
 export interface GenerateWorldOptions {
   onProgress?: (e: GenerationProgressEvent) => void;
-  stopBeforeTransport?: boolean;
   /** Runs synchronously on the worker thread while awaiting Rayon pool boot (hides cold-start JS work). */
   onIdleWhilePoolBoots?: () => void;
   /**
@@ -128,7 +127,7 @@ function replaceInPlace(target: WorldState, next: WorldState, nextBytes?: Uint8A
   return target;
 }
 
-/** Generates a full world (or stops before transport when `stopBeforeTransport` is set). */
+/** Generates a full world. */
 export function generateWorld(
   options: WorldGenerationOverrides & { worldSeed: number },
   hooks?: GenerateWorldOptions,
@@ -139,7 +138,7 @@ export function generateWorld(
     ? (index: number, end: boolean) =>
         onProgress({ stage: GENERATION_STAGES[index]!, index, total, phase: end ? 'end' : 'start' })
     : undefined;
-  const handle = getWasm().WorldHandle.generate(encodeJsb(options), hooks?.stopBeforeTransport === true, progress);
+  const handle = getWasm().WorldHandle.generate(encodeJsb(options), progress);
   if (hooks?.deferHeavyGeometry) {
     const counts = handle.deferred_river_counts();
     const lightBytes = handle.encode_world_light_jsb();
@@ -175,7 +174,7 @@ export async function generateWorldAsync(
   progress?.(0, true);
   hooks?.onIdleWhilePoolBoots?.();
   await waitForWasmThreadPool();
-  handle.finish_generate(hooks?.stopBeforeTransport === true, progress);
+  handle.finish_generate(progress);
   if (hooks?.deferHeavyGeometry) {
     const counts = handle.deferred_river_counts();
     const lightBytes = handle.encode_world_light_jsb();
@@ -189,17 +188,6 @@ export async function generateWorldAsync(
   handles.set(state, handle);
   worldJsbBytes.set(state, bytes);
   return state;
-}
-
-/** Completes transport networks (changes `state` in place). */
-export function completeTransportNetworks(state: WorldState): void {
-  const bytes = getWasm().complete_transport_networks(getWorldJsbBytes(state));
-  replaceInPlace(state, decodeJsb(bytes) as WorldState, bytes);
-}
-
-/** Completes transport networks directly from JSB bytes (zero JS decode/encode on transport worker). */
-export function completeTransportNetworksFromJsb(bytes: Uint8Array): Uint8Array {
-  return getWasm().complete_transport_networks(bytes);
 }
 
 /** Rescales a world to `mapWidthKm` (changes `state` in place and returns it). */

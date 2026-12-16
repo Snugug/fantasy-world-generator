@@ -12,17 +12,23 @@ import {
 } from '../src/index.js';
 
 function makeTectonicWorld(seed = 2026): WorldState {
-  return generateWorld(
-    { worldSeed: seed, targetCellCount: 2500, template: 'continents', polityCount: 4, settlementCount: 16 },
-    { stopBeforeTransport: true },
-  );
+  return generateWorld({
+    worldSeed: seed,
+    targetCellCount: 2500,
+    template: 'continents',
+    polityCount: 4,
+    settlementCount: 16,
+  });
 }
 
 function makeNonTectonicWorld(seed = 2026): WorldState {
-  return generateWorld(
-    { worldSeed: seed, targetCellCount: 2000, template: 'mediterranean', polityCount: 4, settlementCount: 16 },
-    { stopBeforeTransport: true },
-  );
+  return generateWorld({
+    worldSeed: seed,
+    targetCellCount: 2000,
+    template: 'mediterranean',
+    polityCount: 4,
+    settlementCount: 16,
+  });
 }
 
 describe('lazy tectonic overlays and spatial hit-testing', () => {

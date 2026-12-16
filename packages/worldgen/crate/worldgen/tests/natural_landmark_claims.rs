@@ -33,7 +33,7 @@ fn build_world(seed: u32, template: LandmassTemplate) -> WorldState {
         rainfall_multiplier: None,
         key_order: Vec::new(),
     };
-    generate_world(&params, true, &mut |_, _| {})
+    generate_world(&params, &mut |_, _| {})
 }
 
 /// Two worlds of different kinds and their landmarks, built once for every claim.

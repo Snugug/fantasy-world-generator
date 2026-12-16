@@ -1,7 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { nextHeld, type HeldRequest } from '../src/lib/pipeline-replies.js';
-import { mustHoldRequest } from '../src/lib/staged-world.js';
-import { generateRequestFor } from '../src/lib/persistence/recipe.js';
 import {
   worldSettingsSlice,
   type WorldRecipe,
@@ -91,24 +88,6 @@ describe('opening a save', () => {
     const parsed = parseSave(serializeSave(buildSave({ name: 'New', recipe: recipe(), fingerprint: 'fp' })), 'fp');
     if (!parsed.ok) throw new Error(parsed.message);
     expect(opensWithVersionNotice(parsed)).toBe(false);
-  });
-});
-
-describe('held requests', () => {
-  it('load while busy is held and runs after the world finishes', () => {
-    // While the shown world is still being finished, world-changing requests wait.
-    expect(mustHoldRequest({ activeRequestId: 3, incompleteRequestId: 3 })).toBe(true);
-    expect(mustHoldRequest({ activeRequestId: 3, incompleteRequestId: null })).toBe(false);
-
-    const req = generateRequestFor(base());
-    const pipeline: HeldRequest = { kind: 'pipeline', req, record: true };
-    const load: HeldRequest = { kind: 'load', id: 'a' };
-    const otherLoad: HeldRequest = { kind: 'load', id: 'b' };
-    // One slot; the latest wins, whichever kind it is.
-    expect(nextHeld(null, load)).toEqual(load);
-    expect(nextHeld(pipeline, load)).toEqual(load);
-    expect(nextHeld(load, pipeline)).toEqual(pipeline);
-    expect(nextHeld(load, otherLoad)).toEqual(otherLoad);
   });
 });
 

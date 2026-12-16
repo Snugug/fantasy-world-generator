@@ -1,4 +1,4 @@
-// `handleTileRequest`, `timed`, `generateWithProgress`, `postGenerated`, `transportJobId`, `PipelineRequest` and what goes with them.
+// `handleTileRequest`, `timed`, `generateWithProgress`, `postGenerated`, `PipelineRequest` and what goes with them.
 import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from '../protocol.js';
 import { buildTileScopeKey } from '../tile-cache-db.js';
 import { WorldStages } from '../world-stages.js';
@@ -120,11 +120,9 @@ export function timed<T>(requestId: number, stage: LoadStage, run: () => T): T {
 function generateWithProgress(
   requestId: number,
   options: Parameters<typeof generateWorld>[0],
-  stopBeforeTransport = false,
 ): WorldState {
   const starts = new Map<LoadStage, number>();
   return generateWorld(options, {
-    stopBeforeTransport,
     onProgress: (e) => {
       const now = performance.now();
       if (e.phase === 'start') starts.set(e.stage, now);
@@ -143,11 +141,9 @@ function generateWithProgress(
 function generateWithProgressAsync(
   requestId: number,
   options: Parameters<typeof generateWorld>[0],
-  stopBeforeTransport = false,
 ): Promise<WorldState> {
   const starts = new Map<LoadStage, number>();
   return generateWorldAsync(options, {
-    stopBeforeTransport,
     deferHeavyGeometry: true,
     onIdleWhilePoolBoots: prewarmDefaultSdfGlyphs,
     onProgress: (e) => {
@@ -185,19 +181,11 @@ export function getNaturalLandmarksBundle(state: WorldState) {
   return entry;
 }
 
-/** Shares an already-extracted natural-landmarks bundle when adopting transport-completed state. */
-export function reuseNaturalLandmarksBundle(from: WorldState | null, to: WorldState): void {
-  if (!from || from === to) return;
-  const cached = naturalLandmarksCache.get(from);
-  if (cached) naturalLandmarksCache.set(to, cached);
-}
-
 export function postGenerated(
   requestId: number,
   mode: WorkerGenerationMode,
   state: WorldState,
   pipeline: TilePipeline,
-  complete = true,
 ): void {
   const polityGeo = computePolityGeoSummaries(state);
   const { naturalLandmarks, lakeNames, lakeOutlines, volcanoSacredReligionIds } =
@@ -206,7 +194,6 @@ export function postGenerated(
     type: 'generated',
     requestId,
     mode,
-    complete,
     summary: {
       meta: state.meta,
       polities: state.polities,
@@ -235,14 +222,8 @@ export function postGenerated(
   self.postMessage(response);
 }
 
-/** The request whose transport networks are being planned; a finished world for any other is dropped. */
-export const transportJobId = { now: -1 };
-
 /** A pipeline request: the world of `worldSeed` and `params`; its `type` only labels progress. */
 export type PipelineRequest = Extract<WorkerRequest, { type: WorkerGenerationMode }>;
-
-/** The world whose transport networks are being planned: its request's settings, label and key. */
-export const transportBuild: { now: Pick<PipelineRequest, 'worldSeed' | 'params' | 'type' | 'cacheKey'> | null } = { now: null };
 
 /** The request whose world is being built, for the progress its stages report. */
 export const buildingRequestId = { now: -1 };
@@ -253,10 +234,8 @@ export const buildingRequestId = { now: -1 };
  * give the identical world, whatever order they were changed in.
  */
 export const stages = new WorldStages({
-  generate: (seed, params, o) =>
-    generateWithProgress(buildingRequestId.now, { worldSeed: seed, ...params }, o?.stopBeforeTransport),
-  generateAsync: (seed, params, o) =>
-    generateWithProgressAsync(buildingRequestId.now, { worldSeed: seed, ...params }, o?.stopBeforeTransport),
+  generate: (seed, params) => generateWithProgress(buildingRequestId.now, { worldSeed: seed, ...params }),
+  generateAsync: (seed, params) => generateWithProgressAsync(buildingRequestId.now, { worldSeed: seed, ...params }),
   rescale: (state, mapWidthKm) => void timed(buildingRequestId.now, 'remap', () => rescaleWorldState(state, mapWidthKm)),
   climate: (state, o) => void timed(buildingRequestId.now, 'climate', () => recomputeWorldClimate(state, o)),
   clone: (state) => {
@@ -299,6 +278,6 @@ export const tileVersionNow: Promise<string> = import.meta.env.DEV
 void tileVersionNow.then((v) => {
   resolvedTileVersion.now = v;
   if (currentState.now && tilePipeline.now && activeTileScopeKey.now !== null) {
-    activeTileScopeKey.now = buildTileScopeKey(v, activeRecipeKey.now, currentState.now, true, tilePipeline.now.glyphAtlas, editRevision.now);
+    activeTileScopeKey.now = buildTileScopeKey(v, activeRecipeKey.now, currentState.now, tilePipeline.now.glyphAtlas, editRevision.now);
   }
 });

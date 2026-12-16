@@ -71,9 +71,7 @@ export class TilePipeline {
     options?: TilePipelineInitOptions,
   ) {
     this.geoJsonSources = initTilePipelineSourcesAndOverlays(this, state, options);
-    if (!options?.reuseStaticFrom) {
-      rebuildMonotonicPointIndexes(this);
-    }
+    rebuildMonotonicPointIndexes(this);
     this.resolveRuralSiteGeometry = options?.resolveRuralSiteGeometry;
 
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);

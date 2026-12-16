@@ -25,7 +25,7 @@
   let confirmDialog: ConfirmDialog | undefined = $state();
 
   async function askReset(): Promise<void> {
-    if (store.worldBusy) return;
+    if (store.isGenerating) return;
     if (store.unsaved) {
       const ok = await confirmDialog?.ask({
         title: 'Discard unsaved changes?',
@@ -33,7 +33,7 @@
         danger: true,
         confirmTestId: 'confirm-reset',
       });
-      if (!ok || store.worldBusy) return;
+      if (!ok || store.isGenerating) return;
     }
     store.newWorld();
   }
@@ -45,7 +45,7 @@
     class="regenerate-btn"
     data-testid="regenerate"
     data-needed={store.needsRegenerate}
-    disabled={store.worldBusy}
+    disabled={store.isGenerating}
     aria-label={store.needsRegenerate ? 'Regenerate (settings changed)' : 'Regenerate'}
     title={store.needsRegenerate ? 'Settings changed: regenerate to apply them' : 'Regenerate'}
     onclick={() => store.regenerate()}
@@ -97,7 +97,7 @@
       type="button"
       class="reset-btn"
       data-testid="new-world"
-      disabled={store.worldBusy}
+      disabled={store.isGenerating}
       aria-label={RESET_LABEL}
       title={RESET_LABEL}
       onclick={askReset}

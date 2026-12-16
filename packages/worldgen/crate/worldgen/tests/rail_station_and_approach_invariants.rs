@@ -27,7 +27,7 @@ fn build_world(seed: u32, template: LandmassTemplate, target_cell_count: u32) ->
         rainfall_multiplier: None,
         key_order: Vec::new(),
     };
-    generate_world(&params, false, &mut |_, _| {})
+    generate_world(&params, &mut |_, _| {})
 }
 
 /// Resamples a 2D polyline in meters at approximately uniform `step_m` spacing

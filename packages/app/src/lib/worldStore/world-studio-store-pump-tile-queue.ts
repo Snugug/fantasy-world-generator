@@ -1,6 +1,4 @@
-// `worldStudioStorePruneOffscreenTileRequests`, `worldStudioStoreScheduleIdlePrefetch`, `worldStudioStorePumpPrefetchQueue`, `worldStudioStorePrewarmVisibleSettlements`, `worldStudioStoreFinishShownWorld`, `worldStudioStorePreparePipelineTransition` and what goes with them.
-import type { WorldSummary } from '../../worker/protocol.js';
-import { markLoad } from '../perf-marks.js';
+// `worldStudioStorePruneOffscreenTileRequests`, `worldStudioStoreScheduleIdlePrefetch`, `worldStudioStorePumpPrefetchQueue`, `worldStudioStorePrewarmVisibleSettlements`, `worldStudioStorePreparePipelineTransition` and what goes with them.
 import { computePrefetchCandidates, pickBestTileIndex, tileCoordKey } from '../tile-scheduler.js';
 import type { WorldStudioStore } from './world-studio-store.js';
 import type { TileCoord } from '@fantasy-maps/core';
@@ -132,42 +130,6 @@ export function worldStudioStorePrewarmVisibleSettlements(self: WorldStudioStore
     }
   }
   if (bestId >= 0) self.prewarmSettlement(bestId);
-}
-
-/**
- * The finished form of the world already shown has arrived: its tiles seamlessly replace the
- * ones on screen where the camera stands (no black flash!), and any request held meanwhile is sent.
- */
-export function worldStudioStoreFinishShownWorld(self: WorldStudioStore, summary: WorldSummary): void {
-  markLoad('world-complete');
-  self.worldSeq++;
-  self.summary = summary;
-  self.updateOverviewTiles(summary.meta.bounds);
-  // Tiles and hit tests asked of the unfinished world are no longer wanted.
-  self.hitTestInFlight = false;
-  self.minValidHitRequestId = self.nextRequestId;
-  self.resetTileQueues();
-  self.tileEpoch++;
-  self.post({ type: 'cancelBelowZoom', minEpoch: self.tileEpoch });
-  self.ensureReligionsOverlayLoaded();
-  self.ensureLanguagesOverlayLoaded();
-  self.ensureCulturesOverlayLoaded();
-  self.ensureProvincesOverlayLoaded();
-  self.ensureMunicipalitiesOverlayLoaded();
-  self.ensureLandUseOverlayLoaded();
-  if (self.renderer) {
-    // Keep previous world tiles visible as seamless placeholders while fresh railway tiles stream in.
-    self.hasStalePlaceholderTiles = true;
-    self.renderer.invalidateTilesKeepVisuals();
-    self.renderer.uploadGlyphAtlas(summary.glyphAtlas);
-    self.renderer.renderFrame(performance.now());
-  }
-  self.inspectAt(self.cursorLon, self.cursorLat);
-  self.maybeFinishFirstTiles();
-  const held = self.heldRequest;
-  self.heldRequest = null;
-  if (held?.kind === 'pipeline') self.postPipeline(held.req, held.record);
-  else if (held?.kind === 'load') self.loadSave(held.id).catch(() => {});
 }
 
 /** `WorldStudioStore.preparePipelineTransition`. */

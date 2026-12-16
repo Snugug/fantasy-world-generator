@@ -3,7 +3,7 @@
  *
  * Guards against the specific regressions that silently slow cold load without tripping loose
  * wall-clock timeouts:
- * 1. Re-introducing secondary post-reveal generation (`stageTransport: true` / late rail pop-in).
+ * 1. Re-adding a loading stage after the world is shown (late rail pop-in).
  * 2. Re-adding skipped stages (`spatial-index`) to `TAIL_STAGES` or letting `DEFAULT_STAGE_WEIGHTS_MS` drift.
  * 3. Stalling pre-paint `first-tiles` with `SpatialQueryEngine`, `tile.worker` `structuredClone`
  *    hydration, or IndexedDB flush transactions before `firstTilesReady`.
@@ -36,7 +36,7 @@ function makeDummyPayload(z: number, x: number, y: number): CompiledTilePayload 
 }
 
 describe('anti-papercut startup & critical-path regression ratchet', () => {
-  it('enforces single-pass world generation with zero secondary post-reveal transport pass', () => {
+  it('a generate run shows the generator stages, then the tile stages, and nothing after the map', () => {
     const stages = stagesForMode('generate');
     expect(stages).toEqual([
       'mesh',
@@ -49,11 +49,6 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
       'first-tiles',
     ]);
     expect(stages).not.toContain('spatial-index');
-    expect(stages).not.toContain('transport-networks');
-
-    const openKept = readRepoFile('packages/app/src/worker/world.worker/open-kept-world.ts');
-    expect(openKept).not.toMatch(/stageTransport\s*:\s*true/);
-    expect(openKept).not.toMatch(/startTransportJob\s*\(/);
   });
 
   it('keeps DEFAULT_STAGE_WEIGHTS_MS tightly calibrated to current cold-load measurements', () => {

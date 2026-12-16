@@ -21,10 +21,7 @@ function tileCoordForLonLat(lon: number, lat: number, z: number): { z: number; x
 }
 
 describe('provinces & municipalities zero-cold-load tiles and hit-testing', () => {
-  const world = generateWorld(
-    { worldSeed: 2026, template: 'continents', targetCellCount: 5000 },
-    { stopBeforeTransport: true },
-  );
+  const world = generateWorld({ worldSeed: 2026, template: 'continents', targetCellCount: 5000 });
 
   it('emits zero province or municipality sources on cold-load buildWorldGeoJsonSources', () => {
     const sources = buildWorldGeoJsonSources(world);

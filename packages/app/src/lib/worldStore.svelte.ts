@@ -91,7 +91,6 @@ export {
   worldStudioStoreScheduleIdlePrefetch,
   worldStudioStorePumpPrefetchQueue,
   worldStudioStorePrewarmVisibleSettlements,
-  worldStudioStoreFinishShownWorld,
   worldStudioStorePreparePipelineTransition,
   worldStudioStoreRequestTile,
   worldStudioStorePumpTileQueue,

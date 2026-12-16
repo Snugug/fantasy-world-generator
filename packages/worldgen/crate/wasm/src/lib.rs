@@ -17,12 +17,6 @@ fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }
 
-/// `completeTransportNetworks(state)`: returns the finished world.
-#[wasm_bindgen]
-pub fn complete_transport_networks(state: &[u8]) -> Result<Vec<u8>, JsError> {
-    pipeline::complete_transport_networks_jsb(state).map_err(err)
-}
-
 /// `rescaleWorldState(state, mapWidthKm)`.
 #[wasm_bindgen]
 pub fn rescale_world_state(state: &[u8], map_width_km: f64) -> Result<Vec<u8>, JsError> {
@@ -62,18 +56,14 @@ impl WorldHandle {
     }
 
     /// Generates a world and keeps it resident in WASM memory for instant terrain tiling & synthesis.
-    pub fn generate(
-        params: &[u8],
-        stop_before_transport: bool,
-        on_progress: Option<js_sys::Function>,
-    ) -> Result<WorldHandle, JsError> {
+    pub fn generate(params: &[u8], on_progress: Option<js_sys::Function>) -> Result<WorldHandle, JsError> {
         let mut progress = |index: usize, end: bool| {
             if let Some(f) = &on_progress {
                 let _ = f.call2(&JsValue::NULL, &JsValue::from(index as u32), &JsValue::from(end));
             }
         };
         Ok(WorldHandle {
-            world: pipeline::LoadedWorld::generate_jsb(params, stop_before_transport, &mut progress).map_err(err)?,
+            world: pipeline::LoadedWorld::generate_jsb(params, &mut progress).map_err(err)?,
         })
     }
 
@@ -83,13 +73,13 @@ impl WorldHandle {
     }
 
     /// Runs stages 1..=5 (`topology` through `routes-economies`) after `generate_mesh`.
-    pub fn finish_generate(&mut self, stop_before_transport: bool, on_progress: Option<js_sys::Function>) {
+    pub fn finish_generate(&mut self, on_progress: Option<js_sys::Function>) {
         let mut progress = |index: usize, end: bool| {
             if let Some(f) = &on_progress {
                 let _ = f.call2(&JsValue::NULL, &JsValue::from(index as u32), &JsValue::from(end));
             }
         };
-        self.world.finish_generate(stop_before_transport, &mut progress);
+        self.world.finish_generate(&mut progress);
     }
 
     /// Encodes the resident world to JSB bytes.

@@ -8,10 +8,9 @@ describe('volcanic relief worldgen invariants', () => {
   it.each<LandmassTemplate>(['continents', 'pangea', 'shattered', 'fractious'])(
     '%s generates volcanoes whose relief raises the drawn terrain',
     (template) => {
-      const state = generateWorld(
-        { worldSeed: 2026, template, targetCellCount: 2500 },
-        { stopBeforeTransport: true },
-      );
+      // Terrain claims only: no rail, airships or teleportation to plan.
+      const transportTech = { rail: false, airship: false, teleportation: false };
+      const state = generateWorld({ worldSeed: 2026, template, targetCellCount: 2500, transportTech });
       expect(state.volcanoes.length).toBeGreaterThan(0);
       // The same world with no volcanoes: terrain tiles show only the ground surface.
       const bare: WorldState = { ...state, volcanoes: [] };

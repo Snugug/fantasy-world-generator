@@ -33,8 +33,6 @@ import type {
 
 export type LoadStage =
   | GenerationStage
-  /** Rail, airships and teleportation, planned after the map is first shown (see `generated.complete`). */
-  | 'transport-networks'
   | 'remap'
   | 'climate'
   | 'tile-pipeline'
@@ -141,12 +139,8 @@ export interface WorldSummary {
 }
 
 export type WorkerResponse =
-  /**
-   * A world is built for display. `complete: false`: it is shown before its rail, airships and
-   * teleportation are planned, and a second `generated` for the same request follows with the
-   * finished world (`complete: true`).
-   */
-  | { type: 'generated'; requestId: number; summary: WorldSummary; mode?: WorkerGenerationMode; complete: boolean }
+  /** A world is built for display, with its rail, airships and teleportation. */
+  | { type: 'generated'; requestId: number; summary: WorldSummary; mode?: WorkerGenerationMode }
   /** No world is kept under a `restore` request's key: it must be built. */
   | { type: 'cacheMiss'; requestId: number }
   /** The world asked for was kept from before and is being opened, not made. */

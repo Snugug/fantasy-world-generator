@@ -1,6 +1,5 @@
 //! The generator's public entry points as one Rust API, mirroring `@fantasy-maps/generator`:
-//! `generateWorld` (world/remap-world-geometry.ts), the world operations and transport completion,
-//! each on JSB bytes for the WASM boundary (`fmg-wasm`) and on `WorldState` for native callers.
+//! `generateWorld` (world/remap-world-geometry.ts) and the world operations, each on JSB bytes for the WASM boundary (`fmg-wasm`) and on `WorldState` for native callers.
 
 use crate::core::{
     ClimateBandId, GeoBounds, LandmassTemplate, MapAspectId, MapFormatId, MapOrientation, SettlementCountParam,
@@ -9,8 +8,7 @@ use crate::core::{
 use crate::gen::biomes::generate_biomes;
 use crate::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use crate::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
-use crate::gen::routes::GenerateRoutesOpts;
-use crate::gen::settlement_ontology::rebuild_transport_networks::{complete_transport_networks, generate_routes_and_economies};
+use crate::gen::settlement_ontology::generate_routes_and_economies;
 use crate::gen::topology::generate_topology::generate_topology;
 use crate::gen::world::recompute_world_climate::{recompute_world_climate, rescale_world_state};
 use crate::gen::world::remap_world_geometry::initial_world_state;
@@ -94,9 +92,9 @@ impl GenerateWorldParams {
     }
 }
 
-/// `generateWorld(options, { stopBeforeTransport, onProgress })`. `progress(stageIndex, isEnd)` is
-/// called around every stage, like `onProgress`.
-pub fn generate_world(params: &GenerateWorldParams, stop_before_transport: bool, progress: &mut dyn FnMut(usize, bool)) -> WorldState {
+/// `generateWorld(options, { onProgress })`. `progress(stageIndex, isEnd)` is called around every
+/// stage, like `onProgress`.
+pub fn generate_world(params: &GenerateWorldParams, progress: &mut dyn FnMut(usize, bool)) -> WorldState {
     // `createWorldMeta` runs before the 'mesh' stage starts, but it is pure: reporting the start
     // first changes no output.
     progress(0, false);
@@ -114,7 +112,7 @@ pub fn generate_world(params: &GenerateWorldParams, stop_before_transport: bool,
         progress(i + 1, true);
     }
     progress(5, false);
-    generate_routes_and_economies(&mut state, GenerateRoutesOpts { transport: Some(!stop_before_transport) });
+    generate_routes_and_economies(&mut state);
     progress(5, true);
     state
 }
@@ -149,13 +147,6 @@ pub fn recompute_world_climate_jsb(state: &[u8], options: &[u8]) -> Result<Vec<u
     let mut s: WorldState = decode(state, "world")?;
     let o: ClimateUpdate = decode(options, "recomputeWorldClimate options")?;
     recompute_world_climate(&mut s, o.climate_band, o.temperature_offset_c);
-    encode(&s, "world")
-}
-
-/// `completeTransportNetworks` on a JSB world.
-pub fn complete_transport_networks_jsb(state: &[u8]) -> Result<Vec<u8>, String> {
-    let mut s: WorldState = decode(state, "world")?;
-    complete_transport_networks(&mut s);
     encode(&s, "world")
 }
 

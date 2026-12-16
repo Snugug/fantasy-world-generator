@@ -14,26 +14,22 @@ export type PipelineReply = Extract<WorkerResponse, { type: 'generated' | 'error
 export interface PipelineRouting {
   /** The pipeline request the studio is waiting on or last showed. */
   activeRequestId: number;
-  /** The request whose world is shown but not yet finished, or null. */
-  incompleteRequestId: number | null;
   isGenerating: boolean;
 }
 
 export type ReplyRoute =
   /** Stale (superseded request) or carries nothing to show. */
   | 'ignore'
-  /** A world for the active request: hand it to `generatedAction`. */
+  /** A world for the active request: show it. */
   | 'apply'
   /** An error the studio reports (the running request's, or one while idle). */
-  | 'fail'
-  /** Finishing the world shown failed: it stays shown, and the studio is free again. */
-  | 'failIncomplete';
+  | 'fail';
 
 export function routePipelineReply(msg: PipelineReply, s: PipelineRouting): ReplyRoute {
   if (msg.type === 'error') {
     // A superseded pipeline request failing must not end the one still running.
     if (s.isGenerating && msg.requestId !== s.activeRequestId) return 'ignore';
-    return msg.requestId === s.incompleteRequestId ? 'failIncomplete' : 'fail';
+    return 'fail';
   }
   if (msg.requestId !== s.activeRequestId) return 'ignore';
   return 'apply';
@@ -50,19 +46,6 @@ export function retryPlan(
   if (lastRunWasReplay) return 'restore';
   const retry = retryRequest(last);
   return retry ? { req: retry.req } : 'generate';
-}
-
-/**
- * A world-changing request made while the world shown is unfinished, sent once it is finished:
- * a pipeline request, or loading a save.
- */
-export type HeldRequest =
-  | { kind: 'pipeline'; req: PipelineRequestBody; record: boolean }
-  | { kind: 'load'; id: string };
-
-/** The held slot after `incoming` is held: there is one slot, and the latest request wins. */
-export function nextHeld(_held: HeldRequest | null, incoming: HeldRequest): HeldRequest {
-  return incoming;
 }
 
 /**

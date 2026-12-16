@@ -5,7 +5,6 @@
   import MapViewport from './lib/components/MapViewport.svelte';
   import ScaleHud from './lib/components/ScaleHud.svelte';
   import StyleAndLayersPanel from './lib/components/StyleAndLayersPanel.svelte';
-  import TransportToast from './lib/components/TransportToast.svelte';
   import { WorldStudioStore } from './lib/worldStore.svelte.js';
 
   const store = new WorldStudioStore();
@@ -25,7 +24,6 @@
       </div>
 
       <div data-testid="bottom-left-hud" class="bottom-left-hud">
-        <TransportToast {store} />
         <ScaleHud {store} />
       </div>
     </div>

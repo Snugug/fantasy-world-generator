@@ -224,15 +224,6 @@ export class MapRenderer {
   }
 
   /**
-   * Marks all cached tiles stale so they remain visible as seamless placeholders while
-   * fresh tiles are requested and swapped in (eliminates black flashes on world updates).
-   */
-  invalidateTilesKeepVisuals(): void {
-    this.pendingTiles.clear();
-    this.tileCache.markAllStale();
-  }
-
-  /**
    * Marks only cached tiles intersecting `bounds` stale (ready for regional user edits).
    */
   invalidateRegionKeepVisuals(bounds: GeoBounds): TileCoord[] {

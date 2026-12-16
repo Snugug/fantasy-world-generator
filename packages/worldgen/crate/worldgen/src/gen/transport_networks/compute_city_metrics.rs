@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/transport-networks/compute-city-metrics.ts.
 //!
-//! `TransportNetwork`, `CityMetrics`, `TransportContext`, `pairKey`, `pairsOf`, `endpointsOf` and what goes with them.
+//! `CityMetrics`, `TransportContext`, `pairKey`, `pairsOf`, `endpointsOf` and what goes with them.
 
 use super::upgrade_station_feeders::{pave_for_rail, upgrade_station_feeders};
 use crate::core::{
@@ -18,17 +18,6 @@ use fmg_js::collections::js_set;
 use fmg_js::jsb::Float32Array;
 use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
-
-/// The networks above the roads, in dependency order (design §6.9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TransportNetwork {
-    Rail,
-    Airship,
-    Teleportation,
-}
-
-pub const TRANSPORT_NETWORK_ORDER: [TransportNetwork; 3] =
-    [TransportNetwork::Rail, TransportNetwork::Airship, TransportNetwork::Teleportation];
 
 #[derive(Clone, Copy, Debug)]
 pub struct CityMetrics {

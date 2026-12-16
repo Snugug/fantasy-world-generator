@@ -5,8 +5,7 @@ use crate::core::WorldState;
 use crate::gen::biomes::generate_biomes;
 use crate::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use crate::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
-use crate::gen::routes::GenerateRoutesOpts;
-use crate::gen::settlement_ontology::rebuild_transport_networks::generate_routes_and_economies;
+use crate::gen::settlement_ontology::generate_routes_and_economies;
 use crate::gen::topology::generate_topology::generate_topology;
 use crate::gen::world::remap_world_geometry::initial_world_state;
 use crate::pipeline::{generate_world, GenerateWorldParams};
@@ -51,13 +50,9 @@ impl LoadedWorld {
         Ok(Self::from_state(decode(bytes, "world")?))
     }
 
-    pub fn generate_jsb(
-        params: &[u8],
-        stop_before_transport: bool,
-        progress: &mut dyn FnMut(usize, bool),
-    ) -> Result<Self, String> {
+    pub fn generate_jsb(params: &[u8], progress: &mut dyn FnMut(usize, bool)) -> Result<Self, String> {
         let params: GenerateWorldParams = decode(params, "generateWorld options")?;
-        Ok(Self::from_state(generate_world(&params, stop_before_transport, progress)))
+        Ok(Self::from_state(generate_world(&params, progress)))
     }
 
     /// Runs stage 0 (`mesh`, single-threaded) so JS can overlap Rayon worker pool boot with mesh generation.
@@ -67,7 +62,7 @@ impl LoadedWorld {
     }
 
     /// Runs stages 1..=5 (`topology` through `routes-economies`) on a world created by `generate_mesh_jsb`.
-    pub fn finish_generate(&mut self, stop_before_transport: bool, progress: &mut dyn FnMut(usize, bool)) {
+    pub fn finish_generate(&mut self, progress: &mut dyn FnMut(usize, bool)) {
         let stages: [fn(&mut WorldState); 4] = [
             generate_topology,
             generate_climate_and_hydrology,
@@ -80,7 +75,7 @@ impl LoadedWorld {
             progress(i + 1, true);
         }
         progress(5, false);
-        generate_routes_and_economies(&mut self.state, GenerateRoutesOpts { transport: Some(!stop_before_transport) });
+        generate_routes_and_economies(&mut self.state);
         progress(5, true);
         self.invalidate_tile_caches();
     }

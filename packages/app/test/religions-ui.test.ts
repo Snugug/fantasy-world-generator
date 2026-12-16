@@ -108,9 +108,9 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
       routes: [],
     } as WorldState;
 
-    const fpBefore = computeWorldContentFingerprint(baseState, true);
+    const fpBefore = computeWorldContentFingerprint(baseState);
     baseState.cells.religionId[0] = 3;
-    const fpAfter = computeWorldContentFingerprint(baseState, true);
+    const fpAfter = computeWorldContentFingerprint(baseState);
     expect(fpAfter).not.toBe(fpBefore);
   });
 

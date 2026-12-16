@@ -50,7 +50,7 @@ fn build_full_world(seed: u32, template: LandmassTemplate, target_cell_count: u3
         rainfall_multiplier: None,
         key_order: Vec::new(),
     };
-    generate_world(&params, false, &mut |_, _| {})
+    generate_world(&params, &mut |_, _| {})
 }
 
 fn dist_m(state: &WorldState, a: [f64; 2], b: [f64; 2]) -> f64 {

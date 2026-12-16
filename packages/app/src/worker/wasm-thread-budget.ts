@@ -8,16 +8,13 @@
  *   threads, at most 8 (generation gains little past that).
  * - the tile workers (`name: 'tile'`, `tileWorkers` of them): compile tiles once a world is shown.
  *   The other half, split evenly, at least two threads each where there are threads to spare.
- * - the transport worker (`transport.worker.ts`): nothing starts it today (the world worker plans
- *   transport itself). Whatever starts it must count it as one of the tile workers (start one tile
- *   worker fewer), as it takes a tile worker's share.
  */
 export interface WasmThreadBudget {
   /** Rayon threads of the world worker. */
   world: number;
   /** How many tile workers the world worker starts. */
   tileWorkers: number;
-  /** Rayon threads of each tile worker (and of the transport worker). */
+  /** Rayon threads of each tile worker. */
   tile: number;
 }
 
@@ -30,13 +27,10 @@ export function wasmThreadBudget(hardwareConcurrency: number | undefined): WasmT
   return { world, tileWorkers, tile: Math.floor(rest / tileWorkers) };
 }
 
-/** The workers that run the generator, by the `name` they are started with. */
-export type WasmWorkerName = 'world' | 'tile' | 'transport';
-
 /** Rayon threads for the worker started with `name`. */
 export function rayonThreadsFor(name: string, hardwareConcurrency: number | undefined): number {
   const budget = wasmThreadBudget(hardwareConcurrency);
   if (name === 'world') return budget.world;
-  if (name === 'tile' || name === 'transport') return budget.tile;
-  throw new Error(`[worldgen] No thread share for a worker named "${name}" (expected world, tile or transport).`);
+  if (name === 'tile') return budget.tile;
+  throw new Error(`[worldgen] No thread share for a worker named "${name}" (expected world or tile).`);
 }

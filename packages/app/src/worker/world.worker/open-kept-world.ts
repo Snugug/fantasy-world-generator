@@ -1,4 +1,4 @@
-// `dropTransportJob`, `openKeptWorld`, `buildWorld`.
+// `openKeptWorld`, `buildWorld`.
 import { loadCachedGlyphAtlas, saveCachedGlyphAtlas } from '../glyph-atlas-cache.js';
 import type { GenerateParams, WorkerGenerationMode, WorkerResponse } from '../protocol.js';
 import { loadCachedWorld } from '../world-cache.js';
@@ -13,26 +13,11 @@ import {
   stages,
   tileVersionNow,
   timed,
-  transportBuild,
-  transportJobId,
 } from './handle-tile-request.js';
-import {
-  installActiveWorldPipeline,
-  keepWorld,
-  postError,
-  transportWorker,
-} from './install-active-world-pipeline.js';
+import { installActiveWorldPipeline, keepWorld, postError } from './install-active-world-pipeline.js';
 import { cityGeometryCache, resolveRuralSiteGeometry, resolveSettlementGeometry } from './resolve-rural-site-geometry.js';
 import { collectWorldAtlasCharset, TilePipeline } from '@fantasy-maps/tiles';
 import { waitForWasmThreadPool } from '@fantasy-maps/worldgen';
-
-/** Cancels any lingering transport job state when a world is replaced or edited. */
-export function dropTransportJob(): void {
-  transportJobId.now = -1;
-  transportBuild.now = null;
-  transportWorker.now?.terminate();
-  transportWorker.now = null;
-}
 
 /**
  * Opens the finished world kept under `recipeKey` (the world of `world`'s settings) as the answer
@@ -80,22 +65,8 @@ export function openKeptWorld(
       if (!cachedAtlas) {
         void saveCachedGlyphAtlas(charsetKey, nextPipeline.glyphAtlas);
       }
-      installActiveWorldPipeline(
-        state,
-        nextPipeline,
-        recipeKey,
-        true,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        true,
-      );
-      postGenerated(requestId, mode, state, nextPipeline, true);
+      installActiveWorldPipeline(state, nextPipeline, recipeKey, true);
+      postGenerated(requestId, mode, state, nextPipeline);
       setTimeout(() => {
         if (requestId === latestWorldRequestId.now) stages.keep(world.worldSeed, world.params, state);
       }, 600);
@@ -125,8 +96,8 @@ export async function buildWorld(msg: PipelineRequest): Promise<void> {
       resolveRuralSiteGeometry,
     }),
   );
-  installActiveWorldPipeline(state, nextPipeline, cacheKey, true);
-  postGenerated(requestId, mode, state, nextPipeline, true);
+  installActiveWorldPipeline(state, nextPipeline, cacheKey);
+  postGenerated(requestId, mode, state, nextPipeline);
   keepWorld(requestId, cacheKey, state);
   const atlasToSave = nextPipeline.glyphAtlas;
   setTimeout(() => {

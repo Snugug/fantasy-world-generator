@@ -6,12 +6,7 @@ import {
   type ClimateBandId,
   type WorldState,
 } from '@fantasy-maps/core';
-import {
-  completeTransportNetworks,
-  generateWorld,
-  recomputeWorldClimate,
-  rescaleWorldState,
-} from '@fantasy-maps/worldgen';
+import { generateWorld, recomputeWorldClimate, rescaleWorldState } from '@fantasy-maps/worldgen';
 import { baseParamsOf, WorldStages, type GenerateParams, type StageFns } from '../src/worker/world-stages.js';
 import { generateRequestFor } from '../src/lib/persistence/recipe.js';
 import { worldSettingsSlice } from '../src/lib/persistence/slices/index.js';
@@ -24,11 +19,11 @@ const SEED = 2026;
 const baseMemo = new Map<string, WorldState>();
 
 const realFns: StageFns = {
-  generate: (seed, params, o) => {
-    const key = JSON.stringify({ seed, params, stop: !!o?.stopBeforeTransport });
+  generate: (seed, params) => {
+    const key = JSON.stringify({ seed, params });
     let w = baseMemo.get(key);
     if (!w) {
-      w = generateWorld({ worldSeed: seed, ...params }, o);
+      w = generateWorld({ worldSeed: seed, ...params });
       baseMemo.set(key, w);
     }
     return structuredClone(w);
@@ -45,7 +40,6 @@ function paramsFor(
   mapWidthKm = CONTINENTS_BASE_WIDTH_KM,
   climateBand: ClimateBandId = 'temperate',
   rotationQuarterTurns: 0 | 1 | 2 | 3 = 0,
-  settlementCount: number | 'auto' = 16,
 ): GenerateParams {
   const orientation = rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
   const aspectPreset = resolveAspectId('16:9', orientation);
@@ -61,7 +55,7 @@ function paramsFor(
     bounds: computeWorldBounds({ aspect: aspectPreset, mapWidthKm, climateBand }),
     targetCellCount: 1500,
     polityCount: 4,
-    settlementCount,
+    settlementCount: 16,
   };
 }
 
@@ -83,18 +77,17 @@ function fingerprint(state: WorldState) {
 
 /** Stage fns that count their calls, on stand-in worlds. */
 function counting() {
-  const calls = { generate: 0, staged: 0, rescale: 0, climate: 0 };
+  const calls = { generate: 0, rescale: 0, climate: 0 };
   const fns: StageFns = {
-    generate: (seed, params, o) => {
+    generate: (seed, params) => {
       calls.generate += 1;
-      calls.staged += o?.stopBeforeTransport ? 1 : 0;
       return { meta: { worldSeed: seed, params: structuredClone(params) } } as unknown as WorldState;
     },
     rescale: () => void (calls.rescale += 1),
     climate: () => void (calls.climate += 1),
     clone: (state) => structuredClone(state),
   };
-  const reset = () => Object.assign(calls, { generate: 0, staged: 0, rescale: 0, climate: 0 });
+  const reset = () => Object.assign(calls, { generate: 0, rescale: 0, climate: 0 });
   return { stages: new WorldStages(fns), calls, reset };
 }
 
@@ -138,59 +131,37 @@ describe('one fixed route from settings to world', () => {
   });
 });
 
-describe('a world shown before its rail is planned', () => {
-  // The worker shows a fresh base world before its rail, airships and teleportation are planned,
-  // and keeps it as the base only once they are: Width rescales the finished world.
-  it('a Width change from the finished staged world equals the direct build', () => {
-    for (const settlementCount of ['auto', 16] as const) {
-      const stages = new WorldStages(realFns);
-      const shown = stages.build(SEED, paramsFor(CONTINENTS_BASE_WIDTH_KM, 'temperate', 0, settlementCount), { stageTransport: true });
-      expect(shown.unfinished).toBe(true);
-      // The transport worker plans on a copy and hands the finished copy back.
-      const finished = structuredClone(shown.state);
-      completeTransportNetworks(finished);
-      stages.keep(SEED, paramsFor(CONTINENTS_BASE_WIDTH_KM, 'temperate', 0, settlementCount), finished);
-
-      const targetWidth = settlementCount === 'auto' ? 1800 : 4200;
-      const routed = stages.build(SEED, paramsFor(targetWidth, 'temperate', 0, settlementCount));
-      expect(routed.resumedFrom).toBe('base');
-      const direct = new WorldStages(realFns).build(SEED, paramsFor(targetWidth, 'temperate', 0, settlementCount));
-      expect(fingerprint(routed.state)).toEqual(fingerprint(direct.state));
-    }
-  });
-});
-
 describe('the stage cache', () => {
 
   it('resumes from the deepest valid stage', () => {
     const { stages, calls, reset } = counting();
     stages.build(SEED, paramsFor(6000));
-    expect(calls).toEqual({ generate: 1, staged: 0, rescale: 1, climate: 0 });
+    expect(calls).toEqual({ generate: 1, rescale: 1, climate: 0 });
 
     reset();
     const latitude = stages.build(SEED, paramsFor(6000, 'polar'));
-    expect(calls).toEqual({ generate: 0, staged: 0, rescale: 0, climate: 1 });
+    expect(calls).toEqual({ generate: 0, rescale: 0, climate: 1 });
     expect(latitude.resumedFrom).toBe('width');
 
     reset();
     const width = stages.build(SEED, paramsFor(4500, 'polar'));
-    expect(calls).toEqual({ generate: 0, staged: 0, rescale: 1, climate: 1 });
+    expect(calls).toEqual({ generate: 0, rescale: 1, climate: 1 });
     expect(width.resumedFrom).toBe('base');
 
     reset();
     const rotation = stages.build(SEED, paramsFor(4500, 'polar', 1));
-    expect(calls).toEqual({ generate: 1, staged: 0, rescale: 1, climate: 1 });
+    expect(calls).toEqual({ generate: 1, rescale: 1, climate: 1 });
     expect(rotation.resumedFrom).toBeNull();
   });
 
   it('skips a stage whose setting is the base value, and a repeat build reuses the last stage', () => {
     const { stages, calls, reset } = counting();
     stages.build(SEED, paramsFor(CONTINENTS_BASE_WIDTH_KM, 'polar'));
-    expect(calls).toEqual({ generate: 1, staged: 0, rescale: 0, climate: 1 });
+    expect(calls).toEqual({ generate: 1, rescale: 0, climate: 1 });
 
     reset();
     expect(stages.build(SEED, paramsFor(CONTINENTS_BASE_WIDTH_KM, 'polar')).resumedFrom).toBe('climate');
-    expect(calls).toEqual({ generate: 0, staged: 0, rescale: 0, climate: 0 });
+    expect(calls).toEqual({ generate: 0, rescale: 0, climate: 0 });
   });
 
   it('clear forgets every stage', () => {
@@ -202,30 +173,12 @@ describe('the stage cache', () => {
     expect(calls.generate).toBe(1);
   });
 
-  it('an unfinished world is never kept: a build before it is finished makes its base again', () => {
-    const { stages, calls, reset } = counting();
-    const shown = stages.build(SEED, paramsFor(), { stageTransport: true });
-    expect(shown.unfinished).toBe(true);
-    expect(calls).toEqual({ generate: 1, staged: 1, rescale: 0, climate: 0 });
-
-    reset();
-    expect(stages.build(SEED, paramsFor(6000)).resumedFrom).toBeNull();
-    expect(calls).toEqual({ generate: 1, staged: 0, rescale: 1, climate: 0 });
-  });
-
-  it('only a world that is the base alone is shown before it is finished', () => {
-    const { stages, calls } = counting();
-    const wide = stages.build(SEED, paramsFor(6000), { stageTransport: true });
-    expect(wide.unfinished).toBe(false);
-    expect(calls.staged).toBe(0);
-  });
-
   it('a world kept from before is the last stage of its settings: a Latitude change resumes from it', () => {
     const { stages, calls } = counting();
     const kept = { meta: { kept: true } } as unknown as WorldState;
     stages.keep(SEED, paramsFor(6000), kept);
     expect(stages.build(SEED, paramsFor(6000, 'polar')).resumedFrom).toBe('width');
-    expect(calls).toEqual({ generate: 0, staged: 0, rescale: 0, climate: 1 });
+    expect(calls).toEqual({ generate: 0, rescale: 0, climate: 1 });
   });
 });
 
@@ -243,9 +196,8 @@ describe('stage keys and the requests the store sends', () => {
     const { stages, calls } = counting();
     const pangeaWidth = getDefaultMapWidthKmForTemplate('pangea');
     const req = generateRequestFor({ ...settings(), template: 'pangea', mapWidthKm: pangeaWidth });
-    const built = stages.build(SEED, req.params, { stageTransport: true });
-    expect(built.unfinished).toBe(true);
-    expect(calls).toEqual({ generate: 1, staged: 1, rescale: 0, climate: 0 });
+    stages.build(SEED, req.params);
+    expect(calls).toEqual({ generate: 1, rescale: 0, climate: 0 });
   });
 
   it('a request copied as the worker receives it, its keys in any order, finds the same stages', () => {
@@ -258,6 +210,6 @@ describe('stage keys and the requests the store sends', () => {
       Object.entries(params.transportTech!).reverse(),
     ) as GenerateParams['transportTech'];
     expect(stages.build(SEED, reordered).resumedFrom).toBe('climate');
-    expect(calls).toEqual({ generate: 0, staged: 0, rescale: 0, climate: 0 });
+    expect(calls).toEqual({ generate: 0, rescale: 0, climate: 0 });
   });
 });

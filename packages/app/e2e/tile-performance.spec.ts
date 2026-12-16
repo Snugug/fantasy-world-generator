@@ -211,7 +211,7 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
   expect(consoleErrors).toEqual([]);
 });
 
-test('single-pass cold reveal emits zero secondary transport stages and skips spatial-index pre-paint', async ({
+test('cold reveal skips spatial-index pre-paint and logs no errors', async ({
   page,
 }) => {
   const pageErrors: string[] = [];
@@ -234,10 +234,8 @@ test('single-pass cold reveal emits zero secondary transport stages and skips sp
   );
   const byName = new Map(marks.map((m) => [m.name, m.t]));
   expect(byName.has('fm:first-tiles')).toBe(true);
-  // Single-pass invariant: no secondary post-reveal world completion or pre-paint spatial-index stage.
-  expect(byName.has('fm:world-complete')).toBe(false);
+  // No pre-paint spatial-index stage.
   expect(byName.has('fm:stage:spatial-index:start')).toBe(false);
-  expect(byName.has('fm:stage:transport-networks:start')).toBe(false);
   if (byName.has('fm:stage:routes-economies:end') && byName.has('fm:generated')) {
     expect(byName.get('fm:stage:routes-economies:end')!).toBeLessThanOrEqual(
       byName.get('fm:generated')!,

@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/transport-networks/upgrade-station-feeders.ts.
 //!
-//! `upgradeStationFeeders`, `paveForRail`, `restoreStationFeeders`, `sharesRoadComponentWithAnother`, `RAIL_SHARE_OF_PAVED`.
+//! `upgradeStationFeeders`, `paveForRail`, `sharesRoadComponentWithAnother`, `RAIL_SHARE_OF_PAVED`.
 
 use super::compute_city_metrics::endpoints_of;
 use crate::core::{LandRouteSurface, Route, RouteKey, RouteMedium, WorldState};
@@ -451,20 +451,6 @@ pub fn pave_for_rail(state: &WorldState, routes: &mut [Route]) {
         r.surface = Some(LandRouteSurface::PavedRoad);
         let e = paved.entry(l).or_insert(0.0);
         *e += km;
-    }
-}
-
-/// Undoes `upgradeStationFeeders` and `paveForRail`: every land route the railway upgraded gets back
-/// the surface it had without rail. Call before rail is rebuilt.
-pub fn restore_station_feeders(routes: &mut [Route]) {
-    for r in routes.iter_mut() {
-        if r.medium != RouteMedium::Land {
-            continue;
-        }
-        let Some(before) = r.surface_before_rail else { continue };
-        r.surface = Some(before);
-        r.surface_before_rail = None;
-        r.note_deleted(RouteKey::surface_before_rail);
     }
 }
 

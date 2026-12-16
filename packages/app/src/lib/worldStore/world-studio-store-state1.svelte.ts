@@ -13,7 +13,6 @@ import {
 } from '../persistence/slices/index.js';
 import { worldSettingsOf } from '../persistence/studio-session.svelte.js';
 import { reactiveSlice } from '../persistence/svelte.svelte.js';
-import type { HeldRequest } from '../pipeline-replies.js';
 import type { SaveEntry, SaveStore } from '../saves/opfs-store.js';
 import { CallOrder, hasUnsavedChanges } from '../saves/studio-saves.js';
 import {
@@ -61,21 +60,6 @@ export class WorldStudioStoreState1 {
   isGenerating = $state(false);
 
   errorMessage = $state<string | null>(null);
-
-  /**
-   * The request whose world is shown but whose rail, airships and teleportation are still being
-   * planned (see lib/staged-world.ts), or null. The finished world follows in a second reply.
-   */
-  incompleteRequestId = $state<number | null>(null);
-
-  /** False while the world shown still lacks its rail, airships and teleportation. */
-  worldComplete = $derived(this.incompleteRequestId === null);
-
-  /** True while a world is being generated or finished: requests that change the world wait. */
-  worldBusy = $derived(this.isGenerating || this.incompleteRequestId !== null);
-
-  /** A world-changing request or load made while the world was unfinished; run when it is finished. */
-  heldRequest: HeldRequest | null = null;
 
   /** Loading progress of the latest pipeline request; null when nothing is loading. */
   progress = $state.raw<ProgressState | null>(null);
