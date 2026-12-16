@@ -214,7 +214,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 while i + 1 < line.len() {
                     let p0 = line[i];
                     let p1 = line[i + 1];
-                    let k = f64::max(1.0, (f64::hypot(p1[0] - p0[0], p1[1] - p0[1]) / 4.0).ceil());
+                    let k = f64::max(1.0, (crate::math::len2(p1[0] - p0[0], p1[1] - p0[1]) / 4.0).ceil());
                     let mut q = 0.0;
                     while q <= k {
                         branch_pts.push([p0[0] + ((p1[0] - p0[0]) * q) / k, p0[1] + ((p1[1] - p0[1]) * q) / k]);

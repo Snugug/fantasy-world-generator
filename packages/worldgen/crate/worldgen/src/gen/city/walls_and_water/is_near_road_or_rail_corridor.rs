@@ -220,7 +220,7 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
                 let b = raw_loop[seg + 1];
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
-                let seg_len = f64::hypot(dx, dy);
+                let seg_len = crate::math::len2(dx, dy);
                 let steps = f64::max(1.0, (seg_len / 22.0).ceil());
                 let mut s = if seg == 0 { 0.0 } else { 1.0 };
                 while s <= steps {

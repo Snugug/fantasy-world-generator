@@ -26,7 +26,7 @@ impl<'m> HeightmapGenerator<'m> {
             let rx = self.raw_nx[c] as f64;
             let ry = self.raw_ny[c] as f64;
             let warp_r = 0.16 * self.warp_noise.fbm(rx * 5.2 + 1.9, ry * 5.2 - 2.7, 3);
-            let r = f64::hypot(ux, uy) + warp_r;
+            let r = crate::math::len2(ux, uy) + warp_r;
             let theta = f64::atan2(uy, ux);
             let d_a = f64::atan2(f64::sin(theta - gap_a), f64::cos(theta - gap_a)).abs();
             let d_b = f64::atan2(f64::sin(theta - gap_b), f64::cos(theta - gap_b)).abs();
@@ -284,7 +284,7 @@ impl<'m> HeightmapGenerator<'m> {
         } {
             seg.push(cur);
             used.insert(cur);
-            let cur_dist = f64::hypot(tx - self.cell_nx(cur), ty - self.cell_ny(cur));
+            let cur_dist = crate::math::len2(tx - self.cell_nx(cur), ty - self.cell_ny(cur));
             if cur_dist < 0.012 {
                 break;
             }
@@ -298,7 +298,7 @@ impl<'m> HeightmapGenerator<'m> {
                 if used.contains(&nb) && nb != to {
                     continue;
                 }
-                let d = f64::hypot(tx - self.cell_nx(nb), ty - self.cell_ny(nb));
+                let d = crate::math::len2(tx - self.cell_nx(nb), ty - self.cell_ny(nb));
                 let progress_penalty = if d > cur_dist * 0.98 { 0.03 } else { 0.0 };
                 let water_penalty = if prefer_land && (self.h[nb] as f64) < 20.0 { 0.045 } else { 0.0 };
                 let jitter = (self.rng.next() - 0.5) * 0.026;

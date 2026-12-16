@@ -90,7 +90,7 @@ pub fn sculpt_free_hill(
                 continue;
             }
             let op = &ctx.plates[pi];
-            if f64::hypot(sx - op.cx, sy - op.cy) < (if k.is_three { 0.28 } else { 0.34 }) {
+            if crate::math::len2(sx - op.cx, sy - op.cy) < (if k.is_three { 0.28 } else { 0.34 }) {
                 return;
             }
         }
@@ -133,7 +133,7 @@ pub fn sculpt_free_hill(
                         continue;
                     }
                     let op = &ctx.plates[pi];
-                    let dc = f64::hypot(x - op.cx, y - op.cy);
+                    let dc = crate::math::len2(x - op.cx, y - op.cy);
                     if dc < min_other_center {
                         min_other_center = dc;
                     }

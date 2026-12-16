@@ -38,7 +38,7 @@ fn dist_m(state: &WorldState, a: Point2D, b: Point2D) -> f64 {
     let m_lat = state.meta.planet_radius_meters * std::f64::consts::PI / 180.0;
     let mid_lat = (a[1] + b[1]) * 0.5;
     let m_lon = m_lat * (mid_lat * std::f64::consts::PI / 180.0).cos().max(0.15);
-    ((b[0] - a[0]) * m_lon).hypot((b[1] - a[1]) * m_lat)
+    fmg_worldgen::math::len2((b[0] - a[0]) * m_lon, (b[1] - a[1]) * m_lat)
 }
 
 fn unpack_pts(coords: &[f32]) -> Vec<Point2D> {
@@ -86,8 +86,8 @@ fn max_turn_angle_deg(state: &WorldState, pts: &[Point2D]) -> f64 {
         let ay = (b[1] - a[1]) * m_lat;
         let bx = (c[0] - b[0]) * m_lon;
         let by = (c[1] - b[1]) * m_lat;
-        let la = ax.hypot(ay);
-        let lb = bx.hypot(by);
+        let la = fmg_worldgen::math::len2(ax, ay);
+        let lb = fmg_worldgen::math::len2(bx, by);
         if la < 1.0 || lb < 1.0 {
             continue;
         }
@@ -120,7 +120,7 @@ fn count_heading_reversals(state: &WorldState, pts: &[Point2D], min_bend_deg: f6
         let m_lon = m_lat * (mid_lat * std::f64::consts::PI / 180.0).cos().max(0.15);
         let dx = (w[1][0] - w[0][0]) * m_lon;
         let dy = (w[1][1] - w[0][1]) * m_lat;
-        if dx.hypot(dy) < 5.0 {
+        if fmg_worldgen::math::len2(dx, dy) < 5.0 {
             continue;
         }
         let a = dy.atan2(dx).to_degrees();
@@ -584,7 +584,7 @@ fn audit_world(state: &WorldState) -> WorldAuditReport {
                                 let dx = p[0] - e.cx as f64;
                                 let dy = p[1] - e.cy as f64;
                                 let rad = e.r as f64;
-                                let d = dx.hypot(dy);
+                                let d = fmg_worldgen::math::len2(dx, dy);
                                 let h0 = e.h0 as f64;
                                 let pl = h0 + e.gx as f64 * dx + e.gy as f64 * dy;
                                 if d < rad && (h0 > run_ground + 0.5 || pl > run_ground + 0.5) {
@@ -647,7 +647,7 @@ fn audit_world(state: &WorldState) -> WorldAuditReport {
                             let m_lon = m_lat * (sp[1] * std::f64::consts::PI / 180.0).cos().max(0.15);
                             let vx = (sp[0] - pp[0]) * m_lon;
                             let vy = (sp[1] - pp[1]) * m_lat;
-                            let vl = vx.hypot(vy).max(1.0);
+                            let vl = fmg_worldgen::math::len2(vx, vy).max(1.0);
                             let inc_deg = ((vx * wn[0] + vy * wn[1]) / vl).abs().clamp(0.0, 1.0).asin().to_degrees();
                             if inc_deg < 35.0 {
                                 rep.delta_acute_mouth_count += 1;
@@ -733,8 +733,8 @@ fn audit_world(state: &WorldState) -> WorldAuditReport {
                     let p1 = p_pts[(vc_p + 2).min(p_pts.len() - 1)];
                     let px = (p1[0] - p0[0]) * m_lon;
                     let py = (p1[1] - p0[1]) * m_lat;
-                    let tl = tx.hypot(ty).max(1.0);
-                    let pl = px.hypot(py).max(1.0);
+                    let tl = fmg_worldgen::math::len2(tx, ty).max(1.0);
+                    let pl = fmg_worldgen::math::len2(px, py).max(1.0);
                     let ang = ((tx * px + ty * py) / (tl * pl)).clamp(-1.0, 1.0).acos().to_degrees();
                     if ang > 80.0 {
                         rep.confluence_angle_violations += 1;
@@ -853,7 +853,7 @@ fn audit_world(state: &WorldState) -> WorldAuditReport {
                     }
                     let dx_m = ((b[0] - a[0]) * m_lon).abs();
                     let dy_m = ((b[1] - a[1]) * m_lat).abs();
-                    let seg = dx_m.hypot(dy_m);
+                    let seg = fmg_worldgen::math::len2(dx_m, dy_m);
                     if dy_m < seg * 0.004 && seg > 10.0 { cur_h += seg; } else { cur_h = 0.0; }
                     if dx_m < seg * 0.004 && seg > 10.0 { cur_v += seg; } else { cur_v = 0.0; }
                     max_flat = max_flat.max(cur_h).max(cur_v);
@@ -1310,8 +1310,8 @@ fn audit_wave6a_hydro_invariants(
                     let ay = (b[1] - a[1]) * m_lat;
                     let bx = (c[0] - b[0]) * m_lon;
                     let by = (c[1] - b[1]) * m_lat;
-                    let la = ax.hypot(ay);
-                    let lb = bx.hypot(by);
+                    let la = fmg_worldgen::math::len2(ax, ay);
+                    let lb = fmg_worldgen::math::len2(bx, by);
                     if la >= 2.0 && lb >= 2.0 {
                         cum_turn += ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0).acos().to_degrees();
                     }
@@ -1416,7 +1416,7 @@ fn extract_oxbow_medial_axis(state: &WorldState, ring: &[Point2D]) -> Option<Vec
         let m_lon = m_lat * ((a[1] + b[1]) * 0.5 * std::f64::consts::PI / 180.0).cos().max(0.15);
         let dx = (b[0] - a[0]) * m_lon;
         let dy = (b[1] - a[1]) * m_lat;
-        let l = dx.hypot(dy).max(1e-6);
+        let l = fmg_worldgen::math::len2(dx, dy).max(1e-6);
         [dx / l, dy / l]
     };
     let mut cap_scores: Vec<(usize, f64)> = (0..n)

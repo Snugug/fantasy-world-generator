@@ -26,11 +26,11 @@ pub fn leaving_direction(coords: &[f32], lon: f64, lat: f64, km: f64) -> [f64; 2
         let [x, y] = at(k);
         dx = (x - lon0) * cos;
         dy = y - lat0;
-        if f64::hypot(dx, dy) * 111.0 >= km {
+        if crate::math::len2(dx, dy) * 111.0 >= km {
             break;
         }
     }
-    let h = f64::hypot(dx, dy);
+    let h = crate::math::len2(dx, dy);
     let len = if crate::truthy(h) { h } else { 1.0 };
     [dx / len, dy / len]
 }

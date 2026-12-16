@@ -114,7 +114,7 @@ impl PeriUrbanBelt<'_, '_> {
 
             // Verify centroid AND every vertex stay strictly INSIDE the outer wall curtain!
             let c_ang = f64::atan2(st.cy - center[1], st.cx - center[0]);
-            let c_rad = f64::hypot(st.cx - center[0], st.cy - center[1]);
+            let c_rad = crate::math::len2(st.cx - center[0], st.cy - center[1]);
             let c_wall_r = self.wall_r_at(c_ang);
             if c_wall_r <= 0.0 || c_rad >= c_wall_r - 5.0 {
                 continue;
@@ -122,7 +122,7 @@ impl PeriUrbanBelt<'_, '_> {
             let mut outside_wall = false;
             for v in &poly {
                 let va = f64::atan2(v[1] - center[1], v[0] - center[0]);
-                let vr = f64::hypot(v[0] - center[0], v[1] - center[1]);
+                let vr = crate::math::len2(v[0] - center[0], v[1] - center[1]);
                 let vw = self.wall_r_at(va);
                 if vw <= 0.0 || vr >= vw - 2.0 {
                     outside_wall = true;
@@ -136,7 +136,7 @@ impl PeriUrbanBelt<'_, '_> {
             // Deduplicate overlapping split pockets from adjacent Voronoi seeds
             let mut dup = false;
             for prev in &sc.placed_centers {
-                if f64::hypot(st.cx - prev[0], st.cy - prev[1]) < 14.0 {
+                if crate::math::len2(st.cx - prev[0], st.cy - prev[1]) < 14.0 {
                     dup = true;
                     break;
                 }

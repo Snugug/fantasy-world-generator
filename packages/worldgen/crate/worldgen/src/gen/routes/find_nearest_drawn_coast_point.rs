@@ -133,7 +133,7 @@ pub fn find_nearest_drawn_coast_point(
     let dx = idx.edge_bx[bi] - idx.edge_ax[bi];
     let dy = idx.edge_by[bi] - idx.edge_ay[bi];
     let len = {
-        let h = f64::hypot(dx, dy);
+        let h = crate::math::len2(dx, dy);
         if crate::truthy(h) {
             h
         } else {

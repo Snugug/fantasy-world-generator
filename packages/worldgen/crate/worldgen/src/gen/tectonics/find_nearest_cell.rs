@@ -67,7 +67,7 @@ pub struct TectonicTopologyFindNearestCell<'g, 'm> {
 
 #[inline]
 fn hypot_or(dx: f64, dy: f64, d: f64) -> f64 {
-    let h = f64::hypot(dx, dy);
+    let h = crate::math::len2(dx, dy);
     if h == 0.0 || h.is_nan() {
         d
     } else {

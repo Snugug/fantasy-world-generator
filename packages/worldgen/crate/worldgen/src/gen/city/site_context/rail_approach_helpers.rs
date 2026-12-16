@@ -42,7 +42,7 @@ pub(crate) fn raw_prefix_crosses_river(q: &SiteQueries, pts: &[Pt]) -> bool {
     }
     let mut wet_run_m = 0.0;
     for w in pts.windows(2) {
-        let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        let len = crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
         let steps = ((len / 12.0).ceil() as usize).clamp(1, 32);
         let step_m = len / steps as f64;
         for s in 0..steps {
@@ -139,7 +139,7 @@ pub(crate) fn route_local_from_station(b: &SiteBuild<'_>, route_id: u32, min_kee
     let mut prev = to_m(0);
     for i in 1..n {
         let cur = to_m(i);
-        total_m += (cur[0] - prev[0]).hypot(cur[1] - prev[1]);
+        total_m += crate::math::len2(cur[0] - prev[0], cur[1] - prev[1]);
         prev = cur;
     }
     let max_keep_m = (b.clip_bound_m + 1_800.0).max(min_keep_m);
@@ -149,9 +149,9 @@ pub(crate) fn route_local_from_station(b: &SiteBuild<'_>, route_id: u32, min_kee
         pts.push(to_m(0));
         for i in 1..n {
             let p = to_m(i);
-            cum += (p[0] - pts.last().unwrap()[0]).hypot(p[1] - pts.last().unwrap()[1]);
+            cum += crate::math::len2(p[0] - pts.last().unwrap()[0], p[1] - pts.last().unwrap()[1]);
             pts.push(p);
-            if cum > max_keep_m && p[0].hypot(p[1]) > b.clip_bound_m.max(min_keep_m * 0.7) {
+            if cum > max_keep_m && crate::math::len2(p[0], p[1]) > b.clip_bound_m.max(min_keep_m * 0.7) {
                 break;
             }
         }
@@ -159,9 +159,9 @@ pub(crate) fn route_local_from_station(b: &SiteBuild<'_>, route_id: u32, min_kee
         pts.push(to_m(n - 1));
         for i in (0..n - 1).rev() {
             let p = to_m(i);
-            cum += (p[0] - pts.last().unwrap()[0]).hypot(p[1] - pts.last().unwrap()[1]);
+            cum += crate::math::len2(p[0] - pts.last().unwrap()[0], p[1] - pts.last().unwrap()[1]);
             pts.push(p);
-            if cum > max_keep_m && p[0].hypot(p[1]) > b.clip_bound_m.max(min_keep_m * 0.7) {
+            if cum > max_keep_m && crate::math::len2(p[0], p[1]) > b.clip_bound_m.max(min_keep_m * 0.7) {
                 break;
             }
         }
@@ -199,20 +199,20 @@ pub(crate) fn sample_at_arc(pts: &[Pt], cum: &[f64], s: f64) -> (Pt, Pt, usize) 
     ];
     let dx = p[0] - p_out[0];
     let dy = p[1] - p_out[1];
-    let l = dx.hypot(dy);
+    let l = crate::math::len2(dx, dy);
     let tang = if l > 1e-4 {
         [dx / l, dy / l]
     } else {
         let sdx = a[0] - b[0];
         let sdy = a[1] - b[1];
-        let sl = sdx.hypot(sdy).max(1e-6);
+        let sl = crate::math::len2(sdx, sdy).max(1e-6);
         [sdx / sl, sdy / sl]
     };
     (p, tang, seg)
 }
 
 pub(crate) fn append_straight_lead(pts: &mut Vec<Pt>, lead_pt: Pt, throat_pt: Pt) {
-    let d = (throat_pt[0] - lead_pt[0]).hypot(throat_pt[1] - lead_pt[1]);
+    let d = crate::math::len2(throat_pt[0] - lead_pt[0], throat_pt[1] - lead_pt[1]);
     let steps = ((d / 20.0).ceil() as usize).clamp(2, 6);
     for s in 1..=steps {
         let t = s as f64 / steps as f64;
@@ -230,7 +230,7 @@ pub(crate) fn resample_uniform(pts: &[Pt], step_m: f64) -> Vec<Pt> {
     let mut cum = Vec::with_capacity(pts.len());
     cum.push(0.0);
     for w in pts.windows(2) {
-        cum.push(cum.last().copied().unwrap_or(0.0) + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+        cum.push(cum.last().copied().unwrap_or(0.0) + crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]));
     }
     let total = *cum.last().unwrap_or(&0.0);
     if total < step_m {
@@ -258,7 +258,7 @@ pub(crate) fn cum_arc(pts: &[Pt]) -> Vec<f64> {
     let mut cum = Vec::with_capacity(pts.len());
     cum.push(0.0);
     for w in pts.windows(2) {
-        cum.push(cum.last().copied().unwrap_or(0.0) + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+        cum.push(cum.last().copied().unwrap_or(0.0) + crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]));
     }
     cum
 }
@@ -277,7 +277,7 @@ pub(crate) fn corridor_bank_info(
     let q = obs.q;
     let mut r_idx = pts.len().saturating_sub(1);
     for (k, &p) in pts.iter().enumerate().skip(1) {
-        if (p[0] - hub[0]).hypot(p[1] - hub[1]) >= reach_m && !q.is_in_river(p[0], p[1], 5.0) {
+        if crate::math::len2(p[0] - hub[0], p[1] - hub[1]) >= reach_m && !q.is_in_river(p[0], p[1], 5.0) {
             r_idx = k;
             break;
         }
@@ -300,7 +300,7 @@ pub(crate) fn corridor_bank_info(
         None
     };
     let seg_hits_oc = |a: Pt, b: Pt| -> bool {
-        let steps = (((b[0] - a[0]).hypot(b[1] - a[1]) / 15.0).ceil() as usize).clamp(1, 64);
+        let steps = ((crate::math::len2(b[0] - a[0], b[1] - a[1]) / 15.0).ceil() as usize).clamp(1, 64);
         (1..=steps).any(|s| {
             let t = s as f64 / steps as f64;
             obs.is_ocean_or_lake_world(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
@@ -310,8 +310,8 @@ pub(crate) fn corridor_bank_info(
     for k in 1..=r_idx {
         let p = pts[k];
         let prev = pts[k - 1];
-        if (prev[0] - hub[0]).hypot(prev[1] - hub[1]) <= reach_m + 120.0
-            || (p[0] - hub[0]).hypot(p[1] - hub[1]) <= reach_m + 120.0
+        if crate::math::len2(prev[0] - hub[0], prev[1] - hub[1]) <= reach_m + 120.0
+            || crate::math::len2(p[0] - hub[0], p[1] - hub[1]) <= reach_m + 120.0
         {
             let bad_river = sb_comp.is_some_and(|ct| {
                 let ck = q.bank_grid.as_ref().map_or(0, |bg| bg.component_at(p[0], p[1]));

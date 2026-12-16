@@ -80,7 +80,7 @@ impl<'a> TileFrame<'a> {
         let decay_cutoff = cache.decay_scale * 4.5;
         let tile_dx_out = 0.0_f64.max(min_lon - tile_max_lon).max(tile_min_lon - max_lon);
         let tile_dy_out = 0.0_f64.max(min_lat - tile_max_lat).max(tile_min_lat - max_lat);
-        if tile_dx_out.hypot(tile_dy_out) >= decay_cutoff {
+        if crate::math::len2(tile_dx_out, tile_dy_out) >= decay_cutoff {
             return None;
         }
         let escarpments = if z >= 7 {

@@ -23,7 +23,7 @@ fn stitch_deflected(raw_pts: &[Pt], sp_seg: usize, app_pts: &[Pt]) -> Vec<Pt> {
     let mut full = raw_pts[sp_seg + 1..].to_vec();
     full.reverse();
     if let (Some(&last), Some(&first)) = (full.last(), app_pts.first()) {
-        if (last[0] - first[0]).hypot(last[1] - first[1]) < 0.5 {
+        if crate::math::len2(last[0] - first[0], last[1] - first[1]) < 0.5 {
             full.pop();
         }
     }
@@ -54,7 +54,7 @@ pub(crate) fn solve_city_rail_approaches(
     let ax_a: Pt = [-lay.u[0], -lay.u[1]];
     let ax_b: Pt = [lay.u[0], lay.u[1]];
     let plaza_r = f64::max(16.0, f64::min(84.0, b.base_radius_m * 0.16)) * 1.12 + 6.0;
-    let check_plaza = (hub[0] - b.q.center[0]).hypot(hub[1] - b.q.center[1]) > plaza_r + 12.0;
+    let check_plaza = crate::math::len2(hub[0] - b.q.center[0], hub[1] - b.q.center[1]) > plaza_r + 12.0;
     let dry_idx = get_rendered_dry_land_index(b.state);
     let make_obs = |same_bank_river: bool| ApproachObstacles {
         q: &b.q,
@@ -110,7 +110,7 @@ pub(crate) fn solve_city_rail_approaches(
         for j in 0..i {
             let max_k = entries[i].pts.len().min(entries[j].pts.len());
             let mut k = 0usize;
-            while k < max_k && (entries[i].pts[k][0] - entries[j].pts[k][0]).hypot(entries[i].pts[k][1] - entries[j].pts[k][1]) < 2.0 {
+            while k < max_k && crate::math::len2(entries[i].pts[k][0] - entries[j].pts[k][0], entries[i].pts[k][1] - entries[j].pts[k][1]) < 2.0 {
                 k += 1;
             }
             if k >= 2 && best.is_none_or(|(_, bk)| k - 1 > bk) {
@@ -139,7 +139,7 @@ pub(crate) fn solve_city_rail_approaches(
         let (sb_comp, min_dry_s) = corridor_bank_info(
             &obs_base, &ent.pts, &ent.cum, hub, throat_pt, b.rail_deflect_radius_m.max(b.base_radius_m),
         );
-        let hub_shift = (hub[0] - ent.pts[0][0]).hypot(hub[1] - ent.pts[0][1]);
+        let hub_shift = crate::math::len2(hub[0] - ent.pts[0][0], hub[1] - ent.pts[0][1]);
         let min_r_hub = (throat_len + THROAT_LEAD_M + 460.0).max(hub_shift * 1.65).max(b.base_radius_m * 0.85);
 
         if let Some((trunk_i, j_raw_idx)) = shared_with[idx] {
@@ -194,14 +194,14 @@ pub(crate) fn solve_city_rail_approaches(
                 let fwd = (p[0] - lead_pt[0]) * ex[0] + (p[1] - lead_pt[1]) * ex[1];
                 s <= max_s
                     && fwd >= 240.0
-                    && (p[0] - hub[0]).hypot(p[1] - hub[1]) >= min_r_hub
-                    && (p[0] - lead_pt[0]).hypot(p[1] - lead_pt[1]) >= 460.0
+                    && crate::math::len2(p[0] - hub[0], p[1] - hub[1]) >= min_r_hub
+                    && crate::math::len2(p[0] - lead_pt[0], p[1] - lead_pt[1]) >= 460.0
             })
             .or_else(|| {
                 ent.pts.iter().zip(ent.cum.iter()).find(|&(p, &s)| {
                     s <= max_s
-                        && (p[0] - hub[0]).hypot(p[1] - hub[1]) >= min_r_hub
-                        && (p[0] - lead_pt[0]).hypot(p[1] - lead_pt[1]) >= 360.0
+                        && crate::math::len2(p[0] - hub[0], p[1] - hub[1]) >= min_r_hub
+                        && crate::math::len2(p[0] - lead_pt[0], p[1] - lead_pt[1]) >= 360.0
                 })
             })
             .map(|(_, &s)| s)

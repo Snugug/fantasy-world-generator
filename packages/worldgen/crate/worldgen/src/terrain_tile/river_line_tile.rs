@@ -70,7 +70,7 @@ fn preproject_polyline(
             max_ny = my;
         }
         if i > 0 {
-            cum_merc[i] = cum_merc[i - 1] + (mx - nx[i - 1]).hypot(my - ny[i - 1]);
+            cum_merc[i] = cum_merc[i - 1] + crate::math::len2(mx - nx[i - 1], my - ny[i - 1]);
         }
         let w = raw_widths.and_then(|rw| rw.get(i).copied());
         widths[i] = match w {

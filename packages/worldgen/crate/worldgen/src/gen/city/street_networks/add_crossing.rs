@@ -69,7 +69,7 @@ impl StreetNetworkState {
                     && ctx.is_dry(perim_pt[0], perim_pt[1], 0.5)
                 {
                     let mut pts = vec![outer_overlap_pt, gate.pos];
-                    if f64::hypot(perim_pt[0] - gate.pos[0], perim_pt[1] - gate.pos[1]) > 4.0 {
+                    if crate::math::len2(perim_pt[0] - gate.pos[0], perim_pt[1] - gate.pos[1]) > 4.0 {
                         pts.push(perim_pt);
                     }
                     self.add_line(ctx, CityStreetTier::Arterial, pts, w, true, false, true);
@@ -115,7 +115,7 @@ impl StreetNetworkState {
                 Some((pt, _)) if !Self::segment_crosses_ocean_or_lake(ctx, gate.pos, pt) => {
                     // Terminate EXACTLY on the receiving ring/arterial centerline
                     self.add_line(ctx, CityStreetTier::Arterial, vec![outer_overlap_pt, gate.pos, pt], w, true, false, true);
-                    self.radial_arterial_rays.push((gate.angle_rad, f64::hypot(gate.pos[0] - cx, gate.pos[1] - cy)));
+                    self.radial_arterial_rays.push((gate.angle_rad, crate::math::len2(gate.pos[0] - cx, gate.pos[1] - cy)));
                 }
                 _ => {
                     // No direct inward ray intersection: join nearest main arterial
@@ -214,7 +214,7 @@ impl StreetNetworkState {
         // Deduplicate nearby gate points
         let mut unique_gates: Vec<GatePoint> = Vec::new();
         for g in &self.gate_points {
-            if !unique_gates.iter().any(|u| f64::hypot(u.pos[0] - g.pos[0], u.pos[1] - g.pos[1]) < 40.0) {
+            if !unique_gates.iter().any(|u| crate::math::len2(u.pos[0] - g.pos[0], u.pos[1] - g.pos[1]) < 40.0) {
                 unique_gates.push(*g);
             }
         }
@@ -235,7 +235,7 @@ impl StreetNetworkState {
         bridge: bool,
         rails: &[RailHit],
     ) {
-        let span = f64::hypot(to[0] - from[0], to[1] - from[1]);
+        let span = crate::math::len2(to[0] - from[0], to[1] - from[1]);
         if span < 1e-6 {
             return;
         }

@@ -63,7 +63,7 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
         for j in (i + 1)..seeds.len() {
             let dx = seeds[j][0] - seeds[i][0];
             let dy = seeds[j][1] - seeds[i][1];
-            if f64::hypot(dx, dy) < 12.0 {
+            if crate::math::len2(dx, dy) < 12.0 {
                 let a = (j as f64 * 2.39996) % (PI * 2.0);
                 seeds[j] = [seeds[j][0] + f64::cos(a) * 18.0, seeds[j][1] + f64::sin(a) * 18.0];
             }
@@ -166,7 +166,7 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
                 } else {
                     0.0
                 };
-                let d = f64::hypot(centroid[0] - (ea[0] + u * edx), centroid[1] - (ea[1] + u * edy));
+                let d = crate::math::len2(centroid[0] - (ea[0] + u * edx), centroid[1] - (ea[1] + u * edy));
                 if d < min_edge_d {
                     min_edge_d = d;
                 }

@@ -217,13 +217,13 @@ impl<'a> Plan<'a> {
             let x = (clon - lon) * cos * kpd;
             let y = (clat - lat) * kpd;
             if i == 0 {
-                best = f64::hypot(x, y);
+                best = crate::math::len2(x, y);
             } else {
                 let dx = x - px;
                 let dy = y - py;
                 let q = dx * dx + dy * dy;
                 let t = if q < 1e-12 { 0.0 } else { f64::max(0.0, f64::min(1.0, -(px * dx + py * dy) / q)) };
-                best = f64::min(best, f64::hypot(px + t * dx, py + t * dy));
+                best = f64::min(best, crate::math::len2(px + t * dx, py + t * dy));
             }
             px = x;
             py = y;

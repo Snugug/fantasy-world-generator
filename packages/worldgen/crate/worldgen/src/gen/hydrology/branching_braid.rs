@@ -266,7 +266,7 @@ pub fn build_bank_first_braid(
                 let (nx1, ny1) = unit_normal_at(surf, &orig_spine, k_hi);
                 let nx = nx0 * (1.0 - frac_k) + nx1 * frac_k;
                 let ny = ny0 * (1.0 - frac_k) + ny1 * frac_k;
-                let nl = nx.hypot(ny).max(1e-6);
+                let nl = crate::math::len2(nx, ny).max(1e-6);
                 let (nx, ny) = (nx / nl, ny / nl);
                 let lo_k = left_outer[k_lo] * (1.0 - frac_k) + left_outer[k_hi] * frac_k;
                 let ro_k = right_outer[k_lo] * (1.0 - frac_k) + right_outer[k_hi] * frac_k;

@@ -28,7 +28,7 @@ pub(crate) fn guard_rail_plaza_and_harbor(
     if orig_clear_plaza {
         let target_r = plaza_r + 6.0;
         for p in branch.iter_mut().take(m - 1).skip(1) {
-            let d = f64::hypot(p[0] - cx, p[1] - cy);
+            let d = crate::math::len2(p[0] - cx, p[1] - cy);
             if d < plaza_r {
                 let base_a = if d > 1e-3 { f64::atan2(p[1] - cy, p[0] - cx) } else { 0.0 };
                 for &da in &[0.0_f64, 0.25, -0.25, 0.55, -0.55, 0.9, -0.9, 1.4, -1.4] {
@@ -104,7 +104,7 @@ impl StationThroat {
     fn onto_axis(&self, x: f64, y: f64) -> Pt {
         let dx = x - self.hx;
         let dy = y - self.hy;
-        let r = f64::hypot(dx, dy);
+        let r = crate::math::len2(dx, dy);
         if r >= self.reach || r == 0.0 {
             return [x, y];
         }
@@ -153,7 +153,7 @@ impl StationThroat {
                 sub.push([b[0], b[1]]);
                 continue;
             }
-            let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+            let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
             let n = f64::max(1.0, f64::min(48.0, (len / step).ceil()));
             let mut k = 1.0;
             while k <= n {
@@ -164,7 +164,7 @@ impl StationThroat {
         let mut out: Vec<Vec<Pt>> = Vec::new();
         let mut cur: Vec<Pt> = Vec::new();
         for p in sub {
-            let r = f64::hypot(p[0] - self.cx, p[1] - self.cy);
+            let r = crate::math::len2(p[0] - self.cx, p[1] - self.cy);
             let mut x = p[0];
             let mut y = p[1];
             if r < self.bell_r {

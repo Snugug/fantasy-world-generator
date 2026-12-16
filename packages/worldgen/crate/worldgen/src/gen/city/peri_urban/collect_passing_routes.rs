@@ -190,8 +190,8 @@ impl PeriUrbanBelt<'_, '_> {
                 let b = st.pts[i + 1];
                 // Only push outer-edge secondary/bridge/rail-spur segments into exterior corridors so inner streets don't bloat work
                 if st.tier == CityStreetTier::Secondary {
-                    let ra = f64::hypot(a[0] - center[0], a[1] - center[1]);
-                    let rb = f64::hypot(b[0] - center[0], b[1] - center[1]);
+                    let ra = crate::math::len2(a[0] - center[0], a[1] - center[1]);
+                    let rb = crate::math::len2(b[0] - center[0], b[1] - center[1]);
                     if f64::max(ra, rb) < mean_urban_r * 0.85 {
                         continue;
                     }

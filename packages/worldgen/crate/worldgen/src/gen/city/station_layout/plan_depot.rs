@@ -68,7 +68,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 let dx = t[0] - hub[0];
                 let dy = t[1] - hub[1];
                 // A target the straight line crosses the sea or a lake to (tested every 25 m) is not tried.
-                let steps = (f64::hypot(dx, dy) / 25.0).ceil();
+                let steps = (crate::math::len2(dx, dy) / 25.0).ceil();
                 let mut crosses = false;
                 let mut k = 1.0;
                 while k < steps && !crosses {
@@ -151,7 +151,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                             None => continue,
                         };
                         let arc_end = arc[arc.len() - 1];
-                        let straight_len = f64::hypot(ts - arc_end[0], ty - arc_end[1]);
+                        let straight_len = crate::math::len2(ts - arc_end[0], ty - arc_end[1]);
                         if straight_len < min_straight {
                             continue;
                         }
@@ -165,7 +165,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                         while i + 1 < curve.len() && ok {
                             let p0 = curve[i];
                             let p1 = curve[i + 1];
-                            let k = f64::max(1.0, (f64::hypot(p1[0] - p0[0], p1[1] - p0[1]) / 8.0).ceil());
+                            let k = f64::max(1.0, (crate::math::len2(p1[0] - p0[0], p1[1] - p0[1]) / 8.0).ceil());
                             let mut q = 0.0;
                             while q <= k && ok {
                                 if !check(p0[0] + ((p1[0] - p0[0]) * q) / k, p0[1] + ((p1[1] - p0[1]) * q) / k, 3.0, i >= first_free)
@@ -254,7 +254,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                                     while i + 1 < pts.len() && fine {
                                         let p0 = pts[i];
                                         let p1 = pts[i + 1];
-                                        let k = f64::max(1.0, (f64::hypot(p1[0] - p0[0], p1[1] - p0[1]) / 8.0).ceil());
+                                        let k = f64::max(1.0, (crate::math::len2(p1[0] - p0[0], p1[1] - p0[1]) / 8.0).ceil());
                                         let mut q = 0.0;
                                         while q <= k && fine {
                                             if !check(p0[0] + ((p1[0] - p0[0]) * q) / k, p0[1] + ((p1[1] - p0[1]) * q) / k, 3.0, true) {

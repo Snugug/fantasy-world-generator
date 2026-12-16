@@ -272,8 +272,8 @@ pub fn clip_coords_to_local_runs(
             cur.push(p1);
         } else {
             let prev = cur[cur.len() - 1];
-            if f64::hypot(prev[0] - p0[0], prev[1] - p0[1]) < 0.5 {
-                if f64::hypot(prev[0] - p1[0], prev[1] - p1[1]) >= 0.25 {
+            if crate::math::len2(prev[0] - p0[0], prev[1] - p0[1]) < 0.5 {
+                if crate::math::len2(prev[0] - p1[0], prev[1] - p1[1]) >= 0.25 {
                     cur.push(p1);
                 }
             } else {
@@ -313,7 +313,7 @@ pub fn extract_route_bearing(
         let p = read_pt(idx);
         let dx = p[0] - p0[0];
         let dy = p[1] - p0[1];
-        let d = f64::hypot(dx, dy);
+        let d = crate::math::len2(dx, dy);
         if (d >= min_dist_m || step == count - 1) && d > 1e-3 {
             return Some(f64::atan2(dy, dx));
         }

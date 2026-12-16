@@ -81,7 +81,7 @@ pub fn append_arboreal_canopy_crowns(
             continue;
         }
         let [x0, y0, x1, y1] = lm.bounds_meters;
-        let crown_r = f64::max(24.0, f64::min(48.0, f64::hypot(x1 - x0, y1 - y0) * 0.58 + rng.range(4.0, 10.0)));
+        let crown_r = f64::max(24.0, f64::min(48.0, crate::math::len2(x1 - x0, y1 - y0) * 0.58 + rng.range(4.0, 10.0)));
         let rot = rng.range(0.0, 1.0);
         ground_areas.push(plain_ground_area(
             next_id,

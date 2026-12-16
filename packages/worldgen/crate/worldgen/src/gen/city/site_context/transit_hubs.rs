@@ -42,7 +42,7 @@ impl SiteBuild<'_> {
             );
             teleport_hub_meters = Some(hub);
             teleport_deflect_radius_m =
-                f64::min(9_200.0, f64::max(self.base_radius_m * 1.25, f64::hypot(hub[0], hub[1]) * 2.45));
+                f64::min(9_200.0, f64::max(self.base_radius_m * 1.25, crate::math::len2(hub[0], hub[1]) * 2.45));
             self.used_hub_positions.push(hub);
         }
         let lay = self.station_layout.as_ref();

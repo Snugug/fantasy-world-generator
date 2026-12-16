@@ -28,7 +28,7 @@ pub fn eval_plate_partition(x: f64, y: f64, plates: &[InternalPlate], warp: &War
     for (p, plate) in plates.iter().enumerate() {
         let mut p_dist = f64::INFINITY;
         for sd in &plate.seeds {
-            let d = f64::hypot(wx - sd.x, wy - sd.y) / sd.weight;
+            let d = crate::math::len2(wx - sd.x, wy - sd.y) / sd.weight;
             if d < p_dist {
                 p_dist = d;
             }
@@ -102,7 +102,7 @@ pub fn propagate_boundary_field(
                     continue;
                 }
             }
-            let step = f64::hypot(cell_x[v] as f64 - ux, cell_y[v] as f64 - uy);
+            let step = crate::math::len2(cell_x[v] as f64 - ux, cell_y[v] as f64 - uy);
             let nd = du + step;
             if nd < dist[v] as f64 && nd <= max_dist {
                 dist[v] = nd as f32;

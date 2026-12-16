@@ -108,7 +108,7 @@ impl<'a> SiteBuild<'a> {
         let mut sum_r = 0.0;
         let mut max_r = 0.0;
         for &[x, y] in &envelope {
-            let r = f64::hypot(x, y);
+            let r = crate::math::len2(x, y);
             sum_r += r;
             if r > max_r {
                 max_r = r;
@@ -191,7 +191,7 @@ impl<'a> SiteBuild<'a> {
         let d_edy = (e_y - e0) / probe;
         let gx_elev = (e_x - e0) * 2.0;
         let gy_elev = (e_y - e0) * 2.0;
-        let uphill_angle_rad = if f64::hypot(gx_elev, gy_elev) > 0.05 { f64::atan2(gy_elev, gx_elev) } else { PI * 0.35 };
+        let uphill_angle_rad = if crate::math::len2(gx_elev, gy_elev) > 0.05 { f64::atan2(gy_elev, gx_elev) } else { PI * 0.35 };
         let contour_angle_rad = uphill_angle_rad + PI * 0.5;
         let has_landmass_polys = !state.landmass_polygons.is_empty();
         let full_box_dry_land = has_landmass_polys

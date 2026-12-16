@@ -87,7 +87,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         );
         // Rule 9b measures from the station to the quays; rule 11's refuge loops come from the stretches
         // out of the station, each for the direction leaving by the end that stretch comes in at.
-        let quay_distance_m = input.goods_target.map(|g| f64::hypot(g[0] - hub[0], g[1] - hub[1]));
+        let quay_distance_m = input.goods_target.map(|g| crate::math::len2(g[0] - hub[0], g[1] - hub[1]));
         let mut refuge_asked = DirCounts { a_to_b: 0.0, b_to_a: 0.0 };
         if let Some(sc) = input.stretch_capacity {
             let mut seen: Vec<(u32, bool)> = Vec::new();

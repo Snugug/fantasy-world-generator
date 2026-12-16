@@ -29,7 +29,7 @@ impl SiteBuild<'_> {
             if let Some((a, b, hw)) = best_seg {
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
-                let l = or_one(f64::hypot(dx, dy));
+                let l = or_one(crate::math::len2(dx, dy));
                 for extra in [75.0, 125.0, 210.0, 340.0, 520.0] {
                     let shift = hw + extra;
                     for sgn in [1.0, -1.0] {
@@ -104,7 +104,7 @@ impl SiteBuild<'_> {
         if let Some((_, wp)) = nearest_water {
             let dx = orig[0] - wp[0];
             let dy = orig[1] - wp[1];
-            let l = f64::hypot(dx, dy);
+            let l = crate::math::len2(dx, dy);
             if l > 1.0 {
                 inland_x += dx / l;
                 inland_y += dy / l;
@@ -131,13 +131,13 @@ impl SiteBuild<'_> {
             }
         }
         if mass_n > 0.0 {
-            let ml = f64::hypot(mass_x, mass_y);
+            let ml = crate::math::len2(mass_x, mass_y);
             if ml > 1.0 {
                 inland_x += (mass_x / ml) * 0.85;
                 inland_y += (mass_y / ml) * 0.85;
             }
         }
-        let il = f64::hypot(inland_x, inland_y);
+        let il = crate::math::len2(inland_x, inland_y);
         if il < 1e-3 {
             return;
         }
@@ -146,7 +146,7 @@ impl SiteBuild<'_> {
         // 2. Verify candidate center stays strictly clear of the forbidden estuary bank (`cid >= 2`)
         //    by at least `forb_r`, plus dry inner ring around `cand`.
         let ring_clearance_ok = |cand: Pt, ring_r: f64, forb_r: f64| -> bool {
-            if f64::hypot(cand[0], cand[1]) > max_shift_bound {
+            if crate::math::len2(cand[0], cand[1]) > max_shift_bound {
                 return false;
             }
             if !bg.same_component_as_center(cand[0], cand[1])

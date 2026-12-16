@@ -76,7 +76,7 @@ pub fn build_organic_delta(
     let m_lon = surf.m_per_deg_lon(apex_pt[1]);
     let base_dx = (shore_pt[0] - apex_pt[0]) * m_lon;
     let base_dy = (shore_pt[1] - apex_pt[1]) * surf.m_per_deg_lat;
-    let fan_len = base_dx.hypot(base_dy).max(12_000.0);
+    let fan_len = crate::math::len2(base_dx, base_dy).max(12_000.0);
     let shore_ang = base_dy.atan2(base_dx);
     let init_tangent = ((apex_pt[1] - apex_prev[1]) * surf.m_per_deg_lat)
         .atan2((apex_pt[0] - apex_prev[0]) * m_lon);

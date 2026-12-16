@@ -105,8 +105,8 @@ pub(crate) fn clip_river_line_with_attrs(
             cur_mb.push(m1);
         } else {
             let prev = *cur_pts.last().unwrap();
-            if (prev[0] - p0[0]).hypot(prev[1] - p0[1]) < 0.5 {
-                if (prev[0] - p1[0]).hypot(prev[1] - p1[1]) >= 0.25 {
+            if crate::math::len2(prev[0] - p0[0], prev[1] - p0[1]) < 0.5 {
+                if crate::math::len2(prev[0] - p1[0], prev[1] - p1[1]) >= 0.25 {
                     cur_pts.push(p1);
                     cur_hw.push(h1);
                     cur_mb.push(m1);

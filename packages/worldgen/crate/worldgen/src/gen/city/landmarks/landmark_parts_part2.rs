@@ -132,7 +132,7 @@ pub fn landmark_parts_landmark_parts_part2(
                 let mut best_d = f64::INFINITY;
                 for &p in &pax {
                     let c = polygon_centroid(p);
-                    let dd = f64::hypot(c[0] - cx, c[1] - cy);
+                    let dd = crate::math::len2(c[0] - cx, c[1] - cy);
                     if dd < best_d {
                         best_d = dd;
                         best = p;
@@ -143,8 +143,8 @@ pub fn landmark_parts_landmark_parts_part2(
             for r in chosen {
                 let e01: Pt = [r[1][0] - r[0][0], r[1][1] - r[0][1]];
                 let e12: Pt = [r[2][0] - r[1][0], r[2][1] - r[1][1]];
-                let len = f64::hypot(e01[0], e01[1]);
-                let wid = f64::hypot(e12[0], e12[1]);
+                let len = crate::math::len2(e01[0], e01[1]);
+                let wid = crate::math::len2(e12[0], e12[1]);
                 if len < 20.0 || wid < 1.6 {
                     continue;
                 }

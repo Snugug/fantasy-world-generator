@@ -140,7 +140,7 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
             for (hi, hs) in ctx.hotspots.iter().enumerate() {
                 let [pvx, pvy] = hotspot_dirs[hi];
                 let p_len = {
-                    let l = f64::hypot(pvx, pvy);
+                    let l = crate::math::len2(pvx, pvy);
                     if l == 0.0 || l.is_nan() {
                         1.0
                     } else {
@@ -189,7 +189,7 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
             let raw_edge = [cu, 1.0 - cu, cv, 1.0 - cv].iter().copied().fold(f64::INFINITY, f64::min);
             let dx_e = (cu - 0.5) * 2.0;
             let dy_e = (cv - 0.5) * 2.0;
-            let ellip_clear = (1.0 - f64::hypot(dx_e, dy_e)) * 0.5;
+            let ellip_clear = (1.0 - crate::math::len2(dx_e, dy_e)) * 0.5;
             let edge_warp = 0.065 * ctx.noise.fbm(ctx.cell_x[c] as f64 * 2.1 + 1.9, ctx.cell_y[c] as f64 * 2.1 - 2.3, 3);
             let eff_clear = ellip_clear + edge_warp;
             let abyss = 2.6 + 1.6 * (0.5 + 0.5 * ctx.detail_noise.fbm(ctx.cell_x[c] as f64 * 3.8 - 1.3, ctx.cell_y[c] as f64 * 3.8 + 2.7, 2));
@@ -246,7 +246,7 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
             continue;
         }
         let speed = {
-            let s = f64::hypot(p.vx, p.vy);
+            let s = crate::math::len2(p.vx, p.vy);
             if s == 0.0 || s.is_nan() {
                 1.0
             } else {

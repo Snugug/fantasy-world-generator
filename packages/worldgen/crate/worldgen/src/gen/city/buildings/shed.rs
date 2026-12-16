@@ -47,7 +47,7 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
             let b = line.pts[pi + 1];
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
-            let seg_len = f64::hypot(dx, dy);
+            let seg_len = crate::math::len2(dx, dy);
             if seg_len < 16.0 {
                 continue;
             }
@@ -61,7 +61,7 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
                 seg_len,
                 seg_ang: f64::atan2(dy, dx),
                 half_line_w,
-                mid_dist: f64::hypot(mx - cx, my - cy),
+                mid_dist: crate::math::len2(mx - cx, my - cy),
             });
         }
     }
@@ -98,7 +98,7 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
             while dist < seg_len - 8.0 && blen(part) < frontage_target && placed_here < cap {
                 let base_x = seg_ax + seg_ux * dist;
                 let base_y = seg_ay + seg_uy * dist;
-                let dist_c = f64::hypot(base_x - cx, base_y - cy);
+                let dist_c = crate::math::len2(base_x - cx, base_y - cy);
                 if dist_c > rad_limit {
                     dist += 28.0 * stride_mult;
                     continue;

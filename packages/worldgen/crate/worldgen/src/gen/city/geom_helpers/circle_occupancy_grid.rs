@@ -148,7 +148,7 @@ pub fn segment_intersection(
 pub fn polyline_length(pts: &[Pt]) -> f64 {
     let mut len = 0.0;
     for i in 1..pts.len() {
-        len += f64::hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        len += crate::math::len2(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
     }
     len
 }

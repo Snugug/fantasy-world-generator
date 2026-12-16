@@ -37,7 +37,7 @@ pub fn ensure_closed_unique_ring(pts: &[Pt], min_area: f64) -> Option<Vec<Pt>> {
         match clean.last() {
             None => clean.push(*p),
             Some(prev) => {
-                if f64::hypot(p[0] - prev[0], p[1] - prev[1]) >= 0.25 {
+                if crate::math::len2(p[0] - prev[0], p[1] - prev[1]) >= 0.25 {
                     clean.push(*p);
                 }
             }
@@ -46,7 +46,7 @@ pub fn ensure_closed_unique_ring(pts: &[Pt], min_area: f64) -> Option<Vec<Pt>> {
     if clean.len() >= 2 {
         let first = clean[0];
         let last = clean[clean.len() - 1];
-        if f64::hypot(first[0] - last[0], first[1] - last[1]) < 0.25 {
+        if crate::math::len2(first[0] - last[0], first[1] - last[1]) < 0.25 {
             clean.pop();
         }
     }

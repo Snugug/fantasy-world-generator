@@ -18,7 +18,7 @@ pub(crate) fn avg_angle(angles: &[f64], fallback: f64) -> f64 {
         sx += f64::cos(a);
         sy += f64::sin(a);
     }
-    if f64::hypot(sx, sy) > 1e-4 {
+    if crate::math::len2(sx, sy) > 1e-4 {
         f64::atan2(sy, sx)
     } else {
         angles[0]
@@ -31,7 +31,7 @@ impl SiteBuild<'_> {
     fn push_gate_entry(&mut self, mut entry: RoadGateEntry) {
         if self.q.is_in_water(entry.pos[0], entry.pos[1], 4.0) || !self.q.is_on_allowed_bank(entry.pos[0], entry.pos[1]) {
             let [cx, cy] = self.q.center;
-            let base_r = f64::hypot(entry.pos[0] - cx, entry.pos[1] - cy).max(self.road_hand_off_radius_m * 0.6);
+            let base_r = crate::math::len2(entry.pos[0] - cx, entry.pos[1] - cy).max(self.road_hand_off_radius_m * 0.6);
             let base_a = f64::atan2(entry.pos[1] - cy, entry.pos[0] - cx);
             let mut found = None;
             'search: for step in 1..=18 {
@@ -54,7 +54,7 @@ impl SiteBuild<'_> {
         }
         let same_route_gap = f64::max(28.0, self.road_hand_off_radius_m * 0.08);
         if self.road_gate_entries.iter().any(|g| {
-            let d = f64::hypot(g.pos[0] - entry.pos[0], g.pos[1] - entry.pos[1]);
+            let d = crate::math::len2(g.pos[0] - entry.pos[0], g.pos[1] - entry.pos[1]);
             d < 10.0 || (g.route_id == entry.route_id && d < same_route_gap)
         }) {
             return;
@@ -184,13 +184,13 @@ impl SiteBuild<'_> {
                 for w in road.pts.windows(2) {
                     let a = w[0];
                     let b = w[1];
-                    let seg_len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+                    let seg_len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
                     let steps = ((seg_len / 16.0).ceil() as usize).clamp(1, 48);
                     for s in 0..=steps {
                         let t = s as f64 / steps as f64;
                         let px = a[0] + (b[0] - a[0]) * t;
                         let py = a[1] + (b[1] - a[1]) * t;
-                        let dc = f64::hypot(px - center[0], py - center[1]);
+                        let dc = crate::math::len2(px - center[0], py - center[1]);
                         if dc > max_gate_r {
                             continue;
                         }
@@ -243,7 +243,7 @@ impl SiteBuild<'_> {
             let hx = hw.anchor_point[0] + hw.water_normal[0] * approach_dist;
             let hy = hw.anchor_point[1] + hw.water_normal[1] * approach_dist;
             self.harbor_hub_meters = Some([hx, hy]);
-            self.harbor_deflect_radius_m = f64::min(9_200.0, f64::max(base_r * 1.30, f64::hypot(hx, hy) * 2.45));
+            self.harbor_deflect_radius_m = f64::min(9_200.0, f64::max(base_r * 1.30, crate::math::len2(hx, hy) * 2.45));
             self.used_hub_positions.push([hw.anchor_point[0], hw.anchor_point[1]]);
         }
         // The station's rail node: where its stretches of track end (the first rail route naming it, as

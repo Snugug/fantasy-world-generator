@@ -24,24 +24,24 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
             if corr.pts.len() >= 2 && corr.entry_angles.len() == 1 {
                 let first = corr.pts[0];
                 let last = corr.pts[corr.pts.len() - 1];
-                let outer = if f64::hypot(first[0] - hub0[0], first[1] - hub0[1])
-                    >= f64::hypot(last[0] - hub0[0], last[1] - hub0[1])
+                let outer = if crate::math::len2(first[0] - hub0[0], first[1] - hub0[1])
+                    >= crate::math::len2(last[0] - hub0[0], last[1] - hub0[1])
                 {
                     // Walk outward from the station end to `probe_outer`
                     corr.pts
                         .iter()
                         .rev()
                         .copied()
-                        .find(|p| f64::hypot(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
+                        .find(|p| crate::math::len2(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
                         .unwrap_or(first)
                 } else {
                     corr.pts
                         .iter()
                         .copied()
-                        .find(|p| f64::hypot(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
+                        .find(|p| crate::math::len2(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
                         .unwrap_or(last)
                 };
-                if f64::hypot(outer[0] - hub0[0], outer[1] - hub0[1]) > 150.0 {
+                if crate::math::len2(outer[0] - hub0[0], outer[1] - hub0[1]) > 150.0 {
                     from_hub_bearing = Some(f64::atan2(outer[1] - hub0[1], outer[0] - hub0[0]));
                 }
             }
@@ -105,7 +105,7 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
             let qx = ax - wnx * 12.0;
             let qy = ay - wny * 12.0;
             let on_quay_side = |px: f64, py: f64| -> bool {
-                let n = f64::max(1.0, (f64::hypot(px - qx, py - qy) / 10.0).ceil());
+                let n = f64::max(1.0, (crate::math::len2(px - qx, py - qy) / 10.0).ceil());
                 let mut k = 0.0;
                 while k < n {
                     let x = px + ((qx - px) * k) / n;
@@ -166,7 +166,7 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
         let is_water = |x: f64, y: f64, m: f64| self.is_water_near(x, y, m);
         let is_open_water = |x: f64, y: f64| self.is_sea(x, y);
         let plaza_keep_r = self.plaza_keep_r;
-        let keep_clear = |x: f64, y: f64, m: f64| f64::hypot(x - center[0], y - center[1]) < plaza_keep_r + m;
+        let keep_clear = |x: f64, y: f64, m: f64| crate::math::len2(x - center[0], y - center[1]) < plaza_keep_r + m;
         let capacities = caches.rail_stretch_capacities(state);
         let stretch_capacity = |id: u32| capacities.get(&id);
         let main_line_service_ids = caches.rail_main_line_service_ids(state);

@@ -37,7 +37,7 @@ impl WallRun {
     ) {
         if self.was_ok && !self.run.is_empty() {
             let tail = self.run[self.run.len() - 1];
-            if f64::hypot(self.last_x - tail[0], self.last_y - tail[1]) >= 1.0 {
+            if crate::math::len2(self.last_x - tail[0], self.last_y - tail[1]) >= 1.0 {
                 self.run.push([self.last_x, self.last_y]);
             }
         }
@@ -81,7 +81,7 @@ impl GateState {
         if ctx.is_in_water(gx, gy, 5.0) || !ctx.is_on_allowed_bank(gx, gy) {
             return;
         }
-        if self.placed_gates.iter().any(|pg| f64::hypot(pg[0] - gx, pg[1] - gy) < 35.0) {
+        if self.placed_gates.iter().any(|pg| crate::math::len2(pg[0] - gx, pg[1] - gy) < 35.0) {
             return;
         }
         // A gatehouse MUST flank a realized wall opening (within 18 m of an actual wall segment),
@@ -167,7 +167,7 @@ pub(crate) fn emit_wall_anchored_fort_nodes(
         let mut last_emit_acc = -min_node_gap;
         for i in 0..pts.len() {
             if i > 0 {
-                acc += f64::hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+                acc += crate::math::len2(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
             }
             let is_end = i == 0 || i + 1 == pts.len();
             if !is_end && (acc - last_emit_acc) < min_node_gap {
@@ -177,7 +177,7 @@ pub(crate) fn emit_wall_anchored_fort_nodes(
                 continue;
             }
             let p = pts[i];
-            if placed.iter().any(|q| f64::hypot(q[0] - p[0], q[1] - p[1]) < min_node_gap * 0.65) {
+            if placed.iter().any(|q| crate::math::len2(q[0] - p[0], q[1] - p[1]) < min_node_gap * 0.65) {
                 continue;
             }
             let ang = f64::atan2(p[1] - cy, p[0] - cx);

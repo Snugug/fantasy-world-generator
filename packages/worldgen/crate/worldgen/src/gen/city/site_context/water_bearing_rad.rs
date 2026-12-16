@@ -93,7 +93,7 @@ impl SiteBuild<'_> {
                 if entry_ang.is_none() && best_run.len() >= 2 {
                     let first = best_run[0];
                     let last = best_run[best_run.len() - 1];
-                    let end_pt = if f64::hypot(first[0], first[1]) >= f64::hypot(last[0], last[1]) { first } else { last };
+                    let end_pt = if crate::math::len2(first[0], first[1]) >= crate::math::len2(last[0], last[1]) { first } else { last };
                     entry_ang = Some(f64::atan2(end_pt[1], end_pt[0]));
                 }
                 if let Some(entry_ang) = entry_ang {
@@ -123,12 +123,12 @@ impl SiteBuild<'_> {
                 } else {
                     let p_first = best_run[0];
                     let p_last = best_run[best_run.len() - 1];
-                    if f64::hypot(p_first[0], p_first[1]) > 40.0 {
+                    if crate::math::len2(p_first[0], p_first[1]) > 40.0 {
                         let a0 = f64::atan2(p_first[1], p_first[0]);
                         exit_angles.push(a0);
                         self.rail_bearings.push(a0);
                     }
-                    if f64::hypot(p_last[0], p_last[1]) > 40.0 {
+                    if crate::math::len2(p_last[0], p_last[1]) > 40.0 {
                         let a1 = f64::atan2(p_last[1], p_last[0]);
                         exit_angles.push(a1);
                         self.rail_bearings.push(a1);
@@ -232,7 +232,7 @@ impl SiteBuild<'_> {
                 }
             }
         }
-        let water_bearing_rad = if w_count > 0.0 && f64::hypot(wx_sum, wy_sum) > 0.1 {
+        let water_bearing_rad = if w_count > 0.0 && crate::math::len2(wx_sum, wy_sum) > 0.1 {
             Some(f64::atan2(wy_sum, wx_sum))
         } else {
             self.harbor_waterfront.as_ref().map(|hw| f64::atan2(hw.water_normal[1], hw.water_normal[0]))

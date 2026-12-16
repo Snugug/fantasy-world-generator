@@ -38,7 +38,7 @@ impl Leg {
         let mut along = Vec::with_capacity(n);
         along.push(0.0);
         for k in 1..n {
-            along.push(along[k - 1] + f64::hypot(km[k][0] - km[k - 1][0], km[k][1] - km[k - 1][1]));
+            along.push(along[k - 1] + crate::math::len2(km[k][0] - km[k - 1][0], km[k][1] - km[k - 1][1]));
         }
         Leg { route: ri, far, km, ll, along, fwd }
     }
@@ -96,7 +96,7 @@ pub(super) fn heading(leg: &Leg, d: f64) -> f64 {
 
 /// `v` scaled to unit length (left as it is where it has none).
 pub(super) fn unit(v: [f64; 2]) -> [f64; 2] {
-    let l = f64::hypot(v[0], v[1]);
+    let l = crate::math::len2(v[0], v[1]);
     let l = if crate::truthy(l) { l } else { 1.0 };
     [v[0] / l, v[1] / l]
 }

@@ -32,7 +32,7 @@ impl BesideStreetLocals {
     fn min_dist_to_hub(&self, x: f64, y: f64) -> f64 {
         let mut best = f64::INFINITY;
         for hp in &self.preferred_hub_points {
-            let d = f64::hypot(x - hp[0], y - hp[1]);
+            let d = crate::math::len2(x - hp[0], y - hp[1]);
             if d < best {
                 best = d;
             }

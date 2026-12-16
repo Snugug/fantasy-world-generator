@@ -26,7 +26,7 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
             return true;
         }
         if let Some(sp) = ctx.spring_sanctuary {
-            if f64::hypot(x - sp.center[0], y - sp.center[1]) < sp.exclusion_radius_m + r {
+            if crate::math::len2(x - sp.center[0], y - sp.center[1]) < sp.exclusion_radius_m + r {
                 return true;
             }
         }
@@ -106,7 +106,7 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
             let mut reach = 0.0;
             for r in &rings {
                 for p in r {
-                    reach = f64::max(reach, f64::hypot(p[0], p[1]));
+                    reach = f64::max(reach, crate::math::len2(p[0], p[1]));
                 }
             }
             LocalRings { rings, reach }

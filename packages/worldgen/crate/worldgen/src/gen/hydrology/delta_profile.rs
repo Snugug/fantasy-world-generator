@@ -186,7 +186,7 @@ pub fn align_delta_mouth_incidence(
     let p_prev = pts[n - 2];
     let vx = (shore[0] - p_prev[0]) * m_lon;
     let vy = (shore[1] - p_prev[1]) * surf.m_per_deg_lat;
-    let vl = vx.hypot(vy).max(1.0);
+    let vl = crate::math::len2(vx, vy).max(1.0);
     let cos_n = ((vx * wn[0] + vy * wn[1]) / vl).abs().clamp(0.0, 1.0);
     if cos_n >= 0.68 {
         return;

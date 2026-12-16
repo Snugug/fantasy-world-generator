@@ -59,7 +59,7 @@ pub(crate) fn conflicts_with_any_bridge_or_rail(
 
     // 1. Check against all already emitted road bridges.
     for (idx, br) in emitted.iter().enumerate() {
-        if f64::hypot(br.mid[0] - mid[0], br.mid[1] - mid[1]) < spacing {
+        if crate::math::len2(br.mid[0] - mid[0], br.mid[1] - mid[1]) < spacing {
             return Some(idx);
         }
         if bridge_decks_conflict(b0, b1, bw, br.pts[0], br.pts[1], br.width_m) {
@@ -119,7 +119,7 @@ impl StreetNetworkState {
         for run in &ctx.local_river_runs {
             for w in run.pts.windows(2) {
                 let (a, b) = (w[0], w[1]);
-                let seg_len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+                let seg_len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
                 if seg_len < 4.0 {
                     continue;
                 }
@@ -130,7 +130,7 @@ impl StreetNetworkState {
                     let t = (s as f64 + 0.5) / samples as f64;
                     let mx = a[0] + (b[0] - a[0]) * t;
                     let my = a[1] + (b[1] - a[1]) * t;
-                    let dist_center = f64::hypot(mx - cx, my - cy);
+                    let dist_center = crate::math::len2(mx - cx, my - cy);
                     if dist_center > reach_r {
                         continue;
                     }
@@ -164,7 +164,7 @@ impl StreetNetworkState {
                 }
                 let bdx = pb[0] - pa[0];
                 let bdy = pb[1] - pa[1];
-                let l = f64::hypot(bdx, bdy).max(1.0);
+                let l = crate::math::len2(bdx, bdy).max(1.0);
                 let ux = bdx / l;
                 let uy = bdy / l;
                 let b0: Pt = [pa[0] - ux * abut, pa[1] - uy * abut];
@@ -175,7 +175,7 @@ impl StreetNetworkState {
                 }
                 if !enforce_sp
                     && !self.emitted_bridges.is_empty()
-                    && self.emitted_bridges.iter().any(|br| f64::hypot(br.mid[0] - mid[0], br.mid[1] - mid[1]) < 110.0)
+                    && self.emitted_bridges.iter().any(|br| crate::math::len2(br.mid[0] - mid[0], br.mid[1] - mid[1]) < 110.0)
                 {
                     continue;
                 }
@@ -202,7 +202,7 @@ impl StreetNetworkState {
                 let mut cur: Vec<Pt> = Vec::new();
                 for (i, &p) in run.pts.iter().enumerate() {
                     let raw_hw = run.half_widths_m.get(i).copied().unwrap_or(run.half_width_m);
-                    if raw_hw * 2.0 < 24.0 || f64::hypot(p[0] - cx, p[1] - cy) > max_r {
+                    if raw_hw * 2.0 < 24.0 || crate::math::len2(p[0] - cx, p[1] - cy) > max_r {
                         if cur.len() >= 2 {
                             self.add_line(ctx, CityStreetTier::Secondary, std::mem::take(&mut cur), w_emb, true, true, false);
                         } else {
@@ -214,7 +214,7 @@ impl StreetNetworkState {
                     let next = run.pts[(i + 1).min(run.pts.len() - 1)];
                     let dx = next[0] - prev[0];
                     let dy = next[1] - prev[1];
-                    let l = f64::hypot(dx, dy).max(1.0);
+                    let l = crate::math::len2(dx, dy).max(1.0);
                     let nx = (-dy / l) * sgn;
                     let ny = (dx / l) * sgn;
                     let hw = raw_hw;

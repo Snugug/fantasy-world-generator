@@ -78,7 +78,7 @@ pub fn splice_regional_highway_handoffs(
                 continue;
             }
             hits.sort_by(|x, y| x.0.total_cmp(&y.0));
-            let seg_len = f64::hypot(b[0] - a[0], b[1] - a[1]).max(1e-4);
+            let seg_len = crate::math::len2(b[0] - a[0], b[1] - a[1]).max(1e-4);
             let (ux, uy) = ((b[0] - a[0]) / seg_len, (b[1] - a[1]) / seg_len);
             for (_, p_hull) in hits {
                 if !pt_ok_dry(ctx, &ponds, p_hull) {
@@ -141,12 +141,12 @@ pub fn splice_regional_highway_handoffs(
 
                 let mut full: Vec<Pt> = Vec::with_capacity(out_tail.len() + spliced_in.len());
                 for &p in out_tail.iter().rev() {
-                    if full.last().is_none_or(|l| f64::hypot(l[0] - p[0], l[1] - p[1]) >= 0.5) {
+                    if full.last().is_none_or(|l| crate::math::len2(l[0] - p[0], l[1] - p[1]) >= 0.5) {
                         full.push(p);
                     }
                 }
                 for &p in spliced_in.iter().skip(1) {
-                    if full.last().is_none_or(|l| f64::hypot(l[0] - p[0], l[1] - p[1]) >= 0.5) {
+                    if full.last().is_none_or(|l| crate::math::len2(l[0] - p[0], l[1] - p[1]) >= 0.5) {
                         full.push(p);
                     }
                 }

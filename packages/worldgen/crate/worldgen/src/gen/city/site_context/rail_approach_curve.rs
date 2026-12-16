@@ -59,7 +59,7 @@ impl ApproachObstacles<'_> {
                 }
             }
         }
-        if self.check_plaza && (x - self.center[0]).hypot(y - self.center[1]) < self.plaza_r {
+        if self.check_plaza && crate::math::len2(x - self.center[0], y - self.center[1]) < self.plaza_r {
             return true;
         }
         if self.near_quay(x, y, self.quay_pad) {
@@ -72,7 +72,7 @@ impl ApproachObstacles<'_> {
     }
 
     pub(crate) fn segment_blocked(&self, a: Pt, b: Pt, margin_m: f64) -> bool {
-        let d = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let d = crate::math::len2(b[0] - a[0], b[1] - a[1]);
         let steps = ((d / 14.0).ceil() as usize).clamp(1, 32);
         for s in 0..=steps {
             let t = s as f64 / steps as f64;
@@ -129,11 +129,11 @@ pub(crate) fn evaluate_curve(pts: &[Pt], obs: &ApproachObstacles, margin_m: f64)
     let mut length_m = 0.0;
     let mut max_vtx_deg = 0.0f64;
     for w in pts.windows(2) {
-        length_m += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        length_m += crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
     }
     for w in pts.windows(3) {
-        let d1 = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
-        let d2 = (w[2][0] - w[1][0]).hypot(w[2][1] - w[1][1]);
+        let d1 = crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
+        let d2 = crate::math::len2(w[2][0] - w[1][0], w[2][1] - w[1][1]);
         if d1 >= 3.0 && d2 >= 3.0 {
             max_vtx_deg = max_vtx_deg.max(signed_turn_rad(w[0], w[1], w[2]).abs().to_degrees());
         }
@@ -154,7 +154,7 @@ pub(crate) fn evaluate_curve(pts: &[Pt], obs: &ApproachObstacles, margin_m: f64)
         for w in rpts.windows(3) {
             let tr = signed_turn_rad(w[0], w[1], w[2]);
             if tr.abs() > 1e-4 {
-                let ch = 0.5 * ((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) + (w[2][0] - w[1][0]).hypot(w[2][1] - w[1][1]));
+                let ch = 0.5 * (crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]) + crate::math::len2(w[2][0] - w[1][0], w[2][1] - w[1][1]));
                 min_radius_m = min_radius_m.min(ch / (2.0 * (tr.abs() * 0.5).sin().max(1e-6)));
             }
         }
@@ -250,7 +250,7 @@ fn search_hermite_and_waypoint(
 
     let dx = p1[0] - p0[0];
     let dy = p1[1] - p0[1];
-    let chord = dx.hypot(dy).max(1.0);
+    let chord = crate::math::len2(dx, dy).max(1.0);
     let (ux, uy) = (dx / chord, dy / chord);
     let (nx, ny) = (-uy, ux);
     for &u in &[0.5_f64, 0.34, 0.68, 0.78, 0.86] {
@@ -261,10 +261,10 @@ fn search_hermite_and_waypoint(
             }
             let (a_dx, a_dy) = (wp[0] - p0[0], wp[1] - p0[1]);
             let (b_dx, b_dy) = (p1[0] - wp[0], p1[1] - wp[1]);
-            let al = a_dx.hypot(a_dy).max(1e-6);
-            let bl = b_dx.hypot(b_dy).max(1e-6);
+            let al = crate::math::len2(a_dx, a_dy).max(1e-6);
+            let bl = crate::math::len2(b_dx, b_dy).max(1e-6);
             let (tx, ty) = (a_dx / al + b_dx / bl, a_dy / al + b_dy / bl);
-            let tl = tx.hypot(ty);
+            let tl = crate::math::len2(tx, ty);
             let tm_avg = if tl > 1e-4 { [tx / tl, ty / tl] } else { [ux, uy] };
             for tm in [tm_avg, [ux, uy]] {
                 for &k in &[0.96_f64, 1.18, 1.38, 0.72] {

@@ -83,7 +83,7 @@ fn wrap_angle_diff(a: f64, b: f64) -> f64 {
 }
 
 fn cinder_cone_with_crater(dx: f64, dy: f64, radius: f64, height: f64) -> f64 {
-    let r = f64::hypot(dx, dy);
+    let r = crate::math::len2(dx, dy);
     if r >= radius {
         return 0.0;
     }
@@ -100,7 +100,7 @@ fn cinder_cone_with_crater(dx: f64, dy: f64, radius: f64, height: f64) -> f64 {
 fn eval_stratovolcano(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
     let ex = rx;
     let ey = ry / s.aspect;
-    let raw_r = f64::hypot(ex, ey);
+    let raw_r = crate::math::len2(ex, ey);
     let theta = if raw_r > 1e-12 { f64::atan2(ey, ex) } else { 0.0 };
     let wobble =
         1.0 + 0.075 * f64::cos(2.0 * theta + s.wobble_phase2) + 0.045 * f64::cos(3.0 * theta + s.wobble_phase3);
@@ -160,7 +160,7 @@ fn eval_stratovolcano(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
 fn eval_caldera(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
     let ex = rx;
     let ey = ry / s.aspect;
-    let raw_r = f64::hypot(ex, ey);
+    let raw_r = crate::math::len2(ex, ey);
     let theta = if raw_r > 1e-12 { f64::atan2(ey, ex) } else { 0.0 };
     let scallop = 1.0
         + 0.065 * f64::cos(2.0 * theta + s.wobble_phase2)
@@ -200,7 +200,7 @@ fn eval_caldera(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
 }
 
 fn eval_shield(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
-    let raw_r = f64::hypot(rx, ry);
+    let raw_r = crate::math::len2(rx, ry);
     let r_base = s.base_radius;
     if raw_r >= r_base * 1.06 {
         return 0.0;
@@ -208,7 +208,7 @@ fn eval_shield(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
 
     let ex = rx;
     let ey = ry / s.aspect;
-    let pit_r = f64::hypot(ex, ey);
+    let pit_r = crate::math::len2(ex, ey);
     let r_pit = s.inner_radius;
 
     let mut h;
@@ -221,7 +221,7 @@ fn eval_shield(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
         let inner_step = smoothstep(0.42, 0.64, t);
         let wall_frac = 0.56 * outer_step + 0.44 * inner_step;
         h = s.rim_height_meters - s.depression_depth_meters * (1.0 - wall_frac);
-        let pd = f64::hypot(rx - s.dome_off_x, ry - s.dome_off_y);
+        let pd = crate::math::len2(rx - s.dome_off_x, ry - s.dome_off_y);
         if pd < s.dome_radius {
             let pt = pd / s.dome_radius;
             h -= s.dome_height_meters * (1.0 - smoothstep(0.55, 0.98, pt));
@@ -257,7 +257,7 @@ fn eval_shield(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
     }
 
     if s.para_count >= 1 {
-        let d1 = f64::hypot(rx - s.para1_x, ry - s.para1_y);
+        let d1 = crate::math::len2(rx - s.para1_x, ry - s.para1_y);
         if d1 < s.para1_r {
             let t = d1 / s.para1_r;
             let rim = f64::exp(-f64::powf((t - 0.82) / 0.18, 2.0)) * s.para1_h * 0.35;
@@ -266,7 +266,7 @@ fn eval_shield(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
         }
     }
     if s.para_count >= 2 {
-        let d2 = f64::hypot(rx - s.para2_x, ry - s.para2_y);
+        let d2 = crate::math::len2(rx - s.para2_x, ry - s.para2_y);
         if d2 < s.para2_r {
             let t = d2 / s.para2_r;
             let rim = f64::exp(-f64::powf((t - 0.82) / 0.18, 2.0)) * s.para2_h * 0.35;
@@ -318,7 +318,7 @@ fn eval_rift_fissure(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
         };
         let vx = frac * half_len;
         let vy = s.curve_amp * f64::sin(PI * frac);
-        let vd = f64::hypot(rx - vx, ry - vy);
+        let vd = crate::math::len2(rx - vx, ry - vy);
         if vd < vent_r {
             let vt = vd / vent_r;
             let cone_rim = f64::exp(-f64::powf((vt - 0.68) / 0.24, 2.0)) * s.rim_height_meters * 0.24;

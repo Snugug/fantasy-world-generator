@@ -57,7 +57,7 @@ pub fn poly_perimeter(poly: &[Pt]) -> f64 {
     for i in 0..n {
         let a = poly[i];
         let b = poly[(i + 1) % n];
-        p += f64::hypot(b[0] - a[0], b[1] - a[1]);
+        p += crate::math::len2(b[0] - a[0], b[1] - a[1]);
     }
     p
 }

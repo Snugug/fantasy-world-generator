@@ -3,7 +3,7 @@
 pub type Point2D = [f64; 2];
 
 fn knot_step(a: Point2D, b: Point2D) -> f64 {
-    let d = f64::hypot(b[0] - a[0], b[1] - a[1]);
+    let d = crate::math::len2(b[0] - a[0], b[1] - a[1]);
     f64::max(1e-4, d.sqrt())
 }
 
@@ -94,7 +94,7 @@ pub fn sample_centripetal_catmull_rom(points: &[Point2D], subdivisions_per_segme
     let mut m = points.len();
     let first = points[0];
     let last = points[m - 1];
-    if m >= 2 && f64::hypot(first[0] - last[0], first[1] - last[1]) <= 1e-9 {
+    if m >= 2 && crate::math::len2(first[0] - last[0], first[1] - last[1]) <= 1e-9 {
         m -= 1;
     }
     if m < 3 {

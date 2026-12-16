@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 fn track_len(pts: &[Pt]) -> f64 {
     let mut len = 0.0;
     for i in 1..pts.len() {
-        len += f64::hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        len += crate::math::len2(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
     }
     len
 }
@@ -105,7 +105,7 @@ impl<'t> AssignStationServices<'t> {
         let sp = &self.inp.tracks[ti].pts;
         let e1 = sp[sp.len() - 1];
         let e0 = sp[sp.len() - 2];
-        let slh = f64::hypot(e1[0] - e0[0], e1[1] - e0[1]);
+        let slh = crate::math::len2(e1[0] - e0[0], e1[1] - e0[1]);
         let sl = if crate::truthy(slh) { slh } else { 1.0 };
         let back: Pt = [e1[0] + ((e0[0] - e1[0]) * f64::min(12.0, sl)) / sl, e1[1] + ((e0[1] - e1[1]) * f64::min(12.0, sl)) / sl];
         TrainStart { track: ti, pts: vec![e1, back], engine_ahead: None, at_start: true }
@@ -264,7 +264,7 @@ impl<'t> AssignStationServices<'t> {
                 let dy = by - ay;
                 let l2 = dx * dx + dy * dy;
                 let t = if l2 > 0.0 { f64::max(0.0, f64::min(1.0, ((q[0] - ax) * dx + (q[1] - ay) * dy) / l2)) } else { 0.0 };
-                m = f64::min(m, f64::hypot(ax + dx * t - q[0], ay + dy * t - q[1]));
+                m = f64::min(m, crate::math::len2(ax + dx * t - q[0], ay + dy * t - q[1]));
                 i += 1;
             }
             m
@@ -318,7 +318,7 @@ impl<'t> AssignStationServices<'t> {
         let sp = &self.inp.tracks[longest].pts;
         let e1 = sp[sp.len() - 1];
         let e0 = sp[sp.len() - 2];
-        let slh = f64::hypot(e1[0] - e0[0], e1[1] - e0[1]);
+        let slh = crate::math::len2(e1[0] - e0[0], e1[1] - e0[1]);
         let sl = if crate::truthy(slh) { slh } else { 1.0 };
         let back: Pt = [e1[0] + ((e0[0] - e1[0]) * f64::min(12.0, sl)) / sl, e1[1] + ((e0[1] - e1[1]) * f64::min(12.0, sl)) / sl];
         // From where it was set back to, where it was (its line runs on from there).

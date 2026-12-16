@@ -88,7 +88,7 @@ pub fn append_mouth_to_harbor_connector<'s>(
     let m_per_deg = std::f64::consts::PI * r / 180.0;
     let dx = (port_harbor.sea_pt[0] - mouth_exit.mouth_sea_pt[0]) * cos_lat;
     let dy = port_harbor.sea_pt[1] - mouth_exit.mouth_sea_pt[1];
-    let dl = dx.hypot(dy).max(1e-9);
+    let dl = crate::math::len2(dx, dy).max(1e-9);
     let to_harbor = [dx / dl, dy / dl];
     let forward_dot = mouth_exit.exit_dir[0] * to_harbor[0] + mouth_exit.exit_dir[1] * to_harbor[1];
 
@@ -224,7 +224,7 @@ fn sanitize_offshore_tail_f32(state: &WorldState, coords: &mut Vec<f32>, seam_id
                 let cand = [((b[0] * (1.0 - w) + mid[0] * w) as f32 as f64), ((b[1] * (1.0 - w) + mid[1] * w) as f32 as f64)];
                 let out_ok = idx <= seam_off
                     || segment_stays_ocean(state, cand, c, ocean_hint)
-                    || (idx + 2 == tail_pts.len() && (cand[0] - c[0]).hypot(cand[1] - c[1]) < 0.012);
+                    || (idx + 2 == tail_pts.len() && crate::math::len2(cand[0] - c[0], cand[1] - c[1]) < 0.012);
                 if out_ok && turn_angle_deg(a, cand, c) < ang - 5.0 {
                     tail_pts[idx] = cand;
                     local = true;
@@ -235,8 +235,8 @@ fn sanitize_offshore_tail_f32(state: &WorldState, coords: &mut Vec<f32>, seam_id
             }
             if !fixed && idx >= seam_off && tail_pts.len() >= 4 {
                 let cos_lat = f64::cos(b[1] * DEG_TO_RAD).max(0.15);
-                let la = ((a[0] - b[0]) * cos_lat).hypot(a[1] - b[1]);
-                let lb = ((c[0] - b[0]) * cos_lat).hypot(c[1] - b[1]);
+                let la = crate::math::len2((a[0] - b[0]) * cos_lat, a[1] - b[1]);
+                let lb = crate::math::len2((c[0] - b[0]) * cos_lat, c[1] - b[1]);
                 let min_l = la.min(lb);
                 let mut beveled = false;
                 if min_l > 1e-6 {
@@ -261,7 +261,7 @@ fn sanitize_offshore_tail_f32(state: &WorldState, coords: &mut Vec<f32>, seam_id
                     }
                 }
                 if !beveled
-                    && (a[0] - b[0]).hypot(a[1] - b[1]) < 0.020
+                    && crate::math::len2(a[0] - b[0], a[1] - b[1]) < 0.020
                     && (idx < 2 || turn_angle_deg(tail_pts[idx - 2], a, c) <= 85.0)
                 {
                     tail_pts.remove(idx);

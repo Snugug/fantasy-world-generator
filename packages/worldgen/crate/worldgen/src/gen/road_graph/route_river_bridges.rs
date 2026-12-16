@@ -196,7 +196,7 @@ fn deflect_and_snap_pass(
         ) {
             let bdx = (b1[0] - b0[0]) * m_lon;
             let bdy = (b1[1] - b0[1]) * m_per_deg;
-            let bl = bdx.hypot(bdy).max(1e-6);
+            let bl = crate::math::len2(bdx, bdy).max(1e-6);
             let out_in = [-bdx / bl, -bdy / bl];
             let out_out = [bdx / bl, bdy / bl];
             emit_smooth_dry_approach(state, idx, &mut clean, entry_dry, b0, true, out_in, max_w, min_bridge_w, r, m_per_deg, true);

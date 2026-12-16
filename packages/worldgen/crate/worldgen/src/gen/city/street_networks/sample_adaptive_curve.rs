@@ -7,7 +7,7 @@ use crate::gen::city::geom_helpers::Pt;
 /// `sampleAdaptiveCurve` (default `segs = 14`): a smooth C1 cubic Bézier leaving `p0` along
 /// `startAng` and arriving collinearly at `p3` along `endAng`.
 pub(crate) fn sample_adaptive_curve(p0: Pt, start_ang: f64, p3: Pt, end_ang: f64, segs: usize) -> Vec<Pt> {
-    let chord_len = f64::hypot(p3[0] - p0[0], p3[1] - p0[1]);
+    let chord_len = crate::math::len2(p3[0] - p0[0], p3[1] - p0[1]);
     if chord_len < 4.0 || angular_dist(start_ang, end_ang) < 0.012 {
         return vec![p0, p3];
     }
