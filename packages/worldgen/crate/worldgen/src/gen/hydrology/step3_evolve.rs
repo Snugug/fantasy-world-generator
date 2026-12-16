@@ -18,7 +18,6 @@ use super::step3_trace::{trace_river_cell_chain, TracedRiverChain};
 use super::terrain_surface::HydroSurface;
 use crate::core::{compute_river_width_meters, haversine_meters, River, RiverMouthKind, WorldState};
 use crate::gen::spline::Point2D;
-#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 pub(super) struct RiverTask {
@@ -295,7 +294,6 @@ pub(super) fn run_evolution_wave(
     lake_outlet_start_pt: &rustc_hash::FxHashMap<usize, Point2D>,
     wave: Vec<RiverTask>,
 ) -> Vec<(usize, Option<EvolvedRiverOutput>)> {
-    #[cfg(feature = "parallel")]
     if wave.len() >= 2 {
         let _ = surf.tg.get(state);
         return wave

@@ -1,7 +1,6 @@
 //! The search of [`super::drawn_far_round`]: from each station, the runs a train makes without
 //! reversing, and the pairs of stations far round by them (per station in parallel when it can).
 
-#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -162,15 +161,9 @@ impl FarRoundSearch<'_> {
             });
             pairs
         };
-        #[cfg(feature = "parallel")]
         let per_station: Vec<Vec<(i32, i32)>> = if froms.len() >= 12 {
             froms.par_iter().map_init(new_scratch, |sc, &from| station_pairs(sc, from)).collect()
         } else {
-            let mut sc = new_scratch();
-            froms.iter().map(|&from| station_pairs(&mut sc, from)).collect()
-        };
-        #[cfg(not(feature = "parallel"))]
-        let per_station: Vec<Vec<(i32, i32)>> = {
             let mut sc = new_scratch();
             froms.iter().map(|&from| station_pairs(&mut sc, from)).collect()
         };

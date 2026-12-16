@@ -8,7 +8,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import initWasm, { generate_world } from '../wasm/fmg_wasm.js';
+
+// The generator's thread helper (wasm-bindgen-rayon) listens on a worker's `self` as it loads; Node
+// has none and starts no threads, so Rayon runs on this thread.
+globalThis.self ??= new EventTarget();
+const { default: initWasm, generate_world } = await import('../wasm/fmg_wasm.js');
 
 const [input, output, ...rest] = process.argv.slice(2);
 if (!input || !output) {

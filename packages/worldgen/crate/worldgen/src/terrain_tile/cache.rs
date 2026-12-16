@@ -8,9 +8,8 @@ use crate::core::terrain_surface::ground_candidates_of::{
 use crate::core::terrain_surface::volcanic_relief::{
     build_volcano_relief_field, evaluate_volcanic_relief_at_lon_lat, VolcanoReliefField,
 };
-use crate::core::WorldState;
+use crate::core::{GeoBounds, WorldState};
 use crate::gen::triangulation::{Neighbors, Triangulation};
-#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use std::sync::OnceLock;
 
@@ -149,124 +148,164 @@ fn sample_ghost_shepard(
     }
 }
 
+/// Ghost points on three rings around the map's bounds `b` (`(lon, lat, ring offset)`), so tiles off
+/// the map fade into the abyss instead of ending at the hull.
+fn ghost_ring_coords(b: &GeoBounds, avg_spacing: f64, decay_scale: f64, span: f64) -> Vec<(f64, f64, f64)> {
+    let mut ghost_coords: Vec<(f64, f64, f64)> = Vec::new();
+    let mut push_ring = |offset: f64, step: f64| {
+        let x0 = b.min_lon - offset;
+        let x1 = b.max_lon + offset;
+        let y0 = b.min_lat - offset;
+        let y1 = b.max_lat + offset;
+        let nx = ((x1 - x0) / step).ceil().max(4.0) as usize;
+        let ny = ((y1 - y0) / step).ceil().max(4.0) as usize;
+        for i in 0..=nx {
+            let x = x0 + ((x1 - x0) * i as f64) / nx as f64;
+            ghost_coords.push((x, y0, offset));
+            ghost_coords.push((x, y1, offset));
+        }
+        for j in 1..ny {
+            let y = y0 + ((y1 - y0) * j as f64) / ny as f64;
+            ghost_coords.push((x0, y, offset));
+            ghost_coords.push((x1, y, offset));
+        }
+    };
+    push_ring(avg_spacing * 1.15, avg_spacing * 1.25);
+    push_ring(avg_spacing * 3.0, avg_spacing * 2.5);
+    push_ring(decay_scale * 4.8, (avg_spacing * 4.0).max((span + decay_scale * 9.6) / 6.0));
+    ghost_coords
+}
+
+/// Cell elevations with the volcanic relief taken off (the relief is added back per pixel).
+fn volcano_base_elev(state: &WorldState, volcano_relief: &VolcanoReliefField) -> Vec<f32> {
+    let (mesh, cells) = (&state.mesh, &state.cells);
+    let mut base_elev = cells.elevation_meters.as_slice().to_vec();
+    if !volcano_relief.specs.is_empty() {
+        for c in 0..mesh.cell_count as usize {
+            let delta = evaluate_volcanic_relief_at_lon_lat(volcano_relief, mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64);
+            if delta > 0.0 {
+                base_elev[c] = (cells.elevation_meters[c] as f64 - delta) as f32;
+            }
+        }
+    }
+    base_elev
+}
+
+/// The triangulated points: the cells, then the ghosts. `[lon, lat]` pairs, elevation, rain,
+/// temperature and the ground's gradients (zero at the ghosts).
+struct SitePoints {
+    pts: Vec<f64>,
+    elev: Vec<f32>,
+    precip: Vec<f32>,
+    temp: Vec<f32>,
+    grad_lon: Vec<f32>,
+    grad_lat: Vec<f32>,
+}
+
+impl SitePoints {
+    /// The cells' points, with room for `ghosts` more.
+    fn of_cells(state: &WorldState, ground: &GroundField, ghosts: usize) -> Self {
+        let (mesh, cells) = (&state.mesh, &state.cells);
+        let n = mesh.cell_count as usize;
+        let total = n + ghosts;
+        let mut p = SitePoints {
+            pts: vec![0.0_f64; total * 2],
+            elev: vec![0.0_f32; total],
+            precip: vec![0.0_f32; total],
+            temp: vec![0.0_f32; total],
+            grad_lon: vec![0.0_f32; total],
+            grad_lat: vec![0.0_f32; total],
+        };
+        for c in 0..n {
+            p.pts[c * 2] = mesh.cell_lon[c] as f64;
+            p.pts[c * 2 + 1] = mesh.cell_lat[c] as f64;
+            p.elev[c] = cells.elevation_meters[c];
+            p.precip[c] = cells.precip_mm[c];
+            p.temp[c] = cells.temp_mean_c[c];
+        }
+        p.grad_lon[..n].copy_from_slice(&ground.grad_lon[..n]);
+        p.grad_lat[..n].copy_from_slice(&ground.grad_lat[..n]);
+        p
+    }
+
+    /// Puts the ghosts at `ghost_coords` after the `n` cells, their values interpolated from the cells.
+    fn add_ghosts(&mut self, state: &WorldState, grid: &CellSpatialGrid, ghost_coords: &[(f64, f64, f64)], avg_spacing: f64, span: f64) {
+        let n = state.mesh.cell_count as usize;
+        let ghost_vals: Vec<(f32, f32, f32)> = ghost_coords
+            .par_iter()
+            .map(|&(gx, gy, offset)| sample_ghost_shepard(state, grid, gx, gy, offset, avg_spacing, span))
+            .collect();
+        for (g, (&(gx, gy, _), (ge, gp, gt))) in ghost_coords.iter().zip(ghost_vals).enumerate() {
+            let idx = n + g;
+            self.pts[idx * 2] = gx;
+            self.pts[idx * 2 + 1] = gy;
+            self.elev[idx] = ge;
+            self.precip[idx] = gp;
+            self.temp[idx] = gt;
+        }
+    }
+}
+
+/// A triangle each of the `total` points is a corner of (-1 for none).
+fn site_start_triangles(delaunay: &Triangulation, total: usize) -> Vec<i32> {
+    let mut site_start_tri = vec![-1i32; total];
+    for (e, &v) in delaunay.triangles.iter().enumerate() {
+        if site_start_tri[v as usize] == -1 {
+            site_start_tri[v as usize] = (e / 3) as i32;
+        }
+    }
+    site_start_tri
+}
+
+/// Per real cell (the first `n` points), just under a quarter of the squared distance to its nearest
+/// triangulation neighbour: a point that close is nearer it than any other cell.
+fn min_half_dist_sq(delaunay: &Triangulation, pts: &[f64], n: usize) -> Vec<f64> {
+    let mut min_half_dist_sq = vec![f64::INFINITY; n];
+    for tri in delaunay.triangles.chunks_exact(3) {
+        let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        let (ax, ay) = (pts[a * 2], pts[a * 2 + 1]);
+        let (bx, by) = (pts[b * 2], pts[b * 2 + 1]);
+        let (cx, cy) = (pts[c * 2], pts[c * 2 + 1]);
+        let dab = (ax - bx) * (ax - bx) + (ay - by) * (ay - by);
+        if a < n && dab < min_half_dist_sq[a] { min_half_dist_sq[a] = dab; }
+        if b < n && dab < min_half_dist_sq[b] { min_half_dist_sq[b] = dab; }
+        let dbc = (bx - cx) * (bx - cx) + (by - cy) * (by - cy);
+        if b < n && dbc < min_half_dist_sq[b] { min_half_dist_sq[b] = dbc; }
+        if c < n && dbc < min_half_dist_sq[c] { min_half_dist_sq[c] = dbc; }
+        let dca = (cx - ax) * (cx - ax) + (cy - ay) * (cy - ay);
+        if c < n && dca < min_half_dist_sq[c] { min_half_dist_sq[c] = dca; }
+        if a < n && dca < min_half_dist_sq[a] { min_half_dist_sq[a] = dca; }
+    }
+    for v in &mut min_half_dist_sq {
+        *v = if v.is_finite() { *v * 0.249999 } else { 0.0 };
+    }
+    min_half_dist_sq
+}
+
 impl TerrainTileCache {
     pub fn build(state: &WorldState) -> Self {
-        let meta = &state.meta;
-        let mesh = &state.mesh;
-        let cells = &state.cells;
-        let n = mesh.cell_count as usize;
-        let b = &meta.bounds;
+        let n = state.mesh.cell_count as usize;
+        let b = &state.meta.bounds;
         let span_lon = (b.max_lon - b.min_lon).max(1e-3);
         let span_lat = (b.max_lat - b.min_lat).max(1e-3);
         let span = span_lon.max(span_lat);
         let avg_spacing = ((span_lon * span_lat) / n.max(1) as f64).sqrt().max(1e-3);
         let decay_scale = (span * 0.25).max(0.5);
-
-        let mut ghost_coords: Vec<(f64, f64, f64)> = Vec::new();
-        let mut push_ring = |offset: f64, step: f64| {
-            let x0 = b.min_lon - offset;
-            let x1 = b.max_lon + offset;
-            let y0 = b.min_lat - offset;
-            let y1 = b.max_lat + offset;
-            let nx = ((x1 - x0) / step).ceil().max(4.0) as usize;
-            let ny = ((y1 - y0) / step).ceil().max(4.0) as usize;
-            for i in 0..=nx {
-                let x = x0 + ((x1 - x0) * i as f64) / nx as f64;
-                ghost_coords.push((x, y0, offset));
-                ghost_coords.push((x, y1, offset));
-            }
-            for j in 1..ny {
-                let y = y0 + ((y1 - y0) * j as f64) / ny as f64;
-                ghost_coords.push((x0, y, offset));
-                ghost_coords.push((x1, y, offset));
-            }
-        };
-        push_ring(avg_spacing * 1.15, avg_spacing * 1.25);
-        push_ring(avg_spacing * 3.0, avg_spacing * 2.5);
-        push_ring(decay_scale * 4.8, (avg_spacing * 4.0).max((span + decay_scale * 9.6) / 6.0));
-
+        let ghost_coords = ghost_ring_coords(b, avg_spacing, decay_scale, span);
         let total = n + ghost_coords.len();
-        let mut pts = vec![0.0_f64; total * 2];
-        let mut elev = vec![0.0_f32; total];
-        let mut precip = vec![0.0_f32; total];
-        let mut temp = vec![0.0_f32; total];
-        let mut grad_lon = vec![0.0_f32; total];
-        let mut grad_lat = vec![0.0_f32; total];
 
         let volcano_relief = build_volcano_relief_field(state);
-        let mut base_elev = cells.elevation_meters.as_slice().to_vec();
-        if !volcano_relief.specs.is_empty() {
-            for c in 0..n {
-                let delta = evaluate_volcanic_relief_at_lon_lat(
-                    &volcano_relief,
-                    mesh.cell_lon[c] as f64,
-                    mesh.cell_lat[c] as f64,
-                );
-                if delta > 0.0 {
-                    base_elev[c] = (cells.elevation_meters[c] as f64 - delta) as f32;
-                }
-            }
-        }
-
-        for c in 0..n {
-            pts[c * 2] = mesh.cell_lon[c] as f64;
-            pts[c * 2 + 1] = mesh.cell_lat[c] as f64;
-            elev[c] = cells.elevation_meters[c];
-            precip[c] = cells.precip_mm[c];
-            temp[c] = cells.temp_mean_c[c];
-        }
+        let base_elev = volcano_base_elev(state, &volcano_relief);
         let ground = compute_ground_field_with_elev(state, &base_elev);
-        grad_lon[..n].copy_from_slice(&ground.grad_lon[..n]);
-        grad_lat[..n].copy_from_slice(&ground.grad_lat[..n]);
-
+        let mut sites = SitePoints::of_cells(state, &ground, ghost_coords.len());
         let grid = CellSpatialGrid::build(state);
-        #[cfg(feature = "parallel")]
-        let ghost_vals: Vec<(f32, f32, f32)> = ghost_coords
-            .par_iter()
-            .map(|&(gx, gy, offset)| sample_ghost_shepard(state, &grid, gx, gy, offset, avg_spacing, span))
-            .collect();
-        #[cfg(not(feature = "parallel"))]
-        let ghost_vals: Vec<(f32, f32, f32)> = ghost_coords
-            .iter()
-            .map(|&(gx, gy, offset)| sample_ghost_shepard(state, &grid, gx, gy, offset, avg_spacing, span))
-            .collect();
-        for (g, (&(gx, gy, _), (ge, gp, gt))) in ghost_coords.iter().zip(ghost_vals).enumerate() {
-            let idx = n + g;
-            pts[idx * 2] = gx;
-            pts[idx * 2 + 1] = gy;
-            elev[idx] = ge;
-            precip[idx] = gp;
-            temp[idx] = gt;
-        }
+        sites.add_ghosts(state, &grid, &ghost_coords, avg_spacing, span);
 
-        let delaunay = Triangulation::new(pts.as_chunks::<2>().0);
+        let delaunay = Triangulation::new(sites.pts.as_chunks::<2>().0);
         let neighbors = delaunay.neighbors(total);
-        let mut site_start_tri = vec![-1i32; total];
-        for (e, &v) in delaunay.triangles.iter().enumerate() {
-            if site_start_tri[v as usize] == -1 {
-                site_start_tri[v as usize] = (e / 3) as i32;
-            }
-        }
-        let mut min_half_dist_sq = vec![f64::INFINITY; n];
-        for tri in delaunay.triangles.chunks_exact(3) {
-            let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-            let (ax, ay) = (pts[a * 2], pts[a * 2 + 1]);
-            let (bx, by) = (pts[b * 2], pts[b * 2 + 1]);
-            let (cx, cy) = (pts[c * 2], pts[c * 2 + 1]);
-            let dab = (ax - bx) * (ax - bx) + (ay - by) * (ay - by);
-            if a < n && dab < min_half_dist_sq[a] { min_half_dist_sq[a] = dab; }
-            if b < n && dab < min_half_dist_sq[b] { min_half_dist_sq[b] = dab; }
-            let dbc = (bx - cx) * (bx - cx) + (by - cy) * (by - cy);
-            if b < n && dbc < min_half_dist_sq[b] { min_half_dist_sq[b] = dbc; }
-            if c < n && dbc < min_half_dist_sq[c] { min_half_dist_sq[c] = dbc; }
-            let dca = (cx - ax) * (cx - ax) + (cy - ay) * (cy - ay);
-            if c < n && dca < min_half_dist_sq[c] { min_half_dist_sq[c] = dca; }
-            if a < n && dca < min_half_dist_sq[a] { min_half_dist_sq[a] = dca; }
-        }
-        for v in &mut min_half_dist_sq {
-            *v = if v.is_finite() { *v * 0.249999 } else { 0.0 };
-        }
-
+        let site_start_tri = site_start_triangles(&delaunay, total);
+        let min_half_dist_sq = min_half_dist_sq(&delaunay, &sites.pts, n);
+        let SitePoints { pts, elev, precip, temp, grad_lon, grad_lat } = sites;
         Self {
             real_cell_count: n,
             pts,

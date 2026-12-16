@@ -225,7 +225,6 @@ impl LaidGround {
     }
 
     /// The world read by `ensure_world`.
-    #[cfg(feature = "parallel")]
     pub(crate) fn world(&self) -> &LaidWorld {
         self.world.as_ref().expect("ensure_world reads the world first")
     }

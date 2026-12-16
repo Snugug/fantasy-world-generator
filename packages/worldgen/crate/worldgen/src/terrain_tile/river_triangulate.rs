@@ -5,7 +5,6 @@ use super::river_blend::{project_blend_linear, MercPt, OuterEdgeBuckets};
 use crate::core::geo::lon_lat_to_mercator_normalized;
 use crate::core::{RiverIslandKind, RiverWaterPolygon, WorldState};
 use crate::earcut::earcut_2d;
-#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 pub struct PreTriPoly {
@@ -239,16 +238,7 @@ pub fn pre_triangulate_rivers(state: &WorldState) -> Vec<PreTriPoly> {
             jobs.push((river.id, poly));
         }
     }
-    #[cfg(feature = "parallel")]
-    {
-        jobs.par_iter()
-            .filter_map(|&(river_id, poly)| pre_triangulate_single(river_id, poly))
-            .collect()
-    }
-    #[cfg(not(feature = "parallel"))]
-    {
-        jobs.iter()
-            .filter_map(|&(river_id, poly)| pre_triangulate_single(river_id, poly))
-            .collect()
-    }
+    jobs.par_iter()
+        .filter_map(|&(river_id, poly)| pre_triangulate_single(river_id, poly))
+        .collect()
 }

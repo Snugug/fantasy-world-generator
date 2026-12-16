@@ -118,23 +118,17 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
     expect(poolHydrate).toMatch(/if\s*\(!firstTilesReady\.now\)/);
   });
 
-  it('enforces single- and multi-threaded WASM binary size ratchets and COOP/COEP cross-origin isolation', () => {
+  it('enforces the WASM binary size ratchet and COOP/COEP cross-origin isolation', () => {
     const wasmPath = path.join(REPO_ROOT, 'packages/worldgen/wasm/fmg_wasm_bg.wasm');
     const stat = fs.statSync(wasmPath);
-    // Current dist SIMD128 stripped binary (incl. #66 rail + #67 meander solvers) is ~7.90 MB.
-    expect(stat.size).toBeGreaterThan(1_000_000);
-    expect(stat.size).toBeLessThanOrEqual(8_100_000);
-
-    const wasmMtPath = path.join(REPO_ROOT, 'packages/worldgen/wasm-mt/fmg_wasm_bg.wasm');
-    const statMt = fs.statSync(wasmMtPath);
     // Current dist Rayon+atomics+SIMD128 stripped binary is ~8.86 MB (ceiling = 9.05 MB).
-    expect(statMt.size).toBeGreaterThan(1_000_000);
-    expect(statMt.size).toBeLessThanOrEqual(9_050_000);
+    expect(stat.size).toBeGreaterThan(1_000_000);
+    expect(stat.size).toBeLessThanOrEqual(9_050_000);
 
     // Guard overlapped Rayon boot, zero-copy JSB stage snapshots, the Rust tile bundle compiler,
     // SDF prewarming, and deferred heavy-geometry hydration past first paint.
-    const initMt = readRepoFile('packages/app/src/worker/init-worldgen-mt.ts');
-    expect(initMt).toMatch(/deferThreadPool\s*:\s*true/);
+    const initWorker = readRepoFile('packages/app/src/worker/init-worldgen.ts');
+    expect(initWorker).toMatch(/deferThreadPool\s*:\s*self\.name\s*===\s*'world'/);
     const worldWorker = readRepoFile('packages/app/src/worker/world.worker.ts');
     expect(worldWorker).toMatch(/setTileBundleAccelerator\s*\(\s*compileTileBundleWasm\s*\)/);
     const handleTile = readRepoFile('packages/app/src/worker/world.worker/handle-tile-request.ts');

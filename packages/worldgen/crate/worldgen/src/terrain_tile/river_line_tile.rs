@@ -6,7 +6,6 @@ use super::river_line_mesh::{
 use crate::core::geo::lon_lat_to_mercator_normalized;
 use crate::core::{compute_river_width_meters, RiverChannelKind, WaterbodyKind, WorldState};
 use crate::gen::hydrology::ring_spatial::YStripRing;
-#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
@@ -166,10 +165,7 @@ pub fn preproject_river_lines(state: &WorldState) -> Vec<PreprojectedRiverLine> 
         items
     };
 
-    #[cfg(feature = "parallel")]
     let per_river: Vec<Vec<PreprojectedRiverLine>> = state.rivers.par_iter().map(build_one).collect();
-    #[cfg(not(feature = "parallel"))]
-    let per_river: Vec<Vec<PreprojectedRiverLine>> = state.rivers.iter().map(build_one).collect();
 
     let total: usize = per_river.iter().map(Vec::len).sum();
     let mut out = Vec::with_capacity(total);

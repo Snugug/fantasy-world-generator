@@ -57,6 +57,7 @@ pub mod step3_trace;
 pub mod step4;
 pub mod sweep_intersect;
 pub mod terrain_surface;
+mod valley_ground_relax;
 pub mod valley_incision;
 pub mod water_boundary_index;
 pub mod water_boundary_queries;

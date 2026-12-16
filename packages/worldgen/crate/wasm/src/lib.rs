@@ -4,10 +4,10 @@
 use fmg_worldgen::pipeline;
 use wasm_bindgen::prelude::*;
 
-#[cfg(feature = "parallel")]
 pub use wasm_bindgen_rayon::init_thread_pool;
 
-/// Returns the active Rayon worker thread count (`1` for single-threaded builds).
+/// Returns the active Rayon worker thread count (`1` where no pool was started, as in Node: Rayon then
+/// runs on the calling thread).
 #[wasm_bindgen]
 pub fn thread_pool_size() -> usize {
     fmg_worldgen::parallel_thread_count()

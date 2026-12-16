@@ -47,16 +47,9 @@ pub(crate) fn num_str(x: f64) -> String {
     if x == 0.0 { "0".to_string() } else { format!("{x}") }
 }
 
-/// Active Rayon worker thread count (`1` when built without the `parallel` feature).
+/// Active Rayon worker thread count.
 pub fn parallel_thread_count() -> usize {
-    #[cfg(feature = "parallel")]
-    {
-        rayon::current_num_threads()
-    }
-    #[cfg(not(feature = "parallel"))]
-    {
-        1
-    }
+    rayon::current_num_threads()
 }
 
 /// Whether a number counts as set: non-zero and not NaN.

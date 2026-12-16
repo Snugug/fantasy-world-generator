@@ -31,17 +31,19 @@ This repository is a `pnpm` workspace monorepo:
 
 - [Node.js](https://nodejs.org/) 22+
 - [pnpm](https://pnpm.io/) 12+ (`corepack enable` or install directly)
-- [Rust](https://rustup.rs/) stable with the `wasm32-unknown-unknown` target, a nightly with `rust-src` (for the multi-threaded build), and `wasm-bindgen-cli` at the version pinned in `packages/worldgen/crate/wasm/Cargo.toml`. CI pins the exact toolchains in `.github/workflows/test.yml`.
+- [Rust](https://rustup.rs/) nightly with `rust-src` and the `wasm32-unknown-unknown` target (the generator is multi-threaded WASM, which rebuilds std with atomics), and `wasm-bindgen-cli` at the version pinned in `packages/worldgen/crate/wasm/Cargo.toml`. CI pins the exact nightly in `.github/workflows/test.yml`.
 
 ### Install & Run
 
 ```bash
 pnpm install
-pnpm --filter @fantasy-maps/worldgen build:wasm   # compiles packages/worldgen/wasm and wasm-mt
+pnpm --filter @fantasy-maps/worldgen build:wasm   # compiles packages/worldgen/wasm
 pnpm dev
 ```
 
-The compiled WASM is not checked in; CI builds it from source.
+The compiled WASM is not checked in; CI builds it from source. It shares memory between threads, so
+the page must be cross-origin isolated (COOP `same-origin`, COEP `require-corp`): the Vite dev and
+preview servers and `firebase.json` send those headers.
 
 ### World generator determinism
 

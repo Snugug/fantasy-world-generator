@@ -1,6 +1,7 @@
 // `cityGeometryState`, `cityGeometryCache`, `ruralSiteGeometryState`, `ruralSiteGeometryCache`, `tileCacheDb`, `currentState` and what goes with them.
 import { computeSettlementSignature, TileCacheDb } from '../tile-cache-db.js';
 import { broadcastCityGeometry } from './deliver-tile-payload.js';
+import { wasmThreadBudget } from '../wasm-thread-budget.js';
 import type {
   RealizedRuralSiteGeometry,
   RealizedSettlementGeometry,
@@ -152,14 +153,9 @@ export interface PoolSlot {
   claimedCityIds: number[];
 }
 
-export const POOL_SIZE = (() => {
-  try {
-    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
-    return Math.max(2, Math.min(4, cores - 1));
-  } catch {
-    return 2;
-  }
-})();
+/** How many tile workers to start: their share of the machine's threads (`wasm-thread-budget.ts`). */
+export const POOL_SIZE = wasmThreadBudget(typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined)
+  .tileWorkers;
 
 export const poolSlots: { now: PoolSlot[] } = { now: [] };
 

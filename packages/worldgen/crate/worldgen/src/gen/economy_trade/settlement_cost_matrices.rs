@@ -6,13 +6,9 @@ use super::compute_production_and_demand::{
 };
 use crate::gen::min_heap::MinHeap;
 use crate::indexed_heap::IndexedHeap;
-use rustc_hash::FxHashMap;
-#[cfg(feature = "parallel")]
-use rustc_hash::FxHashSet;
-use std::rc::Rc;
-
-#[cfg(feature = "parallel")]
 use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::rc::Rc;
 
 /// Dijkstra over (node, class of the arriving edge) states.
 fn shortest_paths(graph: &TransportGraph, adj: &Adjacency, source: usize, land_only: bool, fast: Option<&mut IndexedHeap>) -> ShortestPaths {
@@ -142,85 +138,71 @@ impl<'g> TransportPaths<'g> {
 
     /// Precomputes uncached shortest-path trees for `nodes` in parallel (bit-exact with `from`).
     pub fn precompute_batch(&mut self, nodes: &[usize], land_only: bool) {
-        #[cfg(feature = "parallel")]
-        {
-            let mut missing: Vec<usize> = Vec::new();
-            let mut seen: FxHashSet<usize> = FxHashSet::default();
-            for &node in nodes {
-                let key = node * 2 + usize::from(land_only);
-                if !self.cache.contains_key(&key) && seen.insert(node) {
-                    missing.push(node);
-                }
-            }
-            if missing.len() < 2 {
-                return;
-            }
-            let graph = self.graph;
-            let adj = &self.adj;
-            let use_fast = self.heap.is_some();
-            let computed: Vec<(usize, ShortestPaths)> = missing
-                .par_iter()
-                .map_init(
-                    || if use_fast { Some(IndexedHeap::new()) } else { None },
-                    |heap, &node| (node, shortest_paths(graph, adj, node, land_only, heap.as_mut())),
-                )
-                .collect();
-            for (node, sp) in computed {
-                let key = node * 2 + usize::from(land_only);
-                self.cache.insert(key, Rc::new(sp));
+        let mut missing: Vec<usize> = Vec::new();
+        let mut seen: FxHashSet<usize> = FxHashSet::default();
+        for &node in nodes {
+            let key = node * 2 + usize::from(land_only);
+            if !self.cache.contains_key(&key) && seen.insert(node) {
+                missing.push(node);
             }
         }
-        #[cfg(not(feature = "parallel"))]
-        {
-            let _ = (nodes, land_only);
+        if missing.len() < 2 {
+            return;
+        }
+        let graph = self.graph;
+        let adj = &self.adj;
+        let use_fast = self.heap.is_some();
+        let computed: Vec<(usize, ShortestPaths)> = missing
+            .par_iter()
+            .map_init(
+                || if use_fast { Some(IndexedHeap::new()) } else { None },
+                |heap, &node| (node, shortest_paths(graph, adj, node, land_only, heap.as_mut())),
+            )
+            .collect();
+        for (node, sp) in computed {
+            let key = node * 2 + usize::from(land_only);
+            self.cache.insert(key, Rc::new(sp));
         }
     }
 
     /// Precomputes all-mode and needed land-only shortest-path trees for `pairs` in parallel.
     pub fn precompute_for_pairs(&mut self, graph: &TransportGraph, pairs: &[super::DemandPair]) {
-        #[cfg(feature = "parallel")]
-        {
-            let mut sources: Vec<usize> = Vec::new();
-            let mut seen: FxHashSet<usize> = FxHashSet::default();
-            for p in pairs {
-                if p.from_id == p.to_id || !(p.tonnes > 0.0) {
-                    continue;
-                }
-                if let (Some(&from), Some(_)) =
-                    (graph.node_of_settlement.get(&p.from_id), graph.node_of_settlement.get(&p.to_id))
-                {
-                    if seen.insert(from) {
-                        sources.push(from);
-                    }
+        let mut sources: Vec<usize> = Vec::new();
+        let mut seen: FxHashSet<usize> = FxHashSet::default();
+        for p in pairs {
+            if p.from_id == p.to_id || !(p.tonnes > 0.0) {
+                continue;
+            }
+            if let (Some(&from), Some(_)) =
+                (graph.node_of_settlement.get(&p.from_id), graph.node_of_settlement.get(&p.to_id))
+            {
+                if seen.insert(from) {
+                    sources.push(from);
                 }
             }
-            self.precompute_batch(&sources, false);
-            let mut land_needed: Vec<usize> = Vec::new();
-            let mut land_seen: FxHashSet<usize> = FxHashSet::default();
-            for p in pairs {
-                if p.cls != TrafficClass::Market || p.from_id == p.to_id || !(p.tonnes > 0.0) {
+        }
+        self.precompute_batch(&sources, false);
+        let mut land_needed: Vec<usize> = Vec::new();
+        let mut land_seen: FxHashSet<usize> = FxHashSet::default();
+        for p in pairs {
+            if p.cls != TrafficClass::Market || p.from_id == p.to_id || !(p.tonnes > 0.0) {
+                continue;
+            }
+            if let (Some(&from), Some(&to)) =
+                (graph.node_of_settlement.get(&p.from_id), graph.node_of_settlement.get(&p.to_id))
+            {
+                if land_seen.contains(&from) {
                     continue;
                 }
-                if let (Some(&from), Some(&to)) =
-                    (graph.node_of_settlement.get(&p.from_id), graph.node_of_settlement.get(&p.to_id))
-                {
-                    if land_seen.contains(&from) {
-                        continue;
-                    }
-                    let all = self.from(from, false);
-                    let end = best_end(&all, to);
-                    if end.cost.is_finite() && all.used_water[end.state] != 0 {
-                        land_seen.insert(from);
-                        land_needed.push(from);
-                    }
+                let all = self.from(from, false);
+                let end = best_end(&all, to);
+                if end.cost.is_finite() && all.used_water[end.state] != 0 {
+                    land_seen.insert(from);
+                    land_needed.push(from);
                 }
             }
-            self.precompute_batch(&land_needed, true);
         }
-        #[cfg(not(feature = "parallel"))]
-        {
-            let _ = (graph, pairs);
-        }
+        self.precompute_batch(&land_needed, true);
     }
 }
 
@@ -263,26 +245,23 @@ pub fn settlement_cost_matrices(
     paths.precompute_batch(&active_nodes, false);
 
     // Pre-identify every origin needing a land-only search and run those Dijkstras in parallel too.
-    #[cfg(feature = "parallel")]
-    {
-        let mut land_needed: Vec<usize> = Vec::new();
-        for (i, from) in nodes.iter().enumerate() {
-            let Some(from) = *from else { continue };
-            let all = paths.from(from, false);
-            for (j, to) in nodes.iter().enumerate() {
-                if i == j {
-                    continue;
-                }
-                let Some(to) = *to else { continue };
-                let end = best_end(&all, to);
-                if end.cost.is_finite() && all.used_water[end.state] != 0 {
-                    land_needed.push(from);
-                    break;
-                }
+    let mut land_needed: Vec<usize> = Vec::new();
+    for (i, from) in nodes.iter().enumerate() {
+        let Some(from) = *from else { continue };
+        let all = paths.from(from, false);
+        for (j, to) in nodes.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            let Some(to) = *to else { continue };
+            let end = best_end(&all, to);
+            if end.cost.is_finite() && all.used_water[end.state] != 0 {
+                land_needed.push(from);
+                break;
             }
         }
-        paths.precompute_batch(&land_needed, true);
     }
+    paths.precompute_batch(&land_needed, true);
 
     let mut goods = Vec::with_capacity(nodes.len());
     let mut market = Vec::with_capacity(nodes.len());

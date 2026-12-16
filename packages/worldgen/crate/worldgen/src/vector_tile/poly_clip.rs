@@ -4,7 +4,6 @@
 use super::voronoi_topo::Pt;
 use crate::core::geo::lon_lat_to_mercator_normalized;
 use crate::earcut::earcut_2d;
-#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 pub const VT_EXTENT: f64 = 4096.0;
@@ -106,7 +105,6 @@ fn pre_triangulate_one(raw: &StaticPolyRaw) -> Option<PreTriStaticPoly> {
 }
 
 pub fn pre_triangulate_static_polys(raws: &[StaticPolyRaw]) -> Vec<PreTriStaticPoly> {
-    #[cfg(feature = "parallel")]
     if raws.len() >= 4 {
         return raws.par_iter().filter_map(pre_triangulate_one).collect();
     }

@@ -47,7 +47,6 @@ struct StageBaseline {
 // silence a regression. The total ratchets (+2% allocs/bytes, +15% calibrated CPU units) are
 // intentionally tighter than the per-stage ceilings (+5% allocs/bytes, +35% CPU units) so small
 // papercuts across multiple stages cannot accumulate.
-#[cfg(feature = "parallel")]
 const BASELINES: &[StageBaseline] = &[
     StageBaseline { name: "mesh", allocs: 584_102, bytes: 70_073_459, units: 4.10 },
     StageBaseline { name: "topology", allocs: 21_314, bytes: 26_247_849, units: 7.45 },
@@ -62,33 +61,9 @@ const BASELINES: &[StageBaseline] = &[
     StageBaseline { name: "ystrip-50k", allocs: 0, bytes: 0, units: 0.45 },
 ];
 
-#[cfg(not(feature = "parallel"))]
-const BASELINES: &[StageBaseline] = &[
-    StageBaseline { name: "mesh", allocs: 584_102, bytes: 70_073_459, units: 4.10 },
-    StageBaseline { name: "topology", allocs: 21_314, bytes: 26_247_849, units: 7.45 },
-    StageBaseline { name: "climate-hydrology", allocs: 36_794, bytes: 152_573_947, units: 62.00 },
-    StageBaseline { name: "biomes", allocs: 4, bytes: 320_290, units: 0.08 },
-    StageBaseline { name: "settlements-polities", allocs: 31_171, bytes: 33_076_116, units: 4.68 },
-    StageBaseline { name: "routes-economies", allocs: 1_695_000, bytes: 770_000_000, units: 120.00 },
-    StageBaseline { name: "terrain-cache-init", allocs: 9_214, bytes: 7_622_960, units: 1.30 },
-    StageBaseline { name: "terrain-tiles-4x", allocs: 6_937, bytes: 13_415_808, units: 1.80 },
-    StageBaseline { name: "earcut-rivers", allocs: 359, bytes: 11_830_464, units: 5.80 },
-    StageBaseline { name: "nearest-cell-10k", allocs: 0, bytes: 0, units: 0.85 },
-    StageBaseline { name: "ystrip-50k", allocs: 0, bytes: 0, units: 0.45 },
-];
-
-#[cfg(feature = "parallel")]
 const BASE_TOTAL_ALLOCS: u64 = 2_445_000;
-#[cfg(not(feature = "parallel"))]
-const BASE_TOTAL_ALLOCS: u64 = 2_385_000;
-#[cfg(feature = "parallel")]
 const BASE_TOTAL_BYTES: u64 = 1_135_000_000;
-#[cfg(not(feature = "parallel"))]
-const BASE_TOTAL_BYTES: u64 = 1_085_000_000;
-#[cfg(feature = "parallel")]
 const BASE_TOTAL_UNITS: f64 = 165.0;
-#[cfg(not(feature = "parallel"))]
-const BASE_TOTAL_UNITS: f64 = 205.0;
 
 #[test]
 fn seed_2026_32k_anti_papercut_ratchet() {

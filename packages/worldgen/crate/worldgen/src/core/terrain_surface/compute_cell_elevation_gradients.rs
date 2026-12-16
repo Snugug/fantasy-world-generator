@@ -5,7 +5,6 @@
 
 use crate::core::WorldState;
 use fmg_js::jsb::Float32Array;
-#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 /// `{ gradLon, gradLat }` of `computeCellElevationGradients`.
@@ -102,28 +101,19 @@ pub fn compute_cell_elevation_gradients_with_elev(state: &WorldState, elev: &[f3
     let n = state.mesh.cell_count as usize;
     let mut grad_lon = Float32Array::zeros(n);
     let mut grad_lat = Float32Array::zeros(n);
-    #[cfg(feature = "parallel")]
-    {
-        grad_lon
-            .as_mut_slice()
-            .par_chunks_mut(2048)
-            .zip(grad_lat.as_mut_slice().par_chunks_mut(2048))
-            .enumerate()
-            .for_each(|(ci, (glon_c, glat_c))| {
-                let base = ci * 2048;
-                for off in 0..glon_c.len() {
-                    let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, base + off);
-                    glon_c[off] = gx;
-                    glat_c[off] = gy;
-                }
-            });
-    }
-    #[cfg(not(feature = "parallel"))]
-    for c in 0..n {
-        let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, c);
-        grad_lon[c] = gx;
-        grad_lat[c] = gy;
-    }
+    grad_lon
+        .as_mut_slice()
+        .par_chunks_mut(2048)
+        .zip(grad_lat.as_mut_slice().par_chunks_mut(2048))
+        .enumerate()
+        .for_each(|(ci, (glon_c, glat_c))| {
+            let base = ci * 2048;
+            for off in 0..glon_c.len() {
+                let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, base + off);
+                glon_c[off] = gx;
+                glat_c[off] = gy;
+            }
+        });
     CellElevationGradients { grad_lon, grad_lat }
 }
 

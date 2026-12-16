@@ -6,7 +6,6 @@ use crate::core::{LandRouteSurface, Route, RouteMedium};
 use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 
-#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 /// Travel speeds of the modes the planner reads, km/h (the core's defaults).
@@ -88,14 +87,6 @@ pub(crate) fn compute_road_hours(n: usize, idx: &FxHashMap<u32, usize>, base_rou
     if n == 0 {
         return h;
     }
-    #[cfg(feature = "parallel")]
     h.par_chunks_mut(n).enumerate().for_each_init(MinHeap::new, |heap, (s, row)| road_hours_from(&adj, s, row, heap));
-    #[cfg(not(feature = "parallel"))]
-    {
-        let mut heap = MinHeap::new();
-        for (s, row) in h.chunks_mut(n).enumerate() {
-            road_hours_from(&adj, s, row, &mut heap);
-        }
-    }
     h
 }

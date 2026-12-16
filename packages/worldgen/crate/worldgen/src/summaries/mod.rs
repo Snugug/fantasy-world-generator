@@ -26,16 +26,9 @@ fn flat_anchors(anchors: Vec<(u32, [f64; 2])>) -> Vec<f64> {
     anchors.into_iter().flat_map(|(id, [lon, lat])| [id as f64, lon, lat]).collect()
 }
 
-/// Runs `a` and `b`, at once when built with threads.
+/// Runs `a` and `b` at once.
 fn join<A: Send, B: Send>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B + Send) -> (A, B) {
-    #[cfg(feature = "parallel")]
-    {
-        rayon::join(a, b)
-    }
-    #[cfg(not(feature = "parallel"))]
-    {
-        (a(), b())
-    }
+    rayon::join(a, b)
 }
 
 /// Province label anchors, kept clear of the realm label and the province's towns.

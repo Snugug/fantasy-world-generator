@@ -9,7 +9,6 @@ use crate::core::{CultureStatus, Route, TransportTechParams, WorldState};
 use crate::gen::rail_economics::{tunnel_cap_meters, RAIL_ECONOMICS};
 use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
 use crate::gen::voronoi_geom::find_nearest_cell;
-#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -199,16 +198,12 @@ pub fn steps_too_steep_as_drawn_kept(tg: &TerrainGround, state: &WorldState, rou
         .iter()
         .map(|r| SteepKey { path: r.cell_path.to_vec(), coords: r.coordinates.iter().map(|x| x.to_bits()).collect(), tunnels: r.tunnel_spans.clone() })
         .collect();
-    #[allow(unused_mut)]
     let mut fresh: Vec<Option<Option<u32>>> = vec![None; routes.len()];
-    #[cfg(feature = "parallel")]
-    {
-        let missing: Vec<usize> = (0..routes.len()).filter(|&i| !kept.kept.contains_key(&keys[i])).collect();
-        if missing.len() >= 4 {
-            let _ = tg.get(state);
-            for (i, found) in missing.par_iter().map(|&i| (i, steep_step_of(tg, state, routes[i]))).collect::<Vec<_>>() {
-                fresh[i] = Some(found);
-            }
+    let missing: Vec<usize> = (0..routes.len()).filter(|&i| !kept.kept.contains_key(&keys[i])).collect();
+    if missing.len() >= 4 {
+        let _ = tg.get(state);
+        for (i, found) in missing.par_iter().map(|&i| (i, steep_step_of(tg, state, routes[i]))).collect::<Vec<_>>() {
+            fresh[i] = Some(found);
         }
     }
     let mut out = Vec::new();

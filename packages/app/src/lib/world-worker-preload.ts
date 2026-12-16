@@ -6,7 +6,7 @@ let preloadedWorker: WorkerLike | null = null;
 export function preloadWorldWorker(): void {
   if (preloadedWorker || typeof Worker === 'undefined') return;
   try {
-    preloadedWorker = new Worker(new URL('../worker/world.worker.ts', import.meta.url), { type: 'module' });
+    preloadedWorker = new Worker(new URL('../worker/world.worker.ts', import.meta.url), { type: 'module', name: 'world' });
   } catch {
     preloadedWorker = null;
   }
@@ -19,5 +19,5 @@ export function takeOrCreateWorldWorker(): WorkerLike {
     preloadedWorker = null;
     return w;
   }
-  return new Worker(new URL('../worker/world.worker.ts', import.meta.url), { type: 'module' });
+  return new Worker(new URL('../worker/world.worker.ts', import.meta.url), { type: 'module', name: 'world' });
 }

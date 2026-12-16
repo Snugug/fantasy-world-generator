@@ -9,12 +9,17 @@ const defaultMaxWorkers =
 
 export default defineConfig({
   resolve: {
-    alias: {
-      '@fantasy-maps/core': path.resolve(__dirname, 'packages/core/src/index.ts'),
-      '@fantasy-maps/worldgen': path.resolve(__dirname, 'packages/worldgen/src/index.ts'),
-      '@fantasy-maps/tiles': path.resolve(__dirname, 'packages/tiles/src/index.ts'),
-      '@fantasy-maps/renderer': path.resolve(__dirname, 'packages/renderer/src/index.ts'),
-    },
+    alias: [
+      { find: '@fantasy-maps/core', replacement: path.resolve(__dirname, 'packages/core/src/index.ts') },
+      { find: '@fantasy-maps/worldgen', replacement: path.resolve(__dirname, 'packages/worldgen/src/index.ts') },
+      { find: '@fantasy-maps/tiles', replacement: path.resolve(__dirname, 'packages/tiles/src/index.ts') },
+      { find: '@fantasy-maps/renderer', replacement: path.resolve(__dirname, 'packages/renderer/src/index.ts') },
+      // The generator's thread helper needs Web Workers, which Node lacks (see the stand-in).
+      {
+        find: /^\.\/snippets\/wasm-bindgen-rayon-[^/]+\/src\/workerHelpers\.js$/,
+        replacement: path.resolve(__dirname, 'packages/worldgen/test/rayon-workers-node.ts'),
+      },
+    ],
   },
   test: {
     include: ['packages/*/test/**/*.test.ts'],

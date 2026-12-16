@@ -4,6 +4,7 @@
 pub mod cache;
 pub mod escarpment;
 pub mod render;
+mod render_pixel;
 mod river_blend;
 mod river_line_mesh;
 pub mod river_line_tile;

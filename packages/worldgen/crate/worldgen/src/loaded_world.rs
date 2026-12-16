@@ -154,7 +154,6 @@ impl LoadedWorld {
             return;
         }
         let state = &self.state;
-        #[cfg(feature = "parallel")]
         let (t_new, (sv_new, (rw_new, rl_new))) = rayon::join(
             || need_terrain.then(|| crate::terrain_tile::TerrainTileCache::build(state)),
             || {
@@ -168,17 +167,6 @@ impl LoadedWorld {
                     },
                 )
             },
-        );
-        #[cfg(not(feature = "parallel"))]
-        let (t_new, (sv_new, (rw_new, rl_new))) = (
-            need_terrain.then(|| crate::terrain_tile::TerrainTileCache::build(state)),
-            (
-                need_static.then(|| crate::vector_tile::StaticVectorTileCache::build(state)),
-                (
-                    need_rw.then(|| crate::terrain_tile::pre_triangulate_rivers(state)),
-                    need_rl.then(|| crate::terrain_tile::preproject_river_lines(state)),
-                ),
-            ),
         );
         if let Some(v) = t_new {
             self.terrain_tile = Some(v);
@@ -207,7 +195,6 @@ impl LoadedWorld {
         let pre_tri_rivers = self.pre_tri_rivers.as_ref().unwrap();
         let pre_river_lines = self.pre_river_lines.as_ref().unwrap();
 
-        #[cfg(feature = "parallel")]
         let (terrain, (static_bytes, (rw_bytes, rl_bytes))) = rayon::join(
             || crate::terrain_tile::build_terrain_field_tile(state, terrain_cache, z, x, y),
             || {
@@ -221,17 +208,6 @@ impl LoadedWorld {
                     },
                 )
             },
-        );
-        #[cfg(not(feature = "parallel"))]
-        let (terrain, (static_bytes, (rw_bytes, rl_bytes))) = (
-            crate::terrain_tile::build_terrain_field_tile(state, terrain_cache, z, x, y),
-            (
-                static_cache.compile_tile_binary(z, x, y),
-                (
-                    crate::terrain_tile::compile_river_water_tile_binary(pre_tri_rivers, z, x, y),
-                    crate::terrain_tile::compile_river_lines_tile_binary(pre_river_lines, z, x, y),
-                ),
-            ),
         );
 
         let total_bytes = 16 + terrain.len() * 4 + static_bytes.len() + rw_bytes.len() + rl_bytes.len();
