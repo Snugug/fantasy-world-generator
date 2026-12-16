@@ -3,6 +3,7 @@
 
 use super::voronoi_topo::Pt;
 use crate::core::geo::lon_lat_to_mercator_normalized;
+use super::tri_grid::TriangleGrid;
 use crate::polygon_fill::fill_triangles;
 use rayon::prelude::*;
 
@@ -19,79 +20,56 @@ pub struct StaticPolyRaw {
     pub rings: Vec<Vec<Pt>>,
 }
 
-pub struct PreTriStaticPoly {
-    pub fid: f32,
-    pub cat: f32,
-    pub scalar_a: f32,
-    pub scalar_b: f32,
-    pub min_nx: f64,
-    pub min_ny: f64,
-    pub max_nx: f64,
-    pub max_ny: f64,
-    /// Flat triangle vertices in normalized Mercator `[x0, y0, x1, y1, x2, y2, ...]`.
-    pub tris: Vec<f64>,
+/// The attributes every vertex of a polygon carries: `[fid, cat, scalar_a, scalar_b]`.
+type PolyAttrs = [f32; 4];
+
+/// One static polygon layer, triangulated once in normalized Mercator: every triangle, the polygon
+/// it belongs to, and a grid over them so a tile visits only the triangles near it.
+pub struct StaticPolyLayer {
+    tris: Vec<[[f64; 2]; 3]>,
+    /// Per triangle, its polygon's index in `attrs`.
+    owner: Vec<u32>,
+    attrs: Vec<PolyAttrs>,
+    grid: TriangleGrid,
 }
 
-/// A polygon's rings in normalized Mercator, as `fill_triangles` takes them, and the outer ring's
-/// box `[min_x, min_y, max_x, max_y]`.
-struct ProjectedRings {
-    pts: Vec<[f64; 2]>,
-    ring_starts: Vec<usize>,
-    bbox: [f64; 4],
-}
-
-/// `raw`'s rings in normalized Mercator; `None` without a ring of three points.
-fn project_rings(raw: &StaticPolyRaw) -> Option<ProjectedRings> {
+/// `raw`'s rings in normalized Mercator and where each ring after the first starts; `None` without
+/// a ring of three points.
+fn project_rings(raw: &StaticPolyRaw) -> Option<(Vec<[f64; 2]>, Vec<usize>)> {
     let total_pts: usize = raw.rings.iter().map(Vec::len).sum();
     let mut pts: Vec<[f64; 2]> = Vec::with_capacity(total_pts);
     let mut ring_starts = Vec::with_capacity(raw.rings.len().saturating_sub(1));
-    let mut bbox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-    for (ri, ring) in raw.rings.iter().enumerate() {
-        if ring.len() < 3 {
-            continue;
-        }
+    for ring in raw.rings.iter().filter(|r| r.len() >= 3) {
         if !pts.is_empty() {
             ring_starts.push(pts.len());
         }
-        for pt in ring {
-            let p = lon_lat_to_mercator_normalized(pt[0], pt[1]);
-            if ri == 0 {
-                bbox = [bbox[0].min(p[0]), bbox[1].min(p[1]), bbox[2].max(p[0]), bbox[3].max(p[1])];
-            }
-            pts.push(p);
-        }
+        pts.extend(ring.iter().map(|pt| lon_lat_to_mercator_normalized(pt[0], pt[1])));
     }
-    (pts.len() >= 3 && bbox[0].is_finite()).then_some(ProjectedRings { pts, ring_starts, bbox })
+    (pts.len() >= 3).then_some((pts, ring_starts))
 }
 
-fn pre_triangulate_one(raw: &StaticPolyRaw) -> Option<PreTriStaticPoly> {
-    let ProjectedRings { pts, ring_starts, bbox: [min_nx, min_ny, max_nx, max_ny] } = project_rings(raw)?;
-    let tris: Vec<f64> = fill_triangles(&pts, &ring_starts)
-        .into_iter()
-        .flat_map(|t| t.map(|i| pts[i as usize]))
-        .flatten()
-        .collect();
-    if tris.is_empty() {
-        return None;
-    }
-    Some(PreTriStaticPoly {
-        fid: raw.fid,
-        cat: raw.cat,
-        scalar_a: raw.scalar_a,
-        scalar_b: raw.scalar_b,
-        min_nx,
-        min_ny,
-        max_nx,
-        max_ny,
-        tris,
-    })
+/// `raw`'s attributes and fill triangles; `None` when it has no area.
+fn pre_triangulate_one(raw: &StaticPolyRaw) -> Option<(PolyAttrs, Vec<[[f64; 2]; 3]>)> {
+    let (pts, ring_starts) = project_rings(raw)?;
+    let tris: Vec<[[f64; 2]; 3]> = fill_triangles(&pts, &ring_starts).into_iter().map(|t| t.map(|i| pts[i as usize])).collect();
+    (!tris.is_empty()).then_some(([raw.fid, raw.cat, raw.scalar_a, raw.scalar_b], tris))
 }
 
-pub fn pre_triangulate_static_polys(raws: &[StaticPolyRaw]) -> Vec<PreTriStaticPoly> {
-    if raws.len() >= 4 {
-        return raws.par_iter().filter_map(pre_triangulate_one).collect();
+pub fn pre_triangulate_static_polys(raws: &[StaticPolyRaw]) -> StaticPolyLayer {
+    let polys: Vec<(PolyAttrs, Vec<[[f64; 2]; 3]>)> = if raws.len() >= 4 {
+        raws.par_iter().filter_map(pre_triangulate_one).collect()
+    } else {
+        raws.iter().filter_map(pre_triangulate_one).collect()
+    };
+    let total = polys.iter().map(|p| p.1.len()).sum();
+    let (mut tris, mut owner, mut attrs) = (Vec::with_capacity(total), Vec::with_capacity(total), Vec::with_capacity(polys.len()));
+    for (k, (poly_attrs, poly_tris)) in polys.into_iter().enumerate() {
+        owner.extend(std::iter::repeat_n(k as u32, poly_tris.len()));
+        tris.extend(poly_tris);
+        attrs.push(poly_attrs);
     }
-    raws.iter().filter_map(pre_triangulate_one).collect()
+    let grid = TriangleGrid::build(&tris);
+    StaticPolyLayer { tris, owner, attrs, grid }
 }
 
 #[inline]
@@ -153,23 +131,22 @@ pub struct PolyGpuAcc {
 
 impl PolyGpuAcc {
     #[inline]
-    #[allow(clippy::too_many_arguments)]
-    fn push_tri(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, fid: f32, cat: f32, sa: f32, sb: f32) {
-        if (((x1 - x0) as f64) * ((y2 - y0) as f64) - ((x2 - x0) as f64) * ((y1 - y0) as f64)).abs() <= 1e-5 {
+    fn push_tri(&mut self, tri: [[f64; 2]; 3], [fid, cat, sa, sb]: PolyAttrs) {
+        let [a, b, c] = tri.map(|p| p.map(|v| v as f32));
+        let area2 = (b[0] - a[0]) as f64 * (c[1] - a[1]) as f64 - (c[0] - a[0]) as f64 * (b[1] - a[1]) as f64;
+        if area2.abs() <= 1e-5 {
             return;
         }
         let base = self.v_count;
-        self.verts.extend_from_slice(&[
-            x0, y0, fid, cat, sa, sb,
-            x1, y1, fid, cat, sa, sb,
-            x2, y2, fid, cat, sa, sb,
-        ]);
+        for p in [a, b, c] {
+            self.verts.extend_from_slice(&[p[0], p[1], fid, cat, sa, sb]);
+        }
         self.v_count += 3;
         self.indices.extend_from_slice(&[base, base + 1, base + 2]);
     }
 
     #[inline]
-    fn push_fan(&mut self, pts: &[[f64; 2]; 8], n: usize, fid: f32, cat: f32, sa: f32, sb: f32) {
+    fn push_fan(&mut self, pts: &[[f64; 2]; 8], n: usize, [fid, cat, sa, sb]: PolyAttrs) {
         let base = self.v_count;
         let v_start = self.verts.len();
         for pt in &pts[..n] {
@@ -197,54 +174,32 @@ impl PolyGpuAcc {
     }
 }
 
-pub fn clip_static_polys_for_tile(polys: &[PreTriStaticPoly], z: u32, x: u32, y: u32) -> PolyGpuAcc {
+/// The triangles of `layer` inside tile `(z, x, y)` (with its buffer), in tile units, clipped to it.
+pub fn clip_static_polys_for_tile(layer: &StaticPolyLayer, z: u32, x: u32, y: u32) -> PolyGpuAcc {
     let scale = (1u64 << z.min(30)) as f64;
-    let tx = x as f64;
-    let ty = y as f64;
-    let tile_min_nx = (tx + VT_CLIP_MIN / VT_EXTENT) / scale;
-    let tile_max_nx = (tx + VT_CLIP_MAX / VT_EXTENT) / scale;
-    let tile_min_ny = (ty + VT_CLIP_MIN / VT_EXTENT) / scale;
-    let tile_max_ny = (ty + VT_CLIP_MAX / VT_EXTENT) / scale;
-
+    let (tx, ty) = (x as f64, y as f64);
+    let lo = [(tx + VT_CLIP_MIN / VT_EXTENT) / scale, (ty + VT_CLIP_MIN / VT_EXTENT) / scale];
+    let hi = [(tx + VT_CLIP_MAX / VT_EXTENT) / scale, (ty + VT_CLIP_MAX / VT_EXTENT) / scale];
+    let to_tile = |p: [f64; 2]| [(p[0] * scale - tx) * VT_EXTENT, (p[1] * scale - ty) * VT_EXTENT];
     let mut acc = PolyGpuAcc::default();
     let mut clipped = [[0.0_f64; 2]; 8];
-
-    for pre in polys {
-        if pre.max_nx < tile_min_nx
-            || pre.min_nx > tile_max_nx
-            || pre.max_ny < tile_min_ny
-            || pre.min_ny > tile_max_ny
-        {
-            continue;
+    layer.grid.for_each_near(lo, hi, |t| {
+        let tri = layer.tris[t].map(to_tile);
+        let attrs = layer.attrs[layer.owner[t] as usize];
+        let (min_x, max_x) = (tri[0][0].min(tri[1][0]).min(tri[2][0]), tri[0][0].max(tri[1][0]).max(tri[2][0]));
+        let (min_y, max_y) = (tri[0][1].min(tri[1][1]).min(tri[2][1]), tri[0][1].max(tri[1][1]).max(tri[2][1]));
+        if max_x < VT_CLIP_MIN || min_x > VT_CLIP_MAX || max_y < VT_CLIP_MIN || min_y > VT_CLIP_MAX {
+            return;
         }
-        let t = &pre.tris;
-        let mut i = 0usize;
-        while i + 5 < t.len() {
-            let x0 = (t[i] * scale - tx) * VT_EXTENT;
-            let y0 = (t[i + 1] * scale - ty) * VT_EXTENT;
-            let x1 = (t[i + 2] * scale - tx) * VT_EXTENT;
-            let y1 = (t[i + 3] * scale - ty) * VT_EXTENT;
-            let x2 = (t[i + 4] * scale - tx) * VT_EXTENT;
-            let y2 = (t[i + 5] * scale - ty) * VT_EXTENT;
-            let max_x = x0.max(x1).max(x2);
-            let min_x = x0.min(x1).min(x2);
-            let max_y = y0.max(y1).max(y2);
-            let min_y = y0.min(y1).min(y2);
-            if max_x >= VT_CLIP_MIN && min_x <= VT_CLIP_MAX && max_y >= VT_CLIP_MIN && min_y <= VT_CLIP_MAX {
-                if min_x >= VT_CLIP_MIN && max_x <= VT_CLIP_MAX && min_y >= VT_CLIP_MIN && max_y <= VT_CLIP_MAX {
-                    acc.push_tri(
-                        x0 as f32, y0 as f32, x1 as f32, y1 as f32, x2 as f32, y2 as f32,
-                        pre.fid, pre.cat, pre.scalar_a, pre.scalar_b,
-                    );
-                } else {
-                    let n = clip_tri_2d(x0, y0, x1, y1, x2, y2, &mut clipped);
-                    if n >= 3 {
-                        acc.push_fan(&clipped, n, pre.fid, pre.cat, pre.scalar_a, pre.scalar_b);
-                    }
-                }
+        if min_x >= VT_CLIP_MIN && max_x <= VT_CLIP_MAX && min_y >= VT_CLIP_MIN && max_y <= VT_CLIP_MAX {
+            acc.push_tri(tri, attrs);
+        } else {
+            let [[x0, y0], [x1, y1], [x2, y2]] = tri;
+            let n = clip_tri_2d(x0, y0, x1, y1, x2, y2, &mut clipped);
+            if n >= 3 {
+                acc.push_fan(&clipped, n, attrs);
             }
-            i += 6;
         }
-    }
+    });
     acc
 }

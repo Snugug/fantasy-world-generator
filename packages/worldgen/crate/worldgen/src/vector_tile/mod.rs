@@ -12,22 +12,23 @@ mod line_clip;
 mod poly_clip;
 mod region_graph;
 mod ring_group;
+mod tri_grid;
 mod voronoi_topo;
 
 use crate::core::{derive_seed, GeoBounds, WaterbodyKind, WorldState};
 use coastlines::{build_clipped_coastlines, StaticLineRaw};
 use line_clip::{compile_static_lines_for_tile, preproject_static_lines, PreprojectedStaticLine};
-use poly_clip::{clip_static_polys_for_tile, pre_triangulate_static_polys, PreTriStaticPoly, StaticPolyRaw};
+use poly_clip::{clip_static_polys_for_tile, pre_triangulate_static_polys, StaticPolyLayer, StaticPolyRaw};
 use region_graph::extract_smoothed_region_graph;
 use ring_group::group_rings_into_polygons;
 use voronoi_topo::{build_voronoi_topology, get_lake_fill_owner, VoronoiTopology};
 
 pub struct StaticVectorTileCache {
-    pub map_ocean: Vec<PreTriStaticPoly>,
-    pub landmass: Vec<PreTriStaticPoly>,
-    pub lakes: Vec<PreTriStaticPoly>,
-    pub biomes: Vec<PreTriStaticPoly>,
-    pub polities: Vec<PreTriStaticPoly>,
+    pub map_ocean: StaticPolyLayer,
+    pub landmass: StaticPolyLayer,
+    pub lakes: StaticPolyLayer,
+    pub biomes: StaticPolyLayer,
+    pub polities: StaticPolyLayer,
     pub coastlines: Vec<PreprojectedStaticLine>,
     pub borders: Vec<PreprojectedStaticLine>,
     pub map_frame: Vec<PreprojectedStaticLine>,
@@ -81,7 +82,7 @@ impl BiomeClimate {
 }
 
 /// The `biomes` layer: smoothed biome regions, each with its biome's mean rain and temperature.
-fn biome_layer(state: &WorldState, topo: &VoronoiTopology, fill_owner: &[i32], climate: &BiomeClimate, seed: u32) -> Vec<PreTriStaticPoly> {
+fn biome_layer(state: &WorldState, topo: &VoronoiTopology, fill_owner: &[i32], climate: &BiomeClimate, seed: u32) -> StaticPolyLayer {
     let cells = &state.cells;
     let region_of = |c: usize| {
         let src = fill_owner[c];
@@ -108,7 +109,7 @@ fn polity_layers(
     topo: &VoronoiTopology,
     fill_owner: &[i32],
     seed: u32,
-) -> (Vec<PreTriStaticPoly>, Vec<PreprojectedStaticLine>) {
+) -> (StaticPolyLayer, Vec<PreprojectedStaticLine>) {
     let cells = &state.cells;
     let region_of = |c: usize| {
         let src = fill_owner[c];
@@ -163,7 +164,7 @@ fn lake_polys(state: &WorldState) -> Vec<StaticPolyRaw> {
 }
 
 /// The `landmass` and `lakes` layers and the `coastlines` lines.
-fn land_lake_coast_layers(state: &WorldState) -> (Vec<PreTriStaticPoly>, Vec<PreTriStaticPoly>, Vec<PreprojectedStaticLine>) {
+fn land_lake_coast_layers(state: &WorldState) -> (StaticPolyLayer, StaticPolyLayer, Vec<PreprojectedStaticLine>) {
     let land_raw: Vec<StaticPolyRaw> = group_rings_into_polygons(&state.landmass_polygons)
         .into_iter()
         .enumerate()
