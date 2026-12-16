@@ -9,7 +9,7 @@ use crate::core::{Settlement, WorldState};
 use crate::core::geo::haversine_meters;
 use crate::gen::road_graph::is_ocean_cell;
 use crate::gen::spline::Point2D;
-use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge, SharedVoronoiEdge};
+use crate::gen::voronoi_geom::{get_shared_voronoi_edge, SharedVoronoiEdge};
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -109,7 +109,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
                     if !is_point_in_drawn_ocean(state, cand, ranked_adj[0].oc) {
                         continue;
                     }
-                    let oc_at_cand = find_nearest_cell(mesh, cand[0], cand[1], ranked_adj[0].oc as f64);
+                    let oc_at_cand = mesh.nearest_cell(cand[0], cand[1], ranked_adj[0].oc);
                     let mut valid: Vec<usize> = Vec::new();
                     for r in &ranked_adj {
                         if can_reach_ocean_cell(cand, r.oc, r.edge.as_ref(), Some([dx, dy])) {

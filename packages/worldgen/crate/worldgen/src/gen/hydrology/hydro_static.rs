@@ -5,7 +5,6 @@ use super::water_boundary_index::WaterBoundaryIndex;
 use super::water_boundary_queries::build_near_ocean_mask;
 use crate::core::{derive_seed, WorldState};
 use crate::gen::noise::{create_noise_2d, Noise2D};
-use crate::gen::voronoi_geom::find_nearest_cell_in;
 
 /// Immutable spatial & noise indices shared across all `HydroSurface` views of a world.
 pub struct HydroStaticData {
@@ -55,7 +54,7 @@ impl HydroStaticData {
     #[inline]
     pub fn nearest_cell_seeded(&self, state: &WorldState, lon: f64, lat: f64, last_c: usize) -> usize {
         let hint = if last_c != usize::MAX { last_c } else { 0 };
-        find_nearest_cell_in(state.mesh.sites(), &state.mesh, lon, lat, hint as f64)
+        state.mesh.nearest_cell(lon, lat, hint)
     }
 }
 

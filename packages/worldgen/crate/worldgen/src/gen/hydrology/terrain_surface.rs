@@ -7,7 +7,6 @@ use crate::core::terrain_surface::ground_candidates_of::smooth_ground_elevation;
 use crate::core::WorldState;
 use crate::gen::spline::Point2D;
 use crate::gen::terrain_ground::{ground_elevation_at, ground_sampler, TerrainGround};
-use crate::gen::voronoi_geom::find_nearest_cell_in;
 use rayon::prelude::*;
 use std::ops::Deref;
 
@@ -123,7 +122,7 @@ impl<'a> HydroSurface<'a> {
 
     #[inline]
     pub fn nearest_cell(&self, lon: f64, lat: f64, hint: usize) -> usize {
-        find_nearest_cell_in(self.state.mesh.sites(), &self.state.mesh, lon, lat, hint as f64)
+        self.state.mesh.nearest_cell(lon, lat, hint)
     }
 
     /// Continuous depression-filled potential in meters with a tiny topological rank tie-breaker

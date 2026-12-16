@@ -137,9 +137,9 @@ impl CellSpatialGrid {
 /// (nor ties within 1e-14). Otherwise the bucket holding the point moves the search next to it,
 /// a walk to nearer neighbours finishes it, and a scan of the buckets within the walk's distance
 /// confirms it.
-pub fn find_nearest_cell_in(grid: &CellSpatialGrid, mesh: &MeshGraph, lon: f64, lat: f64, hint_cell: f64) -> usize {
+pub fn find_nearest_cell_in(grid: &CellSpatialGrid, mesh: &MeshGraph, lon: f64, lat: f64, hint_cell: usize) -> usize {
     let n = mesh.cell_count as usize;
-    let start = f64::max(0.0, f64::min((n - 1) as f64, hint_cell)) as usize;
+    let start = hint_cell.min(n - 1);
     let mut best = Best { cell: start, d2: f64::INFINITY };
     best.offer(mesh, start, lon, lat);
     if grid.settles(&best) {

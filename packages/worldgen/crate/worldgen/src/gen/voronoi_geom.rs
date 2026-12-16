@@ -1,6 +1,5 @@
 //! Port of packages/generator/src/voronoi-geom.ts.
 
-pub use crate::core::find_nearest_cell_in;
 use crate::core::MeshGraph;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,27 +47,8 @@ pub fn get_shared_voronoi_edge(mesh: &MeshGraph, cell_a: usize, cell_b: usize) -
     Some(SharedVoronoiEdge { v0: [x0, y0], v1: [x1, y1], midpoint: [(x0 + x1) * 0.5, (y0 + y1) * 0.5] })
 }
 
-/// Exact 2D Euclidean `(lon, lat)` nearest-site lookup (`hintCell` defaults to 0 in the TS).
+/// [`MeshGraph::nearest_cell`] with the hint cell given as a float, as the rail planner and the
+/// terrain tiles pass it (a negative or NaN hint starts at cell 0).
 pub fn find_nearest_cell(mesh: &MeshGraph, lon: f64, lat: f64, hint_cell: f64) -> usize {
-    if mesh.cell_count == 0 {
-        return 0;
-    }
-    find_nearest_cell_in(mesh.sites(), mesh, lon, lat, hint_cell)
-}
-
-/// [`find_nearest_cell`] for many lookups on one mesh.
-pub struct NearestCellIndex<'m> {
-    mesh: &'m MeshGraph,
-}
-
-impl<'m> NearestCellIndex<'m> {
-    pub fn new(mesh: &'m MeshGraph) -> NearestCellIndex<'m> {
-        NearestCellIndex { mesh }
-    }
-
-    /// `findNearestCell(mesh, lon, lat, hintCell)`.
-    #[inline]
-    pub fn find(&self, lon: f64, lat: f64, hint_cell: f64) -> usize {
-        find_nearest_cell(self.mesh, lon, lat, hint_cell)
-    }
+    mesh.nearest_cell(lon, lat, hint_cell as usize)
 }

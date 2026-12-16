@@ -6,7 +6,6 @@ use crate::gen::languages::resolve_culture_language_namebase;
 use crate::gen::naming::{
     generate_markov_word, generate_polity_name::to_roman, generate_river_name, generate_volcano_name, NameSet,
 };
-use crate::gen::voronoi_geom::find_nearest_cell;
 use rustc_hash::FxHashMap;
 
 pub(crate) fn assign_river_waterfall_and_volcano_names(
@@ -25,21 +24,11 @@ pub(crate) fn assign_river_waterfall_and_volcano_names(
         }
         let len = river.coordinates.len();
         let sample_idx = if len >= 4 { len - 4 } else { 0 };
-        let river_cell = find_nearest_cell(
-            &state.mesh,
-            river.coordinates[sample_idx] as f64,
-            river.coordinates[sample_idx + 1] as f64,
-            0.0,
-        );
+        let river_cell = state.mesh.nearest_cell(river.coordinates[sample_idx] as f64, river.coordinates[sample_idx + 1] as f64, 0);
         let mut culture_id = state.cells.culture_id[river_cell] as u32;
         if culture_id == 0 {
             let mid_idx = (len / 4) * 2;
-            let mid_cell = find_nearest_cell(
-                &state.mesh,
-                river.coordinates[mid_idx] as f64,
-                river.coordinates[mid_idx + 1] as f64,
-                river_cell as f64,
-            );
+            let mid_cell = state.mesh.nearest_cell(river.coordinates[mid_idx] as f64, river.coordinates[mid_idx + 1] as f64, river_cell);
             culture_id = state.cells.culture_id[mid_cell] as u32;
         }
         if culture_id == 0 {

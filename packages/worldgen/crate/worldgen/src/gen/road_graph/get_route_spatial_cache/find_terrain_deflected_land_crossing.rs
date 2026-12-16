@@ -4,7 +4,7 @@ use crate::core::WorldState;
 use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use crate::gen::spline::Point2D;
-use crate::gen::voronoi_geom::{get_shared_voronoi_edge, NearestCellIndex};
+use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 
@@ -36,15 +36,15 @@ fn segment_stays_dry_land_uncached(state: &WorldState, p0: Point2D, p1: Point2D,
     if lake_idx.segment_crosses_any_lake([x0, y0], [x1, y1]) {
         return false;
     }
-    let nearest = NearestCellIndex::new(&state.mesh);
+    let mesh = &state.mesh;
     // Fast path: if both endpoints fall in deep-dry cells that are identical or 1-ring neighbors,
     // every Voronoi cell along the segment is guaranteed dry land (skips 27 redundant nearest walks).
     let spatial = super::get_route_spatial_cache(state);
-    let c0 = nearest.find(x0, y0, hint_cell as f64);
+    let c0 = mesh.nearest_cell(x0, y0, hint_cell);
     if !is_dry_land_cell(state, c0) {
         return false;
     }
-    let c1 = nearest.find(x1, y1, c0 as f64);
+    let c1 = mesh.nearest_cell(x1, y1, c0);
     if !is_dry_land_cell(state, c1) {
         return false;
     }
@@ -64,16 +64,15 @@ fn segment_stays_dry_land_uncached(state: &WorldState, p0: Point2D, p1: Point2D,
         let t = s as f64 / 16.0;
         let lon = (x0 + (x1 - x0) * t) as f32 as f64;
         let lat = (y0 + (y1 - y0) * t) as f32 as f64;
-        hint = nearest.find(lon, lat, hint as f64);
+        hint = mesh.nearest_cell(lon, lat, hint);
         if !is_dry_land_cell(state, hint) {
             return false;
         }
         if s == 4 || s == 8 || s == 12 {
-            let h = hint as f64;
-            if !is_dry_land_cell(state, nearest.find(lon + eps, lat, h))
-                || !is_dry_land_cell(state, nearest.find(lon - eps, lat, h))
-                || !is_dry_land_cell(state, nearest.find(lon, lat + eps, h))
-                || !is_dry_land_cell(state, nearest.find(lon, lat - eps, h))
+            if !is_dry_land_cell(state, mesh.nearest_cell(lon + eps, lat, hint))
+                || !is_dry_land_cell(state, mesh.nearest_cell(lon - eps, lat, hint))
+                || !is_dry_land_cell(state, mesh.nearest_cell(lon, lat + eps, hint))
+                || !is_dry_land_cell(state, mesh.nearest_cell(lon, lat - eps, hint))
             {
                 return false;
             }

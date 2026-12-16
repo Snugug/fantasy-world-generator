@@ -1,6 +1,6 @@
 //! Port of packages/core/src/world-state/create-default-generation-params.ts.
 
-use super::cell_spatial_grid::CellSpatialGrid;
+use super::cell_spatial_grid::{find_nearest_cell_in, CellSpatialGrid};
 use super::compute_world_bounds::{WorldGenerationOverrides, WorldGenerationParams};
 pub use super::rail_service_types::RailService;
 use super::template_map_width::default_map_width_km_for_template;
@@ -69,6 +69,15 @@ impl MeshGraph {
     #[inline]
     pub fn sites(&self) -> &CellSpatialGrid {
         self.sites.get_or_init(|| CellSpatialGrid::build(self))
+    }
+
+    /// The cell whose site is nearest (lon, lat) in plain degrees, ties to the lower cell id; `hint`
+    /// (any cell, ideally one near the point) only makes the search faster. Cell 0 on an empty mesh.
+    pub fn nearest_cell(&self, lon: f64, lat: f64, hint: usize) -> usize {
+        if self.cell_count == 0 {
+            return 0;
+        }
+        find_nearest_cell_in(self.sites(), self, lon, lat, hint)
     }
 
     /// Drops the site index after `cell_lon`/`cell_lat` changed.
