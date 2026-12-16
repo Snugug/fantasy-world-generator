@@ -19,11 +19,6 @@ pub struct PlanCrowding {
 }
 
 impl<'a> Plan<'a> {
-    /// `planCrowding(worldPart, economyPart, callsPart, corridorPart, routeLinePart)`.
-    pub fn plan_crowding(&mut self) {
-        self.crowding = PlanCrowding::default();
-    }
-
     /// `sideBySideOk(path, links)`: no two stretches out of one station run to places within sideBySideDeg of each other.
     /// `links: None` is the TS default `railLinks(splitAtStations(path))`.
     pub fn side_by_side_ok(&mut self, path: &[u32], links: Option<&RailLinks>) -> bool {

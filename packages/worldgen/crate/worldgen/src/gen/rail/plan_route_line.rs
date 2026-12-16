@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/rail/plan-route-line.ts.
-//!
 //! A whole line routed through its calls, leg by leg, and laid.
 
 use crate::core::Settlement;
@@ -7,12 +5,13 @@ use crate::core::geo::haversine_meters;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::is_calling_place;
 use crate::gen::rail::plan_legs::LegQuery;
-use crate::gen::rail::plan_memo::{LegMemoEntry, Mask, LEG_MEMO_PER_KEY};
+use crate::gen::rail::plan_memo::{LegMemoEntry, LegMemoKey, Mask, LEG_MEMO_PER_KEY};
 use crate::gen::rail::report::RailLineKind;
-use crate::gen::rail::rules::{RAIL_PLAN_RULES, STATION_START_COS_TIERS};
+use crate::gen::rail::rules::RAIL_PLAN_RULES;
 use fmg_js::{JsMap, JsSet};
+use std::rc::Rc;
 
-/// An entry of `linePaths`. `uid` stands for the object's identity (sets of lines hold uids).
+/// A line laid by the plan. `uid` names the line (sets of lines hold uids).
 #[derive(Clone, Debug)]
 pub struct LinePath {
     pub uid: u32,
@@ -24,14 +23,14 @@ pub struct LinePath {
     pub origin_ends: Option<String>,
 }
 
-/// An entry of `crossingTangent`'s lists.
+/// The way a line's track leaves a station it crosses, toward neighbouring station cell `far`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CrossingTangent {
     pub far: u32,
     pub dir: [f64; 2],
 }
 
-/// `opts` of `routeLine`.
+/// What `route_line` may be told: other goals for its end, calls it must keep, places to keep clear of.
 #[derive(Default, Clone, Copy)]
 pub struct RouteLineOpts<'o> {
     pub end_goals: Option<&'o JsMap<u32, f64>>,
@@ -39,14 +38,14 @@ pub struct RouteLineOpts<'o> {
     pub clear: Option<&'o [u32]>,
 }
 
-/// `{ path, why }` of `routeLine` (`path: null` when the line could not be laid).
+/// A routed line's path (None when it could not be laid), and why not.
 #[derive(Clone, Debug, Default)]
 pub struct RouteLineResult {
     pub path: Option<Vec<u32>>,
     pub why: String,
 }
 
-/// `planRouteLine`'s part.
+/// The lines routed so far.
 #[derive(Default)]
 pub struct PlanRouteLine {
     /// Stations a line crosses across their axis: the way its track to each neighbouring station (by cell) leaves.
@@ -56,21 +55,14 @@ pub struct PlanRouteLine {
     pub(crate) forbid_scratch: Vec<u8>,
 }
 
-/// `ellipseLatClear(reach)`: degrees of latitude beyond which a cell is farther than `reach` metres from a place.
+/// Degrees of latitude beyond which a cell is farther than `reach` metres from a place.
 #[inline]
 pub fn ellipse_lat_clear(reach: f64, r: f64) -> f64 {
     (reach / r) * (180.0 / std::f64::consts::PI) * 1.001 + 1e-9
 }
 
 impl<'a> Plan<'a> {
-    /// `planRouteLine(args, reportPart, worldPart, economyPart, callsPart, legsPart, legSearchPart)`.
-    pub fn plan_route_line(&mut self) {
-        // New track may carry on from a station's track at up to the open-country limit, at a cost.
-        self.world.rail_graph.start_cos = STATION_START_COS_TIERS[1];
-        self.route_line = PlanRouteLine::default();
-    }
-
-    /// `linePaths.push({ path, kind, trunk, land, seat?, originEnds? })`; the new line's uid.
+    /// Adds a line to the lines routed; its uid.
     pub fn push_line_path(&mut self, path: Vec<u32>, kind: RailLineKind, trunk: bool, land: i32, seat: Option<u32>, origin_ends: Option<String>) -> u32 {
         let uid = self.route_line.next_uid;
         self.route_line.next_uid += 1;
@@ -78,62 +70,29 @@ impl<'a> Plan<'a> {
         uid
     }
 
-    /// `searchLeg(q)`: cheapest leg within the rules; a search an earlier plan made over the same track and ground is read back.
+    /// The cheapest leg within the rules; a search an earlier plan made over the same track and ground is read back.
     pub fn search_leg(&mut self, q: &LegQuery<'_>) -> Option<Vec<u32>> {
-        let norm_bits = |x: f64| if x == 0.0 { 0.0_f64.to_bits() } else { x.to_bits() };
-        let goals_key = if q.goals.len() == 1 {
-            let (&c, &e) = q.goals.iter().next().unwrap();
-            super::plan_memo::GoalsKey::One(c, norm_bits(e))
-        } else {
-            super::plan_memo::GoalsKey::Many(q.goals.iter().map(|(&c, &e)| (c, norm_bits(e))).collect())
-        };
-        let key = super::plan_memo::LegMemoKey {
-            from: q.from,
-            after: q.after,
-            land: q.land,
-            max_states_bits: norm_bits(q.max_states.unwrap_or(0.0)),
-            start_cos_bits: norm_bits(self.world.rail_graph.start_cos),
-            junctions_allowed: self.legs.junctions_allowed,
-            in_dir_bits: q.in_dir.map(|d| [norm_bits(d[0]), norm_bits(d[1])]),
-            goals: goals_key,
-        };
-        {
-            let Plan { args, legs, world, .. } = self;
-            let memo = &mut args.memo;
-            let round = memo.round;
-            if let Some(list) = memo.legs.get_mut(&key) {
-                for i in (0..list.len()).rev() {
-                    let e = &mut list[i];
-                    legs.sign_leg(&world.rail_graph, q, &e.cells, &e.buckets);
-                    if legs.leg_sig_a != e.sig_a || legs.leg_sig_b != e.sig_b {
-                        continue;
-                    }
-                    e.round = round;
-                    if e.out.is_none() {
-                        legs.leg_stats = e.stats.clone();
-                    }
-                    return e.out.clone();
-                }
+        let key = LegMemoKey::new(q, self.world.rail_graph.start_cos, self.legs.junctions_allowed);
+        let Plan { args, legs, world, .. } = self;
+        let round = args.memo.round;
+        // The newest kept search whose reading of the track still holds.
+        let kept = args.memo.legs.get_mut(&key).and_then(|list| list.iter_mut().rev().find(|e| legs.sign_leg(&world.rail_graph, q, &e.cells, &e.buckets) == (e.sig_a, e.sig_b)));
+        if let Some(e) = kept {
+            e.round = round;
+            if e.out.is_none() {
+                legs.leg_stats = e.stats.clone();
             }
+            return e.out.clone();
         }
-        self.legs.leg_touched = Vec::new();
+        self.legs.touched = Vec::new();
         self.world.rail_graph.record_buckets(Some(Vec::new()));
         let out = self.search_leg_anew(q);
         let buckets = self.world.rail_graph.buckets_read.take().unwrap_or_default();
         self.world.rail_graph.record_buckets(None);
-        let cells = std::mem::take(&mut self.legs.leg_touched);
-        let mut entry = LegMemoEntry {
-            cells,
-            buckets,
-            sig_a: 0,
-            sig_b: 0,
-            out: out.clone(),
-            stats: if out.is_none() { self.legs.leg_stats.clone() } else { String::new() },
-            round: self.args.memo.round,
-        };
-        self.legs.sign_leg(&self.world.rail_graph, q, &entry.cells, &entry.buckets);
-        entry.sig_a = self.legs.leg_sig_a;
-        entry.sig_b = self.legs.leg_sig_b;
+        let cells = std::mem::take(&mut self.legs.touched);
+        let (sig_a, sig_b) = self.legs.sign_leg(&self.world.rail_graph, q, &cells, &buckets);
+        let stats = if out.is_none() { self.legs.leg_stats.clone() } else { String::new() };
+        let entry = LegMemoEntry { cells, buckets, sig_a, sig_b, out: out.clone(), stats, round };
         let list = self.args.memo.legs.entry(key).or_default();
         list.push(entry);
         if list.len() > LEG_MEMO_PER_KEY {
@@ -142,12 +101,13 @@ impl<'a> Plan<'a> {
         out
     }
 
-    /// `stopsOn(path)`: settlements a path passes through (its stations), in order.
+    /// The settlements a path passes through (its stations), in order.
     pub fn stops_on(&self, path: &[u32]) -> Vec<&'a Settlement> {
         path.iter().filter_map(|c| self.world.settlement_by_cell.get(c).copied()).collect()
     }
 
-    /// `routeLine(stopsIn, band, opts)`: a line through `stops` leg by leg as one alignment.
+    /// A line through `stops_in` leg by leg as one alignment; where it fails while villages are
+    /// passed as a last resort, tried again passing each village it had to keep clear of.
     pub fn route_line(&mut self, stops_in: &[&'a Settlement], band: Option<Mask>, opts: &RouteLineOpts<'_>) -> RouteLineResult {
         let base: Option<JsSet<u32>> =
             if self.legs.villages_passed_as_last_resort && !self.legs.villages_to_pass.is_empty() { Some(self.legs.villages_to_pass.clone()) } else { None };
@@ -173,7 +133,7 @@ impl<'a> Plan<'a> {
         first
     }
 
-    /// The forbidden cells of routeLineOnce's `keepClear()`.
+    /// Forbids the cells near each place `cleared`, and the cells of the places passed by.
     pub(super) fn keep_clear(&mut self, forbid: &mut [u8], cleared: &JsSet<u32>, pass_by: Option<&JsSet<u32>>) {
         for &id in cleared {
             let s = self.world.settlement_by_id[&id];
@@ -218,5 +178,16 @@ impl<'a> Plan<'a> {
         mask[a.cell_id as usize] = 1;
         mask[b.cell_id as usize] = 1;
         mask
+    }
+
+    /// The ellipse of `a`–`b` (1.3 times their distance, or 1.37 when `wide`), kept in the memo.
+    pub(super) fn kept_ellipse(&mut self, a: &Settlement, b: &Settlement, wide: bool) -> Mask {
+        let key = (a.id, b.id, wide);
+        if let Some(m) = self.args.memo.ellipse.get(&key) {
+            return m.clone();
+        }
+        let m: Mask = Rc::new(self.ellipse_mask(a, b, if wide { 1.37 } else { 1.3 }));
+        self.args.memo.ellipse.insert(key, m.clone());
+        m
     }
 }

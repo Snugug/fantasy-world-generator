@@ -26,8 +26,8 @@ impl<'a> Plan<'a> {
         if tr.is_empty() {
             return true;
         }
-        let o = self.dir_of(st, *tr.iter().next().unwrap());
-        let through = |c: u32| -> f64 { -dot(self.dir_of(st, c), o) };
+        let o = self.world.dir_of(st, *tr.iter().next().unwrap());
+        let through = |c: u32| -> f64 { -dot(self.world.dir_of(st, c), o) };
         through(nb) >= f64::min(cos_sq, f64::max(*COS_MAX_STATION, through(was)))
     }
 
@@ -100,9 +100,9 @@ impl<'a> Plan<'a> {
                     let mut k = 1;
                     while k < line.len() && ok {
                         let he = self.world.half_edge_of(line[k - 1], line[k]);
-                        if he < 0
+                        if he.is_none()
                             || (k < line.len() - 1 && used.contains(&line[k]))
-                            || !self.sq_step_ok(given, st, watch, search, g, line[k - 1], line[k], he as u32)
+                            || !self.sq_step_ok(given, st, watch, search, g, line[k - 1], line[k], he.unwrap())
                         {
                             ok = false;
                         }
@@ -131,13 +131,13 @@ impl<'a> Plan<'a> {
                     };
                     if let Some(prev) = prev {
                         let lim = if i == 0 { *COS_MAX_STATION } else { *COS_MAX_RUNNING };
-                        if prev >= 0 && dot(self.dir_of(prev as u32, r[i]), self.dir_of(r[i], line[1])) < lim {
+                        if prev >= 0 && dot(self.world.dir_of(prev as u32, r[i]), self.world.dir_of(r[i], line[1])) < lim {
                             continue;
                         }
                     }
                     let after: i64 = if jj == r.len() - 1 { watch.next_after as i64 } else { r[jj + 1] as i64 };
                     let lim = if jj == r.len() - 1 { *COS_MAX_STATION } else { *COS_MAX_RUNNING };
-                    if after >= 0 && dot(self.dir_of(line[line.len() - 2], r[jj]), self.dir_of(r[jj], after as u32)) < lim {
+                    if after >= 0 && dot(self.world.dir_of(line[line.len() - 2], r[jj]), self.world.dir_of(r[jj], after as u32)) < lim {
                         continue;
                     }
                     tight.extend_from_slice(&line[1..]);

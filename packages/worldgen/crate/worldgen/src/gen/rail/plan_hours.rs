@@ -310,7 +310,7 @@ impl<'a> Plan<'a> {
                 stops.push(self.world.settlement_by_cell[&seg[0]].id);
             }
             stops.push(self.world.settlement_by_cell[&seg[seg.len() - 1]].id);
-            hours.push(self.path_meters(seg) / 1000.0 / SPEED_RAIL + STOP_HOURS);
+            hours.push(self.world.path_meters(seg) / 1000.0 / SPEED_RAIL + STOP_HOURS);
         }
         LegHours { stops, hours }
     }

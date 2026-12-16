@@ -5,7 +5,7 @@ use super::drawn_steps::twin_half_edge;
 use super::generate_args::GenerateRailArgs;
 use super::lay_layers::LaidGround;
 use super::plan::{plan_engineered_rail_routes, RailReports};
-use super::plan_memo::{create_rail_plan_memo, PairProfiles, RailPlanMemo};
+use super::plan_memo::{PairProfiles, RailPlanMemo};
 use super::report::BarredLine;
 use super::rules::{SpurStep, DENSITY_KM, DENSITY_LIMIT, RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};
 use crate::core::{Route, RouteMedium, Settlement, WorldState};
@@ -114,7 +114,7 @@ pub fn replan_state<'a>(args: &GenerateRailArgs<'a>) -> ReplanState<'a> {
     let land_of = compute_dry_land_components(state);
     let exporters = bulk_exporter_ids(state, &land_of);
     let borders = bordering_by_land(state, &land_of);
-    let mut memo = create_rail_plan_memo();
+    let mut memo = RailPlanMemo::default();
     memo.services_on_ask = Some(true);
     let by_id: FxHashMap<u32, &'a Settlement> = args.ordered_settlements.iter().map(|&x| (x.id, x)).collect();
     let ports: JsSet<u32> = args

@@ -9,13 +9,6 @@ use crate::math::dot;
 use crate::gen::rail::plan_straighten::{all_distinct, SQUARE_DEG};
 use crate::gen::rail::rules::DEG_TO_RAD;
 use crate::gen::rail::square_segment_args::SquareSegmentArgs;
-use std::marker::PhantomData;
-
-/// planSquareEnds has no state of its own.
-#[derive(Default)]
-pub struct PlanSquareEnds<'a> {
-    _p: PhantomData<&'a ()>,
-}
 
 /// What squaring one line reads at its stations (`squareLine`'s result).
 pub struct SquareLine<'p> {
@@ -39,14 +32,14 @@ impl SquareLine<'_> {
         if g.node_neighbors.get(&st).map_or(0, |s| s.len()) == 0 {
             return true;
         }
-        let d = p.dir_of(st, nb);
+        let d = p.world.dir_of(st, nb);
         (d[0] * axis[0] + d[1] * axis[1]).abs() >= self.cos_sq
     }
 
     /// `drawnEnd(st, sight)`: the end of station `st` a stretch heading for `sight` is drawn leaving by.
     pub fn drawn_end(&self, p: &Plan<'_>, g: &PlanarRailGraphState<'_>, st: u32, sight: u32) -> i32 {
         let Some(axis) = g.station_axis.get(&st) else { return 0 };
-        let d = p.dir_of(st, sight);
+        let d = p.world.dir_of(st, sight);
         let along = d[0] * axis[0] + d[1] * axis[1];
         if along.abs() >= 0.5 {
             return if along >= 0.0 { 1 } else { -1 };
@@ -55,7 +48,7 @@ impl SquareLine<'_> {
         let mut best_cos = f64::NEG_INFINITY;
         if let Some(tracks) = g.node_neighbors.get(&st) {
             for &t in tracks.iter() {
-                let c = -dot(d, p.dir_of(st, t));
+                let c = -dot(d, p.world.dir_of(st, t));
                 if c > best_cos {
                     best_cos = c;
                     partner = t as i64;
@@ -85,8 +78,8 @@ impl SquareLine<'_> {
                 if cells.is_empty() {
                     continue;
                 }
-                let sight = cells.iter().copied().find(|&c| p.cell_meters(st, c) >= 30_000.0).unwrap_or(cells[cells.len() - 1]);
-                let d = p.dir_of(st, sight);
+                let sight = cells.iter().copied().find(|&c| p.world.cell_meters(st, c) >= 30_000.0).unwrap_or(cells[cells.len() - 1]);
+                let d = p.world.dir_of(st, sight);
                 if (d[0] * axis[0] + d[1] * axis[1]).abs() < 0.5 {
                     return true;
                 }
@@ -107,7 +100,7 @@ impl SquareLine<'_> {
                 let mut cur = t;
                 let mut sight: i64 = -1;
                 for _k in 0..64 {
-                    if sight < 0 && p.cell_meters(st, cur) >= 15_000.0 {
+                    if sight < 0 && p.world.cell_meters(st, cur) >= 15_000.0 {
                         sight = cur as i64;
                     }
                     if p.world.settlement_cells.contains(&cur) {
@@ -138,8 +131,8 @@ impl SquareLine<'_> {
         if sp < 0 {
             return true;
         }
-        let mine = cells_out.iter().copied().find(|&c| p.cell_meters(st, c) >= 15_000.0).unwrap_or(cells_out[cells_out.len() - 1]);
-        dot(p.dir_of(st, mine), p.dir_of(st, sp as u32)) <= self.spur_way_on_cos
+        let mine = cells_out.iter().copied().find(|&c| p.world.cell_meters(st, c) >= 15_000.0).unwrap_or(cells_out[cells_out.len() - 1]);
+        dot(p.world.dir_of(st, mine), p.world.dir_of(st, sp as u32)) <= self.spur_way_on_cos
     }
 
     /// `squareSameEnd(st, nb, end)`.
@@ -172,7 +165,7 @@ impl SquareLine<'_> {
         } else {
             -1
         };
-        o < 0 || -dot(p.dir_of(st, nb), p.dir_of(st, o as u32)) >= self.own_through_cos
+        o < 0 || -dot(p.world.dir_of(st, nb), p.world.dir_of(st, o as u32)) >= self.own_through_cos
     }
 
     /// `twoTrack(st) ? throughOwn(st, nb, other) : squareAt(st, nb)`: the end test the segment uses.
@@ -186,11 +179,6 @@ impl SquareLine<'_> {
 }
 
 impl<'a> Plan<'a> {
-    /// `planSquareEnds(...)`: nothing kept.
-    pub fn plan_square_ends(&mut self) {
-        self.square_ends = PlanSquareEnds::default();
-    }
-
     /// `squareLine(...)`.
     pub fn square_line<'p>(&self, path: &'p [u32], own_line: Option<usize>) -> SquareLine<'p> {
         SquareLine {

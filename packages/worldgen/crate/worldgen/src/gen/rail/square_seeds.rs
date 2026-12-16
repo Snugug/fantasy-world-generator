@@ -92,7 +92,7 @@ impl<'a> Plan<'a> {
     pub fn sq_carries_through(&self, g: &PlanarRailGraphState<'a>, st: u32, t: u32) -> bool {
         if let Some(tracks) = g.node_neighbors.get(&st) {
             for &o in tracks.iter() {
-                if o != t && dot(self.dir_of(t, st), self.dir_of(st, o)) >= *COS_MAX_STATION {
+                if o != t && dot(self.world.dir_of(t, st), self.world.dir_of(st, o)) >= *COS_MAX_STATION {
                     return true;
                 }
             }
@@ -103,7 +103,7 @@ impl<'a> Plan<'a> {
     /// `throughOn(st, t, before)`: a train through `st` can run onto its track to `t`.
     pub fn sq_through_on(&self, g: &PlanarRailGraphState<'a>, st: u32, t: u32, before: i32) -> bool {
         if before >= 0 {
-            return dot(self.dir_of(before as u32, st), self.dir_of(st, t)) >= *COS_MAX_STATION;
+            return dot(self.world.dir_of(before as u32, st), self.world.dir_of(st, t)) >= *COS_MAX_STATION;
         }
         let side = g.side_of(st, t);
         if let Some(tracks) = g.node_neighbors.get(&st) {
@@ -111,7 +111,7 @@ impl<'a> Plan<'a> {
                 if o == t || (side != 0 && g.side_of(st, o) == side) {
                     continue;
                 }
-                if -dot(self.dir_of(st, o), self.dir_of(st, t)) >= g.start_cos {
+                if -dot(self.world.dir_of(st, o), self.world.dir_of(st, t)) >= g.start_cos {
                     return true;
                 }
             }
@@ -146,7 +146,7 @@ impl<'a> Plan<'a> {
             if w == b || (skip_a && w == a) || !self.sq_step_ok(given, st, watch, search, g, j, w, he) {
                 continue;
             }
-            let cos = dot(tdir, self.dir_of(j, w));
+            let cos = dot(tdir, self.world.dir_of(j, w));
             if cos < *COS_MAX_STATION {
                 continue;
             }
@@ -155,7 +155,7 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let turn = f64::acos(f64::max(-1.0, f64::min(1.0, cos)));
-            let g0 = shared_cost + c0 + turn * turn * TURN_COST_PER_RAD2 * self.cell_meters(j, w);
+            let g0 = shared_cost + c0 + turn * turn * TURN_COST_PER_RAD2 * self.world.cell_meters(j, w);
             let hu = he as usize;
             if self.straighten.sq_stamp[hu] == gen && self.straighten.sq_g[hu] <= g0 {
                 continue;
@@ -164,7 +164,7 @@ impl<'a> Plan<'a> {
             self.straighten.sq_g[hu] = g0;
             self.straighten.sq_prev[hu] = -1;
             sq_prefix.insert(he, prefix.to_vec());
-            search.heap.push(he, g0 + self.cell_meters(w, b));
+            search.heap.push(he, g0 + self.world.cell_meters(w, b));
         }
     }
 
@@ -209,8 +209,8 @@ impl<'a> Plan<'a> {
             let mut prev = a;
             for k in 0..along.len() {
                 let j = along[k];
-                shared += self.cell_meters(prev, j);
-                let tdir = self.dir_of(prev, j);
+                shared += self.world.cell_meters(prev, j);
+                let tdir = self.world.dir_of(prev, j);
                 prev = j;
                 let mut prefix: Vec<u32> = vec![a];
                 prefix.extend_from_slice(&along[..k + 1]);
@@ -233,7 +233,7 @@ impl<'a> Plan<'a> {
                     let idx = inward.iter().position(|&c| c == j).map_or(-1i64, |i| i as i64);
                     // (`inward.slice(0, idx + 1)`: idx is found, j is on it.)
                     let pre0: Vec<u32> = inward[..(idx + 1) as usize].to_vec();
-                    let tdir = self.dir_of(pre0[pre0.len() - 2], j);
+                    let tdir = self.world.dir_of(pre0[pre0.len() - 2], j);
                     let shared = len_of(self, &pre0);
                     self.sq_end_zone_around(search, j);
                     self.sq_seed_from(given, st, watch, search, g, &mut sq_prefix, j, tdir, shared * RUN_ON_SHARED_SHARE, true, &pre0);
@@ -267,7 +267,7 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let skip = if watch.next_after >= 0 {
-                dot(self.dir_of(t, b), self.dir_of(b, watch.next_after as u32)) < *COS_MAX_STATION
+                dot(self.world.dir_of(t, b), self.world.dir_of(b, watch.next_after as u32)) < *COS_MAX_STATION
             } else {
                 !self.sq_through_on(g, b, t, -1)
             };
@@ -282,11 +282,11 @@ impl<'a> Plan<'a> {
             let mut prev = b;
             for k in 0..along.len() {
                 let j = along[k];
-                shared += self.cell_meters(prev, j);
+                shared += self.world.cell_meters(prev, j);
                 prev = j;
                 let mut suffix: Vec<u32> = along[..k].iter().rev().copied().collect();
                 suffix.push(b);
-                let onward = self.dir_of(j, suffix[0]);
+                let onward = self.world.dir_of(j, suffix[0]);
                 sq_goal.entry(j).or_default().push(SqGoal {
                     suffix,
                     extra: shared * JUNCTION_SHARED_COST_SHARE,
@@ -313,7 +313,7 @@ impl<'a> Plan<'a> {
                     let mut whole: Vec<u32> = vec![j];
                     whole.extend_from_slice(&suffix);
                     let extra = len_of(self, &whole) * RUN_ON_SHARED_SHARE;
-                    let onward = self.dir_of(j, suffix[0]);
+                    let onward = self.world.dir_of(j, suffix[0]);
                     sq_goal.entry(j).or_default().push(SqGoal { suffix, extra, onward, merge_cos: *COS_MAX_STATION });
                 }
             }

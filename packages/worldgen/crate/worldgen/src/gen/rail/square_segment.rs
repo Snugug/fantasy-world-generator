@@ -42,7 +42,7 @@ pub struct SquareWatch<'a> {
 pub(crate) fn len_of(plan: &Plan<'_>, p: &[u32]) -> f64 {
     let mut m = 0.0;
     for k in 1..p.len() {
-        m += plan.cell_meters(p[k - 1], p[k]);
+        m += plan.world.cell_meters(p[k - 1], p[k]);
     }
     m
 }
@@ -82,7 +82,7 @@ impl<'a> Plan<'a> {
         let r = self.square_path(given, &st, &watch, &search, &seeds, &run, g).r;
         // No wandering: a stretch is no longer than 1.35 times the straight line between its
         // stations, unless the way it replaces was longer still.
-        let straight_m = self.cell_meters(r[0], r[r.len() - 1]);
+        let straight_m = self.world.cell_meters(r[0], r[r.len() - 1]);
         let runs_on = r[0] != st.seg[0] || r[r.len() - 1] != st.seg[n];
         // Re-routed only to keep off a river (its ends were square), it stays about as long as it was.
         let for_river_only = line.end_fits(self, g, a, st.seg[1], st.into_a) && line.end_fits(self, g, b, st.seg[n - 1], st.after_b);
@@ -113,7 +113,7 @@ impl<'a> Plan<'a> {
         let sb = self.world.settlement_by_cell[&r[r.len() - 1]].id;
         let key = format!("{}:{}", sa.min(sb), sa.max(sb));
         let why = if for_river_only { "laid again to keep off a river" } else { "laid again to meet its stations along their axes" };
-        self.report.report.not_straight.get_or_insert_with(JsObject::new).insert(&key, why.to_string());
+        self.report.not_straight.get_or_insert_with(JsObject::new).insert(&key, why.to_string());
     }
 
     /// `squareStretch(given)`.
@@ -150,7 +150,7 @@ impl<'a> Plan<'a> {
         let next_after = if si + 1 < segs.len() { segs[si + 1][1] as i32 } else { -1 };
         // The end of a station a stretch leaves by is the side it heads for some way out (as drawn).
         let sight_of = |p: &Plan<'_>, st: u32, cells: &[u32]| -> u32 {
-            cells.iter().copied().find(|&c| p.cell_meters(st, c) >= 30_000.0).unwrap_or(cells[cells.len() - 1])
+            cells.iter().copied().find(|&c| p.world.cell_meters(st, c) >= 30_000.0).unwrap_or(cells[cells.len() - 1])
         };
         let was_a = {
             let s = sight_of(self, a, &seg[1..]);
@@ -161,7 +161,7 @@ impl<'a> Plan<'a> {
             let s = sight_of(self, b, &back);
             line.drawn_end(self, g, b, s)
         };
-        let reach_km = self.cell_meters(a, b) / 1000.0 + RAIL_PLAN_RULES.major_call_km + self.calls.cell_km;
+        let reach_km = self.world.cell_meters(a, b) / 1000.0 + RAIL_PLAN_RULES.major_call_km + self.calls.cell_km;
         let watch = self.watch_of(seg, line.land, reach_km);
         let old_cost = self.way_ground_cost(seg, 0, n) + self.river_cost(seg, 0, n);
         SquareWatch { into_start, next_after, own, was_a, was_b, watch, old_cost }

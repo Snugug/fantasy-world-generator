@@ -17,8 +17,8 @@ impl<'a> Plan<'a> {
             let at = si[si.len() - 1];
             let in_first = si[si.len() - 2];
             let out_first = segs[i + 1][1];
-            let back = self.dir_of(at, in_first);
-            let on = self.dir_of(at, out_first);
+            let back = self.world.dir_of(at, in_first);
+            let on = self.world.dir_of(at, out_first);
             let s_in = g.side_of(at, in_first);
             let s_out = g.side_of(at, out_first);
             if (s_in != 0 && s_out != 0 && s_in == s_out) || dot(back, on) > 0.0 {
@@ -99,11 +99,11 @@ impl<'a> Plan<'a> {
             if c == last {
                 continue;
             }
-            if self.world.half_edge_of(last, c) < 0 {
+            if !self.world.is_neighbour(last, c) {
                 return None;
             }
             // Drop any grazing corner cell when the previous and next cells are already direct neighbors.
-            if out.len() >= 2 && self.world.half_edge_of(out[out.len() - 2], c) >= 0 {
+            if out.len() >= 2 && self.world.is_neighbour(out[out.len() - 2], c) {
                 out.pop();
             }
             out.push(c);

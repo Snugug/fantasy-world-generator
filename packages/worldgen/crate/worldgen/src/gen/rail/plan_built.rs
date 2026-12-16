@@ -80,7 +80,7 @@ impl<'a> Plan<'a> {
         let built_items: Vec<Vec<u32>> = self.route_line.line_paths.iter().map(|l| l.path.clone()).collect();
         self.report_lines();
         for (&land, &km) in &self.corridor.km_on_land {
-            self.report.report.charged_km.insert_num(land as f64, km);
+            self.report.charged_km.insert_num(land as f64, km);
         }
         let mut built_graph = self.built_graph_of(&built_items);
         let through_axis = self.through_axes(&built_items);
@@ -154,8 +154,8 @@ impl<'a> Plan<'a> {
     fn report_lines(&mut self) {
         for l in &self.route_line.line_paths {
             let ids: Vec<u32> = l.path.iter().filter_map(|c| self.world.settlement_by_cell.get(c).map(|s| s.id)).collect();
-            let km = self.path_meters(&l.path) / 1000.0;
-            let report = &mut self.report.report;
+            let km = self.world.path_meters(&l.path) / 1000.0;
+            let report = &mut self.report;
             if l.kind == RailLineKind::Bulk {
                 report.bulk_station_ids.push(ids[0]);
                 report.bulk_station_ids.push(ids[ids.len() - 1]);
@@ -209,9 +209,9 @@ impl<'a> Plan<'a> {
                     let way_at = |k: usize| if back { p[i - 1 - k] } else { p[i + 1 + k] };
                     let far = (0..way_len)
                         .map(way_at)
-                        .find(|&c| self.world.settlement_cells.contains(&c) || self.cell_meters(st, c) >= THROUGH_SIGHT_M)
+                        .find(|&c| self.world.settlement_cells.contains(&c) || self.world.cell_meters(st, c) >= THROUGH_SIGHT_M)
                         .unwrap_or_else(|| way_at(way_len - 1));
-                    sights.entry(st).or_default().push(self.dir_of(st, far));
+                    sights.entry(st).or_default().push(self.world.dir_of(st, far));
                 }
             }
         }

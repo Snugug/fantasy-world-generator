@@ -75,7 +75,7 @@ impl<'a> Plan<'a> {
                 if u == v {
                     continue;
                 }
-                let m = self.path_meters(seg);
+                let m = self.world.path_meters(seg);
                 st.adj.entry(u).or_default().push((v, m, seg[seg.len() - 2]));
                 st.adj.entry(v).or_default().push((u, m, seg[1]));
                 st.first_out.insert((u, v), seg[1]);
@@ -99,10 +99,10 @@ impl<'a> Plan<'a> {
             if s.seen[&(u, in_cell)] < mu || mu > rules.far_km * 1000.0 * rules.far_detour {
                 continue;
             }
-            let back = self.dir_of(u, in_cell);
+            let back = self.world.dir_of(u, in_cell);
             for &(v, m, in_v) in st.adj.get(&u).into_iter().flatten() {
                 let first = st.first_out[&(u, v)];
-                if first == in_cell || (!self.is_interchange_cell(u) && dot(back, self.dir_of(u, first)) > 0.0) {
+                if first == in_cell || (!self.is_interchange_cell(u) && dot(back, self.world.dir_of(u, first)) > 0.0) {
                     continue;
                 }
                 s.push(v, in_v, mu + m);
@@ -117,7 +117,7 @@ impl<'a> Plan<'a> {
         let cone_cos = f64::cos((rules.stop_short_cone_deg * PI) / 180.0);
         let me = self.world.settlement_by_cell[&c];
         let tracks: &[(u32, f64, u32)] = st.adj.get(&c).map_or(&[], |v| v.as_slice());
-        let ahead = if tracks.len() == 1 { Some(self.dir_of(tracks[0].2, c)) } else { None };
+        let ahead = if tracks.len() == 1 { Some(self.world.dir_of(tracks[0].2, c)) } else { None };
         for &o in st.adj.keys() {
             if o == c || !is_calling_place(self.world.settlement_by_cell[&o]) {
                 continue;
@@ -129,7 +129,7 @@ impl<'a> Plan<'a> {
                 continue;
             }
             out.insert(JourneyFault::FarRound(c.min(o), c.max(o)));
-            if ahead.is_some_and(|ahead| dot(ahead, self.dir_of(c, o)) >= cone_cos) {
+            if ahead.is_some_and(|ahead| dot(ahead, self.world.dir_of(c, o)) >= cone_cos) {
                 out.insert(JourneyFault::StopsShort(c, o));
             }
         }
