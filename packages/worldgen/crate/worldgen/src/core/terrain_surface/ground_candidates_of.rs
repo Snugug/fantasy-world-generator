@@ -1,9 +1,9 @@
 //! Port of packages/core/src/terrain-surface/ground-candidates-of.ts.
 //!
-//! Optimized Rust/WASM representation: 32-byte aligned `GroundCand` entries (preserving exact
-//! BFS summation order for bit-identical `f64` accumulation) plus a `land_mode` classification
-//! (`0 = all_ocean`, `1 = all_positive_inland`, `2 = coastal_mixed`) that skips coastal-shelf
-//! blending for ~85% of cells with mathematically identical output.
+//! Each cell's candidates are 32-byte `GroundCand` entries sorted by `slack`, so an evaluation
+//! stops at the first candidate whose reach disk cannot hold the point, plus a `land_mode`
+//! classification (`0 = all_ocean`, `1 = all_positive_inland`, `2 = coastal_mixed`) that skips
+//! coastal-shelf blending for ~85% of cells with mathematically identical output.
 
 use super::compute_cell_elevation_gradients::{smoothstep01, GroundField, GROUND_CANDIDATE_RINGS};
 pub use super::ground_refresh::{compute_ground_field, compute_ground_field_with_elev, refresh_ground_for_dirty_cells};
@@ -25,7 +25,7 @@ pub struct GroundCand {
     pub id: u32,
 }
 
-/// For a nearest cell, the cells searched around it in exact BFS summation order.
+/// For a nearest cell, the cells searched around it, by ascending `slack`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GroundCandidates {
     pub entries: Vec<GroundCand>,
@@ -124,6 +124,9 @@ fn build_ground_candidates(state: &WorldState, field: &GroundField, nearest_cell
             id: c_u32,
         });
     }
+    // A point at distance `d` from the nearest site lies outside the reach disk of every
+    // candidate with `slack > d`: sorted by slack, an evaluation stops at the first such one.
+    entries.sort_unstable_by(|a, b| a.slack.total_cmp(&b.slack).then(a.id.cmp(&b.id)));
     let land_mode = classify_land_mode(&entries);
     GroundCandidates { entries, land_mode }
 }
@@ -147,7 +150,7 @@ pub fn ground_candidates_of_with_elev<'t>(
     table[nearest_cell as usize].get_or_init(|| build_ground_candidates(state, field, nearest_cell, elev))
 }
 
-/// Exact subset of `candidates` whose reach disks intersect the box, preserving `slack` order.
+/// Exact subset of `candidates` whose reach disks intersect the box, keeping their `slack` order.
 pub fn filter_ground_candidates_for_box(
     cands: &GroundCandidates,
     min_lon: f64,
@@ -196,7 +199,7 @@ pub fn smooth_ground_elevation_with_candidates(
         let mut h_sum = 0.0_f64;
         for c in entries {
             if c.slack as f64 > near_d {
-                continue;
+                break;
             }
             let dx = lon - c.cx as f64;
             let dy = lat - c.cy as f64;
@@ -226,7 +229,7 @@ pub fn smooth_ground_elevation_with_candidates(
     let mut land_h = 0.0_f64;
     for c in entries {
         if c.slack as f64 > near_d {
-            continue;
+            break;
         }
         let dx = lon - c.cx as f64;
         let dy = lat - c.cy as f64;
