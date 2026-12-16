@@ -304,18 +304,17 @@ impl<'a> Replan<'a> {
     /// The ends of a main or bulk line whose drawn geometry breaks rule `kind` (a far-round
     /// detour, an unfixable stop-short end, an idle stretch of `idle_stretches`, a winding
     /// stretch, crowding, a seat passed over) and whose removal breaks no rule anew, if any.
-    pub fn bad_main_line(&mut self, routes: &[Route], kind: MainLineCheck, idle_stretches: Option<&DrawnFaults>) -> Option<BadMainLine> {
+    pub fn bad_main_line(&mut self, routes: &[&Route], kind: MainLineCheck, idle_stretches: Option<&DrawnFaults>) -> Option<BadMainLine> {
         let (state, pinned, ordered) = (self.args.state, self.args.existing_pinned_rail_routes, self.args.ordered_settlements);
         let rep = self.reports.report.as_ref()?;
-        let rs: Vec<&Route> = routes.iter().collect();
-        let passed_seats: FxHashSet<u32> = seats_passed_over(pinned, &rs, &self.state, ordered).into_iter().collect();
+        let passed_seats: FxHashSet<u32> = seats_passed_over(pinned, routes, &self.state, ordered).into_iter().collect();
         let mut ml = MainLines {
             state,
             pinned,
             ordered,
             st: &mut self.state,
             rep,
-            all: pinned.iter().chain(routes.iter()).collect(),
+            all: pinned.iter().chain(routes.iter().copied()).collect(),
             seat_track: if kind == MainLineCheck::Crowded { seat_track(rep) } else { FxHashSet::default() },
             bulk_line: FxHashSet::default(),
             lines_on: FxHashMap::default(),
@@ -334,6 +333,34 @@ impl<'a> Replan<'a> {
             _ => None,
         }
     }
+}
+
+impl Replan<'_> {
+    /// Leaves out every main or bulk line that breaks rule `kind`, each found on the network
+    /// `left` without the lines left out before it (so a later one is judged with the earlier
+    /// ones gone, and none is left out for a fault an earlier one fixed); logged under `check`.
+    /// Whether any was.
+    pub fn bar_main_lines(&mut self, left: &mut Vec<&Route>, kind: MainLineCheck, idle: Option<&DrawnFaults>, check: &str) -> bool {
+        let mut any = false;
+        while let Some(line) = self.bad_main_line(left, kind, idle) {
+            let own = self.reports.report.as_ref().map(|rep| own_stretches(rep, &line.ends)).unwrap_or_default();
+            left.retain(|r| !own.contains(&route_pair(r)));
+            self.state.bar_main_line(line, check);
+            any = true;
+        }
+        any
+    }
+}
+
+/// The stretches of the main or bulk lines with ends among `ends` that no other line runs over.
+fn own_stretches(rep: &RailPlanReport, ends: &[(u32, u32)]) -> FxHashSet<(u32, u32)> {
+    let on = lines_on(rep.lines.iter().map(|l| l.station_ids.as_slice()));
+    let main = |l: &&super::report::ReportLine| (l.kind == RailLineKind::Main || l.kind == RailLineKind::Bulk) && l.station_ids.len() >= 2;
+    let barred = |l: &&super::report::ReportLine| {
+        let ids = &l.station_ids;
+        ends.contains(&pair_key_of(ids[0], ids[ids.len() - 1])) || l.origin_ends.is_some_and(|o| ends.contains(&o))
+    };
+    rep.lines.iter().filter(main).filter(barred).flat_map(|l| station_pairs(&l.station_ids)).filter(|k| on.get(k).copied().unwrap_or(0) <= 1).collect()
 }
 
 /// Whether `f` is a stop-short end a second try was already made for (run on, or barred to it).

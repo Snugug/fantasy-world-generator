@@ -148,9 +148,11 @@ impl<'a> Replan<'a> {
     }
 
     fn bar_idle_main(&mut self, out: &[Route], idle: &DrawnFaults) -> bool {
-        let Some(line) = self.bad_main_line(out, MainLineCheck::Idle, Some(idle)) else { return false };
+        let mut left: Vec<&Route> = out.iter().collect();
+        if !self.bar_main_lines(&mut left, MainLineCheck::Idle, Some(idle), IDLE) {
+            return false;
+        }
         self.state.idle_rounds += 1;
-        self.state.bar_main_line(line, IDLE);
         true
     }
 }

@@ -4,7 +4,7 @@
 use super::drawn_steps::{steps_too_steep_as_drawn_kept, steps_tunnelled_over_cap};
 use super::plan_world::pair_key_of;
 use super::drawn_readings::DrawnFault;
-use super::replan_checks::{seats_passed_over, unreachable_end, HomeBad};
+use super::replan_checks::{route_pair, seats_passed_over, unreachable_end, HomeBad};
 use super::replan_main_lines::{held_end, BadMainLine, MainLineCheck};
 use super::replan_state::{LateBan, Replan, ReplanState};
 use super::report::BarredLine;
@@ -178,18 +178,26 @@ impl<'a> Replan<'a> {
         true
     }
 
-    /// A station crowded on the drawn track: a line whose track crowds it, and without which every
-    /// one of its stations keeps rail, is not laid.
+    /// Stations crowded on the drawn track: each line whose track crowds one, and without which
+    /// every one of its stations keeps rail, is not laid. The lines are found one after another,
+    /// each on the network without those found before it.
     fn bar_crowding_line(&mut self, out: &[Route]) -> bool {
-        let Some(c) = self.crowding_line(out) else { return false };
-        let st = &mut self.state;
-        if st.crowd_rounds >= MAX_HOME_REPLANS {
+        if self.state.crowd_rounds >= MAX_HOME_REPLANS {
             return false;
         }
-        st.crowd_rounds += 1;
-        st.crowding_lines.insert(c);
-        st.log("main or bulk line", vec![c.0, c.1], "crowds a station on the drawn track", vec![DrawnFault::Stretch(c.0, c.1)]);
-        true
+        let mut left: Vec<&Route> = out.iter().collect();
+        let mut any = false;
+        while let Some((c, own)) = self.crowding_line(&left) {
+            left.retain(|r| !own.contains(&route_pair(r)));
+            let st = &mut self.state;
+            st.crowding_lines.insert(c);
+            st.log("main or bulk line", vec![c.0, c.1], "crowds a station on the drawn track", vec![DrawnFault::Stretch(c.0, c.1)]);
+            any = true;
+        }
+        if any {
+            self.state.crowd_rounds += 1;
+        }
+        any
     }
 
     /// A line end that stops short of a station on the drawn track: planned again with that end run
@@ -212,17 +220,25 @@ impl<'a> Replan<'a> {
         true
     }
 
-    /// A main or bulk line whose drawn geometry creates a far-round detour, an unfixable stop-short
-    /// end, crowding, a winding (> 1.4x) stretch or a seat passed over is barred.
+    /// Main or bulk lines whose drawn geometry creates a far-round detour, an unfixable stop-short
+    /// end, crowding, a winding (> 1.4x) stretch or a seat passed over are barred.
     fn bar_bad_main_line(&mut self, out: &[Route]) -> bool {
         if self.state.main_detour_rounds >= 2 * MAX_HOME_REPLANS {
             return false;
         }
+        // Every line that breaks a rule, rule by rule in this order, each judged on the network
+        // without the lines left out before it.
         let kinds = [MainLineCheck::FarRound, MainLineCheck::StopShort, MainLineCheck::Crowded, MainLineCheck::Winding, MainLineCheck::PassedSeat];
-        let Some(line) = kinds.into_iter().find_map(|kind| self.bad_main_line(out, kind, None)) else { return false };
-        self.state.main_detour_rounds += 1;
-        self.state.bar_main_line(line, "far-round detour, stop-short end, or winding stretch on the drawn track");
-        true
+        let check = "far-round detour, stop-short end, or winding stretch on the drawn track";
+        let mut left: Vec<&Route> = out.iter().collect();
+        let mut any = false;
+        for kind in kinds {
+            any |= self.bar_main_lines(&mut left, kind, None, check);
+        }
+        if any {
+            self.state.main_detour_rounds += 1;
+        }
+        any
     }
 
     /// Seats whose dropped spur a plan never joined another way, though a line passes within two

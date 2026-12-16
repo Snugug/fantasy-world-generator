@@ -26,6 +26,9 @@ pub fn route_pair(r: &Route) -> (u32, u32) {
     pair_key_of(r.from_settlement_id as u32, r.to_settlement_id as u32)
 }
 
+/// A line that crowds a station: its ends `(a, b)` (a < b) and its stretches.
+pub type CrowdingLine = ((u32, u32), FxHashSet<(u32, u32)>);
+
 /// The stretches between consecutive stations of `ids`.
 pub fn stretches(ids: &[u32]) -> impl Iterator<Item = (u32, u32)> + '_ {
     ids.windows(2).map(|w| pair_key_of(w[0], w[1]))
@@ -232,14 +235,14 @@ impl<'a> Replan<'a> {
     }
 
     /// Ends `(a, b)` of a main or bulk line whose track crowds a station on the drawn track and
-    /// whose stations all keep rail without it, if any.
-    pub fn crowding_line(&mut self, routes: &[Route]) -> Option<(u32, u32)> {
+    /// whose stations all keep rail without it, with its stretches, if any.
+    pub fn crowding_line(&mut self, routes: &[&Route]) -> Option<CrowdingLine> {
         let state = self.args.state;
         let st = &mut self.state;
         let rep = self.reports.report.as_ref()?;
         let seat_track = seat_track(rep);
         let skip = |r: &Route| -> bool { seat_track.contains(&route_pair(r)) };
-        let all: Vec<&Route> = self.args.existing_pinned_rail_routes.iter().chain(routes.iter()).collect();
+        let all: Vec<&Route> = self.args.existing_pinned_rail_routes.iter().chain(routes.iter().copied()).collect();
         let crowded = st.crowded(state, &all, skip);
         if crowded.is_empty() {
             return None;
@@ -258,7 +261,7 @@ impl<'a> Replan<'a> {
             }
             let after = st.crowded(state, &rest, skip);
             if crowded.iter().any(|k| !after.contains(k)) && after.iter().all(|k| crowded.contains(k)) {
-                return Some(ends);
+                return Some((ends, own));
             }
         }
         None
