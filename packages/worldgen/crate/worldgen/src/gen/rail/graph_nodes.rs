@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
-/// `RailSegmentMerc`.
+/// A segment of track between two cells, with its ends in Mercator space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RailSegmentMerc {
     pub u: u32,
@@ -70,7 +70,7 @@ impl NbSet {
         let (a, b) = self.as_parts();
         a.contains(x) || b.contains(x)
     }
-    /// `set.add(x)`: appended when absent.
+    /// Appends `x` when absent.
     #[inline]
     pub fn insert(&mut self, x: u32) -> bool {
         if self.contains(&x) {
@@ -94,7 +94,7 @@ impl<'s> IntoIterator for &'s NbSet {
     }
 }
 
-/// `nodeNeighbors: Map<number, Set<number>>`: node -> neighbours, nodes in first-insertion order.
+/// Node -> neighbours, nodes in first-insertion order.
 /// Lookups go through a per-cell slot (no hashing, no per-node allocation).
 #[derive(Clone, Debug, Default)]
 pub struct NodeNbs {
@@ -129,7 +129,7 @@ impl NodeNbs {
     pub fn contains_key(&self, c: &u32) -> bool {
         self.get(c).is_some()
     }
-    /// `(node, neighbours)` in the Map's order.
+    /// `(node, neighbours)` in insertion order.
     pub fn iter(&self) -> impl Iterator<Item = (&u32, &NbSet)> + '_ {
         assert!(!self.order_lost, "node order of a rolled graph");
         self.keys.iter().zip(self.sets.iter())
@@ -155,7 +155,7 @@ impl NodeNbs {
             self.sets[s as usize] = set;
         }
     }
-    /// `(map.get(u) ?? map.set(u, new Set()).get(u)).add(v)`.
+    /// Adds `v` to `u`'s neighbours (adding node `u` when new).
     #[inline]
     pub fn add(&mut self, u: u32, v: u32) {
         let s = self.slot[u as usize];
@@ -179,9 +179,8 @@ impl std::ops::Index<&u32> for NodeNbs {
     }
 }
 
-/// What the graphs of one planning share: the TS `ringCache` constructor argument (memo.rings,
-/// `ringOf` by cell; the lists are only read) and the TS `railDryCacheMap` WeakMap entry of the
-/// world (`getRailDeepDry`, read by graph-axis). Both pure caches.
+/// What the graphs of one planning share: each cell's ring (see `ring_of`; the lists are only read)
+/// and the world's deep dry cells (read by graph_axis). Both pure caches.
 #[derive(Debug, Default)]
 pub struct RingCache {
     pub(crate) rings: RefCell<FxHashMap<u32, Rc<[u32]>>>,
@@ -189,7 +188,7 @@ pub struct RingCache {
 }
 
 impl RingCache {
-    /// `getRailDeepDry(state)`.
+    /// `rail_deep_dry(state)`, worked out once.
     pub fn deep_dry(&self, state: &WorldState) -> &[u8] {
         self.deep_dry.get_or_init(|| rail_deep_dry(state))
     }

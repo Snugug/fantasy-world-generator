@@ -39,6 +39,21 @@ pub struct MeshGraph {
     pub canonical_cell_v: Option<Float32Array>,
 }
 
+impl MeshGraph {
+    /// The half-edges out of cell `c` (indices into `cell_neighbor_ids`).
+    #[inline]
+    pub fn half_edges(&self, c: u32) -> std::ops::Range<u32> {
+        self.cell_neighbor_offsets[c as usize]..self.cell_neighbor_offsets[c as usize + 1]
+    }
+
+    /// The neighbours of cell `c`.
+    #[inline]
+    pub fn neighbors(&self, c: u32) -> &[u32] {
+        let he = self.half_edges(c);
+        &self.cell_neighbor_ids[he.start as usize..he.end as usize]
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WorldCells {

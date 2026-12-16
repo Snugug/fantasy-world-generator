@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/rail/dry-land.ts.
-//!
 //! Whether a rail step or a drawn segment keeps to dry land.
 
 use super::step_ground::segment_keeps_to_ground;
@@ -8,7 +6,7 @@ use crate::core::geo::mercator_normalized_to_lon_lat;
 use crate::gen::terrain_ground::TerrainGround;
 use crate::gen::voronoi_geom::find_nearest_cell;
 
-/// `isDryLandCell`.
+/// Whether cell `c` is dry land (at or above sea level and under no waterbody).
 #[inline]
 pub fn is_dry_land_cell(state: &WorldState, c: u32) -> bool {
     state.cells.elevation_meters[c as usize] as f64 >= 0.0 && state.cells.waterbody_id[c as usize] == -1
@@ -24,7 +22,7 @@ pub fn edge_key(u: u32, v: u32) -> u64 {
     }
 }
 
-/// `unitVec`.
+/// (dx, dy) scaled to unit length (by `hypot`), or [1, 0] when it is all but zero.
 #[inline]
 pub fn unit_vec(dx: f64, dy: f64) -> [f64; 2] {
     let len = f64::hypot(dx, dy);
@@ -35,73 +33,30 @@ pub fn unit_vec(dx: f64, dy: f64) -> [f64; 2] {
     }
 }
 
-fn merc_point_dry_cell(state: &WorldState, mx: f64, my: f64, hint_cell: u32) -> i32 {
+/// The dry land cell at Mercator point (mx, my) (searched from `hint_cell`), if it is dry land.
+fn merc_point_dry_cell(state: &WorldState, mx: f64, my: f64, hint_cell: u32) -> Option<u32> {
     let [lon, lat] = mercator_normalized_to_lon_lat(mx, my);
     let c = find_nearest_cell(&state.mesh, lon as f32 as f64, lat as f32 as f64, hint_cell as f64) as u32;
-    if is_dry_land_cell(state, c) {
-        c as i32
-    } else {
-        -1
-    }
+    is_dry_land_cell(state, c).then_some(c)
 }
 
-/// `getRailDeepDry`: cells whose two rings round them are all dry inland cells. The TS keeps it in a
-/// WeakMap by state (`railDryCacheMap`, stamp-checked); here the caller keeps it (see
-/// `graph::RingCache::deep_dry`). A pure function of the state.
+/// 1 for each cell that is `centre` with every neighbour `around`.
+fn ringed_cells(state: &WorldState, centre: impl Fn(u32) -> bool, around: impl Fn(u32) -> bool) -> Vec<u8> {
+    let mesh = &state.mesh;
+    (0..mesh.cell_count).map(|c| u8::from(centre(c) && mesh.neighbors(c).iter().all(|&nb| around(nb)))).collect()
+}
+
+/// Cells whose two rings round them are all dry inland cells. A pure function of the state, kept
+/// by the caller (see `graph::RingCache::deep_dry`).
 pub fn rail_deep_dry(state: &WorldState) -> Vec<u8> {
     let mesh = &state.mesh;
-    let n = mesh.cell_count as usize;
-    let mut dry1_ring = vec![0u8; n];
-    for c in 0..n {
-        if mesh.cell_boundary_flags[c] != 0 || !is_dry_land_cell(state, c as u32) {
-            continue;
-        }
-        let mut ok = true;
-        let s = mesh.cell_neighbor_offsets[c] as usize;
-        let e = mesh.cell_neighbor_offsets[c + 1] as usize;
-        for i in s..e {
-            if !is_dry_land_cell(state, mesh.cell_neighbor_ids[i]) {
-                ok = false;
-                break;
-            }
-        }
-        if ok {
-            dry1_ring[c] = 1;
-        }
-    }
-    let mut deep_dry = vec![0u8; n];
-    for c in 0..n {
-        if dry1_ring[c] != 1 {
-            continue;
-        }
-        let mut ok = true;
-        let s = mesh.cell_neighbor_offsets[c] as usize;
-        let e = mesh.cell_neighbor_offsets[c + 1] as usize;
-        for i in s..e {
-            if dry1_ring[mesh.cell_neighbor_ids[i] as usize] != 1 {
-                ok = false;
-                break;
-            }
-        }
-        if ok {
-            deep_dry[c] = 1;
-        }
-    }
-    deep_dry
+    let dry1_ring = ringed_cells(state, |c| mesh.cell_boundary_flags[c as usize] == 0 && is_dry_land_cell(state, c), |c| is_dry_land_cell(state, c));
+    let in_dry1 = |c: u32| dry1_ring[c as usize] == 1;
+    ringed_cells(state, in_dry1, in_dry1)
 }
 
-fn are_cells_equal_or_neighbors(state: &WorldState, a: u32, b: u32) -> bool {
-    if a == b {
-        return true;
-    }
-    let mesh = &state.mesh;
-    let s = mesh.cell_neighbor_offsets[a as usize] as usize;
-    let e = mesh.cell_neighbor_offsets[a as usize + 1] as usize;
-    mesh.cell_neighbor_ids[s..e].contains(&b)
-}
-
-/// `mercSegmentStaysDryLand(state, ax, ay, bx, by, hintCell, samples = 14)`; `deep_dry` is
-/// `rail_deep_dry(state)` (kept by the caller), `tg` the world's ground.
+/// Whether the Mercator segment (ax, ay)-(bx, by) keeps to dry land and to the ground between its
+/// ends (`samples` points read where it is not plainly inland); `deep_dry` is `rail_deep_dry(state)`.
 #[allow(clippy::too_many_arguments)]
 pub fn merc_segment_stays_dry_land(
     tg: &TerrainGround,
@@ -114,17 +69,12 @@ pub fn merc_segment_stays_dry_land(
     hint_cell: u32,
     samples: u32,
 ) -> bool {
-    let mut dry = false;
-    if deep_dry[hint_cell as usize] == 1 {
-        let c_start = merc_point_dry_cell(state, ax, ay, hint_cell);
-        if c_start >= 0 && deep_dry[c_start as usize] == 1 {
-            let c_end = merc_point_dry_cell(state, bx, by, c_start as u32);
-            if c_end >= 0 && are_cells_equal_or_neighbors(state, c_start as u32, c_end as u32) {
-                dry = true;
-            }
-        }
-    }
-    if !dry {
+    let deep = |c: u32| deep_dry[c as usize] == 1;
+    let plainly_inland = deep(hint_cell)
+        && merc_point_dry_cell(state, ax, ay, hint_cell).filter(|&c| deep(c)).is_some_and(|c_start| {
+            merc_point_dry_cell(state, bx, by, c_start).is_some_and(|c_end| c_start == c_end || state.mesh.neighbors(c_start).contains(&c_end))
+        });
+    if !plainly_inland {
         let mut hint = hint_cell as usize;
         let samples_f = samples as f64;
         for s in 0..=samples {

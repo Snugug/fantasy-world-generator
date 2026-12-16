@@ -1,12 +1,11 @@
-//! Port of packages/generator/src/rail/graph.ts.
-//!
 //! The planar rail graph: the track laid so far, what it bars, and the axis of each station.
 
 use super::dry_land::unit_vec;
 use super::graph_axis::settle_station_axis;
 use super::graph_nodes::BucketSeg;
 use super::plan_memo::RailNodes;
-use super::rules::{STATION_START_COS_TIERS};
+use super::rules::STATION_START_COS_TIERS;
+use crate::math::dot;
 use crate::core::WorldState;
 use crate::gen::terrain_ground::TerrainGround;
 use fmg_js::{JsMap, JsSet};
@@ -17,20 +16,18 @@ pub use super::graph_nodes::{NodeNbs, RailSegmentMerc, RingCache};
 
 pub(crate) const RAIL_GRID_SIZE: usize = 64;
 
-/// `PlanarRailGraphState`.
+/// The track laid so far on the mesh, what it bars, and the axis of each station.
 pub struct PlanarRailGraphState<'a> {
     pub(crate) tg: &'a TerrainGround,
     pub(crate) state: &'a WorldState,
-    /// `nodeNx` / `nodeNy` (memo.nodes, shared): read with `node_nx(c)` / `node_ny(c)`.
+    /// Node positions (shared with the memo): read with `node_nx(c)` / `node_ny(c)`.
     pub nodes_xy: Rc<RailNodes>,
     pub(crate) capital_cells: Rc<FxHashSet<u32>>,
     pub(crate) ring_cache: Rc<RingCache>,
     pub edges: FxHashSet<u64>,
     /// Cells on track (`nodes.has`): only `add_path` sets it.
     pub(crate) node_flag: Vec<u8>,
-    pub near_rail_cell: Vec<u8>,
     pub rail_ring_dist: Vec<u8>,
-    pub near_rail_node_count: Vec<u8>,
     /// 1 for every mesh half-edge (u -> v) whose edge {u, v} is in `edges`.
     pub built_half_edge: Vec<u8>,
     pub segments: Vec<RailSegmentMerc>,
@@ -42,8 +39,6 @@ pub struct PlanarRailGraphState<'a> {
     pub station_axis: JsMap<u32, [f64; 2]>,
     /// The way a seed station without track yet should lie to serve its destinations.
     pub planned_axis: JsMap<u32, [f64; 2]>,
-    /// For a station laid out with `planned_axis`, the neighbour direction at the other end of that axis.
-    pub planned_partner: JsMap<u32, [f64; 2]>,
     /// Tangent a pinned route's geometry has at a station; it is that station's axis.
     pub pinned_tangent: JsMap<u32, [f64; 2]>,
     /// Cosine of the most new track may turn from the station track it carries on from.
@@ -66,7 +61,7 @@ pub struct PlanarRailGraphState<'a> {
 }
 
 impl<'a> PlanarRailGraphState<'a> {
-    /// `new PlanarRailGraphState(state, nodeNx, nodeNy, capitalCells, ringCache)`; `tg` is the world's ground.
+    /// An empty graph over the world's mesh; `tg` is the world's ground.
     pub fn new(
         tg: &'a TerrainGround,
         state: &'a WorldState,
@@ -84,9 +79,7 @@ impl<'a> PlanarRailGraphState<'a> {
             ring_cache,
             edges: FxHashSet::default(),
             node_flag: vec![0; n],
-            near_rail_cell: vec![0; n],
             rail_ring_dist: vec![255; n],
-            near_rail_node_count: vec![0; n],
             built_half_edge: vec![0; total],
             segments: Vec::new(),
             station_ring: vec![0; n],
@@ -94,7 +87,6 @@ impl<'a> PlanarRailGraphState<'a> {
             node_neighbors: NodeNbs::with_cells(n),
             station_axis: JsMap::default(),
             planned_axis: JsMap::default(),
-            planned_partner: JsMap::default(),
             pinned_tangent: JsMap::default(),
             start_cos: STATION_START_COS_TIERS[0],
             head_on: JsSet::default(),
@@ -115,9 +107,7 @@ impl<'a> PlanarRailGraphState<'a> {
         self.capital_cells = capital_cells;
         self.edges.clear();
         self.node_flag.fill(0);
-        self.near_rail_cell.fill(0);
         self.rail_ring_dist.fill(255);
-        self.near_rail_node_count.fill(0);
         self.built_half_edge.fill(0);
         self.segments.clear();
         self.station_ring.fill(0);
@@ -125,7 +115,6 @@ impl<'a> PlanarRailGraphState<'a> {
         self.node_neighbors.clear();
         self.station_axis.clear();
         self.planned_axis.clear();
-        self.planned_partner.clear();
         self.pinned_tangent.clear();
         self.start_cos = STATION_START_COS_TIERS[0];
         self.head_on.clear();
@@ -144,19 +133,19 @@ impl<'a> PlanarRailGraphState<'a> {
         self.bucket_read_gen = 0;
     }
 
-    /// `nodeNx[c]`.
+    /// Cell `c`'s node position (Mercator x).
     #[inline]
     pub fn node_nx(&self, c: u32) -> f64 {
         self.nodes_xy.nx[c as usize]
     }
 
-    /// `nodeNy[c]`.
+    /// Cell `c`'s node position (Mercator y).
     #[inline]
     pub fn node_ny(&self, c: u32) -> f64 {
         self.nodes_xy.ny[c as usize]
     }
 
-    /// `nodes.has(c)`.
+    /// Whether cell `c` is on track.
     #[inline]
     pub fn has_node(&self, c: u32) -> bool {
         self.node_flag[c as usize] == 1
@@ -176,7 +165,7 @@ impl<'a> PlanarRailGraphState<'a> {
         }
     }
 
-    /// `dirFrom(station, nb)`.
+    /// The unit direction from `station` to `nb`.
     #[inline]
     pub fn dir_from(&self, station: u32, nb: u32) -> [f64; 2] {
         unit_vec(self.node_nx(nb) - self.node_nx(station), self.node_ny(nb) - self.node_ny(station))
@@ -186,14 +175,13 @@ impl<'a> PlanarRailGraphState<'a> {
     pub fn side_of(&self, station: u32, nb: u32) -> i32 {
         let Some(axis) = self.station_axis.get(&station) else { return 0 };
         let d = self.dir_from(station, nb);
-        if d[0] * axis[0] + d[1] * axis[1] >= 0.0 { 1 } else { -1 }
+        if dot(d, *axis) >= 0.0 { 1 } else { -1 }
     }
 
     /// Rolled graphs (plan_built's `LineGraphs`): a cell's node and ring marks as `add_path` leaves them.
     pub(crate) fn set_ring_marks(&mut self, c: u32, on: bool, c1: u32, c2: u32) {
         let c = c as usize;
         self.node_flag[c] = u8::from(on);
-        self.near_rail_cell[c] = u8::from(on || c1 > 0);
         self.rail_ring_dist[c] = if on {
             0
         } else if c1 > 0 {
@@ -203,7 +191,6 @@ impl<'a> PlanarRailGraphState<'a> {
         } else {
             255
         };
-        self.near_rail_node_count[c] = c1.min(255) as u8;
         self.ring_spread[c] = u8::from(c1 > 0);
     }
 
