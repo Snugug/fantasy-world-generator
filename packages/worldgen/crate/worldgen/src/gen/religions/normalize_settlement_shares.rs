@@ -2,7 +2,8 @@
 
 use super::ecological_compatibility::exclusivity_exponent;
 use crate::core::{Religion, ReligionForm, WorldState};
-use fmg_js::{JsMap, JsObject};
+use fmg_js::JsObject;
+use std::collections::BTreeMap;
 
 struct Entry {
     rid: u32,
@@ -17,7 +18,7 @@ pub fn normalize_settlement_shares(
     write_to_settlements: bool,
 ) -> Vec<JsObject<f64>> {
     // `polityById` (only `stateReligionId` is read).
-    let polity_by_id: JsMap<u32, Option<u32>> = state.polities.iter().map(|p| (p.id, p.state_religion_id)).collect();
+    let polity_by_id: BTreeMap<u32, Option<u32>> = state.polities.iter().map(|p| (p.id, p.state_religion_id)).collect();
     let r_count = religions.len();
     let mut result: Vec<JsObject<f64>> = Vec::with_capacity(state.settlements.len());
 

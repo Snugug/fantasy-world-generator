@@ -11,8 +11,6 @@ use crate::gen::land_network::{
 use crate::gen::road_graph::{
     create_route_search_scratch, get_route_spatial_cache, half_edge_index, road_edge_key, RoadEdgeKey, RouteSearchScratch,
 };
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -263,7 +261,7 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
     let mut node_of_cell: FxHashMap<usize, usize> = FxHashMap::default();
     let mut node_count = 0usize;
 
-    let mut node_of_settlement: JsMap<u32, usize> = js_map();
+    let mut node_of_settlement: fmg_js::JsMap<u32, usize> = fmg_js::collections::js_map();
     let mut settlement_cells: FxHashSet<usize> = FxHashSet::default();
     let mut sorted: Vec<&Settlement> = state.settlements.iter().collect();
     sorted.sort_by_key(|a| a.id);
@@ -289,9 +287,7 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
 
     let mut edges: Vec<TransportEdge> = Vec::new();
     let mut edge_of_mesh_edge: FxHashMap<RoadEdgeKey, usize> = FxHashMap::default();
-    let mut cells: Vec<usize> = road_graph.nodes.iter().copied().collect();
-    cells.sort_unstable();
-    for c in cells {
+    for &c in &road_graph.nodes {
         if !nbs.is_node_cell(c) {
             continue;
         }

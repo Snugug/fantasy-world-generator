@@ -8,7 +8,7 @@ use crate::core::{AdministrativeTier, Biome, Polity, Religion, ReligionForm, Rou
 use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 use crate::gen::settlement_graph::{GraphMedium, SettlementGraph};
-use fmg_js::JsMap;
+use std::collections::BTreeMap;
 
 /// Raw unnormalized religious influence matrix: `raw[settlementIdx][religionIdx]`.
 pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, religions: &[Religion]) -> Vec<Vec<f64>> {
@@ -21,7 +21,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
         return raw;
     }
 
-    let polity_by_id: JsMap<u32, &Polity> = state.polities.iter().map(|p| (p.id, p)).collect();
+    let polity_by_id: BTreeMap<u32, &Polity> = state.polities.iter().map(|p| (p.id, p)).collect();
     let radius = state.meta.planet_radius_meters;
 
     // Precomputed settlement attributes (typed arrays: f32 for elevation, flux and the trade sum).

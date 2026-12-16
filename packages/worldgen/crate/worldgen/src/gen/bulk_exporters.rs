@@ -1,7 +1,8 @@
 //! Port of packages/generator/src/bulk-exporters.ts.
 
 use crate::core::WorldState;
-use fmg_js::{JsMap, JsSet};
+use fmg_js::JsSet;
+use std::collections::BTreeMap;
 
 /// Raw goods whose surplus makes a settlement a bulk exporter that attracts a rail spur.
 pub const BULK_EXPORT_GOODS: [&str; 4] = ["grain", "timber", "stone", "ore"];
@@ -10,9 +11,10 @@ pub const BULK_EXPORTER_SHARE: f64 = 0.15;
 
 /// Settlements whose summed positive `surplusDeficit` over grain, timber, stone and ore is above 0
 /// and in the top BULK_EXPORTER_SHARE of their landmass's settlements (ranked by that sum, ties by
-/// lower id; at least one per landmass with any exporter). Reads only the state.
+/// lower id; at least one per landmass with any exporter), listed landmass by landmass in id order.
+/// Reads only the state.
 pub fn bulk_exporter_ids(state: &WorldState, land_comp: &[i32]) -> JsSet<u32> {
-    let mut by_landmass: JsMap<i32, Vec<(u32, f64)>> = JsMap::default();
+    let mut by_landmass: BTreeMap<i32, Vec<(u32, f64)>> = BTreeMap::new();
     for s in &state.settlements {
         let comp = land_comp[s.cell_id as usize];
         if comp < 0 {

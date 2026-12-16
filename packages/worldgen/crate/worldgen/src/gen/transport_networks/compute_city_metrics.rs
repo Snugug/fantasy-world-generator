@@ -14,10 +14,9 @@ use crate::gen::rail::plan::RailReports;
 use crate::gen::rail::traffic::refresh_rail_traffic;
 use crate::gen::road_graph::river_threshold_for;
 use crate::gen::terrain_ground::TerrainGround;
-use fmg_js::collections::js_set;
 use fmg_js::jsb::Float32Array;
-use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug)]
 pub struct CityMetrics {
@@ -32,7 +31,7 @@ pub struct TransportContext<'a> {
     pub ordered_settlements: Vec<&'a Settlement>,
     pub land_comp: Vec<i32>,
     /// Settlement id → road component over unpaved-or-better land routes (rail-off skyport rule only).
-    pub road_component_of: JsMap<u32, u32>,
+    pub road_component_of: BTreeMap<u32, u32>,
     pub diag_meters: f64,
     /// Lookups only.
     pub city_metrics: FxHashMap<u32, CityMetrics>,
@@ -62,8 +61,8 @@ pub fn pairs_of(routes: &[Route], medium: RouteMedium) -> FxHashSet<(i32, i32)> 
 }
 
 /// `endpointsOf(routes, medium)`, in the TS Set's insertion order.
-pub fn endpoints_of<'r>(routes: impl IntoIterator<Item = &'r Route>, medium: RouteMedium) -> JsSet<i32> {
-    let mut out = js_set();
+pub fn endpoints_of<'r>(routes: impl IntoIterator<Item = &'r Route>, medium: RouteMedium) -> BTreeSet<i32> {
+    let mut out = BTreeSet::new();
     for r in routes {
         if r.medium != medium {
             continue;
@@ -251,7 +250,7 @@ pub fn generate_rail_network(
     ctx: &mut TransportContext,
 ) -> Option<Vec<crate::core::RailService>> {
     let pinned_rail_routes: Vec<Route> = routes.iter().filter(|r| r.medium == RouteMedium::Rail).cloned().collect();
-    let mut water_ports: JsSet<u32> = js_set();
+    let mut water_ports: fmg_js::JsSet<u32> = fmg_js::collections::js_set();
     for id in endpoints_of(routes.iter(), RouteMedium::Sea).iter().chain(endpoints_of(routes.iter(), RouteMedium::River).iter()) {
         water_ports.insert(*id as u32);
     }

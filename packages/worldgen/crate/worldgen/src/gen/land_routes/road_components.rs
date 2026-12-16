@@ -8,6 +8,7 @@ use crate::gen::spline::Point2D;
 use fmg_js::jsb::Float32Array;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
+use std::collections::BTreeMap;
 
 pub const LAND_PILGRIMAGE_PLACEHOLDER: f64 = 0.25;
 
@@ -76,7 +77,7 @@ pub fn apply_water_lane_traffic(routes: &mut [Route], result: &RoadEconomyResult
 
 /// Settlement id → component id over land routes of unpaved-road or better (lookups only by the
 /// callers; returned in settlement id order as the TS Map is).
-pub fn road_components(state: &WorldState, routes: &[Route]) -> fmg_js::JsMap<u32, u32> {
+pub fn road_components(state: &WorldState, routes: &[Route]) -> BTreeMap<u32, u32> {
     let mut parent: FxHashMap<u32, u32> = FxHashMap::default();
     fn find(parent: &mut FxHashMap<u32, u32>, mut c: u32) -> u32 {
         let mut r = c;
@@ -107,7 +108,7 @@ pub fn road_components(state: &WorldState, routes: &[Route]) -> fmg_js::JsMap<u3
             }
         }
     }
-    let mut out = fmg_js::collections::js_map();
+    let mut out = BTreeMap::new();
     let mut label_of_root: FxHashMap<u32, u32> = FxHashMap::default();
     let mut sorted: Vec<&crate::core::Settlement> = state.settlements.iter().collect();
     sorted.sort_by_key(|a| a.id);

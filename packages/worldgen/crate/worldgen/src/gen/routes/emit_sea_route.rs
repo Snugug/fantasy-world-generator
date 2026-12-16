@@ -13,8 +13,8 @@ use crate::core::{AdministrativeTier, Route, RouteKey, RouteMedium, RouteTraffic
 use crate::gen::land_network::{build_trail_web, LandNetwork};
 use crate::gen::road_graph::{create_route_search_scratch, get_route_spatial_cache, half_edge_index, river_threshold_for, RouteSearchScratch};
 use fmg_js::jsb::Uint32Array;
-use fmg_js::JsMap;
 use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 /// `pairKeyFor(medium, idA, idB)` = `` `${medium}:${low}-${high}` ``.
 pub type PairKey = (RouteMedium, i64, i64);
@@ -65,7 +65,7 @@ pub struct RoutesEmitSeaRoute<'s> {
     pub harbor_cache: HarborCache,
     pub harbor_id_set: FxHashSet<u32>,
     pub harbors: Vec<&'s Settlement>,
-    pub harbors_by_basin: JsMap<i32, Vec<&'s Settlement>>,
+    pub harbors_by_basin: BTreeMap<i32, Vec<&'s Settlement>>,
     pub land_network: LandNetwork,
     /// `nextRouteId.now`.
     pub next_route_id: u32,
@@ -186,7 +186,7 @@ pub fn routes_emit_sea_route<'s>(args: &GenerateRoutesArgs<'s>) -> RoutesEmitSea
         harbor_cache,
         harbor_id_set,
         harbors,
-        harbors_by_basin: JsMap::default(),
+        harbors_by_basin: BTreeMap::new(),
         land_network,
         next_route_id,
         ordered_settlements,

@@ -9,15 +9,15 @@ use crate::core::{haversine_meters, AdministrativeTier, WorldState, PIN_POLITY};
 use crate::gen::cultures::is_cell_too_close;
 use crate::gen::languages::resolve_culture_language_namebase;
 use crate::gen::naming::generate_burg_name;
-use fmg_js::JsMap;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 /// What `settlementsAndPolitiesPlaceCandidateBurg` hands on.
 pub struct SettlementsAndPolitiesPlaceCandidateBurg {
     pub base_town_spacing: f64,
     pub max_provincials_per_polity: f64,
     /// `settlementsByPolityId`: polity id -> indices into `settlements`, in insertion order.
-    pub settlements_by_polity_id: JsMap<u32, Vec<usize>>,
+    pub settlements_by_polity_id: BTreeMap<u32, Vec<usize>>,
 }
 
 /// Part of `generateSettlementsAndPolities`: `riverRng`, `usedRiverNames`, `habitableAreaFrac`,
@@ -249,7 +249,7 @@ pub fn settlements_and_polities_place_candidate_burg(
     }
     // Guarantee major interior river/savanna/agricultural towns achieve `'provincial'` status
     // so kingdoms aren't governed exclusively from coastal ports.
-    let mut settlements_by_polity_id: JsMap<u32, Vec<usize>> = fmg_js::collections::js_map();
+    let mut settlements_by_polity_id: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (i, s) in tp.settlements.iter().enumerate() {
         if s.polity_id == 0 {
             continue;

@@ -13,13 +13,13 @@ use crate::gen::city::geom_helpers::{
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::{CityStyleProfile, PlazaShape};
 use crate::gen::city::walls_and_water::build_wall_circuit_ring::{always_unwalled_styles_has, WallsAndWaterResult};
-use fmg_js::JsMap;
 use std::f64::consts::PI;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WardPartitionResult {
     pub wards: Vec<CityWardPolygon>,
-    pub ward_rings_by_id: JsMap<String, Vec<Pt>>,
+    /// Each ward's ring in metres, parallel to `wards`.
+    pub ward_rings: Vec<Vec<Pt>>,
     pub ground_areas: Vec<CityGroundArea>,
     pub plaza_center: Pt,
     pub plaza_radius_m: f64,
@@ -172,7 +172,7 @@ pub fn enforce_outer_sprawl_outside_walls(
     if outer_wall_r <= 0.0 {
         return;
     }
-    for w in &mut ward_part.wards {
+    for (w, ward_ring) in ward_part.wards.iter_mut().zip(&mut ward_part.ward_rings) {
         if w.name != "Outer Sprawl" {
             continue;
         }
@@ -201,7 +201,7 @@ pub fn enforce_outer_sprawl_outside_walls(
             let poly = regular_poly(10.0, patch_r, base_ang, new_c[0], new_c[1]);
             w.centroid = new_c;
             w.ring = encode_meter_ring(&poly);
-            ward_part.ward_rings_by_id.insert(w.ward_id.clone(), poly);
+            *ward_ring = poly;
         } else {
             w.name = "Lower Ward".to_string();
         }

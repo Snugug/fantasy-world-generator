@@ -146,8 +146,8 @@ pub fn seed_languages_retain_with_ancestors(state: &mut WorldState) -> SeedLangu
         state.cultures[ci].primary_language_id = id;
         state.cultures[ci].namebase_id = base.id.clone();
     }
-    // Pass 2: Group living cultures that still need a primaryLanguageId by namebaseId
-    let mut groups: fmg_js::JsMap<String, Vec<usize>> = fmg_js::collections::js_map();
+    // Pass 2: Group living cultures that still need a primaryLanguageId by namebaseId, in namebase id order.
+    let mut groups: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
     for ci in 0..state.cultures.len() {
         let c = &state.cultures[ci];
         if !is_living_culture(c) {
@@ -160,15 +160,12 @@ pub fn seed_languages_retain_with_ancestors(state: &mut WorldState) -> SeedLangu
         }
         groups.entry(c.namebase_id.clone()).or_default().push(ci);
     }
-    let mut sorted_group_keys: Vec<String> = groups.keys().cloned().collect();
-    sorted_group_keys.sort();
-    for nb_id in &sorted_group_keys {
-        let mut group = groups.get(nb_id).unwrap().clone();
+    for (nb_id, mut group) in groups {
         {
             let cultures = &state.cultures;
             group.sort_by(|&ai, &bi| cultures[bi].expansionism.total_cmp(&cultures[ai].expansionism).then(cultures[ai].id.cmp(&cultures[bi].id)));
         }
-        let base = resolve_namebase_by_id(state, nb_id).clone();
+        let base = resolve_namebase_by_id(state, &nb_id).clone();
 
         if group.len() == 1 {
             let ci = group[0];

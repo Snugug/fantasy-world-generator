@@ -8,9 +8,8 @@ use super::compute_production_and_demand::{
 };
 use super::settlement_cost_matrices::{market_distance_factor, route_for, TransportPaths};
 use crate::core::{AdministrativeTier, TRADE_GOODS, TRADE_GOOD_SPECS};
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 /// Demand pairs for one pass. `cost` is the goods-class cost; `market_cost` how market-class
 /// traffic travels.
@@ -41,7 +40,7 @@ pub fn build_demand(
         }
         best
     };
-    let mut market_pairs: JsMap<(u32, u32), DemandPair> = js_map();
+    let mut market_pairs: BTreeMap<(u32, u32), DemandPair> = BTreeMap::new();
     for s in &sorted {
         let partner = match s.tier {
             AdministrativeTier::None => nearest(s, &|o| o.tier != AdministrativeTier::None),
@@ -63,7 +62,7 @@ pub fn build_demand(
         }
     }
 
-    let mut neighbour_keys: JsMap<(u32, u32), [u32; 2]> = js_map();
+    let mut neighbour_keys: BTreeMap<(u32, u32), [u32; 2]> = BTreeMap::new();
     for &[a, b] in neighbour_pairs {
         if a == b {
             continue;
@@ -94,7 +93,7 @@ pub fn build_demand(
     pairs.extend(neighbour_only);
 
     // State.
-    let mut capital_of_polity: JsMap<u32, &EconSettlement<'_>> = js_map();
+    let mut capital_of_polity: BTreeMap<u32, &EconSettlement<'_>> = BTreeMap::new();
     for s in &sorted {
         if s.tier == AdministrativeTier::Capital && !capital_of_polity.contains_key(&s.polity_id) {
             capital_of_polity.insert(s.polity_id, s);
@@ -259,7 +258,7 @@ pub struct UpgradeCandidate {
     pub status_quo_cost: f64,
     pub new_travel_cost: f64,
     /// JS Map polityId -> cost, insertion-ordered.
-    pub build_cost_by_polity: JsMap<u32, f64>,
+    pub build_cost_by_polity: BTreeMap<u32, f64>,
     pub built_edges: Option<Vec<[u32; 2]>>,
     pub end_polity_ids: Option<Vec<u32>>,
 }
@@ -277,7 +276,7 @@ pub struct UpgradeDecision {
     pub candidate: UpgradeCandidate,
     pub built: bool,
     pub reason: UpgradeReason,
-    pub paid_by_polity: Option<JsMap<u32, f64>>,
+    pub paid_by_polity: Option<BTreeMap<u32, f64>>,
 }
 
 pub fn weighted_traffic(t: &TrafficByClass, tier: UpgradeTier) -> f64 {

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use super::generate_street_network::{MainRoadComponents, StreetNetworkState};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, polyline_length, segment_intersection, Pt};
-use fmg_js::JsMap;
+use std::collections::BTreeMap;
 
 const TOUCH_TOL: f64 = 11.0;
 const TOUCH_TOL_SQ: f64 = TOUCH_TOL * TOUCH_TOL;
@@ -133,7 +133,7 @@ impl StreetNetworkState {
                 }
             }
         }
-        let mut by_root: JsMap<usize, (Vec<usize>, f64)> = JsMap::default();
+        let mut by_root: BTreeMap<usize, (Vec<usize>, f64)> = BTreeMap::new();
         for i in 0..n {
             let r = find(&mut parent, i);
             let raw_idx = indices[i];

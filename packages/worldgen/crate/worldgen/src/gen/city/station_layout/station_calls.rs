@@ -10,7 +10,6 @@ use crate::core::{
     RailStretchCapacity, Settlement, StationCall, NO_GOODS_TONNES_PER_DAY, VICTORIAN_RAIL_PARAMS,
 };
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::JsSet;
 
 /// -1, 0 or 1 by the sign of `x` (0 for zero and NaN).
 fn sign(x: f64) -> f64 {
@@ -126,7 +125,7 @@ pub struct StationLayoutInput<'a> {
     /// Capacity of a stretch of track by route id (rail-capacity.ts).
     pub stretch_capacity: Option<&'a dyn Fn(u32) -> Option<&'a RailStretchCapacity>>,
     /// Passenger services whose trains are main-line trains.
-    pub main_line_service_ids: Option<&'a JsSet<u32>>,
+    pub main_line_service_ids: Option<&'a fmg_js::JsSet<u32>>,
     /// The town's administrative tier.
     pub tier: Option<AdministrativeTier>,
     pub params: Option<&'a RailEraParams>,
@@ -164,7 +163,7 @@ pub fn station_calls(
     terminus: bool,
     goods_tonnes_per_day: f64,
     params: &RailEraParams,
-    main_line_service_ids: Option<&JsSet<u32>>,
+    main_line_service_ids: Option<&fmg_js::JsSet<u32>>,
 ) -> Vec<StationCall> {
     let mut calls: Vec<StationCall> = Vec::new();
     let handles_goods = goods_tonnes_per_day > NO_GOODS_TONNES_PER_DAY;

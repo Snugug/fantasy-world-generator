@@ -8,8 +8,8 @@ use crate::gen::road_graph::{
     compute_delaunay_and_urquhart_edges, compute_dry_land_components, create_route_search_scratch, find_mesh_path, get_route_spatial_cache,
     road_edge_key, FindMeshPathOpts, MeshPathResult, PlanarRoadGraphState, RoadEdgeKey, RouteSearchScratch, SettlementEdge,
 };
-use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
 pub struct LandNetwork {
@@ -17,7 +17,7 @@ pub struct LandNetwork {
     pub links: Vec<LandLink>,
     /// key = roadEdgeKey(u, v)
     pub surface_of_edge: EdgeSurfaces,
-    pub pinned_edges: JsSet<RoadEdgeKey>,
+    pub pinned_edges: BTreeSet<RoadEdgeKey>,
     /// Ids of links that could not avoid ice and summit cells and were pathed at finite cost (phase 2).
     pub ice_phase2_link_ids: Vec<usize>,
 }
@@ -202,7 +202,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
         joined: CellUnion::new(n),
         scratch: create_route_search_scratch(n),
     };
-    let mut pinned_edges: JsSet<RoadEdgeKey> = JsSet::default();
+    let mut pinned_edges: BTreeSet<RoadEdgeKey> = BTreeSet::new();
 
     let is_mesh_step = |u: usize, v: usize| -> bool {
         (mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize).any(|i| mesh.cell_neighbor_ids[i] as usize == v)
@@ -229,7 +229,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
 
     // One node per occupied dry cell (lowest settlement id), grouped by landmass.
     let land_comp = compute_dry_land_components(state);
-    let mut nodes_by_comp: JsMap<i32, Vec<&Settlement>> = JsMap::default();
+    let mut nodes_by_comp: BTreeMap<i32, Vec<&Settlement>> = BTreeMap::new();
     let mut node_cells: FxHashSet<usize> = FxHashSet::default();
     let mut sorted: Vec<&Settlement> = settlements.iter().collect();
     sorted.sort_by_key(|a| a.id);
@@ -242,10 +242,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
         nodes_by_comp.entry(comp).or_default().push(s);
     }
 
-    let mut comps: Vec<i32> = nodes_by_comp.keys().copied().collect();
-    comps.sort_unstable();
-    for comp in comps {
-        let nodes = &nodes_by_comp[&comp];
+    for nodes in nodes_by_comp.values() {
         if nodes.len() < 2 {
             continue;
         }

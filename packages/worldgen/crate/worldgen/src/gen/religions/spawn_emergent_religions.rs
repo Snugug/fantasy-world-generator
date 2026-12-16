@@ -9,8 +9,9 @@ use crate::core::{
 use crate::core::geo::haversine_meters;
 use crate::gen::naming::{generate_deity_set, generate_religion_name, generate_religion_tenets};
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::{JsMap, JsObject};
+use fmg_js::JsObject;
 use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 fn key_num(k: &str) -> f64 {
     crate::parse_num(k)
@@ -47,7 +48,7 @@ pub fn spawn_emergent_religions(
     let mut spawned = false;
 
     // 1. Schisms (0..2)
-    let mut plurality_counts: JsMap<u32, f64> = fmg_js::collections::js_map();
+    let mut plurality_counts: BTreeMap<u32, f64> = BTreeMap::new();
     for i in 0..settlements.len() {
         let mut best_rid = 0.0;
         let mut best_share = 0.0;
@@ -160,7 +161,7 @@ pub fn spawn_emergent_religions(
     }
 
     // 2. Syncretic branches (0..2)
-    let rel_by_id: JsMap<u32, usize> = religions.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
+    let rel_by_id: BTreeMap<u32, usize> = religions.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
     struct Crossroad {
         s: usize,
         a: usize,
@@ -267,7 +268,7 @@ pub fn spawn_emergent_religions(
 pub fn assign_holy_sites(state: &WorldState, religions: &mut [Religion]) {
     let settlements = &state.settlements;
     let cells = &state.cells;
-    let polity_by_id: JsMap<u32, (Option<u32>, PolityRegime)> =
+    let polity_by_id: BTreeMap<u32, (Option<u32>, PolityRegime)> =
         state.polities.iter().map(|p| (p.id, (p.state_religion_id, p.regime))).collect();
 
     for r in religions.iter_mut() {

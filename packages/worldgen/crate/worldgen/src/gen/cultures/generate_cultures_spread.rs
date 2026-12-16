@@ -10,7 +10,7 @@ use super::resolve_settlement_architecture::{
 };
 use crate::core::{is_living_culture, AdministrativeTier, RouteMedium, WorldState};
 use crate::gen::settlement_graph::build_settlement_graph;
-use fmg_js::{JsMap, JsSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `generateCulturesSpread` (Phase B, Stage 5): Phase 1 pre-industrial `Settlement.cultureShares`,
 /// living culture shares projected onto `WorldCells`, and `Settlement.architecture` palimpsests.
@@ -20,15 +20,15 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
         return;
     }
 
-    let mut culture_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut culture_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, c) in state.cultures.iter().enumerate() {
         culture_by_id.insert(c.id, i);
     }
-    let mut polity_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut polity_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, p) in state.polities.iter().enumerate() {
         polity_by_id.insert(p.id, i);
     }
-    let mut living_ids: JsSet<u32> = fmg_js::collections::js_set();
+    let mut living_ids: BTreeSet<u32> = BTreeSet::new();
     for c in state.cultures.iter().filter(|c| is_living_culture(c)) {
         living_ids.insert(c.id);
     }
@@ -37,7 +37,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
             living_ids.insert(c.id);
         }
     }
-    let first_living_id = *living_ids.get_index(0).unwrap();
+    let first_living_id = *living_ids.first().unwrap();
 
     if state.settlements.is_empty() {
         project_cultures_to_cells(state);
@@ -75,9 +75,9 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
         }
 
         let base_cid = base_living_cid[i] as u32;
-        let mut weights: JsMap<u32, f64> = fmg_js::collections::js_map();
+        let mut weights: BTreeMap<u32, f64> = BTreeMap::new();
         weights.insert(base_cid, 1.0);
-        let add_weight = |weights: &mut JsMap<u32, f64>, cid: u32, delta: f64| {
+        let add_weight = |weights: &mut BTreeMap<u32, f64>, cid: u32, delta: f64| {
             if delta <= 0.0 || !living_ids.contains(&cid) {
                 return;
             }
@@ -108,7 +108,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
 
         // 3. Trade-partner, port & cross-border minorities
         let edges = &graph.adj[i];
-        let mut seen_two_hop: JsSet<usize> = fmg_js::collections::js_set();
+        let mut seen_two_hop: BTreeSet<usize> = BTreeSet::new();
         seen_two_hop.insert(i);
         for edge in edges {
             seen_two_hop.insert(edge.to_idx);

@@ -14,7 +14,7 @@ pub fn partition_city_wards(ctx: &CitySiteContext, profile: &CityStyleProfile, r
     partition_city_wards_step2(&mut args, &mut seeds_part);
     WardPartitionResult {
         wards: seeds_part.wards,
-        ward_rings_by_id: seeds_part.ward_rings_by_id,
+        ward_rings: seeds_part.ward_rings,
         ground_areas: seeds_part.ground_areas,
         plaza_center: ctx.center,
         plaza_radius_m: seeds_part.plaza.radius_m,

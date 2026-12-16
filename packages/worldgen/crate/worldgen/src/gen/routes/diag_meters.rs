@@ -5,7 +5,7 @@ use super::find_sea_path::{find_sea_path, shortest_land_network_distance};
 use super::generate_routes_args::GenerateRoutesArgs;
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldState};
 use crate::core::geo::haversine_meters;
-use fmg_js::{JsMap, JsSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn tier_weight(s: &Settlement) -> f64 {
     match s.administrative_tier {
@@ -82,7 +82,7 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
 
         let basins: Vec<Vec<&'s Settlement>> = part.harbors_by_basin.values().cloned().collect();
         for basin_harbors in &basins {
-            let mut by_landmass: JsMap<i32, Vec<&'s Settlement>> = JsMap::default();
+            let mut by_landmass: BTreeMap<i32, Vec<&'s Settlement>> = BTreeMap::new();
             for &h in basin_harbors {
                 let lid = cell_land_comp.get(h.cell_id as usize).copied().unwrap_or(-1);
                 if lid < 0 {
@@ -132,8 +132,8 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                     }
                     pair_cands.sort_by(|x, y| y.score.total_cmp(&x.score));
 
-                    let mut used_a: JsSet<u32> = JsSet::default();
-                    let mut used_b: JsSet<u32> = JsSet::default();
+                    let mut used_a: BTreeSet<u32> = BTreeSet::new();
+                    let mut used_b: BTreeSet<u32> = BTreeSet::new();
                     let mut existing_crossings = 0.0;
                     for &a in &lm_a.ports {
                         for &b in &lm_b.ports {
@@ -149,7 +149,7 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                     }
 
                     let min_port_spacing_m = f64::max(120_000.0, (map_scale_km * 1000.0) * 0.075);
-                    let is_well_spaced = |cand: &Settlement, used_ids: &JsSet<u32>, pool: &[&Settlement]| -> bool {
+                    let is_well_spaced = |cand: &Settlement, used_ids: &BTreeSet<u32>, pool: &[&Settlement]| -> bool {
                         for &uid in used_ids {
                             if uid == cand.id {
                                 return false;

@@ -5,11 +5,10 @@ use crate::core::{AdministrativeTier, Settlement, WorldState};
 use crate::gen::economy_trade::{SettlementGoods, TrafficByClass, UpgradeCandidate, UpgradeDecision, UpgradeTier};
 use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::road_graph::RoadEdgeKey;
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// An `UpgradeTier` as the land surface of the same name.
 pub fn tier_surface(t: UpgradeTier) -> RoadSurface {
@@ -65,7 +64,7 @@ pub struct RoadEconomyResult {
     pub throughput: FxHashMap<u32, f64>,
     pub edge_traffic: FxHashMap<RoadEdgeKey, TrafficByClass>,
     /// key = `${mode}:${low}-${high}`: (is sea, low, high). Insertion-ordered (its values are scanned).
-    pub lane_traffic: JsMap<(bool, i32, i32), TrafficByClass>,
+    pub lane_traffic: BTreeMap<(bool, i32, i32), TrafficByClass>,
     pub decisions: Vec<UpgradeDecision>,
     pub post_roads: Vec<PostRoadPair>,
     pub searches_per_pass: Vec<u32>,
@@ -75,7 +74,7 @@ pub fn bordering_capital_pairs(state: &WorldState) -> Vec<[u32; 2]> {
     let mesh = &state.mesh;
     let cells = &state.cells;
     // `borders`: a Set of `${pu}:${pv}` strings, iterated in insertion order.
-    let mut borders: fmg_js::JsSet<(u32, u32)> = fmg_js::collections::js_set();
+    let mut borders: BTreeSet<(u32, u32)> = BTreeSet::new();
     for u in 0..mesh.cell_count as usize {
         let pu = cells.polity_id[u] as u32;
         if pu == 0 {
@@ -96,7 +95,7 @@ pub fn bordering_capital_pairs(state: &WorldState) -> Vec<[u32; 2]> {
             capital.insert(s.polity_id, s.id);
         }
     }
-    let mut pairs: JsMap<(u32, u32), [u32; 2]> = js_map();
+    let mut pairs: BTreeMap<(u32, u32), [u32; 2]> = BTreeMap::new();
     for &(pa, pb) in &borders {
         let (Some(&ca), Some(&cb)) = (capital.get(&pa), capital.get(&pb)) else { continue };
         if ca == cb {

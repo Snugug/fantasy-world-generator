@@ -8,8 +8,8 @@ use super::score_cell_habitability::is_cell_too_close;
 use super::score_style_ecological_fit::is_refugium_cell;
 use crate::core::{is_living_culture, CultureStatus, CultureType, WorldState, BIOMES, PIN_CULTURE};
 use crate::gen::min_heap::MinHeap;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// What `culturesFinalSubsumed` hands on (arena indices).
 pub struct CulturesFinalSubsumed {
@@ -66,7 +66,7 @@ pub fn cultures_final_subsumed(
         }
 
         let wave_conqueror_set: FxHashSet<u32> = wave_conquerors.iter().map(|&i| ac.arena[i].id).collect();
-        let mut taken_by_map: FxHashMap<u32, JsMap<u32, f64>> = FxHashMap::default();
+        let mut taken_by_map: FxHashMap<u32, BTreeMap<u32, f64>> = FxHashMap::default();
 
         if !wave_conquerors.is_empty() {
             let mut wave_cost = vec![1e15f64; n];
@@ -159,7 +159,7 @@ pub fn cultures_final_subsumed(
                                     cells.substrate_strength[nb] = sub_strength as i64 as u8;
                                 }
                                 cells.culture_id[nb] = conq_id as u16;
-                                let by_conq = taken_by_map.entry(prev_cid).or_insert_with(fmg_js::collections::js_map);
+                                let by_conq = taken_by_map.entry(prev_cid).or_default();
                                 *by_conq.entry(conq_id).or_insert(0.0) += 1.0;
                             }
                         }

@@ -6,13 +6,12 @@ use super::build_demand::{
 };
 use super::compute_hinterland_scores::DEFAULT_PROSPERITY;
 use super::compute_production_and_demand::EconSettlement;
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 /// Paved: must pay; then funded in descending benefit / cost, each polity paying its own share
 /// (see the TS). Budgets are decremented in place. Decisions are returned in input order.
-pub fn decide_paved_upgrades(cands: &[UpgradeCandidate], budget: &mut JsMap<u32, f64>) -> Vec<UpgradeDecision> {
+pub fn decide_paved_upgrades(cands: &[UpgradeCandidate], budget: &mut BTreeMap<u32, f64>) -> Vec<UpgradeDecision> {
     let mut decisions: Vec<UpgradeDecision> = cands
         .iter()
         .map(|c| UpgradeDecision {
@@ -34,7 +33,7 @@ pub fn decide_paved_upgrades(cands: &[UpgradeCandidate], budget: &mut JsMap<u32,
         }
         let mut shares: Vec<(u32, f64)> = c.build_cost_by_polity.iter().map(|(&k, &v)| (k, v)).collect();
         shares.sort_by_key(|a| a.0);
-        let mut paid: JsMap<u32, f64> = js_map();
+        let mut paid: BTreeMap<u32, f64> = BTreeMap::new();
         let mut shortfall = 0.0;
         for &(id, v) in &shares {
             let p = f64::min(v, f64::max(0.0, budget.get(&id).copied().unwrap_or(0.0)));
@@ -70,8 +69,8 @@ pub fn decide_paved_upgrades(cands: &[UpgradeCandidate], budget: &mut JsMap<u32,
 }
 
 /// Paving budget per polity: PAVING_BUDGET_PER_CAPITA x sum(population x prosperity).
-pub fn paving_budgets(settlements: &[EconSettlement<'_>], prosperity: &FxHashMap<u32, f64>) -> JsMap<u32, f64> {
-    let mut sums: JsMap<u32, f64> = js_map();
+pub fn paving_budgets(settlements: &[EconSettlement<'_>], prosperity: &FxHashMap<u32, f64>) -> BTreeMap<u32, f64> {
+    let mut sums: BTreeMap<u32, f64> = BTreeMap::new();
     for s in settlements {
         if s.polity_id == 0 {
             continue;
@@ -79,7 +78,7 @@ pub fn paving_budgets(settlements: &[EconSettlement<'_>], prosperity: &FxHashMap
         let prev = sums.get(&s.polity_id).copied().unwrap_or(0.0);
         sums.insert(s.polity_id, prev + s.population * prosperity.get(&s.id).copied().unwrap_or(DEFAULT_PROSPERITY));
     }
-    let mut out: JsMap<u32, f64> = js_map();
+    let mut out: BTreeMap<u32, f64> = BTreeMap::new();
     for (&id, &sum) in &sums {
         out.insert(id, PAVING_BUDGET_PER_CAPITA * sum);
     }

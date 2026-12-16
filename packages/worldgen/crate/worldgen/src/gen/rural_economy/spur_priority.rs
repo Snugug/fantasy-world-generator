@@ -13,9 +13,9 @@ use crate::core::{
     RuralSiteKind, TradeGood, BIOMES,
 };
 use crate::gen::naming::generate_polity_name::generate_burg_name;
-use fmg_js::JsSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
+use std::collections::BTreeSet;
 
 /// Part of `generateRuralEconomy`: the values `ruralEconomySpurPriority` creates.
 /// `settlementByCell` maps a cell to an index into `state.settlements` (last settlement on the
@@ -66,7 +66,7 @@ pub fn rural_economy_spur_priority(
                         ring1.push(nb);
                     }
                 }
-                let mut candidates2: JsSet<u32> = ring1.iter().copied().collect();
+                let mut candidates2: BTreeSet<u32> = ring1.iter().copied().collect();
                 for &r1 in &ring1 {
                     let s2 = mesh.cell_neighbor_offsets[r1 as usize] as usize;
                     let e2 = mesh.cell_neighbor_offsets[r1 as usize + 1] as usize;

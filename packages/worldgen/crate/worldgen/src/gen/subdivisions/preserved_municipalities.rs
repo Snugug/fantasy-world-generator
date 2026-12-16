@@ -11,8 +11,8 @@ use crate::core::{
 use crate::core::geo::haversine_meters;
 use crate::gen::languages::resolve_culture_language_namebase;
 use crate::gen::naming::{generate_province_name, NameSet, ProvinceNamingOptions};
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// What `subdivisionsPreservedMunicipalities` hands on.
 pub struct SubdivisionsPreservedMunicipalities {
@@ -20,7 +20,7 @@ pub struct SubdivisionsPreservedMunicipalities {
     pub muni_arena: Vec<Municipality>,
     /// `municipalities`: arena indices, sorted by id.
     pub municipalities: Vec<usize>,
-    pub municipalities_by_prov: JsMap<u32, Vec<usize>>,
+    pub municipalities_by_prov: BTreeMap<u32, Vec<usize>>,
     pub preserved_municipalities: Vec<usize>,
 }
 
@@ -221,7 +221,7 @@ pub fn subdivisions_preserved_municipalities(
         municipal_seats_by_prov.entry(p_id).or_default().push(i);
     }
     let mut municipalities: Vec<usize> = preserved_municipalities.clone();
-    let mut municipalities_by_prov: JsMap<u32, Vec<usize>> = fmg_js::collections::js_map();
+    let mut municipalities_by_prov: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for &mi in &preserved_municipalities {
         municipalities_by_prov.entry(muni_arena[mi].province_id).or_default().push(mi);
     }

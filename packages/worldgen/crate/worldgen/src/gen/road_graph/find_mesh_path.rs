@@ -7,7 +7,7 @@ use crate::core::WorldState;
 use crate::core::geo::haversine_meters;
 use crate::indexed_heap::OpenSet;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
-use fmg_js::JsSet;
+use std::collections::BTreeSet;
 
 /// `findMeshPath`'s `opts`.
 pub struct FindMeshPathOpts<'s> {
@@ -167,11 +167,11 @@ pub fn find_mesh_path(
 
 /// Two-ring dry-land Voronoi hinterland of a settlement cell on the same landmass, plus the count of
 /// its immediate neighbours that are open ocean.
-pub fn collect_settlement_hinterland(state: &WorldState, land_comp: &[i32], c0: usize) -> (JsSet<usize>, u32) {
+pub fn collect_settlement_hinterland(state: &WorldState, land_comp: &[i32], c0: usize) -> (BTreeSet<usize>, u32) {
     let mesh = &state.mesh;
     let cells = &state.cells;
     let comp0 = land_comp[c0];
-    let mut ring: JsSet<usize> = JsSet::default();
+    let mut ring: BTreeSet<usize> = BTreeSet::new();
     ring.insert(c0);
     let s1 = mesh.cell_neighbor_offsets[c0] as usize;
     let e1 = mesh.cell_neighbor_offsets[c0 + 1] as usize;

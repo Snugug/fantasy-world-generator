@@ -10,8 +10,8 @@ use crate::core::{
 };
 use crate::gen::min_heap::MinHeap;
 use crate::gen::namebases::clone_built_in_namebases;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// What `subdivisionsPreservedProvinces` hands on (`meta`, `mesh`, `cells`, `polities`,
 /// `settlements` are read from the state).
@@ -36,7 +36,7 @@ pub struct SubdivisionsPreservedProvinces {
     pub prov_seat_cell_arr: Vec<i32>,
     /// `provinces`: arena indices, sorted by id.
     pub provinces: Vec<usize>,
-    pub provinces_by_polity: JsMap<u32, Vec<usize>>,
+    pub provinces_by_polity: BTreeMap<u32, Vec<usize>>,
     pub radius_m: f64,
     pub rng: Prng,
     /// `settlementById`: settlement id -> index into `state.settlements`.
@@ -172,7 +172,7 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
         settlements_by_polity.entry(s.polity_id).or_default().push(i);
     }
     let mut provinces: Vec<usize> = preserved_provinces.clone();
-    let mut provinces_by_polity: JsMap<u32, Vec<usize>> = fmg_js::collections::js_map();
+    let mut provinces_by_polity: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for &pi in &preserved_provinces {
         provinces_by_polity.entry(prov_arena[pi].polity_id).or_default().push(pi);
     }

@@ -5,13 +5,13 @@ use crate::core::{
     AdministrativeTier, Biome, Polity, PolityRegime, Prng, ReligionExclusivity, ReligionForm, ReligionOutreach, Settlement,
     WorldState,
 };
-use fmg_js::JsMap;
+use rustc_hash::FxHashMap;
 
 pub fn pick_paradigm_for_hearth(
     state: &WorldState,
     hearth: &Settlement,
     polity: Option<&Polity>,
-    existing_counts: &JsMap<ReligionForm, f64>,
+    existing_counts: &FxHashMap<ReligionForm, f64>,
     rng: &mut Prng,
 ) -> ReligionForm {
     let c = hearth.cell_id as usize;

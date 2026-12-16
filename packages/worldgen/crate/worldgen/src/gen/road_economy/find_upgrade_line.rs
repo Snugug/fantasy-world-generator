@@ -14,9 +14,8 @@ use crate::core::WorldState;
 use crate::gen::economy_trade::{mode_cost_per_tonne_km, UpgradeCandidate, UpgradeTier};
 use crate::gen::land_network::{build_cost, build_cost_per_km, road_effective_km, LandNetwork, RoadSurface};
 use crate::gen::road_graph::{find_mesh_path, half_edge_index, road_edge_key, RoadEdgeKey, FindMeshPathOpts};
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// What `onLine` returns for an edge on the upgraded line.
 struct OnLine {
@@ -150,7 +149,7 @@ pub fn find_upgrade_line(
     let link = &net.links[link_idx];
     let ends = end_polities(state, link);
     let mut built_edges: Vec<[u32; 2]> = Vec::new();
-    let mut build_cost_by_polity: JsMap<u32, f64> = js_map();
+    let mut build_cost_by_polity: BTreeMap<u32, f64> = BTreeMap::new();
     let mut surfaces: Vec<RoadSurface> = Vec::with_capacity(path.len());
     let mut travel = 0.0;
     for k in 0..path.len() - 1 {
@@ -243,7 +242,7 @@ const RANKED: [RoadSurface; 3] = [RoadSurface::Trail, RoadSurface::UnpavedRoad, 
 
 /// Road keeps its surface only while a link that needs it uses it (see the TS).
 pub fn settle_surfaces(net: &mut LandNetwork, keys: &[RoadEdgeKey], users: Option<&EdgeUsers>) {
-    let mut wanted: JsMap<RoadEdgeKey, u8> = js_map();
+    let mut wanted: BTreeMap<RoadEdgeKey, u8> = BTreeMap::new();
     for &key in keys {
         if !net.pinned_edges.contains(&key) {
             wanted.insert(key, 0);

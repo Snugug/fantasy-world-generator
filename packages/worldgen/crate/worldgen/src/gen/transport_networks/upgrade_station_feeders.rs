@@ -10,9 +10,8 @@ use crate::gen::land_network::build_cost;
 use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::plan::RailReports;
 use crate::gen::road_graph::{compute_dry_land_components, river_threshold_for};
-use fmg_js::collections::js_map;
-use fmg_js::{JsMap, JsSet};
 use rustc_hash::FxHashMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `DEFAULT_TRAVEL_SPEEDS_KMH['paved-road']` (core world-state).
 const SPEED_PAVED_ROAD_KMH: f64 = 7.0;
@@ -268,7 +267,7 @@ pub fn upgrade_station_feeders(state: &WorldState, routes: &mut [Route], reports
         if !(tonnes > 0.0) {
             continue;
         }
-        let mut build_cost_by_polity: JsMap<u32, f64> = js_map();
+        let mut build_cost_by_polity: BTreeMap<u32, f64> = BTreeMap::new();
         build_cost_by_polity.insert(0, build);
         let decisions = decide_cart_upgrades(&[UpgradeCandidate {
             link_id: r.id,
@@ -368,7 +367,7 @@ pub fn pave_for_rail(state: &WorldState, routes: &mut [Route]) {
     }
     let mut paved =
         km_by_land(routes, &|r| r.medium == RouteMedium::Land && r.surface == Some(LandRouteSurface::PavedRoad));
-    let stations: JsSet<i32> = endpoints_of(routes.iter(), RouteMedium::Rail);
+    let stations: BTreeSet<i32> = endpoints_of(routes.iter(), RouteMedium::Rail);
     let route_km = |r: &Route| -> f64 {
         let mut km = 0.0;
         let p = &r.cell_path;
@@ -442,11 +441,11 @@ pub fn pave_for_rail(state: &WorldState, routes: &mut [Route]) {
 /// The rail-off skyport rule (§6.9): a settlement qualifies when it shares a road component (cart or
 /// better, `roadComponents`) with at least one other settlement.
 pub struct SharesRoadComponentWithAnother<'m> {
-    road_component_of: &'m JsMap<u32, u32>,
+    road_component_of: &'m BTreeMap<u32, u32>,
     size: FxHashMap<u32, u32>,
 }
 
-pub fn shares_road_component_with_another(road_component_of: &JsMap<u32, u32>) -> SharesRoadComponentWithAnother<'_> {
+pub fn shares_road_component_with_another(road_component_of: &BTreeMap<u32, u32>) -> SharesRoadComponentWithAnother<'_> {
     let mut size: FxHashMap<u32, u32> = FxHashMap::default();
     for &comp in road_component_of.values() {
         *size.entry(comp).or_insert(0) += 1;

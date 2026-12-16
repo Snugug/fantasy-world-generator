@@ -6,7 +6,8 @@ use crate::core::{
     CultureStatus, SettlementScaleBand, SettlementTerrainFeature, DEFAULT_WORLD_TONE,
 };
 use crate::core::{Settlement, SettlementArchitecture, WorldState};
-use fmg_js::{JsMap, JsObject};
+use fmg_js::JsObject;
+use std::collections::BTreeMap;
 
 /// `RULING_ENCLAVE_WEIGHT[tier]`.
 pub fn ruling_enclave_weight(tier: AdministrativeTier) -> f64 {
@@ -60,7 +61,7 @@ pub fn has_adjacent_ocean_cell(state: &WorldState, s: &Settlement) -> bool {
 }
 
 /// `normalizeCultureWeights`: `weights` in Map order; returns the `Record<number, number>`.
-pub fn normalize_culture_weights(weights: &JsMap<u32, f64>, fallback_id: u32) -> JsObject<f64> {
+pub fn normalize_culture_weights(weights: &BTreeMap<u32, f64>, fallback_id: u32) -> JsObject<f64> {
     let mut total = 0.0;
     for &v in weights.values() {
         if v > 0.0 && v.is_finite() {
@@ -106,8 +107,8 @@ pub fn normalize_culture_weights(weights: &JsMap<u32, f64>, fallback_id: u32) ->
 pub fn resolve_settlement_architecture(
     state: &WorldState,
     s: &Settlement,
-    polity_by_id: &JsMap<u32, usize>,
-    culture_by_id: &JsMap<u32, usize>,
+    polity_by_id: &BTreeMap<u32, usize>,
+    culture_by_id: &BTreeMap<u32, usize>,
 ) -> SettlementArchitecture {
     let style_pool = get_styles_for_tone(state.meta.params.world_tone.unwrap_or(DEFAULT_WORLD_TONE));
     let adapt = |st: ArchitecturalStyle| adapt_style_to_cell_biome(st, state, s.cell_id as i64, style_pool);

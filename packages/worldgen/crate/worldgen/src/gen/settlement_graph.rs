@@ -2,7 +2,7 @@
 
 use crate::core::geo::haversine_meters;
 use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
-use fmg_js::JsMap;
+use std::collections::BTreeMap;
 
 /// `GraphEdge.medium`: `Route['medium'] | 'overland' | 'open-sea'`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub struct GraphEdge {
 #[derive(Clone, Debug)]
 pub struct SettlementGraph {
     pub adj: Vec<Vec<GraphEdge>>,
-    pub idx_by_id: JsMap<u32, usize>,
+    pub idx_by_id: BTreeMap<u32, usize>,
 }
 
 /// `isSurfaceRoute`.
@@ -127,7 +127,7 @@ pub fn build_settlement_graph(state: &WorldState, include_transit: bool) -> Sett
     let meta = &state.meta;
     let count = settlements.len();
     let mut adj: Vec<Vec<GraphEdge>> = (0..count).map(|_| Vec::new()).collect();
-    let mut idx_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut idx_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, s) in settlements.iter().enumerate() {
         idx_by_id.insert(s.id, i);
     }

@@ -8,8 +8,8 @@
 use crate::core::{ReligionForm, RouteMedium, WorldState};
 use crate::gen::rail::{compute_settlement_commodity_profiles, SettlementCommodityProfile};
 use crate::gen::settlement_commerce::{compute_settlement_trade_contexts, top_manufacturer_ids, SettlementTradeContext};
-use fmg_js::JsMap;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 /// A `Set<RouteMedium>` as a bit mask (only `has` is ever asked).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,7 +37,7 @@ impl MediumSet {
 }
 
 pub struct SettlementOntologiesRegisterEndpoint {
-    pub commodity_profiles: JsMap<u32, SettlementCommodityProfile>,
+    pub commodity_profiles: fmg_js::JsMap<u32, SettlementCommodityProfile>,
     pub connected_mediums: FxHashMap<i64, MediumSet>,
     pub culture_by_id: FxHashMap<u32, usize>,
     pub hearth_religion_by_settlement: FxHashMap<u32, usize>,
@@ -48,7 +48,7 @@ pub struct SettlementOntologiesRegisterEndpoint {
     pub religion_by_id: FxHashMap<u32, usize>,
     pub route_degree_by_settlement: FxHashMap<i64, f64>,
     pub top_manufacturers: rustc_hash::FxHashSet<u32>,
-    pub trade_contexts: JsMap<u32, SettlementTradeContext>,
+    pub trade_contexts: BTreeMap<u32, SettlementTradeContext>,
 }
 
 pub fn settlement_ontologies_register_endpoint(state: &WorldState) -> SettlementOntologiesRegisterEndpoint {

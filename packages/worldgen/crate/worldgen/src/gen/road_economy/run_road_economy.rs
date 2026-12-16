@@ -15,9 +15,9 @@ use crate::gen::economy_trade::{
     TrafficByClass, TransportMode, TransportPaths, UpgradeDecision, UpgradeTier,
 };
 use crate::gen::land_network::LandNetwork;
-use fmg_js::collections::js_map;
-use fmg_js::{JsMap, JsObject};
+use fmg_js::JsObject;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 /// `production[g] ?? 0` on either form a `GoodTonnes` takes: the road economy's own, or a
 /// settlement's `economy.production` object.
@@ -84,7 +84,7 @@ pub fn run_road_economy(
     let mut inputs_available: FxHashMap<u32, GoodTonnes> = FxHashMap::default();
     let mut goods: FxHashMap<u32, SettlementGoods> = FxHashMap::default();
     let mut pairs: Vec<DemandPair> = Vec::new();
-    let mut committed_paving: JsMap<u32, f64> = js_map();
+    let mut committed_paving: BTreeMap<u32, f64> = BTreeMap::new();
     let mut decisions: Vec<UpgradeDecision> = Vec::new();
     let mut searches_per_pass: Vec<u32> = Vec::new();
     let mut last_cart_weight: FxHashMap<u32, f64> = FxHashMap::default();
@@ -207,7 +207,7 @@ pub fn run_road_economy(
     for (&key, &id) in &transport.edge_of_mesh_edge {
         edge_traffic.insert(key, assignment.edge_traffic[id]);
     }
-    let mut lane_traffic: JsMap<(bool, i32, i32), TrafficByClass> = js_map();
+    let mut lane_traffic: BTreeMap<(bool, i32, i32), TrafficByClass> = BTreeMap::new();
     for (i, lane) in lanes.iter().enumerate() {
         let id = transport.lane_edge_ids[i];
         if id < 0 {

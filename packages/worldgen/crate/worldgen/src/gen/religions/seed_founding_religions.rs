@@ -9,8 +9,8 @@ use crate::core::{
 use crate::core::geo::haversine_meters;
 use crate::gen::naming::{generate_deity_set, generate_religion_name, generate_religion_tenets};
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::{JsMap, JsSet};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `Number(x.toFixed(digits))`.
 pub(crate) fn round_fixed(x: f64, digits: u32) -> f64 {
@@ -36,8 +36,8 @@ pub fn seed_founding_religions(state: &WorldState, graph: &SettlementGraph, rng:
     let mut reserved_ids: FxHashSet<u32> = religions.iter().map(|r| r.id).collect();
     let mut used_names: FxHashSet<String> = religions.iter().map(|r| r.name.clone()).collect();
     let mut used_colors: FxHashSet<String> = religions.iter().map(|r| r.color_hex.to_lowercase()).collect();
-    let mut used_hearths: JsSet<u32> = religions.iter().map(|r| r.center_settlement_id).collect();
-    let mut form_counts: JsMap<ReligionForm, f64> = fmg_js::collections::js_map();
+    let mut used_hearths: BTreeSet<u32> = religions.iter().map(|r| r.center_settlement_id).collect();
+    let mut form_counts: FxHashMap<ReligionForm, f64> = FxHashMap::default();
     for r in &religions {
         *form_counts.entry(r.form).or_insert(0.0) += 1.0;
     }
@@ -62,7 +62,7 @@ pub fn seed_founding_religions(state: &WorldState, graph: &SettlementGraph, rng:
         ),
     );
 
-    let polity_by_id: JsMap<u32, &Polity> = polities.iter().map(|p| (p.id, p)).collect();
+    let polity_by_id: BTreeMap<u32, &Polity> = polities.iter().map(|p| (p.id, p)).collect();
     let radius = meta.planet_radius_meters;
 
     let non_mystery_existing = religions.iter().filter(|r| r.form != ReligionForm::Mystery).count() as f64;

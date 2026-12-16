@@ -9,7 +9,7 @@ use crate::core::{
     SettlementArchitecture, Ward, WardCultureTag, WorldState,
 };
 use crate::gen::architectural_styles::{get_architectural_style_spec, ArchitecturalStyleSpec};
-use fmg_js::JsMap;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ResolvedBuildingStyle {
@@ -30,7 +30,7 @@ pub struct CityPalimpsest {
     pub substrate_profile: Option<&'static CityStyleProfile>,
     pub layering_mode: ArchitectureLayeringMode,
     pub max_enclosure_rank: u32,
-    pub foreign_style_by_ward_id: JsMap<String, ArchitecturalStyle>,
+    pub foreign_style_by_ward_id: BTreeMap<String, ArchitecturalStyle>,
     street_style_val: ArchitecturalStyle,
     street_style_idx: u32,
     street_style_spec_val: &'static ArchitecturalStyleSpec,
@@ -81,7 +81,7 @@ pub fn resolve_city_palimpsest(
     let max_enclosure_rank =
         settlement.wards.iter().fold(0u32, |max, w| if w.enclosure_rank > max { w.enclosure_rank } else { max });
 
-    let mut foreign_style_by_ward_id: JsMap<String, ArchitecturalStyle> = JsMap::default();
+    let mut foreign_style_by_ward_id: BTreeMap<String, ArchitecturalStyle> = BTreeMap::new();
     if !settlement.wards.is_empty() && !state.cultures.is_empty() {
         for w in &settlement.wards {
             if w.culture_tag == Some(WardCultureTag::ForeignQuarter) {
