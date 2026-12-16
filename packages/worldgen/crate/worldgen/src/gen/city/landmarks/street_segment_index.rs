@@ -47,12 +47,12 @@ pub fn polygon_segment_distance(ring: &[Pt], ax: f64, ay: f64, bx: f64, by: f64)
         if segment_intersection(ax, ay, bx, by, p[0], p[1], q[0], q[1]).is_some() {
             return 0.0;
         }
-        best = fmg_js::min_n(&[
+        best = [
             best,
             dist_point_to_segment_sq(p[0], p[1], ax, ay, bx, by),
             dist_point_to_segment_sq(ax, ay, p[0], p[1], q[0], q[1]),
             dist_point_to_segment_sq(bx, by, p[0], p[1], q[0], q[1]),
-        ]);
+        ].iter().copied().fold(f64::INFINITY, f64::min);
         j = i;
     }
     best.sqrt()
@@ -90,7 +90,7 @@ impl StreetSegmentIndex {
             self.max_half = half;
         }
         let c = CELL;
-        let n = fmg_js::max(1.0, (libm::hypot(b[0] - a[0], b[1] - a[1]) / (c / 4.0)).ceil());
+        let n = f64::max(1.0, (libm::hypot(b[0] - a[0], b[1] - a[1]) / (c / 4.0)).ceil());
         let mut prev: Option<i64> = None;
         let mut k = 0.0;
         while k <= n {
@@ -164,10 +164,10 @@ impl StreetSegmentIndex {
                             self.stamp[idx] = now;
                             let [ax, ay, bx, by, half] = self.segs[idx];
                             let reach = half + margin;
-                            if fmg_js::max(ax, bx) < x0 - reach || fmg_js::min(ax, bx) > x1 + reach {
+                            if f64::max(ax, bx) < x0 - reach || f64::min(ax, bx) > x1 + reach {
                                 continue;
                             }
-                            if fmg_js::max(ay, by) < y0 - reach || fmg_js::min(ay, by) > y1 + reach {
+                            if f64::max(ay, by) < y0 - reach || f64::min(ay, by) > y1 + reach {
                                 continue;
                             }
                             if dist_point_to_segment_sq(mx, my, ax, ay, bx, by) >= (rr + reach) * (rr + reach) {
@@ -224,5 +224,5 @@ pub fn scale_size_meters(scale: InstitutionScale, mult: f64) -> f64 {
         InstitutionScale::Standard => 24.0,
         InstitutionScale::Minor => 16.0,
     };
-    base * fmg_js::max(0.75, fmg_js::min(2.6, mult))
+    base * f64::max(0.75, f64::min(2.6, mult))
 }

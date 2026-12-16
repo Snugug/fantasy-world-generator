@@ -149,7 +149,7 @@ fn push_pt_tun_br(
     tun: bool,
     br: bool,
 ) {
-    let p = [fmg_js::fround(pt[0]), fmg_js::fround(pt[1])];
+    let p = [(pt[0] as f32 as f64), (pt[1] as f32 as f64)];
     if let Some(&last) = pts.last() {
         if (last[0] - p[0]).abs() < 1e-6 && (last[1] - p[1]).abs() < 1e-6 {
             return;

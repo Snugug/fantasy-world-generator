@@ -8,7 +8,7 @@ use super::build_warp_grid::smoothstep;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::TectonicCrustKind;
 use libm::{hypot, pow};
-use fmg_js::{max, min};
+
 
 /// The constants `sculptFreeHill` closes over.
 pub struct FreeHillConsts {
@@ -171,9 +171,9 @@ pub fn sculpt_free_hill(
     for &c in &touched {
         let delta = ctx.bfs_change[c] as f64;
         let cur = target[c] as f64;
-        let hi = max(cur, delta);
-        let lo = min(cur, delta);
+        let hi = f64::max(cur, delta);
+        let lo = f64::min(cur, delta);
         let blend = if lo > 8.0 { 0.16 } else { 0.03 };
-        target[c] = min(max_cap, hi + lo * blend) as f32;
+        target[c] = f64::min(max_cap, hi + lo * blend) as f32;
     }
 }

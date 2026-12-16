@@ -7,7 +7,6 @@ use super::max_goods_sidings::{
 use super::rail_era_params::{RailEraParams, RailServiceKind};
 use crate::core::AdministrativeTier;
 use crate::gen::city::station_layout::StationEnd;
-use fmg_js::{max, min, round};
 
 /// Erlang loads at a station, by direction (a→b, b→a) and by the end trains turn back at.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,7 +32,7 @@ pub fn station_loads(calls: &[StationCall], params: &RailEraParams) -> StationLo
         any_turnback: false,
         goods_stops: false,
     };
-    let hours = max(params.operating_hours, 1e-9);
+    let hours = f64::max(params.operating_hours, 1e-9);
     for call in calls {
         if !(call.trains_per_day > 0.0) {
             continue;
@@ -76,7 +75,7 @@ pub fn tracks_for_load(erlangs: f64, cap: f64, floor: f64) -> f64 {
     if !(erlangs > 0.0) {
         return floor;
     }
-    max(floor, (erlangs / max(cap, 1e-9) - 1e-9).ceil())
+    f64::max(floor, (erlangs / f64::max(cap, 1e-9) - 1e-9).ceil())
 }
 
 /// Platform length for a main-line or a branch train, metres (rule 8).
@@ -110,7 +109,7 @@ pub fn plan_goods(
     params: &RailEraParams,
     quay_distance_m: Option<f64>,
 ) -> StationPlanGoods {
-    let tonnes = if goods_tonnes_per_day.is_finite() { max(0.0, goods_tonnes_per_day) } else { 0.0 };
+    let tonnes = if goods_tonnes_per_day.is_finite() { f64::max(0.0, goods_tonnes_per_day) } else { 0.0 };
     if !goods_stops && tonnes <= NO_GOODS_TONNES_PER_DAY {
         return StationPlanGoods {
             kind: GoodsKind::None,
@@ -122,7 +121,7 @@ pub fn plan_goods(
         };
     }
     let sidings =
-        min(MAX_GOODS_SIDINGS, max(1.0, (tonnes / max(params.goods_tonnes_per_siding, 1e-9) - 1e-9).ceil()));
+        f64::min(MAX_GOODS_SIDINGS, f64::max(1.0, (tonnes / f64::max(params.goods_tonnes_per_siding, 1e-9) - 1e-9).ceil()));
     let separate_reason = if sidings > params.max_yard_sidings {
         Some(SeparateReason::Sidings)
     } else if quay_distance_m.is_some_and(|q| {
@@ -149,19 +148,19 @@ pub fn engine_length_for(params: &RailEraParams) -> f64 {
 
 /// Headshunt beyond a goods yard's or depot's neck (rule 9c), metres.
 pub fn headshunt_length_for(longest_platform_m: f64, params: &RailEraParams) -> f64 {
-    let cut_m = max(0.0, round(params.quay_cut_wagons)) * params.wagon_length_m;
-    fmg_js::max_n(&[0.0, longest_platform_m, cut_m]) + engine_length_for(params) + params.platform_margin_m
+    let cut_m = f64::max(0.0, params.quay_cut_wagons.round()) * params.wagon_length_m;
+    [0.0, longest_platform_m, cut_m].iter().copied().fold(f64::NEG_INFINITY, f64::max) + engine_length_for(params) + params.platform_margin_m
 }
 
 /// Length of a dock branch's trip train (rule 9c), metres.
 pub fn trip_train_length_for(params: &RailEraParams) -> f64 {
-    (max(1.0, round(params.trip_train_wagons)) + 1.0) * params.wagon_length_m + engine_length_for(params)
+    (f64::max(1.0, params.trip_train_wagons.round()) + 1.0) * params.wagon_length_m + engine_length_for(params)
         + params.platform_margin_m
 }
 
 /// Length of the era's longest goods train, metres.
 pub fn goods_train_length_for(params: &RailEraParams) -> f64 {
-    let wagons = (params.goods_tonnes_per_train / max(params.wagon_tonnes, 1e-9) - 1e-9).ceil();
+    let wagons = (params.goods_tonnes_per_train / f64::max(params.wagon_tonnes, 1e-9) - 1e-9).ceil();
     (wagons + 1.0) * params.wagon_length_m + engine_length_for(params) + params.platform_margin_m
 }
 
@@ -190,7 +189,7 @@ pub const MAX_HOLDING_POINTS: f64 = 100.0;
 
 /// `traffic.x || 0`.
 fn or_zero(x: f64) -> f64 {
-    if fmg_js::truthy(x) {
+    if crate::truthy(x) {
         x
     } else {
         0.0
@@ -199,11 +198,11 @@ fn or_zero(x: f64) -> f64 {
 
 /// Line capacity of one stretch and the holding points it needs (rule 11). O(1).
 pub fn stretch_capacity(traffic: &StretchTraffic, params: &RailEraParams) -> StretchCapacity {
-    let day = max(params.operating_hours, 1e-9) * 60.0;
-    let np = max(0.0, or_zero(traffic.passenger_trains_per_day));
-    let ng = max(0.0, or_zero(traffic.goods_trains_per_day));
-    let run_p = (max(0.0, traffic.length_m) / 1000.0 / max(params.passenger_speed_kmh, 1e-9)) * 60.0;
-    let run_g = run_p * max(1.0, params.goods_path_weight);
+    let day = f64::max(params.operating_hours, 1e-9) * 60.0;
+    let np = f64::max(0.0, or_zero(traffic.passenger_trains_per_day));
+    let ng = f64::max(0.0, or_zero(traffic.goods_trains_per_day));
+    let run_p = (f64::max(0.0, traffic.length_m) / 1000.0 / f64::max(params.passenger_speed_kmh, 1e-9)) * 60.0;
+    let run_g = run_p * f64::max(1.0, params.goods_path_weight);
     let along = |k: f64| -> Vec<f64> {
         let n = k as usize;
         (0..n).map(|i| (traffic.length_m * (i as f64 + 1.0)) / (k + 1.0)).collect()
@@ -220,7 +219,7 @@ pub fn stretch_capacity(traffic: &StretchTraffic, params: &RailEraParams) -> Str
                 over_capacity = true;
                 k = MAX_HOLDING_POINTS;
             } else {
-                k = max(0.0, ((2.0 * (np * run_p + ng * run_g)) / room - 1e-9).ceil() - 1.0);
+                k = f64::max(0.0, ((2.0 * (np * run_p + ng * run_g)) / room - 1e-9).ceil() - 1.0);
                 if k > MAX_HOLDING_POINTS {
                     k = MAX_HOLDING_POINTS;
                     over_capacity = true;
@@ -267,7 +266,7 @@ pub fn stretch_capacity(traffic: &StretchTraffic, params: &RailEraParams) -> Str
         k = MAX_HOLDING_POINTS;
         over_capacity = true;
     } else {
-        k = max(1.0, ((ng * lag) / room - 1e-9).ceil() - 1.0);
+        k = f64::max(1.0, ((ng * lag) / room - 1e-9).ceil() - 1.0);
         if k > MAX_HOLDING_POINTS {
             k = MAX_HOLDING_POINTS;
             over_capacity = true;
@@ -294,19 +293,19 @@ pub fn station_building_size(
     params: &RailEraParams,
     tier: AdministrativeTier,
 ) -> StationBuildingSize {
-    let extra = max(0.0, round(faces) - 1.0);
+    let extra = f64::max(0.0, faces.round() - 1.0);
     let scale = match tier {
         AdministrativeTier::Capital => params.building_tier_scale.capital,
         AdministrativeTier::Provincial => params.building_tier_scale.provincial,
         AdministrativeTier::Municipal => params.building_tier_scale.municipal,
         AdministrativeTier::None => params.building_tier_scale.none,
     };
-    let k = max(1.0, scale);
+    let k = f64::max(1.0, scale);
     let by_faces = params.building_base_length_m + params.building_length_per_face_m * extra;
     let by_platform = params.building_platform_share * platform_length_m;
     StationBuildingSize {
-        length_m: min(platform_length_m, max(by_faces, by_platform) * k),
-        depth_m: min(params.building_max_depth_m, params.building_base_depth_m + params.building_depth_per_face_m * extra) * k,
+        length_m: f64::min(platform_length_m, f64::max(by_faces, by_platform) * k),
+        depth_m: f64::min(params.building_max_depth_m, params.building_base_depth_m + params.building_depth_per_face_m * extra) * k,
         forecourt_depth_m: (params.forecourt_base_depth_m + params.forecourt_depth_per_face_m * extra) * k,
     }
 }
@@ -314,7 +313,7 @@ pub fn station_building_size(
 /// Platform faces a plan builds: every platform track and bay (a terminus: its dead-end faces, at least one).
 pub fn platform_faces(plan: &StationPlan, terminus: bool) -> f64 {
     if terminus {
-        return max(1.0, plan.bays.a + plan.bays.b + max(plan.platform_tracks.a_to_b, plan.platform_tracks.b_to_a));
+        return f64::max(1.0, plan.bays.a + plan.bays.b + f64::max(plan.platform_tracks.a_to_b, plan.platform_tracks.b_to_a));
     }
     plan.platform_tracks.a_to_b + plan.platform_tracks.b_to_a + plan.bays.a + plan.bays.b
 }

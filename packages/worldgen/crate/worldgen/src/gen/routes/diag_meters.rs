@@ -64,9 +64,9 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                 }
             }
         }
-        let map_scale_km = fmg_js::max(800.0, {
+        let map_scale_km = f64::max(800.0, {
             let w = meta.params.map_width_km.unwrap_or(f64::NAN);
-            if fmg_js::truthy(w) {
+            if crate::truthy(w) {
                 w
             } else {
                 3200.0
@@ -99,7 +99,7 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                     let mut ports = list.clone();
                     ports.sort_by(|a, b| crate::ord({
                         let d = tier_weight(b) - tier_weight(a);
-                        if fmg_js::truthy(d) {
+                        if crate::truthy(d) {
                             d
                         } else {
                             b.population - a.population
@@ -121,9 +121,9 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                     let min_ports = lm_a.ports.len().min(lm_b.ports.len()) as f64;
                     let is_major_pair = lm_a.ports.len() >= 3 && lm_b.ports.len() >= 3;
                     let target_crossings = if is_major_pair {
-                        fmg_js::min(8.0, fmg_js::max(3.0, fmg_js::round(fmg_js::min(5.0, (min_ports * 0.65).ceil()) * scale_boost)))
+                        f64::min(8.0, f64::max(3.0, (f64::min(5.0, (min_ports * 0.65).ceil()) * scale_boost).round()))
                     } else {
-                        fmg_js::min(3.0, fmg_js::max(1.0, fmg_js::round(fmg_js::min(2.0, min_ports) * if scale_boost > 1.2 { 1.4 } else { 1.0 })))
+                        f64::min(3.0, f64::max(1.0, (f64::min(2.0, min_ports) * if scale_boost > 1.2 { 1.4 } else { 1.0 }).round()))
                     };
 
                     let top_a = &lm_a.ports[..lm_a.ports.len().min(8)];
@@ -155,7 +155,7 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                         continue;
                     }
 
-                    let min_port_spacing_m = fmg_js::max(120_000.0, (map_scale_km * 1000.0) * 0.075);
+                    let min_port_spacing_m = f64::max(120_000.0, (map_scale_km * 1000.0) * 0.075);
                     let is_well_spaced = |cand: &Settlement, used_ids: &JsSet<u32>, pool: &[&Settlement]| -> bool {
                         for &uid in used_ids {
                             if uid == cand.id {

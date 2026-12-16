@@ -240,7 +240,7 @@ pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, pl
 pub fn create_world_meta(world_seed: f64, overrides: &WorldGenerationOverrides, planet_radius_meters: f64) -> WorldMeta {
     let params = create_default_generation_params(overrides, planet_radius_meters);
     WorldMeta {
-        world_seed: fmg_js::to_uint32(world_seed),
+        world_seed: (world_seed as i64 as u32),
         generator_version: GENERATOR_VERSION.to_string(),
         planet_radius_meters,
         bounds: params.bounds.clone(),

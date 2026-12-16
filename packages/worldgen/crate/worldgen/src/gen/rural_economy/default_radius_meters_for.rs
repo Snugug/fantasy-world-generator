@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/rural-economy/default-radius-meters-for.ts.
 
 use crate::core::RuralSiteKind;
-use fmg_js::{imul, to_int32};
+
 
 /// `defaultRadiusMetersFor`.
 pub fn default_radius_meters_for(kind: RuralSiteKind) -> f64 {
@@ -26,9 +26,9 @@ pub fn default_radius_meters_for(kind: RuralSiteKind) -> f64 {
 pub fn coarse_cluster_hash(lon: f64, lat: f64, seed: f64, freq: f64) -> f64 {
     let gx = (lon * freq).floor();
     let gy = (lat * freq).floor();
-    let mixed = (to_int32(seed) ^ to_int32(0x9e37_79b9_u32 as f64)) as f64;
-    let mut h = to_int32(gx * 374761393.0 + gy * 668265263.0 + mixed);
-    h = imul((h ^ ((h as u32 >> 13) as i32)) as f64, 1274126177.0);
+    let mixed = ((seed as i64 as i32) ^ ((0x9e37_79b9_u32 as f64) as i64 as i32)) as f64;
+    let mut h = (gx * 374761393.0 + gy * 668265263.0 + mixed) as i64 as i32;
+    h = (((h ^ ((h as u32 >> 13) as i32)) as f64) as i64 as i32).wrapping_mul(1274126177.0 as i64 as i32);
     h ^= (h as u32 >> 16) as i32;
     (h as u32) as f64 / 4294967296.0
 }
@@ -42,5 +42,5 @@ pub fn spur_priority(k: RuralSiteKind) -> f64 {
 }
 
 pub fn or_num(a: f64, b: f64) -> f64 {
-    if fmg_js::truthy(a) { a } else { b }
+    if crate::truthy(a) { a } else { b }
 }

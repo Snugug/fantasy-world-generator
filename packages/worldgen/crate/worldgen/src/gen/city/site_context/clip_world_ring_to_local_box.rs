@@ -123,7 +123,7 @@ pub fn build_ring_bands(item: &MeterRingWithBbox) -> Option<RingBands> {
     let last_band = band_count - 1;
     let bands_per_meter = band_count as f64 / span;
     // `Math.max(0, Math.min(lastBand, Math.floor(...)))`: finite here (all y are finite).
-    let band_of = |y: f64| -> i32 { fmg_js::max(0.0, fmg_js::min(last_band as f64, ((y - min_y) * bands_per_meter).floor())) as i32 };
+    let band_of = |y: f64| -> i32 { f64::max(0.0, f64::min(last_band as f64, ((y - min_y) * bands_per_meter).floor())) as i32 };
     let mut start = vec![0i32; band_count as usize + 1];
     let mut j = n - 1;
     for i in 0..n {
@@ -247,10 +247,10 @@ pub fn clip_coords_to_local_runs(
         let ay = (coords[i * 2 + 1] as f64 - origin_lat) * m_per_deg_lat;
         let bx = (coords[(i + 1) * 2] as f64 - origin_lon) * m_per_deg_lon;
         let by = (coords[(i + 1) * 2 + 1] as f64 - origin_lat) * m_per_deg_lat;
-        if fmg_js::max(ax, bx) < -bound_m
-            || fmg_js::min(ax, bx) > bound_m
-            || fmg_js::max(ay, by) < -bound_m
-            || fmg_js::min(ay, by) > bound_m
+        if f64::max(ax, bx) < -bound_m
+            || f64::min(ax, bx) > bound_m
+            || f64::max(ay, by) < -bound_m
+            || f64::min(ay, by) > bound_m
         {
             if cur.len() >= 2 {
                 runs.push(std::mem::take(&mut cur));

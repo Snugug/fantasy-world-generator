@@ -40,7 +40,7 @@ fn nearest_on_seg(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> [f64;
     let dy = by - ay;
     let l2 = dx * dx + dy * dy;
     let t = if l2 > 1e-6 {
-        fmg_js::max(0.0, fmg_js::min(1.0, ((px - ax) * dx + (py - ay) * dy) / l2))
+        f64::max(0.0, f64::min(1.0, ((px - ax) * dx + (py - ay) * dy) / l2))
     } else {
         0.0
     };
@@ -153,7 +153,7 @@ impl PeriUrbanBelt<'_, '_> {
             if span_v < 5.0 {
                 return;
             }
-            let row_step = fmg_js::max(6.8, fmg_js::min(9.2, span_v / 16.0));
+            let row_step = f64::max(6.8, f64::min(9.2, span_v / 16.0));
             let n = local_pts.len();
             let mut v = min_v + row_step * 0.5;
             while v <= max_v - row_step * 0.35 {
@@ -202,8 +202,8 @@ impl PeriUrbanBelt<'_, '_> {
         }
 
         // Dense orderly fruit/olive/nut orchard grid filling 100% of the polygon evenly!
-        let step = fmg_js::max(9.0, fmg_js::min(13.5, (c_stats.area / 145.0).sqrt()));
-        let tree_r = fmg_js::max(3.6, fmg_js::min(5.1, step * 0.42));
+        let step = f64::max(9.0, f64::min(13.5, (c_stats.area / 145.0).sqrt()));
+        let tree_r = f64::max(3.6, f64::min(5.1, step * 0.42));
         let mut min_u = f64::INFINITY;
         let mut max_u = f64::NEG_INFINITY;
         let mut min_v = f64::INFINITY;
@@ -303,7 +303,7 @@ impl PeriUrbanBelt<'_, '_> {
                 }
                 let vbx = b[0] - cx;
                 let vby = b[1] - cy;
-                let denom = fmg_js::max(1e-4, a[2] * b[2]);
+                let denom = f64::max(1e-4, a[2] * b[2]);
                 let dot = (vax * vbx + vay * vby) / denom;
                 // Opposite/bracketing directions => parcel lies squeezed inside the tight V-wedge between 2 rail lines!
                 if dot < 0.30 {

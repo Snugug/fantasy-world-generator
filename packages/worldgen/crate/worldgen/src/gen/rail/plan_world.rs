@@ -146,10 +146,10 @@ impl<'a> PlanWorld<'a> {
                 let [bx1, by1] = lon_lat_to_mercator_normalized(bounds.max_lon, bounds.max_lat);
                 let grid_max = crate::gen::rail::graph::RAIL_GRID_SIZE;
                 let grid_f = grid_max as f64;
-                let min_nx = fmg_js::min(bx0, bx1);
-                let min_ny = fmg_js::min(by0, by1);
-                let inv_span_nx = grid_f / fmg_js::max(1e-6, (bx1 - bx0).abs());
-                let inv_span_ny = grid_f / fmg_js::max(1e-6, (by1 - by0).abs());
+                let min_nx = f64::min(bx0, bx1);
+                let min_ny = f64::min(by0, by1);
+                let inv_span_nx = grid_f / f64::max(1e-6, (bx1 - bx0).abs());
+                let inv_span_ny = grid_f / f64::max(1e-6, (by1 - by0).abs());
                 let clamp_b = |v: f64, min_v: f64, inv_span: f64| -> u16 {
                     let b = ((v - min_v) * inv_span).floor();
                     if b < 0.0 { 0 } else if b >= grid_f { (grid_max - 1) as u16 } else { b as u16 }

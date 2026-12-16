@@ -18,7 +18,6 @@ use crate::core::{
 };
 use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
-use fmg_js::{max, min, round};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// `allocCultureId`.
@@ -248,11 +247,11 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
                 continue;
             }
             if part.dry_land_mask[curr] == 1 && (cells.pinned_mask[curr] & PIN_CULTURE) == 0 {
-                let norm = min(1.0, key / max(1.0, max_cost));
-                let strength = max(36.0, min(255.0, round(255.0 * libm::exp(-1.85 * norm * norm))));
+                let norm = f64::min(1.0, key / f64::max(1.0, max_cost));
+                let strength = f64::max(36.0, f64::min(255.0, (255.0 * libm::exp(-1.85 * norm * norm)).round()));
                 if strength > cells.substrate_strength[curr] as f64 {
                     cells.substrate_culture_id[curr] = precursor_id as u16;
-                    cells.substrate_strength[curr] = fmg_js::to_uint8(strength);
+                    cells.substrate_strength[curr] = strength as i64 as u8;
                 }
             }
 
@@ -286,8 +285,8 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
     // 3. Epoch 1 — Living Peoples, Expansion/Conquest Waves & Refugia
     let living_cultures: Vec<usize> = (0..pinned_len).filter(|&i| is_living_culture(&arena[i])).collect();
     let pinned_non_living: Vec<usize> = (0..pinned_len).filter(|&i| !is_living_culture(&arena[i])).collect();
-    let major_count = max(1.0, polity_count);
-    let minority_count = max(2.0, (major_count * 0.5).ceil());
+    let major_count = f64::max(1.0, polity_count);
+    let minority_count = f64::max(2.0, (major_count * 0.5).ceil());
     let target_total_count = major_count + minority_count;
     let mut placed_origins: Vec<usize> = Vec::new();
     let mut placed_origin_set: FxHashSet<usize> = FxHashSet::default();
@@ -299,10 +298,10 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
             placed_origin_set.insert(oc);
         }
     }
-    let major_needed = max(0.0, major_count - living_cultures.len() as f64);
-    let minority_needed = max(0.0, target_total_count - living_cultures.len() as f64 - major_needed);
+    let major_needed = f64::max(0.0, major_count - living_cultures.len() as f64);
+    let minority_needed = f64::max(0.0, target_total_count - living_cultures.len() as f64 - major_needed);
     let mut planned_origins: Vec<(usize, bool)> = Vec::new();
-    let major_spacing = diag_meters / max(2.5, major_count * 1.15);
+    let major_spacing = diag_meters / f64::max(2.5, major_count * 1.15);
     for factor in [1.0, 0.7, 0.45, 0.25, 0.0] {
         if planned_origins.len() as f64 >= major_needed {
             break;
@@ -341,10 +340,10 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
         if elev > 800.0 || hood.max_relief > 240.0 || biome == Biome::Alpine {
             niche_buckets[0].push(NicheEntry {
                 cell_id: c,
-                score: hab + (if elev > 900.0 { 0.55 } else { 0.25 }) + min(0.8, hood.max_relief / 400.0),
+                score: hab + (if elev > 900.0 { 0.55 } else { 0.25 }) + f64::min(0.8, hood.max_relief / 400.0),
             });
         } else if is_forest_biome(biome) {
-            niche_buckets[1].push(NicheEntry { cell_id: c, score: hab + min(0.6, cells.precip_mm[c] as f64 / 2000.0) });
+            niche_buckets[1].push(NicheEntry { cell_id: c, score: hab + f64::min(0.6, cells.precip_mm[c] as f64 / 2000.0) });
         } else if hood.ocean_neighbors > 0 || biome == Biome::Wetland {
             let is_island = hood.ocean_neighbors > 0 && hood.land_neighbors <= 2;
             niche_buckets[2].push(NicheEntry {
@@ -367,7 +366,7 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
             }
         }));
     }
-    let minority_spacing = diag_meters / max(4.0, target_total_count * 1.4);
+    let minority_spacing = diag_meters / f64::max(4.0, target_total_count * 1.4);
     let start_niche_idx = part.epoch_rng.int(0.0, NICHE_ORDER.len() as f64 - 1.0) as usize;
     CulturesAllocCultureId {
         half_edge_meters,

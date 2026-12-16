@@ -10,7 +10,7 @@ use crate::core::{
 };
 use crate::gen::min_heap::MinHeap;
 use crate::gen::namebases::clone_built_in_namebases;
-use fmg_js::{max, min, JsMap};
+use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// What `subdivisionsPreservedProvinces` hands on (`meta`, `mesh`, `cells`, `polities`,
@@ -69,9 +69,9 @@ pub fn subdivision_edge_base_cost(
     } else if elev_to <= 1300.0 {
         1.15 + (elev_to - 550.0) / 650.0 + climb / 750.0
     } else {
-        min(8.0, 3.6 + (elev_to - 1300.0) / 360.0 + climb / 500.0)
+        f64::min(8.0, 3.6 + (elev_to - 1300.0) / 360.0 + climb / 500.0)
     };
-    max(1e-3, step_dist * elev_factor * cell_static_mult[nb] as f64)
+    f64::max(1e-3, step_dist * elev_factor * cell_static_mult[nb] as f64)
 }
 
 /// Part of `generateSubdivisions`: `meta`, `mesh`, `cells`, `polities`, `settlements`, `n` and what
@@ -92,7 +92,7 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
     for (i, s) in state.settlements.iter().enumerate() {
         settlement_by_id.insert(s.id, i);
     }
-    let river_threshold = min(26.0, max(9.5, 13.5 * libm::pow(max(1.0, n as f64) / 4000.0, -0.22)));
+    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * libm::pow(f64::max(1.0, n as f64) / 4000.0, -0.22)));
     let major_river_flux = river_threshold * 1.5;
     let inv_major_river2 = 1.0 / (major_river_flux * 2.0);
     let biome_mult = biome_mult_table();
@@ -128,7 +128,7 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
                     let bm = biome_mult.get(cells.biome_id[c] as usize).copied().unwrap_or(1.0) as f64;
                     let flux = cells.runoff_flux[c] as f64;
                     let rf = if flux > major_river_flux {
-                        min(5.5, 3.2 + (flux - major_river_flux) * inv_major_river2)
+                        f64::min(5.5, 3.2 + (flux - major_river_flux) * inv_major_river2)
                     } else {
                         1.0
                     };

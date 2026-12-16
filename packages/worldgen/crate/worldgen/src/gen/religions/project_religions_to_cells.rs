@@ -64,7 +64,7 @@ pub fn project_religions_to_cells(state: &mut WorldState) {
     let mut s_weights: Vec<u8> = Vec::new();
     let mut s_polity = vec![0u16; s_count];
     for (i, s) in settlements.iter().enumerate() {
-        s_polity[i] = fmg_js::to_uint16(s.polity_id as f64);
+        s_polity[i] = (s.polity_id as f64) as i64 as u16;
         let mut sorted: Vec<(f64, f64)> = s
             .religion_shares
             .iter()
@@ -73,15 +73,15 @@ pub fn project_religions_to_cells(state: &mut WorldState) {
             .collect();
         sorted.sort_by(|a, b| crate::ord({
             let d = b.1 - a.1;
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 d
             } else {
                 a.0 - b.0
             }
         }));
         for &(rid, share) in &sorted {
-            s_ids.push(fmg_js::to_uint16(rid));
-            s_weights.push(fmg_js::to_uint8(fmg_js::min(255.0, fmg_js::max(1.0, fmg_js::round(share * 255.0)))));
+            s_ids.push(rid as i64 as u16);
+            s_weights.push((f64::min(255.0, f64::max(1.0, (share * 255.0).round()))) as i64 as u8);
         }
         s_offsets[i + 1] = s_ids.len() as u32;
     }
@@ -170,9 +170,9 @@ pub fn project_religions_to_cells(state: &mut WorldState) {
         s_lat[i] = s.lat;
         mean_lat += s_lat[i];
     }
-    mean_lat /= fmg_js::max(1.0, s_count as f64);
+    mean_lat /= f64::max(1.0, s_count as f64);
     let rad_lat = (mean_lat * std::f64::consts::PI) / 180.0;
-    let cos_lat = fmg_js::max(0.2, 1.0 - (rad_lat * rad_lat) / 2.0 + (rad_lat * rad_lat * rad_lat * rad_lat) / 24.0);
+    let cos_lat = f64::max(0.2, 1.0 - (rad_lat * rad_lat) / 2.0 + (rad_lat * rad_lat * rad_lat * rad_lat) / 24.0);
     let cos_lat_sq = cos_lat * cos_lat;
 
     // Pass 1: resolve island owners & compute CSR offsets

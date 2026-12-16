@@ -56,7 +56,7 @@ pub fn project_cultures_to_cells(state: &mut WorldState) {
     let mut s_weight_list: Vec<f64> = Vec::new();
 
     for (i, s) in settlements.iter().enumerate() {
-        s_polity[i] = fmg_js::to_uint16(s.polity_id as f64);
+        s_polity[i] = (s.polity_id as f64) as i64 as u16;
         let mut entries: Vec<(f64, f64)> = match &s.culture_shares {
             Some(o) => o
                 .iter()
@@ -67,7 +67,7 @@ pub fn project_cultures_to_cells(state: &mut WorldState) {
         };
         entries.sort_by(|a, b| crate::ord({
             let d = b.1 - a.1;
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 d
             } else {
                 a.0 - b.0
@@ -83,14 +83,14 @@ pub fn project_cultures_to_cells(state: &mut WorldState) {
         } else {
             for &(cid, share) in &entries {
                 s_id_list.push(cid);
-                s_weight_list.push(fmg_js::max(1.0, fmg_js::min(255.0, fmg_js::round(share * 255.0))));
+                s_weight_list.push(f64::max(1.0, f64::min(255.0, (share * 255.0).round())));
             }
         }
         s_offsets[i + 1] = s_id_list.len() as u32;
     }
 
-    let s_ids: Vec<u16> = s_id_list.iter().map(|&x| fmg_js::to_uint16(x)).collect();
-    let s_weights: Vec<u8> = s_weight_list.iter().map(|&x| fmg_js::to_uint8(x)).collect();
+    let s_ids: Vec<u16> = s_id_list.iter().map(|&x| x as i64 as u16).collect();
+    let s_weights: Vec<u8> = s_weight_list.iter().map(|&x| x as i64 as u8).collect();
 
     let mut dist = vec![0x3fff_ffffi32; n];
     let mut owner = vec![-1i32; n];
@@ -177,8 +177,8 @@ pub fn project_cultures_to_cells(state: &mut WorldState) {
         s_lat[i] = settlements[i].lat;
         mean_lat += s_lat[i];
     }
-    mean_lat /= fmg_js::max(1.0, s_count as f64);
-    let cos_lat = fmg_js::max(0.2, libm::cos(mean_lat * DEG_TO_RAD));
+    mean_lat /= f64::max(1.0, s_count as f64);
+    let cos_lat = f64::max(0.2, libm::cos(mean_lat * DEG_TO_RAD));
     let cos_lat_sq = cos_lat * cos_lat;
 
     let pin_arr = &cells.pinned_mask;

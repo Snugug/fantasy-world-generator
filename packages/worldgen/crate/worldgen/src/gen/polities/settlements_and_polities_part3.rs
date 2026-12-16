@@ -5,7 +5,6 @@ use super::resolve_settlement_anchor::is_coastal_land_cell;
 use super::try_place_capital::{max_neighbor_elev, SettlementsAndPolitiesTryPlaceCapital};
 use crate::core::{haversine_meters, AdministrativeTier, WorldState};
 use crate::gen::subdivisions::generate_subdivisions;
-use fmg_js::{max, min, round};
 
 /// Part of `generateSettlementsAndPolities`: Set-up.
 pub fn settlements_and_polities_part3(
@@ -39,7 +38,7 @@ pub fn settlements_and_polities_part3(
                 .iter()
                 .filter(|&&i| settlements[i].administrative_tier == AdministrativeTier::Provincial)
                 .count() as f64;
-            let desired_total_prov = min(max_provincials_per_polity, max(2.0, round(p_setts.len() as f64 * 0.09)));
+            let desired_total_prov = f64::min(max_provincials_per_polity, f64::max(2.0, (p_setts.len() as f64 * 0.09).round()));
             if prov_count >= desired_total_prov {
                 continue;
             }
@@ -76,11 +75,11 @@ pub fn settlements_and_polities_part3(
                 }
                 let s = &settlements[i];
                 let d_cent = haversine_meters(s.lon, s.lat, cent_lon, cent_lat, planet_radius);
-                max(0.0, 1.0 - d_cent / (polity_span_meters * 0.45)) * 0.32
+                f64::max(0.0, 1.0 - d_cent / (polity_span_meters * 0.45)) * 0.32
             };
             let settle_score = |i: usize| -> f64 {
                 let cid = settlements[i].cell_id as usize;
-                scores[cid] as f64 + min(0.35, cells.runoff_flux[cid] as f64 / 24.0)
+                scores[cid] as f64 + f64::min(0.35, cells.runoff_flux[cid] as f64 / 24.0)
                     - (if cells.elevation_meters[cid] as f64 > 500.0 { 0.25 } else { 0.0 })
                     + heartland_bonus(i)
             };
@@ -100,7 +99,7 @@ pub fn settlements_and_polities_part3(
                 let sx = settle_score(x);
                 let sy = settle_score(y);
                 let d = sy - sx;
-                if fmg_js::truthy(d) {
+                if crate::truthy(d) {
                     d
                 } else {
                     settlements[x].id as f64 - settlements[y].id as f64
@@ -113,7 +112,7 @@ pub fn settlements_and_polities_part3(
             let lowland_inland: Vec<usize> = inland_all.iter().copied().filter(|&i| is_lowland(i)).collect();
             let upland_fallback: Vec<usize> = inland_all.iter().copied().filter(|&i| !is_lowland(i)).collect();
 
-            let target_sep = max(base_town_spacing * 1.15, polity_span_meters * 0.22);
+            let target_sep = f64::max(base_town_spacing * 1.15, polity_span_meters * 0.22);
             // `promoteFromPool`: the promotions are collected and applied once the pool is done.
             let mut promoted: Vec<usize> = Vec::new();
             let mut promote_from_pool = |pool: &[usize], limit: f64, prov_count: &mut f64, existing_major: &mut Vec<usize>| {
@@ -143,7 +142,7 @@ pub fn settlements_and_polities_part3(
                 }
             };
             promote_from_pool(&lowland_inland, desired_total_prov, &mut prov_count, &mut existing_major);
-            let min_fallback_prov = min(2.0, desired_total_prov);
+            let min_fallback_prov = f64::min(2.0, desired_total_prov);
             if prov_count < min_fallback_prov {
                 promote_from_pool(&upland_fallback, min_fallback_prov, &mut prov_count, &mut existing_major);
             }

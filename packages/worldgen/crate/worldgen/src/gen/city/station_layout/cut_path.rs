@@ -3,7 +3,7 @@
 use super::station_layout::{StationServicePath, StationServicePathRole};
 use crate::gen::city::geom_helpers::Pt;
 use libm::hypot;
-use fmg_js::{max, min};
+
 
 /// Part of a service's path: from the point of it nearest `from` (or its start) to the point nearest
 /// `to` (or its end), its per-point weights carried with it; a cut end is inside the station (no throat end).
@@ -23,7 +23,7 @@ pub fn cut_path(p: &StationServicePath, from: Option<Pt>, to: Option<Pt>) -> Sta
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
             let l2 = dx * dx + dy * dy;
-            let t = if l2 > 0.0 { max(0.0, min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2)) } else { 0.0 };
+            let t = if l2 > 0.0 { f64::max(0.0, f64::min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2)) } else { 0.0 };
             let d = hypot(a[0] + dx * t - q[0], a[1] + dy * t - q[1]);
             if d < best_d {
                 best_pos = cum[i] + t * l2.sqrt();
@@ -48,7 +48,7 @@ pub fn cut_path(p: &StationServicePath, from: Option<Pt>, to: Option<Pt>) -> Sta
             i += 1;
         }
         let seg = cum[i + 1] - cum[i];
-        let t = if seg > 0.0 { max(0.0, min(1.0, (pos - cum[i]) / seg)) } else { 0.0 };
+        let t = if seg > 0.0 { f64::max(0.0, f64::min(1.0, (pos - cum[i]) / seg)) } else { 0.0 };
         let a = p.pts[i];
         let b = p.pts[i + 1];
         ([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], p.end_weights[i] + (p.end_weights[i + 1] - p.end_weights[i]) * t)

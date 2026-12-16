@@ -7,7 +7,6 @@ use super::fractal_displace_chain::clamp;
 use crate::core::{MeshGraph, WorldCells};
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
 use libm::hypot;
-use fmg_js::{fround, max};
 
 pub fn is_dry_land_at_float32(
     mesh: &MeshGraph,
@@ -16,8 +15,8 @@ pub fn is_dry_land_at_float32(
     lat: f64,
     hint_cell: usize,
 ) -> bool {
-    let fx = fround(lon);
-    let fy = fround(lat);
+    let fx = lon as f32 as f64;
+    let fy = lat as f32 as f64;
     let owner = find_nearest_cell(mesh, fx, fy, hint_cell as f64);
     cells.waterbody_id[owner] == -1 && cells.elevation_meters[owner] as f64 >= 0.0
 }
@@ -114,7 +113,7 @@ pub fn sanitize_river_polyline(
         if let Some(prev) = pts.last() {
             if hypot(x - prev[0], y - prev[1]) < 1e-7 {
                 let l = flux.len() - 1;
-                flux[l] = max(flux[l], discharges[i]);
+                flux[l] = f64::max(flux[l], discharges[i]);
                 continue;
             }
         }
@@ -140,8 +139,8 @@ pub fn sanitize_river_polyline(
                     pts[j + 1][1],
                 );
                 if let Some(t) = t {
-                    let ix = fround(pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t);
-                    let iy = fround(pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t);
+                    let ix = (pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t) as f32 as f64;
+                    let iy = (pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t) as f32 as f64;
                     if is_dry_land_at_float32(mesh, cells, ix, iy, hint_cell) {
                         let fj = flux[j];
                         pts.splice(i + 1..j + 1, [[ix, iy]]);
@@ -196,8 +195,8 @@ pub fn sanitize_river_polyline(
     while pts.len() >= 2 && pts.len() < 5 {
         let mut inserted = false;
         for i in 0..pts.len() - 1 {
-            let mx = fround((pts[i][0] + pts[i + 1][0]) * 0.5);
-            let my = fround((pts[i][1] + pts[i + 1][1]) * 0.5);
+            let mx = ((pts[i][0] + pts[i + 1][0]) * 0.5) as f32 as f64;
+            let my = ((pts[i][1] + pts[i + 1][1]) * 0.5) as f32 as f64;
             if is_dry_land_at_float32(mesh, cells, mx, my, hint_cell) {
                 pts.insert(i + 1, [mx, my]);
                 let f = (flux[i] + flux[i + 1]) * 0.5;

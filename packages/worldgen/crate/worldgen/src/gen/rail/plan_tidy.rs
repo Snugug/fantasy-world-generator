@@ -180,7 +180,7 @@ impl<'a> Plan<'a> {
                     }
                     near.sort_by(|x, y| crate::ord({
                         let d = self.world.dist(t_s, x) - self.world.dist(t_s, y);
-                        if fmg_js::truthy(d) {
+                        if crate::truthy(d) {
                             d
                         } else {
                             x.id as f64 - y.id as f64
@@ -294,7 +294,7 @@ impl<'a> Plan<'a> {
                 .collect();
             seats.sort_by(|a, b| crate::ord({
                 let d = b.population - a.population;
-                if fmg_js::truthy(d) {
+                if crate::truthy(d) {
                     d
                 } else {
                     a.id as f64 - b.id as f64
@@ -330,7 +330,7 @@ impl<'a> Plan<'a> {
                 }
                 options.sort_by(|x, y| crate::ord('c: {
                     let d = x.extra - y.extra;
-                    if fmg_js::truthy(d) {
+                    if crate::truthy(d) {
                         break 'c d;
                     }
                     let e = x.a.id as f64 - y.a.id as f64;

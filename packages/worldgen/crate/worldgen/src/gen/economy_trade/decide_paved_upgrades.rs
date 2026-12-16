@@ -37,7 +37,7 @@ pub fn decide_paved_upgrades(cands: &[UpgradeCandidate], budget: &mut JsMap<u32,
         let mut paid: JsMap<u32, f64> = js_map();
         let mut shortfall = 0.0;
         for &(id, v) in &shares {
-            let p = fmg_js::min(v, fmg_js::max(0.0, budget.get(&id).copied().unwrap_or(0.0)));
+            let p = f64::min(v, f64::max(0.0, budget.get(&id).copied().unwrap_or(0.0)));
             paid.insert(id, p);
             shortfall += v - p;
         }
@@ -45,8 +45,8 @@ pub fn decide_paved_upgrades(cands: &[UpgradeCandidate], budget: &mut JsMap<u32,
             if !(shortfall > 0.0) {
                 break;
             }
-            let spare = fmg_js::max(0.0, budget.get(&id).copied().unwrap_or(0.0)) - paid.get(&id).copied().unwrap_or(0.0);
-            let take = fmg_js::min(spare, shortfall);
+            let spare = f64::max(0.0, budget.get(&id).copied().unwrap_or(0.0)) - paid.get(&id).copied().unwrap_or(0.0);
+            let take = f64::min(spare, shortfall);
             if take <= 0.0 {
                 continue;
             }
@@ -54,7 +54,7 @@ pub fn decide_paved_upgrades(cands: &[UpgradeCandidate], budget: &mut JsMap<u32,
             paid.insert(id, prev + take);
             shortfall -= take;
         }
-        if shortfall > 1e-9 * fmg_js::max(1.0, total_build_cost(c)) {
+        if shortfall > 1e-9 * f64::max(1.0, total_build_cost(c)) {
             d.reason = UpgradeReason::NoBudget;
             continue;
         }

@@ -15,7 +15,7 @@ use std::f64::consts::PI;
 /// JS `a || b` on numbers (comparator chains).
 #[inline]
 pub fn js_or(a: f64, b: f64) -> f64 {
-    if fmg_js::truthy(a) {
+    if crate::truthy(a) {
         a
     } else {
         b
@@ -85,7 +85,7 @@ pub struct ServicesNetwork {
 }
 
 fn turn_of(x: [f64; 2], y: [f64; 2]) -> f64 {
-    180.0 - libm::acos(fmg_js::max(-1.0, fmg_js::min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
+    180.0 - libm::acos(f64::max(-1.0, f64::min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
 }
 
 impl<'a> Services<'a> {
@@ -178,18 +178,18 @@ impl<'a> Services<'a> {
     }
 
     pub fn pop_of(&self, id: u32) -> f64 {
-        fmg_js::max(1.0, self.start.by_id[&id].population)
+        f64::max(1.0, self.start.by_id[&id].population)
     }
 
     /// R15 caps for the piece of network station `id` is on.
     pub fn caps_at(&self, id: u32) -> Caps {
         let p = self.network.piece[&id];
         Caps {
-            stations: fmg_js::max(
+            stations: f64::max(
                 SERVICE_LENGTH_RULES.min_stations,
-                fmg_js::min(SERVICE_LENGTH_RULES.max_stations, fmg_js::round(2.0 * self.network.piece_stations[&p].sqrt())),
+                f64::min(SERVICE_LENGTH_RULES.max_stations, (2.0 * self.network.piece_stations[&p].sqrt()).round()),
             ),
-            km: fmg_js::max(SERVICE_LENGTH_RULES.max_share_of_span * self.network.piece_span.get(&p).copied().unwrap_or(0.0), 0.0),
+            km: f64::max(SERVICE_LENGTH_RULES.max_share_of_span * self.network.piece_span.get(&p).copied().unwrap_or(0.0), 0.0),
         }
     }
 
@@ -258,7 +258,7 @@ impl<'a> Services<'a> {
         // towns (about √n of them), and ports.
         let mut pops: Vec<f64> = station_ids.iter().map(|&id| self.pop_of(id)).collect();
         pops.sort_by(|&x, &y| crate::ord(y - x));
-        let k = fmg_js::min(pops.len() as f64 - 1.0, fmg_js::max(0.0, fmg_js::round((pops.len() as f64).sqrt()) - 1.0));
+        let k = f64::min(pops.len() as f64 - 1.0, f64::max(0.0, ((pops.len() as f64).sqrt()).round() - 1.0));
         let city_pop = pops[k as usize];
         let mut hubs = FxHashSet::default();
         for &id in &station_ids {
@@ -305,7 +305,7 @@ impl<'a> Services<'a> {
                 let p = piece[&a];
                 let d = haversine_meters(sa.lon, sa.lat, sb.lon, sb.lat, r) / 1000.0;
                 let cur = piece_span.get(&p).copied().unwrap_or(0.0);
-                piece_span.insert(p, fmg_js::max(cur, d));
+                piece_span.insert(p, f64::max(cur, d));
             }
         }
         self.network.piece = piece;
@@ -325,7 +325,7 @@ impl<'a> Services<'a> {
                     0.0
                 }
             };
-            let rank = |e: usize, f: usize| -> f64 { self.turn_deg(v, e, f) + fmg_js::max(handicap(e), handicap(f)) };
+            let rank = |e: usize, f: usize| -> f64 { self.turn_deg(v, e, f) + f64::max(handicap(e), handicap(f)) };
             for &x in &legs {
                 for &y in &legs {
                     if x < y && self.runs_on(v, x, y) && self.turn_deg(v, x, y) <= THROUGH_RUNNING_MAX_TURN_DEG {

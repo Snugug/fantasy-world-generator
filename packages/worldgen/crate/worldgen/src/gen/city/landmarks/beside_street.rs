@@ -68,16 +68,16 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
         let min_r = if is_core {
             ward_part.plaza_radius_m + radius + 10.0
         } else if is_outer {
-            fmg_js::max(ward_part.plaza_radius_m + 40.0, base_radius_m * 0.34)
+            f64::max(ward_part.plaza_radius_m + 40.0, base_radius_m * 0.34)
         } else {
-            fmg_js::max(ward_part.plaza_radius_m + 20.0, base_radius_m * 0.22)
+            f64::max(ward_part.plaza_radius_m + 20.0, base_radius_m * 0.22)
         };
         let max_r = if is_core {
-            fmg_js::max(min_r + 80.0, base_radius_m * 0.42)
+            f64::max(min_r + 80.0, base_radius_m * 0.42)
         } else if is_outer {
-            fmg_js::max(min_r + 80.0, base_radius_m * 0.65)
+            f64::max(min_r + 80.0, base_radius_m * 0.65)
         } else {
-            fmg_js::max(min_r + 80.0, base_radius_m * 0.56)
+            f64::max(min_r + 80.0, base_radius_m * 0.56)
         };
         // Functional support landmarks prefer street anchors tightly clustered near their parent hub:
         // - Warehouses & customs-houses -> harbor, rail station, or market
@@ -229,10 +229,10 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
         if it.pos.is_none() {
             // Last: rings out from the town's centre to its edge, any dry spot clear of the rail and of
             // every street (a landmark never stands on a street).
-            let ring_step = fmg_js::max(12.0, radius);
+            let ring_step = f64::max(12.0, radius);
             let mut r = ring_step;
             'search: while r <= base_radius_m {
-                let n = fmg_js::max(8.0, ((2.0 * PI * r) / ring_step).ceil());
+                let n = f64::max(8.0, ((2.0 * PI * r) / ring_step).ceil());
                 let mut k = 0.0;
                 while k < n {
                     let a = primary_axis_rad + (k / n) * PI * 2.0;
@@ -340,7 +340,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                     checked_anchors += 1;
                     let first_side = if this_sa % 2 == 0 { 1.0 } else { -1.0 };
                     let n_sides = if try_both_sides { 2 } else { 1 };
-                    let off = fmg_js::max(
+                    let off = f64::max(
                         rad + 10.0,
                         self.reach_of(kind, scale, it.lm_style, it.lm_spec) + cand.half_w + LANDMARK_STREET_MARGIN_M + 0.5,
                     );

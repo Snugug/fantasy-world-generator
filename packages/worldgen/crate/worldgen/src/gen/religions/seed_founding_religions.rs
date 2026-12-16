@@ -54,11 +54,11 @@ pub fn seed_founding_religions(state: &WorldState, graph: &SettlementGraph, rng:
     };
 
     let s_len = settlements.len() as f64;
-    let target_founding = fmg_js::min(
+    let target_founding = f64::min(
         s_len,
-        fmg_js::max(
-            fmg_js::min(4.0, s_len),
-            fmg_js::min(10.0, fmg_js::round(polities.len() as f64 * 0.65 + cultures.len() as f64 * 0.25)),
+        f64::max(
+            f64::min(4.0, s_len),
+            f64::min(10.0, (polities.len() as f64 * 0.65 + cultures.len() as f64 * 0.25).round()),
         ),
     );
 
@@ -66,7 +66,7 @@ pub fn seed_founding_religions(state: &WorldState, graph: &SettlementGraph, rng:
     let radius = meta.planet_radius_meters;
 
     let non_mystery_existing = religions.iter().filter(|r| r.form != ReligionForm::Mystery).count() as f64;
-    let to_add_founding = fmg_js::max(0.0, target_founding - non_mystery_existing);
+    let to_add_founding = f64::max(0.0, target_founding - non_mystery_existing);
     let mut min_hearth_dist_km = vec![f64::INFINITY; settlements.len()];
     let update_min_hearth_dist = |min_hearth_dist_km: &mut Vec<f64>, hlon: f64, hlat: f64| {
         for (i, s) in settlements.iter().enumerate() {
@@ -94,7 +94,7 @@ pub fn seed_founding_religions(state: &WorldState, graph: &SettlementGraph, rng:
                 continue;
             }
             let min_dist_km = min_hearth_dist_km[i];
-            let dist_score = if min_dist_km.is_finite() { fmg_js::min(1200.0, min_dist_km) } else { 900.0 };
+            let dist_score = if min_dist_km.is_finite() { f64::min(1200.0, min_dist_km) } else { 900.0 };
             let deg = graph.adj.get(i).map_or(0, |a| a.len()) as f64;
             let tier_bonus = match s.administrative_tier {
                 AdministrativeTier::Capital => 140.0,
@@ -102,8 +102,8 @@ pub fn seed_founding_religions(state: &WorldState, graph: &SettlementGraph, rng:
                 AdministrativeTier::Municipal => 85.0,
                 AdministrativeTier::None => 45.0,
             };
-            let pop_bonus = fmg_js::min(140.0, fmg_js::max(100.0, s.population).sqrt() * 1.1);
-            let hub_bonus = fmg_js::min(90.0, deg * 18.0);
+            let pop_bonus = f64::min(140.0, f64::max(100.0, s.population).sqrt() * 1.1);
+            let hub_bonus = f64::min(90.0, deg * 18.0);
             let jitter = rng.range(0.0, 130.0);
             let score = dist_score + tier_bonus + pop_bonus + hub_bonus + jitter;
             if score > best_score {
@@ -158,11 +158,11 @@ pub fn seed_founding_religions(state: &WorldState, graph: &SettlementGraph, rng:
     // Seed 1..3 mystery orders in cosmopolitan/high-traffic cities when world has >= 12 settlements
     let existing_mysteries = religions.iter().filter(|r| r.form == ReligionForm::Mystery).count() as f64;
     let target_mysteries = if settlements.len() >= 12 {
-        fmg_js::max(1.0, fmg_js::min(3.0, (s_len / 40.0).floor() + 1.0))
+        f64::max(1.0, f64::min(3.0, (s_len / 40.0).floor() + 1.0))
     } else {
         0.0
     };
-    let to_add_mysteries = fmg_js::max(0.0, target_mysteries - existing_mysteries);
+    let to_add_mysteries = f64::max(0.0, target_mysteries - existing_mysteries);
 
     if to_add_mysteries > 0.0 {
         let mut urban_candidates: Vec<(usize, f64)> = Vec::with_capacity(settlements.len());

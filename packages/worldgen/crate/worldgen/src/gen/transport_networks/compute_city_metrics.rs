@@ -107,7 +107,7 @@ pub fn compute_city_metrics(
     // Throughput is in tonnes; normalise by the world maximum so the flux terms keep a 0..1 range.
     let mut max_throughput = 0.0;
     for s in ordered_settlements {
-        max_throughput = fmg_js::max(max_throughput, s.economy.trade_throughput);
+        max_throughput = f64::max(max_throughput, s.economy.trade_throughput);
     }
     let mut out: FxHashMap<u32, CityMetrics> = FxHashMap::default();
     for s in ordered_settlements {
@@ -128,9 +128,9 @@ pub fn compute_city_metrics(
             AdministrativeTier::Provincial => 0.12,
             _ => 0.0,
         };
-        let est_wealth = fmg_js::min(
+        let est_wealth = f64::min(
             1.0,
-            0.30 + tier_term + fmg_js::min(0.32, flux * 0.09) + regime_commercial_bonus + commodity_wealth,
+            0.30 + tier_term + f64::min(0.32, flux * 0.09) + regime_commercial_bonus + commodity_wealth,
         );
         // Gravity mass heavily weights affluence (propensity of wealthy elites to fly) × metropolitan size
         let mass = libm::pow(est_pop / 20_000.0, 0.78) * libm::pow(est_wealth / 0.55, 1.65);
@@ -192,8 +192,8 @@ pub fn build_bowed_arc_coordinates(
             let u = 1.0 - t;
             let px = u * u * x0 + 2.0 * u * t * cx + t * t * x1;
             let py = u * u * y0 + 2.0 * u * t * cy + t * t * y1;
-            out[i * 2] = fmg_js::max(bounds.min_lon, fmg_js::min(bounds.max_lon, px)) as f32;
-            out[i * 2 + 1] = fmg_js::max(bounds.min_lat, fmg_js::min(bounds.max_lat, py)) as f32;
+            out[i * 2] = f64::max(bounds.min_lon, f64::min(bounds.max_lon, px)) as f32;
+            out[i * 2 + 1] = f64::max(bounds.min_lat, f64::min(bounds.max_lat, py)) as f32;
         }
     }
     out
@@ -204,10 +204,10 @@ pub fn build_straight_line_coordinates(
     to_settlement: &Settlement,
     vertex_count: usize,
 ) -> Float32Array {
-    let x0 = fmg_js::fround(from_settlement.lon);
-    let y0 = fmg_js::fround(from_settlement.lat);
-    let x1 = fmg_js::fround(to_settlement.lon);
-    let y1 = fmg_js::fround(to_settlement.lat);
+    let x0 = from_settlement.lon as f32 as f64;
+    let y0 = from_settlement.lat as f32 as f64;
+    let x1 = to_settlement.lon as f32 as f64;
+    let y1 = to_settlement.lat as f32 as f64;
     let [nx0, ny0] = lon_lat_to_mercator_normalized(x0, y0);
     let [nx1, ny1] = lon_lat_to_mercator_normalized(x1, y1);
 

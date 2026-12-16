@@ -82,7 +82,7 @@ impl<'a> Plan<'a> {
             .collect();
         list.sort_by(|x, y| crate::ord({
             let d = self.world.dist(sf, x) - self.world.dist(sf, y);
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 d
             } else {
                 x.id as f64 - y.id as f64

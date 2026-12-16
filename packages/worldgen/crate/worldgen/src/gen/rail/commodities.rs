@@ -63,7 +63,7 @@ pub fn compute_settlement_commodity_profiles(
             weight_sum += w;
             let c = c as usize;
             let biome = BIOMES[cells.biome_id[c] as usize];
-            let elev = fmg_js::max(0.0, cells.elevation_meters[c] as f64);
+            let elev = f64::max(0.0, cells.elevation_meters[c] as f64);
             let temp = cells.temp_mean_c[c] as f64;
             let precip = cells.precip_mm[c] as f64;
             let flux = cells.runoff_flux[c] as f64;
@@ -74,7 +74,7 @@ pub fn compute_settlement_commodity_profiles(
             for k in cs..ce {
                 let cnb = mesh.cell_neighbor_ids[k] as usize;
                 if cells.elevation_meters[cnb] as f64 >= 0.0 {
-                    max_diff = fmg_js::max(max_diff, (elev - cells.elevation_meters[cnb] as f64).abs());
+                    max_diff = f64::max(max_diff, (elev - cells.elevation_meters[cnb] as f64).abs());
                 }
             }
 
@@ -94,8 +94,8 @@ pub fn compute_settlement_commodity_profiles(
             };
             let climate_bonus =
                 if temp >= 6.0 && temp <= 26.0 && (precip >= 360.0 || flux >= 10.0) { 1.0 } else { 0.35 };
-            let alluvial_bonus = fmg_js::min(0.28, flux / 45.0);
-            grain_acc += w * fmg_js::min(1.25, biome_grain * flat_bonus * climate_bonus + alluvial_bonus);
+            let alluvial_bonus = f64::min(0.28, flux / 45.0);
+            grain_acc += w * f64::min(1.25, biome_grain * flat_bonus * climate_bonus + alluvial_bonus);
 
             let biome_timber = match biome {
                 Biome::TemperateRainforest | Biome::BorealForest => 1.05,
@@ -103,7 +103,7 @@ pub fn compute_settlement_commodity_profiles(
                 Biome::TropicalSeasonalForest => 0.72,
                 _ => 0.0,
             };
-            let log_drive_bonus = if biome_timber > 0.0 { fmg_js::min(0.25, flux / 50.0) } else { 0.0 };
+            let log_drive_bonus = if biome_timber > 0.0 { f64::min(0.25, flux / 50.0) } else { 0.0 };
             timber_acc += w * (biome_timber + log_drive_bonus);
 
             let elev_ore = if elev > 950.0 {
@@ -122,7 +122,7 @@ pub fn compute_settlement_commodity_profiles(
             } else {
                 0.0
             };
-            mining_acc += w * fmg_js::min(1.25, elev_ore + relief_ore);
+            mining_acc += w * f64::min(1.25, elev_ore + relief_ore);
 
             let biome_pasture = match biome {
                 Biome::Savanna | Biome::TemperateGrassland => 0.85,
@@ -133,16 +133,16 @@ pub fn compute_settlement_commodity_profiles(
             livestock_acc += w * biome_pasture;
         }
 
-        let inv_w = 1.0 / fmg_js::max(1.0, weight_sum);
+        let inv_w = 1.0 / f64::max(1.0, weight_sum);
         let grain_score = grain_acc * inv_w;
         let timber_score = timber_acc * inv_w;
         let mining_score = mining_acc * inv_w;
         let livestock_score = livestock_acc * inv_w;
         let maritime_score =
-            if coastal_edges > 0 { fmg_js::min(1.0, 0.55 + coastal_edges as f64 * 0.15) } else { 0.0 };
+            if coastal_edges > 0 { f64::min(1.0, 0.55 + coastal_edges as f64 * 0.15) } else { 0.0 };
 
         let mut dominant_commodity = None;
-        let top_val = fmg_js::max_n(&[grain_score, timber_score, mining_score]);
+        let top_val = [grain_score, timber_score, mining_score].iter().copied().fold(f64::NEG_INFINITY, f64::max);
         if top_val >= 0.42 {
             dominant_commodity = Some(if mining_score == top_val {
                 DominantCommodity::Mining

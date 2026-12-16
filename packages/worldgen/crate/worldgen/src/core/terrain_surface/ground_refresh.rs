@@ -28,7 +28,7 @@ pub fn compute_ground_field_with_elev(state: &WorldState, elev: &[f32]) -> Groun
             let dy = mesh.cell_lat[nb] as f64 - cy;
             far = far.max((dx * dx + dy * dy).sqrt());
         }
-        *out = fmg_js::max(1e-6, far * GROUND_REACH_FACTOR) as f32;
+        *out = f64::max(1e-6, far * GROUND_REACH_FACTOR) as f32;
     }
     GroundField { grad_lon: g.grad_lon, grad_lat: g.grad_lat, reach: Float32Array::from(reach_vec) }
 }

@@ -9,7 +9,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::core::{Route, Settlement, WorldState};
 use crate::gen::rail::triangle_chords::DetourLimits;
 use libm::{hypot, pow};
-use fmg_js::min;
 
 struct DLeg {
     /// Index of the route in `routes` (the TS compares route objects).
@@ -141,7 +140,7 @@ pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: &d
         for &to in &near {
             let Some(&lk) = linked.get(&to) else { continue };
             let d = haversine_km(a, by_id[&to], r_km);
-            let m = min(*best.get(&to).unwrap_or(&f64::INFINITY), lk);
+            let m = f64::min(*best.get(&to).unwrap_or(&f64::INFINITY), lk);
             if (d < l.neighbour_km && m > l.neighbour_detour * d) || m > l.far_detour * d {
                 out.insert((from, to));
             }
@@ -155,5 +154,5 @@ fn haversine_km(a: &Settlement, b: &Settlement, r: f64) -> f64 {
     let d_lat = (b.lat - a.lat) * to_rad;
     let d_lon = (b.lon - a.lon) * to_rad;
     let h = pow(libm::sin(d_lat / 2.0), 2.0) + libm::cos(a.lat * to_rad) * libm::cos(b.lat * to_rad) * pow(libm::sin(d_lon / 2.0), 2.0);
-    2.0 * r * libm::asin(min(1.0, h.sqrt()))
+    2.0 * r * libm::asin(f64::min(1.0, h.sqrt()))
 }

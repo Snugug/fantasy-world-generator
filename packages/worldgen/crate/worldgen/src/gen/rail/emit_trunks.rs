@@ -105,7 +105,7 @@ impl Emit<'_, '_> {
         while k + 1 < n && !(inside && !samples.is_empty() && hint != junction as usize) {
             let [x0, y0] = pt_at(k);
             let [x1, y1] = pt_at(k + 1);
-            let steps = fmg_js::max(1.0, (haversine_meters(x0, y0, x1, y1, radius) / 500.0).ceil()) as usize;
+            let steps = f64::max(1.0, (haversine_meters(x0, y0, x1, y1, radius) / 500.0).ceil()) as usize;
             for s2 in 0..steps {
                 let t = s2 as f64 / steps as f64;
                 let x = x0 + (x1 - x0) * t;
@@ -137,7 +137,7 @@ impl Emit<'_, '_> {
             let mut reach = 0.0;
             for q in mesh.cell_vertex_offsets[junction as usize]..mesh.cell_vertex_offsets[junction as usize + 1] {
                 let v = mesh.cell_vertex_ids[q as usize] as usize;
-                reach = fmg_js::max(
+                reach = f64::max(
                     reach,
                     haversine_meters(jx, jy, mesh.vertex_lon[v] as f64, mesh.vertex_lat[v] as f64, radius),
                 );
@@ -146,7 +146,7 @@ impl Emit<'_, '_> {
             for k in 0..n.saturating_sub(1) {
                 let [x0, y0] = pt_at(k);
                 let [x1, y1] = pt_at(k + 1);
-                let steps = fmg_js::max(1.0, (haversine_meters(x0, y0, x1, y1, radius) / 500.0).ceil()) as usize;
+                let steps = f64::max(1.0, (haversine_meters(x0, y0, x1, y1, radius) / 500.0).ceil()) as usize;
                 let mut left = false;
                 for s2 in 0..steps {
                     let t = s2 as f64 / steps as f64;
@@ -213,14 +213,14 @@ impl Emit<'_, '_> {
             })
             .collect();
         let cosines: Vec<f64> = scored.iter().map(|x| x.1).collect();
-        let best_cos = fmg_js::max_n(&cosines);
+        let best_cos = cosines.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let near = |x: &(usize, f64)| -> bool { x.1 >= best_cos - 0.02 };
         let mut first: Vec<(usize, f64)> = scored.iter().copied().filter(|x| near(x)).collect();
         first.sort_by(|&a, &b| crate::ord(a.0 as f64 - b.0 as f64));
         let mut rest: Vec<(usize, f64)> = scored.iter().copied().filter(|x| !near(x)).collect();
         rest.sort_by(|&a, &b| crate::ord({
             let d = b.1 - a.1;
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 d
             } else {
                 a.0 as f64 - b.0 as f64

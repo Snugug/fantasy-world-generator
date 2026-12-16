@@ -86,7 +86,7 @@ impl StreetNetworkState {
                     if l2 < 1e-4 {
                         continue;
                     }
-                    let u = fmg_js::max(0.0, fmg_js::min(1.0, ((hub_pt[0] - a[0]) * sdx + (hub_pt[1] - a[1]) * sdy) / l2));
+                    let u = f64::max(0.0, f64::min(1.0, ((hub_pt[0] - a[0]) * sdx + (hub_pt[1] - a[1]) * sdy) / l2));
                     let jx = a[0] + u * sdx;
                     let jy = a[1] + u * sdy;
                     let d = libm::hypot(jx - hub_pt[0], jy - hub_pt[1]);
@@ -166,7 +166,7 @@ impl StreetNetworkState {
                     let lat = (vx * -uy + vy * ux).abs();
                     let dist_ep = libm::hypot(vx, vy);
                     // Near-axis forward continuation: lateral offset small relative to road spacing & forward run
-                    if lat > fmg_js::max(58.0, dist_ep * 0.28) || fwd < lat * 0.85 {
+                    if lat > f64::max(58.0, dist_ep * 0.28) || fwd < lat * 0.85 {
                         continue;
                     }
                     if dist_ep > raw_min_dist + 95.0 {
@@ -230,15 +230,15 @@ impl StreetNetworkState {
         let dx = hub_pt[0] - self.cx;
         let dy = hub_pt[1] - self.cy;
         let dist = libm::hypot(dx, dy);
-        if dist < fmg_js::max(20.0, edge_offset_m + 8.0) {
+        if dist < f64::max(20.0, edge_offset_m + 8.0) {
             return false;
         }
         let ux = dx / dist;
         let uy = dy / dist;
         let start_pt: Pt = if edge_offset_m > 0.0 { [hub_pt[0] - ux * edge_offset_m, hub_pt[1] - uy * edge_offset_m] } else { hub_pt };
         let ring_pt: Pt = [
-            self.cx + ux * fmg_js::min(self.inner_ring_r, dist * 0.5),
-            self.cy + uy * fmg_js::min(self.inner_ring_r, dist * 0.5),
+            self.cx + ux * f64::min(self.inner_ring_r, dist * 0.5),
+            self.cy + uy * f64::min(self.inner_ring_r, dist * 0.5),
         ];
         if Self::segment_crosses_ocean_or_lake(ctx, start_pt, ring_pt) {
             return false;
@@ -253,7 +253,7 @@ impl StreetNetworkState {
             return false;
         }
         let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
-        let steps = fmg_js::max(1.0, (len / 3.0).ceil());
+        let steps = f64::max(1.0, (len / 3.0).ceil());
         let n = steps as usize;
         for k in 0..=n {
             let t = k as f64 / steps;

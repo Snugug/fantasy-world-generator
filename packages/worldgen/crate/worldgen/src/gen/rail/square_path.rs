@@ -28,7 +28,7 @@ impl<'a> Plan<'a> {
         }
         let o = self.dir_of(st, *tr.iter().next().unwrap());
         let through = |c: u32| -> f64 { -dot(self.dir_of(st, c), o) };
-        through(nb) >= fmg_js::min(cos_sq, fmg_js::max(*COS_MAX_STATION, through(was)))
+        through(nb) >= f64::min(cos_sq, f64::max(*COS_MAX_STATION, through(was)))
     }
 
     /// `squarePath(...)`.

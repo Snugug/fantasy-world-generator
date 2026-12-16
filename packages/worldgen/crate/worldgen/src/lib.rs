@@ -17,9 +17,10 @@ pub(crate) fn ord(x: f64) -> std::cmp::Ordering {
     x.partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal)
 }
 
-/// `x` rounded to `digits` decimal places (through its decimal string, like `Number(x.toFixed(d))`).
+/// `x` rounded to `digits` decimal places.
 pub(crate) fn round_to(x: f64, digits: u32) -> f64 {
-    format!("{:.*}", digits as usize, x).parse().unwrap_or(f64::NAN)
+    let m = 10f64.powi(digits as i32);
+    (x * m).round() / m
 }
 
 /// A numeric map key back to its number (NaN when it is not one).
@@ -42,4 +43,9 @@ pub fn parallel_thread_count() -> usize {
     {
         1
     }
+}
+
+/// Whether a number counts as set: non-zero and not NaN.
+pub(crate) fn truthy(x: f64) -> bool {
+    x != 0.0 && !x.is_nan()
 }

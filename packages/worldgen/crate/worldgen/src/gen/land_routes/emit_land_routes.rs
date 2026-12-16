@@ -181,7 +181,7 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
         .collect();
     let mut max_tonnes = busiest_lane_tonnes(result);
     for t in &tonnage {
-        max_tonnes = fmg_js::max(max_tonnes, t.market + t.goods + t.state);
+        max_tonnes = f64::max(max_tonnes, t.market + t.goods + t.state);
     }
 
     let road_degree = |c: usize| net.road_graph.node_neighbors.get(&c).map_or(0, |n| n.len());

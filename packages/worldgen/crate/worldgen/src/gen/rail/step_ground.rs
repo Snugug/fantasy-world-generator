@@ -12,7 +12,7 @@ use crate::gen::rail_ground::{ground_profile_of_piece, GroundProfile};
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
-use fmg_js::{max, min};
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -43,19 +43,19 @@ pub fn segment_keeps_to_ground(tg: &TerrainGround, ax: f64, ay: f64, bx: f64, by
     let [lon0, lat0] = mercator_normalized_to_lon_lat(ax, ay);
     let [lon1, lat1] = mercator_normalized_to_lon_lat(bx, by);
     let mut sampler = ground_sampler(tg, state);
-    let h0 = max(0.0, sampler.sample(lon0, lat0));
-    let h1 = max(0.0, sampler.sample(lon1, lat1));
-    let hi = max(h0, h1) + EARTHWORKS_METERS;
-    let lo = min(h0, h1) - EARTHWORKS_METERS;
+    let h0 = f64::max(0.0, sampler.sample(lon0, lat0));
+    let h1 = f64::max(0.0, sampler.sample(lon1, lat1));
+    let hi = f64::max(h0, h1) + EARTHWORKS_METERS;
+    let lo = f64::min(h0, h1) - EARTHWORKS_METERS;
     let run_all = haversine_meters(lon0, lat0, lon1, lat1, state.meta.planet_radius_meters);
-    let steps_f = max(2.0, (run_all / 1000.0).ceil());
+    let steps_f = f64::max(2.0, (run_all / 1000.0).ceil());
     let steps = steps_f as usize;
     let mut h: Vec<f64> = Vec::with_capacity(steps + 1);
     h.push(h0);
     for s in 1..steps {
         let t = s as f64 / steps_f;
         let [lon, lat] = mercator_normalized_to_lon_lat(ax + (bx - ax) * t, ay + (by - ay) * t);
-        let hs = max(0.0, sampler.sample(lon, lat));
+        let hs = f64::max(0.0, sampler.sample(lon, lat));
         if hs > hi || hs < lo {
             return false;
         }
@@ -69,7 +69,7 @@ pub fn segment_keeps_to_ground(tg: &TerrainGround, ax: f64, ay: f64, bx: f64, by
             if run < 2000.0 && !(i == 0 && j == steps) {
                 continue;
             }
-            if max(0.0, (h[j] - h[i]).abs() - 2.0 * EARTHWORKS_METERS) / max(1.0, run) > RAILWAY_ENGINEERING_RULES.ruling_gradient {
+            if f64::max(0.0, (h[j] - h[i]).abs() - 2.0 * EARTHWORKS_METERS) / f64::max(1.0, run) > RAILWAY_ENGINEERING_RULES.ruling_gradient {
                 return false;
             }
         }
@@ -275,7 +275,7 @@ pub fn step_static_multiplier(
 }
 
 /// `halfEdgeProfiles` (one map per world in the TS WeakMap): ground profiles of steps by
-/// `min(u,v) * cellCount + max(u,v)`. Lives in `HalfEdgeGround::profiles`; `forgetRailGround` is
+/// `f64::min(u,v) * cellCount + f64::max(u,v)`. Lives in `HalfEdgeGround::profiles`; `forgetRailGround` is
 /// dropping it.
 pub type HalfEdgeProfiles = FxHashMap<u64, GroundProfile>;
 

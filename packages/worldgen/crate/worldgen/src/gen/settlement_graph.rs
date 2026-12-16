@@ -151,7 +151,7 @@ pub fn build_settlement_graph(state: &WorldState, include_transit: bool) -> Sett
         }
         let su = &settlements[u];
         let sv = &settlements[v];
-        let length_km = fmg_js::max(
+        let length_km = f64::max(
             1.0,
             r.length_meters
                 .unwrap_or_else(|| haversine_meters(su.lon, su.lat, sv.lon, sv.lat, meta.planet_radius_meters))
@@ -159,7 +159,7 @@ pub fn build_settlement_graph(state: &WorldState, include_transit: bool) -> Sett
         );
         let (per_km, fixed) = if include_transit { transit_cost_per_km(r) } else { surface_cost_per_km(r) };
         let t = r.traffic.trade;
-        let trade = fmg_js::max(0.0, fmg_js::min(1.0, if fmg_js::truthy(t) { t } else { 0.0 }));
+        let trade = f64::max(0.0, f64::min(1.0, if crate::truthy(t) { t } else { 0.0 }));
         let traffic_discount = 1.0 / (1.0 + 0.85 * trade);
         let base_cost = (length_km * per_km + fixed) * traffic_discount;
         let medium = GraphMedium::Route(r.medium);
@@ -184,7 +184,7 @@ pub fn build_settlement_graph(state: &WorldState, include_transit: bool) -> Sett
                     continue;
                 }
                 let sj = &settlements[j];
-                let km = fmg_js::max(
+                let km = f64::max(
                     1.0,
                     haversine_meters(si.lon, si.lat, sj.lon, sj.lat, meta.planet_radius_meters) / 1000.0,
                 );

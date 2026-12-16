@@ -5,7 +5,6 @@ use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use super::resolve_mine_deposit::SALT_BIOMES;
 use super::routes::RuralEconomyRoutes;
 use crate::core::{Biome, RuralLandUseKind, RuralSite, RuralSiteKind, BIOMES, PIN_RURAL_LAND_USE};
-use fmg_js::{max, min, round};
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
 
@@ -28,7 +27,7 @@ pub struct IsTooClose {
 impl IsTooClose {
     /// `isTooClose(lon, lat, mult = 1.0)`.
     pub fn call(&self, lon: f64, lat: f64, mult: f64) -> bool {
-        let cos_l = max(0.2, libm::cos((lat * PI) / 180.0));
+        let cos_l = f64::max(0.2, libm::cos((lat * PI) / 180.0));
         for p in &self.settlement_coords {
             let dx = (lon - p[0]) * cos_l;
             let dy = lat - p[1];
@@ -152,7 +151,7 @@ pub fn rural_economy_is_too_close(
     }
     // 6. Deterministic countryside RuralSite placement
     let target_site_count =
-        max(18.0, min(340.0, round(settlements.len() as f64 * 1.85 + (n as f64).sqrt() * 0.45)));
+        f64::max(18.0, f64::min(340.0, (settlements.len() as f64 * 1.85 + (n as f64).sqrt() * 0.45).round()));
     let mut occupied_cells: FxHashSet<u32> = FxHashSet::default();
     for s in settlements {
         occupied_cells.insert(s.cell_id);
@@ -164,9 +163,9 @@ pub fn rural_economy_is_too_close(
         occupied_cells.insert(v.cell_id);
     }
     let min_site_spacing_deg =
-        max(0.06, min(0.65, (b.max_lon - b.min_lon) / (target_site_count.sqrt() * 2.1)));
+        f64::max(0.06, f64::min(0.65, (b.max_lon - b.min_lon) / (target_site_count.sqrt() * 2.1)));
     let min_spacing_sq = min_site_spacing_deg * min_site_spacing_deg;
-    let min_sett_clear_deg = max(0.08, min(0.15, min_site_spacing_deg * 0.34));
+    let min_sett_clear_deg = f64::max(0.08, f64::min(0.15, min_site_spacing_deg * 0.34));
     let min_sett_clear_sq = min_sett_clear_deg * min_sett_clear_deg;
     let settlement_coords: Vec<[f64; 2]> = settlements.iter().map(|s| [s.lon, s.lat]).collect();
     let placed_coords: Vec<[f64; 2]> = routes_part.pinned_sites.iter().map(|p| [p.lon, p.lat]).collect();
@@ -224,10 +223,10 @@ pub fn rural_economy_is_too_close(
                     &mut buckets,
                     c,
                     K::Mine,
-                    0.9 + min(0.8, elev / 1800.0) + (seismic / 255.0) * 0.4 + on_road_f(0.3) + prox_bonus * 0.5 + jitter,
+                    0.9 + f64::min(0.8, elev / 1800.0) + (seismic / 255.0) * 0.4 + on_road_f(0.3) + prox_bonus * 0.5 + jitter,
                 );
             } else if r_hops <= 2 && hops <= 5 {
-                push(&mut buckets, c, K::Quarry, 0.9 + min(0.5, slope * 6.0) + on_road_f(0.45) + prox_bonus + jitter);
+                push(&mut buckets, c, K::Quarry, 0.9 + f64::min(0.5, slope * 6.0) + on_road_f(0.45) + prox_bonus + jitter);
             }
             continue;
         }
@@ -277,7 +276,7 @@ pub fn rural_economy_is_too_close(
             );
         }
         if flux >= 8.0 && near_road_network {
-            push(&mut buckets, c, K::Watermill, 1.1 + min(0.4, flux / 40.0) + on_road_f(0.3) + prox_bonus + jitter);
+            push(&mut buckets, c, K::Watermill, 1.1 + f64::min(0.4, flux / 40.0) + on_road_f(0.3) + prox_bonus + jitter);
         } else if flux < 4.0
             && slope < 0.03
             && near_road_network
@@ -307,19 +306,19 @@ pub fn rural_economy_is_too_close(
     // Quota allocation across categories
     let t = target_site_count;
     let quotas: Vec<(RuralSiteKind, f64)> = vec![
-        (K::Mine, max(3.0, round(t * 0.10))),
-        (K::Quarry, max(2.0, round(t * 0.06))),
-        (K::Saltworks, max(1.0, round(t * 0.05))),
-        (K::Watermill, max(3.0, round(t * 0.10))),
-        (K::Windmill, max(2.0, round(t * 0.06))),
-        (K::Smelter, max(2.0, round(t * 0.06))),
-        (K::KilnWorks, max(2.0, round(t * 0.06))),
-        (K::TanneryDyeworks, max(2.0, round(t * 0.05))),
-        (K::BreweryWinery, max(2.0, round(t * 0.06))),
-        (K::OrchardEstate, max(3.0, round(t * 0.11))),
-        (K::PastoralRanch, max(3.0, round(t * 0.10))),
-        (K::LoggingCamp, max(2.0, round(t * 0.07))),
-        (K::Farmstead, max(4.0, round(t * 0.14))),
+        (K::Mine, f64::max(3.0, (t * 0.10).round())),
+        (K::Quarry, f64::max(2.0, (t * 0.06).round())),
+        (K::Saltworks, f64::max(1.0, (t * 0.05).round())),
+        (K::Watermill, f64::max(3.0, (t * 0.10).round())),
+        (K::Windmill, f64::max(2.0, (t * 0.06).round())),
+        (K::Smelter, f64::max(2.0, (t * 0.06).round())),
+        (K::KilnWorks, f64::max(2.0, (t * 0.06).round())),
+        (K::TanneryDyeworks, f64::max(2.0, (t * 0.05).round())),
+        (K::BreweryWinery, f64::max(2.0, (t * 0.06).round())),
+        (K::OrchardEstate, f64::max(3.0, (t * 0.11).round())),
+        (K::PastoralRanch, f64::max(3.0, (t * 0.10).round())),
+        (K::LoggingCamp, f64::max(2.0, (t * 0.07).round())),
+        (K::Farmstead, f64::max(4.0, (t * 0.14).round())),
     ];
     let rural_sites: Vec<RuralSite> = routes_part.pinned_sites.clone();
     RuralEconomyIsTooClose { buckets, is_too_close, occupied_cells, quotas, rural_sites }

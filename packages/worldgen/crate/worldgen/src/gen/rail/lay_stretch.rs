@@ -13,7 +13,7 @@ use crate::gen::rail::lay_rules::{unit_local, Cand, Chord, ChordCache, LaidStret
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::terrain_ground::TerrainGround;
-use fmg_js::{max, min};
+
 
 /// `layStretch`: lays the stretch through `cells` (stage 1's cells, in order) from `start` to `end`
 /// (lon, lat). `start_out` / `end_out` are the directions (lon·cos lat, lat) the track leaves each
@@ -193,7 +193,7 @@ pub(crate) fn lay_stretch_core(
                                     have_in_u = true;
                                 }
                                 let ov = *out_v.get_or_insert_with(|| unit_local(a_layer[a].lon, a_layer[a].lat, b_layer[b].lon, b_layer[b].lat, cos_lat_a));
-                                turn = libm::acos(max(-1.0, min(1.0, in_u[p][0] * ov[0] + in_u[p][1] * ov[1])));
+                                turn = libm::acos(f64::max(-1.0, f64::min(1.0, in_u[p][0] * ov[0] + in_u[p][1] * ov[1])));
                             }
                             let ch = match ch_ab {
                                 Some(c) => c,

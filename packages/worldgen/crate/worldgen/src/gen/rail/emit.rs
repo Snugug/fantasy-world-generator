@@ -63,10 +63,10 @@ pub fn crosses_track_boxed(a: &[f32], a_box: &[f64; 4], b: &[f32], b_box: &[f64;
         let ax1 = a[2 * i + 2] as f64;
         let ay1 = a[2 * i + 3] as f64;
         // A piece clear of the other line's box crosses none of its pieces.
-        if fmg_js::max(ax0, ax1) < b_min_x
-            || b_max_x < fmg_js::min(ax0, ax1)
-            || fmg_js::max(ay0, ay1) < b_min_y
-            || b_max_y < fmg_js::min(ay0, ay1)
+        if f64::max(ax0, ax1) < b_min_x
+            || b_max_x < f64::min(ax0, ax1)
+            || f64::max(ay0, ay1) < b_min_y
+            || b_max_y < f64::min(ay0, ay1)
         {
             continue;
         }
@@ -75,10 +75,10 @@ pub fn crosses_track_boxed(a: &[f32], a_box: &[f64; 4], b: &[f32], b_box: &[f64;
             let by0 = b[2 * j + 1] as f64;
             let bx1 = b[2 * j + 2] as f64;
             let by1 = b[2 * j + 3] as f64;
-            if fmg_js::max(ax0, ax1) < fmg_js::min(bx0, bx1) || fmg_js::max(bx0, bx1) < fmg_js::min(ax0, ax1) {
+            if f64::max(ax0, ax1) < f64::min(bx0, bx1) || f64::max(bx0, bx1) < f64::min(ax0, ax1) {
                 continue;
             }
-            if fmg_js::max(ay0, ay1) < fmg_js::min(by0, by1) || fmg_js::max(by0, by1) < fmg_js::min(ay0, ay1) {
+            if f64::max(ay0, ay1) < f64::min(by0, by1) || f64::max(by0, by1) < f64::min(ay0, ay1) {
                 continue;
             }
             let d1 = cross(ax0, ay0, ax1, ay1, bx0, by0);

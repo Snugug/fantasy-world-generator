@@ -149,7 +149,7 @@ pub fn spawn_emergent_religions(
             center_settlement_id: best_cand.id,
             holy_site_settlement_ids: Vec::new(),
             origin_culture_id: if best_cand.culture_id > 0 { Some(best_cand.culture_id) } else { None },
-            expansionism: round_fixed(fmg_js::max(0.75, parent.expansionism * 0.92), 3),
+            expansionism: round_fixed(f64::max(0.75, parent.expansionism * 0.92), 3),
             color_hex,
             is_cult: false,
             pinned: false,
@@ -331,7 +331,7 @@ pub fn assign_holy_sites(state: &WorldState, religions: &mut [Religion]) {
             continue;
         }
         candidates.sort_by(|a, b| crate::ord(b.1 - a.1));
-        let max_sites = fmg_js::min(3.0, (plurality_count / 5.0).floor() + 1.0) as usize;
+        let max_sites = f64::min(3.0, (plurality_count / 5.0).floor() + 1.0) as usize;
         r.holy_site_settlement_ids = candidates.iter().take(max_sites).map(|c| c.0).collect();
     }
 }

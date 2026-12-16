@@ -8,7 +8,6 @@ use crate::core::WorldState;
 use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
 
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 
@@ -56,8 +55,8 @@ pub(crate) fn smooth_deflected_bank_run(
             let b = prev_copy[i];
             let c = prev_copy[i + 1];
             let cand = [
-                fround(a[0] * 0.25 + b[0] * 0.5 + c[0] * 0.25),
-                fround(a[1] * 0.25 + b[1] * 0.5 + c[1] * 0.25),
+                ((a[0] * 0.25 + b[0] * 0.5 + c[0] * 0.25) as f32 as f64),
+                ((a[1] * 0.25 + b[1] * 0.5 + c[1] * 0.25) as f32 as f64),
             ];
             if dry_idx.is_dry_land(cand[0], cand[1])
                 && !lake_idx.point_in_any_lake(cand[0], cand[1])

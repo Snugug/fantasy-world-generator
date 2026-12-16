@@ -58,7 +58,7 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
         .collect();
     major_skyport_candidates.sort_by(|a, b| crate::ord({
         let d = city_metrics[&b.id].mass - city_metrics[&a.id].mass;
-        if fmg_js::truthy(d) {
+        if crate::truthy(d) {
             d
         } else {
             a.id as f64 - b.id as f64
@@ -66,7 +66,7 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
     }));
 
     let mut major_skyports: Vec<&Settlement> = Vec::new();
-    let max_skyports = fmg_js::max(4.0, fmg_js::min(9.0, (state.polities.len() as f64 * 1.05).ceil())) as usize;
+    let max_skyports = f64::max(4.0, f64::min(9.0, (state.polities.len() as f64 * 1.05).ceil())) as usize;
     for cand in major_skyport_candidates {
         if major_skyports.len() >= max_skyports {
             break;
@@ -103,7 +103,7 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
                 continue;
             }
 
-            let norm_d = fmg_js::max(0.12, dist / fmg_js::max(1.0, diag_meters));
+            let norm_d = f64::max(0.12, dist / f64::max(1.0, diag_meters));
             // Long-haul utility peaks across 25%..85% of map diagonal, with gentle d^-0.30 distance friction
             let stage_factor = if norm_d < 0.22 {
                 0.55 + (norm_d / 0.22) * 0.45
@@ -134,7 +134,7 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
                     gravity_pairs.push(SkywayGravityPair {
                         a,
                         b,
-                        gravity: city_metrics[&a.id].mass * city_metrics[&b.id].mass * (d / fmg_js::max(1.0, diag_meters)),
+                        gravity: city_metrics[&a.id].mass * city_metrics[&b.id].mass * (d / f64::max(1.0, diag_meters)),
                     });
                 }
             }
@@ -143,11 +143,11 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
 
     gravity_pairs.sort_by(|x, y| crate::ord('c: {
         let d = y.gravity - x.gravity;
-        if fmg_js::truthy(d) {
+        if crate::truthy(d) {
             break 'c d;
         }
         let d = x.a.id as f64 - y.a.id as f64;
-        if fmg_js::truthy(d) {
+        if crate::truthy(d) {
             break 'c d;
         }
         x.b.id as f64 - y.b.id as f64
@@ -213,7 +213,7 @@ pub fn generate_transport_networks(state: &mut WorldState, routes: &mut Vec<Rout
         let mut ordered_settlements: Vec<&Settlement> = state.settlements.iter().collect();
         ordered_settlements.sort_by(|a, b| crate::ord({
             let d = tier_rank(b.administrative_tier) - tier_rank(a.administrative_tier);
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 d
             } else {
                 a.id as f64 - b.id as f64

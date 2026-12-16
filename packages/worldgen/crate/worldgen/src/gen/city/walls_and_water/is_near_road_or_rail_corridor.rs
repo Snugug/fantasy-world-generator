@@ -221,7 +221,7 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
                 let seg_len = libm::hypot(dx, dy);
-                let steps = fmg_js::max(1.0, (seg_len / 22.0).ceil());
+                let steps = f64::max(1.0, (seg_len / 22.0).ceil());
                 let mut s = if seg == 0 { 0.0 } else { 1.0 };
                 while s <= steps {
                     let t = s / steps;

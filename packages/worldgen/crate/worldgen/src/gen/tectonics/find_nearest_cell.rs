@@ -18,7 +18,6 @@ use crate::core::{create_prng, derive_seed, get_format_landscape_ratio, Landmass
 use crate::gen::mesh::format_id_of;
 use crate::gen::noise::{create_noise_2d, Noise2D};
 use libm::{hypot, pow};
-use fmg_js::max;
 use rustc_hash::FxHashSet;
 
 pub use super::add_plate::pair_key;
@@ -241,12 +240,12 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
                     }
                 } else {
                     kind = TectonicBoundaryKind::Transform;
-                    intensity = clamp(max(vt, vn.abs()) / 1.35, 0.18, 1.0);
+                    intensity = clamp(f64::max(vt, vn.abs()) / 1.35, 0.18, 1.0);
                     transform_seeds.extend_from_slice(&[u, v]);
                     transform_inten.extend_from_slice(&[intensity, intensity]);
                     if is_primary_rift_pair && vn < 0.08 {
                         rift_clear_seeds.extend_from_slice(&[u, v]);
-                        let m = max(0.5, intensity);
+                        let m = f64::max(0.5, intensity);
                         rift_clear_inten.extend_from_slice(&[m, m]);
                     }
                 }
@@ -288,7 +287,7 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
         None,
     );
     // 4. Tectonics-Driven FMG Voronoi-BFS Sculptor
-    let hop_scale = (5000.0 / max(500.0, n as f64)).sqrt();
+    let hop_scale = (5000.0 / f64::max(500.0, n as f64)).sqrt();
     let blob_power = pow(0.968, hop_scale);
     let cont_blob_power = pow(0.956, hop_scale);
     let shelf_blob_power = pow(0.938, hop_scale);

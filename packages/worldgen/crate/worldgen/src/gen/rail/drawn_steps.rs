@@ -129,7 +129,7 @@ pub fn steps_tunnelled_over_cap(
                 continue;
             }
             let caps: Vec<f64> = under.iter().map(|x| x.cap).collect();
-            if hi - lo <= fmg_js::max_n(&caps) {
+            if hi - lo <= caps.iter().copied().fold(f64::NEG_INFINITY, f64::max) {
                 continue;
             }
             // The planned steps beside the crossing; where none can be barred (over water, or already barred), those a ring further out.
@@ -263,16 +263,16 @@ fn steep_step_of(tg: &TerrainGround, state: &WorldState, r: &Route) -> Option<u3
         } else {
             haversine_meters(c[2 * k - 2] as f64, c[2 * k - 1] as f64, c[2 * k] as f64, c[2 * k + 1] as f64, r_m)
         };
-        let steps = if k == 0 { 1.0 } else { fmg_js::max(1.0, (seg / 1000.0).ceil()) };
+        let steps = if k == 0 { 1.0 } else { f64::max(1.0, (seg / 1000.0).ceil()) };
         let mut s = 1.0;
         while s <= steps {
             let t = s / steps;
             let lon = if k == 0 { c[0] as f64 } else { c[2 * k - 2] as f64 + (c[2 * k] as f64 - c[2 * k - 2] as f64) * t };
             let lat = if k == 0 { c[1] as f64 } else { c[2 * k - 1] as f64 + (c[2 * k + 1] as f64 - c[2 * k - 1] as f64) * t };
             at.push(if k == 0 { 0.0 } else { at[at.len() - 1] + seg / steps });
-            h.push(fmg_js::max(0.0, ground_elevation_at(tg, state, lon, lat)));
+            h.push(f64::max(0.0, ground_elevation_at(tg, state, lon, lat)));
             ok.push(if k == 0 { !in_tunnel(0) } else { !in_tunnel(k - 1) && !in_tunnel(k) });
-            hint = find_nearest_cell(mesh, fmg_js::fround(lon), fmg_js::fround(lat), hint as f64);
+            hint = find_nearest_cell(mesh, lon as f32 as f64, lat as f32 as f64, hint as f64);
             cell_at.push(hint as u32);
             s += 1.0;
         }
@@ -291,7 +291,7 @@ fn steep_step_of(tg: &TerrainGround, state: &WorldState, r: &Route) -> Option<u3
                 break;
             }
             if run >= 2000.0 {
-                let g = fmg_js::max(0.0, (h[j] - h[i]).abs() - 2.0 * EARTHWORKS_METERS) / run;
+                let g = f64::max(0.0, (h[j] - h[i]).abs() - 2.0 * EARTHWORKS_METERS) / run;
                 if g > worst {
                     worst = g;
                     wi = i as i64;

@@ -166,7 +166,7 @@ pub fn run_road_economy(
             let pop = if s.pinned {
                 s.population
             } else {
-                b * (1.0 + fmg_js::min(TRADE_GROWTH_CAP, thr / (b * TRADE_GROWTH_THROUGHPUT_PER_BASE)))
+                b * (1.0 + f64::min(TRADE_GROWTH_CAP, thr / (b * TRADE_GROWTH_THROUGHPUT_PER_BASE)))
             };
             next_population.push((s.id, pop));
             let production = &goods[&s.id].production;

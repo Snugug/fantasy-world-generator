@@ -12,7 +12,6 @@
 
 pub mod delaunator;
 pub mod delaunay;
-pub mod robust_predicates;
 pub mod voronoi;
 
 pub use delaunay::Delaunay;

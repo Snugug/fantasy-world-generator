@@ -176,14 +176,14 @@ impl<'a> Plan<'a> {
                 for s in &pair {
                     *leg_failures.entry(s.id).or_insert(0) += 1;
                 }
-                let max_pop = pair.iter().map(|p| p.population).fold(f64::NEG_INFINITY, fmg_js::max);
+                let max_pop = pair.iter().map(|p| p.population).fold(f64::NEG_INFINITY, f64::max);
                 let found = pair.iter().copied().find(|s| leg_failures[&s.id] >= 2 && pair.len() > 1 && s.population >= max_pop);
                 let victim = match found {
                     Some(v) => Some(v),
                     None => {
                         pair.sort_by(|x, y| crate::ord({
                             let d = x.population - y.population;
-                            if fmg_js::truthy(d) {
+                            if crate::truthy(d) {
                                 d
                             } else {
                                 x.id as f64 - y.id as f64
@@ -281,7 +281,7 @@ impl<'a> Plan<'a> {
             }
             seq.sort_by(|p, q| crate::ord({
                 let d = p.1 - q.1;
-                if fmg_js::truthy(d) {
+                if crate::truthy(d) {
                     d
                 } else {
                     p.0.id as f64 - q.0.id as f64

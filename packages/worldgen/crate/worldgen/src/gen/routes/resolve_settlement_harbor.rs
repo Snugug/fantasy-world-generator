@@ -10,7 +10,6 @@ use crate::core::geo::haversine_meters;
 use crate::gen::road_graph::is_ocean_cell;
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge, SharedVoronoiEdge};
-use fmg_js::fround;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -58,7 +57,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
     ranked_adj.sort_by(|a, b| crate::ord(a.d - b.d));
 
     let land_idx = landmass_index_of(state);
-    let cos_lat = fmg_js::max(0.15, libm::cos(settlement.lat * DEG_TO_RAD));
+    let cos_lat = f64::max(0.15, libm::cos(settlement.lat * DEG_TO_RAD));
     let meters_to_deg_lat = 180.0 / (std::f64::consts::PI * meta.planet_radius_meters);
     let meters_to_deg_lon = meters_to_deg_lat / cos_lat;
 
@@ -70,8 +69,8 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
         if let Some([nx, ny]) = out_n {
             for step_m in [220.0, 480.0] {
                 let mid: Point2D = [
-                    fround(sea_pt[0] + nx * step_m * meters_to_deg_lon),
-                    fround(sea_pt[1] + ny * step_m * meters_to_deg_lat),
+                    ((sea_pt[0] + nx * step_m * meters_to_deg_lon) as f32 as f64),
+                    ((sea_pt[1] + ny * step_m * meters_to_deg_lat) as f32 as f64),
                 ];
                 if segment_stays_ocean(state, sea_pt, mid, oc) && segment_stays_ocean(state, mid, center, oc) {
                     return true;
@@ -106,7 +105,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
                     let sa = libm::sin(ang);
                     let dx = nx * ca - ny * sa;
                     let dy = nx * sa + ny * ca;
-                    let cand: Point2D = [fround(coast.pt[0] + dx * dist_m * meters_to_deg_lon), fround(coast.pt[1] + dy * dist_m * meters_to_deg_lat)];
+                    let cand: Point2D = [((coast.pt[0] + dx * dist_m * meters_to_deg_lon) as f32 as f64), ((coast.pt[1] + dy * dist_m * meters_to_deg_lat) as f32 as f64)];
                     if !is_point_in_drawn_ocean(state, cand, ranked_adj[0].oc) {
                         continue;
                     }

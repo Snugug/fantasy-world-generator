@@ -62,7 +62,7 @@ pub(super) fn generate_teleportation_network(state: &WorldState, routes: &mut Ve
             .collect();
         skyport_ranked.sort_by(|a, b| crate::ord({
             let d = city_metrics[&b.id].mass - city_metrics[&a.id].mass;
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 d
             } else {
                 a.id as f64 - b.id as f64

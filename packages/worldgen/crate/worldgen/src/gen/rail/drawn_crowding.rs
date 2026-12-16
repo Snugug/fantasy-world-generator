@@ -143,8 +143,8 @@ pub fn drawn_crowded(
                 if disc <= 0.0 {
                     continue;
                 }
-                let t0 = fmg_js::max(0.0, (-qb - disc.sqrt()) / (2.0 * qa));
-                let t1 = fmg_js::min(1.0, (-qb + disc.sqrt()) / (2.0 * qa));
+                let t0 = f64::max(0.0, (-qb - disc.sqrt()) / (2.0 * qa));
+                let t1 = f64::min(1.0, (-qb + disc.sqrt()) / (2.0 * qa));
                 if t1 > t0 {
                     track += qa.sqrt() * (t1 - t0);
                 }
@@ -165,7 +165,7 @@ pub fn drawn_crowded(
             let from_last = rail_km_cache.entry(last).or_insert_with(|| rail_km_from(lref, last));
             for &id in &inside {
                 if !in_tree.contains(&id) {
-                    let v = fmg_js::min(
+                    let v = f64::min(
                         best.get(&id).copied().unwrap_or(f64::INFINITY),
                         from_last.get(&id).copied().unwrap_or(f64::INFINITY),
                     );
@@ -188,7 +188,7 @@ pub fn drawn_crowded(
             in_tree.insert(next);
             last = next;
         }
-        if track > limit * (mst + radius_km * fmg_js::max(2.0, tracks_at[&cid])) + 1e-6 {
+        if track > limit * (mst + radius_km * f64::max(2.0, tracks_at[&cid])) + 1e-6 {
             out.insert(format!("crowd:{cid}"));
         }
     }
@@ -259,7 +259,7 @@ pub fn drawn_capitals_apart(state: &WorldState, rail: &[&Route], borders: &JsSet
         }
     }
     let capital = |p: f64| -> Option<&crate::core::Settlement> {
-        if p >= 0.0 && fmg_js::is_integer(p) && p <= u32::MAX as f64 {
+        if p >= 0.0 && (p.fract() == 0.0) && p <= u32::MAX as f64 {
             capital_of.get(&(p as u32)).map(|&i| &state.settlements[i])
         } else {
             None

@@ -16,7 +16,7 @@ use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
-use fmg_js::{max, min};
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -29,7 +29,7 @@ fn step_rank(p: &GroundProfile) -> f64 {
     let steep = p.sustained_grade > r.ruling_gradient;
     let open = p.length_meters
         * elevation_penalty_of(p.highest_meters)
-        * stage1_grade_penalty(min(p.sustained_grade, r.ruling_gradient), r.steep_grade_onset)
+        * stage1_grade_penalty(f64::min(p.sustained_grade, r.ruling_gradient), r.steep_grade_onset)
         + p.climb_meters * r.climb_cost_meters_per_meter;
     if steep {
         1e15 + p.tunnel_meters * 1e6 + open
@@ -74,8 +74,8 @@ pub fn half_edge_profile(tg: &TerrainGround, state: &WorldState, profiles: &mut 
             let both = GroundProfile {
                 length_meters: a.length_meters + b.length_meters,
                 climb_meters: a.climb_meters + b.climb_meters,
-                sustained_grade: max(a.sustained_grade, b.sustained_grade),
-                highest_meters: max(a.highest_meters, b.highest_meters),
+                sustained_grade: f64::max(a.sustained_grade, b.sustained_grade),
+                highest_meters: f64::max(a.highest_meters, b.highest_meters),
                 tunnel_meters: a.tunnel_meters + b.tunnel_meters,
                 samples: None,
             };
@@ -301,7 +301,7 @@ impl HalfEdgeMetrics<'_> {
             state.meta.planet_radius_meters,
         );
         // The step is as long as the way it crosses (never shorter than the straight piece).
-        self.dist_meters[h] = max(dist, p.length_meters) as f32;
+        self.dist_meters[h] = f64::max(dist, p.length_meters) as f32;
         if p.sustained_grade > RAILWAY_ENGINEERING_RULES.ruling_gradient {
             self.steep[h] = 1;
         }

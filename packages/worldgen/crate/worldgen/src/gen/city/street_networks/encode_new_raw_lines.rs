@@ -63,10 +63,10 @@ impl StreetNetworkState {
                         let b = corr[i + 1];
                         let idx = segs.len();
                         segs.push([a[0], a[1], b[0], b[1], *branch]);
-                        let mut gx = (fmg_js::min(a[0], b[0]) / CELL).floor();
-                        while gx <= (fmg_js::max(a[0], b[0]) / CELL).floor() {
-                            let mut gy = (fmg_js::min(a[1], b[1]) / CELL).floor();
-                            while gy <= (fmg_js::max(a[1], b[1]) / CELL).floor() {
+                        let mut gx = (f64::min(a[0], b[0]) / CELL).floor();
+                        while gx <= (f64::max(a[0], b[0]) / CELL).floor() {
+                            let mut gy = (f64::min(a[1], b[1]) / CELL).floor();
+                            while gy <= (f64::max(a[1], b[1]) / CELL).floor() {
                                 buckets.entry(bucket_key(gx, gy)).or_default().push(idx);
                                 gy += 1.0;
                             }
@@ -99,10 +99,10 @@ impl StreetNetworkState {
                     let p = item.pts[i];
                     let q = item.pts[i + 1];
                     seen.clear();
-                    let mut gx = (fmg_js::min(p[0], q[0]) / CELL).floor();
-                    while gx <= (fmg_js::max(p[0], q[0]) / CELL).floor() {
-                        let mut gy = (fmg_js::min(p[1], q[1]) / CELL).floor();
-                        while gy <= (fmg_js::max(p[1], q[1]) / CELL).floor() {
+                    let mut gx = (f64::min(p[0], q[0]) / CELL).floor();
+                    while gx <= (f64::max(p[0], q[0]) / CELL).floor() {
+                        let mut gy = (f64::min(p[1], q[1]) / CELL).floor();
+                        while gy <= (f64::max(p[1], q[1]) / CELL).floor() {
                             if let Some(list) = buckets.get(&bucket_key(gx, gy)) {
                                 for &si in list {
                                     if !seen.insert(si) {
@@ -126,7 +126,7 @@ impl StreetNetworkState {
                                     let dir: Pt = [(s[2] - s[0]) / rl, (s[3] - s[1]) / rl];
                                     let ux = (q[0] - p[0]) / sl;
                                     let uy = (q[1] - p[1]) / sl;
-                                    let sin = fmg_js::max(min_sin, (ux * dir[1] - uy * dir[0]).abs());
+                                    let sin = f64::max(min_sin, (ux * dir[1] - uy * dir[0]).abs());
                                     let double = !branch && double_at(at);
                                     // The line's ground on the map: two tracks 3.4 m apart or one, and the service stripes beside it.
                                     let half = ((if double { 3.05 } else { 1.35 }) + (if branch { 1.0 } else { 6.0 })) / sin;
@@ -229,7 +229,7 @@ impl StreetNetworkState {
                         flush(&mut run, &mut kept);
                     }
                     if t1 < 1.0 {
-                        run.push(at(fmg_js::max(0.0, t1)));
+                        run.push(at(f64::max(0.0, t1)));
                         run.push(b);
                     }
                 }

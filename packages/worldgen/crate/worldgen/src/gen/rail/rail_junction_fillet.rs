@@ -12,7 +12,6 @@ use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 const MIN_KINK_DEG: f64 = 1.5;
@@ -86,7 +85,7 @@ pub(crate) fn build_tangent_turnout_arc(
     let blade_m = (chord * 0.20).clamp(12.0, 18.0);
     let bx = t_start[0] * blade_m;
     let by = t_start[1] * blade_m;
-    let p_blade = [fround(p0[0] + bx / m_lon), fround(p0[1] + by / m_per_deg)];
+    let p_blade = [((p0[0] + bx / m_lon) as f32 as f64), ((p0[1] + by / m_per_deg) as f32 as f64)];
     let rem_x = ex - bx;
     let rem_y = ey - by;
     let rem_chord = rem_x.hypot(rem_y).max(1.0);
@@ -105,7 +104,7 @@ pub(crate) fn build_tangent_turnout_arc(
         let h11 = t3 - t2;
         let mx = bx + h10 * m0[0] + h01 * rem_x + h11 * m1[0];
         let my = by + h10 * m0[1] + h01 * rem_y + h11 * m1[1];
-        out.push([fround(p0[0] + mx / m_lon), fround(p0[1] + my / m_per_deg)]);
+        out.push([((p0[0] + mx / m_lon) as f32 as f64), ((p0[1] + my / m_per_deg) as f32 as f64)]);
     }
     out.push(p_end);
     out
@@ -212,8 +211,8 @@ pub(crate) fn fillet_rail_junction_turnouts(
                                     if acc + seg_m >= want_m {
                                         let frac = ((want_m - acc) / seg_m.max(1e-6)).clamp(0.05, 1.0);
                                         let p_end = [
-                                            fround(raw_pts[k][0] + (raw_pts[k + 1][0] - raw_pts[k][0]) * frac),
-                                            fround(raw_pts[k][1] + (raw_pts[k + 1][1] - raw_pts[k][1]) * frac),
+                                            ((raw_pts[k][0] + (raw_pts[k + 1][0] - raw_pts[k][0]) * frac) as f32 as f64),
+                                            ((raw_pts[k][1] + (raw_pts[k + 1][1] - raw_pts[k][1]) * frac) as f32 as f64),
                                         ];
                                         let (t_end, _) = unit_vec_m(raw_pts[k], raw_pts[k + 1], m_per_deg)?;
                                         let arc = build_tangent_turnout_arc(p0, t_start, p_end, t_end, m_per_deg);

@@ -93,7 +93,7 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
 
         let valid = match ensure_closed_unique_ring(&poly, 40.0) {
             Some(v) => v,
-            None => regular_poly(8.0, fmg_js::max(24.0, base_radius_m * 0.22), i as f64 * 0.4, seed_a[0], seed_a[1]),
+            None => regular_poly(8.0, f64::max(24.0, base_radius_m * 0.22), i as f64 * 0.4, seed_a[0], seed_a[1]),
         };
         let centroid = polygon_centroid(&valid);
         let ward_style = ctx.palimpsest.ward_style(w, i);
@@ -120,7 +120,7 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
                 12
             };
             let crown_count = base_crowns + if w.land_use == WardLandUse::Parkland { 3 } else { 0 };
-            let cluster_max_r = fmg_js::min(base_radius_m * 0.82, 1100.0);
+            let cluster_max_r = f64::min(base_radius_m * 0.82, 1100.0);
             for c in 0..crown_count {
                 let ang = (c as f64 / crown_count as f64) * PI * 2.0 + i as f64 * 0.7;
                 let dist = (0.12 + rng.next() * 0.80) * cluster_max_r;
@@ -162,7 +162,7 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
                 let edy = eb[1] - ea[1];
                 let el2 = edx * edx + edy * edy;
                 let u = if el2 > 1e-6 {
-                    fmg_js::max(0.0, fmg_js::min(1.0, ((centroid[0] - ea[0]) * edx + (centroid[1] - ea[1]) * edy) / el2))
+                    f64::max(0.0, f64::min(1.0, ((centroid[0] - ea[0]) * edx + (centroid[1] - ea[1]) * edy) / el2))
                 } else {
                     0.0
                 };
@@ -172,8 +172,8 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
                 }
                 ej = ei;
             }
-            let rx = fmg_js::max(24.0, fmg_js::min(base_radius_m * 0.20, min_edge_d * 0.72));
-            let ry = fmg_js::max(20.0, rx * rng.range(0.68, 0.92));
+            let rx = f64::max(24.0, f64::min(base_radius_m * 0.20, min_edge_d * 0.72));
+            let ry = f64::max(20.0, rx * rng.range(0.68, 0.92));
             let p_ang = ctx.primary_axis_rad + i as f64 * 0.65;
             let mut organic_pts: Vec<Pt> = Vec::with_capacity(12);
             let n_verts = 12;

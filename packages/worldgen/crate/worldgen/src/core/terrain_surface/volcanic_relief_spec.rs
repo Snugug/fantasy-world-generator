@@ -5,7 +5,7 @@ use crate::core::{
     mercator_normalized_to_lon_lat, Volcano, VolcanoActivity, VolcanoKind, VolcanoTectonicSetting,
 };
 use libm::{cos, hypot, sin};
-use fmg_js::{max, min};
+
 use std::f64::consts::PI;
 
 pub fn hash_volcano_01(seed: u32, id: u32, salt: u32) -> f64 {
@@ -102,7 +102,7 @@ pub fn build_volcano_relief_spec(
 ) -> VolcanoReliefSpec {
     let id = v.id;
     let active = v.activity == VolcanoActivity::Active;
-    let km_to_canon = 1.0 / max(200.0, template_height_km);
+    let km_to_canon = 1.0 / f64::max(200.0, template_height_km);
     let angle = h_range(seed, id, 1, 0.0, PI * 2.0);
     let cos_rot = cos(angle);
     let sin_rot = sin(angle);
@@ -145,7 +145,7 @@ pub fn build_volcano_relief_spec(
     match v.kind {
         VolcanoKind::Stratovolcano => {
             base_radius = h_range(seed, id, 10, 7.0, 16.0) * km_to_canon;
-            inner_radius = min(base_radius * 0.19, h_range(seed, id, 11, 0.6, 1.5) * km_to_canon);
+            inner_radius = f64::min(base_radius * 0.19, h_range(seed, id, 11, 0.6, 1.5) * km_to_canon);
             rim_height_meters = h_range(seed, id, 12, 800.0, 1320.0);
             depression_depth_meters = rim_height_meters * h_range(seed, id, 13, 0.28, 0.4);
             aspect = h_range(seed, id, 14, 0.86, 1.0);
@@ -210,7 +210,7 @@ pub fn build_volcano_relief_spec(
         }
         VolcanoKind::Shield => {
             base_radius = h_range(seed, id, 10, 17.0, 38.0) * km_to_canon;
-            inner_radius = min(base_radius * 0.18, h_range(seed, id, 11, 1.3, 2.9) * km_to_canon);
+            inner_radius = f64::min(base_radius * 0.18, h_range(seed, id, 11, 1.3, 2.9) * km_to_canon);
             rim_height_meters = h_range(seed, id, 12, 620.0, 1040.0);
             depression_depth_meters = rim_height_meters * h_range(seed, id, 13, 0.32, 0.46);
             aspect = h_range(seed, id, 14, 0.58, 0.76);
@@ -231,12 +231,12 @@ pub fn build_volcano_relief_spec(
             let d1 = base_radius * h_range(seed, id, 21, 0.36, 0.58);
             para1_x = d1;
             para1_y = 0.0;
-            para1_r = min(base_radius * 0.08, 1.4 * km_to_canon);
+            para1_r = f64::min(base_radius * 0.08, 1.4 * km_to_canon);
             para1_h = h_range(seed, id, 22, 120.0, 210.0);
             let d2 = base_radius * h_range(seed, id, 23, 0.38, 0.62);
             para2_x = cos(arm_angle1) * d2;
             para2_y = sin(arm_angle1) * d2;
-            para2_r = min(base_radius * 0.075, 1.3 * km_to_canon);
+            para2_r = f64::min(base_radius * 0.075, 1.3 * km_to_canon);
             para2_h = h_range(seed, id, 24, 110.0, 190.0);
         }
         VolcanoKind::RiftFissure => {

@@ -110,8 +110,8 @@ impl<'a> Plan<'a> {
                         let qc = ax * ax + ay * ay - radius * radius;
                         let disc = qb * qb - 4.0 * qa * qc;
                         if disc > 0.0 {
-                            let t0 = fmg_js::max(0.0, (-qb - disc.sqrt()) / (2.0 * qa));
-                            let t1 = fmg_js::min(1.0, (-qb + disc.sqrt()) / (2.0 * qa));
+                            let t0 = f64::max(0.0, (-qb - disc.sqrt()) / (2.0 * qa));
+                            let t1 = f64::min(1.0, (-qb + disc.sqrt()) / (2.0 * qa));
                             if t1 > t0 {
                                 track += qa.sqrt() * (t1 - t0);
                             }
@@ -165,7 +165,7 @@ impl<'a> Plan<'a> {
                 let from = rail_meters_over(links, last).meters;
                 for &id in &inside {
                     if !in_tree.contains(&id) {
-                        let b = fmg_js::min(
+                        let b = f64::min(
                             best.get(&id).copied().unwrap_or(f64::INFINITY),
                             from.get(&id).copied().unwrap_or(f64::INFINITY),
                         );
@@ -187,10 +187,10 @@ impl<'a> Plan<'a> {
                 last = next as u32;
             }
             let tracks = links.get(&c.id).map_or(0, |l| l.len());
-            if track > RAIL_PLAN_RULES.density_limit * (mst + radius * fmg_js::max(2.0, tracks as f64)) + 1.0 {
+            if track > RAIL_PLAN_RULES.density_limit * (mst + radius * f64::max(2.0, tracks as f64)) + 1.0 {
                 let why = format!(
                     "{} km of track within {} km of {}",
-                    crate::num_str(fmg_js::round(track / 1000.0)),
+                    crate::num_str((track / 1000.0).round()),
                     crate::num_str(RAIL_PLAN_RULES.density_km),
                     c.name
                 );

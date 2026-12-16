@@ -220,8 +220,8 @@ impl SiteBuild<'_> {
                     let px = ux * base_r * frac;
                     let py = uy * base_r * frac;
                     if self.q.is_in_ocean_or_lake(px, py) {
-                        let sx = ux * base_r * fmg_js::max(0.05, frac - 0.1);
-                        let sy = uy * base_r * fmg_js::max(0.05, frac - 0.1);
+                        let sx = ux * base_r * f64::max(0.05, frac - 0.1);
+                        let sy = uy * base_r * f64::max(0.05, frac - 0.1);
                         shoreline_points.push([sx, sy]);
                         wx_sum += ux;
                         wy_sum += uy;

@@ -51,7 +51,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                 let tx0 = -wf.water_normal[1];
                 let ty0 = wf.water_normal[0];
                 let ang0 = orient(wf.tangent_angle_rad, wf.water_normal[0], wf.water_normal[1]);
-                let step = fmg_js::min(60.0, fmg_js::max(22.0, s * 1.1));
+                let step = f64::min(60.0, f64::max(22.0, s * 1.1));
                 let offsets = [0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0, 3.0, -3.0];
                 for k in offsets {
                     let off = k * step;
@@ -81,7 +81,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                         ny = -ny;
                     }
                     let seg_ang = orient(libm::atan2(-nx, ny), nx, ny);
-                    let steps = fmg_js::max(1.0, fmg_js::min(6.0, (seg_l / 35.0).ceil()));
+                    let steps = f64::max(1.0, f64::min(6.0, (seg_l / 35.0).ceil()));
                     let mut k = 0.0;
                     while k <= steps {
                         let t = k / steps;

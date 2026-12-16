@@ -43,7 +43,7 @@ impl StreetNetworkState {
                 overlap_m -= 6.0;
             }
             let outer_overlap_pt: Pt = [gate.pos[0] + ux * overlap_m, gate.pos[1] + uy * overlap_m];
-            let w = fmg_js::max(profile.arterial_width_m, gate.width_m);
+            let w = f64::max(profile.arterial_width_m, gate.width_m);
 
             // For orthogonal rectangular East Asian / CardinalWard grids, route oblique gates onto
             // the outer perimeter boulevard (or along an orthogonal L-dogleg), NEVER slashing a

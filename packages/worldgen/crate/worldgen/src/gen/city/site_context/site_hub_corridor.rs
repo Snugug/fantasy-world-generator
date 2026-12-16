@@ -6,9 +6,9 @@ use super::build_city_site_context_args::SiteBuild;
 /// so recentered coastal/estuary stations never stay stranded in a stale `(0, 0)` corner.
 pub(crate) fn max_hub_from_center(base_r: f64, is_through: bool) -> f64 {
     if is_through {
-        fmg_js::min(base_r * 0.60, 720.0).max(fmg_js::min(base_r * 0.82, 240.0))
+        f64::min(base_r * 0.60, 720.0).max(f64::min(base_r * 0.82, 240.0))
     } else {
-        fmg_js::min(base_r * 0.72, 860.0).max(fmg_js::min(base_r * 0.85, 240.0))
+        f64::min(base_r * 0.72, 860.0).max(f64::min(base_r * 0.85, 240.0))
     }
 }
 
@@ -31,7 +31,7 @@ impl SiteBuild<'_> {
         let nx = -uy;
         let ny = ux;
         let center = self.q.center;
-        let plaza_clear_r = fmg_js::max(16.0, fmg_js::min(84.0, self.base_radius_m * 0.16)) * 1.3 + 30.0;
+        let plaza_clear_r = f64::max(16.0, f64::min(84.0, self.base_radius_m * 0.16)) * 1.3 + 30.0;
         let check = |x: f64, y: f64, m: f64| -> bool {
             !self.q.is_in_ocean_or_lake(x, y)
                 && !self.q.is_in_river(x, y, m)

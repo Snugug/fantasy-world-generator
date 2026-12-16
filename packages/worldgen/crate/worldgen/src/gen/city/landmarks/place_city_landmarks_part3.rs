@@ -47,11 +47,11 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
             let ang = primary_axis_rad + ri_f * 0.95;
 
             // Place primary ruins prominently inside the inner-to-mid urban core (visible immediately at z15)
-            let min_r = fmg_js::max(
+            let min_r = f64::max(
                 ward_part.plaza_radius_m + rad + 10.0,
                 base_radius_m * (if ri == 0 { 0.16 } else { 0.24 }),
             );
-            let max_r = fmg_js::max(min_r + 55.0, base_radius_m * (if ri == 0 { 0.42 } else { 0.56 }));
+            let max_r = f64::max(min_r + 55.0, base_radius_m * (if ri == 0 { 0.42 } else { 0.56 }));
             for attempt in 0..42 {
                 let attempt_f = attempt as f64;
                 let a = primary_axis_rad + ri_f * 2.1 + (attempt_f / 42.0) * PI * 2.0;

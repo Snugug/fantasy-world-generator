@@ -167,7 +167,7 @@ impl<'a> Services<'a> {
                 let mid = (n as f64 - 1.0) / 2.0;
                 cand.sort_by(|&i, &j| crate::ord({
                     js_or(
-                        js_or(hub(j) - hub(i), fmg_js::round(bend(j) / 10.0) - fmg_js::round(bend(i) / 10.0)),
+                        js_or(hub(j) - hub(i), (bend(j) / 10.0).round() - (bend(i) / 10.0).round()),
                         (i as f64 - mid).abs() - (j as f64 - mid).abs(),
                     )
                 }));

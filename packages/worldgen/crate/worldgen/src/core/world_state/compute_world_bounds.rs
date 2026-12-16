@@ -310,44 +310,43 @@ pub struct WorldBoundsOptions {
 
 pub fn compute_world_bounds(options: WorldBoundsOptions) -> GeoBounds {
     use crate::core::geo::{deg_to_rad, lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat, EARTH_RADIUS_METERS};
-    use fmg_js::{max, min, round};
-    let aspect = options.aspect.unwrap_or(AspectParam::Id(MapAspectId::R16x9));
+        let aspect = options.aspect.unwrap_or(AspectParam::Id(MapAspectId::R16x9));
     let map_width_km = options.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
     let climate_band = options.climate_band.unwrap_or(ClimateBandId::Temperate);
     let center_lon = options.center_lon.unwrap_or(0.0);
     let planet_radius_meters = options.planet_radius_meters.unwrap_or(EARTH_RADIUS_METERS);
 
     let ratio = match aspect {
-        AspectParam::Ratio(r) => max(0.25, min(4.0, r)),
+        AspectParam::Ratio(r) => f64::max(0.25, f64::min(4.0, r)),
         AspectParam::Id(id) => MAP_ASPECT_PRESETS.iter().find(|p| p.id == id).map(|p| p.ratio).unwrap_or(16.0 / 9.0),
     };
 
     let effective_lat = options.center_lat.unwrap_or_else(|| get_climate_band_center_lat(climate_band));
-    let clamped_width_km = max(MIN_MAP_WIDTH_KM, min(MAX_MAP_WIDTH_KM, map_width_km));
+    let clamped_width_km = f64::max(MIN_MAP_WIDTH_KM, f64::min(MAX_MAP_WIDTH_KM, map_width_km));
 
     let parallel_circumference_meters =
-        2.0 * std::f64::consts::PI * planet_radius_meters * max(0.24, libm::cos(deg_to_rad(effective_lat)));
+        2.0 * std::f64::consts::PI * planet_radius_meters * f64::max(0.24, libm::cos(deg_to_rad(effective_lat)));
     let raw_span_nx = (clamped_width_km * 1000.0) / parallel_circumference_meters;
     let raw_span_ny = raw_span_nx / ratio;
 
     let max_span_nx = 0.90;
     let max_span_ny = 0.72;
-    let clamp_scale = fmg_js::min_n(&[1.0, max_span_nx / raw_span_nx, max_span_ny / raw_span_ny]);
+    let clamp_scale = [1.0, max_span_nx / raw_span_nx, max_span_ny / raw_span_ny].iter().copied().fold(f64::INFINITY, f64::min);
     let span_nx = raw_span_nx * clamp_scale;
     let span_ny = raw_span_ny * clamp_scale;
 
     let [cx, raw_cy] = lon_lat_to_mercator_normalized(center_lon, effective_lat);
     let min_allowed_cy = 0.09 + span_ny * 0.5;
     let max_allowed_cy = 0.91 - span_ny * 0.5;
-    let cy = max(min_allowed_cy, min(max_allowed_cy, raw_cy));
+    let cy = f64::max(min_allowed_cy, f64::min(max_allowed_cy, raw_cy));
 
     let [min_lon, max_lat] = mercator_normalized_to_lon_lat(cx - span_nx * 0.5, cy - span_ny * 0.5);
     let [max_lon, min_lat] = mercator_normalized_to_lon_lat(cx + span_nx * 0.5, cy + span_ny * 0.5);
     GeoBounds {
-        min_lon: round(min_lon * 1000.0) / 1000.0,
-        min_lat: round(min_lat * 1000.0) / 1000.0,
-        max_lon: round(max_lon * 1000.0) / 1000.0,
-        max_lat: round(max_lat * 1000.0) / 1000.0,
+        min_lon: (min_lon * 1000.0).round() / 1000.0,
+        min_lat: (min_lat * 1000.0).round() / 1000.0,
+        max_lon: (max_lon * 1000.0).round() / 1000.0,
+        max_lat: (max_lat * 1000.0).round() / 1000.0,
     }
 }
 

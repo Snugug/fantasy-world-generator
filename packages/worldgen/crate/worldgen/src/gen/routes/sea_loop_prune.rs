@@ -6,7 +6,6 @@ use super::sea_smooth::turn_angle_deg;
 use super::segment_stays_ocean::segment_stays_ocean;
 use crate::core::WorldState;
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
 
 /// Exact 2D proper segment intersection returning `(t, intersection_point)` on `a -> b`.
 fn seg_intersect_pt(a: Point2D, b: Point2D, c: Point2D, d: Point2D) -> Option<Point2D> {
@@ -23,7 +22,7 @@ fn seg_intersect_pt(a: Point2D, b: Point2D, c: Point2D, d: Point2D) -> Option<Po
     let t = (qpx * sy - qpy * sx) / denom;
     let u = (qpx * ry - qpy * rx) / denom;
     if t > 1e-6 && t < 1.0 - 1e-6 && u > 1e-6 && u < 1.0 - 1e-6 {
-        Some([fround(a[0] + rx * t), fround(a[1] + ry * t)])
+        Some([((a[0] + rx * t) as f32 as f64), ((a[1] + ry * t) as f32 as f64)])
     } else {
         None
     }
@@ -217,7 +216,7 @@ pub(super) fn eliminate_offshore_hairpins(
             let mid = [0.5 * (a[0] + c[0]), 0.5 * (a[1] + c[1])];
             let mut fixed = false;
             for &w in &[0.85_f64, 0.65, 0.45, 0.25] {
-                let cand = [fround(b[0] * (1.0 - w) + mid[0] * w), fround(b[1] * (1.0 - w) + mid[1] * w)];
+                let cand = [((b[0] * (1.0 - w) + mid[0] * w) as f32 as f64), ((b[1] * (1.0 - w) + mid[1] * w) as f32 as f64)];
                 if turn_angle_deg(a, cand, c) < ang - 5.0
                     && segment_stays_ocean(state, a, cand, hints[i - 1])
                     && segment_stays_ocean(state, cand, c, hints[i + 1])
@@ -243,8 +242,8 @@ pub(super) fn eliminate_offshore_hairpins(
                     for &frac in &[0.40_f64, 0.28, 0.16] {
                         let fa = (min_l * frac / la).min(0.45);
                         let fb = (min_l * frac / lb).min(0.45);
-                        let q = [fround(b[0] + (a[0] - b[0]) * fa), fround(b[1] + (a[1] - b[1]) * fa)];
-                        let r = [fround(b[0] + (c[0] - b[0]) * fb), fround(b[1] + (c[1] - b[1]) * fb)];
+                        let q = [((b[0] + (a[0] - b[0]) * fa) as f32 as f64), ((b[1] + (a[1] - b[1]) * fa) as f32 as f64)];
+                        let r = [((b[0] + (c[0] - b[0]) * fb) as f32 as f64), ((b[1] + (c[1] - b[1]) * fb) as f32 as f64)];
                         if (q[0] - r[0]).hypot(q[1] - r[1]) < 1e-6 {
                             continue;
                         }

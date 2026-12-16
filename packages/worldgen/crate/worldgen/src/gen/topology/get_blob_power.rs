@@ -2,7 +2,6 @@
 
 use crate::core::LandmassTemplate;
 use libm::pow;
-use fmg_js::max;
 
 /// `BOUNDARY_OPEN_TEMPLATES`.
 pub const BOUNDARY_OPEN_TEMPLATES: &[LandmassTemplate] = &[
@@ -33,12 +32,12 @@ pub fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
 }
 
 pub fn get_blob_power(cell_count: f64) -> f64 {
-    let hop_scale = (5000.0 / max(500.0, cell_count)).sqrt();
+    let hop_scale = (5000.0 / f64::max(500.0, cell_count)).sqrt();
     pow(0.968, hop_scale)
 }
 
 pub fn get_line_power(cell_count: f64) -> f64 {
-    let hop_scale = (5000.0 / max(500.0, cell_count)).sqrt();
+    let hop_scale = (5000.0 / f64::max(500.0, cell_count)).sqrt();
     pow(0.85, hop_scale)
 }
 

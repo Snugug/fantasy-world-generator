@@ -87,7 +87,7 @@ impl StreetNetworkState {
                                 if l2 < 1e-4 {
                                     continue;
                                 }
-                                let u = fmg_js::max(0.0, fmg_js::min(1.0, ((ps[0] - m0[0]) * sdx + (ps[1] - m0[1]) * sdy) / l2));
+                                let u = f64::max(0.0, f64::min(1.0, ((ps[0] - m0[0]) * sdx + (ps[1] - m0[1]) * sdy) / l2));
                                 let jx = m0[0] + u * sdx;
                                 let jy = m0[1] + u * sdy;
                                 let d = libm::hypot(jx - ps[0], jy - ps[1]);
@@ -189,7 +189,7 @@ impl StreetNetworkState {
                     let mut throat_waypoints: Vec<Pt> = Vec::new();
                     let half_pad = profile.arterial_width_m * 0.46 + 4.0;
                     for (sign, end_m) in [(-1.0, station.throat_ends_m.a), (1.0, station.throat_ends_m.b)] {
-                        let reach = fmg_js::max(40.0, end_m) + 28.0;
+                        let reach = f64::max(40.0, end_m) + 28.0;
                         for lat_off in [0.0, 26.0, -26.0, 48.0, -48.0] {
                             let wx = station.hub[0] + station.u[0] * sign * reach + station.l[0] * lat_off;
                             let wy = station.hub[1] + station.u[1] * sign * reach + station.l[1] * lat_off;
@@ -230,7 +230,7 @@ impl StreetNetworkState {
                                         if l2 < 1e-4 {
                                             continue;
                                         }
-                                        let u = fmg_js::max(0.0, fmg_js::min(1.0, ((wp[0] - m0[0]) * sdx + (wp[1] - m0[1]) * sdy) / l2));
+                                        let u = f64::max(0.0, f64::min(1.0, ((wp[0] - m0[0]) * sdx + (wp[1] - m0[1]) * sdy) / l2));
                                         let jx = m0[0] + u * sdx;
                                         let jy = m0[1] + u * sdy;
                                         let d2 = libm::hypot(jx - wp[0], jy - wp[1]);
@@ -275,7 +275,7 @@ impl StreetNetworkState {
         let (cx, cy) = (self.cx, self.cy);
         let mut gates: Vec<f64> = ctx.road_gate_entries.iter().map(|g| libm::atan2(g.pos[1] - cy, g.pos[0] - cx)).collect();
         // Sort gates by closest alignment to any nominal arm so naturally-aligned gates claim their exact arm first
-        let align = |a: f64| -> f64 { fmg_js::min_n(&nom_angles.map(|na| angular_dist(a, na))) };
+        let align = |a: f64| -> f64 { nom_angles.map(|na| angular_dist(a, na)).iter().copied().fold(f64::INFINITY, f64::min) };
         gates.sort_by(|&a, &b| crate::ord(align(a) - align(b)));
 
         let mut extra_gate_angles: Vec<f64> = Vec::new();

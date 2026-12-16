@@ -11,7 +11,6 @@ use crate::gen::rail::lay_rules::{
 use crate::gen::road_graph::lake_dry_index::{get_lake_polygon_index, LakePolygonIndex};
 use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
-use fmg_js::min;
 use std::sync::Arc;
 
 /// layStretch's `junctionEnds` (`{ start?: boolean; end?: boolean; throatMeters?: number }`).
@@ -51,7 +50,7 @@ pub fn build_layers(
         let len0 = if on_track { junction_ends.throat_meters.unwrap_or(JUNCTION_THROAT_METERS) } else { THROAT_METERS };
         // Shorter where the station stands near its cell's edge, down to about 100 m.
         let mut m = len0;
-        while m >= min(100.0, len0 / 4.0) {
+        while m >= f64::min(100.0, len0 / 4.0) {
             let p = offset_point(state, at[0], at[1], dir, m);
             // At a junction the throat is the track the branch runs beside: it may run on into the track's next cell.
             if on_track || find_nearest_cell(mesh, p[0], p[1], cell as f64) == cell as usize {

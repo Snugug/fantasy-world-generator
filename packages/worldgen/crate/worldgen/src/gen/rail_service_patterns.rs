@@ -85,7 +85,7 @@ pub fn fold_short_workings(mut services: Vec<RailService>) -> Vec<RailService> {
     let mut order: Vec<usize> = (0..services.len()).collect();
     order.sort_by(|&a, &b| crate::ord({
         let d = services[b].route_ids.len() as f64 - services[a].route_ids.len() as f64;
-        if fmg_js::truthy(d) {
+        if crate::truthy(d) {
             d
         } else {
             services[a].id as f64 - services[b].id as f64
@@ -139,13 +139,13 @@ pub fn derive_expresses(stopping: &[RailService], rail_routes: &[&Route], params
     };
     let town = |v: u32| -> bool { is_express_town(ctx.settlement(v)) };
 
-    let mut next_id = stopping.iter().fold(-1.0f64, |m, s| fmg_js::max(m, s.id as f64)) + 1.0;
+    let mut next_id = stopping.iter().fold(-1.0f64, |m, s| f64::max(m, s.id as f64)) + 1.0;
     let mut out: Vec<RailService> = Vec::new();
     // Longest lines first, so an express over part of another's track folds into the longer.
     let mut order: Vec<usize> = (0..stopping.len()).collect();
     order.sort_by(|&a, &b| crate::ord({
         let d = stopping[b].route_ids.len() as f64 - stopping[a].route_ids.len() as f64;
-        if fmg_js::truthy(d) {
+        if crate::truthy(d) {
             d
         } else {
             stopping[a].id as f64 - stopping[b].id as f64
@@ -202,7 +202,7 @@ pub fn derive_expresses(stopping: &[RailService], rail_routes: &[&Route], params
     // Ids in the order of the lines they run over.
     out.sort_by(|p, q| crate::ord({
         let d = p.route_ids[0] as f64 - q.route_ids[0] as f64;
-        if fmg_js::truthy(d) {
+        if crate::truthy(d) {
             d
         } else {
             p.station_ids[0] as f64 - q.station_ids[0] as f64
@@ -239,11 +239,11 @@ pub fn add_through_portions(stopping: &mut [RailService], expresses: &[RailServi
                 let is_x = |m: &RailService| if m.pattern == Some(RailServicePattern::Express) { 1.0 } else { 0.0 };
                 cands.sort_by(|p, q| crate::ord('c: {
                     let d = is_x(q) - is_x(p);
-                    if fmg_js::truthy(d) {
+                    if crate::truthy(d) {
                         break 'c d;
                     }
                     let d = q.trains_per_day - p.trains_per_day;
-                    if fmg_js::truthy(d) {
+                    if crate::truthy(d) {
                         break 'c d;
                     }
                     p.id as f64 - q.id as f64
@@ -272,7 +272,7 @@ pub fn add_through_portions(stopping: &mut [RailService], expresses: &[RailServi
                 portions.push(RailThroughPortion {
                     service_id: at.id,
                     junction_id: j,
-                    trains_per_day: fmg_js::min_n(&[at.trains_per_day, br.trains_per_day, (trips / load).ceil()]),
+                    trains_per_day: [at.trains_per_day, br.trains_per_day, (trips / load).ceil()].iter().copied().fold(f64::INFINITY, f64::min),
                 });
             }
             found.push(if portions.is_empty() { None } else { Some(portions) });

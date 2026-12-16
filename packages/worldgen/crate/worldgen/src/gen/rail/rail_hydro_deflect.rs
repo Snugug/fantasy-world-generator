@@ -9,13 +9,12 @@ use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_bridge_probes::deflect_out_of_water;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
 
 pub(super) const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 pub(super) const RAIL_MIN_BRIDGE_W_M: f64 = 10.0;
 
 pub(super) fn push_pt_tun(pts: &mut Vec<Point2D>, seg_tun: &mut Vec<bool>, pt: Point2D, tun: bool) {
-    let p = [fround(pt[0]), fround(pt[1])];
+    let p = [(pt[0] as f32 as f64), (pt[1] as f32 as f64)];
     if let Some(&last) = pts.last() {
         if (last[0] - p[0]).abs() < 1e-6 && (last[1] - p[1]).abs() < 1e-6 {
             return;
@@ -52,7 +51,7 @@ fn project_out_of_ocean_or_lake(
         for step in 1..=64 {
             let d = step as f64 * 22.0;
             for sgn in [1.0, -1.0] {
-                let cand = [fround(p[0] + (nx * d * sgn) / m_lon), fround(p[1] + (ny * d * sgn) / m_per_deg)];
+                let cand = [((p[0] + (nx * d * sgn) / m_lon) as f32 as f64), ((p[1] + (ny * d * sgn) / m_per_deg) as f32 as f64)];
                 if is_ok(cand, rv_m) {
                     return Some(cand);
                 }
@@ -62,7 +61,7 @@ fn project_out_of_ocean_or_lake(
             let rad = step as f64 * 40.0;
             for k in 0..12 {
                 let a = (k as f64) * std::f64::consts::TAU / 12.0;
-                let cand = [fround(p[0] + (a.cos() * rad) / m_lon), fround(p[1] + (a.sin() * rad) / m_per_deg)];
+                let cand = [((p[0] + (a.cos() * rad) / m_lon) as f32 as f64), ((p[1] + (a.sin() * rad) / m_per_deg) as f32 as f64)];
                 if is_ok(cand, rv_m) {
                     return Some(cand);
                 }
@@ -176,8 +175,8 @@ pub(super) fn deflect_ocean_and_lake_grazes(
                     continue;
                 }
                 let cand = [
-                    fround(prev[i - 1][0] * 0.25 + prev[i][0] * 0.5 + prev[i + 1][0] * 0.25),
-                    fround(prev[i - 1][1] * 0.25 + prev[i][1] * 0.5 + prev[i + 1][1] * 0.25),
+                    ((prev[i - 1][0] * 0.25 + prev[i][0] * 0.5 + prev[i + 1][0] * 0.25) as f32 as f64),
+                    ((prev[i - 1][1] * 0.25 + prev[i][1] * 0.5 + prev[i + 1][1] * 0.25) as f32 as f64),
                 ];
                 if dry_idx.is_dry_land(cand[0], cand[1])
                     && !lake_idx.point_in_any_lake(cand[0], cand[1])

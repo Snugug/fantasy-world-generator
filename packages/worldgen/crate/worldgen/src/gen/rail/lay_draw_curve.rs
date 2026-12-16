@@ -4,7 +4,7 @@ use std::f64::consts::PI;
 
 use crate::core::geo::haversine_meters;
 use crate::gen::rail::lay_rules::ARC_STEP_RAD;
-use fmg_js::{max, min};
+
 
 pub(crate) struct Curve {
     pub(crate) fa: f64,
@@ -31,12 +31,12 @@ pub(crate) fn tightest_radius(planet_radius: f64, pts: &[[f64; 2]]) -> f64 {
         if la == 0.0 || lb == 0.0 {
             continue;
         }
-        let turn = libm::acos(max(-1.0, min(1.0, (ax * bx + ay * by) / (la * lb))));
+        let turn = libm::acos(f64::max(-1.0, f64::min(1.0, (ax * bx + ay * by) / (la * lb))));
         if turn <= 1e-6 {
             continue;
         }
-        let piece = min(haversine_meters(x0, y0, x1, y1, planet_radius), haversine_meters(x1, y1, x2, y2, planet_radius));
-        best = min(best, piece / turn);
+        let piece = f64::min(haversine_meters(x0, y0, x1, y1, planet_radius), haversine_meters(x1, y1, x2, y2, planet_radius));
+        best = f64::min(best, piece / turn);
     }
     best
 }
@@ -66,7 +66,7 @@ pub(crate) fn bezier_by_angle(p0: [f64; 2], ctrl: [f64; 2], p2: [f64; 2]) -> Vec
     for k in 1..FINE {
         let t = k as f64 / FINE as f64;
         let d = dir_at(t);
-        let dot_v = max(-1.0, min(1.0, d[0] * last[0] + d[1] * last[1]));
+        let dot_v = f64::max(-1.0, f64::min(1.0, d[0] * last[0] + d[1] * last[1]));
         // `det_acos` is strictly decreasing on [-1, 1], so only evaluate it inside the 1e-12 boundary band.
         let stepped = if dot_v < cos_arc - 1e-12 {
             true

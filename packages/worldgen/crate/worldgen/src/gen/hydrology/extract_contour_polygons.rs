@@ -3,7 +3,6 @@
 use super::fractal_displace_chain::{clamp, fractal_displace_chain, is_on_map_boundary};
 use crate::core::{MeshGraph, WorldCells, WorldMeta, PIN_ELEVATION};
 use crate::gen::spline::{sample_centripetal_catmull_rom, Point2D};
-use fmg_js::max;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// `extractContourPolygons(state, isInside, contourSeed)` (`state` given as its `meta` and `mesh`).
@@ -17,7 +16,7 @@ pub fn extract_contour_polygons(
     let (min_lon, min_lat, max_lon, max_lat) = (b.min_lon, b.min_lat, b.max_lon, b.max_lat);
     let eps_lon = (max_lon - min_lon) * 1e-4;
     let eps_lat = (max_lat - min_lat) * 1e-4;
-    let v_stride: u64 = max(134_217_728.0, mesh.vertex_count as f64 + 16.0) as u64;
+    let v_stride: u64 = f64::max(134_217_728.0, mesh.vertex_count as f64 + 16.0) as u64;
     let cell_count = mesh.cell_count as usize;
     let inside_flags: Vec<u8> = (0..cell_count).map(|c| u8::from(is_inside(c))).collect();
 
@@ -290,7 +289,7 @@ pub fn flood_fill_ocean(mesh: &MeshGraph, cells: &mut WorldCells) {
             && cells.waterbody_id[c] != 0
             && (cells.pinned_mask[c] & PIN_ELEVATION) == 0
         {
-            cells.elevation_meters[c] = max(2.0, 6.0 + cells.elevation_meters[c] as f64 * 0.004) as f32;
+            cells.elevation_meters[c] = f64::max(2.0, 6.0 + cells.elevation_meters[c] as f64 * 0.004) as f32;
         }
     }
 }

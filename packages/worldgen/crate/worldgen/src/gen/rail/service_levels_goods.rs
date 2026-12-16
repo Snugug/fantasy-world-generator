@@ -60,7 +60,7 @@ pub fn busiest_section_goods_tonnes(station_ids: &[u32], route_ids: &[u32], para
     let mut decay_m = vec![0.0f64; n * n];
     for i in 0..n {
         for j in i + 1..n {
-            let d = 1.0 / pow_km(fmg_js::max(DEMAND_MIN_KM, at[j] - at[i]), params.demand_gamma);
+            let d = 1.0 / pow_km(f64::max(DEMAND_MIN_KM, at[j] - at[i]), params.demand_gamma);
             decay_m[i * n + j] = d;
             decay_m[j * n + i] = d;
         }
@@ -70,7 +70,7 @@ pub fn busiest_section_goods_tonnes(station_ids: &[u32], route_ids: &[u32], para
     sorted.sort();
     for g in &sorted {
         let net: Vec<f64> = towns.iter().map(|s| s.map_or(0.0, |s| sd(&s.economy.surplus_deficit, g))).collect();
-        let mut spare: Vec<f64> = net.iter().map(|&v| fmg_js::max(0.0, v)).collect();
+        let mut spare: Vec<f64> = net.iter().map(|&v| f64::max(0.0, v)).collect();
         if bulk.contains(g.as_str()) && !port_idx.is_empty() {
             for i in 0..n {
                 if spare[i] <= 0.0 || ctx.ports.contains(&station_ids[i]) {
@@ -86,10 +86,10 @@ pub fn busiest_section_goods_tonnes(station_ids: &[u32], route_ids: &[u32], para
                 spare[i] = 0.0;
             }
         }
-        let short: Vec<f64> = net.iter().map(|&v| fmg_js::max(0.0, -v)).collect();
+        let short: Vec<f64> = net.iter().map(|&v| f64::max(0.0, -v)).collect();
         let total_spare = spare.iter().fold(0.0, |a, &b| a + b);
         let total_short = short.iter().fold(0.0, |a, &b| a + b);
-        let moved = fmg_js::min(total_spare, total_short);
+        let moved = f64::min(total_spare, total_short);
         if moved <= 0.0 {
             continue;
         }
@@ -120,7 +120,7 @@ pub fn busiest_section_goods_tonnes(station_ids: &[u32], route_ids: &[u32], para
     for k in 0..n - 1 {
         f += fwd[k];
         b += back[k];
-        max = fmg_js::max_n(&[max, f, b]);
+        max = [max, f, b].iter().copied().fold(f64::NEG_INFINITY, f64::max);
     }
     max / DAYS_PER_YEAR
 }
@@ -129,14 +129,14 @@ pub fn busiest_section_goods_tonnes(station_ids: &[u32], route_ids: &[u32], para
 /// the pick-up goods; at least what each of its short workings would run.
 pub fn goods_trains_per_day<S: ServiceStops + ?Sized>(service: &S, params: &RailEraParams, ctx: &ServiceLevelContext) -> f64 {
     let own = |stations: &[u32], routes: &[u32]| -> f64 {
-        fmg_js::max(
+        f64::max(
             params.min_goods_trains,
             (busiest_section_goods_tonnes(stations, routes, params, ctx) / params.goods_tonnes_per_train).ceil(),
         )
     };
     let mut trains = own(service.station_ids(), service.route_ids());
     for sw in service.short_workings() {
-        trains = fmg_js::max(trains, own(&sw.station_ids, &sw.route_ids));
+        trains = f64::max(trains, own(&sw.station_ids, &sw.route_ids));
     }
     trains
 }
@@ -145,13 +145,13 @@ pub fn goods_trains_per_day<S: ServiceStops + ?Sized>(service: &S, params: &Rail
 fn bulk_spare(s: &Settlement) -> f64 {
     let mut t = 0.0;
     for g in bulk_goods() {
-        t += fmg_js::max(0.0, sd(&s.economy.surplus_deficit, g));
+        t += f64::max(0.0, sd(&s.economy.surplus_deficit, g));
     }
     t
 }
 
 fn dir_turn_deg(a: [f64; 2], b: [f64; 2]) -> f64 {
-    180.0 - libm::acos(fmg_js::max(-1.0, fmg_js::min(1.0, a[0] * b[0] + a[1] * b[1]))) * (180.0 / PI)
+    180.0 - libm::acos(f64::max(-1.0, f64::min(1.0, a[0] * b[0] + a[1] * b[1]))) * (180.0 / PI)
 }
 
 /// The goods services over the track the passenger services run on: pick-up goods over every
@@ -165,7 +165,7 @@ pub fn derive_goods_services(
     ctx: &ServiceLevelContext,
 ) -> Vec<RailService> {
     let mut out: Vec<RailService> = Vec::new();
-    let mut next_id = passenger.iter().fold(-1.0f64, |m, s| fmg_js::max(m, s.id as f64)) + 1.0;
+    let mut next_id = passenger.iter().fold(-1.0f64, |m, s| f64::max(m, s.id as f64)) + 1.0;
     let mut push = |out: &mut Vec<RailService>, station_ids: Vec<u32>, route_ids: Vec<u32>| {
         let mut sv = RailService {
             id: next_id as u32,
@@ -294,12 +294,12 @@ pub fn derive_goods_services(
             let Some(s) = ctx.settlement(v) else { continue };
             let mut take = 0.0;
             for g in bulk_goods() {
-                take += fmg_js::min(
-                    fmg_js::max(0.0, sd(&from.economy.surplus_deficit, g)),
-                    fmg_js::max(0.0, -sd(&s.economy.surplus_deficit, g)),
+                take += f64::min(
+                    f64::max(0.0, sd(&from.economy.surplus_deficit, g)),
+                    f64::max(0.0, -sd(&s.economy.surplus_deficit, g)),
                 );
             }
-            let score = take / pow_km(fmg_js::max(DEMAND_MIN_KM, d), params.demand_gamma);
+            let score = take / pow_km(f64::max(DEMAND_MIN_KM, d), params.demand_gamma);
             if take > 0.0 && score > best {
                 best = score;
                 market = v as i64;

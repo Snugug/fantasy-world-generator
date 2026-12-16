@@ -5,7 +5,7 @@ pub use super::rendered_dry_land::is_on_rendered_dry_land;
 use crate::core::{Biome, PolityRegime, WorldState, BIOMES, DEFAULT_MAP_WIDTH_KM};
 use crate::gen::cultures::count_adjacent_ocean_cells;
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
-use fmg_js::{fround, max, min, round};
+
 use rustc_hash::FxHashMap;
 
 /// `PALETTE`.
@@ -126,8 +126,8 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
                 }
                 for extra in [setback_base, setback_base + 70.0, setback_base + 150.0] {
                     let off = dry_edge + extra;
-                    let lx = fround(rx + (ux * down_shift + nx * sgn * off) / m_per_deg_lon);
-                    let ly = fround(ry + (uy * down_shift + ny * sgn * off) / m_per_deg_lat);
+                    let lx = (rx + (ux * down_shift + nx * sgn * off) / m_per_deg_lon) as f32 as f64;
+                    let ly = (ry + (uy * down_shift + ny * sgn * off) / m_per_deg_lat) as f32 as f64;
                     if in_c_or_1ring(find_nearest_cell(mesh, lx, ly, c as f64))
                         && is_on_rendered_dry_land(state, lx, ly)
                         && !near_any_waterfall(state, lx, ly, m_per_deg_lon, m_per_deg_lat)
@@ -195,17 +195,17 @@ pub fn compute_auto_settlement_count(state: &WorldState, habitable_cell_count: u
         return 0.0;
     }
     let hcc = habitable_cell_count as f64;
-    let target_capitals = min(state.meta.params.polity_count as f64, max(1.0, (hcc / 8.0).floor()));
+    let target_capitals = f64::min(state.meta.params.polity_count as f64, f64::max(1.0, (hcc / 8.0).floor()));
     let cell_count = state.mesh.cell_count as f64;
-    let land_frac = hcc / max(1.0, cell_count);
-    let mesh_res_factor = libm::pow(max(1000.0, cell_count) / 32_000.0, 0.45);
+    let land_frac = hcc / f64::max(1.0, cell_count);
+    let mesh_res_factor = libm::pow(f64::max(1000.0, cell_count) / 32_000.0, 0.45);
     let map_width_km = state.meta.params.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
-    let width_scale = libm::pow(max(400.0, map_width_km) / DEFAULT_MAP_WIDTH_KM, 0.75);
-    let raw = round(860.0 * land_frac * mesh_res_factor * width_scale);
-    let min_count = min(hcc, max(target_capitals * 2.0, 16.0));
-    let max_count = min(hcc, min(850.0, max(24.0, (hcc * 0.65).floor())));
-    let clamped_max = max(min_count, max_count);
-    max(min_count, min(clamped_max, raw))
+    let width_scale = libm::pow(f64::max(400.0, map_width_km) / DEFAULT_MAP_WIDTH_KM, 0.75);
+    let raw = (860.0 * land_frac * mesh_res_factor * width_scale).round();
+    let min_count = f64::min(hcc, f64::max(target_capitals * 2.0, 16.0));
+    let max_count = f64::min(hcc, f64::min(850.0, f64::max(24.0, (hcc * 0.65).floor())));
+    let clamped_max = f64::max(min_count, max_count);
+    f64::max(min_count, f64::min(clamped_max, raw))
 }
 
 /// `terrainExpansionMultiplier`.
@@ -221,7 +221,7 @@ pub fn terrain_expansion_multiplier(state: &WorldState, from_cell: usize, to_cel
         return 3.8;
     }
 
-    let elev_from = max(0.0, cells.elevation_meters[from_cell] as f64);
+    let elev_from = f64::max(0.0, cells.elevation_meters[from_cell] as f64);
     let climb = (elev_to - elev_from).abs();
 
     let elev_factor = if elev_to <= 550.0 {
@@ -229,7 +229,7 @@ pub fn terrain_expansion_multiplier(state: &WorldState, from_cell: usize, to_cel
     } else if elev_to <= 1300.0 {
         1.15 + (elev_to - 550.0) / 650.0 + climb / 750.0
     } else {
-        min(8.0, 3.6 + (elev_to - 1300.0) / 360.0 + climb / 500.0)
+        f64::min(8.0, 3.6 + (elev_to - 1300.0) / 360.0 + climb / 500.0)
     };
 
     let biome = BIOMES[cells.biome_id[to_cell] as usize];
@@ -249,7 +249,7 @@ pub fn terrain_expansion_multiplier(state: &WorldState, from_cell: usize, to_cel
 
     let flux_to = cells.runoff_flux[to_cell] as f64;
     let river_factor = if flux_to > major_river_flux {
-        min(5.5, 3.2 + (flux_to - major_river_flux) / (major_river_flux * 2.0))
+        f64::min(5.5, 3.2 + (flux_to - major_river_flux) / (major_river_flux * 2.0))
     } else {
         1.0
     };

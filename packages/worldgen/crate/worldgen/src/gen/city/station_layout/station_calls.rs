@@ -11,7 +11,12 @@ use crate::core::{
 };
 use crate::gen::city::geom_helpers::Pt;
 use libm::{atan2, cos, hypot, sin};
-use fmg_js::{max, sign, JsSet};
+use fmg_js::JsSet;
+
+/// -1, 0 or 1 by the sign of `x` (0 for zero and NaN).
+fn sign(x: f64) -> f64 {
+    if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
+}
 
 /// A circular arc of radius R from P (heading along s by `sE`) turning towards side `side` (of y),
 /// until its heading points at T; null if T lies inside the circle or the turn would pass 200°.
@@ -309,7 +314,7 @@ pub fn layout_station(input: &StationLayoutInput) -> StationLayout {
             StationEnd::A => (laid.platform_ends_m.a, laid.throat_ends_m.a),
             StationEnd::B => (laid.platform_ends_m.b, laid.throat_ends_m.b),
         };
-        let need = max(0.0, plat_end + 8.0 + tt_min - throat_end);
+        let need = f64::max(0.0, plat_end + 8.0 + tt_min - throat_end);
         if need > 1.0 && need < tt_min + 8.0 {
             let tight = layout_station_once(&StationLayoutInput {
                 turntable_ext_at: Some(e),

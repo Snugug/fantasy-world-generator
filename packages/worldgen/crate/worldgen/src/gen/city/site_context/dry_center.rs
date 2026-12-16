@@ -48,7 +48,7 @@ impl SiteBuild<'_> {
             if !placed {
                 // Spiral radial dry search as fallback (covers wide estuaries & coastal cells).
                 'spiral: for step in 1..=18 {
-                    let r = (step as f64) * fmg_js::max(35.0, base_r * 0.08);
+                    let r = (step as f64) * f64::max(35.0, base_r * 0.08);
                     for k in 0..16 {
                         let ang = (k as f64) * std::f64::consts::TAU / 16.0;
                         let cand = [ang.cos() * r, ang.sin() * r];
@@ -184,7 +184,7 @@ impl SiteBuild<'_> {
             true
         };
 
-        let inner_ring_check = fmg_js::min(125.0, base_r * 0.24);
+        let inner_ring_check = f64::min(125.0, base_r * 0.24);
         let shifts = [0.48, 0.45, 0.42, 0.52, 0.58, 0.65, 0.38, 0.32];
         let angles = [
             0.0, 0.25, -0.25, 0.52, -0.52, 0.85, -0.85, 1.25, -1.25, 1.65, -1.65, 2.15, -2.15, 2.65, -2.65,

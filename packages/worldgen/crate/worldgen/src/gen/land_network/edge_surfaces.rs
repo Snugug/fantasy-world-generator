@@ -79,9 +79,9 @@ fn is_forest_biome(biome_id: u8) -> bool {
 
 fn rise_fall_on(spatial: &RouteSpatialCache, u: usize, v: usize, half_edge_index: usize) -> f64 {
     let eff = spatial.half_edge_eff_elev[half_edge_index] as f64;
-    let elev_u = fmg_js::max(0.0, spatial.cell_visual_elev[u] as f64);
-    let elev_v = fmg_js::max(0.0, spatial.cell_visual_elev[v] as f64);
-    fmg_js::max(0.0, eff - elev_u) + fmg_js::max(0.0, eff - elev_v)
+    let elev_u = f64::max(0.0, spatial.cell_visual_elev[u] as f64);
+    let elev_v = f64::max(0.0, spatial.cell_visual_elev[v] as f64);
+    f64::max(0.0, eff - elev_u) + f64::max(0.0, eff - elev_v)
 }
 
 /// Mesh-scale ruggedness of a half-edge.
@@ -90,7 +90,7 @@ pub fn half_edge_grade(state: &WorldState, u: usize, v: usize, half_edge_index: 
 }
 
 fn grade_on(spatial: &RouteSpatialCache, u: usize, v: usize, half_edge_index: usize) -> f64 {
-    let run = fmg_js::min(GRADE_MAX_RUN_METERS, fmg_js::max(GRADE_MIN_RUN_METERS, spatial.half_edge_dist_meters[half_edge_index] as f64));
+    let run = f64::min(GRADE_MAX_RUN_METERS, f64::max(GRADE_MIN_RUN_METERS, spatial.half_edge_dist_meters[half_edge_index] as f64));
     rise_fall_on(spatial, u, v, half_edge_index) / run
 }
 
@@ -230,7 +230,7 @@ fn trail_base_cost(state: &WorldState, spatial: &RouteSpatialCache, u: usize, v:
     } else {
         1.0
     };
-    (1.0 + TRAIL_GRADE_FACTOR * grade) * (1.0 + fmg_js::max(0.0, eff_elev - TRAIL_ALTITUDE_FREE_METERS) / TRAIL_ALTITUDE_SCALE_METERS) * biome
+    (1.0 + TRAIL_GRADE_FACTOR * grade) * (1.0 + f64::max(0.0, eff_elev - TRAIL_ALTITUDE_FREE_METERS) / TRAIL_ALTITUDE_SCALE_METERS) * biome
 }
 
 /// Yearly cost to build this edge at `tier`.
@@ -274,7 +274,7 @@ fn build_cost_uncached(state: &WorldState, u: usize, v: usize, half_edge_index: 
     let flux = cells.runoff_flux[v] as f64;
     let base_crossing = if flux > river_threshold {
         ((RIVER_CROSSING_BASE_COST * build_cost_per_km(tier)) / RIVER_CROSSING_REFERENCE_PER_KM)
-            * fmg_js::min(RIVER_CROSSING_MAX_FLUX_RATIO, flux / river_threshold)
+            * f64::min(RIVER_CROSSING_MAX_FLUX_RATIO, flux / river_threshold)
     } else {
         0.0
     };

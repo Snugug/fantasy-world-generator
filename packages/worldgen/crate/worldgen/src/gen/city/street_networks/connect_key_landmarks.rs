@@ -27,7 +27,7 @@ fn samples(pts: &[Pt]) -> Vec<Pt> {
     for k in 0..pts.len().saturating_sub(1) {
         let q = pts[k];
         let r = pts[k + 1];
-        let n = fmg_js::max(1.0, (libm::hypot(r[0] - q[0], r[1] - q[1]) / 2.0).ceil());
+        let n = f64::max(1.0, (libm::hypot(r[0] - q[0], r[1] - q[1]) / 2.0).ceil());
         let mut m = 0.0;
         while m < n {
             out.push([q[0] + ((r[0] - q[0]) * m) / n, q[1] + ((r[1] - q[1]) * m) / n]);
@@ -50,8 +50,8 @@ impl Outlines {
     /// `distToBox`: distance from a point to a landmark's outline box (a lower bound on `distToLandmark`).
     fn dist_to_box(&self, li: usize, p: Pt) -> f64 {
         let [min_x, min_y, max_x, max_y] = self.boxes[li];
-        let dx = fmg_js::max_n(&[min_x - p[0], 0.0, p[0] - max_x]);
-        let dy = fmg_js::max_n(&[min_y - p[1], 0.0, p[1] - max_y]);
+        let dx = [min_x - p[0], 0.0, p[0] - max_x].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let dy = [min_y - p[1], 0.0, p[1] - max_y].iter().copied().fold(f64::NEG_INFINITY, f64::max);
         libm::hypot(dx, dy)
     }
 
@@ -65,7 +65,7 @@ impl Outlines {
             for k in 0..ring.len() {
                 let q = ring[k];
                 let r = ring[(k + 1) % ring.len()];
-                best = fmg_js::min(best, dist_point_to_segment_sq(p[0], p[1], q[0], q[1], r[0], r[1]).sqrt());
+                best = f64::min(best, dist_point_to_segment_sq(p[0], p[1], q[0], q[1], r[0], r[1]).sqrt());
             }
         }
         best
@@ -91,10 +91,10 @@ impl StreetNetworkState {
                 let q = pts[k];
                 let w = pts[k + 1];
                 // A segment whose box is farther than r from the landmark's box has no sample within r.
-                if fmg_js::min(q[0], w[0]) > max_x + r
-                    || fmg_js::max(q[0], w[0]) < min_x - r
-                    || fmg_js::min(q[1], w[1]) > max_y + r
-                    || fmg_js::max(q[1], w[1]) < min_y - r
+                if f64::min(q[0], w[0]) > max_x + r
+                    || f64::max(q[0], w[0]) < min_x - r
+                    || f64::min(q[1], w[1]) > max_y + r
+                    || f64::max(q[1], w[1]) < min_y - r
                 {
                     continue;
                 }
@@ -118,7 +118,7 @@ impl StreetNetworkState {
     /// `connectKeyLandmarks`: connects placed key institutions (transit hubs & major/monumental
     /// landmarks) to the main paved road network.
     pub(crate) fn connect_key_landmarks(&mut self, ctx: &CitySiteContext, landmarks: &[CityLandmarkFeature]) {
-        let spur_width = fmg_js::max(8.5, self.profile.arterial_width_m * 0.85);
+        let spur_width = f64::max(8.5, self.profile.arterial_width_m * 0.85);
         // Each landmark's outline (landmarks.ts parts), for keeping roads at its edge.
         let rings: Vec<Vec<Vec<Pt>>> = landmarks
             .iter()
@@ -173,9 +173,9 @@ impl StreetNetworkState {
                 continue;
             }
             let spur_tier = if is_transit || is_major_civic { CityStreetTier::Arterial } else { CityStreetTier::Secondary };
-            let spur_w = if is_transit || is_major_civic { spur_width } else { fmg_js::max(5.5, spur_width * 0.72) };
+            let spur_w = if is_transit || is_major_civic { spur_width } else { f64::max(5.5, spur_width * 0.72) };
             let [min_x, min_y, max_x, max_y] = lm.bounds_meters;
-            let rim_r = fmg_js::max(12.0, fmg_js::min(32.0, ((max_x - min_x) + (max_y - min_y)) * 0.22));
+            let rim_r = f64::max(12.0, f64::min(32.0, ((max_x - min_x) + (max_y - min_y)) * 0.22));
             let before = self.raw_lines.len();
             self.connect_point_to_main_road_network(
                 ctx,
@@ -185,7 +185,7 @@ impl StreetNetworkState {
                 ConnectOptions {
                     allow_station: Some(true),
                     edge_offset_m: Some(0.0),
-                    skip_dist_m: Some(fmg_js::max(12.0, rim_r * 0.85)),
+                    skip_dist_m: Some(f64::max(12.0, rim_r * 0.85)),
                     prepend_pts: None,
                 },
             );

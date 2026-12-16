@@ -43,7 +43,7 @@ impl PeriUrbanBelt<'_, '_> {
             let a = (i / inner_guard_count) * PI * 2.0;
             // Place inner guard seeds deep enough inside `inner_r` that their un-emitted Voronoi cells
             // never bulge outward past `inner_r` and carve blank voids out of ring-0 farmland.
-            let r = fmg_js::max(24.0, self.inner_r_at(a) - cell_spacing * 1.25);
+            let r = f64::max(24.0, self.inner_r_at(a) - cell_spacing * 1.25);
             self.seeds.push(VoronoiParcelSeed {
                 x: center[0] + libm::cos(a) * r,
                 y: center[1] + libm::sin(a) * r,
@@ -58,16 +58,16 @@ impl PeriUrbanBelt<'_, '_> {
         while ring < ring_count {
             let base_frac = (ring + 0.5) / ring_count;
             let approx_r = mean_urban_r + base_depth * base_frac;
-            let count = fmg_js::max(10.0, fmg_js::min(34.0, fmg_js::round((2.0 * PI * approx_r) / cell_spacing)));
+            let count = f64::max(10.0, f64::min(34.0, ((2.0 * PI * approx_r) / cell_spacing).round()));
             let phase = (ring % 2.0) * (PI / count) + ctx.primary_axis_rad;
             let mut i = 0.0;
             while i < count {
                 let a = phase + (i / count) * PI * 2.0 + self.rng.range(-0.28 / count, 0.28 / count) * PI * 2.0;
                 let in_r = self.inner_r_at(a);
                 let out_r = self.outer_r_at(a);
-                let frac = fmg_js::max(
+                let frac = f64::max(
                     0.08,
-                    fmg_js::min(0.94, base_frac + self.rng.range(-0.14 / ring_count, 0.14 / ring_count)),
+                    f64::min(0.94, base_frac + self.rng.range(-0.14 / ring_count, 0.14 / ring_count)),
                 );
                 let r = in_r + (out_r - in_r) * frac;
                 let x = center[0] + libm::cos(a) * r;
@@ -84,9 +84,9 @@ impl PeriUrbanBelt<'_, '_> {
             ring += 1.0;
         }
         // Outer guard ring beyond the undulating outer apron so exterior field boundaries stay organic
-        let outer_guard_count = fmg_js::max(
+        let outer_guard_count = f64::max(
             20.0,
-            fmg_js::min(48.0, fmg_js::round((2.0 * PI * (mean_urban_r + base_depth)) / (cell_spacing * 0.9))),
+            f64::min(48.0, ((2.0 * PI * (mean_urban_r + base_depth)) / (cell_spacing * 0.9)).round()),
         );
         let mut i = 0.0;
         while i < outer_guard_count {
@@ -100,7 +100,7 @@ impl PeriUrbanBelt<'_, '_> {
             });
             i += 1.0;
         }
-        let max_extent = fmg_js::min(7600.0, mean_urban_r + base_depth * 1.65 + cell_spacing * 1.5);
+        let max_extent = f64::min(7600.0, mean_urban_r + base_depth * 1.65 + cell_spacing * 1.5);
         self.voronoi_cells = build_organic_voronoi_cells(
             &self.seeds,
             [center[0] - max_extent, center[1] - max_extent, center[0] + max_extent, center[1] + max_extent],
@@ -153,8 +153,8 @@ impl PeriUrbanBelt<'_, '_> {
             if livestock_val <= 0.0 && grain_val <= 0.0 {
                 0.0
             } else {
-                let share = livestock_val / fmg_js::max(1.0, livestock_val + grain_val * 0.45);
-                fmg_js::max(-0.18, fmg_js::min(0.28, share - 0.35))
+                let share = livestock_val / f64::max(1.0, livestock_val + grain_val * 0.45);
+                f64::max(-0.18, f64::min(0.28, share - 0.35))
             }
         };
         // One consistent crop per contiguous orchard/vineyard cluster

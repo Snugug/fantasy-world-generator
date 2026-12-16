@@ -76,7 +76,7 @@ impl Delaunay {
                 order.sort_by(|&i, &j| crate::ord({
                     let (i, j) = (i as usize, j as usize);
                     let dx = p[2 * i] - p[2 * j];
-                    if fmg_js::truthy(dx) {
+                    if crate::truthy(dx) {
                         dx
                     } else {
                         p[2 * i + 1] - p[2 * j + 1]

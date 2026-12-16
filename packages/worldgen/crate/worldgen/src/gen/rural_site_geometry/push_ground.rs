@@ -58,7 +58,7 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
     let ang = site.orientation_rad;
     let cos_a = libm::cos(ang);
     let sin_a = libm::sin(ang);
-    let r = fmg_js::max(140.0, fmg_js::min(520.0, site.radius_meters));
+    let r = f64::max(140.0, f64::min(520.0, site.radius_meters));
     let fence_mat = fence_material_for_style(site.style);
     let ward_id = format!("rural-{}", site.id);
     // Local dry-land & passing-corridor bounds so countryside sites never spill into ocean/lakes/rivers
@@ -66,7 +66,7 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
     let planet_r = state.meta.planet_radius_meters;
     let scan_r = r * 1.65 + 120.0;
     let rad_to_deg_local = 180.0 / std::f64::consts::PI;
-    let cos_site_lat = fmg_js::max(0.05, libm::cos((site.lat * std::f64::consts::PI) / 180.0));
+    let cos_site_lat = f64::max(0.05, libm::cos((site.lat * std::f64::consts::PI) / 180.0));
     let pad_lat = (scan_r / planet_r) * rad_to_deg_local;
     let pad_lon = (scan_r / (planet_r * cos_site_lat)) * rad_to_deg_local;
     let min_scan_lon = site.lon - pad_lon;
@@ -182,7 +182,7 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
             }
             let p0 = lon_lat_to_local_meters(site.lon, site.lat, lon0, lat0, planet_r);
             let p1 = lon_lat_to_local_meters(site.lon, site.lat, lon1, lat1, planet_r);
-            if is_incident_spur && fmg_js::max(libm::hypot(p0[0], p0[1]), libm::hypot(p1[0], p1[1])) < 55.0 {
+            if is_incident_spur && f64::max(libm::hypot(p0[0], p0[1]), libm::hypot(p1[0], p1[1])) < 55.0 {
                 k += 2;
                 continue;
             }
@@ -258,7 +258,7 @@ impl<'a> RuralSiteGeometry<'a> {
             ward_id: self.ward_id.clone(),
             ring: encode_meter_ring(&clean),
             holes: None,
-            tone: (fmg_js::to_int32(tone) & 3) as u32,
+            tone: ((tone as i64 as i32) & 3) as u32,
             min_zoom: 7,
             style_index: Some(self.style_idx),
             detail_label: Some(detail_label.map(str::to_owned)),

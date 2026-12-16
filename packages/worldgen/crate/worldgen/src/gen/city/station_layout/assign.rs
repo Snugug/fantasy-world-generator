@@ -8,7 +8,7 @@ use super::station_layout::{
 };
 use crate::core::{RailServiceKind, StationCall};
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::{max, min, JsMap};
+use fmg_js::JsMap;
 
 /// `left(dir)`.
 #[inline]
@@ -168,7 +168,7 @@ impl<'t> AssignStationServices<'t> {
             }
             if let Some(&q) = out.last() {
                 let den = p[0] - q[0];
-                let t = (stop_s - q[0]) / (if fmg_js::truthy(den) { den } else { 1e-9 });
+                let t = (stop_s - q[0]) / (if crate::truthy(den) { den } else { 1e-9 });
                 out.push([stop_s, q[1] + (p[1] - q[1]) * t]);
             }
             break;
@@ -190,8 +190,8 @@ impl<'t> AssignStationServices<'t> {
             Some(f) if (f[1] - ln.y).abs() > 0.05 => f[0].abs(),
             _ => ab(&self.inp.zone_m, e),
         };
-        let outer = max(inner + 1.0, toe_at);
-        max(0.0, min(1.0, (along - inner) / (outer - inner)))
+        let outer = f64::max(inner + 1.0, toe_at);
+        f64::max(0.0, f64::min(1.0, (along - inner) / (outer - inner)))
     }
 
     /// `paths.push(p)` with a fresh identity.
@@ -353,7 +353,7 @@ impl<'t> AssignStationServices<'t> {
         let mut order: Vec<StationCall> = merged.into_values().collect();
         order.sort_by(|p, q| crate::ord({
             let a = q.trains_per_day - p.trains_per_day;
-            if fmg_js::truthy(a) {
+            if crate::truthy(a) {
                 a
             } else {
                 p.service_id as f64 - q.service_id as f64

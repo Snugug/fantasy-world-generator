@@ -5,7 +5,6 @@
 
 use crate::core::{LandmassTemplate, Prng, TectonicCrustKind, VolcanoKind};
 use crate::gen::noise::Noise2D;
-use fmg_js::to_int32;
 use rustc_hash::FxHashSet;
 
 /// `TECTONIC_TEMPLATES`.
@@ -301,8 +300,8 @@ pub fn build_warp_grid(r: f64, noise: &Noise2D) -> WarpGrid {
 pub fn sample_grid(arr: &[f32], g: &WarpGrid, x: f64, y: f64) -> f64 {
     let fx = clamp((x - g.min_x) * g.inv_span_x, 0.0, g.cols as f64 - 1.0001);
     let fy = clamp((y - g.min_y) * g.inv_span_y, 0.0, g.rows as f64 - 1.0001);
-    let x0 = to_int32(fx);
-    let y0 = to_int32(fy);
+    let x0 = fx as i64 as i32;
+    let y0 = fy as i64 as i32;
     let tx = fx - x0 as f64;
     let ty = fy - y0 as f64;
     let r0 = (y0 as usize) * g.cols + x0 as usize;

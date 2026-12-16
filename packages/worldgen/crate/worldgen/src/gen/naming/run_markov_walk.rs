@@ -194,7 +194,7 @@ pub fn synthesize_fallback_word(
 
     // s1.replace(/-/g, '').slice(0, Math.max(2, Math.ceil(s1.length * 0.6)))
     let s1_clean: Vec<char> = s1.iter().copied().filter(|&c| c != '-').collect();
-    let take1 = fmg_js::max(2.0, (s1.len() as f64 * 0.6).ceil()) as usize;
+    let take1 = f64::max(2.0, (s1.len() as f64 * 0.6).ceil()) as usize;
     let p1: Vec<char> = s1_clean[..take1.min(s1_clean.len())].to_vec();
     // s2.replace(/-/g, '').slice(Math.floor(s2.length * 0.35))
     let s2_clean: Vec<char> = s2.iter().copied().filter(|&c| c != '-').collect();

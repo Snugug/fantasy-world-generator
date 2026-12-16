@@ -91,7 +91,7 @@ pub fn slice_convex_poly_into_strips(poly: &[Pt], angle_rad: f64, count: f64, ga
     }
     let span = u_max - u_min;
     if span < count * (gap_m + 14.0) {
-        let reduced = fmg_js::max(1.0, (span / (gap_m + 16.0)).floor());
+        let reduced = f64::max(1.0, (span / (gap_m + 16.0)).floor());
         if reduced <= 1.0 {
             return vec![poly.to_vec()];
         }

@@ -59,7 +59,7 @@ pub fn splice_regional_highway_handoffs(
     let [pbx0, pby0, pbx1, pby1] = ring_bbox(pad_poly);
 
     for (pts, road_w) in roads {
-        let art_w = fmg_js::max(road_w, profile.arterial_width_m * 0.85);
+        let art_w = f64::max(road_w, profile.arterial_width_m * 0.85);
         for si in 0..pts.len().saturating_sub(1) {
             let (a, b) = (pts[si], pts[si + 1]);
             if a[0].max(b[0]) < pbx0 || a[0].min(b[0]) > pbx1 || a[1].max(b[1]) < pby0 || a[1].min(b[1]) > pby1 {

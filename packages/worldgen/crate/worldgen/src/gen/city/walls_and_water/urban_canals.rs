@@ -112,8 +112,8 @@ pub(crate) fn emit_connected_urban_canals(
         return;
     };
 
-    let canal_len = fmg_js::min(210.0, fmg_js::max(95.0, base_r * 0.30));
-    let inner_ring_r = fmg_js::max(60.0, fmg_js::min(base_r * 0.23, 260.0));
+    let canal_len = f64::min(210.0, f64::max(95.0, base_r * 0.30));
+    let inner_ring_r = f64::max(60.0, f64::min(base_r * 0.23, 260.0));
     let min_center_clear = inner_ring_r + 65.0;
     let base_ang = libm::atan2(base_inward[1], base_inward[0]);
 

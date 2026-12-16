@@ -81,7 +81,7 @@ fn grid_key(mesh: &MeshGraph) -> (usize, usize, f64, f64, f64, f64) {
 
 #[inline]
 fn clamp_bucket(v: f64, max: i64) -> i64 {
-    fmg_js::max(0.0, fmg_js::min((max - 1) as f64, v.floor())) as i64
+    f64::max(0.0, f64::min((max - 1) as f64, v.floor())) as i64
 }
 
 pub(crate) fn get_cell_spatial_grid(mesh: &MeshGraph) -> Arc<CellSpatialGrid> {
@@ -124,11 +124,11 @@ pub(crate) fn get_cell_spatial_grid(mesh: &MeshGraph) -> Arc<CellSpatialGrid> {
         }
     }
 
-    let side = fmg_js::max(16.0, fmg_js::min(512.0, (fmg_js::max(1.0, n as f64) * 2.0).sqrt().ceil())) as i64;
+    let side = f64::max(16.0, f64::min(512.0, (f64::max(1.0, n as f64) * 2.0).sqrt().ceil())) as i64;
     let cols = side;
     let rows = side;
-    let span_lon = fmg_js::max(1e-6, max_lon - min_lon);
-    let span_lat = fmg_js::max(1e-6, max_lat - min_lat);
+    let span_lon = f64::max(1e-6, max_lon - min_lon);
+    let span_lat = f64::max(1e-6, max_lat - min_lat);
     let inv_step_lon = cols as f64 / span_lon;
     let inv_step_lat = rows as f64 / span_lat;
     let total_buckets = (cols * rows) as usize;
@@ -248,7 +248,7 @@ impl<'m> NearestCellIndex<'m> {
 
 pub(crate) fn find_nearest_cell_in(grid: &CellSpatialGrid, mesh: &MeshGraph, lon: f64, lat: f64, hint_cell: f64) -> usize {
     let n = mesh.cell_count as usize;
-    let mut cur = fmg_js::max(0.0, fmg_js::min((n - 1) as f64, hint_cell)) as usize;
+    let mut cur = f64::max(0.0, f64::min((n - 1) as f64, hint_cell)) as usize;
     let dx = mesh.cell_lon[cur] as f64 - lon;
     let dy = mesh.cell_lat[cur] as f64 - lat;
     let mut best_dist = dx * dx + dy * dy;

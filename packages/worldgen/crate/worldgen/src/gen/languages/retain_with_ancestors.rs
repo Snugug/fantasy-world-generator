@@ -170,7 +170,7 @@ pub fn seed_languages_retain_with_ancestors(state: &mut WorldState) -> SeedLangu
                 let a = &cultures[ai];
                 let b = &cultures[bi];
                 let d = b.expansionism - a.expansionism;
-                if fmg_js::truthy(d) {
+                if crate::truthy(d) {
                     d
                 } else {
                     a.id as f64 - b.id as f64

@@ -8,7 +8,7 @@ use crate::gen::spline::Point2D;
 use crate::gen::terrain_ground::TerrainGround;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use libm::{hypot, pow};
-use fmg_js::{max, min};
+
 use rustc_hash::FxHashMap;
 
 /// `DrainItem`: a dry-land cell or a lake (by index into `lakeRecords`), with its sort key.
@@ -44,7 +44,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
     let n = mb.n;
     let filled = &mb.filled;
     let flood_parent = &mb.flood_parent;
-    let flux_threshold = min(26.0, max(11.5, 13.5 * pow(n as f64 / 4000.0, -0.10)));
+    let flux_threshold = f64::min(26.0, f64::max(11.5, 13.5 * pow(n as f64 / 4000.0, -0.10)));
     let mut downhill = vec![-1i32; n];
     let mut lake_outflowing = vec![false; mb.lake_records.len() + 1];
     let mut lake_outlet_start_pt: FxHashMap<usize, Point2D> = FxHashMap::default();
@@ -95,7 +95,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
             let nb = mesh.cell_neighbor_ids[i] as usize;
             if filled[nb] < h_c && get_shared_voronoi_edge(mesh, c, nb).is_some() {
                 let drop = h_c - filled[nb];
-                let d = max(1e-5, hypot(mesh.cell_lon[nb] as f64 - lon_c, mesh.cell_lat[nb] as f64 - lat_c));
+                let d = f64::max(1e-5, hypot(mesh.cell_lon[nb] as f64 - lon_c, mesh.cell_lat[nb] as f64 - lat_c));
                 let slope = drop / d;
                 if slope > best_slope {
                     best_slope = slope;
@@ -120,8 +120,8 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
         }
         downhill[c] = best_nb as i32;
     }
-    let area_scale = 4000.0 / max(400.0, n as f64);
-    let cell_runoff = |precip: f32| -> f64 { max(0.06, precip as f64 * 0.0048 * area_scale) };
+    let area_scale = 4000.0 / f64::max(400.0, n as f64);
+    let cell_runoff = |precip: f32| -> f64 { f64::max(0.06, precip as f64 * 0.0048 * area_scale) };
     let mut drain_order: Vec<DrainItem> = Vec::new();
     for c in 0..n {
         if cells.waterbody_id[c] == -1 {
@@ -160,9 +160,9 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
                     lake_inflow[wid] += cell_runoff(cells.precip_mm[lc]) * 0.72;
                     temp_sum += cells.temp_mean_c[lc] as f64;
                 }
-                let mean_temp = temp_sum / max(1.0, lake.cell_ids.len() as f64);
+                let mean_temp = temp_sum / f64::max(1.0, lake.cell_ids.len() as f64);
                 // Realistic open-water Penman-style evaporation so zero-catchment puddles do not emit major rivers.
-                let evap_per_cell = max(0.55, (16.0 + max(0.0, mean_temp)) * 0.34) * area_scale;
+                let evap_per_cell = f64::max(0.55, (16.0 + f64::max(0.0, mean_temp)) * 0.34) * area_scale;
                 let total_evap = lake.cell_ids.len() as f64 * evap_per_cell;
                 let inflow = lake_inflow[wid];
                 let trib_in = lake_trib_inflow[wid];
@@ -321,7 +321,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
         if dst >= 0 {
             let dst = dst as usize;
             if cell_is_river(dst) {
-                in_river_count[dst] = min(255.0, in_river_count[dst] as f64 + 1.0) as u8;
+                in_river_count[dst] = f64::min(255.0, in_river_count[dst] as f64 + 1.0) as u8;
             }
         }
     }
@@ -334,7 +334,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
     }
     sources.sort_by(|&a, &b| crate::ord(filled[b] - filled[a]));
     let rivers: Vec<River> = state_rivers.iter().filter(|r| r.pinned).cloned().collect();
-    let next_river_id = rivers.iter().fold(0.0, |m, r| max(m, r.id as f64)) as u32 + 1;
+    let next_river_id = rivers.iter().fold(0.0, |m, r| f64::max(m, r.id as f64)) as u32 + 1;
     HydrologyCellRunoff {
         downhill,
         in_river_count,

@@ -8,7 +8,6 @@ use super::station_layout::{
 use crate::core::{platform_faces, station_building_size};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
 use libm::{cos, hypot, sin};
-use fmg_js::max;
 
 /// `addSeg`'s `part`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,10 +43,10 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         if part == SegPart::Core {
             self.core_segs.push(seg);
         }
-        self.bx0 = fmg_js::min_n(&[self.bx0, a[0] - r, b[0] - r]);
-        self.by0 = fmg_js::min_n(&[self.by0, a[1] - r, b[1] - r]);
-        self.bx1 = fmg_js::max_n(&[self.bx1, a[0] + r, b[0] + r]);
-        self.by1 = fmg_js::max_n(&[self.by1, a[1] + r, b[1] + r]);
+        self.bx0 = [self.bx0, a[0] - r, b[0] - r].iter().copied().fold(f64::INFINITY, f64::min);
+        self.by0 = [self.by0, a[1] - r, b[1] - r].iter().copied().fold(f64::INFINITY, f64::min);
+        self.bx1 = [self.bx1, a[0] + r, b[0] + r].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        self.by1 = [self.by1, a[1] + r, b[1] + r].iter().copied().fold(f64::NEG_INFINITY, f64::max);
     }
 
     /// `addRingFootprint(ring, part, street)`: a rectangle as its long centre line with half its short side.
@@ -131,8 +130,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             }
         }
         let fits = |me: &Self, s0: f64, s1: f64, y0: f64, y1: f64| -> bool {
-            let ns = max(1.0, ((s1 - s0) / 6.0).ceil());
-            let ny = max(1.0, ((y1 - y0).abs() / 6.0).ceil());
+            let ns = f64::max(1.0, ((s1 - s0) / 6.0).ceil());
+            let ny = f64::max(1.0, ((y1 - y0).abs() / 6.0).ceil());
             let mut i = 0.0;
             while i <= ns {
                 let mut j = 0.0;
@@ -168,7 +167,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                         if r[1] < sc - half_b || r[0] > sc + half_b {
                             continue;
                         }
-                        extent = fmg_js::max_n(&[extent, r[2] * side, r[3] * side]);
+                        extent = [extent, r[2] * side, r[3] * side].iter().copied().fold(f64::NEG_INFINITY, f64::max);
                     }
                     let y_in = extent + 3.0 + extra_y;
                     let y_mid = y_in + size.depth_m;

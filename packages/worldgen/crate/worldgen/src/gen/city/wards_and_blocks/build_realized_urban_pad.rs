@@ -113,7 +113,7 @@ pub fn build_realized_urban_pad(
         0.0
     };
     let max_bldg_r = if !bldg_radii.is_empty() { bldg_radii[bldg_radii.len() - 1] } else { 0.0 };
-    let core_arterial_cap = fmg_js::max(p90_bldg_r + 28.0, fmg_js::min(ctx.base_radius_m * 0.72, max_bldg_r + 12.0));
+    let core_arterial_cap = f64::max(p90_bldg_r + 28.0, f64::min(ctx.base_radius_m * 0.72, max_bldg_r + 12.0));
 
     // 2. City walls (always part of the core urban perimeter)
     for wall in &walls_water.walls {
@@ -149,7 +149,7 @@ pub fn build_realized_urban_pad(
     }
 
     // 4. In-town landmarks (skip distant isolated waterfront harbors far out in empty countryside)
-    let landmark_cap = fmg_js::max(max_bldg_r + 36.0, core_arterial_cap + 30.0);
+    let landmark_cap = f64::max(max_bldg_r + 36.0, core_arterial_cap + 30.0);
     for lm in landmarks {
         let dist = libm::hypot(lm.centroid[0] - cx, lm.centroid[1] - cy);
         if dist > landmark_cap {
@@ -202,7 +202,7 @@ pub fn build_realized_urban_pad(
     for _pass in 0..3 {
         for k in 0..N {
             let sm = cur[(k + N - 1) % N] * 0.25 + cur[k] * 0.5 + cur[(k + 1) % N] * 0.25;
-            next_arr[k] = fmg_js::max(sm, bldg_floor_r[k]);
+            next_arr[k] = f64::max(sm, bldg_floor_r[k]);
         }
         std::mem::swap(&mut cur, &mut next_arr);
     }
@@ -231,7 +231,7 @@ pub fn build_realized_urban_pad(
                     lo = mid;
                 }
             }
-            r = fmg_js::max(12.0, lo - 4.0);
+            r = f64::max(12.0, lo - 4.0);
         }
         poly.push([cx + ux * r, cy + uy * r]);
     }

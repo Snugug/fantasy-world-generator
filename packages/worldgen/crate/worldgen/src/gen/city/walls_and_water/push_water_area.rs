@@ -80,9 +80,9 @@ pub fn walls_and_water_push_water_area(
         let tx = -ny;
         let ty = nx;
         let quay_len = if is_ocean {
-            fmg_js::min(440.0, fmg_js::max(150.0, base_radius_m * 0.36))
+            f64::min(440.0, f64::max(150.0, base_radius_m * 0.36))
         } else {
-            fmg_js::min(160.0, fmg_js::max(65.0, base_radius_m * 0.18))
+            f64::min(160.0, f64::max(65.0, base_radius_m * 0.18))
         };
         let quay_w = if is_ocean { 22.0 } else { 11.0 };
         let blocks_river_mouth =
@@ -145,7 +145,7 @@ pub fn walls_and_water_push_water_area(
                 _ => 105.0,
             }
         } else {
-            fmg_js::min(26.0, fmg_js::max(12.0, river_half_w * 0.55))
+            f64::min(26.0, f64::max(12.0, river_half_w * 0.55))
         };
         let pier_w = if is_ocean { 11.0 } else { 7.0 };
         for i in 0..pier_count {
@@ -170,7 +170,7 @@ pub fn walls_and_water_push_water_area(
             }
         }
         if is_ocean && scale_band != SettlementScaleBand::Village {
-            let bw_len = fmg_js::max(90.0, pier_len * 1.45);
+            let bw_len = f64::max(90.0, pier_len * 1.45);
             for side in [-0.52, 0.52] {
                 let bw_root_x = anchor_point[0] + tx * (side * quay_len * 1.12);
                 let bw_root_y = anchor_point[1] + ty * (side * quay_len * 1.12);
@@ -241,8 +241,8 @@ pub fn walls_and_water_push_water_area(
         if ctx.is_dry(bx, by, 40.0) {
             let baray_poly = ensure_closed_unique_ring(
                 &rect_poly(
-                    fmg_js::min(240.0, base_radius_m * 0.42),
-                    fmg_js::min(120.0, base_radius_m * 0.22),
+                    f64::min(240.0, base_radius_m * 0.42),
+                    f64::min(120.0, base_radius_m * 0.22),
                     primary_axis_rad,
                     bx,
                     by,
@@ -277,7 +277,7 @@ pub fn walls_and_water_push_water_area(
         if ctx.is_dry(ax, ay, 24.0) {
             part.push_water_area(
                 CityWaterKind::Pond,
-                &regular_poly(14.0, fmg_js::max(18.0, base_radius_m * 0.06), 0.0, ax, ay),
+                &regular_poly(14.0, f64::max(18.0, base_radius_m * 0.06), 0.0, ax, ay),
                 11,
                 None,
             );

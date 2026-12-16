@@ -245,7 +245,7 @@ impl<'a> Plan<'a> {
                     }
                 }
                 let l = hypot(v[0], v[1]);
-                let l = if fmg_js::truthy(l) { l } else { 1.0 };
+                let l = if crate::truthy(l) { l } else { 1.0 };
                 [v[0] / l, v[1] / l]
             };
             let len_at = |id: i32| routes_at.get(&id).map_or(0, |v| v.len());

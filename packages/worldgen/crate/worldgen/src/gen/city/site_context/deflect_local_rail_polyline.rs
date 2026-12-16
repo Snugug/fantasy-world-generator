@@ -25,13 +25,13 @@ impl SiteBuild<'_> {
         }
         let rail_deflect_radius_m = self.rail_deflect_radius_m;
         let visit_thresh = if self.rail_hub_meters.is_some() && rail_deflect_radius_m > 0.0 {
-            fmg_js::min(260.0, rail_deflect_radius_m * 0.28)
+            f64::min(260.0, rail_deflect_radius_m * 0.28)
         } else {
             0.0
         };
         let should_deflect = self.rail_hub_meters.is_some() && rail_deflect_radius_m > 0.0 && min_d2 <= visit_thresh * visit_thresh;
 
-        let max_step = if should_deflect { fmg_js::max(24.0, fmg_js::min(38.0, rail_deflect_radius_m / 24.0)) } else { 42.0 };
+        let max_step = if should_deflect { f64::max(24.0, f64::min(38.0, rail_deflect_radius_m / 24.0)) } else { 42.0 };
         let city_keep_bound = self.base_radius_m * 1.25;
         let mut sub: Vec<Pt> = vec![[raw_pts[0][0], raw_pts[0][1]]];
         for w in raw_pts.windows(2) {
@@ -46,7 +46,7 @@ impl SiteBuild<'_> {
                 continue;
             }
             let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
-            let steps = fmg_js::max(1.0, fmg_js::min(36.0, (len / max_step).ceil()));
+            let steps = f64::max(1.0, f64::min(36.0, (len / max_step).ceil()));
             let mut s = 1.0;
             while s <= steps {
                 let t = s / steps;
@@ -85,7 +85,7 @@ impl SiteBuild<'_> {
         for g in &self.road_gate_entries {
             let ux = libm::cos(g.angle_rad);
             let uy = libm::sin(g.angle_rad);
-            let inner_r = fmg_js::max(60.0, fmg_js::min(self.base_radius_m * 0.23, 260.0));
+            let inner_r = f64::max(60.0, f64::min(self.base_radius_m * 0.23, 260.0));
             let ax = center[0] + ux * inner_r;
             let ay = center[1] + uy * inner_r;
             if dist_point_to_segment_sq(px, py, ax, ay, g.pos[0], g.pos[1]) < road_clear_sq {
@@ -122,7 +122,7 @@ impl SiteBuild<'_> {
         // Primary pass: strictly off-road (outside the 68m arcane sigil + road width), clear of rail corridors,
         // clear of concentric ring radii, clear of rivers, and well-separated from other hubs
         for &frac in radii_frac {
-            let dist = fmg_js::max(95.0, fmg_js::min(base_r * frac, max_radius_m));
+            let dist = f64::max(95.0, f64::min(base_r * frac, max_radius_m));
             for off in angle_offsets {
                 let a = preferred_angle + off;
                 let px = center[0] + libm::cos(a) * dist;
@@ -144,12 +144,12 @@ impl SiteBuild<'_> {
         }
         // Secondary pass: relax road-corridor clearance slightly while keeping dry land & hub separation
         for &frac in radii_frac {
-            let dist = fmg_js::max(95.0, fmg_js::min(base_r * frac, max_radius_m));
+            let dist = f64::max(95.0, f64::min(base_r * frac, max_radius_m));
             for off in angle_offsets {
                 let a = preferred_angle + off;
                 let px = center[0] + libm::cos(a) * dist;
                 let py = center[1] + libm::sin(a) * dist;
-                if !self.q.is_dry(px, py, fmg_js::max(14.0, margin_m * 0.65)) || !self.is_inside_dry(px, py) {
+                if !self.q.is_dry(px, py, f64::max(14.0, margin_m * 0.65)) || !self.is_inside_dry(px, py) {
                     continue;
                 }
                 if self.used_hub_positions.iter().any(|u| libm::hypot(u[0] - px, u[1] - py) < min_clearance_m * 0.8) {
@@ -160,7 +160,7 @@ impl SiteBuild<'_> {
         }
         // Relaxed separation pass
         for &frac in radii_frac {
-            let dist = fmg_js::max(80.0, fmg_js::min(base_r * frac, max_radius_m));
+            let dist = f64::max(80.0, f64::min(base_r * frac, max_radius_m));
             for off in angle_offsets {
                 let a = preferred_angle + off;
                 let px = center[0] + libm::cos(a) * dist;
@@ -171,7 +171,7 @@ impl SiteBuild<'_> {
                 return [px, py];
             }
         }
-        let fallback_r = fmg_js::min(base_r * 0.35, max_radius_m);
+        let fallback_r = f64::min(base_r * 0.35, max_radius_m);
         [center[0] + libm::cos(preferred_angle) * fallback_r, center[1] + libm::sin(preferred_angle) * fallback_r]
     }
 
@@ -193,13 +193,13 @@ impl SiteBuild<'_> {
                     let sy = rail_hub[1] - rail_node[1];
                     let axis_to_a = lay.axis_rad + PI;
                     let lead = 60.0;
-                    let bend = fmg_js::max(320.0, 1.5 * fmg_js::max(throat_ends.a, throat_ends.b));
+                    let bend = f64::max(320.0, 1.5 * f64::max(throat_ends.a, throat_ends.b));
                     Some(StationThroat {
                         cx: rail_node[0],
                         cy: rail_node[1],
                         sx,
                         sy,
-                        bell_r: fmg_js::max(self.rail_deflect_radius_m, 2.5 * libm::hypot(sx, sy)),
+                        bell_r: f64::max(self.rail_deflect_radius_m, 2.5 * libm::hypot(sx, sy)),
                         hx: rail_hub[0],
                         hy: rail_hub[1],
                         ux: libm::cos(axis_to_a),
@@ -208,7 +208,7 @@ impl SiteBuild<'_> {
                         lb: throat_ends.b,
                         lead,
                         bend,
-                        reach: fmg_js::max(throat_ends.a, throat_ends.b) + lead + bend,
+                        reach: f64::max(throat_ends.a, throat_ends.b) + lead + bend,
                     })
                 }
                 _ => None,
@@ -242,12 +242,12 @@ impl SiteBuild<'_> {
                 pref,
                 &[0.50, 0.34, 0.65, 0.48],
                 1_080.0,
-                fmg_js::max(160.0, fmg_js::min(520.0, self.base_radius_m * 0.26)),
+                f64::max(160.0, f64::min(520.0, self.base_radius_m * 0.26)),
                 34.0,
             );
             self.skyport_hub_meters = Some(hub);
             self.skyport_deflect_radius_m =
-                fmg_js::min(9_200.0, fmg_js::max(self.base_radius_m * 1.25, libm::hypot(hub[0], hub[1]) * 2.45));
+                f64::min(9_200.0, f64::max(self.base_radius_m * 1.25, libm::hypot(hub[0], hub[1]) * 2.45));
             self.used_hub_positions.push(hub);
         }
     }

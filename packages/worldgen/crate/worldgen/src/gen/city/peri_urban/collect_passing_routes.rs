@@ -52,10 +52,10 @@ impl PeriUrbanBelt<'_, '_> {
         self.ph2 = self.rng.range(0.0, PI * 2.0);
         self.ph3 = self.rng.range(0.0, PI * 2.0);
         let base_depth = match self.scale_band {
-            SettlementScaleBand::Metropolis => fmg_js::max(640.0, mean_urban_r * 0.82),
-            SettlementScaleBand::City => fmg_js::max(540.0, mean_urban_r * 0.88),
-            SettlementScaleBand::Town => fmg_js::max(440.0, mean_urban_r * 0.96),
-            _ => fmg_js::max(320.0, mean_urban_r * 1.15),
+            SettlementScaleBand::Metropolis => f64::max(640.0, mean_urban_r * 0.82),
+            SettlementScaleBand::City => f64::max(540.0, mean_urban_r * 0.88),
+            SettlementScaleBand::Town => f64::max(440.0, mean_urban_r * 0.96),
+            _ => f64::max(320.0, mean_urban_r * 1.15),
         };
         self.base_depth = base_depth;
         // 2. Collect ALL road, rail, and river corridor segments that naturally bound fields
@@ -64,7 +64,7 @@ impl PeriUrbanBelt<'_, '_> {
         let mut river_segs: Vec<[f64; 4]> = Vec::new();
         let mut rail_lines: Vec<Vec<[f64; 4]>> = Vec::new();
         for road in &ctx.incoming_roads {
-            let clear = fmg_js::max(8.0, road.width_m * 0.9 + 4.0);
+            let clear = f64::max(8.0, road.width_m * 0.9 + 4.0);
             for i in 0..road.pts.len().saturating_sub(1) {
                 let a = road.pts[i];
                 let b = road.pts[i + 1];
@@ -84,11 +84,11 @@ impl PeriUrbanBelt<'_, '_> {
             }
         }
         // Project ANY regional land/rail route in state.routes passing within the peri-urban apron
-        let apron_scan_r = fmg_js::min(7600.0, mean_urban_r + base_depth * 1.65 + 450.0);
+        let apron_scan_r = f64::min(7600.0, mean_urban_r + base_depth * 1.65 + 450.0);
         let planet_r = state.meta.planet_radius_meters;
         let seen_incoming_route_ids: FxHashSet<u32> = ctx.incoming_roads.iter().map(|r| r.route_id).collect();
         let rad_to_deg_local = 180.0 / PI;
-        let cos_lat_local = fmg_js::max(0.05, libm::cos((settlement.lat * PI) / 180.0));
+        let cos_lat_local = f64::max(0.05, libm::cos((settlement.lat * PI) / 180.0));
         let scan_pad_lat = (apron_scan_r / planet_r) * rad_to_deg_local;
         let scan_pad_lon = (apron_scan_r / (planet_r * cos_lat_local)) * rad_to_deg_local;
         let min_scan_lon = settlement.lon - scan_pad_lon;
@@ -141,7 +141,7 @@ impl PeriUrbanBelt<'_, '_> {
                 // Avoid duplicating inner incomingRoad segments that already sit inside clipBoundM
                 if is_land
                     && seen_incoming_route_ids.contains(&rt.id)
-                    && fmg_js::max_n(&[p0[0].abs(), p0[1].abs(), p1[0].abs(), p1[1].abs()]) < mean_urban_r + 120.0
+                    && [p0[0].abs(), p0[1].abs(), p1[0].abs(), p1[1].abs()].iter().copied().fold(f64::NEG_INFINITY, f64::max) < mean_urban_r + 120.0
                 {
                     continue;
                 }
@@ -182,7 +182,7 @@ impl PeriUrbanBelt<'_, '_> {
             let clear = if st.tier == CityStreetTier::RailSpur {
                 7.0
             } else {
-                fmg_js::max(7.5, st.width_m * 0.8 + 3.5)
+                f64::max(7.5, st.width_m * 0.8 + 3.5)
             };
             let mut spur_segs: Vec<[f64; 4]> = Vec::new();
             for i in 0..st.pts.len().saturating_sub(1) {
@@ -192,7 +192,7 @@ impl PeriUrbanBelt<'_, '_> {
                 if st.tier == CityStreetTier::Secondary {
                     let ra = libm::hypot(a[0] - center[0], a[1] - center[1]);
                     let rb = libm::hypot(b[0] - center[0], b[1] - center[1]);
-                    if fmg_js::max(ra, rb) < mean_urban_r * 0.85 {
+                    if f64::max(ra, rb) < mean_urban_r * 0.85 {
                         continue;
                     }
                 }
@@ -219,12 +219,12 @@ impl PeriUrbanBelt<'_, '_> {
         self.river_segs = river_segs;
         self.rail_lines = rail_lines;
         // 3. Generate concentric jittered Voronoi seeds filling the entire organic apron
-        self.cell_spacing = fmg_js::max(105.0, fmg_js::min(230.0, base_depth / 3.15));
-        self.ring_count = fmg_js::max(2.0, fmg_js::min(4.0, fmg_js::round(base_depth / self.cell_spacing)));
+        self.cell_spacing = f64::max(105.0, f64::min(230.0, base_depth / 3.15));
+        self.ring_count = f64::max(2.0, f64::min(4.0, (base_depth / self.cell_spacing).round()));
         // Inner guard ring (inside the urban core) so inner field cells meet the town organically
-        self.inner_guard_count = fmg_js::max(
+        self.inner_guard_count = f64::max(
             16.0,
-            fmg_js::min(40.0, fmg_js::round((2.0 * PI * mean_urban_r) / (self.cell_spacing * 0.85))),
+            f64::min(40.0, ((2.0 * PI * mean_urban_r) / (self.cell_spacing * 0.85)).round()),
         );
     }
 
@@ -241,7 +241,7 @@ impl PeriUrbanBelt<'_, '_> {
             + 0.20 * libm::sin(2.0 * ang + self.ph1)
             + 0.13 * libm::cos(3.0 * ang + self.ph2)
             + 0.08 * libm::sin(5.0 * ang + self.ph3);
-        fmg_js::min(6800.0, self.inner_r_at(ang) + self.base_depth * m)
+        f64::min(6800.0, self.inner_r_at(ang) + self.base_depth * m)
     }
 }
 

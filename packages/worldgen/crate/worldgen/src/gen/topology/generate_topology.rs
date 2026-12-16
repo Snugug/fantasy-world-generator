@@ -10,7 +10,7 @@ use crate::core::{create_prng, derive_seed, LandmassTemplate as T, MeshGraph, Wo
 use crate::gen::noise::create_noise_2d;
 use crate::gen::tectonics::generate_tectonic_topology_args::GenerateTectonicTopologyArgs;
 use crate::gen::tectonics::{finalize_tectonic_volcanoes, generate_tectonic_topology, is_tectonic_template};
-use fmg_js::{max, min};
+
 
 fn calibrate_sea_contour(gen: &mut HeightmapGenerator<'_>, mesh: &MeshGraph, min_frac: f64, max_frac: f64, boundary_open: bool) {
     let n = mesh.cell_count as usize;
@@ -72,7 +72,7 @@ fn calibrate_sea_contour(gen: &mut HeightmapGenerator<'_>, mesh: &MeshGraph, min
         }
         return;
     }
-    let current_sea_h = max(2.0, raw_sea_h);
+    let current_sea_h = f64::max(2.0, raw_sea_h);
     let scale = 20.0 / current_sea_h;
 
     for c in 0..n {
@@ -90,10 +90,10 @@ fn calibrate_sea_contour(gen: &mut HeightmapGenerator<'_>, mesh: &MeshGraph, min
 
 fn fmg_height_to_meters(h: f64) -> f64 {
     if h >= 20.0 {
-        let t = min(1.0, (h - 20.0) / 80.0);
+        let t = f64::min(1.0, (h - 20.0) / 80.0);
         return 6.0 + t.powf(2.2) * 4080.0;
     }
-    let d = min(1.0, (20.0 - h) / 20.0);
+    let d = f64::min(1.0, (20.0 - h) / 20.0);
     if d <= 0.25 {
         return -15.0 - (d / 0.25) * 225.0;
     }
@@ -238,7 +238,7 @@ pub fn generate_topology(state: &mut WorldState) {
                     for cc in comp {
                         let nx = gen.raw_nx[cc] as f64;
                         let ny = gen.raw_ny[cc] as f64;
-                        gen.h[cc] = (22.4 + max(0.0, micro_noise.fbm(nx * 8.0, ny * 8.0, 2) * 2.6)) as f32;
+                        gen.h[cc] = (22.4 + f64::max(0.0, micro_noise.fbm(nx * 8.0, ny * 8.0, 2) * 2.6)) as f32;
                     }
                 }
             }
@@ -247,7 +247,7 @@ pub fn generate_topology(state: &mut WorldState) {
                 if (gen.h[c] as f64) < 20.0 && ocean_reach[c] == 0 {
                     let nx = gen.raw_nx[c] as f64;
                     let ny = gen.raw_ny[c] as f64;
-                    gen.h[c] = (22.4 + max(0.0, micro_noise.fbm(nx * 8.0, ny * 8.0, 2) * 2.6)) as f32;
+                    gen.h[c] = (22.4 + f64::max(0.0, micro_noise.fbm(nx * 8.0, ny * 8.0, 2) * 2.6)) as f32;
                 }
             }
         }
@@ -258,7 +258,7 @@ pub fn generate_topology(state: &mut WorldState) {
     if !boundary_open {
         for c in 0..n {
             if mesh.cell_boundary_flags[c] == 1 {
-                gen.h[c] = min(gen.h[c] as f64, 10.0) as f32;
+                gen.h[c] = f64::min(gen.h[c] as f64, 10.0) as f32;
             }
         }
     }
@@ -324,7 +324,7 @@ pub fn generate_topology(state: &mut WorldState) {
 
         let mut h_val = h_slice[c] as f64;
         if !boundary_open && bflags[c] == 1 {
-            h_val = min(h_val, 12.0);
+            h_val = f64::min(h_val, 12.0);
         }
 
         let base_meters = fmg_height_to_meters(h_val);
@@ -349,7 +349,7 @@ pub fn generate_topology(state: &mut WorldState) {
         }
 
         if !boundary_open && bflags[c] == 1 {
-            elev_meters = min(elev_meters, -120.0);
+            elev_meters = f64::min(elev_meters, -120.0);
         }
 
         elev_slice[c] = elev_meters as f32;

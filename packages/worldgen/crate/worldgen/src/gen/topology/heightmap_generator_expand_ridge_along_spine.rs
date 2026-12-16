@@ -3,7 +3,7 @@
 use super::get_blob_power::clamp;
 use super::heightmap_generator::HeightmapGenerator;
 use libm::{exp, hypot, pow, sin};
-use fmg_js::{max, min};
+
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
 
@@ -100,7 +100,7 @@ impl<'m> HeightmapGenerator<'m> {
             if self.stamp[c] == id {
                 continue;
             }
-            let u = i as f64 / max(1.0, (len - 1) as f64);
+            let u = i as f64 / f64::max(1.0, (len - 1) as f64);
             let end_taper = sin(PI * clamp(u, 0.06, 0.94));
             let pass_dip_a = 1.0 - 0.42 * exp(-pow(u - pass_pos_a, 2.0) / 0.0028);
             let pass_dip_b = 1.0 - 0.38 * exp(-pow(u - pass_pos_b, 2.0) / 0.0028);
@@ -180,7 +180,7 @@ impl<'m> HeightmapGenerator<'m> {
             } else {
                 1.0
             };
-            self.h[c] = min(99.0, self.h[c] as f64 + boost * factor) as f32;
+            self.h[c] = f64::min(99.0, self.h[c] as f64 + boost * factor) as f32;
         }
     }
 
@@ -233,7 +233,7 @@ impl<'m> HeightmapGenerator<'m> {
                 if self.stamp[c] == id {
                     continue;
                 }
-                let u = i as f64 / max(1.0, (len - 1) as f64);
+                let u = i as f64 / f64::max(1.0, (len - 1) as f64);
                 let taper = 0.52 + 0.48 * sin(PI * u);
                 self.stamp[c] = id;
                 self.change[c] = (depth_base * taper * (0.86 + self.rng.next() * 0.28)) as f32;
@@ -268,7 +268,7 @@ impl<'m> HeightmapGenerator<'m> {
             }
 
             for &c in &touched {
-                self.h[c] = max(0.0, self.h[c] as f64 - self.change[c] as f64) as f32;
+                self.h[c] = f64::max(0.0, self.h[c] as f64 - self.change[c] as f64) as f32;
             }
         }
     }

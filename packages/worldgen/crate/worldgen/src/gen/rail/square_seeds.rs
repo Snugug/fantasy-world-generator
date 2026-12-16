@@ -153,7 +153,7 @@ impl<'a> Plan<'a> {
             if !c0.is_finite() {
                 continue;
             }
-            let turn = libm::acos(fmg_js::max(-1.0, fmg_js::min(1.0, cos)));
+            let turn = libm::acos(f64::max(-1.0, f64::min(1.0, cos)));
             let g0 = shared_cost + c0 + turn * turn * TURN_COST_PER_RAD2 * self.cell_meters(j, w);
             let hu = he as usize;
             if self.straighten.sq_stamp[hu] == gen && self.straighten.sq_g[hu] <= g0 {

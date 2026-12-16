@@ -13,7 +13,7 @@ use crate::core::{
     RuralSiteKind, TradeGood, BIOMES,
 };
 use crate::gen::naming::generate_polity_name::generate_burg_name;
-use fmg_js::{max, min, round, JsSet};
+use fmg_js::JsSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
 
@@ -46,7 +46,7 @@ pub fn rural_economy_spur_priority(
     let n = routes_part.n;
     let (mesh, cells) = (&state.mesh, &state.cells);
     let RuralEconomyIsTooClose { buckets, is_too_close, occupied_cells, quotas, rural_sites } = is_too_close_part;
-    let mut next_site_id = routes_part.pinned_sites.iter().fold(0.0, |m, s| max(m, s.id as f64)) + 1.0;
+    let mut next_site_id = routes_part.pinned_sites.iter().fold(0.0, |m, s| f64::max(m, s.id as f64)) + 1.0;
     let mut used_names: FxHashSet<String> = routes_part.pinned_sites.iter().map(|s| s.name.clone()).collect();
     let mut used_site_cells: FxHashSet<u32> = occupied_cells.clone();
     let mut placed_ore_mine_cells: Vec<u32> = Vec::new();
@@ -224,7 +224,7 @@ pub fn rural_economy_spur_priority(
 
             let id = next_site_id as u32;
             next_site_id += 1.0;
-            let radius_meters = round(default_radius_meters_for(kind) * (0.88 + site_rng.next() * 0.24));
+            let radius_meters = (default_radius_meters_for(kind) * (0.88 + site_rng.next() * 0.24)).round();
             let on_land_route = b_part.on_land_route[cu] == 1;
             let goods = desc.goods;
             rural_sites.push(RuralSite {
@@ -251,7 +251,7 @@ pub fn rural_economy_spur_priority(
                     on_coast,
                     near_road: on_land_route,
                     slope_grade: crate::round_to(slope, 4),
-                    elevation_meters: round(elev),
+                    elevation_meters: elev.round(),
                 },
                 pinned: false,
             });
@@ -297,9 +297,9 @@ pub fn rural_economy_spur_priority(
             let cy = mesh.cell_lat[c as usize] as f64;
             let ptc = pt_count as f64;
             let approx_idx =
-                min(ptc - 1.0, round((i as f64 / max(1.0, path.len() as f64 - 1.0)) * (ptc - 1.0)));
-            let lo = max(0.0, approx_idx - 4.0) as usize;
-            let hi = min(ptc - 1.0, approx_idx + 4.0) as usize;
+                f64::min(ptc - 1.0, ((i as f64 / f64::max(1.0, path.len() as f64 - 1.0)) * (ptc - 1.0)).round());
+            let lo = f64::max(0.0, approx_idx - 4.0) as usize;
+            let hi = f64::min(ptc - 1.0, approx_idx + 4.0) as usize;
             let mut best_x = cx;
             let mut best_y = cy;
             let mut best_d2 = f64::INFINITY;

@@ -3,7 +3,6 @@
 use crate::core::{DeityRank, InstitutionKind, Religion, ReligionForm, SettlementTerrainFeature, WorldState};
 use crate::core::geo::offset_lon_lat_meters;
 use crate::gen::spline::{sample_centripetal_catmull_rom, Point2D};
-use fmg_js as js;
 
 fn pick_pantheon_figure_tag(
     r: &Religion,
@@ -107,7 +106,7 @@ pub fn detect_terrain_features(state: &WorldState, cell_id: usize) -> Vec<Settle
         } else {
             land_neighbors += 1;
         }
-        max_relief = js::max(max_relief, (elev - js::max(0.0, cells.elevation_meters[nb] as f64)).abs());
+        max_relief = f64::max(max_relief, (elev - f64::max(0.0, cells.elevation_meters[nb] as f64)).abs());
     }
 
     let flux = cells.runoff_flux[cell_id] as f64;
@@ -138,7 +137,7 @@ pub fn build_settlement_boundary(
     mut rng_next: impl FnMut() -> f64,
 ) -> Vec<Point2D> {
     // Realistic pre-industrial urban density ~8,000-14,000 people/km^2 + peri-urban margin
-    let area_sq_meters = js::max(40_000.0, (population / 9500.0) * 1_000_000.0);
+    let area_sq_meters = f64::max(40_000.0, (population / 9500.0) * 1_000_000.0);
     let base_radius_m = (area_sq_meters / std::f64::consts::PI).sqrt();
     let vertices = 12.0;
     let mut control_pts: Vec<Point2D> = Vec::with_capacity(12);

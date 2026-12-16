@@ -185,8 +185,8 @@ pub fn refresh_rail_traffic(state: &WorldState, routes: &mut [Route], economies:
         );
         let next_adm = scale_traffic(carried.map_or(0.0, |c| c.state), economy.busiest_tonnes);
         if r.shared_spans.as_ref().is_some_and(|s| !s.is_empty()) {
-            r.traffic.trade = fmg_js::max(r.traffic.trade, next_trade);
-            r.traffic.administrative = fmg_js::max(r.traffic.administrative, next_adm);
+            r.traffic.trade = f64::max(r.traffic.trade, next_trade);
+            r.traffic.administrative = f64::max(r.traffic.administrative, next_adm);
         } else {
             r.traffic.trade = next_trade;
             r.traffic.administrative = next_adm;

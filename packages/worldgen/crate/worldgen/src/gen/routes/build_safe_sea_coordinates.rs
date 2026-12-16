@@ -8,7 +8,6 @@ use crate::core::{Settlement, WorldState};
 use crate::gen::road_graph::is_ocean_cell;
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
-use fmg_js::fround;
 use fmg_js::jsb::Float32Array;
 
 #[allow(clippy::too_many_arguments)]
@@ -51,8 +50,8 @@ pub fn build_safe_sea_coordinates_with_tangent(
     let start_edge = get_shared_voronoi_edge(mesh, from_settlement.cell_id as usize, first_ocean);
     let end_edge = get_shared_voronoi_edge(mesh, last_ocean, to_settlement.cell_id as usize);
 
-    let first_center: Point2D = [fround(mesh.cell_lon[first_ocean] as f64), fround(mesh.cell_lat[first_ocean] as f64)];
-    let last_center: Point2D = [fround(mesh.cell_lon[last_ocean] as f64), fround(mesh.cell_lat[last_ocean] as f64)];
+    let first_center: Point2D = [((mesh.cell_lon[first_ocean] as f64) as f32 as f64), ((mesh.cell_lat[first_ocean] as f64) as f32 as f64)];
+    let last_center: Point2D = [((mesh.cell_lon[last_ocean] as f64) as f32 as f64), ((mesh.cell_lat[last_ocean] as f64) as f32 as f64)];
 
     let from_harbor_pt = pick_safe_harbor_point(state, first_ocean, start_edge.as_ref());
     let to_harbor_pt = pick_safe_harbor_point(state, last_ocean, end_edge.as_ref());
@@ -91,7 +90,7 @@ pub fn build_safe_sea_coordinates_with_tangent(
                 Some(OceanCrossing::Point(pt)) => Some(pt),
                 _ => {
                     let v = ocean_path[1];
-                    Some([fround(mesh.cell_lon[v] as f64), fround(mesh.cell_lat[v] as f64)])
+                    Some([((mesh.cell_lon[v] as f64) as f32 as f64), ((mesh.cell_lat[v] as f64) as f32 as f64)])
                 }
             }
         } else {
@@ -141,7 +140,7 @@ pub fn build_safe_sea_coordinates_with_tangent(
     for i in 0..ocean_path.len() - 1 {
         let u = ocean_path[i];
         let v = ocean_path[i + 1];
-        let p_v: Point2D = [fround(mesh.cell_lon[v] as f64), fround(mesh.cell_lat[v] as f64)];
+        let p_v: Point2D = [((mesh.cell_lon[v] as f64) as f32 as f64), ((mesh.cell_lat[v] as f64) as f32 as f64)];
         if let Some(OceanCrossing::Point(crossing)) = find_safe_ocean_crossing(state, u, v) {
             push!(crossing, u);
         }
@@ -216,8 +215,8 @@ pub fn build_safe_sea_coordinates_with_tangent(
             let b = ocean_pts[i + 1];
             let h_a = cur_hints[i];
             let h_b = cur_hints[i + 1];
-            let q: Point2D = [fround(a[0] * 0.75 + b[0] * 0.25), fround(a[1] * 0.75 + b[1] * 0.25)];
-            let r: Point2D = [fround(a[0] * 0.25 + b[0] * 0.75), fround(a[1] * 0.25 + b[1] * 0.75)];
+            let q: Point2D = [((a[0] * 0.75 + b[0] * 0.25) as f32 as f64), ((a[1] * 0.75 + b[1] * 0.25) as f32 as f64)];
+            let r: Point2D = [((a[0] * 0.25 + b[0] * 0.75) as f32 as f64), ((a[1] * 0.25 + b[1] * 0.75) as f32 as f64)];
             let prev_acc = *next_pts.last().unwrap();
             if i == 0 {
                 if segment_stays_ocean(state, a, r, h_a) && segment_stays_ocean(state, r, b, h_b) {
@@ -285,7 +284,7 @@ pub fn build_safe_sea_coordinates_with_tangent(
             let b = ocean_pts[i + 1];
             let h_a = cur_hints[i];
             let h_b = cur_hints[i + 1];
-            let mid: Point2D = [fround((a[0] + b[0]) * 0.5), fround((a[1] + b[1]) * 0.5)];
+            let mid: Point2D = [(((a[0] + b[0]) * 0.5) as f32 as f64), (((a[1] + b[1]) * 0.5) as f32 as f64)];
             if segment_stays_ocean(state, a, mid, h_a) && segment_stays_ocean(state, mid, b, h_b) {
                 exp.push(mid);
                 exp.push(b);

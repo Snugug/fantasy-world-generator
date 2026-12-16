@@ -87,7 +87,7 @@ impl<'a> Plan<'a> {
         // Re-routed only to keep off a river (its ends were square), it stays about as long as it was.
         let for_river_only = line.end_fits(self, g, a, st.seg[1], st.into_a) && line.end_fits(self, g, b, st.seg[n - 1], st.after_b);
         if !runs_on
-            && (len_of(self, &r) > fmg_js::max(1.35 * straight_m, len_of(self, &st.seg))
+            && (len_of(self, &r) > f64::max(1.35 * straight_m, len_of(self, &st.seg))
                 || (for_river_only && len_of(self, &r) > 1.1 * len_of(self, &st.seg)))
         {
             keep(out);

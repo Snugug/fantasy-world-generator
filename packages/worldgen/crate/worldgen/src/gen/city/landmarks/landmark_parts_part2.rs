@@ -190,8 +190,8 @@ pub fn landmark_parts_landmark_parts_part2(
                 // `emit(a, b)` (deferred: the street index is borrowed by `clearAt` above; emitting
                 // only pushes parts, so the order of parts is unchanged).
                 for (a, b) in emits {
-                    let s0 = fmg_js::max(-canopy_l / 2.0, a);
-                    let s1 = fmg_js::min(canopy_l / 2.0, b);
+                    let s0 = f64::max(-canopy_l / 2.0, a);
+                    let s1 = f64::min(canopy_l / 2.0, b);
                     if s1 - s0 < 6.0 {
                         continue;
                     }
@@ -209,13 +209,13 @@ pub fn landmark_parts_landmark_parts_part2(
             || style == St::NagaAmphibious;
         if is_boathouse_or_dock {
             // Boathouses, canoe sheds, docks & naval yards: compact landward shed with waterward slipway/jetty (+Y)
-            let hall_d = fmg_js::min(9.5, s * 0.34);
+            let hall_d = f64::min(9.5, s * 0.34);
             let hall_off = at(0.0, -hall_d * 0.25);
             pp.push_part(&rect_poly(s * 1.18, hall_d, angle_rad, hall_off[0], hall_off[1]), Role::Main, 2, 1, None);
-            let pier_len = fmg_js::min(24.0, s * 0.72);
+            let pier_len = f64::min(24.0, s * 0.72);
             let pier_off = at(0.0, hall_d * 0.25 + pier_len * 0.42);
             pp.push_part(
-                &rect_poly(fmg_js::min(7.0, s * 0.22), pier_len, angle_rad, pier_off[0], pier_off[1]),
+                &rect_poly(f64::min(7.0, s * 0.22), pier_len, angle_rad, pier_off[0], pier_off[1]),
                 Role::Wing,
                 1,
                 2,
@@ -225,13 +225,13 @@ pub fn landmark_parts_landmark_parts_part2(
             // Stone harbor quay: long masonry embankment running parallel along the shoreline, with a heavy
             // stone sea-wall coping along the waterward edge (+Y = +waterNormal) where vessels moor broadside
             // and a low customs portico / port storehouse set on the landward side of the quay deck.
-            let quay_l = fmg_js::min(96.0, fmg_js::max(36.0, s * 2.2));
-            let quay_d = fmg_js::min(10.5, fmg_js::max(6.5, s * 0.32));
-            let wall_d = fmg_js::min(3.2, quay_d * 0.3);
+            let quay_l = f64::min(96.0, f64::max(36.0, s * 2.2));
+            let quay_d = f64::min(10.5, f64::max(6.5, s * 0.32));
+            let wall_d = f64::min(3.2, quay_d * 0.3);
             pp.push_part(&rect_poly(quay_l, quay_d, angle_rad, cx, cy), Role::Plinth, 1, 0, None);
             let sea_wall_off = at(0.0, quay_d * 0.5 - wall_d * 0.5);
             pp.push_part(&rect_poly(quay_l, wall_d, angle_rad, sea_wall_off[0], sea_wall_off[1]), Role::Wing, 1, 2, None);
-            let house_d = fmg_js::min(5.2, quay_d * 0.48);
+            let house_d = f64::min(5.2, quay_d * 0.48);
             let house_off = at(0.0, -quay_d * 0.5 + house_d * 0.5 + 0.5);
             pp.push_part(&rect_poly(quay_l * 0.48, house_d, angle_rad, house_off[0], house_off[1]), Role::Main, 2, 1, None);
         }
@@ -256,7 +256,7 @@ pub fn landmark_parts_landmark_parts_part2(
             pp.push_part(&rect_poly(s * 1.08, s * 0.78, angle_rad, cx, cy), Role::Plinth, 1, 0, None);
             let race_off = at(0.0, s * 0.24);
             pp.push_part(
-                &rect_poly(s * 1.15, fmg_js::max(3.5, s * 0.18), angle_rad, race_off[0], race_off[1]),
+                &rect_poly(s * 1.15, f64::max(3.5, s * 0.18), angle_rad, race_off[0], race_off[1]),
                 Role::Water,
                 1,
                 0,

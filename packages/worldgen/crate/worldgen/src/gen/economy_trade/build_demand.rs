@@ -53,7 +53,7 @@ pub fn build_demand(
         let Some(pi) = partner else { continue };
         let partner = sorted[pi];
         let tonnes = MARKET_TONNES_PER_CAPITA
-            * fmg_js::min(s.population, partner.population)
+            * f64::min(s.population, partner.population)
             * market_distance_factor(market_cost(s.id, partner.id));
         if tonnes > MIN_SHIPMENT_TONNES {
             market_pairs.insert(
@@ -90,9 +90,9 @@ pub fn build_demand(
         if !c.is_finite() {
             continue;
         }
-        let tonnes = NEIGHBOUR_TONNES_PER_CAPITA * fmg_js::min(sa.population, sb.population) * market_distance_factor(c);
+        let tonnes = NEIGHBOUR_TONNES_PER_CAPITA * f64::min(sa.population, sb.population) * market_distance_factor(c);
         if let Some(existing) = market_pairs.get_mut(&unordered_key(a, b)) {
-            existing.tonnes = fmg_js::max(existing.tonnes, tonnes);
+            existing.tonnes = f64::max(existing.tonnes, tonnes);
         } else if tonnes > MIN_SHIPMENT_TONNES {
             neighbour_only.push(DemandPair { from_id: a, to_id: b, tonnes, cls: TrafficClass::Market, good: None });
         }
@@ -161,7 +161,7 @@ pub fn build_demand(
         }
         candidates.sort_by(|x, y| crate::ord('c: {
             let d = x.cost - y.cost;
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 break 'c d;
             }
             let d2 = x.from as f64 - y.from as f64;
@@ -172,7 +172,7 @@ pub fn build_demand(
             }
         }));
         for c in &candidates {
-            let tonnes = fmg_js::min(remaining[c.fi].unwrap(), -remaining[c.ti].unwrap());
+            let tonnes = f64::min(remaining[c.fi].unwrap(), -remaining[c.ti].unwrap());
             if tonnes <= MIN_SHIPMENT_TONNES {
                 continue;
             }

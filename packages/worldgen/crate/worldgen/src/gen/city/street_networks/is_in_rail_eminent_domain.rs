@@ -29,7 +29,7 @@ impl StreetNetworkState {
             3.0
         };
         let allow_alley = !is_village;
-        let inner_ring_r = fmg_js::max(60.0, fmg_js::min(base_radius_m * (if is_village { 0.28 } else { 0.23 }), 260.0));
+        let inner_ring_r = f64::max(60.0, f64::min(base_radius_m * (if is_village { 0.28 } else { 0.23 }), 260.0));
         let outer_ring_r = base_radius_m * 0.76;
         // Fast inscribed circle for dryEnvelope interior test
         let mut dry_inner_r_sq = 0.0;
@@ -45,7 +45,7 @@ impl StreetNetworkState {
                 let ddy = b[1] - a[1];
                 let l2 = ddx * ddx + ddy * ddy;
                 let u = if l2 > 1e-8 {
-                    fmg_js::max(0.0, fmg_js::min(1.0, ((cx - a[0]) * ddx + (cy - a[1]) * ddy) / l2))
+                    f64::max(0.0, f64::min(1.0, ((cx - a[0]) * ddx + (cy - a[1]) * ddy) / l2))
                 } else {
                     0.0
                 };
@@ -206,10 +206,10 @@ impl StreetNetworkState {
         let pad = self.rail_corridor_half_w;
         let hw_sq = self.rail_corridor_half_w_sq;
         for s in &self.rail_block_segs {
-            if fmg_js::max(a[0], b[0]) < s[4] - pad || fmg_js::min(a[0], b[0]) > s[6] + pad {
+            if f64::max(a[0], b[0]) < s[4] - pad || f64::min(a[0], b[0]) > s[6] + pad {
                 continue;
             }
-            if fmg_js::max(a[1], b[1]) < s[5] - pad || fmg_js::min(a[1], b[1]) > s[7] + pad {
+            if f64::max(a[1], b[1]) < s[5] - pad || f64::min(a[1], b[1]) > s[7] + pad {
                 continue;
             }
             let near = segment_intersection(a[0], a[1], b[0], b[1], s[0], s[1], s[2], s[3]).is_some()

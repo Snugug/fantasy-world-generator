@@ -92,7 +92,7 @@ impl Emit<'_, '_> {
         let mut stretches: Vec<&[u32]> = self.args.station_stretches.to_vec();
         stretches.sort_by(|a, b| crate::ord({
             let d = a[0] as f64 - b[0] as f64;
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 d
             } else {
                 a[a.len() - 1] as f64 - b[b.len() - 1] as f64
@@ -176,12 +176,12 @@ impl Emit<'_, '_> {
                     .enumerate()
                     .filter(|&(oi, _)| oi != li)
                     .map(|(oi, o)| {
-                        (oi, libm::acos(fmg_js::max(-1.0, fmg_js::min(1.0, -(l.d[0] * o.d[0] + l.d[1] * o.d[1])))))
+                        (oi, libm::acos(f64::max(-1.0, f64::min(1.0, -(l.d[0] * o.d[0] + l.d[1] * o.d[1])))))
                     })
                     .collect();
                 ranked.sort_by(|x, y| crate::ord({
                     let d = x.1 - y.1;
-                    if fmg_js::truthy(d) {
+                    if crate::truthy(d) {
                         d
                     } else {
                         legs[x.0].first as f64 - legs[y.0].first as f64

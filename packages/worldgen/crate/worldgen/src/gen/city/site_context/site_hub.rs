@@ -48,11 +48,11 @@ impl SiteBuild<'_> {
             let uy = libm::sin(tang);
             let nx = -uy;
             let ny = ux;
-            let min_from_center = fmg_js::min(base_r * 0.24, 190.0);
+            let min_from_center = f64::min(base_r * 0.24, 190.0);
             let bypass_d = if is_central_station {
-                fmg_js::max(fmg_js::min(135.0, base_r * 0.42), fmg_js::min(base_r * 0.34, 600.0))
+                f64::max(f64::min(135.0, base_r * 0.42), f64::min(base_r * 0.34, 600.0))
             } else {
-                fmg_js::max(fmg_js::min(120.0, base_r * 0.40), fmg_js::min(base_r * 0.36, 620.0))
+                f64::max(f64::min(120.0, base_r * 0.40), f64::min(base_r * 0.36, 620.0))
             }
             .clamp(min_from_center, max_from_center);
             let dry_clear_primary = if is_central_station { 28.0 } else { 20.0 };
@@ -128,7 +128,7 @@ impl SiteBuild<'_> {
                                 if !self.station_corridor_dry(px, py, axis, span, span, corr_margin, lat_m, check_plaza) {
                                     continue;
                                 }
-                                let score = fmg_js::min(d_harbor, 700.0)
+                                let score = f64::min(d_harbor, 700.0)
                                     - d_rail * 0.35
                                     - (mult - 1.0_f64).abs() * 240.0
                                     - da.abs() * 520.0;
@@ -162,15 +162,15 @@ impl SiteBuild<'_> {
             }
             let (chosen_pt, chosen_axis) = best_cand.unwrap_or((
                 [
-                    center[0] + nx * fmg_js::min(140.0, base_r * 0.28),
-                    center[1] + ny * fmg_js::min(140.0, base_r * 0.28),
+                    center[0] + nx * f64::min(140.0, base_r * 0.28),
+                    center[1] + ny * f64::min(140.0, base_r * 0.28),
                 ],
                 tang,
             ));
             rail_hub_meters = chosen_pt;
             rail_hub_angle_rad = libm::atan2(libm::sin(chosen_axis), libm::cos(chosen_axis));
         } else {
-            let term_d = fmg_js::max(130.0, fmg_js::min(base_r * 0.46, max_from_center));
+            let term_d = f64::max(130.0, f64::min(base_r * 0.46, max_from_center));
             let in_bearing = self.rail_bearings.first().copied().unwrap_or(self.primary_axis_rad + PI * 0.25);
             let axis_for = |tangent: Option<f64>| -> f64 {
                 let mut a = tangent.unwrap_or(in_bearing + PI);
@@ -192,7 +192,7 @@ impl SiteBuild<'_> {
                     let a = w[0];
                     let b = w[1];
                     let seg_len = libm::hypot(b[0] - a[0], b[1] - a[1]);
-                    let steps = fmg_js::max(1.0, (seg_len / 24.0).ceil());
+                    let steps = f64::max(1.0, (seg_len / 24.0).ceil());
                     let mut s = 0.0;
                     while s <= steps {
                         let t = s / steps;
@@ -206,7 +206,7 @@ impl SiteBuild<'_> {
                             continue;
                         }
                         let d_c = libm::hypot(px - center[0], py - center[1]);
-                        if d_c < fmg_js::min(85.0, base_r * 0.20) || d_c > max_from_center {
+                        if d_c < f64::min(85.0, base_r * 0.20) || d_c > max_from_center {
                             continue;
                         }
                         let tang = libm::atan2(b[1] - a[1], b[0] - a[0]);
@@ -266,8 +266,8 @@ impl SiteBuild<'_> {
                 }
             }
             rail_hub_meters = best_pt.unwrap_or([
-                center[0] + libm::cos(best_ang) * fmg_js::min(term_d, base_r * 0.42),
-                center[1] + libm::sin(best_ang) * fmg_js::min(term_d, base_r * 0.42),
+                center[0] + libm::cos(best_ang) * f64::min(term_d, base_r * 0.42),
+                center[1] + libm::sin(best_ang) * f64::min(term_d, base_r * 0.42),
             ]);
             rail_hub_angle_rad = match best_tangent {
                 Some(t) => libm::atan2(libm::sin(t), libm::cos(t)),

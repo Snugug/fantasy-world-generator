@@ -181,7 +181,7 @@ pub fn assign_official_languages(state: &mut WorldState, rng: &mut Prng) {
                 &lang_by_id,
                 fallback_living_id,
             );
-            let pop = fmg_js::max(1.0, s.population);
+            let pop = f64::max(1.0, s.population);
             let cur = pop_by_lang.get(&lid).copied().unwrap_or(0.0);
             pop_by_lang.insert(lid, cur + pop);
             total_pop += pop;
@@ -202,7 +202,7 @@ pub fn assign_official_languages(state: &mut WorldState, rng: &mut Prng) {
         let mut ranked: Vec<(u32, f64)> = pop_by_lang.iter().map(|(&id, &pop)| (id, pop / total_pop)).collect();
         ranked.sort_by(|a, b| crate::ord({
             let d = b.1 - a.1;
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 d
             } else {
                 a.0 as f64 - b.0 as f64

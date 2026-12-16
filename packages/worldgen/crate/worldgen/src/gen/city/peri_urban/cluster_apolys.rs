@@ -25,7 +25,7 @@ impl PeriUrbanBelt<'_, '_> {
             if ad > 0.75 {
                 continue;
             }
-            let score = (0.75 - ad) * 3.0 + (1.0 - c.seed.ring_frac) * 0.8 + fmg_js::min(1.0, c.stats.area / 14_000.0);
+            let score = (0.75 - ad) * 3.0 + (1.0 - c.seed.ring_frac) * 0.8 + f64::min(1.0, c.stats.area / 14_000.0);
             if score > best_score {
                 best_score = score;
                 best_seed = Some(i);

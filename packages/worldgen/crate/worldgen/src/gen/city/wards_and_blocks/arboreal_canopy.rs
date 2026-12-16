@@ -13,7 +13,7 @@ fn is_covered(existing_centers: &[[f64; 3]], x: f64, y: f64, min_gap_m: f64) -> 
     for e in existing_centers {
         let dx = x - e[0];
         let dy = y - e[1];
-        let thresh = fmg_js::max(min_gap_m, e[2] * 0.72);
+        let thresh = f64::max(min_gap_m, e[2] * 0.72);
         if dx * dx + dy * dy <= thresh * thresh {
             return true;
         }
@@ -81,7 +81,7 @@ pub fn append_arboreal_canopy_crowns(
             continue;
         }
         let [x0, y0, x1, y1] = lm.bounds_meters;
-        let crown_r = fmg_js::max(24.0, fmg_js::min(48.0, libm::hypot(x1 - x0, y1 - y0) * 0.58 + rng.range(4.0, 10.0)));
+        let crown_r = f64::max(24.0, f64::min(48.0, libm::hypot(x1 - x0, y1 - y0) * 0.58 + rng.range(4.0, 10.0)));
         let rot = rng.range(0.0, 1.0);
         ground_areas.push(plain_ground_area(
             next_id,

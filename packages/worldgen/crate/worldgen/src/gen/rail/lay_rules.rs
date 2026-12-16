@@ -16,7 +16,7 @@ use crate::gen::rail_economics::{tunnel_cap_meters, tunnel_cost_factor, RAIL_ECO
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
-use fmg_js::{max, min};
+
 
 /// `LayRules`: rules the layer needs from the planner.
 ///
@@ -220,7 +220,7 @@ pub fn read_chord_with(
     lat1: f64,
 ) -> Chord {
     let length_meters = haversine_meters(lon0, lat0, lon1, lat1, state.meta.planet_radius_meters);
-    let nf = max(1.0, (length_meters / SAMPLE_METERS).ceil());
+    let nf = f64::max(1.0, (length_meters / SAMPLE_METERS).ceil());
     let n = nf as usize;
     let spacing = length_meters / nf;
     h.clear();
@@ -230,7 +230,7 @@ pub fn read_chord_with(
     let d_lat = lat1 - lat0;
     for i in 0..=n {
         let t = i as f64 / nf;
-        h[i] = max(0.0, sampler.sample(lon0 + d_lon * t, lat0 + d_lat * t));
+        h[i] = f64::max(0.0, sampler.sample(lon0 + d_lon * t, lat0 + d_lat * t));
     }
     let mut climb_meters = 0.0;
     let mut highest_meters = h[0];
@@ -249,8 +249,8 @@ pub fn read_chord_with(
     // `|h[j] - h[i]|` is at most `highest - lowest`, rounding being monotone): none is read.
     let mut sustained_grade = 0.0;
     if length_meters >= 2000.0 && highest_meters - lowest_meters > 2.0 * rules.earthworks_meters {
-        let min_steps = max(1.0, (2000.0 / spacing).ceil());
-        let max_steps = max(min_steps, (30000.0 / spacing).floor());
+        let min_steps = f64::max(1.0, (2000.0 / spacing).ceil());
+        let max_steps = f64::max(min_steps, (30000.0 / spacing).floor());
         let (min_steps, max_steps) = (min_steps as usize, max_steps as usize);
         let mut i = 0usize;
         while i + min_steps <= n {
@@ -273,7 +273,7 @@ pub fn read_chord_with(
             let mut first: i64 = -1;
             let mut last: i64 = -1;
             for i in 0..=n {
-                let track = min(h[0] + tunnel_grade * i as f64 * spacing, h[n] + tunnel_grade * (n - i) as f64 * spacing);
+                let track = f64::min(h[0] + tunnel_grade * i as f64 * spacing, h[n] + tunnel_grade * (n - i) as f64 * spacing);
                 if h[i] > track {
                     if first < 0 {
                         first = i as i64;
@@ -282,8 +282,8 @@ pub fn read_chord_with(
                 }
             }
             if first >= 0 {
-                tunnel_from = max(0.0, (first as f64 - 0.5) / nf);
-                tunnel_to = min(1.0, (last as f64 + 0.5) / nf);
+                tunnel_from = f64::max(0.0, (first as f64 - 0.5) / nf);
+                tunnel_to = f64::min(1.0, (last as f64 + 0.5) / nf);
                 tunnel_meters = (tunnel_to - tunnel_from) * length_meters;
             }
         }

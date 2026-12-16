@@ -23,7 +23,7 @@ pub struct PlanBranches<'a> {
 /// `(p, q) => dist(m, p) - dist(m, q) || p.id - q.id` value.
 fn nearer(dp: f64, dq: f64, p: &Settlement, q: &Settlement) -> f64 {
     let d = dp - dq;
-    if fmg_js::truthy(d) {
+    if crate::truthy(d) {
         d
     } else {
         p.id as f64 - q.id as f64
@@ -33,7 +33,7 @@ fn nearer(dp: f64, dq: f64, p: &Settlement, q: &Settlement) -> f64 {
 /// `(a, b) => b.population - a.population || a.id - b.id` value.
 fn larger_first(a: &Settlement, b: &Settlement) -> f64 {
     let d = b.population - a.population;
-    if fmg_js::truthy(d) {
+    if crate::truthy(d) {
         d
     } else {
         a.id as f64 - b.id as f64

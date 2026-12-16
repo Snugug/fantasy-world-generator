@@ -53,7 +53,7 @@ pub(crate) fn solve_city_rail_approaches(
     }
     let ax_a: Pt = [-lay.u[0], -lay.u[1]];
     let ax_b: Pt = [lay.u[0], lay.u[1]];
-    let plaza_r = fmg_js::max(16.0, fmg_js::min(84.0, b.base_radius_m * 0.16)) * 1.12 + 6.0;
+    let plaza_r = f64::max(16.0, f64::min(84.0, b.base_radius_m * 0.16)) * 1.12 + 6.0;
     let check_plaza = (hub[0] - b.q.center[0]).hypot(hub[1] - b.q.center[1]) > plaza_r + 12.0;
     let dry_idx = get_rendered_dry_land_index(b.state);
     let make_obs = |same_bank_river: bool| ApproachObstacles {
@@ -271,7 +271,7 @@ pub(crate) fn solve_city_rail_approaches(
                 let mut obs = make_obs(same_bank);
                 if relax_plaza {
                     // Keep strictly outside the realized civic plaza ring (`radius * 1.12 + 2 m`).
-                    obs.plaza_r = fmg_js::max(16.0, fmg_js::min(84.0, b.base_radius_m * 0.16)) * 1.12 + 2.0;
+                    obs.plaza_r = f64::max(16.0, f64::min(84.0, b.base_radius_m * 0.16)) * 1.12 + 2.0;
                 }
                 let (mut curve, _) = solve_smooth_dry_approach(sp_pt, sp_t, lp, [-ex[0], -ex[1]], &obs);
                 append_straight_lead(&mut curve, lp, throat_pt);

@@ -29,7 +29,7 @@ pub(crate) struct ApproachObstacles<'a> {
 impl ApproachObstacles<'_> {
     pub(crate) fn soft_copy(&self) -> Self {
         let mut s = *self;
-        s.plaza_r = fmg_js::max(16.0, fmg_js::min(84.0, self.base_radius_m * 0.16)) * 1.12 + 2.0;
+        s.plaza_r = f64::max(16.0, f64::min(84.0, self.base_radius_m * 0.16)) * 1.12 + 2.0;
         s.quay_pad = 12.0;
         s
     }

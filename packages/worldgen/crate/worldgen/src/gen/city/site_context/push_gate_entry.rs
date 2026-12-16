@@ -52,7 +52,7 @@ impl SiteBuild<'_> {
             entry.pos = pos;
             entry.angle_rad = ang;
         }
-        let same_route_gap = fmg_js::max(28.0, self.road_hand_off_radius_m * 0.08);
+        let same_route_gap = f64::max(28.0, self.road_hand_off_radius_m * 0.08);
         if self.road_gate_entries.iter().any(|g| {
             let d = libm::hypot(g.pos[0] - entry.pos[0], g.pos[1] - entry.pos[1]);
             d < 10.0 || (g.route_id == entry.route_id && d < same_route_gap)
@@ -123,7 +123,7 @@ impl SiteBuild<'_> {
         let is_rect_grid_style = street_axis_spec.street_pattern == StreetNetworkPattern::OrthogonalGrid
             || street_axis_spec.street_pattern == StreetNetworkPattern::CardinalWardGrid;
         let hand_off_frac = if is_rect_grid_style { 0.85 } else { 0.78 };
-        let road_hand_off_radius_m = fmg_js::max(120.0, fmg_js::min(base_r * hand_off_frac, base_r - 16.0));
+        let road_hand_off_radius_m = f64::max(120.0, f64::min(base_r * hand_off_frac, base_r - 16.0));
         self.road_hand_off_radius_m = road_hand_off_radius_m;
         self.road_gate_entries = Vec::new();
         let roads = std::mem::take(&mut self.incoming_roads);
@@ -151,7 +151,7 @@ impl SiteBuild<'_> {
                 let sqrt_d = disc.sqrt();
                 for t in [(-bb - sqrt_d) / (2.0 * aa), (-bb + sqrt_d) / (2.0 * aa)] {
                     if t >= -1e-6 && t <= 1.0 + 1e-6 {
-                        let tc = fmg_js::max(0.0, fmg_js::min(1.0, t));
+                        let tc = f64::max(0.0, f64::min(1.0, t));
                         let gx = a[0] + tc * dx;
                         let gy = a[1] + tc * dy;
                         if !self.q.is_in_water(gx, gy, 4.0)
@@ -179,7 +179,7 @@ impl SiteBuild<'_> {
             //    forbidden bank, so walk along the ACTUAL incoming highway centerline to find the
             //    outermost point where it enters the city's dry allowed bank inside `dry_envelope`!
             if !found_dry_on_road {
-                let max_gate_r = fmg_js::max(road_hand_off_radius_m * 1.12, base_r * 0.96);
+                let max_gate_r = f64::max(road_hand_off_radius_m * 1.12, base_r * 0.96);
                 let mut best_pt: Option<(f64, [f64; 2], f64)> = None;
                 for w in road.pts.windows(2) {
                     let a = w[0];
@@ -243,7 +243,7 @@ impl SiteBuild<'_> {
             let hx = hw.anchor_point[0] + hw.water_normal[0] * approach_dist;
             let hy = hw.anchor_point[1] + hw.water_normal[1] * approach_dist;
             self.harbor_hub_meters = Some([hx, hy]);
-            self.harbor_deflect_radius_m = fmg_js::min(9_200.0, fmg_js::max(base_r * 1.30, libm::hypot(hx, hy) * 2.45));
+            self.harbor_deflect_radius_m = f64::min(9_200.0, f64::max(base_r * 1.30, libm::hypot(hx, hy) * 2.45));
             self.used_hub_positions.push([hw.anchor_point[0], hw.anchor_point[1]]);
         }
         // The station's rail node: where its stretches of track end (the first rail route naming it, as

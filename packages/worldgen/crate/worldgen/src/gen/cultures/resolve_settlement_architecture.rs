@@ -80,7 +80,7 @@ pub fn normalize_culture_weights(weights: &JsMap<u32, f64>, fallback_id: u32) ->
         .collect();
     entries.sort_by(|a, b| crate::ord({
         let d = b.1 - a.1;
-        if fmg_js::truthy(d) {
+        if crate::truthy(d) {
             d
         } else {
             a.0 as f64 - b.0 as f64
@@ -90,15 +90,15 @@ pub fn normalize_culture_weights(weights: &JsMap<u32, f64>, fallback_id: u32) ->
     let kept: Vec<(u32, f64)> =
         entries.iter().enumerate().filter(|(idx, e)| *idx == 0 || e.1 >= 0.04).map(|(_, e)| *e).collect();
     let mut kept_sum = kept.iter().fold(0.0, |acc, e| acc + e.1);
-    if !fmg_js::truthy(kept_sum) {
+    if !crate::truthy(kept_sum) {
         kept_sum = 1.0;
     }
     let mut rounded: Vec<(u32, f64)> =
-        kept.iter().map(|e| (e.0, fmg_js::round((e.1 / kept_sum) * 10000.0) / 10000.0)).collect();
+        kept.iter().map(|e| (e.0, ((e.1 / kept_sum) * 10000.0).round() / 10000.0)).collect();
     let rounded_sum = rounded.iter().fold(0.0, |acc, e| acc + e.1);
-    let diff = fmg_js::round((1.0 - rounded_sum) * 10000.0) / 10000.0;
+    let diff = ((1.0 - rounded_sum) * 10000.0).round() / 10000.0;
     if !rounded.is_empty() && diff != 0.0 {
-        rounded[0].1 = fmg_js::max(0.0001, fmg_js::round((rounded[0].1 + diff) * 10000.0) / 10000.0);
+        rounded[0].1 = f64::max(0.0001, ((rounded[0].1 + diff) * 10000.0).round() / 10000.0);
     }
     let mut out = JsObject::new();
     for e in &rounded {
@@ -193,7 +193,7 @@ pub fn resolve_settlement_architecture(
     };
     sorted_shares.sort_by(|a, b| crate::ord({
         let d = b.1 - a.1;
-        if fmg_js::truthy(d) {
+        if crate::truthy(d) {
             d
         } else {
             a.0 - b.0

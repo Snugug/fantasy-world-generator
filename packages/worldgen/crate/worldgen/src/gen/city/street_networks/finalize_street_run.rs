@@ -59,9 +59,9 @@ impl StreetNetworkState {
                                 return;
                             }
                             let bridge_w = if tier == CityStreetTier::Arterial || tier == CityStreetTier::Causeway {
-                                fmg_js::max(12.0, width_m * 1.32)
+                                f64::max(12.0, width_m * 1.32)
                             } else {
-                                fmg_js::max(8.5, width_m * 1.25)
+                                f64::max(8.5, width_m * 1.25)
                             };
                             let budget = bridge_budget_for_scale(ctx.scale_band);
                             let conflict = conflicts_with_any_bridge_or_rail(ctx, &self.emitted_bridges, b0, b1, bridge_w, perp_span, true);

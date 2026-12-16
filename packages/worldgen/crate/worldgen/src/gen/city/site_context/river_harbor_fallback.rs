@@ -28,7 +28,7 @@ impl SiteBuild<'_> {
                     if l2 < 4.0 {
                         continue;
                     }
-                    let u = fmg_js::max(0.0, fmg_js::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
+                    let u = f64::max(0.0, f64::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
                     let px = a[0] + u * dx;
                     let py = a[1] + u * dy;
                     let d_sq = (px - cx0) * (px - cx0) + (py - cy0) * (py - cy0);
@@ -84,7 +84,7 @@ impl SiteBuild<'_> {
                 if l2 < 1e-4 {
                     continue;
                 }
-                let u = fmg_js::max(0.0, fmg_js::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
+                let u = f64::max(0.0, f64::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
                 let px = a[0] + u * dx;
                 let py = a[1] + u * dy;
                 let d_sq = (px - cx0) * (px - cx0) + (py - cy0) * (py - cy0);

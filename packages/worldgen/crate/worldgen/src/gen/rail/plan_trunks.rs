@@ -47,7 +47,7 @@ pub struct PlanTrunks<'a> {
 /// `p.sort((p, q) => q.s - p.s || p.i - q.i)` comparator value.
 fn by_score_then_index(ps: f64, pi: usize, qs: f64, qi: usize) -> f64 {
     let d = qs - ps;
-    if fmg_js::truthy(d) {
+    if crate::truthy(d) {
         d
     } else {
         pi as f64 - qi as f64
@@ -278,7 +278,7 @@ impl<'a> Plan<'a> {
                     !std::ptr::eq(c, a)
                         && !std::ptr::eq(c, b)
                         && lc(c) == lc(a)
-                        && fmg_js::max(self.world.dist(a, c), self.world.dist(b, c)) < d
+                        && f64::max(self.world.dist(a, c), self.world.dist(b, c)) < d
                 }) {
                     continue;
                 }
@@ -370,11 +370,11 @@ impl<'a> Plan<'a> {
                 };
                 let pp = piece_of(self, pp_root);
                 let qq = piece_of(self, qq_root);
-                let near = |p: &Plan<'a>, x: &Settlement| -> f64 { qq.iter().fold(f64::INFINITY, |m, &b| fmg_js::min(m, p.world.dist(x, b))) };
+                let near = |p: &Plan<'a>, x: &Settlement| -> f64 { qq.iter().fold(f64::INFINITY, |m, &b| f64::min(m, p.world.dist(x, b))) };
                 let mut starts: Vec<&'a Settlement> = pp.clone();
                 starts.sort_by(|x, y| crate::ord({
                     let d = near(self, x) - near(self, y);
-                    if fmg_js::truthy(d) {
+                    if crate::truthy(d) {
                         d
                     } else {
                         x.id as f64 - y.id as f64
@@ -410,7 +410,7 @@ impl<'a> Plan<'a> {
         // ---- Lines by hours saved per kilometre, lazily re-scored, until each landmass has its rail.
         for &land in &lands {
             let cur = self.trunks.target_km[&land];
-            let v = fmg_js::max(cur, (1.0 + BRANCH_SHARE) * self.corridor.km_on_land.get(&land).copied().unwrap_or(0.0));
+            let v = f64::max(cur, (1.0 + BRANCH_SHARE) * self.corridor.km_on_land.get(&land).copied().unwrap_or(0.0));
             self.trunks.target_km.insert(land, v);
         }
         let mut pq = MinHeap::new();

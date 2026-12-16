@@ -96,7 +96,7 @@ pub fn diverge_pts(s0: f64, y0: f64, dir_s: f64, delta: f64, n: f64) -> Vec<[f64
     if total <= 0.0 {
         return vec![[s0, y0]];
     }
-    let steps = fmg_js::max(4.0, (total / 3.0).ceil());
+    let steps = f64::max(4.0, (total / 3.0).ceil());
     let sign = if delta >= 0.0 { 1.0 } else { -1.0 };
     let mut i = 0.0;
     while i <= steps {
@@ -112,7 +112,7 @@ pub fn ladder_toes(deltas: &[f64], n: f64, gap: f64, start: f64) -> Vec<f64> {
     let mut toes: Vec<f64> = Vec::with_capacity(deltas.len());
     let mut prev = start - gap;
     for &d in deltas {
-        let toe = fmg_js::max(diverge_length(d, n), prev + gap);
+        let toe = f64::max(diverge_length(d, n), prev + gap);
         toes.push(toe);
         prev = toe;
     }

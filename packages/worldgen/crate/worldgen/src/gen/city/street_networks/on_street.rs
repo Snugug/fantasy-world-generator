@@ -32,7 +32,7 @@ impl CutLineState<'_, '_> {
                     let dy = b[1] - a[1];
                     let l2 = dx * dx + dy * dy;
                     let t =
-                        if l2 > 1e-9 { fmg_js::max(0.0, fmg_js::min(1.0, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2)) } else { 0.0 };
+                        if l2 > 1e-9 { f64::max(0.0, f64::min(1.0, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2)) } else { 0.0 };
                     let q: Pt = [a[0] + dx * t, a[1] + dy * t];
                     let d = libm::hypot(q[0] - e[0], q[1] - e[1]);
                     // A street already meets the cart road.
@@ -74,7 +74,7 @@ impl CutLineState<'_, '_> {
                 for i in 0..pts.len().saturating_sub(1) {
                     let a = pts[i];
                     let b = pts[i + 1];
-                    let n = fmg_js::max(1.0, (libm::hypot(b[0] - a[0], b[1] - a[1]) / 10.0).ceil());
+                    let n = f64::max(1.0, (libm::hypot(b[0] - a[0], b[1] - a[1]) / 10.0).ceil());
                     let mut k = 1.0;
                     while k < n {
                         starts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
@@ -117,16 +117,16 @@ impl CutLineState<'_, '_> {
                     .enumerate()
                     .any(|(ti, tr)| !self.is_freight_track(ti) && Self::near_track(&tr.pts, x, y, reach_sq));
                 if on_track {
-                    t0 = fmg_js::min(t0, t);
-                    t1 = fmg_js::max(t1, t);
+                    t0 = f64::min(t0, t);
+                    t1 = f64::max(t1, t);
                 }
                 t += 0.5;
             }
             if t1 < t0 {
                 continue;
             }
-            t0 = fmg_js::max(0.0, t0 - 0.5);
-            t1 = fmg_js::min(best.d, t1 + 0.5);
+            t0 = f64::max(0.0, t0 - 0.5);
+            t1 = f64::min(best.d, t1 + 0.5);
             // A bridge too where the road passes over a running line at a double-track end without cutting a rail of it.
             let mut over_double = bridge;
             let mut t = t0;
@@ -174,10 +174,10 @@ impl CutLineState<'_, '_> {
             for i in 0..l.pts.len().saturating_sub(1) {
                 let a = l.pts[i];
                 let b = l.pts[i + 1];
-                if fmg_js::max(a[0], b[0]) < sb[0] - pad_b || fmg_js::min(a[0], b[0]) > sb[2] + pad_b {
+                if f64::max(a[0], b[0]) < sb[0] - pad_b || f64::min(a[0], b[0]) > sb[2] + pad_b {
                     continue;
                 }
-                if fmg_js::max(a[1], b[1]) < sb[1] - pad_b || fmg_js::min(a[1], b[1]) > sb[3] + pad_b {
+                if f64::max(a[1], b[1]) < sb[1] - pad_b || f64::min(a[1], b[1]) > sb[3] + pad_b {
                     continue;
                 }
                 segs_near.push([a[0], a[1], b[0], b[1]]);

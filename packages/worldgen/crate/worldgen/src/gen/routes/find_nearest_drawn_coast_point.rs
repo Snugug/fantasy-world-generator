@@ -23,10 +23,10 @@ pub fn segment_crosses_drawn_coast(idx: &LandmassPolygonIndex, ax: f64, ay: f64,
         }
     };
     let pad = 1e-6;
-    let x0 = clamp_b(((fmg_js::min(ax, bx) - pad - idx.min_lon) * idx.inv_step_lon).floor());
-    let x1 = clamp_b(((fmg_js::max(ax, bx) + pad - idx.min_lon) * idx.inv_step_lon).floor());
-    let y0 = clamp_b(((fmg_js::min(ay, by) - pad - idx.min_lat) * idx.inv_step_lat).floor());
-    let y1 = clamp_b(((fmg_js::max(ay, by) + pad - idx.min_lat) * idx.inv_step_lat).floor());
+    let x0 = clamp_b(((f64::min(ax, bx) - pad - idx.min_lon) * idx.inv_step_lon).floor());
+    let x1 = clamp_b(((f64::max(ax, bx) + pad - idx.min_lon) * idx.inv_step_lon).floor());
+    let y0 = clamp_b(((f64::min(ay, by) - pad - idx.min_lat) * idx.inv_step_lat).floor());
+    let y1 = clamp_b(((f64::max(ay, by) + pad - idx.min_lat) * idx.inv_step_lat).floor());
     for by_cell in y0..=y1 {
         let row = by_cell * size;
         for bx_cell in x0..=x1 {
@@ -62,9 +62,9 @@ pub fn find_nearest_drawn_coast_point(
     let size = idx.size as i64;
     let bx = clamp_floor((lon - idx.min_lon) * idx.inv_step_lon, idx.size);
     let by = clamp_floor((lat - idx.min_lat) * idx.inv_step_lat, idx.size);
-    let max_rings = fmg_js::min(size as f64, (max_radius_deg / fmg_js::max(1e-6, idx.step_deg)).ceil() + 2.0);
-    let eps_bound_lon = fmg_js::max(1e-5, (bounds.max_lon - bounds.min_lon) * 1e-4);
-    let eps_bound_lat = fmg_js::max(1e-5, (bounds.max_lat - bounds.min_lat) * 1e-4);
+    let max_rings = f64::min(size as f64, (max_radius_deg / f64::max(1e-6, idx.step_deg)).ceil() + 2.0);
+    let eps_bound_lon = f64::max(1e-5, (bounds.max_lon - bounds.min_lon) * 1e-4);
+    let eps_bound_lat = f64::max(1e-5, (bounds.max_lat - bounds.min_lat) * 1e-4);
 
     let is_map_frame_edge = |ax: f64, ay: f64, ex: f64, ey: f64| -> bool {
         ((ax - bounds.min_lon).abs() <= eps_bound_lon && (ex - bounds.min_lon).abs() <= eps_bound_lon)
@@ -101,7 +101,7 @@ pub fn find_nearest_drawn_coast_point(
                         let dx = ex - ax;
                         let dy = ey - ay;
                         let l2 = dx * dx + dy * dy;
-                        let t = if l2 > 1e-18 { fmg_js::max(0.0, fmg_js::min(1.0, ((lon - ax) * dx + (lat - ay) * dy) / l2)) } else { 0.0 };
+                        let t = if l2 > 1e-18 { f64::max(0.0, f64::min(1.0, ((lon - ax) * dx + (lat - ay) * dy) / l2)) } else { 0.0 };
                         let cx = ax + dx * t;
                         let cy = ay + dy * t;
                         let d2 = (lon - cx) * (lon - cx) + (lat - cy) * (lat - cy);
@@ -134,7 +134,7 @@ pub fn find_nearest_drawn_coast_point(
     let dy = idx.edge_by[bi] - idx.edge_ay[bi];
     let len = {
         let h = libm::hypot(dx, dy);
-        if fmg_js::truthy(h) {
+        if crate::truthy(h) {
             h
         } else {
             1.0
@@ -188,8 +188,8 @@ pub fn ocean_clearance_of(state: &WorldState) -> Rc<OceanClearance> {
             max_lat = y;
         }
     }
-    let step_lon = fmg_js::max(1e-6, max_lon - min_lon) / size as f64;
-    let step_lat = fmg_js::max(1e-6, max_lat - min_lat) / size as f64;
+    let step_lon = f64::max(1e-6, max_lon - min_lon) / size as f64;
+    let step_lat = f64::max(1e-6, max_lat - min_lat) / size as f64;
     let inv_step_lon = 1.0 / step_lon;
     let inv_step_lat = 1.0 / step_lat;
     let mut rings = vec![-1i32; size * size];
@@ -248,7 +248,7 @@ pub fn ocean_clearance_of(state: &WorldState) -> Rc<OceanClearance> {
         frontier = next;
         ring += 1;
     }
-    let step = fmg_js::min(step_lon, step_lat);
+    let step = f64::min(step_lon, step_lat);
     let clear_deg: Vec<f32> = rings.iter().map(|&r| if r < 0 { 1e9 } else { ((r - 2).max(0) as f64 * step) as f32 }).collect();
     let built = Rc::new(OceanClearance {
         min_lon,

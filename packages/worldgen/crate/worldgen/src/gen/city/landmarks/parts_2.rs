@@ -19,7 +19,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
             let ny = ux;
             for (off, depth) in [(0.0, b.depth_m), (b.depth_m / 2.0 + b.forecourt_depth_m / 2.0, b.forecourt_depth_m)] {
                 let rr = depth / 2.0;
-                let n = fmg_js::max(1.0, (b.length_m / fmg_js::max(rr, 1.0)).ceil());
+                let n = f64::max(1.0, (b.length_m / f64::max(rr, 1.0)).ceil());
                 let mut k = 0.0;
                 while k <= n {
                     let along = -b.length_m / 2.0 + rr + ((b.length_m - 2.0 * rr) * k) / n;

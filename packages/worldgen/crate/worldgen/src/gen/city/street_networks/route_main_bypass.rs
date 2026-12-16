@@ -57,10 +57,10 @@ impl CutLineState<'_, '_> {
     /// `near`.
     pub(crate) fn near(&self, a: Pt, b: Pt, pad: f64) -> bool {
         let sb = self.sb;
-        fmg_js::max(a[0], b[0]) >= sb[0] - pad
-            && fmg_js::min(a[0], b[0]) <= sb[2] + pad
-            && fmg_js::max(a[1], b[1]) >= sb[1] - pad
-            && fmg_js::min(a[1], b[1]) <= sb[3] + pad
+        f64::max(a[0], b[0]) >= sb[0] - pad
+            && f64::min(a[0], b[0]) <= sb[2] + pad
+            && f64::max(a[1], b[1]) >= sb[1] - pad
+            && f64::min(a[1], b[1]) <= sb[3] + pad
             && segment_near_station(self.station, a[0], a[1], b[0], b[1], pad + 2.0)
     }
 
@@ -168,7 +168,7 @@ impl CutLineState<'_, '_> {
             let a = clean[i - 1];
             let b = clean[i];
             let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
-            let steps = fmg_js::max(1.0, (len / 1.5).ceil());
+            let steps = f64::max(1.0, (len / 1.5).ceil());
             let n = steps as usize;
             for k in 1..=n {
                 let t = k as f64 / steps;

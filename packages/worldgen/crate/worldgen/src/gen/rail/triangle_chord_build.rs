@@ -6,7 +6,6 @@ use std::f64::consts::PI;
 use crate::core::{Route, RouteMedium, RouteTraffic};
 use fmg_js::jsb::{Float32Array, Uint32Array};
 use libm::hypot;
-use fmg_js::{max, min, truthy};
 
 /// `JUNCTION_TRIANGLE_RULES`.
 #[derive(Clone, Copy, Debug)]
@@ -85,7 +84,7 @@ pub(super) fn meet_deg(a: f64, b: f64) -> f64 {
 pub(super) fn point_at(leg: &Leg, d: f64) -> [f64; 2] {
     for k in 1..leg.km.len() {
         if leg.along[k] >= d {
-            let t = (d - leg.along[k - 1]) / max(1e-9, leg.along[k] - leg.along[k - 1]);
+            let t = (d - leg.along[k - 1]) / f64::max(1e-9, leg.along[k] - leg.along[k - 1]);
             return [
                 leg.km[k - 1][0] + (leg.km[k][0] - leg.km[k - 1][0]) * t,
                 leg.km[k - 1][1] + (leg.km[k][1] - leg.km[k - 1][1]) * t,
@@ -103,7 +102,7 @@ pub(super) fn heading(leg: &Leg, d: f64) -> f64 {
 /// `Math.hypot(..) || 1`.
 pub(super) fn len_or_1(x: f64, y: f64) -> f64 {
     let l = hypot(x, y);
-    if truthy(l) {
+    if crate::truthy(l) {
         l
     } else {
         1.0
@@ -220,8 +219,8 @@ pub(super) fn build_chord_route(
         to_settlement_id: b.far as i32,
         to_rural_site_id: None,
         traffic: RouteTraffic {
-            trade: min(ra.traffic.trade, rb.traffic.trade),
-            administrative: min(ra.traffic.administrative, rb.traffic.administrative),
+            trade: f64::min(ra.traffic.trade, rb.traffic.trade),
+            administrative: f64::min(ra.traffic.administrative, rb.traffic.administrative),
             pilgrimage: ra.traffic.pilgrimage,
             military: ra.traffic.military,
         },

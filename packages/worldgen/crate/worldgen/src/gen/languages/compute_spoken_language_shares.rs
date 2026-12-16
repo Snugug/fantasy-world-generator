@@ -5,7 +5,7 @@ use super::assign_official_languages::{
 };
 use crate::core::{AdministrativeTier, LanguageStatus, RouteMedium, WorldState};
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::{max, min, JsMap, JsObject, JsSet};
+use fmg_js::{JsMap, JsObject, JsSet};
 
 /// `Number(x.toFixed(4))`.
 fn fixed4(x: f64) -> f64 {
@@ -80,7 +80,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
         };
         if !cult_share_entries.is_empty() {
             for &(cid_key, c_share) in &cult_share_entries {
-                let cult = if cid_key >= 0.0 && cid_key <= u32::MAX as f64 && fmg_js::is_integer(cid_key) {
+                let cult = if cid_key >= 0.0 && cid_key <= u32::MAX as f64 && (cid_key.fract() == 0.0) {
                     culture_by_id.get(&(cid_key as u32)).map(|&k| &cultures[k])
                 } else {
                     None
@@ -119,22 +119,22 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
 
         // 3. Trade-route, port & border contact
         let edges = &graph.adj[i];
-        let s_pop = max(500.0, s.population);
+        let s_pop = f64::max(500.0, s.population);
         let allow_two_hop = is_harbor[i] == 1 || s.administrative_tier == AdministrativeTier::Capital;
 
         for e1 in edges {
             let j = e1.to_idx;
             let nb = &state.settlements[j];
             let nb_lid = primary_living[j];
-            let trade_factor = max(0.0, min(1.0, e1.trade));
-            let pop_ratio = (max(200.0, nb.population) / s_pop).sqrt();
+            let trade_factor = f64::max(0.0, f64::min(1.0, e1.trade));
+            let pop_ratio = (f64::max(200.0, nb.population) / s_pop).sqrt();
             let is_port_or_border = e1.medium.is(RouteMedium::Sea)
                 || e1.medium.is(RouteMedium::River)
                 || nb.polity_id != s.polity_id
                 || is_harbor[i] == 1;
             let mul = if is_port_or_border { 1.35 } else { 1.0 };
             let contact =
-                min(0.45, libm::exp(-e1.base_cost / 420.0) * (0.4 + 0.6 * trade_factor) * pop_ratio * mul);
+                f64::min(0.45, libm::exp(-e1.base_cost / 420.0) * (0.4 + 0.6 * trade_factor) * pop_ratio * mul);
             add_weight(&mut weights, nb_lid, contact * 0.42);
 
             if allow_two_hop {
@@ -149,10 +149,10 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
                         continue;
                     }
                     let total_cost = e1.base_cost + e2.base_cost;
-                    let t2 = max(0.0, min(1.0, min(e1.trade, e2.trade)));
-                    let c2 = min(
+                    let t2 = f64::max(0.0, f64::min(1.0, f64::min(e1.trade, e2.trade)));
+                    let c2 = f64::min(
                         0.2,
-                        libm::exp(-total_cost / 420.0) * (0.35 + 0.65 * t2) * (max(200.0, nb2.population) / s_pop).sqrt(),
+                        libm::exp(-total_cost / 420.0) * (0.35 + 0.65 * t2) * (f64::max(200.0, nb2.population) / s_pop).sqrt(),
                     );
                     add_weight(&mut weights, nb2_lid, c2 * 0.22);
                 }
@@ -174,7 +174,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
         let mut entries: Vec<(u32, f64)> = weights.iter().map(|(&id, &w)| (id, w / sum)).collect();
         entries.sort_by(|a, b| crate::ord({
             let d = b.1 - a.1;
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 d
             } else {
                 a.0 as f64 - b.0 as f64

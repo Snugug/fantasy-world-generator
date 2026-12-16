@@ -2,7 +2,6 @@
 
 use crate::core::{deg_to_rad, WorldState, PIN_CLIMATE};
 use libm::{cos, exp, hypot, pow, sin};
-use fmg_js::{max, min, truthy};
 use std::f64::consts::FRAC_1_SQRT_2;
 
 #[inline]
@@ -50,7 +49,7 @@ fn latitudinal_circulation_factor(abs_lat: f64) -> Circulation {
     let itcz_boost = 0.58 * exp(-pow(abs_lat / 15.5, 2.0));
     let subtropical_dip = -0.08 * exp(-pow((abs_lat - 27.5) / 6.5, 2.0));
     let storm_track_boost = 0.14 * exp(-pow((abs_lat - 46.0) / 10.5, 2.0));
-    let convective_factor = max(0.82, 1.0 + itcz_boost + subtropical_dip + storm_track_boost);
+    let convective_factor = f64::max(0.82, 1.0 + itcz_boost + subtropical_dip + storm_track_boost);
 
     let subtropical_zone = exp(-pow((abs_lat - 24.0) / 15.0, 2.0));
     let eddy_mix = 0.32 + 0.18 * subtropical_zone;
@@ -82,9 +81,9 @@ pub fn generate_climate(state: &mut WorldState) {
             continue;
         }
         let lat = mesh.cell_lat[c] as f64;
-        let cos_lat = max(0.0, cos(deg_to_rad(lat.abs())));
+        let cos_lat = f64::max(0.0, cos(deg_to_rad(lat.abs())));
         let sea_level_temp = -18.5 + 45.0 * pow(cos_lat, 1.35);
-        let alt_km = max(0.0, cells.elevation_meters[c] as f64) / 1000.0;
+        let alt_km = f64::max(0.0, cells.elevation_meters[c] as f64) / 1000.0;
         let high_summit_cool = if alt_km > 2.0 { (alt_km - 2.0) * 1.2 } else { 0.0 };
         cells.temp_mean_c[c] = (sea_level_temp - 6.8 * alt_km - high_summit_cool + temp_offset) as f32;
         cells.temp_seasonality_c[c] = (2.0 + 22.0 * pow(sin(deg_to_rad(lat.abs())), 1.4)) as f32;
@@ -93,8 +92,8 @@ pub fn generate_climate(state: &mut WorldState) {
     // 2. Scale-invariant 2D atmospheric moisture transport
     let b = &meta.bounds;
     let (min_lon, max_lon, min_lat, max_lat) = (b.min_lon, b.max_lon, b.min_lat, b.max_lat);
-    let span_lon = max(1e-5, max_lon - min_lon);
-    let span_lat = max(1e6 * 1e-11, max_lat - min_lat);
+    let span_lon = f64::max(1e-5, max_lon - min_lon);
+    let span_lat = f64::max(1e6 * 1e-11, max_lat - min_lat);
     let total_grid = GRID_X * GRID_Y;
 
     let mut grid_count = vec![0u32; total_grid];
@@ -124,7 +123,7 @@ pub fn generate_climate(state: &mut WorldState) {
 
     for gy in 0..GRID_Y {
         let cell_lat = min_lat + ((gy as f64 + 0.5) / GRID_Y as f64) * span_lat;
-        let cos_lat = max(0.0, cos(deg_to_rad(cell_lat.abs())));
+        let cos_lat = f64::max(0.0, cos(deg_to_rad(cell_lat.abs())));
         let fallback_sea_temp = -18.5 + 45.0 * pow(cos_lat, 1.35) + temp_offset;
         for gx in 0..GRID_X {
             let g = gy * GRID_X + gx;
@@ -175,10 +174,10 @@ pub fn generate_climate(state: &mut WorldState) {
         }
     }
 
-    let width_km = max(
+    let width_km = f64::max(
         300.0,
         match meta.params.map_width_km {
-            Some(w) if truthy(w) => w,
+            Some(w) if crate::truthy(w) => w,
             _ => 1600.0,
         },
     );
@@ -198,8 +197,8 @@ pub fn generate_climate(state: &mut WorldState) {
         let maritime_cap = clamp(0.46 + 0.030 * temp, 0.34, 1.38);
         ocean_source_hum[g] = maritime_cap as f32;
 
-        let rim_block = exp(-max(0.0, grid_elev[g] as f64) / 1200.0);
-        boundary_inflow_hum[g] = clamp(0.72 * maritime_cap * min(1.18, convective_factor) * rim_block, 0.07, 1.16) as f32;
+        let rim_block = exp(-f64::max(0.0, grid_elev[g] as f64) / 1200.0);
+        boundary_inflow_hum[g] = clamp(0.72 * maritime_cap * f64::min(1.18, convective_factor) * rim_block, 0.07, 1.16) as f32;
 
         let o_frac = grid_ocean_frac[g] as f64;
         grid_hum[g] = (o_frac * maritime_cap + (1.0 - o_frac) * boundary_inflow_hum[g] as f64 * 0.75) as f32;
@@ -233,9 +232,9 @@ pub fn generate_climate(state: &mut WorldState) {
                         boundary_inflow_hum[g] as f64
                     };
                     let nb_elev = if in_bounds {
-                        max(0.0, grid_elev[(ny * GRID_X as i64 + nx) as usize] as f64)
+                        f64::max(0.0, grid_elev[(ny * GRID_X as i64 + nx) as usize] as f64)
                     } else {
-                        max(0.0, grid_elev[g] as f64)
+                        f64::max(0.0, grid_elev[g] as f64)
                     };
 
                     eddy_hum_sum += nb_hum * inv_dist;
@@ -251,7 +250,7 @@ pub fn generate_climate(state: &mut WorldState) {
 
                 let eddy_hum = eddy_hum_sum / eddy_weight_sum;
                 let adv_hum = if adv_weight_sum > 0.0 { adv_weighted_hum / adv_weight_sum } else { eddy_hum };
-                let up_elev = if adv_weight_sum > 0.0 { upwind_elev_sum / adv_weight_sum } else { max(0.0, grid_elev[g] as f64) };
+                let up_elev = if adv_weight_sum > 0.0 { upwind_elev_sum / adv_weight_sum } else { f64::max(0.0, grid_elev[g] as f64) };
                 grid_upwind_elev[g] = up_elev as f32;
 
                 let incoming = (1.0 - eddy_mix) * adv_hum + eddy_mix * eddy_hum;
@@ -262,12 +261,12 @@ pub fn generate_climate(state: &mut WorldState) {
                     continue;
                 }
 
-                let elev = max(0.0, grid_elev[g] as f64);
-                let rise = max(0.0, elev - up_elev);
-                let descent = max(0.0, up_elev - elev);
+                let elev = f64::max(0.0, grid_elev[g] as f64);
+                let rise = f64::max(0.0, elev - up_elev);
+                let descent = f64::max(0.0, up_elev - elev);
 
-                let orographic_strip = min(0.34, rise / 1700.0);
-                let foehn_drying = if descent > 80.0 { min(0.14, descent / 3000.0) } else { 0.0 };
+                let orographic_strip = f64::min(0.34, rise / 1700.0);
+                let foehn_drying = if descent > 80.0 { f64::min(0.14, descent / 3000.0) } else { 0.0 };
 
                 let recycle = if elev < 1600.0 { clamp(0.40 + 0.011 * grid_temp[g] as f64, 0.28, 0.66) } else { 0.18 };
                 let base_decay = 0.029 * convective_factor * (1.0 - recycle) * step_scale;
@@ -296,11 +295,11 @@ pub fn generate_climate(state: &mut WorldState) {
             grid_precip_mm[g] = (1050.0 * hum * convective_factor) as f32;
             continue;
         }
-        let elev = max(0.0, grid_elev[g] as f64);
+        let elev = f64::max(0.0, grid_elev[g] as f64);
         let up_elev = grid_upwind_elev[g] as f64;
-        let rise = max(0.0, elev - up_elev);
-        let descent = max(0.0, up_elev - elev);
-        let orographic_factor = 1.0 + min(1.45, rise / 420.0);
+        let rise = f64::max(0.0, elev - up_elev);
+        let descent = f64::max(0.0, up_elev - elev);
+        let orographic_factor = 1.0 + f64::min(1.45, rise / 420.0);
         let foehn_factor = exp(-descent / 950.0);
         grid_precip_mm[g] = (1120.0 * hum * convective_factor * orographic_factor * foehn_factor) as f32;
     }
@@ -316,8 +315,8 @@ pub fn generate_climate(state: &mut WorldState) {
         let v = clamp(((mesh.cell_lat[c] as f64 - min_lat) / span_lat) * GRID_Y as f64 - 0.5, 0.0, GRID_Y as f64 - 1.0001);
         let x0 = u.floor();
         let y0 = v.floor();
-        let x1 = min(GRID_X as f64 - 1.0, x0 + 1.0);
-        let y1 = min(GRID_Y as f64 - 1.0, y0 + 1.0);
+        let x1 = f64::min(GRID_X as f64 - 1.0, x0 + 1.0);
+        let y1 = f64::min(GRID_Y as f64 - 1.0, y0 + 1.0);
         let tx = u - x0;
         let ty = v - y0;
         let (x0, y0, x1, y1) = (x0 as usize, y0 as usize, x1 as usize, y1 as usize);
@@ -349,19 +348,19 @@ pub fn generate_climate(state: &mut WorldState) {
                 };
                 let align = (dx * wx + dy * wy) / len;
                 if align > 0.05 {
-                    up_elev_sum += max(0.0, cells.elevation_meters[nb] as f64) * align;
+                    up_elev_sum += f64::max(0.0, cells.elevation_meters[nb] as f64) * align;
                     w_sum += align;
                 }
             }
             if w_sum > 0.0 {
                 let local_up_elev = up_elev_sum / w_sum;
-                let local_rise = max(0.0, cell_elev - local_up_elev);
-                let local_descent = max(0.0, local_up_elev - cell_elev);
-                let local_mod = (1.0 + min(0.45, local_rise / 900.0)) * exp(-local_descent / 1800.0);
+                let local_rise = f64::max(0.0, cell_elev - local_up_elev);
+                let local_descent = f64::max(0.0, local_up_elev - cell_elev);
+                let local_mod = (1.0 + f64::min(0.45, local_rise / 900.0)) * exp(-local_descent / 1800.0);
                 precip *= local_mod;
             }
         }
 
-        cells.precip_mm[c] = max(25.0, precip * rain_mult) as f32;
+        cells.precip_mm[c] = f64::max(25.0, precip * rain_mult) as f32;
     }
 }

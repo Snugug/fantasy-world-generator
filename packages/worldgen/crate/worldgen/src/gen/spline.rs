@@ -6,7 +6,7 @@ pub type Point2D = [f64; 2];
 
 fn knot_step(a: Point2D, b: Point2D) -> f64 {
     let d = hypot(b[0] - a[0], b[1] - a[1]);
-    fmg_js::max(1e-4, d.sqrt())
+    f64::max(1e-4, d.sqrt())
 }
 
 pub(crate) fn eval_barry_goldman(p0: Point2D, p1: Point2D, p2: Point2D, p3: Point2D, u: f64) -> Point2D {
@@ -50,7 +50,7 @@ pub fn sample_centripetal_catmull_rom_spans(points: &[Point2D], subdivisions_per
     if n < 2 {
         return Vec::new();
     }
-    let subs = fmg_js::max(1.0, fmg_js::round(subdivisions_per_segment));
+    let subs = f64::max(1.0, subdivisions_per_segment.round());
 
     let p_start: Point2D = [2.0 * points[0][0] - points[1][0], 2.0 * points[0][1] - points[1][1]];
     let p_end: Point2D = [2.0 * points[n - 1][0] - points[n - 2][0], 2.0 * points[n - 1][1] - points[n - 2][1]];
@@ -82,7 +82,7 @@ pub fn sample_centripetal_catmull_rom(points: &[Point2D], subdivisions_per_segme
     if points.len() == 1 {
         return vec![[points[0][0], points[0][1]]];
     }
-    let subs = fmg_js::max(1.0, fmg_js::round(subdivisions_per_segment));
+    let subs = f64::max(1.0, subdivisions_per_segment.round());
 
     if !closed {
         let spans = sample_centripetal_catmull_rom_spans(points, subs);

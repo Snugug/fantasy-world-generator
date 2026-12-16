@@ -184,7 +184,7 @@ pub fn with_service_levels(
             rail_by_id.insert(r.id, r);
         }
     }
-    let mut next_goods_id = out.iter().chain(goods.iter()).fold(-1.0f64, |m, s| fmg_js::max(m, s.id as f64)) + 1.0;
+    let mut next_goods_id = out.iter().chain(goods.iter()).fold(-1.0f64, |m, s| f64::max(m, s.id as f64)) + 1.0;
     for sv in &out {
         if sv.kind != RailServiceKind::Passenger {
             continue;

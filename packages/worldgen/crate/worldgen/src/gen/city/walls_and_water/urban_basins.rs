@@ -37,7 +37,7 @@ fn find_dry_basin_site(
     // Keep strictly clear of both `outer_wall_ring` and its flanking outer moat (`~32 m` band) + 20 m buffer!
     let wall_moat_clear = radius_m * 1.22 + 46.0;
     for &frac in dist_fracs {
-        let d = fmg_js::max(radius_m + 65.0, base_r * frac);
+        let d = f64::max(radius_m + 65.0, base_r * frac);
         for k in 0..16 {
             let ang = base_angle + (k as f64) * (PI / 8.0);
             let px = cx + libm::cos(ang) * d;
@@ -81,7 +81,7 @@ pub(crate) fn emit_urban_basins(
     let axis = part.primary_axis_rad;
 
     if part.water_features.contains(&ManmadeWaterFeature::ArtificialLake) {
-        let lake_r = fmg_js::min(96.0, fmg_js::max(38.0, base_r * 0.115));
+        let lake_r = f64::min(96.0, f64::max(38.0, base_r * 0.115));
         if let Some([lx, ly]) = find_dry_basin_site(part, ctx, lake_r, &[0.44, 0.56, 0.34, 1.18, 1.32], axis + 0.55) {
             let is_formal = matches!(
                 style,
@@ -117,7 +117,7 @@ pub(crate) fn emit_urban_basins(
         && style != ArchitecturalStyle::SoutheastAsian
         && part.scale_band != SettlementScaleBand::Village
     {
-        let res_r = fmg_js::min(52.0, fmg_js::max(24.0, base_r * 0.068));
+        let res_r = f64::min(52.0, f64::max(24.0, base_r * 0.068));
         if let Some([rx, ry]) = find_dry_basin_site(part, ctx, res_r, &[0.44, 0.58, 0.70], ctx.uphill_angle_rad) {
             let basin = rect_poly(res_r * 1.9, res_r * 1.4, axis, rx, ry);
             let curb = rect_poly(res_r * 1.9 + 10.0, res_r * 1.4 + 10.0, axis, rx, ry);

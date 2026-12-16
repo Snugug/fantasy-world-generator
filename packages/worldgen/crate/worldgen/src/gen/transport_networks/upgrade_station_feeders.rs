@@ -25,7 +25,7 @@ fn is_shared_segment(route: &Route, i: f64) -> bool {
     if let Some(spans) = &route.shared_spans {
         for &[a, b] in spans {
             let (a, b) = (a as f64, b as f64);
-            if i >= fmg_js::min(a, b) && i < fmg_js::max(a, b) {
+            if i >= f64::min(a, b) && i < f64::max(a, b) {
                 return true;
             }
         }
@@ -187,7 +187,7 @@ pub fn upgrade_station_feeders(state: &WorldState, routes: &mut [Route], reports
         let a = r.cell_path[0];
         let b = r.cell_path[r.cell_path.len() - 1];
         let len = route_km(r);
-        let way = cart_way(cart_adj, a, b, r.id, fmg_js::max(1.25 * len, perimeter), None);
+        let way = cart_way(cart_adj, a, b, r.id, f64::max(1.25 * len, perimeter), None);
         if way.0 <= 1.25 * len || way.0 + len < perimeter {
             return false;
         }
@@ -287,7 +287,7 @@ pub fn upgrade_station_feeders(state: &WorldState, routes: &mut [Route], reports
     // Busiest first, while they fit the road network's rules and the budget.
     candidates.sort_by(|x, y| crate::ord({
         let d = y.1 - x.1;
-        if fmg_js::truthy(d) {
+        if crate::truthy(d) {
             d
         } else {
             routes[x.0].id as f64 - routes[y.0].id as f64
@@ -417,11 +417,11 @@ pub fn pave_for_rail(state: &WorldState, routes: &mut [Route]) {
         candidates.sort_by(|&x, &y| crate::ord('c: {
             let (rx, ry) = (&routes_ro[x], &routes_ro[y]);
             let d = rank(ry) - rank(rx);
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 break 'c d;
             }
             let d = busy(ry) - busy(rx);
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 break 'c d;
             }
             rx.id as f64 - ry.id as f64

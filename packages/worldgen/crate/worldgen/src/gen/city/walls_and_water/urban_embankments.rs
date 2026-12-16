@@ -165,7 +165,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
     m_per_deg_lat: f64,
 ) {
     if ctx.spring_sanctuary.is_none() {
-        let max_peri_r = fmg_js::min(3200.0, part.base_radius_m * 2.55);
+        let max_peri_r = f64::min(3200.0, part.base_radius_m * 2.55);
         for rv in &ctx.state.rivers {
             if rv.coordinates.len() < 4 || rv.source_lake_waterbody_id.is_some() {
                 continue;
@@ -249,7 +249,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
         for s in 1..=steps {
             let t = s as f64 / steps as f64;
             let wave = if s < steps {
-                sgn * libm::sin(t * std::f64::consts::PI) * fmg_js::min(11.0, len * 0.045)
+                sgn * libm::sin(t * std::f64::consts::PI) * f64::min(11.0, len * 0.045)
             } else {
                 0.0
             };

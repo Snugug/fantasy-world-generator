@@ -16,7 +16,7 @@ impl CutLineState<'_, '_> {
         if on_station_footprint(station, b[0], b[1], 0.5, true) {
             return false;
         }
-        let n = fmg_js::max(1.0, (libm::hypot(b[0] - a[0], b[1] - a[1]) / 3.0).ceil());
+        let n = f64::max(1.0, (libm::hypot(b[0] - a[0], b[1] - a[1]) / 3.0).ceil());
         let mut k = 1.0;
         while k < n {
             let x = a[0] + ((b[0] - a[0]) * k) / n;
@@ -51,7 +51,7 @@ impl CutLineState<'_, '_> {
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
                 let l2 = dx * dx + dy * dy;
-                let t = if l2 > 1e-9 { fmg_js::max(0.0, fmg_js::min(1.0, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2)) } else { 0.0 };
+                let t = if l2 > 1e-9 { f64::max(0.0, f64::min(1.0, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2)) } else { 0.0 };
                 let q: Pt = [a[0] + dx * t, a[1] + dy * t];
                 let d = libm::hypot(q[0] - e[0], q[1] - e[1]);
                 if d <= max_d {
@@ -237,13 +237,13 @@ impl CutLineState<'_, '_> {
                     return false;
                 }
                 let tl = libm::hypot(q[0] - p[0], q[1] - p[1]);
-                let sin = ((b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0])).abs() / (len * fmg_js::max(tl, 1e-9));
+                let sin = ((b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0])).abs() / (len * f64::max(tl, 1e-9));
                 if sin < libm::sin(self.net.min_crossing_angle_rad) {
                     return false;
                 }
             }
         }
-        let n = fmg_js::max(1.0, (len / 1.5).ceil());
+        let n = f64::max(1.0, (len / 1.5).ceil());
         let clear = libm::pow(2.0 + half + 0.5, 2.0);
         let mut k = 0.0;
         while k <= n {

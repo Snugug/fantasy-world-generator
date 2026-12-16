@@ -49,8 +49,8 @@ impl<'a> RuralSiteGeometry<'a> {
         let b_ang = self.ang + rot_offset;
         let mut hole: Option<Vec<Pt>> = None;
         let outer: Vec<Pt> = match shape {
-            BuildingShape::Round => regular_poly(12.0, fmg_js::max(w, d) * 0.5, b_ang, cx, cy),
-            BuildingShape::Oct => regular_poly(8.0, fmg_js::max(w, d) * 0.5, b_ang, cx, cy),
+            BuildingShape::Round => regular_poly(12.0, f64::max(w, d) * 0.5, b_ang, cx, cy),
+            BuildingShape::Oct => regular_poly(8.0, f64::max(w, d) * 0.5, b_ang, cx, cy),
             BuildingShape::L => l_shape_poly(w, d, 0.5, 0.5, b_ang, cx, cy),
             BuildingShape::U => u_shape_poly(w, d, 0.3, 0.34, b_ang, cx, cy),
             BuildingShape::Courtyard => {
@@ -76,7 +76,7 @@ impl<'a> RuralSiteGeometry<'a> {
             kind,
             ring: encode_meter_ring(&clean),
             holes: Some(clean_hole.map(|h| vec![encode_meter_ring(&ensure_winding(&h, false))])),
-            roof_tone: (fmg_js::to_int32(roof_tone) & 3) as u32,
+            roof_tone: ((roof_tone as i64 as i32) & 3) as u32,
             height_class,
             min_zoom: 10,
             style_index: Some(self.style_idx),
@@ -223,7 +223,7 @@ impl<'a> RuralSiteGeometry<'a> {
                 }
                 let st = polygon_stats(&poly);
                 if st.area >= 1650.0
-                    && st.area / fmg_js::max(1.0, Self::poly_perimeter_local(&poly)) >= 7.5
+                    && st.area / f64::max(1.0, Self::poly_perimeter_local(&poly)) >= 7.5
                     && self.is_poly_dry(&poly, true)
                 {
                     out.push(poly);

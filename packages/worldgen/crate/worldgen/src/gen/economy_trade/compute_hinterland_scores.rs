@@ -222,7 +222,7 @@ pub fn compute_hinterland_scores(state: &WorldState) -> FxHashMap<u32, Hinterlan
     for s in &state.settlements {
         let p = &profiles[&s.id];
         let (ring, _) = collect_settlement_hinterland(state, &land_comp, s.cell_id as usize);
-        let n = fmg_js::max(1.0, ring.len() as f64);
+        let n = f64::max(1.0, ring.len() as f64);
         let mut high_share = 0.0;
         let mut salt_share = 0.0;
         let mut wool_acc = 0.0;
@@ -307,15 +307,15 @@ pub fn compute_hinterland_scores(state: &WorldState) -> FxHashMap<u32, Hinterlan
         let ore_score = p.mining_score;
         let gem_seed_roll = create_prng(s.city_seed ^ 0x51a7b9d3).next();
         let gems_score = if gem_veins > 0.0 && (gem_veins / n >= 0.12 || (ore_score >= 0.45 && gem_seed_roll < 0.35)) {
-            fmg_js::min(1.0, (gem_veins / n) * 1.15 * (0.5 + 0.5 * gem_seed_roll))
+            f64::min(1.0, (gem_veins / n) * 1.15 * (0.5 + 0.5 * gem_seed_roll))
         } else {
             0.0
         };
         let olive_eligible = med_cells > 0.0
             || ((style == Some(ArchitecturalStyle::GrecoRoman) || style == Some(ArchitecturalStyle::IslamicPersianate))
                 && cells.temp_mean_c.get(s.cell_id as usize).map_or(12.0, |&v| v as f64) >= 11.5);
-        let wine_eligible = olive_eligible || wine_cells >= fmg_js::max(1.0, (n * 0.2).floor());
-        let cider_eligible = cider_cells >= fmg_js::max(1.0, (n * 0.25).floor());
+        let wine_eligible = olive_eligible || wine_cells >= f64::max(1.0, (n * 0.2).floor());
+        let cider_eligible = cider_cells >= f64::max(1.0, (n * 0.25).floor());
         let mut scores = [0.0f64; 22];
         scores[TradeGood::Grain as usize] = p.grain_score;
         scores[TradeGood::Timber as usize] = p.timber_score;
@@ -329,9 +329,9 @@ pub fn compute_hinterland_scores(state: &WorldState) -> FxHashMap<u32, Hinterlan
         scores[TradeGood::Salt as usize] = salt_share / n;
         scores[TradeGood::Wool as usize] = WOOL_LIVESTOCK_FRACTION * (wool_acc / n);
         scores[TradeGood::Spices as usize] = spice_share / n;
-        let food = fmg_js::min(
+        let food = f64::min(
             1.0,
-            fmg_js::max(
+            f64::max(
                 0.0,
                 FOOD_SCORE_WEIGHTS_GRAIN * p.grain_score
                     + FOOD_SCORE_WEIGHTS_MARITIME * p.maritime_score
@@ -352,11 +352,11 @@ pub fn compute_base_populations(state: &WorldState, hinterland: &FxHashMap<u32, 
             continue;
         }
         let [lo, hi] = base_population_range(s.administrative_tier);
-        let pos = fmg_js::min(
+        let pos = f64::min(
             1.0,
             POPULATION_FOOD_WEIGHT * hinterland[&s.id].food + POPULATION_SEED_WEIGHT * create_prng(s.city_seed).next(),
         );
-        pop.insert(s.id, fmg_js::round(lo + pos * (hi - lo)));
+        pop.insert(s.id, (lo + pos * (hi - lo)).round());
     }
     pop
 }

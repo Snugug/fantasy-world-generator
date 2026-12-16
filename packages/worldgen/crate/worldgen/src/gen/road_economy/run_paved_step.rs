@@ -230,7 +230,7 @@ pub fn run_paved_step(
 ) -> PavedStepResult {
     let mut available: JsMap<u32, f64> = js_map();
     for (&id, &v) in budgets {
-        available.insert(id, fmg_js::max(0.0, v - committed.get(&id).copied().unwrap_or(0.0)));
+        available.insert(id, f64::max(0.0, v - committed.get(&id).copied().unwrap_or(0.0)));
     }
     let links = links_by_id(net);
     // `new Map(settlements.map(s => [s.id, s]))`: a later duplicate id wins.

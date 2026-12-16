@@ -9,7 +9,7 @@ use super::station_layout::{StationEnd, StationGoodsLayout, StationPlatformKind,
 use crate::core::{plan_station, DirCounts, StationSite, VICTORIAN_RAIL_PARAMS};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
 use libm::{cos, hypot, sin};
-use fmg_js::{max, min};
+
 
 /// `layPlatformTracks`: lays one direction's (or a terminus's) platform tracks outwards from `cursor` on side σ.
 #[allow(clippy::too_many_arguments)]
@@ -38,7 +38,7 @@ fn lay_platform_tracks_fn(
             let i2 = lanes.len() - 1;
             let ya = sigma * (cursor + island_edge);
             let yb = sigma * (cursor + island_sp - island_edge);
-            boxes.push(PlatformBox { s0, s1, y0: min(ya, yb), y1: max(ya, yb), lanes: vec![i1, i2], kind: StationPlatformKind::Island });
+            boxes.push(PlatformBox { s0, s1, y0: f64::min(ya, yb), y1: f64::max(ya, yb), lanes: vec![i1, i2], kind: StationPlatformKind::Island });
             cursor += island_sp;
             k += 2.0;
             if k < count {
@@ -50,7 +50,7 @@ fn lay_platform_tracks_fn(
             if side_platform_outside {
                 let ya = sigma * (cursor + side_edge);
                 let yb = sigma * (cursor + side_edge + side_w);
-                boxes.push(PlatformBox { s0, s1, y0: min(ya, yb), y1: max(ya, yb), lanes: vec![i], kind: StationPlatformKind::Side });
+                boxes.push(PlatformBox { s0, s1, y0: f64::min(ya, yb), y1: f64::max(ya, yb), lanes: vec![i], kind: StationPlatformKind::Side });
             }
             k += 1.0;
             if k < count {
@@ -108,9 +108,9 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 }
                 seen.push(key);
                 if dir_a_to_b {
-                    refuge_asked.a_to_b = max(refuge_asked.a_to_b, c.refuge_loops_at_ends);
+                    refuge_asked.a_to_b = f64::max(refuge_asked.a_to_b, c.refuge_loops_at_ends);
                 } else {
-                    refuge_asked.b_to_a = max(refuge_asked.b_to_a, c.refuge_loops_at_ends);
+                    refuge_asked.b_to_a = f64::max(refuge_asked.b_to_a, c.refuge_loops_at_ends);
                 }
             }
         }
@@ -123,10 +123,10 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         let d = params.track_spacing_m;
         let n_turn = params.station_turnout_n;
         let len_l = plan.platform_length_m;
-        let side_edge = max(0.5, (params.side_platform_track_spacing_m - params.side_platform_width_m) / 2.0);
+        let side_edge = f64::max(0.5, (params.side_platform_track_spacing_m - params.side_platform_width_m) / 2.0);
         let side_w = params.side_platform_width_m;
         let island_sp = params.island_platform_track_spacing_m;
-        let island_edge = max(0.5, (island_sp - params.island_platform_width_m) / 2.0);
+        let island_edge = f64::max(0.5, (island_sp - params.island_platform_width_m) / 2.0);
         let ladder_gap = n_turn * d;
         let mut lanes: Vec<Lane> = Vec::new();
         let mut boxes: Vec<PlatformBox> = Vec::new();
@@ -275,8 +275,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                         boxes.push(PlatformBox {
                             s0: b0,
                             s1: b1,
-                            y0: min(ya, yb),
-                            y1: max(ya, yb),
+                            y0: f64::min(ya, yb),
+                            y1: f64::max(ya, yb),
                             lanes: vec![prev_lane as usize, li as usize],
                             kind: StationPlatformKind::Island,
                         });
@@ -285,9 +285,9 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                         k += 1.0;
                     }
                     if end == StationEnd::A {
-                        plat_end_a = max(plat_end_a, -b0);
+                        plat_end_a = f64::max(plat_end_a, -b0);
                     } else {
-                        plat_end_b = max(plat_end_b, b1);
+                        plat_end_b = f64::max(plat_end_b, b1);
                     }
                     if plan.run_round_for.turnback && k0_run_round(end) {
                         // Run-round loop beside the outermost bay, released into it near the buffers.
@@ -311,10 +311,10 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                     let mut s0 = sb.s0;
                     let mut s1 = sb.s1;
                     if plan.bays.a > 0.0 {
-                        s0 = max(s0, bay_range(StationEnd::A)[1]);
+                        s0 = f64::max(s0, bay_range(StationEnd::A)[1]);
                     }
                     if plan.bays.b > 0.0 {
-                        s1 = min(s1, bay_range(StationEnd::B)[0]);
+                        s1 = f64::min(s1, bay_range(StationEnd::B)[0]);
                     }
                     if s1 - s0 > 2.0 {
                         sb.s0 = s0;
@@ -327,10 +327,10 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 // Only goods trains turn here: a loop behind the far platform, joined at both throats.
                 let mut outer_far = 0.0;
                 for b in &boxes {
-                    outer_far = fmg_js::max_n(&[outer_far, b.y0 * far_side, b.y1 * far_side]);
+                    outer_far = [outer_far, b.y0 * far_side, b.y1 * far_side].iter().copied().fold(f64::NEG_INFINITY, f64::max);
                 }
                 for ln in &lanes {
-                    outer_far = max(outer_far, ln.y * far_side);
+                    outer_far = f64::max(outer_far, ln.y * far_side);
                 }
                 lanes.push(Lane {
                     y: far_side * (outer_far + side_edge),
@@ -344,7 +344,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             }
         } else {
             // Terminus: every face a dead end at the b side, the throat at a.
-            let faces = max(1.0, plan.bays.a + plan.bays.b + max(plan.platform_tracks.a_to_b, plan.platform_tracks.b_to_a));
+            let faces = f64::max(1.0, plan.bays.a + plan.bays.b + f64::max(plan.platform_tracks.a_to_b, plan.platform_tracks.b_to_a));
             let island = plan.island || faces >= 2.0;
             // Lay faces from the far side towards the town (σ = +1 here, mirrored after).
             lay_platform_tracks_fn(
@@ -389,8 +389,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             for b in boxes.iter_mut() {
                 let y0 = town_side * (b.y0 + shift);
                 let y1 = town_side * (b.y1 + shift);
-                b.y0 = min(y0, y1);
-                b.y1 = max(y0, y1);
+                b.y0 = f64::min(y0, y1);
+                b.y1 = f64::max(y0, y1);
             }
             plat_end_b = half_l + 3.0;
             for ln in lanes.iter_mut() {
@@ -399,12 +399,12 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             let mut y_min = f64::INFINITY;
             let mut y_max = f64::NEG_INFINITY;
             for ln in &lanes {
-                y_min = min(y_min, ln.y - 1.5);
-                y_max = max(y_max, ln.y + 1.5);
+                y_min = f64::min(y_min, ln.y - 1.5);
+                y_max = f64::max(y_max, ln.y + 1.5);
             }
             for b in &boxes {
-                y_min = min(y_min, b.y0);
-                y_max = max(y_max, b.y1);
+                y_min = f64::min(y_min, b.y0);
+                y_max = f64::max(y_max, b.y1);
             }
             // Concourse across the buffer end.
             boxes.push(PlatformBox {

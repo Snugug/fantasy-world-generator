@@ -2,7 +2,6 @@
 
 use crate::core::VolcanoKind;
 use libm::{atan2, cos, exp, hypot, pow, sin};
-use fmg_js::max;
 use std::f64::consts::PI;
 
 #[derive(Clone, Debug)]
@@ -124,16 +123,16 @@ fn eval_stratovolcano(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
                 * gully_env
                 * (0.68 * sin(s.barranco_count * theta + s.barranco_phase + 0.55 * u)
                     + 0.32 * cos((s.barranco_count * 2.0 - 1.0) * theta - s.barranco_phase * 0.7 + 0.9 * u));
-            h = max(0.0, cone + gully);
+            h = f64::max(0.0, cone + gully);
             if s.has_breach && u < 0.52 {
                 let d_ang = wrap_angle_diff(theta, s.breach_angle);
                 let chute = exp(-(d_ang * d_ang) / (0.42 * 0.42)) * pow(1.0 - u / 0.52, 1.5);
-                h = max(0.0, h - s.depression_depth_meters * s.breach_depth_frac * chute);
+                h = f64::max(0.0, h - s.depression_depth_meters * s.breach_depth_frac * chute);
             }
         } else {
             let t = r_eff / r_crater;
             let bowl = smoothstep(0.28, 0.96, t);
-            let floor_h = max(40.0, s.rim_height_meters - s.depression_depth_meters);
+            let floor_h = f64::max(40.0, s.rim_height_meters - s.depression_depth_meters);
             h = floor_h + (rim_h - floor_h) * bowl;
             if s.has_breach {
                 let d_ang = wrap_angle_diff(theta, s.breach_angle);
@@ -178,14 +177,14 @@ fn eval_caldera(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
     let rim_mod =
         1.0 + 0.11 * cos(2.0 * theta + s.wobble_phase3) + 0.07 * cos(3.0 * theta + s.wobble_phase5);
     let rim_h = s.rim_height_meters * rim_mod;
-    let floor_h = max(90.0, s.rim_height_meters - s.depression_depth_meters);
+    let floor_h = f64::max(90.0, s.rim_height_meters - s.depression_depth_meters);
 
     if r_eff > r_cal {
         let u = (r_eff - r_cal) / (r_base - r_cal);
         let apron = rim_h * pow(1.0 - u, 1.42);
         let gully_env = sin(PI * u) * (1.0 - u);
         let gully = s.barranco_amp * rim_h * gully_env * sin(s.barranco_count * theta + s.barranco_phase + 0.4 * u);
-        max(0.0, apron + gully)
+        f64::max(0.0, apron + gully)
     } else {
         let t = r_eff / r_cal;
         let cliff = smoothstep(0.74, 0.98, t);
@@ -215,7 +214,7 @@ fn eval_shield(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
 
     let mut h;
     if pit_r > r_pit {
-        let u = clamp01((raw_r - r_pit * s.aspect) / max(1e-9, r_base - r_pit * s.aspect));
+        let u = clamp01((raw_r - r_pit * s.aspect) / f64::max(1e-9, r_base - r_pit * s.aspect));
         h = s.rim_height_meters * pow(1.0 - u * u, 1.45);
     } else {
         let t = pit_r / r_pit;
@@ -264,7 +263,7 @@ fn eval_shield(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
             let t = d1 / s.para1_r;
             let rim = exp(-pow((t - 0.82) / 0.18, 2.0)) * s.para1_h * 0.35;
             let pit = s.para1_h * (1.0 - smoothstep(0.45, 0.85, t));
-            h = max(40.0, h + rim - pit);
+            h = f64::max(40.0, h + rim - pit);
         }
     }
     if s.para_count >= 2 {
@@ -273,7 +272,7 @@ fn eval_shield(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
             let t = d2 / s.para2_r;
             let rim = exp(-pow((t - 0.82) / 0.18, 2.0)) * s.para2_h * 0.35;
             let pit = s.para2_h * (1.0 - smoothstep(0.45, 0.85, t));
-            h = max(40.0, h + rim - pit);
+            h = f64::max(40.0, h + rim - pit);
         }
     }
     h
@@ -308,7 +307,7 @@ fn eval_rift_fissure(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
         s.rim_height_meters * 1.14 - s.depression_depth_meters * (1.0 - scarp)
     };
 
-    let mut h = max(0.0, profile * env_l);
+    let mut h = f64::max(0.0, profile * env_l);
 
     let count = s.vent_count;
     let vent_r = half_trench * 1.08;
@@ -325,7 +324,7 @@ fn eval_rift_fissure(s: &VolcanoReliefSpec, rx: f64, ry: f64) -> f64 {
             let vt = vd / vent_r;
             let cone_rim = exp(-pow((vt - 0.68) / 0.24, 2.0)) * s.rim_height_meters * 0.24;
             let vent_pit = s.depression_depth_meters * 0.42 * (1.0 - smoothstep(0.32, 0.68, vt));
-            h = max(30.0, h + (cone_rim - vent_pit) * env_l);
+            h = f64::max(30.0, h + (cone_rim - vent_pit) * env_l);
         }
     }
     h

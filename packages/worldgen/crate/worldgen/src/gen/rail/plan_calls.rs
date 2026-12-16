@@ -205,8 +205,8 @@ impl<'a> Plan<'a> {
                 let dx = x - px;
                 let dy = y - py;
                 let q = dx * dx + dy * dy;
-                let t = if q < 1e-12 { 0.0 } else { fmg_js::max(0.0, fmg_js::min(1.0, -(px * dx + py * dy) / q)) };
-                best = fmg_js::min(best, hypot(px + t * dx, py + t * dy));
+                let t = if q < 1e-12 { 0.0 } else { f64::max(0.0, f64::min(1.0, -(px * dx + py * dy) / q)) };
+                best = f64::min(best, hypot(px + t * dx, py + t * dy));
             }
             px = x;
             py = y;
@@ -234,7 +234,7 @@ impl<'a> Plan<'a> {
         let cell_km = self.calls.cell_km;
         let mut found: Vec<CallNeed<'a>> = Vec::new();
         let on_path: FxHashSet<u32> = path.iter().copied().collect();
-        let near = self.corridor_around(path, fmg_js::max(2.0, ((rules.major_call_km + cell_km) / cell_km).ceil()));
+        let near = self.corridor_around(path, f64::max(2.0, ((rules.major_call_km + cell_km) / cell_km).ceil()));
         let land = w.land_comp[path[0] as usize];
         let mut ring_of_path: FxHashMap<u32, usize> = FxHashMap::default();
         for (i, &c) in path.iter().enumerate() {

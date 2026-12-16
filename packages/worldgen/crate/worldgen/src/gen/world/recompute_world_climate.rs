@@ -12,7 +12,7 @@ use crate::gen::polities::generate_settlements_and_polities;
 use crate::gen::routes::{polyline_length_meters, GenerateRoutesOpts};
 use crate::gen::rural_economy::generate_rural_economy;
 use crate::gen::settlement_ontology::generate_routes_and_economies;
-use fmg_js::{max, min};
+
 
 /// Sets an optional param, recording a newly added key last (JS property order).
 fn set_param<T>(params: &mut WorldGenerationParams, key: K, slot: impl FnOnce(&mut WorldGenerationParams) -> &mut Option<T>, value: T) {
@@ -56,7 +56,7 @@ pub fn rescale_world_state(state: &mut WorldState, map_width_km: f64) {
     let old_bounds = state.meta.bounds.clone();
     let params = &state.meta.params;
     let prev_width_km = params.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
-    let clamped_width_km = max(MIN_MAP_WIDTH_KM, min(MAX_MAP_WIDTH_KM, map_width_km));
+    let clamped_width_km = f64::max(MIN_MAP_WIDTH_KM, f64::min(MAX_MAP_WIDTH_KM, map_width_km));
     let format_id = format_id_of(params);
     let orientation = orientation_of(params);
     let aspect_preset = params.aspect_preset.unwrap_or_else(|| resolve_aspect_id(format_id, orientation));

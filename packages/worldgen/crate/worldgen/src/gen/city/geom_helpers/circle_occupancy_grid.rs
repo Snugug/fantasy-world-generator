@@ -101,7 +101,7 @@ pub fn dist_point_to_segment_sq(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by:
     if len_sq < 1e-8 {
         return (px - ax) * (px - ax) + (py - ay) * (py - ay);
     }
-    let t = fmg_js::max(0.0, fmg_js::min(1.0, ((px - ax) * dx + (py - ay) * dy) / len_sq));
+    let t = f64::max(0.0, f64::min(1.0, ((px - ax) * dx + (py - ay) * dy) / len_sq));
     let cx = ax + t * dx;
     let cy = ay + t * dy;
     (px - cx) * (px - cx) + (py - cy) * (py - cy)
@@ -157,7 +157,7 @@ pub fn polyline_length(pts: &[Pt]) -> f64 {
 /// boolean over every candidate), so a plain hash map is exact here.
 #[inline]
 pub(crate) fn grid_key(gx: f64, gy: f64) -> i32 {
-    (fmg_js::to_int32(gx + 2048.0).wrapping_shl(13)) ^ fmg_js::to_int32(gy + 2048.0)
+    (((gx + 2048.0) as i64 as i32).wrapping_shl(13)) ^ ((gy + 2048.0) as i64 as i32)
 }
 
 #[derive(Clone, Copy, Debug)]

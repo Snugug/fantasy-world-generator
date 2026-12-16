@@ -23,7 +23,7 @@ pub fn rad_to_deg(rad: f64) -> f64 {
 }
 
 pub fn clamp_lat(lat: f64) -> f64 {
-    fmg_js::max(-MAX_MERCATOR_LAT, fmg_js::min(MAX_MERCATOR_LAT, lat))
+    f64::max(-MAX_MERCATOR_LAT, f64::min(MAX_MERCATOR_LAT, lat))
 }
 
 /// `haversineMeters(lon1, lat1, lon2, lat2, radiusMeters = EARTH_RADIUS_METERS)`.
@@ -36,13 +36,13 @@ pub fn haversine_meters(lon1: f64, lat1: f64, lon2: f64, lat2: f64, radius_meter
     let sin_lat = sin(d_lat / 2.0);
     let sin_lon = sin(d_lon / 2.0);
     let h = sin_lat * sin_lat + cos(r_lat1) * cos(r_lat2) * sin_lon * sin_lon;
-    2.0 * radius_meters * asin(fmg_js::min(1.0, h.sqrt()))
+    2.0 * radius_meters * asin(f64::min(1.0, h.sqrt()))
 }
 
 /// `offsetLonLatMeters(lon, lat, eastMeters, northMeters, radiusMeters = EARTH_RADIUS_METERS)`.
 pub fn offset_lon_lat_meters(lon: f64, lat: f64, east_meters: f64, north_meters: f64, radius_meters: f64) -> [f64; 2] {
     let d_lat = rad_to_deg(north_meters / radius_meters);
-    let cos_lat = fmg_js::max(1e-6, libm::cos(deg_to_rad(lat)));
+    let cos_lat = f64::max(1e-6, libm::cos(deg_to_rad(lat)));
     let d_lon = rad_to_deg(east_meters / (radius_meters * cos_lat));
     [lon + d_lon, clamp_lat(lat + d_lat)]
 }

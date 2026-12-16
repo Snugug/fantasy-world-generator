@@ -5,7 +5,7 @@ use super::station_layout::{StationDir, StationTrack, StationTrackRole, AB};
 use crate::core::{RailEraParams, StationCall};
 use crate::gen::city::geom_helpers::Pt;
 use libm::hypot;
-use fmg_js::{max, min};
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A start of `routeTrain`: a run of points on a track, travelled in their order.
@@ -62,7 +62,7 @@ pub fn route_train(
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
             let len2 = dx * dx + dy * dy;
-            let t = if len2 > 0.0 { max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) } else { 0.0 };
+            let t = if len2 > 0.0 { f64::max(0.0, f64::min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) } else { 0.0 };
             let dist = hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
             if dist < best.1 {
                 best = (cum[ti][i] + t * len2.sqrt(), dist);
@@ -79,16 +79,16 @@ pub fn route_train(
             i += 1;
         }
         let seg = c[i + 1] - c[i];
-        let t = if seg > 0.0 { max(0.0, min(1.0, (pos - c[i]) / seg)) } else { 0.0 };
+        let t = if seg > 0.0 { f64::max(0.0, f64::min(1.0, (pos - c[i]) / seg)) } else { 0.0 };
         [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t]
     };
     // The track's unit tangent at pos, the way its points run.
     let tangent = |ti: usize, pos: f64| -> Pt {
         let len = len_of(ti);
-        let a = point_at(ti, max(0.0, min(len, pos - 1.0)));
-        let b = point_at(ti, max(0.0, min(len, pos + 1.0)));
+        let a = point_at(ti, f64::max(0.0, f64::min(len, pos - 1.0)));
+        let b = point_at(ti, f64::max(0.0, f64::min(len, pos + 1.0)));
         let lh = hypot(b[0] - a[0], b[1] - a[1]);
-        let l = if fmg_js::truthy(lh) { lh } else { 1.0 };
+        let l = if crate::truthy(lh) { lh } else { 1.0 };
         [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
     };
     // Nodes: (track, pos), keyed by `${track}|${pos.toFixed(2)}`.
@@ -141,8 +141,8 @@ pub fn route_train(
         let h = if p1 >= p0 { 1.0 } else { -1.0 };
         node(&mut nodes, st.track, p0);
         node(&mut nodes, st.track, p1);
-        let lo = min(p0, p1);
-        let hi = max(p0, p1);
+        let lo = f64::min(p0, p1);
+        let hi = f64::max(p0, p1);
         for (k, n) in nodes.iter().enumerate() {
             let at = if st.at_start { (n.1 - p0).abs() <= 1e-6 } else { n.1 >= lo - 1e-6 && n.1 <= hi + 1e-6 };
             if n.0 == st.track && at {
@@ -217,7 +217,7 @@ pub fn route_train(
         let on_path = |pts: &[Pt]| -> bool {
             let p0 = project(n_track, pts[0]).0;
             let p1 = project(n_track, pts[pts.len() - 1]).0;
-            n_pos >= min(p0, p1) - 1e-6 && n_pos <= max(p0, p1) + 1e-6 && (if p1 >= p0 { 1.0 } else { -1.0 }) == h
+            n_pos >= f64::min(p0, p1) - 1e-6 && n_pos <= f64::max(p0, p1) + 1e-6 && (if p1 >= p0 { 1.0 } else { -1.0 }) == h
         };
         goal(&TrainState { track: n_track, heading: h, at_far_end: far_end && !beyond, engine_ahead: e == 1, on_path: &on_path })
             && !ks.is_empty()
@@ -297,8 +297,8 @@ pub fn route_train(
         }
         let pts = &tracks[a.0].pts;
         let c = &cum[a.0];
-        let lo = min(a.1, b.1);
-        let hi = max(a.1, b.1);
+        let lo = f64::min(a.1, b.1);
+        let hi = f64::max(a.1, b.1);
         let mut seg: Vec<Pt> = vec![point_at(a.0, lo)];
         for j in 0..pts.len() {
             if c[j] > lo && c[j] < hi {

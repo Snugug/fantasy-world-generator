@@ -141,7 +141,7 @@ pub fn ring_bbox(pts: &[Pt]) -> [f64; 4] {
 /// `b[0] - a[0] || 1e-9`.
 #[inline]
 fn or_eps(d: f64) -> f64 {
-    if fmg_js::truthy(d) {
+    if crate::truthy(d) {
         d
     } else {
         1e-9

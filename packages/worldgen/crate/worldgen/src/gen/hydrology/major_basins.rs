@@ -8,7 +8,6 @@ use super::major_basins_relief::{compute_micro_relief_fields, MicroReliefFields}
 use crate::core::{create_prng, derive_seed, Prng, Waterbody, WaterbodyKind, WorldState, PIN_ELEVATION};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::noise::create_noise_2d;
-use fmg_js::round;
 
 #[derive(Clone, Debug)]
 pub struct BasinComponent {
@@ -111,7 +110,7 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
         }
 
         if min_interior_cell >= 0 && min_interior_elev + 250.0 < min_boundary_elev {
-            let target_sink_count = clamp(round(n as f64 * 0.0085), 6.0, 280.0) as usize;
+            let target_sink_count = clamp((n as f64 * 0.0085).round(), 6.0, 280.0) as usize;
             let mut sink_heap = MinHeap::new();
             let mut sink_seen = vec![0u8; n];
             let mic = min_interior_cell as usize;

@@ -39,7 +39,7 @@ pub fn find_ro(parent: &FxHashMap<u32, u32>, x: u32) -> u32 {
 fn min_of(xs: impl Iterator<Item = f64>) -> f64 {
     let mut m = f64::INFINITY;
     for x in xs {
-        m = fmg_js::min(m, x);
+        m = f64::min(m, x);
     }
     m
 }
@@ -57,7 +57,7 @@ impl<'a> Plan<'a> {
     fn sort_by_dist_from(&self, list: &mut [&'a Settlement], c: &Settlement) {
         list.sort_by(|x, y| crate::ord({
             let d = self.world.dist(x, c) - self.world.dist(y, c);
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 d
             } else {
                 x.id as f64 - y.id as f64
@@ -149,7 +149,7 @@ impl<'a> Plan<'a> {
                         let near_q = |x: &Settlement| min_of(piece_q.iter().map(|b| world.dist(x, b)));
                         piece_p.sort_by(|x, y| crate::ord({
                             let d = near_q(x) - near_q(y);
-                            if fmg_js::truthy(d) {
+                            if crate::truthy(d) {
                                 d
                             } else {
                                 x.id as f64 - y.id as f64

@@ -140,7 +140,7 @@ impl StreetNetworkState {
             let len = libm::hypot(dx, dy).max(1.0);
             let ux = dx / len;
             let uy = dy / len;
-            let conn_w = fmg_js::max(self.profile.secondary_width_m, fmg_js::min(self.profile.arterial_width_m, bw * 0.85));
+            let conn_w = f64::max(self.profile.secondary_width_m, f64::min(self.profile.arterial_width_m, bw * 0.85));
 
             let mut bridge_conns: Vec<(Vec<Pt>, f64)> = Vec::new();
             let mut both_ends_ok = true;

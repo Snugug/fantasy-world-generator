@@ -167,7 +167,7 @@ impl PlanLegs {
         for &k in buckets_read {
             let sig = g.bucket_sig[k as usize];
             a = a.wrapping_add(mix_bits((k as i32) ^ 0x40000000, sig));
-            b ^= mix_bits(sig, fmg_js::to_int32(k as f64 + 461845907.0));
+            b ^= mix_bits(sig, (k as f64 + 461845907.0) as i64 as i32);
         }
         self.leg_sig_a = a;
         self.leg_sig_b = b;

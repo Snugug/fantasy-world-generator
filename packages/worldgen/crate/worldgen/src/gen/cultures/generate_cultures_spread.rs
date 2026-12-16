@@ -10,7 +10,7 @@ use super::resolve_settlement_architecture::{
 };
 use crate::core::{is_living_culture, AdministrativeTier, RouteMedium, WorldState};
 use crate::gen::settlement_graph::build_settlement_graph;
-use fmg_js::{max, min, JsMap, JsSet};
+use fmg_js::{JsMap, JsSet};
 
 /// `generateCulturesSpread` (Phase B, Stage 5): Phase 1 pre-industrial `Settlement.cultureShares`,
 /// living culture shares projected onto `WorldCells`, and `Settlement.architecture` palimpsests.
@@ -60,7 +60,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
         } else {
             first_living_id
         };
-        base_living_cid[i] = fmg_js::to_uint16(v as f64);
+        base_living_cid[i] = (v as f64) as i64 as u16;
         is_harbor[i] = if has_adjacent_ocean_cell(state, s) { 1 } else { 0 };
     }
 
@@ -118,11 +118,11 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
                 continue;
             }
 
-            let trade_factor = min(1.0, max(0.0, edge.trade));
+            let trade_factor = f64::min(1.0, f64::max(0.0, edge.trade));
             let raw_contact = libm::exp(-edge.base_cost / 440.0)
                 * (0.35 + 0.65 * trade_factor)
-                * (max(100.0, nb.population) / max(600.0, s.population)).sqrt();
-            let mut contact = min(0.38, max(0.0, raw_contact));
+                * (f64::max(100.0, nb.population) / f64::max(600.0, s.population)).sqrt();
+            let mut contact = f64::min(0.38, f64::max(0.0, raw_contact));
             if edge.medium.is(RouteMedium::Sea) || edge.medium.is(RouteMedium::River) || is_harbor[i] == 1 {
                 contact *= 1.4;
             }
@@ -148,11 +148,11 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
                         continue;
                     }
                     let total_cost = e1.base_cost + e2.base_cost;
-                    let trade_factor = min(1.0, max(0.0, min(e1.trade, e2.trade)));
+                    let trade_factor = f64::min(1.0, f64::max(0.0, f64::min(e1.trade, e2.trade)));
                     let raw_contact = libm::exp(-total_cost / 440.0)
                         * (0.35 + 0.65 * trade_factor)
-                        * (max(100.0, nb2.population) / max(600.0, s.population)).sqrt();
-                    let mut contact = min(0.38, max(0.0, raw_contact)) * 0.35;
+                        * (f64::max(100.0, nb2.population) / f64::max(600.0, s.population)).sqrt();
+                    let mut contact = f64::min(0.38, f64::max(0.0, raw_contact)) * 0.35;
                     if e1.medium.is(RouteMedium::Sea) || e2.medium.is(RouteMedium::Sea) {
                         contact *= 1.3;
                     }

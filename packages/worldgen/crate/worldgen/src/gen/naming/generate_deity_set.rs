@@ -90,7 +90,7 @@ pub fn generate_deity_set(base: &Namebase, form: ReligionForm, rng: &mut Prng, c
             let epithet = *rng.pick(PANTHEISM_EPITHETS);
             let mut out =
                 vec![deity("deity-1".into(), name, SacredFigureKind::Spirit, epithet, supreme_spec.sphere, DeityRank::Supreme)];
-            let lesser_count = fmg_js::min(pool.len() as f64 - 1.0, rng.int(2.0, 3.0));
+            let lesser_count = f64::min(pool.len() as f64 - 1.0, rng.int(2.0, 3.0));
             let mut i = 0usize;
             while (i as f64) < lesser_count {
                 let spec = pool[(i + 1) % pool.len()];

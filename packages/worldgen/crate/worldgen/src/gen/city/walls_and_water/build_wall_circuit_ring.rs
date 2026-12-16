@@ -106,8 +106,8 @@ pub fn build_wall_circuit_ring(ctx: &CitySiteContext, profile: &CityStyleProfile
         // Place outer rectangular walls cleanly outside the `EastAsian` / `CardinalWardGrid`
         // perimeter boulevard (`0.72 * base_r` x `0.64 * base_r`) so road clearance never erases them!
         let (w, h) = if radius_scale >= 0.70 {
-            let hw = fmg_js::max(r * 0.94, base_radius_m * 0.72 + 26.0);
-            let hh = fmg_js::max(r * 0.84, base_radius_m * 0.64 + 26.0);
+            let hw = f64::max(r * 0.94, base_radius_m * 0.72 + 26.0);
+            let hh = f64::max(r * 0.84, base_radius_m * 0.64 + 26.0);
             (hw * 2.0, hh * 2.0)
         } else {
             (r * 1.82, r * 1.62)

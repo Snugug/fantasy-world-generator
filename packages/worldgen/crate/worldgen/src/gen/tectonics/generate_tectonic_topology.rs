@@ -7,7 +7,6 @@ use super::sculpt_belt_ranges::tectonic_topology_sculpt_belt_ranges;
 use super::sculpt_free_hill::tectonic_topology_sculpt_free_hill;
 use super::sculpt_pangea::sculpt_pangea_supercontinent;
 use crate::core::{LandmassTemplate as T, TectonicCrustKind};
-use fmg_js::min;
 
 /// Runs the Tectonics-Driven FMG Sculpting Engine for the Wilson-cycle templates.
 pub fn generate_tectonic_topology(args: GenerateTectonicTopologyArgs<'_, '_>) -> [f64; 2] {
@@ -67,8 +66,8 @@ pub fn generate_tectonic_topology(args: GenerateTectonicTopologyArgs<'_, '_>) ->
                 .filter(|&c| {
                     let cu = ctx.cell_u[c] as f64;
                     let cv = ctx.cell_v[c] as f64;
-                    let eu = min(cu, 1.0 - cu);
-                    let ev = min(cv, 1.0 - cv);
+                    let eu = f64::min(cu, 1.0 - cu);
+                    let ev = f64::min(cv, 1.0 - cv);
                     eu > 0.12 && ev > 0.12 && ctx.rift_clear_field.dist[c] as f64 >= regime.rift_clearance * 0.85
                 })
                 .collect();

@@ -7,7 +7,6 @@ use crate::core::WorldState;
 use crate::gen::road_graph::{get_route_spatial_cache, is_ocean_cell, RouteSpatialCache};
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::{get_shared_voronoi_edge, NearestCellIndex, SharedVoronoiEdge};
-use fmg_js::fround;
 
 pub use crate::gen::road_graph::OceanCrossing;
 
@@ -19,10 +18,10 @@ pub fn segment_stays_ocean(state: &WorldState, p0: Point2D, p1: Point2D, hint_ce
 }
 
 fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hint_cell: usize) -> bool {
-    let x0 = fround(p0[0]);
-    let y0 = fround(p0[1]);
-    let x1 = fround(p1[0]);
-    let y1 = fround(p1[1]);
+    let x0 = p0[0] as f32 as f64;
+    let y0 = p0[1] as f32 as f64;
+    let x1 = p1[0] as f32 as f64;
+    let y1 = p1[1] as f32 as f64;
     let mesh = &state.mesh;
     let nearest = NearestCellIndex::new(mesh);
     let spatial = get_route_spatial_cache(state);
@@ -42,8 +41,8 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
         // end and the midpoint, returning false on the first hit: the answer is the OR of pure
         // tests, so they are taken here in the order cheapest first (each end with its probes
         // memoised, as ends recur across segments).
-        let mx = fround((x0 + x1) * 0.5);
-        let my = fround((y0 + y1) * 0.5);
+        let mx = ((x0 + x1) * 0.5) as f32 as f64;
+        let my = ((y0 + y1) * 0.5) as f32 as f64;
         if drawn_land_near(&land_idx, x0, y0)
             || drawn_land_near(&land_idx, x1, y1)
             || is_inside_drawn_landmass(&land_idx, mx, my)
@@ -55,7 +54,7 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
     let dx_s = x1 - x0;
     let dy_s = y1 - y0;
     let span = (dx_s * dx_s + dy_s * dy_s).sqrt();
-    let steps = fmg_js::max(48.0, fmg_js::min(512.0, (span / 0.00075).ceil()));
+    let steps = f64::max(48.0, f64::min(512.0, (span / 0.00075).ceil()));
     let clearance = ocean_clearance_of(state);
     let step_deg = span / steps;
     let mut hint = hint_cell;
@@ -86,8 +85,8 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
                 continue;
             }
         }
-        let lon = fround(lon64);
-        let lat = fround(lat64);
+        let lon = lon64 as f32 as f64;
+        let lat = lat64 as f32 as f64;
         let h = hint as f64;
         if !is_ocean_cell(state, nearest.find(lon, lat, h))
             || !is_ocean_cell(state, nearest.find(lon + eps, lat, h))
@@ -118,8 +117,8 @@ fn drawn_land_near(land_idx: &LandmassPolygonIndex, x: f64, y: f64) -> bool {
 }
 
 pub fn is_point_in_drawn_ocean(state: &WorldState, pt: Point2D, hint_cell: usize) -> bool {
-    let x = fround(pt[0]);
-    let y = fround(pt[1]);
+    let x = pt[0] as f32 as f64;
+    let y = pt[1] as f32 as f64;
     let eps = DRAWN_PROBE_EPS;
     let land_idx = landmass_index_of(state);
     if !land_idx.empty && drawn_land_near(&land_idx, x, y) {
@@ -175,11 +174,11 @@ fn compute_safe_ocean_crossing(state: &WorldState, lo: usize, hi: usize) -> Opti
     for alpha in [0.5, 0.38, 0.62, 0.25, 0.75, 0.15, 0.85, 0.08, 0.92] {
         let ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha;
         let ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha;
-        let blended: Point2D = [fround(ex * 0.72 + (p_lo[0] + p_hi[0]) * 0.5 * 0.28), fround(ey * 0.72 + (p_lo[1] + p_hi[1]) * 0.5 * 0.28)];
+        let blended: Point2D = [((ex * 0.72 + (p_lo[0] + p_hi[0]) * 0.5 * 0.28) as f32 as f64), ((ey * 0.72 + (p_lo[1] + p_hi[1]) * 0.5 * 0.28) as f32 as f64)];
         if segment_stays_ocean(state, p_lo, blended, lo) && segment_stays_ocean(state, blended, p_hi, hi) {
             return Some(OceanCrossing::Point(blended));
         }
-        let raw: Point2D = [fround(ex), fround(ey)];
+        let raw: Point2D = [(ex as f32 as f64), (ey as f32 as f64)];
         if segment_stays_ocean(state, p_lo, raw, lo) && segment_stays_ocean(state, raw, p_hi, hi) {
             return Some(OceanCrossing::Point(raw));
         }
@@ -196,7 +195,7 @@ pub fn pick_safe_harbor_point(state: &WorldState, ocean_cell: usize, edge: Optio
     let Some(edge) = edge else { return center };
     for w_edge in [0.9, 0.78, 0.65, 0.5, 0.35, 0.2] {
         let cand: Point2D =
-            [fround(edge.midpoint[0] * w_edge + center[0] * (1.0 - w_edge)), fround(edge.midpoint[1] * w_edge + center[1] * (1.0 - w_edge))];
+            [((edge.midpoint[0] * w_edge + center[0] * (1.0 - w_edge)) as f32 as f64), ((edge.midpoint[1] * w_edge + center[1] * (1.0 - w_edge)) as f32 as f64)];
         if segment_stays_ocean(state, cand, center, ocean_cell) {
             return cand;
         }

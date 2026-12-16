@@ -33,7 +33,7 @@ impl SiteBuild<'_> {
         let hub = lay.hub;
         self.rail_hub_meters = Some(hub);
         self.rail_deflect_radius_m =
-            fmg_js::min(9_200.0, fmg_js::max(self.base_radius_m * 1.25, libm::hypot(hub[0], hub[1]) * 2.45));
+            f64::min(9_200.0, f64::max(self.base_radius_m * 1.25, libm::hypot(hub[0], hub[1]) * 2.45));
         self.used_hub_positions.push(hub);
         self.station_layout = Some(lay);
     }

@@ -7,7 +7,6 @@ use super::station_layout::{
 };
 use crate::core::{goods_train_length_for, platform_faces, station_building_size, SeparateReason};
 use libm::hypot;
-use fmg_js::{max, min, round};
 
 /// `yardChoice.now`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,13 +59,13 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 let pe = self.plat_end(end);
                 let ext = self.station_loop_ext_at(end);
                 if end == StationEnd::A {
-                    self.zone_a = max(self.zone_a, pe + 8.0 + ext + 8.0);
+                    self.zone_a = f64::max(self.zone_a, pe + 8.0 + ext + 8.0);
                 } else {
-                    self.zone_b = max(self.zone_b, pe + 8.0 + ext + 8.0);
+                    self.zone_b = f64::max(self.zone_b, pe + 8.0 + ext + 8.0);
                 }
             }
         }
-        self.yard_width = self.siding_offset(max(0.0, (self.sidings - 1) as f64) as i64) + 14.0;
+        self.yard_width = self.siding_offset(f64::max(0.0, (self.sidings - 1) as f64) as i64) + 14.0;
         self.yard_choice = None;
         if self.goods_layout == StationGoodsLayout::Yard {
             // Try the far side at each end, then the town side: the first whose yard is dry and off the roads.
@@ -102,7 +101,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                     let pe = self.plat_end(opt.1);
                     let s_far = s_e * (pe + 8.0 + 110.0);
                     let s_back = s_e * (pe - yard_len - 30.0);
-                    wet = !self.rect_dry(min(s_far, s_back), max(s_far, s_back), opt.0 * base, opt.0 * (base + yard_width), 2.0);
+                    wet = !self.rect_dry(f64::min(s_far, s_back), f64::max(s_far, s_back), opt.0 * base, opt.0 * (base + yard_width), 2.0);
                 }
                 if !wet {
                     chosen = opt;
@@ -128,7 +127,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         // Exchange sidings (rule 9c of the plan).
         self.exchange_choice = None;
         self.exchange_fallback = None;
-        self.exchange_n = max(1.0, round(params.exchange_sidings)) as i64;
+        self.exchange_n = f64::max(1.0, params.exchange_sidings.round()) as i64;
         self.exchange_len_m = self.trip_train_m;
         if self.goods_layout == StationGoodsLayout::Depot && self.depot.is_some() {
             self.lay_exchange_choice();
@@ -143,9 +142,9 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             let dbl = if end == StationEnd::A { double_at.a } else { double_at.b };
             fan.fan + (if dbl { 6.0 + xover_len } else { 0.0 }) + 6.0
         };
-        self.throat_a0 = max(self.zone_a + throat_len(&self.fan_a, StationEnd::A), self.lead_reach.a);
+        self.throat_a0 = f64::max(self.zone_a + throat_len(&self.fan_a, StationEnd::A), self.lead_reach.a);
         self.throat_b0 = match self.fan_b.as_ref() {
-            Some(fb) => max(self.zone_b + throat_len(fb, StationEnd::B), self.lead_reach.b),
+            Some(fb) => f64::max(self.zone_b + throat_len(fb, StationEnd::B), self.lead_reach.b),
             None => 0.0,
         };
         // Refuge loops (plan rule 11) beyond the throat at the end trains leave by into the stretch that asks for them.
@@ -216,7 +215,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 while i + 1 < line.len() {
                     let p0 = line[i];
                     let p1 = line[i + 1];
-                    let k = max(1.0, (hypot(p1[0] - p0[0], p1[1] - p0[1]) / 4.0).ceil());
+                    let k = f64::max(1.0, (hypot(p1[0] - p0[0], p1[1] - p0[1]) / 4.0).ceil());
                     let mut q = 0.0;
                     while q <= k {
                         branch_pts.push([p0[0] + ((p1[0] - p0[0]) * q) / k, p0[1] + ((p1[1] - p0[1]) * q) / k]);
@@ -251,7 +250,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                     let y_in = self.extent_on(self.town_side) + 3.0;
                     let y_out = y_in + sz.depth_m + sz.forecourt_depth_m;
                     let ts = self.town_side;
-                    if !self.rect_dry(-sz.length_m / 2.0, sz.length_m / 2.0, min(ts * y_in, ts * y_out), max(ts * y_in, ts * y_out), 1.0) {
+                    if !self.rect_dry(-sz.length_m / 2.0, sz.length_m / 2.0, f64::min(ts * y_in, ts * y_out), f64::max(ts * y_in, ts * y_out), 1.0) {
                         continue;
                     }
                 }
@@ -283,7 +282,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                             let [s0, y0] = curve[i + 1];
                             let [s1, y1] = curve[i];
                             if s_abs >= s0 && s_abs <= s1 {
-                                return (y0 + ((y1 - y0) * (s_abs - s0)) / max(1e-9, s1 - s0)) * side;
+                                return (y0 + ((y1 - y0) * (s_abs - s0)) / f64::max(1e-9, s1 - s0)) * side;
                             }
                             i += 1;
                         }
@@ -296,7 +295,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                     let s_buf_abs: f64;
                     if !outward {
                         // Alongside the platforms.
-                        y_neck = self.extent_on(side) + max(self.side_edge, 1.5) + 0.5;
+                        y_neck = self.extent_on(side) + f64::max(self.side_edge, 1.5) + 0.5;
                         let last_s = match own_toe {
                             Some(t) => zone_here + t.toe - 4.0,
                             None => self.natural_throat(end) - 4.0,
@@ -341,7 +340,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                             0.0
                         };
                         let lr = if end == StationEnd::A { self.lead_reach.a } else { self.lead_reach.b };
-                        let within = max(self.natural_throat(end), lr) + refuge_ext_m;
+                        let within = f64::max(self.natural_throat(end), lr) + refuge_ext_m;
                         if s_buf_abs + 4.0 > within && !lengthen {
                             continue;
                         }
@@ -352,12 +351,12 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                     let lc = diverge_length(dc, n_turn);
                     let s_toe = s_e * s_toe_abs;
                     let s_buf = s_e * s_buf_abs;
-                    let s0 = min(s_buf, s_toe);
-                    let s1 = max(s_buf, s_toe);
+                    let s0 = f64::min(s_buf, s_toe);
+                    let s1 = f64::max(s_buf, s_toe);
                     let y_in = side * (y_outer + TRACK_HALF_WIDTH_M);
                     let y_far = side * (y_neck + ex_width + TRACK_HALF_WIDTH_M + 2.0);
-                    let y0 = min(y_in, y_far);
-                    let y1 = max(y_in, y_far);
+                    let y0 = f64::min(y_in, y_far);
+                    let y1 = f64::max(y_in, y_far);
                     if branch_pts
                         .iter()
                         .any(|&[ps, py]| ps > s0 - 6.0 && ps < s1 + 6.0 && py > y0 - 6.0 && py < y1 + 6.0 && py.abs() > y_outer.abs() + 1.0)
@@ -365,7 +364,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                         continue;
                     }
                     // Dry with the bank kept clear as for the whole station.
-                    if !self.rect_dry(s0, s1, min(y_in, y_far), max(y_in, y_far), STATION_BANK_CLEARANCE_M + TRACK_HALF_WIDTH_M) {
+                    if !self.rect_dry(s0, s1, f64::min(y_in, y_far), f64::max(y_in, y_far), STATION_BANK_CLEARANCE_M + TRACK_HALF_WIDTH_M) {
                         continue;
                     }
                     // Off the plaza.
@@ -373,8 +372,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                         let mut on_plaza = false;
                         let mut sa = s0;
                         while sa <= s1 + 1e-9 && !on_plaza {
-                            let mut yy = min(y_in, y_far);
-                            while yy <= max(y_in, y_far) + 1e-9 && !on_plaza {
+                            let mut yy = f64::min(y_in, y_far);
+                            while yy <= f64::max(y_in, y_far) + 1e-9 && !on_plaza {
                                 let w = self.to_world(sa, yy);
                                 on_plaza = kc(w[0], w[1], TRACK_HALF_WIDTH_M);
                                 yy += 4.0;
@@ -392,8 +391,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                     });
                     if lengthen_to > 0.0 {
                         match end {
-                            StationEnd::A => self.lead_reach.a = max(self.lead_reach.a, lengthen_to),
-                            StationEnd::B => self.lead_reach.b = max(self.lead_reach.b, lengthen_to),
+                            StationEnd::A => self.lead_reach.a = f64::max(self.lead_reach.a, lengthen_to),
+                            StationEnd::B => self.lead_reach.b = f64::max(self.lead_reach.b, lengthen_to),
                         }
                     }
                 }

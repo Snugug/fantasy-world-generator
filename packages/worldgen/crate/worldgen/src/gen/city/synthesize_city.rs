@@ -123,7 +123,7 @@ pub fn synthesize_settlement_geometry_upto(
         enforce_outer_sprawl_outside_walls(&ctx, &walls_water, &mut ward_part);
     }
 
-    let mut occupancy = CircleOccupancyGrid::new(fmg_js::max(24.0, profile.block_size_m * 0.5));
+    let mut occupancy = CircleOccupancyGrid::new(f64::max(24.0, profile.block_size_m * 0.5));
     let landmarks = if upto >= CityStage::Landmarks {
         place_city_landmarks(&ctx, profile, &ward_part, &streets, &walls_water, &mut occupancy, &mut landmark_rng)
     } else {

@@ -14,7 +14,6 @@ use crate::core::{
 };
 use crate::gen::architectural_styles::get_architectural_style_spec;
 use crate::gen::settlement_commerce::{commercial_grants, settlement_prosperity, settlement_trade_flux, CommercialGrants};
-use fmg_js as js;
 use fmg_js::JsObject;
 
 /// `{ id, domain, kind, scale, distribution, fortified, [tag,] pinned: false }`: `tag` is `None` when
@@ -138,7 +137,7 @@ pub fn settlement_ontologies_add_ward_wall_topology(
         })
         + rng.next() * 0.15
         + style_spec.inequality_modifier;
-    let inequality = js::min(0.92, js::max(0.08, raw_inequality));
+    let inequality = f64::min(0.92, f64::max(0.08, raw_inequality));
     let scale_band = resolve_settlement_scale_band(s.population, s.administrative_tier);
     let wall_style_for_topology = if arch.layering_mode == ArchitectureLayeringMode::ReoccupiedRuin
         || arch.layering_mode == ArchitectureLayeringMode::ConquestOverlay
@@ -187,7 +186,7 @@ pub fn settlement_ontologies_add_ward_wall_topology(
     let raw_affluent = 0.08 + prosperity * 0.14 * (1.0 - inequality * 0.4);
     let raw_destitute = 0.05 + inequality * 0.24;
     let raw_poor = 0.28 + inequality * 0.18;
-    let raw_modest = js::max(0.12, 1.0 - (raw_elite + raw_affluent + raw_destitute + raw_poor));
+    let raw_modest = f64::max(0.12, 1.0 - (raw_elite + raw_affluent + raw_destitute + raw_poor));
     let share_sum = raw_destitute + raw_poor + raw_modest + raw_affluent + raw_elite;
     let mut wealth_shares: JsObject<f64> = JsObject::new();
     wealth_shares.insert("destitute", raw_destitute / share_sum);
@@ -335,7 +334,7 @@ pub fn settlement_ontologies_add_ward_wall_topology(
     }
     sorted_faiths.sort_by(|a, b| crate::ord({
         let d = b.1 - a.1;
-        if js::truthy(d) {
+        if crate::truthy(d) {
             d
         } else {
             state.religions[a.0].id as f64 - state.religions[b.0].id as f64

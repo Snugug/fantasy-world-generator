@@ -37,12 +37,12 @@ impl SiteBuild<'_> {
                 pref,
                 &[0.33, 0.50, 0.65, 0.28],
                 840.0,
-                fmg_js::max(150.0, fmg_js::min(480.0, self.base_radius_m * 0.24)),
+                f64::max(150.0, f64::min(480.0, self.base_radius_m * 0.24)),
                 34.0,
             );
             teleport_hub_meters = Some(hub);
             teleport_deflect_radius_m =
-                fmg_js::min(9_200.0, fmg_js::max(self.base_radius_m * 1.25, libm::hypot(hub[0], hub[1]) * 2.45));
+                f64::min(9_200.0, f64::max(self.base_radius_m * 1.25, libm::hypot(hub[0], hub[1]) * 2.45));
             self.used_hub_positions.push(hub);
         }
         let lay = self.station_layout.as_ref();

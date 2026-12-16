@@ -146,7 +146,7 @@ pub fn find_mesh_path(
             let tentative_g = cur_g + step_cost;
             let best_nb_g = if stamp[nb] == gen { g_score[nb] } else { f64::INFINITY };
             if tentative_g < best_nb_g {
-                let cos_upper = libm::cos(fmg_js::min(89.9, fmg_js::max(nb_lat.abs(), goal_lat.abs())) * DEG_TO_RAD);
+                let cos_upper = libm::cos(f64::min(89.9, f64::max(nb_lat.abs(), goal_lat.abs())) * DEG_TO_RAD);
                 let dx_h = (nb_lon - goal_lon) * cos_upper;
                 let dy_h = nb_lat - goal_lat;
                 let h = (dx_h * dx_h + dy_h * dy_h).sqrt() * heuristic_factor;

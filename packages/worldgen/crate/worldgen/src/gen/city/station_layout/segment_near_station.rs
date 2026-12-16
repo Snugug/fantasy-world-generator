@@ -13,7 +13,7 @@ pub fn footprint_outline_samples(segs: &[FootprintSeg], step_m: f64) -> Vec<f64>
         let uy = if len > 1e-9 { (by - ay) / len } else { 0.0 };
         let nx = -uy;
         let ny = ux;
-        let k = fmg_js::max(1.0, (len / step_m).ceil());
+        let k = f64::max(1.0, (len / step_m).ceil());
         let mut i = 0.0;
         while i <= k {
             let x = ax + ((bx - ax) * i) / k;

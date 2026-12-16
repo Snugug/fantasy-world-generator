@@ -60,7 +60,7 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
                 for q in start..=e {
                     run_km += km(cells[q], cells[q + 1]);
                 }
-                let alt_limit = fmg_js::max_n(&[REDUNDANT_DETOUR_RATIO * run_km, small_loop_km - run_km, 0.0]);
+                let alt_limit = [REDUNDANT_DETOUR_RATIO * run_km, small_loop_km - run_km, 0.0].iter().copied().fold(f64::NEG_INFINITY, f64::max);
                 let limit = alt_limit * (1.0 + 1e-12);
                 if !(limit > 0.0) || from == to {
                     return false;

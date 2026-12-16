@@ -38,7 +38,7 @@ pub fn road_edge_key(u: usize, v: usize) -> RoadEdgeKey {
 /// `a || b` on numbers (a comparator chain).
 #[inline]
 pub(crate) fn or_num(a: f64, b: impl FnOnce() -> f64) -> f64 {
-    if fmg_js::truthy(a) {
+    if crate::truthy(a) {
         a
     } else {
         b()
@@ -47,17 +47,17 @@ pub(crate) fn or_num(a: f64, b: impl FnOnce() -> f64) -> f64 {
 
 #[allow(clippy::too_many_arguments)]
 pub fn segments_properly_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> bool {
-    let min_abx = fmg_js::min(ax, bx);
-    let max_abx = fmg_js::max(ax, bx);
-    let min_cdx = fmg_js::min(cx, dx);
-    let max_cdx = fmg_js::max(cx, dx);
+    let min_abx = f64::min(ax, bx);
+    let max_abx = f64::max(ax, bx);
+    let min_cdx = f64::min(cx, dx);
+    let max_cdx = f64::max(cx, dx);
     if max_abx < min_cdx || max_cdx < min_abx {
         return false;
     }
-    let min_aby = fmg_js::min(ay, by);
-    let max_aby = fmg_js::max(ay, by);
-    let min_cdy = fmg_js::min(cy, dy);
-    let max_cdy = fmg_js::max(cy, dy);
+    let min_aby = f64::min(ay, by);
+    let max_aby = f64::max(ay, by);
+    let min_cdy = f64::min(cy, dy);
+    let max_cdy = f64::max(cy, dy);
     if max_aby < min_cdy || max_cdy < min_aby {
         return false;
     }
@@ -121,7 +121,7 @@ pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_
     for n in nodes {
         lat_sum += n.lat;
     }
-    let cos_lat = fmg_js::max(0.15, libm::cos((lat_sum / count as f64) * DEG_TO_RAD));
+    let cos_lat = f64::max(0.15, libm::cos((lat_sum / count as f64) * DEG_TO_RAD));
 
     let del = Delaunay::from(nodes, |s| s.lon * cos_lat, |s| s.lat);
     let pair_key = |i: usize, j: usize| if i < j { (i, j) } else { (j, i) };
@@ -245,8 +245,8 @@ impl PlanarRoadGraphState {
         let bounds = &state.meta.bounds;
         let [nx0, ny0] = lon_lat_to_mercator_normalized(bounds.min_lon, bounds.min_lat);
         let [nx1, ny1] = lon_lat_to_mercator_normalized(bounds.max_lon, bounds.max_lat);
-        let span_x = fmg_js::max(1e-6, (nx1 - nx0).abs());
-        let span_y = fmg_js::max(1e-6, (ny1 - ny0).abs());
+        let span_x = f64::max(1e-6, (nx1 - nx0).abs());
+        let span_y = f64::max(1e-6, (ny1 - ny0).abs());
         let n = state.mesh.cell_count as usize;
         PlanarRoadGraphState {
             edges: JsSet::default(),
@@ -257,8 +257,8 @@ impl PlanarRoadGraphState {
             node_neighbor_dists: JsMap::default(),
             segments: Vec::new(),
             seg_buckets: vec![Vec::new(); ROAD_GRID_SIZE * ROAD_GRID_SIZE],
-            min_nx: fmg_js::min(nx0, nx1),
-            min_ny: fmg_js::min(ny0, ny1),
+            min_nx: f64::min(nx0, nx1),
+            min_ny: f64::min(ny0, ny1),
             inv_span_nx: ROAD_GRID_SIZE as f64 / span_x,
             inv_span_ny: ROAD_GRID_SIZE as f64 / span_y,
             seg_seen_tick: RefCell::new(vec![0; 256]),

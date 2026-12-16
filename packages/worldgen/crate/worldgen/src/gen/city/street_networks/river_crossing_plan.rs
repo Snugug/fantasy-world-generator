@@ -26,7 +26,7 @@ pub fn max_bridge_span_for(_scale: SettlementScaleBand, tier: CityStreetTier) ->
 }
 
 pub fn min_bridge_spacing(span_m: f64) -> f64 {
-    fmg_js::max(240.0, span_m * 2.2)
+    f64::max(240.0, span_m * 2.2)
 }
 
 /// Checks oriented-deck non-intersection between two bridge spans `(a0, a1, wa)` and `(b0, b1, wb)`
@@ -156,7 +156,7 @@ impl StreetNetworkState {
         }
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-        let bw = fmg_js::max(12.0, self.profile.arterial_width_m * 1.25);
+        let bw = f64::max(12.0, self.profile.arterial_width_m * 1.25);
         for &(abut, enforce_sp) in &[(4.5_f64, true), (2.5, true), (2.5, false)] {
             for &(_, pa, pb, span) in &candidates {
                 if self.emitted_bridges.len() >= min_required {

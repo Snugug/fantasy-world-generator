@@ -6,7 +6,7 @@ use crate::core::{
 };
 use crate::gen::vendor::d3_delaunay::Delaunay;
 use fmg_js::jsb::Typed;
-use fmg_js::{max, min, round, JsMap};
+use fmg_js::JsMap;
 
 /// `rotateSheetUvCw(u, v, rot)`.
 pub fn rotate_sheet_uv_cw(u: f64, v: f64, rot: u8) -> [f64; 2] {
@@ -74,9 +74,9 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
     let r = get_format_landscape_ratio(format_id_of(meta));
 
     // Uniform jittered grid in canonical landscape sheet space [0, R] x [0, 1]
-    let target = max(400.0, round(meta.params.target_cell_count as f64));
-    let ny_count = max(16.0, round((target / r).sqrt()));
-    let nx_count = max(16.0, round(target / ny_count));
+    let target = f64::max(400.0, (meta.params.target_cell_count as f64).round());
+    let ny_count = f64::max(16.0, ((target / r).sqrt()).round());
+    let nx_count = f64::max(16.0, (target / ny_count).round());
     let step_x = r / nx_count;
     let step_y = 1.0 / ny_count;
 
@@ -209,13 +209,13 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
         if let Some(poly) = voronoi.cell_polygon(c) {
             let ring_len = poly.len() - 1;
             for p in poly.iter().take(ring_len) {
-                let u = max(0.0, min(1.0, p[0] * inv_r));
-                let v = max(0.0, min(1.0, p[1]));
+                let u = f64::max(0.0, f64::min(1.0, p[0] * inv_r));
+                let v = f64::max(0.0, f64::min(1.0, p[1]));
                 if u <= 1e-5 || u >= 1.0 - 1e-5 || v <= 1e-5 || v >= 1.0 - 1e-5 {
                     cell_boundary_flags[c] = 1;
                 }
-                let qx = round(u * quant_scale) as i64;
-                let qy = round(v * quant_scale) as i64;
+                let qx = (u * quant_scale).round() as i64;
+                let qy = (v * quant_scale).round() as i64;
                 let key = qx * key_stride + qy;
                 let vid = match vertex_key_map.get(&key) {
                     Some(&vid) => vid,

@@ -55,7 +55,7 @@ pub fn compute_settlement_trade_contexts(state: &WorldState) -> JsMap<u32, Settl
             continue;
         }
         let len = r.length_meters.unwrap_or_else(|| polyline_length_meters(&r.coordinates, state.meta.planet_radius_meters));
-        let weight = fmg_js::max(0.0, r.traffic.trade) * len;
+        let weight = f64::max(0.0, r.traffic.trade) * len;
         let crosses = is_land
             && polity_of.get(&(r.from_settlement_id as i64)) != polity_of.get(&(r.to_settlement_id as i64));
         for id in [r.from_settlement_id as i64, r.to_settlement_id as i64] {
@@ -124,7 +124,7 @@ pub fn throughput_per_head(s: &Settlement) -> f64 {
 pub fn settlement_prosperity(s: &Settlement) -> f64 {
     let base = prosperity_from_income(&s.economy.production, s.economy.trade_throughput, s.population);
     let bonus = if s.administrative_tier == AdministrativeTier::Capital { CAPITAL_PROSPERITY_BONUS } else { 0.0 };
-    fmg_js::min(SETTLEMENT_PROSPERITY_MAX, fmg_js::max(SETTLEMENT_PROSPERITY_MIN, base + bonus))
+    f64::min(SETTLEMENT_PROSPERITY_MAX, f64::max(SETTLEMENT_PROSPERITY_MIN, base + bonus))
 }
 
 /// `{ landTrade, seaTrade }`.

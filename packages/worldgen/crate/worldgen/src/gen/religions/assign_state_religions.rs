@@ -84,7 +84,7 @@ pub fn assign_state_religions(state: &mut WorldState, religions: &[Religion], gr
             {
                 continue;
             }
-            let dist_km = fmg_js::max(10.0, haversine_meters(cap.lon, cap.lat, hearth.lon, hearth.lat, radius) / 1000.0);
+            let dist_km = f64::max(10.0, haversine_meters(cap.lon, cap.lat, hearth.lon, hearth.lat, radius) / 1000.0);
             let mut score = 400.0 / (dist_km + 80.0);
             if hearth.polity_id == p.id {
                 score += 2.2;
@@ -120,7 +120,7 @@ pub fn assign_state_religions(state: &mut WorldState, religions: &[Religion], gr
                 }
             }
             if let Some(&h) = graph.idx_by_id.get(&hearth.id) {
-                score += fmg_js::min(0.3, graph.adj.get(h).map_or(0, |a| a.len()) as f64 * 0.05);
+                score += f64::min(0.3, graph.adj.get(h).map_or(0, |a| a.len()) as f64 * 0.05);
             }
 
             if score > best_score {
@@ -190,7 +190,7 @@ pub fn assign_co_official_religions(state: &mut WorldState, religions: &[Religio
             if s.polity_id != p.id {
                 continue;
             }
-            let pop = fmg_js::max(1.0, s.population);
+            let pop = f64::max(1.0, s.population);
             total_pop += pop;
             let sh = pass_shares.get(i).unwrap_or(&empty);
             for (k, &v) in sh.iter() {

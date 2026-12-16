@@ -7,7 +7,7 @@ use super::station_layout::{
 };
 use crate::core::{engine_length_for, goods_train_length_for, trip_train_length_for, GoodsKind};
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::{max, min};
+
 use rustc_hash::FxHashMap;
 
 /// `EndFan.toe`'s value.
@@ -172,10 +172,10 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
     pub fn extent_on(&self, side: f64) -> f64 {
         let mut e = 0.0;
         for ln in &self.lanes {
-            e = fmg_js::max_n(&[e, (ln.y - TRACK_HALF_WIDTH_M) * side, (ln.y + TRACK_HALF_WIDTH_M) * side]);
+            e = [e, (ln.y - TRACK_HALF_WIDTH_M) * side, (ln.y + TRACK_HALF_WIDTH_M) * side].iter().copied().fold(f64::NEG_INFINITY, f64::max);
         }
         for bx in &self.boxes {
-            e = fmg_js::max_n(&[e, bx.y0 * side, bx.y1 * side]);
+            e = [e, bx.y0 * side, bx.y1 * side].iter().copied().fold(f64::NEG_INFINITY, f64::max);
         }
         e
     }
@@ -188,8 +188,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
 
     /// Whether a rectangle in station coordinates is on dry land (sampled every 12 m, edges and inside).
     pub fn rect_dry(&self, s0: f64, s1: f64, y0: f64, y1: f64, margin: f64) -> bool {
-        let ns = max(1.0, ((s1 - s0).abs() / 12.0).ceil());
-        let ny = max(1.0, ((y1 - y0).abs() / 12.0).ceil());
+        let ns = f64::max(1.0, ((s1 - s0).abs() / 12.0).ceil());
+        let ny = f64::max(1.0, ((y1 - y0).abs() / 12.0).ceil());
         let mut i = 0.0;
         while i <= ns {
             let mut j = 0.0;
@@ -222,7 +222,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
     /// Part of `layoutStationOnce`: `toWorld`, `rects`, `addTrack`, `EndFan`, `fanAt`, `leadReach` and what goes with them.
     pub fn fan_at_part(&mut self) {
         let params = self.params;
-        self.yard_len = max(60.0, self.len_l);
+        self.yard_len = f64::max(60.0, self.len_l);
         // A separate goods station: a freight branch from the station to a depot (rule 9 of the plan).
         self.goods_layout = match self.goods.kind {
             GoodsKind::None => StationGoodsLayout::None,
@@ -230,7 +230,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             GoodsKind::Separate => StationGoodsLayout::Depot,
         };
         self.goods_fallback = None;
-        self.sidings = min(self.goods.sidings, MAX_DRAWN_SIDINGS as f64) as i64;
+        self.sidings = f64::min(self.goods.sidings, MAX_DRAWN_SIDINGS as f64) as i64;
         // Run-round loops for goods trains (plan rules 6 and 9c).
         self.goods_train_m = goods_train_length_for(&params);
         self.loop_ramp_m = diverge_length(self.d, self.n_turn);
@@ -249,6 +249,6 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         };
         self.engine_room_m = engine_length_for(&params) + params.platform_margin_m;
         self.depot_yard_len =
-            max(self.yard_len, self.trip_train_m + 2.0 * self.engine_room_m + 4.0 - self.depot_fan_len - 2.0);
+            f64::max(self.yard_len, self.trip_train_m + 2.0 * self.engine_room_m + 4.0 - self.depot_fan_len - 2.0);
     }
 }

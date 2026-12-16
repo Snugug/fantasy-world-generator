@@ -198,8 +198,8 @@ pub fn inspect_cell_neighborhood(state: &WorldState, c: usize) -> CellNeighborho
         } else {
             land_neighbors += 1;
         }
-        let nb_elev = fmg_js::max(0.0, cells.elevation_meters[nb] as f64);
-        max_relief = fmg_js::max(max_relief, (elev - nb_elev).abs());
+        let nb_elev = f64::max(0.0, cells.elevation_meters[nb] as f64);
+        max_relief = f64::max(max_relief, (elev - nb_elev).abs());
     }
     CellNeighborhood { ocean_neighbors, lake_neighbors, land_neighbors, max_relief }
 }

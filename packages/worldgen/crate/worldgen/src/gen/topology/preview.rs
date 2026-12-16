@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 
 
-use fmg_js::to_uint8_clamp;
 
 use super::generate_topology::generate_topology;
 use super::get_blob_power::clamp;
@@ -337,9 +336,9 @@ pub fn render_template_preview_rgba(template: LandmassTemplate, width: u32, heig
                 }
 
                 let o = p * 4;
-                out[o] = to_uint8_clamp(r);
-                out[o + 1] = to_uint8_clamp(g);
-                out[o + 2] = to_uint8_clamp(b);
+                out[o] = r.clamp(0.0, 255.0).round() as u8;
+                out[o + 1] = g.clamp(0.0, 255.0).round() as u8;
+                out[o + 2] = b.clamp(0.0, 255.0).round() as u8;
                 out[o + 3] = 255;
             }
         }

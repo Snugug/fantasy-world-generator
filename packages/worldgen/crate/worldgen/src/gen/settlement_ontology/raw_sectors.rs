@@ -13,7 +13,6 @@ use crate::core::{
     InstitutionScale, PolityRegime, ReligionForm, Settlement, SettlementEconomy, SettlementTerrainFeature,
     UrbanDensity, WallTopology, WardCultureTag, WardLandUse, WealthStratum, WorldState,
 };
-use fmg_js as js;
 use fmg_js::JsObject;
 
 pub fn settlement_ontologies_add_ward_raw_sectors(
@@ -231,7 +230,7 @@ pub fn settlement_ontologies_add_ward_raw_sectors(
                     break 'c b_diff - a_diff;
                 }
                 let d = b.1 - a.1;
-                if js::truthy(d) {
+                if crate::truthy(d) {
                     d
                 } else {
                     a.0 - b.0
@@ -274,15 +273,15 @@ pub fn settlement_ontologies_add_ward_raw_sectors(
     };
     raw_sectors.insert(
         "crop-farming",
-        js::max(0.12, g_score * 0.65 + if commodity.is_some_and(|c| c.is_polity_top_grain) { 0.22 } else { 0.0 }),
+        f64::max(0.12, g_score * 0.65 + if commodity.is_some_and(|c| c.is_polity_top_grain) { 0.22 } else { 0.0 }),
     );
     if commodity.map_or(0.0, |c| c.livestock_score) >= 0.45 || biome == Biome::Savanna || biome == Biome::MediterraneanScrub {
-        raw_sectors.insert("livestock", js::max(0.28, commodity.map_or(0.5, |c| c.livestock_score) * 0.48));
+        raw_sectors.insert("livestock", f64::max(0.28, commodity.map_or(0.5, |c| c.livestock_score) * 0.48));
     }
     if commodity.map_or(0.0, |c| c.timber_score) >= 0.32 || biome_str.contains("forest") {
         raw_sectors.insert(
             "forestry",
-            js::max(
+            f64::max(
                 0.3,
                 commodity.map_or(0.5, |c| c.timber_score) * 0.62
                     + if commodity.is_some_and(|c| c.is_polity_top_timber) { 0.22 } else { 0.0 },
@@ -292,13 +291,13 @@ pub fn settlement_ontologies_add_ward_raw_sectors(
     if commodity.map_or(0.0, |c| c.mining_score) >= 0.36 || wt.elev > 700.0 {
         raw_sectors.insert(
             "mining",
-            js::max(
+            f64::max(
                 0.32,
                 commodity.map_or(0.55, |c| c.mining_score) * 0.65
                     + if commodity.is_some_and(|c| c.is_polity_top_mining) { 0.22 } else { 0.0 },
             ),
         );
-        raw_sectors.insert("metallurgy", js::max(0.22, commodity.map_or(0.5, |c| c.mining_score) * 0.42));
+        raw_sectors.insert("metallurgy", f64::max(0.22, commodity.map_or(0.5, |c| c.mining_score) * 0.42));
     }
     if harbor {
         raw_sectors.insert("fishing", 0.25);
@@ -332,7 +331,7 @@ pub fn settlement_ontologies_add_ward_raw_sectors(
         raw_sectors.insert("garrison", 0.25);
     }
     let total = raw_sectors.values().fold(0.0, |a, &b| a + b);
-    let sector_total = if js::truthy(total) { total } else { 1.0 };
+    let sector_total = if crate::truthy(total) { total } else { 1.0 };
     let mut normalized_sectors: JsObject<f64> = JsObject::new();
     for (k, &v) in raw_sectors.iter() {
         normalized_sectors.insert(&k, crate::round_to(v / sector_total, 4));

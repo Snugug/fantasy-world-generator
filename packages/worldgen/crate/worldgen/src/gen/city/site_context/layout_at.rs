@@ -17,7 +17,7 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
         let state = b.state;
         let hub_now = b.rail_hub_meters.unwrap();
         let hub0: Pt = [hub_now[0], hub_now[1]];
-        let probe_outer = fmg_js::max(b.base_radius_m * 0.85, 1_100.0);
+        let probe_outer = f64::max(b.base_radius_m * 0.85, 1_100.0);
         let mut approaches: Vec<StationApproach> = Vec::new();
         for corr in &b.rail_corridors {
             let mut from_hub_bearing: Option<f64> = None;
@@ -59,7 +59,7 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
                 rail_route_ends.insert(r.id, [r.from_settlement_id as u32, r.to_settlement_id as u32]);
             }
         }
-        let plaza_keep_r = fmg_js::max(16.0, fmg_js::min(84.0, b.base_radius_m * 0.16)) * 1.3 + 20.0;
+        let plaza_keep_r = f64::max(16.0, f64::min(84.0, b.base_radius_m * 0.16)) * 1.3 + 20.0;
         RoadConflictAtState {
             b,
             approaches,
@@ -105,7 +105,7 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
             let qx = ax - wnx * 12.0;
             let qy = ay - wny * 12.0;
             let on_quay_side = |px: f64, py: f64| -> bool {
-                let n = fmg_js::max(1.0, (libm::hypot(px - qx, py - qy) / 10.0).ceil());
+                let n = f64::max(1.0, (libm::hypot(px - qx, py - qy) / 10.0).ceil());
                 let mut k = 0.0;
                 while k < n {
                     let x = px + ((qx - px) * k) / n;

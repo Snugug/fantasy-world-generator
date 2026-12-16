@@ -57,7 +57,7 @@ fn accumulate_pilgrimage_pass(state: &WorldState, graph: &SettlementGraph, route
             }
             for edge in &graph.adj[u] {
                 let v = edge.to_idx;
-                let nd = d + fmg_js::max(1.0, edge.base_cost);
+                let nd = d + f64::max(1.0, edge.base_cost);
                 if nd < dist[v] {
                     dist[v] = nd;
                     parent_node[v] = u as i32;
@@ -80,7 +80,7 @@ fn accumulate_pilgrimage_pass(state: &WorldState, graph: &SettlementGraph, route
             if !d.is_finite() {
                 continue;
             }
-            let demand = fmg_js::max(100.0, s.population).sqrt() * share * patron_boost * libm::exp(-d / 950.0);
+            let demand = f64::max(100.0, s.population).sqrt() * share * patron_boost * libm::exp(-d / 950.0);
             if demand <= 1e-4 {
                 continue;
             }

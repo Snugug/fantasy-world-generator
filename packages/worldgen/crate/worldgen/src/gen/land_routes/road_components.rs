@@ -5,7 +5,6 @@ use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::road_economy::RoadEconomyResult;
 use crate::gen::road_graph::{road_edge_key, segment_stays_dry_land, smooth_single_road_chain_coords, RoadEdgeKey, SettlementByCell};
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
 use fmg_js::jsb::Float32Array;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
@@ -22,7 +21,7 @@ pub fn record_road_economy(state: &mut WorldState, result: &RoadEconomyResult) {
             continue;
         }
         let goods = result.goods.get(&s.id);
-        s.population = fmg_js::round(result.population.get(&s.id).copied().unwrap_or(s.population));
+        s.population = (result.population.get(&s.id).copied().unwrap_or(s.population)).round();
         s.economy.prosperity = result.prosperity.get(&s.id).copied().unwrap_or(s.economy.prosperity);
         match goods {
             Some(g) => {
@@ -45,8 +44,8 @@ pub fn scale_traffic(tonnes: f64, max_tonnes: f64) -> f64 {
     if !(max_tonnes > 0.0) {
         return 0.0;
     }
-    let v = libm::log1p(fmg_js::max(0.0, tonnes)) / libm::log1p(max_tonnes);
-    fmg_js::min(1.0, fmg_js::max(0.0, v))
+    let v = libm::log1p(f64::max(0.0, tonnes)) / libm::log1p(max_tonnes);
+    f64::min(1.0, f64::max(0.0, v))
 }
 
 /// `laneKey(mode, a, b)` as `(is sea, low, high)`.
@@ -58,7 +57,7 @@ fn lane_key(medium: RouteMedium, a: i32, b: i32) -> (bool, i32, i32) {
 pub fn busiest_lane_tonnes(result: &RoadEconomyResult) -> f64 {
     let mut max = 0.0;
     for t in result.lane_traffic.values() {
-        max = fmg_js::max(max, t.market + t.goods + t.state);
+        max = f64::max(max, t.market + t.goods + t.state);
     }
     max
 }
@@ -231,8 +230,8 @@ pub fn assemble_road_coords(
             let p_join = acc[acc.len() - 1];
             let p_next = c_pts[1];
             let c_join = sub_cells[idx];
-            let q1: Point2D = [fround(p_prev[0] * 0.35 + p_join[0] * 0.65), fround(p_prev[1] * 0.35 + p_join[1] * 0.65)];
-            let q2: Point2D = [fround(p_join[0] * 0.65 + p_next[0] * 0.35), fround(p_join[1] * 0.65 + p_next[1] * 0.35)];
+            let q1: Point2D = [((p_prev[0] * 0.35 + p_join[0] * 0.65) as f32 as f64), ((p_prev[1] * 0.35 + p_join[1] * 0.65) as f32 as f64)];
+            let q2: Point2D = [((p_join[0] * 0.65 + p_next[0] * 0.35) as f32 as f64), ((p_join[1] * 0.65 + p_next[1] * 0.35) as f32 as f64)];
             // A join where a third road meets (degree > 2) keeps its point so branching roads end on it.
             let junction = road_degree(c_join) > 2;
             if !junction

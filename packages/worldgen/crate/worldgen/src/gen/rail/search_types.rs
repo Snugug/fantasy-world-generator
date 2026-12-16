@@ -40,7 +40,7 @@ pub fn grade_forbids(he_metrics: &HalfEdgeMetrics, tunnel: Option<&TunnelRules>,
         let mut cap = tunnel.cap_meters[h] as f64;
         if he_in >= 0 && he_metrics.steep[he_in as usize] == 1 {
             meters += tunnel.meters[he_in as usize] as f64;
-            cap = fmg_js::min(cap, tunnel.cap_meters[he_in as usize] as f64);
+            cap = f64::min(cap, tunnel.cap_meters[he_in as usize] as f64);
         }
         return meters > cap;
     }

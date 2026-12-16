@@ -87,8 +87,8 @@ impl StreetNetworkState {
             return true;
         }
         // Quantize to 0.25m Int16 grid so shoreline endpoints never round across the ocean edge
-        let qx = fmg_js::round(x * 4.0) / 4.0;
-        let qy = fmg_js::round(y * 4.0) / 4.0;
+        let qx = (x * 4.0).round() / 4.0;
+        let qy = (y * 4.0).round() / 4.0;
         ctx.is_dry(x, y, 0.5) && (!ctx.has_ocean_or_lake_water || !ctx.is_in_ocean_or_lake(qx, qy))
     }
 
@@ -178,15 +178,15 @@ impl StreetNetworkState {
                         && (b[0] - cx) * (b[0] - cx) + (b[1] - cy) * (b[1] - cy) <= self.dry_inner_r_sq));
 
             let step_dist = if both_in_inner_dry {
-                fmg_js::max(len, 1.0)
+                f64::max(len, 1.0)
             } else if seg_near_river || seg_near_rail {
                 14.0
             } else if seg_water_free {
-                fmg_js::max(64.0, len / 10.0)
+                f64::max(64.0, len / 10.0)
             } else {
                 22.0
             };
-            let steps = if both_in_inner_dry { 1.0 } else { fmg_js::max(1.0, (len / step_dist).ceil()) };
+            let steps = if both_in_inner_dry { 1.0 } else { f64::max(1.0, (len / step_dist).ceil()) };
 
             let steps_i = steps as usize;
             for s in (if seg == 0 { 0 } else { 1 })..=steps_i {

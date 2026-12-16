@@ -12,7 +12,6 @@ use super::segment_stays_ocean::{segment_stays_ocean, ResolvedHarbor};
 use crate::core::{River, Settlement, WorldState};
 use crate::core::geo::haversine_meters;
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
 
 /// Smooths the river-to-ocean junction around `seam_idx` (vertex index in `coords`), verifying
 /// offshore segments remain in drawn ocean, pruning any self-crossings, and eliminating `> 88°` hairpins.
@@ -29,8 +28,8 @@ pub fn smooth_mouth_seam(state: &WorldState, coords: &mut Vec<f32>, seam_idx: us
             let b: Point2D = [coords[idx * 2] as f64, coords[idx * 2 + 1] as f64];
             let c: Point2D = [coords[(idx + 1) * 2] as f64, coords[(idx + 1) * 2 + 1] as f64];
             let cand: Point2D = [
-                fround(a[0] * 0.25 + b[0] * 0.5 + c[0] * 0.25),
-                fround(a[1] * 0.25 + b[1] * 0.5 + c[1] * 0.25),
+                ((a[0] * 0.25 + b[0] * 0.5 + c[0] * 0.25) as f32 as f64),
+                ((a[1] * 0.25 + b[1] * 0.5 + c[1] * 0.25) as f32 as f64),
             ];
             let ok = if idx >= seam_idx {
                 segment_stays_ocean(state, a, cand, ocean_hint)
@@ -97,8 +96,8 @@ pub fn append_mouth_to_harbor_connector<'s>(
         if forward_dot > 0.15 {
             let lead_m = (d_sea * 0.35).clamp(120.0, 900.0);
             let p_lead: Point2D = [
-                fround(mouth_exit.mouth_sea_pt[0] + (mouth_exit.exit_dir[0] * lead_m) / (m_per_deg * cos_lat)),
-                fround(mouth_exit.mouth_sea_pt[1] + (mouth_exit.exit_dir[1] * lead_m) / m_per_deg),
+                ((mouth_exit.mouth_sea_pt[0] + (mouth_exit.exit_dir[0] * lead_m) / (m_per_deg * cos_lat)) as f32 as f64),
+                ((mouth_exit.mouth_sea_pt[1] + (mouth_exit.exit_dir[1] * lead_m) / m_per_deg) as f32 as f64),
             ];
             if segment_stays_ocean(state, mouth_exit.mouth_sea_pt, p_lead, mouth_exit.mouth_ocean_cell)
                 && segment_stays_ocean(state, p_lead, port_harbor.sea_pt, mouth_exit.mouth_ocean_cell)
@@ -222,7 +221,7 @@ fn sanitize_offshore_tail_f32(state: &WorldState, coords: &mut Vec<f32>, seam_id
             let mid = [0.5 * (a[0] + c[0]), 0.5 * (a[1] + c[1])];
             let mut fixed = false;
             for &w in &[0.90_f64, 0.70, 0.50, 0.30] {
-                let cand = [fround(b[0] * (1.0 - w) + mid[0] * w), fround(b[1] * (1.0 - w) + mid[1] * w)];
+                let cand = [((b[0] * (1.0 - w) + mid[0] * w) as f32 as f64), ((b[1] * (1.0 - w) + mid[1] * w) as f32 as f64)];
                 let out_ok = idx <= seam_off
                     || segment_stays_ocean(state, cand, c, ocean_hint)
                     || (idx + 2 == tail_pts.len() && (cand[0] - c[0]).hypot(cand[1] - c[1]) < 0.012);
@@ -244,8 +243,8 @@ fn sanitize_offshore_tail_f32(state: &WorldState, coords: &mut Vec<f32>, seam_id
                     for &frac in &[0.38_f64, 0.25, 0.14] {
                         let fa = (min_l * frac / la).min(0.45);
                         let fb = (min_l * frac / lb).min(0.45);
-                        let q = [fround(b[0] + (a[0] - b[0]) * fa), fround(b[1] + (a[1] - b[1]) * fa)];
-                        let r = [fround(b[0] + (c[0] - b[0]) * fb), fround(b[1] + (c[1] - b[1]) * fb)];
+                        let q = [((b[0] + (a[0] - b[0]) * fa) as f32 as f64), ((b[1] + (a[1] - b[1]) * fa) as f32 as f64)];
+                        let r = [((b[0] + (c[0] - b[0]) * fb) as f32 as f64), ((b[1] + (c[1] - b[1]) * fb) as f32 as f64)];
                         if turn_angle_deg(a, q, r) <= 85.0
                             && turn_angle_deg(q, r, c) <= 85.0
                             && (idx == seam_off || segment_stays_ocean(state, r, c, ocean_hint))

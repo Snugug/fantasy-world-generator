@@ -47,9 +47,9 @@ pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], 
         let h_nb_raw = elev[nb] as f64;
         let mut h_nb = h_nb_raw;
         if is_land0 && h_nb_raw < 0.0 {
-            h_nb = fmg_js::max(-12.0, h_nb_raw * 0.04);
+            h_nb = f64::max(-12.0, h_nb_raw * 0.04);
         } else if !is_land0 && h_nb_raw >= 0.0 {
-            h_nb = fmg_js::min(12.0, h_nb_raw * 0.04);
+            h_nb = f64::min(12.0, h_nb_raw * 0.04);
         }
 
         let dh = h_nb - h0;
@@ -60,7 +60,7 @@ pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], 
             max_dh = dh;
         }
 
-        let w = 1.0 / fmg_js::max(1e-6, d2);
+        let w = 1.0 / f64::max(1e-6, d2);
         sxx += w * dx * dx;
         sxy += w * dx * dy;
         syy += w * dy * dy;
@@ -81,9 +81,9 @@ pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], 
             let my = (mesh.cell_lat[nb] as f64 - lat) * 0.5;
             let delta = gx * mx + gy * my;
             if delta > max_dh && delta > 1e-9 {
-                alpha = fmg_js::min(alpha, max_dh / delta);
+                alpha = f64::min(alpha, max_dh / delta);
             } else if delta < min_dh && delta < -1e-9 {
-                alpha = fmg_js::min(alpha, min_dh / delta);
+                alpha = f64::min(alpha, min_dh / delta);
             }
         }
 
@@ -128,7 +128,7 @@ pub fn compute_cell_elevation_gradients_with_elev(state: &WorldState, elev: &[f3
 }
 
 pub fn smoothstep01(t: f64) -> f64 {
-    let c = fmg_js::max(0.0, fmg_js::min(1.0, t));
+    let c = f64::max(0.0, f64::min(1.0, t));
     c * c * (3.0 - 2.0 * c)
 }
 
@@ -149,10 +149,10 @@ pub fn surface_elevation_in_triangle(
     lat: f64,
 ) -> f64 {
     let (a, b, c) = (a as usize, b as usize, c as usize);
-    let cwa = fmg_js::max(0.0, raw_wa);
-    let cwb = fmg_js::max(0.0, raw_wb);
-    let cwc = fmg_js::max(0.0, raw_wc);
-    let w_sum = fmg_js::max(1e-12, cwa + cwb + cwc);
+    let cwa = f64::max(0.0, raw_wa);
+    let cwb = f64::max(0.0, raw_wb);
+    let cwc = f64::max(0.0, raw_wc);
+    let w_sum = f64::max(1e-12, cwa + cwb + cwc);
     let wa = cwa / w_sum;
     let wb = cwb / w_sum;
     let wc = cwc / w_sum;
@@ -160,7 +160,7 @@ pub fn surface_elevation_in_triangle(
     let sa = wa * wa * (3.0 - 2.0 * wa);
     let sb = wb * wb * (3.0 - 2.0 * wb);
     let sc = wc * wc * (3.0 - 2.0 * wc);
-    let s_sum = fmg_js::max(1e-12, sa + sb + sc);
+    let s_sum = f64::max(1e-12, sa + sb + sc);
 
     let elev_a = elev[a] as f64;
     let elev_b = elev[b] as f64;
@@ -177,9 +177,9 @@ pub fn surface_elevation_in_triangle(
         + (if elev_b >= 0.0 { wb } else { 0.0 })
         + (if elev_c >= 0.0 { wc } else { 0.0 });
     if land_weight_sum > 0.3 {
-        let land_numer = (if elev_a >= 0.0 { sa * fmg_js::max(0.0, ha) } else { 0.0 })
-            + (if elev_b >= 0.0 { sb * fmg_js::max(0.0, hb) } else { 0.0 })
-            + (if elev_c >= 0.0 { sc * fmg_js::max(0.0, hc) } else { 0.0 });
+        let land_numer = (if elev_a >= 0.0 { sa * f64::max(0.0, ha) } else { 0.0 })
+            + (if elev_b >= 0.0 { sb * f64::max(0.0, hb) } else { 0.0 })
+            + (if elev_c >= 0.0 { sc * f64::max(0.0, hc) } else { 0.0 });
         let land_denom = (if elev_a >= 0.0 { sa } else { 0.0 })
             + (if elev_b >= 0.0 { sb } else { 0.0 })
             + (if elev_c >= 0.0 { sc } else { 0.0 });
@@ -187,7 +187,7 @@ pub fn surface_elevation_in_triangle(
         let coastal_floor =
             if land_weight_sum > 0.42 { land_plane_avg * ((land_weight_sum - 0.42) / 0.58) } else { 0.0 };
         let shelf_blend = smoothstep01((land_weight_sum - 0.3) / 0.16);
-        let target_land_elev = fmg_js::max(coastal_floor, raw_elev);
+        let target_land_elev = f64::max(coastal_floor, raw_elev);
         return raw_elev + (target_land_elev - raw_elev) * shelf_blend;
     }
     raw_elev

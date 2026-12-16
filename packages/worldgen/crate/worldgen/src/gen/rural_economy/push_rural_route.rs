@@ -18,7 +18,6 @@ use crate::gen::road_graph::route_river_bridges::sanitize_and_bridge_land_route;
 use crate::gen::road_graph::smooth_single_road_chain_coords::{smooth_single_road_chain_coords, SettlementByCell};
 use fmg_js::jsb::Uint32Array;
 use libm::hypot;
-use fmg_js::{fround, max};
 use std::f64::consts::PI;
 
 /// The `pushRuralRoute` closure.
@@ -42,12 +41,12 @@ fn push_rural_route(
             smooth_single_road_chain_coords(state, &chain, settlement_by_cell)
         };
         if smooth_pts.len() >= 2 {
-            smooth_pts[0] = [fround(start_coord[0]), fround(start_coord[1])];
+            smooth_pts[0] = [(start_coord[0] as f32 as f64), (start_coord[1] as f32 as f64)];
             let last = smooth_pts.len() - 1;
-            smooth_pts[last] = [fround(site.lon), fround(site.lat)];
+            smooth_pts[last] = [(site.lon as f32 as f64), (site.lat as f32 as f64)];
         }
     } else {
-        smooth_pts = vec![[fround(start_coord[0]), fround(start_coord[1])], [fround(site.lon), fround(site.lat)]];
+        smooth_pts = vec![[(start_coord[0] as f32 as f64), (start_coord[1] as f32 as f64)], [(site.lon as f32 as f64), (site.lat as f32 as f64)]];
     }
     if smooth_pts.len() < 2 {
         return Vec::new();
@@ -213,7 +212,7 @@ pub fn rural_economy_push_rural_route(
             let u_lon = mesh.cell_lon[u] as f64;
             let u_lat = mesh.cell_lat[u] as f64;
             let u_elev = cells.elevation_meters[u] as f64;
-            let cos_lat = max(0.2, libm::cos((u_lat * PI) / 180.0));
+            let cos_lat = f64::max(0.2, libm::cos((u_lat * PI) / 180.0));
             let s_off = mesh.cell_neighbor_offsets[u] as usize;
             let e_off = mesh.cell_neighbor_offsets[u + 1] as usize;
             for k in s_off..e_off {

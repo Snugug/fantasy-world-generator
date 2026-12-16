@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
 use crate::core::WorldState;
-use fmg_js::{max, min};
+
 
 /// A candidate's `key` string, kept structured: each variant prints as the TS template did.
 #[derive(Clone, Copy, Debug)]
@@ -206,12 +206,12 @@ pub fn turn_at(a: &Cand, b: &Cand, c: &Cand) -> f64 {
     let u = unit_local(a.lon, a.lat, b.lon, b.lat, cos_lat);
     let v = unit_local(b.lon, b.lat, c.lon, c.lat, cos_lat);
     let d = u[0] * v[0] + u[1] * v[1];
-    libm::acos(max(-1.0, min(1.0, d)))
+    libm::acos(f64::max(-1.0, f64::min(1.0, d)))
 }
 
 /// `offsetPoint`: a point `meters` from (lon, lat) along a (lon, lat)-space direction scaled to local metres.
 pub fn offset_point(state: &WorldState, lon: f64, lat: f64, dir: [f64; 2], meters: f64) -> [f64; 2] {
     let deg_per_meter = 180.0 / (std::f64::consts::PI * state.meta.planet_radius_meters);
     let cos_lat = libm::cos((lat * std::f64::consts::PI) / 180.0);
-    [lon + (dir[0] * meters * deg_per_meter) / max(1e-6, cos_lat), lat + dir[1] * meters * deg_per_meter]
+    [lon + (dir[0] * meters * deg_per_meter) / f64::max(1e-6, cos_lat), lat + dir[1] * meters * deg_per_meter]
 }

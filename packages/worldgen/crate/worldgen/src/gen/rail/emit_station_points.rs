@@ -97,7 +97,7 @@ impl Emit<'_, '_> {
                     }
                     let [ax, ay] = xy(a.1);
                     let [bx, by] = xy(b.1);
-                    let c = (ax * bx + ay * by) / fmg_js::max(1e-9, hypot(ax, ay) * hypot(bx, by));
+                    let c = (ax * bx + ay * by) / f64::max(1e-9, hypot(ax, ay) * hypot(bx, by));
                     if c < best_cos {
                         best_cos = c;
                         best = Some([ax, ay, bx, by]);
@@ -110,15 +110,15 @@ impl Emit<'_, '_> {
             }
             let dx = bx - ax;
             let dy = by - ay;
-            let t = fmg_js::max(0.0, fmg_js::min(1.0, -(ax * dx + ay * dy) / (dx * dx + dy * dy)));
+            let t = f64::max(0.0, f64::min(1.0, -(ax * dx + ay * dy) / (dx * dx + dy * dy)));
             let mut px = ax + t * dx;
             let mut py = ay + t * dy;
-            let town_r = fmg_js::max(
+            let town_r = f64::max(
                 160.0,
-                (((fmg_js::max(500.0, st.population) / 3_200.0) * 1_000_000.0) / PI).sqrt(),
+                (((f64::max(500.0, st.population) / 3_200.0) * 1_000_000.0) / PI).sqrt(),
             );
             let off = hypot(px, py);
-            let max_off = fmg_js::min(STATION_OFF_CENTRE_SHARE * town_r, 680.0);
+            let max_off = f64::min(STATION_OFF_CENTRE_SHARE * town_r, 680.0);
             if off < 1.0 {
                 continue;
             }

@@ -83,7 +83,8 @@ impl<'a> Voronoi<'a> {
                     }
                     (bx / hull.len() as f64, by / hull.len() as f64)
                 });
-                let a = 1e9 * fmg_js::sign((bx - x1) * ey - (by - y1) * ex);
+                let s = (bx - x1) * ey - (by - y1) * ex;
+                let a = if s == 0.0 { 0.0 } else { 1e9 * s.signum() };
                 x = (x1 + x3) / 2.0 - a * ey;
                 y = (y1 + y3) / 2.0 + a * ex;
             } else {
@@ -203,7 +204,7 @@ impl<'a> Voronoi<'a> {
         let points = self.cell(i)?;
         let v = &self.vectors;
         let k = i * 4;
-        let clipped = if fmg_js::truthy(v[k]) || fmg_js::truthy(v[k + 1]) {
+        let clipped = if crate::truthy(v[k]) || crate::truthy(v[k + 1]) {
             self.clip_infinite(i, points, v[k], v[k + 1], v[k + 2], v[k + 3])
         } else {
             self.clip_finite(i, &points)

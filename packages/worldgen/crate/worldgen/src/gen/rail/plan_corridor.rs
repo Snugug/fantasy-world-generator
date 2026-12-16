@@ -78,7 +78,7 @@ impl<'a> PlanCorridor<'a> {
         let mesh = &state.mesh;
         let meters = step_meters(a, b);
         let mut water = 0.0;
-        let n = fmg_js::max(2.0, (meters / 250.0).ceil());
+        let n = f64::max(2.0, (meters / 250.0).ceil());
         let mut at = a as usize;
         let (alon, alat) = (mesh.cell_lon[a as usize] as f64, mesh.cell_lat[a as usize] as f64);
         let (blon, blat) = (mesh.cell_lon[b as usize] as f64, mesh.cell_lat[b as usize] as f64);
@@ -92,7 +92,7 @@ impl<'a> PlanCorridor<'a> {
             i += 1.0;
         }
         let elev = &state.cells.elevation_meters;
-        let grade = (elev[b as usize] as f64 - elev[a as usize] as f64).abs() / fmg_js::max(1.0, meters);
+        let grade = (elev[b as usize] as f64 - elev[a as usize] as f64).abs() / f64::max(1.0, meters);
         let out = if water <= RAILWAY_ENGINEERING_RULES.bridge_max_water_km * 1000.0 && grade <= RAILWAY_ENGINEERING_RULES.ruling_gradient {
             Some(BridgeSpan { meters, water_meters: water })
         } else {
@@ -168,7 +168,7 @@ impl<'a> Plan<'a> {
             let back = rail_meters_over(&links, on_net[i]).meters;
             for j in i + 1..on_net.len() {
                 let Some(&m) = back.get(&on_net[j]) else { continue };
-                best = fmg_js::min(best, m + (along[index_of[&on_net[j]]] - along[index_of[&on_net[i]]]).abs());
+                best = f64::min(best, m + (along[index_of[&on_net[j]]] - along[index_of[&on_net[i]]]).abs());
             }
         }
         best

@@ -86,7 +86,7 @@ pub fn demand_k(params: &RailEraParams) -> f64 {
 
 /// Rail trips a day one way between towns of `pop_a` and `pop_b` people `km` apart along the line.
 pub fn gravity_trips_per_day(pop_a: f64, pop_b: f64, km: f64, params: &RailEraParams) -> f64 {
-    (demand_k(params) * pop_a * pop_b) / pow_km(fmg_js::max(DEMAND_MIN_KM, km), params.demand_gamma)
+    (demand_k(params) * pop_a * pop_b) / pow_km(f64::max(DEMAND_MIN_KM, km), params.demand_gamma)
 }
 
 /// Passengers one train carries over the day: seats a carriage x carriages x load factor.
@@ -250,15 +250,15 @@ pub fn passenger_trains_per_day<S: ServiceStops + ?Sized>(
             None => busiest_section_passengers(stations, routes, params, ctx, None),
         };
         let demand = (busiest / passengers_per_train(params)).ceil();
-        let floor = fmg_js::max(
+        let floor = f64::max(
             params.min_stopping_trains,
             if is_main_line(stations, ctx) { params.min_passenger_trains_main } else { params.min_passenger_trains_branch },
         );
-        fmg_js::min(params.max_passenger_trains, fmg_js::max(floor, demand))
+        f64::min(params.max_passenger_trains, f64::max(floor, demand))
     };
     let mut trains = own(service.station_ids(), service.route_ids());
     for sw in service.short_workings() {
-        trains = fmg_js::max(trains, own(&sw.station_ids, &sw.route_ids));
+        trains = f64::max(trains, own(&sw.station_ids, &sw.route_ids));
     }
     trains
 }
@@ -267,7 +267,7 @@ pub fn passenger_trains_per_day<S: ServiceStops + ?Sized>(
 /// section, in trains (ceil), at least 1 and at most `maxExpressTrains`.
 pub fn express_trains_per_day(station_ids: &[u32], route_ids: &[u32], params: &RailEraParams, ctx: &ServiceLevelContext) -> f64 {
     let riders = params.express_demand_share * busiest_section_passengers(station_ids, route_ids, params, ctx, None);
-    fmg_js::min(params.max_express_trains, fmg_js::max(1.0, (riders / passengers_per_train(params)).ceil()))
+    f64::min(params.max_express_trains, f64::max(1.0, (riders / passengers_per_train(params)).ceil()))
 }
 
 /// `expressRidersShare`'s returned closure: what it captured.

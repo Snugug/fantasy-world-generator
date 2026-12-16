@@ -7,7 +7,6 @@ use super::pangea_plates::add_pangea_plates;
 use crate::core::LandmassTemplate as T;
 use crate::core::TectonicCrustKind::{Continental, Oceanic};
 use libm::{cos, hypot, sin};
-use fmg_js::{max, min_n};
 use std::f64::consts::PI;
 
 /// `Math.hypot(dx, dy) || d`.
@@ -165,8 +164,8 @@ pub fn regime_plates_hs_count(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Reg
             mean_cx += cc[0];
             mean_cy += cc[1];
         }
-        mean_cx /= max(1.0, cont_centers.len() as f64);
-        mean_cy /= max(1.0, cont_centers.len() as f64);
+        mean_cx /= f64::max(1.0, cont_centers.len() as f64);
+        mean_cy /= f64::max(1.0, cont_centers.len() as f64);
         let global_shear = args.rng.range(-0.18, 0.18);
         let mut cont_specs: Vec<ContSpec> = Vec::new();
         let mut cont_plates: Vec<usize> = Vec::new();
@@ -201,7 +200,7 @@ pub fn regime_plates_hs_count(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Reg
         for pt in &ocean_pts {
             let u = pt[0] / r;
             let v = pt[1];
-            let edge_clear = min_n(&[u, 1.0 - u, v, 1.0 - v]);
+            let edge_clear = [u, 1.0 - u, v, 1.0 - v].iter().copied().fold(f64::INFINITY, f64::min);
             let [vx, vy] = compute_oceanic_velocity(args, &cont_specs, min_sep, mean_cx, mean_cy, pt[0], pt[1], edge_clear, 1.95);
             let w = args.rng.range(0.90, 1.06);
             let hemi = if pt[0] >= mean_cx { 1 } else { -1 };

@@ -66,7 +66,7 @@ pub const RAIL_ECONOMICS: RailEconomics = RailEconomics {
 fn interpolate(table: &[(f64, f64)], x: f64) -> f64 {
     let last = table[table.len() - 1];
     let first = table[0];
-    let v = fmg_js::min(last.0, fmg_js::max(first.0, if x.is_finite() { x } else { first.0 }));
+    let v = f64::min(last.0, f64::max(first.0, if x.is_finite() { x } else { first.0 }));
     for i in 0..table.len() - 1 {
         let (x0, y0) = table[i];
         let (x1, y1) = table[i + 1];

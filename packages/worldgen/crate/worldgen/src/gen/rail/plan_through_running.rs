@@ -194,7 +194,7 @@ impl<'a> Plan<'a> {
             let shortest = ck.run_from(self, from, true);
             let mut best: JsMap<u32, f64> = JsMap::default();
             for (&o, &lm) in linked.iter() {
-                best.insert(o, fmg_js::min(lm, shortest.get(&o).copied().unwrap_or(f64::INFINITY)));
+                best.insert(o, f64::min(lm, shortest.get(&o).copied().unwrap_or(f64::INFINITY)));
             }
             // Reachability without reversing, unbounded.
             let mut reach: JsSet<u32> = JsSet::default();
@@ -241,8 +241,8 @@ impl<'a> Plan<'a> {
                         "{}~{} over {} km by rail without reversing, {} km straight",
                         me.name,
                         so.name,
-                        crate::num_str(fmg_js::round(RULES.far_km * RULES.far_detour)),
-                        crate::num_str(fmg_js::round(d / 1000.0))
+                        crate::num_str((RULES.far_km * RULES.far_detour).round()),
+                        crate::num_str((d / 1000.0).round())
                     );
                     return false;
                 }
@@ -266,8 +266,8 @@ impl<'a> Plan<'a> {
                         "{}~{} {} km by rail without reversing, {} km straight",
                         me.name,
                         so.name,
-                        crate::num_str(fmg_js::round(m / 1000.0)),
-                        crate::num_str(fmg_js::round(d / 1000.0))
+                        crate::num_str((m / 1000.0).round()),
+                        crate::num_str((d / 1000.0).round())
                     );
                     self.corridor.far_apart = Some((me.id, o));
                     return false;
@@ -447,7 +447,7 @@ impl<'a> Plan<'a> {
         let [lon_a, lat_a] = self.lon_lat_of(a);
         let [lon_b, lat_b] = self.lon_lat_of(b);
         let km = haversine_meters(lon_a, lat_a, lon_b, lat_b, self.world.r) / 1000.0;
-        let n = fmg_js::max(8.0, ((km / self.calls.cell_km) * 24.0).ceil());
+        let n = f64::max(8.0, ((km / self.calls.cell_km) * 24.0).ceil());
         let mut out: Vec<u32> = vec![a];
         let mut i = 1.0;
         while i <= n {

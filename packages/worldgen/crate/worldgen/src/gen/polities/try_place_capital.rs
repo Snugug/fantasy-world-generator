@@ -11,7 +11,6 @@ use crate::gen::min_heap::MinHeap;
 use crate::gen::namebases::clone_built_in_namebases;
 use crate::gen::naming::NameSet;
 use crate::gen::voronoi_geom::find_nearest_cell;
-use fmg_js::{max, min, round};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// What `settlementsAndPolitiesTryPlaceCapital` hands on (`meta`, `mesh`, `cells` are read from the state).
@@ -124,10 +123,10 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
     let diag_meters =
         haversine_meters(meta.bounds.min_lon, meta.bounds.min_lat, meta.bounds.max_lon, meta.bounds.max_lat, meta.planet_radius_meters);
     let polity_count = meta.params.polity_count as f64;
-    let cap_spacing = diag_meters / max(3.0, polity_count * 1.35);
+    let cap_spacing = diag_meters / f64::max(3.0, polity_count * 1.35);
     let target_settlement_count = match meta.params.settlement_count {
         SettlementCountParam::Auto => compute_auto_settlement_count(state, candidates.len()),
-        SettlementCountParam::Count(v) => min(candidates.len() as f64, max(0.0, round(v))),
+        SettlementCountParam::Count(v) => f64::min(candidates.len() as f64, f64::max(0.0, v.round())),
     };
     let settlements: Vec<Settlement> = state.settlements.iter().filter(|s| s.pinned).cloned().collect();
     let polities: Vec<Polity> = state.polities.iter().filter(|p| p.pinned).cloned().collect();
@@ -165,7 +164,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         }
     }
     // 1. Place Polity Capitals, anchored in distinct cultural heartlands where possible
-    let target_capitals = min(polity_count, max(1.0, (candidates.len() as f64 / 8.0).floor()));
+    let target_capitals = f64::min(polity_count, f64::max(1.0, (candidates.len() as f64 / 8.0).floor()));
     let mut used_capital_cultures: FxHashSet<u32> = FxHashSet::default();
     for p in &polities {
         if p.dominant_culture_id > 0 {
@@ -257,7 +256,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         }
     }
     // 2. Dijkstra territory expansion from capitals (respecting PIN_POLITY & modulating by culture)
-    let river_threshold = min(26.0, max(9.5, 13.5 * libm::pow(n as f64 / 4000.0, -0.22)));
+    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * libm::pow(n as f64 / 4000.0, -0.22)));
     let major_river_flux = river_threshold * 1.5;
     let mut best_cost = vec![1e15f64; n];
     let mut owner_polity = vec![0u16; n];

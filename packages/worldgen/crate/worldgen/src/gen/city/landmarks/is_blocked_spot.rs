@@ -106,7 +106,7 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
             let mut reach = 0.0;
             for r in &rings {
                 for p in r {
-                    reach = fmg_js::max(reach, libm::hypot(p[0], p[1]));
+                    reach = f64::max(reach, libm::hypot(p[0], p[1]));
                 }
             }
             LocalRings { rings, reach }
@@ -196,6 +196,6 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
                 pi += 1;
             }
         }
-        fmg_js::max(0.0, best)
+        f64::max(0.0, best)
     }
 }

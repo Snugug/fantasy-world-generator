@@ -10,8 +10,8 @@ pub type NameSet = FxHashSet<String>;
 
 /// `generateMarkovWord`.
 pub fn generate_markov_word(base: &Namebase, rng: &mut Prng, mut used_names: Option<&mut NameSet>) -> String {
-    let min_len = fmg_js::max(1.0, fmg_js::min(base.min_length as f64, base.max_length as f64)) as usize;
-    let max_len = fmg_js::max(min_len as f64, base.max_length as f64) as usize;
+    let min_len = f64::max(1.0, f64::min(base.min_length as f64, base.max_length as f64)) as usize;
+    let max_len = f64::max(min_len as f64, base.max_length as f64) as usize;
     let repeatable: CharSet = base.repeatable_letters.to_lowercase().chars().collect();
     let model = build_markov_model(&base.words);
 
@@ -86,14 +86,14 @@ pub fn generate_burg_name(base: &Namebase, rng: &mut Prng, used_names: Option<&m
 pub fn pick_weighted_rule<'a>(rules: &[&'a StateSuffixRule], rng: &mut Prng) -> &'a StateSuffixRule {
     let mut total = 0.0;
     for r in rules {
-        total += fmg_js::max(0.0, r.weight.unwrap_or(1.0));
+        total += f64::max(0.0, r.weight.unwrap_or(1.0));
     }
     if total <= 0.0 {
         return *rng.pick(rules);
     }
     let mut roll = rng.next() * total;
     for r in rules {
-        roll -= fmg_js::max(0.0, r.weight.unwrap_or(1.0));
+        roll -= f64::max(0.0, r.weight.unwrap_or(1.0));
         if roll <= 0.0 {
             return r;
         }
@@ -148,7 +148,7 @@ pub fn apply_state_suffix(stem: &str, raw_suffix: &str) -> String {
 /// `toRoman`.
 pub fn to_roman(n: f64) -> String {
     const NUMERALS: [(f64, &str); 5] = [(10.0, "X"), (9.0, "IX"), (5.0, "V"), (4.0, "IV"), (1.0, "I")];
-    let mut rem = fmg_js::max(1.0, n.floor());
+    let mut rem = f64::max(1.0, n.floor());
     let mut out = String::new();
     for (val, sym) in NUMERALS {
         while rem >= val {

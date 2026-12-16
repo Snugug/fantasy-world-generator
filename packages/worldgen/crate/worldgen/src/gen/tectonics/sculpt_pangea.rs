@@ -3,7 +3,6 @@
 use super::build_warp_grid::{clamp, ContinentTier};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::TectonicCrustKind;
-use fmg_js::{max, min, round};
 
 pub fn sculpt_pangea_supercontinent(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
     let r = ctx.r;
@@ -40,9 +39,9 @@ pub fn sculpt_pangea_supercontinent(ctx: &mut TectonicTopologyFindNearestCell<'_
         }
 
         let share = if tier == ContinentTier::Primary {
-            max(4.0, round((total_hills * 0.65) / max(1.0, primary_count))) as usize
+            f64::max(4.0, ((total_hills * 0.65) / f64::max(1.0, primary_count)).round()) as usize
         } else {
-            max(3.0, round((total_hills * 0.35) / max(1.0, cont_len - primary_count))) as usize
+            f64::max(3.0, ((total_hills * 0.35) / f64::max(1.0, cont_len - primary_count)).round()) as usize
         };
         for _ in 0..share {
             let seed = interior[ctx.rng.int(0.0, (interior.len() - 1) as f64) as usize];
@@ -102,7 +101,7 @@ pub fn sculpt_pangea_supercontinent(ctx: &mut TectonicTopologyFindNearestCell<'_
             let iso_y = clamp(ecy + ctx.rng.range(-0.07, 0.07), 0.36, 0.64);
             let c = ctx.find_nearest_cell(iso_x, iso_y, None);
             let peak = ctx.rng.range(22.0, 27.0);
-            ctx.sculpt_plate_hill(c, peak, 0, 0.0, min(shelf_blob_power, island_blob_power), false);
+            ctx.sculpt_plate_hill(c, peak, 0, 0.0, f64::min(shelf_blob_power, island_blob_power), false);
         }
     }
 }

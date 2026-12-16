@@ -59,7 +59,7 @@ pub fn find_upgrade_line(
     if start == goal {
         return None;
     }
-    let w = fmg_js::max(0.0, weighted_tonnes);
+    let w = f64::max(0.0, weighted_tonnes);
     if !(w > 0.0) && !force {
         return None;
     }
@@ -73,7 +73,7 @@ pub fn find_upgrade_line(
     let mut cheapest_per_km = build_cost_per_km(tier) + w * mode_cost_per_tonne_km(mode_of_surface(tier));
     for &s in net.surface_of_edge.values() {
         if surface_rank(s) >= surface_rank(tier) {
-            cheapest_per_km = fmg_js::min(cheapest_per_km, w * mode_cost_per_tonne_km(mode_of_surface(s)));
+            cheapest_per_km = f64::min(cheapest_per_km, w * mode_cost_per_tonne_km(mode_of_surface(s)));
         }
         if s == RoadSurface::PavedRoad {
             break;
@@ -82,7 +82,7 @@ pub fn find_upgrade_line(
 
     let (current_length_km, current_per_tonne) = link_current_cost(state, net, link, river_threshold);
     let status_quo = w
-        * fmg_js::min(current_per_tonne, network_per_tonne(state, net, start, goal, river_threshold, current_per_tonne));
+        * f64::min(current_per_tonne, network_per_tonne(state, net, start, goal, river_threshold, current_per_tonne));
     let sett_lookup = settlement_cells_for(state);
     let is_settlement_cell = &sett_lookup.mask;
     let link_id = link.id as u32;
@@ -108,7 +108,7 @@ pub fn find_upgrade_line(
                     let on_road = matches!(surface, Some(s) if s != RoadSurface::Trail);
                     let full = build_cost(state, u, v, i, tier, river_threshold);
                     let search_build = if on_road {
-                        fmg_js::max(0.0, full - build_cost(state, u, v, i, surface.unwrap(), river_threshold))
+                        f64::max(0.0, full - build_cost(state, u, v, i, surface.unwrap(), river_threshold))
                     } else {
                         full
                     };

@@ -126,7 +126,7 @@ impl CutLineState<'_, '_> {
                     continue;
                 }
                 let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
-                let steps = fmg_js::max(1.0, (len / 1.5).ceil());
+                let steps = f64::max(1.0, (len / 1.5).ceil());
                 let n = steps as usize;
                 for k in 1..=n {
                     let t = k as f64 / steps;
@@ -350,7 +350,7 @@ impl CutLineState<'_, '_> {
                 continue;
             }
             let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
-            let steps = fmg_js::max(1.0, (len / 1.5).ceil());
+            let steps = f64::max(1.0, (len / 1.5).ceil());
             let n = steps as usize;
             for k in 1..=n {
                 let t = k as f64 / steps;

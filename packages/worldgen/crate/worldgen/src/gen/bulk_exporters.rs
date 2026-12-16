@@ -20,17 +20,17 @@ pub fn bulk_exporter_ids(state: &WorldState, land_comp: &[i32]) -> JsSet<u32> {
         }
         let mut tonnes = 0.0;
         for g in BULK_EXPORT_GOODS {
-            tonnes += fmg_js::max(0.0, s.economy.surplus_deficit.get(g).copied().unwrap_or(0.0));
+            tonnes += f64::max(0.0, s.economy.surplus_deficit.get(g).copied().unwrap_or(0.0));
         }
         by_landmass.entry(comp).or_default().push((s.id, tonnes));
     }
     let mut out = JsSet::default();
     for list in by_landmass.values() {
-        let quota = fmg_js::max(1.0, (list.len() as f64 * BULK_EXPORTER_SHARE).floor()) as usize;
+        let quota = f64::max(1.0, (list.len() as f64 * BULK_EXPORTER_SHARE).floor()) as usize;
         let mut ranked: Vec<(u32, f64)> = list.iter().copied().filter(|e| e.1 > 0.0).collect();
         ranked.sort_by(|a, b| crate::ord({
             let d = b.1 - a.1;
-            if fmg_js::truthy(d) {
+            if crate::truthy(d) {
                 d
             } else {
                 a.0 as f64 - b.0 as f64

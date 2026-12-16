@@ -9,7 +9,6 @@ use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
 use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
 
 fn turn_deg_geo(a: Point2D, b: Point2D, c: Point2D) -> f64 {
     let cos_lat = libm::cos(b[1] * DEG_TO_RAD).max(0.15);
@@ -103,7 +102,7 @@ fn sample_geo_at(pts: &[Point2D], cum: &[f64], s: f64) -> (Point2D, usize) {
     let t = if s1 > s0 + 1e-9 { ((target - s0) / (s1 - s0)).clamp(0.0, 1.0) } else { 0.0 };
     let a = pts[seg];
     let b = pts[seg + 1];
-    ([fround(a[0] + (b[0] - a[0]) * t), fround(a[1] + (b[1] - a[1]) * t)], seg)
+    ([((a[0] + (b[0] - a[0]) * t) as f32 as f64), ((a[1] + (b[1] - a[1]) * t) as f32 as f64)], seg)
 }
 
 fn max_turn_30m_geo(pts: &[Point2D], r: f64) -> f64 {
@@ -193,18 +192,14 @@ fn bezier_round_sharp_corners(
                 for k in 0..=arc_steps {
                     let t = k as f64 / arc_steps as f64;
                     let omt = 1.0 - t;
-                    let x = fround(
-                        omt * omt * omt * p_lo[0]
+                    let x = (omt * omt * omt * p_lo[0]
                             + 3.0 * omt * omt * t * c1[0]
                             + 3.0 * omt * t * t * c2[0]
-                            + t * t * t * p_hi[0],
-                    );
-                    let y = fround(
-                        omt * omt * omt * p_lo[1]
+                            + t * t * t * p_hi[0]) as f32 as f64;
+                    let y = (omt * omt * omt * p_lo[1]
                             + 3.0 * omt * omt * t * c1[1]
                             + 3.0 * omt * t * t * c2[1]
-                            + t * t * t * p_hi[1],
-                    );
+                            + t * t * t * p_hi[1]) as f32 as f64;
                     arc.push([x, y]);
                 }
                 let ok = all_tun

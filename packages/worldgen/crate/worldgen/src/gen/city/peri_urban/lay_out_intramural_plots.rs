@@ -72,7 +72,7 @@ impl PeriUrbanBelt<'_, '_> {
         let center = self.center;
         let a = libm::atan2(seed.y - center[1], seed.x - center[0]);
         let w_r = self.wall_r_at(a) - 6.0;
-        let core_r = fmg_js::max(45.0, w_r * 0.46);
+        let core_r = f64::max(45.0, w_r * 0.46);
         if w_r - core_r < 28.0 {
             return;
         }
@@ -101,7 +101,7 @@ impl PeriUrbanBelt<'_, '_> {
                 continue;
             }
             let st = polygon_stats(&poly);
-            let intra_thickness = st.area / fmg_js::max(1.0, poly_perimeter(&poly));
+            let intra_thickness = st.area / f64::max(1.0, poly_perimeter(&poly));
             if st.area < 950.0 || intra_thickness < 6.5 {
                 continue;
             }
@@ -234,7 +234,7 @@ impl PeriUrbanBelt<'_, '_> {
         intra_segs.extend_from_slice(&self.corridor_segs);
         intra_segs.extend_from_slice(&self.wall_segs);
         for st in &self.streets.raw_lines {
-            let clear = fmg_js::max(4.5, st.width_m * 0.65 + 2.0);
+            let clear = f64::max(4.5, st.width_m * 0.65 + 2.0);
             for i in 0..st.pts.len().saturating_sub(1) {
                 let a = st.pts[i];
                 let b = st.pts[i + 1];
@@ -273,8 +273,8 @@ impl PeriUrbanBelt<'_, '_> {
             }
             if added_here {
                 intra_seeds.push(VoronoiParcelSeed {
-                    x: center[0] + libm::cos(base_a) * fmg_js::max(25.0, w_r * 0.42),
-                    y: center[1] + libm::sin(base_a) * fmg_js::max(25.0, w_r * 0.42),
+                    x: center[0] + libm::cos(base_a) * f64::max(25.0, w_r * 0.42),
+                    y: center[1] + libm::sin(base_a) * f64::max(25.0, w_r * 0.42),
                     ring_frac: -1.0,
                     is_guard: true,
                 });

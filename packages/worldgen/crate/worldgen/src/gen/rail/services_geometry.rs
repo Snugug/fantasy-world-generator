@@ -38,7 +38,7 @@ pub fn leaving_direction(coords: &[f32], lon: f64, lat: f64, km: f64) -> [f64; 2
         }
     }
     let h = libm::hypot(dx, dy);
-    let len = if fmg_js::truthy(h) { h } else { 1.0 };
+    let len = if crate::truthy(h) { h } else { 1.0 };
     [dx / len, dy / len]
 }
 

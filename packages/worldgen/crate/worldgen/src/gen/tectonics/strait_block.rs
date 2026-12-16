@@ -5,7 +5,6 @@ use super::extract_tectonic_boundaries::propagate_boundary_field;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use super::sculpt_free_hill_2::{sculpt_free_hill, FreeHillConsts, TectonicTopologySculptFreeHillSculptFreeHill};
 use libm::{atan2, cos, exp, hypot, pow, sin};
-use fmg_js::{max, min, min_n};
 use std::f64::consts::PI;
 
 /// `pickOpenCell(dx, dy, minX, maxX, minY, maxY)` of the continent loop.
@@ -250,12 +249,12 @@ pub fn tectonic_topology_sculpt_free_hill_strait_block(
             let y = ctx.cell_y[c] as f64;
             let d1 = hypot(x - p1x, y - p1y);
             let d2 = hypot(x - p2x, y - p2y);
-            let dome = max(exp(-(d1 * d1) / (p_rad * p_rad)), 0.92 * exp(-(d2 * d2) / (p_rad * p_rad)));
+            let dome = f64::max(exp(-(d1 * d1) / (p_rad * p_rad)), 0.92 * exp(-(d2 * d2) / (p_rad * p_rad)));
             let ridge_mod = 0.70 + 0.50 * ctx.detail_noise.fbm(x * 6.2 + ci * 3.7, y * 6.2 - ci * 4.1, 3);
             let interior_mask = smoothstep(17.0, 26.0, b);
             let uplift = 32.0 * dome * clamp(ridge_mod, 0.30, 1.25) * interior_mask;
             if uplift > 0.5 {
-                buf[c] = min(62.5, b + uplift) as f32;
+                buf[c] = f64::min(62.5, b + uplift) as f32;
             }
         }
 
@@ -325,8 +324,8 @@ pub fn tectonic_topology_sculpt_free_hill_strait_block(
         }
         let cu = ctx.cell_u[c] as f64;
         let cv = ctx.cell_v[c] as f64;
-        let eu = min(cu, 1.0 - cu);
-        let ev = min(cv, 1.0 - cv);
+        let eu = f64::min(cu, 1.0 - cu);
+        let ev = f64::min(cv, 1.0 - cv);
         if h < 9.0 || h > 16.0 || eu <= 0.11 || ev <= 0.11 {
             continue;
         }
@@ -359,7 +358,7 @@ pub fn tectonic_topology_sculpt_free_hill_strait_block(
         let u = ctx.cell_u[c] as f64;
         let v = ctx.cell_v[c] as f64;
         let fbm_edge = 0.028 * ctx.noise.fbm(ctx.cell_x[c] as f64 * 4.2 + 1.7, ctx.cell_y[c] as f64 * 4.2 - 2.3, 3);
-        let rim_dist = min_n(&[u, 1.0 - u, v, 1.0 - v]) + fbm_edge;
+        let rim_dist = [u, 1.0 - u, v, 1.0 - v].iter().copied().fold(f64::INFINITY, f64::min) + fbm_edge;
         if rim_dist < 0.12 {
             let t = smoothstep(0.032, 0.12, rim_dist);
             let h = ctx.args.gen.h[c] as f64;

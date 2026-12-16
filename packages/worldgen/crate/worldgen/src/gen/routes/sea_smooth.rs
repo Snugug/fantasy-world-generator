@@ -5,7 +5,6 @@ use super::land_clearance_at::DEG_TO_RAD;
 use super::segment_stays_ocean::segment_stays_ocean;
 use crate::core::WorldState;
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
 
 /// Cosine-weighted turn angle (degrees) at vertex `b` along `a -> b -> c`.
 pub(super) fn turn_angle_deg(a: Point2D, b: Point2D, c: Point2D) -> f64 {
@@ -33,14 +32,14 @@ pub(super) fn pick_tangent_lead_to_target(
     target: Point2D,
     hint_cell: usize,
 ) -> Option<Point2D> {
-    let cos_lat = fmg_js::max(0.15, libm::cos(sea_pt[1] * DEG_TO_RAD));
+    let cos_lat = f64::max(0.15, libm::cos(sea_pt[1] * DEG_TO_RAD));
     let m_per_deg = std::f64::consts::PI * state.meta.planet_radius_meters / 180.0;
     let try_dir = |dir: [f64; 2]| -> Option<(f64, Point2D)> {
         let mut best: Option<(f64, Point2D)> = None;
         for &lead_m in &[300.0, 600.0, 1000.0, 1500.0] {
             let p_lead: Point2D = [
-                fround(sea_pt[0] + (dir[0] * lead_m) / (m_per_deg * cos_lat)),
-                fround(sea_pt[1] + (dir[1] * lead_m) / m_per_deg),
+                ((sea_pt[0] + (dir[0] * lead_m) / (m_per_deg * cos_lat)) as f32 as f64),
+                ((sea_pt[1] + (dir[1] * lead_m) / m_per_deg) as f32 as f64),
             ];
             let ang = turn_angle_deg(sea_pt, p_lead, target);
             if ang > 85.0 || best.is_some_and(|(ba, _)| ang >= ba) {
@@ -99,7 +98,7 @@ pub(super) fn relax_sharp_sea_corners(
             let ang = turn_angle_deg(a, b, c);
             if ang > 32.0 {
                 // First try direct midpoint relaxation (pulls corner inward smoothly).
-                let mid: Point2D = [fround((a[0] + b[0] * 2.0 + c[0]) * 0.25), fround((a[1] + b[1] * 2.0 + c[1]) * 0.25)];
+                let mid: Point2D = [(((a[0] + b[0] * 2.0 + c[0]) * 0.25) as f32 as f64), (((a[1] + b[1] * 2.0 + c[1]) * 0.25) as f32 as f64)];
                 if turn_angle_deg(a, mid, c) < ang - 3.0
                     && segment_stays_ocean(state, a, mid, h)
                     && segment_stays_ocean(state, mid, c, hints[i + 1])
@@ -120,8 +119,8 @@ pub(super) fn relax_sharp_sea_corners(
                     for &frac in &[0.38_f64, 0.25, 0.14] {
                         let fa = (min_l * frac / la).min(0.45);
                         let fb = (min_l * frac / lb).min(0.45);
-                        let q: Point2D = [fround(b[0] + (a[0] - b[0]) * fa), fround(b[1] + (a[1] - b[1]) * fa)];
-                        let r: Point2D = [fround(b[0] + (c[0] - b[0]) * fb), fround(b[1] + (c[1] - b[1]) * fb)];
+                        let q: Point2D = [((b[0] + (a[0] - b[0]) * fa) as f32 as f64), ((b[1] + (a[1] - b[1]) * fa) as f32 as f64)];
+                        let r: Point2D = [((b[0] + (c[0] - b[0]) * fb) as f32 as f64), ((b[1] + (c[1] - b[1]) * fb) as f32 as f64)];
                         if segment_stays_ocean(state, a, q, h)
                             && segment_stays_ocean(state, q, r, h)
                             && segment_stays_ocean(state, r, c, hints[i + 1])

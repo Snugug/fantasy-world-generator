@@ -259,7 +259,7 @@ impl<'a> Plan<'a> {
                 if settled > max_states { " (cap)" } else { "" },
                 leg_starts,
                 arrivals_refused,
-                crate::num_str(fmg_js::round(leg_closest / 750.0)),
+                crate::num_str((leg_closest / 750.0).round()),
             );
             return None;
         }

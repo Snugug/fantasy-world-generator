@@ -167,10 +167,10 @@ fn poly_bbox(poly: &[Pt]) -> (f64, f64, f64, f64) {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn bbox_misses_segment(poly: &[Pt], ax: f64, ay: f64, bx: f64, by: f64, clear_half_w: f64) -> bool {
     let (min_x, min_y, max_x, max_y) = poly_bbox(poly);
-    max_x < fmg_js::min(ax, bx) - clear_half_w
-        || min_x > fmg_js::max(ax, bx) + clear_half_w
-        || max_y < fmg_js::min(ay, by) - clear_half_w
-        || min_y > fmg_js::max(ay, by) + clear_half_w
+    max_x < f64::min(ax, bx) - clear_half_w
+        || min_x > f64::max(ax, bx) + clear_half_w
+        || max_y < f64::min(ay, by) - clear_half_w
+        || min_y > f64::max(ay, by) + clear_half_w
 }
 
 /// Splits a convex polygon on BOTH sides of a corridor segment with a clearance margin

@@ -9,7 +9,7 @@ use crate::core::{haversine_meters, AdministrativeTier, WorldState, PIN_POLITY};
 use crate::gen::cultures::is_cell_too_close;
 use crate::gen::languages::resolve_culture_language_namebase;
 use crate::gen::naming::generate_burg_name;
-use fmg_js::{max, min, round, JsMap};
+use fmg_js::JsMap;
 use rustc_hash::FxHashMap;
 
 /// What `settlementsAndPolitiesPlaceCandidateBurg` hands on.
@@ -88,9 +88,9 @@ pub fn settlements_and_polities_place_candidate_burg(
     let state: &WorldState = state;
     let candidates = &tp.candidates;
     let target_settlement_count = tp.target_settlement_count;
-    let habitable_area_frac = max(0.06, candidates.len() as f64 / max(1.0, n as f64)).sqrt();
+    let habitable_area_frac = f64::max(0.06, candidates.len() as f64 / f64::max(1.0, n as f64)).sqrt();
     let base_town_spacing =
-        (tp.diag_meters * habitable_area_frac) / max(8.0, max(1.0, target_settlement_count).sqrt() * 1.85);
+        (tp.diag_meters * habitable_area_frac) / f64::max(8.0, f64::max(1.0, target_settlement_count).sqrt() * 1.85);
     let mut provincial_count_by_polity: FxHashMap<u32, f64> = FxHashMap::default();
     let mut municipal_count = 0.0;
     for s in &tp.settlements {
@@ -102,8 +102,8 @@ pub fn settlements_and_polities_place_candidate_burg(
     }
     let polity_len = tp.polities.len() as f64;
     let max_provincials_per_polity =
-        min(6.0, max(3.0, round((target_settlement_count / max(1.0, polity_len)) * 0.085)));
-    let max_municipals_total = max(polity_len * 3.0, round(target_settlement_count * 0.34));
+        f64::min(6.0, f64::max(3.0, ((target_settlement_count / f64::max(1.0, polity_len)) * 0.085).round()));
+    let max_municipals_total = f64::max(polity_len * 3.0, (target_settlement_count * 0.34).round());
     // `new Map(settlements.map((s) => [s.id, s]))`: the last settlement with an id wins.
     let mut capital_by_settlement_id: FxHashMap<u32, usize> = FxHashMap::default();
     for (i, s) in tp.settlements.iter().enumerate() {
@@ -122,7 +122,7 @@ pub fn settlements_and_polities_place_candidate_burg(
         }
     }
     let top40_hab_threshold = if !candidates.is_empty() {
-        let idx = min(candidates.len() as f64 - 1.0, (candidates.len() as f64 * 0.4).floor()) as usize;
+        let idx = f64::min(candidates.len() as f64 - 1.0, (candidates.len() as f64 * 0.4).floor()) as usize;
         tp.scores[candidates[idx]] as f64
     } else {
         0.0

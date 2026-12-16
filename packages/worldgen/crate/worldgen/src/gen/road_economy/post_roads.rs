@@ -164,7 +164,7 @@ pub fn build_post_roads(
                 continue;
             }
             let id = net.links[li].id as u32;
-            let w = fmg_js::max(1.0, weight_by_link.get(&id).copied().unwrap_or(0.0));
+            let w = f64::max(1.0, weight_by_link.get(&id).copied().unwrap_or(0.0));
             let Some(line) = find_upgrade_line(state, net, li, UpgradeTier::UnpavedRoad, w, river_threshold, true) else {
                 entry.blocked_link_ids.push(id);
                 continue;
@@ -180,5 +180,5 @@ pub fn build_post_roads(
 
 /// `clamp(lo, hi, x)` = `Math.min(hi, Math.max(lo, x))`.
 pub fn clamp(lo: f64, hi: f64, x: f64) -> f64 {
-    fmg_js::min(hi, fmg_js::max(lo, x))
+    f64::min(hi, f64::max(lo, x))
 }

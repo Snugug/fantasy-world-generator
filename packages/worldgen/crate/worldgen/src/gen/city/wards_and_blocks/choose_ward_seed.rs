@@ -97,7 +97,7 @@ pub fn choose_ward_seed(
     let r_norm = if is_outer_sprawl && is_walled {
         0.94
     } else {
-        fmg_js::max(0.12, fmg_js::min(0.76, 0.45 - center_bias * 0.3))
+        f64::max(0.12, f64::min(0.76, 0.45 - center_bias * 0.3))
     };
     let r = ctx.base_radius_m * r_norm;
 
@@ -185,7 +185,7 @@ pub fn enforce_outer_sprawl_outside_walls(
         } else {
             ctx.primary_axis_rad + PI
         };
-        let target_r = outer_wall_r + fmg_js::max(55.0, ctx.base_radius_m * 0.14);
+        let target_r = outer_wall_r + f64::max(55.0, ctx.base_radius_m * 0.14);
         let mut relocated = None;
         for &da in &[0.0_f64, 0.32, -0.32, 0.68, -0.68, 1.15, -1.15, 1.70, -1.70, 2.30, -2.30, PI] {
             let a = base_ang + da;
@@ -197,7 +197,7 @@ pub fn enforce_outer_sprawl_outside_walls(
             }
         }
         if let Some(new_c) = relocated {
-            let patch_r = fmg_js::max(45.0, ctx.base_radius_m * 0.16);
+            let patch_r = f64::max(45.0, ctx.base_radius_m * 0.16);
             let poly = regular_poly(10.0, patch_r, base_ang, new_c[0], new_c[1]);
             w.centroid = new_c;
             w.ring = encode_meter_ring(&poly);
@@ -221,7 +221,7 @@ pub fn build_plaza_ring(ctx: &CitySiteContext, profile: &CityStyleProfile, cente
         SettlementScaleBand::Town => 0.13,
         _ => 0.16,
     };
-    let r = fmg_js::max(16.0, fmg_js::min(84.0, ctx.base_radius_m * scale_factor));
+    let r = f64::max(16.0, f64::min(84.0, ctx.base_radius_m * scale_factor));
     let ang = ctx.primary_axis_rad;
     let raw: Vec<Pt> = match profile.plaza_shape {
         PlazaShape::Square => rect_poly(r * 1.85, r * 1.85, ang, center[0], center[1]),

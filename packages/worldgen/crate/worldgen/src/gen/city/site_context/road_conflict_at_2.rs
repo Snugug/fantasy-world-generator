@@ -87,9 +87,9 @@ impl RoadConflictAtState<'_, '_> {
                 } else {
                     let r = q / p;
                     if p < 0.0 {
-                        t0 = fmg_js::max(t0, r);
+                        t0 = f64::max(t0, r);
                     } else {
-                        t1 = fmg_js::min(t1, r);
+                        t1 = f64::min(t1, r);
                     }
                 }
             }
@@ -99,7 +99,7 @@ impl RoadConflictAtState<'_, '_> {
             let cos_ang = ((dx * lay.u[0] + dy * lay.u[1]) / len).abs();
             let is_shallow = cos_ang > cos_min_road_crossing;
             let sub_len = (t1 - t0) * len;
-            let steps = fmg_js::max(1.0, (sub_len / 5.0).ceil());
+            let steps = f64::max(1.0, (sub_len / 5.0).ceil());
             let step_m = sub_len / steps;
             let mut in_footprint_m = 0.0;
             let mut k = 0.0;
@@ -157,21 +157,21 @@ impl RoadConflictAtState<'_, '_> {
             siting_road_segs.push(SitingRoadSeg {
                 a: center,
                 b: g.pos,
-                pad: fmg_js::max(g.width_m, 9.0) * 0.5 + 1.5 + road_clear_margin_m,
+                pad: f64::max(g.width_m, 9.0) * 0.5 + 1.5 + road_clear_margin_m,
                 is_trail: g.surface == LandRouteSurface::Trail,
             });
         }
         if let Some(hw) = &b.harbor_waterfront {
             siting_road_segs.push(SitingRoadSeg { a: center, b: hw.anchor_point, pad: 6.5 + road_clear_margin_m, is_trail: false });
         }
-        let outer_road_max_r = fmg_js::max(b.base_radius_m * 1.45, 1600.0);
+        let outer_road_max_r = f64::max(b.base_radius_m * 1.45, 1600.0);
         for road in &b.incoming_roads {
             let pad = road.width_m * 0.5 + 1.5 + road_clear_margin_m;
             let is_trail = road.surface == LandRouteSurface::Trail;
             for w in road.pts.windows(2) {
                 let a = w[0];
                 let bp = w[1];
-                if fmg_js::min(libm::hypot(a[0], a[1]), libm::hypot(bp[0], bp[1])) > outer_road_max_r {
+                if f64::min(libm::hypot(a[0], a[1]), libm::hypot(bp[0], bp[1])) > outer_road_max_r {
                     continue;
                 }
                 siting_road_segs.push(SitingRoadSeg { a, b: bp, pad, is_trail });
@@ -204,14 +204,14 @@ impl RoadConflictAtState<'_, '_> {
         let mut tries = 0;
         let mut depot_tries = 0;
         let mut road_tries = 0;
-        let max_road_shift_m = fmg_js::max(260.0, b.base_radius_m * 0.65);
+        let max_road_shift_m = f64::max(260.0, b.base_radius_m * 0.65);
         let max_road_tries = 4;
         let base_core_r = max_hub_from_center(b.base_radius_m, b.rail_is_through)
             .max(libm::hypot(st.hub0[0] - center[0], st.hub0[1] - center[1]) + 40.0);
         let max_hub_core_r = if st.fully_clear(first) {
             base_core_r
         } else {
-            base_core_r.max(fmg_js::min(b.base_radius_m * 0.74, 880.0))
+            base_core_r.max(f64::min(b.base_radius_m * 0.74, 880.0))
         };
         let site_complete = |lay: &StationLayout| -> bool {
             lay.goods_fallback.is_none() && lay.turntable_fallback.is_none() && lay.exchange_fallback.is_none()

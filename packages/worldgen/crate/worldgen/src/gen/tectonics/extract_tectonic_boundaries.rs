@@ -8,7 +8,7 @@ use crate::gen::min_heap::MinHeap;
 use crate::gen::spline::{chaikin_smooth_open, Point2D};
 use fmg_js::jsb::Typed;
 use libm::hypot;
-use fmg_js::{max, min};
+
 use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy, Debug)]
@@ -79,7 +79,7 @@ pub fn propagate_boundary_field(
         }
         if dist[c] as f64 > 0.0 || inten > intensity[c] as f64 {
             dist[c] = 0.0;
-            intensity[c] = max(intensity[c] as f64, inten) as f32;
+            intensity[c] = f64::max(intensity[c] as f64, inten) as f32;
             heap.push(c as u32, 0.0);
         }
     }
@@ -144,8 +144,8 @@ pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSe
     let mut keys: Vec<String> = Vec::new();
 
     for seg in edge_segs {
-        let a = min(seg.plate_a_id as f64, seg.plate_b_id as f64) as u32;
-        let b = max(seg.plate_a_id as f64, seg.plate_b_id as f64) as u32;
+        let a = f64::min(seg.plate_a_id as f64, seg.plate_b_id as f64) as u32;
+        let b = f64::max(seg.plate_a_id as f64, seg.plate_b_id as f64) as u32;
         let key = format!("{}:{}:{}:{}", a, b, seg.kind.as_str(), seg.overriding_plate_id.unwrap_or(0));
         let grp = groups.entry(key.clone()).or_insert_with(|| {
             keys.push(key);
@@ -230,7 +230,7 @@ pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSe
                     plate_a_id: grp.plate_a_id,
                     plate_b_id: grp.plate_b_id,
                     kind: grp.kind,
-                    intensity: clamp(inten_sum / max(1.0, seg_count), 0.1, 1.0),
+                    intensity: clamp(inten_sum / f64::max(1.0, seg_count), 0.1, 1.0),
                     overriding_plate_id: grp.overriding_plate_id,
                     coordinates: Typed(coords),
                 });

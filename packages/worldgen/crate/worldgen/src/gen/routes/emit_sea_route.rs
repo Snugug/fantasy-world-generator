@@ -162,7 +162,7 @@ pub fn routes_emit_sea_route<'s>(args: &GenerateRoutesArgs<'s>) -> RoutesEmitSea
     let mut ordered_settlements: Vec<&'s Settlement> = settlements.iter().collect();
     ordered_settlements.sort_by(|a, b| crate::ord({
         let d = tier_rank(b.administrative_tier) - tier_rank(a.administrative_tier);
-        if fmg_js::truthy(d) {
+        if crate::truthy(d) {
             d
         } else {
             a.id as f64 - b.id as f64

@@ -5,7 +5,7 @@ use super::build_warp_grid::smoothstep;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::{LandmassTemplate as T, TectonicCrustKind};
 use libm::{hypot, pow};
-use fmg_js::{max, min};
+
 use rustc_hash::FxHashSet;
 
 impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
@@ -70,7 +70,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                             damp *= 0.22;
                         }
                     } else if self.plates[nb_plate_id as usize - 1].crust_kind == TectonicCrustKind::Oceanic {
-                        step_pow = min(base_pow, if tpl == T::Pangea { self.line_power } else { self.shelf_blob_power });
+                        step_pow = f64::min(base_pow, if tpl == T::Pangea { self.line_power } else { self.shelf_blob_power });
                     }
                 }
 
@@ -121,7 +121,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             }
             let cur = h[c] as f64;
             if sharp_peak {
-                h[c] = min(96.0, cur + delta) as f32;
+                h[c] = f64::min(96.0, cur + delta) as f32;
             } else {
                 let max_shield = if tpl == T::Pangea {
                     42.0
@@ -130,9 +130,9 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 } else {
                     47.0
                 };
-                let headroom = max(0.0, (max_shield - cur) / max_shield);
+                let headroom = f64::max(0.0, (max_shield - cur) / max_shield);
                 let eff_delta = if cur < 24.0 { delta } else { delta * (0.34 + 0.66 * headroom) };
-                h[c] = min(max_shield, cur + eff_delta * (if cur < 23.0 { 1.0 } else { max(0.14, headroom * 1.22) })) as f32;
+                h[c] = f64::min(max_shield, cur + eff_delta * (if cur < 23.0 { 1.0 } else { f64::max(0.14, headroom * 1.22) })) as f32;
             }
         }
     }
@@ -176,7 +176,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
 
         let h = &mut self.args.gen.h;
         for &c in &touched {
-            h[c] = max(1.5, h[c] as f64 - self.bfs_change[c] as f64) as f32;
+            h[c] = f64::max(1.5, h[c] as f64 - self.bfs_change[c] as f64) as f32;
         }
     }
 

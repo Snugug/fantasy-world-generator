@@ -94,7 +94,7 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
             let mut dist = if fp == 0 { 10.0 } else { 18.0 };
             let mut placed_here = 0.0;
             let mut side_toggle = si;
-            let stride_mult = if fp == 0 && seg_len > 180.0 { fmg_js::max(1.0, seg_len / (cap * 26.0)) } else { 1.0 };
+            let stride_mult = if fp == 0 && seg_len > 180.0 { f64::max(1.0, seg_len / (cap * 26.0)) } else { 1.0 };
             while dist < seg_len - 8.0 && blen(part) < frontage_target && placed_here < cap {
                 let base_x = seg_ax + seg_ux * dist;
                 let base_y = seg_ay + seg_uy * dist;
@@ -107,11 +107,11 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
                 let probe_ward_id = find_ward_id_at(base_x, base_y, &part.ward_entries);
                 let probe_style = part.resolve_plot_style(probe_ward_id, base_x, base_y, part.bldg_id as f64);
                 let ward_setback = if probe_style.profile.archetype == BuildingArchetype::CanopyDeck { 4.5 } else { setback };
-                let w = fmg_js::min(
+                let w = f64::min(
                     max_clamped_w,
                     rng.range(probe_style.profile.bldg_min_w, probe_style.profile.bldg_max_w) * band_size_mult * core_size_boost,
                 );
-                let d = fmg_js::min(
+                let d = f64::min(
                     max_clamped_d,
                     rng.range(probe_style.profile.bldg_min_d, probe_style.profile.bldg_max_d) * band_size_mult * core_size_boost,
                 );
@@ -153,9 +153,9 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
     let golden_angle = 2.399963229728653;
     // ~137.508 deg
     let avg_footprint = (profile.bldg_min_w + profile.bldg_max_w + profile.bldg_min_d + profile.bldg_max_d) * 0.25 * band_size_mult;
-    let max_attempts = fmg_js::min(1800.0, fmg_js::max((ideal_target - blen(part)) * 3.0, 280.0));
-    let envelope_r = fmg_js::max(base_radius_m * 0.86, avg_footprint * 5.0);
-    let core_span = fmg_js::min(envelope_r * 0.88, fmg_js::max(220.0, base_radius_m * 0.72));
+    let max_attempts = f64::min(1800.0, f64::max((ideal_target - blen(part)) * 3.0, 280.0));
+    let envelope_r = f64::max(base_radius_m * 0.86, avg_footprint * 5.0);
+    let core_span = f64::min(envelope_r * 0.88, f64::max(220.0, base_radius_m * 0.72));
     let mut pass = 0;
     while pass < 2 && blen(part) < ideal_target {
         if pass == 1 && blen(part) >= min_target {
@@ -167,7 +167,7 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
             SettlementScaleBand::Town => 2.0,
             _ => 1.3,
         }) * spacing_mult;
-        let pass_attempts = if pass == 0 { max_attempts } else { fmg_js::min(3600.0, max_target * 3.0) };
+        let pass_attempts = if pass == 0 { max_attempts } else { f64::min(3600.0, max_target * 3.0) };
 
         let mut k: u32 = 0;
         while (k as f64) < pass_attempts && blen(part) < max_target {
@@ -187,7 +187,7 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
             let angle_rad: f64;
 
             if is_radial_pattern || pass == 1 || k % 3 == 0 {
-                let min_r = fmg_js::min(active_r * 0.18, fmg_js::max(24.0, base_radius_m * 0.08));
+                let min_r = f64::min(active_r * 0.18, f64::max(24.0, base_radius_m * 0.08));
                 let raw_t = (kf + 0.5) / pass_attempts;
                 let frac = if in_inner_core { libm::pow(raw_t, 0.66) } else { raw_t.sqrt() };
                 let r = min_r + frac * (active_r - min_r);
@@ -200,8 +200,8 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
                     primary_axis_rad + rng.range(-0.35, 0.35) * profile.jitter
                 };
             } else {
-                let step = fmg_js::max(12.0, avg_footprint * (1.12 * spacing_mult));
-                let grid_half = fmg_js::max(2.0, (active_r / step).floor());
+                let step = f64::max(12.0, avg_footprint * (1.12 * spacing_mult));
+                let grid_half = f64::max(2.0, (active_r / step).floor());
                 let gx = rng.int(-grid_half, grid_half);
                 let gy = rng.int(-grid_half, grid_half);
                 let base_ang = if profile.archetype == BuildingArchetype::TerracedRoomblock
@@ -233,8 +233,8 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
             }) * band_size_mult;
             let cand_ward_id = find_ward_id_at(px, py, &part.ward_entries).to_string();
             let cand_style = part.resolve_plot_style(&cand_ward_id, px, py, part.bldg_id as f64);
-            let w = fmg_js::min(max_clamped_w, rng.range(cand_style.profile.bldg_min_w, cand_style.profile.bldg_max_w) * size_mult);
-            let d = fmg_js::min(max_clamped_d, rng.range(cand_style.profile.bldg_min_d, cand_style.profile.bldg_max_d) * size_mult);
+            let w = f64::min(max_clamped_w, rng.range(cand_style.profile.bldg_min_w, cand_style.profile.bldg_max_w) * size_mult);
+            let d = f64::min(max_clamped_d, rng.range(cand_style.profile.bldg_min_d, cand_style.profile.bldg_max_d) * size_mult);
             part.try_place_building(
                 rng,
                 occupancy,

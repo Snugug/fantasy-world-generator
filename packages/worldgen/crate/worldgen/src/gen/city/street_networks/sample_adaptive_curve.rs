@@ -38,7 +38,7 @@ impl StreetNetworkState {
         let ly = libm::sin(angle_rad - self.primary_axis_rad);
         let tx = if lx.abs() > 1e-6 { self.rect_half_w / lx.abs() } else { f64::INFINITY };
         let ty = if ly.abs() > 1e-6 { self.rect_half_h / ly.abs() } else { f64::INFINITY };
-        let t = fmg_js::min(tx, ty);
+        let t = f64::min(tx, ty);
         self.rot_pt(lx * t, ly * t)
     }
 }

@@ -144,7 +144,7 @@ impl PeriUrbanBelt<'_, '_> {
             if stats.area < 950.0 {
                 continue;
             }
-            if stats.area / fmg_js::max(1.0, poly_perimeter(&poly)) < 6.2 {
+            if stats.area / f64::max(1.0, poly_perimeter(&poly)) < 6.2 {
                 continue;
             }
 
@@ -242,7 +242,7 @@ impl PeriUrbanBelt<'_, '_> {
                     } else {
                         libm::cos(cell.ang - uphill_ang) * 2.1
                     };
-                    let area_bonus = fmg_js::min(1.0, cell.stats.area / 18_000.0);
+                    let area_bonus = f64::min(1.0, cell.stats.area / 18_000.0);
                     let score = outer_bonus + off_highway_bonus + river_pen + slope_align + area_bonus;
                     if score > best_score {
                         best_score = score;

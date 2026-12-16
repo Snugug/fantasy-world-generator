@@ -17,9 +17,9 @@ impl StreetNetworkState {
         let (core_outer_ring_r, is_rect_grid, rect_half_h, rect_half_w) =
             (self.core_outer_ring_r, self.is_rect_grid, self.rect_half_h, self.rect_half_w);
         let step = profile.block_size_m;
-        let inner_sq = fmg_js::min(
+        let inner_sq = f64::min(
             inner_ring_r,
-            if is_rect_grid { fmg_js::min(rect_half_w, rect_half_h) * 0.45 } else { outer_ring_r * 0.45 },
+            if is_rect_grid { f64::min(rect_half_w, rect_half_h) * 0.45 } else { outer_ring_r * 0.45 },
         );
         let tier_of = |k: f64| -> (CityStreetTier, f64) {
             let is_major = k.abs() % 2.0 == 0.0;
@@ -61,7 +61,7 @@ impl StreetNetworkState {
             }
             // Extra external highway gates join the outer rectangular perimeter boulevard cleanly
             // without slashing diagonal gashes across the interior orthogonal block grid.
-            let m = self.match_external_approaches_to_axes(ctx, 0.30, fmg_js::min(rect_half_w, rect_half_h) * 0.72);
+            let m = self.match_external_approaches_to_axes(ctx, 0.30, f64::min(rect_half_w, rect_half_h) * 0.72);
             for &extra_a in &m.extra_gate_angles {
                 let p3 = self.ray_to_rect_perim(extra_a);
                 self.gate_points.push(GatePoint { pos: p3, angle_rad: extra_a });
@@ -69,8 +69,8 @@ impl StreetNetworkState {
 
             // 2. Interior grid avenues ordered from nearest-to-center outward so major interior
             //    Secondary avenues propose aligned river crossings before outer wall-hugging streets.
-            let n_x = fmg_js::max(1.0, fmg_js::min(9.0, ((rect_half_w * 0.94) / step).floor())) as i32;
-            let n_y = fmg_js::max(1.0, fmg_js::min(9.0, ((rect_half_h * 0.94) / step).floor())) as i32;
+            let n_x = f64::max(1.0, f64::min(9.0, ((rect_half_w * 0.94) / step).floor())) as i32;
+            let n_y = f64::max(1.0, f64::min(9.0, ((rect_half_h * 0.94) / step).floor())) as i32;
             let max_n = n_x.max(n_y);
             for mag in 1..=max_n {
                 for sgn in [1, -1] {
@@ -132,12 +132,12 @@ impl StreetNetworkState {
             }
 
             // 2. Interior orthogonal grid avenues ordered from center outward
-            let n_lines = fmg_js::max(1.0, fmg_js::min(9.0, ((half_span * 0.94) / step).floor())) as i32;
+            let n_lines = f64::max(1.0, f64::min(9.0, ((half_span * 0.94) / step).floor())) as i32;
             for mag in 1..=n_lines {
                 for sgn in [1, -1] {
                     let k = (mag * sgn) as f64;
                     let off = k * step;
-                    let chord = fmg_js::max(0.0, half_span * half_span - off * off).sqrt();
+                    let chord = f64::max(0.0, half_span * half_span - off * off).sqrt();
                     if chord >= step * 0.65 {
                         let (tier, w) = tier_of(k);
                         let pts = vec![self.rot_pt(off, -chord), self.rot_pt(off, chord)];

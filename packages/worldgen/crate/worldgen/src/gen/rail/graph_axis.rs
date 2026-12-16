@@ -45,7 +45,7 @@ pub fn settle_station_axis(g: &mut PlanarRailGraphState, station: u32) {
     let sy = g.node_ny(station);
     let mut reach = f64::INFINITY;
     for &nb in &existing {
-        reach = fmg_js::min(reach, hypot(g.node_nx(nb) - sx, g.node_ny(nb) - sy));
+        reach = f64::min(reach, hypot(g.node_nx(nb) - sx, g.node_ny(nb) - sy));
     }
     reach *= 0.07;
     let state = g.state;

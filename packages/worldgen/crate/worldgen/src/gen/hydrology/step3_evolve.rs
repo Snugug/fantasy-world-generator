@@ -18,7 +18,6 @@ use super::step3_trace::{trace_river_cell_chain, TracedRiverChain};
 use super::terrain_surface::HydroSurface;
 use crate::core::{compute_river_width_meters, haversine_meters, River, RiverMouthKind, WorldState};
 use crate::gen::spline::Point2D;
-use fmg_js::{fround, max};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
@@ -172,7 +171,7 @@ pub(super) fn evolve_single_river(
         valley_flux.push(run_q);
     }
     for (ci_idx, &cid) in chain.iter().enumerate() {
-        run_q = max(run_q, cells.runoff_flux[cid] as f64);
+        run_q = f64::max(run_q, cells.runoff_flux[cid] as f64);
         let mut pt = [mesh.cell_lon[cid] as f64, mesh.cell_lat[cid] as f64];
         if ci_idx == 0 && !is_lake_outlet {
             pt = offset_spring_from_cell_center(surf, cid, chain.get(1).copied());
@@ -182,7 +181,7 @@ pub(super) fn evolve_single_river(
         valley_flux.push(run_q);
     }
     if let Some(tp) = terminal_pt {
-        run_q = max(run_q, terminal_flux);
+        run_q = f64::max(run_q, terminal_flux);
         valley_pts.push(tp);
         valley_hints.push(*chain.last().unwrap());
         valley_flux.push(run_q);
@@ -235,8 +234,8 @@ pub(super) fn evolve_single_river(
 
     let mut raw_coords = Vec::with_capacity(pts.len() * 2);
     for p in &pts {
-        raw_coords.push(fround(p[0]));
-        raw_coords.push(fround(p[1]));
+        raw_coords.push(p[0] as f32 as f64);
+        raw_coords.push(p[1] as f32 as f64);
     }
     let sanitized = sanitize_river_polyline(mesh, cells, &raw_coords, &flux, chain[0]);
     if sanitized.discharges.len() < 5 {

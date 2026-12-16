@@ -3,7 +3,7 @@
 use super::get_blob_power::{clamp, GRID_DIM};
 use super::heightmap_generator::{HeightmapGenerator, InvertAxes, ModifyTarget};
 use libm::{atan2, cos, hypot, pow, sin};
-use fmg_js::{max, min};
+
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
 
@@ -127,8 +127,8 @@ impl<'m> HeightmapGenerator<'m> {
         for c in 0..n {
             let sx = if do_x { 1.0 - self.raw_nx[c] as f64 } else { self.raw_nx[c] as f64 };
             let sy = if do_y { 1.0 - self.raw_ny[c] as f64 } else { self.raw_ny[c] as f64 };
-            let gx = min(gd - 1.0, (sx * gd).floor()) as usize;
-            let gy = min(gd - 1.0, (sy * gd).floor()) as usize;
+            let gx = f64::min(gd - 1.0, (sx * gd).floor()) as usize;
+            let gy = f64::min(gd - 1.0, (sy * gd).floor()) as usize;
             let src = self.find_canonical_cell(sx, sy, self.grid_hints[gy * GRID_DIM + gx] as i64);
             self.h[c] = copy[src];
         }
@@ -210,11 +210,11 @@ impl<'m> HeightmapGenerator<'m> {
             }
             let cur = self.h[c] as f64;
             if sharp_peak {
-                self.h[c] = min(100.0, cur + delta) as f32;
+                self.h[c] = f64::min(100.0, cur + delta) as f32;
             } else {
                 // Softly compress overlapping continental shield hills above lowland plateau height (h=35)
-                let atten = if cur > 35.0 { max(0.2, 1.0 - (cur - 35.0) / 46.0) } else { 1.0 };
-                self.h[c] = min(100.0, cur + delta * atten) as f32;
+                let atten = if cur > 35.0 { f64::max(0.2, 1.0 - (cur - 35.0) / 46.0) } else { 1.0 };
+                self.h[c] = f64::min(100.0, cur + delta * atten) as f32;
             }
         }
     }
@@ -264,7 +264,7 @@ impl<'m> HeightmapGenerator<'m> {
             }
 
             for &c in &touched {
-                self.h[c] = max(0.0, self.h[c] as f64 - self.change[c] as f64) as f32;
+                self.h[c] = f64::max(0.0, self.h[c] as f64 - self.change[c] as f64) as f32;
             }
         }
     }

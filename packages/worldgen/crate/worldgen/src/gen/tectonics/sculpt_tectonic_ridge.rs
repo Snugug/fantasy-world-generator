@@ -5,7 +5,7 @@
 use super::build_warp_grid::clamp;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use libm::{exp, pow, sin};
-use fmg_js::{max, min};
+
 use std::f64::consts::PI;
 
 impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
@@ -37,7 +37,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             if self.bfs_stamp[c] == id {
                 continue;
             }
-            let u = i as f64 / max(1.0, (len - 1) as f64);
+            let u = i as f64 / f64::max(1.0, (len - 1) as f64);
             let end_taper = sin(PI * clamp(u, 0.06, 0.94));
             let pass_dip_a = 1.0 - 0.44 * exp(-pow(u - pass_pos_a, 2.0) / 0.0028);
             let pass_dip_b = 1.0 - 0.40 * exp(-pow(u - pass_pos_b, 2.0) / 0.0028);
@@ -129,7 +129,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             } else {
                 1.0
             };
-            h[c] = min(97.0, h[c] as f64 + boost * factor) as f32;
+            h[c] = f64::min(97.0, h[c] as f64 + boost * factor) as f32;
         }
     }
 }

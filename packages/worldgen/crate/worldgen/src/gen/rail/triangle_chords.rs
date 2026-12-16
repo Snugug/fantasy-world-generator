@@ -13,7 +13,6 @@ use crate::gen::rail::triangle_detours::detour_breaches;
 use crate::gen::road_graph::is_dry_land_cell;
 use crate::gen::voronoi_geom::find_nearest_cell;
 use libm::{hypot, pow};
-use fmg_js::{max, min, truthy};
 
 /// `junctionTriangleChords`. `rail_routes` is the TS array (`[...existingPinnedRailRoutes, ...emitted]`);
 /// `is_interchange(settlementId)`: a station passengers change trains at.
@@ -106,7 +105,7 @@ pub fn junction_triangle_chords(
         let meet_at = |a: &Leg, b: &Leg| -> f64 {
             let x = bearing(a);
             let y = bearing(b);
-            libm::acos(max(-1.0, min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
+            libm::acos(f64::max(-1.0, f64::min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
         };
         // Where two pairs qualify, the chord goes to the lines meeting nearest a right angle.
         let mut order: Vec<(usize, usize)> = Vec::new();
@@ -117,7 +116,7 @@ pub fn junction_triangle_chords(
         }
         order.sort_by(|&p, &q| crate::ord('c: {
             let d = (meet_at(&legs[p.0], &legs[p.1]) - 90.0).abs() - (meet_at(&legs[q.0], &legs[q.1]) - 90.0).abs();
-            if truthy(d) {
+            if crate::truthy(d) {
                 break 'c d;
             }
             let e = p.0 as f64 - q.0 as f64;
@@ -155,7 +154,7 @@ pub fn junction_triangle_chords(
             // The chord leaves each line tangentially, a few km out, and turns from one onto the other.
             let mut found: Option<(usize, usize, Vec<[f64; 2]>)> = None;
             for &d in &rules.chord_km_tries {
-                if d > rules.max_share_of_stretch * min(a.along[a.along.len() - 1], b.along[b.along.len() - 1]) {
+                if d > rules.max_share_of_stretch * f64::min(a.along[a.along.len() - 1], b.along[b.along.len() - 1]) {
                     break;
                 }
                 let ka = a.along.iter().position(|&x| x >= d).map_or(-1, |k| k as i64);

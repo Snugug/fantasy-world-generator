@@ -92,7 +92,7 @@ impl<'a> Plan<'a> {
             let w = &self.world;
             let cmp = |a: &&Settlement, b: &&Settlement| {
                 let d = w.dist(a, t) - w.dist(b, t);
-                if fmg_js::truthy(d) {
+                if crate::truthy(d) {
                     d
                 } else {
                     a.id as f64 - b.id as f64
@@ -114,7 +114,7 @@ impl<'a> Plan<'a> {
             let w = &self.world;
             by_near.sort_by(|a, b| crate::ord({
                 let d = w.dist(a, t) - w.dist(b, t);
-                if fmg_js::truthy(d) {
+                if crate::truthy(d) {
                     d
                 } else {
                     a.id as f64 - b.id as f64

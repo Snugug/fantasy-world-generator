@@ -3,7 +3,6 @@
 use super::get_blob_power::clamp;
 use super::heightmap_generator::{HeightmapGenerator, StraitDirection};
 use libm::{cos, hypot, pow, sin};
-use fmg_js::{max, min, round};
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
 
@@ -17,7 +16,7 @@ impl<'m> HeightmapGenerator<'m> {
         let base_half_width_frac = if width_param < 1.0 {
             clamp(width_param * 1.15, 0.022, 0.18)
         } else {
-            clamp((width_param * (5000.0 / max(500.0, nf)).sqrt()) / grid_span, 0.025, 0.15)
+            clamp((width_param * (5000.0 / f64::max(500.0, nf)).sqrt()) / grid_span, 0.025, 0.15)
         };
 
         let base_offset = self.rng.range(0.36, 0.64);
@@ -60,7 +59,7 @@ impl<'m> HeightmapGenerator<'m> {
                 if u < 0.78 && self.warp_noise.ridge(x * 13.5 + s_phase, y * 13.5 - s_phase2, 2) > 0.82 { 0.35 } else { 1.0 };
             let eff = strength * islet_keep;
             let carved = self.h[c] as f64 * (1.0 - 0.84 * eff) - 11.5 * eff;
-            self.h[c] = max(4.0, carved) as f32;
+            self.h[c] = f64::max(4.0, carved) as f32;
         }
     }
 
@@ -113,7 +112,7 @@ impl<'m> HeightmapGenerator<'m> {
         let mut queue: Vec<usize> = Vec::new();
         let mut dist_hops = vec![-1i16; n];
         let cell_scale = (n as f64 / 3000.0).sqrt();
-        let base_radius_hops = max(1.8, 2.7 * cell_scale);
+        let base_radius_hops = f64::max(1.8, 2.7 * cell_scale);
 
         for &c in &spine {
             if self.stamp[c] == id {
@@ -123,7 +122,7 @@ impl<'m> HeightmapGenerator<'m> {
             dist_hops[c] = 0;
             queue.push(c);
             self.strait_channel_cells.push(c);
-            self.h[c] = min(self.h[c] as f64, 6.5) as f32;
+            self.h[c] = f64::min(self.h[c] as f64, 6.5) as f32;
         }
 
         let mut head = 0;
@@ -149,14 +148,14 @@ impl<'m> HeightmapGenerator<'m> {
                     self.stamp[nb] = id;
                     dist_hops[nb] = next_hop as i16;
                     queue.push(nb);
-                    if next_hop <= max(1.0, round(base_radius_hops * 0.55)) {
+                    if next_hop <= f64::max(1.0, (base_radius_hops * 0.55).round()) {
                         self.strait_channel_cells.push(nb);
                     }
                     let t = clamp(1.0 - next_hop / (max_hops + 1.2), 0.0, 1.0);
                     let smooth_t = t * t * (3.0 - 2.0 * t);
                     let target_depth = 7.0 + 7.0 * (1.0 - smooth_t);
                     let hn = self.h[nb] as f64;
-                    self.h[nb] = (hn * (1.0 - smooth_t) + min(hn, target_depth) * smooth_t) as f32;
+                    self.h[nb] = (hn * (1.0 - smooth_t) + f64::min(hn, target_depth) * smooth_t) as f32;
                 }
             }
         }
@@ -269,7 +268,7 @@ impl<'m> HeightmapGenerator<'m> {
             for i in s..e {
                 let nb = mesh.cell_neighbor_ids[i] as usize;
                 if !in_cluster.contains(&nb) {
-                    self.h[nb] = min(self.h[nb] as f64, 10.0) as f32;
+                    self.h[nb] = f64::min(self.h[nb] as f64, 10.0) as f32;
                     if moat_seen.insert(nb) {
                         moat_list.push(nb);
                     }
@@ -279,7 +278,7 @@ impl<'m> HeightmapGenerator<'m> {
         self.island_moat_cells.extend_from_slice(&moat_list);
         for (i, &c) in cluster.iter().enumerate() {
             let falloff = if i == 0 { 1.0 } else { 0.78 + self.rng.next() * 0.18 };
-            self.h[c] = max(26.0, peak_h * falloff) as f32;
+            self.h[c] = f64::max(26.0, peak_h * falloff) as f32;
         }
     }
 }

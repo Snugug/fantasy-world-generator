@@ -81,9 +81,9 @@ pub fn quantize_city_meters(meters: f64) -> f64 {
     if !meters.is_finite() {
         return 0.0;
     }
-    let q = fmg_js::round(meters * super::city_poly_role::CITY_METER_SCALE);
+    let q = (meters * super::city_poly_role::CITY_METER_SCALE).round();
     let m = super::city_poly_role::CITY_MAX_QUANTIZED;
-    let clamped = fmg_js::max(-m, fmg_js::min(m, q));
+    let clamped = f64::max(-m, f64::min(m, q));
     if clamped == 0.0 {
         0.0
     } else {
@@ -109,7 +109,7 @@ pub fn local_meters_to_lon_lat(
 /// `lonLatToLocalMeters(originLon, originLat, lon, lat, planetRadiusMeters = EARTH_RADIUS_METERS)`.
 pub fn lon_lat_to_local_meters(origin_lon: f64, origin_lat: f64, lon: f64, lat: f64, planet_radius_meters: f64) -> [f64; 2] {
     use crate::core::geo::deg_to_rad;
-    let cos_lat = fmg_js::max(1e-6, libm::cos(deg_to_rad(origin_lat)));
+    let cos_lat = f64::max(1e-6, libm::cos(deg_to_rad(origin_lat)));
     let dx_meters = deg_to_rad(lon - origin_lon) * planet_radius_meters * cos_lat;
     let dy_meters = deg_to_rad(lat - origin_lat) * planet_radius_meters;
     [dx_meters, dy_meters]

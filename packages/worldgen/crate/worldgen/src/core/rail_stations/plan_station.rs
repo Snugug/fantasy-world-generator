@@ -11,7 +11,7 @@ use super::stretch_capacity::{
     StretchTraffic,
 };
 use crate::core::{resolve_settlement_scale_band, RailServicePattern, RouteMedium, SettlementScaleBand, WorldState};
-use fmg_js::{max, round, JsMap, JsSet};
+use fmg_js::{JsMap, JsSet};
 use rustc_hash::FxHashMap;
 
 /// What a station is built with, from the trains that use it and the goods it handles. O(calls).
@@ -24,8 +24,8 @@ pub fn plan_station(
     let loads = station_loads(calls, params);
     let goods = plan_goods(goods_tonnes_per_day, loads.goods_stops, params, site.quay_distance_m);
     let refuge_loops = DirCounts {
-        a_to_b: max(0.0, round(site.refuge_loops.map_or(0.0, |r| r.a_to_b))),
-        b_to_a: max(0.0, round(site.refuge_loops.map_or(0.0, |r| r.b_to_a))),
+        a_to_b: f64::max(0.0, (site.refuge_loops.map_or(0.0, |r| r.a_to_b)).round()),
+        b_to_a: f64::max(0.0, (site.refuge_loops.map_or(0.0, |r| r.b_to_a)).round()),
     };
     let platform_length_m = platform_length_for(
         params,
@@ -69,7 +69,7 @@ pub fn plan_station(
         0.0
     };
 
-    let island = max(a_to_b, b_to_a) >= 2.0 || (!loads.through_running && max(bays.a, bays.b) >= 2.0);
+    let island = f64::max(a_to_b, b_to_a) >= 2.0 || (!loads.through_running && f64::max(bays.a, bays.b) >= 2.0);
 
     StationPlan {
         platform_tracks: DirCounts { a_to_b, b_to_a },
@@ -201,7 +201,7 @@ pub fn rail_stretch_capacities(state: &WorldState, params: &RailEraParams) -> Js
     for r in state.routes.iter().filter(|r| r.medium == RouteMedium::Rail) {
         let (p, g) = traffic.get(&r.id).copied().unwrap_or((0.0, 0.0));
         let length_m = match r.length_meters {
-            Some(lm) if fmg_js::truthy(lm) && lm > 0.0 => lm,
+            Some(lm) if crate::truthy(lm) && lm > 0.0 => lm,
             _ => approx_route_length_m(&r.coordinates),
         };
         let single_track = stretch_is_single_track(length_m, p, g, main_stretch.contains(&r.id), params);

@@ -58,7 +58,7 @@ impl StreetNetworkState {
             }
             if allow_alley {
                 let step = profile.block_size_m;
-                let n_lines = fmg_js::max(1.0, fmg_js::min(6.0, ((max_sq * 0.9) / step).floor()));
+                let n_lines = f64::max(1.0, f64::min(6.0, ((max_sq * 0.9) / step).floor()));
                 let mut k = -n_lines;
                 while k <= n_lines {
                     if k != 0.0 {
@@ -106,7 +106,7 @@ impl StreetNetworkState {
                 let mut pts: Vec<Pt> = Vec::with_capacity(9);
                 for si in -4..=4 {
                     let sf = si as f64;
-                    let along = (sf / 4.0) * span * fmg_js::max(0.5, 1.0 - offset.abs() / (base_radius_m * 1.4));
+                    let along = (sf / 4.0) * span * f64::max(0.5, 1.0 - offset.abs() / (base_radius_m * 1.4));
                     let arc_bend = libm::sin((sf / 4.0) * PI) * 14.0;
                     pts.push([cx + ux * along + nx * (offset + arc_bend), cy + uy * along + ny * (offset + arc_bend)]);
                 }
@@ -146,7 +146,7 @@ impl StreetNetworkState {
             self.add_arc_ring(ctx, inner_ring_r, 20.0, T::Arterial, profile.arterial_width_m, 0.02);
             for b in -band_cnt..=band_cnt {
                 let off = b as f64 * profile.block_size_m * 0.9;
-                let chord = fmg_js::max(0.0, outer_ring_r * outer_ring_r - off * off).sqrt();
+                let chord = f64::max(0.0, outer_ring_r * outer_ring_r - off * off).sqrt();
                 if chord < 32.0 {
                     continue;
                 }
@@ -181,7 +181,7 @@ impl StreetNetworkState {
             self.add_arc_ring(ctx, base_radius_m * 0.45, 8.0, T::Subterranean, profile.secondary_width_m, 0.0);
         } else if pattern == P::ArborealCanopyWeb {
             let spokes = if is_village { 5.0 } else { 8.0 };
-            let inner_r = fmg_js::min(85.0, base_radius_m * 0.14);
+            let inner_r = f64::min(85.0, base_radius_m * 0.14);
             self.add_arc_ring(ctx, inner_r, 18.0, T::CanopyWalk, profile.secondary_width_m, 0.04);
             if !ctx.road_gate_entries.is_empty()
                 || ctx.transit_hubs.rail_hub_meters.is_some()
@@ -195,10 +195,10 @@ impl StreetNetworkState {
                 self.add_spoke(ctx, a, inner_r, outer_ring_r, T::CanopyWalk, profile.secondary_width_m, 0.10, true);
                 i += 1.0;
             }
-            let max_loops = fmg_js::min(4.0, ring_count + 1.0);
+            let max_loops = f64::min(4.0, ring_count + 1.0);
             let mut r = 1.0;
             while r <= max_loops {
-                let rad = fmg_js::min(outer_ring_r, core_span * (0.28 + (r / (max_loops + 0.2)) * 0.72));
+                let rad = f64::min(outer_ring_r, core_span * (0.28 + (r / (max_loops + 0.2)) * 0.72));
                 self.add_arc_ring(ctx, rad, 22.0, T::CanopyWalk, profile.secondary_width_m * 0.9, 0.05);
                 r += 1.0;
             }
