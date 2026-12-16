@@ -1,9 +1,4 @@
 // `handleTileRequest`, `timed`, `generateWithProgress`, `postGenerated`, `transportJobId`, `PipelineRequest` and what goes with them.
-import {
-  computePolityGeoSummaries,
-  computeTerritoryGeographySummaries,
-  extractNaturalLandmarks,
-} from '../../lib/map-a11y/worker-helpers.js';
 import type { LoadStage, WorkerGenerationMode, WorkerRequest, WorkerResponse } from '../protocol.js';
 import { buildTileScopeKey } from '../tile-cache-db.js';
 import { WorldStages } from '../world-stages.js';
@@ -33,7 +28,10 @@ import {
 } from './resolve-rural-site-geometry.js';
 import type { WorldState } from '@fantasy-maps/core';
 import {
+  computePolityGeoSummaries,
+  computeTerritoryGeographySummaries,
   decodeWorldFromJsb,
+  extractNaturalLandmarks,
   generateWorld,
   generateWorldAsync,
   getCachedWorldJsbBytes,
@@ -215,7 +213,7 @@ export function postGenerated(
       provinces: state.provinces ?? [],
       municipalities: state.municipalities ?? [],
       polityGeo,
-      territoryGeography: computeTerritoryGeographySummaries(state, polityGeo, naturalLandmarks),
+      territoryGeography: computeTerritoryGeographySummaries(state),
       cultures: state.cultures,
       architecturalSpheres: state.architecturalSpheres ?? [],
       religions: state.religions,

@@ -188,6 +188,27 @@ impl<V: Serialize> Serialize for JsObject<V> {
     }
 }
 
+/// A plain JS object written once, its entries already in JS property order (integer keys
+/// ascending, then the others in insertion order). Lighter than `JsObject` when nothing is looked up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JsRecord<V>(pub Vec<(String, V)>);
+
+impl<V> Default for JsRecord<V> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<V: Serialize> Serialize for JsRecord<V> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut m = s.serialize_map(Some(self.0.len()))?;
+        for (k, v) in &self.0 {
+            m.serialize_entry(k, v)?;
+        }
+        m.end()
+    }
+}
+
 impl<'de, V: Deserialize<'de>> Deserialize<'de> for JsObject<V> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         struct V2<V>(std::marker::PhantomData<V>);

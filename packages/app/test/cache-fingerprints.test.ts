@@ -17,8 +17,6 @@ describe('the world fingerprint', () => {
       'core/src/a.ts',
       'tiles/src/c.ts',
       'app/src/worker/world-stages.ts',
-      'app/src/lib/map-a11y/worker-helpers.ts',
-      'app/src/lib/map-a11y/worker-helpers/extract-natural-landmarks.ts',
       'worldgen/src/index.ts',
       'worldgen/crate/Cargo.lock',
       'worldgen/crate/js/src/lib.rs',

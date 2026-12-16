@@ -10,12 +10,14 @@ import type {
 import {
   compileTileBundleWasm,
   earcutWasm,
+  labelAnchorsWasm,
   registerWorldJsbBytes,
   synthesizeRuralSiteGeometry,
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/worldgen';
 import {
   setEarcutAccelerator,
+  setLabelAnchorAccelerator,
   setTileBundleAccelerator,
   TilePipeline,
   type CompiledTilePayload,
@@ -26,6 +28,7 @@ import {
 
 setEarcutAccelerator(earcutWasm);
 setTileBundleAccelerator(compileTileBundleWasm);
+setLabelAnchorAccelerator(labelAnchorsWasm);
 
 export type TileWorkerRequest =
   | {

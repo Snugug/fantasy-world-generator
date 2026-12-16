@@ -128,6 +128,42 @@ impl WorldHandle {
         self.world.synthesize_settlement_geometry_jsb(settlement_index).map_err(err)
     }
 
+    /// `{ naturalLandmarks, lakeNames, lakeOutlines, volcanoSacredReligionIds }` as JSB.
+    pub fn natural_landmarks_jsb(&mut self) -> Result<Vec<u8>, JsError> {
+        self.world.natural_landmarks_jsb().map_err(err)
+    }
+
+    /// `Record<polityId, PolityGeoSummary>` as JSB.
+    pub fn polity_geo_jsb(&self) -> Result<Vec<u8>, JsError> {
+        self.world.polity_geo_jsb().map_err(err)
+    }
+
+    /// `Record<"polity:<id>" | "province:<id>" | "municipality:<id>", TerritoryGeographySummary>` as JSB.
+    pub fn territory_geography_jsb(&mut self) -> Result<Vec<u8>, JsError> {
+        self.world.territory_geography_jsb().map_err(err)
+    }
+
+    /// Interior country-label anchors as `[polityId, lon, lat, ...]`.
+    pub fn polity_label_anchors(&self) -> Vec<f64> {
+        self.world.polity_label_anchors()
+    }
+
+    /// Interior province-label anchors as `[provinceId, lon, lat, ...]`.
+    pub fn province_label_anchors(&self) -> Vec<f64> {
+        self.world.province_label_anchors()
+    }
+
+    /// Interior municipality-label anchors as `[municipalityId, lon, lat, ...]`.
+    pub fn municipality_label_anchors(&self) -> Vec<f64> {
+        self.world.municipality_label_anchors()
+    }
+
+    /// Ward and landmark positions of `state.settlements[index]` from its geometry's
+    /// `[wards, landmarks]` JSB, as JSB `{ wards, landmarks }`.
+    pub fn city_a11y_jsb(&self, settlement_index: usize, geometry: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.world.city_a11y_jsb(settlement_index, geometry).map_err(err)
+    }
+
     /// `synthesizeRuralSiteGeometry(state, state.ruralSites[index])` as JSB.
     pub fn synthesize_rural_site_geometry(&mut self, site_index: usize) -> Result<Vec<u8>, JsError> {
         self.world.synthesize_rural_site_geometry_jsb(site_index).map_err(err)

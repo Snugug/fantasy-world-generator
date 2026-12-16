@@ -62,6 +62,24 @@ export {
   type DeferredRiverCounts,
 } from './tile-accel.js';
 
+export {
+  computePolityGeoSummaries,
+  computeTerritoryGeographySummaries,
+  extractCityA11yDetails,
+  extractNaturalLandmarks,
+  labelAnchorsWasm,
+  municipalityLabelAnchorsWasm,
+  polityLabelAnchorsWasm,
+  provinceLabelAnchorsWasm,
+  type CityA11yLandmark,
+  type CityA11yWard,
+  type NaturalLandmarkKind,
+  type NaturalLandmarksBundle,
+  type NaturalLandmarkSummary,
+  type PolityGeoSummary,
+  type TerritoryGeographySummary,
+} from './world-summaries.js';
+
 export type GenerationStage =
   | 'mesh'
   | 'topology'

@@ -30,6 +30,8 @@ pub struct LoadedWorld {
     pre_tri_rivers: Option<Vec<crate::terrain_tile::PreTriPoly>>,
     pre_river_lines: Option<Vec<crate::terrain_tile::PreprojectedRiverLine>>,
     static_vector_tiles: Option<crate::vector_tile::StaticVectorTileCache>,
+    /// Natural landmarks, extracted on first request (`summaries`).
+    pub(crate) natural_landmarks: Option<crate::gen::natural_landmarks::NaturalLandmarks>,
 }
 
 impl LoadedWorld {
@@ -41,6 +43,7 @@ impl LoadedWorld {
             pre_tri_rivers: None,
             pre_river_lines: None,
             static_vector_tiles: None,
+            natural_landmarks: None,
         }
     }
 
@@ -87,6 +90,7 @@ impl LoadedWorld {
         self.pre_tri_rivers = None;
         self.pre_river_lines = None;
         self.static_vector_tiles = None;
+        self.natural_landmarks = None;
     }
 
     pub fn to_jsb(&self) -> Result<Vec<u8>, String> {

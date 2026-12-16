@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { type WorldState } from '@fantasy-maps/core';
-import { extractNaturalLandmarks } from '../src/lib/map-a11y/worker-helpers/extract-natural-landmarks.js';
-import { fixtureWorldMeta } from '../../core/test/fixtures/world-meta.js';
+import { extractNaturalLandmarks } from '@fantasy-maps/worldgen';
+import { syntheticWorld } from './helpers/synthetic-world.js';
 
 /** Two cells, one under the lake Lake Verdan whose drawn outline is `ring`. */
 function twoCellLakeWorld(ring: Array<[number, number]>): WorldState {
-  const meta = fixtureWorldMeta(2026);
-  return {
-    meta,
+  return syntheticWorld({
+    meta: { worldSeed: 2026 },
     mesh: {
       cellCount: 2,
-      vertexCount: 4,
       cellLon: new Float32Array([1.5, 2.5]),
       cellLat: new Float32Array([1.5, 1.5]),
       vertexLon: new Float32Array([0.0, 2.0, 2.0, 0.0]),
@@ -19,7 +17,6 @@ function twoCellLakeWorld(ring: Array<[number, number]>): WorldState {
       cellVertexIds: new Uint32Array([0, 1, 2, 3]),
       cellNeighborOffsets: new Uint32Array([0, 1, 2]),
       cellNeighborIds: new Uint32Array([1, 0]),
-      cellBoundaryFlags: new Uint8Array([0, 0]),
     },
     cells: {
       elevationMeters: new Float32Array([45, 80]),
@@ -29,12 +26,6 @@ function twoCellLakeWorld(ring: Array<[number, number]>): WorldState {
       precipMm: new Float32Array([800, 800]),
       runoffFlux: new Float32Array([10, 10]),
       biomeId: new Uint8Array([1, 6]),
-      polityId: new Uint16Array([0, 0]),
-      provinceId: new Uint16Array([0, 0]),
-      municipalityId: new Uint16Array([0, 0]),
-      cultureId: new Uint16Array([0, 0]),
-      religionId: new Uint16Array([0, 0]),
-      languageId: new Uint16Array([0, 0]),
     },
     waterbodies: [
       {
@@ -45,22 +36,7 @@ function twoCellLakeWorld(ring: Array<[number, number]>): WorldState {
         polygonRings: [ring],
       },
     ],
-    landmassPolygons: [],
-    rivers: [],
-    waterfalls: [],
-    tectonicPlates: [],
-    tectonicBoundaries: [],
-    volcanoes: [],
-    cultures: [],
-    languages: [],
-    religions: [],
-    namebases: [],
-    polities: [],
-    provinces: [],
-    municipalities: [],
-    settlements: [],
-    routes: [],
-  } as unknown as WorldState;
+  });
 }
 
 describe('extractNaturalLandmarks lake outline identity & Rust name preference', () => {

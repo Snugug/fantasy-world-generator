@@ -16,6 +16,7 @@ pub mod mesh;
 pub mod min_heap;
 pub mod namebases;
 pub mod naming;
+pub mod natural_landmarks;
 pub mod noise;
 pub mod polities;
 pub mod rail_capacity;

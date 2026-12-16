@@ -5,4 +5,4 @@ pub mod collections;
 pub mod macros;
 pub mod jsb;
 
-pub use collections::{JsMap, JsObject, JsSet};
+pub use collections::{JsMap, JsObject, JsRecord, JsSet};
