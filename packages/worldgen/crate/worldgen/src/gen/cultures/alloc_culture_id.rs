@@ -109,14 +109,7 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
             unpinned_dry_cells.push(c);
         }
     }
-    unpinned_dry_cells.sort_by(|&a, &b| crate::ord({
-        let diff = habitability[b] as f64 - habitability[a] as f64;
-        if diff != 0.0 {
-            diff
-        } else {
-            a as f64 - b as f64
-        }
-    }));
+    unpinned_dry_cells.sort_by(|&a, &b| habitability[b].total_cmp(&habitability[a]).then(a.cmp(&b)));
     let meta = &state.meta;
     let planet_radius = meta.planet_radius_meters;
     let diag_meters =
@@ -358,13 +351,7 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
         }
     }
     for bucket in niche_buckets.iter_mut() {
-        bucket.sort_by(|&a, &b| crate::ord({
-            if b.score != a.score {
-                b.score - a.score
-            } else {
-                a.cell_id as f64 - b.cell_id as f64
-            }
-        }));
+        bucket.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.cell_id.cmp(&b.cell_id)));
     }
     let minority_spacing = diag_meters / f64::max(4.0, target_total_count * 1.4);
     let start_niche_idx = part.epoch_rng.int(0.0, NICHE_ORDER.len() as f64 - 1.0) as usize;

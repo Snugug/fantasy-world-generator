@@ -95,16 +95,7 @@ pub fn settlements_and_polities_part3(
                         && !is_coastal_land_cell(state, s.cell_id as usize)
                 })
                 .collect();
-            inland_all.sort_by(|&x, &y| crate::ord({
-                let sx = settle_score(x);
-                let sy = settle_score(y);
-                let d = sy - sx;
-                if crate::truthy(d) {
-                    d
-                } else {
-                    settlements[x].id as f64 - settlements[y].id as f64
-                }
-            }));
+            inland_all.sort_by(|&x, &y| settle_score(y).total_cmp(&settle_score(x)).then(settlements[x].id.cmp(&settlements[y].id)));
             let is_lowland = |i: usize| -> bool {
                 let cid = settlements[i].cell_id as usize;
                 cells.elevation_meters[cid] as f64 <= 380.0 && max_neighbor_elev(state, cid) <= 560.0

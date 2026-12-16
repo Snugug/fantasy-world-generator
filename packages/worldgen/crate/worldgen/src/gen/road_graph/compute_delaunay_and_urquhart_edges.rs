@@ -35,16 +35,6 @@ pub fn road_edge_key(u: usize, v: usize) -> RoadEdgeKey {
     }
 }
 
-/// `a || b` on numbers (a comparator chain).
-#[inline]
-pub(crate) fn or_num(a: f64, b: impl FnOnce() -> f64) -> f64 {
-    if crate::truthy(a) {
-        a
-    } else {
-        b()
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn segments_properly_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> bool {
     let min_abx = f64::min(ax, bx);
@@ -91,8 +81,8 @@ pub struct SettlementProximityGraph<'a> {
     pub neighbors_by_id: JsMap<u32, Vec<&'a Settlement>>,
 }
 
-fn by_dist(x: &SettlementEdge, y: &SettlementEdge) -> f64 {
-    or_num(x.dist - y.dist, || or_num(x.a.id as f64 - y.a.id as f64, || x.b.id as f64 - y.b.id as f64))
+fn by_dist(x: &SettlementEdge, y: &SettlementEdge) -> std::cmp::Ordering {
+    x.dist.total_cmp(&y.dist).then(x.a.id.cmp(&y.a.id)).then(x.b.id.cmp(&y.b.id))
 }
 
 /// Builds the 2D cosine-corrected Delaunay triangulation and its Urquhart subgraph plus 1-ring
@@ -181,11 +171,11 @@ pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_
         adj_temp.entry(sb.id).or_default().push((sa, dist));
     }
 
-    delaunay.sort_by(|x, y| crate::ord(by_dist(x, y)));
-    urquhart.sort_by(|x, y| crate::ord(by_dist(x, y)));
+    delaunay.sort_by(by_dist);
+    urquhart.sort_by(by_dist);
 
     for (sid, list) in adj_temp.iter_mut() {
-        list.sort_by(|x, y| crate::ord(or_num(x.1 - y.1, || x.0.id as f64 - y.0.id as f64)));
+        list.sort_by(|x, y| x.1.total_cmp(&y.1).then(x.0.id.cmp(&y.0.id)));
         neighbors_by_id.insert(*sid, list.iter().map(|e| e.0).collect());
     }
     SettlementProximityGraph { urquhart, delaunay, neighbors_by_id }

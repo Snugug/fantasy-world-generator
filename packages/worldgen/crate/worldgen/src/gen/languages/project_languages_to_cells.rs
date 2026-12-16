@@ -69,14 +69,7 @@ pub fn project_languages_to_cells(state: &mut WorldState) {
             .map(|(k, &v)| (crate::parse_num(&k), v))
             .filter(|&(_, v)| v > 0.0)
             .collect();
-        entries.sort_by(|a, b| crate::ord({
-            let d = b.1 - a.1;
-            if crate::truthy(d) {
-                d
-            } else {
-                a.0 - b.0
-            }
-        }));
+        entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
 
         if entries.is_empty() {
             s_id_list.push(fallback_lang_id as f64);

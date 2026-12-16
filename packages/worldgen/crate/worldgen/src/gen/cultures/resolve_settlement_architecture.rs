@@ -78,14 +78,7 @@ pub fn normalize_culture_weights(weights: &JsMap<u32, f64>, fallback_id: u32) ->
         .filter(|(_, &v)| v > 0.0 && v.is_finite())
         .map(|(&id, &v)| (id, v / total))
         .collect();
-    entries.sort_by(|a, b| crate::ord({
-        let d = b.1 - a.1;
-        if crate::truthy(d) {
-            d
-        } else {
-            a.0 as f64 - b.0 as f64
-        }
-    }));
+    entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
     let kept: Vec<(u32, f64)> =
         entries.iter().enumerate().filter(|(idx, e)| *idx == 0 || e.1 >= 0.04).map(|(_, e)| *e).collect();
@@ -191,14 +184,7 @@ pub fn resolve_settlement_architecture(
             .collect(),
         None => Vec::new(),
     };
-    sorted_shares.sort_by(|a, b| crate::ord({
-        let d = b.1 - a.1;
-        if crate::truthy(d) {
-            d
-        } else {
-            a.0 - b.0
-        }
-    }));
+    sorted_shares.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
     for &(min_cid, share) in &sorted_shares {
         if share < 0.22 {
             break;

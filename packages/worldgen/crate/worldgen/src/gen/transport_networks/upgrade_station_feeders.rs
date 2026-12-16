@@ -285,14 +285,7 @@ pub fn upgrade_station_feeders(state: &WorldState, routes: &mut [Route], reports
         candidates.push((ri, tonnes));
     }
     // Busiest first, while they fit the road network's rules and the budget.
-    candidates.sort_by(|x, y| crate::ord({
-        let d = y.1 - x.1;
-        if crate::truthy(d) {
-            d
-        } else {
-            routes[x.0].id as f64 - routes[y.0].id as f64
-        }
-    }));
+    candidates.sort_by(|x, y| y.1.total_cmp(&x.1).then(routes[x.0].id.cmp(&routes[y.0].id)));
     for &(ri, _) in &candidates {
         let km = route_km(&routes[ri]);
         if km > feeder_budget || !feeder_fits(&cart_adj, routes, &routes[ri]) {
@@ -414,18 +407,10 @@ pub fn pave_for_rail(state: &WorldState, routes: &mut [Route]) {
         .collect();
     {
         let routes_ro: &[Route] = routes;
-        candidates.sort_by(|&x, &y| crate::ord('c: {
+        candidates.sort_by(|&x, &y| {
             let (rx, ry) = (&routes_ro[x], &routes_ro[y]);
-            let d = rank(ry) - rank(rx);
-            if crate::truthy(d) {
-                break 'c d;
-            }
-            let d = busy(ry) - busy(rx);
-            if crate::truthy(d) {
-                break 'c d;
-            }
-            rx.id as f64 - ry.id as f64
-        }));
+            rank(ry).total_cmp(&rank(rx)).then(busy(ry).total_cmp(&busy(rx))).then(rx.id.cmp(&ry.id))
+        });
     }
     for ri in candidates {
         let l = land[routes[ri].cell_path[0] as usize];

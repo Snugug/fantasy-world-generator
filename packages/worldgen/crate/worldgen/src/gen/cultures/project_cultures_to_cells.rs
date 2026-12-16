@@ -65,14 +65,7 @@ pub fn project_cultures_to_cells(state: &mut WorldState) {
                 .collect(),
             None => Vec::new(),
         };
-        entries.sort_by(|a, b| crate::ord({
-            let d = b.1 - a.1;
-            if crate::truthy(d) {
-                d
-            } else {
-                a.0 - b.0
-            }
-        }));
+        entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
 
         if entries.is_empty() {
             let cid = if s.culture_id > 0 { s.culture_id } else { fallback_living_id };

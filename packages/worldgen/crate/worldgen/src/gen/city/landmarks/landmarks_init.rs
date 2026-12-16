@@ -152,7 +152,7 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
             _ => 4.0,
         }
     }
-    pending.sort_by(|a, b| crate::ord(prio(a.kind) - prio(b.kind)));
+    pending.sort_by(|a, b| prio(a.kind).total_cmp(&prio(b.kind)));
     let signatures = select_style_signature_institutions(
         style,
         &SignatureInstitutionContext {

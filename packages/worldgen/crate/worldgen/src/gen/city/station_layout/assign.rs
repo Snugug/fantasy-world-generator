@@ -260,7 +260,7 @@ impl<'t> AssignStationServices<'t> {
                 let o = local[i - 1];
                 let mut cuts: Vec<f64> = breaks.iter().copied().filter(|&b| (b - o[0]) * (b - q[0]) < 0.0).collect();
                 let up = q[0] > o[0];
-                cuts.sort_by(|&x, &y2| crate::ord(if up { x - y2 } else { y2 - x }));
+                cuts.sort_by(|x, y2| if up { x.total_cmp(y2) } else { y2.total_cmp(x) });
                 for b in cuts {
                     let t = (b - o[0]) / (q[0] - o[0]);
                     dense.push([b, o[1] + (q[1] - o[1]) * t]);

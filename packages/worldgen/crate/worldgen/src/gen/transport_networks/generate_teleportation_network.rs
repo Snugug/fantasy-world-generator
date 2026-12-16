@@ -60,14 +60,7 @@ pub(super) fn generate_teleportation_network(state: &WorldState, routes: &mut Ve
             .copied()
             .filter(|s| skyport_connected_set.contains(&(s.id as i32)) || rail_connected_set.contains(&(s.id as i32)))
             .collect();
-        skyport_ranked.sort_by(|a, b| crate::ord({
-            let d = city_metrics[&b.id].mass - city_metrics[&a.id].mass;
-            if crate::truthy(d) {
-                d
-            } else {
-                a.id as f64 - b.id as f64
-            }
-        }));
+        skyport_ranked.sort_by(|a, b| city_metrics[&b.id].mass.total_cmp(&city_metrics[&a.id].mass).then(a.id.cmp(&b.id)));
         for s in skyport_ranked.iter().copied().chain(ordered_settlements.iter().copied()) {
             if arcane_seats.len() >= want {
                 break;

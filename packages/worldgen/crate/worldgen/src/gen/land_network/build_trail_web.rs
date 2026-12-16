@@ -6,7 +6,7 @@ use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::road_graph::{
     compute_delaunay_and_urquhart_edges, compute_dry_land_components, create_route_search_scratch, find_mesh_path, get_route_spatial_cache,
-    or_num, road_edge_key, FindMeshPathOpts, MeshPathResult, PlanarRoadGraphState, RoadEdgeKey, RouteSearchScratch, SettlementEdge,
+    road_edge_key, FindMeshPathOpts, MeshPathResult, PlanarRoadGraphState, RoadEdgeKey, RouteSearchScratch, SettlementEdge,
 };
 use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -262,9 +262,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
                 candidates.push(*e);
             }
         }
-        candidates.sort_by(|x, y| crate::ord({
-            or_num(x.dist - y.dist, || or_num(x.a.id as f64 - y.a.id as f64, || x.b.id as f64 - y.b.id as f64))
-        }));
+        candidates.sort_by(|x, y| x.dist.total_cmp(&y.dist).then(x.a.id.cmp(&y.a.id)).then(x.b.id.cmp(&y.b.id)));
         for e in &candidates {
             web.try_link(e.a, e.b);
         }
@@ -305,7 +303,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
                     .filter(|t| t.id != s.id)
                     .map(|t| (*t, haversine_meters(s.lon, s.lat, t.lon, t.lat, meta.planet_radius_meters)))
                     .collect();
-                others.sort_by(|x, y| crate::ord(or_num(x.1 - y.1, || x.0.id as f64 - y.0.id as f64)));
+                others.sort_by(|x, y| x.1.total_cmp(&y.1).then(x.0.id.cmp(&y.0.id)));
                 for (t, _) in others {
                     if web.joined.find(t.cell_id as usize) == web.joined.find(s.cell_id as usize) {
                         continue;

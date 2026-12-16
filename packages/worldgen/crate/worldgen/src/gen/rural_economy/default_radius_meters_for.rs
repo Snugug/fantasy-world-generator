@@ -40,7 +40,3 @@ pub fn spur_priority(k: RuralSiteKind) -> f64 {
         _ => 2.0,
     }
 }
-
-pub fn or_num(a: f64, b: f64) -> f64 {
-    if crate::truthy(a) { a } else { b }
-}

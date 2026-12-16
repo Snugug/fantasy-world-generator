@@ -45,19 +45,11 @@ pub fn cultures_final_subsumed(
         {
             let arena = &ac.arena;
             let hab = &ac.habitability;
-            wave_candidates.sort_by(|&ai, &bi| crate::ord({
-                let a = &arena[ai];
-                let b = &arena[bi];
-                let a_pen = if is_hard_biome_style(a.architectural_style) { -0.9 } else { 0.0 };
-                let b_pen = if is_hard_biome_style(b.architectural_style) { -0.9 } else { 0.0 };
-                let d = b.expansionism + b_pen + hab[b.origin_cell_id as usize] as f64 * 0.5
-                    - (a.expansionism + a_pen + hab[a.origin_cell_id as usize] as f64 * 0.5);
-                if crate::truthy(d) {
-                    d
-                } else {
-                    a.id as f64 - b.id as f64
-                }
-            }));
+            let pull = |c: &crate::core::Culture| {
+                let pen = if is_hard_biome_style(c.architectural_style) { -0.9 } else { 0.0 };
+                c.expansionism + pen + hab[c.origin_cell_id as usize] as f64 * 0.5
+            };
+            wave_candidates.sort_by(|&ai, &bi| pull(&arena[bi]).total_cmp(&pull(&arena[ai])).then(arena[ai].id.cmp(&arena[bi].id)));
         }
         let mut wave_conquerors: Vec<usize> = Vec::new();
         let mut wave_origins: Vec<usize> = Vec::new();

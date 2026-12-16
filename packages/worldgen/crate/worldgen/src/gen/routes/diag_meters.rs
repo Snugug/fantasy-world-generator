@@ -97,14 +97,7 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                 .values()
                 .map(|list| {
                     let mut ports = list.clone();
-                    ports.sort_by(|a, b| crate::ord({
-                        let d = tier_weight(b) - tier_weight(a);
-                        if crate::truthy(d) {
-                            d
-                        } else {
-                            b.population - a.population
-                        }
-                    }));
+                    ports.sort_by(|a, b| tier_weight(b).total_cmp(&tier_weight(a)).then(b.population.total_cmp(&a.population)));
                     LandmassPorts { ports }
                 })
                 .collect();

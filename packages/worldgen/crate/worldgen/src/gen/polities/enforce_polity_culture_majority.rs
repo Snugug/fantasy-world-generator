@@ -110,18 +110,7 @@ pub fn enforce_polity_culture_majority(
                 }
                 0
             };
-            flippable.sort_by(|&a, &b| crate::ord('c: {
-                let ra = is_refugium(a);
-                let rb = is_refugium(b);
-                if ra != rb {
-                    break 'c (ra - rb) as f64;
-                }
-                if best_cost[a] != best_cost[b] {
-                    best_cost[a] - best_cost[b]
-                } else {
-                    a as f64 - b as f64
-                }
-            }));
+            flippable.sort_by(|&a, &b| is_refugium(a).cmp(&is_refugium(b)).then(best_cost[a].total_cmp(&best_cost[b])).then(a.cmp(&b)));
             // `targetCount - domCount` is positive here: domCount <= total/2 < floor(total*0.54)+1.
             let to_flip = f64::min(flippable.len() as f64, target_count as f64 - dom_count as f64) as usize;
             for &cell in &flippable[..to_flip] {

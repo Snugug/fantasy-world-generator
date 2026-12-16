@@ -56,14 +56,7 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
             s.administrative_tier == AdministrativeTier::Capital || (m.est_pop >= 15_000.0 && m.est_wealth >= 0.52)
         })
         .collect();
-    major_skyport_candidates.sort_by(|a, b| crate::ord({
-        let d = city_metrics[&b.id].mass - city_metrics[&a.id].mass;
-        if crate::truthy(d) {
-            d
-        } else {
-            a.id as f64 - b.id as f64
-        }
-    }));
+    major_skyport_candidates.sort_by(|a, b| city_metrics[&b.id].mass.total_cmp(&city_metrics[&a.id].mass).then(a.id.cmp(&b.id)));
 
     let mut major_skyports: Vec<&Settlement> = Vec::new();
     let max_skyports = f64::max(4.0, f64::min(9.0, (state.polities.len() as f64 * 1.05).ceil())) as usize;
@@ -141,17 +134,7 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
         }
     }
 
-    gravity_pairs.sort_by(|x, y| crate::ord('c: {
-        let d = y.gravity - x.gravity;
-        if crate::truthy(d) {
-            break 'c d;
-        }
-        let d = x.a.id as f64 - y.a.id as f64;
-        if crate::truthy(d) {
-            break 'c d;
-        }
-        x.b.id as f64 - y.b.id as f64
-    }));
+    gravity_pairs.sort_by(|x, y| y.gravity.total_cmp(&x.gravity).then(x.a.id.cmp(&y.a.id)).then(x.b.id.cmp(&y.b.id)));
 
     // Select all pairs whose bilateral wealth×size×distance gravity meets the viability threshold
     let top_gravity = gravity_pairs.first().map_or(1.0, |p| p.gravity);
@@ -209,14 +192,7 @@ pub fn generate_transport_networks(state: &mut WorldState, routes: &mut Vec<Rout
     let rail_services: Vec<RailService> = {
         let state: &WorldState = state;
         let mut ordered_settlements: Vec<&Settlement> = state.settlements.iter().collect();
-        ordered_settlements.sort_by(|a, b| crate::ord({
-            let d = tier_rank(b.administrative_tier) - tier_rank(a.administrative_tier);
-            if crate::truthy(d) {
-                d
-            } else {
-                a.id as f64 - b.id as f64
-            }
-        }));
+        ordered_settlements.sort_by(|a, b| tier_rank(b.administrative_tier).total_cmp(&tier_rank(a.administrative_tier)).then(a.id.cmp(&b.id)));
         let land_comp = compute_dry_land_components(state);
         let bounds = &state.meta.bounds;
         let planet_radius_meters = state.meta.planet_radius_meters;

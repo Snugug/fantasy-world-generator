@@ -28,14 +28,7 @@ pub fn bulk_exporter_ids(state: &WorldState, land_comp: &[i32]) -> JsSet<u32> {
     for list in by_landmass.values() {
         let quota = f64::max(1.0, (list.len() as f64 * BULK_EXPORTER_SHARE).floor()) as usize;
         let mut ranked: Vec<(u32, f64)> = list.iter().copied().filter(|e| e.1 > 0.0).collect();
-        ranked.sort_by(|a, b| crate::ord({
-            let d = b.1 - a.1;
-            if crate::truthy(d) {
-                d
-            } else {
-                a.0 as f64 - b.0 as f64
-            }
-        }));
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         for e in ranked.iter().take(quota) {
             out.insert(e.0);
         }

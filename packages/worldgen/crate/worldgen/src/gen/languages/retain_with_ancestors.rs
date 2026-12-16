@@ -166,16 +166,7 @@ pub fn seed_languages_retain_with_ancestors(state: &mut WorldState) -> SeedLangu
         let mut group = groups.get(nb_id).unwrap().clone();
         {
             let cultures = &state.cultures;
-            group.sort_by(|&ai, &bi| crate::ord({
-                let a = &cultures[ai];
-                let b = &cultures[bi];
-                let d = b.expansionism - a.expansionism;
-                if crate::truthy(d) {
-                    d
-                } else {
-                    a.id as f64 - b.id as f64
-                }
-            }));
+            group.sort_by(|&ai, &bi| cultures[bi].expansionism.total_cmp(&cultures[ai].expansionism).then(cultures[ai].id.cmp(&cultures[bi].id)));
         }
         let base = resolve_namebase_by_id(state, nb_id).clone();
 

@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/rural-economy/spur-priority.ts.
 
 use super::b::RuralEconomyB;
-use super::default_radius_meters_for::{default_radius_meters_for, or_num, spur_priority};
+use super::default_radius_meters_for::{default_radius_meters_for, spur_priority};
 use super::describe_rural_site::describe_rural_site;
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use super::is_too_close::{RuralEconomyIsTooClose, SiteCandidate};
@@ -104,7 +104,7 @@ pub fn rural_economy_spur_priority(
         }
 
         let list = &mut buckets[kind as usize];
-        list.sort_by(|a, b2| crate::ord(or_num(b2.score - a.score, a.cell_id as f64 - b2.cell_id as f64)));
+        list.sort_by(|a, b2| b2.score.total_cmp(&a.score).then(a.cell_id.cmp(&b2.cell_id)));
         let mut placed_for_kind = 0.0;
         let spacing_mult = match kind {
             RuralSiteKind::Mine | RuralSiteKind::Saltworks => 0.72,
@@ -319,10 +319,10 @@ pub fn rural_economy_spur_priority(
         }
     }
     let mut sites_for_spurs: Vec<usize> = (0..rural_sites.len()).collect();
-    sites_for_spurs.sort_by(|&a, &b2| crate::ord({
+    sites_for_spurs.sort_by(|&a, &b2| {
         let (a, b2) = (&rural_sites[a], &rural_sites[b2]);
-        or_num(spur_priority(a.kind) - spur_priority(b2.kind), a.id as f64 - b2.id as f64)
-    }));
+        spur_priority(a.kind).total_cmp(&spur_priority(b2.kind)).then(a.id.cmp(&b2.id))
+    });
     RuralEconomySpurPriority {
         max_spur_hops: 24,
         r: state.meta.planet_radius_meters,

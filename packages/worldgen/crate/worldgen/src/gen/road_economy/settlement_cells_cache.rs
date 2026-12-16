@@ -106,13 +106,6 @@ pub fn bordering_capital_pairs(state: &WorldState) -> Vec<[u32; 2]> {
         pairs.insert((pair[0], pair[1]), pair);
     }
     let mut out: Vec<[u32; 2]> = pairs.into_values().collect();
-    out.sort_by(|&a, &b| crate::ord({
-        let d = a[0] as f64 - b[0] as f64;
-        if d != 0.0 {
-            d
-        } else {
-            a[1] as f64 - b[1] as f64
-        }
-    }));
+    out.sort_unstable();
     out
 }

@@ -172,14 +172,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
         }
 
         let mut entries: Vec<(u32, f64)> = weights.iter().map(|(&id, &w)| (id, w / sum)).collect();
-        entries.sort_by(|a, b| crate::ord({
-            let d = b.1 - a.1;
-            if crate::truthy(d) {
-                d
-            } else {
-                a.0 as f64 - b.0 as f64
-            }
-        }));
+        entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
         let kept: Vec<(u32, f64)> =
             entries.iter().enumerate().filter(|(idx, e)| *idx == 0 || e.1 >= 0.04).map(|(_, e)| *e).collect();

@@ -71,7 +71,7 @@ pub fn spawn_emergent_religions(
                 && count_of(r.id) >= 8.0
         })
         .collect();
-    schism_parents.sort_by(|&a, &b| crate::ord(count_of(religions[b].id) - count_of(religions[a].id)));
+    schism_parents.sort_by(|&a, &b| count_of(religions[b].id).total_cmp(&count_of(religions[a].id)));
 
     let mut schism_count = 0;
     for pi in schism_parents {

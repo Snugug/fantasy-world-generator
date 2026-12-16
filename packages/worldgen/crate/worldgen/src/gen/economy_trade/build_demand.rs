@@ -74,14 +74,7 @@ pub fn build_demand(
     let by_settlement_id: FxHashMap<u32, &EconSettlement<'_>> = sorted.iter().map(|s| (s.id, *s)).collect();
     let mut neighbour_only: Vec<DemandPair> = Vec::new();
     let mut nkeys: Vec<[u32; 2]> = neighbour_keys.values().copied().collect();
-    nkeys.sort_by(|&x, &y| crate::ord({
-        let d = x[0] as f64 - y[0] as f64;
-        if d != 0.0 {
-            d
-        } else {
-            x[1] as f64 - y[1] as f64
-        }
-    }));
+    nkeys.sort_unstable();
     for [a, b] in nkeys {
         let sa = by_settlement_id.get(&a);
         let sb = by_settlement_id.get(&b);
@@ -159,18 +152,7 @@ pub fn build_demand(
                 }
             }
         }
-        candidates.sort_by(|x, y| crate::ord('c: {
-            let d = x.cost - y.cost;
-            if crate::truthy(d) {
-                break 'c d;
-            }
-            let d2 = x.from as f64 - y.from as f64;
-            if d2 != 0.0 {
-                d2
-            } else {
-                x.to as f64 - y.to as f64
-            }
-        }));
+        candidates.sort_by(|x, y| x.cost.total_cmp(&y.cost).then(x.from.cmp(&y.from)).then(x.to.cmp(&y.to)));
         for c in &candidates {
             let tonnes = f64::min(remaining[c.fi].unwrap(), -remaining[c.ti].unwrap());
             if tonnes <= MIN_SHIPMENT_TONNES {
@@ -349,19 +331,6 @@ pub fn paved_funding_order(cands: &[UpgradeCandidate]) -> Vec<usize> {
         r: f64,
     }
     let mut v: Vec<E> = cands.iter().enumerate().map(|(i, c)| E { i, link_id: c.link_id, r: ratio(c) }).collect();
-    v.sort_by(|a, b| crate::ord({
-        if a.r == b.r {
-            let d = a.link_id as f64 - b.link_id as f64;
-            if d != 0.0 {
-                d
-            } else {
-                a.i as f64 - b.i as f64
-            }
-        } else if b.r > a.r {
-            1.0
-        } else {
-            -1.0
-        }
-    }));
+    v.sort_by(|a, b| b.r.total_cmp(&a.r).then(a.link_id.cmp(&b.link_id)).then(a.i.cmp(&b.i)));
     v.into_iter().map(|e| e.i).collect()
 }

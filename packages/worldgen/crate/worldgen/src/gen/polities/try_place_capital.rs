@@ -111,14 +111,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
             candidates.push(c);
         }
     }
-    candidates.sort_by(|&a, &b| crate::ord({
-        let diff = scores[b] as f64 - scores[a] as f64;
-        if diff != 0.0 {
-            diff
-        } else {
-            a as f64 - b as f64
-        }
-    }));
+    candidates.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
     let meta = &state.meta;
     let diag_meters =
         haversine_meters(meta.bounds.min_lon, meta.bounds.min_lat, meta.bounds.max_lon, meta.bounds.max_lat, meta.planet_radius_meters);
