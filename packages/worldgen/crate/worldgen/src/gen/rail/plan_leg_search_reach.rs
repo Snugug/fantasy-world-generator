@@ -11,9 +11,17 @@ impl LegSearch<'_, '_> {
         sc.goal_stamp[c as usize] == self.gen || sc.junction_stamp[c as usize] == self.gen
     }
 
-    /// Whether a step may enter `c`: on the leg's ground, and no track unless the search may end there.
+    /// Whether a step may enter `c`: on the leg's ground, no track unless the search may end there,
+    /// and right beside track only at a station or near the leg's ends.
     fn may_step_into(&self, c: u32) -> bool {
-        self.cell_ok(c) && (self.world.rail_graph.rail_ring_dist[c as usize] != 0 || self.is_end(c))
+        let rail = &self.world.rail_graph;
+        let cu = c as usize;
+        self.cell_ok(c)
+            && match rail.rail_ring_dist[cu] {
+                0 => self.is_end(c),
+                1 => rail.station_ring[cu] == 1 || self.legs.scratch.end_zone_stamp[cu] == self.gen,
+                _ => true,
+            }
     }
 
     /// Whether a goal takes the track from `c`, or from the water beside it (bridged).
@@ -66,7 +74,7 @@ impl LegSearch<'_, '_> {
                     // Across water to the dry cells beyond it.
                     for hx in mesh.cell_neighbor_offsets[w as usize]..mesh.cell_neighbor_offsets[w as usize + 1] {
                         let x = mesh.cell_neighbor_ids[hx as usize];
-                        if self.legs.scratch.dry_flag[x as usize] != 1 || !self.cell_ok(x) {
+                        if self.legs.scratch.dry_flag[x as usize] != 1 || !self.cell_ok(x) || (self.world.rail_graph.has_node(x) && !self.is_end(x)) {
                             continue;
                         }
                         if self.legs.scratch.junction_stamp[x as usize] == self.gen {
