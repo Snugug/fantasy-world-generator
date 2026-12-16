@@ -1,16 +1,14 @@
-//! Port of packages/generator/src/rail/service-levels.ts.
-//!
 //! The services of a network with their trains a day.
 
-use super::service_levels_goods::{derive_goods_services, goods_trains_per_day};
-use super::service_levels_passengers::{passenger_trains_per_day, service_level_context};
+use super::service_levels_goods::{derive_goods_services, goods_trains_per_day, GoodsServices};
+use super::service_levels_passengers::{passenger_trains_per_day, service_level_context, stopping_trains_per_day, ServiceLevelContext};
 use crate::core::rail_stations::rail_era_params::RailEraParams;
-use crate::core::{RailService, RailServiceKind, Route, RouteMedium, WorldState};
+use crate::core::{RailService, RailServiceKind, RailServicePattern, Route, RouteMedium, WorldState};
 use crate::gen::rail_service_patterns::{add_through_portions, derive_expresses, fold_short_workings};
 use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// One way out of a station (`adj` entry of `shortestByRail`).
+/// One way out of a station.
 #[derive(Clone, Copy, Debug)]
 pub struct RailAdj {
     pub to: u32,
@@ -18,30 +16,22 @@ pub struct RailAdj {
     pub km: f64,
 }
 
-/// A search state `${v}:${prevRoute}`.
+/// A search state: (station, route arrived over; -1 at the start).
 pub type RailStateKey = (u32, i32);
 
 #[derive(Clone, Copy, Debug)]
 struct StateNode {
-    v: u32,
-    prev_route: i32,
     d: f64,
     prev_key: Option<RailStateKey>,
 }
 
-/// The TS string key `${v}:${route}` (its string order breaks ties).
-fn key_str(k: RailStateKey) -> String {
-    format!("{}:{}", k.0, k.1)
-}
-
-/// `a < b` on the string keys (ASCII: byte order is UTF-16 order).
+/// `a < b` on the keys as the text `${station}:${route}` (its order breaks ties).
 fn key_lt(a: RailStateKey, b: RailStateKey) -> bool {
-    key_str(a) < key_str(b)
+    format!("{}:{}", a.0, a.1) < format!("{}:{}", b.0, b.1)
 }
 
-/// `shortestByRail`'s result: `dist` and the state `pathTo` reads.
+/// The shortest runs by rail from a start station, without reversing.
 pub struct ShortestByRail {
-    pub dist: JsMap<u32, f64>,
     start: u32,
     states: JsMap<RailStateKey, StateNode>,
     best_at_station: JsMap<u32, (f64, RailStateKey)>,
@@ -54,94 +44,86 @@ pub fn shortest_by_rail(
     adj: &FxHashMap<u32, Vec<RailAdj>>,
     can_continue: impl Fn(u32, u32, u32) -> bool,
 ) -> ShortestByRail {
-    let mut states: JsMap<RailStateKey, StateNode> = JsMap::default();
     let start_key = (start, -1);
-    states.insert(start_key, StateNode { v: start, prev_route: -1, d: 0.0, prev_key: None });
+    let mut sbr = ShortestByRail { start, states: JsMap::default(), best_at_station: JsMap::default() };
+    sbr.states.insert(start_key, StateNode { d: 0.0, prev_key: None });
+    sbr.best_at_station.insert(start, (0.0, start_key));
     let mut done: FxHashSet<RailStateKey> = FxHashSet::default();
-    let mut best_at_station: JsMap<u32, (f64, RailStateKey)> = JsMap::default();
-    best_at_station.insert(start, (0.0, start_key));
-    loop {
-        let mut best_key: Option<RailStateKey> = None;
-        let mut best_d = f64::INFINITY;
-        for (&k, st) in &states {
-            if done.contains(&k) {
-                continue;
-            }
-            if st.d < best_d || (st.d == best_d && best_key.is_none_or(|bk| key_lt(k, bk))) {
-                best_key = Some(k);
-                best_d = st.d;
-            }
-        }
-        let Some(best_key) = best_key else { break };
-        done.insert(best_key);
-        let cur = states[&best_key];
-        let Some(edges) = adj.get(&cur.v) else { continue };
+    while let Some(key) = sbr.nearest_open(&done) {
+        done.insert(key);
+        let d = sbr.states[&key].d;
+        let Some(edges) = adj.get(&key.0) else { continue };
         for e in edges {
-            if cur.prev_route >= 0 && !can_continue(cur.v, cur.prev_route as u32, e.route) {
+            if key.1 >= 0 && !can_continue(key.0, key.1 as u32, e.route) {
                 continue;
             }
-            let nd = cur.d + e.km;
-            let nk = (e.to, e.route as i32);
-            let replace = match states.get(&nk) {
-                None => true,
-                // `bestKey < (old.prevKey ?? '')`: nothing is below ''.
-                Some(old) => nd < old.d - 1e-9 || ((nd - old.d).abs() <= 1e-9 && old.prev_key.is_some_and(|pk| key_lt(best_key, pk))),
-            };
-            if replace {
-                states.insert(nk, StateNode { v: e.to, prev_route: e.route as i32, d: nd, prev_key: Some(best_key) });
-            }
-            let better = match best_at_station.get(&e.to) {
-                None => true,
-                Some(&(pd, pk)) => nd < pd - 1e-9 || ((nd - pd).abs() <= 1e-9 && key_lt(nk, pk)),
-            };
-            if better {
-                best_at_station.insert(e.to, (nd, nk));
-            }
+            sbr.reach(key, (e.to, e.route as i32), d + e.km);
         }
     }
-    let mut dist = JsMap::default();
-    for (&v, &(d, _)) in &best_at_station {
-        dist.insert(v, d);
-    }
-    ShortestByRail { dist, start, states, best_at_station }
+    sbr
 }
 
 impl ShortestByRail {
-    /// `pathTo(target)`: (stations, routes), or None.
+    /// The open state nearest the start (ties: the least key).
+    fn nearest_open(&self, done: &FxHashSet<RailStateKey>) -> Option<RailStateKey> {
+        let mut best: Option<RailStateKey> = None;
+        let mut best_d = f64::INFINITY;
+        for (&k, st) in &self.states {
+            if !done.contains(&k) && (st.d < best_d || (st.d == best_d && best.is_none_or(|bk| key_lt(k, bk)))) {
+                best = Some(k);
+                best_d = st.d;
+            }
+        }
+        best
+    }
+
+    /// State `nk` reached from state `from` at `nd` km.
+    fn reach(&mut self, from: RailStateKey, nk: RailStateKey, nd: f64) {
+        let replace = match self.states.get(&nk) {
+            None => true,
+            Some(old) => nd < old.d - 1e-9 || ((nd - old.d).abs() <= 1e-9 && old.prev_key.is_some_and(|pk| key_lt(from, pk))),
+        };
+        if replace {
+            self.states.insert(nk, StateNode { d: nd, prev_key: Some(from) });
+        }
+        let better = match self.best_at_station.get(&nk.0) {
+            None => true,
+            Some(&(pd, pk)) => nd < pd - 1e-9 || ((nd - pd).abs() <= 1e-9 && key_lt(nk, pk)),
+        };
+        if better {
+            self.best_at_station.insert(nk.0, (nd, nk));
+        }
+    }
+
+    /// The km to each station reached.
+    pub fn dist(&self) -> impl Iterator<Item = (u32, f64)> + '_ {
+        self.best_at_station.iter().map(|(&v, &(d, _))| (v, d))
+    }
+
+    /// The (stations, routes) of the shortest run to `target`, if it is a simple run from the start.
     pub fn path_to(&self, target: u32) -> Option<(Vec<u32>, Vec<u32>)> {
         let &(_, end_key) = self.best_at_station.get(&target)?;
         let mut stations: Vec<u32> = Vec::new();
         let mut routes: Vec<u32> = Vec::new();
         let mut k = Some(end_key);
-        let mut guard = 0;
-        while let Some(kk) = k {
-            if guard >= 10_000 {
-                break;
-            }
+        while let Some(kk) = k.filter(|_| stations.len() < 10_000) {
             let Some(node) = self.states.get(&kk) else { break };
-            stations.push(node.v);
-            if node.prev_route >= 0 {
-                routes.push(node.prev_route as u32);
+            stations.push(kk.0);
+            if kk.1 >= 0 {
+                routes.push(kk.1 as u32);
             }
             k = node.prev_key;
-            guard += 1;
         }
         stations.reverse();
         routes.reverse();
-        if stations.len() < 2 || stations[0] != self.start || stations[stations.len() - 1] != target {
-            return None;
-        }
-        // Guard against revisiting a station in a non-simple loop
-        if stations.iter().collect::<FxHashSet<_>>().len() != stations.len() {
-            return None;
-        }
-        Some((stations, routes))
+        let simple = stations.iter().collect::<FxHashSet<_>>().len() == stations.len();
+        (stations.len() >= 2 && stations[0] == self.start && stations[stations.len() - 1] == target && simple)
+            .then_some((stations, routes))
     }
 }
 
-/// The train services with their trains a day (rules in rail-service-patterns.ts). Ids: the
-/// passenger lines keep theirs, expresses follow, goods after them. (TS default
-/// `params = VICTORIAN_RAIL_PARAMS`: pass `&VICTORIAN_RAIL_PARAMS`.)
+/// The train services with their trains a day (rules in rail_service_patterns). Ids: the
+/// passenger lines keep theirs, expresses follow, goods after them.
 pub fn with_service_levels(
     state: &WorldState,
     passenger: &[RailService],
@@ -158,73 +140,55 @@ pub fn with_service_levels(
             .collect(),
     );
     let expresses = derive_expresses(&stopping, rail_routes, params, &ctx);
-    // `out` is [...stopping, ...expresses]; `passengerTrainsPerDay` reads only its expresses, so they
-    // are passed alone (same list after its `pattern === 'express'` filter).
-    for i in 0..stopping.len() {
-        let t = passenger_trains_per_day(&stopping[i], params, &ctx, &expresses);
-        stopping[i].trains_per_day = t;
-        let n_sw = stopping[i].short_workings.as_ref().map_or(0, |v| v.len());
-        for k in 0..n_sw {
-            let t = passenger_trains_per_day(&stopping[i].short_workings.as_ref().unwrap()[k], params, &ctx, &expresses);
-            stopping[i].short_workings.as_mut().unwrap()[k].trains_per_day = t;
+    let express_list: Vec<&RailService> = expresses.iter().filter(|sv| sv.pattern == Some(RailServicePattern::Express)).collect();
+    for sv in stopping.iter_mut() {
+        sv.trains_per_day = passenger_trains_per_day(sv, params, &ctx, &express_list);
+        for sw in sv.short_workings.iter_mut().flatten() {
+            sw.trains_per_day = stopping_trains_per_day(&sw.station_ids, &sw.route_ids, params, &ctx, &express_list);
         }
     }
     add_through_portions(&mut stopping, &expresses, params, &ctx);
     let mut out: Vec<RailService> = stopping;
     out.extend(expresses);
     let mut goods = fold_short_workings(derive_goods_services(&out, rail_routes, exporters, params, &ctx));
-    // Rule 1 can fold a pick-up goods service that overhangs a bulk service by one stretch into its
-    // `shortWorkings`, leaving that overhanging stretch without a top-level drawn goods service.
-    // Restore a 1-stretch pick-up goods service for any passenger stretch left uncovered.
-    let mut goods_covered: FxHashSet<u32> = goods.iter().flat_map(|sv| sv.route_ids.iter().copied()).collect();
-    let mut rail_by_id: FxHashMap<u32, &Route> = FxHashMap::default();
-    for &r in rail_routes {
-        if r.medium == RouteMedium::Rail {
-            rail_by_id.insert(r.id, r);
+    let restored = restore_pick_up_goods(&out, &goods, rail_routes, params, &ctx);
+    goods.extend(restored);
+    for sv in goods.iter_mut().filter(|sv| sv.short_workings.is_some()) {
+        for sw in sv.short_workings.iter_mut().flatten() {
+            sw.trains_per_day = goods_trains_per_day(&sw.station_ids, &sw.route_ids, &[], params, &ctx);
         }
-    }
-    let mut next_goods_id = out.iter().chain(goods.iter()).fold(-1.0f64, |m, s| f64::max(m, s.id as f64)) + 1.0;
-    for sv in &out {
-        if sv.kind != RailServiceKind::Passenger {
-            continue;
-        }
-        for &rid in &sv.route_ids {
-            if goods_covered.contains(&rid) {
-                continue;
-            }
-            let Some(r) = rail_by_id.get(&rid) else { continue };
-            if r.from_settlement_id == r.to_settlement_id {
-                continue;
-            }
-            goods_covered.insert(rid);
-            let mut extra = RailService {
-                id: next_goods_id as u32,
-                station_ids: vec![r.from_settlement_id as u32, r.to_settlement_id as u32],
-                route_ids: vec![rid],
-                kind: RailServiceKind::Goods,
-                trains_per_day: 0.0,
-                pattern: None,
-                short_workings: None,
-                through_portions: None,
-            };
-            next_goods_id += 1.0;
-            extra.trains_per_day = goods_trains_per_day(&extra, params, &ctx);
-            goods.push(extra);
-        }
-    }
-    for sv in goods.iter_mut() {
-        let Some(sws) = sv.short_workings.as_ref() else { continue };
-        let ts: Vec<f64> = sws.iter().map(|sw| goods_trains_per_day(sw, params, &ctx)).collect();
-        for (sw, t) in sv.short_workings.as_mut().unwrap().iter_mut().zip(ts) {
-            sw.trains_per_day = t;
-        }
-        sv.trains_per_day = goods_trains_per_day(&*sv, params, &ctx);
+        sv.trains_per_day = goods_trains_per_day(&sv.station_ids, &sv.route_ids, sv.short_workings.as_deref().unwrap_or(&[]), params, &ctx);
     }
     out.extend(goods);
     out
 }
 
+/// Rule 1 can fold a pick-up goods service that overhangs a bulk service by one stretch into its
+/// short workings, leaving that stretch without a goods service of its own: a one-stretch pick-up
+/// goods service for each passenger stretch left uncovered.
+fn restore_pick_up_goods(
+    out: &[RailService],
+    goods: &[RailService],
+    rail_routes: &[&Route],
+    params: &RailEraParams,
+    ctx: &ServiceLevelContext,
+) -> Vec<RailService> {
+    let mut covered: FxHashSet<u32> = goods.iter().flat_map(|sv| sv.route_ids.iter().copied()).collect();
+    let rail_by_id: FxHashMap<u32, &Route> =
+        rail_routes.iter().filter(|r| r.medium == RouteMedium::Rail).map(|&r| (r.id, r)).collect();
+    let first_id = out.iter().chain(goods).map(|s| s.id + 1).max().unwrap_or(0);
+    let mut extra = GoodsServices::new(first_id, params, ctx);
+    for &rid in out.iter().filter(|sv| sv.kind == RailServiceKind::Passenger).flat_map(|sv| &sv.route_ids) {
+        let Some(r) = rail_by_id.get(&rid).filter(|_| !covered.contains(&rid)) else { continue };
+        if r.from_settlement_id != r.to_settlement_id {
+            covered.insert(rid);
+            extra.push(vec![r.from_settlement_id as u32, r.to_settlement_id as u32], vec![rid]);
+        }
+    }
+    extra.out
+}
+
+/// `km` to the power `gamma`, as `exp(gamma · ln km)`.
 pub fn pow_km(km: f64, gamma: f64) -> f64 {
     f64::exp(gamma * f64::ln(km))
 }
-

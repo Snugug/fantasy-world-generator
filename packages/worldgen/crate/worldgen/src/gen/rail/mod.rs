@@ -79,7 +79,6 @@ pub mod search_types;
 pub mod service_levels_goods;
 pub mod service_levels_passengers;
 pub mod service_levels;
-pub mod services_args;
 pub mod services_geometry;
 pub mod services_lines;
 pub mod services_network;
