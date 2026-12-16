@@ -1,25 +1,20 @@
-//! Post-sanitization open-country rail junction turnout fairing: ensures every branch departing
-//! a degree >= 3 mainline junction leaves strictly tangent (`0 deg`) to the trunk axis before
-//! curving smoothly away (`R >= 180 m`), forming realistic double-track flat junctions.
+//! Turnouts at open-country rail junctions: a branch leaves its trunk straight along it before
+//! curving away, as at a real flat junction.
 
 use super::rail_bridge_spans::{
-    apply_sanitized_route_output, collect_rail_junction_vertices, quant_pt_bits, spans_to_seg_flags, QuantPt,
+    apply_sanitized_route_output, collect_rail_junction_vertices, quant_pt_bits, route_points, spans_to_seg_flags, BridgedLine, QuantPt,
 };
-use super::rail_hydro_deflect::{DEG_TO_RAD, RAIL_MIN_BRIDGE_W_M};
+use super::rail_water::{lerp, lon_scale, round_f32, Waters};
 use crate::core::{Route, RouteMedium};
-use crate::core::geo::haversine_meters;
-use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
-use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
-use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::spline::Point2D;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 const MIN_KINK_DEG: f64 = 1.5;
 const MAX_KINK_DEG: f64 = 42.0;
 
+/// The unit direction and length in metres of `a -> b`, unless it is too short.
 fn unit_vec_m(a: Point2D, b: Point2D, m_per_deg: f64) -> Option<([f64; 2], f64)> {
-    let cos_lat = f64::cos(a[1] * DEG_TO_RAD).max(0.15);
-    let dx = (b[0] - a[0]) * m_per_deg * cos_lat;
+    let dx = (b[0] - a[0]) * m_per_deg * lon_scale(a[1]);
     let dy = (b[1] - a[1]) * m_per_deg;
     let len = dx.hypot(dy);
     if len < 1e-4 {
@@ -29,7 +24,8 @@ fn unit_vec_m(a: Point2D, b: Point2D, m_per_deg: f64) -> Option<([f64; 2], f64)>
     }
 }
 
-/// Computes the primary through-running trunk unit tangent at each degree >= 3 junction vertex.
+/// The direction of the trunk through each junction: of the routes passing straight through it
+/// (bending under 25°), the straightest.
 fn compute_junction_trunk_axes(
     routes: &[Route],
     junctions: &FxHashSet<QuantPt>,
@@ -40,20 +36,16 @@ fn compute_junction_trunk_axes(
         if route.medium != RouteMedium::Rail || route.coordinates.len() < 6 {
             continue;
         }
-        let n = route.coordinates.len() >> 1;
-        for i in 1..n - 1 {
-            let p = [route.coordinates[i * 2] as f64, route.coordinates[i * 2 + 1] as f64];
+        for s in route_points(route).windows(3) {
+            let (prev, p, next) = (s[0], s[1], s[2]);
             let q = quant_pt_bits(p);
             if !junctions.contains(&q) {
                 continue;
             }
-            let prev = [route.coordinates[(i - 1) * 2] as f64, route.coordinates[(i - 1) * 2 + 1] as f64];
-            let next = [route.coordinates[(i + 1) * 2] as f64, route.coordinates[(i + 1) * 2 + 1] as f64];
             let (Some((vin, _)), Some((vout, _))) = (unit_vec_m(prev, p, m_per_deg), unit_vec_m(p, next, m_per_deg)) else {
                 continue;
             };
             let align = vin[0] * vout[0] + vin[1] * vout[1];
-            // A through-running trunk passes smoothly through J (< 25 deg bend)
             if align >= 0.906 {
                 let tx = vin[0] + vout[0];
                 let ty = vin[1] + vout[1];
@@ -67,25 +59,23 @@ fn compute_junction_trunk_axes(
     best_axis.into_iter().map(|(k, (_, v))| (k, v)).collect()
 }
 
-/// Builds a C1 cubic Hermite turnout arc in geographic coordinates starting strictly tangent
-/// to `t_start` at `p0` and rejoining `(p_end, t_end)` smoothly.
-pub(crate) fn build_tangent_turnout_arc(
+/// A turnout from `p0` to `p_end`: a straight switch blade (12-18 m) along `t_start`, then a
+/// cubic Hermite curve joining `p_end` along `t_end`.
+fn build_tangent_turnout_arc(
     p0: Point2D,
     t_start: [f64; 2],
     p_end: Point2D,
     t_end: [f64; 2],
     m_per_deg: f64,
 ) -> Vec<Point2D> {
-    let cos_lat = f64::cos(p0[1] * DEG_TO_RAD).max(0.15);
-    let m_lon = m_per_deg * cos_lat;
+    let m_lon = m_per_deg * lon_scale(p0[1]);
     let ex = (p_end[0] - p0[0]) * m_lon;
     let ey = (p_end[1] - p0[1]) * m_per_deg;
     let chord = ex.hypot(ey).max(1.0);
-    // Real-world turnout: straight tangent switch blade (~14 m) followed by C1 cubic Hermite closure curve.
     let blade_m = (chord * 0.20).clamp(12.0, 18.0);
     let bx = t_start[0] * blade_m;
     let by = t_start[1] * blade_m;
-    let p_blade = [((p0[0] + bx / m_lon) as f32 as f64), ((p0[1] + by / m_per_deg) as f32 as f64)];
+    let p_blade = round_f32([p0[0] + bx / m_lon, p0[1] + by / m_per_deg]);
     let rem_x = ex - bx;
     let rem_y = ey - by;
     let rem_chord = rem_x.hypot(rem_y).max(1.0);
@@ -104,33 +94,26 @@ pub(crate) fn build_tangent_turnout_arc(
         let h11 = t3 - t2;
         let mx = bx + h10 * m0[0] + h01 * rem_x + h11 * m1[0];
         let my = by + h10 * m0[1] + h01 * rem_y + h11 * m1[1];
-        out.push([((p0[0] + mx / m_lon) as f32 as f64), ((p0[1] + my / m_per_deg) as f32 as f64)]);
+        out.push(round_f32([p0[0] + mx / m_lon, p0[1] + my / m_per_deg]));
     }
     out.push(p_end);
     out
 }
 
-fn arc_is_dry_and_gentle(
-    arc: &[Point2D],
-    idx: &RiverCrossingIndex,
-    dry_idx: &RenderedDryLandIndex,
-    lake_idx: &LakePolygonIndex,
-    m_per_deg: f64,
-) -> bool {
-    for w in arc.windows(2) {
+/// Whether `arc` stays on dry land clear of water and bends at most 12° per point with a radius of
+/// at least 150 m.
+fn arc_is_dry_and_gentle(w: &Waters, arc: &[Point2D]) -> bool {
+    for s in arc.windows(2) {
         for &t in &[0.33_f64, 0.67] {
-            let px = w[0][0] + (w[1][0] - w[0][0]) * t;
-            let py = w[0][1] + (w[1][1] - w[0][1]) * t;
-            if !dry_idx.is_land_not_ocean_or_lake(px, py)
-                || lake_idx.point_in_any_lake(px, py)
-                || idx.query_river_water(px, py, 0.0, RAIL_MIN_BRIDGE_W_M).is_some()
-            {
+            let p = lerp(s[0], s[1], t);
+            if !w.dry.is_land_not_ocean_or_lake(p[0], p[1]) || w.lakes.point_in_any_lake(p[0], p[1]) || w.river_at(p, 0.0).is_some() {
                 return false;
             }
         }
     }
-    for w in arc.windows(3) {
-        if let (Some((v0, l0)), Some((v1, l1))) = (unit_vec_m(w[0], w[1], m_per_deg), unit_vec_m(w[1], w[2], m_per_deg)) {
+    let m_per_deg = w.m_per_deg;
+    for s in arc.windows(3) {
+        if let (Some((v0, l0)), Some((v1, l1))) = (unit_vec_m(s[0], s[1], m_per_deg), unit_vec_m(s[1], s[2], m_per_deg)) {
             let dot = (v0[0] * v1[0] + v0[1] * v1[1]).clamp(-1.0, 1.0);
             let ang = dot.acos();
             if ang.to_degrees() > 12.0 {
@@ -144,122 +127,135 @@ fn arc_is_dry_and_gentle(
     true
 }
 
-/// Inserts canonical dry tangent turnout fillets at open-country degree >= 3 rail junctions so
-/// diverging branches leave their trunk at `0 deg` instead of a 5+ deg kink.
-pub(crate) fn fillet_rail_junction_turnouts(
-    routes: &mut [Route],
-    idx: &RiverCrossingIndex,
-    dry_idx: &RenderedDryLandIndex,
-    lake_idx: &LakePolygonIndex,
-    planet_radius_m: f64,
-) {
+/// The junction turnouts of every rail route faired: where a branch leaves a junction at a small
+/// angle to the trunk, it now leaves along the trunk and curves away (radius 150 m or more).
+pub(super) fn fillet_rail_junction_turnouts(routes: &mut [Route], w: &Waters) {
     let junctions = collect_rail_junction_vertices(routes);
     if junctions.is_empty() {
         return;
     }
-    let m_per_deg = std::f64::consts::PI * planet_radius_m / 180.0;
-    let trunk_axes = compute_junction_trunk_axes(routes, &junctions, m_per_deg);
+    let trunk_axes = compute_junction_trunk_axes(routes, &junctions, w.m_per_deg);
     if trunk_axes.is_empty() {
         return;
     }
-
-    // Memoize canonical turnout arcs by (junction_pt, first_branch_pt) so shared stems match bit-for-bit.
-    type FilletKey = (QuantPt, QuantPt);
-    let mut fillet_cache: FxHashMap<FilletKey, Option<(Vec<Point2D>, usize)>> = FxHashMap::default();
-
+    let mut fillets = Fillets { w, junctions: &junctions, trunk_axes: &trunk_axes, cache: FxHashMap::default() };
     for route in routes.iter_mut() {
         if route.medium != RouteMedium::Rail || route.coordinates.len() < 6 {
             continue;
         }
-        let n = route.coordinates.len() >> 1;
-        let raw_pts: Vec<Point2D> = (0..n)
-            .map(|i| [route.coordinates[i * 2] as f64, route.coordinates[i * 2 + 1] as f64])
-            .collect();
-        let tun_flags = spans_to_seg_flags(n, route.tunnel_spans.as_deref().unwrap_or(&[]));
-        let br_flags = spans_to_seg_flags(n, route.bridge_spans.as_deref().unwrap_or(&[]));
-
-        let mut out_pts: Vec<Point2D> = Vec::with_capacity(n + 24);
-        let mut out_tun: Vec<bool> = Vec::with_capacity(n + 24);
-        let mut out_br: Vec<bool> = Vec::with_capacity(n + 24);
-        let mut changed = false;
-
-        let mut i = 0usize;
-        out_pts.push(raw_pts[0]);
-        while i + 1 < n {
-            // Check if departing a junction on a diverging non-tunnel/non-bridge branch leg
-            let p0 = raw_pts[i];
-            let q0 = quant_pt_bits(p0);
-            if i > 0 && !tun_flags[i] && !br_flags[i] {
-                if let Some(&axis) = trunk_axes.get(&q0) {
-                    if let Some((bdir, _)) = unit_vec_m(p0, raw_pts[i + 1], m_per_deg) {
-                        let dot_a = bdir[0] * axis[0] + bdir[1] * axis[1];
-                        let t_start = if dot_a >= 0.0 { axis } else { [-axis[0], -axis[1]] };
-                        let ang_deg = dot_a.abs().clamp(-1.0, 1.0).acos().to_degrees();
-                        if ang_deg > MIN_KINK_DEG && ang_deg < MAX_KINK_DEG {
-                            let key = (q0, quant_pt_bits(raw_pts[i + 1]));
-                            let cached = fillet_cache.entry(key).or_insert_with(|| {
-                                let want_m = (18.0 * ang_deg).clamp(75.0, 240.0);
-                                let mut acc = 0.0;
-                                let mut k = i;
-                                while k + 1 < n - 1 && !tun_flags[k] && !br_flags[k] {
-                                    let seg_m = haversine_meters(
-                                        raw_pts[k][0], raw_pts[k][1], raw_pts[k + 1][0], raw_pts[k + 1][1], planet_radius_m,
-                                    );
-                                    if k > i && junctions.contains(&quant_pt_bits(raw_pts[k])) {
-                                        return None;
-                                    }
-                                    if acc + seg_m >= want_m {
-                                        let frac = ((want_m - acc) / seg_m.max(1e-6)).clamp(0.05, 1.0);
-                                        let p_end = [
-                                            ((raw_pts[k][0] + (raw_pts[k + 1][0] - raw_pts[k][0]) * frac) as f32 as f64),
-                                            ((raw_pts[k][1] + (raw_pts[k + 1][1] - raw_pts[k][1]) * frac) as f32 as f64),
-                                        ];
-                                        let (t_end, _) = unit_vec_m(raw_pts[k], raw_pts[k + 1], m_per_deg)?;
-                                        let arc = build_tangent_turnout_arc(p0, t_start, p_end, t_end, m_per_deg);
-                                        if arc_is_dry_and_gentle(&arc, idx, dry_idx, lake_idx, m_per_deg) {
-                                            return Some((arc, k - i));
-                                        }
-                                        return None;
-                                    }
-                                    acc += seg_m;
-                                    k += 1;
-                                }
-                                None
-                            });
-                            if let Some((arc, advance_segs)) = cached {
-                                for &ap in arc.iter().skip(1) {
-                                    out_pts.push(ap);
-                                    out_tun.push(false);
-                                    out_br.push(false);
-                                }
-                                // Continue to the end of the partially consumed segment
-                                let next_i = i + *advance_segs + 1;
-                                if next_i < n {
-                                    let last_arc = *arc.last().unwrap();
-                                    let target = raw_pts[next_i];
-                                    if (last_arc[0] - target[0]).abs() + (last_arc[1] - target[1]).abs() > 1e-6 {
-                                        out_pts.push(target);
-                                        out_tun.push(tun_flags[next_i - 1]);
-                                        out_br.push(br_flags[next_i - 1]);
-                                    }
-                                }
-                                changed = true;
-                                i = next_i;
-                                continue;
-                            }
-                        }
-                    }
-                }
-            }
-            out_pts.push(raw_pts[i + 1]);
-            out_tun.push(tun_flags[i]);
-            out_br.push(br_flags[i]);
-            i += 1;
-        }
-        if changed {
-            apply_sanitized_route_output(route, &raw_pts, &out_pts, &out_tun, &out_br);
+        let raw_pts = route_points(route);
+        if let Some(out) = fillets.route_with_turnouts(route, &raw_pts) {
+            apply_sanitized_route_output(route, &raw_pts, &out);
         }
     }
+}
+
+/// A turnout arc and how many segments of the branch it replaces.
+type Fillet = Option<(Vec<Point2D>, usize)>;
+
+/// The junctions being faired, with the arcs made so far by (junction, first branch point), so
+/// track shared by several routes gets the same arc.
+struct Fillets<'f> {
+    w: &'f Waters<'f>,
+    junctions: &'f FxHashSet<QuantPt>,
+    trunk_axes: &'f FxHashMap<QuantPt, [f64; 2]>,
+    cache: FxHashMap<(QuantPt, QuantPt), Fillet>,
+}
+
+/// A route's points with its tunnel and bridge flags.
+struct FlaggedRoute<'p> {
+    pts: &'p [Point2D],
+    tun: Vec<bool>,
+    br: Vec<bool>,
+}
+
+impl Fillets<'_> {
+    /// The route with turnout arcs at the junctions its branches leave, if any was put in.
+    fn route_with_turnouts(&mut self, route: &Route, raw_pts: &[Point2D]) -> Option<BridgedLine> {
+        let n = raw_pts.len();
+        let r = FlaggedRoute {
+            pts: raw_pts,
+            tun: spans_to_seg_flags(n, route.tunnel_spans.as_deref().unwrap_or(&[])),
+            br: spans_to_seg_flags(n, route.bridge_spans.as_deref().unwrap_or(&[])),
+        };
+        let mut out = BridgedLine::with_capacity(n + 24);
+        let mut changed = false;
+        let mut i = 0usize;
+        out.line.pts.push(raw_pts[0]);
+        while i + 1 < n {
+            if let Some((arc, advance)) = self.fillet_at(&r, i) {
+                for &ap in arc.iter().skip(1) {
+                    out.line.pts.push(ap);
+                    out.line.tun.push(false);
+                    out.br.push(false);
+                }
+                let next_i = i + *advance + 1;
+                if next_i < n {
+                    let (last_arc, target) = (*arc.last().unwrap(), raw_pts[next_i]);
+                    if (last_arc[0] - target[0]).abs() + (last_arc[1] - target[1]).abs() > 1e-6 {
+                        out.line.pts.push(target);
+                        out.line.tun.push(r.tun[next_i - 1]);
+                        out.br.push(r.br[next_i - 1]);
+                    }
+                }
+                changed = true;
+                i = next_i;
+                continue;
+            }
+            out.line.pts.push(raw_pts[i + 1]);
+            out.line.tun.push(r.tun[i]);
+            out.br.push(r.br[i]);
+            i += 1;
+        }
+        changed.then_some(out)
+    }
+
+    /// The turnout arc for an open-air branch leaving junction `pts[i]` at a kink between 1.5° and
+    /// 42° to the trunk, if one fits.
+    fn fillet_at(&mut self, r: &FlaggedRoute, i: usize) -> Option<&(Vec<Point2D>, usize)> {
+        if i == 0 || r.tun[i] || r.br[i] {
+            return None;
+        }
+        let p0 = r.pts[i];
+        let q0 = quant_pt_bits(p0);
+        let axis = *self.trunk_axes.get(&q0)?;
+        let (bdir, _) = unit_vec_m(p0, r.pts[i + 1], self.w.m_per_deg)?;
+        let dot_a = bdir[0] * axis[0] + bdir[1] * axis[1];
+        let t_start = if dot_a >= 0.0 { axis } else { [-axis[0], -axis[1]] };
+        let ang_deg = dot_a.abs().clamp(-1.0, 1.0).acos().to_degrees();
+        if !(ang_deg > MIN_KINK_DEG && ang_deg < MAX_KINK_DEG) {
+            return None;
+        }
+        let key = (q0, quant_pt_bits(r.pts[i + 1]));
+        let (w, junctions) = (self.w, self.junctions);
+        self.cache.entry(key).or_insert_with(|| build_fillet(w, junctions, r, i, t_start, ang_deg)).as_ref()
+    }
+}
+
+/// The turnout arc from junction `pts[i]` along `t_start` rejoining the branch about `18 m` per
+/// degree of kink away, if the branch is open air that far, meets no other junction first, and
+/// the arc stays dry and gentle.
+fn build_fillet(w: &Waters, junctions: &FxHashSet<QuantPt>, r: &FlaggedRoute, i: usize, t_start: [f64; 2], ang_deg: f64) -> Fillet {
+    let (pts, n) = (r.pts, r.pts.len());
+    let want_m = (18.0 * ang_deg).clamp(75.0, 240.0);
+    let mut acc = 0.0;
+    let mut k = i;
+    while k + 1 < n - 1 && !r.tun[k] && !r.br[k] {
+        let seg_m = w.meters(pts[k], pts[k + 1]);
+        if k > i && junctions.contains(&quant_pt_bits(pts[k])) {
+            return None;
+        }
+        if acc + seg_m >= want_m {
+            let frac = ((want_m - acc) / seg_m.max(1e-6)).clamp(0.05, 1.0);
+            let p_end = round_f32(lerp(pts[k], pts[k + 1], frac));
+            let (t_end, _) = unit_vec_m(pts[k], pts[k + 1], w.m_per_deg)?;
+            let arc = build_tangent_turnout_arc(pts[i], t_start, p_end, t_end, w.m_per_deg);
+            return arc_is_dry_and_gentle(w, &arc).then_some((arc, k - i));
+        }
+        acc += seg_m;
+        k += 1;
+    }
+    None
 }
 
 #[cfg(test)]

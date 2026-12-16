@@ -69,6 +69,8 @@ pub mod rail_curve_fairing;
 pub mod rail_hydro_deflect;
 pub mod rail_junction_fillet;
 pub mod rail_river_bridges;
+mod rail_river_runs;
+mod rail_water;
 pub mod replan_checks;
 pub mod replan_loop;
 pub mod replan_main_lines;
