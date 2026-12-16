@@ -55,12 +55,6 @@ pub struct PlanRouteLine {
     pub(crate) forbid_scratch: Vec<u8>,
 }
 
-/// Degrees of latitude beyond which a cell is farther than `reach` metres from a place.
-#[inline]
-pub fn ellipse_lat_clear(reach: f64, r: f64) -> f64 {
-    (reach / r) * (180.0 / std::f64::consts::PI) * 1.001 + 1e-9
-}
-
 impl<'a> Plan<'a> {
     /// Adds a line to the lines routed; its uid.
     pub fn push_line_path(&mut self, path: Vec<u32>, kind: RailLineKind, trunk: bool, land: i32, seat: Option<u32>, origin_ends: Option<String>) -> u32 {
@@ -154,7 +148,8 @@ impl<'a> Plan<'a> {
         let r = self.world.r;
         let mut mask = vec![0u8; mesh.cell_count as usize];
         let reach = factor * self.world.dist(a, b);
-        let lat_clear = ellipse_lat_clear(reach, r);
+        // Degrees of latitude beyond which a cell is farther than `reach` metres from either end.
+        let lat_clear = (reach / r) * (180.0 / std::f64::consts::PI) * 1.001 + 1e-9;
         let max_abs_lat = (a.lat.abs().max(b.lat.abs()) + lat_clear).min(89.0);
         let cos_min = (max_abs_lat * std::f64::consts::PI / 180.0).cos().max(0.1);
         let lon_clear = (lat_clear / cos_min) * 1.05;

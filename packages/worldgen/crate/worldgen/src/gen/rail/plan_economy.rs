@@ -2,7 +2,7 @@
 //! over each link.
 
 use fmg_js::JsMap;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::gen::economy_trade::TrafficByClass;
 use crate::gen::min_heap::MinHeap;
@@ -17,7 +17,7 @@ pub type RailLinks = JsMap<u32, Vec<(u32, f64)>>;
 #[derive(Clone, Debug, Default)]
 pub struct RailMeters {
     pub meters: JsMap<u32, f64>,
-    pub via: JsMap<u32, u32>,
+    pub via: FxHashMap<u32, u32>,
 }
 
 /// The economy part (the economy itself is kept in the memo: read it with `Plan::economy()`).
@@ -105,7 +105,7 @@ impl<'a> Plan<'a> {
 pub fn rail_meters_over(links: &RailLinks, from: u32) -> RailMeters {
     let mut meters: JsMap<u32, f64> = JsMap::default();
     meters.insert(from, 0.0);
-    let mut via: JsMap<u32, u32> = JsMap::default();
+    let mut via: FxHashMap<u32, u32> = FxHashMap::default();
     let mut done: FxHashSet<u32> = FxHashSet::default();
     let mut heap = MinHeap::new();
     heap.push(from, 0.0);

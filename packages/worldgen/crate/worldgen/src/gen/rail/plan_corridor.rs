@@ -139,24 +139,18 @@ impl<'a> Plan<'a> {
     /// The shortest ring, metres of track, that laying `path` would close (Infinity when none).
     pub fn ring_closed_by(&self, path: &[u32]) -> f64 {
         let w = &self.world;
-        let stops: Vec<u32> = path.iter().filter(|c| w.settlement_cells.contains(c)).map(|c| w.settlement_by_cell[c].id).collect();
-        let on_net: Vec<u32> = stops.into_iter().filter(|id| w.stations.contains(id)).collect();
+        let on_net: Vec<u32> = path.iter().filter_map(|c| w.settlement_by_cell.get(c)).map(|s| s.id).filter(|id| w.stations.contains(id)).collect();
         if on_net.len() < 2 {
             return f64::INFINITY;
         }
         let links = self.rail_links(&[]);
         let mut best = f64::INFINITY;
-        let mut along: Vec<f64> = Vec::with_capacity(path.len());
-        along.push(0.0);
-        for i in 0..path.len() - 1 {
-            along.push(along[i] + self.world.cell_meters(path[i], path[i + 1]));
+        let mut along: Vec<f64> = vec![0.0];
+        for (i, p) in path.windows(2).enumerate() {
+            along.push(along[i] + w.cell_meters(p[0], p[1]));
         }
-        let mut index_of: FxHashMap<u32, usize> = FxHashMap::default();
-        for (i, c) in path.iter().enumerate() {
-            if let Some(s) = w.settlement_by_cell.get(c) {
-                index_of.insert(s.id, i);
-            }
-        }
+        // The last index of each station on the path.
+        let index_of: FxHashMap<u32, usize> = path.iter().enumerate().filter_map(|(i, c)| w.settlement_by_cell.get(c).map(|s| (s.id, i))).collect();
         for i in 0..on_net.len() {
             let back = rail_meters_over(&links, on_net[i]).meters;
             for j in i + 1..on_net.len() {
@@ -169,9 +163,7 @@ impl<'a> Plan<'a> {
 
     /// The stations on landmass `land`.
     pub fn on_land_stations(&self, land: i32) -> Vec<&'a Settlement> {
-        match self.calls.settlements_on_land.get(&land) {
-            Some(list) => list.iter().copied().filter(|s| self.world.stations.contains(&s.id)).collect(),
-            None => Vec::new(),
-        }
+        let list = self.calls.settlements_on_land.get(&land).map_or(&[][..], |l| &l[..]);
+        list.iter().copied().filter(|s| self.world.stations.contains(&s.id)).collect()
     }
 }
