@@ -29,7 +29,7 @@ pub fn near_any_waterfall(
             continue;
         }
         let dx = (lon - wf.lon) * m_per_deg_lon;
-        if dx.abs() < r_m && f64::hypot(dx, dy) < r_m {
+        if dx.abs() < r_m && crate::math::len2(dx, dy) < r_m {
             return true;
         }
     }
@@ -47,7 +47,7 @@ pub fn bisect_inland_from_shore(
     m_per_deg_lon: f64,
     m_per_deg_lat: f64,
 ) -> Option<[f64; 2]> {
-    let span_m = f64::hypot((target[0] - cx) * m_per_deg_lon, (target[1] - cy) * m_per_deg_lat);
+    let span_m = crate::math::len2((target[0] - cx) * m_per_deg_lon, (target[1] - cy) * m_per_deg_lat);
     if span_m < 10.0 {
         return None;
     }

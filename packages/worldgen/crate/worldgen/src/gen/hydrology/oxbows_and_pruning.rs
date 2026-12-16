@@ -132,11 +132,11 @@ fn smooth_cutoff_neck_alignment(surf: &HydroSurface<'_>, pts: &mut [Point2D], wi
     if hi > lo + 1 {
         let p0 = pts[lo];
         let p1 = pts[hi];
-        let chord = ((p1[0] - p0[0]).hypot(p1[1] - p0[1])).max(1e-7);
+        let chord = (crate::math::len2(p1[0] - p0[0], p1[1] - p0[1])).max(1e-7);
         let t0_raw = [p0[0] - pts[lo - 1][0], p0[1] - pts[lo - 1][1]];
         let t1_raw = [pts[hi + 1][0] - p1[0], pts[hi + 1][1] - p1[1]];
-        let l0 = t0_raw[0].hypot(t0_raw[1]).max(1e-9);
-        let l1 = t1_raw[0].hypot(t1_raw[1]).max(1e-9);
+        let l0 = crate::math::len2(t0_raw[0], t0_raw[1]).max(1e-9);
+        let l1 = crate::math::len2(t1_raw[0], t1_raw[1]).max(1e-9);
         let m0 = [(t0_raw[0] / l0) * chord * 0.55, (t0_raw[1] / l0) * chord * 0.55];
         let m1 = [(t1_raw[0] / l1) * chord * 0.55, (t1_raw[1] / l1) * chord * 0.55];
 
@@ -202,8 +202,8 @@ pub(super) fn vertex_turn_deg(surf: &HydroSurface<'_>, a: Point2D, b: Point2D, c
     let ay = (b[1] - a[1]) * surf.m_per_deg_lat;
     let bx = (c[0] - b[0]) * m_lon;
     let by = (c[1] - b[1]) * surf.m_per_deg_lat;
-    let la = ax.hypot(ay);
-    let lb = bx.hypot(by);
+    let la = crate::math::len2(ax, ay);
+    let lb = crate::math::len2(bx, by);
     if la < 1.0 || lb < 1.0 {
         return 0.0;
     }

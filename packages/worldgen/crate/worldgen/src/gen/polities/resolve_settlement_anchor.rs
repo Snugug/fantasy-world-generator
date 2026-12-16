@@ -59,7 +59,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
             for vi in 0..vc {
                 let rx = rv.coordinates[vi * 2] as f64;
                 let ry = rv.coordinates[vi * 2 + 1] as f64;
-                let d = f64::hypot((rx - cx) * m_per_deg_lon, (ry - cy) * m_per_deg_lat);
+                let d = crate::math::len2((rx - cx) * m_per_deg_lon, (ry - cy) * m_per_deg_lat);
                 if d > 11_000.0 || best_rv.is_some_and(|(bd, ..)| d >= bd) {
                     continue;
                 }
@@ -86,7 +86,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
             }
         }
         if let Some((_, rx, ry, tx, ty, hw, vi)) = best_rv {
-            let tl = f64::hypot(tx, ty).max(1.0);
+            let tl = crate::math::len2(tx, ty).max(1.0);
             let ux = tx / tl;
             let uy = ty / tl;
             let nx = -uy;
@@ -158,7 +158,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
         let Some(edge) = get_shared_voronoi_edge(mesh, c, nb) else {
             continue;
         };
-        let edge_span = f64::hypot(edge.v1[0] - edge.v0[0], edge.v1[1] - edge.v0[1]);
+        let edge_span = crate::math::len2(edge.v1[0] - edge.v0[0], edge.v1[1] - edge.v0[1]);
         let depth_score = if cells.elevation_meters[nb] as f64 > -450.0 { 1.35 } else { 1.0 };
         let score = edge_span * depth_score;
         if score > best_haven_score {
@@ -169,7 +169,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
 
     if let Some(best_target) = best_target {
         let mut shore_target = best_target;
-        let mut best_d2 = f64::powf(f64::hypot(best_target[0] - cx, best_target[1] - cy), 2.0) * 0.65;
+        let mut best_d2 = f64::powf(crate::math::len2(best_target[0] - cx, best_target[1] - cy), 2.0) * 0.65;
         for ring in &state.landmass_polygons {
             for pt in ring {
                 let dx = pt[0] - best_target[0];

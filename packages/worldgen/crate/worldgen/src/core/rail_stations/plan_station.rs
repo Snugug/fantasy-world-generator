@@ -150,7 +150,7 @@ fn approx_route_length_m(coords: &[f32]) -> f64 {
         let lat = ((coords[i + 1] as f64 + coords[i - 1] as f64) / 2.0) * (std::f64::consts::PI / 180.0);
         let dx = (coords[i] as f64 - coords[i - 2] as f64) * 111_320.0 * f64::cos(lat);
         let dy = (coords[i + 1] as f64 - coords[i - 1] as f64) * 110_540.0;
-        m += f64::hypot(dx, dy);
+        m += crate::math::len2(dx, dy);
         i += 2;
     }
     m

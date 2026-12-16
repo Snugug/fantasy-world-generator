@@ -140,11 +140,11 @@ fn heading_at(st: &Settlement, r: &Route, km: f64) -> [f64; 2] {
     for k in 1..n {
         let i = if fwd { k } else { n - 1 - k };
         v = [(cf(2 * i) - st.lon) * cos, cf(2 * i + 1) - st.lat];
-        if f64::hypot(v[0], v[1]) * 111.0 >= km {
+        if crate::math::len2(v[0], v[1]) * 111.0 >= km {
             break;
         }
     }
-    let l = f64::hypot(v[0], v[1]);
+    let l = crate::math::len2(v[0], v[1]);
     let l = if crate::truthy(l) { l } else { 1.0 };
     [v[0] / l, v[1] / l]
 }

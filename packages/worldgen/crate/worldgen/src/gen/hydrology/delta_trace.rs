@@ -210,10 +210,10 @@ pub fn trace_sinuous_distributary(
                 let m_lon = surf.m_per_deg_lon(shore[1]);
                 let fdx = (shore[0] - p_prev[0]) * m_lon;
                 let fdy = (shore[1] - p_prev[1]) * surf.m_per_deg_lat;
-                let fdl = fdx.hypot(fdy).max(1.0);
+                let fdl = crate::math::len2(fdx, fdy).max(1.0);
                 let bx = (fdx / fdl) * 0.40 + wn[0] * 0.60;
                 let by = (fdy / fdl) * 0.40 + wn[1] * 0.60;
-                let bl = bx.hypot(by).max(1e-6);
+                let bl = crate::math::len2(bx, by).max(1e-6);
                 let sea_ext = surf.offset_m(shore, (bx / bl) * 65.0, (by / bl) * 65.0);
                 if surf.is_inside_target_water(sea_ext, mouth_wid)
                     && !world_grid.crosses_any_river(shore, sea_ext, Some(self_river_idx), usize::MAX)

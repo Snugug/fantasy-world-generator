@@ -40,7 +40,7 @@ impl SiteBuild<'_> {
                 }
                 let cx_diff = f64::cos(best_a) - f64::cos(best_b);
                 let cy_diff = f64::sin(best_a) - f64::sin(best_b);
-                if f64::hypot(cx_diff, cy_diff) > 1e-4 {
+                if crate::math::len2(cx_diff, cy_diff) > 1e-4 {
                     tang = f64::atan2(cy_diff, cx_diff);
                 }
             }
@@ -69,11 +69,11 @@ impl SiteBuild<'_> {
                     for along in [0.0, 60.0, -60.0, 120.0, -120.0] {
                         let px = rail_node[0] + nx * across + ux * along;
                         let py = rail_node[1] + ny * across + uy * along;
-                        let dd = f64::hypot(across, along);
+                        let dd = crate::math::len2(across, along);
                         if dd >= best_d {
                             continue;
                         }
-                        let dc = f64::hypot(px - center[0], py - center[1]);
+                        let dc = crate::math::len2(px - center[0], py - center[1]);
                         if dc < min_from_center || dc > max_from_center {
                             continue;
                         }
@@ -119,10 +119,10 @@ impl SiteBuild<'_> {
                                 continue;
                             }
                             let d_harbor = match &self.harbor_waterfront {
-                                Some(hw) => f64::hypot(px - hw.anchor_point[0], py - hw.anchor_point[1]),
+                                Some(hw) => crate::math::len2(px - hw.anchor_point[0], py - hw.anchor_point[1]),
                                 None => 600.0,
                             };
-                            let d_rail = f64::hypot(px - rail_ref[0], py - rail_ref[1]);
+                            let d_rail = crate::math::len2(px - rail_ref[0], py - rail_ref[1]);
                             for &da in tilts {
                                 let axis = tang + da;
                                 if !self.station_corridor_dry(px, py, axis, span, span, corr_margin, lat_m, check_plaza) {
@@ -191,7 +191,7 @@ impl SiteBuild<'_> {
                 for w in corridor.pts.windows(2) {
                     let a = w[0];
                     let b = w[1];
-                    let seg_len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+                    let seg_len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
                     let steps = f64::max(1.0, (seg_len / 24.0).ceil());
                     let mut s = 0.0;
                     while s <= steps {
@@ -205,7 +205,7 @@ impl SiteBuild<'_> {
                         {
                             continue;
                         }
-                        let d_c = f64::hypot(px - center[0], py - center[1]);
+                        let d_c = crate::math::len2(px - center[0], py - center[1]);
                         if d_c < f64::min(85.0, base_r * 0.20) || d_c > max_from_center {
                             continue;
                         }
@@ -213,7 +213,7 @@ impl SiteBuild<'_> {
                         let cand_axis = axis_for(Some(tang));
                         let span_ok = span_dry(px, py, cand_axis, 10.0);
                         let sc = match self.rail_node {
-                            Some(rn) => (f64::hypot(px - rn[0], py - rn[1]) - 45.0).abs(),
+                            Some(rn) => (crate::math::len2(px - rn[0], py - rn[1]) - 45.0).abs(),
                             None => (d_c - term_d).abs(),
                         };
                         if (span_ok && !best_span_ok) || (span_ok == best_span_ok && sc < best_score) {

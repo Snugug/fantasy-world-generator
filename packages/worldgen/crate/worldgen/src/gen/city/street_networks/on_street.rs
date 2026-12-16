@@ -34,7 +34,7 @@ impl CutLineState<'_, '_> {
                     let t =
                         if l2 > 1e-9 { f64::max(0.0, f64::min(1.0, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2)) } else { 0.0 };
                     let q: Pt = [a[0] + dx * t, a[1] + dy * t];
-                    let d = f64::hypot(q[0] - e[0], q[1] - e[1]);
+                    let d = crate::math::len2(q[0] - e[0], q[1] - e[1]);
                     // A street already meets the cart road.
                     if d < 3.0 {
                         return Some(Entrance { e, q, d: 0.0 });
@@ -74,7 +74,7 @@ impl CutLineState<'_, '_> {
                 for i in 0..pts.len().saturating_sub(1) {
                     let a = pts[i];
                     let b = pts[i + 1];
-                    let n = f64::max(1.0, (f64::hypot(b[0] - a[0], b[1] - a[1]) / 10.0).ceil());
+                    let n = f64::max(1.0, (crate::math::len2(b[0] - a[0], b[1] - a[1]) / 10.0).ceil());
                     let mut k = 1.0;
                     while k < n {
                         starts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);

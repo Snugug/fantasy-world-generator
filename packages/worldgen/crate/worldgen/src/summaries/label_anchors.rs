@@ -35,30 +35,6 @@ fn border_depths(mesh: &MeshGraph, keys: &[u32]) -> Vec<i16> {
     depth
 }
 
-/// `Math.hypot(a, b)` as V8 computes it (scaled by the larger magnitude, Kahan-summed).
-fn js_hypot(a: f64, b: f64) -> f64 {
-    let (a, b) = (a.abs(), b.abs());
-    if a.is_nan() || b.is_nan() {
-        return if a == f64::INFINITY || b == f64::INFINITY { f64::INFINITY } else { f64::NAN };
-    }
-    let max = if b > a { b } else { a };
-    if max == f64::INFINITY {
-        return f64::INFINITY;
-    }
-    if max == 0.0 {
-        return 0.0;
-    }
-    let (mut sum, mut compensation) = (0.0, 0.0);
-    for x in [a, b] {
-        let n = x / max;
-        let summand = n * n - compensation;
-        let preliminary = sum + summand;
-        compensation = (preliminary - sum) - summand;
-        sum = preliminary;
-    }
-    sum.sqrt() * max
-}
-
 /// Polity ids of land cells (0 for sea cells and polities not in `state.polities`).
 fn polity_keys(state: &WorldState, max_pid: u32) -> Vec<u32> {
     let cells = &state.cells;
@@ -145,10 +121,10 @@ pub fn region_label_anchors(state: &WorldState, region_ids: &[u16], avoid: &ById
     for (c, &rid) in keys.iter().enumerate().filter(|(_, &k)| k != 0) {
         let (cx, cy) = (mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64);
         let (sum, cnt) = *sums.get(rid).expect("every region met has a sum");
-        let dist = js_hypot(cx - sum[0] / cnt as f64, cy - sum[1] / cnt as f64);
+        let dist = crate::math::len2(cx - sum[0] / cnt as f64, cy - sum[1] / cnt as f64);
         let penalty = avoid.get(rid).map_or(0.0, |pts| {
             pts.iter().fold(0.0, |acc, p| {
-                let d = js_hypot(cx - p[0], cy - p[1]);
+                let d = crate::math::len2(cx - p[0], cy - p[1]);
                 if d < avoid_radius { acc + ((avoid_radius - d) / avoid_radius) * 1.4 } else { acc }
             })
         });

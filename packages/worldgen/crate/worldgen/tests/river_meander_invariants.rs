@@ -37,7 +37,7 @@ fn dist_m(state: &WorldState, a: Point2D, b: Point2D) -> f64 {
     let m_lat = state.meta.planet_radius_meters * std::f64::consts::PI / 180.0;
     let mid_lat = (a[1] + b[1]) * 0.5;
     let m_lon = m_lat * (mid_lat * std::f64::consts::PI / 180.0).cos().max(0.15);
-    ((b[0] - a[0]) * m_lon).hypot((b[1] - a[1]) * m_lat)
+    fmg_worldgen::math::len2((b[0] - a[0]) * m_lon, (b[1] - a[1]) * m_lat)
 }
 
 fn unpack_pts(coords: &[f32]) -> Vec<Point2D> {
@@ -144,8 +144,8 @@ fn analyze_river(state: &WorldState, tg: &TerrainGround, r: &River) -> Option<Ri
         let ay = (b[1] - a[1]) * m_lat;
         let bx = (c[0] - b[0]) * m_lon;
         let by = (c[1] - b[1]) * m_lat;
-        let la = ax.hypot(ay);
-        let lb = bx.hypot(by);
+        let la = fmg_worldgen::math::len2(ax, ay);
+        let lb = fmg_worldgen::math::len2(bx, by);
         if la < 5.0 || lb < 5.0 {
             continue;
         }
@@ -187,7 +187,7 @@ fn analyze_river(state: &WorldState, tg: &TerrainGround, r: &River) -> Option<Ri
     let hf_curvature_roughness = if energy_cnt > 0 {
         let rms_total = (energy_total / energy_cnt as f64).sqrt();
         let rms_hf = (energy_hf / energy_cnt as f64).sqrt();
-        rms_hf / rms_total.hypot(k_floor)
+        rms_hf / fmg_worldgen::math::len2(rms_total, k_floor)
     } else {
         0.0
     };
@@ -220,7 +220,7 @@ fn analyze_river(state: &WorldState, tg: &TerrainGround, r: &River) -> Option<Ri
         let m_lon = m_lat * (mid_lat * std::f64::consts::PI / 180.0).cos().max(0.15);
         let dx = (pts[i + 1][0] - pts[i][0]) * m_lon;
         let dy = (pts[i + 1][1] - pts[i][1]) * m_lat;
-        if dx.hypot(dy) < 5.0 {
+        if fmg_worldgen::math::len2(dx, dy) < 5.0 {
             continue;
         }
         let a = dy.atan2(dx).to_degrees();

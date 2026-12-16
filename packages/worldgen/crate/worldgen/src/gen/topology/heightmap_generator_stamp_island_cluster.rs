@@ -82,7 +82,7 @@ impl<'m> HeightmapGenerator<'m> {
             let rx = self.raw_nx[c] as f64;
             let ry = self.raw_ny[c] as f64;
             let warp = 0.32 * self.warp_noise.fbm(rx * 5.4 + 2.1, ry * 5.4 - 3.7, 3);
-            let d_bay = f64::hypot(tx / 0.115, (ty - mouth_y) / 0.20) + warp;
+            let d_bay = crate::math::len2(tx / 0.115, (ty - mouth_y) / 0.20) + warp;
             if d_bay < 1.0 {
                 let u = clamp(1.0 - d_bay, 0.0, 1.0);
                 let s = u * u * (3.0 - 2.0 * u);

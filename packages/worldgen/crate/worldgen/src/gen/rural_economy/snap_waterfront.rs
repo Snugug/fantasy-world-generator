@@ -176,7 +176,7 @@ pub fn snap_to_flowing_river_bank(
             if dx.abs() >= lim {
                 continue;
             }
-            let d = dx.hypot(dy);
+            let d = crate::math::len2(dx, dy);
             if d > max_dist_m || best.is_some_and(|(bd, _)| d >= bd) {
                 continue;
             }
@@ -203,7 +203,7 @@ pub fn snap_to_flowing_river_bank(
             let ny_p = coords[(vi + 1) * 2 + 1] as f64;
             let tx = (nx_p - px_p) * m_lon;
             let ty = (ny_p - py_p) * m_lat;
-            let tl = tx.hypot(ty).max(1e-6);
+            let tl = crate::math::len2(tx, ty).max(1e-6);
             let ux = tx / tl;
             let uy = ty / tl;
             let pref_side = if -uy * (-dx) + ux * (-dy) >= 0.0 { 1.0 } else { -1.0 };
@@ -242,7 +242,7 @@ pub fn snap_to_flowing_river_bank(
                 }
                 let to_x = (nh.axis_pt[0] - bx) * m_lon;
                 let to_y = (nh.axis_pt[1] - by) * m_lat;
-                let to_l = to_x.hypot(to_y).max(1e-6);
+                let to_l = crate::math::len2(to_x, to_y).max(1e-6);
                 let align_dot = (to_x / to_l) * (-bank_nx) + (to_y / to_l) * (-bank_ny);
                 if align_dot < 0.72 {
                     continue;

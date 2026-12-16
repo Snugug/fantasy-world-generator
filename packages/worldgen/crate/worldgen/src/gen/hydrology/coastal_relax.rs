@@ -39,7 +39,7 @@ pub fn relax_estuary_funnel(
     let p_pre = pts[est_start.saturating_sub(1)];
     let mut t0x = (p0[0] - p_pre[0]) * m_lon;
     let mut t0y = (p0[1] - p_pre[1]) * surf.m_per_deg_lat;
-    let t0l = t0x.hypot(t0y).max(1.0);
+    let t0l = crate::math::len2(t0x, t0y).max(1.0);
     t0x /= t0l;
     t0y /= t0l;
     let chord_m = surf.dist_m(p0, sp).max(400.0);
@@ -142,7 +142,7 @@ pub fn straighten_final_approach(
     let p_prev = pts[n - 2];
     let vx = (sp[0] - p_prev[0]) * m_lon;
     let vy = (sp[1] - p_prev[1]) * surf.m_per_deg_lat;
-    let vl = vx.hypot(vy).max(1.0);
+    let vl = crate::math::len2(vx, vy).max(1.0);
     let cos_n = ((vx * wn[0] + vy * wn[1]) / vl).clamp(-1.0, 1.0);
 
     let mut worst_hook = 0.0_f64;
@@ -151,8 +151,8 @@ pub fn straighten_final_approach(
         let ay = (pts[i][1] - pts[i - 1][1]) * surf.m_per_deg_lat;
         let bx = (pts[i + 1][0] - pts[i][0]) * m_lon;
         let by = (pts[i + 1][1] - pts[i][1]) * surf.m_per_deg_lat;
-        let la = ax.hypot(ay).max(1.0);
-        let lb = bx.hypot(by).max(1.0);
+        let la = crate::math::len2(ax, ay).max(1.0);
+        let lb = crate::math::len2(bx, by).max(1.0);
         let deg = ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0).acos().to_degrees();
         worst_hook = worst_hook.max(deg);
     }

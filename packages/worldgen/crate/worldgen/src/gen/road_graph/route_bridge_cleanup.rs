@@ -17,8 +17,8 @@ fn turn_angle_deg(a: Point2D, b: Point2D, c: Point2D) -> f64 {
     let v1y = b[1] - a[1];
     let v2x = (c[0] - b[0]) * cos_lat;
     let v2y = c[1] - b[1];
-    let l1 = v1x.hypot(v1y);
-    let l2 = v2x.hypot(v2y);
+    let l1 = crate::math::len2(v1x, v1y);
+    let l2 = crate::math::len2(v2x, v2y);
     if l1 < 1e-9 || l2 < 1e-9 {
         return 0.0;
     }

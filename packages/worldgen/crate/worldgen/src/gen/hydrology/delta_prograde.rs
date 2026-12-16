@@ -257,7 +257,7 @@ pub fn prograde_delta_shelf_cells(
                 if land_nbs * 2 >= deg && land_nbs >= 3 {
                     let rx = (state.mesh.cell_lon[nb] as f64 - mx) * m_lon;
                     let ry = (state.mesh.cell_lat[nb] as f64 - my) * m_per_deg_lat;
-                    enclosed_ocean.push((nb, rx.hypot(ry)));
+                    enclosed_ocean.push((nb, crate::math::len2(rx, ry)));
                 }
             }
         }

@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
 pub(crate) fn eval_hermite(p0: Pt, t0: Pt, p1: Pt, t1: Pt, k0: f64, k1: f64, step_m: f64) -> Vec<Pt> {
-    let chord = (p1[0] - p0[0]).hypot(p1[1] - p0[1]).max(1.0);
+    let chord = crate::math::len2(p1[0] - p0[0], p1[1] - p0[1]).max(1.0);
     let m0 = [t0[0] * chord * k0, t0[1] * chord * k0];
     let m1 = [t1[0] * chord * k1, t1[1] * chord * k1];
     let steps = ((chord * 1.15 / step_m).ceil() as usize).clamp(6, 140);
@@ -34,8 +34,8 @@ pub(crate) fn signed_turn_rad(a: Pt, b: Pt, c: Pt) -> f64 {
     let v1y = b[1] - a[1];
     let v2x = c[0] - b[0];
     let v2y = c[1] - b[1];
-    let l1 = v1x.hypot(v1y);
-    let l2 = v2x.hypot(v2y);
+    let l1 = crate::math::len2(v1x, v1y);
+    let l2 = crate::math::len2(v2x, v2y);
     if l1 < 1e-6 || l2 < 1e-6 {
         return 0.0;
     }
@@ -73,7 +73,7 @@ pub(crate) fn fair_curve_preserving_ends(pts: &mut [Pt], obs: &ApproachObstacles
                 // open dry land so neighboring fairing passes widen the turning radius cleanly.
                 let dx = cand[0] - prev[i][0];
                 let dy = cand[1] - prev[i][1];
-                if dx.hypot(dy) > 0.72 {
+                if crate::math::len2(dx, dy) > 0.72 {
                     let out = [prev[i][0] - dx * 0.45, prev[i][1] - dy * 0.45];
                     if !obs.segment_blocked(pts[i - 1], out, margin_m) && !obs.segment_blocked(out, prev[i + 1], margin_m) {
                         pts[i] = out;
@@ -105,8 +105,8 @@ pub(crate) fn polish_approach_curve(
     }
     let p0 = res[0];
     let p1 = res[n - 1];
-    let d0 = (res[1][0] - p0[0]).hypot(res[1][1] - p0[1]);
-    let d1 = (p1[0] - res[n - 2][0]).hypot(p1[1] - res[n - 2][1]);
+    let d0 = crate::math::len2(res[1][0] - p0[0], res[1][1] - p0[1]);
+    let d1 = crate::math::len2(p1[0] - res[n - 2][0], p1[1] - res[n - 2][1]);
     let a0 = [p0[0] + t0[0] * d0, p0[1] + t0[1] * d0];
     let a1 = [p1[0] - t1[0] * d1, p1[1] - t1[1] * d1];
     if !obs.segment_blocked(p0, a0, margin) && !obs.segment_blocked(a0, res[2], margin) {
@@ -165,13 +165,13 @@ pub(crate) fn dry_grid_fallback_curve(
     // curve aligns with the station axis well before `lead_pt` instead of whipping at the last 20 m.
     let pre_gate_opt = [90.0_f64, 60.0, 35.0].into_iter().find_map(|d| {
         let g = [p1[0] - t1[0] * d, p1[1] - t1[1] * d];
-        (!obs.segment_blocked(g, p1, margin_m * 0.5) && (p0[0] - g[0]).hypot(p0[1] - g[1]) > 160.0).then_some(g)
+        (!obs.segment_blocked(g, p1, margin_m * 0.5) && crate::math::len2(p0[0] - g[0], p0[1] - g[1]) > 160.0).then_some(g)
     });
     let use_pre_gate = pre_gate_opt.is_some();
     let pre_gate = pre_gate_opt.unwrap_or(p1);
     let target = pre_gate;
 
-    let chord = (target[0] - p0[0]).hypot(target[1] - p0[1]).max(120.0);
+    let chord = crate::math::len2(target[0] - p0[0], target[1] - p0[1]).max(120.0);
     let pad = (chord * 0.45).clamp(320.0, 900.0);
     let min_x = p0[0].min(target[0]) - pad;
     let max_x = p0[0].max(target[0]) + pad;
@@ -236,7 +236,7 @@ pub(crate) fn dry_grid_fallback_curve(
             if ng < dist[nidx] {
                 dist[nidx] = ng;
                 parent[nidx] = cur.idx;
-                let h = (target[0] - np[0]).hypot(target[1] - np[1]);
+                let h = crate::math::len2(target[0] - np[0], target[1] - np[1]);
                 heap.push(GridNode { f: ng + h, g: ng, idx: nidx });
             }
         }
@@ -272,7 +272,7 @@ pub(crate) fn dry_grid_fallback_curve(
     }
     while pulled.len() >= 3 {
         let next_first = pulled[1];
-        if (next_first[0] - p0[0]).hypot(next_first[1] - p0[1]) < 240.0
+        if crate::math::len2(next_first[0] - p0[0], next_first[1] - p0[1]) < 240.0
             && !obs.segment_blocked(pulled[0], pulled[2], margin_m)
         {
             pulled.remove(1);
@@ -282,7 +282,7 @@ pub(crate) fn dry_grid_fallback_curve(
     }
     while pulled.len() >= 3 {
         let prev_last = pulled[pulled.len() - 2];
-        if (prev_last[0] - target[0]).hypot(prev_last[1] - target[1]) < 240.0
+        if crate::math::len2(prev_last[0] - target[0], prev_last[1] - target[1]) < 240.0
             && !obs.segment_blocked(pulled[pulled.len() - 3], pulled[pulled.len() - 1], margin_m)
         {
             pulled.remove(pulled.len() - 2);
@@ -300,11 +300,11 @@ pub(crate) fn dry_grid_fallback_curve(
     for i in 1..m - 1 {
         let d0 = [pulled[i][0] - pulled[i - 1][0], pulled[i][1] - pulled[i - 1][1]];
         let d1 = [pulled[i + 1][0] - pulled[i][0], pulled[i + 1][1] - pulled[i][1]];
-        let l0 = d0[0].hypot(d0[1]).max(1e-6);
-        let l1 = d1[0].hypot(d1[1]).max(1e-6);
+        let l0 = crate::math::len2(d0[0], d0[1]).max(1e-6);
+        let l1 = crate::math::len2(d1[0], d1[1]).max(1e-6);
         let tx = d0[0] / l0 + d1[0] / l1;
         let ty = d0[1] / l0 + d1[1] / l1;
-        let tl = tx.hypot(ty);
+        let tl = crate::math::len2(tx, ty);
         tangents[i] = if tl > 1e-4 { [tx / tl, ty / tl] } else { [d1[0] / l1, d1[1] / l1] };
     }
     let mut curve: Vec<Pt> = Vec::new();

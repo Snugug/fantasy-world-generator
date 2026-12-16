@@ -330,6 +330,6 @@ pub(super) fn unit_vec(surf: &HydroSurface<'_>, a: Point2D, b: Point2D) -> [f64;
 
 #[inline]
 pub(super) fn norm2(v: [f64; 2]) -> [f64; 2] {
-    let l = v[0].hypot(v[1]).max(1e-9);
+    let l = crate::math::len2(v[0], v[1]).max(1e-9);
     [v[0] / l, v[1] / l]
 }

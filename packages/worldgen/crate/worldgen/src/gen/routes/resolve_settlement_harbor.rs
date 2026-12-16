@@ -89,7 +89,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
     if !land_idx.empty {
         let mut max_search_deg = 0.05;
         for r in &ranked_adj {
-            let d_deg = f64::hypot(mesh.cell_lon[r.oc] as f64 - settlement.lon, mesh.cell_lat[r.oc] as f64 - settlement.lat);
+            let d_deg = crate::math::len2(mesh.cell_lon[r.oc] as f64 - settlement.lon, mesh.cell_lat[r.oc] as f64 - settlement.lat);
             if d_deg > max_search_deg {
                 max_search_deg = d_deg;
             }
@@ -141,7 +141,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
     }
     let fdx = (fallback_pt[0] - settlement.lon) * cos_lat;
     let fdy = fallback_pt[1] - settlement.lat;
-    let fl = fdx.hypot(fdy).max(1e-9);
+    let fl = crate::math::len2(fdx, fdy).max(1e-9);
     Some(Rc::new(ResolvedHarbor {
         sea_pt: fallback_pt,
         ocean_cells: if !valid_fallback.is_empty() { valid_fallback } else { vec![primary.oc] },

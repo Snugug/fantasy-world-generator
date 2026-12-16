@@ -196,7 +196,7 @@ impl StreetNetworkState {
     /// `alleyCrossesRail`: whether an alley segment meets every rail piece within the corridor of it
     /// at 30° or more (or none).
     pub(crate) fn alley_crosses_rail(&self, a: Pt, b: Pt) -> bool {
-        let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+        let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
         if len < 1e-9 {
             return false;
         }
@@ -220,7 +220,7 @@ impl StreetNetworkState {
             if !near {
                 continue;
             }
-            let rl = f64::hypot(s[2] - s[0], s[3] - s[1]);
+            let rl = crate::math::len2(s[2] - s[0], s[3] - s[1]);
             if rl < 1e-9 {
                 continue;
             }

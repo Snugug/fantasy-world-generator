@@ -27,7 +27,7 @@ fn samples(pts: &[Pt]) -> Vec<Pt> {
     for k in 0..pts.len().saturating_sub(1) {
         let q = pts[k];
         let r = pts[k + 1];
-        let n = f64::max(1.0, (f64::hypot(r[0] - q[0], r[1] - q[1]) / 2.0).ceil());
+        let n = f64::max(1.0, (crate::math::len2(r[0] - q[0], r[1] - q[1]) / 2.0).ceil());
         let mut m = 0.0;
         while m < n {
             out.push([q[0] + ((r[0] - q[0]) * m) / n, q[1] + ((r[1] - q[1]) * m) / n]);
@@ -52,7 +52,7 @@ impl Outlines {
         let [min_x, min_y, max_x, max_y] = self.boxes[li];
         let dx = [min_x - p[0], 0.0, p[0] - max_x].iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let dy = [min_y - p[1], 0.0, p[1] - max_y].iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        f64::hypot(dx, dy)
+        crate::math::len2(dx, dy)
     }
 
     /// `distToLandmark`: distance from a point to a landmark's nearest part (0 inside one).

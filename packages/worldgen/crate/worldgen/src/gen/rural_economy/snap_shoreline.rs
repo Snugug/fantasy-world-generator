@@ -53,7 +53,7 @@ pub fn snap_saltworks_to_shoreline(
         let t = ((apx * abx + apy * aby) / ab2).clamp(0.0, 1.0);
         let sx = a[0] + (b[0] - a[0]) * t;
         let sy = a[1] + (b[1] - a[1]) * t;
-        let d = ((lon - sx) * m_lon).hypot((lat - sy) * m_lat);
+        let d = crate::math::len2((lon - sx) * m_lon, (lat - sy) * m_lat);
         if d > max_dist_m || best.is_some_and(|(bd, _)| d >= bd) {
             return;
         }

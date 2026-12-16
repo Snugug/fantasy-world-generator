@@ -266,13 +266,13 @@ pub fn offset_spring_from_cell_center(surf: &HydroSurface<'_>, src: usize, next_
             uy += (dy / l) * dh;
         }
     }
-    if ux.hypot(uy) < 1e-3 {
+    if crate::math::len2(ux, uy) < 1e-3 {
         if let Some(nc) = next_cell {
             ux = (c0[0] - mesh.cell_lon[nc] as f64) * m_lon;
             uy = (c0[1] - mesh.cell_lat[nc] as f64) * surf.m_per_deg_lat;
         }
     }
-    let len = ux.hypot(uy).max(1.0);
+    let len = crate::math::len2(ux, uy).max(1.0);
     let base_ang = (uy / len).atan2(ux / len);
     let hash = ((src as u64).wrapping_mul(2654435761) >> 16) as f64 / 65536.0;
     let ang = base_ang + (hash - 0.5) * 0.95;

@@ -96,7 +96,7 @@ pub(crate) fn solve_converging_approach<'a>(
         let jp_next = trunk_app.pts[(j_idx + 1).min(trunk_app.pts.len() - 1)];
         let jdx = jp_next[0] - j_prime[0];
         let jdy = jp_next[1] - j_prime[1];
-        let jl = jdx.hypot(jdy).max(1e-6);
+        let jl = crate::math::len2(jdx, jdy).max(1e-6);
         let t_j = [jdx / jl, jdy / jl];
 
         for &delta in &[0.0_f64, 280.0, 620.0, 1_040.0, 1_560.0] {

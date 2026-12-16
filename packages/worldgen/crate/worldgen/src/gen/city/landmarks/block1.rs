@@ -70,7 +70,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                     ai += 1;
                     let dx = b[0] - a[0];
                     let dy = b[1] - a[1];
-                    let seg_l = f64::hypot(dx, dy);
+                    let seg_l = crate::math::len2(dx, dy);
                     if seg_l < 8.0 {
                         continue;
                     }

@@ -100,7 +100,7 @@ pub fn walls_and_water_push_water_area(
                 if blocks_river_mouth(a[0], a[1], 12.0) || !ctx.is_on_allowed_bank(a[0], a[1]) {
                     return false;
                 }
-                let steps = ((f64::hypot(b[0] - a[0], b[1] - a[1]) / 18.0).ceil() as usize).clamp(1, 24);
+                let steps = ((crate::math::len2(b[0] - a[0], b[1] - a[1]) / 18.0).ceil() as usize).clamp(1, 24);
                 for s in 0..=steps {
                     let t = s as f64 / steps as f64;
                     if part.is_near_road_or_rail_corridor(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 4.0) {

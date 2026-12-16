@@ -24,3 +24,13 @@ pub fn unit_or_x_axis(dx: f64, dy: f64) -> [f64; 2] {
     let len = (dx * dx + dy * dy).sqrt();
     if len > 0.0 { [dx / len, dy / len] } else { [1.0, 0.0] }
 }
+
+/// Length of `(x, y)`: `sqrt(x² + y²)`.
+///
+/// Not `f64::hypot`: on WebAssembly that goes to a library routine built on fused multiply-add,
+/// which WebAssembly lacks and emulates in software (tens of times slower). Its guard against
+/// overflow and underflow is for magnitudes near 1e±154, which map coordinates never reach.
+#[inline]
+pub fn len2(x: f64, y: f64) -> f64 {
+    (x * x + y * y).sqrt()
+}

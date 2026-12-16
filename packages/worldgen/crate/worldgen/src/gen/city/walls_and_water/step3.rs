@@ -51,7 +51,7 @@ pub fn walls_and_water_step3(args: &mut GenerateWallsAndWaterArgs, part: &mut Wa
                 for extra_along in [75.0, 145.0, -135.0] {
                     let bx = best_pt[0] + nx * (bank_off + 14.0) * side + best_ux * (side * extra_along);
                     let by = best_pt[1] + ny * (bank_off + 14.0) * side + best_uy * (side * extra_along);
-                    let d_center = f64::hypot(bx - cx, by - cy);
+                    let d_center = crate::math::len2(bx - cx, by - cy);
                     if d_center > 105.0
                         && d_center < base_radius_m * 0.62
                         && ctx.is_dry(bx, by, basin_r + 6.0)

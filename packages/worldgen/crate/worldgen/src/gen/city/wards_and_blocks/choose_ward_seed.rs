@@ -32,7 +32,7 @@ pub fn clip_polygon_by_bisector(poly: &[Pt], seed_a: Pt, seed_b: Pt) -> Vec<Pt> 
     let my = (seed_a[1] + seed_b[1]) * 0.5;
     let nx = seed_b[0] - seed_a[0];
     let ny = seed_b[1] - seed_a[1];
-    if f64::hypot(nx, ny) < 1e-4 {
+    if crate::math::len2(nx, ny) < 1e-4 {
         return poly.to_vec();
     }
 
@@ -166,7 +166,7 @@ pub fn enforce_outer_sprawl_outside_walls(
         for i in 0..n_pts {
             let wx = dequantize_city_meters(wall.coords[i * 2] as f64);
             let wy = dequantize_city_meters(wall.coords[i * 2 + 1] as f64);
-            outer_wall_r = outer_wall_r.max(f64::hypot(wx - cx, wy - cy));
+            outer_wall_r = outer_wall_r.max(crate::math::len2(wx - cx, wy - cy));
         }
     }
     if outer_wall_r <= 0.0 {
@@ -176,7 +176,7 @@ pub fn enforce_outer_sprawl_outside_walls(
         if w.name != "Outer Sprawl" {
             continue;
         }
-        let d = f64::hypot(w.centroid[0] - cx, w.centroid[1] - cy);
+        let d = crate::math::len2(w.centroid[0] - cx, w.centroid[1] - cy);
         if d > outer_wall_r + 12.0 {
             continue;
         }

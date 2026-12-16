@@ -13,8 +13,8 @@ pub(super) fn turn_angle_deg(a: Point2D, b: Point2D, c: Point2D) -> f64 {
     let v1y = b[1] - a[1];
     let v2x = (c[0] - b[0]) * cos_lat;
     let v2y = c[1] - b[1];
-    let l1 = v1x.hypot(v1y);
-    let l2 = v2x.hypot(v2y);
+    let l1 = crate::math::len2(v1x, v1y);
+    let l2 = crate::math::len2(v2x, v2y);
     if l1 < 1e-9 || l2 < 1e-9 {
         return 0.0;
     }
@@ -111,8 +111,8 @@ pub(super) fn relax_sharp_sea_corners(
                 // Otherwise isosceles equal-length bevel `(q, r)` splits ANY corner (even 50:1 leg ratio!)
                 // into two equal angles `ang / 2`!
                 let cos_lat = f64::cos(b[1] * DEG_TO_RAD).max(0.15);
-                let la = ((a[0] - b[0]) * cos_lat).hypot(a[1] - b[1]);
-                let lb = ((c[0] - b[0]) * cos_lat).hypot(c[1] - b[1]);
+                let la = crate::math::len2((a[0] - b[0]) * cos_lat, a[1] - b[1]);
+                let lb = crate::math::len2((c[0] - b[0]) * cos_lat, c[1] - b[1]);
                 let min_l = la.min(lb);
                 if min_l > 1e-6 {
                     let mut beveled = false;

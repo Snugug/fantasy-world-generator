@@ -118,8 +118,8 @@ impl StreetNetworkState {
                                         continue;
                                     }
                                     let branch = s[4] == 1.0;
-                                    let rl = f64::hypot(s[2] - s[0], s[3] - s[1]);
-                                    let sl = f64::hypot(q[0] - p[0], q[1] - p[1]);
+                                    let rl = crate::math::len2(s[2] - s[0], s[3] - s[1]);
+                                    let sl = crate::math::len2(q[0] - p[0], q[1] - p[1]);
                                     if rl < 1e-9 || sl < 1e-9 {
                                         continue;
                                     }
@@ -169,7 +169,7 @@ impl StreetNetworkState {
                     continue;
                 }
                 let r = r0 + item.width_m / 2.0 + LANDMARK_STREET_MARGIN_M + 0.25;
-                let inside = |p: Pt| -> bool { f64::hypot(p[0] - hub[0], p[1] - hub[1]) < r };
+                let inside = |p: Pt| -> bool { crate::math::len2(p[0] - hub[0], p[1] - hub[1]) < r };
                 let mut touches = false;
                 let mut i = 0;
                 while i + 1 < item.pts.len() && !touches {

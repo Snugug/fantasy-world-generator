@@ -21,7 +21,7 @@ fn sweep_bank_quay_ribbon(pts: &[Pt], width_m: f64, inland_sign: f64) -> Option<
         let next = pts[(i + 1).min(n - 1)];
         let dx = next[0] - prev[0];
         let dy = next[1] - prev[1];
-        let l = f64::hypot(dx, dy).max(1.0);
+        let l = crate::math::len2(dx, dy).max(1.0);
         let nx = (-dy / l) * inland_sign;
         let ny = (dx / l) * inland_sign;
         edge_a.push(cur);
@@ -73,7 +73,7 @@ pub(crate) fn emit_urban_river_embankments(
             };
 
             for (i, &p) in run.pts.iter().enumerate() {
-                let d_center = f64::hypot(p[0] - cx, p[1] - cy);
+                let d_center = crate::math::len2(p[0] - cx, p[1] - cy);
                 let mb = run.mouth_blends.get(i).copied().unwrap_or(0.0);
                 let raw_hw = run.half_widths_m.get(i).copied().unwrap_or(run.half_width_m);
                 // Gate stone river quays/embankments on real channel width (`>= 24 m`) so narrow
@@ -86,14 +86,14 @@ pub(crate) fn emit_urban_river_embankments(
                 let next = run.pts[(i + 1).min(run.pts.len() - 1)];
                 let dx = next[0] - prev[0];
                 let dy = next[1] - prev[1];
-                let l = f64::hypot(dx, dy).max(1.0);
+                let l = crate::math::len2(dx, dy).max(1.0);
                 let nx = (-dy / l) * sgn;
                 let ny = (dx / l) * sgn;
                 let hw = raw_hw;
                 let cand = [p[0] + nx * (hw + 2.5), p[1] + ny * (hw + 2.5)];
                 let clear_m = 12.0 + quay_w;
                 let seg_clear = |a: Pt, b: Pt| -> bool {
-                    let d = f64::hypot(b[0] - a[0], b[1] - a[1]);
+                    let d = crate::math::len2(b[0] - a[0], b[1] - a[1]);
                     let steps = ((d / 12.0).ceil() as usize).clamp(1, 16);
                     for s in 1..=steps {
                         let t = s as f64 / steps as f64;
@@ -172,7 +172,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
             }
             let sx = (rv.coordinates[0] as f64 - part.settlement.lon) * m_per_deg_lon;
             let sy = (rv.coordinates[1] as f64 - part.settlement.lat) * m_per_deg_lat;
-            let d = f64::hypot(sx - part.cx, sy - part.cy);
+            let d = crate::math::len2(sx - part.cx, sy - part.cy);
             if d <= max_peri_r
                 && !ctx.is_in_ocean_or_lake(sx, sy)
                 && ctx.is_on_allowed_bank(sx, sy)
@@ -227,7 +227,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
         let px = (rv.coordinates[vi * 2] as f64 - part.settlement.lon) * m_per_deg_lon;
         let py = (rv.coordinates[vi * 2 + 1] as f64 - part.settlement.lat) * m_per_deg_lat;
         raw.push([px, py]);
-        if vi >= 1 && f64::hypot(px - part.cx, py - part.cy) > part.base_radius_m * 1.12 {
+        if vi >= 1 && crate::math::len2(px - part.cx, py - part.cy) > part.base_radius_m * 1.12 {
             break;
         }
     }
@@ -241,7 +241,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
     for (seg_i, w) in raw.windows(2).enumerate() {
         let a = w[0];
         let b = w[1];
-        let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+        let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
         let steps = ((len / 26.0).ceil() as usize).clamp(1, 24);
         let nx = if len > 1.0 { -(b[1] - a[1]) / len } else { 0.0 };
         let ny = if len > 1.0 { (b[0] - a[0]) / len } else { 0.0 };
@@ -274,7 +274,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
         for i in 0..dense.len() {
             let prev = dense[i.saturating_sub(1)];
             let next = dense[(i + 1).min(dense.len() - 1)];
-            let l = f64::hypot(next[0] - prev[0], next[1] - prev[1]).max(1.0);
+            let l = crate::math::len2(next[0] - prev[0], next[1] - prev[1]).max(1.0);
             let nx = (-(next[1] - prev[1]) / l) * sgn;
             let ny = ((next[0] - prev[0]) / l) * sgn;
             bank.push([dense[i][0] + nx * 7.5, dense[i][1] + ny * 7.5]);

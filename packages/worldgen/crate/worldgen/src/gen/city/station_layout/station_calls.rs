@@ -22,7 +22,7 @@ fn sign(x: f64) -> f64 {
 /// Points every 5° or so.
 pub fn arc_towards(p: [f64; 2], s_e: f64, side: f64, r: f64, t: [f64; 2], max_turn_deg: f64) -> Option<Vec<[f64; 2]>> {
     let c = [p[0], p[1] + side * r];
-    if f64::hypot(t[0] - c[0], t[1] - c[1]) <= r + 1.0 {
+    if crate::math::len2(t[0] - c[0], t[1] - c[1]) <= r + 1.0 {
         return None;
     }
     let phi0 = f64::atan2(p[1] - c[1], p[0] - c[0]);

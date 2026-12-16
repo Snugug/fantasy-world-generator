@@ -219,7 +219,7 @@ pub(super) fn smooth_post_branching_seams(
             let m_lon = surf.m_per_deg_lon(b[1]);
             let (ax, ay) = ((b[0] - a[0]) * m_lon, (b[1] - a[1]) * surf.m_per_deg_lat);
             let (bx, by) = ((c[0] - b[0]) * m_lon, (c[1] - b[1]) * surf.m_per_deg_lat);
-            let deg = ((ax * bx + ay * by) / (ax.hypot(ay).max(1.0) * bx.hypot(by).max(1.0)))
+            let deg = ((ax * bx + ay * by) / (crate::math::len2(ax, ay).max(1.0) * crate::math::len2(bx, by).max(1.0)))
                 .clamp(-1.0, 1.0)
                 .acos()
                 .to_degrees();

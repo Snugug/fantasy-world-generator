@@ -310,7 +310,7 @@ impl<'a> PlanWorld<'a> {
                 }
                 let [x0, y0] = lon_lat_to_mercator_normalized(r.coordinates[at] as f64, r.coordinates[at + 1] as f64);
                 let [x1, y1] = lon_lat_to_mercator_normalized(r.coordinates[next] as f64, r.coordinates[next + 1] as f64);
-                if f64::hypot(x1 - x0, y1 - y0) > 1e-12 {
+                if crate::math::len2(x1 - x0, y1 - y0) > 1e-12 {
                     self.rail_graph.pinned_tangent.insert(cell, unit_vec(x1 - x0, y1 - y0));
                 }
             }

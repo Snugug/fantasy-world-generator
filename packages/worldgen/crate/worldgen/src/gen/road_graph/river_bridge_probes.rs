@@ -264,7 +264,7 @@ pub(crate) fn compute_wet_run_alignment(
         let cl = f64::cos(h.axis_pt[1] * DEG_TO_RAD).max(0.15);
         let dx = (b[0] - a[0]) * m_per_deg * cl;
         let dy = (b[1] - a[1]) * m_per_deg;
-        let dl = dx.hypot(dy);
+        let dl = crate::math::len2(dx, dy);
         if dl > 1e-3 {
             let dot = ((dx / dl) * h.tangent[0] + (dy / dl) * h.tangent[1]).abs();
             align_sum += dot * dl;

@@ -30,7 +30,7 @@ impl PeriUrbanBelt<'_, '_> {
             };
             let rx = s[0] + dx * t;
             let ry = s[1] + dy * t;
-            let d = f64::hypot(stats.cx - rx, stats.cy - ry);
+            let d = crate::math::len2(stats.cx - rx, stats.cy - ry);
             if d <= max_half_span * 1.45 && best_pt.is_none_or(|(bd, _)| d < bd) {
                 best_pt = Some((d, [rx, ry]));
             }

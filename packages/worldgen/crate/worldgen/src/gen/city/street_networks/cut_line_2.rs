@@ -17,7 +17,7 @@ fn simplify_run(pts: Vec<Pt>) -> Vec<Pt> {
         let p = pts[i];
         let q = pts[i + 1];
         let cross = (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
-        if cross.abs() > 1e-3 * f64::hypot(q[0] - o[0], q[1] - o[1]) {
+        if cross.abs() > 1e-3 * crate::math::len2(q[0] - o[0], q[1] - o[1]) {
             kept.push(p);
         }
     }
@@ -100,7 +100,7 @@ impl CutLineState<'_, '_> {
         {
             let n = src_pts.len();
             if n >= 4
-                && f64::hypot(src_pts[0][0] - src_pts[n - 1][0], src_pts[0][1] - src_pts[n - 1][1]) < 1.0
+                && crate::math::len2(src_pts[0][0] - src_pts[n - 1][0], src_pts[0][1] - src_pts[n - 1][1]) < 1.0
                 && !self.is_ok(src_pts[0], pad)
             {
                 let ring = &src_pts[..n - 1];
@@ -125,7 +125,7 @@ impl CutLineState<'_, '_> {
                     samples.push(b);
                     continue;
                 }
-                let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+                let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
                 let steps = f64::max(1.0, (len / 1.5).ceil());
                 let n = steps as usize;
                 for k in 1..=n {
@@ -149,7 +149,7 @@ impl CutLineState<'_, '_> {
                 if !blocked && s > 0 && e + 1 < samples.len() {
                     let from = samples[s - 1];
                     let to = samples[e + 1];
-                    let span = f64::hypot(to[0] - from[0], to[1] - from[1]);
+                    let span = crate::math::len2(to[0] - from[0], to[1] - from[1]);
                     let along = if span > 1e-9 {
                         (((to[0] - from[0]) * station.u[0] + (to[1] - from[1]) * station.u[1]) / span).abs()
                     } else {
@@ -181,7 +181,7 @@ impl CutLineState<'_, '_> {
                         let mut pocket_len = 0.0;
                         let mut k = prev_g.e + 1;
                         while k + 1 < g.s {
-                            pocket_len += f64::hypot(samples[k + 1][0] - samples[k][0], samples[k + 1][1] - samples[k][1]);
+                            pocket_len += crate::math::len2(samples[k + 1][0] - samples[k][0], samples[k + 1][1] - samples[k][1]);
                             k += 1;
                         }
                         if pocket_len < 55.0 {
@@ -230,7 +230,7 @@ impl CutLineState<'_, '_> {
                 let mut from_idx = g.s - 1;
                 let mut walked_back = 0.0;
                 while from_idx > cursor && walked_back < pull_m {
-                    let d = f64::hypot(samples[from_idx][0] - samples[from_idx - 1][0], samples[from_idx][1] - samples[from_idx - 1][1]);
+                    let d = crate::math::len2(samples[from_idx][0] - samples[from_idx - 1][0], samples[from_idx][1] - samples[from_idx - 1][1]);
                     if walked_back + d > pull_m && from_idx < g.s - 1 {
                         break;
                     }
@@ -241,7 +241,7 @@ impl CutLineState<'_, '_> {
                 let mut to_idx = g.e + 1;
                 let mut walked_fwd = 0.0;
                 while to_idx < next_limit && walked_fwd < pull_m {
-                    let d = f64::hypot(samples[to_idx + 1][0] - samples[to_idx][0], samples[to_idx + 1][1] - samples[to_idx][1]);
+                    let d = crate::math::len2(samples[to_idx + 1][0] - samples[to_idx][0], samples[to_idx + 1][1] - samples[to_idx][1]);
                     if walked_fwd + d > pull_m && to_idx > g.e + 1 {
                         break;
                     }
@@ -304,7 +304,7 @@ impl CutLineState<'_, '_> {
         let visit = |this: &mut Self, p: Pt, run: &mut Vec<Pt>, run_cut_start: &mut bool, gap: &mut Option<Gap>, prev: &mut Pt| {
             if this.is_ok(p, pad) {
                 if let Some(g) = gap.take() {
-                    let span = f64::hypot(p[0] - g.from[0], p[1] - g.from[1]);
+                    let span = crate::math::len2(p[0] - g.from[0], p[1] - g.from[1]);
                     let along = if span > 1e-9 {
                         (((p[0] - g.from[0]) * station.u[0] + (p[1] - g.from[1]) * station.u[1]) / span).abs()
                     } else {
@@ -349,7 +349,7 @@ impl CutLineState<'_, '_> {
                 prev = b;
                 continue;
             }
-            let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+            let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
             let steps = f64::max(1.0, (len / 1.5).ceil());
             let n = steps as usize;
             for k in 1..=n {

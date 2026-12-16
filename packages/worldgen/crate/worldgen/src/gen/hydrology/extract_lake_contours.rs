@@ -127,7 +127,7 @@ pub fn extract_lake_contours(
             for (ci, &c) in centroids.iter().enumerate() {
                 let ddx = (lon - c[0]) * m_per_deg_lon;
                 let ddy = (lat - c[1]) * m_per_deg_lat;
-                let d = ddx.hypot(ddy);
+                let d = crate::math::len2(ddx, ddy);
                 if d < min_d {
                     min_d = d;
                 }
@@ -142,7 +142,7 @@ pub fn extract_lake_contours(
                 }
             } else {
                 for &c in &centroids {
-                    let d = ((lon - c[0]) * m_per_deg_lon).hypot((lat - c[1]) * m_per_deg_lat);
+                    let d = crate::math::len2((lon - c[0]) * m_per_deg_lon, (lat - c[1]) * m_per_deg_lat);
                     exp_sum += (-(d - min_d) / k_soft).exp();
                 }
             }

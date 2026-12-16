@@ -143,7 +143,7 @@ pub(super) fn bridge_elbow_ok(app_prev: Point2D, b0: Point2D, b1: Point2D, exit_
     let v0 = ((b0[0] - app_prev[0]) * cos_lat, b0[1] - app_prev[1]);
     let v1 = ((b1[0] - b0[0]) * cos_lat, b1[1] - b0[1]);
     let v2 = ((exit_dry[0] - b1[0]) * cos_lat, exit_dry[1] - b1[1]);
-    let (l0, l1, l2) = (v0.0.hypot(v0.1), v1.0.hypot(v1.1), v2.0.hypot(v2.1));
+    let (l0, l1, l2) = (crate::math::len2(v0.0, v0.1), crate::math::len2(v1.0, v1.1), crate::math::len2(v2.0, v2.1));
     let d01 = if l0 > 1e-9 && l1 > 1e-9 { (v0.0 * v1.0 + v0.1 * v1.1) / (l0 * l1) } else { 1.0 };
     let d12 = if l1 > 1e-9 && l2 > 1e-9 { (v1.0 * v2.0 + v1.1 * v2.1) / (l1 * l2) } else { 1.0 };
     d01 >= 0.5 && d12 >= 0.5

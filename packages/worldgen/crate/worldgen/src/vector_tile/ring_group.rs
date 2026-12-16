@@ -45,7 +45,7 @@ pub(super) fn smooth_canonical_interior_chain(
         let by = topo.disp_lat[vb as usize];
         ctrl.push([ax, ay]);
 
-        let edge_len = (bx - ax).hypot(by - ay);
+        let edge_len = crate::math::len2(bx - ax, by - ay);
         let mut mx = (ax + bx) * 0.5;
         let mut my = (ay + by) * 0.5;
 
@@ -55,7 +55,7 @@ pub(super) fn smooth_canonical_interior_chain(
             let tc = target_cell as usize;
             let tx = mesh.cell_lon[tc] as f64 - mx;
             let ty = mesh.cell_lat[tc] as f64 - my;
-            let t_dist = tx.hypot(ty);
+            let t_dist = crate::math::len2(tx, ty);
             if t_dist > 1e-9 {
                 let mut amp = jit.abs() * 2.0;
                 if !is_closed_loop && seg_count >= 2 && (k == 0 || k + 1 == seg_count) {
