@@ -6,17 +6,14 @@
 
 use super::cell_runoff::HydrologyCellRunoff;
 use super::confluence_join::attach_acute_confluence;
-use super::meander_evolution::{
-    compute_river_slopes_and_widths, refine_adaptive, relax_valley_axis, resample_river_uniform, run_hk_meander_stage,
-    smooth_centerline_dry,
-};
+use super::meander_evolution::{compute_river_slopes_and_widths, meander_river, relax_valley_axis};
 use super::meander_resample::offset_spring_from_cell_center;
 use super::outlets_and_banks::classify_river_mouth;
 use super::river_grid::{ExcisedOxbow, RiverSpatialGrid};
-use super::sanitize_river_polyline::{clean_river_cell_chain, sanitize_river_polyline};
+use super::sanitize_river_polyline::{clean_river_cell_chain, sanitize_river_polyline, SanitizedRiver};
 use super::step3_trace::{trace_river_cell_chain, TracedRiverChain};
 use super::terrain_surface::HydroSurface;
-use crate::core::{compute_river_width_meters, haversine_meters, River, RiverMouthKind, WorldState};
+use crate::core::{haversine_meters, River, RiverMouthKind, WorldState};
 use crate::gen::spline::Point2D;
 use rayon::prelude::*;
 
@@ -120,16 +117,53 @@ pub(super) fn try_prepare_task(
     Some(RiverTask { rank_idx, traced, chain, source_lake_wid })
 }
 
-fn monotonic_valley_elev(surf: &HydroSurface<'_>, axis: &[Point2D]) -> Vec<f64> {
-    let mut sampler = crate::gen::terrain_ground::ground_sampler(surf.tg, surf.state);
-    let mut out = Vec::with_capacity(axis.len());
-    let mut run_min = f64::INFINITY;
-    for &p in axis {
-        let h = sampler.sample(p[0], p[1]);
-        run_min = run_min.min(h);
-        out.push(run_min);
+/// A river's valley axis through its traced cells: points, the cell each lies in, and discharge.
+struct ValleyAxis {
+    pts: Vec<Point2D>,
+    hints: Vec<usize>,
+    flux: Vec<f64>,
+}
+
+impl ValleyAxis {
+    fn push(&mut self, p: Point2D, cell: usize, q: f64) {
+        self.pts.push(p);
+        self.hints.push(cell);
+        self.flux.push(q);
     }
-    out
+}
+
+/// The valley axis of `task`: from the lake shore (lake outlets) or a spring offset off the
+/// source cell's centre, through each cell centre, to the traced terminal point.
+fn valley_axis_of(
+    state: &WorldState,
+    surf: &HydroSurface<'_>,
+    task: &RiverTask,
+    lake_outlet_start_pt: &rustc_hash::FxHashMap<usize, Point2D>,
+) -> ValleyAxis {
+    let (mesh, cells, chain) = (&state.mesh, &state.cells, &task.chain);
+    let cap = chain.len() + 2;
+    let mut axis = ValleyAxis { pts: Vec::with_capacity(cap), hints: Vec::with_capacity(cap), flux: Vec::with_capacity(cap) };
+    let center = |c: usize| [mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64];
+    let mut run_q = 0.0;
+    if let Some(lake_wid) = task.source_lake_wid {
+        run_q = cells.runoff_flux[chain[0]] as f64;
+        let sill_pt = lake_outlet_start_pt.get(&chain[0]).copied().unwrap_or(center(chain[0]));
+        let shore = surf.find_coastline_crossing(center(chain[0]), sill_pt, lake_wid).map_or(sill_pt, |(p, _, _)| p);
+        axis.push(shore, chain[0], run_q);
+    }
+    for (k, &cid) in chain.iter().enumerate() {
+        run_q = f64::max(run_q, cells.runoff_flux[cid] as f64);
+        let pt = if k == 0 && task.source_lake_wid.is_none() {
+            offset_spring_from_cell_center(surf, cid, chain.get(1).copied())
+        } else {
+            center(cid)
+        };
+        axis.push(pt, cid, run_q);
+    }
+    if let Some(tp) = task.traced.terminal_pt {
+        axis.push(tp, *chain.last().unwrap(), f64::max(run_q, task.traced.terminal_flux));
+    }
+    axis
 }
 
 /// Runs pure read-only HK meander evolution, confluence attachment, and sanitization for one river.
@@ -141,133 +175,42 @@ pub(super) fn evolve_single_river(
     lake_outlet_start_pt: &rustc_hash::FxHashMap<usize, Point2D>,
     task: RiverTask,
 ) -> Option<EvolvedRiverOutput> {
-    let mesh = &state.mesh;
-    let cells = &state.cells;
+    let mut axis = valley_axis_of(state, surf, &task, lake_outlet_start_pt);
+    if axis.pts.len() < 2 {
+        return None;
+    }
     let RiverTask { traced, chain, source_lake_wid, .. } = task;
     let mouth_wid = traced.mouth_wid;
-    let terminal_pt = traced.terminal_pt;
-    let terminal_flux = traced.terminal_flux;
-    let hit_confluence = traced.hit_confluence;
-    let candidate_parent_id = traced.candidate_parent_id;
-    let confluence_approx_target = traced.confluence_approx_target;
     let is_lake_outlet = source_lake_wid.is_some();
+    let h_source = surf.sample_elev(axis.pts[0][0], axis.pts[0][1]);
+    relax_valley_axis(surf, &mut axis.pts, &axis.hints, h_source);
+    let (mut pts, mut flux, excised_oxbows) =
+        meander_river(surf, grid, &axis.pts, &axis.flux, h_source, is_lake_outlet, mouth_wid == 0);
 
-    let mut valley_pts: Vec<Point2D> = Vec::with_capacity(chain.len() + 2);
-    let mut valley_hints: Vec<usize> = Vec::with_capacity(chain.len() + 2);
-    let mut valley_flux: Vec<f64> = Vec::with_capacity(chain.len() + 2);
-    let mut run_q = 0.0;
-
-    if let Some(lake_wid) = source_lake_wid {
-        run_q = cells.runoff_flux[chain[0]] as f64;
-        let c0_pt = [mesh.cell_lon[chain[0]] as f64, mesh.cell_lat[chain[0]] as f64];
-        let sill_pt = lake_outlet_start_pt.get(&chain[0]).copied().unwrap_or(c0_pt);
-        let lake_shore = surf
-            .find_coastline_crossing(c0_pt, sill_pt, lake_wid)
-            .map(|(p, _, _)| p)
-            .unwrap_or(sill_pt);
-        valley_pts.push(lake_shore);
-        valley_hints.push(chain[0]);
-        valley_flux.push(run_q);
-    }
-    for (ci_idx, &cid) in chain.iter().enumerate() {
-        run_q = f64::max(run_q, cells.runoff_flux[cid] as f64);
-        let mut pt = [mesh.cell_lon[cid] as f64, mesh.cell_lat[cid] as f64];
-        if ci_idx == 0 && !is_lake_outlet {
-            pt = offset_spring_from_cell_center(surf, cid, chain.get(1).copied());
-        }
-        valley_pts.push(pt);
-        valley_hints.push(cid);
-        valley_flux.push(run_q);
-    }
-    if let Some(tp) = terminal_pt {
-        run_q = f64::max(run_q, terminal_flux);
-        valley_pts.push(tp);
-        valley_hints.push(*chain.last().unwrap());
-        valley_flux.push(run_q);
-    }
-    if valley_pts.len() < 2 {
+    let conf = traced.hit_confluence.then(|| {
+        let approx = traced.confluence_approx_target.unwrap_or_else(|| *pts.last().unwrap());
+        let parent = traced.candidate_parent_id;
+        attach_acute_confluence(surf, grid, existing_rivers, &mut pts, &mut flux, approx, parent)
+    });
+    let conf = conf.flatten();
+    if mouth_wid == -1 && conf.is_none() {
         return None;
     }
-
-    let h_source = surf.sample_elev(valley_pts[0][0], valley_pts[0][1]);
-    relax_valley_axis(surf, &mut valley_pts, &valley_hints, h_source);
-
-    let is_ocean_mouth = mouth_wid == 0;
-    let macro_hi = 2200.0 * (surf.map_width_km / 3200.0).clamp(1.0, 1.25);
-    let macro_ds = (surf.avg_cell_spacing_m * 0.16).clamp(1150.0, macro_hi);
-    let (mut pts, mut flux) = resample_river_uniform(surf, &valley_pts, &valley_flux, macro_ds, 800);
-    smooth_centerline_dry(surf, &mut pts, 5, 0.34);
-    let valley_axis_a = pts.clone();
-    let valley_elev_a = monotonic_valley_elev(surf, &valley_axis_a);
-    let _ = run_hk_meander_stage(
-        surf, grid, &mut pts, &mut flux, &valley_axis_a, &valley_elev_a, h_source,
-        is_lake_outlet, is_ocean_mouth, false, 7, (macro_ds * 1.65).max(2800.0), 18.0, 0.95, Some(macro_ds),
-    );
-
-    let (mut pts, mut flux) = refine_adaptive(surf, &pts, &flux);
-    let valley_axis_b = pts.clone();
-    let valley_elev_b = monotonic_valley_elev(surf, &valley_axis_b);
-    let avg_q = flux.iter().sum::<f64>() / flux.len().max(1) as f64;
-    let avg_w = compute_river_width_meters(avg_q, surf.map_width_km);
-    let fine_ds = (avg_w * 1.45).clamp(240.0, 340.0);
-    let fine_decay = (avg_w * 1.85).max(fine_ds * 2.75).max(700.0);
-    let excised_oxbows = run_hk_meander_stage(
-        surf, grid, &mut pts, &mut flux, &valley_axis_b, &valley_elev_b, h_source,
-        is_lake_outlet, is_ocean_mouth, true, 34, fine_decay, 16.0, 1.05, Some(fine_ds),
-    );
-
-    let mut parent_river_id = None;
-    let mut confluence_vertex_index = None;
-    if hit_confluence {
-        let approx = confluence_approx_target.unwrap_or_else(|| *pts.last().unwrap());
-        if let Some(conf) =
-            attach_acute_confluence(surf, grid, existing_rivers, &mut pts, &mut flux, approx, candidate_parent_id)
-        {
-            parent_river_id = Some(conf.parent_river_id);
-            confluence_vertex_index = Some(conf.confluence_vertex_index);
-        }
-    }
-    if mouth_wid == -1 && parent_river_id.is_none() {
-        return None;
-    }
-
-    let mut raw_coords = Vec::with_capacity(pts.len() * 2);
-    for p in &pts {
-        raw_coords.push(p[0] as f32 as f64);
-        raw_coords.push(p[1] as f32 as f64);
-    }
-    let sanitized = sanitize_river_polyline(mesh, cells, &raw_coords, &flux, chain[0]);
-    if sanitized.discharges.len() < 5 {
-        return None;
-    }
-    let mut path_len_m = 0.0;
-    let mut k = 0usize;
-    while k + 3 < sanitized.coords.len() {
-        path_len_m += haversine_meters(
-            sanitized.coords[k],
-            sanitized.coords[k + 1],
-            sanitized.coords[k + 2],
-            sanitized.coords[k + 3],
-            state.meta.planet_radius_meters,
-        );
-        k += 2;
-    }
-    let min_len_m = if is_lake_outlet { 1200.0 } else if mouth_wid >= 1 { 2200.0 } else { 5000.0 };
-    if path_len_m < min_len_m {
-        return None;
-    }
-
-    let clean_pts: Vec<Point2D> = (0..sanitized.discharges.len())
-        .map(|j| [sanitized.coords[j * 2], sanitized.coords[j * 2 + 1]])
-        .collect();
+    let min_len_m = match (is_lake_outlet, mouth_wid >= 1) {
+        (true, _) => 1200.0,
+        (false, true) => 2200.0,
+        (false, false) => 5000.0,
+    };
+    let sanitized = sanitized_long_enough(state, &pts, &flux, chain[0], min_len_m)?;
+    let clean_pts: Vec<Point2D> = sanitized.coords.as_chunks::<2>().0.to_vec();
     let clean_flux = sanitized.discharges;
     let (_, slopes, widths) = compute_river_slopes_and_widths(surf, &clean_pts, &clean_flux, is_lake_outlet);
-    let mouth_kind = if hit_confluence {
+
+    let mouth_kind = if traced.hit_confluence {
         RiverMouthKind::Confluence
     } else {
         classify_river_mouth(surf, &clean_pts, &clean_flux, mouth_wid)
     };
-
     Some(EvolvedRiverOutput {
         chain,
         clean_pts,
@@ -278,11 +221,36 @@ pub(super) fn evolve_single_river(
         source_lake_wid,
         mouth_wid,
         mouth_kind,
-        parent_river_id,
-        confluence_vertex_index,
-        confluence_approx_target,
+        parent_river_id: conf.as_ref().map(|c| c.parent_river_id),
+        confluence_vertex_index: conf.map(|c| c.confluence_vertex_index),
+        confluence_approx_target: traced.confluence_approx_target,
         excised_oxbows,
     })
+}
+
+/// The centerline rounded to `f32` and sanitized onto dry land, if it keeps 5 vertices and runs
+/// at least `min_len_m`.
+fn sanitized_long_enough(
+    state: &WorldState,
+    pts: &[Point2D],
+    flux: &[f64],
+    source_cell: usize,
+    min_len_m: f64,
+) -> Option<SanitizedRiver> {
+    let raw_coords: Vec<f64> = pts.iter().flat_map(|p| [p[0] as f32 as f64, p[1] as f32 as f64]).collect();
+    let sanitized = sanitize_river_polyline(&state.mesh, &state.cells, &raw_coords, flux, source_cell);
+    if sanitized.discharges.len() < 5 {
+        return None;
+    }
+    let radius = state.meta.planet_radius_meters;
+    let path_len_m: f64 = sanitized
+        .coords
+        .as_chunks::<2>()
+        .0
+        .windows(2)
+        .map(|w| haversine_meters(w[0][0], w[0][1], w[1][0], w[1][1], radius))
+        .sum();
+    (path_len_m >= min_len_m).then_some(sanitized)
 }
 
 /// Executes a wave of spatially-disjoint river tasks (in parallel via Rayon when `>= 2` tasks).

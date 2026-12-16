@@ -3,6 +3,7 @@
 use super::terrain_surface::HydroSurface;
 use crate::core::compute_river_width_meters;
 use crate::gen::spline::{eval_barry_goldman, Point2D};
+use rayon::prelude::*;
 
 pub const MAX_RIVER_VERTICES: usize = 2400;
 
@@ -35,7 +36,7 @@ pub fn canyon_width_factor(slope: f64) -> f64 {
 /// Relax raw Voronoi chain vertices strictly downhill on dry land before resampling.
 pub fn relax_valley_axis(
     surf: &HydroSurface<'_>,
-    pts: &mut Vec<Point2D>,
+    pts: &mut [Point2D],
     hint_cells: &[usize],
     h_source: f64,
 ) {
@@ -49,7 +50,7 @@ pub fn relax_valley_axis(
         .collect();
 
     for _ in 0..3 {
-        let prev = pts.clone();
+        let prev = pts.to_vec();
         for i in 1..pts.len() - 1 {
             let cand = [
                 0.25 * prev[i - 1][0] + 0.5 * prev[i][0] + 0.25 * prev[i + 1][0],
@@ -119,6 +120,23 @@ pub fn resample_uniform(
     (out_pts, out_flux)
 }
 
+/// Each segment of `pts`: its length and the vertex spacing it is refined to (meters).
+fn segment_spacing(surf: &HydroSurface<'_>, pts: &[Point2D], flux: &[f64]) -> Vec<(f64, f64)> {
+    let mut sampler = crate::gen::terrain_ground::ground_sampler(surf.tg, surf.state);
+    pts.windows(2)
+        .zip(flux)
+        .map(|(w, &f)| {
+            let mid = [(w[0][0] + w[1][0]) * 0.5, (w[0][1] + w[1][1]) * 0.5];
+            let target = if sampler.sample(mid[0], mid[1]) < 650.0 {
+                (compute_river_width_meters(f, surf.map_width_km) * 1.35).clamp(190.0, 320.0)
+            } else {
+                750.0
+            };
+            (surf.dist_m(w[0], w[1]), target)
+        })
+        .collect()
+}
+
 /// Adaptive refinement: sub-km spacing (`260..440 m`) on all lowland/habitable valleys (`elev < 650 m`),
 /// coarser on alpine headwaters, strictly bounded by `MAX_RIVER_VERTICES`.
 pub fn refine_adaptive(
@@ -129,25 +147,8 @@ pub fn refine_adaptive(
     if pts.len() < 2 {
         return (pts.to_vec(), flux.to_vec());
     }
-    let mut seg_lens = Vec::with_capacity(pts.len() - 1);
-    let mut seg_targets = Vec::with_capacity(pts.len() - 1);
-    let mut est_total = 1.0;
-    let mut sampler = crate::gen::terrain_ground::ground_sampler(surf.tg, surf.state);
-
-    for i in 0..pts.len() - 1 {
-        let len = surf.dist_m(pts[i], pts[i + 1]);
-        let mid = [(pts[i][0] + pts[i + 1][0]) * 0.5, (pts[i][1] + pts[i + 1][1]) * 0.5];
-        let elev = sampler.sample(mid[0], mid[1]);
-        let target = if elev < 650.0 {
-            let w = compute_river_width_meters(flux[i], surf.map_width_km);
-            (w * 1.35).clamp(190.0, 320.0)
-        } else {
-            750.0
-        };
-        seg_lens.push(len);
-        seg_targets.push(target);
-        est_total += (len / target).ceil().max(1.0);
-    }
+    let segs = segment_spacing(surf, pts, flux);
+    let est_total = 1.0 + segs.iter().map(|&(len, target)| (len / target).ceil().max(1.0)).sum::<f64>();
 
     let scale = if est_total > MAX_RIVER_VERTICES as f64 {
         est_total / (MAX_RIVER_VERTICES - 16) as f64
@@ -163,8 +164,8 @@ pub fn refine_adaptive(
 
     let mut cell_hint = surf.nearest_cell(pts[0][0], pts[0][1], 0);
     for i in 0..pts.len() - 1 {
-        let len = seg_lens[i];
-        let target = seg_targets[i] * scale;
+        let (len, target) = segs[i];
+        let target = target * scale;
         let sub = ((len / target).round() as usize).clamp(1, 24);
         let p0 = if i > 0 { pts[i - 1] } else { pts[i] };
         let p1 = pts[i];
@@ -215,29 +216,32 @@ pub fn compute_slopes_and_widths_capped(
 ) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let n = pts.len();
     let elevs = surf.sample_elevs_chain(pts);
-    let mut slopes = vec![0.0; n];
     let win = (n / 18).clamp(4, 14).min(n.saturating_sub(1).max(1));
-    for i in 0..n {
-        let lo = i.saturating_sub(win);
-        let hi = (i + win).min(n - 1);
-        let dist = surf.dist_m(pts[lo], pts[hi]).max(200.0);
-        slopes[i] = ((elevs[lo] - elevs[hi]) / dist).max(0.0);
-    }
+    let slopes: Vec<f64> = (0..n)
+        .map(|i| {
+            let lo = i.saturating_sub(win);
+            let hi = (i + win).min(n - 1);
+            ((elevs[lo] - elevs[hi]) / surf.dist_m(pts[lo], pts[hi]).max(200.0)).max(0.0)
+        })
+        .collect();
     let mut taper_end = ((n as f64 * 0.20).ceil() as usize).max(4).min(n.saturating_sub(1));
     if let Some(fc) = first_confluence_idx {
         taper_end = taper_end.min(fc.saturating_sub(2));
     }
-    let mut widths = Vec::with_capacity(n);
-    for i in 0..n {
-        let base_w = compute_river_width_meters(flux[i], surf.map_width_km);
-        let spring = if is_lake_outlet || taper_end == 0 || i >= taper_end {
-            1.0
-        } else {
-            let u = i as f64 / taper_end.max(1) as f64;
-            0.12 + 0.88 * (u * u * (3.0 - 2.0 * u))
-        };
-        widths.push((base_w * spring * canyon_width_factor(slopes[i])).max(6.0));
-    }
+    let widths = flux
+        .iter()
+        .zip(&slopes)
+        .enumerate()
+        .map(|(i, (&f, &slope))| {
+            let spring = if is_lake_outlet || taper_end == 0 || i >= taper_end {
+                1.0
+            } else {
+                let u = i as f64 / taper_end.max(1) as f64;
+                0.12 + 0.88 * (u * u * (3.0 - 2.0 * u))
+            };
+            (compute_river_width_meters(f, surf.map_width_km) * spring * canyon_width_factor(slope)).max(6.0)
+        })
+        .collect();
     (elevs, slopes, widths)
 }
 
@@ -281,7 +285,9 @@ pub fn offset_spring_from_cell_center(surf: &HydroSurface<'_>, src: usize, next_
     if surf.is_dry_land(cand[0], cand[1], src) { cand } else { c0 }
 }
 
-/// Applies gentle dry-land & elevation-monotonic Laplacian smoothing to a river centerline (endpoints pinned).
+/// Applies gentle dry-land & elevation-monotonic Laplacian smoothing to a river centerline
+/// (endpoints pinned). Each pass moves every vertex from the previous pass's centerline alone, so
+/// the vertices of a pass move in parallel.
 pub fn smooth_centerline_dry(surf: &HydroSurface<'_>, pts: &mut [Point2D], passes: usize, alpha: f64) {
     let n = pts.len();
     if n < 5 {
@@ -290,30 +296,33 @@ pub fn smooth_centerline_dry(surf: &HydroSurface<'_>, pts: &mut [Point2D], passe
     for _ in 0..passes {
         let prev = pts.to_vec();
         let elevs = surf.sample_elevs_chain(&prev);
-        let mut run_min = elevs[0];
-        let mut cell_hint = surf.nearest_cell(prev[0][0], prev[0][1], 0);
-        for i in 1..n - 1 {
-            let h_prev = elevs[i];
-            run_min = run_min.min(elevs[i - 1]);
+        // The lowest ground upstream of each vertex: a smoothed vertex may not rise above it.
+        let upstream_min: Vec<f64> = elevs
+            .iter()
+            .scan(f64::INFINITY, |low, &e| {
+                let above = *low;
+                *low = low.min(e);
+                Some(above)
+            })
+            .collect();
+        pts[1..n - 1].par_iter_mut().enumerate().with_min_len(32).for_each(|(k, p)| {
+            let i = k + 1;
             let mid_x = 0.5 * (prev[i - 1][0] + prev[i + 1][0]);
             let mid_y = 0.5 * (prev[i - 1][1] + prev[i + 1][1]);
-            let cand = [
-                prev[i][0] + (mid_x - prev[i][0]) * alpha,
-                prev[i][1] + (mid_y - prev[i][1]) * alpha,
-            ];
-            let c = surf.nearest_cell(cand[0], cand[1], cell_hint);
-            cell_hint = c;
-            if surf.is_strictly_inland_at_cell(cand, c) {
-                let h_cand = surf.sample_elev_at_cell(c, cand[0], cand[1]);
-                let coast_ok = i + 5 >= n
-                    || !surf.is_near_ocean_cell(c)
-                    || !surf.water_boundary.has_shoreline_within(cand, 200.0, 0)
-                    || surf.water_boundary.has_shoreline_within(prev[i], 200.0, 0);
-                if coast_ok && h_cand <= h_prev + 0.5 && h_cand <= run_min + 1.2 {
-                    pts[i] = cand;
-                }
+            let cand = [prev[i][0] + (mid_x - prev[i][0]) * alpha, prev[i][1] + (mid_y - prev[i][1]) * alpha];
+            let c = surf.nearest_cell(cand[0], cand[1], 0);
+            if !surf.is_strictly_inland_at_cell(cand, c) {
+                return;
             }
-        }
+            let h_cand = surf.sample_elev_at_cell(c, cand[0], cand[1]);
+            let coast_ok = i + 5 >= n
+                || !surf.is_near_ocean_cell(c)
+                || !surf.water_boundary.has_shoreline_within(cand, 200.0, 0)
+                || surf.water_boundary.has_shoreline_within(prev[i], 200.0, 0);
+            if coast_ok && h_cand <= elevs[i] + 0.5 && h_cand <= upstream_min[i] + 1.2 {
+                *p = cand;
+            }
+        });
     }
 }
 
