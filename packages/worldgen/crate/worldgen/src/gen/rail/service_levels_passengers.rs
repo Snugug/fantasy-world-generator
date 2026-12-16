@@ -9,36 +9,20 @@ use crate::core::{RailService, RailServicePattern, Route, RouteMedium, Settlemen
 use fmg_js::JsSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// The calibration of the demand constant k (Liverpool & Manchester, 1831).
-pub struct DemandCalibration {
-    pub population_a: f64,
-    pub population_b: f64,
-    pub km: f64,
-    pub trips_per_day_each_way: f64,
-}
-
-pub const DEMAND_CALIBRATION: DemandCalibration =
-    DemandCalibration { population_a: 165_000.0, population_b: 142_000.0, km: 50.0, trips_per_day_each_way: 610.0 };
-
 /// Pairs nearer than this along the line count as this far apart (the gravity model's d_0) [E].
 pub const DEMAND_MIN_KM: f64 = 5.0;
 
 /// Days in the year the yearly goods tonnes are spread over.
 pub const DAYS_PER_YEAR: f64 = 365.0;
 
-/// k from the calibration, for the era's gamma.
-pub fn calibrated_demand_k(params: &RailEraParams) -> f64 {
-    let c = &DEMAND_CALIBRATION;
-    (c.trips_per_day_each_way * pow_km(c.km, params.demand_gamma)) / (c.population_a * c.population_b)
-}
-
-/// The k in use: the era's `demandK` where one is set (above 0), else the calibrated one.
+/// The demand constant k: the era's `demand_k` where one is set (above 0), else calibrated on the
+/// Liverpool & Manchester (1831): 610 trips a day each way between towns of 165,000 and 142,000
+/// people 50 km apart.
 pub fn demand_k(params: &RailEraParams) -> f64 {
     if params.demand_k > 0.0 {
-        params.demand_k
-    } else {
-        calibrated_demand_k(params)
+        return params.demand_k;
     }
+    (610.0 * pow_km(50.0, params.demand_gamma)) / (165_000.0 * 142_000.0)
 }
 
 /// Rail trips a day one way between towns of `pop_a` and `pop_b` people `km` apart along the line.
@@ -51,11 +35,11 @@ pub fn passengers_per_train(params: &RailEraParams) -> f64 {
     params.seats_per_carriage * params.carriages_per_train * params.load_factor
 }
 
-/// What the service levels read from a world: its settlements and its rail stretches' lengths, looked up once.
+/// What the service levels read from a world: its settlements and its rail stretches, looked up once.
 pub struct ServiceLevelContext<'a> {
     by_id: FxHashMap<u32, &'a Settlement>,
-    km: FxHashMap<u32, f64>,
-    ends: FxHashMap<u32, (u32, u32)>,
+    /// Each rail route's km and its two stations.
+    routes: FxHashMap<u32, (f64, (u32, u32))>,
     /// Stations that are water ports.
     pub ports: &'a JsSet<u32>,
 }
@@ -66,34 +50,27 @@ impl<'a> ServiceLevelContext<'a> {
     }
     /// Length of rail route `id`, km (None for a route that is not rail).
     pub fn route_km(&self, id: u32) -> Option<f64> {
-        self.km.get(&id).copied()
+        self.routes.get(&id).map(|r| r.0)
     }
     /// The two stations of rail route `id`.
     pub fn route_ends(&self, id: u32) -> Option<(u32, u32)> {
-        self.ends.get(&id).copied()
+        self.routes.get(&id).map(|r| r.1)
     }
 }
 
-/// The lookups for `state`. `rail_routes` None = the world's routes; the planner passes the routes
-/// it has just laid (not yet in `state.routes`).
-pub fn service_level_context<'a>(state: &'a WorldState, rail_routes: Option<&[&Route]>, ports: &'a JsSet<u32>) -> ServiceLevelContext<'a> {
+/// The lookups for `state` and the rail routes just laid (not yet in `state.routes`).
+pub fn service_level_context<'a>(state: &'a WorldState, rail_routes: &[&Route], ports: &'a JsSet<u32>) -> ServiceLevelContext<'a> {
     let r = state.meta.planet_radius_meters;
-    let by_id: FxHashMap<u32, &'a Settlement> = state.settlements.iter().map(|s| (s.id, s)).collect();
-    let mut km = FxHashMap::default();
-    let mut ends = FxHashMap::default();
-    let mut add = |route: &Route| {
-        if route.medium != RouteMedium::Rail {
-            return;
-        }
-        km.insert(route.id, route.length_meters.unwrap_or_else(|| flat_line_meters(&route.coordinates, r)) / 1000.0);
-        // Rail routes join settlements (ids >= 0).
-        ends.insert(route.id, (route.from_settlement_id as u32, route.to_settlement_id as u32));
-    };
-    match rail_routes {
-        Some(list) => list.iter().for_each(|r| add(r)),
-        None => state.routes.iter().for_each(&mut add),
-    }
-    ServiceLevelContext { by_id, km, ends, ports }
+    let routes = rail_routes
+        .iter()
+        .filter(|route| route.medium == RouteMedium::Rail)
+        .map(|route| {
+            let km = route.length_meters.unwrap_or_else(|| flat_line_meters(&route.coordinates, r)) / 1000.0;
+            // Rail routes join settlements (ids >= 0).
+            (route.id, (km, (route.from_settlement_id as u32, route.to_settlement_id as u32)))
+        })
+        .collect();
+    ServiceLevelContext { by_id: state.settlements.iter().map(|s| (s.id, s)).collect(), routes, ports }
 }
 
 /// Km from the service's first station to each of its stations (its calls), along its routes.

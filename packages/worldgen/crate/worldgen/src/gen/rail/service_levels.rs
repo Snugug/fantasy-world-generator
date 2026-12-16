@@ -132,7 +132,7 @@ pub fn with_service_levels(
     exporters: &JsSet<u32>,
     params: &RailEraParams,
 ) -> Vec<RailService> {
-    let ctx = service_level_context(state, Some(rail_routes), ports);
+    let ctx = service_level_context(state, rail_routes, ports);
     let mut stopping = fold_short_workings(
         passenger
             .iter()
