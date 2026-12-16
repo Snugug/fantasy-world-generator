@@ -1,4 +1,9 @@
-use super::fill_triangles;
+use super::{fill_triangles, FillScratch};
+
+/// Fills with a fresh scratch.
+fn fill(pts: &[[f64; 2]], starts: &[usize]) -> Vec<[u32; 3]> {
+    fill_triangles(pts, starts, &mut FillScratch::default()).to_vec()
+}
 use std::f64::consts::TAU;
 
 /// Twice the signed area of a ring.
@@ -37,7 +42,7 @@ fn assert_fills(rings: &[Vec<[f64; 2]>]) -> Vec<[u32; 3]> {
         at += r.len();
         starts.push(at);
     }
-    let tris = fill_triangles(&pts, &starts);
+    let tris = fill(&pts, &starts);
     let expected = ring_area2(&rings[0]).abs() - rings[1..].iter().map(|r| ring_area2(r).abs()).sum::<f64>();
     let mut got = 0.0;
     for t in &tris {
@@ -123,7 +128,7 @@ fn a_meandering_ribbon_with_islands_fills_exactly() {
 #[test]
 fn repeated_and_closing_points_are_ignored() {
     let ring = vec![[0.0, 0.0], [0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [4.0, 3.0], [0.0, 3.0], [0.0, 0.0]];
-    let tris = fill_triangles(&ring, &[]);
+    let tris = fill(&ring, &[]);
     let area2: f64 = tris
         .iter()
         .map(|t| {
@@ -144,9 +149,9 @@ fn a_hole_touching_the_outer_ring_at_a_corner_fills_exactly() {
 
 #[test]
 fn degenerate_input_gives_no_triangles() {
-    assert!(fill_triangles(&[], &[]).is_empty());
-    assert!(fill_triangles(&[[0.0, 0.0], [1.0, 1.0]], &[]).is_empty());
-    assert!(fill_triangles(&[[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]], &[]).is_empty());
+    assert!(fill(&[], &[]).is_empty());
+    assert!(fill(&[[0.0, 0.0], [1.0, 1.0]], &[]).is_empty());
+    assert!(fill(&[[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]], &[]).is_empty());
 }
 
 /// Across every inner edge, the far corner of the neighbouring triangle is not inside the
@@ -160,7 +165,7 @@ fn inner_edges_are_delaunay() {
     }
     let pts: Vec<[f64; 2]> = rings.concat();
     let starts: Vec<usize> = (1..rings.len()).map(|k| rings[..k].iter().map(Vec::len).sum()).collect();
-    let tris = fill_triangles(&pts, &starts);
+    let tris = fill(&pts, &starts);
     let mut corner_across = std::collections::HashMap::new();
     for t in &tris {
         for k in 0..3 {
@@ -178,5 +183,21 @@ fn inner_edges_are_delaunay() {
                 + rows[0][2] * (rows[1][0] * rows[2][1] - rows[1][1] * rows[2][0]);
             assert!(det <= 1e-6, "edge {:?} is not Delaunay (det {det})", (t[k], t[(k + 1) % 3]));
         }
+    }
+}
+
+/// One scratch reused across polygons of different sizes, in any order, fills each exactly as a
+/// fresh one does: nothing of one fill carries into the next.
+#[test]
+fn a_reused_scratch_fills_like_a_fresh_one() {
+    let big: Vec<Vec<[f64; 2]>> = vec![circle(0.0, 0.0, 30.0, 200, false), circle(5.0, 0.0, 4.0, 17, true)];
+    let small = vec![circle(0.0, 0.0, 2.0, 7, true)];
+    let comb: Vec<[f64; 2]> = (0..40).map(|i| [i as f64, if i % 2 == 0 { 0.0 } else { 9.0 }]).chain([[39.0, -5.0], [0.0, -5.0]]).collect();
+    let polygons = [big.clone(), small, vec![comb], big];
+    let mut scratch = FillScratch::default();
+    for rings in &polygons {
+        let pts = rings.concat();
+        let starts: Vec<usize> = (1..rings.len()).map(|k| rings[..k].iter().map(Vec::len).sum()).collect();
+        assert_eq!(fill_triangles(&pts, &starts, &mut scratch), fill(&pts, &starts).as_slice());
     }
 }

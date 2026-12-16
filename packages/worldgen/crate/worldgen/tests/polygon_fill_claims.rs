@@ -6,7 +6,7 @@ use fmg_worldgen::core::{LandmassTemplate, WorldGenerationOverrides, WorldState}
 use fmg_worldgen::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use fmg_worldgen::gen::topology::generate_topology::generate_topology;
 use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
-use fmg_worldgen::polygon_fill::fill_triangles;
+use fmg_worldgen::polygon_fill::{fill_triangles, FillScratch};
 
 fn build_world(seed: u32, template: LandmassTemplate) -> WorldState {
     let overrides = WorldGenerationOverrides { target_cell_count: Some(8_000), template: Some(template), ..Default::default() };
@@ -60,7 +60,7 @@ fn coverage_errors(rings: &[Ring], seed: &mut u64) -> usize {
     for r in &rings[..rings.len() - 1] {
         starts.push(starts.last().copied().unwrap_or(0) + r.len());
     }
-    let tris: Vec<[[f64; 2]; 3]> = fill_triangles(&pts, &starts).iter().map(|t| t.map(|i| pts[i as usize])).collect();
+    let tris: Vec<[[f64; 2]; 3]> = fill_triangles(&pts, &starts, &mut FillScratch::default()).iter().map(|t| t.map(|i| pts[i as usize])).collect();
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for p in &pts {
         lo = [lo[0].min(p[0]), lo[1].min(p[1])];

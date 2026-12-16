@@ -17,11 +17,12 @@ pub(super) fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
 
-/// The triangles found so far, each counter-clockwise (positive `cross`). Triangles of zero area
-/// cover nothing and are left out.
+/// The triangles found so far, each counter-clockwise (positive `cross`), and the buffers of
+/// finished chains, for new chains to reuse. Triangles of zero area cover nothing and are left out.
 pub(super) struct Triangles<'a> {
     pub pts: &'a [[f64; 2]],
     pub out: Vec<[u32; 3]>,
+    pub spare: Vec<Vec<(u32, Side)>>,
 }
 
 impl Triangles<'_> {
@@ -45,18 +46,33 @@ pub(super) struct Chain {
 }
 
 impl Chain {
-    /// A region that starts at vertex `v`.
-    pub fn apex(v: u32) -> Self {
-        let mut stack = Vec::with_capacity(8);
-        stack.push((v, Side::Apex));
+    /// A chain of `vertices`, in a spare buffer when there is one.
+    fn of(vertices: &[(u32, Side)], tris: &mut Triangles) -> Self {
+        let mut stack = tris.spare.pop().unwrap_or_default();
+        stack.clear();
+        stack.extend_from_slice(vertices);
         Chain { stack }
     }
 
+    /// A region that starts at vertex `v`.
+    pub fn apex(v: u32, tris: &mut Triangles) -> Self {
+        Self::of(&[(v, Side::Apex)], tris)
+    }
+
     /// A region whose untriangulated vertices are `top` and, below it, `v` on boundary `side`.
-    pub fn pair(top: (u32, Side), v: u32, side: Side) -> Self {
-        let mut stack = Vec::with_capacity(8);
-        stack.extend([top, (v, side)]);
-        Chain { stack }
+    pub fn pair(top: (u32, Side), v: u32, side: Side, tris: &mut Triangles) -> Self {
+        Self::of(&[top, (v, side)], tris)
+    }
+
+    /// Gives the chain's buffer back for new chains.
+    pub fn recycle(self, tris: &mut Triangles) {
+        tris.spare.push(self.stack);
+    }
+
+    /// Ends the chain at `v`, which sees all of it (see [`Chain::fan_to`]).
+    pub fn close(self, v: u32, tris: &mut Triangles) {
+        self.fan_to(v, tris);
+        self.recycle(tris);
     }
 
     /// The lowest vertex so far and its boundary.
@@ -78,7 +94,7 @@ impl Chain {
     }
 
     /// `v` sees every vertex of the chain: the triangles between `v` and each pair of neighbours.
-    pub fn fan_to(&self, v: u32, tris: &mut Triangles) {
+    fn fan_to(&self, v: u32, tris: &mut Triangles) {
         for w in self.stack.windows(2) {
             tris.emit(w[0].0, w[1].0, v);
         }

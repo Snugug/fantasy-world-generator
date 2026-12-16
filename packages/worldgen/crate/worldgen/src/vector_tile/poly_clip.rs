@@ -4,7 +4,7 @@
 use super::voronoi_topo::Pt;
 use crate::core::geo::lon_lat_to_mercator_normalized;
 use super::tri_grid::TriangleGrid;
-use crate::polygon_fill::fill_triangles;
+use crate::polygon_fill::{fill_triangles, FillScratch};
 use crate::tile_clip::{ClipBox, Placement, TileFrame};
 use rayon::prelude::*;
 
@@ -48,17 +48,18 @@ fn project_rings(raw: &StaticPolyRaw) -> Option<(Vec<[f64; 2]>, Vec<usize>)> {
 }
 
 /// `raw`'s attributes and fill triangles; `None` when it has no area.
-fn pre_triangulate_one(raw: &StaticPolyRaw) -> Option<(PolyAttrs, Vec<[[f64; 2]; 3]>)> {
+fn pre_triangulate_one(raw: &StaticPolyRaw, scratch: &mut FillScratch) -> Option<(PolyAttrs, Vec<[[f64; 2]; 3]>)> {
     let (pts, ring_starts) = project_rings(raw)?;
-    let tris: Vec<[[f64; 2]; 3]> = fill_triangles(&pts, &ring_starts).into_iter().map(|t| t.map(|i| pts[i as usize])).collect();
+    let tris: Vec<[[f64; 2]; 3]> = fill_triangles(&pts, &ring_starts, scratch).iter().map(|t| t.map(|i| pts[i as usize])).collect();
     (!tris.is_empty()).then_some(([raw.fid, raw.cat, raw.scalar_a, raw.scalar_b], tris))
 }
 
 pub fn pre_triangulate_static_polys(raws: &[StaticPolyRaw]) -> StaticPolyLayer {
     let polys: Vec<(PolyAttrs, Vec<[[f64; 2]; 3]>)> = if raws.len() >= 4 {
-        raws.par_iter().filter_map(pre_triangulate_one).collect()
+        raws.par_iter().map_init(FillScratch::default, |scratch, raw| pre_triangulate_one(raw, scratch)).flatten().collect()
     } else {
-        raws.iter().filter_map(pre_triangulate_one).collect()
+        let mut scratch = FillScratch::default();
+        raws.iter().filter_map(|raw| pre_triangulate_one(raw, &mut scratch)).collect()
     };
     let total = polys.iter().map(|p| p.1.len()).sum();
     let (mut tris, mut owner, mut attrs) = (Vec::with_capacity(total), Vec::with_capacity(total), Vec::with_capacity(polys.len()));

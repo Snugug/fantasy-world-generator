@@ -25,12 +25,12 @@ impl Region {
     fn add(&mut self, v: u32, side: Side, tris: &mut Triangles) {
         match (self.waiting.take(), side) {
             (Some(left), Side::Left) => {
-                left.fan_to(v, tris);
+                left.close(v, tris);
                 self.chain.push(v, Side::Left, tris);
             }
             (Some(mut left), _) => {
                 left.push(v, Side::Right, tris);
-                std::mem::replace(&mut self.chain, left).fan_to(v, tris);
+                std::mem::replace(&mut self.chain, left).close(v, tris);
             }
             (None, _) => self.chain.push(v, side, tris),
         }
@@ -38,10 +38,18 @@ impl Region {
 
     /// Ends the region at `v`.
     fn finish(self, v: u32, tris: &mut Triangles) {
-        if let Some(left) = &self.waiting {
-            left.fan_to(v, tris);
+        if let Some(left) = self.waiting {
+            left.close(v, tris);
         }
-        self.chain.fan_to(v, tris);
+        self.chain.close(v, tris);
+    }
+
+    /// Gives the region's chain buffers back (a region left open by inconsistent rings).
+    pub fn recycle(self, tris: &mut Triangles) {
+        if let Some(left) = self.waiting {
+            left.recycle(tris);
+        }
+        self.chain.recycle(tris);
     }
 
     /// Splits the region at `v`, which starts a notch or hole inside it: the chains of the part
@@ -56,10 +64,10 @@ impl Region {
         let bottom = chain.bottom();
         if bottom.1 == Side::Right {
             chain.push(v, Side::Right, tris);
-            (chain, Chain::pair(bottom, v, Side::Left))
+            (chain, Chain::pair(bottom, v, Side::Left, tris))
         } else {
             chain.push(v, Side::Left, tris);
-            (Chain::pair(bottom, v, Side::Right), chain)
+            (Chain::pair(bottom, v, Side::Right, tris), chain)
         }
     }
 }
@@ -95,7 +103,7 @@ impl Sweep<'_> {
         let (left, right) = (Edge { top: v, bottom: l }, Edge { top: v, bottom: r });
         let inside = i < self.regions.len() && self.right_of(self.regions[i].left, v, dir);
         if !inside {
-            let region = Region { left, right, chain: Chain::apex(v), waiting: None };
+            let region = Region { left, right, chain: Chain::apex(v, &mut self.tris), waiting: None };
             self.regions.insert(i, region);
             return;
         }
@@ -152,7 +160,8 @@ impl Sweep<'_> {
             reg.finish(v, &mut self.tris);
         }
         let pairs = edges.as_chunks::<2>().0.iter();
-        let rebuilt = pairs.map(|&[left, right]| Region { left, right, chain: Chain::apex(v), waiting: None });
+        let rebuilt: Vec<Region> =
+            pairs.map(|&[left, right]| Region { left, right, chain: Chain::apex(v, &mut self.tris), waiting: None }).collect();
         self.regions.splice(i..i, rebuilt);
     }
 
