@@ -115,7 +115,7 @@ impl<'a> Plan<'a> {
                 return false;
             }
         }
-        self.stops_on(path).iter().any(|s| self.world.stations.contains(&s.id)) || self.path_meters(path) > RULES.max_lone_bulk_km * 1000.0
+        self.stops_on(path).iter().any(|s| self.world.stations.contains(&s.id)) || self.world.path_meters(path) > RULES.max_lone_bulk_km * 1000.0
     }
 
     /// Capitals that still lack rail, largest first: their best candidate, else a line to the
@@ -143,7 +143,7 @@ impl<'a> Plan<'a> {
                 Some(_) => self.corridor.neighbours_why.clone(),
                 None => r.why,
             };
-            self.report.report.skipped.push(SkippedLine { target_id: cap.id, why: format!("capital {}: {}", cap.name, why), score: 0.0 });
+            self.report.skipped.push(SkippedLine { target_id: cap.id, why: format!("capital {}: {}", cap.name, why), score: 0.0 });
         }
     }
 
@@ -223,7 +223,7 @@ impl<'a> Plan<'a> {
                 .filter(|&x| {
                     x.polity_id == m.polity_id
                         && x.population < 5_000.0
-                        && self.joined_stations(x.id).len() == 1
+                        && self.world.joined_stations(x.id).len() == 1
                         && self.world.dist(m, x) <= RULES.max_line_km * 1000.0
                 })
                 .collect();
@@ -250,7 +250,7 @@ impl<'a> Plan<'a> {
                 why
             }
         };
-        self.report.report.skipped.push(SkippedLine { target_id: m.id, why: format!("major place {} to {}: {}", m.name, st.name, why), score: 0.0 });
+        self.report.skipped.push(SkippedLine { target_id: m.id, why: format!("major place {} to {}: {}", m.name, st.name, why), score: 0.0 });
         false
     }
 

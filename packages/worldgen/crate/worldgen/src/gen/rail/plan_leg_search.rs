@@ -1,302 +1,243 @@
-//! Port of packages/generator/src/rail/plan-leg-search.ts.
-//!
-//! One leg searched anew: its start and goal sectors, the track it may share, and the searches tried
-//! in turn.
+//! One leg searched anew: an A* over half-edges from the leg's start (or a junction on the track
+//! out of it) to its goals (or a junction on the track into them).
 
+use rustc_hash::FxHashMap;
+
+use crate::core::WorldState;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_leg_search_seed::{cell_ok, clamp_acos, seed_leg_search, Heur};
-use crate::gen::rail::plan_legs::{admit_with, dir_of, LegQuery, PARALLEL_COST, TURN_COST_PER_RAD2};
-use crate::math::dot;
-use crate::gen::rail::plan_paths::cell_meters;
+use crate::gen::rail::plan_corridor::PlanCorridor;
+use crate::gen::rail::plan_legs::{LegQuery, PlanLegs, TURN_COST_PER_RAD2};
 use crate::gen::rail::plan_world::PlanWorld;
-use crate::gen::rail::rules::{COS_MAX_RUNNING, COS_MAX_STATION, DEG_TO_RAD, RAILWAY_ENGINEERING_RULES};
+use crate::gen::rail::rules::{COS_MAX_STATION, DEG_TO_RAD};
 use crate::gen::rail::search_types::REFUSED;
+use crate::math::dot;
 
-/// `planLegSearch`'s part (no state of its own).
-#[derive(Default)]
-pub struct PlanLegSearch {}
+/// Most half-edges a leg search settles.
+const MAX_STATES: u64 = 120_000;
 
-impl<'a> Plan<'a> {
-    /// `planLegSearch(reportPart, worldPart, pathsPart, callsPart, corridorPart, legsPart)`.
-    pub fn plan_leg_search(&mut self) {
-        self.leg_search = PlanLegSearch {};
-    }
+/// `acos`, its argument clamped to [-1, 1].
+#[inline]
+pub(super) fn clamp_acos(x: f64) -> f64 {
+    f64::acos(f64::max(-1.0, f64::min(1.0, x)))
+}
 
-    /// `searchLegAnew(q)`: cheapest leg within the rules.
-    pub fn search_leg_anew(&mut self, q: &LegQuery<'_>) -> Option<Vec<u32>> {
-        let state = self.args.state;
+/// One leg search under way: what it reads, and the best end it has found.
+pub(super) struct LegSearch<'s, 'a> {
+    pub state: &'a WorldState,
+    pub world: &'s mut PlanWorld<'a>,
+    pub legs: &'s mut PlanLegs,
+    pub corridor: &'s mut PlanCorridor<'a>,
+    pub q: &'s LegQuery<'s>,
+    /// The search's stamp.
+    pub gen: u32,
+    pub goal_cells: Vec<u32>,
+    /// The one goal's lon/lat, when there is one goal.
+    pub single_goal: Option<(f64, f64)>,
+    pub cos_lat: f64,
+    /// Metres per degree of the estimate (a share of the true scale, so it never overestimates).
+    pub heur_scale: f64,
+    pub leg_starts: u32,
+    /// The cells along the track out of the start before each seeded junction step, by that step's half-edge.
+    pub seed_prefix: FxHashMap<u32, Vec<u32>>,
+    /// The cells on to the goal from each junction on the track into it, and the extra cost of ending there.
+    pub junction_goal: FxHashMap<u32, (Vec<u32>, f64)>,
+    pub best_cost: f64,
+    pub best_end: Option<u32>,
+    pub best_suffix: Option<Vec<u32>>,
+    pub refused: u32,
+}
+
+
+impl<'s, 'a> LegSearch<'s, 'a> {
+    fn new(world: &'s mut PlanWorld<'a>, legs: &'s mut PlanLegs, corridor: &'s mut PlanCorridor<'a>, q: &'s LegQuery<'s>, km_per_deg: f64) -> Self {
+        let state = world.state;
         let mesh = &state.mesh;
-        let elev = &state.cells.elevation_meters;
-        let km_per_deg = self.calls.km_per_deg;
-        let Plan { world, legs, corridor, paths, .. } = self;
-        let ids = &mesh.cell_neighbor_ids;
-        let offs = &mesh.cell_neighbor_offsets;
-        let max_turn_cos = *COS_MAX_RUNNING;
-        let max_station_turn_cos = *COS_MAX_STATION;
-
-        legs.leg_gen = legs.leg_gen.wrapping_add(1);
-        if legs.leg_gen == 0xffffffff {
-            legs.leg_scratch_stamp.fill(0);
-            legs.leg_touch_stamp.fill(0);
-            legs.heur_stamp.fill(0);
-            legs.goal_stamp.fill(0);
-            legs.junction_stamp.fill(0);
-            legs.end_zone_stamp.fill(0);
-            legs.leg_gen = 1;
+        legs.gen = legs.gen.wrapping_add(1);
+        if legs.gen == u32::MAX {
+            let sc = &mut legs.scratch;
+            for stamps in [&mut sc.stamp, &mut sc.touch_stamp, &mut sc.heur_stamp, &mut sc.goal_stamp, &mut sc.junction_stamp, &mut sc.end_zone_stamp] {
+                stamps.fill(0);
+            }
+            legs.gen = 1;
         }
-        let gen = legs.leg_gen;
+        let gen = legs.gen;
         for (&goal, &extra) in q.goals.iter() {
-            legs.goal_stamp[goal as usize] = gen;
-            legs.goal_extra[goal as usize] = extra;
+            legs.scratch.goal_stamp[goal as usize] = gen;
+            legs.scratch.goal_extra[goal as usize] = extra;
         }
         legs.touch(q.from);
         for &goal in q.goals.keys() {
             legs.touch(goal);
         }
-        legs.leg_heap.reset(ids.len());
-        let mut leg_closest = f64::INFINITY;
-        let mut arrivals_refused: u32 = 0;
+        legs.scratch.heap.reset(mesh.cell_neighbor_ids.len());
         let goal_cells: Vec<u32> = q.goals.keys().copied().collect();
-        let single_goal = if goal_cells.len() == 1 {
-            let g0 = goal_cells[0] as usize;
-            Some((mesh.cell_lon[g0] as f64, mesh.cell_lat[g0] as f64))
-        } else {
-            None
-        };
-        let cos_lat = f64::cos(mesh.cell_lat[q.from as usize] as f64 * DEG_TO_RAD);
-        let heur = Heur { mesh, goal_cells: &goal_cells, single_goal, cos_lat, scale: km_per_deg * 1000.0 * 0.75, gen };
+        let single_goal = (goal_cells.len() == 1).then(|| (mesh.cell_lon[goal_cells[0] as usize] as f64, mesh.cell_lat[goal_cells[0] as usize] as f64));
+        LegSearch {
+            state,
+            world,
+            legs,
+            corridor,
+            q,
+            gen,
+            goal_cells,
+            single_goal,
+            cos_lat: f64::cos(mesh.cell_lat[q.from as usize] as f64 * DEG_TO_RAD),
+            heur_scale: km_per_deg * 1000.0 * 0.75,
+            leg_starts: 0,
+            seed_prefix: FxHashMap::default(),
+            junction_goal: FxHashMap::default(),
+            best_cost: f64::INFINITY,
+            best_end: None,
+            best_suffix: None,
+            refused: 0,
+        }
+    }
 
-        let seeded = seed_leg_search(mesh, world, legs, corridor, paths, q, &heur, &goal_cells, max_station_turn_cos);
-        let leg_starts = seeded.leg_starts;
-        let seed_prefix = seeded.seed_prefix;
-        let junction_goal = seeded.junction_goal;
-        let has_junction_goals = !junction_goal.is_empty();
-
-        let max_states = q.max_states.unwrap_or(120_000.0);
-        let mut settled: f64 = 0.0;
-        let mut best_end: i64 = -1;
-        let mut best_end_cost = f64::INFINITY;
-        let mut best_suffix: Option<Vec<u32>> = None;
-        while let Some((he, top_key)) = legs.leg_heap.pop() {
+    /// Settles half-edges cheapest first until the best end can no longer be beaten (or the cap is
+    /// reached): how many were settled, and the nearest estimate to the goals reached.
+    fn run(&mut self) -> (u64, f64) {
+        let (mut settled, mut closest) = (0u64, f64::INFINITY);
+        let has_junction_goals = !self.junction_goal.is_empty();
+        while let Some((he, top_key)) = self.legs.scratch.heap.pop() {
             let h = he as usize;
-            let g = legs.leg_scratch_g[h];
-            let v = ids[h];
-            let hv = heur.get(legs, v);
+            let g = self.legs.scratch.g[h];
+            let v = self.state.mesh.cell_neighbor_ids[h];
+            let hv = self.heur(v);
             if top_key - hv > g + 1e-6 {
                 continue;
             }
-            if g >= best_end_cost {
+            if g >= self.best_cost {
                 break;
             }
-            settled += 1.0;
-            if settled > max_states {
+            settled += 1;
+            if settled > MAX_STATES {
                 break;
             }
-            let u = world.he_metrics.origin[h];
-            if hv < leg_closest {
-                leg_closest = hv;
-            }
-            if legs.goal_stamp[v as usize] == gen {
-                let goal_extra = legs.goal_extra[v as usize];
-                let empty = world.rail_graph.node_neighbors.get(&v).is_none_or(|t| t.is_empty());
-                let mut ok = if empty { 1.0 } else { admit_with(world, &world.rail_graph, world.rail_graph.start_cos, v, u) };
-                if ok != REFUSED && q.after >= 0 && q.after as u32 != v && dot(dir_of(world, u, v), dir_of(world, v, q.after as u32)) < 0.0 {
-                    ok = REFUSED;
-                }
-                if ok == REFUSED {
-                    arrivals_refused += 1;
-                }
-                if ok != REFUSED {
-                    let mut extra = goal_extra + (if ok < max_station_turn_cos { 30_000.0 } else { 0.0 });
-                    if q.after >= 0 && q.after as u32 != v {
-                        let turn = clamp_acos(dot(dir_of(world, u, v), dir_of(world, v, q.after as u32)));
-                        extra += turn * turn * 20_000.0;
-                    }
-                    if g + extra < best_end_cost {
-                        best_end_cost = g + extra;
-                        best_end = he as i64;
-                        best_suffix = None;
-                    }
-                }
-                continue;
-            }
-            if has_junction_goals && legs.junction_stamp[v as usize] == gen {
-                if let Some((suffix, j_extra)) = junction_goal.get(&v) {
-                    let onward = dir_of(world, v, suffix[0]);
-                    let cos = dot(dir_of(world, u, v), onward);
-                    let last_from = if suffix.len() >= 2 { suffix[suffix.len() - 2] } else { v };
-                    let goal = suffix[suffix.len() - 1];
-                    let mut ok = cos >= max_station_turn_cos;
-                    if ok && q.after >= 0 && q.after as u32 != goal && dot(dir_of(world, last_from, goal), dir_of(world, goal, q.after as u32)) < 0.0 {
-                        ok = false;
-                    }
-                    if !ok {
-                        arrivals_refused += 1;
-                    } else {
-                        let turn = clamp_acos(cos);
-                        let mut extra = j_extra + turn * turn * TURN_COST_PER_RAD2 * cell_meters(world, paths, u, v);
-                        if q.after >= 0 && q.after as u32 != goal {
-                            let t2 = clamp_acos(dot(dir_of(world, last_from, goal), dir_of(world, goal, q.after as u32)));
-                            extra += t2 * t2 * 20_000.0;
-                        }
-                        if g + extra < best_end_cost {
-                            best_end_cost = g + extra;
-                            best_end = he as i64;
-                            best_suffix = Some(suffix.clone());
-                        }
-                    }
-                    continue;
-                }
-            }
-            if world.rail_graph.rail_ring_dist[v as usize] == 0 {
-                continue;
-            }
-            if legs.he_dir_x[h].is_nan() {
-                legs.fill_he_dir(world, he, u, v);
-            }
-            let in_x = legs.he_dir_x[h];
-            let in_y = legs.he_dir_y[h];
-            let at_settlement = legs.settlement_cell_flag[v as usize] == 1;
-            let limit = if at_settlement { max_station_turn_cos } else { max_turn_cos };
-            let s0 = offs[v as usize];
-            let e = offs[v as usize + 1];
-            let turn_at = legs.turn_base[h] as i64 - s0 as i64;
-            for he2 in s0..e {
-                let h2 = he2 as usize;
-                let w = ids[h2];
-                legs.touch(w);
-                if w != u && legs.dry_flag[w as usize] != 1 && !at_settlement {
-                    let ew = offs[w as usize + 1];
-                    for hwx in offs[w as usize]..ew {
-                        let x = ids[hwx as usize];
-                        legs.touch(x);
-                        if x == v || x == u || !cell_ok(world, q, x, &legs.goal_stamp, gen) || legs.dry_flag[x as usize] != 1 {
-                            continue;
-                        }
-                        if world.rail_graph.has_node(x) && legs.goal_stamp[x as usize] != gen && legs.junction_stamp[x as usize] != gen {
-                            continue;
-                        }
-                        let out_d = dir_of(world, v, x);
-                        let cos_b = in_x * out_d[0] + in_y * out_d[1];
-                        if cos_b < limit {
-                            continue;
-                        }
-                        let span = {
-                            let wr: &PlanWorld<'a> = world;
-                            corridor.bridge_span_in(wr, |a, b| cell_meters(wr, paths, a, b), v, x)
-                        };
-                        let Some(span) = span else { continue };
-                        if world.rail_graph.would_cross_existing(he2, v, w) || world.rail_graph.would_cross_existing(hwx, w, x) {
-                            continue;
-                        }
-                        let turn = clamp_acos(cos_b);
-                        let ng = g
-                            + span.meters * RAILWAY_ENGINEERING_RULES.bridge_cost_factor
-                            + (elev[x as usize] as f64 - elev[v as usize] as f64).abs() * RAILWAY_ENGINEERING_RULES.climb_cost_meters_per_meter
-                            + turn * turn * TURN_COST_PER_RAD2 * span.meters;
-                        let hx = hwx as usize;
-                        if legs.leg_scratch_stamp[hx] == gen && legs.leg_scratch_g[hx] <= ng {
-                            continue;
-                        }
-                        if legs.leg_scratch_stamp[h2] != gen || legs.leg_scratch_g[h2] > g {
-                            legs.leg_scratch_stamp[h2] = gen;
-                            legs.leg_scratch_g[h2] = g;
-                            legs.leg_scratch_prev[h2] = he as i32;
-                        }
-                        legs.leg_scratch_stamp[hx] = gen;
-                        legs.leg_scratch_g[hx] = ng;
-                        legs.leg_scratch_prev[hx] = he2 as i32;
-                        let hx_h = heur.get(legs, x);
-                        legs.leg_heap.push_min(hwx, ng + hx_h);
-                    }
-                    continue;
-                }
-                if w == u || !cell_ok(world, q, w, &legs.goal_stamp, gen) {
-                    continue;
-                }
-                let ring_w = world.rail_graph.rail_ring_dist[w as usize];
-                if ring_w == 0 && legs.goal_stamp[w as usize] != gen && legs.junction_stamp[w as usize] != gen {
-                    continue;
-                }
-                if ring_w == 1 && world.rail_graph.station_ring[w as usize] != 1 && legs.end_zone_stamp[w as usize] != gen {
-                    continue;
-                }
-                if legs.he_dir_x[h2].is_nan() {
-                    legs.fill_he_dir(world, he2, v, w);
-                }
-                let cos = in_x * legs.he_dir_x[h2] + in_y * legs.he_dir_y[h2];
-                if cos < limit {
-                    continue;
-                }
-                let mut c = corridor.plain_step_cost_in(world, he2, w);
-                if !c.is_finite() || world.rail_graph.would_cross_existing(he2, v, w) {
-                    continue;
-                }
-                let ti = (turn_at + he2 as i64) as usize;
-                let mut turn = legs.turn_of[ti];
-                if turn.is_nan() {
-                    turn = clamp_acos(cos);
-                    legs.turn_of[ti] = turn;
-                }
-                c += turn * turn * TURN_COST_PER_RAD2 * world.he_metrics.dist_meters[h2] as f64;
-                if ring_w <= 2 && world.rail_graph.station_ring[w as usize] != 1 && legs.goal_stamp[w as usize] != gen {
-                    c *= PARALLEL_COST;
-                }
-                let ng = g + c;
-                if legs.leg_scratch_stamp[h2] == gen && legs.leg_scratch_g[h2] <= ng {
-                    continue;
-                }
-                legs.leg_scratch_stamp[h2] = gen;
-                legs.leg_scratch_g[h2] = ng;
-                legs.leg_scratch_prev[h2] = he as i32;
-                let hw = heur.get(legs, w);
-                legs.leg_heap.push_min(he2, ng + hw);
+            let u = self.world.he_metrics.origin[h];
+            closest = closest.min(hv);
+            if self.legs.scratch.goal_stamp[v as usize] == self.gen {
+                self.arrive_at_goal(he, g, u, v);
+            } else if !(has_junction_goals && self.legs.scratch.junction_stamp[v as usize] == self.gen && self.arrive_at_junction(he, g, u, v))
+                && self.world.rail_graph.rail_ring_dist[v as usize] != 0
+            {
+                self.expand(he, g, u, v);
             }
         }
-        if best_end < 0 {
-            legs.leg_stats = format!(
-                "settled {}{}, starts {}, arrivals refused {}, closest {} km",
-                crate::num_str(settled),
-                if settled > max_states { " (cap)" } else { "" },
-                leg_starts,
-                arrivals_refused,
-                crate::num_str((leg_closest / 750.0).round()),
-            );
-            return None;
+        (settled, closest)
+    }
+
+    /// The cosine of the turn at `at` from `from` onto the way to the cell after the goal, if there is one.
+    fn onward_cos(&self, from: u32, at: u32) -> Option<f64> {
+        let after = self.q.after.filter(|&a| a != at)?;
+        Some(dot(self.world.dir_of(from, at), self.world.dir_of(at, after)))
+    }
+
+    /// Notes an end at cost `cost` by half-edge `he` if it beats the best so far.
+    fn offer_end(&mut self, cost: f64, he: u32, suffix_of: Option<u32>) {
+        if cost < self.best_cost {
+            self.best_cost = cost;
+            self.best_end = Some(he);
+            self.best_suffix = suffix_of.map(|j| self.junction_goal[&j].0.clone());
         }
+    }
+
+    /// Arriving at goal `v` from `u`: an end, unless the station refuses the track or the line would double back.
+    fn arrive_at_goal(&mut self, he: u32, g: f64, u: u32, v: u32) {
+        let mut ok = self.world.admit(&self.world.rail_graph, v, u);
+        let onward = self.onward_cos(u, v);
+        if ok != REFUSED && onward.is_some_and(|c| c < 0.0) {
+            ok = REFUSED;
+        }
+        if ok == REFUSED {
+            self.refused += 1;
+            return;
+        }
+        let mut extra = self.legs.scratch.goal_extra[v as usize] + (if ok < *COS_MAX_STATION { 30_000.0 } else { 0.0 });
+        if let Some(c) = onward {
+            let turn = clamp_acos(c);
+            extra += turn * turn * 20_000.0;
+        }
+        self.offer_end(g + extra, he, None);
+    }
+
+    /// Arriving at junction `v` from `u`: an end that runs on along the track to a goal, if the
+    /// junction is one and the turns allow. Whether `v` was a junction.
+    fn arrive_at_junction(&mut self, he: u32, g: f64, u: u32, v: u32) -> bool {
+        let Some((suffix, j_extra)) = self.junction_goal.get(&v) else { return false };
+        let j_extra = *j_extra;
+        let cos = dot(self.world.dir_of(u, v), self.world.dir_of(v, suffix[0]));
+        let last_from = if suffix.len() >= 2 { suffix[suffix.len() - 2] } else { v };
+        let goal = suffix[suffix.len() - 1];
+        let ok = cos >= *COS_MAX_STATION;
+        let onward = if ok { self.onward_cos(last_from, goal) } else { None };
+        if !ok || onward.is_some_and(|c| c < 0.0) {
+            self.refused += 1;
+            return true;
+        }
+        let turn = clamp_acos(cos);
+        let mut extra = j_extra + turn * turn * TURN_COST_PER_RAD2 * self.world.cell_meters(u, v);
+        if let Some(c) = onward {
+            let t2 = clamp_acos(c);
+            extra += t2 * t2 * 20_000.0;
+        }
+        self.offer_end(g + extra, he, Some(v));
+        true
+    }
+
+    /// The leg's cells from the start to the best end, or None when it would visit a cell twice.
+    fn trace(&mut self, end: u32) -> Option<Vec<u32>> {
+        let state = self.state;
+        let ids = &state.mesh.cell_neighbor_ids;
         let mut out: Vec<u32> = Vec::with_capacity(64);
-        let mut first = best_end;
-        let mut he = best_end;
+        let (mut first, mut he) = (end, end as i64);
         while he >= 0 {
             out.push(ids[he as usize]);
-            first = he;
-            he = legs.leg_scratch_prev[he as usize] as i64;
+            first = he as u32;
+            he = self.legs.scratch.prev[he as usize] as i64;
         }
-        match seed_prefix.get(&(first as u32)) {
-            Some(prefix) => {
-                for k in (0..prefix.len()).rev() {
-                    out.push(prefix[k]);
-                }
-            }
-            None => out.push(q.from),
+        match self.seed_prefix.get(&first) {
+            Some(prefix) => out.extend(prefix.iter().rev()),
+            None => out.push(self.q.from),
         }
         out.reverse();
-        if let Some(suffix) = best_suffix {
+        if let Some(suffix) = self.best_suffix.take() {
             out.extend_from_slice(&suffix);
         }
-        // A leg visits no cell twice (O(L) stamped check, zero HashSet allocation).
-        legs.leg_distinct_gen = legs.leg_distinct_gen.wrapping_add(1);
-        if legs.leg_distinct_gen == 0 {
-            legs.leg_distinct_stamp.fill(0);
-            legs.leg_distinct_gen = 1;
+        // A leg visits no cell twice.
+        let legs = &mut *self.legs;
+        legs.distinct_gen = legs.distinct_gen.wrapping_add(1);
+        if legs.distinct_gen == 0 {
+            legs.scratch.distinct_stamp.fill(0);
+            legs.distinct_gen = 1;
         }
-        let dgen = legs.leg_distinct_gen;
+        let stamp = &mut legs.scratch.distinct_stamp;
         for &c in &out {
-            if legs.leg_distinct_stamp[c as usize] == dgen {
+            if stamp[c as usize] == legs.distinct_gen {
                 return None;
             }
-            legs.leg_distinct_stamp[c as usize] = dgen;
+            stamp[c as usize] = legs.distinct_gen;
         }
         Some(out)
+    }
+}
+
+impl<'a> Plan<'a> {
+    /// The cheapest leg within the rules, searched anew (`legs.leg_stats` says why when there is none).
+    pub fn search_leg_anew(&mut self, q: &LegQuery<'_>) -> Option<Vec<u32>> {
+        let Plan { world, legs, corridor, calls, .. } = self;
+        let mut search = LegSearch::new(world, legs, corridor, q, calls.km_per_deg);
+        search.seed();
+        let (settled, closest) = search.run();
+        if let Some(end) = search.best_end {
+            return search.trace(end);
+        }
+        search.legs.leg_stats = format!(
+            "settled {settled}{}, starts {}, arrivals refused {}, closest {} km",
+            if settled > MAX_STATES { " (cap)" } else { "" },
+            search.leg_starts,
+            search.refused,
+            crate::num_str((closest / 750.0).round()),
+        );
+        None
     }
 }

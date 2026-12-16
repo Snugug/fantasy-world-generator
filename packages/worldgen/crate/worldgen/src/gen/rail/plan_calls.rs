@@ -245,10 +245,10 @@ impl<'a> Plan<'a> {
         let w = &self.world;
         let cell_km = self.calls.cell_km;
         let on_path: FxHashSet<u32> = path.iter().copied().collect();
-        let near = self.corridor_around(path, f64::max(2.0, ((RAIL_PLAN_RULES.major_call_km + cell_km) / cell_km).ceil()));
+        let near = self.world.corridor_around(path, f64::max(2.0, ((RAIL_PLAN_RULES.major_call_km + cell_km) / cell_km).ceil()));
         let mut ring_of_path: FxHashMap<u32, usize> = FxHashMap::default();
         for (i, &c) in path.iter().enumerate() {
-            for &rc in self.mesh_ring2(c).iter() {
+            for &rc in self.world.rail_graph.ring_of(c).iter() {
                 ring_of_path.entry(rc).or_insert(i);
             }
         }
@@ -314,7 +314,7 @@ impl<'a> Plan<'a> {
         let cell_km = self.calls.cell_km;
         let mut out: FxHashSet<u32> = FxHashSet::default();
         out.insert(s.cell_id);
-        for &c in self.mesh_ring2(s.cell_id).iter() {
+        for &c in self.world.rail_graph.ring_of(s.cell_id).iter() {
             let [lon, lat] = self.lon_lat_of(c);
             let km = haversine_meters(lon, lat, s.lon, s.lat, r) / 1000.0;
             if self.world.is_neighbour(c, s.cell_id) || is_seat(s) || (is_calling_place(s) && km < rules.call_plan_km + cell_km / 2.0) {
@@ -322,7 +322,7 @@ impl<'a> Plan<'a> {
             }
         }
         if is_calling_place(s) {
-            let wide = self.corridor_around(&[s.cell_id], ((rules.call_plan_km + cell_km) / cell_km).ceil() + 1.0);
+            let wide = self.world.corridor_around(&[s.cell_id], ((rules.call_plan_km + cell_km) / cell_km).ceil() + 1.0);
             for c in 0..mesh.cell_count {
                 if wide[c as usize] != 1 || out.contains(&c) {
                     continue;

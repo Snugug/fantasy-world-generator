@@ -87,7 +87,7 @@ impl<'a> Plan<'a> {
                 !skip.contains(&t.cell_id)
                     && t.cell_id != from
                     && self.world.dist(sf, t) < RAIL_PLAN_RULES.far_km * 1000.0
-                    && dot(dir, self.dir_of(from, t.cell_id)) >= cone_cos
+                    && dot(dir, self.world.dir_of(from, t.cell_id)) >= cone_cos
             })
             .collect();
         sort_by_then_id(&mut list, |x| self.world.dist(sf, x));
@@ -134,7 +134,7 @@ impl<'a> Plan<'a> {
             return false;
         }
         // A turn no train carries on through (over the through-running limit).
-        if a_cell == c_cell || dot(self.dir_of(a_cell, j), self.dir_of(j, c_cell)) >= f64::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0) {
+        if a_cell == c_cell || dot(self.world.dir_of(a_cell, j), self.world.dir_of(j, c_cell)) >= f64::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0) {
             return false;
         }
         // The leg A–J is the end of line p: taken up, line p ends at A, which it runs on through.
@@ -165,8 +165,8 @@ impl<'a> Plan<'a> {
         let (j, a_cell, c_cell) = (m.j, m.a_cell, m.c_cell);
         let cone_cos = f64::cos((RAIL_PLAN_RULES.stop_short_cone_deg * PI) / 180.0);
         let mut tries: Vec<Try> = Vec::new();
-        if dot(self.dir_of(a_cell, j), self.dir_of(j, c_cell)) < 0.0 {
-            if let Some(beyond) = self.ahead_of(land, cone_cos, c_cell, self.dir_of(a_cell, c_cell), &[j, a_cell]) {
+        if dot(self.world.dir_of(a_cell, j), self.world.dir_of(j, c_cell)) < 0.0 {
+            if let Some(beyond) = self.ahead_of(land, cone_cos, c_cell, self.world.dir_of(a_cell, c_cell), &[j, a_cell]) {
                 tries.push(Try { start: a_cell, before: before_a, stops: vec![a_cell, c_cell, beyond] });
             }
             tries.push(Try { start: a_cell, before: before_a, stops: vec![a_cell, c_cell] });
@@ -177,9 +177,9 @@ impl<'a> Plan<'a> {
         let lq = &self.route_line.line_paths[m.other].path;
         let ij = lq.iter().position(|&c| c == j).expect("the other line runs through j");
         let before_j = lq[if ij == 0 { 1 } else { ij - 1 }];
-        let t1 = if a_ok_as_end { self.ahead_of(land, cone_cos, j, self.dir_of(c_cell, j), &[a_cell, c_cell]) } else { None };
+        let t1 = if a_ok_as_end { self.ahead_of(land, cone_cos, j, self.world.dir_of(c_cell, j), &[a_cell, c_cell]) } else { None };
         if let Some(t1) = t1 {
-            if let Some(t2) = self.ahead_of(land, cone_cos, t1, self.dir_of(j, t1), &[a_cell, c_cell, j]) {
+            if let Some(t2) = self.ahead_of(land, cone_cos, t1, self.world.dir_of(j, t1), &[a_cell, c_cell, j]) {
                 tries.push(Try { start: j, before: before_j, stops: vec![j, t1, t2] });
             }
             tries.push(Try { start: j, before: before_j, stops: vec![j, t1] });
@@ -207,7 +207,7 @@ impl<'a> Plan<'a> {
         }
         let names: Vec<&str> = stops.iter().map(|c| self.world.settlement_by_cell[c].name.as_str()).collect();
         let why = format!("straight through {}: {}: {}", self.world.settlement_by_cell[&m.j].name, names.join("–"), last_why);
-        self.report.report.skipped.push(SkippedLine { target_id: self.world.settlement_by_cell[&m.c_cell].id, why, score: 0.0 });
+        self.report.skipped.push(SkippedLine { target_id: self.world.settlement_by_cell[&m.c_cell].id, why, score: 0.0 });
         None
     }
 
@@ -246,7 +246,7 @@ impl<'a> Plan<'a> {
     /// Inserts town `b` between the stops either side of it, by distance along the way from `start`.
     fn insert_call(&self, stops: &mut Vec<u32>, start: u32, b: u32) {
         let last = stops[stops.len() - 1];
-        let along = |c: u32| dot(self.dir_of(start, c), self.dir_of(start, last)) * self.cell_meters(start, c);
+        let along = |c: u32| dot(self.world.dir_of(start, c), self.world.dir_of(start, last)) * self.world.cell_meters(start, c);
         let ab = along(b);
         let idx = stops.iter().enumerate().position(|(k, &x)| k > 0 && along(x) > ab).unwrap_or(stops.len() - 1);
         stops.insert(idx, b);
@@ -316,13 +316,13 @@ impl<'a> Plan<'a> {
     /// Empty when `full` runs straight on from `tr.before` through its start and every call, else where it turns.
     fn turns_why(&self, tr: &Try, full: &[u32]) -> String {
         let turn_cos = *COS_MAX_STATION;
-        if dot(self.dir_of(tr.before, tr.start), self.dir_of(tr.start, full[1])) < turn_cos {
+        if dot(self.world.dir_of(tr.before, tr.start), self.world.dir_of(tr.start, full[1])) < turn_cos {
             return format!("turns at {}", self.world.settlement_by_cell[&tr.start].name);
         }
         let st = self.stations_of_path(full);
         for &c in st.iter().take(st.len().saturating_sub(1)).skip(1) {
             let vc = full.iter().position(|&x| x == c).unwrap();
-            if dot(self.dir_of(full[vc - 1], c), self.dir_of(c, full[vc + 1])) < turn_cos {
+            if dot(self.world.dir_of(full[vc - 1], c), self.world.dir_of(c, full[vc + 1])) < turn_cos {
                 return format!("turns at {}", self.world.settlement_by_cell[&c].name);
             }
         }
@@ -338,7 +338,7 @@ impl<'a> Plan<'a> {
         // A station the line crosses: its tracks leave along the line, not the station's axis.
         for k in 1..st.len().saturating_sub(1) {
             let c = st[k];
-            let (d1, d0) = (self.dir_of(c, st[k + 1]), self.dir_of(c, st[k - 1]));
+            let (d1, d0) = (self.world.dir_of(c, st[k + 1]), self.world.dir_of(c, st[k - 1]));
             let e = self.route_line.crossing_tangent.entry(c).or_default();
             e.push(CrossingTangent { far: st[k + 1], dir: d1 });
             e.push(CrossingTangent { far: st[k - 1], dir: d0 });

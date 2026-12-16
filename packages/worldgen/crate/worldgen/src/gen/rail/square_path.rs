@@ -23,8 +23,8 @@ impl<'a> Plan<'a> {
     /// it has one, within the station limit and no more bent than by `was`.
     fn sq_carries_on(&self, g: &PlanarRailGraphState<'a>, cos_sq: f64, st: u32, nb: u32, was: u32) -> bool {
         let Some(&t) = g.node_neighbors.get(&st).and_then(|tr| tr.first()) else { return true };
-        let o = self.dir_of(st, t);
-        let through = |c: u32| -> f64 { -dot(self.dir_of(st, c), o) };
+        let o = self.world.dir_of(st, t);
+        let through = |c: u32| -> f64 { -dot(self.world.dir_of(st, c), o) };
         through(nb) >= f64::min(cos_sq, f64::max(*COS_MAX_STATION, through(was)))
     }
 
@@ -94,8 +94,8 @@ impl<'a> Plan<'a> {
         let used: FxHashSet<u32> = tight.iter().chain(r[jj..].iter()).copied().collect();
         let n = line.len();
         for k in 1..n {
-            let he = self.world.half_edge_of(line[k - 1], line[k]);
-            if he < 0 || (k < n - 1 && used.contains(&line[k])) || !self.sq_step_ok(cx, search, g, line[k - 1], line[k], he as u32) {
+            let he = self.world.half_edge_of(line[k - 1], line[k])?;
+            if (k < n - 1 && used.contains(&line[k])) || !self.sq_step_ok(cx, search, g, line[k - 1], line[k], he) {
                 return None;
             }
         }
@@ -112,12 +112,12 @@ impl<'a> Plan<'a> {
             (tight.len() >= 2).then(|| tight[tight.len() - 2] as i64)
         };
         let lim = if i == 0 { *COS_MAX_STATION } else { *COS_MAX_RUNNING };
-        if prev.is_some_and(|prev| prev >= 0 && dot(self.dir_of(prev as u32, r[i]), self.dir_of(r[i], line[1])) < lim) {
+        if prev.is_some_and(|prev| prev >= 0 && dot(self.world.dir_of(prev as u32, r[i]), self.world.dir_of(r[i], line[1])) < lim) {
             return None;
         }
         let after: i64 = if at_b { cx.watch.next_after as i64 } else { r[jj + 1] as i64 };
         let lim = if at_b { *COS_MAX_STATION } else { *COS_MAX_RUNNING };
-        if after >= 0 && dot(self.dir_of(line[n - 2], r[jj]), self.dir_of(r[jj], after as u32)) < lim {
+        if after >= 0 && dot(self.world.dir_of(line[n - 2], r[jj]), self.world.dir_of(r[jj], after as u32)) < lim {
             return None;
         }
         Some(line)

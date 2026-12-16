@@ -86,8 +86,8 @@ impl<'a> Plan<'a> {
         heap.push(from, 0.0);
         while let Some((u, _)) = heap.pop() {
             let mu = by[&u];
-            for v in self.joined_stations(u) {
-                let m = mu + self.path_meters(self.world.chain_of(u, v).expect("joined stations have a chain"));
+            for v in self.world.joined_stations(u) {
+                let m = mu + self.world.path_meters(self.world.chain_of(u, v).expect("joined stations have a chain"));
                 if m < *by.get(&v).unwrap_or(&f64::INFINITY) {
                     by.insert(v, m);
                     heap.push(v, m);
@@ -126,9 +126,9 @@ impl<'a> Plan<'a> {
         let rp = self.route_line_banded(&[seat, st], &RouteLineOpts { clear: Some(&clear), ..Default::default() }).path?;
         let path: Vec<u32> = if rp[0] == seat.cell_id { rp } else { rp.into_iter().rev().collect() };
         // Out of the seat carrying straight on from a track there, as the track is laid.
-        let out = self.dir_of(seat.cell_id, path[1]);
+        let out = self.world.dir_of(seat.cell_id, path[1]);
         let nbs = self.world.rail_graph.node_neighbors.get(&seat.cell_id);
-        if !nbs.is_some_and(|nbs| nbs.iter().any(|&o| dot(self.dir_of(seat.cell_id, o), out) <= carry_cos)) {
+        if !nbs.is_some_and(|nbs| nbs.iter().any(|&o| dot(self.world.dir_of(seat.cell_id, o), out) <= carry_cos)) {
             return None;
         }
         // It calls only at places of its own country on the way.
@@ -195,12 +195,12 @@ impl<'a> Plan<'a> {
             return;
         }
         let cone_cos = f64::cos((rules.stop_short_cone_deg * PI) / 180.0);
-        let ahead = self.dir_of(from, end_cell);
+        let ahead = self.world.dir_of(from, end_cell);
         let mut targets: Vec<&'a Settlement> = self
             .on_land_stations(self.world.land_comp[end_cell as usize])
             .into_iter()
             .filter(|t| {
-                t.id != me.id && self.world.dist(me, t) < rules.far_km * 1000.0 && dot(ahead, self.dir_of(end_cell, t.cell_id)) >= cone_cos
+                t.id != me.id && self.world.dist(me, t) < rules.far_km * 1000.0 && dot(ahead, self.world.dir_of(end_cell, t.cell_id)) >= cone_cos
             })
             .collect();
         sort_by_then_id(&mut targets, |t| self.world.dist(me, t));
@@ -217,7 +217,7 @@ impl<'a> Plan<'a> {
         };
         match r.path {
             Some(path) if why.is_empty() => self.lay_line(path, RailLineKind::Main, None),
-            _ => self.report.report.skipped.push(SkippedLine { target_id: t.id, why: format!("run on {}–{}: {}", me.name, t.name, why), score: 0.0 }),
+            _ => self.report.skipped.push(SkippedLine { target_id: t.id, why: format!("run on {}–{}: {}", me.name, t.name, why), score: 0.0 }),
         }
     }
 
@@ -260,13 +260,13 @@ impl<'a> Plan<'a> {
             Some(p) if why.is_empty() => p,
             _ => {
                 let why = format!("run on (second try) {}–{}: {}", me.name, t.name, why);
-                self.report.report.skipped.push(SkippedLine { target_id: t.id, why, score: 0.0 });
+                self.report.skipped.push(SkippedLine { target_id: t.id, why, score: 0.0 });
                 return false;
             }
         };
         let station_ids: Vec<u32> = self.stops_on(&path).iter().map(|x| x.id).collect();
         self.lay_line(path, RailLineKind::Late, Some(me.id));
-        self.report.report.run_ons.get_or_insert_with(Vec::new).push(RunOn { end_id: me.id, to_id: t.id, station_ids });
+        self.report.run_ons.get_or_insert_with(Vec::new).push(RunOn { end_id: me.id, to_id: t.id, station_ids });
         true
     }
 }

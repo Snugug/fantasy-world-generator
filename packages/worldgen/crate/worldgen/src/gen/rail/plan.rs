@@ -1,10 +1,7 @@
-//! Port of packages/generator/src/rail/plan.ts.
-//!
 //! One plan of the rail network, from the first trunk to the last branch.
 //!
-//! The TS planner is one closure per part (`planWorld(args, reportPart)`, ...); here every part is a
-//! field of [`Plan`] and every closure a method of `Plan` (or of the part struct when it reads that
-//! part alone), written in the part's mirror file.
+//! Every part of the plan is a field of [`Plan`]; what a part does is a method of `Plan` (or of the
+//! part when it reads that part alone), written in the part's own file.
 
 use crate::core::{Route, Settlement, TransportTechParams, WorldState};
 use crate::gen::rail::lay_layers::LaidGround;
@@ -14,58 +11,50 @@ use crate::gen::rail::plan_built::{FeederTonnes, PlanBuilt};
 use crate::gen::rail::plan_calls::PlanCalls;
 use crate::gen::rail::plan_corridor::PlanCorridor;
 use crate::gen::rail::plan_crowding::PlanCrowding;
-use crate::gen::rail::plan_defects::PlanDefects;
 use crate::gen::rail::plan_economy::PlanEconomy;
 use crate::gen::rail::plan_emit::PlanEmit;
 use crate::gen::rail::plan_gaps::PlanGaps;
 use crate::gen::rail::plan_hours::PlanHours;
-use crate::gen::rail::plan_leg_search::PlanLegSearch;
 use crate::gen::rail::plan_legs::PlanLegs;
 use crate::gen::rail::plan_memo::{PairProfiles, RailPlanMemo};
-use crate::gen::rail::plan_paths::PlanPaths;
 use crate::gen::rail::plan_relay::PlanRelay;
 use crate::gen::rail::plan_route_line::PlanRouteLine;
-use crate::gen::rail::plan_square_ends::PlanSquareEnds;
 use crate::gen::rail::plan_straighten::PlanStraighten;
 use crate::gen::rail::plan_through_running::PlanThroughRunning;
 use crate::gen::rail::plan_trunks::PlanTrunks;
-use crate::gen::rail::plan_world::{plan_report, PlanReport, PlanWorld};
+use crate::gen::rail::plan_world::PlanWorld;
 use crate::gen::rail::report::RailPlanReport;
-use crate::gen::rail::rules::SpurStep;
+use crate::gen::rail::rules::{SpurStep, STATION_START_COS_TIERS};
 use crate::gen::rail::replan_state::LateBan;
 use crate::gen::terrain_ground::TerrainGround;
 use fmg_js::JsSet;
 use rustc_hash::FxHashSet;
 
-/// The TS WeakMaps `railPlanReports` / `railFeederTonnes` for one world, owned by the caller (the
-/// replan code): the report of the last plan made, and the feeder tonnes of the last plan that
-/// reached planBuilt (a plan that does not set them leaves the previous value).
+/// What the plans of one world leave their caller: the report of the last plan made, and the
+/// feeder tonnes of the last plan that reached planBuilt (a plan that does not set them leaves the
+/// previous value).
 #[derive(Default)]
 pub struct RailReports {
     pub report: Option<RailPlanReport>,
     pub feeder_tonnes: Option<FeederTonnes>,
-    /// The world's economies by the graph they were built on (not a TS WeakMap: a pure cache).
+    /// The world's economies by the graph they were built on (a pure cache).
     pub economies: crate::gen::rail_economics::RailEconomyCache,
 }
 
-/// One plan: its arguments and every part, in the TS order.
+/// One plan: its arguments and every part, in the order they are made.
 pub struct Plan<'a> {
     pub args: RailPlanArgs<'a>,
-    pub report: PlanReport,
+    pub report: RailPlanReport,
     pub world: PlanWorld<'a>,
-    pub paths: PlanPaths,
-    pub defects: PlanDefects,
     pub economy: PlanEconomy,
     pub calls: PlanCalls<'a>,
     pub corridor: PlanCorridor<'a>,
     pub legs: PlanLegs,
-    pub leg_search: PlanLegSearch,
     pub route_line: PlanRouteLine,
     pub hours: PlanHours,
     pub crowding: PlanCrowding,
     pub through_running: PlanThroughRunning,
-    pub straighten: PlanStraighten<'a>,
-    pub square_ends: PlanSquareEnds<'a>,
+    pub straighten: PlanStraighten,
     pub trunks: PlanTrunks<'a>,
     pub branches: PlanBranches<'a>,
     pub gaps: PlanGaps,
@@ -76,8 +65,8 @@ pub struct Plan<'a> {
     pub reports: RailReports,
 }
 
-/// `planEngineeredRailRoutes(...)`. `spur_steps`, `pair_profiles`, `memo` and `reports` are the
-/// caller's, mutated as the TS mutates them; `ground` is the world's terrain-ground cache.
+/// Plans the engineered rail routes. `barred` to `laid_ground` are the caller's, moved in for the
+/// plan and handed back changed; `ground` is the world's terrain-ground cache.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_engineered_rail_routes<'a>(
     state: &'a WorldState,
@@ -102,6 +91,7 @@ pub fn plan_engineered_rail_routes<'a>(
     ground: &'a TerrainGround,
     laid_ground: &mut LaidGround,
 ) -> Vec<Route> {
+    use std::mem::take;
     let mut args = RailPlanArgs {
         state,
         ordered_settlements,
@@ -111,149 +101,114 @@ pub fn plan_engineered_rail_routes<'a>(
         water_port_ids,
         base_routes,
         tech,
-        barred: std::mem::take(barred),
-        spur_steps: std::mem::take(spur_steps),
-        spur_exempt: std::mem::take(spur_exempt),
-        pair_profiles: std::mem::take(pair_profiles),
-        no_home_seats: std::mem::take(no_home_seats),
-        seats_first: std::mem::take(seats_first),
-        late_banned: std::mem::take(late_banned),
-        run_on_first: std::mem::take(run_on_first),
-        crowding_lines: std::mem::take(crowding_lines),
-        memo: std::mem::take(memo),
+        barred: take(barred),
+        spur_steps: take(spur_steps),
+        spur_exempt: take(spur_exempt),
+        pair_profiles: take(pair_profiles),
+        no_home_seats: take(no_home_seats),
+        seats_first: take(seats_first),
+        late_banned: take(late_banned),
+        run_on_first: take(run_on_first),
+        crowding_lines: take(crowding_lines),
+        memo: take(memo),
         ground,
-        laid_ground: std::mem::take(laid_ground),
+        laid_ground: take(laid_ground),
     };
-    let mut report_part = plan_report(&args);
-    if ordered_settlements.len() < 2 {
-        // railPlanReports.set(state, report) happened in planReport.
-        reports.report = Some(report_part.report);
-        *spur_steps = args.spur_steps;
-        *pair_profiles = args.pair_profiles;
-        *memo = args.memo;
-        *barred = args.barred;
-        *spur_exempt = args.spur_exempt;
-        *no_home_seats = args.no_home_seats;
-        *seats_first = args.seats_first;
-        *late_banned = args.late_banned;
-        *run_on_first = args.run_on_first;
-        *crowding_lines = args.crowding_lines;
-        *laid_ground = args.laid_ground;
-        return Vec::new();
-    }
-    let world = PlanWorld::build(&mut args, &mut report_part);
-    let mut plan = Plan {
-        args,
-        report: report_part,
-        world,
-        paths: PlanPaths::default(),
-        defects: PlanDefects::default(),
-        economy: PlanEconomy::default(),
-        calls: PlanCalls::default(),
-        corridor: PlanCorridor::default(),
-        legs: PlanLegs::default(),
-        leg_search: PlanLegSearch::default(),
-        route_line: PlanRouteLine::default(),
-        hours: PlanHours::default(),
-        crowding: PlanCrowding::default(),
-        through_running: PlanThroughRunning::default(),
-        straighten: PlanStraighten::default(),
-        square_ends: PlanSquareEnds::default(),
-        trunks: PlanTrunks::default(),
-        branches: PlanBranches::default(),
-        gaps: PlanGaps::default(),
-        relay: PlanRelay::default(),
-        built: PlanBuilt::default(),
-        emit: PlanEmit::default(),
-        reports: std::mem::take(reports),
+    let emitted = if ordered_settlements.len() < 2 {
+        reports.report = Some(RailPlanReport::new());
+        Vec::new()
+    } else {
+        let mut plan = Plan::new(args, take(reports));
+        let emitted = plan.run();
+        (args, *reports) = plan.finish();
+        emitted
     };
-    let emitted = plan.run();
-    *barred = std::mem::take(&mut plan.args.barred);
-    *spur_exempt = std::mem::take(&mut plan.args.spur_exempt);
-    *no_home_seats = std::mem::take(&mut plan.args.no_home_seats);
-    *seats_first = std::mem::take(&mut plan.args.seats_first);
-    *late_banned = std::mem::take(&mut plan.args.late_banned);
-    *run_on_first = std::mem::take(&mut plan.args.run_on_first);
-    *crowding_lines = std::mem::take(&mut plan.args.crowding_lines);
-    *laid_ground = std::mem::take(&mut plan.args.laid_ground);
-    let (m, s, p, r) = plan.finish();
-    *memo = m;
-    *spur_steps = s;
-    *pair_profiles = p;
-    *reports = r;
+    *barred = args.barred;
+    *spur_steps = args.spur_steps;
+    *spur_exempt = args.spur_exempt;
+    *pair_profiles = args.pair_profiles;
+    *no_home_seats = args.no_home_seats;
+    *seats_first = args.seats_first;
+    *late_banned = args.late_banned;
+    *run_on_first = args.run_on_first;
+    *crowding_lines = args.crowding_lines;
+    *memo = args.memo;
+    *laid_ground = args.laid_ground;
     emitted
 }
 
 impl<'a> Plan<'a> {
-    /// The parts in the TS order, from planPaths on; the routes emitted.
+    /// A plan of the world `args` describes, every part still empty.
+    fn new(mut args: RailPlanArgs<'a>, reports: RailReports) -> Self {
+        let world = PlanWorld::build(&mut args);
+        Plan {
+            args,
+            report: RailPlanReport::new(),
+            world,
+            economy: PlanEconomy::default(),
+            calls: PlanCalls::default(),
+            corridor: PlanCorridor::default(),
+            legs: PlanLegs::default(),
+            route_line: PlanRouteLine::default(),
+            hours: PlanHours::default(),
+            crowding: PlanCrowding::default(),
+            through_running: PlanThroughRunning::default(),
+            straighten: PlanStraighten::default(),
+            trunks: PlanTrunks::default(),
+            branches: PlanBranches::default(),
+            gaps: PlanGaps::default(),
+            relay: PlanRelay::default(),
+            built: PlanBuilt::default(),
+            emit: PlanEmit::default(),
+            reports,
+        }
+    }
+
+    /// The parts in order; the routes emitted.
     fn run(&mut self) -> Vec<Route> {
-        self.plan_paths();
-        self.plan_defects();
         self.plan_economy();
         self.plan_calls();
         self.plan_corridor();
         self.plan_legs();
-        self.plan_leg_search();
-        self.plan_route_line();
+        // New track may carry on from a station's track at up to the open-country limit, at a cost.
+        self.world.rail_graph.start_cos = STATION_START_COS_TIERS[1];
         self.plan_hours();
-        self.plan_crowding();
         self.plan_through_running();
         self.plan_straighten();
-        self.plan_square_ends();
         self.plan_trunks();
         self.plan_branches();
         self.plan_seats();
         self.plan_gaps();
         self.plan_relay();
         self.plan_tidy();
-        // `const { builtGraph } = planBuilt(...); if (builtGraph.edges.size === 0) return [];`
+        // No track built: nothing to emit.
         if !self.plan_built() {
             return Vec::new();
         }
         self.plan_emit()
     }
 
-    /// Ends the plan: the report goes to the caller's reports (railPlanReports), the memo's pieces
-    /// moved into the parts go back to the memo, and the caller's mutable arguments are handed back.
-    fn finish(mut self) -> (RailPlanMemo<'a>, Vec<SpurStep>, PairProfiles, RailReports) {
-        let mut memo = std::mem::take(&mut self.args.memo);
-        memo.dist_of = Some(std::mem::take(&mut self.world.dist_of));
-        memo.dist_rows = Some(self.world.dist_rows.take());
-        memo.land_comp = Some(std::mem::take(&mut self.world.land_comp));
-        memo.rail_scratch = Some(std::mem::take(&mut self.world.rail_scratch));
-        memo.gate_steps = self.world.lay_rules.gate_steps.take();
-        memo.he_metrics = Some(self.world.he_metrics);
-        memo.rail_graph = Some(self.world.rail_graph);
+    /// Ends the plan: the memo's pieces moved into the parts go back to the memo, the report to the
+    /// caller's reports; the arguments and reports are handed back.
+    fn finish(mut self) -> (RailPlanArgs<'a>, RailReports) {
+        use std::mem::take;
+        let memo = &mut self.args.memo;
+        let world = self.world;
+        memo.dist_of = Some(world.dist_of);
+        memo.dist_rows = Some(world.dist_rows.into_inner());
+        memo.step_meters = Some(world.step_meters.into_inner());
+        memo.land_comp = Some(world.land_comp);
+        memo.rail_scratch = Some(world.rail_scratch);
+        memo.gate_steps = world.lay_rules.gate_steps.into_inner();
+        memo.he_metrics = Some(world.he_metrics);
+        memo.rail_graph = Some(world.rail_graph);
         if let Some(bg) = self.built.built_graph.take() {
             memo.built_scratch.get_or_insert_with(Default::default).built_graph = Some(bg);
         }
-        memo.plain_step_costs = Some(std::mem::take(&mut self.corridor.plain_step_costs));
-        memo.bridge_spans = std::mem::take(&mut self.corridor.bridge_spans);
-        // (planPaths and planLegs always ran: `run` returns only after planBuilt.)
-        memo.step_meters = Some(self.paths.step_meters.take());
-        memo.turn_base = Some(std::mem::take(&mut self.legs.turn_base));
-        memo.turn_of = Some(std::mem::take(&mut self.legs.turn_of));
-        memo.legs_scratch = Some(super::plan_memo::PlanLegsScratch {
-            leg_scratch_g: std::mem::take(&mut self.legs.leg_scratch_g),
-            leg_scratch_prev: std::mem::take(&mut self.legs.leg_scratch_prev),
-            leg_scratch_stamp: std::mem::take(&mut self.legs.leg_scratch_stamp),
-            he_dir_x: std::mem::take(&mut self.legs.he_dir_x),
-            he_dir_y: std::mem::take(&mut self.legs.he_dir_y),
-            dry_flag: std::mem::take(&mut self.legs.dry_flag),
-            heur_of: std::mem::take(&mut self.legs.heur_of),
-            heur_stamp: std::mem::take(&mut self.legs.heur_stamp),
-            leg_touch_stamp: std::mem::take(&mut self.legs.leg_touch_stamp),
-            goal_stamp: std::mem::take(&mut self.legs.goal_stamp),
-            goal_extra: std::mem::take(&mut self.legs.goal_extra),
-            junction_stamp: std::mem::take(&mut self.legs.junction_stamp),
-            end_zone_stamp: std::mem::take(&mut self.legs.end_zone_stamp),
-            leg_heap: std::mem::take(&mut self.legs.leg_heap),
-            leg_distinct_stamp: std::mem::take(&mut self.legs.leg_distinct_stamp),
-        });
-        let mut reports = std::mem::take(&mut self.reports);
-        reports.report = Some(std::mem::replace(&mut self.report.report, RailPlanReport::new()));
-        let spur_steps = std::mem::take(&mut self.args.spur_steps);
-        let pair_profiles = std::mem::take(&mut self.args.pair_profiles);
-        (memo, spur_steps, pair_profiles, reports)
+        memo.plain_step_costs = Some(take(&mut self.corridor.plain_step_costs));
+        memo.bridge_spans = take(&mut self.corridor.bridge_spans);
+        memo.legs_scratch = Some(take(&mut self.legs.scratch));
+        self.reports.report = Some(self.report);
+        (self.args, self.reports)
     }
 }

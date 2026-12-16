@@ -39,12 +39,12 @@ impl<'a> Plan<'a> {
     fn sq_in_ellipse(&self, st: &SquareStretch, search: &SquareSearch, c: u32) -> bool {
         let (a, b) = (st.a, st.b);
         let slack = 2.0 * self.calls.cell_km * 1000.0;
-        if self.cell_meters(a, c) + self.cell_meters(c, b) <= 1.5 * search.direct + slack {
+        if self.world.cell_meters(a, c) + self.world.cell_meters(c, b) <= 1.5 * search.direct + slack {
             return true;
         }
         search.run_on_far.iter().any(|&f| {
-            let other = if f == a || self.cell_meters(f, a) > self.cell_meters(f, b) { a } else { b };
-            self.cell_meters(other, c) + self.cell_meters(c, f) <= 1.5 * self.cell_meters(other, f) + slack
+            let other = if f == a || self.world.cell_meters(f, a) > self.world.cell_meters(f, b) { a } else { b };
+            self.world.cell_meters(other, c) + self.world.cell_meters(c, f) <= 1.5 * self.world.cell_meters(other, f) + slack
         })
     }
 
@@ -74,7 +74,7 @@ impl<'a> Plan<'a> {
     pub fn sq_step_cost(&self, st: &SquareStretch, g: &PlanarRailGraphState<'a>, u: u32, v: u32, he: u32) -> f64 {
         let state = self.args.state;
         let base = if !is_dry_land_cell(state, u) || !is_dry_land_cell(state, v) {
-            self.cell_meters(u, v) * RAILWAY_ENGINEERING_RULES.bridge_cost_factor
+            self.world.cell_meters(u, v) * RAILWAY_ENGINEERING_RULES.bridge_cost_factor
         } else {
             ground_cost_of(&self.world.he_metrics.half_edge_profile(he, u, v))
         };
@@ -102,7 +102,7 @@ impl<'a> Plan<'a> {
         let (a, b) = (cx.st.a, cx.st.b);
         let mut search = SquareSearch {
             budget: SQUARE_COST_SHARE * cx.watch.old_cost,
-            direct: self.cell_meters(a, b),
+            direct: self.world.cell_meters(a, b),
             end_zone: FxHashSet::default(),
             heap: MinHeap::new(),
             run_on_far: Vec::new(),
@@ -132,7 +132,7 @@ impl<'a> Plan<'a> {
             self.straighten.sq_stamp[he as usize] = gen;
             self.straighten.sq_g[he as usize] = c0;
             self.straighten.sq_prev[he as usize] = -1;
-            search.heap.push(he, c0 + self.cell_meters(w, b));
+            search.heap.push(he, c0 + self.world.cell_meters(w, b));
         }
         search
     }
@@ -145,7 +145,7 @@ impl<'a> Plan<'a> {
         while let Some((he, key)) = search.heap.pop() {
             let gc = self.straighten.sq_g[he as usize];
             let v = mesh.cell_neighbor_ids[he as usize];
-            if key - self.cell_meters(v, b) > gc + 1e-6 {
+            if key - self.world.cell_meters(v, b) > gc + 1e-6 {
                 continue;
             }
             if gc > search.budget {
@@ -159,7 +159,7 @@ impl<'a> Plan<'a> {
                 return SquareSearchRun { best_he: he as i32, best_suffix: Some(chosen.clone()) };
             }
             let u = self.world.he_metrics.origin[he as usize];
-            let din = self.dir_of(u, v);
+            let din = self.world.dir_of(u, v);
             for h2 in mesh.half_edges(v) {
                 let w = mesh.cell_neighbor_ids[h2 as usize];
                 match goals.sq_goal.get(&w) {
@@ -187,13 +187,13 @@ impl<'a> Plan<'a> {
         let mesh = &{ self.args.state }.mesh;
         let (v, w) = (mesh.cell_neighbor_ids[he as usize], mesh.cell_neighbor_ids[h2 as usize]);
         for jg in jgs {
-            let cj = dot(self.dir_of(v, w), jg.onward);
-            if cj < jg.merge_cos || g.would_cross_existing(h2, v, w) || dot(din, self.dir_of(v, w)) < *COS_MAX_RUNNING {
+            let cj = dot(self.world.dir_of(v, w), jg.onward);
+            if cj < jg.merge_cos || g.would_cross_existing(h2, v, w) || dot(din, self.world.dir_of(v, w)) < *COS_MAX_RUNNING {
                 continue;
             }
             let c1 = self.sq_step_cost(cx.st, g, v, w, h2);
             let tj = clamp_acos(cj);
-            let ng = gc + c1 + jg.extra + tj * tj * TURN_COST_PER_RAD2 * self.cell_meters(v, w);
+            let ng = gc + c1 + jg.extra + tj * tj * TURN_COST_PER_RAD2 * self.world.cell_meters(v, w);
             if ng.is_finite() && self.sq_improve(h2, ng, he as i32) {
                 sq_chosen.insert(h2, jg.suffix.clone());
                 search.heap.push(h2, ng);
@@ -209,7 +209,7 @@ impl<'a> Plan<'a> {
         if w == u || !self.sq_step_ok(cx, search, g, v, w, h2) {
             return;
         }
-        let cos = dot(din, self.dir_of(v, w));
+        let cos = dot(din, self.world.dir_of(v, w));
         if cos < *COS_MAX_RUNNING {
             return;
         }
@@ -220,7 +220,7 @@ impl<'a> Plan<'a> {
             if !fits || !self.leaves_station(b, v, -1, g) {
                 return;
             }
-            if watch.next_after >= 0 && dot(self.dir_of(v, b), self.dir_of(b, watch.next_after as u32)) < *COS_MAX_STATION {
+            if watch.next_after >= 0 && dot(self.world.dir_of(v, b), self.world.dir_of(b, watch.next_after as u32)) < *COS_MAX_STATION {
                 return;
             }
         }
@@ -229,9 +229,9 @@ impl<'a> Plan<'a> {
             return;
         }
         let turn = clamp_acos(cos);
-        let ng = gc + c1 + turn * turn * TURN_COST_PER_RAD2 * self.cell_meters(v, w);
+        let ng = gc + c1 + turn * turn * TURN_COST_PER_RAD2 * self.world.cell_meters(v, w);
         if self.sq_improve(h2, ng, he as i32) {
-            search.heap.push(h2, ng + self.cell_meters(w, b));
+            search.heap.push(h2, ng + self.world.cell_meters(w, b));
         }
     }
 }

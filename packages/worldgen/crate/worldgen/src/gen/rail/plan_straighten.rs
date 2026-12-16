@@ -1,22 +1,19 @@
-//! Port of packages/generator/src/rail/plan-straighten.ts.
-//!
 //! A laid line straightened: detours skipped and the path pulled tight where the ground allows.
-//! The graph `g` the closures take is the caller's (planBuilt makes one per line, holding every
-//! line but its own), passed as `&mut PlanarRailGraphState`.
+//! The graph `g` the methods take is the caller's (planBuilt makes one per line, holding every
+//! line but its own).
 
 use crate::core::{AdministrativeTier, Settlement};
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_legs::COS_OWN_CELL;
-use crate::math::dot;
 use crate::gen::rail::rules::{COS_MAX_STATION, RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};
 use crate::gen::rail::search_types::REFUSED;
 use crate::gen::rail::step_ground::elevation_penalty_of;
 use crate::gen::rail_economics::stage1_grade_penalty;
 use crate::gen::rail_ground::GroundProfile;
 use crate::gen::voronoi_geom::find_nearest_cell;
+use crate::math::dot;
 use rustc_hash::FxHashSet;
-use std::marker::PhantomData;
 
 pub(crate) use super::plan_straighten_pull::all_distinct;
 
@@ -31,21 +28,32 @@ pub const RUN_ON_SHARED_SHARE: f64 = 0.6;
 /// What a step into a river's cell costs on top of the ground: a bridge, m.
 pub const RIVER_CELL_COST_M: f64 = 5_000.0;
 
-/// planStraighten's state: the square search's scratch (`sqG`, `sqPrev`, `sqStamp`, `sqGen.now`) and
-/// the drawn river of each cell.
+/// The square search's scratch (cost so far, half-edge before, stamp) and the drawn river of each cell.
 #[derive(Default)]
-pub struct PlanStraighten<'a> {
+pub struct PlanStraighten {
     pub sq_g: Vec<f64>,
     pub sq_prev: Vec<i32>,
     pub sq_stamp: Vec<u32>,
     pub sq_gen: u32,
     /// The drawn river each cell holds (-1: none).
     pub river_of_cell: Vec<i32>,
-    _p: PhantomData<&'a ()>,
 }
 
-/// `groundCostOf(p)`: cost on the ground of open line along a piece, m of level line (Infinity
-/// where too steep to climb in the open).
+/// The first track rule a straight piece breaks, at cell `.0` where it names one.
+enum PieceFault {
+    Gap,
+    OffLand(u32),
+    Steep(u32),
+    Crosses(u32),
+    Through(u32),
+    OntoTrack(u32),
+    OverItself,
+    Beside(u32),
+    NextToTown,
+}
+
+/// The cost on the ground of open line along a piece, m of level line (Infinity where too steep
+/// to climb in the open).
 pub fn ground_cost_of(p: &GroundProfile) -> f64 {
     let r = &RAILWAY_ENGINEERING_RULES;
     if p.sustained_grade > r.ruling_gradient {
@@ -56,11 +64,10 @@ pub fn ground_cost_of(p: &GroundProfile) -> f64 {
     }
 }
 
-/// `callLimit(x)` of pullTight / squareWatch.
+/// How near a line must pass `x`, km, before it has to call there.
 pub fn call_limit(water_port_ids: &fmg_js::JsSet<u32>, x: &Settlement) -> f64 {
     if x.administrative_tier == AdministrativeTier::Capital
-        || (x.population >= RULES.major_population
-            && (x.administrative_tier == AdministrativeTier::Provincial || water_port_ids.contains(&x.id)))
+        || (x.population >= RULES.major_population && (x.administrative_tier == AdministrativeTier::Provincial || water_port_ids.contains(&x.id)))
     {
         RULES.major_call_km
     } else {
@@ -69,229 +76,169 @@ pub fn call_limit(water_port_ids: &fmg_js::JsSet<u32>, x: &Settlement) -> f64 {
 }
 
 impl<'a> Plan<'a> {
-    /// `planStraighten(...)`: the square search's scratch and the rivers' cells.
+    /// The straighten part: the square search's scratch and the rivers' cells.
     pub fn plan_straighten(&mut self) {
         let state = self.args.state;
         let mesh = &state.mesh;
         let total = mesh.cell_neighbor_ids.len();
         let mut river_of_cell = vec![-1i32; mesh.cell_count as usize];
         for rv in &state.rivers {
-            let c = &rv.coordinates;
             let mut hint = 0usize;
-            let mut k = 0;
-            while k + 1 < c.len() {
-                hint = find_nearest_cell(mesh, c[k] as f64, c[k + 1] as f64, hint as f64);
+            for p in rv.coordinates.chunks_exact(2) {
+                hint = find_nearest_cell(mesh, p[0] as f64, p[1] as f64, hint as f64);
                 river_of_cell[hint] = rv.id as i32;
-                k += 2;
             }
         }
-        self.straighten = PlanStraighten {
-            sq_g: vec![0.0; total],
-            sq_prev: vec![0; total],
-            sq_stamp: vec![0; total],
-            sq_gen: 0,
-            river_of_cell,
-            _p: PhantomData,
-        };
+        self.straighten = PlanStraighten { sq_g: vec![0.0; total], sq_prev: vec![0; total], sq_stamp: vec![0; total], sq_gen: 0, river_of_cell };
     }
 
-    /// `pieceOk(cellsP, own, land, g)`.
-    pub fn piece_ok(&mut self, cells_p: &[u32], own: &FxHashSet<u32>, land: i32, g: &mut PlanarRailGraphState<'a>) -> bool {
+    /// The first rule the straight piece `cells_p` breaks on `g` (`own`: the line's other cells);
+    /// `town_rule`: a piece may not pass next to a settlement that is not a station.
+    fn piece_fault(&mut self, cells_p: &[u32], own: &FxHashSet<u32>, land: i32, g: &mut PlanarRailGraphState<'a>, town_rule: bool) -> Option<PieceFault> {
         let mesh = &self.args.state.mesh;
         for k in 1..cells_p.len() {
-            let u = cells_p[k - 1];
-            let v = cells_p[k];
-            let he = self.world.half_edge_of(u, v);
-            if he < 0 {
-                return false;
-            }
-            let he = he as u32;
+            let (u, v) = (cells_p[k - 1], cells_p[k]);
+            let Some(he) = self.world.half_edge_of(u, v) else { return Some(PieceFault::Gap) };
             if self.world.land_comp[v as usize] != land || self.world.he_metrics.ensure(he) != 1 {
-                return false;
+                return Some(PieceFault::OffLand(v));
             }
             if self.world.he_metrics.steep[he as usize] == 1 {
-                return false;
+                return Some(PieceFault::Steep(v));
             }
             if g.would_cross_existing(he, u, v) {
-                return false;
+                return Some(PieceFault::Crosses(v));
             }
-            if k < cells_p.len() - 1 {
-                if self.world.settlement_cells.contains(&v) {
-                    return false;
-                }
-                if g.has_node(v) {
-                    return false;
-                }
-                if own.contains(&v) {
-                    return false;
-                }
-                // No track within two cells of other track away from stations, and none next to a
-                // settlement that is not a station.
-                if g.rail_ring_dist[v as usize] <= 2 && g.station_ring[v as usize] != 1 {
-                    return false;
-                }
-                let s = mesh.cell_neighbor_offsets[v as usize] as usize;
-                let e = mesh.cell_neighbor_offsets[v as usize + 1] as usize;
-                for he2 in s..e {
-                    let nb = mesh.cell_neighbor_ids[he2];
-                    if self.world.settlement_cells.contains(&nb) && !self.through_running.station_cells_all.contains(&nb) {
-                        return false;
-                    }
-                }
+            if k == cells_p.len() - 1 {
+                continue;
+            }
+            if self.world.settlement_cells.contains(&v) {
+                return Some(PieceFault::Through(v));
+            }
+            if g.has_node(v) {
+                return Some(PieceFault::OntoTrack(v));
+            }
+            if own.contains(&v) {
+                return Some(PieceFault::OverItself);
+            }
+            // No track within two cells of other track away from stations, and none next to a
+            // settlement that is not a station.
+            if g.rail_ring_dist[v as usize] <= 2 && g.station_ring[v as usize] != 1 {
+                return Some(PieceFault::Beside(v));
+            }
+            let mut nbs = (mesh.cell_neighbor_offsets[v as usize]..mesh.cell_neighbor_offsets[v as usize + 1]).map(|he2| mesh.cell_neighbor_ids[he2 as usize]);
+            if town_rule && nbs.any(|nb| self.world.settlement_cells.contains(&nb) && !self.through_running.station_cells_all.contains(&nb)) {
+                return Some(PieceFault::NextToTown);
             }
         }
-        true
+        None
     }
 
-    /// `pieceWhy(...)`: which track rule a straight piece breaks first, for reports.
+    /// Whether the straight piece `cells_p` keeps every track rule on `g`.
+    pub fn piece_ok(&mut self, cells_p: &[u32], own: &FxHashSet<u32>, land: i32, g: &mut PlanarRailGraphState<'a>) -> bool {
+        self.piece_fault(cells_p, own, land, g, true).is_none()
+    }
+
+    /// Which track rule a straight piece breaks first, for reports.
     pub fn piece_why(&mut self, cells_p: &[u32], own: &FxHashSet<u32>, land: i32, g: &mut PlanarRailGraphState<'a>) -> String {
-        for k in 1..cells_p.len() {
-            let u = cells_p[k - 1];
-            let v = cells_p[k];
-            let he = self.world.half_edge_of(u, v);
-            let name = match self.world.settlement_by_cell.get(&v) {
-                Some(s) => s.name.clone(),
-                None => format!("cell {v}"),
-            };
-            if he < 0 {
-                return "a gap".to_string();
-            }
-            let he = he as u32;
-            if self.world.land_comp[v as usize] != land || self.world.he_metrics.ensure(he) != 1 {
-                return format!("off dry land at {name}");
-            }
-            if self.world.he_metrics.steep[he as usize] == 1 {
-                return format!("too steep at {name}");
-            }
-            if g.would_cross_existing(he, u, v) {
-                return format!("crosses track at {name}");
-            }
-            if k < cells_p.len() - 1 {
-                if self.world.settlement_cells.contains(&v) {
-                    return format!("through {name}");
-                }
-                if g.has_node(v) {
-                    return format!("onto other track at {name}");
-                }
-                if own.contains(&v) {
-                    return "over itself".to_string();
-                }
-                if g.rail_ring_dist[v as usize] <= 2 && g.station_ring[v as usize] != 1 {
-                    return format!("beside other track at {name}");
-                }
-            }
+        let fault = self.piece_fault(cells_p, own, land, g, false);
+        let name = |c: u32| self.world.settlement_by_cell.get(&c).map_or_else(|| format!("cell {c}"), |s| s.name.clone());
+        match fault {
+            Some(PieceFault::Gap) => "a gap".to_string(),
+            Some(PieceFault::OffLand(v)) => format!("off dry land at {}", name(v)),
+            Some(PieceFault::Steep(v)) => format!("too steep at {}", name(v)),
+            Some(PieceFault::Crosses(v)) => format!("crosses track at {}", name(v)),
+            Some(PieceFault::Through(v)) => format!("through {}", name(v)),
+            Some(PieceFault::OntoTrack(v)) => format!("onto other track at {}", name(v)),
+            Some(PieceFault::OverItself) => "over itself".to_string(),
+            Some(PieceFault::Beside(v)) => format!("beside other track at {}", name(v)),
+            Some(PieceFault::NextToTown) | None => "next to a town".to_string(),
         }
-        "next to a town".to_string()
     }
 
-    /// `leavesStation(st, nb, prev, g)`: whether a step from station cell `st` to `nb` may leave it.
+    /// Whether a step from station cell `st` to `nb` may leave it (`prev`: the cell before `st`, or -1).
     pub fn leaves_station(&self, st: u32, nb: u32, prev: i32, g: &PlanarRailGraphState<'a>) -> bool {
         let tracks = g.node_neighbors.get(&st);
         if let Some(tracks) = tracks {
             if tracks.contains(&nb) {
                 return false;
             }
-            let d = self.dir_of(st, nb);
-            for &t in tracks.iter() {
-                if dot(d, self.dir_of(st, t)) > *COS_OWN_CELL {
-                    return false;
-                }
+            let d = self.world.dir_of(st, nb);
+            if tracks.iter().any(|&t| dot(d, self.world.dir_of(st, t)) > *COS_OWN_CELL) {
+                return false;
             }
         }
         if prev >= 0 {
-            return dot(self.dir_of(prev as u32, st), self.dir_of(st, nb)) >= *COS_MAX_STATION;
+            return dot(self.world.dir_of(prev as u32, st), self.world.dir_of(st, nb)) >= *COS_MAX_STATION;
         }
-        if let Some(tracks) = tracks {
-            if !tracks.is_empty() {
-                return self.admit_in(g, st, nb) != REFUSED;
-            }
+        if tracks.is_some_and(|t| !t.is_empty()) {
+            return self.world.admit(g, st, nb) != REFUSED;
         }
         true
     }
 
-    /// `skipDetours(path, g)`: a line that doubles back at a station to call at a place on no other
-    /// line runs straight past instead, where a straight piece keeps every rule.
+    /// A line that doubles back at a station to call at a place on no other line runs straight
+    /// past instead, where a straight piece keeps every rule.
     pub fn skip_detours(&mut self, path: &[u32], g: &mut PlanarRailGraphState<'a>) -> Vec<u32> {
         let mut cur: Vec<u32> = path.to_vec();
         let land = self.world.land_comp[cur[0] as usize];
         for _guard in 0..16 {
             let segs = self.world.split_at_stations(&cur);
-            let mut changed = false;
-            let mut i = 0;
-            while i + 1 < segs.len() && !changed {
-                let ii = i;
-                i += 1;
-                let sa = &segs[ii];
-                let a = sa[0];
-                let b = sa[sa.len() - 1];
-                let sc = &segs[ii + 1];
-                let c = sc[sc.len() - 1];
-                if dot(self.dir_of(a, b), self.dir_of(b, c)) >= 0.0 {
-                    continue;
-                }
-                if g.has_node(b) {
-                    let mut mine: FxHashSet<u32> = cur.iter().copied().collect();
-                    mine.remove(&b);
-                    let mut seen: FxHashSet<u32> = FxHashSet::default();
-                    seen.insert(b);
-                    let mut stack = vec![b];
-                    let mut reaches = false;
-                    while !stack.is_empty() && !reaches {
-                        let u = stack.pop().unwrap();
-                        if let Some(nbs) = g.node_neighbors.get(&u) {
-                            for &w in nbs.iter() {
-                                if mine.contains(&w) {
-                                    reaches = true;
-                                }
-                                if seen.insert(w) {
-                                    stack.push(w);
-                                }
-                            }
-                        }
-                    }
-                    if !reaches {
-                        continue;
-                    }
-                }
-                let Some(r) = self.raster_line(a, c) else { continue };
-                if r.len() < 2 {
-                    continue;
-                }
-                let mut before: Vec<u32> = Vec::new();
-                for (k, sg) in segs[..ii].iter().enumerate() {
-                    before.extend_from_slice(if k == 0 { &sg[..] } else { &sg[1..] });
-                }
-                let mut after: Vec<u32> = Vec::new();
-                for sg in &segs[ii + 2..] {
-                    after.extend_from_slice(&sg[1..]);
-                }
-                let mut own: FxHashSet<u32> = before.iter().chain(after.iter()).copied().collect();
-                own.remove(&a);
-                own.remove(&c);
-                if !self.piece_ok(&r, &own, land, g) {
-                    continue;
-                }
-                let into_a = if before.len() >= 2 { before[before.len() - 2] as i32 } else { -1 };
-                let out_c = if !after.is_empty() { after[0] as i32 } else { -1 };
-                if !self.leaves_station(a, r[1], into_a, g) {
-                    continue;
-                }
-                if !self.leaves_station(c, r[r.len() - 2], out_c, g) {
-                    continue;
-                }
-                let mut next: Vec<u32> = if before.is_empty() { vec![a] } else { before.clone() };
-                next.extend_from_slice(&r[1..]);
-                next.extend_from_slice(&after);
-                if !all_distinct(&next) {
-                    continue;
-                }
-                cur = next;
-                changed = true;
-            }
-            if !changed {
-                break;
-            }
+            let Some(next) = (0..segs.len().saturating_sub(1)).find_map(|ii| self.skip_detour_at(&cur, &segs, ii, land, g)) else { break };
+            cur = next;
         }
         cur
     }
+
+    /// `cur` with the detour through the station between stretches `ii` and `ii + 1` skipped, if it can be.
+    fn skip_detour_at(&mut self, cur: &[u32], segs: &[Vec<u32>], ii: usize, land: i32, g: &mut PlanarRailGraphState<'a>) -> Option<Vec<u32>> {
+        let (a, b) = (segs[ii][0], segs[ii][segs[ii].len() - 1]);
+        let c = segs[ii + 1][segs[ii + 1].len() - 1];
+        if dot(self.world.dir_of(a, b), self.world.dir_of(b, c)) >= 0.0 {
+            return None;
+        }
+        if g.has_node(b) && !reaches_line(g, cur, b) {
+            return None;
+        }
+        let r = self.raster_line(a, c).filter(|r| r.len() >= 2)?;
+        let mut before: Vec<u32> = Vec::new();
+        for (k, sg) in segs[..ii].iter().enumerate() {
+            before.extend_from_slice(if k == 0 { &sg[..] } else { &sg[1..] });
+        }
+        let after: Vec<u32> = segs[ii + 2..].iter().flat_map(|sg| sg[1..].iter().copied()).collect();
+        let mut own: FxHashSet<u32> = before.iter().chain(after.iter()).copied().collect();
+        own.remove(&a);
+        own.remove(&c);
+        if !self.piece_ok(&r, &own, land, g) {
+            return None;
+        }
+        let into_a = if before.len() >= 2 { before[before.len() - 2] as i32 } else { -1 };
+        let out_c = after.first().map_or(-1, |&x| x as i32);
+        if !self.leaves_station(a, r[1], into_a, g) || !self.leaves_station(c, r[r.len() - 2], out_c, g) {
+            return None;
+        }
+        let mut next: Vec<u32> = if before.is_empty() { vec![a] } else { before };
+        next.extend_from_slice(&r[1..]);
+        next.extend_from_slice(&after);
+        all_distinct(&next).then_some(next)
+    }
+}
+
+/// Whether the track on `g` from station `b` reaches another cell of the line `cur`.
+fn reaches_line(g: &PlanarRailGraphState<'_>, cur: &[u32], b: u32) -> bool {
+    let mut mine: FxHashSet<u32> = cur.iter().copied().collect();
+    mine.remove(&b);
+    let mut seen: FxHashSet<u32> = FxHashSet::default();
+    seen.insert(b);
+    let mut stack = vec![b];
+    while let Some(u) = stack.pop() {
+        for &w in g.node_neighbors.get(&u).into_iter().flatten() {
+            if mine.contains(&w) {
+                return true;
+            }
+            if seen.insert(w) {
+                stack.push(w);
+            }
+        }
+    }
+    false
 }

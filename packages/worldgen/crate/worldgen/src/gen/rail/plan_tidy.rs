@@ -153,7 +153,7 @@ impl<'a> Plan<'a> {
             return None;
         }
         let rest: Vec<u32> = p0[..=j_at].to_vec();
-        let old_meters = self.path_meters(&p0[j_at..]);
+        let old_meters = self.world.path_meters(&p0[j_at..]);
         let land = self.world.land_comp[t_cell as usize];
         Some(Jog { t_cell, j_cell, li, fwd, p0, rest, old_meters, kind: line.kind, seat: line.seat, land })
     }
@@ -193,13 +193,13 @@ impl<'a> Plan<'a> {
             nb.keys().copied().filter(|&c| c != jog.t_cell && c != x.cell_id).map(|c| self.world.settlement_by_cell[&c].id).collect();
         let p = self.route_line_banded(&[t_s, x], &RouteLineOpts { clear: Some(&clear), ..Default::default() }).path?;
         // It calls nowhere on the way, and leaves X carrying straight on.
-        if self.path_meters(&p) > BRANCH_REATTACH_SHARE * jog.old_meters || p[1..p.len() - 1].iter().any(|c| self.world.settlement_cells.contains(c)) {
+        if self.world.path_meters(&p) > BRANCH_REATTACH_SHARE * jog.old_meters || p[1..p.len() - 1].iter().any(|c| self.world.settlement_cells.contains(c)) {
             return None;
         }
         let x_cell = p[p.len() - 1];
-        let out = self.dir_of(x_cell, p[p.len() - 2]);
+        let out = self.world.dir_of(x_cell, p[p.len() - 2]);
         let nbs = self.world.rail_graph.node_neighbors.get(&x_cell);
-        if !nbs.is_some_and(|nbs| nbs.iter().any(|&o| -dot(self.dir_of(x_cell, o), out) >= *COS_LINE_CARRY_ON)) {
+        if !nbs.is_some_and(|nbs| nbs.iter().any(|&o| -dot(self.world.dir_of(x_cell, o), out) >= *COS_LINE_CARRY_ON)) {
             return None;
         }
         // Nothing near the branch's two ends or X left far round by rail that was not before.
@@ -235,7 +235,7 @@ impl<'a> Plan<'a> {
         let to_cell = if found[0] == t_cell { found[found.len() - 1] } else { found[0] };
         let by_cell = &self.world.settlement_by_cell;
         let mb = MovedBranch { end_id: by_cell[&t_cell].id, from_id: by_cell[&jog.j_cell].id, to_id: by_cell[&to_cell].id };
-        self.report.report.moved_branches.get_or_insert_with(Vec::new).push(mb);
+        self.report.moved_branches.get_or_insert_with(Vec::new).push(mb);
         g.add_path(&found);
         g.station_axis.shift_remove(&t_cell);
         for &c in &found {
