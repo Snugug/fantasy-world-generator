@@ -9,7 +9,6 @@ use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, polyline_length, 
 use crate::gen::city::landmarks::{transit_precinct_radius_m, LANDMARK_STREET_MARGIN_M};
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::station_layout::{on_station_footprint, StationTrackRole, STATION_TRACK_DRAW_WIDTH_M};
-use fmg_js::math;
 
 /// `minZoomOf`.
 #[inline]
@@ -85,7 +84,7 @@ impl StreetNetworkState {
                     st.double_track_at.b
                 }
             };
-            let min_sin = math::sin(self.min_crossing_angle_rad);
+            let min_sin = libm::sin(self.min_crossing_angle_rad);
             let mut seen: FxHashSet<usize> = FxHashSet::default();
             let mut pending: Vec<(Pt, Pt, CityStreetTier, f64, bool, RailHit)> = Vec::new();
             for (ii, item) in self.raw_lines.iter().enumerate() {
@@ -119,8 +118,8 @@ impl StreetNetworkState {
                                         continue;
                                     }
                                     let branch = s[4] == 1.0;
-                                    let rl = math::hypot2(s[2] - s[0], s[3] - s[1]);
-                                    let sl = math::hypot2(q[0] - p[0], q[1] - p[1]);
+                                    let rl = libm::hypot(s[2] - s[0], s[3] - s[1]);
+                                    let sl = libm::hypot(q[0] - p[0], q[1] - p[1]);
                                     if rl < 1e-9 || sl < 1e-9 {
                                         continue;
                                     }
@@ -170,7 +169,7 @@ impl StreetNetworkState {
                     continue;
                 }
                 let r = r0 + item.width_m / 2.0 + LANDMARK_STREET_MARGIN_M + 0.25;
-                let inside = |p: Pt| -> bool { math::hypot2(p[0] - hub[0], p[1] - hub[1]) < r };
+                let inside = |p: Pt| -> bool { libm::hypot(p[0] - hub[0], p[1] - hub[1]) < r };
                 let mut touches = false;
                 let mut i = 0;
                 while i + 1 < item.pts.len() && !touches {
@@ -197,7 +196,7 @@ impl StreetNetworkState {
                     let dy = b[1] - a[1];
                     let aa = dx * dx + dy * dy;
                     let bb = 2.0 * ((a[0] - hub[0]) * dx + (a[1] - hub[1]) * dy);
-                    let cc = math::pow(a[0] - hub[0], 2.0) + math::pow(a[1] - hub[1], 2.0) - r * r;
+                    let cc = libm::pow(a[0] - hub[0], 2.0) + libm::pow(a[1] - hub[1], 2.0) - r * r;
                     let disc = bb * bb - 4.0 * aa * cc;
                     if aa < 1e-12 {
                         continue;

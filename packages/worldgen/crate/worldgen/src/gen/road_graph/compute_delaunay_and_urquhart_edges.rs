@@ -181,11 +181,11 @@ pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_
         adj_temp.entry(sb.id).or_default().push((sa, dist));
     }
 
-    fmg_js::sort::sort_by(&mut delaunay, by_dist);
-    fmg_js::sort::sort_by(&mut urquhart, by_dist);
+    delaunay.sort_by(|x, y| crate::ord(by_dist(x, y)));
+    urquhart.sort_by(|x, y| crate::ord(by_dist(x, y)));
 
     for (sid, list) in adj_temp.iter_mut() {
-        fmg_js::sort::sort_by(list, |x, y| or_num(x.1 - y.1, || x.0.id as f64 - y.0.id as f64));
+        list.sort_by(|x, y| crate::ord(or_num(x.1 - y.1, || x.0.id as f64 - y.0.id as f64)));
         neighbors_by_id.insert(*sid, list.iter().map(|e| e.0).collect());
     }
     SettlementProximityGraph { urquhart, delaunay, neighbors_by_id }

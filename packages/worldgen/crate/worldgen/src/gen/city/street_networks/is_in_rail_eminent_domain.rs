@@ -6,7 +6,6 @@ use crate::gen::architectural_styles::StreetNetworkPattern;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, point_in_poly, segment_intersection, Pt};
 use crate::gen::city::site_context::{CitySiteContext, RailStationMode};
 use crate::gen::city::style_profiles::CityStyleProfile;
-use fmg_js::math;
 use rustc_hash::FxHashMap;
 
 impl StreetNetworkState {
@@ -50,7 +49,7 @@ impl StreetNetworkState {
                 } else {
                     0.0
                 };
-                let d2 = math::pow(cx - (a[0] + u * ddx), 2.0) + math::pow(cy - (a[1] + u * ddy), 2.0);
+                let d2 = libm::pow(cx - (a[0] + u * ddx), 2.0) + libm::pow(cy - (a[1] + u * ddy), 2.0);
                 if d2 < min_d2 {
                     min_d2 = d2;
                 }
@@ -197,7 +196,7 @@ impl StreetNetworkState {
     /// `alleyCrossesRail`: whether an alley segment meets every rail piece within the corridor of it
     /// at 30° or more (or none).
     pub(crate) fn alley_crosses_rail(&self, a: Pt, b: Pt) -> bool {
-        let len = math::hypot2(b[0] - a[0], b[1] - a[1]);
+        let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
         if len < 1e-9 {
             return false;
         }
@@ -221,7 +220,7 @@ impl StreetNetworkState {
             if !near {
                 continue;
             }
-            let rl = math::hypot2(s[2] - s[0], s[3] - s[1]);
+            let rl = libm::hypot(s[2] - s[0], s[3] - s[1]);
             if rl < 1e-9 {
                 continue;
             }

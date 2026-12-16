@@ -2,7 +2,7 @@
 
 use super::get_blob_power::{clamp, is_boundary_open};
 use super::heightmap_generator::{AnchorEdge, HeightmapGenerator};
-use fmg_js::math::{exp, pow};
+use libm::{exp, pow};
 use fmg_js::{max, min};
 use rustc_hash::FxHashSet;
 

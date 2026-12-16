@@ -8,7 +8,6 @@ use crate::core::{
 use crate::gen::city::geom_helpers::regular_poly;
 use crate::gen::city::palimpsest::style_index_of;
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::math;
 
 fn is_covered(existing_centers: &[[f64; 3]], x: f64, y: f64, min_gap_m: f64) -> bool {
     for e in existing_centers {
@@ -82,7 +81,7 @@ pub fn append_arboreal_canopy_crowns(
             continue;
         }
         let [x0, y0, x1, y1] = lm.bounds_meters;
-        let crown_r = fmg_js::max(24.0, fmg_js::min(48.0, math::hypot2(x1 - x0, y1 - y0) * 0.58 + rng.range(4.0, 10.0)));
+        let crown_r = fmg_js::max(24.0, fmg_js::min(48.0, libm::hypot(x1 - x0, y1 - y0) * 0.58 + rng.range(4.0, 10.0)));
         let rot = rng.range(0.0, 1.0);
         ground_areas.push(plain_ground_area(
             next_id,

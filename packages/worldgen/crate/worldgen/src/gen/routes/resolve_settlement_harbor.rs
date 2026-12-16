@@ -56,7 +56,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
             Ranked { oc, edge, d }
         })
         .collect();
-    fmg_js::sort::sort_by(&mut ranked_adj, |a, b| a.d - b.d);
+    ranked_adj.sort_by(|a, b| crate::ord(a.d - b.d));
 
     let land_idx = landmass_index_of(state);
     let cos_lat = fmg_js::max(0.15, det_cos(settlement.lat * DEG_TO_RAD));
@@ -91,7 +91,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
     if !land_idx.empty {
         let mut max_search_deg = 0.05;
         for r in &ranked_adj {
-            let d_deg = fmg_js::math::hypot2(mesh.cell_lon[r.oc] as f64 - settlement.lon, mesh.cell_lat[r.oc] as f64 - settlement.lat);
+            let d_deg = libm::hypot(mesh.cell_lon[r.oc] as f64 - settlement.lon, mesh.cell_lat[r.oc] as f64 - settlement.lat);
             if d_deg > max_search_deg {
                 max_search_deg = d_deg;
             }
@@ -103,8 +103,8 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
             let mut chosen: Option<(Point2D, Vec<usize>, [f64; 2])> = None;
             'outer: for dist_m in dists_m {
                 for ang in angles {
-                    let ca = fmg_js::math::cos(ang);
-                    let sa = fmg_js::math::sin(ang);
+                    let ca = libm::cos(ang);
+                    let sa = libm::sin(ang);
                     let dx = nx * ca - ny * sa;
                     let dy = nx * sa + ny * ca;
                     let cand: Point2D = [fround(coast.pt[0] + dx * dist_m * meters_to_deg_lon), fround(coast.pt[1] + dy * dist_m * meters_to_deg_lat)];

@@ -67,7 +67,7 @@ impl<'a> Plan<'a> {
                     })
             })
             .collect();
-        fmg_js::sort::sort_by(&mut out, |a, b| larger_first(a, b));
+        out.sort_by(|a, b| crate::ord(larger_first(a, b)));
         out
     }
 
@@ -162,7 +162,7 @@ impl<'a> Plan<'a> {
         }
         // ---- Capitals that still lack rail, and bordering capitals still apart.
         let mut caps: Vec<&'a Settlement> = self.world.capitals.clone();
-        fmg_js::sort::sort_by(&mut caps, |a, b| larger_first(a, b));
+        caps.sort_by(|a, b| crate::ord(larger_first(a, b)));
         let empty: JsSet<u32> = JsSet::default();
         for cap in caps {
             let land = self.world.land_comp[cap.cell_id as usize];
@@ -205,7 +205,7 @@ impl<'a> Plan<'a> {
             })
             .filter(|&s| self.legs.lands.contains(&self.world.land_comp[s.cell_id as usize]))
             .collect();
-        fmg_js::sort::sort_by(&mut major_places, |a, b| larger_first(a, b));
+        major_places.sort_by(|a, b| crate::ord(larger_first(a, b)));
         self.branches.major_places = major_places;
         for rings_ok in [false, true] {
             self.crowding.rings_are_no_journey = rings_ok;
@@ -248,13 +248,13 @@ impl<'a> Plan<'a> {
                                 && self.world.dist(m, x) <= RULES.max_line_km * 1000.0
                         })
                         .collect();
-                    fmg_js::sort::sort_by(&mut v, |x, y| nearer(self.world.dist(m, x), self.world.dist(m, y), x, y));
+                    v.sort_by(|x, y| crate::ord(nearer(self.world.dist(m, x), self.world.dist(m, y), x, y)));
                     v
                 } else {
                     Vec::new()
                 };
                 let mut nearest: Vec<&'a Settlement> = on_land.clone();
-                fmg_js::sort::sort_by(&mut nearest, |x, y| nearer(self.world.dist(m, x), self.world.dist(m, y), x, y));
+                nearest.sort_by(|x, y| crate::ord(nearer(self.world.dist(m, x), self.world.dist(m, y), x, y)));
                 let mut nearest: Vec<&'a Settlement> = nearest.into_iter().filter(|&x| !small_ends.iter().any(|&s| std::ptr::eq(s, x))).collect();
                 nearest.truncate(RULES.join_tries as usize);
                 let tries: Vec<&'a Settlement> = small_ends.iter().chain(nearest.iter()).copied().filter(|&x| !banned(self, x)).collect();

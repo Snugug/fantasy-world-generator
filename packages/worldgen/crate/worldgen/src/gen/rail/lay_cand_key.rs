@@ -95,7 +95,7 @@ impl CandKey {
             }
             CandKey::Point { tag, n, lon, lat } => {
                 buf.push(tag as char);
-                let _ = write!(buf, "{n}:{}:{}", fmg_js::num::number_to_string(lon), fmg_js::num::number_to_string(lat));
+                let _ = write!(buf, "{n}:{}:{}", crate::num_str(lon), crate::num_str(lat));
             }
             CandKey::Gate { lo, hi, j } => {
                 let _ = write!(buf, "g{lo}_{hi}_{j}");

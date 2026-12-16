@@ -6,7 +6,6 @@ use crate::core::{encode_meter_polyline, CityWaterKind, CityWaterLine, Settlemen
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, ensure_closed_unique_ring, ensure_winding, regular_poly, Pt};
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::station_layout::on_station_footprint;
-use fmg_js::math;
 
 /// Sweeps a dry stone quay apron ribbon inland along a bank polyline.
 fn sweep_bank_quay_ribbon(pts: &[Pt], width_m: f64, inland_sign: f64) -> Option<Vec<Pt>> {
@@ -22,7 +21,7 @@ fn sweep_bank_quay_ribbon(pts: &[Pt], width_m: f64, inland_sign: f64) -> Option<
         let next = pts[(i + 1).min(n - 1)];
         let dx = next[0] - prev[0];
         let dy = next[1] - prev[1];
-        let l = math::hypot2(dx, dy).max(1.0);
+        let l = libm::hypot(dx, dy).max(1.0);
         let nx = (-dy / l) * inland_sign;
         let ny = (dx / l) * inland_sign;
         edge_a.push(cur);
@@ -74,7 +73,7 @@ pub(crate) fn emit_urban_river_embankments(
             };
 
             for (i, &p) in run.pts.iter().enumerate() {
-                let d_center = math::hypot2(p[0] - cx, p[1] - cy);
+                let d_center = libm::hypot(p[0] - cx, p[1] - cy);
                 let mb = run.mouth_blends.get(i).copied().unwrap_or(0.0);
                 let raw_hw = run.half_widths_m.get(i).copied().unwrap_or(run.half_width_m);
                 // Gate stone river quays/embankments on real channel width (`>= 24 m`) so narrow
@@ -87,14 +86,14 @@ pub(crate) fn emit_urban_river_embankments(
                 let next = run.pts[(i + 1).min(run.pts.len() - 1)];
                 let dx = next[0] - prev[0];
                 let dy = next[1] - prev[1];
-                let l = math::hypot2(dx, dy).max(1.0);
+                let l = libm::hypot(dx, dy).max(1.0);
                 let nx = (-dy / l) * sgn;
                 let ny = (dx / l) * sgn;
                 let hw = raw_hw;
                 let cand = [p[0] + nx * (hw + 2.5), p[1] + ny * (hw + 2.5)];
                 let clear_m = 12.0 + quay_w;
                 let seg_clear = |a: Pt, b: Pt| -> bool {
-                    let d = math::hypot2(b[0] - a[0], b[1] - a[1]);
+                    let d = libm::hypot(b[0] - a[0], b[1] - a[1]);
                     let steps = ((d / 12.0).ceil() as usize).clamp(1, 16);
                     for s in 1..=steps {
                         let t = s as f64 / steps as f64;
@@ -173,7 +172,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
             }
             let sx = (rv.coordinates[0] as f64 - part.settlement.lon) * m_per_deg_lon;
             let sy = (rv.coordinates[1] as f64 - part.settlement.lat) * m_per_deg_lat;
-            let d = math::hypot2(sx - part.cx, sy - part.cy);
+            let d = libm::hypot(sx - part.cx, sy - part.cy);
             if d <= max_peri_r
                 && !ctx.is_in_ocean_or_lake(sx, sy)
                 && ctx.is_on_allowed_bank(sx, sy)
@@ -193,7 +192,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
     let clear_r = sp.pool_radius_m + 14.0;
     if !spring_clear_of_wall_and_rail(part, ctx, sx, sy, clear_r) {
         // Realized jittered wall ring or rail sits too close: nudge cleanly outward or skip basin.
-        let src_ang = math::atan2(sy - part.cy, sx - part.cx);
+        let src_ang = libm::atan2(sy - part.cy, sx - part.cx);
         let mut relocated = None;
         for &dist in &[42.0_f64, 72.0, 108.0] {
             for &da in &[0.0_f64, 0.35, -0.35, 0.75, -0.75, std::f64::consts::PI] {
@@ -228,7 +227,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
         let px = (rv.coordinates[vi * 2] as f64 - part.settlement.lon) * m_per_deg_lon;
         let py = (rv.coordinates[vi * 2 + 1] as f64 - part.settlement.lat) * m_per_deg_lat;
         raw.push([px, py]);
-        if vi >= 1 && math::hypot2(px - part.cx, py - part.cy) > part.base_radius_m * 1.12 {
+        if vi >= 1 && libm::hypot(px - part.cx, py - part.cy) > part.base_radius_m * 1.12 {
             break;
         }
     }
@@ -242,7 +241,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
     for (seg_i, w) in raw.windows(2).enumerate() {
         let a = w[0];
         let b = w[1];
-        let len = math::hypot2(b[0] - a[0], b[1] - a[1]);
+        let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
         let steps = ((len / 26.0).ceil() as usize).clamp(1, 24);
         let nx = if len > 1.0 { -(b[1] - a[1]) / len } else { 0.0 };
         let ny = if len > 1.0 { (b[0] - a[0]) / len } else { 0.0 };
@@ -250,7 +249,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
         for s in 1..=steps {
             let t = s as f64 / steps as f64;
             let wave = if s < steps {
-                sgn * math::sin(t * std::f64::consts::PI) * fmg_js::min(11.0, len * 0.045)
+                sgn * libm::sin(t * std::f64::consts::PI) * fmg_js::min(11.0, len * 0.045)
             } else {
                 0.0
             };
@@ -275,7 +274,7 @@ pub(crate) fn emit_reserved_spring_sanctuary(
         for i in 0..dense.len() {
             let prev = dense[i.saturating_sub(1)];
             let next = dense[(i + 1).min(dense.len() - 1)];
-            let l = math::hypot2(next[0] - prev[0], next[1] - prev[1]).max(1.0);
+            let l = libm::hypot(next[0] - prev[0], next[1] - prev[1]).max(1.0);
             let nx = (-(next[1] - prev[1]) / l) * sgn;
             let ny = ((next[0] - prev[0]) / l) * sgn;
             bank.push([dense[i][0] + nx * 7.5, dense[i][1] + ny * 7.5]);

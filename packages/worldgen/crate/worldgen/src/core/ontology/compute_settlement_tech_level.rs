@@ -66,7 +66,7 @@ pub fn derive_subdivision_color_hex(polity_id: f64, tint_index: f64, tier: Subdi
     let shift = SUBDIVISION_TINT_SHIFTS_RGB[slot as usize];
     let amp = if tier == SubdivisionTier::Municipality { 0.75 } else { 1.0 };
     let to_byte = |v: f64| -> String {
-        let s = fmg_js::num::number_to_string_radix(fmg_js::round(fmg_js::max(0.04, fmg_js::min(0.98, v)) * 255.0), 16);
+        let s = format!("{:x}", fmg_js::round(fmg_js::max(0.04, fmg_js::min(0.98, v)) * 255.0) as u32);
         if s.len() < 2 {
             format!("0{s}")
         } else {

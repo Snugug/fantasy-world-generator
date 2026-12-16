@@ -8,7 +8,6 @@ use crate::gen::det_math::{det_atan2, det_cos};
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_economy::{rail_meters_over, RailLinks};
 use crate::gen::rail::rules::{RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};
-use fmg_js::num::{number_to_string, to_fixed};
 use std::f64::consts::PI;
 
 /// `planCrowding`'s part.
@@ -57,7 +56,7 @@ impl<'a> Plan<'a> {
                         d = 360.0 - d;
                     }
                     if d < RAILWAY_ENGINEERING_RULES.side_by_side_deg {
-                        self.corridor.neighbours_why = format!("two stretches out of {} {}° apart", me.name, to_fixed(d, 0));
+                        self.corridor.neighbours_why = format!("two stretches out of {} {d:.0}° apart", me.name);
                         return false;
                     }
                 }
@@ -93,7 +92,7 @@ impl<'a> Plan<'a> {
             let x_of = |lon: f64| ((lon - c_lon) * PI) / 180.0 * r * cos_lat;
             let y_of = |lat: f64| ((lat - c_lat) * PI) / 180.0 * r;
             let mut inside: Vec<u32> = station_ids.iter().copied().filter(|id| w.dist(w.settlement_by_id[id], c) <= radius).collect();
-            fmg_js::sort::v8_sort_copy(&mut inside, |a, b| a as f64 - b as f64);
+            inside.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
             let mut track = 0.0;
             let mut add_track_of = |seg: &[u32]| {
                 if seg.len() < 2 {
@@ -192,8 +191,8 @@ impl<'a> Plan<'a> {
             if track > RAIL_PLAN_RULES.density_limit * (mst + radius * fmg_js::max(2.0, tracks as f64)) + 1.0 {
                 let why = format!(
                     "{} km of track within {} km of {}",
-                    number_to_string(fmg_js::round(track / 1000.0)),
-                    number_to_string(RAIL_PLAN_RULES.density_km),
+                    crate::num_str(fmg_js::round(track / 1000.0)),
+                    crate::num_str(RAIL_PLAN_RULES.density_km),
                     c.name
                 );
                 self.corridor.neighbours_why = why;

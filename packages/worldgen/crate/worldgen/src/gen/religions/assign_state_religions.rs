@@ -197,7 +197,7 @@ pub fn assign_co_official_religions(state: &mut WorldState, religions: &[Religio
                 if v <= 0.0 {
                     continue;
                 }
-                let rid = fmg_js::num::string_to_number(&k) as u32;
+                let rid = crate::parse_num(&k) as u32;
                 *pop_by_rel.entry(rid).or_insert(0.0) += pop * v;
             }
         }

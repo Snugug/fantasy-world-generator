@@ -7,7 +7,7 @@ use super::station_layout::{
 };
 use crate::core::{platform_faces, station_building_size};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
-use fmg_js::math::{cos, hypot2, sin};
+use libm::{cos, hypot, sin};
 use fmg_js::max;
 
 /// `addSeg`'s `part`.
@@ -52,8 +52,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
 
     /// `addRingFootprint(ring, part, street)`: a rectangle as its long centre line with half its short side.
     fn add_ring_footprint(&mut self, ring: &[Pt], part: SegPart, street: SegStreet) {
-        let e01 = hypot2(ring[1][0] - ring[0][0], ring[1][1] - ring[0][1]);
-        let e12 = hypot2(ring[2][0] - ring[1][0], ring[2][1] - ring[1][1]);
+        let e01 = hypot(ring[1][0] - ring[0][0], ring[1][1] - ring[0][1]);
+        let e12 = hypot(ring[2][0] - ring[1][0], ring[2][1] - ring[1][1]);
         let mid = |p: Pt, q: Pt| -> Pt { [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0] };
         if e01 >= e12 {
             self.add_seg(mid(ring[0], ring[3]), mid(ring[1], ring[2]), e12 / 2.0, part, street);

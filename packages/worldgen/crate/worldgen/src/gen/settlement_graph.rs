@@ -2,7 +2,7 @@
 
 use super::det_geo::haversine_meters;
 use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
-use fmg_js::{sort, JsMap};
+use fmg_js::JsMap;
 
 /// `GraphEdge.medium`: `Route['medium'] | 'overland' | 'open-sea'`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,7 +195,7 @@ pub fn build_settlement_graph(state: &WorldState, include_transit: bool) -> Sett
                     best_cross_idx = j as i64;
                 }
             }
-            sort::sort_by(&mut same_land, |a, b| a.1 - b.1);
+            same_land.sort_by(|a, b| crate::ord(a.1 - b.1));
             same_land.truncate(2);
             for &(idx, km) in &same_land {
                 let base_cost = km * 4.5;

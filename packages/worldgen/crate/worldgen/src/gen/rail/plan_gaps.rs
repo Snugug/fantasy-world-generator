@@ -181,7 +181,7 @@ impl<'a> Plan<'a> {
         {
             let carry_cos = -det_cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0);
             let mut caps: Vec<&'a Settlement> = self.world.capitals.clone();
-            fmg_js::sort::sort_by(&mut caps, |a, b| a.id as f64 - b.id as f64);
+            caps.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
             for cap in caps {
                 if !self.world.stations.contains(&cap.id) {
                     continue;
@@ -200,14 +200,14 @@ impl<'a> Plan<'a> {
                             && self.world.land_comp[x.cell_id as usize] == land
                     })
                     .collect();
-                fmg_js::sort::sort_by(&mut seats, |a, b| {
+                seats.sort_by(|a, b| crate::ord({
                     let d = b.population - a.population;
                     if fmg_js::truthy(d) {
                         d
                     } else {
                         a.id as f64 - b.id as f64
                     }
-                });
+                }));
                 for seat in seats {
                     if self.args.no_home_seats.contains(&seat.id) {
                         continue;
@@ -230,14 +230,14 @@ impl<'a> Plan<'a> {
                                 && total(&self.world, x) <= rules.far_detour * straight
                         })
                         .collect();
-                    fmg_js::sort::sort_by(&mut options, |x, y| {
+                    options.sort_by(|x, y| crate::ord({
                         let d = total(&self.world, x) - total(&self.world, y);
                         if fmg_js::truthy(d) {
                             d
                         } else {
                             x.id as f64 - y.id as f64
                         }
-                    });
+                    }));
                     options.truncate(rules.join_tries as usize);
                     for st in options {
                         // Its own line: clear of the other stations.
@@ -322,14 +322,14 @@ impl<'a> Plan<'a> {
                             t.id != me.id && self.world.dist(me, t) < rules.far_km * 1000.0 && dot(ahead, self.dir_of(end_cell, t.cell_id)) >= cone_cos
                         })
                         .collect();
-                    fmg_js::sort::sort_by(&mut targets, |x, y| {
+                    targets.sort_by(|x, y| crate::ord({
                         let d = self.world.dist(me, x) - self.world.dist(me, y);
                         if fmg_js::truthy(d) {
                             d
                         } else {
                             x.id as f64 - y.id as f64
                         }
-                    });
+                    }));
                     let Some(&t) = targets.first() else { continue };
                     let key = pair_key_of(me.id, t.id);
                     if tried.contains(&key)
@@ -364,7 +364,7 @@ impl<'a> Plan<'a> {
                     // `[...runOnFirst].filter((k) => k.startsWith(`${me.id}>`)).sort()`: the keys as strings.
                     let mut keys: Vec<String> =
                         self.args.run_on_first.iter().filter(|k| k.0 == me.id).map(|k| format!("{}>{}", k.0, k.1)).collect();
-                    fmg_js::sort::sort_default_str(&mut keys);
+                    keys.sort();
                     for key in keys {
                         if self.args.late_banned.contains(&key) {
                             continue;

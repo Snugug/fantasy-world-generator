@@ -11,7 +11,6 @@ use crate::gen::rail::plan_paths::cell_meters;
 use crate::gen::rail::plan_world::PlanWorld;
 use crate::gen::rail::rules::{COS_MAX_RUNNING, COS_MAX_STATION, DEG_TO_RAD, RAILWAY_ENGINEERING_RULES};
 use crate::gen::rail::search_types::REFUSED;
-use fmg_js::num::number_to_string;
 
 /// `planLegSearch`'s part (no state of its own).
 #[derive(Default)]
@@ -257,11 +256,11 @@ impl<'a> Plan<'a> {
         if best_end < 0 {
             legs.leg_stats = format!(
                 "settled {}{}, starts {}, arrivals refused {}, closest {} km",
-                number_to_string(settled),
+                crate::num_str(settled),
                 if settled > max_states { " (cap)" } else { "" },
                 leg_starts,
                 arrivals_refused,
-                number_to_string(fmg_js::round(leg_closest / 750.0)),
+                crate::num_str(fmg_js::round(leg_closest / 750.0)),
             );
             return None;
         }

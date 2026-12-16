@@ -7,9 +7,7 @@ use crate::core::{River, Waterbody, WaterbodyKind, WorldState};
 use crate::gen::spline::Point2D;
 use crate::gen::terrain_ground::TerrainGround;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
-use fmg_js::math::{hypot2, pow};
-use fmg_js::sort::sort_by;
-use fmg_js::sort::v8_sort_copy;
+use libm::{hypot, pow};
 use fmg_js::{max, min};
 use rustc_hash::FxHashMap;
 
@@ -97,7 +95,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
             let nb = mesh.cell_neighbor_ids[i] as usize;
             if filled[nb] < h_c && get_shared_voronoi_edge(mesh, c, nb).is_some() {
                 let drop = h_c - filled[nb];
-                let d = max(1e-5, hypot2(mesh.cell_lon[nb] as f64 - lon_c, mesh.cell_lat[nb] as f64 - lat_c));
+                let d = max(1e-5, hypot(mesh.cell_lon[nb] as f64 - lon_c, mesh.cell_lat[nb] as f64 - lat_c));
                 let slope = drop / d;
                 if slope > best_slope {
                     best_slope = slope;
@@ -133,7 +131,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
     for (li, lake) in mb.lake_records.iter().enumerate() {
         drain_order.push(DrainItem::Lake { lake: li, key: lake.min_filled });
     }
-    sort_by(&mut drain_order, |a, b| b.key() - a.key());
+    drain_order.sort_by(|a, b| crate::ord(b.key() - a.key()));
     let mut lake_inflow = vec![0f64; mb.lake_records.len() + 1];
     let mut lake_trib_inflow = vec![0f64; mb.lake_records.len() + 1];
     for item in &drain_order {
@@ -334,7 +332,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
             sources.push(c);
         }
     }
-    v8_sort_copy(&mut sources, |a, b| filled[b] - filled[a]);
+    sources.sort_by(|&a, &b| crate::ord(filled[b] - filled[a]));
     let rivers: Vec<River> = state_rivers.iter().filter(|r| r.pinned).cloned().collect();
     let next_river_id = rivers.iter().fold(0.0, |m, r| max(m, r.id as f64)) as u32 + 1;
     HydrologyCellRunoff {

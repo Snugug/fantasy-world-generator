@@ -8,7 +8,6 @@ use crate::core::{
 use crate::gen::city::geom_helpers::{inset_poly, rect_poly, regular_poly, Pt};
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::{CityStyleProfile, WallShape};
-use fmg_js::math;
 use std::f64::consts::PI;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,7 +132,7 @@ pub fn build_wall_circuit_ring(ctx: &CitySiteContext, profile: &CityStyleProfile
         let steps = 14;
         for i in 0..=steps {
             let a = shore_ang + PI * 0.45 + (i as f64 / steps as f64) * PI * 1.1;
-            pts.push([cx + math::cos(a) * r * 0.92, cy + math::sin(a) * r * 0.92]);
+            pts.push([cx + libm::cos(a) * r * 0.92, cy + libm::sin(a) * r * 0.92]);
         }
         return clamp_wall_ring_to_dry_bank(ctx, pts);
     }

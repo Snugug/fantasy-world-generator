@@ -12,7 +12,6 @@ use crate::gen::city::landmarks::rail_station_building;
 use crate::gen::city::site_context::{CitySiteContext, RailStationMode};
 use crate::gen::city::station_layout::{on_station_street_block, STATION_TRACK_DRAW_WIDTH_M};
 use crate::gen::city::style_profiles::SubsurfaceFlavor;
-use fmg_js::math;
 
 impl StreetNetworkState {
     /// Part of `generateStreetNetwork`: `railAnchor`, `yardRoadLines`, `uniqueGates`,
@@ -36,8 +35,8 @@ impl StreetNetworkState {
         }
         // 5. Real Regional Highway Gate Avenues.
         for gate in &ctx.road_gate_entries {
-            let ux = math::cos(gate.angle_rad);
-            let uy = math::sin(gate.angle_rad);
+            let ux = libm::cos(gate.angle_rad);
+            let uy = libm::sin(gate.angle_rad);
             // Overlap outward across the urban hull handoff boundary while staying dry for a 0.0 px seamless handoff
             let mut overlap_m = 28.0;
             while overlap_m > 4.0 && !ctx.is_dry(gate.pos[0] + ux * overlap_m, gate.pos[1] + uy * overlap_m, 1.0) {
@@ -70,7 +69,7 @@ impl StreetNetworkState {
                     && ctx.is_dry(perim_pt[0], perim_pt[1], 0.5)
                 {
                     let mut pts = vec![outer_overlap_pt, gate.pos];
-                    if math::hypot2(perim_pt[0] - gate.pos[0], perim_pt[1] - gate.pos[1]) > 4.0 {
+                    if libm::hypot(perim_pt[0] - gate.pos[0], perim_pt[1] - gate.pos[1]) > 4.0 {
                         pts.push(perim_pt);
                     }
                     self.add_line(ctx, CityStreetTier::Arterial, pts, w, true, false, true);
@@ -116,7 +115,7 @@ impl StreetNetworkState {
                 Some((pt, _)) if !Self::segment_crosses_ocean_or_lake(ctx, gate.pos, pt) => {
                     // Terminate EXACTLY on the receiving ring/arterial centerline
                     self.add_line(ctx, CityStreetTier::Arterial, vec![outer_overlap_pt, gate.pos, pt], w, true, false, true);
-                    self.radial_arterial_rays.push((gate.angle_rad, math::hypot2(gate.pos[0] - cx, gate.pos[1] - cy)));
+                    self.radial_arterial_rays.push((gate.angle_rad, libm::hypot(gate.pos[0] - cx, gate.pos[1] - cy)));
                 }
                 _ => {
                     // No direct inward ray intersection: join nearest main arterial
@@ -215,7 +214,7 @@ impl StreetNetworkState {
         // Deduplicate nearby gate points
         let mut unique_gates: Vec<GatePoint> = Vec::new();
         for g in &self.gate_points {
-            if !unique_gates.iter().any(|u| math::hypot2(u.pos[0] - g.pos[0], u.pos[1] - g.pos[1]) < 40.0) {
+            if !unique_gates.iter().any(|u| libm::hypot(u.pos[0] - g.pos[0], u.pos[1] - g.pos[1]) < 40.0) {
                 unique_gates.push(*g);
             }
         }
@@ -236,7 +235,7 @@ impl StreetNetworkState {
         bridge: bool,
         rails: &[RailHit],
     ) {
-        let span = math::hypot2(to[0] - from[0], to[1] - from[1]);
+        let span = libm::hypot(to[0] - from[0], to[1] - from[1]);
         if span < 1e-6 {
             return;
         }

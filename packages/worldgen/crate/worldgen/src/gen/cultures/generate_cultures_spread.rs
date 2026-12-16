@@ -167,7 +167,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
         let mut top_cid = base_cid as f64;
         let mut top_share = -1.0;
         for (k, &v) in normalized.iter() {
-            let cid = fmg_js::num::string_to_number(&k);
+            let cid = crate::parse_num(&k);
             if v > top_share || (v == top_share && cid < top_cid) {
                 top_share = v;
                 top_cid = cid;

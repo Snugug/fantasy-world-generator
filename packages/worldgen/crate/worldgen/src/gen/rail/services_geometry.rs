@@ -4,7 +4,6 @@
 
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::det_cos;
-use fmg_js::math;
 use std::f64::consts::PI;
 
 /// `coords[i]` as JS reads it (`undefined` -> NaN past either end).
@@ -20,8 +19,8 @@ fn at_or_nan(coords: &[f32], i: i64) -> f64 {
 pub fn leaving_direction(coords: &[f32], lon: f64, lat: f64, km: f64) -> [f64; 2] {
     // `coords.length / 2`: coordinate arrays hold whole points.
     let n = (coords.len() / 2) as i64;
-    let d0 = math::pow(at_or_nan(coords, 0) - lon, 2.0) + math::pow(at_or_nan(coords, 1) - lat, 2.0);
-    let d1 = math::pow(at_or_nan(coords, 2 * n - 2) - lon, 2.0) + math::pow(at_or_nan(coords, 2 * n - 1) - lat, 2.0);
+    let d0 = libm::pow(at_or_nan(coords, 0) - lon, 2.0) + libm::pow(at_or_nan(coords, 1) - lat, 2.0);
+    let d1 = libm::pow(at_or_nan(coords, 2 * n - 2) - lon, 2.0) + libm::pow(at_or_nan(coords, 2 * n - 1) - lat, 2.0);
     let fwd = d0 <= d1;
     let at = |k: i64| -> [f64; 2] {
         let i = if fwd { k } else { n - 1 - k };
@@ -35,11 +34,11 @@ pub fn leaving_direction(coords: &[f32], lon: f64, lat: f64, km: f64) -> [f64; 2
         let [x, y] = at(k);
         dx = (x - lon0) * cos;
         dy = y - lat0;
-        if math::hypot2(dx, dy) * 111.0 >= km {
+        if libm::hypot(dx, dy) * 111.0 >= km {
             break;
         }
     }
-    let h = math::hypot2(dx, dy);
+    let h = libm::hypot(dx, dy);
     let len = if fmg_js::truthy(h) { h } else { 1.0 };
     [dx / len, dy / len]
 }

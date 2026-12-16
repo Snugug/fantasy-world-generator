@@ -65,7 +65,7 @@ pub fn run_road_economy(
     river_threshold: f64,
 ) -> RoadEconomyResult {
     let mut settlements: Vec<&Settlement> = state.settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut settlements, |a, b| a.id as f64 - b.id as f64);
+    settlements.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
     let settlement_ids: Vec<u32> = settlements.iter().map(|s| s.id).collect();
     let hinterland = compute_hinterland_scores(state);
     let base = compute_base_populations(state, &hinterland);

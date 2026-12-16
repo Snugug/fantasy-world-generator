@@ -3,7 +3,7 @@
 
 use super::rendered_dry_land_index::get_rendered_dry_land_index;
 use crate::core::WorldState;
-use fmg_js::{fround, math};
+use fmg_js::fround;
 
 /// True iff `(lon, lat)` lies inside `landmass_polygons`, outside all lakes, and outside all river
 /// `water_polygons` (keeping non-gravel-bar alluvial/delta islands buildable).
@@ -30,7 +30,7 @@ pub fn near_any_waterfall(
             continue;
         }
         let dx = (lon - wf.lon) * m_per_deg_lon;
-        if dx.abs() < r_m && math::hypot2(dx, dy) < r_m {
+        if dx.abs() < r_m && libm::hypot(dx, dy) < r_m {
             return true;
         }
     }
@@ -48,7 +48,7 @@ pub fn bisect_inland_from_shore(
     m_per_deg_lon: f64,
     m_per_deg_lat: f64,
 ) -> Option<[f64; 2]> {
-    let span_m = math::hypot2((target[0] - cx) * m_per_deg_lon, (target[1] - cy) * m_per_deg_lat);
+    let span_m = libm::hypot((target[0] - cx) * m_per_deg_lon, (target[1] - cy) * m_per_deg_lat);
     if span_m < 10.0 {
         return None;
     }

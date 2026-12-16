@@ -11,7 +11,6 @@ use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::plan::RailReports;
 use crate::gen::road_graph::{compute_dry_land_components, river_threshold_for};
 use fmg_js::collections::js_map;
-use fmg_js::sort::{sort_by, v8_sort_copy};
 use fmg_js::{JsMap, JsSet};
 use rustc_hash::FxHashMap;
 
@@ -83,7 +82,7 @@ pub fn upgrade_station_feeders(state: &WorldState, routes: &mut [Route], reports
             }
         }
     }
-    v8_sort_copy(&mut steps, |x, y| x - y);
+    steps.sort_by(|&x, &y| crate::ord(x - y));
     let perimeter = if !steps.is_empty() { 7.0 * 1.15 * steps[steps.len() >> 1] } else { 0.0 };
     let mut cart_adj: FxHashMap<u32, Vec<CartEdge>> = FxHashMap::default();
     let add_to_cart = |cart_adj: &mut FxHashMap<u32, Vec<CartEdge>>, r: &Route| {
@@ -286,14 +285,14 @@ pub fn upgrade_station_feeders(state: &WorldState, routes: &mut [Route], reports
         candidates.push((ri, tonnes));
     }
     // Busiest first, while they fit the road network's rules and the budget.
-    sort_by(&mut candidates, |x, y| {
+    candidates.sort_by(|x, y| crate::ord({
         let d = y.1 - x.1;
         if fmg_js::truthy(d) {
             d
         } else {
             routes[x.0].id as f64 - routes[y.0].id as f64
         }
-    });
+    }));
     for &(ri, _) in &candidates {
         let km = route_km(&routes[ri]);
         if km > feeder_budget || !feeder_fits(&cart_adj, routes, &routes[ri]) {
@@ -415,18 +414,18 @@ pub fn pave_for_rail(state: &WorldState, routes: &mut [Route]) {
         .collect();
     {
         let routes_ro: &[Route] = routes;
-        v8_sort_copy(&mut candidates, |x, y| {
+        candidates.sort_by(|&x, &y| crate::ord('c: {
             let (rx, ry) = (&routes_ro[x], &routes_ro[y]);
             let d = rank(ry) - rank(rx);
             if fmg_js::truthy(d) {
-                return d;
+                break 'c d;
             }
             let d = busy(ry) - busy(rx);
             if fmg_js::truthy(d) {
-                return d;
+                break 'c d;
             }
             rx.id as f64 - ry.id as f64
-        });
+        }));
     }
     for ri in candidates {
         let l = land[routes[ri].cell_path[0] as usize];

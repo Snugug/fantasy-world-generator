@@ -85,7 +85,7 @@ fn rail_economy_graph(state: &WorldState, routes: &[Route]) -> (TransportGraph, 
         m / 1000.0
     };
     let mut settlements: Vec<&crate::core::Settlement> = state.settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut settlements, |x, y| x.id as f64 - y.id as f64);
+    settlements.sort_by(|x, y| crate::ord(x.id as f64 - y.id as f64));
     // `nodeOfCell`: only looked up and counted.
     let mut node_of_cell: FxHashMap<u32, usize> = FxHashMap::default();
     let mut node_at = |cell: u32| -> usize {
@@ -150,7 +150,7 @@ fn rail_economy_graph(state: &WorldState, routes: &[Route]) -> (TransportGraph, 
 /// The rest of `build_rail_economy`, on the graph read off the routes.
 fn rail_economy_on(state: &WorldState, graph: TransportGraph, neighbour_pairs: &[[u32; 2]]) -> RailEconomy {
     let mut settlements: Vec<&crate::core::Settlement> = state.settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut settlements, |x, y| x.id as f64 - y.id as f64);
+    settlements.sort_by(|x, y| crate::ord(x.id as f64 - y.id as f64));
     let ids: Vec<u32> = settlements.iter().map(|s| s.id).collect();
     let index: FxHashMap<u32, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
     let mut paths = TransportPaths::new(&graph);

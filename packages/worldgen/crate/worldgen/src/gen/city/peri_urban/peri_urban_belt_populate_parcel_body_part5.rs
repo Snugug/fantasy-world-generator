@@ -9,7 +9,6 @@ use crate::gen::city::cadastral_fields::{
     bisect_convex_poly, inset_convex_poly, point_in_poly, polygon_stats, slice_convex_poly_into_strips,
 };
 use crate::gen::city::geom_helpers::regular_poly;
-use fmg_js::math;
 
 impl PeriUrbanBelt<'_, '_> {
     fn push_canal(&mut self, body: &ParcelBody, max_half_span: f64, width_meters: f64) {
@@ -31,7 +30,7 @@ impl PeriUrbanBelt<'_, '_> {
             };
             let rx = s[0] + dx * t;
             let ry = s[1] + dy * t;
-            let d = math::hypot2(stats.cx - rx, stats.cy - ry);
+            let d = libm::hypot(stats.cx - rx, stats.cy - ry);
             if d <= max_half_span * 1.45 && best_pt.is_none_or(|(bd, _)| d < bd) {
                 best_pt = Some((d, [rx, ry]));
             }
@@ -197,8 +196,8 @@ impl PeriUrbanBelt<'_, '_> {
             if self.rng.next() < 0.24 {
                 if let Some(spot) = body.pick_interior_corner(16.0) {
                     self.push_peri_building(spot[0], spot[1], 17.0, 10.5, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 1);
-                    let cot_x = spot[0] + math::cos(cell_ang) * 16.0;
-                    let cot_y = spot[1] + math::sin(cell_ang) * 16.0;
+                    let cot_x = spot[0] + libm::cos(cell_ang) * 16.0;
+                    let cot_y = spot[1] + libm::sin(cell_ang) * 16.0;
                     if point_in_poly(cot_x, cot_y, poly) {
                         self.push_peri_building(cot_x, cot_y, 11.0, 8.5, cell_ang, CityBuildingKind::Residential, PeriShape::Rect, 1, 0);
                     }

@@ -151,7 +151,7 @@ fn far_round_pairs(
     }
     let mut out: JsSet<String> = js_set();
     let mut froms: Vec<i32> = tracks.keys().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut froms, |a, b| a as f64 - b as f64);
+    froms.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
     if within.is_none() && froms.len() >= 32 {
         let per_station = super::drawn_far_round_par::evaluate_far_round_stations(
             state, &by_id, &tracks, &all, rail, &turns_at, &froms, limits, carry_cos, r_m,
@@ -202,7 +202,7 @@ pub fn drawn_stop_short_ends(
         .filter(|(_, v)| v.len() == 1)
         .map(|(&k, v)| (k, v[0]))
         .collect();
-    fmg_js::sort::sort_by(&mut entries, |p, q| p.0 as f64 - q.0 as f64);
+    entries.sort_by(|p, q| crate::ord(p.0 as f64 - q.0 as f64));
     let no_links: Vec<(i32, f64)> = Vec::new();
     let eval_end = |&(id, ri): &(i32, usize)| -> Vec<(i32, i32)> {
         let me = settlement_of(state, &by_id, id as i64);

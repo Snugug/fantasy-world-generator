@@ -89,7 +89,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         let mut best_edge_dist = f64::INFINITY;
         for &oc in &adj_oceans {
             let Some(edge) = get_shared_voronoi_edge(mesh, mouth_cell, oc) else { continue };
-            let d = fmg_js::math::hypot2(edge.midpoint[0] - mouth_lon, edge.midpoint[1] - mouth_lat);
+            let d = libm::hypot(edge.midpoint[0] - mouth_lon, edge.midpoint[1] - mouth_lat);
             if d < best_edge_dist {
                 best_edge_dist = d;
                 best_mouth_oc = oc;
@@ -126,7 +126,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
                         let mut best_d = f64::INFINITY;
                         for &oc in &cadj {
                             if let Some(edge) = get_shared_voronoi_edge(mesh, cand_mc, oc) {
-                                let d = fmg_js::math::hypot2(edge.midpoint[0] - c(fo * 2), edge.midpoint[1] - c(fo * 2 + 1));
+                                let d = libm::hypot(edge.midpoint[0] - c(fo * 2), edge.midpoint[1] - c(fo * 2 + 1));
                                 if d < best_d {
                                     best_d = d;
                                     cand_oc = oc;
@@ -159,7 +159,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         let cos_lat = fmg_js::max(0.15, det_cos(end_lat * DEG_TO_RAD));
         let t_dx = (c(tan_end * 2) - c(tan_start * 2)) * cos_lat;
         let t_dy = c(tan_end * 2 + 1) - c(tan_start * 2 + 1);
-        let t_len = fmg_js::math::hypot2(t_dx, t_dy);
+        let t_len = libm::hypot(t_dx, t_dy);
         if t_len < 1e-9 {
             return None;
         }

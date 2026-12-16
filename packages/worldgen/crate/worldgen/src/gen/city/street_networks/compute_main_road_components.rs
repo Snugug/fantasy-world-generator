@@ -143,7 +143,7 @@ impl StreetNetworkState {
             entry.1 += len;
         }
         let mut sorted: Vec<(Vec<usize>, f64)> = by_root.into_values().collect();
-        fmg_js::sort::sort_by(&mut sorted, |a, b| b.1 - a.1);
+        sorted.sort_by(|a, b| crate::ord(b.1 - a.1));
         let primary_component = sorted.first().map(|c| c.0.clone()).unwrap_or_default();
         let components: Vec<Vec<usize>> = sorted.into_iter().map(|c| c.0).collect();
         self.cached_main_comp_raw_len = Some(self.raw_lines.len());

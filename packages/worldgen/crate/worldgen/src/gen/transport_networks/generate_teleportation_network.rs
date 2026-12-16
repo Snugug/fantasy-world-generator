@@ -6,7 +6,6 @@ use super::compute_city_metrics::{
 };
 use crate::core::{AdministrativeTier, Route, RouteMedium, RouteTraffic, Settlement, WorldState};
 use fmg_js::jsb::Uint32Array;
-use fmg_js::sort::sort_by;
 
 pub(super) fn new_transport_route(
     id: u32,
@@ -61,14 +60,14 @@ pub(super) fn generate_teleportation_network(state: &WorldState, routes: &mut Ve
             .copied()
             .filter(|s| skyport_connected_set.contains(&(s.id as i32)) || rail_connected_set.contains(&(s.id as i32)))
             .collect();
-        sort_by(&mut skyport_ranked, |a, b| {
+        skyport_ranked.sort_by(|a, b| crate::ord({
             let d = city_metrics[&b.id].mass - city_metrics[&a.id].mass;
             if fmg_js::truthy(d) {
                 d
             } else {
                 a.id as f64 - b.id as f64
             }
-        });
+        }));
         for s in skyport_ranked.iter().copied().chain(ordered_settlements.iter().copied()) {
             if arcane_seats.len() >= want {
                 break;

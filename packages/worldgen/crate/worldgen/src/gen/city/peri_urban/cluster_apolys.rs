@@ -66,7 +66,7 @@ impl PeriUrbanBelt<'_, '_> {
                     }
                 }
             }
-            fmg_js::sort::v8_sort_copy(&mut candidates, |a, b| b.1 - a.1);
+            candidates.sort_by(|&a, &b| crate::ord(b.1 - a.1));
             let mut k = 0;
             while k < candidates.len() && count < max_cells {
                 let idx = candidates[k].0;

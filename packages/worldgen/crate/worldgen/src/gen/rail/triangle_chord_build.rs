@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 use crate::core::{Route, RouteMedium, RouteTraffic};
 use crate::gen::det_math::det_atan2;
 use fmg_js::jsb::{Float32Array, Uint32Array};
-use fmg_js::math::hypot2;
+use libm::hypot;
 use fmg_js::{max, min, truthy};
 
 /// `JUNCTION_TRIANGLE_RULES`.
@@ -103,7 +103,7 @@ pub(super) fn heading(leg: &Leg, d: f64) -> f64 {
 
 /// `Math.hypot(..) || 1`.
 pub(super) fn len_or_1(x: f64, y: f64) -> f64 {
-    let l = hypot2(x, y);
+    let l = hypot(x, y);
     if truthy(l) {
         l
     } else {
@@ -192,7 +192,7 @@ pub(super) fn build_chord_route(
         }
         tunnel_spans.push([(offset_b + k_lo.max(kb_i) - kb_i) as u32, (offset_b + k_hi - kb_i) as u32]);
     }
-    fmg_js::sort::v8_sort_copy(&mut tunnel_spans, |x, y| x[0] as f64 - y[0] as f64);
+    tunnel_spans.sort_by(|&x, &y| crate::ord(x[0] as f64 - y[0] as f64));
     let ra = rail_routes[a.route];
     let rb = rail_routes[b.route];
     let mut cell_path: Vec<u32> = Vec::with_capacity(ra.cell_path.len() + rb.cell_path.len());

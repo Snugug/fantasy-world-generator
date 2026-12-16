@@ -4,7 +4,6 @@ use super::base_radius_m::LandmarkItem;
 use super::build_landmark_parts::build_landmark_parts;
 use super::place_city_landmarks_args::PlaceCityLandmarks;
 use crate::core::{compute_quantized_bounds_meters, resolve_institution_label, CityLandmarkFeature, InstitutionKind};
-use fmg_js::math;
 
 impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
     /// Part of `placeCityLandmarksParts`: `parts`, `minX`, `minY`, `maxX`, `maxY`, `localizedLabel` and what goes with them.
@@ -14,8 +13,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
         let building = ctx.station.as_ref().and_then(|st| st.building.as_ref());
         if let (InstitutionKind::RailStation, Some(b)) = (it.item.kind, building) {
             // Reserve the building and its forecourt (circles along each, half its depth across).
-            let ux = math::cos(it.angle);
-            let uy = math::sin(it.angle);
+            let ux = libm::cos(it.angle);
+            let uy = libm::sin(it.angle);
             let nx = -uy;
             let ny = ux;
             for (off, depth) in [(0.0, b.depth_m), (b.depth_m / 2.0 + b.forecourt_depth_m / 2.0, b.forecourt_depth_m)] {

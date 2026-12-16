@@ -111,18 +111,18 @@ pub fn enforce_polity_culture_majority(
                 }
                 0
             };
-            fmg_js::sort::v8_sort_copy(&mut flippable, |a, b| {
+            flippable.sort_by(|&a, &b| crate::ord('c: {
                 let ra = is_refugium(a);
                 let rb = is_refugium(b);
                 if ra != rb {
-                    return (ra - rb) as f64;
+                    break 'c (ra - rb) as f64;
                 }
                 if best_cost[a] != best_cost[b] {
                     best_cost[a] - best_cost[b]
                 } else {
                     a as f64 - b as f64
                 }
-            });
+            }));
             // `targetCount - domCount` is positive here: domCount <= total/2 < floor(total*0.54)+1.
             let to_flip = min(flippable.len() as f64, target_count as f64 - dom_count as f64) as usize;
             for &cell in &flippable[..to_flip] {

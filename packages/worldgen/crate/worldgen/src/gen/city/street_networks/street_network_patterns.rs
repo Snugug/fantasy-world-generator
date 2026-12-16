@@ -9,7 +9,6 @@ use crate::gen::architectural_styles::StreetNetworkPattern;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::CityStyleProfile;
-use fmg_js::math;
 
 impl StreetNetworkState {
     pub(crate) fn emit_street_pattern(&mut self, ctx: &CitySiteContext, profile: &CityStyleProfile, rng: &mut Prng) {
@@ -45,7 +44,7 @@ impl StreetNetworkState {
                 let a = m.arm_targets[k].unwrap_or(m.nom_angles[k]);
                 self.add_spoke(ctx, a, inner_sq, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
                 self.gate_points.push(GatePoint {
-                    pos: [cx + math::cos(a) * outer_ring_r, cy + math::sin(a) * outer_ring_r],
+                    pos: [cx + libm::cos(a) * outer_ring_r, cy + libm::sin(a) * outer_ring_r],
                     angle_rad: a,
                 });
             }
@@ -81,7 +80,7 @@ impl StreetNetworkState {
             for i in 0..hub_count {
                 let a = primary_axis_rad + (i as f64 / hub_count as f64) * PI * 2.0 + rng.range(-0.16, 0.16);
                 let d = base_radius_m * rng.range(0.46, 0.72);
-                let hp: Pt = [cx + math::cos(a) * d, cy + math::sin(a) * d];
+                let hp: Pt = [cx + libm::cos(a) * d, cy + libm::sin(a) * d];
                 hubs.push(hp);
                 self.add_spoke(ctx, a, inner_ring_r, d, T::Causeway, profile.arterial_width_m, 0.0, true);
             }
@@ -95,8 +94,8 @@ impl StreetNetworkState {
                 None => primary_axis_rad,
             };
             let span = base_radius_m * 0.80;
-            let ux = math::cos(shore_angle);
-            let uy = math::sin(shore_angle);
+            let ux = libm::cos(shore_angle);
+            let uy = libm::sin(shore_angle);
             let nx = -uy;
             let ny = ux;
             self.add_arc_ring(ctx, inner_ring_r, 20.0, T::Arterial, profile.arterial_width_m, 0.02);
@@ -108,7 +107,7 @@ impl StreetNetworkState {
                 for si in -4..=4 {
                     let sf = si as f64;
                     let along = (sf / 4.0) * span * fmg_js::max(0.5, 1.0 - offset.abs() / (base_radius_m * 1.4));
-                    let arc_bend = math::sin((sf / 4.0) * PI) * 14.0;
+                    let arc_bend = libm::sin((sf / 4.0) * PI) * 14.0;
                     pts.push([cx + ux * along + nx * (offset + arc_bend), cy + uy * along + ny * (offset + arc_bend)]);
                 }
                 let (tier, w) = if r == 0.0 { (T::Arterial, profile.arterial_width_m) } else { (T::Secondary, profile.secondary_width_m) };
@@ -141,8 +140,8 @@ impl StreetNetworkState {
             self.add_spoke(ctx, primary_axis_rad, inner_ring_r, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
             self.add_spoke(ctx, primary_axis_rad + PI, inner_ring_r, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
         } else if pattern == P::TerracedContour {
-            let c_cos = math::cos(contour_angle_rad);
-            let c_sin = math::sin(contour_angle_rad);
+            let c_cos = libm::cos(contour_angle_rad);
+            let c_sin = libm::sin(contour_angle_rad);
             let band_cnt: i32 = if is_village { 2 } else if scale_band == SettlementScaleBand::Town { 3 } else { 5 };
             self.add_arc_ring(ctx, inner_ring_r, 20.0, T::Arterial, profile.arterial_width_m, 0.02);
             for b in -band_cnt..=band_cnt {
@@ -155,7 +154,7 @@ impl StreetNetworkState {
                 for si in -3..=3 {
                     let t = si as f64 / 3.0;
                     let along = t * chord;
-                    let curve = math::sin(t * PI * 0.8) * 14.0;
+                    let curve = libm::sin(t * PI * 0.8) * 14.0;
                     pts.push([cx + along * c_cos - (off + curve) * c_sin, cy + along * c_sin + (off + curve) * c_cos]);
                 }
                 let (tier, w) = if b == 0 { (T::Arterial, profile.arterial_width_m) } else { (T::Secondary, profile.secondary_width_m) };
@@ -172,7 +171,7 @@ impl StreetNetworkState {
                 self.add_line(
                     ctx,
                     T::Subterranean,
-                    vec![center, [cx + math::cos(ang) * outer_ring_r, cy + math::sin(ang) * outer_ring_r]],
+                    vec![center, [cx + libm::cos(ang) * outer_ring_r, cy + libm::sin(ang) * outer_ring_r]],
                     profile.arterial_width_m * 0.9,
                     false,
                     true,
@@ -210,8 +209,8 @@ impl StreetNetworkState {
             for i in 0..peaks {
                 let a = primary_axis_rad + (i as f64 / peaks as f64) * PI * 2.0;
                 let d = base_radius_m * (0.42 + (i % 2) as f64 * 0.26);
-                let start_pt: Pt = [cx + math::cos(a) * inner_ring_r, cy + math::sin(a) * inner_ring_r];
-                let np: Pt = [cx + math::cos(a) * d, cy + math::sin(a) * d];
+                let start_pt: Pt = [cx + libm::cos(a) * inner_ring_r, cy + libm::sin(a) * inner_ring_r];
+                let np: Pt = [cx + libm::cos(a) * d, cy + libm::sin(a) * d];
                 nodes.push(np);
                 self.add_line(ctx, T::Bridge, vec![start_pt, np], profile.secondary_width_m, false, true, false);
             }
@@ -246,7 +245,7 @@ impl StreetNetworkState {
                     let t = si as f64 / 6.0;
                     let a = base_a + t * 0.65;
                     let r = inner_ring_r + (outer_ring_r - inner_ring_r) * t;
-                    pts.push([cx + math::cos(a) * r, cy + math::sin(a) * r]);
+                    pts.push([cx + libm::cos(a) * r, cy + libm::sin(a) * r]);
                 }
                 let (tier, w) =
                     if i % 2 == 0 { (T::Arterial, profile.arterial_width_m) } else { (T::Secondary, profile.secondary_width_m) };

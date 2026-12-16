@@ -51,11 +51,11 @@ impl Emit<'_, '_> {
             .filter(|e| sbc(*e.0).is_some() || e.1.len() != 2)
             .map(|e| *e.0)
             .collect();
-        fmg_js::sort::v8_sort_copy(&mut nodes, |a, b| a as f64 - b as f64);
+        nodes.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
         let is_stop: FxHashSet<u32> = nodes.iter().copied().collect();
         for &start in &nodes {
             let mut nbs: Vec<u32> = rail_graph.node_neighbors[&start].iter().copied().collect();
-            fmg_js::sort::v8_sort_copy(&mut nbs, |a, b| a as f64 - b as f64);
+            nbs.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
             for first in nbs {
                 if visited.contains(&edge_key(start, first)) {
                     continue;
@@ -91,14 +91,14 @@ impl Emit<'_, '_> {
         let is_junction =
             |c: u32| -> bool { sbc(c).is_none() && rail_graph.node_neighbors.get(&c).map_or(0, |s| s.len()) >= 3 };
         let mut stretches: Vec<&[u32]> = self.args.station_stretches.to_vec();
-        fmg_js::sort::sort_by(&mut stretches, |a, b| {
+        stretches.sort_by(|a, b| crate::ord({
             let d = a[0] as f64 - b[0] as f64;
             if fmg_js::truthy(d) {
                 d
             } else {
                 a[a.len() - 1] as f64 - b[b.len() - 1] as f64
             }
-        });
+        }));
         for cells in stretches {
             if cells.len() < 3 || !cells[1..cells.len() - 1].iter().any(|&c| is_junction(c)) {
                 continue;
@@ -180,14 +180,14 @@ impl Emit<'_, '_> {
                         (oi, det_acos(fmg_js::max(-1.0, fmg_js::min(1.0, -(l.d[0] * o.d[0] + l.d[1] * o.d[1])))))
                     })
                     .collect();
-                fmg_js::sort::sort_by(&mut ranked, |x, y| {
+                ranked.sort_by(|x, y| crate::ord({
                     let d = x.1 - y.1;
                     if fmg_js::truthy(d) {
                         d
                     } else {
                         legs[x.0].first as f64 - legs[y.0].first as f64
                     }
-                });
+                }));
                 if !ranked.is_empty() {
                     partner = Some(ranked[0].0);
                     let close: Vec<u32> =

@@ -217,16 +217,16 @@ impl Emit<'_, '_> {
         let best_cos = fmg_js::max_n(&cosines);
         let near = |x: &(usize, f64)| -> bool { x.1 >= best_cos - 0.02 };
         let mut first: Vec<(usize, f64)> = scored.iter().copied().filter(|x| near(x)).collect();
-        fmg_js::sort::v8_sort_copy(&mut first, |a, b| a.0 as f64 - b.0 as f64);
+        first.sort_by(|&a, &b| crate::ord(a.0 as f64 - b.0 as f64));
         let mut rest: Vec<(usize, f64)> = scored.iter().copied().filter(|x| !near(x)).collect();
-        fmg_js::sort::v8_sort_copy(&mut rest, |a, b| {
+        rest.sort_by(|&a, &b| crate::ord({
             let d = b.1 - a.1;
             if fmg_js::truthy(d) {
                 d
             } else {
                 a.0 as f64 - b.0 as f64
             }
-        });
+        }));
         let order: Vec<(usize, f64)> = first.into_iter().chain(rest).collect();
         if choice >= order.len() {
             return None;

@@ -176,7 +176,7 @@ pub fn find_upgrade_line(
             end_polity_ids.push(p);
         }
     }
-    fmg_js::sort::v8_sort_copy(&mut end_polity_ids, |x, y| x as f64 - y as f64);
+    end_polity_ids.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
 
     Some(UpgradeLine {
         cells: path,

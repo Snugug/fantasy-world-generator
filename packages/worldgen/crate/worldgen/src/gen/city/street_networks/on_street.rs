@@ -6,7 +6,6 @@ use super::add_line_body::raw_line;
 use super::street_network_cut_line_args::CutLineState;
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
-use fmg_js::math;
 
 /// `findEntrance`'s result `{ e, q, d }`.
 #[derive(Clone, Copy)]
@@ -35,7 +34,7 @@ impl CutLineState<'_, '_> {
                     let t =
                         if l2 > 1e-9 { fmg_js::max(0.0, fmg_js::min(1.0, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2)) } else { 0.0 };
                     let q: Pt = [a[0] + dx * t, a[1] + dy * t];
-                    let d = math::hypot2(q[0] - e[0], q[1] - e[1]);
+                    let d = libm::hypot(q[0] - e[0], q[1] - e[1]);
                     // A street already meets the cart road.
                     if d < 3.0 {
                         return Some(Entrance { e, q, d: 0.0 });
@@ -75,7 +74,7 @@ impl CutLineState<'_, '_> {
                 for i in 0..pts.len().saturating_sub(1) {
                     let a = pts[i];
                     let b = pts[i + 1];
-                    let n = fmg_js::max(1.0, (math::hypot2(b[0] - a[0], b[1] - a[1]) / 10.0).ceil());
+                    let n = fmg_js::max(1.0, (libm::hypot(b[0] - a[0], b[1] - a[1]) / 10.0).ceil());
                     let mut k = 1.0;
                     while k < n {
                         starts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
@@ -105,7 +104,7 @@ impl CutLineState<'_, '_> {
             };
             let bridge = rails.iter().any(|r| on_main(r.at) && self.double_track_toward(r.at));
             // From where the road first comes onto a track's ground to where it leaves the last.
-            let reach_sq = math::pow(2.0 + yr_width_m / 2.0 + 0.5, 2.0);
+            let reach_sq = libm::pow(2.0 + yr_width_m / 2.0 + 0.5, 2.0);
             let mut t0 = f64::INFINITY;
             let mut t1 = f64::NEG_INFINITY;
             let mut t = 0.0;

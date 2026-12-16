@@ -4,7 +4,6 @@ use super::services::Services;
 use super::services_network::js_or;
 use super::services_rules::{BRANCH_JOIN_MAX_TURN_DEG, JUNCTION_RUN_ON_MAX_TURN_DEG, MIN_STATIONS, THROUGH_RUNNING_MAX_TURN_DEG};
 use crate::core::AdministrativeTier;
-use fmg_js::sort::v8_sort_copy;
 use rustc_hash::FxHashSet;
 
 // ---- 2. Lines: chains of pairings, from each free end (and round each ring, from a hub).
@@ -98,7 +97,7 @@ impl<'a> Services<'a> {
             }
             let mut improved = false;
             let mut short_ones: Vec<usize> = (0..lines.len()).filter(|&i| unique_count(&lines[i].stations) < MIN_STATIONS).collect();
-            v8_sort_copy(&mut short_ones, |x, y| lines[x].stations.len() as f64 - lines[y].stations.len() as f64);
+            short_ones.sort_by(|&x, &y| crate::ord(lines[x].stations.len() as f64 - lines[y].stations.len() as f64));
             for &li in &short_ones {
                 let line = &lines[li];
                 let ends = [
@@ -166,12 +165,12 @@ impl<'a> Services<'a> {
                 let mut cand: Vec<usize> = (0..n).filter(|&i| i as i64 >= min - 1 && i as i64 <= n as i64 - min).collect();
                 let hub = |i: usize| -> f64 { if self.network.hubs.contains(&line.stations[i]) { 1.0 } else { 0.0 } };
                 let mid = (n as f64 - 1.0) / 2.0;
-                v8_sort_copy(&mut cand, |i, j| {
+                cand.sort_by(|&i, &j| crate::ord({
                     js_or(
                         js_or(hub(j) - hub(i), fmg_js::round(bend(j) / 10.0) - fmg_js::round(bend(i) / 10.0)),
                         (i as f64 - mid).abs() - (j as f64 - mid).abs(),
                     )
-                });
+                }));
                 let Some(&at) = cand.first() else { continue };
                 self.unpair(line.stations[at], line.stretches[at - 1]);
                 cut = true;

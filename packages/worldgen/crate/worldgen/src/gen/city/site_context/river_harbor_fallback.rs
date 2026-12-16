@@ -3,7 +3,6 @@
 use super::build_city_site_context_args::SiteBuild;
 use super::get_world_water_index::{HarborWaterfront, LocalRiverRun};
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::math;
 
 impl SiteBuild<'_> {
     pub(crate) fn resolve_same_bank_river_wharf(&mut self) {
@@ -62,7 +61,7 @@ impl SiteBuild<'_> {
                 ],
                 anchor_point: bank_pt,
                 water_normal: [water_nx, water_ny],
-                tangent_angle_rad: math::atan2(-water_nx, water_ny),
+                tangent_angle_rad: libm::atan2(-water_nx, water_ny),
             });
             return;
         }
@@ -115,7 +114,7 @@ impl SiteBuild<'_> {
                 ],
                 anchor_point: [bank_x, bank_y],
                 water_normal: [water_nx, water_ny],
-                tangent_angle_rad: math::atan2(-water_nx, water_ny),
+                tangent_angle_rad: libm::atan2(-water_nx, water_ny),
             });
         }
     }

@@ -14,7 +14,7 @@ use rustc_hash::FxHashSet;
 
 /// `Number(x.toFixed(digits))`.
 pub(crate) fn round_fixed(x: f64, digits: u32) -> f64 {
-    fmg_js::num::string_to_number(&fmg_js::num::to_fixed(x, digits))
+    crate::round_to(x, digits)
 }
 
 pub fn seed_founding_religions(state: &WorldState, graph: &SettlementGraph, rng: &mut Prng) -> Vec<Religion> {
@@ -186,7 +186,7 @@ pub fn seed_founding_religions(state: &WorldState, graph: &SettlementGraph, rng:
             .into_iter()
             .filter(|&(i, _)| settlements[i].population >= 2_500.0 && !used_hearths.contains(&settlements[i].id))
             .collect();
-        fmg_js::sort::sort_by(&mut urban_candidates, |a, b| b.1 - a.1);
+        urban_candidates.sort_by(|a, b| crate::ord(b.1 - a.1));
 
         let mut m = 0usize;
         while (m as f64) < to_add_mysteries && m < urban_candidates.len() {

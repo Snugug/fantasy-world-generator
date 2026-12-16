@@ -3,7 +3,6 @@
 use super::build_city_site_context_args::SiteBuild;
 use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::math;
 
 // Existing regional road corridors (city radial spokes from center to each external gate, regional
 // approaches outside the hand-off circle, and the main harbor avenue). Real railways sited stations
@@ -30,11 +29,11 @@ impl SiteBuild<'_> {
             (st.city_site_context_road_conflict_at_part3(first, found), st.hub0)
         };
         let mut lay = lay;
-        lay.moved_m = Some(math::hypot2(lay.hub[0] - hub0[0], lay.hub[1] - hub0[1]));
+        lay.moved_m = Some(libm::hypot(lay.hub[0] - hub0[0], lay.hub[1] - hub0[1]));
         let hub = lay.hub;
         self.rail_hub_meters = Some(hub);
         self.rail_deflect_radius_m =
-            fmg_js::min(9_200.0, fmg_js::max(self.base_radius_m * 1.25, math::hypot2(hub[0], hub[1]) * 2.45));
+            fmg_js::min(9_200.0, fmg_js::max(self.base_radius_m * 1.25, libm::hypot(hub[0], hub[1]) * 2.45));
         self.used_hub_positions.push(hub);
         self.station_layout = Some(lay);
     }

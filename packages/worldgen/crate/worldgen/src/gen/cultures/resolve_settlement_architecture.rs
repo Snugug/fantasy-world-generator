@@ -6,7 +6,7 @@ use crate::core::{
     CultureStatus, SettlementScaleBand, SettlementTerrainFeature, DEFAULT_WORLD_TONE,
 };
 use crate::core::{Settlement, SettlementArchitecture, WorldState};
-use fmg_js::{sort, JsMap, JsObject};
+use fmg_js::{JsMap, JsObject};
 
 /// `RULING_ENCLAVE_WEIGHT[tier]`.
 pub fn ruling_enclave_weight(tier: AdministrativeTier) -> f64 {
@@ -78,14 +78,14 @@ pub fn normalize_culture_weights(weights: &JsMap<u32, f64>, fallback_id: u32) ->
         .filter(|(_, &v)| v > 0.0 && v.is_finite())
         .map(|(&id, &v)| (id, v / total))
         .collect();
-    sort::sort_by(&mut entries, |a, b| {
+    entries.sort_by(|a, b| crate::ord({
         let d = b.1 - a.1;
         if fmg_js::truthy(d) {
             d
         } else {
             a.0 as f64 - b.0 as f64
         }
-    });
+    }));
 
     let kept: Vec<(u32, f64)> =
         entries.iter().enumerate().filter(|(idx, e)| *idx == 0 || e.1 >= 0.04).map(|(_, e)| *e).collect();
@@ -186,19 +186,19 @@ pub fn resolve_settlement_architecture(
     let mut sorted_shares: Vec<(f64, f64)> = match &s.culture_shares {
         Some(o) => o
             .iter()
-            .map(|(k, &v)| (fmg_js::num::string_to_number(&k), v))
+            .map(|(k, &v)| (crate::parse_num(&k), v))
             .filter(|&(cid, _)| cid != s.culture_id as f64)
             .collect(),
         None => Vec::new(),
     };
-    sort::sort_by(&mut sorted_shares, |a, b| {
+    sorted_shares.sort_by(|a, b| crate::ord({
         let d = b.1 - a.1;
         if fmg_js::truthy(d) {
             d
         } else {
             a.0 - b.0
         }
-    });
+    }));
     for &(min_cid, share) in &sorted_shares {
         if share < 0.22 {
             break;

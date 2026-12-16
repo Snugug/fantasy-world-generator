@@ -8,7 +8,6 @@ use crate::core::{CityLandmarkFeature, CityLandmarkPartRole, CityStreetTier, Ins
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, point_in_poly, Pt};
 use crate::gen::city::landmarks::{landmark_part_ring, LANDMARK_STREET_MARGIN_M};
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::math;
 
 /// `connectKeyLandmarks` on the result: the result's `streets` / `raw_lines` are the arrays the TS
 /// closure shares with it, so they are lent to the state for the call.
@@ -28,7 +27,7 @@ fn samples(pts: &[Pt]) -> Vec<Pt> {
     for k in 0..pts.len().saturating_sub(1) {
         let q = pts[k];
         let r = pts[k + 1];
-        let n = fmg_js::max(1.0, (math::hypot2(r[0] - q[0], r[1] - q[1]) / 2.0).ceil());
+        let n = fmg_js::max(1.0, (libm::hypot(r[0] - q[0], r[1] - q[1]) / 2.0).ceil());
         let mut m = 0.0;
         while m < n {
             out.push([q[0] + ((r[0] - q[0]) * m) / n, q[1] + ((r[1] - q[1]) * m) / n]);
@@ -53,7 +52,7 @@ impl Outlines {
         let [min_x, min_y, max_x, max_y] = self.boxes[li];
         let dx = fmg_js::max_n(&[min_x - p[0], 0.0, p[0] - max_x]);
         let dy = fmg_js::max_n(&[min_y - p[1], 0.0, p[1] - max_y]);
-        math::hypot2(dx, dy)
+        libm::hypot(dx, dy)
     }
 
     /// `distToLandmark`: distance from a point to a landmark's nearest part (0 inside one).

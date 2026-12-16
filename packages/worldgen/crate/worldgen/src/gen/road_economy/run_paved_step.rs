@@ -150,7 +150,7 @@ fn greedy_upgrades(
 /// Link indexes of `net.links` in link id order.
 pub fn links_by_id(net: &LandNetwork) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..net.links.len()).collect();
-    fmg_js::sort::v8_sort_copy(&mut idx, |a, b| net.links[a].id as f64 - net.links[b].id as f64);
+    idx.sort_by(|&a, &b| crate::ord(net.links[a].id as f64 - net.links[b].id as f64));
     idx
 }
 

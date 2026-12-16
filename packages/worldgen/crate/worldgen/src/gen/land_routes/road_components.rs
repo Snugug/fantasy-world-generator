@@ -112,7 +112,7 @@ pub fn road_components(state: &WorldState, routes: &[Route]) -> fmg_js::JsMap<u3
     let mut out = fmg_js::collections::js_map();
     let mut label_of_root: FxHashMap<u32, u32> = FxHashMap::default();
     let mut sorted: Vec<&crate::core::Settlement> = state.settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut sorted, |a, b| a.id as f64 - b.id as f64);
+    sorted.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
     for s in sorted {
         if !parent.contains_key(&s.cell_id) {
             continue;
@@ -161,11 +161,11 @@ pub fn build_road_chains<C: PartialEq>(
     let mut chain_by_edge: FxHashMap<RoadEdgeKey, Rc<RoadChain>> = FxHashMap::default();
     let mut visited: FxHashSet<RoadEdgeKey> = FxHashSet::default();
     let mut starts: Vec<usize> = topo_nodes.iter().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut starts, |a, b| a as f64 - b as f64);
+    starts.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
     for start_node in starts {
         let mut nbs: Vec<usize> =
             road_graph.node_neighbors.get(&start_node).map(|s| s.iter().copied().collect()).unwrap_or_default();
-        fmg_js::sort::v8_sort_copy(&mut nbs, |a, b| a as f64 - b as f64);
+        nbs.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
         for first_step in nbs {
             let fk = road_edge_key(start_node, first_step);
             if visited.contains(&fk) {

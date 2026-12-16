@@ -181,14 +181,14 @@ impl<'a> Plan<'a> {
                 let victim = match found {
                     Some(v) => Some(v),
                     None => {
-                        fmg_js::sort::sort_by(&mut pair, |x, y| {
+                        pair.sort_by(|x, y| crate::ord({
                             let d = x.population - y.population;
                             if fmg_js::truthy(d) {
                                 d
                             } else {
                                 x.id as f64 - y.id as f64
                             }
-                        });
+                        }));
                         pair.first().copied()
                     }
                 };
@@ -279,14 +279,14 @@ impl<'a> Plan<'a> {
             for n in &passed {
                 seq.push((n.s, n.at as f64 + 0.5));
             }
-            fmg_js::sort::sort_by(&mut seq, |p, q| {
+            seq.sort_by(|p, q| crate::ord({
                 let d = p.1 - q.1;
                 if fmg_js::truthy(d) {
                     d
                 } else {
                     p.0.id as f64 - q.0.id as f64
                 }
-            });
+            }));
             let mut seen: FxHashSet<u32> = FxHashSet::default();
             stops = seq.into_iter().filter(|x| seen.insert(x.0.id)).map(|x| x.0).collect();
             if opts.end_goals.is_some() {

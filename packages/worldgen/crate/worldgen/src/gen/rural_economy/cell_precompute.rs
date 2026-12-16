@@ -53,7 +53,7 @@ pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecom
     let mut queue = vec![0usize; n];
     let (mut q_head, mut q_tail) = (0usize, 0usize);
     let mut sorted_settlements: Vec<usize> = (0..settlements.len()).collect();
-    fmg_js::sort::v8_sort_copy(&mut sorted_settlements, |a, b2| settlements[a].id as f64 - settlements[b2].id as f64);
+    sorted_settlements.sort_by(|&a, &b2| crate::ord(settlements[a].id as f64 - settlements[b2].id as f64));
     for &si in &sorted_settlements {
         let s = &settlements[si];
         let c = s.cell_id as usize;

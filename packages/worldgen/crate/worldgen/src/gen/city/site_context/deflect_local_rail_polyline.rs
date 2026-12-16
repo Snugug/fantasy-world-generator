@@ -8,7 +8,6 @@ use super::station_throat::{guard_rail_plaza_and_harbor, StationThroat};
 use crate::core::InstitutionKind;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
 use crate::gen::city::station_layout::on_station_footprint;
-use fmg_js::math;
 use std::f64::consts::PI;
 
 impl SiteBuild<'_> {
@@ -46,7 +45,7 @@ impl SiteBuild<'_> {
                 sub.push([b[0], b[1]]);
                 continue;
             }
-            let len = math::hypot2(b[0] - a[0], b[1] - a[1]);
+            let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
             let steps = fmg_js::max(1.0, fmg_js::min(36.0, (len / max_step).ceil()));
             let mut s = 1.0;
             while s <= steps {
@@ -59,9 +58,9 @@ impl SiteBuild<'_> {
             if let Some([hx, hy]) = self.rail_hub_meters {
                 let deflect_r = rail_deflect_radius_m;
                 for p in sub.iter_mut() {
-                    let r = math::hypot2(p[0], p[1]);
+                    let r = libm::hypot(p[0], p[1]);
                     if r < deflect_r {
-                        let w = 0.5 * (1.0 + math::cos((PI * r) / deflect_r));
+                        let w = 0.5 * (1.0 + libm::cos((PI * r) / deflect_r));
                         p[0] += w * hx;
                         p[1] += w * hy;
                     }
@@ -84,8 +83,8 @@ impl SiteBuild<'_> {
         let center = self.q.center;
         let road_clear_sq = road_clear_m * road_clear_m;
         for g in &self.road_gate_entries {
-            let ux = math::cos(g.angle_rad);
-            let uy = math::sin(g.angle_rad);
+            let ux = libm::cos(g.angle_rad);
+            let uy = libm::sin(g.angle_rad);
             let inner_r = fmg_js::max(60.0, fmg_js::min(self.base_radius_m * 0.23, 260.0));
             let ax = center[0] + ux * inner_r;
             let ay = center[1] + uy * inner_r;
@@ -126,12 +125,12 @@ impl SiteBuild<'_> {
             let dist = fmg_js::max(95.0, fmg_js::min(base_r * frac, max_radius_m));
             for off in angle_offsets {
                 let a = preferred_angle + off;
-                let px = center[0] + math::cos(a) * dist;
-                let py = center[1] + math::sin(a) * dist;
+                let px = center[0] + libm::cos(a) * dist;
+                let py = center[1] + libm::sin(a) * dist;
                 if !self.q.is_dry(px, py, margin_m) || !self.is_inside_dry(px, py) {
                     continue;
                 }
-                if self.used_hub_positions.iter().any(|u| math::hypot2(u[0] - px, u[1] - py) < min_clearance_m) {
+                if self.used_hub_positions.iter().any(|u| libm::hypot(u[0] - px, u[1] - py) < min_clearance_m) {
                     continue;
                 }
                 if !self.is_clear_of_major_corridors(px, py, 88.0) {
@@ -148,12 +147,12 @@ impl SiteBuild<'_> {
             let dist = fmg_js::max(95.0, fmg_js::min(base_r * frac, max_radius_m));
             for off in angle_offsets {
                 let a = preferred_angle + off;
-                let px = center[0] + math::cos(a) * dist;
-                let py = center[1] + math::sin(a) * dist;
+                let px = center[0] + libm::cos(a) * dist;
+                let py = center[1] + libm::sin(a) * dist;
                 if !self.q.is_dry(px, py, fmg_js::max(14.0, margin_m * 0.65)) || !self.is_inside_dry(px, py) {
                     continue;
                 }
-                if self.used_hub_positions.iter().any(|u| math::hypot2(u[0] - px, u[1] - py) < min_clearance_m * 0.8) {
+                if self.used_hub_positions.iter().any(|u| libm::hypot(u[0] - px, u[1] - py) < min_clearance_m * 0.8) {
                     continue;
                 }
                 return [px, py];
@@ -164,8 +163,8 @@ impl SiteBuild<'_> {
             let dist = fmg_js::max(80.0, fmg_js::min(base_r * frac, max_radius_m));
             for off in angle_offsets {
                 let a = preferred_angle + off;
-                let px = center[0] + math::cos(a) * dist;
-                let py = center[1] + math::sin(a) * dist;
+                let px = center[0] + libm::cos(a) * dist;
+                let py = center[1] + libm::sin(a) * dist;
                 if !self.q.is_dry(px, py, 10.0) || !self.is_inside_dry(px, py) {
                     continue;
                 }
@@ -173,7 +172,7 @@ impl SiteBuild<'_> {
             }
         }
         let fallback_r = fmg_js::min(base_r * 0.35, max_radius_m);
-        [center[0] + math::cos(preferred_angle) * fallback_r, center[1] + math::sin(preferred_angle) * fallback_r]
+        [center[0] + libm::cos(preferred_angle) * fallback_r, center[1] + libm::sin(preferred_angle) * fallback_r]
     }
 
     /// Part of `buildCitySiteContext`: `deflectedRailCorridors`, `deflectLocalRailPolyline`, `throatEnds`, `stationThroat`, `throatSide`, `ontoAxis` and what goes with them.
@@ -200,11 +199,11 @@ impl SiteBuild<'_> {
                         cy: rail_node[1],
                         sx,
                         sy,
-                        bell_r: fmg_js::max(self.rail_deflect_radius_m, 2.5 * math::hypot2(sx, sy)),
+                        bell_r: fmg_js::max(self.rail_deflect_radius_m, 2.5 * libm::hypot(sx, sy)),
                         hx: rail_hub[0],
                         hy: rail_hub[1],
-                        ux: math::cos(axis_to_a),
-                        uy: math::sin(axis_to_a),
+                        ux: libm::cos(axis_to_a),
+                        uy: libm::sin(axis_to_a),
                         la: throat_ends.a,
                         lb: throat_ends.b,
                         lead,
@@ -248,7 +247,7 @@ impl SiteBuild<'_> {
             );
             self.skyport_hub_meters = Some(hub);
             self.skyport_deflect_radius_m =
-                fmg_js::min(9_200.0, fmg_js::max(self.base_radius_m * 1.25, math::hypot2(hub[0], hub[1]) * 2.45));
+                fmg_js::min(9_200.0, fmg_js::max(self.base_radius_m * 1.25, libm::hypot(hub[0], hub[1]) * 2.45));
             self.used_hub_positions.push(hub);
         }
     }

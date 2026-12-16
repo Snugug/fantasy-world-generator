@@ -133,7 +133,7 @@ pub fn compute_city_metrics(
             0.30 + tier_term + fmg_js::min(0.32, flux * 0.09) + regime_commercial_bonus + commodity_wealth,
         );
         // Gravity mass heavily weights affluence (propensity of wealthy elites to fly) × metropolitan size
-        let mass = fmg_js::math::pow(est_pop / 20_000.0, 0.78) * fmg_js::math::pow(est_wealth / 0.55, 1.65);
+        let mass = libm::pow(est_pop / 20_000.0, 0.78) * libm::pow(est_wealth / 0.55, 1.65);
         out.insert(s.id, CityMetrics { est_pop, est_wealth, mass });
     }
     out

@@ -11,7 +11,6 @@ use crate::core::{
     ReligionOutreach,
 };
 use rustc_hash::FxHashSet;
-use fmg_js::num::is_js_whitespace;
 
 /// `DIALECT_QUALIFIERS[cultureType]`.
 fn dialect_qualifiers(t: CultureType) -> &'static [&'static str] {
@@ -71,7 +70,7 @@ fn strip_classical_prefix(name: &str) -> &str {
         let n = prefix.len();
         if name.len() >= n && name.is_char_boundary(n) && name[..n].eq_ignore_ascii_case(prefix) {
             let rest = &name[n..];
-            let trimmed = rest.trim_start_matches(is_js_whitespace);
+            let trimmed = rest.trim_start();
             if trimmed.len() < rest.len() {
                 return trimmed;
             }
@@ -202,7 +201,7 @@ pub fn generate_religion_name(
         None => generate_markov_word(base, rng, None),
     };
     let second = deities.get(1).map(|d| d.name.clone());
-    let hearth = match context.hearth_name.as_deref().map(|h| h.trim_matches(fmg_js::num::is_js_whitespace)) {
+    let hearth = match context.hearth_name.as_deref().map(|h| h.trim()) {
         Some(h) if !h.is_empty() => h.to_string(),
         _ => generate_markov_word(base, rng, None),
     };

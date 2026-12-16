@@ -84,7 +84,7 @@ pub fn generate_deity_set(base: &Namebase, form: ReligionForm, rng: &mut Prng, c
                 }
                 1.0
             };
-            fmg_js::sort::sort_by(&mut pool, |a, b_spec| score(b_spec) - score(a));
+            pool.sort_by(|a, b_spec| crate::ord(score(b_spec) - score(a)));
             let supreme_spec = pool[0];
             let name = generate_markov_word(base, rng, Some(&mut used));
             let epithet = *rng.pick(PANTHEISM_EPITHETS);

@@ -14,7 +14,6 @@ use crate::gen::architectural_styles::get_architectural_style_spec;
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, ring_bbox, Pt};
 use crate::gen::city::palimpsest::{resolve_city_palimpsest, style_index_of};
 use crate::gen::terrain_ground::ground_elevation_at;
-use fmg_js::math;
 use std::f64::consts::PI;
 
 fn resolve_dry_land_biome(state: &WorldState, cell_id: usize) -> Biome {
@@ -103,13 +102,13 @@ impl<'a> SiteBuild<'a> {
             envelope = Vec::with_capacity(24);
             for i in 0..24 {
                 let a = (i as f64 / 24.0) * PI * 2.0;
-                envelope.push([math::cos(a) * fallback_r, math::sin(a) * fallback_r]);
+                envelope.push([libm::cos(a) * fallback_r, libm::sin(a) * fallback_r]);
             }
         }
         let mut sum_r = 0.0;
         let mut max_r = 0.0;
         for &[x, y] in &envelope {
-            let r = math::hypot2(x, y);
+            let r = libm::hypot(x, y);
             sum_r += r;
             if r > max_r {
                 max_r = r;
@@ -145,7 +144,7 @@ impl<'a> SiteBuild<'a> {
             7_600.0,
             if has_harbor { fmg_js::max(max_extent_m + 600.0, 3_800.0) } else { max_extent_m + 400.0 },
         );
-        let cos_lat = fmg_js::max(1e-5, math::cos(deg_to_rad(settlement.lat)));
+        let cos_lat = fmg_js::max(1e-5, libm::cos(deg_to_rad(settlement.lat)));
         let m_per_deg_lat = deg_to_rad(1.0) * radius_m;
         let m_per_deg_lon = m_per_deg_lat * cos_lat;
         let d_lat = rad_to_deg(clip_bound_m / radius_m);
@@ -192,7 +191,7 @@ impl<'a> SiteBuild<'a> {
         let d_edy = (e_y - e0) / probe;
         let gx_elev = (e_x - e0) * 2.0;
         let gy_elev = (e_y - e0) * 2.0;
-        let uphill_angle_rad = if math::hypot2(gx_elev, gy_elev) > 0.05 { math::atan2(gy_elev, gx_elev) } else { PI * 0.35 };
+        let uphill_angle_rad = if libm::hypot(gx_elev, gy_elev) > 0.05 { libm::atan2(gy_elev, gx_elev) } else { PI * 0.35 };
         let contour_angle_rad = uphill_angle_rad + PI * 0.5;
         let has_landmass_polys = !state.landmass_polygons.is_empty();
         let full_box_dry_land = has_landmass_polys

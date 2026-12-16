@@ -321,7 +321,7 @@ pub fn settlement_ontologies_add_ward_wall_topology(
     part.is_major_holy_site = part.hearth_rel.is_some() || part.holy_site_rel.is_some();
     let mut sorted_faiths: Vec<(usize, f64)> = Vec::new();
     for (k, &share) in s.religion_shares.iter() {
-        let id = js::num::string_to_number(&k);
+        let id = crate::parse_num(&k);
         let r = if id >= 0.0 && id < 4294967296.0 && id.trunc() == id {
             rep.religion_by_id.get(&(id as u32)).copied()
         } else {
@@ -333,14 +333,14 @@ pub fn settlement_ontologies_add_ward_wall_topology(
             }
         }
     }
-    js::sort::sort_by(&mut sorted_faiths, |a, b| {
+    sorted_faiths.sort_by(|a, b| crate::ord({
         let d = b.1 - a.1;
         if js::truthy(d) {
             d
         } else {
             state.religions[a.0].id as f64 - state.religions[b.0].id as f64
         }
-    });
+    }));
     part.primary_faith = sorted_faiths.first().map(|f| f.0).or(part.hearth_rel).or(part.holy_site_rel);
     part.sorted_faiths = sorted_faiths;
     part

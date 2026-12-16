@@ -4,7 +4,6 @@ use super::is_style_biomically_plausible::DEG_TO_RAD;
 use crate::core::{is_living_culture, WorldState, PIN_CULTURE};
 use crate::gen::det_math::det_cos;
 use fmg_js::jsb::{Uint16Array, Uint32Array, Uint8Array};
-use fmg_js::sort;
 
 /// `projectCulturesToCells`: projects settlement `cultureShares` onto the `WorldCells` CSR arrays
 /// with a 4-bucket integer Dijkstra (`PIN_CULTURE` cells untouched).
@@ -62,19 +61,19 @@ pub fn project_cultures_to_cells(state: &mut WorldState) {
         let mut entries: Vec<(f64, f64)> = match &s.culture_shares {
             Some(o) => o
                 .iter()
-                .map(|(k, &v)| (fmg_js::num::string_to_number(&k), v))
+                .map(|(k, &v)| (crate::parse_num(&k), v))
                 .filter(|&(_, v)| v > 0.0)
                 .collect(),
             None => Vec::new(),
         };
-        sort::sort_by(&mut entries, |a, b| {
+        entries.sort_by(|a, b| crate::ord({
             let d = b.1 - a.1;
             if fmg_js::truthy(d) {
                 d
             } else {
                 a.0 - b.0
             }
-        });
+        }));
 
         if entries.is_empty() {
             let cid = if s.culture_id > 0 { s.culture_id } else { fallback_living_id };

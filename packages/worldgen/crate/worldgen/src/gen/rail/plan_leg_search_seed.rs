@@ -201,7 +201,7 @@ pub(super) fn seed_leg_search<'a>(
     let with_junctions = legs.junctions_allowed;
     let shared_price = |m: f64| m * JUNCTION_SHARED_COST_SHARE;
     let mut sorted_starts: Vec<u32> = if with_junctions { start_tracks.unwrap_or_default() } else { Vec::new() };
-    fmg_js::sort::v8_sort_copy(&mut sorted_starts, |a, b| a as f64 - b as f64);
+    sorted_starts.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
     for t in sorted_starts {
         if let Some(in_dir) = q.in_dir {
             if dot(in_dir, dir_of(world, q.from, t)) < max_station_turn_cos {
@@ -258,7 +258,7 @@ pub(super) fn seed_leg_search<'a>(
     if with_junctions {
         for (&goal, &goal_extra) in q.goals.iter() {
             let mut ts: Vec<u32> = world.rail_graph.node_neighbors.get(&goal).map(|s| s.iter().copied().collect()).unwrap_or_default();
-            fmg_js::sort::v8_sort_copy(&mut ts, |a, b| a as f64 - b as f64);
+            ts.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
             for t in ts {
                 if !through_onto(world, goal, t) {
                     continue;

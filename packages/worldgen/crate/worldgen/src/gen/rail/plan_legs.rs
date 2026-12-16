@@ -229,7 +229,7 @@ impl<'a> Plan<'a> {
         let total = mesh.cell_neighbor_ids.len();
         let cell_count = mesh.cell_count as usize;
         let mut lands: Vec<i32> = self.calls.paved_on_land.keys().copied().filter(|&l| l >= 0 && self.calls.paved_on_land[&l] > 0.0).collect();
-        fmg_js::sort::v8_sort_copy(&mut lands, |x, y| x as f64 - y as f64);
+        lands.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
         // Head-on termini the world may have: one capital in six (of those with paved road), rounded up.
         let n_paved = self.world.capitals.iter().filter(|c| self.has_paved(c.polity_id, self.world.land_comp[c.cell_id as usize])).count();
         let head_on_left = (n_paved as f64 / 6.0).ceil();

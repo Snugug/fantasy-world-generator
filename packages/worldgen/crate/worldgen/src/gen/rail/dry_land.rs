@@ -28,7 +28,7 @@ pub fn edge_key(u: u32, v: u32) -> u64 {
 /// `unitVec`.
 #[inline]
 pub fn unit_vec(dx: f64, dy: f64) -> [f64; 2] {
-    let len = fmg_js::math::hypot2(dx, dy);
+    let len = libm::hypot(dx, dy);
     if len > 1e-12 {
         [dx / len, dy / len]
     } else {

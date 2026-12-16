@@ -22,7 +22,7 @@ pub fn build_demand(
     market_cost: &dyn Fn(u32, u32) -> f64,
 ) -> Vec<DemandPair> {
     let mut sorted: Vec<&EconSettlement<'_>> = settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut sorted, |a, b| a.id as f64 - b.id as f64);
+    sorted.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
     let mut pairs: Vec<DemandPair> = Vec::new();
     let unordered_key = |a: u32, b: u32| -> (u32, u32) { if a < b { (a, b) } else { (b, a) } };
 
@@ -74,14 +74,14 @@ pub fn build_demand(
     let by_settlement_id: FxHashMap<u32, &EconSettlement<'_>> = sorted.iter().map(|s| (s.id, *s)).collect();
     let mut neighbour_only: Vec<DemandPair> = Vec::new();
     let mut nkeys: Vec<[u32; 2]> = neighbour_keys.values().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut nkeys, |x, y| {
+    nkeys.sort_by(|&x, &y| crate::ord({
         let d = x[0] as f64 - y[0] as f64;
         if d != 0.0 {
             d
         } else {
             x[1] as f64 - y[1] as f64
         }
-    });
+    }));
     for [a, b] in nkeys {
         let sa = by_settlement_id.get(&a);
         let sb = by_settlement_id.get(&b);
@@ -159,10 +159,10 @@ pub fn build_demand(
                 }
             }
         }
-        fmg_js::sort::sort_by(&mut candidates, |x, y| {
+        candidates.sort_by(|x, y| crate::ord('c: {
             let d = x.cost - y.cost;
             if fmg_js::truthy(d) {
-                return d;
+                break 'c d;
             }
             let d2 = x.from as f64 - y.from as f64;
             if d2 != 0.0 {
@@ -170,7 +170,7 @@ pub fn build_demand(
             } else {
                 x.to as f64 - y.to as f64
             }
-        });
+        }));
         for c in &candidates {
             let tonnes = fmg_js::min(remaining[c.fi].unwrap(), -remaining[c.ti].unwrap());
             if tonnes <= MIN_SHIPMENT_TONNES {
@@ -203,7 +203,7 @@ pub fn assign_traffic(graph: &TransportGraph, pairs: &[DemandPair], paths: &mut 
     }
     // Lowest settlement id wins when several share a node.
     let mut ids: Vec<u32> = graph.node_of_settlement.keys().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut ids, |a, b| a as f64 - b as f64);
+    ids.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
     let mut settlement_at_node: FxHashMap<usize, u32> = FxHashMap::default();
     for id in ids {
         let node = graph.node_of_settlement[&id];
@@ -349,7 +349,7 @@ pub fn paved_funding_order(cands: &[UpgradeCandidate]) -> Vec<usize> {
         r: f64,
     }
     let mut v: Vec<E> = cands.iter().enumerate().map(|(i, c)| E { i, link_id: c.link_id, r: ratio(c) }).collect();
-    fmg_js::sort::sort_by(&mut v, |a, b| {
+    v.sort_by(|a, b| crate::ord({
         if a.r == b.r {
             let d = a.link_id as f64 - b.link_id as f64;
             if d != 0.0 {
@@ -362,6 +362,6 @@ pub fn paved_funding_order(cands: &[UpgradeCandidate]) -> Vec<usize> {
         } else {
             -1.0
         }
-    });
+    }));
     v.into_iter().map(|e| e.i).collect()
 }

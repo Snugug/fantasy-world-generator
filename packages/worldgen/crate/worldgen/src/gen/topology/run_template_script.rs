@@ -7,7 +7,7 @@ use super::heightmap_generator::{AnchorEdge, HeightmapGenerator, InvertAxes, Str
 use super::inland_sea::template_script_inland_sea;
 use super::template_script_part1::template_script_template_script_part1;
 use crate::core::LandmassTemplate as T;
-use fmg_js::math::{cos, sin};
+use libm::{cos, sin};
 use std::f64::consts::PI;
 
 pub fn run_template_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {

@@ -1,7 +1,6 @@
 //! Station hub core-distance bounds and dry throat-corridor clearance helpers split out of `site_hub.rs`.
 
 use super::build_city_site_context_args::SiteBuild;
-use fmg_js::math;
 
 /// Maximum distance a rail station hub may sit from the realized dry civic center `ctx.center`
 /// so recentered coastal/estuary stations never stay stranded in a stale `(0, 0)` corner.
@@ -27,8 +26,8 @@ impl SiteBuild<'_> {
         lateral_m: f64,
         check_plaza: bool,
     ) -> bool {
-        let ux = math::cos(axis);
-        let uy = math::sin(axis);
+        let ux = libm::cos(axis);
+        let uy = libm::sin(axis);
         let nx = -uy;
         let ny = ux;
         let center = self.q.center;
@@ -47,7 +46,7 @@ impl SiteBuild<'_> {
             if !check(sx, sy, margin) {
                 return false;
             }
-            if check_plaza && math::hypot2(sx - center[0], sy - center[1]) < plaza_clear_r {
+            if check_plaza && libm::hypot(sx - center[0], sy - center[1]) < plaza_clear_r {
                 return false;
             }
             if lateral_m > 0.0 && s >= -span_neg * 0.65 && s <= span_pos * 0.65 {
@@ -67,7 +66,7 @@ impl SiteBuild<'_> {
                 if extra <= 80.0 && !check(sx, sy, margin * 0.5) {
                     return false;
                 }
-                if check_plaza && math::hypot2(sx - center[0], sy - center[1]) < plaza_clear_r {
+                if check_plaza && libm::hypot(sx - center[0], sy - center[1]) < plaza_clear_r {
                     return false;
                 }
             }
@@ -78,7 +77,7 @@ impl SiteBuild<'_> {
                 if extra <= 80.0 && !check(sx, sy, margin * 0.5) {
                     return false;
                 }
-                if check_plaza && math::hypot2(sx - center[0], sy - center[1]) < plaza_clear_r {
+                if check_plaza && libm::hypot(sx - center[0], sy - center[1]) < plaza_clear_r {
                     return false;
                 }
             }
@@ -92,13 +91,13 @@ impl SiteBuild<'_> {
             for &extra in far_extras {
                 if span_neg > 80.0 {
                     let s = -(span_neg + extra);
-                    if math::hypot2(px + ux * s - center[0], py + uy * s - center[1]) < plaza_clear_r {
+                    if libm::hypot(px + ux * s - center[0], py + uy * s - center[1]) < plaza_clear_r {
                         return false;
                     }
                 }
                 if span_pos > 80.0 {
                     let s = span_pos + extra;
-                    if math::hypot2(px + ux * s - center[0], py + uy * s - center[1]) < plaza_clear_r {
+                    if libm::hypot(px + ux * s - center[0], py + uy * s - center[1]) < plaza_clear_r {
                         return false;
                     }
                 }

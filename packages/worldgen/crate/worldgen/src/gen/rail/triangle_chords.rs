@@ -13,7 +13,7 @@ use crate::gen::det_math::{det_acos, det_atan2, det_cos};
 use crate::gen::rail::triangle_detours::detour_breaches;
 use crate::gen::road_graph::is_dry_land_cell;
 use crate::gen::voronoi_geom::find_nearest_cell;
-use fmg_js::math::{hypot2, pow};
+use libm::{hypot, pow};
 use fmg_js::{max, min, truthy};
 
 /// `junctionTriangleChords`. `rail_routes` is the TS array (`[...existingPinnedRailRoutes, ...emitted]`);
@@ -61,7 +61,7 @@ pub fn junction_triangle_chords(
                 let lat = cf(2 * i + 1);
                 ll.push([lon, lat]);
                 km.push([(((lon - lon0) * PI) / 180.0) * r_km * cos, (((lat - lat0) * PI) / 180.0) * r_km]);
-                along.push(if k == 0 { 0.0 } else { along[k - 1] + hypot2(km[k][0] - km[k - 1][0], km[k][1] - km[k - 1][1]) });
+                along.push(if k == 0 { 0.0 } else { along[k - 1] + hypot(km[k][0] - km[k - 1][0], km[k][1] - km[k - 1][1]) });
             }
             let far = if st == from { to } else { from };
             legs_at.entry(st).or_default().push(Leg { route: ri, station: st, far, km, ll, along, fwd, n });
@@ -83,7 +83,7 @@ pub fn junction_triangle_chords(
     let mut next_id = start_id;
     let breaches = detour_breaches(state, rail_routes, is_interchange, limits);
     let mut stations: Vec<u32> = legs_at.keys().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut stations, |x, y| x as f64 - y as f64);
+    stations.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
     let rules = &JUNCTION_TRIANGLE_RULES;
     for station in stations {
         let legs = &legs_at[&station];
@@ -116,17 +116,17 @@ pub fn junction_triangle_chords(
                 order.push((i, j));
             }
         }
-        fmg_js::sort::v8_sort_copy(&mut order, |p, q| {
+        order.sort_by(|&p, &q| crate::ord('c: {
             let d = (meet_at(&legs[p.0], &legs[p.1]) - 90.0).abs() - (meet_at(&legs[q.0], &legs[q.1]) - 90.0).abs();
             if truthy(d) {
-                return d;
+                break 'c d;
             }
             let e = p.0 as f64 - q.0 as f64;
             if e != 0.0 {
-                return e;
+                break 'c e;
             }
             p.1 as f64 - q.1 as f64
-        });
+        }));
         for (i, j) in order {
             let a = &legs[i];
             let b = &legs[j];

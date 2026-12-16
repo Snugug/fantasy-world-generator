@@ -131,7 +131,7 @@ impl<V> JsObject<V> {
         if key >= 0.0 && key < 4294967295.0 && key.trunc() == key {
             self.indexed.insert(key as u32, value);
         } else {
-            self.insert(&crate::num::number_to_string(key), value);
+            self.insert(&key_str(key), value);
         }
     }
 
@@ -153,7 +153,7 @@ impl<V> JsObject<V> {
         if key >= 0.0 && key < 4294967295.0 && key.trunc() == key {
             self.indexed.get(&(key as u32))
         } else {
-            self.get(&crate::num::number_to_string(key))
+            self.get(&key_str(key))
         }
     }
 
@@ -161,7 +161,7 @@ impl<V> JsObject<V> {
         if key >= 0.0 && key < 4294967295.0 && key.trunc() == key {
             self.indexed.get_mut(&(key as u32))
         } else {
-            let k = crate::num::number_to_string(key);
+            let k = key_str(key);
             self.get_mut(&k)
         }
     }
@@ -270,4 +270,9 @@ mod tests {
         assert_eq!(m.len(), 2);
         assert_eq!(m[&NumKey(0.0)], 2);
     }
+}
+
+/// A numeric object key as JS spells it for integers (`String(n)`); other values in shortest form.
+pub fn key_str(x: f64) -> String {
+    if x == 0.0 { "0".to_string() } else { format!("{x}") }
 }

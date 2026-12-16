@@ -18,7 +18,7 @@ use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use crate::gen::road_graph::route_river_bridges::sanitize_and_bridge_land_route;
 use crate::gen::road_graph::smooth_single_road_chain_coords::{smooth_single_road_chain_coords, SettlementByCell};
 use fmg_js::jsb::Uint32Array;
-use fmg_js::math::hypot2;
+use libm::hypot;
 use fmg_js::{fround, max};
 use std::f64::consts::PI;
 
@@ -164,7 +164,7 @@ pub fn rural_economy_push_rural_route(
             let crosses_river = river_idx.segment_crosses_river(direct_target, [site.lon, site.lat], 14.0);
             let crosses_lake = lake_idx.segment_crosses_any_lake(direct_target, [site.lon, site.lat]);
             if !crosses_river && !crosses_lake {
-                let d = hypot2(direct_target[0] - site.lon, direct_target[1] - site.lat);
+                let d = hypot(direct_target[0] - site.lon, direct_target[1] - site.lat);
                 if d > 0.0004 {
                     let from_id =
                         network_sett_by_cell.get(&start_cell).copied().unwrap_or(site.nearest_settlement_id as i32);
@@ -232,7 +232,7 @@ pub fn rural_economy_push_rural_route(
                 }
                 let dx = (v_lon - u_lon) * cos_lat;
                 let dy = v_lat - u_lat;
-                let step_dist = hypot2(dx, dy);
+                let step_dist = hypot(dx, dy);
                 let climb = (v_elev - u_elev).abs();
                 let hydro = river_idx.edge_hydro_cost_cached(state, u, v, k);
                 if hydro.near_waterfall {
@@ -334,8 +334,8 @@ pub fn rural_economy_push_rural_route(
         }
     }
     // Deterministic ordering by id
-    fmg_js::sort::sort_by(&mut rural_sites, |a, b2| a.id as f64 - b2.id as f64);
-    fmg_js::sort::sort_by(&mut rural_routes, |a, b2| a.id as f64 - b2.id as f64);
+    rural_sites.sort_by(|a, b2| crate::ord(a.id as f64 - b2.id as f64));
+    rural_routes.sort_by(|a, b2| crate::ord(a.id as f64 - b2.id as f64));
     let state = &mut *args.state;
     state.rural_sites = Some(rural_sites);
     state.set_rural_routes(rural_routes);

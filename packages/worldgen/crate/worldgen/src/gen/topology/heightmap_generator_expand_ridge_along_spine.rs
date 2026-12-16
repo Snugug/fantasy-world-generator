@@ -2,7 +2,7 @@
 
 use super::get_blob_power::clamp;
 use super::heightmap_generator::HeightmapGenerator;
-use fmg_js::math::{exp, hypot2, pow, sin};
+use libm::{exp, hypot, pow, sin};
 use fmg_js::{max, min};
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
@@ -33,7 +33,7 @@ impl<'m> HeightmapGenerator<'m> {
                 for attempt in 0..60 {
                     let c_a = *self.rng.pick(&land_in_box);
                     let c_b = *self.rng.pick(&land_in_box);
-                    let dist = hypot2(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
+                    let dist = hypot(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
                     if dist >= min_span_frac && dist <= max_span_frac {
                         start = c_a as i64;
                         end = c_b as i64;
@@ -51,7 +51,7 @@ impl<'m> HeightmapGenerator<'m> {
             for _ in 0..45 {
                 let c_a = self.pick_cell_in_range(range_x, range_y);
                 let c_b = self.pick_cell_in_range(range_x, range_y);
-                let dist = hypot2(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
+                let dist = hypot(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
                 start = c_a as i64;
                 end = c_b as i64;
                 if dist >= min_span_frac && dist <= max_span_frac {

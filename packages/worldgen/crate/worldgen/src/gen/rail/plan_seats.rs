@@ -55,14 +55,14 @@ enum Attempt<'a> {
 impl<'a> Plan<'a> {
     /// `stations near-sorted by dist, then id`.
     fn sort_by_dist_from(&self, list: &mut [&'a Settlement], c: &Settlement) {
-        fmg_js::sort::sort_by(list, |x, y| {
+        list.sort_by(|x, y| crate::ord({
             let d = self.world.dist(x, c) - self.world.dist(y, c);
             if fmg_js::truthy(d) {
                 d
             } else {
                 x.id as f64 - y.id as f64
             }
-        });
+        }));
     }
 
     /// `windingVillages(path)` of the last resort.
@@ -147,14 +147,14 @@ impl<'a> Plan<'a> {
                     {
                         let world = &self.world;
                         let near_q = |x: &Settlement| min_of(piece_q.iter().map(|b| world.dist(x, b)));
-                        fmg_js::sort::sort_by(&mut piece_p, |x, y| {
+                        piece_p.sort_by(|x, y| crate::ord({
                             let d = near_q(x) - near_q(y);
                             if fmg_js::truthy(d) {
                                 d
                             } else {
                                 x.id as f64 - y.id as f64
                             }
-                        });
+                        }));
                     }
                     piece_p.truncate(rules.join_tries as usize);
                     let starts = piece_p;
@@ -201,9 +201,9 @@ impl<'a> Plan<'a> {
                                     cands.push(ci);
                                 }
                             }
-                            fmg_js::sort::sort_by(&mut cands, |&x, &y| {
+                            cands.sort_by(|&x, &y| crate::ord({
                                 self.estimate(&self.trunks.candidates[y]) - self.estimate(&self.trunks.candidates[x])
-                            });
+                            }));
                             tries.extend(cands.into_iter().map(Attempt::Route));
                             tries.extend(starts.iter().map(|&a| Attempt::LineTo(a)));
                         }

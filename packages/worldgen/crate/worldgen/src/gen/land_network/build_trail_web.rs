@@ -232,7 +232,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
     let mut nodes_by_comp: JsMap<i32, Vec<&Settlement>> = JsMap::default();
     let mut node_cells: FxHashSet<usize> = FxHashSet::default();
     let mut sorted: Vec<&Settlement> = settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut sorted, |a, b| a.id as f64 - b.id as f64);
+    sorted.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
     for s in sorted {
         let comp = land_comp[s.cell_id as usize];
         if comp < 0 || node_cells.contains(&(s.cell_id as usize)) {
@@ -243,7 +243,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
     }
 
     let mut comps: Vec<i32> = nodes_by_comp.keys().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut comps, |a, b| a as f64 - b as f64);
+    comps.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
     for comp in comps {
         let nodes = &nodes_by_comp[&comp];
         if nodes.len() < 2 {
@@ -262,9 +262,9 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
                 candidates.push(*e);
             }
         }
-        fmg_js::sort::sort_by(&mut candidates, |x, y| {
+        candidates.sort_by(|x, y| crate::ord({
             or_num(x.dist - y.dist, || or_num(x.a.id as f64 - y.a.id as f64, || x.b.id as f64 - y.b.id as f64))
-        });
+        }));
         for e in &candidates {
             web.try_link(e.a, e.b);
         }
@@ -305,7 +305,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
                     .filter(|t| t.id != s.id)
                     .map(|t| (*t, haversine_meters(s.lon, s.lat, t.lon, t.lat, meta.planet_radius_meters)))
                     .collect();
-                fmg_js::sort::sort_by(&mut others, |x, y| or_num(x.1 - y.1, || x.0.id as f64 - y.0.id as f64));
+                others.sort_by(|x, y| crate::ord(or_num(x.1 - y.1, || x.0.id as f64 - y.0.id as f64)));
                 for (t, _) in others {
                     if web.joined.find(t.cell_id as usize) == web.joined.find(s.cell_id as usize) {
                         continue;

@@ -6,7 +6,6 @@ use super::place_city_landmarks_args::{PlaceCityLandmarks, StreetAnchor};
 use super::street_segment_index::{scale_size_meters, LANDMARK_STREET_MARGIN_M};
 use crate::core::{InstitutionKind as K, InstitutionScale, WardLandUse};
 use crate::gen::city::geom_helpers::{point_in_poly, Pt};
-use fmg_js::math;
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,7 +32,7 @@ impl BesideStreetLocals {
     fn min_dist_to_hub(&self, x: f64, y: f64) -> f64 {
         let mut best = f64::INFINITY;
         for hp in &self.preferred_hub_points {
-            let d = math::hypot2(x - hp[0], y - hp[1]);
+            let d = libm::hypot(x - hp[0], y - hp[1]);
             if d < best {
                 best = d;
             }
@@ -166,8 +165,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                     + ((attempt_f + (i * 5) as f64) / 28.0) * PI * 2.0
                     + self.rng.range(-0.12, 0.12);
                 let r = bs.min_r * (if bs.is_core { 1.0 } else { 0.45 }) + (attempt_f / 28.0) * (bs.max_r - bs.min_r) * 0.75;
-                let cx = anchor[0] + math::cos(a) * r;
-                let cy = anchor[1] + math::sin(a) * r;
+                let cx = anchor[0] + libm::cos(a) * r;
+                let cy = anchor[1] + libm::sin(a) * r;
                 if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
                     continue;
                 }
@@ -209,8 +208,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
             for _attempt in 0..20 {
                 let a = self.rng.range(0.0, PI * 2.0);
                 let r = self.rng.range(ward_part.plaza_radius_m + 18.0, base_radius_m * 0.58);
-                let cx = center[0] + math::cos(a) * r;
-                let cy = center[1] + math::sin(a) * r;
+                let cx = center[0] + libm::cos(a) * r;
+                let cy = center[1] + libm::sin(a) * r;
                 if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
                     continue;
                 }
@@ -238,8 +237,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                 while k < n {
                     let a = primary_axis_rad + (k / n) * PI * 2.0;
                     k += 1.0;
-                    let cx = center[0] + math::cos(a) * r;
-                    let cy = center[1] + math::sin(a) * r;
+                    let cx = center[0] + libm::cos(a) * r;
+                    let cy = center[1] + libm::sin(a) * r;
                     if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
                         continue;
                     }
@@ -298,18 +297,18 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                             .copied()
                             .filter(|a| self.dist_to_freshwater_river_bank(a.pos[0], a.pos[1]) <= 145.0)
                             .collect();
-                        fmg_js::sort::v8_sort_copy(&mut c, |a, b| {
+                        c.sort_by(|&a, &b| crate::ord({
                             self.dist_to_freshwater_river_bank(a.pos[0], a.pos[1])
                                 - self.dist_to_freshwater_river_bank(b.pos[0], b.pos[1])
-                        });
+                        }));
                         Some(c)
                     }
                     Pass::Hub => {
                         let mut c: Vec<StreetAnchor> =
                             pool.iter().copied().filter(|a| bs.min_dist_to_hub(a.pos[0], a.pos[1]) <= 210.0).collect();
-                        fmg_js::sort::v8_sort_copy(&mut c, |a, b| {
+                        c.sort_by(|&a, &b| crate::ord({
                             bs.min_dist_to_hub(a.pos[0], a.pos[1]) - bs.min_dist_to_hub(b.pos[0], b.pos[1])
-                        });
+                        }));
                         Some(c)
                     }
                     _ => None,
@@ -347,8 +346,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                     );
                     for side_idx in 0..n_sides {
                         let side = if side_idx == 0 { first_side } else { -first_side };
-                        let cx = cand.pos[0] - math::sin(cand.angle_rad) * off * side;
-                        let cy = cand.pos[1] + math::cos(cand.angle_rad) * off * side;
+                        let cx = cand.pos[0] - libm::sin(cand.angle_rad) * off * side;
+                        let cy = cand.pos[1] + libm::cos(cand.angle_rad) * off * side;
                         if mode == Pass::Ward && !point_in_poly(cx, cy, it.ward_ring) {
                             continue;
                         }

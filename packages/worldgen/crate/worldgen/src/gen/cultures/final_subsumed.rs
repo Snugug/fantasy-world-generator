@@ -45,7 +45,7 @@ pub fn cultures_final_subsumed(
         {
             let arena = &ac.arena;
             let hab = &ac.habitability;
-            fmg_js::sort::v8_sort_copy(&mut wave_candidates, |ai, bi| {
+            wave_candidates.sort_by(|&ai, &bi| crate::ord({
                 let a = &arena[ai];
                 let b = &arena[bi];
                 let a_pen = if is_hard_biome_style(a.architectural_style) { -0.9 } else { 0.0 };
@@ -57,7 +57,7 @@ pub fn cultures_final_subsumed(
                 } else {
                     a.id as f64 - b.id as f64
                 }
-            });
+            }));
         }
         let mut wave_conquerors: Vec<usize> = Vec::new();
         let mut wave_origins: Vec<usize> = Vec::new();

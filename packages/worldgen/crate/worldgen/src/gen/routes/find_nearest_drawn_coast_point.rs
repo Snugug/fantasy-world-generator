@@ -133,7 +133,7 @@ pub fn find_nearest_drawn_coast_point(
     let dx = idx.edge_bx[bi] - idx.edge_ax[bi];
     let dy = idx.edge_by[bi] - idx.edge_ay[bi];
     let len = {
-        let h = fmg_js::math::hypot2(dx, dy);
+        let h = libm::hypot(dx, dy);
         if fmg_js::truthy(h) {
             h
         } else {

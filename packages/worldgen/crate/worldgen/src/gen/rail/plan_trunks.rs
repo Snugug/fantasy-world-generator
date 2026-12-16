@@ -187,7 +187,7 @@ impl<'a> Plan<'a> {
         for e in list.iter_mut() {
             e.1 = self.estimate(&self.trunks.candidates[e.0]);
         }
-        fmg_js::sort::sort_by(&mut list, |p, q| by_score_then_index(p.1, p.0, q.1, q.0));
+        list.sort_by(|p, q| crate::ord(by_score_then_index(p.1, p.0, q.1, q.0)));
         for &(ci, _) in &list {
             let still = match self.trunks.candidates[ci].path.clone() {
                 Some(p) => self.still_free(&p),
@@ -259,7 +259,7 @@ impl<'a> Plan<'a> {
                 self.is_line_end(s) && lands.contains(&land) && self.has_paved(s.polity_id, land)
             })
             .collect();
-        fmg_js::sort::sort_by(&mut ends, |a, b| a.id as f64 - b.id as f64);
+        ends.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
         let lc = |s: &Settlement| self.world.land_comp[s.cell_id as usize];
         let mut candidates: Vec<Candidate<'a>> = Vec::new();
         for i in 0..ends.len() {
@@ -372,14 +372,14 @@ impl<'a> Plan<'a> {
                 let qq = piece_of(self, qq_root);
                 let near = |p: &Plan<'a>, x: &Settlement| -> f64 { qq.iter().fold(f64::INFINITY, |m, &b| fmg_js::min(m, p.world.dist(x, b))) };
                 let mut starts: Vec<&'a Settlement> = pp.clone();
-                fmg_js::sort::sort_by(&mut starts, |x, y| {
+                starts.sort_by(|x, y| crate::ord({
                     let d = near(self, x) - near(self, y);
                     if fmg_js::truthy(d) {
                         d
                     } else {
                         x.id as f64 - y.id as f64
                     }
-                });
+                }));
                 starts.truncate(RULES.join_tries as usize);
                 let empty: JsSet<u32> = JsSet::default();
                 for a in starts {

@@ -10,7 +10,6 @@ use crate::core::{
     Settlement, SettlementScaleBand,
 };
 use crate::gen::rail_service_levels::{busiest_section_passengers, express_trains_per_day, gravity_trips_per_day, is_main_line, km_along, ServiceLevelContext};
-use fmg_js::sort::{sort_by, v8_sort_copy};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A town an express calls at: a city or metropolis, or a capital or provincial seat.
@@ -84,14 +83,14 @@ fn pattern_or_stopping(p: Option<RailServicePattern>) -> RailServicePattern {
 /// Rule 1: services folded into the longer ones they are short workings of. Keeps the input order.
 pub fn fold_short_workings(mut services: Vec<RailService>) -> Vec<RailService> {
     let mut order: Vec<usize> = (0..services.len()).collect();
-    v8_sort_copy(&mut order, |a, b| {
+    order.sort_by(|&a, &b| crate::ord({
         let d = services[b].route_ids.len() as f64 - services[a].route_ids.len() as f64;
         if fmg_js::truthy(d) {
             d
         } else {
             services[a].id as f64 - services[b].id as f64
         }
-    });
+    }));
     let mut drawn: Vec<usize> = Vec::new();
     let mut is_drawn = vec![false; services.len()];
     for i in order {
@@ -144,14 +143,14 @@ pub fn derive_expresses(stopping: &[RailService], rail_routes: &[&Route], params
     let mut out: Vec<RailService> = Vec::new();
     // Longest lines first, so an express over part of another's track folds into the longer.
     let mut order: Vec<usize> = (0..stopping.len()).collect();
-    v8_sort_copy(&mut order, |a, b| {
+    order.sort_by(|&a, &b| crate::ord({
         let d = stopping[b].route_ids.len() as f64 - stopping[a].route_ids.len() as f64;
         if fmg_js::truthy(d) {
             d
         } else {
             stopping[a].id as f64 - stopping[b].id as f64
         }
-    });
+    }));
     for oi in order {
         let sv = &stopping[oi];
         let st = &sv.station_ids;
@@ -201,14 +200,14 @@ pub fn derive_expresses(stopping: &[RailService], rail_routes: &[&Route], params
         out.push(x);
     }
     // Ids in the order of the lines they run over.
-    sort_by(&mut out, |p, q| {
+    out.sort_by(|p, q| crate::ord({
         let d = p.route_ids[0] as f64 - q.route_ids[0] as f64;
         if fmg_js::truthy(d) {
             d
         } else {
             p.station_ids[0] as f64 - q.station_ids[0] as f64
         }
-    });
+    }));
     for x in out.iter_mut() {
         x.id = next_id as u32;
         next_id += 1.0;
@@ -238,17 +237,17 @@ pub fn add_through_portions(stopping: &mut [RailService], expresses: &[RailServi
                 let mut cands: Vec<&RailService> =
                     mains.iter().copied().filter(|m| m.id != br.id && m.station_ids.contains(&j) && !m.route_ids.contains(&last)).collect();
                 let is_x = |m: &RailService| if m.pattern == Some(RailServicePattern::Express) { 1.0 } else { 0.0 };
-                sort_by(&mut cands, |p, q| {
+                cands.sort_by(|p, q| crate::ord('c: {
                     let d = is_x(q) - is_x(p);
                     if fmg_js::truthy(d) {
-                        return d;
+                        break 'c d;
                     }
                     let d = q.trains_per_day - p.trains_per_day;
                     if fmg_js::truthy(d) {
-                        return d;
+                        break 'c d;
                     }
                     p.id as f64 - q.id as f64
-                });
+                }));
                 let Some(&at) = cands.first() else { continue };
                 let m_km = km_along(&at.station_ids, &at.route_ids, ctx);
                 let jm = at.station_ids.iter().position(|&x| x == j).unwrap();

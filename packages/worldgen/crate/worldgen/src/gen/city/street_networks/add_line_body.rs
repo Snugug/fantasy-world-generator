@@ -5,7 +5,6 @@ use super::raw_street_line::RawStreetLine;
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{point_in_poly, polyline_length, Pt};
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::math;
 
 /// `activeBankBBridge`.
 #[derive(Clone, Copy)]
@@ -133,7 +132,7 @@ impl StreetNetworkState {
         for seg in 0..pts.len() - 1 {
             let a = pts[seg];
             let b = pts[seg + 1];
-            let len = math::hypot2(b[0] - a[0], b[1] - a[1]);
+            let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
             if len < 1e-4 {
                 continue;
             }
@@ -227,12 +226,12 @@ impl StreetNetworkState {
                         }
                         crossing = None;
                         run = vec![p_entry];
-                        if math::hypot2(px - p_entry[0], py - p_entry[1]) >= 0.5 {
+                        if libm::hypot(px - p_entry[0], py - p_entry[1]) >= 0.5 {
                             run.push(cur_pt);
                         }
                     } else if s == steps_i {
                         let tail = run[run.len() - 1];
-                        if math::hypot2(px - tail[0], py - tail[1]) >= 0.5 {
+                        if libm::hypot(px - tail[0], py - tail[1]) >= 0.5 {
                             run.push(cur_pt);
                         }
                     }
@@ -246,7 +245,7 @@ impl StreetNetworkState {
                             self.alb_is_point_ok(ctx, clip_to_city, tier, allow_station, x, y, wf, rf)
                         });
                         let tail = run[run.len() - 1];
-                        if math::hypot2(p_exit[0] - tail[0], p_exit[1] - tail[1]) >= 0.5 {
+                        if libm::hypot(p_exit[0] - tail[0], p_exit[1] - tail[1]) >= 0.5 {
                             run.push(p_exit);
                         }
                         let bank_a_len = polyline_length(&run);
@@ -273,7 +272,7 @@ impl StreetNetworkState {
         }
         if was_ok {
             let tail = run[run.len() - 1];
-            if math::hypot2(prev_pt[0] - tail[0], prev_pt[1] - tail[1]) >= 0.5 {
+            if libm::hypot(prev_pt[0] - tail[0], prev_pt[1] - tail[1]) >= 0.5 {
                 run.push(prev_pt);
             }
             self.alb_finalize_run(ctx, tier, width_m, &mut run, &mut active_bank_b_bridge);

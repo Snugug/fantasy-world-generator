@@ -63,11 +63,7 @@ pub(crate) fn orphan_pieces(
     nearest_other_settlement: &dyn Fn(u32) -> Option<u32>,
 ) -> Vec<Piece> {
     let mut keyed: Vec<(String, RoadEdgeKey)> = net.road_graph.edges.iter().map(|k| (edge_key_string(k), *k)).collect();
-    fmg_js::sort::sort_by(&mut keyed, |a, b| match fmg_js::sort::cmp_str_js(&a.0, &b.0) {
-        std::cmp::Ordering::Less => -1.0,
-        std::cmp::Ordering::Equal => 0.0,
-        std::cmp::Ordering::Greater => 1.0,
-    });
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
     let mut orphan_adj: JsMap<usize, Vec<usize>> = js_map();
     for (_, key) in &keyed {
         if owned.contains(key) || net.pinned_edges.contains(key) {
@@ -81,7 +77,7 @@ pub(crate) fn orphan_pieces(
         return Vec::new();
     }
     for list in orphan_adj.values_mut() {
-        fmg_js::sort::v8_sort_copy(list, |a, b| a as f64 - b as f64);
+        list.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
     }
 
     let is_break = |c: usize| -> bool {
@@ -113,7 +109,7 @@ pub(crate) fn orphan_pieces(
         chains.push(cells);
     };
     let mut cells_sorted: Vec<usize> = orphan_adj.keys().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut cells_sorted, |a, b| a as f64 - b as f64);
+    cells_sorted.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
     for &c in &cells_sorted {
         if !is_break(c) {
             continue;

@@ -6,14 +6,14 @@ use super::build_warp_grid::{clamp, ContinentTier};
 use super::pangea_plates::add_pangea_plates;
 use crate::core::LandmassTemplate as T;
 use crate::core::TectonicCrustKind::{Continental, Oceanic};
-use fmg_js::math::{cos, hypot2, sin};
+use libm::{cos, hypot, sin};
 use fmg_js::{max, min_n};
 use std::f64::consts::PI;
 
 /// `Math.hypot(dx, dy) || d`.
 #[inline]
 fn hypot_or(dx: f64, dy: f64, d: f64) -> f64 {
-    let h = hypot2(dx, dy);
+    let h = hypot(dx, dy);
     if h == 0.0 || h.is_nan() {
         d
     } else {
@@ -120,7 +120,7 @@ pub fn regime_plates_hs_count(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Reg
                 let rng = &mut *args.rng;
                 let px = ((gx as f64 + 0.5 + rng.range(-0.30, 0.30)) / cols) * (r * 1.06) - 0.03 * r;
                 let py = ((gy as f64 + 0.5 + rng.range(-0.30, 0.30)) / rows) * 1.06 - 0.03;
-                let too_close = cont_centers.iter().any(|cc| hypot2(px - cc[0], py - cc[1]) < 0.28);
+                let too_close = cont_centers.iter().any(|cc| hypot(px - cc[0], py - cc[1]) < 0.28);
                 if !too_close {
                     ocean_pts.push([px, py]);
                 }

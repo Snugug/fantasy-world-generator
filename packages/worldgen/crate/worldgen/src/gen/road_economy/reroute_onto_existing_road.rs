@@ -191,14 +191,14 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
                         stretches.push([cuts[a], cuts[b]]);
                     }
                 }
-                fmg_js::sort::v8_sort_copy(&mut stretches, |x, y| {
+                stretches.sort_by(|&x, &y| crate::ord({
                     let d = (y[1] as f64 - y[0] as f64) - (x[1] as f64 - x[0] as f64);
                     if d != 0.0 {
                         d
                     } else {
                         x[0] as f64 - y[0] as f64
                     }
-                });
+                }));
                 for [i, j] in stretches {
                     if try_stretch(net, &mut users, i, j - 1) {
                         again = true;

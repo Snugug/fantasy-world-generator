@@ -4,7 +4,6 @@ use super::bank_topology::build_bank_mask_grid;
 use super::build_city_site_context_args::SiteBuild;
 use super::scan_shore_rings::or_one;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
-use fmg_js::math;
 
 impl SiteBuild<'_> {
     /// Resolves `self.q.center` strictly onto solid dry mainland BEFORE shore scanning and bank
@@ -30,7 +29,7 @@ impl SiteBuild<'_> {
             if let Some((a, b, hw)) = best_seg {
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
-                let l = or_one(math::hypot2(dx, dy));
+                let l = or_one(libm::hypot(dx, dy));
                 for extra in [75.0, 125.0, 210.0, 340.0, 520.0] {
                     let shift = hw + extra;
                     for sgn in [1.0, -1.0] {
@@ -105,7 +104,7 @@ impl SiteBuild<'_> {
         if let Some((_, wp)) = nearest_water {
             let dx = orig[0] - wp[0];
             let dy = orig[1] - wp[1];
-            let l = math::hypot2(dx, dy);
+            let l = libm::hypot(dx, dy);
             if l > 1.0 {
                 inland_x += dx / l;
                 inland_y += dy / l;
@@ -132,22 +131,22 @@ impl SiteBuild<'_> {
             }
         }
         if mass_n > 0.0 {
-            let ml = math::hypot2(mass_x, mass_y);
+            let ml = libm::hypot(mass_x, mass_y);
             if ml > 1.0 {
                 inland_x += (mass_x / ml) * 0.85;
                 inland_y += (mass_y / ml) * 0.85;
             }
         }
-        let il = math::hypot2(inland_x, inland_y);
+        let il = libm::hypot(inland_x, inland_y);
         if il < 1e-3 {
             return;
         }
-        let base_ang = math::atan2(inland_y, inland_x);
+        let base_ang = libm::atan2(inland_y, inland_x);
 
         // 2. Verify candidate center stays strictly clear of the forbidden estuary bank (`cid >= 2`)
         //    by at least `forb_r`, plus dry inner ring around `cand`.
         let ring_clearance_ok = |cand: Pt, ring_r: f64, forb_r: f64| -> bool {
-            if math::hypot2(cand[0], cand[1]) > max_shift_bound {
+            if libm::hypot(cand[0], cand[1]) > max_shift_bound {
                 return false;
             }
             if !bg.same_component_as_center(cand[0], cand[1])

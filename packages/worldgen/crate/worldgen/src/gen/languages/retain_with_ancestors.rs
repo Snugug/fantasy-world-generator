@@ -161,12 +161,12 @@ pub fn seed_languages_retain_with_ancestors(state: &mut WorldState) -> SeedLangu
         groups.entry(c.namebase_id.clone()).or_default().push(ci);
     }
     let mut sorted_group_keys: Vec<String> = groups.keys().cloned().collect();
-    fmg_js::sort::sort_default_str(&mut sorted_group_keys);
+    sorted_group_keys.sort();
     for nb_id in &sorted_group_keys {
         let mut group = groups.get(nb_id).unwrap().clone();
         {
             let cultures = &state.cultures;
-            fmg_js::sort::v8_sort_copy(&mut group, |ai, bi| {
+            group.sort_by(|&ai, &bi| crate::ord({
                 let a = &cultures[ai];
                 let b = &cultures[bi];
                 let d = b.expansionism - a.expansionism;
@@ -175,7 +175,7 @@ pub fn seed_languages_retain_with_ancestors(state: &mut WorldState) -> SeedLangu
                 } else {
                     a.id as f64 - b.id as f64
                 }
-            });
+            }));
         }
         let base = resolve_namebase_by_id(state, nb_id).clone();
 

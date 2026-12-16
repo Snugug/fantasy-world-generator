@@ -1,11 +1,11 @@
 //! Port of packages/generator/src/spline.ts.
 
-use fmg_js::math::hypot2;
+use libm::hypot;
 
 pub type Point2D = [f64; 2];
 
 fn knot_step(a: Point2D, b: Point2D) -> f64 {
-    let d = hypot2(b[0] - a[0], b[1] - a[1]);
+    let d = hypot(b[0] - a[0], b[1] - a[1]);
     fmg_js::max(1e-4, d.sqrt())
 }
 
@@ -96,7 +96,7 @@ pub fn sample_centripetal_catmull_rom(points: &[Point2D], subdivisions_per_segme
     let mut m = points.len();
     let first = points[0];
     let last = points[m - 1];
-    if m >= 2 && hypot2(first[0] - last[0], first[1] - last[1]) <= 1e-9 {
+    if m >= 2 && hypot(first[0] - last[0], first[1] - last[1]) <= 1e-9 {
         m -= 1;
     }
     if m < 3 {

@@ -209,13 +209,13 @@ pub fn find_major_landmass_anchors(state: &WorldState, dry_land_mask: &[u8], hab
         }
     }
 
-    fmg_js::sort::sort_by(&mut landmasses, |a, b| {
+    landmasses.sort_by(|a, b| crate::ord({
         let d = b.size as f64 - a.size as f64;
         if d != 0.0 {
             d
         } else {
             a.best_cell as f64 - b.best_cell as f64
         }
-    });
+    }));
     landmasses
 }

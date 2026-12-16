@@ -3,7 +3,6 @@
 //! What a line is worth: metres by rail between stations, the trade it would win, and the traffic
 //! over each link.
 
-use fmg_js::sort::v8_sort_copy;
 use fmg_js::{JsMap, JsSet};
 
 use crate::gen::economy_trade::TrafficByClass;
@@ -87,7 +86,7 @@ impl<'a> Plan<'a> {
         let economy = self.economy();
         let mut out: JsMap<(u32, u32), TrafficByClass> = JsMap::default();
         let mut froms: Vec<u32> = links.keys().copied().collect();
-        v8_sort_copy(&mut froms, |x, y| x as f64 - y as f64);
+        froms.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
         for from in froms {
             let mut search: Option<RailMeters> = None;
             let Some(list) = economy.pairs_of.get(&from) else { continue };

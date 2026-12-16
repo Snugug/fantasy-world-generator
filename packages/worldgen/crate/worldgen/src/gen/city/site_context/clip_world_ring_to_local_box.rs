@@ -4,7 +4,6 @@ use super::get_world_water_index::{collapse_runs_outside_box, project_poly_ring_
 use crate::core::lon_lat_to_local_meters;
 use crate::core::WorldState;
 use crate::gen::city::geom_helpers::{clip_ring_to_square_box, point_in_poly, Pt};
-use fmg_js::math;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn clip_world_ring_to_local_box(
@@ -273,8 +272,8 @@ pub fn clip_coords_to_local_runs(
             cur.push(p1);
         } else {
             let prev = cur[cur.len() - 1];
-            if math::hypot2(prev[0] - p0[0], prev[1] - p0[1]) < 0.5 {
-                if math::hypot2(prev[0] - p1[0], prev[1] - p1[1]) >= 0.25 {
+            if libm::hypot(prev[0] - p0[0], prev[1] - p0[1]) < 0.5 {
+                if libm::hypot(prev[0] - p1[0], prev[1] - p1[1]) >= 0.25 {
                     cur.push(p1);
                 }
             } else {
@@ -314,9 +313,9 @@ pub fn extract_route_bearing(
         let p = read_pt(idx);
         let dx = p[0] - p0[0];
         let dy = p[1] - p0[1];
-        let d = math::hypot2(dx, dy);
+        let d = libm::hypot(dx, dy);
         if (d >= min_dist_m || step == count - 1) && d > 1e-3 {
-            return Some(math::atan2(dy, dx));
+            return Some(libm::atan2(dy, dx));
         }
     }
     None

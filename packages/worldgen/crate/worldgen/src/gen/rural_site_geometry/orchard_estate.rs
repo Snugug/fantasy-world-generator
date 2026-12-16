@@ -6,7 +6,6 @@ use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;
 use crate::core::{encode_meter_polyline, AgrarianRegime, CityBuildingKind, CityGroundKind, CityWallSegment, TradeGood};
 use crate::gen::city::cadastral_fields::{inset_convex_poly, point_in_poly, polygon_stats};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, rect_poly, regular_poly};
-use fmg_js::math;
 use std::f64::consts::PI;
 
 impl<'a> RuralSiteGeometry<'a> {
@@ -50,8 +49,8 @@ impl<'a> RuralSiteGeometry<'a> {
         let estate_good = primary_good.unwrap_or(TradeGood::Fruit);
         let solar_axis =
             if site.regime == AgrarianRegime::HillsideTerrace { ang } else { PI * 0.5 + self.rng.range(-0.12, 0.12) };
-        let cos_s = math::cos(solar_axis);
-        let sin_s = math::sin(solar_axis);
+        let cos_s = libm::cos(solar_axis);
+        let sin_s = libm::sin(solar_axis);
         for (ci, poly) in cells.iter().enumerate() {
             self.push_ground(
                 poly,

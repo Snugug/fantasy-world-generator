@@ -8,7 +8,7 @@ use super::station_calls::{
 use super::station_layout::{StationEnd, StationGoodsLayout, StationPlatformKind, StationTrackRole, AB};
 use crate::core::{plan_station, DirCounts, StationSite, VICTORIAN_RAIL_PARAMS};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
-use fmg_js::math::{cos, hypot2, sin};
+use libm::{cos, hypot, sin};
 use fmg_js::{max, min};
 
 /// `layPlatformTracks`: lays one direction's (or a terminus's) platform tracks outwards from `cursor` on side σ.
@@ -88,7 +88,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         );
         // Rule 9b measures from the station to the quays; rule 11's refuge loops come from the stretches
         // out of the station, each for the direction leaving by the end that stretch comes in at.
-        let quay_distance_m = input.goods_target.map(|g| hypot2(g[0] - hub[0], g[1] - hub[1]));
+        let quay_distance_m = input.goods_target.map(|g| hypot(g[0] - hub[0], g[1] - hub[1]));
         let mut refuge_asked = DirCounts { a_to_b: 0.0, b_to_a: 0.0 };
         if let Some(sc) = input.stretch_capacity {
             let mut seen: Vec<(u32, bool)> = Vec::new();
@@ -376,7 +376,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             }
             // Shift so a middle face sits on a running line, then mirror to the town side.
             let mut face_lanes: Vec<f64> = lanes.iter().filter(|ln| ln.role == StationTrackRole::Bay).map(|ln| ln.y).collect();
-            fmg_js::sort::v8_sort_copy(&mut face_lanes, |p, q| p - q);
+            face_lanes.sort_by(|&p, &q| crate::ord(p - q));
             let mid_idx = ((face_lanes.len() as f64 - 1.0) / 2.0).floor();
             let mid = if mid_idx >= 0.0 { face_lanes.get(mid_idx as usize).copied().unwrap_or(0.0) } else { 0.0 };
             let shift = (if double_at.a { d / 2.0 } else { 0.0 }) - mid;

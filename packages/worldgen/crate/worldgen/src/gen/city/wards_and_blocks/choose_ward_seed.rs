@@ -13,7 +13,7 @@ use crate::gen::city::geom_helpers::{
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::{CityStyleProfile, PlazaShape};
 use crate::gen::city::walls_and_water::build_wall_circuit_ring::{always_unwalled_styles_has, WallsAndWaterResult};
-use fmg_js::{math, JsMap};
+use fmg_js::JsMap;
 use std::f64::consts::PI;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,7 +32,7 @@ pub fn clip_polygon_by_bisector(poly: &[Pt], seed_a: Pt, seed_b: Pt) -> Vec<Pt> 
     let my = (seed_a[1] + seed_b[1]) * 0.5;
     let nx = seed_b[0] - seed_a[0];
     let ny = seed_b[1] - seed_a[1];
-    if math::hypot2(nx, ny) < 1e-4 {
+    if libm::hypot(nx, ny) < 1e-4 {
         return poly.to_vec();
     }
 
@@ -115,14 +115,14 @@ pub fn choose_ward_seed(
         angle = ctx.land_bearings[idx % ctx.land_bearings.len()] + rng.range(-0.25, 0.25);
     }
 
-    let mut sx = ctx.center[0] + math::cos(angle) * r;
-    let mut sy = ctx.center[1] + math::sin(angle) * r;
+    let mut sx = ctx.center[0] + libm::cos(angle) * r;
+    let mut sy = ctx.center[1] + libm::sin(angle) * r;
     if ctx.is_in_water(sx, sy, 0.0) {
         if is_outer_sprawl && is_walled {
             // Search dry extramural bearings strictly outside the wall radius first.
             for &da in &[0.35, -0.35, 0.75, -0.75, 1.25, -1.25, 1.85, -1.85, 2.5, -2.5, PI] {
-                let tx = ctx.center[0] + math::cos(angle + da) * r;
-                let ty = ctx.center[1] + math::sin(angle + da) * r;
+                let tx = ctx.center[0] + libm::cos(angle + da) * r;
+                let ty = ctx.center[1] + libm::sin(angle + da) * r;
                 if ctx.is_dry(tx, ty, 10.0) && ctx.is_on_allowed_bank(tx, ty) {
                     sx = tx;
                     sy = ty;
@@ -166,7 +166,7 @@ pub fn enforce_outer_sprawl_outside_walls(
         for i in 0..n_pts {
             let wx = dequantize_city_meters(wall.coords[i * 2] as f64);
             let wy = dequantize_city_meters(wall.coords[i * 2 + 1] as f64);
-            outer_wall_r = outer_wall_r.max(math::hypot2(wx - cx, wy - cy));
+            outer_wall_r = outer_wall_r.max(libm::hypot(wx - cx, wy - cy));
         }
     }
     if outer_wall_r <= 0.0 {
@@ -176,12 +176,12 @@ pub fn enforce_outer_sprawl_outside_walls(
         if w.name != "Outer Sprawl" {
             continue;
         }
-        let d = math::hypot2(w.centroid[0] - cx, w.centroid[1] - cy);
+        let d = libm::hypot(w.centroid[0] - cx, w.centroid[1] - cy);
         if d > outer_wall_r + 12.0 {
             continue;
         }
         let base_ang = if d > 2.0 {
-            math::atan2(w.centroid[1] - cy, w.centroid[0] - cx)
+            libm::atan2(w.centroid[1] - cy, w.centroid[0] - cx)
         } else {
             ctx.primary_axis_rad + PI
         };

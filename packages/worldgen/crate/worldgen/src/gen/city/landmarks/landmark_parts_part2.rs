@@ -13,7 +13,6 @@ use crate::gen::city::geom_helpers::{
 };
 use crate::gen::city::station_layout::StationPlatformKind;
 use crate::gen::city::street_networks::RailAnchorMode;
-use fmg_js::math;
 use std::f64::consts::PI;
 
 /// Part of `buildLandmarkParts`: Set-up.
@@ -95,7 +94,7 @@ pub fn landmark_parts_landmark_parts_part2(
             let mut pts: Vec<Pt> = vec![[0.0, 0.0]];
             for i in 0..=8 {
                 let a = (i as f64 / 8.0) * PI;
-                pts.push([math::cos(a) * s * 0.68, math::sin(a) * s * 0.68]);
+                pts.push([libm::cos(a) * s * 0.68, libm::sin(a) * s * 0.68]);
             }
             pp.push_part(&rotate_translate(&pts, angle_rad, cx, cy), Role::Main, 2, 1, None);
         }
@@ -133,7 +132,7 @@ pub fn landmark_parts_landmark_parts_part2(
                 let mut best_d = f64::INFINITY;
                 for &p in &pax {
                     let c = polygon_centroid(p);
-                    let dd = math::hypot2(c[0] - cx, c[1] - cy);
+                    let dd = libm::hypot(c[0] - cx, c[1] - cy);
                     if dd < best_d {
                         best_d = dd;
                         best = p;
@@ -144,13 +143,13 @@ pub fn landmark_parts_landmark_parts_part2(
             for r in chosen {
                 let e01: Pt = [r[1][0] - r[0][0], r[1][1] - r[0][1]];
                 let e12: Pt = [r[2][0] - r[1][0], r[2][1] - r[1][1]];
-                let len = math::hypot2(e01[0], e01[1]);
-                let wid = math::hypot2(e12[0], e12[1]);
+                let len = libm::hypot(e01[0], e01[1]);
+                let wid = libm::hypot(e12[0], e12[1]);
                 if len < 20.0 || wid < 1.6 {
                     continue;
                 }
                 let c = polygon_centroid(r);
-                let ang = math::atan2(e01[1], e01[0]);
+                let ang = libm::atan2(e01[1], e01[0]);
                 let canopy_l = len * 0.45;
                 let whole = rect_poly(canopy_l, wid - 0.8, ang, c[0], c[1]);
                 let Some(streets) = streets.as_deref_mut() else {
@@ -163,8 +162,8 @@ pub fn landmark_parts_landmark_parts_part2(
                 }
                 // A street bridged over the platform: the canopy stops either side of it (a canopy of at
                 // least 6 m each side, E).
-                let ux = math::cos(ang);
-                let uy = math::sin(ang);
+                let ux = libm::cos(ang);
+                let uy = libm::sin(ang);
                 let mut clear_at = |sv: f64| -> bool {
                     streets.clear(
                         &[rect_poly(1.0, wid - 0.8, ang, c[0] + ux * sv, c[1] + uy * sv)],

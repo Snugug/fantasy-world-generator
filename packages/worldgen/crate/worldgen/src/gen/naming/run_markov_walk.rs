@@ -5,8 +5,6 @@ use super::build_markov_model::{
     trailing_run_length, MarkovModel,
 };
 use crate::core::Prng;
-use fmg_js::num::is_js_whitespace;
-use fmg_js::unicode::is_letter;
 use rustc_hash::FxHashSet;
 
 /// The `repeatable` letter set.
@@ -141,9 +139,9 @@ pub fn capitalize_word(word: &str) -> String {
     for ch in lower.chars() {
         let at_boundary = match prev {
             None => true,
-            Some(p) => p == '-' || is_js_whitespace(p),
+            Some(p) => p == '-' || p.is_whitespace(),
         };
-        if at_boundary && is_letter(ch) {
+        if at_boundary && ch.is_alphabetic() {
             out.extend(ch.to_uppercase());
         } else {
             out.push(ch);

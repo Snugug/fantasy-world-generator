@@ -4,7 +4,7 @@
 
 use super::build_warp_grid::clamp;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
-use fmg_js::math::{exp, pow, sin};
+use libm::{exp, pow, sin};
 use fmg_js::{max, min};
 use std::f64::consts::PI;
 

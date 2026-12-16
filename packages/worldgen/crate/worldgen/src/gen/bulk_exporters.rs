@@ -1,7 +1,6 @@
 //! Port of packages/generator/src/bulk-exporters.ts.
 
 use crate::core::WorldState;
-use fmg_js::sort::sort_by;
 use fmg_js::{JsMap, JsSet};
 
 /// Raw goods whose surplus makes a settlement a bulk exporter that attracts a rail spur.
@@ -29,14 +28,14 @@ pub fn bulk_exporter_ids(state: &WorldState, land_comp: &[i32]) -> JsSet<u32> {
     for list in by_landmass.values() {
         let quota = fmg_js::max(1.0, (list.len() as f64 * BULK_EXPORTER_SHARE).floor()) as usize;
         let mut ranked: Vec<(u32, f64)> = list.iter().copied().filter(|e| e.1 > 0.0).collect();
-        sort_by(&mut ranked, |a, b| {
+        ranked.sort_by(|a, b| crate::ord({
             let d = b.1 - a.1;
             if fmg_js::truthy(d) {
                 d
             } else {
                 a.0 as f64 - b.0 as f64
             }
-        });
+        }));
         for e in ranked.iter().take(quota) {
             out.insert(e.0);
         }

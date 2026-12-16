@@ -5,7 +5,6 @@ use super::clip_world_ring_to_local_box::{clip_coords_to_local_runs, extract_rou
 use super::get_world_water_index::{LocalRailCorridor, LocalRoadCorridor, RailStationMode};
 use crate::core::{InstitutionKind, LandRouteSurface, RailServiceKind, RouteMedium};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
-use fmg_js::math;
 use std::f64::consts::PI;
 
 impl SiteBuild<'_> {
@@ -94,8 +93,8 @@ impl SiteBuild<'_> {
                 if entry_ang.is_none() && best_run.len() >= 2 {
                     let first = best_run[0];
                     let last = best_run[best_run.len() - 1];
-                    let end_pt = if math::hypot2(first[0], first[1]) >= math::hypot2(last[0], last[1]) { first } else { last };
-                    entry_ang = Some(math::atan2(end_pt[1], end_pt[0]));
+                    let end_pt = if libm::hypot(first[0], first[1]) >= libm::hypot(last[0], last[1]) { first } else { last };
+                    entry_ang = Some(libm::atan2(end_pt[1], end_pt[0]));
                 }
                 if let Some(entry_ang) = entry_ang {
                     self.land_bearings.push(entry_ang);
@@ -124,13 +123,13 @@ impl SiteBuild<'_> {
                 } else {
                     let p_first = best_run[0];
                     let p_last = best_run[best_run.len() - 1];
-                    if math::hypot2(p_first[0], p_first[1]) > 40.0 {
-                        let a0 = math::atan2(p_first[1], p_first[0]);
+                    if libm::hypot(p_first[0], p_first[1]) > 40.0 {
+                        let a0 = libm::atan2(p_first[1], p_first[0]);
                         exit_angles.push(a0);
                         self.rail_bearings.push(a0);
                     }
-                    if math::hypot2(p_last[0], p_last[1]) > 40.0 {
-                        let a1 = math::atan2(p_last[1], p_last[0]);
+                    if libm::hypot(p_last[0], p_last[1]) > 40.0 {
+                        let a1 = libm::atan2(p_last[1], p_last[0]);
                         exit_angles.push(a1);
                         self.rail_bearings.push(a1);
                     }
@@ -144,7 +143,7 @@ impl SiteBuild<'_> {
                     let d_sq = dist_point_to_segment_sq(0.0, 0.0, a[0], a[1], b[0], b[1]);
                     if d_sq < seg_min_sq {
                         seg_min_sq = d_sq;
-                        tangent_angle_rad = math::atan2(b[1] - a[1], b[0] - a[0]);
+                        tangent_angle_rad = libm::atan2(b[1] - a[1], b[0] - a[0]);
                     }
                 }
                 self.rail_corridors.push(LocalRailCorridor {
@@ -161,7 +160,7 @@ impl SiteBuild<'_> {
         // - 'terminus': single-branch stub terminus
         let mut distinct_rail_branches: Vec<f64> = Vec::new();
         for &b in &self.rail_bearings {
-            let matched = distinct_rail_branches.iter().any(|&u| math::atan2(math::sin(b - u), math::cos(b - u)).abs() < 0.45);
+            let matched = distinct_rail_branches.iter().any(|&u| libm::atan2(libm::sin(b - u), libm::cos(b - u)).abs() < 0.45);
             if !matched {
                 distinct_rail_branches.push(b);
             }
@@ -179,7 +178,7 @@ impl SiteBuild<'_> {
         let mut i = 0;
         while i < rb.len() && !has_through_angle_pair {
             for j in i + 1..rb.len() {
-                let diff = math::atan2(math::sin(rb[i] - rb[j]), math::cos(rb[i] - rb[j])).abs();
+                let diff = libm::atan2(libm::sin(rb[i] - rb[j]), libm::cos(rb[i] - rb[j])).abs();
                 if diff >= 0.85 {
                     has_through_angle_pair = true;
                     break;
@@ -214,8 +213,8 @@ impl SiteBuild<'_> {
         if !self.q.full_box_dry_land {
             for k in 0..24 {
                 let a = (k as f64 / 24.0) * PI * 2.0;
-                let ux = math::cos(a);
-                let uy = math::sin(a);
+                let ux = libm::cos(a);
+                let uy = libm::sin(a);
                 let mut frac = 0.2;
                 while frac <= 1.2 {
                     let px = ux * base_r * frac;
@@ -233,10 +232,10 @@ impl SiteBuild<'_> {
                 }
             }
         }
-        let water_bearing_rad = if w_count > 0.0 && math::hypot2(wx_sum, wy_sum) > 0.1 {
-            Some(math::atan2(wy_sum, wx_sum))
+        let water_bearing_rad = if w_count > 0.0 && libm::hypot(wx_sum, wy_sum) > 0.1 {
+            Some(libm::atan2(wy_sum, wx_sum))
         } else {
-            self.harbor_waterfront.as_ref().map(|hw| math::atan2(hw.water_normal[1], hw.water_normal[0]))
+            self.harbor_waterfront.as_ref().map(|hw| libm::atan2(hw.water_normal[1], hw.water_normal[0]))
         };
         // Build dryEnvelope by pulling ocean/lake water vertices — AND unbridged opposite-bank
         // vertices on single-bank wide-estuary cities — radially inward toward `q.center`!

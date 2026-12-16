@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/climate.ts.
 
 use crate::core::{deg_to_rad, WorldState, PIN_CLIMATE};
-use fmg_js::math::{cos, exp, hypot2, pow, sin};
+use libm::{cos, exp, hypot, pow, sin};
 use fmg_js::{max, min, truthy};
 use std::f64::consts::FRAC_1_SQRT_2;
 
@@ -340,7 +340,7 @@ pub fn generate_climate(state: &mut WorldState) {
                 let dx = mesh.cell_lon[c] as f64 - mesh.cell_lon[nb] as f64;
                 let dy = mesh.cell_lat[c] as f64 - mesh.cell_lat[nb] as f64;
                 let len = {
-                    let l = hypot2(dx, dy);
+                    let l = hypot(dx, dy);
                     if l == 0.0 || l.is_nan() {
                         1.0
                     } else {

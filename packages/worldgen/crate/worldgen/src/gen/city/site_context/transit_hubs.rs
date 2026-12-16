@@ -9,7 +9,7 @@ use crate::core::{
 };
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::station_layout::StationEnd;
-use fmg_js::{math, JsObject};
+use fmg_js::JsObject;
 use std::f64::consts::PI;
 
 fn throat_end(e: StationEnd) -> RailThroatEnd {
@@ -42,7 +42,7 @@ impl SiteBuild<'_> {
             );
             teleport_hub_meters = Some(hub);
             teleport_deflect_radius_m =
-                fmg_js::min(9_200.0, fmg_js::max(self.base_radius_m * 1.25, math::hypot2(hub[0], hub[1]) * 2.45));
+                fmg_js::min(9_200.0, fmg_js::max(self.base_radius_m * 1.25, libm::hypot(hub[0], hub[1]) * 2.45));
             self.used_hub_positions.push(hub);
         }
         let lay = self.station_layout.as_ref();
@@ -52,7 +52,7 @@ impl SiteBuild<'_> {
             rail_is_through: self.rail_is_through,
             rail_deflect_radius_m: self.rail_deflect_radius_m,
             // tiles/src/city-tile.ts: +axis points to the a end (the layout's own u points a→b).
-            rail_axis_rad: lay.map_or(0.0, |l| math::atan2(-l.u[1], -l.u[0])),
+            rail_axis_rad: lay.map_or(0.0, |l| libm::atan2(-l.u[1], -l.u[0])),
             rail_throat_ends_m: lay.map_or(RailThroatEnds { a: 0.0, b: 0.0 }, |l| RailThroatEnds {
                 a: l.throat_ends_m.a,
                 b: l.throat_ends_m.b,

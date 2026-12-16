@@ -39,7 +39,7 @@ pub struct SquareGoals {
 /// The station's track neighbours, sorted ascending (`[...(g.nodeNeighbors.get(st) ?? [])].sort((x, y) => x - y)`).
 fn sorted_tracks(g: &PlanarRailGraphState<'_>, st: u32) -> Vec<u32> {
     let mut v: Vec<u32> = g.node_neighbors.get(&st).map(|s| s.iter().copied().collect()).unwrap_or_default();
-    fmg_js::sort::v8_sort_copy(&mut v, |x, y| x as f64 - y as f64);
+    v.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
     v
 }
 

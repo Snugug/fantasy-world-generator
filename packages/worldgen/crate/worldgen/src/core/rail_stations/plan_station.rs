@@ -149,9 +149,9 @@ fn approx_route_length_m(coords: &[f32]) -> f64 {
     let mut i = 2;
     while i + 1 < coords.len() {
         let lat = ((coords[i + 1] as f64 + coords[i - 1] as f64) / 2.0) * (std::f64::consts::PI / 180.0);
-        let dx = (coords[i] as f64 - coords[i - 2] as f64) * 111_320.0 * fmg_js::math::cos(lat);
+        let dx = (coords[i] as f64 - coords[i - 2] as f64) * 111_320.0 * libm::cos(lat);
         let dy = (coords[i + 1] as f64 - coords[i - 1] as f64) * 110_540.0;
-        m += fmg_js::math::hypot2(dx, dy);
+        m += libm::hypot(dx, dy);
         i += 2;
     }
     m

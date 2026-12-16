@@ -5,7 +5,7 @@ pub use super::rendered_dry_land::is_on_rendered_dry_land;
 use crate::core::{Biome, PolityRegime, WorldState, BIOMES, DEFAULT_MAP_WIDTH_KM};
 use crate::gen::cultures::count_adjacent_ocean_cells;
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
-use fmg_js::{fround, math, max, min, round};
+use fmg_js::{fround, max, min, round};
 use rustc_hash::FxHashMap;
 
 /// `PALETTE`.
@@ -59,7 +59,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
             for vi in 0..vc {
                 let rx = rv.coordinates[vi * 2] as f64;
                 let ry = rv.coordinates[vi * 2 + 1] as f64;
-                let d = math::hypot2((rx - cx) * m_per_deg_lon, (ry - cy) * m_per_deg_lat);
+                let d = libm::hypot((rx - cx) * m_per_deg_lon, (ry - cy) * m_per_deg_lat);
                 if d > 11_000.0 || best_rv.is_some_and(|(bd, ..)| d >= bd) {
                     continue;
                 }
@@ -86,7 +86,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
             }
         }
         if let Some((_, rx, ry, tx, ty, hw, vi)) = best_rv {
-            let tl = math::hypot2(tx, ty).max(1.0);
+            let tl = libm::hypot(tx, ty).max(1.0);
             let ux = tx / tl;
             let uy = ty / tl;
             let nx = -uy;
@@ -158,7 +158,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
         let Some(edge) = get_shared_voronoi_edge(mesh, c, nb) else {
             continue;
         };
-        let edge_span = math::hypot2(edge.v1[0] - edge.v0[0], edge.v1[1] - edge.v0[1]);
+        let edge_span = libm::hypot(edge.v1[0] - edge.v0[0], edge.v1[1] - edge.v0[1]);
         let depth_score = if cells.elevation_meters[nb] as f64 > -450.0 { 1.35 } else { 1.0 };
         let score = edge_span * depth_score;
         if score > best_haven_score {
@@ -169,7 +169,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
 
     if let Some(best_target) = best_target {
         let mut shore_target = best_target;
-        let mut best_d2 = math::pow(math::hypot2(best_target[0] - cx, best_target[1] - cy), 2.0) * 0.65;
+        let mut best_d2 = libm::pow(libm::hypot(best_target[0] - cx, best_target[1] - cy), 2.0) * 0.65;
         for ring in &state.landmass_polygons {
             for pt in ring {
                 let dx = pt[0] - best_target[0];
@@ -198,9 +198,9 @@ pub fn compute_auto_settlement_count(state: &WorldState, habitable_cell_count: u
     let target_capitals = min(state.meta.params.polity_count as f64, max(1.0, (hcc / 8.0).floor()));
     let cell_count = state.mesh.cell_count as f64;
     let land_frac = hcc / max(1.0, cell_count);
-    let mesh_res_factor = math::pow(max(1000.0, cell_count) / 32_000.0, 0.45);
+    let mesh_res_factor = libm::pow(max(1000.0, cell_count) / 32_000.0, 0.45);
     let map_width_km = state.meta.params.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
-    let width_scale = math::pow(max(400.0, map_width_km) / DEFAULT_MAP_WIDTH_KM, 0.75);
+    let width_scale = libm::pow(max(400.0, map_width_km) / DEFAULT_MAP_WIDTH_KM, 0.75);
     let raw = round(860.0 * land_frac * mesh_res_factor * width_scale);
     let min_count = min(hcc, max(target_capitals * 2.0, 16.0));
     let max_count = min(hcc, min(850.0, max(24.0, (hcc * 0.65).floor())));

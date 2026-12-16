@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/topology/get-blob-power.ts.
 
 use crate::core::LandmassTemplate;
-use fmg_js::math::pow;
+use libm::pow;
 use fmg_js::max;
 
 /// `BOUNDARY_OPEN_TEMPLATES`.

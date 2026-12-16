@@ -17,4 +17,5 @@ fmg-js = { path = "../js" }
 serde.workspace = true
 indexmap.workspace = true
 rustc-hash.workspace = true
+libm = "0.2"
 rayon = { workspace = true, optional = true }

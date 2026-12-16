@@ -59,7 +59,7 @@ pub fn tangent_of_coords(c: &[f32], fwd: bool) -> [f64; 2] {
     let [x0, y0] = at(0);
     for k in 1..n {
         let [x, y] = at(k);
-        let len = (fmg_js::math::pow(x - x0, 2.0) + fmg_js::math::pow(y - y0, 2.0)).sqrt();
+        let len = (libm::pow(x - x0, 2.0) + libm::pow(y - y0, 2.0)).sqrt();
         if len > 1e-9 {
             return [(x - x0) / len, (y - y0) / len];
         }

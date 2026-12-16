@@ -5,7 +5,6 @@ use super::compute_spoken_language_shares::compute_spoken_language_shares;
 use crate::core::{create_prng, derive_seed, LanguageStatus, WorldState, PIN_LANGUAGE};
 use crate::gen::settlement_graph::build_settlement_graph;
 use fmg_js::jsb::{Uint16Array, Uint32Array, Uint8Array};
-use fmg_js::sort;
 
 /// `projectLanguagesToCells`: projects settlement `languageShares` onto the `WorldCells` CSR arrays
 /// with Dial's 4-bucket integer Dijkstra and a nearest-settlement fallback. Respects `PIN_LANGUAGE`.
@@ -67,17 +66,17 @@ pub fn project_languages_to_cells(state: &mut WorldState) {
         let mut entries: Vec<(f64, f64)> = s
             .language_shares
             .iter()
-            .map(|(k, &v)| (fmg_js::num::string_to_number(&k), v))
+            .map(|(k, &v)| (crate::parse_num(&k), v))
             .filter(|&(_, v)| v > 0.0)
             .collect();
-        sort::sort_by(&mut entries, |a, b| {
+        entries.sort_by(|a, b| crate::ord({
             let d = b.1 - a.1;
             if fmg_js::truthy(d) {
                 d
             } else {
                 a.0 - b.0
             }
-        });
+        }));
 
         if entries.is_empty() {
             s_id_list.push(fallback_lang_id as f64);

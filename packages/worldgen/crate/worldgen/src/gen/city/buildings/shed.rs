@@ -6,7 +6,6 @@ use super::try_place_building::{CityBuildingsTryPlaceBuilding, StreetSeg};
 use crate::core::{encode_meter_ring, CityBuildingFootprint, CityBuildingKind, CityStreetTier, SettlementScaleBand};
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, ensure_winding, polygon_centroid};
 use crate::gen::city::style_profiles::BuildingArchetype;
-use fmg_js::math;
 use std::f64::consts::PI;
 
 /// Part of `generateCityBuildings`: `perSegCapPass1`, `goldenAngle`, `avgFootprint`, `maxAttempts`, `envelopeR`, `coreSpan` and what goes with them.
@@ -48,7 +47,7 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
             let b = line.pts[pi + 1];
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
-            let seg_len = math::hypot2(dx, dy);
+            let seg_len = libm::hypot(dx, dy);
             if seg_len < 16.0 {
                 continue;
             }
@@ -60,13 +59,13 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
                 ux: dx / seg_len,
                 uy: dy / seg_len,
                 seg_len,
-                seg_ang: math::atan2(dy, dx),
+                seg_ang: libm::atan2(dy, dx),
                 half_line_w,
-                mid_dist: math::hypot2(mx - cx, my - cy),
+                mid_dist: libm::hypot(mx - cx, my - cy),
             });
         }
     }
-    fmg_js::sort::sort_by(&mut part.street_segs, |s1, s2| s1.mid_dist - s2.mid_dist);
+    part.street_segs.sort_by(|s1, s2| crate::ord(s1.mid_dist - s2.mid_dist));
     // Two balanced passes so no single long highway eats the entire frontage budget
     let per_seg_cap_pass1 = match scale_band {
         SettlementScaleBand::Village => 4.0,
@@ -99,7 +98,7 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
             while dist < seg_len - 8.0 && blen(part) < frontage_target && placed_here < cap {
                 let base_x = seg_ax + seg_ux * dist;
                 let base_y = seg_ay + seg_uy * dist;
-                let dist_c = math::hypot2(base_x - cx, base_y - cy);
+                let dist_c = libm::hypot(base_x - cx, base_y - cy);
                 if dist_c > rad_limit {
                     dist += 28.0 * stride_mult;
                     continue;
@@ -190,11 +189,11 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
             if is_radial_pattern || pass == 1 || k % 3 == 0 {
                 let min_r = fmg_js::min(active_r * 0.18, fmg_js::max(24.0, base_radius_m * 0.08));
                 let raw_t = (kf + 0.5) / pass_attempts;
-                let frac = if in_inner_core { math::pow(raw_t, 0.66) } else { raw_t.sqrt() };
+                let frac = if in_inner_core { libm::pow(raw_t, 0.66) } else { raw_t.sqrt() };
                 let r = min_r + frac * (active_r - min_r);
                 let theta = kf * golden_angle + rng.range(-0.18, 0.18) * profile.jitter;
-                px = cx + math::cos(theta) * r;
-                py = cy + math::sin(theta) * r;
+                px = cx + libm::cos(theta) * r;
+                py = cy + libm::sin(theta) * r;
                 angle_rad = if profile.archetype == BuildingArchetype::FloraPod || profile.archetype == BuildingArchetype::ClockworkGear {
                     theta
                 } else {
@@ -216,8 +215,8 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
                 let jy = rng.range(-step * 0.22, step * 0.22) * profile.jitter;
                 let lx = gx * step + jx;
                 let ly = gy * step + jy;
-                let cos_a = math::cos(base_ang);
-                let sin_a = math::sin(base_ang);
+                let cos_a = libm::cos(base_ang);
+                let sin_a = libm::sin(base_ang);
                 px = cx + lx * cos_a - ly * sin_a;
                 py = cy + lx * sin_a + ly * cos_a;
                 angle_rad = base_ang + (if rng.next() < 0.5 { 0.0 } else { PI * 0.5 }) + rng.range(-0.2, 0.2) * profile.jitter;

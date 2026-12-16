@@ -9,7 +9,6 @@ use crate::gen::architectural_styles::StreetNetworkPattern;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::WallShape;
-use fmg_js::math;
 
 impl StreetNetworkState {
     /// Part of `generateStreetNetwork`: `radialArterialRays`, `addSpoke`, `rayPolyRadiusAtAngle`,
@@ -25,8 +24,8 @@ impl StreetNetworkState {
             if env.len() < 3 {
                 outer_ring_r
             } else {
-                let mut samples: Vec<f64> = env.iter().map(|p| math::hypot2(p[0] - cx, p[1] - cy)).collect();
-                fmg_js::sort::v8_sort_copy(&mut samples, |a, b| a - b);
+                let mut samples: Vec<f64> = env.iter().map(|p| libm::hypot(p[0] - cx, p[1] - cy)).collect();
+                samples.sort_by(|&a, &b| crate::ord(a - b));
                 let p25 = samples.get((samples.len() as f64 * 0.25).floor() as usize).copied().unwrap_or(base_radius_m);
                 let min_env = samples.first().copied().unwrap_or(p25);
                 // Stay cleanly inside the unstretched town envelope without ever shrinking below innerRingR
@@ -36,8 +35,8 @@ impl StreetNetworkState {
         };
         let pattern = ctx.palimpsest.street_style_spec().street_pattern;
         self.pattern = pattern;
-        self.cos_a = math::cos(self.primary_axis_rad);
-        self.sin_a = math::sin(self.primary_axis_rad);
+        self.cos_a = libm::cos(self.primary_axis_rad);
+        self.sin_a = libm::sin(self.primary_axis_rad);
         self.is_ortho_grid = pattern == StreetNetworkPattern::OrthogonalGrid || pattern == StreetNetworkPattern::CardinalWardGrid;
         self.is_rect_grid = self.is_ortho_grid && self.profile.wall_shape == WallShape::Rect;
         self.rect_half_w = if self.is_rect_grid {
@@ -83,13 +82,13 @@ impl StreetNetworkState {
         if ctx.has_rivers()
             && (tier == CityStreetTier::Arterial || tier == CityStreetTier::Secondary || tier == CityStreetTier::Causeway)
         {
-            let sx0 = cx + math::cos(angle) * eff_start;
-            let sy0 = cy + math::sin(angle) * eff_start;
+            let sx0 = cx + libm::cos(angle) * eff_start;
+            let sy0 = cy + libm::sin(angle) * eff_start;
             if ctx.is_in_river(sx0, sy0, 0.5) && !ctx.is_in_ocean_or_lake(sx0, sy0) {
                 for frac in [0.75, 0.55, 0.35, 0.15] {
                     let cand_r = fmg_js::max(12.0, r_start * frac);
-                    let tx = cx + math::cos(angle) * cand_r;
-                    let ty = cy + math::sin(angle) * cand_r;
+                    let tx = cx + libm::cos(angle) * cand_r;
+                    let ty = cy + libm::sin(angle) * cand_r;
                     if ctx.is_dry(tx, ty, 2.0) {
                         eff_start = cand_r;
                         break;
@@ -102,8 +101,8 @@ impl StreetNetworkState {
         for s in 0..=steps {
             let t = s as f64 / steps as f64;
             let r = eff_start + (r_end - eff_start) * t;
-            let a = angle + math::sin(t * PI) * curve_amt;
-            pts.push([cx + math::cos(a) * r, cy + math::sin(a) * r]);
+            let a = angle + libm::sin(t * PI) * curve_amt;
+            pts.push([cx + libm::cos(a) * r, cy + libm::sin(a) * r]);
         }
         self.add_line(ctx, tier, pts, w, true, clip_to_city, false);
         if tier == CityStreetTier::Arterial || tier == CityStreetTier::Causeway {
@@ -116,8 +115,8 @@ impl StreetNetworkState {
         if poly.len() < 3 {
             return self.base_radius_m;
         }
-        let dx = math::cos(angle);
-        let dy = math::sin(angle);
+        let dx = libm::cos(angle);
+        let dy = libm::sin(angle);
         let mut best_t = f64::INFINITY;
         let n = poly.len();
         let mut j = n - 1;
@@ -158,8 +157,8 @@ impl StreetNetworkState {
         let mut pts: Vec<Pt> = Vec::with_capacity(n + 1);
         for i in 0..=n {
             let a = (i as f64 / segs) * PI * 2.0;
-            let rr = eff_radius * (1.0 + if wobble > 0.0 { math::sin(a * 3.0 + eff_radius * 0.02) * wobble } else { 0.0 });
-            pts.push([self.cx + math::cos(a) * rr, self.cy + math::sin(a) * rr]);
+            let rr = eff_radius * (1.0 + if wobble > 0.0 { libm::sin(a * 3.0 + eff_radius * 0.02) * wobble } else { 0.0 });
+            pts.push([self.cx + libm::cos(a) * rr, self.cy + libm::sin(a) * rr]);
         }
         // Use clipToCity=false so dry land never tears holes in a circular ring road, while
         // checkDry=true still clips cleanly at genuine ocean/lake shorelines and bridges rivers.
@@ -185,7 +184,7 @@ impl StreetNetworkState {
         let mut pts: Vec<Pt> = Vec::with_capacity(n + 1);
         for s in 0..=n {
             let a = a0 + (diff * s as f64) / steps;
-            pts.push([self.cx + math::cos(a) * eff_radius, self.cy + math::sin(a) * eff_radius]);
+            pts.push([self.cx + libm::cos(a) * eff_radius, self.cy + libm::sin(a) * eff_radius]);
         }
         self.add_line(ctx, tier, pts, w, true, false, false);
     }
@@ -218,7 +217,7 @@ impl StreetNetworkState {
         if !ctx.has_ocean_or_lake_water {
             return false;
         }
-        let len = math::hypot2(b[0] - a[0], b[1] - a[1]);
+        let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
         let steps = fmg_js::max(2.0, fmg_js::min(18.0, (len / 28.0).ceil()));
         let mut s = 1.0;
         while s < steps {
@@ -236,7 +235,7 @@ impl StreetNetworkState {
         if !ctx.has_rivers() {
             return false;
         }
-        let len = math::hypot2(b[0] - a[0], b[1] - a[1]);
+        let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
         let steps = fmg_js::max(2.0, fmg_js::min(14.0, (len / 32.0).ceil()));
         let mut s = 1.0;
         while s < steps {

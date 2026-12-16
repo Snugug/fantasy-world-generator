@@ -51,10 +51,10 @@ fn compute_dry_step_waypoints_uncached(state: &WorldState, u: usize, v: usize, p
 
     let c_u: Point2D = [fround(mesh.cell_lon[u] as f64), fround(mesh.cell_lat[u] as f64)];
     let c_v: Point2D = [fround(mesh.cell_lon[v] as f64), fround(mesh.cell_lat[v] as f64)];
-    let use_cu = fmg_js::math::hypot2(c_u[0] - p_u[0], c_u[1] - p_u[1]) > 1e-5
+    let use_cu = libm::hypot(c_u[0] - p_u[0], c_u[1] - p_u[1]) > 1e-5
         && segment_stays_dry_land(state, p_u, c_u, u)
         && segment_stays_dry_land(state, c_u, p_u, u);
-    let use_cv = fmg_js::math::hypot2(c_v[0] - p_v[0], c_v[1] - p_v[1]) > 1e-5
+    let use_cv = libm::hypot(c_v[0] - p_v[0], c_v[1] - p_v[1]) > 1e-5
         && segment_stays_dry_land(state, c_v, p_v, v)
         && segment_stays_dry_land(state, p_v, c_v, v);
     let start_a = if use_cu { c_u } else { p_u };
@@ -221,7 +221,7 @@ pub fn smooth_single_road_chain_coords(state: &WorldState, chain_cells: &[usize]
 
 /// Runoff-flux threshold above which a cell counts as a river for road costing.
 pub fn river_threshold_for(state: &WorldState) -> f64 {
-    fmg_js::min(26.0, fmg_js::max(11.5, 13.5 * fmg_js::math::pow(state.mesh.cell_count as f64 / 4000.0, -0.1))) * 1.5
+    fmg_js::min(26.0, fmg_js::max(11.5, 13.5 * libm::pow(state.mesh.cell_count as f64 / 4000.0, -0.1))) * 1.5
 }
 
 #[derive(Clone, Debug, PartialEq)]

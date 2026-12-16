@@ -212,7 +212,7 @@ pub fn settlement_ontologies_add_ward_raw_sectors(
         if let (true, Some(culture_shares)) = (is_cosmopolitan_hub, s.culture_shares.as_ref()) {
             let mut minority_entries: Vec<(f64, f64)> = Vec::new();
             for (k, &v) in culture_shares.iter() {
-                let cid = js::num::string_to_number(&k);
+                let cid = crate::parse_num(&k);
                 let known = cid >= 0.0 && cid < 4294967296.0 && cid.trunc() == cid && rep.culture_by_id.contains_key(&(cid as u32));
                 if cid != s.culture_id as f64
                     && (arch.layering_mode != ArchitectureLayeringMode::ConquestOverlay
@@ -224,11 +224,11 @@ pub fn settlement_ontologies_add_ward_raw_sectors(
                 }
             }
             let style_of = |cid: f64| state.cultures[rep.culture_by_id[&(cid as u32)]].architectural_style;
-            js::sort::sort_by(&mut minority_entries, |a, b| {
+            minority_entries.sort_by(|a, b| crate::ord('c: {
                 let a_diff = if style_of(a.0) != arch.primary_style { 1.0 } else { 0.0 };
                 let b_diff = if style_of(b.0) != arch.primary_style { 1.0 } else { 0.0 };
                 if b_diff != a_diff {
-                    return b_diff - a_diff;
+                    break 'c b_diff - a_diff;
                 }
                 let d = b.1 - a.1;
                 if js::truthy(d) {
@@ -236,7 +236,7 @@ pub fn settlement_ontologies_add_ward_raw_sectors(
                 } else {
                     a.0 - b.0
                 }
-            });
+            }));
             if let Some(&(min_cid, _)) = minority_entries.first() {
                 let min_cult = &state.cultures[rep.culture_by_id[&(min_cid as u32)]];
                 let fq_target = if aw.wards[outer_ward].land_use == WardLandUse::Maritime
@@ -335,7 +335,7 @@ pub fn settlement_ontologies_add_ward_raw_sectors(
     let sector_total = if js::truthy(total) { total } else { 1.0 };
     let mut normalized_sectors: JsObject<f64> = JsObject::new();
     for (k, &v) in raw_sectors.iter() {
-        normalized_sectors.insert(&k, js::num::string_to_number(&js::num::to_fixed(v / sector_total, 4)));
+        normalized_sectors.insert(&k, crate::round_to(v / sector_total, 4));
     }
     let old = std::mem::replace(
         &mut s.economy,

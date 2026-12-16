@@ -5,8 +5,6 @@
 //! built-in corpus is ASCII).
 
 use crate::core::PolityRegime;
-use fmg_js::num::is_js_whitespace;
-use fmg_js::unicode::is_letter;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -118,7 +116,7 @@ pub fn contains_vowel_chars(chars: &[char]) -> bool {
 /// `s.trim()` with JS's whitespace set.
 #[inline]
 pub fn js_trim(s: &str) -> &str {
-    s.trim_matches(is_js_whitespace)
+    s.trim()
 }
 
 /// `normalizeCorpusWords`.
@@ -127,7 +125,7 @@ fn normalize_corpus_words(words: &[String]) -> Vec<Vec<char>> {
     for raw in words {
         let lower = js_trim(raw).to_lowercase();
         // .replace(/[^\p{L}-]/gu, '')
-        let letters: Vec<char> = lower.chars().filter(|&c| c == '-' || is_letter(c)).collect();
+        let letters: Vec<char> = lower.chars().filter(|&c| c == '-' || c.is_alphabetic()).collect();
         // .replace(/-{2,}/g, '-')
         let mut collapsed: Vec<char> = Vec::with_capacity(letters.len());
         for c in letters {

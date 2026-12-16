@@ -4,12 +4,12 @@ use super::add_plate::RegimePlatesAddPlate;
 use super::build_regime_plates_args::BuildRegimePlatesArgs;
 use super::build_warp_grid::{clamp, ContinentTier, PlateSeed};
 use crate::core::TectonicCrustKind;
-use fmg_js::math::{cos, hypot2, sin};
+use libm::{cos, hypot, sin};
 use std::f64::consts::PI;
 
 #[inline]
 fn hypot_or(dx: f64, dy: f64, d: f64) -> f64 {
-    let h = hypot2(dx, dy);
+    let h = hypot(dx, dy);
     if h == 0.0 || h.is_nan() {
         d
     } else {

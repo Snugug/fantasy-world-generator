@@ -1,7 +1,6 @@
 //! Port of packages/generator/src/city/cadastral-fields/split-poly-against-corridor-segment.ts.
 
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, ensure_winding, Pt};
-use fmg_js::math;
 
 #[derive(Clone, Copy, Debug)]
 pub struct PolyStats {
@@ -105,7 +104,7 @@ pub fn inset_convex_poly(poly: &[Pt], dist: f64) -> Vec<Pt> {
     for (a, b) in edges {
         let dx = b[0] - a[0];
         let dy = b[1] - a[1];
-        let len = math::hypot2(dx, dy);
+        let len = libm::hypot(dx, dy);
         if len < 1e-6 {
             continue;
         }

@@ -4,7 +4,7 @@ use super::add_plate::pair_key;
 use super::build_warp_grid::smoothstep;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::{LandmassTemplate as T, TectonicCrustKind};
-use fmg_js::math::{hypot2, pow};
+use libm::{hypot, pow};
 use fmg_js::{max, min};
 use rustc_hash::FxHashSet;
 
@@ -77,7 +77,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 if is_cont {
                     let dx_e = (self.cell_u[nb] as f64 - 0.5) * 2.0;
                     let dy_e = (self.cell_v[nb] as f64 - 0.5) * 2.0;
-                    let ellip_dist = 1.0 - hypot2(dx_e, dy_e);
+                    let ellip_dist = 1.0 - hypot(dx_e, dy_e);
                     let edge_warp = 0.14 * self.noise.fbm(cx * 2.3 + 1.5, cy * 2.3 - 2.4, 3)
                         + 0.045 * self.detail_noise.fbm(cx * 6.0 - 3.1, cy * 6.0 + 4.2, 2);
                     let eff_clear = ellip_dist * 0.5 + edge_warp;
@@ -87,7 +87,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 } else if tpl == T::Pangea {
                     let dx_e = (self.cell_u[nb] as f64 - 0.5) * 2.0;
                     let dy_e = (self.cell_v[nb] as f64 - 0.5) * 2.0;
-                    let ellip_dist = 1.0 - hypot2(dx_e, dy_e);
+                    let ellip_dist = 1.0 - hypot(dx_e, dy_e);
                     let edge_warp = 0.11 * self.noise.fbm(cx * 2.4 + 2.1, cy * 2.4 - 1.7, 3)
                         + 0.035 * self.detail_noise.fbm(cx * 6.2 - 2.9, cy * 6.2 + 3.8, 2);
                     let eff_clear = ellip_dist * 0.5 + edge_warp;
@@ -204,7 +204,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
         } {
             seg.push(cur);
             used.insert(cur);
-            let cur_dist = hypot2(tx - self.cell_x[cur] as f64, ty - self.cell_y[cur] as f64);
+            let cur_dist = hypot(tx - self.cell_x[cur] as f64, ty - self.cell_y[cur] as f64);
             if cur_dist < 0.015 {
                 break;
             }
@@ -218,7 +218,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 if used.contains(&nb) && nb != to_cell {
                     continue;
                 }
-                let d = hypot2(tx - self.cell_x[nb] as f64, ty - self.cell_y[nb] as f64);
+                let d = hypot(tx - self.cell_x[nb] as f64, ty - self.cell_y[nb] as f64);
                 let progress_penalty = if d > cur_dist * 0.98 { 0.032 } else { 0.0 };
                 let water_penalty = if prefer_land && (self.args.gen.h[nb] as f64) < 19.5 { 0.07 } else { 0.0 };
                 let off_band_penalty = match band_mask {

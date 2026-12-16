@@ -5,7 +5,6 @@ use crate::core::prng::Prng;
 use crate::core::TradeGood;
 use crate::gen::city::geom_helpers::{ensure_winding, Pt};
 use crate::gen::vendor::d3_delaunay::Delaunay;
-use fmg_js::math;
 
 /// Clips a convex polygon strictly onto the OUTSIDE of a wall segment (away from `centerX, centerY`)
 /// so an exterior field or pasture NEVER gets sliced through by a city wall curtain.
@@ -77,8 +76,8 @@ pub fn slice_convex_poly_into_strips(poly: &[Pt], angle_rad: f64, count: f64, ga
     if poly.len() < 3 || count <= 1.0 {
         return if poly.len() >= 3 { vec![poly.to_vec()] } else { Vec::new() };
     }
-    let nx = -math::sin(angle_rad);
-    let ny = math::cos(angle_rad);
+    let nx = -libm::sin(angle_rad);
+    let ny = libm::cos(angle_rad);
     let mut u_min = f64::INFINITY;
     let mut u_max = f64::NEG_INFINITY;
     for p in poly {
@@ -131,7 +130,7 @@ fn convex_poly_perimeter(poly: &[Pt]) -> f64 {
     for i in 0..n {
         let a = poly[i];
         let b = poly[(i + 1) % n];
-        p += math::hypot2(b[0] - a[0], b[1] - a[1]);
+        p += libm::hypot(b[0] - a[0], b[1] - a[1]);
     }
     p
 }
@@ -160,8 +159,8 @@ pub fn bisect_convex_poly(
     let mut best_lo = 0.0;
     for k in 0..4 {
         let ang = (k as f64 * std::f64::consts::PI) / 4.0;
-        let ux = math::cos(ang);
-        let uy = math::sin(ang);
+        let ux = libm::cos(ang);
+        let uy = libm::sin(ang);
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
         for p in poly {
@@ -183,8 +182,8 @@ pub fn bisect_convex_poly(
         return vec![poly.to_vec()];
     }
 
-    let ux = math::cos(best_angle);
-    let uy = math::sin(best_angle);
+    let ux = libm::cos(best_angle);
+    let uy = libm::sin(best_angle);
     let split_frac = rng.range(0.42, 0.58);
     let mid = best_lo + best_span * split_frac;
     let half_gap = gap_m * 0.5;
@@ -253,7 +252,7 @@ pub fn build_organic_voronoi_cells(seeds: &[VoronoiParcelSeed], bounds: [f64; 4]
             match pts.last() {
                 None => pts.push([p[0], p[1]]),
                 Some(last) => {
-                    if math::hypot2(p[0] - last[0], p[1] - last[1]) > 0.5 {
+                    if libm::hypot(p[0] - last[0], p[1] - last[1]) > 0.5 {
                         pts.push([p[0], p[1]]);
                     }
                 }

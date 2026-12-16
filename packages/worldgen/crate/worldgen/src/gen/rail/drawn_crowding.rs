@@ -55,7 +55,7 @@ pub fn drawn_crowded(
         }
     }
     let mut ids: Vec<i32> = tracks_at.keys().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut ids, |a, b| a as f64 - b as f64);
+    ids.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
     let shared = |r: &Route, i: usize| -> bool {
         r.shared_spans.as_ref().is_some_and(|sp| {
             sp.iter().any(|&[a, b]| i >= a.min(b) as usize && i < a.max(b) as usize)
@@ -268,9 +268,9 @@ pub fn drawn_capitals_apart(state: &WorldState, rail: &[&Route], borders: &JsSet
     };
     let mut out: JsSet<String> = js_set();
     let mut keys: Vec<&String> = borders.iter().collect();
-    fmg_js::sort::sort_default_str(&mut keys);
+    keys.sort();
     for key in keys {
-        let mut parts = key.split(':').map(fmg_js::num::string_to_number);
+        let mut parts = key.split(':').map(crate::parse_num);
         let p = parts.next().unwrap_or(f64::NAN);
         let q = parts.next().unwrap_or(f64::NAN);
         let land = parts.next().unwrap_or(f64::NAN);

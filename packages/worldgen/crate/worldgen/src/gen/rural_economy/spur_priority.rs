@@ -13,7 +13,6 @@ use crate::core::{
     RuralSiteKind, TradeGood, BIOMES,
 };
 use crate::gen::naming::generate_polity_name::generate_burg_name;
-use fmg_js::num::{number_to_string, string_to_number, to_fixed};
 use fmg_js::{max, min, round, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
@@ -105,7 +104,7 @@ pub fn rural_economy_spur_priority(
         }
 
         let list = &mut buckets[kind as usize];
-        fmg_js::sort::sort_by(list, |a, b2| or_num(b2.score - a.score, a.cell_id as f64 - b2.cell_id as f64));
+        list.sort_by(|a, b2| crate::ord(or_num(b2.score - a.score, a.cell_id as f64 - b2.cell_id as f64)));
         let mut placed_for_kind = 0.0;
         let spacing_mult = match kind {
             RuralSiteKind::Mine | RuralSiteKind::Saltworks => 0.72,
@@ -200,13 +199,13 @@ pub fn rural_economy_spur_priority(
             let suffix = desc.suffixes.get(suffix_idx as usize).copied().unwrap_or("Works");
             let mut base_name = match nb {
                 Some(nb) => generate_burg_name(nb, &mut site_rng, Some(&mut used_names)),
-                None => format!("Site {}", number_to_string(next_site_id)),
+                None => format!("Site {}", crate::num_str(next_site_id)),
             };
             let mut full_name = format!("{base_name} {suffix}");
             if used_names.contains(&full_name) {
                 base_name = match nb {
                     Some(nb) => generate_burg_name(nb, &mut site_rng, Some(&mut used_names)),
-                    None => format!("Site {}", number_to_string(next_site_id)),
+                    None => format!("Site {}", crate::num_str(next_site_id)),
                 };
                 full_name = format!("{base_name} {suffix}");
             }
@@ -251,7 +250,7 @@ pub fn rural_economy_spur_priority(
                     on_river,
                     on_coast,
                     near_road: on_land_route,
-                    slope_grade: string_to_number(&to_fixed(slope, 4)),
+                    slope_grade: crate::round_to(slope, 4),
                     elevation_meters: round(elev),
                 },
                 pinned: false,
@@ -320,10 +319,10 @@ pub fn rural_economy_spur_priority(
         }
     }
     let mut sites_for_spurs: Vec<usize> = (0..rural_sites.len()).collect();
-    fmg_js::sort::v8_sort_copy(&mut sites_for_spurs, |a, b2| {
+    sites_for_spurs.sort_by(|&a, &b2| crate::ord({
         let (a, b2) = (&rural_sites[a], &rural_sites[b2]);
         or_num(spur_priority(a.kind) - spur_priority(b2.kind), a.id as f64 - b2.id as f64)
-    });
+    }));
     RuralEconomySpurPriority {
         max_spur_hops: 24,
         r: state.meta.planet_radius_meters,

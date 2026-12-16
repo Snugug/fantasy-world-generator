@@ -49,7 +49,7 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
     let surface_of = |key: &RoadEdgeKey| -> RoadSurface { net.surface_of_edge.surface(key).unwrap_or(RoadSurface::Trail) };
 
     let mut link_order: Vec<usize> = (0..net.links.len()).collect();
-    fmg_js::sort::v8_sort_copy(&mut link_order, |a, b| net.links[a].id as f64 - net.links[b].id as f64);
+    link_order.sort_by(|&a, &b| crate::ord(net.links[a].id as f64 - net.links[b].id as f64));
     let mut owner_of: FxHashMap<RoadEdgeKey, u32> = FxHashMap::default();
     for &li in &link_order {
         let link = &net.links[li];

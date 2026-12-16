@@ -6,12 +6,11 @@ use super::assign_official_languages::{
 use crate::core::{AdministrativeTier, LanguageStatus, RouteMedium, WorldState};
 use crate::gen::det_math::det_exp;
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::num::{string_to_number, to_fixed};
-use fmg_js::{max, min, sort, JsMap, JsObject, JsSet};
+use fmg_js::{max, min, JsMap, JsObject, JsSet};
 
 /// `Number(x.toFixed(4))`.
 fn fixed4(x: f64) -> f64 {
-    string_to_number(&to_fixed(x, 4))
+    crate::round_to(x, 4)
 }
 
 /// `computeSpokenLanguageShares`: per-settlement spoken `languageShares` (summing to 1 over living
@@ -77,7 +76,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
         // 1. Local cultural vernacular
         let local_lid = primary_living[i];
         let cult_share_entries: Vec<(f64, f64)> = match &s.culture_shares {
-            Some(o) => o.iter().filter(|(_, &v)| v > 0.0).map(|(k, &v)| (string_to_number(&k), v)).collect(),
+            Some(o) => o.iter().filter(|(_, &v)| v > 0.0).map(|(k, &v)| (crate::parse_num(&k), v)).collect(),
             None => Vec::new(),
         };
         if !cult_share_entries.is_empty() {
@@ -174,14 +173,14 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
         }
 
         let mut entries: Vec<(u32, f64)> = weights.iter().map(|(&id, &w)| (id, w / sum)).collect();
-        sort::sort_by(&mut entries, |a, b| {
+        entries.sort_by(|a, b| crate::ord({
             let d = b.1 - a.1;
             if fmg_js::truthy(d) {
                 d
             } else {
                 a.0 as f64 - b.0 as f64
             }
-        });
+        }));
 
         let kept: Vec<(u32, f64)> =
             entries.iter().enumerate().filter(|(idx, e)| *idx == 0 || e.1 >= 0.04).map(|(_, e)| *e).collect();

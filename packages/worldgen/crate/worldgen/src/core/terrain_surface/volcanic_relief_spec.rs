@@ -4,7 +4,7 @@ use super::volcanic_relief_profiles::VolcanoReliefSpec;
 use crate::core::{
     mercator_normalized_to_lon_lat, Volcano, VolcanoActivity, VolcanoKind, VolcanoTectonicSetting,
 };
-use fmg_js::math::{cos, hypot2, sin};
+use libm::{cos, hypot, sin};
 use fmg_js::{max, min};
 use std::f64::consts::PI;
 
@@ -249,7 +249,7 @@ pub fn build_volcano_relief_spec(
             depression_depth_meters = rim_height_meters * h_range(seed, id, 14, 0.44, 0.58);
             curve_amp = h_range(seed, id, 15, -1.6, 1.6) * km_to_canon;
             vent_count = h_range(seed, id, 16, 3.0, 6.0).floor() as u32;
-            outer_radius = hypot2(base_radius, base_radius * aspect + curve_amp.abs()) * 1.04;
+            outer_radius = hypot(base_radius, base_radius * aspect + curve_amp.abs()) * 1.04;
         }
     }
 

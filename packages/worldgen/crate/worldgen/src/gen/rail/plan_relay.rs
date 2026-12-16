@@ -81,14 +81,14 @@ impl<'a> Plan<'a> {
                     && dot(dir, self.dir_of(from, t.cell_id)) >= cone_cos
             })
             .collect();
-        fmg_js::sort::sort_by(&mut list, |x, y| {
+        list.sort_by(|x, y| crate::ord({
             let d = self.world.dist(sf, x) - self.world.dist(sf, y);
             if fmg_js::truthy(d) {
                 d
             } else {
                 x.id as f64 - y.id as f64
             }
-        });
+        }));
         list.first().map(|t| t.cell_id)
     }
 
@@ -111,7 +111,7 @@ impl<'a> Plan<'a> {
             let cone_cos = det_cos((rules.stop_short_cone_deg * PI) / 180.0);
             let turn_cos = *COS_MAX_STATION;
             let mut js: Vec<u32> = ends_at.keys().copied().collect();
-            fmg_js::sort::v8_sort_copy(&mut js, |x, y| x as f64 - y as f64);
+            js.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
             for j in js {
                 let list = ends_at[&j].clone();
                 // A capital or other major place is where lines meet and passengers change: its legs stay.

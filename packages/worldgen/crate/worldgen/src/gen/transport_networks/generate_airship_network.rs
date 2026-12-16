@@ -14,7 +14,6 @@ use crate::gen::land_routes::road_components;
 use crate::gen::rail::plan::RailReports;
 use crate::gen::road_graph::compute_dry_land_components;
 use crate::gen::terrain_ground::TerrainGround;
-use fmg_js::sort::sort_by;
 
 /// Airship skyways (`'airship'`, surface: null, 20-vertex bowed arcs ~8% of chord).
 /// - Skyports (owner's rule, §6.9): only at a settlement with a rail station; with rail switched
@@ -57,14 +56,14 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
             s.administrative_tier == AdministrativeTier::Capital || (m.est_pop >= 15_000.0 && m.est_wealth >= 0.52)
         })
         .collect();
-    sort_by(&mut major_skyport_candidates, |a, b| {
+    major_skyport_candidates.sort_by(|a, b| crate::ord({
         let d = city_metrics[&b.id].mass - city_metrics[&a.id].mass;
         if fmg_js::truthy(d) {
             d
         } else {
             a.id as f64 - b.id as f64
         }
-    });
+    }));
 
     let mut major_skyports: Vec<&Settlement> = Vec::new();
     let max_skyports = fmg_js::max(4.0, fmg_js::min(9.0, (state.polities.len() as f64 * 1.05).ceil())) as usize;
@@ -109,7 +108,7 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
             let stage_factor = if norm_d < 0.22 {
                 0.55 + (norm_d / 0.22) * 0.45
             } else {
-                fmg_js::math::pow(norm_d / 0.35, -0.30)
+                libm::pow(norm_d / 0.35, -0.30)
             };
             let barrier_bonus = if comp_a != comp_b {
                 1.38
@@ -142,17 +141,17 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
         }
     }
 
-    sort_by(&mut gravity_pairs, |x, y| {
+    gravity_pairs.sort_by(|x, y| crate::ord('c: {
         let d = y.gravity - x.gravity;
         if fmg_js::truthy(d) {
-            return d;
+            break 'c d;
         }
         let d = x.a.id as f64 - y.a.id as f64;
         if fmg_js::truthy(d) {
-            return d;
+            break 'c d;
         }
         x.b.id as f64 - y.b.id as f64
-    });
+    }));
 
     // Select all pairs whose bilateral wealth×size×distance gravity meets the viability threshold
     let top_gravity = gravity_pairs.first().map_or(1.0, |p| p.gravity);
@@ -212,14 +211,14 @@ pub fn generate_transport_networks(state: &mut WorldState, routes: &mut Vec<Rout
     let rail_services: Option<Vec<RailService>> = {
         let state: &WorldState = state;
         let mut ordered_settlements: Vec<&Settlement> = state.settlements.iter().collect();
-        sort_by(&mut ordered_settlements, |a, b| {
+        ordered_settlements.sort_by(|a, b| crate::ord({
             let d = tier_rank(b.administrative_tier) - tier_rank(a.administrative_tier);
             if fmg_js::truthy(d) {
                 d
             } else {
                 a.id as f64 - b.id as f64
             }
-        });
+        }));
         let land_comp = compute_dry_land_components(state);
         let bounds = &state.meta.bounds;
         let planet_radius_meters = state.meta.planet_radius_meters;

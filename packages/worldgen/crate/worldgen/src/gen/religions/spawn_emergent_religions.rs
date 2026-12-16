@@ -13,7 +13,7 @@ use fmg_js::{JsMap, JsObject};
 use rustc_hash::FxHashSet;
 
 fn key_num(k: &str) -> f64 {
-    fmg_js::num::string_to_number(k)
+    crate::parse_num(k)
 }
 
 pub fn spawn_emergent_religions(
@@ -71,7 +71,7 @@ pub fn spawn_emergent_religions(
                 && count_of(r.id) >= 8.0
         })
         .collect();
-    fmg_js::sort::sort_by(&mut schism_parents, |&a, &b| count_of(religions[b].id) - count_of(religions[a].id));
+    schism_parents.sort_by(|&a, &b| crate::ord(count_of(religions[b].id) - count_of(religions[a].id)));
 
     let mut schism_count = 0;
     for pi in schism_parents {
@@ -183,7 +183,7 @@ pub fn spawn_emergent_religions(
                 }
             }
         }
-        fmg_js::sort::sort_by(&mut sorted, |a, b| b.1 - a.1);
+        sorted.sort_by(|a, b| crate::ord(b.1 - a.1));
         if sorted.len() < 2 {
             continue;
         }
@@ -199,7 +199,7 @@ pub fn spawn_emergent_religions(
             });
         }
     }
-    fmg_js::sort::sort_by(&mut crossroads, |x, y| y.score - x.score);
+    crossroads.sort_by(|x, y| crate::ord(y.score - x.score));
 
     let mut syncretic_count = 0;
     for cr in &crossroads {
@@ -330,7 +330,7 @@ pub fn assign_holy_sites(state: &WorldState, religions: &mut [Religion]) {
         if plurality_count < 4.0 {
             continue;
         }
-        fmg_js::sort::sort_by(&mut candidates, |a, b| b.1 - a.1);
+        candidates.sort_by(|a, b| crate::ord(b.1 - a.1));
         let max_sites = fmg_js::min(3.0, (plurality_count / 5.0).floor() + 1.0) as usize;
         r.holy_site_settlement_ids = candidates.iter().take(max_sites).map(|c| c.0).collect();
     }

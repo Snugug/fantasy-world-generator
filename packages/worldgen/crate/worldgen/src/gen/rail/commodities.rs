@@ -234,7 +234,7 @@ pub fn compute_settlement_commodity_profiles(
                 .map(|&i| settlements[i].id)
                 .filter(|id| score(&profiles[id]) >= min)
                 .collect();
-            fmg_js::sort::v8_sort_copy(&mut ids, |a, b| score(&profiles[&b]) - score(&profiles[&a]));
+            ids.sort_by(|&a, &b| crate::ord(score(&profiles[&b]) - score(&profiles[&a])));
             ids
         };
         let g_sorted = sorted_by(0.48, &|p| p.grain_score);

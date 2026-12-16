@@ -10,7 +10,7 @@ use crate::core::{
     RailStretchCapacity, Settlement, StationCall, NO_GOODS_TONNES_PER_DAY, VICTORIAN_RAIL_PARAMS,
 };
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::math::{atan2, cos, hypot2, sin};
+use libm::{atan2, cos, hypot, sin};
 use fmg_js::{max, sign, JsSet};
 
 /// A circular arc of radius R from P (heading along s by `sE`) turning towards side `side` (of y),
@@ -18,7 +18,7 @@ use fmg_js::{max, sign, JsSet};
 /// Points every 5° or so.
 pub fn arc_towards(p: [f64; 2], s_e: f64, side: f64, r: f64, t: [f64; 2], max_turn_deg: f64) -> Option<Vec<[f64; 2]>> {
     let c = [p[0], p[1] + side * r];
-    if hypot2(t[0] - c[0], t[1] - c[1]) <= r + 1.0 {
+    if hypot(t[0] - c[0], t[1] - c[1]) <= r + 1.0 {
         return None;
     }
     let phi0 = atan2(p[1] - c[1], p[0] - c[0]);

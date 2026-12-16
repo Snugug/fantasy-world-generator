@@ -4,7 +4,6 @@ use crate::core::{dequantize_city_meters, CityLandmarkPart, InstitutionKind, Ins
 use crate::gen::architectural_styles::{select_style_signature_institutions, SignatureInstitutionContext};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, point_in_poly, ring_bbox, segment_intersection, Pt};
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::math;
 use rustc_hash::FxHashMap;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -91,7 +90,7 @@ impl StreetSegmentIndex {
             self.max_half = half;
         }
         let c = CELL;
-        let n = fmg_js::max(1.0, (math::hypot2(b[0] - a[0], b[1] - a[1]) / (c / 4.0)).ceil());
+        let n = fmg_js::max(1.0, (libm::hypot(b[0] - a[0], b[1] - a[1]) / (c / 4.0)).ceil());
         let mut prev: Option<i64> = None;
         let mut k = 0.0;
         while k <= n {
@@ -146,7 +145,7 @@ impl StreetSegmentIndex {
             let [x0, y0, x1, y1] = ring_bbox(ring);
             let mx = (x0 + x1) / 2.0;
             let my = (y0 + y1) / 2.0;
-            let rr = math::hypot2(x1 - x0, y1 - y0) / 2.0;
+            let rr = libm::hypot(x1 - x0, y1 - y0) / 2.0;
             self.stamp_now = self.stamp_now.wrapping_add(1);
             let now = self.stamp_now;
             let e = margin + self.max_half + c / 3.0;

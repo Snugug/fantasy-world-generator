@@ -9,7 +9,6 @@ use super::river_crossing_plan::{
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{polyline_length, Pt};
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::math;
 
 impl StreetNetworkState {
     /// `finalizeRun`.
@@ -38,12 +37,12 @@ impl StreetNetworkState {
                         };
                         let bdx = pb[0] - pa[0];
                         let bdy = pb[1] - pa[1];
-                        let span = math::hypot2(bdx, bdy);
+                        let span = libm::hypot(bdx, bdy);
                         if (8.0..=max_span).contains(&span) && ctx.is_on_allowed_bank(pa[0], pa[1]) && ctx.is_on_allowed_bank(pb[0], pb[1]) {
                             let mid: Pt = [(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5];
                             // Keep street-proposed bridges cleanly inside the outer wall (`dist_to_wall >= 45 m`)
                             // unless no bridge exists yet on a city whose river runs along its periphery.
-                            let r_mid = math::hypot2(mid[0] - self.cx, mid[1] - self.cy);
+                            let r_mid = libm::hypot(mid[0] - self.cx, mid[1] - self.cy);
                             let wall_inner_lim = (self.base_radius_m * 0.78 - 45.0).max(self.base_radius_m * 0.52);
                             if !self.emitted_bridges.is_empty() && r_mid > wall_inner_lim && tier != CityStreetTier::Arterial {
                                 run.clear();
@@ -76,8 +75,8 @@ impl StreetNetworkState {
                                     // Funnel approaching street onto the nearby existing bridgehead.
                                     let e0 = self.emitted_bridges[ci].pts[0];
                                     let e1 = self.emitted_bridges[ci].pts[1];
-                                    let (near_in, near_out) = if math::hypot2(p_in[0] - e0[0], p_in[1] - e0[1])
-                                        <= math::hypot2(p_in[0] - e1[0], p_in[1] - e1[1])
+                                    let (near_in, near_out) = if libm::hypot(p_in[0] - e0[0], p_in[1] - e0[1])
+                                        <= libm::hypot(p_in[0] - e1[0], p_in[1] - e1[1])
                                     {
                                         (e0, e1)
                                     } else {
@@ -98,7 +97,7 @@ impl StreetNetworkState {
     }
 
     fn emit_dry_approach(&mut self, ctx: &CitySiteContext, tier: CityStreetTier, width_m: f64, from: Pt, to: Pt) {
-        let d = math::hypot2(from[0] - to[0], from[1] - to[1]);
+        let d = libm::hypot(from[0] - to[0], from[1] - to[1]);
         if !(0.5..=180.0).contains(&d) {
             return;
         }

@@ -8,7 +8,6 @@ use crate::core::{
     MapFormatId, MapOrientation, MeshGraph, Prng, Volcano, VolcanoActivity, VolcanoKind,
     VolcanoTectonicSetting, WorldCells, WorldMeta, PIN_ELEVATION,
 };
-use fmg_js::sort::v8_sort_copy;
 use fmg_js::{max, round};
 use rustc_hash::FxHashSet;
 
@@ -89,9 +88,9 @@ pub fn select_volcanoes(
         }
     }
 
-    v8_sort_copy(&mut candidates, |a, b| {
+    candidates.sort_by(|&a, &b| crate::ord({
         scores[b] as f64 + h[b] as f64 * 0.006 - (scores[a] as f64 + h[a] as f64 * 0.006)
-    });
+    }));
 
     let target_count = rng.int(target_range[0], target_range[1]) as usize;
     let mut chosen: Vec<usize> = Vec::new();

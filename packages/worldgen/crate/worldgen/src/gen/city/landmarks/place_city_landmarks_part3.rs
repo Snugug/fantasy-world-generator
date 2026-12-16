@@ -8,7 +8,6 @@ use crate::core::{
     CityLandmarkPartRole as Role, InstitutionKind, InstitutionScale, SettlementScaleBand,
 };
 use crate::gen::city::geom_helpers::{rect_poly, regular_poly, rotate_translate, Pt};
-use fmg_js::math;
 use std::f64::consts::PI;
 
 impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
@@ -57,8 +56,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                 let attempt_f = attempt as f64;
                 let a = primary_axis_rad + ri_f * 2.1 + (attempt_f / 42.0) * PI * 2.0;
                 let r = min_r + (((attempt % 7) as f64) / 7.0) * (max_r - min_r);
-                let rx = center[0] + math::cos(a) * r;
-                let ry = center[1] + math::sin(a) * r;
+                let rx = center[0] + libm::cos(a) * r;
+                let ry = center[1] + libm::sin(a) * r;
                 if !ctx.is_inside_envelope(rx, ry) {
                     continue;
                 }

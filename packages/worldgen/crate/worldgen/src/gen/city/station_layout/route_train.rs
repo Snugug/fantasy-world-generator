@@ -4,7 +4,7 @@ use super::cut_path::{TrainState, TurnAllowed};
 use super::station_layout::{StationDir, StationTrack, StationTrackRole, AB};
 use crate::core::{RailEraParams, StationCall};
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::math::hypot2;
+use libm::hypot;
 use fmg_js::{max, min};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -46,7 +46,7 @@ pub fn route_train(
             let mut c = Vec::with_capacity(t.pts.len().max(1));
             c.push(0.0);
             for i in 1..t.pts.len() {
-                c.push(c[i - 1] + hypot2(t.pts[i][0] - t.pts[i - 1][0], t.pts[i][1] - t.pts[i - 1][1]));
+                c.push(c[i - 1] + hypot(t.pts[i][0] - t.pts[i - 1][0], t.pts[i][1] - t.pts[i - 1][1]));
             }
             c
         })
@@ -63,7 +63,7 @@ pub fn route_train(
             let dy = b[1] - a[1];
             let len2 = dx * dx + dy * dy;
             let t = if len2 > 0.0 { max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) } else { 0.0 };
-            let dist = hypot2(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
+            let dist = hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
             if dist < best.1 {
                 best = (cum[ti][i] + t * len2.sqrt(), dist);
             }
@@ -87,7 +87,7 @@ pub fn route_train(
         let len = len_of(ti);
         let a = point_at(ti, max(0.0, min(len, pos - 1.0)));
         let b = point_at(ti, max(0.0, min(len, pos + 1.0)));
-        let lh = hypot2(b[0] - a[0], b[1] - a[1]);
+        let lh = hypot(b[0] - a[0], b[1] - a[1]);
         let l = if fmg_js::truthy(lh) { lh } else { 1.0 };
         [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
     };
@@ -95,7 +95,7 @@ pub fn route_train(
     let mut nodes: Vec<(usize, f64)> = Vec::new();
     let mut node_at: FxHashMap<(usize, String), usize> = FxHashMap::default();
     let mut node = |nodes: &mut Vec<(usize, f64)>, track: usize, pos: f64| -> usize {
-        let key = (track, fmg_js::num::to_fixed(pos, 2));
+        let key = (track, format!("{pos:.2}"));
         if let Some(&k) = node_at.get(&key) {
             return k;
         }
@@ -158,7 +158,7 @@ pub fn route_train(
         by_track.entry(n.0).or_default().push(k);
     }
     for ks in by_track.values_mut() {
-        fmg_js::sort::v8_sort_copy(ks, |x, y| nodes[x].1 - nodes[y].1);
+        ks.sort_by(|&x, &y| crate::ord(nodes[x].1 - nodes[y].1));
     }
     // Joins per node, in the order of `joins` (each join's other node).
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];

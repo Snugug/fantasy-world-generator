@@ -7,7 +7,6 @@ use crate::gen::naming::{
     generate_markov_word, generate_polity_name::to_roman, generate_river_name, generate_volcano_name, NameSet,
 };
 use crate::gen::voronoi_geom::find_nearest_cell;
-use fmg_js::math;
 use rustc_hash::FxHashMap;
 
 pub(crate) fn assign_river_waterfall_and_volcano_names(
@@ -123,7 +122,7 @@ pub(crate) fn assign_river_waterfall_and_volcano_names(
         if culture_id == 0 && !settlements.is_empty() {
             let mut best_dist = f64::INFINITY;
             for s in settlements {
-                let d = math::pow(s.lon - volcano.lon, 2.0) + math::pow(s.lat - volcano.lat, 2.0);
+                let d = libm::pow(s.lon - volcano.lon, 2.0) + libm::pow(s.lat - volcano.lat, 2.0);
                 if d < best_dist {
                     best_dist = d;
                     culture_id = s.culture_id;
@@ -212,7 +211,7 @@ fn assign_geomorphic_lake_names(state: &mut WorldState, settlements: &[Settlemen
         if culture_id == 0 && !settlements.is_empty() && pt_cnt > 0 {
             let mut best_d = f64::INFINITY;
             for s in settlements {
-                let d = math::pow(s.lon - cx, 2.0) + math::pow(s.lat - cy, 2.0);
+                let d = libm::pow(s.lon - cx, 2.0) + libm::pow(s.lat - cy, 2.0);
                 if d < best_d {
                     best_d = d;
                     culture_id = s.culture_id;

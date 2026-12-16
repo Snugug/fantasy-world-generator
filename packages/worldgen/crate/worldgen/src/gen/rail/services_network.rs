@@ -10,7 +10,6 @@ use super::services_rules::{
 use crate::core::{AdministrativeTier, Settlement};
 use crate::gen::det_geo::haversine_meters;
 use crate::gen::det_math::det_acos;
-use fmg_js::sort::v8_sort_copy;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
 
@@ -225,7 +224,7 @@ impl<'a> Services<'a> {
 
     /// `list.sort((x, y) => turnDeg(v, e, x) - turnDeg(v, e, y) || x - y)` (the ranking the parts share).
     pub fn sort_by_turn(&self, v: u32, e: usize, list: &mut [usize]) {
-        v8_sort_copy(list, |x, y| js_or(self.turn_deg(v, e, x) - self.turn_deg(v, e, y), x as f64 - y as f64));
+        list.sort_by(|&x, &y| crate::ord(js_or(self.turn_deg(v, e, x) - self.turn_deg(v, e, y), x as f64 - y as f64)));
     }
 
     /// `servicesNetwork`: the tracks at each station, hubs, pieces and the pairings (step 1).
@@ -255,11 +254,11 @@ impl<'a> Services<'a> {
             }
         }
         self.network.legs_at = legs_at;
-        v8_sort_copy(&mut station_ids, |x, y| x as f64 - y as f64);
+        station_ids.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
         // Hubs, where a line too long is best cut: junctions, end stations, capitals and the biggest
         // towns (about √n of them), and ports.
         let mut pops: Vec<f64> = station_ids.iter().map(|&id| self.pop_of(id)).collect();
-        v8_sort_copy(&mut pops, |x, y| y - x);
+        pops.sort_by(|&x, &y| crate::ord(y - x));
         let k = fmg_js::min(pops.len() as f64 - 1.0, fmg_js::max(0.0, fmg_js::round((pops.len() as f64).sqrt()) - 1.0));
         let city_pop = pops[k as usize];
         let mut hubs = FxHashSet::default();
@@ -335,7 +334,7 @@ impl<'a> Services<'a> {
                     }
                 }
             }
-            v8_sort_copy(&mut pairs, |p, q| js_or(js_or(p.0 - q.0, p.1 as f64 - q.1 as f64), p.2 as f64 - q.2 as f64));
+            pairs.sort_by(|&p, &q| crate::ord(js_or(js_or(p.0 - q.0, p.1 as f64 - q.1 as f64), p.2 as f64 - q.2 as f64)));
             // The pairing that carries the most lines on through the station, then the straightest.
             let best: Vec<(f64, usize, usize)> = if pairs.len() <= 12 {
                 let mut search = PairSearch { pairs: &pairs, best: Vec::new(), best_turn: f64::INFINITY, used: Vec::new(), chosen: Vec::new() };

@@ -9,7 +9,6 @@ use crate::core::{RailService, RailServiceKind, RailServicePattern, Route, Route
 use crate::gen::bulk_exporters::BULK_EXPORT_GOODS;
 use crate::gen::det_math::det_acos;
 use crate::gen::rail_services::{leaving_direction, JUNCTION_RUN_ON_MAX_TURN_DEG, THROUGH_RUNNING_MAX_TURN_DEG};
-use fmg_js::sort::{sort_default_str, v8_sort_copy};
 use fmg_js::{JsSet, JsObject};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
@@ -69,7 +68,7 @@ pub fn busiest_section_goods_tonnes(station_ids: &[u32], route_ids: &[u32], para
     }
     let decay = |i: usize, j: usize| -> f64 { decay_m[i * n + j] };
     let mut sorted: Vec<String> = goods.into_iter().collect();
-    sort_default_str(&mut sorted);
+    sorted.sort();
     for g in &sorted {
         let net: Vec<f64> = towns.iter().map(|s| s.map_or(0.0, |s| sd(&s.economy.surplus_deficit, g))).collect();
         let mut spare: Vec<f64> = net.iter().map(|&v| fmg_js::max(0.0, v)).collect();
@@ -263,7 +262,7 @@ pub fn derive_goods_services(
         true
     };
     let mut sorted_exporters: Vec<u32> = exporters.iter().copied().collect();
-    v8_sort_copy(&mut sorted_exporters, |a, b| a as f64 - b as f64);
+    sorted_exporters.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
     for e in sorted_exporters {
         if !adj.contains_key(&e) || ctx.ports.contains(&e) {
             continue;
@@ -277,7 +276,7 @@ pub fn derive_goods_services(
         let mut ports = false;
         let mut best = f64::NEG_INFINITY;
         let mut dist: Vec<(u32, f64)> = sbr.dist.iter().map(|(&v, &d)| (v, d)).collect();
-        v8_sort_copy(&mut dist, |x, y| x.0 as f64 - y.0 as f64);
+        dist.sort_by(|&x, &y| crate::ord(x.0 as f64 - y.0 as f64));
         for (v, d) in dist {
             if v == e {
                 continue;

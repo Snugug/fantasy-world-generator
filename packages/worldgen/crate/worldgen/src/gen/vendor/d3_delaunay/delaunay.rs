@@ -40,7 +40,7 @@ fn collinear(d: &Delaunator, coords: &[f64]) -> bool {
 }
 
 fn jitter(x: f64, y: f64, r: f64) -> [f64; 2] {
-    [x + fmg_js::math::sin(x + y) * r, y + fmg_js::math::cos(x - y) * r]
+    [x + libm::sin(x + y) * r, y + libm::cos(x - y) * r]
 }
 
 impl Delaunay {
@@ -73,7 +73,7 @@ impl Delaunay {
             let mut order: Vec<i32> = (0..n as i32).collect();
             {
                 let p = &points;
-                fmg_js::sort::v8_sort_copy(&mut order, |i, j| {
+                order.sort_by(|&i, &j| crate::ord({
                     let (i, j) = (i as usize, j as usize);
                     let dx = p[2 * i] - p[2 * j];
                     if fmg_js::truthy(dx) {
@@ -81,12 +81,12 @@ impl Delaunay {
                     } else {
                         p[2 * i + 1] - p[2 * j + 1]
                     }
-                });
+                }));
             }
             let e = order[0] as usize;
             let f = order[order.len() - 1] as usize;
             let bounds = [points[2 * e], points[2 * e + 1], points[2 * f], points[2 * f + 1]];
-            let r = 1e-8 * fmg_js::math::hypot2(bounds[3] - bounds[1], bounds[2] - bounds[0]);
+            let r = 1e-8 * libm::hypot(bounds[3] - bounds[1], bounds[2] - bounds[0]);
             for i in 0..n {
                 let p = jitter(points[2 * i], points[2 * i + 1], r);
                 points[2 * i] = p[0];

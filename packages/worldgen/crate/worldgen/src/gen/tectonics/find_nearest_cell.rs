@@ -17,7 +17,7 @@ use super::generate_tectonic_topology_args::GenerateTectonicTopologyArgs;
 use crate::core::{create_prng, derive_seed, get_format_landscape_ratio, LandmassTemplate, MeshGraph, Prng, TectonicBoundaryKind, TectonicCrustKind};
 use crate::gen::mesh::format_id_of;
 use crate::gen::noise::{create_noise_2d, Noise2D};
-use fmg_js::math::{hypot2, pow};
+use libm::{hypot, pow};
 use fmg_js::max;
 use rustc_hash::FxHashSet;
 
@@ -69,7 +69,7 @@ pub struct TectonicTopologyFindNearestCell<'g, 'm> {
 
 #[inline]
 fn hypot_or(dx: f64, dy: f64, d: f64) -> f64 {
-    let h = hypot2(dx, dy);
+    let h = hypot(dx, dy);
     if h == 0.0 || h.is_nan() {
         d
     } else {

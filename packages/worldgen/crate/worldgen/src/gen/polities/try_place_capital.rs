@@ -11,7 +11,7 @@ use crate::gen::min_heap::MinHeap;
 use crate::gen::namebases::clone_built_in_namebases;
 use crate::gen::naming::NameSet;
 use crate::gen::voronoi_geom::find_nearest_cell;
-use fmg_js::{math, max, min, round};
+use fmg_js::{max, min, round};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// What `settlementsAndPolitiesTryPlaceCapital` hands on (`meta`, `mesh`, `cells` are read from the state).
@@ -112,14 +112,14 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
             candidates.push(c);
         }
     }
-    fmg_js::sort::v8_sort_copy(&mut candidates, |a, b| {
+    candidates.sort_by(|&a, &b| crate::ord({
         let diff = scores[b] as f64 - scores[a] as f64;
         if diff != 0.0 {
             diff
         } else {
             a as f64 - b as f64
         }
-    });
+    }));
     let meta = &state.meta;
     let diag_meters =
         haversine_meters(meta.bounds.min_lon, meta.bounds.min_lat, meta.bounds.max_lon, meta.bounds.max_lat, meta.planet_radius_meters);
@@ -257,7 +257,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         }
     }
     // 2. Dijkstra territory expansion from capitals (respecting PIN_POLITY & modulating by culture)
-    let river_threshold = min(26.0, max(9.5, 13.5 * math::pow(n as f64 / 4000.0, -0.22)));
+    let river_threshold = min(26.0, max(9.5, 13.5 * libm::pow(n as f64 / 4000.0, -0.22)));
     let major_river_flux = river_threshold * 1.5;
     let mut best_cost = vec![1e15f64; n];
     let mut owner_polity = vec![0u16; n];

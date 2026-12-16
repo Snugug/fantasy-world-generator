@@ -11,7 +11,6 @@ use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::station_layout::on_station_footprint;
-use fmg_js::math;
 
 /// `matchExternalApproachesToAxes`'s result.
 pub(crate) struct AxisMatch {
@@ -45,9 +44,9 @@ impl StreetNetworkState {
             ctx.harbor_waterfront.as_ref().map(|h| h.anchor_point),
         ];
         for h_pt in hubs.into_iter().flatten() {
-            let hd = math::hypot2(h_pt[0] - self.cx, h_pt[1] - self.cy);
+            let hd = libm::hypot(h_pt[0] - self.cx, h_pt[1] - self.cy);
             if hd > self.inner_ring_r + 18.0 {
-                self.transit_hub_angles.push(math::atan2(h_pt[1] - self.cy, h_pt[0] - self.cx));
+                self.transit_hub_angles.push(libm::atan2(h_pt[1] - self.cy, h_pt[0] - self.cx));
             }
         }
     }
@@ -91,7 +90,7 @@ impl StreetNetworkState {
                                 let u = fmg_js::max(0.0, fmg_js::min(1.0, ((ps[0] - m0[0]) * sdx + (ps[1] - m0[1]) * sdy) / l2));
                                 let jx = m0[0] + u * sdx;
                                 let jy = m0[1] + u * sdy;
-                                let d = math::hypot2(jx - ps[0], jy - ps[1]);
+                                let d = libm::hypot(jx - ps[0], jy - ps[1]);
                                 if d > base_radius_m * 0.95 {
                                     continue;
                                 }
@@ -139,7 +138,7 @@ impl StreetNetworkState {
                         };
                         let bdx = p_b[0] - p_a[0];
                         let bdy = p_b[1] - p_a[1];
-                        let span = math::hypot2(bdx, bdy);
+                        let span = libm::hypot(bdx, bdy);
                         if span < 8.0 || span > max_span {
                             continue;
                         }
@@ -157,27 +156,27 @@ impl StreetNetworkState {
                         let conflict = conflicts_with_any_bridge_or_rail(ctx, &self.emitted_bridges, b0, b1, bw, perp_span, true);
                         if conflict.is_none() && self.emitted_bridges.len() < budget {
                             self.emitted_bridges.push(EmittedBridge { pts: vec![b0, b1], width_m: bw, mid });
-                            if math::hypot2(bp.a[0] - b0[0], bp.a[1] - b0[1]) > 3.0 {
+                            if libm::hypot(bp.a[0] - b0[0], bp.a[1] - b0[1]) > 3.0 {
                                 self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, b0], bw, true, false, true);
                             }
-                            if math::hypot2(bp.b[0] - b1[0], bp.b[1] - b1[1]) > 3.0 {
+                            if libm::hypot(bp.b[0] - b1[0], bp.b[1] - b1[1]) > 3.0 {
                                 self.add_line(ctx, CityStreetTier::Arterial, vec![b1, bp.b], bw, true, false, true);
                             }
                             linked_any = true;
                         } else if let Some(ci) = conflict.filter(|&c| c < self.emitted_bridges.len()) {
                             let e0 = self.emitted_bridges[ci].pts[0];
                             let e1 = self.emitted_bridges[ci].pts[1];
-                            let (na, nb) = if math::hypot2(bp.a[0] - e0[0], bp.a[1] - e0[1])
-                                <= math::hypot2(bp.a[0] - e1[0], bp.a[1] - e1[1])
+                            let (na, nb) = if libm::hypot(bp.a[0] - e0[0], bp.a[1] - e0[1])
+                                <= libm::hypot(bp.a[0] - e1[0], bp.a[1] - e1[1])
                             {
                                 (e0, e1)
                             } else {
                                 (e1, e0)
                             };
-                            if math::hypot2(bp.a[0] - na[0], bp.a[1] - na[1]) > 3.0 {
+                            if libm::hypot(bp.a[0] - na[0], bp.a[1] - na[1]) > 3.0 {
                                 self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, na], bw, true, false, true);
                             }
-                            if math::hypot2(bp.b[0] - nb[0], bp.b[1] - nb[1]) > 3.0 {
+                            if libm::hypot(bp.b[0] - nb[0], bp.b[1] - nb[1]) > 3.0 {
                                 self.add_line(ctx, CityStreetTier::Arterial, vec![nb, bp.b], bw, true, false, true);
                             }
                             linked_any = true;
@@ -209,7 +208,7 @@ impl StreetNetworkState {
                         let sample_s: [Pt; 2] = [pts_s[0], pts_s[pts_s.len() - 1]];
                         for ps in sample_s {
                             for &wp in &throat_waypoints {
-                                let d1 = math::hypot2(wp[0] - ps[0], wp[1] - ps[1]);
+                                let d1 = libm::hypot(wp[0] - ps[0], wp[1] - ps[1]);
                                 if d1 > base_radius_m * 0.9 || best_bypass.as_ref().is_some_and(|bb| d1 >= bb.score) {
                                     continue;
                                 }
@@ -234,7 +233,7 @@ impl StreetNetworkState {
                                         let u = fmg_js::max(0.0, fmg_js::min(1.0, ((wp[0] - m0[0]) * sdx + (wp[1] - m0[1]) * sdy) / l2));
                                         let jx = m0[0] + u * sdx;
                                         let jy = m0[1] + u * sdy;
-                                        let d2 = math::hypot2(jx - wp[0], jy - wp[1]);
+                                        let d2 = libm::hypot(jx - wp[0], jy - wp[1]);
                                         let score = d1 + d2 + r1 + if Self::segment_crosses_river(ctx, wp, [jx, jy]) { 160.0 } else { 0.0 };
                                         if best_bypass.as_ref().is_some_and(|bb| score >= bb.score) {
                                             continue;
@@ -274,10 +273,10 @@ impl StreetNetworkState {
         let nom_angles: [f64; 4] = [p, p + PI * 0.5, p + PI, p - PI * 0.5];
         let mut arm_targets: [Option<f64>; 4] = [None, None, None, None];
         let (cx, cy) = (self.cx, self.cy);
-        let mut gates: Vec<f64> = ctx.road_gate_entries.iter().map(|g| math::atan2(g.pos[1] - cy, g.pos[0] - cx)).collect();
+        let mut gates: Vec<f64> = ctx.road_gate_entries.iter().map(|g| libm::atan2(g.pos[1] - cy, g.pos[0] - cx)).collect();
         // Sort gates by closest alignment to any nominal arm so naturally-aligned gates claim their exact arm first
         let align = |a: f64| -> f64 { fmg_js::min_n(&nom_angles.map(|na| angular_dist(a, na))) };
-        fmg_js::sort::v8_sort_copy(&mut gates, |a, b| align(a) - align(b));
+        gates.sort_by(|&a, &b| crate::ord(align(a) - align(b)));
 
         let mut extra_gate_angles: Vec<f64> = Vec::new();
         let pick_arm = |arm_targets: &[Option<f64>; 4], angle_rad: f64| -> i32 {
@@ -314,8 +313,8 @@ impl StreetNetworkState {
         if let Some(hw) = &ctx.harbor_waterfront {
             let px = hw.anchor_point[0] - hw.water_normal[0] * 16.0;
             let py = hw.anchor_point[1] - hw.water_normal[1] * 16.0;
-            if math::hypot2(px - cx, py - cy) >= min_harbor_dist_m {
-                let h_ang = math::atan2(py - cy, px - cx);
+            if libm::hypot(px - cx, py - cy) >= min_harbor_dist_m {
+                let h_ang = libm::atan2(py - cy, px - cx);
                 let k = pick_arm(&arm_targets, h_ang);
                 if k >= 0 {
                     arm_targets[k as usize] = Some(h_ang);

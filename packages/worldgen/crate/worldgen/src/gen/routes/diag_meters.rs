@@ -97,18 +97,18 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                 .values()
                 .map(|list| {
                     let mut ports = list.clone();
-                    fmg_js::sort::sort_by(&mut ports, |a, b| {
+                    ports.sort_by(|a, b| crate::ord({
                         let d = tier_weight(b) - tier_weight(a);
                         if fmg_js::truthy(d) {
                             d
                         } else {
                             b.population - a.population
                         }
-                    });
+                    }));
                     LandmassPorts { ports }
                 })
                 .collect();
-            fmg_js::sort::sort_by(&mut landmasses, |a, b| b.ports.len() as f64 - a.ports.len() as f64);
+            landmasses.sort_by(|a, b| crate::ord(b.ports.len() as f64 - a.ports.len() as f64));
             landmasses.truncate(8);
 
             for i in 0..landmasses.len() {
@@ -137,7 +137,7 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                             pair_cands.push(PairCand { a, b, dist, score: prominence / dist.max(50_000.0).powf(0.55) });
                         }
                     }
-                    fmg_js::sort::sort_by(&mut pair_cands, |x, y| y.score - x.score);
+                    pair_cands.sort_by(|x, y| crate::ord(y.score - x.score));
 
                     let mut used_a: JsSet<u32> = JsSet::default();
                     let mut used_b: JsSet<u32> = JsSet::default();

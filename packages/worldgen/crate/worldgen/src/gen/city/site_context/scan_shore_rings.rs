@@ -4,7 +4,6 @@ use super::build_city_site_context_args::{BestShore, SiteBuild};
 use super::get_world_water_index::HarborWaterfront;
 use crate::core::SettlementTerrainFeature;
 use crate::gen::city::geom_helpers::{ring_bbox, Pt};
-use fmg_js::math;
 
 /// `x || 1` for a length.
 #[inline]
@@ -21,7 +20,7 @@ impl SiteBuild<'_> {
         if self.q.local_river_runs.is_empty() && self.q.local_river_polys.is_empty() {
             return false;
         }
-        let d = math::hypot2(to[0] - from[0], to[1] - from[1]);
+        let d = libm::hypot(to[0] - from[0], to[1] - from[1]);
         let steps = ((d / 20.0).ceil() as usize).clamp(3, 80);
         for s in 1..steps {
             let t = s as f64 / steps as f64;
@@ -135,7 +134,7 @@ impl SiteBuild<'_> {
                 let p = at(idx);
                 let prev = at((idx - 1 + n) % n);
                 step -= 1;
-                if math::hypot2(p[0] - anchor[0], p[1] - anchor[1]) > max_arc_r {
+                if libm::hypot(p[0] - anchor[0], p[1] - anchor[1]) > max_arc_r {
                     break;
                 }
                 if has_rivers && self.q.is_in_river(p[0], p[1], 18.0) {
@@ -152,7 +151,7 @@ impl SiteBuild<'_> {
                 let idx = (edge_idx as isize + step + n) % n;
                 let p = at(idx);
                 let next = at((idx + 1) % n);
-                if math::hypot2(p[0] - anchor[0], p[1] - anchor[1]) > max_arc_r {
+                if libm::hypot(p[0] - anchor[0], p[1] - anchor[1]) > max_arc_r {
                     break;
                 }
                 if has_rivers && self.q.is_in_river(p[0], p[1], 18.0) {
@@ -169,7 +168,7 @@ impl SiteBuild<'_> {
             let edge_b = ring[(edge_idx + 1) % n as usize];
             let edx = edge_b[0] - edge_a[0];
             let edy = edge_b[1] - edge_a[1];
-            let elen = or_one(math::hypot2(edx, edy));
+            let elen = or_one(libm::hypot(edx, edy));
             let mut nx = -edy / elen;
             let mut ny = edx / elen;
             // Verify normal points from dry land directly into ocean/lake water
@@ -215,19 +214,19 @@ impl SiteBuild<'_> {
                     shore_arc: safe_arc,
                     anchor_point: clean_anchor,
                     water_normal: [nx, ny],
-                    tangent_angle_rad: math::atan2(-nx, ny),
+                    tangent_angle_rad: libm::atan2(-nx, ny),
                 });
             }
 
             // Harbor settlements extend their urban perimeter cleanly out to the oceanfront!
-            let anchor_dist = math::hypot2(anchor[0], anchor[1]);
+            let anchor_dist = libm::hypot(anchor[0], anchor[1]);
             if self.has_harbor && anchor_dist > 80.0 && !self.q.is_in_ocean_or_lake(0.0, 0.0) {
                 let a_ux = anchor[0] / anchor_dist;
                 let a_uy = anchor[1] / anchor_dist;
                 let target_reach = fmg_js::min(7_000.0, anchor_dist + 140.0);
                 for v in self.envelope.iter_mut() {
                     let [vx, vy] = *v;
-                    let vr = or_one(math::hypot2(vx, vy));
+                    let vr = or_one(libm::hypot(vx, vy));
                     let dot = (vx / vr) * a_ux + (vy / vr) * a_uy;
                     if dot <= 0.28 || vr >= target_reach {
                         continue;
@@ -239,7 +238,7 @@ impl SiteBuild<'_> {
                 let mut s_r = 0.0;
                 let mut m_r = 0.0;
                 for &[x, y] in &self.envelope {
-                    let r = math::hypot2(x, y);
+                    let r = libm::hypot(x, y);
                     s_r += r;
                     if r > m_r {
                         m_r = r;

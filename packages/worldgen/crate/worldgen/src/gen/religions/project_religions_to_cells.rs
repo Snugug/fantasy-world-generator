@@ -68,17 +68,17 @@ pub fn project_religions_to_cells(state: &mut WorldState) {
         let mut sorted: Vec<(f64, f64)> = s
             .religion_shares
             .iter()
-            .map(|(k, &v)| (fmg_js::num::string_to_number(&k), v))
+            .map(|(k, &v)| (crate::parse_num(&k), v))
             .filter(|&(_, v)| v > 0.0)
             .collect();
-        fmg_js::sort::sort_by(&mut sorted, |a, b| {
+        sorted.sort_by(|a, b| crate::ord({
             let d = b.1 - a.1;
             if fmg_js::truthy(d) {
                 d
             } else {
                 a.0 - b.0
             }
-        });
+        }));
         for &(rid, share) in &sorted {
             s_ids.push(fmg_js::to_uint16(rid));
             s_weights.push(fmg_js::to_uint8(fmg_js::min(255.0, fmg_js::max(1.0, fmg_js::round(share * 255.0)))));

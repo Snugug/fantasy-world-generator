@@ -15,7 +15,7 @@ struct KeyWriter<'c>(&'c mut Vec<u8>);
 
 macro_rules! key_num {
     ($($f:ident: $t:ty),*) => {$(
-        fn $f(self, v: $t) -> Result<()> { put_str(self.0, &crate::num::number_to_string(v as f64)); Ok(()) }
+        fn $f(self, v: $t) -> Result<()> { put_str(self.0, &crate::collections::key_str(v as f64)); Ok(()) }
     )*};
 }
 

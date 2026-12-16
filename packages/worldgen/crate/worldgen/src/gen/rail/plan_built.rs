@@ -12,7 +12,7 @@ use crate::gen::rail::plan_built_graphs::LineGraphs;
 use crate::gen::rail::plan_economy::{rail_meters_over, RailLinks};
 use crate::gen::rail::report::{RailLineKind, ReportLine};
 use crate::gen::rail_economics::{rail_journey_cost, share_by_rail, RailEconomy};
-use fmg_js::math::hypot2;
+use libm::hypot;
 use fmg_js::JsMap;
 
 /// `planBuilt`'s part: `{ builtGraph, builtLinks, chainTraffic }`.
@@ -215,7 +215,7 @@ impl<'a> Plan<'a> {
                 }
                 let ax = d1[0] - d2[0];
                 let ay = d1[1] - d2[1];
-                let l = hypot2(ax, ay);
+                let l = hypot(ax, ay);
                 if l > 0.0 {
                     through_axis.insert(st, [ax / l, ay / l]);
                 }

@@ -79,7 +79,7 @@ pub fn drawn_idle_rail_stretches(
                 }
             }
         }
-        fmg_js::sort::v8_sort_copy(&mut place_ids, |x, y| x as f64 - y as f64);
+        place_ids.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
     }
     let n = place_ids.len();
     let mut place_of: FxHashMap<i64, usize> = FxHashMap::default();

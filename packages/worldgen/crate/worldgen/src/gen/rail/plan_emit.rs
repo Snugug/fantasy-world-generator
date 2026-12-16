@@ -23,7 +23,7 @@ use crate::gen::rail::service_levels::with_service_levels;
 use crate::gen::rail::services::derive_rail_services;
 use crate::gen::rail::triangle_chords::{junction_triangle_chords, DetourLimits};
 use crate::gen::rail_economics::RailEconomy;
-use fmg_js::math::{hypot2, pow};
+use libm::{hypot, pow};
 use fmg_js::{JsMap, JsSet};
 
 /// `planEmit`'s part (`{ emitted }` is `plan_emit`'s return value).
@@ -92,7 +92,7 @@ impl ContinuingFirst<'_, '_> {
         let mut best: Option<u32> = None;
         let mut best_t = 0.0;
         let mut sorted = others.to_vec();
-        fmg_js::sort::v8_sort_copy(&mut sorted, |x, y| x as f64 - y as f64);
+        sorted.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
         for o in sorted {
             let theirs = reach_beyond(self.g, self.settlement_by_cell, station, o);
             let mut t = 0.0;
@@ -241,11 +241,11 @@ impl<'a> Plan<'a> {
                 for k in 1..n {
                     let i = if fwd { k } else { n - 1 - k };
                     v = [(cf(2 * i) - st.lon) * cos, cf(2 * i + 1) - st.lat];
-                    if hypot2(v[0], v[1]) * 111.0 >= km {
+                    if hypot(v[0], v[1]) * 111.0 >= km {
                         break;
                     }
                 }
-                let l = hypot2(v[0], v[1]);
+                let l = hypot(v[0], v[1]);
                 let l = if fmg_js::truthy(l) { l } else { 1.0 };
                 [v[0] / l, v[1] / l]
             };

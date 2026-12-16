@@ -127,7 +127,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             if g.members.is_empty() {
                 continue;
             }
-            fmg_js::sort::v8_sort_copy(&mut g.members, |p, q| p.1.abs() - q.1.abs());
+            g.members.sort_by(|&p, &q| crate::ord(p.1.abs() - q.1.abs()));
             let deltas: Vec<f64> = g.members.iter().map(|m| m.1.abs()).collect();
             let toes = ladder_toes(&deltas, self.n_turn, self.ladder_gap, stagger);
             stagger += self.ladder_gap / 2.0;

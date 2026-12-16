@@ -260,7 +260,7 @@ impl<'t> AssignStationServices<'t> {
                 let o = local[i - 1];
                 let mut cuts: Vec<f64> = breaks.iter().copied().filter(|&b| (b - o[0]) * (b - q[0]) < 0.0).collect();
                 let up = q[0] > o[0];
-                fmg_js::sort::v8_sort_copy(&mut cuts, |x, y2| if up { x - y2 } else { y2 - x });
+                cuts.sort_by(|&x, &y2| crate::ord(if up { x - y2 } else { y2 - x }));
                 for b in cuts {
                     let t = (b - o[0]) / (q[0] - o[0]);
                     dense.push([b, o[1] + (q[1] - o[1]) * t]);
@@ -351,14 +351,14 @@ impl<'t> AssignStationServices<'t> {
             }
         }
         let mut order: Vec<StationCall> = merged.into_values().collect();
-        fmg_js::sort::sort_by(&mut order, |p, q| {
+        order.sort_by(|p, q| crate::ord({
             let a = q.trains_per_day - p.trains_per_day;
             if fmg_js::truthy(a) {
                 a
             } else {
                 p.service_id as f64 - q.service_id as f64
             }
-        });
+        }));
         let goods_path_weight = st.inp.params.goods_path_weight;
         for call in &order {
             if !(call.trains_per_day > 0.0) || call.ends.is_empty() {

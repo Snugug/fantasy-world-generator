@@ -5,7 +5,6 @@ use super::split_poly_across_segments::{clearance_boxes_of, segs_intersect};
 use crate::core::{encode_meter_polyline, CityWallSegment, WallMaterial};
 use crate::gen::city::cadastral_fields::{inset_convex_poly, point_in_poly, polygon_stats, PolyStats, VoronoiParcelSeed};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, rect_poly, Pt};
-use fmg_js::math;
 use std::f64::consts::PI;
 
 /// `ClippedParcel['orchardCluster']` (`null`: `None`).
@@ -58,7 +57,7 @@ pub fn poly_perimeter(poly: &[Pt]) -> f64 {
     for i in 0..n {
         let a = poly[i];
         let b = poly[(i + 1) % n];
-        p += math::hypot2(b[0] - a[0], b[1] - a[1]);
+        p += libm::hypot(b[0] - a[0], b[1] - a[1]);
     }
     p
 }
@@ -127,8 +126,8 @@ impl PeriUrbanBelt<'_, '_> {
             return;
         }
         let c_stats = polygon_stats(&canopy_inset);
-        let cos_a = math::cos(axis_rad);
-        let sin_a = math::sin(axis_rad);
+        let cos_a = libm::cos(axis_rad);
+        let sin_a = libm::sin(axis_rad);
 
         if is_trellis {
             // Project convex polygon into trellis-local (u along row, v across rows) frame and scanline-clip
@@ -233,8 +232,8 @@ impl PeriUrbanBelt<'_, '_> {
         let mut crown: [Pt; 6] = [[0.0, 0.0]; 6];
         for i in 0..6 {
             let a = axis_rad + (i as f64 / 6.0) * PI * 2.0;
-            crown_dx[i] = math::cos(a) * tree_r;
-            crown_dy[i] = math::sin(a) * tree_r;
+            crown_dx[i] = libm::cos(a) * tree_r;
+            crown_dy[i] = libm::sin(a) * tree_r;
         }
         let mut ly = min_v + step * 0.45;
         while ly <= max_v - step * 0.3 {

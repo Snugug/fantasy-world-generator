@@ -1,7 +1,6 @@
 //! Port of packages/generator/src/city/geom-helpers/circle-occupancy-grid.ts.
 
 use super::clip_ring_to_square_box::{polygon_centroid, rotate_translate, Pt};
-use fmg_js::math;
 use rustc_hash::FxHashMap;
 
 pub fn u_shape_poly(w: f64, h: f64, wing_frac: f64, base_frac: f64, angle_rad: f64, cx: f64, cy: f64) -> Vec<Pt> {
@@ -79,10 +78,10 @@ pub fn gear_poly(teeth: f64, outer_r: f64, inner_r: f64, angle_rad: f64, cx: f64
         let a1 = a0 + step * 0.24;
         let a2 = a0 + step * 0.52;
         let a3 = a0 + step * 0.76;
-        pts.push([cx + math::cos(a0) * inner_r, cy + math::sin(a0) * inner_r]);
-        pts.push([cx + math::cos(a1) * outer_r, cy + math::sin(a1) * outer_r]);
-        pts.push([cx + math::cos(a2) * outer_r, cy + math::sin(a2) * outer_r]);
-        pts.push([cx + math::cos(a3) * inner_r, cy + math::sin(a3) * inner_r]);
+        pts.push([cx + libm::cos(a0) * inner_r, cy + libm::sin(a0) * inner_r]);
+        pts.push([cx + libm::cos(a1) * outer_r, cy + libm::sin(a1) * outer_r]);
+        pts.push([cx + libm::cos(a2) * outer_r, cy + libm::sin(a2) * outer_r]);
+        pts.push([cx + libm::cos(a3) * inner_r, cy + libm::sin(a3) * inner_r]);
         i += 1.0;
     }
     pts
@@ -149,7 +148,7 @@ pub fn segment_intersection(
 pub fn polyline_length(pts: &[Pt]) -> f64 {
     let mut len = 0.0;
     for i in 1..pts.len() {
-        len += math::hypot2(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        len += libm::hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
     }
     len
 }

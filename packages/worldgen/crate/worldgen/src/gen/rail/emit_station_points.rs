@@ -11,7 +11,7 @@ use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use crate::gen::voronoi_geom::find_nearest_cell;
 use fmg_js::collections::js_map;
-use fmg_js::math::hypot2;
+use libm::hypot;
 use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
@@ -98,7 +98,7 @@ impl Emit<'_, '_> {
                     }
                     let [ax, ay] = xy(a.1);
                     let [bx, by] = xy(b.1);
-                    let c = (ax * bx + ay * by) / fmg_js::max(1e-9, hypot2(ax, ay) * hypot2(bx, by));
+                    let c = (ax * bx + ay * by) / fmg_js::max(1e-9, hypot(ax, ay) * hypot(bx, by));
                     if c < best_cos {
                         best_cos = c;
                         best = Some([ax, ay, bx, by]);
@@ -118,7 +118,7 @@ impl Emit<'_, '_> {
                 160.0,
                 (((fmg_js::max(500.0, st.population) / 3_200.0) * 1_000_000.0) / PI).sqrt(),
             );
-            let off = hypot2(px, py);
+            let off = hypot(px, py);
             let max_off = fmg_js::min(STATION_OFF_CENTRE_SHARE * town_r, 680.0);
             if off < 1.0 {
                 continue;

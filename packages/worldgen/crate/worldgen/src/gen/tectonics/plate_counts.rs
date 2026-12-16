@@ -6,7 +6,7 @@ use super::finalize_tectonic_volcanoes::select_volcanoes;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use super::sculpt_belt_ranges::TectonicTopologySculptBeltRanges;
 use crate::core::{LandmassTemplate as T, TectonicPlate};
-use fmg_js::math::{cos, exp, hypot2, pow};
+use libm::{cos, exp, hypot, pow};
 use fmg_js::{max, min, min_n, round};
 
 /// Part of `generateTectonicTopology`: `plateCounts`.
@@ -141,7 +141,7 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
             for (hi, hs) in ctx.hotspots.iter().enumerate() {
                 let [pvx, pvy] = hotspot_dirs[hi];
                 let p_len = {
-                    let l = hypot2(pvx, pvy);
+                    let l = hypot(pvx, pvy);
                     if l == 0.0 || l.is_nan() {
                         1.0
                     } else {
@@ -190,7 +190,7 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
             let raw_edge = min_n(&[cu, 1.0 - cu, cv, 1.0 - cv]);
             let dx_e = (cu - 0.5) * 2.0;
             let dy_e = (cv - 0.5) * 2.0;
-            let ellip_clear = (1.0 - hypot2(dx_e, dy_e)) * 0.5;
+            let ellip_clear = (1.0 - hypot(dx_e, dy_e)) * 0.5;
             let edge_warp = 0.065 * ctx.noise.fbm(ctx.cell_x[c] as f64 * 2.1 + 1.9, ctx.cell_y[c] as f64 * 2.1 - 2.3, 3);
             let eff_clear = ellip_clear + edge_warp;
             let abyss = 2.6 + 1.6 * (0.5 + 0.5 * ctx.detail_noise.fbm(ctx.cell_x[c] as f64 * 3.8 - 1.3, ctx.cell_y[c] as f64 * 3.8 + 2.7, 2));
@@ -247,7 +247,7 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
             continue;
         }
         let speed = {
-            let s = hypot2(p.vx, p.vy);
+            let s = hypot(p.vx, p.vy);
             if s == 0.0 || s.is_nan() {
                 1.0
             } else {

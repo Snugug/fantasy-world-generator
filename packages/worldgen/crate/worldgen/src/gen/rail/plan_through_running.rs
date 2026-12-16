@@ -15,7 +15,6 @@ use crate::gen::rail::plan_legs::dot;
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
 use crate::gen::voronoi_geom::find_nearest_cell;
-use fmg_js::num::number_to_string;
 use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::marker::PhantomData;
@@ -183,7 +182,7 @@ impl<'a> Plan<'a> {
         };
         let touched: Vec<u32> = if collect.is_some() {
             let mut v: Vec<u32> = self.world.stations.iter().copied().collect();
-            fmg_js::sort::v8_sort_copy(&mut v, |x, y| x as f64 - y as f64);
+            v.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
             v
         } else {
             self.stops_on(path).iter().map(|s| s.id).collect()
@@ -243,8 +242,8 @@ impl<'a> Plan<'a> {
                         "{}~{} over {} km by rail without reversing, {} km straight",
                         me.name,
                         so.name,
-                        number_to_string(fmg_js::round(RULES.far_km * RULES.far_detour)),
-                        number_to_string(fmg_js::round(d / 1000.0))
+                        crate::num_str(fmg_js::round(RULES.far_km * RULES.far_detour)),
+                        crate::num_str(fmg_js::round(d / 1000.0))
                     );
                     return false;
                 }
@@ -268,8 +267,8 @@ impl<'a> Plan<'a> {
                         "{}~{} {} km by rail without reversing, {} km straight",
                         me.name,
                         so.name,
-                        number_to_string(fmg_js::round(m / 1000.0)),
-                        number_to_string(fmg_js::round(d / 1000.0))
+                        crate::num_str(fmg_js::round(m / 1000.0)),
+                        crate::num_str(fmg_js::round(d / 1000.0))
                     );
                     self.corridor.far_apart = Some((me.id, o));
                     return false;

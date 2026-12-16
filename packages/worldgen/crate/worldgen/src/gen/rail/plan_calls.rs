@@ -15,7 +15,7 @@ use crate::gen::rail::dry_land::is_dry_land_cell;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_memo::Mask;
 use crate::gen::rail::rules::{DEG_TO_RAD, RAIL_NETWORK_RULES, RAIL_PLAN_RULES};
-use fmg_js::math::hypot2;
+use libm::hypot;
 use fmg_js::{JsMap, JsSet};
 
 /// `CallNeed['how']`.
@@ -201,13 +201,13 @@ impl<'a> Plan<'a> {
             let x = (clon - lon) * cos * kpd;
             let y = (clat - lat) * kpd;
             if i == 0 {
-                best = hypot2(x, y);
+                best = hypot(x, y);
             } else {
                 let dx = x - px;
                 let dy = y - py;
                 let q = dx * dx + dy * dy;
                 let t = if q < 1e-12 { 0.0 } else { fmg_js::max(0.0, fmg_js::min(1.0, -(px * dx + py * dy) / q)) };
-                best = fmg_js::min(best, hypot2(px + t * dx, py + t * dy));
+                best = fmg_js::min(best, hypot(px + t * dx, py + t * dy));
             }
             px = x;
             py = y;
@@ -315,14 +315,14 @@ impl<'a> Plan<'a> {
                 }
             }
         }
-        fmg_js::sort::sort_by(&mut found, |p, q| {
+        found.sort_by(|p, q| crate::ord({
             let d = p.at as f64 - q.at as f64;
             if d != 0.0 {
                 d
             } else {
                 p.s.id as f64 - q.s.id as f64
             }
-        });
+        }));
         found
     }
 
@@ -363,7 +363,7 @@ impl<'a> Plan<'a> {
             }
         }
         let mut cells_out: Vec<u32> = out.into_iter().collect();
-        fmg_js::sort::v8_sort_copy(&mut cells_out, |x, y| x as f64 - y as f64);
+        cells_out.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
         cells_out
     }
 }

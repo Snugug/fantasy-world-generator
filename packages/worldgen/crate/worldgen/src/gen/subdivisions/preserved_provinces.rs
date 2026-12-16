@@ -180,7 +180,7 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
     let mut sorted_polities: Vec<usize> = (0..state.polities.len()).collect();
     {
         let polities = &state.polities;
-        fmg_js::sort::v8_sort_copy(&mut sorted_polities, |a, b| polities[a].id as f64 - polities[b].id as f64);
+        sorted_polities.sort_by(|&a, &b| crate::ord(polities[a].id as f64 - polities[b].id as f64));
     }
     let settlements = &state.settlements;
     for &pol_i in &sorted_polities {
@@ -237,14 +237,14 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
                     && settlements[i].id != pol.capital_settlement_id
             })
             .collect();
-        fmg_js::sort::v8_sort_copy(&mut provincials, |a, b| settlements[a].id as f64 - settlements[b].id as f64);
+        provincials.sort_by(|&a, &b| crate::ord(settlements[a].id as f64 - settlements[b].id as f64));
         for &s in &provincials {
             push_anchor(Some(s), &mut anchors);
         }
 
         if anchors.is_empty() && provinces_by_polity.get(&pol.id).map_or(0, |v| v.len()) == 0 {
             let mut sorted: Vec<usize> = p_setts.clone();
-            fmg_js::sort::v8_sort_copy(&mut sorted, |a, b| settlements[a].id as f64 - settlements[b].id as f64);
+            sorted.sort_by(|&a, &b| crate::ord(settlements[a].id as f64 - settlements[b].id as f64));
             push_anchor(sorted.first().copied(), &mut anchors);
         }
 
@@ -276,7 +276,7 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
             list.push(prov_arena.len() - 1);
         }
     }
-    fmg_js::sort::v8_sort_copy(&mut provinces, |a, b| prov_arena[a].id as f64 - prov_arena[b].id as f64);
+    provinces.sort_by(|&a, &b| crate::ord(prov_arena[a].id as f64 - prov_arena[b].id as f64));
     let max_prov_id = provinces.last().map_or(0, |&p| prov_arena[p].id);
     let mp = max_prov_id as usize + 1;
     let mut prov_by_id: FxHashMap<u32, usize> = FxHashMap::default();

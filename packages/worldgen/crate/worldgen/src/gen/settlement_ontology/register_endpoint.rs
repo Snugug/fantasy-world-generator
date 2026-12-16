@@ -8,7 +8,6 @@
 use crate::core::{ReligionForm, RouteMedium, WorldState};
 use crate::gen::rail::{compute_settlement_commodity_profiles, SettlementCommodityProfile};
 use crate::gen::settlement_commerce::{compute_settlement_trade_contexts, top_manufacturer_ids, SettlementTradeContext};
-use fmg_js as js;
 use fmg_js::JsMap;
 use rustc_hash::FxHashMap;
 
@@ -88,7 +87,7 @@ pub fn settlement_ontologies_register_endpoint(state: &WorldState) -> Settlement
     let top_manufacturers = top_manufacturer_ids(state);
     let mut positive_trades: Vec<f64> =
         state.settlements.iter().map(|st| st.economy.trade_throughput).filter(|&v| v > 0.0).collect();
-    js::sort::v8_sort_copy(&mut positive_trades, |a, b| a - b);
+    positive_trades.sort_by(|&a, &b| crate::ord(a - b));
     let median_trade = if !positive_trades.is_empty() { positive_trades[positive_trades.len() / 2] } else { 0.0 };
     SettlementOntologiesRegisterEndpoint {
         commodity_profiles,

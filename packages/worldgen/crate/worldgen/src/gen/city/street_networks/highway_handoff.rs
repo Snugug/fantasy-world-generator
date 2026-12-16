@@ -16,7 +16,6 @@ use crate::gen::city::geom_helpers::{
 };
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::CityStyleProfile;
-use fmg_js::math;
 
 /// Splices a dry urban arterial connector from the nearest realized urban street out along each
 /// incoming regional `Land` route to its exact `pad_poly` crossing + `14 m` outward overlap.
@@ -79,7 +78,7 @@ pub fn splice_regional_highway_handoffs(
                 continue;
             }
             hits.sort_by(|x, y| x.0.total_cmp(&y.0));
-            let seg_len = math::hypot2(b[0] - a[0], b[1] - a[1]).max(1e-4);
+            let seg_len = libm::hypot(b[0] - a[0], b[1] - a[1]).max(1e-4);
             let (ux, uy) = ((b[0] - a[0]) / seg_len, (b[1] - a[1]) / seg_len);
             for (_, p_hull) in hits {
                 if !pt_ok_dry(ctx, &ponds, p_hull) {
@@ -142,12 +141,12 @@ pub fn splice_regional_highway_handoffs(
 
                 let mut full: Vec<Pt> = Vec::with_capacity(out_tail.len() + spliced_in.len());
                 for &p in out_tail.iter().rev() {
-                    if full.last().is_none_or(|l| math::hypot2(l[0] - p[0], l[1] - p[1]) >= 0.5) {
+                    if full.last().is_none_or(|l| libm::hypot(l[0] - p[0], l[1] - p[1]) >= 0.5) {
                         full.push(p);
                     }
                 }
                 for &p in spliced_in.iter().skip(1) {
-                    if full.last().is_none_or(|l| math::hypot2(l[0] - p[0], l[1] - p[1]) >= 0.5) {
+                    if full.last().is_none_or(|l| libm::hypot(l[0] - p[0], l[1] - p[1]) >= 0.5) {
                         full.push(p);
                     }
                 }

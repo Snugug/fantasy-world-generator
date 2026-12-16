@@ -7,7 +7,6 @@ use crate::core::{
 };
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, ensure_closed_unique_ring, rect_poly, regular_poly, Pt};
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::math;
 use std::f64::consts::PI;
 
 fn dist_to_wall_ring(px: f64, py: f64, ring: &[Pt]) -> f64 {
@@ -41,8 +40,8 @@ fn find_dry_basin_site(
         let d = fmg_js::max(radius_m + 65.0, base_r * frac);
         for k in 0..16 {
             let ang = base_angle + (k as f64) * (PI / 8.0);
-            let px = cx + math::cos(ang) * d;
-            let py = cy + math::sin(ang) * d;
+            let px = cx + libm::cos(ang) * d;
+            let py = cy + libm::sin(ang) * d;
             if !ctx.is_dry(px, py, radius_m + 12.0) {
                 continue;
             }
@@ -98,8 +97,8 @@ pub(crate) fn emit_urban_basins(
                 let mut pts = Vec::with_capacity(18);
                 for i in 0..18 {
                     let a = axis + (i as f64 / 18.0) * std::f64::consts::TAU;
-                    let mod_r = lake_r * (1.0 + 0.16 * math::sin(a * 2.0 + 0.4) + 0.09 * math::cos(a * 3.0));
-                    pts.push([lx + math::cos(a) * mod_r, ly + math::sin(a) * mod_r]);
+                    let mod_r = lake_r * (1.0 + 0.16 * libm::sin(a * 2.0 + 0.4) + 0.09 * libm::cos(a * 3.0));
+                    pts.push([lx + libm::cos(a) * mod_r, ly + libm::sin(a) * mod_r]);
                 }
                 pts
             };

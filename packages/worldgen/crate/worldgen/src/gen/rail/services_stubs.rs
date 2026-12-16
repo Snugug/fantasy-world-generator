@@ -4,7 +4,6 @@ use super::services::Services;
 use super::services_lines::{unique_count, Line};
 use super::services_network::js_or;
 use super::services_rules::{MIN_STATIONS, THROUGH_RUNNING_MAX_TURN_DEG};
-use fmg_js::sort::sort_by;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Link {
@@ -93,7 +92,7 @@ impl<'a> Services<'a> {
                 heap.push((stretches[l.s].km, key));
             }
             while !heap.is_empty() {
-                sort_by(&mut heap, |x, y| x.0 - y.0);
+                heap.sort_by(|x, y| crate::ord(x.0 - y.0));
                 let (km, key) = heap.remove(0);
                 let cur = best[&key];
                 if km > cur.km || km > caps.km {
@@ -142,7 +141,7 @@ impl<'a> Services<'a> {
                 }
             }
         }
-        sort_by(&mut links, |x, y| js_or(js_or(x.km - y.km, x.a as f64 - y.a as f64), x.b as f64 - y.b as f64));
+        links.sort_by(|x, y| crate::ord(js_or(js_or(x.km - y.km, x.a as f64 - y.a as f64), x.b as f64 - y.b as f64)));
         let mut used_stub: FxHashSet<usize> = FxHashSet::default();
         let mut paired: Vec<Line> = Vec::new();
         for k in &links {

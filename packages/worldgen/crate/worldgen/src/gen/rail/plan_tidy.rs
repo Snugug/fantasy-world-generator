@@ -107,7 +107,7 @@ impl<'a> Plan<'a> {
                 let nb = self.stretches_now();
                 let mut moved = false;
                 let mut ends: Vec<u32> = nb.iter().filter(|(_, s)| s.len() == 1).map(|(&t, _)| t).collect();
-                fmg_js::sort::v8_sort_copy(&mut ends, |a, b| a as f64 - b as f64);
+                ends.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
                 for t_cell in ends {
                     let j_cell = *nb[&t_cell].first().unwrap();
                     let at_j = &nb[&j_cell];
@@ -179,14 +179,14 @@ impl<'a> Plan<'a> {
                             near.push(xs);
                         }
                     }
-                    fmg_js::sort::sort_by(&mut near, |x, y| {
+                    near.sort_by(|x, y| crate::ord({
                         let d = self.world.dist(t_s, x) - self.world.dist(t_s, y);
                         if fmg_js::truthy(d) {
                             d
                         } else {
                             x.id as f64 - y.id as f64
                         }
-                    });
+                    }));
                     near.truncate(rules.join_tries as usize);
                     let held = std::mem::replace(&mut self.world.rail_graph, g);
                     let mut found: Option<Vec<u32>> = None;
@@ -293,14 +293,14 @@ impl<'a> Plan<'a> {
                         && self.legs.lands.contains(&self.world.land_comp[x.cell_id as usize])
                 })
                 .collect();
-            fmg_js::sort::sort_by(&mut seats, |a, b| {
+            seats.sort_by(|a, b| crate::ord({
                 let d = b.population - a.population;
                 if fmg_js::truthy(d) {
                     d
                 } else {
                     a.id as f64 - b.id as f64
                 }
-            });
+            }));
             for m in seats {
                 let mut options: Vec<SeatOption<'a>> = Vec::new();
                 for (li, l) in self.route_line.line_paths.iter().enumerate() {
@@ -329,17 +329,17 @@ impl<'a> Plan<'a> {
                         prev = k as i64;
                     }
                 }
-                fmg_js::sort::sort_by(&mut options, |x, y| {
+                options.sort_by(|x, y| crate::ord('c: {
                     let d = x.extra - y.extra;
                     if fmg_js::truthy(d) {
-                        return d;
+                        break 'c d;
                     }
                     let e = x.a.id as f64 - y.a.id as f64;
                     if e != 0.0 {
-                        return e;
+                        break 'c e;
                     }
                     x.b.id as f64 - y.b.id as f64
-                });
+                }));
                 options.truncate(rules.join_tries as usize);
                 for o in options {
                     let line_path = self.route_line.line_paths[o.li].path.clone();

@@ -7,7 +7,7 @@
 use super::build_warp_grid::smoothstep;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::TectonicCrustKind;
-use fmg_js::math::{hypot2, pow};
+use libm::{hypot, pow};
 use fmg_js::{max, min};
 
 /// The constants `sculptFreeHill` closes over.
@@ -91,7 +91,7 @@ pub fn sculpt_free_hill(
                 continue;
             }
             let op = &ctx.plates[pi];
-            if hypot2(sx - op.cx, sy - op.cy) < (if k.is_three { 0.28 } else { 0.34 }) {
+            if hypot(sx - op.cx, sy - op.cy) < (if k.is_three { 0.28 } else { 0.34 }) {
                 return;
             }
         }
@@ -134,7 +134,7 @@ pub fn sculpt_free_hill(
                         continue;
                     }
                     let op = &ctx.plates[pi];
-                    let dc = hypot2(x - op.cx, y - op.cy);
+                    let dc = hypot(x - op.cx, y - op.cy);
                     if dc < min_other_center {
                         min_other_center = dc;
                     }

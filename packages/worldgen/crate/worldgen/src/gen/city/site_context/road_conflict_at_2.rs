@@ -9,7 +9,6 @@ use crate::gen::city::station_layout::{
     footprint_outline_samples, on_station_footprint, on_station_street_block, segment_near_station, FootprintSeg,
     StationLayout,
 };
-use fmg_js::math;
 use std::f64::consts::PI;
 
 /// The site the search keeps (`stationLayout.now`): the first layout itself, or one laid out elsewhere.
@@ -43,7 +42,7 @@ impl RoadConflictAtState<'_, '_> {
 
     /// `roadConflictAt(lay, ox, oy, includeTrails)`.
     fn road_conflict_at(&self, lay: &StationLayout, ox: f64, oy: f64, include_trails: bool) -> bool {
-        let cos_min_road_crossing = math::cos(PI / 6.0);
+        let cos_min_road_crossing = libm::cos(PI / 6.0);
         // 30°, matching street-networks.ts
         let max_road_span_m = 58.0;
         // margin under street-networks.ts maxStationCrossingM (65 m)
@@ -64,7 +63,7 @@ impl RoadConflictAtState<'_, '_> {
             }
             let dx = bx - ax;
             let dy = by - ay;
-            let len = math::hypot2(dx, dy);
+            let len = libm::hypot(dx, dy);
             if len < 1e-6 {
                 if on_station_footprint(Some(lay), ax, ay, pad, true) {
                     return true;
@@ -113,7 +112,7 @@ impl RoadConflictAtState<'_, '_> {
                     return true;
                 }
                 if let Some(tt) = tt {
-                    if math::hypot2(x - tt.center[0], y - tt.center[1]) < tt_r + pad {
+                    if libm::hypot(x - tt.center[0], y - tt.center[1]) < tt_r + pad {
                         return true;
                     }
                 }
@@ -172,15 +171,15 @@ impl RoadConflictAtState<'_, '_> {
             for w in road.pts.windows(2) {
                 let a = w[0];
                 let bp = w[1];
-                if fmg_js::min(math::hypot2(a[0], a[1]), math::hypot2(bp[0], bp[1])) > outer_road_max_r {
+                if fmg_js::min(libm::hypot(a[0], a[1]), libm::hypot(bp[0], bp[1])) > outer_road_max_r {
                     continue;
                 }
                 siting_road_segs.push(SitingRoadSeg { a, b: bp, pad, is_trail });
             }
         }
         self.siting_road_segs = siting_road_segs;
-        self.rux2 = math::cos(b.rail_hub_angle_rad);
-        self.ruy2 = math::sin(b.rail_hub_angle_rad);
+        self.rux2 = libm::cos(b.rail_hub_angle_rad);
+        self.ruy2 = libm::sin(b.rail_hub_angle_rad);
         let mut offsets: Vec<[f64; 3]> = Vec::new();
         for along in [
             0.0, 30.0, -30.0, 60.0, -60.0, 100.0, -100.0, 150.0, -150.0, 220.0, -220.0, 300.0, -300.0, 400.0, -400.0, 520.0, -520.0,
@@ -188,10 +187,10 @@ impl RoadConflictAtState<'_, '_> {
         ] {
             for across_m in [0.0, 20.0, -20.0, 45.0, -45.0, 80.0, -80.0, 130.0, -130.0, 200.0, -200.0, 290.0, -290.0] {
                 // Strongly prefer sliding along the arriving track over bending sideways across it
-                offsets.push([along, across_m, math::hypot2(along, across_m * 2.2)]);
+                offsets.push([along, across_m, libm::hypot(along, across_m * 2.2)]);
             }
         }
-        fmg_js::sort::v8_sort_copy(&mut offsets, |p, q| p[2] - q[2]);
+        offsets.sort_by(|&p, &q| crate::ord(p[2] - q[2]));
         self.offsets = offsets;
         let st = &*self;
         // A clear site whose plan's goods depot fell back to a yard (no dry branch reaches the quays from
@@ -208,7 +207,7 @@ impl RoadConflictAtState<'_, '_> {
         let max_road_shift_m = fmg_js::max(260.0, b.base_radius_m * 0.65);
         let max_road_tries = 4;
         let base_core_r = max_hub_from_center(b.base_radius_m, b.rail_is_through)
-            .max(math::hypot2(st.hub0[0] - center[0], st.hub0[1] - center[1]) + 40.0);
+            .max(libm::hypot(st.hub0[0] - center[0], st.hub0[1] - center[1]) + 40.0);
         let max_hub_core_r = if st.fully_clear(first) {
             base_core_r
         } else {
@@ -220,7 +219,7 @@ impl RoadConflictAtState<'_, '_> {
         for &[along, across_m, dist] in &st.offsets {
             let ox = st.rux2 * along - st.ruy2 * across_m;
             let oy = st.ruy2 * along + st.rux2 * across_m;
-            if math::hypot2(st.hub0[0] + ox - center[0], st.hub0[1] + oy - center[1]) > max_hub_core_r {
+            if libm::hypot(st.hub0[0] + ox - center[0], st.hub0[1] + oy - center[1]) > max_hub_core_r {
                 continue;
             }
             if st.plaza_hit(first, ox, oy) || st.wet_at(ox, oy, &st.outline, st.outline_box) {

@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::core::{Route, Settlement, WorldState};
 use crate::gen::det_math::{det_asin, det_cos, det_sin};
 use crate::gen::rail::triangle_chords::DetourLimits;
-use fmg_js::math::{hypot2, pow};
+use libm::{hypot, pow};
 use fmg_js::min;
 
 struct DLeg {
@@ -38,7 +38,7 @@ pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: &d
             let i = if fwd { k } else { n - 1 - k };
             let dx = (cf(2 * i) - cf(2 * i0)) * cos;
             let dy = cf(2 * i + 1) - cf(2 * i0 + 1);
-            let len = hypot2(dx, dy);
+            let len = hypot(dx, dy);
             if len > 1e-9 {
                 return [dx / len, dy / len];
             }
@@ -55,7 +55,7 @@ pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: &d
         let mut k = 0;
         while k + 3 < c.len() {
             let cos = det_cos((c[k + 1] as f64 * PI) / 180.0);
-            m += hypot2((c[k + 2] as f64 - c[k] as f64) * cos, c[k + 3] as f64 - c[k + 1] as f64) * (PI / 180.0) * r_km;
+            m += hypot((c[k + 2] as f64 - c[k] as f64) * cos, c[k + 3] as f64 - c[k + 1] as f64) * (PI / 180.0) * r_km;
             k += 2;
         }
         len_km[ri] = m;
@@ -130,7 +130,7 @@ pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: &d
     };
     let mut out: FxHashSet<(u32, u32)> = FxHashSet::default();
     let mut ids: Vec<u32> = legs.keys().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut ids, |x, y| x as f64 - y as f64);
+    ids.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
     for &from in &ids {
         let a = by_id[&from];
         let near: Vec<u32> = ids.iter().copied().filter(|&to| to > from && haversine_km(a, by_id[&to], r_km) < l.far_km).collect();

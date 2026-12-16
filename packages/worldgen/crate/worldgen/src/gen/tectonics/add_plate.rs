@@ -6,7 +6,7 @@
 use super::build_regime_plates_args::BuildRegimePlatesArgs;
 use super::build_warp_grid::{generate_plate_name, ContinentTier, Hotspot, InternalPlate, PlateSeed, RiftAxis};
 use crate::core::TectonicCrustKind;
-use fmg_js::math::{cos, sin};
+use libm::{cos, sin};
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
 

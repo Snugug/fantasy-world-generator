@@ -4,7 +4,7 @@ use crate::core::{
     AdministrativeTier, Language, LanguageKind, LanguageStatus, PolityRegime, Prng, ReligionForm, Settlement,
     SettlementTerrainFeature, WorldState,
 };
-use fmg_js::{sort, JsMap};
+use fmg_js::JsMap;
 
 /// `new Map(languages.map((l) => [l.id, l]))`, as indexes into `languages`.
 pub fn language_index(languages: &[Language]) -> JsMap<u32, usize> {
@@ -200,14 +200,14 @@ pub fn assign_official_languages(state: &mut WorldState, rng: &mut Prng) {
         }
 
         let mut ranked: Vec<(u32, f64)> = pop_by_lang.iter().map(|(&id, &pop)| (id, pop / total_pop)).collect();
-        sort::sort_by(&mut ranked, |a, b| {
+        ranked.sort_by(|a, b| crate::ord({
             let d = b.1 - a.1;
             if fmg_js::truthy(d) {
                 d
             } else {
                 a.0 as f64 - b.0 as f64
             }
-        });
+        }));
 
         let top = ranked[0];
         let second = ranked.get(1).copied();

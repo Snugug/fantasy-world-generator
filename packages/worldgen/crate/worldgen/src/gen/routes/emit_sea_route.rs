@@ -160,14 +160,14 @@ pub fn routes_emit_sea_route<'s>(args: &GenerateRoutesArgs<'s>) -> RoutesEmitSea
         }
     }
     let mut ordered_settlements: Vec<&'s Settlement> = settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut ordered_settlements, |a, b| {
+    ordered_settlements.sort_by(|a, b| crate::ord({
         let d = tier_rank(b.administrative_tier) - tier_rank(a.administrative_tier);
         if fmg_js::truthy(d) {
             d
         } else {
             a.id as f64 - b.id as f64
         }
-    });
+    }));
     // 1. Trail web (§6.4).
     let land_network = build_trail_web(state, river_threshold);
     {

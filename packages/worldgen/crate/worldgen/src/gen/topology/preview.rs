@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use fmg_js::math::hypot3;
+
 use fmg_js::to_uint8_clamp;
 
 use super::generate_topology::generate_topology;
@@ -310,7 +310,7 @@ pub fn render_template_preview_rgba(template: LandmassTemplate, width: u32, heig
 
                 let dzdx = (tr + 2.0 * mr + br - (tl + 2.0 * ml + bl)) * 0.125;
                 let dzdy = (bl + 2.0 * bc + br - (tl + 2.0 * tc + tr)) * 0.125;
-                let inv_len = 1.0 / hypot3(dzdx, dzdy, z_scale);
+                let inv_len = 1.0 / (dzdx * dzdx + dzdy * dzdy + z_scale * z_scale).sqrt();
                 let shade = clamp((-dzdx * 0.62 - dzdy * 0.62 + z_scale * 0.48) * inv_len, 0.0, 1.0);
 
                 let [mut r, mut g, mut b] = if is_endorheic_lake {

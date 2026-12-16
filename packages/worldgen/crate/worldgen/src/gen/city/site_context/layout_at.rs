@@ -7,7 +7,6 @@ use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
 use crate::gen::city::station_layout::{
     layout_station, DepotTargets, StationApproach, StationLayout, StationLayoutInput, STATION_BANK_CLEARANCE_M,
 };
-use fmg_js::math;
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, OnceCell};
 
@@ -25,25 +24,25 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
             if corr.pts.len() >= 2 && corr.entry_angles.len() == 1 {
                 let first = corr.pts[0];
                 let last = corr.pts[corr.pts.len() - 1];
-                let outer = if math::hypot2(first[0] - hub0[0], first[1] - hub0[1])
-                    >= math::hypot2(last[0] - hub0[0], last[1] - hub0[1])
+                let outer = if libm::hypot(first[0] - hub0[0], first[1] - hub0[1])
+                    >= libm::hypot(last[0] - hub0[0], last[1] - hub0[1])
                 {
                     // Walk outward from the station end to `probe_outer`
                     corr.pts
                         .iter()
                         .rev()
                         .copied()
-                        .find(|p| math::hypot2(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
+                        .find(|p| libm::hypot(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
                         .unwrap_or(first)
                 } else {
                     corr.pts
                         .iter()
                         .copied()
-                        .find(|p| math::hypot2(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
+                        .find(|p| libm::hypot(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
                         .unwrap_or(last)
                 };
-                if math::hypot2(outer[0] - hub0[0], outer[1] - hub0[1]) > 150.0 {
-                    from_hub_bearing = Some(math::atan2(outer[1] - hub0[1], outer[0] - hub0[0]));
+                if libm::hypot(outer[0] - hub0[0], outer[1] - hub0[1]) > 150.0 {
+                    from_hub_bearing = Some(libm::atan2(outer[1] - hub0[1], outer[0] - hub0[0]));
                 }
             }
             if let Some(bearing_rad) = from_hub_bearing {
@@ -106,7 +105,7 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
             let qx = ax - wnx * 12.0;
             let qy = ay - wny * 12.0;
             let on_quay_side = |px: f64, py: f64| -> bool {
-                let n = fmg_js::max(1.0, (math::hypot2(px - qx, py - qy) / 10.0).ceil());
+                let n = fmg_js::max(1.0, (libm::hypot(px - qx, py - qy) / 10.0).ceil());
                 let mut k = 0.0;
                 while k < n {
                     let x = px + ((qx - px) * k) / n;
@@ -167,7 +166,7 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
         let is_water = |x: f64, y: f64, m: f64| self.is_water_near(x, y, m);
         let is_open_water = |x: f64, y: f64| self.is_sea(x, y);
         let plaza_keep_r = self.plaza_keep_r;
-        let keep_clear = |x: f64, y: f64, m: f64| math::hypot2(x - center[0], y - center[1]) < plaza_keep_r + m;
+        let keep_clear = |x: f64, y: f64, m: f64| libm::hypot(x - center[0], y - center[1]) < plaza_keep_r + m;
         let capacities = caches.rail_stretch_capacities(state);
         let stretch_capacity = |id: u32| capacities.get(&id);
         let main_line_service_ids = caches.rail_main_line_service_ids(state);

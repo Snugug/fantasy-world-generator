@@ -40,7 +40,7 @@ impl<'a> Plan<'a> {
     pub fn plan_hours(&mut self) {
         let r_planet = self.world.r;
         let mut ids: Vec<u32> = self.args.ordered_settlements.iter().map(|s| s.id).collect();
-        fmg_js::sort::v8_sort_copy(&mut ids, |a, b| a as f64 - b as f64);
+        ids.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
         let n = ids.len();
         let mut idx: FxHashMap<u32, usize> = FxHashMap::default();
         for (i, &id) in ids.iter().enumerate() {
@@ -98,7 +98,7 @@ impl<'a> Plan<'a> {
                     a.id as f64 - b.id as f64
                 }
             };
-            fmg_js::sort::sort_by(&mut cand, cmp);
+            cand.sort_by(|a, b| crate::ord(cmp(a, b)));
         }
         let mut goals: JsMap<u32, f64> = JsMap::default();
         for &s in cand.iter().take(RAIL_PLAN_RULES.attach_stations as usize) {
@@ -112,14 +112,14 @@ impl<'a> Plan<'a> {
         let mut by_near: Vec<&'a Settlement> = goals.keys().map(|c| self.world.settlement_by_cell[c]).collect();
         {
             let w = &self.world;
-            fmg_js::sort::sort_by(&mut by_near, |a, b| {
+            by_near.sort_by(|a, b| crate::ord({
                 let d = w.dist(a, t) - w.dist(b, t);
                 if fmg_js::truthy(d) {
                     d
                 } else {
                     a.id as f64 - b.id as f64
                 }
-            });
+            }));
         }
         let area = if whole_land { None } else { Some(self.gap_corridor(t, by_near[by_near.len() - 1])) };
         let opts = RouteLineOpts { end_goals: Some(&goals), ..Default::default() };

@@ -2,7 +2,7 @@
 //!
 //! The generator's own engine-independent elementary functions, built only from `+ - * /`,
 //! `Math.sqrt`, `Math.abs`, `Math.round`, comparisons and exact bit manipulation, so they are ported
-//! as written (they are *not* `fmg_js::math`, which reproduces V8's `Math.*`).
+//! as written .
 
 use fmg_js::round;
 
