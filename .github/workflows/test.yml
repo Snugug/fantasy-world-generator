@@ -89,7 +89,7 @@ jobs:
 
       - name: Check file size limit (<350 LOC)
         run: |
-          oversized=$(git ls-files | grep -vE '/test/|/e2e/|\.(test|spec|bench)\.|pnpm-lock|\.md$' | xargs wc -l | awk '$1 >= 350 && $2 != "total"')
+          oversized=$(git ls-files | grep -vE '/test/|/e2e/|\.(test|spec|bench)\.|pnpm-lock|Cargo\.lock|\.md$' | xargs wc -l | awk '$1 >= 350 && $2 != "total"')
           if [ -n "$oversized" ]; then
             echo "Files at or over 350 lines:"
             echo "$oversized"
