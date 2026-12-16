@@ -124,7 +124,7 @@ impl RouteClearanceIndex {
     }
 
     fn grid_range(&self, lon: f64, lat: f64, pad_m: f64) -> (usize, usize, usize, usize) {
-        let cos_lat = libm::cos(lat * DEG_TO_RAD).max(0.15);
+        let cos_lat = f64::cos(lat * DEG_TO_RAD).max(0.15);
         let d_lat = pad_m / self.m_per_deg_lat;
         let d_lon = pad_m / (self.m_per_deg_lat * cos_lat);
         let gx0 = (((lon - d_lon) - self.min_lon) * self.inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
@@ -139,7 +139,7 @@ impl RouteClearanceIndex {
         if self.segs.is_empty() {
             return (f64::INFINITY, None);
         }
-        let cos_lat = libm::cos(lat * DEG_TO_RAD).max(0.15);
+        let cos_lat = f64::cos(lat * DEG_TO_RAD).max(0.15);
         let m_lon = self.m_per_deg_lat * cos_lat;
         let m_lat = self.m_per_deg_lat;
         let (gx0, gx1, gy0, gy1) = self.grid_range(lon, lat, search_m + 25.0);
@@ -178,7 +178,7 @@ impl RouteClearanceIndex {
     /// True if `(lon, lat)` is clear of every passing trunk road/rail segment by `clear_m`
     /// and clear of every `>= 3`-way junction by `clear_m + 35 m`.
     pub fn is_clear_of_routes(&self, lon: f64, lat: f64, clear_m: f64) -> bool {
-        let cos_lat = libm::cos(lat * DEG_TO_RAD).max(0.15);
+        let cos_lat = f64::cos(lat * DEG_TO_RAD).max(0.15);
         let m_lon = self.m_per_deg_lat * cos_lat;
         let m_lat = self.m_per_deg_lat;
         if !self.segs.is_empty() {
@@ -251,7 +251,7 @@ impl RouteClearanceIndex {
             return Some((lon, lat));
         }
 
-        let cos_lat = libm::cos(lat * DEG_TO_RAD).max(0.15);
+        let cos_lat = f64::cos(lat * DEG_TO_RAD).max(0.15);
         let m_lon = self.m_per_deg_lat * cos_lat;
         let m_lat = self.m_per_deg_lat;
 

@@ -8,7 +8,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::{Route, Settlement, WorldState};
 use crate::gen::rail::triangle_chords::DetourLimits;
-use libm::{hypot, pow};
 
 struct DLeg {
     /// Index of the route in `routes` (the TS compares route objects).
@@ -29,14 +28,14 @@ pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: &d
         let c = &r.coordinates;
         let cf = |i: usize| c[i] as f64;
         let n = c.len() / 2;
-        let fwd = pow(cf(0) - s.lon, 2.0) + pow(cf(1) - s.lat, 2.0) <= pow(cf(2 * n - 2) - s.lon, 2.0) + pow(cf(2 * n - 1) - s.lat, 2.0);
-        let cos = libm::cos((s.lat * PI) / 180.0);
+        let fwd = f64::powf(cf(0) - s.lon, 2.0) + f64::powf(cf(1) - s.lat, 2.0) <= f64::powf(cf(2 * n - 2) - s.lon, 2.0) + f64::powf(cf(2 * n - 1) - s.lat, 2.0);
+        let cos = f64::cos((s.lat * PI) / 180.0);
         let i0 = if fwd { 0 } else { n - 1 };
         for k in 1..n {
             let i = if fwd { k } else { n - 1 - k };
             let dx = (cf(2 * i) - cf(2 * i0)) * cos;
             let dy = cf(2 * i + 1) - cf(2 * i0 + 1);
-            let len = hypot(dx, dy);
+            let len = f64::hypot(dx, dy);
             if len > 1e-9 {
                 return [dx / len, dy / len];
             }
@@ -52,8 +51,8 @@ pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: &d
         let mut m = 0.0;
         let mut k = 0;
         while k + 3 < c.len() {
-            let cos = libm::cos((c[k + 1] as f64 * PI) / 180.0);
-            m += hypot((c[k + 2] as f64 - c[k] as f64) * cos, c[k + 3] as f64 - c[k + 1] as f64) * (PI / 180.0) * r_km;
+            let cos = f64::cos((c[k + 1] as f64 * PI) / 180.0);
+            m += f64::hypot((c[k + 2] as f64 - c[k] as f64) * cos, c[k + 3] as f64 - c[k + 1] as f64) * (PI / 180.0) * r_km;
             k += 2;
         }
         len_km[ri] = m;
@@ -63,7 +62,7 @@ pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: &d
             legs.entry(st).or_default().push(DLeg { r: ri, to, t });
         }
     }
-    let cos_limit = libm::cos(((180.0 - l.through_deg) * PI) / 180.0);
+    let cos_limit = f64::cos(((180.0 - l.through_deg) * PI) / 180.0);
     let through = |a: [f64; 2], b: [f64; 2]| -> bool { a[0] * b[0] + a[1] * b[1] <= cos_limit };
     let mut turns_at: FxHashSet<u32> = FxHashSet::default();
     for (&id, list) in &legs {
@@ -153,6 +152,6 @@ fn haversine_km(a: &Settlement, b: &Settlement, r: f64) -> f64 {
     let to_rad = PI / 180.0;
     let d_lat = (b.lat - a.lat) * to_rad;
     let d_lon = (b.lon - a.lon) * to_rad;
-    let h = pow(libm::sin(d_lat / 2.0), 2.0) + libm::cos(a.lat * to_rad) * libm::cos(b.lat * to_rad) * pow(libm::sin(d_lon / 2.0), 2.0);
-    2.0 * r * libm::asin(f64::min(1.0, h.sqrt()))
+    let h = f64::powf(f64::sin(d_lat / 2.0), 2.0) + f64::cos(a.lat * to_rad) * f64::cos(b.lat * to_rad) * f64::powf(f64::sin(d_lon / 2.0), 2.0);
+    2.0 * r * f64::asin(f64::min(1.0, h.sqrt()))
 }

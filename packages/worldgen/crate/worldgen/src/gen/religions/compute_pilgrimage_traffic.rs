@@ -80,7 +80,7 @@ fn accumulate_pilgrimage_pass(state: &WorldState, graph: &SettlementGraph, route
             if !d.is_finite() {
                 continue;
             }
-            let demand = f64::max(100.0, s.population).sqrt() * share * patron_boost * libm::exp(-d / 950.0);
+            let demand = f64::max(100.0, s.population).sqrt() * share * patron_boost * f64::exp(-d / 950.0);
             if demand <= 1e-4 {
                 continue;
             }
@@ -117,14 +117,14 @@ pub fn compute_pilgrimage_traffic(state: &mut WorldState) {
             max_surface = surface_flows[i];
         }
     }
-    let surface_denom = if max_surface > 0.0 { libm::log1p(max_surface) } else { 1.0 };
+    let surface_denom = if max_surface > 0.0 { f64::ln_1p(max_surface) } else { 1.0 };
     for i in 0..n {
         let r = &mut state.routes[i];
         if r.pinned || !is_surface_route(r) {
             continue;
         }
         r.traffic.pilgrimage =
-            if max_surface > 0.0 { round_fixed(libm::log1p(surface_flows[i]) / surface_denom, 4) } else { 0.0 };
+            if max_surface > 0.0 { round_fixed(f64::ln_1p(surface_flows[i]) / surface_denom, 4) } else { 0.0 };
     }
 
     let has_transit = state.routes.iter().any(|r| !is_surface_route(r));
@@ -142,12 +142,12 @@ pub fn compute_pilgrimage_traffic(state: &mut WorldState) {
             max_all = f;
         }
     }
-    let all_denom = if max_all > 0.0 { libm::log1p(max_all) } else { 1.0 };
+    let all_denom = if max_all > 0.0 { f64::ln_1p(max_all) } else { 1.0 };
     for i in 0..n {
         let r = &mut state.routes[i];
         if r.pinned || is_surface_route(r) {
             continue;
         }
-        r.traffic.pilgrimage = if max_all > 0.0 { round_fixed(libm::log1p(all_flows[i]) / all_denom, 4) } else { 0.0 };
+        r.traffic.pilgrimage = if max_all > 0.0 { round_fixed(f64::ln_1p(all_flows[i]) / all_denom, 4) } else { 0.0 };
     }
 }

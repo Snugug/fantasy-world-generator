@@ -231,7 +231,7 @@ impl<'a> Plan<'a> {
                                 continue;
                             }
                             let c1 = self.sq_step_cost(st, g, v, w, h2);
-                            let tj = libm::acos(f64::max(-1.0, f64::min(1.0, cj)));
+                            let tj = f64::acos(f64::max(-1.0, f64::min(1.0, cj)));
                             let ng = gc + c1 + jg.extra + tj * tj * TURN_COST_PER_RAD2 * self.cell_meters(v, w);
                             let h2u = h2 as usize;
                             if ng.is_finite() && (self.straighten.sq_stamp[h2u] != gen || self.straighten.sq_g[h2u] > ng) {
@@ -270,7 +270,7 @@ impl<'a> Plan<'a> {
                 if !c1.is_finite() {
                     continue;
                 }
-                let turn = libm::acos(f64::max(-1.0, f64::min(1.0, cos)));
+                let turn = f64::acos(f64::max(-1.0, f64::min(1.0, cos)));
                 let ng = gc + c1 + turn * turn * TURN_COST_PER_RAD2 * self.cell_meters(v, w);
                 let h2u = h2 as usize;
                 if self.straighten.sq_stamp[h2u] == gen && self.straighten.sq_g[h2u] <= ng {

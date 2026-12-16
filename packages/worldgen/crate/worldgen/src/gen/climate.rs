@@ -1,7 +1,6 @@
 //! Port of packages/generator/src/climate.ts.
 
 use crate::core::{deg_to_rad, WorldState, PIN_CLIMATE};
-use libm::{cos, exp, hypot, pow, sin};
 use std::f64::consts::FRAC_1_SQRT_2;
 
 #[inline]
@@ -46,12 +45,12 @@ struct Circulation {
 }
 
 fn latitudinal_circulation_factor(abs_lat: f64) -> Circulation {
-    let itcz_boost = 0.58 * exp(-pow(abs_lat / 15.5, 2.0));
-    let subtropical_dip = -0.08 * exp(-pow((abs_lat - 27.5) / 6.5, 2.0));
-    let storm_track_boost = 0.14 * exp(-pow((abs_lat - 46.0) / 10.5, 2.0));
+    let itcz_boost = 0.58 * f64::exp(-f64::powf(abs_lat / 15.5, 2.0));
+    let subtropical_dip = -0.08 * f64::exp(-f64::powf((abs_lat - 27.5) / 6.5, 2.0));
+    let storm_track_boost = 0.14 * f64::exp(-f64::powf((abs_lat - 46.0) / 10.5, 2.0));
     let convective_factor = f64::max(0.82, 1.0 + itcz_boost + subtropical_dip + storm_track_boost);
 
-    let subtropical_zone = exp(-pow((abs_lat - 24.0) / 15.0, 2.0));
+    let subtropical_zone = f64::exp(-f64::powf((abs_lat - 24.0) / 15.0, 2.0));
     let eddy_mix = 0.32 + 0.18 * subtropical_zone;
 
     Circulation { convective_factor, itcz_boost, eddy_mix }
@@ -81,12 +80,12 @@ pub fn generate_climate(state: &mut WorldState) {
             continue;
         }
         let lat = mesh.cell_lat[c] as f64;
-        let cos_lat = f64::max(0.0, cos(deg_to_rad(lat.abs())));
-        let sea_level_temp = -18.5 + 45.0 * pow(cos_lat, 1.35);
+        let cos_lat = f64::max(0.0, f64::cos(deg_to_rad(lat.abs())));
+        let sea_level_temp = -18.5 + 45.0 * f64::powf(cos_lat, 1.35);
         let alt_km = f64::max(0.0, cells.elevation_meters[c] as f64) / 1000.0;
         let high_summit_cool = if alt_km > 2.0 { (alt_km - 2.0) * 1.2 } else { 0.0 };
         cells.temp_mean_c[c] = (sea_level_temp - 6.8 * alt_km - high_summit_cool + temp_offset) as f32;
-        cells.temp_seasonality_c[c] = (2.0 + 22.0 * pow(sin(deg_to_rad(lat.abs())), 1.4)) as f32;
+        cells.temp_seasonality_c[c] = (2.0 + 22.0 * f64::powf(f64::sin(deg_to_rad(lat.abs())), 1.4)) as f32;
     }
 
     // 2. Scale-invariant 2D atmospheric moisture transport
@@ -123,8 +122,8 @@ pub fn generate_climate(state: &mut WorldState) {
 
     for gy in 0..GRID_Y {
         let cell_lat = min_lat + ((gy as f64 + 0.5) / GRID_Y as f64) * span_lat;
-        let cos_lat = f64::max(0.0, cos(deg_to_rad(cell_lat.abs())));
-        let fallback_sea_temp = -18.5 + 45.0 * pow(cos_lat, 1.35) + temp_offset;
+        let cos_lat = f64::max(0.0, f64::cos(deg_to_rad(cell_lat.abs())));
+        let fallback_sea_temp = -18.5 + 45.0 * f64::powf(cos_lat, 1.35) + temp_offset;
         for gx in 0..GRID_X {
             let g = gy * GRID_X + gx;
             grid_lat[g] = cell_lat as f32;
@@ -197,7 +196,7 @@ pub fn generate_climate(state: &mut WorldState) {
         let maritime_cap = clamp(0.46 + 0.030 * temp, 0.34, 1.38);
         ocean_source_hum[g] = maritime_cap as f32;
 
-        let rim_block = exp(-f64::max(0.0, grid_elev[g] as f64) / 1200.0);
+        let rim_block = f64::exp(-f64::max(0.0, grid_elev[g] as f64) / 1200.0);
         boundary_inflow_hum[g] = clamp(0.72 * maritime_cap * f64::min(1.18, convective_factor) * rim_block, 0.07, 1.16) as f32;
 
         let o_frac = grid_ocean_frac[g] as f64;
@@ -300,7 +299,7 @@ pub fn generate_climate(state: &mut WorldState) {
         let rise = f64::max(0.0, elev - up_elev);
         let descent = f64::max(0.0, up_elev - elev);
         let orographic_factor = 1.0 + f64::min(1.45, rise / 420.0);
-        let foehn_factor = exp(-descent / 950.0);
+        let foehn_factor = f64::exp(-descent / 950.0);
         grid_precip_mm[g] = (1120.0 * hum * convective_factor * orographic_factor * foehn_factor) as f32;
     }
 
@@ -339,7 +338,7 @@ pub fn generate_climate(state: &mut WorldState) {
                 let dx = mesh.cell_lon[c] as f64 - mesh.cell_lon[nb] as f64;
                 let dy = mesh.cell_lat[c] as f64 - mesh.cell_lat[nb] as f64;
                 let len = {
-                    let l = hypot(dx, dy);
+                    let l = f64::hypot(dx, dy);
                     if l == 0.0 || l.is_nan() {
                         1.0
                     } else {
@@ -356,7 +355,7 @@ pub fn generate_climate(state: &mut WorldState) {
                 let local_up_elev = up_elev_sum / w_sum;
                 let local_rise = f64::max(0.0, cell_elev - local_up_elev);
                 let local_descent = f64::max(0.0, local_up_elev - cell_elev);
-                let local_mod = (1.0 + f64::min(0.45, local_rise / 900.0)) * exp(-local_descent / 1800.0);
+                let local_mod = (1.0 + f64::min(0.45, local_rise / 900.0)) * f64::exp(-local_descent / 1800.0);
                 precip *= local_mod;
             }
         }

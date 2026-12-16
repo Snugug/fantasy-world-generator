@@ -10,7 +10,6 @@ use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use crate::gen::voronoi_geom::find_nearest_cell;
 use fmg_js::collections::js_map;
-use libm::hypot;
 use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
@@ -56,7 +55,7 @@ impl Emit<'_, '_> {
 
         for (&station, list) in ways.iter() {
             let Some(st) = sbc(station) else { continue };
-            let cl = libm::cos((st.lat * PI) / 180.0).max(0.15);
+            let cl = f64::cos((st.lat * PI) / 180.0).max(0.15);
             let m = (PI / 180.0) * meta.planet_radius_meters;
 
             // Ensure even unshifted coastal/riverside stations snap onto dry land inside their cell!
@@ -97,7 +96,7 @@ impl Emit<'_, '_> {
                     }
                     let [ax, ay] = xy(a.1);
                     let [bx, by] = xy(b.1);
-                    let c = (ax * bx + ay * by) / f64::max(1e-9, hypot(ax, ay) * hypot(bx, by));
+                    let c = (ax * bx + ay * by) / f64::max(1e-9, f64::hypot(ax, ay) * f64::hypot(bx, by));
                     if c < best_cos {
                         best_cos = c;
                         best = Some([ax, ay, bx, by]);
@@ -105,7 +104,7 @@ impl Emit<'_, '_> {
                 }
             }
             let Some([ax, ay, bx, by]) = best else { continue };
-            if best_cos > -libm::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0) {
+            if best_cos > -f64::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0) {
                 continue;
             }
             let dx = bx - ax;
@@ -117,7 +116,7 @@ impl Emit<'_, '_> {
                 160.0,
                 (((f64::max(500.0, st.population) / 3_200.0) * 1_000_000.0) / PI).sqrt(),
             );
-            let off = hypot(px, py);
+            let off = f64::hypot(px, py);
             let max_off = f64::min(STATION_OFF_CENTRE_SHARE * town_r, 680.0);
             if off < 1.0 {
                 continue;

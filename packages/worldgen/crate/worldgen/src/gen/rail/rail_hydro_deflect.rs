@@ -34,7 +34,7 @@ fn project_out_of_ocean_or_lake(
     next: Point2D,
     m_per_deg: f64,
 ) -> Option<Point2D> {
-    let cos_lat = libm::cos(p[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = f64::cos(p[1] * DEG_TO_RAD).max(0.15);
     let m_lon = m_per_deg * cos_lat;
     let dx = (next[0] - prev[0]) * m_lon;
     let dy = (next[1] - prev[1]) * m_per_deg;
@@ -298,7 +298,7 @@ pub(super) fn collapse_same_bank_meanders(
             }
             let mid = [(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5];
             if let Some(h) = idx.query_river_water(mid[0], mid[1], 160.0, RAIL_MIN_BRIDGE_W_M) {
-                let cos_lat = libm::cos(h.axis_pt[1] * DEG_TO_RAD).max(0.15);
+                let cos_lat = f64::cos(h.axis_pt[1] * DEG_TO_RAD).max(0.15);
                 let m_lon = m_per_deg * cos_lat;
                 let (nx, ny) = (-h.tangent[1], h.tangent[0]);
                 let sa = (p0[0] - h.axis_pt[0]) * m_lon * nx + (p0[1] - h.axis_pt[1]) * m_per_deg * ny;

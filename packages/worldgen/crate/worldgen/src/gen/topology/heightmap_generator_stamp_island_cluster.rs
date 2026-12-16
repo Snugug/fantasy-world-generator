@@ -2,7 +2,6 @@
 
 use super::get_blob_power::clamp;
 use super::heightmap_generator::{HeightmapGenerator, StraitDirection};
-use libm::{cos, hypot, pow, sin};
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
 
@@ -36,8 +35,8 @@ impl<'m> HeightmapGenerator<'m> {
             let center = clamp(
                 base_offset
                     + skew * (along - 0.5)
-                    + s_amp * sin(along * PI * 1.5 + s_phase)
-                    + s_amp2 * sin(along * PI * 3.3 + s_phase2)
+                    + s_amp * f64::sin(along * PI * 1.5 + s_phase)
+                    + s_amp2 * f64::sin(along * PI * 3.3 + s_phase2)
                     + fbm_wiggle,
                 0.14,
                 0.86,
@@ -46,7 +45,7 @@ impl<'m> HeightmapGenerator<'m> {
             let signed_delta = across - center;
             let bank_mod_neg = clamp(0.92 + 0.85 * self.warp_noise.fbm(x * 5.6 + 4.1, y * 5.6 - 2.3, 3), 0.32, 1.95);
             let bank_mod_pos = clamp(0.92 + 0.85 * self.warp_noise.fbm(x * 5.6 - 7.3, y * 5.6 + 5.9, 3), 0.32, 1.95);
-            let mouth_flare = 1.0 + 0.65 * pow((along - 0.5).abs() * 2.0, 2.0);
+            let mouth_flare = 1.0 + 0.65 * f64::powf((along - 0.5).abs() * 2.0, 2.0);
             let half_width = base_half_width_frac * mouth_flare * (if signed_delta < 0.0 { bank_mod_neg } else { bank_mod_pos });
             let dist = signed_delta.abs();
             if dist >= half_width {
@@ -83,7 +82,7 @@ impl<'m> HeightmapGenerator<'m> {
             let rx = self.raw_nx[c] as f64;
             let ry = self.raw_ny[c] as f64;
             let warp = 0.32 * self.warp_noise.fbm(rx * 5.4 + 2.1, ry * 5.4 - 3.7, 3);
-            let d_bay = hypot(tx / 0.115, (ty - mouth_y) / 0.20) + warp;
+            let d_bay = f64::hypot(tx / 0.115, (ty - mouth_y) / 0.20) + warp;
             if d_bay < 1.0 {
                 let u = clamp(1.0 - d_bay, 0.0, 1.0);
                 let s = u * u * (3.0 - 2.0 * u);
@@ -141,7 +140,7 @@ impl<'m> HeightmapGenerator<'m> {
                 let rx = self.raw_nx[nb] as f64;
                 let ry = self.raw_ny[nb] as f64;
                 let tx = self.cell_nx(nb);
-                let flare = 1.0 + 0.55 * pow(clamp((tx - 0.15) / 0.24, -1.0, 1.0), 2.0);
+                let flare = 1.0 + 0.55 * f64::powf(clamp((tx - 0.15) / 0.24, -1.0, 1.0), 2.0);
                 let fbm_width = 1.0 + 0.58 * self.warp_noise.fbm(rx * 6.8 - 3.9, ry * 6.8 + 5.1, 3);
                 let max_hops = base_radius_hops * flare * clamp(fbm_width, 0.55, 1.65);
                 if next_hop <= max_hops + 1.2 {
@@ -211,8 +210,8 @@ impl<'m> HeightmapGenerator<'m> {
         let mut cluster: Vec<usize> = vec![center, seed_b as usize, seed_c as usize];
         let mut in_cluster: FxHashSet<usize> = cluster.iter().copied().collect();
         let angle = self.rng.range(0.0, PI);
-        let dir_x = cos(angle);
-        let dir_y = sin(angle);
+        let dir_x = f64::cos(angle);
+        let dir_y = f64::sin(angle);
         let cx0 = self.raw_nx[center] as f64;
         let cy0 = self.raw_ny[center] as f64;
 

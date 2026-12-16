@@ -8,7 +8,7 @@ use super::station_layout::{FootprintSeg, StationLayout};
 pub fn footprint_outline_samples(segs: &[FootprintSeg], step_m: f64) -> Vec<f64> {
     let mut out: Vec<f64> = Vec::new();
     for &[ax, ay, bx, by, r] in segs {
-        let len = libm::hypot(bx - ax, by - ay);
+        let len = f64::hypot(bx - ax, by - ay);
         let ux = if len > 1e-9 { (bx - ax) / len } else { 1.0 };
         let uy = if len > 1e-9 { (by - ay) / len } else { 0.0 };
         let nx = -uy;

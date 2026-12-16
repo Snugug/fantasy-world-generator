@@ -20,7 +20,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
             let h = ctx.transit_hubs.skyport_hub_meters.unwrap();
             let p = [h[0], h[1]];
             it.pos = Some(p);
-            it.angle = libm::atan2(p[1] - center[1], p[0] - center[0]);
+            it.angle = f64::atan2(p[1] - center[1], p[0] - center[0]);
         } else if it.item.kind == InstitutionKind::TeleportationCircle && ctx.transit_hubs.teleport_hub_meters.is_some() {
             let h = ctx.transit_hubs.teleport_hub_meters.unwrap();
             it.pos = Some([h[0], h[1]]);

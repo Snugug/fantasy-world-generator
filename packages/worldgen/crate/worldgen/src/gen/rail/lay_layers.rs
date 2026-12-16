@@ -79,7 +79,7 @@ pub fn build_layers(
     };
     // Returns the direction and whether it was turned round (`!== dir`).
     let facing = |at: [f64; 2], dir: [f64; 2], toward_cell: u32| -> ([f64; 2], bool) {
-        let cos_lat = libm::cos((at[1] * std::f64::consts::PI) / 180.0);
+        let cos_lat = f64::cos((at[1] * std::f64::consts::PI) / 180.0);
         let dx = (mesh.cell_lon[toward_cell as usize] as f64 - at[0]) * cos_lat;
         let dy = mesh.cell_lat[toward_cell as usize] as f64 - at[1];
         let l = (dx * dx + dy * dy).sqrt();

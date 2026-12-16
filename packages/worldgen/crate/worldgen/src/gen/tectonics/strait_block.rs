@@ -4,7 +4,6 @@ use super::build_warp_grid::{clamp, smoothstep};
 use super::extract_tectonic_boundaries::propagate_boundary_field;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use super::sculpt_free_hill_2::{sculpt_free_hill, FreeHillConsts, TectonicTopologySculptFreeHillSculptFreeHill};
-use libm::{atan2, cos, exp, hypot, pow, sin};
 use std::f64::consts::PI;
 
 /// `pickOpenCell(dx, dy, minX, maxX, minY, maxY)` of the continent loop.
@@ -23,8 +22,8 @@ fn pick_open_cell(
     min_y: f64,
     max_y: f64,
 ) -> usize {
-    let base_ang = atan2(dy, dx);
-    let rad = hypot(dx, dy);
+    let base_ang = f64::atan2(dy, dx);
+    let rad = f64::hypot(dx, dy);
     let clearance_at = |cell: usize| -> f64 {
         let cx = ctx.cell_x[cell] as f64;
         let cy = ctx.cell_y[cell] as f64;
@@ -37,7 +36,7 @@ fn pick_open_cell(
                 continue;
             }
             let op = &ctx.plates[pi];
-            let dc = hypot(cx - op.cx, cy - op.cy) - (if k.is_three { 0.16 } else { 0.20 });
+            let dc = f64::hypot(cx - op.cx, cy - op.cy) - (if k.is_three { 0.16 } else { 0.20 });
             if dc < min_d {
                 min_d = dc;
             }
@@ -50,8 +49,8 @@ fn pick_open_cell(
         return best_cell;
     }
     for rot in [0.55, -0.55, 1.1, -1.1, 1.8, -1.8, 2.5, -2.5] {
-        let rx = clamp(core_x + cos(base_ang + rot) * rad, min_x, max_x);
-        let ry = clamp(core_y + sin(base_ang + rot) * rad, min_y, max_y);
+        let rx = clamp(core_x + f64::cos(base_ang + rot) * rad, min_x, max_x);
+        let ry = clamp(core_y + f64::sin(base_ang + rot) * rad, min_y, max_y);
         let cand = ctx.find_nearest_cell(rx, ry, None);
         let d = clearance_at(cand);
         if d > best_d {
@@ -85,8 +84,8 @@ pub fn tectonic_topology_sculpt_free_hill_strait_block(
         // 1. Asymmetric bent continental spine
         let scale = if is_three { ctx.rng.range(0.78, 0.88) } else { ctx.rng.range(0.95, 1.05) };
         let axis_angle = ctx.rng.range(0.0, PI);
-        let ax_x = cos(axis_angle);
-        let ax_y = sin(axis_angle);
+        let ax_x = f64::cos(axis_angle);
+        let ax_y = f64::sin(axis_angle);
         let px_x = -ax_y;
         let px_y = ax_x;
         let bend_sign = if ctx.rng.next() < 0.5 { 1.0 } else { -1.0 };
@@ -176,8 +175,8 @@ pub fn tectonic_topology_sculpt_free_hill_strait_block(
                 cont_idx,
                 core_x,
                 core_y,
-                cos(ang) * rad,
-                sin(ang) * rad,
+                f64::cos(ang) * rad,
+                f64::sin(ang) * rad,
                 0.09 * r,
                 0.91 * r,
                 0.11,
@@ -220,7 +219,7 @@ pub fn tectonic_topology_sculpt_free_hill_strait_block(
                 }
                 let x = ctx.cell_x[c] as f64;
                 let y = ctx.cell_y[c] as f64;
-                let d = hypot(x - bx, y - by);
+                let d = f64::hypot(x - bx, y - by);
                 let warp = 0.024 * ctx.detail_noise.fbm(x * 7.2 + bif * 5.1 + ci * 3.3, y * 7.2 - bif * 4.7, 2);
                 if d + warp < bay_rad {
                     let cut = smoothstep(bay_rad, bay_rad * 0.12, d + warp);
@@ -247,9 +246,9 @@ pub fn tectonic_topology_sculpt_free_hill_strait_block(
             }
             let x = ctx.cell_x[c] as f64;
             let y = ctx.cell_y[c] as f64;
-            let d1 = hypot(x - p1x, y - p1y);
-            let d2 = hypot(x - p2x, y - p2y);
-            let dome = f64::max(exp(-(d1 * d1) / (p_rad * p_rad)), 0.92 * exp(-(d2 * d2) / (p_rad * p_rad)));
+            let d1 = f64::hypot(x - p1x, y - p1y);
+            let d2 = f64::hypot(x - p2x, y - p2y);
+            let dome = f64::max(f64::exp(-(d1 * d1) / (p_rad * p_rad)), 0.92 * f64::exp(-(d2 * d2) / (p_rad * p_rad)));
             let ridge_mod = 0.70 + 0.50 * ctx.detail_noise.fbm(x * 6.2 + ci * 3.7, y * 6.2 - ci * 4.1, 3);
             let interior_mask = smoothstep(17.0, 26.0, b);
             let uplift = 32.0 * dome * clamp(ridge_mod, 0.30, 1.25) * interior_mask;
@@ -334,7 +333,7 @@ pub fn tectonic_topology_sculpt_free_hill_strait_block(
         }
     }
     let island_count = ctx.rng.int(4.0, 6.0) as usize;
-    let compact_island_pow = pow(0.875, ctx.hop_scale);
+    let compact_island_pow = f64::powf(0.875, ctx.hop_scale);
     let mut i = 0;
     while i < island_count && !shelf_cells.is_empty() {
         let c = shelf_cells[ctx.rng.int(0.0, (shelf_cells.len() - 1) as f64) as usize];

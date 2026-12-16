@@ -82,7 +82,7 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
             let b = line.pts[i + 1];
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
-            let l = libm::hypot(dx, dy);
+            let l = f64::hypot(dx, dy);
             if l < 16.0 {
                 continue;
             }
@@ -90,8 +90,8 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
             let my = (a[1] + b[1]) * 0.5;
             street_anchors.push(StreetAnchor {
                 pos: [mx, my],
-                angle_rad: libm::atan2(dy, dx),
-                dist_from_center: libm::hypot(mx - center[0], my - center[1]),
+                angle_rad: f64::atan2(dy, dx),
+                dist_from_center: f64::hypot(mx - center[0], my - center[1]),
                 half_w: line.width_m / 2.0,
                 is_main_road,
             });

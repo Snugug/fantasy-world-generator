@@ -44,7 +44,7 @@ pub fn scale_traffic(tonnes: f64, max_tonnes: f64) -> f64 {
     if !(max_tonnes > 0.0) {
         return 0.0;
     }
-    let v = libm::log1p(f64::max(0.0, tonnes)) / libm::log1p(max_tonnes);
+    let v = f64::ln_1p(f64::max(0.0, tonnes)) / f64::ln_1p(max_tonnes);
     f64::min(1.0, f64::max(0.0, v))
 }
 

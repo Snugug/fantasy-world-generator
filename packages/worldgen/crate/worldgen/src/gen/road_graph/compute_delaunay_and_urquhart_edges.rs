@@ -6,9 +6,9 @@ use super::planar_road_graph_state_add_path::{
     planar_road_graph_state_add_path, };
 use crate::core::{Settlement, WorldState};
 use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
-use crate::gen::vendor::d3_delaunay::Delaunay;
+use crate::gen::triangulation::Triangulation;
 use fmg_js::{JsMap, JsSet};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use std::cell::{Cell, RefCell};
 
 /// Index into `mesh.cellNeighborIds` of the half-edge u -> v; panics when u and v are not neighbours.
@@ -121,9 +121,10 @@ pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_
     for n in nodes {
         lat_sum += n.lat;
     }
-    let cos_lat = f64::max(0.15, libm::cos((lat_sum / count as f64) * DEG_TO_RAD));
+    let cos_lat = f64::max(0.15, f64::cos((lat_sum / count as f64) * DEG_TO_RAD));
 
-    let del = Delaunay::from(nodes, |s| s.lon * cos_lat, |s| s.lat);
+    let coords: Vec<[f64; 2]> = nodes.iter().map(|s| [s.lon * cos_lat, s.lat]).collect();
+    let del = Triangulation::new(&coords);
     let pair_key = |i: usize, j: usize| if i < j { (i, j) } else { (j, i) };
     // (i, j, dist) by pair key, in insertion order.
     let mut edge_map: JsMap<(usize, usize), (usize, usize, f64)> = JsMap::default();
@@ -232,8 +233,6 @@ pub struct PlanarRoadGraphState {
     pub cell_count: usize,
     /// `edges` again, as `low * cellCount + high`.
     pub edge_numbers: FxHashSet<usize>,
-    /// wouldCrossExisting's answers by `u * cellCount + v`: (segments then, crossed).
-    cross_known: RefCell<FxHashMap<usize, (usize, bool)>>,
     /// `would_cross_existing_at`'s answers by half-edge: (segments checked, crossed).
     cross_by_half_edge: RefCell<Vec<(u32, bool)>>,
     /// `edges` again, by mesh half-edge (both halves of each edge between mesh neighbours).
@@ -267,7 +266,6 @@ impl PlanarRoadGraphState {
             node_ny,
             cell_count: n,
             edge_numbers: FxHashSet::default(),
-            cross_known: RefCell::default(),
             cross_by_half_edge: RefCell::default(),
             edge_by_half_edge: vec![false; state.mesh.cell_neighbor_ids.len()],
         }

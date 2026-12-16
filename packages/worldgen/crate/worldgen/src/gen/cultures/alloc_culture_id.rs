@@ -248,7 +248,7 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
             }
             if part.dry_land_mask[curr] == 1 && (cells.pinned_mask[curr] & PIN_CULTURE) == 0 {
                 let norm = f64::min(1.0, key / f64::max(1.0, max_cost));
-                let strength = f64::max(36.0, f64::min(255.0, (255.0 * libm::exp(-1.85 * norm * norm)).round()));
+                let strength = f64::max(36.0, f64::min(255.0, (255.0 * f64::exp(-1.85 * norm * norm)).round()));
                 if strength > cells.substrate_strength[curr] as f64 {
                     cells.substrate_culture_id[curr] = precursor_id as u16;
                     cells.substrate_strength[curr] = strength as i64 as u8;

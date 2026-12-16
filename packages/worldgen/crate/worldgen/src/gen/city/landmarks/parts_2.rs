@@ -13,8 +13,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
         let building = ctx.station.as_ref().and_then(|st| st.building.as_ref());
         if let (InstitutionKind::RailStation, Some(b)) = (it.item.kind, building) {
             // Reserve the building and its forecourt (circles along each, half its depth across).
-            let ux = libm::cos(it.angle);
-            let uy = libm::sin(it.angle);
+            let ux = f64::cos(it.angle);
+            let uy = f64::sin(it.angle);
             let nx = -uy;
             let ny = ux;
             for (off, depth) in [(0.0, b.depth_m), (b.depth_m / 2.0 + b.forecourt_depth_m / 2.0, b.forecourt_depth_m)] {

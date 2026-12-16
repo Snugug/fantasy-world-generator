@@ -17,7 +17,6 @@ use super::generate_tectonic_topology_args::GenerateTectonicTopologyArgs;
 use crate::core::{create_prng, derive_seed, get_format_landscape_ratio, LandmassTemplate, MeshGraph, Prng, TectonicBoundaryKind, TectonicCrustKind};
 use crate::gen::mesh::format_id_of;
 use crate::gen::noise::{create_noise_2d, Noise2D};
-use libm::{hypot, pow};
 use rustc_hash::FxHashSet;
 
 pub use super::add_plate::pair_key;
@@ -68,7 +67,7 @@ pub struct TectonicTopologyFindNearestCell<'g, 'm> {
 
 #[inline]
 fn hypot_or(dx: f64, dy: f64, d: f64) -> f64 {
-    let h = hypot(dx, dy);
+    let h = f64::hypot(dx, dy);
     if h == 0.0 || h.is_nan() {
         d
     } else {
@@ -288,11 +287,11 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
     );
     // 4. Tectonics-Driven FMG Voronoi-BFS Sculptor
     let hop_scale = (5000.0 / f64::max(500.0, n as f64)).sqrt();
-    let blob_power = pow(0.968, hop_scale);
-    let cont_blob_power = pow(0.956, hop_scale);
-    let shelf_blob_power = pow(0.938, hop_scale);
-    let island_blob_power = pow(0.930, hop_scale);
-    let line_power = pow(0.85, hop_scale);
+    let blob_power = f64::powf(0.968, hop_scale);
+    let cont_blob_power = f64::powf(0.956, hop_scale);
+    let shelf_blob_power = f64::powf(0.938, hop_scale);
+    let island_blob_power = f64::powf(0.930, hop_scale);
+    let line_power = f64::powf(0.85, hop_scale);
     // Start with gentle deep abyssal ocean floor (3..5) so shelves emerge organically from BFS decay
     for c in 0..n {
         args.gen.h[c] = (3.2 + noise.fbm(cell_x[c] as f64 * 2.8 + 4.2, cell_y[c] as f64 * 2.8 - 6.1, 2) * 1.4) as f32;

@@ -176,7 +176,7 @@ impl Emit<'_, '_> {
                     .enumerate()
                     .filter(|&(oi, _)| oi != li)
                     .map(|(oi, o)| {
-                        (oi, libm::acos(f64::max(-1.0, f64::min(1.0, -(l.d[0] * o.d[0] + l.d[1] * o.d[1])))))
+                        (oi, f64::acos(f64::max(-1.0, f64::min(1.0, -(l.d[0] * o.d[0] + l.d[1] * o.d[1])))))
                     })
                     .collect();
                 ranked.sort_by(|x, y| crate::ord({
@@ -266,7 +266,7 @@ impl Emit<'_, '_> {
         let ny = self.args.node_ny[station as usize];
         let [lon0, lat0] = mercator_normalized_to_lon_lat(nx, ny);
         let [lon1, lat1] = mercator_normalized_to_lon_lat(nx + d[0] * 1e-5, ny + d[1] * 1e-5);
-        let dx = (lon1 - lon0) * libm::cos((lat0 * PI) / 180.0);
+        let dx = (lon1 - lon0) * f64::cos((lat0 * PI) / 180.0);
         let dy = lat1 - lat0;
         let len = (dx * dx + dy * dy).sqrt();
         if len > 0.0 {

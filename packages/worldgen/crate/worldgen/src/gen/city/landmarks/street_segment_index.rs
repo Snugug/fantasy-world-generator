@@ -90,7 +90,7 @@ impl StreetSegmentIndex {
             self.max_half = half;
         }
         let c = CELL;
-        let n = f64::max(1.0, (libm::hypot(b[0] - a[0], b[1] - a[1]) / (c / 4.0)).ceil());
+        let n = f64::max(1.0, (f64::hypot(b[0] - a[0], b[1] - a[1]) / (c / 4.0)).ceil());
         let mut prev: Option<i64> = None;
         let mut k = 0.0;
         while k <= n {
@@ -145,7 +145,7 @@ impl StreetSegmentIndex {
             let [x0, y0, x1, y1] = ring_bbox(ring);
             let mx = (x0 + x1) / 2.0;
             let my = (y0 + y1) / 2.0;
-            let rr = libm::hypot(x1 - x0, y1 - y0) / 2.0;
+            let rr = f64::hypot(x1 - x0, y1 - y0) / 2.0;
             self.stamp_now = self.stamp_now.wrapping_add(1);
             let now = self.stamp_now;
             let e = margin + self.max_half + c / 3.0;

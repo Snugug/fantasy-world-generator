@@ -4,7 +4,7 @@ use crate::core::{
     create_prng, decompose_aspect_id, derive_seed, get_format_landscape_ratio, lon_lat_to_mercator_normalized,
     mercator_normalized_to_lon_lat, GeoBounds, MapAspectId, MapOrientation, MeshGraph, WorldMeta,
 };
-use crate::gen::vendor::d3_delaunay::Delaunay;
+use crate::gen::voronoi_cells::VoronoiCells;
 use fmg_js::jsb::Typed;
 use fmg_js::JsMap;
 
@@ -103,25 +103,23 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
     let max_clamp_y = 1.0 - 1e-4;
 
     for _pass in 0..relax_passes {
-        let delaunay = Delaunay::new(pts.clone());
-        let voronoi = delaunay.voronoi([0.0, 0.0, r, 1.0]);
+        let cells = VoronoiCells::new(pts.as_chunks::<2>().0, [0.0, 0.0, r, 1.0]);
         for c in 0..cell_count {
-            let poly = voronoi.cell_polygon(c);
-            let poly = match poly {
-                Some(p) if p.len() >= 4 => p,
+            let poly = match cells.cell(c) {
+                Some(p) => p,
                 _ => {
                     next_pts[c * 2] = pts[c * 2];
                     next_pts[c * 2 + 1] = pts[c * 2 + 1];
                     continue;
                 }
             };
-            let n = poly.len() - 1;
+            let n = poly.len();
             let mut area2 = 0.0;
             let mut cx = 0.0;
             let mut cy = 0.0;
             for i in 0..n {
                 let [x0, y0] = poly[i];
-                let [x1, y1] = poly[i + 1];
+                let [x1, y1] = poly[(i + 1) % n];
                 let cross = x0 * y1 - x1 * y0;
                 area2 += cross;
                 cx += (x0 + x1) * cross;
@@ -161,8 +159,8 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
         std::mem::swap(&mut pts, &mut next_pts);
     }
 
-    let delaunay = Delaunay::new(pts.clone());
-    let voronoi = delaunay.voronoi([0.0, 0.0, r, 1.0]);
+    let cells = VoronoiCells::new(pts.as_chunks::<2>().0, [0.0, 0.0, r, 1.0]);
+    let neighbors = cells.neighbors();
 
     let rot = sheet_rotation(meta);
 
@@ -191,8 +189,6 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
     let mut cell_vertex_offsets: Typed<u32> = Typed::zeros(cell_count + 1);
     let mut cell_vertex_list: Vec<u32> = Vec::with_capacity(cell_count * 6);
 
-    let mut cell_neighbor_offsets: Typed<u32> = Typed::zeros(cell_count + 1);
-    let mut cell_neighbor_list: Vec<u32> = Vec::with_capacity(cell_count * 6);
 
     for c in 0..cell_count {
         let cu = pts[c * 2] * inv_r;
@@ -206,9 +202,8 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
         cell_lat[c] = c_lat as f32;
 
         cell_vertex_offsets[c] = cell_vertex_list.len() as u32;
-        if let Some(poly) = voronoi.cell_polygon(c) {
-            let ring_len = poly.len() - 1;
-            for p in poly.iter().take(ring_len) {
+        if let Some(poly) = cells.cell(c) {
+            for p in &poly {
                 let u = f64::max(0.0, f64::min(1.0, p[0] * inv_r));
                 let v = f64::max(0.0, f64::min(1.0, p[1]));
                 if u <= 1e-5 || u >= 1.0 - 1e-5 || v <= 1e-5 || v >= 1.0 - 1e-5 {
@@ -232,12 +227,8 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
                 cell_vertex_list.push(vid);
             }
         }
-
-        cell_neighbor_offsets[c] = cell_neighbor_list.len() as u32;
-        delaunay.for_each_neighbor(c, |nb| cell_neighbor_list.push(nb as u32));
     }
     cell_vertex_offsets[cell_count] = cell_vertex_list.len() as u32;
-    cell_neighbor_offsets[cell_count] = cell_neighbor_list.len() as u32;
 
     MeshGraph {
         cell_count: cell_count as u32,
@@ -248,8 +239,8 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
         vertex_lat: Typed(v_lats.iter().map(|&x| x as f32).collect()),
         cell_vertex_offsets,
         cell_vertex_ids: Typed(cell_vertex_list),
-        cell_neighbor_offsets,
-        cell_neighbor_ids: Typed(cell_neighbor_list),
+        cell_neighbor_offsets: Typed(neighbors.offsets),
+        cell_neighbor_ids: Typed(neighbors.list),
         cell_boundary_flags,
         canonical_cell_u: Some(canonical_cell_u),
         canonical_cell_v: Some(canonical_cell_v),

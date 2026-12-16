@@ -220,7 +220,7 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
                 let b = raw_loop[seg + 1];
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
-                let seg_len = libm::hypot(dx, dy);
+                let seg_len = f64::hypot(dx, dy);
                 let steps = f64::max(1.0, (seg_len / 22.0).ceil());
                 let mut s = if seg == 0 { 0.0 } else { 1.0 };
                 while s <= steps {
@@ -285,7 +285,7 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
                                 l.pts[ri + 1][1],
                             );
                             if let Some(hit) = hit {
-                                let seg_ang = libm::atan2(l.pts[ri + 1][1] - l.pts[ri][1], l.pts[ri + 1][0] - l.pts[ri][0]);
+                                let seg_ang = f64::atan2(l.pts[ri + 1][1] - l.pts[ri][1], l.pts[ri + 1][0] - l.pts[ri][0]);
                                 gs.add_gate(
                                     ctx,
                                     &part.walls[walls_start_idx..],
@@ -306,8 +306,8 @@ pub fn walls_and_water_is_near_road_or_rail_corridor<'a, 'c>(
                             &part.walls[walls_start_idx..],
                             &mut part.fort_nodes,
                             &mut fort_id,
-                            cx + libm::cos(g.angle_rad) * base_radius_m * c_spec.scale * 0.94,
-                            cy + libm::sin(g.angle_rad) * base_radius_m * c_spec.scale * 0.94,
+                            cx + f64::cos(g.angle_rad) * base_radius_m * c_spec.scale * 0.94,
+                            cy + f64::sin(g.angle_rad) * base_radius_m * c_spec.scale * 0.94,
                             g.angle_rad,
                         );
                     }

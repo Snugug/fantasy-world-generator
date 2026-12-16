@@ -70,7 +70,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                     ai += 1;
                     let dx = b[0] - a[0];
                     let dy = b[1] - a[1];
-                    let seg_l = libm::hypot(dx, dy);
+                    let seg_l = f64::hypot(dx, dy);
                     if seg_l < 8.0 {
                         continue;
                     }
@@ -80,7 +80,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                         nx = -nx;
                         ny = -ny;
                     }
-                    let seg_ang = orient(libm::atan2(-nx, ny), nx, ny);
+                    let seg_ang = orient(f64::atan2(-nx, ny), nx, ny);
                     let steps = f64::max(1.0, f64::min(6.0, (seg_l / 35.0).ceil()));
                     let mut k = 0.0;
                     while k <= steps {
@@ -139,9 +139,9 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
             }
         } else if !ctx.shoreline_points.is_empty() {
             let sp = ctx.shoreline_points[i % ctx.shoreline_points.len()];
-            let wx = libm::cos(ctx.water_bearing_rad.unwrap_or_else(|| libm::atan2(sp[1] - center[1], sp[0] - center[0])));
-            let wy = libm::sin(ctx.water_bearing_rad.unwrap_or_else(|| libm::atan2(sp[1] - center[1], sp[0] - center[0])));
-            let cand_ang = libm::atan2(-wx, wy);
+            let wx = f64::cos(ctx.water_bearing_rad.unwrap_or_else(|| f64::atan2(sp[1] - center[1], sp[0] - center[0])));
+            let wy = f64::sin(ctx.water_bearing_rad.unwrap_or_else(|| f64::atan2(sp[1] - center[1], sp[0] - center[0])));
+            let cand_ang = f64::atan2(-wx, wy);
             if self.clear_of_streets(it.item.kind, it.item.scale, sp[0], sp[1], cand_ang, it.lm_style, it.lm_spec) {
                 it.pos = Some(sp);
                 it.angle = cand_ang;

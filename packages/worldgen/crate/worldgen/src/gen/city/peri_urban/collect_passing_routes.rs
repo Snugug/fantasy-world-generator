@@ -88,7 +88,7 @@ impl PeriUrbanBelt<'_, '_> {
         let planet_r = state.meta.planet_radius_meters;
         let seen_incoming_route_ids: FxHashSet<u32> = ctx.incoming_roads.iter().map(|r| r.route_id).collect();
         let rad_to_deg_local = 180.0 / PI;
-        let cos_lat_local = f64::max(0.05, libm::cos((settlement.lat * PI) / 180.0));
+        let cos_lat_local = f64::max(0.05, f64::cos((settlement.lat * PI) / 180.0));
         let scan_pad_lat = (apron_scan_r / planet_r) * rad_to_deg_local;
         let scan_pad_lon = (apron_scan_r / (planet_r * cos_lat_local)) * rad_to_deg_local;
         let min_scan_lon = settlement.lon - scan_pad_lon;
@@ -190,8 +190,8 @@ impl PeriUrbanBelt<'_, '_> {
                 let b = st.pts[i + 1];
                 // Only push outer-edge secondary/bridge/rail-spur segments into exterior corridors so inner streets don't bloat work
                 if st.tier == CityStreetTier::Secondary {
-                    let ra = libm::hypot(a[0] - center[0], a[1] - center[1]);
-                    let rb = libm::hypot(b[0] - center[0], b[1] - center[1]);
+                    let ra = f64::hypot(a[0] - center[0], a[1] - center[1]);
+                    let rb = f64::hypot(b[0] - center[0], b[1] - center[1]);
                     if f64::max(ra, rb) < mean_urban_r * 0.85 {
                         continue;
                     }
@@ -238,9 +238,9 @@ impl PeriUrbanBelt<'_, '_> {
 
     pub fn outer_r_at(&self, ang: f64) -> f64 {
         let m = 1.0
-            + 0.20 * libm::sin(2.0 * ang + self.ph1)
-            + 0.13 * libm::cos(3.0 * ang + self.ph2)
-            + 0.08 * libm::sin(5.0 * ang + self.ph3);
+            + 0.20 * f64::sin(2.0 * ang + self.ph1)
+            + 0.13 * f64::cos(3.0 * ang + self.ph2)
+            + 0.08 * f64::sin(5.0 * ang + self.ph3);
         f64::min(6800.0, self.inner_r_at(ang) + self.base_depth * m)
     }
 }

@@ -4,12 +4,11 @@ use super::add_plate::RegimePlatesAddPlate;
 use super::build_regime_plates_args::BuildRegimePlatesArgs;
 use super::build_warp_grid::{clamp, ContinentTier, PlateSeed};
 use crate::core::TectonicCrustKind;
-use libm::{cos, hypot, sin};
 use std::f64::consts::PI;
 
 #[inline]
 fn hypot_or(dx: f64, dy: f64, d: f64) -> f64 {
-    let h = hypot(dx, dy);
+    let h = f64::hypot(dx, dy);
     if h == 0.0 || h.is_nan() {
         d
     } else {
@@ -148,10 +147,10 @@ pub fn add_pangea_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePl
     } else {
         let ang0 = args.rng.range(0.0, PI * 0.5);
         let offsets: [(f64, f64, ContinentTier); 4] = [
-            (cos(ang0) * 0.14, sin(ang0) * 0.15, ContinentTier::Primary),
-            (cos(ang0 + 1.65) * 0.15, sin(ang0 + 1.65) * 0.16, ContinentTier::Primary),
-            (cos(ang0 + 3.20) * 0.14, sin(ang0 + 3.20) * 0.15, ContinentTier::Secondary),
-            (cos(ang0 + 4.75) * 0.15, sin(ang0 + 4.75) * 0.15, ContinentTier::Secondary),
+            (f64::cos(ang0) * 0.14, f64::sin(ang0) * 0.15, ContinentTier::Primary),
+            (f64::cos(ang0 + 1.65) * 0.15, f64::sin(ang0 + 1.65) * 0.16, ContinentTier::Primary),
+            (f64::cos(ang0 + 3.20) * 0.14, f64::sin(ang0 + 3.20) * 0.15, ContinentTier::Secondary),
+            (f64::cos(ang0 + 4.75) * 0.15, f64::sin(ang0 + 4.75) * 0.15, ContinentTier::Secondary),
         ];
         for (du, dv, tier) in offsets {
             let len = hypot_or(du, dv, 1.0);

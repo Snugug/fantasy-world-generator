@@ -7,7 +7,6 @@ use super::station_layout::{
 };
 use crate::core::{platform_faces, station_building_size};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
-use libm::{cos, hypot, sin};
 
 /// `addSeg`'s `part`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,8 +50,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
 
     /// `addRingFootprint(ring, part, street)`: a rectangle as its long centre line with half its short side.
     fn add_ring_footprint(&mut self, ring: &[Pt], part: SegPart, street: SegStreet) {
-        let e01 = hypot(ring[1][0] - ring[0][0], ring[1][1] - ring[0][1]);
-        let e12 = hypot(ring[2][0] - ring[1][0], ring[2][1] - ring[1][1]);
+        let e01 = f64::hypot(ring[1][0] - ring[0][0], ring[1][1] - ring[0][1]);
+        let e12 = f64::hypot(ring[2][0] - ring[1][0], ring[2][1] - ring[1][1]);
         let mid = |p: Pt, q: Pt| -> Pt { [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0] };
         if e01 >= e12 {
             self.add_seg(mid(ring[0], ring[3]), mid(ring[1], ring[2]), e12 / 2.0, part, street);
@@ -361,7 +360,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                         let mut a = 0.0;
                         while a < 16.0 && ok {
                             let ang = (a / 16.0) * 2.0 * std::f64::consts::PI;
-                            ok = clear_of(self, self.to_world(c_s + cos(ang) * r, c_y + sin(ang) * r), 1.0);
+                            ok = clear_of(self, self.to_world(c_s + f64::cos(ang) * r, c_y + f64::sin(ang) * r), 1.0);
                             a += 1.0;
                         }
                         if ok {
@@ -380,7 +379,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                         let mut a = 0.0;
                         while a < 24.0 {
                             let ang = (a / 24.0) * 2.0 * std::f64::consts::PI;
-                            ring.push(self.to_world(c_s + cos(ang) * r, c_y + sin(ang) * r));
+                            ring.push(self.to_world(c_s + f64::cos(ang) * r, c_y + f64::sin(ang) * r));
                             a += 1.0;
                         }
                         self.platforms.push(StationPlatformArea {

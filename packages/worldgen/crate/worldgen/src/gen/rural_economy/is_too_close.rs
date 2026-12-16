@@ -27,7 +27,7 @@ pub struct IsTooClose {
 impl IsTooClose {
     /// `isTooClose(lon, lat, mult = 1.0)`.
     pub fn call(&self, lon: f64, lat: f64, mult: f64) -> bool {
-        let cos_l = f64::max(0.2, libm::cos((lat * PI) / 180.0));
+        let cos_l = f64::max(0.2, f64::cos((lat * PI) / 180.0));
         for p in &self.settlement_coords {
             let dx = (lon - p[0]) * cos_l;
             let dy = lat - p[1];

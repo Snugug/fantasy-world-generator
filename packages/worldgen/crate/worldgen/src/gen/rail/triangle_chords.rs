@@ -12,7 +12,6 @@ use crate::core::{Route, Settlement, WorldState};
 use crate::gen::rail::triangle_detours::detour_breaches;
 use crate::gen::road_graph::is_dry_land_cell;
 use crate::gen::voronoi_geom::find_nearest_cell;
-use libm::{hypot, pow};
 
 /// `junctionTriangleChords`. `rail_routes` is the TS array (`[...existingPinnedRailRoutes, ...emitted]`);
 /// `is_interchange(settlementId)`: a station passengers change trains at.
@@ -41,11 +40,11 @@ pub fn junction_triangle_chords(
             let c = &r.coordinates;
             let cf = |i: usize| c[i] as f64;
             let n = c.len() / 2;
-            let d0 = pow(cf(0) - s.lon, 2.0) + pow(cf(1) - s.lat, 2.0);
-            let d1 = pow(cf(2 * n - 2) - s.lon, 2.0) + pow(cf(2 * n - 1) - s.lat, 2.0);
+            let d0 = f64::powf(cf(0) - s.lon, 2.0) + f64::powf(cf(1) - s.lat, 2.0);
+            let d1 = f64::powf(cf(2 * n - 2) - s.lon, 2.0) + f64::powf(cf(2 * n - 1) - s.lat, 2.0);
             let fwd = d0 <= d1;
             let index = |k: usize| -> usize { if fwd { k } else { n - 1 - k } };
-            let cos = libm::cos((s.lat * PI) / 180.0);
+            let cos = f64::cos((s.lat * PI) / 180.0);
             let r_km = state.meta.planet_radius_meters / 1000.0;
             // Measured from where the track meets the station.
             let lon0 = cf(2 * index(0));
@@ -59,7 +58,7 @@ pub fn junction_triangle_chords(
                 let lat = cf(2 * i + 1);
                 ll.push([lon, lat]);
                 km.push([(((lon - lon0) * PI) / 180.0) * r_km * cos, (((lat - lat0) * PI) / 180.0) * r_km]);
-                along.push(if k == 0 { 0.0 } else { along[k - 1] + hypot(km[k][0] - km[k - 1][0], km[k][1] - km[k - 1][1]) });
+                along.push(if k == 0 { 0.0 } else { along[k - 1] + f64::hypot(km[k][0] - km[k - 1][0], km[k][1] - km[k - 1][1]) });
             }
             let far = if st == from { to } else { from };
             legs_at.entry(st).or_default().push(Leg { route: ri, station: st, far, km, ll, along, fwd, n });
@@ -91,7 +90,7 @@ pub fn junction_triangle_chords(
         }
         let mut laid_here = false;
         let s = by_id[&station];
-        let cos = libm::cos((s.lat * PI) / 180.0);
+        let cos = f64::cos((s.lat * PI) / 180.0);
         let r_km = state.meta.planet_radius_meters / 1000.0;
         let [olon, olat] = legs[0].ll[0];
         let to_lon_lat = |p: [f64; 2]| -> [f64; 2] { [olon + (p[0] / (r_km * cos)) * (180.0 / PI), olat + (p[1] / r_km) * (180.0 / PI)] };
@@ -105,7 +104,7 @@ pub fn junction_triangle_chords(
         let meet_at = |a: &Leg, b: &Leg| -> f64 {
             let x = bearing(a);
             let y = bearing(b);
-            libm::acos(f64::max(-1.0, f64::min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
+            f64::acos(f64::max(-1.0, f64::min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
         };
         // Where two pairs qualify, the chord goes to the lines meeting nearest a right angle.
         let mut order: Vec<(usize, usize)> = Vec::new();
@@ -173,7 +172,7 @@ pub fn junction_triangle_chords(
                 let ta = unit([a.km[ka + 1][0] - a.km[ka - 1][0], a.km[ka + 1][1] - a.km[ka - 1][1]]);
                 let tb = unit([b.km[kb + 1][0] - b.km[kb - 1][0], b.km[kb + 1][1] - b.km[kb - 1][1]]);
                 // The tracks themselves must part at minMeetDeg where the chord leaves them.
-                if meet_deg(libm::atan2(ta[1], ta[0]), libm::atan2(tb[1], tb[0])) < rules.min_meet_deg {
+                if meet_deg(f64::atan2(ta[1], ta[0]), f64::atan2(tb[1], tb[0])) < rules.min_meet_deg {
                     continue;
                 }
                 // C = P - s·ta = Q - t·tb with s, t > 0: the corner the curve turns through.
@@ -195,8 +194,8 @@ pub fn junction_triangle_chords(
                 for t in 1..STEPS {
                     let u = t as f64 / STEPS as f64;
                     let p = [
-                        pow(1.0 - u, 2.0) * pp[0] + 2.0 * (1.0 - u) * u * cc[0] + u * u * qq[0],
-                        pow(1.0 - u, 2.0) * pp[1] + 2.0 * (1.0 - u) * u * cc[1] + u * u * qq[1],
+                        f64::powf(1.0 - u, 2.0) * pp[0] + 2.0 * (1.0 - u) * u * cc[0] + u * u * qq[0],
+                        f64::powf(1.0 - u, 2.0) * pp[1] + 2.0 * (1.0 - u) * u * cc[1] + u * u * qq[1],
                     ];
                     curve_ll.push(to_lon_lat(p));
                 }

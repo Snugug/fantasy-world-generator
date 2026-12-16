@@ -26,9 +26,9 @@ impl SiteBuild<'_> {
                 let mut best_b = distinct_rail_branches[1];
                 for i in 0..distinct_rail_branches.len() {
                     for j in i + 1..distinct_rail_branches.len() {
-                        let diff = libm::atan2(
-                            libm::sin(distinct_rail_branches[i] - distinct_rail_branches[j]),
-                            libm::cos(distinct_rail_branches[i] - distinct_rail_branches[j]),
+                        let diff = f64::atan2(
+                            f64::sin(distinct_rail_branches[i] - distinct_rail_branches[j]),
+                            f64::cos(distinct_rail_branches[i] - distinct_rail_branches[j]),
                         )
                         .abs();
                         if diff > max_pair_diff {
@@ -38,14 +38,14 @@ impl SiteBuild<'_> {
                         }
                     }
                 }
-                let cx_diff = libm::cos(best_a) - libm::cos(best_b);
-                let cy_diff = libm::sin(best_a) - libm::sin(best_b);
-                if libm::hypot(cx_diff, cy_diff) > 1e-4 {
-                    tang = libm::atan2(cy_diff, cx_diff);
+                let cx_diff = f64::cos(best_a) - f64::cos(best_b);
+                let cy_diff = f64::sin(best_a) - f64::sin(best_b);
+                if f64::hypot(cx_diff, cy_diff) > 1e-4 {
+                    tang = f64::atan2(cy_diff, cx_diff);
                 }
             }
-            let ux = libm::cos(tang);
-            let uy = libm::sin(tang);
+            let ux = f64::cos(tang);
+            let uy = f64::sin(tang);
             let nx = -uy;
             let ny = ux;
             let min_from_center = f64::min(base_r * 0.24, 190.0);
@@ -69,11 +69,11 @@ impl SiteBuild<'_> {
                     for along in [0.0, 60.0, -60.0, 120.0, -120.0] {
                         let px = rail_node[0] + nx * across + ux * along;
                         let py = rail_node[1] + ny * across + uy * along;
-                        let dd = libm::hypot(across, along);
+                        let dd = f64::hypot(across, along);
                         if dd >= best_d {
                             continue;
                         }
-                        let dc = libm::hypot(px - center[0], py - center[1]);
+                        let dc = f64::hypot(px - center[0], py - center[1]);
                         if dc < min_from_center || dc > max_from_center {
                             continue;
                         }
@@ -110,8 +110,8 @@ impl SiteBuild<'_> {
                         let r = (bypass_d * mult).clamp(min_from_center, max_from_center);
                         for k in 0..16 {
                             let a = tang + (k as f64) * (TAU / 16.0);
-                            let px = center[0] + libm::cos(a) * r;
-                            let py = center[1] + libm::sin(a) * r;
+                            let px = center[0] + f64::cos(a) * r;
+                            let py = center[1] + f64::sin(a) * r;
                             if !self.q.is_dry(px, py, 14.0)
                                 || !self.q.is_on_allowed_bank(px, py)
                                 || !self.is_inside_dry(px, py)
@@ -119,10 +119,10 @@ impl SiteBuild<'_> {
                                 continue;
                             }
                             let d_harbor = match &self.harbor_waterfront {
-                                Some(hw) => libm::hypot(px - hw.anchor_point[0], py - hw.anchor_point[1]),
+                                Some(hw) => f64::hypot(px - hw.anchor_point[0], py - hw.anchor_point[1]),
                                 None => 600.0,
                             };
-                            let d_rail = libm::hypot(px - rail_ref[0], py - rail_ref[1]);
+                            let d_rail = f64::hypot(px - rail_ref[0], py - rail_ref[1]);
                             for &da in tilts {
                                 let axis = tang + da;
                                 if !self.station_corridor_dry(px, py, axis, span, span, corr_margin, lat_m, check_plaza) {
@@ -151,8 +151,8 @@ impl SiteBuild<'_> {
                     let r = (bypass_d * mult).clamp(65.0, max_from_center);
                     for k in 0..16 {
                         let a = tang + (k as f64) * (TAU / 16.0);
-                        let px = center[0] + libm::cos(a) * r;
-                        let py = center[1] + libm::sin(a) * r;
+                        let px = center[0] + f64::cos(a) * r;
+                        let py = center[1] + f64::sin(a) * r;
                         if self.q.is_dry(px, py, 10.0) && self.q.is_on_allowed_bank(px, py) && self.is_inside_dry(px, py) {
                             best_cand = Some(([px, py], tang));
                             break 'through_ring;
@@ -168,16 +168,16 @@ impl SiteBuild<'_> {
                 tang,
             ));
             rail_hub_meters = chosen_pt;
-            rail_hub_angle_rad = libm::atan2(libm::sin(chosen_axis), libm::cos(chosen_axis));
+            rail_hub_angle_rad = f64::atan2(f64::sin(chosen_axis), f64::cos(chosen_axis));
         } else {
             let term_d = f64::max(130.0, f64::min(base_r * 0.46, max_from_center));
             let in_bearing = self.rail_bearings.first().copied().unwrap_or(self.primary_axis_rad + PI * 0.25);
             let axis_for = |tangent: Option<f64>| -> f64 {
                 let mut a = tangent.unwrap_or(in_bearing + PI);
-                if libm::cos(a - in_bearing) > 0.0 {
+                if f64::cos(a - in_bearing) > 0.0 {
                     a += PI;
                 }
-                libm::atan2(libm::sin(a), libm::cos(a))
+                f64::atan2(f64::sin(a), f64::cos(a))
             };
             let span_dry = |px: f64, py: f64, axis: f64, margin: f64| -> bool {
                 self.station_corridor_dry(px, py, axis, 240.0, 60.0, margin, 10.0, true)
@@ -191,7 +191,7 @@ impl SiteBuild<'_> {
                 for w in corridor.pts.windows(2) {
                     let a = w[0];
                     let b = w[1];
-                    let seg_len = libm::hypot(b[0] - a[0], b[1] - a[1]);
+                    let seg_len = f64::hypot(b[0] - a[0], b[1] - a[1]);
                     let steps = f64::max(1.0, (seg_len / 24.0).ceil());
                     let mut s = 0.0;
                     while s <= steps {
@@ -205,22 +205,22 @@ impl SiteBuild<'_> {
                         {
                             continue;
                         }
-                        let d_c = libm::hypot(px - center[0], py - center[1]);
+                        let d_c = f64::hypot(px - center[0], py - center[1]);
                         if d_c < f64::min(85.0, base_r * 0.20) || d_c > max_from_center {
                             continue;
                         }
-                        let tang = libm::atan2(b[1] - a[1], b[0] - a[0]);
+                        let tang = f64::atan2(b[1] - a[1], b[0] - a[0]);
                         let cand_axis = axis_for(Some(tang));
                         let span_ok = span_dry(px, py, cand_axis, 10.0);
                         let sc = match self.rail_node {
-                            Some(rn) => (libm::hypot(px - rn[0], py - rn[1]) - 45.0).abs(),
+                            Some(rn) => (f64::hypot(px - rn[0], py - rn[1]) - 45.0).abs(),
                             None => (d_c - term_d).abs(),
                         };
                         if (span_ok && !best_span_ok) || (span_ok == best_span_ok && sc < best_score) {
                             best_span_ok = span_ok;
                             best_score = sc;
                             best_pt = Some([px, py]);
-                            best_ang = libm::atan2(py - center[1], px - center[0]);
+                            best_ang = f64::atan2(py - center[1], px - center[0]);
                             best_tangent = Some(cand_axis);
                         }
                     }
@@ -236,8 +236,8 @@ impl SiteBuild<'_> {
                         let r = (term_d * mult).clamp(75.0, max_from_center);
                         for &d_ang in &ang_offsets {
                             let a = in_bearing + d_ang;
-                            let px = center[0] + libm::cos(a) * r;
-                            let py = center[1] + libm::sin(a) * r;
+                            let px = center[0] + f64::cos(a) * r;
+                            let py = center[1] + f64::sin(a) * r;
                             if self.is_inside_dry(px, py) && span_dry(px, py, cand_axis, 8.0) {
                                 best_pt = Some([px, py]);
                                 best_ang = a;
@@ -253,8 +253,8 @@ impl SiteBuild<'_> {
                         let r = (term_d * mult).clamp(65.0, max_from_center);
                         for &d_ang in &ang_offsets {
                             let a = in_bearing + d_ang;
-                            let px = center[0] + libm::cos(a) * r;
-                            let py = center[1] + libm::sin(a) * r;
+                            let px = center[0] + f64::cos(a) * r;
+                            let py = center[1] + f64::sin(a) * r;
                             if self.q.is_dry(px, py, 12.0) && self.q.is_on_allowed_bank(px, py) && self.is_inside_dry(px, py) {
                                 best_pt = Some([px, py]);
                                 best_ang = a;
@@ -266,18 +266,18 @@ impl SiteBuild<'_> {
                 }
             }
             rail_hub_meters = best_pt.unwrap_or([
-                center[0] + libm::cos(best_ang) * f64::min(term_d, base_r * 0.42),
-                center[1] + libm::sin(best_ang) * f64::min(term_d, base_r * 0.42),
+                center[0] + f64::cos(best_ang) * f64::min(term_d, base_r * 0.42),
+                center[1] + f64::sin(best_ang) * f64::min(term_d, base_r * 0.42),
             ]);
             rail_hub_angle_rad = match best_tangent {
-                Some(t) => libm::atan2(libm::sin(t), libm::cos(t)),
+                Some(t) => f64::atan2(f64::sin(t), f64::cos(t)),
                 None => axis_for(None),
             };
         }
         self.rail_hub_meters = Some(rail_hub_meters);
         self.rail_hub_angle_rad = rail_hub_angle_rad;
-        let rux = libm::cos(rail_hub_angle_rad);
-        let ruy = libm::sin(rail_hub_angle_rad);
+        let rux = f64::cos(rail_hub_angle_rad);
+        let ruy = f64::sin(rail_hub_angle_rad);
         let mut snx = -ruy;
         let mut sny = rux;
         let to_center_dot = (center[0] - rail_hub_meters[0]) * snx + (center[1] - rail_hub_meters[1]) * sny;

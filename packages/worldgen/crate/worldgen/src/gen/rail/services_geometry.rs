@@ -18,26 +18,26 @@ fn at_or_nan(coords: &[f32], i: i64) -> f64 {
 pub fn leaving_direction(coords: &[f32], lon: f64, lat: f64, km: f64) -> [f64; 2] {
     // `coords.length / 2`: coordinate arrays hold whole points.
     let n = (coords.len() / 2) as i64;
-    let d0 = libm::pow(at_or_nan(coords, 0) - lon, 2.0) + libm::pow(at_or_nan(coords, 1) - lat, 2.0);
-    let d1 = libm::pow(at_or_nan(coords, 2 * n - 2) - lon, 2.0) + libm::pow(at_or_nan(coords, 2 * n - 1) - lat, 2.0);
+    let d0 = f64::powf(at_or_nan(coords, 0) - lon, 2.0) + f64::powf(at_or_nan(coords, 1) - lat, 2.0);
+    let d1 = f64::powf(at_or_nan(coords, 2 * n - 2) - lon, 2.0) + f64::powf(at_or_nan(coords, 2 * n - 1) - lat, 2.0);
     let fwd = d0 <= d1;
     let at = |k: i64| -> [f64; 2] {
         let i = if fwd { k } else { n - 1 - k };
         [at_or_nan(coords, 2 * i), at_or_nan(coords, 2 * i + 1)]
     };
     let [lon0, lat0] = at(0);
-    let cos = libm::cos((lat0 * PI) / 180.0);
+    let cos = f64::cos((lat0 * PI) / 180.0);
     let mut dx = 0.0;
     let mut dy = 0.0;
     for k in 1..n {
         let [x, y] = at(k);
         dx = (x - lon0) * cos;
         dy = y - lat0;
-        if libm::hypot(dx, dy) * 111.0 >= km {
+        if f64::hypot(dx, dy) * 111.0 >= km {
             break;
         }
     }
-    let h = libm::hypot(dx, dy);
+    let h = f64::hypot(dx, dy);
     let len = if crate::truthy(h) { h } else { 1.0 };
     [dx / len, dy / len]
 }

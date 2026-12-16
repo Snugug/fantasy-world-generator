@@ -92,7 +92,7 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
     for (i, s) in state.settlements.iter().enumerate() {
         settlement_by_id.insert(s.id, i);
     }
-    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * libm::pow(f64::max(1.0, n as f64) / 4000.0, -0.22)));
+    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * f64::powf(f64::max(1.0, n as f64) / 4000.0, -0.22)));
     let major_river_flux = river_threshold * 1.5;
     let inv_major_river2 = 1.0 / (major_river_flux * 2.0);
     let biome_mult = biome_mult_table();
@@ -124,7 +124,7 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
                 let pid = cells.polity_id[c] as u32;
                 if pid > 0 {
                     *dry_count_by_polity.entry(pid).or_insert(0) += 1;
-                    cos_lat_arr[c] = libm::cos(deg_to_rad(state.mesh.cell_lat[c] as f64)) as f32;
+                    cos_lat_arr[c] = f64::cos(deg_to_rad(state.mesh.cell_lat[c] as f64)) as f32;
                     let bm = biome_mult.get(cells.biome_id[c] as usize).copied().unwrap_or(1.0) as f64;
                     let flux = cells.runoff_flux[c] as f64;
                     let rf = if flux > major_river_flux {

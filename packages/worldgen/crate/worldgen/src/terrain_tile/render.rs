@@ -157,7 +157,7 @@ pub fn build_terrain_field_tile(state: &WorldState, cache: &mut TerrainTileCache
                         hit = tri.try_walk(cache_ref, tri.idx, 6, lon, lat);
                     }
                     if hit.is_none() {
-                        let c0 = cache_ref.delaunay.find(lon, lat, last_cell as i32).max(0) as usize;
+                        let c0 = cache_ref.neighbors.nearest(cache_ref.pts.as_chunks::<2>().0, [lon, lat], last_cell);
                         last_cell = c0;
                         let seed_tri = cache_ref.site_start_tri[c0];
                         if seed_tri >= 0 {
@@ -225,7 +225,7 @@ pub fn build_terrain_field_tile(state: &WorldState, cache: &mut TerrainTileCache
                             near = best_seed;
                             last_cell = near;
                         } else {
-                            near = cache_ref.delaunay.find(q_lon, q_lat, best_seed as i32).max(0) as usize;
+                            near = cache_ref.neighbors.nearest(cache_ref.pts.as_chunks::<2>().0, [q_lon, q_lat], best_seed);
                             if near >= real_n {
                                 let mut best_grid_d2 = f64::INFINITY;
                                 let mut best_id = near;
@@ -296,7 +296,7 @@ pub fn build_terrain_field_tile(state: &WorldState, cache: &mut TerrainTileCache
                     final_temp = wa * tri.ta + wb * tri.tb + wc * tri.tc;
                     is_land = if dist_out <= land_edge_max_dist && final_elev >= 0.0 { 1.0_f32 } else { 0.0_f32 };
                 } else {
-                    let c0 = cache_ref.delaunay.find(lon, lat, last_cell as i32).max(0) as usize;
+                    let c0 = cache_ref.neighbors.nearest(cache_ref.pts.as_chunks::<2>().0, [lon, lat], last_cell);
                     last_cell = c0;
                     final_elev = cache_ref.elev[c0] as f64;
                     final_precip = cache_ref.precip[c0] as f64;

@@ -72,7 +72,7 @@ pub fn find_sea_path(
     let gen = active.gen;
     let RouteSearchScratch { g_score, raw_meters, came_from, closed, stamp, heap, .. } = active;
 
-    let cos_min_lat = f64::min(libm::cos(from_settlement.lat * DEG_TO_RAD), libm::cos(to_settlement.lat * DEG_TO_RAD));
+    let cos_min_lat = f64::min(f64::cos(from_settlement.lat * DEG_TO_RAD), f64::cos(to_settlement.lat * DEG_TO_RAD));
     let heuristic_factor = DEG_TO_RAD * meta.planet_radius_meters * 0.9 * 0.10;
 
     // A start ocean listed twice would queue two keys for one id (the lazy heap keeps both):

@@ -87,7 +87,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         let mut best_edge_dist = f64::INFINITY;
         for &oc in &adj_oceans {
             let Some(edge) = get_shared_voronoi_edge(mesh, mouth_cell, oc) else { continue };
-            let d = libm::hypot(edge.midpoint[0] - mouth_lon, edge.midpoint[1] - mouth_lat);
+            let d = f64::hypot(edge.midpoint[0] - mouth_lon, edge.midpoint[1] - mouth_lat);
             if d < best_edge_dist {
                 best_edge_dist = d;
                 best_mouth_oc = oc;
@@ -101,7 +101,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
             // across a dry peninsula!). Fall back to standard backward scan if no earlier hit.
             let scan_start = vc.saturating_sub(24).max(1);
             let m_lat_r = std::f64::consts::PI * meta.planet_radius_meters / 180.0;
-            let m_lon_r = m_lat_r * libm::cos(mouth_lat * DEG_TO_RAD).max(0.15);
+            let m_lon_r = m_lat_r * f64::cos(mouth_lat * DEG_TO_RAD).max(0.15);
             let mut first_ocean: Option<usize> = None;
             for vi in scan_start..vc {
                 let vx = c(vi * 2);
@@ -124,7 +124,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
                         let mut best_d = f64::INFINITY;
                         for &oc in &cadj {
                             if let Some(edge) = get_shared_voronoi_edge(mesh, cand_mc, oc) {
-                                let d = libm::hypot(edge.midpoint[0] - c(fo * 2), edge.midpoint[1] - c(fo * 2 + 1));
+                                let d = f64::hypot(edge.midpoint[0] - c(fo * 2), edge.midpoint[1] - c(fo * 2 + 1));
                                 if d < best_d {
                                     best_d = d;
                                     cand_oc = oc;
@@ -154,10 +154,10 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         let end_lat = c(river_end_idx * 2 + 1);
         let tan_start = river_end_idx.saturating_sub(3);
         let tan_end = (river_end_idx + 1).min(vc - 1);
-        let cos_lat = f64::max(0.15, libm::cos(end_lat * DEG_TO_RAD));
+        let cos_lat = f64::max(0.15, f64::cos(end_lat * DEG_TO_RAD));
         let t_dx = (c(tan_end * 2) - c(tan_start * 2)) * cos_lat;
         let t_dy = c(tan_end * 2 + 1) - c(tan_start * 2 + 1);
-        let t_len = libm::hypot(t_dx, t_dy);
+        let t_len = f64::hypot(t_dx, t_dy);
         if t_len < 1e-9 {
             return None;
         }

@@ -24,11 +24,11 @@ impl PadSamples {
     fn record_sample(&mut self, x: f64, y: f64, pad_m: f64, spread_neighbors: bool, is_floor: bool) {
         let dx = x - self.cx;
         let dy = y - self.cy;
-        let r = libm::hypot(dx, dy);
+        let r = f64::hypot(dx, dy);
         if r < 1.0 {
             return;
         }
-        let mut a = libm::atan2(dy, dx);
+        let mut a = f64::atan2(dy, dx);
         if a < 0.0 {
             a += self.two_pi;
         }
@@ -103,7 +103,7 @@ pub fn build_realized_urban_pad(
             s.record_sample(vx, vy, 26.0, true, true);
             j += 2;
         }
-        bldg_radii.push(libm::hypot(sx / vc as f64 - cx, sy / vc as f64 - cy));
+        bldg_radii.push(f64::hypot(sx / vc as f64 - cx, sy / vc as f64 - cy));
     }
 
     bldg_radii.sort_by(|&a, &b| crate::ord(a - b));
@@ -141,7 +141,7 @@ pub fn build_realized_urban_pad(
         let is_interior_grid =
             line.tier == CityStreetTier::Secondary || line.tier == CityStreetTier::Alley || line.tier == CityStreetTier::CanopyWalk;
         for pt in &line.pts {
-            let r = libm::hypot(pt[0] - cx, pt[1] - cy);
+            let r = f64::hypot(pt[0] - cx, pt[1] - cy);
             if is_interior_grid || r <= core_arterial_cap {
                 s.record_sample(pt[0], pt[1], 18.0, false, true);
             }
@@ -151,7 +151,7 @@ pub fn build_realized_urban_pad(
     // 4. In-town landmarks (skip distant isolated waterfront harbors far out in empty countryside)
     let landmark_cap = f64::max(max_bldg_r + 36.0, core_arterial_cap + 30.0);
     for lm in landmarks {
-        let dist = libm::hypot(lm.centroid[0] - cx, lm.centroid[1] - cy);
+        let dist = f64::hypot(lm.centroid[0] - cx, lm.centroid[1] - cy);
         if dist > landmark_cap {
             continue;
         }
@@ -213,8 +213,8 @@ pub fn build_realized_urban_pad(
     let mut poly: Vec<Pt> = Vec::with_capacity(N);
     for k in 0..N {
         let a = ((k as f64 + 0.5) / N as f64) * two_pi;
-        let ux = libm::cos(a);
-        let uy = libm::sin(a);
+        let ux = f64::cos(a);
+        let uy = f64::sin(a);
         let mut r = cur[k];
         let blocked = |x: f64, y: f64| -> bool {
             (ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(x, y))

@@ -62,7 +62,7 @@ impl<'a> Plan<'a> {
     fn tidy_bearing(&self, from: u32, to: u32) -> [f64; 2] {
         let a = self.world.settlement_by_cell[&from];
         let b = self.world.settlement_by_cell[&to];
-        unit_vec((b.lon - a.lon) * libm::cos(a.lat * DEG_TO_RAD), b.lat - a.lat)
+        unit_vec((b.lon - a.lon) * f64::cos(a.lat * DEG_TO_RAD), b.lat - a.lat)
     }
 
     /// `carriesOn(at, to, others)`: whether a track from `at` towards `to` carries straight on from one of `others` there.
@@ -271,7 +271,7 @@ impl<'a> Plan<'a> {
         }
         // ---- Seats called at by a stretch passing them.
         {
-            let carry = -libm::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0);
+            let carry = -f64::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0);
             let mut on_lines: JsSet<u32> = JsSet::default();
             for l in &self.route_line.line_paths {
                 for &c in &l.path {

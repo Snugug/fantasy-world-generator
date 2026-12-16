@@ -85,7 +85,7 @@ pub struct ServicesNetwork {
 }
 
 fn turn_of(x: [f64; 2], y: [f64; 2]) -> f64 {
-    180.0 - libm::acos(f64::max(-1.0, f64::min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
+    180.0 - f64::acos(f64::max(-1.0, f64::min(1.0, x[0] * y[0] + x[1] * y[1]))) * (180.0 / PI)
 }
 
 impl<'a> Services<'a> {

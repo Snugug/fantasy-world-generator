@@ -121,7 +121,7 @@ fn far_round_pairs(
         tracks.entry(to_id).or_default().push(all.len() - 1);
     }
     // Straight on within throughDeg: the tangents out of the station are within that of opposite.
-    let carry_cos = libm::cos((limits.through_deg * PI) / 180.0);
+    let carry_cos = f64::cos((limits.through_deg * PI) / 180.0);
     let carries = |a: [f64; 2], b: [f64; 2]| -> bool { -(a[0] * b[0] + a[1] * b[1]) >= carry_cos };
     // `turnsAt`, by the station's index in `tracks`.
     let mut turns_at: Vec<bool> = vec![false; tracks.len()];
@@ -195,7 +195,7 @@ pub fn drawn_stop_short_ends(
             count.entry(a).or_default().push(ri);
         }
     }
-    let cone_cos = libm::cos((cone_deg * PI) / 180.0);
+    let cone_cos = f64::cos((cone_deg * PI) / 180.0);
     let mut entries: Vec<(i32, usize)> = count
         .iter()
         .filter(|(_, v)| v.len() == 1)
@@ -225,7 +225,7 @@ pub fn drawn_stop_short_ends(
                 }
             }
         }
-        let cos = libm::cos((me.lat * PI) / 180.0);
+        let cos = f64::cos((me.lat * PI) / 180.0);
         let mut hits = Vec::new();
         for (&o, &by_rail) in best.iter() {
             if o == id {

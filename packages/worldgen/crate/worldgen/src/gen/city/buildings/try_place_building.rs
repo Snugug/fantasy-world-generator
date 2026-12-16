@@ -171,13 +171,13 @@ impl CityBuildingsTryPlaceBuilding<'_, '_> {
         if !ctx.is_inside_envelope(px, py) {
             return false;
         }
-        let footprint_radius = libm::hypot(w, d) * 0.46;
+        let footprint_radius = f64::hypot(w, d) * 0.46;
         let river_pad = footprint_radius * 1.18 + 1.0;
         if ctx.has_rivers() && ctx.is_in_river(px, py, river_pad) {
             return false;
         }
         if let Some(sp) = ctx.spring_sanctuary {
-            if libm::hypot(px - sp.center[0], py - sp.center[1]) < sp.exclusion_radius_m + footprint_radius {
+            if f64::hypot(px - sp.center[0], py - sp.center[1]) < sp.exclusion_radius_m + footprint_radius {
                 return false;
             }
         }

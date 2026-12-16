@@ -7,7 +7,6 @@ use crate::core::{River, Waterbody, WaterbodyKind, WorldState};
 use crate::gen::spline::Point2D;
 use crate::gen::terrain_ground::TerrainGround;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
-use libm::{hypot, pow};
 
 use rustc_hash::FxHashMap;
 
@@ -44,7 +43,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
     let n = mb.n;
     let filled = &mb.filled;
     let flood_parent = &mb.flood_parent;
-    let flux_threshold = f64::min(26.0, f64::max(11.5, 13.5 * pow(n as f64 / 4000.0, -0.10)));
+    let flux_threshold = f64::min(26.0, f64::max(11.5, 13.5 * f64::powf(n as f64 / 4000.0, -0.10)));
     let mut downhill = vec![-1i32; n];
     let mut lake_outflowing = vec![false; mb.lake_records.len() + 1];
     let mut lake_outlet_start_pt: FxHashMap<usize, Point2D> = FxHashMap::default();
@@ -95,7 +94,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
             let nb = mesh.cell_neighbor_ids[i] as usize;
             if filled[nb] < h_c && get_shared_voronoi_edge(mesh, c, nb).is_some() {
                 let drop = h_c - filled[nb];
-                let d = f64::max(1e-5, hypot(mesh.cell_lon[nb] as f64 - lon_c, mesh.cell_lat[nb] as f64 - lat_c));
+                let d = f64::max(1e-5, f64::hypot(mesh.cell_lon[nb] as f64 - lon_c, mesh.cell_lat[nb] as f64 - lat_c));
                 let slope = drop / d;
                 if slope > best_slope {
                     best_slope = slope;

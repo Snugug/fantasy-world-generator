@@ -2,7 +2,6 @@
 
 use super::get_blob_power::{clamp, is_boundary_open};
 use super::heightmap_generator::{AnchorEdge, HeightmapGenerator};
-use libm::{exp, pow};
 
 use rustc_hash::FxHashSet;
 
@@ -42,7 +41,7 @@ impl<'m> HeightmapGenerator<'m> {
             let med_fine = self.warp_noise.fbm(wx * 7.4 + 11.1, wy * 7.4 - 8.3, 3);
 
             let dist_from_coast = (self.h[c] as f64 - 20.0).abs();
-            let coastal_band = exp(-(dist_from_coast * dist_from_coast) / 230.0);
+            let coastal_band = f64::exp(-(dist_from_coast * dist_from_coast) / 230.0);
             let interior_micro = 0.22;
             let fine_weight = 0.15 * (1.0 - 0.55 * coastal_band);
             let delta = (macro_ * 0.8 + med_fine * fine_weight) * amplitude * (interior_micro + coastal_band * 0.9);
@@ -153,7 +152,7 @@ impl<'m> HeightmapGenerator<'m> {
                 _ => f64::min(1.0, y * (1.0 - y) * 4.2),
             };
             let raw = clamp(fx * fy, 0.0, 1.0);
-            self.h[c] = (self.h[c] as f64 * pow(raw, inv_power)) as f32;
+            self.h[c] = (self.h[c] as f64 * f64::powf(raw, inv_power)) as f32;
         }
     }
 }

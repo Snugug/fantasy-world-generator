@@ -45,7 +45,7 @@ pub fn normalize_settlement_shares(
                 continue;
             }
             let exp = exclusivity_exponent(religions[ri].exclusivity);
-            let w = libm::pow(v, exp);
+            let w = f64::powf(v, exp);
             weights[ri] = w;
             total += w;
         }

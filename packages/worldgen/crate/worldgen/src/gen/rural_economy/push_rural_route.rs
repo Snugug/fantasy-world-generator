@@ -17,7 +17,6 @@ use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use crate::gen::road_graph::route_river_bridges::sanitize_and_bridge_land_route;
 use crate::gen::road_graph::smooth_single_road_chain_coords::{smooth_single_road_chain_coords, SettlementByCell};
 use fmg_js::jsb::Uint32Array;
-use libm::hypot;
 use std::f64::consts::PI;
 
 /// The `pushRuralRoute` closure.
@@ -162,7 +161,7 @@ pub fn rural_economy_push_rural_route(
             let crosses_river = river_idx.segment_crosses_river(direct_target, [site.lon, site.lat], 14.0);
             let crosses_lake = lake_idx.segment_crosses_any_lake(direct_target, [site.lon, site.lat]);
             if !crosses_river && !crosses_lake {
-                let d = hypot(direct_target[0] - site.lon, direct_target[1] - site.lat);
+                let d = f64::hypot(direct_target[0] - site.lon, direct_target[1] - site.lat);
                 if d > 0.0004 {
                     let from_id =
                         network_sett_by_cell.get(&start_cell).copied().unwrap_or(site.nearest_settlement_id as i32);
@@ -212,7 +211,7 @@ pub fn rural_economy_push_rural_route(
             let u_lon = mesh.cell_lon[u] as f64;
             let u_lat = mesh.cell_lat[u] as f64;
             let u_elev = cells.elevation_meters[u] as f64;
-            let cos_lat = f64::max(0.2, libm::cos((u_lat * PI) / 180.0));
+            let cos_lat = f64::max(0.2, f64::cos((u_lat * PI) / 180.0));
             let s_off = mesh.cell_neighbor_offsets[u] as usize;
             let e_off = mesh.cell_neighbor_offsets[u + 1] as usize;
             for k in s_off..e_off {
@@ -230,7 +229,7 @@ pub fn rural_economy_push_rural_route(
                 }
                 let dx = (v_lon - u_lon) * cos_lat;
                 let dy = v_lat - u_lat;
-                let step_dist = hypot(dx, dy);
+                let step_dist = f64::hypot(dx, dy);
                 let climb = (v_elev - u_elev).abs();
                 let hydro = river_idx.edge_hydro_cost_cached(state, u, v, k);
                 if hydro.near_waterfall {

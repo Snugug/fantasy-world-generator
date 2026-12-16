@@ -40,8 +40,8 @@ fn find_dry_basin_site(
         let d = f64::max(radius_m + 65.0, base_r * frac);
         for k in 0..16 {
             let ang = base_angle + (k as f64) * (PI / 8.0);
-            let px = cx + libm::cos(ang) * d;
-            let py = cy + libm::sin(ang) * d;
+            let px = cx + f64::cos(ang) * d;
+            let py = cy + f64::sin(ang) * d;
             if !ctx.is_dry(px, py, radius_m + 12.0) {
                 continue;
             }
@@ -97,8 +97,8 @@ pub(crate) fn emit_urban_basins(
                 let mut pts = Vec::with_capacity(18);
                 for i in 0..18 {
                     let a = axis + (i as f64 / 18.0) * std::f64::consts::TAU;
-                    let mod_r = lake_r * (1.0 + 0.16 * libm::sin(a * 2.0 + 0.4) + 0.09 * libm::cos(a * 3.0));
-                    pts.push([lx + libm::cos(a) * mod_r, ly + libm::sin(a) * mod_r]);
+                    let mod_r = lake_r * (1.0 + 0.16 * f64::sin(a * 2.0 + 0.4) + 0.09 * f64::cos(a * 3.0));
+                    pts.push([lx + f64::cos(a) * mod_r, ly + f64::sin(a) * mod_r]);
                 }
                 pts
             };

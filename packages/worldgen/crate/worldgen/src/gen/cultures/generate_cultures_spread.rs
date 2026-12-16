@@ -119,7 +119,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
             }
 
             let trade_factor = f64::min(1.0, f64::max(0.0, edge.trade));
-            let raw_contact = libm::exp(-edge.base_cost / 440.0)
+            let raw_contact = f64::exp(-edge.base_cost / 440.0)
                 * (0.35 + 0.65 * trade_factor)
                 * (f64::max(100.0, nb.population) / f64::max(600.0, s.population)).sqrt();
             let mut contact = f64::min(0.38, f64::max(0.0, raw_contact));
@@ -149,7 +149,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
                     }
                     let total_cost = e1.base_cost + e2.base_cost;
                     let trade_factor = f64::min(1.0, f64::max(0.0, f64::min(e1.trade, e2.trade)));
-                    let raw_contact = libm::exp(-total_cost / 440.0)
+                    let raw_contact = f64::exp(-total_cost / 440.0)
                         * (0.35 + 0.65 * trade_factor)
                         * (f64::max(100.0, nb2.population) / f64::max(600.0, s.population)).sqrt();
                     let mut contact = f64::min(0.38, f64::max(0.0, raw_contact)) * 0.35;

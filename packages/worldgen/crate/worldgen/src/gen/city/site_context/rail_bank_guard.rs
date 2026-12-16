@@ -11,7 +11,7 @@ fn is_rail_wet(q: &SiteQueries, x: f64, y: f64, margin_m: f64) -> bool {
 }
 
 fn segment_hits_water(q: &SiteQueries, a: Pt, b: Pt, margin_m: f64) -> bool {
-    let d = libm::hypot(b[0] - a[0], b[1] - a[1]);
+    let d = f64::hypot(b[0] - a[0], b[1] - a[1]);
     let steps = ((d / 16.0).ceil() as usize).clamp(1, 32);
     for s in 0..=steps {
         let t = s as f64 / steps as f64;
@@ -79,7 +79,7 @@ fn project_onto_dry_bank(q: &SiteQueries, p: Pt, ref_dry: Pt, target_comp: u16) 
             })
     };
     if let Some((_, axis_pt, dir)) = best {
-        let l = libm::hypot(dir[0], dir[1]).max(1e-6);
+        let l = f64::hypot(dir[0], dir[1]).max(1e-6);
         let mut nx = -dir[1] / l;
         let mut ny = dir[0] / l;
         if (ref_dry[0] - axis_pt[0]) * nx + (ref_dry[1] - axis_pt[1]) * ny < 0.0 {
@@ -124,11 +124,11 @@ fn repair_same_bank_span(q: &SiteQueries, branch: &mut [Pt], lo: usize, hi: usiz
         return;
     }
     let steps = hi - lo;
-    let chord = libm::hypot(p1[0] - p0[0], p1[1] - p0[1]).max(1.0);
+    let chord = f64::hypot(p1[0] - p0[0], p1[1] - p0[1]).max(1.0);
     let t0_vec = if lo > 0 { [p0[0] - branch[lo - 1][0], p0[1] - branch[lo - 1][1]] } else { [p1[0] - p0[0], p1[1] - p0[1]] };
     let t1_vec = if hi + 1 < m { [branch[hi + 1][0] - p1[0], branch[hi + 1][1] - p1[1]] } else { [p1[0] - p0[0], p1[1] - p0[1]] };
-    let l0 = libm::hypot(t0_vec[0], t0_vec[1]).max(1e-6);
-    let l1 = libm::hypot(t1_vec[0], t1_vec[1]).max(1e-6);
+    let l0 = f64::hypot(t0_vec[0], t0_vec[1]).max(1e-6);
+    let l1 = f64::hypot(t1_vec[0], t1_vec[1]).max(1e-6);
 
     for &scale in &[0.35_f64, 0.22, 0.12, 0.0] {
         let m0 = [(t0_vec[0] / l0) * chord * scale, (t0_vec[1] / l0) * chord * scale];
@@ -219,8 +219,8 @@ pub(crate) fn guard_same_bank_rail_branch(
         return branch;
     }
     let zone_r = reach + 360.0;
-    let d_first = libm::hypot(branch[0][0] - hub[0], branch[0][1] - hub[1]);
-    let d_last = libm::hypot(branch[m - 1][0] - hub[0], branch[m - 1][1] - hub[1]);
+    let d_first = f64::hypot(branch[0][0] - hub[0], branch[0][1] - hub[1]);
+    let d_last = f64::hypot(branch[m - 1][0] - hub[0], branch[m - 1][1] - hub[1]);
     let throat_is_start = d_first <= d_last;
     let throat_idx = if throat_is_start { 0 } else { m - 1 };
 
@@ -247,20 +247,20 @@ pub(crate) fn guard_same_bank_rail_branch(
         let anchor_pt = branch[anchor];
         let far_opt = if throat_is_start {
             let first_beyond = (anchor + 2..m)
-                .find(|&k| libm::hypot(branch[k][0] - hub[0], branch[k][1] - hub[1]) >= reach && !is_rail_wet(q, branch[k][0], branch[k][1], 5.0));
+                .find(|&k| f64::hypot(branch[k][0] - hub[0], branch[k][1] - hub[1]) >= reach && !is_rail_wet(q, branch[k][0], branch[k][1], 5.0));
             let hi_cap = first_beyond.unwrap_or(m - 1);
             (anchor + 2..=hi_cap).rev().find(|&k| {
-                (libm::hypot(branch[k][0] - hub[0], branch[k][1] - hub[1]) <= zone_r || Some(k) == first_beyond)
+                (f64::hypot(branch[k][0] - hub[0], branch[k][1] - hub[1]) <= zone_r || Some(k) == first_beyond)
                     && !is_rail_wet(q, branch[k][0], branch[k][1], 5.0)
                     && points_on_same_bank(q, anchor_pt, branch[k])
             })
         } else {
             let first_beyond = (0..anchor.saturating_sub(1))
                 .rev()
-                .find(|&k| libm::hypot(branch[k][0] - hub[0], branch[k][1] - hub[1]) >= reach && !is_rail_wet(q, branch[k][0], branch[k][1], 5.0));
+                .find(|&k| f64::hypot(branch[k][0] - hub[0], branch[k][1] - hub[1]) >= reach && !is_rail_wet(q, branch[k][0], branch[k][1], 5.0));
             let lo_cap = first_beyond.unwrap_or(0);
             (lo_cap..anchor.saturating_sub(1)).find(|&k| {
-                (libm::hypot(branch[k][0] - hub[0], branch[k][1] - hub[1]) <= zone_r || Some(k) == first_beyond)
+                (f64::hypot(branch[k][0] - hub[0], branch[k][1] - hub[1]) <= zone_r || Some(k) == first_beyond)
                     && !is_rail_wet(q, branch[k][0], branch[k][1], 5.0)
                     && points_on_same_bank(q, anchor_pt, branch[k])
             })
@@ -278,7 +278,7 @@ pub(crate) fn guard_same_bank_rail_branch(
     // 2. Local per-wet-excursion repair for any residual same-bank dip within the deflection zone.
     let mut i = 1usize;
     while i + 1 < m {
-        if libm::hypot(branch[i][0] - hub[0], branch[i][1] - hub[1]) > zone_r
+        if f64::hypot(branch[i][0] - hub[0], branch[i][1] - hub[1]) > zone_r
             || !is_rail_wet(q, branch[i][0], branch[i][1], 5.5)
         {
             i += 1;
@@ -295,7 +295,7 @@ pub(crate) fn guard_same_bank_rail_branch(
             let ref_dry = branch[w_start - 1];
             let target_comp = q.bank_grid.as_ref().map_or(0, |bg| bg.component_at(ref_dry[0], ref_dry[1]));
             for k in w_start..=w_end {
-                if libm::hypot(branch[k][0] - hub[0], branch[k][1] - hub[1]) <= zone_r {
+                if f64::hypot(branch[k][0] - hub[0], branch[k][1] - hub[1]) <= zone_r {
                     if let Some(moved) = project_onto_dry_bank(q, branch[k], ref_dry, target_comp) {
                         branch[k] = moved;
                     } else {

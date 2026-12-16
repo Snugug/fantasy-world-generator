@@ -45,8 +45,8 @@ impl PeriUrbanBelt<'_, '_> {
             // never bulge outward past `inner_r` and carve blank voids out of ring-0 farmland.
             let r = f64::max(24.0, self.inner_r_at(a) - cell_spacing * 1.25);
             self.seeds.push(VoronoiParcelSeed {
-                x: center[0] + libm::cos(a) * r,
-                y: center[1] + libm::sin(a) * r,
+                x: center[0] + f64::cos(a) * r,
+                y: center[1] + f64::sin(a) * r,
                 ring_frac: -0.2,
                 is_guard: true,
             });
@@ -70,8 +70,8 @@ impl PeriUrbanBelt<'_, '_> {
                     f64::min(0.94, base_frac + self.rng.range(-0.14 / ring_count, 0.14 / ring_count)),
                 );
                 let r = in_r + (out_r - in_r) * frac;
-                let x = center[0] + libm::cos(a) * r;
-                let y = center[1] + libm::sin(a) * r;
+                let x = center[0] + f64::cos(a) * r;
+                let y = center[1] + f64::sin(a) * r;
                 i += 1.0;
                 if x.abs() > 7200.0 || y.abs() > 7200.0 {
                     continue;
@@ -93,8 +93,8 @@ impl PeriUrbanBelt<'_, '_> {
             let a = (i / outer_guard_count) * PI * 2.0 + self.rng.range(-0.04, 0.04);
             let r = self.outer_r_at(a) + cell_spacing * 0.55;
             self.seeds.push(VoronoiParcelSeed {
-                x: center[0] + libm::cos(a) * r,
-                y: center[1] + libm::sin(a) * r,
+                x: center[0] + f64::cos(a) * r,
+                y: center[1] + f64::sin(a) * r,
                 ring_frac: 1.2,
                 is_guard: true,
             });

@@ -63,9 +63,9 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
         for j in (i + 1)..seeds.len() {
             let dx = seeds[j][0] - seeds[i][0];
             let dy = seeds[j][1] - seeds[i][1];
-            if libm::hypot(dx, dy) < 12.0 {
+            if f64::hypot(dx, dy) < 12.0 {
                 let a = (j as f64 * 2.39996) % (PI * 2.0);
-                seeds[j] = [seeds[j][0] + libm::cos(a) * 18.0, seeds[j][1] + libm::sin(a) * 18.0];
+                seeds[j] = [seeds[j][0] + f64::cos(a) * 18.0, seeds[j][1] + f64::sin(a) * 18.0];
             }
         }
     }
@@ -126,8 +126,8 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
                 let dist = (0.12 + rng.next() * 0.80) * cluster_max_r;
                 let anchor = if c % 2 == 0 { centroid } else { ctx.center };
                 let radius_scale = if c % 2 == 0 { 0.45 } else { 1.0 };
-                let cx = anchor[0] + libm::cos(ang) * dist * radius_scale;
-                let cy = anchor[1] + libm::sin(ang) * dist * radius_scale;
+                let cx = anchor[0] + f64::cos(ang) * dist * radius_scale;
+                let cy = anchor[1] + f64::sin(ang) * dist * radius_scale;
                 if point_in_poly(cx, cy, &valid) && ctx.is_dry(cx, cy, 0.0) {
                     let crown_r = rng.range(30.0, 82.0);
                     let rot = rng.range(0.0, 1.0);
@@ -166,7 +166,7 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
                 } else {
                     0.0
                 };
-                let d = libm::hypot(centroid[0] - (ea[0] + u * edx), centroid[1] - (ea[1] + u * edy));
+                let d = f64::hypot(centroid[0] - (ea[0] + u * edx), centroid[1] - (ea[1] + u * edy));
                 if d < min_edge_d {
                     min_edge_d = d;
                 }
@@ -180,10 +180,10 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
             for vi in 0..n_verts {
                 let a = (vi as f64 / n_verts as f64) * PI * 2.0;
                 let jitter = 0.86 + rng.next() * 0.24;
-                let lx = libm::cos(a) * rx * jitter;
-                let ly = libm::sin(a) * ry * jitter;
-                let cos_a = libm::cos(p_ang);
-                let sin_a = libm::sin(p_ang);
+                let lx = f64::cos(a) * rx * jitter;
+                let ly = f64::sin(a) * ry * jitter;
+                let cos_a = f64::cos(p_ang);
+                let sin_a = f64::sin(p_ang);
                 organic_pts.push([centroid[0] + lx * cos_a - ly * sin_a, centroid[1] + lx * sin_a + ly * cos_a]);
             }
             let inner = ensure_closed_unique_ring(&organic_pts, 30.0);

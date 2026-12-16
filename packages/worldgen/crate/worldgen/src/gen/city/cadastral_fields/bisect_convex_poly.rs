@@ -4,7 +4,7 @@ use super::split_poly_against_corridor_segment::{bbox_misses_segment, clip_polyg
 use crate::core::prng::Prng;
 use crate::core::TradeGood;
 use crate::gen::city::geom_helpers::{ensure_winding, Pt};
-use crate::gen::vendor::d3_delaunay::Delaunay;
+use crate::gen::voronoi_cells::VoronoiCells;
 
 /// Clips a convex polygon strictly onto the OUTSIDE of a wall segment (away from `centerX, centerY`)
 /// so an exterior field or pasture NEVER gets sliced through by a city wall curtain.
@@ -76,8 +76,8 @@ pub fn slice_convex_poly_into_strips(poly: &[Pt], angle_rad: f64, count: f64, ga
     if poly.len() < 3 || count <= 1.0 {
         return if poly.len() >= 3 { vec![poly.to_vec()] } else { Vec::new() };
     }
-    let nx = -libm::sin(angle_rad);
-    let ny = libm::cos(angle_rad);
+    let nx = -f64::sin(angle_rad);
+    let ny = f64::cos(angle_rad);
     let mut u_min = f64::INFINITY;
     let mut u_max = f64::NEG_INFINITY;
     for p in poly {
@@ -130,7 +130,7 @@ fn convex_poly_perimeter(poly: &[Pt]) -> f64 {
     for i in 0..n {
         let a = poly[i];
         let b = poly[(i + 1) % n];
-        p += libm::hypot(b[0] - a[0], b[1] - a[1]);
+        p += f64::hypot(b[0] - a[0], b[1] - a[1]);
     }
     p
 }
@@ -159,8 +159,8 @@ pub fn bisect_convex_poly(
     let mut best_lo = 0.0;
     for k in 0..4 {
         let ang = (k as f64 * std::f64::consts::PI) / 4.0;
-        let ux = libm::cos(ang);
-        let uy = libm::sin(ang);
+        let ux = f64::cos(ang);
+        let uy = f64::sin(ang);
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
         for p in poly {
@@ -182,8 +182,8 @@ pub fn bisect_convex_poly(
         return vec![poly.to_vec()];
     }
 
-    let ux = libm::cos(best_angle);
-    let uy = libm::sin(best_angle);
+    let ux = f64::cos(best_angle);
+    let uy = f64::sin(best_angle);
     let split_frac = rng.range(0.42, 0.58);
     let mid = best_lo + best_span * split_frac;
     let half_gap = gap_m * 0.5;
@@ -225,34 +225,25 @@ pub struct OrganicVoronoiCell {
 }
 
 /// Generates an organic, contiguous Voronoi tessellation from parcel + guard seeds using
-/// `d3-delaunay`. Only non-guard cells are returned, guaranteed convex and CCW.
+/// [`VoronoiCells`]. Only non-guard cells are returned, guaranteed convex and CCW.
 pub fn build_organic_voronoi_cells(seeds: &[VoronoiParcelSeed], bounds: [f64; 4]) -> Vec<OrganicVoronoiCell> {
     if seeds.len() < 4 {
         return Vec::new();
     }
-    let mut coords = vec![0.0f64; seeds.len() * 2];
-    for (i, s) in seeds.iter().enumerate() {
-        coords[i * 2] = s.x;
-        coords[i * 2 + 1] = s.y;
-    }
-    let delaunay = Delaunay::new(coords);
-    let voronoi = delaunay.voronoi(bounds);
+    let coords: Vec<[f64; 2]> = seeds.iter().map(|s| [s.x, s.y]).collect();
+    let cells = VoronoiCells::new(&coords, bounds);
     let mut out: Vec<OrganicVoronoiCell> = Vec::new();
     for (i, seed) in seeds.iter().enumerate() {
         if seed.is_guard {
             continue;
         }
-        let raw = match voronoi.cell_polygon(i) {
-            Some(r) if r.len() >= 4 => r,
-            _ => continue,
-        };
-        // cellPolygon closes the ring (last === first); strip duplicate closing point
+        let Some(raw) = cells.cell(i) else { continue };
         let mut pts: Vec<Pt> = Vec::with_capacity(raw.len());
-        for p in &raw[..raw.len() - 1] {
+        for p in &raw {
             match pts.last() {
                 None => pts.push([p[0], p[1]]),
                 Some(last) => {
-                    if libm::hypot(p[0] - last[0], p[1] - last[1]) > 0.5 {
+                    if f64::hypot(p[0] - last[0], p[1] - last[1]) > 0.5 {
                         pts.push([p[0], p[1]]);
                     }
                 }

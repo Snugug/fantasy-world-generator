@@ -6,13 +6,12 @@ use super::build_warp_grid::{clamp, ContinentTier};
 use super::pangea_plates::add_pangea_plates;
 use crate::core::LandmassTemplate as T;
 use crate::core::TectonicCrustKind::{Continental, Oceanic};
-use libm::{cos, hypot, sin};
 use std::f64::consts::PI;
 
 /// `Math.hypot(dx, dy) || d`.
 #[inline]
 fn hypot_or(dx: f64, dy: f64, d: f64) -> f64 {
-    let h = hypot(dx, dy);
+    let h = f64::hypot(dx, dy);
     if h == 0.0 || h.is_nan() {
         d
     } else {
@@ -119,7 +118,7 @@ pub fn regime_plates_hs_count(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Reg
                 let rng = &mut *args.rng;
                 let px = ((gx as f64 + 0.5 + rng.range(-0.30, 0.30)) / cols) * (r * 1.06) - 0.03 * r;
                 let py = ((gy as f64 + 0.5 + rng.range(-0.30, 0.30)) / rows) * 1.06 - 0.03;
-                let too_close = cont_centers.iter().any(|cc| hypot(px - cc[0], py - cc[1]) < 0.28);
+                let too_close = cont_centers.iter().any(|cc| f64::hypot(px - cc[0], py - cc[1]) < 0.28);
                 if !too_close {
                     ocean_pts.push([px, py]);
                 }
@@ -282,7 +281,7 @@ pub fn regime_plates_hs_count(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Reg
             let ang = rng.range(0.0, PI * 2.0);
             let spd = rng.range(0.45, 0.82);
             let w = rng.range(0.92, 1.12);
-            cont_plates.push(ap.add_plate(args, px, py, Continental, cos(ang) * spd, sin(ang) * spd, w, 0.18, ContinentTier::Secondary, 0));
+            cont_plates.push(ap.add_plate(args, px, py, Continental, f64::cos(ang) * spd, f64::sin(ang) * spd, w, 0.18, ContinentTier::Secondary, 0));
         }
         for i in 0..cont_plates.len() {
             for j in i + 1..cont_plates.len() {

@@ -28,36 +28,35 @@ pub fn clamp_lat(lat: f64) -> f64 {
 
 /// `haversineMeters(lon1, lat1, lon2, lat2, radiusMeters = EARTH_RADIUS_METERS)`.
 pub fn haversine_meters(lon1: f64, lat1: f64, lon2: f64, lat2: f64, radius_meters: f64) -> f64 {
-    use libm::{asin, cos, sin};
     let d_lat = deg_to_rad(lat2 - lat1);
     let d_lon = deg_to_rad(lon2 - lon1);
     let r_lat1 = deg_to_rad(lat1);
     let r_lat2 = deg_to_rad(lat2);
-    let sin_lat = sin(d_lat / 2.0);
-    let sin_lon = sin(d_lon / 2.0);
-    let h = sin_lat * sin_lat + cos(r_lat1) * cos(r_lat2) * sin_lon * sin_lon;
-    2.0 * radius_meters * asin(f64::min(1.0, h.sqrt()))
+    let sin_lat = f64::sin(d_lat / 2.0);
+    let sin_lon = f64::sin(d_lon / 2.0);
+    let h = sin_lat * sin_lat + f64::cos(r_lat1) * f64::cos(r_lat2) * sin_lon * sin_lon;
+    2.0 * radius_meters * f64::asin(f64::min(1.0, h.sqrt()))
 }
 
 /// `offsetLonLatMeters(lon, lat, eastMeters, northMeters, radiusMeters = EARTH_RADIUS_METERS)`.
 pub fn offset_lon_lat_meters(lon: f64, lat: f64, east_meters: f64, north_meters: f64, radius_meters: f64) -> [f64; 2] {
     let d_lat = rad_to_deg(north_meters / radius_meters);
-    let cos_lat = f64::max(1e-6, libm::cos(deg_to_rad(lat)));
+    let cos_lat = f64::max(1e-6, f64::cos(deg_to_rad(lat)));
     let d_lon = rad_to_deg(east_meters / (radius_meters * cos_lat));
     [lon + d_lon, clamp_lat(lat + d_lat)]
 }
 
 pub fn lon_lat_to_mercator_normalized(lon: f64, lat: f64) -> [f64; 2] {
     let x = (lon + 180.0) / 360.0;
-    let sin_lat = libm::sin(deg_to_rad(clamp_lat(lat)));
-    let y = 0.5 - libm::log((1.0 + sin_lat) / (1.0 - sin_lat)) / (4.0 * std::f64::consts::PI);
+    let sin_lat = f64::sin(deg_to_rad(clamp_lat(lat)));
+    let y = 0.5 - f64::ln((1.0 + sin_lat) / (1.0 - sin_lat)) / (4.0 * std::f64::consts::PI);
     [x, y]
 }
 
 pub fn mercator_normalized_to_lon_lat(nx: f64, ny: f64) -> [f64; 2] {
     let lon = nx * 360.0 - 180.0;
     let n = std::f64::consts::PI - 2.0 * std::f64::consts::PI * ny;
-    let lat = rad_to_deg(libm::atan(libm::sinh(n)));
+    let lat = rad_to_deg(f64::atan(f64::sinh(n)));
     [lon, lat]
 }
 
@@ -65,7 +64,7 @@ pub fn mercator_normalized_to_lon_lat(nx: f64, ny: f64) -> [f64; 2] {
 /// radius_meters)` from the latitudes alone, so a caller can skip computing a distance that cannot beat its best.
 ///
 /// With both latitudes in [-90, 90] the cosines are >= 0, so `h >= sin_lat * sin_lat` and the
-/// result is >= `2R asin(|sin(d_lat / 2)|)` = `R |d_lat|` up to a few ulps of rounding in
+/// result is >= `2R f64::asin(|f64::sin(d_lat / 2)|)` = `R |d_lat|` up to a few ulps of rounding in
 /// `sin`, `sqrt` and `asin`; the 1e-6 relative margin covers those many times over.
 /// Returns 0 (no bound) for latitudes out of range, or any input NaN or infinite.
 pub fn haversine_lat_lower_bound_meters(lon1: f64, lat1: f64, lon2: f64, lat2: f64, radius_meters: f64) -> f64 {

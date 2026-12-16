@@ -80,7 +80,7 @@ impl CutLineState<'_, '_> {
                 let a = t.pts[i];
                 let b = t.pts[i + 1];
                 let Some(hit) = segment_intersection(p[0], p[1], q[0], q[1], a[0], a[1], b[0], b[1]) else { continue };
-                let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
+                let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
                 hits.push(RailHit { at: [hit.x, hit.y], dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len] });
             }
         }
@@ -105,7 +105,7 @@ impl CutLineState<'_, '_> {
         let mut clean: Vec<Pt> = vec![cand_pts[0]];
         for &p in &cand_pts[1..] {
             let last = clean[clean.len() - 1];
-            if libm::hypot(p[0] - last[0], p[1] - last[1]) > 0.5 {
+            if f64::hypot(p[0] - last[0], p[1] - last[1]) > 0.5 {
                 clean.push(p);
             }
         }
@@ -115,7 +115,7 @@ impl CutLineState<'_, '_> {
         let mut found_crossings: Vec<BypassCrossing> = Vec::new();
         let mut gap: Option<(Pt, bool)> = None;
         let mut prev_clear: Option<Pt> = None;
-        let min_cos = libm::cos(self.net.min_crossing_angle_rad);
+        let min_cos = f64::cos(self.net.min_crossing_angle_rad);
         let mut check_pt = |p: Pt, gap: &mut Option<(Pt, bool)>, found: &mut Vec<BypassCrossing>| -> bool {
             if !ctx.is_dry(p[0], p[1], 0.5) {
                 return false;
@@ -126,7 +126,7 @@ impl CutLineState<'_, '_> {
             let on_fp = on_station_footprint(Some(station), p[0], p[1], pad, true);
             if !on_fp {
                 if let Some((g_from, g_platform)) = *gap {
-                    let span = libm::hypot(p[0] - g_from[0], p[1] - g_from[1]);
+                    let span = f64::hypot(p[0] - g_from[0], p[1] - g_from[1]);
                     let along = if span > 1e-9 {
                         (((p[0] - g_from[0]) * station.u[0] + (p[1] - g_from[1]) * station.u[1]) / span).abs()
                     } else {
@@ -167,7 +167,7 @@ impl CutLineState<'_, '_> {
             }
             let a = clean[i - 1];
             let b = clean[i];
-            let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
+            let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
             let steps = f64::max(1.0, (len / 1.5).ceil());
             let n = steps as usize;
             for k in 1..=n {

@@ -6,7 +6,6 @@
 use super::fractal_displace_chain::clamp;
 use crate::core::{MeshGraph, WorldCells};
 use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
-use libm::hypot;
 
 pub fn is_dry_land_at_float32(
     mesh: &MeshGraph,
@@ -51,8 +50,8 @@ pub fn clean_river_cell_chain(mesh: &MeshGraph, raw_chain: &[usize], in_river_co
                 let uy = mesh.cell_lat[curr] as f64 - mesh.cell_lat[prev] as f64;
                 let vx = mesh.cell_lon[next] as f64 - mesh.cell_lon[curr] as f64;
                 let vy = mesh.cell_lat[next] as f64 - mesh.cell_lat[curr] as f64;
-                let lu = hypot(ux, uy);
-                let lv = hypot(vx, vy);
+                let lu = f64::hypot(ux, uy);
+                let lv = f64::hypot(vx, vy);
                 if lu > 1e-7 && lv > 1e-7 {
                     let dot = (ux * vx + uy * vy) / (lu * lv);
                     if dot < -0.15 {
@@ -111,7 +110,7 @@ pub fn sanitize_river_polyline(
         let x = coords[i * 2];
         let y = coords[i * 2 + 1];
         if let Some(prev) = pts.last() {
-            if hypot(x - prev[0], y - prev[1]) < 1e-7 {
+            if f64::hypot(x - prev[0], y - prev[1]) < 1e-7 {
                 let l = flux.len() - 1;
                 flux[l] = f64::max(flux[l], discharges[i]);
                 continue;
@@ -170,8 +169,8 @@ pub fn sanitize_river_polyline(
             let uy = pts[i][1] - pts[i - 1][1];
             let vx = pts[i + 1][0] - pts[i][0];
             let vy = pts[i + 1][1] - pts[i][1];
-            let lu = hypot(ux, uy);
-            let lv = hypot(vx, vy);
+            let lu = f64::hypot(ux, uy);
+            let lv = f64::hypot(vx, vy);
             if lu < 1e-7 || (lv > 1e-7 && (ux * vx + uy * vy) / (lu * lv) <= -0.82) {
                 pts.remove(i);
                 flux.remove(i);

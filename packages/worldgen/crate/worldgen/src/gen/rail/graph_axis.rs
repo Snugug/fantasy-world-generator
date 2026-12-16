@@ -4,7 +4,6 @@
 
 use super::dry_land::merc_segment_stays_dry_land;
 use super::graph::PlanarRailGraphState;
-use libm::hypot;
 
 /// Fixes the axis of a station of `g` once it has two tracks: the line through its two most
 /// opposite tracks (`settleStationAxis(g, state, station)`; the state is `g`'s).
@@ -45,7 +44,7 @@ pub fn settle_station_axis(g: &mut PlanarRailGraphState, station: u32) {
     let sy = g.node_ny(station);
     let mut reach = f64::INFINITY;
     for &nb in &existing {
-        reach = f64::min(reach, hypot(g.node_nx(nb) - sx, g.node_ny(nb) - sy));
+        reach = f64::min(reach, f64::hypot(g.node_nx(nb) - sx, g.node_ny(nb) - sy));
     }
     reach *= 0.07;
     let state = g.state;
@@ -56,7 +55,7 @@ pub fn settle_station_axis(g: &mut PlanarRailGraphState, station: u32) {
     for lean in [0.5, 0.35, 0.65, 0.2, 0.8, 0.0, 1.0] {
         let ax = lean * b[0] - (1.0 - lean) * a[0];
         let ay = lean * b[1] - (1.0 - lean) * a[1];
-        let len = hypot(ax, ay);
+        let len = f64::hypot(ax, ay);
         if len < 1e-6 {
             continue;
         }

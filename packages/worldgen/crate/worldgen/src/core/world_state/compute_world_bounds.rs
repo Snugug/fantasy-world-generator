@@ -325,7 +325,7 @@ pub fn compute_world_bounds(options: WorldBoundsOptions) -> GeoBounds {
     let clamped_width_km = f64::max(MIN_MAP_WIDTH_KM, f64::min(MAX_MAP_WIDTH_KM, map_width_km));
 
     let parallel_circumference_meters =
-        2.0 * std::f64::consts::PI * planet_radius_meters * f64::max(0.24, libm::cos(deg_to_rad(effective_lat)));
+        2.0 * std::f64::consts::PI * planet_radius_meters * f64::max(0.24, f64::cos(deg_to_rad(effective_lat)));
     let raw_span_nx = (clamped_width_km * 1000.0) / parallel_circumference_meters;
     let raw_span_ny = raw_span_nx / ratio;
 

@@ -256,7 +256,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         }
     }
     // 2. Dijkstra territory expansion from capitals (respecting PIN_POLITY & modulating by culture)
-    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * libm::pow(n as f64 / 4000.0, -0.22)));
+    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * f64::powf(n as f64 / 4000.0, -0.22)));
     let major_river_flux = river_threshold * 1.5;
     let mut best_cost = vec![1e15f64; n];
     let mut owner_polity = vec![0u16; n];

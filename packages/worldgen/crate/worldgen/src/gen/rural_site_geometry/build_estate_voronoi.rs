@@ -89,7 +89,7 @@ impl<'a> RuralSiteGeometry<'a> {
         for i in 0..n {
             let a = poly[i];
             let b = poly[(i + 1) % n];
-            p += libm::hypot(b[0] - a[0], b[1] - a[1]);
+            p += f64::hypot(b[0] - a[0], b[1] - a[1]);
         }
         p
     }
@@ -155,13 +155,13 @@ impl<'a> RuralSiteGeometry<'a> {
         let ph1 = self.rng.range(0.0, PI * 2.0);
         let ph2 = self.rng.range(0.0, PI * 2.0);
         let outer_at =
-            |a: f64| outer_r * (1.0 + 0.18 * libm::sin(2.0 * a + ph1) + 0.12 * libm::cos(3.0 * a + ph2));
+            |a: f64| outer_r * (1.0 + 0.18 * f64::sin(2.0 * a + ph1) + 0.12 * f64::cos(3.0 * a + ph2));
         // Inner guard around central compound
         for i in 0..8 {
             let a = (i as f64 / 8.0) * PI * 2.0;
             seeds.push(VoronoiParcelSeed {
-                x: libm::cos(a) * (yard_half_r * 0.6),
-                y: libm::sin(a) * (yard_half_r * 0.6),
+                x: f64::cos(a) * (yard_half_r * 0.6),
+                y: f64::sin(a) * (yard_half_r * 0.6),
                 ring_frac: -0.2,
                 is_guard: true,
             });
@@ -174,7 +174,7 @@ impl<'a> RuralSiteGeometry<'a> {
             while i < cnt {
                 let a = self.ang + (i / cnt) * PI * 2.0 + self.rng.range(-0.22 / cnt, 0.22 / cnt) * PI * 2.0;
                 let rad = yard_half_r + (outer_at(a) - yard_half_r) * (frac + self.rng.range(-0.08, 0.08));
-                seeds.push(VoronoiParcelSeed { x: libm::cos(a) * rad, y: libm::sin(a) * rad, ring_frac: frac, is_guard: false });
+                seeds.push(VoronoiParcelSeed { x: f64::cos(a) * rad, y: f64::sin(a) * rad, ring_frac: frac, is_guard: false });
                 i += 1.0;
             }
         }
@@ -182,7 +182,7 @@ impl<'a> RuralSiteGeometry<'a> {
         for i in 0..16 {
             let a = (i as f64 / 16.0) * PI * 2.0;
             let rad = outer_at(a) + 55.0;
-            seeds.push(VoronoiParcelSeed { x: libm::cos(a) * rad, y: libm::sin(a) * rad, ring_frac: 1.2, is_guard: true });
+            seeds.push(VoronoiParcelSeed { x: f64::cos(a) * rad, y: f64::sin(a) * rad, ring_frac: 1.2, is_guard: true });
         }
         let ext = outer_r * 1.6;
         let cells = build_organic_voronoi_cells(&seeds, [-ext, -ext, ext, ext]);
@@ -193,13 +193,13 @@ impl<'a> RuralSiteGeometry<'a> {
         for cell in &cells {
             let seed = cell.seed;
             let raw = &cell.poly;
-            let a = libm::atan2(seed.y, seed.x);
+            let a = f64::atan2(seed.y, seed.x);
             let base = clip_polygon_half_plane(
                 raw,
-                libm::cos(a) * yard_half_r,
-                libm::sin(a) * yard_half_r,
-                libm::cos(a),
-                libm::sin(a),
+                f64::cos(a) * yard_half_r,
+                f64::sin(a) * yard_half_r,
+                f64::cos(a),
+                f64::sin(a),
             );
             if base.len() < 3 {
                 continue;

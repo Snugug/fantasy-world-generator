@@ -49,8 +49,8 @@ impl<'a> RuralSiteGeometry<'a> {
         let estate_good = primary_good.unwrap_or(TradeGood::Fruit);
         let solar_axis =
             if site.regime == AgrarianRegime::HillsideTerrace { ang } else { PI * 0.5 + self.rng.range(-0.12, 0.12) };
-        let cos_s = libm::cos(solar_axis);
-        let sin_s = libm::sin(solar_axis);
+        let cos_s = f64::cos(solar_axis);
+        let sin_s = f64::sin(solar_axis);
         for (ci, poly) in cells.iter().enumerate() {
             self.push_ground(
                 poly,

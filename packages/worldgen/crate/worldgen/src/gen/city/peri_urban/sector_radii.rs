@@ -11,11 +11,11 @@ use std::f64::consts::PI;
 pub(crate) fn record_radial_point(center: Pt, x: f64, y: f64, target: &mut [f64; SECTORS], max_r: f64) {
     let dx = x - center[0];
     let dy = y - center[1];
-    let r = libm::hypot(dx, dy);
+    let r = f64::hypot(dx, dy);
     if r >= max_r {
         return;
     }
-    let mut a = libm::atan2(dy, dx);
+    let mut a = f64::atan2(dy, dx);
     if a < 0.0 {
         a += PI * 2.0;
     }
@@ -34,7 +34,7 @@ pub(crate) fn scan_ring_into(center: Pt, buf: &[i16], target: &mut [f64; SECTORS
         if densify && i + 1 < n_pts {
             let bx = dequantize_city_meters(buf[(i + 1) * 2] as f64);
             let by = dequantize_city_meters(buf[(i + 1) * 2 + 1] as f64);
-            let seg_len = libm::hypot(bx - ax, by - ay);
+            let seg_len = f64::hypot(bx - ax, by - ay);
             let steps = f64::max(1.0, (seg_len / 10.0).ceil());
             let mut s = 1.0;
             while s < steps {
@@ -123,7 +123,7 @@ impl PeriUrbanBelt<'_, '_> {
                 base_radius_m * 0.78
             } else {
                 let a = ((i as f64 + 0.5) / SECTORS as f64) * PI * 2.0;
-                let (ux, uy) = (libm::cos(a), libm::sin(a));
+                let (ux, uy) = (f64::cos(a), f64::sin(a));
                 let mut reach = 0.0;
                 let max_probe = base_radius_m * 0.90;
                 let step = f64::max(28.0, max_probe / 14.0);

@@ -234,7 +234,7 @@ pub(super) fn eliminate_offshore_hairpins(
             }
             // 3. Isosceles equal-length bevel `(q, r)` ONLY when it strictly reduces BOTH turn angles.
             if pts.len() < max_pts {
-                let cos_lat = libm::cos(b[1] * DEG_TO_RAD).max(0.15);
+                let cos_lat = f64::cos(b[1] * DEG_TO_RAD).max(0.15);
                 let la = ((a[0] - b[0]) * cos_lat).hypot(a[1] - b[1]);
                 let lb = ((c[0] - b[0]) * cos_lat).hypot(c[1] - b[1]);
                 let min_l = la.min(lb);

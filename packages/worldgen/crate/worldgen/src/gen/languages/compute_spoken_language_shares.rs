@@ -134,7 +134,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
                 || is_harbor[i] == 1;
             let mul = if is_port_or_border { 1.35 } else { 1.0 };
             let contact =
-                f64::min(0.45, libm::exp(-e1.base_cost / 420.0) * (0.4 + 0.6 * trade_factor) * pop_ratio * mul);
+                f64::min(0.45, f64::exp(-e1.base_cost / 420.0) * (0.4 + 0.6 * trade_factor) * pop_ratio * mul);
             add_weight(&mut weights, nb_lid, contact * 0.42);
 
             if allow_two_hop {
@@ -152,7 +152,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
                     let t2 = f64::max(0.0, f64::min(1.0, f64::min(e1.trade, e2.trade)));
                     let c2 = f64::min(
                         0.2,
-                        libm::exp(-total_cost / 420.0) * (0.35 + 0.65 * t2) * (f64::max(200.0, nb2.population) / s_pop).sqrt(),
+                        f64::exp(-total_cost / 420.0) * (0.35 + 0.65 * t2) * (f64::max(200.0, nb2.population) / s_pop).sqrt(),
                     );
                     add_weight(&mut weights, nb2_lid, c2 * 0.22);
                 }

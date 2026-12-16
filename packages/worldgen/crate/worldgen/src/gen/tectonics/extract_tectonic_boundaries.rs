@@ -7,7 +7,6 @@ use crate::core::{MeshGraph, TectonicBoundary, TectonicBoundaryKind};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::spline::{chaikin_smooth_open, Point2D};
 use fmg_js::jsb::Typed;
-use libm::hypot;
 
 use rustc_hash::FxHashMap;
 
@@ -29,7 +28,7 @@ pub fn eval_plate_partition(x: f64, y: f64, plates: &[InternalPlate], warp: &War
     for (p, plate) in plates.iter().enumerate() {
         let mut p_dist = f64::INFINITY;
         for sd in &plate.seeds {
-            let d = hypot(wx - sd.x, wy - sd.y) / sd.weight;
+            let d = f64::hypot(wx - sd.x, wy - sd.y) / sd.weight;
             if d < p_dist {
                 p_dist = d;
             }
@@ -103,7 +102,7 @@ pub fn propagate_boundary_field(
                     continue;
                 }
             }
-            let step = hypot(cell_x[v] as f64 - ux, cell_y[v] as f64 - uy);
+            let step = f64::hypot(cell_x[v] as f64 - ux, cell_y[v] as f64 - uy);
             let nd = du + step;
             if nd < dist[v] as f64 && nd <= max_dist {
                 dist[v] = nd as f32;

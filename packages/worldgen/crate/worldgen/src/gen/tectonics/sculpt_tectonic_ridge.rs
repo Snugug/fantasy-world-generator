@@ -4,7 +4,6 @@
 
 use super::build_warp_grid::clamp;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
-use libm::{exp, pow, sin};
 
 use std::f64::consts::PI;
 
@@ -38,9 +37,9 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 continue;
             }
             let u = i as f64 / f64::max(1.0, (len - 1) as f64);
-            let end_taper = sin(PI * clamp(u, 0.06, 0.94));
-            let pass_dip_a = 1.0 - 0.44 * exp(-pow(u - pass_pos_a, 2.0) / 0.0028);
-            let pass_dip_b = 1.0 - 0.40 * exp(-pow(u - pass_pos_b, 2.0) / 0.0028);
+            let end_taper = f64::sin(PI * clamp(u, 0.06, 0.94));
+            let pass_dip_a = 1.0 - 0.44 * f64::exp(-f64::powf(u - pass_pos_a, 2.0) / 0.0028);
+            let pass_dip_b = 1.0 - 0.40 * f64::exp(-f64::powf(u - pass_pos_b, 2.0) / 0.0028);
             let ridge_mod = 0.78
                 + 0.44
                     * self.detail_noise.ridge(
@@ -104,7 +103,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 if self.bfs_stamp[nb] == id {
                     continue;
                 }
-                let next_val = *cur_pow.get_or_insert_with(|| pow(cur_val, self.line_power)) * (0.87 + self.rng.next() * 0.26);
+                let next_val = *cur_pow.get_or_insert_with(|| f64::powf(cur_val, self.line_power)) * (0.87 + self.rng.next() * 0.26);
                 if next_val > 1.6 {
                     self.bfs_stamp[nb] = id;
                     self.bfs_change[nb] = next_val as f32;

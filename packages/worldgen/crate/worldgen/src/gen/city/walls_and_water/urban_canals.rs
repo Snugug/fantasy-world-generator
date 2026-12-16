@@ -19,7 +19,7 @@ fn register_canal_clearance_strip(
         let b = w[1];
         let dx = b[0] - a[0];
         let dy = b[1] - a[1];
-        let l = libm::hypot(dx, dy);
+        let l = f64::hypot(dx, dy);
         if l < 2.0 {
             continue;
         }
@@ -57,7 +57,7 @@ fn nearest_river_bank_anchor(ctx: &CitySiteContext, cx: f64, cy: f64, max_r: f64
             let u = (((cx - a[0]) * dx + (cy - a[1]) * dy) / l2).clamp(0.0, 1.0);
             let px = a[0] + u * dx;
             let py = a[1] + u * dy;
-            let d = libm::hypot(px - cx, py - cy);
+            let d = f64::hypot(px - cx, py - cy);
             if d > max_r {
                 continue;
             }
@@ -115,16 +115,16 @@ pub(crate) fn emit_connected_urban_canals(
     let canal_len = f64::min(210.0, f64::max(95.0, base_r * 0.30));
     let inner_ring_r = f64::max(60.0, f64::min(base_r * 0.23, 260.0));
     let min_center_clear = inner_ring_r + 65.0;
-    let base_ang = libm::atan2(base_inward[1], base_inward[0]);
+    let base_ang = f64::atan2(base_inward[1], base_inward[0]);
 
     // Try candidate inland headings to find a clean dry basin site clear of plaza, roads, and rail.
     for delta_a in [0.0, 0.28, -0.28, 0.55, -0.55] {
         let ang = base_ang + delta_a;
-        let ux = libm::cos(ang);
-        let uy = libm::sin(ang);
+        let ux = f64::cos(ang);
+        let uy = f64::sin(ang);
         let p_basin: Pt = [anchor[0] + ux * canal_len, anchor[1] + uy * canal_len];
         // Keep strictly outside the inner ring & central civic plaza.
-        if libm::hypot(p_basin[0] - cx, p_basin[1] - cy) < min_center_clear {
+        if f64::hypot(p_basin[0] - cx, p_basin[1] - cy) < min_center_clear {
             continue;
         }
         if !ctx.is_dry(p_basin[0], p_basin[1], 24.0) || !ctx.is_inside_envelope(p_basin[0], p_basin[1]) {

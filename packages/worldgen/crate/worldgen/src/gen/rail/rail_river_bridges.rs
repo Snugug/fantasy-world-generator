@@ -65,7 +65,7 @@ fn deflect_longitudinal_river_pass(
         let entry_dry = pts[rs - 1];
         let exit_dry = pts[re + 1];
         let mid_hit = wet_hits[(rs + re) / 2].unwrap();
-        let cos_lat = libm::cos(mid_hit.axis_pt[1] * DEG_TO_RAD).max(0.15);
+        let cos_lat = f64::cos(mid_hit.axis_pt[1] * DEG_TO_RAD).max(0.15);
         let m_lon = m_per_deg * cos_lat;
         let (nx, ny) = (-mid_hit.tangent[1], mid_hit.tangent[0]);
         let s_entry = (entry_dry[0] - mid_hit.axis_pt[0]) * m_lon * nx + (entry_dry[1] - mid_hit.axis_pt[1]) * m_per_deg * ny;

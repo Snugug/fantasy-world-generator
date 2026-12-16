@@ -30,7 +30,7 @@ impl PeriUrbanBelt<'_, '_> {
             };
             let rx = s[0] + dx * t;
             let ry = s[1] + dy * t;
-            let d = libm::hypot(stats.cx - rx, stats.cy - ry);
+            let d = f64::hypot(stats.cx - rx, stats.cy - ry);
             if d <= max_half_span * 1.45 && best_pt.is_none_or(|(bd, _)| d < bd) {
                 best_pt = Some((d, [rx, ry]));
             }
@@ -196,8 +196,8 @@ impl PeriUrbanBelt<'_, '_> {
             if self.rng.next() < 0.24 {
                 if let Some(spot) = body.pick_interior_corner(16.0) {
                     self.push_peri_building(spot[0], spot[1], 17.0, 10.5, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 1);
-                    let cot_x = spot[0] + libm::cos(cell_ang) * 16.0;
-                    let cot_y = spot[1] + libm::sin(cell_ang) * 16.0;
+                    let cot_x = spot[0] + f64::cos(cell_ang) * 16.0;
+                    let cot_y = spot[1] + f64::sin(cell_ang) * 16.0;
                     if point_in_poly(cot_x, cot_y, poly) {
                         self.push_peri_building(cot_x, cot_y, 11.0, 8.5, cell_ang, CityBuildingKind::Residential, PeriShape::Rect, 1, 0);
                     }

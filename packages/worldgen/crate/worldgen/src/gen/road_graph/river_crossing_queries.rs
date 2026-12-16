@@ -13,7 +13,7 @@ impl RiverCrossingIndex {
     #[inline]
     pub fn bbox_has_hydro(&self, p0: Point2D, p1: Point2D, pad_m: f64) -> bool {
         let mid_lat = (p0[1] + p1[1]) * 0.5;
-        let cos_lat = libm::cos(mid_lat * DEG_TO_RAD).max(0.15);
+        let cos_lat = f64::cos(mid_lat * DEG_TO_RAD).max(0.15);
         let pad_eff = pad_m.max(0.0) + 120.0;
         let d_lat = pad_eff / self.m_per_deg_lat;
         let d_lon = pad_eff / (self.m_per_deg_lat * cos_lat);
@@ -45,7 +45,7 @@ impl RiverCrossingIndex {
     /// early-reject filter, and runs exact `1..steps` probing only on the hitting subset.
     pub fn segment_crosses_river(&self, p0: Point2D, p1: Point2D, min_width_m: f64) -> bool {
         let mid_lat = (p0[1] + p1[1]) * 0.5;
-        let cos_lat = libm::cos(mid_lat * DEG_TO_RAD).max(0.15);
+        let cos_lat = f64::cos(mid_lat * DEG_TO_RAD).max(0.15);
         let m_lat = self.m_per_deg_lat;
         let m_lon = m_lat * cos_lat;
         let d_lat = 12.0 / m_lat;
@@ -111,7 +111,7 @@ impl RiverCrossingIndex {
                 let t = s as f64 / steps as f64;
                 let px = p0[0] + (p1[0] - p0[0]) * t;
                 let py = p0[1] + (p1[1] - p0[1]) * t;
-                let p_m_lon = m_lat * libm::cos(py * DEG_TO_RAD).max(0.15);
+                let p_m_lon = m_lat * f64::cos(py * DEG_TO_RAD).max(0.15);
                 for &si in &cand_segs {
                     let seg = &self.segs[si as usize];
                     let half_w = seg.width_m * 0.5;
@@ -132,7 +132,7 @@ impl RiverCrossingIndex {
             let t = s as f64 / steps as f64;
             let px = p0[0] + (p1[0] - p0[0]) * t;
             let py = p0[1] + (p1[1] - p0[1]) * t;
-            let p_m_lon = m_lat * libm::cos(py * DEG_TO_RAD).max(0.15);
+            let p_m_lon = m_lat * f64::cos(py * DEG_TO_RAD).max(0.15);
             let mut in_dry_island_of: Option<u32> = None;
             for &pi in &cand_polys {
                 let p = &self.polys[pi as usize];
@@ -192,7 +192,7 @@ impl RiverCrossingIndex {
             return None;
         }
 
-        let cos_lat = libm::cos(lat * DEG_TO_RAD).max(0.15);
+        let cos_lat = f64::cos(lat * DEG_TO_RAD).max(0.15);
         let m_lon = self.m_per_deg_lat * cos_lat;
         let m_lat = self.m_per_deg_lat;
 

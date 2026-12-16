@@ -42,7 +42,7 @@ impl RoadConflictAtState<'_, '_> {
 
     /// `roadConflictAt(lay, ox, oy, includeTrails)`.
     fn road_conflict_at(&self, lay: &StationLayout, ox: f64, oy: f64, include_trails: bool) -> bool {
-        let cos_min_road_crossing = libm::cos(PI / 6.0);
+        let cos_min_road_crossing = f64::cos(PI / 6.0);
         // 30°, matching street-networks.ts
         let max_road_span_m = 58.0;
         // margin under street-networks.ts maxStationCrossingM (65 m)
@@ -63,7 +63,7 @@ impl RoadConflictAtState<'_, '_> {
             }
             let dx = bx - ax;
             let dy = by - ay;
-            let len = libm::hypot(dx, dy);
+            let len = f64::hypot(dx, dy);
             if len < 1e-6 {
                 if on_station_footprint(Some(lay), ax, ay, pad, true) {
                     return true;
@@ -112,7 +112,7 @@ impl RoadConflictAtState<'_, '_> {
                     return true;
                 }
                 if let Some(tt) = tt {
-                    if libm::hypot(x - tt.center[0], y - tt.center[1]) < tt_r + pad {
+                    if f64::hypot(x - tt.center[0], y - tt.center[1]) < tt_r + pad {
                         return true;
                     }
                 }
@@ -171,15 +171,15 @@ impl RoadConflictAtState<'_, '_> {
             for w in road.pts.windows(2) {
                 let a = w[0];
                 let bp = w[1];
-                if f64::min(libm::hypot(a[0], a[1]), libm::hypot(bp[0], bp[1])) > outer_road_max_r {
+                if f64::min(f64::hypot(a[0], a[1]), f64::hypot(bp[0], bp[1])) > outer_road_max_r {
                     continue;
                 }
                 siting_road_segs.push(SitingRoadSeg { a, b: bp, pad, is_trail });
             }
         }
         self.siting_road_segs = siting_road_segs;
-        self.rux2 = libm::cos(b.rail_hub_angle_rad);
-        self.ruy2 = libm::sin(b.rail_hub_angle_rad);
+        self.rux2 = f64::cos(b.rail_hub_angle_rad);
+        self.ruy2 = f64::sin(b.rail_hub_angle_rad);
         let mut offsets: Vec<[f64; 3]> = Vec::new();
         for along in [
             0.0, 30.0, -30.0, 60.0, -60.0, 100.0, -100.0, 150.0, -150.0, 220.0, -220.0, 300.0, -300.0, 400.0, -400.0, 520.0, -520.0,
@@ -187,7 +187,7 @@ impl RoadConflictAtState<'_, '_> {
         ] {
             for across_m in [0.0, 20.0, -20.0, 45.0, -45.0, 80.0, -80.0, 130.0, -130.0, 200.0, -200.0, 290.0, -290.0] {
                 // Strongly prefer sliding along the arriving track over bending sideways across it
-                offsets.push([along, across_m, libm::hypot(along, across_m * 2.2)]);
+                offsets.push([along, across_m, f64::hypot(along, across_m * 2.2)]);
             }
         }
         offsets.sort_by(|&p, &q| crate::ord(p[2] - q[2]));
@@ -207,7 +207,7 @@ impl RoadConflictAtState<'_, '_> {
         let max_road_shift_m = f64::max(260.0, b.base_radius_m * 0.65);
         let max_road_tries = 4;
         let base_core_r = max_hub_from_center(b.base_radius_m, b.rail_is_through)
-            .max(libm::hypot(st.hub0[0] - center[0], st.hub0[1] - center[1]) + 40.0);
+            .max(f64::hypot(st.hub0[0] - center[0], st.hub0[1] - center[1]) + 40.0);
         let max_hub_core_r = if st.fully_clear(first) {
             base_core_r
         } else {
@@ -219,7 +219,7 @@ impl RoadConflictAtState<'_, '_> {
         for &[along, across_m, dist] in &st.offsets {
             let ox = st.rux2 * along - st.ruy2 * across_m;
             let oy = st.ruy2 * along + st.rux2 * across_m;
-            if libm::hypot(st.hub0[0] + ox - center[0], st.hub0[1] + oy - center[1]) > max_hub_core_r {
+            if f64::hypot(st.hub0[0] + ox - center[0], st.hub0[1] + oy - center[1]) > max_hub_core_r {
                 continue;
             }
             if st.plaza_hit(first, ox, oy) || st.wet_at(ox, oy, &st.outline, st.outline_box) {

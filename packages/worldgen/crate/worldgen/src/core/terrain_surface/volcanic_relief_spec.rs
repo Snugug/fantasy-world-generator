@@ -4,7 +4,6 @@ use super::volcanic_relief_profiles::VolcanoReliefSpec;
 use crate::core::{
     mercator_normalized_to_lon_lat, Volcano, VolcanoActivity, VolcanoKind, VolcanoTectonicSetting,
 };
-use libm::{cos, hypot, sin};
 
 use std::f64::consts::PI;
 
@@ -104,8 +103,8 @@ pub fn build_volcano_relief_spec(
     let active = v.activity == VolcanoActivity::Active;
     let km_to_canon = 1.0 / f64::max(200.0, template_height_km);
     let angle = h_range(seed, id, 1, 0.0, PI * 2.0);
-    let cos_rot = cos(angle);
-    let sin_rot = sin(angle);
+    let cos_rot = f64::cos(angle);
+    let sin_rot = f64::sin(angle);
     let wobble_phase2 = h_range(seed, id, 2, 0.0, PI * 2.0);
     let wobble_phase3 = h_range(seed, id, 3, 0.0, PI * 2.0);
     let wobble_phase5 = h_range(seed, id, 4, 0.0, PI * 2.0);
@@ -162,16 +161,16 @@ pub fn build_volcano_relief_spec(
             if para_count >= 1 {
                 let a1 = h_range(seed, id, 22, 0.0, PI * 2.0);
                 let d1 = base_radius * h_range(seed, id, 23, 0.45, 0.66);
-                para1_x = cos(a1) * d1;
-                para1_y = sin(a1) * d1;
+                para1_x = f64::cos(a1) * d1;
+                para1_y = f64::sin(a1) * d1;
                 para1_r = base_radius * h_range(seed, id, 24, 0.16, 0.23);
                 para1_h = rim_height_meters * h_range(seed, id, 25, 0.15, 0.23);
             }
             if para_count >= 2 {
                 let a2 = h_range(seed, id, 22, 0.0, PI * 2.0) + h_range(seed, id, 26, 1.7, 4.4);
                 let d2 = base_radius * h_range(seed, id, 27, 0.46, 0.68);
-                para2_x = cos(a2) * d2;
-                para2_y = sin(a2) * d2;
+                para2_x = f64::cos(a2) * d2;
+                para2_y = f64::sin(a2) * d2;
                 para2_r = base_radius * h_range(seed, id, 28, 0.14, 0.2);
                 para2_h = rim_height_meters * h_range(seed, id, 29, 0.12, 0.19);
             }
@@ -201,8 +200,8 @@ pub fn build_volcano_relief_spec(
                 let is_off_center = hash_volcano_01(seed, id, 18) < 0.55;
                 let d_ang = h_range(seed, id, 19, 0.0, PI * 2.0);
                 let d_dist = if is_off_center { inner_radius * h_range(seed, id, 20, 0.18, 0.3) } else { 0.0 };
-                dome_off_x = cos(d_ang) * d_dist;
-                dome_off_y = sin(d_ang) * d_dist * aspect;
+                dome_off_x = f64::cos(d_ang) * d_dist;
+                dome_off_y = f64::sin(d_ang) * d_dist * aspect;
                 dome_radius = inner_radius
                     * h_range(seed, id, 21, if is_off_center { 0.26 } else { 0.36 }, if is_off_center { 0.36 } else { 0.48 });
                 dome_height_meters = depression_depth_meters * h_range(seed, id, 22, 0.36, 0.56);
@@ -216,8 +215,8 @@ pub fn build_volcano_relief_spec(
             aspect = h_range(seed, id, 14, 0.58, 0.76);
             outer_radius = base_radius * 1.08;
             let p_ang = h_range(seed, id, 15, 0.0, PI * 2.0);
-            dome_off_x = cos(p_ang) * inner_radius * 0.22;
-            dome_off_y = sin(p_ang) * inner_radius * 0.22 * aspect;
+            dome_off_x = f64::cos(p_ang) * inner_radius * 0.22;
+            dome_off_y = f64::sin(p_ang) * inner_radius * 0.22 * aspect;
             dome_radius = inner_radius * h_range(seed, id, 16, 0.25, 0.34);
             dome_height_meters = h_range(seed, id, 17, 100.0, 190.0);
             arm_count = if hash_volcano_01(seed, id, 18) < 0.55 { 2 } else { 3 };
@@ -234,8 +233,8 @@ pub fn build_volcano_relief_spec(
             para1_r = f64::min(base_radius * 0.08, 1.4 * km_to_canon);
             para1_h = h_range(seed, id, 22, 120.0, 210.0);
             let d2 = base_radius * h_range(seed, id, 23, 0.38, 0.62);
-            para2_x = cos(arm_angle1) * d2;
-            para2_y = sin(arm_angle1) * d2;
+            para2_x = f64::cos(arm_angle1) * d2;
+            para2_y = f64::sin(arm_angle1) * d2;
             para2_r = f64::min(base_radius * 0.075, 1.3 * km_to_canon);
             para2_h = h_range(seed, id, 24, 110.0, 190.0);
         }
@@ -249,7 +248,7 @@ pub fn build_volcano_relief_spec(
             depression_depth_meters = rim_height_meters * h_range(seed, id, 14, 0.44, 0.58);
             curve_amp = h_range(seed, id, 15, -1.6, 1.6) * km_to_canon;
             vent_count = h_range(seed, id, 16, 3.0, 6.0).floor() as u32;
-            outer_radius = hypot(base_radius, base_radius * aspect + curve_amp.abs()) * 1.04;
+            outer_radius = f64::hypot(base_radius, base_radius * aspect + curve_amp.abs()) * 1.04;
         }
     }
 

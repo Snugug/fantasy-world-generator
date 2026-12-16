@@ -137,7 +137,7 @@ pub fn synthesize_rural_site_geometry(state: &WorldState, site: &RuralSite) -> R
             for i in 0..10 {
                 let ta = (i as f64 / 10.0) * PI * 2.0 + 0.15;
                 let dist = r * (0.58 + (i % 2) as f64 * 0.16);
-                let [wx, wy] = w(libm::cos(ta) * dist, libm::sin(ta) * dist * 0.78);
+                let [wx, wy] = w(f64::cos(ta) * dist, f64::sin(ta) * dist * 0.78);
                 let radius = g.rng.range(16.0, 24.0);
                 g.push_ground(&regular_poly(8.0, radius, ta, wx, wy), GK::CanopyZone, 3.0, 10.0, None, None, None);
             }

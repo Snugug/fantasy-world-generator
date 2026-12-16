@@ -15,7 +15,7 @@ pub fn remap_rural_sites(state: &mut WorldState, remap_point: &impl Fn(f64, f64)
                 site.lat = lat;
                 if quarter_turns_cw != 0 {
                     site.orientation_rad =
-                        libm::atan2(libm::sin(site.orientation_rad + rot_delta), libm::cos(site.orientation_rad + rot_delta));
+                        f64::atan2(f64::sin(site.orientation_rad + rot_delta), f64::cos(site.orientation_rad + rot_delta));
                 }
             }
         }

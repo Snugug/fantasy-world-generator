@@ -78,10 +78,10 @@ pub fn gear_poly(teeth: f64, outer_r: f64, inner_r: f64, angle_rad: f64, cx: f64
         let a1 = a0 + step * 0.24;
         let a2 = a0 + step * 0.52;
         let a3 = a0 + step * 0.76;
-        pts.push([cx + libm::cos(a0) * inner_r, cy + libm::sin(a0) * inner_r]);
-        pts.push([cx + libm::cos(a1) * outer_r, cy + libm::sin(a1) * outer_r]);
-        pts.push([cx + libm::cos(a2) * outer_r, cy + libm::sin(a2) * outer_r]);
-        pts.push([cx + libm::cos(a3) * inner_r, cy + libm::sin(a3) * inner_r]);
+        pts.push([cx + f64::cos(a0) * inner_r, cy + f64::sin(a0) * inner_r]);
+        pts.push([cx + f64::cos(a1) * outer_r, cy + f64::sin(a1) * outer_r]);
+        pts.push([cx + f64::cos(a2) * outer_r, cy + f64::sin(a2) * outer_r]);
+        pts.push([cx + f64::cos(a3) * inner_r, cy + f64::sin(a3) * inner_r]);
         i += 1.0;
     }
     pts
@@ -148,7 +148,7 @@ pub fn segment_intersection(
 pub fn polyline_length(pts: &[Pt]) -> f64 {
     let mut len = 0.0;
     for i in 1..pts.len() {
-        len += libm::hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        len += f64::hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
     }
     len
 }

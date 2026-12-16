@@ -108,7 +108,7 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
             let stage_factor = if norm_d < 0.22 {
                 0.55 + (norm_d / 0.22) * 0.45
             } else {
-                libm::pow(norm_d / 0.35, -0.30)
+                f64::powf(norm_d / 0.35, -0.30)
             };
             let barrier_bonus = if comp_a != comp_b {
                 1.38

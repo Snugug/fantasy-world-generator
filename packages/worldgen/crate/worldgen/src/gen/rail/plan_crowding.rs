@@ -36,14 +36,14 @@ impl<'a> Plan<'a> {
             }
         };
         for me in self.stops_on(path) {
-            let cos_lat = libm::cos((me.lat * PI) / 180.0);
+            let cos_lat = f64::cos((me.lat * PI) / 180.0);
             let degs: Vec<f64> = links
                 .get(&me.id)
                 .map(|list| {
                     list.iter()
                         .map(|&(o, _)| {
                             let t = self.world.settlement_by_id[&o];
-                            (libm::atan2(t.lat - me.lat, (t.lon - me.lon) * cos_lat) * 180.0) / PI
+                            (f64::atan2(t.lat - me.lat, (t.lon - me.lon) * cos_lat) * 180.0) / PI
                         })
                         .collect()
                 })
@@ -85,7 +85,7 @@ impl<'a> Plan<'a> {
         let node_lon = &w.nodes.lon;
         let node_lat = &w.nodes.lat;
         for c in self.stops_on(path) {
-            let cos_lat = libm::cos((c.lat * PI) / 180.0);
+            let cos_lat = f64::cos((c.lat * PI) / 180.0);
             let c_lon = c.lon;
             let c_lat = c.lat;
             let x_of = |lon: f64| ((lon - c_lon) * PI) / 180.0 * r * cos_lat;

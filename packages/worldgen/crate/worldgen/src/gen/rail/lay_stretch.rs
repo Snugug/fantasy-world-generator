@@ -185,7 +185,7 @@ pub(crate) fn lay_stretch_core(
                         } else {
                             if let Some(pl) = p_layer {
                                 if !have_in_u {
-                                    cos_lat_a = libm::cos((a_layer[a].lat * std::f64::consts::PI) / 180.0);
+                                    cos_lat_a = f64::cos((a_layer[a].lat * std::f64::consts::PI) / 180.0);
                                     in_u.clear();
                                     for q in 0..prev_k {
                                         in_u.push(unit_local(pl[q].lon, pl[q].lat, a_layer[a].lon, a_layer[a].lat, cos_lat_a));
@@ -193,7 +193,7 @@ pub(crate) fn lay_stretch_core(
                                     have_in_u = true;
                                 }
                                 let ov = *out_v.get_or_insert_with(|| unit_local(a_layer[a].lon, a_layer[a].lat, b_layer[b].lon, b_layer[b].lat, cos_lat_a));
-                                turn = libm::acos(f64::max(-1.0, f64::min(1.0, in_u[p][0] * ov[0] + in_u[p][1] * ov[1])));
+                                turn = f64::acos(f64::max(-1.0, f64::min(1.0, in_u[p][0] * ov[0] + in_u[p][1] * ov[1])));
                             }
                             let ch = match ch_ab {
                                 Some(c) => c,

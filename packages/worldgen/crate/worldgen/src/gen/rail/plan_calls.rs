@@ -14,7 +14,6 @@ use crate::gen::rail::dry_land::is_dry_land_cell;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_memo::Mask;
 use crate::gen::rail::rules::{DEG_TO_RAD, RAIL_NETWORK_RULES, RAIL_PLAN_RULES};
-use libm::hypot;
 use fmg_js::{JsMap, JsSet};
 
 /// `CallNeed['how']`.
@@ -190,7 +189,7 @@ impl<'a> Plan<'a> {
 
     /// `kmToPath(lon, lat, path)`: least distance, km, from the point to the polyline through `path`'s cells.
     pub fn km_to_path(&self, lon: f64, lat: f64, path: &[u32]) -> f64 {
-        let cos = libm::cos(lat * DEG_TO_RAD);
+        let cos = f64::cos(lat * DEG_TO_RAD);
         let kpd = self.calls.km_per_deg;
         let mut best = f64::INFINITY;
         let mut px = 0.0;
@@ -200,13 +199,13 @@ impl<'a> Plan<'a> {
             let x = (clon - lon) * cos * kpd;
             let y = (clat - lat) * kpd;
             if i == 0 {
-                best = hypot(x, y);
+                best = f64::hypot(x, y);
             } else {
                 let dx = x - px;
                 let dy = y - py;
                 let q = dx * dx + dy * dy;
                 let t = if q < 1e-12 { 0.0 } else { f64::max(0.0, f64::min(1.0, -(px * dx + py * dy) / q)) };
-                best = f64::min(best, hypot(px + t * dx, py + t * dy));
+                best = f64::min(best, f64::hypot(px + t * dx, py + t * dy));
             }
             px = x;
             py = y;

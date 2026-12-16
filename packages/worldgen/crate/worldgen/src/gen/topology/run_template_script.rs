@@ -7,7 +7,6 @@ use super::heightmap_generator::{AnchorEdge, HeightmapGenerator, InvertAxes, Str
 use super::inland_sea::template_script_inland_sea;
 use super::template_script_part1::template_script_template_script_part1;
 use crate::core::LandmassTemplate as T;
-use libm::{cos, sin};
 use std::f64::consts::PI;
 
 pub fn run_template_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
@@ -135,8 +134,8 @@ pub fn run_template_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
             gen.add_hill(7, [48.0, 64.0], [0.64, 0.97], [0.04, 0.40], false);
             for i in 0..8 {
                 let t = (i as f64 + 0.5) / 8.0;
-                let bx = clamp(0.18 + t * 0.64 + 0.07 * sin(t * PI * 2.0), 0.12, 0.88);
-                let by = clamp(0.82 - t * 0.64 + 0.07 * cos(t * PI * 2.0), 0.12, 0.88);
+                let bx = clamp(0.18 + t * 0.64 + 0.07 * f64::sin(t * PI * 2.0), 0.12, 0.88);
+                let by = clamp(0.82 - t * 0.64 + 0.07 * f64::cos(t * PI * 2.0), 0.12, 0.88);
                 let c = gen.find_cell_at_norm(bx, by);
                 let peak = gen.rng.range(36.0, 52.0);
                 gen.add_one_hill_at_cell(c, peak, false);

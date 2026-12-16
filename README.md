@@ -20,7 +20,7 @@ This repository is a `pnpm` workspace monorepo:
 | Package | Description |
 | --- | --- |
 | [`packages/core`](packages/core) | Authoritative `WorldState` schema, scoped deterministic PRNG, spherical/geo math, and settlement ontology. |
-| [`packages/generator`](packages/generator) | Staged procedural world generator (tectonics, climate, biomes, cultures, languages, religions, polities, routes, rail, and city synthesis). |
+| [`packages/worldgen`](packages/worldgen) | Rust/WASM procedural world generator (tectonics, climate, biomes, cultures, languages, religions, polities, routes, rail, and city synthesis), multi-threaded with Rayon in the browser. |
 | [`packages/tiles`](packages/tiles) | Terrain-field, vector, and city-level tile compilation, SDF glyph atlas, collision-culled labels, and spatial hit-testing. |
 | [`packages/renderer`](packages/renderer) | WebGL2 tiled map renderer, float64 viewport camera, LRU GPU tile cache, shaders, and cartographic styles. |
 | [`packages/app`](packages/app) | Svelte 5 + Vite cartography studio UI, Web Worker coordinator, IndexedDB persistence, and Playwright E2E suite. |
@@ -31,13 +31,25 @@ This repository is a `pnpm` workspace monorepo:
 
 - [Node.js](https://nodejs.org/) 22+
 - [pnpm](https://pnpm.io/) 12+ (`corepack enable` or install directly)
+- [Rust](https://rustup.rs/) stable with the `wasm32-unknown-unknown` target, a nightly with `rust-src` (for the multi-threaded build), and `wasm-bindgen-cli` at the version pinned in `packages/worldgen/crate/wasm/Cargo.toml`. CI pins the exact toolchains in `.github/workflows/test.yml`.
 
 ### Install & Run
 
 ```bash
 pnpm install
+pnpm --filter @fantasy-maps/worldgen build:wasm   # compiles packages/worldgen/wasm and wasm-mt
 pnpm dev
 ```
+
+The compiled WASM is not checked in; CI builds it from source.
+
+### World generator determinism
+
+Generation is deterministic: the same parameters always produce the same world. The generator does
+**not** try to reproduce the output of the earlier TypeScript generator or any JavaScript engine
+detail, so changing the generator may change the worlds it makes; such changes are judged by how the
+rendered maps look, not by byte comparison with older output. The generator ships no third-party
+code beyond the crates listed in `packages/worldgen/crate/Cargo.toml`.
 
 ### Scripts
 

@@ -10,7 +10,6 @@ use crate::core::{
     RailStretchCapacity, Settlement, StationCall, NO_GOODS_TONNES_PER_DAY, VICTORIAN_RAIL_PARAMS,
 };
 use crate::gen::city::geom_helpers::Pt;
-use libm::{atan2, cos, hypot, sin};
 use fmg_js::JsSet;
 
 /// -1, 0 or 1 by the sign of `x` (0 for zero and NaN).
@@ -23,18 +22,18 @@ fn sign(x: f64) -> f64 {
 /// Points every 5° or so.
 pub fn arc_towards(p: [f64; 2], s_e: f64, side: f64, r: f64, t: [f64; 2], max_turn_deg: f64) -> Option<Vec<[f64; 2]>> {
     let c = [p[0], p[1] + side * r];
-    if hypot(t[0] - c[0], t[1] - c[1]) <= r + 1.0 {
+    if f64::hypot(t[0] - c[0], t[1] - c[1]) <= r + 1.0 {
         return None;
     }
-    let phi0 = atan2(p[1] - c[1], p[0] - c[0]);
+    let phi0 = f64::atan2(p[1] - c[1], p[0] - c[0]);
     let dir = side * s_e; // +1: φ increases along the arc
     let mut out: Vec<[f64; 2]> = vec![p];
     let step = (5.0 * std::f64::consts::PI) / 180.0;
     let cross_at = |phi: f64| -> f64 {
-        let px = c[0] + r * cos(phi);
-        let py = c[1] + r * sin(phi);
-        let hx = -dir * sin(phi);
-        let hy = dir * cos(phi);
+        let px = c[0] + r * f64::cos(phi);
+        let py = c[1] + r * f64::sin(phi);
+        let hx = -dir * f64::sin(phi);
+        let hy = dir * f64::cos(phi);
         hx * (t[1] - py) - hy * (t[0] - px)
     };
     let c0 = cross_at(phi0);
@@ -59,17 +58,17 @@ pub fn arc_towards(p: [f64; 2], s_e: f64, side: f64, r: f64, t: [f64; 2], max_tu
                     hi = mid;
                 }
             }
-            out.push([c[0] + r * cos(hi), c[1] + r * sin(hi)]);
+            out.push([c[0] + r * f64::cos(hi), c[1] + r * f64::sin(hi)]);
             // Facing T, not away from it.
             let e = out[out.len() - 1];
-            let hx = -dir * sin(hi);
-            let hy = dir * cos(hi);
+            let hx = -dir * f64::sin(hi);
+            let hy = dir * f64::cos(hi);
             if hx * (t[0] - e[0]) + hy * (t[1] - e[1]) <= 0.0 {
                 return None;
             }
             return Some(out);
         }
-        out.push([c[0] + r * cos(phi), c[1] + r * sin(phi)]);
+        out.push([c[0] + r * f64::cos(phi), c[1] + r * f64::sin(phi)]);
         prev = phi;
         k += 1.0;
     }
@@ -147,7 +146,7 @@ pub fn station_goods_tonnes_per_day(settlement: &Settlement) -> f64 {
 
 /// The end of the station a bearing leaves by.
 pub fn end_of(bearing_rad: f64, axis_rad: f64) -> StationEnd {
-    if cos(bearing_rad - axis_rad) < 0.0 {
+    if f64::cos(bearing_rad - axis_rad) < 0.0 {
         StationEnd::A
     } else {
         StationEnd::B

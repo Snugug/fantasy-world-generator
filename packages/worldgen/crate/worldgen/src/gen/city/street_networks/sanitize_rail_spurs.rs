@@ -31,7 +31,7 @@ pub(crate) fn sanitize_rail_spurs_over_water(
         }
         let mut dense: Vec<Pt> = vec![item.pts[0]];
         for w in item.pts.windows(2) {
-            let l = libm::hypot(w[1][0] - w[0][0], w[1][1] - w[0][1]);
+            let l = f64::hypot(w[1][0] - w[0][0], w[1][1] - w[0][1]);
             let steps = ((l / 8.0).ceil() as usize).clamp(1, 64);
             for s in 1..=steps {
                 let t = s as f64 / steps as f64;
@@ -122,7 +122,7 @@ pub fn clip_encoded_streets_outside_ponds(streets: &mut Vec<CityStreetSegment>, 
             .collect();
         let mut dense: Vec<Pt> = vec![pts[0]];
         for w in pts.windows(2) {
-            let l = libm::hypot(w[1][0] - w[0][0], w[1][1] - w[0][1]);
+            let l = f64::hypot(w[1][0] - w[0][0], w[1][1] - w[0][1]);
             let steps = ((l / 5.0).ceil() as usize).clamp(2, 256);
             for s in 1..=steps {
                 let t = s as f64 / steps as f64;

@@ -105,7 +105,7 @@ impl StreetNetworkState {
             let build_arm_pts = |k: usize| -> (Vec<Pt>, Pt, f64) {
                 let nom_a = m.nom_angles[k];
                 let target_a = m.arm_targets[k].unwrap_or(nom_a);
-                let end_pt: Pt = [cx + libm::cos(target_a) * half_span, cy + libm::sin(target_a) * half_span];
+                let end_pt: Pt = [cx + f64::cos(target_a) * half_span, cy + f64::sin(target_a) * half_span];
                 (sample_adaptive_curve([cx, cy], nom_a, end_pt, target_a, 14), end_pt, target_a)
             };
             // Pair opposite arms (0↔2 primary axis, 1↔3 cross axis) into C1-continuous through-boulevards.
@@ -127,7 +127,7 @@ impl StreetNetworkState {
             // Extra external highway gates merge cleanly onto the circular Perimeter Boulevard
             // instead of slicing diagonally across orthogonal city blocks.
             for &extra_a in &m.extra_gate_angles {
-                let end_pt: Pt = [cx + libm::cos(extra_a) * half_span, cy + libm::sin(extra_a) * half_span];
+                let end_pt: Pt = [cx + f64::cos(extra_a) * half_span, cy + f64::sin(extra_a) * half_span];
                 self.gate_points.push(GatePoint { pos: end_pt, angle_rad: extra_a });
             }
 

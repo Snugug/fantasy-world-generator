@@ -57,20 +57,20 @@ pub const RAILWAY_ENGINEERING_RULES: RailwayEngineeringRules = RailwayEngineerin
 pub const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 
 pub static COS_MAX_RUNNING: LazyLock<f64> =
-    LazyLock::new(|| libm::cos(RAILWAY_ENGINEERING_RULES.max_running_deflection_deg * DEG_TO_RAD));
+    LazyLock::new(|| f64::cos(RAILWAY_ENGINEERING_RULES.max_running_deflection_deg * DEG_TO_RAD));
 
 pub static COS_MAX_STATION: LazyLock<f64> =
-    LazyLock::new(|| libm::cos(RAILWAY_ENGINEERING_RULES.max_station_deflection_deg * DEG_TO_RAD));
+    LazyLock::new(|| f64::cos(RAILWAY_ENGINEERING_RULES.max_station_deflection_deg * DEG_TO_RAD));
 
 /// Limits tried in turn for new track that carries on from a station's existing track: straightest first.
 pub static STATION_START_COS_TIERS: LazyLock<[f64; 2]> = LazyLock::new(|| {
-    [*COS_MAX_STATION, libm::cos(RAILWAY_ENGINEERING_RULES.max_station_start_deflection_deg * DEG_TO_RAD)]
+    [*COS_MAX_STATION, f64::cos(RAILWAY_ENGINEERING_RULES.max_station_start_deflection_deg * DEG_TO_RAD)]
 });
 
 /// Most a line may turn carrying straight on from another track at a station.
 const LINE_CARRY_ON_DEG: f64 = 45.0;
 
-pub static COS_LINE_CARRY_ON: LazyLock<f64> = LazyLock::new(|| libm::cos(LINE_CARRY_ON_DEG * DEG_TO_RAD));
+pub static COS_LINE_CARRY_ON: LazyLock<f64> = LazyLock::new(|| f64::cos(LINE_CARRY_ON_DEG * DEG_TO_RAD));
 
 /// How much longer than the branch it replaces a branch laid again may be.
 pub const BRANCH_REATTACH_SHARE: f64 = 2.0;

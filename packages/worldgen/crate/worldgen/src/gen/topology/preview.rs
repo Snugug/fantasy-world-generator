@@ -11,7 +11,7 @@ use crate::core::{
     WorldGenerationOverrides, WorldGenerationOverridesKey, WorldState, EARTH_RADIUS_METERS,
 };
 use crate::gen::mesh::{build_mesh, rotate_sheet_uv_cw};
-use crate::gen::vendor::d3_delaunay::Delaunay;
+use crate::gen::triangulation::Triangulation;
 
 struct PreviewCacheEntry {
     mesh: MeshGraph,
@@ -54,7 +54,9 @@ fn build_preview_cache_entry(seed: u32, width: usize, height: usize) -> PreviewC
         su_pts[c * 2 + 1] = sv;
     }
 
-    let delaunay = Delaunay::new(su_pts.clone());
+    let sites = su_pts.as_chunks::<2>().0;
+    let delaunay = Triangulation::new(sites);
+    let neighbors = delaunay.neighbors(n);
     let triangles = &delaunay.triangles;
     let tri_count = triangles.len() / 3;
     let bucket_dim = 16usize;
@@ -86,7 +88,7 @@ fn build_preview_cache_entry(seed: u32, width: usize, height: usize) -> PreviewC
     let mut tri_w0 = vec![0.0_f32; total_pixels];
     let mut tri_w1 = vec![0.0_f32; total_pixels];
 
-    let mut find_hint: i32 = 0;
+    let mut find_hint: usize = 0;
     for py in 0..height {
         let sv = 1.0 - (py as f64 + 0.5) / height as f64;
         let by = clamp((sv * bucket_dim as f64).floor(), 0.0, (bucket_dim - 1) as f64) as usize;
@@ -119,15 +121,15 @@ fn build_preview_cache_entry(seed: u32, width: usize, height: usize) -> PreviewC
                     let cw1 = clamp(w1, 0.0, 1.0 - cw0);
                     tri_w0[p_idx] = cw0 as f32;
                     tri_w1[p_idx] = cw1 as f32;
-                    find_hint = i0 as i32;
+                    find_hint = i0;
                     matched = true;
                     break;
                 }
             }
 
             if !matched {
-                find_hint = delaunay.find(su, sv, find_hint);
-                let idx = find_hint.max(0) as u16;
+                find_hint = neighbors.nearest(sites, [su, sv], find_hint);
+                let idx = find_hint as u16;
                 tri_c0[p_idx] = idx;
                 tri_c1[p_idx] = idx;
                 tri_c2[p_idx] = idx;

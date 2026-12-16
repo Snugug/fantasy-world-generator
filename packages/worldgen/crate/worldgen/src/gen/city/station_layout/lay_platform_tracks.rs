@@ -8,7 +8,6 @@ use super::station_calls::{
 use super::station_layout::{StationEnd, StationGoodsLayout, StationPlatformKind, StationTrackRole, AB};
 use crate::core::{plan_station, DirCounts, StationSite, VICTORIAN_RAIL_PARAMS};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
-use libm::{cos, hypot, sin};
 
 
 /// `layPlatformTracks`: lays one direction's (or a terminus's) platform tracks outwards from `cursor` on side σ.
@@ -70,7 +69,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         let hub = input.hub;
         let terminus = input.terminus;
         let axis_rad = input.axis_rad;
-        let u: Pt = [cos(axis_rad), sin(axis_rad)];
+        let u: Pt = [f64::cos(axis_rad), f64::sin(axis_rad)];
         let l: Pt = [-u[1], u[0]];
         let town_side: f64 = if input.town_normal[0] * l[0] + input.town_normal[1] * l[1] >= 0.0 { 1.0 } else { -1.0 };
         let far_side = -town_side;
@@ -88,7 +87,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         );
         // Rule 9b measures from the station to the quays; rule 11's refuge loops come from the stretches
         // out of the station, each for the direction leaving by the end that stretch comes in at.
-        let quay_distance_m = input.goods_target.map(|g| hypot(g[0] - hub[0], g[1] - hub[1]));
+        let quay_distance_m = input.goods_target.map(|g| f64::hypot(g[0] - hub[0], g[1] - hub[1]));
         let mut refuge_asked = DirCounts { a_to_b: 0.0, b_to_a: 0.0 };
         if let Some(sc) = input.stretch_capacity {
             let mut seen: Vec<(u32, bool)> = Vec::new();

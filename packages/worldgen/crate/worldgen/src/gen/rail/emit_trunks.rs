@@ -177,7 +177,7 @@ impl Emit<'_, '_> {
                 jj += 1;
             }
             let p = pt_at(jj);
-            let ex = (p[0] - x) * libm::cos((y * PI) / 180.0);
+            let ex = (p[0] - x) * f64::cos((y * PI) / 180.0);
             let ey = p[1] - y;
             let l = (ex * ex + ey * ey).sqrt();
             if l > 0.0 {
@@ -205,7 +205,7 @@ impl Emit<'_, '_> {
             .iter()
             .enumerate()
             .map(|(k, sm)| {
-                let ex = (gx - sm.x) * libm::cos((sm.y * PI) / 180.0);
+                let ex = (gx - sm.x) * f64::cos((sm.y * PI) / 180.0);
                 let ey = gy - sm.y;
                 let l = (ex * ex + ey * ey).sqrt();
                 let d = run_on(sm.seg, sm.x, sm.y);
@@ -258,11 +258,11 @@ impl Emit<'_, '_> {
         // A branch leaves the track at a turnout of about 5° (1 in 8 to 1 in 12; research, Rail curvature and
         // station alignment), turned towards the side its way off lies on: it parts from the track at once.
         let along = run_on(at.seg, at.x, at.y);
-        let ox = (gx - at.x) * libm::cos((at.y * PI) / 180.0);
+        let ox = (gx - at.x) * f64::cos((at.y * PI) / 180.0);
         let oy = gy - at.y;
         let side = if along[0] * oy - along[1] * ox >= 0.0 { 1.0 } else { -1.0 };
         let turn = (5.0 * PI) / 180.0;
-        let (cs, sn) = (libm::cos(turn), side * libm::sin(turn));
+        let (cs, sn) = (f64::cos(turn), side * f64::sin(turn));
         let dir = [along[0] * cs - along[1] * sn, along[0] * sn + along[1] * cs];
         // Where the junction point lies inside a piece of the track, the track gains it as a point of its
         // own (index in the track's stored order), so both lines share it exactly.

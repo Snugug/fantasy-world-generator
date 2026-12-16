@@ -37,7 +37,7 @@ pub fn ensure_closed_unique_ring(pts: &[Pt], min_area: f64) -> Option<Vec<Pt>> {
         match clean.last() {
             None => clean.push(*p),
             Some(prev) => {
-                if libm::hypot(p[0] - prev[0], p[1] - prev[1]) >= 0.25 {
+                if f64::hypot(p[0] - prev[0], p[1] - prev[1]) >= 0.25 {
                     clean.push(*p);
                 }
             }
@@ -46,7 +46,7 @@ pub fn ensure_closed_unique_ring(pts: &[Pt], min_area: f64) -> Option<Vec<Pt>> {
     if clean.len() >= 2 {
         let first = clean[0];
         let last = clean[clean.len() - 1];
-        if libm::hypot(first[0] - last[0], first[1] - last[1]) < 0.25 {
+        if f64::hypot(first[0] - last[0], first[1] - last[1]) < 0.25 {
             clean.pop();
         }
     }
@@ -209,16 +209,16 @@ pub fn clip_ring_to_square_box(pts: &[Pt], bound: f64) -> Vec<Pt> {
 }
 
 pub fn rotate_translate(local_pts: &[Pt], angle_rad: f64, cx: f64, cy: f64) -> Vec<Pt> {
-    let c = libm::cos(angle_rad);
-    let s = libm::sin(angle_rad);
+    let c = f64::cos(angle_rad);
+    let s = f64::sin(angle_rad);
     local_pts.iter().map(|&[lx, ly]| [cx + lx * c - ly * s, cy + lx * s + ly * c]).collect()
 }
 
 pub fn rect_poly(w: f64, h: f64, angle_rad: f64, cx: f64, cy: f64) -> Vec<Pt> {
     let hw = w * 0.5;
     let hh = h * 0.5;
-    let c = libm::cos(angle_rad);
-    let s = libm::sin(angle_rad);
+    let c = f64::cos(angle_rad);
+    let s = f64::sin(angle_rad);
     let hwc = hw * c;
     let hws = hw * s;
     let hhc = hh * c;
@@ -243,7 +243,7 @@ pub fn regular_poly(sides: f64, radius: f64, angle_rad: f64, cx: f64, cy: f64) -
     let mut i = 0.0;
     while i < sides {
         let a = angle_rad + (i / sides) * std::f64::consts::PI * 2.0;
-        pts.push([cx + libm::cos(a) * radius, cy + libm::sin(a) * radius]);
+        pts.push([cx + f64::cos(a) * radius, cy + f64::sin(a) * radius]);
         i += 1.0;
     }
     pts
@@ -254,7 +254,7 @@ pub fn ellipse_poly(rx: f64, ry: f64, segments: f64, angle_rad: f64, cx: f64, cy
     let mut i = 0.0;
     while i < segments {
         let a = (i / segments) * std::f64::consts::PI * 2.0;
-        local.push([libm::cos(a) * rx, libm::sin(a) * ry]);
+        local.push([f64::cos(a) * rx, f64::sin(a) * ry]);
         i += 1.0;
     }
     rotate_translate(&local, angle_rad, cx, cy)

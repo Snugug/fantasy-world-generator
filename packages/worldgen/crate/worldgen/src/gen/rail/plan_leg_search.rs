@@ -62,7 +62,7 @@ impl<'a> Plan<'a> {
         } else {
             None
         };
-        let cos_lat = libm::cos(mesh.cell_lat[q.from as usize] as f64 * DEG_TO_RAD);
+        let cos_lat = f64::cos(mesh.cell_lat[q.from as usize] as f64 * DEG_TO_RAD);
         let heur = Heur { mesh, goal_cells: &goal_cells, single_goal, cos_lat, scale: km_per_deg * 1000.0 * 0.75, gen };
 
         let seeded = seed_leg_search(mesh, world, legs, corridor, paths, q, &heur, &goal_cells, max_station_turn_cos);

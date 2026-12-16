@@ -226,7 +226,7 @@ pub fn with_service_levels(
 }
 
 pub fn pow_km(km: f64, gamma: f64) -> f64 {
-    libm::exp(gamma * libm::log(km))
+    f64::exp(gamma * f64::ln(km))
 }
 
 pub fn line_meters(coords: &[f32], r: f64) -> f64 {

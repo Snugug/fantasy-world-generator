@@ -183,7 +183,7 @@ pub fn cultures_culture_by_id(
     for &ci in &ac.living_cultures {
         culture_by_id.insert(ac.arena[ci].id, ci);
     }
-    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * libm::pow(f64::max(1.0, n as f64) / 4000.0, -0.22)));
+    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * f64::powf(f64::max(1.0, n as f64) / 4000.0, -0.22)));
     let major_river_flux = river_threshold * 1.5;
     let mut epoch1_cost = vec![1e15f64; n];
     let mut epoch1_owner = vec![0u16; n];

@@ -140,7 +140,7 @@ pub fn snap_to_flowing_river_bank(
     let dry_idx = get_rendered_dry_land_index(state);
     let map_width_km = state.meta.params.map_width_km.unwrap_or(3200.0);
     let m_lat = state.meta.planet_radius_meters * DEG_TO_RAD;
-    let m_lon = m_lat * libm::cos(lat * DEG_TO_RAD).max(0.15);
+    let m_lon = m_lat * f64::cos(lat * DEG_TO_RAD).max(0.15);
     let clear_m = compound_clear_m(if is_watermill { RuralSiteKind::Watermill } else { RuralSiteKind::TanneryDyeworks });
     let setback_m = if is_watermill { 44.0 } else { 48.0 };
     let max_w_m = if is_watermill { 95.0 } else { 220.0 };

@@ -73,5 +73,5 @@ impl StreetNetworkResult {
 }
 
 pub fn angular_dist(a: f64, b: f64) -> f64 {
-    libm::atan2(libm::sin(a - b), libm::cos(a - b)).abs()
+    f64::atan2(f64::sin(a - b), f64::cos(a - b)).abs()
 }

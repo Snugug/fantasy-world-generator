@@ -107,7 +107,7 @@ impl<'a> Plan<'a> {
                 ends_at.entry(st[0]).or_default().push((li, st[1]));
                 ends_at.entry(st[st.len() - 1]).or_default().push((li, st[st.len() - 2]));
             }
-            let cone_cos = libm::cos((rules.stop_short_cone_deg * PI) / 180.0);
+            let cone_cos = f64::cos((rules.stop_short_cone_deg * PI) / 180.0);
             let turn_cos = *COS_MAX_STATION;
             let mut js: Vec<u32> = ends_at.keys().copied().collect();
             js.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
@@ -135,7 +135,7 @@ impl<'a> Plan<'a> {
                         let c_cell = list[qi].1;
                         // A turn no train carries on through (over the through-running limit).
                         if a_cell == c_cell
-                            || dot(self.dir_of(a_cell, j), self.dir_of(j, c_cell)) >= libm::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0)
+                            || dot(self.dir_of(a_cell, j), self.dir_of(j, c_cell)) >= f64::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0)
                         {
                             continue;
                         }

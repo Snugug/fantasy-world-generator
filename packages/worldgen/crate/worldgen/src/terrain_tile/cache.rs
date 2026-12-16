@@ -9,7 +9,7 @@ use crate::core::terrain_surface::volcanic_relief::{
     build_volcano_relief_field, evaluate_volcanic_relief_at_lon_lat, VolcanoReliefField,
 };
 use crate::core::WorldState;
-use crate::gen::vendor::d3_delaunay::Delaunay;
+use crate::gen::triangulation::{Neighbors, Triangulation};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use std::sync::OnceLock;
@@ -83,7 +83,9 @@ pub struct TerrainTileCache {
     pub temp: Vec<f32>,
     pub grad_lon: Vec<f32>,
     pub grad_lat: Vec<f32>,
-    pub delaunay: Delaunay,
+    pub delaunay: Triangulation,
+    /// Neighbours of every triangulated point, for nearest-point lookups.
+    pub neighbors: Neighbors,
     pub site_start_tri: Vec<i32>,
     pub ground: GroundField,
     pub cand_table: GroundCandidatesTable,
@@ -237,14 +239,12 @@ impl TerrainTileCache {
             temp[idx] = gt;
         }
 
-        let delaunay = Delaunay::new(pts.clone());
+        let delaunay = Triangulation::new(pts.as_chunks::<2>().0);
+        let neighbors = delaunay.neighbors(total);
         let mut site_start_tri = vec![-1i32; total];
         for (e, &v) in delaunay.triangles.iter().enumerate() {
-            if v >= 0 {
-                let vi = v as usize;
-                if site_start_tri[vi] == -1 {
-                    site_start_tri[vi] = (e / 3) as i32;
-                }
+            if site_start_tri[v as usize] == -1 {
+                site_start_tri[v as usize] = (e / 3) as i32;
             }
         }
         let mut min_half_dist_sq = vec![f64::INFINITY; n];
@@ -278,6 +278,7 @@ impl TerrainTileCache {
             grad_lon,
             grad_lat,
             delaunay,
+            neighbors,
             site_start_tri,
             ground,
             cand_table: get_ground_candidates_table(state),

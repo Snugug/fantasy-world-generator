@@ -275,7 +275,7 @@ impl<'a> Plan<'a> {
             }
         }
         // Lines that stop short: every station with one track, near the path.
-        let cone_cos = libm::cos((RULES.stop_short_cone_deg * std::f64::consts::PI) / 180.0);
+        let cone_cos = f64::cos((RULES.stop_short_cone_deg * std::f64::consts::PI) / 180.0);
         for (&id, list) in links.iter() {
             if list.len() != 1 {
                 continue;

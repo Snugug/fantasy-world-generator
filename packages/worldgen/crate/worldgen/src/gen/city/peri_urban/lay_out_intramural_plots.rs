@@ -70,14 +70,14 @@ impl PeriUrbanBelt<'_, '_> {
     /// One parcel per call (`placeIntramuralCell(ii)`).
     fn place_intramural_cell(&mut self, sc: &mut IntraScratch, ii: usize, seed: VoronoiParcelSeed, raw: &[Pt]) {
         let center = self.center;
-        let a = libm::atan2(seed.y - center[1], seed.x - center[0]);
+        let a = f64::atan2(seed.y - center[1], seed.x - center[0]);
         let w_r = self.wall_r_at(a) - 6.0;
         let core_r = f64::max(45.0, w_r * 0.46);
         if w_r - core_r < 28.0 {
             return;
         }
-        let cos_a = libm::cos(a);
-        let sin_a = libm::sin(a);
+        let cos_a = f64::cos(a);
+        let sin_a = f64::sin(a);
         // Clip strictly INSIDE the outer wall and OUTSIDE the dense civic core
         let mut base_poly = clip_polygon_half_plane(raw, center[0] + cos_a * core_r, center[1] + sin_a * core_r, cos_a, sin_a);
         if base_poly.len() < 3 {
@@ -113,16 +113,16 @@ impl PeriUrbanBelt<'_, '_> {
             }
 
             // Verify centroid AND every vertex stay strictly INSIDE the outer wall curtain!
-            let c_ang = libm::atan2(st.cy - center[1], st.cx - center[0]);
-            let c_rad = libm::hypot(st.cx - center[0], st.cy - center[1]);
+            let c_ang = f64::atan2(st.cy - center[1], st.cx - center[0]);
+            let c_rad = f64::hypot(st.cx - center[0], st.cy - center[1]);
             let c_wall_r = self.wall_r_at(c_ang);
             if c_wall_r <= 0.0 || c_rad >= c_wall_r - 5.0 {
                 continue;
             }
             let mut outside_wall = false;
             for v in &poly {
-                let va = libm::atan2(v[1] - center[1], v[0] - center[0]);
-                let vr = libm::hypot(v[0] - center[0], v[1] - center[1]);
+                let va = f64::atan2(v[1] - center[1], v[0] - center[0]);
+                let vr = f64::hypot(v[0] - center[0], v[1] - center[1]);
                 let vw = self.wall_r_at(va);
                 if vw <= 0.0 || vr >= vw - 2.0 {
                     outside_wall = true;
@@ -136,7 +136,7 @@ impl PeriUrbanBelt<'_, '_> {
             // Deduplicate overlapping split pockets from adjacent Voronoi seeds
             let mut dup = false;
             for prev in &sc.placed_centers {
-                if libm::hypot(st.cx - prev[0], st.cy - prev[1]) < 14.0 {
+                if f64::hypot(st.cx - prev[0], st.cy - prev[1]) < 14.0 {
                     dup = true;
                     break;
                 }
@@ -263,8 +263,8 @@ impl PeriUrbanBelt<'_, '_> {
                     continue;
                 }
                 let r = w_ra * band;
-                let x = center[0] + libm::cos(a) * r;
-                let y = center[1] + libm::sin(a) * r;
+                let x = center[0] + f64::cos(a) * r;
+                let y = center[1] + f64::sin(a) * r;
                 if !self.is_intra_seed_clear(&sc, x, y) {
                     continue;
                 }
@@ -273,14 +273,14 @@ impl PeriUrbanBelt<'_, '_> {
             }
             if added_here {
                 intra_seeds.push(VoronoiParcelSeed {
-                    x: center[0] + libm::cos(base_a) * f64::max(25.0, w_r * 0.42),
-                    y: center[1] + libm::sin(base_a) * f64::max(25.0, w_r * 0.42),
+                    x: center[0] + f64::cos(base_a) * f64::max(25.0, w_r * 0.42),
+                    y: center[1] + f64::sin(base_a) * f64::max(25.0, w_r * 0.42),
                     ring_frac: -1.0,
                     is_guard: true,
                 });
                 intra_seeds.push(VoronoiParcelSeed {
-                    x: center[0] + libm::cos(base_a) * (w_r + 30.0),
-                    y: center[1] + libm::sin(base_a) * (w_r + 30.0),
+                    x: center[0] + f64::cos(base_a) * (w_r + 30.0),
+                    y: center[1] + f64::sin(base_a) * (w_r + 30.0),
                     ring_frac: 2.0,
                     is_guard: true,
                 });

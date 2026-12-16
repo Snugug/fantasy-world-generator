@@ -47,7 +47,7 @@ impl PeriUrbanBelt<'_, '_> {
             }
             let dx = st.cx - wv[0];
             let dy = st.cy - wv[1];
-            let dl = libm::hypot(dx, dy);
+            let dl = f64::hypot(dx, dy);
             if dl < 1e-4 || lo < 0.15 {
                 return Vec::new();
             }
@@ -81,9 +81,9 @@ impl PeriUrbanBelt<'_, '_> {
     fn clip_voronoi_cell(&mut self, ci: usize) {
         let center = self.center;
         let seed = self.voronoi_cells[ci].seed.clone();
-        let seed_ang = libm::atan2(seed.y - center[1], seed.x - center[0]);
-        let cos_r = libm::cos(seed_ang);
-        let sin_r = libm::sin(seed_ang);
+        let seed_ang = f64::atan2(seed.y - center[1], seed.x - center[0]);
+        let cos_r = f64::cos(seed_ang);
+        let sin_r = f64::sin(seed_ang);
 
         let in_r = self.inner_r_at(seed_ang);
         let mut initial = clip_polygon_half_plane(
@@ -149,8 +149,8 @@ impl PeriUrbanBelt<'_, '_> {
             }
 
             // Belt-and-suspenders check: centroid and vertices must stay outside any outer wall curtain!
-            let p_ang = libm::atan2(stats.cy - center[1], stats.cx - center[0]);
-            let p_rad = libm::hypot(stats.cx - center[0], stats.cy - center[1]);
+            let p_ang = f64::atan2(stats.cy - center[1], stats.cx - center[0]);
+            let p_rad = f64::hypot(stats.cx - center[0], stats.cy - center[1]);
             let p_wall_r = self.wall_r_at(p_ang);
             if p_wall_r > 0.0 && p_rad < p_wall_r + 4.0 {
                 continue;
@@ -240,7 +240,7 @@ impl PeriUrbanBelt<'_, '_> {
                     let slope_align = if extractive_kind == ExtractiveKind::Salt {
                         0.0
                     } else {
-                        libm::cos(cell.ang - uphill_ang) * 2.1
+                        f64::cos(cell.ang - uphill_ang) * 2.1
                     };
                     let area_bonus = f64::min(1.0, cell.stats.area / 18_000.0);
                     let score = outer_bonus + off_highway_bonus + river_pen + slope_align + area_bonus;

@@ -49,7 +49,7 @@ impl StreetNetworkState {
                 } else {
                     0.0
                 };
-                let d2 = libm::pow(cx - (a[0] + u * ddx), 2.0) + libm::pow(cy - (a[1] + u * ddy), 2.0);
+                let d2 = f64::powf(cx - (a[0] + u * ddx), 2.0) + f64::powf(cy - (a[1] + u * ddy), 2.0);
                 if d2 < min_d2 {
                     min_d2 = d2;
                 }
@@ -196,7 +196,7 @@ impl StreetNetworkState {
     /// `alleyCrossesRail`: whether an alley segment meets every rail piece within the corridor of it
     /// at 30° or more (or none).
     pub(crate) fn alley_crosses_rail(&self, a: Pt, b: Pt) -> bool {
-        let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
+        let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
         if len < 1e-9 {
             return false;
         }
@@ -220,7 +220,7 @@ impl StreetNetworkState {
             if !near {
                 continue;
             }
-            let rl = libm::hypot(s[2] - s[0], s[3] - s[1]);
+            let rl = f64::hypot(s[2] - s[0], s[3] - s[1]);
             if rl < 1e-9 {
                 continue;
             }

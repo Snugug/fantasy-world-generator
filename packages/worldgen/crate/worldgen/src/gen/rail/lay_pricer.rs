@@ -142,7 +142,7 @@ impl Pricer<'_> {
         if ch.highest_meters > rules.height_cutoff_meters {
             breach += 1.0;
         }
-        let comp = ch.sustained_grade * (1.0 + rules.curve_grade_compensation_factor * libm::sin(turn * 0.5));
+        let comp = ch.sustained_grade * (1.0 + rules.curve_grade_compensation_factor * f64::sin(turn * 0.5));
         let mult = rules.static_multiplier(state, cell, ch.highest_meters, ch.river_wet_meters > 0.0);
         if comp > rules.ruling_gradient {
             let tunnel_grade = match rules.tunnel_grade {

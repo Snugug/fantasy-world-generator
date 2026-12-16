@@ -99,7 +99,7 @@ pub fn drawn_crowded(
     let mut out: JsSet<String> = js_set();
     for &cid in &ids {
         let c = settlement_of(state, &by_id, cid as i64);
-        let cos = libm::cos((c.lat * PI) / 180.0);
+        let cos = f64::cos((c.lat * PI) / 180.0);
         let xy = |lon: f64, lat: f64| -> [f64; 2] { [(((lon - c.lon) * PI) / 180.0) * rk * cos, (((lat - c.lat) * PI) / 180.0) * rk] };
         let inside: Vec<i32> = ids
             .iter()

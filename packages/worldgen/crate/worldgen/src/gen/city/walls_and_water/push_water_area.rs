@@ -100,7 +100,7 @@ pub fn walls_and_water_push_water_area(
                 if blocks_river_mouth(a[0], a[1], 12.0) || !ctx.is_on_allowed_bank(a[0], a[1]) {
                     return false;
                 }
-                let steps = ((libm::hypot(b[0] - a[0], b[1] - a[1]) / 18.0).ceil() as usize).clamp(1, 24);
+                let steps = ((f64::hypot(b[0] - a[0], b[1] - a[1]) / 18.0).ceil() as usize).clamp(1, 24);
                 for s in 0..=steps {
                     let t = s as f64 / steps as f64;
                     if part.is_near_road_or_rail_corridor(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 4.0) {
@@ -236,8 +236,8 @@ pub fn walls_and_water_push_water_area(
     // Southeast Asian rectilinear hydraulic Baray reservoir
     if style == ArchitecturalStyle::SoutheastAsian && scale_band != SettlementScaleBand::Village {
         let baray_dist = base_radius_m * 0.58;
-        let bx = cx + libm::cos(primary_axis_rad) * baray_dist;
-        let by = cy + libm::sin(primary_axis_rad) * baray_dist;
+        let bx = cx + f64::cos(primary_axis_rad) * baray_dist;
+        let by = cy + f64::sin(primary_axis_rad) * baray_dist;
         if ctx.is_dry(bx, by, 40.0) {
             let baray_poly = ensure_closed_unique_ring(
                 &rect_poly(
@@ -258,8 +258,8 @@ pub fn walls_and_water_push_water_area(
     if style == ArchitecturalStyle::SouthAsian
         && (scale_band != SettlementScaleBand::Village || water_features.contains(&ManmadeWaterFeature::Reservoir))
     {
-        let sx = cx + libm::cos(primary_axis_rad + 0.9) * base_radius_m * 0.34;
-        let sy = cy + libm::sin(primary_axis_rad + 0.9) * base_radius_m * 0.34;
+        let sx = cx + f64::cos(primary_axis_rad + 0.9) * base_radius_m * 0.34;
+        let sy = cy + f64::sin(primary_axis_rad + 0.9) * base_radius_m * 0.34;
         if ctx.is_dry(sx, sy, 20.0) {
             let sw = ensure_closed_unique_ring(&rect_poly(38.0, 28.0, primary_axis_rad, sx, sy), 15.0);
             if let Some(sw) = sw {
@@ -272,8 +272,8 @@ pub fn walls_and_water_push_water_area(
         || style == ArchitecturalStyle::LivingFlora
         || (style == ArchitecturalStyle::HillsideBurrow && profile.waterworks_flavor == WaterworksFlavor::Millpond)
     {
-        let ax = cx + libm::cos(primary_axis_rad + 1.4) * base_radius_m * 0.38;
-        let ay = cy + libm::sin(primary_axis_rad + 1.4) * base_radius_m * 0.38;
+        let ax = cx + f64::cos(primary_axis_rad + 1.4) * base_radius_m * 0.38;
+        let ay = cy + f64::sin(primary_axis_rad + 1.4) * base_radius_m * 0.38;
         if ctx.is_dry(ax, ay, 24.0) {
             part.push_water_area(
                 CityWaterKind::Pond,

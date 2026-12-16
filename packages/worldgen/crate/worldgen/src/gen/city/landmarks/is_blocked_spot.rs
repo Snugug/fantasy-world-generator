@@ -26,7 +26,7 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
             return true;
         }
         if let Some(sp) = ctx.spring_sanctuary {
-            if libm::hypot(x - sp.center[0], y - sp.center[1]) < sp.exclusion_radius_m + r {
+            if f64::hypot(x - sp.center[0], y - sp.center[1]) < sp.exclusion_radius_m + r {
                 return true;
             }
         }
@@ -106,7 +106,7 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
             let mut reach = 0.0;
             for r in &rings {
                 for p in r {
-                    reach = f64::max(reach, libm::hypot(p[0], p[1]));
+                    reach = f64::max(reach, f64::hypot(p[0], p[1]));
                 }
             }
             LocalRings { rings, reach }
@@ -142,8 +142,8 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
         if !self.street_index.near(x, y, reach + LANDMARK_STREET_MARGIN_M) {
             return true;
         }
-        let c = libm::cos(angle_rad);
-        let sn = libm::sin(angle_rad);
+        let c = f64::cos(angle_rad);
+        let sn = f64::sin(angle_rad);
         let moved: Vec<Vec<Pt>> = self.local_rings[&(lm_style, kind, scale)]
             .rings
             .iter()
@@ -160,7 +160,7 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
             return false;
         }
         let m_sq = margin_m * margin_m;
-        if libm::pow(x - wf.anchor_point[0], 2.0) + libm::pow(y - wf.anchor_point[1], 2.0) < m_sq {
+        if f64::powf(x - wf.anchor_point[0], 2.0) + f64::powf(y - wf.anchor_point[1], 2.0) < m_sq {
             return true;
         }
         let arc = &wf.shore_arc;

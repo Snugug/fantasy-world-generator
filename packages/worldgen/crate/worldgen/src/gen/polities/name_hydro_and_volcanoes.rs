@@ -122,7 +122,7 @@ pub(crate) fn assign_river_waterfall_and_volcano_names(
         if culture_id == 0 && !settlements.is_empty() {
             let mut best_dist = f64::INFINITY;
             for s in settlements {
-                let d = libm::pow(s.lon - volcano.lon, 2.0) + libm::pow(s.lat - volcano.lat, 2.0);
+                let d = f64::powf(s.lon - volcano.lon, 2.0) + f64::powf(s.lat - volcano.lat, 2.0);
                 if d < best_dist {
                     best_dist = d;
                     culture_id = s.culture_id;
@@ -211,7 +211,7 @@ fn assign_geomorphic_lake_names(state: &mut WorldState, settlements: &[Settlemen
         if culture_id == 0 && !settlements.is_empty() && pt_cnt > 0 {
             let mut best_d = f64::INFINITY;
             for s in settlements {
-                let d = libm::pow(s.lon - cx, 2.0) + libm::pow(s.lat - cy, 2.0);
+                let d = f64::powf(s.lon - cx, 2.0) + f64::powf(s.lat - cy, 2.0);
                 if d < best_d {
                     best_d = d;
                     culture_id = s.culture_id;

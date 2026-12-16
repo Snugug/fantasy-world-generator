@@ -22,7 +22,6 @@ use crate::gen::rail::service_levels::with_service_levels;
 use crate::gen::rail::services::derive_rail_services;
 use crate::gen::rail::triangle_chords::{junction_triangle_chords, DetourLimits};
 use crate::gen::rail_economics::RailEconomy;
-use libm::{hypot, pow};
 use fmg_js::{JsMap, JsSet};
 
 /// `planEmit`'s part (`{ emitted }` is `plan_emit`'s return value).
@@ -234,17 +233,17 @@ impl<'a> Plan<'a> {
                 let c = &r.coordinates;
                 let cf = |i: usize| c[i] as f64;
                 let n = c.len() / 2;
-                let fwd = pow(cf(0) - st.lon, 2.0) + pow(cf(1) - st.lat, 2.0) <= pow(cf(2 * n - 2) - st.lon, 2.0) + pow(cf(2 * n - 1) - st.lat, 2.0);
-                let cos = libm::cos((st.lat * PI) / 180.0);
+                let fwd = f64::powf(cf(0) - st.lon, 2.0) + f64::powf(cf(1) - st.lat, 2.0) <= f64::powf(cf(2 * n - 2) - st.lon, 2.0) + f64::powf(cf(2 * n - 1) - st.lat, 2.0);
+                let cos = f64::cos((st.lat * PI) / 180.0);
                 let mut v = [0.0, 0.0];
                 for k in 1..n {
                     let i = if fwd { k } else { n - 1 - k };
                     v = [(cf(2 * i) - st.lon) * cos, cf(2 * i + 1) - st.lat];
-                    if hypot(v[0], v[1]) * 111.0 >= km {
+                    if f64::hypot(v[0], v[1]) * 111.0 >= km {
                         break;
                     }
                 }
-                let l = hypot(v[0], v[1]);
+                let l = f64::hypot(v[0], v[1]);
                 let l = if crate::truthy(l) { l } else { 1.0 };
                 [v[0] / l, v[1] / l]
             };

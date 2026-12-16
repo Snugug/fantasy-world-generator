@@ -178,7 +178,7 @@ pub fn project_cultures_to_cells(state: &mut WorldState) {
         mean_lat += s_lat[i];
     }
     mean_lat /= f64::max(1.0, s_count as f64);
-    let cos_lat = f64::max(0.2, libm::cos(mean_lat * DEG_TO_RAD));
+    let cos_lat = f64::max(0.2, f64::cos(mean_lat * DEG_TO_RAD));
     let cos_lat_sq = cos_lat * cos_lat;
 
     let pin_arr = &cells.pinned_mask;

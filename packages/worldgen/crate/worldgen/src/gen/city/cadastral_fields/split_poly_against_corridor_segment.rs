@@ -104,7 +104,7 @@ pub fn inset_convex_poly(poly: &[Pt], dist: f64) -> Vec<Pt> {
     for (a, b) in edges {
         let dx = b[0] - a[0];
         let dy = b[1] - a[1];
-        let len = libm::hypot(dx, dy);
+        let len = f64::hypot(dx, dy);
         if len < 1e-6 {
             continue;
         }

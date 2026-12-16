@@ -57,7 +57,7 @@ pub fn poly_perimeter(poly: &[Pt]) -> f64 {
     for i in 0..n {
         let a = poly[i];
         let b = poly[(i + 1) % n];
-        p += libm::hypot(b[0] - a[0], b[1] - a[1]);
+        p += f64::hypot(b[0] - a[0], b[1] - a[1]);
     }
     p
 }
@@ -126,8 +126,8 @@ impl PeriUrbanBelt<'_, '_> {
             return;
         }
         let c_stats = polygon_stats(&canopy_inset);
-        let cos_a = libm::cos(axis_rad);
-        let sin_a = libm::sin(axis_rad);
+        let cos_a = f64::cos(axis_rad);
+        let sin_a = f64::sin(axis_rad);
 
         if is_trellis {
             // Project convex polygon into trellis-local (u along row, v across rows) frame and scanline-clip
@@ -232,8 +232,8 @@ impl PeriUrbanBelt<'_, '_> {
         let mut crown: [Pt; 6] = [[0.0, 0.0]; 6];
         for i in 0..6 {
             let a = axis_rad + (i as f64 / 6.0) * PI * 2.0;
-            crown_dx[i] = libm::cos(a) * tree_r;
-            crown_dy[i] = libm::sin(a) * tree_r;
+            crown_dx[i] = f64::cos(a) * tree_r;
+            crown_dy[i] = f64::sin(a) * tree_r;
         }
         let mut ly = min_v + step * 0.45;
         while ly <= max_v - step * 0.3 {

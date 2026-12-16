@@ -56,8 +56,8 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
     let temp_c = state.cells.temp_mean_c.get(cell).map(|&v| v as f64).unwrap_or(12.0);
     let precip = state.cells.precip_mm.get(cell).map(|&v| v as f64).unwrap_or(700.0);
     let ang = site.orientation_rad;
-    let cos_a = libm::cos(ang);
-    let sin_a = libm::sin(ang);
+    let cos_a = f64::cos(ang);
+    let sin_a = f64::sin(ang);
     let r = f64::max(140.0, f64::min(520.0, site.radius_meters));
     let fence_mat = fence_material_for_style(site.style);
     let ward_id = format!("rural-{}", site.id);
@@ -66,7 +66,7 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
     let planet_r = state.meta.planet_radius_meters;
     let scan_r = r * 1.65 + 120.0;
     let rad_to_deg_local = 180.0 / std::f64::consts::PI;
-    let cos_site_lat = f64::max(0.05, libm::cos((site.lat * std::f64::consts::PI) / 180.0));
+    let cos_site_lat = f64::max(0.05, f64::cos((site.lat * std::f64::consts::PI) / 180.0));
     let pad_lat = (scan_r / planet_r) * rad_to_deg_local;
     let pad_lon = (scan_r / (planet_r * cos_site_lat)) * rad_to_deg_local;
     let min_scan_lon = site.lon - pad_lon;
@@ -159,7 +159,7 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
         if rt.to_rural_site_id.is_some() && !is_incident_spur && c.len() >= 4 {
             let p_start = lon_lat_to_local_meters(site.lon, site.lat, c[0] as f64, c[1] as f64, planet_r);
             let p_end = lon_lat_to_local_meters(site.lon, site.lat, c[c.len() - 2] as f64, c[c.len() - 1] as f64, planet_r);
-            if libm::hypot(p_start[0], p_start[1]) < 65.0 || libm::hypot(p_end[0], p_end[1]) < 65.0 {
+            if f64::hypot(p_start[0], p_start[1]) < 65.0 || f64::hypot(p_end[0], p_end[1]) < 65.0 {
                 is_incident_spur = true;
             }
         }
@@ -182,7 +182,7 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
             }
             let p0 = lon_lat_to_local_meters(site.lon, site.lat, lon0, lat0, planet_r);
             let p1 = lon_lat_to_local_meters(site.lon, site.lat, lon1, lat1, planet_r);
-            if is_incident_spur && f64::max(libm::hypot(p0[0], p0[1]), libm::hypot(p1[0], p1[1])) < 55.0 {
+            if is_incident_spur && f64::max(f64::hypot(p0[0], p0[1]), f64::hypot(p1[0], p1[1])) < 55.0 {
                 k += 2;
                 continue;
             }

@@ -6,7 +6,6 @@ use super::station_layout::{
     diverge_length, diverge_pts, ladder_toes, StationEnd, StationGoodsLayout, STATION_BANK_CLEARANCE_M, TRACK_HALF_WIDTH_M,
 };
 use crate::core::{goods_train_length_for, platform_faces, station_building_size, SeparateReason};
-use libm::hypot;
 
 /// `yardChoice.now`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -215,7 +214,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 while i + 1 < line.len() {
                     let p0 = line[i];
                     let p1 = line[i + 1];
-                    let k = f64::max(1.0, (hypot(p1[0] - p0[0], p1[1] - p0[1]) / 4.0).ceil());
+                    let k = f64::max(1.0, (f64::hypot(p1[0] - p0[0], p1[1] - p0[1]) / 4.0).ceil());
                     let mut q = 0.0;
                     while q <= k {
                         branch_pts.push([p0[0] + ((p1[0] - p0[0]) * q) / k, p0[1] + ((p1[1] - p0[1]) * q) / k]);

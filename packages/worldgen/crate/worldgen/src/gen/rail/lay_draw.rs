@@ -49,7 +49,7 @@ pub fn draw_laid(
         let y = lat as f32 as f64;
         let n = out.len();
         if n >= 2 {
-            let dx = (x - out[n - 2]) * libm::cos((y * PI) / 180.0);
+            let dx = (x - out[n - 2]) * f64::cos((y * PI) / 180.0);
             let dy = y - out[n - 1];
             if (dx * dx + dy * dy).sqrt() < min_step_deg {
                 // The station's own point is kept exactly; the one just before it gives way.
@@ -117,7 +117,7 @@ pub fn draw_laid(
             if theta > (0.5 * PI) / 180.0 {
                 let next = &chords[i + 1];
                 let half = theta / 2.0;
-                let tan_half = libm::sin(half) / libm::cos(half);
+                let tan_half = f64::sin(half) / f64::cos(half);
                 // Room for the curve on either chord.
                 let mut room_a = end_share(i) * ch.length_meters;
                 let mut room_b = start_share(i + 1) * next.length_meters;

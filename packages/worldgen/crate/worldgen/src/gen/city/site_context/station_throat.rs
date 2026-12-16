@@ -28,9 +28,9 @@ pub(crate) fn guard_rail_plaza_and_harbor(
     if orig_clear_plaza {
         let target_r = plaza_r + 6.0;
         for p in branch.iter_mut().take(m - 1).skip(1) {
-            let d = libm::hypot(p[0] - cx, p[1] - cy);
+            let d = f64::hypot(p[0] - cx, p[1] - cy);
             if d < plaza_r {
-                let base_a = if d > 1e-3 { libm::atan2(p[1] - cy, p[0] - cx) } else { 0.0 };
+                let base_a = if d > 1e-3 { f64::atan2(p[1] - cy, p[0] - cx) } else { 0.0 };
                 for &da in &[0.0_f64, 0.25, -0.25, 0.55, -0.55, 0.9, -0.9, 1.4, -1.4] {
                     let a = base_a + da;
                     let cand = [cx + a.cos() * target_r, cy + a.sin() * target_r];
@@ -104,7 +104,7 @@ impl StationThroat {
     fn onto_axis(&self, x: f64, y: f64) -> Pt {
         let dx = x - self.hx;
         let dy = y - self.hy;
-        let r = libm::hypot(dx, dy);
+        let r = f64::hypot(dx, dy);
         if r >= self.reach || r == 0.0 {
             return [x, y];
         }
@@ -118,10 +118,10 @@ impl StationThroat {
         if r >= inner + self.bend {
             return [x, y];
         }
-        let g = 0.5 * (1.0 + libm::cos((PI * (r - inner)) / self.bend));
-        let phi = libm::atan2(ex * dy - ey * dx, ex * dx + ey * dy) * (1.0 - g);
-        let c = libm::cos(phi);
-        let sn = libm::sin(phi);
+        let g = 0.5 * (1.0 + f64::cos((PI * (r - inner)) / self.bend));
+        let phi = f64::atan2(ex * dy - ey * dx, ex * dx + ey * dy) * (1.0 - g);
+        let c = f64::cos(phi);
+        let sn = f64::sin(phi);
         [self.hx + r * (c * ex - sn * ey), self.hy + r * (c * ey + sn * ex)]
     }
 
@@ -153,7 +153,7 @@ impl StationThroat {
                 sub.push([b[0], b[1]]);
                 continue;
             }
-            let len = libm::hypot(b[0] - a[0], b[1] - a[1]);
+            let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
             let n = f64::max(1.0, f64::min(48.0, (len / step).ceil()));
             let mut k = 1.0;
             while k <= n {
@@ -164,11 +164,11 @@ impl StationThroat {
         let mut out: Vec<Vec<Pt>> = Vec::new();
         let mut cur: Vec<Pt> = Vec::new();
         for p in sub {
-            let r = libm::hypot(p[0] - self.cx, p[1] - self.cy);
+            let r = f64::hypot(p[0] - self.cx, p[1] - self.cy);
             let mut x = p[0];
             let mut y = p[1];
             if r < self.bell_r {
-                let w = 0.5 * (1.0 + libm::cos((PI * r) / self.bell_r));
+                let w = 0.5 * (1.0 + f64::cos((PI * r) / self.bell_r));
                 x += w * self.sx;
                 y += w * self.sy;
             }

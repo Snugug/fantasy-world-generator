@@ -67,7 +67,7 @@ fn deflect_point_to_thalweg(
     m_per_deg_lat: f64,
     poly: &IslandPolyRef,
 ) -> Point2D {
-    let cos_lat = libm::cos(pt[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = f64::cos(pt[1] * DEG_TO_RAD).max(0.15);
     let m_per_deg_lon = m_per_deg_lat * cos_lat;
     let tx = tangent[0] * m_per_deg_lon;
     let ty = tangent[1] * m_per_deg_lat;

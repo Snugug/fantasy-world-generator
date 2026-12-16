@@ -109,7 +109,7 @@ pub fn local_meters_to_lon_lat(
 /// `lonLatToLocalMeters(originLon, originLat, lon, lat, planetRadiusMeters = EARTH_RADIUS_METERS)`.
 pub fn lon_lat_to_local_meters(origin_lon: f64, origin_lat: f64, lon: f64, lat: f64, planet_radius_meters: f64) -> [f64; 2] {
     use crate::core::geo::deg_to_rad;
-    let cos_lat = f64::max(1e-6, libm::cos(deg_to_rad(origin_lat)));
+    let cos_lat = f64::max(1e-6, f64::cos(deg_to_rad(origin_lat)));
     let dx_meters = deg_to_rad(lon - origin_lon) * planet_radius_meters * cos_lat;
     let dy_meters = deg_to_rad(lat - origin_lat) * planet_radius_meters;
     [dx_meters, dy_meters]

@@ -15,11 +15,11 @@ pub(crate) fn avg_angle(angles: &[f64], fallback: f64) -> f64 {
     let mut sx = 0.0;
     let mut sy = 0.0;
     for &a in angles {
-        sx += libm::cos(a);
-        sy += libm::sin(a);
+        sx += f64::cos(a);
+        sy += f64::sin(a);
     }
-    if libm::hypot(sx, sy) > 1e-4 {
-        libm::atan2(sy, sx)
+    if f64::hypot(sx, sy) > 1e-4 {
+        f64::atan2(sy, sx)
     } else {
         angles[0]
     }
@@ -31,16 +31,16 @@ impl SiteBuild<'_> {
     fn push_gate_entry(&mut self, mut entry: RoadGateEntry) {
         if self.q.is_in_water(entry.pos[0], entry.pos[1], 4.0) || !self.q.is_on_allowed_bank(entry.pos[0], entry.pos[1]) {
             let [cx, cy] = self.q.center;
-            let base_r = libm::hypot(entry.pos[0] - cx, entry.pos[1] - cy).max(self.road_hand_off_radius_m * 0.6);
-            let base_a = libm::atan2(entry.pos[1] - cy, entry.pos[0] - cx);
+            let base_r = f64::hypot(entry.pos[0] - cx, entry.pos[1] - cy).max(self.road_hand_off_radius_m * 0.6);
+            let base_a = f64::atan2(entry.pos[1] - cy, entry.pos[0] - cx);
             let mut found = None;
             'search: for step in 1..=18 {
                 let da = (step as f64) * 0.12;
                 for sgn in [1.0, -1.0] {
                     let a = base_a + da * sgn;
                     for r_frac in [1.0, 0.86, 0.72] {
-                        let px = cx + libm::cos(a) * base_r * r_frac;
-                        let py = cy + libm::sin(a) * base_r * r_frac;
+                        let px = cx + f64::cos(a) * base_r * r_frac;
+                        let py = cy + f64::sin(a) * base_r * r_frac;
                         if !self.q.is_in_water(px, py, 6.0) && self.q.is_on_allowed_bank(px, py) {
                             found = Some(([px, py], a));
                             break 'search;
@@ -54,7 +54,7 @@ impl SiteBuild<'_> {
         }
         let same_route_gap = f64::max(28.0, self.road_hand_off_radius_m * 0.08);
         if self.road_gate_entries.iter().any(|g| {
-            let d = libm::hypot(g.pos[0] - entry.pos[0], g.pos[1] - entry.pos[1]);
+            let d = f64::hypot(g.pos[0] - entry.pos[0], g.pos[1] - entry.pos[1]);
             d < 10.0 || (g.route_id == entry.route_id && d < same_route_gap)
         }) {
             return;
@@ -112,7 +112,7 @@ impl SiteBuild<'_> {
             && (street_axis_style == ArchitecturalStyle::NorseScandinavian || street_axis_style == ArchitecturalStyle::Polynesian)
         {
             let hw = self.harbor_waterfront.as_ref().unwrap();
-            primary_axis_rad = libm::atan2(hw.water_normal[1], hw.water_normal[0]) + PI * 0.5;
+            primary_axis_rad = f64::atan2(hw.water_normal[1], hw.water_normal[0]) + PI * 0.5;
         } else if self.water_bearing_rad.is_some()
             && (street_axis_style == ArchitecturalStyle::NorseScandinavian || street_axis_style == ArchitecturalStyle::Polynesian)
         {
@@ -160,9 +160,9 @@ impl SiteBuild<'_> {
                         {
                             found_dry_on_road = true;
                             let out_ang = if dx * (gx - center[0]) + dy * (gy - center[1]) >= 0.0 {
-                                libm::atan2(dy, dx)
+                                f64::atan2(dy, dx)
                             } else {
-                                libm::atan2(-dy, -dx)
+                                f64::atan2(-dy, -dx)
                             };
                             self.push_gate_entry(RoadGateEntry {
                                 route_id: road.route_id,
@@ -184,13 +184,13 @@ impl SiteBuild<'_> {
                 for w in road.pts.windows(2) {
                     let a = w[0];
                     let b = w[1];
-                    let seg_len = libm::hypot(b[0] - a[0], b[1] - a[1]);
+                    let seg_len = f64::hypot(b[0] - a[0], b[1] - a[1]);
                     let steps = ((seg_len / 16.0).ceil() as usize).clamp(1, 48);
                     for s in 0..=steps {
                         let t = s as f64 / steps as f64;
                         let px = a[0] + (b[0] - a[0]) * t;
                         let py = a[1] + (b[1] - a[1]) * t;
-                        let dc = libm::hypot(px - center[0], py - center[1]);
+                        let dc = f64::hypot(px - center[0], py - center[1]);
                         if dc > max_gate_r {
                             continue;
                         }
@@ -200,9 +200,9 @@ impl SiteBuild<'_> {
                         {
                             // Outward direction along the highway segment away from `center`.
                             let out_ang = if (b[0] - a[0]) * (px - center[0]) + (b[1] - a[1]) * (py - center[1]) >= 0.0 {
-                                libm::atan2(b[1] - a[1], b[0] - a[0])
+                                f64::atan2(b[1] - a[1], b[0] - a[0])
                             } else {
-                                libm::atan2(a[1] - b[1], a[0] - b[0])
+                                f64::atan2(a[1] - b[1], a[0] - b[0])
                             };
                             if best_pt.is_none_or(|(bd, _, _)| dc > bd) {
                                 best_pt = Some((dc, [px, py], out_ang));
@@ -222,8 +222,8 @@ impl SiteBuild<'_> {
                 }
             }
             if !found_dry_on_road {
-                let gx = center[0] + libm::cos(road.entry_angle_rad) * road_hand_off_radius_m;
-                let gy = center[1] + libm::sin(road.entry_angle_rad) * road_hand_off_radius_m;
+                let gx = center[0] + f64::cos(road.entry_angle_rad) * road_hand_off_radius_m;
+                let gy = center[1] + f64::sin(road.entry_angle_rad) * road_hand_off_radius_m;
                 self.push_gate_entry(RoadGateEntry {
                     route_id: road.route_id,
                     pos: [gx, gy],
@@ -243,7 +243,7 @@ impl SiteBuild<'_> {
             let hx = hw.anchor_point[0] + hw.water_normal[0] * approach_dist;
             let hy = hw.anchor_point[1] + hw.water_normal[1] * approach_dist;
             self.harbor_hub_meters = Some([hx, hy]);
-            self.harbor_deflect_radius_m = f64::min(9_200.0, f64::max(base_r * 1.30, libm::hypot(hx, hy) * 2.45));
+            self.harbor_deflect_radius_m = f64::min(9_200.0, f64::max(base_r * 1.30, f64::hypot(hx, hy) * 2.45));
             self.used_hub_positions.push([hw.anchor_point[0], hw.anchor_point[1]]);
         }
         // The station's rail node: where its stretches of track end (the first rail route naming it, as
@@ -276,7 +276,7 @@ impl SiteBuild<'_> {
             .map(|c| c.tangent_angle_rad)
             .or(self.rail_bearings.first().copied())
             .unwrap_or(self.primary_axis_rad + PI * 0.25);
-        self.rail_side_normal = [-libm::sin(self.rail_hub_angle_rad), libm::cos(self.rail_hub_angle_rad)];
+        self.rail_side_normal = [-f64::sin(self.rail_hub_angle_rad), f64::cos(self.rail_hub_angle_rad)];
         self.rail_deflect_radius_m = 0.0;
         self.station_layout = None;
         self.has_rail_hub = self.rail_station_mode != RailStationMode::None;

@@ -196,11 +196,11 @@ impl<'a> Plan<'a> {
         SquareLine {
             path,
             own_line,
-            cos_sq: libm::cos(SQUARE_DEG * DEG_TO_RAD),
+            cos_sq: f64::cos(SQUARE_DEG * DEG_TO_RAD),
             land: self.world.land_comp[path[0] as usize],
             segs: self.world.split_at_stations(path),
-            spur_way_on_cos: libm::cos(100.0 * DEG_TO_RAD),
-            own_through_cos: libm::cos(45.0 * DEG_TO_RAD),
+            spur_way_on_cos: f64::cos(100.0 * DEG_TO_RAD),
+            own_through_cos: f64::cos(45.0 * DEG_TO_RAD),
         }
     }
 

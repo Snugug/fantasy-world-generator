@@ -299,7 +299,7 @@ pub fn read_chord_with(
         let has_lake = lake_idx.bbox_hits_any_lake(p0, p1);
         let check_ocean = lowest_meters <= 15.0 && dry_idx.bbox_may_have_water(p0, p1);
         if has_hydro || has_lake || check_ocean {
-            let cos_lat = libm::cos(((lat0 + lat1) * 0.5) * std::f64::consts::PI / 180.0).max(0.15);
+            let cos_lat = f64::cos(((lat0 + lat1) * 0.5) * std::f64::consts::PI / 180.0).max(0.15);
             let u_dir = unit_local(lon0, lat0, lon1, lat1, cos_lat);
             let r_steps = 2usize;
             let step_m = length_meters * 0.5;

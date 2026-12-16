@@ -32,7 +32,7 @@ impl BesideStreetLocals {
     fn min_dist_to_hub(&self, x: f64, y: f64) -> f64 {
         let mut best = f64::INFINITY;
         for hp in &self.preferred_hub_points {
-            let d = libm::hypot(x - hp[0], y - hp[1]);
+            let d = f64::hypot(x - hp[0], y - hp[1]);
             if d < best {
                 best = d;
             }
@@ -165,8 +165,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                     + ((attempt_f + (i * 5) as f64) / 28.0) * PI * 2.0
                     + self.rng.range(-0.12, 0.12);
                 let r = bs.min_r * (if bs.is_core { 1.0 } else { 0.45 }) + (attempt_f / 28.0) * (bs.max_r - bs.min_r) * 0.75;
-                let cx = anchor[0] + libm::cos(a) * r;
-                let cy = anchor[1] + libm::sin(a) * r;
+                let cx = anchor[0] + f64::cos(a) * r;
+                let cy = anchor[1] + f64::sin(a) * r;
                 if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
                     continue;
                 }
@@ -208,8 +208,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
             for _attempt in 0..20 {
                 let a = self.rng.range(0.0, PI * 2.0);
                 let r = self.rng.range(ward_part.plaza_radius_m + 18.0, base_radius_m * 0.58);
-                let cx = center[0] + libm::cos(a) * r;
-                let cy = center[1] + libm::sin(a) * r;
+                let cx = center[0] + f64::cos(a) * r;
+                let cy = center[1] + f64::sin(a) * r;
                 if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
                     continue;
                 }
@@ -237,8 +237,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                 while k < n {
                     let a = primary_axis_rad + (k / n) * PI * 2.0;
                     k += 1.0;
-                    let cx = center[0] + libm::cos(a) * r;
-                    let cy = center[1] + libm::sin(a) * r;
+                    let cx = center[0] + f64::cos(a) * r;
+                    let cy = center[1] + f64::sin(a) * r;
                     if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
                         continue;
                     }
@@ -346,8 +346,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                     );
                     for side_idx in 0..n_sides {
                         let side = if side_idx == 0 { first_side } else { -first_side };
-                        let cx = cand.pos[0] - libm::sin(cand.angle_rad) * off * side;
-                        let cy = cand.pos[1] + libm::cos(cand.angle_rad) * off * side;
+                        let cx = cand.pos[0] - f64::sin(cand.angle_rad) * off * side;
+                        let cy = cand.pos[1] + f64::cos(cand.angle_rad) * off * side;
                         if mode == Pass::Ward && !point_in_poly(cx, cy, it.ward_ring) {
                             continue;
                         }

@@ -151,7 +151,7 @@ fn bulk_spare(s: &Settlement) -> f64 {
 }
 
 fn dir_turn_deg(a: [f64; 2], b: [f64; 2]) -> f64 {
-    180.0 - libm::acos(f64::max(-1.0, f64::min(1.0, a[0] * b[0] + a[1] * b[1]))) * (180.0 / PI)
+    180.0 - f64::acos(f64::max(-1.0, f64::min(1.0, a[0] * b[0] + a[1] * b[1]))) * (180.0 / PI)
 }
 
 /// The goods services over the track the passenger services run on: pick-up goods over every

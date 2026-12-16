@@ -61,7 +61,7 @@ impl SiteBuild<'_> {
                 ],
                 anchor_point: bank_pt,
                 water_normal: [water_nx, water_ny],
-                tangent_angle_rad: libm::atan2(-water_nx, water_ny),
+                tangent_angle_rad: f64::atan2(-water_nx, water_ny),
             });
             return;
         }
@@ -114,7 +114,7 @@ impl SiteBuild<'_> {
                 ],
                 anchor_point: [bank_x, bank_y],
                 water_normal: [water_nx, water_ny],
-                tangent_angle_rad: libm::atan2(-water_nx, water_ny),
+                tangent_angle_rad: f64::atan2(-water_nx, water_ny),
             });
         }
     }

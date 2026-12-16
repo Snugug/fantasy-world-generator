@@ -177,7 +177,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                 && (eff_d <= max_reach_eff
                     || is_state_faith
                     || (r.form == ReligionForm::Veneration && Some(s.culture_id) == r.origin_culture_id));
-            let mut score = if within_reach && eff_d.is_finite() { libm::exp(-eff_d / scale_km) } else { 0.0 };
+            let mut score = if within_reach && eff_d.is_finite() { f64::exp(-eff_d / scale_km) } else { 0.0 };
 
             if i == hearth_idx {
                 score = f64::max(
@@ -202,7 +202,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
             match r.form {
                 ReligionForm::Patron => {
                     let direct_km = haversine_meters(hearth.lon, hearth.lat, s.lon, s.lat, radius) / 1000.0;
-                    patron_radial = libm::exp(-direct_km / (210.0 * expansionism));
+                    patron_radial = f64::exp(-direct_km / (210.0 * expansionism));
                     score = score * 0.55 + patron_radial * 0.75 * (if i == hearth_idx { 2.0 } else { 1.0 });
                     if r_ecology != ReligionEcology::Universal && i != hearth_idx {
                         score *= 0.45 + 0.55 * i_eco_compat;
@@ -210,14 +210,14 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                 }
                 ReligionForm::Animism => {
                     if i_eco_compat >= 0.85 && eff_d < 520.0 {
-                        score += if i == hearth_idx { 0.5 } else { 0.28 * libm::exp(-eff_d / 360.0) };
+                        score += if i == hearth_idx { 0.5 } else { 0.28 * f64::exp(-eff_d / 360.0) };
                     } else if i_eco_compat < 0.85 {
                         score *= i_eco_compat;
                     }
                 }
                 ReligionForm::Veneration => {
                     if Some(s.culture_id) == r.origin_culture_id {
-                        score += if i == hearth_idx { 0.45 } else { 0.32 * libm::exp(-eff_d / 520.0) };
+                        score += if i == hearth_idx { 0.45 } else { 0.32 * f64::exp(-eff_d / 520.0) };
                     } else {
                         score *= 0.22;
                     }

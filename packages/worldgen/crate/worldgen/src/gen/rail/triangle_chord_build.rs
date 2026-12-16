@@ -5,7 +5,6 @@ use std::f64::consts::PI;
 
 use crate::core::{Route, RouteMedium, RouteTraffic};
 use fmg_js::jsb::{Float32Array, Uint32Array};
-use libm::hypot;
 
 /// `JUNCTION_TRIANGLE_RULES`.
 #[derive(Clone, Copy, Debug)]
@@ -96,12 +95,12 @@ pub(super) fn point_at(leg: &Leg, d: f64) -> [f64; 2] {
 
 pub(super) fn heading(leg: &Leg, d: f64) -> f64 {
     let p = point_at(leg, d);
-    libm::atan2(p[1], p[0])
+    f64::atan2(p[1], p[0])
 }
 
 /// `Math.hypot(..) || 1`.
 pub(super) fn len_or_1(x: f64, y: f64) -> f64 {
-    let l = hypot(x, y);
+    let l = f64::hypot(x, y);
     if crate::truthy(l) {
         l
     } else {

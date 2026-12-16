@@ -105,7 +105,7 @@ pub(super) fn through_onto(world: &PlanWorld<'_>, station: u32, t: u32) -> bool 
 
 #[inline]
 pub(super) fn clamp_acos(x: f64) -> f64 {
-    libm::acos(f64::max(-1.0, f64::min(1.0, x)))
+    f64::acos(f64::max(-1.0, f64::min(1.0, x)))
 }
 
 pub(super) struct SeedState {
