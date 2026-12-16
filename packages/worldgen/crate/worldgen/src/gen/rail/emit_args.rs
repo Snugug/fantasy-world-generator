@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/rail/emit-args.ts.
-
 use super::graph::PlanarRailGraphState;
 use super::plan_memo::RailPlanMemo;
 use crate::core::{Route, Settlement, WorldState};
@@ -9,13 +7,11 @@ use super::lay_rules::LayRules;
 use crate::gen::terrain_ground::TerrainGround;
 use rustc_hash::FxHashSet;
 
-/// The arguments of `emitStationToStationRoutes`, as its parts take them.
-///
-/// The TS maps and callbacks the planner hands in are taken as lookups:
-/// * `settlement_by_cell(c)` = `settlementByCell.get(c)`;
-/// * `chain_traffic(a, b)` = `chainTraffic.get(`${a}:${b}`)` (a < b, settlement ids);
-/// * `crossing_tangent(station, far)` = `crossingTangent.get(station)?.find((w) => w.far === far)?.dir`;
-/// * `continuing_first(station, first, others)` = `continuingFirst(station, first, others)`.
+/// The arguments of [`super::emit::emit_station_to_station_routes`]. The planner's maps are taken as
+/// lookups: `settlement_by_cell(c)`, the settlement in cell `c`; `chain_traffic(a, b)`, the traffic
+/// between settlements a < b; `crossing_tangent(station, far)`, the way the line crossing `station`
+/// leaves it towards `far`; `continuing_first(station, first, others)`, which of `others` (tracks by
+/// first cell) the trains of track `first` continue on.
 pub struct EmitRailArgs<'e, 'a> {
     pub state: &'a WorldState,
     pub rail_graph: &'e PlanarRailGraphState<'a>,
@@ -36,8 +32,8 @@ pub struct EmitRailArgs<'e, 'a> {
     /// The lines' stretches between consecutive stations, as cells (for stretches through junctions in open country).
     pub station_stretches: &'e [&'e [u32]],
     pub memo: &'e mut RailPlanMemo<'a>,
-    /// The world's one ground (terrain-ground), for `layStretch`.
+    /// The world's one ground, for `lay_stretch`.
     pub ground: &'e TerrainGround,
-    /// The world's laid-ground cache (`chordCache` / `DRY_CACHE`), for `layStretch`.
+    /// The world's laid-ground cache, for `lay_stretch`.
     pub laid_ground: &'e mut LaidGround,
 }
