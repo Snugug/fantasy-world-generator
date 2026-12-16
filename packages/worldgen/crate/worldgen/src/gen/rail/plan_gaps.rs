@@ -12,7 +12,7 @@ use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::dry_land::edge_key;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::{is_calling_place, is_seat};
-use crate::gen::rail::plan_legs::dot;
+use crate::math::dot;
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::report::{RailLineKind, RunOn, SkippedLine};

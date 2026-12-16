@@ -5,10 +5,8 @@ use rustc_hash::FxHashMap;
 use crate::core::MeshGraph;
 use crate::gen::rail::dry_land::edge_key;
 use crate::gen::rail::plan_corridor::PlanCorridor;
-use crate::gen::rail::plan_legs::{
-    admit_with, dir_of, dot, LegQuery, PlanLegs, JUNCTION_MAX_SHARED_CELLS, JUNCTION_SHARED_COST_SHARE,
-    TURN_COST_PER_RAD2,
-};
+use crate::gen::rail::plan_legs::{admit_with, dir_of, LegQuery, PlanLegs, JUNCTION_MAX_SHARED_CELLS, JUNCTION_SHARED_COST_SHARE, TURN_COST_PER_RAD2};
+use crate::math::dot;
 use crate::gen::rail::plan_paths::{cell_meters, PlanPaths};
 use crate::gen::rail::plan_world::PlanWorld;
 use crate::gen::rail::search_types::REFUSED;

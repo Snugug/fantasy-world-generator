@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use crate::core::Settlement;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::is_calling_place;
-use crate::gen::rail::plan_legs::dot;
+use crate::math::dot;
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::plan_trunks::Candidate;
 use crate::gen::rail::plan_world::pair_key_of;

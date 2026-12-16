@@ -5,7 +5,7 @@ use crate::gen::rail::dry_land::{edge_key, is_dry_land_cell};
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::is_calling_place;
-use crate::gen::rail::plan_legs::dot;
+use crate::math::dot;
 use crate::gen::rail::plan_memo::GROUND_PROFILE_OPTS;
 use crate::gen::rail::plan_straighten::{call_limit, ground_cost_of, RIVER_CELL_COST_M};
 use crate::gen::rail::rules::{COS_MAX_STATION, RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};

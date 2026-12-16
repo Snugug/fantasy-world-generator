@@ -7,7 +7,7 @@ use super::drawn_readings::{
     CoordsRef, DrawnReadings, FarRoundLimits, IdSet, Track,
 };
 use crate::core::{AdministrativeTier, Route, WorldState};
-use crate::core::geo::haversine_meters;
+use crate::core::geo::flat_line_km;
 use crate::gen::min_heap::MinHeap;
 use fmg_js::collections::{js_map, js_set, JsSet};
 use fmg_js::JsMap;
@@ -87,12 +87,7 @@ fn far_round_pairs(
                 return v;
             }
         }
-        let mut v = 0.0;
-        let mut i = 2;
-        while i < c.len() {
-            v += haversine_meters(c[i - 2] as f64, c[i - 1] as f64, c[i] as f64, c[i + 1] as f64, r_m) / 1000.0;
-            i += 2;
-        }
+        let v = flat_line_km(c, r_m);
         if let Some(k) = kept.as_deref_mut() {
             k.km_by_piece.insert(CoordsKey::of(c), v);
         }

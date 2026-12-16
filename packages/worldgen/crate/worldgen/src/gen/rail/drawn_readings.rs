@@ -8,7 +8,7 @@
 //! gives exactly what recomputing would, as an identity hit does in the TS.
 
 use crate::core::{Route, Settlement, WorldState};
-use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
+use crate::core::geo::{flat_line_meters, lon_lat_to_mercator_normalized};
 use fmg_js::collections::JsSet;
 use fmg_js::JsMap;
 use indexmap::Equivalent;
@@ -184,12 +184,7 @@ pub fn coordinate_meters(r: &Route, radius: f64, kept: Option<&mut DrawnReadings
             return had;
         }
     }
-    let mut m = 0.0;
-    let mut i = 2;
-    while i < c.len() {
-        m += haversine_meters(c[i - 2] as f64, c[i - 1] as f64, c[i] as f64, c[i + 1] as f64, radius);
-        i += 2;
-    }
+    let m = flat_line_meters(c, radius);
     if let Some(k) = kept {
         k.meters.insert(CoordsKey::of(c), m);
     }

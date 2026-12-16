@@ -11,7 +11,7 @@ use rustc_hash::FxHashSet;
 use crate::core::Settlement;
 use crate::gen::rail::dry_land::unit_vec;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_legs::dot;
+use crate::math::dot;
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::report::{MovedBranch, RailLineKind, SeatCall};

@@ -77,3 +77,22 @@ pub fn haversine_lat_lower_bound_meters(lon1: f64, lat1: f64, lon2: f64, lat2: f
     }
     radius_meters * d_lat * (1.0 - 1e-6)
 }
+
+/// The haversine length in metres of each segment of a flat `[lon0, lat0, lon1, lat1, ...]` line.
+pub fn flat_line_segment_meters(coords: &[f32], radius_meters: f64) -> impl Iterator<Item = f64> + '_ {
+    coords
+        .windows(4)
+        .step_by(2)
+        .map(move |s| haversine_meters(s[0] as f64, s[1] as f64, s[2] as f64, s[3] as f64, radius_meters))
+}
+
+/// The length in metres of a flat `[lon0, lat0, ...]` line, its segments summed from the start.
+pub fn flat_line_meters(coords: &[f32], radius_meters: f64) -> f64 {
+    flat_line_segment_meters(coords, radius_meters).fold(0.0, |m, s| m + s)
+}
+
+/// The length in kilometres of a flat `[lon0, lat0, ...]` line, each segment's kilometres summed
+/// from the start.
+pub fn flat_line_km(coords: &[f32], radius_meters: f64) -> f64 {
+    flat_line_segment_meters(coords, radius_meters).fold(0.0, |km, s| km + s / 1000.0)
+}

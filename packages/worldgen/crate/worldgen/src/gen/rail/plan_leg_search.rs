@@ -5,7 +5,8 @@
 
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_leg_search_seed::{cell_ok, clamp_acos, seed_leg_search, Heur};
-use crate::gen::rail::plan_legs::{admit_with, dir_of, dot, LegQuery, PARALLEL_COST, TURN_COST_PER_RAD2};
+use crate::gen::rail::plan_legs::{admit_with, dir_of, LegQuery, PARALLEL_COST, TURN_COST_PER_RAD2};
+use crate::math::dot;
 use crate::gen::rail::plan_paths::cell_meters;
 use crate::gen::rail::plan_world::PlanWorld;
 use crate::gen::rail::rules::{COS_MAX_RUNNING, COS_MAX_STATION, DEG_TO_RAD, RAILWAY_ENGINEERING_RULES};

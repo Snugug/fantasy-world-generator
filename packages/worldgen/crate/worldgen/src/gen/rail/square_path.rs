@@ -4,7 +4,7 @@
 
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_legs::dot;
+use crate::math::dot;
 use crate::gen::rail::plan_straighten::all_distinct;
 use crate::gen::rail::rules::{COS_MAX_RUNNING, COS_MAX_STATION};
 use crate::gen::rail::square_search::{SquareSearch, SquareSearchRun};

@@ -6,6 +6,7 @@ pub mod earcut;
 pub mod gen;
 pub mod indexed_heap;
 pub mod loaded_world;
+pub mod math;
 pub mod memo;
 pub mod pipeline;
 pub mod summaries;

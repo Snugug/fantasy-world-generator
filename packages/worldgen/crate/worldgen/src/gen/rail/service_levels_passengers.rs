@@ -8,7 +8,8 @@
 //! The TS module cache `contexts` (WeakMap<WorldState, ServiceLevelContext>, used only when the
 //! context is built from the defaults) is not kept: a caller that wants to reuse a context owns it.
 
-use super::service_levels::{line_meters, pow_km};
+use super::service_levels::pow_km;
+use crate::core::geo::flat_line_meters;
 use crate::core::ontology::resolve_style_default_wall_topology::resolve_settlement_scale_band;
 use crate::core::rail_stations::rail_era_params::RailEraParams;
 use crate::core::{RailService, RailServicePattern, RailShortWorking, Route, RouteMedium, Settlement, SettlementScaleBand, WorldState};
@@ -133,7 +134,7 @@ pub fn service_level_context<'a>(state: &'a WorldState, rail_routes: Option<&[&R
         }
         let m = match route.length_meters {
             Some(m) => m,
-            None => line_meters(&route.coordinates, r),
+            None => flat_line_meters(&route.coordinates, r),
         };
         km.insert(route.id, m / 1000.0);
         // Rail routes join settlements (ids >= 0).

@@ -2,7 +2,8 @@
 
 use super::services::Services;
 use super::services_args::RailServicesArgs;
-use super::services_geometry::{leaving_direction, line_meters};
+use super::services_geometry::leaving_direction;
+use crate::core::geo::flat_line_meters;
 use super::services_rules::{
     Stretch, CHORD_RANK_DEG, FACING_SIGHT_KM, HEADING_SIGHT_KM, JUNCTION_RUN_ON_MAX_TURN_DEG, SERVICE_LENGTH_RULES,
     THROUGH_RUNNING_MAX_TURN_DEG,
@@ -48,7 +49,7 @@ pub fn services_start<'a>(args: &RailServicesArgs<'a>) -> ServicesStart<'a> {
         }
         let m = match route.length_meters {
             Some(m) => m,
-            None => line_meters(&route.coordinates, r),
+            None => flat_line_meters(&route.coordinates, r),
         };
         stretches.push(Stretch { route, a: from as u32, b: to as u32, km: m / 1000.0 });
     }

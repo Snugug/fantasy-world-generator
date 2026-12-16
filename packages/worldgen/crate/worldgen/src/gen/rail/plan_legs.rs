@@ -6,6 +6,7 @@
 use std::sync::LazyLock;
 
 use crate::indexed_heap::IndexedHeap;
+use crate::math::dot;
 use crate::gen::rail::dry_land::{edge_key, unit_vec};
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
@@ -28,12 +29,6 @@ pub const PARALLEL_COST: f64 = 2.5;
 /// `COS_OWN_CELL`: a new track at a station must take a cell of its own.
 pub static COS_OWN_CELL: LazyLock<f64> = LazyLock::new(|| f64::cos(22.0 * DEG_TO_RAD));
 // MAX_TURN_COS = *COS_MAX_RUNNING, MAX_STATION_TURN_COS = *COS_MAX_STATION (rules.rs).
-
-/// `dot(p, q)`.
-#[inline]
-pub fn dot(p: [f64; 2], q: [f64; 2]) -> f64 {
-    p[0] * q[0] + p[1] * q[1]
-}
 
 /// `LegQuery`.
 #[derive(Clone, Copy)]

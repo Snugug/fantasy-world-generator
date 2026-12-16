@@ -2,7 +2,6 @@
 //!
 //! The direction a stretch leaves a station in, and its length.
 
-use crate::core::geo::haversine_meters;
 use std::f64::consts::PI;
 
 /// `coords[i]` as JS reads it (`undefined` -> NaN past either end).
@@ -42,12 +41,3 @@ pub fn leaving_direction(coords: &[f32], lon: f64, lat: f64, km: f64) -> [f64; 2
     [dx / len, dy / len]
 }
 
-pub fn line_meters(coords: &[f32], r: f64) -> f64 {
-    let mut m = 0.0;
-    let mut k = 0;
-    while k + 3 < coords.len() {
-        m += haversine_meters(coords[k] as f64, coords[k + 1] as f64, coords[k + 2] as f64, coords[k + 3] as f64, r);
-        k += 2;
-    }
-    m
-}

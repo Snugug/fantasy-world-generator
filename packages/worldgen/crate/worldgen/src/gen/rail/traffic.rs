@@ -3,7 +3,7 @@
 //! Rail traffic assigned again once the roads rail made are paved.
 
 use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
-use crate::core::geo::haversine_meters;
+use crate::core::geo::{flat_line_km, flat_line_meters, haversine_meters};
 use crate::gen::economy_trade::{mode_cost_per_tonne_km, TrafficByClass, TransportMode};
 use crate::gen::land_routes::scale_traffic;
 use crate::gen::rail_economics::{build_rail_economy_kept, rail_journey_cost, share_by_rail, RailEconomyCache};
@@ -58,12 +58,7 @@ pub fn refresh_rail_traffic(state: &WorldState, routes: &mut [Route], economies:
                 );
             }
         } else {
-            let c: &[f32] = &r.coordinates;
-            let mut i = 2;
-            while i < c.len() {
-                m += haversine_meters(c[i - 2] as f64, c[i - 1] as f64, c[i] as f64, c[i + 1] as f64, r_m);
-                i += 2;
-            }
+            m = flat_line_meters(&r.coordinates, r_m);
         }
         if m <= 0.0 {
             continue;
@@ -88,13 +83,7 @@ pub fn refresh_rail_traffic(state: &WorldState, routes: &mut [Route], economies:
         };
         let Some(mode) = mode else { continue };
         let rate = mode_cost_per_tonne_km(mode);
-        let mut km = 0.0;
-        let c: &[f32] = &r.coordinates;
-        let mut i = 2;
-        while i < c.len() {
-            km += haversine_meters(c[i - 2] as f64, c[i - 1] as f64, c[i] as f64, c[i + 1] as f64, r_m) / 1000.0;
-            i += 2;
-        }
+        let km = flat_line_km(&r.coordinates, r_m);
         let leg_cost = km * rate;
         let (from, to) = (r.from_settlement_id as i64, r.to_settlement_id as i64);
         for (s_id, st_id) in [(from, to), (to, from)] {

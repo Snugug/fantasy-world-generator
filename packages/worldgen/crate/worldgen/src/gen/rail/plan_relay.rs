@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::core::Settlement;
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_legs::dot;
+use crate::math::dot;
 use crate::gen::rail::plan_route_line::{CrossingTangent, RouteLineOpts};
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::report::{RailLineKind, SkippedLine};

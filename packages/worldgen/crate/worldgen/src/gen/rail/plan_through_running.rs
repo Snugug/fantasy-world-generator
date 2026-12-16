@@ -10,7 +10,7 @@ use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_corridor::StopsShort;
 use crate::gen::rail::plan_economy::{rail_meters_over, RailLinks};
-use crate::gen::rail::plan_legs::dot;
+use crate::math::dot;
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
 use crate::gen::voronoi_geom::find_nearest_cell;

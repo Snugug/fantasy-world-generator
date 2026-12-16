@@ -7,7 +7,8 @@
 use crate::core::{AdministrativeTier, Settlement};
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_legs::{dot, COS_OWN_CELL};
+use crate::gen::rail::plan_legs::COS_OWN_CELL;
+use crate::math::dot;
 use crate::gen::rail::rules::{COS_MAX_STATION, RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};
 use crate::gen::rail::search_types::REFUSED;
 use crate::gen::rail::step_ground::elevation_penalty_of;

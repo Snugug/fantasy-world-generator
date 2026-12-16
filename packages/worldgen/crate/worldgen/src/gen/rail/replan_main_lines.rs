@@ -8,7 +8,7 @@ use super::replan_state::Replan;
 use super::report::RailLineKind;
 use super::rules::{DENSITY_KM, DENSITY_LIMIT, RAIL_PLAN_RULES};
 use crate::core::{AdministrativeTier, Route, Settlement};
-use crate::core::geo::haversine_meters;
+use crate::core::geo::{flat_line_meters, haversine_meters};
 use crate::gen::rail_drawn_journeys::{
     drawn_bad_ends, drawn_capitals_apart, drawn_crowded, drawn_far_round_pairs, drawn_far_round_pairs_within, drawn_stop_short_ends,
 };
@@ -118,14 +118,7 @@ impl<'a> Replan<'a> {
             if let Some(m) = r.length_meters {
                 return m;
             }
-            let c = &r.coordinates;
-            let mut m = 0.0;
-            let mut i = 2;
-            while i < c.len() {
-                m += haversine_meters(c[i - 2] as f64, c[i - 1] as f64, c[i] as f64, c[i + 1] as f64, r_m);
-                i += 2;
-            }
-            m
+            flat_line_meters(&r.coordinates, r_m)
         };
         let base_winding: Option<FxHashSet<(u32, u32)>> = if kind == MainLineCheck::Winding {
             let mut s = FxHashSet::default();

@@ -5,7 +5,8 @@
 
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_legs::{dot, JUNCTION_MAX_SHARED_CELLS, JUNCTION_SHARED_COST_SHARE, TURN_COST_PER_RAD2};
+use crate::gen::rail::plan_legs::{JUNCTION_MAX_SHARED_CELLS, JUNCTION_SHARED_COST_SHARE, TURN_COST_PER_RAD2};
+use crate::math::dot;
 use crate::gen::rail::plan_straighten::RUN_ON_SHARED_SHARE;
 use crate::gen::rail::rules::COS_MAX_STATION;
 use crate::gen::rail::square_search::SquareSearch;
