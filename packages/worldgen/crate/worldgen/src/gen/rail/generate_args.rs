@@ -1,12 +1,10 @@
-//! Port of packages/generator/src/rail/generate-args.ts.
-//!
-//! The arguments of `generateEngineeredRailRoutes`, as its parts take them.
+//! What the rail network is generated from.
 
 use crate::core::{Route, Settlement, TransportTechParams, WorldState};
 use crate::gen::terrain_ground::TerrainGround;
 use fmg_js::JsSet;
 
-/// `GenerateRailArgs`.
+/// The world, its settlements in plan order, the routes laid before rail, and the railway's tech.
 pub struct GenerateRailArgs<'a> {
     pub state: &'a WorldState,
     pub ordered_settlements: &'a [&'a Settlement],
@@ -16,10 +14,9 @@ pub struct GenerateRailArgs<'a> {
     pub water_port_ids: &'a JsSet<u32>,
     pub base_routes: &'a [Route],
     pub tech: &'a TransportTechParams,
-    /// Whether `simulatePostRailBase` was given. Its one caller (`generateRailNetwork`) passes a
-    /// closure that captures only the state: it is
-    /// `crate::gen::transport_networks::compute_city_metrics::simulate_post_rail_base`.
+    /// Whether idle lines are judged against the base network simulated after rail
+    /// (`compute_city_metrics::simulate_post_rail_base`).
     pub simulate_post_rail_base: bool,
-    /// The world's one terrain-ground cache (A2): a WeakMap in the TS, not an argument.
+    /// The world's one terrain-ground cache.
     pub ground: &'a TerrainGround,
 }

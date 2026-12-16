@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/rail/step-ground.ts.
-//!
 //! The ground under a rail step: its profile, what it costs, and whether a drawn segment keeps to it.
 
 use super::half_edge_metrics::HalfEdgeGround;
@@ -18,7 +16,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-/// `groundProfileOfCellPair(state, cache, from, to)` (returns a copy of the kept profile).
+/// The ground profile of the straight piece from cell `from` to `to` (kept in `cache`).
 pub fn ground_profile_of_cell_pair(tg: &TerrainGround, state: &WorldState, cache: &mut PairProfiles, from: u32, to: u32) -> GroundProfile {
     let mesh = &state.mesh;
     let key = from as u64 * mesh.cell_count as u64 + to as u64;
@@ -38,7 +36,8 @@ pub fn ground_profile_of_cell_pair(tg: &TerrainGround, state: &WorldState, cache
     p
 }
 
-/// Whether a drawn piece keeps to the ground between its ends (see the TS doc comment).
+/// Whether the drawn Mercator piece (ax, ay)-(bx, by) keeps to the ground between its ends: no
+/// sample above or below them by more than the earthworks take up, nor any climb faster than track can.
 pub fn segment_keeps_to_ground(tg: &TerrainGround, ax: f64, ay: f64, bx: f64, by: f64, state: &WorldState) -> bool {
     let [lon0, lat0] = mercator_normalized_to_lon_lat(ax, ay);
     let [lon1, lat1] = mercator_normalized_to_lon_lat(bx, by);
@@ -77,7 +76,8 @@ pub fn segment_keeps_to_ground(tg: &TerrainGround, ax: f64, ay: f64, bx: f64, by
     true
 }
 
-/// `segmentsProperlyCross2D`.
+/// Whether segments a-b and c-d cross at a point inside both (ends within float32 rounding of
+/// each other count as shared, not crossing).
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn segments_properly_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> bool {
@@ -122,7 +122,7 @@ pub fn segments_properly_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, c
     true
 }
 
-/// `HalfEdgeMetrics`: the per-half-edge figures the planner prices steps with, filled as asked for
+/// The per-half-edge figures the planner prices steps with, filled as asked for
 /// (`ensure`, in half_edge_metrics.rs). Float32Array fields are `Vec<f32>` (stores are `as f32`).
 pub struct HalfEdgeMetrics<'a> {
     pub(crate) state: &'a WorldState,
@@ -149,12 +149,12 @@ pub struct HalfEdgeMetrics<'a> {
     /// Cached hydrographic indices fetched once per plan (zero per-half-edge stamp overhead).
     pub river_idx: std::sync::Arc<RiverCrossingIndex>,
     pub lake_idx: std::sync::Arc<LakePolygonIndex>,
-    /// `onFill`: called once for each buildable half-edge as it is filled (the planner's tunnel rules).
+    /// Called once for each buildable half-edge as it is filled (the planner's tunnel rules).
     pub on_fill: Option<TunnelOnFill>,
 }
 
 impl HalfEdgeMetrics<'_> {
-    /// `tunnelRules.now` of the plan that set `on_fill` (None when the world builds no tunnels).
+    /// The tunnel rules of the plan that set `on_fill` (None when the world builds no tunnels).
     #[inline]
     pub fn tunnel(&self) -> Option<&TunnelRules> {
         self.on_fill.as_ref().map(|f| &f.rules)
@@ -174,32 +174,29 @@ pub struct TunnelRules {
     pub grade: f64,
 }
 
-/// The closure planWorld sets as `heMetrics.onFill` (with the `tunnelRules.now` it fills), as data:
-/// what it captured (the tunnelling polities, the maturity, the river threshold).
+/// The tunnel rules the planner fills as each steep half-edge is read, with what it fills them by
+/// (the tunnelling polities, the maturity, the river threshold).
 #[derive(Clone, Debug)]
 pub struct TunnelOnFill {
     pub rules: TunnelRules,
     pub tunneller_polities: FxHashSet<u32>,
     pub rail_maturity: f64,
     pub river_threshold: f64,
-    /// planWorld's `tunnellerHalfEdge` (written, never read in the TS).
-    pub tunneller_half_edge: Vec<u8>,
 }
 
 impl TunnelOnFill {
-    /// planWorld's `tunnelRules.now = {...}` (all zero, `total` half-edges) with its onFill captures.
+    /// Empty tunnel rules for `total` half-edges.
     pub fn new(total: usize, tunnel_grade: f64, tunneller_polities: FxHashSet<u32>, rail_maturity: f64, river_threshold: f64) -> Self {
         TunnelOnFill {
             rules: TunnelRules { meters: vec![0.0; total], cap_meters: vec![0.0; total], cost_per_meter: vec![0.0; total], grade: tunnel_grade },
             tunneller_polities,
             rail_maturity,
             river_threshold,
-            tunneller_half_edge: vec![0; total],
         }
     }
 
-    /// The body of the onFill closure for half-edge `he` from `u` (its origin); `steep` and
-    /// `tunnel_meters` are the metrics' values for it.
+    /// Fills the tunnel rules of half-edge `he` from `u` (its origin); `steep` and `tunnel_meters`
+    /// are the metrics' values for it.
     pub fn fill(&mut self, state: &WorldState, he: u32, u: u32, steep: u8, tunnel_meters: f32) {
         if steep != 1 {
             return;
@@ -210,9 +207,6 @@ impl TunnelOnFill {
         let h = he as usize;
         self.rules.meters[h] = tunnel_meters;
         self.rules.cap_meters[h] = (tunnel_cap_meters(self.rail_maturity, tunneller) * (1.0 + RAIL_ECONOMICS.tunnel_cap_tolerance)) as f32;
-        if tunneller {
-            self.tunneller_half_edge[h] = 1;
-        }
         self.rules.cost_per_meter[h] = tunnel_cost_factor(ground_factor(state, self.river_threshold, u, v), tunneller) as f32;
     }
 }
@@ -255,7 +249,8 @@ pub fn elevation_penalty_of(raw_elev: f64) -> f64 {
 
 static ALPINE_BIOME_IDX: LazyLock<i32> = LazyLock::new(|| BIOMES.iter().position(|b| *b == Biome::Alpine).map_or(-1, |i| i as i32));
 
-/// `stepStaticMultiplier(state, u, v, riverThreshold, elevPenalty, vInRiver)`.
+/// Multiplier of open line on the step from `u` to `v`: its height, alpine ground, a dry valley
+/// side (cheaper) and river ground (dearer).
 #[inline]
 pub fn step_static_multiplier(
     state: &WorldState,
@@ -275,8 +270,6 @@ pub fn step_static_multiplier(
     elev_penalty * alpine_penalty * valley_bonus * bridge_penalty * RAILWAY_ENGINEERING_RULES.political_border_penalty
 }
 
-/// `halfEdgeProfiles` (one map per world in the TS WeakMap): ground profiles of steps by
-/// `f64::min(u,v) * cellCount + f64::max(u,v)`. Lives in `HalfEdgeGround::profiles`; `forgetRailGround` is
-/// dropping it.
+/// Ground profiles of steps by `min(u, v) * cell_count + max(u, v)` (in `HalfEdgeGround::profiles`).
 pub type HalfEdgeProfiles = FxHashMap<u64, GroundProfile>;
 

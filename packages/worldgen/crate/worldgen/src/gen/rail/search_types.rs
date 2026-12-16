@@ -1,14 +1,12 @@
-//! Port of packages/generator/src/rail/search-types.ts.
-//!
-//! What a search for one leg of a line is given and gives back.
+//! What a search for one leg of a line works with.
 
 use super::rules::RAILWAY_ENGINEERING_RULES;
 use super::step_ground::{HalfEdgeMetrics, TunnelRules};
 
-/// `admitNewTrack` result for track a station cannot take.
+/// What a station admitting new track answers when it cannot take it.
 pub const REFUSED: f64 = -2.0;
 
-/// `RailSearchScratch` (typed arrays as `Vec`s; `stamp` holds `gen`).
+/// The search's scratch, by half-edge (`stamp` holds `gen` where an entry is current).
 #[derive(Clone, Debug, Default)]
 pub struct RailSearchScratch {
     pub g_score: Vec<f64>,
@@ -18,7 +16,7 @@ pub struct RailSearchScratch {
     pub gen: u32,
 }
 
-/// `createRailSearchScratch(totalHalfEdges)`.
+/// Scratch for `total_half_edges` half-edges.
 pub fn create_rail_search_scratch(total_half_edges: usize) -> RailSearchScratch {
     RailSearchScratch {
         g_score: vec![0.0; total_half_edges],
@@ -29,7 +27,7 @@ pub fn create_rail_search_scratch(total_half_edges: usize) -> RailSearchScratch 
     }
 }
 
-/// `gradeForbids(heMetrics, tunnel, he, heIn, turnAngleRad)`: whether new track cannot be laid on
+/// Whether new track cannot be laid on
 /// half-edge `he`, entered with a turn of `turn_angle_rad` from half-edge `he_in` (-1 at a start).
 #[inline]
 pub fn grade_forbids(he_metrics: &HalfEdgeMetrics, tunnel: Option<&TunnelRules>, he: u32, he_in: i32, turn_angle_rad: f64) -> bool {

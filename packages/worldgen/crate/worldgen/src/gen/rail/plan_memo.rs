@@ -173,7 +173,6 @@ pub(crate) fn sync_half_edge_metrics_for_plan(
             f.rules.meters[h] = 0.0;
             f.rules.cap_meters[h] = 0.0;
             f.rules.cost_per_meter[h] = 0.0;
-            f.tunneller_half_edge[h] = 0;
         }
         if let Some(costs) = psc.as_deref_mut() {
             if h < costs.len() {

@@ -9,6 +9,7 @@ use crate::core::{
 use crate::core::geo::{lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat};
 use crate::gen::rail::commodities::compute_settlement_commodity_profiles;
 use crate::gen::rail::generate::generate_engineered_rail_routes;
+use crate::gen::rail::generate_args::GenerateRailArgs;
 use crate::gen::rail::plan::RailReports;
 use crate::gen::rail::traffic::refresh_rail_traffic;
 use crate::gen::road_graph::river_threshold_for;
@@ -273,19 +274,19 @@ pub fn generate_rail_network(
         })
         .cloned()
         .collect();
-    let generated = generate_engineered_rail_routes(
+    let args = GenerateRailArgs {
         state,
-        &ctx.ordered_settlements,
-        river_threshold_for(state),
-        ctx.next_route_id,
-        &pinned_rail_routes,
-        &water_ports,
-        &base_routes,
-        &ctx.tech,
-        true,
-        &mut ctx.rail_reports,
-        &ctx.ground,
-    );
+        ordered_settlements: &ctx.ordered_settlements,
+        river_threshold: river_threshold_for(state),
+        start_route_id: ctx.next_route_id,
+        existing_pinned_rail_routes: &pinned_rail_routes,
+        water_port_ids: &water_ports,
+        base_routes: &base_routes,
+        tech: &ctx.tech,
+        simulate_post_rail_base: true,
+        ground: &ctx.ground,
+    };
+    let generated = generate_engineered_rail_routes(args, &mut ctx.rail_reports);
     for rail_route in generated.routes {
         ctx.next_route_id = ctx.next_route_id.max(rail_route.id + 1);
         routes.push(rail_route);
