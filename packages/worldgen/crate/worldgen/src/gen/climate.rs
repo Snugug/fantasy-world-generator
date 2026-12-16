@@ -338,7 +338,7 @@ pub fn generate_climate(state: &mut WorldState) {
                 let dx = mesh.cell_lon[c] as f64 - mesh.cell_lon[nb] as f64;
                 let dy = mesh.cell_lat[c] as f64 - mesh.cell_lat[nb] as f64;
                 let len = {
-                    let l = f64::hypot(dx, dy);
+                    let l = crate::math::len2(dx, dy);
                     if l == 0.0 || l.is_nan() {
                         1.0
                     } else {

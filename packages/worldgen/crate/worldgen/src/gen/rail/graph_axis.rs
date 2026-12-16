@@ -32,7 +32,7 @@ pub fn settle_station_axis(g: &mut PlanarRailGraphState, station: u32) {
         }
     }
     let (sx, sy) = (g.node_nx(station), g.node_ny(station));
-    let reach = existing.iter().fold(f64::INFINITY, |m, &nb| f64::min(m, f64::hypot(g.node_nx(nb) - sx, g.node_ny(nb) - sy))) * 0.07;
+    let reach = existing.iter().fold(f64::INFINITY, |m, &nb| f64::min(m, crate::math::len2(g.node_nx(nb) - sx, g.node_ny(nb) - sy))) * 0.07;
     let axis = leaned_axis(g, station, dirs[bi], dirs[bj], reach);
     g.station_axis.insert(station, axis);
 }
@@ -46,7 +46,7 @@ fn leaned_axis(g: &PlanarRailGraphState, station: u32, a: [f64; 2], b: [f64; 2],
     for lean in [0.5, 0.35, 0.65, 0.2, 0.8, 0.0, 1.0] {
         let ax = lean * b[0] - (1.0 - lean) * a[0];
         let ay = lean * b[1] - (1.0 - lean) * a[1];
-        let len = f64::hypot(ax, ay);
+        let len = crate::math::len2(ax, ay);
         if len < 1e-6 {
             continue;
         }

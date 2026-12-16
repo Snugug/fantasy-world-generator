@@ -47,7 +47,7 @@ impl PeriUrbanBelt<'_, '_> {
             }
             let dx = st.cx - wv[0];
             let dy = st.cy - wv[1];
-            let dl = f64::hypot(dx, dy);
+            let dl = crate::math::len2(dx, dy);
             if dl < 1e-4 || lo < 0.15 {
                 return Vec::new();
             }
@@ -150,7 +150,7 @@ impl PeriUrbanBelt<'_, '_> {
 
             // Belt-and-suspenders check: centroid and vertices must stay outside any outer wall curtain!
             let p_ang = f64::atan2(stats.cy - center[1], stats.cx - center[0]);
-            let p_rad = f64::hypot(stats.cx - center[0], stats.cy - center[1]);
+            let p_rad = crate::math::len2(stats.cx - center[0], stats.cy - center[1]);
             let p_wall_r = self.wall_r_at(p_ang);
             if p_wall_r > 0.0 && p_rad < p_wall_r + 4.0 {
                 continue;

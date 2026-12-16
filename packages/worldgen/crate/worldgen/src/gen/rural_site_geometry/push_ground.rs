@@ -159,7 +159,7 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
         if rt.to_rural_site_id.is_some() && !is_incident_spur && c.len() >= 4 {
             let p_start = lon_lat_to_local_meters(site.lon, site.lat, c[0] as f64, c[1] as f64, planet_r);
             let p_end = lon_lat_to_local_meters(site.lon, site.lat, c[c.len() - 2] as f64, c[c.len() - 1] as f64, planet_r);
-            if f64::hypot(p_start[0], p_start[1]) < 65.0 || f64::hypot(p_end[0], p_end[1]) < 65.0 {
+            if crate::math::len2(p_start[0], p_start[1]) < 65.0 || crate::math::len2(p_end[0], p_end[1]) < 65.0 {
                 is_incident_spur = true;
             }
         }
@@ -182,7 +182,7 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
             }
             let p0 = lon_lat_to_local_meters(site.lon, site.lat, lon0, lat0, planet_r);
             let p1 = lon_lat_to_local_meters(site.lon, site.lat, lon1, lat1, planet_r);
-            if is_incident_spur && f64::max(f64::hypot(p0[0], p0[1]), f64::hypot(p1[0], p1[1])) < 55.0 {
+            if is_incident_spur && f64::max(crate::math::len2(p0[0], p0[1]), crate::math::len2(p1[0], p1[1])) < 55.0 {
                 k += 2;
                 continue;
             }

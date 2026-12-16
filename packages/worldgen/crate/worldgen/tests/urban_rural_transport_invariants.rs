@@ -57,7 +57,7 @@ fn dist_m(state: &WorldState, a: [f64; 2], b: [f64; 2]) -> f64 {
     let m_lat = state.meta.planet_radius_meters * PI / 180.0;
     let mid_lat = (a[1] + b[1]) * 0.5;
     let m_lon = m_lat * (mid_lat * PI / 180.0).cos().max(0.15);
-    ((b[0] - a[0]) * m_lon).hypot((b[1] - a[1]) * m_lat)
+    fmg_worldgen::math::len2((b[0] - a[0]) * m_lon, (b[1] - a[1]) * m_lat)
 }
 
 fn decode_meter_pts(q: &[i16]) -> Vec<[f64; 2]> {
@@ -229,7 +229,7 @@ fn audit_ws5(state: &WorldState) -> Ws5Stats {
                 let m_lon_r = m_lat_r * (mid[1] * PI / 180.0).cos().max(0.15);
                 let sdx = (b[0] - a[0]) * m_lon_r;
                 let sdy = (b[1] - a[1]) * m_lat_r;
-                let sl = sdx.hypot(sdy).max(1e-6);
+                let sl = fmg_worldgen::math::len2(sdx, sdy).max(1e-6);
                 let par = ((sdx / sl) * hit.tangent[0] + (sdy / sl) * hit.tangent[1]).abs();
                 wet_run_m += seg_len;
                 wet_par_weighted += par * seg_len;
@@ -348,7 +348,7 @@ fn audit_ws6(state: &WorldState, max_cities: usize) -> Ws6Stats {
             st.total_bridges += 1;
             let mut span_m = 0.0;
             for w in pts.windows(2) {
-                span_m += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                span_m += fmg_worldgen::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
             }
             if span_m > 315.0 {
                 st.oversized_bridges += 1;
@@ -393,7 +393,7 @@ fn audit_ws6(state: &WorldState, max_cities: usize) -> Ws6Stats {
                 st.single_bank_opposite_violations += 1;
             }
             if let Some(ref sp) = ctx.spring_sanctuary {
-                if (c[0] - sp.center[0]).hypot(c[1] - sp.center[1]) < sp.pool_radius_m * 0.9 {
+                if fmg_worldgen::math::len2(c[0] - sp.center[0], c[1] - sp.center[1]) < sp.pool_radius_m * 0.9 {
                     st.spring_building_overlaps += 1;
                 }
             }
@@ -449,7 +449,7 @@ fn audit_ws6(state: &WorldState, max_cities: usize) -> Ws6Stats {
         // Record both in-city SpringSanctuary distances and downstream headwater-spring town distances.
         if let Some(ref sp) = ctx.spring_sanctuary {
             st.spring_cities += 1;
-            st.spring_dists_m.push((sp.center[0] - ctx.center[0]).hypot(sp.center[1] - ctx.center[1]));
+            st.spring_dists_m.push(fmg_worldgen::math::len2(sp.center[0] - ctx.center[0], sp.center[1] - ctx.center[1]));
         } else {
             let mut min_sp = f64::INFINITY;
             for rv in &state.rivers {
@@ -593,7 +593,7 @@ fn audit_ws7(state: &WorldState) -> Ws7Stats {
                     let m_lon = m_lat * (site.lat * PI / 180.0).cos().max(0.15);
                     let dx = (hit.axis_pt[0] - site.lon) * m_lon;
                     let dy = (hit.axis_pt[1] - site.lat) * m_lat;
-                    let l = dx.hypot(dy).max(1e-6);
+                    let l = fmg_worldgen::math::len2(dx, dy).max(1e-6);
                     let dot = (dx / l) * wy_x + (dy / l) * wy_y;
                     if dot < 0.55 {
                         st.watermills_flipped += 1;
@@ -646,7 +646,7 @@ fn audit_ws7(state: &WorldState) -> Ws7Stats {
                     let m_lon = m_lat * (site.lat * PI / 180.0).cos().max(0.15);
                     let dx = (hit.axis_pt[0] - site.lon) * m_lon;
                     let dy = (hit.axis_pt[1] - site.lat) * m_lat;
-                    let l = dx.hypot(dy).max(1e-6);
+                    let l = fmg_worldgen::math::len2(dx, dy).max(1e-6);
                     let dot = (dx / l) * wy_x + (dy / l) * wy_y;
                     if dot < 0.55 {
                         st.tanneries_flipped += 1;
@@ -791,8 +791,8 @@ fn turn_deg_lonlat(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
     let v1y = b[1] - a[1];
     let v2x = (c[0] - b[0]) * cos_lat;
     let v2y = c[1] - b[1];
-    let l1 = v1x.hypot(v1y);
-    let l2 = v2x.hypot(v2y);
+    let l1 = fmg_worldgen::math::len2(v1x, v1y);
+    let l2 = fmg_worldgen::math::len2(v2x, v2y);
     if l1 < 1e-9 || l2 < 1e-9 {
         return 0.0;
     }
@@ -897,7 +897,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                                     let m_lon_r = m_lat_r * (mid[1] * PI / 180.0).cos().max(0.15);
                                     let dx = (b[0] - a[0]) * m_lon_r;
                                     let dy = (b[1] - a[1]) * m_lat_r;
-                                    let dl = dx.hypot(dy).max(1e-6);
+                                    let dl = fmg_worldgen::math::len2(dx, dy).max(1e-6);
                                     let par = ((dx / dl) * h.tangent[0] + (dy / dl) * h.tangent[1]).abs();
                                     if par > 0.85 {
                                         bank_run_m += seg_m;
@@ -920,7 +920,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                                     12.0,
                                 ) {
                                     let m_lon_r = m_lat_r * (pts[s_idx][1] * PI / 180.0).cos().max(0.15);
-                                    let dl = (orig_dx * m_lon_r).hypot(orig_dy * m_lat_r).max(1e-6);
+                                    let dl = fmg_worldgen::math::len2(orig_dx * m_lon_r, orig_dy * m_lat_r).max(1e-6);
                                     let overall_par = (((orig_dx * m_lon_r) / dl) * mh.tangent[0]
                                         + ((orig_dy * m_lat_r) / dl) * mh.tangent[1])
                                         .abs();
@@ -1013,7 +1013,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                 let m_lon_r = m_lat_rail * (mid[1] * PI / 180.0).cos().max(0.15);
                 let sdx = (b[0] - a[0]) * m_lon_r;
                 let sdy = (b[1] - a[1]) * m_lat_rail;
-                let sl = sdx.hypot(sdy).max(1e-6);
+                let sl = fmg_worldgen::math::len2(sdx, sdy).max(1e-6);
                 let par = ((sdx / sl) * h.tangent[0] + (sdy / sl) * h.tangent[1]).abs();
                 wet_run_m += seg_water_m;
                 wet_par_w += par * seg_water_m;
@@ -1269,7 +1269,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
             let pts = decode_meter_pts(&s.coords);
             let mut bad = false;
             for w in pts.windows(2) {
-                let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                let len = fmg_worldgen::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
                 let steps = ((len / 10.0).ceil() as usize).clamp(2, 48);
                 for k in 1..steps {
                     let t = k as f64 / steps as f64;
@@ -1314,7 +1314,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
             for (end_lbl, end_pt) in [("start", pts[0]), ("end", pts[pts.len() - 1])] {
                 let min_d = non_bridge_verts
                     .iter()
-                    .map(|v| (v[0] - end_pt[0]).hypot(v[1] - end_pt[1]))
+                    .map(|v| fmg_worldgen::math::len2(v[0] - end_pt[0], v[1] - end_pt[1]))
                     .fold(f64::INFINITY, f64::min);
                 if min_d > 18.0 {
                     st.disconnected_urban_bridges.push(format!("{}#{} br#{} ({end_lbl} d={min_d:.1}m)", sett.name, sett.id, s.id));
@@ -1331,12 +1331,12 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                     if corr.len() < 3 {
                         continue;
                     }
-                    let d0 = (corr[0][0] - hub[0]).hypot(corr[0][1] - hub[1]);
-                    let d1 = (corr[corr.len() - 1][0] - hub[0]).hypot(corr[corr.len() - 1][1] - hub[1]);
+                    let d0 = fmg_worldgen::math::len2(corr[0][0] - hub[0], corr[0][1] - hub[1]);
+                    let d1 = fmg_worldgen::math::len2(corr[corr.len() - 1][0] - hub[0], corr[corr.len() - 1][1] - hub[1]);
                     let (lo, hi) = if d0 <= d1 {
                         let mut f = corr.len() - 1;
                         for (k, p) in corr.iter().enumerate().skip(1) {
-                            if (p[0] - hub[0]).hypot(p[1] - hub[1]) >= reach && !ctx.is_in_river(p[0], p[1], 5.0) {
+                            if fmg_worldgen::math::len2(p[0] - hub[0], p[1] - hub[1]) >= reach && !ctx.is_in_river(p[0], p[1], 5.0) {
                                 f = k;
                                 break;
                             }
@@ -1346,7 +1346,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                         let mut f = 0;
                         for k in (0..corr.len() - 1).rev() {
                             let p = corr[k];
-                            if (p[0] - hub[0]).hypot(p[1] - hub[1]) >= reach && !ctx.is_in_river(p[0], p[1], 5.0) {
+                            if fmg_worldgen::math::len2(p[0] - hub[0], p[1] - hub[1]) >= reach && !ctx.is_in_river(p[0], p[1], 5.0) {
                                 f = k;
                                 break;
                             }
@@ -1361,7 +1361,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                         && !ctx.is_in_river(corr[hi][0], corr[hi][1], 5.0)
                     {
                         for (off, p) in corr[(lo + 1)..hi].iter().enumerate() {
-                            let dp = (p[0] - hub[0]).hypot(p[1] - hub[1]);
+                            let dp = fmg_worldgen::math::len2(p[0] - hub[0], p[1] - hub[1]);
                             let wr = ctx.is_in_river(p[0], p[1], 5.0);
                             let wol = ctx.is_in_ocean_or_lake(p[0], p[1]);
                             if dp <= reach + 120.0 && (wr || wol) {
@@ -1383,7 +1383,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
             for w in &geom.walls {
                 if w.enclosure_rank == 1 {
                     for p in decode_meter_pts(&w.coords) {
-                        wall_rs.push((p[0] - ctx.center[0]).hypot(p[1] - ctx.center[1]));
+                        wall_rs.push(fmg_worldgen::math::len2(p[0] - ctx.center[0], p[1] - ctx.center[1]));
                     }
                 }
             }
@@ -1392,7 +1392,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                 let inner_wall_bound = wall_rs[wall_rs.len() / 4];
                 for w in &geom.wards {
                     if w.name == "Outer Sprawl" {
-                        let wd = (w.centroid[0] - ctx.center[0]).hypot(w.centroid[1] - ctx.center[1]);
+                        let wd = fmg_worldgen::math::len2(w.centroid[0] - ctx.center[0], w.centroid[1] - ctx.center[1]);
                         if wd < inner_wall_bound {
                             st.outer_sprawl_inside_walls.push(format!(
                                 "{}#{} r={wd:.0}m < wall={inner_wall_bound:.0}m",
@@ -1421,10 +1421,10 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                 let ring = decode_meter_pts(&wa.ring);
                 let c = ring_centroid(&ring);
                 let sp = ctx.spring_sanctuary.unwrap();
-                if (c[0] - sp.center[0]).hypot(c[1] - sp.center[1]) > 140.0 {
+                if fmg_worldgen::math::len2(c[0] - sp.center[0], c[1] - sp.center[1]) > 140.0 {
                     continue;
                 }
-                let pool_r = ring.iter().map(|p| (p[0] - c[0]).hypot(p[1] - c[1])).fold(0.0_f64, f64::max);
+                let pool_r = ring.iter().map(|p| fmg_worldgen::math::len2(p[0] - c[0], p[1] - c[1])).fold(0.0_f64, f64::max);
                 let hit_wall = wall_segs
                     .iter()
                     .any(|&(a, b)| dist_point_to_segment_sq(c[0], c[1], a[0], a[1], b[0], b[1]).sqrt() < pool_r + 2.0);
@@ -1571,7 +1571,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                     let record_r = |arr: &mut [f64; 72], px: f64, py: f64, max_r: f64| {
                         let dx = px - ctx.center[0];
                         let dy = py - ctx.center[1];
-                        let rr = dx.hypot(dy);
+                        let rr = fmg_worldgen::math::len2(dx, dy);
                         if rr >= max_r {
                             return;
                         }
@@ -1625,7 +1625,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                     }
                     for wp in &wall_lines {
                         for ww in wp.windows(2) {
-                            let seg_l = (ww[1][0] - ww[0][0]).hypot(ww[1][1] - ww[0][1]);
+                            let seg_l = fmg_worldgen::math::len2(ww[1][0] - ww[0][0], ww[1][1] - ww[0][1]);
                             let steps = ((seg_l / 10.0).ceil() as usize).max(1);
                             for k in 0..=steps {
                                 let t = k as f64 / steps as f64;
@@ -1687,7 +1687,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                         for w in corr.windows(2) {
                             let dx = w[1][0] - w[0][0];
                             let dy = w[1][1] - w[0][1];
-                            let seg_l = dx.hypot(dy);
+                            let seg_l = fmg_worldgen::math::len2(dx, dy);
                             if seg_l < 1.0 {
                                 continue;
                             }
@@ -1703,7 +1703,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                                 {
                                     continue;
                                 }
-                                let rad = (px - ctx.center[0]).hypot(py - ctx.center[1]);
+                                let rad = fmg_worldgen::math::len2(px - ctx.center[0], py - ctx.center[1]);
                                 let mut pa = (py - ctx.center[1]).atan2(px - ctx.center[0]);
                                 if pa < 0.0 {
                                     pa += 2.0 * PI;
@@ -1807,7 +1807,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                     pts.windows(2)
                         .map(|w| {
                             let mid = [(w[0][0] + w[1][0]) * 0.5, (w[0][1] + w[1][1]) * 0.5];
-                            let len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                            let len = fmg_worldgen::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
                             (w[0], w[1], bg.component_at(mid[0], mid[1]), len)
                         })
                         .collect::<Vec<_>>()
@@ -1829,7 +1829,7 @@ fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
                     let bank_len: f64 = non_bridge_segs.iter().filter(|x| x.2 == comp).map(|x| x.3).sum();
                     let has_reg = ctx.incoming_roads.iter().any(|rd| {
                         rd.pts.iter().any(|p| {
-                            (p[0] - ctx.center[0]).hypot(p[1] - ctx.center[1]) <= ctx.base_radius_m * 1.25
+                            fmg_worldgen::math::len2(p[0] - ctx.center[0], p[1] - ctx.center[1]) <= ctx.base_radius_m * 1.25
                                 && bg.component_at(p[0], p[1]) == comp
                         })
                     });

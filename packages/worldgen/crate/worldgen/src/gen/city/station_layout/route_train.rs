@@ -45,7 +45,7 @@ pub fn route_train(
             let mut c = Vec::with_capacity(t.pts.len().max(1));
             c.push(0.0);
             for i in 1..t.pts.len() {
-                c.push(c[i - 1] + f64::hypot(t.pts[i][0] - t.pts[i - 1][0], t.pts[i][1] - t.pts[i - 1][1]));
+                c.push(c[i - 1] + crate::math::len2(t.pts[i][0] - t.pts[i - 1][0], t.pts[i][1] - t.pts[i - 1][1]));
             }
             c
         })
@@ -62,7 +62,7 @@ pub fn route_train(
             let dy = b[1] - a[1];
             let len2 = dx * dx + dy * dy;
             let t = if len2 > 0.0 { f64::max(0.0, f64::min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) } else { 0.0 };
-            let dist = f64::hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
+            let dist = crate::math::len2(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
             if dist < best.1 {
                 best = (cum[ti][i] + t * len2.sqrt(), dist);
             }
@@ -86,7 +86,7 @@ pub fn route_train(
         let len = len_of(ti);
         let a = point_at(ti, f64::max(0.0, f64::min(len, pos - 1.0)));
         let b = point_at(ti, f64::max(0.0, f64::min(len, pos + 1.0)));
-        let lh = f64::hypot(b[0] - a[0], b[1] - a[1]);
+        let lh = crate::math::len2(b[0] - a[0], b[1] - a[1]);
         let l = if crate::truthy(lh) { lh } else { 1.0 };
         [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
     };

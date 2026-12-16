@@ -25,7 +25,7 @@ pub fn edge_key(u: u32, v: u32) -> u64 {
 /// (dx, dy) scaled to unit length (by `hypot`), or [1, 0] when it is all but zero.
 #[inline]
 pub fn unit_vec(dx: f64, dy: f64) -> [f64; 2] {
-    let len = f64::hypot(dx, dy);
+    let len = crate::math::len2(dx, dy);
     if len > 1e-12 {
         [dx / len, dy / len]
     } else {

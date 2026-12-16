@@ -30,7 +30,7 @@ impl SiteBuild<'_> {
             return false;
         }
         if let Some(wr) = wall_r {
-            let r = f64::hypot(px - self.q.center[0], py - self.q.center[1]);
+            let r = crate::math::len2(px - self.q.center[0], py - self.q.center[1]);
             // Keep strictly outside the wall + moat band (±35 m clearance beyond pool radius).
             if (r - wr).abs() < pool_r + 35.0 {
                 return false;
@@ -84,7 +84,7 @@ impl SiteBuild<'_> {
             }
             let sx = (rv.coordinates[0] as f64 - settlement.lon) * self.m_per_deg_lon;
             let sy = (rv.coordinates[1] as f64 - settlement.lat) * self.m_per_deg_lat;
-            if f64::hypot(sx - cx, sy - cy) > base_r * 1.05
+            if crate::math::len2(sx - cx, sy - cy) > base_r * 1.05
                 || self.q.is_in_ocean_or_lake(sx, sy)
                 || !self.q.is_on_allowed_bank(sx, sy)
             {
@@ -104,12 +104,12 @@ impl SiteBuild<'_> {
                 if let Some(wr) = wall_r {
                     target_radii.push(wr + apron_radius_m + 48.0);
                     target_radii.push(wr + apron_radius_m + 90.0);
-                    let src_r = f64::hypot(sx - cx, sy - cy);
+                    let src_r = crate::math::len2(sx - cx, sy - cy);
                     if src_r < wr - 15.0 && wr > apron_radius_m + 115.0 {
                         target_radii.push(wr - apron_radius_m - 52.0);
                     }
                 } else {
-                    let src_r = f64::hypot(sx - cx, sy - cy);
+                    let src_r = crate::math::len2(sx - cx, sy - cy);
                     target_radii.push(src_r + 55.0);
                     target_radii.push((src_r - 55.0).max(75.0));
                 }
@@ -118,7 +118,7 @@ impl SiteBuild<'_> {
                         let a = src_ang + da;
                         let px = cx + a.cos() * tr;
                         let py = cy + a.sin() * tr;
-                        let shift = f64::hypot(px - sx, py - sy);
+                        let shift = crate::math::len2(px - sx, py - sy);
                         if shift <= 200.0
                             && self.is_spring_spot_clear(px, py, pool_radius_m, apron_radius_m, wall_r)
                             && best.is_none_or(|(bd, _)| shift < bd)

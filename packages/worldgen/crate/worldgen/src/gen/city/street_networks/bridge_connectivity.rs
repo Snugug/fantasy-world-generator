@@ -14,7 +14,7 @@ fn is_connectable_street(tier: CityStreetTier) -> bool {
 }
 
 fn segment_stays_dry(ctx: &CitySiteContext, a: Pt, b: Pt) -> bool {
-    let d = f64::hypot(b[0] - a[0], b[1] - a[1]);
+    let d = crate::math::len2(b[0] - a[0], b[1] - a[1]);
     let steps = ((d / 10.0).ceil() as usize).clamp(2, 40);
     for s in 1..steps {
         let t = s as f64 / steps as f64;
@@ -43,7 +43,7 @@ pub(crate) fn nearest_same_bank_street_dist(
             if comp > 0 && ctx.bank_grid().is_some_and(|bg| bg.component_at(v[0], v[1]) != comp) {
                 continue;
             }
-            let d = f64::hypot(v[0] - pt[0], v[1] - pt[1]);
+            let d = crate::math::len2(v[0] - pt[0], v[1] - pt[1]);
             if d < best {
                 best = d;
             }
@@ -59,7 +59,7 @@ pub(crate) fn bank_has_regional_road(ctx: &CitySiteContext, pt: Pt) -> bool {
     let [cx, cy] = ctx.center;
     for road in &ctx.incoming_roads {
         for &p in &road.pts {
-            if f64::hypot(p[0] - cx, p[1] - cy) > reach {
+            if crate::math::len2(p[0] - cx, p[1] - cy) > reach {
                 continue;
             }
             if ctx.is_in_ocean_or_lake(p[0], p[1]) || ctx.is_in_river(p[0], p[1], 0.0) {
@@ -69,7 +69,7 @@ pub(crate) fn bank_has_regional_road(ctx: &CitySiteContext, pt: Pt) -> bool {
                 if ctx.bank_grid().is_some_and(|bg| bg.component_at(p[0], p[1]) == comp) {
                     return true;
                 }
-            } else if f64::hypot(p[0] - pt[0], p[1] - pt[1]) <= 180.0 {
+            } else if crate::math::len2(p[0] - pt[0], p[1] - pt[1]) <= 180.0 {
                 return true;
             }
         }
@@ -102,10 +102,10 @@ pub(crate) fn bank_has_realized_network(
             let on_bank = if comp > 0 {
                 ctx.bank_grid().is_some_and(|bg| bg.component_at(mid[0], mid[1]) == comp)
             } else {
-                f64::hypot(mid[0] - pt[0], mid[1] - pt[1]) <= 260.0
+                crate::math::len2(mid[0] - pt[0], mid[1] - pt[1]) <= 260.0
             };
             if on_bank {
-                total_len += f64::hypot(w[1][0] - w[0][0], w[1][1] - w[0][1]);
+                total_len += crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
                 if total_len >= 30.0 {
                     return true;
                 }
@@ -137,7 +137,7 @@ impl StreetNetworkState {
         for (line_idx, b0, b1, bw) in bridges {
             let dx = b1[0] - b0[0];
             let dy = b1[1] - b0[1];
-            let len = f64::hypot(dx, dy).max(1.0);
+            let len = crate::math::len2(dx, dy).max(1.0);
             let ux = dx / len;
             let uy = dy / len;
             let conn_w = f64::max(self.profile.secondary_width_m, f64::min(self.profile.arterial_width_m, bw * 0.85));
@@ -161,7 +161,7 @@ impl StreetNetworkState {
                         if end_comp > 0 && ctx.bank_grid().is_some_and(|bg| bg.component_at(v[0], v[1]) != end_comp) {
                             continue;
                         }
-                        let d = f64::hypot(v[0] - end_pt[0], v[1] - end_pt[1]);
+                        let d = crate::math::len2(v[0] - end_pt[0], v[1] - end_pt[1]);
                         if d < min_v_dist {
                             min_v_dist = d;
                         }
@@ -191,7 +191,7 @@ impl StreetNetworkState {
                     if ctx.is_in_ocean_or_lake(proj[0], proj[1]) || ctx.is_in_river(proj[0], proj[1], 0.0) {
                         return;
                     }
-                    let d = f64::hypot(proj[0] - end_pt[0], proj[1] - end_pt[1]);
+                    let d = crate::math::len2(proj[0] - end_pt[0], proj[1] - end_pt[1]);
                     if d > 420.0 {
                         return;
                     }
@@ -224,7 +224,7 @@ impl StreetNetworkState {
                 }
 
                 if let Some((_, target)) = best_direct {
-                    let d = f64::hypot(target[0] - end_pt[0], target[1] - end_pt[1]);
+                    let d = crate::math::len2(target[0] - end_pt[0], target[1] - end_pt[1]);
                     if d >= 4.5 {
                         bridge_conns.push((vec![end_pt, target], conn_w));
                     } else {

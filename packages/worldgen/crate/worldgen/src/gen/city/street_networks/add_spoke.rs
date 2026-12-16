@@ -24,7 +24,7 @@ impl StreetNetworkState {
             if env.len() < 3 {
                 outer_ring_r
             } else {
-                let mut samples: Vec<f64> = env.iter().map(|p| f64::hypot(p[0] - cx, p[1] - cy)).collect();
+                let mut samples: Vec<f64> = env.iter().map(|p| crate::math::len2(p[0] - cx, p[1] - cy)).collect();
                 samples.sort_by(|&a, &b| crate::ord(a - b));
                 let p25 = samples.get((samples.len() as f64 * 0.25).floor() as usize).copied().unwrap_or(base_radius_m);
                 let min_env = samples.first().copied().unwrap_or(p25);
@@ -217,7 +217,7 @@ impl StreetNetworkState {
         if !ctx.has_ocean_or_lake_water {
             return false;
         }
-        let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+        let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
         let steps = f64::max(2.0, f64::min(18.0, (len / 28.0).ceil()));
         let mut s = 1.0;
         while s < steps {
@@ -235,7 +235,7 @@ impl StreetNetworkState {
         if !ctx.has_rivers() {
             return false;
         }
-        let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+        let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
         let steps = f64::max(2.0, f64::min(14.0, (len / 32.0).ceil()));
         let mut s = 1.0;
         while s < steps {

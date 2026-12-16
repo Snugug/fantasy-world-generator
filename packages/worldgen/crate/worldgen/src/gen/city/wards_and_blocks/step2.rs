@@ -37,7 +37,7 @@ impl RibbonState<'_, '_, '_> {
             let next = run[(run.len() - 1).min(i + 1)];
             let mut tx = next[0] - prev[0];
             let mut ty = next[1] - prev[1];
-            let t_len = f64::hypot(tx, ty);
+            let t_len = crate::math::len2(tx, ty);
             if t_len < 1e-4 {
                 continue;
             }
@@ -95,7 +95,7 @@ impl RibbonState<'_, '_, '_> {
                 let b = run[i + 1];
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
-                let seg_len = f64::hypot(dx, dy);
+                let seg_len = crate::math::len2(dx, dy);
                 if seg_len < 1e-3 {
                     i += 1;
                     continue;

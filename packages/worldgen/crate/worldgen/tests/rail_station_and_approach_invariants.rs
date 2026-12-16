@@ -40,7 +40,7 @@ fn resample_polyline(pts: &[[f64; 2]], step_m: f64) -> Vec<[f64; 2]> {
     let mut cum = Vec::with_capacity(pts.len());
     cum.push(0.0);
     for w in pts.windows(2) {
-        let d = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        let d = fmg_worldgen::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
         cum.push(cum.last().copied().unwrap_or(0.0) + d);
     }
     let total = *cum.last().unwrap_or(&0.0);
@@ -71,8 +71,8 @@ fn signed_turn_rad(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
     let v1y = b[1] - a[1];
     let v2x = c[0] - b[0];
     let v2y = c[1] - b[1];
-    let l1 = v1x.hypot(v1y);
-    let l2 = v2x.hypot(v2y);
+    let l1 = fmg_worldgen::math::len2(v1x, v1y);
+    let l2 = fmg_worldgen::math::len2(v2x, v2y);
     if l1 < 1e-6 || l2 < 1e-6 {
         return 0.0;
     }
@@ -93,8 +93,8 @@ struct PolylineCurvatureStats {
 fn measure_polyline_curvature(pts: &[[f64; 2]]) -> PolylineCurvatureStats {
     let mut max_vertex_turn_deg = 0.0f64;
     for w in pts.windows(3) {
-        let d1 = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
-        let d2 = (w[2][0] - w[1][0]).hypot(w[2][1] - w[1][1]);
+        let d1 = fmg_worldgen::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
+        let d2 = fmg_worldgen::math::len2(w[2][0] - w[1][0], w[2][1] - w[1][1]);
         if d1 >= 4.0 && d2 >= 4.0 {
             let deg = signed_turn_rad(w[0], w[1], w[2]).abs().to_degrees();
             max_vertex_turn_deg = max_vertex_turn_deg.max(deg);
@@ -112,7 +112,7 @@ fn measure_polyline_curvature(pts: &[[f64; 2]]) -> PolylineCurvatureStats {
         turns.push(t_rad);
         max_30m_turn_deg = max_30m_turn_deg.max(abs_t.to_degrees());
         if abs_t > 1e-4 {
-            let chord = 0.5 * ((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) + (w[2][0] - w[1][0]).hypot(w[2][1] - w[1][1]));
+            let chord = 0.5 * (fmg_worldgen::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]) + fmg_worldgen::math::len2(w[2][0] - w[1][0], w[2][1] - w[1][1]));
             let r = chord / (2.0 * (abs_t * 0.5).sin().max(1e-6));
             min_radius_m = min_radius_m.min(r);
         }
@@ -173,8 +173,8 @@ fn audit_world_rail_stations_and_approaches(state: &WorldState, label: &str) -> 
         let Some(hub) = ctx.transit_hubs.rail_hub_meters else { continue };
         rail_station_count += 1;
 
-        let d_hub_center = (hub[0] - ctx.center[0]).hypot(hub[1] - ctx.center[1]);
-        let d_center_origin = ctx.center[0].hypot(ctx.center[1]);
+        let d_hub_center = fmg_worldgen::math::len2(hub[0] - ctx.center[0], hub[1] - ctx.center[1]);
+        let d_center_origin = fmg_worldgen::math::len2(ctx.center[0], ctx.center[1]);
         let is_through_or_central = matches!(ctx.rail_station_mode, RailStationMode::Through | RailStationMode::Central);
         let max_hub_dist = (ctx.base_radius_m * 0.72).max(260.0);
 
@@ -258,7 +258,7 @@ fn audit_world_rail_stations_and_approaches(state: &WorldState, label: &str) -> 
             let local_pts: Vec<[f64; 2]> = corr
                 .iter()
                 .copied()
-                .filter(|p| (p[0] - hub[0]).hypot(p[1] - hub[1]) <= zone_r)
+                .filter(|p| fmg_worldgen::math::len2(p[0] - hub[0], p[1] - hub[1]) <= zone_r)
                 .collect();
             if local_pts.len() < 3 {
                 continue;

@@ -29,7 +29,7 @@ fn nearest_point_on_seg(px: f64, py: f64, s: &[f64; 4]) -> (Pt, f64) {
     let t = if l2 > 1e-6 { (((px - s[0]) * dx + (py - s[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
     let nx = s[0] + dx * t;
     let ny = s[1] + dy * t;
-    ([nx, ny], f64::hypot(px - nx, py - ny))
+    ([nx, ny], crate::math::len2(px - nx, py - ny))
 }
 
 impl PeriUrbanBelt<'_, '_> {
@@ -85,7 +85,7 @@ impl PeriUrbanBelt<'_, '_> {
     }
 
     fn segment_is_dry_haul(&self, a: Pt, b: Pt) -> bool {
-        let d = f64::hypot(b[0] - a[0], b[1] - a[1]);
+        let d = crate::math::len2(b[0] - a[0], b[1] - a[1]);
         let steps = ((d / 16.0).ceil() as usize).clamp(2, 56);
         for s in 1..steps {
             let t = s as f64 / steps as f64;
@@ -187,7 +187,7 @@ impl PeriUrbanBelt<'_, '_> {
                 // Deduplicate target endpoints so we test roads in different sectors/banks, not 20 points on the same blocked bank.
                 let mut distinct: Vec<(f64, Pt, Pt)> = Vec::new();
                 for cand in fallback_cands {
-                    if !distinct.iter().any(|(_, _, ep)| f64::hypot(ep[0] - cand.2[0], ep[1] - cand.2[1]) < 45.0) {
+                    if !distinct.iter().any(|(_, _, ep)| crate::math::len2(ep[0] - cand.2[0], ep[1] - cand.2[1]) < 45.0) {
                         distinct.push(cand);
                         if distinct.len() >= 12 {
                             break;
@@ -198,7 +198,7 @@ impl PeriUrbanBelt<'_, '_> {
                 'search: for &(_, start_pt, end_pt) in &distinct {
                     let dx = end_pt[0] - start_pt[0];
                     let dy = end_pt[1] - start_pt[1];
-                    let l = f64::hypot(dx, dy).max(1.0);
+                    let l = crate::math::len2(dx, dy).max(1.0);
                     let (nx, ny) = (-dy / l, dx / l);
                     for &off in &[35.0, 80.0, 145.0, 230.0, 340.0, 480.0] {
                         for sgn in [1.0, -1.0] {
@@ -229,8 +229,8 @@ impl PeriUrbanBelt<'_, '_> {
                         while da < -std::f64::consts::PI {
                             da += std::f64::consts::TAU;
                         }
-                        let r0 = f64::hypot(start_pt[0] - cx, start_pt[1] - cy);
-                        let r1 = f64::hypot(end_pt[0] - cx, end_pt[1] - cy);
+                        let r0 = crate::math::len2(start_pt[0] - cx, start_pt[1] - cy);
+                        let r1 = crate::math::len2(end_pt[0] - cx, end_pt[1] - cy);
                         for &r_mult in &[1.0, 1.18, 0.85] {
                             let r_mid = ((r0 + r1) * 0.5 * r_mult).max(self.mean_urban_r + 24.0);
                             let wp1 = [cx + f64::cos(a0 + da * 0.33) * r_mid, cy + f64::sin(a0 + da * 0.33) * r_mid];

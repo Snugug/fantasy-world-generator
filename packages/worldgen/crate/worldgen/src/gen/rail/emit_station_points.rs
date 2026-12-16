@@ -126,7 +126,7 @@ impl Emit<'_, '_> {
                     continue;
                 }
                 let ([ax, ay], [bx, by]) = (xy(a.1), xy(b.1));
-                let c = (ax * bx + ay * by) / f64::max(1e-9, f64::hypot(ax, ay) * f64::hypot(bx, by));
+                let c = (ax * bx + ay * by) / f64::max(1e-9, crate::math::len2(ax, ay) * crate::math::len2(bx, by));
                 if c < best_cos {
                     best_cos = c;
                     best = Some([ax, ay, bx, by]);
@@ -141,7 +141,7 @@ impl Emit<'_, '_> {
         let t = f64::max(0.0, f64::min(1.0, -(ax * dx + ay * dy) / (dx * dx + dy * dy)));
         let (mut px, mut py) = (ax + t * dx, ay + t * dy);
         let town_r = f64::max(160.0, (((f64::max(500.0, st.population) / 3_200.0) * 1_000_000.0) / PI).sqrt());
-        let off = f64::hypot(px, py);
+        let off = crate::math::len2(px, py);
         let max_off = f64::min(STATION_OFF_CENTRE_SHARE * town_r, 680.0);
         if off < 1.0 {
             return None;

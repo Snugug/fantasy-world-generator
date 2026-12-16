@@ -23,7 +23,7 @@ fn pick_open_cell(
     max_y: f64,
 ) -> usize {
     let base_ang = f64::atan2(dy, dx);
-    let rad = f64::hypot(dx, dy);
+    let rad = crate::math::len2(dx, dy);
     let clearance_at = |cell: usize| -> f64 {
         let cx = ctx.cell_x[cell] as f64;
         let cy = ctx.cell_y[cell] as f64;
@@ -36,7 +36,7 @@ fn pick_open_cell(
                 continue;
             }
             let op = &ctx.plates[pi];
-            let dc = f64::hypot(cx - op.cx, cy - op.cy) - (if k.is_three { 0.16 } else { 0.20 });
+            let dc = crate::math::len2(cx - op.cx, cy - op.cy) - (if k.is_three { 0.16 } else { 0.20 });
             if dc < min_d {
                 min_d = dc;
             }
@@ -219,7 +219,7 @@ pub fn tectonic_topology_sculpt_free_hill_strait_block(
                 }
                 let x = ctx.cell_x[c] as f64;
                 let y = ctx.cell_y[c] as f64;
-                let d = f64::hypot(x - bx, y - by);
+                let d = crate::math::len2(x - bx, y - by);
                 let warp = 0.024 * ctx.detail_noise.fbm(x * 7.2 + bif * 5.1 + ci * 3.3, y * 7.2 - bif * 4.7, 2);
                 if d + warp < bay_rad {
                     let cut = smoothstep(bay_rad, bay_rad * 0.12, d + warp);
@@ -246,8 +246,8 @@ pub fn tectonic_topology_sculpt_free_hill_strait_block(
             }
             let x = ctx.cell_x[c] as f64;
             let y = ctx.cell_y[c] as f64;
-            let d1 = f64::hypot(x - p1x, y - p1y);
-            let d2 = f64::hypot(x - p2x, y - p2y);
+            let d1 = crate::math::len2(x - p1x, y - p1y);
+            let d2 = crate::math::len2(x - p2x, y - p2y);
             let dome = f64::max(f64::exp(-(d1 * d1) / (p_rad * p_rad)), 0.92 * f64::exp(-(d2 * d2) / (p_rad * p_rad)));
             let ridge_mod = 0.70 + 0.50 * ctx.detail_noise.fbm(x * 6.2 + ci * 3.7, y * 6.2 - ci * 4.1, 3);
             let interior_mask = smoothstep(17.0, 26.0, b);

@@ -32,7 +32,7 @@ impl<'m> HeightmapGenerator<'m> {
                 for attempt in 0..60 {
                     let c_a = *self.rng.pick(&land_in_box);
                     let c_b = *self.rng.pick(&land_in_box);
-                    let dist = f64::hypot(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
+                    let dist = crate::math::len2(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
                     if dist >= min_span_frac && dist <= max_span_frac {
                         start = c_a as i64;
                         end = c_b as i64;
@@ -50,7 +50,7 @@ impl<'m> HeightmapGenerator<'m> {
             for _ in 0..45 {
                 let c_a = self.pick_cell_in_range(range_x, range_y);
                 let c_b = self.pick_cell_in_range(range_x, range_y);
-                let dist = f64::hypot(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
+                let dist = crate::math::len2(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
                 start = c_a as i64;
                 end = c_b as i64;
                 if dist >= min_span_frac && dist <= max_span_frac {

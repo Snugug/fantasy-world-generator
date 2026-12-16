@@ -89,7 +89,7 @@ impl StreetNetworkState {
                     let u = f64::max(0.0, f64::min(1.0, ((hub_pt[0] - a[0]) * sdx + (hub_pt[1] - a[1]) * sdy) / l2));
                     let jx = a[0] + u * sdx;
                     let jy = a[1] + u * sdy;
-                    let d = f64::hypot(jx - hub_pt[0], jy - hub_pt[1]);
+                    let d = crate::math::len2(jx - hub_pt[0], jy - hub_pt[1]);
                     if d < raw_min_dist {
                         raw_min_dist = d;
                     }
@@ -144,14 +144,14 @@ impl StreetNetworkState {
                 // Skip closed loops (perimeter/inner rings)
                 let first = pts[0];
                 let last = pts[pts.len() - 1];
-                if f64::hypot(first[0] - last[0], first[1] - last[1]) < 14.0 {
+                if crate::math::len2(first[0] - last[0], first[1] - last[1]) < 14.0 {
                     continue;
                 }
                 let endpoints = [(first, pts[1]), (last, pts[pts.len() - 2])];
                 for (ep, prev) in endpoints {
                     let edx = ep[0] - prev[0];
                     let edy = ep[1] - prev[1];
-                    let e_len = f64::hypot(edx, edy);
+                    let e_len = crate::math::len2(edx, edy);
                     if e_len < 6.0 {
                         continue;
                     }
@@ -164,7 +164,7 @@ impl StreetNetworkState {
                         continue;
                     }
                     let lat = (vx * -uy + vy * ux).abs();
-                    let dist_ep = f64::hypot(vx, vy);
+                    let dist_ep = crate::math::len2(vx, vy);
                     // Near-axis forward continuation: lateral offset small relative to road spacing & forward run
                     if lat > f64::max(58.0, dist_ep * 0.28) || fwd < lat * 0.85 {
                         continue;
@@ -193,7 +193,7 @@ impl StreetNetworkState {
                 if best_join.as_ref().is_none_or(|bj| be.score <= bj.score + 85.0) {
                     let vx = hub_pt[0] - be.ep[0];
                     let vy = hub_pt[1] - be.ep[1];
-                    let dist = f64::hypot(vx, vy);
+                    let dist = crate::math::len2(vx, vy);
                     let ux = vx / dist;
                     let uy = vy / dist;
                     // Overlap 2m back along the continued road's own centerline (collinear, never crossing out)
@@ -229,7 +229,7 @@ impl StreetNetworkState {
         // Fallback when no dry arterial exists yet (e.g., purely radial fallback)
         let dx = hub_pt[0] - self.cx;
         let dy = hub_pt[1] - self.cy;
-        let dist = f64::hypot(dx, dy);
+        let dist = crate::math::len2(dx, dy);
         if dist < f64::max(20.0, edge_offset_m + 8.0) {
             return false;
         }
@@ -252,7 +252,7 @@ impl StreetNetworkState {
         if !segment_near_station(station, a[0], a[1], b[0], b[1], r) {
             return false;
         }
-        let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+        let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
         let steps = f64::max(1.0, (len / 3.0).ceil());
         let n = steps as usize;
         for k in 0..=n {

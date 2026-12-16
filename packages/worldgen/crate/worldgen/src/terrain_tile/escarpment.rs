@@ -66,7 +66,7 @@ fn build_record(
     let u_cliff = (2.0 * cliff_half_len_m) / span_m;
     let lip_curve_m = (cliff_half_len_m * 0.22).min(16.0);
     let lat_half_w = (wf.width_meters * 1.65).clamp(MIN_LAT_HALF_W_M, MAX_LAT_HALF_W_M);
-    let pad_m = long_env_m.hypot(lat_half_w);
+    let pad_m = crate::math::len2(long_env_m, lat_half_w);
     let pad_lat = pad_m / m_per_deg_lat;
     let pad_lon = pad_m / m_per_deg_lon;
 
@@ -172,7 +172,7 @@ pub fn build_world_escarpments(
                 if j == idx || other.river_id != wf.river_id {
                     continue;
                 }
-                let dist_m = ((other.lon - wf.lon) * m_per_deg_lon).hypot((other.lat - wf.lat) * m_per_deg_lat);
+                let dist_m = crate::math::len2((other.lon - wf.lon) * m_per_deg_lon, (other.lat - wf.lat) * m_per_deg_lat);
                 if dist_m * 0.48 < max_long {
                     max_long = dist_m * 0.48;
                 }

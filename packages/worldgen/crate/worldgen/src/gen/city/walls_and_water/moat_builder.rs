@@ -29,22 +29,22 @@ fn sweep_moat_arc_polygon(arc: &[Pt], moat_w: f64, cx: f64, cy: f64) -> Option<V
         if i > 0 {
             let dx = p_cur[0] - p_prev[0];
             let dy = p_cur[1] - p_prev[1];
-            let l = f64::hypot(dx, dy).max(1e-4);
+            let l = crate::math::len2(dx, dy).max(1e-4);
             nx += -dy / l;
             ny += dx / l;
         }
         if i + 1 < n {
             let dx = p_next[0] - p_cur[0];
             let dy = p_next[1] - p_cur[1];
-            let l = f64::hypot(dx, dy).max(1e-4);
+            let l = crate::math::len2(dx, dy).max(1e-4);
             nx += -dy / l;
             ny += dx / l;
         }
-        let nl = f64::hypot(nx, ny);
+        let nl = crate::math::len2(nx, ny);
         if nl < 1e-4 {
             let rx = p_cur[0] - cx;
             let ry = p_cur[1] - cy;
-            let rl = f64::hypot(rx, ry).max(1.0);
+            let rl = crate::math::len2(rx, ry).max(1.0);
             nx = rx / rl;
             ny = ry / rl;
         } else {
@@ -77,10 +77,10 @@ fn offset_wall_centerline(ring: &[Pt], offset_m: f64, closed: bool, cx: f64, cy:
         let p_next = if i + 1 == n { if closed { ring[0] } else { ring[n - 1] } } else { ring[i + 1] };
         let e1x = p_cur[0] - p_prev[0];
         let e1y = p_cur[1] - p_prev[1];
-        let l1 = f64::hypot(e1x, e1y);
+        let l1 = crate::math::len2(e1x, e1y);
         let e2x = p_next[0] - p_cur[0];
         let e2y = p_next[1] - p_cur[1];
-        let l2 = f64::hypot(e2x, e2y);
+        let l2 = crate::math::len2(e2x, e2y);
         let mut nx = 0.0;
         let mut ny = 0.0;
         if l1 > 1e-4 {
@@ -91,11 +91,11 @@ fn offset_wall_centerline(ring: &[Pt], offset_m: f64, closed: bool, cx: f64, cy:
             nx += -e2y / l2;
             ny += e2x / l2;
         }
-        let nl = f64::hypot(nx, ny);
+        let nl = crate::math::len2(nx, ny);
         if nl < 1e-4 {
             let rx = p_cur[0] - cx;
             let ry = p_cur[1] - cy;
-            let rl = f64::hypot(rx, ry).max(1.0);
+            let rl = crate::math::len2(rx, ry).max(1.0);
             nx = rx / rl;
             ny = ry / rl;
         } else {
@@ -157,7 +157,7 @@ pub(crate) fn emit_river_integrated_moat(
             for vi in 0..vc {
                 let rx = (rv.coordinates[vi * 2] as f64 - part.settlement.lon) * m_per_deg_lon;
                 let ry = (rv.coordinates[vi * 2 + 1] as f64 - part.settlement.lat) * m_per_deg_lat;
-                let d = f64::hypot(rx - part.cx, ry - part.cy);
+                let d = crate::math::len2(rx - part.cx, ry - part.cy);
                 if d <= max_d && nearby_river_pt.is_none_or(|(bd, _)| d < bd) {
                     nearby_river_pt = Some((d, [rx, ry]));
                 }
@@ -189,7 +189,7 @@ pub(crate) fn emit_river_integrated_moat(
     for w in centerline.windows(2) {
         let a = w[0];
         let b = w[1];
-        let seg_len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+        let seg_len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
         let steps = ((seg_len / 14.0).ceil() as usize).clamp(1, 32);
         for s in 0..=steps {
             let t = s as f64 / steps as f64;
@@ -208,7 +208,7 @@ pub(crate) fn emit_river_integrated_moat(
                     }
                 }
                 if let Some(&prev) = cur.last() {
-                    let step_d = f64::hypot(px - prev[0], py - prev[1]);
+                    let step_d = crate::math::len2(px - prev[0], py - prev[1]);
                     if step_d >= 2.0 {
                         arc_len += step_d;
                         cur.push([px, py]);
@@ -220,7 +220,7 @@ pub(crate) fn emit_river_integrated_moat(
                 // Entering river water: extend arc endpoint flush into river water before flushing!
                 if in_river && !cur.is_empty() {
                     if let Some(&prev) = cur.last() {
-                        let step_d = f64::hypot(px - prev[0], py - prev[1]);
+                        let step_d = crate::math::len2(px - prev[0], py - prev[1]);
                         arc_len += step_d;
                         cur.push([px, py]);
                     }
@@ -246,7 +246,7 @@ pub(crate) fn emit_river_integrated_moat(
         if let Some(poly) = sweep_moat_arc_polygon(arc, moat_w, part.cx, part.cy) {
             if let Some((_, r_pt)) = nearby_river_pt {
                 for &pt in &poly {
-                    let d = f64::hypot(pt[0] - r_pt[0], pt[1] - r_pt[1]);
+                    let d = crate::math::len2(pt[0] - r_pt[0], pt[1] - r_pt[1]);
                     if closest_moat_pt.is_none_or(|(bd, _)| d < bd) {
                         closest_moat_pt = Some((d, pt));
                     }

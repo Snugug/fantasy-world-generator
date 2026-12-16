@@ -16,7 +16,7 @@ impl CutLineState<'_, '_> {
         if on_station_footprint(station, b[0], b[1], 0.5, true) {
             return false;
         }
-        let n = f64::max(1.0, (f64::hypot(b[0] - a[0], b[1] - a[1]) / 3.0).ceil());
+        let n = f64::max(1.0, (crate::math::len2(b[0] - a[0], b[1] - a[1]) / 3.0).ceil());
         let mut k = 1.0;
         while k < n {
             let x = a[0] + ((b[0] - a[0]) * k) / n;
@@ -53,7 +53,7 @@ impl CutLineState<'_, '_> {
                 let l2 = dx * dx + dy * dy;
                 let t = if l2 > 1e-9 { f64::max(0.0, f64::min(1.0, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2)) } else { 0.0 };
                 let q: Pt = [a[0] + dx * t, a[1] + dy * t];
-                let d = f64::hypot(q[0] - e[0], q[1] - e[1]);
+                let d = crate::math::len2(q[0] - e[0], q[1] - e[1]);
                 if d <= max_d {
                     candidates.push((d, q));
                 }
@@ -88,7 +88,7 @@ impl CutLineState<'_, '_> {
         for i in 0..pts.len().saturating_sub(1) {
             let a = pts[i];
             let b = pts[i + 1];
-            let seg_len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+            let seg_len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
             let mut best = f64::INFINITY;
             let mut best_pt: Option<Pt> = None;
             for &l in self.targets.iter().chain(self.links.iter()) {
@@ -116,7 +116,7 @@ impl CutLineState<'_, '_> {
                         if on_station_footprint(Some(self.station), h[0], h[1], line_pad, true) {
                             continue;
                         }
-                        let t = f64::hypot(h[0] - a[0], h[1] - a[1]);
+                        let t = crate::math::len2(h[0] - a[0], h[1] - a[1]);
                         if walked + t > 3.0 && t < best {
                             best = t;
                             best_pt = Some(h);
@@ -129,7 +129,7 @@ impl CutLineState<'_, '_> {
                     let mut rest: Vec<Pt> = Vec::with_capacity(pts.len() - i);
                     rest.push(bp);
                     rest.extend_from_slice(&pts[i + 1..]);
-                    if rest.len() > 2 && f64::hypot(rest[1][0] - bp[0], rest[1][1] - bp[1]) < 1e-6 {
+                    if rest.len() > 2 && crate::math::len2(rest[1][0] - bp[0], rest[1][1] - bp[1]) < 1e-6 {
                         rest.remove(1);
                     }
                     if !at_start {
@@ -172,7 +172,7 @@ impl CutLineState<'_, '_> {
         }
         if self.approach_joined {
             let approach = self.approach.unwrap();
-            if f64::hypot(approach[0] - e[0], approach[1] - e[1]) <= block_m && self.clear_way(e, approach, pad) {
+            if crate::math::len2(approach[0] - e[0], approach[1] - e[1]) <= block_m && self.clear_way(e, approach, pad) {
                 return Some(Join::Link(approach));
             }
         }
@@ -221,7 +221,7 @@ impl CutLineState<'_, '_> {
     /// `yardWay`.
     pub(crate) fn yard_way(&self, a: Pt, b: Pt, half: f64, across_main: bool) -> bool {
         let station = self.station;
-        let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+        let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
         if len < 1e-9 {
             return false;
         }
@@ -236,7 +236,7 @@ impl CutLineState<'_, '_> {
                 if !across_main {
                     return false;
                 }
-                let tl = f64::hypot(q[0] - p[0], q[1] - p[1]);
+                let tl = crate::math::len2(q[0] - p[0], q[1] - p[1]);
                 let sin = ((b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0])).abs() / (len * f64::max(tl, 1e-9));
                 if sin < f64::sin(self.net.min_crossing_angle_rad) {
                     return false;
@@ -297,7 +297,7 @@ impl CutLineState<'_, '_> {
             let pad = line.width_m * 0.5 + 1.5;
             let e0 = line.pts[0];
             let e1 = line.pts[line.pts.len() - 1];
-            if f64::hypot(e0[0] - e1[0], e0[1] - e1[1]) < 4.0 {
+            if crate::math::len2(e0[0] - e1[0], e0[1] - e1[1]) < 4.0 {
                 continue; // closed loop
             }
             let c0 = on_station_footprint(Some(station), e0[0], e0[1], pad + 10.0, true);
@@ -390,7 +390,7 @@ impl CutLineState<'_, '_> {
                         Some(Join::Link(q)) => {
                             let e = self.end_of(pc.line, at_start);
                             // Run a metre into the street joined, so a short link is kept.
-                            let d = f64::hypot(q[0] - e[0], q[1] - e[1]);
+                            let d = crate::math::len2(q[0] - e[0], q[1] - e[1]);
                             let over: Pt = if d > 1e-6 { [q[0] + ((q[0] - e[0]) / d) * 1.0, q[1] + ((q[1] - e[1]) / d) * 1.0] } else { q };
                             let (tier, width_m) = (self.lines[pc.line].tier, self.lines[pc.line].width_m);
                             let id = self.lines.len();

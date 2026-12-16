@@ -24,7 +24,7 @@ fn turn_deg_geo(a: Point2D, b: Point2D, c: Point2D) -> f64 {
     let cos_lat = lon_scale(b[1]);
     let (v1x, v1y) = ((b[0] - a[0]) * cos_lat, b[1] - a[1]);
     let (v2x, v2y) = ((c[0] - b[0]) * cos_lat, c[1] - b[1]);
-    let (l1, l2) = (v1x.hypot(v1y), v2x.hypot(v2y));
+    let (l1, l2) = (crate::math::len2(v1x, v1y), crate::math::len2(v2x, v2y));
     if l1 < 1e-9 || l2 < 1e-9 {
         return 0.0;
     }

@@ -45,7 +45,7 @@ impl SiteBuild<'_> {
                 sub.push([b[0], b[1]]);
                 continue;
             }
-            let len = f64::hypot(b[0] - a[0], b[1] - a[1]);
+            let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
             let steps = f64::max(1.0, f64::min(36.0, (len / max_step).ceil()));
             let mut s = 1.0;
             while s <= steps {
@@ -58,7 +58,7 @@ impl SiteBuild<'_> {
             if let Some([hx, hy]) = self.rail_hub_meters {
                 let deflect_r = rail_deflect_radius_m;
                 for p in sub.iter_mut() {
-                    let r = f64::hypot(p[0], p[1]);
+                    let r = crate::math::len2(p[0], p[1]);
                     if r < deflect_r {
                         let w = 0.5 * (1.0 + f64::cos((PI * r) / deflect_r));
                         p[0] += w * hx;
@@ -130,7 +130,7 @@ impl SiteBuild<'_> {
                 if !self.q.is_dry(px, py, margin_m) || !self.is_inside_dry(px, py) {
                     continue;
                 }
-                if self.used_hub_positions.iter().any(|u| f64::hypot(u[0] - px, u[1] - py) < min_clearance_m) {
+                if self.used_hub_positions.iter().any(|u| crate::math::len2(u[0] - px, u[1] - py) < min_clearance_m) {
                     continue;
                 }
                 if !self.is_clear_of_major_corridors(px, py, 88.0) {
@@ -152,7 +152,7 @@ impl SiteBuild<'_> {
                 if !self.q.is_dry(px, py, f64::max(14.0, margin_m * 0.65)) || !self.is_inside_dry(px, py) {
                     continue;
                 }
-                if self.used_hub_positions.iter().any(|u| f64::hypot(u[0] - px, u[1] - py) < min_clearance_m * 0.8) {
+                if self.used_hub_positions.iter().any(|u| crate::math::len2(u[0] - px, u[1] - py) < min_clearance_m * 0.8) {
                     continue;
                 }
                 return [px, py];
@@ -199,7 +199,7 @@ impl SiteBuild<'_> {
                         cy: rail_node[1],
                         sx,
                         sy,
-                        bell_r: f64::max(self.rail_deflect_radius_m, 2.5 * f64::hypot(sx, sy)),
+                        bell_r: f64::max(self.rail_deflect_radius_m, 2.5 * crate::math::len2(sx, sy)),
                         hx: rail_hub[0],
                         hy: rail_hub[1],
                         ux: f64::cos(axis_to_a),
@@ -247,7 +247,7 @@ impl SiteBuild<'_> {
             );
             self.skyport_hub_meters = Some(hub);
             self.skyport_deflect_radius_m =
-                f64::min(9_200.0, f64::max(self.base_radius_m * 1.25, f64::hypot(hub[0], hub[1]) * 2.45));
+                f64::min(9_200.0, f64::max(self.base_radius_m * 1.25, crate::math::len2(hub[0], hub[1]) * 2.45));
             self.used_hub_positions.push(hub);
         }
     }

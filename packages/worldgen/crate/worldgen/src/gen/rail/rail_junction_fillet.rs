@@ -16,7 +16,7 @@ const MAX_KINK_DEG: f64 = 42.0;
 fn unit_vec_m(a: Point2D, b: Point2D, m_per_deg: f64) -> Option<([f64; 2], f64)> {
     let dx = (b[0] - a[0]) * m_per_deg * lon_scale(a[1]);
     let dy = (b[1] - a[1]) * m_per_deg;
-    let len = dx.hypot(dy);
+    let len = crate::math::len2(dx, dy);
     if len < 1e-4 {
         None
     } else {
@@ -49,7 +49,7 @@ fn compute_junction_trunk_axes(
             if align >= 0.906 {
                 let tx = vin[0] + vout[0];
                 let ty = vin[1] + vout[1];
-                let tl = tx.hypot(ty);
+                let tl = crate::math::len2(tx, ty);
                 if tl > 1e-6 && best_axis.get(&q).is_none_or(|(ba, _)| align > *ba) {
                     best_axis.insert(q, (align, [tx / tl, ty / tl]));
                 }
@@ -71,14 +71,14 @@ fn build_tangent_turnout_arc(
     let m_lon = m_per_deg * lon_scale(p0[1]);
     let ex = (p_end[0] - p0[0]) * m_lon;
     let ey = (p_end[1] - p0[1]) * m_per_deg;
-    let chord = ex.hypot(ey).max(1.0);
+    let chord = crate::math::len2(ex, ey).max(1.0);
     let blade_m = (chord * 0.20).clamp(12.0, 18.0);
     let bx = t_start[0] * blade_m;
     let by = t_start[1] * blade_m;
     let p_blade = round_f32([p0[0] + bx / m_lon, p0[1] + by / m_per_deg]);
     let rem_x = ex - bx;
     let rem_y = ey - by;
-    let rem_chord = rem_x.hypot(rem_y).max(1.0);
+    let rem_chord = crate::math::len2(rem_x, rem_y).max(1.0);
     let m0 = [t_start[0] * rem_chord, t_start[1] * rem_chord];
     let m1 = [t_end[0] * rem_chord, t_end[1] * rem_chord];
     let steps = ((rem_chord / 14.0).ceil() as usize).clamp(4, 12);

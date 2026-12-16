@@ -87,7 +87,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         let mut best_edge_dist = f64::INFINITY;
         for &oc in &adj_oceans {
             let Some(edge) = get_shared_voronoi_edge(mesh, mouth_cell, oc) else { continue };
-            let d = f64::hypot(edge.midpoint[0] - mouth_lon, edge.midpoint[1] - mouth_lat);
+            let d = crate::math::len2(edge.midpoint[0] - mouth_lon, edge.midpoint[1] - mouth_lat);
             if d < best_edge_dist {
                 best_edge_dist = d;
                 best_mouth_oc = oc;
@@ -106,7 +106,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
             for vi in scan_start..vc {
                 let vx = c(vi * 2);
                 let vy = c(vi * 2 + 1);
-                let d_mouth = ((vx - mouth_lon) * m_lon_r).hypot((vy - mouth_lat) * m_lat_r);
+                let d_mouth = crate::math::len2((vx - mouth_lon) * m_lon_r, (vy - mouth_lat) * m_lat_r);
                 if d_mouth <= 3500.0 && is_point_in_drawn_ocean(state, [vx, vy], best_mouth_oc) {
                     first_ocean = Some(vi);
                     break;
@@ -124,7 +124,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
                         let mut best_d = f64::INFINITY;
                         for &oc in &cadj {
                             if let Some(edge) = get_shared_voronoi_edge(mesh, cand_mc, oc) {
-                                let d = f64::hypot(edge.midpoint[0] - c(fo * 2), edge.midpoint[1] - c(fo * 2 + 1));
+                                let d = crate::math::len2(edge.midpoint[0] - c(fo * 2), edge.midpoint[1] - c(fo * 2 + 1));
                                 if d < best_d {
                                     best_d = d;
                                     cand_oc = oc;
@@ -157,7 +157,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         let cos_lat = f64::max(0.15, f64::cos(end_lat * DEG_TO_RAD));
         let t_dx = (c(tan_end * 2) - c(tan_start * 2)) * cos_lat;
         let t_dy = c(tan_end * 2 + 1) - c(tan_start * 2 + 1);
-        let t_len = f64::hypot(t_dx, t_dy);
+        let t_len = crate::math::len2(t_dx, t_dy);
         if t_len < 1e-9 {
             return None;
         }

@@ -94,7 +94,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
             let nb = mesh.cell_neighbor_ids[i] as usize;
             if filled[nb] < h_c && get_shared_voronoi_edge(mesh, c, nb).is_some() {
                 let drop = h_c - filled[nb];
-                let d = f64::max(1e-5, f64::hypot(mesh.cell_lon[nb] as f64 - lon_c, mesh.cell_lat[nb] as f64 - lat_c));
+                let d = f64::max(1e-5, crate::math::len2(mesh.cell_lon[nb] as f64 - lon_c, mesh.cell_lat[nb] as f64 - lat_c));
                 let slope = drop / d;
                 if slope > best_slope {
                     best_slope = slope;

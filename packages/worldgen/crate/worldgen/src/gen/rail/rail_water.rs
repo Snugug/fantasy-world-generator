@@ -223,7 +223,7 @@ impl Waters<'_> {
         let m_lon = m_per_deg * lon_scale(p[1]);
         let dx = (next[0] - prev[0]) * m_lon;
         let dy = (next[1] - prev[1]) * m_per_deg;
-        let dl = dx.hypot(dy).max(1e-6);
+        let dl = crate::math::len2(dx, dy).max(1e-6);
         let (nx, ny) = (-dy / dl, dx / dl);
         let offset = |ex: f64, ey: f64| round_f32([p[0] + ex / m_lon, p[1] + ey / m_per_deg]);
         for &rv_m in &[12.0, 2.0] {

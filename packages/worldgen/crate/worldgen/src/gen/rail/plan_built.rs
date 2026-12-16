@@ -225,7 +225,7 @@ impl<'a> Plan<'a> {
                 continue; // the line turns back here: not run through
             }
             let (ax, ay) = (d1[0] - d2[0], d1[1] - d2[1]);
-            let l = f64::hypot(ax, ay);
+            let l = crate::math::len2(ax, ay);
             if l > 0.0 {
                 through_axis.insert(st, [ax / l, ay / l]);
             }

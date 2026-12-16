@@ -38,7 +38,7 @@ fn tangent(r: &Route, s: &Settlement) -> [f64; 2] {
         let i = if fwd { k } else { n - 1 - k };
         let dx = (cf(2 * i) - cf(2 * i0)) * cos;
         let dy = cf(2 * i + 1) - cf(2 * i0 + 1);
-        let len = f64::hypot(dx, dy);
+        let len = crate::math::len2(dx, dy);
         if len > 1e-9 {
             return [dx / len, dy / len];
         }
@@ -52,7 +52,7 @@ fn route_km(r: &Route, r_km: f64) -> f64 {
     let mut m = 0.0;
     for k in (0..c.len().saturating_sub(3)).step_by(2) {
         let cos = f64::cos((c[k + 1] as f64 * PI) / 180.0);
-        m += f64::hypot((c[k + 2] as f64 - c[k] as f64) * cos, c[k + 3] as f64 - c[k + 1] as f64) * (PI / 180.0) * r_km;
+        m += crate::math::len2((c[k + 2] as f64 - c[k] as f64) * cos, c[k + 3] as f64 - c[k + 1] as f64) * (PI / 180.0) * r_km;
     }
     m
 }

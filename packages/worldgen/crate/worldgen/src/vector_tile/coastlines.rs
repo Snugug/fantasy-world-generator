@@ -126,7 +126,7 @@ fn clip_coastline_mouths(raw: Vec<StaticLineRaw>, rivers: &[River], planet_radiu
         let mid_lon = (lx + rx) * 0.5;
         let mid_lat = (ly + ry) * 0.5;
         let m_per_deg_lon = m_per_deg_lat * (mid_lat * std::f64::consts::PI / 180.0).cos().max(0.15);
-        let half_span = ((rx - lx) * m_per_deg_lon).hypot((ry - ly) * m_per_deg_lat) * 0.5;
+        let half_span = crate::math::len2((rx - lx) * m_per_deg_lon, (ry - ly) * m_per_deg_lat) * 0.5;
         let is_lake = mouth_wid >= 1;
         if half_span < if is_lake { 1.0 } else { 8.0 } {
             return;

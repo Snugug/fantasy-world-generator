@@ -46,7 +46,7 @@ impl SiteBuild<'_> {
             if !check(sx, sy, margin) {
                 return false;
             }
-            if check_plaza && f64::hypot(sx - center[0], sy - center[1]) < plaza_clear_r {
+            if check_plaza && crate::math::len2(sx - center[0], sy - center[1]) < plaza_clear_r {
                 return false;
             }
             if lateral_m > 0.0 && s >= -span_neg * 0.65 && s <= span_pos * 0.65 {
@@ -66,7 +66,7 @@ impl SiteBuild<'_> {
                 if extra <= 80.0 && !check(sx, sy, margin * 0.5) {
                     return false;
                 }
-                if check_plaza && f64::hypot(sx - center[0], sy - center[1]) < plaza_clear_r {
+                if check_plaza && crate::math::len2(sx - center[0], sy - center[1]) < plaza_clear_r {
                     return false;
                 }
             }
@@ -77,7 +77,7 @@ impl SiteBuild<'_> {
                 if extra <= 80.0 && !check(sx, sy, margin * 0.5) {
                     return false;
                 }
-                if check_plaza && f64::hypot(sx - center[0], sy - center[1]) < plaza_clear_r {
+                if check_plaza && crate::math::len2(sx - center[0], sy - center[1]) < plaza_clear_r {
                     return false;
                 }
             }
@@ -91,13 +91,13 @@ impl SiteBuild<'_> {
             for &extra in far_extras {
                 if span_neg > 80.0 {
                     let s = -(span_neg + extra);
-                    if f64::hypot(px + ux * s - center[0], py + uy * s - center[1]) < plaza_clear_r {
+                    if crate::math::len2(px + ux * s - center[0], py + uy * s - center[1]) < plaza_clear_r {
                         return false;
                     }
                 }
                 if span_pos > 80.0 {
                     let s = span_pos + extra;
-                    if f64::hypot(px + ux * s - center[0], py + uy * s - center[1]) < plaza_clear_r {
+                    if crate::math::len2(px + ux * s - center[0], py + uy * s - center[1]) < plaza_clear_r {
                         return false;
                     }
                 }

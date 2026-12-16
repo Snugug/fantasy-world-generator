@@ -130,7 +130,7 @@ fn convex_poly_perimeter(poly: &[Pt]) -> f64 {
     for i in 0..n {
         let a = poly[i];
         let b = poly[(i + 1) % n];
-        p += f64::hypot(b[0] - a[0], b[1] - a[1]);
+        p += crate::math::len2(b[0] - a[0], b[1] - a[1]);
     }
     p
 }
@@ -243,7 +243,7 @@ pub fn build_organic_voronoi_cells(seeds: &[VoronoiParcelSeed], bounds: [f64; 4]
             match pts.last() {
                 None => pts.push([p[0], p[1]]),
                 Some(last) => {
-                    if f64::hypot(p[0] - last[0], p[1] - last[1]) > 0.5 {
+                    if crate::math::len2(p[0] - last[0], p[1] - last[1]) > 0.5 {
                         pts.push([p[0], p[1]]);
                     }
                 }

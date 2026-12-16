@@ -248,7 +248,7 @@ pub fn build_volcano_relief_spec(
             depression_depth_meters = rim_height_meters * h_range(seed, id, 14, 0.44, 0.58);
             curve_amp = h_range(seed, id, 15, -1.6, 1.6) * km_to_canon;
             vent_count = h_range(seed, id, 16, 3.0, 6.0).floor() as u32;
-            outer_radius = f64::hypot(base_radius, base_radius * aspect + curve_amp.abs()) * 1.04;
+            outer_radius = crate::math::len2(base_radius, base_radius * aspect + curve_amp.abs()) * 1.04;
         }
     }
 
