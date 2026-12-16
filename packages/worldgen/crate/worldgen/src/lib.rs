@@ -11,6 +11,8 @@ pub mod pipeline;
 pub mod polygon_fill;
 pub mod summaries;
 pub mod terrain_tile;
+pub mod tile_clip;
+pub mod tile_lines;
 pub mod vector_tile;
 
 /// Orders by the sign of a comparator result (`a - b` style): negative is less, positive is

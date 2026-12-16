@@ -1,6 +1,6 @@
-//! Voronoi topological edge extraction, ocean-shoreline vertex expansion, lake fill ownership,
-//! and deterministic Chaikin interior chain smoothing for Rust/WASM vector tile compilation.
-//! Mirrors `packages/tiles/src/world-geojson/{build-voronoi-topology,chaikin-helpers,lake-fill-owner}.ts`.
+//! The Voronoi edges between cells (with ocean shoreline vertices expanded), which region fills
+//! each lake cell, and deterministic Chaikin smoothing of the chains between regions: what the
+//! biome and polity layers are traced from.
 
 use crate::core::{GeoBounds, WorldState};
 use rustc_hash::FxHashMap;

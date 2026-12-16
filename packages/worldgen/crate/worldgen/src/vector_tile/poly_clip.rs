@@ -5,12 +5,11 @@ use super::voronoi_topo::Pt;
 use crate::core::geo::lon_lat_to_mercator_normalized;
 use super::tri_grid::TriangleGrid;
 use crate::polygon_fill::fill_triangles;
+use crate::tile_clip::{ClipBox, Placement, TileFrame};
 use rayon::prelude::*;
 
-pub const VT_EXTENT: f64 = 4096.0;
-pub const VT_BUFFER: f64 = 128.0;
-pub const VT_CLIP_MIN: f64 = -VT_BUFFER;
-pub const VT_CLIP_MAX: f64 = VT_EXTENT + VT_BUFFER;
+/// What the static layers keep of each tile: the tile and 128 units around it.
+pub const VECTOR_CLIP: ClipBox = ClipBox::with_buffer(128.0);
 
 pub struct StaticPolyRaw {
     pub fid: f32,
@@ -72,56 +71,6 @@ pub fn pre_triangulate_static_polys(raws: &[StaticPolyRaw]) -> StaticPolyLayer {
     StaticPolyLayer { tris, owner, attrs, grid }
 }
 
-#[inline]
-fn clip_half_plane_2d(src: &[[f64; 2]; 8], src_n: usize, dst: &mut [[f64; 2]; 8], axis: usize, limit: f64, is_min: bool) -> usize {
-    if src_n < 3 {
-        return 0;
-    }
-    let mut out_n = 0usize;
-    let mut p = src[src_n - 1];
-    let mut prev_in = if is_min { p[axis] >= limit } else { p[axis] <= limit };
-    for &c in &src[..src_n] {
-        let curr_in = if is_min { c[axis] >= limit } else { c[axis] <= limit };
-        if curr_in != prev_in {
-            let denom = c[axis] - p[axis];
-            let t = (limit - p[axis]) / if denom != 0.0 { denom } else { 1e-12 };
-            dst[out_n] = [
-                if axis == 0 { limit } else { p[0] + (c[0] - p[0]) * t },
-                if axis == 1 { limit } else { p[1] + (c[1] - p[1]) * t },
-            ];
-            out_n += 1;
-        }
-        if curr_in {
-            dst[out_n] = c;
-            out_n += 1;
-        }
-        p = c;
-        prev_in = curr_in;
-    }
-    out_n
-}
-
-#[inline]
-fn clip_tri_2d(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, out: &mut [[f64; 2]; 8]) -> usize {
-    let mut buf_b = [[0.0_f64; 2]; 8];
-    out[0] = [x0, y0];
-    out[1] = [x1, y1];
-    out[2] = [x2, y2];
-    let n = clip_half_plane_2d(out, 3, &mut buf_b, 0, VT_CLIP_MIN, true);
-    if n < 3 {
-        return 0;
-    }
-    let n = clip_half_plane_2d(&buf_b, n, out, 0, VT_CLIP_MAX, false);
-    if n < 3 {
-        return 0;
-    }
-    let n = clip_half_plane_2d(out, n, &mut buf_b, 1, VT_CLIP_MIN, true);
-    if n < 3 {
-        return 0;
-    }
-    clip_half_plane_2d(&buf_b, n, out, 1, VT_CLIP_MAX, false)
-}
-
 #[derive(Default)]
 pub struct PolyGpuAcc {
     pub verts: Vec<f32>,
@@ -176,28 +125,21 @@ impl PolyGpuAcc {
 
 /// The triangles of `layer` inside tile `(z, x, y)` (with its buffer), in tile units, clipped to it.
 pub fn clip_static_polys_for_tile(layer: &StaticPolyLayer, z: u32, x: u32, y: u32) -> PolyGpuAcc {
-    let scale = (1u64 << z.min(30)) as f64;
-    let (tx, ty) = (x as f64, y as f64);
-    let lo = [(tx + VT_CLIP_MIN / VT_EXTENT) / scale, (ty + VT_CLIP_MIN / VT_EXTENT) / scale];
-    let hi = [(tx + VT_CLIP_MAX / VT_EXTENT) / scale, (ty + VT_CLIP_MAX / VT_EXTENT) / scale];
-    let to_tile = |p: [f64; 2]| [(p[0] * scale - tx) * VT_EXTENT, (p[1] * scale - ty) * VT_EXTENT];
+    let frame = TileFrame::new(z, x, y);
+    let [lo, hi] = frame.normalized(VECTOR_CLIP);
     let mut acc = PolyGpuAcc::default();
     let mut clipped = [[0.0_f64; 2]; 8];
     layer.grid.for_each_near(lo, hi, |t| {
-        let tri = layer.tris[t].map(to_tile);
+        let tri = layer.tris[t].map(|p| frame.to_tile(p));
         let attrs = layer.attrs[layer.owner[t] as usize];
-        let (min_x, max_x) = (tri[0][0].min(tri[1][0]).min(tri[2][0]), tri[0][0].max(tri[1][0]).max(tri[2][0]));
-        let (min_y, max_y) = (tri[0][1].min(tri[1][1]).min(tri[2][1]), tri[0][1].max(tri[1][1]).max(tri[2][1]));
-        if max_x < VT_CLIP_MIN || min_x > VT_CLIP_MAX || max_y < VT_CLIP_MIN || min_y > VT_CLIP_MAX {
-            return;
-        }
-        if min_x >= VT_CLIP_MIN && max_x <= VT_CLIP_MAX && min_y >= VT_CLIP_MIN && max_y <= VT_CLIP_MAX {
-            acc.push_tri(tri, attrs);
-        } else {
-            let [[x0, y0], [x1, y1], [x2, y2]] = tri;
-            let n = clip_tri_2d(x0, y0, x1, y1, x2, y2, &mut clipped);
-            if n >= 3 {
-                acc.push_fan(&clipped, n, attrs);
+        match VECTOR_CLIP.place(&tri) {
+            Placement::Outside => {}
+            Placement::Inside => acc.push_tri(tri, attrs),
+            Placement::Crossing => {
+                let n = VECTOR_CLIP.triangle(tri, &mut clipped);
+                if n >= 3 {
+                    acc.push_fan(&clipped, n, attrs);
+                }
             }
         }
     });
