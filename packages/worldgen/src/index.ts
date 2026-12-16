@@ -267,9 +267,11 @@ export function synthesizeRuralSiteGeometry(state: WorldState, site: RuralSite):
   return decodeJsb(handleOf(state).synthesize_rural_site_geometry(index)) as RealizedRuralSiteGeometry;
 }
 
-const EMPTY_U32 = new Uint32Array(0);
-
-/** Fast flat-arena 2D polygon triangulation (`earcut`) running in Rust/WASM. */
-export function earcutWasm(coords: Float64Array, holeIndices?: Uint32Array): Uint32Array {
-  return getWasm().earcut_2d(coords, holeIndices ?? EMPTY_U32);
+/**
+ * Fill triangles of many polygons in one WASM call. `coords` holds every point as `x, y`; ring `r`
+ * ends (exclusive) at point `ringEnds[r]` and polygon `k` at ring `polygonEnds[k]`; a polygon's first
+ * ring is its outline and the rest its holes. Returns triangles as indices into the points.
+ */
+export function fillPolygonsWasm(coords: Float64Array, ringEnds: Uint32Array, polygonEnds: Uint32Array): Uint32Array {
+  return getWasm().fill_polygons(coords, ringEnds, polygonEnds);
 }

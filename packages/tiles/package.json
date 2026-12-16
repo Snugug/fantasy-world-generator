@@ -17,8 +17,6 @@
   "dependencies": {
     "@fantasy-maps/core": "workspace:*",
     "@mapbox/tiny-sdf": "^2.0.6",
-    "d3-delaunay": "^6.0.4",
-    "earcut": "^3.0.1",
     "geojson-vt": "^4.0.2",
     "kdbush": "^4.0.2",
     "potpack": "^2.0.0",
@@ -26,7 +24,6 @@
   },
   "devDependencies": {
     "@fantasy-maps/worldgen": "workspace:*",
-    "@types/d3-delaunay": "^6.0.4",
     "@types/geojson": "^7946.0.15"
   }
 }

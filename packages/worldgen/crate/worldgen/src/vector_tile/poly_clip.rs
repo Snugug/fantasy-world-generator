@@ -1,9 +1,9 @@
-//! Parallel world-space Mercator pre-triangulation (`earcut_2d`) and per-tile Sutherland-Hodgman
-//! convex triangle clipping for static polygon layers (`map-ocean`, `landmass`, `lakes`, `biomes`, `polities`).
+//! The static polygon layers (`map-ocean`, `landmass`, `lakes`, `biomes`, `polities`): each polygon
+//! is triangulated once in normalized Mercator, and each tile clips those triangles to its box.
 
 use super::voronoi_topo::Pt;
 use crate::core::geo::lon_lat_to_mercator_normalized;
-use crate::earcut::earcut_2d;
+use crate::polygon_fill::fill_triangles;
 use rayon::prelude::*;
 
 pub const VT_EXTENT: f64 = 4096.0;
@@ -32,62 +32,45 @@ pub struct PreTriStaticPoly {
     pub tris: Vec<f64>,
 }
 
-fn pre_triangulate_one(raw: &StaticPolyRaw) -> Option<PreTriStaticPoly> {
-    if raw.rings.is_empty() {
-        return None;
-    }
-    let total_pts: usize = raw.rings.iter().map(Vec::len).sum();
-    let mut flat = Vec::with_capacity(total_pts * 2);
-    let mut holes: Vec<u32> = Vec::with_capacity(raw.rings.len().saturating_sub(1));
-    let mut min_nx = f64::INFINITY;
-    let mut min_ny = f64::INFINITY;
-    let mut max_nx = f64::NEG_INFINITY;
-    let mut max_ny = f64::NEG_INFINITY;
+/// A polygon's rings in normalized Mercator, as `fill_triangles` takes them, and the outer ring's
+/// box `[min_x, min_y, max_x, max_y]`.
+struct ProjectedRings {
+    pts: Vec<[f64; 2]>,
+    ring_starts: Vec<usize>,
+    bbox: [f64; 4],
+}
 
+/// `raw`'s rings in normalized Mercator; `None` without a ring of three points.
+fn project_rings(raw: &StaticPolyRaw) -> Option<ProjectedRings> {
+    let total_pts: usize = raw.rings.iter().map(Vec::len).sum();
+    let mut pts: Vec<[f64; 2]> = Vec::with_capacity(total_pts);
+    let mut ring_starts = Vec::with_capacity(raw.rings.len().saturating_sub(1));
+    let mut bbox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
     for (ri, ring) in raw.rings.iter().enumerate() {
-        let mut n = ring.len();
-        if n > 3 && (ring[0][0] - ring[n - 1][0]).abs() <= 1e-12 && (ring[0][1] - ring[n - 1][1]).abs() <= 1e-12 {
-            n -= 1;
-        }
-        if n < 3 {
+        if ring.len() < 3 {
             continue;
         }
-        if ri > 0 && !flat.is_empty() {
-            holes.push((flat.len() >> 1) as u32);
+        if !pts.is_empty() {
+            ring_starts.push(pts.len());
         }
-        for pt in &ring[..n] {
-            let [nx, ny] = lon_lat_to_mercator_normalized(pt[0], pt[1]);
-            flat.push(nx);
-            flat.push(ny);
+        for pt in ring {
+            let p = lon_lat_to_mercator_normalized(pt[0], pt[1]);
             if ri == 0 {
-                min_nx = min_nx.min(nx);
-                min_ny = min_ny.min(ny);
-                max_nx = max_nx.max(nx);
-                max_ny = max_ny.max(ny);
+                bbox = [bbox[0].min(p[0]), bbox[1].min(p[1]), bbox[2].max(p[0]), bbox[3].max(p[1])];
             }
+            pts.push(p);
         }
     }
-    if flat.len() < 6 || !min_nx.is_finite() {
-        return None;
-    }
-    let idx = earcut_2d(&flat, &holes);
-    if idx.is_empty() {
-        return None;
-    }
-    let mut tris = Vec::with_capacity(idx.len() * 2);
-    let mut k = 0usize;
-    while k + 2 < idx.len() {
-        let i0 = idx[k] as usize * 2;
-        let i1 = idx[k + 1] as usize * 2;
-        let i2 = idx[k + 2] as usize * 2;
-        let (ax, ay) = (flat[i0], flat[i0 + 1]);
-        let (bx, by) = (flat[i1], flat[i1 + 1]);
-        let (cx, cy) = (flat[i2], flat[i2 + 1]);
-        if ((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)).abs() > 1e-22 {
-            tris.extend_from_slice(&[ax, ay, bx, by, cx, cy]);
-        }
-        k += 3;
-    }
+    (pts.len() >= 3 && bbox[0].is_finite()).then_some(ProjectedRings { pts, ring_starts, bbox })
+}
+
+fn pre_triangulate_one(raw: &StaticPolyRaw) -> Option<PreTriStaticPoly> {
+    let ProjectedRings { pts, ring_starts, bbox: [min_nx, min_ny, max_nx, max_ny] } = project_rings(raw)?;
+    let tris: Vec<f64> = fill_triangles(&pts, &ring_starts)
+        .into_iter()
+        .flat_map(|t| t.map(|i| pts[i as usize]))
+        .flatten()
+        .collect();
     if tris.is_empty() {
         return None;
     }

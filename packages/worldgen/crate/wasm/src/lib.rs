@@ -160,8 +160,8 @@ impl WorldHandle {
     }
 }
 
-/// Fast zero-GC 2D polygon triangulation (`earcut`) in WASM.
+/// Fill triangles of many polygons in one call (see `fmg_worldgen::polygon_fill::fill_polygons`).
 #[wasm_bindgen]
-pub fn earcut_2d(coords: &[f64], hole_indices: &[u32]) -> Vec<u32> {
-    fmg_worldgen::earcut::earcut_2d(coords, hole_indices)
+pub fn fill_polygons(coords: &[f64], ring_ends: &[u32], polygon_ends: &[u32]) -> Vec<u32> {
+    fmg_worldgen::polygon_fill::fill_polygons(coords, ring_ends, polygon_ends)
 }

@@ -1,9 +1,10 @@
-//! Resident Rust/Rayon static vector tile compiler for the 8 static map layers:
+//! The 8 static map layers of every tile:
 //! - Polygons (5): `map-ocean`, `landmass`, `lakes`, `biomes`, `polities`
 //! - Lines (3): `coastlines`, `borders`, `map-frame`
 //!
-//! Builds the Voronoi topology, smoothed region graphs and mouth-clipped coastlines once per world,
-//! then clips, triangulates and extrudes them per tile.
+//! Once per world it traces the biome and polity regions, the coastlines (opened at river mouths)
+//! and the frame, and triangulates the polygons; per tile it clips those triangles and lines to the
+//! tile and extrudes the lines.
 
 mod coastlines;
 mod flat_clip_ring;

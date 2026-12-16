@@ -1,5 +1,5 @@
 //! Anti-papercut performance regression ratchet for 32k worldgen, terrain tile rasterization,
-//! `earcut_2d`, and core spatial indices.
+//! river water fill triangles, and core spatial indices.
 //!
 //! Why two orthogonal ratchets (not just one loose wall-clock timeout):
 //! 1. **Deterministic heap allocation ratchets (`CountingAlloc`)**: 0% machine noise across CPUs
@@ -15,7 +15,7 @@ mod perf_ratchet;
 use std::hint::black_box;
 
 use fmg_worldgen::core::{create_prng, GeoBounds, LandmassTemplate, WorldGenerationOverrides, WorldState};
-use fmg_worldgen::earcut::earcut_2d;
+use fmg_worldgen::polygon_fill::fill_triangles;
 use fmg_worldgen::gen::biomes::generate_biomes;
 use fmg_worldgen::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use fmg_worldgen::gen::hydrology::ring_spatial::YStripRing;
@@ -55,7 +55,7 @@ const BASELINES: &[StageBaseline] = &[
     StageBaseline { name: "routes-economies", allocs: 1_750_000, bytes: 820_000_000, units: 115.00 },
     StageBaseline { name: "terrain-cache-init", allocs: 9_214, bytes: 7_622_960, units: 1.50 },
     StageBaseline { name: "terrain-tiles-4x", allocs: 6_937, bytes: 13_415_808, units: 0.85 },
-    StageBaseline { name: "earcut-rivers", allocs: 359, bytes: 11_830_464, units: 5.80 },
+    StageBaseline { name: "fill-rivers", allocs: 359, bytes: 11_830_464, units: 5.80 },
     StageBaseline { name: "nearest-cell-10k", allocs: 0, bytes: 0, units: 0.85 },
     StageBaseline { name: "ystrip-50k", allocs: 0, bytes: 0, units: 0.45 },
 ];
@@ -69,7 +69,7 @@ fn seed_2026_32k_anti_papercut_ratchet() {
     let ref_before = calibrate_ref_secs();
     let (state, mut samples) = measure_worldgen();
     samples.extend(measure_terrain_tiles(&state));
-    samples.push(measure_earcut_rivers(&state));
+    samples.push(measure_fill_rivers(&state));
     samples.extend(measure_spatial_queries(&state));
     let ref_after = calibrate_ref_secs();
     let ref_secs = 0.5 * (ref_before + ref_after);
@@ -129,9 +129,9 @@ fn measure_terrain_tiles(state: &WorldState) -> [StageSample; 2] {
 }
 
 /// Flat river polygon inputs (outer ring, then island holes) and their expected areas, built
-/// beforehand so `earcut-rivers` measures pure `earcut_2d` work.
-fn river_earcut_inputs(state: &WorldState) -> Vec<(Vec<f64>, Vec<u32>, f64)> {
-    let mut river_inputs: Vec<(Vec<f64>, Vec<u32>, f64)> = Vec::new();
+/// beforehand so `fill-rivers` measures only the triangulation.
+fn river_fill_inputs(state: &WorldState) -> Vec<(Vec<f64>, Vec<usize>, f64)> {
+    let mut river_inputs: Vec<(Vec<f64>, Vec<usize>, f64)> = Vec::new();
     for r in &state.rivers {
         let Some(ref polys) = r.water_polygons else { continue };
         for p in polys {
@@ -148,7 +148,7 @@ fn river_earcut_inputs(state: &WorldState) -> Vec<(Vec<f64>, Vec<u32>, f64)> {
                 if n < 3 {
                     continue;
                 }
-                holes.push((flat.len() >> 1) as u32);
+                holes.push(flat.len() >> 1);
                 let h_flat: Vec<f64> = isl[..n * 2].iter().map(|&v| v as f64).collect();
                 flat.extend_from_slice(&h_flat);
                 expected_area -= ring_area_f64(&h_flat);
@@ -159,13 +159,13 @@ fn river_earcut_inputs(state: &WorldState) -> Vec<(Vec<f64>, Vec<u32>, f64)> {
     river_inputs
 }
 
-fn measure_earcut_rivers(state: &WorldState) -> StageSample {
-    let river_inputs = river_earcut_inputs(state);
-    let ((total_tris, max_rel_area_err), s_earcut) = measure("earcut-rivers", || {
+fn measure_fill_rivers(state: &WorldState) -> StageSample {
+    let river_inputs = river_fill_inputs(state);
+    let ((total_tris, max_rel_area_err), s_fill) = measure("fill-rivers", || {
         let mut tris_total = 0usize;
         let mut max_err = 0.0_f64;
         for (flat, holes, expected) in &river_inputs {
-            let idx = earcut_2d(flat, holes);
+            let idx = fill_triangles(flat.as_chunks::<2>().0, holes).into_flattened();
             tris_total += idx.len() / 3;
             let got = tris_area_f64(flat, &idx);
             let rel = (got - *expected).abs() / expected.abs().max(1e-12);
@@ -176,8 +176,8 @@ fn measure_earcut_rivers(state: &WorldState) -> StageSample {
         (tris_total, max_err)
     });
     assert!(total_tris > 100_000, "unexpectedly low river triangle count: {total_tris}");
-    assert!(max_rel_area_err < 1e-4, "earcut river area drift: {max_rel_area_err:.3e}");
-    s_earcut
+    assert!(max_rel_area_err < 1e-4, "river fill area drift: {max_rel_area_err:.3e}");
+    s_fill
 }
 
 fn random_points(rng: &mut impl FnMut() -> f64, b: &GeoBounds, n: usize) -> Vec<(f64, f64)> {

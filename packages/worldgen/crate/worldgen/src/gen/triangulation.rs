@@ -100,12 +100,43 @@ fn exact_sum_sign(products: [(f64, f64); 6]) -> f64 {
 }
 
 /// Whether `d` lies strictly inside the circumcircle of the counter-clockwise triangle `abc`.
-pub(super) fn in_circle(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+pub(crate) fn in_circle(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     let (ax, ay) = (a[0] - d[0], a[1] - d[1]);
     let (bx, by) = (b[0] - d[0], b[1] - d[1]);
     let (cx, cy) = (c[0] - d[0], c[1] - d[1]);
     let (ad, bd, cd) = (ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy);
     ax * (by * cd - bd * cy) - ay * (bx * cd - bd * cx) + ad * (bx * cy - by * cx) > 0.0
+}
+
+/// Sets half-edges `a` and `b` (unless [`NONE`]) as each other's twins.
+pub(crate) fn link(halfedges: &mut [u32], a: usize, b: u32) {
+    halfedges[a] = b;
+    if b != NONE {
+        halfedges[b as usize] = a as u32;
+    }
+}
+
+/// The corners of the two triangles across half-edge `a` (which has a twin): `[p0, pr, pl, p1]`,
+/// where `a` runs `pr → pl`, `p0` is the corner of `a`'s triangle opposite it and `p1` the corner of
+/// the twin's triangle.
+pub(crate) fn quad(triangles: &[u32], halfedges: &[u32], a: usize) -> [u32; 4] {
+    let b = halfedges[a] as usize;
+    [triangles[next(next(a))], triangles[a], triangles[next(a)], triangles[next(next(b))]]
+}
+
+/// Replaces the edge between half-edge `a` and its twin `b` with the other diagonal `p0`–`p1` (see
+/// [`quad`]): `a`'s triangle becomes `p1 pl p0` and `b`'s becomes `p0 pr p1`, with half-edge
+/// `next(next(a))` and `next(next(b))` the new diagonal's two sides.
+pub(crate) fn flip(triangles: &mut [u32], halfedges: &mut [u32], a: usize) {
+    let b = halfedges[a] as usize;
+    let (ar, bl) = (next(next(a)), next(next(b)));
+    let (p0, p1) = (triangles[ar], triangles[bl]);
+    triangles[a] = p1;
+    triangles[b] = p0;
+    let (hbl, har) = (halfedges[bl], halfedges[ar]);
+    link(halfedges, a, hbl);
+    link(halfedges, b, har);
+    link(halfedges, ar, bl as u32);
 }
 
 /// Squared circumradius of `abc` (infinite when collinear).

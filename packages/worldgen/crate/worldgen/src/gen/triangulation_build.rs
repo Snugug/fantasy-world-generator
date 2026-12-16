@@ -1,6 +1,6 @@
 //! Sweep-hull construction of a [`Triangulation`].
 
-use super::triangulation::{in_circle, orient, seed_triangle, Triangulation, NONE};
+use super::triangulation::{flip, in_circle, link, next, orient, quad, seed_triangle, Triangulation, NONE};
 
 /// Flips allowed per legalisation; a safety stop for cocircular input, where rounding in the
 /// circumcircle test could otherwise flip an edge back and forth.
@@ -147,10 +147,7 @@ fn collinear(pts: &[[f64; 2]]) -> Triangulation {
 
 impl Builder<'_> {
     fn link(&mut self, a: usize, b: u32) {
-        self.halfedges[a] = b;
-        if b != NONE {
-            self.halfedges[b as usize] = a as u32;
-        }
+        link(&mut self.halfedges, a, b);
     }
 
     /// Adds triangle `i0 i1 i2` whose half-edges' twins are `a`, `b`, `c`; returns its first half-edge.
@@ -174,29 +171,21 @@ impl Builder<'_> {
                 continue;
             }
             let b = b as usize;
-            let (a0, b0) = (a - a % 3, b - b % 3);
-            let (al, ar) = (a0 + (a + 1) % 3, a0 + (a + 2) % 3);
-            let (br, bl) = (b0 + (b + 1) % 3, b0 + (b + 2) % 3);
-            let t = &self.triangles;
-            let (p0, pr, pl, p1) = (t[ar], t[a], t[al], t[bl]);
+            let [p0, pr, pl, p1] = quad(&self.triangles, &self.halfedges, a);
             let pt = |i: u32| self.pts[i as usize];
             if flips >= FLIP_BUDGET || !in_circle(pt(p0), pt(pr), pt(pl), pt(p1)) {
                 continue;
             }
             flips += 1;
-            // Replace edge pr-pl with p0-p1: triangle a becomes p1 pl p0, triangle b becomes p0 pr p1.
-            self.triangles[a] = p1;
-            self.triangles[b] = p0;
-            let (hbl, har) = (self.halfedges[bl], self.halfedges[ar]);
-            if hbl == NONE && self.hull_tri[p1 as usize] == bl as u32 {
+            // A hull edge moving to the other triangle keeps its hull entry.
+            let (ar, bl, br) = (next(next(a)), next(next(b)), next(b));
+            if self.halfedges[bl] == NONE && self.hull_tri[p1 as usize] == bl as u32 {
                 self.hull_tri[p1 as usize] = a as u32;
             }
-            if har == NONE && self.hull_tri[p0 as usize] == ar as u32 {
+            if self.halfedges[ar] == NONE && self.hull_tri[p0 as usize] == ar as u32 {
                 self.hull_tri[p0 as usize] = b as u32;
             }
-            self.link(a, hbl);
-            self.link(b, har);
-            self.link(ar, bl as u32);
+            flip(&mut self.triangles, &mut self.halfedges, a);
             self.stack.push(br);
             self.stack.push(a);
         }

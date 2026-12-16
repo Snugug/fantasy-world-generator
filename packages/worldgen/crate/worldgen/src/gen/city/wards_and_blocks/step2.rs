@@ -85,7 +85,7 @@ impl RibbonState<'_, '_, '_> {
             *self.ground_id += 1;
         }
 
-        // Organic trackside hedgerow/tree clusters along the cleared embankment edges (capped for fast tile earcut)
+        // Organic trackside hedgerow/tree clusters along the cleared embankment edges (capped to keep tile polygon fills fast)
         if self.lush_vegetation && self.rail_tree_count < MAX_RAIL_TREES {
             let mut accum = 24.0;
             let mut side_step: u32 = 0;
