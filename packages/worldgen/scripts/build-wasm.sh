@@ -18,11 +18,15 @@ while [ "$#" -gt 0 ]; do
 done
 
 lock="${FMG_BUILD_LOCK:-$HOME/.cache/fmg-worldgen/cargo.lock}"
+# CI pins the nightly (FMG_NIGHTLY=nightly-YYYY-MM-DD) and lets cargo fetch crates (FMG_CARGO_ONLINE=1).
+nightly="${FMG_NIGHTLY:-nightly}"
+net=--offline
+if [ "${FMG_CARGO_ONLINE:-}" = 1 ]; then net=--locked; fi
 mkdir -p "$(dirname "$lock")"
 
 if [ "$only" = "both" ] || [ "$only" = "st" ]; then
   RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128,+bulk-memory,+nontrapping-fptoint,+sign-ext" \
-    flock "$lock" cargo build --profile "$profile" --offline --quiet --manifest-path "$crate/Cargo.toml" \
+    flock "$lock" cargo build --profile "$profile" "$net" --quiet --manifest-path "$crate/Cargo.toml" \
       -p fmg-wasm --target wasm32-unknown-unknown
   wasm-bindgen --target web --out-dir "$here/../wasm" \
     "$crate/target/wasm32-unknown-unknown/$profile/fmg_wasm.wasm"
@@ -31,7 +35,7 @@ fi
 
 if [ "$only" = "both" ] || [ "$only" = "mt" ]; then
   RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+atomics,+bulk-memory,+mutable-globals,+simd128,+nontrapping-fptoint,+sign-ext -C link-arg=--shared-memory -C link-arg=--import-memory -C link-arg=--export-memory -C link-arg=--max-memory=1073741824 -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base" \
-    flock "$lock" cargo +nightly build --profile "$profile" --offline --quiet --manifest-path "$crate/Cargo.toml" \
+    flock "$lock" cargo "+$nightly" build --profile "$profile" "$net" --quiet --manifest-path "$crate/Cargo.toml" \
       --target-dir "$crate/target-mt" -p fmg-wasm --features parallel --target wasm32-unknown-unknown \
       -Z build-std=panic_abort,std
   rm -rf "$here/../wasm-mt/snippets"

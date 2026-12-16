@@ -2,7 +2,7 @@
 
 A deterministic procedural fantasy world generator and WebGL2 cartography studio built with TypeScript, WebGL2, Web Workers, and Svelte 5.
 
-**Live app:** <https://snugug.github.io/fantasy-world-generator/>
+**Live app:** <https://fantasy-world-builder-910ce.web.app/>
 
 ## Features
 

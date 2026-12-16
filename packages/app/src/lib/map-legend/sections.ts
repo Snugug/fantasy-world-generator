@@ -16,6 +16,7 @@ import {
   uniformOf,
 } from './legend-sample.js';
 import type { MapLegendArgs } from './map-legend-args.js';
+import { naturalFormationSections, ruralSiteEntries, seismicEntries } from './marker-entries.js';
 import { isLivingCulture } from '@fantasy-maps/core';
 
 /** Part of `mapLegend`: `road`, `sections`, `travel`, `borderEntries`, `livingLanguages`, `livingCultures` and what goes with them. */
@@ -169,53 +170,7 @@ export function mapLegendSections(args: MapLegendArgs) {
         },
       ],
     },
-    ...((): LegendSection[] => {
-      const naturalEntries: LegendEntry[] = [];
-      if (style.layers.some((l) => l.id === 'natural-landmarks' && l.visible !== false)) {
-        naturalEntries.push(
-          {
-            id: 'natural-peak',
-            label: 'Mountain peak',
-            description: 'Major alpine summit.',
-            sample: { kind: 'marker', shape: 'natural-peak' },
-          },
-          {
-            id: 'natural-forest',
-            label: 'Forest',
-            description: 'Named woodland tract.',
-            sample: { kind: 'marker', shape: 'natural-forest' },
-          },
-          {
-            id: 'natural-lake',
-            label: 'Lake',
-            description: 'Named inland lake or loch.',
-            sample: { kind: 'marker', shape: 'natural-lake' },
-          },
-        );
-      }
-      if (
-        options.hasTectonics &&
-        style.layers.some((l) => l.id === 'volcanoes' && l.visible !== false)
-      ) {
-        naturalEntries.push(
-          {
-            id: 'volcano-active',
-            label: 'Active volcano',
-            description: 'Active subduction-arc, island-arc, rift, or mantle-hotspot peak.',
-            sample: { kind: 'marker', shape: 'volcano-active' },
-          },
-          {
-            id: 'volcano-dormant',
-            label: 'Dormant volcano',
-            description: 'Quiescent or aging volcanic cone along a tectonic belt or hotspot trail.',
-            sample: { kind: 'marker', shape: 'volcano-dormant' },
-          },
-        );
-      }
-      return naturalEntries.length > 0
-        ? [{ id: 'natural-formations', title: 'Natural formations', entries: naturalEntries }]
-        : [];
-    })(),
+    ...naturalFormationSections(style, options),
     {
       id: 'biomes',
       title: 'Biomes',
@@ -277,43 +232,8 @@ export function mapLegendSections(args: MapLegendArgs) {
     });
   }
   if (options.hasTectonics) {
-    const showSeismic = style.layers.some((l) => l.id === 'seismic-zones' && l.visible !== false);
-    const geoEntries: LegendEntry[] = [];
-    if (showSeismic) {
-      geoEntries.push(
-        {
-          id: 'seismic-moderate',
-          label: 'Moderate seismic zone',
-          description: 'Rift flanks, mid-ocean ridges, and outer deformation belts.',
-          sample: { kind: 'swatch', color: '#e6a83a' },
-        },
-        {
-          id: 'seismic-high',
-          label: 'High seismic zone',
-          description: 'Active transform faults, collision ranges, and volcanic arcs.',
-          sample: { kind: 'swatch', color: '#df5b26' },
-        },
-        {
-          id: 'seismic-severe',
-          label: 'Severe seismic zone',
-          description: 'Megathrust subduction trenches and major plate collision sutures.',
-          sample: { kind: 'swatch', color: '#b31b2c' },
-        },
-        {
-          id: 'fault-line',
-          label: 'Active plate boundary',
-          description: 'Primary subduction, collision, transform, or rift fault zone.',
-          sample: { kind: 'line', pattern: 'dashed', color: '#a81f29', widthPx: 1.8, dash: [6, 4] },
-        },
-      );
-    }
-    if (geoEntries.length > 0) {
-      sections.push({
-        id: 'geology',
-        title: 'Geology & Hazards',
-        entries: geoEntries,
-      });
-    }
+    const geoEntries = seismicEntries(style);
+    if (geoEntries.length > 0) sections.push({ id: 'geology', title: 'Geology & Hazards', entries: geoEntries });
   }
   const showEconomyLegend = style.layers.some(
     (l) =>
@@ -321,51 +241,6 @@ export function mapLegendSections(args: MapLegendArgs) {
       l.visible !== false,
   );
   return { sections, showEconomyLegend };
-}
-
-/** The countryside site markers, each listed only while the map layer that draws it is shown. */
-function ruralSiteEntries(style: MapLegendArgs['style']): LegendEntry[] {
-  const shown = (id: string) => style.layers.some((l) => l.id === id && l.visible !== false);
-  const entries: LegendEntry[] = [];
-  if (shown('rural-sites')) {
-    entries.push(
-      {
-        id: 'rural-site-agriculture',
-        label: 'Farmstead',
-        description: 'Arable estate, grain farm, or wetland terrace complex.',
-        sample: { kind: 'marker', shape: 'rural-agriculture' },
-      },
-      {
-        id: 'rural-site-orchard',
-        label: 'Orchard or timber camp',
-        description: 'Vineyard, grove estate, charcoal works, or logging camp.',
-        sample: { kind: 'marker', shape: 'rural-orchard' },
-      },
-      {
-        id: 'rural-site-livestock',
-        label: 'Ranch or pasture',
-        description: 'Sheep farm, dairy farm, horse ranch, or cattle range.',
-        sample: { kind: 'marker', shape: 'rural-livestock' },
-      },
-    );
-  }
-  if (shown('mines-quarries')) {
-    entries.push({
-      id: 'rural-site-mining',
-      label: 'Mine, quarry, or saltworks',
-      description: 'Ore workings, gemstone mine, quarry, or evaporation pans.',
-      sample: { kind: 'marker', shape: 'rural-mining' },
-    });
-  }
-  if (shown('rural-sites')) {
-    entries.push({
-      id: 'rural-site-industry',
-      label: 'Rural industry',
-      description: 'Watermill, windmill, smelter, kiln, winery, or tannery.',
-      sample: { kind: 'marker', shape: 'rural-industry' },
-    });
-  }
-  return entries;
 }
 
 export type MapLegendSections = ReturnType<typeof mapLegendSections>;
