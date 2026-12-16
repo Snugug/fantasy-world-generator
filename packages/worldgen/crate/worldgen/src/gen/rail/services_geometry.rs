@@ -1,21 +1,16 @@
-//! Port of packages/generator/src/rail/services-geometry.ts.
-//!
-//! The direction a stretch leaves a station in, and its length.
+//! The direction a stretch leaves a station in, and the turn between two such directions.
 
+use crate::math::{clamp_acos, dot};
 use std::f64::consts::PI;
 
-/// `coords[i]` as JS reads it (`undefined` -> NaN past either end).
+/// `coords[i]` as f64, NaN past either end.
 #[inline]
 fn at_or_nan(coords: &[f32], i: i64) -> f64 {
-    if i < 0 {
-        return f64::NAN;
-    }
-    coords.get(i as usize).map_or(f64::NAN, |&v| v as f64)
+    usize::try_from(i).ok().and_then(|i| coords.get(i)).map_or(f64::NAN, |&v| v as f64)
 }
 
 /// Unit direction (east, north) in which the drawn track leaves the station at (lon, lat), `km` out.
 pub fn leaving_direction(coords: &[f32], lon: f64, lat: f64, km: f64) -> [f64; 2] {
-    // `coords.length / 2`: coordinate arrays hold whole points.
     let n = (coords.len() / 2) as i64;
     let d0 = f64::powf(at_or_nan(coords, 0) - lon, 2.0) + f64::powf(at_or_nan(coords, 1) - lat, 2.0);
     let d1 = f64::powf(at_or_nan(coords, 2 * n - 2) - lon, 2.0) + f64::powf(at_or_nan(coords, 2 * n - 1) - lat, 2.0);
@@ -26,8 +21,7 @@ pub fn leaving_direction(coords: &[f32], lon: f64, lat: f64, km: f64) -> [f64; 2
     };
     let [lon0, lat0] = at(0);
     let cos = f64::cos((lat0 * PI) / 180.0);
-    let mut dx = 0.0;
-    let mut dy = 0.0;
+    let (mut dx, mut dy) = (0.0, 0.0);
     for k in 1..n {
         let [x, y] = at(k);
         dx = (x - lon0) * cos;
@@ -41,3 +35,7 @@ pub fn leaving_direction(coords: &[f32], lon: f64, lat: f64, km: f64) -> [f64; 2
     [dx / len, dy / len]
 }
 
+/// Degrees a line turns running in along unit direction `-x` and out along `y` (0: straight on).
+pub fn turn_between(x: [f64; 2], y: [f64; 2]) -> f64 {
+    180.0 - clamp_acos(dot(x, y)) * (180.0 / PI)
+}

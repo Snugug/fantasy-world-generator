@@ -1,23 +1,13 @@
-//! Port of packages/generator/src/rail/services-rules.ts.
-//!
-//! The rules services are read off the track by (see the TS file for the full rule text:
-//! reports/Train service planning rules.md; owner rulings 2026-11-19).
+//! The rules train services are read off the track by (reports/Train service planning rules.md;
+//! owner rulings 2026-11-19).
 
-use crate::core::Route;
+/// R7/R15: a service calls at no more than this many stations.
+pub const MAX_STATIONS: usize = 20;
 
-/// `SERVICE_LENGTH_RULES` (R7/R15).
-pub struct ServiceLengthRules {
-    pub max_stations: f64,
-    pub max_share_of_span: f64,
-    /// Owner, 2026-11-19: no one- or two-stop services.
-    pub min_stations: f64,
-}
+/// R15: a service runs over at most this share of its piece of network's span.
+pub const MAX_SHARE_OF_SPAN: f64 = 0.4;
 
-/// R7/R15: at most 20 calls and 2√n of the n stations on its piece of network, within 40% of that
-/// piece's span; at least 4 stations.
-pub const SERVICE_LENGTH_RULES: ServiceLengthRules = ServiceLengthRules { max_stations: 20.0, max_share_of_span: 0.4, min_stations: 4.0 };
-
-/// `SERVICE_LENGTH_RULES.minStations` as a count (it is an integer).
+/// Owner, 2026-11-19: no one- or two-stop services; at least this many stations.
 pub const MIN_STATIONS: usize = 4;
 
 /// A line carries on from one track into another turning at most this far, degrees.
@@ -37,10 +27,3 @@ pub const CHORD_RANK_DEG: f64 = 15.0;
 
 /// A branch joining a line turns at most this far at the junction (a right angle).
 pub const BRANCH_JOIN_MAX_TURN_DEG: f64 = 90.0;
-
-pub struct Stretch<'a> {
-    pub route: &'a Route,
-    pub a: u32,
-    pub b: u32,
-    pub km: f64,
-}

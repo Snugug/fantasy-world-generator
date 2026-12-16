@@ -1,68 +1,13 @@
-//! Port of packages/generator/src/rail/service-levels-passengers.ts.
-//!
-//! Passenger trains a day: riders on the busiest section of a service (see the TS file for the
-//! rules and their sources).
-//!
-//! The TS default arguments (`params = VICTORIAN_RAIL_PARAMS`, `ctx = serviceLevelContext(state)`,
-//! `services = state.railServices ?? []`) are explicit here: the transport stage always passes them.
-//! The TS module cache `contexts` (WeakMap<WorldState, ServiceLevelContext>, used only when the
-//! context is built from the defaults) is not kept: a caller that wants to reuse a context owns it.
+//! Passenger trains a day: riders on the busiest section of a service (Liverpool & Manchester
+//! calibration of a gravity model; see reports for the sources).
 
 use super::service_levels::pow_km;
 use crate::core::geo::flat_line_meters;
 use crate::core::ontology::resolve_style_default_wall_topology::resolve_settlement_scale_band;
 use crate::core::rail_stations::rail_era_params::RailEraParams;
-use crate::core::{RailService, RailServicePattern, RailShortWorking, Route, RouteMedium, Settlement, SettlementScaleBand, WorldState};
+use crate::core::{RailService, RailServicePattern, Route, RouteMedium, Settlement, SettlementScaleBand, WorldState};
 use fmg_js::JsSet;
 use rustc_hash::{FxHashMap, FxHashSet};
-
-/// `Pick<RailService, 'stationIds' | 'routeIds' | 'pattern' | 'shortWorkings'>`: a service or a
-/// short working (which has neither a pattern nor short workings).
-pub trait ServiceStops {
-    fn station_ids(&self) -> &[u32];
-    fn route_ids(&self) -> &[u32];
-    fn pattern(&self) -> Option<RailServicePattern> {
-        None
-    }
-    fn short_workings(&self) -> &[RailShortWorking] {
-        &[]
-    }
-}
-
-impl ServiceStops for RailService {
-    fn station_ids(&self) -> &[u32] {
-        &self.station_ids
-    }
-    fn route_ids(&self) -> &[u32] {
-        &self.route_ids
-    }
-    fn pattern(&self) -> Option<RailServicePattern> {
-        self.pattern
-    }
-    fn short_workings(&self) -> &[RailShortWorking] {
-        self.short_workings.as_deref().unwrap_or(&[])
-    }
-}
-
-impl ServiceStops for RailShortWorking {
-    fn station_ids(&self) -> &[u32] {
-        &self.station_ids
-    }
-    fn route_ids(&self) -> &[u32] {
-        &self.route_ids
-    }
-}
-
-/// The calibration of the demand constant k (Liverpool & Manchester, 1831).
-pub struct DemandCalibration {
-    pub population_a: f64,
-    pub population_b: f64,
-    pub km: f64,
-    pub trips_per_day_each_way: f64,
-}
-
-pub const DEMAND_CALIBRATION: DemandCalibration =
-    DemandCalibration { population_a: 165_000.0, population_b: 142_000.0, km: 50.0, trips_per_day_each_way: 610.0 };
 
 /// Pairs nearer than this along the line count as this far apart (the gravity model's d_0) [E].
 pub const DEMAND_MIN_KM: f64 = 5.0;
@@ -70,19 +15,14 @@ pub const DEMAND_MIN_KM: f64 = 5.0;
 /// Days in the year the yearly goods tonnes are spread over.
 pub const DAYS_PER_YEAR: f64 = 365.0;
 
-/// k from the calibration, for the era's gamma.
-pub fn calibrated_demand_k(params: &RailEraParams) -> f64 {
-    let c = &DEMAND_CALIBRATION;
-    (c.trips_per_day_each_way * pow_km(c.km, params.demand_gamma)) / (c.population_a * c.population_b)
-}
-
-/// The k in use: the era's `demandK` where one is set (above 0), else the calibrated one.
+/// The demand constant k: the era's `demand_k` where one is set (above 0), else calibrated on the
+/// Liverpool & Manchester (1831): 610 trips a day each way between towns of 165,000 and 142,000
+/// people 50 km apart.
 pub fn demand_k(params: &RailEraParams) -> f64 {
     if params.demand_k > 0.0 {
-        params.demand_k
-    } else {
-        calibrated_demand_k(params)
+        return params.demand_k;
     }
+    (610.0 * pow_km(50.0, params.demand_gamma)) / (165_000.0 * 142_000.0)
 }
 
 /// Rail trips a day one way between towns of `pop_a` and `pop_b` people `km` apart along the line.
@@ -95,11 +35,11 @@ pub fn passengers_per_train(params: &RailEraParams) -> f64 {
     params.seats_per_carriage * params.carriages_per_train * params.load_factor
 }
 
-/// What the service levels read from a world: its settlements and its rail stretches' lengths, looked up once.
+/// What the service levels read from a world: its settlements and its rail stretches, looked up once.
 pub struct ServiceLevelContext<'a> {
     by_id: FxHashMap<u32, &'a Settlement>,
-    km: FxHashMap<u32, f64>,
-    ends: FxHashMap<u32, (u32, u32)>,
+    /// Each rail route's km and its two stations.
+    routes: FxHashMap<u32, (f64, (u32, u32))>,
     /// Stations that are water ports.
     pub ports: &'a JsSet<u32>,
 }
@@ -110,41 +50,27 @@ impl<'a> ServiceLevelContext<'a> {
     }
     /// Length of rail route `id`, km (None for a route that is not rail).
     pub fn route_km(&self, id: u32) -> Option<f64> {
-        self.km.get(&id).copied()
+        self.routes.get(&id).map(|r| r.0)
     }
     /// The two stations of rail route `id`.
     pub fn route_ends(&self, id: u32) -> Option<(u32, u32)> {
-        self.ends.get(&id).copied()
+        self.routes.get(&id).map(|r| r.1)
     }
 }
 
-/// The lookups for `state`. `rail_routes` None = the world's routes; the planner passes the routes
-/// it has just laid (not yet in `state.routes`).
-pub fn service_level_context<'a>(state: &'a WorldState, rail_routes: Option<&[&Route]>, ports: &'a JsSet<u32>) -> ServiceLevelContext<'a> {
+/// The lookups for `state` and the rail routes just laid (not yet in `state.routes`).
+pub fn service_level_context<'a>(state: &'a WorldState, rail_routes: &[&Route], ports: &'a JsSet<u32>) -> ServiceLevelContext<'a> {
     let r = state.meta.planet_radius_meters;
-    let mut by_id: FxHashMap<u32, &'a Settlement> = FxHashMap::default();
-    for s in &state.settlements {
-        by_id.insert(s.id, s);
-    }
-    let mut km = FxHashMap::default();
-    let mut ends = FxHashMap::default();
-    let mut add = |route: &Route| {
-        if route.medium != RouteMedium::Rail {
-            return;
-        }
-        let m = match route.length_meters {
-            Some(m) => m,
-            None => flat_line_meters(&route.coordinates, r),
-        };
-        km.insert(route.id, m / 1000.0);
-        // Rail routes join settlements (ids >= 0).
-        ends.insert(route.id, (route.from_settlement_id as u32, route.to_settlement_id as u32));
-    };
-    match rail_routes {
-        Some(list) => list.iter().for_each(|r| add(r)),
-        None => state.routes.iter().for_each(&mut add),
-    }
-    ServiceLevelContext { by_id, km, ends, ports }
+    let routes = rail_routes
+        .iter()
+        .filter(|route| route.medium == RouteMedium::Rail)
+        .map(|route| {
+            let km = route.length_meters.unwrap_or_else(|| flat_line_meters(&route.coordinates, r)) / 1000.0;
+            // Rail routes join settlements (ids >= 0).
+            (route.id, (km, (route.from_settlement_id as u32, route.to_settlement_id as u32)))
+        })
+        .collect();
+    ServiceLevelContext { by_id: state.settlements.iter().map(|s| (s.id, s)).collect(), routes, ports }
 }
 
 /// Km from the service's first station to each of its stations (its calls), along its routes.
@@ -159,18 +85,16 @@ pub fn km_along(station_ids: &[u32], route_ids: &[u32], ctx: &ServiceLevelContex
     }
     let mut at = vec![0.0];
     let mut km = 0.0;
-    // `stationIds[0]` (undefined when empty: never compared then, the loop stops at once).
-    let mut v: i64 = station_ids.first().map_or(-1, |&x| x as i64);
+    let mut v: Option<u32> = station_ids.first().copied();
     for &id in route_ids {
         if at.len() >= n {
             break;
         }
-        let ends = ctx.route_ends(id);
         km += ctx.route_km(id).unwrap_or(0.0);
-        if let Some((e0, e1)) = ends {
-            v = if e0 as i64 == v { e1 as i64 } else { e0 as i64 };
+        if let Some((e0, e1)) = ctx.route_ends(id) {
+            v = Some(if Some(e0) == v { e1 } else { e0 });
         }
-        if v == station_ids[at.len()] as i64 {
+        if v == Some(station_ids[at.len()]) {
             at.push(km);
         }
     }
@@ -232,36 +156,32 @@ pub fn busiest_section_passengers(
     max
 }
 
-/// Passenger trains a day each way (all-stations: max-load rule with its floor and cap; express:
-/// `express_trains_per_day`). `services` are the world's services (the expresses are read from them).
-pub fn passenger_trains_per_day<S: ServiceStops + ?Sized>(
-    service: &S,
-    params: &RailEraParams,
-    ctx: &ServiceLevelContext,
-    services: &[RailService],
-) -> f64 {
-    if service.pattern() == Some(RailServicePattern::Express) {
-        return express_trains_per_day(service.station_ids(), service.route_ids(), params, ctx);
+/// Passenger trains a day each way of a service: an express's (`express_trains_per_day`), else the
+/// most of its own and its short workings' (`stopping_trains_per_day`).
+pub fn passenger_trains_per_day(service: &RailService, params: &RailEraParams, ctx: &ServiceLevelContext, expresses: &[&RailService]) -> f64 {
+    if service.pattern == Some(RailServicePattern::Express) {
+        return express_trains_per_day(&service.station_ids, &service.route_ids, params, ctx);
     }
-    let expresses: Vec<&RailService> = services.iter().filter(|sv| sv.pattern == Some(RailServicePattern::Express)).collect();
-    let own = |stations: &[u32], routes: &[u32]| -> f64 {
-        let share = if !expresses.is_empty() { express_riders_share(stations, routes, &expresses, params) } else { None };
-        let busiest = match &share {
-            Some(sh) => busiest_section_passengers(stations, routes, params, ctx, Some(&|i, j| sh.share(i, j))),
-            None => busiest_section_passengers(stations, routes, params, ctx, None),
-        };
-        let demand = (busiest / passengers_per_train(params)).ceil();
-        let floor = f64::max(
-            params.min_stopping_trains,
-            if is_main_line(stations, ctx) { params.min_passenger_trains_main } else { params.min_passenger_trains_branch },
-        );
-        f64::min(params.max_passenger_trains, f64::max(floor, demand))
+    let own = stopping_trains_per_day(&service.station_ids, &service.route_ids, params, ctx, expresses);
+    service.short_workings.iter().flatten().fold(own, |trains, sw| {
+        f64::max(trains, stopping_trains_per_day(&sw.station_ids, &sw.route_ids, params, ctx, expresses))
+    })
+}
+
+/// All-stations trains a day each way over `stations`: the max-load rule (its riders less those the
+/// `expresses` carry) with its floor and cap.
+pub fn stopping_trains_per_day(stations: &[u32], routes: &[u32], params: &RailEraParams, ctx: &ServiceLevelContext, expresses: &[&RailService]) -> f64 {
+    let share = if !expresses.is_empty() { express_riders_share(stations, routes, expresses, params) } else { None };
+    let busiest = match &share {
+        Some(sh) => busiest_section_passengers(stations, routes, params, ctx, Some(&|i, j| sh.share(i, j))),
+        None => busiest_section_passengers(stations, routes, params, ctx, None),
     };
-    let mut trains = own(service.station_ids(), service.route_ids());
-    for sw in service.short_workings() {
-        trains = f64::max(trains, own(&sw.station_ids, &sw.route_ids));
-    }
-    trains
+    let demand = (busiest / passengers_per_train(params)).ceil();
+    let floor = f64::max(
+        params.min_stopping_trains,
+        if is_main_line(stations, ctx) { params.min_passenger_trains_main } else { params.min_passenger_trains_branch },
+    );
+    f64::min(params.max_passenger_trains, f64::max(floor, demand))
 }
 
 /// Express trains a day each way: `expressDemandShare` of the trips among its calls over its busiest
@@ -271,7 +191,7 @@ pub fn express_trains_per_day(station_ids: &[u32], route_ids: &[u32], params: &R
     f64::min(params.max_express_trains, f64::max(1.0, (riders / passengers_per_train(params)).ceil()))
 }
 
-/// `expressRidersShare`'s returned closure: what it captured.
+/// The share of trips between two calls of an all-stations service its own trains carry.
 struct ExpressRidersShare<'s> {
     station_ids: &'s [u32],
     route_ids: &'s [u32],

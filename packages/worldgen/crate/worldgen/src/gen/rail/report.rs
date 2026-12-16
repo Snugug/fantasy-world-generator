@@ -1,14 +1,10 @@
-//! Port of packages/generator/src/rail/report.ts.
-//!
-//! The report of a rail plan, kept beside its world. The TS WeakMaps `railPlanReports` and
-//! `railFeederTonnes` (by state) are owned by the caller (see CONVENTIONS: the plan's own report is
-//! `Plan.report.report`; the replan code keeps the last one), so `railPlanReportFor`,
-//! `restoreRailPlanReport` and `railFeederTonnesFor` are reads of that owner, not functions here.
+//! The report of a rail plan: what it built and what it left out (the plan owns its report; the
+//! replan code keeps the last one).
 
 use fmg_js::JsObject;
 
-/// `RailLineKind`. `home`: a line joining a seat to its capital at home; `late`: a line laid in
-/// the major places' second pass.
+/// The kind of a rail line. `Home`: a line joining a seat to its capital at home; `Late`: a line laid
+/// in the major places' second pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RailLineKind {
     Bulk,
@@ -18,10 +14,7 @@ pub enum RailLineKind {
     Late,
 }
 
-impl RailLineKind {
-}
-
-/// `planned` / `order[].lines` row.
+/// A line planned (in `planned` and each `order` unit).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlannedLine {
     pub kind: RailLineKind,
@@ -29,7 +22,7 @@ pub struct PlannedLine {
     pub km: f64,
 }
 
-/// `lines` row. `seat_id`: for a home or late line, the seat it was laid to join.
+/// A line built. `seat_id`: for a home or late line, the seat it was laid to join.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReportLine {
     pub kind: RailLineKind,
@@ -42,7 +35,7 @@ pub struct ReportLine {
     pub origin_ends: Option<String>,
 }
 
-/// `skipped` row.
+/// A line not built, and why.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkippedLine {
     pub target_id: u32,
@@ -50,14 +43,14 @@ pub struct SkippedLine {
     pub score: f64,
 }
 
-/// `seatCalls` row.
+/// A seat a line was made to call at.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeatCall {
     pub seat_id: u32,
     pub station_ids: Vec<u32>,
 }
 
-/// `runOns` row.
+/// A line end run on to another station.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunOn {
     pub end_id: u32,
@@ -65,14 +58,14 @@ pub struct RunOn {
     pub station_ids: Vec<u32>,
 }
 
-/// `relaxedJoins` row.
+/// A seat joined with the rules relaxed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RelaxedJoin {
     pub seat_id: u32,
     pub station_ids: Vec<u32>,
 }
 
-/// `villagesPassed` row.
+/// Villages a line between two capitals passed by.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VillagesPassed {
     pub capital_ids: [u32; 2],
@@ -80,7 +73,7 @@ pub struct VillagesPassed {
     pub station_ids: Vec<u32>,
 }
 
-/// `barredLines` row.
+/// A line barred by a check, with its faults.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarredLine {
     pub what: String,
@@ -89,7 +82,7 @@ pub struct BarredLine {
     pub faults: Vec<String>,
 }
 
-/// `movedBranches` row.
+/// A branch moved from one junction to another.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MovedBranch {
     pub end_id: u32,
@@ -97,14 +90,14 @@ pub struct MovedBranch {
     pub to_id: u32,
 }
 
-/// `order` unit: lines of one landmass, laid whole or not at all.
+/// Lines of one landmass, laid whole or not at all.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OrderUnit {
     pub land: i32,
     pub lines: Vec<PlannedLine>,
 }
 
-/// `gapsLeft` row.
+/// Two places left without a rail link near enough.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GapLeft {
     pub a_id: u32,
@@ -138,7 +131,7 @@ pub struct RailPlanReport {
 }
 
 impl RailPlanReport {
-    /// planReport's `{ capKm: {}, chargedKm: {}, planned: [], lines: [], skipped: [], bulkStationIds: [], gapsLeft: [], order: [] }`.
+    /// An empty report.
     pub fn new() -> Self {
         Self::default()
     }
