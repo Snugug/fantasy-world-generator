@@ -25,17 +25,17 @@ use crate::gen::rail::plan_memo::{PairProfiles, RailPlanMemo};
 use crate::gen::rail::plan_paths::PlanPaths;
 use crate::gen::rail::plan_relay::PlanRelay;
 use crate::gen::rail::plan_route_line::PlanRouteLine;
-use crate::gen::rail::plan_seats::PlanSeats;
 use crate::gen::rail::plan_square_ends::PlanSquareEnds;
 use crate::gen::rail::plan_straighten::PlanStraighten;
 use crate::gen::rail::plan_through_running::PlanThroughRunning;
-use crate::gen::rail::plan_tidy::PlanTidy;
 use crate::gen::rail::plan_trunks::PlanTrunks;
 use crate::gen::rail::plan_world::{plan_report, PlanReport, PlanWorld};
 use crate::gen::rail::report::RailPlanReport;
 use crate::gen::rail::rules::SpurStep;
+use crate::gen::rail::replan_state::LateBan;
 use crate::gen::terrain_ground::TerrainGround;
 use fmg_js::JsSet;
+use rustc_hash::FxHashSet;
 
 /// The TS WeakMaps `railPlanReports` / `railFeederTonnes` for one world, owned by the caller (the
 /// replan code): the report of the last plan made, and the feeder tonnes of the last plan that
@@ -63,17 +63,15 @@ pub struct Plan<'a> {
     pub route_line: PlanRouteLine,
     pub hours: PlanHours,
     pub crowding: PlanCrowding,
-    pub through_running: PlanThroughRunning<'a>,
+    pub through_running: PlanThroughRunning,
     pub straighten: PlanStraighten<'a>,
     pub square_ends: PlanSquareEnds<'a>,
     pub trunks: PlanTrunks<'a>,
     pub branches: PlanBranches<'a>,
-    pub seats: PlanSeats<'a>,
-    pub gaps: PlanGaps<'a>,
-    pub relay: PlanRelay<'a>,
-    pub tidy: PlanTidy<'a>,
+    pub gaps: PlanGaps,
+    pub relay: PlanRelay,
     pub built: PlanBuilt<'a>,
-    pub emit: PlanEmit<'a>,
+    pub emit: PlanEmit,
     /// The caller's reports, moved in for the plan (planBuilt sets `feeder_tonnes`), moved back out at the end.
     pub reports: RailReports,
 }
@@ -96,7 +94,7 @@ pub fn plan_engineered_rail_routes<'a>(
     pair_profiles: &mut PairProfiles,
     no_home_seats: &mut JsSet<u32>,
     seats_first: &mut JsSet<u32>,
-    late_banned: &mut JsSet<String>,
+    late_banned: &mut FxHashSet<LateBan>,
     run_on_first: &mut JsSet<(u32, u32)>,
     crowding_lines: &mut JsSet<(u32, u32)>,
     memo: &mut RailPlanMemo<'a>,
@@ -163,10 +161,8 @@ pub fn plan_engineered_rail_routes<'a>(
         square_ends: PlanSquareEnds::default(),
         trunks: PlanTrunks::default(),
         branches: PlanBranches::default(),
-        seats: PlanSeats::default(),
         gaps: PlanGaps::default(),
         relay: PlanRelay::default(),
-        tidy: PlanTidy::default(),
         built: PlanBuilt::default(),
         emit: PlanEmit::default(),
         reports: std::mem::take(reports),

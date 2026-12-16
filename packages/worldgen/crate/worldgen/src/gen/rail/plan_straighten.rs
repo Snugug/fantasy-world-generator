@@ -253,7 +253,7 @@ impl<'a> Plan<'a> {
                         continue;
                     }
                 }
-                let Some(r) = self.raster_line(a, c, 0) else { continue };
+                let Some(r) = self.raster_line(a, c) else { continue };
                 if r.len() < 2 {
                     continue;
                 }
