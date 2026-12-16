@@ -12,7 +12,6 @@ use crate::gen::rail::plan_roundabout::JourneyFault;
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
 use crate::math::dot;
-use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 const RULES: &crate::gen::rail::rules::RailPlanRules = &RAIL_PLAN_RULES;
@@ -90,10 +89,11 @@ impl<'l> ThroughCheck<'l> {
         v
     }
 
-    /// Metres to each station reached from `from` without reversing (in the order first reached).
-    fn run_from(&mut self, p: &Plan<'_>, from: u32, turns: bool) -> JsMap<u32, f64> {
+    /// Metres to each station reached from `from` without reversing, nearest first (each once).
+    fn run_from(&mut self, p: &Plan<'_>, from: u32, turns: bool) -> Vec<(u32, f64)> {
         let links = self.links;
-        let mut best: JsMap<u32, f64> = JsMap::default();
+        let mut best: Vec<(u32, f64)> = Vec::new();
+        let mut reached: FxHashSet<u32> = FxHashSet::default();
         let mut seen: FxHashMap<u64, f64> = FxHashMap::default();
         let mut heap = MinHeap::new();
         // Runs by heap id: (metres, at, came from).
@@ -109,8 +109,9 @@ impl<'l> ThroughCheck<'l> {
                 continue;
             }
             seen.insert(key, m);
-            if m < best.get(&at).copied().unwrap_or(f64::INFINITY) {
-                best.insert(at, m);
+            // Runs leave the heap nearest first: a station's first run is its nearest.
+            if reached.insert(at) {
+                best.push((at, m));
             }
             if m > self.far_limit {
                 continue;
@@ -132,17 +133,20 @@ impl<'l> ThroughCheck<'l> {
         best
     }
 
-    /// Every station reached from `from` without reversing, however far.
-    fn reach(&mut self, p: &Plan<'_>, from: u32) -> JsSet<u32> {
+    /// Every station reached from `from` without reversing, however far (in the order reached).
+    fn reach(&mut self, p: &Plan<'_>, from: u32) -> Vec<u32> {
         let links = self.links;
-        let mut reach: JsSet<u32> = JsSet::default();
+        let mut reach: Vec<u32> = Vec::new();
+        let mut reached: FxHashSet<u32> = FxHashSet::default();
         let mut seen: FxHashSet<u64> = FxHashSet::default();
         let mut queue: Vec<(u32, u32)> = links.get(&from).into_iter().flatten().map(|&(o, _)| (o, from)).collect();
         while let Some((at, prev)) = queue.pop() {
             if !seen.insert(self.key(at, prev)) {
                 continue;
             }
-            reach.insert(at);
+            if reached.insert(at) {
+                reach.push(at);
+            }
             let in_side = self.side(p, at, prev);
             for &(o, _) in links.get(&at).into_iter().flatten() {
                 if o == prev {
@@ -179,9 +183,7 @@ impl<'a> Plan<'a> {
         };
         let mut ck = ThroughCheck::new(self, &segs, links);
         let touched: Vec<u32> = if collect.is_some() {
-            let mut v: Vec<u32> = self.world.stations.iter().copied().collect();
-            v.sort_unstable();
-            v
+            self.world.stations.iter().copied().collect()
         } else {
             self.stops_on(path).iter().map(|s| s.id).collect()
         };
@@ -199,12 +201,11 @@ impl<'a> Plan<'a> {
         let me: &'a Settlement = self.world.settlement_by_id[&from];
         // Pairs a train links without reversing, measured along the shortest run journeys take.
         let linked = ck.run_from(self, from, false);
-        let shortest = ck.run_from(self, from, true);
-        let best: JsMap<u32, f64> =
-            linked.iter().map(|(&o, &lm)| (o, f64::min(lm, shortest.get(&o).copied().unwrap_or(f64::INFINITY)))).collect();
-        let reach = ck.reach(self, from);
-        for &o in reach.iter() {
-            if o == from || best.contains_key(&o) {
+        let shortest: FxHashMap<u32, f64> = ck.run_from(self, from, true).into_iter().collect();
+        let best: Vec<(u32, f64)> = linked.iter().map(|&(o, lm)| (o, f64::min(lm, shortest.get(&o).copied().unwrap_or(f64::INFINITY)))).collect();
+        let linked: FxHashSet<u32> = linked.into_iter().map(|(o, _)| o).collect();
+        for o in ck.reach(self, from) {
+            if o == from || linked.contains(&o) {
                 continue;
             }
             let so = self.world.settlement_by_id[&o];
@@ -225,9 +226,9 @@ impl<'a> Plan<'a> {
     }
 
     /// Whether no journey from `me` linked without reversing runs far round.
-    fn detours_ok(&mut self, me: &'a Settlement, best: &JsMap<u32, f64>, mut collect: Option<&mut Faults>) -> bool {
+    fn detours_ok(&mut self, me: &'a Settlement, best: &[(u32, f64)], mut collect: Option<&mut Faults>) -> bool {
         let from = me.id;
-        for (&o, &m) in best.iter() {
+        for &(o, m) in best {
             // A run round a ring back to the station itself is no journey.
             if o == from && self.crowding.rings_are_no_journey {
                 continue;
@@ -274,7 +275,9 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let ahead = self.world.dir_of(self.end_first_cell(ck, segs, me, list[0].0), me.cell_id);
-            for (&o, &m) in rail_meters_over(links, id).meters.iter() {
+            let by_rail = rail_meters_over(links, id);
+            for &o in &by_rail.order {
+                let m = by_rail.meters[&o];
                 let so: &'a Settlement = self.world.settlement_by_id[&o];
                 if o == id || !self.stops_short_of(me, so, m, path) || !(dot(ahead, self.world.dir_of(me.cell_id, so.cell_id)) >= cone_cos) {
                     continue;
@@ -336,9 +339,7 @@ impl<'a> Plan<'a> {
             }
         };
         if !reach {
-            let ua = self.report.unreachable_ahead.get_or_insert_with(Vec::new);
-            ua.push(format!("{id}>{o}"));
-            ua.push(format!("{o}>{id}"));
+            self.report.unreachable_ahead.extend([(id, o), (o, id)]);
         }
         reach
     }

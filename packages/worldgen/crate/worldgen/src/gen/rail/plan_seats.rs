@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 
 use crate::core::{AdministrativeTier, Settlement};
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_calls::{larger_first, sort_by_then_id};
+use crate::gen::rail::plan_calls::{larger_first, nearer_first};
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::plan_trunks::Candidate;
 use crate::gen::rail::plan_world::pair_key_of;
@@ -13,7 +13,6 @@ use crate::gen::rail::replan_state::LateBan;
 use crate::gen::rail::report::{RailLineKind, RelaxedJoin, SkippedLine};
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
 use crate::math::dot;
-use fmg_js::JsMap;
 
 /// The union-find root of `x` without path compression (the same root `find` gives).
 pub fn find_ro(parent: &FxHashMap<u32, u32>, x: u32) -> u32 {
@@ -109,14 +108,20 @@ impl<'a> Plan<'a> {
             }
         }
         let world = &self.world;
-        sort_by_then_id(&mut piece_p, |x| piece_q.iter().fold(f64::INFINITY, |m, b| f64::min(m, world.dist(x, b))));
-        piece_p.truncate(RAIL_PLAN_RULES.join_tries as usize);
-        (piece_p, piece_q)
+        let mut near_p: Vec<(f64, &'a Settlement)> =
+            piece_p.into_iter().map(|x| (piece_q.iter().fold(f64::INFINITY, |m, b| f64::min(m, world.dist(x, b))), x)).collect();
+        let tries = RAIL_PLAN_RULES.join_tries as usize;
+        if near_p.len() > tries {
+            near_p.select_nth_unstable_by(tries, nearer_first);
+            near_p.truncate(tries);
+        }
+        near_p.sort_unstable_by(nearer_first);
+        (near_p.into_iter().map(|(_, x)| x).collect(), piece_q)
     }
 
     /// A line from `a` to the nearest station of `piece_q`.
     pub(crate) fn line_to_path(&mut self, a: &'a Settlement, piece_q: &[&'a Settlement]) -> Option<Vec<u32>> {
-        self.line_to(a, piece_q, 2000.0, None, true).path
+        self.line_to(a, piece_q, 2000.0, true).path
     }
 
     /// A second try held as a seat's late line, checked on the drawn network after.
@@ -165,7 +170,7 @@ impl<'a> Plan<'a> {
                 self.legs.head_on_left -= 1;
             }
             None => {
-                self.world.rail_graph.head_on.shift_remove(&c.cell_id);
+                self.world.rail_graph.head_on.remove(&c.cell_id);
             }
         }
     }
@@ -173,20 +178,18 @@ impl<'a> Plan<'a> {
     /// The line from capital `c` on to the nearest of its end goals (away from `back` past `limit`), if it keeps the rules.
     fn capital_run_on(&mut self, c: &'a Settlement, on_land: &[&'a Settlement], back: [f64; 2], limit: f64) -> Option<Vec<u32>> {
         let goals = self.end_goals(c, on_land, back, limit);
-        let mut near: Vec<&'a Settlement> = goals.keys().map(|x| self.world.settlement_by_cell[x]).collect();
-        if near.is_empty() {
-            return None;
-        }
-        sort_by_then_id(&mut near, |x| self.world.dist(x, c));
-        let band = self.gap_corridor(c, near[near.len() - 1]);
-        let path = self.route_line(&[c, near[0]], Some(band), &RouteLineOpts { end_goals: Some(&goals), ..Default::default() }).path?;
+        let near = || goals.iter().map(|(x, _)| self.world.settlement_by_cell[x]).map(|x| (self.world.dist(x, c), x));
+        let (_, nearest) = near().min_by(nearer_first)?;
+        let (_, farthest) = near().max_by(nearer_first)?;
+        let band = self.gap_corridor(c, farthest);
+        let path = self.route_line(&[c, nearest], Some(band), &RouteLineOpts { end_goals: Some(&goals), ..Default::default() }).path?;
         (self.rules_hold(&path, true, true).is_empty() && !self.ends_crowding(&path)).then_some(path)
     }
 
     /// Places 40–300 km off that may end a line or have a station, away from `back` (`dot > limit`
     /// excluded), each with goal cost `d * 0.3`, by cell.
-    fn end_goals(&self, c: &'a Settlement, on_land: &[&'a Settlement], back: [f64; 2], limit: f64) -> JsMap<u32, f64> {
-        let mut goals: JsMap<u32, f64> = JsMap::default();
+    fn end_goals(&self, c: &'a Settlement, on_land: &[&'a Settlement], back: [f64; 2], limit: f64) -> Vec<(u32, f64)> {
+        let mut goals: Vec<(u32, f64)> = Vec::new();
         for &t in on_land {
             if t.id == c.id || !(self.is_line_end(t) || self.world.stations.contains(&t.id)) {
                 continue;
@@ -198,7 +201,7 @@ impl<'a> Plan<'a> {
             if d < 40_000.0 || d > 300_000.0 || dot(self.world.dir_of(c.cell_id, t.cell_id), back) > limit {
                 continue;
             }
-            goals.insert(t.cell_id, d * 0.3);
+            goals.push((t.cell_id, d * 0.3));
         }
         goals
     }
@@ -231,7 +234,7 @@ impl<'a> Plan<'a> {
                     })
             })
             .collect();
-        out.sort_by(|a, b| larger_first(a, b));
+        out.sort_unstable_by(larger_first);
         out
     }
 }

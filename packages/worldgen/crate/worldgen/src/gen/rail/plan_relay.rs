@@ -1,14 +1,14 @@
 //! Lines laid again where a better way opened once the network stood: where two lines meet at a
 //! station in a turn no train runs on through, one is cut back and a straight line laid on.
 
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
-use crate::core::Settlement;
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_calls::sort_by_then_id;
+use crate::gen::rail::plan_calls::nearer_first;
 use crate::gen::rail::plan_route_line::{CrossingTangent, RouteLineOpts};
 use crate::gen::rail::report::{RailLineKind, SkippedLine};
 use crate::gen::rail::rules::{COS_MAX_STATION, RAIL_PLAN_RULES};
@@ -80,23 +80,23 @@ impl<'a> Plan<'a> {
     /// The nearest station straight ahead of `from` heading `dir` (within `cone_cos`), other than `skip`.
     fn ahead_of(&self, land: i32, cone_cos: f64, from: u32, dir: [f64; 2], skip: &[u32]) -> Option<u32> {
         let sf = self.world.settlement_by_cell[&from];
-        let mut list: Vec<&'a Settlement> = self
-            .on_land_stations(land)
+        self.on_land_stations(land)
             .into_iter()
-            .filter(|t| {
+            .map(|t| (self.world.dist(sf, t), t))
+            .filter(|&(d, t)| {
                 !skip.contains(&t.cell_id)
                     && t.cell_id != from
-                    && self.world.dist(sf, t) < RAIL_PLAN_RULES.far_km * 1000.0
+                    && d < RAIL_PLAN_RULES.far_km * 1000.0
                     && dot(dir, self.world.dir_of(from, t.cell_id)) >= cone_cos
             })
-            .collect();
-        sort_by_then_id(&mut list, |x| self.world.dist(sf, x));
-        list.first().map(|t| t.cell_id)
+            .min_by(nearer_first)
+            .map(|(_, t)| t.cell_id)
     }
 
     /// Straight through each sharp meeting at a station that is no interchange.
     pub fn plan_relay(&mut self) {
-        let mut ends_at: FxHashMap<u32, Vec<(usize, u32)>> = FxHashMap::default();
+        // By station cell, in cell order.
+        let mut ends_at: BTreeMap<u32, Vec<(usize, u32)>> = BTreeMap::new();
         for li in 0..self.route_line.line_paths.len() {
             let st = self.stations_of_path(&self.route_line.line_paths[li].path);
             if st.len() >= 2 {
@@ -104,12 +104,10 @@ impl<'a> Plan<'a> {
                 ends_at.entry(st[st.len() - 1]).or_default().push((li, st[st.len() - 2]));
             }
         }
-        let mut js: Vec<u32> = ends_at.keys().copied().collect();
-        js.sort_unstable();
-        for j in js {
+        for (&j, list) in &ends_at {
             // A capital or other major place is where lines meet and passengers change: its legs stay.
             if !self.is_interchange_cell(j) {
-                self.straighten_meetings_at(j, &ends_at[&j]);
+                self.straighten_meetings_at(j, list);
             }
         }
         self.relay = PlanRelay::default();

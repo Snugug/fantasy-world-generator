@@ -2,6 +2,7 @@
 //! stations, and the small place tests and orders the planner stages share.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -15,8 +16,6 @@ use crate::gen::rail::plan_memo::Mask;
 use crate::gen::rail::plan_route_line::{RouteLineOpts, RouteLineResult};
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::rules::{DEG_TO_RAD, RAIL_NETWORK_RULES, RAIL_PLAN_RULES};
-use crate::math::cmp_f64;
-use fmg_js::{JsMap, JsSet};
 
 /// A place a line passes without calling: `at` is the index of the line's nearest cell.
 #[derive(Clone, Copy, Debug)]
@@ -28,12 +27,13 @@ pub struct CallNeed<'a> {
 /// What the call stage works out once per plan.
 #[derive(Default)]
 pub struct PlanCalls<'a> {
-    pub bulk_ids: JsSet<u32>,
+    pub bulk_ids: FxHashSet<u32>,
     /// Mean length of a step between neighbouring land cells, km.
     pub cell_km: f64,
     /// Kilometres in a degree of latitude.
     pub km_per_deg: f64,
-    pub paved_on_land: JsMap<i32, f64>,
+    /// Paved road km by landmass.
+    pub paved_on_land: BTreeMap<i32, f64>,
     /// Settlements by cell for each landmass.
     pub settlements_on_land: FxHashMap<i32, Vec<&'a Settlement>>,
     /// Why the last corridor search failed, for the plan report.
@@ -53,20 +53,20 @@ pub fn is_calling_place(s: &Settlement) -> bool {
 }
 
 /// A major place, where lines meet and passengers change: a capital, or a large provincial seat or port.
-pub fn is_major_place(s: &Settlement, water_port_ids: &JsSet<u32>) -> bool {
+pub fn is_major_place(s: &Settlement, water_port_ids: &FxHashSet<u32>) -> bool {
     s.administrative_tier == AdministrativeTier::Capital
         || (s.population >= RAIL_PLAN_RULES.major_population
             && (s.administrative_tier == AdministrativeTier::Provincial || water_port_ids.contains(&s.id)))
 }
 
 /// Larger population first, then lower id.
-pub fn larger_first(a: &Settlement, b: &Settlement) -> Ordering {
-    cmp_f64(b.population, a.population).then(a.id.cmp(&b.id))
+pub fn larger_first(a: &&Settlement, b: &&Settlement) -> Ordering {
+    b.population.total_cmp(&a.population).then(a.id.cmp(&b.id))
 }
 
-/// Sorts places by `key` ascending, then by id.
-pub fn sort_by_then_id(list: &mut [&Settlement], mut key: impl FnMut(&Settlement) -> f64) {
-    list.sort_by(|x, y| cmp_f64(key(x), key(y)).then(x.id.cmp(&y.id)));
+/// Nearer first by `km`, then lower id.
+pub fn nearer_first(a: &(f64, &Settlement), b: &(f64, &Settlement)) -> Ordering {
+    a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id))
 }
 
 impl<'a> Plan<'a> {
@@ -78,7 +78,7 @@ impl<'a> Plan<'a> {
         memo.bands_within.get_or_insert_with(FxHashMap::default);
         let w = &self.world;
         let bulk_ids = bulk_exporter_ids(state, &w.land_comp);
-        let mut paved_on_land: JsMap<i32, f64> = JsMap::default();
+        let mut paved_on_land: BTreeMap<i32, f64> = BTreeMap::new();
         for (key, &km) in &self.economy.paved_km {
             *paved_on_land.entry(key.1).or_insert(0.0) += km;
         }
@@ -260,7 +260,7 @@ impl<'a> Plan<'a> {
             .filter(|s| !on_path.contains(&s.cell_id) && near[s.cell_id as usize] == 1)
             .filter_map(|s| self.passed_at(s, path, &ring_of_path).map(|at| CallNeed { s, at }))
             .collect();
-        found.sort_by(|p, q| p.at.cmp(&q.at).then(p.s.id.cmp(&q.s.id)));
+        found.sort_unstable_by_key(|p| (p.at, p.s.id));
         found
     }
 

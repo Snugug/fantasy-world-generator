@@ -5,8 +5,7 @@ use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
 use crate::gen::economy_trade::{mode_cost_per_tonne_km, TrafficByClass, TransportMode};
 use crate::gen::land_routes::scale_traffic;
 use crate::gen::rail_economics::{build_rail_economy_kept, rail_journey_cost, share_by_rail, RailDemandPair, RailEconomyCache};
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
+use crate::gen::min_heap::MinHeap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// For each station, the stations a rail route joins it to and the route's metres.
@@ -20,7 +19,7 @@ struct Feeder {
 
 /// Shortest metres by rail from one station, and the station each was reached from.
 struct RailSearch {
-    meters: JsMap<i64, f64>,
+    meters: FxHashMap<i64, f64>,
     via: FxHashMap<i64, i64>,
 }
 
@@ -113,28 +112,27 @@ fn nearest_stations(base_routes: &[Route], links: &Links, r_m: f64) -> FxHashMap
 
 /// Shortest metres by rail from station `from` to each station it reaches (ties: the least id first).
 fn rail_meters_over(links: &Links, from: i64) -> RailSearch {
-    let mut meters: JsMap<i64, f64> = js_map();
+    let mut meters: FxHashMap<i64, f64> = FxHashMap::default();
     meters.insert(from, 0.0);
     let mut via: FxHashMap<i64, i64> = FxHashMap::default();
     let mut done: FxHashSet<i64> = FxHashSet::default();
-    loop {
-        let (mut u, mut d) = (-1i64, f64::INFINITY);
-        for (&id, &m) in meters.iter().filter(|(id, _)| !done.contains(id)) {
-            if m < d || (m == d && id < u) {
-                (u, d) = (id, m);
-            }
+    // The heap takes the least metres first, then the least id.
+    let mut heap = MinHeap::new();
+    heap.push(from as u32, 0.0);
+    while let Some((u, d)) = heap.pop() {
+        let u = u as i64;
+        if !done.insert(u) {
+            continue;
         }
-        if u < 0 {
-            return RailSearch { meters, via };
-        }
-        done.insert(u);
         for &(v, m) in links.get(&u).into_iter().flatten() {
             if meters.get(&v).copied().unwrap_or(f64::INFINITY) > d + m {
                 meters.insert(v, d + m);
                 via.insert(v, u);
+                heap.push(v as u32, d + m);
             }
         }
     }
+    RailSearch { meters, via }
 }
 
 /// The tonnes by class each pair of stations' stretch carries of the trade `pairs`, by rail where

@@ -1,8 +1,8 @@
 //! What a line is worth: metres by rail between stations, the trade it would win, and the traffic
 //! over each link.
 
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 use crate::gen::economy_trade::TrafficByClass;
 use crate::gen::min_heap::MinHeap;
@@ -11,20 +11,22 @@ use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail_economics::{build_rail_economy, paved_km_by_polity_land, rail_journey_cost, share_by_rail, RailEconomy};
 
 /// Station id → the stations it is joined to and the metres of track to each.
-pub type RailLinks = JsMap<u32, Vec<(u32, f64)>>;
+pub type RailLinks = BTreeMap<u32, Vec<(u32, f64)>>;
 
 /// Metres by rail from the station to every station it reaches, and the station before each.
 #[derive(Clone, Debug, Default)]
 pub struct RailMeters {
-    pub meters: JsMap<u32, f64>,
+    pub meters: FxHashMap<u32, f64>,
     pub via: FxHashMap<u32, u32>,
+    /// The stations reached, nearest first.
+    pub order: Vec<u32>,
 }
 
 /// The economy part (the economy itself is kept in the memo: read it with `Plan::economy()`).
 #[derive(Default)]
 pub struct PlanEconomy {
     /// Paved road km by `(polity id, land)`.
-    pub paved_km: JsMap<(u32, i32), f64>,
+    pub paved_km: BTreeMap<(u32, i32), f64>,
 }
 
 impl<'a> Plan<'a> {
@@ -48,7 +50,7 @@ impl<'a> Plan<'a> {
 
     /// Every stretch laid, plus `extra` stretches.
     pub fn rail_links(&self, extra: &[Vec<u32>]) -> RailLinks {
-        let mut links: RailLinks = JsMap::default();
+        let mut links: RailLinks = BTreeMap::new();
         fn add(links: &mut RailLinks, a: u32, b: u32, m: f64) {
             links.entry(a).or_default().push((b, m));
             links.entry(b).or_default().push((a, m));
@@ -71,12 +73,10 @@ impl<'a> Plan<'a> {
     }
 
     /// What each stretch of `links` carries, by `pair_key_of`.
-    pub fn traffic_over(&self, links: &RailLinks) -> JsMap<(u32, u32), TrafficByClass> {
+    pub fn traffic_over(&self, links: &RailLinks) -> FxHashMap<(u32, u32), TrafficByClass> {
         let economy = self.economy();
-        let mut out: JsMap<(u32, u32), TrafficByClass> = JsMap::default();
-        let mut froms: Vec<u32> = links.keys().copied().collect();
-        froms.sort_unstable();
-        for from in froms {
+        let mut out: FxHashMap<(u32, u32), TrafficByClass> = FxHashMap::default();
+        for &from in links.keys() {
             let mut search: Option<RailMeters> = None;
             let Some(list) = economy.pairs_of.get(&from) else { continue };
             for &i in list {
@@ -103,10 +103,11 @@ impl<'a> Plan<'a> {
 
 /// Dijkstra over the links, the lower id first among equals.
 pub fn rail_meters_over(links: &RailLinks, from: u32) -> RailMeters {
-    let mut meters: JsMap<u32, f64> = JsMap::default();
+    let mut meters: FxHashMap<u32, f64> = FxHashMap::default();
     meters.insert(from, 0.0);
     let mut via: FxHashMap<u32, u32> = FxHashMap::default();
     let mut done: FxHashSet<u32> = FxHashSet::default();
+    let mut order: Vec<u32> = Vec::new();
     let mut heap = MinHeap::new();
     heap.push(from, 0.0);
     loop {
@@ -118,6 +119,7 @@ pub fn rail_meters_over(links: &RailLinks, from: u32) -> RailMeters {
         if !done.insert(u) {
             continue;
         }
+        order.push(u);
         let d = meters[&u];
         let Some(list) = links.get(&u) else { continue };
         for &(v, m) in list {
@@ -129,5 +131,5 @@ pub fn rail_meters_over(links: &RailLinks, from: u32) -> RailMeters {
             }
         }
     }
-    RailMeters { meters, via }
+    RailMeters { meters, via, order }
 }

@@ -2,8 +2,7 @@
 
 use crate::core::{AdministrativeTier, Biome, Settlement, WorldState, BIOMES};
 use crate::gen::road_graph::{collect_settlement_hinterland, compute_dry_land_components};
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
+use rustc_hash::FxHashMap;
 
 /// The bulk commodity a settlement's hinterland mostly yields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,8 +125,8 @@ fn town_pool(settlements: &[Settlement], list: &[usize], min: usize) -> Vec<usiz
 }
 
 /// Evaluates each settlement's 2-ring Voronoi hinterland for primary bulk commodity output and flags
-/// polity-level and continental-level commodity leaders. Keyed by settlement id in settlement order.
-pub fn compute_settlement_commodity_profiles(state: &WorldState, land_comp_in: Option<&[i32]>) -> JsMap<u32, SettlementCommodityProfile> {
+/// polity-level and continental-level commodity leaders. Keyed by settlement id.
+pub fn compute_settlement_commodity_profiles(state: &WorldState, land_comp_in: Option<&[i32]>) -> FxHashMap<u32, SettlementCommodityProfile> {
     let own;
     let land_comp: &[i32] = match land_comp_in {
         Some(l) => l,
@@ -137,13 +136,13 @@ pub fn compute_settlement_commodity_profiles(state: &WorldState, land_comp_in: O
         }
     };
     let settlements = &state.settlements;
-    let mut profiles: JsMap<u32, SettlementCommodityProfile> = js_map();
+    let mut profiles: FxHashMap<u32, SettlementCommodityProfile> = FxHashMap::default();
     for s in settlements {
-        // An existing key keeps its place and takes the new profile.
         profiles.insert(s.id, hinterland_profile(state, land_comp, s.id, s.cell_id as usize));
     }
-    let mut by_polity: JsMap<u32, Vec<usize>> = js_map();
-    let mut by_comp: JsMap<i32, Vec<usize>> = js_map();
+    // Each group's flags are its own and only ever set: the order the groups are read in does not matter.
+    let mut by_polity: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
+    let mut by_comp: FxHashMap<i32, Vec<usize>> = FxHashMap::default();
     for (si, s) in settlements.iter().enumerate() {
         if s.polity_id > 0 {
             by_polity.entry(s.polity_id).or_default().push(si);
@@ -166,7 +165,7 @@ pub fn compute_settlement_commodity_profiles(state: &WorldState, land_comp_in: O
 }
 
 /// The polity's #1 breadbasket, lumber and mining producers among `pool`.
-fn flag_polity_tops(profiles: &mut JsMap<u32, SettlementCommodityProfile>, settlements: &[Settlement], pool: &[usize]) {
+fn flag_polity_tops(profiles: &mut FxHashMap<u32, SettlementCommodityProfile>, settlements: &[Settlement], pool: &[usize]) {
     for k in 0..3 {
         let mut best: Option<u32> = None;
         for id in pool.iter().map(|&i| settlements[i].id) {
@@ -182,12 +181,21 @@ fn flag_polity_tops(profiles: &mut JsMap<u32, SettlementCommodityProfile>, settl
 }
 
 /// The landmass's leading `top_k` producers of each commodity among `pool`.
-fn flag_continental_tops(profiles: &mut JsMap<u32, SettlementCommodityProfile>, settlements: &[Settlement], pool: &[usize], top_k: usize) {
+fn flag_continental_tops(profiles: &mut FxHashMap<u32, SettlementCommodityProfile>, settlements: &[Settlement], pool: &[usize], top_k: usize) {
     let mut flagged: Vec<u32> = Vec::new();
     for (k, min) in [(0, 0.48), (1, 0.48), (2, 0.46)] {
-        let mut ids: Vec<u32> = pool.iter().map(|&i| settlements[i].id).filter(|id| score(&profiles[id], k) >= min).collect();
-        ids.sort_by(|a, b| crate::ord(score(&profiles[b], k) - score(&profiles[a], k)));
-        flagged.extend(ids.into_iter().take(top_k));
+        // (score, place in the pool, id): the highest scores, the earlier in the pool among equals.
+        let mut ids: Vec<(f64, usize, u32)> = pool
+            .iter()
+            .enumerate()
+            .map(|(at, &i)| (score(&profiles[&settlements[i].id], k), at, settlements[i].id))
+            .filter(|x| x.0 >= min)
+            .collect();
+        if ids.len() > top_k {
+            ids.select_nth_unstable_by(top_k - 1, |a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            ids.truncate(top_k);
+        }
+        flagged.extend(ids.into_iter().map(|x| x.2));
     }
     for id in flagged {
         profiles.get_mut(&id).unwrap().is_continental_top_producer = true;

@@ -1,14 +1,14 @@
 //! Tidying the network: dead-end branches that jog moved to a better station, and seats a
 //! stretch passes called at (plan_seat_calls.rs).
 
-use fmg_js::{JsMap, JsSet};
 use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 use crate::core::Settlement;
 use crate::gen::rail::dry_land::unit_vec;
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_calls::sort_by_then_id;
+use crate::gen::rail::plan_calls::nearer_first;
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::replan_state::LateBan;
@@ -44,16 +44,23 @@ impl<'a> Plan<'a> {
         self.through_running.station_cells_all = Default::default();
     }
 
-    /// Station cells joined by one stretch, from the lines and the pinned routes as they stand.
-    fn stretches_now(&self) -> JsMap<u32, JsSet<u32>> {
-        let mut nb: JsMap<u32, JsSet<u32>> = JsMap::default();
+    /// Station cells joined by one stretch, from the lines and the pinned routes as they stand: each
+    /// station cell's neighbours.
+    fn stretches_now(&self) -> BTreeMap<u32, Vec<u32>> {
+        let mut nb: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        let mut join = |a: u32, b: u32| {
+            let list = nb.entry(a).or_default();
+            if !list.contains(&b) {
+                list.push(b);
+            }
+        };
         let pinned = self.args.existing_pinned_rail_routes.iter().map(|r| &r.cell_path[..]);
         for p in pinned.chain(self.route_line.line_paths.iter().map(|l| &l.path[..])) {
             let st = self.stations_of_path(p);
             for k in 1..st.len() {
                 if st[k] != st[k - 1] {
-                    nb.entry(st[k - 1]).or_default().insert(st[k]);
-                    nb.entry(st[k]).or_default().insert(st[k - 1]);
+                    join(st[k - 1], st[k]);
+                    join(st[k], st[k - 1]);
                 }
             }
         }
@@ -68,7 +75,7 @@ impl<'a> Plan<'a> {
     }
 
     /// Whether a track from `at` towards `to` carries straight on from one of `others` there.
-    fn carries_on(&self, at: u32, to: u32, others: &JsSet<u32>) -> bool {
+    fn carries_on(&self, at: u32, to: u32, others: &[u32]) -> bool {
         others.iter().any(|&o| o != to && -dot(self.tidy_bearing(at, o), self.tidy_bearing(at, to)) >= *COS_LINE_CARRY_ON)
     }
 
@@ -96,16 +103,15 @@ impl<'a> Plan<'a> {
         let mut tried: FxHashSet<u32> = FxHashSet::default();
         for _round in 0..64 {
             let nb = self.stretches_now();
-            let mut ends: Vec<u32> = nb.iter().filter(|(_, s)| s.len() == 1).map(|(&t, _)| t).collect();
-            ends.sort_unstable();
-            if !ends.into_iter().any(|t| self.move_branch(t, &nb, &mut tried, pinned)) {
+            let mut ends = nb.iter().filter(|(_, s)| s.len() == 1).map(|(&t, _)| t);
+            if !ends.any(|t| self.move_branch(t, &nb, &mut tried, pinned)) {
                 break;
             }
         }
     }
 
     /// Moves the branch ending at `t_cell`, if it jogs and a better station takes it.
-    fn move_branch(&mut self, t_cell: u32, nb: &JsMap<u32, JsSet<u32>>, tried: &mut FxHashSet<u32>, pinned: &[&'a [u32]]) -> bool {
+    fn move_branch(&mut self, t_cell: u32, nb: &BTreeMap<u32, Vec<u32>>, tried: &mut FxHashSet<u32>, pinned: &[&'a [u32]]) -> bool {
         let Some(jog) = self.jog_at(t_cell, nb, tried) else { return false };
         // The network without the branch, to route the new one against.
         let mut g = self.new_rail_graph();
@@ -131,8 +137,8 @@ impl<'a> Plan<'a> {
     }
 
     /// The branch ending at `t_cell`, if it jogs off a station that may end a line and was not tried.
-    fn jog_at(&self, t_cell: u32, nb: &JsMap<u32, JsSet<u32>>, tried: &mut FxHashSet<u32>) -> Option<Jog> {
-        let j_cell = *nb[&t_cell].first().unwrap();
+    fn jog_at(&self, t_cell: u32, nb: &BTreeMap<u32, Vec<u32>>, tried: &mut FxHashSet<u32>) -> Option<Jog> {
+        let j_cell = nb[&t_cell][0];
         let at_j = &nb[&j_cell];
         // Detaching T from a degree-2 station J turns J into a line end: only where J may end a line.
         if at_j.len() != 2 || self.carries_on(j_cell, t_cell, at_j) || !self.is_line_end(self.world.settlement_by_cell[&j_cell]) {
@@ -159,9 +165,9 @@ impl<'a> Plan<'a> {
     }
 
     /// Stations near the dead end, on its land, the branch would carry straight on from, nearest first.
-    fn reattach_targets(&self, jog: &Jog, nb: &JsMap<u32, JsSet<u32>>) -> Vec<&'a Settlement> {
+    fn reattach_targets(&self, jog: &Jog, nb: &BTreeMap<u32, Vec<u32>>) -> Vec<&'a Settlement> {
         let t_s = self.world.settlement_by_cell[&jog.t_cell];
-        let mut near: Vec<&'a Settlement> = Vec::new();
+        let mut near: Vec<(f64, &'a Settlement)> = Vec::new();
         for (&x, x_nb) in nb {
             if x == jog.t_cell || x == jog.j_cell || self.world.land_comp[x as usize] != jog.land || !self.carries_on(x, jog.t_cell, x_nb) {
                 continue;
@@ -175,18 +181,23 @@ impl<'a> Plan<'a> {
             {
                 continue;
             }
-            if self.world.dist(t_s, xs) <= BRANCH_REATTACH_SHARE * jog.old_meters {
-                near.push(xs);
+            let d = self.world.dist(t_s, xs);
+            if d <= BRANCH_REATTACH_SHARE * jog.old_meters {
+                near.push((d, xs));
             }
         }
-        sort_by_then_id(&mut near, |x| self.world.dist(t_s, x));
-        near.truncate(RAIL_PLAN_RULES.join_tries as usize);
-        near
+        let tries = RAIL_PLAN_RULES.join_tries as usize;
+        if near.len() > tries {
+            near.select_nth_unstable_by(tries, nearer_first);
+            near.truncate(tries);
+        }
+        near.sort_unstable_by(nearer_first);
+        near.into_iter().map(|(_, x)| x).collect()
     }
 
     /// The branch laid again from the dead end to `x` (run as the line ran), if it is a branch of
     /// its own that leaves `x` carrying straight on and leaves nothing near far round by rail.
-    fn reattach_way(&mut self, jog: &Jog, x: &'a Settlement, nb: &JsMap<u32, JsSet<u32>>, pinned: &[&'a [u32]]) -> Option<Vec<u32>> {
+    fn reattach_way(&mut self, jog: &Jog, x: &'a Settlement, nb: &BTreeMap<u32, Vec<u32>>, pinned: &[&'a [u32]]) -> Option<Vec<u32>> {
         let t_s = self.world.settlement_by_cell[&jog.t_cell];
         // It keeps clear of every other station: a branch of its own, not a line through them.
         let clear: Vec<u32> =
@@ -237,13 +248,13 @@ impl<'a> Plan<'a> {
         let mb = MovedBranch { end_id: by_cell[&t_cell].id, from_id: by_cell[&jog.j_cell].id, to_id: by_cell[&to_cell].id };
         self.report.moved_branches.get_or_insert_with(Vec::new).push(mb);
         g.add_path(&found);
-        g.station_axis.shift_remove(&t_cell);
+        g.station_axis.remove(&t_cell);
         for &c in &found {
             if self.world.settlement_cells.contains(&c) {
                 g.settle_axis(c);
             }
         }
-        self.route_line.crossing_tangent.shift_remove(&jog.j_cell);
+        self.route_line.crossing_tangent.remove(&jog.j_cell);
         self.world.rail_graph = g;
     }
 }

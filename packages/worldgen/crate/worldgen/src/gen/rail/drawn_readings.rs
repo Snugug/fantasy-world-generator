@@ -7,15 +7,33 @@
 use crate::core::geo::{flat_line_meters, lon_lat_to_mercator_normalized};
 use crate::core::{Route, Settlement, WorldState};
 use crate::gen::min_heap::MinHeap;
-use fmg_js::collections::{js_map, JsSet};
-use fmg_js::JsMap;
-use indexmap::Equivalent;
-use rustc_hash::FxHashMap;
-use std::hash::{Hash, Hasher};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// A rule the drawn network breaks, as the checks between plans read it (settlement ids).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DrawnFault {
+    /// Stations `.0 < .1` a train links only far round.
+    FarRound(u32, u32),
+    /// Line end `.0` stops short of station `.1`.
+    StopShort(u32, u32),
+    /// More track around the station than its stations and tracks need.
+    Crowded(u32),
+    /// A line ends at a place no line may end at.
+    BadEnd(u32),
+    /// The capitals `.0` and `.1` of bordering polities are on different pieces of the network.
+    Apart(u32, u32),
+    /// The stretch between stations `.0 < .1` (idle, winding, or crowding a station).
+    Stretch(u32, u32),
+    /// Place `.0` (under 5,000) ends a line while seat `.1` of its polity has no rail.
+    PassedSeat(u32, u32),
+}
+
+/// The faults of a drawn network, in order.
+pub type DrawnFaults = std::collections::BTreeSet<DrawnFault>;
 
 /// Whether settlement `id` is in `set`.
 #[inline]
-pub fn has(set: &JsSet<u32>, id: i32) -> bool {
+pub fn has(set: &FxHashSet<u32>, id: i32) -> bool {
     u32::try_from(id).is_ok_and(|id| set.contains(&id))
 }
 
@@ -60,41 +78,15 @@ pub struct Track {
     pub in_tangent: [f64; 2],
 }
 
-/// A key of a kept reading: the bits of a route's coordinates.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CoordsKey(Box<[u32]>);
-
-impl CoordsKey {
-    pub fn of(c: &[f32]) -> Self {
-        CoordsKey(c.iter().map(|x| x.to_bits()).collect())
-    }
-}
-
-impl Hash for CoordsKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_usize(self.0.len());
-        for &b in self.0.iter() {
-            state.write_u32(b);
-        }
-    }
-}
-
-/// A borrowed coordinates array, looked up in the kept readings without copying it.
-pub struct CoordsRef<'b>(pub &'b [f32]);
-
-impl Hash for CoordsRef<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_usize(self.0.len());
-        for &x in self.0 {
-            state.write_u32(x.to_bits());
-        }
-    }
-}
-
-impl Equivalent<CoordsKey> for CoordsRef<'_> {
-    fn equivalent(&self, key: &CoordsKey) -> bool {
-        key.0.len() == self.0.len() && key.0.iter().zip(self.0.iter()).all(|(&k, x)| k == x.to_bits())
-    }
+/// What is read once of one route's coordinates.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RouteReading {
+    /// Metres along the coordinates.
+    pub meters: Option<f64>,
+    /// Kilometres along them, summed piece by piece in km.
+    pub km_by_piece: Option<f64>,
+    /// The tangents at the two ends (from end, to end).
+    pub tangents: Option<[[f64; 2]; 2]>,
 }
 
 /// What the readings work out about routes and settlements that does not change
@@ -102,16 +94,24 @@ impl Equivalent<CoordsKey> for CoordsRef<'_> {
 /// before any settlement's place changes (the planner makes one for the plans of one network).
 #[derive(Debug, Default)]
 pub struct DrawnReadings {
-    /// Metres along a route's coordinates, by the coordinates.
-    pub meters: JsMap<CoordsKey, f64>,
-    /// Kilometres along a route's coordinates, summed piece by piece in km, by the coordinates.
-    pub km_by_piece: JsMap<CoordsKey, f64>,
-    /// A route's tangents at its two ends (from end, to end), by the coordinates.
-    pub tangents: JsMap<CoordsKey, [[f64; 2]; 2]>,
-    /// Straight kilometres between two settlements, by `a * 2^26 + b`.
-    pub straight_km: FxHashMap<i64, f64>,
+    /// The readings of each route, by the bits of its coordinates.
+    by_coords: FxHashMap<Box<[u32]>, RouteReading>,
+    /// The coordinates looked up last, as bits.
+    key: Vec<u32>,
     /// The settlements by id, as indexes into `state.settlements`.
     pub by_id: Option<FxHashMap<i64, usize>>,
+}
+
+impl DrawnReadings {
+    /// The readings kept of coordinates `c` (none yet the first time they are asked for).
+    pub fn of(&mut self, c: &[f32]) -> &mut RouteReading {
+        self.key.clear();
+        self.key.extend(c.iter().map(|x| x.to_bits()));
+        if !self.by_coords.contains_key(self.key.as_slice()) {
+            self.by_coords.insert(self.key.as_slice().into(), RouteReading::default());
+        }
+        self.by_coords.get_mut(self.key.as_slice()).expect("inserted above")
+    }
 }
 
 /// Empty readings.
@@ -149,16 +149,10 @@ pub fn settlement_of<'s>(state: &'s WorldState, by_id: &FxHashMap<i64, usize>, i
 /// Metres along `r`'s coordinates.
 pub fn coordinate_meters(r: &Route, radius: f64, kept: Option<&mut DrawnReadings>) -> f64 {
     let c: &[f32] = &r.coordinates;
-    if let Some(k) = kept.as_ref() {
-        if let Some(&had) = k.meters.get(&CoordsRef(c)) {
-            return had;
-        }
+    match kept {
+        None => flat_line_meters(c, radius),
+        Some(k) => *k.of(c).meters.get_or_insert_with(|| flat_line_meters(c, radius)),
     }
-    let m = flat_line_meters(c, radius);
-    if let Some(k) = kept {
-        k.meters.insert(CoordsKey::of(c), m);
-    }
-    m
 }
 
 /// How far round by rail stations near each other may be.
@@ -192,9 +186,9 @@ pub fn rail_links_of(rail: &[&Route], mut km_of: impl FnMut(&Route) -> f64) -> F
     links
 }
 
-/// Shortest km by rail from station `from` over `links` to each station it reaches, in the order reached.
-pub fn rail_km_from(links: &FxHashMap<i32, Vec<(i32, f64)>>, from: i32) -> JsMap<i32, f64> {
-    let mut best: JsMap<i32, f64> = js_map();
+/// Shortest km by rail from station `from` over `links` to each station it reaches.
+pub fn rail_km_from(links: &FxHashMap<i32, Vec<(i32, f64)>>, from: i32) -> FxHashMap<i32, f64> {
+    let mut best: FxHashMap<i32, f64> = FxHashMap::default();
     best.insert(from, 0.0);
     let mut heap = MinHeap::new();
     heap.push(from as u32, 0.0);

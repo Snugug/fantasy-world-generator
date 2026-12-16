@@ -65,7 +65,7 @@ pub fn ground_cost_of(p: &GroundProfile) -> f64 {
 }
 
 /// How near a line must pass `x`, km, before it has to call there.
-pub fn call_limit(water_port_ids: &fmg_js::JsSet<u32>, x: &Settlement) -> f64 {
+pub fn call_limit(water_port_ids: &rustc_hash::FxHashSet<u32>, x: &Settlement) -> f64 {
     if x.administrative_tier == AdministrativeTier::Capital
         || (x.population >= RULES.major_population && (x.administrative_tier == AdministrativeTier::Provincial || water_port_ids.contains(&x.id)))
     {

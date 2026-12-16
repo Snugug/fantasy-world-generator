@@ -19,7 +19,7 @@ use crate::gen::rail::search_types::{create_rail_search_scratch, RailSearchScrat
 use crate::gen::rail::step_ground::{HalfEdgeMetrics, TunnelOnFill, RAIL_HEIGHT_CUTOFF_METERS};
 use crate::gen::rail_economics::RAIL_ECONOMICS;
 use crate::gen::road_graph::compute_dry_land_components;
-use fmg_js::{JsMap, JsSet};
+use std::collections::BTreeSet;
 
 /// Track between two consecutive stations (low id, high id), cells from the low id to the high.
 #[derive(Clone, Debug)]
@@ -45,7 +45,7 @@ pub struct PlanWorld<'a> {
     pub capital_cells: Rc<FxHashSet<u32>>,
     pub capitals: Vec<&'a Settlement>,
     /// The index in `chain_list` of the chain between two stations, by `pair_key_of`.
-    pub chain_by_pair: JsMap<(u32, u32), usize>,
+    pub chain_by_pair: FxHashMap<(u32, u32), usize>,
     pub chain_list: Vec<Chain>,
     /// The settlement of each id (identity compared with `std::ptr::eq`), for the kept distances.
     pub dist_of: Vec<Option<&'a Settlement>>,
@@ -68,7 +68,8 @@ pub struct PlanWorld<'a> {
     pub settlement_by_id: FxHashMap<u32, &'a Settlement>,
     pub settlement_cells: FxHashSet<u32>,
     pub stationable: Vec<&'a Settlement>,
-    pub stations: JsSet<u32>,
+    /// The settlements with a station, by id.
+    pub stations: BTreeSet<u32>,
     pub tunnel_grade: f64,
     /// Union-find over settlement ids.
     pub parent: FxHashMap<u32, u32>,
@@ -258,7 +259,7 @@ impl<'a> PlanWorld<'a> {
             bent_through: FxHashSet::default(),
             capital_cells,
             capitals,
-            chain_by_pair: JsMap::default(),
+            chain_by_pair: FxHashMap::default(),
             chain_list: Vec::new(),
             dist_of,
             dist_rows: RefCell::new(memo.dist_rows.take().unwrap_or_default()),
@@ -277,7 +278,7 @@ impl<'a> PlanWorld<'a> {
             settlement_by_cell,
             settlement_by_id,
             stationable,
-            stations: JsSet::default(),
+            stations: BTreeSet::new(),
             tunnel_grade: GROUND_PROFILE_OPTS.tunnel_grade,
             parent: FxHashMap::default(),
             seed_root: FxHashSet::default(),

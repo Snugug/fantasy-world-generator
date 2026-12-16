@@ -3,6 +3,7 @@
 use super::services::Services;
 use super::services_lines::{unique_count, Line};
 use super::services_rules::THROUGH_RUNNING_MAX_TURN_DEG;
+use crate::gen::min_heap::MinHeap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The short lines, and the lines made of pairs of them.
@@ -73,7 +74,7 @@ impl Services<'_> {
         for fi in 0..ends.len() {
             self.links_from(fi, &ends, &stubs[ends[fi].stub], &mut links);
         }
-        links.sort_by(|x, y| crate::ord(x.km - y.km).then(x.a.cmp(&y.a)).then(x.b.cmp(&y.b)));
+        links.sort_unstable_by(|x, y| x.km.total_cmp(&y.km).then(x.a.cmp(&y.a)).then(x.b.cmp(&y.b)));
         self.pair_stubs(stubs, &ends, &links)
     }
 
@@ -83,17 +84,19 @@ impl Services<'_> {
         let from = ends[fi];
         let caps = self.caps_at(from.v);
         let mut best: FxHashMap<RunKey, RunBest> = FxHashMap::default();
-        let mut heap: Vec<(f64, RunKey)> = Vec::new();
+        // Runs pushed, taken least km first (the first pushed among equals).
+        let mut runs: Vec<(f64, RunKey)> = Vec::new();
+        let mut heap = MinHeap::new();
         for l in self.legs(from.v) {
             if l.s != from.e && !own.stretches.contains(&l.s) && self.carries_on(from.v, from.e, l.s, THROUGH_RUNNING_MAX_TURN_DEG) {
                 let key = (l.s, self.other_end(l.s, from.v));
                 best.insert(key, RunBest { km: self.stretches[l.s].km, prev: None });
-                heap.push((self.stretches[l.s].km, key));
+                heap.push(runs.len() as u32, self.stretches[l.s].km);
+                runs.push((self.stretches[l.s].km, key));
             }
         }
-        while !heap.is_empty() {
-            heap.sort_by(|x, y| crate::ord(x.0 - y.0));
-            let (km, key) = heap.remove(0);
+        while let Some((i, _)) = heap.pop() {
+            let (km, key) = runs[i as usize];
             let (s, at) = key;
             if km > best[&key].km || km > caps.km {
                 continue;
@@ -112,7 +115,8 @@ impl Services<'_> {
                 let nkm = km + self.stretches[l.s].km;
                 if next.1 != from.v && nkm < best.get(&next).map_or(f64::INFINITY, |b| b.km) {
                     best.insert(next, RunBest { km: nkm, prev: Some(key) });
-                    heap.push((nkm, next));
+                    heap.push(runs.len() as u32, nkm);
+                    runs.push((nkm, next));
                 }
             }
         }

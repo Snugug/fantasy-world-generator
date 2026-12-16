@@ -10,7 +10,6 @@ use super::step_ground::HalfEdgeMetrics;
 use crate::core::{Route, Settlement};
 use crate::gen::rail_economics::{RailEconomy, RAIL_ECONOMICS};
 use crate::gen::rail_ground::{GroundProfile, GroundProfileOpts};
-use fmg_js::JsSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -58,7 +57,7 @@ pub struct TakenLine {
 pub struct ServicesAsked {
     pub rail_routes: Vec<Route>,
     pub water_port_ids: FxHashSet<u32>,
-    pub bulk_ids: JsSet<u32>,
+    pub bulk_ids: FxHashSet<u32>,
 }
 
 pub use super::plan_memo_keys::{LaidKey, LegMemoKey, LegScratch};
@@ -148,7 +147,7 @@ pub(crate) fn sync_half_edge_metrics_for_plan(
     m: &mut HalfEdgeMetrics<'_>,
     prev_barred: &mut Vec<u32>,
     mut plain_step_costs: Option<&mut [f64]>,
-    new_barred: &JsSet<u32>,
+    new_barred: &FxHashSet<u32>,
 ) {
     let invalidate = |m: &mut HalfEdgeMetrics<'_>, psc: &mut Option<&mut [f64]>, h: usize| {
         m.filled[h] = 0;

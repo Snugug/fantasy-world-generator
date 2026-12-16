@@ -4,14 +4,13 @@
 use crate::core::{AdministrativeTier, Settlement};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_calls::sort_by_then_id;
+use crate::gen::rail::plan_calls::nearer_first;
 use crate::gen::rail::plan_hours::{BRANCH_SHARE, RAIL_TARGET_SHARE};
 use crate::gen::rail::plan_seats::find_ro;
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::report::{RailLineKind, SkippedLine};
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
-use fmg_js::{JsMap, JsSet};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 const RULES: &crate::gen::rail::rules::RailPlanRules = &RAIL_PLAN_RULES;
 
@@ -37,7 +36,8 @@ impl<'a> Candidate<'a> {
 /// The trunk stage's state.
 #[derive(Default)]
 pub struct PlanTrunks<'a> {
-    pub target_km: JsMap<i32, f64>,
+    /// The km of rail each landmass is to have.
+    pub target_km: FxHashMap<i32, f64>,
     /// The line ends (sorted by id).
     pub ends: Vec<&'a Settlement>,
     pub candidates: Vec<Candidate<'a>>,
@@ -71,7 +71,7 @@ impl<'a> Plan<'a> {
                 self.is_line_end(s) && lands.contains(&land) && self.has_paved(s.polity_id, land)
             })
             .collect();
-        ends.sort_by_key(|s| s.id);
+        ends.sort_unstable_by_key(|s| s.id);
         let mut candidates = self.near_candidates(&ends);
         self.trunks.bordering = self.bordering_polities();
         for &p in &ends {
@@ -192,14 +192,19 @@ impl<'a> Plan<'a> {
     /// A line from the piece of root `pp_root` to that of `qq_root`, from its stations nearest the
     /// other piece; reported where none keeps the rules. Returns whether one was laid.
     fn cross_between(&mut self, pp_root: u32, qq_root: u32, ends: &[&'a Settlement]) -> bool {
-        let mut starts = self.piece_of(pp_root, ends);
+        let pp = self.piece_of(pp_root, ends);
         let qq = self.piece_of(qq_root, ends);
         let world = &self.world;
-        sort_by_then_id(&mut starts, |x| qq.iter().fold(f64::INFINITY, |m, &b| f64::min(m, world.dist(x, b))));
-        starts.truncate(RULES.join_tries as usize);
-        let empty: JsSet<u32> = JsSet::default();
-        for a in starts {
-            let Some(path) = self.line_to(a, &qq, 2000.0, Some(&empty), true).path else { continue };
+        let mut starts: Vec<(f64, &'a Settlement)> =
+            pp.into_iter().map(|x| (qq.iter().fold(f64::INFINITY, |m, &b| f64::min(m, world.dist(x, b))), x)).collect();
+        let tries = RULES.join_tries as usize;
+        if starts.len() > tries {
+            starts.select_nth_unstable_by(tries, nearer_first);
+            starts.truncate(tries);
+        }
+        starts.sort_unstable_by(nearer_first);
+        for (_, a) in starts {
+            let Some(path) = self.line_to(a, &qq, 2000.0, true).path else { continue };
             let why = self.rules_hold(&path, true, true);
             if !why.is_empty() {
                 self.report.skipped.push(SkippedLine { target_id: a.id, why: format!("join from {}: {}", a.name, why), score: 0.0 });

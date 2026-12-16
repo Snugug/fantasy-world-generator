@@ -3,7 +3,7 @@
 //! What a railway costs and earns, and how much of it a polity builds (design §10, rail round 3).
 //! See the TS file for the sources of each figure.
 
-use crate::core::{Route, RouteMedium, LandRouteSurface, TradeGood, WorldState};
+use crate::core::{LandRouteSurface, Route, RouteMedium, Settlement, TradeGood, WorldState};
 use crate::core::geo::haversine_meters;
 use crate::gen::economy_trade::{
     build_demand, settlement_cost_matrices, EconSettlement, GoodTonnes, SettlementGoods, TrafficClass, TransportEdge,
@@ -13,6 +13,7 @@ use crate::gen::road_economy::bordering_capital_pairs;
 use fmg_js::collections::js_map;
 use fmg_js::{JsMap, JsObject};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 pub use super::rail_economics_costs::*;
 
@@ -33,7 +34,7 @@ pub struct RailEconomy {
     /// Every demand pair between two settlements, with its present cost.
     pub pairs: Vec<RailDemandPair>,
     /// Settlement id -> indices into `pairs`.
-    pub pairs_of: JsMap<u32, Vec<usize>>,
+    pub pairs_of: FxHashMap<u32, Vec<usize>>,
     /// Tonnes a year on the busiest land route or water lane (the scale of `Route.traffic`).
     pub busiest_tonnes: f64,
     index: FxHashMap<u32, usize>,
@@ -62,6 +63,13 @@ fn good_tonnes_of(o: &JsObject<f64>) -> GoodTonnes {
     g
 }
 
+/// The world's settlements in id order.
+fn settlements_in_id_order(state: &WorldState) -> Vec<&Settlement> {
+    let mut settlements: Vec<&Settlement> = state.settlements.iter().collect();
+    settlements.sort_unstable_by_key(|s| s.id);
+    settlements
+}
+
 /// The demand between settlements and what each pair pays today, from the state and the land, sea
 /// and river routes.
 pub fn build_rail_economy(state: &WorldState, routes: &[Route]) -> RailEconomy {
@@ -69,23 +77,30 @@ pub fn build_rail_economy(state: &WorldState, routes: &[Route]) -> RailEconomy {
     rail_economy_on(state, graph, &neighbour_pairs)
 }
 
+/// A route's length, km, measured along its coordinates (a fresh generation has not filled
+/// `lengthMeters` yet).
+fn route_km(r: &Route, r_planet: f64) -> f64 {
+    let (pts, _) = r.coordinates.as_chunks::<2>();
+    let steps = pts.iter().zip(pts.iter().skip(1));
+    steps.fold(0.0, |m, (p, q)| m + haversine_meters(p[0] as f64, p[1] as f64, q[0] as f64, q[1] as f64, r_planet)) / 1000.0
+}
+
+/// How goods go over a road, sea or river route (paved or not is all rail reads of a road's surface).
+fn edge_mode(r: &Route) -> TransportMode {
+    match r.medium {
+        RouteMedium::Sea => TransportMode::Sea,
+        RouteMedium::River => TransportMode::River,
+        _ if r.surface == Some(LandRouteSurface::PavedRoad) => TransportMode::PavedRoad,
+        _ => TransportMode::UnpavedRoad,
+    }
+}
+
 /// What `build_rail_economy` reads of the routes: the transport graph and the neighbour pairs.
 /// (The settlements' nodes come first, the same for every call on a world.)
 fn rail_economy_graph(state: &WorldState, routes: &[Route]) -> (TransportGraph, Vec<[u32; 2]>) {
-    // Lengths are measured here: a fresh generation has not filled `lengthMeters` yet.
     let r_planet = state.meta.planet_radius_meters;
-    let length_km = |r: &Route| -> f64 {
-        let mut m = 0.0;
-        let c = &r.coordinates;
-        let mut i = 0;
-        while i + 3 < c.len() {
-            m += haversine_meters(c[i] as f64, c[i + 1] as f64, c[i + 2] as f64, c[i + 3] as f64, r_planet);
-            i += 2;
-        }
-        m / 1000.0
-    };
-    let mut settlements: Vec<&crate::core::Settlement> = state.settlements.iter().collect();
-    settlements.sort_by(|x, y| crate::ord(x.id as f64 - y.id as f64));
+    let edge = |id: usize, a: usize, b: usize, r: &Route| TransportEdge { id, a, b, length_km: route_km(r, r_planet), mode: edge_mode(r) };
+    let settlements = settlements_in_id_order(state);
     // `nodeOfCell`: only looked up and counted.
     let mut node_of_cell: FxHashMap<u32, usize> = FxHashMap::default();
     let mut node_at = |cell: u32| -> usize {
@@ -108,19 +123,8 @@ fn rail_economy_graph(state: &WorldState, routes: &[Route]) -> (TransportGraph, 
         if r.medium == RouteMedium::Land && r.surface.is_some() {
             let a = node_at(r.cell_path[0]);
             let b = node_at(r.cell_path[r.cell_path.len() - 1]);
-            // Paved or not is all rail reads of a road's surface.
             if a != b {
-                edges.push(TransportEdge {
-                    id: edges.len(),
-                    a,
-                    b,
-                    length_km: length_km(r),
-                    mode: if r.surface == Some(LandRouteSurface::PavedRoad) {
-                        TransportMode::PavedRoad
-                    } else {
-                        TransportMode::UnpavedRoad
-                    },
-                });
+                edges.push(edge(edges.len(), a, b, r));
             }
             let lo = r.from_settlement_id.min(r.to_settlement_id);
             let hi = r.from_settlement_id.max(r.to_settlement_id);
@@ -132,13 +136,7 @@ fn rail_economy_graph(state: &WorldState, routes: &[Route]) -> (TransportGraph, 
             let b = u32::try_from(r.to_settlement_id).ok().and_then(|id| node_of_settlement.get(&id).copied());
             if let (Some(a), Some(b)) = (a, b) {
                 if a != b {
-                    edges.push(TransportEdge {
-                        id: edges.len(),
-                        a,
-                        b,
-                        length_km: length_km(r),
-                        mode: if r.medium == RouteMedium::Sea { TransportMode::Sea } else { TransportMode::River },
-                    });
+                    edges.push(edge(edges.len(), a, b, r));
                 }
             }
         }
@@ -149,8 +147,7 @@ fn rail_economy_graph(state: &WorldState, routes: &[Route]) -> (TransportGraph, 
 
 /// The rest of `build_rail_economy`, on the graph read off the routes.
 fn rail_economy_on(state: &WorldState, graph: TransportGraph, neighbour_pairs: &[[u32; 2]]) -> RailEconomy {
-    let mut settlements: Vec<&crate::core::Settlement> = state.settlements.iter().collect();
-    settlements.sort_by(|x, y| crate::ord(x.id as f64 - y.id as f64));
+    let settlements = settlements_in_id_order(state);
     let ids: Vec<u32> = settlements.iter().map(|s| s.id).collect();
     let index: FxHashMap<u32, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
     let mut paths = TransportPaths::new(&graph);
@@ -179,7 +176,7 @@ fn rail_economy_on(state: &WorldState, graph: TransportGraph, neighbour_pairs: &
     let demand = build_demand(&econ, &goods_cost, &bordering_capital_pairs(state), neighbour_pairs, &market_cost);
 
     let mut pairs: Vec<RailDemandPair> = Vec::new();
-    let mut pairs_of: JsMap<u32, Vec<usize>> = js_map();
+    let mut pairs_of: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
     for p in &demand {
         if p.from_id == p.to_id || !(p.tonnes > 0.0) {
             continue;
@@ -247,15 +244,15 @@ pub fn build_rail_economy_kept(state: &WorldState, routes: &[Route], cache: &mut
     economy
 }
 
-/// Paved road length, km, by `${polityId}:${landmass}` (key `(polity_id, land_comp[u])`, insertion
-/// order kept), each route step counted to the polity of the cell it leaves.
+/// Paved road length, km, by `(polity_id, land_comp[u])`, each route step counted to the polity
+/// of the cell it leaves.
 pub fn paved_km_by_polity_land(
     state: &WorldState,
     routes: &[Route],
     land_comp: &[i32],
     mut step_meters: impl FnMut(u32, u32) -> f64,
-) -> JsMap<(u32, i32), f64> {
-    let mut out: JsMap<(u32, i32), f64> = js_map();
+) -> BTreeMap<(u32, i32), f64> {
+    let mut out: BTreeMap<(u32, i32), f64> = BTreeMap::new();
     for r in routes {
         if r.medium != RouteMedium::Land || r.surface != Some(LandRouteSurface::PavedRoad) {
             continue;
@@ -269,8 +266,7 @@ pub fn paved_km_by_polity_land(
             }
             let key = (polity, land_comp[u as usize]);
             let add = step_meters(u, path[i + 1]) / 1000.0;
-            let prev = out.get(&key).copied().unwrap_or(0.0);
-            out.insert(key, prev + add);
+            *out.entry(key).or_insert(0.0) += add;
         }
     }
     out

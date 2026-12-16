@@ -1,7 +1,8 @@
 //! The idle-stretch check: a line with a stretch that, on the drawn network, is on no faster journey
 //! of two places that trade (owner ruling 2026-11-19: rail is judged by travel time) is barred.
 
-use super::replan_checks::{pair_str, stretches};
+use super::drawn_readings::{DrawnFault, DrawnFaults};
+use super::replan_checks::stretches;
 use super::replan_main_lines::MainLineCheck;
 use super::replan_state::{LateBan, Replan, ReplanState};
 use super::report::{RailLineKind, ReportLine};
@@ -9,7 +10,6 @@ use crate::core::{LandRouteSurface, Route, RouteMedium};
 use crate::gen::rail_drawn_journeys::drawn_idle_rail_stretches;
 use crate::gen::rail_economics::{build_rail_economy, build_rail_economy_kept};
 use crate::gen::transport_networks::compute_city_metrics::simulate_post_rail_base;
-use fmg_js::JsSet;
 
 const IDLE: &str = "a stretch on no faster journey of two places that trade";
 
@@ -33,12 +33,13 @@ impl LateBars {
     /// Late line `l` of seat `seat_id`: each idle stretch's station farther from the seat is barred;
     /// where all those were barred already (the line passed through on the way farther), every
     /// station left on it, else the seat gets no line.
-    fn read(&mut self, st: &ReplanState<'_>, l: &ReportLine, seat_id: u32, idle: &JsSet<String>) {
+    fn read(&mut self, st: &ReplanState<'_>, l: &ReportLine, seat_id: u32, idle: &DrawnFaults) {
         let ids = &l.station_ids;
         let from = ids.iter().position(|&x| x == seat_id);
         let mut hit = false;
         for k in 1..ids.len() {
-            if !idle.contains(&pair_str(super::plan_world::pair_key_of(ids[k - 1], ids[k]))) {
+            let (a, b) = super::plan_world::pair_key_of(ids[k - 1], ids[k]);
+            if !idle.contains(&DrawnFault::Stretch(a, b)) {
                 continue;
             }
             hit = true;
@@ -67,8 +68,8 @@ fn idle_routes<'r>(base_routes: &'r [Route], modified: &'r [Option<Route>], rail
 }
 
 impl<'a> Replan<'a> {
-    /// The idle stretches (`a:b`) of the drawn network: on the base economy, else after the rail.
-    fn idle_stretches(&mut self, out: &[Route]) -> JsSet<String> {
+    /// The idle stretches of the drawn network: on the base economy, else after the rail.
+    fn idle_stretches(&mut self, out: &[Route]) -> DrawnFaults {
         let (state, base_routes, pinned) = (self.args.state, self.args.base_routes, self.args.existing_pinned_rail_routes);
         let economy = self.state.memo.economy.get_or_insert_with(|| build_rail_economy(state, base_routes));
         let modified: Vec<Option<Route>> = base_routes
@@ -101,7 +102,7 @@ impl<'a> Replan<'a> {
         self.bar_idle_late(&idle) || self.bar_idle_home(&idle) || self.bar_idle_main(out, &idle)
     }
 
-    fn bar_idle_late(&mut self, idle: &JsSet<String>) -> bool {
+    fn bar_idle_late(&mut self, idle: &DrawnFaults) -> bool {
         let st = &mut self.state;
         let mut bars = LateBars::default();
         let lines = self.reports.report.as_ref().map(|r| r.lines.as_slice()).unwrap_or(&[]);
@@ -116,22 +117,22 @@ impl<'a> Replan<'a> {
         st.idle_rounds += 1;
         for (seat, x) in bars.keys {
             st.late_banned.insert(LateBan::To(seat, x));
-            st.log("late line", vec![seat, x], IDLE, vec![format!("{seat}>{x}")]);
+            st.log("late line", vec![seat, x], IDLE, vec![DrawnFault::StopShort(seat, x)]);
         }
         for seat_id in bars.no_home {
             st.no_home_seats.insert(seat_id);
-            st.log("late line (seat gets no line)", vec![seat_id], IDLE, idle.iter().cloned().collect());
+            st.log("late line (seat gets no line)", vec![seat_id], IDLE, idle.iter().copied().collect());
         }
         true
     }
 
-    fn bar_idle_home(&mut self, idle: &JsSet<String>) -> bool {
+    fn bar_idle_home(&mut self, idle: &DrawnFaults) -> bool {
         let st = &mut self.state;
         let mut seats: Vec<u32> = Vec::new();
         let lines = self.reports.report.as_ref().map(|r| r.lines.as_slice()).unwrap_or(&[]);
         for l in lines.iter().filter(|l| l.kind == RailLineKind::Home) {
             let Some(seat_id) = l.seat_id else { continue };
-            if !st.no_home_seats.contains(&seat_id) && !seats.contains(&seat_id) && stretches(&l.station_ids).any(|p| idle.contains(&pair_str(p))) {
+            if !st.no_home_seats.contains(&seat_id) && !seats.contains(&seat_id) && stretches(&l.station_ids).any(|(a, b)| idle.contains(&DrawnFault::Stretch(a, b))) {
                 seats.push(seat_id);
             }
         }
@@ -141,12 +142,12 @@ impl<'a> Replan<'a> {
         st.idle_rounds += 1;
         for seat_id in seats {
             st.no_home_seats.insert(seat_id);
-            st.log("home line", vec![seat_id], IDLE, idle.iter().cloned().collect());
+            st.log("home line", vec![seat_id], IDLE, idle.iter().copied().collect());
         }
         true
     }
 
-    fn bar_idle_main(&mut self, out: &[Route], idle: &JsSet<String>) -> bool {
+    fn bar_idle_main(&mut self, out: &[Route], idle: &DrawnFaults) -> bool {
         let Some(line) = self.bad_main_line(out, MainLineCheck::Idle, Some(idle)) else { return false };
         self.state.idle_rounds += 1;
         self.state.bar_main_line(line, IDLE);

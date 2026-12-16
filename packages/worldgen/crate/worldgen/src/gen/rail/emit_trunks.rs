@@ -207,7 +207,7 @@ fn junction_order(run: &TrunkRun, samples: &[Sample], off: [f64; 2]) -> Vec<usiz
         .collect();
     let best_cos = scored.iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
     let (first, mut rest): (Vec<(usize, f64)>, Vec<(usize, f64)>) = scored.into_iter().partition(|x| x.1 >= best_cos - 0.02);
-    rest.sort_by(|a, b| crate::ord(b.1 - a.1).then(a.0.cmp(&b.0)));
+    rest.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     first.into_iter().chain(rest).map(|x| x.0).collect()
 }
 

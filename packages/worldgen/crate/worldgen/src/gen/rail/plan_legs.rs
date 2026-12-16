@@ -10,7 +10,7 @@ use crate::gen::rail::plan_corridor::PlannedLine;
 use crate::gen::rail::plan_memo::{mix_bits, mix_float, LegScratch};
 use crate::gen::rail::report::{PlannedLine as ReportPlannedLine, RailLineKind};
 use crate::gen::rail::rules::DEG_TO_RAD;
-use fmg_js::{JsMap, JsSet};
+use std::collections::BTreeSet;
 
 /// What a turn costs per radian squared, as a share of the step's metres.
 pub const TURN_COST_PER_RAD2: f64 = 0.9;
@@ -29,8 +29,8 @@ pub struct LegQuery<'q> {
     pub from: u32,
     /// Heading the leg must carry on from at `from` (unit, mercator), or None.
     pub in_dir: Option<[f64; 2]>,
-    /// Goal cells and an extra cost for ending there.
-    pub goals: &'q JsMap<u32, f64>,
+    /// Goal cells (each once) and an extra cost for ending there.
+    pub goals: &'q [(u32, f64)],
     /// Where the line goes after the goal.
     pub after: Option<u32>,
     pub band: Option<&'q [u8]>,
@@ -49,7 +49,7 @@ pub struct PlanLegs {
     pub leg_stats: String,
     pub junctions_allowed: bool,
     pub villages_passed_as_last_resort: bool,
-    pub villages_to_pass: JsSet<u32>,
+    pub villages_to_pass: BTreeSet<u32>,
     /// The arrays kept between plans (in the memo).
     pub(crate) scratch: LegScratch,
     /// The stamp of the search under way.
@@ -113,8 +113,8 @@ impl<'a> Plan<'a> {
     pub fn plan_legs(&mut self) {
         let state = self.args.state;
         let cell_count = state.mesh.cell_count as usize;
-        let mut lands: Vec<i32> = self.calls.paved_on_land.iter().filter(|&(&l, &km)| l >= 0 && km > 0.0).map(|(&l, _)| l).collect();
-        lands.sort_unstable();
+        // In land order (the map is ordered by land).
+        let lands: Vec<i32> = self.calls.paved_on_land.iter().filter(|&(&l, &km)| l >= 0 && km > 0.0).map(|(&l, _)| l).collect();
         // Head-on termini the world may have: one capital in six (of those with paved road), rounded up.
         let n_paved = self.world.capitals.iter().filter(|c| self.has_paved(c.polity_id, self.world.land_comp[c.cell_id as usize])).count();
         let mut settlement_cell_flag = vec![0u8; cell_count];

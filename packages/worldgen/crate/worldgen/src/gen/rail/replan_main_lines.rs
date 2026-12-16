@@ -2,14 +2,14 @@
 //! broken anew.
 
 use super::plan_world::pair_key_of;
-use super::replan_checks::{bulk_line, lines_on, pair_str, passed_seat_pairs, route_pair, seat_track, seats_passed_over, station_pairs, without};
+use super::drawn_readings::{DrawnFault, DrawnFaults};
+use super::replan_checks::{bulk_line, lines_on, passed_seat_pairs, route_pair, seat_track, seats_passed_over, station_pairs, unreachable_end, without};
 use super::replan_state::{LateBan, Replan, ReplanState};
 use super::report::{RailLineKind, RailPlanReport};
 use super::rules::RAIL_PLAN_RULES;
 use crate::core::geo::{flat_line_meters, haversine_meters};
 use crate::core::{AdministrativeTier, Route, Settlement, WorldState};
 use crate::gen::rail_drawn_journeys::drawn_far_round_pairs_within;
-use fmg_js::JsSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The rule a main line's drawn track is read with.
@@ -28,26 +28,26 @@ pub enum MainLineCheck {
 #[derive(Clone, Debug)]
 pub struct BadMainLine {
     pub ends: Vec<(u32, u32)>,
-    pub faults: Vec<String>,
+    pub faults: Vec<DrawnFault>,
 }
 
 /// The faults of the whole drawn network under the rule read.
 enum Base<'i> {
-    FarRound(JsSet<String>),
-    StopShort(JsSet<String>),
-    Crowded(JsSet<String>),
+    FarRound(DrawnFaults),
+    StopShort(DrawnFaults),
+    Crowded(DrawnFaults),
     /// Stretches over 1.4 times the straight way.
     Winding(FxHashSet<(u32, u32)>),
-    PassedSeat(JsSet<String>),
-    /// Stretches on no faster journey of two places that trade (`a:b`).
-    Idle(&'i JsSet<String>),
+    PassedSeat(DrawnFaults),
+    /// Stretches on no faster journey of two places that trade.
+    Idle(&'i DrawnFaults),
 }
 
 /// What leaving a line out does: nothing for this rule, fixes every fault, or fixes some (scored).
 enum Verdict {
     Skip,
-    Take(Vec<String>),
-    Score(Vec<String>, f64),
+    Take(Vec<DrawnFault>),
+    Score(Vec<DrawnFault>, f64),
 }
 
 /// The search for a main line to leave out, and the readings of the whole network it keeps to.
@@ -59,26 +59,26 @@ struct MainLines<'s, 'a> {
     rep: &'s RailPlanReport,
     all: Vec<&'s Route>,
     seat_track: FxHashSet<(u32, u32)>,
-    bulk_line: JsSet<u32>,
+    bulk_line: FxHashSet<u32>,
     lines_on: FxHashMap<(u32, u32), u32>,
     served_caps: Vec<i32>,
-    cap_apart: JsSet<String>,
-    bad_ends: JsSet<String>,
+    cap_apart: DrawnFaults,
+    bad_ends: DrawnFaults,
     passed_seats: FxHashSet<u32>,
 }
 
-/// `a:b` keys of the stretches `own` that are in `set`.
-fn own_in(own: &[(u32, u32)], set: impl Fn(&(u32, u32)) -> bool) -> Vec<String> {
-    own.iter().filter(|k| set(k)).map(|&k| pair_str(k)).collect()
+/// The stretches `own` that are in `set`.
+fn own_in(own: &[(u32, u32)], set: impl Fn(&(u32, u32)) -> bool) -> Vec<DrawnFault> {
+    own.iter().filter(|k| set(k)).map(|&(a, b)| DrawnFault::Stretch(a, b)).collect()
 }
 
 /// The faults of `base` that `after` no longer has.
-fn fixed_of(base: &JsSet<String>, after: &JsSet<String>) -> Vec<String> {
-    base.iter().filter(|k| !after.contains(*k)).cloned().collect()
+fn fixed_of(base: &DrawnFaults, after: &DrawnFaults) -> Vec<DrawnFault> {
+    base.difference(after).copied().collect()
 }
 
 /// Fixes every fault (take it), some (scored by how many, then by later-laid line), or none.
-fn verdict(fixed: Vec<String>, base_len: usize, li: usize) -> Verdict {
+fn verdict(fixed: Vec<DrawnFault>, base_len: usize, li: usize) -> Verdict {
     if fixed.is_empty() {
         Verdict::Skip
     } else if fixed.len() == base_len {
@@ -91,20 +91,17 @@ fn verdict(fixed: Vec<String>, base_len: usize, li: usize) -> Verdict {
 
 impl<'s, 'a> MainLines<'s, 'a> {
     /// The network's faults under rule `kind`; None where it has none.
-    fn base<'i>(&mut self, kind: MainLineCheck, idle: Option<&'i JsSet<String>>) -> Option<Base<'i>> {
+    fn base<'i>(&mut self, kind: MainLineCheck, idle: Option<&'i DrawnFaults>) -> Option<Base<'i>> {
         let (state, all) = (self.state, &self.all);
         let base = match kind {
             MainLineCheck::FarRound => Base::FarRound(self.st.far_round(state, all)),
             MainLineCheck::StopShort => {
-                let found = self.st.stop_short(state, all, RAIL_PLAN_RULES.drawn_stop_short_cone_deg);
-                let unreachable: Vec<&str> = self.rep.unreachable_ahead.iter().flatten().map(|s| s.as_str()).collect();
+                let mut found = self.st.stop_short(state, all, RAIL_PLAN_RULES.drawn_stop_short_cone_deg);
+                let unreachable: FxHashSet<(u32, u32)> = self.rep.unreachable_ahead.iter().copied().collect();
                 let st = &*self.st;
                 // Only ends a second try was already made for, or that no line can reach.
-                let held = |k: &String| {
-                    split_pair(k, '>').is_some_and(|p| st.run_on_first.contains(&p) || st.late_banned.contains(&LateBan::To(p.0, p.1)))
-                        || unreachable.contains(&k.as_str())
-                };
-                Base::StopShort(found.into_iter().filter(held).collect())
+                found.retain(|f| held_end(st, f) || unreachable_end(f, &unreachable));
+                Base::StopShort(found)
             }
             MainLineCheck::Crowded => {
                 let seat_track = &self.seat_track;
@@ -176,8 +173,8 @@ impl<'s, 'a> MainLines<'s, 'a> {
             return None;
         }
         let ends = pair_key_of(ids[0], ids[ids.len() - 1]);
-        let line_ends: Vec<(u32, u32)> = match l.origin_ends.as_deref() {
-            Some(o) if !o.is_empty() && o != pair_str(ends) => vec![ends, split_pair(o, ':').expect("originEnds is `a:b`")],
+        let line_ends: Vec<(u32, u32)> = match l.origin_ends {
+            Some(o) if o != ends => vec![ends, o],
             _ => vec![ends],
         };
         if line_ends.iter().all(|k| self.st.crowding_lines.contains(k)) {
@@ -188,7 +185,7 @@ impl<'s, 'a> MainLines<'s, 'a> {
     }
 
     /// The far-round pairs of `rest`, if every one is in `base` (the reading stops at the first that is not).
-    fn far_within(&mut self, rest: &[&Route], base: &JsSet<String>) -> Option<JsSet<String>> {
+    fn far_within(&mut self, rest: &[&Route], base: &DrawnFaults) -> Option<DrawnFaults> {
         let st = &mut *self.st;
         drawn_far_round_pairs_within(self.state, rest, &st.ports, &st.far_limits, Some(&mut st.drawn), base)
     }
@@ -209,7 +206,7 @@ impl<'s, 'a> MainLines<'s, 'a> {
                 }
                 // Strongly prefer barring the line that owns the stopping-short end station rather than the target station.
                 let ids = &self.rep.lines[li].station_ids;
-                let owns_end = fixed.iter().any(|k| k.split('>').next().unwrap_or("").parse::<u32>().is_ok_and(|n| ids.contains(&n)));
+                let owns_end = fixed.iter().any(|f| matches!(f, DrawnFault::StopShort(e, _) if ids.contains(e)));
                 let score = (if owns_end { 5000.0 } else { 0.0 }) + fixed.len() as f64 * 1000.0 + li as f64;
                 Verdict::Score(fixed, score)
             }
@@ -223,18 +220,18 @@ impl<'s, 'a> MainLines<'s, 'a> {
                 if after.iter().any(|k| !b.contains(k)) { Verdict::Skip } else { verdict(fixed_of(b, &after), b.len(), li) }
             }
             Base::Winding(b) => Verdict::Take(own_in(own, |k| b.contains(k))),
-            Base::Idle(idle) => Verdict::Take(own_in(own, |&k| idle.contains(&pair_str(k)))),
+            Base::Idle(idle) => Verdict::Take(own_in(own, |&(a, b)| idle.contains(&DrawnFault::Stretch(a, b)))),
         }
     }
 
     /// The best line to leave out: the latest-laid that fixes every fault, else the one that fixes most.
     fn find(&mut self, base: &Base<'_>) -> Option<BadMainLine> {
-        let mut best: Option<(Vec<(u32, u32)>, Vec<String>, f64)> = None;
+        let mut best: Option<(Vec<(u32, u32)>, Vec<DrawnFault>, f64)> = None;
         // Prefer removing later-laid (lower-value) main/bulk lines first.
         for li in (0..self.rep.lines.len()).rev() {
             let Some((line_ends, own)) = self.own_of(li) else { continue };
             let relevant = match base {
-                Base::Idle(idle) => own.iter().any(|&k| idle.contains(&pair_str(k))),
+                Base::Idle(idle) => own.iter().any(|&(a, b)| idle.contains(&DrawnFault::Stretch(a, b))),
                 Base::Winding(b) => own.iter().any(|k| b.contains(k)),
                 _ => true,
             };
@@ -258,17 +255,18 @@ impl<'s, 'a> MainLines<'s, 'a> {
     /// Ring detour fallback: when two parallel main/bulk lines through the same non-seat station
     /// both carry a far-round pair (so removing just one leaves the other), every main/bulk line
     /// touching that station is left out, where that fixes faults and breaks no rule anew.
-    fn ring_fallback(&mut self, base_far: &JsSet<String>) -> Option<BadMainLine> {
-        let mut non_seats: JsSet<u32> = JsSet::default();
-        for k in base_far.iter() {
-            for id in k.split('~').filter_map(|part| part.parse::<u32>().ok()) {
-                let seat = |s: &&Settlement| s.administrative_tier == AdministrativeTier::Capital || s.administrative_tier == AdministrativeTier::Provincial;
-                if self.st.by_id.get(&id).is_some_and(|s| !seat(s)) {
-                    non_seats.insert(id);
+    fn ring_fallback(&mut self, base_far: &DrawnFaults) -> Option<BadMainLine> {
+        let seat = |s: &&Settlement| s.administrative_tier == AdministrativeTier::Capital || s.administrative_tier == AdministrativeTier::Provincial;
+        let mut non_seats: Vec<u32> = Vec::new();
+        for &f in base_far {
+            let DrawnFault::FarRound(a, b) = f else { continue };
+            for id in [a, b] {
+                if self.st.by_id.get(&id).is_some_and(|s| !seat(s)) && !non_seats.contains(&id) {
+                    non_seats.push(id);
                 }
             }
         }
-        for &sid in non_seats.iter() {
+        for sid in non_seats {
             let main = |l: &&super::report::ReportLine| l.kind == RailLineKind::Main || l.kind == RailLineKind::Bulk;
             let touch: Vec<&super::report::ReportLine> =
                 self.rep.lines.iter().filter(main).filter(|l| l.station_ids.len() >= 2 && l.station_ids.contains(&sid)).collect();
@@ -306,7 +304,7 @@ impl<'a> Replan<'a> {
     /// The ends of a main or bulk line whose drawn geometry breaks rule `kind` (a far-round
     /// detour, an unfixable stop-short end, an idle stretch of `idle_stretches`, a winding
     /// stretch, crowding, a seat passed over) and whose removal breaks no rule anew, if any.
-    pub fn bad_main_line(&mut self, routes: &[Route], kind: MainLineCheck, idle_stretches: Option<&JsSet<String>>) -> Option<BadMainLine> {
+    pub fn bad_main_line(&mut self, routes: &[Route], kind: MainLineCheck, idle_stretches: Option<&DrawnFaults>) -> Option<BadMainLine> {
         let (state, pinned, ordered) = (self.args.state, self.args.existing_pinned_rail_routes, self.args.ordered_settlements);
         let rep = self.reports.report.as_ref()?;
         let rs: Vec<&Route> = routes.iter().collect();
@@ -319,11 +317,11 @@ impl<'a> Replan<'a> {
             rep,
             all: pinned.iter().chain(routes.iter()).collect(),
             seat_track: if kind == MainLineCheck::Crowded { seat_track(rep) } else { FxHashSet::default() },
-            bulk_line: JsSet::default(),
+            bulk_line: FxHashSet::default(),
             lines_on: FxHashMap::default(),
             served_caps: Vec::new(),
-            cap_apart: JsSet::default(),
-            bad_ends: JsSet::default(),
+            cap_apart: DrawnFaults::new(),
+            bad_ends: DrawnFaults::new(),
             passed_seats,
         };
         let base = ml.base(kind, idle_stretches)?;
@@ -338,8 +336,7 @@ impl<'a> Replan<'a> {
     }
 }
 
-/// Two ids joined by `sep`, if the key is exactly that.
-pub fn split_pair(k: &str, sep: char) -> Option<(u32, u32)> {
-    let (a, b) = k.split_once(sep)?;
-    Some((a.parse().ok()?, b.parse().ok()?))
+/// Whether `f` is a stop-short end a second try was already made for (run on, or barred to it).
+pub fn held_end(st: &ReplanState<'_>, f: &DrawnFault) -> bool {
+    matches!(*f, DrawnFault::StopShort(e, s) if st.run_on_first.contains(&(e, s)) || st.late_banned.contains(&LateBan::To(e, s)))
 }

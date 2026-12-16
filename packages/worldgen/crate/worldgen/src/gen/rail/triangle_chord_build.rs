@@ -144,7 +144,7 @@ fn chord_tunnel_spans(rail_routes: &[&Route], a: &Leg, b: &Leg, ka: usize, kb: u
     let from_a = a.spans(rail_routes[a.route]).filter(|s| s[1] > ka).map(|[lo, hi]| [(na - 1 - hi) as u32, (na - 1 - lo.max(ka)) as u32]);
     let from_b = b.spans(rail_routes[b.route]).filter(|s| s[1] > kb).map(|[lo, hi]| [(offset_b + lo.max(kb) - kb) as u32, (offset_b + hi - kb) as u32]);
     let mut spans: Vec<[u32; 2]> = from_a.chain(from_b).collect();
-    spans.sort_by_key(|s| s[0]);
+    spans.sort_unstable();
     spans
 }
 

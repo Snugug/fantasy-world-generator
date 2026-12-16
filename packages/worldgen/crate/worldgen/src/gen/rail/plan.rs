@@ -3,8 +3,7 @@
 //! Every part of the plan is a field of [`Plan`]; what a part does is a method of `Plan` (or of the
 //! part when it reads that part alone), written in the part's own file.
 
-use crate::core::{Route, Settlement, TransportTechParams, WorldState};
-use crate::gen::rail::lay_layers::LaidGround;
+use crate::core::Route;
 use crate::gen::rail::plan_args::RailPlanArgs;
 use crate::gen::rail::plan_branches::PlanBranches;
 use crate::gen::rail::plan_built::{FeederTonnes, PlanBuilt};
@@ -16,7 +15,6 @@ use crate::gen::rail::plan_emit::PlanEmit;
 use crate::gen::rail::plan_gaps::PlanGaps;
 use crate::gen::rail::plan_hours::PlanHours;
 use crate::gen::rail::plan_legs::PlanLegs;
-use crate::gen::rail::plan_memo::{PairProfiles, RailPlanMemo};
 use crate::gen::rail::plan_relay::PlanRelay;
 use crate::gen::rail::plan_route_line::PlanRouteLine;
 use crate::gen::rail::plan_straighten::PlanStraighten;
@@ -24,11 +22,7 @@ use crate::gen::rail::plan_through_running::PlanThroughRunning;
 use crate::gen::rail::plan_trunks::PlanTrunks;
 use crate::gen::rail::plan_world::PlanWorld;
 use crate::gen::rail::report::RailPlanReport;
-use crate::gen::rail::rules::{SpurStep, STATION_START_COS_TIERS};
-use crate::gen::rail::replan_state::LateBan;
-use crate::gen::terrain_ground::TerrainGround;
-use fmg_js::JsSet;
-use rustc_hash::FxHashSet;
+use crate::gen::rail::rules::STATION_START_COS_TIERS;
 
 /// What the plans of one world leave their caller: the report of the last plan made, and the
 /// feeder tonnes of the last plan that reached planBuilt (a plan that does not set them leaves the
@@ -65,76 +59,19 @@ pub struct Plan<'a> {
     pub reports: RailReports,
 }
 
-/// Plans the engineered rail routes. `barred` to `laid_ground` are the caller's, moved in for the
-/// plan and handed back changed; `ground` is the world's terrain-ground cache.
-#[allow(clippy::too_many_arguments)]
-pub fn plan_engineered_rail_routes<'a>(
-    state: &'a WorldState,
-    ordered_settlements: &'a [&'a Settlement],
-    river_threshold: f64,
-    start_route_id: u32,
-    existing_pinned_rail_routes: &'a [Route],
-    water_port_ids: &'a JsSet<u32>,
-    base_routes: &'a [Route],
-    tech: &'a TransportTechParams,
-    barred: &mut JsSet<u32>,
-    spur_steps: &mut Vec<SpurStep>,
-    spur_exempt: &mut JsSet<u32>,
-    pair_profiles: &mut PairProfiles,
-    no_home_seats: &mut JsSet<u32>,
-    seats_first: &mut JsSet<u32>,
-    late_banned: &mut FxHashSet<LateBan>,
-    run_on_first: &mut JsSet<(u32, u32)>,
-    crowding_lines: &mut JsSet<(u32, u32)>,
-    memo: &mut RailPlanMemo<'a>,
-    reports: &mut RailReports,
-    ground: &'a TerrainGround,
-    laid_ground: &mut LaidGround,
-) -> Vec<Route> {
-    use std::mem::take;
-    let mut args = RailPlanArgs {
-        state,
-        ordered_settlements,
-        river_threshold,
-        start_route_id,
-        existing_pinned_rail_routes,
-        water_port_ids,
-        base_routes,
-        tech,
-        barred: take(barred),
-        spur_steps: take(spur_steps),
-        spur_exempt: take(spur_exempt),
-        pair_profiles: take(pair_profiles),
-        no_home_seats: take(no_home_seats),
-        seats_first: take(seats_first),
-        late_banned: take(late_banned),
-        run_on_first: take(run_on_first),
-        crowding_lines: take(crowding_lines),
-        memo: take(memo),
-        ground,
-        laid_ground: take(laid_ground),
-    };
-    let emitted = if ordered_settlements.len() < 2 {
+/// Plans the engineered rail routes of the world `args` describes. What the plans carry between
+/// them (`barred` to `laid_ground`) is moved in for the plan and handed back changed with the routes;
+/// `reports` are the caller's.
+pub fn plan_engineered_rail_routes<'a>(args: RailPlanArgs<'a>, reports: &mut RailReports) -> (Vec<Route>, RailPlanArgs<'a>) {
+    if args.ordered_settlements.len() < 2 {
         reports.report = Some(RailPlanReport::new());
-        Vec::new()
-    } else {
-        let mut plan = Plan::new(args, take(reports));
-        let emitted = plan.run();
-        (args, *reports) = plan.finish();
-        emitted
-    };
-    *barred = args.barred;
-    *spur_steps = args.spur_steps;
-    *spur_exempt = args.spur_exempt;
-    *pair_profiles = args.pair_profiles;
-    *no_home_seats = args.no_home_seats;
-    *seats_first = args.seats_first;
-    *late_banned = args.late_banned;
-    *run_on_first = args.run_on_first;
-    *crowding_lines = args.crowding_lines;
-    *memo = args.memo;
-    *laid_ground = args.laid_ground;
-    emitted
+        return (Vec::new(), args);
+    }
+    let mut plan = Plan::new(args, std::mem::take(reports));
+    let emitted = plan.run();
+    let (args, back) = plan.finish();
+    *reports = back;
+    (emitted, args)
 }
 
 impl<'a> Plan<'a> {

@@ -9,8 +9,6 @@ use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index,
 use crate::gen::road_graph::lake_dry_index::{get_lake_polygon_index, LakePolygonIndex};
 use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use crate::gen::voronoi_geom::find_nearest_cell;
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -61,6 +59,7 @@ impl Emit<'_, '_> {
             .filter(|&c| (self.args.settlement_by_cell)(c).is_some())
             .collect();
         let mut station_point: FxHashMap<u32, [f64; 2]> = FxHashMap::default();
+        // Each station's point is its own: the order the stations are read in does not matter.
         for (&station, list) in self.station_ways().iter() {
             let Some(st) = (self.args.settlement_by_cell)(station) else { continue };
             let frame = StationFrame { st, cl: f64::cos((st.lat * PI) / 180.0).max(0.15), m: (PI / 180.0) * state.meta.planet_radius_meters };
@@ -81,8 +80,8 @@ impl Emit<'_, '_> {
     }
 
     /// (first cell, sight cell) of each way out of each station.
-    fn station_ways(&self) -> JsMap<u32, Vec<(u32, u32)>> {
-        let mut ways: JsMap<u32, Vec<(u32, u32)>> = js_map();
+    fn station_ways(&self) -> FxHashMap<u32, Vec<(u32, u32)>> {
+        let mut ways: FxHashMap<u32, Vec<(u32, u32)>> = FxHashMap::default();
         for ch in &self.chains.chains {
             let n = ch.cells.len();
             let k = (STATION_SIGHT_CELLS as usize).min(n - 1);

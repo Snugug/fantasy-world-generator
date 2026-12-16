@@ -6,7 +6,6 @@ use crate::core::geo::flat_line_meters;
 use crate::core::ontology::resolve_style_default_wall_topology::resolve_settlement_scale_band;
 use crate::core::rail_stations::rail_era_params::RailEraParams;
 use crate::core::{RailService, RailServicePattern, Route, RouteMedium, Settlement, SettlementScaleBand, WorldState};
-use fmg_js::JsSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Pairs nearer than this along the line count as this far apart (the gravity model's d_0) [E].
@@ -41,7 +40,7 @@ pub struct ServiceLevelContext<'a> {
     /// Each rail route's km and its two stations.
     routes: FxHashMap<u32, (f64, (u32, u32))>,
     /// Stations that are water ports.
-    pub ports: &'a JsSet<u32>,
+    pub ports: &'a FxHashSet<u32>,
 }
 
 impl<'a> ServiceLevelContext<'a> {
@@ -59,7 +58,7 @@ impl<'a> ServiceLevelContext<'a> {
 }
 
 /// The lookups for `state` and the rail routes just laid (not yet in `state.routes`).
-pub fn service_level_context<'a>(state: &'a WorldState, rail_routes: &[&Route], ports: &'a JsSet<u32>) -> ServiceLevelContext<'a> {
+pub fn service_level_context<'a>(state: &'a WorldState, rail_routes: &[&Route], ports: &'a FxHashSet<u32>) -> ServiceLevelContext<'a> {
     let r = state.meta.planet_radius_meters;
     let routes = rail_routes
         .iter()

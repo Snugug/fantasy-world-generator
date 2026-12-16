@@ -191,10 +191,9 @@ pub(crate) struct LaidWorld {
     pub(crate) dry_idx: Arc<RenderedDryLandIndex>,
 }
 
-/// Scratch a stretch is laid with: key strings for `key_lt`, ground samples for `read_chord`.
+/// Scratch a stretch is laid with: ground samples for `read_chord`.
 #[derive(Default)]
 pub(crate) struct LayScratch {
-    pub(crate) key_bufs: (String, String),
     pub(crate) samples: Vec<f64>,
 }
 

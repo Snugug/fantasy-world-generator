@@ -3,8 +3,9 @@
 
 use super::drawn_steps::{steps_too_steep_as_drawn_kept, steps_tunnelled_over_cap};
 use super::plan_world::pair_key_of;
-use super::replan_checks::{pair_str, seats_passed_over, HomeBad};
-use super::replan_main_lines::{split_pair, BadMainLine, MainLineCheck};
+use super::drawn_readings::DrawnFault;
+use super::replan_checks::{seats_passed_over, unreachable_end, HomeBad};
+use super::replan_main_lines::{held_end, BadMainLine, MainLineCheck};
 use super::replan_state::{LateBan, Replan, ReplanState};
 use super::report::BarredLine;
 use super::rules::{MAX_GRADE_REPLANS, MAX_HOME_REPLANS, RAIL_PLAN_RULES};
@@ -16,7 +17,7 @@ const HOME_FAR_ROUND: &str = "home line far round on the drawn network";
 
 impl ReplanState<'_> {
     /// Puts a line barred between plans on the log.
-    pub fn log(&mut self, what: &str, ids: Vec<u32>, check: &str, faults: Vec<String>) {
+    pub fn log(&mut self, what: &str, ids: Vec<u32>, check: &str, faults: Vec<DrawnFault>) {
         self.barred_log.push(BarredLine { what: what.to_string(), ids, check: check.to_string(), faults });
     }
 
@@ -151,7 +152,7 @@ impl<'a> Replan<'a> {
         }
         st.moved_rounds += 1;
         st.late_banned.extend(moved_bad.iter().map(|&(e, t)| LateBan::To(e, t)));
-        let faults = moved_bad.iter().map(|(e, t)| format!("{e}>{t}")).collect();
+        let faults = moved_bad.iter().map(|&(e, t)| DrawnFault::StopShort(e, t)).collect();
         st.log("moved branch", Vec::new(), "moved branch stops short or ends where no line may", faults);
         true
     }
@@ -166,7 +167,7 @@ impl<'a> Replan<'a> {
         }
         st.crowd_rounds += 1;
         st.crowding_lines.insert(c);
-        st.log("main or bulk line", vec![c.0, c.1], "crowds a station on the drawn track", vec![pair_str(c)]);
+        st.log("main or bulk line", vec![c.0, c.1], "crowds a station on the drawn track", vec![DrawnFault::Stretch(c.0, c.1)]);
         true
     }
 
@@ -174,22 +175,19 @@ impl<'a> Replan<'a> {
     /// on to it in a second try (held as a seat's late line, and checked on the drawn network after).
     fn run_on_short_ends(&mut self, out: &[Route]) -> bool {
         let all: Vec<&Route> = self.args.existing_pinned_rail_routes.iter().chain(out.iter()).collect();
-        let unreachable: Vec<String> = self.reports.report.as_ref().and_then(|r| r.unreachable_ahead.clone()).unwrap_or_default();
+        let unreachable: FxHashSet<(u32, u32)> = self.reports.report.iter().flat_map(|r| r.unreachable_ahead.iter().copied()).collect();
         let st = &mut self.state;
         let found = st.stop_short(self.args.state, &all, RAIL_PLAN_RULES.drawn_stop_short_cone_deg);
-        let short_now: Vec<Option<(u32, u32)>> = found
+        let short_now: Vec<(u32, u32)> = found
             .into_iter()
-            .filter_map(|k| {
-                let p = split_pair(&k, '>');
-                let held = p.is_some_and(|p| st.run_on_first.contains(&p) || st.late_banned.contains(&LateBan::To(p.0, p.1)));
-                (!held && !unreachable.contains(&k)).then_some(p)
-            })
+            .filter(|f| !held_end(st, f) && !unreachable_end(f, &unreachable))
+            .filter_map(|f| if let DrawnFault::StopShort(e, s) = f { Some((e, s)) } else { None })
             .collect();
         if short_now.is_empty() || st.run_on_rounds >= MAX_HOME_REPLANS {
             return false;
         }
         st.run_on_rounds += 1;
-        st.run_on_first.extend(short_now.into_iter().map(|p| p.expect("stop-short keys are `end>station`")));
+        st.run_on_first.extend(short_now);
         true
     }
 

@@ -21,7 +21,7 @@ use crate::gen::rail::services::derive_rail_services;
 use crate::gen::rail::triangle_chords::{junction_triangle_chords, DetourLimits};
 use crate::gen::rail_economics::RailEconomy;
 use crate::math::dot;
-use fmg_js::{JsMap, JsSet};
+use std::collections::BTreeSet;
 
 /// The emit stage's state.
 #[derive(Default)]
@@ -32,8 +32,8 @@ pub struct PlanEmit {
 }
 
 /// Settlements within reach beyond a station along the track whose first cell is `first`.
-fn reach_beyond(g: &PlanarRailGraphState<'_>, settlement_by_cell: &FxHashMap<u32, &Settlement>, station: u32, first: u32) -> JsSet<u32> {
-    let mut ids: JsSet<u32> = JsSet::default();
+fn reach_beyond(g: &PlanarRailGraphState<'_>, settlement_by_cell: &FxHashMap<u32, &Settlement>, station: u32, first: u32) -> BTreeSet<u32> {
+    let mut ids: BTreeSet<u32> = BTreeSet::new();
     let mut seen: FxHashSet<u32> = FxHashSet::default();
     seen.insert(station);
     seen.insert(first);
@@ -68,11 +68,11 @@ struct ContinuingFirst<'c, 'a> {
     built_links: &'c RailLinks,
     economy: &'c RailEconomy,
     /// `railFrom`: rail metres from a settlement to every other on the built network (a pure memo).
-    rail_from: FxHashMap<u32, JsMap<u32, f64>>,
+    rail_from: FxHashMap<u32, FxHashMap<u32, f64>>,
 }
 
 impl ContinuingFirst<'_, '_> {
-    fn built_meters_from(&mut self, id: u32) -> &JsMap<u32, f64> {
+    fn built_meters_from(&mut self, id: u32) -> &FxHashMap<u32, f64> {
         if !self.rail_from.contains_key(&id) {
             let m = rail_meters_over(self.built_links, id).meters;
             self.rail_from.insert(id, m);
@@ -183,7 +183,7 @@ impl<'a> Plan<'a> {
         let chain_traffic = |a: u32, b: u32| built.chain_traffic.get(&(a, b)).copied();
         let crossing = &self.route_line.crossing_tangent;
         let crossing_tangent = |station: u32, far: u32| crossing.get(&station).and_then(|v| v.iter().find(|w| w.far == far)).map(|w| w.dir);
-        let stretches: Vec<&[u32]> = world.chain_by_pair.values().map(|&i| world.chain_list[i].chain.as_slice()).collect();
+        let stretches: Vec<&[u32]> = world.chain_list.iter().map(|c| c.chain.as_slice()).collect();
         let emitted = emit_station_to_station_routes(EmitRailArgs {
             state: self.args.state,
             rail_graph: built_graph,

@@ -8,10 +8,9 @@ use crate::gen::rail::plan_hours::{SPEED_RAIL, STOP_HOURS};
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::plan_seats::find_ro;
 use crate::gen::rail::plan_trunks::Candidate;
-use crate::gen::rail::plan_world::{pair_key_of, pair_key_str};
+use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::report::{RailLineKind, SkippedLine};
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
-use crate::math::cmp_f64;
 use rustc_hash::FxHashSet;
 
 impl<'a> Plan<'a> {
@@ -70,7 +69,7 @@ impl<'a> Plan<'a> {
     pub fn lay_line(&mut self, path: Vec<u32>, kind: RailLineKind, seat: Option<u32>) {
         let lh = self.leg_hours_of(&path);
         self.lay_planned(path.clone(), kind);
-        let origin_ends = if lh.stops.len() >= 2 { Some(pair_key_str(lh.stops[0], lh.stops[lh.stops.len() - 1])) } else { None };
+        let origin_ends = if lh.stops.len() >= 2 { Some(pair_key_of(lh.stops[0], lh.stops[lh.stops.len() - 1])) } else { None };
         let land = self.world.land_comp[path[0] as usize];
         self.push_line_path(path, kind, kind == RailLineKind::Main, land, seat, origin_ends);
         self.take_line(&lh.stops, &lh.hours);
@@ -119,7 +118,7 @@ impl<'a> Plan<'a> {
         for e in list.iter_mut() {
             e.1 = self.estimate(&self.trunks.candidates[e.0]);
         }
-        list.sort_by(|p, q| cmp_f64(q.1, p.1).then(p.0.cmp(&q.0)));
+        list.sort_unstable_by(|p, q| q.1.total_cmp(&p.1).then(p.0.cmp(&q.0)));
         for &(ci, _) in &list {
             if let Some(p) = self.trunks.candidates[ci].path.clone() {
                 if !self.still_free(&p) {

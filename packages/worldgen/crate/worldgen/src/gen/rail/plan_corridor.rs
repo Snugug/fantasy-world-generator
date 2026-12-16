@@ -2,6 +2,7 @@
 //! closes no small ring.
 
 use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 use crate::core::Settlement;
 use crate::gen::rail::dry_land::is_dry_land_cell;
@@ -13,7 +14,6 @@ use crate::gen::rail::rules::RAILWAY_ENGINEERING_RULES;
 use crate::gen::rail::search_types::grade_forbids;
 use crate::gen::rail_economics::stage1_grade_penalty;
 use crate::gen::voronoi_geom::find_nearest_cell;
-use fmg_js::JsMap;
 
 /// A bridge span: its length and the water under it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,7 +49,8 @@ pub struct PlanCorridor<'a> {
     pub far_apart: Option<(u32, u32)>,
     pub running_on: bool,
     pub planned: Vec<PlannedLine>,
-    pub km_on_land: JsMap<i32, f64>,
+    /// Km of new track laid on each landmass (reported in land order).
+    pub km_on_land: BTreeMap<i32, f64>,
 }
 
 impl<'a> PlanCorridor<'a> {

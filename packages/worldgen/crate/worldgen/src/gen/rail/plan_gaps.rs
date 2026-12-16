@@ -3,13 +3,13 @@
 
 use std::f64::consts::PI;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::Settlement;
 use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::dry_land::edge_key;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_calls::{is_seat, larger_first, sort_by_then_id};
+use crate::gen::rail::plan_calls::{is_seat, larger_first, nearer_first};
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::plan_through_running::Faults;
 use crate::gen::rail::plan_world::pair_key_of;
@@ -18,7 +18,6 @@ use crate::gen::rail::report::{RailLineKind, RunOn, SkippedLine};
 use crate::gen::rail::rules::{HOME_DETOUR, RAIL_PLAN_RULES};
 use crate::gen::rail::services_rules::THROUGH_RUNNING_MAX_TURN_DEG;
 use crate::math::dot;
-use fmg_js::JsMap;
 
 /// The gap stage's state.
 #[derive(Default)]
@@ -40,7 +39,7 @@ impl<'a> Plan<'a> {
     fn lay_home_lines(&mut self) -> FxHashSet<u32> {
         let mut home_lines: FxHashSet<u32> = FxHashSet::default();
         let mut caps: Vec<&'a Settlement> = self.world.capitals.clone();
-        caps.sort_by_key(|c| c.id);
+        caps.sort_unstable_by_key(|c| c.id);
         for cap in caps {
             if !self.world.stations.contains(&cap.id) {
                 continue;
@@ -74,13 +73,13 @@ impl<'a> Plan<'a> {
                     && self.world.land_comp[x.cell_id as usize] == land
             })
             .collect();
-        seats.sort_by(|a, b| larger_first(a, b));
+        seats.sort_unstable_by(larger_first);
         seats
     }
 
     /// Metres by rail from `from` to every station joined to it.
-    fn home_rail_from(&self, from: u32) -> JsMap<u32, f64> {
-        let mut by: JsMap<u32, f64> = JsMap::default();
+    fn home_rail_from(&self, from: u32) -> FxHashMap<u32, f64> {
+        let mut by: FxHashMap<u32, f64> = FxHashMap::default();
         by.insert(from, 0.0);
         let mut heap = MinHeap::new();
         heap.push(from, 0.0);
@@ -106,16 +105,22 @@ impl<'a> Plan<'a> {
         if now <= HOME_DETOUR * straight {
             return None;
         }
-        let total = |x: &Settlement| self.world.dist(seat, x) + from_cap[&x.id];
-        let mut options: Vec<&'a Settlement> = from_cap
-            .keys()
-            .filter(|&&id| id != seat.id)
-            .map(|id| self.world.settlement_by_id[id])
-            .filter(|x| self.world.dist(seat, x) <= rules.max_line_km * 1000.0 && total(x) < now && total(x) <= rules.far_detour * straight)
+        let mut options: Vec<(f64, &'a Settlement)> = from_cap
+            .iter()
+            .filter(|&(&id, _)| id != seat.id)
+            .map(|(id, by_rail)| {
+                let x = self.world.settlement_by_id[id];
+                (self.world.dist(seat, x) + by_rail, x)
+            })
+            .filter(|&(total, x)| self.world.dist(seat, x) <= rules.max_line_km * 1000.0 && total < now && total <= rules.far_detour * straight)
             .collect();
-        sort_by_then_id(&mut options, total);
-        options.truncate(rules.join_tries as usize);
-        options.into_iter().find_map(|st| self.home_line_to(cap, seat, st))
+        let tries = rules.join_tries as usize;
+        if options.len() > tries {
+            options.select_nth_unstable_by(tries, nearer_first);
+            options.truncate(tries);
+        }
+        options.sort_unstable_by(nearer_first);
+        options.into_iter().find_map(|(_, st)| self.home_line_to(cap, seat, st))
     }
 
     /// A line of its own from `seat` to station `st`, if it keeps every rule a seat's way home must.
@@ -196,15 +201,13 @@ impl<'a> Plan<'a> {
         }
         let cone_cos = f64::cos((rules.stop_short_cone_deg * PI) / 180.0);
         let ahead = self.world.dir_of(from, end_cell);
-        let mut targets: Vec<&'a Settlement> = self
+        let nearest = self
             .on_land_stations(self.world.land_comp[end_cell as usize])
             .into_iter()
-            .filter(|t| {
-                t.id != me.id && self.world.dist(me, t) < rules.far_km * 1000.0 && dot(ahead, self.world.dir_of(end_cell, t.cell_id)) >= cone_cos
-            })
-            .collect();
-        sort_by_then_id(&mut targets, |t| self.world.dist(me, t));
-        let Some(&t) = targets.first() else { return };
+            .map(|t| (self.world.dist(me, t), t))
+            .filter(|&(d, t)| t.id != me.id && d < rules.far_km * 1000.0 && dot(ahead, self.world.dir_of(end_cell, t.cell_id)) >= cone_cos)
+            .min_by(nearer_first);
+        let Some((_, t)) = nearest else { return };
         let key = pair_key_of(me.id, t.id);
         if tried.contains(&key) || self.args.crowding_lines.contains(&key) || self.world.rail_graph.edges.contains(&edge_key(end_cell, t.cell_id)) {
             return;
@@ -228,9 +231,8 @@ impl<'a> Plan<'a> {
         if !self.is_track_end(end_cell) {
             return;
         }
-        // In the order of the `end>station` keys as text.
-        let mut tos: Vec<u32> = self.args.run_on_first.iter().filter(|k| k.0 == me.id).map(|k| k.1).collect();
-        tos.sort_by_cached_key(|t| t.to_string());
+        // The stations it stopped short of, by id.
+        let tos: Vec<u32> = self.args.run_on_first.range((me.id, 0)..=(me.id, u32::MAX)).map(|k| k.1).collect();
         for to_id in tos {
             if self.args.late_banned.contains(&LateBan::To(me.id, to_id)) {
                 continue;

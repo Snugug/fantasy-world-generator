@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-use fmg_js::JsSet;
+use rustc_hash::FxHashSet;
 
 use crate::core::Settlement;
 use crate::gen::rail::graph::PlanarRailGraphState;
@@ -14,7 +14,7 @@ use crate::gen::rail::replan_state::LateBan;
 use crate::gen::rail::report::{RailLineKind, SeatCall};
 use crate::gen::rail::rules::{RAIL_PLAN_RULES, SEAT_CALL_SHARE};
 use crate::gen::rail::services_rules::THROUGH_RUNNING_MAX_TURN_DEG;
-use crate::math::{cmp_f64, dot};
+use crate::math::dot;
 
 /// A stretch of line `li` between stations `a` (at `ia`) and `b` (at `ib`) a seat may be called at from.
 struct SeatOption<'a> {
@@ -32,7 +32,7 @@ struct SeatOption<'a> {
 impl<'a> Plan<'a> {
     /// Each major or first-joined seat no line calls at gets a call from the stretch passing it, if one fits.
     pub(crate) fn call_at_passed_seats(&mut self, pinned: &[&'a [u32]]) {
-        let mut on_lines: JsSet<u32> = JsSet::default();
+        let mut on_lines: FxHashSet<u32> = FxHashSet::default();
         for l in &self.route_line.line_paths {
             on_lines.extend(self.stations_of_path(&l.path));
         }
@@ -46,7 +46,7 @@ impl<'a> Plan<'a> {
     }
 
     /// Seats on no line that should have one, largest first.
-    fn passed_seats(&self, on_lines: &JsSet<u32>) -> Vec<&'a Settlement> {
+    fn passed_seats(&self, on_lines: &FxHashSet<u32>) -> Vec<&'a Settlement> {
         let mut seats: Vec<&'a Settlement> = self
             .world
             .stationable
@@ -59,7 +59,7 @@ impl<'a> Plan<'a> {
                     && self.legs.lands.contains(&self.world.land_comp[x.cell_id as usize])
             })
             .collect();
-        seats.sort_by(|a, b| larger_first(a, b));
+        seats.sort_unstable_by(larger_first);
         seats
     }
 
@@ -94,8 +94,13 @@ impl<'a> Plan<'a> {
                 prev = Some(k);
             }
         }
-        options.sort_by(|x, y| cmp_f64(x.extra, y.extra).then(x.a.id.cmp(&y.a.id)).then(x.b.id.cmp(&y.b.id)));
-        options.truncate(RAIL_PLAN_RULES.join_tries as usize);
+        let cheaper = |x: &SeatOption<'a>, y: &SeatOption<'a>| x.extra.total_cmp(&y.extra).then(x.a.id.cmp(&y.a.id)).then(x.b.id.cmp(&y.b.id));
+        let tries = RAIL_PLAN_RULES.join_tries as usize;
+        if options.len() > tries {
+            options.select_nth_unstable_by(tries, cheaper);
+            options.truncate(tries);
+        }
+        options.sort_unstable_by(cheaper);
         options
     }
 
@@ -117,7 +122,7 @@ impl<'a> Plan<'a> {
     }
 
     /// Calls at seat `m` from option `o`, if a line through it fits; returns whether it did.
-    fn call_at_seat(&mut self, m: &'a Settlement, o: &SeatOption<'a>, on_lines: &mut JsSet<u32>, pinned: &[&'a [u32]]) -> bool {
+    fn call_at_seat(&mut self, m: &'a Settlement, o: &SeatOption<'a>, on_lines: &mut FxHashSet<u32>, pinned: &[&'a [u32]]) -> bool {
         let line_path = self.route_line.line_paths[o.li].path.clone();
         let before = &line_path[..=o.ia];
         let after = &line_path[o.ib..];
@@ -125,9 +130,7 @@ impl<'a> Plan<'a> {
         let held = std::mem::replace(&mut self.world.rail_graph, g);
         let clear: Vec<u32> =
             on_lines.iter().map(|c| self.world.settlement_by_cell[c].id).filter(|&id| id != o.a.id && id != o.b.id).collect();
-        let mut fixed: JsSet<u32> = JsSet::default();
-        fixed.insert(m.id);
-        let r = self.route_line_banded(&[o.a, m, o.b], &RouteLineOpts { clear: Some(&clear), fixed: Some(&fixed), ..Default::default() });
+        let r = self.route_line_banded(&[o.a, m, o.b], &RouteLineOpts { clear: Some(&clear), fixed: Some(&[m.id]), ..Default::default() });
         let mut g = std::mem::replace(&mut self.world.rail_graph, held);
         let Some(p) = r.path.filter(|p| self.seat_call_fits(m, o, p, &line_path)) else { return false };
         let forward: Vec<u32> = if p[0] == o.a.cell_id { p } else { p.into_iter().rev().collect() };

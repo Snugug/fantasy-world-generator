@@ -4,7 +4,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::core::WorldState;
-use crate::gen::rail::lay_cand_key::{key_lt, Cand, CandKey};
+use crate::gen::rail::lay_cand_key::{Cand, CandKey};
 use crate::gen::rail::lay_layers::{LaidWorld, LayScratch};
 use crate::gen::rail::lay_rules::{Chord, ChordCache, LayRules, RAD30, TURN_COST_30DEG_METERS};
 use crate::gen::rail_economics::stage1_grade_penalty;
@@ -72,7 +72,7 @@ impl<'a> Pricer<'a> {
         if ephemeral(&a.key) || ephemeral(&b.key) {
             return self.read_chord(false, a.ll(), b.ll());
         }
-        let lt = key_lt(&a.key, &b.key, &mut self.scratch.key_bufs);
+        let lt = a.key < b.key;
         let (lo, hi) = if lt { (a, b) } else { (b, a) };
         let key = (lo.key, hi.key);
         let existing = self.chords.get(&key).or_else(|| self.parent_chords.and_then(|p| p.get(&key))).copied();

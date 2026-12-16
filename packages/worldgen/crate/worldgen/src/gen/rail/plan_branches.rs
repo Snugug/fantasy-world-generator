@@ -3,14 +3,13 @@
 
 use crate::core::{AdministrativeTier, Settlement};
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_calls::{larger_first, sort_by_then_id};
+use crate::gen::rail::plan_calls::{larger_first, nearer_first};
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::plan_trunks::Candidate;
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::replan_state::LateBan;
 use crate::gen::rail::report::{RailLineKind, SkippedLine};
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
-use fmg_js::JsSet;
 use rustc_hash::FxHashSet;
 
 const RULES: &crate::gen::rail::rules::RailPlanRules = &RAIL_PLAN_RULES;
@@ -122,8 +121,7 @@ impl<'a> Plan<'a> {
     /// nearest stations on their landmass.
     fn join_capitals_lacking_rail(&mut self) {
         let mut caps: Vec<&'a Settlement> = self.world.capitals.clone();
-        caps.sort_by(|a, b| larger_first(a, b));
-        let empty: JsSet<u32> = JsSet::default();
+        caps.sort_unstable_by(larger_first);
         for cap in caps {
             let land = self.world.land_comp[cap.cell_id as usize];
             if !self.has_paved(cap.polity_id, land) || self.world.stations.contains(&cap.id) {
@@ -134,7 +132,7 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let pool = self.on_land_stations(land);
-            let r = self.line_to(cap, &pool, 2000.0, Some(&empty), true);
+            let r = self.line_to(cap, &pool, 2000.0, true);
             let why = match r.path {
                 Some(path) if self.rules_hold(&path, true, true).is_empty() => {
                     self.lay_line(path, RailLineKind::Main, None);
@@ -163,7 +161,7 @@ impl<'a> Plan<'a> {
             })
             .filter(|&s| self.legs.lands.contains(&self.world.land_comp[s.cell_id as usize]))
             .collect();
-        major_places.sort_by(|a, b| larger_first(a, b));
+        major_places.sort_unstable_by(larger_first);
         self.branches.major_places = major_places;
         for rings_ok in [false, true] {
             self.crowding.rings_are_no_journey = rings_ok;
@@ -214,26 +212,23 @@ impl<'a> Plan<'a> {
     /// The stations a line from `m` is tried to: in the second pass the small line ends of its
     /// polity first, then the nearest; none barred.
     fn major_tries(&self, m: &'a Settlement, land: i32, rings_ok: bool) -> Vec<&'a Settlement> {
-        let on_land = self.on_land_stations(land);
-        let mut small_ends: Vec<&'a Settlement> = Vec::new();
-        if rings_ok {
-            small_ends = on_land
-                .iter()
-                .copied()
-                .filter(|&x| {
-                    x.polity_id == m.polity_id
-                        && x.population < 5_000.0
-                        && self.world.joined_stations(x.id).len() == 1
-                        && self.world.dist(m, x) <= RULES.max_line_km * 1000.0
-                })
-                .collect();
-            sort_by_then_id(&mut small_ends, |x| self.world.dist(m, x));
+        let small_end = |x: &Settlement| {
+            rings_ok
+                && x.polity_id == m.polity_id
+                && x.population < 5_000.0
+                && self.world.joined_stations(x.id).len() == 1
+                && self.world.dist(m, x) <= RULES.max_line_km * 1000.0
+        };
+        let (mut small_ends, mut nearest): (Vec<_>, Vec<_>) =
+            self.on_land_stations(land).into_iter().map(|x| (self.world.dist(m, x), x)).partition(|&(_, x)| small_end(x));
+        small_ends.sort_unstable_by(nearer_first);
+        let tries = RULES.join_tries as usize;
+        if nearest.len() > tries {
+            nearest.select_nth_unstable_by(tries, nearer_first);
+            nearest.truncate(tries);
         }
-        let mut nearest: Vec<&'a Settlement> = on_land;
-        sort_by_then_id(&mut nearest, |x| self.world.dist(m, x));
-        nearest.retain(|&x| !small_ends.iter().any(|&s| std::ptr::eq(s, x)));
-        nearest.truncate(RULES.join_tries as usize);
-        small_ends.into_iter().chain(nearest).filter(|&x| !self.branch_banned(m, x, rings_ok)).collect()
+        nearest.sort_unstable_by(nearer_first);
+        small_ends.into_iter().chain(nearest).map(|(_, x)| x).filter(|&x| !self.branch_banned(m, x, rings_ok)).collect()
     }
 
     /// Lays a line from `m` to `st` (run on or calling where it must) if it keeps the rules; else reported skipped.

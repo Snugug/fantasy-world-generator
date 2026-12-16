@@ -4,13 +4,11 @@
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use super::drawn_readings::{settlement_of, FarRoundLimits, Track};
+use super::drawn_readings::{settlement_of, DrawnFault, DrawnFaults, FarRoundLimits, Track};
 use crate::core::geo::haversine_meters;
 use crate::core::{Route, WorldState};
 use crate::gen::min_heap::MinHeap;
 use crate::math::dot;
-use fmg_js::collections::{js_set, JsSet};
-use fmg_js::JsMap;
 
 /// The km to each station (by index) one run reached, and the order it reached them in.
 struct Reached {
@@ -71,10 +69,13 @@ impl Scratch {
 pub(super) struct FarRoundSearch<'s> {
     pub state: &'s WorldState,
     pub by_id: &'s FxHashMap<i64, usize>,
-    pub tracks: &'s JsMap<i32, Vec<usize>>,
+    /// The stations, ascending ids.
+    pub stations: &'s [i32],
+    /// The tracks out of each station (by its index in `stations`).
+    pub tracks: &'s [Vec<usize>],
     pub all: &'s [Track],
     pub rail: &'s [&'s Route],
-    /// Whether trains may turn at each station (by its index in `tracks`).
+    /// Whether trains may turn at each station (by its index in `stations`).
     pub turns_at: &'s [bool],
     pub limits: &'s FarRoundLimits,
     pub carry_cos: f64,
@@ -82,15 +83,16 @@ pub(super) struct FarRoundSearch<'s> {
 }
 
 impl FarRoundSearch<'_> {
-    /// Km from `from` to each station by rail without reversing, turning (with `turns`) where trains turn.
-    fn run_from(&self, from: i32, turns: bool, best: &mut Reached, work: &mut Work) {
+    /// Km from station `from` (an index) to each station by rail without reversing, turning (with
+    /// `turns`) where trains turn.
+    fn run_from(&self, from: usize, turns: bool, best: &mut Reached, work: &mut Work) {
         best.gen += 1;
         best.order.clear();
         work.seen.fill(f64::INFINITY);
         work.state_km.clear();
         work.state_track.clear();
         work.heap.clear();
-        for &ti in self.tracks.get(&from).into_iter().flatten() {
+        for &ti in &self.tracks[from] {
             work.reach(self.all, ti, self.all[ti].km);
         }
         while let Some((id, _)) = work.heap.pop() {
@@ -124,17 +126,17 @@ impl FarRoundSearch<'_> {
         (straight < l.neighbour_km && by_rail / straight > l.neighbour_detour) || (straight < l.far_km && by_rail / straight > l.far_detour)
     }
 
-    /// Gives `on_pair` each station after `from` that is far round from it (stopping, false, when it says so).
-    fn pairs_from(&self, sc: &mut Scratch, from: i32, mut on_pair: impl FnMut(i32, i32) -> bool) -> bool {
+    /// Gives `on_pair` each station after `from` (an index) that is far round from it (stopping,
+    /// false, when it says so).
+    fn pairs_from(&self, sc: &mut Scratch, from: usize, mut on_pair: impl FnMut(DrawnFault) -> bool) -> bool {
         self.run_from(from, false, &mut sc.linked, &mut sc.work);
-        let a = settlement_of(self.state, self.by_id, from as i64);
+        let a = settlement_of(self.state, self.by_id, self.stations[from] as i64);
         let mut best_ran = false;
         for &to_i in &sc.linked.order {
-            let to = *self.tracks.get_index(to_i).unwrap().0;
-            if to <= from {
+            if to_i <= from {
                 continue;
             }
-            let b = settlement_of(self.state, self.by_id, to as i64);
+            let b = settlement_of(self.state, self.by_id, self.stations[to_i] as i64);
             let straight = haversine_meters(a.lon, a.lat, b.lon, b.lat, self.r_m) / 1000.0;
             if !self.over_limit(straight, sc.linked.km[to_i]) {
                 continue;
@@ -143,44 +145,45 @@ impl FarRoundSearch<'_> {
                 self.run_from(from, true, &mut sc.shortest, &mut sc.work);
                 best_ran = true;
             }
-            if self.over_limit(straight, sc.shortest.get(to_i).unwrap_or(f64::NAN)) && !on_pair(from, to) {
+            let pair = DrawnFault::FarRound(self.stations[from] as u32, self.stations[to_i] as u32);
+            if self.over_limit(straight, sc.shortest.get(to_i).unwrap_or(f64::NAN)) && !on_pair(pair) {
                 return false;
             }
         }
         true
     }
 
-    /// The pairs far round from each of `froms`, keyed `a~b`.
-    pub fn all_pairs(&self, froms: &[i32]) -> JsSet<String> {
-        let new_scratch = || Scratch::new(self.rail.len(), self.tracks.len());
-        let station_pairs = |sc: &mut Scratch, from: i32| -> Vec<(i32, i32)> {
+    /// The pairs far round from each station.
+    pub fn all_pairs(&self) -> DrawnFaults {
+        let n = self.stations.len();
+        let new_scratch = || Scratch::new(self.rail.len(), n);
+        let station_pairs = |sc: &mut Scratch, from: usize| -> Vec<DrawnFault> {
             let mut pairs = Vec::new();
-            self.pairs_from(sc, from, |a, b| {
-                pairs.push((a, b));
+            self.pairs_from(sc, from, |pair| {
+                pairs.push(pair);
                 true
             });
             pairs
         };
-        let per_station: Vec<Vec<(i32, i32)>> = if froms.len() >= 12 {
-            froms.par_iter().map_init(new_scratch, |sc, &from| station_pairs(sc, from)).collect()
+        let per_station: Vec<Vec<DrawnFault>> = if n >= 12 {
+            (0..n).into_par_iter().map_init(new_scratch, station_pairs).collect()
         } else {
             let mut sc = new_scratch();
-            froms.iter().map(|&from| station_pairs(&mut sc, from)).collect()
+            (0..n).map(|from| station_pairs(&mut sc, from)).collect()
         };
-        per_station.into_iter().flatten().map(|(from, to)| format!("{from}~{to}")).collect()
+        per_station.into_iter().flatten().collect()
     }
 
     /// [`Self::all_pairs`] when every pair is in `within`; None as soon as one is not.
-    pub fn pairs_within(&self, froms: &[i32], within: &JsSet<String>) -> Option<JsSet<String>> {
-        let mut sc = Scratch::new(self.rail.len(), self.tracks.len());
-        let mut out: JsSet<String> = js_set();
-        for &from in froms {
-            let all_within = self.pairs_from(&mut sc, from, |a, b| {
-                let key = format!("{a}~{b}");
-                if !within.contains(&key) {
+    pub fn pairs_within(&self, within: &DrawnFaults) -> Option<DrawnFaults> {
+        let mut sc = Scratch::new(self.rail.len(), self.stations.len());
+        let mut out = DrawnFaults::new();
+        for from in 0..self.stations.len() {
+            let all_within = self.pairs_from(&mut sc, from, |pair| {
+                if !within.contains(&pair) {
                     return false;
                 }
-                out.insert(key);
+                out.insert(pair);
                 true
             });
             if !all_within {

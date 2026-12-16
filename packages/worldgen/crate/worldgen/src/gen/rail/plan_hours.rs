@@ -4,14 +4,12 @@ use rustc_hash::FxHashMap;
 
 use crate::core::Settlement;
 use crate::gen::rail::plan::Plan;
+use crate::gen::rail::plan_calls::nearer_first;
 use crate::gen::rail::plan_hours_matrix::compute_road_hours;
 pub use crate::gen::rail::plan_hours_matrix::{LegHours, BRANCH_SHARE, RAIL_TARGET_SHARE, SPEED_RAIL, STOP_HOURS};
 use crate::gen::rail::plan_memo::TakenLine;
 use crate::gen::rail::plan_route_line::{RouteLineOpts, RouteLineResult};
-use crate::gen::rail::plan_world::PlanWorld;
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
-use crate::math::cmp_f64;
-use fmg_js::{JsMap, JsSet};
 
 /// Most cells of the hours kept in `memo.taken`.
 const TAKEN_CELLS_MOST: usize = 12_000_000;
@@ -97,11 +95,6 @@ impl LineStops {
     }
 }
 
-/// Settlements nearer `t` first (by id among equals).
-fn by_distance_to<'w>(w: &'w PlanWorld<'_>, t: &'w Settlement) -> impl Fn(&&Settlement, &&Settlement) -> std::cmp::Ordering + 'w {
-    move |a, b| cmp_f64(w.dist(a, t), w.dist(b, t)).then(a.id.cmp(&b.id))
-}
-
 impl PlanHours {
     /// Replays a line the memo kept at this step, if it is the same line: whether it was.
     fn replay(&mut self, had: Option<&TakenLine>, stops: &[u32], leg_hours: &[f64]) -> bool {
@@ -177,25 +170,24 @@ impl<'a> Plan<'a> {
         self.hours = PlanHours { n, idx, h, demand_by, taken_at: 0, taken_follows: true, taken_keeps: true, taken_cells, row_before: vec![0.0; n] };
     }
 
-    /// A line from `t` to the nearest stations in `pool` (not `exclude`d), within `max_km`;
-    /// searched in the corridor to the farthest of them unless `whole_land`.
-    pub fn line_to(&mut self, t: &'a Settlement, pool: &[&'a Settlement], max_km: f64, exclude: Option<&JsSet<u32>>, whole_land: bool) -> RouteLineResult {
-        let mut cand: Vec<&'a Settlement> = pool.iter().copied().filter(|x| !exclude.is_some_and(|e| e.contains(&x.id))).collect();
-        cand.sort_by(by_distance_to(&self.world, t));
-        let mut goals: JsMap<u32, f64> = JsMap::default();
-        for &s in cand.iter().take(RAIL_PLAN_RULES.attach_stations as usize) {
-            if s.id != t.id && self.world.dist(s, t) <= max_km * 1000.0 {
-                goals.insert(s.cell_id, 0.0);
-            }
+    /// A line from `t` to the nearest stations in `pool`, within `max_km`; searched in the
+    /// corridor to the farthest of them unless `whole_land`.
+    pub fn line_to(&mut self, t: &'a Settlement, pool: &[&'a Settlement], max_km: f64, whole_land: bool) -> RouteLineResult {
+        let mut cand: Vec<(f64, &'a Settlement)> = pool.iter().map(|&x| (self.world.dist(x, t), x)).collect();
+        let tries = RAIL_PLAN_RULES.attach_stations as usize;
+        if cand.len() > tries {
+            cand.select_nth_unstable_by(tries, nearer_first);
+            cand.truncate(tries);
         }
-        if goals.is_empty() {
+        cand.sort_unstable_by(nearer_first);
+        cand.retain(|&(d, s)| s.id != t.id && d <= max_km * 1000.0);
+        let (Some(&(_, nearest)), Some(&(_, farthest))) = (cand.first(), cand.last()) else {
             return RouteLineResult { path: None, why: "no station in reach".to_string() };
-        }
-        let mut by_near: Vec<&'a Settlement> = goals.keys().map(|c| self.world.settlement_by_cell[c]).collect();
-        by_near.sort_by(by_distance_to(&self.world, t));
-        let area = if whole_land { None } else { Some(self.gap_corridor(t, by_near[by_near.len() - 1])) };
+        };
+        let goals: Vec<(u32, f64)> = cand.iter().map(|&(_, s)| (s.cell_id, 0.0)).collect();
+        let area = if whole_land { None } else { Some(self.gap_corridor(t, farthest)) };
         let opts = RouteLineOpts { end_goals: Some(&goals), ..Default::default() };
-        self.route_line(&[t, by_near[0]], area, &opts)
+        self.route_line(&[t, nearest], area, &opts)
     }
 
     /// Tonne-hours a year a line through `stops` (with `leg_hours` between them) would save.

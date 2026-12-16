@@ -128,9 +128,10 @@ impl Services<'_> {
 
     /// Re-pairs one end of the shortest short line it can, keeping the change if it lowers the shortfall.
     fn lengthen_one(&mut self, lines: &[Line], before: usize) -> bool {
-        let mut short: Vec<&Line> = lines.iter().filter(|l| !l.is_long()).collect();
-        short.sort_by_key(|l| l.stations.len());
-        for line in short {
+        // Fewest stations first (the earlier line among equals).
+        let mut short: Vec<(usize, &Line)> = lines.iter().filter(|l| !l.is_long()).enumerate().collect();
+        short.sort_unstable_by_key(|&(i, l)| (l.stations.len(), i));
+        for (_, line) in short {
             for last in [false, true] {
                 let (v, e) = line.end(last);
                 if self.partner_of(e, v).is_none() && self.lengthen_at(line, v, e, before) {
@@ -186,13 +187,12 @@ impl Services<'_> {
         let bend = |i: usize| -> f64 { (self.turn_deg(line.stations[i], line.stretches[i - 1], line.stretches[i]) / 10.0).round() };
         let hub = |i: usize| -> f64 { if self.hubs.contains(&line.stations[i]) { 1.0 } else { 0.0 } };
         let mid = (n as f64 - 1.0) / 2.0;
-        let mut cand: Vec<usize> = cut_points(n).collect();
-        cand.sort_by(|&i, &j| {
-            crate::ord(hub(j) - hub(i))
-                .then(crate::ord(bend(j) - bend(i)))
-                .then(crate::ord((i as f64 - mid).abs() - (j as f64 - mid).abs()))
-        });
-        cand.first().map(|&at| (line.stations[at], line.stretches[at - 1]))
+        let at = cut_points(n).min_by(|&i, &j| {
+            hub(j).total_cmp(&hub(i))
+                .then(bend(j).total_cmp(&bend(i)))
+                .then((i as f64 - mid).abs().total_cmp(&(j as f64 - mid).abs()))
+        })?;
+        Some((line.stations[at], line.stretches[at - 1]))
     }
 
     /// Where a line bends more than the through-running limit at a station with two tracks, the tightest bend.

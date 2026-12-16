@@ -251,7 +251,7 @@ pub fn generate_rail_network(
     ctx: &mut TransportContext,
 ) -> Option<Vec<crate::core::RailService>> {
     let pinned_rail_routes: Vec<Route> = routes.iter().filter(|r| r.medium == RouteMedium::Rail).cloned().collect();
-    let mut water_ports: JsSet<u32> = js_set();
+    let mut water_ports: FxHashSet<u32> = FxHashSet::default();
     for id in endpoints_of(routes.iter(), RouteMedium::Sea).iter().chain(endpoints_of(routes.iter(), RouteMedium::River).iter()) {
         water_ports.insert(*id as u32);
     }

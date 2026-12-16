@@ -14,8 +14,7 @@ use crate::gen::rail::plan_legs::LegQuery;
 use crate::gen::rail::plan_memo::Mask;
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::report::SkippedLine;
-use crate::math::cmp_f64;
-use fmg_js::{JsMap, JsSet};
+use std::collections::BTreeSet;
 
 /// What one routing of a line keeps between its tries.
 pub(super) struct LineRouting<'a, 'o> {
@@ -24,7 +23,7 @@ pub(super) struct LineRouting<'a, 'o> {
     /// Calls that may not be dropped.
     fixed: FxHashSet<u32>,
     /// Places the line keeps clear of (dropped calls among them), in order.
-    cleared: JsSet<u32>,
+    cleared: FxHashSet<u32>,
     dropped: Vec<u32>,
     leg_failures: FxHashMap<u32, u32>,
     /// Legs found winding, by station pair: searched again kept to the ellipse (empty: no longer).
@@ -34,7 +33,7 @@ pub(super) struct LineRouting<'a, 'o> {
     /// The band is a kept corridor: its cut with each ellipse is kept too.
     band_kept: bool,
     opts: &'o RouteLineOpts<'o>,
-    pass_by: Option<&'o JsSet<u32>>,
+    pass_by: Option<&'o BTreeSet<u32>>,
     land: i32,
     forbid: Vec<u8>,
 }
@@ -52,7 +51,7 @@ impl LineRouting<'_, '_> {
 impl<'a> Plan<'a> {
     /// One routing of a line through `stops_in` (passing by `pass_by`): the result, and the places
     /// dropped and kept clear of, in order.
-    pub fn route_line_once(&mut self, stops_in: &[&'a Settlement], band: Option<Mask>, opts: &RouteLineOpts<'_>, pass_by: Option<&JsSet<u32>>) -> (RouteLineResult, Vec<u32>) {
+    pub fn route_line_once(&mut self, stops_in: &[&'a Settlement], band: Option<Mask>, opts: &RouteLineOpts<'_>, pass_by: Option<&BTreeSet<u32>>) -> (RouteLineResult, Vec<u32>) {
         let n_in = stops_in.len();
         let stops: Vec<&'a Settlement> = match pass_by {
             Some(pb) => stops_in.iter().enumerate().filter(|(i, s)| !pb.contains(&s.id) || *i == 0 || *i == n_in - 1).map(|(_, s)| *s).collect(),
@@ -114,16 +113,12 @@ impl<'a> Plan<'a> {
         let n = r.stops.len();
         let mut path: Vec<u32> = vec![r.stops[0].cell_id];
         let mut in_dir: Option<[f64; 2]> = None;
-        let mut own_goals: JsMap<u32, f64> = JsMap::default();
         for i in 1..n {
             let last = i == n - 1;
-            let goals: &JsMap<u32, f64> = match r.opts.end_goals {
+            let own_goal = [(r.stops[i].cell_id, 0.0)];
+            let goals: &[(u32, f64)] = match r.opts.end_goals {
                 Some(eg) if last => eg,
-                _ => {
-                    own_goals.clear();
-                    own_goals.insert(r.stops[i].cell_id, 0.0);
-                    &own_goals
-                }
+                _ => &own_goal,
             };
             let leg_band = self.leg_band(r, r.stops[i - 1].id, r.stops[i].id);
             let q = LegQuery {
@@ -178,17 +173,15 @@ impl<'a> Plan<'a> {
     /// Drops the call nearest the failed leg into call `fa` that is not fixed; with none left the line fails.
     fn drop_call(&mut self, r: &mut LineRouting<'a, '_>, fa: usize) -> ControlFlow<RouteLineResult> {
         let n = r.stops.len();
-        let mut pair: Vec<&'a Settlement> =
+        let pair: Vec<&'a Settlement> =
             [fa, fa - 1].into_iter().filter(|&i| !(r.opts.end_goals.is_some() && i == n - 1)).map(|i| r.stops[i]).filter(|s| !r.fixed.contains(&s.id)).collect();
         for s in &pair {
             *r.leg_failures.entry(s.id).or_insert(0) += 1;
         }
         let max_pop = pair.iter().map(|p| p.population).fold(f64::NEG_INFINITY, f64::max);
         let found = pair.iter().copied().find(|s| r.leg_failures[&s.id] >= 2 && pair.len() > 1 && s.population >= max_pop);
-        let victim = found.or_else(|| {
-            pair.sort_by(|x, y| cmp_f64(x.population, y.population).then(x.id.cmp(&y.id)));
-            pair.first().copied()
-        });
+        // Else the smaller place (the lower id among equals).
+        let victim = found.or_else(|| pair.iter().copied().min_by(|x, y| x.population.total_cmp(&y.population).then(x.id.cmp(&y.id))));
         let (from, to) = (r.stops[fa - 1], r.stops[fa]);
         let Some(victim) = victim else {
             let why = if r.why.is_empty() { format!("no leg {}–{} ({})", from.name, to.name, self.legs.leg_stats) } else { std::mem::take(&mut r.why) };
@@ -252,7 +245,7 @@ impl<'a> Plan<'a> {
         }
         let mut seq: Vec<(&'a Settlement, f64)> = self.stops_on(path).into_iter().map(|s| (s, index_of_stop[&s.id] as f64)).collect();
         seq.extend(passed.iter().map(|n| (n.s, n.at as f64 + 0.5)));
-        seq.sort_by(|p, q| cmp_f64(p.1, q.1).then(p.0.id.cmp(&q.0.id)));
+        seq.sort_unstable_by(|p, q| p.1.total_cmp(&q.1).then(p.0.id.cmp(&q.0.id)));
         let mut seen: FxHashSet<u32> = FxHashSet::default();
         r.stops = seq.into_iter().filter(|x| seen.insert(x.0.id)).map(|x| x.0).collect();
         self.end_where_reached(r, path);

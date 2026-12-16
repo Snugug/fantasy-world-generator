@@ -1,24 +1,21 @@
 //! The points a stretch is laid through (candidates), their keys, and the local direction and turn
 //! geometry between them.
 
-use std::fmt::Write as _;
-
 use crate::core::WorldState;
 use crate::math::{clamp_acos, dot};
 
-/// What names a candidate point, so the chords between points can be kept and shared. Keys order as
-/// their printed form (`write_to`) does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// What names a candidate point, so the chords between points can be kept and shared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CandKey {
-    /// A station, by cell (`s<cell>`).
+    /// A station, by cell.
     Station(u32),
     /// A throat end (`t`/`u`, n = cell), a slid gate (`r`, n = layer) or a smoothed gate (`s`, n =
-    /// layer), at a point (`<tag><n>:<lon>:<lat>`). The coordinates are kept as canonical bits
-    /// (one zero, one NaN), so equal printed keys are equal keys.
+    /// layer), at a point. The coordinates are kept as canonical bits (one zero, one NaN), so equal
+    /// points are equal keys.
     Point { tag: u8, n: u32, lon: u64, lat: u64 },
-    /// Point `j` of the gate between cells `lo` and `hi` (`g<lo>_<hi>_<j>`).
+    /// Point `j` of the gate between cells `lo` and `hi`.
     Gate { lo: u32, hi: u32, j: u32 },
-    /// The midpoint where two cells share no edge (`m<lo>_<hi>`).
+    /// The midpoint where two cells share no edge.
     Mid { lo: u32, hi: u32 },
 }
 
@@ -38,7 +35,7 @@ impl CandKey {
         CandKey::Point { tag, n, lon: canon(lon), lat: canon(lat) }
     }
 
-    /// The printed key's first character.
+    /// The key's kind, as a letter (`s` station, `g` gate, `m` midpoint, else the point's tag).
     pub fn first_char(&self) -> u8 {
         match *self {
             CandKey::Station(_) => b's',
@@ -48,30 +45,6 @@ impl CandKey {
         }
     }
 
-    /// Prints the key into `buf` (cleared first).
-    pub fn write_to(&self, buf: &mut String) {
-        buf.clear();
-        let _ = match *self {
-            CandKey::Station(c) => write!(buf, "s{c}"),
-            CandKey::Point { tag, n, lon, lat } => {
-                let (lon, lat) = (f64::from_bits(lon), f64::from_bits(lat));
-                write!(buf, "{}{n}:{}:{}", tag as char, crate::num_str(lon), crate::num_str(lat))
-            }
-            CandKey::Gate { lo, hi, j } => write!(buf, "g{lo}_{hi}_{j}"),
-            CandKey::Mid { lo, hi } => write!(buf, "m{lo}_{hi}"),
-        };
-    }
-}
-
-/// Whether key `a` orders before key `b` (by their printed forms, byte by byte). `bufs` are scratch.
-pub fn key_lt(a: &CandKey, b: &CandKey, bufs: &mut (String, String)) -> bool {
-    let (fa, fb) = (a.first_char(), b.first_char());
-    if fa != fb {
-        return fa < fb;
-    }
-    a.write_to(&mut bufs.0);
-    b.write_to(&mut bufs.1);
-    bufs.0 < bufs.1
 }
 
 /// A candidate point of the line: where it may cross a gate (or a fixed point: a station, a throat end).

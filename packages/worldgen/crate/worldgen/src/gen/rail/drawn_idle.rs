@@ -1,10 +1,8 @@
 //! Stretches of drawn track on no faster journey of two places that trade.
 
-use super::drawn_readings::{coordinate_meters, DrawnReadings};
+use super::drawn_readings::{coordinate_meters, DrawnFault, DrawnFaults, DrawnReadings};
 use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
 use crate::gen::min_heap::MinHeap;
-use fmg_js::collections::{js_map, js_set, JsSet};
-use fmg_js::JsMap;
 use rustc_hash::FxHashMap;
 
 /// Default travel speed of a route, km/h (None for a route that carries no travellers here).
@@ -132,7 +130,7 @@ impl<'r> Journeys<'r> {
     }
 }
 
-/// Rail stretches (as `a:b` station ids, a < b) on the fastest journey of none of `pairs` made faster
+/// Rail stretches (as `Stretch(a, b)`, a < b) on the fastest journey of none of `pairs` made faster
 /// than by road and water alone, over `routes` (land, water and rail) at the default speeds (owner
 /// ruling 2026-11-19: rail is judged by travel time with the roads and the water).
 pub fn drawn_idle_rail_stretches(
@@ -140,14 +138,15 @@ pub fn drawn_idle_rail_stretches(
     routes: &[&Route],
     pairs: impl IntoIterator<Item = (i64, i64)>,
     mut kept: Option<&mut DrawnReadings>,
-) -> JsSet<String> {
+) -> DrawnFaults {
     let net = Journeys::new(routes, state.meta.planet_radius_meters, &mut kept);
     if !net.is_rail.contains(&true) {
-        return js_set();
+        return DrawnFaults::new();
     }
     let n = net.places();
     let (all, no_rail) = (net.adjacency(true), net.adjacency(false));
-    let mut by_source: JsMap<i64, Vec<i64>> = js_map();
+    // Each source's searches mark the rail its pairs use: the marks do not depend on the order.
+    let mut by_source: FxHashMap<i64, Vec<i64>> = FxHashMap::default();
     for (a, b) in pairs {
         by_source.entry(a).or_default().push(b);
     }
@@ -175,10 +174,10 @@ pub fn drawn_idle_rail_stretches(
             }
         }
     }
-    let mut idle: JsSet<String> = js_set();
-    for (_, r) in net.usable.iter().enumerate().filter(|&(k, _)| net.is_rail[k] && !used[k]) {
-        let (a, b) = (r.from_settlement_id, r.to_settlement_id);
-        idle.insert(format!("{}:{}", a.min(b), a.max(b)));
-    }
-    idle
+    let idle = net.usable.iter().enumerate().filter(|&(k, _)| net.is_rail[k] && !used[k]);
+    idle.map(|(_, r)| {
+        let (a, b) = (r.from_settlement_id as u32, r.to_settlement_id as u32);
+        DrawnFault::Stretch(a.min(b), a.max(b))
+    })
+    .collect()
 }

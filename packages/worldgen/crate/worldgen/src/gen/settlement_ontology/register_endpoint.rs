@@ -37,7 +37,7 @@ impl MediumSet {
 }
 
 pub struct SettlementOntologiesRegisterEndpoint {
-    pub commodity_profiles: JsMap<u32, SettlementCommodityProfile>,
+    pub commodity_profiles: FxHashMap<u32, SettlementCommodityProfile>,
     pub connected_mediums: FxHashMap<i64, MediumSet>,
     pub culture_by_id: FxHashMap<u32, usize>,
     pub hearth_religion_by_settlement: FxHashMap<u32, usize>,

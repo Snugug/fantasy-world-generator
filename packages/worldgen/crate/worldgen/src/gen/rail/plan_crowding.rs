@@ -162,8 +162,8 @@ impl<'a> Plan<'a> {
         let station_ids: Vec<u32> = links.keys().copied().collect();
         for c in self.stops_on(path) {
             let w = &self.world;
-            let mut inside: Vec<u32> = station_ids.iter().copied().filter(|id| w.dist(w.settlement_by_id[id], c) <= radius).collect();
-            inside.sort_unstable();
+            // In id order (the links are ordered by station id).
+            let inside: Vec<u32> = station_ids.iter().copied().filter(|id| w.dist(w.settlement_by_id[id], c) <= radius).collect();
             let track = self.track_near(c, radius, path);
             let mst = tree_meters(links, &inside, c.id);
             let tracks = links.get(&c.id).map_or(0, |l| l.len());

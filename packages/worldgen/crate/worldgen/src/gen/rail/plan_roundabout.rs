@@ -10,7 +10,6 @@ use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::is_calling_place;
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
 use crate::math::dot;
-use fmg_js::JsMap;
 
 /// A journey fault: a pair far round by rail (`min, max`), or an end stopping short, pointed at a
 /// station it is far round from (`end, station`). Of cells or station ids, as the reader says.
@@ -23,7 +22,7 @@ pub enum JourneyFault {
 /// The stretches between station cells of some paths.
 struct Stretches {
     /// By station: the station at the other end, the stretch's metres, the cell a train arrives by.
-    adj: JsMap<u32, Vec<(u32, f64, u32)>>,
+    adj: FxHashMap<u32, Vec<(u32, f64, u32)>>,
     /// The first cell out of station u on the stretch to v.
     first_out: FxHashMap<(u32, u32), u32>,
 }
@@ -67,7 +66,7 @@ impl<'a> Plan<'a> {
     }
 
     fn stretches_of(&self, paths: &[&[u32]]) -> Stretches {
-        let mut st = Stretches { adj: JsMap::default(), first_out: FxHashMap::default() };
+        let mut st = Stretches { adj: FxHashMap::default(), first_out: FxHashMap::default() };
         for p in paths {
             for (lo, hi) in self.world.split_ranges_at_stations(p) {
                 let seg = &p[lo..=hi];
@@ -118,6 +117,7 @@ impl<'a> Plan<'a> {
         let me = self.world.settlement_by_cell[&c];
         let tracks: &[(u32, f64, u32)] = st.adj.get(&c).map_or(&[], |v| v.as_slice());
         let ahead = if tracks.len() == 1 { Some(self.world.dir_of(tracks[0].2, c)) } else { None };
+        // Each journey's faults go into the set: the order the stations are read in does not matter.
         for &o in st.adj.keys() {
             if o == c || !is_calling_place(self.world.settlement_by_cell[&o]) {
                 continue;

@@ -115,6 +115,6 @@ pub struct Chord {
     pub ocean_lake_meters: f64,
 }
 
-/// Chords by the keys of their ends, the pair in key order (see `key_lt`). It is owned with the
+/// Chords by the keys of their ends, the lesser key first. It is owned with the
 /// world (see `LaidGround`).
 pub type ChordCache = FxHashMap<(CandKey, CandKey), Chord>;

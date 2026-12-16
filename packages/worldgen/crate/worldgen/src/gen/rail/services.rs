@@ -7,7 +7,6 @@ use super::services_geometry::leaving_direction;
 use super::services_rules::{FACING_SIGHT_KM, HEADING_SIGHT_KM, MAX_SHARE_OF_SPAN, MAX_STATIONS, MIN_STATIONS};
 use crate::core::geo::{flat_line_meters, haversine_meters};
 use crate::core::{AdministrativeTier, RailService, RailServiceKind, Route, Settlement, WorldState};
-use fmg_js::JsSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A rail route between two stations.
@@ -36,7 +35,7 @@ pub struct Caps {
 
 /// The network services are read from, and which stretches a train runs through from one to the next.
 pub struct Services<'a> {
-    pub ports: &'a JsSet<u32>,
+    pub ports: &'a FxHashSet<u32>,
     pub by_id: FxHashMap<u32, &'a Settlement>,
     pub stretches: Vec<Stretch<'a>>,
     /// The stations, ascending.
@@ -51,7 +50,7 @@ pub struct Services<'a> {
 }
 
 /// The train services of a rail network. `ports`: stations that are water ports (a service may end at one).
-pub fn derive_rail_services(state: &WorldState, rail_routes: &[&Route], ports: &JsSet<u32>) -> Vec<RailService> {
+pub fn derive_rail_services(state: &WorldState, rail_routes: &[&Route], ports: &FxHashSet<u32>) -> Vec<RailService> {
     let Some(mut svc) = Services::new(state, rail_routes, ports) else { return Vec::new() };
     svc.pair_tracks();
     svc.services_lines();
@@ -75,7 +74,7 @@ pub fn derive_rail_services(state: &WorldState, rail_routes: &[&Route], ports: &
 
 impl<'a> Services<'a> {
     /// The network of `rail_routes` (None when no route joins two stations), with its hubs and caps.
-    fn new(state: &'a WorldState, rail_routes: &[&'a Route], ports: &'a JsSet<u32>) -> Option<Self> {
+    fn new(state: &'a WorldState, rail_routes: &[&'a Route], ports: &'a FxHashSet<u32>) -> Option<Self> {
         let r = state.meta.planet_radius_meters;
         let by_id: FxHashMap<u32, &'a Settlement> = state.settlements.iter().map(|s| (s.id, s)).collect();
         let station = |id: i32| u32::try_from(id).ok().filter(|id| by_id.contains_key(id));
@@ -131,9 +130,9 @@ impl<'a> Services<'a> {
     /// towns (about √n of them), and ports.
     fn find_hubs(&mut self) {
         let mut pops: Vec<f64> = self.stations.iter().map(|&id| self.pop_of(id)).collect();
-        pops.sort_by(|&x, &y| crate::ord(y - x));
         let k = f64::min(pops.len() as f64 - 1.0, f64::max(0.0, ((pops.len() as f64).sqrt()).round() - 1.0));
-        let city_pop = pops[k as usize];
+        // The k-th largest population.
+        let (_, &mut city_pop, _) = pops.select_nth_unstable_by(k as usize, |x, y| y.total_cmp(x));
         self.hubs = self
             .stations
             .iter()

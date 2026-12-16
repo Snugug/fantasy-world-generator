@@ -135,9 +135,10 @@ impl Services<'_> {
 
     /// The tracks at `v` other than `e` that `keep` keeps, the one the line turns least into first.
     pub fn ways_on(&self, v: u32, e: usize, keep: impl Fn(usize) -> bool) -> Vec<usize> {
-        let mut list: Vec<usize> = self.legs(v).iter().map(|l| l.s).filter(|&f| f != e && keep(f)).collect();
-        list.sort_by(|&x, &y| crate::ord(self.turn_deg(v, e, x) - self.turn_deg(v, e, y)).then(x.cmp(&y)));
-        list
+        let mut list: Vec<(f64, usize)> =
+            self.legs(v).iter().map(|l| l.s).filter(|&f| f != e && keep(f)).map(|f| (self.turn_deg(v, e, f), f)).collect();
+        list.sort_unstable_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        list.into_iter().map(|(_, f)| f).collect()
     }
 
     /// Step 1: at each station, the pairing that carries the most lines on through it, then the straightest.
@@ -169,7 +170,7 @@ impl Services<'_> {
                 }
             }
         }
-        pairs.sort_by(|p, q| crate::ord(p.0 - q.0).then(p.1.cmp(&q.1)).then(p.2.cmp(&q.2)));
+        pairs.sort_unstable_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)).then(p.2.cmp(&q.2)));
         pairs
     }
 }

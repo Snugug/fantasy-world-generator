@@ -1,6 +1,7 @@
 //! The report of a rail plan: what it built and what it left out (the plan owns its report; the
 //! replan code keeps the last one).
 
+use super::drawn_readings::DrawnFault;
 use fmg_js::JsObject;
 
 /// The kind of a rail line. `Home`: a line joining a seat to its capital at home; `Late`: a line laid
@@ -32,7 +33,8 @@ pub struct ReportLine {
     pub tonnes: f64,
     pub score: f64,
     pub seat_id: Option<u32>,
-    pub origin_ends: Option<String>,
+    /// The ends `(a, b)` (a < b) the line was laid between, where it was laid between two stops.
+    pub origin_ends: Option<(u32, u32)>,
 }
 
 /// A line not built, and why.
@@ -79,7 +81,7 @@ pub struct BarredLine {
     pub what: String,
     pub ids: Vec<u32>,
     pub check: String,
-    pub faults: Vec<String>,
+    pub faults: Vec<DrawnFault>,
 }
 
 /// A branch moved from one junction to another.
@@ -118,7 +120,8 @@ pub struct RailPlanReport {
     pub skipped: Vec<SkippedLine>,
     pub bulk_station_ids: Vec<u32>,
     pub seat_calls: Option<Vec<SeatCall>>,
-    pub unreachable_ahead: Option<Vec<String>>,
+    /// `(end, station)` pairs no line within the rules reaches.
+    pub unreachable_ahead: Vec<(u32, u32)>,
     pub run_ons: Option<Vec<RunOn>>,
     pub relaxed_joins: Option<Vec<RelaxedJoin>>,
     pub villages_passed: Option<Vec<VillagesPassed>>,

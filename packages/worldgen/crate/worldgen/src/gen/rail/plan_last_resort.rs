@@ -7,7 +7,6 @@ use crate::gen::rail::plan_calls::is_calling_place;
 use crate::gen::rail::plan_seats::find_ro;
 use crate::gen::rail::report::{RailLineKind, RelaxedJoin, SkippedLine, VillagesPassed};
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
-use crate::math::cmp_f64;
 
 /// One of the last resort's tries.
 enum Attempt<'a> {
@@ -31,15 +30,17 @@ impl<'a> Plan<'a> {
         self.legs.villages_passed_as_last_resort = true;
         self.crowding.rings_are_no_journey = true;
         let (pp, qq) = roots;
-        let mut cands: Vec<usize> = (0..self.trunks.candidates.len())
+        let cands: Vec<usize> = (0..self.trunks.candidates.len())
             .filter(|&ci| {
                 let c = &self.trunks.candidates[ci];
                 let (ra, rb) = (find_ro(&self.world.parent, c.a.id), find_ro(&self.world.parent, c.b.id));
                 (ra == pp && rb == qq) || (ra == qq && rb == pp)
             })
             .collect();
-        cands.sort_by(|&x, &y| cmp_f64(self.estimate(&self.trunks.candidates[y]), self.estimate(&self.trunks.candidates[x])));
-        let tries: Vec<Attempt<'a>> = cands.into_iter().map(Attempt::Route).chain(starts.iter().map(|&a| Attempt::LineTo(a))).collect();
+        // Dearest estimate first (the lower index among equals); each estimated once.
+        let mut cands: Vec<(usize, f64)> = cands.into_iter().map(|ci| (ci, self.estimate(&self.trunks.candidates[ci]))).collect();
+        cands.sort_unstable_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(&y.0)));
+        let tries: Vec<Attempt<'a>> = cands.into_iter().map(|(ci, _)| Attempt::Route(ci)).chain(starts.iter().map(|&a| Attempt::LineTo(a))).collect();
         let joined = tries.iter().any(|at| self.last_resort_join(p, q, at, piece_q));
         self.legs.villages_to_pass.clear();
         self.legs.villages_passed_as_last_resort = false;

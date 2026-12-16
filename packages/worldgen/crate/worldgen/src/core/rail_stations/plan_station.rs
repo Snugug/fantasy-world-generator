@@ -11,8 +11,7 @@ use super::stretch_capacity::{
     StretchTraffic,
 };
 use crate::core::{resolve_settlement_scale_band, RailServicePattern, RouteMedium, SettlementScaleBand, WorldState};
-use fmg_js::{JsMap, JsSet};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// What a station is built with, from the trains that use it and the goods it handles. O(calls).
 pub fn plan_station(
@@ -107,13 +106,13 @@ impl std::ops::Deref for RailStretchCapacity {
 /// Ids of the passenger services whose trains are main-line trains: expresses and passenger services
 /// calling at a city/metropolis and at least two towns/cities. (The TS memoises it per services array;
 /// compute it once per world.)
-pub fn rail_main_line_service_ids(state: &WorldState) -> JsSet<u32> {
+pub fn rail_main_line_service_ids(state: &WorldState) -> FxHashSet<u32> {
     let services: &[crate::core::RailService] = state.rail_services.as_deref().unwrap_or(&[]);
     let mut by_id: FxHashMap<u32, usize> = FxHashMap::default();
     for (i, s) in state.settlements.iter().enumerate() {
         by_id.insert(s.id, i);
     }
-    let mut result: JsSet<u32> = JsSet::default();
+    let mut result: FxHashSet<u32> = FxHashSet::default();
     for sv in services {
         if sv.kind == RailServiceKind::Goods {
             continue;
@@ -157,13 +156,12 @@ fn approx_route_length_m(coords: &[f32]) -> f64 {
     m
 }
 
-/// Every rail stretch's traffic, capacity, single/double track status, and open-line holding points,
-/// by route id. (The TS memoises it per services array; compute it once per world.)
-pub fn rail_stretch_capacities(state: &WorldState, params: &RailEraParams) -> JsMap<u32, RailStretchCapacity> {
+/// Trains a day over each rail stretch by route id, (passenger, goods), and the stretches main-line
+/// trains run over.
+fn stretch_trains(state: &WorldState, params: &RailEraParams) -> (FxHashMap<u32, (f64, f64)>, FxHashSet<u32>) {
     let services: &[crate::core::RailService] = state.rail_services.as_deref().unwrap_or(&[]);
     let main = rail_main_line_service_ids(state);
-    let mut main_stretch: rustc_hash::FxHashSet<u32> = Default::default();
-    // Lookups only: (passenger, goods).
+    let mut main_stretch: FxHashSet<u32> = FxHashSet::default();
     let mut traffic: FxHashMap<u32, (f64, f64)> = FxHashMap::default();
     let mut add = |rid: u32, kind: RailServiceKind, n: f64| {
         if !(n > 0.0) {
@@ -196,8 +194,14 @@ pub fn rail_stretch_capacities(state: &WorldState, params: &RailEraParams) -> Js
             }
         }
     }
+    (traffic, main_stretch)
+}
 
-    let mut result: JsMap<u32, RailStretchCapacity> = JsMap::default();
+/// Every rail stretch's traffic, capacity, single/double track status, and open-line holding points,
+/// by route id. (The TS memoises it per services array; compute it once per world.)
+pub fn rail_stretch_capacities(state: &WorldState, params: &RailEraParams) -> FxHashMap<u32, RailStretchCapacity> {
+    let (traffic, main_stretch) = stretch_trains(state, params);
+    let mut result: FxHashMap<u32, RailStretchCapacity> = FxHashMap::default();
     for r in state.routes.iter().filter(|r| r.medium == RouteMedium::Rail) {
         let (p, g) = traffic.get(&r.id).copied().unwrap_or((0.0, 0.0));
         let length_m = match r.length_meters {

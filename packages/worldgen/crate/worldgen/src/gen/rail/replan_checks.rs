@@ -1,13 +1,12 @@
 //! The checks a plan is read with once drawn: home lines far round, a line crowding a station,
 //! branches moved badly, seats passed over; and the stretch helpers the re-plans share.
 
+use super::drawn_readings::{DrawnFault, DrawnFaults};
 use super::plan_world::pair_key_of;
 use super::replan_state::{Replan, ReplanState};
 use super::report::{RailLineKind, RailPlanReport};
 use super::rules::RAIL_PLAN_RULES;
 use crate::core::{AdministrativeTier, Route, Settlement, WorldState};
-use fmg_js::collections::js_set;
-use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A seat whose home (or late) line, as drawn, adds a journey far round by rail.
@@ -18,19 +17,13 @@ pub struct HomeBad {
     pub call: bool,
     pub join: bool,
     pub stations: Vec<u32>,
-    pub faults: Vec<String>,
+    pub faults: Vec<DrawnFault>,
 }
 
 /// The `(min, max)` ids of a route's ends.
 #[inline]
 pub fn route_pair(r: &Route) -> (u32, u32) {
     pair_key_of(r.from_settlement_id as u32, r.to_settlement_id as u32)
-}
-
-/// A stretch as the report writes it, `a:b`.
-#[inline]
-pub fn pair_str(p: (u32, u32)) -> String {
-    format!("{}:{}", p.0, p.1)
 }
 
 /// The stretches between consecutive stations of `ids`.
@@ -67,7 +60,7 @@ pub fn seat_track(rep: &RailPlanReport) -> FxHashSet<(u32, u32)> {
 }
 
 /// The bulk lines' end stations.
-pub fn bulk_line(rep: &RailPlanReport) -> JsSet<u32> {
+pub fn bulk_line(rep: &RailPlanReport) -> FxHashSet<u32> {
     rep.bulk_station_ids.iter().copied().collect()
 }
 
@@ -76,9 +69,9 @@ pub fn without<'r>(all: &[&'r Route], own: impl Fn(&(u32, u32)) -> bool) -> Vec<
     all.iter().copied().filter(|r| !own(&route_pair(r))).collect()
 }
 
-/// Each settlement at a route's end, with how many routes end there (in the order first met).
-fn track_counts<'r>(routes: impl Iterator<Item = &'r Route>) -> JsMap<i32, u32> {
-    let mut tracks: JsMap<i32, u32> = JsMap::default();
+/// Each settlement at a route's end, with how many routes end there.
+fn track_counts<'r>(routes: impl Iterator<Item = &'r Route>) -> FxHashMap<i32, u32> {
+    let mut tracks: FxHashMap<i32, u32> = FxHashMap::default();
     for r in routes {
         for id in [r.from_settlement_id, r.to_settlement_id] {
             *tracks.entry(id).or_insert(0) += 1;
@@ -88,7 +81,7 @@ fn track_counts<'r>(routes: impl Iterator<Item = &'r Route>) -> JsMap<i32, u32> 
 }
 
 /// The places under 5,000 that end exactly one route.
-fn small_line_ends<'a>(tracks: &JsMap<i32, u32>, by_id: &FxHashMap<u32, &'a Settlement>) -> Vec<&'a Settlement> {
+fn small_line_ends<'a>(tracks: &FxHashMap<i32, u32>, by_id: &FxHashMap<u32, &'a Settlement>) -> Vec<&'a Settlement> {
     tracks.iter().filter(|&(_, &n)| n == 1).map(|(&id, _)| by_id[&(id as u32)]).filter(|s| s.population < 5_000.0).collect()
 }
 
@@ -105,12 +98,12 @@ pub fn seats_passed_over(pinned: &[Route], routes: &[&Route], st: &ReplanState<'
         .collect()
 }
 
-/// `small:seat` for each seat without rail in `routes` and each place of its polity under 5,000
-/// on its landmass that ends a line.
-pub fn passed_seat_pairs(routes: &[&Route], st: &ReplanState<'_>, ordered: &[&Settlement]) -> JsSet<String> {
+/// `PassedSeat(small, seat)` for each seat without rail in `routes` and each place of its polity
+/// under 5,000 on its landmass that ends a line.
+pub fn passed_seat_pairs(routes: &[&Route], st: &ReplanState<'_>, ordered: &[&Settlement]) -> DrawnFaults {
     let tracks = track_counts(routes.iter().copied());
     let ends = small_line_ends(&tracks, &st.by_id);
-    let mut out: JsSet<String> = js_set();
+    let mut out = DrawnFaults::new();
     for x in ordered {
         let seat = x.administrative_tier == AdministrativeTier::Capital || x.administrative_tier == AdministrativeTier::Provincial;
         if !seat || tracks.contains_key(&(x.id as i32)) {
@@ -118,7 +111,7 @@ pub fn passed_seat_pairs(routes: &[&Route], st: &ReplanState<'_>, ordered: &[&Se
         }
         for t in &ends {
             if t.polity_id == x.polity_id && st.land_of[t.cell_id as usize] == st.land_of[x.cell_id as usize] {
-                out.insert(format!("{}:{}", t.id, x.id));
+                out.insert(DrawnFault::PassedSeat(t.id, x.id));
             }
         }
     }
@@ -153,27 +146,32 @@ struct HomeCheck<'c, 'a> {
     state: &'a WorldState,
     st: &'c mut ReplanState<'a>,
     seat_track: FxHashSet<(u32, u32)>,
-    bulk: JsSet<u32>,
-    unreachable: FxHashSet<&'c str>,
-    far: JsSet<String>,
-    short: JsSet<String>,
-    ends: JsSet<String>,
-    cap_apart: JsSet<String>,
-    crowd: JsSet<String>,
+    bulk: FxHashSet<u32>,
+    unreachable: FxHashSet<(u32, u32)>,
+    far: DrawnFaults,
+    short: DrawnFaults,
+    ends: DrawnFaults,
+    cap_apart: DrawnFaults,
+    crowd: DrawnFaults,
+}
+
+/// Whether `f` is a stop-short end no line could reach.
+pub fn unreachable_end(f: &DrawnFault, unreachable: &FxHashSet<(u32, u32)>) -> bool {
+    matches!(*f, DrawnFault::StopShort(e, s) if unreachable.contains(&(e, s)))
 }
 
 /// Stop-short ends of `rs` on the drawn track but those no line could reach.
-fn short_of(st: &mut ReplanState<'_>, state: &WorldState, rs: &[&Route], unreachable: &FxHashSet<&str>) -> Vec<String> {
-    let found = st.stop_short(state, rs, RAIL_PLAN_RULES.drawn_stop_short_cone_deg);
-    found.into_iter().filter(|k| !unreachable.contains(k.as_str())).collect()
+fn short_of(st: &mut ReplanState<'_>, state: &WorldState, rs: &[&Route], unreachable: &FxHashSet<(u32, u32)>) -> DrawnFaults {
+    let mut found = st.stop_short(state, rs, RAIL_PLAN_RULES.drawn_stop_short_cone_deg);
+    found.retain(|f| !unreachable_end(f, unreachable));
+    found
 }
 
 impl HomeCheck<'_, '_> {
-
     /// The faults of `rs` in the rule classes the whole network broke (`cap_apart` already read, if given).
-    fn faults_of(&mut self, rs: &[&Route], cap_apart: Option<&JsSet<String>>) -> JsSet<String> {
+    fn faults_of(&mut self, rs: &[&Route], cap_apart: Option<&DrawnFaults>) -> DrawnFaults {
         let (state, seat_track) = (self.state, &self.seat_track);
-        let mut set = if self.far.is_empty() { js_set() } else { self.st.far_round(state, rs) };
+        let mut set = if self.far.is_empty() { DrawnFaults::new() } else { self.st.far_round(state, rs) };
         if !self.short.is_empty() {
             set.extend(short_of(self.st, state, rs, &self.unreachable));
         }
@@ -182,7 +180,7 @@ impl HomeCheck<'_, '_> {
         }
         if !self.cap_apart.is_empty() {
             match cap_apart {
-                Some(c) => set.extend(c.iter().cloned()),
+                Some(c) => set.extend(c.iter().copied()),
                 None => set.extend(self.st.capitals_apart(state, rs)),
             }
         }
@@ -209,20 +207,20 @@ impl<'a> Replan<'a> {
             // Track of home and late lines is not held to the crowding limit (a seat's way home, its first rail).
             seat_track: homes.iter().flat_map(|h| stretches(h.station_ids)).collect(),
             bulk: bulk_line(rep),
-            unreachable: rep.unreachable_ahead.iter().flatten().map(|s| s.as_str()).collect(),
-            far: JsSet::default(),
-            short: JsSet::default(),
-            ends: JsSet::default(),
-            cap_apart: JsSet::default(),
-            crowd: JsSet::default(),
+            unreachable: rep.unreachable_ahead.iter().copied().collect(),
+            far: DrawnFaults::new(),
+            short: DrawnFaults::new(),
+            ends: DrawnFaults::new(),
+            cap_apart: DrawnFaults::new(),
+            crowd: DrawnFaults::new(),
         };
         ck.far = ck.st.far_round(state, &all);
-        ck.short = short_of(ck.st, state, &all, &ck.unreachable).into_iter().collect();
+        ck.short = short_of(ck.st, state, &all, &ck.unreachable);
         ck.ends = ck.st.bad_ends(state, &all, &ck.bulk);
         ck.cap_apart = ck.st.capitals_apart(state, &all);
         let seat_track = &ck.seat_track;
         ck.crowd = ck.st.crowded(state, &all, |r| seat_track.contains(&route_pair(r)));
-        let with_all: JsSet<String> = [&ck.far, &ck.short, &ck.ends, &ck.cap_apart, &ck.crowd].into_iter().flatten().cloned().collect();
+        let with_all: DrawnFaults = [&ck.far, &ck.short, &ck.ends, &ck.cap_apart, &ck.crowd].into_iter().flatten().copied().collect();
         if with_all.is_empty() {
             return Vec::new();
         }
@@ -276,10 +274,7 @@ impl<'a> Replan<'a> {
         let all: Vec<&Route> = self.args.existing_pinned_rail_routes.iter().chain(routes.iter()).collect();
         let mut keys = st.stop_short(state, &all, RAIL_PLAN_RULES.stop_short_cone_deg);
         keys.extend(st.bad_ends(state, &all, &bulk_line(rep)));
-        let left_bad = |from: u32| {
-            let (prefix, end) = (format!("{from}>"), format!("end:{from}"));
-            keys.iter().any(|k| k.starts_with(&prefix) || *k == end)
-        };
+        let left_bad = |from: u32| keys.iter().any(|&k| matches!(k, DrawnFault::StopShort(e, _) | DrawnFault::BadEnd(e) if e == from));
         moved.iter().filter(|m| left_bad(m.from_id)).map(|m| (m.end_id, m.to_id)).collect()
     }
 }
@@ -290,7 +285,7 @@ fn home_bad(
     ck: &mut HomeCheck<'_, '_>,
     h: &Home<'_>,
     all: &[&Route],
-    with_all: &JsSet<String>,
+    with_all: &DrawnFaults,
     lines_on: &FxHashMap<(u32, u32), u32>,
 ) -> Option<HomeBad> {
     let pairs: FxHashSet<(u32, u32)> = stretches(h.station_ids).filter(|key| lines_on.get(key).copied().unwrap_or(0) <= 1).collect();
@@ -299,7 +294,7 @@ fn home_bad(
     }
     let without_routes = without(all, |p| pairs.contains(p));
     // Never drop a capital-joining link if doing so would split bordering capitals.
-    let mut after_cap_apart: Option<JsSet<String>> = None;
+    let mut after_cap_apart: Option<DrawnFaults> = None;
     if h.join {
         let a = ck.st.capitals_apart(ck.state, &without_routes);
         if a.iter().any(|k| !ck.cap_apart.contains(k)) {
@@ -309,7 +304,7 @@ fn home_bad(
     }
     let without_faults = ck.faults_of(&without_routes, after_cap_apart.as_ref());
     let seat = h.seat_id.unwrap_or(h.station_ids[0]);
-    let faults: Vec<String> = with_all.iter().filter(|k| !without_faults.contains(*k)).cloned().collect();
+    let faults: Vec<DrawnFault> = with_all.difference(&without_faults).copied().collect();
     if faults.is_empty() {
         return None;
     }

@@ -30,7 +30,6 @@ pub(super) struct LegSearch<'s, 'a> {
     pub q: &'s LegQuery<'s>,
     /// The search's stamp.
     pub gen: u32,
-    pub goal_cells: Vec<u32>,
     /// The one goal's lon/lat, when there is one goal.
     pub single_goal: Option<(f64, f64)>,
     pub cos_lat: f64,
@@ -61,17 +60,19 @@ impl<'s, 'a> LegSearch<'s, 'a> {
             legs.gen = 1;
         }
         let gen = legs.gen;
-        for (&goal, &extra) in q.goals.iter() {
+        for &(goal, extra) in q.goals {
             legs.scratch.goal_stamp[goal as usize] = gen;
             legs.scratch.goal_extra[goal as usize] = extra;
         }
         legs.touch(q.from);
-        for &goal in q.goals.keys() {
+        for &(goal, _) in q.goals {
             legs.touch(goal);
         }
         legs.scratch.heap.reset(mesh.cell_neighbor_ids.len());
-        let goal_cells: Vec<u32> = q.goals.keys().copied().collect();
-        let single_goal = (goal_cells.len() == 1).then(|| (mesh.cell_lon[goal_cells[0] as usize] as f64, mesh.cell_lat[goal_cells[0] as usize] as f64));
+        let single_goal = match q.goals {
+            &[(goal, _)] => Some((mesh.cell_lon[goal as usize] as f64, mesh.cell_lat[goal as usize] as f64)),
+            _ => None,
+        };
         LegSearch {
             state,
             world,
@@ -79,7 +80,6 @@ impl<'s, 'a> LegSearch<'s, 'a> {
             corridor,
             q,
             gen,
-            goal_cells,
             single_goal,
             cos_lat: f64::cos(mesh.cell_lat[q.from as usize] as f64 * DEG_TO_RAD),
             heur_scale: km_per_deg * 1000.0 * 0.75,

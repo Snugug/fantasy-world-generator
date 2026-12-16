@@ -9,7 +9,7 @@ use crate::core::rail_stations::rail_era_params::VICTORIAN_RAIL_PARAMS;
 use crate::core::{RailService, Route, WorldState};
 use crate::gen::rail_service_levels::with_service_levels;
 use crate::gen::rail_services::derive_rail_services;
-use fmg_js::JsSet;
+use rustc_hash::FxHashSet;
 
 /// The routes the railway is drawn as, and the train services to set in `state.railServices`
 /// (`None`: left as they were).
@@ -20,7 +20,7 @@ pub struct GeneratedRail {
 
 /// The train services of the plan kept, with their service levels. `water_port_ids` is the set the
 /// plans were given.
-fn run_services_asked(state: &WorldState, asked: &ServicesAsked, water_port_ids: &JsSet<u32>) -> Vec<RailService> {
+fn run_services_asked(state: &WorldState, asked: &ServicesAsked, water_port_ids: &FxHashSet<u32>) -> Vec<RailService> {
     let rail_routes: Vec<&Route> = asked.rail_routes.iter().collect();
     let passenger = derive_rail_services(state, &rail_routes, water_port_ids);
     with_service_levels(state, &passenger, &rail_routes, water_port_ids, &asked.bulk_ids, &VICTORIAN_RAIL_PARAMS)

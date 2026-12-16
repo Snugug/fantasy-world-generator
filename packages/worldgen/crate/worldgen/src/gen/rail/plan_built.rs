@@ -10,7 +10,6 @@ use crate::gen::rail::plan_built_graphs::LineGraphs;
 use crate::gen::rail::plan_economy::{rail_meters_over, RailLinks};
 use crate::gen::rail::report::{RailLineKind, ReportLine};
 use crate::gen::rail_economics::{rail_journey_cost, share_by_rail, RailEconomy};
-use fmg_js::JsMap;
 
 /// `planBuilt`'s part: `{ builtGraph, builtLinks, chainTraffic }`.
 #[derive(Default)]
@@ -19,7 +18,7 @@ pub struct PlanBuilt<'a> {
     pub built_graph: Option<PlanarRailGraphState<'a>>,
     pub built_links: RailLinks,
     /// `chainTraffic`, by `pair_key_of(a, b)`.
-    pub chain_traffic: JsMap<(u32, u32), TrafficByClass>,
+    pub chain_traffic: FxHashMap<(u32, u32), TrafficByClass>,
 }
 
 /// The `railFeederTonnes.set(state, (stationId, settlementId, legCost) => ...)` closure as data: it
@@ -30,7 +29,7 @@ pub struct FeederTonnes {
     pub built_links: RailLinks,
     pub economy: RailEconomy,
     /// `fromStation`: rail metres from a station to every other, by station id (a pure memo).
-    from_station: FxHashMap<u32, JsMap<u32, f64>>,
+    from_station: FxHashMap<u32, FxHashMap<u32, f64>>,
 }
 
 impl FeederTonnes {
@@ -160,8 +159,7 @@ impl<'a> Plan<'a> {
                 report.bulk_station_ids.push(ids[0]);
                 report.bulk_station_ids.push(ids[ids.len() - 1]);
             }
-            let origin_ends = l.origin_ends.clone().filter(|s| !s.is_empty());
-            let line = ReportLine { kind: l.kind, station_ids: ids, km, cost_km: km, tonnes: 0.0, score: 0.0, seat_id: l.seat, origin_ends };
+            let line = ReportLine { kind: l.kind, station_ids: ids, km, cost_km: km, tonnes: 0.0, score: 0.0, seat_id: l.seat, origin_ends: l.origin_ends };
             report.lines.push(line);
         }
     }
@@ -193,7 +191,7 @@ impl<'a> Plan<'a> {
     /// The axis of each station two tracks of one line run through: along the line through it as
     /// finally laid (read to the next station or THROUGH_SIGHT_M out each way).
     fn through_axes(&self, built_items: &[Vec<u32>]) -> FxHashMap<u32, [f64; 2]> {
-        let mut sights: JsMap<u32, Vec<[f64; 2]>> = JsMap::default();
+        let mut sights: FxHashMap<u32, Vec<[f64; 2]>> = FxHashMap::default();
         for p in built_items {
             for i in 0..p.len() {
                 let st = p[i];

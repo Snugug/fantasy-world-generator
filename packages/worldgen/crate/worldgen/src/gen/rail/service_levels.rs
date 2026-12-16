@@ -5,8 +5,9 @@ use super::service_levels_passengers::{passenger_trains_per_day, service_level_c
 use crate::core::rail_stations::rail_era_params::RailEraParams;
 use crate::core::{RailService, RailServiceKind, RailServicePattern, Route, RouteMedium, WorldState};
 use crate::gen::rail_service_patterns::{add_through_portions, derive_expresses, fold_short_workings};
-use fmg_js::{JsMap, JsSet};
+use crate::gen::min_heap::MinHeap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// One way out of a station.
 #[derive(Clone, Copy, Debug)]
@@ -21,20 +22,20 @@ pub type RailStateKey = (u32, i32);
 
 #[derive(Clone, Copy, Debug)]
 struct StateNode {
+    key: RailStateKey,
     d: f64,
-    prev_key: Option<RailStateKey>,
-}
-
-/// `a < b` on the keys as the text `${station}:${route}` (its order breaks ties).
-fn key_lt(a: RailStateKey, b: RailStateKey) -> bool {
-    format!("{}:{}", a.0, a.1) < format!("{}:{}", b.0, b.1)
+    /// The state it was reached from (its index).
+    prev: Option<usize>,
 }
 
 /// The shortest runs by rail from a start station, without reversing.
 pub struct ShortestByRail {
     start: u32,
-    states: JsMap<RailStateKey, StateNode>,
-    best_at_station: JsMap<u32, (f64, RailStateKey)>,
+    /// Every state reached, in the order first reached.
+    nodes: Vec<StateNode>,
+    index: FxHashMap<RailStateKey, usize>,
+    /// Each station's nearest state: (km, its index), by station id.
+    best_at_station: BTreeMap<u32, (f64, usize)>,
 }
 
 /// Shortest non-reversing km by rail from `start` to every station it reaches, running over
@@ -45,74 +46,83 @@ pub fn shortest_by_rail(
     can_continue: impl Fn(u32, u32, u32) -> bool,
 ) -> ShortestByRail {
     let start_key = (start, -1);
-    let mut sbr = ShortestByRail { start, states: JsMap::default(), best_at_station: JsMap::default() };
-    sbr.states.insert(start_key, StateNode { d: 0.0, prev_key: None });
-    sbr.best_at_station.insert(start, (0.0, start_key));
-    let mut done: FxHashSet<RailStateKey> = FxHashSet::default();
-    while let Some(key) = sbr.nearest_open(&done) {
-        done.insert(key);
-        let d = sbr.states[&key].d;
+    let mut sbr = ShortestByRail {
+        start,
+        nodes: vec![StateNode { key: start_key, d: 0.0, prev: None }],
+        index: FxHashMap::from_iter([(start_key, 0)]),
+        best_at_station: BTreeMap::from([(start, (0.0, 0))]),
+    };
+    let mut done: Vec<bool> = Vec::new();
+    let mut heap = MinHeap::new();
+    heap.push(0, 0.0);
+    while let Some((i, _)) = heap.pop() {
+        let i = i as usize;
+        done.resize(sbr.nodes.len(), false);
+        if std::mem::replace(&mut done[i], true) {
+            continue;
+        }
+        let StateNode { key, d, .. } = sbr.nodes[i];
         let Some(edges) = adj.get(&key.0) else { continue };
         for e in edges {
             if key.1 >= 0 && !can_continue(key.0, key.1 as u32, e.route) {
                 continue;
             }
-            sbr.reach(key, (e.to, e.route as i32), d + e.km);
+            if let Some(j) = sbr.reach(i, (e.to, e.route as i32), d + e.km) {
+                heap.push(j as u32, d + e.km);
+            }
         }
     }
     sbr
 }
 
 impl ShortestByRail {
-    /// The open state nearest the start (ties: the least key).
-    fn nearest_open(&self, done: &FxHashSet<RailStateKey>) -> Option<RailStateKey> {
-        let mut best: Option<RailStateKey> = None;
-        let mut best_d = f64::INFINITY;
-        for (&k, st) in &self.states {
-            if !done.contains(&k) && (st.d < best_d || (st.d == best_d && best.is_none_or(|bk| key_lt(k, bk)))) {
-                best = Some(k);
-                best_d = st.d;
+    /// State `nk` reached from state `from` (an index) at `nd` km; its index if it is nearer than
+    /// it was (ties: the lesser key it is reached from).
+    fn reach(&mut self, from: usize, nk: RailStateKey, nd: f64) -> Option<usize> {
+        let from_key = self.nodes[from].key;
+        let (j, replace) = match self.index.get(&nk) {
+            None => {
+                self.index.insert(nk, self.nodes.len());
+                self.nodes.push(StateNode { key: nk, d: nd, prev: Some(from) });
+                (self.nodes.len() - 1, true)
             }
-        }
-        best
-    }
-
-    /// State `nk` reached from state `from` at `nd` km.
-    fn reach(&mut self, from: RailStateKey, nk: RailStateKey, nd: f64) {
-        let replace = match self.states.get(&nk) {
-            None => true,
-            Some(old) => nd < old.d - 1e-9 || ((nd - old.d).abs() <= 1e-9 && old.prev_key.is_some_and(|pk| key_lt(from, pk))),
+            Some(&j) => {
+                let old = self.nodes[j];
+                let tie = (nd - old.d).abs() <= 1e-9 && old.prev.is_some_and(|p| from_key < self.nodes[p].key);
+                (j, nd < old.d - 1e-9 || tie)
+            }
         };
         if replace {
-            self.states.insert(nk, StateNode { d: nd, prev_key: Some(from) });
+            self.nodes[j] = StateNode { key: nk, d: nd, prev: Some(from) };
         }
         let better = match self.best_at_station.get(&nk.0) {
             None => true,
-            Some(&(pd, pk)) => nd < pd - 1e-9 || ((nd - pd).abs() <= 1e-9 && key_lt(nk, pk)),
+            Some(&(pd, p)) => nd < pd - 1e-9 || ((nd - pd).abs() <= 1e-9 && nk < self.nodes[p].key),
         };
         if better {
-            self.best_at_station.insert(nk.0, (nd, nk));
+            self.best_at_station.insert(nk.0, (nd, j));
         }
+        replace.then_some(j)
     }
 
-    /// The km to each station reached.
+    /// The km to each station reached, by station id.
     pub fn dist(&self) -> impl Iterator<Item = (u32, f64)> + '_ {
         self.best_at_station.iter().map(|(&v, &(d, _))| (v, d))
     }
 
     /// The (stations, routes) of the shortest run to `target`, if it is a simple run from the start.
     pub fn path_to(&self, target: u32) -> Option<(Vec<u32>, Vec<u32>)> {
-        let &(_, end_key) = self.best_at_station.get(&target)?;
+        let &(_, end) = self.best_at_station.get(&target)?;
         let mut stations: Vec<u32> = Vec::new();
         let mut routes: Vec<u32> = Vec::new();
-        let mut k = Some(end_key);
-        while let Some(kk) = k.filter(|_| stations.len() < 10_000) {
-            let Some(node) = self.states.get(&kk) else { break };
-            stations.push(kk.0);
-            if kk.1 >= 0 {
-                routes.push(kk.1 as u32);
+        let mut k = Some(end);
+        while let Some(i) = k.filter(|_| stations.len() < 10_000) {
+            let node = self.nodes[i];
+            stations.push(node.key.0);
+            if node.key.1 >= 0 {
+                routes.push(node.key.1 as u32);
             }
-            k = node.prev_key;
+            k = node.prev;
         }
         stations.reverse();
         routes.reverse();
@@ -128,8 +138,8 @@ pub fn with_service_levels(
     state: &WorldState,
     passenger: &[RailService],
     rail_routes: &[&Route],
-    ports: &JsSet<u32>,
-    exporters: &JsSet<u32>,
+    ports: &FxHashSet<u32>,
+    exporters: &FxHashSet<u32>,
     params: &RailEraParams,
 ) -> Vec<RailService> {
     let ctx = service_level_context(state, rail_routes, ports);

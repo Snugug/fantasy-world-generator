@@ -8,7 +8,8 @@ use crate::gen::rail::plan_legs::LegQuery;
 use crate::gen::rail::plan_memo::{LegMemoEntry, LegMemoKey, Mask, LEG_MEMO_PER_KEY};
 use crate::gen::rail::report::RailLineKind;
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
-use fmg_js::{JsMap, JsSet};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 /// A line laid by the plan. `uid` names the line (sets of lines hold uids).
@@ -20,7 +21,7 @@ pub struct LinePath {
     pub trunk: bool,
     pub land: i32,
     pub seat: Option<u32>,
-    pub origin_ends: Option<String>,
+    pub origin_ends: Option<(u32, u32)>,
 }
 
 /// The way a line's track leaves a station it crosses, toward neighbouring station cell `far`.
@@ -33,8 +34,10 @@ pub struct CrossingTangent {
 /// What `route_line` may be told: other goals for its end, calls it must keep, places to keep clear of.
 #[derive(Default, Clone, Copy)]
 pub struct RouteLineOpts<'o> {
-    pub end_goals: Option<&'o JsMap<u32, f64>>,
-    pub fixed: Option<&'o JsSet<u32>>,
+    /// Other goal cells for the line's end (each once), with an extra cost for ending there.
+    pub end_goals: Option<&'o [(u32, f64)]>,
+    /// Calls that may not be dropped.
+    pub fixed: Option<&'o [u32]>,
     pub clear: Option<&'o [u32]>,
 }
 
@@ -49,7 +52,7 @@ pub struct RouteLineResult {
 #[derive(Default)]
 pub struct PlanRouteLine {
     /// Stations a line crosses across their axis: the way its track to each neighbouring station (by cell) leaves.
-    pub crossing_tangent: JsMap<u32, Vec<CrossingTangent>>,
+    pub crossing_tangent: FxHashMap<u32, Vec<CrossingTangent>>,
     pub line_paths: Vec<LinePath>,
     pub(crate) next_uid: u32,
     pub(crate) forbid_scratch: Vec<u8>,
@@ -57,7 +60,7 @@ pub struct PlanRouteLine {
 
 impl<'a> Plan<'a> {
     /// Adds a line to the lines routed; its uid.
-    pub fn push_line_path(&mut self, path: Vec<u32>, kind: RailLineKind, trunk: bool, land: i32, seat: Option<u32>, origin_ends: Option<String>) -> u32 {
+    pub fn push_line_path(&mut self, path: Vec<u32>, kind: RailLineKind, trunk: bool, land: i32, seat: Option<u32>, origin_ends: Option<(u32, u32)>) -> u32 {
         let uid = self.route_line.next_uid;
         self.route_line.next_uid += 1;
         self.route_line.line_paths.push(LinePath { uid, path, kind, trunk, land, seat, origin_ends });
@@ -103,7 +106,7 @@ impl<'a> Plan<'a> {
     /// A line through `stops_in` leg by leg as one alignment; where it fails while villages are
     /// passed as a last resort, tried again passing each village it had to keep clear of.
     pub fn route_line(&mut self, stops_in: &[&'a Settlement], band: Option<Mask>, opts: &RouteLineOpts<'_>) -> RouteLineResult {
-        let base: Option<JsSet<u32>> =
+        let base: Option<BTreeSet<u32>> =
             if self.legs.villages_passed_as_last_resort && !self.legs.villages_to_pass.is_empty() { Some(self.legs.villages_to_pass.clone()) } else { None };
         let (first, cleared) = self.route_line_once(stops_in, band.clone(), opts, base.as_ref());
         if first.path.is_some() || !self.legs.villages_passed_as_last_resort {
@@ -128,7 +131,7 @@ impl<'a> Plan<'a> {
     }
 
     /// Forbids the cells near each place `cleared`, and the cells of the places passed by.
-    pub(super) fn keep_clear(&mut self, forbid: &mut [u8], cleared: &JsSet<u32>, pass_by: Option<&JsSet<u32>>) {
+    pub(super) fn keep_clear(&mut self, forbid: &mut [u8], cleared: &FxHashSet<u32>, pass_by: Option<&BTreeSet<u32>>) {
         for &id in cleared {
             let s = self.world.settlement_by_id[&id];
             for &c in self.clearance_of(s) {

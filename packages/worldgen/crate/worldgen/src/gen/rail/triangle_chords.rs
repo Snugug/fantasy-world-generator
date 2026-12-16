@@ -143,10 +143,10 @@ impl Triangles<'_> {
         let s = self.by_id[&station];
         let r_km = self.state.meta.planet_radius_meters / 1000.0;
         let frame = Frame { s, by_id: &self.by_id, cos: f64::cos((s.lat * PI) / 180.0), r_km, origin: legs[0].ll[0] };
-        let mut order = [(0, 1), (0, 2), (1, 2)];
         let off_square = |(i, j): (usize, usize)| (frame.meet_at(&legs[i], &legs[j]) - 90.0).abs();
-        order.sort_by(|&p, &q| crate::ord(off_square(p) - off_square(q)).then_with(|| p.cmp(&q)));
-        for (i, j) in order {
+        let mut order = [(0, 1), (0, 2), (1, 2)].map(|p| (off_square(p), p));
+        order.sort_unstable_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
+        for (_, (i, j)) in order {
             let (a, b) = (&legs[i], &legs[j]);
             if a.far == b.far || self.joined.contains(&pair(a.far, b.far)) || !self.worth_chord(&frame, legs, i, j) {
                 continue;

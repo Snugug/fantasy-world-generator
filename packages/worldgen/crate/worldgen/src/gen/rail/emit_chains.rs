@@ -4,8 +4,6 @@ use super::dry_land::edge_key;
 use super::emit::Emit;
 use crate::core::geo::{haversine_meters, mercator_normalized_to_lon_lat};
 use crate::math::{clamp_acos, dot, unit_or_x_axis};
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
 
@@ -46,6 +44,7 @@ impl Emit<'_, '_> {
         // Every track at a station leaves along the station's axis, so tracks that continue each other
         // share a tangent there.
         let mut side_by_start: FxHashMap<(u32, u32), i32> = FxHashMap::default();
+        // Each station's sides are its own: the order the stations are read in does not matter.
         for (station, legs) in self.legs_out(&chains) {
             for (first, side) in self.sides_at(station, &legs) {
                 side_by_start.insert((station, first), side);
@@ -102,7 +101,8 @@ impl Emit<'_, '_> {
         let (graph, sbc) = (self.args.rail_graph, self.args.settlement_by_cell);
         let is_junction = |c: &u32| sbc(*c).is_none() && graph.node_neighbors.get(c).map_or(0, |s| s.len()) >= 3;
         let mut stretches: Vec<&[u32]> = self.args.station_stretches.to_vec();
-        stretches.sort_by_key(|a| (a[0], a[a.len() - 1]));
+        // One stretch between two stations: its end cells tell it apart.
+        stretches.sort_unstable_by_key(|a| (a[0], a[a.len() - 1]));
         for cells in stretches {
             if cells.len() >= 3 && cells[1..cells.len() - 1].iter().any(is_junction) {
                 chains.push(Chain { u: cells[0], v: cells[cells.len() - 1], cells: cells.to_vec() });
@@ -111,8 +111,8 @@ impl Emit<'_, '_> {
     }
 
     /// The tracks out of each station with an axis: the way each heads, read some way out.
-    fn legs_out(&self, chains: &[Chain]) -> JsMap<u32, Vec<Leg>> {
-        let mut legs_out: JsMap<u32, Vec<Leg>> = js_map();
+    fn legs_out(&self, chains: &[Chain]) -> FxHashMap<u32, Vec<Leg>> {
+        let mut legs_out: FxHashMap<u32, Vec<Leg>> = FxHashMap::default();
         let graph = self.args.rail_graph;
         for ch in chains.iter().filter(|ch| ch.cells.len() >= 2) {
             let n = ch.cells.len();
@@ -148,10 +148,10 @@ impl Emit<'_, '_> {
     /// heading nearly across the axis (within 30° of square to it) leaves by the end opposite the track
     /// it lines up with best, so the line the map shows straightest is straight on the track (owner,
     /// 2026-11-19: Quang–Xuzhou–Changzi; Pinsk–Ugano–Grod; Pakanaskia–Okintelle–Thal).
-    fn sides_at(&mut self, station: u32, legs: &[Leg]) -> JsMap<u32, i32> {
+    fn sides_at(&mut self, station: u32, legs: &[Leg]) -> FxHashMap<u32, i32> {
         let axis = self.args.rail_graph.station_axis[&station];
         let own_side = |d: [f64; 2]| if dot(d, axis) >= 0.0 { 1 } else { -1 };
-        let mut side: JsMap<u32, i32> = js_map();
+        let mut side: FxHashMap<u32, i32> = FxHashMap::default();
         for l in legs.iter().filter(|l| dot(l.d, axis).abs() >= ACROSS) {
             side.insert(l.first, own_side(l.d));
         }
@@ -183,11 +183,10 @@ impl Emit<'_, '_> {
     /// trains continue on (spec 2026-11-20, junction rule).
     fn partner_leg(&mut self, station: u32, legs: &[Leg], li: usize) -> Option<usize> {
         let l = legs[li];
-        let mut ranked: Vec<(usize, f64)> =
+        let turns: Vec<(usize, f64)> =
             legs.iter().enumerate().filter(|&(oi, _)| oi != li).map(|(oi, o)| (oi, clamp_acos(-dot(l.d, o.d)))).collect();
-        ranked.sort_by(|x, y| crate::ord(x.1 - y.1).then(legs[x.0].first.cmp(&legs[y.0].first)));
-        let &(best, best_turn) = ranked.first()?;
-        let close: Vec<u32> = ranked.iter().filter(|x| x.1 - best_turn < (20.0 * PI) / 180.0).map(|x| legs[x.0].first).collect();
+        let &(best, best_turn) = turns.iter().min_by(|x, y| x.1.total_cmp(&y.1).then(legs[x.0].first.cmp(&legs[y.0].first)))?;
+        let close: Vec<u32> = turns.iter().filter(|x| x.1 - best_turn < (20.0 * PI) / 180.0).map(|x| legs[x.0].first).collect();
         if close.len() > 1 {
             if let Some(cont) = (self.args.continuing_first)(station, l.first, &close) {
                 if let Some(oi) = legs.iter().position(|o| o.first == cont) {

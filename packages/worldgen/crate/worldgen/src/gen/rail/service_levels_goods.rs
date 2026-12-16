@@ -7,7 +7,7 @@ use super::services_rules::{JUNCTION_RUN_ON_MAX_TURN_DEG, THROUGH_RUNNING_MAX_TU
 use crate::core::rail_stations::rail_era_params::RailEraParams;
 use crate::core::{RailService, RailServiceKind, RailServicePattern, RailShortWorking, Route, RouteMedium, Settlement};
 use crate::gen::bulk_exporters::BULK_EXPORT_GOODS;
-use fmg_js::{JsObject, JsSet};
+use fmg_js::JsObject;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 
@@ -197,7 +197,7 @@ fn bulk_spare(s: &Settlement) -> f64 {
 pub fn derive_goods_services(
     passenger: &[RailService],
     rail_routes: &[&Route],
-    exporters: &JsSet<u32>,
+    exporters: &FxHashSet<u32>,
     params: &RailEraParams,
     ctx: &ServiceLevelContext,
 ) -> Vec<RailService> {
@@ -241,9 +241,7 @@ fn market_for(e: u32, from: &Settlement, sbr: &ShortestByRail, params: &RailEraP
     let mut market = None;
     let mut ports = false;
     let mut best = f64::NEG_INFINITY;
-    let mut dist: Vec<(u32, f64)> = sbr.dist().collect();
-    dist.sort_by_key(|x| x.0);
-    for (v, d) in dist.into_iter().filter(|x| x.0 != e) {
+    for (v, d) in sbr.dist().filter(|x| x.0 != e) {
         if ctx.ports.contains(&v) {
             if !ports || -d > best {
                 ports = true;

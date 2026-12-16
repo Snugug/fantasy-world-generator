@@ -37,11 +37,9 @@ pub struct LegMemoKey {
 impl LegMemoKey {
     /// The key of `q` asked at `start_cos`, with or without junctions.
     pub fn new(q: &LegQuery<'_>, start_cos: f64, junctions_allowed: bool) -> Self {
-        let goals = if q.goals.len() == 1 {
-            let (&c, &e) = q.goals.iter().next().unwrap();
-            GoalsKey::One(c, key_bits(e))
-        } else {
-            GoalsKey::Many(q.goals.iter().map(|(&c, &e)| (c, key_bits(e))).collect())
+        let goals = match q.goals {
+            &[(c, e)] => GoalsKey::One(c, key_bits(e)),
+            many => GoalsKey::Many(many.iter().map(|&(c, e)| (c, key_bits(e))).collect()),
         };
         LegMemoKey {
             from: q.from,

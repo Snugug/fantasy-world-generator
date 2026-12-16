@@ -10,7 +10,7 @@ use crate::core::{
     RailStretchCapacity, Settlement, StationCall, NO_GOODS_TONNES_PER_DAY, VICTORIAN_RAIL_PARAMS,
 };
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::JsSet;
+use rustc_hash::FxHashSet;
 
 /// -1, 0 or 1 by the sign of `x` (0 for zero and NaN).
 fn sign(x: f64) -> f64 {
@@ -126,7 +126,7 @@ pub struct StationLayoutInput<'a> {
     /// Capacity of a stretch of track by route id (rail-capacity.ts).
     pub stretch_capacity: Option<&'a dyn Fn(u32) -> Option<&'a RailStretchCapacity>>,
     /// Passenger services whose trains are main-line trains.
-    pub main_line_service_ids: Option<&'a JsSet<u32>>,
+    pub main_line_service_ids: Option<&'a FxHashSet<u32>>,
     /// The town's administrative tier.
     pub tier: Option<AdministrativeTier>,
     pub params: Option<&'a RailEraParams>,
@@ -153,6 +153,34 @@ pub fn end_of(bearing_rad: f64, axis_rad: f64) -> StationEnd {
     }
 }
 
+/// The ends of the station trains over the `adjacent` stretches use, A before B: those their
+/// approaches leave by, else A (and B too where a through station has a stretch each side).
+fn ends_used(approaches: &[StationApproach], adjacent: &[u32], axis_rad: f64, terminus: bool) -> Vec<StationEnd> {
+    let (mut has_a, mut has_b) = (false, false);
+    for ap in approaches.iter().filter(|ap| adjacent.contains(&ap.route_id)) {
+        match if terminus { StationEnd::A } else { end_of(ap.bearing_rad, axis_rad) } {
+            StationEnd::A => has_a = true,
+            StationEnd::B => has_b = true,
+        }
+    }
+    if !has_a && !has_b {
+        has_a = true;
+        has_b = adjacent.len() == 2 && !terminus;
+    }
+    [(has_a, StationEnd::A), (has_b, StationEnd::B)].into_iter().filter(|e| e.0).map(|e| e.1).collect()
+}
+
+/// The fewest trains a day a service of `kind` runs, over `ends` ends of the station (two: a main line).
+fn least_trains(params: &RailEraParams, kind: RailServiceKind, ends: usize) -> f64 {
+    if kind == RailServiceKind::Goods {
+        params.min_goods_trains
+    } else if ends == 2 {
+        params.min_passenger_trains_main
+    } else {
+        params.min_passenger_trains_branch
+    }
+}
+
 /// The station's calls from the world's services (see the TS doc comment).
 #[allow(clippy::too_many_arguments)]
 pub fn station_calls(
@@ -164,7 +192,7 @@ pub fn station_calls(
     terminus: bool,
     goods_tonnes_per_day: f64,
     params: &RailEraParams,
-    main_line_service_ids: Option<&JsSet<u32>>,
+    main_line_service_ids: Option<&FxHashSet<u32>>,
 ) -> Vec<StationCall> {
     let mut calls: Vec<StationCall> = Vec::new();
     let handles_goods = goods_tonnes_per_day > NO_GOODS_TONNES_PER_DAY;
@@ -181,53 +209,16 @@ pub fn station_calls(
             None => return,
         };
         // The stretches on either side of this station: routeIds[i - 1] before it, routeIds[i] after.
-        let mut adjacent: Vec<u32> = Vec::with_capacity(2);
-        if i > 0 {
-            if let Some(&r) = route_ids.get(i - 1) {
-                adjacent.push(r);
-            }
-        }
-        if i + 1 < along.len() {
-            if let Some(&r) = route_ids.get(i) {
-                adjacent.push(r);
-            }
-        }
-        let mut has_a = false;
-        let mut has_b = false;
-        for ap in approaches {
-            if adjacent.contains(&ap.route_id) {
-                match if terminus { StationEnd::A } else { end_of(ap.bearing_rad, axis_rad) } {
-                    StationEnd::A => has_a = true,
-                    StationEnd::B => has_b = true,
-                }
-            }
-        }
-        if !has_a && !has_b {
-            has_a = true;
-            if adjacent.len() == 2 && !terminus {
-                has_b = true;
-            }
-        }
-        // `[...ends].sort()`.
-        let mut list: Vec<StationEnd> = Vec::with_capacity(2);
-        if has_a {
-            list.push(StationEnd::A);
-        }
-        if has_b {
-            list.push(StationEnd::B);
-        }
+        let before = if i > 0 { route_ids.get(i - 1) } else { None };
+        let after = if i + 1 < along.len() { route_ids.get(i) } else { None };
+        let adjacent: Vec<u32> = before.into_iter().chain(after).copied().collect();
+        let list = ends_used(approaches, &adjacent, axis_rad, terminus);
         let mut trains = trains_per_day;
         if !(trains > 0.0) {
             if !fallback_when_zero {
                 return;
             }
-            trains = if kind == RailServiceKind::Goods {
-                params.min_goods_trains
-            } else if list.len() == 2 {
-                params.min_passenger_trains_main
-            } else {
-                params.min_passenger_trains_branch
-            };
+            trains = least_trains(params, kind, list.len());
         }
         calls.push(StationCall {
             service_id,

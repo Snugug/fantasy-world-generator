@@ -8,8 +8,7 @@ use super::rules::STATION_START_COS_TIERS;
 use crate::math::dot;
 use crate::core::WorldState;
 use crate::gen::terrain_ground::TerrainGround;
-use fmg_js::{JsMap, JsSet};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 pub use super::graph_nodes::{NodeNbs, RailSegmentMerc, RingCache};
@@ -35,16 +34,14 @@ pub struct PlanarRailGraphState<'a> {
     pub station_ring: Vec<u8>,
     pub(crate) ring_spread: Vec<u8>,
     pub node_neighbors: NodeNbs,
-    /// Axis of a station with two or more tracks.
-    pub station_axis: JsMap<u32, [f64; 2]>,
-    /// The way a seed station without track yet should lie to serve its destinations.
-    pub planned_axis: JsMap<u32, [f64; 2]>,
-    /// Tangent a pinned route's geometry has at a station; it is that station's axis.
-    pub pinned_tangent: JsMap<u32, [f64; 2]>,
+    /// Axis of a station with two or more tracks, by its cell.
+    pub station_axis: FxHashMap<u32, [f64; 2]>,
+    /// Tangent a pinned route's geometry has at a station (by its cell); it is that station's axis.
+    pub pinned_tangent: FxHashMap<u32, [f64; 2]>,
     /// Cosine of the most new track may turn from the station track it carries on from.
     pub start_cos: f64,
-    /// Capitals laid out as head-on termini.
-    pub head_on: JsSet<u32>,
+    /// Capitals laid out as head-on termini (their cells).
+    pub head_on: FxHashSet<u32>,
     pub(crate) seg_buckets: Vec<Vec<BucketSeg>>,
     pub(crate) seg_seen_tick: Vec<u32>,
     pub(crate) check_tick: u32,
@@ -85,11 +82,10 @@ impl<'a> PlanarRailGraphState<'a> {
             station_ring: vec![0; n],
             ring_spread: vec![0; n],
             node_neighbors: NodeNbs::with_cells(n),
-            station_axis: JsMap::default(),
-            planned_axis: JsMap::default(),
-            pinned_tangent: JsMap::default(),
+            station_axis: FxHashMap::default(),
+            pinned_tangent: FxHashMap::default(),
             start_cos: STATION_START_COS_TIERS[0],
-            head_on: JsSet::default(),
+            head_on: FxHashSet::default(),
             seg_buckets: vec![Vec::new(); RAIL_GRID_SIZE * RAIL_GRID_SIZE],
             seg_seen_tick: vec![0; 256],
             check_tick: 0,
@@ -114,7 +110,6 @@ impl<'a> PlanarRailGraphState<'a> {
         self.ring_spread.fill(0);
         self.node_neighbors.clear();
         self.station_axis.clear();
-        self.planned_axis.clear();
         self.pinned_tangent.clear();
         self.start_cos = STATION_START_COS_TIERS[0];
         self.head_on.clear();

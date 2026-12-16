@@ -5,6 +5,7 @@ use super::drawn_steps::twin_half_edge;
 use super::generate_args::GenerateRailArgs;
 use super::lay_layers::LaidGround;
 use super::plan::{plan_engineered_rail_routes, RailReports};
+use super::plan_args::RailPlanArgs;
 use super::plan_memo::{PairProfiles, RailPlanMemo};
 use super::report::BarredLine;
 use super::rules::{SpurStep, DENSITY_KM, DENSITY_LIMIT, RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};
@@ -14,10 +15,10 @@ use crate::gen::rail_drawn_journeys::{
     create_drawn_readings, drawn_bad_ends, drawn_capitals_apart, drawn_crowded, drawn_far_round_pairs, drawn_stop_short_ends, DrawnReadings,
     FarRoundLimits,
 };
+use crate::gen::rail::drawn_readings::DrawnFaults;
 use crate::gen::road_graph::compute_dry_land_components;
-use fmg_js::collections::{js_map, js_set};
-use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeSet;
 
 /// A way a seat's second-pass line (or a moved branch) is barred from being laid again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -33,21 +34,21 @@ pub enum LateBan {
 /// The re-plans' shared state.
 pub struct ReplanState<'a> {
     pub land_of: Vec<i32>,
-    pub exporters: JsSet<u32>,
-    /// Bordering polities by landmass, `p:q:land` with p < q.
-    pub borders: JsSet<String>,
-    pub barred: JsSet<u32>,
+    pub exporters: FxHashSet<u32>,
+    /// Bordering polities by landmass, `(p, q, land)` with p < q.
+    pub borders: BTreeSet<(u32, u32, i32)>,
+    pub barred: FxHashSet<u32>,
     pub pair_profiles: PairProfiles,
-    pub exempt: JsSet<u32>,
-    /// Settlement id -> the first steps of its dropped spurs (keys iterated in insertion order).
-    pub steps_of: JsMap<u32, Vec<u32>>,
-    pub no_home_seats: JsSet<u32>,
-    pub seats_first: JsSet<u32>,
+    pub exempt: FxHashSet<u32>,
+    /// Settlement id -> the first steps of its dropped spurs.
+    pub steps_of: FxHashMap<u32, Vec<u32>>,
+    pub no_home_seats: FxHashSet<u32>,
+    pub seats_first: FxHashSet<u32>,
     pub late_banned: FxHashSet<LateBan>,
     /// `(end, station)`: ends run on to a station they stopped short of, in a second try.
-    pub run_on_first: JsSet<(u32, u32)>,
+    pub run_on_first: BTreeSet<(u32, u32)>,
     /// Ends `(a, b)` (a < b) of main or bulk lines not laid again.
-    pub crowding_lines: JsSet<(u32, u32)>,
+    pub crowding_lines: FxHashSet<(u32, u32)>,
     /// The spurs the last plan dropped.
     pub spur_steps: Vec<SpurStep>,
     pub memo: RailPlanMemo<'a>,
@@ -60,7 +61,7 @@ pub struct ReplanState<'a> {
     /// Every line barred between plans, with its check and faults: put on the last plan's report.
     pub barred_log: Vec<BarredLine>,
     pub by_id: FxHashMap<u32, &'a Settlement>,
-    pub ports: JsSet<u32>,
+    pub ports: FxHashSet<u32>,
     pub far_limits: FarRoundLimits,
     pub seat_home_rounds: FxHashMap<u32, u32>,
     pub seat_rounds: u32,
@@ -81,11 +82,11 @@ pub struct Replan<'a> {
     pub reports: RailReports,
 }
 
-/// Bordering polities by landmass, `p:q:land` with p < q.
-fn bordering_by_land(state: &WorldState, land_of: &[i32]) -> JsSet<String> {
+/// Bordering polities by landmass, `(p, q, land)` with p < q.
+fn bordering_by_land(state: &WorldState, land_of: &[i32]) -> BTreeSet<(u32, u32, i32)> {
     let mesh = &state.mesh;
     let polity = &state.cells.polity_id;
-    let mut borders: JsSet<String> = js_set();
+    let mut borders = BTreeSet::new();
     for u in 0..mesh.cell_count as usize {
         let pu = polity[u];
         if pu == 0 || land_of[u] < 0 {
@@ -94,7 +95,7 @@ fn bordering_by_land(state: &WorldState, land_of: &[i32]) -> JsSet<String> {
         for k in mesh.cell_neighbor_offsets[u]..mesh.cell_neighbor_offsets[u + 1] {
             let v = mesh.cell_neighbor_ids[k as usize] as usize;
             if polity[v] > pu && land_of[v] == land_of[u] {
-                borders.insert(format!("{}:{}:{}", pu, polity[v], land_of[u]));
+                borders.insert((pu as u32, polity[v] as u32, land_of[u]));
             }
         }
     }
@@ -117,7 +118,7 @@ pub fn replan_state<'a>(args: &GenerateRailArgs<'a>) -> ReplanState<'a> {
     let mut memo = RailPlanMemo::default();
     memo.services_on_ask = Some(true);
     let by_id: FxHashMap<u32, &'a Settlement> = args.ordered_settlements.iter().map(|&x| (x.id, x)).collect();
-    let ports: JsSet<u32> = args
+    let ports: FxHashSet<u32> = args
         .base_routes
         .iter()
         .filter(|r| r.medium == RouteMedium::Sea || r.medium == RouteMedium::River)
@@ -135,15 +136,15 @@ pub fn replan_state<'a>(args: &GenerateRailArgs<'a>) -> ReplanState<'a> {
         land_of,
         exporters,
         borders,
-        barred: js_set(),
+        barred: FxHashSet::default(),
         pair_profiles: PairProfiles::default(),
-        exempt: js_set(),
-        steps_of: js_map(),
-        no_home_seats: js_set(),
-        seats_first: js_set(),
+        exempt: FxHashSet::default(),
+        steps_of: FxHashMap::default(),
+        no_home_seats: FxHashSet::default(),
+        seats_first: FxHashSet::default(),
         late_banned: FxHashSet::default(),
-        run_on_first: js_set(),
-        crowding_lines: js_set(),
+        run_on_first: BTreeSet::new(),
+        crowding_lines: FxHashSet::default(),
         spur_steps: Vec::new(),
         memo,
         laid_ground: LaidGround::default(),
@@ -165,27 +166,27 @@ pub fn replan_state<'a>(args: &GenerateRailArgs<'a>) -> ReplanState<'a> {
 
 impl ReplanState<'_> {
     /// Pairs of places the drawn track `all` makes far round.
-    pub fn far_round(&mut self, state: &WorldState, all: &[&Route]) -> JsSet<String> {
+    pub fn far_round(&mut self, state: &WorldState, all: &[&Route]) -> DrawnFaults {
         drawn_far_round_pairs(state, all, &self.ports, &self.far_limits, Some(&mut self.drawn))
     }
 
-    /// Line ends of `all` that stop short of a station (`end>station`), read within `cone_deg`.
-    pub fn stop_short(&mut self, state: &WorldState, all: &[&Route], cone_deg: f64) -> JsSet<String> {
+    /// Line ends of `all` that stop short of a station, read within `cone_deg`.
+    pub fn stop_short(&mut self, state: &WorldState, all: &[&Route], cone_deg: f64) -> DrawnFaults {
         drawn_stop_short_ends(state, all, RAIL_PLAN_RULES.far_km, RAIL_PLAN_RULES.far_detour, cone_deg, Some(&mut self.drawn))
     }
 
     /// Stations `all` crowds, `skip`ping the routes not held to the limit.
-    pub fn crowded(&mut self, state: &WorldState, all: &[&Route], skip: impl Fn(&Route) -> bool) -> JsSet<String> {
+    pub fn crowded(&mut self, state: &WorldState, all: &[&Route], skip: impl Fn(&Route) -> bool) -> DrawnFaults {
         drawn_crowded(state, all, DENSITY_KM, DENSITY_LIMIT, skip, Some(&mut self.drawn))
     }
 
     /// Line ends of `all` where none may end (`bulk`: the bulk lines' end stations).
-    pub fn bad_ends(&self, state: &WorldState, all: &[&Route], bulk: &JsSet<u32>) -> JsSet<String> {
+    pub fn bad_ends(&self, state: &WorldState, all: &[&Route], bulk: &FxHashSet<u32>) -> DrawnFaults {
         drawn_bad_ends(state, all, &self.ports, &self.exporters, bulk)
     }
 
     /// Bordering capitals `all` leaves apart.
-    pub fn capitals_apart(&self, state: &WorldState, all: &[&Route]) -> JsSet<String> {
+    pub fn capitals_apart(&self, state: &WorldState, all: &[&Route]) -> DrawnFaults {
         drawn_capitals_apart(state, all, &self.borders, &self.land_of)
     }
 }
@@ -193,32 +194,55 @@ impl ReplanState<'_> {
 impl<'a> Replan<'a> {
     /// One plan with what is barred so far.
     pub fn plan(&mut self) -> Vec<Route> {
-        let a = &self.args;
+        self.state.spur_steps = Vec::new();
+        let args = self.plan_args();
+        let (emitted, args) = plan_engineered_rail_routes(args, &mut self.reports);
+        self.take_back(args);
+        emitted
+    }
+
+    /// The plan's arguments: the world's, and what the plans carry between them (moved in).
+    fn plan_args(&mut self) -> RailPlanArgs<'a> {
+        use std::mem::take;
+        let (a, st) = (&self.args, &mut self.state);
+        RailPlanArgs {
+            state: a.state,
+            ordered_settlements: a.ordered_settlements,
+            river_threshold: a.river_threshold,
+            start_route_id: a.start_route_id,
+            existing_pinned_rail_routes: a.existing_pinned_rail_routes,
+            water_port_ids: a.water_port_ids,
+            base_routes: a.base_routes,
+            tech: a.tech,
+            barred: take(&mut st.barred),
+            spur_steps: take(&mut st.spur_steps),
+            spur_exempt: take(&mut st.exempt),
+            pair_profiles: take(&mut st.pair_profiles),
+            no_home_seats: take(&mut st.no_home_seats),
+            seats_first: take(&mut st.seats_first),
+            late_banned: take(&mut st.late_banned),
+            run_on_first: take(&mut st.run_on_first),
+            crowding_lines: take(&mut st.crowding_lines),
+            memo: take(&mut st.memo),
+            ground: a.ground,
+            laid_ground: take(&mut st.laid_ground),
+        }
+    }
+
+    /// What the plan carried between plans, moved back changed.
+    fn take_back(&mut self, args: RailPlanArgs<'a>) {
         let st = &mut self.state;
-        st.spur_steps = Vec::new();
-        plan_engineered_rail_routes(
-            a.state,
-            a.ordered_settlements,
-            a.river_threshold,
-            a.start_route_id,
-            a.existing_pinned_rail_routes,
-            a.water_port_ids,
-            a.base_routes,
-            a.tech,
-            &mut st.barred,
-            &mut st.spur_steps,
-            &mut st.exempt,
-            &mut st.pair_profiles,
-            &mut st.no_home_seats,
-            &mut st.seats_first,
-            &mut st.late_banned,
-            &mut st.run_on_first,
-            &mut st.crowding_lines,
-            &mut st.memo,
-            &mut self.reports,
-            a.ground,
-            &mut st.laid_ground,
-        )
+        st.barred = args.barred;
+        st.spur_steps = args.spur_steps;
+        st.exempt = args.spur_exempt;
+        st.pair_profiles = args.pair_profiles;
+        st.no_home_seats = args.no_home_seats;
+        st.seats_first = args.seats_first;
+        st.late_banned = args.late_banned;
+        st.run_on_first = args.run_on_first;
+        st.crowding_lines = args.crowding_lines;
+        st.memo = args.memo;
+        st.laid_ground = args.laid_ground;
     }
 
     /// The settlements at either end of a rail route (pinned or in `routes`).
@@ -233,7 +257,7 @@ impl<'a> Replan<'a> {
             if on {
                 self.state.barred.insert(x);
             } else {
-                self.state.barred.shift_remove(&x);
+                self.state.barred.remove(&x);
             }
         }
     }

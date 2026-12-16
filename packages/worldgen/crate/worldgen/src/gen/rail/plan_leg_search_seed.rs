@@ -27,7 +27,7 @@ impl LegSearch<'_, '_> {
         };
         let best = match self.single_goal {
             Some((glon, glat)) => sq(glon, glat),
-            None => self.goal_cells.iter().fold(f64::INFINITY, |b, &g| {
+            None => self.q.goals.iter().fold(f64::INFINITY, |b, &(g, _)| {
                 let d = sq(mesh.cell_lon[g as usize] as f64, mesh.cell_lat[g as usize] as f64);
                 if d < b {
                     d
@@ -116,7 +116,7 @@ impl LegSearch<'_, '_> {
         let state = self.state;
         let mesh = &state.mesh;
         let (gen, legs) = (self.gen, &mut *self.legs);
-        for c0 in std::iter::once(self.q.from).chain(self.goal_cells.iter().copied()) {
+        for c0 in std::iter::once(self.q.from).chain(self.q.goals.iter().map(|&(g, _)| g)) {
             legs.bfs_a.clear();
             legs.bfs_a.push(c0);
             legs.scratch.end_zone_stamp[c0 as usize] = gen;
@@ -233,7 +233,7 @@ impl LegSearch<'_, '_> {
     /// Junctions on the track into each goal the search may end at, priced for the track run on to the goal.
     fn seed_junction_goals(&mut self) {
         let q = self.q;
-        for (&goal, &goal_extra) in q.goals.iter() {
+        for &(goal, goal_extra) in q.goals {
             for t in self.tracks_at(goal) {
                 if !self.through_onto(goal, t) {
                     continue;
