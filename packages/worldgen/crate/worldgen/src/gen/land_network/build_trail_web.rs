@@ -232,7 +232,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
     let mut nodes_by_comp: JsMap<i32, Vec<&Settlement>> = JsMap::default();
     let mut node_cells: FxHashSet<usize> = FxHashSet::default();
     let mut sorted: Vec<&Settlement> = settlements.iter().collect();
-    sorted.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
+    sorted.sort_by_key(|a| a.id);
     for s in sorted {
         let comp = land_comp[s.cell_id as usize];
         if comp < 0 || node_cells.contains(&(s.cell_id as usize)) {
@@ -243,7 +243,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
     }
 
     let mut comps: Vec<i32> = nodes_by_comp.keys().copied().collect();
-    comps.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+    comps.sort_unstable();
     for comp in comps {
         let nodes = &nodes_by_comp[&comp];
         if nodes.len() < 2 {

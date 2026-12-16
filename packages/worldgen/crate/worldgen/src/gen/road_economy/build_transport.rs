@@ -241,7 +241,7 @@ impl Neighbours<'_> {
             .or_insert_with(|| {
                 let mut list: Vec<usize> =
                     road_graph.node_neighbors.get(&c).map(|s| s.iter().copied().collect()).unwrap_or_default();
-                list.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+                list.sort_unstable();
                 Rc::new(list)
             })
             .clone()
@@ -266,7 +266,7 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
     let mut node_of_settlement: JsMap<u32, usize> = js_map();
     let mut settlement_cells: FxHashSet<usize> = FxHashSet::default();
     let mut sorted: Vec<&Settlement> = state.settlements.iter().collect();
-    sorted.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
+    sorted.sort_by_key(|a| a.id);
     for s in sorted {
         let n = node_at(&mut node_of_cell, &mut node_count, s.cell_id as usize);
         node_of_settlement.insert(s.id, n);
@@ -290,7 +290,7 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
     let mut edges: Vec<TransportEdge> = Vec::new();
     let mut edge_of_mesh_edge: FxHashMap<RoadEdgeKey, usize> = FxHashMap::default();
     let mut cells: Vec<usize> = road_graph.nodes.iter().copied().collect();
-    cells.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+    cells.sort_unstable();
     for c in cells {
         if !nbs.is_node_cell(c) {
             continue;

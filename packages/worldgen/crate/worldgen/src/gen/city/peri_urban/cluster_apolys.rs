@@ -66,7 +66,7 @@ impl PeriUrbanBelt<'_, '_> {
                     }
                 }
             }
-            candidates.sort_by(|&a, &b| crate::ord(b.1 - a.1));
+            candidates.sort_by(|&a, &b| b.1.total_cmp(&a.1));
             let mut k = 0;
             while k < candidates.len() && count < max_cells {
                 let idx = candidates[k].0;

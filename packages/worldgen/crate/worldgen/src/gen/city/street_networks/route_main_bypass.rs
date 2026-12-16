@@ -263,7 +263,7 @@ impl CutLineState<'_, '_> {
                 }
             }
 
-            cands.sort_by(|a, b| crate::ord(a.1 - b.1));
+            cands.sort_by(|a, b| a.1.total_cmp(&b.1));
             for c in &cands {
                 if let Some(b) = &best {
                     if c.1 >= b.score {

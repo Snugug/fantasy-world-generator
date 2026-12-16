@@ -82,7 +82,7 @@ pub fn upgrade_station_feeders(state: &WorldState, routes: &mut [Route], reports
             }
         }
     }
-    steps.sort_by(|&x, &y| crate::ord(x - y));
+    steps.sort_by(f64::total_cmp);
     let perimeter = if !steps.is_empty() { 7.0 * 1.15 * steps[steps.len() >> 1] } else { 0.0 };
     let mut cart_adj: FxHashMap<u32, Vec<CartEdge>> = FxHashMap::default();
     let add_to_cart = |cart_adj: &mut FxHashMap<u32, Vec<CartEdge>>, r: &Route| {

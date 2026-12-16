@@ -47,7 +47,7 @@ pub fn charge_build_cost(by_polity: &mut JsMap<u32, f64>, holder: u32, ends: [u3
             payers.push(p);
         }
     }
-    payers.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
+    payers.sort_unstable();
     if payers.is_empty() {
         add(0, cost);
     } else {
@@ -257,7 +257,7 @@ pub fn through_towns_on_the_way(
     };
 
     let mut towns: Vec<usize> = near.into_iter().collect();
-    towns.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+    towns.sort_unstable();
     for town in towns {
         if p.contains(&town) {
             continue;

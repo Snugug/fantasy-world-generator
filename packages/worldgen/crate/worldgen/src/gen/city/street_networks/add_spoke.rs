@@ -25,7 +25,7 @@ impl StreetNetworkState {
                 outer_ring_r
             } else {
                 let mut samples: Vec<f64> = env.iter().map(|p| crate::math::len2(p[0] - cx, p[1] - cy)).collect();
-                samples.sort_by(|&a, &b| crate::ord(a - b));
+                samples.sort_by(f64::total_cmp);
                 let p25 = samples.get((samples.len() as f64 * 0.25).floor() as usize).copied().unwrap_or(base_radius_m);
                 let min_env = samples.first().copied().unwrap_or(p25);
                 // Stay cleanly inside the unstretched town envelope without ever shrinking below innerRingR

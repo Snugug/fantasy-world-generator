@@ -21,7 +21,7 @@ pub fn layout_station_once(input: &StationLayoutInput) -> StationLayout {
         route_ends.insert_num(ap.route_id as f64, if terminus { StationEnd::A } else { end_of(ap.bearing_rad, axis_rad) });
     }
     let mut freight_tracks = st.branch_tracks.clone();
-    freight_tracks.sort_by(|&p, &q| crate::ord(p as f64 - q as f64));
+    freight_tracks.sort_unstable();
     StationLayout {
         plan: st.plan,
         calls: st.calls,

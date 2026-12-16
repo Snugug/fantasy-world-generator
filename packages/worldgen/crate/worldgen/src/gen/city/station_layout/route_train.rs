@@ -157,7 +157,7 @@ pub fn route_train(
         by_track.entry(n.0).or_default().push(k);
     }
     for ks in by_track.values_mut() {
-        ks.sort_by(|&x, &y| crate::ord(nodes[x].1 - nodes[y].1));
+        ks.sort_by(|&x, &y| nodes[x].1.total_cmp(&nodes[y].1));
     }
     // Joins per node, in the order of `joins` (each join's other node).
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];

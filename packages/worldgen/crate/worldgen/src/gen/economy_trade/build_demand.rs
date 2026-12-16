@@ -22,7 +22,7 @@ pub fn build_demand(
     market_cost: &dyn Fn(u32, u32) -> f64,
 ) -> Vec<DemandPair> {
     let mut sorted: Vec<&EconSettlement<'_>> = settlements.iter().collect();
-    sorted.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
+    sorted.sort_by_key(|a| a.id);
     let mut pairs: Vec<DemandPair> = Vec::new();
     let unordered_key = |a: u32, b: u32| -> (u32, u32) { if a < b { (a, b) } else { (b, a) } };
 
@@ -203,7 +203,7 @@ pub fn assign_traffic(graph: &TransportGraph, pairs: &[DemandPair], paths: &mut 
     }
     // Lowest settlement id wins when several share a node.
     let mut ids: Vec<u32> = graph.node_of_settlement.keys().copied().collect();
-    ids.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+    ids.sort_unstable();
     let mut settlement_at_node: FxHashMap<usize, u32> = FxHashMap::default();
     for id in ids {
         let node = graph.node_of_settlement[&id];

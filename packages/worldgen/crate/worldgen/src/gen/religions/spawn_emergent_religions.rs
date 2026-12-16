@@ -183,7 +183,7 @@ pub fn spawn_emergent_religions(
                 }
             }
         }
-        sorted.sort_by(|a, b| crate::ord(b.1 - a.1));
+        sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
         if sorted.len() < 2 {
             continue;
         }
@@ -199,7 +199,7 @@ pub fn spawn_emergent_religions(
             });
         }
     }
-    crossroads.sort_by(|x, y| crate::ord(y.score - x.score));
+    crossroads.sort_by(|x, y| y.score.total_cmp(&x.score));
 
     let mut syncretic_count = 0;
     for cr in &crossroads {
@@ -330,7 +330,7 @@ pub fn assign_holy_sites(state: &WorldState, religions: &mut [Religion]) {
         if plurality_count < 4.0 {
             continue;
         }
-        candidates.sort_by(|a, b| crate::ord(b.1 - a.1));
+        candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
         let max_sites = f64::min(3.0, (plurality_count / 5.0).floor() + 1.0) as usize;
         r.holy_site_settlement_ids = candidates.iter().take(max_sites).map(|c| c.0).collect();
     }

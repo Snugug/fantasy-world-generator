@@ -176,7 +176,7 @@ pub fn find_upgrade_line(
             end_polity_ids.push(p);
         }
     }
-    end_polity_ids.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
+    end_polity_ids.sort_unstable();
 
     Some(UpgradeLine {
         cells: path,

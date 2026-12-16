@@ -97,7 +97,7 @@ pub(super) fn build_sea_network_routes<'s>(state: &'s WorldState, part: &mut Rou
                     bridge_cands.push((src, dst, best_d));
                 }
             }
-            bridge_cands.sort_by(|x, y| crate::ord(x.2 - y.2));
+            bridge_cands.sort_by(|x, y| x.2.total_cmp(&y.2));
             if bridge_cands.is_empty() {
                 break;
             }
@@ -142,7 +142,7 @@ pub(super) fn build_sea_network_routes<'s>(state: &'s WorldState, part: &mut Rou
             .filter(|b| b.id != a.id)
             .map(|b| (b, haversine_meters(a.lon, a.lat, b.lon, b.lat, meta.planet_radius_meters)))
             .collect();
-        candidates.sort_by(|x, y| crate::ord(x.1 - y.1));
+        candidates.sort_by(|x, y| x.1.total_cmp(&y.1));
 
         let max_port_links = match a.administrative_tier {
             AdministrativeTier::Capital => 4,

@@ -186,7 +186,7 @@ pub fn seed_founding_religions(state: &WorldState, graph: &SettlementGraph, rng:
             .into_iter()
             .filter(|&(i, _)| settlements[i].population >= 2_500.0 && !used_hearths.contains(&settlements[i].id))
             .collect();
-        urban_candidates.sort_by(|a, b| crate::ord(b.1 - a.1));
+        urban_candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
 
         let mut m = 0usize;
         while (m as f64) < to_add_mysteries && m < urban_candidates.len() {

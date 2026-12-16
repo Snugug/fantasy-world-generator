@@ -87,7 +87,7 @@ pub fn settlement_ontologies_register_endpoint(state: &WorldState) -> Settlement
     let top_manufacturers = top_manufacturer_ids(state);
     let mut positive_trades: Vec<f64> =
         state.settlements.iter().map(|st| st.economy.trade_throughput).filter(|&v| v > 0.0).collect();
-    positive_trades.sort_by(|&a, &b| crate::ord(a - b));
+    positive_trades.sort_by(f64::total_cmp);
     let median_trade = if !positive_trades.is_empty() { positive_trades[positive_trades.len() / 2] } else { 0.0 };
     SettlementOntologiesRegisterEndpoint {
         commodity_profiles,

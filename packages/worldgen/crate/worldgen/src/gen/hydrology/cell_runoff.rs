@@ -130,7 +130,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
     for (li, lake) in mb.lake_records.iter().enumerate() {
         drain_order.push(DrainItem::Lake { lake: li, key: lake.min_filled });
     }
-    drain_order.sort_by(|a, b| crate::ord(b.key() - a.key()));
+    drain_order.sort_by(|a, b| b.key().total_cmp(&a.key()));
     let mut lake_inflow = vec![0f64; mb.lake_records.len() + 1];
     let mut lake_trib_inflow = vec![0f64; mb.lake_records.len() + 1];
     for item in &drain_order {
@@ -331,7 +331,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
             sources.push(c);
         }
     }
-    sources.sort_by(|&a, &b| crate::ord(filled[b] - filled[a]));
+    sources.sort_by(|&a, &b| filled[b].total_cmp(&filled[a]));
     let rivers: Vec<River> = state_rivers.iter().filter(|r| r.pinned).cloned().collect();
     let next_river_id = rivers.iter().fold(0.0, |m, r| f64::max(m, r.id as f64)) as u32 + 1;
     HydrologyCellRunoff {

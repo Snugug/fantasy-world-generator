@@ -54,7 +54,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
             Ranked { oc, edge, d }
         })
         .collect();
-    ranked_adj.sort_by(|a, b| crate::ord(a.d - b.d));
+    ranked_adj.sort_by(|a, b| a.d.total_cmp(&b.d));
 
     let land_idx = landmass_index_of(state);
     let cos_lat = f64::max(0.15, f64::cos(settlement.lat * DEG_TO_RAD));

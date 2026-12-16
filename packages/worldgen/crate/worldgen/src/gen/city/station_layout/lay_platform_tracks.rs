@@ -375,7 +375,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             }
             // Shift so a middle face sits on a running line, then mirror to the town side.
             let mut face_lanes: Vec<f64> = lanes.iter().filter(|ln| ln.role == StationTrackRole::Bay).map(|ln| ln.y).collect();
-            face_lanes.sort_by(|&p, &q| crate::ord(p - q));
+            face_lanes.sort_by(f64::total_cmp);
             let mid_idx = ((face_lanes.len() as f64 - 1.0) / 2.0).floor();
             let mid = if mid_idx >= 0.0 { face_lanes.get(mid_idx as usize).copied().unwrap_or(0.0) } else { 0.0 };
             let shift = (if double_at.a { d / 2.0 } else { 0.0 }) - mid;

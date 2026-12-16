@@ -163,7 +163,7 @@ fn sacred_sites_of(ctx: &LandmarkContext, cands: &[SacredCandidate], counts: &[F
         .filter_map(|i| score_candidate(ctx, &profile, cands, counts, i, summit).map(|s| (i, s)))
         .filter(|&(_, s)| s >= profile.min_score)
         .collect();
-    scored.sort_by(|a, b| crate::ord(b.1 - a.1).then(a.0.cmp(&b.0)));
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     let min_spacing_m = f64::min(150.0, ctx.width_km * 0.12) * 1000.0;
     pick_sites(cands, &profile, scored, min_spacing_m, ctx.planet_r)
 }

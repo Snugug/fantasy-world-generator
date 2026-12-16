@@ -195,7 +195,7 @@ pub fn build_settlement_graph(state: &WorldState, include_transit: bool) -> Sett
                     best_cross_idx = j as i64;
                 }
             }
-            same_land.sort_by(|a, b| crate::ord(a.1 - b.1));
+            same_land.sort_by(|a, b| a.1.total_cmp(&b.1));
             same_land.truncate(2);
             for &(idx, km) in &same_land {
                 let base_cost = km * 4.5;

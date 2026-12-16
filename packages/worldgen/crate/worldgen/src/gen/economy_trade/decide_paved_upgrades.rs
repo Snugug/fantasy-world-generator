@@ -33,7 +33,7 @@ pub fn decide_paved_upgrades(cands: &[UpgradeCandidate], budget: &mut JsMap<u32,
             continue;
         }
         let mut shares: Vec<(u32, f64)> = c.build_cost_by_polity.iter().map(|(&k, &v)| (k, v)).collect();
-        shares.sort_by(|a, b| crate::ord(a.0 as f64 - b.0 as f64));
+        shares.sort_by_key(|a| a.0);
         let mut paid: JsMap<u32, f64> = js_map();
         let mut shortfall = 0.0;
         for &(id, v) in &shares {

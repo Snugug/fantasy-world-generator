@@ -90,7 +90,7 @@ pub fn bordering_capital_pairs(state: &WorldState) -> Vec<[u32; 2]> {
     }
     let mut capital: FxHashMap<u32, u32> = FxHashMap::default();
     let mut sorted: Vec<&Settlement> = state.settlements.iter().collect();
-    sorted.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
+    sorted.sort_by_key(|a| a.id);
     for s in sorted {
         if s.administrative_tier == AdministrativeTier::Capital && !capital.contains_key(&s.polity_id) {
             capital.insert(s.polity_id, s.id);

@@ -186,7 +186,7 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
                         return None;
                     }
                     let mut out: Vec<Move> = Vec::new();
-                    whole.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
+                    whole.sort_unstable();
                     for id in whole {
                         let ui = users.link_by_id[&id];
                         let user_cells = &net_r.links[ui].cells;

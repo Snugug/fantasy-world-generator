@@ -97,7 +97,7 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
             });
         }
     }
-    street_anchors.sort_by(|&a, &b| crate::ord(a.dist_from_center - b.dist_from_center));
+    street_anchors.sort_by(|&a, &b| a.dist_from_center.total_cmp(&b.dist_from_center));
     let main_street_anchors: Vec<StreetAnchor> = street_anchors.iter().copied().filter(|a| a.is_main_road).collect();
     let central_station_scale = match scale_band {
         SettlementScaleBand::Village => InstitutionScale::Standard,

@@ -81,8 +81,8 @@ fn tract_river_stem(bank: &ForestBankIndex, tract: &[u32], used: &mut Vec<String
             None => counts.push((name, 1)),
         }
     }
-    counts.sort_by(|a, b| b.1.cmp(&a.1));
-    let stem = river_stem(counts.first()?.0);
+    // The most common name, the first one met among equals.
+    let stem = river_stem(counts.iter().min_by_key(|e| std::cmp::Reverse(e.1))?.0);
     if stem.encode_utf16().count() < 3 || used.iter().any(|u| u == stem) {
         return None;
     }

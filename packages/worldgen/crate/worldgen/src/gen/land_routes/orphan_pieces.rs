@@ -77,7 +77,7 @@ pub(crate) fn orphan_pieces(
         return Vec::new();
     }
     for list in orphan_adj.values_mut() {
-        list.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+        list.sort_unstable();
     }
 
     let is_break = |c: usize| -> bool {
@@ -109,7 +109,7 @@ pub(crate) fn orphan_pieces(
         chains.push(cells);
     };
     let mut cells_sorted: Vec<usize> = orphan_adj.keys().copied().collect();
-    cells_sorted.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+    cells_sorted.sort_unstable();
     for &c in &cells_sorted {
         if !is_break(c) {
             continue;
