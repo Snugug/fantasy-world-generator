@@ -31,7 +31,7 @@ This repository is a `pnpm` workspace monorepo:
 
 - [Node.js](https://nodejs.org/) 22+
 - [pnpm](https://pnpm.io/) 12+ (`corepack enable` or install directly)
-- [Rust](https://rustup.rs/) nightly with `rust-src` and the `wasm32-unknown-unknown` target (the generator is multi-threaded WASM, which rebuilds std with atomics), and `wasm-bindgen-cli` at the version pinned in `packages/worldgen/crate/wasm/Cargo.toml`. CI pins the exact nightly in `.github/workflows/test.yml`.
+- [Rust](https://rustup.rs/) nightly with `rust-src` and the `wasm32-unknown-unknown` target (the generator is multi-threaded WASM, which rebuilds std with atomics), and `wasm-bindgen-cli` at the version pinned in `packages/worldgen/crate/wasm/Cargo.toml`. CI pins the exact nightly in `.github/workflows/test.yml`. The shipped build also runs Binaryen's `wasm-opt`; `packages/worldgen/scripts/build-wasm.sh` fetches its pinned, checksummed release on first use (needs `curl`).
 
 ### Install & Run
 
