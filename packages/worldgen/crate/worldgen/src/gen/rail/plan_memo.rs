@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/rail/plan-memo.ts.
-//!
 //! What one planning of a world keeps between its plans, so a later plan does not work out again
 //! what cannot have changed.
 
@@ -31,9 +29,8 @@ pub const GROUND_PROFILE_OPTS: GroundProfileOpts = GroundProfileOpts {
 /// Ground profiles of the straight pieces between two cell centres, by `from * cellCount + to`, kept for one planning.
 pub type PairProfiles = FxHashMap<u64, GroundProfile>;
 
-/// A `Uint8Array` mask whose object identity the TS compares (`===`, WeakSet/WeakMap keys):
-/// compare with `Rc::ptr_eq`, key by `Rc::as_ptr(&m) as usize` (the memo keeps every such mask
-/// alive, so an address names one mask).
+/// A cell mask shared by identity: compare with `Rc::ptr_eq`, key by `Rc::as_ptr(&m) as usize`
+/// (the memo keeps every such mask alive, so an address names one mask).
 pub type Mask = Rc<Vec<u8>>;
 
 /// `memo.nodes`: where track through each cell runs: Mercator x and y, lon/lat, and 64×64 spatial bucket coords.
@@ -56,10 +53,7 @@ pub struct TakenLine {
     pub values: Vec<f64>,
 }
 
-/// The `memo.servicesAsked` closure (`() => withServiceLevels(state, deriveRailServices(state,
-/// railRoutes, waterPortIds), railRoutes, waterPortIds, bulkIds)`, set in planEmit) as the data it
-/// captured. Running it is planEmit's / generate's business (placeholder: field types may be
-/// changed by the planEmit porter).
+/// What the services of the last plan are worked out from, when asked (set in planEmit, run by generate).
 #[derive(Clone, Debug, Default)]
 pub struct ServicesAsked {
     pub rail_routes: Vec<Route>,
@@ -67,9 +61,9 @@ pub struct ServicesAsked {
     pub bulk_ids: JsSet<u32>,
 }
 
-pub use super::plan_memo_keys::{GoalsKey, LaidKey, LegMemoKey, PlanLegsScratch};
+pub use super::plan_memo_keys::{LaidKey, LegMemoKey, LegScratch};
 
-/// `RailPlanMemo`: results kept from one plan of the network to the next.
+/// Results kept from one plan of the network to the next.
 #[derive(Default)]
 pub struct RailPlanMemo<'a> {
     /// clearanceOf, by settlement id.
@@ -94,8 +88,8 @@ pub struct RailPlanMemo<'a> {
     pub prev_barred: Vec<u32>,
     /// Cached `PlanCorridor::bridge_spans` across replan rounds (depends only on immutable mesh/elevation).
     pub bridge_spans: FxHashMap<(u32, u32), Option<super::plan_corridor::BridgeSpan>>,
-    /// routeLine's ellipse of cells between two places, by `a>b` / `a>b:w` (settlement ids).
-    pub ellipse: FxHashMap<String, Mask>,
+    /// routeLine's ellipse of cells between two places, by settlement ids and whether it is the wide one.
+    pub ellipse: FxHashMap<(u32, u32, bool), Mask>,
     /// gapCorridor, by `a>b` (settlement ids) as `(a, b)`.
     pub corridor: FxHashMap<(u32, u32), Mask>,
     /// searchLeg, by what the search was asked.
@@ -104,27 +98,24 @@ pub struct RailPlanMemo<'a> {
     pub land_comp: Option<Vec<i32>>,
     /// Reusable search scratch across replan rounds.
     pub rail_scratch: Option<super::search_types::RailSearchScratch>,
-    /// Reusable `PlanLegs` scratch arrays across replan rounds.
-    pub legs_scratch: Option<PlanLegsScratch>,
+    /// The leg search's arrays, reused across replan rounds.
+    pub legs_scratch: Option<LegScratch>,
     /// How many plans have been made with this memo.
     pub round: u32,
     /// buildRailEconomy for the world and the routes rail is planned over.
     pub economy: Option<RailEconomy>,
     /// Hours between every two settlements by road and water, before any rail.
     pub road_hours: Option<Vec<f64>>,
-    /// The turn from each half-edge onto each half-edge out of the cell it ends at (NaN: not yet).
-    pub turn_base: Option<Vec<u32>>,
-    pub turn_of: Option<Vec<f64>>,
     /// Metres between the two cell centres of each half-edge (NaN: not yet worked out).
     pub step_meters: Option<Vec<f64>>,
-    /// `distOf[id]`: the settlement of that id (identity compared with `std::ptr::eq`).
+    /// The settlement of each id (identity compared with `std::ptr::eq`).
     pub dist_of: Option<Vec<Option<&'a Settlement>>>,
     pub dist_rows: Option<Vec<Option<Vec<f64>>>>,
-    /// The cells within two cells of a cell (`ringOf`), shared by every graph of the planning.
+    /// The cells within two cells of a cell, shared by every graph of the planning.
     pub rings: Option<Rc<RingCache>>,
     /// What each line taken into the hours changed there, in the order the last plan took them.
     pub taken: Option<Vec<TakenLine>>,
-    /// Set by a caller that plans several times (see the TS).
+    /// Set by a caller that plans several times: services are worked out only when asked.
     pub services_on_ask: Option<bool>,
     pub services_asked: Option<ServicesAsked>,
     /// Where track through each cell runs.
@@ -135,12 +126,12 @@ pub struct RailPlanMemo<'a> {
     pub bands_within: Option<FxHashMap<(usize, usize), Mask>>,
     /// What the plans have read of each step on the ground (see HalfEdgeGround).
     pub ground: Option<Rc<RefCell<HalfEdgeGround>>>,
-    /// `placesPassed(path)` (no soft calls), by the path: it reads only the path and what is the
+    /// The places a path passes (no soft calls), by the path: it reads only the path and what is the
     /// same in every plan of the planning (the settlements, the water ports and the mesh).
     pub passed: RefCell<FxHashMap<Vec<u32>, Vec<super::plan_calls::CallNeed<'a>>>>,
 }
 
-/// `LegMemoEntry`: a leg search kept from an earlier plan.
+/// A leg search kept from an earlier plan.
 #[derive(Clone, Debug)]
 pub struct LegMemoEntry {
     pub cells: Vec<u32>,
@@ -199,19 +190,12 @@ pub(crate) fn sync_half_edge_metrics_for_plan(
     prev_barred.extend(new_barred.iter().copied());
 }
 
-/// `createRailPlanMemo()`.
-pub fn create_rail_plan_memo<'a>() -> RailPlanMemo<'a> {
-    RailPlanMemo::default()
-}
-
 /// Most searches kept for one question (the newest are tried first).
 pub const LEG_MEMO_PER_KEY: usize = 400;
 
-/// `mixBits(a, b)`. Pass the ToInt32 of the TS operands (`a ^ ..` and `(b + ..) | 0` read them so);
-/// every TS caller passes integers, for which `(b + C) | 0` is the wrapping add.
+/// Mixes two 32-bit words into one hash word.
 #[inline]
 pub fn mix_bits(a: i32, b: i32) -> i32 {
-    // `Math.imul(x, y)` on int32s is the wrapping i32 product.
     let mut h = (a ^ 0x9e3779b9u32 as i32).wrapping_mul(0x85ebca6bu32 as i32)
         ^ b.wrapping_add(0x7f4a7c15).wrapping_mul(0xc2b2ae35u32 as i32);
     h ^= ((h as u32) >> 15) as i32;
@@ -222,7 +206,7 @@ pub fn mix_bits(a: i32, b: i32) -> i32 {
     h
 }
 
-/// `mixFloat(h, x)`: the Float64 bits of `x` as two int32 words, low word first (little-endian).
+/// Mixes the bits of `x` into `h`, low word first.
 #[inline]
 pub fn mix_float(h: i32, x: f64) -> i32 {
     let bits = x.to_bits();

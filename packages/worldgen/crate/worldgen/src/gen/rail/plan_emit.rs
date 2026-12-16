@@ -286,7 +286,7 @@ impl<'a> Plan<'a> {
         let sj = self.world.settlement_by_id[&(j as u32)];
         let se = self.world.settlement_by_id[&(end as u32)];
         let why = format!("spur {}–{}: every way on turns over a right angle", sj.name, se.name);
-        self.report.report.skipped.push(SkippedLine { target_id: end as u32, why, score: 0.0 });
+        self.report.skipped.push(SkippedLine { target_id: end as u32, why, score: 0.0 });
         drop.insert(k);
         let mesh = &self.args.state.mesh;
         let path = &routes[k].cell_path;

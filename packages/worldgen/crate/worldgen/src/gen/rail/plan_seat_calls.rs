@@ -146,7 +146,7 @@ impl<'a> Plan<'a> {
         self.world.stations.insert(m.id);
         on_lines.insert(m.cell_id);
         if !o.beside {
-            self.report.report.seat_calls.get_or_insert_with(Vec::new).push(SeatCall { seat_id: m.id, station_ids: vec![o.a.id, m.id, o.b.id] });
+            self.report.seat_calls.get_or_insert_with(Vec::new).push(SeatCall { seat_id: m.id, station_ids: vec![o.a.id, m.id, o.b.id] });
         }
         true
     }
@@ -158,16 +158,16 @@ impl<'a> Plan<'a> {
         if stop_ids.len() != 3 || stop_ids[1] != m.id {
             return false;
         }
-        let stretch_m = self.path_meters(&line_path[o.ia..=o.ib]);
-        if self.path_meters(p) > SEAT_CALL_SHARE * stretch_m {
+        let stretch_m = self.world.path_meters(&line_path[o.ia..=o.ib]);
+        if self.world.path_meters(p) > SEAT_CALL_SHARE * stretch_m {
             return false;
         }
         // Beside the stretch, the ring it closes is no shorter than any ring may be.
-        if o.beside && self.path_meters(p) + stretch_m < RAIL_PLAN_RULES.min_ring_km * 1000.0 {
+        if o.beside && self.world.path_meters(p) + stretch_m < RAIL_PLAN_RULES.min_ring_km * 1000.0 {
             return false;
         }
         let Some(im) = p.iter().position(|&c| c == m.cell_id).filter(|&i| i > 0 && i < p.len() - 1) else { return false };
         let carry = -f64::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0);
-        !(dot(self.dir_of(m.cell_id, p[im - 1]), self.dir_of(m.cell_id, p[im + 1])) > carry)
+        !(dot(self.world.dir_of(m.cell_id, p[im - 1]), self.world.dir_of(m.cell_id, p[im + 1])) > carry)
     }
 }

@@ -273,10 +273,10 @@ impl<'a> Plan<'a> {
             if !touched.iter().any(near) || !path.contains(&me.cell_id) {
                 continue;
             }
-            let ahead = self.dir_of(self.end_first_cell(ck, segs, me, list[0].0), me.cell_id);
+            let ahead = self.world.dir_of(self.end_first_cell(ck, segs, me, list[0].0), me.cell_id);
             for (&o, &m) in rail_meters_over(links, id).meters.iter() {
                 let so: &'a Settlement = self.world.settlement_by_id[&o];
-                if o == id || !self.stops_short_of(me, so, m, path) || !(dot(ahead, self.dir_of(me.cell_id, so.cell_id)) >= cone_cos) {
+                if o == id || !self.stops_short_of(me, so, m, path) || !(dot(ahead, self.world.dir_of(me.cell_id, so.cell_id)) >= cone_cos) {
                     continue;
                 }
                 // In the second pass a station no line within the rules can reach from this end is no stop.
@@ -336,7 +336,7 @@ impl<'a> Plan<'a> {
             }
         };
         if !reach {
-            let ua = self.report.report.unreachable_ahead.get_or_insert_with(Vec::new);
+            let ua = self.report.unreachable_ahead.get_or_insert_with(Vec::new);
             ua.push(format!("{id}>{o}"));
             ua.push(format!("{o}>{id}"));
         }

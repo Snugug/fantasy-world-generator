@@ -88,7 +88,7 @@ impl<'a> Plan<'a> {
         }
         if !joined {
             let why = format!("join {}–{}: no line within the rules", p.name, q.name);
-            self.report.report.skipped.push(SkippedLine { target_id: p.id, why, score: 0.0 });
+            self.report.skipped.push(SkippedLine { target_id: p.id, why, score: 0.0 });
         }
         joined
     }
@@ -133,7 +133,7 @@ impl<'a> Plan<'a> {
             }
             let station_ids: Vec<u32> = self.stops_on(&path).iter().map(|x| x.id).collect();
             self.lay_line(path, RailLineKind::Link, Some(p.id));
-            self.report.report.relaxed_joins.get_or_insert_with(Vec::new).push(RelaxedJoin { seat_id: p.id, station_ids });
+            self.report.relaxed_joins.get_or_insert_with(Vec::new).push(RelaxedJoin { seat_id: p.id, station_ids });
             joined = true;
             break;
         }
@@ -148,21 +148,21 @@ impl<'a> Plan<'a> {
             Some(nbs) if nbs.len() == 1 => *nbs.first().unwrap(),
             _ => return,
         };
-        let back = self.dir_of(c.cell_id, first_nb);
+        let back = self.world.dir_of(c.cell_id, first_nb);
         let land = self.world.land_comp[c.cell_id as usize];
         let on_land: Vec<&'a Settlement> = self.calls.settlements_on_land.get(&land).cloned().unwrap_or_default();
         if let Some(path) = self.capital_run_on(c, &on_land, back, -0.2) {
             self.lay_line(path, RailLineKind::Main, None);
             return;
         }
-        if self.legs.head_on_left <= 0.0 {
+        if self.legs.head_on_left == 0 {
             return;
         }
         self.world.rail_graph.head_on.insert(c.cell_id);
         match self.capital_run_on(c, &on_land, back, 0.5) {
             Some(path) => {
                 self.lay_line(path, RailLineKind::Main, None);
-                self.legs.head_on_left -= 1.0;
+                self.legs.head_on_left -= 1;
             }
             None => {
                 self.world.rail_graph.head_on.shift_remove(&c.cell_id);
@@ -195,7 +195,7 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let d = self.world.dist(c, t);
-            if d < 40_000.0 || d > 300_000.0 || dot(self.dir_of(c.cell_id, t.cell_id), back) > limit {
+            if d < 40_000.0 || d > 300_000.0 || dot(self.world.dir_of(c.cell_id, t.cell_id), back) > limit {
                 continue;
             }
             goals.insert(t.cell_id, d * 0.3);
@@ -227,7 +227,7 @@ impl<'a> Plan<'a> {
                         t.polity_id == x.polity_id
                             && self.world.land_comp[t.cell_id as usize] == self.world.land_comp[x.cell_id as usize]
                             && t.population < 5_000.0
-                            && self.joined_stations(id).len() == 1
+                            && self.world.joined_stations(id).len() == 1
                     })
             })
             .collect();

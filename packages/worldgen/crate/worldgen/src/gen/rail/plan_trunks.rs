@@ -59,7 +59,7 @@ impl<'a> Plan<'a> {
         }
         for &land in &lands {
             let v = self.trunks.target_km[&land];
-            self.report.report.cap_km.insert_num(land as f64, v);
+            self.report.cap_km.insert_num(land as f64, v);
         }
         let mut ends: Vec<&'a Settlement> = self
             .world
@@ -202,7 +202,7 @@ impl<'a> Plan<'a> {
             let Some(path) = self.line_to(a, &qq, 2000.0, Some(&empty), true).path else { continue };
             let why = self.rules_hold(&path, true, true);
             if !why.is_empty() {
-                self.report.report.skipped.push(SkippedLine { target_id: a.id, why: format!("join from {}: {}", a.name, why), score: 0.0 });
+                self.report.skipped.push(SkippedLine { target_id: a.id, why: format!("join from {}: {}", a.name, why), score: 0.0 });
                 continue;
             }
             self.lay_line(path, RailLineKind::Link, None);
@@ -210,7 +210,7 @@ impl<'a> Plan<'a> {
         }
         let by_id = &self.world.settlement_by_id;
         let why = format!("join {}~{}: no line within the rules", by_id[&pp_root].name, by_id[&qq_root].name);
-        self.report.report.skipped.push(SkippedLine { target_id: pp_root, why, score: 0.0 });
+        self.report.skipped.push(SkippedLine { target_id: pp_root, why, score: 0.0 });
         false
     }
 

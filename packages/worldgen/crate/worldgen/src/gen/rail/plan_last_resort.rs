@@ -63,7 +63,7 @@ impl<'a> Plan<'a> {
             let seg = &path[lo..=hi];
             let a = self.world.settlement_by_cell[&seg[0]];
             let b = self.world.settlement_by_cell[&seg[seg.len() - 1]];
-            if self.path_meters(seg) <= 1.33 * self.world.dist(a, b) {
+            if self.world.path_meters(seg) <= 1.33 * self.world.dist(a, b) {
                 continue;
             }
             for x in [a, b] {
@@ -118,7 +118,7 @@ impl<'a> Plan<'a> {
                 broken
             }
         };
-        self.report.report.skipped.push(SkippedLine { target_id: p.id, why: format!("{tag}: {why}"), score: 0.0 });
+        self.report.skipped.push(SkippedLine { target_id: p.id, why: format!("{tag}: {why}"), score: 0.0 });
         false
     }
 
@@ -132,24 +132,24 @@ impl<'a> Plan<'a> {
             || passed.iter().any(|x| is_calling_place(x) || self.world.stations.contains(&x.id))
         {
             let list = if names.is_empty() { "nothing".to_string() } else { names.join(", ") };
-            self.report.report.skipped.push(SkippedLine { target_id: p.id, why: format!("{tag}: passes {list}"), score: 0.0 });
+            self.report.skipped.push(SkippedLine { target_id: p.id, why: format!("{tag}: passes {list}"), score: 0.0 });
             return false;
         }
         // No stretch of it winds (the limit routeLine straightens to).
         let by_cell = &self.world.settlement_by_cell;
         let winds = self.world.split_ranges_at_stations(&path).into_iter().any(|(lo, hi)| {
             let seg = &path[lo..=hi];
-            self.path_meters(seg) > 1.33 * self.world.dist(by_cell[&seg[0]], by_cell[&seg[seg.len() - 1]])
+            self.world.path_meters(seg) > 1.33 * self.world.dist(by_cell[&seg[0]], by_cell[&seg[seg.len() - 1]])
         });
         if winds {
             let why = format!("join {}–{} passing {}: a stretch winds", p.name, q.name, names.join(", "));
-            self.report.report.skipped.push(SkippedLine { target_id: p.id, why, score: 0.0 });
+            self.report.skipped.push(SkippedLine { target_id: p.id, why, score: 0.0 });
             return false;
         }
         let village_ids: Vec<u32> = passed.iter().map(|x| x.id).collect();
         let station_ids: Vec<u32> = self.stops_on(&path).iter().map(|x| x.id).collect();
         self.lay_line(path, RailLineKind::Link, Some(p.id));
-        let report = &mut self.report.report;
+        let report = &mut self.report;
         report.relaxed_joins.get_or_insert_with(Vec::new).push(RelaxedJoin { seat_id: p.id, station_ids: station_ids.clone() });
         report.villages_passed.get_or_insert_with(Vec::new).push(VillagesPassed { capital_ids: [p.id, q.id], village_ids, station_ids });
         true

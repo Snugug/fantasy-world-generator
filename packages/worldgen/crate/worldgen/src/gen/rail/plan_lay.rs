@@ -24,7 +24,7 @@ impl<'a> Plan<'a> {
     pub fn estimate(&self, c: &Candidate<'a>) -> f64 {
         if let Some(path) = &c.path {
             let lh = self.leg_hours_of(path);
-            return self.hours_saved(&lh.stops, &lh.hours) / (self.path_meters(path) / 1000.0);
+            return self.hours_saved(&lh.stops, &lh.hours) / (self.world.path_meters(path) / 1000.0);
         }
         let km = (1.15 * self.world.dist(c.a, c.b)) / 1000.0;
         self.hours_saved(&[c.a.id, c.b.id], &[km / SPEED_RAIL + STOP_HOURS]) / km
@@ -37,7 +37,7 @@ impl<'a> Plan<'a> {
         let opts = RouteLineOpts::default();
         let res = self.route_line_banded(&[a, b], &opts);
         let Some(mut path) = res.path else {
-            self.report.report.skipped.push(SkippedLine { target_id: b.id, why: format!("line {}–{}: {}", a.name, b.name, res.why), score });
+            self.report.skipped.push(SkippedLine { target_id: b.id, why: format!("line {}–{}: {}", a.name, b.name, res.why), score });
             return None;
         };
         let mut why = self.rules_hold(&path, true, true);
@@ -54,7 +54,7 @@ impl<'a> Plan<'a> {
             }
         }
         if !why.is_empty() {
-            self.report.report.skipped.push(SkippedLine { target_id: b.id, why: format!("line {}–{}: {}", a.name, b.name, why), score });
+            self.report.skipped.push(SkippedLine { target_id: b.id, why: format!("line {}–{}: {}", a.name, b.name, why), score });
             return None;
         }
         Some(path)
@@ -95,7 +95,7 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let he = self.world.half_edge_of(u, v);
-            if he < 0 || self.world.rail_graph.would_cross_existing(he as u32, u, v) {
+            if he.is_none_or(|he| self.world.rail_graph.would_cross_existing(he, u, v)) {
                 return false;
             }
             let g = &self.world.rail_graph;
