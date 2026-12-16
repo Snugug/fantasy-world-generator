@@ -244,5 +244,6 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
         cell_boundary_flags,
         canonical_cell_u: Some(canonical_cell_u),
         canonical_cell_v: Some(canonical_cell_v),
+        sites: Default::default(),
     }
 }

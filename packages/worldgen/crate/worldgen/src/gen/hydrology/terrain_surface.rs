@@ -123,16 +123,7 @@ impl<'a> HydroSurface<'a> {
 
     #[inline]
     pub fn nearest_cell(&self, lon: f64, lat: f64, hint: usize) -> usize {
-        let seed = if hint == 0 {
-            let gx = (((lon - self.grid_min_lon) * self.grid_inv_dx).floor() as isize)
-                .clamp(0, (self.grid_cols - 1) as isize) as usize;
-            let gy = (((lat - self.grid_min_lat) * self.grid_inv_dy).floor() as isize)
-                .clamp(0, (self.grid_rows - 1) as isize) as usize;
-            self.cell_grid[gy * self.grid_cols + gx] as usize
-        } else {
-            hint
-        };
-        find_nearest_cell_in(&self.spatial_grid, &self.state.mesh, lon, lat, seed as f64)
+        find_nearest_cell_in(self.state.mesh.sites(), &self.state.mesh, lon, lat, hint as f64)
     }
 
     /// Continuous depression-filled potential in meters with a tiny topological rank tie-breaker

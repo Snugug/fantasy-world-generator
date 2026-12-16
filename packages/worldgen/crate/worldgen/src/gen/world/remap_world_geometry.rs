@@ -103,6 +103,7 @@ fn remap_mesh(mesh: &mut MeshGraph, remap_point: &impl Fn(f64, f64) -> [f64; 2])
         mesh.cell_lon[c] = lon as f32;
         mesh.cell_lat[c] = lat as f32;
     }
+    mesh.sites_moved();
 
     for v in 0..mesh.vertex_count as usize {
         let [lon, lat] = remap_point(mesh.vertex_lon[v] as f64, mesh.vertex_lat[v] as f64);
