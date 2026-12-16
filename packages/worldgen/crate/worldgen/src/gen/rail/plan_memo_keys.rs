@@ -76,6 +76,8 @@ pub struct LegScratch {
     pub end_zone_stamp: Vec<u32>,
     pub heap: IndexedHeap,
     pub distinct_stamp: Vec<u32>,
+    /// The cells the reach check has flooded.
+    pub flood_stamp: Vec<u32>,
     /// Where the turns from each half-edge start in `turn_of`, and the turns (NaN: not yet worked out).
     pub turn_base: Vec<u32>,
     pub turn_of: Vec<f64>,
@@ -87,7 +89,7 @@ impl LegScratch {
         let total = state.mesh.cell_neighbor_ids.len();
         let cell_count = state.mesh.cell_count as usize;
         let mut sc = slot.take().filter(|s| s.g.len() == total && s.dry_flag.len() == cell_count).unwrap_or_else(|| Self::new(state));
-        for stamps in [&mut sc.stamp, &mut sc.heur_stamp, &mut sc.touch_stamp, &mut sc.goal_stamp, &mut sc.junction_stamp, &mut sc.end_zone_stamp, &mut sc.distinct_stamp] {
+        for stamps in [&mut sc.stamp, &mut sc.heur_stamp, &mut sc.touch_stamp, &mut sc.goal_stamp, &mut sc.junction_stamp, &mut sc.end_zone_stamp, &mut sc.distinct_stamp, &mut sc.flood_stamp] {
             stamps.fill(0);
         }
         sc
@@ -118,6 +120,7 @@ impl LegScratch {
             end_zone_stamp: vec![0; cell_count],
             heap: IndexedHeap::new(),
             distinct_stamp: vec![0; cell_count],
+            flood_stamp: vec![0; cell_count],
             turn_of: vec![f64::NAN; turn_base[total] as usize],
             turn_base,
         }

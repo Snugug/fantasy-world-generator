@@ -15,6 +15,9 @@ use crate::math::dot;
 /// Most half-edges a leg search settles.
 const MAX_STATES: u64 = 120_000;
 
+/// Half-edges a leg search settles before it asks once whether any end is still within reach.
+const REACH_CHECK_AT: u64 = 2_000;
+
 /// `acos`, its argument clamped to [-1, 1].
 #[inline]
 pub(super) fn clamp_acos(x: f64) -> f64 {
@@ -44,6 +47,8 @@ pub(super) struct LegSearch<'s, 'a> {
     pub best_end: Option<u32>,
     pub best_suffix: Option<Vec<u32>>,
     pub refused: u32,
+    /// The cells the search starts on (read by the reach check).
+    pub start_cells: Vec<u32>,
 }
 
 
@@ -54,7 +59,7 @@ impl<'s, 'a> LegSearch<'s, 'a> {
         legs.gen = legs.gen.wrapping_add(1);
         if legs.gen == u32::MAX {
             let sc = &mut legs.scratch;
-            for stamps in [&mut sc.stamp, &mut sc.touch_stamp, &mut sc.heur_stamp, &mut sc.goal_stamp, &mut sc.junction_stamp, &mut sc.end_zone_stamp] {
+            for stamps in [&mut sc.stamp, &mut sc.touch_stamp, &mut sc.heur_stamp, &mut sc.goal_stamp, &mut sc.junction_stamp, &mut sc.end_zone_stamp, &mut sc.flood_stamp] {
                 stamps.fill(0);
             }
             legs.gen = 1;
@@ -90,6 +95,7 @@ impl<'s, 'a> LegSearch<'s, 'a> {
             best_end: None,
             best_suffix: None,
             refused: 0,
+            start_cells: Vec::new(),
         }
     }
 
@@ -110,7 +116,7 @@ impl<'s, 'a> LegSearch<'s, 'a> {
                 break;
             }
             settled += 1;
-            if settled > MAX_STATES {
+            if settled > MAX_STATES || (settled == REACH_CHECK_AT && self.best_end.is_none() && !self.an_end_is_reachable()) {
                 break;
             }
             let u = self.world.he_metrics.origin[h];
@@ -141,17 +147,29 @@ impl<'s, 'a> LegSearch<'s, 'a> {
         }
     }
 
+    /// How well goal `v`'s station takes the track from its neighbour `u` (see `admit`), or None
+    /// where it refuses it or the line would double back. It does not depend on the way to `u`.
+    pub(super) fn arrival(&self, u: u32, v: u32) -> Option<f64> {
+        let ok = self.world.admit(&self.world.rail_graph, v, u);
+        (ok != REFUSED && !self.onward_cos(u, v).is_some_and(|c| c < 0.0)).then_some(ok)
+    }
+
+    /// Whether every goal refuses the track from each of its neighbours: no path ends at a goal then.
+    fn every_arrival_refused(&self) -> bool {
+        let mesh = &self.state.mesh;
+        self.q.goals.iter().all(|&(goal, _)| {
+            let (lo, hi) = (mesh.cell_neighbor_offsets[goal as usize], mesh.cell_neighbor_offsets[goal as usize + 1]);
+            (lo..hi).all(|he| self.arrival(mesh.cell_neighbor_ids[he as usize], goal).is_none())
+        })
+    }
+
     /// Arriving at goal `v` from `u`: an end, unless the station refuses the track or the line would double back.
     fn arrive_at_goal(&mut self, he: u32, g: f64, u: u32, v: u32) {
-        let mut ok = self.world.admit(&self.world.rail_graph, v, u);
-        let onward = self.onward_cos(u, v);
-        if ok != REFUSED && onward.is_some_and(|c| c < 0.0) {
-            ok = REFUSED;
-        }
-        if ok == REFUSED {
+        let Some(ok) = self.arrival(u, v) else {
             self.refused += 1;
             return;
-        }
+        };
+        let onward = self.onward_cos(u, v);
         let mut extra = self.legs.scratch.goal_extra[v as usize] + (if ok < *COS_MAX_STATION { 30_000.0 } else { 0.0 });
         if let Some(c) = onward {
             let turn = clamp_acos(c);
@@ -227,6 +245,11 @@ impl<'a> Plan<'a> {
         let Plan { world, legs, corridor, calls, .. } = self;
         let mut search = LegSearch::new(world, legs, corridor, q, calls.km_per_deg);
         search.seed();
+        // Ending only at a goal, the search cannot succeed where each goal refuses every way in.
+        if search.junction_goal.is_empty() && search.every_arrival_refused() {
+            search.legs.leg_stats = "every way into the goal refused".to_string();
+            return None;
+        }
         let (settled, closest) = search.run();
         if let Some(end) = search.best_end {
             return search.trace(end);

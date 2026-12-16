@@ -168,6 +168,7 @@ impl LegSearch<'_, '_> {
                 }
             }
             let h = he as usize;
+            self.start_cells.push(w);
             self.legs.scratch.stamp[h] = gen;
             self.leg_starts += 1;
             self.legs.scratch.g[h] = c0 + start_extra;
@@ -219,6 +220,7 @@ impl LegSearch<'_, '_> {
             }
             let turn = clamp_acos(cos);
             let g0 = shared_price + c0 + turn * turn * TURN_COST_PER_RAD2 * self.world.he_metrics.dist_meters[he as usize] as f64;
+            self.start_cells.push(w);
             if self.reach(he, g0, -1, w) {
                 let mut prefix = Vec::with_capacity(along.len() + 1);
                 prefix.push(self.q.from);
