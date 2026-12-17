@@ -42,28 +42,50 @@ pub fn get_ground_candidates_table(state: &WorldState) -> GroundCandidatesTable 
     (0..state.mesh.cell_count as usize).map(|_| OnceLock::new()).collect()
 }
 
-#[inline]
-pub(super) fn classify_land_mode(entries: &[GroundCand]) -> u8 {
-    let mut all_ocean = true;
-    let mut all_pos_land = true;
-    for c in entries {
+/// Folds candidates, in any order, into their land mode (see `GroundCandidates::land_mode`).
+#[derive(Clone, Copy)]
+pub(super) struct LandModeFold {
+    all_ocean: bool,
+    all_pos_land: bool,
+}
+
+impl LandModeFold {
+    pub(super) const fn new() -> Self {
+        Self { all_ocean: true, all_pos_land: true }
+    }
+
+    /// Takes in `c`; true once the mode is settled as mixed (`2`), whatever follows.
+    #[inline]
+    pub(super) fn add(&mut self, c: &GroundCand) -> bool {
         if c.h0 >= 0.0 {
-            all_ocean = false;
+            self.all_ocean = false;
             let r = c.r as f64;
             let gx = c.gx as f64;
             let gy = c.gy as f64;
             let max_drop = (gx * gx + gy * gy).sqrt() * r;
             if (c.h0 as f64) - max_drop <= 0.0 {
-                all_pos_land = false;
+                self.all_pos_land = false;
             }
         } else {
-            all_pos_land = false;
+            self.all_pos_land = false;
         }
-        if !all_ocean && !all_pos_land {
+        !self.all_ocean && !self.all_pos_land
+    }
+
+    pub(super) fn mode(self) -> u8 {
+        if self.all_ocean { 0 } else if self.all_pos_land { 1 } else { 2 }
+    }
+}
+
+#[inline]
+pub(super) fn classify_land_mode(entries: &[GroundCand]) -> u8 {
+    let mut fold = LandModeFold::new();
+    for c in entries {
+        if fold.add(c) {
             return 2;
         }
     }
-    if all_ocean { 0 } else if all_pos_land { 1 } else { 2 }
+    fold.mode()
 }
 
 fn build_ground_candidates(state: &WorldState, field: &GroundField, nearest_cell: u32, elev: &[f32]) -> GroundCandidates {

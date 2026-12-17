@@ -2,7 +2,7 @@
 //! of it, each packed as a `GroundCand` and sorted by ascending `slack`, then their land mode.
 
 use super::compute_cell_elevation_gradients::{GroundField, GROUND_CANDIDATE_RINGS};
-use super::ground_candidates_of::{classify_land_mode, GroundCand, GroundCandidates};
+use super::ground_candidates_of::{classify_land_mode, GroundCand, GroundCandidates, LandModeFold};
 use crate::core::WorldState;
 
 /// Room for the cells within `GROUND_CANDIDATE_RINGS` steps of a cell (about 37 on a typical mesh).
@@ -131,4 +131,30 @@ pub fn build_ground_candidates_into(
     // candidate with `slack > d`: sorted by slack, an evaluation stops at the first such one.
     entries.sort_unstable_by_key(slack_order_key);
     out.land_mode = classify_land_mode(entries);
+}
+
+/// Appends the candidate ids of `nearest_cell` to `ids`, in the order `build_ground_candidates_into`
+/// sorts its candidates, and returns its land mode. Only the sort keys are sorted (each holds its
+/// cell id, so no two are equal), not the 32-byte candidates; `ring_cells` and `keys` are scratch.
+pub fn append_ground_candidate_ids(
+    inputs: GroundInputs<'_>,
+    nearest_cell: u32,
+    ring_cells: &mut Vec<u32>,
+    keys: &mut Vec<u64>,
+    ids: &mut Vec<u32>,
+) -> u8 {
+    let mesh = &inputs.state.mesh;
+    let near_lon = mesh.cell_lon[nearest_cell as usize] as f64;
+    let near_lat = mesh.cell_lat[nearest_cell as usize] as f64;
+    cells_within_rings(inputs.state, nearest_cell, ring_cells);
+    keys.clear();
+    let mut land = LandModeFold::new();
+    for &id in ring_cells.iter() {
+        let c = inputs.candidate(near_lon, near_lat, id);
+        land.add(&c);
+        keys.push(slack_order_key(&c));
+    }
+    keys.sort_unstable();
+    ids.extend(keys.iter().map(|&k| k as u32));
+    land.mode()
 }

@@ -2,12 +2,15 @@
 //! of a 32-byte `GroundCand`), built a block of `BLOCK` consecutive cells at a time on first use, so
 //! sampling the whole map costs one allocation per block rather than one per cell.
 
-use super::ground_candidate_build::{build_ground_candidates_into, GroundInputs};
-use super::ground_candidates_of::GroundCandidates;
+use super::ground_candidate_build::{append_ground_candidate_ids, GroundInputs};
+use rayon::prelude::*;
 use std::sync::OnceLock;
 
 /// Cells per block.
 const BLOCK: usize = 16;
+
+/// Blocks one parallel task of `build_wanted` builds in a row.
+const BLOCKS_PER_RUN: usize = 64;
 
 /// The candidate ids of the cells of one block, cell after cell.
 struct IdBlock {
@@ -21,7 +24,7 @@ struct IdBlock {
 #[derive(Default)]
 pub struct IdBuildScratch {
     ring_cells: Vec<u32>,
-    cands: Option<GroundCandidates>,
+    keys: Vec<u64>,
     ids: Vec<u32>,
 }
 
@@ -46,18 +49,29 @@ impl GroundCandidateIds {
         (&block.ids[start..block.ends[i] as usize], block.land_modes[i])
     }
 
+    /// Builds, in one parallel pass, every block not built yet that holds a cell `wanted` picks.
+    pub fn build_wanted(&self, inputs: GroundInputs<'_>, wanted: impl Fn(usize) -> bool + Sync) {
+        let missing: Vec<usize> = (0..self.blocks.len())
+            .filter(|&b| self.blocks[b].get().is_none() && (b * BLOCK..((b + 1) * BLOCK).min(self.cell_count)).any(&wanted))
+            .collect();
+        // One scratch per run of blocks, not per Rayon task: building allocates per run only.
+        missing.par_chunks(BLOCKS_PER_RUN).for_each(|run| {
+            let mut scratch = IdBuildScratch::default();
+            for &b in run {
+                self.blocks[b].get_or_init(|| self.build_block(inputs, b, &mut scratch));
+            }
+        });
+    }
+
     fn build_block(&self, inputs: GroundInputs<'_>, b: usize, scratch: &mut IdBuildScratch) -> IdBlock {
-        let IdBuildScratch { ring_cells, cands, ids } = scratch;
-        let cands = cands.get_or_insert_with(|| GroundCandidates { entries: Vec::new(), land_mode: 0 });
+        let IdBuildScratch { ring_cells, keys, ids } = scratch;
         let mut ends = [0u32; BLOCK];
         let mut land_modes = [0u8; BLOCK];
         ids.clear();
         let first = b * BLOCK;
         for (i, cell) in (first..(first + BLOCK).min(self.cell_count)).enumerate() {
-            build_ground_candidates_into(inputs, cell as u32, ring_cells, cands);
-            ids.extend(cands.entries.iter().map(|c| c.id));
+            land_modes[i] = append_ground_candidate_ids(inputs, cell as u32, ring_cells, keys, ids);
             ends[i] = ids.len() as u32;
-            land_modes[i] = cands.land_mode;
         }
         IdBlock { ends, land_modes, ids: ids.as_slice().into() }
     }

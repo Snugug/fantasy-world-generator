@@ -62,7 +62,7 @@ impl NearCandidates {
 
 /// The tile cache's ground: volcano-raised cell heights and their gradients and reach.
 #[inline]
-fn ground_inputs<'a>(f: &TileFrame<'a>) -> GroundInputs<'a> {
+pub(super) fn ground_inputs<'a>(f: &TileFrame<'a>) -> GroundInputs<'a> {
     GroundInputs { state: f.state, field: &f.cache.ground, elev: &f.cache.base_elev }
 }
 

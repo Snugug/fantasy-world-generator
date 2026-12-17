@@ -3,7 +3,7 @@
 
 use super::cache::{TerrainTileCache, TERRAIN_TILE_INNER, TERRAIN_TILE_SIZE, TERRAIN_TILE_SKIRT};
 use super::escarpment::WaterfallEscarpmentRecord;
-use super::render_pixel::{render_pixel, BandWalk};
+use super::render_pixel::{ground_inputs, render_pixel, BandWalk};
 use crate::core::terrain_surface::volcanic_relief::filter_volcano_specs_for_box;
 use crate::core::terrain_surface::volcanic_relief_profiles::VolcanoReliefSpec;
 use crate::core::WorldState;
@@ -131,12 +131,26 @@ pub fn build_terrain_field_tile(state: &WorldState, cache: &mut TerrainTileCache
         }
         return out;
     };
+    prebuild_ground_candidates(&frame);
     let init_tri = cache.last_tri;
     let init_cell = cache.last_cell.min(frame.real_n.saturating_sub(1));
     out.par_chunks_mut(TERRAIN_TILE_SIZE * 4 * BAND_ROWS)
         .enumerate()
         .for_each(|(band_idx, band_out)| render_band(&frame, BandWalk::new(&frame, init_tri, init_cell), band_idx, band_out));
     out
+}
+
+/// Builds the ground candidates of the real cells in and around the tile in one parallel pass, so
+/// the bands do not build them one at a time, each waiting on the others for the cells they share.
+fn prebuild_ground_candidates(f: &TileFrame<'_>) {
+    let (c, mesh) = (f.cache, &f.state.mesh);
+    let margin = c.avg_spacing * 3.0;
+    let [min_lon, max_lon, min_lat, max_lat] = f.query;
+    let (min_lon, max_lon, min_lat, max_lat) = (min_lon - margin, max_lon + margin, min_lat - margin, max_lat + margin);
+    c.cand_ids.build_wanted(ground_inputs(f), |cell| {
+        let (lon, lat) = (mesh.cell_lon[cell] as f64, mesh.cell_lat[cell] as f64);
+        cell < f.real_n && lon >= min_lon && lon <= max_lon && lat >= min_lat && lat <= max_lat
+    });
 }
 
 /// Renders band `band_idx` into `band_out`, each row walking on from where the row above started.
