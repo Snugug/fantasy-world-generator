@@ -1,6 +1,6 @@
 //! Port of packages/core/src/ontology/compute-settlement-tech-level.ts.
 
-use super::historical_architectural_styles::{PolityRegime, PolitySovereignty};
+use super::religion::{PolityRegime, PolitySovereignty};
 use fmg_js::js_string_enum;
 use serde::{Deserialize, Serialize};
 
