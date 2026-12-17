@@ -285,8 +285,9 @@ pub fn compute_slopes_and_widths_capped(
 }
 
 /// Offsets a headwater spring organically off the Voronoi cell centroid toward an uphill ridge
-/// flank so rivers emerge from hillsides rather than dead-center beneath cell/forest labels.
-pub fn offset_spring_from_cell_center(surf: &HydroSurface<'_>, src: usize, next_cell: Option<usize>) -> Point2D {
+/// flank so rivers emerge from hillsides rather than dead-center beneath cell/forest labels. A
+/// summit cell keeps its spring at its centroid.
+pub fn offset_spring_from_cell_center(surf: &HydroSurface<'_>, src: usize) -> Point2D {
     let mesh = &surf.state.mesh;
     let cells = &surf.state.cells;
     let c0 = [mesh.cell_lon[src] as f64, mesh.cell_lat[src] as f64];
@@ -309,11 +310,11 @@ pub fn offset_spring_from_cell_center(surf: &HydroSurface<'_>, src: usize, next_
             uy += (dy / l) * dh;
         }
     }
+    // No dry neighbour stands higher: the cell is a summit, and a spring rises at the top of its
+    // course. Set back from the summit away from the next cell, it would lie beyond the crest and
+    // the river would climb over or around the summit's flank to reach its own channel.
     if crate::math::len2(ux, uy) < 1e-3 {
-        if let Some(nc) = next_cell {
-            ux = (c0[0] - mesh.cell_lon[nc] as f64) * m_lon;
-            uy = (c0[1] - mesh.cell_lat[nc] as f64) * surf.m_per_deg_lat;
-        }
+        return c0;
     }
     let len = crate::math::len2(ux, uy).max(1.0);
     let base_ang = (uy / len).atan2(ux / len);

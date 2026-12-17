@@ -106,6 +106,7 @@ pub(super) fn mature_floodplain_bend_cutoffs(
         let mut prev = trial_pts.clone();
         let mut raw_k = vec![0.0_f64; m0];
         let mut r0 = vec![0.0_f64; m0];
+        let mut erod = vec![0.0_f64; m0];
         let mut seg_ds = vec![0.0_f64; m0];
         let mut normals = vec![[0.0_f64; 2]; m0];
         let mut step_disp = vec![0.0_f64; m0];
@@ -130,7 +131,8 @@ pub(super) fn mature_floodplain_bend_cutoffs(
             for i in k_lo..=k_hi {
                 let k_s = 0.25 * raw_k[i - 1] + 0.50 * raw_k[i] + 0.25 * raw_k[i + 1];
                 let erod_scale = (trial_widths[i] * 18.0).max(decay_min_m * 3.0).max(seg_ds[i] * 9.0);
-                r0[i] = smooth_erodibility(surf, prev[i], erod_scale) * k_s;
+                r0[i] = k_s;
+                erod[i] = smooth_erodibility(surf, prev[i], erod_scale);
             }
 
             let mut run_min_e = elevs[win_lo.min(elevs.len() - 1)];
@@ -168,7 +170,8 @@ pub(super) fn mature_floodplain_bend_cutoffs(
                     w_sum += wt;
                     r_sum += wt * r0[j];
                 }
-                let r_eff = -1.0 * r0[i] + 2.65 * (r_sum / w_sum.max(1e-9));
+                // Bank erosion is the bank's own erodibility times the near-bank flow (Ikeda et al. 1981).
+                let r_eff = erod[i] * (-1.0 * r0[i] + 2.65 * (r_sum / w_sum.max(1e-9)));
                 let mut raw_disp = r_eff * ds * ds * 1.05 * freedom * win_taper;
                 let belt_hw = belt_half_width_m(surf, prev[i], trial_widths[i], freedom, 22.0, true);
                 let cur_dist = valley.station(surf, prev[i]).1;

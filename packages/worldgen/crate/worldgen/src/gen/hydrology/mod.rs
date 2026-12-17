@@ -7,6 +7,7 @@ pub mod branching_braid;
 pub mod branching_braid_bars;
 pub mod cell_runoff;
 pub mod centerline_smooth;
+pub mod channel_head;
 pub mod centerline_sanitize;
 pub mod coastal_approach;
 pub mod coastal_breach;

@@ -32,11 +32,11 @@ pub(super) struct CurvatureField {
     raw_k: Vec<f64>,
     /// Binomially smoothed signed curvature (rad/m).
     pub smooth_k: Vec<f64>,
-    /// Curvature scaled by local bank erodibility.
-    pub r0: Vec<f64>,
+    /// Bank erodibility at each vertex: scales how fast that bank yields to the flow.
+    erod: Vec<f64>,
     /// Curvature decay length `1/α` (meters).
     decay: Vec<f64>,
-    /// Migration-rate curvature: `Ω r0 + Γ` × the upstream-weighted mean of `r0`.
+    /// Migration-rate curvature: local erodibility × (`Ω κ + Γ` × the upstream-weighted mean of `κ`).
     pub r_eff: Vec<f64>,
 }
 
@@ -103,8 +103,8 @@ impl MeanderPass<'_> {
     fn curvature(&self, pts: &[Point2D], prof: &ChannelProfile, prep_lo: usize, f: &mut CurvatureField) {
         let surf = self.surf;
         let n = pts.len();
-        let CurvatureField { normals, seg_ds, raw_k, smooth_k, r0, decay, r_eff } = f;
-        for v in [&mut *seg_ds, &mut *raw_k, &mut *smooth_k, &mut *r0, &mut *decay, &mut *r_eff] {
+        let CurvatureField { normals, seg_ds, raw_k, smooth_k, erod, decay, r_eff } = f;
+        for v in [&mut *seg_ds, &mut *raw_k, &mut *smooth_k, &mut *erod, &mut *decay, &mut *r_eff] {
             v.clear();
             v.resize(n, 0.0);
         }
@@ -131,17 +131,15 @@ impl MeanderPass<'_> {
         let (raw_k, seg_ds) = (&*raw_k, &*seg_ds);
         smooth_k[span.clone()]
             .par_iter_mut()
-            .zip(&mut r0[span.clone()])
+            .zip(&mut erod[span.clone()])
             .zip(&mut decay[span])
             .enumerate()
             .with_min_len(32)
-            .for_each(|(k, ((k_s, r), dl))| {
+            .for_each(|(k, ((k_s, e), dl))| {
                 let i = prep_lo + k;
                 *k_s = 0.25 * raw_k[i - 1] + 0.50 * raw_k[i] + 0.25 * raw_k[i + 1];
-                if *k_s != 0.0 {
-                    let erod_scale = (prof.widths[i] * 18.0).max(self.decay_min_m * 3.0).max(seg_ds[i] * 9.0);
-                    *r = smooth_erodibility(surf, pts[i], erod_scale) * *k_s;
-                }
+                let erod_scale = (prof.widths[i] * 18.0).max(self.decay_min_m * 3.0).max(seg_ds[i] * 9.0);
+                *e = smooth_erodibility(surf, pts[i], erod_scale);
                 *dl = self.decay_length(pts[i], prof.widths[i], seg_ds[i]);
             });
     }
@@ -158,18 +156,20 @@ impl MeanderPass<'_> {
         base_decay * if self.capture_oxbows { sub_fac.max(0.92) } else { sub_fac.max(0.65) }
     }
 
-    /// Howard–Knutson migration-rate curvature: the vertex's own curvature plus the upstream
-    /// curvature weighted by `exp(-arc / decay)`. The upstream sum is one recursive exponential
-    /// filter run down the channel, each segment attenuating it by its own decay length, so it
-    /// costs one `exp` per vertex instead of one per (vertex, upstream vertex) pair.
+    /// Howard–Knutson migration-rate curvature. The near-bank flow is the vertex's own curvature
+    /// plus the upstream curvature weighted by `exp(-arc / decay)`: the linear flow equation of
+    /// Ikeda, Parker & Sawai (1981), integrated down the channel as one recursive filter in which
+    /// each segment attenuates the upstream sum by its own friction decay length. The bank then
+    /// yields to that flow at its own erodibility (bank erosion = E × near-bank excess velocity),
+    /// so erodibility scales the vertex's rate and never travels downstream with the flow.
     fn upstream_curvature(&self, prep_lo: usize, f: &mut CurvatureField) {
-        let mut r_sum = 0.0;
+        let mut k_sum = 0.0;
         let mut w_sum = 0.0;
-        for i in prep_lo..f.r0.len() - 1 {
+        for i in prep_lo..f.smooth_k.len() - 1 {
             let keep = (-f.seg_ds[i - 1].max(80.0) / f.decay[i]).exp();
-            r_sum = f.r0[i] + keep * r_sum;
+            k_sum = f.smooth_k[i] + keep * k_sum;
             w_sum = 1.0 + keep * w_sum;
-            f.r_eff[i] = OMEGA * f.r0[i] + GAMMA * (r_sum / w_sum);
+            f.r_eff[i] = f.erod[i] * (OMEGA * f.smooth_k[i] + GAMMA * (k_sum / w_sum));
         }
     }
 }
