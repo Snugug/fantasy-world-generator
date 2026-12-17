@@ -216,36 +216,6 @@ pub(crate) fn push_pt_dedup(out: &mut Vec<Point2D>, pt: Point2D) {
     out.push(p);
 }
 
-pub(crate) fn subdivide_near_hydro(
-    pts: &[Point2D],
-    idx: &RiverCrossingIndex,
-    r: f64,
-    min_bridge_w: f64,
-    step_target_m: f64,
-) -> Vec<Point2D> {
-    let mut dense: Vec<Point2D> = Vec::with_capacity(pts.len() * 2);
-    push_pt_dedup(&mut dense, pts[0]);
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let len_m = haversine_meters(a[0], a[1], b[0], b[1], r);
-        let mid: Point2D = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        let needs_fine = len_m > step_target_m * 1.4
-            && ((idx.seg_bbox_hits_hydro(a, b, 40.0, min_bridge_w)
-                && idx.query_river_water(mid[0], mid[1], len_m * 0.55, min_bridge_w).is_some())
-                || idx.segment_near_waterfall(a, b, 120.0));
-        if needs_fine {
-            let steps = ((len_m / step_target_m).ceil() as usize).clamp(2, 64);
-            for s in 1..=steps {
-                let t = s as f64 / steps as f64;
-                push_pt_dedup(&mut dense, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-            }
-        } else {
-            push_pt_dedup(&mut dense, b);
-        }
-    }
-    dense
-}
-
 /// Computes the segment-length-weighted mean alignment `|v · t_river|` across a wet vertex run
 /// to distinguish true longitudinal valley immersion (`> 0.86`) from oblique transverse crossings.
 pub(crate) fn compute_wet_run_alignment(

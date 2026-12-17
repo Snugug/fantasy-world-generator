@@ -3,6 +3,7 @@
 pub mod compute_delaunay_and_urquhart_edges;
 pub mod find_mesh_path;
 pub mod get_route_spatial_cache;
+pub mod hydro_subdivide;
 pub mod lake_dry_index;
 pub mod planar_road_graph_state_add_path;
 pub mod river_bridge_probes;
