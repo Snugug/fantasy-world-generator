@@ -9,6 +9,7 @@ import {
 } from './group-rings-into-polygons.js';
 import type { WorldGeoJsonSourcesLandSeaRiverRoutes } from './land-sea-river-routes.js';
 import { appendRailPassingLoops } from './rail-passing-loops.js';
+import { type RailTrackSnap, snapRailRoutesToTrack } from './rail-track-snap.js';
 
 type SeenSegments = Map<number, number | number[]>;
 
@@ -129,23 +130,7 @@ function railRunProperties(mode: number, scalarA: number, singleTrack: boolean, 
   return { category: 5, scalarA, scalarB: singleTrack ? SINGLE_TRACK_RAIL_SCALAR_B : 0, ...single };
 }
 
-/**
- * The one position drawn for each rail point: points of different routes in one quantum of
- * `quantPt` are one physical point of track (the segments joining them are drawn once), so each is
- * drawn where the first route of `routes` to reach it has it, by track and by train services alike.
- */
-function railPointCanon(routes: readonly Route[], quantPt: (p: Point2D) => number): (p: Point2D) => Point2D {
-  const canon = new Map<number, Point2D>();
-  for (const r of routes) {
-    for (const p of flatCoordsToLine(r.coordinates)) {
-      const k = quantPt(p);
-      if (!canon.has(k)) canon.set(k, p);
-    }
-  }
-  return (p) => canon.get(quantPt(p)) ?? p;
-}
-
-/** `features`' lines with every point moved onto the track's position for it (`railPointCanon`), repeats dropped. */
+/** `features`' lines with every point moved onto the track it runs on (`snapRailRoutesToTrack`), repeats dropped. */
 export function snapToTrack(features: GeoJSON.Feature[], onTrack: (p: Point2D) => Point2D): void {
   for (const f of features) {
     if (f.geometry.type !== 'LineString') continue;
@@ -161,15 +146,19 @@ export function snapToTrack(features: GeoJSON.Feature[], onTrack: (p: Point2D) =
 
 type RailCtx = {
   quantPt: (p: Point2D) => number;
-  onTrack: (p: Point2D) => Point2D;
+  snap: RailTrackSnap;
   seen: SeenSegments;
   nearRailStation: (p: Point2D) => boolean;
   out: GeoJSON.Feature[];
 };
 
-/** One rail route's track features, split into runs of one mode, each physical segment drawn once. */
+/**
+ * One rail route's track features, split into runs of one mode, each physical segment drawn once:
+ * not where it runs on a route drawn before it (both ends moved onto that track), nor twice in one quantum.
+ */
 function appendRailRouteFeatures(r: Route, singleTrack: boolean, ctx: RailCtx): void {
-  const pts = flatCoordsToLine(r.coordinates).map(ctx.onTrack);
+  const pts = ctx.snap.pts.get(r.id) ?? flatCoordsToLine(r.coordinates);
+  const onOther = ctx.snap.onOther.get(r.id);
   if (pts.length < 2) return;
   const scalarA = r.traffic.trade + r.traffic.administrative;
   const { segMode, portal } = railSegmentModes(r, pts, ctx.nearRailStation);
@@ -188,7 +177,7 @@ function appendRailRouteFeatures(r: Route, singleTrack: boolean, ctx: RailCtx): 
     const ka = ctx.quantPt(pts[i]!);
     const kb = ctx.quantPt(pts[i + 1]!);
     if (ka === kb) continue;
-    if (markSegmentSeen(ctx.seen, ka, kb)) {
+    if ((onOther?.[i] === 1 && onOther[i + 1] === 1) || markSegmentSeen(ctx.seen, ka, kb)) {
       flush();
       continue;
     }
@@ -220,8 +209,8 @@ export function worldGeoJsonSourcesRailServiceFeatures(
   // Process double-track routes before single-track routes so any shared stem stays double-track.
   const railRoutes = state.routes.filter((r) => r.medium === 'rail').sort((a, b) => Number(isSingle(a)) - Number(isSingle(b)));
   const { quantPt } = landSeaRiverRoutesPart;
-  const onTrack = railPointCanon(railRoutes, quantPt);
-  const ctx: RailCtx = { quantPt, onTrack, seen: new Map(), nearRailStation: nearRailStationTest(state), out: railFeatures };
+  const snap = snapRailRoutesToTrack(railRoutes, (state.meta.planetRadiusMeters * Math.PI) / 180);
+  const ctx: RailCtx = { quantPt, snap, seen: new Map(), nearRailStation: nearRailStationTest(state), out: railFeatures };
   for (const r of railRoutes) appendRailRouteFeatures(r, isSingle(r), ctx);
   appendRailPassingLoops(state, capacities, railFeatures);
   // Train services: one piece per service per stretch it runs over, with the service's index (its
@@ -229,7 +218,7 @@ export function worldGeoJsonSourcesRailServiceFeatures(
   const railServiceFeatures: GeoJSON.Feature[] = [];
   /** Which way a positive slot moves a service line: +1 to the left of its drawn direction, -1 to the right. */
   const BRANCH_LEFT_SLOT_SIGN = 1;
-  return { BRANCH_LEFT_SLOT_SIGN, onTrack, railFeatures, railServiceFeatures };
+  return { BRANCH_LEFT_SLOT_SIGN, onTrack: snap.onTrack, railFeatures, railServiceFeatures };
 }
 
 export type WorldGeoJsonSourcesRailServiceFeatures = ReturnType<typeof worldGeoJsonSourcesRailServiceFeatures>;
