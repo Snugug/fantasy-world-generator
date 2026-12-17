@@ -5,7 +5,8 @@
 use super::meander_confinement::{compact_width_scale, fine_width_gate_bounds};
 use super::meander_oxbow_cutoff::mature_floodplain_bend_cutoffs;
 use super::meander_resample::{
-    compute_dist_to_mouth, compute_slopes_and_widths, floodplain_freedom, resample_uniform, MAX_RIVER_VERTICES,
+    compute_dist_to_mouth, compute_slopes_and_widths, floodplain_freedom, resample_uniform, resample_uniform_in_place,
+    MAX_RIVER_VERTICES,
 };
 use super::meander_seed::seed_meander_asymmetry;
 use super::meander_step::{ChannelProfile, CurvatureField, MeanderStep};
@@ -106,6 +107,11 @@ pub struct MeanderPass<'a> {
     pub resample_ds_m: Option<f64>,
 }
 
+thread_local! {
+    /// The curvature field and step buffers of the last pass run on this thread, reused by the next.
+    static PASS_BUFFERS: std::cell::RefCell<(CurvatureField, MeanderStep)> = std::cell::RefCell::default();
+}
+
 impl MeanderPass<'_> {
     /// Runs bounded Howard–Knutson / Sylvester (2019) upstream-weighted curvature migration with
     /// non-periodic fBm bank erodibility, hybrid valley-wall + terrace-belt confinement, coastal
@@ -119,8 +125,7 @@ impl MeanderPass<'_> {
             smooth_centerline_dry(self.surf, pts, 1, 0.16);
             return oxbows;
         };
-        let mut field = CurvatureField::default();
-        let mut step = MeanderStep::default();
+        let (mut field, mut step) = PASS_BUFFERS.with(|b| b.take());
         let mut profile: Option<ChannelProfile> = None;
         for iter in 0..self.iterations {
             if pts.len() < 6 {
@@ -137,6 +142,7 @@ impl MeanderPass<'_> {
                 profile = None;
             }
         }
+        PASS_BUFFERS.with(|b| b.replace((field, step)));
         self.finish(pts, flux, damp_len0, &mut oxbows);
         oxbows
     }
@@ -216,7 +222,7 @@ impl MeanderPass<'_> {
             oxbows.extend(cut);
         }
         if need_resample {
-            (*pts, *flux) = resample_uniform(self.surf, pts, flux, target_ds, MAX_RIVER_VERTICES);
+            resample_uniform_in_place(self.surf, pts, flux, target_ds, MAX_RIVER_VERTICES);
             stale = true;
         }
         stale
@@ -248,7 +254,7 @@ impl MeanderPass<'_> {
         let tail_excl = if self.is_ocean_mouth { damp_len0.min(6_000.0) } else { 0.0 };
         oxbows.extend(excise_neck_cutoffs(surf, pts, flux, &mut widths, final_scale, self.capture_oxbows, tail_excl));
         if let Some(target_ds) = self.resample_ds_m {
-            (*pts, *flux) = resample_uniform(surf, pts, flux, target_ds, MAX_RIVER_VERTICES);
+            resample_uniform_in_place(surf, pts, flux, target_ds, MAX_RIVER_VERTICES);
         }
         if self.capture_oxbows {
             smooth_centerline_dry(surf, pts, 3, 0.22);

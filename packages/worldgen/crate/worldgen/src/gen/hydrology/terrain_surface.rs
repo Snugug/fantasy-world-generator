@@ -73,14 +73,21 @@ impl<'a> HydroSurface<'a> {
     /// Ground elevation at each of `pts`, sampled in parallel runs that each reuse the
     /// `GroundCandidates` of consecutive vertices in the same cell.
     pub fn sample_elevs_chain(&self, pts: &[Point2D]) -> Vec<f64> {
-        let mut out = vec![0.0; pts.len()];
+        let mut out = Vec::new();
+        self.sample_elevs_chain_into(pts, &mut out);
+        out
+    }
+
+    /// `sample_elevs_chain` written into `out` (its buffer reused).
+    pub fn sample_elevs_chain_into(&self, pts: &[Point2D], out: &mut Vec<f64>) {
+        out.clear();
+        out.resize(pts.len(), 0.0);
         out.par_chunks_mut(128).zip(pts.par_chunks(128)).for_each(|(out, pts)| {
             let mut sampler = ground_sampler(self.tg, self.state);
             for (h, p) in out.iter_mut().zip(pts) {
                 *h = sampler.sample(p[0], p[1]);
             }
         });
-        out
     }
 
     #[inline]
