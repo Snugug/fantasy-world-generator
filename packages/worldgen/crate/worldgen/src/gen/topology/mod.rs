@@ -9,6 +9,7 @@ pub mod heightmap_generator_mask;
 pub mod heightmap_generator_stamp_island_cluster;
 pub mod inland_sea;
 pub mod preview;
+mod preview_ramp;
 pub mod run_template_script;
 pub mod template_script_part1;
 
