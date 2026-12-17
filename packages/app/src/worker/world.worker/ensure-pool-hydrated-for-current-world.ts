@@ -4,6 +4,7 @@ import type { TileWorkerRequest } from '../tile.worker.js';
 import { createPoolSlot } from './create-pool-slot.js';
 import { broadcastCityGeometry, deliverTilePayload, releaseSlotCityClaims } from './deliver-tile-payload.js';
 import { getNaturalLandmarksBundle } from './handle-tile-request.js';
+import { settleHitIndexIfReady } from './hit-index-readiness.js';
 import { postError } from './install-active-world-pipeline.js';
 import {
   activeTileScopeKey,
@@ -153,7 +154,13 @@ function popNextPendingJob(respectCityDedup: boolean): PendingTileJob | null {
   return pendingTileQueue.splice(bestIdx, 1)[0] ?? null;
 }
 
+/** Starts the next pending tile jobs, then answers any hit test that waited for the tiles. */
 export function drainTileQueue(): void {
+  dispatchPendingTileJobs();
+  settleHitIndexIfReady();
+}
+
+function dispatchPendingTileJobs(): void {
   if (!tilePipeline.now || pendingTileQueue.length === 0) return;
 
   const readySlots = poolSlots.now.filter((s) => s.ready && s.worldGen === worldGeneration.now);

@@ -15,6 +15,7 @@ import {
   poolHydrationDeferredGen,
 } from './ensure-pool-hydrated-for-current-world.js';
 import { handleTileRequest } from './handle-tile-request.js';
+import { settleHitIndexIfReady, whenHitIndexReady } from './hit-index-readiness.js';
 import { beginWorldRequest } from './install-active-world-pipeline.js';
 import { handleRequestInvalidateSettlement } from './invalidate-settlement.js';
 import { buildWorld, openKeptWorld } from './open-kept-world.js';
@@ -28,16 +29,10 @@ import {
   editRevision,
   firstTilesReady,
   minActiveEpoch,
-  pendingTileQueue,
-  poolSlots,
-  resolveRuralSiteGeometry,
-  resolveSettlementGeometry,
-  spatialIndex,
   tileCacheDb,
   tileCoordKey,
   worldGeneration,
 } from './resolve-rural-site-geometry.js';
-import { SpatialQueryEngine } from '@fantasy-maps/tiles';
 import { hydrateDeferredWorldGeometry } from '@fantasy-maps/worldgen';
 
 type RequestOf<T extends WorkerRequest['type']> = Extract<WorkerRequest, { type: T }>;
@@ -127,32 +122,23 @@ function onFirstTilesReady(): void {
   if (poolHydrationDeferredGen.now === worldGeneration.now) {
     ensurePoolHydratedForCurrentWorld();
   }
+  settleHitIndexIfReady();
 }
 
+/**
+ * Answers a hit test. The spatial index is built on first use, but never while the first visible
+ * tiles are being compiled: a test that comes before then waits for the index, and is answered
+ * the moment it is built.
+ */
 function hitTest(msg: RequestOf<'hitTest'>): void {
-  if (!spatialIndex.now) {
-    // Never stall initial visible tile compilation or first paint to build the RBush spatial index.
-    if (
-      !firstTilesReady.now ||
-      !currentState.now ||
-      pendingTileQueue.length > 0 ||
-      poolSlots.now.some((s) => s.busyJob !== null)
-    ) {
-      const empty: WorkerResponse = { type: 'hitResult', requestId: msg.requestId, result: null };
-      self.postMessage(empty);
-      return;
-    }
-    spatialIndex.now = new SpatialQueryEngine(
-      currentState.now,
-      resolveSettlementGeometry,
-      resolveRuralSiteGeometry,
-    );
+  if (!currentState.now) {
+    const empty: WorkerResponse = { type: 'hitResult', requestId: msg.requestId, result: null };
+    self.postMessage(empty);
+    return;
   }
-  const result = spatialIndex.now.queryFeaturesAt(msg.lon, msg.lat, msg.zoom);
-  const response: WorkerResponse = {
-    type: 'hitResult',
-    requestId: msg.requestId,
-    result,
-  };
-  self.postMessage(response);
+  void whenHitIndexReady().then((index) => {
+    const result = index.queryFeaturesAt(msg.lon, msg.lat, msg.zoom);
+    const response: WorkerResponse = { type: 'hitResult', requestId: msg.requestId, result };
+    self.postMessage(response);
+  });
 }
