@@ -25,7 +25,35 @@ pub struct RiverSpatialGrid {
     cols: usize,
     rows: usize,
     has_any: bool,
-    buckets: Vec<Vec<RiverSegmentRef>>,
+    /// Each bucket's segments, oldest first, as a chain through `segs`: one growing arena for the
+    /// whole map, so inserting a river allocates nothing per bucket it touches.
+    heads: Vec<u32>,
+    tails: Vec<u32>,
+    segs: Vec<RiverSegmentRef>,
+    next: Vec<u32>,
+}
+
+/// The end of a bucket's chain.
+const NONE: u32 = u32::MAX;
+
+/// The segments registered in one bucket, oldest first.
+struct Bucket<'g> {
+    grid: &'g RiverSpatialGrid,
+    at: u32,
+}
+
+impl Iterator for Bucket<'_> {
+    type Item = RiverSegmentRef;
+
+    #[inline]
+    fn next(&mut self) -> Option<RiverSegmentRef> {
+        if self.at == NONE {
+            return None;
+        }
+        let i = self.at as usize;
+        self.at = self.grid.next[i];
+        Some(self.grid.segs[i])
+    }
 }
 
 impl RiverSpatialGrid {
@@ -42,8 +70,29 @@ impl RiverSpatialGrid {
             cols,
             rows,
             has_any: false,
-            buckets: vec![Vec::new(); cols * rows],
+            heads: vec![NONE; cols * rows],
+            tails: vec![NONE; cols * rows],
+            segs: Vec::new(),
+            next: Vec::new(),
         }
+    }
+
+    #[inline]
+    fn bucket(&self, b: usize) -> Bucket<'_> {
+        Bucket { grid: self, at: self.heads[b] }
+    }
+
+    /// Appends `sref` to bucket `b`'s chain.
+    #[inline]
+    fn push(&mut self, b: usize, sref: RiverSegmentRef) {
+        let i = self.segs.len() as u32;
+        self.segs.push(sref);
+        self.next.push(NONE);
+        match self.tails[b] {
+            NONE => self.heads[b] = i,
+            t => self.next[t as usize] = i,
+        }
+        self.tails[b] = i;
     }
 
     #[inline]
@@ -74,7 +123,7 @@ impl RiverSpatialGrid {
             let (x0, x1, y0, y1) = self.cell_range(p0, p1);
             for gy in y0..=y1 {
                 for gx in x0..=x1 {
-                    self.buckets[gy * self.cols + gx].push(sref);
+                    self.push(gy * self.cols + gx, sref);
                 }
             }
         }
@@ -93,7 +142,7 @@ impl RiverSpatialGrid {
         let mut best: Option<(usize, usize, Point2D, f64)> = None;
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for &seg in &self.buckets[gy * self.cols + gx] {
+                for seg in self.bucket(gy * self.cols + gx) {
                     if !seg.is_main_stem {
                         continue;
                     }
@@ -120,7 +169,7 @@ impl RiverSpatialGrid {
         let (x0, x1, y0, y1) = self.cell_range(a, b);
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for &seg in &self.buckets[gy * self.cols + gx] {
+                for seg in self.bucket(gy * self.cols + gx) {
                     if ignore_river == Some(seg.river_idx) {
                         if ignore_v == usize::MAX
                             || (seg.is_main_stem && (seg.seg_idx == ignore_v || seg.seg_idx + 1 == ignore_v))
@@ -159,7 +208,7 @@ impl RiverSpatialGrid {
             let (x0, x1, y0, y1) = self.cell_range(a, b);
             for gy in y0..=y1 {
                 for gx in x0..=x1 {
-                    for &seg in &self.buckets[gy * self.cols + gx] {
+                    for seg in self.bucket(gy * self.cols + gx) {
                         if ignore_river == Some(seg.river_idx) {
                             if ignore_v == usize::MAX
                                 || (i == last_seg
@@ -191,7 +240,7 @@ impl RiverSpatialGrid {
         let mut bound_sq = (max_dist_m * 1.05) * (max_dist_m * 1.05);
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for &seg in &self.buckets[gy * self.cols + gx] {
+                for seg in self.bucket(gy * self.cols + gx) {
                     // Cheap bbox reject in degrees before closest-point math.
                     let smin_x = seg.p0[0].min(seg.p1[0]);
                     let smax_x = seg.p0[0].max(seg.p1[0]);
@@ -246,7 +295,7 @@ impl RiverSpatialGrid {
         let (x0, x1, y0, y1) = self.cell_range([p[0] - d_lon, p[1] - d_lat], [p[0] + d_lon, p[1] + d_lat]);
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for &seg in &self.buckets[gy * self.cols + gx] {
+                for seg in self.bucket(gy * self.cols + gx) {
                     if ignore_river == Some(seg.river_idx) {
                         continue;
                     }

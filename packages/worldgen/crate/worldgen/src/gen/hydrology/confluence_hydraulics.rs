@@ -213,9 +213,6 @@ pub(super) fn find_non_crossing_join(
         let max_slide = pv_max.min(raw_v_idx + 85);
         for cand_v in raw_v_idx.max(1)..=max_slide {
             let p_join = parent_pt(cand_v);
-            if grid.crosses_any_river(p_anchor, p_join, Some(parent_slot), cand_v) {
-                continue;
-            }
             let p_dir = parent_tangent(surf, parent_pt, pv_count, cand_v);
             let chord_dir = unit_vec(surf, p_anchor, p_join);
             let angle_deg = (chord_dir[0] * p_dir[0] + chord_dir[1] * p_dir[1]).clamp(-1.0, 1.0).acos().to_degrees();
@@ -225,7 +222,10 @@ pub(super) fn find_non_crossing_join(
             let score = (angle_deg - target_angle_deg).abs()
                 + (cand_v - raw_v_idx) as f64 * 0.45
                 + ab.abs_diff(base_back) as f64 * 0.35;
-            if best.is_none_or(|(bs, _, _)| score < bs) {
+            // The crossing test is the costly one: only a join that would win is tested.
+            if best.is_none_or(|(bs, _, _)| score < bs)
+                && !grid.crosses_any_river(p_anchor, p_join, Some(parent_slot), cand_v)
+            {
                 best = Some((score, anchor_idx, cand_v));
             }
         }
@@ -244,9 +244,6 @@ pub(super) fn find_non_crossing_join(
             let p_anchor = pts[anchor_idx];
             for cand_v in 1..=pv_max {
                 let p_join = parent_pt(cand_v);
-                if grid.crosses_any_river(p_anchor, p_join, Some(parent_slot), cand_v) {
-                    continue;
-                }
                 let p_dir = parent_tangent(surf, parent_pt, pv_count, cand_v);
                 let chord_dir = unit_vec(surf, p_anchor, p_join);
                 let angle_deg = (chord_dir[0] * p_dir[0] + chord_dir[1] * p_dir[1]).clamp(-1.0, 1.0).acos().to_degrees();
@@ -255,7 +252,9 @@ pub(super) fn find_non_crossing_join(
                 }
                 let dist_pen = surf.dist_m(p_anchor, p_join) / 600.0;
                 let score = (angle_deg - target_angle_deg).abs() + dist_pen + (cand_v.abs_diff(raw_v_idx) as f64) * 0.25;
-                if fallback.is_none_or(|(bs, _, _)| score < bs) {
+                if fallback.is_none_or(|(bs, _, _)| score < bs)
+                    && !grid.crosses_any_river(p_anchor, p_join, Some(parent_slot), cand_v)
+                {
                     fallback = Some((score, anchor_idx, cand_v));
                 }
             }
