@@ -9,14 +9,14 @@ import type {
 } from '@fantasy-maps/core';
 import {
   compileTileBundleWasm,
-  earcutWasm,
+  fillPolygonsWasm,
   labelAnchorsWasm,
   registerWorldJsbBytes,
   synthesizeRuralSiteGeometry,
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/worldgen';
 import {
-  setEarcutAccelerator,
+  setPolygonFiller,
   setLabelAnchorAccelerator,
   setTileBundleAccelerator,
   TilePipeline,
@@ -26,7 +26,7 @@ import {
   type WorldGeoJsonCollections,
 } from '@fantasy-maps/tiles';
 
-setEarcutAccelerator(earcutWasm);
+setPolygonFiller(fillPolygonsWasm);
 setTileBundleAccelerator(compileTileBundleWasm);
 setLabelAnchorAccelerator(labelAnchorsWasm);
 

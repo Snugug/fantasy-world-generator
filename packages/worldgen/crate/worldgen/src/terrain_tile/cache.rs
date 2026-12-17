@@ -19,7 +19,7 @@ pub const TERRAIN_TILE_SIZE: usize = TERRAIN_TILE_INNER + TERRAIN_TILE_SKIRT * 2
 
 const GRID_DIM: usize = 64;
 
-/// Uniform spatial grid over real cells for fast `within(lon, lat, r)` queries (replaces JS KDBush).
+/// A 64×64 bucket grid over the real cells, for visiting every cell within a radius of a point.
 pub struct CellSpatialGrid {
     min_lon: f64,
     min_lat: f64,

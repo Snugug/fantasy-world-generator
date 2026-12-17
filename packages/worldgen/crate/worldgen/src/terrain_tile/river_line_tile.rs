@@ -1,13 +1,17 @@
-//! Parallel Rust/Rayon river centerline preprojection and per-tile GPU line compilation.
+//! The river line layer: each river's centreline projected once to normalized Mercator with its
+//! width and blend per point, then per tile cut to the tile and extruded into tapered strips.
 
-use super::river_line_mesh::{
-    clip_river_seg_interval, RiverLineMeshBuilder, RiverPt, RIVER_CLIP_MAX, RIVER_CLIP_MIN, RIVER_TILE_EXTENT,
-};
 use crate::core::geo::lon_lat_to_mercator_normalized;
 use crate::core::{compute_river_width_meters, RiverChannelKind, WaterbodyKind, WorldState};
 use crate::gen::hydrology::ring_spatial::YStripRing;
+use crate::tile_clip::{ClipBox, TileFrame, TILE_EXTENT};
+use crate::tile_lines::{cut_runs, LineMesh, LinePt};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
+
+/// What the river line layer keeps of each tile: the tile and 1024 units around it, so wide
+/// rivers' strokes run on past the edge.
+const RIVER_LINE_CLIP: ClipBox = ClipBox::with_buffer(1024.0);
 
 pub struct PreprojectedRiverLine {
     pub id: u32,
@@ -175,102 +179,44 @@ pub fn preproject_river_lines(state: &WorldState) -> Vec<PreprojectedRiverLine> 
     out
 }
 
-/// Clips & extrudes all preprojected river centerlines intersecting tile `(z, x, y)`.
-pub fn compile_river_lines_tile_binary(lines: &[PreprojectedRiverLine], z: u32, x: u32, y: u32) -> Vec<u8> {
-    let mut builder = RiverLineMeshBuilder::with_capacity(4096 * 10, 8192);
-    let scale = (1u64 << z.min(30)) as f64;
-    let tx = x as f64;
-    let ty = y as f64;
-    let tile_min_nx = (tx + RIVER_CLIP_MIN / RIVER_TILE_EXTENT) / scale;
-    let tile_max_nx = (tx + RIVER_CLIP_MAX / RIVER_TILE_EXTENT) / scale;
-    let tile_min_ny = (ty + RIVER_CLIP_MIN / RIVER_TILE_EXTENT) / scale;
-    let tile_max_ny = (ty + RIVER_CLIP_MAX / RIVER_TILE_EXTENT) / scale;
-    let dist_scale = scale * RIVER_TILE_EXTENT;
+/// The line style: by where the river ends (`mouth_kind` 0 land or sea, 1 lake, 2 salt lake) and
+/// whether the run lies along the river's water polygon.
+fn line_category(mouth_kind: u8, poly_backed: bool) -> f32 {
+    let base = match mouth_kind {
+        2 => 5.0,
+        1 => 3.0,
+        _ => 1.0,
+    };
+    base + f32::from(u8::from(poly_backed))
+}
 
-    let mut run: Vec<RiverPt> = Vec::with_capacity(256);
-    for line in lines {
-        if line.max_nx < tile_min_nx
-            || line.min_nx > tile_max_nx
-            || line.max_ny < tile_min_ny
-            || line.min_ny > tile_max_ny
-        {
-            continue;
-        }
-        let n = line.nx.len();
-        let fid = line.id as f32;
-        run.clear();
-        let mut run_pb: i8 = -1;
-
-        let flush = |builder: &mut RiverLineMeshBuilder, run: &mut Vec<RiverPt>, run_pb: &mut i8| {
-            if run.len() >= 2 {
-                let pb = *run_pb != 0;
-                let cat: f32 = match (line.mouth_kind, pb) {
-                    (2, true) => 6.0,
-                    (2, false) => 5.0,
-                    (1, true) => 4.0,
-                    (1, false) => 3.0,
-                    (_, true) => 2.0,
-                    (_, false) => 1.0,
-                };
-                builder.push_run(run, fid, cat);
-            }
-            run.clear();
-            *run_pb = -1;
-        };
-
-        for i in 0..n - 1 {
-            let ax = (line.nx[i] * scale - tx) * RIVER_TILE_EXTENT;
-            let ay = (line.ny[i] * scale - ty) * RIVER_TILE_EXTENT;
-            let bx = (line.nx[i + 1] * scale - tx) * RIVER_TILE_EXTENT;
-            let by = (line.ny[i + 1] * scale - ty) * RIVER_TILE_EXTENT;
-            let Some((t0, t1)) = clip_river_seg_interval(ax, ay, bx, by) else {
-                flush(&mut builder, &mut run, &mut run_pb);
-                continue;
-            };
-            let pb = line.seg_poly_backed[i] as i8;
-            if !run.is_empty() && pb != run_pb {
-                flush(&mut builder, &mut run, &mut run_pb);
-            }
-            run_pb = pb;
-
-            let w0 = line.widths[i] as f64;
-            let w1 = line.widths[i + 1] as f64;
-            let b0 = line.blends[i] as f64;
-            let b1 = line.blends[i + 1] as f64;
-            let d0 = line.cum_merc[i] * dist_scale;
-            let d1 = line.cum_merc[i + 1] * dist_scale;
-
-            if t0 > 1e-6 && !run.is_empty() {
-                flush(&mut builder, &mut run, &mut run_pb);
-                run_pb = pb;
-            }
-            if run.is_empty() {
-                run.push(RiverPt {
-                    x: ax + (bx - ax) * t0,
-                    y: ay + (by - ay) * t0,
-                    w: w0 + (w1 - w0) * t0,
-                    b: b0 + (b1 - b0) * t0,
-                    d: d0 + (d1 - d0) * t0,
-                });
-            }
-            let end_pt = RiverPt {
-                x: ax + (bx - ax) * t1,
-                y: ay + (by - ay) * t1,
-                w: w0 + (w1 - w0) * t1,
-                b: b0 + (b1 - b0) * t1,
-                d: d0 + (d1 - d0) * t1,
-            };
-            let prev = *run.last().unwrap();
-            let dx = end_pt.x - prev.x;
-            let dy = end_pt.y - prev.y;
-            if dx * dx + dy * dy > 1e-6 {
-                run.push(end_pt);
-            }
-            if t1 < 1.0 - 1e-6 {
-                flush(&mut builder, &mut run, &mut run_pb);
-            }
-        }
-        flush(&mut builder, &mut run, &mut run_pb);
+/// The point `t` of the way along segment `i` of `line` (which runs from `a` to `b` in tile units),
+/// with its width and blend.
+fn point_along(line: &PreprojectedRiverLine, i: usize, [a, b]: [[f64; 2]; 2], t: f64, dist_scale: f64) -> LinePt {
+    let lerp = |p: f64, q: f64| p + (q - p) * t;
+    LinePt {
+        x: lerp(a[0], b[0]),
+        y: lerp(a[1], b[1]),
+        d: lerp(line.cum_merc[i], line.cum_merc[i + 1]) * dist_scale,
+        a: lerp(line.widths[i] as f64, line.widths[i + 1] as f64),
+        b: lerp(line.blends[i] as f64, line.blends[i + 1] as f64),
     }
-    builder.pack_binary()
+}
+
+/// The river line layer of tile `(z, x, y)`, packed for the renderer. A run ends where its river
+/// leaves the tile or starts or stops running along the river's water polygon.
+pub fn compile_river_lines_tile_binary(lines: &[PreprojectedRiverLine], z: u32, x: u32, y: u32) -> Vec<u8> {
+    let mut mesh = LineMesh::with_capacity(4096 * 10, 8192);
+    let frame = TileFrame::new(z, x, y);
+    let dist_scale = frame.scale * TILE_EXTENT;
+    let mut run = Vec::with_capacity(256);
+    for line in lines.iter().filter(|l| frame.touches(RIVER_LINE_CLIP, [l.min_nx, l.min_ny], [l.max_nx, l.max_ny])) {
+        let ends = |i: usize| [frame.to_tile([line.nx[i], line.ny[i]]), frame.to_tile([line.nx[i + 1], line.ny[i + 1]])];
+        let backed = |i: usize| line.seg_poly_backed[i] != 0;
+        let along = |i, seg, t| point_along(line, i, seg, t, dist_scale);
+        cut_runs(line.nx.len() - 1, RIVER_LINE_CLIP, ends, backed, along, &mut run, |pts, backed| {
+            mesh.push_run(pts, [line.id as f32, line_category(line.mouth_kind, backed)], 1.8);
+        });
+    }
+    mesh.pack_binary()
 }

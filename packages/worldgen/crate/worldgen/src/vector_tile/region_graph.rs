@@ -1,5 +1,5 @@
-//! Smoothed Voronoi region graph extraction (biomes, polities, terrestrial borders) and polygon
-//! outer/hole ring grouping, mirroring `extract-smoothed-region-graph.ts` & `group-rings-into-polygons.ts`.
+//! Traces regions of cells (biomes, polities) as smoothed polygons, and the chains between them
+//! (the land borders), from the Voronoi edges.
 
 use super::ring_group::{group_rings_into_polygons, smooth_canonical_interior_chain, BoundaryEdge};
 use super::voronoi_topo::{Pt, VoronoiTopology};

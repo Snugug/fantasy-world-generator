@@ -1,12 +1,12 @@
-//! Rust/WASM terrain field tile rasterizer (`260×260` RGBA32F: `[elev, precip, temp, isLand]`),
-//! replacing JS `d3-delaunay`, `KDBush`, and 67,600-pixel per-tile Renka-Shepard evaluation.
+//! Tile rasterization: the terrain field (`260×260` RGBA32F: `[elev, precip, temp, isLand]`),
+//! interpolated per pixel across a triangulation of the cells and ghost points around the map, plus
+//! the river water, gravel bar and river line layers.
 
 pub mod cache;
 pub mod escarpment;
 pub mod render;
 mod render_pixel;
 mod river_blend;
-mod river_line_mesh;
 pub mod river_line_tile;
 pub mod river_tile_clip;
 pub mod river_triangulate;

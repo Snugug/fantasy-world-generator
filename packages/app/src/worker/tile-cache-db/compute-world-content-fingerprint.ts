@@ -8,7 +8,7 @@ import { getDeferredRiverCounts } from '@fantasy-maps/worldgen';
  *
  * Design goals:
  * - Instant reloads at any zoom (world overview or z16 city streets) without re-running terrain
- *   sampling, earcut, line extrusion, or city synthesis.
+ *   sampling, polygon fill, line extrusion, or city synthesis.
  * - Edit-safe for current and future user-specific edits:
  *   1. Keys include `tileCodeVersion` (SHA-1 of core + generator + tiles) + world scope key +
  *      content fingerprint + glyph atlas fingerprint + monotonic `editRevision`.

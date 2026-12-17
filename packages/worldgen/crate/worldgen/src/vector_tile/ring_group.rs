@@ -1,5 +1,5 @@
-//! Polygon outer/hole ring grouping and canonical interior boundary chain smoothing,
-//! mirroring `groupRingsIntoPolygons` and `smoothCanonicalInteriorChain`.
+//! Grouping closed rings into polygons (each outer ring with the holes inside it), and smoothing
+//! the boundary chains between regions the same way from either side.
 
 use super::voronoi_topo::{
     chaikin_closed_loop, chaikin_open_keep_endpoints, vertex_pair_hash, Pt, VoronoiTopology,

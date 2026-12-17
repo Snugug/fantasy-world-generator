@@ -4,7 +4,7 @@
 use super::river_blend::{project_blend_linear, MercPt, OuterEdgeBuckets};
 use crate::core::geo::lon_lat_to_mercator_normalized;
 use crate::core::{RiverIslandKind, RiverWaterPolygon, WorldState};
-use crate::earcut::earcut_2d;
+use crate::polygon_fill::{fill_triangles, FillScratch};
 use rayon::prelude::*;
 
 pub struct PreTriPoly {
@@ -123,44 +123,32 @@ fn try_triangulate_station_strip(outer: &[MercPt]) -> Option<Vec<f64>> {
     Some(tris)
 }
 
-fn triangulate_with_earcut(outer: &[MercPt], holes: &[Vec<MercPt>]) -> Vec<f64> {
-    let total_pts: usize = outer.len() + holes.iter().map(|h| h.len()).sum::<usize>();
-    let mut flat_xy = Vec::with_capacity(total_pts * 2);
-    let mut blends = Vec::with_capacity(total_pts);
-    let mut hole_starts: Vec<u32> = Vec::with_capacity(holes.len());
-    for p in outer {
-        flat_xy.push(p.x);
-        flat_xy.push(p.y);
-        blends.push(p.b);
-    }
-    for hole in holes {
-        if hole.len() < 3 {
-            continue;
+/// Fill triangles of the water between `outer` and the island `holes`, as `[x, y, blend]` per corner.
+fn triangulate_water(outer: &[MercPt], holes: &[Vec<MercPt>], scratch: &mut FillScratch) -> Vec<f64> {
+    let rings = std::iter::once(outer).chain(holes.iter().map(Vec::as_slice).filter(|h| h.len() >= 3));
+    let mut pts: Vec<MercPt> = Vec::with_capacity(outer.len() + holes.iter().map(Vec::len).sum::<usize>());
+    let mut ring_starts = Vec::with_capacity(holes.len());
+    for ring in rings {
+        if !pts.is_empty() {
+            ring_starts.push(pts.len());
         }
-        hole_starts.push((flat_xy.len() >> 1) as u32);
-        for p in hole {
-            flat_xy.push(p.x);
-            flat_xy.push(p.y);
-            blends.push(p.b);
-        }
+        pts.extend_from_slice(ring);
     }
-    let indices = earcut_2d(&flat_xy, &hole_starts);
-    if indices.is_empty() {
-        return Vec::new();
-    }
-    let mut tris = Vec::with_capacity((indices.len() / 3) * 9);
-    for tri in indices.chunks_exact(3) {
-        let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-        tris.extend_from_slice(&[
-            flat_xy[i0 * 2], flat_xy[i0 * 2 + 1], blends[i0],
-            flat_xy[i1 * 2], flat_xy[i1 * 2 + 1], blends[i1],
-            flat_xy[i2 * 2], flat_xy[i2 * 2 + 1], blends[i2],
-        ]);
-    }
-    tris
+    let xy: Vec<[f64; 2]> = pts.iter().map(|p| [p.x, p.y]).collect();
+    fill_triangles(&xy, &ring_starts, scratch)
+        .iter()
+        .flat_map(|t| t.map(|i| pts[i as usize]))
+        .flat_map(|p| [p.x, p.y, p.b])
+        .collect()
 }
 
-fn pre_triangulate_single(river_id: u32, poly: &RiverWaterPolygon) -> Option<PreTriPoly> {
+/// Fill triangles of a gravel bar's ring, as `[x, y]` per corner.
+fn triangulate_bar(ring: &[MercPt], scratch: &mut FillScratch) -> Vec<f64> {
+    let xy: Vec<[f64; 2]> = ring.iter().map(|p| [p.x, p.y]).collect();
+    fill_triangles(&xy, &[], scratch).iter().flat_map(|t| t.map(|i| xy[i as usize])).flatten().collect()
+}
+
+fn pre_triangulate_single(river_id: u32, poly: &RiverWaterPolygon, scratch: &mut FillScratch) -> Option<PreTriPoly> {
     let outer = project_flat_to_mercator(&poly.outer_ring, Some(&poly.outer_mouth_blend));
     if outer.len() < 3 {
         return None;
@@ -192,27 +180,14 @@ fn pre_triangulate_single(river_id: u32, poly: &RiverWaterPolygon) -> Option<Pre
         }
         let kind = poly.island_kinds.get(ii).copied().unwrap_or(RiverIslandKind::Alluvial);
         if kind == RiverIslandKind::GravelBar {
-            let mut flat_bar = Vec::with_capacity(isl_pts.len() * 2);
-            for p in isl_pts.iter().rev() {
-                flat_bar.push(p.x);
-                flat_bar.push(p.y);
-            }
-            let b_idx = earcut_2d(&flat_bar, &[]);
-            for tri in b_idx.chunks_exact(3) {
-                let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                bar_tris.extend_from_slice(&[
-                    flat_bar[i0 * 2], flat_bar[i0 * 2 + 1],
-                    flat_bar[i1 * 2], flat_bar[i1 * 2 + 1],
-                    flat_bar[i2 * 2], flat_bar[i2 * 2 + 1],
-                ]);
-            }
+            bar_tris.extend(triangulate_bar(&isl_pts, scratch));
         }
         holes.push(isl_pts);
     }
     let water_tris = if holes.is_empty() {
-        try_triangulate_station_strip(&outer).unwrap_or_else(|| triangulate_with_earcut(&outer, &[]))
+        try_triangulate_station_strip(&outer).unwrap_or_else(|| triangulate_water(&outer, &[], scratch))
     } else {
-        triangulate_with_earcut(&outer, &holes)
+        triangulate_water(&outer, &holes, scratch)
     };
     if water_tris.is_empty() {
         return None;
@@ -239,6 +214,7 @@ pub fn pre_triangulate_rivers(state: &WorldState) -> Vec<PreTriPoly> {
         }
     }
     jobs.par_iter()
-        .filter_map(|&(river_id, poly)| pre_triangulate_single(river_id, poly))
+        .map_init(FillScratch::default, |scratch, &(river_id, poly)| pre_triangulate_single(river_id, poly, scratch))
+        .flatten()
         .collect()
 }
