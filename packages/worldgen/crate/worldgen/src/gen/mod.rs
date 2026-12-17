@@ -6,6 +6,7 @@ pub mod architectural_styles;
 pub mod biomes;
 pub mod city;
 pub mod climate;
+mod climate_grid;
 pub mod cultures;
 pub mod economy_trade;
 pub mod hydrology;

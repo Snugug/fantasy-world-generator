@@ -68,7 +68,7 @@ pub fn generate_tectonic_topology(args: GenerateTectonicTopologyArgs<'_, '_>) ->
                     let cv = ctx.cell_v[c] as f64;
                     let eu = f64::min(cu, 1.0 - cu);
                     let ev = f64::min(cv, 1.0 - cv);
-                    eu > 0.12 && ev > 0.12 && ctx.rift_clear_field.dist[c] as f64 >= regime.rift_clearance * 0.85
+                    eu > 0.12 && ev > 0.12 && ctx.fields.rift_clear_field.dist[c] as f64 >= regime.rift_clearance * 0.85
                 })
                 .collect();
             if p_cells.is_empty() {
@@ -91,7 +91,7 @@ pub fn generate_tectonic_topology(args: GenerateTectonicTopologyArgs<'_, '_>) ->
             let p_cells: Vec<usize> = ctx.plate_cells[pid as usize]
                 .iter()
                 .copied()
-                .filter(|&c| ctx.rift_clear_field.dist[c] as f64 >= regime.rift_clearance * 0.75)
+                .filter(|&c| ctx.fields.rift_clear_field.dist[c] as f64 >= regime.rift_clearance * 0.75)
                 .collect();
             if p_cells.is_empty() {
                 continue;

@@ -10,6 +10,7 @@ pub mod connect_key_landmarks;
 pub mod connect_point_to_main_road_network;
 pub mod cut_line_2;
 pub mod cut_line;
+mod cut_main_line;
 pub mod encode_new_raw_lines;
 pub mod ensure_main_road_connectivity;
 pub mod finalize_street_run;

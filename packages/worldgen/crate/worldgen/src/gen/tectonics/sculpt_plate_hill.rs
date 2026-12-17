@@ -52,7 +52,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 let mut damp = 1.0;
 
                 if rift_block_dist > 0.0 && !is_cont {
-                    let d_rift = self.rift_clear_field.dist[nb] as f64;
+                    let d_rift = self.fields.rift_clear_field.dist[nb] as f64;
                     if d_rift < rift_block_dist {
                         let t_r = smoothstep(rift_block_dist * 0.25, rift_block_dist, d_rift);
                         damp *= 0.28 + 0.72 * t_r;

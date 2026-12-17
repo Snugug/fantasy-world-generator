@@ -6,6 +6,7 @@ pub mod block1;
 pub mod build_landmark_parts_args;
 pub mod build_landmark_parts;
 pub mod core_kinds;
+mod fallback_spots;
 pub mod is_blocked_spot;
 pub mod landmark_parts_part2;
 pub mod landmarks_init;
