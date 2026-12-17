@@ -188,13 +188,20 @@ impl Services<'_> {
                 continue;
             }
             for forward in [true, false] {
-                let rb = if forward { None } else { Some(b.reversed()) };
-                let b = rb.as_ref().unwrap_or(b);
-                if b.stations.ends_with(rest) && b.stretches.ends_with(rest_s) {
+                if ends_with(&b.stations, rest, forward) && ends_with(&b.stretches, rest_s, forward) {
                     return Some(CarryOn { ia, ib, forward, extra: extra.to_vec(), extra_s: extra_s.to_vec() });
                 }
             }
         }
         None
+    }
+}
+
+/// Whether `xs` (read backwards unless `forward`) ends with `tail`.
+fn ends_with<T: PartialEq>(xs: &[T], tail: &[T], forward: bool) -> bool {
+    if forward {
+        xs.ends_with(tail)
+    } else {
+        tail.len() <= xs.len() && xs[..tail.len()].iter().rev().eq(tail)
     }
 }

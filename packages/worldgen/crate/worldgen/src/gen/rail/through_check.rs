@@ -109,13 +109,24 @@ impl<'l> ThroughCheck<'l> {
         if let Some(&v) = self.turns_kept.get(&id) {
             return v;
         }
-        let v = is_major_place(p.world.settlement_by_id[&id], p.args.water_port_ids) || {
-            let links = self.links;
-            let sides: Vec<i32> = links.of(id).map(|(o, _)| self.side(p, id, o)).collect();
-            sides.len() >= 2 && sides.iter().all(|&x| x != 0 && x == sides[0])
-        };
+        let v = is_major_place(p.world.settlement_by_id[&id], p.args.water_port_ids) || self.one_sided(p, id);
         self.turns_kept.insert(id, v);
         v
+    }
+
+    /// Whether two or more tracks leave station `id`, all by the same side.
+    fn one_sided(&mut self, p: &Plan<'_>, id: u32) -> bool {
+        let links = self.links;
+        let (mut count, mut first, mut same) = (0, 0, true);
+        for (o, _) in links.of(id) {
+            let side = self.side(p, id, o);
+            if count == 0 {
+                first = side;
+            }
+            same &= side != 0 && side == first;
+            count += 1;
+        }
+        count >= 2 && same
     }
 
     /// The journeys from station `from`, into `self.journeys`.
@@ -138,7 +149,8 @@ impl<'l> ThroughCheck<'l> {
     fn run_from(&mut self, p: &Plan<'_>, from: u32, turns: bool, best: &mut Vec<(u32, f64)>) {
         let links = self.links;
         best.clear();
-        let Runs { mut reached, mut seen, mut heap, mut runs, .. } = std::mem::take(&mut self.runs);
+        let mut kept = std::mem::take(&mut self.runs);
+        let Runs { reached, seen, heap, runs, .. } = &mut kept;
         reached.clear();
         seen.clear();
         heap.clear();
@@ -175,8 +187,7 @@ impl<'l> ThroughCheck<'l> {
                 heap.push((runs.len() - 1) as u32, m + w);
             }
         }
-        let rest = std::mem::take(&mut self.runs);
-        self.runs = Runs { reached, seen, heap, runs, ..rest };
+        self.runs = kept;
     }
 
     /// Every station reached from `from` without reversing, however far (in the order reached),
@@ -184,7 +195,8 @@ impl<'l> ThroughCheck<'l> {
     fn reach(&mut self, p: &Plan<'_>, from: u32, reach: &mut Vec<u32>) {
         let links = self.links;
         reach.clear();
-        let Runs { mut reached, seen_any: mut seen, mut queue, .. } = std::mem::take(&mut self.runs);
+        let mut kept = std::mem::take(&mut self.runs);
+        let Runs { reached, seen_any: seen, queue, .. } = &mut kept;
         reached.clear();
         seen.clear();
         queue.clear();
@@ -207,7 +219,6 @@ impl<'l> ThroughCheck<'l> {
                 }
             }
         }
-        let rest = std::mem::take(&mut self.runs);
-        self.runs = Runs { reached, seen_any: seen, queue, ..rest };
+        self.runs = kept;
     }
 }

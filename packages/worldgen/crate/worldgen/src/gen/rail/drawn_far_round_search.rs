@@ -166,7 +166,9 @@ impl FarRoundSearch<'_> {
             pairs
         };
         let per_station: Vec<Vec<DrawnFault>> = if n >= 12 {
-            (0..n).into_par_iter().map_init(new_scratch, station_pairs).collect()
+            // A few runs of stations per thread, each with one scratch (not one per split).
+            let run = n.div_ceil(rayon::current_num_threads() * 4).max(1);
+            (0..n).into_par_iter().with_min_len(run).map_init(new_scratch, station_pairs).collect()
         } else {
             let mut sc = new_scratch();
             (0..n).map(|from| station_pairs(&mut sc, from)).collect()

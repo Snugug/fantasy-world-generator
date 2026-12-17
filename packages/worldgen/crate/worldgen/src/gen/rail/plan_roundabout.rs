@@ -55,11 +55,12 @@ impl<'a> Plan<'a> {
     pub fn roundabout(&self, paths: &[&[u32]], at: &[u32]) -> FxHashSet<JourneyFault> {
         let st = self.stretches_of(paths);
         let mut out: FxHashSet<JourneyFault> = FxHashSet::default();
+        let mut s = RunSearch::default();
         for &c in at {
             // Only journeys between places a line calls at (a seat, or a town of callPopulation or more).
             if is_calling_place(self.world.settlement_by_cell[&c]) {
-                let by = self.runs_without_reversing(&st, c);
-                self.far_round_from(c, &st, &by, &mut out);
+                self.runs_without_reversing(&st, c, &mut s);
+                self.far_round_from(c, &st, &s.by, &mut out);
             }
         }
         out
@@ -85,10 +86,13 @@ impl<'a> Plan<'a> {
     }
 
     /// Metres to each station from station `c` without reversing (turning only at a major place),
-    /// within the far-round limit.
-    fn runs_without_reversing(&self, st: &Stretches, c: u32) -> FxHashMap<u32, f64> {
+    /// within the far-round limit, into `s.by` (`s` is cleared first: its room is kept).
+    fn runs_without_reversing(&self, st: &Stretches, c: u32, s: &mut RunSearch) {
         let rules = &RAIL_PLAN_RULES;
-        let mut s = RunSearch::default();
+        s.by.clear();
+        s.seen.clear();
+        s.heap.clear();
+        s.states.clear();
         s.by.insert(c, 0.0);
         for &(v, m, in_v) in st.adj.get(&c).into_iter().flatten() {
             s.push(v, in_v, m);
@@ -107,7 +111,6 @@ impl<'a> Plan<'a> {
                 s.push(v, in_v, mu + m);
             }
         }
-        s.by
     }
 
     /// Adds to `out` the journeys from station `c` made far round (and, at a line end, the stations it stops short of).
