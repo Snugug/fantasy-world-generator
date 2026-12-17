@@ -85,12 +85,14 @@ fn abandoned_bend(surf: &HydroSurface<'_>, pts: &[Point2D], widths: &[f64], i: u
         && reach_slope <= 0.0032
         && (4..=54).contains(&loop_slice.len())
         && loop_len >= (avg_w * 4.5).max(750.0)
-        && loop_len <= (avg_w * 48.0).clamp(4400.0, 7200.0);
+        // Abandoned loops run up to ~48 channel widths: cutoff lengths scale with the channel
+        // (Constantine & Dunne 2008; Ucayali cutoffs remove 5–89 widths, Schwenk & Foufoula-Georgiou 2016).
+        && loop_len <= (raw_w * 48.0).max(4400.0);
     if !mature {
         return None;
     }
     let fine_loop = resample_oxbow_arc(surf, loop_slice, (avg_w * 0.85).clamp(75.0, 140.0));
-    (fine_loop.len() >= 6).then(|| ExcisedOxbow { pts: fine_loop, width_m: (avg_w * 0.88).clamp(30.0, 220.0), slope: reach_slope })
+    (fine_loop.len() >= 6).then(|| ExcisedOxbow { pts: fine_loop, width_m: (raw_w * 0.88).max(30.0), slope: reach_slope })
 }
 
 /// Smooths a neck-cutoff seam across `±max(6, (3.0 * avg_w / ds) as usize)` vertices with a cubic

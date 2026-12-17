@@ -72,8 +72,24 @@ pub(super) fn meander_river(
         resample_ds_m: Some(fine_ds),
         ..pass(&axis_b, &elev_b)
     };
+    if !resolves_alluvial_bends(surf, &pts, fine_ds) {
+        return (pts, flux, Vec::new());
+    }
     let oxbows = fine.run(&mut pts, &mut flux);
     (pts, flux, oxbows)
+}
+
+/// Whether the vertex budget lets the fine pass run over `pts` at its own spacing `fine_ds`.
+///
+/// Its bends grow at the Howard–Knutson wavelength of the curvature decay length, about eight
+/// decay lengths (Howard & Knutson 1984), and that decay length can never be shorter than
+/// `2.75·ds`. On a river too long for `MAX_RIVER_VERTICES` vertices at `fine_ds` the budget
+/// coarsens the spacing, the floor takes over, and every bend of the river grows at the one
+/// wavelength the spacing selects (λ ≈ 22·ds): a periodic train set by the vertex count, not the
+/// channel. Such a river keeps its valley bends.
+fn resolves_alluvial_bends(surf: &HydroSurface<'_>, pts: &[Point2D], fine_ds: f64) -> bool {
+    let arc_m: f64 = pts.windows(2).map(|w| surf.dist_m(w[0], w[1])).sum();
+    (arc_m / fine_ds).round() < (MAX_RIVER_VERTICES - 1) as f64
 }
 
 /// Ground elevation along `axis`, never rising downstream.
