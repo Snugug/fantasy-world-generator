@@ -86,10 +86,12 @@ export function extractSymbolBoxes(vertices: Float32Array): DrawnSymbolBox[] {
       }
     }
   }
-  // Drop bare city marker dots (cat 11..14) whose text label was collision-culled so only cities
-  // with an actually visible label can be hovered/clicked.
+  // Drop bare town and seat dots (cat 11..13) whose text label was collision-culled so only those
+  // with an actually visible label can be hovered/clicked. A capital star (cat 14) is a primary
+  // marker drawn whether or not its name fits, like a volcano, so it stays clickable on its own.
   return raw.filter(
-    (b) => !(b.category >= 10.5 && b.category < 14.5) || labeledCityAnchors.has(`${b.anchorX},${b.anchorY}`),
+    (b) =>
+      !(b.category >= 10.5 && b.category < 13.5) || labeledCityAnchors.has(`${b.anchorX},${b.anchorY}`),
   );
 }
 

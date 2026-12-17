@@ -789,3 +789,27 @@ describe('visible symbol hit-testing', () => {
     expect(firstSymbolIdx).toBeGreaterThan(firstHighlightIdx);
   });
 });
+
+describe('bare capital stars', () => {
+  it('a capital star whose name was culled stays clickable on its own', () => {
+    const { renderer } = setup();
+    renderer.camera.centerAt(0, 0, 5.1);
+    const coord = renderer.camera.visibleTiles(20)[0]!;
+    // Only the star (cat 14) is drawn: the capital's name lost every placement to its neighbours.
+    const star = [[-7, -7], [7, -7], [7, 7], [-7, 7]].flatMap(([x, y]) => [2600, 2048, x!, y!, 0, 0, 20, 2, 100, 14]);
+    renderer.uploadTile({
+      coord,
+      terrainField: new Float32Array(4),
+      polygons: {},
+      lines: {},
+      symbols: { 'city-labels': { vertices: new Float32Array(star), indices: new Uint32Array([0, 1, 2, 0, 2, 3]) } },
+    });
+    const m = renderer.camera.computeTileMatrix(coord, 4096);
+    const w = m[3]! * 2600 + m[7]! * 2048 + m[15]!;
+    const capX = (((m[0]! * 2600 + m[4]! * 2048 + m[12]!) / w) * 0.5 + 0.5) * renderer.camera.widthPx;
+    const capY = (0.5 - ((m[1]! * 2600 + m[5]! * 2048 + m[13]!) / w) * 0.5) * renderer.camera.heightPx;
+
+    expect(renderer.queryVisibleSymbolAt(capX, capY)?.kind).toBe('city');
+    expect(renderer.queryVisibleSymbolAt(capX + 10, capY, 12)?.kind).toBe('city');
+  });
+});
