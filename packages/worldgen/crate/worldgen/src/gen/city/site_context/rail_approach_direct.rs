@@ -1,7 +1,7 @@
 //! An approach solved on its own: a smooth dry curve from a splice point on the route to the lead
 //! beyond the station throat, the best of several splices along the route.
 
-use super::rail_approach_curve::{evaluate_curve, solve_smooth_dry_approach, ApproachObstacles, CurveMetrics};
+use super::rail_approach_curve::{curve_shape, evaluate_curve, solve_smooth_dry_approach, ApproachObstacles, CurveMetrics};
 use super::rail_approach_grid::is_sharp_raw_neighborhood;
 use super::rail_approach_helpers::{append_straight_lead, points_same_bank, sample_at_arc, splice_wrong_bank};
 use super::rail_approach_solver::{Frame, RawEntry, Solver, Spliced};
@@ -25,13 +25,22 @@ pub(crate) fn evaluate_curve_tiered_cost(pts: &[Pt], obs: &ApproachObstacles) ->
     }
 }
 
-/// A splice tried: the curve laid from it, where it is, and its cost.
+/// A splice tried: the curve laid from it, where it is, and its cost (of which `kept` is for the
+/// route it leaves in place).
 struct Choice {
     curve: Vec<Pt>,
     sp_pt: Pt,
     s: f64,
     seg: usize,
     cost: f64,
+    kept: f64,
+}
+
+impl Choice {
+    /// What the curve it lays costs.
+    fn curve_cost(&self) -> f64 {
+        self.cost - self.kept
+    }
 }
 
 /// How far out along `ent` to splice first: past the lead and the hub's reach, straight out ahead
@@ -59,7 +68,23 @@ pub(super) fn base_splice_s(ent: &RawEntry, f: &Frame, hub: Pt) -> f64 {
         .unwrap_or(f.max_s.min((f.min_r_hub + 200.0).min(*ent.cum.last().unwrap_or(&0.0))))
 }
 
-/// The splice distances tried: steps out from `base_s`, and past the first dry point.
+/// Where along `ent` (within `max_s`) the line last stands on land before a stretch of it runs
+/// out over sea or lake: a bridge's abutment. Splices beyond it are in the water, so an approach
+/// that is to leave the bridge in a fair curve must be spliced right there, on the bridge's line.
+pub(super) fn shore_splice_s(obs: &ApproachObstacles, ent: &RawEntry, max_s: f64) -> Option<f64> {
+    let wet = |p: Pt| obs.is_ocean_or_lake_world(p[0], p[1]);
+    let seg_wet = |a: Pt, b: Pt| {
+        let steps = ((crate::math::len2(b[0] - a[0], b[1] - a[1]) / 15.0).ceil() as usize).max(1);
+        (1..=steps).map(|k| k as f64 / steps as f64).any(|t| wet([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]))
+    };
+    let k = (1..ent.pts.len())
+        .take_while(|&k| ent.cum[k - 1] <= max_s)
+        .find(|&k| seg_wet(ent.pts[k - 1], ent.pts[k]))?;
+    (!wet(ent.pts[k - 1])).then_some(ent.cum[k - 1])
+}
+
+/// The splice distances tried: steps out from `base_s`, past the first dry point, and at the
+/// shore where the line runs out over water.
 pub(super) fn candidate_splices(base_s: f64, f: &Frame) -> Vec<f64> {
     let mut cand_ss: Vec<f64> = Vec::new();
     let mut add = |s: f64| {
@@ -76,7 +101,25 @@ pub(super) fn candidate_splices(base_s: f64, f: &Frame) -> Vec<f64> {
             add(ds + extra);
         }
     }
+    if let Some(shore) = f.shore_s {
+        add(shore);
+    }
     cand_ss
+}
+
+/// What the shape of the line an approach spliced at `(sp_pt, sp_seg)` leaves in place costs: the
+/// route from the splice out to the farthest splice tried (`max_s`), whose turns the corridor keeps.
+/// Every splice is judged over the same stretch of line, the curve it lays plus the route it leaves.
+fn kept_route_cost(ent: &RawEntry, (sp_pt, sp_seg): (Pt, usize), max_s: f64) -> f64 {
+    let last = ent.cum.iter().position(|&c| c >= max_s).unwrap_or(ent.pts.len() - 1);
+    if last <= sp_seg {
+        return 0.0;
+    }
+    let mut kept = Vec::with_capacity(last - sp_seg + 1);
+    kept.push(sp_pt);
+    kept.extend_from_slice(&ent.pts[sp_seg + 1..=last]);
+    let m = curve_shape(&kept);
+    m.cost() - m.length_m * 0.20
 }
 
 /// The curve from the splice `(sp_pt, sp_t, sp_seg)` to `lead`, then straight to the throat; and
@@ -102,7 +145,7 @@ impl Solver<'_, '_> {
             self.try_splice(ent, f, s, &mut best);
         }
         let mut best = best.expect("at least one splice is tried");
-        if best.cost > 55_000.0 {
+        if best.curve_cost() > 55_000.0 {
             self.relaxed_retry(ent, f, &mut best);
         }
         let app = CityRailApproach {
@@ -129,11 +172,13 @@ impl Solver<'_, '_> {
         let sp_blocked = obs.point_blocked(sp_pt[0], sp_pt[1], 4.0)
             || splice_wrong_bank(&self.b.q, sp_pt, f.sb_comp)
             || f.min_dry_s.is_some_and(|ds| s + 5.0 < ds);
-        if sp_blocked && best.as_ref().is_some_and(|c| c.cost < 50_000.0) {
+        if sp_blocked && best.as_ref().is_some_and(|c| c.curve_cost() < 50_000.0) {
             return;
         }
         let (curve, chk) = lay_curve(ent, (sp_pt, sp_t, sp_seg), f.lead_pt, f, &obs);
         let (_, mut cost) = evaluate_curve_tiered_cost(&chk, &obs);
+        let kept = kept_route_cost(ent, (sp_pt, sp_seg), f.max_s);
+        cost += kept;
         if sp_blocked {
             cost += 15_000_000.0;
         }
@@ -141,7 +186,7 @@ impl Solver<'_, '_> {
             cost += 2_500.0;
         }
         if best.as_ref().is_none_or(|c| cost < c.cost) {
-            *best = Some(Choice { curve, sp_pt, s, seg: sp_seg, cost });
+            *best = Some(Choice { curve, sp_pt, s, seg: sp_seg, cost, kept });
         }
     }
 
@@ -170,8 +215,10 @@ impl Solver<'_, '_> {
             }
             let (curve, chk) = lay_curve(ent, (sp_pt, sp_t, sp_seg), lp, f, &obs);
             let (m, cost) = evaluate_curve_tiered_cost(&chk, &obs);
+            let kept = kept_route_cost(ent, (sp_pt, sp_seg), f.max_s);
+            let cost = cost + kept;
             if m.min_radius_m >= 112.0 && cost < best.cost {
-                *best = Choice { curve, sp_pt, s, seg: sp_seg, cost };
+                *best = Choice { curve, sp_pt, s, seg: sp_seg, cost, kept };
             }
         }
     }

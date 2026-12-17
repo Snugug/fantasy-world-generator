@@ -127,6 +127,24 @@ impl CurveMetrics {
 }
 
 pub(crate) fn evaluate_curve(pts: &[Pt], obs: &ApproachObstacles, margin_m: f64) -> CurveMetrics {
+    let res = resample_uniform(pts, 30.0);
+    let mut m = shape_of(pts, &res);
+    // Count blocked 30 m interior spans so obstacle cost is invariant to input vertex density.
+    m.blocked = res
+        .windows(2)
+        .enumerate()
+        .filter(|&(i, w)| i > 0 && i + 1 < res.len() - 1 && obs.segment_blocked(w[0], w[1], margin_m))
+        .count();
+    m
+}
+
+/// The shape of `pts` (its turns, radius and length), whatever is in its way.
+pub(crate) fn curve_shape(pts: &[Pt]) -> CurveMetrics {
+    shape_of(pts, &resample_uniform(pts, 30.0))
+}
+
+/// The shape of `pts`, given it resampled every 30 m as `res`.
+fn shape_of(pts: &[Pt], res: &[Pt]) -> CurveMetrics {
     let mut length_m = 0.0;
     let mut max_vtx_deg = 0.0f64;
     for w in pts.windows(2) {
@@ -139,19 +157,11 @@ pub(crate) fn evaluate_curve(pts: &[Pt], obs: &ApproachObstacles, margin_m: f64)
             max_vtx_deg = max_vtx_deg.max(signed_turn_rad(w[0], w[1], w[2]).abs().to_degrees());
         }
     }
-    let res = resample_uniform(pts, 30.0);
-    // Count blocked 30 m interior spans so obstacle cost is invariant to input vertex density.
-    let mut blocked = 0usize;
-    for (i, w) in res.windows(2).enumerate() {
-        if i > 0 && i + 1 < res.len() - 1 && obs.segment_blocked(w[0], w[1], margin_m) {
-            blocked += 1;
-        }
-    }
     let mut turns = Vec::with_capacity(res.len());
     let mut max_30m_deg = 0.0f64;
     let mut min_radius_m = f64::INFINITY;
     for res_step in [30.0_f64, 20.0] {
-        let rpts = if res_step == 30.0 { &res } else { &resample_uniform(pts, res_step) };
+        let rpts = if res_step == 30.0 { res } else { &resample_uniform(pts, res_step) };
         for w in rpts.windows(3) {
             let tr = signed_turn_rad(w[0], w[1], w[2]);
             if tr.abs() > 1e-4 {
@@ -183,7 +193,7 @@ pub(crate) fn evaluate_curve(pts: &[Pt], obs: &ApproachObstacles, margin_m: f64)
             }
         }
     }
-    CurveMetrics { blocked, max_vtx_deg, max_30m_deg, min_radius_m, zigzags, max_win_cum_deg, length_m }
+    CurveMetrics { blocked: 0, max_vtx_deg, max_30m_deg, min_radius_m, zigzags, max_win_cum_deg, length_m }
 }
 
 /// Evaluates `curve` including virtual tangent extensions (`p0 - 40*t0` before start, `p1 + 40*t1`

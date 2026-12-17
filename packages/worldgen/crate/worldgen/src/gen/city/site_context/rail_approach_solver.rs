@@ -4,6 +4,7 @@
 
 use super::build_city_site_context_args::SiteBuild;
 use super::rail_approach_curve::ApproachObstacles;
+use super::rail_approach_direct::shore_splice_s;
 use super::rail_approach_helpers::{corridor_bank_info, cum_arc, route_local_from_station, sample_at_arc};
 use super::rail_approach_junctions::{finalize_merged_approach, solve_converging_approach, JunctionMergeChoice};
 use crate::core::{CityRailApproach, CityTransitRailApproaches, RailThroatEnd, RailThroatEnds};
@@ -68,6 +69,9 @@ pub(super) struct Frame {
     pub sb_comp: Option<u16>,
     pub min_dry_s: Option<f64>,
     pub min_r_hub: f64,
+    /// Where the line last stands on land before it runs out over sea or lake, if it does so
+    /// within `max_s`: the abutment its bridge leaves from.
+    pub shore_s: Option<f64>,
 }
 
 /// Solves authoritative dry minimum-radius rail approach curves for every rail corridor entering
@@ -219,7 +223,8 @@ impl<'s, 'a> Solver<'s, 'a> {
             corridor_bank_info(&self.obs(false), &ent.pts, &ent.cum, hub, throat_pt, self.site.deflect_r.max(b.base_radius_m));
         let hub_shift = crate::math::len2(hub[0] - ent.pts[0][0], hub[1] - ent.pts[0][1]);
         let min_r_hub = (throat_len + THROAT_LEAD_M + 460.0).max(hub_shift * 1.65).max(b.base_radius_m * 0.85);
-        Frame { ex, throat_len, throat_pt, lead_pt, max_s, sb_comp, min_dry_s, min_r_hub }
+        let shore_s = shore_splice_s(&self.obs(false), ent, max_s);
+        Frame { ex, throat_len, throat_pt, lead_pt, max_s, sb_comp, min_dry_s, min_r_hub, shore_s }
     }
 
     /// Solves entry `idx`: onto the line it shares a stem with, else onto an earlier line at the
