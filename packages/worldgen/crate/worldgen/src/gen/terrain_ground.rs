@@ -16,7 +16,6 @@ use crate::core::terrain_surface::ground_candidates_of::{
     smooth_ground_elevation_with_candidates, GroundCandidates, GroundCandidatesTable,
 };
 use crate::core::WorldState;
-use crate::gen::voronoi_geom::find_nearest_cell;
 use std::cell::Cell;
 use std::sync::OnceLock;
 
@@ -65,7 +64,7 @@ pub fn ground_elevation_at(tg: &TerrainGround, state: &WorldState, lon: f64, lat
     let mesh = &state.mesh;
     let cells = &state.cells;
     let hint = GROUND_HINT.with(|h| h.get());
-    let c = find_nearest_cell(mesh, lon, lat, hint as f64);
+    let c = mesh.nearest_cell(lon, lat, hint);
     GROUND_HINT.with(|h| h.set(c));
     let cands = ground_candidates_of(state, &g.field, c as u32, &g.table);
     smooth_ground_elevation_with_candidates(
@@ -97,7 +96,7 @@ impl<'a> GroundSampler<'a> {
         let g = self.g;
         let mesh = &state.mesh;
         let hint = if self.last_cell != usize::MAX { self.last_cell } else { GROUND_HINT.with(|h| h.get()) };
-        let c = find_nearest_cell(mesh, lon, lat, hint as f64);
+        let c = mesh.nearest_cell(lon, lat, hint);
         if c != self.last_cell {
             self.last_cell = c;
             GROUND_HINT.with(|h| h.set(c));

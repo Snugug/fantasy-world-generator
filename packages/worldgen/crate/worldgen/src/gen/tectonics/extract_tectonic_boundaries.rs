@@ -177,7 +177,7 @@ pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSe
         }
 
         let mut used_seg = vec![0u8; grp.segs.len()];
-        vertices.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+        vertices.sort_unstable();
         let mut ordered_starts: Vec<u32> = vertices.iter().copied().filter(|v| adj[v].len() != 2).collect();
         ordered_starts.extend(vertices.iter().copied().filter(|v| adj[v].len() == 2));
 

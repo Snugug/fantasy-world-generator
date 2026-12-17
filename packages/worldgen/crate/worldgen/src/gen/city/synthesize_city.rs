@@ -95,7 +95,7 @@ pub fn synthesize_settlement_geometry_upto(
     } else {
         WardPartitionResult {
             wards: Vec::new(),
-            ward_rings_by_id: Default::default(),
+            ward_rings: Vec::new(),
             ground_areas: Vec::new(),
             plaza_center: [0.0, 0.0],
             plaza_radius_m: 0.0,

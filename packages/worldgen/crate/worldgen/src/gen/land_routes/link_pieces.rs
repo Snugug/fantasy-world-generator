@@ -6,12 +6,12 @@ use crate::core::geo::haversine_meters;
 use crate::core::{Settlement, WorldState};
 use crate::gen::land_network::{LandLink, LandNetwork, RoadSurface};
 use crate::gen::road_graph::{road_edge_key, RoadEdgeKey, SettlementByCell};
-use fmg_js::collections::js_map;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 /// The first settlement listed in each cell, and the lowest settlement id in each cell.
 pub(super) fn settlements_by_cell(state: &WorldState) -> (SettlementByCell<'_>, FxHashMap<usize, u32>) {
-    let mut settlement_by_cell: SettlementByCell = js_map();
+    let mut settlement_by_cell: SettlementByCell = BTreeMap::new();
     let mut settlement_id_at_cell: FxHashMap<usize, u32> = FxHashMap::default();
     for s in &state.settlements {
         let c = s.cell_id as usize;
@@ -29,7 +29,7 @@ pub(super) fn settlements_by_cell(state: &WorldState) -> (SettlementByCell<'_>, 
 /// The links in id order, and the link owning each unpinned edge: the first, in that order, to use it.
 pub(super) fn link_edge_owners(net: &LandNetwork) -> (Vec<usize>, FxHashMap<RoadEdgeKey, u32>) {
     let mut link_order: Vec<usize> = (0..net.links.len()).collect();
-    link_order.sort_by(|&a, &b| crate::ord(net.links[a].id as f64 - net.links[b].id as f64));
+    link_order.sort_by_key(|&a| net.links[a].id);
     let mut owner_of: FxHashMap<RoadEdgeKey, u32> = FxHashMap::default();
     for &li in &link_order {
         let link = &net.links[li];

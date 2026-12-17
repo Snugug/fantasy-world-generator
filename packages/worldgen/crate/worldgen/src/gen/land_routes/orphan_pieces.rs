@@ -4,9 +4,8 @@ use super::road_components::Piece;
 use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::road_graph::{road_edge_key, RoadEdgeKey};
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// Nearest settlement over the road graph from `start` (by edge length, ties by id), skipping `exclude`.
 pub(crate) fn nearest_settlement_over_network(
@@ -50,10 +49,6 @@ pub(crate) fn nearest_settlement_over_network(
     best.map(|(id, _)| id)
 }
 
-fn edge_key_string(key: &RoadEdgeKey) -> String {
-    format!("{}:{}", key.0, key.1)
-}
-
 /// Network edges that belong to no link and are not pinned, cut into chains.
 pub(crate) fn orphan_pieces(
     net: &LandNetwork,
@@ -62,10 +57,8 @@ pub(crate) fn orphan_pieces(
     surface_of: &dyn Fn(&RoadEdgeKey) -> RoadSurface,
     nearest_other_settlement: &dyn Fn(u32) -> Option<u32>,
 ) -> Vec<Piece> {
-    let mut keyed: Vec<(String, RoadEdgeKey)> = net.road_graph.edges.iter().map(|k| (edge_key_string(k), *k)).collect();
-    keyed.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut orphan_adj: JsMap<usize, Vec<usize>> = js_map();
-    for (_, key) in &keyed {
+    let mut orphan_adj: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for key in &net.road_graph.edges {
         if owned.contains(key) || net.pinned_edges.contains(key) {
             continue;
         }
@@ -77,7 +70,7 @@ pub(crate) fn orphan_pieces(
         return Vec::new();
     }
     for list in orphan_adj.values_mut() {
-        list.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+        list.sort_unstable();
     }
 
     let is_break = |c: usize| -> bool {
@@ -108,20 +101,18 @@ pub(crate) fn orphan_pieces(
         }
         chains.push(cells);
     };
-    let mut cells_sorted: Vec<usize> = orphan_adj.keys().copied().collect();
-    cells_sorted.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
-    for &c in &cells_sorted {
+    for (&c, nbs) in &orphan_adj {
         if !is_break(c) {
             continue;
         }
-        for &nb in &orphan_adj[&c] {
+        for &nb in nbs {
             if !visited.contains(&road_edge_key(c, nb)) {
                 walk(&mut visited, c, nb);
             }
         }
     }
-    for &c in &cells_sorted {
-        for &nb in &orphan_adj[&c] {
+    for (&c, nbs) in &orphan_adj {
+        for &nb in nbs {
             if !visited.contains(&road_edge_key(c, nb)) {
                 walk(&mut visited, c, nb);
             }

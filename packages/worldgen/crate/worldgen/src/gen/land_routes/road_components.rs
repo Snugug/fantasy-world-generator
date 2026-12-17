@@ -8,6 +8,7 @@ use crate::gen::spline::Point2D;
 use fmg_js::jsb::Float32Array;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
+use std::collections::BTreeMap;
 
 pub const LAND_PILGRIMAGE_PLACEHOLDER: f64 = 0.25;
 
@@ -76,7 +77,7 @@ pub fn apply_water_lane_traffic(routes: &mut [Route], result: &RoadEconomyResult
 
 /// Settlement id → component id over land routes of unpaved-road or better (lookups only by the
 /// callers; returned in settlement id order as the TS Map is).
-pub fn road_components(state: &WorldState, routes: &[Route]) -> fmg_js::JsMap<u32, u32> {
+pub fn road_components(state: &WorldState, routes: &[Route]) -> BTreeMap<u32, u32> {
     let mut parent: FxHashMap<u32, u32> = FxHashMap::default();
     fn find(parent: &mut FxHashMap<u32, u32>, mut c: u32) -> u32 {
         let mut r = c;
@@ -107,10 +108,10 @@ pub fn road_components(state: &WorldState, routes: &[Route]) -> fmg_js::JsMap<u3
             }
         }
     }
-    let mut out = fmg_js::collections::js_map();
+    let mut out = BTreeMap::new();
     let mut label_of_root: FxHashMap<u32, u32> = FxHashMap::default();
     let mut sorted: Vec<&crate::core::Settlement> = state.settlements.iter().collect();
-    sorted.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
+    sorted.sort_by_key(|a| a.id);
     for s in sorted {
         if !parent.contains_key(&s.cell_id) {
             continue;
@@ -159,11 +160,11 @@ pub fn build_road_chains<C: PartialEq>(
     let mut chain_by_edge: FxHashMap<RoadEdgeKey, Rc<RoadChain>> = FxHashMap::default();
     let mut visited: FxHashSet<RoadEdgeKey> = FxHashSet::default();
     let mut starts: Vec<usize> = topo_nodes.iter().copied().collect();
-    starts.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+    starts.sort_unstable();
     for start_node in starts {
         let mut nbs: Vec<usize> =
             road_graph.node_neighbors.get(&start_node).map(|s| s.iter().copied().collect()).unwrap_or_default();
-        nbs.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+        nbs.sort_unstable();
         for first_step in nbs {
             let fk = road_edge_key(start_node, first_step);
             if visited.contains(&fk) {

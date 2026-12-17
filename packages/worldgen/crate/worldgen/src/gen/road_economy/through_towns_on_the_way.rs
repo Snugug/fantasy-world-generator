@@ -11,9 +11,8 @@ use crate::gen::road_graph::{
     get_route_spatial_cache, half_edge_index, has_dry_cell_crossing, is_dry_land_cell,
     road_edge_key, RoadEdgeKey, SettlementByCell,
 };
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 /// Settlement polity ids at the two ends of a link (0 when a settlement is missing or unclaimed).
 pub fn end_polities(state: &WorldState, link: &LandLink) -> [u32; 2] {
@@ -31,7 +30,7 @@ pub fn end_polities(state: &WorldState, link: &LandLink) -> [u32; 2] {
 }
 
 /// Who pays for building edge u→v of a link whose end settlements belong to `ends`.
-pub fn charge_build_cost(by_polity: &mut JsMap<u32, f64>, holder: u32, ends: [u32; 2], cost: f64) {
+pub fn charge_build_cost(by_polity: &mut BTreeMap<u32, f64>, holder: u32, ends: [u32; 2], cost: f64) {
     let mut add = |id: u32, v: f64| {
         let prev = by_polity.get(&id).copied().unwrap_or(0.0);
         by_polity.insert(id, prev + v);
@@ -47,7 +46,7 @@ pub fn charge_build_cost(by_polity: &mut JsMap<u32, f64>, holder: u32, ends: [u3
             payers.push(p);
         }
     }
-    payers.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
+    payers.sort_unstable();
     if payers.is_empty() {
         add(0, cost);
     } else {
@@ -191,11 +190,11 @@ pub fn through_towns_on_the_way(
     settlement_cells: &FxHashSet<usize>,
     buildable: &dyn Fn(&LandNetwork, usize, usize, usize, RoadSurface) -> bool,
     window_tier: &dyn Fn(&LandNetwork, &[usize], usize, usize) -> Option<RoadSurface>,
-) -> (Vec<usize>, JsMap<RoadEdgeKey, RoadSurface>) {
+) -> (Vec<usize>, BTreeMap<RoadEdgeKey, RoadSurface>) {
     let mesh = &state.mesh;
     let mut p: Vec<usize> = path.to_vec();
-    let mut raised: JsMap<RoadEdgeKey, RoadSurface> = js_map();
-    let empty: SettlementByCell = js_map();
+    let mut raised: BTreeMap<RoadEdgeKey, RoadSurface> = BTreeMap::new();
+    let empty: SettlementByCell = BTreeMap::new();
 
     let ok = |net: &mut LandNetwork, tier: RoadSurface, u: usize, v: usize| -> bool {
         let i = mesh_step(state, u, v);
@@ -257,7 +256,7 @@ pub fn through_towns_on_the_way(
     };
 
     let mut towns: Vec<usize> = near.into_iter().collect();
-    towns.sort_by(|&a, &b| crate::ord(a as f64 - b as f64));
+    towns.sort_unstable();
     for town in towns {
         if p.contains(&town) {
             continue;

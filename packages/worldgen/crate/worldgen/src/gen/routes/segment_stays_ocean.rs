@@ -6,7 +6,7 @@ use super::landmass_index_of::{is_inside_drawn_landmass, landmass_index_of};
 use crate::core::WorldState;
 use crate::gen::road_graph::{get_route_spatial_cache, is_ocean_cell, RouteSpatialCache};
 use crate::gen::spline::Point2D;
-use crate::gen::voronoi_geom::{get_shared_voronoi_edge, NearestCellIndex, SharedVoronoiEdge};
+use crate::gen::voronoi_geom::{get_shared_voronoi_edge, SharedVoronoiEdge};
 
 pub use crate::gen::road_graph::OceanCrossing;
 
@@ -23,12 +23,11 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
     let x1 = p1[0] as f32 as f64;
     let y1 = p1[1] as f32 as f64;
     let mesh = &state.mesh;
-    let nearest = NearestCellIndex::new(mesh);
     let spatial = get_route_spatial_cache(state);
     if spatial.deep_ocean[hint_cell] == 1 {
-        let c_start = nearest.find(x0, y0, hint_cell as f64);
+        let c_start = mesh.nearest_cell(x0, y0, hint_cell);
         if spatial.deep_ocean[c_start] == 1 {
-            let c_end = nearest.find(x1, y1, c_start as f64);
+            let c_end = mesh.nearest_cell(x1, y1, c_start);
             if spatial.deep_ocean[c_end] == 1 && are_mesh_neighbors_or_equal(mesh, c_start, c_end) {
                 return true;
             }
@@ -63,7 +62,7 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
         let t = s / steps;
         let lon64 = x0 + (x1 - x0) * t;
         let lat64 = y0 + (y1 - y0) * t;
-        hint = nearest.find(lon64, lat64, hint as f64);
+        hint = mesh.nearest_cell(lon64, lat64, hint);
         if !is_ocean_cell(state, hint) {
             return false;
         }
@@ -87,12 +86,11 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
         }
         let lon = lon64 as f32 as f64;
         let lat = lat64 as f32 as f64;
-        let h = hint as f64;
-        if !is_ocean_cell(state, nearest.find(lon, lat, h))
-            || !is_ocean_cell(state, nearest.find(lon + eps, lat, h))
-            || !is_ocean_cell(state, nearest.find(lon - eps, lat, h))
-            || !is_ocean_cell(state, nearest.find(lon, lat + eps, h))
-            || !is_ocean_cell(state, nearest.find(lon, lat - eps, h))
+        if !is_ocean_cell(state, mesh.nearest_cell(lon, lat, hint))
+            || !is_ocean_cell(state, mesh.nearest_cell(lon + eps, lat, hint))
+            || !is_ocean_cell(state, mesh.nearest_cell(lon - eps, lat, hint))
+            || !is_ocean_cell(state, mesh.nearest_cell(lon, lat + eps, hint))
+            || !is_ocean_cell(state, mesh.nearest_cell(lon, lat - eps, hint))
         {
             return false;
         }
@@ -125,14 +123,12 @@ pub fn is_point_in_drawn_ocean(state: &WorldState, pt: Point2D, hint_cell: usize
         return false;
     }
     let mesh = &state.mesh;
-    let nearest = NearestCellIndex::new(mesh);
-    let c = nearest.find(x, y, hint_cell as f64);
-    let cf = c as f64;
+    let c = mesh.nearest_cell(x, y, hint_cell);
     is_ocean_cell(state, c)
-        && is_ocean_cell(state, nearest.find(x + eps, y, cf))
-        && is_ocean_cell(state, nearest.find(x - eps, y, cf))
-        && is_ocean_cell(state, nearest.find(x, y + eps, cf))
-        && is_ocean_cell(state, nearest.find(x, y - eps, cf))
+        && is_ocean_cell(state, mesh.nearest_cell(x + eps, y, c))
+        && is_ocean_cell(state, mesh.nearest_cell(x - eps, y, c))
+        && is_ocean_cell(state, mesh.nearest_cell(x, y + eps, c))
+        && is_ocean_cell(state, mesh.nearest_cell(x, y - eps, c))
 }
 
 #[derive(Clone, Debug, PartialEq)]

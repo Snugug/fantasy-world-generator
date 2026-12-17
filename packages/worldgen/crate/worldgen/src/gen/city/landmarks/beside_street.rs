@@ -297,18 +297,15 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                             .copied()
                             .filter(|a| self.dist_to_freshwater_river_bank(a.pos[0], a.pos[1]) <= 145.0)
                             .collect();
-                        c.sort_by(|&a, &b| crate::ord({
-                            self.dist_to_freshwater_river_bank(a.pos[0], a.pos[1])
-                                - self.dist_to_freshwater_river_bank(b.pos[0], b.pos[1])
-                        }));
+                        c.sort_by(|a, b| {
+                            self.dist_to_freshwater_river_bank(a.pos[0], a.pos[1]).total_cmp(&self.dist_to_freshwater_river_bank(b.pos[0], b.pos[1]))
+                        });
                         Some(c)
                     }
                     Pass::Hub => {
                         let mut c: Vec<StreetAnchor> =
                             pool.iter().copied().filter(|a| bs.min_dist_to_hub(a.pos[0], a.pos[1]) <= 210.0).collect();
-                        c.sort_by(|&a, &b| crate::ord({
-                            bs.min_dist_to_hub(a.pos[0], a.pos[1]) - bs.min_dist_to_hub(b.pos[0], b.pos[1])
-                        }));
+                        c.sort_by(|a, b| bs.min_dist_to_hub(a.pos[0], a.pos[1]).total_cmp(&bs.min_dist_to_hub(b.pos[0], b.pos[1])));
                         Some(c)
                     }
                     _ => None,

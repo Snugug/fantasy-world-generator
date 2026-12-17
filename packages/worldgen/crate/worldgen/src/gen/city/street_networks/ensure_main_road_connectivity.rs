@@ -276,7 +276,7 @@ impl StreetNetworkState {
         let mut gates: Vec<f64> = ctx.road_gate_entries.iter().map(|g| f64::atan2(g.pos[1] - cy, g.pos[0] - cx)).collect();
         // Sort gates by closest alignment to any nominal arm so naturally-aligned gates claim their exact arm first
         let align = |a: f64| -> f64 { nom_angles.map(|na| angular_dist(a, na)).iter().copied().fold(f64::INFINITY, f64::min) };
-        gates.sort_by(|&a, &b| crate::ord(align(a) - align(b)));
+        gates.sort_by(|&a, &b| align(a).total_cmp(&align(b)));
 
         let mut extra_gate_angles: Vec<f64> = Vec::new();
         let pick_arm = |arm_targets: &[Option<f64>; 4], angle_rad: f64| -> i32 {

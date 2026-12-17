@@ -87,9 +87,8 @@ pub fn select_volcanoes(
         }
     }
 
-    candidates.sort_by(|&a, &b| crate::ord({
-        scores[b] as f64 + h[b] as f64 * 0.006 - (scores[a] as f64 + h[a] as f64 * 0.006)
-    }));
+    let pull = |c: usize| scores[c] as f64 + h[c] as f64 * 0.006;
+    candidates.sort_by(|&a, &b| pull(b).total_cmp(&pull(a)));
 
     let target_count = rng.int(target_range[0], target_range[1]) as usize;
     let mut chosen: Vec<usize> = Vec::new();

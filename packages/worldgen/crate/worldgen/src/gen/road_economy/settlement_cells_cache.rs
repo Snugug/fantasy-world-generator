@@ -5,11 +5,10 @@ use crate::core::{AdministrativeTier, Settlement, WorldState};
 use crate::gen::economy_trade::{SettlementGoods, TrafficByClass, UpgradeCandidate, UpgradeDecision, UpgradeTier};
 use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::road_graph::RoadEdgeKey;
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// An `UpgradeTier` as the land surface of the same name.
 pub fn tier_surface(t: UpgradeTier) -> RoadSurface {
@@ -65,7 +64,7 @@ pub struct RoadEconomyResult {
     pub throughput: FxHashMap<u32, f64>,
     pub edge_traffic: FxHashMap<RoadEdgeKey, TrafficByClass>,
     /// key = `${mode}:${low}-${high}`: (is sea, low, high). Insertion-ordered (its values are scanned).
-    pub lane_traffic: JsMap<(bool, i32, i32), TrafficByClass>,
+    pub lane_traffic: BTreeMap<(bool, i32, i32), TrafficByClass>,
     pub decisions: Vec<UpgradeDecision>,
     pub post_roads: Vec<PostRoadPair>,
     pub searches_per_pass: Vec<u32>,
@@ -75,7 +74,7 @@ pub fn bordering_capital_pairs(state: &WorldState) -> Vec<[u32; 2]> {
     let mesh = &state.mesh;
     let cells = &state.cells;
     // `borders`: a Set of `${pu}:${pv}` strings, iterated in insertion order.
-    let mut borders: fmg_js::JsSet<(u32, u32)> = fmg_js::collections::js_set();
+    let mut borders: BTreeSet<(u32, u32)> = BTreeSet::new();
     for u in 0..mesh.cell_count as usize {
         let pu = cells.polity_id[u] as u32;
         if pu == 0 {
@@ -90,13 +89,13 @@ pub fn bordering_capital_pairs(state: &WorldState) -> Vec<[u32; 2]> {
     }
     let mut capital: FxHashMap<u32, u32> = FxHashMap::default();
     let mut sorted: Vec<&Settlement> = state.settlements.iter().collect();
-    sorted.sort_by(|a, b| crate::ord(a.id as f64 - b.id as f64));
+    sorted.sort_by_key(|a| a.id);
     for s in sorted {
         if s.administrative_tier == AdministrativeTier::Capital && !capital.contains_key(&s.polity_id) {
             capital.insert(s.polity_id, s.id);
         }
     }
-    let mut pairs: JsMap<(u32, u32), [u32; 2]> = js_map();
+    let mut pairs: BTreeMap<(u32, u32), [u32; 2]> = BTreeMap::new();
     for &(pa, pb) in &borders {
         let (Some(&ca), Some(&cb)) = (capital.get(&pa), capital.get(&pb)) else { continue };
         if ca == cb {
@@ -106,13 +105,6 @@ pub fn bordering_capital_pairs(state: &WorldState) -> Vec<[u32; 2]> {
         pairs.insert((pair[0], pair[1]), pair);
     }
     let mut out: Vec<[u32; 2]> = pairs.into_values().collect();
-    out.sort_by(|&a, &b| crate::ord({
-        let d = a[0] as f64 - b[0] as f64;
-        if d != 0.0 {
-            d
-        } else {
-            a[1] as f64 - b[1] as f64
-        }
-    }));
+    out.sort_unstable();
     out
 }

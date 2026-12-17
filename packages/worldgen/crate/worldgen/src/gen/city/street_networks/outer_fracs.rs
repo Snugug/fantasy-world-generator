@@ -68,7 +68,7 @@ impl StreetNetworkState {
                 self.add_arc_ring(ctx, ring_radii[idx + 1], if is_village { 20.0 } else { 32.0 }, CityStreetTier::Secondary, profile.secondary_width_m, 0.025);
             }
         }
-        spoke_angles.sort_by(|&a, &b| crate::ord(a - b));
+        spoke_angles.sort_by(f64::total_cmp);
         // 4. Connected sub-block lanes spanning strictly from ring to ring or spoke to spoke
         if allow_alley && spoke_angles.len() >= 3 {
             for i in 0..spoke_angles.len() {

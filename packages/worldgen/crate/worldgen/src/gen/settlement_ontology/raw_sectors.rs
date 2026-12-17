@@ -223,19 +223,9 @@ pub fn settlement_ontologies_add_ward_raw_sectors(
                 }
             }
             let style_of = |cid: f64| state.cultures[rep.culture_by_id[&(cid as u32)]].architectural_style;
-            minority_entries.sort_by(|a, b| crate::ord('c: {
-                let a_diff = if style_of(a.0) != arch.primary_style { 1.0 } else { 0.0 };
-                let b_diff = if style_of(b.0) != arch.primary_style { 1.0 } else { 0.0 };
-                if b_diff != a_diff {
-                    break 'c b_diff - a_diff;
-                }
-                let d = b.1 - a.1;
-                if crate::truthy(d) {
-                    d
-                } else {
-                    a.0 - b.0
-                }
-            }));
+            // Minorities of another building style first, then the larger share, then the lower id.
+            let other_style = |cid: f64| style_of(cid) != arch.primary_style;
+            minority_entries.sort_by(|a, b| other_style(b.0).cmp(&other_style(a.0)).then(b.1.total_cmp(&a.1)).then(a.0.total_cmp(&b.0)));
             if let Some(&(min_cid, _)) = minority_entries.first() {
                 let min_cult = &state.cultures[rep.culture_by_id[&(min_cid as u32)]];
                 let fq_target = if aw.wards[outer_ward].land_use == WardLandUse::Maritime

@@ -8,8 +8,8 @@ use super::segment_stays_ocean::find_safe_ocean_crossing;
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldState};
 use crate::core::geo::{haversine_lat_lower_bound_meters, haversine_meters};
 use crate::gen::road_graph::is_ocean_cell;
-use fmg_js::{JsMap, JsSet};
 use rustc_hash::FxHashSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Builds per-ocean-basin maritime spanning trees and regional coastal cabotage routes.
 pub(super) fn build_sea_network_routes<'s>(state: &'s WorldState, part: &mut RoutesEmitSeaRoute<'s>) {
@@ -45,10 +45,10 @@ pub(super) fn build_sea_network_routes<'s>(state: &'s WorldState, part: &mut Rou
             }
         }
     }
-    let mut harbors_by_basin: JsMap<i32, Vec<&'s Settlement>> = JsMap::default();
+    let mut harbors_by_basin: BTreeMap<i32, Vec<&'s Settlement>> = BTreeMap::new();
     for &h in &part.harbors {
         let Some(resolved) = resolve_settlement_harbor(state, h, Some(&mut part.harbor_cache)) else { continue };
-        let mut basins: JsSet<i32> = JsSet::default();
+        let mut basins: BTreeSet<i32> = BTreeSet::new();
         for &oc in &resolved.ocean_cells {
             if ocean_comp[oc] >= 0 {
                 basins.insert(ocean_comp[oc]);
@@ -97,7 +97,7 @@ pub(super) fn build_sea_network_routes<'s>(state: &'s WorldState, part: &mut Rou
                     bridge_cands.push((src, dst, best_d));
                 }
             }
-            bridge_cands.sort_by(|x, y| crate::ord(x.2 - y.2));
+            bridge_cands.sort_by(|x, y| x.2.total_cmp(&y.2));
             if bridge_cands.is_empty() {
                 break;
             }
@@ -142,7 +142,7 @@ pub(super) fn build_sea_network_routes<'s>(state: &'s WorldState, part: &mut Rou
             .filter(|b| b.id != a.id)
             .map(|b| (b, haversine_meters(a.lon, a.lat, b.lon, b.lat, meta.planet_radius_meters)))
             .collect();
-        candidates.sort_by(|x, y| crate::ord(x.1 - y.1));
+        candidates.sort_by(|x, y| x.1.total_cmp(&y.1));
 
         let max_port_links = match a.administrative_tier {
             AdministrativeTier::Capital => 4,

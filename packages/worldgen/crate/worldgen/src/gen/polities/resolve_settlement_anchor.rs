@@ -4,7 +4,7 @@ use super::rendered_dry_land::{bisect_inland_from_shore, near_any_waterfall};
 pub use super::rendered_dry_land::is_on_rendered_dry_land;
 use crate::core::{Biome, PolityRegime, WorldState, BIOMES, DEFAULT_MAP_WIDTH_KM};
 use crate::gen::cultures::count_adjacent_ocean_cells;
-use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
+use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 
 use rustc_hash::FxHashMap;
 
@@ -63,7 +63,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
                 if d > 11_000.0 || best_rv.is_some_and(|(bd, ..)| d >= bd) {
                     continue;
                 }
-                let near_c = find_nearest_cell(mesh, rx, ry, c as f64);
+                let near_c = mesh.nearest_cell(rx, ry, c);
                 if !in_c_or_1ring(near_c) {
                     continue;
                 }
@@ -128,7 +128,7 @@ pub fn resolve_settlement_anchor(state: &WorldState, c: usize, river_mouth_by_ce
                     let off = dry_edge + extra;
                     let lx = (rx + (ux * down_shift + nx * sgn * off) / m_per_deg_lon) as f32 as f64;
                     let ly = (ry + (uy * down_shift + ny * sgn * off) / m_per_deg_lat) as f32 as f64;
-                    if in_c_or_1ring(find_nearest_cell(mesh, lx, ly, c as f64))
+                    if in_c_or_1ring(mesh.nearest_cell(lx, ly, c))
                         && is_on_rendered_dry_land(state, lx, ly)
                         && !near_any_waterfall(state, lx, ly, m_per_deg_lon, m_per_deg_lat)
                     {

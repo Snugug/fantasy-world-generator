@@ -5,7 +5,7 @@
 
 use super::fractal_displace_chain::clamp;
 use crate::core::{MeshGraph, WorldCells};
-use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
+use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 
 pub fn is_dry_land_at_float32(
     mesh: &MeshGraph,
@@ -16,7 +16,7 @@ pub fn is_dry_land_at_float32(
 ) -> bool {
     let fx = lon as f32 as f64;
     let fy = lat as f32 as f64;
-    let owner = find_nearest_cell(mesh, fx, fy, hint_cell as f64);
+    let owner = mesh.nearest_cell(fx, fy, hint_cell);
     cells.waterbody_id[owner] == -1 && cells.elevation_meters[owner] as f64 >= 0.0
 }
 

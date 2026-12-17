@@ -65,7 +65,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             }
         }
 
-        clusters.sort_by(|a, b| crate::ord(b.len() as f64 - a.len() as f64));
+        clusters.sort_by_key(|a| std::cmp::Reverse(a.len()));
         let mut built = 0u32;
         let mut used_plates_for_call: FxHashSet<u8> = FxHashSet::default();
         let is_cont = self.tpl == T::Continents || self.tpl == T::Continent;

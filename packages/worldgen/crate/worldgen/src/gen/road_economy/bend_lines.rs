@@ -108,7 +108,7 @@ pub fn median_dry_edge_km(state: &WorldState) -> f64 {
             }
         }
     }
-    all.sort_by(|&x, &y| crate::ord(x - y));
+    all.sort_by(f64::total_cmp);
     let km = if all.is_empty() { 0.0 } else { all[all.len() >> 1] / 1000.0 };
     MEDIAN_EDGE_KM.with(|c| *c.borrow_mut() = Some((Rc::downgrade(&spatial), km)));
     km

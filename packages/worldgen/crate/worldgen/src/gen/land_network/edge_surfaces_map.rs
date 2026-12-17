@@ -2,9 +2,9 @@
 
 use super::edge_surfaces::RoadSurface;
 use crate::gen::road_graph::RoadEdgeKey;
-use fmg_js::JsMap;
 use std::ops::Deref;
 use std::rc::Rc;
+use std::collections::BTreeMap;
 
 fn surface_code(s: RoadSurface) -> u8 {
     match s {
@@ -28,7 +28,7 @@ fn surface_of_code(c: u8) -> Option<RoadSurface> {
 /// `set` / `delete` / `clear`, which keep the half-edge mirror.
 #[derive(Clone, Debug)]
 pub struct EdgeSurfaces {
-    map: JsMap<RoadEdgeKey, RoadSurface>,
+    map: BTreeMap<RoadEdgeKey, RoadSurface>,
     by_half_edge: Vec<u8>,
     offsets: Rc<[u32]>,
     ids: Rc<[u32]>,
@@ -36,7 +36,7 @@ pub struct EdgeSurfaces {
 }
 
 impl Deref for EdgeSurfaces {
-    type Target = JsMap<RoadEdgeKey, RoadSurface>;
+    type Target = BTreeMap<RoadEdgeKey, RoadSurface>;
     fn deref(&self) -> &Self::Target {
         &self.map
     }
@@ -45,7 +45,7 @@ impl Deref for EdgeSurfaces {
 impl EdgeSurfaces {
     pub fn new(mesh: &crate::core::MeshGraph) -> Self {
         EdgeSurfaces {
-            map: JsMap::default(),
+            map: BTreeMap::new(),
             by_half_edge: vec![0; mesh.cell_neighbor_ids.len()],
             offsets: Rc::from(&mesh.cell_neighbor_offsets[..]),
             ids: Rc::from(&mesh.cell_neighbor_ids[..]),

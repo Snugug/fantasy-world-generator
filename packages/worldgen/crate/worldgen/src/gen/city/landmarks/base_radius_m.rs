@@ -38,13 +38,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
         let lm_style = ctx.palimpsest.landmark_style(item.kind, item_ward);
         let lm_spec = ctx.palimpsest.landmark_style_spec(item.kind, item_ward);
         let lm_style_index = ctx.palimpsest.landmark_style_index(item.kind, item_ward);
-        let ward_ring: &'s [Pt] = match ward_part.ward_rings_by_id.get(&item.ward_id) {
-            Some(r) => r,
-            None => match ward_part.ward_rings_by_id.values().next() {
-                Some(r) => r,
-                None => &ctx.dry_envelope,
-            },
-        };
+        let ward_at = ward_part.wards.iter().position(|w| w.ward_id == item.ward_id).unwrap_or(0);
+        let ward_ring: &'s [Pt] = ward_part.ward_rings.get(ward_at).map_or(&ctx.dry_envelope, |r| r);
         let ward_center = polygon_centroid(ward_ring);
         let s = scale_size_meters(item.scale, lm_spec.tile_anchor.footprint_scale_multiplier);
         let radius = s * 0.72;

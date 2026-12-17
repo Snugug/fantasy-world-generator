@@ -8,8 +8,8 @@ use super::score_cell_habitability::is_cell_too_close;
 use super::score_style_ecological_fit::is_refugium_cell;
 use crate::core::{is_living_culture, CultureStatus, CultureType, WorldState, BIOMES, PIN_CULTURE};
 use crate::gen::min_heap::MinHeap;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// What `culturesFinalSubsumed` hands on (arena indices).
 pub struct CulturesFinalSubsumed {
@@ -45,19 +45,11 @@ pub fn cultures_final_subsumed(
         {
             let arena = &ac.arena;
             let hab = &ac.habitability;
-            wave_candidates.sort_by(|&ai, &bi| crate::ord({
-                let a = &arena[ai];
-                let b = &arena[bi];
-                let a_pen = if is_hard_biome_style(a.architectural_style) { -0.9 } else { 0.0 };
-                let b_pen = if is_hard_biome_style(b.architectural_style) { -0.9 } else { 0.0 };
-                let d = b.expansionism + b_pen + hab[b.origin_cell_id as usize] as f64 * 0.5
-                    - (a.expansionism + a_pen + hab[a.origin_cell_id as usize] as f64 * 0.5);
-                if crate::truthy(d) {
-                    d
-                } else {
-                    a.id as f64 - b.id as f64
-                }
-            }));
+            let pull = |c: &crate::core::Culture| {
+                let pen = if is_hard_biome_style(c.architectural_style) { -0.9 } else { 0.0 };
+                c.expansionism + pen + hab[c.origin_cell_id as usize] as f64 * 0.5
+            };
+            wave_candidates.sort_by(|&ai, &bi| pull(&arena[bi]).total_cmp(&pull(&arena[ai])).then(arena[ai].id.cmp(&arena[bi].id)));
         }
         let mut wave_conquerors: Vec<usize> = Vec::new();
         let mut wave_origins: Vec<usize> = Vec::new();
@@ -74,7 +66,7 @@ pub fn cultures_final_subsumed(
         }
 
         let wave_conqueror_set: FxHashSet<u32> = wave_conquerors.iter().map(|&i| ac.arena[i].id).collect();
-        let mut taken_by_map: FxHashMap<u32, JsMap<u32, f64>> = FxHashMap::default();
+        let mut taken_by_map: FxHashMap<u32, BTreeMap<u32, f64>> = FxHashMap::default();
 
         if !wave_conquerors.is_empty() {
             let mut wave_cost = vec![1e15f64; n];
@@ -167,7 +159,7 @@ pub fn cultures_final_subsumed(
                                     cells.substrate_strength[nb] = sub_strength as i64 as u8;
                                 }
                                 cells.culture_id[nb] = conq_id as u16;
-                                let by_conq = taken_by_map.entry(prev_cid).or_insert_with(fmg_js::collections::js_map);
+                                let by_conq = taken_by_map.entry(prev_cid).or_default();
                                 *by_conq.entry(conq_id).or_insert(0.0) += 1.0;
                             }
                         }

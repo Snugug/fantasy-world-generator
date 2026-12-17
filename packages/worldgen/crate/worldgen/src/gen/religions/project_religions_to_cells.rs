@@ -71,14 +71,7 @@ pub fn project_religions_to_cells(state: &mut WorldState) {
             .map(|(k, &v)| (crate::parse_num(&k), v))
             .filter(|&(_, v)| v > 0.0)
             .collect();
-        sorted.sort_by(|a, b| crate::ord({
-            let d = b.1 - a.1;
-            if crate::truthy(d) {
-                d
-            } else {
-                a.0 - b.0
-            }
-        }));
+        sorted.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
         for &(rid, share) in &sorted {
             s_ids.push(rid as i64 as u16);
             s_weights.push((f64::min(255.0, f64::max(1.0, (share * 255.0).round()))) as i64 as u8);

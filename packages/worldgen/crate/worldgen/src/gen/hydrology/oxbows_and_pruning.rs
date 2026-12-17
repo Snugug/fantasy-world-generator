@@ -45,52 +45,17 @@ pub fn excise_neck_cutoffs(
         any_cut = true;
 
         if capture_oxbows && is_neck_pinch && i >= 3 && j + 4 < n {
-            let loop_slice = &pts[i..=j];
-            let mut loop_len = 0.0;
-            for w in loop_slice.windows(2) {
-                loop_len += surf.dist_m(w[0], w[1]);
-            }
-            let raw_w = (widths[i] + widths[j]) * 0.5;
-            let avg_w = raw_w.clamp(24.0, 260.0);
-            let i_up = i.saturating_sub(1);
-            let j_dn = (j + 1).min(n - 1);
-            let e_up = surf.sample_elev(pts[i_up][0], pts[i_up][1]);
-            let e_dn = surf.sample_elev(pts[j_dn][0], pts[j_dn][1]);
-            let slope_len = loop_len + surf.dist_m(pts[i_up], pts[i]) + surf.dist_m(pts[j], pts[j_dn]);
-            let reach_slope = ((e_up - e_dn).abs()) / slope_len.max(400.0);
-            if raw_w >= 30.0
-                && reach_slope <= 0.0032
-                && loop_slice.len() >= 4
-                && loop_slice.len() <= 54
-                && loop_len >= (avg_w * 4.5).max(750.0)
-                && loop_len <= (avg_w * 48.0).clamp(4400.0, 7200.0)
-            {
-                let fine_loop = resample_oxbow_arc(surf, loop_slice, (avg_w * 0.85).clamp(75.0, 140.0));
-                if fine_loop.len() >= 6 {
-                    oxbows.push(ExcisedOxbow {
-                        pts: fine_loop,
-                        width_m: (avg_w * 0.88).clamp(30.0, 220.0),
-                        slope: reach_slope,
-                    });
-                }
-            }
+            oxbows.extend(abandoned_bend(surf, pts, widths, i, j));
         }
-
+        // The channel takes the neck: vertices strictly between `i` and `j` go, and the flow below
+        // carries at least what reached either end.
         let post_flux = flux[j].max(flux[i]);
-        let mut next_pts = Vec::with_capacity(n - (j - i - 1));
-        let mut next_flux = Vec::with_capacity(n - (j - i - 1));
-        let mut next_widths = Vec::with_capacity(n - (j - i - 1));
-        next_pts.extend_from_slice(&pts[..=i]);
-        next_flux.extend_from_slice(&flux[..=i]);
-        next_widths.extend_from_slice(&widths[..=i]);
-        next_pts.extend_from_slice(&pts[j..]);
-        for k in j..n {
-            next_flux.push(flux[k].max(post_flux));
-            next_widths.push(widths[k]);
+        for f in &mut flux[j..] {
+            *f = f.max(post_flux);
         }
-        *pts = next_pts;
-        *flux = next_flux;
-        *widths = next_widths;
+        pts.drain(i + 1..j);
+        flux.drain(i + 1..j);
+        widths.drain(i + 1..j);
 
         smooth_cutoff_neck_alignment(surf, pts, widths, i);
     }
@@ -99,6 +64,32 @@ pub fn excise_neck_cutoffs(
         prune_local_self_crossings(pts, flux, widths, &mut dummy_b);
     }
     oxbows
+}
+
+/// The bend `pts[i..=j]` cut off at its neck, kept as an oxbow lake when it is a mature lowland
+/// loop of a channel at least 30 m wide.
+fn abandoned_bend(surf: &HydroSurface<'_>, pts: &[Point2D], widths: &[f64], i: usize, j: usize) -> Option<ExcisedOxbow> {
+    let n = pts.len();
+    let loop_slice = &pts[i..=j];
+    let loop_len: f64 = loop_slice.windows(2).map(|w| surf.dist_m(w[0], w[1])).sum();
+    let raw_w = (widths[i] + widths[j]) * 0.5;
+    let avg_w = raw_w.clamp(24.0, 260.0);
+    let i_up = i.saturating_sub(1);
+    let j_dn = (j + 1).min(n - 1);
+    let e_up = surf.sample_elev(pts[i_up][0], pts[i_up][1]);
+    let e_dn = surf.sample_elev(pts[j_dn][0], pts[j_dn][1]);
+    let slope_len = loop_len + surf.dist_m(pts[i_up], pts[i]) + surf.dist_m(pts[j], pts[j_dn]);
+    let reach_slope = ((e_up - e_dn).abs()) / slope_len.max(400.0);
+    let mature = raw_w >= 30.0
+        && reach_slope <= 0.0032
+        && (4..=54).contains(&loop_slice.len())
+        && loop_len >= (avg_w * 4.5).max(750.0)
+        && loop_len <= (avg_w * 48.0).clamp(4400.0, 7200.0);
+    if !mature {
+        return None;
+    }
+    let fine_loop = resample_oxbow_arc(surf, loop_slice, (avg_w * 0.85).clamp(75.0, 140.0));
+    (fine_loop.len() >= 6).then(|| ExcisedOxbow { pts: fine_loop, width_m: (avg_w * 0.88).clamp(30.0, 220.0), slope: reach_slope })
 }
 
 /// Smooths a neck-cutoff seam across `±max(6, (3.0 * avg_w / ds) as usize)` vertices with a cubic
@@ -130,44 +121,55 @@ fn smooth_cutoff_neck_alignment(surf: &HydroSurface<'_>, pts: &mut [Point2D], wi
     let hi = (seam + 1 + span).min(n.saturating_sub(2));
 
     if hi > lo + 1 {
-        let p0 = pts[lo];
-        let p1 = pts[hi];
-        let chord = (crate::math::len2(p1[0] - p0[0], p1[1] - p0[1])).max(1e-7);
-        let t0_raw = [p0[0] - pts[lo - 1][0], p0[1] - pts[lo - 1][1]];
-        let t1_raw = [pts[hi + 1][0] - p1[0], pts[hi + 1][1] - p1[1]];
-        let l0 = crate::math::len2(t0_raw[0], t0_raw[1]).max(1e-9);
-        let l1 = crate::math::len2(t1_raw[0], t1_raw[1]).max(1e-9);
-        let m0 = [(t0_raw[0] / l0) * chord * 0.55, (t0_raw[1] / l0) * chord * 0.55];
-        let m1 = [(t1_raw[0] / l1) * chord * 0.55, (t1_raw[1] / l1) * chord * 0.55];
+        hermite_bridge(surf, pts, lo, hi);
+    }
+    relax_seam(surf, pts, lo, hi);
+}
 
-        let steps = hi - lo;
-        let mut bridged = Vec::with_capacity(steps - 1);
-        let mut all_inland = true;
-        for s in 1..steps {
-            let u = s as f64 / steps as f64;
-            let u2 = u * u;
-            let u3 = u2 * u;
-            let h00 = 2.0 * u3 - 3.0 * u2 + 1.0;
-            let h10 = u3 - 2.0 * u2 + u;
-            let h01 = -2.0 * u3 + 3.0 * u2;
-            let h11 = u3 - u2;
-            let c = [
-                h00 * p0[0] + h10 * m0[0] + h01 * p1[0] + h11 * m1[0],
-                h00 * p0[1] + h10 * m0[1] + h01 * p1[1] + h11 * m1[1],
-            ];
-            if !surf.is_strictly_inland(c, surf.nearest_cell(c[0], c[1], 0)) {
-                all_inland = false;
-                break;
-            }
-            bridged.push(c);
+/// Replaces `pts[lo + 1..hi]` by a cubic Hermite curve from `pts[lo]` to `pts[hi]` that keeps the
+/// channel's heading at both ends, when the whole curve stays strictly inland.
+fn hermite_bridge(surf: &HydroSurface<'_>, pts: &mut [Point2D], lo: usize, hi: usize) {
+    let p0 = pts[lo];
+    let p1 = pts[hi];
+    let chord = (crate::math::len2(p1[0] - p0[0], p1[1] - p0[1])).max(1e-7);
+    let t0_raw = [p0[0] - pts[lo - 1][0], p0[1] - pts[lo - 1][1]];
+    let t1_raw = [pts[hi + 1][0] - p1[0], pts[hi + 1][1] - p1[1]];
+    let l0 = crate::math::len2(t0_raw[0], t0_raw[1]).max(1e-9);
+    let l1 = crate::math::len2(t1_raw[0], t1_raw[1]).max(1e-9);
+    let m0 = [(t0_raw[0] / l0) * chord * 0.55, (t0_raw[1] / l0) * chord * 0.55];
+    let m1 = [(t1_raw[0] / l1) * chord * 0.55, (t1_raw[1] / l1) * chord * 0.55];
+
+    let steps = hi - lo;
+    let mut bridged = Vec::with_capacity(steps - 1);
+    let mut all_inland = true;
+    for s in 1..steps {
+        let u = s as f64 / steps as f64;
+        let u2 = u * u;
+        let u3 = u2 * u;
+        let h00 = 2.0 * u3 - 3.0 * u2 + 1.0;
+        let h10 = u3 - 2.0 * u2 + u;
+        let h01 = -2.0 * u3 + 3.0 * u2;
+        let h11 = u3 - u2;
+        let c = [
+            h00 * p0[0] + h10 * m0[0] + h01 * p1[0] + h11 * m1[0],
+            h00 * p0[1] + h10 * m0[1] + h01 * p1[1] + h11 * m1[1],
+        ];
+        if !surf.is_strictly_inland(c, surf.nearest_cell(c[0], c[1], 0)) {
+            all_inland = false;
+            break;
         }
-        if all_inland {
-            for (s, c) in bridged.into_iter().enumerate() {
-                pts[lo + 1 + s] = c;
-            }
+        bridged.push(c);
+    }
+    if all_inland {
+        for (s, c) in bridged.into_iter().enumerate() {
+            pts[lo + 1 + s] = c;
         }
     }
+}
 
+/// Relaxes `pts[lo..=hi]` toward its neighbors' midpoint on dry ground, at least 8 passes and until
+/// no vertex turns more than 58° (at most 20 passes).
+fn relax_seam(surf: &HydroSurface<'_>, pts: &mut [Point2D], lo: usize, hi: usize) {
     let win_start = lo - 1;
     let win_end = hi + 1;
     let mut prev_win = Vec::with_capacity(win_end - win_start + 1);

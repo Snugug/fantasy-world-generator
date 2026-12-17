@@ -108,24 +108,38 @@ describe('realistic rivers tile pipeline & spatial index', () => {
       expect(hit.waterfall?.id).toBe(wf.id);
     }
 
-    // Find a river polygon with an island hole and verify island center does NOT falsely hit the river
+    // Find a river polygon with an island hole and verify a point on the island does NOT falsely hit the river
     const riverWithIsland = world.rivers.find((r) =>
       r.waterPolygons?.some((p) => p.islands.length > 0),
     );
     if (riverWithIsland) {
       const poly = riverWithIsland.waterPolygons!.find((p) => p.islands.length > 0)!;
-      const isl = poly.islands[0]!;
-      const n = isl.length >> 1;
-      let cx = 0;
-      let cy = 0;
-      for (let i = 0; i < n; i++) {
-        cx += isl[i * 2]!;
-        cy += isl[i * 2 + 1]!;
-      }
-      cx /= n;
-      cy /= n;
+      const [cx, cy] = pointInsideRing(poly.islands[0]!);
       const hitIsland = engine.queryFeaturesAt(cx, cy, 12);
       expect(hitIsland.river).toBeNull();
     }
   });
 });
+
+/**
+ * A point inside the flat `[lon, lat, ...]` ring: the middle of the first span the ring encloses
+ * along the line of latitude halfway up it (a bar island is often curved, so the mean of its
+ * vertices can lie in the channel beside it).
+ */
+function pointInsideRing(ring: ArrayLike<number>): [number, number] {
+  const n = ring.length >> 1;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < n; i++) {
+    minY = Math.min(minY, ring[i * 2 + 1]!);
+    maxY = Math.max(maxY, ring[i * 2 + 1]!);
+  }
+  const y = (minY + maxY) / 2;
+  const xs: number[] = [];
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const [xi, yi, xj, yj] = [ring[i * 2]!, ring[i * 2 + 1]!, ring[j * 2]!, ring[j * 2 + 1]!];
+    if (yi > y !== yj > y) xs.push(xi + ((xj - xi) * (y - yi)) / (yj - yi));
+  }
+  xs.sort((a, b) => a - b);
+  return [(xs[0]! + xs[1]!) / 2, y];
+}

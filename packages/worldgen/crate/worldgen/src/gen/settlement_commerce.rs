@@ -3,9 +3,8 @@
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldState, MANUFACTURED_TRADE_GOODS};
 use crate::gen::road_economy::{prosperity_from_income, GoodLookup};
 use crate::gen::routes::polyline_length_meters;
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 pub const CAPITAL_PROSPERITY_BONUS: f64 = 0.25;
 pub const SETTLEMENT_PROSPERITY_MIN: f64 = 0.18;
@@ -42,7 +41,7 @@ struct Acc {
 
 /// Builds the trade context of every settlement from its land, sea and river routes. Keyed by
 /// settlement id, in settlement order (a JS Map).
-pub fn compute_settlement_trade_contexts(state: &WorldState) -> JsMap<u32, SettlementTradeContext> {
+pub fn compute_settlement_trade_contexts(state: &WorldState) -> BTreeMap<u32, SettlementTradeContext> {
     // `polityOf.get(id)` of a missing id is undefined; ids are settlement ids or -1.
     let polity_of: FxHashMap<i64, u32> = state.settlements.iter().map(|s| (s.id as i64, s.polity_id)).collect();
     let mut acc: FxHashMap<i64, Acc> = FxHashMap::default();
@@ -74,7 +73,7 @@ pub fn compute_settlement_trade_contexts(state: &WorldState) -> JsMap<u32, Settl
             }
         }
     }
-    let mut out = js_map();
+    let mut out = BTreeMap::new();
     for s in &state.settlements {
         let Some(e) = acc.get(&(s.id as i64)) else {
             out.insert(

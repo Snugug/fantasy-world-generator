@@ -77,9 +77,10 @@ pub fn city_buildings_try_place_building<'a, 'c>(
         .collect();
     let check_ocean_lake = !ctx.all_dry;
     let ward_entries: Vec<WardEntryWithBbox> = ward_part
-        .ward_rings_by_id
+        .wards
         .iter()
-        .map(|(id, ring)| WardEntryWithBbox { id: id.clone(), ring: ring.clone(), bbox: ring_bbox(ring) })
+        .zip(&ward_part.ward_rings)
+        .map(|(w, ring)| WardEntryWithBbox { id: w.ward_id.clone(), ring: ring.clone(), bbox: ring_bbox(ring) })
         .collect();
     let mut ward_by_id: FxHashMap<&'c str, (&'c Ward, usize)> = FxHashMap::default();
     let settlement = ctx.settlement;

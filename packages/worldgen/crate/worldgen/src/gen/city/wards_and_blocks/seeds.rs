@@ -7,7 +7,6 @@ use crate::core::{
 };
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, inset_poly, point_in_poly, polygon_centroid, regular_poly, Pt};
 use fmg_js::jsb::Int16Array;
-use fmg_js::JsMap;
 use std::f64::consts::PI;
 
 /// A ground-area object literal with only the keys `{ id, kind, wardId, ring, tone, minZoom, styleIndex? }`.
@@ -41,7 +40,8 @@ pub struct PartitionCityWardsSeeds {
     pub ground_areas: Vec<CityGroundArea>,
     pub ground_id: u32,
     pub plaza: PlazaRing,
-    pub ward_rings_by_id: JsMap<String, Vec<Pt>>,
+    /// Each ward's ring in metres, parallel to `wards`.
+    pub ward_rings: Vec<Vec<Pt>>,
     pub wards: Vec<CityWardPolygon>,
 }
 
@@ -72,7 +72,7 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
     let base_poly = ensure_closed_unique_ring(dry_envelope, 50.0)
         .unwrap_or_else(|| regular_poly(16.0, base_radius_m, 0.0, ctx.center[0], ctx.center[1]));
     let mut wards: Vec<CityWardPolygon> = Vec::with_capacity(source_wards.len());
-    let mut ward_rings_by_id: JsMap<String, Vec<Pt>> = JsMap::default();
+    let mut ward_rings: Vec<Vec<Pt>> = Vec::with_capacity(source_wards.len());
     let mut ground_areas: Vec<CityGroundArea> = Vec::new();
     // Reserve id 1 for the realized urban-pad prepended after buildings are placed
     let mut ground_id: u32 = 2;
@@ -218,7 +218,7 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
                 }
             }
         }
-        ward_rings_by_id.insert(w.id.clone(), valid);
+        ward_rings.push(valid);
     }
     let plaza = build_plaza_ring(ctx, ctx.palimpsest.street_profile(), ctx.center);
     ground_areas.push(plain_ground_area(
@@ -231,5 +231,5 @@ pub fn partition_city_wards_seeds(args: &mut PartitionCityWardsArgs) -> Partitio
         Some(ctx.palimpsest.street_style_index()),
     ));
     ground_id += 1;
-    PartitionCityWardsSeeds { base_poly, ground_areas, ground_id, plaza, ward_rings_by_id, wards }
+    PartitionCityWardsSeeds { base_poly, ground_areas, ground_id, plaza, ward_rings, wards }
 }

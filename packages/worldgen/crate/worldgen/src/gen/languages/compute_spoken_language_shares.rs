@@ -5,7 +5,8 @@ use super::assign_official_languages::{
 };
 use crate::core::{AdministrativeTier, LanguageStatus, RouteMedium, WorldState};
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::{JsMap, JsObject, JsSet};
+use fmg_js::JsObject;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `Number(x.toFixed(4))`.
 fn fixed4(x: f64) -> f64 {
@@ -20,7 +21,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
     }
     let languages = &state.languages;
     let lang_by_id = language_index(languages);
-    let mut living_ids: JsSet<u32> = fmg_js::collections::js_set();
+    let mut living_ids: BTreeSet<u32> = BTreeSet::new();
     for l in languages.iter().filter(|l| l.status == LanguageStatus::Living) {
         living_ids.insert(l.id);
     }
@@ -29,13 +30,13 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
             living_ids.insert(l.id);
         }
     }
-    let fallback_living_id = *living_ids.get_index(0).unwrap();
+    let fallback_living_id = *living_ids.first().unwrap();
 
-    let mut culture_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut culture_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, c) in state.cultures.iter().enumerate() {
         culture_by_id.insert(c.id, i);
     }
-    let mut polity_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut polity_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, p) in state.polities.iter().enumerate() {
         polity_by_id.insert(p.id, i);
     }
@@ -63,8 +64,8 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
             continue;
         }
 
-        let mut weights: JsMap<u32, f64> = fmg_js::collections::js_map();
-        let add_weight = |weights: &mut JsMap<u32, f64>, lid: u32, delta: f64| {
+        let mut weights: BTreeMap<u32, f64> = BTreeMap::new();
+        let add_weight = |weights: &mut BTreeMap<u32, f64>, lid: u32, delta: f64| {
             if delta <= 0.0 || !living_ids.contains(&lid) {
                 return;
             }
@@ -172,14 +173,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
         }
 
         let mut entries: Vec<(u32, f64)> = weights.iter().map(|(&id, &w)| (id, w / sum)).collect();
-        entries.sort_by(|a, b| crate::ord({
-            let d = b.1 - a.1;
-            if crate::truthy(d) {
-                d
-            } else {
-                a.0 as f64 - b.0 as f64
-            }
-        }));
+        entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
         let kept: Vec<(u32, f64)> =
             entries.iter().enumerate().filter(|(idx, e)| *idx == 0 || e.1 >= 0.04).map(|(_, e)| *e).collect();

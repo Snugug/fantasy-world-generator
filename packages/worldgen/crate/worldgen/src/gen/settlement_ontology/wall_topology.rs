@@ -332,14 +332,7 @@ pub fn settlement_ontologies_add_ward_wall_topology(
             }
         }
     }
-    sorted_faiths.sort_by(|a, b| crate::ord({
-        let d = b.1 - a.1;
-        if crate::truthy(d) {
-            d
-        } else {
-            state.religions[a.0].id as f64 - state.religions[b.0].id as f64
-        }
-    }));
+    sorted_faiths.sort_by(|a, b| b.1.total_cmp(&a.1).then(state.religions[a.0].id.cmp(&state.religions[b.0].id)));
     part.primary_faith = sorted_faiths.first().map(|f| f.0).or(part.hearth_rel).or(part.holy_site_rel);
     part.sorted_faiths = sorted_faiths;
     part

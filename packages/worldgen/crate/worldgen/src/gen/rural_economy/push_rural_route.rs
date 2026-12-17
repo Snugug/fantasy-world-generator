@@ -331,8 +331,8 @@ pub fn rural_economy_push_rural_route(
         }
     }
     // Deterministic ordering by id
-    rural_sites.sort_by(|a, b2| crate::ord(a.id as f64 - b2.id as f64));
-    rural_routes.sort_by(|a, b2| crate::ord(a.id as f64 - b2.id as f64));
+    rural_sites.sort_by_key(|a| a.id);
+    rural_routes.sort_by_key(|a| a.id);
     let state = &mut *args.state;
     state.rural_sites = Some(rural_sites);
     state.set_rural_routes(rural_routes);

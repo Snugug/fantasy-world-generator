@@ -43,7 +43,7 @@ impl StreetNetworkState {
                 spoke_angles.push(ha);
             }
         }
-        spoke_angles.sort_by(|&a, &b| crate::ord(a - b));
+        spoke_angles.sort_by(f64::total_cmp);
         if allow_alley && spoke_angles.len() >= 3 {
             let alley_start_r = if ring_radii.len() >= 2 { ring_radii[1] } else { ring_radii[0] };
             let alley_end_r = ring_radii[ring_radii.len() - 1];

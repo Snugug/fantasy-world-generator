@@ -10,8 +10,8 @@ use crate::core::{
 };
 use crate::gen::min_heap::MinHeap;
 use crate::gen::namebases::clone_built_in_namebases;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// What `subdivisionsPreservedProvinces` hands on (`meta`, `mesh`, `cells`, `polities`,
 /// `settlements` are read from the state).
@@ -36,7 +36,7 @@ pub struct SubdivisionsPreservedProvinces {
     pub prov_seat_cell_arr: Vec<i32>,
     /// `provinces`: arena indices, sorted by id.
     pub provinces: Vec<usize>,
-    pub provinces_by_polity: JsMap<u32, Vec<usize>>,
+    pub provinces_by_polity: BTreeMap<u32, Vec<usize>>,
     pub radius_m: f64,
     pub rng: Prng,
     /// `settlementById`: settlement id -> index into `state.settlements`.
@@ -172,14 +172,14 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
         settlements_by_polity.entry(s.polity_id).or_default().push(i);
     }
     let mut provinces: Vec<usize> = preserved_provinces.clone();
-    let mut provinces_by_polity: JsMap<u32, Vec<usize>> = fmg_js::collections::js_map();
+    let mut provinces_by_polity: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for &pi in &preserved_provinces {
         provinces_by_polity.entry(prov_arena[pi].polity_id).or_default().push(pi);
     }
     let mut sorted_polities: Vec<usize> = (0..state.polities.len()).collect();
     {
         let polities = &state.polities;
-        sorted_polities.sort_by(|&a, &b| crate::ord(polities[a].id as f64 - polities[b].id as f64));
+        sorted_polities.sort_by_key(|&a| polities[a].id);
     }
     let settlements = &state.settlements;
     for &pol_i in &sorted_polities {
@@ -236,15 +236,13 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
                     && settlements[i].id != pol.capital_settlement_id
             })
             .collect();
-        provincials.sort_by(|&a, &b| crate::ord(settlements[a].id as f64 - settlements[b].id as f64));
+        provincials.sort_by_key(|&a| settlements[a].id);
         for &s in &provincials {
             push_anchor(Some(s), &mut anchors);
         }
 
         if anchors.is_empty() && provinces_by_polity.get(&pol.id).map_or(0, |v| v.len()) == 0 {
-            let mut sorted: Vec<usize> = p_setts.clone();
-            sorted.sort_by(|&a, &b| crate::ord(settlements[a].id as f64 - settlements[b].id as f64));
-            push_anchor(sorted.first().copied(), &mut anchors);
+            push_anchor(p_setts.iter().copied().min_by_key(|&a| settlements[a].id), &mut anchors);
         }
 
         let list = provinces_by_polity.entry(pol.id).or_default();
@@ -275,7 +273,7 @@ pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsP
             list.push(prov_arena.len() - 1);
         }
     }
-    provinces.sort_by(|&a, &b| crate::ord(prov_arena[a].id as f64 - prov_arena[b].id as f64));
+    provinces.sort_by_key(|&a| prov_arena[a].id);
     let max_prov_id = provinces.last().map_or(0, |&p| prov_arena[p].id);
     let mp = max_prov_id as usize + 1;
     let mut prov_by_id: FxHashMap<u32, usize> = FxHashMap::default();

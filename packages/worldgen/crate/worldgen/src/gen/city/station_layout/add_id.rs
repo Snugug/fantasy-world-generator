@@ -447,7 +447,7 @@ impl<'t> AssignStationServices<'t> {
             }
         }
         for l in on_track_ids.values_mut().chain(on_run_ids.values_mut()) {
-            l.sort_by(|&x, &y| crate::ord(x as f64 - y as f64));
+            l.sort_unstable();
         }
         for p in self.paths.iter_mut() {
             let own = &on_track_ids[&p.track];

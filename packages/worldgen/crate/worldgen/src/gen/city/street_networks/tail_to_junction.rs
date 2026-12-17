@@ -59,7 +59,7 @@ impl CutLineState<'_, '_> {
                 }
             }
         }
-        candidates.sort_by(|&p, &q| crate::ord(p.0 - q.0));
+        candidates.sort_by(|&p, &q| p.0.total_cmp(&q.0));
         candidates
     }
 

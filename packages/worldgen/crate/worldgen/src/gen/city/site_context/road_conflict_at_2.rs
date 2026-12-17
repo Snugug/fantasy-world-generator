@@ -190,7 +190,7 @@ impl RoadConflictAtState<'_, '_> {
                 offsets.push([along, across_m, crate::math::len2(along, across_m * 2.2)]);
             }
         }
-        offsets.sort_by(|&p, &q| crate::ord(p[2] - q[2]));
+        offsets.sort_by(|&p, &q| p[2].total_cmp(&q[2]));
         self.offsets = offsets;
         let st = &*self;
         // A clear site whose plan's goods depot fell back to a yard (no dry branch reaches the quays from

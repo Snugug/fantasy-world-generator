@@ -10,7 +10,6 @@ use crate::gen::cultures::{generate_cultures, score_cell_habitability};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::namebases::clone_built_in_namebases;
 use crate::gen::naming::NameSet;
-use crate::gen::voronoi_geom::find_nearest_cell;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// What `settlementsAndPolitiesTryPlaceCapital` hands on (`meta`, `mesh`, `cells` are read from the state).
@@ -87,7 +86,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
             if !wf.blocks_navigation {
                 continue;
             }
-            let c_wf = find_nearest_cell(&state.mesh, wf.lon, wf.lat, 0.0);
+            let c_wf = state.mesh.nearest_cell(wf.lon, wf.lat, 0);
             if c_wf < n && state.cells.waterbody_id[c_wf] == -1 && scores[c_wf] > 0.08 {
                 scores[c_wf] = (scores[c_wf] * 1.48).min(1.85);
             }
@@ -111,14 +110,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
             candidates.push(c);
         }
     }
-    candidates.sort_by(|&a, &b| crate::ord({
-        let diff = scores[b] as f64 - scores[a] as f64;
-        if diff != 0.0 {
-            diff
-        } else {
-            a as f64 - b as f64
-        }
-    }));
+    candidates.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
     let meta = &state.meta;
     let diag_meters =
         haversine_meters(meta.bounds.min_lon, meta.bounds.min_lat, meta.bounds.max_lon, meta.bounds.max_lat, meta.planet_radius_meters);
@@ -157,7 +149,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         for vi in (start_v..vc).rev() {
             let px = river.coordinates[vi * 2] as f64;
             let py = river.coordinates[vi * 2 + 1] as f64;
-            let c_pre = find_nearest_cell(&state.mesh, px, py, 0.0);
+            let c_pre = state.mesh.nearest_cell(px, py, 0);
             if is_coastal_land_cell(state, c_pre) {
                 river_mouth_by_cell.entry(c_pre).or_insert(mouth_pt);
             }

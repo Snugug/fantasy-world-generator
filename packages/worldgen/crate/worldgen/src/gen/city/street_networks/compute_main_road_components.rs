@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use super::generate_street_network::{MainRoadComponents, StreetNetworkState};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, polyline_length, segment_intersection, Pt};
-use fmg_js::JsMap;
+use std::collections::BTreeMap;
 
 const TOUCH_TOL: f64 = 11.0;
 const TOUCH_TOL_SQ: f64 = TOUCH_TOL * TOUCH_TOL;
@@ -133,7 +133,7 @@ impl StreetNetworkState {
                 }
             }
         }
-        let mut by_root: JsMap<usize, (Vec<usize>, f64)> = JsMap::default();
+        let mut by_root: BTreeMap<usize, (Vec<usize>, f64)> = BTreeMap::new();
         for i in 0..n {
             let r = find(&mut parent, i);
             let raw_idx = indices[i];
@@ -143,7 +143,7 @@ impl StreetNetworkState {
             entry.1 += len;
         }
         let mut sorted: Vec<(Vec<usize>, f64)> = by_root.into_values().collect();
-        sorted.sort_by(|a, b| crate::ord(b.1 - a.1));
+        sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
         let primary_component = sorted.first().map(|c| c.0.clone()).unwrap_or_default();
         let components: Vec<Vec<usize>> = sorted.into_iter().map(|c| c.0).collect();
         self.cached_main_comp_raw_len = Some(self.raw_lines.len());

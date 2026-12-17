@@ -13,12 +13,6 @@ pub mod summaries;
 pub mod terrain_tile;
 pub mod vector_tile;
 
-/// Orders by the sign of a comparator result (`a - b` style): negative is less, positive is
-/// greater, and zero (either sign) or NaN is equal.
-pub(crate) fn ord(x: f64) -> std::cmp::Ordering {
-    x.partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal)
-}
-
 /// `x` rounded to `digits` decimal places.
 pub(crate) fn round_to(x: f64, digits: u32) -> f64 {
     let m = 10f64.powi(digits as i32);

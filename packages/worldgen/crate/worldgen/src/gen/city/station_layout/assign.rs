@@ -8,7 +8,6 @@ use super::station_layout::{
 };
 use crate::core::{RailServiceKind, StationCall};
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::JsMap;
 
 /// `left(dir)`.
 #[inline]
@@ -55,6 +54,9 @@ fn join(parts: &[&[[f64; 2]]]) -> Vec<[f64; 2]> {
     }
     out
 }
+
+/// A call's service, kind, whether it stops, and its ends (A first).
+type CallKey = (u32, RailServiceKind, bool, Vec<StationEnd>);
 
 impl<'t> AssignStationServices<'t> {
     /// `ofDir(dir, roles)`.
@@ -260,7 +262,7 @@ impl<'t> AssignStationServices<'t> {
                 let o = local[i - 1];
                 let mut cuts: Vec<f64> = breaks.iter().copied().filter(|&b| (b - o[0]) * (b - q[0]) < 0.0).collect();
                 let up = q[0] > o[0];
-                cuts.sort_by(|&x, &y2| crate::ord(if up { x - y2 } else { y2 - x }));
+                cuts.sort_by(|x, y2| if up { x.total_cmp(y2) } else { y2.total_cmp(x) });
                 for b in cuts {
                     let t = (b - o[0]) / (q[0] - o[0]);
                     dense.push([b, o[1] + (q[1] - o[1]) * t]);
@@ -338,27 +340,18 @@ impl<'t> AssignStationServices<'t> {
             exchange: Vec::new(),
         };
         // A service's calls that use the station alike are its one line here: one track, its trains a day together.
-        let mut merged: JsMap<(u32, RailServiceKind, bool, Vec<StationEnd>), StationCall> = JsMap::default();
+        let mut merged: Vec<(CallKey, StationCall)> = Vec::new();
         for c in st.inp.calls {
             let mut ends = c.ends.clone();
             ends.sort_by_key(|e| *e == StationEnd::B);
             let key = (c.service_id, c.kind, c.stops, ends);
-            match merged.get_mut(&key) {
-                Some(m) => m.trains_per_day += c.trains_per_day,
-                None => {
-                    merged.insert(key, c.clone());
-                }
+            match merged.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, m)) => m.trains_per_day += c.trains_per_day,
+                None => merged.push((key, c.clone())),
             }
         }
-        let mut order: Vec<StationCall> = merged.into_values().collect();
-        order.sort_by(|p, q| crate::ord({
-            let a = q.trains_per_day - p.trains_per_day;
-            if crate::truthy(a) {
-                a
-            } else {
-                p.service_id as f64 - q.service_id as f64
-            }
-        }));
+        let mut order: Vec<StationCall> = merged.into_iter().map(|(_, c)| c).collect();
+        order.sort_by(|p, q| q.trains_per_day.total_cmp(&p.trains_per_day).then(p.service_id.cmp(&q.service_id)));
         let goods_path_weight = st.inp.params.goods_path_weight;
         for call in &order {
             if !(call.trains_per_day > 0.0) || call.ends.is_empty() {

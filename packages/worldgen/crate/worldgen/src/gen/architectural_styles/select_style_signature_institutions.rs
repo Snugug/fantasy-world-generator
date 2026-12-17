@@ -6,8 +6,7 @@ use super::ward::{
     is_scale_at_least, scale_band_rank, ArchitecturalStyleSpec, SignatureInstitutionContext,
     SignatureInstitutionRule,
 };
-use crate::core::{resolve_institution_label, ArchitecturalStyle, InstitutionKind};
-use fmg_js::JsMap;
+use crate::core::{resolve_institution_label, ArchitecturalStyle};
 
 /// Returns the full architectural grammar, tile-anchoring rules, and citations for a style.
 pub fn get_architectural_style_spec(style: ArchitecturalStyle) -> &'static ArchitecturalStyleSpec {
@@ -28,7 +27,8 @@ pub fn select_style_signature_institutions(
     context: &SignatureInstitutionContext,
 ) -> Vec<LabelledSignatureInstitution> {
     let rules = architectural_style_specs(style).signature_institutions;
-    let mut selected_by_kind: JsMap<InstitutionKind, SignatureInstitutionRule> = JsMap::default();
+    // One rule per kind, in the order the style lists the kinds.
+    let mut selected: Vec<SignatureInstitutionRule> = Vec::new();
     for rule in rules {
         if !is_scale_at_least(context.scale_band, rule.min_scale_band) {
             continue;
@@ -36,16 +36,14 @@ pub fn select_style_signature_institutions(
         if !matches_site_condition(rule.site_condition, context) {
             continue;
         }
-        let replace = match selected_by_kind.get(&rule.kind) {
-            None => true,
-            Some(existing) => scale_band_rank(rule.min_scale_band) >= scale_band_rank(existing.min_scale_band),
-        };
-        if replace {
-            selected_by_kind.insert(rule.kind, *rule);
+        match selected.iter_mut().find(|s| s.kind == rule.kind) {
+            None => selected.push(*rule),
+            Some(existing) if scale_band_rank(rule.min_scale_band) >= scale_band_rank(existing.min_scale_band) => *existing = *rule,
+            Some(_) => {}
         }
     }
-    selected_by_kind
-        .values()
+    selected
+        .iter()
         .map(|rule| LabelledSignatureInstitution {
             rule: *rule,
             localized_label: resolve_institution_label(rule.kind, style, rule.default_scale),

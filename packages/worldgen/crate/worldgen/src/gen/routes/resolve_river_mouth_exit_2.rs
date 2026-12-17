@@ -9,7 +9,7 @@ use super::segment_stays_ocean::{is_point_in_drawn_ocean, pick_safe_harbor_point
 use crate::core::{River, WorldState};
 use crate::gen::road_graph::is_ocean_cell;
 use crate::gen::spline::Point2D;
-use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
+use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,12 +65,12 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         let pre_lon = c((vc - 2) * 2);
         let pre_lat = c((vc - 2) * 2 + 1);
 
-        let mut mouth_cell = find_nearest_cell(mesh, pre_lon, pre_lat, hint_cell as f64);
+        let mut mouth_cell = mesh.nearest_cell(pre_lon, pre_lat, hint_cell);
         if is_ocean_cell(state, mouth_cell) {
             let mut vi = vc as i64 - 3;
             while vi >= 0 {
                 let v = vi as usize;
-                let cid = find_nearest_cell(mesh, c(v * 2), c(v * 2 + 1), mouth_cell as f64);
+                let cid = mesh.nearest_cell(c(v * 2), c(v * 2 + 1), mouth_cell);
                 if !is_ocean_cell(state, cid) {
                     mouth_cell = cid;
                     break;
@@ -116,7 +116,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
                 let fo_end = fo.saturating_sub(1).max(1);
                 let mut cand_mc = mouth_cell;
                 let mut cand_oc = best_mouth_oc;
-                let cc = find_nearest_cell(mesh, c(fo_end * 2), c(fo_end * 2 + 1), mouth_cell as f64);
+                let cc = mesh.nearest_cell(c(fo_end * 2), c(fo_end * 2 + 1), mouth_cell);
                 if !is_ocean_cell(state, cc) {
                     let cadj = get_adjacent_ocean_cells(state, cc);
                     if !cadj.is_empty() {
@@ -136,7 +136,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
                 // Only commit `fo_end` if `fo` actually has an ocean sightline out of `cand_oc`;
                 // otherwise keep the main mouth exit so coastal harbors never lose connectivity.
                 let fo_pt = [((c(fo * 2)) as f32 as f64), ((c(fo * 2 + 1)) as f32 as f64)];
-                let oc_at_fo = find_nearest_cell(mesh, fo_pt[0], fo_pt[1], cand_oc as f64);
+                let oc_at_fo = mesh.nearest_cell(fo_pt[0], fo_pt[1], cand_oc);
                 let oc_center = [mesh.cell_lon[oc_at_fo] as f64, mesh.cell_lat[oc_at_fo] as f64];
                 if is_ocean_cell(state, oc_at_fo) && segment_stays_ocean(state, fo_pt, oc_center, oc_at_fo) {
                     river_end_idx = fo_end;
@@ -170,7 +170,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
             if !is_point_in_drawn_ocean(state, cand, best_mouth_oc) {
                 return None;
             }
-            let oc_at_cand = find_nearest_cell(mesh, cand[0], cand[1], best_mouth_oc as f64);
+            let oc_at_cand = mesh.nearest_cell(cand[0], cand[1], best_mouth_oc);
             if !is_ocean_cell(state, oc_at_cand) {
                 return None;
             }

@@ -94,7 +94,7 @@ fn landmark_members(landmarks: &[NaturalLandmark]) -> Members<String> {
 /// `tally` as shares of `total`, largest first (ties by id).
 fn id_shares(tally: &Tally, total: usize) -> Vec<IdShare> {
     let mut out: Vec<IdShare> = tally.0.iter().filter(|e| e.1 > 0).map(|&(id, n)| IdShare { id, share: n as f64 / total as f64 }).collect();
-    out.sort_by(|a, b| crate::ord(b.share - a.share).then(a.id.cmp(&b.id)));
+    out.sort_by(|a, b| b.share.total_cmp(&a.share).then(a.id.cmp(&b.id)));
     out
 }
 
@@ -107,7 +107,7 @@ fn summary_of(acc: &TerritoryAccum, anchor: Option<(f64, f64)>, bounds: Option<&
         .iter()
         .filter_map(|&(bid, cnt)| BIOMES.get(bid as usize).map(|&biome| BiomeShare { biome, share: cnt as f64 / n }))
         .collect();
-    biomes.sort_by(|a, b| crate::ord(b.share - a.share).then(a.biome.as_str().cmp(b.biome.as_str())));
+    biomes.sort_by(|a, b| b.share.total_cmp(&a.share).then(a.biome.as_str().cmp(b.biome.as_str())));
     let (lon, lat) = anchor.unwrap_or((acc.extent.sum_lon / n, acc.extent.sum_lat / n));
     TerritoryGeography {
         anchor_lon: lon,

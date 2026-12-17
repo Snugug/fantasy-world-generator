@@ -6,7 +6,7 @@ use crate::core::{
 };
 use crate::gen::voronoi_cells::VoronoiCells;
 use fmg_js::jsb::Typed;
-use fmg_js::JsMap;
+use std::collections::BTreeMap;
 
 /// `rotateSheetUvCw(u, v, rot)`.
 pub fn rotate_sheet_uv_cw(u: f64, v: f64, rot: u8) -> [f64; 2] {
@@ -179,7 +179,7 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
     // Deduplicate vertices in canonical [0, 1]^2 quantized space so vertexCount and CSR topology
     // are 100% identical across mapWidthKm, climateBand, temperatureOffsetC, and rotationQuarterTurns
     // (keys are exact integers below 2^53: qx * KEY_STRIDE + qy, so an i64 key is the same key).
-    let mut vertex_key_map: JsMap<i64, u32> = JsMap::default();
+    let mut vertex_key_map: BTreeMap<i64, u32> = BTreeMap::new();
     let quant_scale = 16_777_216.0;
     let key_stride: i64 = 33_554_432;
     let inv_r = 1.0 / r;
@@ -244,5 +244,6 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
         cell_boundary_flags,
         canonical_cell_u: Some(canonical_cell_u),
         canonical_cell_v: Some(canonical_cell_v),
+        sites: Default::default(),
     }
 }

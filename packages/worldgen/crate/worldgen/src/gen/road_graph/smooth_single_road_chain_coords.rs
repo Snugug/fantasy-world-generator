@@ -5,10 +5,10 @@ use super::river_crossing_index::get_river_crossing_index;
 use crate::core::{Settlement, WorldState};
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
-use fmg_js::JsMap;
+use std::collections::BTreeMap;
 
 /// `ReadonlyMap<number, Settlement>` keyed by cell id.
-pub type SettlementByCell<'a> = JsMap<usize, &'a Settlement>;
+pub type SettlementByCell<'a> = BTreeMap<usize, &'a Settlement>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DryWaypoint {

@@ -106,7 +106,7 @@ pub fn build_realized_urban_pad(
         bldg_radii.push(crate::math::len2(sx / vc as f64 - cx, sy / vc as f64 - cy));
     }
 
-    bldg_radii.sort_by(|&a, &b| crate::ord(a - b));
+    bldg_radii.sort_by(f64::total_cmp);
     let p90_bldg_r = if !bldg_radii.is_empty() {
         bldg_radii[(bldg_radii.len() - 1).min((bldg_radii.len() as f64 * 0.9).floor() as usize)]
     } else {

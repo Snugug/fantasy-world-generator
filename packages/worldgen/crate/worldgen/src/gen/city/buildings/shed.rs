@@ -65,7 +65,7 @@ pub fn city_buildings_shed(args: &mut GenerateCityBuildingsArgs, part: &mut City
             });
         }
     }
-    part.street_segs.sort_by(|s1, s2| crate::ord(s1.mid_dist - s2.mid_dist));
+    part.street_segs.sort_by(|s1, s2| s1.mid_dist.total_cmp(&s2.mid_dist));
     // Two balanced passes so no single long highway eats the entire frontage budget
     let per_seg_cap_pass1 = match scale_band {
         SettlementScaleBand::Village => 4.0,

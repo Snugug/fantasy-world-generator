@@ -1,5 +1,6 @@
 //! Port of packages/core/src/world-state/create-default-generation-params.ts.
 
+use super::cell_spatial_grid::{find_nearest_cell_in, CellSpatialGrid};
 use super::compute_world_bounds::{WorldGenerationOverrides, WorldGenerationParams};
 pub use super::rail_service_types::RailService;
 use super::template_map_width::default_map_width_km_for_template;
@@ -7,6 +8,7 @@ use crate::core::geo::GeoBounds;
 use fmg_js::js_string_enum;
 use fmg_js::jsb::{Float32Array, Int32Array, Uint16Array, Uint32Array, Uint8Array};
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +21,7 @@ pub struct WorldMeta {
     pub params: WorldGenerationParams,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct MeshGraph {
     pub cell_count: u32,
@@ -37,9 +39,52 @@ pub struct MeshGraph {
     pub canonical_cell_u: Option<Float32Array>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canonical_cell_v: Option<Float32Array>,
+    /// The index of the cell sites, built from `cell_lon`/`cell_lat` on first use; whoever moves
+    /// the sites calls `sites_moved`.
+    #[serde(skip)]
+    pub(crate) sites: OnceLock<CellSpatialGrid>,
+}
+
+/// Equal meshes have equal data; whether either has built its site index yet does not matter.
+impl PartialEq for MeshGraph {
+    fn eq(&self, o: &Self) -> bool {
+        self.cell_count == o.cell_count
+            && self.vertex_count == o.vertex_count
+            && self.cell_lon == o.cell_lon
+            && self.cell_lat == o.cell_lat
+            && self.vertex_lon == o.vertex_lon
+            && self.vertex_lat == o.vertex_lat
+            && self.cell_vertex_offsets == o.cell_vertex_offsets
+            && self.cell_vertex_ids == o.cell_vertex_ids
+            && self.cell_neighbor_offsets == o.cell_neighbor_offsets
+            && self.cell_neighbor_ids == o.cell_neighbor_ids
+            && self.cell_boundary_flags == o.cell_boundary_flags
+            && self.canonical_cell_u == o.canonical_cell_u
+            && self.canonical_cell_v == o.canonical_cell_v
+    }
 }
 
 impl MeshGraph {
+    /// The index of the cell sites, for nearest-site queries.
+    #[inline]
+    pub fn sites(&self) -> &CellSpatialGrid {
+        self.sites.get_or_init(|| CellSpatialGrid::build(self))
+    }
+
+    /// The cell whose site is nearest (lon, lat) in plain degrees, ties to the lower cell id; `hint`
+    /// (any cell, ideally one near the point) only makes the search faster. Cell 0 on an empty mesh.
+    pub fn nearest_cell(&self, lon: f64, lat: f64, hint: usize) -> usize {
+        if self.cell_count == 0 {
+            return 0;
+        }
+        find_nearest_cell_in(self.sites(), self, lon, lat, hint)
+    }
+
+    /// Drops the site index after `cell_lon`/`cell_lat` changed.
+    pub fn sites_moved(&mut self) {
+        self.sites = OnceLock::new();
+    }
+
     /// The half-edges out of cell `c` (indices into `cell_neighbor_ids`).
     #[inline]
     pub fn half_edges(&self, c: u32) -> std::ops::Range<u32> {

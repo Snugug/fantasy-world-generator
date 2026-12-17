@@ -3,7 +3,6 @@
 use super::compute_delaunay_and_urquhart_edges::{road_edge_key, segments_properly_cross_2d, NeighborDist, PlanarRoadGraphState, RoadSegment, ROAD_GRID_SIZE};
 use crate::core::WorldState;
 use crate::core::geo::haversine_meters;
-use fmg_js::JsSet;
 
 /// `PlanarRoadGraphState.addPath`.
 pub fn planar_road_graph_state_add_path(self_: &mut PlanarRoadGraphState, state: &WorldState, cell_path: &[usize]) {
@@ -64,8 +63,8 @@ pub fn planar_road_graph_state_add_path(self_: &mut PlanarRoadGraphState, state:
                 self_.seg_buckets[row_offset + bx_cell].push(seg_idx as u32);
             }
         }
-        self_.node_neighbors.entry(u).or_insert_with(JsSet::default).insert(v);
-        self_.node_neighbors.entry(v).or_insert_with(JsSet::default).insert(u);
+        self_.node_neighbors.entry(u).or_default().insert(v);
+        self_.node_neighbors.entry(v).or_default().insert(u);
 
         let meta = &state.meta;
         let edge_dist = haversine_meters(

@@ -11,8 +11,8 @@ use crate::core::{
 use crate::core::geo::haversine_meters;
 use crate::gen::languages::resolve_culture_language_namebase;
 use crate::gen::naming::{generate_province_name, NameSet, ProvinceNamingOptions};
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// What `subdivisionsPreservedMunicipalities` hands on.
 pub struct SubdivisionsPreservedMunicipalities {
@@ -20,7 +20,7 @@ pub struct SubdivisionsPreservedMunicipalities {
     pub muni_arena: Vec<Municipality>,
     /// `municipalities`: arena indices, sorted by id.
     pub municipalities: Vec<usize>,
-    pub municipalities_by_prov: JsMap<u32, Vec<usize>>,
+    pub municipalities_by_prov: BTreeMap<u32, Vec<usize>>,
     pub preserved_municipalities: Vec<usize>,
 }
 
@@ -221,7 +221,7 @@ pub fn subdivisions_preserved_municipalities(
         municipal_seats_by_prov.entry(p_id).or_default().push(i);
     }
     let mut municipalities: Vec<usize> = preserved_municipalities.clone();
-    let mut municipalities_by_prov: JsMap<u32, Vec<usize>> = fmg_js::collections::js_map();
+    let mut municipalities_by_prov: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for &mi in &preserved_municipalities {
         municipalities_by_prov.entry(muni_arena[mi].province_id).or_default().push(mi);
     }
@@ -256,7 +256,7 @@ pub fn subdivisions_preserved_municipalities(
         let prov_seat = pp.settlement_by_id.get(&prov.seat_settlement_id).copied();
         push_muni_anchor(prov_seat, &mut anchors);
         let mut local_municipals: Vec<usize> = municipal_seats_by_prov.get(&prov.id).cloned().unwrap_or_default();
-        local_municipals.sort_by(|&a, &b| crate::ord(settlements[a].id as f64 - settlements[b].id as f64));
+        local_municipals.sort_by_key(|&a| settlements[a].id);
         for &s in &local_municipals {
             push_muni_anchor(Some(s), &mut anchors);
         }
@@ -284,7 +284,7 @@ pub fn subdivisions_preserved_municipalities(
             list.push(muni_arena.len() - 1);
         }
     }
-    municipalities.sort_by(|&a, &b| crate::ord(muni_arena[a].id as f64 - muni_arena[b].id as f64));
+    municipalities.sort_by_key(|&a| muni_arena[a].id);
     let max_muni_id = municipalities.last().map_or(0, |&m| muni_arena[m].id) as usize;
     let mut muni_prov_arr = vec![0u16; max_muni_id + 1];
     let mut muni_seat_cell_arr = vec![-1i32; max_muni_id + 1];

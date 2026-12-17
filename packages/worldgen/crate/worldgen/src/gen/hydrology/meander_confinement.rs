@@ -25,7 +25,8 @@ pub(super) fn smooth_erodibility(surf: &HydroSurface<'_>, p: Point2D, scale_m: f
     let m_lon = surf.m_per_deg_lon(p[1]);
     let reach_n = surf.erodibility_noise.fbm(p[0] * m_lon * inv_reach + 11.4, p[1] * surf.m_per_deg_lat * inv_reach - 7.9, 2);
     let reach_u = (reach_n * 0.5 + 0.5).clamp(0.0, 1.0);
-    let reach_act = 0.22 + 1.50 * reach_u.powf(1.25);
+    // `reach_u^1.25` as `u · u^¼`: two square roots in place of a software `pow` on WebAssembly.
+    let reach_act = 0.22 + 1.50 * reach_u * reach_u.sqrt().sqrt();
     let local_n = surf.erodibility_noise.fbm(p[0] * m_lon * inv_local, p[1] * surf.m_per_deg_lat * inv_local, 2);
     let local_fac = (1.0 + local_n * 0.54).clamp(0.46, 1.54);
     // Upper clamp `1.55` stays strictly inside explicit 2-segment HK Von Neumann stability.
