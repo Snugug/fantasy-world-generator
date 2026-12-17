@@ -1,7 +1,7 @@
 //! Port of packages/core/src/world-state/create-default-generation-params.ts.
 
 use super::cell_spatial_grid::{find_nearest_cell_in, CellSpatialGrid};
-use super::compute_world_bounds::{WorldGenerationOverrides, WorldGenerationParams};
+use super::generation_param_types::{WorldGenerationOverrides, WorldGenerationParams};
 pub use super::rail_service_types::RailService;
 use super::template_map_width::default_map_width_km_for_template;
 use crate::core::geo::GeoBounds;
@@ -174,6 +174,7 @@ pub const GENERATOR_VERSION: &str = "0.1.0";
 /// `createDefaultGenerationParams(overrides = {}, planetRadiusMeters = EARTH_RADIUS_METERS)`.
 pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, planet_radius_meters: f64) -> WorldGenerationParams {
     use super::compute_world_bounds::*;
+    use super::generation_param_types::*;
     use crate::core::ontology::DEFAULT_WORLD_TONE;
     let mut format_id: MapFormatId = overrides.format_id.unwrap_or(MapFormatId::R16x9);
     let mut orientation: MapOrientation = overrides.orientation.unwrap_or(MapOrientation::Landscape);
