@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/road-economy/find-upgrade-line.ts.
 
 use crate::gen::road_economy::EdgeSurfacesExt;
-use super::build_transport::{
+use super::{
     link_current_cost, mode_of_surface, per_tonne_cost, scratch_for, surface_changes_per_tonne, surface_rank,
     REUSE_TRAVEL_SHARE, SETTLEMENT_PULL_SHARE, UPGRADE_SEARCH_BOUND_RATIO,
 };

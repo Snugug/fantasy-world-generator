@@ -1,6 +1,6 @@
 //! Post roads between bordering capitals (rework E) and scalar clamp helper.
 
-use super::build_transport::{link_current_cost, surface_of, WaterLane};
+use super::{link_current_cost, surface_of, WaterLane};
 use super::find_upgrade_line::{apply_upgrade_line, find_upgrade_line};
 use super::run_paved_step::{bordering_capital_pairs, links_by_id};
 use super::through_towns_on_the_way::{ends_joined_by_road, link_is_at_least, pop_cell};

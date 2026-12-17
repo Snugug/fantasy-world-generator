@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/road-economy/through-towns-on-the-way.ts.
 
-use super::build_transport::{
+use super::{
     per_tonne_cost, surface_change, surface_of, surface_rank, trail_terrain_factor,
     REDUNDANT_DETOUR_RATIO,
 };

@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/road-economy/run-paved-step.ts.
 
 use crate::gen::road_economy::EdgeSurfacesExt;
-use super::build_transport::TransportBuild;
+use super::TransportBuild;
 use super::find_upgrade_line::{apply_upgrade_line_with_users, build_edge_users, find_upgrade_line, UpgradeLine};
 use super::through_towns_on_the_way::link_is_at_least;
 use crate::core::{AdministrativeTier, Settlement, WorldState};

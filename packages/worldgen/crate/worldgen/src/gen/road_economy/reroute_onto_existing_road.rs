@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/road-economy/reroute-onto-existing-road.ts.
 
 use crate::gen::road_economy::EdgeSurfacesExt;
-use super::build_transport::{surface_rank, REDUNDANT_DETOUR_RATIO};
+use super::{surface_rank, REDUNDANT_DETOUR_RATIO};
 use super::consolidate_redundant_roads::{
     bend_lines_through_towns, consolidate_redundant_roads, median_dry_edge_km, SMALL_LOOP_EDGES,
 };

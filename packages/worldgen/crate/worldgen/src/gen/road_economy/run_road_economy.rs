@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/road-economy/run-road-economy.ts.
 
-use super::build_transport::{
+use super::{
     build_transport, good_value, raw_goods, TransportBuild, WaterLane, ECONOMY_PASSES, FIRST_PAVING_PASS,
     PROSPERITY_BASE, PROSPERITY_HALF_INCOME_PER_HEAD, PROSPERITY_MAX, PROSPERITY_MIN, PROSPERITY_RANGE,
     TRADE_GROWTH_CAP, TRADE_GROWTH_THROUGHPUT_PER_BASE, TRADE_MARGIN,

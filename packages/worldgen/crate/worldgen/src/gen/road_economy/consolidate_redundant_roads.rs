@@ -2,7 +2,7 @@
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 pub use super::bend_lines::{bend_lines_through_towns, median_dry_edge_km, SMALL_LOOP_EDGES};
-use super::build_transport::{surface_of, surface_rank, REDUNDANT_DETOUR_RATIO};
+use super::{surface_of, surface_rank, REDUNDANT_DETOUR_RATIO};
 use super::find_upgrade_line::{build_edge_users, edge_keys_of, move_link, settle_surfaces, EdgeUsers};
 use super::run_paved_step::{links_by_id, without_loops};
 use super::through_towns_on_the_way::{mesh_step, pop_cell};
