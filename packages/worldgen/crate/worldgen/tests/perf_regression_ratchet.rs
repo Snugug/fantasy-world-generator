@@ -164,11 +164,25 @@ fn measure_fill_rivers(state: &WorldState) -> StageSample {
     let expected = river_water_areas(state);
     let mut out = Vec::new();
     pre_triangulate_rivers_into(state, &mut RiverFillWorkers::default(), &mut out);
-    let one_thread = rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("a one-thread pool");
+    let mut one_thread_handles = Vec::new();
+    let one_thread = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .spawn_handler(|thread| {
+            one_thread_handles.push(std::thread::Builder::new().spawn(move || thread.run())?);
+            Ok(())
+        })
+        .build()
+        .expect("a one-thread pool");
     // Measured inside the pool, so the switch into it is not counted as the fill's.
     let ((), s_one) = one_thread.install(|| {
         measure("fill-rivers", || pre_triangulate_rivers_into(state, &mut RiverFillWorkers::default(), &mut out))
     });
+    // The pool's thread is gone before anything else is measured: a thread leaving frees and
+    // hands on what it holds, which would be counted against whatever is measured meanwhile.
+    drop(one_thread);
+    for handle in one_thread_handles {
+        handle.join().expect("the one-thread pool's thread ends");
+    }
     assert_fill_scales_with_workers(state, &s_one, 1);
     let ((), s_fill) = measure("fill-rivers", || {
         pre_triangulate_rivers_into(state, &mut RiverFillWorkers::default(), &mut out);
