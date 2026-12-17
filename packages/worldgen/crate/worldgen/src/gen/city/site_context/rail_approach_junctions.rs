@@ -60,6 +60,16 @@ pub(crate) struct JunctionMergeChoice {
     pub blocked: usize,
 }
 
+impl JunctionMergeChoice {
+    /// A merge the line can be built to: it never crosses the trunk before the junction, stays on
+    /// dry allowed ground, keeps the approach's minimum curve radius and arrives tangent to the trunk
+    /// (a kink at the junction costs far more than this). Anything else is no junction: the route
+    /// gets its own approach into the throat instead.
+    pub(crate) fn is_clean_merge(&self) -> bool {
+        !self.crossed_trunk && self.blocked == 0 && self.min_radius_m >= 135.0 && self.cost < 55_000.0
+    }
+}
+
 /// Searches tangent merge points along `trunk_app` for a converging route (`ent_pts`), preferring
 /// curves that never cross `trunk_app` before the junction and arrive strictly tangent at `j_prime`.
 #[allow(clippy::too_many_arguments)]

@@ -9,7 +9,7 @@ use super::rail_approach_helpers::{
     append_straight_lead, corridor_bank_info, cum_arc, points_same_bank, route_local_from_station,
     sample_at_arc, splice_wrong_bank,
 };
-use super::rail_approach_junctions::{finalize_merged_approach, solve_converging_approach};
+use super::rail_approach_junctions::{finalize_merged_approach, solve_converging_approach, JunctionMergeChoice};
 use crate::core::{CityRailApproach, CityTransitRailApproaches, RailThroatEnd, RailThroatEnds};
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::station_layout::station_calls::end_of;
@@ -159,7 +159,9 @@ pub(crate) fn solve_city_rail_approaches(
                     &b.q, &make_obs, &ent.pts, &ent.cum, &trunk_app,
                     &[base_frac, (base_frac * 0.52).max(0.06), (base_frac * 1.25).min(0.88)],
                     base_b_s, j_arc + 220.0, max_s, j_raw_idx, sb_comp, min_dry_s,
-                ) {
+                )
+                .filter(JunctionMergeChoice::is_clean_merge)
+                {
                     let (app, sp_s, sp_seg) = finalize_merged_approach(ent.route_id, ent.end, ent.pts[j_raw_idx], &trunk_app, best);
                     deflected_corridors.push(stitch_deflected(&ent.pts, sp_seg, &app.pts));
                     solved_by_idx.insert(idx, (app, sp_s));
@@ -176,13 +178,13 @@ pub(crate) fn solve_city_rail_approaches(
             if let Some(best) = solve_converging_approach(
                 &b.q, &make_obs, &ent.pts, &ent.cum, &trunk_app,
                 &[0.55, 0.35, 0.75], base_b_s, 260.0, max_s, 0, sb_comp, min_dry_s,
-            ) {
-                if !best.crossed_trunk && best.blocked == 0 && best.min_radius_m >= 135.0 && best.cost < 55_000.0 {
-                    let (app, sp_s, sp_seg) = finalize_merged_approach(ent.route_id, ent.end, ent.pts[0], &trunk_app, best);
-                    deflected_corridors.push(stitch_deflected(&ent.pts, sp_seg, &app.pts));
-                    solved_by_idx.insert(idx, (app, sp_s));
-                    continue;
-                }
+            )
+            .filter(JunctionMergeChoice::is_clean_merge)
+            {
+                let (app, sp_s, sp_seg) = finalize_merged_approach(ent.route_id, ent.end, ent.pts[0], &trunk_app, best);
+                deflected_corridors.push(stitch_deflected(&ent.pts, sp_seg, &app.pts));
+                solved_by_idx.insert(idx, (app, sp_s));
+                continue;
             }
         }
 
