@@ -116,9 +116,9 @@ pub fn sweep_excised_oxbow_polygons(
         }
         let min_clear = (ox.width_m * 0.95).max(90.0);
         let extract_clear = min_clear + 15.0;
-        let max_near_horn_d = (ox.width_m * 24.0).clamp(1000.0, 2000.0);
-        let max_far_horn_d = (ox.width_m * 46.0).clamp(1600.0, 3400.0);
-        let max_mid_d = (ox.width_m * 88.0).clamp(4400.0, 6800.0);
+        let max_near_horn_d = (ox.width_m * 24.0).max(1000.0);
+        let max_far_horn_d = (ox.width_m * 46.0).max(1600.0);
+        let max_mid_d = (ox.width_m * 88.0).max(4400.0);
 
         // 1. Extract longest strictly-inland sub-arc separated by exact point-to-segment distance
         //    from ALL finalized rivers & channels in `finalized_grid`.
@@ -154,7 +154,7 @@ pub fn sweep_excised_oxbow_polygons(
         // 3. Enforce open alluvial C-crescent geometry & smooth single-lobe curvature.
         let arc_len: f64 = pts.windows(2).map(|w| surf.dist_m(w[0], w[1])).sum();
         let min_arc = (ox.width_m * 4.5).max(650.0);
-        let max_arc = (ox.width_m * 48.0).clamp(4200.0, 6200.0);
+        let max_arc = (ox.width_m * 48.0).max(4200.0);
         if arc_len < min_arc || arc_len > max_arc {
             continue;
         }
