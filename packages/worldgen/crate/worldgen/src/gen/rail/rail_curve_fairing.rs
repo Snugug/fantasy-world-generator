@@ -2,6 +2,7 @@
 //! chords, and the remaining sharp corners rounded with Bézier curves (radius about 220 m or more),
 //! keeping sea and lakes dry, the ends fixed and the tunnels as they were.
 
+use super::lay_draw::MIN_STEP_M;
 use super::rail_water::{lerp, lon_scale, midpoint, round_f32, TrackLine, Waters};
 use crate::gen::spline::Point2D;
 
@@ -51,6 +52,21 @@ fn sample_geo_at(pts: &[Point2D], cum: &[f64], s: f64) -> (Point2D, usize) {
     let (s0, s1) = (cum[seg], cum[seg + 1]);
     let t = if s1 > s0 + 1e-9 { ((target - s0) / (s1 - s0)).clamp(0.0, 1.0) } else { 0.0 };
     (round_f32(lerp(pts[seg], pts[seg + 1], t)), seg)
+}
+
+/// Where an arc `s` metres along `pts` meets the track, and the segment it is on. An arc end
+/// nearer than a drawn step (`MIN_STEP_M`) to the point of the track kept beside it (the segment's
+/// start for the arc's first end, `first`, else its end) is that point: the track kept never ends
+/// in a stub shorter than a drawn step, which stored as `f32` is a false corner.
+fn arc_end_at(pts: &[Point2D], cum: &[f64], s: f64, first: bool) -> (Point2D, usize) {
+    let (p, seg) = sample_geo_at(pts, cum, s);
+    let kept = if first { seg } else { seg + 1 };
+    let s = s.clamp(0.0, *cum.last().unwrap_or(&0.0));
+    if (cum[kept] - s).abs() < MIN_STEP_M {
+        (pts[kept], seg)
+    } else {
+        (p, seg)
+    }
 }
 
 /// The turn at point `i`, also measured between the points 30 m either side when there is room.
@@ -193,8 +209,8 @@ impl Corner<'_> {
     fn rounded_with_cut(&self, cut: f64) -> Option<Rounded> {
         let (pts, tun) = (&self.line.pts, &self.line.tun);
         let s_center = self.cum[self.ci];
-        let (p_lo, lo_seg) = sample_geo_at(pts, self.cum, s_center - cut);
-        let (p_hi, hi_seg) = sample_geo_at(pts, self.cum, s_center + cut);
+        let (p_lo, lo_seg) = arc_end_at(pts, self.cum, s_center - cut, true);
+        let (p_hi, hi_seg) = arc_end_at(pts, self.cum, s_center + cut, false);
         let segs = lo_seg..=hi_seg.min(tun.len().saturating_sub(1));
         let all_tun = segs.clone().all(|k| tun[k]);
         let allow_br = segs.into_iter().any(|k| self.w.seg_has_any_water(pts[k], pts[k + 1])) || self.ang > 30.0;
