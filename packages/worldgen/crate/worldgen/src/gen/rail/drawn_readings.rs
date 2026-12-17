@@ -175,19 +175,50 @@ pub fn drawn_route_km(r: &Route, radius: f64, kept: Option<&mut DrawnReadings>) 
     }
 }
 
-/// For each station, the stations a route joins it to and the route's km.
-pub fn rail_links_of(rail: &[&Route], mut km_of: impl FnMut(&Route) -> f64) -> FxHashMap<i32, Vec<(i32, f64)>> {
-    let mut links: FxHashMap<i32, Vec<(i32, f64)>> = FxHashMap::default();
-    for r in rail {
-        let km = km_of(r);
-        links.entry(r.from_settlement_id).or_default().push((r.to_settlement_id, km));
-        links.entry(r.to_settlement_id).or_default().push((r.from_settlement_id, km));
+/// For each station, the stations a route joins it to and the route's km, in route order: one
+/// list for every station, read through `get`.
+pub struct DrawnLinks {
+    /// Station id -> where its links start in `flat`, and how many there are.
+    at: FxHashMap<i32, (u32, u32)>,
+    flat: Vec<(i32, f64)>,
+}
+
+impl DrawnLinks {
+    /// The stations a route joins station `id` to, and the routes' km.
+    pub fn get(&self, id: &i32) -> Option<&[(i32, f64)]> {
+        self.at.get(id).map(|&(start, n)| &self.flat[start as usize..(start + n) as usize])
     }
-    links
+}
+
+/// For each station, the stations a route joins it to and the route's km.
+pub fn rail_links_of(rail: &[&Route], mut km_of: impl FnMut(&Route) -> f64) -> DrawnLinks {
+    let kms: Vec<f64> = rail.iter().map(|r| km_of(r)).collect();
+    let mut at: FxHashMap<i32, (u32, u32)> = FxHashMap::default();
+    for r in rail {
+        for id in [r.from_settlement_id, r.to_settlement_id] {
+            at.entry(id).or_insert((0, 0)).1 += 1;
+        }
+    }
+    // Each station's room; the stations' places in `flat` do not change the order of their links.
+    let mut next = 0;
+    for v in at.values_mut() {
+        let n = v.1;
+        *v = (next, 0);
+        next += n;
+    }
+    let mut flat = vec![(0, 0.0); next as usize];
+    for (r, &km) in rail.iter().zip(&kms) {
+        for (a, b) in [(r.from_settlement_id, r.to_settlement_id), (r.to_settlement_id, r.from_settlement_id)] {
+            let e = at.get_mut(&a).expect("counted above");
+            flat[(e.0 + e.1) as usize] = (b, km);
+            e.1 += 1;
+        }
+    }
+    DrawnLinks { at, flat }
 }
 
 /// Shortest km by rail from station `from` over `links` to each station it reaches.
-pub fn rail_km_from(links: &FxHashMap<i32, Vec<(i32, f64)>>, from: i32) -> FxHashMap<i32, f64> {
+pub fn rail_km_from(links: &DrawnLinks, from: i32) -> FxHashMap<i32, f64> {
     let mut best: FxHashMap<i32, f64> = FxHashMap::default();
     best.insert(from, 0.0);
     let mut heap = MinHeap::new();

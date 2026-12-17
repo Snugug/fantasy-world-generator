@@ -1,7 +1,7 @@
 //! Stations crowded by drawn track, bad line ends, and capitals left apart.
 
 use super::drawn_readings::{
-    drawn_route_km, has, keep_settlements_by_id, rail_km_from, rail_links_of, settlement_of, settlements_by_id, DrawnFault, DrawnFaults,
+    drawn_route_km, has, keep_settlements_by_id, rail_km_from, rail_links_of, settlement_of, settlements_by_id, DrawnFault, DrawnFaults, DrawnLinks,
     DrawnReadings,
 };
 use super::emit::track_box;
@@ -64,7 +64,7 @@ impl LocalKm {
 struct RailTree<'r> {
     rail: &'r [&'r Route],
     radius_m: f64,
-    links: Option<FxHashMap<i32, Vec<(i32, f64)>>>,
+    links: Option<DrawnLinks>,
     from: FxHashMap<i32, FxHashMap<i32, f64>>,
 }
 
