@@ -48,6 +48,8 @@ pub(super) struct MeanderStep {
     base: Vec<Point2D>,
     blocked: Vec<bool>,
     upstream_min: Vec<f64>,
+    /// Each vertex's last nearest mesh cell, the starting point of its next nearest-cell search.
+    cell_hints: Vec<usize>,
 }
 
 /// What a vertex does in one step.
@@ -192,15 +194,17 @@ impl MeanderStep {
             *low = low.min(e);
             Some(above)
         }));
+        self.cell_hints.resize(n, 0);
         let (prev, upstream_min) = (&self.prev, &self.upstream_min);
         let span = 2..n - 2;
         self.disp[span.clone()]
             .par_iter_mut()
             .zip(&mut self.base[span.clone()])
-            .zip(&mut self.blocked[span])
+            .zip(&mut self.blocked[span.clone()])
+            .zip(&mut self.cell_hints[span])
             .enumerate()
             .with_min_len(16)
-            .for_each(|(k, ((disp, base), blocked))| match vertex_move(pass, prev, prof, f, upstream_min[k + 2], k + 2) {
+            .for_each(|(k, (((disp, base), blocked), hint))| match vertex_move(pass, prev, prof, f, (upstream_min[k + 2], hint), k + 2) {
                 Move::Hold => {}
                 Move::To(p, d) => (*base, *disp) = (p, d),
                 Move::Blocked => *blocked = true,
@@ -225,7 +229,7 @@ fn vertex_move(
     prev: &[Point2D],
     prof: &ChannelProfile,
     f: &CurvatureField,
-    upstream_min: f64,
+    (upstream_min, cell_hint): (f64, &mut usize),
     i: usize,
 ) -> Move {
     let n = prev.len();
@@ -250,7 +254,7 @@ fn vertex_move(
         pass.capture_oxbows,
         i,
         n,
-        &mut 0,
+        cell_hint,
     );
     if valid {
         Move::To(base_p, disp)

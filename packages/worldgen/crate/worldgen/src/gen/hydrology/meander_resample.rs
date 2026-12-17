@@ -3,7 +3,8 @@
 use super::terrain_surface::HydroSurface;
 use crate::core::compute_river_width_meters;
 use crate::gen::spline::{eval_barry_goldman, Point2D};
-use rayon::prelude::*;
+
+pub use super::centerline_smooth::smooth_centerline_dry;
 
 pub const MAX_RIVER_VERTICES: usize = 2400;
 
@@ -81,23 +82,61 @@ pub fn resample_uniform(
     target_ds_m: f64,
     max_verts: usize,
 ) -> (Vec<Point2D>, Vec<f64>) {
-    if pts.len() < 2 {
-        return (pts.to_vec(), flux.to_vec());
-    }
-    let mut cum = vec![0.0; pts.len()];
+    let (mut out_pts, mut out_flux) = (Vec::new(), Vec::new());
+    resample_with(surf, pts, flux, target_ds_m, max_verts, (&mut out_pts, &mut out_flux), Vec::new());
+    (out_pts, out_flux)
+}
+
+thread_local! {
+    /// Arc lengths and the spare output pair of `resample_uniform_in_place` on this thread.
+    static RESAMPLE: std::cell::RefCell<(Vec<f64>, Vec<Point2D>, Vec<f64>)> = std::cell::RefCell::default();
+}
+
+/// `resample_uniform` of `pts`/`flux` written back into them, through the thread's buffers.
+pub fn resample_uniform_in_place(
+    surf: &HydroSurface<'_>,
+    pts: &mut Vec<Point2D>,
+    flux: &mut Vec<f64>,
+    target_ds_m: f64,
+    max_verts: usize,
+) {
+    RESAMPLE.with(|cell| {
+        let (cum, mut out_pts, mut out_flux) = cell.take();
+        let cum = resample_with(surf, pts, flux, target_ds_m, max_verts, (&mut out_pts, &mut out_flux), cum);
+        std::mem::swap(pts, &mut out_pts);
+        std::mem::swap(flux, &mut out_flux);
+        cell.replace((cum, out_pts, out_flux));
+    });
+}
+
+/// Resamples into `out` at `~target_ds_m`, using `cum` for arc lengths; returns `cum`.
+fn resample_with(
+    surf: &HydroSurface<'_>,
+    pts: &[Point2D],
+    flux: &[f64],
+    target_ds_m: f64,
+    max_verts: usize,
+    (out_pts, out_flux): (&mut Vec<Point2D>, &mut Vec<f64>),
+    mut cum: Vec<f64>,
+) -> Vec<f64> {
+    out_pts.clear();
+    out_flux.clear();
+    cum.clear();
+    cum.resize(pts.len(), 0.0);
     for i in 1..pts.len() {
         cum[i] = cum[i - 1] + surf.dist_m(pts[i - 1], pts[i]);
     }
-    let total = *cum.last().unwrap_or(&0.0);
-    if total < 1.0 {
-        return (pts.to_vec(), flux.to_vec());
+    let total = cum.last().copied().unwrap_or(0.0);
+    if pts.len() < 2 || total < 1.0 {
+        out_pts.extend_from_slice(pts);
+        out_flux.extend_from_slice(flux);
+        return cum;
     }
     let raw_steps = (total / target_ds_m.max(80.0)).round() as usize;
     let steps = raw_steps.clamp(2, max_verts.saturating_sub(1).max(2));
     let ds = total / steps as f64;
-
-    let mut out_pts = Vec::with_capacity(steps + 1);
-    let mut out_flux = Vec::with_capacity(steps + 1);
+    out_pts.reserve(steps + 1);
+    out_flux.reserve(steps + 1);
     let mut seg = 0usize;
     let mut max_f = flux[0];
 
@@ -117,7 +156,7 @@ pub fn resample_uniform(
         out_pts.push(p);
         out_flux.push(max_f);
     }
-    (out_pts, out_flux)
+    cum
 }
 
 /// Each segment of `pts`: its length and the vertex spacing it is refined to (meters).
@@ -283,47 +322,6 @@ pub fn offset_spring_from_cell_center(surf: &HydroSurface<'_>, src: usize, next_
     let radius_m = surf.avg_cell_spacing_m * (0.24 + 0.18 * ((hash * 7.3).fract()));
     let cand = surf.offset_m(c0, ang.cos() * radius_m, ang.sin() * radius_m);
     if surf.is_dry_land(cand[0], cand[1], src) { cand } else { c0 }
-}
-
-/// Applies gentle dry-land & elevation-monotonic Laplacian smoothing to a river centerline
-/// (endpoints pinned). Each pass moves every vertex from the previous pass's centerline alone, so
-/// the vertices of a pass move in parallel.
-pub fn smooth_centerline_dry(surf: &HydroSurface<'_>, pts: &mut [Point2D], passes: usize, alpha: f64) {
-    let n = pts.len();
-    if n < 5 {
-        return;
-    }
-    for _ in 0..passes {
-        let prev = pts.to_vec();
-        let elevs = surf.sample_elevs_chain(&prev);
-        // The lowest ground upstream of each vertex: a smoothed vertex may not rise above it.
-        let upstream_min: Vec<f64> = elevs
-            .iter()
-            .scan(f64::INFINITY, |low, &e| {
-                let above = *low;
-                *low = low.min(e);
-                Some(above)
-            })
-            .collect();
-        pts[1..n - 1].par_iter_mut().enumerate().with_min_len(32).for_each(|(k, p)| {
-            let i = k + 1;
-            let mid_x = 0.5 * (prev[i - 1][0] + prev[i + 1][0]);
-            let mid_y = 0.5 * (prev[i - 1][1] + prev[i + 1][1]);
-            let cand = [prev[i][0] + (mid_x - prev[i][0]) * alpha, prev[i][1] + (mid_y - prev[i][1]) * alpha];
-            let c = surf.nearest_cell(cand[0], cand[1], 0);
-            if !surf.is_strictly_inland_at_cell(cand, c) {
-                return;
-            }
-            let h_cand = surf.sample_elev_at_cell(c, cand[0], cand[1]);
-            let coast_ok = i + 5 >= n
-                || !surf.is_near_ocean_cell(c)
-                || !surf.water_boundary.has_shoreline_within(cand, 200.0, 0)
-                || surf.water_boundary.has_shoreline_within(prev[i], 200.0, 0);
-            if coast_ok && h_cand <= elevs[i] + 0.5 && h_cand <= upstream_min[i] + 1.2 {
-                *p = cand;
-            }
-        });
-    }
 }
 
 /// Cumulative arc distance from each vertex downstream to the river mouth (meters).
