@@ -129,8 +129,39 @@ function railRunProperties(mode: number, scalarA: number, singleTrack: boolean, 
   return { category: 5, scalarA, scalarB: singleTrack ? SINGLE_TRACK_RAIL_SCALAR_B : 0, ...single };
 }
 
+/**
+ * The one position drawn for each rail point: points of different routes in one quantum of
+ * `quantPt` are one physical point of track (the segments joining them are drawn once), so each is
+ * drawn where the first route of `routes` to reach it has it, by track and by train services alike.
+ */
+function railPointCanon(routes: readonly Route[], quantPt: (p: Point2D) => number): (p: Point2D) => Point2D {
+  const canon = new Map<number, Point2D>();
+  for (const r of routes) {
+    for (const p of flatCoordsToLine(r.coordinates)) {
+      const k = quantPt(p);
+      if (!canon.has(k)) canon.set(k, p);
+    }
+  }
+  return (p) => canon.get(quantPt(p)) ?? p;
+}
+
+/** `features`' lines with every point moved onto the track's position for it (`railPointCanon`), repeats dropped. */
+export function snapToTrack(features: GeoJSON.Feature[], onTrack: (p: Point2D) => Point2D): void {
+  for (const f of features) {
+    if (f.geometry.type !== 'LineString') continue;
+    const out: Point2D[] = [];
+    for (const p of f.geometry.coordinates as Point2D[]) {
+      const q = onTrack(p);
+      const prev = out[out.length - 1];
+      if (!prev || prev[0] !== q[0] || prev[1] !== q[1]) out.push(q);
+    }
+    f.geometry.coordinates = out;
+  }
+}
+
 type RailCtx = {
   quantPt: (p: Point2D) => number;
+  onTrack: (p: Point2D) => Point2D;
   seen: SeenSegments;
   nearRailStation: (p: Point2D) => boolean;
   out: GeoJSON.Feature[];
@@ -138,7 +169,7 @@ type RailCtx = {
 
 /** One rail route's track features, split into runs of one mode, each physical segment drawn once. */
 function appendRailRouteFeatures(r: Route, singleTrack: boolean, ctx: RailCtx): void {
-  const pts = flatCoordsToLine(r.coordinates);
+  const pts = flatCoordsToLine(r.coordinates).map(ctx.onTrack);
   if (pts.length < 2) return;
   const scalarA = r.traffic.trade + r.traffic.administrative;
   const { segMode, portal } = railSegmentModes(r, pts, ctx.nearRailStation);
@@ -174,7 +205,10 @@ function appendRailRouteFeatures(r: Route, singleTrack: boolean, ctx: RailCtx): 
   flush();
 }
 
-/** Part of `buildWorldGeoJsonSources`: `railFeatures`, `railServiceFeatures` (filled by step 3), `BRANCH_LEFT_SLOT_SIGN`. */
+/**
+ * Part of `buildWorldGeoJsonSources`: `railFeatures`, `railServiceFeatures` (filled by step 3, then
+ * moved onto the track with `snapToTrack` and `onTrack`), `BRANCH_LEFT_SLOT_SIGN`.
+ */
 export function worldGeoJsonSourcesRailServiceFeatures(
   args: BuildWorldGeoJsonSourcesArgs, landSeaRiverRoutesPart: WorldGeoJsonSourcesLandSeaRiverRoutes,
 ) {
@@ -186,7 +220,8 @@ export function worldGeoJsonSourcesRailServiceFeatures(
   // Process double-track routes before single-track routes so any shared stem stays double-track.
   const railRoutes = state.routes.filter((r) => r.medium === 'rail').sort((a, b) => Number(isSingle(a)) - Number(isSingle(b)));
   const { quantPt } = landSeaRiverRoutesPart;
-  const ctx: RailCtx = { quantPt, seen: new Map(), nearRailStation: nearRailStationTest(state), out: railFeatures };
+  const onTrack = railPointCanon(railRoutes, quantPt);
+  const ctx: RailCtx = { quantPt, onTrack, seen: new Map(), nearRailStation: nearRailStationTest(state), out: railFeatures };
   for (const r of railRoutes) appendRailRouteFeatures(r, isSingle(r), ctx);
   appendRailPassingLoops(state, capacities, railFeatures);
   // Train services: one piece per service per stretch it runs over, with the service's index (its
@@ -194,7 +229,7 @@ export function worldGeoJsonSourcesRailServiceFeatures(
   const railServiceFeatures: GeoJSON.Feature[] = [];
   /** Which way a positive slot moves a service line: +1 to the left of its drawn direction, -1 to the right. */
   const BRANCH_LEFT_SLOT_SIGN = 1;
-  return { BRANCH_LEFT_SLOT_SIGN, railFeatures, railServiceFeatures };
+  return { BRANCH_LEFT_SLOT_SIGN, onTrack, railFeatures, railServiceFeatures };
 }
 
 export type WorldGeoJsonSourcesRailServiceFeatures = ReturnType<typeof worldGeoJsonSourcesRailServiceFeatures>;

@@ -4,7 +4,7 @@ import { buildRuralSitesGeoJsonSource } from './build-rural-sites-geo-json-sourc
 import type { BuildWorldGeoJsonSourcesArgs } from './build-world-geo-json-sources-args.js';
 import type { WorldGeoJsonCollections } from './compute-polity-label-anchors.js';
 import { worldGeoJsonSourcesLandSeaRiverRoutes } from './land-sea-river-routes.js';
-import { worldGeoJsonSourcesRailServiceFeatures } from './rail-service-features.js';
+import { snapToTrack, worldGeoJsonSourcesRailServiceFeatures } from './rail-service-features.js';
 import { worldGeoJsonSourcesSettlementPoints } from './settlement-points.js';
 import { worldGeoJsonSourcesStep3 } from './step3.js';
 import type { WorldState } from '@fantasy-maps/core';
@@ -21,7 +21,8 @@ export function buildWorldGeoJsonSources(state: WorldState): WorldGeoJsonCollect
   const step3Part = worldGeoJsonSourcesStep3(args, railServiceFeaturesPart);
   const settlementPointsPart = worldGeoJsonSourcesSettlementPoints(args, landSeaRiverRoutesPart);
   const { routeFeatures, waterfallFeatures, waterfallLabelFeatures } = landSeaRiverRoutesPart;
-  const { railFeatures, railServiceFeatures } = railServiceFeaturesPart;
+  const { onTrack, railFeatures, railServiceFeatures } = railServiceFeaturesPart;
+  snapToTrack(railServiceFeatures, onTrack);
   const { airshipFeatures, polityLabelPoints, settlementPoints, teleportationFeatures } = settlementPointsPart;
   return {
     waterfalls: { type: 'FeatureCollection', features: waterfallFeatures },
