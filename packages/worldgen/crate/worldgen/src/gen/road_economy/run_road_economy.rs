@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/road-economy/run-road-economy.ts.
 
-use super::build_transport::{
+use super::{
     build_transport, good_value, raw_goods, TransportBuild, WaterLane, ECONOMY_PASSES, FIRST_PAVING_PASS,
     PROSPERITY_BASE, PROSPERITY_HALF_INCOME_PER_HEAD, PROSPERITY_MAX, PROSPERITY_MIN, PROSPERITY_RANGE,
     TRADE_GROWTH_CAP, TRADE_GROWTH_THROUGHPUT_PER_BASE, TRADE_MARGIN,
@@ -15,9 +15,9 @@ use crate::gen::economy_trade::{
     TrafficByClass, TransportMode, TransportPaths, UpgradeDecision, UpgradeTier,
 };
 use crate::gen::land_network::LandNetwork;
-use fmg_js::collections::js_map;
-use fmg_js::{JsMap, JsObject};
+use fmg_js::JsObject;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 /// `production[g] ?? 0` on either form a `GoodTonnes` takes: the road economy's own, or a
 /// settlement's `economy.production` object.
@@ -65,7 +65,7 @@ pub fn run_road_economy(
     river_threshold: f64,
 ) -> RoadEconomyResult {
     let mut settlements: Vec<&Settlement> = state.settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut settlements, |a, b| a.id as f64 - b.id as f64);
+    settlements.sort_by_key(|a| a.id);
     let settlement_ids: Vec<u32> = settlements.iter().map(|s| s.id).collect();
     let hinterland = compute_hinterland_scores(state);
     let base = compute_base_populations(state, &hinterland);
@@ -84,7 +84,7 @@ pub fn run_road_economy(
     let mut inputs_available: FxHashMap<u32, GoodTonnes> = FxHashMap::default();
     let mut goods: FxHashMap<u32, SettlementGoods> = FxHashMap::default();
     let mut pairs: Vec<DemandPair> = Vec::new();
-    let mut committed_paving: JsMap<u32, f64> = js_map();
+    let mut committed_paving: BTreeMap<u32, f64> = BTreeMap::new();
     let mut decisions: Vec<UpgradeDecision> = Vec::new();
     let mut searches_per_pass: Vec<u32> = Vec::new();
     let mut last_cart_weight: FxHashMap<u32, f64> = FxHashMap::default();
@@ -166,7 +166,7 @@ pub fn run_road_economy(
             let pop = if s.pinned {
                 s.population
             } else {
-                b * (1.0 + fmg_js::min(TRADE_GROWTH_CAP, thr / (b * TRADE_GROWTH_THROUGHPUT_PER_BASE)))
+                b * (1.0 + f64::min(TRADE_GROWTH_CAP, thr / (b * TRADE_GROWTH_THROUGHPUT_PER_BASE)))
             };
             next_population.push((s.id, pop));
             let production = &goods[&s.id].production;
@@ -207,7 +207,7 @@ pub fn run_road_economy(
     for (&key, &id) in &transport.edge_of_mesh_edge {
         edge_traffic.insert(key, assignment.edge_traffic[id]);
     }
-    let mut lane_traffic: JsMap<(bool, i32, i32), TrafficByClass> = js_map();
+    let mut lane_traffic: BTreeMap<(bool, i32, i32), TrafficByClass> = BTreeMap::new();
     for (i, lane) in lanes.iter().enumerate() {
         let id = transport.lane_edge_ids[i];
         if id < 0 {

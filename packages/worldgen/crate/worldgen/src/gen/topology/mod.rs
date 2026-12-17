@@ -1,5 +1,6 @@
 //! Topology and heightmap generation, plus template thumbnail preview rendering.
 
+mod elevation_meters;
 pub mod generate_topology;
 pub mod get_blob_power;
 pub mod heightmap_generator;
@@ -8,11 +9,11 @@ pub mod heightmap_generator_expand_ridge_along_spine;
 pub mod heightmap_generator_mask;
 pub mod heightmap_generator_stamp_island_cluster;
 pub mod inland_sea;
+mod landlocked_seas;
 pub mod preview;
+mod preview_ramp;
 pub mod run_template_script;
 pub mod template_script_part1;
 
-pub use generate_topology::generate_topology;
-pub use get_blob_power::{get_blob_power, get_line_power, is_boundary_open, BOUNDARY_OPEN_TEMPLATES};
-pub use heightmap_generator::HeightmapGenerator;
+pub use get_blob_power::is_boundary_open;
 pub use preview::render_template_preview_rgba;

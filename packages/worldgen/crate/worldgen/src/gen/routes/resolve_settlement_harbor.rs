@@ -6,12 +6,10 @@ use super::land_clearance_at::DEG_TO_RAD;
 use super::landmass_index_of::landmass_index_of;
 use super::segment_stays_ocean::{is_point_in_drawn_ocean, pick_safe_harbor_point, segment_stays_ocean, ResolvedHarbor};
 use crate::core::{Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::road_graph::is_ocean_cell;
 use crate::gen::spline::Point2D;
-use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge, SharedVoronoiEdge};
-use fmg_js::fround;
+use crate::gen::voronoi_geom::{get_shared_voronoi_edge, SharedVoronoiEdge};
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -56,10 +54,10 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
             Ranked { oc, edge, d }
         })
         .collect();
-    fmg_js::sort::sort_by(&mut ranked_adj, |a, b| a.d - b.d);
+    ranked_adj.sort_by(|a, b| a.d.total_cmp(&b.d));
 
     let land_idx = landmass_index_of(state);
-    let cos_lat = fmg_js::max(0.15, det_cos(settlement.lat * DEG_TO_RAD));
+    let cos_lat = f64::max(0.15, f64::cos(settlement.lat * DEG_TO_RAD));
     let meters_to_deg_lat = 180.0 / (std::f64::consts::PI * meta.planet_radius_meters);
     let meters_to_deg_lon = meters_to_deg_lat / cos_lat;
 
@@ -71,8 +69,8 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
         if let Some([nx, ny]) = out_n {
             for step_m in [220.0, 480.0] {
                 let mid: Point2D = [
-                    fround(sea_pt[0] + nx * step_m * meters_to_deg_lon),
-                    fround(sea_pt[1] + ny * step_m * meters_to_deg_lat),
+                    ((sea_pt[0] + nx * step_m * meters_to_deg_lon) as f32 as f64),
+                    ((sea_pt[1] + ny * step_m * meters_to_deg_lat) as f32 as f64),
                 ];
                 if segment_stays_ocean(state, sea_pt, mid, oc) && segment_stays_ocean(state, mid, center, oc) {
                     return true;
@@ -91,7 +89,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
     if !land_idx.empty {
         let mut max_search_deg = 0.05;
         for r in &ranked_adj {
-            let d_deg = fmg_js::math::hypot2(mesh.cell_lon[r.oc] as f64 - settlement.lon, mesh.cell_lat[r.oc] as f64 - settlement.lat);
+            let d_deg = crate::math::len2(mesh.cell_lon[r.oc] as f64 - settlement.lon, mesh.cell_lat[r.oc] as f64 - settlement.lat);
             if d_deg > max_search_deg {
                 max_search_deg = d_deg;
             }
@@ -103,15 +101,15 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
             let mut chosen: Option<(Point2D, Vec<usize>, [f64; 2])> = None;
             'outer: for dist_m in dists_m {
                 for ang in angles {
-                    let ca = fmg_js::math::cos(ang);
-                    let sa = fmg_js::math::sin(ang);
+                    let ca = f64::cos(ang);
+                    let sa = f64::sin(ang);
                     let dx = nx * ca - ny * sa;
                     let dy = nx * sa + ny * ca;
-                    let cand: Point2D = [fround(coast.pt[0] + dx * dist_m * meters_to_deg_lon), fround(coast.pt[1] + dy * dist_m * meters_to_deg_lat)];
+                    let cand: Point2D = [((coast.pt[0] + dx * dist_m * meters_to_deg_lon) as f32 as f64), ((coast.pt[1] + dy * dist_m * meters_to_deg_lat) as f32 as f64)];
                     if !is_point_in_drawn_ocean(state, cand, ranked_adj[0].oc) {
                         continue;
                     }
-                    let oc_at_cand = find_nearest_cell(mesh, cand[0], cand[1], ranked_adj[0].oc as f64);
+                    let oc_at_cand = mesh.nearest_cell(cand[0], cand[1], ranked_adj[0].oc);
                     let mut valid: Vec<usize> = Vec::new();
                     for r in &ranked_adj {
                         if can_reach_ocean_cell(cand, r.oc, r.edge.as_ref(), Some([dx, dy])) {
@@ -143,7 +141,7 @@ fn compute(state: &WorldState, settlement: &Settlement) -> Option<Rc<ResolvedHar
     }
     let fdx = (fallback_pt[0] - settlement.lon) * cos_lat;
     let fdy = fallback_pt[1] - settlement.lat;
-    let fl = fdx.hypot(fdy).max(1e-9);
+    let fl = crate::math::len2(fdx, fdy).max(1e-9);
     Some(Rc::new(ResolvedHarbor {
         sea_pt: fallback_pt,
         ocean_cells: if !valid_fallback.is_empty() { valid_fallback } else { vec![primary.oc] },

@@ -7,7 +7,7 @@ use super::station_layout::{
     StationTrackRole,
 };
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::{max, min};
+
 
 /// The frame `layYard` lays a yard in (a along the yard, c across it).
 #[derive(Clone, Copy)]
@@ -82,7 +82,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             let ring: Vec<Pt> =
                 vec![me.frame_at(&frame, a0, c0), me.frame_at(&frame, a1, c0), me.frame_at(&frame, a1, c1), me.frame_at(&frame, a0, c1)];
             if let (Some(p), Some(q)) = (frame.station(a0, c0), frame.station(a1, c1)) {
-                me.rects.push([min(p[0], q[0]), max(p[0], q[0]), min(p[1], q[1]), max(p[1], q[1])]);
+                me.rects.push([f64::min(p[0], q[0]), f64::max(p[0], q[0]), f64::min(p[1], q[1]), f64::max(p[1], q[1])]);
             }
             me.platforms.push(StationPlatformArea {
                 ring,
@@ -114,8 +114,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         if !handling {
             return siding_track;
         }
-        let js = min(1.0, (sidings - 1) as f64) as i64;
-        let shed_len = min(30.0, yard_len * 0.45);
+        let js = f64::min(1.0, (sidings - 1) as f64) as i64;
+        let shed_len = f64::min(30.0, yard_len * 0.45);
         let shed_near = a_zone - 4.0;
         let shed_far = shed_near - shed_len;
         let off_js = self.siding_offset(js);
@@ -128,12 +128,12 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             ];
             self.goods_shed = Some(ring);
             if let (Some(p), Some(q)) = (frame.station(shed_far, off_js - 2.0), frame.station(shed_near, off_js + 6.0)) {
-                self.rects.push([min(p[0], q[0]), max(p[0], q[0]), min(p[1], q[1]), max(p[1], q[1])]);
+                self.rects.push([f64::min(p[0], q[0]), f64::max(p[0], q[0]), f64::min(p[1], q[1]), f64::max(p[1], q[1])]);
             }
         }
         let side_edge = self.side_edge;
         let bank_from = a_buf + 14.0;
-        let bank_to = if self.goods.shed { shed_far - 3.0 } else { a_buf + 14.0 + min(30.0, yard_len * 0.4) };
+        let bank_to = if self.goods.shed { shed_far - 3.0 } else { a_buf + 14.0 + f64::min(30.0, yard_len * 0.4) };
         if bank_to - bank_from > 6.0 {
             boxf(
                 self,
@@ -171,53 +171,6 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         let road = vec![self.frame_at(&frame, a_buf - 6.0, c_out), self.frame_at(&frame, a_zone + 6.0, c_out)];
         self.yard_roads.push(road);
         siding_track
-    }
-
-    /// `runningStubs(end, fan, throat)`: running lines that no lane continues, and the throat's crossover.
-    fn running_stubs(&mut self, end: StationEnd, throat: f64) {
-        let sgn = if end == StationEnd::A { -1.0 } else { 1.0 };
-        let zone = self.zone_of(end);
-        let (straight_runs, innermost, fan_fan): (Vec<f64>, Vec<(f64, f64)>, f64) = {
-            let fan = if end == StationEnd::A { &self.fan_a } else { self.fan_b.as_ref().unwrap() };
-            (fan.straight.iter().map(|&(y, _)| y).collect(), fan.innermost.clone(), fan.fan)
-        };
-        for ry in self.run_ys_at(end) {
-            if straight_runs.contains(&ry) {
-                continue;
-            }
-            let inner = innermost.iter().find(|e| e.0 == ry).map(|e| e.1).unwrap_or(fan_fan);
-            self.add_track(StationTrackRole::Running, &[[sgn * throat, ry], [sgn * (zone + inner), ry]]);
-        }
-        if self.double_at_end(end) {
-            let c0 = zone + fan_fan + 6.0;
-            // Trailing crossover from the +y line out to the −y line in.
-            let pts = diverge_pts(sgn * (c0 + self.xover_len), self.d / 2.0, -sgn, -self.d, self.n_turn);
-            self.add_track(StationTrackRole::Crossover, &pts);
-        }
-    }
-
-    /// `layRefuges(end, k, throat0)`.
-    fn lay_refuges(&mut self, end: StationEnd, k: f64, throat0: f64) {
-        if k <= 0.0 {
-            return;
-        }
-        let sgn = if end == StationEnd::A { -1.0 } else { 1.0 };
-        let sigma = sgn;
-        let d = self.d;
-        let n_turn = self.n_turn;
-        let run_y = (sigma * d) / 2.0;
-        let r0 = throat0 + 6.0;
-        let r1 = r0 + self.refuge_len + 2.0 * k * self.refuge_x;
-        let mut j = 1.0;
-        while j <= k {
-            let y0 = run_y + sigma * d * (j - 1.0);
-            let mut pts = diverge_pts(sgn * (r0 + (j - 1.0) * self.refuge_x), y0, sgn, sigma * d, n_turn);
-            let mut out = diverge_pts(sgn * (r1 - (j - 1.0) * self.refuge_x), y0, -sgn, sigma * d, n_turn);
-            out.reverse();
-            pts.extend(out);
-            self.add_track(StationTrackRole::Refuge, &pts);
-            j += 1.0;
-        }
     }
 
     /// Part of `layoutStationOnce`: `runningStubs`, `layRefuges`, `platforms`, `yardRoads`, `goodsShed`, `pushBox` and what goes with them.
@@ -309,7 +262,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             let js = s_toe + yc.s_e * yc.lc;
             // Headshunt beyond the neck, parallel to the running lines, ending short of the throat end.
             let throat_here = if yc.end == StationEnd::A { self.throat_a0 } else { self.throat_b0 };
-            let hs_end = min(js.abs() + 50.0, throat_here - 4.0);
+            let hs_end = f64::min(js.abs() + 50.0, throat_here - 4.0);
             let yard_len = self.yard_len;
             self.lay_yard(
                 YardFrame::Station { js, k: yc.s_e, side: yc.side, y_neck: yc.y_neck },

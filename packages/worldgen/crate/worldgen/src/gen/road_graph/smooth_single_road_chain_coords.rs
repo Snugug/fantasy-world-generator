@@ -5,10 +5,10 @@ use super::river_crossing_index::get_river_crossing_index;
 use crate::core::{Settlement, WorldState};
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
-use fmg_js::{fround, JsMap};
+use std::collections::BTreeMap;
 
 /// `ReadonlyMap<number, Settlement>` keyed by cell id.
-pub type SettlementByCell<'a> = JsMap<usize, &'a Settlement>;
+pub type SettlementByCell<'a> = BTreeMap<usize, &'a Settlement>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DryWaypoint {
@@ -49,12 +49,12 @@ fn compute_dry_step_waypoints_uncached(state: &WorldState, u: usize, v: usize, p
         return Some(Vec::new());
     }
 
-    let c_u: Point2D = [fround(mesh.cell_lon[u] as f64), fround(mesh.cell_lat[u] as f64)];
-    let c_v: Point2D = [fround(mesh.cell_lon[v] as f64), fround(mesh.cell_lat[v] as f64)];
-    let use_cu = fmg_js::math::hypot2(c_u[0] - p_u[0], c_u[1] - p_u[1]) > 1e-5
+    let c_u: Point2D = [((mesh.cell_lon[u] as f64) as f32 as f64), ((mesh.cell_lat[u] as f64) as f32 as f64)];
+    let c_v: Point2D = [((mesh.cell_lon[v] as f64) as f32 as f64), ((mesh.cell_lat[v] as f64) as f32 as f64)];
+    let use_cu = crate::math::len2(c_u[0] - p_u[0], c_u[1] - p_u[1]) > 1e-5
         && segment_stays_dry_land(state, p_u, c_u, u)
         && segment_stays_dry_land(state, c_u, p_u, u);
-    let use_cv = fmg_js::math::hypot2(c_v[0] - p_v[0], c_v[1] - p_v[1]) > 1e-5
+    let use_cv = crate::math::len2(c_v[0] - p_v[0], c_v[1] - p_v[1]) > 1e-5
         && segment_stays_dry_land(state, c_v, p_v, v)
         && segment_stays_dry_land(state, p_v, c_v, v);
     let start_a = if use_cu { c_u } else { p_u };
@@ -73,8 +73,8 @@ fn compute_dry_step_waypoints_uncached(state: &WorldState, u: usize, v: usize, p
 
     for alpha in [0.5, 0.45, 0.55, 0.38, 0.62, 0.3, 0.7, 0.22, 0.78, 0.14, 0.86, 0.08, 0.92] {
         let cand: Point2D = [
-            fround(edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha),
-            fround(edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha),
+            ((edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha) as f32 as f64),
+            ((edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha) as f32 as f64),
         ];
         if segment_stays_dry_land(state, start_a, cand, u)
             && segment_stays_dry_land(state, cand, start_a, u)
@@ -102,12 +102,12 @@ pub fn has_dry_cell_crossing(state: &WorldState, u: usize, v: usize, settlement_
     }
     let mesh = &state.mesh;
     let p_u: Point2D = match settlement_by_cell.get(&u) {
-        Some(s) => [fround(s.lon), fround(s.lat)],
-        None => [fround(mesh.cell_lon[u] as f64), fround(mesh.cell_lat[u] as f64)],
+        Some(s) => [(s.lon as f32 as f64), (s.lat as f32 as f64)],
+        None => [((mesh.cell_lon[u] as f64) as f32 as f64), ((mesh.cell_lat[u] as f64) as f32 as f64)],
     };
     let p_v: Point2D = match settlement_by_cell.get(&v) {
-        Some(s) => [fround(s.lon), fround(s.lat)],
-        None => [fround(mesh.cell_lon[v] as f64), fround(mesh.cell_lat[v] as f64)],
+        Some(s) => [(s.lon as f32 as f64), (s.lat as f32 as f64)],
+        None => [((mesh.cell_lon[v] as f64) as f32 as f64), ((mesh.cell_lat[v] as f64) as f32 as f64)],
     };
     compute_dry_step_waypoints(state, u, v, p_u, p_v).is_some()
 }
@@ -116,9 +116,9 @@ pub fn smooth_single_road_chain_coords(state: &WorldState, chain_cells: &[usize]
     let mesh = &state.mesh;
     let node_pt = |c: usize| -> Point2D {
         if let Some(s) = settlement_by_cell.get(&c) {
-            return [fround(s.lon), fround(s.lat)];
+            return [(s.lon as f32 as f64), (s.lat as f32 as f64)];
         }
-        [fround(mesh.cell_lon[c] as f64), fround(mesh.cell_lat[c] as f64)]
+        [((mesh.cell_lon[c] as f64) as f32 as f64), ((mesh.cell_lat[c] as f64) as f32 as f64)]
     };
 
     let mut pts: Vec<Point2D> = vec![node_pt(chain_cells[0])];
@@ -154,8 +154,8 @@ pub fn smooth_single_road_chain_coords(state: &WorldState, chain_cells: &[usize]
             let b = pts[i + 1];
             let h_a = hints[i];
             let h_b = hints[i + 1];
-            let q: Point2D = [fround(a[0] * 0.75 + b[0] * 0.25), fround(a[1] * 0.75 + b[1] * 0.25)];
-            let r: Point2D = [fround(a[0] * 0.25 + b[0] * 0.75), fround(a[1] * 0.25 + b[1] * 0.75)];
+            let q: Point2D = [((a[0] * 0.75 + b[0] * 0.25) as f32 as f64), ((a[1] * 0.75 + b[1] * 0.25) as f32 as f64)];
+            let r: Point2D = [((a[0] * 0.25 + b[0] * 0.75) as f32 as f64), ((a[1] * 0.25 + b[1] * 0.75) as f32 as f64)];
             if i == 0 {
                 if smooth_seg_ok(a, r, h_a) && smooth_seg_ok(r, b, h_b) {
                     next_pts.push(r);
@@ -203,7 +203,7 @@ pub fn smooth_single_road_chain_coords(state: &WorldState, chain_cells: &[usize]
         for i in 0..pts.len() - 1 {
             let a = pts[i];
             let b = pts[i + 1];
-            let mid: Point2D = [fround((a[0] + b[0]) * 0.5), fround((a[1] + b[1]) * 0.5)];
+            let mid: Point2D = [(((a[0] + b[0]) * 0.5) as f32 as f64), (((a[1] + b[1]) * 0.5) as f32 as f64)];
             if segment_stays_dry_land(state, a, mid, chain_cells[0]) && segment_stays_dry_land(state, mid, b, chain_cells[0]) {
                 exp.push(mid);
                 exp.push(b);
@@ -221,7 +221,7 @@ pub fn smooth_single_road_chain_coords(state: &WorldState, chain_cells: &[usize]
 
 /// Runoff-flux threshold above which a cell counts as a river for road costing.
 pub fn river_threshold_for(state: &WorldState) -> f64 {
-    fmg_js::min(26.0, fmg_js::max(11.5, 13.5 * fmg_js::math::pow(state.mesh.cell_count as f64 / 4000.0, -0.1))) * 1.5
+    f64::min(26.0, f64::max(11.5, 13.5 * f64::powf(state.mesh.cell_count as f64 / 4000.0, -0.1))) * 1.5
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -67,21 +67,6 @@ pub enum CityStage {
 }
 
 impl CityStage {
-    pub fn parse(s: &str) -> Option<CityStage> {
-        Some(match s {
-            "ctx" => CityStage::Ctx,
-            "wards" => CityStage::Wards,
-            "streets" => CityStage::Streets,
-            "walls" => CityStage::Walls,
-            "landmarks" => CityStage::Landmarks,
-            "connect" => CityStage::Connect,
-            "buildings" => CityStage::Buildings,
-            "canopy" => CityStage::Canopy,
-            "pad" => CityStage::Pad,
-            "all" | "peri" => CityStage::All,
-            _ => return None,
-        })
-    }
 }
 
 /// `synthesize_settlement_geometry`, stopping after `upto`.
@@ -110,7 +95,7 @@ pub fn synthesize_settlement_geometry_upto(
     } else {
         WardPartitionResult {
             wards: Vec::new(),
-            ward_rings_by_id: Default::default(),
+            ward_rings: Vec::new(),
             ground_areas: Vec::new(),
             plaza_center: [0.0, 0.0],
             plaza_radius_m: 0.0,
@@ -138,7 +123,7 @@ pub fn synthesize_settlement_geometry_upto(
         enforce_outer_sprawl_outside_walls(&ctx, &walls_water, &mut ward_part);
     }
 
-    let mut occupancy = CircleOccupancyGrid::new(fmg_js::max(24.0, profile.block_size_m * 0.5));
+    let mut occupancy = CircleOccupancyGrid::new(f64::max(24.0, profile.block_size_m * 0.5));
     let landmarks = if upto >= CityStage::Landmarks {
         place_city_landmarks(&ctx, profile, &ward_part, &streets, &walls_water, &mut occupancy, &mut landmark_rng)
     } else {

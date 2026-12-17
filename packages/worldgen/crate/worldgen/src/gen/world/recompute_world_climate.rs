@@ -9,10 +9,10 @@ use crate::core::{
 use crate::gen::biomes::generate_biomes;
 use crate::gen::climate::generate_climate;
 use crate::gen::polities::generate_settlements_and_polities;
-use crate::gen::routes::{polyline_length_meters, GenerateRoutesOpts};
+use crate::gen::routes::polyline_length_meters;
 use crate::gen::rural_economy::generate_rural_economy;
 use crate::gen::settlement_ontology::generate_routes_and_economies;
-use fmg_js::{max, min};
+
 
 /// Sets an optional param, recording a newly added key last (JS property order).
 fn set_param<T>(params: &mut WorldGenerationParams, key: K, slot: impl FnOnce(&mut WorldGenerationParams) -> &mut Option<T>, value: T) {
@@ -56,7 +56,7 @@ pub fn rescale_world_state(state: &mut WorldState, map_width_km: f64) {
     let old_bounds = state.meta.bounds.clone();
     let params = &state.meta.params;
     let prev_width_km = params.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
-    let clamped_width_km = max(MIN_MAP_WIDTH_KM, min(MAX_MAP_WIDTH_KM, map_width_km));
+    let clamped_width_km = f64::max(MIN_MAP_WIDTH_KM, f64::min(MAX_MAP_WIDTH_KM, map_width_km));
     let format_id = format_id_of(params);
     let orientation = orientation_of(params);
     let aspect_preset = params.aspect_preset.unwrap_or_else(|| resolve_aspect_id(format_id, orientation));
@@ -71,7 +71,7 @@ pub fn rescale_world_state(state: &mut WorldState, map_width_km: f64) {
     state.meta.bounds = new_bounds.clone();
 
     if !bounds_equal(&old_bounds, &new_bounds) {
-        remap_world_geometry(state, &old_bounds, &new_bounds, 0);
+        remap_world_geometry(state, &old_bounds, &new_bounds);
     } else {
         let radius = state.meta.planet_radius_meters;
         for route in state.routes.iter_mut() {
@@ -81,7 +81,7 @@ pub fn rescale_world_state(state: &mut WorldState, map_width_km: f64) {
 
     if state.meta.params.settlement_count == SettlementCountParam::Auto && (clamped_width_km - prev_width_km).abs() >= 1.0 {
         generate_settlements_and_polities(state);
-        generate_routes_and_economies(state, GenerateRoutesOpts { transport: None });
+        generate_routes_and_economies(state);
     }
 }
 
@@ -111,7 +111,7 @@ pub fn recompute_world_climate(state: &mut WorldState, climate_band_update: Opti
     state.meta.bounds = new_bounds.clone();
 
     if !bounds_equal(&old_bounds, &new_bounds) {
-        remap_world_geometry(state, &old_bounds, &new_bounds, 0);
+        remap_world_geometry(state, &old_bounds, &new_bounds);
     } else {
         let radius = state.meta.planet_radius_meters;
         for route in state.routes.iter_mut() {
@@ -124,41 +124,4 @@ pub fn recompute_world_climate(state: &mut WorldState, climate_band_update: Opti
     generate_climate(state);
     generate_biomes(state);
     generate_rural_economy(state);
-}
-
-/// Non-destructively rotates `state` by `quarterTurnsCw` 90 degree clockwise turns in Mercator
-/// sheet space, flipping `orientation` and `aspectPreset` between landscape and portrait as needed.
-pub fn rotate_world_state(state: &mut WorldState, quarter_turns_cw: i32) {
-    let old_bounds = state.meta.bounds.clone();
-    let params = &state.meta.params;
-    let prev_rot: i32 = match params.rotation_quarter_turns {
-        Some(r) => r as i32,
-        None => {
-            if params.orientation == Some(MapOrientation::Portrait) {
-                1
-            } else {
-                0
-            }
-        }
-    };
-    let turns = ((quarter_turns_cw % 4) + 4) % 4;
-    let rot = (prev_rot + turns) % 4;
-
-    let format_id = format_id_of(params);
-    let orientation = if rot % 2 == 1 { MapOrientation::Portrait } else { MapOrientation::Landscape };
-    let aspect_preset = resolve_aspect_id(format_id, orientation);
-    let map_width_km = params.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
-    let climate_band = params.climate_band.unwrap_or(ClimateBandId::Temperate);
-
-    let new_bounds = bounds_for(aspect_preset, map_width_km, climate_band, state.meta.planet_radius_meters);
-
-    let params = &mut state.meta.params;
-    set_param(params, K::format_id, |p| &mut p.format_id, format_id);
-    set_param(params, K::rotation_quarter_turns, |p| &mut p.rotation_quarter_turns, rot as u8);
-    set_param(params, K::orientation, |p| &mut p.orientation, orientation);
-    set_param(params, K::aspect_preset, |p| &mut p.aspect_preset, aspect_preset);
-    params.bounds = new_bounds.clone();
-    state.meta.bounds = new_bounds.clone();
-
-    remap_world_geometry(state, &old_bounds, &new_bounds, turns as u8);
 }

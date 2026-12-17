@@ -9,7 +9,6 @@ use crate::core::{
     create_prng, derive_seed, AgrarianRegime, ArchitecturalStyle, Biome, GeoBounds, Prng, RuralLandUseKind, BIOMES,
     PIN_RURAL_LAND_USE,
 };
-use fmg_js::max;
 use rustc_hash::FxHashMap;
 
 /// Part of `generateRuralEconomy`: the values `ruralEconomyB` creates. Maps keep indexes into
@@ -72,7 +71,7 @@ pub fn rural_economy_b(args: &mut GenerateRuralEconomyArgs, routes_part: &RuralE
     let has_tectonics = !state.tectonic_plates.is_empty();
     let has_seismic = cells.seismic_hazard.len() == n;
     // 4. Classify cell-level macro rural land use
-    let cluster_freq = max(0.75, fmg_js::min(6.5, 36.0 / max(1.0, b.max_lon - b.min_lon)));
+    let cluster_freq = f64::max(0.75, f64::min(6.5, 36.0 / f64::max(1.0, b.max_lon - b.min_lon)));
     use RuralLandUseKind as L;
     for c in 0..n {
         if (cells.pinned_mask[c] & PIN_RURAL_LAND_USE) != 0 {

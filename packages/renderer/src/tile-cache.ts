@@ -114,16 +114,6 @@ export class TileGpuCache<T> {
   }
 
   /**
-   * Marks all cached tiles stale so they continue rendering as seamless placeholders
-   * while fresh tiles for the updated world are fetched and swapped in atomically.
-   */
-  markAllStale(): void {
-    for (const rec of this.map.values()) {
-      rec.stale = true;
-    }
-  }
-
-  /**
    * Marks only tiles whose geographic bounds intersect `bounds` as stale (for future
    * regional user edits: heightmap brushes, border painting, route/city edits).
    */

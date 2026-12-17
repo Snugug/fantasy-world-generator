@@ -1,9 +1,7 @@
-//! Port of packages/generator/src/rail/emit.ts.
-//!
 //! One rail route per stretch of track between two stations, smoothed and drawn.
 //!
-//! The parts (emit-chains, emit-trunks, emit-routes) share one context, [`Emit`]: each part's state
-//! is a field, filled in order, and its closures are methods implemented in the part's file.
+//! The steps (chains, trunks, routes) share one context, [`Emit`]: each step's state is a field,
+//! filled in order, and its work is methods in the step's file.
 
 use super::emit_args::EmitRailArgs;
 use super::emit_chains::EmitChains;
@@ -12,27 +10,11 @@ use crate::core::Route;
 
 /// The box of a polyline (lon/lat as f64): least x, greatest x, least y, greatest y.
 pub fn track_box(a: &[f32]) -> [f64; 4] {
-    let mut min_x = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    for i in 0..a.len() / 2 {
-        let x = a[2 * i] as f64;
-        let y = a[2 * i + 1] as f64;
-        if x < min_x {
-            min_x = x;
-        }
-        if x > max_x {
-            max_x = x;
-        }
-        if y < min_y {
-            min_y = y;
-        }
-        if y > max_y {
-            max_y = y;
-        }
-    }
-    [min_x, max_x, min_y, max_y]
+    let inf = f64::INFINITY;
+    a.chunks_exact(2).fold([inf, -inf, inf, -inf], |[x0, x1, y0, y1], p| {
+        let (x, y) = (p[0] as f64, p[1] as f64);
+        [if x < x0 { x } else { x0 }, if x > x1 { x } else { x1 }, if y < y0 { y } else { y0 }, if y > y1 { y } else { y1 }]
+    })
 }
 
 /// Whether polyline `a` properly crosses polyline `b` anywhere but at a shared point (both lon/lat, flat).
@@ -63,10 +45,10 @@ pub fn crosses_track_boxed(a: &[f32], a_box: &[f64; 4], b: &[f32], b_box: &[f64;
         let ax1 = a[2 * i + 2] as f64;
         let ay1 = a[2 * i + 3] as f64;
         // A piece clear of the other line's box crosses none of its pieces.
-        if fmg_js::max(ax0, ax1) < b_min_x
-            || b_max_x < fmg_js::min(ax0, ax1)
-            || fmg_js::max(ay0, ay1) < b_min_y
-            || b_max_y < fmg_js::min(ay0, ay1)
+        if f64::max(ax0, ax1) < b_min_x
+            || b_max_x < f64::min(ax0, ax1)
+            || f64::max(ay0, ay1) < b_min_y
+            || b_max_y < f64::min(ay0, ay1)
         {
             continue;
         }
@@ -75,10 +57,10 @@ pub fn crosses_track_boxed(a: &[f32], a_box: &[f64; 4], b: &[f32], b_box: &[f64;
             let by0 = b[2 * j + 1] as f64;
             let bx1 = b[2 * j + 2] as f64;
             let by1 = b[2 * j + 3] as f64;
-            if fmg_js::max(ax0, ax1) < fmg_js::min(bx0, bx1) || fmg_js::max(bx0, bx1) < fmg_js::min(ax0, ax1) {
+            if f64::max(ax0, ax1) < f64::min(bx0, bx1) || f64::max(bx0, bx1) < f64::min(ax0, ax1) {
                 continue;
             }
-            if fmg_js::max(ay0, ay1) < fmg_js::min(by0, by1) || fmg_js::max(by0, by1) < fmg_js::min(ay0, ay1) {
+            if f64::max(ay0, ay1) < f64::min(by0, by1) || f64::max(by0, by1) < f64::min(ay0, ay1) {
                 continue;
             }
             let d1 = cross(ax0, ay0, ax1, ay1, bx0, by0);
@@ -94,17 +76,15 @@ pub fn crosses_track_boxed(a: &[f32], a_box: &[f64; 4], b: &[f32], b_box: &[f64;
     false
 }
 
-/// The context the parts of `emitStationToStationRoutes` share: its arguments and each part's state.
+/// The context the steps share: the arguments and each step's state.
 pub struct Emit<'e, 'a> {
     pub args: EmitRailArgs<'e, 'a>,
     pub chains: EmitChains,
     pub trunks: EmitTrunks,
 }
 
-/// `emitStationToStationRoutes(...)`: one rail route per stretch of track between two consecutive
-/// stations, smoothed. The TS defaults of the optional arguments are: `crossing_tangent` none
-/// (`|_, _| None`), `continuing_first` `|_, _, _| None`, `station_stretches` `&[]`, `memo` a fresh
-/// `create_rail_plan_memo()`.
+/// One rail route per stretch of track between two consecutive stations, smoothed. With no lines
+/// to follow, `crossing_tangent` and `continuing_first` give None and `station_stretches` is empty.
 pub fn emit_station_to_station_routes(args: EmitRailArgs<'_, '_>) -> Vec<Route> {
     let mut emit = Emit { args, chains: EmitChains::default(), trunks: EmitTrunks::default() };
     emit.emit_chains();

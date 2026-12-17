@@ -7,5 +7,7 @@ pub mod generate_subdivisions;
 pub mod muni_adjacency;
 pub mod preserved_municipalities;
 pub mod preserved_provinces;
+mod province_finish;
+pub mod seat_partition;
 
 pub use generate_subdivisions::generate_subdivisions;

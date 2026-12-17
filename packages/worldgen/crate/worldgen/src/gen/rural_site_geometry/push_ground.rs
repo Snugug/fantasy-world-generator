@@ -11,7 +11,6 @@ use crate::core::{
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, Pt};
 use crate::gen::city::site_context::get_world_water_index::{get_world_water_index, CachedWorldWaterIndex, CityCaches};
 use crate::gen::city::site_context::river_polygons::extract_local_rivers_and_polys_at;
-use fmg_js::math;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -57,9 +56,9 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
     let temp_c = state.cells.temp_mean_c.get(cell).map(|&v| v as f64).unwrap_or(12.0);
     let precip = state.cells.precip_mm.get(cell).map(|&v| v as f64).unwrap_or(700.0);
     let ang = site.orientation_rad;
-    let cos_a = math::cos(ang);
-    let sin_a = math::sin(ang);
-    let r = fmg_js::max(140.0, fmg_js::min(520.0, site.radius_meters));
+    let cos_a = f64::cos(ang);
+    let sin_a = f64::sin(ang);
+    let r = f64::max(140.0, f64::min(520.0, site.radius_meters));
     let fence_mat = fence_material_for_style(site.style);
     let ward_id = format!("rural-{}", site.id);
     // Local dry-land & passing-corridor bounds so countryside sites never spill into ocean/lakes/rivers
@@ -67,7 +66,7 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
     let planet_r = state.meta.planet_radius_meters;
     let scan_r = r * 1.65 + 120.0;
     let rad_to_deg_local = 180.0 / std::f64::consts::PI;
-    let cos_site_lat = fmg_js::max(0.05, math::cos((site.lat * std::f64::consts::PI) / 180.0));
+    let cos_site_lat = f64::max(0.05, f64::cos((site.lat * std::f64::consts::PI) / 180.0));
     let pad_lat = (scan_r / planet_r) * rad_to_deg_local;
     let pad_lon = (scan_r / (planet_r * cos_site_lat)) * rad_to_deg_local;
     let min_scan_lon = site.lon - pad_lon;
@@ -160,7 +159,7 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
         if rt.to_rural_site_id.is_some() && !is_incident_spur && c.len() >= 4 {
             let p_start = lon_lat_to_local_meters(site.lon, site.lat, c[0] as f64, c[1] as f64, planet_r);
             let p_end = lon_lat_to_local_meters(site.lon, site.lat, c[c.len() - 2] as f64, c[c.len() - 1] as f64, planet_r);
-            if math::hypot2(p_start[0], p_start[1]) < 65.0 || math::hypot2(p_end[0], p_end[1]) < 65.0 {
+            if crate::math::len2(p_start[0], p_start[1]) < 65.0 || crate::math::len2(p_end[0], p_end[1]) < 65.0 {
                 is_incident_spur = true;
             }
         }
@@ -183,7 +182,7 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
             }
             let p0 = lon_lat_to_local_meters(site.lon, site.lat, lon0, lat0, planet_r);
             let p1 = lon_lat_to_local_meters(site.lon, site.lat, lon1, lat1, planet_r);
-            if is_incident_spur && fmg_js::max(math::hypot2(p0[0], p0[1]), math::hypot2(p1[0], p1[1])) < 55.0 {
+            if is_incident_spur && f64::max(crate::math::len2(p0[0], p0[1]), crate::math::len2(p1[0], p1[1])) < 55.0 {
                 k += 2;
                 continue;
             }
@@ -259,7 +258,7 @@ impl<'a> RuralSiteGeometry<'a> {
             ward_id: self.ward_id.clone(),
             ring: encode_meter_ring(&clean),
             holes: None,
-            tone: (fmg_js::to_int32(tone) & 3) as u32,
+            tone: ((tone as i64 as i32) & 3) as u32,
             min_zoom: 7,
             style_index: Some(self.style_idx),
             detail_label: Some(detail_label.map(str::to_owned)),

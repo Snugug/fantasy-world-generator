@@ -12,8 +12,9 @@ export function layoutTileSymbols(
   atlas: SdfGlyphAtlas,
   tileZoom: number = 6,
   sharedCollisionTree?: RBush<BBoxItem>,
+  avoid?: RBush<BBoxItem>,
 ): SymbolGpuBuffers {
-  const args: LayoutTileSymbolsArgs = { features, atlas, tileZoom, sharedCollisionTree };
+  const args: LayoutTileSymbolsArgs = { features, atlas, tileZoom, sharedCollisionTree, avoid };
   const emitCenteredTextPart = layoutTileSymbolsEmitCenteredText(args);
   layoutTileSymbolsStep2(args, emitCenteredTextPart);
   const { indices, verts } = emitCenteredTextPart;

@@ -25,7 +25,7 @@ impl PeriUrbanBelt<'_, '_> {
             if ad > 0.75 {
                 continue;
             }
-            let score = (0.75 - ad) * 3.0 + (1.0 - c.seed.ring_frac) * 0.8 + fmg_js::min(1.0, c.stats.area / 14_000.0);
+            let score = (0.75 - ad) * 3.0 + (1.0 - c.seed.ring_frac) * 0.8 + f64::min(1.0, c.stats.area / 14_000.0);
             if score > best_score {
                 best_score = score;
                 best_seed = Some(i);
@@ -66,7 +66,7 @@ impl PeriUrbanBelt<'_, '_> {
                     }
                 }
             }
-            fmg_js::sort::v8_sort_copy(&mut candidates, |a, b| b.1 - a.1);
+            candidates.sort_by(|&a, &b| b.1.total_cmp(&a.1));
             let mut k = 0;
             while k < candidates.len() && count < max_cells {
                 let idx = candidates[k].0;

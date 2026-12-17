@@ -14,7 +14,7 @@ fn murmur_mix32(h: u32) -> u32 {
 
 /// `deriveSeed(parentSeed, scopeKey)`. `scopeKey.charCodeAt(i)` walks UTF-16 code units.
 pub fn derive_seed(parent_seed: f64, scope_key: &str) -> u32 {
-    let mut h: i32 = (fmg_js::to_uint32(parent_seed) ^ 0x9e3779b9) as i32;
+    let mut h: i32 = ((parent_seed as i64 as u32) ^ 0x9e3779b9) as i32;
     for cu in scope_key.encode_utf16() {
         h = (h ^ cu as i32).wrapping_mul(0x01000193);
     }

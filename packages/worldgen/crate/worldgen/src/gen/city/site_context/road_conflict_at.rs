@@ -2,8 +2,8 @@
 
 use super::build_city_site_context_args::SiteBuild;
 use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
+use super::rail_approach_solver::rail_deflect_radius;
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::math;
 
 // Existing regional road corridors (city radial spokes from center to each external gate, regional
 // approaches outside the hand-off circle, and the main harbor avenue). Real railways sited stations
@@ -22,19 +22,28 @@ pub(crate) struct SitingRoadSeg {
 impl SiteBuild<'_> {
     /// Part of `buildCitySiteContext`: the block at `corridor`, `rux`, `ruy`, `snx`, `sny`, `toCenterDot` and what goes with them.
     pub(crate) fn city_site_context_road_conflict_at(&mut self) {
-        self.city_site_context_road_conflict_at_site_hub();
+        self.city_site_context_road_conflict_at_site_hub(None);
+        // The hub is first sited for an estimate of the station's length. A station that does not fit
+        // where it was sited is sited again for the length it lays out to (its throat ends).
+        let (first0, unclear) = {
+            let st = RoadConflictAtState::city_site_context_road_conflict_at_layout_at(self);
+            let first = st.layout_at(st.hub0, false);
+            let unclear = !st.fully_clear(&first);
+            (first, unclear)
+        };
+        if unclear {
+            self.city_site_context_road_conflict_at_site_hub(Some([first0.throat_ends_m.a, first0.throat_ends_m.b]));
+        }
         let (lay, hub0) = {
             let mut st = RoadConflictAtState::city_site_context_road_conflict_at_layout_at(self);
-            let first = st.layout_at(st.hub0, false);
-            let found = st.city_site_context_road_conflict_at_road_conflict_at(&first);
-            (st.city_site_context_road_conflict_at_part3(first, found), st.hub0)
+            let first = if unclear { st.layout_at(st.hub0, false) } else { first0 };
+            (st.site_station(first), st.hub0)
         };
         let mut lay = lay;
-        lay.moved_m = Some(math::hypot2(lay.hub[0] - hub0[0], lay.hub[1] - hub0[1]));
+        lay.moved_m = Some(crate::math::len2(lay.hub[0] - hub0[0], lay.hub[1] - hub0[1]));
         let hub = lay.hub;
         self.rail_hub_meters = Some(hub);
-        self.rail_deflect_radius_m =
-            fmg_js::min(9_200.0, fmg_js::max(self.base_radius_m * 1.25, math::hypot2(hub[0], hub[1]) * 2.45));
+        self.rail_deflect_radius_m = rail_deflect_radius(self.base_radius_m, hub);
         self.used_hub_positions.push(hub);
         self.station_layout = Some(lay);
     }

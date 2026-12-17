@@ -3,16 +3,13 @@
 use super::get_route_spatial_cache::DEG_TO_RAD;
 use super::planar_road_graph_state_add_path::planar_road_graph_state_crosses_since;
 use super::planar_road_graph_state_add_path::{
-    planar_road_graph_state_add_path, planar_road_graph_state_collapse_short_bypass_chords, planar_road_graph_state_crosses_existing,
-    planar_road_graph_state_find_short_existing_subpath,
-};
+    planar_road_graph_state_add_path, };
 use crate::core::{Settlement, WorldState};
-use crate::gen::det_geo::{haversine_meters, lon_lat_to_mercator_normalized};
-use crate::gen::det_math::det_cos;
-use crate::gen::vendor::d3_delaunay::Delaunay;
-use fmg_js::{JsMap, JsSet};
-use rustc_hash::{FxHashMap, FxHashSet};
+use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
+use crate::gen::triangulation::Triangulation;
+use rustc_hash::FxHashSet;
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Index into `mesh.cellNeighborIds` of the half-edge u -> v; panics when u and v are not neighbours.
 pub fn half_edge_index(state: &WorldState, u: usize, v: usize) -> usize {
@@ -38,29 +35,19 @@ pub fn road_edge_key(u: usize, v: usize) -> RoadEdgeKey {
     }
 }
 
-/// `a || b` on numbers (a comparator chain).
-#[inline]
-pub(crate) fn or_num(a: f64, b: impl FnOnce() -> f64) -> f64 {
-    if fmg_js::truthy(a) {
-        a
-    } else {
-        b()
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn segments_properly_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> bool {
-    let min_abx = fmg_js::min(ax, bx);
-    let max_abx = fmg_js::max(ax, bx);
-    let min_cdx = fmg_js::min(cx, dx);
-    let max_cdx = fmg_js::max(cx, dx);
+    let min_abx = f64::min(ax, bx);
+    let max_abx = f64::max(ax, bx);
+    let min_cdx = f64::min(cx, dx);
+    let max_cdx = f64::max(cx, dx);
     if max_abx < min_cdx || max_cdx < min_abx {
         return false;
     }
-    let min_aby = fmg_js::min(ay, by);
-    let max_aby = fmg_js::max(ay, by);
-    let min_cdy = fmg_js::min(cy, dy);
-    let max_cdy = fmg_js::max(cy, dy);
+    let min_aby = f64::min(ay, by);
+    let max_aby = f64::max(ay, by);
+    let min_cdy = f64::min(cy, dy);
+    let max_cdy = f64::max(cy, dy);
     if max_aby < min_cdy || max_cdy < min_aby {
         return false;
     }
@@ -91,11 +78,11 @@ pub struct SettlementEdge<'a> {
 pub struct SettlementProximityGraph<'a> {
     pub urquhart: Vec<SettlementEdge<'a>>,
     pub delaunay: Vec<SettlementEdge<'a>>,
-    pub neighbors_by_id: JsMap<u32, Vec<&'a Settlement>>,
+    pub neighbors_by_id: BTreeMap<u32, Vec<&'a Settlement>>,
 }
 
-fn by_dist(x: &SettlementEdge, y: &SettlementEdge) -> f64 {
-    or_num(x.dist - y.dist, || or_num(x.a.id as f64 - y.a.id as f64, || x.b.id as f64 - y.b.id as f64))
+fn by_dist(x: &SettlementEdge, y: &SettlementEdge) -> std::cmp::Ordering {
+    x.dist.total_cmp(&y.dist).then(x.a.id.cmp(&y.a.id)).then(x.b.id.cmp(&y.b.id))
 }
 
 /// Builds the 2D cosine-corrected Delaunay triangulation and its Urquhart subgraph plus 1-ring
@@ -103,7 +90,7 @@ fn by_dist(x: &SettlementEdge, y: &SettlementEdge) -> f64 {
 pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_radius_meters: f64) -> SettlementProximityGraph<'a> {
     let mut urquhart: Vec<SettlementEdge<'a>> = Vec::new();
     let mut delaunay: Vec<SettlementEdge<'a>> = Vec::new();
-    let mut neighbors_by_id: JsMap<u32, Vec<&'a Settlement>> = JsMap::default();
+    let mut neighbors_by_id: BTreeMap<u32, Vec<&'a Settlement>> = BTreeMap::new();
     let count = nodes.len();
     if count < 2 {
         return SettlementProximityGraph { urquhart, delaunay, neighbors_by_id };
@@ -124,15 +111,16 @@ pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_
     for n in nodes {
         lat_sum += n.lat;
     }
-    let cos_lat = fmg_js::max(0.15, det_cos((lat_sum / count as f64) * DEG_TO_RAD));
+    let cos_lat = f64::max(0.15, f64::cos((lat_sum / count as f64) * DEG_TO_RAD));
 
-    let del = Delaunay::from(nodes, |s| s.lon * cos_lat, |s| s.lat);
+    let coords: Vec<[f64; 2]> = nodes.iter().map(|s| [s.lon * cos_lat, s.lat]).collect();
+    let del = Triangulation::new(&coords);
     let pair_key = |i: usize, j: usize| if i < j { (i, j) } else { (j, i) };
     // (i, j, dist) by pair key, in insertion order.
-    let mut edge_map: JsMap<(usize, usize), (usize, usize, f64)> = JsMap::default();
+    let mut edge_map: BTreeMap<(usize, usize), (usize, usize, f64)> = BTreeMap::new();
     let mut dropped_from_urquhart: FxHashSet<(usize, usize)> = FxHashSet::default();
 
-    let register_pair = |edge_map: &mut JsMap<(usize, usize), (usize, usize, f64)>, i: usize, j: usize| -> f64 {
+    let register_pair = |edge_map: &mut BTreeMap<(usize, usize), (usize, usize, f64)>, i: usize, j: usize| -> f64 {
         let k = pair_key(i, j);
         if let Some(existing) = edge_map.get(&k) {
             return existing.2;
@@ -170,7 +158,7 @@ pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_
         }
     }
 
-    let mut adj_temp: JsMap<u32, Vec<(&'a Settlement, f64)>> = JsMap::default();
+    let mut adj_temp: BTreeMap<u32, Vec<(&'a Settlement, f64)>> = BTreeMap::new();
     for (key, &(i, j, dist)) in edge_map.iter() {
         let sa = nodes[i];
         let sb = nodes[j];
@@ -183,11 +171,11 @@ pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_
         adj_temp.entry(sb.id).or_default().push((sa, dist));
     }
 
-    fmg_js::sort::sort_by(&mut delaunay, by_dist);
-    fmg_js::sort::sort_by(&mut urquhart, by_dist);
+    delaunay.sort_by(by_dist);
+    urquhart.sort_by(by_dist);
 
     for (sid, list) in adj_temp.iter_mut() {
-        fmg_js::sort::sort_by(list, |x, y| or_num(x.1 - y.1, || x.0.id as f64 - y.0.id as f64));
+        list.sort_by(|x, y| x.1.total_cmp(&y.1).then(x.0.id.cmp(&y.0.id)));
         neighbors_by_id.insert(*sid, list.iter().map(|e| e.0).collect());
     }
     SettlementProximityGraph { urquhart, delaunay, neighbors_by_id }
@@ -216,12 +204,12 @@ pub struct NeighborDist {
 /// interior-mutable so searches can read the graph while they fill them.
 #[derive(Clone, Debug)]
 pub struct PlanarRoadGraphState {
-    pub edges: JsSet<RoadEdgeKey>,
-    pub nodes: JsSet<usize>,
+    pub edges: BTreeSet<RoadEdgeKey>,
+    pub nodes: BTreeSet<usize>,
     pub near_road_node_count: Vec<u8>,
     pub dry_half_edge: Vec<Cell<i8>>,
-    pub node_neighbors: JsMap<usize, JsSet<usize>>,
-    pub node_neighbor_dists: JsMap<usize, Vec<NeighborDist>>,
+    pub node_neighbors: BTreeMap<usize, BTreeSet<usize>>,
+    pub node_neighbor_dists: BTreeMap<usize, Vec<NeighborDist>>,
     pub segments: Vec<RoadSegment>,
     pub seg_buckets: Vec<Vec<u32>>,
     pub(crate) min_nx: f64,
@@ -235,8 +223,6 @@ pub struct PlanarRoadGraphState {
     pub cell_count: usize,
     /// `edges` again, as `low * cellCount + high`.
     pub edge_numbers: FxHashSet<usize>,
-    /// wouldCrossExisting's answers by `u * cellCount + v`: (segments then, crossed).
-    cross_known: RefCell<FxHashMap<usize, (usize, bool)>>,
     /// `would_cross_existing_at`'s answers by half-edge: (segments checked, crossed).
     cross_by_half_edge: RefCell<Vec<(u32, bool)>>,
     /// `edges` again, by mesh half-edge (both halves of each edge between mesh neighbours).
@@ -248,20 +234,20 @@ impl PlanarRoadGraphState {
         let bounds = &state.meta.bounds;
         let [nx0, ny0] = lon_lat_to_mercator_normalized(bounds.min_lon, bounds.min_lat);
         let [nx1, ny1] = lon_lat_to_mercator_normalized(bounds.max_lon, bounds.max_lat);
-        let span_x = fmg_js::max(1e-6, (nx1 - nx0).abs());
-        let span_y = fmg_js::max(1e-6, (ny1 - ny0).abs());
+        let span_x = f64::max(1e-6, (nx1 - nx0).abs());
+        let span_y = f64::max(1e-6, (ny1 - ny0).abs());
         let n = state.mesh.cell_count as usize;
         PlanarRoadGraphState {
-            edges: JsSet::default(),
-            nodes: JsSet::default(),
+            edges: BTreeSet::new(),
+            nodes: BTreeSet::new(),
             near_road_node_count: vec![0; n],
             dry_half_edge: (0..state.mesh.cell_neighbor_ids.len()).map(|_| Cell::new(0)).collect(),
-            node_neighbors: JsMap::default(),
-            node_neighbor_dists: JsMap::default(),
+            node_neighbors: BTreeMap::new(),
+            node_neighbor_dists: BTreeMap::new(),
             segments: Vec::new(),
             seg_buckets: vec![Vec::new(); ROAD_GRID_SIZE * ROAD_GRID_SIZE],
-            min_nx: fmg_js::min(nx0, nx1),
-            min_ny: fmg_js::min(ny0, ny1),
+            min_nx: f64::min(nx0, nx1),
+            min_ny: f64::min(ny0, ny1),
             inv_span_nx: ROAD_GRID_SIZE as f64 / span_x,
             inv_span_ny: ROAD_GRID_SIZE as f64 / span_y,
             seg_seen_tick: RefCell::new(vec![0; 256]),
@@ -270,7 +256,6 @@ impl PlanarRoadGraphState {
             node_ny,
             cell_count: n,
             edge_numbers: FxHashSet::default(),
-            cross_known: RefCell::default(),
             cross_by_half_edge: RefCell::default(),
             edge_by_half_edge: vec![false; state.mesh.cell_neighbor_ids.len()],
         }
@@ -302,19 +287,6 @@ impl PlanarRoadGraphState {
         planar_road_graph_state_add_path(self, state, cell_path)
     }
 
-    pub fn would_cross_existing(&self, u: usize, v: usize) -> bool {
-        let known_key = u * self.cell_count + v;
-        let segments_now = self.segments.len();
-        if let Some(&(segs, crossed)) = self.cross_known.borrow().get(&known_key) {
-            if segs == segments_now {
-                return crossed;
-            }
-        }
-        let crosses = planar_road_graph_state_crosses_existing(self, u, v);
-        self.cross_known.borrow_mut().insert(known_key, (segments_now, crosses));
-        crosses
-    }
-
     /// `wouldCrossExisting(u, v)` for the half-edge `i` from `u` to its neighbour `v`: the same
     /// answer, kept incrementally. The test is "some segment not touching u or v properly crosses
     /// (u, v)", unless (u, v) is itself an edge; segments and edges are only ever added. So a step
@@ -342,15 +314,4 @@ impl PlanarRoadGraphState {
         crosses
     }
 
-    pub fn find_short_existing_subpath(&self, start_c: usize, goal_c: usize, max_hops: usize) -> Option<Vec<usize>> {
-        planar_road_graph_state_find_short_existing_subpath(self, start_c, goal_c, max_hops)
-    }
-
-    pub fn has_short_existing_hop_path(&self, start_c: usize, goal_c: usize, max_hops: usize) -> bool {
-        self.find_short_existing_subpath(start_c, goal_c, max_hops).is_some()
-    }
-
-    pub fn collapse_short_bypass_chords(&self, state: &WorldState, cell_path: &[usize], settlement_cells: &FxHashSet<usize>) -> Vec<usize> {
-        planar_road_graph_state_collapse_short_bypass_chords(self, state, cell_path, settlement_cells)
-    }
 }

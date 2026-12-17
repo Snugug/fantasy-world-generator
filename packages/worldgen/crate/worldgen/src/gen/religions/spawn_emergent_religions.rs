@@ -6,14 +6,15 @@ use crate::core::{
     AdministrativeTier, PolityRegime, Prng, Religion, ReligionExclusivity, ReligionForm, ReligionOriginKind, ReligionOutreach,
     WorldState,
 };
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::naming::{generate_deity_set, generate_religion_name, generate_religion_tenets};
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::{JsMap, JsObject};
+use fmg_js::JsObject;
 use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 fn key_num(k: &str) -> f64 {
-    fmg_js::num::string_to_number(k)
+    crate::parse_num(k)
 }
 
 pub fn spawn_emergent_religions(
@@ -47,7 +48,7 @@ pub fn spawn_emergent_religions(
     let mut spawned = false;
 
     // 1. Schisms (0..2)
-    let mut plurality_counts: JsMap<u32, f64> = fmg_js::collections::js_map();
+    let mut plurality_counts: BTreeMap<u32, f64> = BTreeMap::new();
     for i in 0..settlements.len() {
         let mut best_rid = 0.0;
         let mut best_share = 0.0;
@@ -71,7 +72,7 @@ pub fn spawn_emergent_religions(
                 && count_of(r.id) >= 8.0
         })
         .collect();
-    fmg_js::sort::sort_by(&mut schism_parents, |&a, &b| count_of(religions[b].id) - count_of(religions[a].id));
+    schism_parents.sort_by(|&a, &b| count_of(religions[b].id).total_cmp(&count_of(religions[a].id)));
 
     let mut schism_count = 0;
     for pi in schism_parents {
@@ -149,7 +150,7 @@ pub fn spawn_emergent_religions(
             center_settlement_id: best_cand.id,
             holy_site_settlement_ids: Vec::new(),
             origin_culture_id: if best_cand.culture_id > 0 { Some(best_cand.culture_id) } else { None },
-            expansionism: round_fixed(fmg_js::max(0.75, parent.expansionism * 0.92), 3),
+            expansionism: round_fixed(f64::max(0.75, parent.expansionism * 0.92), 3),
             color_hex,
             is_cult: false,
             pinned: false,
@@ -160,7 +161,7 @@ pub fn spawn_emergent_religions(
     }
 
     // 2. Syncretic branches (0..2)
-    let rel_by_id: JsMap<u32, usize> = religions.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
+    let rel_by_id: BTreeMap<u32, usize> = religions.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
     struct Crossroad {
         s: usize,
         a: usize,
@@ -183,7 +184,7 @@ pub fn spawn_emergent_religions(
                 }
             }
         }
-        fmg_js::sort::sort_by(&mut sorted, |a, b| b.1 - a.1);
+        sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
         if sorted.len() < 2 {
             continue;
         }
@@ -199,7 +200,7 @@ pub fn spawn_emergent_religions(
             });
         }
     }
-    fmg_js::sort::sort_by(&mut crossroads, |x, y| y.score - x.score);
+    crossroads.sort_by(|x, y| y.score.total_cmp(&x.score));
 
     let mut syncretic_count = 0;
     for cr in &crossroads {
@@ -267,7 +268,7 @@ pub fn spawn_emergent_religions(
 pub fn assign_holy_sites(state: &WorldState, religions: &mut [Religion]) {
     let settlements = &state.settlements;
     let cells = &state.cells;
-    let polity_by_id: JsMap<u32, (Option<u32>, PolityRegime)> =
+    let polity_by_id: BTreeMap<u32, (Option<u32>, PolityRegime)> =
         state.polities.iter().map(|p| (p.id, (p.state_religion_id, p.regime))).collect();
 
     for r in religions.iter_mut() {
@@ -330,8 +331,8 @@ pub fn assign_holy_sites(state: &WorldState, religions: &mut [Religion]) {
         if plurality_count < 4.0 {
             continue;
         }
-        fmg_js::sort::sort_by(&mut candidates, |a, b| b.1 - a.1);
-        let max_sites = fmg_js::min(3.0, (plurality_count / 5.0).floor() + 1.0) as usize;
+        candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let max_sites = f64::min(3.0, (plurality_count / 5.0).floor() + 1.0) as usize;
         r.holy_site_settlement_ids = candidates.iter().take(max_sites).map(|c| c.0).collect();
     }
 }

@@ -5,9 +5,7 @@ use super::land_clearance_at::DEG_TO_RAD;
 use super::sea_smooth::turn_angle_deg;
 use super::segment_stays_ocean::segment_stays_ocean;
 use crate::core::WorldState;
-use crate::gen::det_math::det_cos;
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
 
 /// Exact 2D proper segment intersection returning `(t, intersection_point)` on `a -> b`.
 fn seg_intersect_pt(a: Point2D, b: Point2D, c: Point2D, d: Point2D) -> Option<Point2D> {
@@ -24,7 +22,7 @@ fn seg_intersect_pt(a: Point2D, b: Point2D, c: Point2D, d: Point2D) -> Option<Po
     let t = (qpx * sy - qpy * sx) / denom;
     let u = (qpx * ry - qpy * rx) / denom;
     if t > 1e-6 && t < 1.0 - 1e-6 && u > 1e-6 && u < 1.0 - 1e-6 {
-        Some([fround(a[0] + rx * t), fround(a[1] + ry * t)])
+        Some([((a[0] + rx * t) as f32 as f64), ((a[1] + ry * t) as f32 as f64)])
     } else {
         None
     }
@@ -64,12 +62,12 @@ pub(super) fn shortcut_ocean_anchors(state: &WorldState, pts: &mut Vec<Point2D>,
             let mut has_kink = false;
             let mut arc = 0.0_f64;
             for k in i..j {
-                arc += (pts[k + 1][0] - pts[k][0]).hypot(pts[k + 1][1] - pts[k][1]);
+                arc += crate::math::len2(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]);
                 if k > i && turn_angle_deg(pts[k - 1], pts[k], pts[k + 1]) > 68.0 {
                     has_kink = true;
                 }
             }
-            let chord = (pts[j][0] - pts[i][0]).hypot(pts[j][1] - pts[i][1]);
+            let chord = crate::math::len2(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]);
             if !has_kink && chord >= arc * 0.82 {
                 continue;
             }
@@ -218,7 +216,7 @@ pub(super) fn eliminate_offshore_hairpins(
             let mid = [0.5 * (a[0] + c[0]), 0.5 * (a[1] + c[1])];
             let mut fixed = false;
             for &w in &[0.85_f64, 0.65, 0.45, 0.25] {
-                let cand = [fround(b[0] * (1.0 - w) + mid[0] * w), fround(b[1] * (1.0 - w) + mid[1] * w)];
+                let cand = [((b[0] * (1.0 - w) + mid[0] * w) as f32 as f64), ((b[1] * (1.0 - w) + mid[1] * w) as f32 as f64)];
                 if turn_angle_deg(a, cand, c) < ang - 5.0
                     && segment_stays_ocean(state, a, cand, hints[i - 1])
                     && segment_stays_ocean(state, cand, c, hints[i + 1])
@@ -236,17 +234,17 @@ pub(super) fn eliminate_offshore_hairpins(
             }
             // 3. Isosceles equal-length bevel `(q, r)` ONLY when it strictly reduces BOTH turn angles.
             if pts.len() < max_pts {
-                let cos_lat = det_cos(b[1] * DEG_TO_RAD).max(0.15);
-                let la = ((a[0] - b[0]) * cos_lat).hypot(a[1] - b[1]);
-                let lb = ((c[0] - b[0]) * cos_lat).hypot(c[1] - b[1]);
+                let cos_lat = f64::cos(b[1] * DEG_TO_RAD).max(0.15);
+                let la = crate::math::len2((a[0] - b[0]) * cos_lat, a[1] - b[1]);
+                let lb = crate::math::len2((c[0] - b[0]) * cos_lat, c[1] - b[1]);
                 let min_l = la.min(lb);
                 if min_l > 1e-6 {
                     for &frac in &[0.40_f64, 0.28, 0.16] {
                         let fa = (min_l * frac / la).min(0.45);
                         let fb = (min_l * frac / lb).min(0.45);
-                        let q = [fround(b[0] + (a[0] - b[0]) * fa), fround(b[1] + (a[1] - b[1]) * fa)];
-                        let r = [fround(b[0] + (c[0] - b[0]) * fb), fround(b[1] + (c[1] - b[1]) * fb)];
-                        if (q[0] - r[0]).hypot(q[1] - r[1]) < 1e-6 {
+                        let q = [((b[0] + (a[0] - b[0]) * fa) as f32 as f64), ((b[1] + (a[1] - b[1]) * fa) as f32 as f64)];
+                        let r = [((b[0] + (c[0] - b[0]) * fb) as f32 as f64), ((b[1] + (c[1] - b[1]) * fb) as f32 as f64)];
+                        if crate::math::len2(q[0] - r[0], q[1] - r[1]) < 1e-6 {
                             continue;
                         }
                         let ang_q = turn_angle_deg(a, q, r);

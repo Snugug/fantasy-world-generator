@@ -1,6 +1,7 @@
 // `cityGeometryState`, `cityGeometryCache`, `ruralSiteGeometryState`, `ruralSiteGeometryCache`, `tileCacheDb`, `currentState` and what goes with them.
 import { computeSettlementSignature, TileCacheDb } from '../tile-cache-db.js';
 import { broadcastCityGeometry } from './deliver-tile-payload.js';
+import { wasmThreadBudget } from '../wasm-thread-budget.js';
 import type {
   RealizedRuralSiteGeometry,
   RealizedSettlementGeometry,
@@ -49,7 +50,7 @@ export const activeWorldFromCache = { now: false };
 
 export const minActiveEpoch = { now: 0 };
 
-/** Incremented every time a new `TilePipeline` is installed (generation, edit, transport complete). */
+/** Incremented every time a new `TilePipeline` is installed (a world generated or opened). */
 export const worldGeneration = { now: 0 };
 
 /** Monotonic edit counter for future user-specific in-place edits that mutate the active world. */
@@ -58,10 +59,7 @@ export const editRevision = { now: 0 };
 /** Recipe cache key for the currently displayed world (if any). */
 export const activeRecipeKey: { now: string | undefined } = { now: undefined! };
 
-/**
- * IndexedDB cache scope key for the active *complete* world, or null while a staged world is still
- * planning transport networks (so incomplete pre-railway tiles are never persisted to IndexedDB).
- */
+/** IndexedDB cache scope key for the active world, or null before one is shown. */
 export const activeTileScopeKey: { now: string | null } = { now: null };
 
 export function rememberCityGeometry(
@@ -152,14 +150,9 @@ export interface PoolSlot {
   claimedCityIds: number[];
 }
 
-export const POOL_SIZE = (() => {
-  try {
-    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
-    return Math.max(2, Math.min(4, cores - 1));
-  } catch {
-    return 2;
-  }
-})();
+/** How many tile workers to start: their share of the machine's threads (`wasm-thread-budget.ts`). */
+export const POOL_SIZE = wasmThreadBudget(typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined)
+  .tileWorkers;
 
 export const poolSlots: { now: PoolSlot[] } = { now: [] };
 
@@ -168,8 +161,6 @@ export const poolDisabled = { now: false };
 export const poolHydrationTimers: { now: Array<ReturnType<typeof setTimeout>> } = { now: [] };
 
 export const poolHydrationStartedGen = { now: -1 };
-
-export const activeWorldComplete = { now: false };
 
 export const religionsOverlayActive = { now: false };
 

@@ -12,7 +12,6 @@ import { extrudeVtLines, type LineGpuBuffers } from '../line-buffer.js';
 import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } from '../polygon-buffer.js';
 import { buildSdfGlyphAtlas, type SdfGlyphAtlas } from '../sdf-atlas.js';
 import type { SymbolGpuBuffers } from '../symbol-buffer.js';
-import { hydrateTerrainCache } from '../terrain-tile.js';
 import type { SubdivisionOverlaySources, WorldGeoJsonCollections } from '../world-geojson.js';
 import {
   collectWorldAtlasCharset,
@@ -71,13 +70,8 @@ export class TilePipeline {
     readonly resolveSettlementGeometry?: SettlementGeometryResolver,
     options?: TilePipelineInitOptions,
   ) {
-    if (options?.terrainSnapshot) {
-      hydrateTerrainCache(state, options.terrainSnapshot);
-    }
     this.geoJsonSources = initTilePipelineSourcesAndOverlays(this, state, options);
-    if (!options?.reuseStaticFrom) {
-      rebuildMonotonicPointIndexes(this);
-    }
+    rebuildMonotonicPointIndexes(this);
     this.resolveRuralSiteGeometry = options?.resolveRuralSiteGeometry;
 
     this.settlementBboxIndex = buildSettlementBBoxIndex(state);

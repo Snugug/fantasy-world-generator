@@ -6,7 +6,6 @@ use crate::core::{encode_meter_ring, ArchitecturalStyle, CityGroundArea, CityGro
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, point_in_poly, regular_poly, Pt};
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::station_layout::{on_station_footprint, StationPlatformKind};
-use fmg_js::math;
 
 const HALF_W: f64 = 21.0;
 const MAX_RAIL_TREES: u32 = 40;
@@ -38,7 +37,7 @@ impl RibbonState<'_, '_, '_> {
             let next = run[(run.len() - 1).min(i + 1)];
             let mut tx = next[0] - prev[0];
             let mut ty = next[1] - prev[1];
-            let t_len = math::hypot2(tx, ty);
+            let t_len = crate::math::len2(tx, ty);
             if t_len < 1e-4 {
                 continue;
             }
@@ -86,7 +85,7 @@ impl RibbonState<'_, '_, '_> {
             *self.ground_id += 1;
         }
 
-        // Organic trackside hedgerow/tree clusters along the cleared embankment edges (capped for fast tile earcut)
+        // Organic trackside hedgerow/tree clusters along the cleared embankment edges (capped to keep tile polygon fills fast)
         if self.lush_vegetation && self.rail_tree_count < MAX_RAIL_TREES {
             let mut accum = 24.0;
             let mut side_step: u32 = 0;
@@ -96,7 +95,7 @@ impl RibbonState<'_, '_, '_> {
                 let b = run[i + 1];
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
-                let seg_len = math::hypot2(dx, dy);
+                let seg_len = crate::math::len2(dx, dy);
                 if seg_len < 1e-3 {
                     i += 1;
                     continue;

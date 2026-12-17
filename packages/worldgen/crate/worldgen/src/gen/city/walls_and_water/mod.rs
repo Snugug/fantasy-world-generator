@@ -12,5 +12,5 @@ pub mod urban_basins;
 pub mod urban_canals;
 pub mod urban_embankments;
 
-pub use build_wall_circuit_ring::{WallsAndWaterResult, WaterAreaMask};
+pub use build_wall_circuit_ring::WallsAndWaterResult;
 pub use generate_walls_and_water::generate_walls_and_water;

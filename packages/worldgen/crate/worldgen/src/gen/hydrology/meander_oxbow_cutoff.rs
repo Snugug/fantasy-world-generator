@@ -13,6 +13,7 @@ use super::meander_confinement::{
 use super::meander_resample::{compute_dist_to_mouth, compute_slopes_and_widths, floodplain_freedom, smooth_centerline_dry, smoothstep};
 use super::river_grid::{excise_neck_cutoffs, ExcisedOxbow, RiverSpatialGrid};
 use super::terrain_surface::HydroSurface;
+use super::valley_axis::ValleyAxis;
 use crate::gen::spline::Point2D;
 
 /// Evolves up to `2` mature flat-floodplain bend apices locally under Howard–Knutson migration
@@ -23,8 +24,7 @@ pub(super) fn mature_floodplain_bend_cutoffs(
     grid: &RiverSpatialGrid,
     pts: &mut Vec<Point2D>,
     flux: &mut Vec<f64>,
-    valley_axis: &[Point2D],
-    valley_elev: &[f64],
+    valley: &ValleyAxis<'_>,
     h_source: f64,
     is_lake_outlet: bool,
     is_ocean_mouth: bool,
@@ -103,14 +103,19 @@ pub(super) fn mature_floodplain_bend_cutoffs(
             continue;
         }
         let k_lo = win_lo.saturating_sub(10).max(2);
-        let mut prev = trial_pts.clone();
-        let mut raw_k = vec![0.0_f64; m0];
-        let mut r0 = vec![0.0_f64; m0];
-        let mut seg_ds = vec![0.0_f64; m0];
-        let mut normals = vec![[0.0_f64; 2]; m0];
-        let mut step_disp = vec![0.0_f64; m0];
+        // The trial only reads and moves vertices within the window's stencil reach, so its scratch
+        // spans that reach alone (indexed from `o`), not the whole river.
+        let o = k_lo - 2;
+        let reach = (win_hi + 6).min(m0 - 1) + 1 - o;
+        let mut prev = trial_pts[o..o + reach].to_vec();
+        let mut raw_k = vec![0.0_f64; reach];
+        let mut r0 = vec![0.0_f64; reach];
+        let mut erod = vec![0.0_f64; reach];
+        let mut seg_ds = vec![0.0_f64; reach];
+        let mut normals = vec![[0.0_f64; 2]; reach];
+        let mut step_disp = vec![0.0_f64; reach];
         let mut step_base = prev.clone();
-        let mut step_blocked = vec![false; m0];
+        let mut step_blocked = vec![false; reach];
 
         for iter in 0..24 {
             let m = trial_pts.len();
@@ -120,24 +125,25 @@ pub(super) fn mature_floodplain_bend_cutoffs(
             let k_hi = (win_hi + 4).min(m - 3);
             let copy_lo = k_lo.saturating_sub(2);
             let copy_hi = (k_hi + 2).min(m - 1);
-            prev[copy_lo..=copy_hi].copy_from_slice(&trial_pts[copy_lo..=copy_hi]);
+            prev[copy_lo - o..=copy_hi - o].copy_from_slice(&trial_pts[copy_lo..=copy_hi]);
             for i in k_lo..=k_hi {
-                let (nx, ny, ds) = local_normal_and_ds(surf, &prev, i);
-                normals[i] = [nx, ny];
-                seg_ds[i] = ds;
-                raw_k[i] = signed_curvature_m(surf, prev[i - 2], prev[i], prev[i + 2]);
+                let (nx, ny, ds) = local_normal_and_ds(surf, &prev, i - o);
+                normals[i - o] = [nx, ny];
+                seg_ds[i - o] = ds;
+                raw_k[i - o] = signed_curvature_m(surf, prev[i - 2 - o], prev[i - o], prev[i + 2 - o]);
             }
             for i in k_lo..=k_hi {
-                let k_s = 0.25 * raw_k[i - 1] + 0.50 * raw_k[i] + 0.25 * raw_k[i + 1];
-                let erod_scale = (trial_widths[i] * 18.0).max(decay_min_m * 3.0).max(seg_ds[i] * 9.0);
-                r0[i] = smooth_erodibility(surf, prev[i], erod_scale) * k_s;
+                let k_s = 0.25 * raw_k[i - 1 - o] + 0.50 * raw_k[i - o] + 0.25 * raw_k[i + 1 - o];
+                let erod_scale = (trial_widths[i] * 18.0).max(decay_min_m * 3.0).max(seg_ds[i - o] * 9.0);
+                r0[i - o] = k_s;
+                erod[i - o] = smooth_erodibility(surf, prev[i - o], erod_scale);
             }
 
             let mut run_min_e = elevs[win_lo.min(elevs.len() - 1)];
-            let mut cell_hint = surf.nearest_cell(prev[win_lo][0], prev[win_lo][1], 0);
-            step_disp[win_lo..=win_hi].fill(0.0);
-            step_blocked[win_lo..=win_hi].fill(false);
-            step_base[win_lo..=win_hi].copy_from_slice(&prev[win_lo..=win_hi]);
+            let mut cell_hint = surf.nearest_cell(prev[win_lo - o][0], prev[win_lo - o][1], 0);
+            step_disp[win_lo - o..=win_hi - o].fill(0.0);
+            step_blocked[win_lo - o..=win_hi - o].fill(false);
+            step_base[win_lo - o..=win_hi - o].copy_from_slice(&prev[win_lo - o..=win_hi - o]);
             for i in win_lo..=win_hi {
                 let e_i = elevs.get(i).copied().unwrap_or(run_min_e);
                 run_min_e = run_min_e.min(e_i);
@@ -151,7 +157,7 @@ pub(super) fn mature_floodplain_bend_cutoffs(
                 if win_taper <= 1e-4 {
                     continue;
                 }
-                let ds = seg_ds[i].max(80.0);
+                let ds = seg_ds[i - o].max(80.0);
                 let inv_alpha = (trial_widths[i] * 1.85).max(ds * 2.50).max(decay_min_m);
                 let neg_inv = -1.0 / inv_alpha;
                 let arc_cut = inv_alpha * 12.0;
@@ -159,40 +165,38 @@ pub(super) fn mature_floodplain_bend_cutoffs(
                 let lo = i.saturating_sub(24).max(k_lo);
                 for j in (lo..=i).rev() {
                     if j < i {
-                        arc_back += seg_ds[j].max(80.0);
+                        arc_back += seg_ds[j - o].max(80.0);
                         if arc_back > arc_cut {
                             break;
                         }
                     }
                     let wt = (arc_back * neg_inv).exp();
                     w_sum += wt;
-                    r_sum += wt * r0[j];
+                    r_sum += wt * r0[j - o];
                 }
-                let r_eff = -1.0 * r0[i] + 2.65 * (r_sum / w_sum.max(1e-9));
+                // Bank erosion is the bank's own erodibility times the near-bank flow (Ikeda et al. 1981).
+                let r_eff = erod[i - o] * (-1.0 * r0[i - o] + 2.65 * (r_sum / w_sum.max(1e-9)));
                 let mut raw_disp = r_eff * ds * ds * 1.05 * freedom * win_taper;
-                let v_idx = ((i as f64 / (m.max(2) - 1) as f64) * (valley_axis.len().saturating_sub(1) as f64)).round() as usize;
-                let v_idx = v_idx.min(valley_axis.len().saturating_sub(1));
-                let belt_hw = belt_half_width_m(surf, prev[i], trial_widths[i], freedom, 22.0, true);
-                let cur_dist = surf.dist_m(prev[i], valley_axis[v_idx]);
+                let belt_hw = belt_half_width_m(surf, prev[i - o], trial_widths[i], freedom, 22.0, true);
+                let cur_dist = valley.station(surf, prev[i - o]).1;
                 if cur_dist > belt_hw * 0.85 {
                     raw_disp *= (1.0 - smoothstep(belt_hw * 0.85, belt_hw, cur_dist)).max(0.05);
                 }
                 let disp = raw_disp.clamp(-ds * 0.34, ds * 0.34);
-                let bh_x = -(prev[i - 2][0] - 4.0 * prev[i - 1][0] + 6.0 * prev[i][0] - 4.0 * prev[i + 1][0] + prev[i + 2][0]) / 16.0;
-                let bh_y = -(prev[i - 2][1] - 4.0 * prev[i - 1][1] + 6.0 * prev[i][1] - 4.0 * prev[i + 1][1] + prev[i + 2][1]) / 16.0;
-                let mid_x = 0.5 * (prev[i - 1][0] + prev[i + 1][0]) - prev[i][0];
-                let mid_y = 0.5 * (prev[i - 1][1] + prev[i + 1][1]) - prev[i][1];
+                let bh_x = -(prev[i - 2 - o][0] - 4.0 * prev[i - 1 - o][0] + 6.0 * prev[i - o][0] - 4.0 * prev[i + 1 - o][0] + prev[i + 2 - o][0]) / 16.0;
+                let bh_y = -(prev[i - 2 - o][1] - 4.0 * prev[i - 1 - o][1] + 6.0 * prev[i - o][1] - 4.0 * prev[i + 1 - o][1] + prev[i + 2 - o][1]) / 16.0;
+                let mid_x = 0.5 * (prev[i - 1 - o][0] + prev[i + 1 - o][0]) - prev[i - o][0];
+                let mid_y = 0.5 * (prev[i - 1 - o][1] + prev[i + 1 - o][1]) - prev[i - o][1];
                 let base_p = [
-                    prev[i][0] + bh_x * 0.36 + mid_x * 0.06,
-                    prev[i][1] + bh_y * 0.36 + mid_y * 0.06,
+                    prev[i - o][0] + bh_x * 0.36 + mid_x * 0.06,
+                    prev[i - o][1] + bh_y * 0.36 + mid_y * 0.06,
                 ];
-                let cand = surf.offset_m(base_p, -normals[i][0] * disp, -normals[i][1] * disp);
+                let cand = surf.offset_m(base_p, -normals[i - o][0] * disp, -normals[i - o][1] * disp);
                 if is_valid_migration_pt(
                     surf,
                     grid,
                     cand,
-                    valley_axis,
-                    valley_elev,
+                    valley,
                     h_source,
                     run_min_e,
                     freedom,
@@ -203,16 +207,16 @@ pub(super) fn mature_floodplain_bend_cutoffs(
                     m,
                     &mut cell_hint,
                 ) {
-                    step_base[i] = base_p;
-                    step_disp[i] = disp;
+                    step_base[i - o] = base_p;
+                    step_disp[i - o] = disp;
                 } else if disp.abs() >= 3.0 {
-                    step_blocked[i] = true;
+                    step_blocked[i - o] = true;
                 }
             }
             taper_wall_blocked_disp(&mut step_disp, &step_blocked);
             for i in win_lo..=win_hi {
-                if !step_blocked[i] && (step_disp[i].abs() >= 0.5 || step_base[i] != prev[i]) {
-                    trial_pts[i] = surf.offset_m(step_base[i], -normals[i][0] * step_disp[i], -normals[i][1] * step_disp[i]);
+                if !step_blocked[i - o] && (step_disp[i - o].abs() >= 0.5 || step_base[i - o] != prev[i - o]) {
+                    trial_pts[i] = surf.offset_m(step_base[i - o], -normals[i - o][0] * step_disp[i - o], -normals[i - o][1] * step_disp[i - o]);
                 }
             }
             if iter >= 3 && iter % 2 == 1 {

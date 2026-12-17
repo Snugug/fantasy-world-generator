@@ -3,27 +3,6 @@
 
 use super::rendered_dry_land_index::get_rendered_dry_land_index;
 use crate::core::WorldState;
-use fmg_js::{fround, math};
-
-pub fn point_in_flat_f32_ring(lon: f64, lat: f64, flat: &[f32]) -> bool {
-    let n = flat.len() >> 1;
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let xi = flat[i * 2] as f64;
-        let yi = flat[i * 2 + 1] as f64;
-        let xj = flat[j * 2] as f64;
-        let yj = flat[j * 2 + 1] as f64;
-        if ((yi > lat) != (yj > lat)) && lon < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-18) + xi {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
 
 /// True iff `(lon, lat)` lies inside `landmass_polygons`, outside all lakes, and outside all river
 /// `water_polygons` (keeping non-gravel-bar alluvial/delta islands buildable).
@@ -50,7 +29,7 @@ pub fn near_any_waterfall(
             continue;
         }
         let dx = (lon - wf.lon) * m_per_deg_lon;
-        if dx.abs() < r_m && math::hypot2(dx, dy) < r_m {
+        if dx.abs() < r_m && crate::math::len2(dx, dy) < r_m {
             return true;
         }
     }
@@ -68,7 +47,7 @@ pub fn bisect_inland_from_shore(
     m_per_deg_lon: f64,
     m_per_deg_lat: f64,
 ) -> Option<[f64; 2]> {
-    let span_m = math::hypot2((target[0] - cx) * m_per_deg_lon, (target[1] - cy) * m_per_deg_lat);
+    let span_m = crate::math::len2((target[0] - cx) * m_per_deg_lon, (target[1] - cy) * m_per_deg_lat);
     if span_m < 10.0 {
         return None;
     }
@@ -101,8 +80,8 @@ pub fn bisect_inland_from_shore(
     let step_alpha = (setback_m / span_m).min(lo);
     for mult in [1.0, 1.35, 1.8, 0.65] {
         let a = (lo - step_alpha * mult).clamp(lo.min(0.05), lo);
-        let lx = fround(cx + (target[0] - cx) * a);
-        let ly = fround(cy + (target[1] - cy) * a);
+        let lx = (cx + (target[0] - cx) * a) as f32 as f64;
+        let ly = (cy + (target[1] - cy) * a) as f32 as f64;
         if dry_idx.is_dry_land(lx, ly) && !near_any_waterfall(state, lx, ly, m_per_deg_lon, m_per_deg_lat) {
             return Some([lx, ly]);
         }

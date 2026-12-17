@@ -77,6 +77,13 @@
       el = value;
     },
   });
+
+  /** A moved or docked inspector keeps the height it had when placed; new content scrolls inside. */
+  let placedHeight: number | null = $state(null);
+  $effect(() => {
+    if (!customPos) placedHeight = null;
+    else if (placedHeight === null && el) placedHeight = el.getBoundingClientRect().height;
+  });
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -89,6 +96,7 @@
   class:dragging={view.dragging}
   style:left={customPos ? `${customPos.left}px` : undefined}
   style:top={customPos ? `${customPos.top}px` : undefined}
+  style:height={customPos && placedHeight !== null ? `${placedHeight}px` : undefined}
   data-testid="feature-inspector"
   data-repositioned={view.repositioned ? 'true' : 'false'}
   aria-labelledby="inspector-title"

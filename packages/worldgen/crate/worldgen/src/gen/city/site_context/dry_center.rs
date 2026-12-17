@@ -4,7 +4,6 @@ use super::bank_topology::build_bank_mask_grid;
 use super::build_city_site_context_args::SiteBuild;
 use super::scan_shore_rings::or_one;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
-use fmg_js::math;
 
 impl SiteBuild<'_> {
     /// Resolves `self.q.center` strictly onto solid dry mainland BEFORE shore scanning and bank
@@ -30,7 +29,7 @@ impl SiteBuild<'_> {
             if let Some((a, b, hw)) = best_seg {
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
-                let l = or_one(math::hypot2(dx, dy));
+                let l = or_one(crate::math::len2(dx, dy));
                 for extra in [75.0, 125.0, 210.0, 340.0, 520.0] {
                     let shift = hw + extra;
                     for sgn in [1.0, -1.0] {
@@ -49,7 +48,7 @@ impl SiteBuild<'_> {
             if !placed {
                 // Spiral radial dry search as fallback (covers wide estuaries & coastal cells).
                 'spiral: for step in 1..=18 {
-                    let r = (step as f64) * fmg_js::max(35.0, base_r * 0.08);
+                    let r = (step as f64) * f64::max(35.0, base_r * 0.08);
                     for k in 0..16 {
                         let ang = (k as f64) * std::f64::consts::TAU / 16.0;
                         let cand = [ang.cos() * r, ang.sin() * r];
@@ -105,7 +104,7 @@ impl SiteBuild<'_> {
         if let Some((_, wp)) = nearest_water {
             let dx = orig[0] - wp[0];
             let dy = orig[1] - wp[1];
-            let l = math::hypot2(dx, dy);
+            let l = crate::math::len2(dx, dy);
             if l > 1.0 {
                 inland_x += dx / l;
                 inland_y += dy / l;
@@ -132,22 +131,22 @@ impl SiteBuild<'_> {
             }
         }
         if mass_n > 0.0 {
-            let ml = math::hypot2(mass_x, mass_y);
+            let ml = crate::math::len2(mass_x, mass_y);
             if ml > 1.0 {
                 inland_x += (mass_x / ml) * 0.85;
                 inland_y += (mass_y / ml) * 0.85;
             }
         }
-        let il = math::hypot2(inland_x, inland_y);
+        let il = crate::math::len2(inland_x, inland_y);
         if il < 1e-3 {
             return;
         }
-        let base_ang = math::atan2(inland_y, inland_x);
+        let base_ang = f64::atan2(inland_y, inland_x);
 
         // 2. Verify candidate center stays strictly clear of the forbidden estuary bank (`cid >= 2`)
         //    by at least `forb_r`, plus dry inner ring around `cand`.
         let ring_clearance_ok = |cand: Pt, ring_r: f64, forb_r: f64| -> bool {
-            if math::hypot2(cand[0], cand[1]) > max_shift_bound {
+            if crate::math::len2(cand[0], cand[1]) > max_shift_bound {
                 return false;
             }
             if !bg.same_component_as_center(cand[0], cand[1])
@@ -185,7 +184,7 @@ impl SiteBuild<'_> {
             true
         };
 
-        let inner_ring_check = fmg_js::min(125.0, base_r * 0.24);
+        let inner_ring_check = f64::min(125.0, base_r * 0.24);
         let shifts = [0.48, 0.45, 0.42, 0.52, 0.58, 0.65, 0.38, 0.32];
         let angles = [
             0.0, 0.25, -0.25, 0.52, -0.52, 0.85, -0.85, 1.25, -1.25, 1.65, -1.65, 2.15, -2.15, 2.65, -2.65,

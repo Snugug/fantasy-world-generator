@@ -1,9 +1,7 @@
 //! Port of packages/generator/src/economy-trade/compute-hinterland-scores.ts.
 
-use crate::core::{
-    create_prng, AdministrativeTier, ArchitecturalStyle, Biome, TradeGood, TradeGoodCategory, WorldState, BIOMES,
-    TRADE_GOODS, TRADE_GOOD_SPECS,
-};
+use crate::core::{create_prng, ArchitecturalStyle, Biome, TradeGood, WorldState, BIOMES};
+use super::economy_tables::*;
 use crate::gen::rail::compute_settlement_commodity_profiles;
 use crate::gen::road_graph::{collect_settlement_hinterland, compute_dry_land_components};
 use fmg_js::JsObject;
@@ -50,14 +48,6 @@ impl GoodTonnes {
         self.vals[g as usize] = v;
     }
 
-    pub fn len(&self) -> usize {
-        self.order.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.order.is_empty()
-    }
-
     /// Entries in JS key order.
     pub fn iter(&self) -> impl Iterator<Item = (TradeGood, f64)> + '_ {
         self.order.iter().map(move |&g| (g, self.vals[g as usize]))
@@ -79,134 +69,6 @@ pub struct SettlementGoods {
     pub production: GoodTonnes,
     pub demand: GoodTonnes,
     pub surplus_deficit: GoodTonnes,
-}
-
-/// `BASE_POPULATION_RANGE[tier]`.
-pub fn base_population_range(tier: AdministrativeTier) -> [f64; 2] {
-    match tier {
-        AdministrativeTier::Capital => [22_000.0, 85_000.0],
-        AdministrativeTier::Provincial => [8_000.0, 24_000.0],
-        AdministrativeTier::Municipal => [2_200.0, 9_000.0],
-        AdministrativeTier::None => [250.0, 2_100.0],
-    }
-}
-
-pub const POPULATION_FOOD_WEIGHT: f64 = 0.7;
-
-pub const POPULATION_SEED_WEIGHT: f64 = 0.3;
-
-/// `FOOD_SCORE_WEIGHTS`.
-pub const FOOD_SCORE_WEIGHTS_GRAIN: f64 = 0.75;
-pub const FOOD_SCORE_WEIGHTS_MARITIME: f64 = 0.25;
-pub const FOOD_SCORE_WEIGHTS_LIVESTOCK: f64 = 0.1;
-
-/// `DEMAND_TONNES_PER_CAPITA`, indexed by `TradeGood as usize`.
-pub const DEMAND_TONNES_PER_CAPITA: [f64; 22] = [
-    0.25, 0.02, 0.03, 0.0004, 0.0004, 0.005, 0.15, 0.05, 0.01, 0.00012, 0.004, 0.0002, 0.003, 0.004, 0.006, 0.002, 0.01,
-    0.0002, 0.0002, 0.00015, 0.0005, 0.0002,
-];
-
-/// `STAPLE_GOODS.has(g)`.
-pub fn is_staple_good(g: TradeGood) -> bool {
-    matches!(g, TradeGood::Grain | TradeGood::Fish | TradeGood::Salt | TradeGood::Timber)
-}
-
-pub const PROSPERITY_DEMAND_BASE: f64 = 0.5;
-
-pub const DEFAULT_PROSPERITY: f64 = 0.5;
-
-pub const HINTERLAND_LABOUR_CAP: f64 = 6_000.0;
-
-/// `RAW_YIELD_TONNES_PER_WORKER`, indexed by `TradeGood as usize`.
-pub const RAW_YIELD_TONNES_PER_WORKER: [f64; 22] = [
-    0.6, 0.15, 0.08, 0.0016, 0.002, 0.05, 0.4, 0.15, 0.06, 0.0018, 0.02, 0.003, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-    0.0, 0.0,
-];
-
-pub const STONE_MINING_MULTIPLIER: f64 = 1.5;
-
-pub const STONE_MIN_ELEVATION_M: f64 = 300.0;
-
-pub const WOOL_LIVESTOCK_FRACTION: f64 = 0.3;
-
-/// `SALT_BIOMES.has(b)`.
-pub fn is_salt_biome(b: Biome) -> bool {
-    matches!(b, Biome::Desert | Biome::MediterraneanScrub | Biome::Savanna)
-}
-
-/// `WOOL_BIOMES.has(b)`.
-pub fn is_wool_biome(b: Biome) -> bool {
-    matches!(b, Biome::TemperateGrassland | Biome::Tundra | Biome::Alpine)
-}
-
-/// `SPICE_BIOMES.has(b)`.
-pub fn is_spice_biome(b: Biome) -> bool {
-    matches!(b, Biome::TropicalRainforest | Biome::TropicalSeasonalForest)
-}
-
-/// `WOOL_PASTURE[biome] ?? 0`.
-fn wool_pasture(b: Biome) -> f64 {
-    match b {
-        Biome::TemperateGrassland => 0.85,
-        Biome::Tundra => 0.35,
-        Biome::Alpine => 0.12,
-        _ => 0.0,
-    }
-}
-
-/// `FRUIT_ORCHARD_SCORE[biome] ?? 0`.
-fn fruit_orchard_score(b: Biome) -> f64 {
-    match b {
-        Biome::MediterraneanScrub => 0.92,
-        Biome::TemperateDeciduousForest => 0.62,
-        Biome::TemperateRainforest => 0.46,
-        Biome::TropicalSeasonalForest => 0.78,
-        Biome::TropicalRainforest => 0.65,
-        Biome::Savanna => 0.22,
-        _ => 0.0,
-    }
-}
-
-/// `DAIRY_PASTURE_SCORE[biome] ?? 0`.
-fn dairy_pasture_score(b: Biome) -> f64 {
-    match b {
-        Biome::TemperateGrassland => 0.88,
-        Biome::TemperateDeciduousForest => 0.56,
-        Biome::TemperateRainforest => 0.62,
-        Biome::MediterraneanScrub => 0.42,
-        Biome::Savanna => 0.48,
-        Biome::Alpine => 0.52,
-        Biome::Wetland => 0.34,
-        Biome::Tundra => 0.18,
-        _ => 0.0,
-    }
-}
-
-/// `WORKSHOP_SHARE[tier]`.
-pub fn workshop_share(tier: AdministrativeTier) -> f64 {
-    match tier {
-        AdministrativeTier::None => 0.0,
-        AdministrativeTier::Municipal => 0.1,
-        AdministrativeTier::Provincial => 0.12,
-        AdministrativeTier::Capital => 0.15,
-    }
-}
-
-pub const TONNES_PER_WORKSHOP_WORKER: f64 = (1.5 * 10.0) / 7.0;
-
-pub const INPUT_TONNES_PER_OUTPUT: f64 = 1.5;
-
-/// `MANUFACTURED_GOODS`: `TRADE_GOODS` whose category is manufactured, in order.
-pub fn manufactured_goods() -> impl Iterator<Item = TradeGood> {
-    TRADE_GOODS.iter().copied().filter(|&g| TRADE_GOOD_SPECS[g as usize].category == TradeGoodCategory::Manufactured)
-}
-
-/// `MANUFACTURED_GOODS.length`.
-pub const MANUFACTURED_GOODS_LEN: usize = 10;
-
-/// `RAW_GOODS`: `TRADE_GOODS` whose category is raw, in order.
-pub fn raw_goods() -> impl Iterator<Item = TradeGood> {
-    TRADE_GOODS.iter().copied().filter(|&g| TRADE_GOOD_SPECS[g as usize].category == TradeGoodCategory::Raw)
 }
 
 /// `HinterlandScores`. `scores` is indexed by `TradeGood as usize`; only the raw goods are set, and
@@ -235,7 +97,7 @@ pub fn compute_hinterland_scores(state: &WorldState) -> FxHashMap<u32, Hinterlan
     for s in &state.settlements {
         let p = &profiles[&s.id];
         let (ring, _) = collect_settlement_hinterland(state, &land_comp, s.cell_id as usize);
-        let n = fmg_js::max(1.0, ring.len() as f64);
+        let n = f64::max(1.0, ring.len() as f64);
         let mut high_share = 0.0;
         let mut salt_share = 0.0;
         let mut wool_acc = 0.0;
@@ -320,15 +182,15 @@ pub fn compute_hinterland_scores(state: &WorldState) -> FxHashMap<u32, Hinterlan
         let ore_score = p.mining_score;
         let gem_seed_roll = create_prng(s.city_seed ^ 0x51a7b9d3).next();
         let gems_score = if gem_veins > 0.0 && (gem_veins / n >= 0.12 || (ore_score >= 0.45 && gem_seed_roll < 0.35)) {
-            fmg_js::min(1.0, (gem_veins / n) * 1.15 * (0.5 + 0.5 * gem_seed_roll))
+            f64::min(1.0, (gem_veins / n) * 1.15 * (0.5 + 0.5 * gem_seed_roll))
         } else {
             0.0
         };
         let olive_eligible = med_cells > 0.0
             || ((style == Some(ArchitecturalStyle::GrecoRoman) || style == Some(ArchitecturalStyle::IslamicPersianate))
                 && cells.temp_mean_c.get(s.cell_id as usize).map_or(12.0, |&v| v as f64) >= 11.5);
-        let wine_eligible = olive_eligible || wine_cells >= fmg_js::max(1.0, (n * 0.2).floor());
-        let cider_eligible = cider_cells >= fmg_js::max(1.0, (n * 0.25).floor());
+        let wine_eligible = olive_eligible || wine_cells >= f64::max(1.0, (n * 0.2).floor());
+        let cider_eligible = cider_cells >= f64::max(1.0, (n * 0.25).floor());
         let mut scores = [0.0f64; 22];
         scores[TradeGood::Grain as usize] = p.grain_score;
         scores[TradeGood::Timber as usize] = p.timber_score;
@@ -342,9 +204,9 @@ pub fn compute_hinterland_scores(state: &WorldState) -> FxHashMap<u32, Hinterlan
         scores[TradeGood::Salt as usize] = salt_share / n;
         scores[TradeGood::Wool as usize] = WOOL_LIVESTOCK_FRACTION * (wool_acc / n);
         scores[TradeGood::Spices as usize] = spice_share / n;
-        let food = fmg_js::min(
+        let food = f64::min(
             1.0,
-            fmg_js::max(
+            f64::max(
                 0.0,
                 FOOD_SCORE_WEIGHTS_GRAIN * p.grain_score
                     + FOOD_SCORE_WEIGHTS_MARITIME * p.maritime_score
@@ -365,11 +227,11 @@ pub fn compute_base_populations(state: &WorldState, hinterland: &FxHashMap<u32, 
             continue;
         }
         let [lo, hi] = base_population_range(s.administrative_tier);
-        let pos = fmg_js::min(
+        let pos = f64::min(
             1.0,
             POPULATION_FOOD_WEIGHT * hinterland[&s.id].food + POPULATION_SEED_WEIGHT * create_prng(s.city_seed).next(),
         );
-        pop.insert(s.id, fmg_js::round(lo + pos * (hi - lo)));
+        pop.insert(s.id, (lo + pos * (hi - lo)).round());
     }
     pop
 }

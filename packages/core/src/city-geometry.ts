@@ -8,6 +8,6 @@ export {
   type CityMicroLabel, TRIP_SERVICE_ID_BASE, tripServiceIdFor, isTripServiceId, type CityRailApproach,
   type CityTransitRailApproaches, type CityRailServicePath, type CityTransitHubs,
   type CityPeriUrbanBelt, type RealizedSettlementGeometry, type SettlementGeometryResolver, quantizeCityMeters, dequantizeCityMeters,
-  localMetersToLonLat, lonLatToLocalMeters, encodeMeterRing, decodeMeterRing, encodeMeterPolyline, decodeMeterPolyline,
-  computeQuantizedBoundsMeters, pointInQuantizedRing, pointInQuantizedPolygon,
+  localMetersToLonLat, lonLatToLocalMeters,
+  pointInQuantizedRing, pointInQuantizedPolygon,
 } from './city-geometry/compute-quantized-bounds-meters.js';

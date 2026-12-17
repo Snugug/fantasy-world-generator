@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { generateWorld } from '@fantasy-maps/worldgen';
-import {
-  buildWorldGeoJsonSources,
-  compileRiverWaterTile,
-  extrudeVtLines,
-  SpatialQueryEngine,
-  TilePipeline,
-} from '../src/index.js';
-import { clipCoastlineMouths } from '../src/world-geojson/clip-coastline-mouths.js';
+import { lonLatToTileXY } from '@fantasy-maps/core';
+import { buildWorldGeoJsonSources, extrudeVtLines, SpatialQueryEngine, TilePipeline } from '../src/index.js';
+import { nearestDrawnSegmentMeters, tileBundle } from './helpers/wasm-tiles.js';
 
 describe('realistic rivers tile pipeline & spatial index', () => {
   const world = generateWorld({
@@ -32,7 +27,7 @@ describe('realistic rivers tile pipeline & spatial index', () => {
     let hasPositiveBlend = false;
     for (let x = 0; x < 2; x++) {
       for (let y = 0; y < 2; y++) {
-        const compiled = compileRiverWaterTile(world, { z: 1, x, y });
+        const compiled = tileBundle(world, { z: 1, x, y });
         const v = compiled.riverWater.vertices;
         totalRiverWaterVerts += v.length / 6;
         for (let i = 4; i < v.length; i += 6) {
@@ -49,41 +44,26 @@ describe('realistic rivers tile pipeline & spatial index', () => {
     expect(sources.waterfalls.features.length).toBeGreaterThanOrEqual(0);
     expect(sources['waterfall-labels'].features.length).toBe(world.waterfalls?.length ?? 0);
 
-    const syntheticCoast: GeoJSON.Feature[] = [
-      {
-        type: 'Feature',
-        id: 1,
-        properties: { category: 1 },
-        geometry: {
-          type: 'LineString',
-          coordinates: [
-            [0.0, 0.0],
-            [0.05, 0.0],
-            [0.1, 0.0],
-          ],
-        },
-      },
-    ];
-    const clipped = clipCoastlineMouths(
-      syntheticCoast,
-      [
-        {
-          id: 1,
-          name: 'Test River',
-          coordinates: new Float32Array([0.05, 0.1, 0.05, 0.0]),
-          dischargeAtVertex: new Float32Array([50, 80]),
-          mouthWaterbodyId: 0,
-          mouthOpeningSpan: [
-            [0.045, 0.0],
-            [0.055, 0.0],
-          ],
-          pinned: false,
-        },
-      ],
-      6_371_000,
-    );
-    // Coastline should split into two pieces flanking the open mouth
-    expect(clipped.length).toBe(2);
+    // Every river mouth on the sea leaves the coastline open across its whole width.
+    const radius = world.meta.planetRadiusMeters;
+    const mPerDegLat = (radius * Math.PI) / 180;
+    const mouths = world.rivers.flatMap((r) => [r, ...(r.channels ?? [])]).filter((r) => r.mouthWaterbodyId === 0 && r.mouthOpeningSpan);
+    const closed: string[] = [];
+    let checked = 0;
+    for (const r of mouths) {
+      const [[lx, ly], [rx, ry]] = r.mouthOpeningSpan!;
+      const midLon = (lx + rx) / 2;
+      const midLat = (ly + ry) / 2;
+      const halfSpan = Math.hypot((rx - lx) * mPerDegLat * Math.cos((midLat * Math.PI) / 180), (ry - ly) * mPerDegLat) / 2;
+      if (halfSpan < 8) continue; // narrower mouths are drawn as a line, the coast unbroken
+      checked++;
+      const coord = lonLatToTileXY(midLon, midLat, 14);
+      const coasts = tileBundle(world, coord).staticVectors.lines.coastlines;
+      const gap = nearestDrawnSegmentMeters(coasts, coord, midLon, midLat, 1, radius);
+      if (gap < halfSpan * 0.95) closed.push(`mouth at ${midLon},${midLat}: coast ${gap.toFixed(1)} m from the middle, half-width ${halfSpan.toFixed(1)} m`);
+    }
+    expect(checked).toBeGreaterThan(0);
+    expect(closed).toEqual([]);
   });
 
   it('interpolates both physical width and mouthBlend and emits rounded bend joins on tapered rivers', () => {
@@ -128,24 +108,38 @@ describe('realistic rivers tile pipeline & spatial index', () => {
       expect(hit.waterfall?.id).toBe(wf.id);
     }
 
-    // Find a river polygon with an island hole and verify island center does NOT falsely hit the river
+    // Find a river polygon with an island hole and verify a point on the island does NOT falsely hit the river
     const riverWithIsland = world.rivers.find((r) =>
       r.waterPolygons?.some((p) => p.islands.length > 0),
     );
     if (riverWithIsland) {
       const poly = riverWithIsland.waterPolygons!.find((p) => p.islands.length > 0)!;
-      const isl = poly.islands[0]!;
-      const n = isl.length >> 1;
-      let cx = 0;
-      let cy = 0;
-      for (let i = 0; i < n; i++) {
-        cx += isl[i * 2]!;
-        cy += isl[i * 2 + 1]!;
-      }
-      cx /= n;
-      cy /= n;
+      const [cx, cy] = pointInsideRing(poly.islands[0]!);
       const hitIsland = engine.queryFeaturesAt(cx, cy, 12);
       expect(hitIsland.river).toBeNull();
     }
   });
 });
+
+/**
+ * A point inside the flat `[lon, lat, ...]` ring: the middle of the first span the ring encloses
+ * along the line of latitude halfway up it (a bar island is often curved, so the mean of its
+ * vertices can lie in the channel beside it).
+ */
+function pointInsideRing(ring: ArrayLike<number>): [number, number] {
+  const n = ring.length >> 1;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < n; i++) {
+    minY = Math.min(minY, ring[i * 2 + 1]!);
+    maxY = Math.max(maxY, ring[i * 2 + 1]!);
+  }
+  const y = (minY + maxY) / 2;
+  const xs: number[] = [];
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const [xi, yi, xj, yj] = [ring[i * 2]!, ring[i * 2 + 1]!, ring[j * 2]!, ring[j * 2 + 1]!];
+    if (yi > y !== yj > y) xs.push(xi + ((xj - xi) * (y - yi)) / (yj - yi));
+  }
+  xs.sort((a, b) => a - b);
+  return [(xs[0]! + xs[1]!) / 2, y];
+}

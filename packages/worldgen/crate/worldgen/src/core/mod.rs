@@ -19,5 +19,4 @@ pub use rail_stations::*;
 pub use river_width::*;
 pub use rural_economy::*;
 pub use tectonics::*;
-pub use terrain_surface::*;
 pub use world_state::*;

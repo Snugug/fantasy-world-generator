@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/road-economy/build-transport.ts.
 
-use crate::core::{Settlement, ValueToWeight, WorldState};
+use crate::core::{Settlement, WorldState};
 use crate::gen::economy_trade::{
     mode_cost_per_tonne_km, TransportEdge, TransportGraph, TransportMode, SURFACE_CHANGE_COST_CART_PAVED,
     SURFACE_CHANGE_COST_TRAIL_ROAD,
@@ -11,8 +11,6 @@ use crate::gen::land_network::{
 use crate::gen::road_graph::{
     create_route_search_scratch, get_route_spatial_cache, half_edge_index, road_edge_key, RoadEdgeKey, RouteSearchScratch,
 };
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,55 +25,6 @@ impl EdgeSurfacesExt for crate::gen::land_network::EdgeSurfaces {
         self.surface_of_key(key)
     }
 }
-
-pub const ECONOMY_PASSES: usize = 3;
-
-pub const FIRST_PAVING_PASS: usize = 1;
-
-pub const UPGRADE_SEARCH_BOUND_RATIO: f64 = 2.5;
-
-pub const REDUNDANT_DETOUR_RATIO: f64 = 1.75;
-
-pub const REUSE_TRAVEL_SHARE: f64 = 0.8;
-
-pub const SETTLEMENT_PULL_SHARE: f64 = 0.8;
-
-pub const TRADE_GROWTH_CAP: f64 = 0.9;
-
-pub const TRADE_GROWTH_THROUGHPUT_PER_BASE: f64 = 2.0;
-
-pub const PROSPERITY_MIN: f64 = 0.18;
-
-pub const PROSPERITY_MAX: f64 = 0.98;
-
-pub const PROSPERITY_BASE: f64 = 0.3;
-
-pub const PROSPERITY_RANGE: f64 = 0.5;
-
-pub const PROSPERITY_HALF_INCOME_PER_HEAD: f64 = 1.5;
-
-/// `GOOD_VALUE[valueToWeight]`.
-pub fn good_value(v: ValueToWeight) -> f64 {
-    match v {
-        ValueToWeight::Bulk => 1.0,
-        ValueToWeight::Medium => 4.0,
-        ValueToWeight::High => 25.0,
-    }
-}
-
-pub const TRADE_MARGIN: f64 = 0.25;
-
-/// `SURFACE_RANK[s]`: order of land surfaces, lowest first.
-pub fn surface_rank(s: RoadSurface) -> u8 {
-    match s {
-        RoadSurface::Trail => 0,
-        RoadSurface::UnpavedRoad => 1,
-        RoadSurface::PavedRoad => 2,
-    }
-}
-
-/// `RAW_GOODS` of build-transport.ts (the same list as economy-trade's).
-pub use crate::gen::economy_trade::raw_goods;
 
 /// `WaterLane`.
 #[derive(Clone, Debug, PartialEq)]
@@ -241,7 +190,7 @@ impl Neighbours<'_> {
             .or_insert_with(|| {
                 let mut list: Vec<usize> =
                     road_graph.node_neighbors.get(&c).map(|s| s.iter().copied().collect()).unwrap_or_default();
-                fmg_js::sort::v8_sort_copy(&mut list, |a, b| a as f64 - b as f64);
+                list.sort_unstable();
                 Rc::new(list)
             })
             .clone()
@@ -263,10 +212,10 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
     let mut node_of_cell: FxHashMap<usize, usize> = FxHashMap::default();
     let mut node_count = 0usize;
 
-    let mut node_of_settlement: JsMap<u32, usize> = js_map();
+    let mut node_of_settlement: fmg_js::JsMap<u32, usize> = fmg_js::collections::js_map();
     let mut settlement_cells: FxHashSet<usize> = FxHashSet::default();
     let mut sorted: Vec<&Settlement> = state.settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut sorted, |a, b| a.id as f64 - b.id as f64);
+    sorted.sort_by_key(|a| a.id);
     for s in sorted {
         let n = node_at(&mut node_of_cell, &mut node_count, s.cell_id as usize);
         node_of_settlement.insert(s.id, n);
@@ -289,9 +238,7 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
 
     let mut edges: Vec<TransportEdge> = Vec::new();
     let mut edge_of_mesh_edge: FxHashMap<RoadEdgeKey, usize> = FxHashMap::default();
-    let mut cells: Vec<usize> = road_graph.nodes.iter().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut cells, |a, b| a as f64 - b as f64);
-    for c in cells {
+    for &c in &road_graph.nodes {
         if !nbs.is_node_cell(c) {
             continue;
         }

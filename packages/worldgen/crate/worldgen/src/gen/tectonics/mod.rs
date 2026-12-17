@@ -9,6 +9,7 @@ pub mod build_regime_plates_args;
 pub mod build_warp_grid;
 pub mod extract_tectonic_boundaries;
 pub mod finalize_tectonic_volcanoes;
+mod continent_sculpt;
 pub mod find_nearest_cell;
 pub mod generate_tectonic_topology;
 pub mod generate_tectonic_topology_args;
@@ -22,8 +23,9 @@ pub mod sculpt_pangea;
 pub mod sculpt_plate_hill;
 pub mod sculpt_tectonic_ridge;
 pub mod step3;
+pub mod plate_boundaries;
 pub mod strait_block;
 
-pub use build_warp_grid::{is_tectonic_template, tectonic_regime, TectonicRegimeConfig, TECTONIC_TEMPLATES};
+pub use build_warp_grid::is_tectonic_template;
 pub use finalize_tectonic_volcanoes::finalize_tectonic_volcanoes;
 pub use generate_tectonic_topology::generate_tectonic_topology;

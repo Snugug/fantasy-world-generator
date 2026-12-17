@@ -1,11 +1,9 @@
 //! Port of packages/generator/src/city/station-layout/route-train.ts.
 
 use super::cut_path::{TrainState, TurnAllowed};
-use super::station_layout::{StationDir, StationTrack, StationTrackRole, AB};
-use crate::core::{RailEraParams, StationCall};
+use super::station_layout::{StationTrack, StationTrackRole};
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::math::hypot2;
-use fmg_js::{max, min};
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A start of `routeTrain`: a run of points on a track, travelled in their order.
@@ -46,7 +44,7 @@ pub fn route_train(
             let mut c = Vec::with_capacity(t.pts.len().max(1));
             c.push(0.0);
             for i in 1..t.pts.len() {
-                c.push(c[i - 1] + hypot2(t.pts[i][0] - t.pts[i - 1][0], t.pts[i][1] - t.pts[i - 1][1]));
+                c.push(c[i - 1] + crate::math::len2(t.pts[i][0] - t.pts[i - 1][0], t.pts[i][1] - t.pts[i - 1][1]));
             }
             c
         })
@@ -62,8 +60,8 @@ pub fn route_train(
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
             let len2 = dx * dx + dy * dy;
-            let t = if len2 > 0.0 { max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) } else { 0.0 };
-            let dist = hypot2(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
+            let t = if len2 > 0.0 { f64::max(0.0, f64::min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)) } else { 0.0 };
+            let dist = crate::math::len2(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
             if dist < best.1 {
                 best = (cum[ti][i] + t * len2.sqrt(), dist);
             }
@@ -79,23 +77,23 @@ pub fn route_train(
             i += 1;
         }
         let seg = c[i + 1] - c[i];
-        let t = if seg > 0.0 { max(0.0, min(1.0, (pos - c[i]) / seg)) } else { 0.0 };
+        let t = if seg > 0.0 { f64::max(0.0, f64::min(1.0, (pos - c[i]) / seg)) } else { 0.0 };
         [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t]
     };
     // The track's unit tangent at pos, the way its points run.
     let tangent = |ti: usize, pos: f64| -> Pt {
         let len = len_of(ti);
-        let a = point_at(ti, max(0.0, min(len, pos - 1.0)));
-        let b = point_at(ti, max(0.0, min(len, pos + 1.0)));
-        let lh = hypot2(b[0] - a[0], b[1] - a[1]);
-        let l = if fmg_js::truthy(lh) { lh } else { 1.0 };
+        let a = point_at(ti, f64::max(0.0, f64::min(len, pos - 1.0)));
+        let b = point_at(ti, f64::max(0.0, f64::min(len, pos + 1.0)));
+        let lh = crate::math::len2(b[0] - a[0], b[1] - a[1]);
+        let l = if crate::truthy(lh) { lh } else { 1.0 };
         [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
     };
     // Nodes: (track, pos), keyed by `${track}|${pos.toFixed(2)}`.
     let mut nodes: Vec<(usize, f64)> = Vec::new();
     let mut node_at: FxHashMap<(usize, String), usize> = FxHashMap::default();
     let mut node = |nodes: &mut Vec<(usize, f64)>, track: usize, pos: f64| -> usize {
-        let key = (track, fmg_js::num::to_fixed(pos, 2));
+        let key = (track, format!("{pos:.2}"));
         if let Some(&k) = node_at.get(&key) {
             return k;
         }
@@ -141,8 +139,8 @@ pub fn route_train(
         let h = if p1 >= p0 { 1.0 } else { -1.0 };
         node(&mut nodes, st.track, p0);
         node(&mut nodes, st.track, p1);
-        let lo = min(p0, p1);
-        let hi = max(p0, p1);
+        let lo = f64::min(p0, p1);
+        let hi = f64::max(p0, p1);
         for (k, n) in nodes.iter().enumerate() {
             let at = if st.at_start { (n.1 - p0).abs() <= 1e-6 } else { n.1 >= lo - 1e-6 && n.1 <= hi + 1e-6 };
             if n.0 == st.track && at {
@@ -158,7 +156,7 @@ pub fn route_train(
         by_track.entry(n.0).or_default().push(k);
     }
     for ks in by_track.values_mut() {
-        fmg_js::sort::v8_sort_copy(ks, |x, y| nodes[x].1 - nodes[y].1);
+        ks.sort_by(|&x, &y| nodes[x].1.total_cmp(&nodes[y].1));
     }
     // Joins per node, in the order of `joins` (each join's other node).
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
@@ -217,7 +215,7 @@ pub fn route_train(
         let on_path = |pts: &[Pt]| -> bool {
             let p0 = project(n_track, pts[0]).0;
             let p1 = project(n_track, pts[pts.len() - 1]).0;
-            n_pos >= min(p0, p1) - 1e-6 && n_pos <= max(p0, p1) + 1e-6 && (if p1 >= p0 { 1.0 } else { -1.0 }) == h
+            n_pos >= f64::min(p0, p1) - 1e-6 && n_pos <= f64::max(p0, p1) + 1e-6 && (if p1 >= p0 { 1.0 } else { -1.0 }) == h
         };
         goal(&TrainState { track: n_track, heading: h, at_far_end: far_end && !beyond, engine_ahead: e == 1, on_path: &on_path })
             && !ks.is_empty()
@@ -297,8 +295,8 @@ pub fn route_train(
         }
         let pts = &tracks[a.0].pts;
         let c = &cum[a.0];
-        let lo = min(a.1, b.1);
-        let hi = max(a.1, b.1);
+        let lo = f64::min(a.1, b.1);
+        let hi = f64::max(a.1, b.1);
         let mut seg: Vec<Pt> = vec![point_at(a.0, lo)];
         for j in 0..pts.len() {
             if c[j] > lo && c[j] < hi {
@@ -325,51 +323,4 @@ pub fn route_train(
         }
     }
     Some(out)
-}
-
-/// A main-line lane of the layout as `assignStationServices` reads it (station coordinates).
-#[derive(Clone, Debug)]
-pub struct AssignLane {
-    pub y: f64,
-    pub role: StationTrackRole,
-    pub conn_a: bool,
-    pub conn_b: bool,
-    /// Index into the layout's tracks (−1: none).
-    pub track: i64,
-    /// The lane's polyline, a side to b side.
-    pub pts: Vec<[f64; 2]>,
-    /// The running line it leaves at each end (its own y where it continues one straight).
-    pub run_y: AB<f64>,
-}
-
-pub struct AssignInput<'t> {
-    pub calls: &'t [StationCall],
-    pub params: &'t RailEraParams,
-    pub terminus: bool,
-    pub lanes: Vec<AssignLane>,
-    pub tracks: &'t mut Vec<StationTrack>,
-    pub freight_tracks: Vec<usize>,
-    /// Tracks the goods depot's loading bank and cattle dock serve.
-    pub goods_platform_tracks: Option<Vec<usize>>,
-    pub double_at: AB<bool>,
-    pub track_spacing_m: f64,
-    pub turnout_n: f64,
-    pub throat_ends_m: AB<f64>,
-    /// |s| of each end's platform zone edge.
-    pub zone_m: AB<f64>,
-    /// |s| of the inner end of each throat's crossover.
-    pub crossover_m: AB<f64>,
-    pub platform_ends_m: AB<f64>,
-    pub platform_half_m: f64,
-    /// Side (sign of y) of the goods yard (or a depot station's exchange yard) beside the platforms, or null.
-    pub goods_side: Option<f64>,
-    /// A depot station's exchange sidings.
-    pub exchange_sidings: Option<Vec<usize>>,
-    /// The service id its trip train is drawn under (`tripServiceIdFor`).
-    pub trip_service_id: Option<u32>,
-    /// The way of travel along the axis for which the exchange lead trails.
-    pub exchange_trailing: Option<StationDir>,
-    /// Side of the station building (the town side where it has none).
-    pub building_side: f64,
-    pub to_world: &'t dyn Fn(f64, f64) -> Pt,
 }

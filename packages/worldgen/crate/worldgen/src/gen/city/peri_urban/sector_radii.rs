@@ -6,17 +6,16 @@ use super::split_poly_across_segments::CorridorSeg;
 use crate::core::{dequantize_city_meters, CityStreetTier, InstitutionKind};
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::station_layout::on_station_footprint;
-use fmg_js::math;
 use std::f64::consts::PI;
 
 pub(crate) fn record_radial_point(center: Pt, x: f64, y: f64, target: &mut [f64; SECTORS], max_r: f64) {
     let dx = x - center[0];
     let dy = y - center[1];
-    let r = math::hypot2(dx, dy);
+    let r = crate::math::len2(dx, dy);
     if r >= max_r {
         return;
     }
-    let mut a = math::atan2(dy, dx);
+    let mut a = f64::atan2(dy, dx);
     if a < 0.0 {
         a += PI * 2.0;
     }
@@ -35,8 +34,8 @@ pub(crate) fn scan_ring_into(center: Pt, buf: &[i16], target: &mut [f64; SECTORS
         if densify && i + 1 < n_pts {
             let bx = dequantize_city_meters(buf[(i + 1) * 2] as f64);
             let by = dequantize_city_meters(buf[(i + 1) * 2 + 1] as f64);
-            let seg_len = math::hypot2(bx - ax, by - ay);
-            let steps = fmg_js::max(1.0, (seg_len / 10.0).ceil());
+            let seg_len = crate::math::len2(bx - ax, by - ay);
+            let steps = f64::max(1.0, (seg_len / 10.0).ceil());
             let mut s = 1.0;
             while s < steps {
                 let t = s / steps;
@@ -58,7 +57,7 @@ impl PeriUrbanBelt<'_, '_> {
         let mut built_sector_r = [0.0; SECTORS];
         let mut wall_sector_r = [0.0; SECTORS];
         let max_built_r = base_radius_m * 2.4;
-        let max_wall_r = fmg_js::min(4800.0, base_radius_m * 4.5);
+        let max_wall_r = f64::min(4800.0, base_radius_m * 4.5);
         for b in self.buildings {
             // Skip rail goods sheds on the station footprint so they never expand `smooth_inner_r`
             // and carve a blank notch out of underlying Rail-OFF farmland.
@@ -97,7 +96,7 @@ impl PeriUrbanBelt<'_, '_> {
         for w in &self.walls_water.walls {
             scan_ring_into(center, &w.coords, &mut wall_sector_r, max_wall_r, true);
             let n_pts = w.coords.len() >> 1;
-            let clear = fmg_js::max(6.5, w.thickness_meters + 4.0);
+            let clear = f64::max(6.5, w.thickness_meters + 4.0);
             for i in 0..n_pts.saturating_sub(1) {
                 let ax = dequantize_city_meters(w.coords[i * 2] as f64);
                 let ay = dequantize_city_meters(w.coords[i * 2 + 1] as f64);
@@ -111,7 +110,7 @@ impl PeriUrbanBelt<'_, '_> {
             for i in 0..SECTORS {
                 let prev = wall_sector_r[(i + SECTORS - 1) % SECTORS];
                 let next = wall_sector_r[(i + 1) % SECTORS];
-                if prev > 0.0 && next > 0.0 && wall_sector_r[i] < fmg_js::min(prev, next) * 0.85 {
+                if prev > 0.0 && next > 0.0 && wall_sector_r[i] < f64::min(prev, next) * 0.85 {
                     wall_sector_r[i] = (prev + next) * 0.5;
                 }
             }
@@ -124,10 +123,10 @@ impl PeriUrbanBelt<'_, '_> {
                 base_radius_m * 0.78
             } else {
                 let a = ((i as f64 + 0.5) / SECTORS as f64) * PI * 2.0;
-                let (ux, uy) = (math::cos(a), math::sin(a));
+                let (ux, uy) = (f64::cos(a), f64::sin(a));
                 let mut reach = 0.0;
                 let max_probe = base_radius_m * 0.90;
-                let step = fmg_js::max(28.0, max_probe / 14.0);
+                let step = f64::max(28.0, max_probe / 14.0);
                 let mut d = step;
                 while d <= max_probe {
                     let px = center[0] + ux * d;
@@ -139,9 +138,9 @@ impl PeriUrbanBelt<'_, '_> {
                     d += step;
                 }
                 dry_reach[i] = reach;
-                fmg_js::min(base_radius_m * 0.78, fmg_js::max(36.0, reach * 0.72))
+                f64::min(base_radius_m * 0.78, f64::max(36.0, reach * 0.72))
             };
-            sector_r[i] = fmg_js::max_n(&[floor_r, built_sector_r[i], wall_sector_r[i]]);
+            sector_r[i] = [floor_r, built_sector_r[i], wall_sector_r[i]].iter().copied().fold(f64::NEG_INFINITY, f64::max);
         }
 
         // Light 1-pass circular smoothing + 14 m fringe margin (clamped inside realized dry reach on coasts)
@@ -149,13 +148,13 @@ impl PeriUrbanBelt<'_, '_> {
         for i in 0..SECTORS {
             let prev = (i + SECTORS - 1) % SECTORS;
             let next = (i + 1) % SECTORS;
-            let mut r = fmg_js::min(
+            let mut r = f64::min(
                 3600.0,
-                fmg_js::max(sector_r[i], (sector_r[prev] + sector_r[i] * 2.0 + sector_r[next]) * 0.25) + 14.0,
+                f64::max(sector_r[i], (sector_r[prev] + sector_r[i] * 2.0 + sector_r[next]) * 0.25) + 14.0,
             );
             if !ctx.all_dry {
-                let local_cap = fmg_js::max_n(&[built_sector_r[i], wall_sector_r[i], dry_reach[i] * 0.80]) + 24.0;
-                r = fmg_js::min(r, local_cap);
+                let local_cap = [built_sector_r[i], wall_sector_r[i], dry_reach[i] * 0.80].iter().copied().fold(f64::NEG_INFINITY, f64::max) + 24.0;
+                r = f64::min(r, local_cap);
             }
             self.smooth_inner_r[i] = r;
             self.smooth_wall_r[i] = wall_sector_r[i];

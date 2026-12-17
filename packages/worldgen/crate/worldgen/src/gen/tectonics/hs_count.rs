@@ -6,14 +6,12 @@ use super::build_warp_grid::{clamp, ContinentTier};
 use super::pangea_plates::add_pangea_plates;
 use crate::core::LandmassTemplate as T;
 use crate::core::TectonicCrustKind::{Continental, Oceanic};
-use fmg_js::math::{cos, hypot2, sin};
-use fmg_js::{max, min_n};
 use std::f64::consts::PI;
 
-/// `Math.hypot(dx, dy) || d`.
+/// Length of `(dx, dy)`, or `d` when it is zero.
 #[inline]
 fn hypot_or(dx: f64, dy: f64, d: f64) -> f64 {
-    let h = hypot2(dx, dy);
+    let h = crate::math::len2(dx, dy);
     if h == 0.0 || h.is_nan() {
         d
     } else {
@@ -120,7 +118,7 @@ pub fn regime_plates_hs_count(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Reg
                 let rng = &mut *args.rng;
                 let px = ((gx as f64 + 0.5 + rng.range(-0.30, 0.30)) / cols) * (r * 1.06) - 0.03 * r;
                 let py = ((gy as f64 + 0.5 + rng.range(-0.30, 0.30)) / rows) * 1.06 - 0.03;
-                let too_close = cont_centers.iter().any(|cc| hypot2(px - cc[0], py - cc[1]) < 0.28);
+                let too_close = cont_centers.iter().any(|cc| crate::math::len2(px - cc[0], py - cc[1]) < 0.28);
                 if !too_close {
                     ocean_pts.push([px, py]);
                 }
@@ -165,8 +163,8 @@ pub fn regime_plates_hs_count(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Reg
             mean_cx += cc[0];
             mean_cy += cc[1];
         }
-        mean_cx /= max(1.0, cont_centers.len() as f64);
-        mean_cy /= max(1.0, cont_centers.len() as f64);
+        mean_cx /= f64::max(1.0, cont_centers.len() as f64);
+        mean_cy /= f64::max(1.0, cont_centers.len() as f64);
         let global_shear = args.rng.range(-0.18, 0.18);
         let mut cont_specs: Vec<ContSpec> = Vec::new();
         let mut cont_plates: Vec<usize> = Vec::new();
@@ -201,7 +199,7 @@ pub fn regime_plates_hs_count(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Reg
         for pt in &ocean_pts {
             let u = pt[0] / r;
             let v = pt[1];
-            let edge_clear = min_n(&[u, 1.0 - u, v, 1.0 - v]);
+            let edge_clear = [u, 1.0 - u, v, 1.0 - v].iter().copied().fold(f64::INFINITY, f64::min);
             let [vx, vy] = compute_oceanic_velocity(args, &cont_specs, min_sep, mean_cx, mean_cy, pt[0], pt[1], edge_clear, 1.95);
             let w = args.rng.range(0.90, 1.06);
             let hemi = if pt[0] >= mean_cx { 1 } else { -1 };
@@ -283,7 +281,7 @@ pub fn regime_plates_hs_count(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Reg
             let ang = rng.range(0.0, PI * 2.0);
             let spd = rng.range(0.45, 0.82);
             let w = rng.range(0.92, 1.12);
-            cont_plates.push(ap.add_plate(args, px, py, Continental, cos(ang) * spd, sin(ang) * spd, w, 0.18, ContinentTier::Secondary, 0));
+            cont_plates.push(ap.add_plate(args, px, py, Continental, f64::cos(ang) * spd, f64::sin(ang) * spd, w, 0.18, ContinentTier::Secondary, 0));
         }
         for i in 0..cont_plates.len() {
             for j in i + 1..cont_plates.len() {

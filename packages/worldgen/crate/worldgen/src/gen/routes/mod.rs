@@ -26,4 +26,3 @@ pub mod water_lanes;
 
 pub use find_sea_path::polyline_length_meters;
 pub use generate_routes::generate_routes;
-pub use generate_routes_args::GenerateRoutesOpts;

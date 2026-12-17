@@ -6,7 +6,6 @@ use super::generate_street_network::{EmittedBridge, StreetNetworkState};
 use crate::core::{CityStreetTier, SettlementScaleBand};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, segment_intersection, Pt};
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::math;
 
 pub fn bridge_budget_for_scale(scale: SettlementScaleBand) -> usize {
     match scale {
@@ -27,7 +26,7 @@ pub fn max_bridge_span_for(_scale: SettlementScaleBand, tier: CityStreetTier) ->
 }
 
 pub fn min_bridge_spacing(span_m: f64) -> f64 {
-    fmg_js::max(240.0, span_m * 2.2)
+    f64::max(240.0, span_m * 2.2)
 }
 
 /// Checks oriented-deck non-intersection between two bridge spans `(a0, a1, wa)` and `(b0, b1, wb)`
@@ -60,7 +59,7 @@ pub(crate) fn conflicts_with_any_bridge_or_rail(
 
     // 1. Check against all already emitted road bridges.
     for (idx, br) in emitted.iter().enumerate() {
-        if math::hypot2(br.mid[0] - mid[0], br.mid[1] - mid[1]) < spacing {
+        if crate::math::len2(br.mid[0] - mid[0], br.mid[1] - mid[1]) < spacing {
             return Some(idx);
         }
         if bridge_decks_conflict(b0, b1, bw, br.pts[0], br.pts[1], br.width_m) {
@@ -120,7 +119,7 @@ impl StreetNetworkState {
         for run in &ctx.local_river_runs {
             for w in run.pts.windows(2) {
                 let (a, b) = (w[0], w[1]);
-                let seg_len = math::hypot2(b[0] - a[0], b[1] - a[1]);
+                let seg_len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
                 if seg_len < 4.0 {
                     continue;
                 }
@@ -131,7 +130,7 @@ impl StreetNetworkState {
                     let t = (s as f64 + 0.5) / samples as f64;
                     let mx = a[0] + (b[0] - a[0]) * t;
                     let my = a[1] + (b[1] - a[1]) * t;
-                    let dist_center = math::hypot2(mx - cx, my - cy);
+                    let dist_center = crate::math::len2(mx - cx, my - cy);
                     if dist_center > reach_r {
                         continue;
                     }
@@ -157,7 +156,7 @@ impl StreetNetworkState {
         }
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-        let bw = fmg_js::max(12.0, self.profile.arterial_width_m * 1.25);
+        let bw = f64::max(12.0, self.profile.arterial_width_m * 1.25);
         for &(abut, enforce_sp) in &[(4.5_f64, true), (2.5, true), (2.5, false)] {
             for &(_, pa, pb, span) in &candidates {
                 if self.emitted_bridges.len() >= min_required {
@@ -165,7 +164,7 @@ impl StreetNetworkState {
                 }
                 let bdx = pb[0] - pa[0];
                 let bdy = pb[1] - pa[1];
-                let l = math::hypot2(bdx, bdy).max(1.0);
+                let l = crate::math::len2(bdx, bdy).max(1.0);
                 let ux = bdx / l;
                 let uy = bdy / l;
                 let b0: Pt = [pa[0] - ux * abut, pa[1] - uy * abut];
@@ -176,7 +175,7 @@ impl StreetNetworkState {
                 }
                 if !enforce_sp
                     && !self.emitted_bridges.is_empty()
-                    && self.emitted_bridges.iter().any(|br| math::hypot2(br.mid[0] - mid[0], br.mid[1] - mid[1]) < 110.0)
+                    && self.emitted_bridges.iter().any(|br| crate::math::len2(br.mid[0] - mid[0], br.mid[1] - mid[1]) < 110.0)
                 {
                     continue;
                 }
@@ -203,7 +202,7 @@ impl StreetNetworkState {
                 let mut cur: Vec<Pt> = Vec::new();
                 for (i, &p) in run.pts.iter().enumerate() {
                     let raw_hw = run.half_widths_m.get(i).copied().unwrap_or(run.half_width_m);
-                    if raw_hw * 2.0 < 24.0 || math::hypot2(p[0] - cx, p[1] - cy) > max_r {
+                    if raw_hw * 2.0 < 24.0 || crate::math::len2(p[0] - cx, p[1] - cy) > max_r {
                         if cur.len() >= 2 {
                             self.add_line(ctx, CityStreetTier::Secondary, std::mem::take(&mut cur), w_emb, true, true, false);
                         } else {
@@ -215,7 +214,7 @@ impl StreetNetworkState {
                     let next = run.pts[(i + 1).min(run.pts.len() - 1)];
                     let dx = next[0] - prev[0];
                     let dy = next[1] - prev[1];
-                    let l = math::hypot2(dx, dy).max(1.0);
+                    let l = crate::math::len2(dx, dy).max(1.0);
                     let nx = (-dy / l) * sgn;
                     let ny = (dx / l) * sgn;
                     let hw = raw_hw;

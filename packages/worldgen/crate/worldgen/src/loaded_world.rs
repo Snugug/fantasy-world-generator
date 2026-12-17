@@ -1,14 +1,11 @@
-//! Resident `LoadedWorld` handle kept in WASM memory across terrain tiling, vector tile
-//! compilation, Markov naming, city/rural-site synthesis, and in-place transport completion.
+//! Resident `LoadedWorld` handle kept in WASM memory across tile bundle compilation, Markov
+//! naming, and city/rural-site synthesis.
 
 use crate::core::WorldState;
 use crate::gen::biomes::generate_biomes;
 use crate::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use crate::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
-use crate::gen::routes::GenerateRoutesOpts;
-use crate::gen::settlement_ontology::rebuild_transport_networks::{
-    complete_transport_networks, generate_routes_and_economies,
-};
+use crate::gen::settlement_ontology::generate_routes_and_economies;
 use crate::gen::topology::generate_topology::generate_topology;
 use crate::gen::world::remap_world_geometry::initial_world_state;
 use crate::pipeline::{generate_world, GenerateWorldParams};
@@ -23,8 +20,8 @@ fn encode<T: Serialize>(value: &T, what: &str) -> Result<Vec<u8>, String> {
     jsb::to_bytes(value).map_err(|e| format!("{what}: encode: {e}"))
 }
 
-/// A decoded or freshly generated world kept in WASM memory for repeated terrain & vector tile
-/// compilation, per-settlement city synthesis, and in-place transport completion without re-encoding.
+/// A decoded or freshly generated world kept in WASM memory for repeated tile bundle compilation
+/// and per-settlement city synthesis without re-encoding.
 pub struct LoadedWorld {
     pub state: WorldState,
     caches: crate::gen::city::CityCaches,
@@ -32,6 +29,8 @@ pub struct LoadedWorld {
     pre_tri_rivers: Option<Vec<crate::terrain_tile::PreTriPoly>>,
     pre_river_lines: Option<Vec<crate::terrain_tile::PreprojectedRiverLine>>,
     static_vector_tiles: Option<crate::vector_tile::StaticVectorTileCache>,
+    /// Natural landmarks, extracted on first request (`summaries`).
+    pub(crate) natural_landmarks: Option<crate::gen::natural_landmarks::NaturalLandmarks>,
 }
 
 impl LoadedWorld {
@@ -43,6 +42,7 @@ impl LoadedWorld {
             pre_tri_rivers: None,
             pre_river_lines: None,
             static_vector_tiles: None,
+            natural_landmarks: None,
         }
     }
 
@@ -50,13 +50,9 @@ impl LoadedWorld {
         Ok(Self::from_state(decode(bytes, "world")?))
     }
 
-    pub fn generate_jsb(
-        params: &[u8],
-        stop_before_transport: bool,
-        progress: &mut dyn FnMut(usize, bool),
-    ) -> Result<Self, String> {
+    pub fn generate_jsb(params: &[u8], progress: &mut dyn FnMut(usize, bool)) -> Result<Self, String> {
         let params: GenerateWorldParams = decode(params, "generateWorld options")?;
-        Ok(Self::from_state(generate_world(&params, stop_before_transport, progress)))
+        Ok(Self::from_state(generate_world(&params, progress)))
     }
 
     /// Runs stage 0 (`mesh`, single-threaded) so JS can overlap Rayon worker pool boot with mesh generation.
@@ -66,7 +62,7 @@ impl LoadedWorld {
     }
 
     /// Runs stages 1..=5 (`topology` through `routes-economies`) on a world created by `generate_mesh_jsb`.
-    pub fn finish_generate(&mut self, stop_before_transport: bool, progress: &mut dyn FnMut(usize, bool)) {
+    pub fn finish_generate(&mut self, progress: &mut dyn FnMut(usize, bool)) {
         let stages: [fn(&mut WorldState); 4] = [
             generate_topology,
             generate_climate_and_hydrology,
@@ -79,7 +75,7 @@ impl LoadedWorld {
             progress(i + 1, true);
         }
         progress(5, false);
-        generate_routes_and_economies(&mut self.state, GenerateRoutesOpts { transport: Some(!stop_before_transport) });
+        generate_routes_and_economies(&mut self.state);
         progress(5, true);
         self.invalidate_tile_caches();
     }
@@ -89,6 +85,7 @@ impl LoadedWorld {
         self.pre_tri_rivers = None;
         self.pre_river_lines = None;
         self.static_vector_tiles = None;
+        self.natural_landmarks = None;
     }
 
     pub fn to_jsb(&self) -> Result<Vec<u8>, String> {
@@ -152,7 +149,6 @@ impl LoadedWorld {
             return;
         }
         let state = &self.state;
-        #[cfg(feature = "parallel")]
         let (t_new, (sv_new, (rw_new, rl_new))) = rayon::join(
             || need_terrain.then(|| crate::terrain_tile::TerrainTileCache::build(state)),
             || {
@@ -166,17 +162,6 @@ impl LoadedWorld {
                     },
                 )
             },
-        );
-        #[cfg(not(feature = "parallel"))]
-        let (t_new, (sv_new, (rw_new, rl_new))) = (
-            need_terrain.then(|| crate::terrain_tile::TerrainTileCache::build(state)),
-            (
-                need_static.then(|| crate::vector_tile::StaticVectorTileCache::build(state)),
-                (
-                    need_rw.then(|| crate::terrain_tile::pre_triangulate_rivers(state)),
-                    need_rl.then(|| crate::terrain_tile::preproject_river_lines(state)),
-                ),
-            ),
         );
         if let Some(v) = t_new {
             self.terrain_tile = Some(v);
@@ -205,7 +190,6 @@ impl LoadedWorld {
         let pre_tri_rivers = self.pre_tri_rivers.as_ref().unwrap();
         let pre_river_lines = self.pre_river_lines.as_ref().unwrap();
 
-        #[cfg(feature = "parallel")]
         let (terrain, (static_bytes, (rw_bytes, rl_bytes))) = rayon::join(
             || crate::terrain_tile::build_terrain_field_tile(state, terrain_cache, z, x, y),
             || {
@@ -219,17 +203,6 @@ impl LoadedWorld {
                     },
                 )
             },
-        );
-        #[cfg(not(feature = "parallel"))]
-        let (terrain, (static_bytes, (rw_bytes, rl_bytes))) = (
-            crate::terrain_tile::build_terrain_field_tile(state, terrain_cache, z, x, y),
-            (
-                static_cache.compile_tile_binary(z, x, y),
-                (
-                    crate::terrain_tile::compile_river_water_tile_binary(pre_tri_rivers, z, x, y),
-                    crate::terrain_tile::compile_river_lines_tile_binary(pre_river_lines, z, x, y),
-                ),
-            ),
         );
 
         let total_bytes = 16 + terrain.len() * 4 + static_bytes.len() + rw_bytes.len() + rl_bytes.len();
@@ -245,48 +218,6 @@ impl LoadedWorld {
         out.extend_from_slice(&rw_bytes);
         out.extend_from_slice(&rl_bytes);
         out
-    }
-
-    /// Rasterizes a `260×260` RGBA32F terrain field tile (`[elev, precip, temp, isLand]`) in Rust.
-    pub fn build_terrain_field_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<f32> {
-        let cache = self.terrain_tile.get_or_insert_with(|| crate::terrain_tile::TerrainTileCache::build(&self.state));
-        crate::terrain_tile::build_terrain_field_tile(&self.state, cache, z, x, y)
-    }
-
-    /// Pre-triangulates all river water polygons in parallel and returns an 8-byte-aligned LE buffer.
-    pub fn pre_triangulate_rivers(&self) -> Vec<u8> {
-        crate::terrain_tile::pre_triangulate_rivers_binary(&self.state)
-    }
-
-    /// Clips pre-triangulated river water & gravel-bar polygons for tile `(z, x, y)` in Rust/Rayon.
-    pub fn compile_river_water_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        let polys = self
-            .pre_tri_rivers
-            .get_or_insert_with(|| crate::terrain_tile::pre_triangulate_rivers(&self.state));
-        crate::terrain_tile::compile_river_water_tile_binary(polys, z, x, y)
-    }
-
-    /// Clips & extrudes tapered river centerlines for tile `(z, x, y)` directly in Rust/Rayon.
-    pub fn compile_river_lines_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        let lines = self
-            .pre_river_lines
-            .get_or_insert_with(|| crate::terrain_tile::preproject_river_lines(&self.state));
-        crate::terrain_tile::compile_river_lines_tile_binary(lines, z, x, y)
-    }
-
-    /// Compiles all 8 static map vector layers (`map-ocean`, `landmass`, `lakes`, `biomes`,
-    /// `polities`, `coastlines`, `borders`, `map-frame`) for tile `(z, x, y)` directly in Rust/Rayon.
-    pub fn compile_static_vector_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        let cache = self
-            .static_vector_tiles
-            .get_or_insert_with(|| crate::vector_tile::StaticVectorTileCache::build(&self.state));
-        cache.compile_tile_binary(z, x, y)
-    }
-
-    /// Completes transport networks in place on the resident world and returns its JSB bytes.
-    pub fn complete_transport_networks_jsb(&mut self) -> Result<Vec<u8>, String> {
-        complete_transport_networks(&mut self.state);
-        encode(&self.state, "world")
     }
 
     /// Generates a Markov word using the resident world's `namebase_id` (avoids serializing the Namebase).

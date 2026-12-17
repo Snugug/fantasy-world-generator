@@ -11,12 +11,10 @@ import {
 } from '../persistence/recipe.js';
 import { perfStageTimingsSlice, viewStyleSlice, worldCurrentSaveSlice, worldRecipeSlice } from '../persistence/slices/index.js';
 import { loadStyleWithOverrides, worldSettingsOf } from '../persistence/studio-session.svelte.js';
-import { nextHeld } from '../pipeline-replies.js';
 import { parseSave, serializeSave, type WorldSave } from '../saves/format.js';
 import { generatorFingerprint } from '../saves/generator-version.js';
 import { NoSuchSaveError, type SaveRef } from '../saves/opfs-store.js';
 import { opensWithVersionNotice, settingsForLoad, versionNoticeAfter } from '../saves/studio-saves.js';
-import { mustHoldRequest } from '../staged-world.js';
 import { applyTransportTechToStyle } from '../studioHelpers.js';
 import { VERSION_NOTICE } from './studio-save-store.js';
 import type { WorldStudioStore } from './world-studio-store.js';
@@ -73,8 +71,7 @@ export async function worldStudioStoreSaveWorld(self: WorldStudioStore): Promise
 
 /**
  * Opens a save: its settings, recipe, camera and style become the studio's, and its world is
- * rebuilt through the restore path. While the world shown is unfinished the load waits (the
- * latest held request wins). An unreadable save rejects and is shown as the error. Only the
+ * rebuilt through the restore path. An unreadable save rejects and is shown as the error. Only the
  * latest load applies: an earlier one whose read finishes later is dropped.
  */
 export async function worldStudioStoreLoadSave(self: WorldStudioStore, id: string): Promise<void> {
@@ -92,14 +89,6 @@ export async function worldStudioStoreLoadSave(self: WorldStudioStore, id: strin
     throw e;
   }
   if (!self.saveOrder.isLatest(token)) return;
-  const staged = {
-    activeRequestId: self.activePipelineRequestId,
-    incompleteRequestId: self.incompleteRequestId,
-  };
-  if (mustHoldRequest(staged)) {
-    self.heldRequest = nextHeld(self.heldRequest, { kind: 'load', id });
-    return;
-  }
   self.openSave({ id, uuid }, opened.save, opensWithVersionNotice(opened));
 }
 
@@ -176,11 +165,6 @@ export function worldStudioStoreRegenerate(self: WorldStudioStore): void {
 
 /** Starts a pipeline request: resets tile/hit state, starts progress, posts with a fresh requestId. */
 export function worldStudioStorePostPipeline(self: WorldStudioStore, req: PipelineRequestBody, record: boolean): void {
-  if (mustHoldRequest({ activeRequestId: self.activePipelineRequestId, incompleteRequestId: self.incompleteRequestId })) {
-    // The latest request wins; it is sent once the world shown is finished.
-    self.heldRequest = nextHeld(self.heldRequest, { kind: 'pipeline', req, record });
-    return;
-  }
   if (record) {
     worldRecipeSlice.set(
       recordPipelineRequest(worldRecipeSlice.value, req, worldSettingsOf(self)),

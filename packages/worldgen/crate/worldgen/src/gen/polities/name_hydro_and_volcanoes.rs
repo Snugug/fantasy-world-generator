@@ -6,8 +6,6 @@ use crate::gen::languages::resolve_culture_language_namebase;
 use crate::gen::naming::{
     generate_markov_word, generate_polity_name::to_roman, generate_river_name, generate_volcano_name, NameSet,
 };
-use crate::gen::voronoi_geom::find_nearest_cell;
-use fmg_js::math;
 use rustc_hash::FxHashMap;
 
 pub(crate) fn assign_river_waterfall_and_volcano_names(
@@ -26,21 +24,11 @@ pub(crate) fn assign_river_waterfall_and_volcano_names(
         }
         let len = river.coordinates.len();
         let sample_idx = if len >= 4 { len - 4 } else { 0 };
-        let river_cell = find_nearest_cell(
-            &state.mesh,
-            river.coordinates[sample_idx] as f64,
-            river.coordinates[sample_idx + 1] as f64,
-            0.0,
-        );
+        let river_cell = state.mesh.nearest_cell(river.coordinates[sample_idx] as f64, river.coordinates[sample_idx + 1] as f64, 0);
         let mut culture_id = state.cells.culture_id[river_cell] as u32;
         if culture_id == 0 {
             let mid_idx = (len / 4) * 2;
-            let mid_cell = find_nearest_cell(
-                &state.mesh,
-                river.coordinates[mid_idx] as f64,
-                river.coordinates[mid_idx + 1] as f64,
-                river_cell as f64,
-            );
+            let mid_cell = state.mesh.nearest_cell(river.coordinates[mid_idx] as f64, river.coordinates[mid_idx + 1] as f64, river_cell);
             culture_id = state.cells.culture_id[mid_cell] as u32;
         }
         if culture_id == 0 {
@@ -123,7 +111,7 @@ pub(crate) fn assign_river_waterfall_and_volcano_names(
         if culture_id == 0 && !settlements.is_empty() {
             let mut best_dist = f64::INFINITY;
             for s in settlements {
-                let d = math::pow(s.lon - volcano.lon, 2.0) + math::pow(s.lat - volcano.lat, 2.0);
+                let d = f64::powf(s.lon - volcano.lon, 2.0) + f64::powf(s.lat - volcano.lat, 2.0);
                 if d < best_dist {
                     best_dist = d;
                     culture_id = s.culture_id;
@@ -212,7 +200,7 @@ fn assign_geomorphic_lake_names(state: &mut WorldState, settlements: &[Settlemen
         if culture_id == 0 && !settlements.is_empty() && pt_cnt > 0 {
             let mut best_d = f64::INFINITY;
             for s in settlements {
-                let d = math::pow(s.lon - cx, 2.0) + math::pow(s.lat - cy, 2.0);
+                let d = f64::powf(s.lon - cx, 2.0) + f64::powf(s.lat - cy, 2.0);
                 if d < best_d {
                     best_d = d;
                     culture_id = s.culture_id;

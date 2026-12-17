@@ -7,7 +7,6 @@ use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, inset_poly, Pt};
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::street_networks::StreetNetworkResult;
 use crate::gen::city::walls_and_water::WallsAndWaterResult;
-use fmg_js::math;
 use std::f64::consts::PI;
 
 const N: usize = 48;
@@ -25,11 +24,11 @@ impl PadSamples {
     fn record_sample(&mut self, x: f64, y: f64, pad_m: f64, spread_neighbors: bool, is_floor: bool) {
         let dx = x - self.cx;
         let dy = y - self.cy;
-        let r = math::hypot2(dx, dy);
+        let r = crate::math::len2(dx, dy);
         if r < 1.0 {
             return;
         }
-        let mut a = math::atan2(dy, dx);
+        let mut a = f64::atan2(dy, dx);
         if a < 0.0 {
             a += self.two_pi;
         }
@@ -104,17 +103,17 @@ pub fn build_realized_urban_pad(
             s.record_sample(vx, vy, 26.0, true, true);
             j += 2;
         }
-        bldg_radii.push(math::hypot2(sx / vc as f64 - cx, sy / vc as f64 - cy));
+        bldg_radii.push(crate::math::len2(sx / vc as f64 - cx, sy / vc as f64 - cy));
     }
 
-    fmg_js::sort::v8_sort_copy(&mut bldg_radii, |a, b| a - b);
+    bldg_radii.sort_by(f64::total_cmp);
     let p90_bldg_r = if !bldg_radii.is_empty() {
         bldg_radii[(bldg_radii.len() - 1).min((bldg_radii.len() as f64 * 0.9).floor() as usize)]
     } else {
         0.0
     };
     let max_bldg_r = if !bldg_radii.is_empty() { bldg_radii[bldg_radii.len() - 1] } else { 0.0 };
-    let core_arterial_cap = fmg_js::max(p90_bldg_r + 28.0, fmg_js::min(ctx.base_radius_m * 0.72, max_bldg_r + 12.0));
+    let core_arterial_cap = f64::max(p90_bldg_r + 28.0, f64::min(ctx.base_radius_m * 0.72, max_bldg_r + 12.0));
 
     // 2. City walls (always part of the core urban perimeter)
     for wall in &walls_water.walls {
@@ -142,7 +141,7 @@ pub fn build_realized_urban_pad(
         let is_interior_grid =
             line.tier == CityStreetTier::Secondary || line.tier == CityStreetTier::Alley || line.tier == CityStreetTier::CanopyWalk;
         for pt in &line.pts {
-            let r = math::hypot2(pt[0] - cx, pt[1] - cy);
+            let r = crate::math::len2(pt[0] - cx, pt[1] - cy);
             if is_interior_grid || r <= core_arterial_cap {
                 s.record_sample(pt[0], pt[1], 18.0, false, true);
             }
@@ -150,9 +149,9 @@ pub fn build_realized_urban_pad(
     }
 
     // 4. In-town landmarks (skip distant isolated waterfront harbors far out in empty countryside)
-    let landmark_cap = fmg_js::max(max_bldg_r + 36.0, core_arterial_cap + 30.0);
+    let landmark_cap = f64::max(max_bldg_r + 36.0, core_arterial_cap + 30.0);
     for lm in landmarks {
-        let dist = math::hypot2(lm.centroid[0] - cx, lm.centroid[1] - cy);
+        let dist = crate::math::len2(lm.centroid[0] - cx, lm.centroid[1] - cy);
         if dist > landmark_cap {
             continue;
         }
@@ -203,7 +202,7 @@ pub fn build_realized_urban_pad(
     for _pass in 0..3 {
         for k in 0..N {
             let sm = cur[(k + N - 1) % N] * 0.25 + cur[k] * 0.5 + cur[(k + 1) % N] * 0.25;
-            next_arr[k] = fmg_js::max(sm, bldg_floor_r[k]);
+            next_arr[k] = f64::max(sm, bldg_floor_r[k]);
         }
         std::mem::swap(&mut cur, &mut next_arr);
     }
@@ -214,8 +213,8 @@ pub fn build_realized_urban_pad(
     let mut poly: Vec<Pt> = Vec::with_capacity(N);
     for k in 0..N {
         let a = ((k as f64 + 0.5) / N as f64) * two_pi;
-        let ux = math::cos(a);
-        let uy = math::sin(a);
+        let ux = f64::cos(a);
+        let uy = f64::sin(a);
         let mut r = cur[k];
         let blocked = |x: f64, y: f64| -> bool {
             (ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(x, y))
@@ -232,7 +231,7 @@ pub fn build_realized_urban_pad(
                     lo = mid;
                 }
             }
-            r = fmg_js::max(12.0, lo - 4.0);
+            r = f64::max(12.0, lo - 4.0);
         }
         poly.push([cx + ux * r, cy + uy * r]);
     }

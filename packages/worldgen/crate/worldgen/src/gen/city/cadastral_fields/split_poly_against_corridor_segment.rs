@@ -1,7 +1,6 @@
 //! Port of packages/generator/src/city/cadastral-fields/split-poly-against-corridor-segment.ts.
 
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, ensure_winding, Pt};
-use fmg_js::math;
 
 #[derive(Clone, Copy, Debug)]
 pub struct PolyStats {
@@ -105,7 +104,7 @@ pub fn inset_convex_poly(poly: &[Pt], dist: f64) -> Vec<Pt> {
     for (a, b) in edges {
         let dx = b[0] - a[0];
         let dy = b[1] - a[1];
-        let len = math::hypot2(dx, dy);
+        let len = crate::math::len2(dx, dy);
         if len < 1e-6 {
             continue;
         }
@@ -168,81 +167,10 @@ fn poly_bbox(poly: &[Pt]) -> (f64, f64, f64, f64) {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn bbox_misses_segment(poly: &[Pt], ax: f64, ay: f64, bx: f64, by: f64, clear_half_w: f64) -> bool {
     let (min_x, min_y, max_x, max_y) = poly_bbox(poly);
-    max_x < fmg_js::min(ax, bx) - clear_half_w
-        || min_x > fmg_js::max(ax, bx) + clear_half_w
-        || max_y < fmg_js::min(ay, by) - clear_half_w
-        || min_y > fmg_js::max(ay, by) + clear_half_w
-}
-
-/// Clips a convex parcel polygon cleanly along a linear corridor (road, river, or rail segment)
-/// whenever the polygon touches or crosses the corridor's clearance envelope, keeping the side
-/// on which `(seedX, seedY)` resides.
-#[allow(clippy::too_many_arguments)]
-pub fn clip_poly_against_corridor_segment(
-    poly: &[Pt],
-    seed_x: f64,
-    seed_y: f64,
-    ax: f64,
-    ay: f64,
-    bx: f64,
-    by: f64,
-    clear_half_w: f64,
-) -> Vec<Pt> {
-    if poly.len() < 3 {
-        return Vec::new();
-    }
-    let dx = bx - ax;
-    let dy = by - ay;
-    let len_sq = dx * dx + dy * dy;
-    if len_sq < 1e-4 {
-        return poly.to_vec();
-    }
-    let len = len_sq.sqrt();
-
-    if bbox_misses_segment(poly, ax, ay, bx, by, clear_half_w) {
-        return poly.to_vec();
-    }
-
-    let nx0 = -dy / len;
-    let ny0 = dx / len;
-    let seed_side = (seed_x - ax) * nx0 + (seed_y - ay) * ny0;
-    let mut t_min = f64::INFINITY;
-    let mut t_max = f64::NEG_INFINITY;
-    let mut min_signed = f64::INFINITY;
-    let mut max_signed = f64::NEG_INFINITY;
-    let mut near_seg = false;
-    let clear_sq = clear_half_w * clear_half_w;
-    for p in poly {
-        let t = ((p[0] - ax) * dx + (p[1] - ay) * dy) / len_sq;
-        if t < t_min {
-            t_min = t;
-        }
-        if t > t_max {
-            t_max = t;
-        }
-        let sd = (p[0] - ax) * nx0 + (p[1] - ay) * ny0;
-        if sd < min_signed {
-            min_signed = sd;
-        }
-        if sd > max_signed {
-            max_signed = sd;
-        }
-        if dist_point_to_segment_sq(p[0], p[1], ax, ay, bx, by) < clear_sq {
-            near_seg = true;
-        }
-    }
-    if t_max < -0.05 || t_min > 1.05 {
-        return poly.to_vec();
-    }
-    let straddles = min_signed < clear_half_w && max_signed > -clear_half_w;
-    if !near_seg && !straddles {
-        return poly.to_vec();
-    }
-
-    let sign = if seed_side >= 0.0 { 1.0 } else { -1.0 };
-    let nx = nx0 * sign;
-    let ny = ny0 * sign;
-    clip_polygon_half_plane(poly, ax + nx * clear_half_w, ay + ny * clear_half_w, nx, ny)
+    max_x < f64::min(ax, bx) - clear_half_w
+        || min_x > f64::max(ax, bx) + clear_half_w
+        || max_y < f64::min(ay, by) - clear_half_w
+        || min_y > f64::max(ay, by) + clear_half_w
 }
 
 /// Splits a convex polygon on BOTH sides of a corridor segment with a clearance margin

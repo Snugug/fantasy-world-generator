@@ -4,10 +4,10 @@ import type { TileWorkerRequest } from '../tile.worker.js';
 import { createPoolSlot } from './create-pool-slot.js';
 import { broadcastCityGeometry, deliverTilePayload, releaseSlotCityClaims } from './deliver-tile-payload.js';
 import { getNaturalLandmarksBundle } from './handle-tile-request.js';
+import { settleHitIndexIfReady } from './hit-index-readiness.js';
 import { postError } from './install-active-world-pipeline.js';
 import {
   activeTileScopeKey,
-  activeWorldComplete,
   cachedCellsSource,
   cachedCulturesSource,
   cachedFaultLinesSource,
@@ -53,13 +53,12 @@ import { type TilePipeline } from '@fantasy-maps/tiles';
 export const poolHydrationDeferredGen = { now: -1 };
 
 /**
- * Lazily and staggeredly hydrates the parallel tile worker pool for a completed world.
+ * Lazily and staggeredly hydrates the parallel tile worker pool for the world shown.
  * Never runs during initial `first-tiles` compilation (avoids synchronous `structuredClone` stalls
- * on `world.worker`), while staged transport planning is in progress, or on warm IndexedDB reloads
- * where every visible tile hits cache.
+ * on `world.worker`), or on warm IndexedDB reloads where every visible tile hits cache.
  */
 export function ensurePoolHydratedForCurrentWorld(): void {
-  if (poolDisabled.now || !activeWorldComplete.now || !currentState.now || !tilePipeline.now) return;
+  if (poolDisabled.now || !currentState.now || !tilePipeline.now) return;
   const targetGen = worldGeneration.now;
   if (!firstTilesReady.now) {
     poolHydrationDeferredGen.now = targetGen;
@@ -155,7 +154,13 @@ function popNextPendingJob(respectCityDedup: boolean): PendingTileJob | null {
   return pendingTileQueue.splice(bestIdx, 1)[0] ?? null;
 }
 
+/** Starts the next pending tile jobs, then answers any hit test that waited for the tiles. */
 export function drainTileQueue(): void {
+  dispatchPendingTileJobs();
+  settleHitIndexIfReady();
+}
+
+function dispatchPendingTileJobs(): void {
   if (!tilePipeline.now || pendingTileQueue.length === 0) return;
 
   const readySlots = poolSlots.now.filter((s) => s.ready && s.worldGen === worldGeneration.now);
@@ -183,7 +188,7 @@ export function drainTileQueue(): void {
     return;
   }
 
-  // No pool worker ready yet (staged reveal, initial warm-up window, or nested workers unavailable):
+  // No pool worker ready yet (initial warm-up window, or nested workers unavailable):
   // compile one tile per tick on the coordinator so first tiles never wait for pool init.
   const job = popNextPendingJob(false);
   if (!job) return;

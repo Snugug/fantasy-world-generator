@@ -2,8 +2,6 @@
 //! adjacency, and downhill flow angle per dry Voronoi cell.
 
 use crate::core::{RouteMedium, WaterbodyKind, WorldState};
-use crate::gen::det_math::{det_atan2, det_cos};
-use fmg_js::max;
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
 
@@ -31,9 +29,9 @@ pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecom
     let b = &state.meta.bounds;
     let mid_lat_rad = ((b.min_lat + b.max_lat) * 0.5 * PI) / 180.0;
     let map_width_m =
-        ((b.max_lon - b.min_lon) * PI) / 180.0 * state.meta.planet_radius_meters * max(0.15, det_cos(mid_lat_rad));
+        ((b.max_lon - b.min_lon) * PI) / 180.0 * state.meta.planet_radius_meters * f64::max(0.15, f64::cos(mid_lat_rad));
     let map_height_m = ((b.max_lat - b.min_lat) * PI) / 180.0 * state.meta.planet_radius_meters;
-    let approx_cell_spacing_m = max(500.0, ((map_width_m * map_height_m) / max(1.0, n as f64)).sqrt());
+    let approx_cell_spacing_m = f64::max(500.0, ((map_width_m * map_height_m) / f64::max(1.0, n as f64)).sqrt());
 
     let mut on_land_route = vec![0u8; n];
     for r in &state.routes {
@@ -53,7 +51,7 @@ pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecom
     let mut queue = vec![0usize; n];
     let (mut q_head, mut q_tail) = (0usize, 0usize);
     let mut sorted_settlements: Vec<usize> = (0..settlements.len()).collect();
-    fmg_js::sort::v8_sort_copy(&mut sorted_settlements, |a, b2| settlements[a].id as f64 - settlements[b2].id as f64);
+    sorted_settlements.sort_by_key(|&a| settlements[a].id);
     for &si in &sorted_settlements {
         let s = &settlements[si];
         let c = s.cell_id as usize;
@@ -113,7 +111,7 @@ pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecom
             } else if wb > 0 && salt_lake_ids.contains(&wb) {
                 touches_salt_lake[c] = 1;
             }
-            let nb_elev = max(0.0, cells.elevation_meters[nb] as f64);
+            let nb_elev = f64::max(0.0, cells.elevation_meters[nb] as f64);
             max_diff = max_diff.max((elev - nb_elev).abs());
             let drop = elev - nb_elev;
             if drop > best_down_diff {
@@ -124,9 +122,9 @@ pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecom
         slope_grade[c] = (max_diff / approx_cell_spacing_m) as f32;
         if best_down_nb >= 0 {
             let nb = best_down_nb as usize;
-            let dx = (mesh.cell_lon[nb] as f64 - c_lon) * max(0.2, det_cos((c_lat * PI) / 180.0));
+            let dx = (mesh.cell_lon[nb] as f64 - c_lon) * f64::max(0.2, f64::cos((c_lat * PI) / 180.0));
             let dy = mesh.cell_lat[nb] as f64 - c_lat;
-            flow_angle[c] = det_atan2(dy, dx) as f32;
+            flow_angle[c] = f64::atan2(dy, dx) as f32;
         }
     }
 

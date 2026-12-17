@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/cultures/is-style-biomically-plausible.ts.
 
 use super::score_style_ecological_fit::score_style_ecological_fit;
-use crate::core::{ArchitecturalStyle, ArchitecturalStyle as S, Biome, WorldState, BIOMES};
+use crate::core::{ArchitecturalStyle as S, Biome, WorldState, BIOMES};
 
 pub const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 
@@ -198,37 +198,9 @@ pub fn inspect_cell_neighborhood(state: &WorldState, c: usize) -> CellNeighborho
         } else {
             land_neighbors += 1;
         }
-        let nb_elev = fmg_js::max(0.0, cells.elevation_meters[nb] as f64);
-        max_relief = fmg_js::max(max_relief, (elev - nb_elev).abs());
+        let nb_elev = f64::max(0.0, cells.elevation_meters[nb] as f64);
+        max_relief = f64::max(max_relief, (elev - nb_elev).abs());
     }
     CellNeighborhood { ocean_neighbors, lake_neighbors, land_neighbors, max_relief }
 }
 
-/// `ANCIENT_MONUMENTAL_STYLES` (a Set; membership via `contains`).
-pub const ANCIENT_MONUMENTAL_STYLES: &[ArchitecturalStyle] = &[
-    ArchitecturalStyle::GrecoRoman,
-    ArchitecturalStyle::EgyptianMesopotamian,
-    ArchitecturalStyle::Maya,
-    ArchitecturalStyle::Andean,
-    ArchitecturalStyle::CyclopeanPrimordial,
-];
-
-/// `FOREST_BIOMES`, in Set insertion order.
-pub const FOREST_BIOMES: &[Biome] = &[
-    Biome::TemperateDeciduousForest,
-    Biome::TemperateRainforest,
-    Biome::BorealForest,
-    Biome::TropicalRainforest,
-    Biome::TropicalSeasonalForest,
-];
-
-/// `HARD_BIOME_STYLES`, in Set insertion order.
-pub const HARD_BIOME_STYLES: &[ArchitecturalStyle] = &[
-    ArchitecturalStyle::SylvanCanopy,
-    ArchitecturalStyle::LivingFlora,
-    ArchitecturalStyle::SubterraneanHold,
-    ArchitecturalStyle::XianxiaCelestial,
-    ArchitecturalStyle::HillsideBurrow,
-    ArchitecturalStyle::NagaAmphibious,
-    ArchitecturalStyle::Polynesian,
-];

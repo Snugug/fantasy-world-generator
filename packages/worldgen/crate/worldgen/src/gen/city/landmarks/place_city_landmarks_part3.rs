@@ -8,7 +8,6 @@ use crate::core::{
     CityLandmarkPartRole as Role, InstitutionKind, InstitutionScale, SettlementScaleBand,
 };
 use crate::gen::city::geom_helpers::{rect_poly, regular_poly, rotate_translate, Pt};
-use fmg_js::math;
 use std::f64::consts::PI;
 
 impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
@@ -48,17 +47,17 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
             let ang = primary_axis_rad + ri_f * 0.95;
 
             // Place primary ruins prominently inside the inner-to-mid urban core (visible immediately at z15)
-            let min_r = fmg_js::max(
+            let min_r = f64::max(
                 ward_part.plaza_radius_m + rad + 10.0,
                 base_radius_m * (if ri == 0 { 0.16 } else { 0.24 }),
             );
-            let max_r = fmg_js::max(min_r + 55.0, base_radius_m * (if ri == 0 { 0.42 } else { 0.56 }));
+            let max_r = f64::max(min_r + 55.0, base_radius_m * (if ri == 0 { 0.42 } else { 0.56 }));
             for attempt in 0..42 {
                 let attempt_f = attempt as f64;
                 let a = primary_axis_rad + ri_f * 2.1 + (attempt_f / 42.0) * PI * 2.0;
                 let r = min_r + (((attempt % 7) as f64) / 7.0) * (max_r - min_r);
-                let rx = center[0] + math::cos(a) * r;
-                let ry = center[1] + math::sin(a) * r;
+                let rx = center[0] + f64::cos(a) * r;
+                let ry = center[1] + f64::sin(a) * r;
                 if !ctx.is_inside_envelope(rx, ry) {
                     continue;
                 }

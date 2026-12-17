@@ -1,5 +1,5 @@
 //! Main-stem river evolution stage: drainage-order sorting, pure tributary discharge,
-//! deterministic wave-parallel two-scale non-periodic HK meandering with uniform resampling,
+//! deterministic wave-parallel (by rank and overlap) two-scale non-periodic HK meandering with uniform resampling,
 //! acute tangential confluences, and handoff to `step3_finalize`.
 
 use super::cell_runoff::HydrologyCellRunoff;
@@ -21,7 +21,6 @@ use rustc_hash::FxHashSet;
 /// Synthesizes realistic meandering, branching, deltaic, estuarine, and waterfall rivers.
 /// Assumes `state.waterbodies` and initial `state.landmass_polygons` are already extracted.
 pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr: &mut HydrologyCellRunoff) {
-    let n = mb.n;
     let mut tg = TerrainGround::new();
 
     let source_ranks = rank_river_sources(state, mb, cr);
@@ -32,142 +31,108 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
     let mut evolved: Vec<EvolvedMainStem> = Vec::new();
 
     let hydro_static = HydroStaticData::new(state, &cr.downhill, mb.hydro_seed);
-    {
-        let surf = HydroSurface::from_static(state, &tg, &mb.filled, &cr.downhill, &hydro_static);
-        let pad_m = surf.avg_cell_spacing_m * 1.65 + 1500.0;
-        let total_ranks = source_ranks.len();
-        let mut ready: Vec<Option<(Option<EvolvedRiverOutput>, Vec<usize>, PaddedBbox)>> =
-            (0..total_ranks).map(|_| None).collect();
-        let mut task_cache: Vec<Option<(RiverTask, PaddedBbox)>> = (0..total_ranks).map(|_| None).collect();
-        let mut barrier_cells: FxHashSet<usize> = FxHashSet::default();
-        let mut barrier_bboxes: Vec<PaddedBbox> = Vec::new();
-        let mut cursor = 0usize;
+    let mut sink = CommitSink { grid: &mut grid, pending_deltas: &mut pending_deltas, evolved: &mut evolved };
+    evolve_in_waves(state, (&tg, &hydro_static), mb, cr, &source_ranks, &mut sink);
 
-        while cursor < total_ranks {
-            // 1. Commit any contiguous already-evolved prefix in exact `source_ranks` order.
-            while cursor < total_ranks {
-                let Some((out_opt, _, _)) = ready[cursor].take() else { break };
-                cursor += 1;
-                if let Some(out) = out_opt {
-                    commit_evolved_river(
-                        out,
-                        &mut mb.rng,
-                        &mut cr.next_river_id,
-                        &mut cr.cell_owner_river_id,
-                        &mut cr.rivers,
-                        &mut grid,
-                        &mut pending_deltas,
-                        &mut evolved,
-                    );
-                }
-            }
-            if cursor >= total_ranks {
-                break;
-            }
+    // Finalization registers every river afresh, in the evolution grid's storage.
+    grid.clear();
+    let pending = (&pending_deltas[..], grid);
+    finalize_evolved_rivers(state, &mut tg, &hydro_static, mb, cr, evolved, pending, river_nav_threshold);
+}
 
-            // Helper: get cached task for `k` if none of its raw_chain cells were newly claimed, else trace once.
-            let get_or_trace = |k: usize,
-                                cache: &mut [Option<(RiverTask, PaddedBbox)>],
-                                cr_ref: &HydrologyCellRunoff|
-             -> Option<(RiverTask, PaddedBbox)> {
-                if let Some((t, b)) = cache[k].take() {
-                    let src = source_ranks[k].0;
-                    let src_ok = cr_ref.cell_owner_river_id[src] == 0 || cr_ref.lake_outlet_wid.contains_key(&src);
-                    let chain_clean = src_ok && t.traced.raw_chain.iter().all(|&c| cr_ref.cell_owner_river_id[c] == 0);
-                    if chain_clean {
-                        return Some((t, b));
-                    }
-                }
-                let t = try_prepare_task(state, cr_ref, k, source_ranks[k].0, n)?;
-                let b = compute_chain_bbox(
-                    &surf,
-                    &t.traced.raw_chain,
-                    t.traced.terminal_pt,
-                    t.traced.confluence_approx_target,
-                    pad_m,
-                );
-                Some((t, b))
+/// Where committed rivers go, besides the cell runoff.
+struct CommitSink<'a> {
+    grid: &'a mut RiverSpatialGrid,
+    pending_deltas: &'a mut Vec<(usize, i32)>,
+    evolved: &'a mut Vec<EvolvedMainStem>,
+}
+
+/// The task of rank `k` (source cell `src`): the cached one while none of its cells has been
+/// claimed since it was traced, else traced afresh.
+fn task_for(
+    state: &WorldState,
+    surf: &HydroSurface<'_>,
+    cr: &HydrologyCellRunoff,
+    (k, src, n, pad_m): (usize, usize, usize, f64),
+    cache: &mut [Option<(RiverTask, PaddedBbox)>],
+) -> Option<(RiverTask, PaddedBbox)> {
+    if let Some((t, b)) = cache[k].take() {
+        let src_ok = cr.cell_owner_river_id[src] == 0 || cr.lake_outlet_wid.contains_key(&src);
+        if src_ok && t.traced.raw_chain.iter().all(|&c| cr.cell_owner_river_id[c] == 0) {
+            return Some((t, b));
+        }
+    }
+    let t = try_prepare_task(state, cr, k, src, n)?;
+    let b = compute_chain_bbox(surf, &t.traced.raw_chain, t.traced.terminal_pt, t.traced.confluence_approx_target, pad_m);
+    Some((t, b))
+}
+
+/// Evolves every ranked source in waves. A wave holds every waiting river that shares no cell and
+/// no padded box with a waiting river of lower rank, so each river is evolved after, and against,
+/// every lower-ranked river it could touch. A wave's rivers evolve in parallel and commit in rank
+/// order, so the result does not depend on the thread count.
+fn evolve_in_waves(
+    state: &WorldState,
+    (tg, hydro_static): (&TerrainGround, &HydroStaticData),
+    mb: &mut HydrologyMajorBasins,
+    cr: &mut HydrologyCellRunoff,
+    source_ranks: &[(usize, f64, usize, f64)],
+    sink: &mut CommitSink<'_>,
+) {
+    let n = mb.n;
+    let surf = &HydroSurface::from_static(state, tg, &mb.filled, &cr.downhill, hydro_static);
+    let pad_m = surf.avg_cell_spacing_m * 1.65 + 1500.0;
+    let total = source_ranks.len();
+    let mut cache: Vec<Option<(RiverTask, PaddedBbox)>> = (0..total).map(|_| None).collect();
+    let mut done = vec![false; total];
+    let mut barrier_cells: FxHashSet<usize> = FxHashSet::default();
+    let mut barrier_boxes: Vec<PaddedBbox> = Vec::new();
+    let mut wave: Vec<RiverTask> = Vec::new();
+    loop {
+        barrier_cells.clear();
+        barrier_boxes.clear();
+        let mut all_lower_done = true;
+        for k in 0..total {
+            if done[k] {
+                continue;
+            }
+            let Some((task, bbox)) = task_for(state, surf, cr, (k, source_ranks[k].0, n, pad_m), &mut cache) else {
+                // A source that fails once every lower rank is settled never succeeds.
+                done[k] = all_lower_done;
+                continue;
             };
-
-            // 2. Skip any immediate `cursor` sources that fail pre-checks before forming a wave.
-            let mut first_pair: Option<(RiverTask, PaddedBbox)> = None;
-            while cursor < total_ranks {
-                if ready[cursor].is_some() {
-                    break;
-                }
-                if let Some(pair) = get_or_trace(cursor, &mut task_cache, cr) {
-                    first_pair = Some(pair);
-                    break;
-                }
-                cursor += 1;
+            all_lower_done = false;
+            let blocked = task.traced.raw_chain.iter().any(|c| barrier_cells.contains(c))
+                || barrier_boxes.iter().any(|b| b.overlaps(&bbox));
+            barrier_cells.extend(task.traced.raw_chain.iter().copied());
+            barrier_boxes.push(bbox);
+            if blocked {
+                cache[k] = Some((task, bbox));
+            } else {
+                wave.push(task);
             }
-            let Some((first, first_bbox)) = first_pair else { continue };
-
-            // 3. Collect a wave of spatially- and cell-disjoint river tasks for parallel evolution.
-            barrier_cells.clear();
-            barrier_bboxes.clear();
-            for &c in &first.traced.raw_chain {
-                barrier_cells.insert(c);
-            }
-            barrier_bboxes.push(first_bbox);
-
-            let mut wave: Vec<RiverTask> = Vec::with_capacity(16);
-            let mut wave_meta: Vec<(usize, Vec<usize>, PaddedBbox)> = Vec::with_capacity(16);
-            wave_meta.push((first.rank_idx, first.traced.raw_chain.clone(), first_bbox));
-            wave.push(first);
-
-            let mut blocked_valid = 0usize;
-            for k in (cursor + 1)..total_ranks {
-                if wave.len() >= 16 || blocked_valid >= 96 {
-                    break;
-                }
-                if let Some((_, ref r_chain, r_bbox)) = ready[k] {
-                    for &c in r_chain {
-                        barrier_cells.insert(c);
-                    }
-                    barrier_bboxes.push(r_bbox);
-                    blocked_valid += 1;
-                    continue;
-                }
-                let Some((task, bbox)) = get_or_trace(k, &mut task_cache, cr) else { continue };
-                let cell_hit = task.traced.raw_chain.iter().any(|c| barrier_cells.contains(c));
-                let bbox_hit = !cell_hit && barrier_bboxes.iter().any(|b| b.overlaps(&bbox));
-                for &c in &task.traced.raw_chain {
-                    barrier_cells.insert(c);
-                }
-                barrier_bboxes.push(bbox);
-                if !cell_hit && !bbox_hit {
-                    wave_meta.push((task.rank_idx, task.traced.raw_chain.clone(), bbox));
-                    wave.push(task);
-                } else {
-                    task_cache[k] = Some((task, bbox));
-                    blocked_valid += 1;
-                }
-            }
-
-            // 4. Evolve all disjoint tasks in the wave concurrently against read-only `grid`/`cr.rivers`.
-            let results = run_evolution_wave(state, &surf, &grid, &cr.rivers, &cr.lake_outlet_start_pt, wave);
-            for ((idx, out_opt), (m_idx, raw_chain, bbox)) in results.into_iter().zip(wave_meta) {
-                debug_assert_eq!(idx, m_idx);
-                ready[idx] = Some((out_opt, raw_chain, bbox));
+        }
+        if wave.is_empty() {
+            return;
+        }
+        let tasks = std::mem::take(&mut wave);
+        for (idx, out) in run_evolution_wave(state, surf, sink.grid, &cr.rivers, &cr.lake_outlet_start_pt, tasks) {
+            done[idx] = true;
+            if let Some(out) = out {
+                let owners = (&mut cr.next_river_id, &mut cr.cell_owner_river_id[..], &mut cr.rivers);
+                commit_evolved_river(out, &mut mb.rng, owners, sink);
             }
         }
     }
-
-    finalize_evolved_rivers(state, &mut tg, &hydro_static, mb, cr, evolved, &pending_deltas, river_nav_threshold);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn commit_evolved_river(
     out: EvolvedRiverOutput,
     rng: &mut crate::core::Prng,
-    next_river_id: &mut u32,
-    cell_owner_river_id: &mut [u32],
-    rivers: &mut Vec<River>,
-    grid: &mut RiverSpatialGrid,
-    pending_deltas: &mut Vec<(usize, i32)>,
-    evolved: &mut Vec<EvolvedMainStem>,
+    (next_river_id, cell_owner_river_id, rivers): (&mut u32, &mut [u32], &mut Vec<River>),
+    sink: &mut CommitSink<'_>,
 ) {
+    let CommitSink { grid, pending_deltas, evolved } = sink;
     let id = *next_river_id;
     *next_river_id += 1;
     let a = *rng.pick(SYLLABLES_A);

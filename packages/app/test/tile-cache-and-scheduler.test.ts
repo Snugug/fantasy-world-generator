@@ -308,29 +308,25 @@ describe('TileCacheDb (reload-resistant, edit-safe tile & city caching)', () => 
       settlementCount: 12,
       transportTech: { rail: false },
     });
-    const baseFp = computeWorldContentFingerprint(world, true);
-    const atlas = buildSdfGlyphAtlas('ABC ');
-    const scopeIncomplete = buildTileScopeKey('code1', 'rec1', world, false, atlas);
-    const scopeComplete = buildTileScopeKey('code1', 'rec1', world, true, atlas);
-    expect(scopeIncomplete).not.toBe(scopeComplete);
+    const baseFp = computeWorldContentFingerprint(world);
 
     // Simulating a user polity paint edit mutating pinnedMask changes the fingerprint
     world.cells.pinnedMask[0] = PIN_POLITY;
-    const fpAfterPin = computeWorldContentFingerprint(world, true);
+    const fpAfterPin = computeWorldContentFingerprint(world);
     expect(fpAfterPin).not.toBe(baseFp);
 
     // Simulating a language edit changes the fingerprint
     world.cells.languageId[0] = (world.cells.languageId[0]! + 1) & 0xffff;
-    const fpAfterLang = computeWorldContentFingerprint(world, true);
+    const fpAfterLang = computeWorldContentFingerprint(world);
     expect(fpAfterLang).not.toBe(fpAfterPin);
 
     // Simulating a province or municipality edit changes the fingerprint
     world.cells.provinceId[0] = (world.cells.provinceId[0]! + 1) & 0xffff;
-    const fpAfterProv = computeWorldContentFingerprint(world, true);
+    const fpAfterProv = computeWorldContentFingerprint(world);
     expect(fpAfterProv).not.toBe(fpAfterLang);
 
     world.cells.municipalityId[0] = (world.cells.municipalityId[0]! + 1) & 0xffff;
-    expect(computeWorldContentFingerprint(world, true)).not.toBe(fpAfterProv);
+    expect(computeWorldContentFingerprint(world)).not.toBe(fpAfterProv);
 
     // Simulating a user editing a culture's architectural style changes that settlement's signature
     const s = world.settlements[0]!;
@@ -352,7 +348,7 @@ describe('TileCacheDb (reload-resistant, edit-safe tile & city caching)', () => 
       settlementCount: 12,
       transportTech: { rail: false },
     });
-    const scope = (charset: string) => buildTileScopeKey('code1', 'rec1', world, true, buildSdfGlyphAtlas(charset));
+    const scope = (charset: string) => buildTileScopeKey('code1', 'rec1', world, buildSdfGlyphAtlas(charset));
     expect(scope('Abc ')).toBe(scope('Abc '));
     expect(scope('Abc ')).not.toBe(scope('Abcø '));
   });

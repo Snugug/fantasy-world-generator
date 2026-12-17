@@ -5,7 +5,6 @@ use super::get_world_water_index::HarborWaterfront;
 use super::rail_bank_guard::guard_same_bank_rail_branch;
 use super::site_queries::SiteQueries;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
-use fmg_js::math;
 use std::f64::consts::PI;
 
 /// Keeps deflected city rail corridors clear of the civic plaza (`Pinsk` class) and harbor quays
@@ -22,16 +21,16 @@ pub(crate) fn guard_rail_plaza_and_harbor(
         return;
     }
     let [cx, cy] = q.center;
-    let plaza_r = fmg_js::max(16.0, fmg_js::min(84.0, base_radius_m * 0.16)) * 1.3 + 10.0;
+    let plaza_r = f64::max(16.0, f64::min(84.0, base_radius_m * 0.16)) * 1.3 + 10.0;
     let orig_clear_plaza = raw_pts
         .windows(2)
         .all(|w| dist_point_to_segment_sq(cx, cy, w[0][0], w[0][1], w[1][0], w[1][1]) >= plaza_r * plaza_r);
     if orig_clear_plaza {
         let target_r = plaza_r + 6.0;
         for p in branch.iter_mut().take(m - 1).skip(1) {
-            let d = math::hypot2(p[0] - cx, p[1] - cy);
+            let d = crate::math::len2(p[0] - cx, p[1] - cy);
             if d < plaza_r {
-                let base_a = if d > 1e-3 { math::atan2(p[1] - cy, p[0] - cx) } else { 0.0 };
+                let base_a = if d > 1e-3 { f64::atan2(p[1] - cy, p[0] - cx) } else { 0.0 };
                 for &da in &[0.0_f64, 0.25, -0.25, 0.55, -0.55, 0.9, -0.9, 1.4, -1.4] {
                     let a = base_a + da;
                     let cand = [cx + a.cos() * target_r, cy + a.sin() * target_r];
@@ -105,7 +104,7 @@ impl StationThroat {
     fn onto_axis(&self, x: f64, y: f64) -> Pt {
         let dx = x - self.hx;
         let dy = y - self.hy;
-        let r = math::hypot2(dx, dy);
+        let r = crate::math::len2(dx, dy);
         if r >= self.reach || r == 0.0 {
             return [x, y];
         }
@@ -119,10 +118,10 @@ impl StationThroat {
         if r >= inner + self.bend {
             return [x, y];
         }
-        let g = 0.5 * (1.0 + math::cos((PI * (r - inner)) / self.bend));
-        let phi = math::atan2(ex * dy - ey * dx, ex * dx + ey * dy) * (1.0 - g);
-        let c = math::cos(phi);
-        let sn = math::sin(phi);
+        let g = 0.5 * (1.0 + f64::cos((PI * (r - inner)) / self.bend));
+        let phi = f64::atan2(ex * dy - ey * dx, ex * dx + ey * dy) * (1.0 - g);
+        let c = f64::cos(phi);
+        let sn = f64::sin(phi);
         [self.hx + r * (c * ex - sn * ey), self.hy + r * (c * ey + sn * ex)]
     }
 
@@ -146,16 +145,16 @@ impl StationThroat {
         for w in raw_pts.windows(2) {
             let a = w[0];
             let b = w[1];
-            if fmg_js::max(a[0], b[0]) < -keep
-                || fmg_js::min(a[0], b[0]) > keep
-                || fmg_js::max(a[1], b[1]) < -keep
-                || fmg_js::min(a[1], b[1]) > keep
+            if f64::max(a[0], b[0]) < -keep
+                || f64::min(a[0], b[0]) > keep
+                || f64::max(a[1], b[1]) < -keep
+                || f64::min(a[1], b[1]) > keep
             {
                 sub.push([b[0], b[1]]);
                 continue;
             }
-            let len = math::hypot2(b[0] - a[0], b[1] - a[1]);
-            let n = fmg_js::max(1.0, fmg_js::min(48.0, (len / step).ceil()));
+            let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
+            let n = f64::max(1.0, f64::min(48.0, (len / step).ceil()));
             let mut k = 1.0;
             while k <= n {
                 sub.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
@@ -165,11 +164,11 @@ impl StationThroat {
         let mut out: Vec<Vec<Pt>> = Vec::new();
         let mut cur: Vec<Pt> = Vec::new();
         for p in sub {
-            let r = math::hypot2(p[0] - self.cx, p[1] - self.cy);
+            let r = crate::math::len2(p[0] - self.cx, p[1] - self.cy);
             let mut x = p[0];
             let mut y = p[1];
             if r < self.bell_r {
-                let w = 0.5 * (1.0 + math::cos((PI * r) / self.bell_r));
+                let w = 0.5 * (1.0 + f64::cos((PI * r) / self.bell_r));
                 x += w * self.sx;
                 y += w * self.sy;
             }

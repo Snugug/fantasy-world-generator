@@ -3,7 +3,6 @@
 //! Uses a flat CSR `512×512` grid for zero per-cell heap allocations and tiny bucket sizes.
 
 use crate::core::WorldState;
-use crate::gen::det_math::det_cos;
 use crate::gen::hydrology::ring_spatial::{collect_covered_grid_cells_f32, YStripRing};
 use crate::gen::spline::Point2D;
 use std::cell::RefCell;
@@ -130,7 +129,7 @@ fn build_index(state: &WorldState, stamp: [usize; 8]) -> RiverCrossingIndex {
                     let q = disch.get(i).copied().unwrap_or(0.0) as f64;
                     (12.0 * q.max(0.0).sqrt()).clamp(6.0, 220.0)
                 });
-            let cos_lat = det_cos((a[1] + b_pt[1]) * 0.5 * DEG_TO_RAD).max(0.15);
+            let cos_lat = f64::cos((a[1] + b_pt[1]) * 0.5 * DEG_TO_RAD).max(0.15);
             let dx = (b_pt[0] - a[0]) * m_per_deg_lat * cos_lat;
             let dy = (b_pt[1] - a[1]) * m_per_deg_lat;
             let len = (dx * dx + dy * dy).sqrt();
@@ -303,7 +302,7 @@ impl RiverCrossingIndex {
     /// in the grid cells overlapping `(p0, p1)` padded by `pad_m`.
     pub fn seg_bbox_hits_hydro(&self, p0: Point2D, p1: Point2D, pad_m: f64, min_width_m: f64) -> bool {
         let mid_lat = (p0[1] + p1[1]) * 0.5;
-        let cos_lat = det_cos(mid_lat * DEG_TO_RAD).max(0.15);
+        let cos_lat = f64::cos(mid_lat * DEG_TO_RAD).max(0.15);
         let d_lat = (pad_m.max(0.0) + 12.0) / self.m_per_deg_lat;
         let d_lon = d_lat / cos_lat;
         let q0 = p0[0].min(p1[0]) - d_lon;

@@ -6,7 +6,7 @@ use super::score_cell_habitability::is_cell_too_close;
 use super::score_style_ecological_fit::score_regional_ecological_fit;
 use crate::core::{ArchitecturalSphere, ArchitecturalStyle, Prng, WorldState, BIOMES, CULTURE_PALETTE, DEFAULT_MAP_WIDTH_KM};
 use crate::gen::min_heap::MinHeap;
-use fmg_js::{max, min};
+
 
 /// `buildArchitecturalSpheres`: `(spheres, cellSphereId)`.
 #[allow(clippy::too_many_arguments)]
@@ -28,7 +28,7 @@ pub fn build_architectural_spheres(
     let mut cell_sphere_id = vec![0u8; n];
     let landmasses = find_major_landmass_anchors(state, dry_land_mask, habitability);
     let map_width_km = meta.params.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
-    let polity_count = max(1.0, meta.params.polity_count as f64);
+    let polity_count = f64::max(1.0, meta.params.polity_count as f64);
 
     let raw_count: f64 = if polity_count <= 1.0 && landmasses.len() <= 1 {
         1.0
@@ -45,11 +45,11 @@ pub fn build_architectural_spheres(
     } else {
         4.0
     };
-    let sphere_count = max(1.0, min(min(5.0, raw_count), unpinned_dry_cells.len() as f64)) as usize;
+    let sphere_count = f64::max(1.0, f64::min(f64::min(5.0, raw_count), unpinned_dry_cells.len() as f64)) as usize;
 
     let mut anchor_cells: Vec<usize> = Vec::new();
     let mut anchor_set = rustc_hash::FxHashSet::<usize>::default();
-    let min_spacing = diag_meters / max(1.5, sphere_count as f64 * 1.05);
+    let min_spacing = diag_meters / f64::max(1.5, sphere_count as f64 * 1.05);
 
     for lm in &landmasses {
         if anchor_cells.len() >= sphere_count {
@@ -129,7 +129,7 @@ pub fn build_architectural_spheres(
                         match_count += 1;
                     }
                 }
-                let match_ratio = match_count as f64 / max(1.0, sample_cells.len() as f64);
+                let match_ratio = match_count as f64 / f64::max(1.0, sample_cells.len() as f64);
                 if !anchor_ok {
                     score -= 5.0;
                 } else if match_ratio < 0.75 {
@@ -157,7 +157,7 @@ pub fn build_architectural_spheres(
     let mut heap = MinHeap::new();
     for sp in &spheres {
         best_cost[sp.origin_cell_id as usize] = 0.0;
-        cell_sphere_id[sp.origin_cell_id as usize] = fmg_js::to_uint8(sp.id as f64);
+        cell_sphere_id[sp.origin_cell_id as usize] = (sp.id as f64) as i64 as u8;
         heap.push(sp.origin_cell_id, 0.0);
     }
 

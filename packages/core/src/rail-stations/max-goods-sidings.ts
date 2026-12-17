@@ -92,14 +92,6 @@ export interface StationPlan {
   refugeLoops: { aToB: number; bToA: number };
 }
 
-/** Where a station stands, as far as its plan depends on it. */
-export interface StationSite {
-  /** Metres from the station to its town's quays, or null for a town without a harbour. */
-  quayDistanceM?: number | null;
-  /** Refuge loops the stretches out of the station ask of it, per direction (`stretchCapacity`). */
-  refugeLoops?: { aToB: number; bToA: number };
-}
-
 // ---------------------------------------------------------------------------------------------
 // Station layout from the trains that use it.
 //

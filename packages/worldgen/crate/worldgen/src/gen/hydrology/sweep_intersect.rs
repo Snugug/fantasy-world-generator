@@ -3,7 +3,7 @@
 //! Every query returns the exact lexicographically earliest `(i, j)` pair identical to brute-force scan.
 
 use super::bank_cleanup::proper_or_touch_intersect;
-use super::terrain_surface::{segment_intersection, segments_cross, HydroSurface};
+use super::terrain_surface::{segment_intersection, segments_cross};
 use crate::gen::spline::Point2D;
 
 #[derive(Clone, Copy)]
@@ -15,10 +15,33 @@ struct SegBox {
     max_y: f64,
 }
 
+thread_local! {
+    /// Per-thread segment-box buffer, reused by every open-polyline sweep on the thread.
+    static OPEN_BOXES: std::cell::RefCell<Vec<SegBox>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Runs `f` on the x-sorted segment boxes of open polyline `pts`, built in the thread's buffer.
+fn with_open_boxes<R>(pts: &[Point2D], f: impl FnOnce(&[SegBox]) -> R) -> R {
+    OPEN_BOXES.with(|cell| {
+        let mut boxes = cell.take();
+        fill_open_boxes(pts, &mut boxes);
+        let r = f(&boxes);
+        cell.replace(boxes);
+        r
+    })
+}
+
 #[inline]
 fn build_open_boxes(pts: &[Point2D]) -> Vec<SegBox> {
+    let mut boxes = Vec::new();
+    fill_open_boxes(pts, &mut boxes);
+    boxes
+}
+
+fn fill_open_boxes(pts: &[Point2D], boxes: &mut Vec<SegBox>) {
     let m = pts.len().saturating_sub(1);
-    let mut boxes = Vec::with_capacity(m);
+    boxes.clear();
+    boxes.reserve(m);
     for i in 0..m {
         let a = pts[i];
         let b = pts[i + 1];
@@ -31,7 +54,6 @@ fn build_open_boxes(pts: &[Point2D]) -> Vec<SegBox> {
         });
     }
     boxes.sort_unstable_by(|u, v| u.min_x.total_cmp(&v.min_x));
-    boxes
 }
 
 #[inline]
@@ -59,7 +81,11 @@ pub fn find_first_open_intersection(pts: &[Point2D]) -> Option<(usize, usize, f6
     if m < 3 {
         return None;
     }
-    let boxes = build_open_boxes(pts);
+    with_open_boxes(pts, |boxes| first_open_intersection_in(pts, boxes))
+}
+
+fn first_open_intersection_in(pts: &[Point2D], boxes: &[SegBox]) -> Option<(usize, usize, f64, Point2D)> {
+    let m = boxes.len();
     let mut best: Option<(usize, usize, f64, Point2D)> = None;
     for a_pos in 0..m {
         let ba = boxes[a_pos];
@@ -93,7 +119,11 @@ pub fn find_first_open_crossing(pts: &[Point2D]) -> Option<(usize, usize)> {
     if m < 3 {
         return None;
     }
-    let boxes = build_open_boxes(pts);
+    with_open_boxes(pts, |boxes| first_open_crossing_in(pts, boxes))
+}
+
+fn first_open_crossing_in(pts: &[Point2D], boxes: &[SegBox]) -> Option<(usize, usize)> {
+    let m = boxes.len();
     let mut best: Option<(usize, usize)> = None;
     for a_pos in 0..m {
         let ba = boxes[a_pos];
@@ -244,76 +274,4 @@ pub fn rings_edges_intersect_sweep(a: &[Point2D], b: &[Point2D]) -> bool {
         }
     }
     false
-}
-
-/// Exact lexicographically earliest `(i, j)` (`1 <= i`, `j >= i + min_sep`, `j < n - 1`) with
-/// `surf.dist_m(pts[i], pts[j]) < cut_m(i)`, using X-sorted vertex sweep bounded by `max_cut_m`.
-pub fn find_first_neck_pinch(
-    surf: &HydroSurface<'_>,
-    pts: &[Point2D],
-    widths: &[f64],
-    cutoff_scale: f64,
-    min_sep: usize,
-    tail_excl_m: f64,
-) -> Option<(usize, usize)> {
-    let n = pts.len();
-    if n < min_sep + 3 {
-        return None;
-    }
-    let max_cut_m = 1450.0_f64;
-    let mut max_abs_lat = 0.0_f64;
-    for p in &pts[1..(n - 1)] {
-        max_abs_lat = max_abs_lat.max(p[1].abs());
-    }
-    let m_lon_min = surf.m_per_deg_lon(max_abs_lat);
-    let m_lat = surf.m_per_deg_lat;
-    let max_dx_deg = max_cut_m / m_lon_min + 1e-6;
-    let max_dy_deg = max_cut_m / m_lat + 1e-6;
-
-    let mut cum_s = vec![0.0_f64; n];
-    for i in 1..n {
-        cum_s[i] = cum_s[i - 1] + surf.dist_m(pts[i - 1], pts[i]);
-    }
-    let total_s = cum_s[n - 1];
-    let mut cut_by_i = vec![0.0_f64; n];
-    for i in 1..(n - 1) {
-        let ds_loc = surf.dist_m(pts[i - 1], pts[i + 1]) * 0.5;
-        let base_cut = (widths[i] * cutoff_scale).max(ds_loc * 2.1);
-        cut_by_i[i] = base_cut.clamp(460.0, max_cut_m);
-    }
-
-    let mut order: Vec<usize> = (1..(n - 1)).collect();
-    order.sort_unstable_by(|&u, &v| pts[u][0].total_cmp(&pts[v][0]));
-
-    let mut best: Option<(usize, usize)> = None;
-    let m = order.len();
-    for a_pos in 0..m {
-        let u = order[a_pos];
-        let ux = pts[u][0];
-        let uy = pts[u][1];
-        for &v in &order[(a_pos + 1)..m] {
-            if pts[v][0] - ux > max_dx_deg {
-                break;
-            }
-            if (pts[v][1] - uy).abs() > max_dy_deg {
-                continue;
-            }
-            let (i, j) = if u < v { (u, v) } else { (v, u) };
-            if j < i + min_sep || (tail_excl_m > 0.0 && total_s - cum_s[j] < tail_excl_m) {
-                continue;
-            }
-            if let Some((bi, bj)) = best {
-                if (i, j) >= (bi, bj) {
-                    continue;
-                }
-            }
-            let neck_d = surf.dist_m(pts[i], pts[j]);
-            let loop_arc = cum_s[j] - cum_s[i];
-            // Only pinch off genuine mature horseshoe loops (`arc / neck >= 2.55`), never shallow bends!
-            if neck_d < cut_by_i[i] && loop_arc >= (neck_d * 2.55).max(1450.0) {
-                best = Some((i, j));
-            }
-        }
-    }
-    best
 }

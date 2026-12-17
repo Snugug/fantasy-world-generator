@@ -69,22 +69,6 @@ js_string_enum! {
     }
 }
 
-/// `RAW_TRADE_GOODS`.
-pub const RAW_TRADE_GOODS: &[TradeGood] = &[
-    TradeGood::Grain,
-    TradeGood::Fish,
-    TradeGood::Livestock,
-    TradeGood::Dairy,
-    TradeGood::Fruit,
-    TradeGood::Salt,
-    TradeGood::Timber,
-    TradeGood::Stone,
-    TradeGood::Ore,
-    TradeGood::Gems,
-    TradeGood::Wool,
-    TradeGood::Spices,
-];
-
 /// `MANUFACTURED_TRADE_GOODS`.
 pub const MANUFACTURED_TRADE_GOODS: &[TradeGood] = &[
     TradeGood::Textiles,

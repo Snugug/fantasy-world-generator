@@ -6,7 +6,6 @@ use super::street_segment_index::scale_size_meters;
 use crate::core::InstitutionScale;
 use crate::gen::city::geom_helpers::{rotate_translate, Pt};
 use crate::gen::city::station_layout::on_station_footprint;
-use fmg_js::math;
 use std::f64::consts::PI;
 
 struct ShoreBerth {
@@ -52,7 +51,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                 let tx0 = -wf.water_normal[1];
                 let ty0 = wf.water_normal[0];
                 let ang0 = orient(wf.tangent_angle_rad, wf.water_normal[0], wf.water_normal[1]);
-                let step = fmg_js::min(60.0, fmg_js::max(22.0, s * 1.1));
+                let step = f64::min(60.0, f64::max(22.0, s * 1.1));
                 let offsets = [0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0, 3.0, -3.0];
                 for k in offsets {
                     let off = k * step;
@@ -71,7 +70,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                     ai += 1;
                     let dx = b[0] - a[0];
                     let dy = b[1] - a[1];
-                    let seg_l = math::hypot2(dx, dy);
+                    let seg_l = crate::math::len2(dx, dy);
                     if seg_l < 8.0 {
                         continue;
                     }
@@ -81,8 +80,8 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
                         nx = -nx;
                         ny = -ny;
                     }
-                    let seg_ang = orient(math::atan2(-nx, ny), nx, ny);
-                    let steps = fmg_js::max(1.0, fmg_js::min(6.0, (seg_l / 35.0).ceil()));
+                    let seg_ang = orient(f64::atan2(-nx, ny), nx, ny);
+                    let steps = f64::max(1.0, f64::min(6.0, (seg_l / 35.0).ceil()));
                     let mut k = 0.0;
                     while k <= steps {
                         let t = k / steps;
@@ -140,9 +139,9 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
             }
         } else if !ctx.shoreline_points.is_empty() {
             let sp = ctx.shoreline_points[i % ctx.shoreline_points.len()];
-            let wx = math::cos(ctx.water_bearing_rad.unwrap_or_else(|| math::atan2(sp[1] - center[1], sp[0] - center[0])));
-            let wy = math::sin(ctx.water_bearing_rad.unwrap_or_else(|| math::atan2(sp[1] - center[1], sp[0] - center[0])));
-            let cand_ang = math::atan2(-wx, wy);
+            let wx = f64::cos(ctx.water_bearing_rad.unwrap_or_else(|| f64::atan2(sp[1] - center[1], sp[0] - center[0])));
+            let wy = f64::sin(ctx.water_bearing_rad.unwrap_or_else(|| f64::atan2(sp[1] - center[1], sp[0] - center[0])));
+            let cand_ang = f64::atan2(-wx, wy);
             if self.clear_of_streets(it.item.kind, it.item.scale, sp[0], sp[1], cand_ang, it.lm_style, it.lm_spec) {
                 it.pos = Some(sp);
                 it.angle = cand_ang;

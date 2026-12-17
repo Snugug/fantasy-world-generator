@@ -3,7 +3,6 @@
 use super::build_city_site_context_args::SiteBuild;
 use super::get_world_water_index::{HarborWaterfront, LocalRiverRun};
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::math;
 
 impl SiteBuild<'_> {
     pub(crate) fn resolve_same_bank_river_wharf(&mut self) {
@@ -29,7 +28,7 @@ impl SiteBuild<'_> {
                     if l2 < 4.0 {
                         continue;
                     }
-                    let u = fmg_js::max(0.0, fmg_js::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
+                    let u = f64::max(0.0, f64::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
                     let px = a[0] + u * dx;
                     let py = a[1] + u * dy;
                     let d_sq = (px - cx0) * (px - cx0) + (py - cy0) * (py - cy0);
@@ -62,7 +61,7 @@ impl SiteBuild<'_> {
                 ],
                 anchor_point: bank_pt,
                 water_normal: [water_nx, water_ny],
-                tangent_angle_rad: math::atan2(-water_nx, water_ny),
+                tangent_angle_rad: f64::atan2(-water_nx, water_ny),
             });
             return;
         }
@@ -85,7 +84,7 @@ impl SiteBuild<'_> {
                 if l2 < 1e-4 {
                     continue;
                 }
-                let u = fmg_js::max(0.0, fmg_js::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
+                let u = f64::max(0.0, f64::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
                 let px = a[0] + u * dx;
                 let py = a[1] + u * dy;
                 let d_sq = (px - cx0) * (px - cx0) + (py - cy0) * (py - cy0);
@@ -115,7 +114,7 @@ impl SiteBuild<'_> {
                 ],
                 anchor_point: [bank_x, bank_y],
                 water_normal: [water_nx, water_ny],
-                tangent_angle_rad: math::atan2(-water_nx, water_ny),
+                tangent_angle_rad: f64::atan2(-water_nx, water_ny),
             });
         }
     }

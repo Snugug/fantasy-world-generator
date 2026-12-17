@@ -2,8 +2,8 @@
 
 use super::is_style_biomically_plausible::{count_adjacent_ocean_cells, DEG_TO_RAD};
 use crate::core::{Biome, MeshGraph, WorldState, BIOMES};
-use crate::gen::det_geo::haversine_meters;
-use fmg_js::{max, min};
+use crate::core::geo::haversine_meters;
+
 
 /// `scoreCellHabitability`.
 pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
@@ -27,24 +27,24 @@ pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
     } else if temp > 28.0 && temp <= 30.0 {
         0.9 + ((30.0 - temp) / 2.0) * 0.1
     } else if temp < -10.0 {
-        max(0.05, 0.68 * (1.0 - (-10.0 - temp) / 16.0))
+        f64::max(0.05, 0.68 * (1.0 - (-10.0 - temp) / 16.0))
     } else {
-        max(0.08, 0.9 * (1.0 - (temp - 30.0) / 14.0))
+        f64::max(0.08, 0.9 * (1.0 - (temp - 30.0) / 14.0))
     };
 
     let precip = cells.precip_mm[c] as f64;
-    let flux = max(0.0, cells.runoff_flux[c] as f64);
-    let alluvial_mm = if flux > 1.0 { min(600.0, flux.sqrt() * 70.0) } else { 0.0 };
+    let flux = f64::max(0.0, cells.runoff_flux[c] as f64);
+    let alluvial_mm = if flux > 1.0 { f64::min(600.0, flux.sqrt() * 70.0) } else { 0.0 };
     let effective_water_mm = precip + alluvial_mm;
     let water_score = if effective_water_mm >= 350.0 && effective_water_mm <= 1800.0 {
         0.95 + ((effective_water_mm - 350.0) / 1450.0) * 0.1
     } else if effective_water_mm < 350.0 {
-        max(0.08, (effective_water_mm / 350.0) * 0.95)
+        f64::max(0.08, (effective_water_mm / 350.0) * 0.95)
     } else {
-        max(0.75, 1.05 - ((effective_water_mm - 1800.0) / 2600.0) * 0.3)
+        f64::max(0.75, 1.05 - ((effective_water_mm - 1800.0) / 2600.0) * 0.3)
     };
 
-    let mut elev_score = if elev < 750.0 { 1.0 } else { max(0.15, 1.0 - (elev - 750.0) / 2300.0) };
+    let mut elev_score = if elev < 750.0 { 1.0 } else { f64::max(0.15, 1.0 - (elev - 750.0) / 2300.0) };
     if elev >= 500.0 {
         let s = mesh.cell_neighbor_offsets[c] as usize;
         let e = mesh.cell_neighbor_offsets[c + 1] as usize;
@@ -65,7 +65,7 @@ pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
             if nb_dry < min_nb_elev {
                 min_nb_elev = nb_dry;
             }
-            max_relief = max(max_relief, (elev - max(0.0, nb_elev)).abs());
+            max_relief = f64::max(max_relief, (elev - f64::max(0.0, nb_elev)).abs());
         }
         let max_drop = elev - (if min_nb_elev.is_finite() { min_nb_elev } else { 0.0 });
         if higher_count == 0 && max_drop >= 60.0 {
@@ -99,7 +99,7 @@ pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
         arable_bonus = if flux >= 10.0 && elev < 750.0 { 0.12 } else { 0.0 };
     }
 
-    let river_bonus = min(0.42, flux / 30.0);
+    let river_bonus = f64::min(0.42, flux / 30.0);
     let ocean_neighbors = count_adjacent_ocean_cells(state, c);
     let harbor_bonus = if ocean_neighbors == 1 || ocean_neighbors == 2 {
         0.36
@@ -110,7 +110,7 @@ pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
     };
     let estuary_bonus = if ocean_neighbors > 0 && flux >= 9.0 { 0.24 } else { 0.0 };
     let inland_confluence_bonus =
-        if ocean_neighbors == 0 && flux >= 9.0 { min(0.26, 0.08 + flux.sqrt() * 0.032) } else { 0.0 };
+        if ocean_neighbors == 0 && flux >= 9.0 { f64::min(0.26, 0.08 + flux.sqrt() * 0.032) } else { 0.0 };
 
     temp_score * water_score * elev_score * biome_factor
         + arable_bonus

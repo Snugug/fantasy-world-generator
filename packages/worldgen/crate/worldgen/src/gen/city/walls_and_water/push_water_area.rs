@@ -13,7 +13,6 @@ use crate::core::{
 };
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, ensure_winding, rect_poly, regular_poly, rotate_translate, Pt};
 use crate::gen::city::style_profiles::WaterworksFlavor;
-use fmg_js::math;
 
 impl WallsAndWaterIsNearRoadOrRailCorridor<'_, '_> {
     /// `pushWaterArea(kind, ringPts, minZoom, holePts?)`.
@@ -81,9 +80,9 @@ pub fn walls_and_water_push_water_area(
         let tx = -ny;
         let ty = nx;
         let quay_len = if is_ocean {
-            fmg_js::min(440.0, fmg_js::max(150.0, base_radius_m * 0.36))
+            f64::min(440.0, f64::max(150.0, base_radius_m * 0.36))
         } else {
-            fmg_js::min(160.0, fmg_js::max(65.0, base_radius_m * 0.18))
+            f64::min(160.0, f64::max(65.0, base_radius_m * 0.18))
         };
         let quay_w = if is_ocean { 22.0 } else { 11.0 };
         let blocks_river_mouth =
@@ -101,7 +100,7 @@ pub fn walls_and_water_push_water_area(
                 if blocks_river_mouth(a[0], a[1], 12.0) || !ctx.is_on_allowed_bank(a[0], a[1]) {
                     return false;
                 }
-                let steps = ((math::hypot2(b[0] - a[0], b[1] - a[1]) / 18.0).ceil() as usize).clamp(1, 24);
+                let steps = ((crate::math::len2(b[0] - a[0], b[1] - a[1]) / 18.0).ceil() as usize).clamp(1, 24);
                 for s in 0..=steps {
                     let t = s as f64 / steps as f64;
                     if part.is_near_road_or_rail_corridor(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 4.0) {
@@ -146,7 +145,7 @@ pub fn walls_and_water_push_water_area(
                 _ => 105.0,
             }
         } else {
-            fmg_js::min(26.0, fmg_js::max(12.0, river_half_w * 0.55))
+            f64::min(26.0, f64::max(12.0, river_half_w * 0.55))
         };
         let pier_w = if is_ocean { 11.0 } else { 7.0 };
         for i in 0..pier_count {
@@ -171,7 +170,7 @@ pub fn walls_and_water_push_water_area(
             }
         }
         if is_ocean && scale_band != SettlementScaleBand::Village {
-            let bw_len = fmg_js::max(90.0, pier_len * 1.45);
+            let bw_len = f64::max(90.0, pier_len * 1.45);
             for side in [-0.52, 0.52] {
                 let bw_root_x = anchor_point[0] + tx * (side * quay_len * 1.12);
                 let bw_root_y = anchor_point[1] + ty * (side * quay_len * 1.12);
@@ -237,13 +236,13 @@ pub fn walls_and_water_push_water_area(
     // Southeast Asian rectilinear hydraulic Baray reservoir
     if style == ArchitecturalStyle::SoutheastAsian && scale_band != SettlementScaleBand::Village {
         let baray_dist = base_radius_m * 0.58;
-        let bx = cx + math::cos(primary_axis_rad) * baray_dist;
-        let by = cy + math::sin(primary_axis_rad) * baray_dist;
+        let bx = cx + f64::cos(primary_axis_rad) * baray_dist;
+        let by = cy + f64::sin(primary_axis_rad) * baray_dist;
         if ctx.is_dry(bx, by, 40.0) {
             let baray_poly = ensure_closed_unique_ring(
                 &rect_poly(
-                    fmg_js::min(240.0, base_radius_m * 0.42),
-                    fmg_js::min(120.0, base_radius_m * 0.22),
+                    f64::min(240.0, base_radius_m * 0.42),
+                    f64::min(120.0, base_radius_m * 0.22),
                     primary_axis_rad,
                     bx,
                     by,
@@ -259,8 +258,8 @@ pub fn walls_and_water_push_water_area(
     if style == ArchitecturalStyle::SouthAsian
         && (scale_band != SettlementScaleBand::Village || water_features.contains(&ManmadeWaterFeature::Reservoir))
     {
-        let sx = cx + math::cos(primary_axis_rad + 0.9) * base_radius_m * 0.34;
-        let sy = cy + math::sin(primary_axis_rad + 0.9) * base_radius_m * 0.34;
+        let sx = cx + f64::cos(primary_axis_rad + 0.9) * base_radius_m * 0.34;
+        let sy = cy + f64::sin(primary_axis_rad + 0.9) * base_radius_m * 0.34;
         if ctx.is_dry(sx, sy, 20.0) {
             let sw = ensure_closed_unique_ring(&rect_poly(38.0, 28.0, primary_axis_rad, sx, sy), 15.0);
             if let Some(sw) = sw {
@@ -273,12 +272,12 @@ pub fn walls_and_water_push_water_area(
         || style == ArchitecturalStyle::LivingFlora
         || (style == ArchitecturalStyle::HillsideBurrow && profile.waterworks_flavor == WaterworksFlavor::Millpond)
     {
-        let ax = cx + math::cos(primary_axis_rad + 1.4) * base_radius_m * 0.38;
-        let ay = cy + math::sin(primary_axis_rad + 1.4) * base_radius_m * 0.38;
+        let ax = cx + f64::cos(primary_axis_rad + 1.4) * base_radius_m * 0.38;
+        let ay = cy + f64::sin(primary_axis_rad + 1.4) * base_radius_m * 0.38;
         if ctx.is_dry(ax, ay, 24.0) {
             part.push_water_area(
                 CityWaterKind::Pond,
-                &regular_poly(14.0, fmg_js::max(18.0, base_radius_m * 0.06), 0.0, ax, ay),
+                &regular_poly(14.0, f64::max(18.0, base_radius_m * 0.06), 0.0, ax, ay),
                 11,
                 None,
             );

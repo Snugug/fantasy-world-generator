@@ -35,33 +35,6 @@ export function getWorldWaterfallEscarpments(
   return list;
 }
 
-/** Filters world waterfall escarpments whose bounding box overlaps a tile's geographic extent. */
-export function collectTileWaterfallEscarpments(
-  state: WorldState,
-  minLon: number,
-  maxLon: number,
-  minLat: number,
-  maxLat: number,
-  ground?: GroundField,
-): WaterfallEscarpmentRecord[] {
-  const all = getWorldWaterfallEscarpments(state, ground);
-  if (all.length === 0) return [];
-  const hits: WaterfallEscarpmentRecord[] = [];
-  for (let i = 0; i < all.length; i++) {
-    const rec = all[i]!;
-    if (
-      rec.active &&
-      rec.maxLon >= minLon &&
-      rec.minLon <= maxLon &&
-      rec.maxLat >= minLat &&
-      rec.minLat <= maxLat
-    ) {
-      hits.push(rec);
-    }
-  }
-  return hits;
-}
-
 /**
  * Evaluates the deterministic $C^1$ continuous pure-incision downstream knickpoint gorge offset
  * (in meters, strictly `<= 0` everywhere) around nearby waterfalls at `(lon, lat)`.

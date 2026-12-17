@@ -3,8 +3,7 @@
 
 use super::route_clearance::compound_clear_m;
 use crate::core::{RuralSite, WorldState};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land::is_on_rendered_dry_land;
 use std::f64::consts::PI;
 
@@ -51,10 +50,10 @@ pub fn deflect_spur_around_rural_sites(
         let a = seg[0];
         let b = seg[1];
         let mid_lat = (a[1] + b[1]) * 0.5;
-        let m_lon = m_lat * det_cos(mid_lat * DEG_TO_RAD).max(0.15);
+        let m_lon = m_lat * f64::cos(mid_lat * DEG_TO_RAD).max(0.15);
         let abx = (b[0] - a[0]) * m_lon;
         let aby = (b[1] - a[1]) * m_lat;
-        let ab_len = abx.hypot(aby);
+        let ab_len = crate::math::len2(abx, aby);
         if ab_len < 40.0 {
             out.push(b);
             continue;
@@ -79,7 +78,7 @@ pub fn deflect_spur_around_rural_sites(
             let t = (proj / ab_len).clamp(0.0, 1.0);
             let dx = acx - abx * t;
             let dy = acy - aby * t;
-            let d = dx.hypot(dy);
+            let d = crate::math::len2(dx, dy);
             if d < excl_r {
                 hits.push((proj, si, excl_r));
             }

@@ -223,7 +223,7 @@ pub const STATION_BANK_CLEARANCE_M: f64 = 6.0;
 /// Width drawn for one station track (the sleeper length, 9 ft). S.
 pub const STATION_TRACK_DRAW_WIDTH_M: f64 = 2.7;
 
-pub use super::turnout_curve::{diverge_length, diverge_offset, diverge_pts, ladder_toes};
+pub use super::turnout_curve::{diverge_length, diverge_pts, ladder_toes};
 
 /// Most sidings drawn at one yard or depot (beyond this a yard would be a marshalling yard). E.
 pub const MAX_DRAWN_SIDINGS: usize = 12;

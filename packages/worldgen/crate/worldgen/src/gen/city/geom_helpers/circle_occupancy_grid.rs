@@ -1,7 +1,6 @@
 //! Port of packages/generator/src/city/geom-helpers/circle-occupancy-grid.ts.
 
 use super::clip_ring_to_square_box::{polygon_centroid, rotate_translate, Pt};
-use fmg_js::math;
 use rustc_hash::FxHashMap;
 
 pub fn u_shape_poly(w: f64, h: f64, wing_frac: f64, base_frac: f64, angle_rad: f64, cx: f64, cy: f64) -> Vec<Pt> {
@@ -79,10 +78,10 @@ pub fn gear_poly(teeth: f64, outer_r: f64, inner_r: f64, angle_rad: f64, cx: f64
         let a1 = a0 + step * 0.24;
         let a2 = a0 + step * 0.52;
         let a3 = a0 + step * 0.76;
-        pts.push([cx + math::cos(a0) * inner_r, cy + math::sin(a0) * inner_r]);
-        pts.push([cx + math::cos(a1) * outer_r, cy + math::sin(a1) * outer_r]);
-        pts.push([cx + math::cos(a2) * outer_r, cy + math::sin(a2) * outer_r]);
-        pts.push([cx + math::cos(a3) * inner_r, cy + math::sin(a3) * inner_r]);
+        pts.push([cx + f64::cos(a0) * inner_r, cy + f64::sin(a0) * inner_r]);
+        pts.push([cx + f64::cos(a1) * outer_r, cy + f64::sin(a1) * outer_r]);
+        pts.push([cx + f64::cos(a2) * outer_r, cy + f64::sin(a2) * outer_r]);
+        pts.push([cx + f64::cos(a3) * inner_r, cy + f64::sin(a3) * inner_r]);
         i += 1.0;
     }
     pts
@@ -102,15 +101,10 @@ pub fn dist_point_to_segment_sq(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by:
     if len_sq < 1e-8 {
         return (px - ax) * (px - ax) + (py - ay) * (py - ay);
     }
-    let t = fmg_js::max(0.0, fmg_js::min(1.0, ((px - ax) * dx + (py - ay) * dy) / len_sq));
+    let t = f64::max(0.0, f64::min(1.0, ((px - ax) * dx + (py - ay) * dy) / len_sq));
     let cx = ax + t * dx;
     let cy = ay + t * dy;
     (px - cx) * (px - cx) + (py - cy) * (py - cy)
-}
-
-#[inline]
-pub fn dist_point_to_segment(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
-    dist_point_to_segment_sq(px, py, ax, ay, bx, by).sqrt()
 }
 
 /// `segmentIntersection`'s result `{ t, u, x, y }`.
@@ -154,7 +148,7 @@ pub fn segment_intersection(
 pub fn polyline_length(pts: &[Pt]) -> f64 {
     let mut len = 0.0;
     for i in 1..pts.len() {
-        len += math::hypot2(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        len += crate::math::len2(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
     }
     len
 }
@@ -163,7 +157,7 @@ pub fn polyline_length(pts: &[Pt]) -> f64 {
 /// boolean over every candidate), so a plain hash map is exact here.
 #[inline]
 pub(crate) fn grid_key(gx: f64, gy: f64) -> i32 {
-    (fmg_js::to_int32(gx + 2048.0).wrapping_shl(13)) ^ fmg_js::to_int32(gy + 2048.0)
+    (((gx + 2048.0) as i64 as i32).wrapping_shl(13)) ^ ((gy + 2048.0) as i64 as i32)
 }
 
 #[derive(Clone, Copy, Debug)]

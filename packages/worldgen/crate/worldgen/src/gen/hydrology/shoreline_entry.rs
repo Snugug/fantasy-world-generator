@@ -174,7 +174,7 @@ pub fn align_river_endpoints(
                 let m_lon = surf.m_per_deg_lon(sp[1]);
                 let vx = (sp[0] - p_prev[0]) * m_lon;
                 let vy = (sp[1] - p_prev[1]) * surf.m_per_deg_lat;
-                let vl = vx.hypot(vy).max(1.0);
+                let vl = crate::math::len2(vx, vy).max(1.0);
                 let cos_n = ((vx * wn[0] + vy * wn[1]) / vl).clamp(-1.0, 1.0);
                 // Incidence angle with shoreline tangent is `asin(|cos_n|)`; grazing `< 35°` means `cos_n < sin(35°) = 0.574`.
                 if cos_n < 0.58 {
@@ -213,10 +213,10 @@ pub fn align_river_endpoints(
             let m_lon = surf.m_per_deg_lon(sp[1]);
             let dx = (sp[0] - p_ref[0]) * m_lon;
             let dy = (sp[1] - p_ref[1]) * surf.m_per_deg_lat;
-            let dl = dx.hypot(dy).max(1.0);
+            let dl = crate::math::len2(dx, dy).max(1.0);
             let bx = (dx / dl) * 0.35 + wn[0] * 0.65;
             let by = (dy / dl) * 0.35 + wn[1] * 0.65;
-            let bl = bx.hypot(by).max(1e-6);
+            let bl = crate::math::len2(bx, by).max(1e-6);
             let (ex, ey) = (bx / bl, by / bl);
 
             let mut ext_ok = None;

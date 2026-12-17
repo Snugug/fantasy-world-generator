@@ -1,12 +1,10 @@
 //! Port of packages/generator/src/spline.ts.
 
-use fmg_js::math::hypot2;
-
 pub type Point2D = [f64; 2];
 
 fn knot_step(a: Point2D, b: Point2D) -> f64 {
-    let d = hypot2(b[0] - a[0], b[1] - a[1]);
-    fmg_js::max(1e-4, d.sqrt())
+    let d = crate::math::len2(b[0] - a[0], b[1] - a[1]);
+    f64::max(1e-4, d.sqrt())
 }
 
 pub(crate) fn eval_barry_goldman(p0: Point2D, p1: Point2D, p2: Point2D, p3: Point2D, u: f64) -> Point2D {
@@ -50,7 +48,7 @@ pub fn sample_centripetal_catmull_rom_spans(points: &[Point2D], subdivisions_per
     if n < 2 {
         return Vec::new();
     }
-    let subs = fmg_js::max(1.0, fmg_js::round(subdivisions_per_segment));
+    let subs = f64::max(1.0, subdivisions_per_segment.round());
 
     let p_start: Point2D = [2.0 * points[0][0] - points[1][0], 2.0 * points[0][1] - points[1][1]];
     let p_end: Point2D = [2.0 * points[n - 1][0] - points[n - 2][0], 2.0 * points[n - 1][1] - points[n - 2][1]];
@@ -82,7 +80,7 @@ pub fn sample_centripetal_catmull_rom(points: &[Point2D], subdivisions_per_segme
     if points.len() == 1 {
         return vec![[points[0][0], points[0][1]]];
     }
-    let subs = fmg_js::max(1.0, fmg_js::round(subdivisions_per_segment));
+    let subs = f64::max(1.0, subdivisions_per_segment.round());
 
     if !closed {
         let spans = sample_centripetal_catmull_rom_spans(points, subs);
@@ -96,7 +94,7 @@ pub fn sample_centripetal_catmull_rom(points: &[Point2D], subdivisions_per_segme
     let mut m = points.len();
     let first = points[0];
     let last = points[m - 1];
-    if m >= 2 && hypot2(first[0] - last[0], first[1] - last[1]) <= 1e-9 {
+    if m >= 2 && crate::math::len2(first[0] - last[0], first[1] - last[1]) <= 1e-9 {
         m -= 1;
     }
     if m < 3 {
@@ -148,33 +146,3 @@ pub fn chaikin_smooth_open(points: &[Point2D], passes: u32) -> Vec<Point2D> {
     cur
 }
 
-pub fn chaikin_smooth_closed(points: &[Point2D], passes: u32) -> Vec<Point2D> {
-    if points.is_empty() {
-        return Vec::new();
-    }
-    let mut m = points.len();
-    if m >= 2 && hypot2(points[0][0] - points[m - 1][0], points[0][1] - points[m - 1][1]) <= 1e-9 {
-        m -= 1;
-    }
-    if m < 3 || passes == 0 {
-        let mut copy: Vec<Point2D> = points[..m].to_vec();
-        if !copy.is_empty() {
-            copy.push(copy[0]);
-        }
-        return copy;
-    }
-    let mut cur: Vec<Point2D> = points[..m].to_vec();
-    for _ in 0..passes {
-        let len = cur.len();
-        let mut next: Vec<Point2D> = Vec::with_capacity(len * 2);
-        for i in 0..len {
-            let p0 = cur[i];
-            let p1 = cur[(i + 1) % len];
-            next.push([0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]]);
-            next.push([0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]]);
-        }
-        cur = next;
-    }
-    cur.push(cur[0]);
-    cur
-}

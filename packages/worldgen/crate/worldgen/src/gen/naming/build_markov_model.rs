@@ -5,8 +5,6 @@
 //! built-in corpus is ASCII).
 
 use crate::core::PolityRegime;
-use fmg_js::num::is_js_whitespace;
-use fmg_js::unicode::is_letter;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -97,6 +95,27 @@ thread_local! {
     static MODEL_CACHE: RefCell<FxHashMap<String, Rc<MarkovModel>>> = RefCell::new(FxHashMap::default());
 }
 
+thread_local! {
+    /// The cache-key buffer, rebuilt in place by every lookup, so a cache hit allocates nothing.
+    static KEY_BUF: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// The cached model of `raw_words`, or the key to cache a new one under (the words joined by
+/// `\u{1}`).
+fn cached_model(raw_words: &[String]) -> Result<Rc<MarkovModel>, String> {
+    KEY_BUF.with(|k| {
+        let mut key = k.borrow_mut();
+        key.clear();
+        for (i, w) in raw_words.iter().enumerate() {
+            if i > 0 {
+                key.push('\u{1}');
+            }
+            key.push_str(w);
+        }
+        MODEL_CACHE.with(|c| c.borrow().get(key.as_str()).cloned()).ok_or_else(|| key.clone())
+    })
+}
+
 /// `isVowel`.
 #[inline]
 pub fn is_vowel(ch: char) -> bool {
@@ -118,7 +137,7 @@ pub fn contains_vowel_chars(chars: &[char]) -> bool {
 /// `s.trim()` with JS's whitespace set.
 #[inline]
 pub fn js_trim(s: &str) -> &str {
-    s.trim_matches(is_js_whitespace)
+    s.trim()
 }
 
 /// `normalizeCorpusWords`.
@@ -127,7 +146,7 @@ fn normalize_corpus_words(words: &[String]) -> Vec<Vec<char>> {
     for raw in words {
         let lower = js_trim(raw).to_lowercase();
         // .replace(/[^\p{L}-]/gu, '')
-        let letters: Vec<char> = lower.chars().filter(|&c| c == '-' || is_letter(c)).collect();
+        let letters: Vec<char> = lower.chars().filter(|&c| c == '-' || c.is_alphabetic()).collect();
         // .replace(/-{2,}/g, '-')
         let mut collapsed: Vec<char> = Vec::with_capacity(letters.len());
         for c in letters {
@@ -163,16 +182,10 @@ fn push_transition<K: std::hash::Hash + Eq>(map: &mut FxHashMap<K, Vec<char>>, k
 
 /// `buildMarkovModel`.
 pub fn build_markov_model(raw_words: &[String]) -> Rc<MarkovModel> {
-    let mut cache_key = String::new();
-    for (i, w) in raw_words.iter().enumerate() {
-        if i > 0 {
-            cache_key.push('\u{1}');
-        }
-        cache_key.push_str(w);
-    }
-    if let Some(m) = MODEL_CACHE.with(|c| c.borrow().get(&cache_key).cloned()) {
-        return m;
-    }
+    let cache_key = match cached_model(raw_words) {
+        Ok(m) => return m,
+        Err(key) => key,
+    };
     let words = normalize_corpus_words(raw_words);
 
     let mut order2: FxHashMap<(char, char), Vec<char>> = FxHashMap::default();
@@ -271,125 +284,4 @@ pub fn last_segment_has_vowel(chars: &[char]) -> bool {
         }
     }
     false
-}
-
-/// `VOWEL_START_RE.test(s)`.
-pub fn vowel_start(s: &str) -> bool {
-    s.chars().next().is_some_and(is_vowel_char)
-}
-
-/// `\p{L}` (a Unicode letter). Approximated by `char::is_alphabetic` minus the combining diacritical
-/// marks (which are Alphabetic but not letters); exact for every character in the namebases.
-pub fn is_unicode_letter(c: char) -> bool {
-    c.is_alphabetic() && !('\u{0300}'..='\u{036F}').contains(&c)
-}
-
-/// `containsVowel` on a string.
-pub fn contains_vowel_str(s: &str) -> bool {
-    s.chars().any(is_vowel_char)
-}
-
-pub const MONOTHEISM_EPITHETS: &[&str] = &[
-    "The Eternal One",
-    "Maker of All",
-    "The Undivided Light",
-    "Sovereign of Heaven & Earth",
-    "The All-Seeing",
-    "First & Last",
-];
-
-pub const PANTHEISM_EPITHETS: &[&str] =
-    &["The World-Soul", "Spirit of All Things", "The Living Cosmos", "Breath of Nature", "The Boundless Whole"];
-
-/// `{ sphere, epithet }`.
-#[derive(Clone, Copy, Debug)]
-pub struct SphereEpithet {
-    pub sphere: &'static str,
-    pub epithet: &'static str,
-}
-
-pub const DUALISM_PAIRS: &[[SphereEpithet; 2]] = &[
-    [
-        SphereEpithet { sphere: "Light & Order", epithet: "Lord of the Dawn" },
-        SphereEpithet { sphere: "Dark & Chaos", epithet: "Keeper of the Abyss" },
-    ],
-    [
-        SphereEpithet { sphere: "Sky & Truth", epithet: "The Radiant Arbiter" },
-        SphereEpithet { sphere: "Earth & Mystery", epithet: "The Hidden Weaver" },
-    ],
-    [
-        SphereEpithet { sphere: "Creation & Flame", epithet: "The Flame-Bringer" },
-        SphereEpithet { sphere: "Decay & Ash", epithet: "The Ash-Reaper" },
-    ],
-    [
-        SphereEpithet { sphere: "Solar Law", epithet: "Warden of Day" },
-        SphereEpithet { sphere: "Lunar Tide", epithet: "Warden of Night" },
-    ],
-];
-
-pub const SUPREME_POLYTHEISM_EPITHETS: &[&str] = &[
-    "Sovereign of the Firmament",
-    "Crown of the Heavens",
-    "First Among the Gods",
-    "High Arbiter of Fate",
-    "Warden of the High Throne",
-];
-
-pub const SUPREME_POLYTHEISM_SPHERES: &[&str] =
-    &["Sky, Sovereignty & Fate", "Heavens & Cosmic Order", "Crown, Thunder & Destiny"];
-
-pub const PANTHEON_SPHERES: &[&str] = &[
-    "Seas & Storms",
-    "Harvest & Hearth",
-    "Forge & Earth",
-    "Sun & Law",
-    "Hunt & Wilds",
-    "Moon & Memory",
-    "Trade & Roads",
-    "Lore & Stars",
-];
-
-#[derive(Clone, Copy, Debug)]
-pub struct SphereTemplate {
-    pub names: &'static [&'static str],
-    pub epithets: &'static [&'static str],
-}
-
-/// `LESSER_DEITY_TEMPLATES[sphere]`.
-pub fn lesser_deity_template(sphere: &str) -> Option<SphereTemplate> {
-    Some(match sphere {
-        "Seas & Storms" => SphereTemplate {
-            names: &["The Salt Sovereign", "The Gale-Strider", "The Deep Mother", "The Tempest Stag"],
-            epithets: &["Lord of Tempest & Tide", "Watcher of the Shoals", "Mistress of the Monsoon"],
-        },
-        "Harvest & Hearth" => SphereTemplate {
-            names: &["The Golden Sheaf", "The Hearth-Keeper", "The Green Mother", "The Amber Sickle"],
-            epithets: &["Lady of Grain & Ember", "Patron of Granaries", "Keeper of the Warm Fire"],
-        },
-        "Forge & Earth" => SphereTemplate {
-            names: &["The Iron Anvil", "The Deep Smith", "The Stone Shaper", "The Copper Hammer"],
-            epithets: &["Master of Ore & Kiln", "Warden of the Mountain Roots", "Patron of Masons"],
-        },
-        "Sun & Law" => SphereTemplate {
-            names: &["The Radiant Scales", "The Dawn Arbiter", "The Brazen Spear", "The Sun-Judge"],
-            epithets: &["Herald of Noon & Oaths", "Keeper of Just Measure", "Light of the High Court"],
-        },
-        "Hunt & Wilds" => SphereTemplate {
-            names: &["The Silver Stag", "The Thorn Hound", "The Arrow-Swift", "The Forest Stalker"],
-            epithets: &["Tracker of the Deep Woods", "Lady of the Bough & Bow", "Warden of Untamed Beasts"],
-        },
-        "Moon & Memory" => SphereTemplate {
-            names: &["The Pale Crescent", "The Night Weaver", "The Silver Lantern", "The Dreaming Owl"],
-            epithets: &["Keeper of Forgotten Names", "Watcher of Sleep & Tides", "Mistress of Quiet Hours"],
-        },
-        "Trade & Roads" => SphereTemplate {
-            names: &["The Brass Compass", "The Wayfarer", "The Coin-Bearer", "The Crossroads Fox"],
-            epithets: &["Patron of Caravans & Ports", "Warden of Milestones", "Keeper of Fair Bargains"],
-        },
-        "Lore & Stars" => SphereTemplate {
-            names: &["The Starlit Owl", "The Astrolabe", "The Chronicler", "The Ink-Feather"],
-            epithets: &["Weaver of Constellations", "Keeper of Scrolls & Signs", "Guide of Scholars"],
-        },
-        _ => return None,
-    })
 }

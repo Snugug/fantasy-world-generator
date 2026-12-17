@@ -2,31 +2,8 @@
 
 use super::land_clearance_at::DEG_TO_RAD;
 use crate::core::River;
-use crate::gen::det_math::det_cos;
 use crate::gen::hydrology::ring_spatial::YStripRing;
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
-
-/// Even-odd point-in-ring test for a flat `[lon0, lat0, lon1, lat1, ...]` `Float32Array` ring.
-pub fn point_in_flat_ring(x: f64, y: f64, ring: &[f32]) -> bool {
-    let n = ring.len() / 2;
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let xi = ring[i * 2] as f64;
-        let yi = ring[i * 2 + 1] as f64;
-        let xj = ring[j * 2] as f64;
-        let yj = ring[j * 2 + 1] as f64;
-        if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
 
 struct IslandPolyRef {
     outer: YStripRing,
@@ -90,7 +67,7 @@ fn deflect_point_to_thalweg(
     m_per_deg_lat: f64,
     poly: &IslandPolyRef,
 ) -> Point2D {
-    let cos_lat = det_cos(pt[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = f64::cos(pt[1] * DEG_TO_RAD).max(0.15);
     let m_per_deg_lon = m_per_deg_lat * cos_lat;
     let tx = tangent[0] * m_per_deg_lon;
     let ty = tangent[1] * m_per_deg_lat;
@@ -135,8 +112,8 @@ fn deflect_point_to_thalweg(
             best_span = cur_best_len;
             let d = cur_best_mid as f64 * step_m * sgn;
             best_pt = Some([
-                fround(pt[0] + (nx * d) / m_per_deg_lon),
-                fround(pt[1] + (ny * d) / m_per_deg_lat),
+                ((pt[0] + (nx * d) / m_per_deg_lon) as f32 as f64),
+                ((pt[1] + (ny * d) / m_per_deg_lat) as f32 as f64),
             ]);
         }
     }
@@ -145,8 +122,8 @@ fn deflect_point_to_thalweg(
 
 /// Appends `[pt[0], pt[1]]` as f32 only if it differs from the current tail by `> 1e-6` deg.
 pub fn push_dedup_f32(out: &mut Vec<f32>, pt: Point2D) {
-    let fx = fround(pt[0]) as f32;
-    let fy = fround(pt[1]) as f32;
+    let fx = (pt[0] as f32 as f64) as f32;
+    let fy = (pt[1] as f32 as f64) as f32;
     if out.len() >= 2 {
         let lx = out[out.len() - 2];
         let ly = out[out.len() - 1];
@@ -216,8 +193,8 @@ pub fn append_river_span_thalweg(
                     continue;
                 }
                 let cand: Point2D = [
-                    fround(prev_pts[i - 1][0] * 0.25 + prev_pts[i][0] * 0.5 + prev_pts[i + 1][0] * 0.25),
-                    fround(prev_pts[i - 1][1] * 0.25 + prev_pts[i][1] * 0.5 + prev_pts[i + 1][1] * 0.25),
+                    ((prev_pts[i - 1][0] * 0.25 + prev_pts[i][0] * 0.5 + prev_pts[i + 1][0] * 0.25) as f32 as f64),
+                    ((prev_pts[i - 1][1] * 0.25 + prev_pts[i][1] * 0.5 + prev_pts[i + 1][1] * 0.25) as f32 as f64),
                 ];
                 if inside_any_island(cand[0], cand[1], &island_polys).is_none() {
                     span_pts[i] = cand;

@@ -5,18 +5,7 @@
 import type { RiverChannel, RiverWaterPolygon, TileCoord, WorldState } from '@fantasy-maps/core';
 import { getWasm, isWasmReady, type WasmWorldHandle } from './init-wasm.js';
 import { decodeJsb, encodeJsb } from './jsb.js';
-import {
-  decodeCompiledRiverLinesTile,
-  decodeCompiledRiverWaterTile,
-  decodeCompiledStaticVectorTile,
-  decodeCompiledTileBundle,
-  decodePreTriangulatedRivers,
-  type WasmLineGpuBuffers,
-  type WasmPreTriangulatedRiverPoly,
-  type WasmRiverWaterTileBuffers,
-  type WasmStaticVectorTileBuffers,
-  type WasmTileBundleBuffers,
-} from './river-triangulate-decode.js';
+import { decodeCompiledTileBundle, type WasmTileBundleBuffers } from './river-triangulate-decode.js';
 
 export interface DeferredRiverCounts {
   readonly riverChannels: number;
@@ -119,36 +108,6 @@ export function releaseWorld(state: WorldState): void {
   handles.delete(state);
   worldJsbBytes.delete(state);
   deferredHeavyWorlds.delete(state);
-}
-
-/** Rasterizes a `260×260` RGBA32F terrain field tile directly in WASM using `state`'s `WorldHandle`. */
-export function buildTerrainFieldTileWasm(state: WorldState, coord: TileCoord): Float32Array | null {
-  if (!isWasmReady()) return null;
-  return handleOf(state).build_terrain_field_tile(coord.z >>> 0, coord.x >>> 0, coord.y >>> 0);
-}
-
-/** Pre-triangulates all river water polygons in parallel in WASM using `state`'s `WorldHandle`. */
-export function preTriangulateRiversWasm(state: WorldState): WasmPreTriangulatedRiverPoly[] | null {
-  if (!isWasmReady()) return null;
-  return decodePreTriangulatedRivers(handleOf(state).pre_triangulate_rivers());
-}
-
-/** Compiles clipped river water & gravel-bar GPU buffers directly in Rust/Rayon (zero 10 MB JS transfer). */
-export function compileRiverWaterTileWasm(state: WorldState, coord: TileCoord): WasmRiverWaterTileBuffers | null {
-  if (!isWasmReady()) return null;
-  return decodeCompiledRiverWaterTile(handleOf(state).compile_river_water_tile(coord.z >>> 0, coord.x >>> 0, coord.y >>> 0));
-}
-
-/** Compiles clipped & extruded tapered river centerlines directly in Rust/Rayon. */
-export function compileRiverLinesTileWasm(state: WorldState, coord: TileCoord): WasmLineGpuBuffers | null {
-  if (!isWasmReady()) return null;
-  return decodeCompiledRiverLinesTile(handleOf(state).compile_river_lines_tile(coord.z >>> 0, coord.x >>> 0, coord.y >>> 0));
-}
-
-/** Compiles all 8 static polygon/line layers directly in Rust/Rayon (bypasses JS Voronoi & geojson-vt). */
-export function compileStaticVectorTileWasm(state: WorldState, coord: TileCoord): WasmStaticVectorTileBuffers | null {
-  if (!isWasmReady()) return null;
-  return decodeCompiledStaticVectorTile(handleOf(state).compile_static_vector_tile(coord.z >>> 0, coord.x >>> 0, coord.y >>> 0));
 }
 
 /** Compiles terrain field + 8 static vector layers + river water/bars + river lines in ONE WASM call. */

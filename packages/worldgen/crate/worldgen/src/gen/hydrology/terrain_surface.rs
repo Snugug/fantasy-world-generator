@@ -7,7 +7,7 @@ use crate::core::terrain_surface::ground_candidates_of::smooth_ground_elevation;
 use crate::core::WorldState;
 use crate::gen::spline::Point2D;
 use crate::gen::terrain_ground::{ground_elevation_at, ground_sampler, TerrainGround};
-use crate::gen::voronoi_geom::find_nearest_cell_in;
+use rayon::prelude::*;
 use std::ops::Deref;
 
 /// Shared metric & terrain query context for one world's hydrology pass.
@@ -70,10 +70,24 @@ impl<'a> HydroSurface<'a> {
         smooth_ground_elevation(self.state, &g.field, &g.table, c as u32, lon, lat)
     }
 
-    /// Hoisted chain sampler reusing `GroundCandidates` across consecutive vertices in the same cell.
+    /// Ground elevation at each of `pts`, sampled in parallel runs that each reuse the
+    /// `GroundCandidates` of consecutive vertices in the same cell.
     pub fn sample_elevs_chain(&self, pts: &[Point2D]) -> Vec<f64> {
-        let mut sampler = ground_sampler(self.tg, self.state);
-        pts.iter().map(|&p| sampler.sample(p[0], p[1])).collect()
+        let mut out = Vec::new();
+        self.sample_elevs_chain_into(pts, &mut out);
+        out
+    }
+
+    /// `sample_elevs_chain` written into `out` (its buffer reused).
+    pub fn sample_elevs_chain_into(&self, pts: &[Point2D], out: &mut Vec<f64>) {
+        out.clear();
+        out.resize(pts.len(), 0.0);
+        out.par_chunks_mut(128).zip(pts.par_chunks(128)).for_each(|(out, pts)| {
+            let mut sampler = ground_sampler(self.tg, self.state);
+            for (h, p) in out.iter_mut().zip(pts) {
+                *h = sampler.sample(p[0], p[1]);
+            }
+        });
     }
 
     #[inline]
@@ -115,16 +129,7 @@ impl<'a> HydroSurface<'a> {
 
     #[inline]
     pub fn nearest_cell(&self, lon: f64, lat: f64, hint: usize) -> usize {
-        let seed = if hint == 0 {
-            let gx = (((lon - self.grid_min_lon) * self.grid_inv_dx).floor() as isize)
-                .clamp(0, (self.grid_cols - 1) as isize) as usize;
-            let gy = (((lat - self.grid_min_lat) * self.grid_inv_dy).floor() as isize)
-                .clamp(0, (self.grid_rows - 1) as isize) as usize;
-            self.cell_grid[gy * self.grid_cols + gx] as usize
-        } else {
-            hint
-        };
-        find_nearest_cell_in(&self.spatial_grid, &self.state.mesh, lon, lat, seed as f64)
+        self.state.mesh.nearest_cell(lon, lat, hint)
     }
 
     /// Continuous depression-filled potential in meters with a tiny topological rank tie-breaker
@@ -148,16 +153,6 @@ impl<'a> HydroSurface<'a> {
             add(mesh.cell_neighbor_ids[i] as usize, &mut w_sum, &mut v_sum);
         }
         if w_sum > 0.0 { v_sum / w_sum } else { self.filled[c] }
-    }
-
-    /// Non-periodic multi-octave bank erodibility in `[0.35, 1.65]`.
-    #[inline]
-    pub fn erodibility_at(&self, lon: f64, lat: f64, scale_m: f64) -> f64 {
-        let inv = 1.0 / scale_m.max(800.0);
-        let x = lon * self.m_per_deg_lon(lat) * inv;
-        let y = lat * self.m_per_deg_lat * inv;
-        let n = self.erodibility_noise.fbm(x, y, 4);
-        (1.0 + n * 0.72).clamp(0.35, 1.65)
     }
 
     /// Non-periodic fBm alluvial terrace half-width multiplier in `[0.42, 2.05]`.

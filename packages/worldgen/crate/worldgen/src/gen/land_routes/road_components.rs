@@ -1,15 +1,14 @@
 //! Port of packages/generator/src/land-routes/road-components.ts.
 
 use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
-use crate::gen::det_math::det_log1p;
 use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::road_economy::RoadEconomyResult;
 use crate::gen::road_graph::{road_edge_key, segment_stays_dry_land, smooth_single_road_chain_coords, RoadEdgeKey, SettlementByCell};
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
 use fmg_js::jsb::Float32Array;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
+use std::collections::BTreeMap;
 
 pub const LAND_PILGRIMAGE_PLACEHOLDER: f64 = 0.25;
 
@@ -23,7 +22,7 @@ pub fn record_road_economy(state: &mut WorldState, result: &RoadEconomyResult) {
             continue;
         }
         let goods = result.goods.get(&s.id);
-        s.population = fmg_js::round(result.population.get(&s.id).copied().unwrap_or(s.population));
+        s.population = (result.population.get(&s.id).copied().unwrap_or(s.population)).round();
         s.economy.prosperity = result.prosperity.get(&s.id).copied().unwrap_or(s.economy.prosperity);
         match goods {
             Some(g) => {
@@ -46,8 +45,8 @@ pub fn scale_traffic(tonnes: f64, max_tonnes: f64) -> f64 {
     if !(max_tonnes > 0.0) {
         return 0.0;
     }
-    let v = det_log1p(fmg_js::max(0.0, tonnes)) / det_log1p(max_tonnes);
-    fmg_js::min(1.0, fmg_js::max(0.0, v))
+    let v = f64::ln_1p(f64::max(0.0, tonnes)) / f64::ln_1p(max_tonnes);
+    f64::min(1.0, f64::max(0.0, v))
 }
 
 /// `laneKey(mode, a, b)` as `(is sea, low, high)`.
@@ -59,7 +58,7 @@ fn lane_key(medium: RouteMedium, a: i32, b: i32) -> (bool, i32, i32) {
 pub fn busiest_lane_tonnes(result: &RoadEconomyResult) -> f64 {
     let mut max = 0.0;
     for t in result.lane_traffic.values() {
-        max = fmg_js::max(max, t.market + t.goods + t.state);
+        max = f64::max(max, t.market + t.goods + t.state);
     }
     max
 }
@@ -78,7 +77,7 @@ pub fn apply_water_lane_traffic(routes: &mut [Route], result: &RoadEconomyResult
 
 /// Settlement id → component id over land routes of unpaved-road or better (lookups only by the
 /// callers; returned in settlement id order as the TS Map is).
-pub fn road_components(state: &WorldState, routes: &[Route]) -> fmg_js::JsMap<u32, u32> {
+pub fn road_components(state: &WorldState, routes: &[Route]) -> BTreeMap<u32, u32> {
     let mut parent: FxHashMap<u32, u32> = FxHashMap::default();
     fn find(parent: &mut FxHashMap<u32, u32>, mut c: u32) -> u32 {
         let mut r = c;
@@ -109,10 +108,10 @@ pub fn road_components(state: &WorldState, routes: &[Route]) -> fmg_js::JsMap<u3
             }
         }
     }
-    let mut out = fmg_js::collections::js_map();
+    let mut out = BTreeMap::new();
     let mut label_of_root: FxHashMap<u32, u32> = FxHashMap::default();
     let mut sorted: Vec<&crate::core::Settlement> = state.settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut sorted, |a, b| a.id as f64 - b.id as f64);
+    sorted.sort_by_key(|a| a.id);
     for s in sorted {
         if !parent.contains_key(&s.cell_id) {
             continue;
@@ -161,11 +160,11 @@ pub fn build_road_chains<C: PartialEq>(
     let mut chain_by_edge: FxHashMap<RoadEdgeKey, Rc<RoadChain>> = FxHashMap::default();
     let mut visited: FxHashSet<RoadEdgeKey> = FxHashSet::default();
     let mut starts: Vec<usize> = topo_nodes.iter().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut starts, |a, b| a as f64 - b as f64);
+    starts.sort_unstable();
     for start_node in starts {
         let mut nbs: Vec<usize> =
             road_graph.node_neighbors.get(&start_node).map(|s| s.iter().copied().collect()).unwrap_or_default();
-        fmg_js::sort::v8_sort_copy(&mut nbs, |a, b| a as f64 - b as f64);
+        nbs.sort_unstable();
         for first_step in nbs {
             let fk = road_edge_key(start_node, first_step);
             if visited.contains(&fk) {
@@ -232,8 +231,8 @@ pub fn assemble_road_coords(
             let p_join = acc[acc.len() - 1];
             let p_next = c_pts[1];
             let c_join = sub_cells[idx];
-            let q1: Point2D = [fround(p_prev[0] * 0.35 + p_join[0] * 0.65), fround(p_prev[1] * 0.35 + p_join[1] * 0.65)];
-            let q2: Point2D = [fround(p_join[0] * 0.65 + p_next[0] * 0.35), fround(p_join[1] * 0.65 + p_next[1] * 0.35)];
+            let q1: Point2D = [((p_prev[0] * 0.35 + p_join[0] * 0.65) as f32 as f64), ((p_prev[1] * 0.35 + p_join[1] * 0.65) as f32 as f64)];
+            let q2: Point2D = [((p_join[0] * 0.65 + p_next[0] * 0.35) as f32 as f64), ((p_join[1] * 0.65 + p_next[1] * 0.35) as f32 as f64)];
             // A join where a third road meets (degree > 2) keeps its point so branching roads end on it.
             let junction = road_degree(c_join) > 2;
             if !junction

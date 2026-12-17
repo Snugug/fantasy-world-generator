@@ -1,57 +1,70 @@
-//! Port of packages/generator/src/rail/plan-relay.ts.
-//!
-//! Lines laid again where a better way opened once the network stood.
+//! Lines laid again where a better way opened once the network stood: where two lines meet at a
+//! station in a turn no train runs on through, one is cut back and a straight line laid on.
 
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
-use std::marker::PhantomData;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
-use crate::core::Settlement;
-use crate::gen::det_math::det_cos;
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_legs::dot;
+use crate::gen::rail::plan_calls::nearer_first;
 use crate::gen::rail::plan_route_line::{CrossingTangent, RouteLineOpts};
-use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::report::{RailLineKind, SkippedLine};
 use crate::gen::rail::rules::{COS_MAX_STATION, RAIL_PLAN_RULES};
 use crate::gen::rail::services_rules::THROUGH_RUNNING_MAX_TURN_DEG;
+use crate::math::dot;
 
-/// `planRelay`'s part: `{ reattached }`.
+/// The relay stage's state.
 #[derive(Default)]
-pub struct PlanRelay<'a> {
+pub struct PlanRelay {
     /// Branches laid again (by `LinePath::uid`, filled by planTidy): they keep the station they were laid to.
     pub reattached: FxHashSet<u32>,
-    _p: PhantomData<&'a ()>,
 }
 
-/// One of the straight ways tried.
+/// A sharp meeting at station `j`: line `line_p` ends there from `a_cell`; line `other` leaves it for `c_cell`.
+struct Meeting {
+    j: u32,
+    line_p: usize,
+    a_cell: u32,
+    other: usize,
+    c_cell: u32,
+}
+
+/// One of the straight ways tried: through `stops`, on from `before` through `start`.
 struct Try {
     start: u32,
     before: u32,
     stops: Vec<u32>,
 }
 
+/// Whether `full` runs over a cell twice.
+fn has_dup(full: &[u32]) -> bool {
+    let mut seen: FxHashSet<u32> = FxHashSet::default();
+    full.iter().any(|&c| !seen.insert(c))
+}
+
+/// The cells of `pieces` joined, from `first`.
+fn joined(first: u32, pieces: &[Vec<u32>]) -> Vec<u32> {
+    let mut full = vec![first];
+    for r in pieces {
+        full.extend_from_slice(&r[1..]);
+    }
+    full
+}
+
 impl<'a> Plan<'a> {
-    /// `graphWithout(skip, cutPath)`: the network with line `skip` replaced by `cut_path`.
-    fn graph_without(&self, skip: usize, cut_path: Option<&[u32]>) -> PlanarRailGraphState<'a> {
+    /// The network with line `skip` replaced by `cut_path`, with the station layouts as they stand.
+    fn graph_without(&self, skip: usize, cut_path: &[u32]) -> PlanarRailGraphState<'a> {
         let mut g = self.new_rail_graph();
         for r in self.args.existing_pinned_rail_routes {
             g.add_path(&r.cell_path);
         }
         for (k, l) in self.route_line.line_paths.iter().enumerate() {
-            let path: Option<&[u32]> = if k == skip { cut_path } else { Some(&l.path) };
-            let Some(path) = path else { continue };
-            if path.len() < 2 {
-                continue;
+            let path: &[u32] = if k == skip { cut_path } else { &l.path };
+            if path.len() >= 2 {
+                self.add_line_to(&mut g, path);
             }
-            for &c in path {
-                if self.world.settlement_cells.contains(&c) {
-                    g.mark_station(c);
-                }
-            }
-            g.add_path(path);
         }
         let now = &self.world.rail_graph;
         for (&cell, &axis) in &now.station_axis {
@@ -64,299 +77,273 @@ impl<'a> Plan<'a> {
         g
     }
 
-    fn stations_of_path(&self, path: &[u32]) -> Vec<u32> {
-        path.iter().copied().filter(|c| self.world.settlement_cells.contains(c)).collect()
-    }
-
-    /// `aheadOf(from, dir, skip)`: the nearest station straight ahead of `from` heading `dir`, other than `skip`.
+    /// The nearest station straight ahead of `from` heading `dir` (within `cone_cos`), other than `skip`.
     fn ahead_of(&self, land: i32, cone_cos: f64, from: u32, dir: [f64; 2], skip: &[u32]) -> Option<u32> {
         let sf = self.world.settlement_by_cell[&from];
-        let mut list: Vec<&'a Settlement> = self
-            .on_land_stations(land)
+        self.on_land_stations(land)
             .into_iter()
-            .filter(|t| {
+            .map(|t| (self.world.dist(sf, t), t))
+            .filter(|&(d, t)| {
                 !skip.contains(&t.cell_id)
                     && t.cell_id != from
-                    && self.world.dist(sf, t) < RAIL_PLAN_RULES.far_km * 1000.0
-                    && dot(dir, self.dir_of(from, t.cell_id)) >= cone_cos
+                    && d < RAIL_PLAN_RULES.far_km * 1000.0
+                    && dot(dir, self.world.dir_of(from, t.cell_id)) >= cone_cos
             })
-            .collect();
-        fmg_js::sort::sort_by(&mut list, |x, y| {
-            let d = self.world.dist(sf, x) - self.world.dist(sf, y);
-            if fmg_js::truthy(d) {
-                d
-            } else {
-                x.id as f64 - y.id as f64
-            }
-        });
-        list.first().map(|t| t.cell_id)
+            .min_by(nearer_first)
+            .map(|(_, t)| t.cell_id)
     }
 
-    /// `planRelay(...)`.
+    /// Straight through each sharp meeting at a station that is no interchange.
     pub fn plan_relay(&mut self) {
-        let rules = &RAIL_PLAN_RULES;
-        let state = self.args.state;
-        let mesh = &state.mesh;
-        // ---- Straight through a sharp meeting.
-        {
-            let mut ends_at: FxHashMap<u32, Vec<(usize, u32)>> = FxHashMap::default();
-            for li in 0..self.route_line.line_paths.len() {
-                let st = self.stations_of_path(&self.route_line.line_paths[li].path);
-                if st.len() < 2 {
-                    continue;
-                }
+        // By station cell, in cell order.
+        let mut ends_at: BTreeMap<u32, Vec<(usize, u32)>> = BTreeMap::new();
+        for li in 0..self.route_line.line_paths.len() {
+            let st = self.stations_of_path(&self.route_line.line_paths[li].path);
+            if st.len() >= 2 {
                 ends_at.entry(st[0]).or_default().push((li, st[1]));
                 ends_at.entry(st[st.len() - 1]).or_default().push((li, st[st.len() - 2]));
             }
-            let cone_cos = det_cos((rules.stop_short_cone_deg * PI) / 180.0);
-            let turn_cos = *COS_MAX_STATION;
-            let mut js: Vec<u32> = ends_at.keys().copied().collect();
-            fmg_js::sort::v8_sort_copy(&mut js, |x, y| x as f64 - y as f64);
-            for j in js {
-                let list = ends_at[&j].clone();
-                // A capital or other major place is where lines meet and passengers change: its legs stay.
-                if self.is_interchange_cell(j) {
-                    continue;
-                }
-                let mut done = false;
-                let mut p = 0;
-                while p < list.len() && !done {
-                    let mut q = 0;
-                    while q < list.len() && !done {
-                        let (pi, qi) = (p, q);
-                        q += 1;
-                        if pi == qi || list[pi].0 == list[qi].0 {
-                            continue;
-                        }
-                        let line_p = list[pi].0;
-                        if self.gaps.home_lines.contains(&self.route_line.line_paths[line_p].uid) {
-                            continue;
-                        }
-                        let a_cell = list[pi].1;
-                        let c_cell = list[qi].1;
-                        // A turn no train carries on through (over the through-running limit).
-                        if a_cell == c_cell
-                            || dot(self.dir_of(a_cell, j), self.dir_of(j, c_cell)) >= det_cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0)
-                        {
-                            continue;
-                        }
-                        // The leg A–J is the end of line p: taken up, line p ends at A, which it runs on through.
-                        let line_path = self.route_line.line_paths[line_p].path.clone();
-                        let st = self.stations_of_path(&line_path);
-                        if st.len() < 3 {
-                            continue;
-                        }
-                        let at_start = st[0] == j;
-                        let i_a = line_path.iter().position(|&c| c == a_cell).map_or(-1, |i| i as i64);
-                        let cut: Vec<u32> = if at_start {
-                            line_path[i_a.max(0) as usize..].to_vec()
-                        } else {
-                            line_path[..(i_a + 1) as usize].to_vec()
-                        };
-                        let before_a = if at_start { cut[1] } else { cut[cut.len() - 2] };
-                        let mut g = self.graph_without(line_p, Some(&cut));
-                        let land = self.world.land_comp[a_cell as usize];
-                        // Two straight ways.
-                        let mut tries: Vec<Try> = Vec::new();
-                        if dot(self.dir_of(a_cell, j), self.dir_of(j, c_cell)) < 0.0 {
-                            let beyond = self.ahead_of(land, cone_cos, c_cell, self.dir_of(a_cell, c_cell), &[j, a_cell]);
-                            if let Some(beyond) = beyond {
-                                tries.push(Try { start: a_cell, before: before_a, stops: vec![a_cell, c_cell, beyond] });
-                            }
-                            tries.push(Try { start: a_cell, before: before_a, stops: vec![a_cell, c_cell] });
-                        }
-                        {
-                            // Cutting line p back to A leaves A as a line end if the replacement starts at j instead of A.
-                            let a_ok_as_end = self.is_line_end(self.world.settlement_by_cell[&a_cell])
-                                || g.node_neighbors.get(&a_cell).map_or(0, |n| n.len()) >= 2;
-                            let lq = &self.route_line.line_paths[list[qi].0].path;
-                            let ij = lq.iter().position(|&c| c == j).map_or(-1, |i| i as i64);
-                            let before_j = lq[if ij == 0 { 1 } else { (ij - 1) as usize }];
-                            let t1 = if a_ok_as_end { self.ahead_of(land, cone_cos, j, self.dir_of(c_cell, j), &[a_cell, c_cell]) } else { None };
-                            if let Some(t1) = t1 {
-                                let t2 = self.ahead_of(land, cone_cos, t1, self.dir_of(j, t1), &[a_cell, c_cell, j]);
-                                if let Some(t2) = t2 {
-                                    tries.push(Try { start: j, before: before_j, stops: vec![j, t1, t2] });
-                                }
-                                tries.push(Try { start: j, before: before_j, stops: vec![j, t1] });
-                            }
-                        }
-                        for tr in tries {
-                            let (start, before) = (tr.start, tr.before);
-                            let mut stops = tr.stops.clone();
-                            let mut path: Option<Vec<u32>> = None;
-                            let mut last_why = "no straight run".to_string();
-                            let mut guard = 0;
-                            while guard < 8 && path.is_none() {
-                                guard += 1;
-                                let mut pieces: Vec<Vec<u32>> = Vec::new();
-                                let mut blocked: Option<u32> = None;
-                                let mut failed = false;
-                                let mut k = 0;
-                                while k + 1 < stops.len() && !failed && blocked.is_none() {
-                                    let Some(r) = self.raster_line(stops[k], stops[k + 1], 0) else {
-                                        failed = true;
-                                        break;
-                                    };
-                                    // A town the straight run passes through or beside becomes a call.
-                                    let mut i = 1;
-                                    while i + 1 < r.len() && blocked.is_none() {
-                                        let ri = r[i];
-                                        let all = &self.through_running.station_cells_all;
-                                        if self.world.settlement_cells.contains(&ri) && !all.contains(&ri) {
-                                            blocked = Some(ri);
-                                        }
-                                        let mut he = mesh.cell_neighbor_offsets[ri as usize];
-                                        while he < mesh.cell_neighbor_offsets[ri as usize + 1] && blocked.is_none() {
-                                            let nb = mesh.cell_neighbor_ids[he as usize];
-                                            if self.world.settlement_cells.contains(&nb) && !all.contains(&nb) && !stops.contains(&nb) {
-                                                blocked = Some(nb);
-                                            }
-                                            he += 1;
-                                        }
-                                        i += 1;
-                                    }
-                                    pieces.push(r);
-                                    k += 1;
-                                }
-                                if failed {
-                                    break;
-                                }
-                                if let Some(b) = blocked {
-                                    // Insert the town between the stops either side of it, by distance along A→end.
-                                    let last = stops[stops.len() - 1];
-                                    let along = |c: u32| dot(self.dir_of(start, c), self.dir_of(start, last)) * self.cell_meters(start, c);
-                                    let ab = along(b);
-                                    let at = stops.iter().enumerate().position(|(k, &x)| k > 0 && along(x) > ab);
-                                    let idx = at.unwrap_or(stops.len() - 1);
-                                    stops.insert(idx, b);
-                                    continue;
-                                }
-                                let mut full = vec![stops[0]];
-                                for r in &pieces {
-                                    full.extend_from_slice(&r[1..]);
-                                }
-                                if has_dup(&full) {
-                                    break;
-                                }
-                                let own: FxHashSet<u32> = FxHashSet::default();
-                                let mut why = String::new();
-                                // The line's calls are its stations (a town beside it is a call, not an obstacle).
-                                let added: Vec<u32> =
-                                    stops.iter().copied().filter(|c| !self.through_running.station_cells_all.contains(c)).collect();
-                                for &c in &added {
-                                    self.through_running.station_cells_all.insert(c);
-                                }
-                                for k in 0..pieces.len() {
-                                    if !why.is_empty() {
-                                        continue;
-                                    }
-                                    // (`pieceOk` only reads `own`: it stays empty, and `own0` with it.)
-                                    let own0 = own.clone();
-                                    let r = pieces[k].clone();
-                                    if self.piece_ok(&r, &own, land, &mut g) {
-                                        continue;
-                                    }
-                                    // The straight cells collide: the planner's own route for the piece, held to the same rules.
-                                    let a = self.world.settlement_by_cell[&stops[k]];
-                                    let b = self.world.settlement_by_cell[&stops[k + 1]];
-                                    // Reshaping lines already laid: the piece is new track of its own, not a junction.
-                                    self.legs.junctions_allowed = false;
-                                    let band = self.gap_corridor(a, b);
-                                    let mut alt = self.route_line(&[a, b], Some(band), &RouteLineOpts::default()).path;
-                                    if alt.is_none() {
-                                        alt = self.route_line(&[a, b], None, &RouteLineOpts::default()).path;
-                                    }
-                                    self.legs.junctions_allowed = true;
-                                    if let Some(alt) = alt {
-                                        if self.piece_ok(&alt, &own, land, &mut g) {
-                                            pieces[k] = alt;
-                                            continue;
-                                        }
-                                    }
-                                    self.piece_ok(&r, &own, land, &mut g);
-                                    why = format!("piece {}–{}: {}", a.name, b.name, self.piece_why(&r, &own0, land, &mut g));
-                                }
-                                if why.is_empty() {
-                                    full.truncate(1);
-                                    for r in &pieces {
-                                        full.extend_from_slice(&r[1..]);
-                                    }
-                                    if has_dup(&full) {
-                                        why = "runs over itself".to_string();
-                                    }
-                                }
-                                // Straight on from line p through A, and straight through every call and crossing.
-                                let st2 = self.stations_of_path(&full);
-                                let via = |c: u32| full.iter().position(|&x| x == c).unwrap();
-                                if why.is_empty() && dot(self.dir_of(before, start), self.dir_of(start, full[1])) < turn_cos {
-                                    why = format!("turns at {}", self.world.settlement_by_cell[&start].name);
-                                }
-                                let mut k = 1;
-                                while why.is_empty() && k + 1 < st2.len() {
-                                    let c = st2[k];
-                                    let vc = via(c);
-                                    if dot(self.dir_of(full[vc - 1], c), self.dir_of(c, full[vc + 1])) < turn_cos {
-                                        why = format!("turns at {}", self.world.settlement_by_cell[&c].name);
-                                    }
-                                    k += 1;
-                                }
-                                if why.is_empty() {
-                                    path = Some(full);
-                                } else {
-                                    for c in &added {
-                                        self.through_running.station_cells_all.remove(c);
-                                    }
-                                    last_why = why;
-                                    break;
-                                }
-                            }
-                            let Some(path) = path else {
-                                let names: Vec<&str> = stops.iter().map(|c| self.world.settlement_by_cell[c].name.as_str()).collect();
-                                self.report.report.skipped.push(SkippedLine {
-                                    target_id: self.world.settlement_by_cell[&c_cell].id,
-                                    why: format!("straight through {}: {}: {}", self.world.settlement_by_cell[&j].name, names.join("–"), last_why),
-                                    score: 0.0,
-                                });
-                                continue;
-                            };
-                            let st3 = self.stations_of_path(&path);
-                            if st3.len() >= 2 {
-                                let k = pair_key_of(self.world.settlement_by_cell[&st3[0]].id, self.world.settlement_by_cell[&st3[st3.len() - 1]].id);
-                                if self.args.crowding_lines.contains(&k) {
-                                    continue;
-                                }
-                            }
-                            self.route_line.line_paths[line_p].path = cut.clone();
-                            for &c in &path {
-                                if self.world.settlement_cells.contains(&c) {
-                                    self.through_running.station_cells_all.insert(c);
-                                }
-                            }
-                            self.push_line_path(path, RailLineKind::Main, false, land, None, None);
-                            // A station the line crosses: its tracks leave along the line, not the station's axis.
-                            for k in 1..st3.len().saturating_sub(1) {
-                                let c = st3[k];
-                                let d1 = self.dir_of(c, st3[k + 1]);
-                                let d0 = self.dir_of(c, st3[k - 1]);
-                                let e = self.route_line.crossing_tangent.entry(c).or_default();
-                                e.push(CrossingTangent { far: st3[k + 1], dir: d1 });
-                                e.push(CrossingTangent { far: st3[k - 1], dir: d0 });
-                            }
-                            done = true;
-                            break;
-                        }
-                    }
-                    p += 1;
-                }
+        }
+        for (&j, list) in &ends_at {
+            // A capital or other major place is where lines meet and passengers change: its legs stay.
+            if !self.is_interchange_cell(j) {
+                self.straighten_meetings_at(j, list);
             }
         }
         self.relay = PlanRelay::default();
     }
-}
 
-/// `new Set(full).size !== full.length`.
-fn has_dup(full: &[u32]) -> bool {
-    let mut seen: FxHashSet<u32> = FxHashSet::default();
-    full.iter().any(|&c| !seen.insert(c))
+    /// Tries each pair of line ends at `j` (line, station beside `j`) until one is straightened.
+    fn straighten_meetings_at(&mut self, j: u32, list: &[(usize, u32)]) {
+        for (p, &(line_p, a_cell)) in list.iter().enumerate() {
+            for (q, &(other, c_cell)) in list.iter().enumerate() {
+                if p != q && line_p != other && self.straighten_meeting(&Meeting { j, line_p, a_cell, other, c_cell }) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Where the meeting turns more than a train carries on through: line p cut back to A, and a
+    /// straight line laid on through A or J, if one keeps the rules.
+    fn straighten_meeting(&mut self, m: &Meeting) -> bool {
+        let (j, a_cell, c_cell) = (m.j, m.a_cell, m.c_cell);
+        if self.gaps.home_lines.contains(&self.route_line.line_paths[m.line_p].uid) {
+            return false;
+        }
+        // A turn no train carries on through (over the through-running limit).
+        if a_cell == c_cell || dot(self.world.dir_of(a_cell, j), self.world.dir_of(j, c_cell)) >= f64::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0) {
+            return false;
+        }
+        // The leg A–J is the end of line p: taken up, line p ends at A, which it runs on through.
+        let line_path = &self.route_line.line_paths[m.line_p].path;
+        let st = self.stations_of_path(line_path);
+        if st.len() < 3 {
+            return false;
+        }
+        let at_start = st[0] == j;
+        let i_a = line_path.iter().position(|&c| c == a_cell);
+        let cut: Vec<u32> = if at_start { line_path[i_a.unwrap_or(0)..].to_vec() } else { line_path[..i_a.map_or(0, |i| i + 1)].to_vec() };
+        let before_a = if at_start { cut[1] } else { cut[cut.len() - 2] };
+        let mut g = self.graph_without(m.line_p, &cut);
+        let land = self.world.land_comp[a_cell as usize];
+        let mut laid = None;
+        for tr in self.relay_tries(m, before_a, &g, land) {
+            let Some(path) = self.straight_way(m, &tr, &mut g, land) else { continue };
+            if self.ends_crowding(&path) {
+                continue;
+            }
+            laid = Some(path);
+            break;
+        }
+        self.spare_graph(g);
+        let Some(path) = laid else { return false };
+        self.lay_relay(m.line_p, cut, path, land);
+        true
+    }
+
+    /// The straight ways tried: on from A past C (and the station beyond), or on from J ahead.
+    fn relay_tries(&self, m: &Meeting, before_a: u32, g: &PlanarRailGraphState<'a>, land: i32) -> Vec<Try> {
+        let (j, a_cell, c_cell) = (m.j, m.a_cell, m.c_cell);
+        let cone_cos = f64::cos((RAIL_PLAN_RULES.stop_short_cone_deg * PI) / 180.0);
+        let mut tries: Vec<Try> = Vec::new();
+        if dot(self.world.dir_of(a_cell, j), self.world.dir_of(j, c_cell)) < 0.0 {
+            if let Some(beyond) = self.ahead_of(land, cone_cos, c_cell, self.world.dir_of(a_cell, c_cell), &[j, a_cell]) {
+                tries.push(Try { start: a_cell, before: before_a, stops: vec![a_cell, c_cell, beyond] });
+            }
+            tries.push(Try { start: a_cell, before: before_a, stops: vec![a_cell, c_cell] });
+        }
+        // Cutting line p back to A leaves A as a line end if the replacement starts at j instead of A.
+        let a_ok_as_end =
+            self.is_line_end(self.world.settlement_by_cell[&a_cell]) || g.node_neighbors.get(&a_cell).map_or(0, |n| n.len()) >= 2;
+        let lq = &self.route_line.line_paths[m.other].path;
+        let ij = lq.iter().position(|&c| c == j).expect("the other line runs through j");
+        let before_j = lq[if ij == 0 { 1 } else { ij - 1 }];
+        let t1 = if a_ok_as_end { self.ahead_of(land, cone_cos, j, self.world.dir_of(c_cell, j), &[a_cell, c_cell]) } else { None };
+        if let Some(t1) = t1 {
+            if let Some(t2) = self.ahead_of(land, cone_cos, t1, self.world.dir_of(j, t1), &[a_cell, c_cell, j]) {
+                tries.push(Try { start: j, before: before_j, stops: vec![j, t1, t2] });
+            }
+            tries.push(Try { start: j, before: before_j, stops: vec![j, t1] });
+        }
+        tries
+    }
+
+    /// The straight line of `tr`, a town it passes made a call, if it keeps the rules; else reported skipped.
+    fn straight_way(&mut self, m: &Meeting, tr: &Try, g: &mut PlanarRailGraphState<'a>, land: i32) -> Option<Vec<u32>> {
+        let mut stops = tr.stops.clone();
+        let mut last_why = "no straight run".to_string();
+        for _ in 0..8 {
+            let Some((pieces, blocked)) = self.raster_pieces(&stops) else { break };
+            if let Some(b) = blocked {
+                self.insert_call(&mut stops, tr.start, b);
+                continue;
+            }
+            match self.straight_run(tr, &stops, pieces, g, land) {
+                Ok(path) => return Some(path),
+                Err(why) => {
+                    last_why = why.unwrap_or(last_why);
+                    break;
+                }
+            }
+        }
+        let names: Vec<&str> = stops.iter().map(|c| self.world.settlement_by_cell[c].name.as_str()).collect();
+        let why = format!("straight through {}: {}: {}", self.world.settlement_by_cell[&m.j].name, names.join("–"), last_why);
+        self.report.skipped.push(SkippedLine { target_id: self.world.settlement_by_cell[&m.c_cell].id, why, score: 0.0 });
+        None
+    }
+
+    /// The straight cell lines between consecutive stops, up to the first that passes a town not
+    /// yet a station (returned with it); None where one is no chain of cells.
+    fn raster_pieces(&mut self, stops: &[u32]) -> Option<(Vec<Vec<u32>>, Option<u32>)> {
+        let mut pieces: Vec<Vec<u32>> = Vec::new();
+        for k in 0..stops.len().saturating_sub(1) {
+            let r = self.raster_line(stops[k], stops[k + 1])?;
+            let blocked = self.town_passed(&r, stops);
+            pieces.push(r);
+            if blocked.is_some() {
+                return Some((pieces, blocked));
+            }
+        }
+        Some((pieces, None))
+    }
+
+    /// The first town (not yet a station) the straight run `r` passes through or beside.
+    fn town_passed(&self, r: &[u32], stops: &[u32]) -> Option<u32> {
+        let mesh = &self.args.state.mesh;
+        let all = &self.through_running.station_cells_all;
+        let is_town = |c: &u32| self.world.settlement_cells.contains(c) && !all.contains(c);
+        for &ri in r.iter().take(r.len().saturating_sub(1)).skip(1) {
+            if is_town(&ri) {
+                return Some(ri);
+            }
+            let around = &mesh.cell_neighbor_ids[mesh.cell_neighbor_offsets[ri as usize] as usize..mesh.cell_neighbor_offsets[ri as usize + 1] as usize];
+            if let Some(&nb) = around.iter().find(|nb| is_town(nb) && !stops.contains(nb)) {
+                return Some(nb);
+            }
+        }
+        None
+    }
+
+    /// Inserts town `b` between the stops either side of it, by distance along the way from `start`.
+    fn insert_call(&self, stops: &mut Vec<u32>, start: u32, b: u32) {
+        let last = stops[stops.len() - 1];
+        let along = |c: u32| dot(self.world.dir_of(start, c), self.world.dir_of(start, last)) * self.world.cell_meters(start, c);
+        let ab = along(b);
+        let idx = stops.iter().enumerate().position(|(k, &x)| k > 0 && along(x) > ab).unwrap_or(stops.len() - 1);
+        stops.insert(idx, b);
+    }
+
+    /// The straight run through `stops` from `pieces`, each piece held to the rules; `Err(None)`
+    /// where the straight cells run over themselves, else `Err(why)`.
+    fn straight_run(
+        &mut self,
+        tr: &Try,
+        stops: &[u32],
+        mut pieces: Vec<Vec<u32>>,
+        g: &mut PlanarRailGraphState<'a>,
+        land: i32,
+    ) -> Result<Vec<u32>, Option<String>> {
+        if has_dup(&joined(stops[0], &pieces)) {
+            return Err(None);
+        }
+        // The line's calls are its stations (a town beside it is a call, not an obstacle).
+        let added: Vec<u32> = stops.iter().copied().filter(|c| !self.through_running.station_cells_all.contains(c)).collect();
+        self.through_running.station_cells_all.extend(added.iter().copied());
+        let mut why = self.fit_pieces(stops, &mut pieces, land, g);
+        let full = joined(stops[0], &pieces);
+        if why.is_empty() && has_dup(&full) {
+            why = "runs over itself".to_string();
+        }
+        if why.is_empty() {
+            why = self.turns_why(tr, &full);
+        }
+        if why.is_empty() {
+            return Ok(full);
+        }
+        for c in &added {
+            self.through_running.station_cells_all.remove(c);
+        }
+        Err(Some(why))
+    }
+
+    /// Each piece kept where it holds to the rules, else replaced by the planner's own route for
+    /// it; empty when all hold, else why the first that cannot does not.
+    fn fit_pieces(&mut self, stops: &[u32], pieces: &mut [Vec<u32>], land: i32, g: &mut PlanarRailGraphState<'a>) -> String {
+        // (`pieceOk` only reads `own`: it stays empty.)
+        let own: FxHashSet<u32> = FxHashSet::default();
+        for k in 0..pieces.len() {
+            let r = pieces[k].clone();
+            if self.piece_ok(&r, &own, land, g) {
+                continue;
+            }
+            let a = self.world.settlement_by_cell[&stops[k]];
+            let b = self.world.settlement_by_cell[&stops[k + 1]];
+            // Reshaping lines already laid: the piece is new track of its own, not a junction.
+            self.legs.junctions_allowed = false;
+            let alt = self.route_line_banded(&[a, b], &RouteLineOpts::default()).path;
+            self.legs.junctions_allowed = true;
+            if let Some(alt) = alt {
+                if self.piece_ok(&alt, &own, land, g) {
+                    pieces[k] = alt;
+                    continue;
+                }
+            }
+            self.piece_ok(&r, &own, land, g);
+            return format!("piece {}–{}: {}", a.name, b.name, self.piece_why(&r, &own, land, g));
+        }
+        String::new()
+    }
+
+    /// Empty when `full` runs straight on from `tr.before` through its start and every call, else where it turns.
+    fn turns_why(&self, tr: &Try, full: &[u32]) -> String {
+        let turn_cos = *COS_MAX_STATION;
+        if dot(self.world.dir_of(tr.before, tr.start), self.world.dir_of(tr.start, full[1])) < turn_cos {
+            return format!("turns at {}", self.world.settlement_by_cell[&tr.start].name);
+        }
+        let st = self.stations_of_path(full);
+        for &c in st.iter().take(st.len().saturating_sub(1)).skip(1) {
+            let vc = full.iter().position(|&x| x == c).unwrap();
+            if dot(self.world.dir_of(full[vc - 1], c), self.world.dir_of(c, full[vc + 1])) < turn_cos {
+                return format!("turns at {}", self.world.settlement_by_cell[&c].name);
+            }
+        }
+        String::new()
+    }
+
+    /// Line `line_p` cut back to `cut`, and `path` laid as a main line of its own.
+    fn lay_relay(&mut self, line_p: usize, cut: Vec<u32>, path: Vec<u32>, land: i32) {
+        let st = self.stations_of_path(&path);
+        self.route_line.line_paths[line_p].path = cut;
+        self.through_running.station_cells_all.extend(st.iter().copied());
+        self.push_line_path(path, RailLineKind::Main, false, land, None, None);
+        // A station the line crosses: its tracks leave along the line, not the station's axis.
+        for k in 1..st.len().saturating_sub(1) {
+            let c = st[k];
+            let (d1, d0) = (self.world.dir_of(c, st[k + 1]), self.world.dir_of(c, st[k - 1]));
+            let e = self.route_line.crossing_tangent.entry(c).or_default();
+            e.push(CrossingTangent { far: st[k + 1], dir: d1 });
+            e.push(CrossingTangent { far: st[k - 1], dir: d0 });
+        }
+    }
 }

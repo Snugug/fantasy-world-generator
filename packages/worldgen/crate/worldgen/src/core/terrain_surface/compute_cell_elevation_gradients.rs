@@ -5,16 +5,7 @@
 
 use crate::core::WorldState;
 use fmg_js::jsb::Float32Array;
-#[cfg(feature = "parallel")]
 use rayon::prelude::*;
-
-/// A Delaunay triangulation as d3-delaunay exposes it.
-pub trait SurfaceTriangulation {
-    fn triangles(&self) -> &[u32];
-    fn halfedges(&self) -> &[i32];
-    /// `delaunay.find(x, y, i)`.
-    fn find(&self, x: f64, y: f64, i: u32) -> u32;
-}
 
 /// `{ gradLon, gradLat }` of `computeCellElevationGradients`.
 #[derive(Clone, Debug)]
@@ -55,9 +46,9 @@ pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], 
         let h_nb_raw = elev[nb] as f64;
         let mut h_nb = h_nb_raw;
         if is_land0 && h_nb_raw < 0.0 {
-            h_nb = fmg_js::max(-12.0, h_nb_raw * 0.04);
+            h_nb = f64::max(-12.0, h_nb_raw * 0.04);
         } else if !is_land0 && h_nb_raw >= 0.0 {
-            h_nb = fmg_js::min(12.0, h_nb_raw * 0.04);
+            h_nb = f64::min(12.0, h_nb_raw * 0.04);
         }
 
         let dh = h_nb - h0;
@@ -68,7 +59,7 @@ pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], 
             max_dh = dh;
         }
 
-        let w = 1.0 / fmg_js::max(1e-6, d2);
+        let w = 1.0 / f64::max(1e-6, d2);
         sxx += w * dx * dx;
         sxy += w * dx * dy;
         syy += w * dy * dy;
@@ -89,9 +80,9 @@ pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], 
             let my = (mesh.cell_lat[nb] as f64 - lat) * 0.5;
             let delta = gx * mx + gy * my;
             if delta > max_dh && delta > 1e-9 {
-                alpha = fmg_js::min(alpha, max_dh / delta);
+                alpha = f64::min(alpha, max_dh / delta);
             } else if delta < min_dh && delta < -1e-9 {
-                alpha = fmg_js::min(alpha, min_dh / delta);
+                alpha = f64::min(alpha, min_dh / delta);
             }
         }
 
@@ -106,165 +97,28 @@ pub fn compute_single_cell_gradient(state: &WorldState, c: usize) -> (f32, f32) 
     compute_single_cell_gradient_with_elev(state, state.cells.elevation_meters.as_slice(), c)
 }
 
-pub fn compute_cell_elevation_gradients(state: &WorldState) -> CellElevationGradients {
-    compute_cell_elevation_gradients_with_elev(state, state.cells.elevation_meters.as_slice())
-}
-
 pub fn compute_cell_elevation_gradients_with_elev(state: &WorldState, elev: &[f32]) -> CellElevationGradients {
     let n = state.mesh.cell_count as usize;
     let mut grad_lon = Float32Array::zeros(n);
     let mut grad_lat = Float32Array::zeros(n);
-    #[cfg(feature = "parallel")]
-    {
-        grad_lon
-            .as_mut_slice()
-            .par_chunks_mut(2048)
-            .zip(grad_lat.as_mut_slice().par_chunks_mut(2048))
-            .enumerate()
-            .for_each(|(ci, (glon_c, glat_c))| {
-                let base = ci * 2048;
-                for off in 0..glon_c.len() {
-                    let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, base + off);
-                    glon_c[off] = gx;
-                    glat_c[off] = gy;
-                }
-            });
-    }
-    #[cfg(not(feature = "parallel"))]
-    for c in 0..n {
-        let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, c);
-        grad_lon[c] = gx;
-        grad_lat[c] = gy;
-    }
+    grad_lon
+        .as_mut_slice()
+        .par_chunks_mut(2048)
+        .zip(grad_lat.as_mut_slice().par_chunks_mut(2048))
+        .enumerate()
+        .for_each(|(ci, (glon_c, glat_c))| {
+            let base = ci * 2048;
+            for off in 0..glon_c.len() {
+                let (gx, gy) = compute_single_cell_gradient_with_elev(state, elev, base + off);
+                glon_c[off] = gx;
+                glat_c[off] = gy;
+            }
+        });
     CellElevationGradients { grad_lon, grad_lat }
 }
 
-/// Barycentric weights of (px, py) in triangle a, b, c of `pts` (x, y pairs).
-pub fn surface_barycentric(pts: &[f64], a: u32, b: u32, c: u32, px: f64, py: f64) -> [f64; 3] {
-    let (a, b, c) = (a as usize, b as usize, c as usize);
-    let ax = pts[a * 2];
-    let ay = pts[a * 2 + 1];
-    let v0x = pts[b * 2] - ax;
-    let v0y = pts[b * 2 + 1] - ay;
-    let v1x = pts[c * 2] - ax;
-    let v1y = pts[c * 2 + 1] - ay;
-    let den = v0x * v1y - v1x * v0y;
-    if den.abs() <= 1e-18 {
-        return [-1.0, -1.0, -1.0];
-    }
-    let v2x = px - ax;
-    let v2y = py - ay;
-    let inv_den = 1.0 / den;
-    let wb = (v2x * v1y - v1x * v2y) * inv_den;
-    let wc = (v0x * v2y - v2x * v0y) * inv_den;
-    let wa = 1.0 - wb - wc;
-    [wa, wb, wc]
-}
-
-/// A walker over a triangulation that remembers where it last was.
-pub struct SurfaceLocator<'a, T: SurfaceTriangulation> {
-    pub pts: &'a [f64],
-    pub delaunay: &'a T,
-    /// A triangle each site starts, for seeding a walk.
-    pub site_start_tri: Vec<i32>,
-    pub last_cell: u32,
-    pub last_tri: i32,
-}
-
-/// The first triangle of each site in `delaunay`.
-pub fn site_start_triangles<T: SurfaceTriangulation>(delaunay: &T, site_count: usize) -> Vec<i32> {
-    let mut out = vec![-1i32; site_count];
-    let triangles = delaunay.triangles();
-    for (e, &v) in triangles.iter().enumerate() {
-        let v = v as usize;
-        if out[v] == -1 {
-            out[v] = (e / 3) as i32;
-        }
-    }
-    out
-}
-
-/// `[a, b, c, wa, wb, wc]` of `findSurfaceTriangle`.
-pub type SurfaceHit = (u32, u32, u32, f64, f64, f64);
-
-fn try_walk<T: SurfaceTriangulation>(
-    loc: &mut SurfaceLocator<'_, T>,
-    lon: f64,
-    lat: f64,
-    start_tri: i32,
-    max_steps: u32,
-) -> Option<SurfaceHit> {
-    let triangles = loc.delaunay.triangles();
-    let halfedges = loc.delaunay.halfedges();
-    let mut cur_tri = start_tri;
-    let mut prev_tri = -1i32;
-    for _step in 0..max_steps {
-        let e0 = cur_tri as usize * 3;
-        let a = triangles[e0];
-        let b = triangles[e0 + 1];
-        let c = triangles[e0 + 2];
-        let [wa, wb, wc] = surface_barycentric(loc.pts, a, b, c, lon, lat);
-        if wa >= -1e-6 && wb >= -1e-6 && wc >= -1e-6 {
-            loc.last_tri = cur_tri;
-            return Some((a, b, c, wa, wb, wc));
-        }
-        // Half-edge e0 connects a->b (opp c), e0+1 connects b->c (opp a), e0+2 connects c->a (opp b)
-        let mut best_coord = 0.0;
-        let mut best_halfedge = -1i32;
-        let mut check_exit = |coord: f64, he_idx: usize| {
-            if coord < best_coord {
-                let opp = halfedges[he_idx];
-                if opp >= 0 {
-                    let nxt_tri = opp / 3;
-                    if nxt_tri != prev_tri {
-                        best_coord = coord;
-                        best_halfedge = opp;
-                    }
-                }
-            }
-        };
-        check_exit(wa, e0 + 1);
-        check_exit(wb, e0 + 2);
-        check_exit(wc, e0);
-        if best_halfedge < 0 {
-            if wa >= -1e-3 && wb >= -1e-3 && wc >= -1e-3 {
-                loc.last_tri = cur_tri;
-                return Some((a, b, c, wa, wb, wc));
-            }
-            return None;
-        }
-        prev_tri = cur_tri;
-        cur_tri = best_halfedge / 3;
-    }
-    None
-}
-
-/// The triangle around (lon, lat) and its barycentric weights, or `None` outside the triangulation.
-pub fn find_surface_triangle<T: SurfaceTriangulation>(loc: &mut SurfaceLocator<'_, T>, lon: f64, lat: f64) -> Option<SurfaceHit> {
-    let tri_count = (loc.delaunay.triangles().len() / 3) as i32;
-    if tri_count == 0 {
-        return None;
-    }
-    if loc.last_tri >= 0 && loc.last_tri < tri_count {
-        let fast_hit = try_walk(loc, lon, lat, loc.last_tri, 6);
-        if fast_hit.is_some() {
-            return fast_hit;
-        }
-    }
-    let c0 = loc.delaunay.find(lon, lat, loc.last_cell);
-    loc.last_cell = c0;
-    let seed_tri = loc.site_start_tri[c0 as usize];
-    if seed_tri >= 0 {
-        let seeded_hit = try_walk(loc, lon, lat, seed_tri, 32);
-        if seeded_hit.is_some() {
-            return seeded_hit;
-        }
-    }
-    None
-}
-
 pub fn smoothstep01(t: f64) -> f64 {
-    let c = fmg_js::max(0.0, fmg_js::min(1.0, t));
+    let c = f64::max(0.0, f64::min(1.0, t));
     c * c * (3.0 - 2.0 * c)
 }
 
@@ -285,10 +139,10 @@ pub fn surface_elevation_in_triangle(
     lat: f64,
 ) -> f64 {
     let (a, b, c) = (a as usize, b as usize, c as usize);
-    let cwa = fmg_js::max(0.0, raw_wa);
-    let cwb = fmg_js::max(0.0, raw_wb);
-    let cwc = fmg_js::max(0.0, raw_wc);
-    let w_sum = fmg_js::max(1e-12, cwa + cwb + cwc);
+    let cwa = f64::max(0.0, raw_wa);
+    let cwb = f64::max(0.0, raw_wb);
+    let cwc = f64::max(0.0, raw_wc);
+    let w_sum = f64::max(1e-12, cwa + cwb + cwc);
     let wa = cwa / w_sum;
     let wb = cwb / w_sum;
     let wc = cwc / w_sum;
@@ -296,7 +150,7 @@ pub fn surface_elevation_in_triangle(
     let sa = wa * wa * (3.0 - 2.0 * wa);
     let sb = wb * wb * (3.0 - 2.0 * wb);
     let sc = wc * wc * (3.0 - 2.0 * wc);
-    let s_sum = fmg_js::max(1e-12, sa + sb + sc);
+    let s_sum = f64::max(1e-12, sa + sb + sc);
 
     let elev_a = elev[a] as f64;
     let elev_b = elev[b] as f64;
@@ -313,9 +167,9 @@ pub fn surface_elevation_in_triangle(
         + (if elev_b >= 0.0 { wb } else { 0.0 })
         + (if elev_c >= 0.0 { wc } else { 0.0 });
     if land_weight_sum > 0.3 {
-        let land_numer = (if elev_a >= 0.0 { sa * fmg_js::max(0.0, ha) } else { 0.0 })
-            + (if elev_b >= 0.0 { sb * fmg_js::max(0.0, hb) } else { 0.0 })
-            + (if elev_c >= 0.0 { sc * fmg_js::max(0.0, hc) } else { 0.0 });
+        let land_numer = (if elev_a >= 0.0 { sa * f64::max(0.0, ha) } else { 0.0 })
+            + (if elev_b >= 0.0 { sb * f64::max(0.0, hb) } else { 0.0 })
+            + (if elev_c >= 0.0 { sc * f64::max(0.0, hc) } else { 0.0 });
         let land_denom = (if elev_a >= 0.0 { sa } else { 0.0 })
             + (if elev_b >= 0.0 { sb } else { 0.0 })
             + (if elev_c >= 0.0 { sc } else { 0.0 });
@@ -323,7 +177,7 @@ pub fn surface_elevation_in_triangle(
         let coastal_floor =
             if land_weight_sum > 0.42 { land_plane_avg * ((land_weight_sum - 0.42) / 0.58) } else { 0.0 };
         let shelf_blend = smoothstep01((land_weight_sum - 0.3) / 0.16);
-        let target_land_elev = fmg_js::max(coastal_floor, raw_elev);
+        let target_land_elev = f64::max(coastal_floor, raw_elev);
         return raw_elev + (target_land_elev - raw_elev) * shelf_blend;
     }
     raw_elev

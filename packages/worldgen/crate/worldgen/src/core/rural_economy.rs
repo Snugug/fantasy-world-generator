@@ -24,10 +24,6 @@ js_string_enum! {
 }
 
 impl RuralLandUseKind {
-    /// `RURAL_LAND_USE_CODE[kind]`.
-    pub fn code(self) -> u8 {
-        self as u8
-    }
 }
 
 js_string_enum! {

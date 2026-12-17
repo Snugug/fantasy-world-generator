@@ -1,3 +1,4 @@
+import { railStretchCapacities, type Route, stationApproachM, type WorldState } from '@fantasy-maps/core';
 import type { BuildWorldGeoJsonSourcesArgs } from './build-world-geo-json-sources-args.js';
 import {
   flatCoordsToLine,
@@ -8,14 +9,26 @@ import {
 } from './group-rings-into-polygons.js';
 import type { WorldGeoJsonSourcesLandSeaRiverRoutes } from './land-sea-river-routes.js';
 import { appendRailPassingLoops } from './rail-passing-loops.js';
-import { railStretchCapacities } from '@fantasy-maps/core';
 
-/** Part of `buildWorldGeoJsonSources`: `seenRailSegments`, `railFeatures`, `railServiceFeatures`, `BRANCH_LEFT_SLOT_SIGN`. */
-export function worldGeoJsonSourcesRailServiceFeatures(
-  args: BuildWorldGeoJsonSourcesArgs, landSeaRiverRoutesPart: WorldGeoJsonSourcesLandSeaRiverRoutes,
-) {
-  const { state } = args;
-  const { landSeaRiverRoutes, meta, quantPt, routeFeatures, seenLandSegments, seenSeaSegments } = landSeaRiverRoutesPart;
+type SeenSegments = Map<number, number | number[]>;
+
+/** Per-segment span kind of a land route (3 = bridge deck, 4 = ferry crossing, 0 = none), or null when it has neither. */
+function landSpanKinds(r: Route, nPts: number): Uint8Array | null {
+  if (!r.bridgeSpans?.length && !r.ferrySpans?.length) return null;
+  const kinds = new Uint8Array(nPts);
+  for (const [spans, kind] of [[r.ferrySpans, 4], [r.bridgeSpans, 3]] as const) {
+    for (const [a, b] of spans ?? []) {
+      const lo = Math.max(0, Math.min(a, b));
+      const hi = Math.min(nPts - 1, Math.max(a, b));
+      for (let i = lo; i < hi; i++) kinds[i] = kind;
+    }
+  }
+  return kinds;
+}
+
+/** The land, sea and river route features, each physical segment drawn once (surface-priority order). */
+function appendSurfaceRouteFeatures(part: WorldGeoJsonSourcesLandSeaRiverRoutes): void {
+  const { landSeaRiverRoutes, quantPt, routeFeatures, seenLandSegments, seenSeaSegments } = part;
   for (const { r, surfaceCat } of landSeaRiverRoutes) {
     const pts = flatCoordsToLine(r.coordinates);
     if (pts.length < 2) continue;
@@ -24,25 +37,10 @@ export function worldGeoJsonSourcesRailServiceFeatures(
     const seenSet = isMaritime ? seenSeaSegments : seenLandSegments;
     // scalarB: 0 = standard land road, 1 = ocean sea lane, 2 = river route, 3 = bridge deck, 4 = ferry crossing
     const baseScalarB = r.medium === 'river' ? 2 : r.medium === 'sea' ? 1 : 0;
-    const segSpanKind = !isMaritime && (r.bridgeSpans?.length || r.ferrySpans?.length)
-      ? new Uint8Array(pts.length)
-      : null;
-    if (segSpanKind) {
-      for (const [a, b] of r.ferrySpans ?? []) {
-        const lo = Math.max(0, Math.min(a, b));
-        const hi = Math.min(pts.length - 1, Math.max(a, b));
-        for (let i = lo; i < hi; i++) segSpanKind[i] = 4;
-      }
-      for (const [a, b] of r.bridgeSpans ?? []) {
-        const lo = Math.max(0, Math.min(a, b));
-        const hi = Math.min(pts.length - 1, Math.max(a, b));
-        for (let i = lo; i < hi; i++) segSpanKind[i] = 3;
-      }
-    }
-
-    let run: Array<Point2D> = [];
+    const segSpanKind = isMaritime ? null : landSpanKinds(r, pts.length);
+    let run: Point2D[] = [];
     let runScalarB = baseScalarB;
-    const flushLandRun = () => {
+    const flush = () => {
       if (run.length >= 2) {
         routeFeatures.push({
           type: 'Feature',
@@ -53,158 +51,144 @@ export function worldGeoJsonSourcesRailServiceFeatures(
       }
       run = [];
     };
-
     for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i]!;
-      const b = pts[i + 1]!;
-      const ka = quantPt(a);
-      const kb = quantPt(b);
+      const ka = quantPt(pts[i]!);
+      const kb = quantPt(pts[i + 1]!);
       if (ka === kb) continue;
       if (markSegmentSeen(seenSet, ka, kb)) {
-        flushLandRun();
-      } else {
-        const segB = segSpanKind ? (segSpanKind[i] || baseScalarB) : baseScalarB;
-        if (run.length > 0 && segB !== runScalarB) flushLandRun();
-        if (run.length === 0) {
-          run.push(a, b);
-          runScalarB = segB;
-        } else {
-          run.push(b);
-        }
-      }
-    }
-    flushLandRun();
-  }
-  const seenRailSegments = new Map<number, number | number[]>();
-  const railFeatures: GeoJSON.Feature[] = [];
-  // Defer macro rail bridge feature-splitting within 1,100 m of rail station centers so city-tile
-  // throat cutting & post-warp `tagWarpedRailBridges` (which covers >= 1,100 m) never inherit stale
-  // unwarped bridge stubs near large metropolis stations.
-  const RAIL_STATION_BRIDGE_DEFER_M = 1_100;
-  const railStationIds = new Set<number>();
-  for (const r of state.routes) {
-    if (r.medium === 'rail') {
-      railStationIds.add(r.fromSettlementId);
-      railStationIds.add(r.toSettlementId);
-    }
-  }
-  const railMPerDegLat = (meta.planetRadiusMeters * Math.PI) / 180;
-  const railStationsPos: Array<{ lon: number; lat: number; mPerDegLon: number; deferR2: number }> = [];
-  const stationDeferById = new Map<number, number>();
-  for (const s of state.settlements) {
-    if (!railStationIds.has(s.id)) continue;
-    const estTownR = Math.max(160, Math.sqrt(((Math.max(500, s.population) / 3_200) * 1_000_000) / Math.PI));
-    const deferM = Math.max(3_600, Math.min(4_800, estTownR * 1.8));
-    stationDeferById.set(s.id, deferM);
-    railStationsPos.push({
-      lon: s.lon,
-      lat: s.lat,
-      mPerDegLon: Math.max(1e-3, railMPerDegLat * Math.cos((s.lat * Math.PI) / 180)),
-      deferR2: deferM * deferM,
-    });
-  }
-  const nearRailStation = (p: Point2D): boolean => {
-    for (let i = 0; i < railStationsPos.length; i++) {
-      const s = railStationsPos[i]!;
-      const dx = (p[0] - s.lon) * s.mPerDegLon;
-      const dy = (p[1] - s.lat) * railMPerDegLat;
-      if (dx * dx + dy * dy <= s.deferR2) return true;
-    }
-    return false;
-  };
-  const capacities = railStretchCapacities(state);
-  // Process double-track routes before single-track routes so any shared stem stays double-track.
-  const railRoutes = state.routes
-    .filter((r) => r.medium === 'rail')
-    .sort((a, b) => Number(capacities.get(a.id)?.singleTrack ?? false) - Number(capacities.get(b.id)?.singleTrack ?? false));
-  for (const r of railRoutes) {
-    const pts = flatCoordsToLine(r.coordinates);
-    if (pts.length < 2) continue;
-    const isSingleTrack = capacities.get(r.id)?.singleTrack ?? false;
-    const scalarA = r.traffic.trade + r.traffic.administrative;
-    // Segment i (point i to point i + 1) is underground when a tunnel span covers it (1),
-    // or on a river bridge when a bridge span covers it (2). Tunnel takes priority if both overlap.
-    const segMode = new Uint8Array(pts.length);
-    const portal = new Uint8Array(pts.length);
-    for (const [a, b] of r.bridgeSpans ?? []) {
-      const lo = Math.max(0, Math.min(a, b));
-      const hi = Math.min(pts.length - 1, Math.max(a, b));
-      if (hi <= lo) continue;
-      for (let i = lo; i < hi; i++) {
-        if (!nearRailStation(pts[i]!) && !nearRailStation(pts[i + 1]!)) segMode[i] = 2;
-      }
-    }
-    for (const [a, b] of r.tunnelSpans ?? []) {
-      const lo = Math.max(0, Math.min(a, b));
-      const hi = Math.min(pts.length - 1, Math.max(a, b));
-      if (hi <= lo) continue;
-      for (let i = lo; i < hi; i++) segMode[i] = 1;
-      portal[lo] = 1;
-      portal[hi] = 1;
-    }
-    let run: Array<Point2D> = [];
-    let runMode = 0;
-    let runStartIdx = 0;
-    let runEndIdx = 0;
-    const flush = () => {
-      if (run.length >= 2) {
-        railFeatures.push({
-          type: 'Feature',
-          id: r.id,
-          properties:
-            runMode === 1
-              ? {
-                  category: 5,
-                  scalarA,
-                  scalarB: 1,
-                  tunnel: 1,
-                  portalStart: portal[runStartIdx]!,
-                  portalEnd: portal[runEndIdx]!,
-                }
-              : runMode === 2
-                ? {
-                    category: 5,
-                    scalarA,
-                    scalarB: isSingleTrack ? SINGLE_TRACK_BRIDGE_SCALAR_B : 5,
-                    bridge: 1,
-                    ...(isSingleTrack ? { singleTrack: 1 } : {}),
-                  }
-                : {
-                    category: 5,
-                    scalarA,
-                    scalarB: isSingleTrack ? SINGLE_TRACK_RAIL_SCALAR_B : 0,
-                    ...(isSingleTrack ? { singleTrack: 1 } : {}),
-                  },
-          geometry: { type: 'LineString', coordinates: run },
-        });
-      }
-      run = [];
-    };
-
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i]!;
-      const b = pts[i + 1]!;
-      const ka = quantPt(a);
-      const kb = quantPt(b);
-      if (ka === kb) continue;
-      if (markSegmentSeen(seenRailSegments, ka, kb)) {
         flush();
+        continue;
+      }
+      const segB = segSpanKind ? (segSpanKind[i] || baseScalarB) : baseScalarB;
+      if (run.length > 0 && segB !== runScalarB) flush();
+      if (run.length === 0) {
+        run.push(pts[i]!, pts[i + 1]!);
+        runScalarB = segB;
       } else {
-        const curMode = segMode[i]!;
-        if (run.length > 0 && curMode !== runMode) flush();
-        if (run.length === 0) {
-          run.push(a, b);
-          runMode = curMode;
-          runStartIdx = i;
-        } else {
-          run.push(b);
-        }
-        runEndIdx = i + 1;
+        run.push(pts[i + 1]!);
       }
     }
     flush();
   }
-  appendRailPassingLoops(state, capacities, stationDeferById, railFeatures);
+}
+
+/**
+ * Whether a point lies inside a rail station town's own approach (`stationApproachM`), where the
+ * town's map draws the line and its bridges (city-tile throat cutting and `tagWarpedRailBridges`).
+ */
+function nearRailStationTest(state: WorldState): (p: Point2D) => boolean {
+  const railStationIds = new Set<number>();
+  for (const r of state.routes) {
+    if (r.medium !== 'rail') continue;
+    railStationIds.add(r.fromSettlementId);
+    railStationIds.add(r.toSettlementId);
+  }
+  const mPerDegLat = (state.meta.planetRadiusMeters * Math.PI) / 180;
+  const zones: Array<{ lon: number; lat: number; mPerDegLon: number; r2: number }> = [];
+  for (const s of state.settlements) {
+    if (!railStationIds.has(s.id)) continue;
+    const r = stationApproachM(s.population);
+    zones.push({ lon: s.lon, lat: s.lat, mPerDegLon: Math.max(1e-3, mPerDegLat * Math.cos((s.lat * Math.PI) / 180)), r2: r * r });
+  }
+  return (p) =>
+    zones.some((z) => {
+      const dx = (p[0] - z.lon) * z.mPerDegLon;
+      const dy = (p[1] - z.lat) * mPerDegLat;
+      return dx * dx + dy * dy <= z.r2;
+    });
+}
+
+/** Per-segment mode of a rail route (1 = tunnel, 2 = open-line bridge, 0 = plain track) and its tunnel portals. */
+function railSegmentModes(r: Route, pts: Point2D[], nearRailStation: (p: Point2D) => boolean) {
+  const segMode = new Uint8Array(pts.length);
+  const portal = new Uint8Array(pts.length);
+  for (const [a, b] of r.bridgeSpans ?? []) {
+    const lo = Math.max(0, Math.min(a, b));
+    const hi = Math.min(pts.length - 1, Math.max(a, b));
+    for (let i = lo; i < hi; i++) {
+      if (!nearRailStation(pts[i]!) && !nearRailStation(pts[i + 1]!)) segMode[i] = 2;
+    }
+  }
+  // A tunnel takes priority where it overlaps a bridge.
+  for (const [a, b] of r.tunnelSpans ?? []) {
+    const lo = Math.max(0, Math.min(a, b));
+    const hi = Math.min(pts.length - 1, Math.max(a, b));
+    if (hi <= lo) continue;
+    for (let i = lo; i < hi; i++) segMode[i] = 1;
+    portal[lo] = 1;
+    portal[hi] = 1;
+  }
+  return { segMode, portal };
+}
+
+/** Properties of a rail run in `mode` (see `railSegmentModes`). */
+function railRunProperties(mode: number, scalarA: number, singleTrack: boolean, portalStart: number, portalEnd: number) {
+  if (mode === 1) return { category: 5, scalarA, scalarB: 1, tunnel: 1, portalStart, portalEnd };
+  const single = singleTrack ? { singleTrack: 1 } : {};
+  if (mode === 2) return { category: 5, scalarA, scalarB: singleTrack ? SINGLE_TRACK_BRIDGE_SCALAR_B : 5, bridge: 1, ...single };
+  return { category: 5, scalarA, scalarB: singleTrack ? SINGLE_TRACK_RAIL_SCALAR_B : 0, ...single };
+}
+
+type RailCtx = {
+  quantPt: (p: Point2D) => number;
+  seen: SeenSegments;
+  nearRailStation: (p: Point2D) => boolean;
+  out: GeoJSON.Feature[];
+};
+
+/** One rail route's track features, split into runs of one mode, each physical segment drawn once. */
+function appendRailRouteFeatures(r: Route, singleTrack: boolean, ctx: RailCtx): void {
+  const pts = flatCoordsToLine(r.coordinates);
+  if (pts.length < 2) return;
+  const scalarA = r.traffic.trade + r.traffic.administrative;
+  const { segMode, portal } = railSegmentModes(r, pts, ctx.nearRailStation);
+  let run: Point2D[] = [];
+  let runMode = 0;
+  let runStartIdx = 0;
+  let runEndIdx = 0;
+  const flush = () => {
+    if (run.length >= 2) {
+      const properties = railRunProperties(runMode, scalarA, singleTrack, portal[runStartIdx]!, portal[runEndIdx]!);
+      ctx.out.push({ type: 'Feature', id: r.id, properties, geometry: { type: 'LineString', coordinates: run } });
+    }
+    run = [];
+  };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const ka = ctx.quantPt(pts[i]!);
+    const kb = ctx.quantPt(pts[i + 1]!);
+    if (ka === kb) continue;
+    if (markSegmentSeen(ctx.seen, ka, kb)) {
+      flush();
+      continue;
+    }
+    if (run.length > 0 && segMode[i]! !== runMode) flush();
+    if (run.length === 0) {
+      run.push(pts[i]!, pts[i + 1]!);
+      runMode = segMode[i]!;
+      runStartIdx = i;
+    } else {
+      run.push(pts[i + 1]!);
+    }
+    runEndIdx = i + 1;
+  }
+  flush();
+}
+
+/** Part of `buildWorldGeoJsonSources`: `railFeatures`, `railServiceFeatures` (filled by step 3), `BRANCH_LEFT_SLOT_SIGN`. */
+export function worldGeoJsonSourcesRailServiceFeatures(
+  args: BuildWorldGeoJsonSourcesArgs, landSeaRiverRoutesPart: WorldGeoJsonSourcesLandSeaRiverRoutes,
+) {
+  const { state } = args;
+  appendSurfaceRouteFeatures(landSeaRiverRoutesPart);
+  const railFeatures: GeoJSON.Feature[] = [];
+  const capacities = railStretchCapacities(state);
+  const isSingle = (r: Route): boolean => capacities.get(r.id)?.singleTrack ?? false;
+  // Process double-track routes before single-track routes so any shared stem stays double-track.
+  const railRoutes = state.routes.filter((r) => r.medium === 'rail').sort((a, b) => Number(isSingle(a)) - Number(isSingle(b)));
+  const { quantPt } = landSeaRiverRoutesPart;
+  const ctx: RailCtx = { quantPt, seen: new Map(), nearRailStation: nearRailStationTest(state), out: railFeatures };
+  for (const r of railRoutes) appendRailRouteFeatures(r, isSingle(r), ctx);
+  appendRailPassingLoops(state, capacities, railFeatures);
   // Train services: one piece per service per stretch it runs over, with the service's index (its
   // colour) and its slot among the services sharing that stretch (drawn side by side).
   const railServiceFeatures: GeoJSON.Feature[] = [];

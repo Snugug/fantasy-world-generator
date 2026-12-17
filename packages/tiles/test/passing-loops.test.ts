@@ -1,9 +1,6 @@
 import {
-  createEmptyWorldCells,
-  createWorldMeta,
   haversineMeters,
   railStretchCapacities,
-  type MeshGraph,
   type Route,
   type Settlement,
   type WorldState,
@@ -14,59 +11,16 @@ import {
   bandWidthPx,
   buildWorldGeoJsonSources,
 } from '../src/index.js';
+import { fixtureWorldMeta } from '../../core/test/fixtures/world-meta.js';
+import { plainTown, railOnlyWorld } from './helpers/minimal-rail-world.js';
 
 function makeMinimalRailWorld(opts: {
   singleTrack: boolean;
   withTunnelCoveringCenter?: boolean;
 }): WorldState {
-  const meta = createWorldMeta(42, { targetCellCount: 16 });
-  const mesh: MeshGraph = {
-    cellCount: 0,
-    vertexCount: 0,
-    cellLon: new Float32Array(0),
-    cellLat: new Float32Array(0),
-    vertexLon: new Float32Array(0),
-    vertexLat: new Float32Array(0),
-    cellVertexOffsets: new Uint32Array([0]),
-    cellVertexIds: new Uint32Array(0),
-    cellNeighborOffsets: new Uint32Array([0]),
-    cellNeighborIds: new Uint32Array(0),
-    cellBoundaryFlags: new Uint8Array(0),
-  };
-  const makeSettlement = (id: number, lon: number, pop: number, tier: Settlement['administrativeTier']): Settlement => ({
-    id,
-    name: `Town-${id}`,
-    cellId: id,
-    lon,
-    lat: 40,
-    polityId: 1,
-    cultureId: 1,
-    administrativeTier: tier,
-    population: pop,
-    citySeed: id * 17,
-    religionShares: {},
-    languageShares: {},
-    boundaryPolygon: [],
-    physicalForm: {
-      terrainFeatures: [],
-      waterFeatures: [],
-      wallTopology: 'unwalled',
-    },
-    economy: {
-      prosperity: 0.6,
-      inequality: 0.3,
-      wealthShares: { destitute: 0.1, poor: 0.35, modest: 0.35, affluent: 0.15, elite: 0.05 },
-      sectors: { 'crop-farming': 1 },
-      production: {},
-      demand: {},
-      surplusDeficit: {},
-      tradeThroughput: 100,
-    },
-    institutions: [],
-    wards: [],
-    realizedGeometry: null,
-    pinned: false,
-  });
+  const meta = fixtureWorldMeta(42, { targetCellCount: 16 });
+  const makeSettlement = (id: number, lon: number, pop: number, tier: Settlement['administrativeTier']): Settlement =>
+    plainTown({ id, name: `Town-${id}`, citySeed: id * 17, lon }, pop, tier);
 
   // Single-track branch ~38 km (0.45° lon) between branch towns needing 1 passing loop (<= maxPassingLoopsPerStretch);
   // double-track main line ~102 km (1.2° lon) with heavy mixed traffic needing intermediate refuges.
@@ -106,27 +60,7 @@ function makeMinimalRailWorld(opts: {
         { id: 3, kind: 'goods', routeIds: [10], stationIds: [1, 2], trainsPerDay: 16 },
       ];
 
-  return {
-    meta,
-    mesh,
-    cells: createEmptyWorldCells(0),
-    waterbodies: [],
-    landmassPolygons: [],
-    rivers: [],
-    cultures: [],
-    languages: [],
-    religions: [],
-    namebases: [],
-    polities: [],
-    provinces: [],
-    municipalities: [],
-    settlements: [s1, s2],
-    routes: [route],
-    railServices,
-    tectonicPlates: [],
-    tectonicBoundaries: [],
-    volcanoes: [],
-  };
+  return railOnlyWorld(meta, [s1, s2], [route], railServices);
 }
 
 describe('open-line passing loops and intermediate refuges', () => {

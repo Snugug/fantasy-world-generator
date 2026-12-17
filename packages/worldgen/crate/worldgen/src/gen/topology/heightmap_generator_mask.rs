@@ -2,8 +2,7 @@
 
 use super::get_blob_power::{clamp, is_boundary_open};
 use super::heightmap_generator::{AnchorEdge, HeightmapGenerator};
-use fmg_js::math::{exp, pow};
-use fmg_js::{max, min};
+
 use rustc_hash::FxHashSet;
 
 #[inline]
@@ -16,16 +15,16 @@ impl<'m> HeightmapGenerator<'m> {
     /// `HeightmapGenerator.preserveStraitAndIslands`.
     pub fn preserve_strait_and_islands(&mut self) {
         for &c in &self.strait_channel_cells {
-            self.h[c] = min(self.h[c] as f64, 11.0) as f32;
+            self.h[c] = f64::min(self.h[c] as f64, 11.0) as f32;
         }
         for &m in &self.island_moat_cells {
-            self.h[m] = min(self.h[m] as f64, 11.0) as f32;
+            self.h[m] = f64::min(self.h[m] as f64, 11.0) as f32;
         }
         let moat_lookup: FxHashSet<usize> =
             self.island_moat_cells.iter().chain(self.strait_channel_cells.iter()).copied().collect();
         for &c in &self.island_land_cells {
             if !moat_lookup.contains(&c) {
-                self.h[c] = max(self.h[c] as f64, 26.0) as f32;
+                self.h[c] = f64::max(self.h[c] as f64, 26.0) as f32;
             }
         }
     }
@@ -42,7 +41,7 @@ impl<'m> HeightmapGenerator<'m> {
             let med_fine = self.warp_noise.fbm(wx * 7.4 + 11.1, wy * 7.4 - 8.3, 3);
 
             let dist_from_coast = (self.h[c] as f64 - 20.0).abs();
-            let coastal_band = exp(-(dist_from_coast * dist_from_coast) / 230.0);
+            let coastal_band = f64::exp(-(dist_from_coast * dist_from_coast) / 230.0);
             let interior_micro = 0.22;
             let fine_weight = 0.15 * (1.0 - 0.55 * coastal_band);
             let delta = (macro_ * 0.8 + med_fine * fine_weight) * amplitude * (interior_micro + coastal_band * 0.9);
@@ -52,7 +51,7 @@ impl<'m> HeightmapGenerator<'m> {
 
     /// `HeightmapGenerator.smooth(fr = 2)`.
     pub fn smooth(&mut self, fr: f64) {
-        let f = max(1.05, fr);
+        let f = f64::max(1.05, fr);
         let n = self.mesh.cell_count as usize;
         let mut next = vec![0f32; n];
         for c in 0..n {
@@ -90,7 +89,7 @@ impl<'m> HeightmapGenerator<'m> {
 
         for c in 0..self.mesh.cell_count as usize {
             if power > 0.0 && !boundary_open && self.mesh.cell_boundary_flags[c] == 1 {
-                self.h[c] = min(self.h[c] as f64, 1.0) as f32;
+                self.h[c] = f64::min(self.h[c] as f64, 1.0) as f32;
                 continue;
             }
 
@@ -105,8 +104,8 @@ impl<'m> HeightmapGenerator<'m> {
                 let south_inset = 0.025 + 0.21 * smooth01(0.5 + 2.7 * self.warp_noise.fbm(rx * 3.2 + 5.3, ry * 2.3 - 1.9, 3));
                 let north_inset = 0.025 + 0.21 * smooth01(0.5 + 2.7 * self.warp_noise.fbm(rx * 3.2 - 2.7, ry * 2.3 + 6.1, 3));
 
-                let span_x = max(0.25, 1.0 - west_inset - east_inset);
-                let span_y = max(0.25, 1.0 - south_inset - north_inset);
+                let span_x = f64::max(0.25, 1.0 - west_inset - east_inset);
+                let span_y = f64::max(0.25, 1.0 - south_inset - north_inset);
                 nx = clamp(((rx - west_inset) / span_x) * 2.0 - 1.0, -1.0, 1.0);
                 ny = clamp(((ry - south_inset) / span_y) * 2.0 - 1.0, -1.0, 1.0);
             } else {
@@ -126,7 +125,7 @@ impl<'m> HeightmapGenerator<'m> {
 
             if power > 0.0 && !boundary_open && fr < 0.08 {
                 let t_shelf = smooth01(fr / 0.08);
-                next_h = next_h * t_shelf + min(next_h, 1.0) * (1.0 - t_shelf);
+                next_h = next_h * t_shelf + f64::min(next_h, 1.0) * (1.0 - t_shelf);
             }
 
             self.h[c] = clamp(next_h, 0.0, 100.0) as f32;
@@ -136,24 +135,24 @@ impl<'m> HeightmapGenerator<'m> {
     /// `HeightmapGenerator.maskDirectional(anchorEdge, power = 2.0)`.
     pub fn mask_directional(&mut self, anchor_edge: AnchorEdge, power: f64) {
         self.has_data = true;
-        let inv_power = 1.0 / max(0.5, power);
+        let inv_power = 1.0 / f64::max(0.5, power);
         for c in 0..self.mesh.cell_count as usize {
             let rx = self.raw_nx[c] as f64;
             let ry = self.raw_ny[c] as f64;
             let x = clamp(self.cell_nx(c) + 0.04 * self.warp_noise.fbm(rx * 3.2, ry * 3.2, 3), 0.0, 1.0);
             let y = clamp(self.cell_ny(c) + 0.04 * self.warp_noise.fbm(rx * 3.2 + 7.1, ry * 3.2 - 5.3, 3), 0.0, 1.0);
             let fx = match anchor_edge {
-                AnchorEdge::W => min(1.0, (1.0 - x) * 2.25),
-                AnchorEdge::E => min(1.0, x * 2.25),
-                _ => min(1.0, x * (1.0 - x) * 4.2),
+                AnchorEdge::W => f64::min(1.0, (1.0 - x) * 2.25),
+                AnchorEdge::E => f64::min(1.0, x * 2.25),
+                _ => f64::min(1.0, x * (1.0 - x) * 4.2),
             };
             let fy = match anchor_edge {
-                AnchorEdge::S => min(1.0, (1.0 - y) * 2.25),
-                AnchorEdge::N => min(1.0, y * 2.25),
-                _ => min(1.0, y * (1.0 - y) * 4.2),
+                AnchorEdge::S => f64::min(1.0, (1.0 - y) * 2.25),
+                AnchorEdge::N => f64::min(1.0, y * 2.25),
+                _ => f64::min(1.0, y * (1.0 - y) * 4.2),
             };
             let raw = clamp(fx * fy, 0.0, 1.0);
-            self.h[c] = (self.h[c] as f64 * pow(raw, inv_power)) as f32;
+            self.h[c] = (self.h[c] as f64 * f64::powf(raw, inv_power)) as f32;
         }
     }
 }

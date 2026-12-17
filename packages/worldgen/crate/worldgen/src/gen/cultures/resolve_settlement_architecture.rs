@@ -6,7 +6,8 @@ use crate::core::{
     CultureStatus, SettlementScaleBand, SettlementTerrainFeature, DEFAULT_WORLD_TONE,
 };
 use crate::core::{Settlement, SettlementArchitecture, WorldState};
-use fmg_js::{sort, JsMap, JsObject};
+use fmg_js::JsObject;
+use std::collections::BTreeMap;
 
 /// `RULING_ENCLAVE_WEIGHT[tier]`.
 pub fn ruling_enclave_weight(tier: AdministrativeTier) -> f64 {
@@ -60,7 +61,7 @@ pub fn has_adjacent_ocean_cell(state: &WorldState, s: &Settlement) -> bool {
 }
 
 /// `normalizeCultureWeights`: `weights` in Map order; returns the `Record<number, number>`.
-pub fn normalize_culture_weights(weights: &JsMap<u32, f64>, fallback_id: u32) -> JsObject<f64> {
+pub fn normalize_culture_weights(weights: &BTreeMap<u32, f64>, fallback_id: u32) -> JsObject<f64> {
     let mut total = 0.0;
     for &v in weights.values() {
         if v > 0.0 && v.is_finite() {
@@ -78,27 +79,20 @@ pub fn normalize_culture_weights(weights: &JsMap<u32, f64>, fallback_id: u32) ->
         .filter(|(_, &v)| v > 0.0 && v.is_finite())
         .map(|(&id, &v)| (id, v / total))
         .collect();
-    sort::sort_by(&mut entries, |a, b| {
-        let d = b.1 - a.1;
-        if fmg_js::truthy(d) {
-            d
-        } else {
-            a.0 as f64 - b.0 as f64
-        }
-    });
+    entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
     let kept: Vec<(u32, f64)> =
         entries.iter().enumerate().filter(|(idx, e)| *idx == 0 || e.1 >= 0.04).map(|(_, e)| *e).collect();
     let mut kept_sum = kept.iter().fold(0.0, |acc, e| acc + e.1);
-    if !fmg_js::truthy(kept_sum) {
+    if !crate::truthy(kept_sum) {
         kept_sum = 1.0;
     }
     let mut rounded: Vec<(u32, f64)> =
-        kept.iter().map(|e| (e.0, fmg_js::round((e.1 / kept_sum) * 10000.0) / 10000.0)).collect();
+        kept.iter().map(|e| (e.0, ((e.1 / kept_sum) * 10000.0).round() / 10000.0)).collect();
     let rounded_sum = rounded.iter().fold(0.0, |acc, e| acc + e.1);
-    let diff = fmg_js::round((1.0 - rounded_sum) * 10000.0) / 10000.0;
+    let diff = ((1.0 - rounded_sum) * 10000.0).round() / 10000.0;
     if !rounded.is_empty() && diff != 0.0 {
-        rounded[0].1 = fmg_js::max(0.0001, fmg_js::round((rounded[0].1 + diff) * 10000.0) / 10000.0);
+        rounded[0].1 = f64::max(0.0001, ((rounded[0].1 + diff) * 10000.0).round() / 10000.0);
     }
     let mut out = JsObject::new();
     for e in &rounded {
@@ -113,8 +107,8 @@ pub fn normalize_culture_weights(weights: &JsMap<u32, f64>, fallback_id: u32) ->
 pub fn resolve_settlement_architecture(
     state: &WorldState,
     s: &Settlement,
-    polity_by_id: &JsMap<u32, usize>,
-    culture_by_id: &JsMap<u32, usize>,
+    polity_by_id: &BTreeMap<u32, usize>,
+    culture_by_id: &BTreeMap<u32, usize>,
 ) -> SettlementArchitecture {
     let style_pool = get_styles_for_tone(state.meta.params.world_tone.unwrap_or(DEFAULT_WORLD_TONE));
     let adapt = |st: ArchitecturalStyle| adapt_style_to_cell_biome(st, state, s.cell_id as i64, style_pool);
@@ -186,19 +180,12 @@ pub fn resolve_settlement_architecture(
     let mut sorted_shares: Vec<(f64, f64)> = match &s.culture_shares {
         Some(o) => o
             .iter()
-            .map(|(k, &v)| (fmg_js::num::string_to_number(&k), v))
+            .map(|(k, &v)| (crate::parse_num(&k), v))
             .filter(|&(cid, _)| cid != s.culture_id as f64)
             .collect(),
         None => Vec::new(),
     };
-    sort::sort_by(&mut sorted_shares, |a, b| {
-        let d = b.1 - a.1;
-        if fmg_js::truthy(d) {
-            d
-        } else {
-            a.0 - b.0
-        }
-    });
+    sorted_shares.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
     for &(min_cid, share) in &sorted_shares {
         if share < 0.22 {
             break;

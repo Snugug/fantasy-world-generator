@@ -19,7 +19,7 @@
 
   const unavailable = $derived(store.savesAvailable ? null : SAVES_UNAVAILABLE);
   const busyBlocker = $derived(
-    store.worldBusy ? 'Wait for the world to finish before loading another.' : null,
+    store.isGenerating ? 'Wait for the world to finish before loading another.' : null,
   );
   const loadBlocker = $derived(unavailable ?? busyBlocker);
 

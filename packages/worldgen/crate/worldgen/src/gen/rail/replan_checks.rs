@@ -1,25 +1,15 @@
-//! Port of packages/generator/src/rail/replan-checks.ts.
-//!
 //! The checks a plan is read with once drawn: home lines far round, a line crowding a station,
-//! branches moved badly, seats passed over. (The part keeps no state: its closures are methods of
-//! [`Replan`].)
+//! branches moved badly, seats passed over; and the stretch helpers the re-plans share.
 
-use super::replan_state::Replan;
-use super::report::RailLineKind;
-use super::rules::{DENSITY_KM, DENSITY_LIMIT, RAIL_PLAN_RULES};
-use crate::core::{AdministrativeTier, Route};
-use crate::gen::rail_drawn_journeys::{
-    drawn_bad_ends, drawn_capitals_apart, drawn_crowded, drawn_far_round_pairs, drawn_stop_short_ends,
-};
-use fmg_js::collections::{js_map, js_set};
-use fmg_js::{JsMap, JsSet};
+use super::drawn_readings::{DrawnFault, DrawnFaults};
+use super::plan_world::pair_key_of;
+use super::replan_state::{Replan, ReplanState};
+use super::report::{RailLineKind, RailPlanReport};
+use super::rules::RAIL_PLAN_RULES;
+use crate::core::{AdministrativeTier, Route, Settlement, WorldState};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// `replanChecks(args, statePart)`: no state of its own.
-#[derive(Default)]
-pub struct ReplanChecks;
-
-/// One entry of `homeLinesFarRound`'s result.
+/// A seat whose home (or late) line, as drawn, adds a journey far round by rail.
 #[derive(Clone, Debug)]
 pub struct HomeBad {
     pub seat: u32,
@@ -27,32 +17,27 @@ pub struct HomeBad {
     pub call: bool,
     pub join: bool,
     pub stations: Vec<u32>,
-    pub faults: Vec<String>,
+    pub faults: Vec<DrawnFault>,
 }
 
-/// `${Math.min(a, b)}:${Math.max(a, b)}` as a tuple.
-#[inline]
-pub fn pair_of(a: u32, b: u32) -> (u32, u32) {
-    (a.min(b), a.max(b))
-}
-
-/// The `a:b` pair of a route's ends.
+/// The `(min, max)` ids of a route's ends.
 #[inline]
 pub fn route_pair(r: &Route) -> (u32, u32) {
-    pair_of(r.from_settlement_id as u32, r.to_settlement_id as u32)
+    pair_key_of(r.from_settlement_id as u32, r.to_settlement_id as u32)
 }
 
-/// `a:b` as the TS string.
-#[inline]
-pub fn pair_str(p: (u32, u32)) -> String {
-    format!("{}:{}", p.0, p.1)
+/// A line that crowds a station: its ends `(a, b)` (a < b) and its stretches.
+pub type CrowdingLine = ((u32, u32), FxHashSet<(u32, u32)>);
+
+/// The stretches between consecutive stations of `ids`.
+pub fn stretches(ids: &[u32]) -> impl Iterator<Item = (u32, u32)> + '_ {
+    ids.windows(2).map(|w| pair_key_of(w[0], w[1]))
 }
 
-/// The distinct `a:b` pairs of consecutive stations, in order.
+/// The distinct stretches between consecutive stations, in order.
 pub fn station_pairs(ids: &[u32]) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::new();
-    for k in 1..ids.len() {
-        let p = pair_of(ids[k - 1], ids[k]);
+    for p in stretches(ids) {
         if !out.contains(&p) {
             out.push(p);
         }
@@ -60,7 +45,7 @@ pub fn station_pairs(ids: &[u32]) -> Vec<(u32, u32)> {
     out
 }
 
-/// `linesOn`: how many of the report's lines run over each stretch.
+/// How many of the report's lines run over each stretch.
 pub fn lines_on<'l>(lines: impl IntoIterator<Item = &'l [u32]>) -> FxHashMap<(u32, u32), u32> {
     let mut m: FxHashMap<(u32, u32), u32> = FxHashMap::default();
     for ids in lines {
@@ -71,6 +56,72 @@ pub fn lines_on<'l>(lines: impl IntoIterator<Item = &'l [u32]>) -> FxHashMap<(u3
     m
 }
 
+/// The stretches of the report's home and late lines: a seat's track, not held to the crowding limit.
+pub fn seat_track(rep: &RailPlanReport) -> FxHashSet<(u32, u32)> {
+    let home = |l: &&super::report::ReportLine| l.kind == RailLineKind::Home || l.kind == RailLineKind::Late;
+    rep.lines.iter().filter(home).flat_map(|l| stretches(&l.station_ids)).collect()
+}
+
+/// The bulk lines' end stations.
+pub fn bulk_line(rep: &RailPlanReport) -> FxHashSet<u32> {
+    rep.bulk_station_ids.iter().copied().collect()
+}
+
+/// The routes of `all` that do not run over any of the stretches `own`.
+pub fn without<'r>(all: &[&'r Route], own: impl Fn(&(u32, u32)) -> bool) -> Vec<&'r Route> {
+    all.iter().copied().filter(|r| !own(&route_pair(r))).collect()
+}
+
+/// Each settlement at a route's end, with how many routes end there.
+fn track_counts<'r>(routes: impl Iterator<Item = &'r Route>) -> FxHashMap<i32, u32> {
+    let mut tracks: FxHashMap<i32, u32> = FxHashMap::default();
+    for r in routes {
+        for id in [r.from_settlement_id, r.to_settlement_id] {
+            *tracks.entry(id).or_insert(0) += 1;
+        }
+    }
+    tracks
+}
+
+/// The places under 5,000 that end exactly one route.
+fn small_line_ends<'a>(tracks: &FxHashMap<i32, u32>, by_id: &FxHashMap<u32, &'a Settlement>) -> Vec<&'a Settlement> {
+    tracks.iter().filter(|&(_, &n)| n == 1).map(|(&id, _)| by_id[&(id as u32)]).filter(|s| s.population < 5_000.0).collect()
+}
+
+/// Provincial seats without rail in `pinned` and `routes` while a place of their polity under
+/// 5,000 on their landmass ends a line.
+pub fn seats_passed_over(pinned: &[Route], routes: &[&Route], st: &ReplanState<'_>, ordered: &[&Settlement]) -> Vec<u32> {
+    let tracks = track_counts(pinned.iter().chain(routes.iter().copied()));
+    let ends = small_line_ends(&tracks, &st.by_id);
+    ordered
+        .iter()
+        .filter(|x| x.administrative_tier == AdministrativeTier::Provincial && !tracks.contains_key(&(x.id as i32)))
+        .filter(|x| ends.iter().any(|t| t.polity_id == x.polity_id && st.land_of[t.cell_id as usize] == st.land_of[x.cell_id as usize]))
+        .map(|x| x.id)
+        .collect()
+}
+
+/// `PassedSeat(small, seat)` for each seat without rail in `routes` and each place of its polity
+/// under 5,000 on its landmass that ends a line.
+pub fn passed_seat_pairs(routes: &[&Route], st: &ReplanState<'_>, ordered: &[&Settlement]) -> DrawnFaults {
+    let tracks = track_counts(routes.iter().copied());
+    let ends = small_line_ends(&tracks, &st.by_id);
+    let mut out = DrawnFaults::new();
+    for x in ordered {
+        let seat = x.administrative_tier == AdministrativeTier::Capital || x.administrative_tier == AdministrativeTier::Provincial;
+        if !seat || tracks.contains_key(&(x.id as i32)) {
+            continue;
+        }
+        for t in &ends {
+            if t.polity_id == x.polity_id && st.land_of[t.cell_id as usize] == st.land_of[x.cell_id as usize] {
+                out.insert(DrawnFault::PassedSeat(t.id, x.id));
+            }
+        }
+    }
+    out
+}
+
+/// A seat's line read by `homeLinesFarRound`.
 struct Home<'r> {
     kind: RailLineKind,
     station_ids: &'r [u32],
@@ -79,291 +130,187 @@ struct Home<'r> {
     join: bool,
 }
 
+/// The report's home and late lines, seat calls and relaxed joins.
+fn homes_of(rep: &RailPlanReport) -> Vec<Home<'_>> {
+    let lines = rep.lines.iter().filter(|l| l.kind == RailLineKind::Home || l.kind == RailLineKind::Late);
+    let mut homes: Vec<Home> =
+        lines.map(|l| Home { kind: l.kind, station_ids: &l.station_ids, seat_id: l.seat_id, call: false, join: false }).collect();
+    for c in rep.seat_calls.iter().flatten() {
+        homes.push(Home { kind: RailLineKind::Late, station_ids: &c.station_ids, seat_id: Some(c.seat_id), call: true, join: false });
+    }
+    for c in rep.relaxed_joins.iter().flatten() {
+        homes.push(Home { kind: RailLineKind::Late, station_ids: &c.station_ids, seat_id: Some(c.seat_id), call: false, join: true });
+    }
+    homes
+}
+
+/// The drawn faults of the whole network, by rule, that the home lines are read against.
+struct HomeCheck<'c, 'a> {
+    state: &'a WorldState,
+    st: &'c mut ReplanState<'a>,
+    seat_track: FxHashSet<(u32, u32)>,
+    bulk: FxHashSet<u32>,
+    unreachable: FxHashSet<(u32, u32)>,
+    far: DrawnFaults,
+    short: DrawnFaults,
+    ends: DrawnFaults,
+    cap_apart: DrawnFaults,
+    crowd: DrawnFaults,
+}
+
+/// Whether `f` is a stop-short end no line could reach.
+pub fn unreachable_end(f: &DrawnFault, unreachable: &FxHashSet<(u32, u32)>) -> bool {
+    matches!(*f, DrawnFault::StopShort(e, s) if unreachable.contains(&(e, s)))
+}
+
+/// Stop-short ends of `rs` on the drawn track but those no line could reach.
+fn short_of(st: &mut ReplanState<'_>, state: &WorldState, rs: &[&Route], unreachable: &FxHashSet<(u32, u32)>) -> DrawnFaults {
+    let mut found = st.stop_short(state, rs, RAIL_PLAN_RULES.drawn_stop_short_cone_deg);
+    found.retain(|f| !unreachable_end(f, unreachable));
+    found
+}
+
+impl HomeCheck<'_, '_> {
+    /// The faults of `rs` in the rule classes the whole network broke (`cap_apart` already read, if given).
+    fn faults_of(&mut self, rs: &[&Route], cap_apart: Option<&DrawnFaults>) -> DrawnFaults {
+        let (state, seat_track) = (self.state, &self.seat_track);
+        let mut set = if self.far.is_empty() { DrawnFaults::new() } else { self.st.far_round(state, rs) };
+        if !self.short.is_empty() {
+            set.extend(short_of(self.st, state, rs, &self.unreachable));
+        }
+        if !self.ends.is_empty() {
+            set.extend(self.st.bad_ends(state, rs, &self.bulk));
+        }
+        if !self.cap_apart.is_empty() {
+            match cap_apart {
+                Some(c) => set.extend(c.iter().copied()),
+                None => set.extend(self.st.capitals_apart(state, rs)),
+            }
+        }
+        if !self.crowd.is_empty() {
+            set.extend(self.st.crowded(state, rs, |r| seat_track.contains(&route_pair(r))));
+        }
+        set
+    }
+}
+
 impl<'a> Replan<'a> {
-    /// `[...existingPinnedRailRoutes, ...routes]`.
-    pub fn all_rail<'s>(&'s self, routes: &'s [Route]) -> Vec<&'s Route> {
-        self.args.existing_pinned_rail_routes.iter().chain(routes.iter()).collect()
-    }
-
-    /// `seatsPassedOverIn(routes)`: provincial seats without rail while a place of their polity under
-    /// 5,000 on their landmass ends a line, in `routes` (the pinned rail routes are put before them).
-    pub fn seats_passed_over_in(&self, routes: &[&Route]) -> Vec<u32> {
-        let st = &self.state;
-        let mut tracks: JsMap<i32, u32> = js_map();
-        for r in self.args.existing_pinned_rail_routes.iter().chain(routes.iter().copied()) {
-            for id in [r.from_settlement_id, r.to_settlement_id] {
-                *tracks.entry(id).or_insert(0) += 1;
-            }
-        }
-        let ends: Vec<&crate::core::Settlement> = tracks
-            .iter()
-            .filter(|(&id, &n)| n == 1 && st.by_id[&(id as u32)].population < 5_000.0)
-            .map(|(&id, _)| st.by_id[&(id as u32)])
-            .collect();
-        self.args
-            .ordered_settlements
-            .iter()
-            .filter(|x| x.administrative_tier == AdministrativeTier::Provincial && !tracks.contains_key(&(x.id as i32)))
-            .filter(|x| {
-                ends.iter().any(|t| {
-                    t.polity_id == x.polity_id && st.land_of[t.cell_id as usize] == st.land_of[x.cell_id as usize]
-                })
-            })
-            .map(|x| x.id)
-            .collect()
-    }
-
-    /// `homeLinesFarRound(routes)`: seats whose home line, as drawn in `routes`, adds a journey far round by rail.
+    /// Seats whose home line, as drawn in `routes`, adds a journey far round by rail (or another fault the network has).
     pub fn home_lines_far_round(&mut self, routes: &[Route]) -> Vec<HomeBad> {
-        let state = self.args.state;
-        let pinned = self.args.existing_pinned_rail_routes;
-        let st = &mut self.state;
-        let rep = self.reports.report.as_ref();
-        let mut homes: Vec<Home> = Vec::new();
-        if let Some(rep) = rep {
-            for l in &rep.lines {
-                if l.kind == RailLineKind::Home || l.kind == RailLineKind::Late {
-                    homes.push(Home { kind: l.kind, station_ids: &l.station_ids, seat_id: l.seat_id, call: false, join: false });
-                }
-            }
-            for c in rep.seat_calls.iter().flatten() {
-                homes.push(Home {
-                    kind: RailLineKind::Late,
-                    station_ids: &c.station_ids,
-                    seat_id: Some(c.seat_id),
-                    call: true,
-                    join: false,
-                });
-            }
-            for c in rep.relaxed_joins.iter().flatten() {
-                homes.push(Home {
-                    kind: RailLineKind::Late,
-                    station_ids: &c.station_ids,
-                    seat_id: Some(c.seat_id),
-                    call: false,
-                    join: true,
-                });
-            }
-        }
+        let Some(rep) = self.reports.report.as_ref() else { return Vec::new() };
+        let homes = homes_of(rep);
         if homes.is_empty() {
             return Vec::new();
         }
-        let all: Vec<&Route> = pinned.iter().chain(routes.iter()).collect();
-        // Track of home and late lines is not held to the crowding limit (a seat's way home, its first rail).
-        let mut seat_track: FxHashSet<(u32, u32)> = FxHashSet::default();
-        for h in &homes {
-            for k in 1..h.station_ids.len() {
-                seat_track.insert(pair_of(h.station_ids[k - 1], h.station_ids[k]));
-            }
-        }
-        let skip_crowd = |r: &Route| -> bool { seat_track.contains(&route_pair(r)) };
-        let rep = rep.unwrap();
-        let mut bulk_line: JsSet<u32> = js_set();
-        for &id in &rep.bulk_station_ids {
-            bulk_line.insert(id);
-        }
-        let unreachable: FxHashSet<&str> = rep.unreachable_ahead.iter().flatten().map(|s| s.as_str()).collect();
-        let base_far = drawn_far_round_pairs(state, &all, &st.ports, &st.far_limits, Some(&mut st.drawn));
-        let mut base_short: JsSet<String> = js_set();
-        for k in drawn_stop_short_ends(
+        let all: Vec<&Route> = self.args.existing_pinned_rail_routes.iter().chain(routes.iter()).collect();
+        let state = self.args.state;
+        let mut ck = HomeCheck {
             state,
-            &all,
-            RAIL_PLAN_RULES.far_km,
-            RAIL_PLAN_RULES.far_detour,
-            RAIL_PLAN_RULES.drawn_stop_short_cone_deg,
-            Some(&mut st.drawn),
-        ) {
-            if !unreachable.contains(k.as_str()) {
-                base_short.insert(k);
-            }
-        }
-        let base_ends = drawn_bad_ends(state, &all, &st.ports, &st.exporters, &bulk_line);
-        let base_cap_apart = drawn_capitals_apart(state, &all, &st.borders, &st.land_of);
-        let base_crowd = drawn_crowded(state, &all, DENSITY_KM, DENSITY_LIMIT, skip_crowd, Some(&mut st.drawn));
-        let mut with_all: JsSet<String> = js_set();
-        for k in base_far.iter().chain(base_short.iter()).chain(base_ends.iter()).chain(base_cap_apart.iter()).chain(base_crowd.iter()) {
-            with_all.insert(k.clone());
-        }
+            st: &mut self.state,
+            // Track of home and late lines is not held to the crowding limit (a seat's way home, its first rail).
+            seat_track: homes.iter().flat_map(|h| stretches(h.station_ids)).collect(),
+            bulk: bulk_line(rep),
+            unreachable: rep.unreachable_ahead.iter().copied().collect(),
+            far: DrawnFaults::new(),
+            short: DrawnFaults::new(),
+            ends: DrawnFaults::new(),
+            cap_apart: DrawnFaults::new(),
+            crowd: DrawnFaults::new(),
+        };
+        ck.far = ck.st.far_round(state, &all);
+        ck.short = short_of(ck.st, state, &all, &ck.unreachable);
+        ck.ends = ck.st.bad_ends(state, &all, &ck.bulk);
+        ck.cap_apart = ck.st.capitals_apart(state, &all);
+        let seat_track = &ck.seat_track;
+        ck.crowd = ck.st.crowded(state, &all, |r| seat_track.contains(&route_pair(r)));
+        let with_all: DrawnFaults = [&ck.far, &ck.short, &ck.ends, &ck.cap_apart, &ck.crowd].into_iter().flatten().copied().collect();
         if with_all.is_empty() {
             return Vec::new();
         }
-
-        // Re-evaluates only the rule classes that actually faulted in `withAll`.
-        let mut drawn_bad = |rs: &[&Route], cap_apart: Option<&JsSet<String>>| -> JsSet<String> {
-            let mut set = if !base_far.is_empty() {
-                drawn_far_round_pairs(state, rs, &st.ports, &st.far_limits, Some(&mut st.drawn))
-            } else {
-                js_set()
-            };
-            if !base_short.is_empty() {
-                for k in drawn_stop_short_ends(
-                    state,
-                    rs,
-                    RAIL_PLAN_RULES.far_km,
-                    RAIL_PLAN_RULES.far_detour,
-                    RAIL_PLAN_RULES.drawn_stop_short_cone_deg,
-                    Some(&mut st.drawn),
-                ) {
-                    if !unreachable.contains(k.as_str()) {
-                        set.insert(k);
-                    }
-                }
-            }
-            if !base_ends.is_empty() {
-                for k in drawn_bad_ends(state, rs, &st.ports, &st.exporters, &bulk_line) {
-                    set.insert(k);
-                }
-            }
-            if !base_cap_apart.is_empty() {
-                match cap_apart {
-                    Some(c) => {
-                        for k in c.iter() {
-                            set.insert(k.clone());
-                        }
-                    }
-                    None => {
-                        for k in drawn_capitals_apart(state, rs, &st.borders, &st.land_of) {
-                            set.insert(k);
-                        }
-                    }
-                }
-            }
-            if !base_crowd.is_empty() {
-                for k in drawn_crowded(state, rs, DENSITY_KM, DENSITY_LIMIT, skip_crowd, Some(&mut st.drawn)) {
-                    set.insert(k);
-                }
-            }
-            set
-        };
-        let mut bad: Vec<HomeBad> = Vec::new();
         // A stretch another planned line runs over too is not this line's alone: a line laid out over
         // track already there (out to a junction, or on through it) lists every station on that track,
         // and taking that track away would take the other lines' faults with it.
         let lines_on = lines_on(rep.lines.iter().map(|l| l.station_ids.as_slice()));
-        for h in &homes {
-            let mut pairs: FxHashSet<(u32, u32)> = FxHashSet::default();
-            for k in 1..h.station_ids.len() {
-                let key = pair_of(h.station_ids[k - 1], h.station_ids[k]);
-                if lines_on.get(&key).copied().unwrap_or(0) <= 1 {
-                    pairs.insert(key);
-                }
-            }
-            if pairs.is_empty() {
-                continue;
-            }
-            let without_routes: Vec<&Route> = all.iter().copied().filter(|r| !pairs.contains(&route_pair(r))).collect();
-            // Never drop a capital-joining link if doing so would split bordering capitals.
-            let mut after_cap_apart: Option<JsSet<String>> = None;
-            if h.join {
-                let a = drawn_capitals_apart(state, &without_routes, &st.borders, &st.land_of);
-                if a.iter().any(|k| !base_cap_apart.contains(k)) {
-                    continue;
-                }
-                after_cap_apart = Some(a);
-            }
-            let without = drawn_bad(&without_routes, after_cap_apart.as_ref());
-            let seat_id = h.seat_id.unwrap_or(h.station_ids[0]);
-            let faults: Vec<String> = with_all.iter().filter(|k| !without.contains(*k)).cloned().collect();
-            if !faults.is_empty() {
-                bad.push(HomeBad {
-                    seat: seat_id,
-                    late: h.kind == RailLineKind::Late,
-                    call: h.call,
-                    join: h.join,
-                    stations: h.station_ids.iter().copied().filter(|&x| x != seat_id).collect(),
-                    faults,
-                });
-            }
-        }
-        bad
+        homes.iter().filter_map(|h| home_bad(&mut ck, h, &all, &with_all, &lines_on)).collect()
     }
 
-    /// `crowdingLine(routes)`: `a:b` ends of a main or bulk line whose track crowds a station on the
-    /// drawn track and whose stations all keep rail without it, if any.
-    pub fn crowding_line(&mut self, routes: &[Route]) -> Option<(u32, u32)> {
+    /// Ends `(a, b)` of a main or bulk line whose track crowds a station on the drawn track and
+    /// whose stations all keep rail without it, with its stretches, if any.
+    pub fn crowding_line(&mut self, routes: &[&Route]) -> Option<CrowdingLine> {
         let state = self.args.state;
-        let pinned = self.args.existing_pinned_rail_routes;
         let st = &mut self.state;
         let rep = self.reports.report.as_ref()?;
-        let mut seat_track: FxHashSet<(u32, u32)> = FxHashSet::default();
-        for l in &rep.lines {
-            if l.kind == RailLineKind::Home || l.kind == RailLineKind::Late {
-                for k in 1..l.station_ids.len() {
-                    seat_track.insert(pair_of(l.station_ids[k - 1], l.station_ids[k]));
-                }
-            }
-        }
+        let seat_track = seat_track(rep);
         let skip = |r: &Route| -> bool { seat_track.contains(&route_pair(r)) };
-        let all: Vec<&Route> = pinned.iter().chain(routes.iter()).collect();
-        let crowded = drawn_crowded(state, &all, DENSITY_KM, DENSITY_LIMIT, skip, Some(&mut st.drawn));
+        let all: Vec<&Route> = self.args.existing_pinned_rail_routes.iter().chain(routes.iter().copied()).collect();
+        let crowded = st.crowded(state, &all, skip);
         if crowded.is_empty() {
             return None;
         }
-        for l in &rep.lines {
-            if l.kind != RailLineKind::Main && l.kind != RailLineKind::Bulk {
-                continue;
-            }
-            // (An empty line's ends are `NaN:NaN`, it owns no track and every check below passes it by.)
-            if l.station_ids.is_empty() {
-                continue;
-            }
-            let ends = pair_of(l.station_ids[0], l.station_ids[l.station_ids.len() - 1]);
+        let main = rep.lines.iter().filter(|l| (l.kind == RailLineKind::Main || l.kind == RailLineKind::Bulk) && !l.station_ids.is_empty());
+        for l in main {
+            let ends = pair_key_of(l.station_ids[0], l.station_ids[l.station_ids.len() - 1]);
             if st.crowding_lines.contains(&ends) {
                 continue;
             }
-            let own: FxHashSet<(u32, u32)> = station_pairs(&l.station_ids).into_iter().collect();
-            let rest: Vec<&Route> = all.iter().copied().filter(|r| !own.contains(&route_pair(r))).collect();
-            let mut served: FxHashSet<i32> = FxHashSet::default();
-            for r in &rest {
-                served.insert(r.from_settlement_id);
-                served.insert(r.to_settlement_id);
-            }
+            let own: FxHashSet<(u32, u32)> = stretches(&l.station_ids).collect();
+            let rest = without(&all, |p| own.contains(p));
+            let served: FxHashSet<i32> = rest.iter().flat_map(|r| [r.from_settlement_id, r.to_settlement_id]).collect();
             if !l.station_ids.iter().all(|&id| served.contains(&(id as i32))) {
                 continue;
             }
-            let after = drawn_crowded(state, &rest, DENSITY_KM, DENSITY_LIMIT, skip, Some(&mut st.drawn));
+            let after = st.crowded(state, &rest, skip);
             if crowded.iter().any(|k| !after.contains(k)) && after.iter().all(|k| crowded.contains(k)) {
-                return Some(ends);
+                return Some((ends, own));
             }
         }
         None
     }
 
-    /// `movedBranchesBad(routes)`: `end>to` of each moved branch whose station left behind (the one it
-    /// left) stops short or ends a line where none may end, in `routes`.
-    pub fn moved_branches_bad(&mut self, routes: &[Route]) -> Vec<String> {
+    /// `(end, to)` of each moved branch whose station left behind (the one it left) stops short or
+    /// ends a line where none may end, in `routes`.
+    pub fn moved_branches_bad(&mut self, routes: &[Route]) -> Vec<(u32, u32)> {
         let state = self.args.state;
-        let pinned = self.args.existing_pinned_rail_routes;
         let st = &mut self.state;
         let Some(rep) = self.reports.report.as_ref() else { return Vec::new() };
-        let moved = match &rep.moved_branches {
-            Some(m) if !m.is_empty() => m,
-            _ => return Vec::new(),
-        };
-        let all: Vec<&Route> = pinned.iter().chain(routes.iter()).collect();
-        let mut keys: JsSet<String> = drawn_stop_short_ends(
-            state,
-            &all,
-            RAIL_PLAN_RULES.far_km,
-            RAIL_PLAN_RULES.far_detour,
-            RAIL_PLAN_RULES.stop_short_cone_deg,
-            Some(&mut st.drawn),
-        );
-        let mut bulk: JsSet<u32> = js_set();
-        for &id in &rep.bulk_station_ids {
-            bulk.insert(id);
-        }
-        for k in drawn_bad_ends(state, &all, &st.ports, &st.exporters, &bulk) {
-            keys.insert(k);
-        }
-        let mut bad: Vec<String> = Vec::new();
-        for m in moved {
-            let prefix = format!("{}>", m.from_id);
-            let end = format!("end:{}", m.from_id);
-            if keys.iter().any(|k| k.starts_with(&prefix) || *k == end) {
-                bad.push(format!("{}>{}", m.end_id, m.to_id));
-            }
-        }
-        bad
+        let Some(moved) = rep.moved_branches.as_ref().filter(|m| !m.is_empty()) else { return Vec::new() };
+        let all: Vec<&Route> = self.args.existing_pinned_rail_routes.iter().chain(routes.iter()).collect();
+        let mut keys = st.stop_short(state, &all, RAIL_PLAN_RULES.stop_short_cone_deg);
+        keys.extend(st.bad_ends(state, &all, &bulk_line(rep)));
+        let left_bad = |from: u32| keys.iter().any(|&k| matches!(k, DrawnFault::StopShort(e, _) | DrawnFault::BadEnd(e) if e == from));
+        moved.iter().filter(|m| left_bad(m.from_id)).map(|m| (m.end_id, m.to_id)).collect()
     }
+}
+
+/// Home line `h`, if taking away the stretches it alone runs over fixes faults of the drawn network
+/// (never splitting bordering capitals where it joins them).
+fn home_bad(
+    ck: &mut HomeCheck<'_, '_>,
+    h: &Home<'_>,
+    all: &[&Route],
+    with_all: &DrawnFaults,
+    lines_on: &FxHashMap<(u32, u32), u32>,
+) -> Option<HomeBad> {
+    let pairs: FxHashSet<(u32, u32)> = stretches(h.station_ids).filter(|key| lines_on.get(key).copied().unwrap_or(0) <= 1).collect();
+    if pairs.is_empty() {
+        return None;
+    }
+    let without_routes = without(all, |p| pairs.contains(p));
+    // Never drop a capital-joining link if doing so would split bordering capitals.
+    let mut after_cap_apart: Option<DrawnFaults> = None;
+    if h.join {
+        let a = ck.st.capitals_apart(ck.state, &without_routes);
+        if a.iter().any(|k| !ck.cap_apart.contains(k)) {
+            return None;
+        }
+        after_cap_apart = Some(a);
+    }
+    let without_faults = ck.faults_of(&without_routes, after_cap_apart.as_ref());
+    let seat = h.seat_id.unwrap_or(h.station_ids[0]);
+    let faults: Vec<DrawnFault> = with_all.difference(&without_faults).copied().collect();
+    if faults.is_empty() {
+        return None;
+    }
+    let stations = h.station_ids.iter().copied().filter(|&x| x != seat).collect();
+    Some(HomeBad { seat, late: h.kind == RailLineKind::Late, call: h.call, join: h.join, stations, faults })
 }

@@ -9,9 +9,8 @@ use super::resolve_settlement_architecture::{
     substrate_urban_mult,
 };
 use crate::core::{is_living_culture, AdministrativeTier, RouteMedium, WorldState};
-use crate::gen::det_math::det_exp;
 use crate::gen::settlement_graph::build_settlement_graph;
-use fmg_js::{max, min, JsMap, JsSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `generateCulturesSpread` (Phase B, Stage 5): Phase 1 pre-industrial `Settlement.cultureShares`,
 /// living culture shares projected onto `WorldCells`, and `Settlement.architecture` palimpsests.
@@ -21,15 +20,15 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
         return;
     }
 
-    let mut culture_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut culture_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, c) in state.cultures.iter().enumerate() {
         culture_by_id.insert(c.id, i);
     }
-    let mut polity_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut polity_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, p) in state.polities.iter().enumerate() {
         polity_by_id.insert(p.id, i);
     }
-    let mut living_ids: JsSet<u32> = fmg_js::collections::js_set();
+    let mut living_ids: BTreeSet<u32> = BTreeSet::new();
     for c in state.cultures.iter().filter(|c| is_living_culture(c)) {
         living_ids.insert(c.id);
     }
@@ -38,7 +37,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
             living_ids.insert(c.id);
         }
     }
-    let first_living_id = *living_ids.get_index(0).unwrap();
+    let first_living_id = *living_ids.first().unwrap();
 
     if state.settlements.is_empty() {
         project_cultures_to_cells(state);
@@ -61,7 +60,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
         } else {
             first_living_id
         };
-        base_living_cid[i] = fmg_js::to_uint16(v as f64);
+        base_living_cid[i] = (v as f64) as i64 as u16;
         is_harbor[i] = if has_adjacent_ocean_cell(state, s) { 1 } else { 0 };
     }
 
@@ -76,9 +75,9 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
         }
 
         let base_cid = base_living_cid[i] as u32;
-        let mut weights: JsMap<u32, f64> = fmg_js::collections::js_map();
+        let mut weights: BTreeMap<u32, f64> = BTreeMap::new();
         weights.insert(base_cid, 1.0);
-        let add_weight = |weights: &mut JsMap<u32, f64>, cid: u32, delta: f64| {
+        let add_weight = |weights: &mut BTreeMap<u32, f64>, cid: u32, delta: f64| {
             if delta <= 0.0 || !living_ids.contains(&cid) {
                 return;
             }
@@ -109,7 +108,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
 
         // 3. Trade-partner, port & cross-border minorities
         let edges = &graph.adj[i];
-        let mut seen_two_hop: JsSet<usize> = fmg_js::collections::js_set();
+        let mut seen_two_hop: BTreeSet<usize> = BTreeSet::new();
         seen_two_hop.insert(i);
         for edge in edges {
             seen_two_hop.insert(edge.to_idx);
@@ -119,11 +118,11 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
                 continue;
             }
 
-            let trade_factor = min(1.0, max(0.0, edge.trade));
-            let raw_contact = det_exp(-edge.base_cost / 440.0)
+            let trade_factor = f64::min(1.0, f64::max(0.0, edge.trade));
+            let raw_contact = f64::exp(-edge.base_cost / 440.0)
                 * (0.35 + 0.65 * trade_factor)
-                * (max(100.0, nb.population) / max(600.0, s.population)).sqrt();
-            let mut contact = min(0.38, max(0.0, raw_contact));
+                * (f64::max(100.0, nb.population) / f64::max(600.0, s.population)).sqrt();
+            let mut contact = f64::min(0.38, f64::max(0.0, raw_contact));
             if edge.medium.is(RouteMedium::Sea) || edge.medium.is(RouteMedium::River) || is_harbor[i] == 1 {
                 contact *= 1.4;
             }
@@ -149,11 +148,11 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
                         continue;
                     }
                     let total_cost = e1.base_cost + e2.base_cost;
-                    let trade_factor = min(1.0, max(0.0, min(e1.trade, e2.trade)));
-                    let raw_contact = det_exp(-total_cost / 440.0)
+                    let trade_factor = f64::min(1.0, f64::max(0.0, f64::min(e1.trade, e2.trade)));
+                    let raw_contact = f64::exp(-total_cost / 440.0)
                         * (0.35 + 0.65 * trade_factor)
-                        * (max(100.0, nb2.population) / max(600.0, s.population)).sqrt();
-                    let mut contact = min(0.38, max(0.0, raw_contact)) * 0.35;
+                        * (f64::max(100.0, nb2.population) / f64::max(600.0, s.population)).sqrt();
+                    let mut contact = f64::min(0.38, f64::max(0.0, raw_contact)) * 0.35;
                     if e1.medium.is(RouteMedium::Sea) || e2.medium.is(RouteMedium::Sea) {
                         contact *= 1.3;
                     }
@@ -167,7 +166,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
         let mut top_cid = base_cid as f64;
         let mut top_share = -1.0;
         for (k, &v) in normalized.iter() {
-            let cid = fmg_js::num::string_to_number(&k);
+            let cid = crate::parse_num(&k);
             if v > top_share || (v == top_share && cid < top_cid) {
                 top_share = v;
                 top_cid = cid;

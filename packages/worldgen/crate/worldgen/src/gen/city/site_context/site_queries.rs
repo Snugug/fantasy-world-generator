@@ -227,7 +227,7 @@ impl SiteQueries {
     /// - Casts perpendicular bank-to-bank rays from the wet midpoint with bisected bank edges
     /// - Verifies dry abutments, midpoint strictly wet, and `>= 45%` interior samples strictly wet.
     pub fn resolve_verified_river_crossing(&self, p_in: Pt, p_out: Pt, max_span: f64) -> Option<(Pt, Pt, f64)> {
-        let chord_len = (p_out[0] - p_in[0]).hypot(p_out[1] - p_in[1]);
+        let chord_len = crate::math::len2(p_out[0] - p_in[0], p_out[1] - p_in[1]);
         if chord_len < 6.0 {
             return None;
         }
@@ -302,8 +302,8 @@ impl SiteQueries {
             if best.is_none_or(|(_, _, bs)| span < bs) {
                 let pa: Pt = [mid[0] + ux * dp, mid[1] + uy * dp];
                 let pb: Pt = [mid[0] - ux * dn, mid[1] - uy * dn];
-                let d_a_in = (pa[0] - p_in[0]).hypot(pa[1] - p_in[1]);
-                let d_b_in = (pb[0] - p_in[0]).hypot(pb[1] - p_in[1]);
+                let d_a_in = crate::math::len2(pa[0] - p_in[0], pa[1] - p_in[1]);
+                let d_b_in = crate::math::len2(pb[0] - p_in[0], pb[1] - p_in[1]);
                 if d_a_in <= d_b_in {
                     best = Some((pa, pb, span));
                 } else {
@@ -337,10 +337,6 @@ impl SiteQueries {
             return None;
         }
         Some((pa, pb, span))
-    }
-
-    pub fn shortest_river_crossing(&self, p_in: Pt, p_out: Pt) -> Option<(Pt, Pt, f64)> {
-        self.resolve_verified_river_crossing(p_in, p_out, 300.0)
     }
 
     #[inline]

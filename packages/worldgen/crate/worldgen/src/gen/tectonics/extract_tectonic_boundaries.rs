@@ -7,9 +7,7 @@ use crate::core::{MeshGraph, TectonicBoundary, TectonicBoundaryKind};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::spline::{chaikin_smooth_open, Point2D};
 use fmg_js::jsb::Typed;
-use fmg_js::math::hypot2;
-use fmg_js::sort::{sort_default_str, v8_sort_copy};
-use fmg_js::{max, min};
+
 use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy, Debug)]
@@ -30,7 +28,7 @@ pub fn eval_plate_partition(x: f64, y: f64, plates: &[InternalPlate], warp: &War
     for (p, plate) in plates.iter().enumerate() {
         let mut p_dist = f64::INFINITY;
         for sd in &plate.seeds {
-            let d = hypot2(wx - sd.x, wy - sd.y) / sd.weight;
+            let d = crate::math::len2(wx - sd.x, wy - sd.y) / sd.weight;
             if d < p_dist {
                 p_dist = d;
             }
@@ -80,7 +78,7 @@ pub fn propagate_boundary_field(
         }
         if dist[c] as f64 > 0.0 || inten > intensity[c] as f64 {
             dist[c] = 0.0;
-            intensity[c] = max(intensity[c] as f64, inten) as f32;
+            intensity[c] = f64::max(intensity[c] as f64, inten) as f32;
             heap.push(c as u32, 0.0);
         }
     }
@@ -104,7 +102,7 @@ pub fn propagate_boundary_field(
                     continue;
                 }
             }
-            let step = hypot2(cell_x[v] as f64 - ux, cell_y[v] as f64 - uy);
+            let step = crate::math::len2(cell_x[v] as f64 - ux, cell_y[v] as f64 - uy);
             let nd = du + step;
             if nd < dist[v] as f64 && nd <= max_dist {
                 dist[v] = nd as f32;
@@ -145,8 +143,8 @@ pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSe
     let mut keys: Vec<String> = Vec::new();
 
     for seg in edge_segs {
-        let a = min(seg.plate_a_id as f64, seg.plate_b_id as f64) as u32;
-        let b = max(seg.plate_a_id as f64, seg.plate_b_id as f64) as u32;
+        let a = f64::min(seg.plate_a_id as f64, seg.plate_b_id as f64) as u32;
+        let b = f64::max(seg.plate_a_id as f64, seg.plate_b_id as f64) as u32;
         let key = format!("{}:{}:{}:{}", a, b, seg.kind.as_str(), seg.overriding_plate_id.unwrap_or(0));
         let grp = groups.entry(key.clone()).or_insert_with(|| {
             keys.push(key);
@@ -157,7 +155,7 @@ pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSe
 
     let mut out: Vec<TectonicBoundary> = Vec::new();
     let mut sorted_keys = keys;
-    sort_default_str(&mut sorted_keys);
+    sorted_keys.sort();
 
     for key in &sorted_keys {
         let grp = &groups[key];
@@ -179,7 +177,7 @@ pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSe
         }
 
         let mut used_seg = vec![0u8; grp.segs.len()];
-        v8_sort_copy(&mut vertices, |a, b| a as f64 - b as f64);
+        vertices.sort_unstable();
         let mut ordered_starts: Vec<u32> = vertices.iter().copied().filter(|v| adj[v].len() != 2).collect();
         ordered_starts.extend(vertices.iter().copied().filter(|v| adj[v].len() == 2));
 
@@ -231,7 +229,7 @@ pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSe
                     plate_a_id: grp.plate_a_id,
                     plate_b_id: grp.plate_b_id,
                     kind: grp.kind,
-                    intensity: clamp(inten_sum / max(1.0, seg_count), 0.1, 1.0),
+                    intensity: clamp(inten_sum / f64::max(1.0, seg_count), 0.1, 1.0),
                     overriding_plate_id: grp.overriding_plate_id,
                     coordinates: Typed(coords),
                 });

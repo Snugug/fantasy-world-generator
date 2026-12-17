@@ -5,11 +5,10 @@ use super::ecological_compatibility::{
     biome_of, border_multiplier, derive_religion_ecology, ecological_compatibility, settlement_has_harbor, ReligionEcology,
 };
 use crate::core::{AdministrativeTier, Biome, Polity, Religion, ReligionForm, RouteMedium, WorldState};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_exp;
+use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
 use crate::gen::settlement_graph::{GraphMedium, SettlementGraph};
-use fmg_js::JsMap;
+use std::collections::BTreeMap;
 
 /// Raw unnormalized religious influence matrix: `raw[settlementIdx][religionIdx]`.
 pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, religions: &[Religion]) -> Vec<Vec<f64>> {
@@ -22,7 +21,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
         return raw;
     }
 
-    let polity_by_id: JsMap<u32, &Polity> = state.polities.iter().map(|p| (p.id, p)).collect();
+    let polity_by_id: BTreeMap<u32, &Polity> = state.polities.iter().map(|p| (p.id, p)).collect();
     let radius = state.meta.planet_radius_meters;
 
     // Precomputed settlement attributes (typed arrays: f32 for elevation, flux and the trade sum).
@@ -55,7 +54,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
         let r_ecology =
             derive_religion_ecology(r, biome(hearth_idx), s_elev[hearth_idx] as f64, s_flux[hearth_idx] as f64, s_harbor[hearth_idx]);
         let (border_polity, border_culture) = border_multiplier(r.outreach);
-        let expansionism = fmg_js::max(0.4, if fmg_js::truthy(r.expansionism) { r.expansionism } else { 1.0 });
+        let expansionism = f64::max(0.4, if crate::truthy(r.expansionism) { r.expansionism } else { 1.0 });
 
         dist.fill(f64::INFINITY);
         dist[hearth_idx] = 0.0;
@@ -102,7 +101,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                     cost *= if v_eco_compat >= 0.85 {
                         0.92
                     } else {
-                        fmg_js::min(4.2, 1.15 / fmg_js::max(0.22, v_eco_compat))
+                        f64::min(4.2, 1.15 / f64::max(0.22, v_eco_compat))
                     };
                 } else if r.form == ReligionForm::Veneration {
                     if Some(sv.culture_id) == r.origin_culture_id {
@@ -135,7 +134,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                     cost *= 1.65;
                 }
 
-                let next_d = d + fmg_js::max(1.0, cost);
+                let next_d = d + f64::max(1.0, cost);
                 if next_d < dist[v] {
                     dist[v] = next_d;
                     heap.push(v as u32, next_d);
@@ -178,10 +177,10 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                 && (eff_d <= max_reach_eff
                     || is_state_faith
                     || (r.form == ReligionForm::Veneration && Some(s.culture_id) == r.origin_culture_id));
-            let mut score = if within_reach && eff_d.is_finite() { det_exp(-eff_d / scale_km) } else { 0.0 };
+            let mut score = if within_reach && eff_d.is_finite() { f64::exp(-eff_d / scale_km) } else { 0.0 };
 
             if i == hearth_idx {
-                score = fmg_js::max(
+                score = f64::max(
                     score,
                     if r.form == ReligionForm::Patron {
                         2.6
@@ -203,7 +202,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
             match r.form {
                 ReligionForm::Patron => {
                     let direct_km = haversine_meters(hearth.lon, hearth.lat, s.lon, s.lat, radius) / 1000.0;
-                    patron_radial = det_exp(-direct_km / (210.0 * expansionism));
+                    patron_radial = f64::exp(-direct_km / (210.0 * expansionism));
                     score = score * 0.55 + patron_radial * 0.75 * (if i == hearth_idx { 2.0 } else { 1.0 });
                     if r_ecology != ReligionEcology::Universal && i != hearth_idx {
                         score *= 0.45 + 0.55 * i_eco_compat;
@@ -211,14 +210,14 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                 }
                 ReligionForm::Animism => {
                     if i_eco_compat >= 0.85 && eff_d < 520.0 {
-                        score += if i == hearth_idx { 0.5 } else { 0.28 * det_exp(-eff_d / 360.0) };
+                        score += if i == hearth_idx { 0.5 } else { 0.28 * f64::exp(-eff_d / 360.0) };
                     } else if i_eco_compat < 0.85 {
                         score *= i_eco_compat;
                     }
                 }
                 ReligionForm::Veneration => {
                     if Some(s.culture_id) == r.origin_culture_id {
-                        score += if i == hearth_idx { 0.45 } else { 0.32 * det_exp(-eff_d / 520.0) };
+                        score += if i == hearth_idx { 0.45 } else { 0.32 * f64::exp(-eff_d / 520.0) };
                     } else {
                         score *= 0.22;
                     }
@@ -234,7 +233,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                     }
                 }
                 ReligionForm::Pantheon => {
-                    score *= 1.0 + fmg_js::min(0.28, s_trade_sum[i] as f64 * 0.12);
+                    score *= 1.0 + f64::min(0.28, s_trade_sum[i] as f64 * 0.12);
                     if r_ecology != ReligionEcology::Universal && i != hearth_idx {
                         score *= 0.55 + 0.45 * i_eco_compat;
                     }
@@ -248,7 +247,7 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                         0.09
                     }) + (if s_harbor[i] { 0.14 } else { 0.0 })
                         + s.economy.inequality * 0.22
-                        + fmg_js::min(0.18, s_trade_sum[i] as f64 * 0.09);
+                        + f64::min(0.18, s_trade_sum[i] as f64 * 0.09);
                     score *= urban_pull;
                 }
                 _ => {}
@@ -294,9 +293,9 @@ pub fn compute_raw_influences(state: &WorldState, graph: &SettlementGraph, relig
                         strong_neighbors += 1;
                     }
                 }
-                let resonance = fmg_js::min(2.4, comm_sum);
+                let resonance = f64::min(2.4, comm_sum);
                 let cluster_bonus = if strong_neighbors >= 2 {
-                    0.35 * resonance * fmg_js::min(2.0, (strong_neighbors - 1) as f64)
+                    0.35 * resonance * f64::min(2.0, (strong_neighbors - 1) as f64)
                 } else {
                     0.0
                 };

@@ -1,19 +1,16 @@
-//! Port of packages/generator/src/rail/square-segment.ts.
-//!
-//! One stretch of a line laid again square to the stations at its ends. The TS parts return
-//! objects of aliases; here each part keeps only what it makes ([`SquareStretch`],
-//! [`SquareWatch`], ...) and reads the plan and line through `self` / `given.line`.
+//! One stretch of a line laid again square to the stations at its ends.
 
 use crate::core::Settlement;
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_straighten::call_limit;
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
+use crate::gen::rail::square_path::SquareCtx;
 use crate::gen::rail::square_segment_args::SquareSegmentArgs;
 use fmg_js::JsObject;
 use rustc_hash::FxHashSet;
 
-/// `squareStretch`: the stretch and its two stations.
+/// The stretch and its two stations.
 pub struct SquareStretch {
     pub seg: Vec<u32>,
     /// `seg.length - 1`.
@@ -26,7 +23,7 @@ pub struct SquareStretch {
     pub after_b: i32,
 }
 
-/// `squareWatch`: what the stretch was drawn leaving by, the places a new way must not pass, and
+/// What the stretch was drawn leaving by, the places a new way must not pass, and
 /// what the way it has costs.
 pub struct SquareWatch<'a> {
     pub into_start: i32,
@@ -38,71 +35,20 @@ pub struct SquareWatch<'a> {
     pub old_cost: f64,
 }
 
-/// `p.reduce((m, c, k) => (k === 0 ? 0 : m + cellMeters(p[k - 1], c)), 0)`.
+/// The length of the cell path `p`, m.
 pub(crate) fn len_of(plan: &Plan<'_>, p: &[u32]) -> f64 {
-    let mut m = 0.0;
-    for k in 1..p.len() {
-        m += plan.cell_meters(p[k - 1], p[k]);
-    }
-    m
+    p.windows(2).fold(0.0, |m, w| m + plan.world.cell_meters(w[0], w[1]))
 }
 
 impl<'a> Plan<'a> {
-    /// `squareSegment(...)`: one stretch of a line, between two of its stations, laid again square to
-    /// both where a way within the cost allows; its cells (after the first) go to `out`.
+    /// One stretch of a line, between two of its stations, laid again square to both where a way
+    /// within the cost allows; its cells (after the first) go to `out`.
     pub fn square_segment(&mut self, given: &SquareSegmentArgs<'_, '_>, g: &mut PlanarRailGraphState<'a>, out: &mut Vec<u32>) {
-        let line = given.line;
         let st = self.square_stretch(given, out);
-        let (a, b, n) = (st.a, st.b, st.n);
-        let keep = |out: &mut Vec<u32>| out.extend_from_slice(&st.seg[1..]);
-        if n < 1
-            || (line.end_fits(self, g, a, st.seg[1], st.into_a)
-                && line.end_fits(self, g, b, st.seg[n - 1], st.after_b)
-                && !self.hugs_river(&st.seg))
-            || line.side_on_other(self, g, a)
-            || line.side_on_other(self, g, b)
-        {
-            keep(out);
+        let Some((r, for_river_only)) = self.square_way(given, &st, g, out) else {
+            out.extend_from_slice(&st.seg[1..]);
             return;
-        }
-        let watch = self.square_watch(given, &st, out, g);
-        // A stretch through a tunnel the ground price cannot cost is left as it is.
-        if !watch.old_cost.is_finite() {
-            keep(out);
-            return;
-        }
-        let mut search = self.square_search(given, &st, &watch, g);
-        let seeds = self.square_seeds(given, &st, &watch, &mut search, g);
-        let goals = self.square_goals(given, &st, &watch, &mut search, g);
-        let run = self.square_search_run(given, &st, &watch, &mut search, &goals, g);
-        if run.best_he < 0 {
-            keep(out);
-            return;
-        }
-        let r = self.square_path(given, &st, &watch, &search, &seeds, &run, g).r;
-        // No wandering: a stretch is no longer than 1.35 times the straight line between its
-        // stations, unless the way it replaces was longer still.
-        let straight_m = self.cell_meters(r[0], r[r.len() - 1]);
-        let runs_on = r[0] != st.seg[0] || r[r.len() - 1] != st.seg[n];
-        // Re-routed only to keep off a river (its ends were square), it stays about as long as it was.
-        let for_river_only = line.end_fits(self, g, a, st.seg[1], st.into_a) && line.end_fits(self, g, b, st.seg[n - 1], st.after_b);
-        if !runs_on
-            && (len_of(self, &r) > fmg_js::max(1.35 * straight_m, len_of(self, &st.seg))
-                || (for_river_only && len_of(self, &r) > 1.1 * len_of(self, &st.seg)))
-        {
-            keep(out);
-            return;
-        }
-        let back: Vec<u32> = r[..r.len() - 1].iter().rev().copied().collect();
-        if !line.keeps_spur(self, g, a, &r[1..]) || !line.keeps_spur(self, g, b, &back) {
-            keep(out);
-            return;
-        }
-        let wp = self.args.water_port_ids;
-        if watch.watch.iter().any(|x| self.km_to_path(x.lon, x.lat, &r) < call_limit(wp, x)) {
-            keep(out);
-            return;
-        }
+        };
         if given.si == 0 {
             out[0] = r[0];
         }
@@ -113,10 +59,57 @@ impl<'a> Plan<'a> {
         let sb = self.world.settlement_by_cell[&r[r.len() - 1]].id;
         let key = format!("{}:{}", sa.min(sb), sa.max(sb));
         let why = if for_river_only { "laid again to keep off a river" } else { "laid again to meet its stations along their axes" };
-        self.report.report.not_straight.get_or_insert_with(JsObject::new).insert(&key, why.to_string());
+        self.report.not_straight.get_or_insert_with(JsObject::new).insert(&key, why.to_string());
     }
 
-    /// `squareStretch(given)`.
+    /// The stretch laid again square to its stations (and whether only to keep off a river), or
+    /// None where it stays as it is: its ends are square already, no way within the cost is found,
+    /// or the way found wanders, loses a spur or passes a town it should call at.
+    fn square_way(&mut self, given: &SquareSegmentArgs<'_, '_>, st: &SquareStretch, g: &mut PlanarRailGraphState<'a>, out: &[u32]) -> Option<(Vec<u32>, bool)> {
+        let line = given.line;
+        let (a, b, n) = (st.a, st.b, st.n);
+        if n < 1 {
+            return None;
+        }
+        let ends_fit = line.end_fits(self, g, a, st.seg[1], st.into_a) && line.end_fits(self, g, b, st.seg[n - 1], st.after_b);
+        if (ends_fit && !self.hugs_river(&st.seg)) || line.side_on_other(self, g, a) || line.side_on_other(self, g, b) {
+            return None;
+        }
+        let watch = self.square_watch(given, st, out, g);
+        // A stretch through a tunnel the ground price cannot cost is left as it is.
+        if !watch.old_cost.is_finite() {
+            return None;
+        }
+        let cx = SquareCtx { given, st, watch: &watch };
+        let mut search = self.square_search(&cx, g);
+        let seeds = self.square_seeds(&cx, &mut search, g);
+        let goals = self.square_goals(&cx, &mut search, g);
+        let run = self.square_search_run(&cx, &mut search, &goals, g);
+        if run.best_he < 0 {
+            return None;
+        }
+        let r = self.square_path(&cx, &search, &seeds, &run, g);
+        // No wandering: a stretch is no longer than 1.35 times the straight line between its
+        // stations, unless the way it replaces was longer still; re-routed only to keep off a river
+        // (its ends were square), it stays about as long as it was.
+        let straight_m = self.world.cell_meters(r[0], r[r.len() - 1]);
+        let runs_on = r[0] != st.seg[0] || r[r.len() - 1] != st.seg[n];
+        let (len_r, len_seg) = (len_of(self, &r), len_of(self, &st.seg));
+        if !runs_on && (len_r > f64::max(1.35 * straight_m, len_seg) || (ends_fit && len_r > 1.1 * len_seg)) {
+            return None;
+        }
+        let back: Vec<u32> = r[..r.len() - 1].iter().rev().copied().collect();
+        if !line.keeps_spur(self, g, a, &r[1..]) || !line.keeps_spur(self, g, b, &back) {
+            return None;
+        }
+        let wp = self.args.water_port_ids;
+        if watch.watch.iter().any(|x| self.km_to_path(x.lon, x.lat, &r) < call_limit(wp, x)) {
+            return None;
+        }
+        Some((r, ends_fit))
+    }
+
+    /// The stretch `given.si` of the line, as squared so far into `out`.
     pub fn square_stretch(&self, given: &SquareSegmentArgs<'_, '_>, out: &[u32]) -> SquareStretch {
         let segs = &given.line.segs;
         let si = given.si;
@@ -129,7 +122,8 @@ impl<'a> Plan<'a> {
         SquareStretch { seg, n, a, b, into_a, after_b }
     }
 
-    /// `squareWatch(given, stretchPart)`.
+    /// What the stretch was drawn leaving by, the cells and towns a new way must keep off, and
+    /// what its way costs.
     pub fn square_watch(
         &mut self,
         given: &SquareSegmentArgs<'_, '_>,
@@ -150,7 +144,7 @@ impl<'a> Plan<'a> {
         let next_after = if si + 1 < segs.len() { segs[si + 1][1] as i32 } else { -1 };
         // The end of a station a stretch leaves by is the side it heads for some way out (as drawn).
         let sight_of = |p: &Plan<'_>, st: u32, cells: &[u32]| -> u32 {
-            cells.iter().copied().find(|&c| p.cell_meters(st, c) >= 30_000.0).unwrap_or(cells[cells.len() - 1])
+            cells.iter().copied().find(|&c| p.world.cell_meters(st, c) >= 30_000.0).unwrap_or(cells[cells.len() - 1])
         };
         let was_a = {
             let s = sight_of(self, a, &seg[1..]);
@@ -161,7 +155,7 @@ impl<'a> Plan<'a> {
             let s = sight_of(self, b, &back);
             line.drawn_end(self, g, b, s)
         };
-        let reach_km = self.cell_meters(a, b) / 1000.0 + RAIL_PLAN_RULES.major_call_km + self.calls.cell_km;
+        let reach_km = self.world.cell_meters(a, b) / 1000.0 + RAIL_PLAN_RULES.major_call_km + self.calls.cell_km;
         let watch = self.watch_of(seg, line.land, reach_km);
         let old_cost = self.way_ground_cost(seg, 0, n) + self.river_cost(seg, 0, n);
         SquareWatch { into_start, next_after, own, was_a, was_b, watch, old_cost }

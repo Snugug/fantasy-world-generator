@@ -1,32 +1,18 @@
 //! Port of packages/generator/src/road-economy/through-towns-on-the-way.ts.
 
-use super::build_transport::{
-    build_transport, per_tonne_cost, surface_change, surface_of, surface_rank, trail_terrain_factor, WaterLane,
+use super::{
+    per_tonne_cost, surface_change, surface_of, surface_rank, trail_terrain_factor,
     REDUNDANT_DETOUR_RATIO,
 };
 use crate::core::WorldState;
-use crate::gen::economy_trade::TransportGraph;
 use crate::gen::land_network::{LandLink, LandNetwork, RoadSurface};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::road_graph::{
-    get_route_spatial_cache, half_edge_index, has_dry_cell_crossing, is_dry_land_cell, river_threshold_for,
+    get_route_spatial_cache, half_edge_index, has_dry_cell_crossing, is_dry_land_cell,
     road_edge_key, RoadEdgeKey, SettlementByCell,
 };
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
-use rustc_hash::{FxHashMap, FxHashSet};
-
-/// Contracts the land network plus water lanes into a TransportGraph (and the edge ids per link).
-pub fn to_transport_graph(
-    net: &LandNetwork,
-    state: &WorldState,
-    lanes: &[WaterLane],
-    river_threshold: Option<f64>,
-) -> (TransportGraph, FxHashMap<u32, Vec<usize>>) {
-    let rt = river_threshold.unwrap_or_else(|| river_threshold_for(state));
-    let b = build_transport(net, state, lanes, rt);
-    (b.graph, b.edges_of_link)
-}
+use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 /// Settlement polity ids at the two ends of a link (0 when a settlement is missing or unclaimed).
 pub fn end_polities(state: &WorldState, link: &LandLink) -> [u32; 2] {
@@ -44,7 +30,7 @@ pub fn end_polities(state: &WorldState, link: &LandLink) -> [u32; 2] {
 }
 
 /// Who pays for building edge u→v of a link whose end settlements belong to `ends`.
-pub fn charge_build_cost(by_polity: &mut JsMap<u32, f64>, holder: u32, ends: [u32; 2], cost: f64) {
+pub fn charge_build_cost(by_polity: &mut BTreeMap<u32, f64>, holder: u32, ends: [u32; 2], cost: f64) {
     let mut add = |id: u32, v: f64| {
         let prev = by_polity.get(&id).copied().unwrap_or(0.0);
         by_polity.insert(id, prev + v);
@@ -60,7 +46,7 @@ pub fn charge_build_cost(by_polity: &mut JsMap<u32, f64>, holder: u32, ends: [u3
             payers.push(p);
         }
     }
-    fmg_js::sort::v8_sort_copy(&mut payers, |x, y| x as f64 - y as f64);
+    payers.sort_unstable();
     if payers.is_empty() {
         add(0, cost);
     } else {
@@ -204,11 +190,11 @@ pub fn through_towns_on_the_way(
     settlement_cells: &FxHashSet<usize>,
     buildable: &dyn Fn(&LandNetwork, usize, usize, usize, RoadSurface) -> bool,
     window_tier: &dyn Fn(&LandNetwork, &[usize], usize, usize) -> Option<RoadSurface>,
-) -> (Vec<usize>, JsMap<RoadEdgeKey, RoadSurface>) {
+) -> (Vec<usize>, BTreeMap<RoadEdgeKey, RoadSurface>) {
     let mesh = &state.mesh;
     let mut p: Vec<usize> = path.to_vec();
-    let mut raised: JsMap<RoadEdgeKey, RoadSurface> = js_map();
-    let empty: SettlementByCell = js_map();
+    let mut raised: BTreeMap<RoadEdgeKey, RoadSurface> = BTreeMap::new();
+    let empty: SettlementByCell = BTreeMap::new();
 
     let ok = |net: &mut LandNetwork, tier: RoadSurface, u: usize, v: usize| -> bool {
         let i = mesh_step(state, u, v);
@@ -270,7 +256,7 @@ pub fn through_towns_on_the_way(
     };
 
     let mut towns: Vec<usize> = near.into_iter().collect();
-    fmg_js::sort::v8_sort_copy(&mut towns, |a, b| a as f64 - b as f64);
+    towns.sort_unstable();
     for town in towns {
         if p.contains(&town) {
             continue;

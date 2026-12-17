@@ -15,216 +15,10 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('virtual:world-cache-version', () => ({ default: 'test-world-ver' }));
 vi.mock('virtual:tile-cache-version', () => ({ default: 'test-tile-ver' }));
 import type { TileCoord } from '@fantasy-maps/core';
-import type { CompiledTilePayload } from '@fantasy-maps/tiles';
-import { DEFAULT_STAGE_WEIGHTS_MS, startProgress } from '../src/lib/loading-progress.js';
-import { worldStudioStoreScheduleTileRender } from '../src/lib/worldStore/world-studio-store-activate-map-feature.js';
 import { worldStudioStoreHandleWorkerMessage } from '../src/lib/worldStore/world-studio-store-handle-worker-message.js';
-import { worldStudioStorePumpTileQueue, worldStudioStoreRequestTile } from '../src/lib/worldStore/world-studio-store-pump-tile-queue.js';
-import { worldStudioStoreFinishFirstTiles, worldStudioStoreStartFirstTiles } from '../src/lib/worldStore/world-studio-store-save-world.js';
 import { mapViewportViewSchedulePaint } from '../src/lib/components/MapViewport.view/map-viewport-view-sync-drawable-geometries.js';
 import type { MapViewportView } from '../src/lib/components/MapViewport.view/map-viewport-view.svelte.js';
-import type { WorldStudioStore } from '../src/lib/worldStore/world-studio-store.js';
-import type { WorkerRequest, WorldSummary } from '../src/worker/protocol.js';
-
-function makePayload(coord: TileCoord): CompiledTilePayload {
-  return {
-    coord,
-    terrainField: new Float32Array([10, 500, 15, 1]),
-    polygons: {},
-    lines: {},
-    symbols: {},
-  };
-}
-
-function makeSummary(): WorldSummary {
-  return {
-    meta: {
-      worldSeed: 2026,
-      bounds: { minLon: -20, minLat: 20, maxLon: 20, maxLat: 60 },
-      planetRadiusMeters: 6_371_000,
-      params: {},
-    },
-    polities: [],
-    provinces: [],
-    municipalities: [],
-    polityGeo: {},
-    territoryGeography: {},
-    cultures: [],
-    architecturalSpheres: [],
-    religions: [],
-    languages: [],
-    namebaseNames: {},
-    hasTectonics: false,
-    volcanoes: [],
-    volcanoSacredReligionIds: {},
-    naturalLandmarks: [],
-    lakeNames: {},
-    lakeOutlines: {},
-    ruralSites: [],
-    settlements: [],
-    riverCount: 1,
-    routeCount: 1,
-    glyphAtlas: { width: 1, height: 1, alphaTexels: new Uint8Array(1), glyphs: {}, baseFontSize: 24, buffer: 3 },
-  } as unknown as WorldSummary;
-}
-
-function createHarness(visibleCoords: TileCoord[], opts: { withRenderScheduler?: boolean } = {}) {
-  const posted: WorkerRequest[] = [];
-  const uploadedCoords: string[] = [];
-  const pendingCoords = new Set<string>();
-  const renderedTileCounts: number[] = [];
-  let renderSchedulerCalls = 0;
-  let clearTilesCalled = 0;
-
-  const renderer = {
-    camera: {
-      centerLon: 0,
-      centerLat: 40,
-      zoom: 2.2,
-      fitBoundsInInsets: vi.fn(),
-      visibleTiles: () => visibleCoords,
-    },
-    clearTiles: () => {
-      clearTilesCalled++;
-      uploadedCoords.length = 0;
-      pendingCoords.clear();
-    },
-    setPlanetRadiusMeters: vi.fn(),
-    uploadGlyphAtlas: vi.fn(),
-    cancelTile: (c: TileCoord) => {
-      pendingCoords.delete(`${c.z}/${c.x}/${c.y}`);
-    },
-    purgeStaleTiles: vi.fn(),
-    hasFreshTile: (c: TileCoord) => uploadedCoords.includes(`${c.z}/${c.x}/${c.y}`),
-    uploadTile: (payload: CompiledTilePayload) => {
-      const k = `${payload.coord.z}/${payload.coord.x}/${payload.coord.y}`;
-      pendingCoords.delete(k);
-      uploadedCoords.push(k);
-    },
-    renderFrame: () => {
-      renderedTileCounts.push(uploadedCoords.length);
-      for (const c of visibleCoords) {
-        const k = `${c.z}/${c.x}/${c.y}`;
-        if (!uploadedCoords.includes(k) && !pendingCoords.has(k)) {
-          pendingCoords.add(k);
-          (store.requestTile as (coord: TileCoord) => void)(c);
-        }
-      }
-    },
-  };
-
-  const store: Record<string, unknown> = {
-    constructor: { FIRST_TILES_TIMEOUT_MS: 10_000, MAX_CONCURRENT_TILE_REQUESTS: 8 },
-    workerReadyMarked: true,
-    activePipelineRequestId: 1,
-    incompleteRequestId: null,
-    nextRequestId: 2,
-    tileEpoch: 2,
-    worldSeq: 0,
-    isGenerating: true,
-    summary: null,
-    renderer,
-    centerLon: 0,
-    centerLat: 40,
-    zoom: 2.2,
-    rotationQuarterTurns: 0,
-    orientation: 'landscape',
-    worldTone: 'high-fantasy',
-    builtSettings: null,
-    frameNextWorldAfresh: false,
-    pendingInitialCamera: null,
-    pendingHitCoords: null,
-    cursorLon: 0,
-    cursorLat: 40,
-    renderedFingerprint: null,
-    hasStalePlaceholderTiles: false,
-    overviewTileKeys: new Set<string>(),
-    tileRequestQueue: [] as TileCoord[],
-    queuedTileKeys: new Set<string>(),
-    inFlightVisibleCoords: new Map<string, TileCoord>(),
-    inFlightTileRequestIds: new Map<number, string>(),
-    inFlightTiles: 0,
-    pendingTileCount: 0,
-    inFlightPrefetchKeys: new Set<string>(),
-    prefetchQueue: [] as TileCoord[],
-    queuedPrefetchKeys: new Set<string>(),
-    prefetchTimer: null,
-    prewarmedSettlementIds: new Set<number>(),
-    tileRenderRafId: null,
-    firstTilesTimer: null,
-    awaitingFirstPaint: false,
-    targetCellCount: 32_000,
-    progress: startProgress(1, 'generate', DEFAULT_STAGE_WEIGHTS_MS, 0, false),
-    renderScheduler: opts.withRenderScheduler
-      ? () => {
-          // Simulates `htmlCanvas.requestPaint()` when `onpaint` never fires (background/occluded tab).
-          renderSchedulerCalls++;
-        }
-      : null,
-    pipelineRouting: () => ({ activeRequestId: 1, incompleteRequestId: null }),
-    post: (req: WorkerRequest) => posted.push(req),
-    resolveWorkerStarted: vi.fn(),
-    updateOverviewTiles: vi.fn(),
-    syncRendererTransportLayers: vi.fn(),
-    computeVisibleInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
-    syncCameraFromRenderer: () => {
-      store.centerLon = renderer.camera.centerLon;
-      store.centerLat = renderer.camera.centerLat;
-      store.zoom = renderer.camera.zoom;
-    },
-    inspectAt: vi.fn(),
-    ensureReligionsOverlayLoaded: vi.fn(),
-    ensureLanguagesOverlayLoaded: vi.fn(),
-    ensureCulturesOverlayLoaded: vi.fn(),
-    ensureProvincesOverlayLoaded: vi.fn(),
-    ensureMunicipalitiesOverlayLoaded: vi.fn(),
-    ensureLandUseOverlayLoaded: vi.fn(),
-    ensureVisibleCityA11y: vi.fn(),
-    saveCamera: vi.fn(),
-    cancelPendingPrefetch: vi.fn(),
-    scheduleIdlePrefetch: vi.fn(),
-    pumpPrefetchQueue: vi.fn(),
-    resetTileQueues: () => {
-      (store.tileRequestQueue as TileCoord[]).length = 0;
-      (store.queuedTileKeys as Set<string>).clear();
-      (store.inFlightVisibleCoords as Map<string, TileCoord>).clear();
-      (store.inFlightTileRequestIds as Map<number, string>).clear();
-      store.inFlightTiles = 0;
-      store.pendingTileCount = 0;
-    },
-    clearFirstTilesTimer: () => {
-      if (store.firstTilesTimer !== null) {
-        clearTimeout(store.firstTilesTimer as ReturnType<typeof setTimeout>);
-        store.firstTilesTimer = null;
-      }
-    },
-    requestRender: () => {
-      if (store.renderScheduler) (store.renderScheduler as () => void)();
-      else renderer.renderFrame();
-    },
-    requestTile: (coord: TileCoord) => worldStudioStoreRequestTile(store as unknown as WorldStudioStore, coord),
-    pumpTileQueue: () => worldStudioStorePumpTileQueue(store as unknown as WorldStudioStore),
-    scheduleTileRender: (flushNow = false) =>
-      worldStudioStoreScheduleTileRender(store as unknown as WorldStudioStore, flushNow),
-    startFirstTiles: () => worldStudioStoreStartFirstTiles(store as unknown as WorldStudioStore),
-    finishFirstTiles: (timedOut: boolean) =>
-      worldStudioStoreFinishFirstTiles(store as unknown as WorldStudioStore, timedOut),
-    maybeFinishFirstTiles: () => {
-      if (store.firstTilesTimer === null || store.awaitingFirstPaint) return;
-      if ((store.tileRequestQueue as TileCoord[]).length === 0 && (store.inFlightTiles as number) === 0) {
-        (store.finishFirstTiles as (t: boolean) => void)(false);
-      }
-    },
-  };
-
-  return {
-    store: store as unknown as WorldStudioStore,
-    posted,
-    renderedTileCounts,
-    getRenderSchedulerCalls: () => renderSchedulerCalls,
-    getClearTilesCalled: () => clearTilesCalled,
-  };
-}
+import { createHarness, makePayload, makeSummary } from './helpers/first-tiles-harness.js';
 
 describe('first-tiles paint & stall regression invariants', () => {
   it('requests visible tiles immediately and paints them synchronously before dismissing LoadingOverlay even if htmlCanvas.requestPaint never fires onpaint', () => {
@@ -238,7 +32,6 @@ describe('first-tiles paint & stall regression invariants', () => {
       type: 'generated',
       requestId: 1,
       mode: 'generate',
-      complete: true,
       summary: makeSummary(),
     });
 
@@ -278,7 +71,6 @@ describe('first-tiles paint & stall regression invariants', () => {
       type: 'generated',
       requestId: 1,
       mode: 'generate',
-      complete: true,
       summary: makeSummary(),
     });
 
@@ -353,7 +145,6 @@ describe('first-tiles paint & stall regression invariants', () => {
       type: 'generated',
       requestId: 1,
       mode: 'generate',
-      complete: true,
       summary: makeSummary(),
     });
 

@@ -1,181 +1,164 @@
-//! Port of packages/generator/src/rail/services-stubs.ts.
+//! Step 5b: two short branches made one line through the track between them.
 
 use super::services::Services;
 use super::services_lines::{unique_count, Line};
-use super::services_network::js_or;
-use super::services_rules::{MIN_STATIONS, THROUGH_RUNNING_MAX_TURN_DEG};
-use fmg_js::sort::sort_by;
+use super::services_rules::THROUGH_RUNNING_MAX_TURN_DEG;
+use crate::gen::min_heap::MinHeap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub struct Link {
-    pub a: usize,
-    pub b: usize,
-    pub km: f64,
-    pub stations: Vec<u32>,
-    pub stretches: Vec<usize>,
-}
-
-/// A free end of a short line (`stubEnds` entry).
-#[derive(Clone, Copy, Debug)]
-pub struct StubEnd {
-    pub stub: usize,
-    pub v: u32,
-    pub e: usize,
-}
-
-/// `servicesStubs`' results (its `isSpareSide` is a method of [`Services`]).
-#[derive(Default)]
-pub struct ServicesStubs {
+/// The short lines, and the lines made of pairs of them.
+pub struct Stubs {
     pub paired: Vec<Line>,
     pub stubs: Vec<Line>,
-    pub used_stub: FxHashSet<usize>,
+    /// Indexes into `stubs` of those made part of a paired line.
+    pub used: FxHashSet<usize>,
 }
 
-/// A search state `${s}@${at}` of the shortest run.
+/// A free end of a short line.
+#[derive(Clone, Copy, Debug)]
+struct StubEnd {
+    stub: usize,
+    v: u32,
+    e: usize,
+}
+
+/// A run over the track from one stub end to another.
+struct Link {
+    a: usize,
+    b: usize,
+    km: f64,
+    stations: Vec<u32>,
+    stretches: Vec<usize>,
+}
+
+/// A state of the shortest run: (stretch arrived over, station).
 type RunKey = (usize, u32);
 
 #[derive(Clone, Copy)]
 struct RunBest {
     km: f64,
     prev: Option<RunKey>,
-    s: usize,
-    at: u32,
 }
 
-impl<'a> Services<'a> {
+impl Services<'_> {
     /// A direct stretch whose chord carries the line on is the triangle's spare side.
     pub fn is_spare_side(&self, f: usize) -> bool {
-        let st = &self.start.stretches[f];
-        (self.dead_ends_beside_chord(st.a, f) && self.legs(st.a).iter().any(|l| self.chord_is_way_on(st.a, l.s)))
-            || (self.dead_ends_beside_chord(st.b, f) && self.legs(st.b).iter().any(|l| self.chord_is_way_on(st.b, l.s)))
+        let st = &self.stretches[f];
+        [st.a, st.b]
+            .into_iter()
+            .any(|v| self.dead_ends_beside_chord(v, f) && self.legs(v).iter().any(|l| self.chord_is_way_on(v, l.s)))
     }
 
-    /// `servicesStubs`: step 5b, two short branches made one line through the track between them.
-    pub fn services_stubs(&mut self) {
+    /// Whether all of `line` is chords, or all of it spare sides.
+    pub fn is_secondary(&self, line: &Line) -> bool {
+        line.stretches.iter().all(|&s| self.is_chord(s)) || line.stretches.iter().all(|&s| self.is_spare_side(s))
+    }
+
+    /// Pairs short lines whose free ends a run over the track joins, shortest run first.
+    pub fn join_stubs(&self) -> Stubs {
         let stubs: Vec<Line> = self
             .read_lines()
             .into_iter()
-            .filter(|l| {
-                unique_count(&l.stations) < MIN_STATIONS
-                    && !l.stretches.iter().all(|&s| self.is_chord(s))
-                    && !l.stretches.iter().all(|&s| self.is_spare_side(s))
-            })
+            .filter(|l| !l.is_long() && !self.is_secondary(l))
             .collect();
-        let mut stub_ends: Vec<StubEnd> = Vec::new();
+        let mut ends: Vec<StubEnd> = Vec::new();
         for (i, l) in stubs.iter().enumerate() {
-            for (v, e) in [
-                (l.stations[0], l.stretches[0]),
-                (l.stations[l.stations.len() - 1], l.stretches[l.stretches.len() - 1]),
-            ] {
-                if self.partner_of(e, v) == -1 && self.legs(v).len() > 1 {
-                    stub_ends.push(StubEnd { stub: i, v, e });
+            for last in [false, true] {
+                let (v, e) = l.end(last);
+                if self.partner_of(e, v).is_none() && self.legs(v).len() > 1 {
+                    ends.push(StubEnd { stub: i, v, e });
                 }
             }
         }
-        let stretches = &self.start.stretches;
         let mut links: Vec<Link> = Vec::new();
-        for (fi, from) in stub_ends.iter().enumerate() {
-            // Shortest run from this end, over (stretch, station) states, through every station without reversing.
-            let mut best: FxHashMap<RunKey, RunBest> = FxHashMap::default();
-            let mut heap: Vec<(f64, RunKey)> = Vec::new();
-            let caps = self.caps_at(from.v);
-            for l in self.legs(from.v) {
-                if l.s == from.e
-                    || stubs[from.stub].stretches.contains(&l.s)
-                    || self.track_deg(from.v, from.e, l.s) > THROUGH_RUNNING_MAX_TURN_DEG
-                    || self.turn_deg(from.v, from.e, l.s) > THROUGH_RUNNING_MAX_TURN_DEG
-                {
-                    continue;
-                }
-                let at = self.other_end(l.s, from.v);
-                let key = (l.s, at);
-                best.insert(key, RunBest { km: stretches[l.s].km, prev: None, s: l.s, at });
-                heap.push((stretches[l.s].km, key));
+        for fi in 0..ends.len() {
+            self.links_from(fi, &ends, &stubs[ends[fi].stub], &mut links);
+        }
+        links.sort_unstable_by(|x, y| x.km.total_cmp(&y.km).then(x.a.cmp(&y.a)).then(x.b.cmp(&y.b)));
+        self.pair_stubs(stubs, &ends, &links)
+    }
+
+    /// The shortest runs from stub end `ends[fi]` to the other stubs' ends, through every station
+    /// without reversing, within the caps.
+    fn links_from(&self, fi: usize, ends: &[StubEnd], own: &Line, links: &mut Vec<Link>) {
+        let from = ends[fi];
+        let caps = self.caps_at(from.v);
+        let mut best: FxHashMap<RunKey, RunBest> = FxHashMap::default();
+        // Runs pushed, taken least km first (the first pushed among equals).
+        let mut runs: Vec<(f64, RunKey)> = Vec::new();
+        let mut heap = MinHeap::new();
+        for l in self.legs(from.v) {
+            if l.s != from.e && !own.stretches.contains(&l.s) && self.carries_on(from.v, from.e, l.s, THROUGH_RUNNING_MAX_TURN_DEG) {
+                let key = (l.s, self.other_end(l.s, from.v));
+                best.insert(key, RunBest { km: self.stretches[l.s].km, prev: None });
+                heap.push(runs.len() as u32, self.stretches[l.s].km);
+                runs.push((self.stretches[l.s].km, key));
             }
-            while !heap.is_empty() {
-                sort_by(&mut heap, |x, y| x.0 - y.0);
-                let (km, key) = heap.remove(0);
-                let cur = best[&key];
-                if km > cur.km || km > caps.km {
+        }
+        while let Some((i, _)) = heap.pop() {
+            let (km, key) = runs[i as usize];
+            let (s, at) = key;
+            if km > best[&key].km || km > caps.km {
+                continue;
+            }
+            for (ti, to) in ends.iter().enumerate() {
+                if to.stub != from.stub && to.v == at && self.carries_on(at, s, to.e, THROUGH_RUNNING_MAX_TURN_DEG) {
+                    let (stations, stretches) = self.run_to(&best, key, from.v);
+                    links.push(Link { a: fi, b: ti, km, stations, stretches });
+                }
+            }
+            for l in self.legs(at) {
+                if l.s == s || !self.carries_on(at, s, l.s, THROUGH_RUNNING_MAX_TURN_DEG) {
                     continue;
                 }
-                for (ti, to) in stub_ends.iter().enumerate() {
-                    if to.stub == from.stub
-                        || to.v != cur.at
-                        || self.track_deg(cur.at, cur.s, to.e) > THROUGH_RUNNING_MAX_TURN_DEG
-                        || self.turn_deg(cur.at, cur.s, to.e) > THROUGH_RUNNING_MAX_TURN_DEG
-                    {
-                        continue;
-                    }
-                    let mut path: Vec<usize> = Vec::new();
-                    let mut k = Some(key);
-                    while let Some(kk) = k {
-                        let b = &best[&kk];
-                        path.push(b.s);
-                        k = b.prev;
-                    }
-                    path.reverse();
-                    let mut st: Vec<u32> = vec![from.v];
-                    for &s in &path {
-                        let last = st[st.len() - 1];
-                        st.push(self.other_end(s, last));
-                    }
-                    links.push(Link { a: fi, b: ti, km, stations: st, stretches: path });
-                }
-                for l in self.legs(cur.at) {
-                    if l.s == cur.s
-                        || self.track_deg(cur.at, cur.s, l.s) > THROUGH_RUNNING_MAX_TURN_DEG
-                        || self.turn_deg(cur.at, cur.s, l.s) > THROUGH_RUNNING_MAX_TURN_DEG
-                    {
-                        continue;
-                    }
-                    let at = self.other_end(l.s, cur.at);
-                    if at == from.v {
-                        continue;
-                    }
-                    let nk = (l.s, at);
-                    let nkm = km + stretches[l.s].km;
-                    if nkm < best.get(&nk).map_or(f64::INFINITY, |b| b.km) {
-                        best.insert(nk, RunBest { km: nkm, prev: Some(key), s: l.s, at });
-                        heap.push((nkm, nk));
-                    }
+                let next = (l.s, self.other_end(l.s, at));
+                let nkm = km + self.stretches[l.s].km;
+                if next.1 != from.v && nkm < best.get(&next).map_or(f64::INFINITY, |b| b.km) {
+                    best.insert(next, RunBest { km: nkm, prev: Some(key) });
+                    heap.push(runs.len() as u32, nkm);
+                    runs.push((nkm, next));
                 }
             }
         }
-        sort_by(&mut links, |x, y| js_or(js_or(x.km - y.km, x.a as f64 - y.a as f64), x.b as f64 - y.b as f64));
-        let mut used_stub: FxHashSet<usize> = FxHashSet::default();
+    }
+
+    /// The stations and stretches of the run from `start` ending in state `key`.
+    fn run_to(&self, best: &FxHashMap<RunKey, RunBest>, key: RunKey, start: u32) -> (Vec<u32>, Vec<usize>) {
+        let mut path: Vec<usize> = Vec::new();
+        let mut k = Some(key);
+        while let Some(kk) = k {
+            path.push(kk.0);
+            k = best[&kk].prev;
+        }
+        path.reverse();
+        let mut stations = vec![start];
+        for &s in &path {
+            stations.push(self.other_end(s, stations[stations.len() - 1]));
+        }
+        (stations, path)
+    }
+
+    /// Each link, shortest first, joining its two stubs into one line where neither is used yet and
+    /// the line calls at no station twice, within the caps.
+    fn pair_stubs(&self, stubs: Vec<Line>, ends: &[StubEnd], links: &[Link]) -> Stubs {
+        let mut used: FxHashSet<usize> = FxHashSet::default();
         let mut paired: Vec<Line> = Vec::new();
-        for k in &links {
-            let a_end = stub_ends[k.a];
-            let b_end = stub_ends[k.b];
-            if used_stub.contains(&a_end.stub) || used_stub.contains(&b_end.stub) {
+        for k in links {
+            let (a_end, b_end) = (ends[k.a], ends[k.b]);
+            if used.contains(&a_end.stub) || used.contains(&b_end.stub) {
                 continue;
             }
-            let la = &stubs[a_end.stub];
-            let lb = &stubs[b_end.stub];
-            let reversed = |l: &Line| Line {
-                stations: l.stations.iter().rev().copied().collect(),
-                stretches: l.stretches.iter().rev().copied().collect(),
-            };
-            let a_ids = if la.stations[la.stations.len() - 1] == a_end.v { la.clone() } else { reversed(la) };
-            let b_ids = if lb.stations[0] == b_end.v { lb.clone() } else { reversed(lb) };
-            let mut stations = a_ids.stations.clone();
-            stations.extend_from_slice(&k.stations[1..]);
-            stations.extend_from_slice(&b_ids.stations[1..]);
-            if unique_count(&stations) != stations.len() {
+            let (la, lb) = (&stubs[a_end.stub], &stubs[b_end.stub]);
+            let a = if la.stations[la.stations.len() - 1] == a_end.v { la.clone() } else { la.reversed() };
+            let b = if lb.stations[0] == b_end.v { lb.clone() } else { lb.reversed() };
+            let stations: Vec<u32> = [&a.stations[..], &k.stations[1..], &b.stations[1..]].concat();
+            if unique_count(&stations) != stations.len() || stations.len() > self.caps_at(a_end.v).stations {
                 continue;
             }
-            let caps = self.caps_at(a_end.v);
-            if stations.len() as f64 > caps.stations {
-                continue;
-            }
-            used_stub.insert(a_end.stub);
-            used_stub.insert(b_end.stub);
-            let mut st = a_ids.stretches;
-            st.extend_from_slice(&k.stretches);
-            st.extend_from_slice(&b_ids.stretches);
-            paired.push(Line { stations, stretches: st });
+            used.insert(a_end.stub);
+            used.insert(b_end.stub);
+            paired.push(Line { stations, stretches: [a.stretches, k.stretches.clone(), b.stretches].concat() });
         }
-        self.stubs = ServicesStubs { paired, stubs, used_stub };
+        Stubs { paired, stubs, used }
     }
 }

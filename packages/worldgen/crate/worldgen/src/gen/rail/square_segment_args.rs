@@ -1,11 +1,8 @@
-//! Port of packages/generator/src/rail/square-segment-args.ts.
-//!
-//! The arguments of `squareSegment`, as its parts take them. The plan parts are `Plan` itself
-//! (`&mut self`); the graph `g` and the output `out` are passed beside this as `&mut`.
+//! What `square_segment` is given (beside the plan, the graph and its output).
 
 use crate::gen::rail::plan_square_ends::SquareLine;
 
-/// `SquareSegmentArgs` (less `args`/parts, `g`, `out`).
+/// The line's path, whether it may run on past its ends, the line, and which stretch.
 pub struct SquareSegmentArgs<'s, 'p> {
     pub path: &'p [u32],
     pub run_on: bool,

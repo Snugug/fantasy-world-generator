@@ -1,20 +1,19 @@
 //! Port of packages/generator/src/transport-networks/generate-airship-network.ts.
 //!
-//! `generateAirshipNetwork`, `generateTransportNetworks`, `STAGES`.
+//! `generateAirshipNetwork`, `generateTransportNetworks`.
 
 use super::compute_city_metrics::{
     build_bowed_arc_coordinates, compute_city_metrics, endpoints_of, generate_rail_network, pair_key, pairs_of,
-    TransportContext, TransportNetwork, TRANSPORT_NETWORK_ORDER,
+    TransportContext,
 };
 use super::generate_teleportation_network::{generate_teleportation_network, new_transport_route};
 use super::upgrade_station_feeders::shares_road_component_with_another;
 use crate::core::{AdministrativeTier, RailService, Route, RouteMedium, RouteTraffic, Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::land_routes::road_components;
 use crate::gen::rail::plan::RailReports;
 use crate::gen::road_graph::compute_dry_land_components;
 use crate::gen::terrain_ground::TerrainGround;
-use fmg_js::sort::sort_by;
 
 /// Airship skyways (`'airship'`, surface: null, 20-vertex bowed arcs ~8% of chord).
 /// - Skyports (owner's rule, §6.9): only at a settlement with a rail station; with rail switched
@@ -57,17 +56,10 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
             s.administrative_tier == AdministrativeTier::Capital || (m.est_pop >= 15_000.0 && m.est_wealth >= 0.52)
         })
         .collect();
-    sort_by(&mut major_skyport_candidates, |a, b| {
-        let d = city_metrics[&b.id].mass - city_metrics[&a.id].mass;
-        if fmg_js::truthy(d) {
-            d
-        } else {
-            a.id as f64 - b.id as f64
-        }
-    });
+    major_skyport_candidates.sort_by(|a, b| city_metrics[&b.id].mass.total_cmp(&city_metrics[&a.id].mass).then(a.id.cmp(&b.id)));
 
     let mut major_skyports: Vec<&Settlement> = Vec::new();
-    let max_skyports = fmg_js::max(4.0, fmg_js::min(9.0, (state.polities.len() as f64 * 1.05).ceil())) as usize;
+    let max_skyports = f64::max(4.0, f64::min(9.0, (state.polities.len() as f64 * 1.05).ceil())) as usize;
     for cand in major_skyport_candidates {
         if major_skyports.len() >= max_skyports {
             break;
@@ -104,12 +96,12 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
                 continue;
             }
 
-            let norm_d = fmg_js::max(0.12, dist / fmg_js::max(1.0, diag_meters));
+            let norm_d = f64::max(0.12, dist / f64::max(1.0, diag_meters));
             // Long-haul utility peaks across 25%..85% of map diagonal, with gentle d^-0.30 distance friction
             let stage_factor = if norm_d < 0.22 {
                 0.55 + (norm_d / 0.22) * 0.45
             } else {
-                fmg_js::math::pow(norm_d / 0.35, -0.30)
+                f64::powf(norm_d / 0.35, -0.30)
             };
             let barrier_bonus = if comp_a != comp_b {
                 1.38
@@ -135,24 +127,14 @@ fn generate_airship_network(state: &WorldState, routes: &mut Vec<Route>, ctx: &m
                     gravity_pairs.push(SkywayGravityPair {
                         a,
                         b,
-                        gravity: city_metrics[&a.id].mass * city_metrics[&b.id].mass * (d / fmg_js::max(1.0, diag_meters)),
+                        gravity: city_metrics[&a.id].mass * city_metrics[&b.id].mass * (d / f64::max(1.0, diag_meters)),
                     });
                 }
             }
         }
     }
 
-    sort_by(&mut gravity_pairs, |x, y| {
-        let d = y.gravity - x.gravity;
-        if fmg_js::truthy(d) {
-            return d;
-        }
-        let d = x.a.id as f64 - y.a.id as f64;
-        if fmg_js::truthy(d) {
-            return d;
-        }
-        x.b.id as f64 - y.b.id as f64
-    });
+    gravity_pairs.sort_by(|x, y| y.gravity.total_cmp(&x.gravity).then(x.a.id.cmp(&y.a.id)).then(x.b.id.cmp(&y.b.id)));
 
     // Select all pairs whose bilateral wealth×size×distance gravity meets the viability threshold
     let top_gravity = gravity_pairs.first().map_or(1.0, |p| p.gravity);
@@ -200,26 +182,17 @@ fn tier_rank(t: AdministrativeTier) -> f64 {
     }
 }
 
-/// Appends to `routes` the unpinned routes of `from` and of every network downstream of it whose
-/// `transportTech` toggle is on. `routes` must already hold the land, sea and river routes and
-/// every pinned route, and no unpinned route of `from` or later. Ids continue from the largest id
-/// in `routes`; everything is derived from the state and `routes`, so a fresh generation and a
-/// rebuild over the same settlements produce the same routes.
+/// Appends to `routes` the rail, airship and teleportation routes whose `transportTech` toggle is
+/// on, in that order (each network reads the ones before it). `routes` must already hold the land,
+/// sea and river routes. Ids continue from the largest id in `routes`.
 ///
 /// The state is only read while the networks are made (`state.routes` keeps what the caller had
-/// in it, as in the TS); `state.railServices` is set at the end.
-pub fn generate_transport_networks(state: &mut WorldState, routes: &mut Vec<Route>, from: TransportNetwork) {
-    let rail_services: Option<Vec<RailService>> = {
+/// in it, as in the TS); `state.railServices` is set at the end (none when rail is off).
+pub fn generate_transport_networks(state: &mut WorldState, routes: &mut Vec<Route>) {
+    let rail_services: Vec<RailService> = {
         let state: &WorldState = state;
         let mut ordered_settlements: Vec<&Settlement> = state.settlements.iter().collect();
-        sort_by(&mut ordered_settlements, |a, b| {
-            let d = tier_rank(b.administrative_tier) - tier_rank(a.administrative_tier);
-            if fmg_js::truthy(d) {
-                d
-            } else {
-                a.id as f64 - b.id as f64
-            }
-        });
+        ordered_settlements.sort_by(|a, b| tier_rank(b.administrative_tier).total_cmp(&tier_rank(a.administrative_tier)).then(a.id.cmp(&b.id)));
         let land_comp = compute_dry_land_components(state);
         let bounds = &state.meta.bounds;
         let planet_radius_meters = state.meta.planet_radius_meters;
@@ -247,36 +220,19 @@ pub fn generate_transport_networks(state: &mut WorldState, routes: &mut Vec<Rout
             rail_reports: RailReports::default(),
             ground: TerrainGround::new(),
         };
-        let start = TRANSPORT_NETWORK_ORDER.iter().position(|&n| n == from).unwrap();
-        let mut rail_services: Option<Vec<RailService>> = None;
-        for &network in &TRANSPORT_NETWORK_ORDER[start..] {
-            // Train services are made with the rail; none when rail is off.
-            if network == TransportNetwork::Rail {
-                rail_services = Some(Vec::new());
+        let mut rail_services = Vec::new();
+        if ctx.tech.rail {
+            if let Some(s) = generate_rail_network(state, routes, &mut ctx) {
+                rail_services = s;
             }
-            match network {
-                TransportNetwork::Rail => {
-                    if ctx.tech.rail {
-                        if let Some(s) = generate_rail_network(state, routes, &mut ctx) {
-                            rail_services = Some(s);
-                        }
-                    }
-                }
-                TransportNetwork::Airship => {
-                    if ctx.tech.airship {
-                        generate_airship_network(state, routes, &mut ctx);
-                    }
-                }
-                TransportNetwork::Teleportation => {
-                    if ctx.tech.teleportation {
-                        generate_teleportation_network(state, routes, &mut ctx);
-                    }
-                }
-            }
+        }
+        if ctx.tech.airship {
+            generate_airship_network(state, routes, &mut ctx);
+        }
+        if ctx.tech.teleportation {
+            generate_teleportation_network(state, routes, &mut ctx);
         }
         rail_services
     };
-    if let Some(s) = rail_services {
-        state.set_rail_services(s);
-    }
+    state.set_rail_services(rail_services);
 }

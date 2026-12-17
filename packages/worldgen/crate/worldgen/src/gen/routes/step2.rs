@@ -9,7 +9,7 @@ use super::river_graph::route_river_network;
 use super::river_mouth_link::{push_dedup_f32, smooth_mouth_seam};
 use super::segment_stays_ocean::segment_stays_ocean;
 use crate::core::{RouteMedium, RouteTraffic, Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use fmg_js::jsb::{Float32Array, Uint32Array};
 
 /// Part of `routesResolveRiverMouthExit`: routes river trade along the navigable hydrological graph.

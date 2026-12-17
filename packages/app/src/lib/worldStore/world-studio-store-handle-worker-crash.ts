@@ -11,9 +11,6 @@ export function worldStudioStoreHandleWorkerCrash(self: WorldStudioStore, messag
   // A crash while idle still offers Retry: the world shown is gone with the worker.
   self.progress = crashProgress(self.progress, message, () => self.idleCrashProgress());
   self.isGenerating = false;
-  // A world being finished is lost with the worker: the studio is free to build one again.
-  self.incompleteRequestId = null;
-  self.heldRequest = null;
   self.hitTestInFlight = false;
   self.resetTileQueues();
   self.cityA11yInFlight.clear();

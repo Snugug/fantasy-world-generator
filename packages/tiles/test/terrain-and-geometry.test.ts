@@ -10,18 +10,19 @@
 import { describe, expect, it } from 'vitest';
 import { lonLatToMercatorNormalized, lonLatToTileXY, type WorldState } from '@fantasy-maps/core';
 import { generateWorld } from '@fantasy-maps/worldgen';
+import { buildWorldGeoJsonSources, extrudeVtLines, groupRingsIntoPolygons, TilePipeline } from '../src/index.js';
 import {
-  buildTerrainFieldTile,
-  buildWorldGeoJsonSources,
-  extrudeVtLines,
-  getCellKdIndex,
-  groupRingsIntoPolygons,
-  sampleWorldTerrainAt,
+  drawnLineSegments,
+  lineVertexAttr,
+  polygonPieceCount,
+  polygonTriangles,
+  sampleTerrainAt,
   TERRAIN_TILE_INNER,
-  TERRAIN_TILE_SKIRT,
   TERRAIN_TILE_SIZE,
-  TilePipeline,
-} from '../src/index.js';
+  TERRAIN_TILE_SKIRT,
+  terrainFieldTile,
+  tileBundle,
+} from './helpers/wasm-tiles.js';
 
 // Generating a world takes a second or more, so each world is built once and shared. No test in
 // this file needs generated rail, so rail is off (the rail planner is the slowest stage). A test
@@ -44,14 +45,16 @@ function sharedWorld(template: 'continents' | 'mediterranean' = 'continents'): W
 }
 
 const lineCoords = (f: GeoJSON.Feature) => (f.geometry as GeoJSON.LineString).coordinates;
+/** One tile over the whole world: every map feature, uncut by tile edges. */
+const WHOLE_WORLD = { z: 0, x: 0, y: 0 };
 
 describe('terrain surface', () => {
   it('the border elevations of a terrain tile equal the edge elevations of the tile beside it', () => {
     const world = sharedWorld();
     const leftTile = lonLatToTileXY(4, 46, 5);
     const rightTile = { z: 5, x: leftTile.x + 1, y: leftTile.y };
-    const left = buildTerrainFieldTile(world, leftTile);
-    const right = buildTerrainFieldTile(world, rightTile);
+    const left = terrainFieldTile(world, leftTile);
+    const right = terrainFieldTile(world, rightTile);
 
     // Columns 0..SKIRT-1 and INNER+SKIRT..SIZE-1 are the 2-texel skirt; columns SKIRT..INNER+SKIRT-1 are the tile itself.
     const elevationColumn = (buf: Float32Array, col: number) =>
@@ -74,7 +77,6 @@ describe('terrain surface', () => {
   // Guards against a small flat pimple at every cell centre on the hillshade.
   it('on a steady east-west slope the ground keeps rising straight through a cell centre', () => {
     const world = sharedWorld();
-    const kd = getCellKdIndex(world);
     const { mesh, cells } = world;
 
     const volcanoCells = new Set((world.volcanoes ?? []).map((v) => v.cellId));
@@ -119,9 +121,9 @@ describe('terrain surface', () => {
       const risingWest = minWestElev > h0 + 50 && maxEastElev < h0 - 50 && minWestElev - maxEastElev > 150;
       if (!risingEast && !risingWest) continue;
 
-      const [hLeft] = sampleWorldTerrainAt(world, kd, lon - 0.002, lat);
-      const [hCenter] = sampleWorldTerrainAt(world, kd, lon, lat);
-      const [hRight] = sampleWorldTerrainAt(world, kd, lon + 0.002, lat);
+      const [hLeft] = sampleTerrainAt(world, lon - 0.002, lat);
+      const [hCenter] = sampleTerrainAt(world, lon, lat);
+      const [hRight] = sampleTerrainAt(world, lon + 0.002, lat);
 
       expect((hCenter - hLeft) * (hRight - hCenter)).toBeGreaterThan(0);
       expect(Math.min(Math.abs(hCenter - hLeft), Math.abs(hRight - hCenter))).toBeGreaterThan(0.02);
@@ -139,16 +141,14 @@ describe('terrain surface', () => {
     ['north', (b: WorldState['meta']['bounds']) => [(b.minLon + b.maxLon) / 2, b.maxLat - 0.005, (b.minLon + b.maxLon) / 2, b.maxLat + 0.005]],
   ] as const)('the ground does not jump across the %s edge of the map', (_edge, points) => {
     const world = sharedWorld();
-    const kd = getCellKdIndex(world);
     const [lonIn, latIn, lonOut, latOut] = points(world.meta.bounds);
-    const [inside] = sampleWorldTerrainAt(world, kd, lonIn!, latIn!);
-    const [outside] = sampleWorldTerrainAt(world, kd, lonOut!, latOut!);
+    const [inside] = sampleTerrainAt(world, lonIn!, latIn!);
+    const [outside] = sampleTerrainAt(world, lonOut!, latOut!);
     expect(Math.abs(inside - outside)).toBeLessThan(80);
   });
 
   it('halfway between a land cell and a deep-sea neighbour the ground is not below sea level', () => {
     const world = sharedWorld();
-    const kd = getCellKdIndex(world);
     const { mesh, cells } = world;
     const midpointElevations: number[] = [];
     for (let c = 0; c < mesh.cellCount && midpointElevations.length < 25; c++) {
@@ -158,7 +158,7 @@ describe('terrain surface', () => {
         if (cells.elevationMeters[nb]! < -50) {
           const lon = (mesh.cellLon[c]! + mesh.cellLon[nb]!) * 0.5;
           const lat = (mesh.cellLat[c]! + mesh.cellLat[nb]!) * 0.5;
-          midpointElevations.push(sampleWorldTerrainAt(world, kd, lon, lat)[0]);
+          midpointElevations.push(sampleTerrainAt(world, lon, lat)[0]);
           break;
         }
       }
@@ -170,7 +170,6 @@ describe('terrain surface', () => {
   // Guards against a nearest-cell search that is cut short, so a centre reads a neighbour's value.
   it("at every cell centre the sampled elevation, rainfall and temperature are that cell's own", () => {
     const world = sharedWorld();
-    const kd = getCellKdIndex(world);
     const { bounds } = world.meta;
     const { mesh, cells } = world;
     const wrong: number[] = [];
@@ -180,7 +179,7 @@ describe('terrain surface', () => {
       const lat = mesh.cellLat[c]!;
       if (lon < bounds.minLon || lon > bounds.maxLon || lat < bounds.minLat || lat > bounds.maxLat) continue;
       checked++;
-      const [elev, precip, temp, landMask] = sampleWorldTerrainAt(world, kd, lon, lat);
+      const [elev, precip, temp, landMask] = sampleTerrainAt(world, lon, lat);
       const elevation = cells.elevationMeters[c]!;
       const matches =
         Math.abs(elev - elevation) < 5e-5 &&
@@ -236,25 +235,37 @@ describe('rivers', () => {
 
   it('the pieces a river is drawn in join end to end, each starting at the width the last one ended at', () => {
     const world = sharedWorld();
-    const piecesByRiver = new Map<number, GeoJSON.Feature[]>();
-    for (const feature of buildWorldGeoJsonSources(world).rivers.features) {
-      const id = Number(feature.id);
-      piecesByRiver.set(id, [...(piecesByRiver.get(id) ?? []), feature]);
-    }
-    const badJoins: string[] = [];
-    let joins = 0;
-    for (const [id, pieces] of piecesByRiver) {
-      for (let k = 0; k + 1 < pieces.length; k++) {
-        joins++;
-        const end = lineCoords(pieces[k]!).at(-1)!;
-        const start = lineCoords(pieces[k + 1]!)[0]!;
-        const gap = Math.hypot(start[0]! - end[0]!, start[1]! - end[1]!);
-        const widthStep = Math.abs(Number(pieces[k + 1]!.properties?.scalarB) - Number(pieces[k]!.properties?.scalarA));
-        if (gap > 1e-6 || widthStep > 1e-5) badJoins.push(`river ${id} piece ${k}`);
+    // One tile over the whole world, so no river is cut by a tile edge. A river is drawn in
+    // separate pieces where it passes into or out of its own water area (category changes).
+    const lines = tileBundle(world, WHOLE_WORLD).riverLines;
+    const attr = (v: number, k: number) => lineVertexAttr(lines, v, k);
+    const spans = new Map<number, Array<[number, number]>>(); // river line -> distance ranges drawn
+    const widthsAt = new Map<string, number[]>(); // river line + distance along it -> widths drawn there
+    const categories = new Map<number, Set<number>>();
+    for (let t = 0; t + 2 < lines.indices.length; t += 3) {
+      const tri = [lines.indices[t]!, lines.indices[t + 1]!, lines.indices[t + 2]!];
+      const id = attr(tri[0]!, 6);
+      const ds = tri.map((v) => attr(v, 4));
+      spans.set(id, [...(spans.get(id) ?? []), [Math.min(...ds), Math.max(...ds)]]);
+      categories.set(id, (categories.get(id) ?? new Set()).add(attr(tri[0]!, 7)));
+      for (const v of tri) {
+        const key = `${id}@${Math.round(attr(v, 4) * 1e4)}`;
+        widthsAt.set(key, [...(widthsAt.get(key) ?? []), attr(v, 8)]);
       }
     }
-    expect(joins).toBeGreaterThan(0);
-    expect(badJoins).toEqual([]);
+    const gaps: string[] = [];
+    for (const [id, ranges] of spans) {
+      ranges.sort((p, q) => p[0] - q[0]);
+      let reach = ranges[0]![1];
+      for (const [from, to] of ranges) {
+        if (from > reach + 1e-3) gaps.push(`river line ${id} at distance ${reach}`);
+        reach = Math.max(reach, to);
+      }
+    }
+    const widthSteps = [...widthsAt].filter(([, ws]) => Math.max(...ws) - Math.min(...ws) > 1e-5 * Math.max(1, ...ws));
+    expect([...categories.values()].some((c) => c.size > 1)).toBe(true); // some river is drawn in several pieces
+    expect(gaps).toEqual([]);
+    expect(widthSteps.map(([key]) => key)).toEqual([]);
   });
 
   it('main-stem river discharge never decreases downstream and reaches carry positive physical widths', () => {
@@ -264,9 +275,11 @@ describe('rivers', () => {
         expect(r.dischargeAtVertex[i]!).toBeGreaterThanOrEqual(r.dischargeAtVertex[i - 1]! - 1e-4);
       }
     }
-    const invalidWidths = buildWorldGeoJsonSources(world).rivers.features.filter(
-      (f) => !(Number(f.properties?.scalarA) > 0 && Number(f.properties?.scalarB) > 0),
-    );
+    const lines = tileBundle(world, WHOLE_WORLD).riverLines;
+    const vertexCount = lines.vertices.length / 10;
+    const invalidWidths: number[] = [];
+    for (let v = 0; v < vertexCount; v++) if (!(lineVertexAttr(lines, v, 8) > 0)) invalidWidths.push(v);
+    expect(vertexCount).toBeGreaterThan(0);
     expect(invalidWidths).toEqual([]);
   });
 });
@@ -275,7 +288,7 @@ describe('coastlines, countries and labels', () => {
   // Guards against the cut along the map edge being drawn as a coast.
   it('where land runs off the edge of the map, no coastline is drawn along that edge', () => {
     const world = sharedWorld('mediterranean');
-    const sources = buildWorldGeoJsonSources(world);
+    const bundle = tileBundle(world, WHOLE_WORLD);
     const { minLon, minLat, maxLon, maxLat } = world.meta.bounds;
     const epsLon = (maxLon - minLon) * 1e-4;
     const epsLat = (maxLat - minLat) * 1e-4;
@@ -284,16 +297,18 @@ describe('coastlines, countries and labels', () => {
       (Math.abs(p0[0]! - maxLon) <= epsLon && Math.abs(p1[0]! - maxLon) <= epsLon) ||
       (Math.abs(p0[1]! - minLat) <= epsLat && Math.abs(p1[1]! - minLat) <= epsLat) ||
       (Math.abs(p0[1]! - maxLat) <= epsLat && Math.abs(p1[1]! - maxLat) <= epsLat);
-    const hasEdgeSegment = (ring: number[][]) => ring.some((p, i) => i + 1 < ring.length && alongOneEdge(p, ring[i + 1]!));
 
-    const landRings = sources.landmass.features.flatMap((f) => (f.geometry as GeoJSON.Polygon).coordinates);
-    expect(landRings.some(hasEdgeSegment)).toBe(true); // this world does have land on the map edge
-    expect(sources.coastlines.features.filter((f) => hasEdgeSegment(lineCoords(f)))).toEqual([]);
+    const landTriangles = polygonTriangles(bundle.staticVectors.polygons.landmass, WHOLE_WORLD);
+    const landOnEdge = landTriangles.some(([a, b, c]) => alongOneEdge(a, b) || alongOneEdge(b, c) || alongOneEdge(c, a));
+    expect(landOnEdge).toBe(true); // this world does have land on the map edge
+    const coastSegments = drawnLineSegments(bundle.staticVectors.lines.coastlines, WHOLE_WORLD);
+    expect(coastSegments.length).toBeGreaterThan(0);
+    expect(coastSegments.filter((seg) => alongOneEdge(seg.a, seg.b))).toEqual([]);
   });
 
   it('countries and biomes are drawn as merged areas, far fewer than one shape per cell', () => {
     const world = sharedWorld('mediterranean');
-    const sources = buildWorldGeoJsonSources(world);
+    const { polygons } = tileBundle(world, WHOLE_WORLD).staticVectors;
     let landCells = 0;
     let claimedCells = 0;
     for (let c = 0; c < world.mesh.cellCount; c++) {
@@ -302,8 +317,12 @@ describe('coastlines, countries and labels', () => {
         if (world.cells.polityId[c]! > 0) claimedCells++;
       }
     }
-    expect(sources.biomes.features.length).toBeLessThan(landCells * 0.25);
-    expect(sources.polities.features.length).toBeLessThan(claimedCells * 0.1);
+    const biomeShapes = polygonPieceCount(polygons.biomes);
+    const countryShapes = polygonPieceCount(polygons.polities);
+    expect(biomeShapes).toBeGreaterThan(0);
+    expect(countryShapes).toBeGreaterThan(0);
+    expect(biomeShapes).toBeLessThan(landCells * 0.25);
+    expect(countryShapes).toBeLessThan(claimedCells * 0.1);
   });
 
 
@@ -340,17 +359,12 @@ describe('coastlines, countries and labels', () => {
     }
     expect(unclaimedTarget).toBeGreaterThanOrEqual(0);
 
-    const sources = buildWorldGeoJsonSources(world);
-    const borders = sources.borders?.features ?? [];
-    const frontierBorders = borders.filter((f) => f.properties?.scalarA === 1);
+    const borders = tileBundle(world, WHOLE_WORLD).staticVectors.lines.borders;
+    // scalarA 1 marks a frontier (a country against unclaimed land); 2 a border between countries.
+    const frontierSegments = drawnLineSegments(borders, WHOLE_WORLD).filter((seg) => lineVertexAttr(borders, seg.vertex, 8) === 1);
 
     // Each edge shared with a country cell must have a frontier point near its middle.
-    const frontierPts: Array<[number, number]> = [];
-    for (const f of frontierBorders) {
-      for (const p of (f.geometry as GeoJSON.LineString).coordinates) {
-        frontierPts.push([p[0]!, p[1]!]);
-      }
-    }
+    const frontierPts: Array<[number, number]> = frontierSegments.flatMap((seg) => [seg.a, seg.b]);
 
     const ns = mesh.cellNeighborOffsets[unclaimedTarget]!;
     const ne = mesh.cellNeighborOffsets[unclaimedTarget + 1]!;

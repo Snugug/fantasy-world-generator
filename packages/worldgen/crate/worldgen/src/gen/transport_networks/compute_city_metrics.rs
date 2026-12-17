@@ -1,33 +1,23 @@
 //! Port of packages/generator/src/transport-networks/compute-city-metrics.ts.
 //!
-//! `TransportNetwork`, `CityMetrics`, `TransportContext`, `pairKey`, `pairsOf`, `endpointsOf` and what goes with them.
+//! `CityMetrics`, `TransportContext`, `pairKey`, `pairsOf`, `endpointsOf` and what goes with them.
 
-use super::upgrade_station_feeders::{pave_for_rail, upgrade_station_feeders};
+use super::pave_for_rail::pave_for_rail;
+use super::upgrade_station_feeders::upgrade_station_feeders;
 use crate::core::{
     AdministrativeTier, GeoBounds, PolityRegime, Route, RouteMedium, Settlement, TransportTechParams, WorldState,
 };
-use crate::gen::det_geo::{lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat};
+use crate::core::geo::{lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat};
 use crate::gen::rail::commodities::compute_settlement_commodity_profiles;
 use crate::gen::rail::generate::generate_engineered_rail_routes;
+use crate::gen::rail::generate_args::GenerateRailArgs;
 use crate::gen::rail::plan::RailReports;
 use crate::gen::rail::traffic::refresh_rail_traffic;
 use crate::gen::road_graph::river_threshold_for;
 use crate::gen::terrain_ground::TerrainGround;
-use fmg_js::collections::js_set;
 use fmg_js::jsb::Float32Array;
-use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
-
-/// The networks above the roads, in dependency order (design §6.9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TransportNetwork {
-    Rail,
-    Airship,
-    Teleportation,
-}
-
-pub const TRANSPORT_NETWORK_ORDER: [TransportNetwork; 3] =
-    [TransportNetwork::Rail, TransportNetwork::Airship, TransportNetwork::Teleportation];
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug)]
 pub struct CityMetrics {
@@ -42,7 +32,7 @@ pub struct TransportContext<'a> {
     pub ordered_settlements: Vec<&'a Settlement>,
     pub land_comp: Vec<i32>,
     /// Settlement id → road component over unpaved-or-better land routes (rail-off skyport rule only).
-    pub road_component_of: JsMap<u32, u32>,
+    pub road_component_of: BTreeMap<u32, u32>,
     pub diag_meters: f64,
     /// Lookups only.
     pub city_metrics: FxHashMap<u32, CityMetrics>,
@@ -72,8 +62,8 @@ pub fn pairs_of(routes: &[Route], medium: RouteMedium) -> FxHashSet<(i32, i32)> 
 }
 
 /// `endpointsOf(routes, medium)`, in the TS Set's insertion order.
-pub fn endpoints_of<'r>(routes: impl IntoIterator<Item = &'r Route>, medium: RouteMedium) -> JsSet<i32> {
-    let mut out = js_set();
+pub fn endpoints_of<'r>(routes: impl IntoIterator<Item = &'r Route>, medium: RouteMedium) -> BTreeSet<i32> {
+    let mut out = BTreeSet::new();
     for r in routes {
         if r.medium != medium {
             continue;
@@ -107,7 +97,7 @@ pub fn compute_city_metrics(
     // Throughput is in tonnes; normalise by the world maximum so the flux terms keep a 0..1 range.
     let mut max_throughput = 0.0;
     for s in ordered_settlements {
-        max_throughput = fmg_js::max(max_throughput, s.economy.trade_throughput);
+        max_throughput = f64::max(max_throughput, s.economy.trade_throughput);
     }
     let mut out: FxHashMap<u32, CityMetrics> = FxHashMap::default();
     for s in ordered_settlements {
@@ -128,12 +118,12 @@ pub fn compute_city_metrics(
             AdministrativeTier::Provincial => 0.12,
             _ => 0.0,
         };
-        let est_wealth = fmg_js::min(
+        let est_wealth = f64::min(
             1.0,
-            0.30 + tier_term + fmg_js::min(0.32, flux * 0.09) + regime_commercial_bonus + commodity_wealth,
+            0.30 + tier_term + f64::min(0.32, flux * 0.09) + regime_commercial_bonus + commodity_wealth,
         );
         // Gravity mass heavily weights affluence (propensity of wealthy elites to fly) × metropolitan size
-        let mass = fmg_js::math::pow(est_pop / 20_000.0, 0.78) * fmg_js::math::pow(est_wealth / 0.55, 1.65);
+        let mass = f64::powf(est_pop / 20_000.0, 0.78) * f64::powf(est_wealth / 0.55, 1.65);
         out.insert(s.id, CityMetrics { est_pop, est_wealth, mass });
     }
     out
@@ -192,8 +182,8 @@ pub fn build_bowed_arc_coordinates(
             let u = 1.0 - t;
             let px = u * u * x0 + 2.0 * u * t * cx + t * t * x1;
             let py = u * u * y0 + 2.0 * u * t * cy + t * t * y1;
-            out[i * 2] = fmg_js::max(bounds.min_lon, fmg_js::min(bounds.max_lon, px)) as f32;
-            out[i * 2 + 1] = fmg_js::max(bounds.min_lat, fmg_js::min(bounds.max_lat, py)) as f32;
+            out[i * 2] = f64::max(bounds.min_lon, f64::min(bounds.max_lon, px)) as f32;
+            out[i * 2 + 1] = f64::max(bounds.min_lat, f64::min(bounds.max_lat, py)) as f32;
         }
     }
     out
@@ -204,10 +194,10 @@ pub fn build_straight_line_coordinates(
     to_settlement: &Settlement,
     vertex_count: usize,
 ) -> Float32Array {
-    let x0 = fmg_js::fround(from_settlement.lon);
-    let y0 = fmg_js::fround(from_settlement.lat);
-    let x1 = fmg_js::fround(to_settlement.lon);
-    let y1 = fmg_js::fround(to_settlement.lat);
+    let x0 = from_settlement.lon as f32 as f64;
+    let y0 = from_settlement.lat as f32 as f64;
+    let x1 = to_settlement.lon as f32 as f64;
+    let y1 = to_settlement.lat as f32 as f64;
     let [nx0, ny0] = lon_lat_to_mercator_normalized(x0, y0);
     let [nx1, ny1] = lon_lat_to_mercator_normalized(x1, y1);
 
@@ -261,7 +251,7 @@ pub fn generate_rail_network(
     ctx: &mut TransportContext,
 ) -> Option<Vec<crate::core::RailService>> {
     let pinned_rail_routes: Vec<Route> = routes.iter().filter(|r| r.medium == RouteMedium::Rail).cloned().collect();
-    let mut water_ports: JsSet<u32> = js_set();
+    let mut water_ports: FxHashSet<u32> = FxHashSet::default();
     for id in endpoints_of(routes.iter(), RouteMedium::Sea).iter().chain(endpoints_of(routes.iter(), RouteMedium::River).iter()) {
         water_ports.insert(*id as u32);
     }
@@ -273,19 +263,19 @@ pub fn generate_rail_network(
         })
         .cloned()
         .collect();
-    let generated = generate_engineered_rail_routes(
+    let args = GenerateRailArgs {
         state,
-        &ctx.ordered_settlements,
-        river_threshold_for(state),
-        ctx.next_route_id,
-        &pinned_rail_routes,
-        &water_ports,
-        &base_routes,
-        &ctx.tech,
-        true,
-        &mut ctx.rail_reports,
-        &ctx.ground,
-    );
+        ordered_settlements: &ctx.ordered_settlements,
+        river_threshold: river_threshold_for(state),
+        start_route_id: ctx.next_route_id,
+        existing_pinned_rail_routes: &pinned_rail_routes,
+        water_port_ids: &water_ports,
+        base_routes: &base_routes,
+        tech: &ctx.tech,
+        simulate_post_rail_base: true,
+        ground: &ctx.ground,
+    };
+    let generated = generate_engineered_rail_routes(args, &mut ctx.rail_reports);
     for rail_route in generated.routes {
         ctx.next_route_id = ctx.next_route_id.max(rail_route.id + 1);
         routes.push(rail_route);

@@ -1,5 +1,5 @@
-//! 64-strip Y-bucketed CSR spatial index for flat `[x0, y0, x1, y1, ...]` polygon rings,
-//! mirroring `YStripFlatRing` (`packages/tiles/src/y-strip-ring.ts`) for coastline mouth clipping.
+//! 64-strip Y-bucketed CSR spatial index for flat `[x0, y0, x1, y1, ...]` polygon rings, for
+//! coastline mouth clipping.
 
 pub(super) struct FlatClipRing<'a> {
     ring: &'a [f32],

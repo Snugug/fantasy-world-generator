@@ -8,8 +8,6 @@ use crate::core::{
     MapFormatId, MapOrientation, MeshGraph, Prng, Volcano, VolcanoActivity, VolcanoKind,
     VolcanoTectonicSetting, WorldCells, WorldMeta, PIN_ELEVATION,
 };
-use fmg_js::sort::v8_sort_copy;
-use fmg_js::{max, round};
 use rustc_hash::FxHashSet;
 
 const SETTING_MAP: [VolcanoTectonicSetting; 5] = [
@@ -89,9 +87,8 @@ pub fn select_volcanoes(
         }
     }
 
-    v8_sort_copy(&mut candidates, |a, b| {
-        scores[b] as f64 + h[b] as f64 * 0.006 - (scores[a] as f64 + h[a] as f64 * 0.006)
-    });
+    let pull = |c: usize| scores[c] as f64 + h[c] as f64 * 0.006;
+    candidates.sort_by(|&a, &b| pull(b).total_cmp(&pull(a)));
 
     let target_count = rng.int(target_range[0], target_range[1]) as usize;
     let mut chosen: Vec<usize> = Vec::new();
@@ -182,7 +179,7 @@ pub fn select_volcanoes(
             kind,
             activity,
             tectonic_setting,
-            elevation_meters: max(400.0, round(h[c] as f64 * 45.0)),
+            elevation_meters: f64::max(400.0, (h[c] as f64 * 45.0).round()),
             plate_id: plate_id_arr[c] as u32,
         });
     }
@@ -296,7 +293,7 @@ pub fn finalize_tectonic_volcanoes(
         }
 
         if (elev[cid] as f64) < 240.0 {
-            elev[cid] = max(elev[cid] as f64, 320.0 + ((v.id as f64 * 137.0) % 480.0)) as f32;
+            elev[cid] = f64::max(elev[cid] as f64, 320.0 + ((v.id as f64 * 137.0) % 480.0)) as f32;
         }
 
         pre_elev.push(elev[cid] as f64);
@@ -305,7 +302,7 @@ pub fn finalize_tectonic_volcanoes(
             cell_id: cid as u32,
             lon: mesh.cell_lon[cid] as f64,
             lat: mesh.cell_lat[cid] as f64,
-            elevation_meters: round(elev[cid] as f64),
+            elevation_meters: (elev[cid] as f64).round(),
             plate_id: cells.plate_id[cid] as u32,
             ..v.clone()
         });
@@ -340,7 +337,7 @@ pub fn finalize_tectonic_volcanoes(
                 }
             }
             for i in 0..kept.len() {
-                kept[i].elevation_meters = round(pre_elev[i] + field.specs[i].rim_height_meters);
+                kept[i].elevation_meters = (pre_elev[i] + field.specs[i].rim_height_meters).round();
             }
         }
     }

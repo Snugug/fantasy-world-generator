@@ -7,7 +7,6 @@ use crate::core::{
 };
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, rect_poly, Pt};
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::math;
 
 fn register_canal_clearance_strip(
     part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
@@ -20,7 +19,7 @@ fn register_canal_clearance_strip(
         let b = w[1];
         let dx = b[0] - a[0];
         let dy = b[1] - a[1];
-        let l = math::hypot2(dx, dy);
+        let l = crate::math::len2(dx, dy);
         if l < 2.0 {
             continue;
         }
@@ -58,7 +57,7 @@ fn nearest_river_bank_anchor(ctx: &CitySiteContext, cx: f64, cy: f64, max_r: f64
             let u = (((cx - a[0]) * dx + (cy - a[1]) * dy) / l2).clamp(0.0, 1.0);
             let px = a[0] + u * dx;
             let py = a[1] + u * dy;
-            let d = math::hypot2(px - cx, py - cy);
+            let d = crate::math::len2(px - cx, py - cy);
             if d > max_r {
                 continue;
             }
@@ -113,19 +112,19 @@ pub(crate) fn emit_connected_urban_canals(
         return;
     };
 
-    let canal_len = fmg_js::min(210.0, fmg_js::max(95.0, base_r * 0.30));
-    let inner_ring_r = fmg_js::max(60.0, fmg_js::min(base_r * 0.23, 260.0));
+    let canal_len = f64::min(210.0, f64::max(95.0, base_r * 0.30));
+    let inner_ring_r = f64::max(60.0, f64::min(base_r * 0.23, 260.0));
     let min_center_clear = inner_ring_r + 65.0;
-    let base_ang = math::atan2(base_inward[1], base_inward[0]);
+    let base_ang = f64::atan2(base_inward[1], base_inward[0]);
 
     // Try candidate inland headings to find a clean dry basin site clear of plaza, roads, and rail.
     for delta_a in [0.0, 0.28, -0.28, 0.55, -0.55] {
         let ang = base_ang + delta_a;
-        let ux = math::cos(ang);
-        let uy = math::sin(ang);
+        let ux = f64::cos(ang);
+        let uy = f64::sin(ang);
         let p_basin: Pt = [anchor[0] + ux * canal_len, anchor[1] + uy * canal_len];
         // Keep strictly outside the inner ring & central civic plaza.
-        if math::hypot2(p_basin[0] - cx, p_basin[1] - cy) < min_center_clear {
+        if crate::math::len2(p_basin[0] - cx, p_basin[1] - cy) < min_center_clear {
             continue;
         }
         if !ctx.is_dry(p_basin[0], p_basin[1], 24.0) || !ctx.is_inside_envelope(p_basin[0], p_basin[1]) {

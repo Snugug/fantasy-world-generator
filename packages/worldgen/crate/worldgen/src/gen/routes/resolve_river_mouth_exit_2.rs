@@ -7,11 +7,9 @@ use super::landmass_index_of::landmass_index_of;
 use super::routes_resolve_river_mouth_exit_args::RoutesResolveRiverMouthExitArgs;
 use super::segment_stays_ocean::{is_point_in_drawn_ocean, pick_safe_harbor_point, segment_stays_ocean};
 use crate::core::{River, WorldState};
-use crate::gen::det_math::det_cos;
 use crate::gen::road_graph::is_ocean_cell;
 use crate::gen::spline::Point2D;
-use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
-use fmg_js::fround;
+use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,13 +37,13 @@ pub struct RoutesResolveRiverMouthExitResolveRiverMouthExit {
 pub fn routes_resolve_river_mouth_exit_resolve_river_mouth_exit(given: &RoutesResolveRiverMouthExitArgs) -> RoutesResolveRiverMouthExitResolveRiverMouthExit {
     let state = given.state;
     let diag_meters = given.diag_meters;
-    let avg_cell_span_meters = diag_meters / fmg_js::max(12.0, (state.mesh.cell_count as f64).sqrt());
+    let avg_cell_span_meters = diag_meters / f64::max(12.0, (state.mesh.cell_count as f64).sqrt());
     RoutesResolveRiverMouthExitResolveRiverMouthExit {
         diag_meters,
         avg_cell_span_meters,
-        max_river_bank_snap_meters: fmg_js::max(1200.0, avg_cell_span_meters * 0.22),
-        max_cross_cell_river_snap_meters: fmg_js::min(1200.0, avg_cell_span_meters * 0.12),
-        max_mouth_port_snap_meters: fmg_js::max(1500.0, avg_cell_span_meters * 0.25),
+        max_river_bank_snap_meters: f64::max(1200.0, avg_cell_span_meters * 0.22),
+        max_cross_cell_river_snap_meters: f64::min(1200.0, avg_cell_span_meters * 0.12),
+        max_mouth_port_snap_meters: f64::max(1500.0, avg_cell_span_meters * 0.25),
         land_idx: landmass_index_of(state),
     }
 }
@@ -67,12 +65,12 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         let pre_lon = c((vc - 2) * 2);
         let pre_lat = c((vc - 2) * 2 + 1);
 
-        let mut mouth_cell = find_nearest_cell(mesh, pre_lon, pre_lat, hint_cell as f64);
+        let mut mouth_cell = mesh.nearest_cell(pre_lon, pre_lat, hint_cell);
         if is_ocean_cell(state, mouth_cell) {
             let mut vi = vc as i64 - 3;
             while vi >= 0 {
                 let v = vi as usize;
-                let cid = find_nearest_cell(mesh, c(v * 2), c(v * 2 + 1), mouth_cell as f64);
+                let cid = mesh.nearest_cell(c(v * 2), c(v * 2 + 1), mouth_cell);
                 if !is_ocean_cell(state, cid) {
                     mouth_cell = cid;
                     break;
@@ -89,7 +87,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         let mut best_edge_dist = f64::INFINITY;
         for &oc in &adj_oceans {
             let Some(edge) = get_shared_voronoi_edge(mesh, mouth_cell, oc) else { continue };
-            let d = fmg_js::math::hypot2(edge.midpoint[0] - mouth_lon, edge.midpoint[1] - mouth_lat);
+            let d = crate::math::len2(edge.midpoint[0] - mouth_lon, edge.midpoint[1] - mouth_lat);
             if d < best_edge_dist {
                 best_edge_dist = d;
                 best_mouth_oc = oc;
@@ -103,12 +101,12 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
             // across a dry peninsula!). Fall back to standard backward scan if no earlier hit.
             let scan_start = vc.saturating_sub(24).max(1);
             let m_lat_r = std::f64::consts::PI * meta.planet_radius_meters / 180.0;
-            let m_lon_r = m_lat_r * det_cos(mouth_lat * DEG_TO_RAD).max(0.15);
+            let m_lon_r = m_lat_r * f64::cos(mouth_lat * DEG_TO_RAD).max(0.15);
             let mut first_ocean: Option<usize> = None;
             for vi in scan_start..vc {
                 let vx = c(vi * 2);
                 let vy = c(vi * 2 + 1);
-                let d_mouth = ((vx - mouth_lon) * m_lon_r).hypot((vy - mouth_lat) * m_lat_r);
+                let d_mouth = crate::math::len2((vx - mouth_lon) * m_lon_r, (vy - mouth_lat) * m_lat_r);
                 if d_mouth <= 3500.0 && is_point_in_drawn_ocean(state, [vx, vy], best_mouth_oc) {
                     first_ocean = Some(vi);
                     break;
@@ -118,7 +116,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
                 let fo_end = fo.saturating_sub(1).max(1);
                 let mut cand_mc = mouth_cell;
                 let mut cand_oc = best_mouth_oc;
-                let cc = find_nearest_cell(mesh, c(fo_end * 2), c(fo_end * 2 + 1), mouth_cell as f64);
+                let cc = mesh.nearest_cell(c(fo_end * 2), c(fo_end * 2 + 1), mouth_cell);
                 if !is_ocean_cell(state, cc) {
                     let cadj = get_adjacent_ocean_cells(state, cc);
                     if !cadj.is_empty() {
@@ -126,7 +124,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
                         let mut best_d = f64::INFINITY;
                         for &oc in &cadj {
                             if let Some(edge) = get_shared_voronoi_edge(mesh, cand_mc, oc) {
-                                let d = fmg_js::math::hypot2(edge.midpoint[0] - c(fo * 2), edge.midpoint[1] - c(fo * 2 + 1));
+                                let d = crate::math::len2(edge.midpoint[0] - c(fo * 2), edge.midpoint[1] - c(fo * 2 + 1));
                                 if d < best_d {
                                     best_d = d;
                                     cand_oc = oc;
@@ -137,8 +135,8 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
                 }
                 // Only commit `fo_end` if `fo` actually has an ocean sightline out of `cand_oc`;
                 // otherwise keep the main mouth exit so coastal harbors never lose connectivity.
-                let fo_pt = [fround(c(fo * 2)), fround(c(fo * 2 + 1))];
-                let oc_at_fo = find_nearest_cell(mesh, fo_pt[0], fo_pt[1], cand_oc as f64);
+                let fo_pt = [((c(fo * 2)) as f32 as f64), ((c(fo * 2 + 1)) as f32 as f64)];
+                let oc_at_fo = mesh.nearest_cell(fo_pt[0], fo_pt[1], cand_oc);
                 let oc_center = [mesh.cell_lon[oc_at_fo] as f64, mesh.cell_lat[oc_at_fo] as f64];
                 if is_ocean_cell(state, oc_at_fo) && segment_stays_ocean(state, fo_pt, oc_center, oc_at_fo) {
                     river_end_idx = fo_end;
@@ -156,10 +154,10 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         let end_lat = c(river_end_idx * 2 + 1);
         let tan_start = river_end_idx.saturating_sub(3);
         let tan_end = (river_end_idx + 1).min(vc - 1);
-        let cos_lat = fmg_js::max(0.15, det_cos(end_lat * DEG_TO_RAD));
+        let cos_lat = f64::max(0.15, f64::cos(end_lat * DEG_TO_RAD));
         let t_dx = (c(tan_end * 2) - c(tan_start * 2)) * cos_lat;
         let t_dy = c(tan_end * 2 + 1) - c(tan_start * 2 + 1);
-        let t_len = fmg_js::math::hypot2(t_dx, t_dy);
+        let t_len = crate::math::len2(t_dx, t_dy);
         if t_len < 1e-9 {
             return None;
         }
@@ -172,7 +170,7 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
             if !is_point_in_drawn_ocean(state, cand, best_mouth_oc) {
                 return None;
             }
-            let oc_at_cand = find_nearest_cell(mesh, cand[0], cand[1], best_mouth_oc as f64);
+            let oc_at_cand = mesh.nearest_cell(cand[0], cand[1], best_mouth_oc);
             if !is_ocean_cell(state, oc_at_cand) {
                 return None;
             }
@@ -187,8 +185,8 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
             // Relaxed 2-segment ocean-safe exit: step further seaward along exit_dir to clear coves.
             for lead_m in [350.0, 750.0, 1400.0] {
                 let mid: Point2D = [
-                    fround(cand[0] + u_lon * lead_m * meters_to_deg_lat),
-                    fround(cand[1] + u_lat * lead_m * meters_to_deg_lat),
+                    ((cand[0] + u_lon * lead_m * meters_to_deg_lat) as f32 as f64),
+                    ((cand[1] + u_lat * lead_m * meters_to_deg_lat) as f32 as f64),
                 ];
                 if segment_stays_ocean(state, cand, mid, oc_at_cand)
                     && (segment_stays_ocean(state, mid, oc_center, oc_at_cand)
@@ -201,28 +199,28 @@ impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
         };
 
         if river_end_idx + 1 < vc {
-            if let Some(direct) = try_ocean_exit_candidate([fround(c((river_end_idx + 1) * 2)), fround(c((river_end_idx + 1) * 2 + 1))]) {
+            if let Some(direct) = try_ocean_exit_candidate([((c((river_end_idx + 1) * 2)) as f32 as f64), ((c((river_end_idx + 1) * 2 + 1)) as f32 as f64)]) {
                 return Some(direct);
             }
         }
 
-        let step_m = fmg_js::max(40.0, self.avg_cell_span_meters * 0.004);
+        let step_m = f64::max(40.0, self.avg_cell_span_meters * 0.004);
         let max_steps = 48;
         for step in 1..=max_steps {
             let dist_deg = step as f64 * step_m * meters_to_deg_lat;
-            let cand: Point2D = [fround(end_lon + u_lon * dist_deg), fround(end_lat + u_lat * dist_deg)];
+            let cand: Point2D = [((end_lon + u_lon * dist_deg) as f32 as f64), ((end_lat + u_lat * dist_deg) as f32 as f64)];
             if let Some(found) = try_ocean_exit_candidate(cand) {
                 return Some(found);
             }
         }
 
         if !land_idx.empty {
-            let max_deg = fmg_js::max(1400.0, self.avg_cell_span_meters * 0.18) * meters_to_deg_lat;
+            let max_deg = f64::max(1400.0, self.avg_cell_span_meters * 0.18) * meters_to_deg_lat;
             if let Some(coast) = find_nearest_drawn_coast_point(land_idx, end_lon, end_lat, max_deg, &meta.bounds) {
                 let [nx, ny] = coast.outward_normal;
                 for dist_m in [65.0, 120.0, 220.0, 400.0, 700.0] {
                     let cand: Point2D =
-                        [fround(coast.pt[0] + (nx * dist_m * meters_to_deg_lat) / cos_lat), fround(coast.pt[1] + ny * dist_m * meters_to_deg_lat)];
+                        [((coast.pt[0] + (nx * dist_m * meters_to_deg_lat) / cos_lat) as f32 as f64), ((coast.pt[1] + ny * dist_m * meters_to_deg_lat) as f32 as f64)];
                     if let Some(found) = try_ocean_exit_candidate(cand) {
                         return Some(found);
                     }

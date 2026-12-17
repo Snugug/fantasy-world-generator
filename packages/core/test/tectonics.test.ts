@@ -3,9 +3,9 @@ import {
   classifySeismicHazard,
   createEmptyWorldCells,
   createEmptyWorldState,
-  createWorldMeta,
   type MeshGraph,
 } from '../src/index.js';
+import { fixtureWorldMeta } from './fixtures/world-meta.js';
 
 function stubMesh(cellCount: number): MeshGraph {
   return {
@@ -47,7 +47,7 @@ describe('core tectonic data model', () => {
     expect(cells.crustType.every((v) => v === 0)).toBe(true);
     expect(cells.seismicHazard.every((v) => v === 0)).toBe(true);
 
-    const state = createEmptyWorldState(createWorldMeta(2026), stubMesh(40));
+    const state = createEmptyWorldState(fixtureWorldMeta(2026), stubMesh(40));
     expect(state.tectonicPlates).toEqual([]);
     expect(state.tectonicBoundaries).toEqual([]);
     expect(state.volcanoes).toEqual([]);

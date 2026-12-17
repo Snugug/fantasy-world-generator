@@ -5,7 +5,6 @@ use super::raw_street_line::RawStreetLine;
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{point_in_poly, polyline_length, Pt};
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::math;
 
 /// `activeBankBBridge`.
 #[derive(Clone, Copy)]
@@ -88,8 +87,8 @@ impl StreetNetworkState {
             return true;
         }
         // Quantize to 0.25m Int16 grid so shoreline endpoints never round across the ocean edge
-        let qx = fmg_js::round(x * 4.0) / 4.0;
-        let qy = fmg_js::round(y * 4.0) / 4.0;
+        let qx = (x * 4.0).round() / 4.0;
+        let qy = (y * 4.0).round() / 4.0;
         ctx.is_dry(x, y, 0.5) && (!ctx.has_ocean_or_lake_water || !ctx.is_in_ocean_or_lake(qx, qy))
     }
 
@@ -133,7 +132,7 @@ impl StreetNetworkState {
         for seg in 0..pts.len() - 1 {
             let a = pts[seg];
             let b = pts[seg + 1];
-            let len = math::hypot2(b[0] - a[0], b[1] - a[1]);
+            let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
             if len < 1e-4 {
                 continue;
             }
@@ -179,15 +178,15 @@ impl StreetNetworkState {
                         && (b[0] - cx) * (b[0] - cx) + (b[1] - cy) * (b[1] - cy) <= self.dry_inner_r_sq));
 
             let step_dist = if both_in_inner_dry {
-                fmg_js::max(len, 1.0)
+                f64::max(len, 1.0)
             } else if seg_near_river || seg_near_rail {
                 14.0
             } else if seg_water_free {
-                fmg_js::max(64.0, len / 10.0)
+                f64::max(64.0, len / 10.0)
             } else {
                 22.0
             };
-            let steps = if both_in_inner_dry { 1.0 } else { fmg_js::max(1.0, (len / step_dist).ceil()) };
+            let steps = if both_in_inner_dry { 1.0 } else { f64::max(1.0, (len / step_dist).ceil()) };
 
             let steps_i = steps as usize;
             for s in (if seg == 0 { 0 } else { 1 })..=steps_i {
@@ -227,12 +226,12 @@ impl StreetNetworkState {
                         }
                         crossing = None;
                         run = vec![p_entry];
-                        if math::hypot2(px - p_entry[0], py - p_entry[1]) >= 0.5 {
+                        if crate::math::len2(px - p_entry[0], py - p_entry[1]) >= 0.5 {
                             run.push(cur_pt);
                         }
                     } else if s == steps_i {
                         let tail = run[run.len() - 1];
-                        if math::hypot2(px - tail[0], py - tail[1]) >= 0.5 {
+                        if crate::math::len2(px - tail[0], py - tail[1]) >= 0.5 {
                             run.push(cur_pt);
                         }
                     }
@@ -246,7 +245,7 @@ impl StreetNetworkState {
                             self.alb_is_point_ok(ctx, clip_to_city, tier, allow_station, x, y, wf, rf)
                         });
                         let tail = run[run.len() - 1];
-                        if math::hypot2(p_exit[0] - tail[0], p_exit[1] - tail[1]) >= 0.5 {
+                        if crate::math::len2(p_exit[0] - tail[0], p_exit[1] - tail[1]) >= 0.5 {
                             run.push(p_exit);
                         }
                         let bank_a_len = polyline_length(&run);
@@ -273,7 +272,7 @@ impl StreetNetworkState {
         }
         if was_ok {
             let tail = run[run.len() - 1];
-            if math::hypot2(prev_pt[0] - tail[0], prev_pt[1] - tail[1]) >= 0.5 {
+            if crate::math::len2(prev_pt[0] - tail[0], prev_pt[1] - tail[1]) >= 0.5 {
                 run.push(prev_pt);
             }
             self.alb_finalize_run(ctx, tier, width_m, &mut run, &mut active_bank_b_bridge);

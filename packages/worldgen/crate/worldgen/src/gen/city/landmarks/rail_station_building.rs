@@ -58,14 +58,14 @@ pub fn station_building_parts(ctx: &CitySiteContext, push: &mut dyn FnMut(Vec<Pt
         );
         return;
     }
-    let pav = fmg_js::min(length_m * 0.22, 10.0);
+    let pav = f64::min(length_m * 0.22, 10.0);
     push(rect_poly(length_m - 2.0 * pav, depth_m * 0.85, angle_rad, center[0], center[1]), CityLandmarkPartRole::Main, 3, 1);
     let p = at(-(length_m - pav) / 2.0, 0.0);
     push(rect_poly(pav, depth_m, angle_rad, p[0], p[1]), CityLandmarkPartRole::Wing, 3, 2);
     let p = at((length_m - pav) / 2.0, 0.0);
     push(rect_poly(pav, depth_m, angle_rad, p[0], p[1]), CityLandmarkPartRole::Wing, 3, 2);
     if ctx.scale_band == SettlementScaleBand::Metropolis {
-        let t = fmg_js::min(depth_m * 0.45, 6.0);
+        let t = f64::min(depth_m * 0.45, 6.0);
         let p = at(0.0, depth_m * 0.5 - t / 2.0);
         push(rect_poly(t, t, angle_rad, p[0], p[1]), CityLandmarkPartRole::Tower, 4, 3);
     }

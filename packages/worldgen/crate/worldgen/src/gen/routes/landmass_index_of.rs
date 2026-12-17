@@ -58,8 +58,8 @@ fn build(state: &WorldState, poly_count: usize) -> LandmassPolygonIndex {
     let min_lat = bounds.min_lat;
     let max_lat = bounds.max_lat;
     let size = LANDMASS_GRID_SIZE;
-    let step_lon = fmg_js::max(1e-6, max_lon - min_lon) / size as f64;
-    let step_lat = fmg_js::max(1e-6, max_lat - min_lat) / size as f64;
+    let step_lon = f64::max(1e-6, max_lon - min_lon) / size as f64;
+    let step_lat = f64::max(1e-6, max_lat - min_lat) / size as f64;
     let inv_step_lon = 1.0 / step_lon;
     let inv_step_lat = 1.0 / step_lat;
 
@@ -109,10 +109,10 @@ fn build(state: &WorldState, poly_count: usize) -> LandmassPolygonIndex {
     };
     let edge_pad = 1e-9;
     let bucket_range = |ax: f64, ay: f64, bx: f64, by: f64| {
-        let x0 = clamp_b(((fmg_js::min(ax, bx) - edge_pad - min_lon) * inv_step_lon).floor());
-        let x1 = clamp_b(((fmg_js::max(ax, bx) + edge_pad - min_lon) * inv_step_lon).floor());
-        let y0 = clamp_b(((fmg_js::min(ay, by) - edge_pad - min_lat) * inv_step_lat).floor());
-        let y1 = clamp_b(((fmg_js::max(ay, by) + edge_pad - min_lat) * inv_step_lat).floor());
+        let x0 = clamp_b(((f64::min(ax, bx) - edge_pad - min_lon) * inv_step_lon).floor());
+        let x1 = clamp_b(((f64::max(ax, bx) + edge_pad - min_lon) * inv_step_lon).floor());
+        let y0 = clamp_b(((f64::min(ay, by) - edge_pad - min_lat) * inv_step_lat).floor());
+        let y1 = clamp_b(((f64::max(ay, by) + edge_pad - min_lat) * inv_step_lat).floor());
         (x0, x1, y0, y1)
     };
 
@@ -245,7 +245,7 @@ fn build(state: &WorldState, poly_count: usize) -> LandmassPolygonIndex {
         max_lat,
         inv_step_lon,
         inv_step_lat,
-        step_deg: fmg_js::min(step_lon, step_lat),
+        step_deg: f64::min(step_lon, step_lat),
         size,
         edge_ax,
         edge_ay,

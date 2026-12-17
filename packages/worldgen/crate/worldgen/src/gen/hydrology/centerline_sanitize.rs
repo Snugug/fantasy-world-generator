@@ -49,8 +49,8 @@ pub fn relax_sharp_bends(
             let ay = (b[1] - a[1]) * surf.m_per_deg_lat;
             let bx = (c[0] - b[0]) * m_lon;
             let by = (c[1] - b[1]) * surf.m_per_deg_lat;
-            let la = ax.hypot(ay);
-            let lb = bx.hypot(by);
+            let la = crate::math::len2(ax, ay);
+            let lb = crate::math::len2(bx, by);
             if la < 1.5 || lb < 1.5 {
                 pts.remove(i);
                 flux.remove(i);

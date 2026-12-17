@@ -26,16 +26,6 @@ impl YStripRing {
         }
     }
 
-    pub fn from_f64_ring(ring: &[[f64; 2]]) -> Self {
-        if ring.len() < 3 {
-            return Self::empty();
-        }
-        Self::from_edge_iter(ring.len(), ring.iter().enumerate().map(|(i, &a)| {
-            let b = ring[(i + 1) % ring.len()];
-            [a[0], a[1], b[0], b[1]]
-        }))
-    }
-
     pub fn from_f64_rings(rings: &[Vec<[f64; 2]>]) -> Self {
         let total: usize = rings.iter().filter(|r| r.len() >= 3).map(|r| r.len()).sum();
         if total < 3 {

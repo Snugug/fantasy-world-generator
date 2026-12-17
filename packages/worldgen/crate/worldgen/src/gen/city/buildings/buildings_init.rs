@@ -34,7 +34,7 @@ pub fn city_buildings_try_place_building<'a, 'c>(
         if line.tier == CityStreetTier::Subterranean || line.tier == CityStreetTier::RailSpur {
             continue;
         }
-        let clear_r = fmg_js::max(4.5, line.width_m * 0.6);
+        let clear_r = f64::max(4.5, line.width_m * 0.6);
         for i in 0..line.pts.len().saturating_sub(1) {
             let a = line.pts[i];
             let b = line.pts[i + 1];
@@ -61,7 +61,7 @@ pub fn city_buildings_try_place_building<'a, 'c>(
     }
     for w in &walls_water.walls {
         let n = w.coords.len() >> 1;
-        let clear_r = fmg_js::max(5.0, w.thickness_meters * 0.75);
+        let clear_r = f64::max(5.0, w.thickness_meters * 0.75);
         for i in 0..n.saturating_sub(1) {
             let ax = dequantize_city_meters(w.coords[i * 2] as f64);
             let ay = dequantize_city_meters(w.coords[i * 2 + 1] as f64);
@@ -77,9 +77,10 @@ pub fn city_buildings_try_place_building<'a, 'c>(
         .collect();
     let check_ocean_lake = !ctx.all_dry;
     let ward_entries: Vec<WardEntryWithBbox> = ward_part
-        .ward_rings_by_id
+        .wards
         .iter()
-        .map(|(id, ring)| WardEntryWithBbox { id: id.clone(), ring: ring.clone(), bbox: ring_bbox(ring) })
+        .zip(&ward_part.ward_rings)
+        .map(|(w, ring)| WardEntryWithBbox { id: w.ward_id.clone(), ring: ring.clone(), bbox: ring_bbox(ring) })
         .collect();
     let mut ward_by_id: FxHashMap<&'c str, (&'c Ward, usize)> = FxHashMap::default();
     let settlement = ctx.settlement;
@@ -100,10 +101,10 @@ pub fn city_buildings_try_place_building<'a, 'c>(
         SettlementScaleBand::Town => 1.40,
         SettlementScaleBand::Village => 1.18,
     };
-    let max_profile_w = fmg_js::max(profile.bldg_max_w, ctx.palimpsest.substrate_profile.map_or(0.0, |p| p.bldg_max_w));
-    let max_profile_d = fmg_js::max(profile.bldg_max_d, ctx.palimpsest.substrate_profile.map_or(0.0, |p| p.bldg_max_d));
-    let max_clamped_w = fmg_js::max(max_profile_w * band_size_mult * 1.35, 36.0);
-    let max_clamped_d = fmg_js::max(max_profile_d * band_size_mult * 1.35, 36.0);
+    let max_profile_w = f64::max(profile.bldg_max_w, ctx.palimpsest.substrate_profile.map_or(0.0, |p| p.bldg_max_w));
+    let max_profile_d = f64::max(profile.bldg_max_d, ctx.palimpsest.substrate_profile.map_or(0.0, |p| p.bldg_max_d));
+    let max_clamped_w = f64::max(max_profile_w * band_size_mult * 1.35, 36.0);
+    let max_clamped_d = f64::max(max_profile_d * band_size_mult * 1.35, 36.0);
 
     let mut freight_hubs: Vec<Pt> = Vec::new();
     let mut grain_hubs: Vec<Pt> = Vec::new();
@@ -133,7 +134,7 @@ pub fn city_buildings_try_place_building<'a, 'c>(
             craft_hubs.push(lm.centroid);
         }
     }
-    let frontage_target = fmg_js::min(max_target, (ideal_target * 0.56).floor());
+    let frontage_target = f64::min(max_target, (ideal_target * 0.56).floor());
     let frontage_gap = match scale_band {
         SettlementScaleBand::Village => 3.2,
         SettlementScaleBand::Town => 2.0,

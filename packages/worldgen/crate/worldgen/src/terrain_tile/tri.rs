@@ -1,5 +1,7 @@
 //! Loaded Delaunay triangle barycentric walker for terrain tile rasterization.
 
+use crate::gen::triangulation::NONE;
+
 use super::cache::TerrainTileCache;
 
 pub(crate) struct LoadedTri {
@@ -103,9 +105,9 @@ impl LoadedTri {
             for &(coord, he_idx) in &[(wa, e0 + 1), (wb, e0 + 2), (wc, e0)] {
                 if coord < best_coord {
                     let opp = halfedges[he_idx];
-                    if opp >= 0 && (opp / 3) != prev {
+                    if opp != NONE && (opp / 3) as i32 != prev {
                         best_coord = coord;
-                        best_he = opp;
+                        best_he = opp as i32;
                     }
                 }
             }

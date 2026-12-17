@@ -211,12 +211,6 @@ export interface Route {
   pinned: boolean;
 }
 
-/** Whether segment `i` of a route (point i to point i + 1) runs on another stretch's track (`Route.sharedSpans`). */
-export function isSharedSegment(route: Pick<Route, 'sharedSpans'>, i: number): boolean {
-  for (const [a, b] of route.sharedSpans ?? []) if (i >= Math.min(a, b) && i < Math.max(a, b)) return true;
-  return false;
-}
-
 export type {
   River,
   RiverChannel,

@@ -6,10 +6,11 @@ use super::ecological_compatibility::{
 use crate::core::{
     AdministrativeTier, Biome, Polity, PolityRegime, Prng, Religion, ReligionExclusivity, ReligionForm, WorldState,
 };
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::{JsMap, JsObject};
+use fmg_js::JsObject;
 use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 fn cell_elev(state: &WorldState, c: u32) -> f64 {
     state.cells.elevation_meters.get(c as usize).map_or(0.0, |&v| v as f64)
@@ -24,7 +25,7 @@ pub fn assign_state_religions(state: &mut WorldState, religions: &[Religion], gr
         return;
     }
     let valid_ids: FxHashSet<u32> = religions.iter().map(|r| r.id).collect();
-    let mut settlement_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut settlement_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, s) in state.settlements.iter().enumerate() {
         settlement_by_id.insert(s.id, i);
     }
@@ -84,7 +85,7 @@ pub fn assign_state_religions(state: &mut WorldState, religions: &[Religion], gr
             {
                 continue;
             }
-            let dist_km = fmg_js::max(10.0, haversine_meters(cap.lon, cap.lat, hearth.lon, hearth.lat, radius) / 1000.0);
+            let dist_km = f64::max(10.0, haversine_meters(cap.lon, cap.lat, hearth.lon, hearth.lat, radius) / 1000.0);
             let mut score = 400.0 / (dist_km + 80.0);
             if hearth.polity_id == p.id {
                 score += 2.2;
@@ -120,7 +121,7 @@ pub fn assign_state_religions(state: &mut WorldState, religions: &[Religion], gr
                 }
             }
             if let Some(&h) = graph.idx_by_id.get(&hearth.id) {
-                score += fmg_js::min(0.3, graph.adj.get(h).map_or(0, |a| a.len()) as f64 * 0.05);
+                score += f64::min(0.3, graph.adj.get(h).map_or(0, |a| a.len()) as f64 * 0.05);
             }
 
             if score > best_score {
@@ -158,7 +159,7 @@ pub fn polity_official_religion_weight(pol: Option<&Polity>, religion_id: u32) -
 /// Adopts co-official religions from Pass 1 settlement shares; true if any polity's
 /// `officialReligionIds` changed.
 pub fn assign_co_official_religions(state: &mut WorldState, religions: &[Religion], pass_shares: &[JsObject<f64>]) -> bool {
-    let rel_by_id: JsMap<u32, &Religion> = religions.iter().map(|r| (r.id, r)).collect();
+    let rel_by_id: BTreeMap<u32, &Religion> = religions.iter().map(|r| (r.id, r)).collect();
     let mut changed = false;
     let empty = JsObject::new();
 
@@ -184,20 +185,20 @@ pub fn assign_co_official_religions(state: &mut WorldState, religions: &[Religio
             continue;
         }
 
-        let mut pop_by_rel: JsMap<u32, f64> = fmg_js::collections::js_map();
+        let mut pop_by_rel: BTreeMap<u32, f64> = BTreeMap::new();
         let mut total_pop = 0.0;
         for (i, s) in state.settlements.iter().enumerate() {
             if s.polity_id != p.id {
                 continue;
             }
-            let pop = fmg_js::max(1.0, s.population);
+            let pop = f64::max(1.0, s.population);
             total_pop += pop;
             let sh = pass_shares.get(i).unwrap_or(&empty);
             for (k, &v) in sh.iter() {
                 if v <= 0.0 {
                     continue;
                 }
-                let rid = fmg_js::num::string_to_number(&k) as u32;
+                let rid = crate::parse_num(&k) as u32;
                 *pop_by_rel.entry(rid).or_insert(0.0) += pop * v;
             }
         }

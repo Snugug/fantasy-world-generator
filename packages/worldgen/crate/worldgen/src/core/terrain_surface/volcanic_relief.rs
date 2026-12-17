@@ -1,4 +1,4 @@
-//! Port of packages/core/src/terrain-surface/volcanic-relief.ts.
+//! The analytical volcano relief field the terrain tiles add to the ground surface.
 
 use super::volcanic_relief_profiles::{sample_volcano_spec_canonical, VolcanoReliefSpec};
 use super::volcanic_relief_spec::{build_volcano_relief_spec, unrotate_volcano_uv_cw};

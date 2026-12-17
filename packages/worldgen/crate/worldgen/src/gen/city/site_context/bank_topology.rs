@@ -2,7 +2,6 @@
 //! bridgeable twin-bank urban regime classification.
 
 use super::site_queries::SiteQueries;
-use fmg_js::math;
 use std::collections::VecDeque;
 
 const GRID_N: usize = 96;
@@ -127,7 +126,7 @@ pub fn build_bank_mask_grid(
     // Keep strictly inside the clipped river box (`±clip_bound_m`) so flood-fill can never wrap
     // around clipped river endpoints and falsely merge opposite banks into one component.
     let max_safe = (clip_bound_m - 24.0).max(400.0);
-    let extent_m = fmg_js::max(max_extent_m * 1.15, base_radius_m * 1.65)
+    let extent_m = f64::max(max_extent_m * 1.15, base_radius_m * 1.65)
         .clamp(900.0_f64.min(max_safe), max_safe.min(3_400.0));
     let cell_m = (2.0 * extent_m) / (GRID_N as f64);
 
@@ -226,7 +225,7 @@ pub fn build_bank_mask_grid(
     let mut has_estuary_mouth = false;
     for run in &q.local_river_runs {
         for (i, &p) in run.pts.iter().enumerate() {
-            if math::hypot2(p[0] - q.center[0], p[1] - q.center[1]) <= core_r {
+            if crate::math::len2(p[0] - q.center[0], p[1] - q.center[1]) <= core_r {
                 let hw = run.half_widths_m.get(i).copied().unwrap_or(run.half_width_m);
                 max_urban_w = max_urban_w.max(hw * 2.0);
                 let mb = run.mouth_blends.get(i).copied().unwrap_or(0.0);
@@ -265,7 +264,7 @@ pub fn build_bank_mask_grid(
             let y = -extent_m + (gy as f64 + 0.5) * cell_m;
             for gx in 0..GRID_N {
                 if comp_id[gy * GRID_N + gx] == cid
-                    && math::hypot2(-extent_m + (gx as f64 + 0.5) * cell_m - q.center[0], y - q.center[1]) <= core_r
+                    && crate::math::len2(-extent_m + (gx as f64 + 0.5) * cell_m - q.center[0], y - q.center[1]) <= core_r
                 {
                     in_core = true;
                     break;
@@ -286,7 +285,7 @@ pub fn build_bank_mask_grid(
                         continue;
                     }
                     let x = -extent_m + (gx as f64 + 0.5) * cell_m;
-                    if math::hypot2(x - q.center[0], y - q.center[1]) > core_r {
+                    if crate::math::len2(x - q.center[0], y - q.center[1]) > core_r {
                         continue;
                     }
                     for (dx, dy) in [(1isize, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)] {

@@ -14,15 +14,39 @@ import {
 } from '@fantasy-maps/core';
 import type { MapStyleSpec } from '@fantasy-maps/renderer';
 
+/** A screen rectangle in canvas pixels, such as a panel laid over the map. */
+export interface ScreenRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** How far outside a panel a place must be drawn for a click on it to reach the map. */
+const PANEL_CLEARANCE_PX = 24;
+
+/**
+ * The settlement, capitals first, drawn where a click reaches the map: right of the side panel
+ * (`safeLeftPx`), clear of the screen edges and of every panel in `panels`.
+ */
 export function pickCanvasInspectableSettlement(
   settlements: readonly Settlement[],
   camera: ScreenCameraSnapshot,
   safeLeftPx: number = 360,
+  panels: readonly ScreenRect[] = [],
 ): Settlement | null {
   if (settlements.length === 0) return null;
   const isUnobstructed = (s: Settlement): boolean => {
     const [sx, sy] = projectLonLatToScreen(s.lon, s.lat, camera);
+    const underPanel = panels.some(
+      (p) =>
+        sx >= p.left - PANEL_CLEARANCE_PX &&
+        sx <= p.right + PANEL_CLEARANCE_PX &&
+        sy >= p.top - PANEL_CLEARANCE_PX &&
+        sy <= p.bottom + PANEL_CLEARANCE_PX,
+    );
     return (
+      !underPanel &&
       sx >= safeLeftPx &&
       sx <= camera.widthPx - 32 &&
       sy >= 24 &&

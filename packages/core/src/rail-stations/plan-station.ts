@@ -1,86 +1,9 @@
-// `planStation`, `RailStretchCapacity`, `RailCapacityState`, `mainLineServiceMemo`, `railMainLineServiceIds`, `stretchCapacityMemo` and what goes with them.
+// `RailStretchCapacity`, `RailCapacityState`, `mainLineServiceMemo`, `railMainLineServiceIds`, `stretchCapacityMemo` and what goes with them.
 import { resolveSettlementScaleBand } from '../ontology.js';
 import type { WorldState } from '../world-state.js';
-import type { StationCall, StationPlan, StationSite } from './max-goods-sidings.js';
 import { type RailEraParams, VICTORIAN_RAIL_PARAMS } from './rail-era-params.js';
-import {
-  planGoods,
-  platformLengthFor,
-  stationLoads,
-  stretchCapacity,
-  type StretchCapacity,
-  stretchIsSingleTrack,
-  tracksForLoad,
-} from './stretch-capacity.js';
-
-/** What a station is built with, from the trains that use it and the goods it handles. O(calls). */
-export function planStation(
-  calls: readonly StationCall[],
-  goodsTonnesPerDay: number,
-  params: RailEraParams = VICTORIAN_RAIL_PARAMS,
-  site: StationSite = {},
-): StationPlan {
-  const loads = stationLoads(calls, params);
-  const goods = planGoods(goodsTonnesPerDay, loads.goodsStops, params, site.quayDistanceM ?? null);
-  const refugeLoops = {
-    aToB: Math.max(0, Math.round(site.refugeLoops?.aToB ?? 0)),
-    bToA: Math.max(0, Math.round(site.refugeLoops?.bToA ?? 0)),
-  };
-  const platformLengthM = platformLengthFor(
-    params,
-    calls.some((c) => c.kind === 'passenger' && c.stops && c.trainsPerDay > 0 && c.mainLine === true),
-  );
-  const cap = params.utilisationCap;
-  // Rule 6: goods trains run round at a station whose goods go to a separate goods station.
-  const branchRunRound = goods.kind === 'separate';
-
-  if (!loads.throughRunning && !loads.anyTurnback) {
-    // Rule 10: a halt.
-    return {
-      platformTracks: { aToB: 1, bToA: 1 },
-      bays: { a: 0, b: 0 },
-      throughTracks: 0,
-      runRound: branchRunRound,
-      runRoundFor: { turnback: false, branch: branchRunRound },
-      platformLengthM,
-      island: false,
-      goods,
-      refugeLoops,
-    };
-  }
-
-  const floor = loads.throughRunning ? 1 : 0;
-  const aToB = tracksForLoad(loads.stopping.aToB, cap, floor);
-  const bToA = tracksForLoad(loads.stopping.bToA, cap, floor);
-  const bays = {
-    a: tracksForLoad(loads.turnback.a, cap, 0),
-    b: tracksForLoad(loads.turnback.b, cap, 0),
-  };
-
-  // Rule 5: one through track a direction where passing trains would find the platform roads full.
-  const needsBypass = (stopping: number, passing: number, tracks: number) =>
-    stopping > 0 && passing > 0 && tracks > 0 && (stopping + passing) / tracks > cap;
-  const throughTracks =
-    needsBypass(loads.stopping.aToB, loads.passing.aToB, aToB) ||
-    needsBypass(loads.stopping.bToA, loads.passing.bToA, bToA)
-      ? 1
-      : 0;
-
-  const island =
-    Math.max(aToB, bToA) >= 2 || (!loads.throughRunning && Math.max(bays.a, bays.b) >= 2);
-
-  return {
-    platformTracks: { aToB, bToA },
-    bays,
-    throughTracks,
-    runRound: loads.anyTurnback || branchRunRound,
-    runRoundFor: { turnback: loads.anyTurnback, branch: branchRunRound },
-    platformLengthM,
-    island,
-    goods,
-    refugeLoops,
-  };
-}
+import { holdingPointSpanM, holdingPointsAlong, stationApproachM } from './holding-points.js';
+import { stretchCapacity, type StretchCapacity, stretchIsSingleTrack } from './stretch-capacity.js';
 
 export interface RailStretchCapacity extends StretchCapacity {
   routeId: number;
@@ -129,7 +52,7 @@ export function railMainLineServiceIds(state: RailCapacityState): ReadonlySet<nu
 
 const stretchCapacityMemo = new WeakMap<
   object,
-  { routes: unknown; params: RailEraParams; result: Map<number, RailStretchCapacity> }
+  { routes: unknown; settlements: unknown; params: RailEraParams; result: Map<number, RailStretchCapacity> }
 >();
 
 function approxRouteLengthM(coords: ArrayLike<number>): number {
@@ -143,6 +66,23 @@ function approxRouteLengthM(coords: ArrayLike<number>): number {
   return m;
 }
 
+/**
+ * `cap` with its holding points stood on the open line between its end stations' town approaches
+ * (`holdingPointsAlong`); any the open line cannot hold leave the stretch over capacity.
+ */
+function onOpenLine(
+  cap: StretchCapacity,
+  lengthM: number,
+  ends: readonly [number | undefined, number | undefined],
+  singleTrack: boolean,
+  params: RailEraParams,
+): StretchCapacity {
+  const clear = (pop: number | undefined): number => (pop === undefined ? 0 : stationApproachM(pop));
+  const along = holdingPointsAlong(cap.holdingPoints, lengthM, clear(ends[0]), clear(ends[1]), holdingPointSpanM(singleTrack, params));
+  const overCapacity = cap.overCapacity || along.length < cap.holdingPoints;
+  return { ...cap, holdingPoints: along.length, holdingAlongM: along, overCapacity };
+}
+
 /** Every rail stretch's traffic, capacity, single/double track status, and open-line holding points, by route id. */
 export function railStretchCapacities(
   state: RailCapacityState,
@@ -151,7 +91,7 @@ export function railStretchCapacities(
   const services = state.railServices ?? [];
   const key = services as object;
   const hit = stretchCapacityMemo.get(key);
-  if (hit && hit.routes === state.routes && hit.params === params) return hit.result;
+  if (hit && hit.routes === state.routes && hit.settlements === state.settlements && hit.params === params) return hit.result;
 
   const rail = state.routes.filter((r) => r.medium === 'rail');
   const main = railMainLineServiceIds(state);
@@ -173,6 +113,7 @@ export function railStretchCapacities(
     for (const sw of sv.shortWorkings ?? []) for (const rid of sw.routeIds) add(rid, sv.kind, sw.trainsPerDay);
   }
 
+  const popById = new Map(state.settlements.map((s) => [s.id, s.population]));
   const result = new Map<number, RailStretchCapacity>();
   for (const r of rail) {
     const t = traffic.get(r.id) ?? { p: 0, g: 0 };
@@ -182,8 +123,11 @@ export function railStretchCapacities(
       mainStretch.has(r.id),
       params,
     );
-    const cap = stretchCapacity(
-      { lengthM, passengerTrainsPerDay: t.p, goodsTrainsPerDay: t.g, singleTrack },
+    const cap = onOpenLine(
+      stretchCapacity({ lengthM, passengerTrainsPerDay: t.p, goodsTrainsPerDay: t.g, singleTrack }, params),
+      lengthM,
+      [popById.get(r.fromSettlementId), popById.get(r.toSettlementId)],
+      singleTrack,
       params,
     );
     result.set(r.id, {
@@ -197,6 +141,6 @@ export function railStretchCapacities(
       singleTrack,
     });
   }
-  stretchCapacityMemo.set(key, { routes: state.routes, params, result });
+  stretchCapacityMemo.set(key, { routes: state.routes, settlements: state.settlements, params, result });
   return result;
 }

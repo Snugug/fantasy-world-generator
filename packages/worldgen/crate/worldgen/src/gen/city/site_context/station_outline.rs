@@ -12,10 +12,10 @@ pub fn station_outline(lay: &StationLayout) -> Vec<[f64; 2]> {
         for [x, y] in [[ax, ay], [bx, by]] {
             let sv = (x - lay.hub[0]) * lay.u[0] + (y - lay.hub[1]) * lay.u[1];
             let cv = (x - lay.hub[0]) * lay.l[0] + (y - lay.hub[1]) * lay.l[1];
-            s0 = fmg_js::min(s0, sv - r);
-            s1 = fmg_js::max(s1, sv + r);
-            c0 = fmg_js::min(c0, cv - r);
-            c1 = fmg_js::max(c1, cv + r);
+            s0 = f64::min(s0, sv - r);
+            s1 = f64::max(s1, sv + r);
+            c0 = f64::min(c0, cv - r);
+            c1 = f64::max(c1, cv + r);
         }
     }
     let at = |sv: f64, cv: f64| -> [f64; 2] {

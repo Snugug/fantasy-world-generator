@@ -2,8 +2,9 @@
 //! 1-waypoint composite spline, and dry-preserving curvature fairing).
 
 use super::get_world_water_index::HarborWaterfront;
-use super::rail_approach_grid::{dry_grid_fallback_curve, eval_hermite, polish_approach_curve, signed_turn_rad};
-use super::rail_approach_helpers::{point_near_harbor_quay, resample_uniform};
+use super::rail_approach_grid::{dry_grid_fallback_curve, polish_approach_curve, signed_turn_rad};
+use super::rail_approach_sweep::search_hermite_and_waypoint;
+use super::rail_approach_helpers::{point_near_harbor_quay, resample_uniform, ACCEPTABLE_RADIUS_M};
 use super::site_queries::SiteQueries;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
@@ -29,7 +30,7 @@ pub(crate) struct ApproachObstacles<'a> {
 impl ApproachObstacles<'_> {
     pub(crate) fn soft_copy(&self) -> Self {
         let mut s = *self;
-        s.plaza_r = fmg_js::max(16.0, fmg_js::min(84.0, self.base_radius_m * 0.16)) * 1.12 + 2.0;
+        s.plaza_r = f64::max(16.0, f64::min(84.0, self.base_radius_m * 0.16)) * 1.12 + 2.0;
         s.quay_pad = 12.0;
         s
     }
@@ -59,7 +60,7 @@ impl ApproachObstacles<'_> {
                 }
             }
         }
-        if self.check_plaza && (x - self.center[0]).hypot(y - self.center[1]) < self.plaza_r {
+        if self.check_plaza && crate::math::len2(x - self.center[0], y - self.center[1]) < self.plaza_r {
             return true;
         }
         if self.near_quay(x, y, self.quay_pad) {
@@ -72,7 +73,7 @@ impl ApproachObstacles<'_> {
     }
 
     pub(crate) fn segment_blocked(&self, a: Pt, b: Pt, margin_m: f64) -> bool {
-        let d = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let d = crate::math::len2(b[0] - a[0], b[1] - a[1]);
         let steps = ((d / 14.0).ceil() as usize).clamp(1, 32);
         for s in 0..=steps {
             let t = s as f64 / steps as f64;
@@ -103,7 +104,7 @@ impl CurveMetrics {
 
     pub(crate) fn is_acceptable(&self) -> bool {
         self.blocked == 0 && self.max_vtx_deg <= 32.0 && self.max_30m_deg <= 22.0
-            && self.min_radius_m >= 135.0 && self.zigzags == 0 && self.max_win_cum_deg <= 95.0
+            && self.min_radius_m >= ACCEPTABLE_RADIUS_M && self.zigzags == 0 && self.max_win_cum_deg <= 95.0
     }
 
     pub(crate) fn cost(&self) -> f64 {
@@ -126,35 +127,45 @@ impl CurveMetrics {
 }
 
 pub(crate) fn evaluate_curve(pts: &[Pt], obs: &ApproachObstacles, margin_m: f64) -> CurveMetrics {
+    let res = resample_uniform(pts, 30.0);
+    let mut m = shape_of(pts, &res);
+    // Count blocked 30 m interior spans so obstacle cost is invariant to input vertex density.
+    m.blocked = res
+        .windows(2)
+        .enumerate()
+        .filter(|&(i, w)| i > 0 && i + 1 < res.len() - 1 && obs.segment_blocked(w[0], w[1], margin_m))
+        .count();
+    m
+}
+
+/// The shape of `pts` (its turns, radius and length), whatever is in its way.
+pub(crate) fn curve_shape(pts: &[Pt]) -> CurveMetrics {
+    shape_of(pts, &resample_uniform(pts, 30.0))
+}
+
+/// The shape of `pts`, given it resampled every 30 m as `res`.
+fn shape_of(pts: &[Pt], res: &[Pt]) -> CurveMetrics {
     let mut length_m = 0.0;
     let mut max_vtx_deg = 0.0f64;
     for w in pts.windows(2) {
-        length_m += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        length_m += crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
     }
     for w in pts.windows(3) {
-        let d1 = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
-        let d2 = (w[2][0] - w[1][0]).hypot(w[2][1] - w[1][1]);
+        let d1 = crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
+        let d2 = crate::math::len2(w[2][0] - w[1][0], w[2][1] - w[1][1]);
         if d1 >= 3.0 && d2 >= 3.0 {
             max_vtx_deg = max_vtx_deg.max(signed_turn_rad(w[0], w[1], w[2]).abs().to_degrees());
-        }
-    }
-    let res = resample_uniform(pts, 30.0);
-    // Count blocked 30 m interior spans so obstacle cost is invariant to input vertex density.
-    let mut blocked = 0usize;
-    for (i, w) in res.windows(2).enumerate() {
-        if i > 0 && i + 1 < res.len() - 1 && obs.segment_blocked(w[0], w[1], margin_m) {
-            blocked += 1;
         }
     }
     let mut turns = Vec::with_capacity(res.len());
     let mut max_30m_deg = 0.0f64;
     let mut min_radius_m = f64::INFINITY;
     for res_step in [30.0_f64, 20.0] {
-        let rpts = if res_step == 30.0 { &res } else { &resample_uniform(pts, res_step) };
+        let rpts = if res_step == 30.0 { res } else { &resample_uniform(pts, res_step) };
         for w in rpts.windows(3) {
             let tr = signed_turn_rad(w[0], w[1], w[2]);
             if tr.abs() > 1e-4 {
-                let ch = 0.5 * ((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) + (w[2][0] - w[1][0]).hypot(w[2][1] - w[1][1]));
+                let ch = 0.5 * (crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]) + crate::math::len2(w[2][0] - w[1][0], w[2][1] - w[1][1]));
                 min_radius_m = min_radius_m.min(ch / (2.0 * (tr.abs() * 0.5).sin().max(1e-6)));
             }
         }
@@ -182,24 +193,7 @@ pub(crate) fn evaluate_curve(pts: &[Pt], obs: &ApproachObstacles, margin_m: f64)
             }
         }
     }
-    CurveMetrics { blocked, max_vtx_deg, max_30m_deg, min_radius_m, zigzags, max_win_cum_deg, length_m }
-}
-
-/// Tiered curve cost: hard obstacles (`1.5 m` ocean/lake, `5.5 m` same-bank river, `1.04x` civic
-/// plaza, `10 m` harbor quay) keep the `10_000_000` hard penalty; grazing only the outer `6 m` /
-/// `22 m` comfort buffer incurs a soft `+20_000` penalty so comfort padding never forces `< 110 m` kinks.
-pub(crate) fn evaluate_curve_tiered_cost(pts: &[Pt], obs: &ApproachObstacles) -> (CurveMetrics, f64) {
-    let strict = evaluate_curve(pts, obs, 6.0);
-    if strict.blocked == 0 {
-        return (strict, strict.cost());
-    }
-    let soft_obs = obs.soft_copy();
-    let soft = evaluate_curve(pts, &soft_obs, 3.5);
-    if soft.blocked == 0 {
-        (soft, soft.cost() + strict.blocked as f64 * 20_000.0)
-    } else {
-        (strict, strict.cost())
-    }
+    CurveMetrics { blocked: 0, max_vtx_deg, max_30m_deg, min_radius_m, zigzags, max_win_cum_deg, length_m }
 }
 
 /// Evaluates `curve` including virtual tangent extensions (`p0 - 40*t0` before start, `p1 + 40*t1`
@@ -215,88 +209,6 @@ pub(crate) fn eval_with_end_tangents(curve: &[Pt], t0: Pt, t1: Pt, obs: &Approac
     ext.extend_from_slice(curve);
     ext.push([p1[0] + t1[0] * 40.0, p1[1] + t1[1] * 40.0]);
     evaluate_curve(&ext, obs, margin)
-}
-
-fn search_hermite_and_waypoint(
-    p0: Pt,
-    t0: Pt,
-    p1: Pt,
-    t1: Pt,
-    obs: &ApproachObstacles,
-    margin: f64,
-) -> (Vec<Pt>, CurveMetrics, f64) {
-    let mut best_pts = eval_hermite(p0, t0, p1, t1, 1.0, 1.0, 20.0);
-    let mut best_m = eval_with_end_tangents(&best_pts, t0, t1, obs, margin);
-    let mut best_cost = best_m.cost();
-
-    for &(k0, k1) in &[
-        (1.00, 1.00), (1.12, 1.12), (1.25, 1.25), (0.86, 0.86),
-        (0.85, 1.15), (1.15, 0.85), (0.72, 1.18), (1.18, 0.72),
-        (0.62, 0.62), (1.36, 1.36), (1.55, 1.55),
-        (0.55, 1.15), (1.15, 0.55), (0.45, 0.95), (0.95, 0.45),
-    ] {
-        let cand = eval_hermite(p0, t0, p1, t1, k0, k1, 20.0);
-        let m = eval_with_end_tangents(&cand, t0, t1, obs, margin);
-        let cost = m.cost();
-        if cost < best_cost {
-            best_cost = cost;
-            best_m = m;
-            best_pts = cand;
-        }
-        if best_m.is_ideal() {
-            return (best_pts, best_m, best_cost);
-        }
-    }
-
-    let dx = p1[0] - p0[0];
-    let dy = p1[1] - p0[1];
-    let chord = dx.hypot(dy).max(1.0);
-    let (ux, uy) = (dx / chord, dy / chord);
-    let (nx, ny) = (-uy, ux);
-    for &u in &[0.5_f64, 0.34, 0.68, 0.78, 0.86] {
-        for &lat in &[0.06_f64, -0.06, 0.12, -0.12, 0.24, -0.24, 0.38, -0.38, 0.54, -0.54] {
-            let wp = [p0[0] + dx * u + nx * chord * lat, p0[1] + dy * u + ny * chord * lat];
-            if obs.point_blocked(wp[0], wp[1], margin) {
-                continue;
-            }
-            let (a_dx, a_dy) = (wp[0] - p0[0], wp[1] - p0[1]);
-            let (b_dx, b_dy) = (p1[0] - wp[0], p1[1] - wp[1]);
-            let al = a_dx.hypot(a_dy).max(1e-6);
-            let bl = b_dx.hypot(b_dy).max(1e-6);
-            let (tx, ty) = (a_dx / al + b_dx / bl, a_dy / al + b_dy / bl);
-            let tl = tx.hypot(ty);
-            let tm_avg = if tl > 1e-4 { [tx / tl, ty / tl] } else { [ux, uy] };
-            for tm in [tm_avg, [ux, uy]] {
-                for &k in &[0.96_f64, 1.18, 1.38, 0.72] {
-                    let mut cand = eval_hermite(p0, t0, wp, tm, k, k, 20.0);
-                    cand.extend_from_slice(&eval_hermite(wp, tm, p1, t1, k, k, 20.0)[1..]);
-                    let m = eval_with_end_tangents(&cand, t0, t1, obs, margin);
-                    if m.cost() < best_cost {
-                        best_cost = m.cost();
-                        best_m = m;
-                        best_pts = cand;
-                    }
-                }
-            }
-        }
-    }
-    if obs.check_plaza && !best_m.is_acceptable() {
-        for &sgn in &[1.0_f64, -1.0] {
-            let wp = [obs.center[0] + nx * sgn * (obs.plaza_r + 48.0), obs.center[1] + ny * sgn * (obs.plaza_r + 48.0)];
-            if obs.point_blocked(wp[0], wp[1], margin) {
-                continue;
-            }
-            let mut cand = eval_hermite(p0, t0, wp, [ux, uy], 1.0, 1.0, 20.0);
-            cand.extend_from_slice(&eval_hermite(wp, [ux, uy], p1, t1, 1.0, 1.0, 20.0)[1..]);
-            let m = eval_with_end_tangents(&cand, t0, t1, obs, margin);
-            if m.cost() < best_cost {
-                best_cost = m.cost();
-                best_m = m;
-                best_pts = cand;
-            }
-        }
-    }
-    (best_pts, best_m, best_cost)
 }
 
 /// Solves a smooth, minimum-curve-radius dry railway curve from `p0` (unit tangent `t0`) to `p1`

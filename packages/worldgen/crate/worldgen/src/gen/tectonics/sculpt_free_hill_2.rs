@@ -7,8 +7,7 @@
 use super::build_warp_grid::smoothstep;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::TectonicCrustKind;
-use fmg_js::math::{hypot2, pow};
-use fmg_js::{max, min};
+
 
 /// The constants `sculptFreeHill` closes over.
 pub struct FreeHillConsts {
@@ -43,9 +42,9 @@ pub fn tectonic_topology_sculpt_free_hill_sculpt_free_hill(
         .collect();
     let is_three = cont_plates.len() >= 3;
     let hop_scale = ctx.hop_scale;
-    let core_blob_power = pow(if is_three { 0.935 } else { 0.950 }, hop_scale);
-    let lobe_blob_power = pow(if is_three { 0.923 } else { 0.938 }, hop_scale);
-    let cape_blob_power = pow(if is_three { 0.910 } else { 0.924 }, hop_scale);
+    let core_blob_power = f64::powf(if is_three { 0.935 } else { 0.950 }, hop_scale);
+    let lobe_blob_power = f64::powf(if is_three { 0.923 } else { 0.938 }, hop_scale);
+    let cape_blob_power = f64::powf(if is_three { 0.910 } else { 0.924 }, hop_scale);
     let drag_base = if is_three { 0.885 } else { 0.908 };
     let max_shield_free = 50.0;
     let ocean_base = ctx.args.gen.h.clone();
@@ -91,7 +90,7 @@ pub fn sculpt_free_hill(
                 continue;
             }
             let op = &ctx.plates[pi];
-            if hypot2(sx - op.cx, sy - op.cy) < (if k.is_three { 0.28 } else { 0.34 }) {
+            if crate::math::len2(sx - op.cx, sy - op.cy) < (if k.is_three { 0.28 } else { 0.34 }) {
                 return;
             }
         }
@@ -113,7 +112,7 @@ pub fn sculpt_free_hill(
         if cur_change <= 0.9 {
             continue;
         }
-        // pow(curChange, basePow) is the same for every neighbour: computed once (pure).
+        // f64::powf(curChange, basePow) is the same for every neighbour: computed once (pure).
         let mut cur_pow: Option<f64> = None;
         let s = mesh.cell_neighbor_offsets[q] as usize;
         let e = mesh.cell_neighbor_offsets[q + 1] as usize;
@@ -123,8 +122,8 @@ pub fn sculpt_free_hill(
                 continue;
             }
             ctx.bfs_stamp[nb] = id;
-            let step_mul = pow(k.drag_base * (0.87 + ctx.rng.next() * 0.26), hop_scale);
-            let mut val = *cur_pow.get_or_insert_with(|| pow(cur_change, base_pow)) * step_mul;
+            let step_mul = f64::powf(k.drag_base * (0.87 + ctx.rng.next() * 0.26), hop_scale);
+            let mut val = *cur_pow.get_or_insert_with(|| f64::powf(cur_change, base_pow)) * step_mul;
             let x = ctx.cell_x[nb] as f64;
             let y = ctx.cell_y[nb] as f64;
             if cont_idx >= 0 {
@@ -134,7 +133,7 @@ pub fn sculpt_free_hill(
                         continue;
                     }
                     let op = &ctx.plates[pi];
-                    let dc = hypot2(x - op.cx, y - op.cy);
+                    let dc = crate::math::len2(x - op.cx, y - op.cy);
                     if dc < min_other_center {
                         min_other_center = dc;
                     }
@@ -171,9 +170,9 @@ pub fn sculpt_free_hill(
     for &c in &touched {
         let delta = ctx.bfs_change[c] as f64;
         let cur = target[c] as f64;
-        let hi = max(cur, delta);
-        let lo = min(cur, delta);
+        let hi = f64::max(cur, delta);
+        let lo = f64::min(cur, delta);
         let blend = if lo > 8.0 { 0.16 } else { 0.03 };
-        target[c] = min(max_cap, hi + lo * blend) as f32;
+        target[c] = f64::min(max_cap, hi + lo * blend) as f32;
     }
 }

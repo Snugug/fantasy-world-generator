@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/road-economy/run-paved-step.ts.
 
 use crate::gen::road_economy::EdgeSurfacesExt;
-use super::build_transport::TransportBuild;
+use super::TransportBuild;
 use super::find_upgrade_line::{apply_upgrade_line_with_users, build_edge_users, find_upgrade_line, UpgradeLine};
 use super::through_towns_on_the_way::link_is_at_least;
 use crate::core::{AdministrativeTier, Settlement, WorldState};
@@ -11,9 +11,8 @@ use crate::gen::economy_trade::{
 };
 use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::road_graph::{get_route_spatial_cache, half_edge_index, road_edge_key};
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 /// Capitals of polities that share a border, low id first.
 pub use super::settlement_cells_cache::bordering_capital_pairs;
@@ -150,7 +149,7 @@ fn greedy_upgrades(
 /// Link indexes of `net.links` in link id order.
 pub fn links_by_id(net: &LandNetwork) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..net.links.len()).collect();
-    fmg_js::sort::v8_sort_copy(&mut idx, |a, b| net.links[a].id as f64 - net.links[b].id as f64);
+    idx.sort_by_key(|&a| net.links[a].id);
     idx
 }
 
@@ -224,13 +223,13 @@ pub fn run_paved_step(
     state: &WorldState,
     net: &mut LandNetwork,
     weight_by_link: &FxHashMap<u32, f64>,
-    budgets: &JsMap<u32, f64>,
-    committed: &mut JsMap<u32, f64>,
+    budgets: &BTreeMap<u32, f64>,
+    committed: &mut BTreeMap<u32, f64>,
     river_threshold: f64,
 ) -> PavedStepResult {
-    let mut available: JsMap<u32, f64> = js_map();
+    let mut available: BTreeMap<u32, f64> = BTreeMap::new();
     for (&id, &v) in budgets {
-        available.insert(id, fmg_js::max(0.0, v - committed.get(&id).copied().unwrap_or(0.0)));
+        available.insert(id, f64::max(0.0, v - committed.get(&id).copied().unwrap_or(0.0)));
     }
     let links = links_by_id(net);
     // `new Map(settlements.map(s => [s.id, s]))`: a later duplicate id wins.

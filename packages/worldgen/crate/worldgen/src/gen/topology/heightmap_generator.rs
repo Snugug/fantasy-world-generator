@@ -9,7 +9,6 @@ use super::get_blob_power::{clamp, get_blob_power, get_line_power, GRID_DIM};
 use crate::core::{derive_seed, get_format_landscape_ratio, lon_lat_to_mercator_normalized, MeshGraph, Prng, WorldMeta};
 use crate::gen::mesh::{format_id_of, invert_sheet_uv_rotation, sheet_rotation};
 use crate::gen::noise::{create_noise_2d, Noise2D};
-use fmg_js::min;
 
 /// `'x' | 'y' | 'xy'`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,8 +104,8 @@ impl<'m> HeightmapGenerator<'m> {
         for c in 0..n {
             let x = raw_nx[c] as f64;
             let y = raw_ny[c] as f64;
-            let gx = min(gd - 1.0, (x * gd).floor());
-            let gy = min(gd - 1.0, (y * gd).floor());
+            let gx = f64::min(gd - 1.0, (x * gd).floor());
+            let gy = f64::min(gd - 1.0, (y * gd).floor());
             let g_idx = gy * gd + gx;
             if g_idx >= 0.0 && (g_idx as usize) < grid_hints.len() && grid_hints[g_idx as usize] == -1 {
                 grid_hints[g_idx as usize] = c as i32;
@@ -172,8 +171,8 @@ impl<'m> HeightmapGenerator<'m> {
         let rx = clamp(if self.flip_x { 1.0 - tx } else { tx }, 0.001, 0.999);
         let ry = clamp(if self.flip_y { 1.0 - ty } else { ty }, 0.001, 0.999);
         let gd = GRID_DIM as f64;
-        let gx = min(gd - 1.0, (rx * gd).floor()) as usize;
-        let gy = min(gd - 1.0, (ry * gd).floor()) as usize;
+        let gx = f64::min(gd - 1.0, (rx * gd).floor()) as usize;
+        let gy = f64::min(gd - 1.0, (ry * gd).floor()) as usize;
         let hint = self.grid_hints[gy * GRID_DIM + gx];
         self.find_canonical_cell(rx, ry, hint as i64)
     }

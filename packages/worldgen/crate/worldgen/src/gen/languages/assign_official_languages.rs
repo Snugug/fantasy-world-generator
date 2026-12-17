@@ -4,11 +4,11 @@ use crate::core::{
     AdministrativeTier, Language, LanguageKind, LanguageStatus, PolityRegime, Prng, ReligionForm, Settlement,
     SettlementTerrainFeature, WorldState,
 };
-use fmg_js::{sort, JsMap};
+use std::collections::BTreeMap;
 
 /// `new Map(languages.map((l) => [l.id, l]))`, as indexes into `languages`.
-pub fn language_index(languages: &[Language]) -> JsMap<u32, usize> {
-    let mut m: JsMap<u32, usize> = fmg_js::collections::js_map();
+pub fn language_index(languages: &[Language]) -> BTreeMap<u32, usize> {
+    let mut m: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, l) in languages.iter().enumerate() {
         m.insert(l.id, i);
     }
@@ -16,7 +16,7 @@ pub fn language_index(languages: &[Language]) -> JsMap<u32, usize> {
 }
 
 /// `findClassicalAncestor`: the id of the first liturgical/extinct language up the parent chain.
-fn find_classical_ancestor(start_lang_id: u32, languages: &[Language], lang_by_id: &JsMap<u32, usize>) -> Option<u32> {
+fn find_classical_ancestor(start_lang_id: u32, languages: &[Language], lang_by_id: &BTreeMap<u32, usize>) -> Option<u32> {
     let mut cur = lang_by_id.get(&start_lang_id).map(|&i| &languages[i]);
     let mut depth = 0;
     while let Some(l) = cur {
@@ -36,7 +36,7 @@ fn find_classical_ancestor(start_lang_id: u32, languages: &[Language], lang_by_i
 pub fn resolve_living_language_id(
     lang_id: u32,
     languages: &[Language],
-    lang_by_id: &JsMap<u32, usize>,
+    lang_by_id: &BTreeMap<u32, usize>,
     fallback_living_id: u32,
 ) -> u32 {
     if let Some(&i) = lang_by_id.get(&lang_id) {
@@ -62,11 +62,11 @@ pub fn assign_liturgical_languages(state: &mut WorldState) {
     }
     let languages = &state.languages;
     let lang_by_id = language_index(languages);
-    let mut culture_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut culture_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, c) in state.cultures.iter().enumerate() {
         culture_by_id.insert(c.id, i);
     }
-    let mut settlement_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut settlement_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, s) in state.settlements.iter().enumerate() {
         settlement_by_id.insert(s.id, i);
     }
@@ -148,11 +148,11 @@ pub fn assign_official_languages(state: &mut WorldState, rng: &mut Prng) {
     }
     let languages = &state.languages;
     let lang_by_id = language_index(languages);
-    let mut culture_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut culture_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, c) in state.cultures.iter().enumerate() {
         culture_by_id.insert(c.id, i);
     }
-    let mut rel_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut rel_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, r) in state.religions.iter().enumerate() {
         rel_by_id.insert(r.id, i);
     }
@@ -168,7 +168,7 @@ pub fn assign_official_languages(state: &mut WorldState, rng: &mut Prng) {
             continue;
         }
 
-        let mut pop_by_lang: JsMap<u32, f64> = fmg_js::collections::js_map();
+        let mut pop_by_lang: BTreeMap<u32, f64> = BTreeMap::new();
         let mut total_pop = 0.0;
         for s in settlements {
             if s.polity_id != p.id {
@@ -181,7 +181,7 @@ pub fn assign_official_languages(state: &mut WorldState, rng: &mut Prng) {
                 &lang_by_id,
                 fallback_living_id,
             );
-            let pop = fmg_js::max(1.0, s.population);
+            let pop = f64::max(1.0, s.population);
             let cur = pop_by_lang.get(&lid).copied().unwrap_or(0.0);
             pop_by_lang.insert(lid, cur + pop);
             total_pop += pop;
@@ -200,14 +200,7 @@ pub fn assign_official_languages(state: &mut WorldState, rng: &mut Prng) {
         }
 
         let mut ranked: Vec<(u32, f64)> = pop_by_lang.iter().map(|(&id, &pop)| (id, pop / total_pop)).collect();
-        sort::sort_by(&mut ranked, |a, b| {
-            let d = b.1 - a.1;
-            if fmg_js::truthy(d) {
-                d
-            } else {
-                a.0 as f64 - b.0 as f64
-            }
-        });
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
         let top = ranked[0];
         let second = ranked.get(1).copied();

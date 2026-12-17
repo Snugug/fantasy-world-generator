@@ -95,9 +95,9 @@ pub fn sweep_river_ribbon(
             left_b.push(b);
             if round_outer {
                 let ra = (-(n0.0 * 0.65 + bnx * 0.35), -(n0.1 * 0.65 + bny * 0.35));
-                let la = ra.0.hypot(ra.1).max(1e-6);
+                let la = crate::math::len2(ra.0, ra.1).max(1e-6);
                 let rb = (-(n1.0 * 0.65 + bnx * 0.35), -(n1.1 * 0.65 + bny * 0.35));
-                let lb = rb.0.hypot(rb.1).max(1e-6);
+                let lb = crate::math::len2(rb.0, rb.1).max(1e-6);
                 right_pts.push(surf.offset_m(p, (ra.0 / la) * rw_raw, (ra.1 / la) * rw_raw));
                 right_pts.push(surf.offset_m(p, (rb.0 / lb) * rw_raw, (rb.1 / lb) * rw_raw));
                 right_b.push(b);
@@ -114,9 +114,9 @@ pub fn sweep_river_ribbon(
             right_b.push(b);
             if round_outer {
                 let la_v = (n0.0 * 0.65 + bnx * 0.35, n0.1 * 0.65 + bny * 0.35);
-                let la = la_v.0.hypot(la_v.1).max(1e-6);
+                let la = crate::math::len2(la_v.0, la_v.1).max(1e-6);
                 let lb_v = (n1.0 * 0.65 + bnx * 0.35, n1.1 * 0.65 + bny * 0.35);
-                let lb = lb_v.0.hypot(lb_v.1).max(1e-6);
+                let lb = crate::math::len2(lb_v.0, lb_v.1).max(1e-6);
                 left_pts.push(surf.offset_m(p, (la_v.0 / la) * lw_raw, (la_v.1 / la) * lw_raw));
                 left_pts.push(surf.offset_m(p, (lb_v.0 / lb) * lw_raw, (lb_v.1 / lb) * lw_raw));
                 left_b.push(b);

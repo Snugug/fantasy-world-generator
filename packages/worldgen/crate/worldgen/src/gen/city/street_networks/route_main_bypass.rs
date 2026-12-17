@@ -5,7 +5,6 @@ use super::street_network_cut_line_args::{BypassCrossing, CutLineState, ValidByp
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{polyline_length, segment_intersection, Pt};
 use crate::gen::city::station_layout::{on_station_footprint, on_station_platform, on_station_street_block, segment_near_station};
-use fmg_js::math;
 
 impl CutLineState<'_, '_> {
     /// Part of `streetNetworkCutLine`: the building + forecourt bounds in station local (s, y)
@@ -58,10 +57,10 @@ impl CutLineState<'_, '_> {
     /// `near`.
     pub(crate) fn near(&self, a: Pt, b: Pt, pad: f64) -> bool {
         let sb = self.sb;
-        fmg_js::max(a[0], b[0]) >= sb[0] - pad
-            && fmg_js::min(a[0], b[0]) <= sb[2] + pad
-            && fmg_js::max(a[1], b[1]) >= sb[1] - pad
-            && fmg_js::min(a[1], b[1]) <= sb[3] + pad
+        f64::max(a[0], b[0]) >= sb[0] - pad
+            && f64::min(a[0], b[0]) <= sb[2] + pad
+            && f64::max(a[1], b[1]) >= sb[1] - pad
+            && f64::min(a[1], b[1]) <= sb[3] + pad
             && segment_near_station(self.station, a[0], a[1], b[0], b[1], pad + 2.0)
     }
 
@@ -81,7 +80,7 @@ impl CutLineState<'_, '_> {
                 let a = t.pts[i];
                 let b = t.pts[i + 1];
                 let Some(hit) = segment_intersection(p[0], p[1], q[0], q[1], a[0], a[1], b[0], b[1]) else { continue };
-                let len = math::hypot2(b[0] - a[0], b[1] - a[1]);
+                let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
                 hits.push(RailHit { at: [hit.x, hit.y], dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len] });
             }
         }
@@ -106,7 +105,7 @@ impl CutLineState<'_, '_> {
         let mut clean: Vec<Pt> = vec![cand_pts[0]];
         for &p in &cand_pts[1..] {
             let last = clean[clean.len() - 1];
-            if math::hypot2(p[0] - last[0], p[1] - last[1]) > 0.5 {
+            if crate::math::len2(p[0] - last[0], p[1] - last[1]) > 0.5 {
                 clean.push(p);
             }
         }
@@ -116,7 +115,7 @@ impl CutLineState<'_, '_> {
         let mut found_crossings: Vec<BypassCrossing> = Vec::new();
         let mut gap: Option<(Pt, bool)> = None;
         let mut prev_clear: Option<Pt> = None;
-        let min_cos = math::cos(self.net.min_crossing_angle_rad);
+        let min_cos = f64::cos(self.net.min_crossing_angle_rad);
         let mut check_pt = |p: Pt, gap: &mut Option<(Pt, bool)>, found: &mut Vec<BypassCrossing>| -> bool {
             if !ctx.is_dry(p[0], p[1], 0.5) {
                 return false;
@@ -127,7 +126,7 @@ impl CutLineState<'_, '_> {
             let on_fp = on_station_footprint(Some(station), p[0], p[1], pad, true);
             if !on_fp {
                 if let Some((g_from, g_platform)) = *gap {
-                    let span = math::hypot2(p[0] - g_from[0], p[1] - g_from[1]);
+                    let span = crate::math::len2(p[0] - g_from[0], p[1] - g_from[1]);
                     let along = if span > 1e-9 {
                         (((p[0] - g_from[0]) * station.u[0] + (p[1] - g_from[1]) * station.u[1]) / span).abs()
                     } else {
@@ -168,8 +167,8 @@ impl CutLineState<'_, '_> {
             }
             let a = clean[i - 1];
             let b = clean[i];
-            let len = math::hypot2(b[0] - a[0], b[1] - a[1]);
-            let steps = fmg_js::max(1.0, (len / 1.5).ceil());
+            let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
+            let steps = f64::max(1.0, (len / 1.5).ceil());
             let n = steps as usize;
             for k in 1..=n {
                 let t = k as f64 / steps;
@@ -264,7 +263,7 @@ impl CutLineState<'_, '_> {
                 }
             }
 
-            fmg_js::sort::sort_by(&mut cands, |a, b| a.1 - b.1);
+            cands.sort_by(|a, b| a.1.total_cmp(&b.1));
             for c in &cands {
                 if let Some(b) = &best {
                     if c.1 >= b.score {

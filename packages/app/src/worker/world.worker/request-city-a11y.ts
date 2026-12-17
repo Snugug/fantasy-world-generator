@@ -1,4 +1,4 @@
-import { extractCityA11yDetails } from '../../lib/map-a11y/worker-helpers.js';
+import { extractCityA11yDetails } from '@fantasy-maps/worldgen';
 import type { WorkerResponse } from '../protocol.js';
 import type { HandleRequestArgs } from './handle-request-args.js';
 import { currentState, minActiveEpoch, resolveSettlementGeometry } from './resolve-rural-site-geometry.js';
@@ -10,11 +10,7 @@ export function handleRequestRequestCityA11y(args: HandleRequestArgs) {
   const settlement = currentState.now.settlements.find((s) => s.id === msg.settlementId);
   if (!settlement) return 'return' as const;
   const geom = resolveSettlementGeometry(currentState.now, settlement);
-  const { wards, landmarks } = extractCityA11yDetails(
-    settlement,
-    geom,
-    currentState.now.meta.planetRadiusMeters,
-  );
+  const { wards, landmarks } = extractCityA11yDetails(currentState.now, settlement, geom);
   const response: WorkerResponse = {
     type: 'cityA11y',
     requestId: msg.requestId,

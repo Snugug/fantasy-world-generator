@@ -1,13 +1,10 @@
 //! Port of packages/generator/src/road-graph/get-route-spatial-cache/find-terrain-deflected-land-crossing.ts.
 
-use crate::core::{Settlement, WorldState};
+use crate::core::WorldState;
 use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
-use crate::gen::road_graph::smooth_single_road_chain_coords::compute_dry_step_waypoints;
-use crate::gen::spline::{sample_centripetal_catmull_rom_spans, Point2D};
-use crate::gen::voronoi_geom::{get_shared_voronoi_edge, NearestCellIndex};
-use fmg_js::fround;
-use fmg_js::jsb::Float32Array;
+use crate::gen::spline::Point2D;
+use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 
@@ -31,23 +28,23 @@ pub fn segment_stays_dry_land(state: &WorldState, p0: Point2D, p1: Point2D, hint
 }
 
 fn segment_stays_dry_land_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hint_cell: usize) -> bool {
-    let x0 = fround(p0[0]);
-    let y0 = fround(p0[1]);
-    let x1 = fround(p1[0]);
-    let y1 = fround(p1[1]);
+    let x0 = p0[0] as f32 as f64;
+    let y0 = p0[1] as f32 as f64;
+    let x1 = p1[0] as f32 as f64;
+    let y1 = p1[1] as f32 as f64;
     let lake_idx = get_lake_polygon_index(state);
     if lake_idx.segment_crosses_any_lake([x0, y0], [x1, y1]) {
         return false;
     }
-    let nearest = NearestCellIndex::new(&state.mesh);
+    let mesh = &state.mesh;
     // Fast path: if both endpoints fall in deep-dry cells that are identical or 1-ring neighbors,
     // every Voronoi cell along the segment is guaranteed dry land (skips 27 redundant nearest walks).
     let spatial = super::get_route_spatial_cache(state);
-    let c0 = nearest.find(x0, y0, hint_cell as f64);
+    let c0 = mesh.nearest_cell(x0, y0, hint_cell);
     if !is_dry_land_cell(state, c0) {
         return false;
     }
-    let c1 = nearest.find(x1, y1, c0 as f64);
+    let c1 = mesh.nearest_cell(x1, y1, c0);
     if !is_dry_land_cell(state, c1) {
         return false;
     }
@@ -65,18 +62,17 @@ fn segment_stays_dry_land_uncached(state: &WorldState, p0: Point2D, p1: Point2D,
     let mut hint = c0;
     for s in 1..16 {
         let t = s as f64 / 16.0;
-        let lon = fround(x0 + (x1 - x0) * t);
-        let lat = fround(y0 + (y1 - y0) * t);
-        hint = nearest.find(lon, lat, hint as f64);
+        let lon = (x0 + (x1 - x0) * t) as f32 as f64;
+        let lat = (y0 + (y1 - y0) * t) as f32 as f64;
+        hint = mesh.nearest_cell(lon, lat, hint);
         if !is_dry_land_cell(state, hint) {
             return false;
         }
         if s == 4 || s == 8 || s == 12 {
-            let h = hint as f64;
-            if !is_dry_land_cell(state, nearest.find(lon + eps, lat, h))
-                || !is_dry_land_cell(state, nearest.find(lon - eps, lat, h))
-                || !is_dry_land_cell(state, nearest.find(lon, lat + eps, h))
-                || !is_dry_land_cell(state, nearest.find(lon, lat - eps, h))
+            if !is_dry_land_cell(state, mesh.nearest_cell(lon + eps, lat, hint))
+                || !is_dry_land_cell(state, mesh.nearest_cell(lon - eps, lat, hint))
+                || !is_dry_land_cell(state, mesh.nearest_cell(lon, lat + eps, hint))
+                || !is_dry_land_cell(state, mesh.nearest_cell(lon, lat - eps, hint))
             {
                 return false;
             }
@@ -94,7 +90,7 @@ pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usi
     let e_u = mesh.cell_neighbor_offsets[u + 1] as usize;
     let s_v = mesh.cell_neighbor_offsets[v] as usize;
     let e_v = mesh.cell_neighbor_offsets[v + 1] as usize;
-    let base_pair_h = fmg_js::max_n(&[0.0, cells.elevation_meters[u] as f64, cells.elevation_meters[v] as f64]);
+    let base_pair_h = [0.0, cells.elevation_meters[u] as f64, cells.elevation_meters[v] as f64].iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let mut dry0 = true;
     let mut dry1 = true;
     let mut h0 = base_pair_h;
@@ -124,7 +120,7 @@ pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usi
         let dy1 = wy - edge.v1[1];
         let d1 = dx1 * dx1 + dy1 * dy1;
         let w_dry = is_dry_land_cell(state, w);
-        let w_h = if w_dry { fmg_js::max(0.0, cells.elevation_meters[w] as f64) } else { 99_999.0 };
+        let w_h = if w_dry { f64::max(0.0, cells.elevation_meters[w] as f64) } else { 99_999.0 };
         if d0 <= d1 {
             dry0 = w_dry;
             h0 = w_h;
@@ -159,8 +155,8 @@ pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usi
         let ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha;
         let ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha;
         let cand: Point2D = [
-            fround(ex * edge_weight + (p_u[0] + p_v[0]) * 0.5 * center_weight),
-            fround(ey * edge_weight + (p_u[1] + p_v[1]) * 0.5 * center_weight),
+            ((ex * edge_weight + (p_u[0] + p_v[0]) * 0.5 * center_weight) as f32 as f64),
+            ((ey * edge_weight + (p_u[1] + p_v[1]) * 0.5 * center_weight) as f32 as f64),
         ];
         if segment_stays_dry_land(state, p_u, cand, u) && segment_stays_dry_land(state, cand, p_v, v) {
             let wf_clear = !hydro.near_waterfall(cand[0], cand[1], 0.0)
@@ -181,8 +177,8 @@ pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usi
 
     for alpha in [0.5, 0.35, 0.65, 0.2, 0.8] {
         let cand: Point2D = [
-            fround(edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha),
-            fround(edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha),
+            ((edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha) as f32 as f64),
+            ((edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha) as f32 as f64),
         ];
         if segment_stays_dry_land(state, p_u, cand, u) && segment_stays_dry_land(state, cand, p_v, v) {
             return Some(cand);
@@ -193,80 +189,7 @@ pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usi
         return None;
     }
 
-    Some([fround(edge.midpoint[0]), fround(edge.midpoint[1])])
-}
-
-pub fn build_safe_land_coordinates(
-    state: &WorldState,
-    cell_path: &[usize],
-    from_settlement: &Settlement,
-    to_settlement: &Settlement,
-) -> Float32Array {
-    let mesh = &state.mesh;
-    let cell_pt = |idx: usize| -> Point2D {
-        if idx == 0 {
-            return [fround(from_settlement.lon), fround(from_settlement.lat)];
-        }
-        if idx == cell_path.len() - 1 {
-            return [fround(to_settlement.lon), fround(to_settlement.lat)];
-        }
-        let c = cell_path[idx];
-        [mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64]
-    };
-
-    let mut anchors: Vec<Point2D> = vec![cell_pt(0)];
-    let mut hints: Vec<usize> = vec![cell_path[0]];
-
-    for i in 0..cell_path.len().saturating_sub(1) {
-        let u = cell_path[i];
-        let v = cell_path[i + 1];
-        let p_u = cell_pt(i);
-        let p_v = cell_pt(i + 1);
-        if let Some(waypoints) = compute_dry_step_waypoints(state, u, v, p_u, p_v) {
-            for wp in waypoints {
-                anchors.push(wp.pt);
-                hints.push(wp.hint);
-            }
-        }
-        anchors.push(p_v);
-        hints.push(v);
-    }
-
-    let spans = sample_centripetal_catmull_rom_spans(&anchors, 4.0);
-    let mut out: Vec<f32> = vec![anchors[0][0] as f32, anchors[0][1] as f32];
-
-    for (k, span) in spans.iter().enumerate() {
-        let hint = hints[k];
-        let mut span_dry = true;
-        for s in 0..span.len() - 1 {
-            let q0: Point2D = [fround(span[s][0]), fround(span[s][1])];
-            let q1: Point2D = [fround(span[s + 1][0]), fround(span[s + 1][1])];
-            if !segment_stays_dry_land(state, q0, q1, hint) {
-                span_dry = false;
-                break;
-            }
-        }
-        if span_dry {
-            for p in &span[1..] {
-                out.push(p[0] as f32);
-                out.push(p[1] as f32);
-            }
-        } else {
-            let a0 = anchors[k];
-            let a1 = anchors[k + 1];
-            if segment_stays_dry_land(state, a0, a1, hint) {
-                for s in 1..=4 {
-                    let u = s as f64 / 4.0;
-                    out.push((a0[0] + (a1[0] - a0[0]) * u) as f32);
-                    out.push((a0[1] + (a1[1] - a0[1]) * u) as f32);
-                }
-            } else {
-                out.push(a1[0] as f32);
-                out.push(a1[1] as f32);
-            }
-        }
-    }
-    Float32Array::from(out)
+    Some([(edge.midpoint[0] as f32 as f64), (edge.midpoint[1] as f32 as f64)])
 }
 
 /// Scratch buffers for the A* searches (`gen` stamps validity per search).

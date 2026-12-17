@@ -3,11 +3,11 @@
 use super::add_seg::{SegPart, SegStreet};
 use super::assign_station_services::assign_station_services;
 use super::layout_station_once_args::LayoutStationOnce;
-use super::route_train::{AssignInput, AssignLane};
+use super::assign_station_services_args::{AssignInput, AssignLane};
 use super::station_layout::{StationDir, StationGoodsLayout, StationPlatformKind, AB, TRACK_HALF_WIDTH_M};
 use crate::core::trip_service_id_for;
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::{max, min};
+
 
 impl<'s, 'a> LayoutStationOnce<'s, 'a> {
     /// Part of `layoutStationOnce`: `servicePaths`, `localBox`.
@@ -101,10 +101,10 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 let dy = py - hub[1];
                 let ss = dx * u[0] + dy * u[1];
                 let cc = dx * l[0] + dy * l[1];
-                local_box[0] = min(local_box[0], ss - sg[4]);
-                local_box[1] = max(local_box[1], ss + sg[4]);
-                local_box[2] = min(local_box[2], cc - sg[4]);
-                local_box[3] = max(local_box[3], cc + sg[4]);
+                local_box[0] = f64::min(local_box[0], ss - sg[4]);
+                local_box[1] = f64::max(local_box[1], ss + sg[4]);
+                local_box[2] = f64::min(local_box[2], cc - sg[4]);
+                local_box[3] = f64::max(local_box[3], cc + sg[4]);
             }
         }
         self.local_box = local_box;

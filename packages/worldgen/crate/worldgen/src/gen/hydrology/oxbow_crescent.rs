@@ -22,8 +22,8 @@ pub(super) fn validate_single_lobe_curvature(surf: &HydroSurface<'_>, pts: &[Poi
         let ay = (pts[i][1] - pts[i - 1][1]) * surf.m_per_deg_lat;
         let bx = (pts[i + 1][0] - pts[i][0]) * m_lon;
         let by = (pts[i + 1][1] - pts[i][1]) * surf.m_per_deg_lat;
-        let la = ax.hypot(ay);
-        let lb = bx.hypot(by);
+        let la = crate::math::len2(ax, ay);
+        let lb = crate::math::len2(bx, by);
         if la < 5.0 || lb < 5.0 {
             continue;
         }

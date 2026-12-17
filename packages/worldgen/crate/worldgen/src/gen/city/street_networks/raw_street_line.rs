@@ -8,7 +8,7 @@
 use crate::core::{CityLandmarkFeature, CityRailCrossing, CityStreetSegment, CityStreetTier};
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::{js_string_enum, math};
+use fmg_js::js_string_enum;
 
 /// Width of a railway bridge's parapet and the deck beside the track, each side, metres. E.
 pub const RAIL_BRIDGE_PARAPET_M: f64 = 1.5;
@@ -73,5 +73,5 @@ impl StreetNetworkResult {
 }
 
 pub fn angular_dist(a: f64, b: f64) -> f64 {
-    math::atan2(math::sin(a - b), math::cos(a - b)).abs()
+    f64::atan2(f64::sin(a - b), f64::cos(a - b)).abs()
 }

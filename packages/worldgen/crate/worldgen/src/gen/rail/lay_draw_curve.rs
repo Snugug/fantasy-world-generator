@@ -2,18 +2,19 @@
 
 use std::f64::consts::PI;
 
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::{det_acos, det_cos};
+use crate::core::geo::haversine_meters;
 use crate::gen::rail::lay_rules::ARC_STEP_RAD;
-use fmg_js::{max, min};
+use crate::math::{clamp_acos, dot};
 
+/// A curve round a bend: where it leaves the chord before (`fa` of it) and meets the one after
+/// (`fb` of it), and its inner points.
 pub(crate) struct Curve {
     pub(crate) fa: f64,
     pub(crate) fb: f64,
     pub(crate) pts: Vec<[f64; 2]>,
 }
 
-/// `tightestRadius`: tightest radius of a drawn curve, m: each inner point's shorter piece over the angle it turns.
+/// Tightest radius of a drawn curve, m: each inner point's shorter piece over the angle it turns.
 pub(crate) fn tightest_radius(planet_radius: f64, pts: &[[f64; 2]]) -> f64 {
     let mut best = f64::INFINITY;
     let mut k = 1;
@@ -22,7 +23,7 @@ pub(crate) fn tightest_radius(planet_radius: f64, pts: &[[f64; 2]]) -> f64 {
         let [x1, y1] = pts[k];
         let [x2, y2] = pts[k + 1];
         k += 1;
-        let cos_lat = det_cos((y1 * PI) / 180.0);
+        let cos_lat = f64::cos((y1 * PI) / 180.0);
         let ax = (x1 - x0) * cos_lat;
         let ay = y1 - y0;
         let bx = (x2 - x1) * cos_lat;
@@ -32,19 +33,19 @@ pub(crate) fn tightest_radius(planet_radius: f64, pts: &[[f64; 2]]) -> f64 {
         if la == 0.0 || lb == 0.0 {
             continue;
         }
-        let turn = det_acos(max(-1.0, min(1.0, (ax * bx + ay * by) / (la * lb))));
+        let turn = clamp_acos(dot([ax, ay], [bx, by]) / (la * lb));
         if turn <= 1e-6 {
             continue;
         }
-        let piece = min(haversine_meters(x0, y0, x1, y1, planet_radius), haversine_meters(x1, y1, x2, y2, planet_radius));
-        best = min(best, piece / turn);
+        let piece = f64::min(haversine_meters(x0, y0, x1, y1, planet_radius), haversine_meters(x1, y1, x2, y2, planet_radius));
+        best = f64::min(best, piece / turn);
     }
     best
 }
 
-/// `bezierByAngle`: inner points of the quadratic Bézier p0–ctrl–p2, placed so the heading turns at most ARC_STEP_RAD between them.
+/// Inner points of the quadratic Bézier p0–ctrl–p2, placed so the heading turns at most ARC_STEP_RAD between them.
 pub(crate) fn bezier_by_angle(p0: [f64; 2], ctrl: [f64; 2], p2: [f64; 2]) -> Vec<[f64; 2]> {
-    let cos_lat = det_cos((ctrl[1] * PI) / 180.0);
+    let cos_lat = f64::cos((ctrl[1] * PI) / 180.0);
     let at = |t: f64| -> [f64; 2] {
         let u = 1.0 - t;
         [u * u * p0[0] + 2.0 * u * t * ctrl[0] + t * t * p2[0], u * u * p0[1] + 2.0 * u * t * ctrl[1] + t * t * p2[1]]
@@ -61,20 +62,20 @@ pub(crate) fn bezier_by_angle(p0: [f64; 2], ctrl: [f64; 2], p2: [f64; 2]) -> Vec
     };
     let mut out: Vec<[f64; 2]> = Vec::new();
     const FINE: usize = 256;
-    let cos_arc = det_cos(ARC_STEP_RAD);
+    let cos_arc = f64::cos(ARC_STEP_RAD);
     let mut last = dir_at(0.0);
     let mut prev_t = 0.0;
     for k in 1..FINE {
         let t = k as f64 / FINE as f64;
         let d = dir_at(t);
-        let dot_v = max(-1.0, min(1.0, d[0] * last[0] + d[1] * last[1]));
-        // `det_acos` is strictly decreasing on [-1, 1], so only evaluate it inside the 1e-12 boundary band.
+        let dot_v = f64::max(-1.0, f64::min(1.0, dot(d, last)));
+        // `acos` is strictly decreasing on [-1, 1], so it is only worked out inside the 1e-12 band at the step.
         let stepped = if dot_v < cos_arc - 1e-12 {
             true
         } else if dot_v > cos_arc + 1e-12 {
             false
         } else {
-            det_acos(dot_v) >= ARC_STEP_RAD
+            f64::acos(dot_v) >= ARC_STEP_RAD
         };
         // Emit the point half way (in angle) between the last kept tangent and here, once the step is full.
         if stepped {

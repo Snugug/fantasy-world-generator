@@ -27,8 +27,8 @@ pub fn reach_turn_and_sinuosity(surf: &HydroSurface<'_>, slice: &[Point2D]) -> (
         let ay = (b[1] - a[1]) * surf.m_per_deg_lat;
         let bx = (c[0] - b[0]) * m_lon;
         let by = (c[1] - b[1]) * surf.m_per_deg_lat;
-        let la = ax.hypot(ay);
-        let lb = bx.hypot(by);
+        let la = crate::math::len2(ax, ay);
+        let lb = crate::math::len2(bx, by);
         path_len += lb;
         if la >= 2.0 && lb >= 2.0 {
             let cos_t = ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0);
@@ -333,6 +333,6 @@ fn unit_dir(surf: &HydroSurface<'_>, a: Point2D, b: Point2D) -> [f64; 2] {
 
 #[inline]
 fn norm2(v: [f64; 2]) -> [f64; 2] {
-    let l = v[0].hypot(v[1]).max(1e-9);
+    let l = crate::math::len2(v[0], v[1]).max(1e-9);
     [v[0] / l, v[1] / l]
 }

@@ -1,272 +1,279 @@
-//! Port of packages/generator/src/rail/lay-draw.ts.
-//!
-//! Draws a laid stretch as a smooth line.
+//! Draws a laid stretch as a smooth line: each bend rounded on a curve no tighter than the minimum
+//! radius, kept inside the two cells either side of the bend, clear of tunnel portals, and no
+//! higher or steeper on the ground than the corner it replaces.
 
 use std::f64::consts::PI;
 
+use crate::core::geo::haversine_meters;
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::{det_cos, det_sin};
+use crate::gen::rail::lay_cand_key::{turn_at, Cand, Layers};
 use crate::gen::rail::lay_draw_curve::{bezier_by_angle, tightest_radius, Curve};
 use crate::gen::rail::lay_layers::JunctionEnds;
-use crate::gen::rail::lay_rules::{
-    turn_at, Cand, Chord, LaidStretch, LayRules, MAX_RADIUS_METERS, MIN_RADIUS_METERS, PLATFORM_METERS,
-};
-use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
+use crate::gen::rail::lay_rules::{Chord, LaidStretch, LayRules, ThroatStem, MAX_RADIUS_METERS, MIN_RADIUS_METERS, PLATFORM_METERS};
+use crate::gen::rail::rail_water::{lerp, round_f32};
+use crate::gen::terrain_ground::{ground_sampler, GroundSampler, TerrainGround};
 use crate::gen::voronoi_geom::find_nearest_cell;
-use fmg_js::{fround, max, min, min_n};
 
-#[inline]
-fn lerp(a: &Cand, b: &Cand, t: f64) -> [f64; 2] {
-    [a.lon + (b.lon - a.lon) * t, a.lat + (b.lat - a.lat) * t]
+/// A stretch as laid: its points, the chords between them and which run in tunnel.
+pub(crate) struct LaidLine<'l> {
+    pub(crate) pts: &'l [Cand],
+    pub(crate) chords: &'l [Chord],
+    pub(crate) tunnel_on: &'l [bool],
+    pub(crate) layers: &'l Layers,
+    pub(crate) junction_ends: JunctionEnds,
+    /// Whether the line holds every rule.
+    pub(crate) holds: bool,
 }
 
-/// `drawLaid`: the drawn line: the laid points with each bend rounded on a curve no tighter than the
-/// minimum radius, kept inside the two cells either side of the bend, clear of tunnel portals, and no
-/// higher or steeper on the ground than the corner it replaces.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_laid(
-    state: &WorldState,
-    tg: &TerrainGround,
-    rules: &LayRules,
-    pts: &[Cand],
-    chords: &[Chord],
-    tunnel_on: &[bool],
-    cell_of: &[u32],
-    holds: bool,
-    throat_start: bool,
-    throat_end: bool,
-    junction_ends: &JunctionEnds,
-) -> LaidStretch {
-    let mesh = &state.mesh;
-    let r = state.meta.planet_radius_meters;
-    let mut out: Vec<f64> = Vec::with_capacity(pts.len() * 8);
-    let mut spans: Vec<[u32; 2]> = Vec::new();
-    let mut open_tunnel: i64 = -1;
-    // Points closer than this to the one before are dropped (stored as float32, they would make false corners), degrees.
-    let min_step_deg = 5.0 / ((PI / 180.0) * r);
-    let push = |out: &mut Vec<f64>, lon: f64, lat: f64, keep: bool| {
-        let x = fround(lon);
-        let y = fround(lat);
-        let n = out.len();
-        if n >= 2 {
-            let dx = (x - out[n - 2]) * det_cos((y * PI) / 180.0);
-            let dy = y - out[n - 1];
-            if (dx * dx + dy * dy).sqrt() < min_step_deg {
-                // The station's own point is kept exactly; the one just before it gives way.
-                if keep && n >= 4 {
-                    out[n - 2] = x;
-                    out[n - 1] = y;
+struct Draw<'d> {
+    state: &'d WorldState,
+    rules: &'d LayRules,
+    line: &'d LaidLine<'d>,
+    sampler: GroundSampler<'d>,
+    /// The bend at each point (0 at the ends).
+    bend: Vec<f64>,
+    /// Points closer than this to the one before are dropped (stored as float32, they would make false corners), degrees.
+    min_step_deg: f64,
+    out: Vec<[f64; 2]>,
+    spans: Vec<[u32; 2]>,
+    /// Whether the last tunnel drawn runs to the end of its chord.
+    open_tunnel: bool,
+    curve_buf: Vec<[f64; 2]>,
+}
+
+/// Drawn points closer than this to the one before are dropped: stored as float32 they would make
+/// false corners, m.
+pub(crate) const MIN_STEP_M: f64 = 5.0;
+
+/// Draws the laid line.
+pub(crate) fn draw_laid(state: &WorldState, tg: &TerrainGround, rules: &LayRules, line: &LaidLine<'_>) -> LaidStretch {
+    let pts = line.pts;
+    let n = pts.len();
+    let bend = (0..n).map(|k| if k == 0 || k == n - 1 { 0.0 } else { turn_at(&pts[k - 1], &pts[k], &pts[k + 1]) }).collect();
+    let mut d = Draw {
+        state,
+        rules,
+        line,
+        sampler: ground_sampler(tg, state),
+        bend,
+        min_step_deg: MIN_STEP_M / ((PI / 180.0) * state.meta.planet_radius_meters),
+        out: Vec::with_capacity(n * 4),
+        spans: Vec::new(),
+        open_tunnel: false,
+        curve_buf: Vec::new(),
+    };
+    d.push(pts[0].ll(), false);
+    let mut start_frac = 0.0;
+    // Where the line leaves the straight out of its first station, and where it joins the one into its last.
+    let (mut first_off, mut last_on) = (None, None);
+    for i in 0..n - 1 {
+        let (a, b) = (&pts[i], &pts[i + 1]);
+        let curve = if i + 2 < n { d.bend_curve(i) } else { None };
+        let (end_frac, next_start) = curve.as_ref().map_or((1.0, 0.0), |c| (c.fa, c.fb));
+        d.tunnel_part(i, start_frac, end_frac);
+        if i + 1 == n - 1 {
+            // The ends are the stations exactly.
+            d.push(b.ll(), true);
+        } else if end_frac < 1.0 {
+            d.push(lerp(a.ll(), b.ll(), end_frac), false);
+            first_off = first_off.or(Some(d.out.len()));
+            for &q in curve.iter().flat_map(|c| &c.pts) {
+                d.push(q, false);
+            }
+            d.push(lerp(b.ll(), pts[i + 2].ll(), next_start), false);
+        } else {
+            d.push(b.ll(), false);
+            first_off = first_off.or(Some(d.out.len()));
+        }
+        if i + 3 == n {
+            last_on = Some(d.out.len() - 1);
+        }
+        start_frac = next_start;
+    }
+    let (layers, je) = (line.layers, line.junction_ends);
+    let throat_of = |c: &Cand| [c.lon.to_bits(), c.lat.to_bits()];
+    let stems = [
+        (layers.throat_start && !je.start && n >= 3).then(|| ThroatStem { throat: throat_of(&pts[1]), pts: first_off.unwrap_or(1) }),
+        (layers.throat_end && !je.end && n >= 3).then(|| ThroatStem { throat: throat_of(&pts[n - 2]), pts: d.out.len() - last_on.unwrap_or(0) }),
+    ];
+    let coords: Vec<f32> = d.out.iter().flat_map(|p| [p[0] as f32, p[1] as f32]).collect();
+    LaidStretch { coords: fmg_js::jsb::Float32Array::from(coords), tunnel_spans: d.spans, holds: line.holds, stems }
+}
+
+impl Draw<'_> {
+    /// Adds a point (rounded to float32), unless it is too close to the last; the station's own
+    /// point (`keep`) is kept exactly and the one just before it gives way.
+    fn push(&mut self, p: [f64; 2], keep: bool) {
+        let [x, y] = round_f32(p);
+        if let Some(&[px, py]) = self.out.last() {
+            let dx = (x - px) * f64::cos((y * PI) / 180.0);
+            let dy = y - py;
+            if (dx * dx + dy * dy).sqrt() < self.min_step_deg {
+                if keep && self.out.len() >= 2 {
+                    *self.out.last_mut().unwrap() = [x, y];
                 }
                 return;
             }
         }
-        out.push(x);
-        out.push(y);
-    };
-    push(&mut out, pts[0].lon, pts[0].lat, false);
-    // The bend at each point (0 at the ends).
-    let bend: Vec<f64> = (0..pts.len()).map(|k| if k == 0 || k == pts.len() - 1 { 0.0 } else { turn_at(&pts[k - 1], &pts[k], &pts[k + 1]) }).collect();
-    let last_chord = chords.len() as i64 - 1;
-    // Most of chord i a curve may take at either end (a station throat keeps its platform end straight).
-    let cap = |i: usize| -> f64 {
-        let ii = i as i64;
-        if (i == 0 && throat_start && junction_ends.start) || (ii == last_chord && throat_end && junction_ends.end) {
+        self.out.push([x, y]);
+    }
+
+    /// Whether chord i is a station throat at a junction (first or last).
+    fn junction_throat(&self, i: usize) -> bool {
+        let (l, je) = (self.line.layers, self.line.junction_ends);
+        (i == 0 && l.throat_start && je.start) || (i == self.line.chords.len() - 1 && l.throat_end && je.end)
+    }
+
+    /// Most of chord i a curve may take at either end (a station throat keeps its platform end straight).
+    fn cap(&self, i: usize) -> f64 {
+        let l = self.line.layers;
+        if self.junction_throat(i) {
             1.0
-        } else if (i == 0 && throat_start) || (ii == last_chord && throat_end) {
-            1.0 - min(PLATFORM_METERS / chords[i].length_meters, 1.0 / 3.0)
+        } else if (i == 0 && l.throat_start) || (i == self.line.chords.len() - 1 && l.throat_end) {
+            1.0 - f64::min(PLATFORM_METERS / self.line.chords[i].length_meters, 1.0 / 3.0)
         } else {
             0.95
         }
-    };
-    // Share of chord i the bend at its far end (point i + 1) may take.
-    let end_share = |i: usize| -> f64 {
-        let a = bend[i];
-        let b = bend[i + 1];
-        if a + b > 0.0 {
-            min(cap(i), b / (a + b))
-        } else {
-            0.0
-        }
-    };
-    // Share of chord i the bend at its near end (point i) may take.
-    let start_share = |i: usize| -> f64 {
-        let a = bend[i];
-        let b = bend[i + 1];
-        if a + b > 0.0 {
-            min(cap(i), a / (a + b))
-        } else {
-            0.0
-        }
-    };
-    // Where each chord's drawn part starts (after the previous bend's curve), as a fraction of the chord.
-    let mut start_frac = 0.0;
-    let mut curve_buf: Vec<[f64; 2]> = Vec::new();
-    let mut sampler = ground_sampler(tg, state);
-    let mut i = 0usize;
-    while i + 1 < pts.len() {
-        let a = &pts[i];
-        let b = &pts[i + 1];
-        let ch = &chords[i];
-        // The bend at b (if any) shortens this chord's end.
-        let mut end_frac = 1.0;
-        let mut arc: Vec<[f64; 2]> = Vec::new();
-        let mut next_start = 0.0;
-        if i + 2 < pts.len() {
-            let c = &pts[i + 2];
-            let theta = turn_at(a, b, c);
-            if theta > (0.5 * PI) / 180.0 {
-                let next = &chords[i + 1];
-                let half = theta / 2.0;
-                let tan_half = det_sin(half) / det_cos(half);
-                // Room for the curve on either chord.
-                let mut room_a = end_share(i) * ch.length_meters;
-                let mut room_b = start_share(i + 1) * next.length_meters;
-                if tunnel_on[i] {
-                    room_a = min(room_a, (1.0 - ch.tunnel_to) * ch.length_meters * 0.9);
-                }
-                if tunnel_on[i + 1] {
-                    room_b = min(room_b, next.tunnel_from * next.length_meters * 0.9);
-                }
-                let mut t_a = min(room_a, MAX_RADIUS_METERS * tan_half);
-                let mut t_b = min(room_b, MAX_RADIUS_METERS * tan_half);
-                // The curve from tA before b to tB after it: a quadratic Bézier tangent to both chords, split by angle.
-                let curve_for = |ta0: f64, tb0: f64| -> Curve {
-                    // A lopsided curve is tight at its short end: the arms differ by at most 3 to 1.
-                    let ta = min(ta0, 3.0 * tb0);
-                    let tb = min(tb0, 3.0 * ta0);
-                    let fa = 1.0 - ta / ch.length_meters;
-                    let fb = tb / next.length_meters;
-                    Curve { fa, fb, pts: bezier_by_angle(lerp(a, b, fa), [b.lon, b.lat], lerp(b, c, fb)) }
-                };
-                let mut chosen: Option<Curve> = None;
-                // Broadest first; inside the two cells either side of the bend, then allowed to clip a neighbouring cell's corner.
-                let t_a0 = t_a;
-                let t_b0 = t_b;
-                // A junction's throat runs beside the track it leaves, out of its own cell.
-                let off_junction = (i == 0 && throat_start && junction_ends.start) || ((i + 1) as i64 == last_chord && throat_end && junction_ends.end);
-                let mut tries = if off_junction { 5 } else { 0 };
-                while tries < 10 && min(t_a, t_b) / tan_half >= MIN_RADIUS_METERS {
-                    'body: {
-                        if tries == 5 {
-                            t_a = t_a0;
-                            t_b = t_b0;
-                        }
-                        let strict = tries < 5;
-                        let cand = curve_for(t_a, t_b);
-                        // Inside the two cells either side of the bend.
-                        if strict {
-                            let mut inside = true;
-                            for &[lon, lat] in &cand.pts {
-                                let cell = find_nearest_cell(mesh, lon, lat, cell_of[i + 1] as f64) as u32;
-                                if cell != cell_of[i] && cell != cell_of[i + 1] {
-                                    inside = false;
-                                    break;
-                                }
-                            }
-                            if !inside {
-                                break 'body;
-                            }
-                        }
-                        let p0 = lerp(a, b, cand.fa);
-                        let p2 = lerp(b, c, cand.fb);
-                        curve_buf.clear();
-                        curve_buf.push(p0);
-                        curve_buf.extend_from_slice(&cand.pts);
-                        curve_buf.push(p2);
-                        if tightest_radius(r, &curve_buf) < MIN_RADIUS_METERS {
-                            break 'body;
-                        }
-                        // The curve keeps to the ground of the corner it cuts.
-                        let mut corner_hi = f64::NEG_INFINITY;
-                        for [x0, y0, x1, y1] in [[p0[0], p0[1], b.lon, b.lat], [b.lon, b.lat, p2[0], p2[1]]] {
-                            for s in 0..=4 {
-                                let s = s as f64;
-                                corner_hi = max(corner_hi, sampler.sample(x0 + ((x1 - x0) * s) / 4.0, y0 + ((y1 - y0) * s) / 4.0));
-                            }
-                        }
-                        let mut ok = true;
-                        let mut h_prev = max(0.0, sampler.sample(p0[0], p0[1]));
-                        let mut run = 0.0;
-                        let mut k = 1;
-                        while k < curve_buf.len() && ok {
-                            let h = max(0.0, sampler.sample(curve_buf[k][0], curve_buf[k][1]));
-                            if h > corner_hi + rules.earthworks_meters {
-                                ok = false;
-                            }
-                            run += haversine_meters(curve_buf[k - 1][0], curve_buf[k - 1][1], curve_buf[k][0], curve_buf[k][1], r);
-                            if run >= 2000.0 {
-                                if ((h - h_prev).abs() - 2.0 * rules.earthworks_meters) / run > rules.ruling_gradient {
-                                    ok = false;
-                                }
-                                h_prev = h;
-                                run = 0.0;
-                            }
-                            k += 1;
-                        }
-                        if !ok {
-                            break 'body;
-                        }
-                        chosen = Some(cand);
-                    }
-                    if chosen.is_some() {
-                        break;
-                    }
-                    tries += 1;
-                    t_a /= 2.0;
-                    t_b /= 2.0;
-                }
-                // A bend is never left as a corner: the track takes the tightest curve a line may, or as much as the chords allow.
-                let chosen = chosen.unwrap_or_else(|| {
-                    // Symmetric, so its tightest point is the arc's own radius.
-                    let t = max(1.0, min_n(&[room_a, room_b, 2.0 * MIN_RADIUS_METERS * tan_half]));
-                    curve_for(t, t)
-                });
-                end_frac = chosen.fa;
-                arc = chosen.pts;
-                next_start = chosen.fb;
-            }
-        }
-        // The chord's own part, with its tunnel portals.
-        if tunnel_on[i] && ch.tunnel_to > ch.tunnel_from {
-            let f0 = max(start_frac, ch.tunnel_from);
-            let f1 = min(end_frac, ch.tunnel_to);
-            if f1 > f0 {
-                let p0 = lerp(a, b, f0);
-                push(&mut out, p0[0], p0[1], false);
-                let i0 = (out.len() / 2 - 1) as u32;
-                let p1 = lerp(a, b, f1);
-                push(&mut out, p1[0], p1[1], false);
-                let i1 = (out.len() / 2 - 1) as u32;
-                // A tunnel that runs on from the one before (back to back) is one tunnel.
-                if open_tunnel >= 0 && !spans.is_empty() && spans[spans.len() - 1][1] == i0 {
-                    let l = spans.len() - 1;
-                    spans[l][1] = i1;
-                } else if i1 > i0 {
-                    spans.push([i0, i1]);
-                }
-                open_tunnel = if ch.tunnel_to >= 0.999 { i1 as i64 } else { -1 };
-            }
-        } else {
-            open_tunnel = -1;
-        }
-        if i + 1 == pts.len() - 1 {
-            push(&mut out, b.lon, b.lat, true);
-        } else if end_frac < 1.0 {
-            let p = lerp(a, b, end_frac);
-            push(&mut out, p[0], p[1], false);
-            for q in &arc {
-                push(&mut out, q[0], q[1], false);
-            }
-            let c = &pts[i + 2];
-            let p2 = lerp(b, c, next_start);
-            push(&mut out, p2[0], p2[1], false);
-        } else {
-            push(&mut out, b.lon, b.lat, false);
-        }
-        start_frac = next_start;
-        i += 1;
     }
-    // The ends are the stations exactly.
-    LaidStretch { coords: fmg_js::jsb::Float32Array::from(out.iter().map(|&v| v as f32).collect::<Vec<f32>>()), tunnel_spans: spans, holds }
+
+    /// Share of chord i the bend at its far end (`far`) or near end may take.
+    fn share(&self, i: usize, far: bool) -> f64 {
+        let (a, b) = (self.bend[i], self.bend[i + 1]);
+        if a + b > 0.0 {
+            f64::min(self.cap(i), (if far { b } else { a }) / (a + b))
+        } else {
+            0.0
+        }
+    }
+
+    /// The curve from `ta0` before point i + 1 to `tb0` after it: a quadratic Bézier tangent to both
+    /// chords, split by angle. A lopsided curve is tight at its short end: the arms differ by at most 3 to 1.
+    fn curve_for(&self, i: usize, ta0: f64, tb0: f64) -> Curve {
+        let (a, b, c) = (&self.line.pts[i], &self.line.pts[i + 1], &self.line.pts[i + 2]);
+        let ta = f64::min(ta0, 3.0 * tb0);
+        let tb = f64::min(tb0, 3.0 * ta0);
+        let fa = 1.0 - ta / self.line.chords[i].length_meters;
+        let fb = tb / self.line.chords[i + 1].length_meters;
+        Curve { fa, fb, pts: bezier_by_angle(lerp(a.ll(), b.ll(), fa), b.ll(), lerp(b.ll(), c.ll(), fb)) }
+    }
+
+    /// The curve the bend at point i + 1 is drawn on, broadest first: inside the two cells either side
+    /// of the bend, then allowed to clip a neighbouring cell's corner (a junction's throat runs beside
+    /// the track it leaves, out of its own cell). A bend is never left as a corner: failing all, the
+    /// track takes the tightest curve a line may, or as much as the chords allow. None: no bend.
+    fn bend_curve(&mut self, i: usize) -> Option<Curve> {
+        let (ch, next) = (&self.line.chords[i], &self.line.chords[i + 1]);
+        let theta = turn_at(&self.line.pts[i], &self.line.pts[i + 1], &self.line.pts[i + 2]);
+        if !(theta > (0.5 * PI) / 180.0) {
+            return None;
+        }
+        let half = theta / 2.0;
+        let tan_half = f64::sin(half) / f64::cos(half);
+        let mut room_a = self.share(i, true) * ch.length_meters;
+        let mut room_b = self.share(i + 1, false) * next.length_meters;
+        if self.line.tunnel_on[i] {
+            room_a = f64::min(room_a, (1.0 - ch.tunnel_to) * ch.length_meters * 0.9);
+        }
+        if self.line.tunnel_on[i + 1] {
+            room_b = f64::min(room_b, next.tunnel_from * next.length_meters * 0.9);
+        }
+        let (t_a0, t_b0) = (f64::min(room_a, MAX_RADIUS_METERS * tan_half), f64::min(room_b, MAX_RADIUS_METERS * tan_half));
+        let (mut t_a, mut t_b) = (t_a0, t_b0);
+        let mut tries = if self.junction_throat(i) || self.junction_throat(i + 1) { 5 } else { 0 };
+        while tries < 10 && f64::min(t_a, t_b) / tan_half >= MIN_RADIUS_METERS {
+            if tries == 5 {
+                (t_a, t_b) = (t_a0, t_b0);
+            }
+            let cand = self.curve_for(i, t_a, t_b);
+            if self.curve_fits(i, &cand, tries < 5) {
+                return Some(cand);
+            }
+            tries += 1;
+            t_a /= 2.0;
+            t_b /= 2.0;
+        }
+        // Symmetric, so its tightest point is the arc's own radius.
+        let t = f64::max(1.0, [room_a, room_b, 2.0 * MIN_RADIUS_METERS * tan_half].iter().copied().fold(f64::INFINITY, f64::min));
+        Some(self.curve_for(i, t, t))
+    }
+
+    /// Whether curve `cand` at point i + 1 keeps (`strict`) inside the two cells either side of the
+    /// bend, to the minimum radius, and to the ground of the corner it cuts.
+    fn curve_fits(&mut self, i: usize, cand: &Curve, strict: bool) -> bool {
+        let (a, b, c) = (&self.line.pts[i], &self.line.pts[i + 1], &self.line.pts[i + 2]);
+        let cell_of = &self.line.layers.cell_of;
+        let mesh = &self.state.mesh;
+        let outside = |&[lon, lat]: &[f64; 2]| {
+            let cell = find_nearest_cell(mesh, lon, lat, cell_of[i + 1] as f64) as u32;
+            cell != cell_of[i] && cell != cell_of[i + 1]
+        };
+        if strict && cand.pts.iter().any(outside) {
+            return false;
+        }
+        let mut buf = std::mem::take(&mut self.curve_buf);
+        buf.clear();
+        buf.push(lerp(a.ll(), b.ll(), cand.fa));
+        buf.extend_from_slice(&cand.pts);
+        buf.push(lerp(b.ll(), c.ll(), cand.fb));
+        let fits = !(tightest_radius(self.state.meta.planet_radius_meters, &buf) < MIN_RADIUS_METERS) && self.keeps_to_corner(b.ll(), &buf);
+        self.curve_buf = buf;
+        fits
+    }
+
+    /// Whether the curve `buf` round corner `b` stands no higher than the corner's ground (with
+    /// earthworks) and climbs no steeper than the ruling grade over each 2 km.
+    fn keeps_to_corner(&mut self, b: [f64; 2], buf: &[[f64; 2]]) -> bool {
+        let (p0, p2) = (buf[0], buf[buf.len() - 1]);
+        let mut corner_hi = f64::NEG_INFINITY;
+        for [x0, y0, x1, y1] in [[p0[0], p0[1], b[0], b[1]], [b[0], b[1], p2[0], p2[1]]] {
+            for s in 0..=4 {
+                let s = s as f64;
+                corner_hi = f64::max(corner_hi, self.sampler.sample(x0 + ((x1 - x0) * s) / 4.0, y0 + ((y1 - y0) * s) / 4.0));
+            }
+        }
+        let (earthworks, r) = (self.rules.earthworks_meters, self.state.meta.planet_radius_meters);
+        let mut h_prev = f64::max(0.0, self.sampler.sample(p0[0], p0[1]));
+        let mut run = 0.0;
+        for w in buf.windows(2) {
+            let h = f64::max(0.0, self.sampler.sample(w[1][0], w[1][1]));
+            if h > corner_hi + earthworks {
+                return false;
+            }
+            run += haversine_meters(w[0][0], w[0][1], w[1][0], w[1][1], r);
+            if run >= 2000.0 {
+                if ((h - h_prev).abs() - 2.0 * earthworks) / run > self.rules.ruling_gradient {
+                    return false;
+                }
+                h_prev = h;
+                run = 0.0;
+            }
+        }
+        true
+    }
+
+    /// Chord i's own tunnel (between `start_frac` and `end_frac` of it), with its portals; a tunnel
+    /// that runs on from the one before (back to back) is one tunnel.
+    fn tunnel_part(&mut self, i: usize, start_frac: f64, end_frac: f64) {
+        let ch = &self.line.chords[i];
+        if !(self.line.tunnel_on[i] && ch.tunnel_to > ch.tunnel_from) {
+            self.open_tunnel = false;
+            return;
+        }
+        let f0 = f64::max(start_frac, ch.tunnel_from);
+        let f1 = f64::min(end_frac, ch.tunnel_to);
+        if !(f1 > f0) {
+            return;
+        }
+        let (a, b) = (self.line.pts[i].ll(), self.line.pts[i + 1].ll());
+        self.push(lerp(a, b, f0), false);
+        let i0 = (self.out.len() - 1) as u32;
+        self.push(lerp(a, b, f1), false);
+        let i1 = (self.out.len() - 1) as u32;
+        match self.spans.last_mut() {
+            Some(last) if self.open_tunnel && last[1] == i0 => last[1] = i1,
+            _ if i1 > i0 => self.spans.push([i0, i1]),
+            _ => {}
+        }
+        self.open_tunnel = ch.tunnel_to >= 0.999;
+    }
 }

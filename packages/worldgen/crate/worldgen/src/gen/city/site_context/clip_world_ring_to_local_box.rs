@@ -4,7 +4,6 @@ use super::get_world_water_index::{collapse_runs_outside_box, project_poly_ring_
 use crate::core::lon_lat_to_local_meters;
 use crate::core::WorldState;
 use crate::gen::city::geom_helpers::{clip_ring_to_square_box, point_in_poly, Pt};
-use fmg_js::math;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn clip_world_ring_to_local_box(
@@ -124,7 +123,7 @@ pub fn build_ring_bands(item: &MeterRingWithBbox) -> Option<RingBands> {
     let last_band = band_count - 1;
     let bands_per_meter = band_count as f64 / span;
     // `Math.max(0, Math.min(lastBand, Math.floor(...)))`: finite here (all y are finite).
-    let band_of = |y: f64| -> i32 { fmg_js::max(0.0, fmg_js::min(last_band as f64, ((y - min_y) * bands_per_meter).floor())) as i32 };
+    let band_of = |y: f64| -> i32 { f64::max(0.0, f64::min(last_band as f64, ((y - min_y) * bands_per_meter).floor())) as i32 };
     let mut start = vec![0i32; band_count as usize + 1];
     let mut j = n - 1;
     for i in 0..n {
@@ -248,10 +247,10 @@ pub fn clip_coords_to_local_runs(
         let ay = (coords[i * 2 + 1] as f64 - origin_lat) * m_per_deg_lat;
         let bx = (coords[(i + 1) * 2] as f64 - origin_lon) * m_per_deg_lon;
         let by = (coords[(i + 1) * 2 + 1] as f64 - origin_lat) * m_per_deg_lat;
-        if fmg_js::max(ax, bx) < -bound_m
-            || fmg_js::min(ax, bx) > bound_m
-            || fmg_js::max(ay, by) < -bound_m
-            || fmg_js::min(ay, by) > bound_m
+        if f64::max(ax, bx) < -bound_m
+            || f64::min(ax, bx) > bound_m
+            || f64::max(ay, by) < -bound_m
+            || f64::min(ay, by) > bound_m
         {
             if cur.len() >= 2 {
                 runs.push(std::mem::take(&mut cur));
@@ -273,8 +272,8 @@ pub fn clip_coords_to_local_runs(
             cur.push(p1);
         } else {
             let prev = cur[cur.len() - 1];
-            if math::hypot2(prev[0] - p0[0], prev[1] - p0[1]) < 0.5 {
-                if math::hypot2(prev[0] - p1[0], prev[1] - p1[1]) >= 0.25 {
+            if crate::math::len2(prev[0] - p0[0], prev[1] - p0[1]) < 0.5 {
+                if crate::math::len2(prev[0] - p1[0], prev[1] - p1[1]) >= 0.25 {
                     cur.push(p1);
                 }
             } else {
@@ -289,10 +288,6 @@ pub fn clip_coords_to_local_runs(
         runs.push(cur);
     }
     runs
-}
-
-pub fn compute_river_half_width_m(discharge: f64) -> f64 {
-    crate::core::compute_river_half_width_m(discharge, 3200.0)
 }
 
 pub fn extract_route_bearing(
@@ -318,9 +313,9 @@ pub fn extract_route_bearing(
         let p = read_pt(idx);
         let dx = p[0] - p0[0];
         let dy = p[1] - p0[1];
-        let d = math::hypot2(dx, dy);
+        let d = crate::math::len2(dx, dy);
         if (d >= min_dist_m || step == count - 1) && d > 1e-3 {
-            return Some(math::atan2(dy, dx));
+            return Some(f64::atan2(dy, dx));
         }
     }
     None

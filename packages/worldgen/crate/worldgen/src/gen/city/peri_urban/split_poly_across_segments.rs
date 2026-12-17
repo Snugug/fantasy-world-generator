@@ -67,10 +67,10 @@ const HULL_PAD_M: f64 = 1e-3;
 pub fn clearance_boxes_of(segs: &[CorridorSeg]) -> Vec<f64> {
     let mut out = vec![0.0; segs.len() * 4];
     for (i, s) in segs.iter().enumerate() {
-        out[i * 4] = fmg_js::min(s[0], s[2]) - s[4];
-        out[i * 4 + 1] = fmg_js::max(s[0], s[2]) + s[4];
-        out[i * 4 + 2] = fmg_js::min(s[1], s[3]) - s[4];
-        out[i * 4 + 3] = fmg_js::max(s[1], s[3]) + s[4];
+        out[i * 4] = f64::min(s[0], s[2]) - s[4];
+        out[i * 4 + 1] = f64::max(s[0], s[2]) + s[4];
+        out[i * 4 + 2] = f64::min(s[1], s[3]) - s[4];
+        out[i * 4 + 3] = f64::max(s[1], s[3]) + s[4];
     }
     out
 }

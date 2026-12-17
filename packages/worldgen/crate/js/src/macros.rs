@@ -129,13 +129,6 @@ macro_rules! js_ordered_struct {
         impl $key {
             /// Every key, in declaration order.
             pub const ALL: &'static [$key] = &[$($key::$field),*];
-
-            /// The JS property name.
-            pub fn js_name(self) -> &'static str {
-                match self {
-                    $( $key::$field => $js, )*
-                }
-            }
         }
 
         impl<'de> serde::Deserialize<'de> for $key {

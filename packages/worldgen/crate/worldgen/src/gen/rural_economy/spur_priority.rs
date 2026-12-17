@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/rural-economy/spur-priority.ts.
 
 use super::b::RuralEconomyB;
-use super::default_radius_meters_for::{default_radius_meters_for, or_num, spur_priority};
+use super::default_radius_meters_for::{default_radius_meters_for, spur_priority};
 use super::describe_rural_site::describe_rural_site;
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use super::is_too_close::{RuralEconomyIsTooClose, SiteCandidate};
@@ -13,10 +13,9 @@ use crate::core::{
     RuralSiteKind, TradeGood, BIOMES,
 };
 use crate::gen::naming::generate_polity_name::generate_burg_name;
-use fmg_js::num::{number_to_string, string_to_number, to_fixed};
-use fmg_js::{max, min, round, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
+use std::collections::BTreeSet;
 
 /// Part of `generateRuralEconomy`: the values `ruralEconomySpurPriority` creates.
 /// `settlementByCell` maps a cell to an index into `state.settlements` (last settlement on the
@@ -47,7 +46,7 @@ pub fn rural_economy_spur_priority(
     let n = routes_part.n;
     let (mesh, cells) = (&state.mesh, &state.cells);
     let RuralEconomyIsTooClose { buckets, is_too_close, occupied_cells, quotas, rural_sites } = is_too_close_part;
-    let mut next_site_id = routes_part.pinned_sites.iter().fold(0.0, |m, s| max(m, s.id as f64)) + 1.0;
+    let mut next_site_id = routes_part.pinned_sites.iter().fold(0.0, |m, s| f64::max(m, s.id as f64)) + 1.0;
     let mut used_names: FxHashSet<String> = routes_part.pinned_sites.iter().map(|s| s.name.clone()).collect();
     let mut used_site_cells: FxHashSet<u32> = occupied_cells.clone();
     let mut placed_ore_mine_cells: Vec<u32> = Vec::new();
@@ -67,7 +66,7 @@ pub fn rural_economy_spur_priority(
                         ring1.push(nb);
                     }
                 }
-                let mut candidates2: JsSet<u32> = ring1.iter().copied().collect();
+                let mut candidates2: BTreeSet<u32> = ring1.iter().copied().collect();
                 for &r1 in &ring1 {
                     let s2 = mesh.cell_neighbor_offsets[r1 as usize] as usize;
                     let e2 = mesh.cell_neighbor_offsets[r1 as usize + 1] as usize;
@@ -105,7 +104,7 @@ pub fn rural_economy_spur_priority(
         }
 
         let list = &mut buckets[kind as usize];
-        fmg_js::sort::sort_by(list, |a, b2| or_num(b2.score - a.score, a.cell_id as f64 - b2.cell_id as f64));
+        list.sort_by(|a, b2| b2.score.total_cmp(&a.score).then(a.cell_id.cmp(&b2.cell_id)));
         let mut placed_for_kind = 0.0;
         let spacing_mult = match kind {
             RuralSiteKind::Mine | RuralSiteKind::Saltworks => 0.72,
@@ -200,13 +199,13 @@ pub fn rural_economy_spur_priority(
             let suffix = desc.suffixes.get(suffix_idx as usize).copied().unwrap_or("Works");
             let mut base_name = match nb {
                 Some(nb) => generate_burg_name(nb, &mut site_rng, Some(&mut used_names)),
-                None => format!("Site {}", number_to_string(next_site_id)),
+                None => format!("Site {}", crate::num_str(next_site_id)),
             };
             let mut full_name = format!("{base_name} {suffix}");
             if used_names.contains(&full_name) {
                 base_name = match nb {
                     Some(nb) => generate_burg_name(nb, &mut site_rng, Some(&mut used_names)),
-                    None => format!("Site {}", number_to_string(next_site_id)),
+                    None => format!("Site {}", crate::num_str(next_site_id)),
                 };
                 full_name = format!("{base_name} {suffix}");
             }
@@ -225,7 +224,7 @@ pub fn rural_economy_spur_priority(
 
             let id = next_site_id as u32;
             next_site_id += 1.0;
-            let radius_meters = round(default_radius_meters_for(kind) * (0.88 + site_rng.next() * 0.24));
+            let radius_meters = (default_radius_meters_for(kind) * (0.88 + site_rng.next() * 0.24)).round();
             let on_land_route = b_part.on_land_route[cu] == 1;
             let goods = desc.goods;
             rural_sites.push(RuralSite {
@@ -251,8 +250,8 @@ pub fn rural_economy_spur_priority(
                     on_river,
                     on_coast,
                     near_road: on_land_route,
-                    slope_grade: string_to_number(&to_fixed(slope, 4)),
-                    elevation_meters: round(elev),
+                    slope_grade: crate::round_to(slope, 4),
+                    elevation_meters: elev.round(),
                 },
                 pinned: false,
             });
@@ -298,9 +297,9 @@ pub fn rural_economy_spur_priority(
             let cy = mesh.cell_lat[c as usize] as f64;
             let ptc = pt_count as f64;
             let approx_idx =
-                min(ptc - 1.0, round((i as f64 / max(1.0, path.len() as f64 - 1.0)) * (ptc - 1.0)));
-            let lo = max(0.0, approx_idx - 4.0) as usize;
-            let hi = min(ptc - 1.0, approx_idx + 4.0) as usize;
+                f64::min(ptc - 1.0, ((i as f64 / f64::max(1.0, path.len() as f64 - 1.0)) * (ptc - 1.0)).round());
+            let lo = f64::max(0.0, approx_idx - 4.0) as usize;
+            let hi = f64::min(ptc - 1.0, approx_idx + 4.0) as usize;
             let mut best_x = cx;
             let mut best_y = cy;
             let mut best_d2 = f64::INFINITY;
@@ -320,9 +319,9 @@ pub fn rural_economy_spur_priority(
         }
     }
     let mut sites_for_spurs: Vec<usize> = (0..rural_sites.len()).collect();
-    fmg_js::sort::v8_sort_copy(&mut sites_for_spurs, |a, b2| {
+    sites_for_spurs.sort_by(|&a, &b2| {
         let (a, b2) = (&rural_sites[a], &rural_sites[b2]);
-        or_num(spur_priority(a.kind) - spur_priority(b2.kind), a.id as f64 - b2.id as f64)
+        spur_priority(a.kind).total_cmp(&spur_priority(b2.kind)).then(a.id.cmp(&b2.id))
     });
     RuralEconomySpurPriority {
         max_spur_hops: 24,

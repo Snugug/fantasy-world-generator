@@ -4,8 +4,7 @@ use super::add_plate::pair_key;
 use super::build_warp_grid::smoothstep;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::{LandmassTemplate as T, TectonicCrustKind};
-use fmg_js::math::{hypot2, pow};
-use fmg_js::{max, min};
+
 use rustc_hash::FxHashSet;
 
 impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
@@ -53,7 +52,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 let mut damp = 1.0;
 
                 if rift_block_dist > 0.0 && !is_cont {
-                    let d_rift = self.rift_clear_field.dist[nb] as f64;
+                    let d_rift = self.fields.rift_clear_field.dist[nb] as f64;
                     if d_rift < rift_block_dist {
                         let t_r = smoothstep(rift_block_dist * 0.25, rift_block_dist, d_rift);
                         damp *= 0.28 + 0.72 * t_r;
@@ -70,14 +69,14 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                             damp *= 0.22;
                         }
                     } else if self.plates[nb_plate_id as usize - 1].crust_kind == TectonicCrustKind::Oceanic {
-                        step_pow = min(base_pow, if tpl == T::Pangea { self.line_power } else { self.shelf_blob_power });
+                        step_pow = f64::min(base_pow, if tpl == T::Pangea { self.line_power } else { self.shelf_blob_power });
                     }
                 }
 
                 if is_cont {
                     let dx_e = (self.cell_u[nb] as f64 - 0.5) * 2.0;
                     let dy_e = (self.cell_v[nb] as f64 - 0.5) * 2.0;
-                    let ellip_dist = 1.0 - hypot2(dx_e, dy_e);
+                    let ellip_dist = 1.0 - crate::math::len2(dx_e, dy_e);
                     let edge_warp = 0.14 * self.noise.fbm(cx * 2.3 + 1.5, cy * 2.3 - 2.4, 3)
                         + 0.045 * self.detail_noise.fbm(cx * 6.0 - 3.1, cy * 6.0 + 4.2, 2);
                     let eff_clear = ellip_dist * 0.5 + edge_warp;
@@ -87,7 +86,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 } else if tpl == T::Pangea {
                     let dx_e = (self.cell_u[nb] as f64 - 0.5) * 2.0;
                     let dy_e = (self.cell_v[nb] as f64 - 0.5) * 2.0;
-                    let ellip_dist = 1.0 - hypot2(dx_e, dy_e);
+                    let ellip_dist = 1.0 - crate::math::len2(dx_e, dy_e);
                     let edge_warp = 0.11 * self.noise.fbm(cx * 2.4 + 2.1, cy * 2.4 - 1.7, 3)
                         + 0.035 * self.detail_noise.fbm(cx * 6.2 - 2.9, cy * 6.2 + 3.8, 2);
                     let eff_clear = ellip_dist * 0.5 + edge_warp;
@@ -99,7 +98,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 let p = match last_pow {
                     Some((bits, v)) if bits == step_pow.to_bits() => v,
                     _ => {
-                        let v = pow(cur_change, step_pow);
+                        let v = f64::powf(cur_change, step_pow);
                         last_pow = Some((step_pow.to_bits(), v));
                         v
                     }
@@ -121,7 +120,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             }
             let cur = h[c] as f64;
             if sharp_peak {
-                h[c] = min(96.0, cur + delta) as f32;
+                h[c] = f64::min(96.0, cur + delta) as f32;
             } else {
                 let max_shield = if tpl == T::Pangea {
                     42.0
@@ -130,9 +129,9 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 } else {
                     47.0
                 };
-                let headroom = max(0.0, (max_shield - cur) / max_shield);
+                let headroom = f64::max(0.0, (max_shield - cur) / max_shield);
                 let eff_delta = if cur < 24.0 { delta } else { delta * (0.34 + 0.66 * headroom) };
-                h[c] = min(max_shield, cur + eff_delta * (if cur < 23.0 { 1.0 } else { max(0.14, headroom * 1.22) })) as f32;
+                h[c] = f64::min(max_shield, cur + eff_delta * (if cur < 23.0 { 1.0 } else { f64::max(0.14, headroom * 1.22) })) as f32;
             }
         }
     }
@@ -165,7 +164,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 self.bfs_stamp[nb] = id;
                 let fbm_bias =
                     1.0 + 0.04 * self.detail_noise.fbm(self.cell_x[nb] as f64 * 5.0 - salt_x, self.cell_y[nb] as f64 * 5.0 + salt_y, 3);
-                let val = *pit_cur_pow.get_or_insert_with(|| pow(cur_change, pit_pow)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
+                let val = *pit_cur_pow.get_or_insert_with(|| f64::powf(cur_change, pit_pow)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
                 self.bfs_change[nb] = val as f32;
                 touched.push(nb);
                 if val > 1.0 {
@@ -176,7 +175,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
 
         let h = &mut self.args.gen.h;
         for &c in &touched {
-            h[c] = max(1.5, h[c] as f64 - self.bfs_change[c] as f64) as f32;
+            h[c] = f64::max(1.5, h[c] as f64 - self.bfs_change[c] as f64) as f32;
         }
     }
 
@@ -204,7 +203,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
         } {
             seg.push(cur);
             used.insert(cur);
-            let cur_dist = hypot2(tx - self.cell_x[cur] as f64, ty - self.cell_y[cur] as f64);
+            let cur_dist = crate::math::len2(tx - self.cell_x[cur] as f64, ty - self.cell_y[cur] as f64);
             if cur_dist < 0.015 {
                 break;
             }
@@ -218,7 +217,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 if used.contains(&nb) && nb != to_cell {
                     continue;
                 }
-                let d = hypot2(tx - self.cell_x[nb] as f64, ty - self.cell_y[nb] as f64);
+                let d = crate::math::len2(tx - self.cell_x[nb] as f64, ty - self.cell_y[nb] as f64);
                 let progress_penalty = if d > cur_dist * 0.98 { 0.032 } else { 0.0 };
                 let water_penalty = if prefer_land && (self.args.gen.h[nb] as f64) < 19.5 { 0.07 } else { 0.0 };
                 let off_band_penalty = match band_mask {

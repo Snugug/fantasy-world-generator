@@ -1,6 +1,6 @@
 //! Town-bending road tidy pass and memoized median dry-edge length helper.
 
-use super::build_transport::{surface_of, surface_rank};
+use super::{surface_of, surface_rank};
 use super::find_upgrade_line::{edge_keys_of, settle_surfaces};
 use super::run_paved_step::links_by_id;
 use super::through_towns_on_the_way::through_towns_on_the_way;
@@ -108,7 +108,7 @@ pub fn median_dry_edge_km(state: &WorldState) -> f64 {
             }
         }
     }
-    fmg_js::sort::v8_sort_copy(&mut all, |x, y| x - y);
+    all.sort_by(f64::total_cmp);
     let km = if all.is_empty() { 0.0 } else { all[all.len() >> 1] / 1000.0 };
     MEDIAN_EDGE_KM.with(|c| *c.borrow_mut() = Some((Rc::downgrade(&spatial), km)));
     km

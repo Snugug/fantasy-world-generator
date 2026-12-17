@@ -1,7 +1,8 @@
 //! Converging city rail approach junction helpers: ensures branch and same-end approaches
 //! merge tangentially onto the primary trunk approach without crossing it before the junction.
 
-use super::rail_approach_curve::{evaluate_curve_tiered_cost, solve_smooth_dry_approach, ApproachObstacles};
+use super::rail_approach_curve::{solve_smooth_dry_approach, ApproachObstacles};
+use super::rail_approach_direct::evaluate_curve_tiered_cost;
 use super::rail_approach_grid::is_sharp_raw_neighborhood;
 use super::rail_approach_helpers::{cum_arc, points_same_bank, sample_at_arc, splice_wrong_bank};
 use super::site_queries::SiteQueries;
@@ -60,6 +61,44 @@ pub(crate) struct JunctionMergeChoice {
     pub blocked: usize,
 }
 
+impl JunctionMergeChoice {
+    /// A merge the line can be built to: it never crosses the trunk before the junction, stays on
+    /// dry allowed ground, keeps the approach's minimum curve radius and arrives tangent to the trunk
+    /// (a kink at the junction costs far more than this). Anything else is no junction: the route
+    /// gets its own approach into the throat instead.
+    pub(crate) fn is_clean_merge(&self) -> bool {
+        !self.crossed_trunk && self.blocked == 0 && self.min_radius_m >= 135.0 && self.cost < 55_000.0
+    }
+}
+
+/// The trunk point nearest `frac` of its length (kept off both ends) and the trunk's unit tangent there.
+fn trunk_junction(pts: &[Pt], t_cum: &[f64], frac: f64) -> (usize, Pt, Pt) {
+    let t_tot = *t_cum.last().unwrap_or(&1.0);
+    let target_s = t_tot * frac.clamp(0.05, 0.90);
+    let j_idx = t_cum
+        .iter()
+        .enumerate()
+        .min_by(|a, b| (a.1 - target_s).abs().partial_cmp(&(b.1 - target_s).abs()).unwrap_or(Ordering::Equal))
+        .map(|(i, _)| i.clamp(1, pts.len().saturating_sub(2)))
+        .unwrap_or(1);
+    let j_prime = pts[j_idx];
+    let jp_next = pts[(j_idx + 1).min(pts.len() - 1)];
+    let jdx = jp_next[0] - j_prime[0];
+    let jdy = jp_next[1] - j_prime[1];
+    let jl = crate::math::len2(jdx, jdy).max(1e-6);
+    (j_idx, j_prime, [jdx / jl, jdy / jl])
+}
+
+/// `curve` with the route point before it and the trunk point after it, so the check sees the
+/// kinks where the curve joins both.
+fn with_neighbours(curve: &[Pt], before: Option<&Pt>, after: Option<&Pt>) -> Vec<Pt> {
+    let mut chk = Vec::with_capacity(curve.len() + 2);
+    chk.extend(before.copied());
+    chk.extend_from_slice(curve);
+    chk.extend(after.copied());
+    chk
+}
+
 /// Searches tangent merge points along `trunk_app` for a converging route (`ent_pts`), preferring
 /// curves that never cross `trunk_app` before the junction and arrive strictly tangent at `j_prime`.
 #[allow(clippy::too_many_arguments)]
@@ -81,23 +120,10 @@ pub(crate) fn solve_converging_approach<'a>(
         return None;
     }
     let t_cum = cum_arc(&trunk_app.pts);
-    let t_tot = *t_cum.last().unwrap_or(&1.0);
     let mut best: Option<JunctionMergeChoice> = None;
 
     for &frac in fracs {
-        let target_s = t_tot * frac.clamp(0.05, 0.90);
-        let j_idx = t_cum
-            .iter()
-            .enumerate()
-            .min_by(|a, b| (a.1 - target_s).abs().partial_cmp(&(b.1 - target_s).abs()).unwrap_or(Ordering::Equal))
-            .map(|(i, _)| i.clamp(1, trunk_app.pts.len().saturating_sub(2)))
-            .unwrap_or(1);
-        let j_prime = trunk_app.pts[j_idx];
-        let jp_next = trunk_app.pts[(j_idx + 1).min(trunk_app.pts.len() - 1)];
-        let jdx = jp_next[0] - j_prime[0];
-        let jdy = jp_next[1] - j_prime[1];
-        let jl = jdx.hypot(jdy).max(1e-6);
-        let t_j = [jdx / jl, jdy / jl];
+        let (j_idx, j_prime, t_j) = trunk_junction(&trunk_app.pts, &t_cum, frac);
 
         for &delta in &[0.0_f64, 280.0, 620.0, 1_040.0, 1_560.0] {
             let b_s = (base_b_s + delta).clamp(min_b_s.min(max_s), max_s);
@@ -107,14 +133,7 @@ pub(crate) fn solve_converging_approach<'a>(
                 || points_same_bank(q, sp_pt, j_prime, &ent_pts[slice_lo..=(sp_seg + 1).min(ent_pts.len() - 1)]);
             let obs = make_obs(same_bank);
             let (curve, _) = solve_smooth_dry_approach(sp_pt, sp_t, j_prime, t_j, &obs);
-            let mut chk = Vec::with_capacity(curve.len() + 2);
-            if sp_seg + 1 < ent_pts.len() {
-                chk.push(ent_pts[sp_seg + 1]);
-            }
-            chk.extend_from_slice(&curve);
-            if j_idx + 1 < trunk_app.pts.len() {
-                chk.push(trunk_app.pts[j_idx + 1]);
-            }
+            let chk = with_neighbours(&curve, ent_pts.get(sp_seg + 1), trunk_app.pts.get(j_idx + 1));
             let (m, mut cost) = evaluate_curve_tiered_cost(&chk, &obs);
             let crossed_trunk = curve_crosses_polyline(&curve, &trunk_app.pts);
             if crossed_trunk {

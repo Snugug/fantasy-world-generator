@@ -4,8 +4,8 @@ use super::emit_sea_route::{pair_key_for, RoutesEmitSeaRoute};
 use super::find_sea_path::{find_sea_path, shortest_land_network_distance};
 use super::generate_routes_args::GenerateRoutesArgs;
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
-use fmg_js::{JsMap, JsSet};
+use crate::core::geo::haversine_meters;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn tier_weight(s: &Settlement) -> f64 {
     match s.administrative_tier {
@@ -64,9 +64,9 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                 }
             }
         }
-        let map_scale_km = fmg_js::max(800.0, {
+        let map_scale_km = f64::max(800.0, {
             let w = meta.params.map_width_km.unwrap_or(f64::NAN);
-            if fmg_js::truthy(w) {
+            if crate::truthy(w) {
                 w
             } else {
                 3200.0
@@ -82,7 +82,7 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
 
         let basins: Vec<Vec<&'s Settlement>> = part.harbors_by_basin.values().cloned().collect();
         for basin_harbors in &basins {
-            let mut by_landmass: JsMap<i32, Vec<&'s Settlement>> = JsMap::default();
+            let mut by_landmass: BTreeMap<i32, Vec<&'s Settlement>> = BTreeMap::new();
             for &h in basin_harbors {
                 let lid = cell_land_comp.get(h.cell_id as usize).copied().unwrap_or(-1);
                 if lid < 0 {
@@ -97,18 +97,11 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                 .values()
                 .map(|list| {
                     let mut ports = list.clone();
-                    fmg_js::sort::sort_by(&mut ports, |a, b| {
-                        let d = tier_weight(b) - tier_weight(a);
-                        if fmg_js::truthy(d) {
-                            d
-                        } else {
-                            b.population - a.population
-                        }
-                    });
+                    ports.sort_by(|a, b| tier_weight(b).total_cmp(&tier_weight(a)).then(b.population.total_cmp(&a.population)));
                     LandmassPorts { ports }
                 })
                 .collect();
-            fmg_js::sort::sort_by(&mut landmasses, |a, b| b.ports.len() as f64 - a.ports.len() as f64);
+            landmasses.sort_by_key(|a| std::cmp::Reverse(a.ports.len()));
             landmasses.truncate(8);
 
             for i in 0..landmasses.len() {
@@ -121,9 +114,9 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                     let min_ports = lm_a.ports.len().min(lm_b.ports.len()) as f64;
                     let is_major_pair = lm_a.ports.len() >= 3 && lm_b.ports.len() >= 3;
                     let target_crossings = if is_major_pair {
-                        fmg_js::min(8.0, fmg_js::max(3.0, fmg_js::round(fmg_js::min(5.0, (min_ports * 0.65).ceil()) * scale_boost)))
+                        f64::min(8.0, f64::max(3.0, (f64::min(5.0, (min_ports * 0.65).ceil()) * scale_boost).round()))
                     } else {
-                        fmg_js::min(3.0, fmg_js::max(1.0, fmg_js::round(fmg_js::min(2.0, min_ports) * if scale_boost > 1.2 { 1.4 } else { 1.0 })))
+                        f64::min(3.0, f64::max(1.0, (f64::min(2.0, min_ports) * if scale_boost > 1.2 { 1.4 } else { 1.0 }).round()))
                     };
 
                     let top_a = &lm_a.ports[..lm_a.ports.len().min(8)];
@@ -137,10 +130,10 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                             pair_cands.push(PairCand { a, b, dist, score: prominence / dist.max(50_000.0).powf(0.55) });
                         }
                     }
-                    fmg_js::sort::sort_by(&mut pair_cands, |x, y| y.score - x.score);
+                    pair_cands.sort_by(|x, y| y.score.total_cmp(&x.score));
 
-                    let mut used_a: JsSet<u32> = JsSet::default();
-                    let mut used_b: JsSet<u32> = JsSet::default();
+                    let mut used_a: BTreeSet<u32> = BTreeSet::new();
+                    let mut used_b: BTreeSet<u32> = BTreeSet::new();
                     let mut existing_crossings = 0.0;
                     for &a in &lm_a.ports {
                         for &b in &lm_b.ports {
@@ -155,8 +148,8 @@ pub fn routes_diag_meters<'s>(args: &GenerateRoutesArgs<'s>, part: &mut RoutesEm
                         continue;
                     }
 
-                    let min_port_spacing_m = fmg_js::max(120_000.0, (map_scale_km * 1000.0) * 0.075);
-                    let is_well_spaced = |cand: &Settlement, used_ids: &JsSet<u32>, pool: &[&Settlement]| -> bool {
+                    let min_port_spacing_m = f64::max(120_000.0, (map_scale_km * 1000.0) * 0.075);
+                    let is_well_spaced = |cand: &Settlement, used_ids: &BTreeSet<u32>, pool: &[&Settlement]| -> bool {
                         for &uid in used_ids {
                             if uid == cand.id {
                                 return false;

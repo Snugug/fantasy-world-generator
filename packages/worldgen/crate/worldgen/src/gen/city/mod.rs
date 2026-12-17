@@ -15,4 +15,3 @@ pub mod walls_and_water;
 pub mod wards_and_blocks;
 
 pub use site_context::CityCaches;
-pub use synthesize_city::synthesize_settlement_geometry;

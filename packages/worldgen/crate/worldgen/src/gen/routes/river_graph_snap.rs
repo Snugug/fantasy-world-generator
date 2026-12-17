@@ -2,8 +2,7 @@
 
 use super::resolve_river_mouth_exit_2::{RiverMouthExit, RoutesResolveRiverMouthExitResolveRiverMouthExit};
 use crate::core::{river_vertex_width_meters, Settlement, WorldState};
-use crate::gen::det_geo::{haversine_lat_lower_bound_meters, haversine_meters};
-use crate::gen::voronoi_geom::find_nearest_cell;
+use crate::core::geo::{haversine_lat_lower_bound_meters, haversine_meters};
 
 /// Physical minimum navigable channel width (meters) for commercial barge trade routes.
 pub(super) const MIN_NAVIGABLE_RIVER_WIDTH_M: f64 = 22.0;
@@ -92,7 +91,7 @@ pub(super) fn snap_settlements_to_rivers<'s>(
                     continue;
                 }
                 if bank_dist > rme.max_cross_cell_river_snap_meters
-                    && find_nearest_cell(&state.mesh, rx, ry, s.cell_id as f64) != s.cell_id as usize
+                    && state.mesh.nearest_cell(rx, ry, s.cell_id as usize) != s.cell_id as usize
                 {
                     continue;
                 }

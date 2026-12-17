@@ -308,7 +308,7 @@
     data-bounds="{store.summary.meta.bounds.minLon},{store.summary.meta.bounds.minLat},{store.summary.meta.bounds.maxLon},{store.summary.meta.bounds.maxLat}"
     data-polities={store.summary.polities.length}
     data-map-shown="true"
-    data-settlements={store.worldComplete ? store.summary.settlements.length : undefined}
+    data-settlements={store.summary.settlements.length}
     data-rivers={store.summary.riverCount}
   ></div>
 {/if}

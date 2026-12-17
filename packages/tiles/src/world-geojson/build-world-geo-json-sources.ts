@@ -9,34 +9,21 @@ import { worldGeoJsonSourcesSettlementPoints } from './settlement-points.js';
 import { worldGeoJsonSourcesStep3 } from './step3.js';
 import type { WorldState } from '@fantasy-maps/core';
 
-export function buildWorldGeoJsonSources(
-  state: WorldState,
-  options?: { skipRivers?: boolean; skipStaticLayers?: boolean },
-): WorldGeoJsonCollections {
-  const args: BuildWorldGeoJsonSourcesArgs = {
-    state,
-    skipRivers: options?.skipRivers,
-    skipStaticLayers: options?.skipStaticLayers,
-  };
+/**
+ * The GeoJSON sources the tile pipeline cuts with geojson-vt. The static layers (sea, land,
+ * coastlines, lakes, biomes, countries, borders, map frame) and rivers are compiled per tile in
+ * Rust (`compileTileBundleWasm`), so they are not here.
+ */
+export function buildWorldGeoJsonSources(state: WorldState): WorldGeoJsonCollections {
+  const args: BuildWorldGeoJsonSourcesArgs = { state };
   const landSeaRiverRoutesPart = worldGeoJsonSourcesLandSeaRiverRoutes(args);
   const railServiceFeaturesPart = worldGeoJsonSourcesRailServiceFeatures(args, landSeaRiverRoutesPart);
   const step3Part = worldGeoJsonSourcesStep3(args, railServiceFeaturesPart);
   const settlementPointsPart = worldGeoJsonSourcesSettlementPoints(args, landSeaRiverRoutesPart);
-  const {
-    biomeFeatures, borderFeatures, coastlineFeatures, lakeFeatures, landmassFeatures, mapFrameFeatures, mapOceanFeatures, polityFeatures,
-    riverFeatures, routeFeatures, waterfallFeatures, waterfallLabelFeatures,
-  } = landSeaRiverRoutesPart;
+  const { routeFeatures, waterfallFeatures, waterfallLabelFeatures } = landSeaRiverRoutesPart;
   const { railFeatures, railServiceFeatures } = railServiceFeaturesPart;
   const { airshipFeatures, polityLabelPoints, settlementPoints, teleportationFeatures } = settlementPointsPart;
   return {
-    'map-ocean': { type: 'FeatureCollection', features: mapOceanFeatures },
-    landmass: { type: 'FeatureCollection', features: landmassFeatures },
-    coastlines: { type: 'FeatureCollection', features: coastlineFeatures },
-    lakes: { type: 'FeatureCollection', features: lakeFeatures },
-    biomes: { type: 'FeatureCollection', features: biomeFeatures },
-    polities: { type: 'FeatureCollection', features: polityFeatures },
-    borders: { type: 'FeatureCollection', features: borderFeatures },
-    rivers: { type: 'FeatureCollection', features: riverFeatures },
     waterfalls: { type: 'FeatureCollection', features: waterfallFeatures },
     'waterfall-labels': { type: 'FeatureCollection', features: waterfallLabelFeatures },
     routes: { type: 'FeatureCollection', features: routeFeatures },
@@ -44,7 +31,6 @@ export function buildWorldGeoJsonSources(
     'rail-services': { type: 'FeatureCollection', features: railServiceFeatures },
     airships: { type: 'FeatureCollection', features: airshipFeatures },
     teleportation: { type: 'FeatureCollection', features: teleportationFeatures },
-    'map-frame': { type: 'FeatureCollection', features: mapFrameFeatures },
     'country-labels': {
       type: 'FeatureCollection',
       features: polityLabelPoints,

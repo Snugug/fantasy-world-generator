@@ -3,22 +3,486 @@ import {
   BIOMES,
   EARTH_RADIUS_METERS,
   localMetersToLonLat,
+  type MeshGraph,
   type RealizedSettlementGeometry,
-  type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
 import {
   computePolityGeoSummaries,
-  computeRingsAreaKm2,
   computeTerritoryGeographySummaries,
-  extractCellsBoundaryRings,
   extractCityA11yDetails,
   extractNaturalLandmarks,
-} from '../src/lib/map-a11y/worker-helpers.js';
+} from '@fantasy-maps/worldgen';
+import { quadGrid, rectGrid } from './helpers/quad-grid.js';
+import { syntheticWorld } from './helpers/synthetic-world.js';
+
+/** The outline rings of the one lake (waterbody 7) covering `lakeCells` of a 3x3 grid. */
+function lakeOutlineOf(lakeCells: number[]): number[][] | undefined {
+  const waterbodyId = new Int32Array(9).fill(-1);
+  const elevationMeters = new Float32Array(9).fill(120);
+  for (const c of lakeCells) {
+    waterbodyId[c] = 7;
+    elevationMeters[c] = 40;
+  }
+  const state = syntheticWorld({
+    meta: { worldSeed: 21, bounds: { minLon: 0, minLat: 0, maxLon: 3, maxLat: 3 } },
+    mesh: quadGrid(3, 3),
+    cells: { waterbodyId, elevationMeters },
+    waterbodies: [{ id: 7, kind: 'freshwater-lake', name: 'Lake Test' }],
+  });
+  return extractNaturalLandmarks(state).naturalLandmarks.find((n) => n.id === 'lake:7')?.outlines;
+}
+
+/** A 6x6 forest with an unclaimed lake, alpine peak and wilderness strip, and a river. */
+function unclaimedWildsWorld(): WorldState {
+  const rows = 6;
+  const cols = 6;
+  const cellCount = rows * cols;
+  const stepDeg = 0.45; // ~50 km x 50 km -> ~2,500 km^2 per cell (~90,000 km^2 total)
+  const mesh = quadGrid(rows, cols, stepDeg);
+  const { cellLon, cellLat } = mesh;
+
+  const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
+  const grassBiomeId = BIOMES.indexOf('temperate-grassland');
+  const biomeId = new Uint8Array(cellCount).fill(forestBiomeId);
+  const elevationMeters = new Float32Array(cellCount).fill(180);
+  const waterbodyId = new Int32Array(cellCount).fill(-1);
+  const polityId = new Uint16Array(cellCount).fill(1);
+
+  // Unclaimed lake in cell 0 surrounded by unclaimed shore cells (1 and cols)
+  waterbodyId[0] = 9;
+  elevationMeters[0] = 60;
+  polityId[0] = 0;
+  polityId[1] = 0;
+  polityId[cols] = 0;
+  biomeId[0] = grassBiomeId;
+
+  // Unclaimed alpine peak in bottom-right corner (cell 35)
+  elevationMeters[cellCount - 1] = 2450;
+  polityId[cellCount - 1] = 0;
+  biomeId[cellCount - 1] = grassBiomeId;
+
+  // Unclaimed wilderness forest tract along row 5 cols 0..3 (cells 30..33)
+  for (let c = 0; c <= 3; c++) polityId[5 * cols + c] = 0;
+
+  const state = syntheticWorld({
+    meta: {
+      worldSeed: 777,
+      planetRadiusMeters: EARTH_RADIUS_METERS,
+      bounds: { minLon: 0, minLat: 0, maxLon: cols * stepDeg, maxLat: rows * stepDeg },
+    },
+    cultures: [{ id: 1, name: 'Sylvans', namebaseId: 'nb1' }],
+    namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrs', words: ['eldar', 'thorn', 'meren', 'bram'] }],
+    religions: [],
+    rivers: [
+      {
+        id: 4,
+        name: 'Silverwash',
+        coordinates: new Float32Array([0, 1.35, 2.7, 1.35]),
+        dischargeAtVertex: new Float32Array([120, 260]),
+        mouthWaterbodyId: 9,
+      },
+    ],
+    volcanoes: [],
+    waterbodies: [{ id: 9, kind: 'freshwater-lake', polygonRings: [] }],
+    mesh,
+    cells: {
+      elevationMeters,
+      waterbodyId,
+      biomeId,
+      polityId,
+      provinceId: new Uint16Array(cellCount).fill(1),
+      municipalityId: new Uint16Array(cellCount).fill(1),
+      religionId: new Uint16Array(cellCount).fill(0),
+      cultureId: new Uint16Array(cellCount).fill(1),
+    },
+  });
+  return state;
+}
+
+/** An active subduction-arc stratovolcano `name` of `elevationMeters` on cell `cellId` of `mesh`. */
+function activeVolcano(id: number, name: string, mesh: Pick<MeshGraph, 'cellLon' | 'cellLat'>, cellId: number, elevationMeters: number) {
+  const [lon, lat] = [mesh.cellLon[cellId]!, mesh.cellLat[cellId]!];
+  return { id, name, kind: 'stratovolcano', activity: 'active', tectonicSetting: 'subduction-arc', cellId, lon, lat, elevationMeters, plateId: 1 };
+}
+
+/** One ward and one landmark of the town Highbridge, in local metres. */
+const HIGHBRIDGE_GEOMETRY = {
+  wards: [
+    {
+      wardId: 'w-1',
+      name: 'Market Quarter',
+      landUse: 'commercial',
+      wealth: 'modest',
+      density: 'moderate',
+      enclosureRank: 0,
+      // A 100 m square with a corner on the town's centre (rings are in quarter metres).
+      ring: new Int16Array([0, 0, 400, 0, 400, 400, 0, 400]),
+      centroid: [250, -120] as [number, number],
+    },
+  ],
+  landmarks: [
+    {
+      id: 1,
+      institutionId: 'inst-1',
+      wardId: 'w-1',
+      kind: 'palace',
+      localizedLabel: 'Sun Palace',
+      scale: 'monumental',
+      parts: [],
+      centroid: [-180, 300] as [number, number],
+      boundsMeters: [-200, 280, -160, 320] as [number, number, number, number],
+      minZoom: 14,
+    },
+  ],
+} as unknown as RealizedSettlementGeometry;
+
+/** A doctrinal communion faith centred on town 101 and an animist grove faith centred on town 102. */
+const TWO_FAITHS = [
+  {
+    id: 1,
+    name: 'Weave of Kalyug',
+    form: 'communion',
+    tenets: ['Shared Chorus', 'Consensus Rites'],
+    deities: [{ id: 'd1', name: 'First Harmony', kind: 'deity', sphere: 'Shared Mind & Consensus', rank: 'supreme' }],
+    centerSettlementId: 101,
+    holySiteSettlementIds: [],
+    colorHex: '#3e7db0',
+  },
+  {
+    id: 2,
+    name: 'Old Root Ways',
+    form: 'animism',
+    tenets: ['Sacred Landmarks', 'Sacred Groves'],
+    deities: [{ id: 'd2', name: 'Sap Mother', kind: 'spirit', sphere: 'Groves & Roots', rank: 'supreme' }],
+    centerSettlementId: 102,
+    holySiteSettlementIds: [],
+    colorHex: '#4e9a62',
+  },
+];
+
+/** A forest split between a communion faith (west) and an animist faith (east), with a border peak and a volcano. */
+function twoFaithsWorld(): WorldState {
+  const rows = 6;
+  const cols = 10;
+  const cellCount = rows * cols;
+  const stepDeg = 0.45;
+  const mesh = quadGrid(rows, cols, stepDeg);
+  const { cellLon, cellLat } = mesh;
+
+  const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
+  const grassBiomeId = BIOMES.indexOf('temperate-grassland');
+  const biomeId = new Uint8Array(cellCount).fill(forestBiomeId);
+  const elevationMeters = new Float32Array(cellCount).fill(180);
+  const waterbodyId = new Int32Array(cellCount).fill(-1);
+  const polityId = new Uint16Array(cellCount).fill(1);
+  const religionId = new Uint16Array(cellCount);
+
+  // West half (cols 0..4): Religion 1 (doctrinal communion, Weave-style)
+  // East half (cols 5..9): Religion 2 (animism with Sacred Groves + Highland Sanctuaries)
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      religionId[r * cols + c] = c < 5 ? 1 : 2;
+    }
+  }
+
+  // Commanding shared peak on border at (row 2, col 5) neighbored by col 4 (rel 1) & col 6 (rel 2)
+  const sharedPeakCell = 2 * cols + 5;
+  elevationMeters[sharedPeakCell] = 3600;
+  biomeId[sharedPeakCell] = grassBiomeId;
+
+  // Active volcano inside animist zone at (row 4, col 8)
+  const volcCell = 4 * cols + 8;
+  elevationMeters[volcCell] = 2900;
+  biomeId[volcCell] = grassBiomeId;
+
+  const state = syntheticWorld({
+    meta: {
+      worldSeed: 901,
+      planetRadiusMeters: EARTH_RADIUS_METERS,
+      bounds: { minLon: 0, minLat: 0, maxLon: cols * stepDeg, maxLat: rows * stepDeg },
+    },
+    cultures: [{ id: 1, name: 'Vael', namebaseId: 'nb1' }],
+    namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrs', words: ['kalyug', 'sylva', 'ash', 'varn'] }],
+    settlements: [
+      { id: 101, name: 'KalyugHearth', cellId: 2 * cols + 3, lon: cellLon[2 * cols + 3]!, lat: cellLat[2 * cols + 3]!, cultureId: 1 },
+      { id: 102, name: 'GroveHearth', cellId: 1 * cols + 7, lon: cellLon[1 * cols + 7]!, lat: cellLat[1 * cols + 7]!, cultureId: 1 },
+    ],
+    religions: TWO_FAITHS,
+    rivers: [],
+    volcanoes: [activeVolcano(55, 'Ashspire', mesh, volcCell, 2900)],
+    waterbodies: [],
+    mesh,
+    cells: {
+      elevationMeters,
+      waterbodyId,
+      biomeId,
+      polityId,
+      provinceId: new Uint16Array(cellCount).fill(1),
+      municipalityId: new Uint16Array(cellCount).fill(1),
+      religionId,
+      cultureId: new Uint16Array(cellCount).fill(1),
+    },
+  });
+  return state;
+}
+
+/** A 4x4 grassland with a lake, a forest and a peak, named from one culture. */
+function highlandWorld(): WorldState {
+  const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
+  const grassBiomeId = BIOMES.indexOf('temperate-grassland');
+  const rows = 4;
+  const cols = 4;
+  const cellCount = rows * cols;
+  const mesh = quadGrid(rows, cols);
+  const { cellLon, cellLat } = mesh;
+
+  const elevationMeters = new Float32Array(cellCount).fill(140);
+  elevationMeters[3 * cols + 3] = 2400; // Peak away from volcano at (0,0)
+  const waterbodyId = new Int32Array(cellCount).fill(-1);
+  waterbodyId[1 * cols + 1] = 10;
+  waterbodyId[1 * cols + 2] = 10;
+  const biomeId = new Uint8Array(cellCount).fill(grassBiomeId);
+  for (const c of [2 * cols + 0, 2 * cols + 1, 2 * cols + 2, 3 * cols + 0, 3 * cols + 1]) {
+    biomeId[c] = forestBiomeId;
+  }
+
+  const baseState = syntheticWorld({
+    meta: {
+      worldSeed: 909,
+      planetRadiusMeters: EARTH_RADIUS_METERS,
+      bounds: { minLon: 0, minLat: 0, maxLon: cols, maxLat: rows },
+    },
+    cultures: [{ id: 1, name: 'Highlanders', namebaseId: 'nb1' }],
+    namebases: [
+      {
+        id: 'nb1',
+        name: 'Test',
+        minLength: 4,
+        maxLength: 7,
+        d: '',
+        repeatableLetters: 'lrns',
+        words: ['kald', 'veln', 'mora', 'tarn', 'sylva', 'thyr'],
+      },
+    ],
+    religions: [],
+    settlements: [],
+    volcanoes: [],
+    waterbodies: [{ id: 10, kind: 'freshwater-lake', polygonRings: [] }],
+    mesh,
+    cells: {
+      elevationMeters,
+      waterbodyId,
+      biomeId,
+      polityId: new Uint16Array(cellCount).fill(1),
+      provinceId: new Uint16Array(cellCount).fill(1),
+      municipalityId: new Uint16Array(cellCount).fill(1),
+      religionId: new Uint16Array(cellCount).fill(0),
+      cultureId: new Uint16Array(cellCount).fill(1),
+    },
+  });
+  return baseState;
+}
+
+/** A 3x3 forest with a brewery on its centre cell. */
+function brewedForestWorld(): WorldState {
+  const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
+  const rows = 3;
+  const cols = 3;
+  const cellCount = rows * cols;
+  const stepDeg = 0.25;
+  const mesh = quadGrid(rows, cols, stepDeg);
+  const { cellLon, cellLat } = mesh;
+
+  const state = syntheticWorld({
+    meta: {
+      worldSeed: 616,
+      planetRadiusMeters: EARTH_RADIUS_METERS,
+      bounds: { minLon: 0, minLat: 0, maxLon: cols * stepDeg, maxLat: rows * stepDeg },
+    },
+    cultures: [{ id: 1, name: 'Test', namebaseId: 'nb1' }],
+    namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrns', words: ['arden', 'bram', 'kald'] }],
+    religions: [],
+    settlements: [],
+    ruralSites: [
+      {
+        id: 1,
+        name: 'Uglichereyat Brewery',
+        category: 'industry',
+        kind: 'brewery-winery',
+        specialty: 'Ale',
+        polityId: 1,
+        provinceId: 1,
+        cellId: 4, // geometric center of the 3x3 tract
+        lon: cellLon[4]!,
+        lat: cellLat[4]!,
+      },
+    ],
+    volcanoes: [],
+    waterbodies: [],
+    rivers: [],
+    mesh,
+    cells: {
+      elevationMeters: new Float32Array(cellCount).fill(180),
+      waterbodyId: new Int32Array(cellCount).fill(-1),
+      biomeId: new Uint8Array(cellCount).fill(forestBiomeId),
+      polityId: new Uint16Array(cellCount).fill(1),
+      provinceId: new Uint16Array(cellCount).fill(1),
+      municipalityId: new Uint16Array(cellCount).fill(0),
+      religionId: new Uint16Array(cellCount).fill(0),
+      cultureId: new Uint16Array(cellCount).fill(1),
+    },
+  });
+  return state;
+}
+
+/** A 4-column forest split down the middle between two realms. */
+function borderForestWorld(): WorldState {
+  const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
+  const rows = 2;
+  const cols = 4;
+  const cellCount = rows * cols;
+  const stepDeg = 0.25;
+  const mesh = quadGrid(rows, cols, stepDeg);
+  const { cellLon, cellLat } = mesh;
+  // West half in Polity 1 / Province 1, East half in Polity 2 / Province 2
+  const polityId = new Uint16Array(cellCount).map((_, cid) => (cid % cols < 2 ? 1 : 2));
+  const provinceId = polityId.slice();
+
+  const state = syntheticWorld({
+    meta: {
+      worldSeed: 515,
+      planetRadiusMeters: EARTH_RADIUS_METERS,
+      bounds: { minLon: 0, minLat: 0, maxLon: cols * stepDeg, maxLat: rows * stepDeg },
+    },
+    polities: [
+      { id: 1, name: 'Westwood', capitalSettlementId: 1 },
+      { id: 2, name: 'Eastmark', capitalSettlementId: 2 },
+    ],
+    provinces: [
+      { id: 1, name: 'West Marches', polityId: 1, seatSettlementId: 1 },
+      { id: 2, name: 'East Marches', polityId: 2, seatSettlementId: 2 },
+    ],
+    municipalities: [],
+    settlements: [
+      { id: 1, name: 'Weston', polityId: 1, cultureId: 1, cellId: 0, lon: cellLon[0]!, lat: cellLat[0]!, population: 5000, administrativeTier: 'capital' },
+      { id: 2, name: 'Easton', polityId: 2, cultureId: 1, cellId: 3, lon: cellLon[3]!, lat: cellLat[3]!, population: 5000, administrativeTier: 'capital' },
+    ],
+    cultures: [{ id: 1, name: 'Borderlanders', namebaseId: 'nb1' }],
+    namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrns', words: ['arden', 'veln', 'bram', 'wold'] }],
+    religions: [],
+    volcanoes: [],
+    waterbodies: [],
+    rivers: [],
+    mesh,
+    cells: {
+      elevationMeters: new Float32Array(cellCount).fill(210),
+      waterbodyId: new Int32Array(cellCount).fill(-1),
+      biomeId: new Uint8Array(cellCount).fill(forestBiomeId),
+      tempMeanC: new Float32Array(cellCount).fill(12),
+      precipMm: new Float32Array(cellCount).fill(950),
+      seismicHazard: new Uint8Array(cellCount).fill(0),
+      polityId,
+      provinceId,
+      municipalityId: new Uint16Array(cellCount).fill(0),
+      religionId: new Uint16Array(cellCount).fill(0),
+      cultureId: new Uint16Array(cellCount).fill(1),
+    },
+  });
+  return state;
+}
+
+/** A 3x3 grid: a lake (cells 0, 1), forest, and a 2200 m peak (cell 8). */
+function lakeForestPeakWorld(): WorldState {
+  // 3x3 quad grid of 9 cells (16 vertices):
+  // Cells 0,1 = Lake (waterbodyId=7); Cells 2,3,5,6,7 = Temperate Deciduous Forest; Cell 8 = 2200m Peak (all polity 1)
+  const mesh = quadGrid(3, 3);
+
+  const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
+  const grassBiomeId = BIOMES.indexOf('temperate-grassland');
+  const state = syntheticWorld({
+    meta: {
+      worldSeed: 123,
+      planetRadiusMeters: EARTH_RADIUS_METERS,
+      bounds: { minLon: 0, minLat: 0, maxLon: 3, maxLat: 3 },
+    },
+    cultures: [{ id: 1, name: 'Sylvans', namebaseId: 'nb1' }],
+    namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrs', words: ['sylva', 'grove', 'meren', 'tarn'] }],
+    religions: [{ id: 1, name: 'Green Way', form: 'communion' }],
+    volcanoes: [],
+    waterbodies: [{ id: 7, kind: 'freshwater-lake', polygonRings: [] }],
+    mesh,
+    cells: {
+      elevationMeters: new Float32Array([50, 50, 120, 130, 100, 140, 150, 160, 2200]),
+      waterbodyId: new Int32Array([7, 7, -1, -1, -1, -1, -1, -1, -1]),
+      biomeId: new Uint8Array([
+        forestBiomeId,
+        forestBiomeId,
+        grassBiomeId,
+        forestBiomeId,
+        forestBiomeId,
+        forestBiomeId,
+        forestBiomeId,
+        forestBiomeId,
+        grassBiomeId,
+      ]),
+      polityId: new Uint16Array([0, 0, 1, 1, 1, 1, 1, 1, 1]),
+      provinceId: new Uint16Array(9).fill(1),
+      municipalityId: new Uint16Array(9).fill(1),
+      religionId: new Uint16Array(9).fill(1),
+      cultureId: new Uint16Array(9).fill(1),
+    },
+  });
+  return state;
+}
+
+/** Two 2-cell forests of different cell sizes and latitudes, parted by grassland. */
+function unequalForestsWorld(): WorldState {
+  // Two 2-cell forests with different cell geometry and latitude yield distinct areaKm2
+  const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
+  const grassBiomeId = BIOMES.indexOf('temperate-grassland');
+  // col 0 = 1 deg wide, col 1 = 2 deg wide; row 0 = 1 deg at ~5.5N, row 2 = 30 deg at 30..60N
+  const mesh = rectGrid([0, 1, 3], [5, 6, 30, 60]);
+  const nCells = mesh.cellCount; // 6 cells (3 rows x 2 cols)
+
+  // Row 0 (cells 0,1) = south 2-cell forest; Row 1 (cells 2,3) = grassland barrier; Row 2 (cells 4,5) = north 2-cell forest
+  const state = syntheticWorld({
+    meta: {
+      worldSeed: 314,
+      planetRadiusMeters: EARTH_RADIUS_METERS,
+      bounds: { minLon: 0, minLat: 5, maxLon: 3, maxLat: 60 },
+    },
+    cultures: [{ id: 1, name: 'Test', namebaseId: 'nb1' }],
+    namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrns', words: ['arden', 'bram', 'kald', 'meren'] }],
+    religions: [],
+    volcanoes: [],
+    waterbodies: [],
+    rivers: [],
+    mesh,
+    cells: {
+      elevationMeters: new Float32Array(nCells).fill(180),
+      waterbodyId: new Int32Array(nCells).fill(-1),
+      biomeId: new Uint8Array([
+        forestBiomeId,
+        forestBiomeId,
+        grassBiomeId,
+        grassBiomeId,
+        forestBiomeId,
+        forestBiomeId,
+      ]),
+      polityId: new Uint16Array(nCells).fill(1),
+      provinceId: new Uint16Array(nCells).fill(1),
+      municipalityId: new Uint16Array(nCells).fill(0),
+      religionId: new Uint16Array(nCells).fill(0),
+      cultureId: new Uint16Array(nCells).fill(1),
+    },
+  });
+  return state;
+}
 
 describe('map-a11y worker helpers', () => {
   it('computes polity geographic bounds and anchor from land cells with capital fallback', () => {
-    const state = {
+    const state = syntheticWorld({
       meta: { bounds: { minLon: -10, minLat: 30, maxLon: 10, maxLat: 50 } },
       polities: [
         { id: 1, name: 'Valtoria', capitalSettlementId: 101 },
@@ -37,7 +501,7 @@ describe('map-a11y worker helpers', () => {
         elevationMeters: new Float32Array([100, 120, 150, -50]),
         polityId: new Uint16Array([1, 1, 1, 1]),
       },
-    } as unknown as WorldState;
+    });
 
     const geo = computePolityGeoSummaries(state);
     expect(geo[1]).toBeDefined();
@@ -54,38 +518,16 @@ describe('map-a11y worker helpers', () => {
   });
 
   it('extracts street-level wards and landmarks with geographic coordinates', () => {
-    const settlement = {
-      id: 7,
-      name: 'Highbridge',
-      lon: 10.0,
-      lat: 45.0,
-    } as unknown as Settlement;
+    const state = syntheticWorld({
+      meta: { worldSeed: 7, planetRadiusMeters: EARTH_RADIUS_METERS },
+      mesh: { cellCount: 0 },
+      settlements: [{ id: 7, name: 'Highbridge', lon: 10.0, lat: 45.0 }],
+    });
+    const settlement = state.settlements[0]!;
 
-    const geom = {
-      wards: [
-        {
-          wardId: 'w-1',
-          name: 'Market Quarter',
-          landUse: 'commercial',
-          centroid: [250, -120] as [number, number],
-          // A 100 m square with a corner on the town's centre (rings are in quarter metres).
-          ring: new Int16Array([0, 0, 400, 0, 400, 400, 0, 400]),
-        },
-      ],
-      landmarks: [
-        {
-          id: 1,
-          institutionId: 'inst-1',
-          wardId: 'w-1',
-          kind: 'palace',
-          localizedLabel: 'Sun Palace',
-          scale: 'monumental',
-          centroid: [-180, 300] as [number, number],
-        },
-      ],
-    } as unknown as RealizedSettlementGeometry;
+    const geom = HIGHBRIDGE_GEOMETRY;
 
-    const details = extractCityA11yDetails(settlement, geom, EARTH_RADIUS_METERS);
+    const details = extractCityA11yDetails(state, settlement, geom);
     expect(details.wards).toHaveLength(1);
     expect(details.wards[0]!.name).toBe('Market Quarter');
     const [expectedWardLon, expectedWardLat] = localMetersToLonLat(
@@ -120,135 +562,18 @@ describe('map-a11y worker helpers', () => {
   });
 
   it('extracts merged and smoothed boundary rings including interior holes', () => {
-    // Build a 3x3 regular quad grid of cells (16 vertices at coords 0..3 x 0..3)
-    const vertexLon = new Float32Array(16);
-    const vertexLat = new Float32Array(16);
-    for (let r = 0; r < 4; r++) {
-      for (let c = 0; c < 4; c++) {
-        const vid = r * 4 + c;
-        vertexLon[vid] = c;
-        vertexLat[vid] = r;
-      }
-    }
-    const cellVertexIds = new Uint32Array(9 * 4);
-    const cellVertexOffsets = new Uint32Array(10);
-    for (let r = 0; r < 3; r++) {
-      for (let c = 0; c < 3; c++) {
-        const cid = r * 3 + c;
-        const off = cid * 4;
-        cellVertexOffsets[cid] = off;
-        const v00 = r * 4 + c;
-        cellVertexIds[off] = v00;
-        cellVertexIds[off + 1] = v00 + 1;
-        cellVertexIds[off + 2] = v00 + 5;
-        cellVertexIds[off + 3] = v00 + 4;
-      }
-    }
-    cellVertexOffsets[9] = 36;
-    const mesh = { cellVertexOffsets, cellVertexIds, vertexLon, vertexLat };
-
     // 2 adjacent horizontal cells [0, 1] -> interior shared edge cancels -> single 2x1 boundary (6 edges -> 12 Chaikin pts = 24 floats)
-    const merged = extractCellsBoundaryRings(mesh, [0, 1]);
+    const merged = lakeOutlineOf([0, 1]);
     expect(merged).toHaveLength(1);
-    expect(merged[0]).toHaveLength(24);
+    expect(merged![0]).toHaveLength(24);
 
     // 3x3 donut omitting center cell 4 -> outer loop + interior hole loop
-    const donut = extractCellsBoundaryRings(mesh, [0, 1, 2, 3, 5, 6, 7, 8]);
+    const donut = lakeOutlineOf([0, 1, 2, 3, 5, 6, 7, 8]);
     expect(donut).toHaveLength(2);
   });
 
   it('attaches area outlines and bounds to lakes and forests while keeping peaks as points', () => {
-    // 3x3 quad grid of 9 cells (16 vertices):
-    // Cells 0,1 = Lake (waterbodyId=7); Cells 2,3,5,6,7 = Temperate Deciduous Forest; Cell 8 = 2200m Peak (all polity 1)
-    const vertexLon = new Float32Array(16);
-    const vertexLat = new Float32Array(16);
-    const cellLon = new Float32Array(9);
-    const cellLat = new Float32Array(9);
-    for (let r = 0; r < 4; r++) {
-      for (let c = 0; c < 4; c++) {
-        const vid = r * 4 + c;
-        vertexLon[vid] = c;
-        vertexLat[vid] = r;
-      }
-    }
-    const cellVertexIds = new Uint32Array(9 * 4);
-    const cellVertexOffsets = new Uint32Array(10);
-    for (let r = 0; r < 3; r++) {
-      for (let c = 0; c < 3; c++) {
-        const cid = r * 3 + c;
-        const off = cid * 4;
-        cellVertexOffsets[cid] = off;
-        const v00 = r * 4 + c;
-        cellVertexIds[off] = v00;
-        cellVertexIds[off + 1] = v00 + 1;
-        cellVertexIds[off + 2] = v00 + 5;
-        cellVertexIds[off + 3] = v00 + 4;
-        cellLon[cid] = c + 0.5;
-        cellLat[cid] = r + 0.5;
-      }
-    }
-    cellVertexOffsets[9] = 36;
-
-    // 4-neighbor adjacency for 3x3 grid
-    const nbOffsets = new Uint32Array(10);
-    const nbIds: number[] = [];
-    for (let r = 0; r < 3; r++) {
-      for (let c = 0; c < 3; c++) {
-        const cid = r * 3 + c;
-        nbOffsets[cid] = nbIds.length;
-        if (r > 0) nbIds.push((r - 1) * 3 + c);
-        if (r < 2) nbIds.push((r + 1) * 3 + c);
-        if (c > 0) nbIds.push(r * 3 + (c - 1));
-        if (c < 2) nbIds.push(r * 3 + (c + 1));
-      }
-    }
-    nbOffsets[9] = nbIds.length;
-
-    const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
-    const grassBiomeId = BIOMES.indexOf('temperate-grassland');
-    const state = {
-      meta: {
-        worldSeed: 123,
-        planetRadiusMeters: EARTH_RADIUS_METERS,
-        bounds: { minLon: 0, minLat: 0, maxLon: 3, maxLat: 3 },
-      },
-      cultures: [{ id: 1, name: 'Sylvans', namebaseId: 'nb1' }],
-      namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrs', words: ['sylva', 'grove', 'meren', 'tarn'] }],
-      religions: [{ id: 1, name: 'Green Way', form: 'communion' }],
-      volcanoes: [],
-      waterbodies: [{ id: 7, kind: 'freshwater-lake', polygonRings: [] }],
-      mesh: {
-        cellCount: 9,
-        cellLon,
-        cellLat,
-        cellVertexOffsets,
-        cellVertexIds,
-        vertexLon,
-        vertexLat,
-        cellNeighborOffsets: nbOffsets,
-        cellNeighborIds: new Uint32Array(nbIds),
-      },
-      cells: {
-        elevationMeters: new Float32Array([50, 50, 120, 130, 100, 140, 150, 160, 2200]),
-        waterbodyId: new Int32Array([7, 7, -1, -1, -1, -1, -1, -1, -1]),
-        biomeId: new Uint8Array([
-          forestBiomeId,
-          forestBiomeId,
-          grassBiomeId,
-          forestBiomeId,
-          forestBiomeId,
-          forestBiomeId,
-          forestBiomeId,
-          forestBiomeId,
-          grassBiomeId,
-        ]),
-        polityId: new Uint16Array([0, 0, 1, 1, 1, 1, 1, 1, 1]),
-        provinceId: new Uint16Array(9).fill(1),
-        municipalityId: new Uint16Array(9).fill(1),
-        religionId: new Uint16Array(9).fill(1),
-        cultureId: new Uint16Array(9).fill(1),
-      },
-    } as unknown as WorldState;
+    const state = lakeForestPeakWorld();
 
     const { naturalLandmarks, lakeOutlines } = extractNaturalLandmarks(state);
     expect(lakeOutlines[7]).toBeDefined();
@@ -266,113 +591,7 @@ describe('map-a11y worker helpers', () => {
   });
 
   it('subdivides large contiguous forests into realistic tracts and names unclaimed peaks, forests, and lakes', () => {
-    const rows = 6;
-    const cols = 6;
-    const cellCount = rows * cols;
-    const stepDeg = 0.45; // ~50 km x 50 km -> ~2,500 km^2 per cell (~90,000 km^2 total)
-    const vertexLon = new Float32Array((rows + 1) * (cols + 1));
-    const vertexLat = new Float32Array((rows + 1) * (cols + 1));
-    for (let r = 0; r <= rows; r++) {
-      for (let c = 0; c <= cols; c++) {
-        const vid = r * (cols + 1) + c;
-        vertexLon[vid] = c * stepDeg;
-        vertexLat[vid] = r * stepDeg;
-      }
-    }
-    const cellLon = new Float32Array(cellCount);
-    const cellLat = new Float32Array(cellCount);
-    const cellVertexIds = new Uint32Array(cellCount * 4);
-    const cellVertexOffsets = new Uint32Array(cellCount + 1);
-    const nbOffsets = new Uint32Array(cellCount + 1);
-    const nbIds: number[] = [];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const cid = r * cols + c;
-        const off = cid * 4;
-        cellVertexOffsets[cid] = off;
-        const v00 = r * (cols + 1) + c;
-        cellVertexIds[off] = v00;
-        cellVertexIds[off + 1] = v00 + 1;
-        cellVertexIds[off + 2] = v00 + (cols + 1) + 1;
-        cellVertexIds[off + 3] = v00 + (cols + 1);
-        cellLon[cid] = (c + 0.5) * stepDeg;
-        cellLat[cid] = (r + 0.5) * stepDeg;
-
-        nbOffsets[cid] = nbIds.length;
-        if (r > 0) nbIds.push((r - 1) * cols + c);
-        if (r < rows - 1) nbIds.push((r + 1) * cols + c);
-        if (c > 0) nbIds.push(r * cols + (c - 1));
-        if (c < cols - 1) nbIds.push(r * cols + (c + 1));
-      }
-    }
-    cellVertexOffsets[cellCount] = cellCount * 4;
-    nbOffsets[cellCount] = nbIds.length;
-
-    const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
-    const grassBiomeId = BIOMES.indexOf('temperate-grassland');
-    const biomeId = new Uint8Array(cellCount).fill(forestBiomeId);
-    const elevationMeters = new Float32Array(cellCount).fill(180);
-    const waterbodyId = new Int32Array(cellCount).fill(-1);
-    const polityId = new Uint16Array(cellCount).fill(1);
-
-    // Unclaimed lake in cell 0 surrounded by unclaimed shore cells (1 and cols)
-    waterbodyId[0] = 9;
-    elevationMeters[0] = 60;
-    polityId[0] = 0;
-    polityId[1] = 0;
-    polityId[cols] = 0;
-    biomeId[0] = grassBiomeId;
-
-    // Unclaimed alpine peak in bottom-right corner (cell 35)
-    elevationMeters[cellCount - 1] = 2450;
-    polityId[cellCount - 1] = 0;
-    biomeId[cellCount - 1] = grassBiomeId;
-
-    // Unclaimed wilderness forest tract along row 5 cols 0..3 (cells 30..33)
-    for (let c = 0; c <= 3; c++) polityId[5 * cols + c] = 0;
-
-    const state = {
-      meta: {
-        worldSeed: 777,
-        planetRadiusMeters: EARTH_RADIUS_METERS,
-        bounds: { minLon: 0, minLat: 0, maxLon: cols * stepDeg, maxLat: rows * stepDeg },
-      },
-      cultures: [{ id: 1, name: 'Sylvans', namebaseId: 'nb1' }],
-      namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrs', words: ['eldar', 'thorn', 'meren', 'bram'] }],
-      religions: [],
-      rivers: [
-        {
-          id: 4,
-          name: 'Silverwash',
-          coordinates: new Float32Array([0, 1.35, 2.7, 1.35]),
-          dischargeAtVertex: new Float32Array([120, 260]),
-          mouthWaterbodyId: 9,
-        },
-      ],
-      volcanoes: [],
-      waterbodies: [{ id: 9, kind: 'freshwater-lake', polygonRings: [] }],
-      mesh: {
-        cellCount,
-        cellLon,
-        cellLat,
-        cellVertexOffsets,
-        cellVertexIds,
-        vertexLon,
-        vertexLat,
-        cellNeighborOffsets: nbOffsets,
-        cellNeighborIds: new Uint32Array(nbIds),
-      },
-      cells: {
-        elevationMeters,
-        waterbodyId,
-        biomeId,
-        polityId,
-        provinceId: new Uint16Array(cellCount).fill(1),
-        municipalityId: new Uint16Array(cellCount).fill(1),
-        religionId: new Uint16Array(cellCount).fill(0),
-        cultureId: new Uint16Array(cellCount).fill(1),
-      },
-    } as unknown as WorldState;
+    const state = unclaimedWildsWorld();
 
     const { naturalLandmarks, lakeNames } = extractNaturalLandmarks(state);
     const forests = naturalLandmarks.filter((n) => n.kind === 'forest');
@@ -396,146 +615,7 @@ describe('map-a11y worker helpers', () => {
   });
 
   it('selects sparse theology-grounded sacred natural sites (including volcanoes & shared frontier peaks) without blanket-tagging communion forests', () => {
-    const rows = 6;
-    const cols = 10;
-    const cellCount = rows * cols;
-    const stepDeg = 0.45;
-    const vertexLon = new Float32Array((rows + 1) * (cols + 1));
-    const vertexLat = new Float32Array((rows + 1) * (cols + 1));
-    for (let r = 0; r <= rows; r++) {
-      for (let c = 0; c <= cols; c++) {
-        const vid = r * (cols + 1) + c;
-        vertexLon[vid] = c * stepDeg;
-        vertexLat[vid] = r * stepDeg;
-      }
-    }
-    const cellLon = new Float32Array(cellCount);
-    const cellLat = new Float32Array(cellCount);
-    const cellVertexIds = new Uint32Array(cellCount * 4);
-    const cellVertexOffsets = new Uint32Array(cellCount + 1);
-    const nbOffsets = new Uint32Array(cellCount + 1);
-    const nbIds: number[] = [];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const cid = r * cols + c;
-        const off = cid * 4;
-        cellVertexOffsets[cid] = off;
-        const v00 = r * (cols + 1) + c;
-        cellVertexIds[off] = v00;
-        cellVertexIds[off + 1] = v00 + 1;
-        cellVertexIds[off + 2] = v00 + (cols + 1) + 1;
-        cellVertexIds[off + 3] = v00 + (cols + 1);
-        cellLon[cid] = (c + 0.5) * stepDeg;
-        cellLat[cid] = (r + 0.5) * stepDeg;
-
-        nbOffsets[cid] = nbIds.length;
-        if (r > 0) nbIds.push((r - 1) * cols + c);
-        if (r < rows - 1) nbIds.push((r + 1) * cols + c);
-        if (c > 0) nbIds.push(r * cols + (c - 1));
-        if (c < cols - 1) nbIds.push(r * cols + (c + 1));
-      }
-    }
-    cellVertexOffsets[cellCount] = cellCount * 4;
-    nbOffsets[cellCount] = nbIds.length;
-
-    const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
-    const grassBiomeId = BIOMES.indexOf('temperate-grassland');
-    const biomeId = new Uint8Array(cellCount).fill(forestBiomeId);
-    const elevationMeters = new Float32Array(cellCount).fill(180);
-    const waterbodyId = new Int32Array(cellCount).fill(-1);
-    const polityId = new Uint16Array(cellCount).fill(1);
-    const religionId = new Uint16Array(cellCount);
-
-    // West half (cols 0..4): Religion 1 (doctrinal communion, Weave-style)
-    // East half (cols 5..9): Religion 2 (animism with Sacred Groves + Highland Sanctuaries)
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        religionId[r * cols + c] = c < 5 ? 1 : 2;
-      }
-    }
-
-    // Commanding shared peak on border at (row 2, col 5) neighbored by col 4 (rel 1) & col 6 (rel 2)
-    const sharedPeakCell = 2 * cols + 5;
-    elevationMeters[sharedPeakCell] = 3600;
-    biomeId[sharedPeakCell] = grassBiomeId;
-
-    // Active volcano inside animist zone at (row 4, col 8)
-    const volcCell = 4 * cols + 8;
-    elevationMeters[volcCell] = 2900;
-    biomeId[volcCell] = grassBiomeId;
-
-    const state = {
-      meta: {
-        worldSeed: 901,
-        planetRadiusMeters: EARTH_RADIUS_METERS,
-        bounds: { minLon: 0, minLat: 0, maxLon: cols * stepDeg, maxLat: rows * stepDeg },
-      },
-      cultures: [{ id: 1, name: 'Vael', namebaseId: 'nb1' }],
-      namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrs', words: ['kalyug', 'sylva', 'ash', 'varn'] }],
-      settlements: [
-        { id: 101, name: 'KalyugHearth', cellId: 2 * cols + 3, lon: cellLon[2 * cols + 3]!, lat: cellLat[2 * cols + 3]!, cultureId: 1 },
-        { id: 102, name: 'GroveHearth', cellId: 1 * cols + 7, lon: cellLon[1 * cols + 7]!, lat: cellLat[1 * cols + 7]!, cultureId: 1 },
-      ],
-      religions: [
-        {
-          id: 1,
-          name: 'Weave of Kalyug',
-          form: 'communion',
-          tenets: ['Shared Chorus', 'Consensus Rites'],
-          deities: [{ id: 'd1', name: 'First Harmony', kind: 'deity', sphere: 'Shared Mind & Consensus', rank: 'supreme' }],
-          centerSettlementId: 101,
-          holySiteSettlementIds: [],
-          colorHex: '#3e7db0',
-        },
-        {
-          id: 2,
-          name: 'Old Root Ways',
-          form: 'animism',
-          tenets: ['Sacred Landmarks', 'Sacred Groves'],
-          deities: [{ id: 'd2', name: 'Sap Mother', kind: 'spirit', sphere: 'Groves & Roots', rank: 'supreme' }],
-          centerSettlementId: 102,
-          holySiteSettlementIds: [],
-          colorHex: '#4e9a62',
-        },
-      ],
-      rivers: [],
-      volcanoes: [
-        {
-          id: 55,
-          name: 'Ashspire',
-          kind: 'stratovolcano',
-          activity: 'active',
-          tectonicSetting: 'subduction-arc',
-          cellId: volcCell,
-          lon: cellLon[volcCell]!,
-          lat: cellLat[volcCell]!,
-          elevationMeters: 2900,
-          plateId: 1,
-        },
-      ],
-      waterbodies: [],
-      mesh: {
-        cellCount,
-        cellLon,
-        cellLat,
-        cellVertexOffsets,
-        cellVertexIds,
-        vertexLon,
-        vertexLat,
-        cellNeighborOffsets: nbOffsets,
-        cellNeighborIds: new Uint32Array(nbIds),
-      },
-      cells: {
-        elevationMeters,
-        waterbodyId,
-        biomeId,
-        polityId,
-        provinceId: new Uint16Array(cellCount).fill(1),
-        municipalityId: new Uint16Array(cellCount).fill(1),
-        religionId,
-        cultureId: new Uint16Array(cellCount).fill(1),
-      },
-    } as unknown as WorldState;
+    const state = twoFaithsWorld();
 
     const { naturalLandmarks, volcanoSacredReligionIds } = extractNaturalLandmarks(state);
     const forests = naturalLandmarks.filter((n) => n.kind === 'forest');
@@ -568,121 +648,14 @@ describe('map-a11y worker helpers', () => {
   });
 
   it('avoids volcano name collisions and uses only landform-appropriate generics for lakes, peaks, and forests', () => {
-    const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
-    const grassBiomeId = BIOMES.indexOf('temperate-grassland');
-    const rows = 4;
-    const cols = 4;
-    const cellCount = rows * cols;
-    const vertexLon = new Float32Array((rows + 1) * (cols + 1));
-    const vertexLat = new Float32Array((rows + 1) * (cols + 1));
-    for (let r = 0; r <= rows; r++) {
-      for (let c = 0; c <= cols; c++) {
-        vertexLon[r * (cols + 1) + c] = c;
-        vertexLat[r * (cols + 1) + c] = r;
-      }
-    }
-    const cellLon = new Float32Array(cellCount);
-    const cellLat = new Float32Array(cellCount);
-    const cellVertexIds = new Uint32Array(cellCount * 4);
-    const cellVertexOffsets = new Uint32Array(cellCount + 1);
-    const nbOffsets = new Uint32Array(cellCount + 1);
-    const nbIds: number[] = [];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const cid = r * cols + c;
-        const off = cid * 4;
-        cellVertexOffsets[cid] = off;
-        const v00 = r * (cols + 1) + c;
-        cellVertexIds[off] = v00;
-        cellVertexIds[off + 1] = v00 + 1;
-        cellVertexIds[off + 2] = v00 + cols + 2;
-        cellVertexIds[off + 3] = v00 + cols + 1;
-        cellLon[cid] = c + 0.5;
-        cellLat[cid] = r + 0.5;
-        nbOffsets[cid] = nbIds.length;
-        if (r > 0) nbIds.push((r - 1) * cols + c);
-        if (r < rows - 1) nbIds.push((r + 1) * cols + c);
-        if (c > 0) nbIds.push(r * cols + (c - 1));
-        if (c < cols - 1) nbIds.push(r * cols + (c + 1));
-      }
-    }
-    cellVertexOffsets[cellCount] = cellCount * 4;
-    nbOffsets[cellCount] = nbIds.length;
-
-    const elevationMeters = new Float32Array(cellCount).fill(140);
-    elevationMeters[3 * cols + 3] = 2400; // Peak away from volcano at (0,0)
-    const waterbodyId = new Int32Array(cellCount).fill(-1);
-    waterbodyId[1 * cols + 1] = 10;
-    waterbodyId[1 * cols + 2] = 10;
-    const biomeId = new Uint8Array(cellCount).fill(grassBiomeId);
-    for (const c of [2 * cols + 0, 2 * cols + 1, 2 * cols + 2, 3 * cols + 0, 3 * cols + 1]) {
-      biomeId[c] = forestBiomeId;
-    }
-
-    const baseState = {
-      meta: {
-        worldSeed: 909,
-        planetRadiusMeters: EARTH_RADIUS_METERS,
-        bounds: { minLon: 0, minLat: 0, maxLon: cols, maxLat: rows },
-      },
-      cultures: [{ id: 1, name: 'Highlanders', namebaseId: 'nb1' }],
-      namebases: [
-        {
-          id: 'nb1',
-          name: 'Test',
-          minLength: 4,
-          maxLength: 7,
-          d: '',
-          repeatableLetters: 'lrns',
-          words: ['kald', 'veln', 'mora', 'tarn', 'sylva', 'thyr'],
-        },
-      ],
-      religions: [],
-      settlements: [],
-      volcanoes: [],
-      waterbodies: [{ id: 10, kind: 'freshwater-lake', polygonRings: [] }],
-      mesh: {
-        cellCount,
-        cellLon,
-        cellLat,
-        cellVertexOffsets,
-        cellVertexIds,
-        vertexLon,
-        vertexLat,
-        cellNeighborOffsets: nbOffsets,
-        cellNeighborIds: new Uint32Array(nbIds),
-      },
-      cells: {
-        elevationMeters,
-        waterbodyId,
-        biomeId,
-        polityId: new Uint16Array(cellCount).fill(1),
-        provinceId: new Uint16Array(cellCount).fill(1),
-        municipalityId: new Uint16Array(cellCount).fill(1),
-        religionId: new Uint16Array(cellCount).fill(0),
-        cultureId: new Uint16Array(cellCount).fill(1),
-      },
-    } as unknown as WorldState;
+    const baseState = highlandWorld();
 
     const firstPass = extractNaturalLandmarks(baseState);
     const firstPeakName = firstPass.naturalLandmarks.find((n) => n.kind === 'peak')!.name;
 
     const collidedState = {
       ...baseState,
-      volcanoes: [
-        {
-          id: 1,
-          name: firstPeakName,
-          kind: 'stratovolcano',
-          activity: 'active',
-          tectonicSetting: 'subduction-arc',
-          cellId: 0,
-          lon: cellLon[0]!,
-          lat: cellLat[0]!,
-          elevationMeters: 2100,
-          plateId: 1,
-        },
-      ],
+      volcanoes: [activeVolcano(1, firstPeakName, baseState.mesh, 0, 2100)],
     } as unknown as WorldState;
 
     const secondPass = extractNaturalLandmarks(collidedState);
@@ -703,221 +676,65 @@ describe('map-a11y worker helpers', () => {
   });
 
   it('keeps contiguous physical forests unified across realm borders and indexes them in every overlapping realm', () => {
-    const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
-    const rows = 2;
-    const cols = 4;
-    const cellCount = rows * cols;
-    const stepDeg = 0.25;
-    const vertexLon = new Float32Array((rows + 1) * (cols + 1));
-    const vertexLat = new Float32Array((rows + 1) * (cols + 1));
-    for (let r = 0; r <= rows; r++) {
-      for (let c = 0; c <= cols; c++) {
-        vertexLon[r * (cols + 1) + c] = c * stepDeg;
-        vertexLat[r * (cols + 1) + c] = r * stepDeg;
-      }
-    }
-    const cellLon = new Float32Array(cellCount);
-    const cellLat = new Float32Array(cellCount);
-    const cellVertexIds = new Uint32Array(cellCount * 4);
-    const cellVertexOffsets = new Uint32Array(cellCount + 1);
-    const nbOffsets = new Uint32Array(cellCount + 1);
-    const nbIds: number[] = [];
-    const polityId = new Uint16Array(cellCount);
-    const provinceId = new Uint16Array(cellCount);
-
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const cid = r * cols + c;
-        const off = cid * 4;
-        cellVertexOffsets[cid] = off;
-        const v00 = r * (cols + 1) + c;
-        cellVertexIds[off] = v00;
-        cellVertexIds[off + 1] = v00 + 1;
-        cellVertexIds[off + 2] = v00 + cols + 2;
-        cellVertexIds[off + 3] = v00 + cols + 1;
-        cellLon[cid] = (c + 0.5) * stepDeg;
-        cellLat[cid] = (r + 0.5) * stepDeg;
-        // West half in Polity 1 / Province 1, East half in Polity 2 / Province 2
-        polityId[cid] = c < 2 ? 1 : 2;
-        provinceId[cid] = c < 2 ? 1 : 2;
-        nbOffsets[cid] = nbIds.length;
-        if (r > 0) nbIds.push((r - 1) * cols + c);
-        if (r < rows - 1) nbIds.push((r + 1) * cols + c);
-        if (c > 0) nbIds.push(r * cols + (c - 1));
-        if (c < cols - 1) nbIds.push(r * cols + (c + 1));
-      }
-    }
-    cellVertexOffsets[cellCount] = cellCount * 4;
-    nbOffsets[cellCount] = nbIds.length;
-
-    const state = {
-      meta: {
-        worldSeed: 515,
-        planetRadiusMeters: EARTH_RADIUS_METERS,
-        bounds: { minLon: 0, minLat: 0, maxLon: cols * stepDeg, maxLat: rows * stepDeg },
-      },
-      polities: [
-        { id: 1, name: 'Westwood', capitalSettlementId: 1 },
-        { id: 2, name: 'Eastmark', capitalSettlementId: 2 },
-      ],
-      provinces: [
-        { id: 1, name: 'West Marches', polityId: 1, seatSettlementId: 1 },
-        { id: 2, name: 'East Marches', polityId: 2, seatSettlementId: 2 },
-      ],
-      municipalities: [],
-      settlements: [
-        { id: 1, name: 'Weston', polityId: 1, cultureId: 1, cellId: 0, lon: cellLon[0]!, lat: cellLat[0]!, population: 5000, administrativeTier: 'capital' },
-        { id: 2, name: 'Easton', polityId: 2, cultureId: 1, cellId: 3, lon: cellLon[3]!, lat: cellLat[3]!, population: 5000, administrativeTier: 'capital' },
-      ],
-      cultures: [{ id: 1, name: 'Borderlanders', namebaseId: 'nb1' }],
-      namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrns', words: ['arden', 'veln', 'bram', 'wold'] }],
-      religions: [],
-      volcanoes: [],
-      waterbodies: [],
-      rivers: [],
-      mesh: {
-        cellCount,
-        cellLon,
-        cellLat,
-        cellVertexOffsets,
-        cellVertexIds,
-        vertexLon,
-        vertexLat,
-        cellNeighborOffsets: nbOffsets,
-        cellNeighborIds: new Uint32Array(nbIds),
-      },
-      cells: {
-        elevationMeters: new Float32Array(cellCount).fill(210),
-        waterbodyId: new Int32Array(cellCount).fill(-1),
-        biomeId: new Uint8Array(cellCount).fill(forestBiomeId),
-        tempMeanC: new Float32Array(cellCount).fill(12),
-        precipMm: new Float32Array(cellCount).fill(950),
-        seismicHazard: new Uint8Array(cellCount).fill(0),
-        polityId,
-        provinceId,
-        municipalityId: new Uint16Array(cellCount).fill(0),
-        religionId: new Uint16Array(cellCount).fill(0),
-        cultureId: new Uint16Array(cellCount).fill(1),
-      },
-    } as unknown as WorldState;
+    const state = borderForestWorld();
 
     const { naturalLandmarks } = extractNaturalLandmarks(state);
     const forests = naturalLandmarks.filter((n) => n.kind === 'forest');
     expect(forests).toHaveLength(1);
     expect(forests[0]!.polityIds).toEqual(expect.arrayContaining([1, 2]));
 
-    const polityGeo = computePolityGeoSummaries(state);
-    const summaries = computeTerritoryGeographySummaries(state, polityGeo, naturalLandmarks);
+    const summaries = computeTerritoryGeographySummaries(state);
     expect(summaries['polity:1']?.naturalLandmarkIds).toContain(forests[0]!.id);
     expect(summaries['polity:2']?.naturalLandmarkIds).toContain(forests[0]!.id);
   });
 
-  it('computes spherical ring area with latitude scaling and interior holes, giving distinct areas to equal-cell forests', () => {
+  it('computes spherical ring area with latitude scaling and interior holes', () => {
+    // Lakes drawn by these contours: their areas are the spherical areas the contours enclose.
+    const square = (lon: number, lat: number, size: number): Array<[number, number]> => [
+      [lon, lat],
+      [lon + size, lat],
+      [lon + size, lat + size],
+      [lon, lat + size],
+    ];
+    // Interior CW hole (a quarter of the square's width each way) inside the equatorial square.
+    const cwHole: Array<[number, number]> = [
+      [0.25, 0.25],
+      [0.25, 0.75],
+      [0.75, 0.75],
+      [0.75, 0.25],
+    ];
+    const lakeWorld = syntheticWorld({
+      meta: { worldSeed: 313, planetRadiusMeters: EARTH_RADIUS_METERS, bounds: { minLon: 0, minLat: 0, maxLon: 1, maxLat: 61 } },
+      mesh: { cellCount: 1, cellLon: new Float32Array([0.5]), cellLat: new Float32Array([30]) },
+      cells: { elevationMeters: new Float32Array([100]) },
+      waterbodies: [
+        { id: 1, kind: 'freshwater-lake', name: 'Equator Lake', polygonRings: [square(0, 0, 1)] },
+        { id: 2, kind: 'freshwater-lake', name: 'North Lake', polygonRings: [square(0, 59.5, 1)] },
+        { id: 3, kind: 'freshwater-lake', name: 'Ring Lake', polygonRings: [square(0, 0, 1), cwHole] },
+      ],
+    });
+    const lakeArea = (id: number) =>
+      extractNaturalLandmarks(lakeWorld).naturalLandmarks.find((n) => n.id === `lake:${id}`)!.areaKm2!;
+
     // 1x1 deg square at equator: R^2 * dLon * (sin(1) - sin(0)) ~= 12,364 km^2
-    const eqRing = [0, 0, 1, 0, 1, 1, 0, 1];
-    const eqArea = computeRingsAreaKm2([eqRing], EARTH_RADIUS_METERS);
+    const eqArea = lakeArea(1);
     expect(eqArea).toBeGreaterThan(12_250);
     expect(eqArea).toBeLessThan(12_450);
 
     // 1x1 deg square centered near 60 deg N scales roughly by cos(60) = 0.5
-    const hiRing = [0, 59.5, 1, 59.5, 1, 60.5, 0, 60.5];
-    const hiArea = computeRingsAreaKm2([hiRing], EARTH_RADIUS_METERS);
+    const hiArea = lakeArea(2);
     expect(hiArea).toBeGreaterThan(6_050);
     expect(hiArea).toBeLessThan(6_300);
 
     // Interior CW hole subtracts accurately from outer CCW ring
-    const cwHole = [0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75, 0.25];
-    const withHoleArea = computeRingsAreaKm2([eqRing, cwHole], EARTH_RADIUS_METERS);
+    const withHoleArea = lakeArea(3);
     expect(withHoleArea).toBeLessThan(eqArea * 0.78);
     expect(withHoleArea).toBeGreaterThan(eqArea * 0.72);
 
-    // Two 2-cell forests with different cell geometry and latitude yield distinct areaKm2
-    const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
-    const grassBiomeId = BIOMES.indexOf('temperate-grassland');
-    const nr = 4;
-    const nc = 3;
-    const nCells = (nr - 1) * (nc - 1); // 6 cells (3 rows x 2 cols)
-    const gridLon = [0, 1, 3]; // col 0 = 1 deg wide, col 1 = 2 deg wide
-    const gridLat = [5, 6, 30, 60]; // row 0 = 1 deg at ~5.5N, row 2 = 30 deg at 30..60N
-    const gVLon = new Float32Array(nr * nc);
-    const gVLat = new Float32Array(nr * nc);
-    for (let r = 0; r < nr; r++) {
-      for (let c = 0; c < nc; c++) {
-        gVLon[r * nc + c] = gridLon[c]!;
-        gVLat[r * nc + c] = gridLat[r]!;
-      }
-    }
-    const cLon = new Float32Array(nCells);
-    const cLat = new Float32Array(nCells);
-    const cVIds = new Uint32Array(nCells * 4);
-    const cVOff = new Uint32Array(nCells + 1);
-    const nbOff = new Uint32Array(nCells + 1);
-    const nbIds: number[] = [];
-    const rowsN = nr - 1;
-    const colsN = nc - 1;
-    for (let r = 0; r < rowsN; r++) {
-      for (let c = 0; c < colsN; c++) {
-        const cid = r * colsN + c;
-        cVOff[cid] = cid * 4;
-        const v00 = r * nc + c;
-        cVIds[cid * 4] = v00;
-        cVIds[cid * 4 + 1] = v00 + 1;
-        cVIds[cid * 4 + 2] = v00 + nc + 1;
-        cVIds[cid * 4 + 3] = v00 + nc;
-        cLon[cid] = (gridLon[c]! + gridLon[c + 1]!) * 0.5;
-        cLat[cid] = (gridLat[r]! + gridLat[r + 1]!) * 0.5;
-        nbOff[cid] = nbIds.length;
-        if (r > 0) nbIds.push((r - 1) * colsN + c);
-        if (r < rowsN - 1) nbIds.push((r + 1) * colsN + c);
-        if (c > 0) nbIds.push(r * colsN + (c - 1));
-        if (c < colsN - 1) nbIds.push(r * colsN + (c + 1));
-      }
-    }
-    cVOff[nCells] = nCells * 4;
-    nbOff[nCells] = nbIds.length;
+  });
 
-    // Row 0 (cells 0,1) = south 2-cell forest; Row 1 (cells 2,3) = grassland barrier; Row 2 (cells 4,5) = north 2-cell forest
-    const state = {
-      meta: {
-        worldSeed: 314,
-        planetRadiusMeters: EARTH_RADIUS_METERS,
-        bounds: { minLon: 0, minLat: 5, maxLon: 3, maxLat: 60 },
-      },
-      cultures: [{ id: 1, name: 'Test', namebaseId: 'nb1' }],
-      namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrns', words: ['arden', 'bram', 'kald', 'meren'] }],
-      religions: [],
-      volcanoes: [],
-      waterbodies: [],
-      rivers: [],
-      mesh: {
-        cellCount: nCells,
-        cellLon: cLon,
-        cellLat: cLat,
-        cellVertexOffsets: cVOff,
-        cellVertexIds: cVIds,
-        vertexLon: gVLon,
-        vertexLat: gVLat,
-        cellNeighborOffsets: nbOff,
-        cellNeighborIds: new Uint32Array(nbIds),
-      },
-      cells: {
-        elevationMeters: new Float32Array(nCells).fill(180),
-        waterbodyId: new Int32Array(nCells).fill(-1),
-        biomeId: new Uint8Array([
-          forestBiomeId,
-          forestBiomeId,
-          grassBiomeId,
-          grassBiomeId,
-          forestBiomeId,
-          forestBiomeId,
-        ]),
-        polityId: new Uint16Array(nCells).fill(1),
-        provinceId: new Uint16Array(nCells).fill(1),
-        municipalityId: new Uint16Array(nCells).fill(0),
-        religionId: new Uint16Array(nCells).fill(0),
-        cultureId: new Uint16Array(nCells).fill(1),
-      },
-    } as unknown as WorldState;
+  it('gives distinct areas to equal-cell forests', () => {
+    const state = unequalForestsWorld();
 
     const forests = extractNaturalLandmarks(state).naturalLandmarks.filter((n) => n.kind === 'forest');
     expect(forests).toHaveLength(2);
@@ -925,96 +742,7 @@ describe('map-a11y worker helpers', () => {
   });
 
   it('avoids placing a forest anchor directly behind an occupied rural site or settlement cell', () => {
-    const forestBiomeId = BIOMES.indexOf('temperate-deciduous-forest');
-    const rows = 3;
-    const cols = 3;
-    const cellCount = rows * cols;
-    const stepDeg = 0.25;
-    const vertexLon = new Float32Array((rows + 1) * (cols + 1));
-    const vertexLat = new Float32Array((rows + 1) * (cols + 1));
-    for (let r = 0; r <= rows; r++) {
-      for (let c = 0; c <= cols; c++) {
-        vertexLon[r * (cols + 1) + c] = c * stepDeg;
-        vertexLat[r * (cols + 1) + c] = r * stepDeg;
-      }
-    }
-    const cellLon = new Float32Array(cellCount);
-    const cellLat = new Float32Array(cellCount);
-    const cellVertexIds = new Uint32Array(cellCount * 4);
-    const cellVertexOffsets = new Uint32Array(cellCount + 1);
-    const nbOffsets = new Uint32Array(cellCount + 1);
-    const nbIds: number[] = [];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const cid = r * cols + c;
-        const off = cid * 4;
-        cellVertexOffsets[cid] = off;
-        const v00 = r * (cols + 1) + c;
-        cellVertexIds[off] = v00;
-        cellVertexIds[off + 1] = v00 + 1;
-        cellVertexIds[off + 2] = v00 + cols + 2;
-        cellVertexIds[off + 3] = v00 + cols + 1;
-        cellLon[cid] = (c + 0.5) * stepDeg;
-        cellLat[cid] = (r + 0.5) * stepDeg;
-        nbOffsets[cid] = nbIds.length;
-        if (r > 0) nbIds.push((r - 1) * cols + c);
-        if (r < rows - 1) nbIds.push((r + 1) * cols + c);
-        if (c > 0) nbIds.push(r * cols + (c - 1));
-        if (c < cols - 1) nbIds.push(r * cols + (c + 1));
-      }
-    }
-    cellVertexOffsets[cellCount] = cellCount * 4;
-    nbOffsets[cellCount] = nbIds.length;
-
-    const state = {
-      meta: {
-        worldSeed: 616,
-        planetRadiusMeters: EARTH_RADIUS_METERS,
-        bounds: { minLon: 0, minLat: 0, maxLon: cols * stepDeg, maxLat: rows * stepDeg },
-      },
-      cultures: [{ id: 1, name: 'Test', namebaseId: 'nb1' }],
-      namebases: [{ id: 'nb1', name: 'Test', minLength: 4, maxLength: 7, d: '', repeatableLetters: 'lrns', words: ['arden', 'bram', 'kald'] }],
-      religions: [],
-      settlements: [],
-      ruralSites: [
-        {
-          id: 1,
-          name: 'Uglichereyat Brewery',
-          category: 'industry',
-          kind: 'brewery',
-          specialty: 'Ale',
-          polityId: 1,
-          provinceId: 1,
-          cellId: 4, // geometric center of the 3x3 tract
-          lon: cellLon[4]!,
-          lat: cellLat[4]!,
-        },
-      ],
-      volcanoes: [],
-      waterbodies: [],
-      rivers: [],
-      mesh: {
-        cellCount,
-        cellLon,
-        cellLat,
-        cellVertexOffsets,
-        cellVertexIds,
-        vertexLon,
-        vertexLat,
-        cellNeighborOffsets: nbOffsets,
-        cellNeighborIds: new Uint32Array(nbIds),
-      },
-      cells: {
-        elevationMeters: new Float32Array(cellCount).fill(180),
-        waterbodyId: new Int32Array(cellCount).fill(-1),
-        biomeId: new Uint8Array(cellCount).fill(forestBiomeId),
-        polityId: new Uint16Array(cellCount).fill(1),
-        provinceId: new Uint16Array(cellCount).fill(1),
-        municipalityId: new Uint16Array(cellCount).fill(0),
-        religionId: new Uint16Array(cellCount).fill(0),
-        cultureId: new Uint16Array(cellCount).fill(1),
-      },
-    } as unknown as WorldState;
+    const state = brewedForestWorld();
 
     const forests = extractNaturalLandmarks(state).naturalLandmarks.filter((n) => n.kind === 'forest');
     expect(forests).toHaveLength(1);

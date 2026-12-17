@@ -1,4 +1,4 @@
-// `ArchitecturalStyle`, `WorldTone`, `getStylesForTone`, `CultureType`, `LanguageKind`, `LanguageStatus` and what goes with them.
+// `ArchitecturalStyle`, `WorldTone`, `CultureType`, `LanguageKind`, `LanguageStatus` and what goes with them.
 export const HISTORICAL_ARCHITECTURAL_STYLES = [
   'greco-roman',
   'medieval-european',
@@ -52,17 +52,6 @@ export const LOW_FANTASY_EXTRA_STYLES = [
   'xianxia-celestial',
   'cyclopean-primordial',
 ] as const;
-
-const LOW_FANTASY_ARCHITECTURAL_STYLES: readonly ArchitecturalStyle[] = [
-  ...HISTORICAL_ARCHITECTURAL_STYLES,
-  ...LOW_FANTASY_EXTRA_STYLES,
-];
-
-export function getStylesForTone(tone: WorldTone): readonly ArchitecturalStyle[] {
-  if (tone === 'historical') return HISTORICAL_ARCHITECTURAL_STYLES;
-  if (tone === 'low-fantasy') return LOW_FANTASY_ARCHITECTURAL_STYLES;
-  return ARCHITECTURAL_STYLES;
-}
 
 export const CULTURE_TYPES = [
   'naval',

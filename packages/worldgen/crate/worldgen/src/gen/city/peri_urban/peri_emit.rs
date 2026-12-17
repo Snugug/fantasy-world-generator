@@ -141,15 +141,15 @@ impl PeriUrbanBelt<'_, '_> {
         height_class: u8,
         roof_tone: u32,
     ) {
-        if !self.ctx.is_dry(x, y, fmg_js::max(w, d) * 0.6) {
+        if !self.ctx.is_dry(x, y, f64::max(w, d) * 0.6) {
             return;
         }
-        if self.is_point_corridor_blocked(x, y, fmg_js::max(w, d) * 0.55) {
+        if self.is_point_corridor_blocked(x, y, f64::max(w, d) * 0.55) {
             return;
         }
         let pts = match shape {
-            PeriShape::Oct => regular_poly(8.0, fmg_js::max(w, d) * 0.5, ang, x, y),
-            PeriShape::Round => regular_poly(10.0, fmg_js::max(w, d) * 0.5, ang, x, y),
+            PeriShape::Oct => regular_poly(8.0, f64::max(w, d) * 0.5, ang, x, y),
+            PeriShape::Round => regular_poly(10.0, f64::max(w, d) * 0.5, ang, x, y),
             PeriShape::L => l_shape_poly(w, d, 0.5, 0.5, ang, x, y),
             PeriShape::Rect => rect_poly(w, d, ang, x, y),
         };

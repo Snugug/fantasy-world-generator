@@ -1,5 +1,4 @@
 // `WorldStudioStoreActions2`.
-import type { WorldSummary } from '../../worker/protocol.js';
 import { cellBucket, type ProgressState, startProgress, weightsFromTimings } from '../loading-progress.js';
 import type { PipelineRequestBody } from '../persistence/recipe.js';
 import { perfStageTimingsSlice } from '../persistence/slices/index.js';
@@ -37,7 +36,6 @@ import {
   worldStudioStoreTickProgress,
 } from './world-studio-store-invalidate-settlement-geometry.js';
 import {
-  worldStudioStoreFinishShownWorld,
   worldStudioStorePreparePipelineTransition,
   worldStudioStorePrewarmVisibleSettlements,
   worldStudioStorePruneOffscreenTileRequests,
@@ -169,14 +167,6 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
 
   prewarmVisibleSettlements(this: WorldStudioStore): void {
     return worldStudioStorePrewarmVisibleSettlements(this);
-  }
-
-  /**
-   * The finished form of the world already shown has arrived: its tiles seamlessly replace the
-   * ones on screen where the camera stands (no black flash!), and any request held meanwhile is sent.
-   */
-  finishShownWorld(this: WorldStudioStore, summary: WorldSummary): void {
-    return worldStudioStoreFinishShownWorld(this, summary);
   }
 
   preparePipelineTransition(this: WorldStudioStore): void {

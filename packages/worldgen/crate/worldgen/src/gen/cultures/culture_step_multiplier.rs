@@ -2,7 +2,7 @@
 
 use super::is_style_biomically_plausible::{is_forest_biome, is_hard_biome_style, is_style_biomically_plausible, CellNeighborhood};
 use crate::core::{ArchitecturalStyle, Biome, CultureType, WorldState, BIOMES};
-use fmg_js::{max, min};
+
 
 /// `cultureStepMultiplier`.
 pub fn culture_step_multiplier(
@@ -47,7 +47,7 @@ pub fn culture_step_multiplier(
         return 4.0;
     }
 
-    let elev_from = max(0.0, cells.elevation_meters[from_cell] as f64);
+    let elev_from = f64::max(0.0, cells.elevation_meters[from_cell] as f64);
     let climb = (elev_to - elev_from).abs();
 
     let elev_factor = if culture_type == CultureType::Highland {
@@ -61,7 +61,7 @@ pub fn culture_step_multiplier(
     } else if elev_to <= 1300.0 {
         1.2 + (elev_to - 550.0) / 700.0 + climb / 800.0
     } else {
-        min(6.5, 2.8 + (elev_to - 1300.0) / 400.0 + climb / 600.0)
+        f64::min(6.5, 2.8 + (elev_to - 1300.0) / 400.0 + climb / 600.0)
     };
 
     let biome = BIOMES[cells.biome_id[to_cell] as usize];
@@ -153,7 +153,7 @@ pub fn culture_step_multiplier(
     } else if culture_type == CultureType::Lake {
         river_factor = if flux_to >= 4.0 || hood_to.lake_neighbors > 0 { 0.78 } else { 1.05 };
     } else if flux_to > major_river_flux {
-        river_factor = min(3.5, 1.85 + (flux_to - major_river_flux) / (major_river_flux * 2.5));
+        river_factor = f64::min(3.5, 1.85 + (flux_to - major_river_flux) / (major_river_flux * 2.5));
     }
 
     elev_factor * biome_factor * river_factor
@@ -209,13 +209,6 @@ pub fn find_major_landmass_anchors(state: &WorldState, dry_land_mask: &[u8], hab
         }
     }
 
-    fmg_js::sort::sort_by(&mut landmasses, |a, b| {
-        let d = b.size as f64 - a.size as f64;
-        if d != 0.0 {
-            d
-        } else {
-            a.best_cell as f64 - b.best_cell as f64
-        }
-    });
+    landmasses.sort_by(|a, b| b.size.cmp(&a.size).then(a.best_cell.cmp(&b.best_cell)));
     landmasses
 }

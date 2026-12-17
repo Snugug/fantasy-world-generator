@@ -13,13 +13,13 @@ use crate::gen::city::geom_helpers::{
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::{CityStyleProfile, PlazaShape};
 use crate::gen::city::walls_and_water::build_wall_circuit_ring::{always_unwalled_styles_has, WallsAndWaterResult};
-use fmg_js::{math, JsMap};
 use std::f64::consts::PI;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WardPartitionResult {
     pub wards: Vec<CityWardPolygon>,
-    pub ward_rings_by_id: JsMap<String, Vec<Pt>>,
+    /// Each ward's ring in metres, parallel to `wards`.
+    pub ward_rings: Vec<Vec<Pt>>,
     pub ground_areas: Vec<CityGroundArea>,
     pub plaza_center: Pt,
     pub plaza_radius_m: f64,
@@ -32,7 +32,7 @@ pub fn clip_polygon_by_bisector(poly: &[Pt], seed_a: Pt, seed_b: Pt) -> Vec<Pt> 
     let my = (seed_a[1] + seed_b[1]) * 0.5;
     let nx = seed_b[0] - seed_a[0];
     let ny = seed_b[1] - seed_a[1];
-    if math::hypot2(nx, ny) < 1e-4 {
+    if crate::math::len2(nx, ny) < 1e-4 {
         return poly.to_vec();
     }
 
@@ -97,7 +97,7 @@ pub fn choose_ward_seed(
     let r_norm = if is_outer_sprawl && is_walled {
         0.94
     } else {
-        fmg_js::max(0.12, fmg_js::min(0.76, 0.45 - center_bias * 0.3))
+        f64::max(0.12, f64::min(0.76, 0.45 - center_bias * 0.3))
     };
     let r = ctx.base_radius_m * r_norm;
 
@@ -115,14 +115,14 @@ pub fn choose_ward_seed(
         angle = ctx.land_bearings[idx % ctx.land_bearings.len()] + rng.range(-0.25, 0.25);
     }
 
-    let mut sx = ctx.center[0] + math::cos(angle) * r;
-    let mut sy = ctx.center[1] + math::sin(angle) * r;
+    let mut sx = ctx.center[0] + f64::cos(angle) * r;
+    let mut sy = ctx.center[1] + f64::sin(angle) * r;
     if ctx.is_in_water(sx, sy, 0.0) {
         if is_outer_sprawl && is_walled {
             // Search dry extramural bearings strictly outside the wall radius first.
             for &da in &[0.35, -0.35, 0.75, -0.75, 1.25, -1.25, 1.85, -1.85, 2.5, -2.5, PI] {
-                let tx = ctx.center[0] + math::cos(angle + da) * r;
-                let ty = ctx.center[1] + math::sin(angle + da) * r;
+                let tx = ctx.center[0] + f64::cos(angle + da) * r;
+                let ty = ctx.center[1] + f64::sin(angle + da) * r;
                 if ctx.is_dry(tx, ty, 10.0) && ctx.is_on_allowed_bank(tx, ty) {
                     sx = tx;
                     sy = ty;
@@ -166,26 +166,26 @@ pub fn enforce_outer_sprawl_outside_walls(
         for i in 0..n_pts {
             let wx = dequantize_city_meters(wall.coords[i * 2] as f64);
             let wy = dequantize_city_meters(wall.coords[i * 2 + 1] as f64);
-            outer_wall_r = outer_wall_r.max(math::hypot2(wx - cx, wy - cy));
+            outer_wall_r = outer_wall_r.max(crate::math::len2(wx - cx, wy - cy));
         }
     }
     if outer_wall_r <= 0.0 {
         return;
     }
-    for w in &mut ward_part.wards {
+    for (w, ward_ring) in ward_part.wards.iter_mut().zip(&mut ward_part.ward_rings) {
         if w.name != "Outer Sprawl" {
             continue;
         }
-        let d = math::hypot2(w.centroid[0] - cx, w.centroid[1] - cy);
+        let d = crate::math::len2(w.centroid[0] - cx, w.centroid[1] - cy);
         if d > outer_wall_r + 12.0 {
             continue;
         }
         let base_ang = if d > 2.0 {
-            math::atan2(w.centroid[1] - cy, w.centroid[0] - cx)
+            f64::atan2(w.centroid[1] - cy, w.centroid[0] - cx)
         } else {
             ctx.primary_axis_rad + PI
         };
-        let target_r = outer_wall_r + fmg_js::max(55.0, ctx.base_radius_m * 0.14);
+        let target_r = outer_wall_r + f64::max(55.0, ctx.base_radius_m * 0.14);
         let mut relocated = None;
         for &da in &[0.0_f64, 0.32, -0.32, 0.68, -0.68, 1.15, -1.15, 1.70, -1.70, 2.30, -2.30, PI] {
             let a = base_ang + da;
@@ -197,11 +197,11 @@ pub fn enforce_outer_sprawl_outside_walls(
             }
         }
         if let Some(new_c) = relocated {
-            let patch_r = fmg_js::max(45.0, ctx.base_radius_m * 0.16);
+            let patch_r = f64::max(45.0, ctx.base_radius_m * 0.16);
             let poly = regular_poly(10.0, patch_r, base_ang, new_c[0], new_c[1]);
             w.centroid = new_c;
             w.ring = encode_meter_ring(&poly);
-            ward_part.ward_rings_by_id.insert(w.ward_id.clone(), poly);
+            *ward_ring = poly;
         } else {
             w.name = "Lower Ward".to_string();
         }
@@ -221,7 +221,7 @@ pub fn build_plaza_ring(ctx: &CitySiteContext, profile: &CityStyleProfile, cente
         SettlementScaleBand::Town => 0.13,
         _ => 0.16,
     };
-    let r = fmg_js::max(16.0, fmg_js::min(84.0, ctx.base_radius_m * scale_factor));
+    let r = f64::max(16.0, f64::min(84.0, ctx.base_radius_m * scale_factor));
     let ang = ctx.primary_axis_rad;
     let raw: Vec<Pt> = match profile.plaza_shape {
         PlazaShape::Square => rect_poly(r * 1.85, r * 1.85, ang, center[0], center[1]),

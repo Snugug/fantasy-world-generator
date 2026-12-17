@@ -6,7 +6,6 @@
 use super::build_regime_plates_args::BuildRegimePlatesArgs;
 use super::build_warp_grid::{generate_plate_name, ContinentTier, Hotspot, InternalPlate, PlateSeed, RiftAxis};
 use crate::core::TectonicCrustKind;
-use fmg_js::math::{cos, sin};
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
 
@@ -45,15 +44,6 @@ pub fn regime_plates_add_plate(args: &mut BuildRegimePlatesArgs<'_>) -> RegimePl
     }
 }
 
-/// `tier` default of `addPlate`: `crustKind === 'continental' ? 'secondary' : 'none'`.
-pub fn default_tier(crust_kind: TectonicCrustKind) -> ContinentTier {
-    if crust_kind == TectonicCrustKind::Continental {
-        ContinentTier::Secondary
-    } else {
-        ContinentTier::None
-    }
-}
-
 impl RegimePlatesAddPlate {
     /// `addPlate(cx, cy, crustKind, vx, vy, weight = 1.0, subSeedSpread = 0.22, tier, hemisphere = 0)`;
     /// returns the new plate's index in `plates`.
@@ -75,8 +65,8 @@ impl RegimePlatesAddPlate {
         let rng = &mut *args.rng;
         let id = self.plates.len() as u32 + 1;
         let strike = rng.range(0.0, PI);
-        let cos_s = cos(strike);
-        let sin_s = sin(strike);
+        let cos_s = f64::cos(strike);
+        let sin_s = f64::sin(strike);
         let mut seeds: Vec<PlateSeed> = vec![PlateSeed { x: cx, y: cy, weight }];
         let half_span = rng.range(sub_seed_spread * 0.55, sub_seed_spread);
         seeds.push(PlateSeed {
@@ -94,8 +84,8 @@ impl RegimePlatesAddPlate {
             let perp = strike + sign * rng.range(1.1, 2.0);
             let rad = rng.range(sub_seed_spread * 0.35, sub_seed_spread * 0.7);
             seeds.push(PlateSeed {
-                x: cx + cos(perp) * rad * r * 0.6,
-                y: cy + sin(perp) * rad,
+                x: cx + f64::cos(perp) * rad * r * 0.6,
+                y: cy + f64::sin(perp) * rad,
                 weight: weight * rng.range(0.86, 1.04),
             });
         }

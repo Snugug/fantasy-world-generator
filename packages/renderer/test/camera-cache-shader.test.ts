@@ -232,7 +232,7 @@ describe('tile cache', () => {
     cache.set({ z: 4, x: 8, y: 5 }, { id: 'old' });
     expect(cache.hasFresh({ z: 4, x: 8, y: 5 })).toBe(true);
 
-    cache.markAllStale();
+    expect(cache.markRegionStale({ minLon: -180, minLat: -85, maxLon: 180, maxLat: 85 })).toEqual([{ z: 4, x: 8, y: 5 }]);
     expect(cache.has({ z: 4, x: 8, y: 5 })).toBe(true);
     expect(cache.hasFresh({ z: 4, x: 8, y: 5 })).toBe(false);
     expect(cache.resolveCoverage({ z: 4, x: 8, y: 5 })[0]?.entry.id).toBe('old');

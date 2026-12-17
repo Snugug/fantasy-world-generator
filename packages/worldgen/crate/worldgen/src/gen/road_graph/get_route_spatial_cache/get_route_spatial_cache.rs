@@ -7,7 +7,7 @@
 
 use super::find_terrain_deflected_land_crossing::{is_dry_land_cell, is_ocean_cell, RouteSpatialCache};
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -95,7 +95,7 @@ fn build(state: &WorldState, stamp_values: [f64; 7]) -> RouteSpatialCache {
             let mut dry_sum = 0.0f64;
             let mut dry_cnt = 0u32;
             let mut min_dry_nb_elev = f64::INFINITY;
-            let mut max_dry_nb_elev = fmg_js::max(0.0, elev);
+            let mut max_dry_nb_elev = f64::max(0.0, elev);
             for i in s..e {
                 let nb = nb_ids[i] as usize;
                 if cells.waterbody_id[nb] == 0 {
@@ -116,7 +116,7 @@ fn build(state: &WorldState, stamp_values: [f64; 7]) -> RouteSpatialCache {
                     }
                 }
             }
-            cell_visual_elev[c] = fmg_js::max(elev, elev * 0.82 + max_dry_nb_elev * 0.18) as f32;
+            cell_visual_elev[c] = f64::max(elev, elev * 0.82 + max_dry_nb_elev * 0.18) as f32;
             if elev >= 500.0 {
                 let mean_nb_elev = if dry_cnt > 0 { dry_sum / dry_cnt as f64 } else { 0.0 };
                 let max_drop = elev - if min_dry_nb_elev.is_finite() { min_dry_nb_elev } else { 0.0 };
@@ -157,7 +157,7 @@ fn build(state: &WorldState, stamp_values: [f64; 7]) -> RouteSpatialCache {
             if !is_dry_land_cell(state, nb) {
                 continue;
             }
-            let base_e = fmg_js::max(vis_c, cell_visual_elev[nb] as f64);
+            let base_e = f64::max(vis_c, cell_visual_elev[nb] as f64);
             let mut max_flank = base_e;
             let mut min_flank = base_e;
             let s_nb = offs[nb] as usize;
@@ -171,7 +171,7 @@ fn build(state: &WorldState, stamp_values: [f64; 7]) -> RouteSpatialCache {
                 if !common {
                     continue;
                 }
-                let w_elev = fmg_js::max(0.0, cells.elevation_meters[w] as f64);
+                let w_elev = f64::max(0.0, cells.elevation_meters[w] as f64);
                 if w_elev > max_flank {
                     max_flank = w_elev;
                 }
@@ -179,7 +179,7 @@ fn build(state: &WorldState, stamp_values: [f64; 7]) -> RouteSpatialCache {
                     min_flank = w_elev;
                 }
             }
-            half_edge_eff_elev[i] = fmg_js::max(base_e, base_e * 0.65 + max_flank * 0.25 + min_flank * 0.1) as f32;
+            half_edge_eff_elev[i] = f64::max(base_e, base_e * 0.65 + max_flank * 0.25 + min_flank * 0.1) as f32;
         }
     }
 

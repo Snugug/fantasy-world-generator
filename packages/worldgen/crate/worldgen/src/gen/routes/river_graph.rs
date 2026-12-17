@@ -11,7 +11,7 @@ use super::resolve_settlement_harbor::resolve_settlement_harbor;
 use super::river_graph_snap::{find_mouth_port_along_reach, snap_settlements_to_rivers, MIN_NAVIGABLE_RIVER_WIDTH_M};
 use super::river_mouth_link::{append_mouth_to_harbor_connector, append_river_span_thalweg};
 use crate::core::{river_vertex_width_meters, RouteMedium, RouteTraffic, Settlement, WorldState};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use fmg_js::jsb::{Float32Array, Uint32Array};
 use rustc_hash::FxHashMap;
 

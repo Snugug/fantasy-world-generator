@@ -3,9 +3,8 @@
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldState, MANUFACTURED_TRADE_GOODS};
 use crate::gen::road_economy::{prosperity_from_income, GoodLookup};
 use crate::gen::routes::polyline_length_meters;
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 pub const CAPITAL_PROSPERITY_BONUS: f64 = 0.25;
 pub const SETTLEMENT_PROSPERITY_MIN: f64 = 0.18;
@@ -42,7 +41,7 @@ struct Acc {
 
 /// Builds the trade context of every settlement from its land, sea and river routes. Keyed by
 /// settlement id, in settlement order (a JS Map).
-pub fn compute_settlement_trade_contexts(state: &WorldState) -> JsMap<u32, SettlementTradeContext> {
+pub fn compute_settlement_trade_contexts(state: &WorldState) -> BTreeMap<u32, SettlementTradeContext> {
     // `polityOf.get(id)` of a missing id is undefined; ids are settlement ids or -1.
     let polity_of: FxHashMap<i64, u32> = state.settlements.iter().map(|s| (s.id as i64, s.polity_id)).collect();
     let mut acc: FxHashMap<i64, Acc> = FxHashMap::default();
@@ -55,7 +54,7 @@ pub fn compute_settlement_trade_contexts(state: &WorldState) -> JsMap<u32, Settl
             continue;
         }
         let len = r.length_meters.unwrap_or_else(|| polyline_length_meters(&r.coordinates, state.meta.planet_radius_meters));
-        let weight = fmg_js::max(0.0, r.traffic.trade) * len;
+        let weight = f64::max(0.0, r.traffic.trade) * len;
         let crosses = is_land
             && polity_of.get(&(r.from_settlement_id as i64)) != polity_of.get(&(r.to_settlement_id as i64));
         for id in [r.from_settlement_id as i64, r.to_settlement_id as i64] {
@@ -74,7 +73,7 @@ pub fn compute_settlement_trade_contexts(state: &WorldState) -> JsMap<u32, Settl
             }
         }
     }
-    let mut out = js_map();
+    let mut out = BTreeMap::new();
     for s in &state.settlements {
         let Some(e) = acc.get(&(s.id as i64)) else {
             out.insert(
@@ -124,7 +123,7 @@ pub fn throughput_per_head(s: &Settlement) -> f64 {
 pub fn settlement_prosperity(s: &Settlement) -> f64 {
     let base = prosperity_from_income(&s.economy.production, s.economy.trade_throughput, s.population);
     let bonus = if s.administrative_tier == AdministrativeTier::Capital { CAPITAL_PROSPERITY_BONUS } else { 0.0 };
-    fmg_js::min(SETTLEMENT_PROSPERITY_MAX, fmg_js::max(SETTLEMENT_PROSPERITY_MIN, base + bonus))
+    f64::min(SETTLEMENT_PROSPERITY_MAX, f64::max(SETTLEMENT_PROSPERITY_MIN, base + bonus))
 }
 
 /// `{ landTrade, seaTrade }`.

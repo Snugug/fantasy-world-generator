@@ -2,208 +2,120 @@
 import { compileCityAdjustedMacroLines, compileCityTileLayers, type MacroTransitSource } from '../city-tile.js';
 import { extrudeVtLines, type LineGpuBuffers } from '../line-buffer.js';
 import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } from '../polygon-buffer.js';
-import { compileRiverLinesTile } from '../river-line-buffer.js';
-import { compileRiverWaterTile } from '../river-water-buffer.js';
-import { layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
+import { capitalMarkerBoxes, layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
 import { compileTilePointSymbolLayers } from './rebuild-monotonic-point-indexes.js';
-import { buildTerrainFieldTile } from '../terrain-tile.js';
 import {
   type CompiledTilePayload,
   LINE_SOURCES,
   MACRO_TRANSIT_SOURCES,
   POLYGON_SOURCES,
 } from './collect-world-atlas-charset.js';
-import {
-  getStaticVectorTileAccelerator,
-  getTileBundleAccelerator,
-  STATIC_LINE_LAYERS,
-} from './static-vector-accel.js';
+import { compileTileBundle, type StaticLineLayerName, type TileBundleBuffers } from './tile-bundle-accel.js';
 import type { TilePipeline } from './tile-pipeline.js';
 import type { TileCoord } from '@fantasy-maps/core';
 
-/** `TilePipeline.getTile`. */
-export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { payload: CompiledTilePayload; transferables: ArrayBuffer[] } {
-  const bundleAccel = getTileBundleAccelerator();
-  const bundle = bundleAccel ? bundleAccel(self.state, coord) : null;
-  const terrainField = bundle ? bundle.terrainField : buildTerrainFieldTile(self.state, coord);
-  const polygons: Record<string, PolygonGpuBuffers> = {};
-  const lines: Record<string, LineGpuBuffers> = {};
-  const symbols: Record<string, SymbolGpuBuffers> = {};
-  const transferables: ArrayBuffer[] = [terrainField.buffer as ArrayBuffer];
-  const seenBuffers = new Set<ArrayBuffer>(transferables);
+type GpuBuffers = { vertices: Float32Array; indices: Uint32Array };
+type VtIndex = { getTile(z: number, x: number, y: number): { features: unknown[] } | null } | null | undefined;
 
-  const pushBuf = (buf: { vertices: Float32Array; indices: Uint32Array }) => {
-    const vb = buf.vertices.buffer as ArrayBuffer;
-    const ib = buf.indices.buffer as ArrayBuffer;
-    if (buf.vertices.byteLength > 0 && !seenBuffers.has(vb)) {
-      seenBuffers.add(vb);
-      transferables.push(vb);
-    }
-    if (buf.indices.byteLength > 0 && !seenBuffers.has(ib)) {
-      seenBuffers.add(ib);
-      transferables.push(ib);
-    }
-  };
+/** The layers of one tile as they are gathered, and the buffers to transfer (each once). */
+interface TileParts {
+  polygons: Record<string, PolygonGpuBuffers>;
+  lines: Record<string, LineGpuBuffers>;
+  symbols: Record<string, SymbolGpuBuffers>;
+  transferables: ArrayBuffer[];
+  seen: Set<ArrayBuffer>;
+}
 
-  const staticAccel = bundle ? null : getStaticVectorTileAccelerator();
-  const staticBuffers = bundle ? bundle.staticVectors : staticAccel ? staticAccel(self.state, coord) : null;
+const STATIC_LINE_SOURCES = new Set<string>(['coastlines', 'borders', 'map-frame']);
 
-  if (staticBuffers) {
-    for (const src of POLYGON_SOURCES) {
-      const buf = staticBuffers.polygons[src];
-      polygons[src] = buf;
-      pushBuf(buf);
-    }
-  } else {
-    for (const src of POLYGON_SOURCES) {
-      const vtTile = self.vtIndexes.get(src)?.getTile(coord.z, coord.x, coord.y);
-      const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
-      polygons[src] = buf;
-      pushBuf(buf);
+function transfer(parts: TileParts, buf: GpuBuffers): void {
+  for (const view of [buf.vertices, buf.indices]) {
+    const b = view.buffer as ArrayBuffer;
+    if (view.byteLength > 0 && !parts.seen.has(b)) {
+      parts.seen.add(b);
+      parts.transferables.push(b);
     }
   }
+}
 
-  const { riverWater, riverBars } = bundle
-    ? { riverWater: bundle.riverWater, riverBars: bundle.riverBars }
-    : compileRiverWaterTile(self.state, coord);
-  polygons['river-water'] = riverWater;
-  pushBuf(riverWater);
-  polygons['river-bars'] = riverBars;
-  pushBuf(riverBars);
+function put<K extends 'polygons' | 'lines' | 'symbols'>(parts: TileParts, kind: K, name: string, buf: TileParts[K][string]): void {
+  parts[kind][name] = buf;
+  transfer(parts, buf);
+}
 
-  if (self.religionsVtIndex) {
-    const vtTile = self.religionsVtIndex.getTile(coord.z, coord.x, coord.y);
-    const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
-    polygons['religions'] = buf;
-    pushBuf(buf);
+function putPatch(parts: TileParts, patch: Pick<TileParts, 'polygons' | 'lines' | 'symbols'>): void {
+  for (const [k, buf] of Object.entries(patch.polygons)) put(parts, 'polygons', k, buf);
+  for (const [k, buf] of Object.entries(patch.lines)) put(parts, 'lines', k, buf);
+  for (const [k, buf] of Object.entries(patch.symbols)) put(parts, 'symbols', k, buf);
+}
+
+function vtFeatures(index: VtIndex, coord: TileCoord): VtLikeFeature[] {
+  return (index?.getTile(coord.z, coord.x, coord.y)?.features ?? []) as unknown as VtLikeFeature[];
+}
+
+/** Static polygons, river water and bars from the bundle, then the GeoJSON polygon overlays. */
+function addPolygons(self: TilePipeline, coord: TileCoord, bundle: TileBundleBuffers, parts: TileParts): void {
+  for (const src of POLYGON_SOURCES) put(parts, 'polygons', src, bundle.staticVectors.polygons[src]);
+  put(parts, 'polygons', 'river-water', bundle.riverWater);
+  put(parts, 'polygons', 'river-bars', bundle.riverBars);
+  const overlays: Array<[string, VtIndex]> = [
+    ['religions', self.religionsVtIndex],
+    ['languages', self.languagesVtIndex],
+    ['cultures', self.culturesVtIndex],
+  ];
+  for (const [name, index] of overlays) {
+    if (index) put(parts, 'polygons', name, triangulateVtPolygons(vtFeatures(index, coord)));
   }
-
-  if (self.languagesVtIndex) {
-    const vtTile = self.languagesVtIndex.getTile(coord.z, coord.x, coord.y);
-    const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
-    polygons['languages'] = buf;
-    pushBuf(buf);
+  if (self.provincesVt) putPatch(parts, self.compileProvincesTile(coord));
+  if (self.municipalitiesVt) putPatch(parts, self.compileMunicipalitiesTile(coord));
+  const lateOverlays: Array<[string, VtIndex]> = [
+    ['seismic-zones', self.seismicZonesVtIndex],
+    ['land-use', self.landUseVtIndex],
+  ];
+  for (const [name, index] of lateOverlays) {
+    if (index) put(parts, 'polygons', name, triangulateVtPolygons(vtFeatures(index, coord)));
   }
+}
 
-  if (self.culturesVtIndex) {
-    const vtTile = self.culturesVtIndex.getTile(coord.z, coord.x, coord.y);
-    const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
-    polygons['cultures'] = buf;
-    pushBuf(buf);
-  }
+function macroLineFeatures(self: TilePipeline, coord: TileCoord, src: string): VtLikeFeature[] | null {
+  if (coord.z < 7 || !MACRO_TRANSIT_SOURCES.has(src)) return null;
+  const indexed = self.getMacroTransitIndex(src as MacroTransitSource);
+  if (!indexed) return null;
+  return compileCityAdjustedMacroLines(
+    src as MacroTransitSource,
+    indexed,
+    coord,
+    self.state,
+    self.settlementBboxIndex,
+    self.resolveSettlementGeometry,
+  );
+}
 
-  if (self.provincesVt) {
-    const provPatch = self.compileProvincesTile(coord);
-    for (const [k, buf] of Object.entries(provPatch.polygons)) {
-      polygons[k] = buf;
-      pushBuf(buf);
-    }
-    for (const [k, buf] of Object.entries(provPatch.lines)) {
-      lines[k] = buf;
-      pushBuf(buf);
-    }
-    for (const [k, buf] of Object.entries(provPatch.symbols)) {
-      symbols[k] = buf;
-      pushBuf(buf);
-    }
-  }
-
-  if (self.municipalitiesVt) {
-    const muniPatch = self.compileMunicipalitiesTile(coord);
-    for (const [k, buf] of Object.entries(muniPatch.polygons)) {
-      polygons[k] = buf;
-      pushBuf(buf);
-    }
-    for (const [k, buf] of Object.entries(muniPatch.lines)) {
-      lines[k] = buf;
-      pushBuf(buf);
-    }
-    for (const [k, buf] of Object.entries(muniPatch.symbols)) {
-      symbols[k] = buf;
-      pushBuf(buf);
-    }
-  }
-
-  if (self.seismicZonesVtIndex) {
-    const vtTile = self.seismicZonesVtIndex.getTile(coord.z, coord.x, coord.y);
-    const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
-    polygons['seismic-zones'] = buf;
-    pushBuf(buf);
-  }
-
-  if (self.landUseVtIndex) {
-    const vtTile = self.landUseVtIndex.getTile(coord.z, coord.x, coord.y);
-    const buf = triangulateVtPolygons((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
-    polygons['land-use'] = buf;
-    pushBuf(buf);
-  }
-
+/** Rivers and static lines from the bundle, the other line sources from geojson-vt. */
+function addLines(self: TilePipeline, coord: TileCoord, bundle: TileBundleBuffers, parts: TileParts): void {
   for (const src of LINE_SOURCES) {
     if (src === 'rivers') {
-      const buf = bundle ? bundle.riverLines : compileRiverLinesTile(self.state, coord);
-      lines[src] = buf;
-      pushBuf(buf);
-      continue;
+      put(parts, 'lines', src, bundle.riverLines);
+    } else if (STATIC_LINE_SOURCES.has(src)) {
+      put(parts, 'lines', src, bundle.staticVectors.lines[src as StaticLineLayerName]);
+    } else {
+      const features = macroLineFeatures(self, coord, src) ?? vtFeatures(self.vtIndexes.get(src), coord);
+      put(parts, 'lines', src, extrudeVtLines(features));
     }
-    if (staticBuffers && STATIC_LINE_LAYERS.has(src)) {
-      const buf = staticBuffers.lines[src as 'coastlines' | 'borders' | 'map-frame'];
-      lines[src] = buf;
-      pushBuf(buf);
-      continue;
-    }
-    let adjusted: VtLikeFeature[] | null = null;
-    if (coord.z >= 7 && MACRO_TRANSIT_SOURCES.has(src)) {
-      const indexed = self.getMacroTransitIndex(src as MacroTransitSource);
-      if (indexed) {
-        adjusted = compileCityAdjustedMacroLines(
-          src as MacroTransitSource,
-          indexed,
-          coord,
-          self.state,
-          self.settlementBboxIndex,
-          self.resolveSettlementGeometry,
-        );
-      }
-    }
-    const features =
-      adjusted ??
-      ((self.vtIndexes.get(src)?.getTile(coord.z, coord.x, coord.y)?.features ??
-        []) as unknown as VtLikeFeature[]);
-    const buf = extrudeVtLines(features);
-    lines[src] = buf;
-    pushBuf(buf);
   }
+  if (self.faultLinesVtIndex) put(parts, 'lines', 'fault-lines', extrudeVtLines(vtFeatures(self.faultLinesVtIndex, coord)));
+  if (self.cellsVtIndex) put(parts, 'lines', 'cells', extrudeVtLines(vtFeatures(self.cellsVtIndex, coord)));
+}
 
-  if (self.faultLinesVtIndex) {
-    const vtTile = self.faultLinesVtIndex.getTile(coord.z, coord.x, coord.y);
-    const buf = extrudeVtLines((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
-    lines['fault-lines'] = buf;
-    pushBuf(buf);
-  }
-
-  if (self.cellsVtIndex) {
-    const vtTile = self.cellsVtIndex.getTile(coord.z, coord.x, coord.y);
-    const buf = extrudeVtLines((vtTile?.features ?? []) as unknown as VtLikeFeature[]);
-    lines['cells'] = buf;
-    pushBuf(buf);
-  }
-
-  // Realm/province/municipality titles float independently in their own collision tree;
-  // all point icons + names share one cross-layer collision tree in strict visual priority order.
-  const countryBuf = layoutTileSymbols(
-    self.getSourceFeatures(null, 'country-labels', coord),
-    self.glyphAtlas,
-    coord.z,
-  );
-  symbols['country-labels'] = countryBuf;
-  pushBuf(countryBuf);
-
-  const pointBuffers = compileTilePointSymbolLayers(self, coord);
-  for (const [name, buf] of Object.entries(pointBuffers)) {
-    symbols[name] = buf;
-    pushBuf(buf);
-  }
-
+/**
+ * Country titles float in their own collision tree, moved off any capital star they would cover;
+ * point icons and names share one in visual priority order.
+ */
+function addSymbolsAndCity(self: TilePipeline, coord: TileCoord, parts: TileParts): void {
+  const countryFeatures = self.getSourceFeatures(null, 'country-labels', coord);
+  const capitals = capitalMarkerBoxes(self.getSourceFeatures(null, 'city-labels', coord), coord.z);
+  put(parts, 'symbols', 'country-labels', layoutTileSymbols(countryFeatures, self.glyphAtlas, coord.z, undefined, capitals));
+  for (const [name, buf] of Object.entries(compileTilePointSymbolLayers(self, coord))) put(parts, 'symbols', name, buf);
   const city = compileCityTileLayers(
     self.state,
     coord,
@@ -213,21 +125,26 @@ export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { pay
     self.ruralSiteBboxIndex,
     self.resolveRuralSiteGeometry,
   );
-  for (const [k, buf] of Object.entries(city.polygons)) {
-    polygons[k] = buf;
-    pushBuf(buf);
-  }
-  for (const [k, buf] of Object.entries(city.lines)) {
-    lines[k] = buf;
-    pushBuf(buf);
-  }
-  for (const [k, buf] of Object.entries(city.symbols)) {
-    symbols[k] = buf;
-    pushBuf(buf);
-  }
+  putPatch(parts, city);
+}
 
+/** `TilePipeline.getTile`. */
+export function tilePipelineGetTile(self: TilePipeline, coord: TileCoord): { payload: CompiledTilePayload; transferables: ArrayBuffer[] } {
+  const bundle = compileTileBundle(self.state, coord);
+  const terrainBuffer = bundle.terrainField.buffer as ArrayBuffer;
+  const parts: TileParts = {
+    polygons: {},
+    lines: {},
+    symbols: {},
+    transferables: [terrainBuffer],
+    seen: new Set([terrainBuffer]),
+  };
+  addPolygons(self, coord, bundle, parts);
+  addLines(self, coord, bundle, parts);
+  addSymbolsAndCity(self, coord, parts);
+  const { polygons, lines, symbols } = parts;
   return {
-    payload: { coord, terrainField, polygons, lines, symbols },
-    transferables,
+    payload: { coord, terrainField: bundle.terrainField, polygons, lines, symbols },
+    transferables: parts.transferables,
   };
 }

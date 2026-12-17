@@ -3,8 +3,9 @@
 
 use super::river_bridge_probes::{
     compute_wet_run_alignment, deflect_around_waterfall, deflect_out_of_water, emit_smooth_dry_approach, push_pt_dedup,
-    snap_perpendicular_crossing, subdivide_near_hydro, trim_crossing_to_banks,
+    snap_perpendicular_crossing, trim_crossing_to_banks,
 };
+use super::hydro_subdivide::subdivide_near_hydro;
 use super::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use super::route_bridge_cleanup::{
     extract_bridge_and_ferry_spans, needs_longitudinal_refinement, smooth_deflected_bank_run,
@@ -12,8 +13,7 @@ use super::route_bridge_cleanup::{
 };
 use super::terminal_wet_bridge::emit_terminal_wet_run;
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::spline::Point2D;
 use fmg_js::jsb::Float32Array;
@@ -80,7 +80,7 @@ fn deflect_and_snap_pass(
         let mid_hit = wet_hits[mid_idx].unwrap();
         let entry_to_exit_m = haversine_meters(entry_dry[0], entry_dry[1], exit_dry[0], exit_dry[1], r);
 
-        let cos_lat = det_cos(mid_hit.axis_pt[1] * DEG_TO_RAD).max(0.15);
+        let cos_lat = f64::cos(mid_hit.axis_pt[1] * DEG_TO_RAD).max(0.15);
         let m_lon = m_per_deg * cos_lat;
         let nx = -mid_hit.tangent[1];
         let ny = mid_hit.tangent[0];
@@ -197,7 +197,7 @@ fn deflect_and_snap_pass(
         ) {
             let bdx = (b1[0] - b0[0]) * m_lon;
             let bdy = (b1[1] - b0[1]) * m_per_deg;
-            let bl = bdx.hypot(bdy).max(1e-6);
+            let bl = crate::math::len2(bdx, bdy).max(1e-6);
             let out_in = [-bdx / bl, -bdy / bl];
             let out_out = [bdx / bl, bdy / bl];
             emit_smooth_dry_approach(state, idx, &mut clean, entry_dry, b0, true, out_in, max_w, min_bridge_w, r, m_per_deg, true);

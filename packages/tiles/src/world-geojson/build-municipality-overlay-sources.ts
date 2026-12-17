@@ -1,10 +1,10 @@
 // `buildMunicipalityOverlaySources`, `buildVolcanoesGeoJsonSource`, `buildSeismicZonesGeoJsonSource`, `buildFaultLinesGeoJsonSource`, `buildLandUseGeoJsonSource`.
-import { computeRegionLabelAnchors } from './build-province-overlay-sources.js';
 import type { SubdivisionOverlaySources } from './build-share-overlay-geo-json-source.js';
 import { buildVoronoiTopology } from './build-voronoi-topology.js';
 import { extractSmoothedRegionGraph } from './extract-smoothed-region-graph.js';
 import { flatCoordsToLine, type Point2D, type VoronoiTopology } from './group-rings-into-polygons.js';
 import { getLakeFillOwner } from './lake-fill-owner.js';
+import { anchoredRegionLabels, municipalityLabelAnchors } from './label-anchor-accel.js';
 import { deriveSeed, type WorldState } from '@fantasy-maps/core';
 
 /**
@@ -27,8 +27,7 @@ export function buildMunicipalityOverlaySources(
     };
   }
 
-  const muniById = new Map<number, (typeof municipalities)[number]>();
-  for (const m of municipalities) muniById.set(m.id, m);
+  const muniById = new Map(municipalities.map((m) => [m.id, m]));
 
   const topo = prebuiltTopo ?? buildVoronoiTopology(state);
   const fillOwner = getLakeFillOwner(state);
@@ -77,32 +76,7 @@ export function buildMunicipalityOverlaySources(
     });
   }
 
-  const avoidByMuni = new Map<number, Array<[number, number]>>();
-  for (const m of municipalities) avoidByMuni.set(m.id, []);
-  for (const s of state.settlements) {
-    const muniId = s.municipalityId ?? muniArr[s.cellId] ?? 0;
-    if (muniId > 0) {
-      avoidByMuni.get(muniId)?.push([s.lon, s.lat]);
-    }
-  }
-
-  const anchors = computeRegionLabelAnchors(state, muniArr, avoidByMuni);
-  const labelFeatures: GeoJSON.Feature[] = [];
-  for (const m of municipalities) {
-    const coords = anchors.get(m.id);
-    if (!coords) continue;
-    labelFeatures.push({
-      type: 'Feature',
-      id: 400_000 + m.id,
-      properties: {
-        name: m.name,
-        category: 7,
-        priority: 15,
-        minZoom: 6,
-      },
-      geometry: { type: 'Point', coordinates: coords },
-    });
-  }
+  const labelFeatures = anchoredRegionLabels(municipalities, municipalityLabelAnchors(state), 400_000, { category: 7, priority: 15, minZoom: 6 });
 
   return {
     polygons: { type: 'FeatureCollection', features: polygonFeatures },

@@ -1,24 +1,15 @@
 //! Port of packages/generator/src/rural-economy/remap-rural-sites.ts.
 
 use crate::core::{RouteKey, WorldState};
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::{det_atan2, det_cos, det_sin};
+use crate::core::geo::haversine_meters;
 
-/// Remaps `state.ruralSites` lon/lat, `orientationRad`, and `state.ruralRoutes` during world
-/// rescale/rotation.
-pub fn remap_rural_sites(state: &mut WorldState, remap_point: &impl Fn(f64, f64) -> [f64; 2], quarter_turns_cw: u8) {
+/// Remaps `state.ruralSites` lon/lat and `state.ruralRoutes` during a world rescale.
+pub fn remap_rural_sites(state: &mut WorldState, remap_point: &impl Fn(f64, f64) -> [f64; 2]) {
     if let Some(sites) = state.rural_sites.as_mut() {
-        if !sites.is_empty() {
-            let rot_delta = -(quarter_turns_cw as f64) * (std::f64::consts::PI * 0.5);
-            for site in sites.iter_mut() {
-                let [lon, lat] = remap_point(site.lon, site.lat);
-                site.lon = lon;
-                site.lat = lat;
-                if quarter_turns_cw != 0 {
-                    site.orientation_rad =
-                        det_atan2(det_sin(site.orientation_rad + rot_delta), det_cos(site.orientation_rad + rot_delta));
-                }
-            }
+        for site in sites.iter_mut() {
+            let [lon, lat] = remap_point(site.lon, site.lat);
+            site.lon = lon;
+            site.lat = lat;
         }
     }
     let r_radius = state.meta.planet_radius_meters;

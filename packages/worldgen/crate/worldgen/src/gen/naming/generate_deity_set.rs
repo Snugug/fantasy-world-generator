@@ -4,7 +4,7 @@ use super::animism_spirit_spheres::{
     AnimismSpiritSphere, SpiritNiche, ANIMISM_SPIRIT_SPHERES, COMMUNION_ASPECTS, DISCIPLINE_MASTER_EPITHETS,
     DISCIPLINE_SPHERES, MYSTERY_COVENANTS, PATRON_ARCHETYPES, VENERATION_ANCESTOR_SPHERES,
 };
-use super::build_markov_model::{
+use super::deity_epithets::{
     lesser_deity_template, DUALISM_PAIRS, MONOTHEISM_EPITHETS, PANTHEISM_EPITHETS, PANTHEON_SPHERES,
     SUPREME_POLYTHEISM_EPITHETS, SUPREME_POLYTHEISM_SPHERES,
 };
@@ -84,13 +84,13 @@ pub fn generate_deity_set(base: &Namebase, form: ReligionForm, rng: &mut Prng, c
                 }
                 1.0
             };
-            fmg_js::sort::sort_by(&mut pool, |a, b_spec| score(b_spec) - score(a));
+            pool.sort_by(|a, b_spec| score(b_spec).total_cmp(&score(a)));
             let supreme_spec = pool[0];
             let name = generate_markov_word(base, rng, Some(&mut used));
             let epithet = *rng.pick(PANTHEISM_EPITHETS);
             let mut out =
                 vec![deity("deity-1".into(), name, SacredFigureKind::Spirit, epithet, supreme_spec.sphere, DeityRank::Supreme)];
-            let lesser_count = fmg_js::min(pool.len() as f64 - 1.0, rng.int(2.0, 3.0));
+            let lesser_count = f64::min(pool.len() as f64 - 1.0, rng.int(2.0, 3.0));
             let mut i = 0usize;
             while (i as f64) < lesser_count {
                 let spec = pool[(i + 1) % pool.len()];

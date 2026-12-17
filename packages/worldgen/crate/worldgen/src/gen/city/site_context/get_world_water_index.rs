@@ -17,7 +17,8 @@ use crate::gen::city::station_layout::StationLayout;
 use crate::gen::terrain_ground::TerrainGround;
 use crate::core::VICTORIAN_RAIL_PARAMS;
 use crate::gen::rail_capacity::{rail_main_line_service_ids, rail_stretch_capacities, RailStretchCapacity};
-use fmg_js::{js_string_enum, JsMap, JsSet};
+use fmg_js::js_string_enum;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,9 +160,9 @@ pub struct CityCaches {
     /// `getWorldWaterIndex(state)` (the TS `worldWaterCache`).
     pub(crate) water_index: OnceCell<CachedWorldWaterIndex>,
     /// `railStretchCapacities(state)` (core's memo by the world's services).
-    rail_stretch_capacities: OnceCell<JsMap<u32, RailStretchCapacity>>,
+    rail_stretch_capacities: OnceCell<FxHashMap<u32, RailStretchCapacity>>,
     /// `railMainLineServiceIds(state)` (core's memo by the world's services).
-    rail_main_line_service_ids: OnceCell<JsSet<u32>>,
+    rail_main_line_service_ids: OnceCell<FxHashSet<u32>>,
 }
 
 impl CityCaches {
@@ -170,12 +171,12 @@ impl CityCaches {
     }
 
     /// `railStretchCapacities(state)` with the default (Victorian) parameters.
-    pub(crate) fn rail_stretch_capacities(&self, state: &WorldState) -> &JsMap<u32, RailStretchCapacity> {
+    pub(crate) fn rail_stretch_capacities(&self, state: &WorldState) -> &FxHashMap<u32, RailStretchCapacity> {
         self.rail_stretch_capacities.get_or_init(|| rail_stretch_capacities(state, &VICTORIAN_RAIL_PARAMS))
     }
 
     /// `railMainLineServiceIds(state)`.
-    pub(crate) fn rail_main_line_service_ids(&self, state: &WorldState) -> &JsSet<u32> {
+    pub(crate) fn rail_main_line_service_ids(&self, state: &WorldState) -> &FxHashSet<u32> {
         self.rail_main_line_service_ids.get_or_init(|| rail_main_line_service_ids(state))
     }
 }
@@ -328,16 +329,8 @@ impl CitySiteContext<'_> {
         !self.is_in_water(x, y, extra_margin_m) && self.is_on_allowed_bank(x, y)
     }
     #[inline]
-    pub fn is_dry_any_bank(&self, x: f64, y: f64, extra_margin_m: f64) -> bool {
-        !self.is_in_water(x, y, extra_margin_m)
-    }
-    #[inline]
     pub fn is_inside_envelope(&self, x: f64, y: f64) -> bool {
         self.queries.is_inside_envelope(x, y)
-    }
-    #[inline]
-    pub fn sample_elevation(&self, x: f64, y: f64) -> f64 {
-        self.queries.sample_elevation(x, y)
     }
 }
 

@@ -4,12 +4,11 @@ use super::build_city_site_context_args::{BestShore, SiteBuild};
 use super::get_world_water_index::HarborWaterfront;
 use crate::core::SettlementTerrainFeature;
 use crate::gen::city::geom_helpers::{ring_bbox, Pt};
-use fmg_js::math;
 
 /// `x || 1` for a length.
 #[inline]
 pub(crate) fn or_one(x: f64) -> f64 {
-    if fmg_js::truthy(x) {
+    if crate::truthy(x) {
         x
     } else {
         1.0
@@ -21,7 +20,7 @@ impl SiteBuild<'_> {
         if self.q.local_river_runs.is_empty() && self.q.local_river_polys.is_empty() {
             return false;
         }
-        let d = math::hypot2(to[0] - from[0], to[1] - from[1]);
+        let d = crate::math::len2(to[0] - from[0], to[1] - from[1]);
         let steps = ((d / 20.0).ceil() as usize).clamp(3, 80);
         for s in 1..steps {
             let t = s as f64 / steps as f64;
@@ -55,7 +54,7 @@ impl SiteBuild<'_> {
                 if l2 < 1e-4 {
                     continue;
                 }
-                let u_closest = fmg_js::max(0.0, fmg_js::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
+                let u_closest = f64::max(0.0, f64::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
                 let near_x = a[0] + u_closest * dx;
                 let near_y = a[1] + u_closest * dy;
                 let near_d_sq = (near_x - cx0) * (near_x - cx0) + (near_y - cy0) * (near_y - cy0);
@@ -76,7 +75,7 @@ impl SiteBuild<'_> {
                 }
                 // Sample along shoreline edge so long coastal segments flanking a river mouth are found cleanly
                 let edge_len = l2.sqrt();
-                let samples = fmg_js::max(2.0, fmg_js::min(20.0, (edge_len / 55.0).ceil()));
+                let samples = f64::max(2.0, f64::min(20.0, (edge_len / 55.0).ceil()));
                 let mut s = 0.0;
                 while s <= samples {
                     let t = s / samples;
@@ -127,7 +126,7 @@ impl SiteBuild<'_> {
                 if is_ocean { &self.q.landmass_rings[ring_idx].ring } else { &self.q.lake_rings[ring_idx].ring };
             let n = ring.len() as isize;
             let at = |idx: isize| -> Pt { ring[(((idx % n) + n) % n) as usize] };
-            let max_arc_r = fmg_js::max(480.0, self.base_radius_m * 0.85);
+            let max_arc_r = f64::max(480.0, self.base_radius_m * 0.85);
             let mut back_pts: Vec<Pt> = Vec::new();
             let mut step: isize = 0;
             while step >= -5 {
@@ -135,7 +134,7 @@ impl SiteBuild<'_> {
                 let p = at(idx);
                 let prev = at((idx - 1 + n) % n);
                 step -= 1;
-                if math::hypot2(p[0] - anchor[0], p[1] - anchor[1]) > max_arc_r {
+                if crate::math::len2(p[0] - anchor[0], p[1] - anchor[1]) > max_arc_r {
                     break;
                 }
                 if has_rivers && self.q.is_in_river(p[0], p[1], 18.0) {
@@ -152,7 +151,7 @@ impl SiteBuild<'_> {
                 let idx = (edge_idx as isize + step + n) % n;
                 let p = at(idx);
                 let next = at((idx + 1) % n);
-                if math::hypot2(p[0] - anchor[0], p[1] - anchor[1]) > max_arc_r {
+                if crate::math::len2(p[0] - anchor[0], p[1] - anchor[1]) > max_arc_r {
                     break;
                 }
                 if has_rivers && self.q.is_in_river(p[0], p[1], 18.0) {
@@ -169,7 +168,7 @@ impl SiteBuild<'_> {
             let edge_b = ring[(edge_idx + 1) % n as usize];
             let edx = edge_b[0] - edge_a[0];
             let edy = edge_b[1] - edge_a[1];
-            let elen = or_one(math::hypot2(edx, edy));
+            let elen = or_one(crate::math::len2(edx, edy));
             let mut nx = -edy / elen;
             let mut ny = edx / elen;
             // Verify normal points from dry land directly into ocean/lake water
@@ -215,19 +214,19 @@ impl SiteBuild<'_> {
                     shore_arc: safe_arc,
                     anchor_point: clean_anchor,
                     water_normal: [nx, ny],
-                    tangent_angle_rad: math::atan2(-nx, ny),
+                    tangent_angle_rad: f64::atan2(-nx, ny),
                 });
             }
 
             // Harbor settlements extend their urban perimeter cleanly out to the oceanfront!
-            let anchor_dist = math::hypot2(anchor[0], anchor[1]);
+            let anchor_dist = crate::math::len2(anchor[0], anchor[1]);
             if self.has_harbor && anchor_dist > 80.0 && !self.q.is_in_ocean_or_lake(0.0, 0.0) {
                 let a_ux = anchor[0] / anchor_dist;
                 let a_uy = anchor[1] / anchor_dist;
-                let target_reach = fmg_js::min(7_000.0, anchor_dist + 140.0);
+                let target_reach = f64::min(7_000.0, anchor_dist + 140.0);
                 for v in self.envelope.iter_mut() {
                     let [vx, vy] = *v;
-                    let vr = or_one(math::hypot2(vx, vy));
+                    let vr = or_one(crate::math::len2(vx, vy));
                     let dot = (vx / vr) * a_ux + (vy / vr) * a_uy;
                     if dot <= 0.28 || vr >= target_reach {
                         continue;
@@ -239,14 +238,14 @@ impl SiteBuild<'_> {
                 let mut s_r = 0.0;
                 let mut m_r = 0.0;
                 for &[x, y] in &self.envelope {
-                    let r = math::hypot2(x, y);
+                    let r = crate::math::len2(x, y);
                     s_r += r;
                     if r > m_r {
                         m_r = r;
                     }
                 }
-                self.base_radius_m = fmg_js::min(7_000.0, fmg_js::max(120.0, s_r / self.envelope.len() as f64));
-                self.max_extent_m = fmg_js::min(7_400.0, fmg_js::max(self.base_radius_m * 1.35, m_r * 1.15));
+                self.base_radius_m = f64::min(7_000.0, f64::max(120.0, s_r / self.envelope.len() as f64));
+                self.max_extent_m = f64::min(7_400.0, f64::max(self.base_radius_m * 1.35, m_r * 1.15));
             }
         } else if (self.has_harbor || settlement.physical_form.terrain_features.contains(&SettlementTerrainFeature::RiverCrossing))
             && has_rivers
@@ -259,7 +258,7 @@ impl SiteBuild<'_> {
         self.q.env_max_x = env_max_x;
         self.q.env_max_y = env_max_y;
         // Extract incoming regional land roads, rail corridors, airship & teleportation bearings
-        self.probe_dist = fmg_js::min(self.base_radius_m * 0.4, 250.0);
+        self.probe_dist = f64::min(self.base_radius_m * 0.4, 250.0);
         self.has_rail_endpoint = false;
     }
 }

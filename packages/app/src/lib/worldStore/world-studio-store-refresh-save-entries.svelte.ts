@@ -94,7 +94,6 @@ export function worldStudioStoreResetViewByKeyboard(self: WorldStudioStore): voi
 export function worldStudioStorePipelineRouting(self: WorldStudioStore) {
   return {
     activeRequestId: self.activePipelineRequestId,
-    incompleteRequestId: self.incompleteRequestId,
     isGenerating: self.isGenerating,
   };
 }

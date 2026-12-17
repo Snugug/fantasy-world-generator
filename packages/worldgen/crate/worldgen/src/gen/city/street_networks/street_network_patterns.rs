@@ -9,7 +9,6 @@ use crate::gen::architectural_styles::StreetNetworkPattern;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::CityStyleProfile;
-use fmg_js::math;
 
 impl StreetNetworkState {
     pub(crate) fn emit_street_pattern(&mut self, ctx: &CitySiteContext, profile: &CityStyleProfile, rng: &mut Prng) {
@@ -45,7 +44,7 @@ impl StreetNetworkState {
                 let a = m.arm_targets[k].unwrap_or(m.nom_angles[k]);
                 self.add_spoke(ctx, a, inner_sq, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
                 self.gate_points.push(GatePoint {
-                    pos: [cx + math::cos(a) * outer_ring_r, cy + math::sin(a) * outer_ring_r],
+                    pos: [cx + f64::cos(a) * outer_ring_r, cy + f64::sin(a) * outer_ring_r],
                     angle_rad: a,
                 });
             }
@@ -59,7 +58,7 @@ impl StreetNetworkState {
             }
             if allow_alley {
                 let step = profile.block_size_m;
-                let n_lines = fmg_js::max(1.0, fmg_js::min(6.0, ((max_sq * 0.9) / step).floor()));
+                let n_lines = f64::max(1.0, f64::min(6.0, ((max_sq * 0.9) / step).floor()));
                 let mut k = -n_lines;
                 while k <= n_lines {
                     if k != 0.0 {
@@ -81,7 +80,7 @@ impl StreetNetworkState {
             for i in 0..hub_count {
                 let a = primary_axis_rad + (i as f64 / hub_count as f64) * PI * 2.0 + rng.range(-0.16, 0.16);
                 let d = base_radius_m * rng.range(0.46, 0.72);
-                let hp: Pt = [cx + math::cos(a) * d, cy + math::sin(a) * d];
+                let hp: Pt = [cx + f64::cos(a) * d, cy + f64::sin(a) * d];
                 hubs.push(hp);
                 self.add_spoke(ctx, a, inner_ring_r, d, T::Causeway, profile.arterial_width_m, 0.0, true);
             }
@@ -95,8 +94,8 @@ impl StreetNetworkState {
                 None => primary_axis_rad,
             };
             let span = base_radius_m * 0.80;
-            let ux = math::cos(shore_angle);
-            let uy = math::sin(shore_angle);
+            let ux = f64::cos(shore_angle);
+            let uy = f64::sin(shore_angle);
             let nx = -uy;
             let ny = ux;
             self.add_arc_ring(ctx, inner_ring_r, 20.0, T::Arterial, profile.arterial_width_m, 0.02);
@@ -107,8 +106,8 @@ impl StreetNetworkState {
                 let mut pts: Vec<Pt> = Vec::with_capacity(9);
                 for si in -4..=4 {
                     let sf = si as f64;
-                    let along = (sf / 4.0) * span * fmg_js::max(0.5, 1.0 - offset.abs() / (base_radius_m * 1.4));
-                    let arc_bend = math::sin((sf / 4.0) * PI) * 14.0;
+                    let along = (sf / 4.0) * span * f64::max(0.5, 1.0 - offset.abs() / (base_radius_m * 1.4));
+                    let arc_bend = f64::sin((sf / 4.0) * PI) * 14.0;
                     pts.push([cx + ux * along + nx * (offset + arc_bend), cy + uy * along + ny * (offset + arc_bend)]);
                 }
                 let (tier, w) = if r == 0.0 { (T::Arterial, profile.arterial_width_m) } else { (T::Secondary, profile.secondary_width_m) };
@@ -141,13 +140,13 @@ impl StreetNetworkState {
             self.add_spoke(ctx, primary_axis_rad, inner_ring_r, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
             self.add_spoke(ctx, primary_axis_rad + PI, inner_ring_r, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
         } else if pattern == P::TerracedContour {
-            let c_cos = math::cos(contour_angle_rad);
-            let c_sin = math::sin(contour_angle_rad);
+            let c_cos = f64::cos(contour_angle_rad);
+            let c_sin = f64::sin(contour_angle_rad);
             let band_cnt: i32 = if is_village { 2 } else if scale_band == SettlementScaleBand::Town { 3 } else { 5 };
             self.add_arc_ring(ctx, inner_ring_r, 20.0, T::Arterial, profile.arterial_width_m, 0.02);
             for b in -band_cnt..=band_cnt {
                 let off = b as f64 * profile.block_size_m * 0.9;
-                let chord = fmg_js::max(0.0, outer_ring_r * outer_ring_r - off * off).sqrt();
+                let chord = f64::max(0.0, outer_ring_r * outer_ring_r - off * off).sqrt();
                 if chord < 32.0 {
                     continue;
                 }
@@ -155,7 +154,7 @@ impl StreetNetworkState {
                 for si in -3..=3 {
                     let t = si as f64 / 3.0;
                     let along = t * chord;
-                    let curve = math::sin(t * PI * 0.8) * 14.0;
+                    let curve = f64::sin(t * PI * 0.8) * 14.0;
                     pts.push([cx + along * c_cos - (off + curve) * c_sin, cy + along * c_sin + (off + curve) * c_cos]);
                 }
                 let (tier, w) = if b == 0 { (T::Arterial, profile.arterial_width_m) } else { (T::Secondary, profile.secondary_width_m) };
@@ -172,7 +171,7 @@ impl StreetNetworkState {
                 self.add_line(
                     ctx,
                     T::Subterranean,
-                    vec![center, [cx + math::cos(ang) * outer_ring_r, cy + math::sin(ang) * outer_ring_r]],
+                    vec![center, [cx + f64::cos(ang) * outer_ring_r, cy + f64::sin(ang) * outer_ring_r]],
                     profile.arterial_width_m * 0.9,
                     false,
                     true,
@@ -182,7 +181,7 @@ impl StreetNetworkState {
             self.add_arc_ring(ctx, base_radius_m * 0.45, 8.0, T::Subterranean, profile.secondary_width_m, 0.0);
         } else if pattern == P::ArborealCanopyWeb {
             let spokes = if is_village { 5.0 } else { 8.0 };
-            let inner_r = fmg_js::min(85.0, base_radius_m * 0.14);
+            let inner_r = f64::min(85.0, base_radius_m * 0.14);
             self.add_arc_ring(ctx, inner_r, 18.0, T::CanopyWalk, profile.secondary_width_m, 0.04);
             if !ctx.road_gate_entries.is_empty()
                 || ctx.transit_hubs.rail_hub_meters.is_some()
@@ -196,10 +195,10 @@ impl StreetNetworkState {
                 self.add_spoke(ctx, a, inner_r, outer_ring_r, T::CanopyWalk, profile.secondary_width_m, 0.10, true);
                 i += 1.0;
             }
-            let max_loops = fmg_js::min(4.0, ring_count + 1.0);
+            let max_loops = f64::min(4.0, ring_count + 1.0);
             let mut r = 1.0;
             while r <= max_loops {
-                let rad = fmg_js::min(outer_ring_r, core_span * (0.28 + (r / (max_loops + 0.2)) * 0.72));
+                let rad = f64::min(outer_ring_r, core_span * (0.28 + (r / (max_loops + 0.2)) * 0.72));
                 self.add_arc_ring(ctx, rad, 22.0, T::CanopyWalk, profile.secondary_width_m * 0.9, 0.05);
                 r += 1.0;
             }
@@ -210,8 +209,8 @@ impl StreetNetworkState {
             for i in 0..peaks {
                 let a = primary_axis_rad + (i as f64 / peaks as f64) * PI * 2.0;
                 let d = base_radius_m * (0.42 + (i % 2) as f64 * 0.26);
-                let start_pt: Pt = [cx + math::cos(a) * inner_ring_r, cy + math::sin(a) * inner_ring_r];
-                let np: Pt = [cx + math::cos(a) * d, cy + math::sin(a) * d];
+                let start_pt: Pt = [cx + f64::cos(a) * inner_ring_r, cy + f64::sin(a) * inner_ring_r];
+                let np: Pt = [cx + f64::cos(a) * d, cy + f64::sin(a) * d];
                 nodes.push(np);
                 self.add_line(ctx, T::Bridge, vec![start_pt, np], profile.secondary_width_m, false, true, false);
             }
@@ -246,7 +245,7 @@ impl StreetNetworkState {
                     let t = si as f64 / 6.0;
                     let a = base_a + t * 0.65;
                     let r = inner_ring_r + (outer_ring_r - inner_ring_r) * t;
-                    pts.push([cx + math::cos(a) * r, cy + math::sin(a) * r]);
+                    pts.push([cx + f64::cos(a) * r, cy + f64::sin(a) * r]);
                 }
                 let (tier, w) =
                     if i % 2 == 0 { (T::Arterial, profile.arterial_width_m) } else { (T::Secondary, profile.secondary_width_m) };

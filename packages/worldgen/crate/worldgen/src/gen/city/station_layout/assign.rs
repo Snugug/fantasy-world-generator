@@ -1,14 +1,11 @@
 //! Port of packages/generator/src/city/station-layout/assign.ts.
 
-use super::assign_station_services_args::AssignStationServices;
-use super::route_train::AssignInput;
+use super::assign_station_services_args::{AssignInput, AssignStationServices};
 use super::station_layout::{
-    diverge_length, diverge_pts, StationDir, StationEnd, StationServicePath, StationServicePathEndBands, StationServicePathRole,
-    StationTrack, StationTrackRole, StationTrackService,
+    StationDir, StationEnd, StationServicePath, StationServicePathEndBands, StationServicePathRole, StationTrackRole, StationTrackService,
 };
 use crate::core::{RailServiceKind, StationCall};
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::{max, min, JsMap};
 
 /// `left(dir)`.
 #[inline]
@@ -31,7 +28,7 @@ fn other(dir: StationDir) -> StationDir {
 }
 
 #[inline]
-fn ab<T: Copy>(v: &super::station_layout::AB<T>, e: StationEnd) -> T {
+pub(super) fn ab<T: Copy>(v: &super::station_layout::AB<T>, e: StationEnd) -> T {
     if e == StationEnd::A {
         v.a
     } else {
@@ -55,6 +52,9 @@ fn join(parts: &[&[[f64; 2]]]) -> Vec<[f64; 2]> {
     }
     out
 }
+
+/// A call's service, kind, whether it stops, and its ends (A first).
+type CallKey = (u32, RailServiceKind, bool, Vec<StationEnd>);
 
 impl<'t> AssignStationServices<'t> {
     /// `ofDir(dir, roles)`.
@@ -113,85 +113,12 @@ impl<'t> AssignStationServices<'t> {
     }
 
     /// `runYFor(dir, e)`.
-    fn run_y_for(&self, dir: StationDir, e: StationEnd) -> f64 {
+    pub(super) fn run_y_for(&self, dir: StationDir, e: StationEnd) -> f64 {
         if ab(&self.inp.double_at, e) {
             (left(dir) * self.d) / 2.0
         } else {
             0.0
         }
-    }
-
-    /// From throat end `e` inwards to the start of lane `li`'s own points there (lays the facing crossover where needed).
-    fn approach(&mut self, e: StationEnd, dir: StationDir, li: usize) -> Vec<[f64; 2]> {
-        let sgn = if e == StationEnd::A { -1.0 } else { 1.0 };
-        let y_run = self.run_y_for(dir, e);
-        let lane_run = ab(&self.inp.lanes[li].run_y, e);
-        let mut out: Vec<[f64; 2]> = vec![[sgn * ab(&self.inp.throat_ends_m, e), y_run]];
-        let delta = lane_run - y_run;
-        if delta.abs() > 0.05 {
-            let c0 = ab(&self.inp.crossover_m, e);
-            let xl = diverge_length(delta, self.n_turn);
-            let xover = diverge_pts(sgn * (c0 + xl), y_run, -sgn, delta, self.n_turn);
-            out.extend_from_slice(&xover);
-            // A train crossing −y out to +y in needs the facing crossover beside the trailing one (a scissors).
-            if y_run < 0.0 && !self.facing_laid.contains(&e) {
-                self.facing_laid.push(e);
-                let pts: Vec<Pt> = xover.iter().map(|&[s, y]| (self.inp.to_world)(s, y)).collect();
-                self.inp.tracks.push(StationTrack { role: StationTrackRole::Crossover, pts, bridges: None, services: None });
-            }
-        }
-        out
-    }
-
-    /// Lane `li`'s points inwards from end `e`, cut at the far platform end when `cut`.
-    fn lane_from(&self, e: StationEnd, li: usize, cut: bool) -> Vec<[f64; 2]> {
-        let mut pts = self.inp.lanes[li].pts.clone();
-        if e != StationEnd::A {
-            pts.reverse();
-        }
-        if !cut {
-            return pts;
-        }
-        let stop_s = if e == StationEnd::A { self.inp.platform_half_m } else { -self.inp.platform_half_m };
-        let past = |s: f64| -> bool {
-            if e == StationEnd::A {
-                s > stop_s
-            } else {
-                s < stop_s
-            }
-        };
-        let mut out: Vec<[f64; 2]> = Vec::new();
-        for &p in &pts {
-            if !past(p[0]) {
-                out.push(p);
-                continue;
-            }
-            if let Some(&q) = out.last() {
-                let den = p[0] - q[0];
-                let t = (stop_s - q[0]) / (if fmg_js::truthy(den) { den } else { 1e-9 });
-                out.push([stop_s, q[1] + (p[1] - q[1]) * t]);
-            }
-            break;
-        }
-        out
-    }
-
-    /// How far a point at s is into end e's blend.
-    fn blend(&self, e: StationEnd, s: f64, li: usize) -> f64 {
-        let sgn = if e == StationEnd::A { -1.0 } else { 1.0 };
-        let along = s * sgn;
-        if along <= 0.0 {
-            return 0.0;
-        }
-        let ln = &self.inp.lanes[li];
-        let first = if e == StationEnd::A { ln.pts.first() } else { ln.pts.last() };
-        let inner = ab(&self.inp.platform_ends_m, e);
-        let toe_at = match first {
-            Some(f) if (f[1] - ln.y).abs() > 0.05 => f[0].abs(),
-            _ => ab(&self.inp.zone_m, e),
-        };
-        let outer = max(inner + 1.0, toe_at);
-        max(0.0, min(1.0, (along - inner) / (outer - inner)))
     }
 
     /// `paths.push(p)` with a fresh identity.
@@ -260,7 +187,7 @@ impl<'t> AssignStationServices<'t> {
                 let o = local[i - 1];
                 let mut cuts: Vec<f64> = breaks.iter().copied().filter(|&b| (b - o[0]) * (b - q[0]) < 0.0).collect();
                 let up = q[0] > o[0];
-                fmg_js::sort::v8_sort_copy(&mut cuts, |x, y2| if up { x - y2 } else { y2 - x });
+                cuts.sort_by(|x, y2| if up { x.total_cmp(y2) } else { y2.total_cmp(x) });
                 for b in cuts {
                     let t = (b - o[0]) / (q[0] - o[0]);
                     dense.push([b, o[1] + (q[1] - o[1]) * t]);
@@ -338,27 +265,18 @@ impl<'t> AssignStationServices<'t> {
             exchange: Vec::new(),
         };
         // A service's calls that use the station alike are its one line here: one track, its trains a day together.
-        let mut merged: JsMap<(u32, RailServiceKind, bool, Vec<StationEnd>), StationCall> = JsMap::default();
+        let mut merged: Vec<(CallKey, StationCall)> = Vec::new();
         for c in st.inp.calls {
             let mut ends = c.ends.clone();
             ends.sort_by_key(|e| *e == StationEnd::B);
             let key = (c.service_id, c.kind, c.stops, ends);
-            match merged.get_mut(&key) {
-                Some(m) => m.trains_per_day += c.trains_per_day,
-                None => {
-                    merged.insert(key, c.clone());
-                }
+            match merged.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, m)) => m.trains_per_day += c.trains_per_day,
+                None => merged.push((key, c.clone())),
             }
         }
-        let mut order: Vec<StationCall> = merged.into_values().collect();
-        fmg_js::sort::sort_by(&mut order, |p, q| {
-            let a = q.trains_per_day - p.trains_per_day;
-            if fmg_js::truthy(a) {
-                a
-            } else {
-                p.service_id as f64 - q.service_id as f64
-            }
-        });
+        let mut order: Vec<StationCall> = merged.into_iter().map(|(_, c)| c).collect();
+        order.sort_by(|p, q| q.trains_per_day.total_cmp(&p.trains_per_day).then(p.service_id.cmp(&q.service_id)));
         let goods_path_weight = st.inp.params.goods_path_weight;
         for call in &order {
             if !(call.trains_per_day > 0.0) || call.ends.is_empty() {

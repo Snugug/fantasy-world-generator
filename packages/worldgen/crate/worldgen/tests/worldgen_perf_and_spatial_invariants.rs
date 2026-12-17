@@ -14,11 +14,8 @@ use fmg_worldgen::gen::hydrology::sweep_intersect::{
 use fmg_worldgen::gen::hydrology::terrain_surface::segment_intersection;
 use fmg_worldgen::gen::hydrology::water_boundary_index::WaterBoundaryIndex;
 use fmg_worldgen::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
-use fmg_worldgen::gen::polities::rendered_dry_land::{is_on_rendered_dry_land, point_in_flat_f32_ring};
-use fmg_worldgen::gen::routes::GenerateRoutesOpts;
-use fmg_worldgen::gen::settlement_ontology::rebuild_transport_networks::{
-    complete_transport_networks, generate_routes_and_economies,
-};
+use fmg_worldgen::gen::polities::rendered_dry_land::is_on_rendered_dry_land;
+use fmg_worldgen::gen::settlement_ontology::generate_routes_and_economies;
 use fmg_worldgen::gen::spline::Point2D;
 use fmg_worldgen::gen::topology::generate_topology::generate_topology;
 use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
@@ -54,13 +51,13 @@ fn brute_force_is_on_rendered_dry_land(state: &WorldState, lon: f64, lat: f64) -
     for river in &state.rivers {
         let Some(ref polys) = river.water_polygons else { continue };
         for poly in polys {
-            if point_in_flat_f32_ring(lon, lat, &poly.outer_ring) {
+            if point_in_flat_ring(lon, lat, &poly.outer_ring) {
                 let on_habitable = poly.islands.iter().enumerate().any(|(idx, isl)| {
                     let is_bar = poly
                         .island_kinds
                         .get(idx)
                         .is_some_and(|k| *k == RiverIslandKind::GravelBar);
-                    !is_bar && point_in_flat_f32_ring(lon, lat, isl)
+                    !is_bar && point_in_flat_ring(lon, lat, isl)
                 });
                 if !on_habitable {
                     return false;
@@ -206,18 +203,13 @@ fn seed_2026_default_32k_performance_budget() {
     let d_pol = t_pol.elapsed().as_secs_f64();
 
     let t_re = Instant::now();
-    generate_routes_and_economies(&mut state, GenerateRoutesOpts { transport: Some(false) });
-    let d_re_staged = t_re.elapsed().as_secs_f64();
-
-    let t_tr = Instant::now();
-    complete_transport_networks(&mut state);
-    let d_transport = t_tr.elapsed().as_secs_f64();
+    generate_routes_and_economies(&mut state);
+    let d_re = t_re.elapsed().as_secs_f64();
 
     let d_total = t_total.elapsed().as_secs_f64();
     eprintln!(
         "[32k seed=2026] mesh={d_mesh:.3}s topo={d_topo:.3}s climate-hydrology={d_ch:.3}s \
-         biomes={d_bio:.3}s polities={d_pol:.3}s routes-economies(staged)={d_re_staged:.3}s \
-         complete-transport={d_transport:.3}s total={d_total:.3}s \
+         biomes={d_bio:.3}s polities={d_pol:.3}s routes-economies={d_re:.3}s total={d_total:.3}s \
          (rivers={}, settlements={}, routes={}, rural_sites={})",
         state.rivers.len(),
         state.settlements.len(),
@@ -232,10 +224,21 @@ fn seed_2026_default_32k_performance_budget() {
     #[cfg(not(debug_assertions))]
     {
         assert!(d_ch < 1.5, "climate-hydrology exceeded 1.5s release budget: {d_ch:.3}s");
-        assert!(
-            d_re_staged < 1.5,
-            "routes-economies (staged) exceeded 1.5s release budget: {d_re_staged:.3}s"
-        );
         assert!(d_total < 4.0, "full 32k worldgen exceeded 4.0s release budget: {d_total:.3}s");
     }
+}
+
+/// Even-odd point-in-ring test for a flat `[lon0, lat0, lon1, lat1, ...]` ring.
+fn point_in_flat_ring(x: f64, y: f64, ring: &[f32]) -> bool {
+    let n = ring.len() / 2;
+    let mut inside = false;
+    let mut j = n.wrapping_sub(1);
+    for i in 0..n {
+        let (xi, yi, xj, yj) = (ring[i * 2] as f64, ring[i * 2 + 1] as f64, ring[j * 2] as f64, ring[j * 2 + 1] as f64);
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    n >= 3 && inside
 }

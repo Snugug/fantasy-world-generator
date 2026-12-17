@@ -10,7 +10,6 @@ use crate::gen::city::cadastral_fields::{
 use crate::gen::city::geom_helpers::{
     ensure_closed_unique_ring, ensure_winding, inset_poly, l_shape_poly, rect_poly, regular_poly, u_shape_poly, Pt,
 };
-use fmg_js::math;
 use std::f64::consts::PI;
 
 /// `pushBuilding`'s `shape`: `'rect' | 'l' | 'u' | 'round' | 'oct' | 'courtyard'`.
@@ -50,8 +49,8 @@ impl<'a> RuralSiteGeometry<'a> {
         let b_ang = self.ang + rot_offset;
         let mut hole: Option<Vec<Pt>> = None;
         let outer: Vec<Pt> = match shape {
-            BuildingShape::Round => regular_poly(12.0, fmg_js::max(w, d) * 0.5, b_ang, cx, cy),
-            BuildingShape::Oct => regular_poly(8.0, fmg_js::max(w, d) * 0.5, b_ang, cx, cy),
+            BuildingShape::Round => regular_poly(12.0, f64::max(w, d) * 0.5, b_ang, cx, cy),
+            BuildingShape::Oct => regular_poly(8.0, f64::max(w, d) * 0.5, b_ang, cx, cy),
             BuildingShape::L => l_shape_poly(w, d, 0.5, 0.5, b_ang, cx, cy),
             BuildingShape::U => u_shape_poly(w, d, 0.3, 0.34, b_ang, cx, cy),
             BuildingShape::Courtyard => {
@@ -77,7 +76,7 @@ impl<'a> RuralSiteGeometry<'a> {
             kind,
             ring: encode_meter_ring(&clean),
             holes: Some(clean_hole.map(|h| vec![encode_meter_ring(&ensure_winding(&h, false))])),
-            roof_tone: (fmg_js::to_int32(roof_tone) & 3) as u32,
+            roof_tone: ((roof_tone as i64 as i32) & 3) as u32,
             height_class,
             min_zoom: 10,
             style_index: Some(self.style_idx),
@@ -90,7 +89,7 @@ impl<'a> RuralSiteGeometry<'a> {
         for i in 0..n {
             let a = poly[i];
             let b = poly[(i + 1) % n];
-            p += math::hypot2(b[0] - a[0], b[1] - a[1]);
+            p += crate::math::len2(b[0] - a[0], b[1] - a[1]);
         }
         p
     }
@@ -156,13 +155,13 @@ impl<'a> RuralSiteGeometry<'a> {
         let ph1 = self.rng.range(0.0, PI * 2.0);
         let ph2 = self.rng.range(0.0, PI * 2.0);
         let outer_at =
-            |a: f64| outer_r * (1.0 + 0.18 * math::sin(2.0 * a + ph1) + 0.12 * math::cos(3.0 * a + ph2));
+            |a: f64| outer_r * (1.0 + 0.18 * f64::sin(2.0 * a + ph1) + 0.12 * f64::cos(3.0 * a + ph2));
         // Inner guard around central compound
         for i in 0..8 {
             let a = (i as f64 / 8.0) * PI * 2.0;
             seeds.push(VoronoiParcelSeed {
-                x: math::cos(a) * (yard_half_r * 0.6),
-                y: math::sin(a) * (yard_half_r * 0.6),
+                x: f64::cos(a) * (yard_half_r * 0.6),
+                y: f64::sin(a) * (yard_half_r * 0.6),
                 ring_frac: -0.2,
                 is_guard: true,
             });
@@ -175,7 +174,7 @@ impl<'a> RuralSiteGeometry<'a> {
             while i < cnt {
                 let a = self.ang + (i / cnt) * PI * 2.0 + self.rng.range(-0.22 / cnt, 0.22 / cnt) * PI * 2.0;
                 let rad = yard_half_r + (outer_at(a) - yard_half_r) * (frac + self.rng.range(-0.08, 0.08));
-                seeds.push(VoronoiParcelSeed { x: math::cos(a) * rad, y: math::sin(a) * rad, ring_frac: frac, is_guard: false });
+                seeds.push(VoronoiParcelSeed { x: f64::cos(a) * rad, y: f64::sin(a) * rad, ring_frac: frac, is_guard: false });
                 i += 1.0;
             }
         }
@@ -183,7 +182,7 @@ impl<'a> RuralSiteGeometry<'a> {
         for i in 0..16 {
             let a = (i as f64 / 16.0) * PI * 2.0;
             let rad = outer_at(a) + 55.0;
-            seeds.push(VoronoiParcelSeed { x: math::cos(a) * rad, y: math::sin(a) * rad, ring_frac: 1.2, is_guard: true });
+            seeds.push(VoronoiParcelSeed { x: f64::cos(a) * rad, y: f64::sin(a) * rad, ring_frac: 1.2, is_guard: true });
         }
         let ext = outer_r * 1.6;
         let cells = build_organic_voronoi_cells(&seeds, [-ext, -ext, ext, ext]);
@@ -194,13 +193,13 @@ impl<'a> RuralSiteGeometry<'a> {
         for cell in &cells {
             let seed = cell.seed;
             let raw = &cell.poly;
-            let a = math::atan2(seed.y, seed.x);
+            let a = f64::atan2(seed.y, seed.x);
             let base = clip_polygon_half_plane(
                 raw,
-                math::cos(a) * yard_half_r,
-                math::sin(a) * yard_half_r,
-                math::cos(a),
-                math::sin(a),
+                f64::cos(a) * yard_half_r,
+                f64::sin(a) * yard_half_r,
+                f64::cos(a),
+                f64::sin(a),
             );
             if base.len() < 3 {
                 continue;
@@ -224,7 +223,7 @@ impl<'a> RuralSiteGeometry<'a> {
                 }
                 let st = polygon_stats(&poly);
                 if st.area >= 1650.0
-                    && st.area / fmg_js::max(1.0, Self::poly_perimeter_local(&poly)) >= 7.5
+                    && st.area / f64::max(1.0, Self::poly_perimeter_local(&poly)) >= 7.5
                     && self.is_poly_dry(&poly, true)
                 {
                     out.push(poly);

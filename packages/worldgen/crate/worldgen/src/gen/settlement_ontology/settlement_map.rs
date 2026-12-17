@@ -4,7 +4,6 @@
 
 use crate::core::WorldState;
 use crate::gen::religions::compute_pilgrimage_traffic::compute_pilgrimage_traffic;
-use fmg_js as js;
 use rustc_hash::FxHashMap;
 
 pub fn settlement_ontologies_settlement_map(state: &mut WorldState) {
@@ -22,9 +21,9 @@ pub fn settlement_ontologies_settlement_map(state: &mut WorldState) {
         let (Some(a), Some(b)) = (a, b) else { continue };
         let sector = |s: &crate::core::Settlement, k: &str| s.economy.sectors.get(k).copied().unwrap_or(0.0);
         if no_religions {
-            r.traffic.pilgrimage = js::max(sector(a, "pilgrimage"), sector(b, "pilgrimage"));
+            r.traffic.pilgrimage = f64::max(sector(a, "pilgrimage"), sector(b, "pilgrimage"));
         }
-        r.traffic.military = js::max(sector(a, "garrison"), sector(b, "garrison"));
+        r.traffic.military = f64::max(sector(a, "garrison"), sector(b, "garrison"));
     }
     if !state.religions.is_empty() {
         compute_pilgrimage_traffic(state);

@@ -5,9 +5,7 @@
 
 use super::fractal_displace_chain::clamp;
 use crate::core::{MeshGraph, WorldCells};
-use crate::gen::voronoi_geom::{find_nearest_cell, get_shared_voronoi_edge};
-use fmg_js::math::hypot2;
-use fmg_js::{fround, max};
+use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 
 pub fn is_dry_land_at_float32(
     mesh: &MeshGraph,
@@ -16,9 +14,9 @@ pub fn is_dry_land_at_float32(
     lat: f64,
     hint_cell: usize,
 ) -> bool {
-    let fx = fround(lon);
-    let fy = fround(lat);
-    let owner = find_nearest_cell(mesh, fx, fy, hint_cell as f64);
+    let fx = lon as f32 as f64;
+    let fy = lat as f32 as f64;
+    let owner = mesh.nearest_cell(fx, fy, hint_cell);
     cells.waterbody_id[owner] == -1 && cells.elevation_meters[owner] as f64 >= 0.0
 }
 
@@ -52,8 +50,8 @@ pub fn clean_river_cell_chain(mesh: &MeshGraph, raw_chain: &[usize], in_river_co
                 let uy = mesh.cell_lat[curr] as f64 - mesh.cell_lat[prev] as f64;
                 let vx = mesh.cell_lon[next] as f64 - mesh.cell_lon[curr] as f64;
                 let vy = mesh.cell_lat[next] as f64 - mesh.cell_lat[curr] as f64;
-                let lu = hypot2(ux, uy);
-                let lv = hypot2(vx, vy);
+                let lu = crate::math::len2(ux, uy);
+                let lv = crate::math::len2(vx, vy);
                 if lu > 1e-7 && lv > 1e-7 {
                     let dot = (ux * vx + uy * vy) / (lu * lv);
                     if dot < -0.15 {
@@ -112,9 +110,9 @@ pub fn sanitize_river_polyline(
         let x = coords[i * 2];
         let y = coords[i * 2 + 1];
         if let Some(prev) = pts.last() {
-            if hypot2(x - prev[0], y - prev[1]) < 1e-7 {
+            if crate::math::len2(x - prev[0], y - prev[1]) < 1e-7 {
                 let l = flux.len() - 1;
-                flux[l] = max(flux[l], discharges[i]);
+                flux[l] = f64::max(flux[l], discharges[i]);
                 continue;
             }
         }
@@ -140,8 +138,8 @@ pub fn sanitize_river_polyline(
                     pts[j + 1][1],
                 );
                 if let Some(t) = t {
-                    let ix = fround(pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t);
-                    let iy = fround(pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t);
+                    let ix = (pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t) as f32 as f64;
+                    let iy = (pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t) as f32 as f64;
                     if is_dry_land_at_float32(mesh, cells, ix, iy, hint_cell) {
                         let fj = flux[j];
                         pts.splice(i + 1..j + 1, [[ix, iy]]);
@@ -171,8 +169,8 @@ pub fn sanitize_river_polyline(
             let uy = pts[i][1] - pts[i - 1][1];
             let vx = pts[i + 1][0] - pts[i][0];
             let vy = pts[i + 1][1] - pts[i][1];
-            let lu = hypot2(ux, uy);
-            let lv = hypot2(vx, vy);
+            let lu = crate::math::len2(ux, uy);
+            let lv = crate::math::len2(vx, vy);
             if lu < 1e-7 || (lv > 1e-7 && (ux * vx + uy * vy) / (lu * lv) <= -0.82) {
                 pts.remove(i);
                 flux.remove(i);
@@ -196,8 +194,8 @@ pub fn sanitize_river_polyline(
     while pts.len() >= 2 && pts.len() < 5 {
         let mut inserted = false;
         for i in 0..pts.len() - 1 {
-            let mx = fround((pts[i][0] + pts[i + 1][0]) * 0.5);
-            let my = fround((pts[i][1] + pts[i + 1][1]) * 0.5);
+            let mx = ((pts[i][0] + pts[i + 1][0]) * 0.5) as f32 as f64;
+            let my = ((pts[i][1] + pts[i + 1][1]) * 0.5) as f32 as f64;
             if is_dry_land_at_float32(mesh, cells, mx, my, hint_cell) {
                 pts.insert(i + 1, [mx, my]);
                 let f = (flux[i] + flux[i + 1]) * 0.5;

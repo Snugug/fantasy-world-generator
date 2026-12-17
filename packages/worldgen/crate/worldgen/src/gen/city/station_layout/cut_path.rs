@@ -2,8 +2,7 @@
 
 use super::station_layout::{StationServicePath, StationServicePathRole};
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::math::hypot2;
-use fmg_js::{max, min};
+
 
 /// Part of a service's path: from the point of it nearest `from` (or its start) to the point nearest
 /// `to` (or its end), its per-point weights carried with it; a cut end is inside the station (no throat end).
@@ -11,7 +10,7 @@ pub fn cut_path(p: &StationServicePath, from: Option<Pt>, to: Option<Pt>) -> Sta
     let mut cum: Vec<f64> = Vec::with_capacity(p.pts.len());
     cum.push(0.0);
     for i in 1..p.pts.len() {
-        cum.push(cum[i - 1] + hypot2(p.pts[i][0] - p.pts[i - 1][0], p.pts[i][1] - p.pts[i - 1][1]));
+        cum.push(cum[i - 1] + crate::math::len2(p.pts[i][0] - p.pts[i - 1][0], p.pts[i][1] - p.pts[i - 1][1]));
     }
     let pos_of = |q: Pt| -> f64 {
         let mut best_pos = 0.0;
@@ -23,8 +22,8 @@ pub fn cut_path(p: &StationServicePath, from: Option<Pt>, to: Option<Pt>) -> Sta
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
             let l2 = dx * dx + dy * dy;
-            let t = if l2 > 0.0 { max(0.0, min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2)) } else { 0.0 };
-            let d = hypot2(a[0] + dx * t - q[0], a[1] + dy * t - q[1]);
+            let t = if l2 > 0.0 { f64::max(0.0, f64::min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2)) } else { 0.0 };
+            let d = crate::math::len2(a[0] + dx * t - q[0], a[1] + dy * t - q[1]);
             if d < best_d {
                 best_pos = cum[i] + t * l2.sqrt();
                 best_d = d;
@@ -48,7 +47,7 @@ pub fn cut_path(p: &StationServicePath, from: Option<Pt>, to: Option<Pt>) -> Sta
             i += 1;
         }
         let seg = cum[i + 1] - cum[i];
-        let t = if seg > 0.0 { max(0.0, min(1.0, (pos - cum[i]) / seg)) } else { 0.0 };
+        let t = if seg > 0.0 { f64::max(0.0, f64::min(1.0, (pos - cum[i]) / seg)) } else { 0.0 };
         let a = p.pts[i];
         let b = p.pts[i + 1];
         ([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], p.end_weights[i] + (p.end_weights[i + 1] - p.end_weights[i]) * t)
@@ -57,7 +56,7 @@ pub fn cut_path(p: &StationServicePath, from: Option<Pt>, to: Option<Pt>) -> Sta
     let mut weights: Vec<f64> = Vec::new();
     let s0 = at(lo);
     if let Some(f) = from {
-        if hypot2(s0.0[0] - f[0], s0.0[1] - f[1]) > 0.05 {
+        if crate::math::len2(s0.0[0] - f[0], s0.0[1] - f[1]) > 0.05 {
             pts.push([f[0], f[1]]);
             weights.push(0.0);
         }
@@ -74,7 +73,7 @@ pub fn cut_path(p: &StationServicePath, from: Option<Pt>, to: Option<Pt>) -> Sta
     pts.push(s1.0);
     weights.push(if to.is_some() { 0.0 } else { s1.1 });
     if let Some(t) = to {
-        if hypot2(s1.0[0] - t[0], s1.0[1] - t[1]) > 0.05 {
+        if crate::math::len2(s1.0[0] - t[0], s1.0[1] - t[1]) > 0.05 {
             pts.push([t[0], t[1]]);
             weights.push(0.0);
         }

@@ -4,11 +4,12 @@ use super::split_poly_against_corridor_segment::{bbox_misses_segment, clip_polyg
 use crate::core::prng::Prng;
 use crate::core::TradeGood;
 use crate::gen::city::geom_helpers::{ensure_winding, Pt};
-use crate::gen::vendor::d3_delaunay::Delaunay;
-use fmg_js::math;
+use crate::gen::voronoi_cells::VoronoiCells;
 
-/// Clips a convex polygon strictly onto the OUTSIDE of a wall segment (away from `centerX, centerY`)
-/// so an exterior field or pasture NEVER gets sliced through by a city wall curtain.
+/// Clips a convex polygon off the city side of a wall segment (away from `centerX, centerY`) so an
+/// exterior field or pasture NEVER gets sliced through by a city wall curtain. The cut reaches only
+/// as far along the wall as the segment and its clearance: farmland past either end of the segment
+/// is kept, as convex pieces of its own. Returns the polygon's convex pieces that remain.
 #[allow(clippy::too_many_arguments)]
 pub fn clip_poly_outside_wall_segment(
     poly: &[Pt],
@@ -19,55 +20,36 @@ pub fn clip_poly_outside_wall_segment(
     bx: f64,
     by: f64,
     clear_half_w: f64,
-) -> Vec<Pt> {
+) -> Vec<Vec<Pt>> {
     if poly.len() < 3 {
         return Vec::new();
     }
-    let dx = bx - ax;
-    let dy = by - ay;
-    let len_sq = dx * dx + dy * dy;
-    if len_sq < 1e-4 {
-        return poly.to_vec();
+    let len = crate::math::len2(bx - ax, by - ay);
+    if len < 1e-2 || bbox_misses_segment(poly, ax, ay, bx, by, clear_half_w) {
+        return vec![poly.to_vec()];
     }
-    let len = len_sq.sqrt();
-
-    if bbox_misses_segment(poly, ax, ay, bx, by, clear_half_w) {
-        return poly.to_vec();
-    }
-
-    let nx0 = -dy / len;
-    let ny0 = dx / len;
-    let center_side = (center_x - ax) * nx0 + (center_y - ay) * ny0;
+    let (ux, uy) = ((bx - ax) / len, (by - ay) / len);
     // Outward normal points AWAY from the city center
-    let out_sign = if center_side >= 0.0 { -1.0 } else { 1.0 };
-    let nx = nx0 * out_sign;
-    let ny = ny0 * out_sign;
-
-    let mut t_min = f64::INFINITY;
-    let mut t_max = f64::NEG_INFINITY;
-    let mut min_out = f64::INFINITY;
+    let out_sign = if (center_y - ay) * ux - (center_x - ax) * uy >= 0.0 { -1.0 } else { 1.0 };
+    let (nx, ny) = (-uy * out_sign, ux * out_sign);
+    let (mut s_min, mut s_max, mut min_out) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY);
     for p in poly {
-        let t = ((p[0] - ax) * dx + (p[1] - ay) * dy) / len_sq;
-        if t < t_min {
-            t_min = t;
-        }
-        if t > t_max {
-            t_max = t;
-        }
-        let sd = (p[0] - ax) * nx + (p[1] - ay) * ny;
-        if sd < min_out {
-            min_out = sd;
-        }
+        let s = (p[0] - ax) * ux + (p[1] - ay) * uy;
+        s_min = s_min.min(s);
+        s_max = s_max.max(s);
+        min_out = min_out.min((p[0] - ax) * nx + (p[1] - ay) * ny);
     }
-    // Do not clip exterior parcels that lie strictly past either endpoint of this wall segment
-    // (otherwise long straight walls carve 50 m corner wedges out of farmland outside adjacent wall faces).
-    if t_max <= 0.0 || t_min >= 1.0 {
-        return poly.to_vec();
+    // The wall's span band runs from one end cap to the other (each `clear_half_w` past its end).
+    if s_max <= -clear_half_w || s_min >= len + clear_half_w || min_out >= clear_half_w {
+        return vec![poly.to_vec()];
     }
-    if min_out >= clear_half_w {
-        return poly.to_vec();
-    }
-    clip_polygon_half_plane(poly, ax + nx * clear_half_w, ay + ny * clear_half_w, nx, ny)
+    let cap0 = [ax - ux * clear_half_w, ay - uy * clear_half_w];
+    let cap1 = [bx + ux * clear_half_w, by + uy * clear_half_w];
+    let before = clip_polygon_half_plane(poly, cap0[0], cap0[1], -ux, -uy);
+    let after = clip_polygon_half_plane(poly, cap1[0], cap1[1], ux, uy);
+    let band = clip_polygon_half_plane(&clip_polygon_half_plane(poly, cap0[0], cap0[1], ux, uy), cap1[0], cap1[1], -ux, -uy);
+    let outside = clip_polygon_half_plane(&band, ax + nx * clear_half_w, ay + ny * clear_half_w, nx, ny);
+    [before, outside, after].into_iter().filter(|piece| piece.len() >= 3).collect()
 }
 
 /// Slices an organic convex polygon into `count` parallel abutting strips/terraces oriented along
@@ -77,8 +59,8 @@ pub fn slice_convex_poly_into_strips(poly: &[Pt], angle_rad: f64, count: f64, ga
     if poly.len() < 3 || count <= 1.0 {
         return if poly.len() >= 3 { vec![poly.to_vec()] } else { Vec::new() };
     }
-    let nx = -math::sin(angle_rad);
-    let ny = math::cos(angle_rad);
+    let nx = -f64::sin(angle_rad);
+    let ny = f64::cos(angle_rad);
     let mut u_min = f64::INFINITY;
     let mut u_max = f64::NEG_INFINITY;
     for p in poly {
@@ -92,7 +74,7 @@ pub fn slice_convex_poly_into_strips(poly: &[Pt], angle_rad: f64, count: f64, ga
     }
     let span = u_max - u_min;
     if span < count * (gap_m + 14.0) {
-        let reduced = fmg_js::max(1.0, (span / (gap_m + 16.0)).floor());
+        let reduced = f64::max(1.0, (span / (gap_m + 16.0)).floor());
         if reduced <= 1.0 {
             return vec![poly.to_vec()];
         }
@@ -131,7 +113,7 @@ fn convex_poly_perimeter(poly: &[Pt]) -> f64 {
     for i in 0..n {
         let a = poly[i];
         let b = poly[(i + 1) % n];
-        p += math::hypot2(b[0] - a[0], b[1] - a[1]);
+        p += crate::math::len2(b[0] - a[0], b[1] - a[1]);
     }
     p
 }
@@ -160,8 +142,8 @@ pub fn bisect_convex_poly(
     let mut best_lo = 0.0;
     for k in 0..4 {
         let ang = (k as f64 * std::f64::consts::PI) / 4.0;
-        let ux = math::cos(ang);
-        let uy = math::sin(ang);
+        let ux = f64::cos(ang);
+        let uy = f64::sin(ang);
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
         for p in poly {
@@ -183,8 +165,8 @@ pub fn bisect_convex_poly(
         return vec![poly.to_vec()];
     }
 
-    let ux = math::cos(best_angle);
-    let uy = math::sin(best_angle);
+    let ux = f64::cos(best_angle);
+    let uy = f64::sin(best_angle);
     let split_frac = rng.range(0.42, 0.58);
     let mid = best_lo + best_span * split_frac;
     let half_gap = gap_m * 0.5;
@@ -226,34 +208,25 @@ pub struct OrganicVoronoiCell {
 }
 
 /// Generates an organic, contiguous Voronoi tessellation from parcel + guard seeds using
-/// `d3-delaunay`. Only non-guard cells are returned, guaranteed convex and CCW.
+/// [`VoronoiCells`]. Only non-guard cells are returned, guaranteed convex and CCW.
 pub fn build_organic_voronoi_cells(seeds: &[VoronoiParcelSeed], bounds: [f64; 4]) -> Vec<OrganicVoronoiCell> {
     if seeds.len() < 4 {
         return Vec::new();
     }
-    let mut coords = vec![0.0f64; seeds.len() * 2];
-    for (i, s) in seeds.iter().enumerate() {
-        coords[i * 2] = s.x;
-        coords[i * 2 + 1] = s.y;
-    }
-    let delaunay = Delaunay::new(coords);
-    let voronoi = delaunay.voronoi(bounds);
+    let coords: Vec<[f64; 2]> = seeds.iter().map(|s| [s.x, s.y]).collect();
+    let cells = VoronoiCells::new(&coords, bounds);
     let mut out: Vec<OrganicVoronoiCell> = Vec::new();
     for (i, seed) in seeds.iter().enumerate() {
         if seed.is_guard {
             continue;
         }
-        let raw = match voronoi.cell_polygon(i) {
-            Some(r) if r.len() >= 4 => r,
-            _ => continue,
-        };
-        // cellPolygon closes the ring (last === first); strip duplicate closing point
+        let Some(raw) = cells.cell(i) else { continue };
         let mut pts: Vec<Pt> = Vec::with_capacity(raw.len());
-        for p in &raw[..raw.len() - 1] {
+        for p in &raw {
             match pts.last() {
                 None => pts.push([p[0], p[1]]),
                 Some(last) => {
-                    if math::hypot2(p[0] - last[0], p[1] - last[1]) > 0.5 {
+                    if crate::math::len2(p[0] - last[0], p[1] - last[1]) > 0.5 {
                         pts.push([p[0], p[1]]);
                     }
                 }

@@ -33,7 +33,7 @@ const OCEAN_CLEARANCE_MAX_RINGS: i64 = 6;
 
 #[inline]
 pub(crate) fn clamp_floor(v: f64, size: usize) -> i64 {
-    fmg_js::max(0.0, fmg_js::min((size - 1) as f64, v.floor())) as i64
+    f64::max(0.0, f64::min((size - 1) as f64, v.floor())) as i64
 }
 
 /// How far (lon, lat) is, at least, from the nearest cell centre that is not ocean, degrees.
@@ -74,7 +74,7 @@ pub fn land_clearance_at(state: &WorldState, clearance: &OceanClearance, lon: f6
             return best.sqrt();
         }
         if ring == OCEAN_CLEARANCE_MAX_RINGS {
-            return fmg_js::min(best.sqrt(), ruled_out);
+            return f64::min(best.sqrt(), ruled_out);
         }
     }
     0.0
@@ -156,11 +156,11 @@ pub fn point_in_ring_2d(px: f64, py: f64, ring: &[[f64; 2]]) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 pub fn segments_touch_or_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> bool {
-    use fmg_js::{max, min};
-    if max(ax, bx) < min(cx, dx) || max(cx, dx) < min(ax, bx) {
+    
+    if f64::max(ax, bx) < f64::min(cx, dx) || f64::max(cx, dx) < f64::min(ax, bx) {
         return false;
     }
-    if max(ay, by) < min(cy, dy) || max(cy, dy) < min(ay, by) {
+    if f64::max(ay, by) < f64::min(cy, dy) || f64::max(cy, dy) < f64::min(ay, by) {
         return false;
     }
     let orient = |px: f64, py: f64, qx: f64, qy: f64, rx: f64, ry: f64| (qx - px) * (ry - py) - (qy - py) * (rx - px);
@@ -173,7 +173,7 @@ pub fn segments_touch_or_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, c
     }
     let eps = 1e-12;
     let on_seg = |px: f64, py: f64, qx: f64, qy: f64, rx: f64, ry: f64| {
-        rx >= min(px, qx) - eps && rx <= max(px, qx) + eps && ry >= min(py, qy) - eps && ry <= max(py, qy) + eps
+        rx >= f64::min(px, qx) - eps && rx <= f64::max(px, qx) + eps && ry >= f64::min(py, qy) - eps && ry <= f64::max(py, qy) + eps
     };
     if o1.abs() <= eps && on_seg(ax, ay, bx, by, cx, cy) {
         return true;

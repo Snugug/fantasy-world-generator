@@ -71,18 +71,18 @@ pub fn build_footprint_geometry(
     };
 
     if arch == A::GerTent {
-        let r = fmg_js::max(4.5, fmg_js::min(w, d) * 0.48);
+        let r = f64::max(4.5, f64::min(w, d) * 0.48);
         return fg(regular_poly(10.0, r, angle_rad, cx, cy), None, K::Tent, 1);
     }
     if arch == A::TurfSmial {
         return fg(ellipse_poly(w * 0.52, d * 0.48, 10.0, angle_rad, cx, cy), None, K::Burrow, 1);
     }
     if arch == A::CanopyDeck {
-        let r = fmg_js::max(5.5, fmg_js::min(w, d) * 0.52);
+        let r = f64::max(5.5, f64::min(w, d) * 0.52);
         return fg(regular_poly(8.0, r, angle_rad, cx, cy), None, K::CanopyDeck, 2);
     }
     if arch == A::HiveHex {
-        let r = fmg_js::max(5.5, fmg_js::min(w, d) * 0.52);
+        let r = f64::max(5.5, f64::min(w, d) * 0.52);
         let outer = regular_poly(6.0, r, angle_rad, cx, cy);
         let hole = if rng.next() < profile.courtyard_prob { Some(inset_poly(&outer, 0.42, Some([cx, cy]))) } else { None };
         return fg(outer, hole, K::HiveCell, height_class);
@@ -93,7 +93,7 @@ pub fn build_footprint_geometry(
     if arch == A::ClockworkGear {
         let roll = rng.next();
         if roll < 0.28 {
-            return fg(regular_poly(8.0, fmg_js::min(w, d) * 0.5, angle_rad, cx, cy), None, K::ClockworkModule, 2);
+            return fg(regular_poly(8.0, f64::min(w, d) * 0.5, angle_rad, cx, cy), None, K::ClockworkModule, 2);
         }
         return fg(rect_poly(w, d, angle_rad, cx, cy), None, K::ClockworkModule, height_class);
     }
@@ -106,7 +106,7 @@ pub fn build_footprint_geometry(
     if arch == A::LotusCourt {
         let roll = rng.next();
         if roll < 0.38 {
-            let outer = regular_poly(8.0, fmg_js::max(w, d) * 0.52, angle_rad, cx, cy);
+            let outer = regular_poly(8.0, f64::max(w, d) * 0.52, angle_rad, cx, cy);
             let hole = if rng.next() < 0.45 { Some(inset_poly(&outer, 0.42, Some([cx, cy]))) } else { None };
             return fg(outer, hole, K::Dock, 2);
         }
@@ -117,7 +117,7 @@ pub fn build_footprint_geometry(
     }
     if arch == A::TerracedRoomblock {
         if rng.next() < 0.14 {
-            return fg(regular_poly(10.0, fmg_js::min(w, d) * 0.44, angle_rad, cx, cy), None, K::Shrine, 1);
+            return fg(regular_poly(10.0, f64::min(w, d) * 0.44, angle_rad, cx, cy), None, K::Shrine, 1);
         }
         let ring = if rng.next() < 0.4 {
             u_shape_poly(w, d, 0.32, 0.36, angle_rad, cx, cy)

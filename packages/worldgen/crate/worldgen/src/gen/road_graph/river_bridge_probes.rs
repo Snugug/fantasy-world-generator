@@ -3,11 +3,9 @@
 
 use super::river_crossing_index::{RiverCrossingIndex, RiverWaterHit};
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
-use crate::gen::det_math::det_cos;
+use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::spline::Point2D;
-use fmg_js::fround;
 use fmg_js::jsb::Float32Array;
 
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
@@ -33,7 +31,7 @@ pub(crate) fn deflect_out_of_water(
     m_per_deg: f64,
     allow_opposite_side: bool,
 ) -> Option<Point2D> {
-    let cos_lat = det_cos(pt[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = f64::cos(pt[1] * DEG_TO_RAD).max(0.15);
     let m_lon = m_per_deg * cos_lat;
     let nx = -tangent[1];
     let ny = tangent[0];
@@ -46,7 +44,7 @@ pub(crate) fn deflect_out_of_water(
 
     let dry_idx = get_rendered_dry_land_index(state);
     let is_valid = |d: f64, margin: f64| -> Option<Point2D> {
-        let cand = [fround(pt[0] + (nx * d) / m_lon), fround(pt[1] + (ny * d) / m_per_deg)];
+        let cand = [((pt[0] + (nx * d) / m_lon) as f32 as f64), ((pt[1] + (ny * d) / m_per_deg) as f32 as f64)];
         if !dry_idx.is_dry_land(cand[0], cand[1]) || idx.near_waterfall(cand[0], cand[1], 25.0) {
             return None;
         }
@@ -92,15 +90,15 @@ pub(crate) fn deflect_around_waterfall(
     if !idx.near_waterfall(pt[0], pt[1], 0.0) {
         return pt;
     }
-    let cos_lat = det_cos(pt[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = f64::cos(pt[1] * DEG_TO_RAD).max(0.15);
     let m_lon = m_per_deg * cos_lat;
     let dry_idx = get_rendered_dry_land_index(state);
     for r_m in [420.0, 560.0, 750.0, 1050.0] {
         for k in 0..12 {
             let ang = (k as f64) * std::f64::consts::TAU / 12.0;
             let cand = [
-                fround(pt[0] + (ang.cos() * r_m) / m_lon),
-                fround(pt[1] + (ang.sin() * r_m) / m_per_deg),
+                ((pt[0] + (ang.cos() * r_m) / m_lon) as f32 as f64),
+                ((pt[1] + (ang.sin() * r_m) / m_per_deg) as f32 as f64),
             ];
             if dry_idx.is_dry_land(cand[0], cand[1])
                 && !idx.near_waterfall(cand[0], cand[1], 20.0)
@@ -126,7 +124,7 @@ pub(crate) fn snap_perpendicular_crossing(
     width_m: f64,
     m_per_deg: f64,
 ) -> Option<(Point2D, Point2D, f64)> {
-    let cos_lat = det_cos(mid[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = f64::cos(mid[1] * DEG_TO_RAD).max(0.15);
     let m_lon = m_per_deg * cos_lat;
     let nx = -tangent[1];
     let ny = tangent[0];
@@ -145,7 +143,7 @@ pub(crate) fn snap_perpendicular_crossing(
         for &margin in &[8.0, 2.0, 0.0] {
             for k in 1..=steps {
                 let d = k as f64 * step * sign;
-                let p = [fround(mid[0] + (ux * d) / m_lon), fround(mid[1] + (uy * d) / m_per_deg)];
+                let p = [((mid[0] + (ux * d) / m_lon) as f32 as f64), ((mid[1] + (uy * d) / m_per_deg) as f32 as f64)];
                 if dry_idx.is_dry_land(p[0], p[1]) && idx.query_river_water(p[0], p[1], margin, 8.0).is_none() {
                     return Some(p);
                 }
@@ -203,49 +201,19 @@ pub(crate) fn trim_crossing_to_banks(
     if t0 <= 0.04 && t1 >= 0.96 {
         return None;
     }
-    let p0 = [fround(a[0] + (b[0] - a[0]) * t0), fround(a[1] + (b[1] - a[1]) * t0)];
-    let p1 = [fround(a[0] + (b[0] - a[0]) * t1), fround(a[1] + (b[1] - a[1]) * t1)];
+    let p0 = [((a[0] + (b[0] - a[0]) * t0) as f32 as f64), ((a[1] + (b[1] - a[1]) * t0) as f32 as f64)];
+    let p1 = [((a[0] + (b[0] - a[0]) * t1) as f32 as f64), ((a[1] + (b[1] - a[1]) * t1) as f32 as f64)];
     Some((p0, p1))
 }
 
 pub(crate) fn push_pt_dedup(out: &mut Vec<Point2D>, pt: Point2D) {
-    let p = [fround(pt[0]), fround(pt[1])];
+    let p = [(pt[0] as f32 as f64), (pt[1] as f32 as f64)];
     if let Some(&last) = out.last() {
         if (last[0] - p[0]).abs() < 1e-6 && (last[1] - p[1]).abs() < 1e-6 {
             return;
         }
     }
     out.push(p);
-}
-
-pub(crate) fn subdivide_near_hydro(
-    pts: &[Point2D],
-    idx: &RiverCrossingIndex,
-    r: f64,
-    min_bridge_w: f64,
-    step_target_m: f64,
-) -> Vec<Point2D> {
-    let mut dense: Vec<Point2D> = Vec::with_capacity(pts.len() * 2);
-    push_pt_dedup(&mut dense, pts[0]);
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let len_m = haversine_meters(a[0], a[1], b[0], b[1], r);
-        let mid: Point2D = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        let needs_fine = len_m > step_target_m * 1.4
-            && ((idx.seg_bbox_hits_hydro(a, b, 40.0, min_bridge_w)
-                && idx.query_river_water(mid[0], mid[1], len_m * 0.55, min_bridge_w).is_some())
-                || idx.segment_near_waterfall(a, b, 120.0));
-        if needs_fine {
-            let steps = ((len_m / step_target_m).ceil() as usize).clamp(2, 64);
-            for s in 1..=steps {
-                let t = s as f64 / steps as f64;
-                push_pt_dedup(&mut dense, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-            }
-        } else {
-            push_pt_dedup(&mut dense, b);
-        }
-    }
-    dense
 }
 
 /// Computes the segment-length-weighted mean alignment `|v · t_river|` across a wet vertex run
@@ -263,10 +231,10 @@ pub(crate) fn compute_wet_run_alignment(
         let Some(h) = wet_hits[k] else { continue };
         let a = dense[k.saturating_sub(1)];
         let b = dense[(k + 1).min(dense.len() - 1)];
-        let cl = det_cos(h.axis_pt[1] * DEG_TO_RAD).max(0.15);
+        let cl = f64::cos(h.axis_pt[1] * DEG_TO_RAD).max(0.15);
         let dx = (b[0] - a[0]) * m_per_deg * cl;
         let dy = (b[1] - a[1]) * m_per_deg;
-        let dl = dx.hypot(dy);
+        let dl = crate::math::len2(dx, dy);
         if dl > 1e-3 {
             let dot = ((dx / dl) * h.tangent[0] + (dy / dl) * h.tangent[1]).abs();
             align_sum += dot * dl;
@@ -302,12 +270,12 @@ pub(crate) fn emit_smooth_dry_approach(
         return;
     }
     let abut = if abut_is_to { to_pt } else { from_pt };
-    let cos_lat = det_cos(abut[1] * DEG_TO_RAD).max(0.15);
+    let cos_lat = f64::cos(abut[1] * DEG_TO_RAD).max(0.15);
     let m_lon = m_per_deg * cos_lat;
     let lead = (dist * 0.34).clamp(18.0, (max_w * 1.5).clamp(45.0, 160.0));
     let mut ctrl = [
-        fround(abut[0] + (abut_out_dir[0] * lead) / m_lon),
-        fround(abut[1] + (abut_out_dir[1] * lead) / m_per_deg),
+        ((abut[0] + (abut_out_dir[0] * lead) / m_lon) as f32 as f64),
+        ((abut[1] + (abut_out_dir[1] * lead) / m_per_deg) as f32 as f64),
     ];
     let dry_idx = get_rendered_dry_land_index(state);
     if !dry_idx.is_dry_land(ctrl[0], ctrl[1]) || idx.query_river_water(ctrl[0], ctrl[1], 6.0, min_bridge_w).is_some() {
@@ -318,8 +286,8 @@ pub(crate) fn emit_smooth_dry_approach(
         let t = s as f64 / 4.0;
         let omt = 1.0 - t;
         let mut p = [
-            fround(omt * omt * from_pt[0] + 2.0 * omt * t * ctrl[0] + t * t * to_pt[0]),
-            fround(omt * omt * from_pt[1] + 2.0 * omt * t * ctrl[1] + t * t * to_pt[1]),
+            ((omt * omt * from_pt[0] + 2.0 * omt * t * ctrl[0] + t * t * to_pt[0]) as f32 as f64),
+            ((omt * omt * from_pt[1] + 2.0 * omt * t * ctrl[1] + t * t * to_pt[1]) as f32 as f64),
         ];
         if let Some(h) = idx.query_river_water(p[0], p[1], 4.0, min_bridge_w) {
             if let Some(moved) = deflect_out_of_water(state, idx, p, h.axis_pt, h.tangent, h.width_m, bank_ref, m_per_deg, false) {

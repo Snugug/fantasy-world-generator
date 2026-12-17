@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/rail-ground.ts.
 
 use crate::core::WorldState;
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
 
 /// What the ground itself does along a piece of line, measured on the surface the map draws.
@@ -45,7 +45,7 @@ pub fn ground_profile_of_piece(
 ) -> GroundProfile {
     let step = opts.step_meters.unwrap_or(1000.0);
     let length_meters = haversine_meters(lon0, lat0, lon1, lat1, state.meta.planet_radius_meters);
-    let n_f = fmg_js::max(1.0, (length_meters / step).ceil());
+    let n_f = f64::max(1.0, (length_meters / step).ceil());
     let spacing = length_meters / n_f;
     let n = n_f as usize;
     let mut sampler = ground_sampler(tg, state);
@@ -61,7 +61,7 @@ pub fn ground_profile_of_piece(
     let d_lat = lat1 - lat0;
     for (i, hi) in h.iter_mut().enumerate() {
         let t = i as f64 / n_f;
-        *hi = fmg_js::max(0.0, sampler.sample(lon0 + d_lon * t, lat0 + d_lat * t));
+        *hi = f64::max(0.0, sampler.sample(lon0 + d_lon * t, lat0 + d_lat * t));
     }
 
     let mut climb_meters = 0.0;
@@ -86,12 +86,12 @@ pub fn ground_profile_of_piece(
         let mut i = 0.0f64;
         while i + min_steps <= n_f {
             let hi = h[i as usize];
-            let max_diff = fmg_js::max(highest_meters - hi, hi - lowest_meters) - two_earth;
+            let max_diff = f64::max(highest_meters - hi, hi - lowest_meters) - two_earth;
             if max_diff <= 0.0 {
                 i += 1.0;
                 continue;
             }
-            let j_end = fmg_js::min(n_f, i + max_steps);
+            let j_end = f64::min(n_f, i + max_steps);
             let mut j = i + min_steps;
             while j <= j_end {
                 let run = (j - i) * spacing;
@@ -115,7 +115,7 @@ pub fn ground_profile_of_piece(
     let tgr = opts.tunnel_grade;
     for (i, &hi) in h.iter().enumerate() {
         let i = i as f64;
-        let track = fmg_js::min(h0 + tgr * i * spacing, hn + tgr * (n_f - i) * spacing);
+        let track = f64::min(h0 + tgr * i * spacing, hn + tgr * (n_f - i) * spacing);
         if hi > track {
             underground_samples += 1;
         }

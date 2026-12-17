@@ -3,12 +3,12 @@
  *
  * Guards against the specific regressions that silently slow cold load without tripping loose
  * wall-clock timeouts:
- * 1. Re-introducing secondary post-reveal generation (`stageTransport: true` / late rail pop-in).
+ * 1. Re-adding a loading stage after the world is shown (late rail pop-in).
  * 2. Re-adding skipped stages (`spatial-index`) to `TAIL_STAGES` or letting `DEFAULT_STAGE_WEIGHTS_MS` drift.
  * 3. Stalling pre-paint `first-tiles` with `SpatialQueryEngine`, `tile.worker` `structuredClone`
  *    hydration, or IndexedDB flush transactions before `firstTilesReady`.
  * 4. WASM binary size bloat (`fmg_wasm_bg.wasm`) or re-introducing slow math primitives
- *    (`pow(dx, 2.0)` in `Delaunay::step`, `Math.hypot` in `river-line-mesh.ts`, `.hypot` in `route_clearance.rs`).
+ *    (`pow` or `f64::hypot` anywhere in the generator: on WebAssembly both run in software).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,7 +36,7 @@ function makeDummyPayload(z: number, x: number, y: number): CompiledTilePayload 
 }
 
 describe('anti-papercut startup & critical-path regression ratchet', () => {
-  it('enforces single-pass world generation with zero secondary post-reveal transport pass', () => {
+  it('a generate run shows the generator stages, then the tile stages, and nothing after the map', () => {
     const stages = stagesForMode('generate');
     expect(stages).toEqual([
       'mesh',
@@ -49,11 +49,6 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
       'first-tiles',
     ]);
     expect(stages).not.toContain('spatial-index');
-    expect(stages).not.toContain('transport-networks');
-
-    const openKept = readRepoFile('packages/app/src/worker/world.worker/open-kept-world.ts');
-    expect(openKept).not.toMatch(/stageTransport\s*:\s*true/);
-    expect(openKept).not.toMatch(/startTransportJob\s*\(/);
   });
 
   it('keeps DEFAULT_STAGE_WEIGHTS_MS tightly calibrated to current cold-load measurements', () => {
@@ -106,6 +101,7 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
     const installPipe = readRepoFile(
       'packages/app/src/worker/world.worker/install-active-world-pipeline.ts',
     );
+    const hitIndex = readRepoFile('packages/app/src/worker/world.worker/hit-index-readiness.ts');
     const finishTiles = readRepoFile(
       'packages/app/src/lib/worldStore/world-studio-store-save-world.ts',
     );
@@ -113,32 +109,23 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
     expect(finishTiles).toMatch(/self\.post\(\{\s*type:\s*'firstTilesReady'\s*\}\)/);
     expect(installPipe).toMatch(/firstTilesReady\.now\s*=\s*false/);
     expect(installPipe).toMatch(/tileCacheDb\.setFlushPaused\(true\)/);
-    expect(handleReq).toMatch(/!firstTilesReady\.now/);
+    expect(hitIndex).toMatch(/!firstTilesReady\.now/);
     expect(handleReq).toMatch(/tileCacheDb\.setFlushPaused\(false\)/);
     expect(poolHydrate).toMatch(/if\s*\(!firstTilesReady\.now\)/);
   });
 
-  it('enforces single- and multi-threaded WASM binary size ratchets and COOP/COEP cross-origin isolation', () => {
+  it('enforces the WASM binary size ratchet and COOP/COEP cross-origin isolation', () => {
     const wasmPath = path.join(REPO_ROOT, 'packages/worldgen/wasm/fmg_wasm_bg.wasm');
     const stat = fs.statSync(wasmPath);
-    // Current dist SIMD128 stripped binary (incl. #66 rail + #67 meander solvers) is ~7.90 MB.
-    expect(stat.size).toBeGreaterThan(1_000_000);
-    expect(stat.size).toBeLessThanOrEqual(8_100_000);
-
-    const wasmMtPath = path.join(REPO_ROOT, 'packages/worldgen/wasm-mt/fmg_wasm_bg.wasm');
-    const statMt = fs.statSync(wasmMtPath);
     // Current dist Rayon+atomics+SIMD128 stripped binary is ~8.86 MB (ceiling = 9.05 MB).
-    expect(statMt.size).toBeGreaterThan(1_000_000);
-    expect(statMt.size).toBeLessThanOrEqual(9_050_000);
+    expect(stat.size).toBeGreaterThan(1_000_000);
+    expect(stat.size).toBeLessThanOrEqual(9_050_000);
 
-    // Guard overlapped Rayon boot, zero-copy JSB stage snapshots, Rust vector/river/bundle tile
-    // compilers, SDF prewarming, and deferred heavy-geometry hydration past first paint.
-    const initMt = readRepoFile('packages/app/src/worker/init-worldgen-mt.ts');
-    expect(initMt).toMatch(/deferThreadPool\s*:\s*true/);
+    // Guard overlapped Rayon boot, zero-copy JSB stage snapshots, the Rust tile bundle compiler,
+    // SDF prewarming, and deferred heavy-geometry hydration past first paint.
+    const initWorker = readRepoFile('packages/app/src/worker/init-worldgen.ts');
+    expect(initWorker).toMatch(/deferThreadPool\s*:\s*self\.name\s*===\s*'world'/);
     const worldWorker = readRepoFile('packages/app/src/worker/world.worker.ts');
-    expect(worldWorker).toMatch(/setRiverWaterTileAccelerator\s*\(\s*compileRiverWaterTileWasm\s*\)/);
-    expect(worldWorker).toMatch(/setRiverLineTileAccelerator\s*\(\s*compileRiverLinesTileWasm\s*\)/);
-    expect(worldWorker).toMatch(/setStaticVectorTileAccelerator\s*\(\s*compileStaticVectorTileWasm\s*\)/);
     expect(worldWorker).toMatch(/setTileBundleAccelerator\s*\(\s*compileTileBundleWasm\s*\)/);
     const handleTile = readRepoFile('packages/app/src/worker/world.worker/handle-tile-request.ts');
     expect(handleTile).toMatch(/deferHeavyGeometry\s*:\s*true/);
@@ -167,18 +154,12 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
   });
 
   it('prevents re-introduction of known slow transcendental calls in hot inner loops', () => {
-    const delaunaySrc = readRepoFile(
-      'packages/worldgen/crate/worldgen/src/gen/vendor/d3_delaunay/delaunay.rs',
-    );
-    const stepFn = delaunaySrc.slice(delaunaySrc.indexOf('pub(crate) fn step('));
-    expect(stepFn.slice(0, stepFn.indexOf('pub fn hull_polygon'))).not.toMatch(/\bpow\(/);
-
-    const riverMeshSrc = readRepoFile('packages/tiles/src/river-line-mesh.ts');
-    expect(riverMeshSrc).not.toMatch(/\bMath\.hypot\(/);
-
-    const clearanceSrc = readRepoFile(
-      'packages/worldgen/crate/worldgen/src/gen/rural_economy/route_clearance.rs',
-    );
-    expect(clearanceSrc).not.toMatch(/\.hypot\(/);
+    // On WebAssembly `f64::hypot` and `pow` go to software routines built on emulated fused
+    // multiply-add (tens of times slower); the generator uses `crate::math::len2` and plain products.
+    const srcDir = path.join(REPO_ROOT, 'packages/worldgen/crate/worldgen/src');
+    const files = fs.readdirSync(srcDir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.rs'));
+    expect(files.length).toBeGreaterThan(100);
+    const offenders = files.filter((f) => /\.hypot\(|f64::hypot\(|\bpow\(/.test(fs.readFileSync(path.join(srcDir, f), 'utf8')));
+    expect(offenders).toEqual([]);
   });
 });

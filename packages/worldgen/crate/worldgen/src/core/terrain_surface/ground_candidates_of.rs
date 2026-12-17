@@ -1,11 +1,12 @@
 //! Port of packages/core/src/terrain-surface/ground-candidates-of.ts.
 //!
-//! Optimized Rust/WASM representation: 32-byte aligned `GroundCand` entries (preserving exact
-//! BFS summation order for bit-identical `f64` accumulation) plus a `land_mode` classification
-//! (`0 = all_ocean`, `1 = all_positive_inland`, `2 = coastal_mixed`) that skips coastal-shelf
-//! blending for ~85% of cells with mathematically identical output.
+//! Each cell's candidates are 32-byte `GroundCand` entries sorted by `slack`, so an evaluation
+//! stops at the first candidate whose reach disk cannot hold the point, plus a `land_mode`
+//! classification (`0 = all_ocean`, `1 = all_positive_inland`, `2 = coastal_mixed`) that skips
+//! coastal-shelf blending for ~85% of cells with mathematically identical output.
 
-use super::compute_cell_elevation_gradients::{smoothstep01, GroundField, GROUND_CANDIDATE_RINGS};
+use super::compute_cell_elevation_gradients::{smoothstep01, GroundField};
+pub use super::ground_candidate_build::{build_ground_candidates_into, GroundInputs, RING_CELLS_CAPACITY};
 pub use super::ground_refresh::{compute_ground_field, compute_ground_field_with_elev, refresh_ground_for_dirty_cells};
 use crate::core::WorldState;
 use std::borrow::Cow;
@@ -25,7 +26,7 @@ pub struct GroundCand {
     pub id: u32,
 }
 
-/// For a nearest cell, the cells searched around it in exact BFS summation order.
+/// For a nearest cell, the cells searched around it, by ascending `slack`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GroundCandidates {
     pub entries: Vec<GroundCand>,
@@ -41,91 +42,57 @@ pub fn get_ground_candidates_table(state: &WorldState) -> GroundCandidatesTable 
     (0..state.mesh.cell_count as usize).map(|_| OnceLock::new()).collect()
 }
 
-#[inline]
-pub(super) fn classify_land_mode(entries: &[GroundCand]) -> u8 {
-    let mut all_ocean = true;
-    let mut all_pos_land = true;
-    for c in entries {
+/// Folds candidates, in any order, into their land mode (see `GroundCandidates::land_mode`).
+#[derive(Clone, Copy)]
+pub(super) struct LandModeFold {
+    all_ocean: bool,
+    all_pos_land: bool,
+}
+
+impl LandModeFold {
+    pub(super) const fn new() -> Self {
+        Self { all_ocean: true, all_pos_land: true }
+    }
+
+    /// Takes in `c`; true once the mode is settled as mixed (`2`), whatever follows.
+    #[inline]
+    pub(super) fn add(&mut self, c: &GroundCand) -> bool {
         if c.h0 >= 0.0 {
-            all_ocean = false;
+            self.all_ocean = false;
             let r = c.r as f64;
             let gx = c.gx as f64;
             let gy = c.gy as f64;
             let max_drop = (gx * gx + gy * gy).sqrt() * r;
             if (c.h0 as f64) - max_drop <= 0.0 {
-                all_pos_land = false;
+                self.all_pos_land = false;
             }
         } else {
-            all_pos_land = false;
+            self.all_pos_land = false;
         }
-        if !all_ocean && !all_pos_land {
+        !self.all_ocean && !self.all_pos_land
+    }
+
+    pub(super) fn mode(self) -> u8 {
+        if self.all_ocean { 0 } else if self.all_pos_land { 1 } else { 2 }
+    }
+}
+
+#[inline]
+pub(super) fn classify_land_mode(entries: &[GroundCand]) -> u8 {
+    let mut fold = LandModeFold::new();
+    for c in entries {
+        if fold.add(c) {
             return 2;
         }
     }
-    if all_ocean { 0 } else if all_pos_land { 1 } else { 2 }
+    fold.mode()
 }
 
 fn build_ground_candidates(state: &WorldState, field: &GroundField, nearest_cell: u32, elev: &[f32]) -> GroundCandidates {
-    let mesh = &state.mesh;
-    let mut stack_seen = [0u32; 96];
-    let mut stack_len = 1usize;
-    stack_seen[0] = nearest_cell;
-    let mut spill: Vec<u32> = Vec::new();
-    let mut ring_start = 0usize;
-    let mut ring_end = 1usize;
-    for _r in 0..GROUND_CANDIDATE_RINGS {
-        for idx in ring_start..ring_end {
-            let c = if spill.is_empty() { stack_seen[idx] } else { spill[idx] } as usize;
-            let s = mesh.cell_neighbor_offsets[c] as usize;
-            let e = mesh.cell_neighbor_offsets[c + 1] as usize;
-            for i in s..e {
-                let nb = mesh.cell_neighbor_ids[i];
-                if spill.is_empty() {
-                    if !stack_seen[..stack_len].contains(&nb) {
-                        if stack_len < stack_seen.len() {
-                            stack_seen[stack_len] = nb;
-                            stack_len += 1;
-                        } else {
-                            spill.reserve(128);
-                            spill.extend_from_slice(&stack_seen);
-                            spill.push(nb);
-                        }
-                    }
-                } else if !spill.contains(&nb) {
-                    spill.push(nb);
-                }
-            }
-        }
-        ring_start = ring_end;
-        ring_end = if spill.is_empty() { stack_len } else { spill.len() };
-    }
-    let seen_slice: &[u32] = if spill.is_empty() { &stack_seen[..stack_len] } else { &spill };
-    let near_lon = mesh.cell_lon[nearest_cell as usize] as f64;
-    let near_lat = mesh.cell_lat[nearest_cell as usize] as f64;
-    let mut entries = Vec::with_capacity(seen_slice.len());
-    for &c_u32 in seen_slice {
-        let c = c_u32 as usize;
-        let cx = mesh.cell_lon[c] as f64;
-        let cy = mesh.cell_lat[c] as f64;
-        let r = field.reach[c] as f64;
-        let dx_n = cx - near_lon;
-        let dy_n = cy - near_lat;
-        let apart = (dx_n * dx_n + dy_n * dy_n).sqrt();
-        let x = apart - r * 1.000001;
-        let slack = (x - x.abs() * 1e-6 - 1e-9) as f32;
-        entries.push(GroundCand {
-            slack,
-            cx: cx as f32,
-            cy: cy as f32,
-            r: r as f32,
-            h0: elev[c],
-            gx: field.grad_lon[c],
-            gy: field.grad_lat[c],
-            id: c_u32,
-        });
-    }
-    let land_mode = classify_land_mode(&entries);
-    GroundCandidates { entries, land_mode }
+    let mut ring_cells = Vec::with_capacity(RING_CELLS_CAPACITY);
+    let mut out = GroundCandidates { entries: Vec::new(), land_mode: 0 };
+    build_ground_candidates_into(GroundInputs { state, field, elev }, nearest_cell, &mut ring_cells, &mut out);
+    out
 }
 
 pub fn ground_candidates_of<'t>(
@@ -147,7 +114,7 @@ pub fn ground_candidates_of_with_elev<'t>(
     table[nearest_cell as usize].get_or_init(|| build_ground_candidates(state, field, nearest_cell, elev))
 }
 
-/// Exact subset of `candidates` whose reach disks intersect the box, preserving `slack` order.
+/// Exact subset of `candidates` whose reach disks intersect the box, keeping their `slack` order.
 pub fn filter_ground_candidates_for_box(
     cands: &GroundCandidates,
     min_lon: f64,
@@ -176,6 +143,37 @@ pub fn filter_ground_candidates_for_box(
     Cow::Owned(GroundCandidates { entries, land_mode })
 }
 
+/// What one candidate gives a point.
+enum Pull {
+    /// The point lies outside its reach disk.
+    None,
+    /// The point is at its site: the height there.
+    At(f64),
+    /// Weight `w` for its tangent plane's height `plane`, from site height `h0`.
+    Weighted { w: f64, plane: f64, h0: f64 },
+}
+
+#[inline]
+fn pull(c: &GroundCand, lon: f64, lat: f64) -> Pull {
+    let dx = lon - c.cx as f64;
+    let dy = lat - c.cy as f64;
+    let r = c.r as f64;
+    let d2 = dx * dx + dy * dy;
+    if d2 >= r * r {
+        return Pull::None;
+    }
+    let d = d2.sqrt();
+    let h0 = c.h0 as f64;
+    if d < 1e-9 {
+        return Pull::At(h0);
+    }
+    if d >= r {
+        return Pull::None;
+    }
+    let t = (r - d) / (r * d);
+    Pull::Weighted { w: t * t, plane: h0 + c.gx as f64 * dx + c.gy as f64 * dy, h0 }
+}
+
 /// Evaluates smooth ground elevation from pre-packed candidates (allocation-free).
 #[inline]
 pub fn smooth_ground_elevation_with_candidates(
@@ -186,72 +184,67 @@ pub fn smooth_ground_elevation_with_candidates(
     lon: f64,
     lat: f64,
 ) -> f64 {
-    let near_dx = lon - near_lon;
-    let near_dy = lat - near_lat;
+    let near = NearSite { lon: near_lon, lat: near_lat, elev: near_elev };
+    smooth_ground_elevation_over(candidates.entries.iter().copied(), candidates.land_mode, near, lon, lat)
+}
+
+/// Smooth ground elevation from the candidate ids of `near_cell` (ascending slack), each
+/// candidate made only when the evaluation reaches it (allocation-free).
+#[inline]
+pub fn smooth_ground_elevation_from_ids(
+    inputs: GroundInputs<'_>,
+    ids: &[u32],
+    land_mode: u8,
+    near_cell: usize,
+    lon: f64,
+    lat: f64,
+) -> f64 {
+    let mesh = &inputs.state.mesh;
+    let near = NearSite { lon: mesh.cell_lon[near_cell] as f64, lat: mesh.cell_lat[near_cell] as f64, elev: inputs.elev[near_cell] as f64 };
+    let cands = ids.iter().map(|&id| inputs.candidate(near.lon, near.lat, id));
+    smooth_ground_elevation_over(cands, land_mode, near, lon, lat)
+}
+
+/// The site and height of the cell nearest the evaluated point.
+#[derive(Clone, Copy)]
+struct NearSite {
+    lon: f64,
+    lat: f64,
+    elev: f64,
+}
+
+/// Smooth ground elevation at (`lon`, `lat`) from `candidates` by ascending slack.
+#[inline]
+fn smooth_ground_elevation_over(
+    candidates: impl Iterator<Item = GroundCand>,
+    land_mode: u8,
+    near: NearSite,
+    lon: f64,
+    lat: f64,
+) -> f64 {
+    let near_dx = lon - near.lon;
+    let near_dy = lat - near.lat;
     let near_d = (near_dx * near_dx + near_dy * near_dy).sqrt() * 1.000001 + 1e-9;
-    let entries = &candidates.entries;
-
-    if candidates.land_mode < 2 {
-        let mut w_sum = 0.0_f64;
-        let mut h_sum = 0.0_f64;
-        for c in entries {
-            if c.slack as f64 > near_d {
-                continue;
+    let near_elev = near.elev;
+    // Sorted by slack: the first candidate whose reach disk can not hold the point ends the list.
+    let reachable = candidates.take_while(|c| c.slack as f64 <= near_d);
+    let (mut w_sum, mut h_sum, mut land_w, mut land_h) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+    for c in reachable {
+        match pull(&c, lon, lat) {
+            Pull::None => {}
+            Pull::At(h) => return h,
+            Pull::Weighted { w, plane, h0 } => {
+                w_sum += w;
+                h_sum += w * plane;
+                if h0 >= 0.0 {
+                    land_w += w;
+                    land_h += w * plane.max(0.0);
+                }
             }
-            let dx = lon - c.cx as f64;
-            let dy = lat - c.cy as f64;
-            let r = c.r as f64;
-            let d2 = dx * dx + dy * dy;
-            if d2 >= r * r {
-                continue;
-            }
-            let d = d2.sqrt();
-            if d < 1e-9 {
-                return c.h0 as f64;
-            }
-            if d >= r {
-                continue;
-            }
-            let t = (r - d) / (r * d);
-            let w = t * t;
-            w_sum += w;
-            h_sum += w * (c.h0 as f64 + c.gx as f64 * dx + c.gy as f64 * dy);
         }
-        return if w_sum > 0.0 { h_sum / w_sum } else { near_elev };
     }
-
-    let mut w_sum = 0.0_f64;
-    let mut h_sum = 0.0_f64;
-    let mut land_w = 0.0_f64;
-    let mut land_h = 0.0_f64;
-    for c in entries {
-        if c.slack as f64 > near_d {
-            continue;
-        }
-        let dx = lon - c.cx as f64;
-        let dy = lat - c.cy as f64;
-        let r = c.r as f64;
-        let d2 = dx * dx + dy * dy;
-        if d2 >= r * r {
-            continue;
-        }
-        let d = d2.sqrt();
-        let h0 = c.h0 as f64;
-        if d < 1e-9 {
-            return h0;
-        }
-        if d >= r {
-            continue;
-        }
-        let t = (r - d) / (r * d);
-        let w = t * t;
-        let plane = h0 + c.gx as f64 * dx + c.gy as f64 * dy;
-        w_sum += w;
-        h_sum += w * plane;
-        if h0 >= 0.0 {
-            land_w += w;
-            land_h += w * (if plane > 0.0 { plane } else { 0.0 });
-        }
+    if land_mode < 2 {
+        return if w_sum > 0.0 { h_sum / w_sum } else { near_elev };
     }
     if w_sum <= 0.0 {
         return near_elev;

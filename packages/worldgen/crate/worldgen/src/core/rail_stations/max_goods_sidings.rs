@@ -5,7 +5,7 @@
 use super::rail_era_params::RailServiceKind;
 use crate::core::RailServicePattern;
 use crate::gen::city::station_layout::StationEnd;
-use fmg_js::JsSet;
+use rustc_hash::FxHashSet;
 
 /// One service's use of a station, as the station calculation needs it. Directions are along the
 /// station's axis: `a` is the end of the station one way, `b` the other.
@@ -43,7 +43,7 @@ pub fn stations_along_service(
     };
     let express = pattern == Some(RailServicePattern::Express);
     // `new Set(service.stationIds)`: membership only (only built when it is read).
-    let calls: Option<JsSet<u32>> = if express { Some(station_ids.iter().copied().collect()) } else { None };
+    let calls: Option<FxHashSet<u32>> = if express { Some(station_ids.iter().copied().collect()) } else { None };
     let mut out = vec![StationAlong { station_id: first, stops: true }];
     let mut at = first;
     for &id in route_ids {

@@ -8,7 +8,7 @@ import { getDeferredRiverCounts } from '@fantasy-maps/worldgen';
  *
  * Design goals:
  * - Instant reloads at any zoom (world overview or z16 city streets) without re-running terrain
- *   sampling, earcut, line extrusion, or city synthesis.
+ *   sampling, polygon fill, line extrusion, or city synthesis.
  * - Edit-safe for current and future user-specific edits:
  *   1. Keys include `tileCodeVersion` (SHA-1 of core + generator + tiles) + world scope key +
  *      content fingerprint + glyph atlas fingerprint + monotonic `editRevision`.
@@ -100,13 +100,41 @@ function fnv1aString(h: number, s: string): number {
 
 /**
  * Fast (<0.2 ms) content fingerprint of a `WorldState` so any in-memory or user-specific edit
- * (heightmap sculpting, polity/culture painting, route/POI edits, staged transport completion)
+ * (heightmap sculpting, polity/culture painting, route/POI edits)
  * automatically produces a distinct cache scope without hashing 30 MB of buffers.
  */
-export function computeWorldContentFingerprint(state: WorldState, complete: boolean): string {
-  const { meta, mesh, cells } = state;
-  let h = 0x811c9dc5;
-  h = fnv1aUpdate(h, complete ? 1 : 0);
+export function computeWorldContentFingerprint(state: WorldState): string {
+  let h = hashWorldCounts(0x811c9dc5, state);
+  const spheres = state.architecturalSpheres ?? [];
+  h = fnv1aUpdate(h, spheres.length);
+  for (let i = 0; i < spheres.length; i++) {
+    const sp = spheres[i]!;
+    h = fnv1aUpdate(h, sp.id);
+    h = fnv1aUpdate(h, sp.originCellId);
+    h = fnv1aString(h, sp.architecturalStyle);
+  }
+  h = hashCellSamples(h, state);
+
+  let customCities = 0;
+  for (let i = 0; i < state.settlements.length; i++) {
+    const s = state.settlements[i]!;
+    if (s.realizedGeometry) customCities++;
+  }
+  h = fnv1aUpdate(h, customCities);
+
+  for (let i = 0; i < state.cultures.length; i++) {
+    const c = state.cultures[i]!;
+    h = fnv1aUpdate(h, c.id);
+    h = fnv1aString(h, c.status ?? 'living');
+    if (c.architecturalStyle) h = fnv1aString(h, c.architecturalStyle);
+  }
+
+  return h.toString(36);
+}
+
+/** The world's seed, tone, size and bounds, and how many of each kind of feature it holds. */
+function hashWorldCounts(h: number, state: WorldState): number {
+  const { meta, mesh } = state;
   h = fnv1aUpdate(h, meta.worldSeed);
   h = fnv1aString(h, meta.params.worldTone ?? DEFAULT_WORLD_TONE);
   h = fnv1aUpdate(h, Math.round(meta.planetRadiusMeters));
@@ -137,85 +165,71 @@ export function computeWorldContentFingerprint(state: WorldState, complete: bool
   h = fnv1aUpdate(h, riverChannels);
   h = fnv1aUpdate(h, riverPolys);
   h = fnv1aUpdate(h, state.routes.length);
-  h = fnv1aUpdate(h, state.railServices?.length ?? 0);
-  const spheres = state.architecturalSpheres ?? [];
-  h = fnv1aUpdate(h, spheres.length);
-  for (let i = 0; i < spheres.length; i++) {
-    const sp = spheres[i]!;
-    h = fnv1aUpdate(h, sp.id);
-    h = fnv1aUpdate(h, sp.originCellId);
-    h = fnv1aString(h, sp.architecturalStyle);
-  }
+  return fnv1aUpdate(h, state.railServices?.length ?? 0);
+}
 
-  // Sample cell arrays across 64 evenly-spaced probes + count pinned cells for user edits
-  const n = mesh.cellCount;
-  if (n > 0) {
-    const step = Math.max(1, (n / 64) | 0);
-    for (let i = 0; i < n; i += step) {
-      h = fnv1aUpdate(h, Math.round(cells.elevationMeters[i]! * 10));
-      h = fnv1aUpdate(h, cells.polityId[i]!);
-      h = fnv1aUpdate(h, cells.cultureId[i]!);
-      if (cells.cultureShareOffsets && cells.cultureShareOffsets.length === n + 1) {
-        const cs = cells.cultureShareOffsets[i]!;
-        const ce = cells.cultureShareOffsets[i + 1]!;
-        h = fnv1aUpdate(h, ce - cs);
-        for (let k = cs; k < ce; k++) {
-          h = fnv1aUpdate(h, (cells.cultureShareIds[k]! << 8) | cells.cultureShareWeights[k]!);
-        }
-      }
-      if (cells.substrateCultureId && cells.substrateCultureId.length === n) {
-        h = fnv1aUpdate(h, cells.substrateCultureId[i]!);
-      }
-      if (cells.substrateStrength && cells.substrateStrength.length === n) {
-        h = fnv1aUpdate(h, cells.substrateStrength[i]!);
-      }
-      h = fnv1aUpdate(h, cells.religionId[i]!);
-      if (cells.religionShareOffsets.length === n + 1) {
-        const rs = cells.religionShareOffsets[i]!;
-        const re = cells.religionShareOffsets[i + 1]!;
-        h = fnv1aUpdate(h, re - rs);
-        for (let k = rs; k < re; k++) {
-          h = fnv1aUpdate(h, (cells.religionShareIds[k]! << 8) | cells.religionShareWeights[k]!);
-        }
-      }
-      h = fnv1aUpdate(h, cells.languageId[i]!);
-      if (cells.languageShareOffsets.length === n + 1) {
-        const ls = cells.languageShareOffsets[i]!;
-        const le = cells.languageShareOffsets[i + 1]!;
-        h = fnv1aUpdate(h, le - ls);
-        for (let k = ls; k < le; k++) {
-          h = fnv1aUpdate(h, (cells.languageShareIds[k]! << 8) | cells.languageShareWeights[k]!);
-        }
-      }
-      h = fnv1aUpdate(h, cells.biomeId[i]!);
-      h = fnv1aUpdate(h, cells.provinceId[i]!);
-      if (cells.municipalityId) h = fnv1aUpdate(h, cells.municipalityId[i]!);
-      h = fnv1aUpdate(h, cells.pinnedMask[i]!);
-    }
-    h = fnv1aUpdate(h, (state.provinces ?? []).length);
-    h = fnv1aUpdate(h, (state.municipalities ?? []).length);
-    let pinnedCount = 0;
-    for (let i = 0; i < n; i++) {
-      if (cells.pinnedMask[i] !== 0) pinnedCount++;
-    }
-    h = fnv1aUpdate(h, pinnedCount);
+/** One CSR share run (`offsets[i]..offsets[i + 1]`) of cell `i`: its length, then each id and weight. */
+function hashShares(
+  h: number,
+  offsets: ArrayLike<number>,
+  ids: ArrayLike<number>,
+  weights: ArrayLike<number>,
+  i: number,
+): number {
+  const start = offsets[i]!;
+  const end = offsets[i + 1]!;
+  h = fnv1aUpdate(h, end - start);
+  for (let k = start; k < end; k++) {
+    h = fnv1aUpdate(h, (ids[k]! << 8) | weights[k]!);
   }
+  return h;
+}
 
-  let customCities = 0;
-  for (let i = 0; i < state.settlements.length; i++) {
-    const s = state.settlements[i]!;
-    if (s.realizedGeometry) customCities++;
+/** Cell `i` of `n`: every per-cell value an edit may change. */
+function hashCellProbe(h: number, cells: WorldState['cells'], i: number, n: number): number {
+  h = fnv1aUpdate(h, Math.round(cells.elevationMeters[i]! * 10));
+  h = fnv1aUpdate(h, cells.polityId[i]!);
+  h = fnv1aUpdate(h, cells.cultureId[i]!);
+  if (cells.cultureShareOffsets && cells.cultureShareOffsets.length === n + 1) {
+    h = hashShares(h, cells.cultureShareOffsets, cells.cultureShareIds, cells.cultureShareWeights, i);
   }
-  h = fnv1aUpdate(h, customCities);
-
-  for (let i = 0; i < state.cultures.length; i++) {
-    const c = state.cultures[i]!;
-    h = fnv1aUpdate(h, c.id);
-    h = fnv1aString(h, c.status ?? 'living');
-    if (c.architecturalStyle) h = fnv1aString(h, c.architecturalStyle);
+  if (cells.substrateCultureId && cells.substrateCultureId.length === n) {
+    h = fnv1aUpdate(h, cells.substrateCultureId[i]!);
   }
+  if (cells.substrateStrength && cells.substrateStrength.length === n) {
+    h = fnv1aUpdate(h, cells.substrateStrength[i]!);
+  }
+  h = fnv1aUpdate(h, cells.religionId[i]!);
+  if (cells.religionShareOffsets.length === n + 1) {
+    h = hashShares(h, cells.religionShareOffsets, cells.religionShareIds, cells.religionShareWeights, i);
+  }
+  h = fnv1aUpdate(h, cells.languageId[i]!);
+  if (cells.languageShareOffsets.length === n + 1) {
+    h = hashShares(h, cells.languageShareOffsets, cells.languageShareIds, cells.languageShareWeights, i);
+  }
+  h = fnv1aUpdate(h, cells.biomeId[i]!);
+  h = fnv1aUpdate(h, cells.provinceId[i]!);
+  if (cells.municipalityId) h = fnv1aUpdate(h, cells.municipalityId[i]!);
+  return fnv1aUpdate(h, cells.pinnedMask[i]!);
+}
 
-  return h.toString(36);
+/**
+ * Cell arrays sampled at 64 evenly-spaced probes, the subdivision counts, and the pinned-cell
+ * count (user edits).
+ */
+function hashCellSamples(h: number, state: WorldState): number {
+  const { cells } = state;
+  const n = state.mesh.cellCount;
+  if (n <= 0) return h;
+  const step = Math.max(1, (n / 64) | 0);
+  for (let i = 0; i < n; i += step) h = hashCellProbe(h, cells, i, n);
+  h = fnv1aUpdate(h, (state.provinces ?? []).length);
+  h = fnv1aUpdate(h, (state.municipalities ?? []).length);
+  let pinnedCount = 0;
+  for (let i = 0; i < n; i++) {
+    if (cells.pinnedMask[i] !== 0) pinnedCount++;
+  }
+  return fnv1aUpdate(h, pinnedCount);
 }
 
 /**
@@ -296,11 +310,10 @@ export function buildTileScopeKey(
   tileCodeVersion: string,
   worldRecipeKey: string | undefined,
   state: WorldState,
-  complete: boolean,
   glyphAtlas: Pick<SdfGlyphAtlas, 'glyphs' | 'width' | 'height'>,
   editRevision: number = 0,
 ): string {
-  const fp = computeWorldContentFingerprint(state, complete);
+  const fp = computeWorldContentFingerprint(state);
   const base = worldRecipeKey ?? `adhoc:${state.meta.worldSeed}`;
   return `${CACHE_SCHEMA_TAG}|${tileCodeVersion}|${base}|${fp}|g${computeGlyphAtlasFingerprint(glyphAtlas)}|r${editRevision}`;
 }

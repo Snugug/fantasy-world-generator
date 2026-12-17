@@ -5,7 +5,6 @@ use crate::core::{
 };
 use crate::gen::city::geom_helpers::{point_in_poly, ring_bbox, Pt};
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::math;
 use rustc_hash::FxHashSet;
 
 #[inline]
@@ -21,7 +20,7 @@ pub(super) fn pt_ok_dry(ctx: &CitySiteContext, ponds: &[Vec<Pt>], p: Pt) -> bool
 }
 
 pub(super) fn seg_ok_dry(ctx: &CitySiteContext, ponds: &[Vec<Pt>], a: Pt, b: Pt) -> bool {
-    let d = math::hypot2(b[0] - a[0], b[1] - a[1]);
+    let d = crate::math::len2(b[0] - a[0], b[1] - a[1]);
     let steps = ((d / 10.0).ceil() as usize).clamp(2, 48);
     for s in 1..steps {
         let t = s as f64 / steps as f64;
@@ -49,7 +48,7 @@ pub(super) fn walk_along_road_dry(
     let mut next_v: isize = if forward { seg_idx as isize + 1 } else { seg_idx as isize };
     while rem > 0.5 && next_v >= 0 && (next_v as usize) < pts.len() {
         let tgt = pts[next_v as usize];
-        let seg_len = math::hypot2(tgt[0] - cur[0], tgt[1] - cur[1]);
+        let seg_len = crate::math::len2(tgt[0] - cur[0], tgt[1] - cur[1]);
         if seg_len < 1e-4 {
             next_v += if forward { 1 } else { -1 };
             continue;
@@ -68,7 +67,7 @@ pub(super) fn walk_along_road_dry(
                 break;
             }
         }
-        if math::hypot2(last_ok[0] - cur[0], last_ok[1] - cur[1]) >= 0.5 {
+        if crate::math::len2(last_ok[0] - cur[0], last_ok[1] - cur[1]) >= 0.5 {
             out.push(last_ok);
         }
         if hit_blocked || take < seg_len - 1e-4 {
@@ -103,7 +102,7 @@ pub(super) fn nearest_urban_street_snap(
             let l2 = dx * dx + dy * dy;
             let u = if l2 > 1e-6 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
             let proj = [a[0] + u * dx, a[1] + u * dy];
-            let d = math::hypot2(proj[0] - p[0], proj[1] - p[1]);
+            let d = crate::math::len2(proj[0] - p[0], proj[1] - p[1]);
             if d < min_any_d {
                 min_any_d = d;
             }
@@ -130,7 +129,7 @@ pub(super) fn nearest_urban_street_snap(
 pub(super) fn find_dry_elbow(ctx: &CitySiteContext, ponds: &[Vec<Pt>], a: Pt, b: Pt) -> Option<Pt> {
     let dx = b[0] - a[0];
     let dy = b[1] - a[1];
-    let l = math::hypot2(dx, dy).max(1.0);
+    let l = crate::math::len2(dx, dy).max(1.0);
     let (nx, ny) = (-dy / l, dx / l);
     let (mx, my) = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5);
     for &off in &[18.0, 38.0, 72.0, 120.0, 180.0] {

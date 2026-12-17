@@ -2,8 +2,7 @@
 
 use super::get_blob_power::{clamp, GRID_DIM};
 use super::heightmap_generator::{HeightmapGenerator, InvertAxes, ModifyTarget};
-use fmg_js::math::{atan2, cos, hypot2, pow, sin};
-use fmg_js::{max, min};
+
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
 
@@ -16,8 +15,8 @@ impl<'m> HeightmapGenerator<'m> {
         let ellip_x = self.rng.range(0.27, 0.33);
         let ellip_y = self.rng.range(0.27, 0.33);
         let tilt = self.rng.range(-0.45, 0.45);
-        let cos_t = cos(tilt);
-        let sin_t = sin(tilt);
+        let cos_t = f64::cos(tilt);
+        let sin_t = f64::sin(tilt);
 
         for c in 0..self.mesh.cell_count as usize {
             let dx = self.cell_nx(c) - 0.5;
@@ -27,10 +26,10 @@ impl<'m> HeightmapGenerator<'m> {
             let rx = self.raw_nx[c] as f64;
             let ry = self.raw_ny[c] as f64;
             let warp_r = 0.16 * self.warp_noise.fbm(rx * 5.2 + 1.9, ry * 5.2 - 2.7, 3);
-            let r = hypot2(ux, uy) + warp_r;
-            let theta = atan2(uy, ux);
-            let d_a = atan2(sin(theta - gap_a), cos(theta - gap_a)).abs();
-            let d_b = atan2(sin(theta - gap_b), cos(theta - gap_b)).abs();
+            let r = crate::math::len2(ux, uy) + warp_r;
+            let theta = f64::atan2(uy, ux);
+            let d_a = f64::atan2(f64::sin(theta - gap_a), f64::cos(theta - gap_a)).abs();
+            let d_b = f64::atan2(f64::sin(theta - gap_b), f64::cos(theta - gap_b)).abs();
             let in_pass = d_a < 0.22 || d_b < 0.16;
 
             if r < 0.62 {
@@ -50,13 +49,13 @@ impl<'m> HeightmapGenerator<'m> {
         let ring_count = 18;
         for i in 0..ring_count {
             let theta = (i as f64 / ring_count as f64) * PI * 2.0 + self.rng.range(-0.08, 0.08);
-            let d_a = atan2(sin(theta - gap_a), cos(theta - gap_a)).abs();
-            let d_b = atan2(sin(theta - gap_b), cos(theta - gap_b)).abs();
+            let d_a = f64::atan2(f64::sin(theta - gap_a), f64::cos(theta - gap_a)).abs();
+            let d_b = f64::atan2(f64::sin(theta - gap_b), f64::cos(theta - gap_b)).abs();
             if d_a < 0.28 || d_b < 0.22 {
                 continue;
             }
-            let lx = cos(theta) * ellip_x * 0.93;
-            let ly = sin(theta) * ellip_y * 0.93;
+            let lx = f64::cos(theta) * ellip_x * 0.93;
+            let ly = f64::sin(theta) * ellip_y * 0.93;
             let cx = clamp(0.5 + lx * cos_t - ly * sin_t, 0.14, 0.86);
             let cy = clamp(0.5 + lx * sin_t + ly * cos_t, 0.14, 0.86);
             let cell = self.find_cell_at_norm(cx, cy);
@@ -127,8 +126,8 @@ impl<'m> HeightmapGenerator<'m> {
         for c in 0..n {
             let sx = if do_x { 1.0 - self.raw_nx[c] as f64 } else { self.raw_nx[c] as f64 };
             let sy = if do_y { 1.0 - self.raw_ny[c] as f64 } else { self.raw_ny[c] as f64 };
-            let gx = min(gd - 1.0, (sx * gd).floor()) as usize;
-            let gy = min(gd - 1.0, (sy * gd).floor()) as usize;
+            let gx = f64::min(gd - 1.0, (sx * gd).floor()) as usize;
+            let gy = f64::min(gd - 1.0, (sy * gd).floor()) as usize;
             let src = self.find_canonical_cell(sx, sy, self.grid_hints[gy * GRID_DIM + gx] as i64);
             self.h[c] = copy[src];
         }
@@ -177,7 +176,7 @@ impl<'m> HeightmapGenerator<'m> {
             let q = queue[head];
             head += 1;
             let cur_change = self.change[q] as f64;
-            // pow(cur_change, blobPower) is the same for every neighbour: computed once.
+            // f64::powf(cur_change, blobPower) is the same for every neighbour: computed once.
             let mut cur_pow: Option<f64> = None;
             let s = self.mesh.cell_neighbor_offsets[q] as usize;
             let e = self.mesh.cell_neighbor_offsets[q + 1] as usize;
@@ -194,7 +193,7 @@ impl<'m> HeightmapGenerator<'m> {
                             self.raw_ny[nb] as f64 * 4.8 - salt * 1.13,
                             3,
                         );
-                let val = *cur_pow.get_or_insert_with(|| pow(cur_change, self.blob_power)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
+                let val = *cur_pow.get_or_insert_with(|| f64::powf(cur_change, self.blob_power)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
                 self.change[nb] = val as f32;
                 touched.push(nb);
                 if val > 1.0 {
@@ -210,11 +209,11 @@ impl<'m> HeightmapGenerator<'m> {
             }
             let cur = self.h[c] as f64;
             if sharp_peak {
-                self.h[c] = min(100.0, cur + delta) as f32;
+                self.h[c] = f64::min(100.0, cur + delta) as f32;
             } else {
                 // Softly compress overlapping continental shield hills above lowland plateau height (h=35)
-                let atten = if cur > 35.0 { max(0.2, 1.0 - (cur - 35.0) / 46.0) } else { 1.0 };
-                self.h[c] = min(100.0, cur + delta * atten) as f32;
+                let atten = if cur > 35.0 { f64::max(0.2, 1.0 - (cur - 35.0) / 46.0) } else { 1.0 };
+                self.h[c] = f64::min(100.0, cur + delta * atten) as f32;
             }
         }
     }
@@ -237,7 +236,7 @@ impl<'m> HeightmapGenerator<'m> {
                 let q = queue[head];
                 head += 1;
                 let cur_change = self.change[q] as f64;
-            // pow(cur_change, blobPower) is the same for every neighbour: computed once.
+            // f64::powf(cur_change, blobPower) is the same for every neighbour: computed once.
             let mut cur_pow: Option<f64> = None;
                 let s = self.mesh.cell_neighbor_offsets[q] as usize;
                 let e = self.mesh.cell_neighbor_offsets[q + 1] as usize;
@@ -254,7 +253,7 @@ impl<'m> HeightmapGenerator<'m> {
                                 self.raw_ny[nb] as f64 * 5.2 + salt * 1.43,
                                 3,
                             );
-                    let val = *cur_pow.get_or_insert_with(|| pow(cur_change, self.blob_power)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
+                    let val = *cur_pow.get_or_insert_with(|| f64::powf(cur_change, self.blob_power)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
                     self.change[nb] = val as f32;
                     touched.push(nb);
                     if val > 1.0 {
@@ -264,7 +263,7 @@ impl<'m> HeightmapGenerator<'m> {
             }
 
             for &c in &touched {
-                self.h[c] = max(0.0, self.h[c] as f64 - self.change[c] as f64) as f32;
+                self.h[c] = f64::max(0.0, self.h[c] as f64 - self.change[c] as f64) as f32;
             }
         }
     }
@@ -285,7 +284,7 @@ impl<'m> HeightmapGenerator<'m> {
         } {
             seg.push(cur);
             used.insert(cur);
-            let cur_dist = hypot2(tx - self.cell_nx(cur), ty - self.cell_ny(cur));
+            let cur_dist = crate::math::len2(tx - self.cell_nx(cur), ty - self.cell_ny(cur));
             if cur_dist < 0.012 {
                 break;
             }
@@ -299,7 +298,7 @@ impl<'m> HeightmapGenerator<'m> {
                 if used.contains(&nb) && nb != to {
                     continue;
                 }
-                let d = hypot2(tx - self.cell_nx(nb), ty - self.cell_ny(nb));
+                let d = crate::math::len2(tx - self.cell_nx(nb), ty - self.cell_ny(nb));
                 let progress_penalty = if d > cur_dist * 0.98 { 0.03 } else { 0.0 };
                 let water_penalty = if prefer_land && (self.h[nb] as f64) < 20.0 { 0.045 } else { 0.0 };
                 let jitter = (self.rng.next() - 0.5) * 0.026;

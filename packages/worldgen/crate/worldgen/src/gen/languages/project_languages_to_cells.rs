@@ -5,7 +5,6 @@ use super::compute_spoken_language_shares::compute_spoken_language_shares;
 use crate::core::{create_prng, derive_seed, LanguageStatus, WorldState, PIN_LANGUAGE};
 use crate::gen::settlement_graph::build_settlement_graph;
 use fmg_js::jsb::{Uint16Array, Uint32Array, Uint8Array};
-use fmg_js::sort;
 
 /// `projectLanguagesToCells`: projects settlement `languageShares` onto the `WorldCells` CSR arrays
 /// with Dial's 4-bucket integer Dijkstra and a nearest-settlement fallback. Respects `PIN_LANGUAGE`.
@@ -63,21 +62,14 @@ pub fn project_languages_to_cells(state: &mut WorldState) {
         .unwrap_or(state.languages[0].id);
 
     for (i, s) in settlements.iter().enumerate() {
-        s_polity[i] = fmg_js::to_uint16(s.polity_id as f64);
+        s_polity[i] = (s.polity_id as f64) as i64 as u16;
         let mut entries: Vec<(f64, f64)> = s
             .language_shares
             .iter()
-            .map(|(k, &v)| (fmg_js::num::string_to_number(&k), v))
+            .map(|(k, &v)| (crate::parse_num(&k), v))
             .filter(|&(_, v)| v > 0.0)
             .collect();
-        sort::sort_by(&mut entries, |a, b| {
-            let d = b.1 - a.1;
-            if fmg_js::truthy(d) {
-                d
-            } else {
-                a.0 - b.0
-            }
-        });
+        entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
 
         if entries.is_empty() {
             s_id_list.push(fallback_lang_id as f64);
@@ -85,14 +77,14 @@ pub fn project_languages_to_cells(state: &mut WorldState) {
         } else {
             for &(lid, share) in &entries {
                 s_id_list.push(lid);
-                s_weight_list.push(fmg_js::max(1.0, fmg_js::min(255.0, fmg_js::round(share * 255.0))));
+                s_weight_list.push(f64::max(1.0, f64::min(255.0, (share * 255.0).round())));
             }
         }
         s_offsets[i + 1] = s_id_list.len() as u32;
     }
 
-    let s_ids: Vec<u16> = s_id_list.iter().map(|&x| fmg_js::to_uint16(x)).collect();
-    let s_weights: Vec<u8> = s_weight_list.iter().map(|&x| fmg_js::to_uint8(x)).collect();
+    let s_ids: Vec<u16> = s_id_list.iter().map(|&x| x as i64 as u16).collect();
+    let s_weights: Vec<u8> = s_weight_list.iter().map(|&x| x as i64 as u8).collect();
 
     let mut dist = vec![0x3fff_ffffi32; n];
     let mut owner = vec![-1i32; n];
@@ -179,9 +171,9 @@ pub fn project_languages_to_cells(state: &mut WorldState) {
         s_lat[i] = settlements[i].lat;
         mean_lat += s_lat[i];
     }
-    mean_lat /= fmg_js::max(1.0, s_count as f64);
+    mean_lat /= f64::max(1.0, s_count as f64);
     let rad_lat = (mean_lat * std::f64::consts::PI) / 180.0;
-    let cos_lat = fmg_js::max(
+    let cos_lat = f64::max(
         0.2,
         1.0 - (rad_lat * rad_lat) / 2.0 + (rad_lat * rad_lat * rad_lat * rad_lat) / 24.0,
     );

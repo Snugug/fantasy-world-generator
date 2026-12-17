@@ -1,47 +1,40 @@
-//! Port of packages/generator/src/rail/drawn-readings.ts.
+//! What is read once of each drawn route and kept for the checks, and the helpers the drawn
+//! readings share.
 //!
-//! What is read once of each drawn route and kept for the checks.
-//!
-//! The TS keeps its readings in `WeakMap`s keyed by the identity of a route's `coordinates` array.
-//! Every reading kept is a pure function of the coordinates' values (and of the planet radius, which
-//! does not change), so the port keys them by the coordinates' contents (their bits) instead: a hit
-//! gives exactly what recomputing would, as an identity hit does in the TS.
+//! Readings are kept by the contents (bits) of a route's coordinates: every reading kept is a pure
+//! function of them (and of the planet radius, which does not change).
 
+use crate::core::geo::{flat_line_meters, lon_lat_to_mercator_normalized};
 use crate::core::{Route, Settlement, WorldState};
-use crate::gen::det_geo::{haversine_meters, lon_lat_to_mercator_normalized};
-use fmg_js::collections::JsSet;
-use fmg_js::JsMap;
-use indexmap::Equivalent;
+use crate::gen::min_heap::MinHeap;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::hash::{Hash, Hasher};
 
-/// `ReadonlySet<number>` of settlement ids, as the drawn readings take them (a Set read only by `has`).
-pub trait IdSet {
-    fn has(&self, id: i64) -> bool;
+/// A rule the drawn network breaks, as the checks between plans read it (settlement ids).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DrawnFault {
+    /// Stations `.0 < .1` a train links only far round.
+    FarRound(u32, u32),
+    /// Line end `.0` stops short of station `.1`.
+    StopShort(u32, u32),
+    /// More track around the station than its stations and tracks need.
+    Crowded(u32),
+    /// A line ends at a place no line may end at.
+    BadEnd(u32),
+    /// The capitals `.0` and `.1` of bordering polities are on different pieces of the network.
+    Apart(u32, u32),
+    /// The stretch between stations `.0 < .1` (idle, winding, or crowding a station).
+    Stretch(u32, u32),
+    /// Place `.0` (under 5,000) ends a line while seat `.1` of its polity has no rail.
+    PassedSeat(u32, u32),
 }
 
-impl IdSet for JsSet<u32> {
-    fn has(&self, id: i64) -> bool {
-        id >= 0 && id <= u32::MAX as i64 && self.contains(&(id as u32))
-    }
-}
+/// The faults of a drawn network, in order.
+pub type DrawnFaults = std::collections::BTreeSet<DrawnFault>;
 
-impl IdSet for FxHashSet<u32> {
-    fn has(&self, id: i64) -> bool {
-        id >= 0 && id <= u32::MAX as i64 && self.contains(&(id as u32))
-    }
-}
-
-impl IdSet for JsSet<i32> {
-    fn has(&self, id: i64) -> bool {
-        id >= i32::MIN as i64 && id <= i32::MAX as i64 && self.contains(&(id as i32))
-    }
-}
-
-impl IdSet for FxHashSet<i32> {
-    fn has(&self, id: i64) -> bool {
-        id >= i32::MIN as i64 && id <= i32::MAX as i64 && self.contains(&(id as i32))
-    }
+/// Whether settlement `id` is in `set`.
+#[inline]
+pub fn has(set: &FxHashSet<u32>, id: i32) -> bool {
+    u32::try_from(id).is_ok_and(|id| set.contains(&id))
 }
 
 /// Unit tangent of `route` at `stationId` as drawn, pointing away from the station (Mercator).
@@ -49,7 +42,7 @@ pub fn tangent_at(route: &Route, station_id: i32) -> [f64; 2] {
     tangent_of_coords(&route.coordinates, route.from_settlement_id == station_id)
 }
 
-/// `tangentAt` on coordinates `c`, read from the start (`fwd`) or from the end.
+/// [`tangent_at`] on coordinates `c`, read from the start (`fwd`) or from the end.
 pub fn tangent_of_coords(c: &[f32], fwd: bool) -> [f64; 2] {
     let n = c.len() / 2;
     let at = |k: usize| -> [f64; 2] {
@@ -59,7 +52,7 @@ pub fn tangent_of_coords(c: &[f32], fwd: bool) -> [f64; 2] {
     let [x0, y0] = at(0);
     for k in 1..n {
         let [x, y] = at(k);
-        let len = (fmg_js::math::pow(x - x0, 2.0) + fmg_js::math::pow(y - y0, 2.0)).sqrt();
+        let len = (f64::powf(x - x0, 2.0) + f64::powf(y - y0, 2.0)).sqrt();
         if len > 1e-9 {
             return [(x - x0) / len, (y - y0) / len];
         }
@@ -67,8 +60,8 @@ pub fn tangent_of_coords(c: &[f32], fwd: bool) -> [f64; 2] {
     [0.0, 0.0]
 }
 
-/// `Track`: a route out of a station (see drawn-far-round). `route` is the index of the route in the
-/// list read; `next` is the index (in the station map) of the tracks at `to`.
+/// A route out of a station. `route` is the index of the route in the list read; `next` is the
+/// index (in the station map) of the tracks at `to`.
 #[derive(Clone, Debug)]
 pub struct Track {
     pub route: usize,
@@ -85,75 +78,53 @@ pub struct Track {
     pub in_tangent: [f64; 2],
 }
 
-/// A key of a kept reading: the bits of a route's coordinates.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CoordsKey(Box<[u32]>);
-
-impl CoordsKey {
-    pub fn of(c: &[f32]) -> Self {
-        CoordsKey(c.iter().map(|x| x.to_bits()).collect())
-    }
+/// What is read once of one route's coordinates.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RouteReading {
+    /// Metres along the coordinates.
+    pub meters: Option<f64>,
+    /// Kilometres along them, summed piece by piece in km.
+    pub km_by_piece: Option<f64>,
+    /// The tangents at the two ends (from end, to end).
+    pub tangents: Option<[[f64; 2]; 2]>,
 }
 
-impl Hash for CoordsKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_usize(self.0.len());
-        for &b in self.0.iter() {
-            state.write_u32(b);
-        }
-    }
-}
-
-/// A borrowed coordinates array, looked up in the kept readings without copying it.
-pub struct CoordsRef<'b>(pub &'b [f32]);
-
-impl Hash for CoordsRef<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_usize(self.0.len());
-        for &x in self.0 {
-            state.write_u32(x.to_bits());
-        }
-    }
-}
-
-impl Equivalent<CoordsKey> for CoordsRef<'_> {
-    fn equivalent(&self, key: &CoordsKey) -> bool {
-        key.0.len() == self.0.len() && key.0.iter().zip(self.0.iter()).all(|(&k, x)| k == x.to_bits())
-    }
-}
-
-/// `DrawnReadings`: what the readings work out about routes and settlements that does not change
+/// What the readings work out about routes and settlements that does not change
 /// while both stay as they are, kept from one reading to the next. Whoever makes one must drop it
 /// before any settlement's place changes (the planner makes one for the plans of one network).
 #[derive(Debug, Default)]
 pub struct DrawnReadings {
-    /// Metres along a route's coordinates, by the coordinates.
-    pub meters: JsMap<CoordsKey, f64>,
-    /// Kilometres along a route's coordinates, summed piece by piece in km, by the coordinates.
-    pub km_by_piece: JsMap<CoordsKey, f64>,
-    /// A route's tangents at its two ends (from end, to end), by the coordinates.
-    pub tangents: JsMap<CoordsKey, [[f64; 2]; 2]>,
-    /// Straight kilometres between two settlements, by `a * 2^26 + b`.
-    pub straight_km: FxHashMap<i64, f64>,
+    /// The readings of each route, by the bits of its coordinates.
+    by_coords: FxHashMap<Box<[u32]>, RouteReading>,
+    /// The coordinates looked up last, as bits.
+    key: Vec<u32>,
     /// The settlements by id, as indexes into `state.settlements`.
     pub by_id: Option<FxHashMap<i64, usize>>,
 }
 
-/// `createDrawnReadings()`.
+impl DrawnReadings {
+    /// The readings kept of coordinates `c` (none yet the first time they are asked for).
+    pub fn of(&mut self, c: &[f32]) -> &mut RouteReading {
+        self.key.clear();
+        self.key.extend(c.iter().map(|x| x.to_bits()));
+        if !self.by_coords.contains_key(self.key.as_slice()) {
+            self.by_coords.insert(self.key.as_slice().into(), RouteReading::default());
+        }
+        self.by_coords.get_mut(self.key.as_slice()).expect("inserted above")
+    }
+}
+
+/// Empty readings.
 pub fn create_drawn_readings() -> DrawnReadings {
     DrawnReadings::default()
 }
 
-/// `new Map(state.settlements.map((s) => [s.id, s]))`, as indexes (a later settlement of the same id wins).
+/// Settlement id -> index into `state.settlements` (a later settlement of the same id wins).
 fn settlement_index(state: &WorldState) -> FxHashMap<i64, usize> {
-    let mut m = FxHashMap::default();
-    for (i, s) in state.settlements.iter().enumerate() {
-        m.insert(s.id as i64, i);
-    }
-    m
+    state.settlements.iter().enumerate().map(|(i, s)| (s.id as i64, i)).collect()
 }
 
-/// `settlementsById(state, kept)`: settlement id -> index into `state.settlements`. With `kept`, the
+/// Settlement id -> index into `state.settlements`. With `kept`, the
 /// map kept there is taken out (made first if there is none); give it back with
 /// [`keep_settlements_by_id`] when done.
 pub fn settlements_by_id(state: &WorldState, kept: Option<&mut DrawnReadings>) -> FxHashMap<i64, usize> {
@@ -170,33 +141,21 @@ pub fn keep_settlements_by_id(kept: Option<&mut DrawnReadings>, by_id: FxHashMap
     }
 }
 
-/// `byId.get(id)!`.
 #[inline]
 pub fn settlement_of<'s>(state: &'s WorldState, by_id: &FxHashMap<i64, usize>, id: i64) -> &'s Settlement {
     &state.settlements[by_id[&id]]
 }
 
-/// `coordinateMeters(r, R, kept)`: metres along `r`'s coordinates.
+/// Metres along `r`'s coordinates.
 pub fn coordinate_meters(r: &Route, radius: f64, kept: Option<&mut DrawnReadings>) -> f64 {
     let c: &[f32] = &r.coordinates;
-    if let Some(k) = kept.as_ref() {
-        if let Some(&had) = k.meters.get(&CoordsRef(c)) {
-            return had;
-        }
+    match kept {
+        None => flat_line_meters(c, radius),
+        Some(k) => *k.of(c).meters.get_or_insert_with(|| flat_line_meters(c, radius)),
     }
-    let mut m = 0.0;
-    let mut i = 2;
-    while i < c.len() {
-        m += haversine_meters(c[i - 2] as f64, c[i - 1] as f64, c[i] as f64, c[i + 1] as f64, radius);
-        i += 2;
-    }
-    if let Some(k) = kept {
-        k.meters.insert(CoordsKey::of(c), m);
-    }
-    m
 }
 
-/// `FarRoundLimits`.
+/// How far round by rail stations near each other may be.
 #[derive(Clone, Copy, Debug)]
 pub struct FarRoundLimits {
     pub neighbour_km: f64,
@@ -206,4 +165,73 @@ pub struct FarRoundLimits {
     /// A train runs straight on through a station within this, degrees (the drawn-line limit).
     pub through_deg: f64,
     pub major_population: f64,
+}
+
+/// Km of route `r`: its set length, else its length as drawn.
+pub fn drawn_route_km(r: &Route, radius: f64, kept: Option<&mut DrawnReadings>) -> f64 {
+    match r.length_meters {
+        Some(lm) => lm / 1000.0,
+        None => coordinate_meters(r, radius, kept) / 1000.0,
+    }
+}
+
+/// For each station, the stations a route joins it to and the route's km, in route order: one
+/// list for every station, read through `get`.
+pub struct DrawnLinks {
+    /// Station id -> where its links start in `flat`, and how many there are.
+    at: FxHashMap<i32, (u32, u32)>,
+    flat: Vec<(i32, f64)>,
+}
+
+impl DrawnLinks {
+    /// The stations a route joins station `id` to, and the routes' km.
+    pub fn get(&self, id: &i32) -> Option<&[(i32, f64)]> {
+        self.at.get(id).map(|&(start, n)| &self.flat[start as usize..(start + n) as usize])
+    }
+}
+
+/// For each station, the stations a route joins it to and the route's km.
+pub fn rail_links_of(rail: &[&Route], mut km_of: impl FnMut(&Route) -> f64) -> DrawnLinks {
+    let kms: Vec<f64> = rail.iter().map(|r| km_of(r)).collect();
+    let mut at: FxHashMap<i32, (u32, u32)> = FxHashMap::default();
+    for r in rail {
+        for id in [r.from_settlement_id, r.to_settlement_id] {
+            at.entry(id).or_insert((0, 0)).1 += 1;
+        }
+    }
+    // Each station's room; the stations' places in `flat` do not change the order of their links.
+    let mut next = 0;
+    for v in at.values_mut() {
+        let n = v.1;
+        *v = (next, 0);
+        next += n;
+    }
+    let mut flat = vec![(0, 0.0); next as usize];
+    for (r, &km) in rail.iter().zip(&kms) {
+        for (a, b) in [(r.from_settlement_id, r.to_settlement_id), (r.to_settlement_id, r.from_settlement_id)] {
+            let e = at.get_mut(&a).expect("counted above");
+            flat[(e.0 + e.1) as usize] = (b, km);
+            e.1 += 1;
+        }
+    }
+    DrawnLinks { at, flat }
+}
+
+/// Shortest km by rail from station `from` over `links` to each station it reaches.
+pub fn rail_km_from(links: &DrawnLinks, from: i32) -> FxHashMap<i32, f64> {
+    let mut best: FxHashMap<i32, f64> = FxHashMap::default();
+    best.insert(from, 0.0);
+    let mut heap = MinHeap::new();
+    heap.push(from as u32, 0.0);
+    while let Some((u, _)) = heap.pop() {
+        let u = u as i32;
+        let d = best[&u];
+        for &(v, km) in links.get(&u).into_iter().flatten() {
+            if best.get(&v).copied().unwrap_or(f64::INFINITY) > d + km {
+                best.insert(v, d + km);
+                heap.push(v as u32, d + km);
+            }
+        }
+    }
+    best
 }

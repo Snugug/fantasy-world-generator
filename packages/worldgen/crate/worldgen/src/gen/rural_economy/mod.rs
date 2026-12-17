@@ -24,4 +24,4 @@ pub mod spur_priority;
 
 pub use generate_rural_economy::generate_rural_economy;
 pub use remap_rural_sites::remap_rural_sites;
-pub use resolve_mine_deposit::{resolve_agrarian_regime, resolve_mine_deposit, MineDepositInfo};
+pub use resolve_mine_deposit::{resolve_agrarian_regime, resolve_mine_deposit};

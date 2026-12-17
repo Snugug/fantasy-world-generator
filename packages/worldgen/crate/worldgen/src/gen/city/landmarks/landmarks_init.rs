@@ -12,7 +12,6 @@ use crate::gen::city::site_context::{CitySiteContext, RailStationMode};
 use crate::gen::city::street_networks::StreetNetworkResult;
 use crate::gen::city::walls_and_water::WallsAndWaterResult;
 use crate::gen::city::wards_and_blocks::WardPartitionResult;
-use fmg_js::math;
 use rustc_hash::FxHashMap;
 
 pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
@@ -83,7 +82,7 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
             let b = line.pts[i + 1];
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
-            let l = math::hypot2(dx, dy);
+            let l = crate::math::len2(dx, dy);
             if l < 16.0 {
                 continue;
             }
@@ -91,14 +90,14 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
             let my = (a[1] + b[1]) * 0.5;
             street_anchors.push(StreetAnchor {
                 pos: [mx, my],
-                angle_rad: math::atan2(dy, dx),
-                dist_from_center: math::hypot2(mx - center[0], my - center[1]),
+                angle_rad: f64::atan2(dy, dx),
+                dist_from_center: crate::math::len2(mx - center[0], my - center[1]),
                 half_w: line.width_m / 2.0,
                 is_main_road,
             });
         }
     }
-    fmg_js::sort::v8_sort_copy(&mut street_anchors, |a, b| a.dist_from_center - b.dist_from_center);
+    street_anchors.sort_by(|&a, &b| a.dist_from_center.total_cmp(&b.dist_from_center));
     let main_street_anchors: Vec<StreetAnchor> = street_anchors.iter().copied().filter(|a| a.is_main_road).collect();
     let central_station_scale = match scale_band {
         SettlementScaleBand::Village => InstitutionScale::Standard,
@@ -153,7 +152,7 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
             _ => 4.0,
         }
     }
-    fmg_js::sort::sort_by(&mut pending, |a, b| prio(a.kind) - prio(b.kind));
+    pending.sort_by(|a, b| prio(a.kind).total_cmp(&prio(b.kind)));
     let signatures = select_style_signature_institutions(
         style,
         &SignatureInstitutionContext {

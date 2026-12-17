@@ -36,11 +36,6 @@ impl<T: Copy + Default> DenseMap<T> {
     }
 
     #[inline]
-    pub fn contains_key(&self, k: usize) -> bool {
-        k < self.stamp.len() && self.stamp[k] == self.gen
-    }
-
-    #[inline]
     pub fn insert(&mut self, k: usize, v: T) {
         if k >= self.stamp.len() {
             let n = (k + 1).max(self.stamp.len() * 2).max(64);

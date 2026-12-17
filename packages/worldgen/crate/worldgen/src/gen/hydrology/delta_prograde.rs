@@ -33,20 +33,21 @@ pub fn dry_coastal_slope(surf: &HydroSurface<'_>, pts: &[Point2D]) -> (f64, f64)
     (slope, h_mouth)
 }
 
-/// Classifies an ocean or lake outlet into its geomorphic morphology.
+/// Classifies an ocean or lake outlet into its geomorphic morphology. `catchment_top_m` is the
+/// highest ground draining to the river: the basin relief that sets its sediment supply.
 pub fn classify_river_mouth(
     surf: &HydroSurface<'_>,
     pts: &[Point2D],
     flux: &[f64],
     mouth_wid: i32,
+    catchment_top_m: f64,
 ) -> RiverMouthKind {
     if mouth_wid < 0 {
         return RiverMouthKind::Confluence;
     }
     let mouth_flux = *flux.last().unwrap_or(&0.0);
-    let h_source = surf.sample_elev(pts[0][0], pts[0][1]);
     let (s_coast, h_mouth) = dry_coastal_slope(surf, pts);
-    let relief = (h_source - h_mouth).max(0.0);
+    let relief = (catchment_top_m - h_mouth).max(0.0);
 
     let width_scale = (surf.map_width_km / 3200.0).clamp(0.4, 3.0);
     let s_coast_ref = s_coast * width_scale;
@@ -257,7 +258,7 @@ pub fn prograde_delta_shelf_cells(
                 if land_nbs * 2 >= deg && land_nbs >= 3 {
                     let rx = (state.mesh.cell_lon[nb] as f64 - mx) * m_lon;
                     let ry = (state.mesh.cell_lat[nb] as f64 - my) * m_per_deg_lat;
-                    enclosed_ocean.push((nb, rx.hypot(ry)));
+                    enclosed_ocean.push((nb, crate::math::len2(rx, ry)));
                 }
             }
         }

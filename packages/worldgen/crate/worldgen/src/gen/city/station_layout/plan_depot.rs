@@ -5,8 +5,7 @@ use super::station_calls::{arc_towards, DepotTargets};
 use super::station_layout::{diverge_length, diverge_pts, ladder_toes, DepotPlan, StationEnd, StationGoodsLayout};
 use crate::core::{headshunt_length_for, SeparateReason};
 use crate::gen::city::geom_helpers::Pt;
-use fmg_js::math::hypot2;
-use fmg_js::{max, min};
+
 
 impl<'s, 'a> LayoutStationOnce<'s, 'a> {
     /// The freight branch and its depot (rules 9a–9d); see the TS doc comment. Null when none is.
@@ -50,18 +49,18 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         // Siding 0, the longest, runs from the neck back past the fan to the buffers (layYard).
         let longest_siding_m = fan_len + 2.0 + self.depot_yard_len;
         let depot_back = longest_siding_m + 8.0;
-        let depot_wide = self.siding_offset(max(0.0, (sidings - 1) as f64) as i64) + self.side_edge + 6.0 + 4.5 + 4.0;
+        let depot_wide = self.siding_offset(f64::max(0.0, (sidings - 1) as f64) as i64) + self.side_edge + 6.0 + 4.5 + 4.0;
         // The longest loading platform the depot lays (layYard).
-        let shed_len_m = min(30.0, self.depot_yard_len * 0.45);
-        let bank_m = if self.goods.shed { self.depot_yard_len - 21.0 - shed_len_m } else { min(30.0, self.depot_yard_len * 0.4) };
-        let hs_len = headshunt_length_for(max(bank_m, if self.goods.cattle_dock { 11.0 } else { 0.0 }), &self.params);
+        let shed_len_m = f64::min(30.0, self.depot_yard_len * 0.45);
+        let bank_m = if self.goods.shed { self.depot_yard_len - 21.0 - shed_len_m } else { f64::min(30.0, self.depot_yard_len * 0.4) };
+        let hs_len = headshunt_length_for(f64::max(bank_m, if self.goods.cattle_dock { 11.0 } else { 0.0 }), &self.params);
         let loop_s = -longest_siding_m + 4.0 - xd - 2.0;
         let min_straight = -loop_s + 6.0;
         let max_span = self.params.branch_bridge_max_span_m;
-        let throat_guess = max(self.plat_end_a, self.plat_end_b)
+        let throat_guess = f64::max(self.plat_end_a, self.plat_end_b)
             + self.p2p
             + 120.0
-            + max(self.station_loop_ext_at(StationEnd::A), self.station_loop_ext_at(StationEnd::B));
+            + f64::max(self.station_loop_ext_at(StationEnd::A), self.station_loop_ext_at(StationEnd::B));
         // Ways off the station, in order.
         let modes: [(bool, f64); 3] = [(false, 100.0), (true, 200.0), (false, 200.0)];
         for &(reverse, max_turn) in &modes {
@@ -69,7 +68,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 let dx = t[0] - hub[0];
                 let dy = t[1] - hub[1];
                 // A target the straight line crosses the sea or a lake to (tested every 25 m) is not tried.
-                let steps = (hypot2(dx, dy) / 25.0).ceil();
+                let steps = (crate::math::len2(dx, dy) / 25.0).ceil();
                 let mut crosses = false;
                 let mut k = 1.0;
                 while k < steps && !crosses {
@@ -152,7 +151,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                             None => continue,
                         };
                         let arc_end = arc[arc.len() - 1];
-                        let straight_len = hypot2(ts - arc_end[0], ty - arc_end[1]);
+                        let straight_len = crate::math::len2(ts - arc_end[0], ty - arc_end[1]);
                         if straight_len < min_straight {
                             continue;
                         }
@@ -166,7 +165,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                         while i + 1 < curve.len() && ok {
                             let p0 = curve[i];
                             let p1 = curve[i + 1];
-                            let k = max(1.0, (hypot2(p1[0] - p0[0], p1[1] - p0[1]) / 8.0).ceil());
+                            let k = f64::max(1.0, (crate::math::len2(p1[0] - p0[0], p1[1] - p0[1]) / 8.0).ceil());
                             let mut q = 0.0;
                             while q <= k && ok {
                                 if !check(p0[0] + ((p1[0] - p0[0]) * q) / k, p0[1] + ((p1[1] - p0[1]) * q) / k, 3.0, i >= first_free)
@@ -182,7 +181,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                         }
                         // The straight, sampled every 4 m or so from the curve's end to the target.
                         let at_s = |aa: f64| -> [f64; 2] { [ts + hd[0] * aa, ty + hd[1] * aa] };
-                        let k_s = max(1.0, (straight_len / 4.0).ceil());
+                        let k_s = f64::max(1.0, (straight_len / 4.0).ceil());
                         let step_s = straight_len / k_s;
                         let mut sample_bad: Vec<bool> = Vec::with_capacity(k_s as usize + 1);
                         let mut sample_wet: Vec<bool> = Vec::with_capacity(k_s as usize + 1);
@@ -231,8 +230,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                             }
                             let bridge: Vec<[[f64; 2]; 2]> = match span {
                                 Some(sp) => vec![[
-                                    at_s(max(-straight_len, sp[0] - 4.0)),
-                                    at_s(min(loop_s - shift - 4.0, sp[1] + 4.0)),
+                                    at_s(f64::max(-straight_len, sp[0] - 4.0)),
+                                    at_s(f64::min(loop_s - shift - 4.0, sp[1] + 4.0)),
                                 ]],
                                 None => Vec::new(),
                             };
@@ -255,7 +254,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                                     while i + 1 < pts.len() && fine {
                                         let p0 = pts[i];
                                         let p1 = pts[i + 1];
-                                        let k = max(1.0, (hypot2(p1[0] - p0[0], p1[1] - p0[1]) / 8.0).ceil());
+                                        let k = f64::max(1.0, (crate::math::len2(p1[0] - p0[0], p1[1] - p0[1]) / 8.0).ceil());
                                         let mut q = 0.0;
                                         while q <= k && fine {
                                             if !check(p0[0] + ((p1[0] - p0[0]) * q) / k, p0[1] + ((p1[1] - p0[1]) * q) / k, 3.0, true) {
@@ -267,7 +266,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                                     }
                                 }
                                 // The depot: from the headshunt end back past the buffers, across the sidings and roads.
-                                let steps_a = max(1.0, ((hs_len + depot_back) / 8.0).ceil());
+                                let steps_a = f64::max(1.0, ((hs_len + depot_back) / 8.0).ceil());
                                 let mut q = 0.0;
                                 while q <= steps_a && fine {
                                     let aa = -depot_back + ((hs_len + depot_back) * q) / steps_a;

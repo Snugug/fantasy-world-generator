@@ -10,8 +10,8 @@ use crate::core::{
     Settlement, SettlementScaleBand,
 };
 use crate::gen::rail_service_levels::{busiest_section_passengers, express_trains_per_day, gravity_trips_per_day, is_main_line, km_along, ServiceLevelContext};
-use fmg_js::sort::{sort_by, v8_sort_copy};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cmp::Reverse;
 
 /// A town an express calls at: a city or metropolis, or a capital or provincial seat.
 pub fn is_express_town(s: Option<&Settlement>) -> bool {
@@ -83,15 +83,9 @@ fn pattern_or_stopping(p: Option<RailServicePattern>) -> RailServicePattern {
 
 /// Rule 1: services folded into the longer ones they are short workings of. Keeps the input order.
 pub fn fold_short_workings(mut services: Vec<RailService>) -> Vec<RailService> {
+    // Longest first, then by id.
     let mut order: Vec<usize> = (0..services.len()).collect();
-    v8_sort_copy(&mut order, |a, b| {
-        let d = services[b].route_ids.len() as f64 - services[a].route_ids.len() as f64;
-        if fmg_js::truthy(d) {
-            d
-        } else {
-            services[a].id as f64 - services[b].id as f64
-        }
-    });
+    order.sort_unstable_by_key(|&i| (Reverse(services[i].route_ids.len()), services[i].id, i));
     let mut drawn: Vec<usize> = Vec::new();
     let mut is_drawn = vec![false; services.len()];
     for i in order {
@@ -114,81 +108,79 @@ pub fn fold_short_workings(mut services: Vec<RailService>) -> Vec<RailService> {
     services.into_iter().enumerate().filter(|(i, _)| is_drawn[*i]).map(|(_, s)| s).collect()
 }
 
-/// Rule 2: the expresses over the all-stations lines, ids after theirs.
-pub fn derive_expresses(stopping: &[RailService], rail_routes: &[&Route], params: &RailEraParams, ctx: &ServiceLevelContext) -> Vec<RailService> {
-    let mut tracks: FxHashMap<u32, u32> = FxHashMap::default();
-    for r in rail_routes {
-        if r.medium != RouteMedium::Rail || r.from_settlement_id == r.to_settlement_id {
-            continue;
-        }
-        for v in [r.from_settlement_id, r.to_settlement_id] {
-            *tracks.entry(v as u32).or_insert(0) += 1;
-        }
-    }
-    // The lines calling at each station (a line's short workings are the line).
-    let mut lines_at: FxHashMap<u32, FxHashSet<u32>> = FxHashMap::default();
-    for sv in stopping {
-        let sws = sv.short_workings.iter().flatten().map(|w| &w.station_ids);
-        for list in std::iter::once(&sv.station_ids).chain(sws) {
-            for &v in list {
-                lines_at.entry(v).or_default().insert(sv.id);
+/// The stations with three tracks or more, and the lines calling at each (a line's short workings
+/// are the line).
+struct Junctions {
+    tracks: FxHashMap<u32, u32>,
+    lines_at: FxHashMap<u32, FxHashSet<u32>>,
+}
+
+impl Junctions {
+    fn new(stopping: &[RailService], rail_routes: &[&Route]) -> Self {
+        let mut tracks: FxHashMap<u32, u32> = FxHashMap::default();
+        for r in rail_routes {
+            if r.medium != RouteMedium::Rail || r.from_settlement_id == r.to_settlement_id {
+                continue;
+            }
+            for v in [r.from_settlement_id, r.to_settlement_id] {
+                *tracks.entry(v as u32).or_insert(0) += 1;
             }
         }
+        let mut lines_at: FxHashMap<u32, FxHashSet<u32>> = FxHashMap::default();
+        for sv in stopping {
+            let sws = sv.short_workings.iter().flatten().map(|w| &w.station_ids);
+            for list in std::iter::once(&sv.station_ids).chain(sws) {
+                for &v in list {
+                    lines_at.entry(v).or_default().insert(sv.id);
+                }
+            }
+        }
+        Junctions { tracks, lines_at }
     }
-    let is_junction = |v: u32, line: u32| -> bool {
-        tracks.get(&v).copied().unwrap_or(0) >= 3 && lines_at.get(&v).is_some_and(|ls| ls.iter().any(|&l| l != line))
-    };
-    let town = |v: u32| -> bool { is_express_town(ctx.settlement(v)) };
 
-    let mut next_id = stopping.iter().fold(-1.0f64, |m, s| fmg_js::max(m, s.id as f64)) + 1.0;
+    /// Whether `v` is a junction of three tracks or more that a line other than `line` calls at.
+    fn is_junction(&self, v: u32, line: u32) -> bool {
+        self.tracks.get(&v).copied().unwrap_or(0) >= 3 && self.lines_at.get(&v).is_some_and(|ls| ls.iter().any(|&l| l != line))
+    }
+}
+
+/// The express over line `sv`, from its first town to its last, calling at the towns and junctions
+/// between (trains a day not yet set); None where it would skip too little.
+fn express_over(sv: &RailService, junctions: &Junctions, params: &RailEraParams, ctx: &ServiceLevelContext) -> Option<RailService> {
+    let town = |v: u32| -> bool { is_express_town(ctx.settlement(v)) };
+    let st = &sv.station_ids;
+    let a = st.iter().position(|&v| town(v))?;
+    let b = st.iter().rposition(|&v| town(v))?;
+    if b <= a {
+        return None;
+    }
+    let calls: Vec<u32> = (a..=b).filter(|&i| i == a || i == b || town(st[i]) || junctions.is_junction(st[i], sv.id)).map(|i| st[i]).collect();
+    let skipped = (b - a + 1 - calls.len()) as f64;
+    if skipped < params.express_min_skipped_stations || express_minutes_saved(skipped, params) < params.express_min_minutes_saved {
+        return None;
+    }
+    Some(RailService {
+        id: 0, // -1 in the TS: a placeholder, set by the caller before anything reads it
+        station_ids: calls,
+        route_ids: sv.route_ids[a..b].to_vec(),
+        kind: RailServiceKind::Passenger,
+        trains_per_day: 0.0,
+        pattern: Some(RailServicePattern::Express),
+        short_workings: None,
+        through_portions: None,
+    })
+}
+
+/// Rule 2: the expresses over the all-stations lines, ids after theirs.
+pub fn derive_expresses(stopping: &[RailService], rail_routes: &[&Route], params: &RailEraParams, ctx: &ServiceLevelContext) -> Vec<RailService> {
+    let junctions = Junctions::new(stopping, rail_routes);
+    let mut next_id = stopping.iter().fold(-1.0f64, |m, s| f64::max(m, s.id as f64)) + 1.0;
     let mut out: Vec<RailService> = Vec::new();
     // Longest lines first, so an express over part of another's track folds into the longer.
     let mut order: Vec<usize> = (0..stopping.len()).collect();
-    v8_sort_copy(&mut order, |a, b| {
-        let d = stopping[b].route_ids.len() as f64 - stopping[a].route_ids.len() as f64;
-        if fmg_js::truthy(d) {
-            d
-        } else {
-            stopping[a].id as f64 - stopping[b].id as f64
-        }
-    });
+    order.sort_unstable_by_key(|&i| (Reverse(stopping[i].route_ids.len()), stopping[i].id, i));
     for oi in order {
-        let sv = &stopping[oi];
-        let st = &sv.station_ids;
-        let mut a: i64 = -1;
-        let mut b: i64 = -1;
-        for (i, &v) in st.iter().enumerate() {
-            if town(v) {
-                if a < 0 {
-                    a = i as i64;
-                }
-                b = i as i64;
-            }
-        }
-        if a < 0 || b <= a {
-            continue;
-        }
-        let (a, b) = (a as usize, b as usize);
-        let mut calls: Vec<u32> = Vec::new();
-        for i in a..=b {
-            if i == a || i == b || town(st[i]) || is_junction(st[i], sv.id) {
-                calls.push(st[i]);
-            }
-        }
-        let skipped = (b - a + 1 - calls.len()) as f64;
-        if skipped < params.express_min_skipped_stations || express_minutes_saved(skipped, params) < params.express_min_minutes_saved {
-            continue;
-        }
-        let mut x = RailService {
-            id: 0, // -1 in the TS: a placeholder, set below before anything reads it
-            station_ids: calls,
-            route_ids: sv.route_ids[a..b].to_vec(),
-            kind: RailServiceKind::Passenger,
-            trains_per_day: 0.0,
-            pattern: Some(RailServicePattern::Express),
-            short_workings: None,
-            through_portions: None,
-        };
+        let Some(mut x) = express_over(&stopping[oi], &junctions, params, ctx) else { continue };
         if out.iter().any(|o| is_run_of(&x.route_ids, &o.route_ids)) {
             continue;
         }
@@ -200,20 +192,38 @@ pub fn derive_expresses(stopping: &[RailService], rail_routes: &[&Route], params
         x.trains_per_day = express_trains_per_day(&x.station_ids, &x.route_ids, params, ctx);
         out.push(x);
     }
-    // Ids in the order of the lines they run over.
-    sort_by(&mut out, |p, q| {
-        let d = p.route_ids[0] as f64 - q.route_ids[0] as f64;
-        if fmg_js::truthy(d) {
-            d
-        } else {
-            p.station_ids[0] as f64 - q.station_ids[0] as f64
-        }
-    });
+    // Ids in the order of the lines they run over (no two run over the same track: `is_run_of` above).
+    out.sort_unstable_by(|p, q| (p.route_ids[0], p.station_ids[0], &p.route_ids).cmp(&(q.route_ids[0], q.station_ids[0], &q.route_ids)));
     for x in out.iter_mut() {
         x.id = next_id as u32;
         next_id += 1.0;
     }
     out
+}
+
+/// Journeys a day between the express towns of main line `at` and the stations of branch `br`
+/// (`br_km` along it) that run through the junction at the branch's first (`side` 0) or last end.
+fn through_trips(br: &RailService, br_km: &[f64], at: &RailService, side: usize, params: &RailEraParams, ctx: &ServiceLevelContext) -> f64 {
+    let n = br.station_ids.len();
+    let j = if side == 0 { br.station_ids[0] } else { br.station_ids[n - 1] };
+    let m_km = km_along(&at.station_ids, &at.route_ids, ctx);
+    let jm = at.station_ids.iter().position(|&x| x == j).unwrap();
+    let on_main: FxHashSet<u32> = at.station_ids.iter().copied().collect();
+    let mut trips = 0.0;
+    for (i, &t) in at.station_ids.iter().enumerate() {
+        if i == jm || br.station_ids.contains(&t) || !is_express_town(ctx.settlement(t)) {
+            continue;
+        }
+        let pt = ctx.settlement(t).map_or(0.0, |s| s.population);
+        for (k, &s) in br.station_ids.iter().enumerate() {
+            if s == j || on_main.contains(&s) {
+                continue;
+            }
+            let km = (m_km[i] - m_km[jm]).abs() + (br_km[k] - br_km[if side == 0 { 0 } else { n - 1 }]).abs();
+            trips += gravity_trips_per_day(pt, ctx.settlement(s).map_or(0.0, |s| s.population), km, params);
+        }
+    }
+    trips
 }
 
 /// Rule 3: through carriages recorded on the branches (all-stations lines' and expresses' trains a
@@ -235,45 +245,24 @@ pub fn add_through_portions(stopping: &mut [RailService], expresses: &[RailServi
             for side in [0, 1] {
                 let j = if side == 0 { br.station_ids[0] } else { br.station_ids[n - 1] };
                 let last = if side == 0 { br.route_ids[0] } else { br.route_ids[br.route_ids.len() - 1] };
-                let mut cands: Vec<&RailService> =
-                    mains.iter().copied().filter(|m| m.id != br.id && m.station_ids.contains(&j) && !m.route_ids.contains(&last)).collect();
-                let is_x = |m: &RailService| if m.pattern == Some(RailServicePattern::Express) { 1.0 } else { 0.0 };
-                sort_by(&mut cands, |p, q| {
-                    let d = is_x(q) - is_x(p);
-                    if fmg_js::truthy(d) {
-                        return d;
-                    }
-                    let d = q.trains_per_day - p.trains_per_day;
-                    if fmg_js::truthy(d) {
-                        return d;
-                    }
-                    p.id as f64 - q.id as f64
-                });
-                let Some(&at) = cands.first() else { continue };
-                let m_km = km_along(&at.station_ids, &at.route_ids, ctx);
-                let jm = at.station_ids.iter().position(|&x| x == j).unwrap();
-                let on_main: FxHashSet<u32> = at.station_ids.iter().copied().collect();
-                let mut trips = 0.0;
-                for (i, &t) in at.station_ids.iter().enumerate() {
-                    if i == jm || br.station_ids.contains(&t) || !is_express_town(ctx.settlement(t)) {
-                        continue;
-                    }
-                    let pt = ctx.settlement(t).map_or(0.0, |s| s.population);
-                    for (k, &s) in br.station_ids.iter().enumerate() {
-                        if s == j || on_main.contains(&s) {
-                            continue;
-                        }
-                        let km = (m_km[i] - m_km[jm]).abs() + (br_km[k] - br_km[if side == 0 { 0 } else { n - 1 }]).abs();
-                        trips += gravity_trips_per_day(pt, ctx.settlement(s).map_or(0.0, |s| s.population), km, params);
-                    }
-                }
+                let is_x = |m: &RailService| m.pattern == Some(RailServicePattern::Express);
+                // An express first, then the most trains a day, then the least id.
+                let Some(at) = mains
+                    .iter()
+                    .copied()
+                    .filter(|m| m.id != br.id && m.station_ids.contains(&j) && !m.route_ids.contains(&last))
+                    .min_by(|p, q| is_x(q).cmp(&is_x(p)).then(q.trains_per_day.total_cmp(&p.trains_per_day)).then(p.id.cmp(&q.id)))
+                else {
+                    continue;
+                };
+                let trips = through_trips(br, &br_km, at, side, params, ctx);
                 if trips < load {
                     continue;
                 }
                 portions.push(RailThroughPortion {
                     service_id: at.id,
                     junction_id: j,
-                    trains_per_day: fmg_js::min_n(&[at.trains_per_day, br.trains_per_day, (trips / load).ceil()]),
+                    trains_per_day: [at.trains_per_day, br.trains_per_day, (trips / load).ceil()].iter().copied().fold(f64::INFINITY, f64::min),
                 });
             }
             found.push(if portions.is_empty() { None } else { Some(portions) });

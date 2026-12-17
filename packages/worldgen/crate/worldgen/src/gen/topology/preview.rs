@@ -2,17 +2,17 @@
 
 use std::cell::RefCell;
 
-use fmg_js::math::hypot3;
-use fmg_js::to_uint8_clamp;
+
 
 use super::generate_topology::generate_topology;
 use super::get_blob_power::clamp;
+use super::preview_ramp::{sample_hypsometric_ramp, COL_INLAND_LAKE};
 use crate::core::{
     create_empty_world_cells, create_world_meta, LandmassTemplate, MapFormatId, MapOrientation, MeshGraph,
     WorldGenerationOverrides, WorldGenerationOverridesKey, WorldState, EARTH_RADIUS_METERS,
 };
 use crate::gen::mesh::{build_mesh, rotate_sheet_uv_cw};
-use crate::gen::vendor::d3_delaunay::Delaunay;
+use crate::gen::triangulation::Triangulation;
 
 struct PreviewCacheEntry {
     mesh: MeshGraph,
@@ -55,7 +55,9 @@ fn build_preview_cache_entry(seed: u32, width: usize, height: usize) -> PreviewC
         su_pts[c * 2 + 1] = sv;
     }
 
-    let delaunay = Delaunay::new(su_pts.clone());
+    let sites = su_pts.as_chunks::<2>().0;
+    let delaunay = Triangulation::new(sites);
+    let neighbors = delaunay.neighbors(n);
     let triangles = &delaunay.triangles;
     let tri_count = triangles.len() / 3;
     let bucket_dim = 16usize;
@@ -87,7 +89,7 @@ fn build_preview_cache_entry(seed: u32, width: usize, height: usize) -> PreviewC
     let mut tri_w0 = vec![0.0_f32; total_pixels];
     let mut tri_w1 = vec![0.0_f32; total_pixels];
 
-    let mut find_hint: i32 = 0;
+    let mut find_hint: usize = 0;
     for py in 0..height {
         let sv = 1.0 - (py as f64 + 0.5) / height as f64;
         let by = clamp((sv * bucket_dim as f64).floor(), 0.0, (bucket_dim - 1) as f64) as usize;
@@ -120,15 +122,15 @@ fn build_preview_cache_entry(seed: u32, width: usize, height: usize) -> PreviewC
                     let cw1 = clamp(w1, 0.0, 1.0 - cw0);
                     tri_w0[p_idx] = cw0 as f32;
                     tri_w1[p_idx] = cw1 as f32;
-                    find_hint = i0 as i32;
+                    find_hint = i0;
                     matched = true;
                     break;
                 }
             }
 
             if !matched {
-                find_hint = delaunay.find(su, sv, find_hint);
-                let idx = find_hint.max(0) as u16;
+                find_hint = neighbors.nearest(sites, [su, sv], find_hint);
+                let idx = find_hint as u16;
                 tri_c0[p_idx] = idx;
                 tri_c1[p_idx] = idx;
                 tri_c2[p_idx] = idx;
@@ -139,51 +141,6 @@ fn build_preview_cache_entry(seed: u32, width: usize, height: usize) -> PreviewC
     }
 
     PreviewCacheEntry { mesh, orientation, tri_c0, tri_c1, tri_c2, tri_w0, tri_w1 }
-}
-
-const COL_DEEP_OCEAN: [f64; 3] = [0x1d as f64, 0x35 as f64, 0x5e as f64];
-const COL_MID_OCEAN: [f64; 3] = [0x2b as f64, 0x50 as f64, 0x84 as f64];
-const COL_SHALLOW_SHELF: [f64; 3] = [0x47 as f64, 0x7b as f64, 0xb0 as f64];
-const COL_INLAND_LAKE: [f64; 3] = [0x3d as f64, 0x74 as f64, 0xad as f64];
-const COL_LOWLAND_LO: [f64; 3] = [0x4c as f64, 0xa6 as f64, 0x5c as f64];
-const COL_LOWLAND_HI: [f64; 3] = [0x98 as f64, 0xd1 as f64, 0x66 as f64];
-const COL_UPLAND_LO: [f64; 3] = [0xe4 as f64, 0xde as f64, 0x72 as f64];
-const COL_UPLAND_HI: [f64; 3] = [0xf5 as f64, 0xb1 as f64, 0x58 as f64];
-const COL_RIDGE_LO: [f64; 3] = [0xec as f64, 0x74 as f64, 0x42 as f64];
-const COL_RIDGE_HI: [f64; 3] = [0xd1 as f64, 0x3f as f64, 0x38 as f64];
-const COL_ALPINE_TOP: [f64; 3] = [0x99 as f64, 0x1b as f64, 0x28 as f64];
-
-fn lerp_rgb(c0: [f64; 3], c1: [f64; 3], t: f64) -> [f64; 3] {
-    let u = clamp(t, 0.0, 1.0);
-    [c0[0] + (c1[0] - c0[0]) * u, c0[1] + (c1[1] - c0[1]) * u, c0[2] + (c1[2] - c0[2]) * u]
-}
-
-fn sample_hypsometric_ramp(elev: f64) -> [f64; 3] {
-    if elev < -1800.0 {
-        return COL_DEEP_OCEAN;
-    }
-    if elev < -400.0 {
-        return lerp_rgb(COL_DEEP_OCEAN, COL_MID_OCEAN, (elev + 1800.0) / 1400.0);
-    }
-    if elev < 0.0 {
-        return lerp_rgb(COL_MID_OCEAN, COL_SHALLOW_SHELF, (elev + 400.0) / 400.0);
-    }
-    if elev < 320.0 {
-        return lerp_rgb(COL_LOWLAND_LO, COL_LOWLAND_HI, elev / 320.0);
-    }
-    if elev < 950.0 {
-        return lerp_rgb(COL_LOWLAND_HI, COL_UPLAND_LO, (elev - 320.0) / 630.0);
-    }
-    if elev < 1750.0 {
-        return lerp_rgb(COL_UPLAND_LO, COL_UPLAND_HI, (elev - 950.0) / 800.0);
-    }
-    if elev < 2600.0 {
-        return lerp_rgb(COL_UPLAND_HI, COL_RIDGE_LO, (elev - 1750.0) / 850.0);
-    }
-    if elev < 3400.0 {
-        return lerp_rgb(COL_RIDGE_LO, COL_RIDGE_HI, (elev - 2600.0) / 800.0);
-    }
-    lerp_rgb(COL_RIDGE_HI, COL_ALPINE_TOP, clamp((elev - 3400.0) / 900.0, 0.0, 1.0))
 }
 
 /// Renders a `(width × height × 4)` RGBA hypsometric + hillshaded preview of the procedural
@@ -310,7 +267,7 @@ pub fn render_template_preview_rgba(template: LandmassTemplate, width: u32, heig
 
                 let dzdx = (tr + 2.0 * mr + br - (tl + 2.0 * ml + bl)) * 0.125;
                 let dzdy = (bl + 2.0 * bc + br - (tl + 2.0 * tc + tr)) * 0.125;
-                let inv_len = 1.0 / hypot3(dzdx, dzdy, z_scale);
+                let inv_len = 1.0 / (dzdx * dzdx + dzdy * dzdy + z_scale * z_scale).sqrt();
                 let shade = clamp((-dzdx * 0.62 - dzdy * 0.62 + z_scale * 0.48) * inv_len, 0.0, 1.0);
 
                 let [mut r, mut g, mut b] = if is_endorheic_lake {
@@ -337,9 +294,9 @@ pub fn render_template_preview_rgba(template: LandmassTemplate, width: u32, heig
                 }
 
                 let o = p * 4;
-                out[o] = to_uint8_clamp(r);
-                out[o + 1] = to_uint8_clamp(g);
-                out[o + 2] = to_uint8_clamp(b);
+                out[o] = r.clamp(0.0, 255.0).round() as u8;
+                out[o + 1] = g.clamp(0.0, 255.0).round() as u8;
+                out[o + 2] = b.clamp(0.0, 255.0).round() as u8;
                 out[o + 3] = 255;
             }
         }

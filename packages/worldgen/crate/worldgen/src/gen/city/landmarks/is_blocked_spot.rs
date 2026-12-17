@@ -9,7 +9,6 @@ use crate::gen::architectural_styles::ArchitecturalStyleSpec;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, point_in_poly, Pt};
 use crate::gen::city::station_layout::on_station_footprint;
 use crate::gen::city::street_networks::RailAnchorMode;
-use fmg_js::math;
 
 #[inline]
 fn is_in_water_area_mask(x: f64, y: f64, e: &WaterRingEntry) -> bool {
@@ -27,7 +26,7 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
             return true;
         }
         if let Some(sp) = ctx.spring_sanctuary {
-            if math::hypot2(x - sp.center[0], y - sp.center[1]) < sp.exclusion_radius_m + r {
+            if crate::math::len2(x - sp.center[0], y - sp.center[1]) < sp.exclusion_radius_m + r {
                 return true;
             }
         }
@@ -107,7 +106,7 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
             let mut reach = 0.0;
             for r in &rings {
                 for p in r {
-                    reach = fmg_js::max(reach, math::hypot2(p[0], p[1]));
+                    reach = f64::max(reach, crate::math::len2(p[0], p[1]));
                 }
             }
             LocalRings { rings, reach }
@@ -143,8 +142,8 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
         if !self.street_index.near(x, y, reach + LANDMARK_STREET_MARGIN_M) {
             return true;
         }
-        let c = math::cos(angle_rad);
-        let sn = math::sin(angle_rad);
+        let c = f64::cos(angle_rad);
+        let sn = f64::sin(angle_rad);
         let moved: Vec<Vec<Pt>> = self.local_rings[&(lm_style, kind, scale)]
             .rings
             .iter()
@@ -161,7 +160,7 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
             return false;
         }
         let m_sq = margin_m * margin_m;
-        if math::pow(x - wf.anchor_point[0], 2.0) + math::pow(y - wf.anchor_point[1], 2.0) < m_sq {
+        if f64::powf(x - wf.anchor_point[0], 2.0) + f64::powf(y - wf.anchor_point[1], 2.0) < m_sq {
             return true;
         }
         let arc = &wf.shore_arc;
@@ -197,6 +196,6 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
                 pi += 1;
             }
         }
-        fmg_js::max(0.0, best)
+        f64::max(0.0, best)
     }
 }

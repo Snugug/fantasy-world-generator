@@ -55,6 +55,17 @@ export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
 
   pendingTileCount = $state(0);
 
+  /**
+   * The middle of `inspectableCapital`'s name where the map draws it (above, below or beside its
+   * marker), once a tile on screen draws it; null while no name is drawn for it.
+   */
+  inspectableCapitalNameScreen = $derived.by((): [number, number] | null => {
+    void [this.pendingTileCount, this.activeStyle, this.inspectableCapitalScreen];
+    const target = this.inspectableCapital;
+    const box = target ? this.renderer?.drawnNameBoxAt(target.lon, target.lat) : null;
+    return box ? [(box.left + box.right) / 2, (box.top + box.bottom) / 2] : null;
+  });
+
   static readonly MAX_CONCURRENT_TILE_REQUESTS = 8;
 
   prefetchQueue: TileCoord[] = [];

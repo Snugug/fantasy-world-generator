@@ -8,8 +8,8 @@ use super::score_cell_habitability::is_cell_too_close;
 use super::score_style_ecological_fit::is_refugium_cell;
 use crate::core::{is_living_culture, CultureStatus, CultureType, WorldState, BIOMES, PIN_CULTURE};
 use crate::gen::min_heap::MinHeap;
-use fmg_js::{max, min, round, JsMap};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// What `culturesFinalSubsumed` hands on (arena indices).
 pub struct CulturesFinalSubsumed {
@@ -45,19 +45,11 @@ pub fn cultures_final_subsumed(
         {
             let arena = &ac.arena;
             let hab = &ac.habitability;
-            fmg_js::sort::v8_sort_copy(&mut wave_candidates, |ai, bi| {
-                let a = &arena[ai];
-                let b = &arena[bi];
-                let a_pen = if is_hard_biome_style(a.architectural_style) { -0.9 } else { 0.0 };
-                let b_pen = if is_hard_biome_style(b.architectural_style) { -0.9 } else { 0.0 };
-                let d = b.expansionism + b_pen + hab[b.origin_cell_id as usize] as f64 * 0.5
-                    - (a.expansionism + a_pen + hab[a.origin_cell_id as usize] as f64 * 0.5);
-                if fmg_js::truthy(d) {
-                    d
-                } else {
-                    a.id as f64 - b.id as f64
-                }
-            });
+            let pull = |c: &crate::core::Culture| {
+                let pen = if is_hard_biome_style(c.architectural_style) { -0.9 } else { 0.0 };
+                c.expansionism + pen + hab[c.origin_cell_id as usize] as f64 * 0.5
+            };
+            wave_candidates.sort_by(|&ai, &bi| pull(&arena[bi]).total_cmp(&pull(&arena[ai])).then(arena[ai].id.cmp(&arena[bi].id)));
         }
         let mut wave_conquerors: Vec<usize> = Vec::new();
         let mut wave_origins: Vec<usize> = Vec::new();
@@ -74,7 +66,7 @@ pub fn cultures_final_subsumed(
         }
 
         let wave_conqueror_set: FxHashSet<u32> = wave_conquerors.iter().map(|&i| ac.arena[i].id).collect();
-        let mut taken_by_map: FxHashMap<u32, JsMap<u32, f64>> = FxHashMap::default();
+        let mut taken_by_map: FxHashMap<u32, BTreeMap<u32, f64>> = FxHashMap::default();
 
         if !wave_conquerors.is_empty() {
             let mut wave_cost = vec![1e15f64; n];
@@ -101,7 +93,7 @@ pub fn cultures_final_subsumed(
 
                 let conq_id = wave_owner[curr] as u32;
                 let conq = &ac.arena[cb.culture_by_id[&conq_id]];
-                let exp_factor = max(0.5, conq.expansionism * 1.25);
+                let exp_factor = f64::max(0.5, conq.expansionism * 1.25);
                 let conq_type = conq.culture_type;
                 let conq_style = conq.architectural_style;
 
@@ -159,15 +151,15 @@ pub fn cultures_final_subsumed(
                                 && !wave_conqueror_set.contains(&prev_cid)
                             {
                                 let max_prev =
-                                    max(1.0, cb.epoch1_max_cost.get(&prev_cid).copied().unwrap_or(diag_meters * 0.2));
-                                let closeness = max(0.0, 1.0 - min(1.0, cb.epoch1_cost[nb] / max_prev));
-                                let sub_strength = round(110.0 + closeness * 125.0);
+                                    f64::max(1.0, cb.epoch1_max_cost.get(&prev_cid).copied().unwrap_or(diag_meters * 0.2));
+                                let closeness = f64::max(0.0, 1.0 - f64::min(1.0, cb.epoch1_cost[nb] / max_prev));
+                                let sub_strength = (110.0 + closeness * 125.0).round();
                                 if sub_strength > cells.substrate_strength[nb] as f64 {
                                     cells.substrate_culture_id[nb] = prev_cid as u16;
-                                    cells.substrate_strength[nb] = fmg_js::to_uint8(sub_strength);
+                                    cells.substrate_strength[nb] = sub_strength as i64 as u8;
                                 }
                                 cells.culture_id[nb] = conq_id as u16;
-                                let by_conq = taken_by_map.entry(prev_cid).or_insert_with(fmg_js::collections::js_map);
+                                let by_conq = taken_by_map.entry(prev_cid).or_default();
                                 *by_conq.entry(conq_id).or_insert(0.0) += 1.0;
                             }
                         }
@@ -191,7 +183,7 @@ pub fn cultures_final_subsumed(
 
         let living_len = ac.living_cultures.len() as f64;
         let mut remaining_living_count = living_len;
-        let min_living_floor = max(2.0, min(major_count, (living_len * 0.7).ceil()));
+        let min_living_floor = f64::max(2.0, f64::min(major_count, (living_len * 0.7).ceil()));
         for li in 0..ac.living_cultures.len() {
             let ci = ac.living_cultures[li];
             let c_id = ac.arena[ci].id;

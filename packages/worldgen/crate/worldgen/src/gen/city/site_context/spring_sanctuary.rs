@@ -7,7 +7,6 @@ use crate::core::{AdministrativeTier, ArchitecturalStyle, ArchitectureLayeringMo
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
 use crate::gen::city::station_layout::on_station_footprint;
 use crate::gen::city::walls_and_water::build_wall_circuit_ring::always_unwalled_styles_has;
-use fmg_js::math;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpringSanctuary {
@@ -31,7 +30,7 @@ impl SiteBuild<'_> {
             return false;
         }
         if let Some(wr) = wall_r {
-            let r = math::hypot2(px - self.q.center[0], py - self.q.center[1]);
+            let r = crate::math::len2(px - self.q.center[0], py - self.q.center[1]);
             // Keep strictly outside the wall + moat band (±35 m clearance beyond pool radius).
             if (r - wr).abs() < pool_r + 35.0 {
                 return false;
@@ -85,13 +84,13 @@ impl SiteBuild<'_> {
             }
             let sx = (rv.coordinates[0] as f64 - settlement.lon) * self.m_per_deg_lon;
             let sy = (rv.coordinates[1] as f64 - settlement.lat) * self.m_per_deg_lat;
-            if math::hypot2(sx - cx, sy - cy) > base_r * 1.05
+            if crate::math::len2(sx - cx, sy - cy) > base_r * 1.05
                 || self.q.is_in_ocean_or_lake(sx, sy)
                 || !self.q.is_on_allowed_bank(sx, sy)
             {
                 continue;
             }
-            let pool_radius_m = fmg_js::min(30.0, fmg_js::max(18.0, base_r * 0.048));
+            let pool_radius_m = f64::min(30.0, f64::max(18.0, base_r * 0.048));
             let apron_radius_m = pool_radius_m + 14.0;
             let exclusion_radius_m = apron_radius_m + 12.0;
 
@@ -99,18 +98,18 @@ impl SiteBuild<'_> {
                 Some([sx, sy])
             } else {
                 // Shift cleanly outside the wall & clear of rail corridors if near the wall/rail.
-                let src_ang = math::atan2(sy - cy, sx - cx);
+                let src_ang = f64::atan2(sy - cy, sx - cx);
                 let mut best: Option<(f64, Pt)> = None;
                 let mut target_radii: Vec<f64> = Vec::new();
                 if let Some(wr) = wall_r {
                     target_radii.push(wr + apron_radius_m + 48.0);
                     target_radii.push(wr + apron_radius_m + 90.0);
-                    let src_r = math::hypot2(sx - cx, sy - cy);
+                    let src_r = crate::math::len2(sx - cx, sy - cy);
                     if src_r < wr - 15.0 && wr > apron_radius_m + 115.0 {
                         target_radii.push(wr - apron_radius_m - 52.0);
                     }
                 } else {
-                    let src_r = math::hypot2(sx - cx, sy - cy);
+                    let src_r = crate::math::len2(sx - cx, sy - cy);
                     target_radii.push(src_r + 55.0);
                     target_radii.push((src_r - 55.0).max(75.0));
                 }
@@ -119,7 +118,7 @@ impl SiteBuild<'_> {
                         let a = src_ang + da;
                         let px = cx + a.cos() * tr;
                         let py = cy + a.sin() * tr;
-                        let shift = math::hypot2(px - sx, py - sy);
+                        let shift = crate::math::len2(px - sx, py - sy);
                         if shift <= 200.0
                             && self.is_spring_spot_clear(px, py, pool_radius_m, apron_radius_m, wall_r)
                             && best.is_none_or(|(bd, _)| shift < bd)

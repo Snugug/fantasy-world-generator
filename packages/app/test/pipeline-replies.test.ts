@@ -4,13 +4,11 @@ import { startProgress } from '../src/lib/loading-progress.js';
 import type { WorldSummary } from '../src/worker/protocol.js';
 
 const summary = {} as WorldSummary;
-const generated = (requestId: number, complete = true) =>
-  ({ type: 'generated', requestId, summary, mode: 'generate', complete }) as const;
+const generated = (requestId: number) => ({ type: 'generated', requestId, summary, mode: 'generate' }) as const;
 const error = (requestId: number) => ({ type: 'error', requestId, message: 'boom' }) as const;
 
 const routing = (s: Partial<PipelineRouting> = {}): PipelineRouting => ({
   activeRequestId: 8,
-  incompleteRequestId: null,
   isGenerating: true,
   ...s,
 });
@@ -28,11 +26,6 @@ describe('pipeline reply routing', () => {
 
   it('an error for the running request fails it', () => {
     expect(routePipelineReply(error(8), routing())).toBe('fail');
-  });
-
-  it('an error for the incomplete world frees the studio without failing the shown world', () => {
-    const s = routing({ activeRequestId: 8, incompleteRequestId: 8, isGenerating: false });
-    expect(routePipelineReply(error(8), s)).toBe('failIncomplete');
   });
 });
 

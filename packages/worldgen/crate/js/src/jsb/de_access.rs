@@ -83,7 +83,7 @@ impl<'de> de::Deserializer<'de> for KeyDe<'de> {
                deserialize_i64: i64 => visit_i64, deserialize_u8: u8 => visit_u8, deserialize_u16: u16 => visit_u16,
                deserialize_u32: u32 => visit_u32, deserialize_u64: u64 => visit_u64);
     fn deserialize_f64<V: Visitor<'de>>(self, v: V) -> Result<V::Value> {
-        v.visit_f64(crate::num::string_to_number(self.0))
+        v.visit_f64(self.0.parse().unwrap_or(f64::NAN))
     }
     fn deserialize_enum<V: Visitor<'de>>(self, _: &'static str, _: &'static [&'static str], v: V) -> Result<V::Value> {
         v.visit_enum(self.0.into_deserializer())

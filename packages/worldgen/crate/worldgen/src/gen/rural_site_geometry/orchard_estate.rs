@@ -6,7 +6,6 @@ use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;
 use crate::core::{encode_meter_polyline, AgrarianRegime, CityBuildingKind, CityGroundKind, CityWallSegment, TradeGood};
 use crate::gen::city::cadastral_fields::{inset_convex_poly, point_in_poly, polygon_stats};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, rect_poly, regular_poly};
-use fmg_js::math;
 use std::f64::consts::PI;
 
 impl<'a> RuralSiteGeometry<'a> {
@@ -50,8 +49,8 @@ impl<'a> RuralSiteGeometry<'a> {
         let estate_good = primary_good.unwrap_or(TradeGood::Fruit);
         let solar_axis =
             if site.regime == AgrarianRegime::HillsideTerrace { ang } else { PI * 0.5 + self.rng.range(-0.12, 0.12) };
-        let cos_s = math::cos(solar_axis);
-        let sin_s = math::sin(solar_axis);
+        let cos_s = f64::cos(solar_axis);
+        let sin_s = f64::sin(solar_axis);
         for (ci, poly) in cells.iter().enumerate() {
             self.push_ground(
                 poly,
@@ -131,7 +130,7 @@ impl<'a> RuralSiteGeometry<'a> {
                 if span_v < 5.0 {
                     continue;
                 }
-                let row_step = fmg_js::max(6.8, fmg_js::min(9.2, span_v / 14.0));
+                let row_step = f64::max(6.8, f64::min(9.2, span_v / 14.0));
                 let ln = local_pts.len();
                 let mut v = min_v + row_step * 0.5;
                 while v <= max_v - row_step * 0.35 {
@@ -143,8 +142,8 @@ impl<'a> RuralSiteGeometry<'a> {
                         if (p0[1] <= v && p1[1] >= v) || (p1[1] <= v && p0[1] >= v) {
                             let dy = p1[1] - p0[1];
                             if dy.abs() < 1e-6 {
-                                u_min = fmg_js::min(fmg_js::min(u_min, p0[0]), p1[0]);
-                                u_max = fmg_js::max(fmg_js::max(u_max, p0[0]), p1[0]);
+                                u_min = f64::min(f64::min(u_min, p0[0]), p1[0]);
+                                u_max = f64::max(f64::max(u_max, p0[0]), p1[0]);
                             } else {
                                 let u = p0[0] + ((v - p0[1]) / dy) * (p1[0] - p0[0]);
                                 if u < u_min {
@@ -174,8 +173,8 @@ impl<'a> RuralSiteGeometry<'a> {
                     v += row_step;
                 }
             } else {
-                let step = fmg_js::max(9.0, fmg_js::min(13.5, (c_stats.area / 145.0).sqrt()));
-                let tree_r = fmg_js::max(3.6, fmg_js::min(5.0, step * 0.42));
+                let step = f64::max(9.0, f64::min(13.5, (c_stats.area / 145.0).sqrt()));
+                let tree_r = f64::max(3.6, f64::min(5.0, step * 0.42));
                 let mut min_u = f64::INFINITY;
                 let mut max_u = f64::NEG_INFINITY;
                 let mut min_v = f64::INFINITY;

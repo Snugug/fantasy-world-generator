@@ -45,16 +45,10 @@ export {
 } from './init-wasm.js';
 export type {
   WasmLineGpuBuffers,
-  WasmPreTriangulatedRiverPoly,
-  WasmRiverWaterTileBuffers,
   WasmStaticVectorTileBuffers,
   WasmTileBundleBuffers,
 } from './river-triangulate-decode.js';
 export {
-  buildTerrainFieldTileWasm,
-  compileRiverLinesTileWasm,
-  compileRiverWaterTileWasm,
-  compileStaticVectorTileWasm,
   compileTileBundleWasm,
   decodeWorldFromJsb,
   getCachedWorldJsbBytes,
@@ -63,11 +57,28 @@ export {
   hasDeferredHeavyGeometry,
   hasResidentWorldHandle,
   hydrateDeferredWorldGeometry,
-  preTriangulateRiversWasm,
   registerWorldJsbBytes,
   releaseWorld,
   type DeferredRiverCounts,
 } from './tile-accel.js';
+
+export {
+  computePolityGeoSummaries,
+  computeTerritoryGeographySummaries,
+  extractCityA11yDetails,
+  extractNaturalLandmarks,
+  labelAnchorsWasm,
+  municipalityLabelAnchorsWasm,
+  polityLabelAnchorsWasm,
+  provinceLabelAnchorsWasm,
+  type CityA11yLandmark,
+  type CityA11yWard,
+  type NaturalLandmarkKind,
+  type NaturalLandmarksBundle,
+  type NaturalLandmarkSummary,
+  type PolityGeoSummary,
+  type TerritoryGeographySummary,
+} from './world-summaries.js';
 
 export type GenerationStage =
   | 'mesh'
@@ -95,7 +106,6 @@ export interface GenerationProgressEvent {
 
 export interface GenerateWorldOptions {
   onProgress?: (e: GenerationProgressEvent) => void;
-  stopBeforeTransport?: boolean;
   /** Runs synchronously on the worker thread while awaiting Rayon pool boot (hides cold-start JS work). */
   onIdleWhilePoolBoots?: () => void;
   /**
@@ -117,7 +127,7 @@ function replaceInPlace(target: WorldState, next: WorldState, nextBytes?: Uint8A
   return target;
 }
 
-/** Generates a full world (or stops before transport when `stopBeforeTransport` is set). */
+/** Generates a full world. */
 export function generateWorld(
   options: WorldGenerationOverrides & { worldSeed: number },
   hooks?: GenerateWorldOptions,
@@ -128,7 +138,7 @@ export function generateWorld(
     ? (index: number, end: boolean) =>
         onProgress({ stage: GENERATION_STAGES[index]!, index, total, phase: end ? 'end' : 'start' })
     : undefined;
-  const handle = getWasm().WorldHandle.generate(encodeJsb(options), hooks?.stopBeforeTransport === true, progress);
+  const handle = getWasm().WorldHandle.generate(encodeJsb(options), progress);
   if (hooks?.deferHeavyGeometry) {
     const counts = handle.deferred_river_counts();
     const lightBytes = handle.encode_world_light_jsb();
@@ -164,7 +174,7 @@ export async function generateWorldAsync(
   progress?.(0, true);
   hooks?.onIdleWhilePoolBoots?.();
   await waitForWasmThreadPool();
-  handle.finish_generate(hooks?.stopBeforeTransport === true, progress);
+  handle.finish_generate(progress);
   if (hooks?.deferHeavyGeometry) {
     const counts = handle.deferred_river_counts();
     const lightBytes = handle.encode_world_light_jsb();
@@ -180,29 +190,6 @@ export async function generateWorldAsync(
   return state;
 }
 
-/** Completes transport networks (changes `state` in place). */
-export function completeTransportNetworks(state: WorldState): void {
-  const handle = handles.get(state);
-  const bytes = handle
-    ? handle.complete_transport_networks()
-    : getWasm().complete_transport_networks(getWorldJsbBytes(state));
-  const next = decodeJsb(bytes) as WorldState;
-  if (handle) {
-    const t = state as unknown as Record<string, unknown>;
-    const n = next as unknown as Record<string, unknown>;
-    for (const k of Object.keys(t)) if (!(k in n)) delete t[k];
-    for (const k of Object.keys(n)) t[k] = n[k];
-    worldJsbBytes.set(state, bytes);
-  } else {
-    replaceInPlace(state, next, bytes);
-  }
-}
-
-/** Completes transport networks directly from JSB bytes (zero JS decode/encode on transport worker). */
-export function completeTransportNetworksFromJsb(bytes: Uint8Array): Uint8Array {
-  return getWasm().complete_transport_networks(bytes);
-}
-
 /** Rescales a world to `mapWidthKm` (changes `state` in place and returns it). */
 export function rescaleWorldState(state: WorldState, mapWidthKm: number): WorldState {
   const bytes = getWasm().rescale_world_state(getWorldJsbBytes(state), mapWidthKm);
@@ -215,12 +202,6 @@ export function recomputeWorldClimate(
   options: { climateBand: ClimateBandId; temperatureOffsetC: number },
 ): WorldState {
   const bytes = getWasm().recompute_world_climate(getWorldJsbBytes(state), encodeJsb(options));
-  return replaceInPlace(state, decodeJsb(bytes) as WorldState, bytes);
-}
-
-/** Rotates a world by quarter turns clockwise (changes `state` in place and returns it). */
-export function rotateWorldState(state: WorldState, quarterTurnsCw: 0 | 1 | 2 | 3): WorldState {
-  const bytes = getWasm().rotate_world_state(getWorldJsbBytes(state), quarterTurnsCw);
   return replaceInPlace(state, decodeJsb(bytes) as WorldState, bytes);
 }
 
@@ -286,9 +267,11 @@ export function synthesizeRuralSiteGeometry(state: WorldState, site: RuralSite):
   return decodeJsb(handleOf(state).synthesize_rural_site_geometry(index)) as RealizedRuralSiteGeometry;
 }
 
-const EMPTY_U32 = new Uint32Array(0);
-
-/** Fast flat-arena 2D polygon triangulation (`earcut`) running in Rust/WASM. */
-export function earcutWasm(coords: Float64Array, holeIndices?: Uint32Array): Uint32Array {
-  return getWasm().earcut_2d(coords, holeIndices ?? EMPTY_U32);
+/**
+ * Fill triangles of many polygons in one WASM call. `coords` holds every point as `x, y`; ring `r`
+ * ends (exclusive) at point `ringEnds[r]` and polygon `k` at ring `polygonEnds[k]`; a polygon's first
+ * ring is its outline and the rest its holes. Returns triangles as indices into the points.
+ */
+export function fillPolygonsWasm(coords: Float64Array, ringEnds: Uint32Array, polygonEnds: Uint32Array): Uint32Array {
+  return getWasm().fill_polygons(coords, ringEnds, polygonEnds);
 }

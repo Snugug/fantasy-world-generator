@@ -86,14 +86,9 @@ pub fn assign_greedy_tint_indices<T: Tintable>(
 
     let degree = |id: u32| -> f64 { adjacency.get(&id).map_or(0, |s| s.len()) as f64 };
     let mut uncolored: Vec<usize> = entities.iter().copied().filter(|&e| !tint_by_id.contains_key(&arena[e].id())).collect();
-    fmg_js::sort::v8_sort_copy(&mut uncolored, |a, b| {
+    uncolored.sort_by(|&a, &b| {
         let (ida, idb) = (arena[a].id(), arena[b].id());
-        let deg_diff = degree(idb) - degree(ida);
-        if deg_diff != 0.0 {
-            deg_diff
-        } else {
-            ida as f64 - idb as f64
-        }
+        degree(idb).total_cmp(&degree(ida)).then(ida.cmp(&idb))
     });
 
     let count = SUBDIVISION_TINT_COUNT as usize;

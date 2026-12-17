@@ -4,6 +4,10 @@ use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
 use crate::gen::city::station_layout::{
     on_station_footprint, FootprintSeg, StationLayout, STATION_BANK_CLEARANCE_M,
 };
+use super::rail_approach_helpers::ACCEPTABLE_RADIUS_M;
+use super::rail_approach_solver::THROAT_LEAD_M;
+use crate::gen::city::geom_helpers::Pt;
+use crate::gen::city::station_layout::StationEnd;
 use std::borrow::Cow;
 
 pub(crate) fn box_of(pts: &[f64]) -> [f64; 4] {
@@ -86,5 +90,38 @@ impl RoadConflictAtState<'_, '_> {
             }
         }
         true
+    }
+
+    /// Whether every approach can turn off the axis on to its own way out at the tightest radius an
+    /// approach curve may have without running into the sea or a lake. A wider curve runs further
+    /// out along the axis before it turns, so where the tightest one is blocked, every one is.
+    pub(crate) fn approaches_turn_clear(&self, lay: &StationLayout) -> bool {
+        self.approaches.iter().zip(&self.approach_outer).all(|(ap, outer)| {
+            let end = lay.route_ends.get_num(ap.route_id as f64).copied().unwrap_or(StationEnd::A);
+            let (ex, len) = match end {
+                StationEnd::A => ([-lay.u[0], -lay.u[1]], lay.throat_ends_m.a),
+                StationEnd::B => (lay.u, lay.throat_ends_m.b),
+            };
+            if len <= 0.0 {
+                return true;
+            }
+            let lead = [lay.hub[0] + ex[0] * (len + THROAT_LEAD_M), lay.hub[1] + ex[1] * (len + THROAT_LEAD_M)];
+            let way: Pt = outer.map_or([f64::cos(ap.bearing_rad), f64::sin(ap.bearing_rad)], |o| [o[0] - lead[0], o[1] - lead[1]]);
+            self.turn_clear(lead, ex, way)
+        })
+    }
+
+    /// Whether the arc of the tightest approach radius from `lead` (heading `ex`) round to heading
+    /// along `way` stays off the sea and lakes.
+    fn turn_clear(&self, lead: Pt, ex: Pt, way: Pt) -> bool {
+        let turn = f64::atan2(ex[0] * way[1] - ex[1] * way[0], ex[0] * way[0] + ex[1] * way[1]);
+        let r = ACCEPTABLE_RADIUS_M;
+        let n = if turn >= 0.0 { [-ex[1], ex[0]] } else { [ex[1], -ex[0]] };
+        let steps = ((turn.abs() * r) / 14.0).ceil() as usize;
+        (1..=steps).all(|k| {
+            let phi = turn.abs() * k as f64 / steps as f64;
+            let (c, s) = (r * (1.0 - f64::cos(phi)), r * f64::sin(phi));
+            !self.is_sea(lead[0] + n[0] * c + ex[0] * s, lead[1] + n[1] * c + ex[1] * s)
+        })
     }
 }

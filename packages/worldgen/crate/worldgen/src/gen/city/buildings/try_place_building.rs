@@ -11,7 +11,6 @@ use crate::gen::city::geom_helpers::{point_in_poly, CircleOccupancyGrid, Pt, Seg
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::station_layout::on_station_footprint;
 use crate::gen::city::style_profiles::CityStyleProfile;
-use fmg_js::math;
 use rustc_hash::FxHashMap;
 
 /// `{ profile, styleIndex }` as `resolvePlotStyle` returns it.
@@ -172,13 +171,13 @@ impl CityBuildingsTryPlaceBuilding<'_, '_> {
         if !ctx.is_inside_envelope(px, py) {
             return false;
         }
-        let footprint_radius = math::hypot2(w, d) * 0.46;
+        let footprint_radius = crate::math::len2(w, d) * 0.46;
         let river_pad = footprint_radius * 1.18 + 1.0;
         if ctx.has_rivers() && ctx.is_in_river(px, py, river_pad) {
             return false;
         }
         if let Some(sp) = ctx.spring_sanctuary {
-            if math::hypot2(px - sp.center[0], py - sp.center[1]) < sp.exclusion_radius_m + footprint_radius {
+            if crate::math::len2(px - sp.center[0], py - sp.center[1]) < sp.exclusion_radius_m + footprint_radius {
                 return false;
             }
         }

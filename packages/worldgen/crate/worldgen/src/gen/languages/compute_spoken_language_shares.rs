@@ -4,14 +4,13 @@ use super::assign_official_languages::{
     has_adjacent_ocean_cell, language_index, official_tier_weight, resolve_living_language_id, OFFICIAL_SLOT_SCALE,
 };
 use crate::core::{AdministrativeTier, LanguageStatus, RouteMedium, WorldState};
-use crate::gen::det_math::det_exp;
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::num::{string_to_number, to_fixed};
-use fmg_js::{max, min, sort, JsMap, JsObject, JsSet};
+use fmg_js::JsObject;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `Number(x.toFixed(4))`.
 fn fixed4(x: f64) -> f64 {
-    string_to_number(&to_fixed(x, 4))
+    crate::round_to(x, 4)
 }
 
 /// `computeSpokenLanguageShares`: per-settlement spoken `languageShares` (summing to 1 over living
@@ -22,7 +21,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
     }
     let languages = &state.languages;
     let lang_by_id = language_index(languages);
-    let mut living_ids: JsSet<u32> = fmg_js::collections::js_set();
+    let mut living_ids: BTreeSet<u32> = BTreeSet::new();
     for l in languages.iter().filter(|l| l.status == LanguageStatus::Living) {
         living_ids.insert(l.id);
     }
@@ -31,13 +30,13 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
             living_ids.insert(l.id);
         }
     }
-    let fallback_living_id = *living_ids.get_index(0).unwrap();
+    let fallback_living_id = *living_ids.first().unwrap();
 
-    let mut culture_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut culture_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, c) in state.cultures.iter().enumerate() {
         culture_by_id.insert(c.id, i);
     }
-    let mut polity_by_id: JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut polity_by_id: BTreeMap<u32, usize> = BTreeMap::new();
     for (i, p) in state.polities.iter().enumerate() {
         polity_by_id.insert(p.id, i);
     }
@@ -65,8 +64,8 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
             continue;
         }
 
-        let mut weights: JsMap<u32, f64> = fmg_js::collections::js_map();
-        let add_weight = |weights: &mut JsMap<u32, f64>, lid: u32, delta: f64| {
+        let mut weights: BTreeMap<u32, f64> = BTreeMap::new();
+        let add_weight = |weights: &mut BTreeMap<u32, f64>, lid: u32, delta: f64| {
             if delta <= 0.0 || !living_ids.contains(&lid) {
                 return;
             }
@@ -77,12 +76,12 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
         // 1. Local cultural vernacular
         let local_lid = primary_living[i];
         let cult_share_entries: Vec<(f64, f64)> = match &s.culture_shares {
-            Some(o) => o.iter().filter(|(_, &v)| v > 0.0).map(|(k, &v)| (string_to_number(&k), v)).collect(),
+            Some(o) => o.iter().filter(|(_, &v)| v > 0.0).map(|(k, &v)| (crate::parse_num(&k), v)).collect(),
             None => Vec::new(),
         };
         if !cult_share_entries.is_empty() {
             for &(cid_key, c_share) in &cult_share_entries {
-                let cult = if cid_key >= 0.0 && cid_key <= u32::MAX as f64 && fmg_js::is_integer(cid_key) {
+                let cult = if cid_key >= 0.0 && cid_key <= u32::MAX as f64 && (cid_key.fract() == 0.0) {
                     culture_by_id.get(&(cid_key as u32)).map(|&k| &cultures[k])
                 } else {
                     None
@@ -121,22 +120,22 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
 
         // 3. Trade-route, port & border contact
         let edges = &graph.adj[i];
-        let s_pop = max(500.0, s.population);
+        let s_pop = f64::max(500.0, s.population);
         let allow_two_hop = is_harbor[i] == 1 || s.administrative_tier == AdministrativeTier::Capital;
 
         for e1 in edges {
             let j = e1.to_idx;
             let nb = &state.settlements[j];
             let nb_lid = primary_living[j];
-            let trade_factor = max(0.0, min(1.0, e1.trade));
-            let pop_ratio = (max(200.0, nb.population) / s_pop).sqrt();
+            let trade_factor = f64::max(0.0, f64::min(1.0, e1.trade));
+            let pop_ratio = (f64::max(200.0, nb.population) / s_pop).sqrt();
             let is_port_or_border = e1.medium.is(RouteMedium::Sea)
                 || e1.medium.is(RouteMedium::River)
                 || nb.polity_id != s.polity_id
                 || is_harbor[i] == 1;
             let mul = if is_port_or_border { 1.35 } else { 1.0 };
             let contact =
-                min(0.45, det_exp(-e1.base_cost / 420.0) * (0.4 + 0.6 * trade_factor) * pop_ratio * mul);
+                f64::min(0.45, f64::exp(-e1.base_cost / 420.0) * (0.4 + 0.6 * trade_factor) * pop_ratio * mul);
             add_weight(&mut weights, nb_lid, contact * 0.42);
 
             if allow_two_hop {
@@ -151,10 +150,10 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
                         continue;
                     }
                     let total_cost = e1.base_cost + e2.base_cost;
-                    let t2 = max(0.0, min(1.0, min(e1.trade, e2.trade)));
-                    let c2 = min(
+                    let t2 = f64::max(0.0, f64::min(1.0, f64::min(e1.trade, e2.trade)));
+                    let c2 = f64::min(
                         0.2,
-                        det_exp(-total_cost / 420.0) * (0.35 + 0.65 * t2) * (max(200.0, nb2.population) / s_pop).sqrt(),
+                        f64::exp(-total_cost / 420.0) * (0.35 + 0.65 * t2) * (f64::max(200.0, nb2.population) / s_pop).sqrt(),
                     );
                     add_weight(&mut weights, nb2_lid, c2 * 0.22);
                 }
@@ -174,14 +173,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
         }
 
         let mut entries: Vec<(u32, f64)> = weights.iter().map(|(&id, &w)| (id, w / sum)).collect();
-        sort::sort_by(&mut entries, |a, b| {
-            let d = b.1 - a.1;
-            if fmg_js::truthy(d) {
-                d
-            } else {
-                a.0 as f64 - b.0 as f64
-            }
-        });
+        entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
         let kept: Vec<(u32, f64)> =
             entries.iter().enumerate().filter(|(idx, e)| *idx == 0 || e.1 >= 0.04).map(|(_, e)| *e).collect();

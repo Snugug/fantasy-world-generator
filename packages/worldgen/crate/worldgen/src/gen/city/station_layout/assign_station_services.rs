@@ -1,7 +1,6 @@
 //! Port of packages/generator/src/city/station-layout/assign-station-services.ts.
 
-use super::assign_station_services_args::AssignStationServices;
-use super::route_train::AssignInput;
+use super::assign_station_services_args::{AssignInput, AssignStationServices};
 use super::station_layout::StationServicePath;
 
 /// Which track each service uses at the station, per direction of travel along its axis, and its way

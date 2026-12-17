@@ -2,8 +2,8 @@
 
 use super::ecological_compatibility::exclusivity_exponent;
 use crate::core::{Religion, ReligionForm, WorldState};
-use crate::gen::det_math::det_pow;
-use fmg_js::{round, JsMap, JsObject};
+use fmg_js::JsObject;
+use std::collections::BTreeMap;
 
 struct Entry {
     rid: u32,
@@ -18,7 +18,7 @@ pub fn normalize_settlement_shares(
     write_to_settlements: bool,
 ) -> Vec<JsObject<f64>> {
     // `polityById` (only `stateReligionId` is read).
-    let polity_by_id: JsMap<u32, Option<u32>> = state.polities.iter().map(|p| (p.id, p.state_religion_id)).collect();
+    let polity_by_id: BTreeMap<u32, Option<u32>> = state.polities.iter().map(|p| (p.id, p.state_religion_id)).collect();
     let r_count = religions.len();
     let mut result: Vec<JsObject<f64>> = Vec::with_capacity(state.settlements.len());
 
@@ -39,14 +39,14 @@ pub fn normalize_settlement_shares(
                 max_raw = raw[i][ri];
             }
         }
-        let min_raw_threshold = fmg_js::min(0.04, max_raw * 0.15);
+        let min_raw_threshold = f64::min(0.04, max_raw * 0.15);
         for ri in 0..r_count {
             let v = raw[i][ri];
             if v <= 0.0 || v < min_raw_threshold {
                 continue;
             }
             let exp = exclusivity_exponent(religions[ri].exclusivity);
-            let w = det_pow(v, exp);
+            let w = f64::powf(v, exp);
             weights[ri] = w;
             total += w;
         }
@@ -65,7 +65,7 @@ pub fn normalize_settlement_shares(
             continue;
         }
 
-        let cap_of = |ineq: f64| fmg_js::min(0.25, fmg_js::max(0.05, 0.08 + ineq * 0.22));
+        let cap_of = |ineq: f64| f64::min(0.25, f64::max(0.05, 0.08 + ineq * 0.22));
         let mut shares = vec![0f64; r_count];
         let mut capped_total = 0.0;
         let mut uncapped_total = 0.0;
@@ -138,7 +138,7 @@ pub fn normalize_settlement_shares(
             for e in entries.iter_mut() {
                 if e.is_capped_mystery {
                     if e.val > max_non_myst * 0.8 {
-                        e.val = fmg_js::min(0.25, max_non_myst * 0.8);
+                        e.val = f64::min(0.25, max_non_myst * 0.8);
                     }
                     total_myst += e.val;
                 }
@@ -172,7 +172,7 @@ pub fn normalize_settlement_shares(
         }
 
         for e in &entries {
-            let rounded = round(e.val * 10_000.0) / 10_000.0;
+            let rounded = (e.val * 10_000.0).round() / 10_000.0;
             out.insert_num(e.rid as f64, rounded);
             rounded_sum += rounded;
             if !e.is_capped_mystery && rounded > top_val {
@@ -183,10 +183,10 @@ pub fn normalize_settlement_shares(
         if top_val < 0.0 {
             top_rid = entries[0].rid;
         }
-        let residual = round((1.0 - rounded_sum) * 10_000.0) / 10_000.0;
+        let residual = ((1.0 - rounded_sum) * 10_000.0).round() / 10_000.0;
         if residual != 0.0 {
             let cur = out.get_num(top_rid as f64).copied().unwrap_or(f64::NAN);
-            out.insert_num(top_rid as f64, round((cur + residual) * 10_000.0) / 10_000.0);
+            out.insert_num(top_rid as f64, ((cur + residual) * 10_000.0).round() / 10_000.0);
         }
 
         if write_to_settlements {

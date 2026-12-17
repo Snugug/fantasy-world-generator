@@ -1,9 +1,7 @@
 //! Port of packages/core/src/world-state/compute-world-bounds.ts.
 
 use crate::core::geo::GeoBounds;
-use crate::core::ontology::WorldTone;
-use fmg_js::{js_ordered_struct, js_string_enum};
-use serde::{Deserialize, Serialize};
+use fmg_js::js_string_enum;
 
 pub const PIN_ELEVATION: u16 = 1 << 0;
 pub const PIN_CLIMATE: u16 = 1 << 1;
@@ -93,144 +91,6 @@ js_string_enum! {
     }
 }
 
-/// `number | 'auto'`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum SettlementCountParam {
-    Count(f64),
-    Auto,
-}
-
-impl Serialize for SettlementCountParam {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self {
-            SettlementCountParam::Count(n) => s.serialize_f64(*n),
-            SettlementCountParam::Auto => s.serialize_str("auto"),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for SettlementCountParam {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl serde::de::Visitor<'_> for V {
-            type Value = SettlementCountParam;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a number or 'auto'")
-            }
-            fn visit_f64<E: serde::de::Error>(self, n: f64) -> Result<Self::Value, E> {
-                Ok(SettlementCountParam::Count(n))
-            }
-            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<Self::Value, E> {
-                if s == "auto" {
-                    Ok(SettlementCountParam::Auto)
-                } else {
-                    Err(E::invalid_value(serde::de::Unexpected::Str(s), &self))
-                }
-            }
-        }
-        d.deserialize_any(V)
-    }
-}
-
-/// Always built as `{ ...DEFAULT_TRANSPORT_TECH, ...overrides.transportTech }`, so its keys are in
-/// this order.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct TransportTechParams {
-    pub rail: bool,
-    pub airship: bool,
-    pub teleportation: bool,
-    /// Whether a railway may tunnel through ground too steep to climb in the open.
-    pub rail_tunnels: bool,
-    /// How far the railway age has run, 0 (rail is new) to 1 (mature). It sets how much main-line
-    /// rail a polity has against its paved road, and how long a tunnel can be.
-    pub rail_maturity: f64,
-}
-
-pub const DEFAULT_TRANSPORT_TECH: TransportTechParams =
-    TransportTechParams { rail: true, airship: true, teleportation: true, rail_tunnels: true, rail_maturity: 0.5 };
-
-js_string_enum! {
-    /// `TRAVEL_MODES`: the ways of travel whose speed the world knows, slowest surface first.
-    pub enum TravelMode {
-        Sea = "sea",
-        River = "river",
-        Trail = "trail",
-        UnpavedRoad = "unpaved-road",
-        PavedRoad = "paved-road",
-        Rail = "rail",
-        Airship = "airship",
-    }
-}
-
-js_ordered_struct! {
-    /// `Partial<TransportTechParams>` (in `WorldGenerationOverrides`): keys in the caller's order.
-    #[derive(Clone, Debug, PartialEq, Default)]
-    pub struct TransportTechOverrides keys TransportTechOverridesKey {
-        "rail" opt rail: bool,
-        "airship" opt airship: bool,
-        "teleportation" opt teleportation: bool,
-        "railTunnels" opt rail_tunnels: bool,
-        "railMaturity" opt rail_maturity: f64,
-    }
-}
-
-js_ordered_struct! {
-    /// Overrides for generation parameters; a partial `transportTech` keeps the other defaults.
-    /// Keys are in the caller's order (it decides the key order of `WorldGenerationParams`).
-    #[derive(Clone, Debug, PartialEq, Default)]
-    pub struct WorldGenerationOverrides keys WorldGenerationOverridesKey {
-        "targetCellCount" opt target_cell_count: u32,
-        "template" opt template: LandmassTemplate,
-        "aspectPreset" opt aspect_preset: MapAspectId,
-        "formatId" opt format_id: MapFormatId,
-        "orientation" opt orientation: MapOrientation,
-        /// Any number; `createDefaultGenerationParams` normalises it to 0..3.
-        "rotationQuarterTurns" opt rotation_quarter_turns: f64,
-        "mapWidthKm" opt map_width_km: f64,
-        "climateBand" opt climate_band: ClimateBandId,
-        "temperatureOffsetC" opt temperature_offset_c: f64,
-        "bounds" opt bounds: GeoBounds,
-        "polityCount" opt polity_count: u32,
-        "settlementCount" opt settlement_count: SettlementCountParam,
-        "worldTone" opt world_tone: WorldTone,
-        "transportTech" opt transport_tech: TransportTechOverrides,
-        "seaLevelOffsetMeters" opt sea_level_offset_meters: f64,
-        "rainfallMultiplier" opt rainfall_multiplier: f64,
-    }
-}
-
-js_ordered_struct! {
-    /// Generation parameters. `createDefaultGenerationParams` builds them as
-    /// `{ defaults..., ...overrides, worldTone, transportTech, aspectPreset, ... bounds }`, so an
-    /// override key that is not one of the first six defaults comes before `worldTone` (e.g.
-    /// `formatId, orientation` for an a4-portrait world): the key order depends on the overrides.
-    /// Declaration order is the order with no such overrides.
-    #[derive(Clone, Debug, PartialEq)]
-    pub struct WorldGenerationParams keys WorldGenerationParamsKey {
-        "targetCellCount" req target_cell_count: u32,
-        "template" req template: LandmassTemplate,
-        "polityCount" req polity_count: u32,
-        "settlementCount" req settlement_count: SettlementCountParam,
-        "seaLevelOffsetMeters" req sea_level_offset_meters: f64,
-        "rainfallMultiplier" req rainfall_multiplier: f64,
-        "worldTone" opt world_tone: WorldTone,
-        "transportTech" req transport_tech: TransportTechParams,
-        "aspectPreset" opt aspect_preset: MapAspectId,
-        "formatId" opt format_id: MapFormatId,
-        "orientation" opt orientation: MapOrientation,
-        /// `0 | 1 | 2 | 3`.
-        "rotationQuarterTurns" opt rotation_quarter_turns: u8,
-        "mapWidthKm" opt map_width_km: f64,
-        "climateBand" opt climate_band: ClimateBandId,
-        "temperatureOffsetC" opt temperature_offset_c: f64,
-        "bounds" req bounds: GeoBounds,
-    }
-}
-
-/// `GenerationParams`.
-pub type GenerationParams = WorldGenerationParams;
-
 /// `MapAspectPreset` (without the UI labels).
 #[derive(Clone, Copy, Debug)]
 pub struct MapAspectPreset {
@@ -313,64 +173,43 @@ pub struct WorldBoundsOptions {
 
 pub fn compute_world_bounds(options: WorldBoundsOptions) -> GeoBounds {
     use crate::core::geo::{deg_to_rad, lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat, EARTH_RADIUS_METERS};
-    use fmg_js::{max, min, round};
-    let aspect = options.aspect.unwrap_or(AspectParam::Id(MapAspectId::R16x9));
+        let aspect = options.aspect.unwrap_or(AspectParam::Id(MapAspectId::R16x9));
     let map_width_km = options.map_width_km.unwrap_or(DEFAULT_MAP_WIDTH_KM);
     let climate_band = options.climate_band.unwrap_or(ClimateBandId::Temperate);
     let center_lon = options.center_lon.unwrap_or(0.0);
     let planet_radius_meters = options.planet_radius_meters.unwrap_or(EARTH_RADIUS_METERS);
 
     let ratio = match aspect {
-        AspectParam::Ratio(r) => max(0.25, min(4.0, r)),
+        AspectParam::Ratio(r) => f64::max(0.25, f64::min(4.0, r)),
         AspectParam::Id(id) => MAP_ASPECT_PRESETS.iter().find(|p| p.id == id).map(|p| p.ratio).unwrap_or(16.0 / 9.0),
     };
 
     let effective_lat = options.center_lat.unwrap_or_else(|| get_climate_band_center_lat(climate_band));
-    let clamped_width_km = max(MIN_MAP_WIDTH_KM, min(MAX_MAP_WIDTH_KM, map_width_km));
+    let clamped_width_km = f64::max(MIN_MAP_WIDTH_KM, f64::min(MAX_MAP_WIDTH_KM, map_width_km));
 
     let parallel_circumference_meters =
-        2.0 * std::f64::consts::PI * planet_radius_meters * max(0.24, fmg_js::math::cos(deg_to_rad(effective_lat)));
+        2.0 * std::f64::consts::PI * planet_radius_meters * f64::max(0.24, f64::cos(deg_to_rad(effective_lat)));
     let raw_span_nx = (clamped_width_km * 1000.0) / parallel_circumference_meters;
     let raw_span_ny = raw_span_nx / ratio;
 
     let max_span_nx = 0.90;
     let max_span_ny = 0.72;
-    let clamp_scale = fmg_js::min_n(&[1.0, max_span_nx / raw_span_nx, max_span_ny / raw_span_ny]);
+    let clamp_scale = [1.0, max_span_nx / raw_span_nx, max_span_ny / raw_span_ny].iter().copied().fold(f64::INFINITY, f64::min);
     let span_nx = raw_span_nx * clamp_scale;
     let span_ny = raw_span_ny * clamp_scale;
 
     let [cx, raw_cy] = lon_lat_to_mercator_normalized(center_lon, effective_lat);
     let min_allowed_cy = 0.09 + span_ny * 0.5;
     let max_allowed_cy = 0.91 - span_ny * 0.5;
-    let cy = max(min_allowed_cy, min(max_allowed_cy, raw_cy));
+    let cy = f64::max(min_allowed_cy, f64::min(max_allowed_cy, raw_cy));
 
     let [min_lon, max_lat] = mercator_normalized_to_lon_lat(cx - span_nx * 0.5, cy - span_ny * 0.5);
     let [max_lon, min_lat] = mercator_normalized_to_lon_lat(cx + span_nx * 0.5, cy + span_ny * 0.5);
     GeoBounds {
-        min_lon: round(min_lon * 1000.0) / 1000.0,
-        min_lat: round(min_lat * 1000.0) / 1000.0,
-        max_lon: round(max_lon * 1000.0) / 1000.0,
-        max_lat: round(max_lat * 1000.0) / 1000.0,
+        min_lon: (min_lon * 1000.0).round() / 1000.0,
+        min_lat: (min_lat * 1000.0).round() / 1000.0,
+        max_lon: (max_lon * 1000.0).round() / 1000.0,
+        max_lat: (max_lat * 1000.0).round() / 1000.0,
     }
 }
 
-pub fn compute_bounds_for_aspect(aspect: AspectParam, center_lon: f64, center_lat: f64) -> GeoBounds {
-    use crate::core::geo::{lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat};
-    use fmg_js::{max, min, round};
-    let ratio = match aspect {
-        AspectParam::Ratio(r) => max(0.25, min(4.0, r)),
-        AspectParam::Id(id) => MAP_ASPECT_PRESETS.iter().find(|p| p.id == id).map(|p| p.ratio).unwrap_or(16.0 / 9.0),
-    };
-    let base_mercator_area = 0.015625;
-    let span_nx = (base_mercator_area * ratio).sqrt();
-    let span_ny = (base_mercator_area / ratio).sqrt();
-    let [cx, cy] = lon_lat_to_mercator_normalized(center_lon, center_lat);
-    let [min_lon, max_lat] = mercator_normalized_to_lon_lat(cx - span_nx * 0.5, cy - span_ny * 0.5);
-    let [max_lon, min_lat] = mercator_normalized_to_lon_lat(cx + span_nx * 0.5, cy + span_ny * 0.5);
-    GeoBounds {
-        min_lon: round(min_lon * 1000.0) / 1000.0,
-        min_lat: round(min_lat * 1000.0) / 1000.0,
-        max_lon: round(max_lon * 1000.0) / 1000.0,
-        max_lat: round(max_lat * 1000.0) / 1000.0,
-    }
-}

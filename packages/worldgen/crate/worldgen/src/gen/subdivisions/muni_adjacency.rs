@@ -4,7 +4,7 @@ use super::assign_greedy_tint_indices::assign_greedy_tint_indices;
 use super::preserved_municipalities::SubdivisionsPreservedMunicipalities;
 use super::preserved_provinces::SubdivisionsPreservedProvinces;
 use crate::core::{derive_subdivision_color_hex, AdministrativeTier, SubdivisionTier, WorldState, PIN_MUNICIPALITY};
-use crate::gen::det_geo::haversine_meters;
+use crate::core::geo::haversine_meters;
 use crate::gen::naming::{generate_municipality_name, MunicipalityNamingOptions, NameSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 

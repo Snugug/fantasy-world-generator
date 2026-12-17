@@ -1,7 +1,6 @@
 //! Port of packages/generator/src/biomes.ts.
 
 use crate::core::{Biome, WorldState, BIOMES, PIN_BIOME};
-use fmg_js::min;
 
 /// `BIOME_INDEX[b]`.
 fn biome_index(b: Biome) -> u8 {
@@ -44,10 +43,6 @@ fn idx() -> Idx {
         tropical_seasonal_forest: biome_index(Biome::TropicalSeasonalForest),
         tropical_rainforest: biome_index(Biome::TropicalRainforest),
     }
-}
-
-pub fn classify_whittaker_biome(temp_mean_c: f64, precip_mm: f64, elevation_meters: f64, runoff_flux: f64, is_lake: bool) -> u8 {
-    classify(&idx(), temp_mean_c, precip_mm, elevation_meters, runoff_flux, is_lake)
 }
 
 fn classify(x: &Idx, temp_mean_c: f64, precip_mm: f64, elevation_meters: f64, runoff_flux: f64, is_lake: bool) -> u8 {
@@ -103,10 +98,10 @@ fn classify(x: &Idx, temp_mean_c: f64, precip_mm: f64, elevation_meters: f64, ru
         return if precip_mm < 260.0 { x.tundra } else { x.boreal_forest };
     }
 
-    let riparian_bonus = if runoff_flux > 6.0 { min(165.0, (runoff_flux.sqrt() - 6f64.sqrt()) * 28.0) } else { 0.0 };
+    let riparian_bonus = if runoff_flux > 6.0 { f64::min(165.0, (runoff_flux.sqrt() - 6f64.sqrt()) * 28.0) } else { 0.0 };
     let eff_precip = precip_mm + riparian_bonus;
 
-    let desert_threshold_mm = min(210.0, 82.0 + 5.2 * fmg_js::max(0.0, temp_mean_c));
+    let desert_threshold_mm = f64::min(210.0, 82.0 + 5.2 * f64::max(0.0, temp_mean_c));
 
     if temp_mean_c < 19.5 {
         if eff_precip < desert_threshold_mm {

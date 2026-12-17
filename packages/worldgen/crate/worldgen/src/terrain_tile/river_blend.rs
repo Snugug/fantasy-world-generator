@@ -1,5 +1,4 @@
-//! Y-bucketed orthogonal outer-edge projection for river island `mouthBlend` interpolation,
-//! matching `packages/tiles/src/y-strip-ring.ts` (`buildOuterEdgeBuckets`, `projectBlendWithBuckets`).
+//! Y-bucketed orthogonal outer-edge projection for river island `mouthBlend` interpolation.
 
 #[derive(Clone, Copy)]
 pub(super) struct MercPt {
@@ -8,45 +7,97 @@ pub(super) struct MercPt {
     pub b: f64,
 }
 
+/// The edges of an outer ring bucketed by the y they span, `COUNT` buckets over the ring's height.
+/// Each edge is named by its end point `i` (it runs from point `i - 1`).
+#[derive(Default)]
 pub(super) struct OuterEdgeBuckets {
-    buckets: Vec<Vec<usize>>,
+    /// Bucket `s` holds `edges[bucket_end[s - 1]..bucket_end[s]]` (from 0 for `s = 0`), edges in
+    /// ring order.
+    bucket_end: Vec<u32>,
+    edges: Vec<u32>,
     inv_dy: f64,
     min_ny: f64,
 }
 
-impl OuterEdgeBuckets {
-    pub(super) fn build(outer: &[MercPt], min_ny: f64, max_ny: f64) -> Self {
-        const COUNT: usize = 64;
-        let span_y = max_ny - min_ny;
-        let inv_dy = if span_y > 1e-12 { COUNT as f64 / span_y } else { 0.0 };
-        let mut buckets = vec![Vec::new(); COUNT];
-        let n = outer.len();
-        let mut j = n - 1;
-        for i in 0..n {
-            let ya = outer[j].y;
-            let yb = outer[i].y;
-            let lo = ya.min(yb);
-            let hi = ya.max(yb);
-            let s0 = if inv_dy > 0.0 {
-                (((lo - min_ny) * inv_dy).floor() as isize).clamp(0, (COUNT - 1) as isize) as usize
-            } else {
-                0
-            };
-            let s1 = if inv_dy > 0.0 {
-                (((hi - min_ny) * inv_dy).floor() as isize).clamp(0, (COUNT - 1) as isize) as usize
-            } else {
-                0
-            };
-            for s in s0..=s1 {
-                buckets[s].push(i);
-            }
-            j = i;
+const COUNT: usize = 64;
+
+/// Buckets per unit of y for a ring whose y runs `min_ny..=max_ny` (0 for a flat ring, whose
+/// edges all fall in bucket 0).
+fn buckets_per_y(min_ny: f64, max_ny: f64) -> f64 {
+    let span_y = max_ny - min_ny;
+    if span_y > 1e-12 { COUNT as f64 / span_y } else { 0.0 }
+}
+
+/// The buckets that the edge from y `ya` to y `yb` spans.
+fn edge_buckets(ya: f64, yb: f64, min_ny: f64, inv_dy: f64) -> std::ops::RangeInclusive<usize> {
+    let bucket_of = |y: f64| {
+        if inv_dy > 0.0 {
+            (((y - min_ny) * inv_dy).floor() as isize).clamp(0, (COUNT - 1) as isize) as usize
+        } else {
+            0
         }
-        Self { buckets, inv_dy, min_ny }
+    };
+    bucket_of(ya.min(yb))..=bucket_of(ya.max(yb))
+}
+
+/// How many bucket entries the `n`-point ring whose point `i` has y `y(i)` (running
+/// `min_ny..=max_ny`) fills: each edge counts once per bucket it spans.
+pub(super) fn bucket_entries(n: usize, y: impl Fn(usize) -> f64, min_ny: f64, max_ny: f64) -> usize {
+    let inv_dy = buckets_per_y(min_ny, max_ny);
+    (0..n).map(|i| edge_buckets(y((i + n - 1) % n), y(i), min_ny, inv_dy).count()).sum()
+}
+
+impl OuterEdgeBuckets {
+    /// Buckets the edges of `outer` (whose y runs `min_ny..=max_ny`) by y, reusing the buffers of
+    /// the outer ring bucketed before.
+    pub(super) fn rebuild(&mut self, outer: &[MercPt], min_ny: f64, max_ny: f64) {
+        let inv_dy = buckets_per_y(min_ny, max_ny);
+        let n = outer.len();
+        let span = |i: usize| edge_buckets(outer[(i + n - 1) % n].y, outer[i].y, min_ny, inv_dy);
+        // Count each bucket's edges at `bucket_end[s + 1]`, sum them into starts, then fill each
+        // bucket in ring order, advancing its start to its end.
+        let ends = &mut self.bucket_end;
+        ends.clear();
+        ends.resize(COUNT + 1, 0);
+        for i in 0..n {
+            for s in span(i) {
+                ends[s + 1] += 1;
+            }
+        }
+        for s in 0..COUNT {
+            ends[s + 1] += ends[s];
+        }
+        self.edges.clear();
+        self.edges.resize(ends[COUNT] as usize, 0);
+        for i in 0..n {
+            for s in span(i) {
+                self.edges[ends[s] as usize] = i as u32;
+                ends[s] += 1;
+            }
+        }
+        ends.truncate(COUNT);
+        (self.inv_dy, self.min_ny) = (inv_dy, min_ny);
+    }
+
+    /// The bytes [`OuterEdgeBuckets::reserve`] asks for.
+    pub(super) fn reserved_bytes(entries: usize) -> usize {
+        (COUNT + 1 + entries) * std::mem::size_of::<u32>()
+    }
+
+    /// Reserves room for `entries` bucket entries (see [`bucket_entries`]).
+    pub(super) fn reserve(&mut self, entries: usize) {
+        self.bucket_end.reserve_exact(COUNT + 1);
+        self.edges.reserve_exact(entries);
+    }
+
+    /// The edges of bucket `s`, in ring order.
+    fn bucket(&self, s: usize) -> &[u32] {
+        let start = if s == 0 { 0 } else { self.bucket_end[s - 1] as usize };
+        &self.edges[start..self.bucket_end[s] as usize]
     }
 
     pub(super) fn project_blend(&self, outer: &[MercPt], px: f64, py: f64) -> Option<f64> {
-        let count = self.buckets.len();
+        let count = COUNT;
         let n = outer.len();
         let c = if self.inv_dy > 0.0 {
             (((py - self.min_ny) * self.inv_dy).floor() as isize).clamp(0, (count - 1) as isize)
@@ -69,7 +120,8 @@ impl OuterEdgeBuckets {
                 if s < 0 || s >= count as isize {
                     continue;
                 }
-                for &i in &self.buckets[s as usize] {
+                for &i in self.bucket(s as usize) {
+                    let i = i as usize;
                     let j = if i == 0 { n - 1 } else { i - 1 };
                     let a = outer[j];
                     let b = outer[i];

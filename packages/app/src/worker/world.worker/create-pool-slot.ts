@@ -34,7 +34,7 @@ import {
 export function createPoolSlot(): PoolSlot | null {
   if (poolDisabled.now || typeof Worker === 'undefined') return null;
   try {
-    const worker = new Worker(new URL('../tile.worker.ts', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('../tile.worker.ts', import.meta.url), { type: 'module', name: 'tile' });
     const slot: PoolSlot = {
       worker,
       worldGen: -1,

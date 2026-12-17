@@ -171,8 +171,7 @@ export class WorldStudioStoreActions1 extends WorldStudioStoreState2 {
 
   /**
    * Opens a save: its settings, recipe, camera and style become the studio's, and its world is
-   * rebuilt through the restore path. While the world shown is unfinished the load waits (the
-   * latest held request wins). An unreadable save rejects and is shown as the error. Only the
+   * rebuilt through the restore path. An unreadable save rejects and is shown as the error. Only the
    * latest load applies: an earlier one whose read finishes later is dropped.
    */
   async loadSave(this: WorldStudioStore, id: string): Promise<void> {

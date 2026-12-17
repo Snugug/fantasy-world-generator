@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/road-economy/find-upgrade-line.ts.
 
 use crate::gen::road_economy::EdgeSurfacesExt;
-use super::build_transport::{
+use super::{
     link_current_cost, mode_of_surface, per_tonne_cost, scratch_for, surface_changes_per_tonne, surface_rank,
     REUSE_TRAVEL_SHARE, SETTLEMENT_PULL_SHARE, UPGRADE_SEARCH_BOUND_RATIO,
 };
@@ -14,9 +14,8 @@ use crate::core::WorldState;
 use crate::gen::economy_trade::{mode_cost_per_tonne_km, UpgradeCandidate, UpgradeTier};
 use crate::gen::land_network::{build_cost, build_cost_per_km, road_effective_km, LandNetwork, RoadSurface};
 use crate::gen::road_graph::{find_mesh_path, half_edge_index, road_edge_key, RoadEdgeKey, FindMeshPathOpts};
-use fmg_js::collections::js_map;
-use fmg_js::JsMap;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// What `onLine` returns for an edge on the upgraded line.
 struct OnLine {
@@ -59,7 +58,7 @@ pub fn find_upgrade_line(
     if start == goal {
         return None;
     }
-    let w = fmg_js::max(0.0, weighted_tonnes);
+    let w = f64::max(0.0, weighted_tonnes);
     if !(w > 0.0) && !force {
         return None;
     }
@@ -73,7 +72,7 @@ pub fn find_upgrade_line(
     let mut cheapest_per_km = build_cost_per_km(tier) + w * mode_cost_per_tonne_km(mode_of_surface(tier));
     for &s in net.surface_of_edge.values() {
         if surface_rank(s) >= surface_rank(tier) {
-            cheapest_per_km = fmg_js::min(cheapest_per_km, w * mode_cost_per_tonne_km(mode_of_surface(s)));
+            cheapest_per_km = f64::min(cheapest_per_km, w * mode_cost_per_tonne_km(mode_of_surface(s)));
         }
         if s == RoadSurface::PavedRoad {
             break;
@@ -82,7 +81,7 @@ pub fn find_upgrade_line(
 
     let (current_length_km, current_per_tonne) = link_current_cost(state, net, link, river_threshold);
     let status_quo = w
-        * fmg_js::min(current_per_tonne, network_per_tonne(state, net, start, goal, river_threshold, current_per_tonne));
+        * f64::min(current_per_tonne, network_per_tonne(state, net, start, goal, river_threshold, current_per_tonne));
     let sett_lookup = settlement_cells_for(state);
     let is_settlement_cell = &sett_lookup.mask;
     let link_id = link.id as u32;
@@ -108,7 +107,7 @@ pub fn find_upgrade_line(
                     let on_road = matches!(surface, Some(s) if s != RoadSurface::Trail);
                     let full = build_cost(state, u, v, i, tier, river_threshold);
                     let search_build = if on_road {
-                        fmg_js::max(0.0, full - build_cost(state, u, v, i, surface.unwrap(), river_threshold))
+                        f64::max(0.0, full - build_cost(state, u, v, i, surface.unwrap(), river_threshold))
                     } else {
                         full
                     };
@@ -150,7 +149,7 @@ pub fn find_upgrade_line(
     let link = &net.links[link_idx];
     let ends = end_polities(state, link);
     let mut built_edges: Vec<[u32; 2]> = Vec::new();
-    let mut build_cost_by_polity: JsMap<u32, f64> = js_map();
+    let mut build_cost_by_polity: BTreeMap<u32, f64> = BTreeMap::new();
     let mut surfaces: Vec<RoadSurface> = Vec::with_capacity(path.len());
     let mut travel = 0.0;
     for k in 0..path.len() - 1 {
@@ -176,7 +175,7 @@ pub fn find_upgrade_line(
             end_polity_ids.push(p);
         }
     }
-    fmg_js::sort::v8_sort_copy(&mut end_polity_ids, |x, y| x as f64 - y as f64);
+    end_polity_ids.sort_unstable();
 
     Some(UpgradeLine {
         cells: path,
@@ -243,7 +242,7 @@ const RANKED: [RoadSurface; 3] = [RoadSurface::Trail, RoadSurface::UnpavedRoad, 
 
 /// Road keeps its surface only while a link that needs it uses it (see the TS).
 pub fn settle_surfaces(net: &mut LandNetwork, keys: &[RoadEdgeKey], users: Option<&EdgeUsers>) {
-    let mut wanted: JsMap<RoadEdgeKey, u8> = js_map();
+    let mut wanted: BTreeMap<RoadEdgeKey, u8> = BTreeMap::new();
     for &key in keys {
         if !net.pinned_edges.contains(&key) {
             wanted.insert(key, 0);

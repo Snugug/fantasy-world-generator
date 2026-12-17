@@ -2,8 +2,7 @@
 
 use super::get_blob_power::clamp;
 use super::heightmap_generator::HeightmapGenerator;
-use fmg_js::math::{exp, hypot2, pow, sin};
-use fmg_js::{max, min};
+
 use rustc_hash::FxHashSet;
 use std::f64::consts::PI;
 
@@ -33,7 +32,7 @@ impl<'m> HeightmapGenerator<'m> {
                 for attempt in 0..60 {
                     let c_a = *self.rng.pick(&land_in_box);
                     let c_b = *self.rng.pick(&land_in_box);
-                    let dist = hypot2(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
+                    let dist = crate::math::len2(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
                     if dist >= min_span_frac && dist <= max_span_frac {
                         start = c_a as i64;
                         end = c_b as i64;
@@ -51,7 +50,7 @@ impl<'m> HeightmapGenerator<'m> {
             for _ in 0..45 {
                 let c_a = self.pick_cell_in_range(range_x, range_y);
                 let c_b = self.pick_cell_in_range(range_x, range_y);
-                let dist = hypot2(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
+                let dist = crate::math::len2(self.cell_nx(c_b) - self.cell_nx(c_a), self.cell_ny(c_b) - self.cell_ny(c_a));
                 start = c_a as i64;
                 end = c_b as i64;
                 if dist >= min_span_frac && dist <= max_span_frac {
@@ -100,10 +99,10 @@ impl<'m> HeightmapGenerator<'m> {
             if self.stamp[c] == id {
                 continue;
             }
-            let u = i as f64 / max(1.0, (len - 1) as f64);
-            let end_taper = sin(PI * clamp(u, 0.06, 0.94));
-            let pass_dip_a = 1.0 - 0.42 * exp(-pow(u - pass_pos_a, 2.0) / 0.0028);
-            let pass_dip_b = 1.0 - 0.38 * exp(-pow(u - pass_pos_b, 2.0) / 0.0028);
+            let u = i as f64 / f64::max(1.0, (len - 1) as f64);
+            let end_taper = f64::sin(PI * clamp(u, 0.06, 0.94));
+            let pass_dip_a = 1.0 - 0.42 * f64::exp(-f64::powf(u - pass_pos_a, 2.0) / 0.0028);
+            let pass_dip_b = 1.0 - 0.38 * f64::exp(-f64::powf(u - pass_pos_b, 2.0) / 0.0028);
             let ridge_mod = 0.78
                 + 0.44
                     * self.warp_noise.ridge(
@@ -156,7 +155,7 @@ impl<'m> HeightmapGenerator<'m> {
                 if self.stamp[nb] == id {
                     continue;
                 }
-                let next_val = *cur_pow.get_or_insert_with(|| pow(cur_val, self.line_power)) * (0.88 + self.rng.next() * 0.24);
+                let next_val = *cur_pow.get_or_insert_with(|| f64::powf(cur_val, self.line_power)) * (0.88 + self.rng.next() * 0.24);
                 if next_val > 1.6 {
                     self.stamp[nb] = id;
                     self.change[nb] = next_val as f32;
@@ -180,7 +179,7 @@ impl<'m> HeightmapGenerator<'m> {
             } else {
                 1.0
             };
-            self.h[c] = min(99.0, self.h[c] as f64 + boost * factor) as f32;
+            self.h[c] = f64::min(99.0, self.h[c] as f64 + boost * factor) as f32;
         }
     }
 
@@ -233,8 +232,8 @@ impl<'m> HeightmapGenerator<'m> {
                 if self.stamp[c] == id {
                     continue;
                 }
-                let u = i as f64 / max(1.0, (len - 1) as f64);
-                let taper = 0.52 + 0.48 * sin(PI * u);
+                let u = i as f64 / f64::max(1.0, (len - 1) as f64);
+                let taper = 0.52 + 0.48 * f64::sin(PI * u);
                 self.stamp[c] = id;
                 self.change[c] = (depth_base * taper * (0.86 + self.rng.next() * 0.28)) as f32;
                 queue.push(c);
@@ -257,7 +256,7 @@ impl<'m> HeightmapGenerator<'m> {
                     if self.stamp[nb] == id {
                         continue;
                     }
-                    let next_val = *cur_pow.get_or_insert_with(|| pow(cur_val, self.line_power)) * (0.82 + self.rng.next() * 0.24);
+                    let next_val = *cur_pow.get_or_insert_with(|| f64::powf(cur_val, self.line_power)) * (0.82 + self.rng.next() * 0.24);
                     if next_val > 1.5 {
                         self.stamp[nb] = id;
                         self.change[nb] = next_val as f32;
@@ -268,7 +267,7 @@ impl<'m> HeightmapGenerator<'m> {
             }
 
             for &c in &touched {
-                self.h[c] = max(0.0, self.h[c] as f64 - self.change[c] as f64) as f32;
+                self.h[c] = f64::max(0.0, self.h[c] as f64 - self.change[c] as f64) as f32;
             }
         }
     }

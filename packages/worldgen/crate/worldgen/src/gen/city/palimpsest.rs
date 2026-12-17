@@ -9,7 +9,7 @@ use crate::core::{
     SettlementArchitecture, Ward, WardCultureTag, WorldState,
 };
 use crate::gen::architectural_styles::{get_architectural_style_spec, ArchitecturalStyleSpec};
-use fmg_js::JsMap;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ResolvedBuildingStyle {
@@ -30,7 +30,7 @@ pub struct CityPalimpsest {
     pub substrate_profile: Option<&'static CityStyleProfile>,
     pub layering_mode: ArchitectureLayeringMode,
     pub max_enclosure_rank: u32,
-    pub foreign_style_by_ward_id: JsMap<String, ArchitecturalStyle>,
+    pub foreign_style_by_ward_id: BTreeMap<String, ArchitecturalStyle>,
     street_style_val: ArchitecturalStyle,
     street_style_idx: u32,
     street_style_spec_val: &'static ArchitecturalStyleSpec,
@@ -81,7 +81,7 @@ pub fn resolve_city_palimpsest(
     let max_enclosure_rank =
         settlement.wards.iter().fold(0u32, |max, w| if w.enclosure_rank > max { w.enclosure_rank } else { max });
 
-    let mut foreign_style_by_ward_id: JsMap<String, ArchitecturalStyle> = JsMap::default();
+    let mut foreign_style_by_ward_id: BTreeMap<String, ArchitecturalStyle> = BTreeMap::new();
     if !settlement.wards.is_empty() && !state.cultures.is_empty() {
         for w in &settlement.wards {
             if w.culture_tag == Some(WardCultureTag::ForeignQuarter) {
@@ -126,7 +126,7 @@ pub fn resolve_city_palimpsest(
         (Some(id), Some(shares)) => shares.get_num(id as f64).copied().unwrap_or(0.4),
         _ => 0.4,
     };
-    let syncretic_base_share = fmg_js::max(0.32, fmg_js::min(0.5, raw_syncretic_share));
+    let syncretic_base_share = f64::max(0.32, f64::min(0.5, raw_syncretic_share));
     let seed_mix = if settlement.city_seed != 0 { settlement.city_seed } else { 1 };
 
     let normalized_arch = SettlementArchitecture {
@@ -224,9 +224,6 @@ impl CityPalimpsest {
     pub fn ward_style_spec(&self, ward: &Ward, idx: usize) -> &'static ArchitecturalStyleSpec {
         get_architectural_style_spec(self.ward_style(ward, idx))
     }
-    pub fn ward_profile(&self, ward: &Ward, idx: usize) -> &'static CityStyleProfile {
-        city_style_profiles(self.ward_style(ward, idx))
-    }
 
     /// `buildingStyle(ward, wardIndex, xMeters, yMeters, buildingSeq)`.
     pub fn building_style(
@@ -250,24 +247,24 @@ impl CityPalimpsest {
             if let (Some(substrate), Some(substrate_profile), Some(substrate_index)) =
                 (self.substrate_style, self.substrate_profile, self.substrate_style_index)
             {
-                use fmg_js::{imul, to_int32};
+                
                 let seed_mix = self.seed_mix as i32;
                 let gx = (x_meters / 52.0).floor();
                 let gy = (y_meters / 52.0).floor();
-                let mut pocket = imul((to_int32(gx) ^ (0x9e3779b1u32 as i32)) as f64, 0x85ebca6bu32 as f64)
-                    ^ imul((to_int32(gy) ^ (0xc2b2ae35u32 as i32)) as f64, 0x27d4eb2d as f64)
+                let mut pocket = ((((gx as i64 as i32) ^ (0x9e3779b1u32 as i32)) as f64) as i64 as i32).wrapping_mul((0x85ebca6bu32 as f64) as i64 as i32)
+                    ^ ((((gy as i64 as i32) ^ (0xc2b2ae35u32 as i32)) as f64) as i64 as i32).wrapping_mul((0x27d4eb2d as f64) as i64 as i32)
                     ^ seed_mix;
-                pocket = imul((pocket ^ ((pocket as u32 >> 15) as i32)) as f64, 0x735a2d97 as f64);
+                pocket = (((pocket ^ ((pocket as u32 >> 15) as i32)) as f64) as i64 as i32).wrapping_mul((0x735a2d97 as f64) as i64 as i32);
                 let pocket_val = ((pocket ^ ((pocket as u32 >> 16) as i32)) as u32) as f64 / 4294967296.0;
 
                 let mut local =
-                    imul((to_int32(building_seq + 1.0) ^ seed_mix) as f64, 0x9e3779b1u32 as f64);
-                local = imul((local ^ ((local as u32 >> 13) as i32)) as f64, 0x85ebca6bu32 as f64);
+                    (((((building_seq + 1.0) as i64 as i32) ^ seed_mix) as f64) as i64 as i32).wrapping_mul((0x9e3779b1u32 as f64) as i64 as i32);
+                local = (((local ^ ((local as u32 >> 13) as i32)) as f64) as i64 as i32).wrapping_mul((0x85ebca6bu32 as f64) as i64 as i32);
                 let local_val = ((local ^ ((local as u32 >> 16) as i32)) as u32) as f64 / 4294967296.0;
 
                 let score = pocket_val * 0.65 + local_val * 0.35;
-                let threshold = if fmg_js::rem(ward_index, 3.0) == 1.0 {
-                    fmg_js::min(0.68, self.syncretic_base_share + 0.18)
+                let threshold = if (ward_index % 3.0) == 1.0 {
+                    f64::min(0.68, self.syncretic_base_share + 0.18)
                 } else {
                     self.syncretic_base_share
                 };

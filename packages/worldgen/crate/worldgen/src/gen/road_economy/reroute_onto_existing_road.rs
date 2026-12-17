@@ -1,12 +1,12 @@
 //! Port of packages/generator/src/road-economy/reroute-onto-existing-road.ts.
 
 use crate::gen::road_economy::EdgeSurfacesExt;
-use super::build_transport::{surface_rank, REDUNDANT_DETOUR_RATIO};
+use super::{surface_rank, REDUNDANT_DETOUR_RATIO};
 use super::consolidate_redundant_roads::{
     bend_lines_through_towns, consolidate_redundant_roads, median_dry_edge_km, SMALL_LOOP_EDGES,
 };
 use super::find_upgrade_line::{build_edge_users, edge_keys_of, move_link, settle_surfaces, EdgeUsers};
-pub use super::post_roads::{build_post_roads, clamp, PostRoadPair, PostRoadStatus};
+pub use super::post_roads::{build_post_roads, clamp, PostRoadPair};
 use super::run_paved_step::{links_by_id, without_loops};
 use super::through_towns_on_the_way::pop_cell;
 use crate::core::WorldState;
@@ -60,7 +60,7 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
                 for q in start..=e {
                     run_km += km(cells[q], cells[q + 1]);
                 }
-                let alt_limit = fmg_js::max_n(&[REDUNDANT_DETOUR_RATIO * run_km, small_loop_km - run_km, 0.0]);
+                let alt_limit = [REDUNDANT_DETOUR_RATIO * run_km, small_loop_km - run_km, 0.0].iter().copied().fold(f64::NEG_INFINITY, f64::max);
                 let limit = alt_limit * (1.0 + 1e-12);
                 if !(limit > 0.0) || from == to {
                     return false;
@@ -191,14 +191,7 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
                         stretches.push([cuts[a], cuts[b]]);
                     }
                 }
-                fmg_js::sort::v8_sort_copy(&mut stretches, |x, y| {
-                    let d = (y[1] as f64 - y[0] as f64) - (x[1] as f64 - x[0] as f64);
-                    if d != 0.0 {
-                        d
-                    } else {
-                        x[0] as f64 - y[0] as f64
-                    }
-                });
+                stretches.sort_by_key(|s| (std::cmp::Reverse(s[1] - s[0]), s[0]));
                 for [i, j] in stretches {
                     if try_stretch(net, &mut users, i, j - 1) {
                         again = true;

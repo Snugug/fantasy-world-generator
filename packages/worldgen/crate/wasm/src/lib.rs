@@ -4,10 +4,10 @@
 use fmg_worldgen::pipeline;
 use wasm_bindgen::prelude::*;
 
-#[cfg(feature = "parallel")]
 pub use wasm_bindgen_rayon::init_thread_pool;
 
-/// Returns the active Rayon worker thread count (`1` for single-threaded builds).
+/// Returns the active Rayon worker thread count (`1` where no pool was started, as in Node: Rayon then
+/// runs on the calling thread).
 #[wasm_bindgen]
 pub fn thread_pool_size() -> usize {
     fmg_worldgen::parallel_thread_count()
@@ -15,25 +15,6 @@ pub fn thread_pool_size() -> usize {
 
 fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
-}
-
-/// `generateWorld({ worldSeed, ...overrides }, { stopBeforeTransport, onProgress })`.
-/// `params` is the JSB of the options object; `on_progress(stageIndex, isEnd)` is called around each
-/// stage (may be undefined).
-#[wasm_bindgen]
-pub fn generate_world(params: &[u8], stop_before_transport: bool, on_progress: Option<js_sys::Function>) -> Result<Vec<u8>, JsError> {
-    let mut progress = |index: usize, end: bool| {
-        if let Some(f) = &on_progress {
-            let _ = f.call2(&JsValue::NULL, &JsValue::from(index as u32), &JsValue::from(end));
-        }
-    };
-    pipeline::generate_world_jsb(params, stop_before_transport, &mut progress).map_err(err)
-}
-
-/// `completeTransportNetworks(state)`: returns the finished world.
-#[wasm_bindgen]
-pub fn complete_transport_networks(state: &[u8]) -> Result<Vec<u8>, JsError> {
-    pipeline::complete_transport_networks_jsb(state).map_err(err)
 }
 
 /// `rescaleWorldState(state, mapWidthKm)`.
@@ -46,12 +27,6 @@ pub fn rescale_world_state(state: &[u8], map_width_km: f64) -> Result<Vec<u8>, J
 #[wasm_bindgen]
 pub fn recompute_world_climate(state: &[u8], options: &[u8]) -> Result<Vec<u8>, JsError> {
     pipeline::recompute_world_climate_jsb(state, options).map_err(err)
-}
-
-/// `rotateWorldState(state, quarterTurnsCw)`.
-#[wasm_bindgen]
-pub fn rotate_world_state(state: &[u8], quarter_turns_cw: u32) -> Result<Vec<u8>, JsError> {
-    pipeline::rotate_world_state_jsb(state, quarter_turns_cw).map_err(err)
 }
 
 /// `renderTemplatePreviewRgba(template, width, height, seed)`.
@@ -81,18 +56,14 @@ impl WorldHandle {
     }
 
     /// Generates a world and keeps it resident in WASM memory for instant terrain tiling & synthesis.
-    pub fn generate(
-        params: &[u8],
-        stop_before_transport: bool,
-        on_progress: Option<js_sys::Function>,
-    ) -> Result<WorldHandle, JsError> {
+    pub fn generate(params: &[u8], on_progress: Option<js_sys::Function>) -> Result<WorldHandle, JsError> {
         let mut progress = |index: usize, end: bool| {
             if let Some(f) = &on_progress {
                 let _ = f.call2(&JsValue::NULL, &JsValue::from(index as u32), &JsValue::from(end));
             }
         };
         Ok(WorldHandle {
-            world: pipeline::LoadedWorld::generate_jsb(params, stop_before_transport, &mut progress).map_err(err)?,
+            world: pipeline::LoadedWorld::generate_jsb(params, &mut progress).map_err(err)?,
         })
     }
 
@@ -102,13 +73,13 @@ impl WorldHandle {
     }
 
     /// Runs stages 1..=5 (`topology` through `routes-economies`) after `generate_mesh`.
-    pub fn finish_generate(&mut self, stop_before_transport: bool, on_progress: Option<js_sys::Function>) {
+    pub fn finish_generate(&mut self, on_progress: Option<js_sys::Function>) {
         let mut progress = |index: usize, end: bool| {
             if let Some(f) = &on_progress {
                 let _ = f.call2(&JsValue::NULL, &JsValue::from(index as u32), &JsValue::from(end));
             }
         };
-        self.world.finish_generate(stop_before_transport, &mut progress);
+        self.world.finish_generate(&mut progress);
     }
 
     /// Encodes the resident world to JSB bytes.
@@ -137,37 +108,6 @@ impl WorldHandle {
         self.world.compile_tile_bundle(z, x, y)
     }
 
-    /// Rasterizes a `260×260` RGBA32F terrain field tile (`[elev, precip, temp, isLand]`) directly in WASM.
-    pub fn build_terrain_field_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<f32> {
-        self.world.build_terrain_field_tile(z, x, y)
-    }
-
-    /// Pre-triangulates all river water polygons in parallel into an 8-byte-aligned LE binary buffer.
-    pub fn pre_triangulate_rivers(&self) -> Vec<u8> {
-        self.world.pre_triangulate_rivers()
-    }
-
-    /// Compiles clipped river water & gravel-bar GPU buffers for tile `(z, x, y)` directly in Rust/Rayon.
-    pub fn compile_river_water_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        self.world.compile_river_water_tile(z, x, y)
-    }
-
-    /// Compiles clipped & extruded river centerlines for tile `(z, x, y)` directly in Rust/Rayon.
-    pub fn compile_river_lines_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        self.world.compile_river_lines_tile(z, x, y)
-    }
-
-    /// Compiles all 8 static vector layers (`map-ocean`, `landmass`, `lakes`, `biomes`, `polities`,
-    /// `coastlines`, `borders`, `map-frame`) for tile `(z, x, y)` directly in Rust/Rayon.
-    pub fn compile_static_vector_tile(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        self.world.compile_static_vector_tile(z, x, y)
-    }
-
-    /// Completes transport networks in place on the resident world and returns its JSB bytes.
-    pub fn complete_transport_networks(&mut self) -> Result<Vec<u8>, JsError> {
-        self.world.complete_transport_networks_jsb().map_err(err)
-    }
-
     /// Generates a Markov word from the resident world's namebase (avoids serializing the Namebase).
     pub fn generate_markov_word_by_id(&self, namebase_id: &str, seed: u32, used_names: &[u8]) -> Result<String, JsError> {
         self.world.generate_markov_word_by_id_jsb(namebase_id, seed, used_names).map_err(err)
@@ -178,14 +118,50 @@ impl WorldHandle {
         self.world.synthesize_settlement_geometry_jsb(settlement_index).map_err(err)
     }
 
+    /// `{ naturalLandmarks, lakeNames, lakeOutlines, volcanoSacredReligionIds }` as JSB.
+    pub fn natural_landmarks_jsb(&mut self) -> Result<Vec<u8>, JsError> {
+        self.world.natural_landmarks_jsb().map_err(err)
+    }
+
+    /// `Record<polityId, PolityGeoSummary>` as JSB.
+    pub fn polity_geo_jsb(&self) -> Result<Vec<u8>, JsError> {
+        self.world.polity_geo_jsb().map_err(err)
+    }
+
+    /// `Record<"polity:<id>" | "province:<id>" | "municipality:<id>", TerritoryGeographySummary>` as JSB.
+    pub fn territory_geography_jsb(&mut self) -> Result<Vec<u8>, JsError> {
+        self.world.territory_geography_jsb().map_err(err)
+    }
+
+    /// Interior country-label anchors as `[polityId, lon, lat, ...]`.
+    pub fn polity_label_anchors(&self) -> Vec<f64> {
+        self.world.polity_label_anchors()
+    }
+
+    /// Interior province-label anchors as `[provinceId, lon, lat, ...]`.
+    pub fn province_label_anchors(&self) -> Vec<f64> {
+        self.world.province_label_anchors()
+    }
+
+    /// Interior municipality-label anchors as `[municipalityId, lon, lat, ...]`.
+    pub fn municipality_label_anchors(&self) -> Vec<f64> {
+        self.world.municipality_label_anchors()
+    }
+
+    /// Ward and landmark positions of `state.settlements[index]` from its geometry's
+    /// `[wards, landmarks]` JSB, as JSB `{ wards, landmarks }`.
+    pub fn city_a11y_jsb(&self, settlement_index: usize, geometry: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.world.city_a11y_jsb(settlement_index, geometry).map_err(err)
+    }
+
     /// `synthesizeRuralSiteGeometry(state, state.ruralSites[index])` as JSB.
     pub fn synthesize_rural_site_geometry(&mut self, site_index: usize) -> Result<Vec<u8>, JsError> {
         self.world.synthesize_rural_site_geometry_jsb(site_index).map_err(err)
     }
 }
 
-/// Fast zero-GC 2D polygon triangulation (`earcut`) in WASM.
+/// Fill triangles of many polygons in one call (see `fmg_worldgen::polygon_fill::fill_polygons`).
 #[wasm_bindgen]
-pub fn earcut_2d(coords: &[f64], hole_indices: &[u32]) -> Vec<u32> {
-    fmg_worldgen::earcut::earcut_2d(coords, hole_indices)
+pub fn fill_polygons(coords: &[f64], ring_ends: &[u32], polygon_ends: &[u32]) -> Vec<u32> {
+    fmg_worldgen::polygon_fill::fill_polygons(coords, ring_ends, polygon_ends)
 }

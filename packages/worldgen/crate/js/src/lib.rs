@@ -1,17 +1,8 @@
-//! JavaScript semantics, exactly as V8 14.6 (Node 26) gives them, for the byte-identical port of the
-//! TypeScript world generator. Every ported module reaches JS behaviour through this crate and never
-//! through the platform: `f64::sin` and friends differ between x86_64 and wasm32 and from V8.
-//!
-//! See `../../PORTING.md` for the rules that map each TypeScript construct onto these items.
+//! What the world generator shares with JavaScript across the WASM boundary: the JSB codec, the
+//! collections whose order the JS side sees (`JsMap`, `JsSet`, `JsObject`) and the JS string-union enums.
 
 pub mod collections;
 pub mod macros;
-pub mod conv;
 pub mod jsb;
-pub mod math;
-pub mod num;
-pub mod sort;
-pub mod unicode;
 
-pub use collections::{JsMap, JsObject, JsSet, NumKey};
-pub use conv::*;
+pub use collections::{JsMap, JsObject, JsRecord, JsSet};

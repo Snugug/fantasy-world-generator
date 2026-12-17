@@ -2,7 +2,6 @@
 
 use crate::core::{MeshGraph, WorldCells, WorldMeta};
 use crate::gen::noise::Noise2D;
-use fmg_js::max;
 
 /// Computed micro-relief working elevations, normalized cell coordinates, and tie-breakers.
 pub struct MicroReliefFields {
@@ -22,8 +21,8 @@ pub fn compute_micro_relief_fields(
 ) -> MicroReliefFields {
     let n = mesh.cell_count as usize;
     let b = &meta.bounds;
-    let span_lon = max(1e-6, b.max_lon - b.min_lon);
-    let span_lat = max(1e-6, b.max_lat - b.min_lat);
+    let span_lon = f64::max(1e-6, b.max_lon - b.min_lon);
+    let span_lat = f64::max(1e-6, b.max_lat - b.min_lat);
     let cell_lon: &[f32] = &mesh.cell_lon;
     let cell_lat: &[f32] = &mesh.cell_lat;
     let wb: &[i32] = &cells.waterbody_id;

@@ -59,10 +59,6 @@ pub fn get_lake_polygon_index(state: &WorldState) -> Arc<LakePolygonIndex> {
 }
 
 impl LakePolygonIndex {
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.lakes.is_empty()
-    }
 
     #[inline]
     pub fn point_in_any_lake(&self, lon: f64, lat: f64) -> bool {

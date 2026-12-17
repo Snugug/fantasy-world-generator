@@ -143,7 +143,7 @@ pub fn resolve_mine_deposit(
         0.32
     };
     if roll < gem_threshold {
-        let g = roll / fmg_js::max(0.01, gem_threshold);
+        let g = roll / f64::max(0.01, gem_threshold);
         if (style == S::NorseScandinavian || style == S::EasternSlavic || biome == Biome::BorealForest)
             && (on_coast || temp_c < 9.5)
             && g < 0.22
@@ -259,7 +259,7 @@ pub fn resolve_mine_deposit(
         return if seismic >= 90.0 { obsidian() } else { lapis() };
     }
 
-    let m = (roll - gem_threshold) / fmg_js::max(0.01, 1.0 - gem_threshold);
+    let m = (roll - gem_threshold) / f64::max(0.01, 1.0 - gem_threshold);
     if ((has_tectonics || elev >= 850.0) && m < 0.19) || m < 0.09 {
         return ore("Gold Ore", "Gold Mine", &["Gold Mine", "Gold Lode"]);
     }

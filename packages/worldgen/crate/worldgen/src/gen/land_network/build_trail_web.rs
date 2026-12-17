@@ -2,14 +2,14 @@
 
 use super::edge_surfaces::{trail_cost_per_meter, EdgeSurfaces, LandLink, RoadSurface, TrailCostContext, DELAUNAY_DETOUR_RATIO, TRAIL_REUSE_FACTOR};
 use crate::core::{RouteMedium, Settlement, WorldState};
-use crate::gen::det_geo::{haversine_meters, lon_lat_to_mercator_normalized};
+use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::road_graph::{
     compute_delaunay_and_urquhart_edges, compute_dry_land_components, create_route_search_scratch, find_mesh_path, get_route_spatial_cache,
-    or_num, road_edge_key, FindMeshPathOpts, MeshPathResult, PlanarRoadGraphState, RoadEdgeKey, RouteSearchScratch, SettlementEdge,
+    road_edge_key, FindMeshPathOpts, MeshPathResult, PlanarRoadGraphState, RoadEdgeKey, RouteSearchScratch, SettlementEdge,
 };
-use fmg_js::{JsMap, JsSet};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
 pub struct LandNetwork {
@@ -17,7 +17,7 @@ pub struct LandNetwork {
     pub links: Vec<LandLink>,
     /// key = roadEdgeKey(u, v)
     pub surface_of_edge: EdgeSurfaces,
-    pub pinned_edges: JsSet<RoadEdgeKey>,
+    pub pinned_edges: BTreeSet<RoadEdgeKey>,
     /// Ids of links that could not avoid ice and summit cells and were pathed at finite cost (phase 2).
     pub ice_phase2_link_ids: Vec<usize>,
 }
@@ -202,7 +202,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
         joined: CellUnion::new(n),
         scratch: create_route_search_scratch(n),
     };
-    let mut pinned_edges: JsSet<RoadEdgeKey> = JsSet::default();
+    let mut pinned_edges: BTreeSet<RoadEdgeKey> = BTreeSet::new();
 
     let is_mesh_step = |u: usize, v: usize| -> bool {
         (mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize).any(|i| mesh.cell_neighbor_ids[i] as usize == v)
@@ -229,10 +229,10 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
 
     // One node per occupied dry cell (lowest settlement id), grouped by landmass.
     let land_comp = compute_dry_land_components(state);
-    let mut nodes_by_comp: JsMap<i32, Vec<&Settlement>> = JsMap::default();
+    let mut nodes_by_comp: BTreeMap<i32, Vec<&Settlement>> = BTreeMap::new();
     let mut node_cells: FxHashSet<usize> = FxHashSet::default();
     let mut sorted: Vec<&Settlement> = settlements.iter().collect();
-    fmg_js::sort::sort_by(&mut sorted, |a, b| a.id as f64 - b.id as f64);
+    sorted.sort_by_key(|a| a.id);
     for s in sorted {
         let comp = land_comp[s.cell_id as usize];
         if comp < 0 || node_cells.contains(&(s.cell_id as usize)) {
@@ -242,10 +242,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
         nodes_by_comp.entry(comp).or_default().push(s);
     }
 
-    let mut comps: Vec<i32> = nodes_by_comp.keys().copied().collect();
-    fmg_js::sort::v8_sort_copy(&mut comps, |a, b| a as f64 - b as f64);
-    for comp in comps {
-        let nodes = &nodes_by_comp[&comp];
+    for nodes in nodes_by_comp.values() {
         if nodes.len() < 2 {
             continue;
         }
@@ -262,9 +259,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
                 candidates.push(*e);
             }
         }
-        fmg_js::sort::sort_by(&mut candidates, |x, y| {
-            or_num(x.dist - y.dist, || or_num(x.a.id as f64 - y.a.id as f64, || x.b.id as f64 - y.b.id as f64))
-        });
+        candidates.sort_by(|x, y| x.dist.total_cmp(&y.dist).then(x.a.id.cmp(&y.a.id)).then(x.b.id.cmp(&y.b.id)));
         for e in &candidates {
             web.try_link(e.a, e.b);
         }
@@ -305,7 +300,7 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
                     .filter(|t| t.id != s.id)
                     .map(|t| (*t, haversine_meters(s.lon, s.lat, t.lon, t.lat, meta.planet_radius_meters)))
                     .collect();
-                fmg_js::sort::sort_by(&mut others, |x, y| or_num(x.1 - y.1, || x.0.id as f64 - y.0.id as f64));
+                others.sort_by(|x, y| x.1.total_cmp(&y.1).then(x.0.id.cmp(&y.0.id)));
                 for (t, _) in others {
                     if web.joined.find(t.cell_id as usize) == web.joined.find(s.cell_id as usize) {
                         continue;

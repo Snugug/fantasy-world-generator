@@ -78,7 +78,7 @@ export function worldStudioStoreRememberSave(self: WorldStudioStore, save: World
 export function worldStudioStoreSaveBlocker(self: WorldStudioStore, recipe: WorldRecipe | null): string | null {
   if (!self.savesAvailable) return SAVES_UNAVAILABLE;
   if (recipe === null) return NO_WORLD_TO_SAVE;
-  if (self.worldBusy) return WAIT_TO_SAVE;
+  if (self.isGenerating) return WAIT_TO_SAVE;
   if (self.saving) return SAVING;
   return null;
 }

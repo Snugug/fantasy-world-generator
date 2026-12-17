@@ -3,7 +3,6 @@ import {
   DEFAULT_TRANSPORT_TECH,
   RELIGION_PALETTE,
   createEmptyWorldCells,
-  createWorldMeta,
   type Religion,
   type WorldState,
 } from '@fantasy-maps/core';
@@ -15,6 +14,7 @@ import {
 } from '../src/lib/studioHelpers.js';
 import { mapLegend } from '../src/lib/map-legend.js';
 import { computeWorldContentFingerprint } from '../src/worker/tile-cache-db.js';
+import { fixtureWorldMeta } from '../../core/test/fixtures/world-meta.js';
 
 const sampleReligions: Religion[] = [
   {
@@ -73,7 +73,7 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
   });
 
   it('includes cells.religionId in computeWorldContentFingerprint', () => {
-    const meta = createWorldMeta(1);
+    const meta = fixtureWorldMeta(1);
     const cells = createEmptyWorldCells(16);
     const baseState = {
       meta,
@@ -108,9 +108,9 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
       routes: [],
     } as WorldState;
 
-    const fpBefore = computeWorldContentFingerprint(baseState, true);
+    const fpBefore = computeWorldContentFingerprint(baseState);
     baseState.cells.religionId[0] = 3;
-    const fpAfter = computeWorldContentFingerprint(baseState, true);
+    const fpAfter = computeWorldContentFingerprint(baseState);
     expect(fpAfter).not.toBe(fpBefore);
   });
 

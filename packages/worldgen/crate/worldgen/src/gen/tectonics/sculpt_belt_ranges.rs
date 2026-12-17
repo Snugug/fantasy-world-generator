@@ -2,8 +2,6 @@
 
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::{LandmassTemplate as T, TectonicCrustKind};
-use fmg_js::math::hypot2;
-use fmg_js::sort::sort_by;
 use rustc_hash::FxHashSet;
 
 pub struct TectonicTopologySculptBeltRanges {
@@ -12,10 +10,10 @@ pub struct TectonicTopologySculptBeltRanges {
     pub volcano_candidate_setting: Vec<u8>,
 }
 
-/// `Math.hypot(a, b) || 1`.
+/// Length of `(a, b)`, or 1 when it is zero.
 #[inline]
 fn hypot_or_1(a: f64, b: f64) -> f64 {
-    let h = hypot2(a, b);
+    let h = crate::math::len2(a, b);
     if h == 0.0 || h.is_nan() {
         1.0
     } else {
@@ -67,7 +65,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             }
         }
 
-        sort_by(&mut clusters, |a, b| b.len() as f64 - a.len() as f64);
+        clusters.sort_by_key(|a| std::cmp::Reverse(a.len()));
         let mut built = 0u32;
         let mut used_plates_for_call: FxHashSet<u8> = FxHashSet::default();
         let is_cont = self.tpl == T::Continents || self.tpl == T::Continent;
@@ -86,7 +84,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             let mut end_a = p0;
             let mut max_d = -1.0;
             for &c in comp {
-                let d = hypot2(cx(c) - cx(p0), cy(c) - cy(p0));
+                let d = crate::math::len2(cx(c) - cx(p0), cy(c) - cy(p0));
                 if d > max_d {
                     max_d = d;
                     end_a = c;
@@ -95,7 +93,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             let mut end_b = end_a;
             max_d = -1.0;
             for &c in comp {
-                let d = hypot2(cx(c) - cx(end_a), cy(c) - cy(end_a));
+                let d = crate::math::len2(cx(c) - cx(end_a), cy(c) - cy(end_a));
                 if d > max_d {
                     max_d = d;
                     end_b = c;
@@ -147,10 +145,10 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
     // 1) Leading-edge inland subduction cordilleras
     let mut sub_belt_mask = vec![0u8; n];
     for c in 0..n {
-        let d = ctx.sub_cont_field.dist[c] as f64;
+        let d = ctx.fields.sub_cont_field.dist[c] as f64;
         if ctx.args.gen.h[c] as f64 >= 20.5 && d >= 0.038 && d <= 0.160 {
             let p = &ctx.plates[ctx.args.cells.plate_id[c] as usize - 1];
-            let v_len = hypot2(p.vx, p.vy);
+            let v_len = crate::math::len2(p.vx, p.vy);
             if v_len > 0.05 && is_cont {
                 let rel_x = ctx.cell_x[c] as f64 - p.cx;
                 let rel_y = ctx.cell_y[c] as f64 - p.cy;
@@ -161,7 +159,7 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
                 }
             }
             if tpl == T::Pangea
-                && (d > 0.130 || (ctx.sub_cont_field.intensity[c] as f64) < 0.52 || (ctx.collision_field.dist[c] as f64) <= 0.10)
+                && (d > 0.130 || (ctx.fields.sub_cont_field.intensity[c] as f64) < 0.52 || (ctx.fields.collision_field.dist[c] as f64) <= 0.10)
             {
                 continue;
             }
@@ -184,7 +182,7 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
     // 2) Continent-continent collision sutures (Himalayan/Alpine spines)
     let mut coll_belt_mask = vec![0u8; n];
     for c in 0..n {
-        if ctx.args.gen.h[c] as f64 >= 20.0 && ctx.collision_field.dist[c] as f64 <= 0.085 {
+        if ctx.args.gen.h[c] as f64 >= 20.0 && ctx.fields.collision_field.dist[c] as f64 <= 0.085 {
             coll_belt_mask[c] = 1;
         }
     }
@@ -231,7 +229,7 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
         for _ in 0..30 {
             let a = land_cells[ctx.rng.int(0.0, (land_cells.len() - 1) as f64) as usize];
             let b = land_cells[ctx.rng.int(0.0, (land_cells.len() - 1) as f64) as usize];
-            let d = hypot2(ctx.cell_x[b] as f64 - ctx.cell_x[a] as f64, ctx.cell_y[b] as f64 - ctx.cell_y[a] as f64);
+            let d = crate::math::len2(ctx.cell_x[b] as f64 - ctx.cell_x[a] as f64, ctx.cell_y[b] as f64 - ctx.cell_y[a] as f64);
             if d >= 0.12 && d <= 0.44 && d > best_d {
                 best_a = a as i64;
                 best_b = b as i64;

@@ -13,7 +13,6 @@ use crate::gen::city::geom_helpers::{
 };
 use crate::gen::city::station_layout::StationPlatformKind;
 use crate::gen::city::street_networks::RailAnchorMode;
-use fmg_js::math;
 use std::f64::consts::PI;
 
 /// Part of `buildLandmarkParts`: Set-up.
@@ -95,7 +94,7 @@ pub fn landmark_parts_landmark_parts_part2(
             let mut pts: Vec<Pt> = vec![[0.0, 0.0]];
             for i in 0..=8 {
                 let a = (i as f64 / 8.0) * PI;
-                pts.push([math::cos(a) * s * 0.68, math::sin(a) * s * 0.68]);
+                pts.push([f64::cos(a) * s * 0.68, f64::sin(a) * s * 0.68]);
             }
             pp.push_part(&rotate_translate(&pts, angle_rad, cx, cy), Role::Main, 2, 1, None);
         }
@@ -133,7 +132,7 @@ pub fn landmark_parts_landmark_parts_part2(
                 let mut best_d = f64::INFINITY;
                 for &p in &pax {
                     let c = polygon_centroid(p);
-                    let dd = math::hypot2(c[0] - cx, c[1] - cy);
+                    let dd = crate::math::len2(c[0] - cx, c[1] - cy);
                     if dd < best_d {
                         best_d = dd;
                         best = p;
@@ -144,13 +143,13 @@ pub fn landmark_parts_landmark_parts_part2(
             for r in chosen {
                 let e01: Pt = [r[1][0] - r[0][0], r[1][1] - r[0][1]];
                 let e12: Pt = [r[2][0] - r[1][0], r[2][1] - r[1][1]];
-                let len = math::hypot2(e01[0], e01[1]);
-                let wid = math::hypot2(e12[0], e12[1]);
+                let len = crate::math::len2(e01[0], e01[1]);
+                let wid = crate::math::len2(e12[0], e12[1]);
                 if len < 20.0 || wid < 1.6 {
                     continue;
                 }
                 let c = polygon_centroid(r);
-                let ang = math::atan2(e01[1], e01[0]);
+                let ang = f64::atan2(e01[1], e01[0]);
                 let canopy_l = len * 0.45;
                 let whole = rect_poly(canopy_l, wid - 0.8, ang, c[0], c[1]);
                 let Some(streets) = streets.as_deref_mut() else {
@@ -163,8 +162,8 @@ pub fn landmark_parts_landmark_parts_part2(
                 }
                 // A street bridged over the platform: the canopy stops either side of it (a canopy of at
                 // least 6 m each side, E).
-                let ux = math::cos(ang);
-                let uy = math::sin(ang);
+                let ux = f64::cos(ang);
+                let uy = f64::sin(ang);
                 let mut clear_at = |sv: f64| -> bool {
                     streets.clear(
                         &[rect_poly(1.0, wid - 0.8, ang, c[0] + ux * sv, c[1] + uy * sv)],
@@ -191,8 +190,8 @@ pub fn landmark_parts_landmark_parts_part2(
                 // `emit(a, b)` (deferred: the street index is borrowed by `clearAt` above; emitting
                 // only pushes parts, so the order of parts is unchanged).
                 for (a, b) in emits {
-                    let s0 = fmg_js::max(-canopy_l / 2.0, a);
-                    let s1 = fmg_js::min(canopy_l / 2.0, b);
+                    let s0 = f64::max(-canopy_l / 2.0, a);
+                    let s1 = f64::min(canopy_l / 2.0, b);
                     if s1 - s0 < 6.0 {
                         continue;
                     }
@@ -210,13 +209,13 @@ pub fn landmark_parts_landmark_parts_part2(
             || style == St::NagaAmphibious;
         if is_boathouse_or_dock {
             // Boathouses, canoe sheds, docks & naval yards: compact landward shed with waterward slipway/jetty (+Y)
-            let hall_d = fmg_js::min(9.5, s * 0.34);
+            let hall_d = f64::min(9.5, s * 0.34);
             let hall_off = at(0.0, -hall_d * 0.25);
             pp.push_part(&rect_poly(s * 1.18, hall_d, angle_rad, hall_off[0], hall_off[1]), Role::Main, 2, 1, None);
-            let pier_len = fmg_js::min(24.0, s * 0.72);
+            let pier_len = f64::min(24.0, s * 0.72);
             let pier_off = at(0.0, hall_d * 0.25 + pier_len * 0.42);
             pp.push_part(
-                &rect_poly(fmg_js::min(7.0, s * 0.22), pier_len, angle_rad, pier_off[0], pier_off[1]),
+                &rect_poly(f64::min(7.0, s * 0.22), pier_len, angle_rad, pier_off[0], pier_off[1]),
                 Role::Wing,
                 1,
                 2,
@@ -226,13 +225,13 @@ pub fn landmark_parts_landmark_parts_part2(
             // Stone harbor quay: long masonry embankment running parallel along the shoreline, with a heavy
             // stone sea-wall coping along the waterward edge (+Y = +waterNormal) where vessels moor broadside
             // and a low customs portico / port storehouse set on the landward side of the quay deck.
-            let quay_l = fmg_js::min(96.0, fmg_js::max(36.0, s * 2.2));
-            let quay_d = fmg_js::min(10.5, fmg_js::max(6.5, s * 0.32));
-            let wall_d = fmg_js::min(3.2, quay_d * 0.3);
+            let quay_l = f64::min(96.0, f64::max(36.0, s * 2.2));
+            let quay_d = f64::min(10.5, f64::max(6.5, s * 0.32));
+            let wall_d = f64::min(3.2, quay_d * 0.3);
             pp.push_part(&rect_poly(quay_l, quay_d, angle_rad, cx, cy), Role::Plinth, 1, 0, None);
             let sea_wall_off = at(0.0, quay_d * 0.5 - wall_d * 0.5);
             pp.push_part(&rect_poly(quay_l, wall_d, angle_rad, sea_wall_off[0], sea_wall_off[1]), Role::Wing, 1, 2, None);
-            let house_d = fmg_js::min(5.2, quay_d * 0.48);
+            let house_d = f64::min(5.2, quay_d * 0.48);
             let house_off = at(0.0, -quay_d * 0.5 + house_d * 0.5 + 0.5);
             pp.push_part(&rect_poly(quay_l * 0.48, house_d, angle_rad, house_off[0], house_off[1]), Role::Main, 2, 1, None);
         }
@@ -257,7 +256,7 @@ pub fn landmark_parts_landmark_parts_part2(
             pp.push_part(&rect_poly(s * 1.08, s * 0.78, angle_rad, cx, cy), Role::Plinth, 1, 0, None);
             let race_off = at(0.0, s * 0.24);
             pp.push_part(
-                &rect_poly(s * 1.15, fmg_js::max(3.5, s * 0.18), angle_rad, race_off[0], race_off[1]),
+                &rect_poly(s * 1.15, f64::max(3.5, s * 0.18), angle_rad, race_off[0], race_off[1]),
                 Role::Water,
                 1,
                 0,
