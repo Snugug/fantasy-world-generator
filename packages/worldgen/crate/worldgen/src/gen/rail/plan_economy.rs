@@ -56,15 +56,20 @@ impl<'a> Plan<'a> {
     pub fn traffic_over(&self, links: &RailLinks) -> FxHashMap<(u32, u32), TrafficByClass> {
         let economy = self.economy();
         let mut out: FxHashMap<(u32, u32), TrafficByClass> = FxHashMap::default();
+        let mut search = RailMetersSearch::default();
         for from in links.stations() {
-            let mut search: Option<RailMeters> = None;
+            let mut searched = false;
             let Some(list) = economy.pairs_of.get(&from) else { continue };
             for &i in list {
                 let p = &economy.pairs[i];
                 if p.a != from || !links.contains_key(&p.b) {
                     continue;
                 }
-                let s = search.get_or_insert_with(|| rail_meters_over(links, from));
+                if !searched {
+                    search.run(links, from);
+                    searched = true;
+                }
+                let s = &search.found;
                 let Some(&meters) = s.meters.get(&p.b) else { continue };
                 let by_rail = p.tonnes * share_by_rail(rail_journey_cost(meters / 1000.0), p.present_cost);
                 let mut at = p.b;
@@ -83,32 +88,51 @@ impl<'a> Plan<'a> {
 
 /// Dijkstra over the links, the lower id first among equals.
 pub fn rail_meters_over(links: &RailLinks, from: u32) -> RailMeters {
-    let mut meters: FxHashMap<u32, f64> = FxHashMap::default();
-    meters.insert(from, 0.0);
-    let mut via: FxHashMap<u32, u32> = FxHashMap::default();
-    let mut done: FxHashSet<u32> = FxHashSet::default();
-    let mut order: Vec<u32> = Vec::new();
-    let mut heap = MinHeap::new();
-    heap.push(from, 0.0);
-    loop {
-        let u = heap.pop_id();
-        if u < 0 {
-            break;
-        }
-        let u = u as u32;
-        if !done.insert(u) {
-            continue;
-        }
-        order.push(u);
-        let d = meters[&u];
-        for (v, m) in links.of(u) {
-            let nm = d + m;
-            if meters.get(&v).copied().unwrap_or(f64::INFINITY) > nm {
-                meters.insert(v, nm);
-                via.insert(v, u);
-                heap.push(v, nm);
+    let mut search = RailMetersSearch::default();
+    search.run(links, from);
+    search.found
+}
+
+/// A search of metres by rail that keeps its room between searches.
+#[derive(Default)]
+pub struct RailMetersSearch {
+    /// What the last search found.
+    pub found: RailMeters,
+    done: FxHashSet<u32>,
+    heap: MinHeap,
+}
+
+impl RailMetersSearch {
+    /// Dijkstra over the links from `from`, the lower id first among equals, into `self.found`.
+    pub fn run(&mut self, links: &RailLinks, from: u32) {
+        let RailMeters { meters, via, order } = &mut self.found;
+        let (done, heap) = (&mut self.done, &mut self.heap);
+        meters.clear();
+        via.clear();
+        order.clear();
+        done.clear();
+        heap.clear();
+        meters.insert(from, 0.0);
+        heap.push(from, 0.0);
+        loop {
+            let u = heap.pop_id();
+            if u < 0 {
+                break;
+            }
+            let u = u as u32;
+            if !done.insert(u) {
+                continue;
+            }
+            order.push(u);
+            let d = meters[&u];
+            for (v, m) in links.of(u) {
+                let nm = d + m;
+                if meters.get(&v).copied().unwrap_or(f64::INFINITY) > nm {
+                    meters.insert(v, nm);
+                    via.insert(v, u);
+                    heap.push(v, nm);
+                }
             }
         }
     }
-    RailMeters { meters, via, order }
 }
