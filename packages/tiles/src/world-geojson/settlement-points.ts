@@ -1,3 +1,4 @@
+import { lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from '@fantasy-maps/core';
 import type { BuildWorldGeoJsonSourcesArgs } from './build-world-geo-json-sources-args.js';
 import { buildPolityRealmLabels } from './compute-polity-label-anchors.js';
 import { flatCoordsToLine, type Point2D } from './group-rings-into-polygons.js';
@@ -45,12 +46,13 @@ export function worldGeoJsonSourcesSettlementPoints(
     const radiusLat = 0.012 * (maxLat - minLat);
     for (const s of state.settlements) {
       if (!teleportHubIds.has(s.id)) continue;
-      const cosLat = Math.max(0.15, Math.cos((s.lat * Math.PI) / 180));
-      const radiusLon = radiusLat / cosLat;
+      // The ring is a circle on the (Mercator) map, as tall as `radiusLat` either side of the hub.
+      const [cx, cy] = lonLatToMercatorNormalized(s.lon, s.lat);
+      const radius = (lonLatToMercatorNormalized(s.lon, s.lat - radiusLat)[1] - lonLatToMercatorNormalized(s.lon, s.lat + radiusLat)[1]) / 2;
       const ringCoords: Array<Point2D> = [];
       for (let k = 0; k < hubRingSegments; k++) {
         const theta = (k / hubRingSegments) * Math.PI * 2;
-        ringCoords.push([s.lon + radiusLon * Math.cos(theta), s.lat + radiusLat * Math.sin(theta)]);
+        ringCoords.push(mercatorNormalizedToLonLat(cx + radius * Math.cos(theta), cy - radius * Math.sin(theta)));
       }
       ringCoords.push([ringCoords[0]![0], ringCoords[0]![1]]);
       teleportationFeatures.push({
