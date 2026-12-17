@@ -1,6 +1,8 @@
 //! The water along a chord of a stretch: each river it meets over its whole length, as a crossing
 //! or as a run that follows the river, and the sea and lakes at its midpoint.
 
+use std::cell::RefCell;
+
 use crate::gen::rail::lay_layers::LaidWorld;
 use crate::gen::rail::rail_river_runs::follows_river;
 use crate::gen::rail::rail_water::{lerp, lon_scale, RAIL_MIN_BRIDGE_W_M};
@@ -98,12 +100,24 @@ impl Frame {
     }
 }
 
-/// The reaches of bridgeable rivers (by their centre lines and widths) the chord comes into.
-fn river_wets(idx: &RiverCrossingIndex, p0: [f64; 2], p1: [f64; 2], f: &Frame) -> Vec<Wet> {
+/// This worker's room for one chord's river segments and reaches (kept between chords).
+#[derive(Default)]
+struct ChordScratch {
+    near: Vec<u32>,
+    wets: Vec<Wet>,
+}
+
+thread_local! {
+    static CHORD_SCRATCH: RefCell<ChordScratch> = RefCell::new(ChordScratch::default());
+}
+
+/// The reaches of bridgeable rivers (by their centre lines and widths) the chord comes into, into
+/// `wets` (`near` holds the river segments in the grid cells the chord's box covers).
+fn river_wets(idx: &RiverCrossingIndex, p0: [f64; 2], p1: [f64; 2], f: &Frame, near: &mut Vec<u32>, wets: &mut Vec<Wet>) {
     let cell = |v: f64, lo: f64, inv: f64| ((v - lo) * inv).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
     let (gx0, gx1) = (cell(p0[0].min(p1[0]), idx.min_lon, idx.inv_dx), cell(p0[0].max(p1[0]), idx.min_lon, idx.inv_dx));
     let (gy0, gy1) = (cell(p0[1].min(p1[1]), idx.min_lat, idx.inv_dy), cell(p0[1].max(p1[1]), idx.min_lat, idx.inv_dy));
-    let mut near: Vec<u32> = Vec::new();
+    near.clear();
     for gy in gy0..=gy1 {
         for gx in gx0..=gx1 {
             let ci = gy * GRID_RES + gx;
@@ -114,8 +128,8 @@ fn river_wets(idx: &RiverCrossingIndex, p0: [f64; 2], p1: [f64; 2], f: &Frame) -
     }
     near.sort_unstable();
     near.dedup();
-    near.iter()
-        .filter_map(|&si| {
+    wets.clear();
+    wets.extend(near.iter().filter_map(|&si| {
             let seg = &idx.segs[si as usize];
             if seg.width_m < RAIL_MIN_BRIDGE_W_M {
                 return None;
@@ -130,8 +144,7 @@ fn river_wets(idx: &RiverCrossingIndex, p0: [f64; 2], p1: [f64; 2], f: &Frame) -
             let t0 = if near_0 { 0.0 } else { edge_along(f.d, (a, b), hw, t, 0.0) };
             let t1 = if near_1 { 1.0 } else { edge_along(f.d, (a, b), hw, t, 1.0) };
             Some(Wet { t0, t1, width_m: seg.width_m, tangent: seg.tangent, a })
-        })
-        .collect()
+    }));
 }
 
 /// Adds to `water` one run through river water made of the reaches `run` (in order along the chord).
@@ -164,6 +177,26 @@ fn add_run(water: &mut Water, run: &[Wet], f: &Frame, length_meters: f64) {
     }
 }
 
+/// Adds to `water` every run of river water along the chord `p0 -> p1`, its reaches read into `sc`.
+fn river_runs(water: &mut Water, idx: &RiverCrossingIndex, (p0, p1): ([f64; 2], [f64; 2]), f: &Frame, length_meters: f64, sc: &mut ChordScratch) {
+    let ChordScratch { near, wets } = sc;
+    river_wets(idx, p0, p1, f, near, wets);
+    wets.sort_unstable_by(|x, y| x.t0.total_cmp(&y.t0));
+    let gap = RUN_GAP_M / length_meters;
+    let mut start = 0;
+    let mut reach_to = f64::NEG_INFINITY;
+    for i in 0..wets.len() {
+        if i > start && wets[i].t0 > reach_to + gap {
+            add_run(water, &wets[start..i], f, length_meters);
+            start = i;
+        }
+        reach_to = if i == start { wets[i].t1 } else { reach_to.max(wets[i].t1) };
+    }
+    if !wets.is_empty() {
+        add_run(water, &wets[start..], f, length_meters);
+    }
+}
+
 /// The water along the chord `p0 -> p1` (`length_meters` long, its lowest ground `lowest_meters`;
 /// the sea is only looked for where the ground is low): every river reach it comes into, joined
 /// into runs, and the sea or a lake at its midpoint, standing for its second half.
@@ -175,21 +208,7 @@ pub(crate) fn water_along(w: &LaidWorld, p0: [f64; 2], p1: [f64; 2], length_mete
     let m_lon = m_per_deg * lon_scale((p0[1] + p1[1]) * 0.5);
     let f = Frame { p0, m_lon, m_lat: m_per_deg, d: [(p1[0] - p0[0]) * m_lon, (p1[1] - p0[1]) * m_per_deg] };
     if w.river_idx.seg_bbox_hits_hydro(p0, p1, 0.0, RAIL_MIN_BRIDGE_W_M) {
-        let mut wets = river_wets(&w.river_idx, p0, p1, &f);
-        wets.sort_unstable_by(|x, y| x.t0.total_cmp(&y.t0));
-        let gap = RUN_GAP_M / length_meters;
-        let mut start = 0;
-        let mut reach_to = f64::NEG_INFINITY;
-        for i in 0..wets.len() {
-            if i > start && wets[i].t0 > reach_to + gap {
-                add_run(&mut water, &wets[start..i], &f, length_meters);
-                start = i;
-            }
-            reach_to = if i == start { wets[i].t1 } else { reach_to.max(wets[i].t1) };
-        }
-        if !wets.is_empty() {
-            add_run(&mut water, &wets[start..], &f, length_meters);
-        }
+        CHORD_SCRATCH.with_borrow_mut(|sc| river_runs(&mut water, &w.river_idx, (p0, p1), &f, length_meters, sc));
     }
     let [lon, lat] = lerp(p0, p1, 0.5);
     let lake = w.lake_idx.bbox_hits_any_lake(p0, p1) && w.lake_idx.point_in_any_lake(lon, lat);
