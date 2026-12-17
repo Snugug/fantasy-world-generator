@@ -31,6 +31,7 @@ pub mod lay_layers;
 pub mod lay_pricer;
 pub mod lay_rules;
 pub mod lay_stretch;
+pub mod lay_water;
 pub mod plan_args;
 pub mod plan_branches;
 pub mod plan_built;

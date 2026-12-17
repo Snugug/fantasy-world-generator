@@ -2,7 +2,8 @@
 //! 1-waypoint composite spline, and dry-preserving curvature fairing).
 
 use super::get_world_water_index::HarborWaterfront;
-use super::rail_approach_grid::{dry_grid_fallback_curve, eval_hermite, polish_approach_curve, signed_turn_rad};
+use super::rail_approach_grid::{dry_grid_fallback_curve, polish_approach_curve, signed_turn_rad};
+use super::rail_approach_sweep::search_hermite_and_waypoint;
 use super::rail_approach_helpers::{point_near_harbor_quay, resample_uniform, ACCEPTABLE_RADIUS_M};
 use super::site_queries::SiteQueries;
 use crate::gen::city::geom_helpers::Pt;
@@ -185,23 +186,6 @@ pub(crate) fn evaluate_curve(pts: &[Pt], obs: &ApproachObstacles, margin_m: f64)
     CurveMetrics { blocked, max_vtx_deg, max_30m_deg, min_radius_m, zigzags, max_win_cum_deg, length_m }
 }
 
-/// Tiered curve cost: hard obstacles (`1.5 m` ocean/lake, `5.5 m` same-bank river, `1.04x` civic
-/// plaza, `10 m` harbor quay) keep the `10_000_000` hard penalty; grazing only the outer `6 m` /
-/// `22 m` comfort buffer incurs a soft `+20_000` penalty so comfort padding never forces `< 110 m` kinks.
-pub(crate) fn evaluate_curve_tiered_cost(pts: &[Pt], obs: &ApproachObstacles) -> (CurveMetrics, f64) {
-    let strict = evaluate_curve(pts, obs, 6.0);
-    if strict.blocked == 0 {
-        return (strict, strict.cost());
-    }
-    let soft_obs = obs.soft_copy();
-    let soft = evaluate_curve(pts, &soft_obs, 3.5);
-    if soft.blocked == 0 {
-        (soft, soft.cost() + strict.blocked as f64 * 20_000.0)
-    } else {
-        (strict, strict.cost())
-    }
-}
-
 /// Evaluates `curve` including virtual tangent extensions (`p0 - 40*t0` before start, `p1 + 40*t1`
 /// after end) so joint kinks at BOTH `splice_pt` and `lead_pt` are strictly penalized.
 pub(crate) fn eval_with_end_tangents(curve: &[Pt], t0: Pt, t1: Pt, obs: &ApproachObstacles, margin: f64) -> CurveMetrics {
@@ -215,88 +199,6 @@ pub(crate) fn eval_with_end_tangents(curve: &[Pt], t0: Pt, t1: Pt, obs: &Approac
     ext.extend_from_slice(curve);
     ext.push([p1[0] + t1[0] * 40.0, p1[1] + t1[1] * 40.0]);
     evaluate_curve(&ext, obs, margin)
-}
-
-fn search_hermite_and_waypoint(
-    p0: Pt,
-    t0: Pt,
-    p1: Pt,
-    t1: Pt,
-    obs: &ApproachObstacles,
-    margin: f64,
-) -> (Vec<Pt>, CurveMetrics, f64) {
-    let mut best_pts = eval_hermite(p0, t0, p1, t1, 1.0, 1.0, 20.0);
-    let mut best_m = eval_with_end_tangents(&best_pts, t0, t1, obs, margin);
-    let mut best_cost = best_m.cost();
-
-    for &(k0, k1) in &[
-        (1.00, 1.00), (1.12, 1.12), (1.25, 1.25), (0.86, 0.86),
-        (0.85, 1.15), (1.15, 0.85), (0.72, 1.18), (1.18, 0.72),
-        (0.62, 0.62), (1.36, 1.36), (1.55, 1.55),
-        (0.55, 1.15), (1.15, 0.55), (0.45, 0.95), (0.95, 0.45),
-    ] {
-        let cand = eval_hermite(p0, t0, p1, t1, k0, k1, 20.0);
-        let m = eval_with_end_tangents(&cand, t0, t1, obs, margin);
-        let cost = m.cost();
-        if cost < best_cost {
-            best_cost = cost;
-            best_m = m;
-            best_pts = cand;
-        }
-        if best_m.is_ideal() {
-            return (best_pts, best_m, best_cost);
-        }
-    }
-
-    let dx = p1[0] - p0[0];
-    let dy = p1[1] - p0[1];
-    let chord = crate::math::len2(dx, dy).max(1.0);
-    let (ux, uy) = (dx / chord, dy / chord);
-    let (nx, ny) = (-uy, ux);
-    for &u in &[0.5_f64, 0.34, 0.68, 0.78, 0.86] {
-        for &lat in &[0.06_f64, -0.06, 0.12, -0.12, 0.24, -0.24, 0.38, -0.38, 0.54, -0.54] {
-            let wp = [p0[0] + dx * u + nx * chord * lat, p0[1] + dy * u + ny * chord * lat];
-            if obs.point_blocked(wp[0], wp[1], margin) {
-                continue;
-            }
-            let (a_dx, a_dy) = (wp[0] - p0[0], wp[1] - p0[1]);
-            let (b_dx, b_dy) = (p1[0] - wp[0], p1[1] - wp[1]);
-            let al = crate::math::len2(a_dx, a_dy).max(1e-6);
-            let bl = crate::math::len2(b_dx, b_dy).max(1e-6);
-            let (tx, ty) = (a_dx / al + b_dx / bl, a_dy / al + b_dy / bl);
-            let tl = crate::math::len2(tx, ty);
-            let tm_avg = if tl > 1e-4 { [tx / tl, ty / tl] } else { [ux, uy] };
-            for tm in [tm_avg, [ux, uy]] {
-                for &k in &[0.96_f64, 1.18, 1.38, 0.72] {
-                    let mut cand = eval_hermite(p0, t0, wp, tm, k, k, 20.0);
-                    cand.extend_from_slice(&eval_hermite(wp, tm, p1, t1, k, k, 20.0)[1..]);
-                    let m = eval_with_end_tangents(&cand, t0, t1, obs, margin);
-                    if m.cost() < best_cost {
-                        best_cost = m.cost();
-                        best_m = m;
-                        best_pts = cand;
-                    }
-                }
-            }
-        }
-    }
-    if obs.check_plaza && !best_m.is_acceptable() {
-        for &sgn in &[1.0_f64, -1.0] {
-            let wp = [obs.center[0] + nx * sgn * (obs.plaza_r + 48.0), obs.center[1] + ny * sgn * (obs.plaza_r + 48.0)];
-            if obs.point_blocked(wp[0], wp[1], margin) {
-                continue;
-            }
-            let mut cand = eval_hermite(p0, t0, wp, [ux, uy], 1.0, 1.0, 20.0);
-            cand.extend_from_slice(&eval_hermite(wp, [ux, uy], p1, t1, 1.0, 1.0, 20.0)[1..]);
-            let m = eval_with_end_tangents(&cand, t0, t1, obs, margin);
-            if m.cost() < best_cost {
-                best_cost = m.cost();
-                best_m = m;
-                best_pts = cand;
-            }
-        }
-    }
-    (best_pts, best_m, best_cost)
 }
 
 /// Solves a smooth, minimum-curve-radius dry railway curve from `p0` (unit tangent `t0`) to `p1`

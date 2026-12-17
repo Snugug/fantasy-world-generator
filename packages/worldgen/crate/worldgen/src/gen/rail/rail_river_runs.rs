@@ -37,6 +37,13 @@ pub(super) fn deflect_longitudinal_river_pass(w: &Waters, line: &TrackLine) -> T
     out
 }
 
+/// Whether a run of track `len_m` metres through river water (the widest `max_w` metres), run at
+/// `align` to the river (1: along it) and leaving it on the bank it entered from or not, follows
+/// the river rather than crossing it.
+pub(super) fn follows_river(len_m: f64, max_w: f64, align: f64, same_bank: bool) -> bool {
+    same_bank || (len_m > (max_w * 1.8).max(135.0) && align > 0.60) || len_m > (max_w * 3.0).max(260.0)
+}
+
 /// Consecutive interior points of a line that are in a river, with the dry points either side.
 struct WetRun<'r> {
     w: &'r Waters<'r>,
@@ -80,10 +87,7 @@ impl<'r> WetRun<'r> {
         let mid_hit = self.hit((self.start + self.end) / 2);
         let same_bank = self.w.bank_side(&mid_hit, self.entry_dry()) * self.w.bank_side(&mid_hit, self.exit_dry()) > 0.0;
         let align = compute_wet_run_alignment(self.pts, self.hits, self.start, self.end, self.w.m_per_deg);
-        let follows_river = same_bank
-            || (self.len_m > (self.max_w * 1.8).max(135.0) && align > 0.60)
-            || self.len_m > (self.max_w * 3.0).max(260.0);
-        if !follows_river {
+        if !follows_river(self.len_m, self.max_w, align, same_bank) {
             for k in self.start..=self.end {
                 out.push(self.pts[k], false);
             }

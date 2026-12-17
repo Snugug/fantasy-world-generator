@@ -123,6 +123,8 @@ pub struct Chord {
     pub river_wet_meters: f64,
     pub river_parallel_meters: f64,
     pub river_crossings: u16,
+    /// Runs through a river that follow it rather than cross it (`follows_river`).
+    pub river_follows: u16,
     pub ocean_lake_meters: f64,
 }
 

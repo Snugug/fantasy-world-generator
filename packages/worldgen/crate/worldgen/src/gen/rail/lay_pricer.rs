@@ -10,9 +10,8 @@ use crate::gen::rail::lay_rules::{Chord, ChordCache, LayRules, RAD30, TURN_COST_
 use crate::gen::rail_economics::stage1_grade_penalty;
 use crate::gen::terrain_ground::TerrainGround;
 
-/// Cost of the water an open chord crosses: priced into its cost only, never a breach (breaches are
-/// for grade, curve and height, and send the world back to be planned again), so the search keeps
-/// to dry valley sides without replanning every coastal or river-crossing cell.
+/// Cost of the water an open chord crosses or runs over. Crossing water is priced, never a breach,
+/// so the search keeps to dry valley sides; running along a river is a breach (`chord_breach`).
 #[inline]
 fn hydro_cost(ch: &Chord) -> f64 {
     ch.ocean_lake_meters * 4.0 + ch.river_parallel_meters * 2.5 + ch.river_wet_meters * 0.8 + (ch.river_crossings as f64) * 180.0
@@ -70,14 +69,14 @@ impl<'a> Pricer<'a> {
         // Moved points (and stations) are not kept by key.
         let ephemeral = |k: &CandKey| matches!(k.first_char(), b'r' | b's');
         if ephemeral(&a.key) || ephemeral(&b.key) {
-            return self.read_chord(false, a.ll(), b.ll());
+            return self.read_chord(a.ll(), b.ll());
         }
         let lt = a.key < b.key;
         let (lo, hi) = if lt { (a, b) } else { (b, a) };
         let key = (lo.key, hi.key);
         let existing = self.chords.get(&key).or_else(|| self.parent_chords.and_then(|p| p.get(&key))).copied();
         let c = existing.unwrap_or_else(|| {
-            let c = self.read_chord(true, lo.ll(), hi.ll());
+            let c = self.read_chord(lo.ll(), hi.ll());
             self.chords.insert(key, c);
             c
         });
@@ -117,13 +116,12 @@ impl<'a> Pricer<'a> {
             + hydro_cost(ch)
     }
 
-    /// One breach where the chord's ground stands above the height cutoff.
-    fn height_breach(&self, ch: &Chord) -> f64 {
-        if ch.highest_meters > self.rules.height_cutoff_meters {
-            1.0
-        } else {
-            0.0
-        }
+    /// The breaches of a chord whatever its grade: one where its ground stands above the height
+    /// cutoff, and one for each run that follows a river rather than crossing it (rivers are
+    /// crossed, never run along).
+    fn chord_breach(&self, ch: &Chord) -> f64 {
+        let height = if ch.highest_meters > self.rules.height_cutoff_meters { 1.0 } else { 0.0 };
+        height + ch.river_follows as f64
     }
 
     fn multiplier(&self, ch: &Chord, cell: u32) -> f64 {
@@ -141,7 +139,7 @@ impl<'a> Pricer<'a> {
         if !(ch.sustained_grade >= 0.0 && rules.curve_grade_compensation_factor >= 0.0 && comp_most <= rules.ruling_gradient) {
             return None;
         }
-        let breach = self.height_breach(ch);
+        let breach = self.chord_breach(ch);
         Some((self.open_cost(ch, self.multiplier(ch, cell), ch.sustained_grade), breach))
     }
 
@@ -151,7 +149,7 @@ impl<'a> Pricer<'a> {
         if !self.is_dry_cell(cell) {
             return (ch.length_meters * rules.bridge_cost_factor, 0.0);
         }
-        let mut breach = self.height_breach(ch);
+        let mut breach = self.chord_breach(ch);
         let comp = ch.sustained_grade * (1.0 + rules.curve_grade_compensation_factor * f64::sin(turn * 0.5));
         let mult = self.multiplier(ch, cell);
         if !(comp > rules.ruling_gradient) {
