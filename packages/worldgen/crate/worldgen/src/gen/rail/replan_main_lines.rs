@@ -51,20 +51,20 @@ enum Verdict {
 }
 
 /// The search for a main line to leave out, and the readings of the whole network it keeps to.
-struct MainLines<'s, 'a> {
-    state: &'a WorldState,
-    pinned: &'a [Route],
-    ordered: &'a [&'a Settlement],
-    st: &'s mut ReplanState<'a>,
-    rep: &'s RailPlanReport,
-    all: Vec<&'s Route>,
-    seat_track: FxHashSet<(u32, u32)>,
-    bulk_line: FxHashSet<u32>,
-    lines_on: FxHashMap<(u32, u32), u32>,
-    served_caps: Vec<i32>,
-    cap_apart: DrawnFaults,
-    bad_ends: DrawnFaults,
-    passed_seats: FxHashSet<u32>,
+pub(super) struct MainLines<'s, 'a> {
+    pub(super) state: &'a WorldState,
+    pub(super) pinned: &'a [Route],
+    pub(super) ordered: &'a [&'a Settlement],
+    pub(super) st: &'s mut ReplanState<'a>,
+    pub(super) rep: &'s RailPlanReport,
+    pub(super) all: Vec<&'s Route>,
+    pub(super) seat_track: FxHashSet<(u32, u32)>,
+    pub(super) bulk_line: FxHashSet<u32>,
+    pub(super) lines_on: FxHashMap<(u32, u32), u32>,
+    pub(super) served_caps: Vec<i32>,
+    pub(super) cap_apart: DrawnFaults,
+    pub(super) bad_ends: DrawnFaults,
+    pub(super) passed_seats: FxHashSet<u32>,
 }
 
 /// The stretches `own` that are in `set`.
@@ -73,7 +73,7 @@ fn own_in(own: &[(u32, u32)], set: impl Fn(&(u32, u32)) -> bool) -> Vec<DrawnFau
 }
 
 /// The faults of `base` that `after` no longer has.
-fn fixed_of(base: &DrawnFaults, after: &DrawnFaults) -> Vec<DrawnFault> {
+pub(super) fn fixed_of(base: &DrawnFaults, after: &DrawnFaults) -> Vec<DrawnFault> {
     base.difference(after).copied().collect()
 }
 
@@ -155,7 +155,7 @@ impl<'s, 'a> MainLines<'s, 'a> {
     /// Whether the network `rest` strands no capital with rail, splits no bordering capitals,
     /// makes no new bad line end, and strands no provincial seat out of its fallback retries
     /// while a place under 5,000 ends a line.
-    fn keeps(&self, rest: &[&Route]) -> bool {
+    pub(super) fn keeps(&self, rest: &[&Route]) -> bool {
         let served: FxHashSet<i32> = rest.iter().flat_map(|r| [r.from_settlement_id, r.to_settlement_id]).collect();
         let st = &*self.st;
         !self.served_caps.iter().any(|id| !served.contains(id))
@@ -185,7 +185,7 @@ impl<'s, 'a> MainLines<'s, 'a> {
     }
 
     /// The far-round pairs of `rest`, if every one is in `base` (the reading stops at the first that is not).
-    fn far_within(&mut self, rest: &[&Route], base: &DrawnFaults) -> Option<DrawnFaults> {
+    pub(super) fn far_within(&mut self, rest: &[&Route], base: &DrawnFaults) -> Option<DrawnFaults> {
         let st = &mut *self.st;
         drawn_far_round_pairs_within(self.state, rest, &st.ports, &st.far_limits, Some(&mut st.drawn), base)
     }
@@ -250,53 +250,6 @@ impl<'s, 'a> MainLines<'s, 'a> {
             }
         }
         best.map(|(ends, faults, _)| BadMainLine { ends, faults })
-    }
-
-    /// Ring detour fallback: when two parallel main/bulk lines through the same non-seat station
-    /// both carry a far-round pair (so removing just one leaves the other), every main/bulk line
-    /// touching that station is left out, where that fixes faults and breaks no rule anew.
-    fn ring_fallback(&mut self, base_far: &DrawnFaults) -> Option<BadMainLine> {
-        let seat = |s: &&Settlement| s.administrative_tier == AdministrativeTier::Capital || s.administrative_tier == AdministrativeTier::Provincial;
-        let mut non_seats: Vec<u32> = Vec::new();
-        for &f in base_far {
-            let DrawnFault::FarRound(a, b) = f else { continue };
-            for id in [a, b] {
-                if self.st.by_id.get(&id).is_some_and(|s| !seat(s)) && !non_seats.contains(&id) {
-                    non_seats.push(id);
-                }
-            }
-        }
-        for sid in non_seats {
-            let main = |l: &&super::report::ReportLine| l.kind == RailLineKind::Main || l.kind == RailLineKind::Bulk;
-            let touch: Vec<&super::report::ReportLine> =
-                self.rep.lines.iter().filter(main).filter(|l| l.station_ids.len() >= 2 && l.station_ids.contains(&sid)).collect();
-            if touch.len() < 2 {
-                continue;
-            }
-            let mut ends_list: Vec<(u32, u32)> = Vec::new();
-            let mut own: FxHashSet<(u32, u32)> = FxHashSet::default();
-            for l in &touch {
-                let ids = &l.station_ids;
-                let e = pair_key_of(ids[0], ids[ids.len() - 1]);
-                if !self.st.crowding_lines.contains(&e) && !ends_list.contains(&e) {
-                    ends_list.push(e);
-                }
-                own.extend(super::replan_checks::stretches(ids).filter(|key| self.lines_on.get(key).copied().unwrap_or(0) <= 1));
-            }
-            if ends_list.is_empty() || own.is_empty() {
-                continue;
-            }
-            let rest = without(&self.all, |p| own.contains(p));
-            if !self.keeps(&rest) {
-                continue;
-            }
-            let Some(after) = self.far_within(&rest, base_far) else { continue };
-            let fixed = fixed_of(base_far, &after);
-            if !fixed.is_empty() {
-                return Some(BadMainLine { ends: ends_list, faults: fixed });
-            }
-        }
-        None
     }
 }
 
