@@ -253,8 +253,8 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
 
   // 8. Click-to-Inspect without recentering on a capital settlement + IndexedDB camera reload persistence
   await expect(mapCanvas).toHaveAttribute('data-capital-screen-x', /.+/);
-  let capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
-  let capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
+  const capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
+  const capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
   if (capX < 370 || capX > 1400 || capY < 30 || capY > 830) {
     const panDx = Math.max(-520, Math.min(520, 880 - capX));
     const panDy = Math.max(-360, Math.min(360, 450 - capY));
@@ -262,15 +262,17 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
     await page.mouse.down();
     await page.mouse.move(760 + panDx, 450 + panDy, { steps: 5 });
     await page.mouse.up();
-    capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
-    capY = Number(await mapCanvas.getAttribute('data-capital-screen-y'));
   }
 
-  // A click on the capital's name (drawn above its marker) inspects the capital without moving the camera.
+  // A click on the capital's name (wherever the label placement drew it) inspects the capital
+  // without moving the camera.
+  await expect(mapCanvas).toHaveAttribute('data-capital-name-screen-x', /.+/);
+  const nameX = Number(await mapCanvas.getAttribute('data-capital-name-screen-x'));
+  const nameY = Number(await mapCanvas.getAttribute('data-capital-name-screen-y'));
   const lonBeforeClick = Number(await mapCanvas.getAttribute('data-center-lon'));
   const latBeforeClick = Number(await mapCanvas.getAttribute('data-center-lat'));
   const zoomBeforeClick = await mapCanvas.getAttribute('data-zoom');
-  await mapCanvas.click({ position: { x: capX, y: capY - 16 } });
+  await mapCanvas.click({ position: { x: nameX, y: nameY } });
   await expect(page.getByTestId('inspector-settlement')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('inspector-wards')).toBeVisible();
   await expect(page.getByTestId('inspector-institutions')).toBeVisible();

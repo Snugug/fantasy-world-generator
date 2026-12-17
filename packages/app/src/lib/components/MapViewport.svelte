@@ -40,6 +40,12 @@
     data-capital-screen-y={store.inspectableCapitalScreen
       ? store.inspectableCapitalScreen[1].toFixed(2)
       : undefined}
+    data-capital-name-screen-x={store.inspectableCapitalNameScreen
+      ? store.inspectableCapitalNameScreen[0].toFixed(2)
+      : undefined}
+    data-capital-name-screen-y={store.inspectableCapitalNameScreen
+      ? store.inspectableCapitalNameScreen[1].toFixed(2)
+      : undefined}
     onfocus={(e) => {
       if (e.target === view.canvasEl && !view.finderOpen) {
         view.activeLayer = null;

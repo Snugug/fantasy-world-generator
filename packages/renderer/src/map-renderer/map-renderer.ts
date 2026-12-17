@@ -31,6 +31,7 @@ import {
   mapRendererUploadGlyphAtlas,
 } from './map-renderer-patch-tile-layers.js';
 import { mapRendererQueryVisibleSymbolAt } from './map-renderer-query-visible-symbol-at.js';
+import { type DrawnNameBox, mapRendererDrawnNameBoxAt } from './map-renderer-drawn-name-box.js';
 import { mapRendererEnsureMrtFramebuffer } from './mrt-framebuffer.js';
 import { mapRendererRenderFrame } from './map-renderer-render-frame.js';
 import { mapRendererUploadTile } from './map-renderer-upload-tile.js';
@@ -280,6 +281,11 @@ export class MapRenderer {
    */
   queryVisibleSymbolAt(sx: number, sy: number, extraPadPx: number = 0): VisibleSymbolHit | null {
     return mapRendererQueryVisibleSymbolAt(this, sx, sy, extraPadPx);
+  }
+
+  /** The screen box of the settlement name drawn for the place at `(lon, lat)`, if one is drawn. */
+  drawnNameBoxAt(lon: number, lat: number): DrawnNameBox | null {
+    return mapRendererDrawnNameBoxAt(this, lon, lat);
   }
 
   ensureMrtFramebuffer(width: number, height: number): void {

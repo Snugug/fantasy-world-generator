@@ -12,6 +12,7 @@ export {
 } from './map-renderer/map-renderer-patch-tile-layers.js';
 export { mapRendererUploadTile } from './map-renderer/map-renderer-upload-tile.js';
 export { mapRendererQueryVisibleSymbolAt } from './map-renderer/map-renderer-query-visible-symbol-at.js';
+export { type DrawnNameBox, mapRendererDrawnNameBoxAt } from './map-renderer/map-renderer-drawn-name-box.js';
 export {
   mapRendererEnsureMrtFramebuffer,
   mapRendererResolveMrtFramebuffer,
