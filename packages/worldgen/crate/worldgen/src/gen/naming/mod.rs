@@ -3,6 +3,7 @@
 pub mod animism_spirit_spheres;
 pub mod build_markov_model;
 pub mod generate_deity_set;
+pub mod generate_language_name;
 pub mod generate_polity_name;
 pub mod generate_province_name;
 pub mod generate_religion_name;
@@ -18,7 +19,6 @@ pub use generate_province_name::{
     generate_culture_ethnonym, generate_municipality_name, generate_province_name, MunicipalityNamingOptions,
     ProvinceNamingOptions,
 };
-pub use generate_religion_name::{
-    generate_language_name, generate_religion_name, generate_religion_tenets, CultureEthnonymOptions, LanguageNamingOptions,
-};
+pub use generate_language_name::{generate_language_name, LanguageNamingOptions};
+pub use generate_religion_name::{generate_religion_name, generate_religion_tenets, CultureEthnonymOptions};
 pub use generate_volcano_name::generate_volcano_name;
