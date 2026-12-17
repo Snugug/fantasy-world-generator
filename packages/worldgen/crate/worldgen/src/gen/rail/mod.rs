@@ -79,6 +79,7 @@ pub mod replan_idle;
 pub mod replan_loop;
 pub mod replan_main_lines;
 pub mod replan_state;
+mod ring_fallback;
 pub mod report;
 pub mod rules;
 pub mod search_types;
