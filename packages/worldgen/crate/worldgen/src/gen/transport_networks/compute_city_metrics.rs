@@ -2,7 +2,8 @@
 //!
 //! `CityMetrics`, `TransportContext`, `pairKey`, `pairsOf`, `endpointsOf` and what goes with them.
 
-use super::upgrade_station_feeders::{pave_for_rail, upgrade_station_feeders};
+use super::pave_for_rail::pave_for_rail;
+use super::upgrade_station_feeders::upgrade_station_feeders;
 use crate::core::{
     AdministrativeTier, GeoBounds, PolityRegime, Route, RouteMedium, Settlement, TransportTechParams, WorldState,
 };

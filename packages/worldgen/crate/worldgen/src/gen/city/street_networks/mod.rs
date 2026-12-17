@@ -19,6 +19,7 @@ pub mod generate_street_network;
 pub mod highway_handoff;
 pub mod highway_handoff_probes;
 pub mod is_in_rail_eminent_domain;
+mod join_cut_ends;
 pub mod on_street;
 pub mod outer_fracs_2;
 pub mod outer_fracs;

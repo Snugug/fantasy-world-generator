@@ -8,6 +8,7 @@ pub mod project_languages_to_cells;
 pub mod resolve_culture_language_namebase;
 pub mod retain_with_ancestors;
 pub mod seed_languages;
+mod seed_tongues;
 pub mod step3;
 
 pub use project_languages_to_cells::generate_languages_spread;
