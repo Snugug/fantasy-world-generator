@@ -4,6 +4,7 @@
 //! module-level `WeakMap`s; here they are plain functions returning owned values, computed once per
 //! world by their caller (the city synthesis keeps them in `CityCaches`).
 
+use super::holding_points::{holding_point_span_m, holding_points_along, station_approach_m};
 use super::max_goods_sidings::{DirCounts, EndCounts, RunRoundFor, StationCall, StationPlan, StationSite};
 use super::rail_era_params::{RailEraParams, RailServiceKind};
 use super::stretch_capacity::{
@@ -197,10 +198,22 @@ fn stretch_trains(state: &WorldState, params: &RailEraParams) -> (FxHashMap<u32,
     (traffic, main_stretch)
 }
 
+/// `cap` with its holding points stood on the open line between its end stations' town approaches
+/// (`holding_points_along`); any the open line cannot hold leave the stretch over capacity.
+fn on_open_line(cap: StretchCapacity, length_m: f64, ends: [Option<f64>; 2], single_track: bool, params: &RailEraParams) -> StretchCapacity {
+    let clear = |pop: Option<f64>| pop.map_or(0.0, station_approach_m);
+    let span = holding_point_span_m(single_track, params);
+    let along = holding_points_along(cap.holding_points, length_m, clear(ends[0]), clear(ends[1]), span);
+    let over_capacity = cap.over_capacity || (along.len() as f64) < cap.holding_points;
+    StretchCapacity { holding_points: along.len() as f64, holding_along_m: along, over_capacity, ..cap }
+}
+
 /// Every rail stretch's traffic, capacity, single/double track status, and open-line holding points,
 /// by route id. (The TS memoises it per services array; compute it once per world.)
 pub fn rail_stretch_capacities(state: &WorldState, params: &RailEraParams) -> FxHashMap<u32, RailStretchCapacity> {
     let (traffic, main_stretch) = stretch_trains(state, params);
+    let pop_by_id: FxHashMap<u32, f64> = state.settlements.iter().map(|s| (s.id, s.population)).collect();
+    let pop_of = |id: i32| u32::try_from(id).ok().and_then(|id| pop_by_id.get(&id).copied());
     let mut result: FxHashMap<u32, RailStretchCapacity> = FxHashMap::default();
     for r in state.routes.iter().filter(|r| r.medium == RouteMedium::Rail) {
         let (p, g) = traffic.get(&r.id).copied().unwrap_or((0.0, 0.0));
@@ -209,8 +222,11 @@ pub fn rail_stretch_capacities(state: &WorldState, params: &RailEraParams) -> Fx
             _ => approx_route_length_m(&r.coordinates),
         };
         let single_track = stretch_is_single_track(length_m, p, g, main_stretch.contains(&r.id), params);
-        let cap = stretch_capacity(
-            &StretchTraffic { length_m, passenger_trains_per_day: p, goods_trains_per_day: g, single_track },
+        let cap = on_open_line(
+            stretch_capacity(&StretchTraffic { length_m, passenger_trains_per_day: p, goods_trains_per_day: g, single_track }, params),
+            length_m,
+            [pop_of(r.from_settlement_id), pop_of(r.to_settlement_id)],
+            single_track,
             params,
         );
         result.insert(

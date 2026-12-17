@@ -8,3 +8,6 @@ export {
   stretchCapacity, stationBuildingSize, platformFaces,
 } from './rail-stations/stretch-capacity.js';
 export { type RailStretchCapacity, railMainLineServiceIds, railStretchCapacities } from './rail-stations/plan-station.js';
+export {
+  HOLDING_POINT_TURNOUT_M, holdingPointSpanM, holdingPointStandM, holdingPointsAlong, stationApproachM,
+} from './rail-stations/holding-points.js';
