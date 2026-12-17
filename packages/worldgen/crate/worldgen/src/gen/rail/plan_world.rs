@@ -52,6 +52,8 @@ pub struct PlanWorld<'a> {
     pub chain_clears: u32,
     /// The links of the chains laid, as last read (`links_with`).
     pub links_kept: RefCell<KeptLinks>,
+    /// Rail graphs no longer needed, for `new_rail_graph` to clear and reuse.
+    pub spare_graphs: RefCell<Vec<PlanarRailGraphState<'a>>>,
     /// The settlement of each id (identity compared with `std::ptr::eq`), for the kept distances.
     pub dist_of: Vec<Option<&'a Settlement>>,
     /// Straight metres between settlements, by id then id (NaN: not yet worked out).
@@ -268,6 +270,7 @@ impl<'a> PlanWorld<'a> {
             chain_list: Vec::new(),
             chain_clears: 0,
             links_kept: RefCell::new(KeptLinks::default()),
+            spare_graphs: RefCell::new(Vec::new()),
             dist_of,
             dist_rows: RefCell::new(memo.dist_rows.take().unwrap_or_default()),
             step_meters: RefCell::new(memo.step_meters.take().unwrap_or_else(|| vec![f64::NAN; total])),

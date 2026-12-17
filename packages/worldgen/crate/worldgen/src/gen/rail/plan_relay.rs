@@ -147,15 +147,19 @@ impl<'a> Plan<'a> {
         let before_a = if at_start { cut[1] } else { cut[cut.len() - 2] };
         let mut g = self.graph_without(m.line_p, &cut);
         let land = self.world.land_comp[a_cell as usize];
+        let mut laid = None;
         for tr in self.relay_tries(m, before_a, &g, land) {
             let Some(path) = self.straight_way(m, &tr, &mut g, land) else { continue };
             if self.ends_crowding(&path) {
                 continue;
             }
-            self.lay_relay(m.line_p, cut, path, land);
-            return true;
+            laid = Some(path);
+            break;
         }
-        false
+        self.spare_graph(g);
+        let Some(path) = laid else { return false };
+        self.lay_relay(m.line_p, cut, path, land);
+        true
     }
 
     /// The straight ways tried: on from A past C (and the station beyond), or on from J ahead.

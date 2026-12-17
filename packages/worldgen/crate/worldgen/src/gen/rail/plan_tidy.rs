@@ -131,7 +131,10 @@ impl<'a> Plan<'a> {
         let held = std::mem::replace(&mut self.world.rail_graph, g);
         let found = near.into_iter().find_map(|x| self.reattach_way(&jog, x, nb, pinned));
         let g = std::mem::replace(&mut self.world.rail_graph, held);
-        let Some(found) = found else { return false };
+        let Some(found) = found else {
+            self.spare_graph(g);
+            return false;
+        };
         self.apply_move(jog, found, g);
         true
     }
@@ -255,6 +258,7 @@ impl<'a> Plan<'a> {
             }
         }
         self.route_line.crossing_tangent.remove(&jog.j_cell);
-        self.world.rail_graph = g;
+        let before = std::mem::replace(&mut self.world.rail_graph, g);
+        self.spare_graph(before);
     }
 }

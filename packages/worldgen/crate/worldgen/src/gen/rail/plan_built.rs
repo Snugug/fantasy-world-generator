@@ -32,6 +32,9 @@ pub struct FeederTonnes {
     from_station: FxHashMap<u32, FxHashMap<u32, f64>>,
 }
 
+/// Graphs kept for reuse at most: a check builds one beside the plan's own at a time.
+const SPARE_GRAPHS: usize = 2;
+
 impl FeederTonnes {
     /// Tonnes a year a feeder road from settlement `settlement_id` to station `station_id`, costing
     /// `leg_cost` a tonne, brings onto the railway.
@@ -249,8 +252,20 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// A rail graph of the world's nodes, with nothing laid.
+    /// Keeps graph `g`, no longer needed, for the next `new_rail_graph` to clear and reuse.
+    pub fn spare_graph(&self, g: PlanarRailGraphState<'a>) {
+        let mut spare = self.world.spare_graphs.borrow_mut();
+        if spare.len() < SPARE_GRAPHS {
+            spare.push(g);
+        }
+    }
+
+    /// A rail graph of the world's nodes, with nothing laid (a spare one cleared, if there is one).
     pub fn new_rail_graph(&self) -> PlanarRailGraphState<'a> {
+        if let Some(mut g) = self.world.spare_graphs.borrow_mut().pop() {
+            g.reset_for_plan(self.world.capital_cells.clone());
+            return g;
+        }
         PlanarRailGraphState::new(
             self.args.ground,
             self.args.state,

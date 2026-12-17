@@ -132,7 +132,10 @@ impl<'a> Plan<'a> {
             on_lines.iter().map(|c| self.world.settlement_by_cell[c].id).filter(|&id| id != o.a.id && id != o.b.id).collect();
         let r = self.route_line_banded(&[o.a, m, o.b], &RouteLineOpts { clear: Some(&clear), fixed: Some(&[m.id]), ..Default::default() });
         let mut g = std::mem::replace(&mut self.world.rail_graph, held);
-        let Some(p) = r.path.filter(|p| self.seat_call_fits(m, o, p, &line_path)) else { return false };
+        let Some(p) = r.path.filter(|p| self.seat_call_fits(m, o, p, &line_path)) else {
+            self.spare_graph(g);
+            return false;
+        };
         let forward: Vec<u32> = if p[0] == o.a.cell_id { p } else { p.into_iter().rev().collect() };
         if o.beside {
             self.push_line_path(forward.clone(), RailLineKind::Late, false, self.world.land_comp[m.cell_id as usize], Some(m.id), None);
@@ -145,7 +148,8 @@ impl<'a> Plan<'a> {
         g.add_path(&forward);
         g.mark_station(m.cell_id);
         g.settle_axis(m.cell_id);
-        self.world.rail_graph = g;
+        let before = std::mem::replace(&mut self.world.rail_graph, g);
+        self.spare_graph(before);
         self.world.stations.insert(m.id);
         on_lines.insert(m.cell_id);
         if !o.beside {
