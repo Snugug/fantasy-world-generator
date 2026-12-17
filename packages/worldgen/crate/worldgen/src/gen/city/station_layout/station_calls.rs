@@ -204,32 +204,32 @@ pub fn station_calls(
                        trains_per_day: f64,
                        fallback_when_zero: bool| {
         let along = stations_along_service(station_ids, route_ids, pattern, route_ends);
-        let i = match along.iter().position(|x| x.station_id == settlement.id) {
-            Some(i) => i,
-            None => return,
-        };
-        // The stretches on either side of this station: routeIds[i - 1] before it, routeIds[i] after.
-        let before = if i > 0 { route_ids.get(i - 1) } else { None };
-        let after = if i + 1 < along.len() { route_ids.get(i) } else { None };
-        let adjacent: Vec<u32> = before.into_iter().chain(after).copied().collect();
-        let list = ends_used(approaches, &adjacent, axis_rad, terminus);
-        let mut trains = trains_per_day;
-        if !(trains > 0.0) {
-            if !fallback_when_zero {
-                return;
+        // A service whose line passes this station more than once (one that runs round a loop back
+        // through its first station) calls at each pass, by the ends that pass uses.
+        for i in (0..along.len()).filter(|&i| along[i].station_id == settlement.id) {
+            // The stretches on either side of this pass: routeIds[i - 1] before it, routeIds[i] after.
+            let before = if i > 0 { route_ids.get(i - 1) } else { None };
+            let after = if i + 1 < along.len() { route_ids.get(i) } else { None };
+            let adjacent: Vec<u32> = before.into_iter().chain(after).copied().collect();
+            let list = ends_used(approaches, &adjacent, axis_rad, terminus);
+            let mut trains = trains_per_day;
+            if !(trains > 0.0) {
+                if !fallback_when_zero {
+                    return;
+                }
+                trains = least_trains(params, kind, list.len());
             }
-            trains = least_trains(params, kind, list.len());
+            calls.push(StationCall {
+                service_id,
+                kind,
+                trains_per_day: trains,
+                ends: list,
+                stops: if kind == RailServiceKind::Passenger { along[i].stops } else { handles_goods },
+                main_line: Some(
+                    kind == RailServiceKind::Passenger && main_line_service_ids.is_some_and(|m| m.contains(&service_id)),
+                ),
+            });
         }
-        calls.push(StationCall {
-            service_id,
-            kind,
-            trains_per_day: trains,
-            ends: list,
-            stops: if kind == RailServiceKind::Passenger { along[i].stops } else { handles_goods },
-            main_line: Some(
-                kind == RailServiceKind::Passenger && main_line_service_ids.is_some_and(|m| m.contains(&service_id)),
-            ),
-        });
     };
     for sv in services {
         call_of(sv.id, sv.kind, &sv.station_ids, &sv.route_ids, sv.pattern, sv.trains_per_day, true);
