@@ -234,6 +234,27 @@
     if (shouldShowPopover && !open) el.showPopover();
     else if (!shouldShowPopover && open) el.hidePopover();
   });
+
+  // Publishes where the open inspector covers the map (the map fills the window), after layout and
+  // whenever it moves, opens, closes or changes size.
+  $effect(() => {
+    const el = popoverEl;
+    void [customPos, anchorBox, shouldShowPopover, shownInspected];
+    if (!el) return;
+    const publish = () => {
+      const r = el.getBoundingClientRect();
+      store.inspectorRect = el.matches(':popover-open')
+        ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+        : null;
+    };
+    const frame = requestAnimationFrame(publish);
+    const resized = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(publish) : null;
+    resized?.observe(el);
+    return () => {
+      cancelAnimationFrame(frame);
+      resized?.disconnect();
+    };
+  });
 </script>
 
 <svelte:window

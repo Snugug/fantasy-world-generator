@@ -321,6 +321,18 @@ describe('places on screen', () => {
     ] as unknown as Settlement[];
     expect(pickCanvasInspectableSettlement(settlements, camera, 336)?.name).toBe('Clearhaven');
   });
+
+  it('the settlement picked for the inspector is one not covered by an open panel', () => {
+    // A panel docked right covers x 1068..1428; x = 1173 is under it, x = 820 is clear.
+    const [hiddenLon, hiddenLat] = camera.screenToLonLat(1173, 547);
+    const [clearLon, clearLat] = camera.screenToLonLat(820, 460);
+    const settlements = [
+      { id: 1, name: 'Underpanel', lon: hiddenLon, lat: hiddenLat, administrativeTier: 'capital' },
+      { id: 2, name: 'Clearhaven', lon: clearLon, lat: clearLat, administrativeTier: 'capital' },
+    ] as unknown as Settlement[];
+    const docked = { left: 1068, top: 300, right: 1428, bottom: 720 };
+    expect(pickCanvasInspectableSettlement(settlements, camera, 336, [docked])?.name).toBe('Clearhaven');
+  });
 });
 
 describe('biome guide', () => {

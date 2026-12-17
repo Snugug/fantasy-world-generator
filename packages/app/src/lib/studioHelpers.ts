@@ -33,6 +33,7 @@ export {
 } from './studioHelpers/cartographic-overlays.js';
 export {
   pickCanvasInspectableSettlement,
+  type ScreenRect,
   type BiomeGuideEntry,
   BIOME_GUIDE_ENTRIES,
   styleUsesTimeUniform,

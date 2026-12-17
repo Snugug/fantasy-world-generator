@@ -19,6 +19,8 @@ import {
   DEFAULT_TRAVEL_SPEEDS_KMH,
   type DistanceUnit,
   pickCanvasInspectableSettlement,
+  type ScreenCameraSnapshot,
+  type ScreenRect,
   projectLonLatToScreen,
   styleUsesTimeUniform,
   type TemperatureUnit,
@@ -262,20 +264,32 @@ export class WorldStudioStoreState1 {
   /** The next world shown is a loaded save: framed afresh, never remapped from the one before. */
   frameNextWorldAfresh = false;
 
-  inspectableCapitalScreen = $derived.by((): [number, number] | null => {
+  /** Where the open inspector covers the map, in canvas pixels; null while it is closed. */
+  inspectorRect = $state.raw<ScreenRect | null>(null);
+
+  /** The settlement, capitals first, drawn where a click on the map reaches it. */
+  inspectableCapital = $derived.by(() => {
     if (!this.summary || this.summary.settlements.length === 0) return null;
-    const cam = {
+    const safeLeft = this.atlasExpanded ? 368 : 28;
+    const panels = this.inspectorRect ? [this.inspectorRect] : [];
+    return pickCanvasInspectableSettlement(this.summary.settlements, this.screenCamera, safeLeft, panels);
+  });
+
+  /** Where `inspectableCapital`'s marker is on screen. */
+  inspectableCapitalScreen = $derived.by((): [number, number] | null => {
+    const target = this.inspectableCapital;
+    return target ? projectLonLatToScreen(target.lon, target.lat, this.screenCamera) : null;
+  });
+
+  get screenCamera(): ScreenCameraSnapshot {
+    return {
       centerLon: this.centerLon,
       centerLat: this.centerLat,
       zoom: this.zoom,
       widthPx: this.viewportWidth,
       heightPx: this.viewportHeight,
     };
-    const safeLeft = this.atlasExpanded ? 368 : 28;
-    const target = pickCanvasInspectableSettlement(this.summary.settlements, cam, safeLeft);
-    if (!target) return null;
-    return projectLonLatToScreen(target.lon, target.lat, cam);
-  });
+  }
 
   worker!: WorkerHost;
 
