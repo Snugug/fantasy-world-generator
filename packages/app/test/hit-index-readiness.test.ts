@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The worker's shared state, as the readiness module reads it; the index itself is a stand-in.
 const state = vi.hoisted(() => ({
@@ -19,7 +19,15 @@ vi.mock('@fantasy-maps/tiles', () => ({
   },
 }));
 
+// Test files share their worker's modules (vitest.config.ts, isolate: false). A file that ran the
+// real world worker before this one leaves the readiness module bound to the real shared state,
+// which the stand-ins above never reach; so the modules are read afresh here, and dropped again
+// after, so no later file is handed these stand-ins.
+vi.resetModules();
 const { settleHitIndexIfReady, whenHitIndexReady } = await import('../src/worker/world.worker/hit-index-readiness.js');
+afterAll(() => {
+  vi.resetModules();
+});
 
 beforeEach(() => {
   state.currentState.now = {};
