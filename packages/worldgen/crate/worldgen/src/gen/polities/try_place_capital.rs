@@ -1,5 +1,6 @@
 //! Port of packages/generator/src/polities/try-place-capital.ts.
 
+use super::settlement_anchors::SettlementAnchors;
 use super::capital_placer::CapitalPlacer;
 use super::resolve_settlement_anchor::{compute_auto_settlement_count, is_coastal_land_cell};
 use crate::core::{
@@ -27,7 +28,8 @@ pub struct SettlementsAndPolitiesTryPlaceCapital {
     pub placed_cell_set: FxHashSet<usize>,
     pub placed_cells: Vec<usize>,
     pub polities: Vec<Polity>,
-    pub river_mouth_by_cell: FxHashMap<usize, [f64; 2]>,
+    /// The river mouths and the river vertices and shoreline points settlements anchor to.
+    pub anchors: SettlementAnchors,
     pub rng: Prng,
     pub scores: Vec<f32>,
     pub settlements: Vec<Settlement>,
@@ -132,29 +134,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
     let used_polity_names: NameSet = polities.iter().map(|p| p.name.clone()).collect();
     let next_settlement_id = settlements.iter().fold(0, |m, s| m.max(s.id)) + 1;
     let next_polity_id = polities.iter().fold(0, |m, p| m.max(p.id)) + 1;
-    // Map coastal cells that host an ocean river mouth (and flanking coastal reach cells) -> exact
-    // shoreline mouth point so coastal river-mouth ports anchor right onto their bank/waterfront.
-    let mut river_mouth_by_cell: FxHashMap<usize, [f64; 2]> = FxHashMap::default();
-    for river in &state.rivers {
-        if river.mouth_waterbody_id != 0 || river.coordinates.len() < 4 {
-            continue;
-        }
-        let vc = river.coordinates.len() >> 1;
-        // Prefer exact shoreline mouth point (second-to-last vertex before seaward ext_pt) or opening span midpoint.
-        let mouth_pt = river
-            .mouth_opening_span
-            .map(|sp| [(sp[0][0] + sp[1][0]) * 0.5, (sp[0][1] + sp[1][1]) * 0.5])
-            .unwrap_or([river.coordinates[(vc - 2) * 2] as f64, river.coordinates[(vc - 2) * 2 + 1] as f64]);
-        let start_v = vc.saturating_sub(5);
-        for vi in (start_v..vc).rev() {
-            let px = river.coordinates[vi * 2] as f64;
-            let py = river.coordinates[vi * 2 + 1] as f64;
-            let c_pre = state.mesh.nearest_cell(px, py, 0);
-            if is_coastal_land_cell(state, c_pre) {
-                river_mouth_by_cell.entry(c_pre).or_insert(mouth_pt);
-            }
-        }
-    }
+    let anchors = SettlementAnchors::new(state);
     // 1. Place Polity Capitals, anchored in distinct cultural heartlands where possible
     let target_capitals = f64::min(polity_count, f64::max(1.0, (candidates.len() as f64 / 8.0).floor()));
     let mut used_capital_cultures: FxHashSet<u32> = FxHashSet::default();
@@ -170,7 +150,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
     }
     let mut placer = CapitalPlacer {
         state,
-        river_mouth_by_cell: &river_mouth_by_cell,
+        anchors: &anchors,
         rng: &mut rng,
         toponym_rng: &mut toponym_rng,
         placed_cells,
@@ -291,7 +271,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         placed_cell_set,
         placed_cells,
         polities,
-        river_mouth_by_cell,
+        anchors,
         rng,
         scores,
         settlements,

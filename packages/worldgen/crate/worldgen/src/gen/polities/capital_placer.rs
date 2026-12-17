@@ -1,5 +1,6 @@
 //! Capital placement helper extracted from `try_place_capital.rs`.
 
+use super::settlement_anchors::SettlementAnchors;
 use super::create_stub_settlement::create_stub_settlement;
 use super::resolve_settlement_anchor::{resolve_settlement_anchor, PALETTE, REGIMES};
 use super::try_place_capital::first_living_culture_id;
@@ -9,12 +10,12 @@ use crate::core::{
 use crate::gen::cultures::is_cell_too_close;
 use crate::gen::languages::resolve_culture_language_namebase;
 use crate::gen::naming::{generate_burg_name, generate_polity_name, NameSet, PolityNameOptions};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 /// The state the `tryPlaceCapital` closure captures.
 pub(crate) struct CapitalPlacer<'a> {
     pub(crate) state: &'a WorldState,
-    pub(crate) river_mouth_by_cell: &'a FxHashMap<usize, [f64; 2]>,
+    pub(crate) anchors: &'a SettlementAnchors,
     pub(crate) rng: &'a mut Prng,
     pub(crate) toponym_rng: &'a mut Prng,
     pub(crate) placed_cells: Vec<usize>,
@@ -35,18 +36,11 @@ impl CapitalPlacer<'_> {
         let state = self.state;
         let cells = &state.cells;
         let meta = &state.meta;
-        if self.placed_cell_set.contains(&c) {
+        if !self.may_place(c, spacing, require_distinct_culture) {
             return false;
         }
         let cell_culture = cells.culture_id[c] as u32;
-        if require_distinct_culture && (cell_culture == 0 || self.used_capital_cultures.contains(&cell_culture)) {
-            return false;
-        }
-        if is_cell_too_close(&state.mesh, c, &self.placed_cells, spacing, meta.planet_radius_meters) {
-            return false;
-        }
-
-        let [lon, lat] = resolve_settlement_anchor(state, c, self.river_mouth_by_cell);
+        let [lon, lat] = resolve_settlement_anchor(state, c, self.anchors);
         let sid = self.next_settlement_id;
         self.next_settlement_id += 1;
         let pid = self.next_polity_id;
@@ -94,20 +88,39 @@ impl CapitalPlacer<'_> {
             meta.world_seed,
             AdministrativeTier::Capital,
         ));
-        self.polities.push(Polity {
-            id: pid,
-            name: polity_name,
-            color_hex: PALETTE[((pid - 1) as usize) % PALETTE.len()].to_string(),
-            sovereignty: PolitySovereignty::Sovereign,
-            suzerain_polity_id: None,
-            regime,
-            capital_settlement_id: sid,
-            dominant_culture_id,
-            official_language_ids: Vec::new(),
-            official_religion_ids: Vec::new(),
-            state_religion_id: None,
-            pinned: false,
-        });
+        self.polities.push(sovereign_polity(pid, polity_name, regime, sid, dominant_culture_id));
         true
+    }
+
+    /// Whether `c` is free, far enough from every placed capital, and (when asked) of a culture
+    /// no capital holds yet.
+    fn may_place(&self, c: usize, spacing: f64, require_distinct_culture: bool) -> bool {
+        let state = self.state;
+        if self.placed_cell_set.contains(&c) {
+            return false;
+        }
+        let cell_culture = state.cells.culture_id[c] as u32;
+        if require_distinct_culture && (cell_culture == 0 || self.used_capital_cultures.contains(&cell_culture)) {
+            return false;
+        }
+        !is_cell_too_close(&state.mesh, c, &self.placed_cells, spacing, state.meta.planet_radius_meters)
+    }
+}
+
+/// A new sovereign polity, with no official languages or religions yet.
+fn sovereign_polity(pid: u32, name: String, regime: PolityRegime, capital_settlement_id: u32, dominant_culture_id: u32) -> Polity {
+    Polity {
+        id: pid,
+        name,
+        color_hex: PALETTE[((pid - 1) as usize) % PALETTE.len()].to_string(),
+        sovereignty: PolitySovereignty::Sovereign,
+        suzerain_polity_id: None,
+        regime,
+        capital_settlement_id,
+        dominant_culture_id,
+        official_language_ids: Vec::new(),
+        official_religion_ids: Vec::new(),
+        state_religion_id: None,
+        pinned: false,
     }
 }

@@ -5,6 +5,7 @@
 use crate::core::{RiverIslandKind, WaterbodyKind, WorldState};
 use crate::grid_buckets::GridBuckets;
 use crate::gen::hydrology::ring_spatial::{collect_covered_grid_cells_f32, GridParityRing, YStripRing};
+use rayon::prelude::*;
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
@@ -111,11 +112,19 @@ fn build_index(state: &WorldState, stamp: [usize; 8]) -> RenderedDryLandIndex {
         inv_dy: ROWS as f64 / (b.max_lat - b.min_lat).max(1e-6),
     };
     let has_landmass = !state.landmass_polygons.is_empty();
-    let landmass =
-        GridParityRing::from_f64_rings(&state.landmass_polygons, frame.min_lon, frame.min_lat, frame.inv_dx, frame.inv_dy, COLS, ROWS);
-    let (lakes, lake_cells) = index_lakes(state, frame);
-    let (river_polys, river_poly_cells) = index_river_polys(state, frame);
-    let salt_shore_buckets = index_salt_shore_edges(state, frame);
+    // The four parts read the world only, so they are built side by side.
+    let ((landmass, (lakes, lake_cells)), ((river_polys, river_poly_cells), salt_shore_buckets)) = rayon::join(
+        || {
+            rayon::join(
+                || {
+                    let GridFrame { min_lon, min_lat, inv_dx, inv_dy } = frame;
+                    GridParityRing::from_f64_rings(&state.landmass_polygons, min_lon, min_lat, inv_dx, inv_dy, COLS, ROWS)
+                },
+                || index_lakes(state, frame),
+            )
+        },
+        || rayon::join(|| index_river_polys(state, frame), || index_salt_shore_edges(state, frame)),
+    );
     let mut index = RenderedDryLandIndex {
         stamp,
         has_landmass,
@@ -205,25 +214,29 @@ fn index_salt_shore_edges(state: &WorldState, frame: GridFrame) -> GridBuckets<S
 }
 
 impl RenderedDryLandIndex {
-    /// Marks every grid cell holding shore, lake or river water, or whose center is off the land.
+    /// Marks every grid cell holding shore, lake or river water, or whose center is off the land,
+    /// row by row in parallel.
     fn mark_cells_that_may_have_water(&mut self) {
         let f = self.frame;
         let dx = 1.0 / f.inv_dx;
         let dy = 1.0 / f.inv_dy;
-        for gy in 0..ROWS {
+        let mut marks = std::mem::take(&mut self.cell_may_have_water);
+        let this = &*self;
+        marks.par_chunks_mut(COLS).enumerate().for_each(|(gy, row_marks)| {
             let cy = f.min_lat + (gy as f64 + 0.5) * dy;
             let row = gy * COLS;
-            for gx in 0..COLS {
+            for (gx, mark) in row_marks.iter_mut().enumerate() {
                 let ci = row + gx;
-                if !self.salt_shore_buckets.of(ci).is_empty()
-                    || !self.lake_cells.of(ci).is_empty()
-                    || !self.river_poly_cells.of(ci).is_empty()
-                    || !self.landmass.contains([f.min_lon + (gx as f64 + 0.5) * dx, cy])
+                if !this.salt_shore_buckets.of(ci).is_empty()
+                    || !this.lake_cells.of(ci).is_empty()
+                    || !this.river_poly_cells.of(ci).is_empty()
+                    || !this.landmass.contains([f.min_lon + (gx as f64 + 0.5) * dx, cy])
                 {
-                    self.cell_may_have_water[ci] = 1;
+                    *mark = 1;
                 }
             }
-        }
+        });
+        self.cell_may_have_water = marks;
     }
 }
 

@@ -130,7 +130,7 @@ pub fn settlements_and_polities_place_candidate_burg(
     let fallback_living_culture_id = first_living_culture_id(state);
     let mut place_candidate_burg = |tp: &mut SettlementsAndPolitiesTryPlaceCapital, c: usize| {
         let cells = &state.cells;
-        let [lon, lat] = resolve_settlement_anchor(state, c, &tp.river_mouth_by_cell);
+        let [lon, lat] = resolve_settlement_anchor(state, c, &tp.anchors);
         let pid = cells.polity_id[c] as u32;
         let prov_count = provincial_count_by_polity.get(&pid).copied().unwrap_or(0.0);
         let c_is_coastal = is_coastal_land_cell(state, c);

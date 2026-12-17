@@ -14,6 +14,7 @@ use crate::core::{
     get_styles_for_tone, is_living_culture, ArchitecturalSphere, ArchitecturalStyle, Biome, Culture, WorldState, BIOMES,
     DEFAULT_MAP_WIDTH_KM, DEFAULT_WORLD_TONE, PIN_CULTURE,
 };
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// `allocCultureId`.
@@ -72,37 +73,35 @@ pub struct CulturesAllocCultureId {
     pub unpinned_dry_cells: Vec<usize>,
 }
 
-/// `haversineMeters(lon[c], lat[c], lon[nb], lat[nb], radius)` for every half-edge `c -> nb`.
+/// `haversineMeters(lon[c], lat[c], lon[nb], lat[nb], radius)` for every half-edge `c -> nb`, in parallel.
 pub fn half_edge_haversine_meters(state: &WorldState, radius: f64) -> Vec<f64> {
     let mesh = &state.mesh;
+    let offsets = &mesh.cell_neighbor_offsets[..=mesh.cell_count as usize];
     let mut out = vec![0.0; mesh.cell_neighbor_ids.len()];
-    for c in 0..mesh.cell_count as usize {
-        let s = mesh.cell_neighbor_offsets[c] as usize;
-        let e = mesh.cell_neighbor_offsets[c + 1] as usize;
-        for i in s..e {
-            let nb = mesh.cell_neighbor_ids[i] as usize;
-            out[i] = haversine_meters(mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64, mesh.cell_lon[nb] as f64, mesh.cell_lat[nb] as f64, radius);
-        }
-    }
+    out.par_iter_mut().enumerate().for_each(|(i, d)| {
+        // The cell half-edge `i` leaves: the last whose neighbours start at or before `i`.
+        let c = offsets.partition_point(|&o| o as usize <= i) - 1;
+        let nb = mesh.cell_neighbor_ids[i] as usize;
+        *d = haversine_meters(mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64, mesh.cell_lon[nb] as f64, mesh.cell_lat[nb] as f64, radius);
+    });
     out
 }
 
-/// Each dry cell's habitability and neighbourhood, and the unpinned dry cells, most habitable first.
+/// Each dry cell's habitability and neighbourhood (worked out in parallel), and the unpinned dry
+/// cells, most habitable first.
 fn survey_dry_land(state: &WorldState, part: &CulturesPinnedCultures) -> (Vec<f32>, Vec<Option<CellNeighborhood>>, Vec<usize>) {
     let n = part.n;
     let mut habitability = vec![0f32; n];
     let mut neighborhoods: Vec<Option<CellNeighborhood>> = vec![None; n];
-    let mut unpinned_dry_cells: Vec<usize> = Vec::new();
-    for c in 0..n {
-        if part.dry_land_mask[c] == 0 {
-            continue;
+    let dry_land_mask = &part.dry_land_mask;
+    habitability.par_iter_mut().zip(neighborhoods.par_iter_mut()).enumerate().for_each(|(c, (hab, hood))| {
+        if dry_land_mask[c] != 0 {
+            *hab = score_cell_habitability(state, c) as f32;
+            *hood = Some(inspect_cell_neighborhood(state, c));
         }
-        habitability[c] = score_cell_habitability(state, c) as f32;
-        neighborhoods[c] = Some(inspect_cell_neighborhood(state, c));
-        if (state.cells.pinned_mask[c] & PIN_CULTURE) == 0 {
-            unpinned_dry_cells.push(c);
-        }
-    }
+    });
+    let mut unpinned_dry_cells: Vec<usize> =
+        (0..n).filter(|&c| part.dry_land_mask[c] != 0 && (state.cells.pinned_mask[c] & PIN_CULTURE) == 0).collect();
     unpinned_dry_cells.sort_by(|&a, &b| habitability[b].total_cmp(&habitability[a]).then(a.cmp(&b)));
     (habitability, neighborhoods, unpinned_dry_cells)
 }
