@@ -17,11 +17,11 @@ mod sweep;
 #[cfg(test)]
 mod tests;
 
-use chain::{Side, Triangles};
-use sweep::{Region, Sweep};
+use chain::{Node, Triangles};
+use sweep::{Edge, Region, Sweep};
 
 /// The buffers a fill works in. The caller keeps one and passes it to every fill, so filling many
-/// polygons allocates only while they keep getting larger.
+/// polygons allocates only while they keep getting larger, or never after [`FillScratch::reserve`].
 #[derive(Default)]
 pub struct FillScratch {
     /// For every kept point, `[previous, next]` kept point of its ring (see [`link_rings`]).
@@ -33,9 +33,66 @@ pub struct FillScratch {
     order_keys: Vec<SweepKey>,
     rank: Vec<u32>,
     regions: Vec<Region>,
-    chains: Vec<Vec<(u32, Side)>>,
+    untangled: Vec<Edge>,
+    nodes: Vec<Node>,
+    walk: Vec<u32>,
     tris: Vec<[u32; 3]>,
     delaunay: delaunay::Buffers,
+}
+
+/// How many buffers a [`FillScratch`] holds: [`FillScratch::reserve`] makes one allocation for each.
+pub const FILL_BUFFERS: usize = 14;
+
+/// The room [`FillScratch::reserve`] gives each buffer for `points` points in `rings` rings, as
+/// `(capacity, element bytes)`, in field order.
+fn reservation(points: usize, rings: usize) -> [(usize, usize); FILL_BUFFERS] {
+    use std::mem::size_of;
+    let n = points;
+    // The sweep makes at most `n - 2` triangles per ring plus two per further ring.
+    let tris = n + 2 * rings;
+    let edges = 3 * tris;
+    [
+        (n, size_of::<[u32; 2]>()),          // links
+        (n, size_of::<u32>()),               // kept
+        (n, size_of::<u32>()),               // order
+        (n, size_of::<SweepKey>()),          // order_keys
+        (n, size_of::<u32>()),               // rank
+        (n / 2 + 1, size_of::<Region>()),    // regions: each holds two of the n edges
+        (n, size_of::<Edge>()),              // untangled
+        (3 * n + 2, size_of::<Node>()),      // nodes: at most three per sweep event
+        (n, size_of::<u32>()),               // walk
+        (tris, size_of::<[u32; 3]>()),       // tris
+        (n + 1, size_of::<u32>()),           // delaunay bucket ends
+        (edges, size_of::<u32>()),           // delaunay leaving
+        (edges, size_of::<u32>()),           // delaunay halfedges
+        (edges / 2 + 64, size_of::<u32>()),  // delaunay flip stack: every inner edge, and room to spare
+    ]
+}
+
+impl FillScratch {
+    /// Reserves room in every buffer for a polygon of `points` points in `rings` rings, so filling
+    /// polygons no larger never grows a buffer. Rings that cross themselves or each other, and
+    /// the rare fill whose flips stack more edges than it starts with, may still grow one.
+    pub fn reserve(&mut self, points: usize, rings: usize) {
+        let [links, kept, order, keys, rank, regions, untangled, nodes, walk, tris, ends, leaving, halfedges, stack] =
+            reservation(points, rings).map(|(cap, _)| cap);
+        self.links.reserve_exact(links);
+        self.kept.reserve_exact(kept);
+        self.order.reserve_exact(order);
+        self.order_keys.reserve_exact(keys);
+        self.rank.reserve_exact(rank);
+        self.regions.reserve_exact(regions);
+        self.untangled.reserve_exact(untangled);
+        self.nodes.reserve_exact(nodes);
+        self.walk.reserve_exact(walk);
+        self.tris.reserve_exact(tris);
+        self.delaunay.reserve([ends, leaving, halfedges, stack]);
+    }
+
+    /// The bytes [`FillScratch::reserve`] asks for, for `points` points in `rings` rings.
+    pub fn reserved_bytes(points: usize, rings: usize) -> usize {
+        reservation(points, rings).iter().map(|&(cap, size)| cap * size).sum()
+    }
 }
 
 /// Links each ring's vertices into a closed loop: `links[i]` is `[previous, next]` kept point of
@@ -105,8 +162,10 @@ impl FillScratch {
     /// Runs the sweep over the ordered points, leaving its triangles in `self.tris`.
     fn sweep(&mut self, pts: &[[f64; 2]]) {
         self.tris.clear();
-        let tris = Triangles { pts, out: std::mem::take(&mut self.tris), spare: std::mem::take(&mut self.chains) };
-        let mut sweep = Sweep { regions: std::mem::take(&mut self.regions), tris };
+        self.nodes.clear();
+        let (out, nodes, walk) = (std::mem::take(&mut self.tris), std::mem::take(&mut self.nodes), std::mem::take(&mut self.walk));
+        let tris = Triangles { pts, out, nodes, walk };
+        let mut sweep = Sweep { regions: std::mem::take(&mut self.regions), tris, untangled: std::mem::take(&mut self.untangled) };
         for &v in &self.order {
             let [p, n] = self.links[v as usize];
             let below = |w: u32| self.rank[w as usize] > self.rank[v as usize];
@@ -117,11 +176,9 @@ impl FillScratch {
                 (true, false) => sweep.pass(v, n, p),
             }
         }
-        let Sweep { mut regions, mut tris } = sweep;
-        for region in regions.drain(..) {
-            region.recycle(&mut tris);
-        }
-        (self.regions, self.chains, self.tris) = (regions, tris.spare, tris.out);
+        let Sweep { mut regions, tris, untangled } = sweep;
+        regions.clear();
+        (self.regions, self.untangled, self.tris, self.nodes, self.walk) = (regions, untangled, tris.out, tris.nodes, tris.walk);
     }
 }
 

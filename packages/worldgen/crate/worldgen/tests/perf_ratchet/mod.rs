@@ -93,14 +93,11 @@ pub fn ring_area_f64(flat: &[f64]) -> f64 {
     sum.abs() * 0.5
 }
 
-pub fn tris_area_f64(flat: &[f64], tris: &[u32]) -> f64 {
+/// The area of triangles laid out as `[x, y, blend]` per corner.
+pub fn tris_area_xyb(tris: &[f64]) -> f64 {
     let mut sum = 0.0;
-    for t in tris.chunks_exact(3) {
-        let (a, b, c) = (t[0] as usize * 2, t[1] as usize * 2, t[2] as usize * 2);
-        sum += ((flat[b] - flat[a]) * (flat[c + 1] - flat[a + 1])
-            - (flat[b + 1] - flat[a + 1]) * (flat[c] - flat[a]))
-            .abs()
-            * 0.5;
+    for t in tris.as_chunks::<9>().0 {
+        sum += ((t[3] - t[0]) * (t[7] - t[1]) - (t[4] - t[1]) * (t[6] - t[0])).abs() * 0.5;
     }
     sum
 }

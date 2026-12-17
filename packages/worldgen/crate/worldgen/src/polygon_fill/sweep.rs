@@ -44,14 +44,6 @@ impl Region {
         self.chain.close(v, tris);
     }
 
-    /// Gives the region's chain buffers back (a region left open by inconsistent rings).
-    pub fn recycle(self, tris: &mut Triangles) {
-        if let Some(left) = self.waiting {
-            left.recycle(tris);
-        }
-        self.chain.recycle(tris);
-    }
-
     /// Splits the region at `v`, which starts a notch or hole inside it: the chains of the part
     /// left of `v` and of the part right of it.
     fn split(self, v: u32, tris: &mut Triangles) -> (Chain, Chain) {
@@ -61,7 +53,7 @@ impl Region {
             chain.push(v, Side::Left, tris);
             return (left, chain);
         }
-        let bottom = chain.bottom();
+        let bottom = chain.bottom(tris);
         if bottom.1 == Side::Right {
             chain.push(v, Side::Right, tris);
             (chain, Chain::pair(bottom, v, Side::Left, tris))
@@ -76,6 +68,8 @@ impl Region {
 pub(super) struct Sweep<'a> {
     pub regions: Vec<Region>,
     pub tris: Triangles<'a>,
+    /// The edges [`Sweep::untangle`] pairs into new regions.
+    pub untangled: Vec<Edge>,
 }
 
 impl Sweep<'_> {
@@ -154,15 +148,14 @@ impl Sweep<'_> {
     /// Edges that crossed between vertices (a ring crossing itself or another) left the regions out
     /// of order: ends regions `i..=j` at `v`, drops `v`'s edges and pairs the rest left to right.
     fn untangle(&mut self, i: usize, j: usize, v: u32) {
-        let mut edges = Vec::with_capacity((j - i + 1) * 2);
-        for reg in self.regions.drain(i..=j).collect::<Vec<_>>() {
-            edges.extend([reg.left, reg.right].into_iter().filter(|e| e.bottom != v));
-            reg.finish(v, &mut self.tris);
+        let Sweep { regions, tris, untangled } = self;
+        untangled.clear();
+        for reg in regions.drain(i..=j) {
+            untangled.extend([reg.left, reg.right].into_iter().filter(|e| e.bottom != v));
+            reg.finish(v, tris);
         }
-        let pairs = edges.as_chunks::<2>().0.iter();
-        let rebuilt: Vec<Region> =
-            pairs.map(|&[left, right]| Region { left, right, chain: Chain::apex(v, &mut self.tris), waiting: None }).collect();
-        self.regions.splice(i..i, rebuilt);
+        let pairs = untangled.as_chunks::<2>().0.iter();
+        regions.splice(i..i, pairs.map(|&[left, right]| Region { left, right, chain: Chain::apex(v, tris), waiting: None }));
     }
 
     /// The region and side of active edge `e`: near where `e`'s lower end falls on the sweep line,

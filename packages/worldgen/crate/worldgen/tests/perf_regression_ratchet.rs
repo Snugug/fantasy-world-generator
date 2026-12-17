@@ -14,8 +14,8 @@ mod perf_ratchet;
 
 use std::hint::black_box;
 
+use fmg_worldgen::core::geo::lon_lat_to_mercator_normalized;
 use fmg_worldgen::core::{create_prng, GeoBounds, LandmassTemplate, WorldGenerationOverrides, WorldState};
-use fmg_worldgen::polygon_fill::{fill_triangles, FillScratch};
 use fmg_worldgen::gen::biomes::generate_biomes;
 use fmg_worldgen::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use fmg_worldgen::gen::hydrology::ring_spatial::YStripRing;
@@ -24,19 +24,30 @@ use fmg_worldgen::gen::settlement_ontology::generate_routes_and_economies;
 use fmg_worldgen::gen::topology::generate_topology::generate_topology;
 use fmg_worldgen::gen::voronoi_geom::find_nearest_cell;
 use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
-use fmg_worldgen::terrain_tile::{build_terrain_field_tile, TerrainTileCache};
-use perf_ratchet::{calibrate_ref_secs, measure, ring_area_f64, tris_area_f64, CountingAlloc, StageSample};
+use fmg_worldgen::terrain_tile::{
+    build_terrain_field_tile, pre_triangulate_rivers_into, river_fill_worker_bytes, RiverFillWorkers, TerrainTileCache,
+    RIVER_FILL_WORKER_BUFFERS,
+};
+use perf_ratchet::{calibrate_ref_secs, measure, ring_area_f64, tris_area_xyb, CountingAlloc, StageSample};
 
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
 
+/// What a stage's heap use is held to.
+#[derive(Clone, Copy)]
+enum AllocLimit {
+    /// Exact measured baseline heap allocations and bytes (enforced at +5% per stage).
+    Baseline(u64, u64),
+    /// A parallel stage whose working allocations grow with its workers, never with its work: the
+    /// stage checks that claim itself.
+    PerWorker,
+}
+use AllocLimit::{Baseline, PerWorker};
+
 #[derive(Clone, Copy)]
 struct StageBaseline {
     name: &'static str,
-    /// Exact measured baseline heap allocations (enforced at +5% per stage, +3% total sum).
-    allocs: u64,
-    /// Exact measured baseline heap bytes (enforced at +5% per stage, +3% total sum).
-    bytes: u64,
+    alloc: AllocLimit,
     /// Calibrated CPU work units (`stage_secs / ref_secs`) in `--release` (enforced at +25% per stage, +15% total).
     units: f64,
 }
@@ -47,17 +58,17 @@ struct StageBaseline {
 // intentionally tighter than the per-stage ceilings (+5% allocs/bytes, +35% CPU units) so small
 // papercuts across multiple stages cannot accumulate.
 const BASELINES: &[StageBaseline] = &[
-    StageBaseline { name: "mesh", allocs: 584_102, bytes: 70_073_459, units: 4.10 },
-    StageBaseline { name: "topology", allocs: 21_314, bytes: 26_247_849, units: 7.45 },
-    StageBaseline { name: "climate-hydrology", allocs: 36_942, bytes: 152_667_897, units: 30.00 },
-    StageBaseline { name: "biomes", allocs: 4, bytes: 320_290, units: 0.08 },
-    StageBaseline { name: "settlements-polities", allocs: 31_171, bytes: 33_076_116, units: 4.68 },
-    StageBaseline { name: "routes-economies", allocs: 1_750_000, bytes: 820_000_000, units: 115.00 },
-    StageBaseline { name: "terrain-cache-init", allocs: 9_214, bytes: 7_622_960, units: 1.50 },
-    StageBaseline { name: "terrain-tiles-4x", allocs: 6_937, bytes: 13_415_808, units: 0.85 },
-    StageBaseline { name: "fill-rivers", allocs: 93, bytes: 1_837_936, units: 1.20 },
-    StageBaseline { name: "nearest-cell-10k", allocs: 0, bytes: 0, units: 0.85 },
-    StageBaseline { name: "ystrip-50k", allocs: 0, bytes: 0, units: 0.45 },
+    StageBaseline { name: "mesh", alloc: Baseline(584_102, 70_073_459), units: 4.10 },
+    StageBaseline { name: "topology", alloc: Baseline(21_314, 26_247_849), units: 7.45 },
+    StageBaseline { name: "climate-hydrology", alloc: Baseline(36_942, 152_667_897), units: 30.00 },
+    StageBaseline { name: "biomes", alloc: Baseline(4, 320_290), units: 0.08 },
+    StageBaseline { name: "settlements-polities", alloc: Baseline(31_171, 33_076_116), units: 4.68 },
+    StageBaseline { name: "routes-economies", alloc: Baseline(1_750_000, 820_000_000), units: 115.00 },
+    StageBaseline { name: "terrain-cache-init", alloc: Baseline(9_214, 7_622_960), units: 1.50 },
+    StageBaseline { name: "terrain-tiles-4x", alloc: Baseline(6_937, 13_415_808), units: 0.85 },
+    StageBaseline { name: "fill-rivers", alloc: PerWorker, units: 1.20 },
+    StageBaseline { name: "nearest-cell-10k", alloc: Baseline(0, 0), units: 0.85 },
+    StageBaseline { name: "ystrip-50k", alloc: Baseline(0, 0), units: 0.45 },
 ];
 
 const BASE_TOTAL_ALLOCS: u64 = 2_445_000;
@@ -128,57 +139,60 @@ fn measure_terrain_tiles(state: &WorldState) -> [StageSample; 2] {
     [s_tcache, s_tiles]
 }
 
-/// Flat river polygon inputs (outer ring, then island holes) and their expected areas, built
-/// beforehand so `fill-rivers` measures only the triangulation.
-fn river_fill_inputs(state: &WorldState) -> Vec<(Vec<f64>, Vec<usize>, f64)> {
-    let mut river_inputs: Vec<(Vec<f64>, Vec<usize>, f64)> = Vec::new();
-    for r in &state.rivers {
-        let Some(ref polys) = r.water_polygons else { continue };
-        for p in polys {
-            let outer_n = p.outer_ring.len() >> 1;
-            let mut flat = Vec::with_capacity(p.outer_ring.len() + 256);
-            for i in 0..outer_n {
-                flat.push(p.outer_ring[i * 2] as f64);
-                flat.push(p.outer_ring[i * 2 + 1] as f64);
-            }
-            let mut expected_area = ring_area_f64(&flat);
-            let mut holes = Vec::new();
-            for isl in &p.islands {
-                let n = isl.len() >> 1;
-                if n < 3 {
-                    continue;
-                }
-                holes.push(flat.len() >> 1);
-                let h_flat: Vec<f64> = isl[..n * 2].iter().map(|&v| v as f64).collect();
-                flat.extend_from_slice(&h_flat);
-                expected_area -= ring_area_f64(&h_flat);
-            }
-            river_inputs.push((flat, holes, expected_area));
-        }
-    }
-    river_inputs
+/// Each river water polygon's expected water area in normalized Mercator (its outer ring less its
+/// islands of three points or more), in fill order.
+fn river_water_areas(state: &WorldState) -> Vec<f64> {
+    let mercator_area = |ring: &[f32]| {
+        let flat: Vec<f64> = ring
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|&[lon, lat]| lon_lat_to_mercator_normalized(lon as f64, lat as f64))
+            .collect();
+        ring_area_f64(&flat)
+    };
+    let polys = state.rivers.iter().filter_map(|r| r.water_polygons.as_ref()).flatten();
+    polys
+        .map(|p| mercator_area(&p.outer_ring) - p.islands.iter().filter(|i| i.len() >= 6).map(|i| mercator_area(i)).sum::<f64>())
+        .collect()
 }
 
+/// Times the app's own river fill (`pre_triangulate_rivers_into`, run in parallel), with its output
+/// buffers allocated beforehand: the triangles are the stage's product. Its working allocations
+/// grow with its workers, never with its polygons, on one thread and on all of them.
 fn measure_fill_rivers(state: &WorldState) -> StageSample {
-    let river_inputs = river_fill_inputs(state);
-    let ((total_tris, max_rel_area_err), s_fill) = measure("fill-rivers", || {
-        let mut scratch = FillScratch::default();
-        let mut tris_total = 0usize;
-        let mut max_err = 0.0_f64;
-        for (flat, holes, expected) in &river_inputs {
-            let idx = fill_triangles(flat.as_chunks::<2>().0, holes, &mut scratch).as_flattened();
-            tris_total += idx.len() / 3;
-            let got = tris_area_f64(flat, idx);
-            let rel = (got - *expected).abs() / expected.abs().max(1e-12);
-            if rel > max_err {
-                max_err = rel;
-            }
-        }
-        (tris_total, max_err)
+    let expected = river_water_areas(state);
+    let mut out = Vec::new();
+    pre_triangulate_rivers_into(state, &mut RiverFillWorkers::default(), &mut out);
+    let one_thread = rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("a one-thread pool");
+    // Measured inside the pool, so the switch into it is not counted as the fill's.
+    let ((), s_one) = one_thread.install(|| {
+        measure("fill-rivers", || pre_triangulate_rivers_into(state, &mut RiverFillWorkers::default(), &mut out))
     });
+    assert_fill_scales_with_workers(state, &s_one, 1);
+    let ((), s_fill) = measure("fill-rivers", || {
+        pre_triangulate_rivers_into(state, &mut RiverFillWorkers::default(), &mut out);
+    });
+    assert_fill_scales_with_workers(state, &s_fill, rayon::current_num_threads());
+    assert_eq!(out.len(), expected.len(), "every river water polygon is filled");
+    let total_tris: usize = out.iter().map(|p| p.water_tris.len() / 9).sum();
+    let max_rel_area_err = out
+        .iter()
+        .zip(&expected)
+        .map(|(p, e)| (tris_area_xyb(&p.water_tris) - e).abs() / e.abs().max(1e-30))
+        .fold(0.0_f64, f64::max);
     assert!(total_tris > 100_000, "unexpectedly low river triangle count: {total_tris}");
     assert!(max_rel_area_err < 1e-4, "river fill area drift: {max_rel_area_err:.3e}");
     s_fill
+}
+
+/// A river fill on `threads` threads made at most the worker list's allocation and each worker's
+/// reserved buffers, and asked for no more bytes than those reservations.
+fn assert_fill_scales_with_workers(state: &WorldState, s: &StageSample, threads: usize) {
+    let max_allocs = (threads * RIVER_FILL_WORKER_BUFFERS + 1) as u64;
+    let max_bytes = (threads * river_fill_worker_bytes(state)) as u64;
+    assert!(s.allocs <= max_allocs, "river fill on {threads} threads: {} allocations > {max_allocs}", s.allocs);
+    assert!(s.bytes <= max_bytes, "river fill on {threads} threads: {} bytes > {max_bytes}", s.bytes);
 }
 
 fn random_points(rng: &mut impl FnMut() -> f64, b: &GeoBounds, n: usize) -> Vec<(f64, f64)> {
@@ -219,6 +233,16 @@ fn measure_spatial_queries(state: &WorldState) -> [StageSample; 2] {
     [s_near, s_ystrip]
 }
 
+/// `limit` as printed: "workers" for a stage that checks its own per-worker claim.
+fn limit_text(limit: u64) -> String {
+    if limit == u64::MAX { "workers".into() } else { limit.to_string() }
+}
+
+/// `limit` with 5% to spare (none for a limit of 0).
+fn plus_5_percent(limit: u64) -> u64 {
+    (limit as f64 * 1.05).ceil() as u64
+}
+
 /// Each stage against its baseline: allocations and bytes at +5%, calibrated CPU units at +35%.
 fn stage_failures(samples: &[StageSample], ref_secs: f64) -> Vec<String> {
     let mut failures: Vec<String> = Vec::new();
@@ -226,23 +250,25 @@ fn stage_failures(samples: &[StageSample], ref_secs: f64) -> Vec<String> {
     for (s, base) in samples.iter().zip(BASELINES.iter()) {
         assert_eq!(s.name, base.name);
         let units = s.secs / ref_secs;
-        let max_allocs = if base.allocs == 0 { 0 } else { (base.allocs as f64 * 1.05).ceil() as u64 };
-        let max_bytes = if base.bytes == 0 { 0 } else { (base.bytes as f64 * 1.05).ceil() as u64 };
+        let (max_allocs, max_bytes) = match base.alloc {
+            Baseline(allocs, bytes) => (plus_5_percent(allocs), plus_5_percent(bytes)),
+            PerWorker => (u64::MAX, u64::MAX),
+        };
         let max_units = base.units * 1.35 + 0.30;
         eprintln!(
             "  {:<22} {:6.3}s  ({:6.2} / {:6.2} u)  allocs={:>9} / {:>9}  bytes={:>11} / {:>11}",
-            s.name, s.secs, units, max_units, s.allocs, max_allocs, s.bytes, max_bytes
+            s.name, s.secs, units, max_units, s.allocs, limit_text(max_allocs), s.bytes, limit_text(max_bytes)
         );
         if s.allocs > max_allocs {
             failures.push(format!(
-                "[alloc-count] {}: {} > {} (baseline {} +5%)",
-                s.name, s.allocs, max_allocs, base.allocs
+                "[alloc-count] {}: {} > {} (baseline +5%)",
+                s.name, s.allocs, max_allocs
             ));
         }
         if s.bytes > max_bytes {
             failures.push(format!(
-                "[alloc-bytes] {}: {} > {} (baseline {} +5%)",
-                s.name, s.bytes, max_bytes, base.bytes
+                "[alloc-bytes] {}: {} > {} (baseline +5%)",
+                s.name, s.bytes, max_bytes
             ));
         }
         #[cfg(not(debug_assertions))]

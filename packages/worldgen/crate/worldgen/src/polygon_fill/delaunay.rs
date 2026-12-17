@@ -16,6 +16,14 @@ pub(super) struct Buffers {
 }
 
 impl Buffers {
+    /// Reserves room for `[bucket ends, leaving, halfedges, stack]` entries.
+    pub(super) fn reserve(&mut self, [ends, leaving, halfedges, stack]: [usize; 4]) {
+        self.bucket_end.reserve_exact(ends);
+        self.leaving.reserve_exact(leaving);
+        self.halfedges.reserve_exact(halfedges);
+        self.stack.reserve_exact(stack);
+    }
+
     /// Sets `halfedges` to the twin of each half-edge of `triangles` (corners among `n` points):
     /// the half-edge running the other way between the same two corners, or [`NONE`] on the
     /// polygon's boundary. Half-edges are bucketed by the corner they leave, so each one finds its
@@ -70,8 +78,9 @@ pub(super) fn make_delaunay(pts: &[[f64; 2]], tris: &mut [[u32; 3]], is_ring_edg
             continue;
         }
         let [p0, pr, pl, p1] = quad(triangles, halfedges, a);
-        if is_ring_edge(pr, pl)
-            || !in_circle(pt(p0), pt(pr), pt(pl), pt(p1))
+        // The circumcircle test turns most edges away, so it goes first; all four tests are pure.
+        if !in_circle(pt(p0), pt(pr), pt(pl), pt(p1))
+            || is_ring_edge(pr, pl)
             || orient(pt(p1), pt(pl), pt(p0)) <= 0.0
             || orient(pt(p0), pt(pr), pt(p1)) <= 0.0
         {
