@@ -17,6 +17,7 @@ pub mod peri_urban_belt_populate_parcel_body_args;
 pub mod peri_urban_belt_populate_parcel_body_part5;
 pub mod pick_interior_corner;
 pub mod populate_orchard_canopies;
+mod belt_queries;
 pub mod populate_parcel_body;
 pub mod populate_parcel;
 pub mod push_canopy;
