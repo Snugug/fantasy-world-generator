@@ -12,6 +12,7 @@ use crate::core::terrain_surface::ground_candidates_of::{
     GroundCandidates, GroundInputs,
 };
 use crate::core::terrain_surface::volcanic_relief::evaluate_volcanic_relief_specs_at_lon_lat;
+use crate::core::terrain_surface::volcanic_relief_profiles::VolcanoReliefSpec;
 use rustc_hash::FxHashMap;
 
 /// The ground candidates of the last real cell a band sampled: at z ≥ 6 those of every cell it met,
@@ -66,23 +67,30 @@ pub(super) fn ground_inputs<'a>(f: &TileFrame<'a>) -> GroundInputs<'a> {
     GroundInputs { state: f.state, field: &f.cache.ground, elev: &f.cache.base_elev }
 }
 
-/// One band's walk: the triangle and cell it is at, and where its current row started.
-pub(super) struct BandWalk {
+/// One band's walk: the triangle and cell it is at, where its current row started, and the
+/// volcanoes whose relief reaches the band's latitudes.
+pub(super) struct BandWalk<'a> {
     tri: LoadedTri,
     last_cell: usize,
     row_start_tri: i32,
     row_start_cell: usize,
     cand: NearCandidates,
+    volcanoes: Vec<&'a VolcanoReliefSpec>,
 }
 
-impl BandWalk {
-    pub(super) fn new(f: &TileFrame<'_>, init_tri: i32, init_cell: usize) -> Self {
+impl<'a> BandWalk<'a> {
+    /// A walk from triangle `init_tri` and cell `init_cell` over a band whose rows sample latitudes
+    /// `q_lats` (clamped onto the map), in the order they are sampled.
+    pub(super) fn new(f: &TileFrame<'a>, init_tri: i32, init_cell: usize, q_lats: impl Iterator<Item = f64>) -> Self {
         let mut tri = LoadedTri::empty();
         if f.tri_count > 0 && init_tri >= 0 && init_tri < f.tri_count {
             tri.load(f.cache, init_tri);
         }
         let cand = NearCandidates::new();
-        Self { row_start_tri: tri.idx, tri, last_cell: init_cell, row_start_cell: init_cell, cand }
+        let (lo, hi) = q_lats.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.min(q), hi.max(q)));
+        // The tile's volcanoes (in their order) whose relief's box reaches the band's rows.
+        let volcanoes = f.volcano_specs.iter().copied().filter(|s| s.max_lat >= lo && s.min_lat <= hi).collect();
+        Self { row_start_tri: tri.idx, tri, last_cell: init_cell, row_start_cell: init_cell, cand, volcanoes }
     }
 
     /// Back to where the previous row started.
@@ -112,7 +120,7 @@ struct Sample {
 /// far off the map leaves it where it was). `dy_out` and `q_lat` are the row's distance off the map and
 /// its latitude clamped onto it.
 #[inline]
-pub(super) fn render_pixel(f: &TileFrame<'_>, w: &mut BandWalk, lon: f64, lat: f64, dy_out: f64, q_lat: f64) -> ([f32; 4], bool) {
+pub(super) fn render_pixel(f: &TileFrame<'_>, w: &mut BandWalk<'_>, lon: f64, lat: f64, dy_out: f64, q_lat: f64) -> ([f32; 4], bool) {
     let Some(dist_out) = distance_off_map(f, lon, dy_out) else { return (ABYSS, false) };
     let Some((hwa, hwb, hwc)) = locate_triangle(f, w, lon, lat) else {
         let c = f.cache;
@@ -130,7 +138,7 @@ pub(super) fn render_pixel(f: &TileFrame<'_>, w: &mut BandWalk, lon: f64, lat: f
     let q_lon = if f.fully_inside { lon } else { lon.clamp(f.bounds[0], f.bounds[2]) };
     let near = nearest_real_cell(f, w, q_lon, q_lat);
     let elev = if near < f.real_n {
-        ground_elevation(f, &mut w.cand, near, q_lon, q_lat)
+        ground_elevation(f, &mut w.cand, &w.volcanoes, near, q_lon, q_lat)
     } else {
         let (c, t) = (f.cache, &w.tri);
         surface_elevation_in_triangle(&c.pts, &c.elev, &c.grad_lon, &c.grad_lat, t.a as u32, t.b as u32, t.c as u32, hwa, hwb, hwc, lon, lat)
@@ -163,7 +171,7 @@ fn distance_off_map(f: &TileFrame<'_>, lon: f64, dy_out: f64) -> Option<f64> {
 /// The barycentric weights of (`lon`, `lat`) in the triangle under it, walking there from the last
 /// triangle (or from the nearest cell's); None off the triangulation.
 #[inline]
-fn locate_triangle(f: &TileFrame<'_>, w: &mut BandWalk, lon: f64, lat: f64) -> Option<(f64, f64, f64)> {
+fn locate_triangle(f: &TileFrame<'_>, w: &mut BandWalk<'_>, lon: f64, lat: f64) -> Option<(f64, f64, f64)> {
     let tri = &mut w.tri;
     if tri.valid {
         let v2x = lon - tri.ax;
@@ -217,7 +225,7 @@ fn exact_vertex_pixel(f: &TileFrame<'_>, tri: &LoadedTri, lon: f64, lat: f64) ->
 /// distance to its nearest neighbour, else the nearest of the triangle's sites when that holds for
 /// it, else a search. The walk's last cell follows the real cells found.
 #[inline]
-fn nearest_real_cell(f: &TileFrame<'_>, w: &mut BandWalk, q_lon: f64, q_lat: f64) -> usize {
+fn nearest_real_cell(f: &TileFrame<'_>, w: &mut BandWalk<'_>, q_lon: f64, q_lat: f64) -> usize {
     let (c, mesh, real_n) = (f.cache, &f.state.mesh, f.real_n);
     let last = w.last_cell;
     if last < real_n {
@@ -263,7 +271,7 @@ fn nearest_real_cell(f: &TileFrame<'_>, w: &mut BandWalk, q_lon: f64, q_lat: f64
 /// The ground's elevation at (`q_lon`, `q_lat`) from the candidates of real cell `near`, with
 /// volcanic relief.
 #[inline]
-fn ground_elevation(f: &TileFrame<'_>, cand: &mut NearCandidates, near: usize, q_lon: f64, q_lat: f64) -> f64 {
+fn ground_elevation(f: &TileFrame<'_>, cand: &mut NearCandidates, volcanoes: &[&VolcanoReliefSpec], near: usize, q_lon: f64, q_lat: f64) -> f64 {
     if near != cand.cell {
         cand.load(f, near);
     }
@@ -275,8 +283,8 @@ fn ground_elevation(f: &TileFrame<'_>, cand: &mut NearCandidates, near: usize, q
         let (ids, land_mode) = c.cand_ids.of(inputs, near, &mut cand.scratch);
         smooth_ground_elevation_from_ids(inputs, ids, land_mode, near, q_lon, q_lat)
     };
-    if !f.volcano_specs.is_empty() {
-        elev += evaluate_volcanic_relief_specs_at_lon_lat(&c.volcano_relief, &f.volcano_specs, q_lon, q_lat);
+    if !volcanoes.is_empty() {
+        elev += evaluate_volcanic_relief_specs_at_lon_lat(&c.volcano_relief, volcanoes, q_lon, q_lat);
     }
     elev
 }
