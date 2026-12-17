@@ -7,7 +7,8 @@
 //!    sum has an even tighter +3% ceiling so tiny 1–2% papercuts across stages cannot accumulate.
 //! 2. **Self-calibrated CPU work-unit ratchets (`--release`)**: divides every stage duration by
 //!    an in-process `black_box` reference kernel measured on the same thread, cancelling out
-//!    hardware speed & background load. Enforces tight per-stage (+25%) AND strictly tighter
+//!    hardware speed. Each stage is measured in several rounds and counts its fastest, as does the
+//!    kernel: other work on the machine only ever adds time. Enforces tight per-stage (+25%) AND strictly tighter
 //!    combined total (+15%) ceilings so slow-walking across multiple stages fails immediately.
 
 mod perf_ratchet;
@@ -28,7 +29,7 @@ use fmg_worldgen::terrain_tile::{
     build_terrain_field_tile, pre_triangulate_rivers_into, river_fill_worker_bytes, RiverFillWorkers, TerrainTileCache,
     RIVER_FILL_WORKER_BUFFERS,
 };
-use perf_ratchet::{calibrate_ref_secs, measure, ring_area_f64, tris_area_xyb, CountingAlloc, StageSample};
+use perf_ratchet::{fastest_of_rounds, measure, ring_area_f64, tris_area_xyb, CountingAlloc, StageSample};
 
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
@@ -75,34 +76,38 @@ const BASE_TOTAL_ALLOCS: u64 = 2_445_000;
 const BASE_TOTAL_BYTES: u64 = 1_135_000_000;
 const BASE_TOTAL_UNITS: f64 = 165.0;
 
+/// Times every stage is measured (each on a world generated afresh); each stage counts its fastest.
+const ROUNDS: usize = 5;
+
 #[test]
 fn seed_2026_32k_anti_papercut_ratchet() {
-    let ref_before = calibrate_ref_secs();
-    let (state, mut samples) = measure_worldgen();
-    samples.extend(measure_terrain_tiles(&state));
-    samples.push(measure_fill_rivers(&state));
-    samples.extend(measure_spatial_queries(&state));
-    let ref_after = calibrate_ref_secs();
-    let ref_secs = 0.5 * (ref_before + ref_after);
+    let (samples, ref_secs) = fastest_of_rounds(ROUNDS, measure_round);
 
     eprintln!(
-        "\n=== Anti-Papercut Perf Ratchet (seed=2026 @ 32k | ref_kernel={:.4}s) ===",
+        "\n=== Anti-Papercut Perf Ratchet (seed=2026 @ 32k | fastest of {ROUNDS} rounds | ref_kernel={:.4}s) ===",
         ref_secs
     );
     let mut failures = stage_failures(&samples, ref_secs);
     failures.extend(total_failures(&samples, ref_secs));
-
-    // Every timed stage did its work (a stage that skipped it would look fast).
-    assert!(!state.rivers.is_empty(), "no rivers");
-    assert!(!state.settlements.is_empty(), "no settlements");
-    assert!(!state.routes.is_empty(), "no routes");
-    assert!(state.rural_sites.as_ref().is_some_and(|v| !v.is_empty()), "no rural sites");
-
     assert!(
         failures.is_empty(),
         "Anti-papercut performance regression ratchet tripped:\n  - {}",
         failures.join("\n  - ")
     );
+}
+
+/// Every stage measured once, on a world generated afresh.
+fn measure_round() -> Vec<StageSample> {
+    let (state, mut samples) = measure_worldgen();
+    samples.extend(measure_terrain_tiles(&state));
+    samples.push(measure_fill_rivers(&state));
+    samples.extend(measure_spatial_queries(&state));
+    // Every timed stage did its work (a stage that skipped it would look fast).
+    assert!(!state.rivers.is_empty(), "no rivers");
+    assert!(!state.settlements.is_empty(), "no settlements");
+    assert!(!state.routes.is_empty(), "no routes");
+    assert!(state.rural_sites.as_ref().is_some_and(|v| !v.is_empty()), "no rural sites");
+    samples
 }
 
 /// The six generation stages of the 32k `seed=2026` world, measured one by one.

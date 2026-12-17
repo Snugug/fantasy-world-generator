@@ -77,10 +77,29 @@ fn run_calibration_kernel() -> f64 {
     t0.elapsed().as_secs_f64()
 }
 
-pub fn calibrate_ref_secs() -> f64 {
-    let mut runs = [run_calibration_kernel(), run_calibration_kernel(), run_calibration_kernel()];
-    runs.sort_by(|a, b| a.total_cmp(b));
-    runs[1].max(1e-6)
+/// The reference kernel's fastest of three runs.
+fn calibrate_ref_secs() -> f64 {
+    let runs = [run_calibration_kernel(), run_calibration_kernel(), run_calibration_kernel()];
+    runs.into_iter().fold(f64::INFINITY, f64::min).max(1e-6)
+}
+
+/// Runs `round` (every stage measured once, in order) `rounds` times, with the reference kernel
+/// before and after each. Other work on the machine only ever adds time to a run, so a stage's
+/// cost is its fastest time over the rounds, and the kernel's its fastest run; rounds seconds apart
+/// keep a burst of other work from standing for a stage. Allocations are the first round's, a fresh
+/// process's. Returns the stages and the kernel's time.
+pub fn fastest_of_rounds(rounds: usize, mut round: impl FnMut() -> Vec<StageSample>) -> (Vec<StageSample>, f64) {
+    let mut ref_secs = calibrate_ref_secs();
+    let mut fastest = round();
+    ref_secs = ref_secs.min(calibrate_ref_secs());
+    for _ in 1..rounds {
+        for (best, s) in fastest.iter_mut().zip(round()) {
+            assert_eq!(best.name, s.name);
+            best.secs = best.secs.min(s.secs);
+        }
+        ref_secs = ref_secs.min(calibrate_ref_secs());
+    }
+    (fastest, ref_secs)
 }
 
 pub fn ring_area_f64(flat: &[f64]) -> f64 {
