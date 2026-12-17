@@ -9,7 +9,7 @@ use crate::core::WorldState;
 use crate::gen::rail::lay_cand_key::{turn_at, Cand, Layers};
 use crate::gen::rail::lay_draw_curve::{bezier_by_angle, tightest_radius, Curve};
 use crate::gen::rail::lay_layers::JunctionEnds;
-use crate::gen::rail::lay_rules::{Chord, LaidStretch, LayRules, MAX_RADIUS_METERS, MIN_RADIUS_METERS, PLATFORM_METERS};
+use crate::gen::rail::lay_rules::{Chord, LaidStretch, LayRules, ThroatStem, MAX_RADIUS_METERS, MIN_RADIUS_METERS, PLATFORM_METERS};
 use crate::gen::rail::rail_water::{lerp, round_f32};
 use crate::gen::terrain_ground::{ground_sampler, GroundSampler, TerrainGround};
 use crate::gen::voronoi_geom::find_nearest_cell;
@@ -41,6 +41,10 @@ struct Draw<'d> {
     curve_buf: Vec<[f64; 2]>,
 }
 
+/// Drawn points closer than this to the one before are dropped: stored as float32 they would make
+/// false corners, m.
+pub(crate) const MIN_STEP_M: f64 = 5.0;
+
 /// Draws the laid line.
 pub(crate) fn draw_laid(state: &WorldState, tg: &TerrainGround, rules: &LayRules, line: &LaidLine<'_>) -> LaidStretch {
     let pts = line.pts;
@@ -52,7 +56,7 @@ pub(crate) fn draw_laid(state: &WorldState, tg: &TerrainGround, rules: &LayRules
         line,
         sampler: ground_sampler(tg, state),
         bend,
-        min_step_deg: 5.0 / ((PI / 180.0) * state.meta.planet_radius_meters),
+        min_step_deg: MIN_STEP_M / ((PI / 180.0) * state.meta.planet_radius_meters),
         out: Vec::with_capacity(n * 4),
         spans: Vec::new(),
         open_tunnel: false,
@@ -60,6 +64,8 @@ pub(crate) fn draw_laid(state: &WorldState, tg: &TerrainGround, rules: &LayRules
     };
     d.push(pts[0].ll(), false);
     let mut start_frac = 0.0;
+    // Where the line leaves the straight out of its first station, and where it joins the one into its last.
+    let (mut first_off, mut last_on) = (None, None);
     for i in 0..n - 1 {
         let (a, b) = (&pts[i], &pts[i + 1]);
         let curve = if i + 2 < n { d.bend_curve(i) } else { None };
@@ -70,17 +76,28 @@ pub(crate) fn draw_laid(state: &WorldState, tg: &TerrainGround, rules: &LayRules
             d.push(b.ll(), true);
         } else if end_frac < 1.0 {
             d.push(lerp(a.ll(), b.ll(), end_frac), false);
+            first_off = first_off.or(Some(d.out.len()));
             for &q in curve.iter().flat_map(|c| &c.pts) {
                 d.push(q, false);
             }
             d.push(lerp(b.ll(), pts[i + 2].ll(), next_start), false);
         } else {
             d.push(b.ll(), false);
+            first_off = first_off.or(Some(d.out.len()));
+        }
+        if i + 3 == n {
+            last_on = Some(d.out.len() - 1);
         }
         start_frac = next_start;
     }
+    let (layers, je) = (line.layers, line.junction_ends);
+    let throat_of = |c: &Cand| [c.lon.to_bits(), c.lat.to_bits()];
+    let stems = [
+        (layers.throat_start && !je.start && n >= 3).then(|| ThroatStem { throat: throat_of(&pts[1]), pts: first_off.unwrap_or(1) }),
+        (layers.throat_end && !je.end && n >= 3).then(|| ThroatStem { throat: throat_of(&pts[n - 2]), pts: d.out.len() - last_on.unwrap_or(0) }),
+    ];
     let coords: Vec<f32> = d.out.iter().flat_map(|p| [p[0] as f32, p[1] as f32]).collect();
-    LaidStretch { coords: fmg_js::jsb::Float32Array::from(coords), tunnel_spans: d.spans, holds: line.holds }
+    LaidStretch { coords: fmg_js::jsb::Float32Array::from(coords), tunnel_spans: d.spans, holds: line.holds, stems }
 }
 
 impl Draw<'_> {

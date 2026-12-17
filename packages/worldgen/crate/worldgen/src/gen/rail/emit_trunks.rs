@@ -28,6 +28,8 @@ pub struct EmitTrunks {
     pub edge_route: FxHashMap<u64, usize>,
     /// Box of each route of `out` (`emit::track_box`) with the point count it was worked out for.
     pub out_box: std::cell::RefCell<Vec<(usize, [f64; 4])>>,
+    /// The routes leaving each station throat (`emit_stems`).
+    pub stems: FxHashMap<super::emit_stems::StemKey, Vec<super::emit_stems::StemMember>>,
 }
 
 /// Where a stretch leaves (or joins) a route already laid at a junction cell, reached from the

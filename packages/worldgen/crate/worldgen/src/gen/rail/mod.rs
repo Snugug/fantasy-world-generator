@@ -11,6 +11,7 @@ pub mod emit_args;
 pub mod emit_chains;
 pub mod emit_routes;
 mod emit_routes_par;
+mod emit_stems;
 pub mod emit_station_points;
 pub mod emit_trunks;
 pub mod emit;
