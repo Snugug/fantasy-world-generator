@@ -148,17 +148,18 @@ impl<'a> Plan<'a> {
     ) -> bool {
         let cone_cos = f64::cos((RULES.stop_short_cone_deg * std::f64::consts::PI) / 180.0);
         let links = ck.links;
-        for (&id, list) in links.iter() {
-            if list.len() != 1 {
+        for id in links.stations() {
+            if links.count(id) != 1 {
                 continue;
             }
+            let (only, _) = links.of(id).next().expect("one stretch");
             let me: &'a Settlement = self.world.settlement_by_id[&id];
             // Only an end this path makes, near it.
             let near = |t: &u32| self.world.dist(self.world.settlement_by_id[t], me) < RULES.far_km * 1000.0 * 2.0;
             if !touched.iter().any(near) || !path.contains(&me.cell_id) {
                 continue;
             }
-            let ahead = self.world.dir_of(self.end_first_cell(ck, segs, me, list[0].0), me.cell_id);
+            let ahead = self.world.dir_of(self.end_first_cell(ck, segs, me, only), me.cell_id);
             let by_rail = rail_meters_over(links, id);
             for &o in &by_rail.order {
                 let m = by_rail.meters[&o];

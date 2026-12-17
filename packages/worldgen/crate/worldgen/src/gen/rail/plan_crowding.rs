@@ -131,10 +131,8 @@ impl<'a> Plan<'a> {
         for me in self.stops_on(path) {
             let cos_lat = f64::cos((me.lat * PI) / 180.0);
             let degs: Vec<f64> = links
-                .get(&me.id)
-                .into_iter()
-                .flatten()
-                .map(|&(o, _)| {
+                .of(me.id)
+                .map(|(o, _)| {
                     let t = self.world.settlement_by_id[&o];
                     (f64::atan2(t.lat - me.lat, (t.lon - me.lon) * cos_lat) * 180.0) / PI
                 })
@@ -159,14 +157,14 @@ impl<'a> Plan<'a> {
     /// is at most the density limit times what the stations there need.
     pub fn density_ok(&mut self, path: &[u32], links: &RailLinks) -> bool {
         let radius = RAIL_PLAN_RULES.density_km * 1000.0;
-        let station_ids: Vec<u32> = links.keys().copied().collect();
+        let station_ids: Vec<u32> = links.stations();
         for c in self.stops_on(path) {
             let w = &self.world;
             // In id order (the links are ordered by station id).
             let inside: Vec<u32> = station_ids.iter().copied().filter(|id| w.dist(w.settlement_by_id[id], c) <= radius).collect();
             let track = self.track_near(c, radius, path);
             let mst = tree_meters(links, &inside, c.id);
-            let tracks = links.get(&c.id).map_or(0, |l| l.len());
+            let tracks = links.count(c.id);
             if track > RAIL_PLAN_RULES.density_limit * (mst + radius * f64::max(2.0, tracks as f64)) + 1.0 {
                 let km = crate::num_str((track / 1000.0).round());
                 self.corridor.neighbours_why = format!("{km} km of track within {} km of {}", crate::num_str(RAIL_PLAN_RULES.density_km), c.name);

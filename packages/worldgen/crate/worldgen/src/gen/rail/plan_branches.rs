@@ -263,7 +263,7 @@ impl<'a> Plan<'a> {
             }
             // An end already joined by track to the stop beside it is reached over that track.
             let linked = self.rail_links(&[]);
-            let joined = |a: &Settlement, b: &Settlement| -> bool { linked.get(&a.id).is_some_and(|l| l.iter().any(|&(o, _)| o == b.id)) };
+            let joined = |a: &Settlement, b: &Settlement| -> bool { linked.of(a.id).any(|(o, _)| o == b.id) };
             while stops.len() > 2 && joined(stops[stops.len() - 1], stops[stops.len() - 2]) {
                 stops.pop();
             }

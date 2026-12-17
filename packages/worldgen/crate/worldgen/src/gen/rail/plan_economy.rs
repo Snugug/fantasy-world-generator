@@ -10,8 +10,7 @@ use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail_economics::{build_rail_economy, paved_km_by_polity_land, rail_journey_cost, share_by_rail, RailEconomy};
 
-/// Station id → the stations it is joined to and the metres of track to each.
-pub type RailLinks = BTreeMap<u32, Vec<(u32, f64)>>;
+pub use crate::gen::rail::rail_links::RailLinks;
 
 /// Metres by rail from the station to every station it reaches, and the station before each.
 #[derive(Clone, Debug, Default)]
@@ -50,33 +49,14 @@ impl<'a> Plan<'a> {
 
     /// Every stretch laid, plus `extra` stretches.
     pub fn rail_links(&self, extra: &[Vec<u32>]) -> RailLinks {
-        let mut links: RailLinks = BTreeMap::new();
-        fn add(links: &mut RailLinks, a: u32, b: u32, m: f64) {
-            links.entry(a).or_default().push((b, m));
-            links.entry(b).or_default().push((a, m));
-        }
-        let w = &self.world;
-        for c in &w.chain_list {
-            if c.meters.get().is_nan() {
-                c.meters.set(self.world.path_meters(&c.chain));
-            }
-            add(&mut links, c.lo, c.hi, c.meters.get());
-        }
-        for seg in extra {
-            let a = w.settlement_by_cell[&seg[0]];
-            let b = w.settlement_by_cell[&seg[seg.len() - 1]];
-            if a.id != b.id && !w.chain_by_pair.contains_key(&pair_key_of(a.id, b.id)) {
-                add(&mut links, a.id, b.id, self.world.path_meters(seg));
-            }
-        }
-        links
+        self.world.links_with(extra)
     }
 
     /// What each stretch of `links` carries, by `pair_key_of`.
     pub fn traffic_over(&self, links: &RailLinks) -> FxHashMap<(u32, u32), TrafficByClass> {
         let economy = self.economy();
         let mut out: FxHashMap<(u32, u32), TrafficByClass> = FxHashMap::default();
-        for &from in links.keys() {
+        for from in links.stations() {
             let mut search: Option<RailMeters> = None;
             let Some(list) = economy.pairs_of.get(&from) else { continue };
             for &i in list {
@@ -121,8 +101,7 @@ pub fn rail_meters_over(links: &RailLinks, from: u32) -> RailMeters {
         }
         order.push(u);
         let d = meters[&u];
-        let Some(list) = links.get(&u) else { continue };
-        for &(v, m) in list {
+        for (v, m) in links.of(u) {
             let nm = d + m;
             if meters.get(&v).copied().unwrap_or(f64::INFINITY) > nm {
                 meters.insert(v, nm);

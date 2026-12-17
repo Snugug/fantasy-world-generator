@@ -176,6 +176,7 @@ impl<'a> PlanWorld<'a> {
     pub fn clear_chains(&mut self) {
         self.chain_by_pair.clear();
         self.chain_list.clear();
+        self.chain_clears += 1;
         self.joined_of.clear();
     }
 

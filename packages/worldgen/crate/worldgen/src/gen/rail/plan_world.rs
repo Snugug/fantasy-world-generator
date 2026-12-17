@@ -12,6 +12,7 @@ use crate::gen::rail::dry_land::{edge_key, unit_vec};
 use crate::gen::rail::graph::{PlanarRailGraphState, RingCache, RAIL_GRID_SIZE};
 use crate::gen::rail::half_edge_metrics::{create_half_edge_ground, precompute_half_edge_metrics};
 use crate::gen::rail::lay_rules::LayRules;
+use crate::gen::rail::rail_links::KeptLinks;
 use crate::gen::rail::plan_args::RailPlanArgs;
 use crate::gen::rail::plan_memo::{sync_half_edge_metrics_for_plan, RailNodes, RailPlanMemo, EARTHWORKS_METERS, GROUND_PROFILE_OPTS};
 use crate::gen::rail::rules::RAILWAY_ENGINEERING_RULES;
@@ -47,6 +48,10 @@ pub struct PlanWorld<'a> {
     /// The index in `chain_list` of the chain between two stations, by `pair_key_of`.
     pub chain_by_pair: FxHashMap<(u32, u32), usize>,
     pub chain_list: Vec<Chain>,
+    /// How many times every chain was forgotten (`clear_chains`).
+    pub chain_clears: u32,
+    /// The links of the chains laid, as last read (`links_with`).
+    pub links_kept: RefCell<KeptLinks>,
     /// The settlement of each id (identity compared with `std::ptr::eq`), for the kept distances.
     pub dist_of: Vec<Option<&'a Settlement>>,
     /// Straight metres between settlements, by id then id (NaN: not yet worked out).
@@ -261,6 +266,8 @@ impl<'a> PlanWorld<'a> {
             capitals,
             chain_by_pair: FxHashMap::default(),
             chain_list: Vec::new(),
+            chain_clears: 0,
+            links_kept: RefCell::new(KeptLinks::default()),
             dist_of,
             dist_rows: RefCell::new(memo.dist_rows.take().unwrap_or_default()),
             step_meters: RefCell::new(memo.step_meters.take().unwrap_or_else(|| vec![f64::NAN; total])),

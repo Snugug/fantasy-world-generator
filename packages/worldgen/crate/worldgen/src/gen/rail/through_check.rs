@@ -111,7 +111,7 @@ impl<'l> ThroughCheck<'l> {
         }
         let v = is_major_place(p.world.settlement_by_id[&id], p.args.water_port_ids) || {
             let links = self.links;
-            let sides: Vec<i32> = links.get(&id).into_iter().flatten().map(|&(o, _)| self.side(p, id, o)).collect();
+            let sides: Vec<i32> = links.of(id).map(|(o, _)| self.side(p, id, o)).collect();
             sides.len() >= 2 && sides.iter().all(|&x| x != 0 && x == sides[0])
         };
         self.turns_kept.insert(id, v);
@@ -143,7 +143,7 @@ impl<'l> ThroughCheck<'l> {
         seen.clear();
         heap.clear();
         runs.clear();
-        for &(o, m) in links.get(&from).into_iter().flatten() {
+        for (o, m) in links.of(from) {
             runs.push((m, o, from));
             heap.push((runs.len() - 1) as u32, m);
         }
@@ -163,7 +163,7 @@ impl<'l> ThroughCheck<'l> {
             }
             let in_side = self.side(p, at, prev);
             let free = turns && self.turns_at(p, at);
-            for &(o, w) in links.get(&at).into_iter().flatten() {
+            for (o, w) in links.of(at) {
                 if o == prev {
                     continue;
                 }
@@ -188,7 +188,7 @@ impl<'l> ThroughCheck<'l> {
         reached.clear();
         seen.clear();
         queue.clear();
-        queue.extend(links.get(&from).into_iter().flatten().map(|&(o, _)| (o, from)));
+        queue.extend(links.of(from).map(|(o, _)| (o, from)));
         while let Some((at, prev)) = queue.pop() {
             if !seen.insert(self.key(at, prev)) {
                 continue;
@@ -197,7 +197,7 @@ impl<'l> ThroughCheck<'l> {
                 reach.push(at);
             }
             let in_side = self.side(p, at, prev);
-            for &(o, _) in links.get(&at).into_iter().flatten() {
+            for (o, _) in links.of(at) {
                 if o == prev {
                     continue;
                 }
