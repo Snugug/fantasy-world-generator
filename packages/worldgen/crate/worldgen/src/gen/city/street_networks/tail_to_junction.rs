@@ -1,13 +1,10 @@
 //! Port of packages/generator/src/city/street-networks/tail-to-junction.ts.
 
-use rustc_hash::FxHashMap;
-
-use super::add_line_body::raw_line;
 use super::generate_street_network::StreetNetworkState;
-use super::street_network_cut_line_args::{CutLineState, Join, Piece, NO_LINE};
+use super::street_network_cut_line_args::{CutLineState, Join, Piece};
 use crate::core::CityStreetTier;
-use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, polyline_length, segment_intersection, Pt};
-use crate::gen::city::station_layout::{on_station_footprint, on_station_platform, on_station_street_block, StationTrackRole};
+use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, segment_intersection, Pt};
+use crate::gen::city::station_layout::{on_station_footprint, on_station_platform, on_station_street_block};
 
 impl CutLineState<'_, '_> {
     /// `clearWay`.
@@ -64,7 +61,7 @@ impl CutLineState<'_, '_> {
     }
 
     /// `atForecourt`: a street ending on the forecourt's front ends at the station, joined to it.
-    fn at_forecourt(&self, e: Pt, pad: f64) -> bool {
+    pub(super) fn at_forecourt(&self, e: Pt, pad: f64) -> bool {
         let Some(b) = &self.station.building else { return false };
         let fc = &b.forecourt;
         for i in 0..fc.len() {
@@ -79,52 +76,14 @@ impl CutLineState<'_, '_> {
 
     /// `tailToJunction` (default `maxLen = blockM`): the piece from its `atStart` end back to the first
     /// place another street meets it, more than 3 m in: the tail's length and the piece without it.
-    fn tail_to_junction(&self, line: usize, at_start: bool, max_len: f64) -> Option<(f64, Vec<Pt>)> {
+    pub(super) fn tail_to_junction(&self, line: usize, at_start: bool, max_len: f64) -> Option<(f64, Vec<Pt>)> {
         let l_line = &self.lines[line];
-        let main_only = Self::is_main_line_tier(l_line.tier);
-        let line_pad = l_line.width_m * 0.5;
         let pts: Vec<Pt> = if at_start { l_line.pts.clone() } else { l_line.pts.iter().rev().copied().collect() };
         let mut walked = 0.0;
         for i in 0..pts.len().saturating_sub(1) {
-            let a = pts[i];
-            let b = pts[i + 1];
+            let (a, b) = (pts[i], pts[i + 1]);
             let seg_len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
-            let mut best = f64::INFINITY;
-            let mut best_pt: Option<Pt> = None;
-            for &l in self.targets.iter().chain(self.links.iter()) {
-                if l == line || self.dropped.contains(&l) {
-                    continue;
-                }
-                let other = &self.lines[l];
-                if if main_only { !StreetNetworkState::is_main_road_tier(other.tier) } else { other.tier == CityStreetTier::Bridge } {
-                    continue;
-                }
-                for k in 0..other.pts.len().saturating_sub(1) {
-                    let c = other.pts[k];
-                    let d = other.pts[k + 1];
-                    let hit = segment_intersection(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]);
-                    let mut hits: Vec<Pt> = Vec::with_capacity(3);
-                    if let Some(h) = hit {
-                        hits.push([h.x, h.y]);
-                    }
-                    for e in [c, d] {
-                        if dist_point_to_segment_sq(e[0], e[1], a[0], a[1], b[0], b[1]) < 9.0 {
-                            hits.push(e);
-                        }
-                    }
-                    for h in hits {
-                        if on_station_footprint(Some(self.station), h[0], h[1], line_pad, true) {
-                            continue;
-                        }
-                        let t = crate::math::len2(h[0] - a[0], h[1] - a[1]);
-                        if walked + t > 3.0 && t < best {
-                            best = t;
-                            best_pt = Some(h);
-                        }
-                    }
-                }
-            }
-            if let Some(bp) = best_pt {
+            if let Some((best, bp)) = self.first_junction_on(line, a, b, walked) {
                 if best <= seg_len + 3.0 {
                     let mut rest: Vec<Pt> = Vec::with_capacity(pts.len() - i);
                     rest.push(bp);
@@ -146,8 +105,53 @@ impl CutLineState<'_, '_> {
         None
     }
 
+    /// The nearest point along segment `a`–`b` of `line` (already `walked` metres in) where another
+    /// street (main roads only for a main line; any but a bridge else) crosses it or ends on it,
+    /// off the station and more than 3 m in: its distance from `a` and the point.
+    fn first_junction_on(&self, line: usize, a: Pt, b: Pt, walked: f64) -> Option<(f64, Pt)> {
+        let l_line = &self.lines[line];
+        let main_only = Self::is_main_line_tier(l_line.tier);
+        let line_pad = l_line.width_m * 0.5;
+        let mut best = f64::INFINITY;
+        let mut best_pt: Option<Pt> = None;
+        for &l in self.targets.iter().chain(self.links.iter()) {
+            if l == line || self.dropped.contains(&l) {
+                continue;
+            }
+            let other = &self.lines[l];
+            if if main_only { !StreetNetworkState::is_main_road_tier(other.tier) } else { other.tier == CityStreetTier::Bridge } {
+                continue;
+            }
+            for k in 0..other.pts.len().saturating_sub(1) {
+                let c = other.pts[k];
+                let d = other.pts[k + 1];
+                let hit = segment_intersection(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]);
+                let mut hits: Vec<Pt> = Vec::with_capacity(3);
+                if let Some(h) = hit {
+                    hits.push([h.x, h.y]);
+                }
+                for e in [c, d] {
+                    if dist_point_to_segment_sq(e[0], e[1], a[0], a[1], b[0], b[1]) < 9.0 {
+                        hits.push(e);
+                    }
+                }
+                for h in hits {
+                    if on_station_footprint(Some(self.station), h[0], h[1], line_pad, true) {
+                        continue;
+                    }
+                    let t = crate::math::len2(h[0] - a[0], h[1] - a[1]);
+                    if walked + t > 3.0 && t < best {
+                        best = t;
+                        best_pt = Some(h);
+                    }
+                }
+            }
+        }
+        best_pt.map(|p| (best, p))
+    }
+
     #[inline]
-    fn end_of(&self, line: usize, at_start: bool) -> Pt {
+    pub(super) fn end_of(&self, line: usize, at_start: bool) -> Pt {
         let pts = &self.lines[line].pts;
         if at_start {
             pts[0]
@@ -157,7 +161,7 @@ impl CutLineState<'_, '_> {
     }
 
     /// `joinOf`: how a cut end joins the network (`None`: not at all).
-    fn join_of(&self, pc: Piece, at_start: bool) -> Option<Join> {
+    pub(super) fn join_of(&self, pc: Piece, at_start: bool) -> Option<Join> {
         let line = &self.lines[pc.line];
         let main_only = Self::is_main_line_tier(line.tier);
         let e = self.end_of(pc.line, at_start);
@@ -207,7 +211,7 @@ impl CutLineState<'_, '_> {
 
     /// `cutEnds`: `true` for a cut start, `false` for a cut end.
     #[inline]
-    fn cut_ends(pc: Piece) -> Vec<bool> {
+    pub(super) fn cut_ends(pc: Piece) -> Vec<bool> {
         let mut v = Vec::with_capacity(2);
         if pc.cut_start {
             v.push(true);
@@ -268,185 +272,5 @@ impl CutLineState<'_, '_> {
             k += 1.0;
         }
         true
-    }
-
-    /// Part of `streetNetworkCutLine`: `approach`, `clearWay`, `dropped`, `links`, `targets`,
-    /// `nearestOn` and what goes with them: cut ends are joined to the station approach or the
-    /// nearest street within a block, else short pieces are dropped.
-    pub(crate) fn tail_to_junction_part(&mut self) {
-        let station = self.station;
-        let block_m = self.block_m;
-        self.approach = station.building.as_ref().map(|b| b.approach);
-        // Streets under 4 m are dropped below: nothing joins to them.
-        self.targets = self
-            .out
-            .iter()
-            .copied()
-            .filter(|&l| {
-                self.lines[l].tier != CityStreetTier::RailSpur && !self.is_yard.contains(&l) && polyline_length(&self.lines[l].pts) >= 4.0
-            })
-            .collect();
-        // Every street ending at the station counts, whether this pass cut it or an earlier one stopped it short.
-        let listed: FxHashMap<usize, usize> = self.pieces.iter().enumerate().map(|(i, pc)| (pc.line, i)).collect();
-        for ti in 0..self.targets.len() {
-            let l = self.targets[ti];
-            let line = &self.lines[l];
-            if line.tier == CityStreetTier::Bridge || line.pts.len() < 2 {
-                continue;
-            }
-            let pad = line.width_m * 0.5 + 1.5;
-            let e0 = line.pts[0];
-            let e1 = line.pts[line.pts.len() - 1];
-            if crate::math::len2(e0[0] - e1[0], e0[1] - e1[1]) < 4.0 {
-                continue; // closed loop
-            }
-            let c0 = on_station_footprint(Some(station), e0[0], e0[1], pad + 10.0, true);
-            let c1 = on_station_footprint(Some(station), e1[0], e1[1], pad + 10.0, true);
-            if let Some(&pi) = listed.get(&l) {
-                let pc = &mut self.pieces[pi];
-                pc.cut_start = pc.cut_start || c0;
-                pc.cut_end = pc.cut_end || c1;
-            } else if c0 || c1 {
-                self.pieces.push(Piece { line: l, cut_start: c0, cut_end: c1 });
-            }
-        }
-        self.approach_joined = match self.approach {
-            Some(a) => self.nearest_on(a, NO_LINE, block_m, false).first().map(|c| c.0).unwrap_or(f64::INFINITY) < 3.0,
-            None => false,
-        };
-
-        // First the short pieces no end of which can be joined go, then the rest are joined to what is left.
-        let mut changed = true;
-        let mut round = 0;
-        while changed && round < 4 {
-            changed = false;
-            for pi in 0..self.pieces.len() {
-                let pc = self.pieces[pi];
-                if self.dropped.contains(&pc.line)
-                    || Self::is_main_line_tier(self.lines[pc.line].tier)
-                    || polyline_length(&self.lines[pc.line].pts) >= block_m
-                {
-                    continue;
-                }
-                if Self::cut_ends(pc).into_iter().any(|at_start| self.join_of(pc, at_start).is_none()) {
-                    self.dropped.insert(pc.line);
-                    changed = true;
-                }
-            }
-            round += 1;
-        }
-        for _pass in 0..3 {
-            let mut pass_changed = false;
-            for pi in 0..self.pieces.len() {
-                let pc = self.pieces[pi];
-                if self.dropped.contains(&pc.line) {
-                    continue;
-                }
-                for at_start in Self::cut_ends(pc) {
-                    let j = self.join_of(pc, at_start);
-                    if matches!(j, Some(Join::Joined)) {
-                        continue;
-                    }
-                    pass_changed = true;
-                    match j {
-                        None => {
-                            // No way on within a block: the street ends at its last junction short of the station.
-                            let tail = self.tail_to_junction(pc.line, at_start, f64::INFINITY);
-                            match tail {
-                                Some((_, rest)) if rest.len() >= 2 && polyline_length(&rest) >= 4.0 => {
-                                    self.lines[pc.line].pts = rest;
-                                }
-                                _ => {
-                                    self.dropped.insert(pc.line);
-                                }
-                            }
-                            if self.dropped.contains(&pc.line) {
-                                break;
-                            }
-                            continue;
-                        }
-                        Some(Join::Trim(trim)) => {
-                            // A tail trimmed to nothing (the junction at its far end) goes whole.
-                            if polyline_length(&trim) < 4.0 {
-                                self.dropped.insert(pc.line);
-                            } else {
-                                self.lines[pc.line].pts = trim;
-                            }
-                            if self.dropped.contains(&pc.line) {
-                                break;
-                            }
-                            continue;
-                        }
-                        Some(Join::Bypass(bp)) => {
-                            let (tier, width_m) = (self.lines[pc.line].tier, self.lines[pc.line].width_m);
-                            let id = self.lines.len();
-                            self.lines.push(raw_line(tier, bp.pts, width_m));
-                            self.links.push(id);
-                            for cr in &bp.crossings {
-                                self.net.add_crossing(self.ctx, cr.from, cr.to, tier, width_m, cr.bridge, &cr.rails);
-                            }
-                            continue;
-                        }
-                        Some(Join::Link(q)) => {
-                            let e = self.end_of(pc.line, at_start);
-                            // Run a metre into the street joined, so a short link is kept.
-                            let d = crate::math::len2(q[0] - e[0], q[1] - e[1]);
-                            let over: Pt = if d > 1e-6 { [q[0] + ((q[0] - e[0]) / d) * 1.0, q[1] + ((q[1] - e[1]) / d) * 1.0] } else { q };
-                            let (tier, width_m) = (self.lines[pc.line].tier, self.lines[pc.line].width_m);
-                            let id = self.lines.len();
-                            self.lines.push(raw_line(tier, vec![e, if d < 4.0 { over } else { q }], width_m));
-                            self.links.push(id);
-                        }
-                        Some(Join::Joined) => unreachable!(),
-                    }
-                }
-            }
-            if !pass_changed {
-                break;
-            }
-        }
-        // Trimming one street back to a junction can leave another short street ending where it was:
-        // drop any piece shorter than a block left with an end on nothing (until none goes).
-        for k in 0..self.links.len() {
-            let l = self.links[k];
-            self.pieces.push(Piece { line: l, cut_start: true, cut_end: true });
-        }
-        let mut changed = true;
-        let mut round = 0;
-        while changed && round < 4 {
-            changed = false;
-            for pi in 0..self.pieces.len() {
-                let pc = self.pieces[pi];
-                if self.dropped.contains(&pc.line) || polyline_length(&self.lines[pc.line].pts) >= block_m {
-                    continue;
-                }
-                let loose = Self::cut_ends(pc).into_iter().any(|at_start| {
-                    let e = self.end_of(pc.line, at_start);
-                    if self.at_forecourt(e, self.lines[pc.line].width_m * 0.5 + 1.5) {
-                        return false;
-                    }
-                    let c = self.nearest_on(e, pc.line, block_m, false);
-                    !(!c.is_empty() && c[0].0 < 3.0)
-                });
-                if loose {
-                    self.dropped.insert(pc.line);
-                    changed = true;
-                }
-            }
-            round += 1;
-        }
-        // The goods yard's cart roads are entered from the street: `mainTracks`.
-        self.main_tracks = station
-            .tracks
-            .iter()
-            .enumerate()
-            .filter(|(ti, t)| {
-                !self.is_freight_track(*ti)
-                    && t.role != StationTrackRole::Siding
-                    && t.role != StationTrackRole::Headshunt
-                    && t.role != StationTrackRole::GoodsLead
-            })
-            .map(|(ti, _)| ti)
-            .collect();
     }
 }
