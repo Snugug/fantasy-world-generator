@@ -11,6 +11,7 @@ pub mod register_endpoint;
 pub mod settlement_map;
 pub mod synthesize_settlement_ontologies;
 pub mod wall_topology;
+mod ward_layout;
 pub mod water_features;
 
 pub use generate_routes_and_economies::generate_routes_and_economies;

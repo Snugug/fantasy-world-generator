@@ -38,9 +38,9 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
         let mut volc_setting = volcano_candidate_setting[c];
 
         // Mid-ocean ridge bathymetry (stays cleanly underwater)
-        let d_ridge = ctx.ridge_field.dist[c] as f64;
+        let d_ridge = ctx.fields.ridge_field.dist[c] as f64;
         if is_ocean && d_ridge < 0.22 {
-            let i_ridge = ctx.ridge_field.intensity[c] as f64;
+            let i_ridge = ctx.fields.ridge_field.intensity[c] as f64;
             let thermal = f64::exp(-d_ridge / 0.09);
             let axial_notch = if d_ridge < 0.014 { -1.6 * (1.0 - d_ridge / 0.014) } else { 0.0 };
             h = f64::min(16.5, h + (5.8 * thermal + axial_notch) * (0.65 + 0.35 * i_ridge));
@@ -49,7 +49,7 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
 
         // Divergent spreading clearance ONLY on non-`continents` regimes
         if !is_cont && regime.rift_clearance > 0.02 {
-            let d_clear = ctx.rift_clear_field.dist[c] as f64;
+            let d_clear = ctx.fields.rift_clear_field.dist[c] as f64;
             let pid = ctx.args.cells.plate_id[c] as f64;
             let bank_mod = clamp(0.98 + 0.56 * ctx.noise.fbm(x * 2.8 + pid * 3.7, y * 2.8 - pid * 2.9, 3), 0.48, 1.55);
             let eff_clear = regime.rift_clearance * bank_mod;
@@ -61,18 +61,18 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
         }
 
         // Offshore subduction trench
-        let d_sub_ocean = ctx.sub_ocean_field.dist[c] as f64;
+        let d_sub_ocean = ctx.fields.sub_ocean_field.dist[c] as f64;
         if is_ocean && d_sub_ocean < 0.095 {
-            let i_sub = ctx.sub_ocean_field.intensity[c] as f64;
+            let i_sub = ctx.fields.sub_ocean_field.intensity[c] as f64;
             let trench = f64::exp(-f64::powf((d_sub_ocean - 0.026) / 0.024, 2.0));
             h -= 3.8 * trench * i_sub;
             seis = f64::max(seis, (182.0 + 70.0 * i_sub) * f64::exp(-d_sub_ocean / 0.04));
         }
 
         // Subduction zone seismicity & volcanic arc score on overriding continental plate
-        let d_sub_cont = ctx.sub_cont_field.dist[c] as f64;
+        let d_sub_cont = ctx.fields.sub_cont_field.dist[c] as f64;
         if d_sub_cont < 0.20 && !is_ocean {
-            let i_sub = f64::max(0.45, ctx.sub_cont_field.intensity[c] as f64);
+            let i_sub = f64::max(0.45, ctx.fields.sub_cont_field.intensity[c] as f64);
             seis = f64::max(seis, (175.0 + 78.0 * i_sub) * f64::exp(-d_sub_cont / 0.072));
             let arc_band = f64::exp(-f64::powf((d_sub_cont - 0.068) / 0.036, 2.0));
             let v_sub = arc_band * i_sub * (0.45 + 0.55 * ridge_n);
@@ -83,14 +83,14 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
         }
 
         // Beaded oceanic volcanic island arc
-        let d_arc = ctx.sub_arc_field.dist[c] as f64;
+        let d_arc = ctx.fields.sub_arc_field.dist[c] as f64;
         let arc_rim_ok = (!regime.sea_ringed || [u, 1.0 - u, v, 1.0 - v].iter().copied().fold(f64::INFINITY, f64::min) > 0.11)
             && match &ctx.continents_strait_block {
                 None => true,
                 Some(sb) => sb[c] == 0,
             };
         if is_ocean && d_arc < 0.11 && arc_rim_ok {
-            let i_arc = f64::max(0.40, ctx.sub_arc_field.intensity[c] as f64);
+            let i_arc = f64::max(0.40, ctx.fields.sub_arc_field.intensity[c] as f64);
             let arc_band = f64::exp(-f64::powf((d_arc - 0.040) / 0.016, 2.0));
             let submerged_ridge = 6.5 * arc_band * i_arc;
             let island_cone = smoothstep(0.62, 0.88, arc_bead * 0.68 + ridge_n * 0.36);
@@ -105,16 +105,16 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
         }
 
         // Collision belt seismicity
-        let d_coll = ctx.collision_field.dist[c] as f64;
+        let d_coll = ctx.fields.collision_field.dist[c] as f64;
         if d_coll < 0.18 && !is_ocean {
-            let i_coll = f64::max(0.45, ctx.collision_field.intensity[c] as f64);
+            let i_coll = f64::max(0.45, ctx.fields.collision_field.intensity[c] as f64);
             seis = f64::max(seis, (150.0 + 82.0 * i_coll) * f64::exp(-d_coll / 0.072));
         }
 
         // Continental rift valley
-        let d_rift = ctx.rift_field.dist[c] as f64;
+        let d_rift = ctx.fields.rift_field.dist[c] as f64;
         if d_rift < 0.095 && !is_ocean {
-            let i_rift = ctx.rift_field.intensity[c] as f64;
+            let i_rift = ctx.fields.rift_field.intensity[c] as f64;
             let valley = f64::exp(-d_rift / 0.018);
             let shoulder = f64::exp(-f64::powf((d_rift - 0.040) / 0.022, 2.0));
             h = f64::max(21.2, h - 6.5 * valley * i_rift) + 5.5 * shoulder * i_rift;
@@ -127,9 +127,9 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
         }
 
         // Transform fault scarp & linear seismic zone
-        let d_trans = ctx.transform_field.dist[c] as f64;
+        let d_trans = ctx.fields.transform_field.dist[c] as f64;
         if d_trans < 0.065 {
-            let i_trans = ctx.transform_field.intensity[c] as f64;
+            let i_trans = ctx.fields.transform_field.intensity[c] as f64;
             let scarp = f64::exp(-d_trans / 0.018);
             h += (if fbm_med > 0.0 { 3.2 } else { -2.8 }) * scarp * i_trans;
             seis = f64::max(seis, (136.0 + 68.0 * i_trans) * f64::exp(-d_trans / 0.032));
@@ -267,7 +267,7 @@ pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<
     }
     *ctx.args.tectonic_plates = out_plates;
     // 7. Extract smoothed `TectonicBoundary[]` polylines
-    *ctx.args.tectonic_boundaries = extract_tectonic_boundaries(ctx.mesh, &ctx.boundary_edge_segs);
+    *ctx.args.tectonic_boundaries = extract_tectonic_boundaries(ctx.mesh, &ctx.fields.boundary_edge_segs);
     // 8. Place well-spaced, named `Volcano[]`
     let volcanoes = select_volcanoes(
         ctx.mesh,

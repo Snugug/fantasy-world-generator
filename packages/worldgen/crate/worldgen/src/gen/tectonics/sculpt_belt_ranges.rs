@@ -145,7 +145,7 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
     // 1) Leading-edge inland subduction cordilleras
     let mut sub_belt_mask = vec![0u8; n];
     for c in 0..n {
-        let d = ctx.sub_cont_field.dist[c] as f64;
+        let d = ctx.fields.sub_cont_field.dist[c] as f64;
         if ctx.args.gen.h[c] as f64 >= 20.5 && d >= 0.038 && d <= 0.160 {
             let p = &ctx.plates[ctx.args.cells.plate_id[c] as usize - 1];
             let v_len = crate::math::len2(p.vx, p.vy);
@@ -159,7 +159,7 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
                 }
             }
             if tpl == T::Pangea
-                && (d > 0.130 || (ctx.sub_cont_field.intensity[c] as f64) < 0.52 || (ctx.collision_field.dist[c] as f64) <= 0.10)
+                && (d > 0.130 || (ctx.fields.sub_cont_field.intensity[c] as f64) < 0.52 || (ctx.fields.collision_field.dist[c] as f64) <= 0.10)
             {
                 continue;
             }
@@ -182,7 +182,7 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
     // 2) Continent-continent collision sutures (Himalayan/Alpine spines)
     let mut coll_belt_mask = vec![0u8; n];
     for c in 0..n {
-        if ctx.args.gen.h[c] as f64 >= 20.0 && ctx.collision_field.dist[c] as f64 <= 0.085 {
+        if ctx.args.gen.h[c] as f64 >= 20.0 && ctx.fields.collision_field.dist[c] as f64 <= 0.085 {
             coll_belt_mask[c] = 1;
         }
     }

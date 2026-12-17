@@ -6,6 +6,7 @@ pub mod alloc_culture_id;
 pub mod build_architectural_spheres;
 pub mod culture_by_id;
 pub mod culture_step_multiplier;
+mod extinct_precursors;
 pub mod final_subsumed;
 pub mod generate_cultures;
 pub mod generate_cultures_spread;

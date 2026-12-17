@@ -4,9 +4,8 @@ use super::base_radius_m::LandmarkItem;
 use super::core_kinds::{is_core_kind, is_outer_kind};
 use super::place_city_landmarks_args::{PlaceCityLandmarks, StreetAnchor};
 use super::street_segment_index::{scale_size_meters, LANDMARK_STREET_MARGIN_M};
-use crate::core::{InstitutionKind as K, InstitutionScale, WardLandUse};
+use crate::core::{CityLandmarkFeature, InstitutionKind as K, InstitutionScale, WardLandUse};
 use crate::gen::city::geom_helpers::{point_in_poly, Pt};
-use std::f64::consts::PI;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pass {
@@ -18,10 +17,10 @@ enum Pass {
 }
 
 /// The `besideStreet` closure's captured locals.
-struct BesideStreetLocals {
-    is_core: bool,
-    min_r: f64,
-    max_r: f64,
+pub(super) struct BesideStreetLocals {
+    pub(super) is_core: bool,
+    pub(super) min_r: f64,
+    pub(super) max_r: f64,
     preferred_hub_points: Vec<Pt>,
     avoid_ocean_air: bool,
     prefer_river_bank: bool,
@@ -39,10 +38,29 @@ impl BesideStreetLocals {
         }
         best
     }
+
+    /// The passes `besideStreet` makes, most preferred first.
+    fn passes(&self) -> Vec<Pass> {
+        let mut passes: Vec<Pass> = Vec::with_capacity(5);
+        if self.prefer_river_bank {
+            passes.push(Pass::River);
+        }
+        if !self.preferred_hub_points.is_empty() {
+            passes.push(Pass::Hub);
+        }
+        if self.prefer_assigned_ward {
+            passes.push(Pass::Ward);
+        }
+        if self.avoid_ocean_air {
+            passes.push(Pass::AnyDry);
+        }
+        passes.push(Pass::Any);
+        passes
+    }
 }
 
 /// `SMALLER[scale]`.
-fn smaller(sc: InstitutionScale) -> Option<InstitutionScale> {
+pub(super) fn smaller(sc: InstitutionScale) -> Option<InstitutionScale> {
     match sc {
         InstitutionScale::Monumental => Some(InstitutionScale::Major),
         InstitutionScale::Major => Some(InstitutionScale::Standard),
@@ -51,325 +69,215 @@ fn smaller(sc: InstitutionScale) -> Option<InstitutionScale> {
     }
 }
 
+/// The ring about the centre a landmark of `kind` may stand in: `(minR, maxR)`, core landmarks
+/// just off the plaza, outer ones far out, the rest between.
+fn landmark_ring(kind: K, radius: f64, plaza_radius_m: f64, base_radius_m: f64) -> (f64, f64) {
+    if is_core_kind(kind) {
+        let min_r = plaza_radius_m + radius + 10.0;
+        (min_r, f64::max(min_r + 80.0, base_radius_m * 0.42))
+    } else if is_outer_kind(kind) {
+        let min_r = f64::max(plaza_radius_m + 40.0, base_radius_m * 0.34);
+        (min_r, f64::max(min_r + 80.0, base_radius_m * 0.65))
+    } else {
+        let min_r = f64::max(plaza_radius_m + 20.0, base_radius_m * 0.22);
+        (min_r, f64::max(min_r + 80.0, base_radius_m * 0.56))
+    }
+}
+
+/// The centroids of the landmarks that are one of `kinds`.
+fn centroids_of(landmarks: &[CityLandmarkFeature], kinds: &[K]) -> Vec<Pt> {
+    landmarks.iter().filter(|lm| kinds.contains(&lm.kind)).map(|lm| lm.centroid).collect()
+}
+
+/// Functional support landmarks prefer street anchors tightly clustered near their parent hub:
+/// - Warehouses & customs-houses -> harbor, rail station, or market
+/// - Granaries -> mill first (dry inland grain chain), else market (never damp ocean harbor)
+/// - Bakeries -> granary first, else market (forming a dry inland Mill -> Granary -> Bakery cluster)
+/// - General stores & jewelers -> market
+fn preferred_hub_points(kind: K, landmarks: &[CityLandmarkFeature]) -> Vec<Pt> {
+    let (first, fallback): (&[K], &[K]) = match kind {
+        K::Warehouse | K::CustomsHouse => (&[K::Harbor, K::RailStation, K::Market], &[]),
+        K::Granary => (&[K::Mill], &[K::Market]),
+        K::Bakery => (&[K::Granary], &[K::Market, K::Mill]),
+        K::GeneralStore | K::Jeweler => (&[K::Market], &[]),
+        _ => (&[], &[]),
+    };
+    let points = centroids_of(landmarks, first);
+    if points.is_empty() && !fallback.is_empty() {
+        return centroids_of(landmarks, fallback);
+    }
+    points
+}
+
+/// Whether the landmark looks first inside its assigned ward (so Artisans Quarter, Temple
+/// Precinct, Collegiate Precinct, and Trades & Market Ward contain their own landmarks).
+fn prefers_assigned_ward(it: &LandmarkItem<'_>) -> bool {
+    it.ward_ring.len() >= 3
+        && it.item_ward.is_some_and(|w| {
+            matches!(
+                w.land_use,
+                WardLandUse::Artisanal
+                    | WardLandUse::Industrial
+                    | WardLandUse::Academic
+                    | WardLandUse::Sacred
+                    | WardLandUse::Commercial
+                    | WardLandUse::Maritime
+            )
+        })
+}
+
+/// One `besideStreet` pass at one size: its mode, footprint radius and scale.
+struct PassScan {
+    mode: Pass,
+    rad: f64,
+    scale: InstitutionScale,
+    enforce_ocean_margin: bool,
+}
+
 impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
     /// Part of `placeCityLandmarksParts`: the block at `isCore`, `isOuter`, `minR`, `maxR`,
     /// `preferredHubPoints`, `avoidOceanAir` and what goes with them. Returns `true` for `'return'`.
     pub fn place_city_landmarks_parts_beside_street(&mut self, it: &mut LandmarkItem<'s>) -> bool {
-        let i = it.i;
-        let ctx = self.ctx;
-        let ward_part = self.ward_part;
-        let base_radius_m = ctx.base_radius_m;
-        let center = ctx.center;
-        let primary_axis_rad = ctx.primary_axis_rad;
-        let radius = it.radius;
-        let kind = it.item.kind;
-        let is_core = is_core_kind(kind);
-        let is_outer = is_outer_kind(kind);
-        let min_r = if is_core {
-            ward_part.plaza_radius_m + radius + 10.0
-        } else if is_outer {
-            f64::max(ward_part.plaza_radius_m + 40.0, base_radius_m * 0.34)
-        } else {
-            f64::max(ward_part.plaza_radius_m + 20.0, base_radius_m * 0.22)
-        };
-        let max_r = if is_core {
-            f64::max(min_r + 80.0, base_radius_m * 0.42)
-        } else if is_outer {
-            f64::max(min_r + 80.0, base_radius_m * 0.65)
-        } else {
-            f64::max(min_r + 80.0, base_radius_m * 0.56)
-        };
-        // Functional support landmarks prefer street anchors tightly clustered near their parent hub:
-        // - Warehouses & customs-houses -> harbor, rail station, or market
-        // - Granaries -> mill first (dry inland grain chain), else market (never damp ocean harbor)
-        // - Bakeries -> granary first, else market (forming a dry inland Mill -> Granary -> Bakery cluster)
-        // - General stores & jewelers -> market
-        let mut preferred_hub_points: Vec<Pt> = Vec::new();
-        let landmarks = &self.landmarks;
-        if kind == K::Warehouse || kind == K::CustomsHouse {
-            for lm in landmarks {
-                if lm.kind == K::Harbor || lm.kind == K::RailStation || lm.kind == K::Market {
-                    preferred_hub_points.push(lm.centroid);
-                }
-            }
-        } else if kind == K::Granary {
-            for lm in landmarks {
-                if lm.kind == K::Mill {
-                    preferred_hub_points.push(lm.centroid);
-                }
-            }
-            if preferred_hub_points.is_empty() {
-                for lm in landmarks {
-                    if lm.kind == K::Market {
-                        preferred_hub_points.push(lm.centroid);
-                    }
-                }
-            }
-        } else if kind == K::Bakery {
-            for lm in landmarks {
-                if lm.kind == K::Granary {
-                    preferred_hub_points.push(lm.centroid);
-                }
-            }
-            if preferred_hub_points.is_empty() {
-                for lm in landmarks {
-                    if lm.kind == K::Market || lm.kind == K::Mill {
-                        preferred_hub_points.push(lm.centroid);
-                    }
-                }
-            }
-        } else if kind == K::GeneralStore || kind == K::Jeweler {
-            for lm in landmarks {
-                if lm.kind == K::Market {
-                    preferred_hub_points.push(lm.centroid);
-                }
-            }
-        }
-        // Dry grain- and paper-handling landmarks stay inland away from damp ocean salt air.
-        let avoid_ocean_air = kind == K::Mill || kind == K::PaperMill || kind == K::Granary || kind == K::Bakery;
-        let prefer_river_bank = (kind == K::Mill || kind == K::PaperMill) && !ctx.local_river_runs.is_empty();
-        // First try freshwater riverbanks (for watermills), then street segments closest to a parent
-        // functional hub, then inside the institution's assigned ward (so Artisans Quarter, Temple Precinct,
-        // Collegiate Precinct, and Trades & Market Ward contain their own landmarks), then city-wide streets.
-        let prefer_assigned_ward = it.ward_ring.len() >= 3
-            && it.item_ward.is_some_and(|w| {
-                matches!(
-                    w.land_use,
-                    WardLandUse::Artisanal
-                        | WardLandUse::Industrial
-                        | WardLandUse::Academic
-                        | WardLandUse::Sacred
-                        | WardLandUse::Commercial
-                        | WardLandUse::Maritime
-                )
-            });
-        let bs = BesideStreetLocals {
-            is_core,
-            min_r,
-            max_r,
-            preferred_hub_points,
-            avoid_ocean_air,
-            prefer_river_bank,
-            prefer_assigned_ward,
-        };
-        let first = self.beside_street(it, &bs, it.item.scale);
-        if let Some((p, a)) = first {
+        let bs = self.beside_street_locals(it);
+        if let Some((p, a)) = self.beside_street(it, &bs, it.item.scale) {
             it.pos = Some(p);
             it.angle = a;
         }
         if it.pos.is_none() {
-            let anchor: Pt = if bs.is_core { center } else { it.ward_center };
-            for attempt in 0..28 {
-                let attempt_f = attempt as f64;
-                let a = primary_axis_rad
-                    + ((attempt_f + (i * 5) as f64) / 28.0) * PI * 2.0
-                    + self.rng.range(-0.12, 0.12);
-                let r = bs.min_r * (if bs.is_core { 1.0 } else { 0.45 }) + (attempt_f / 28.0) * (bs.max_r - bs.min_r) * 0.75;
-                let cx = anchor[0] + f64::cos(a) * r;
-                let cy = anchor[1] + f64::sin(a) * r;
-                if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
-                    continue;
-                }
-                if ctx.is_in_water(cx, cy, radius * 0.45) {
-                    continue;
-                }
-                if !ctx.is_inside_envelope(cx, cy) {
-                    continue;
-                }
-                if attempt < 14 && !point_in_poly(cx, cy, it.ward_ring) {
-                    continue;
-                }
-                if self.occupancy.overlaps(cx, cy, radius, 6.0) {
-                    continue;
-                }
-                if self.is_blocked_spot(cx, cy, radius) {
-                    continue;
-                }
-                it.pos = Some([cx, cy]);
-                break;
-            }
+            it.pos = self.spot_about_anchor(it, &bs);
         }
-        // A landmark too large for the blocks there is built a size smaller (a Victorian institution
-        // fitted the block it was given) before it is sent further out.
-        let mut sc_opt = smaller(it.item.scale);
-        while let Some(sc) = sc_opt {
-            if it.pos.is_some() {
-                break;
-            }
-            if let Some((p, a)) = self.beside_street(it, &bs, sc) {
-                it.pos = Some(p);
-                it.angle = a;
-                it.item.scale = sc;
-                self.pending[i].scale = sc;
-            }
-            sc_opt = smaller(sc);
+        self.place_a_size_smaller(it, &bs);
+        if it.pos.is_none() {
+            it.pos = self.random_town_spot(it);
         }
         if it.pos.is_none() {
-            for _attempt in 0..20 {
-                let a = self.rng.range(0.0, PI * 2.0);
-                let r = self.rng.range(ward_part.plaza_radius_m + 18.0, base_radius_m * 0.58);
-                let cx = center[0] + f64::cos(a) * r;
-                let cy = center[1] + f64::sin(a) * r;
-                if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
-                    continue;
-                }
-                if ctx.is_in_water(cx, cy, radius * 0.4) {
-                    continue;
-                }
-                if self.occupancy.overlaps(cx, cy, radius * 0.75, 2.0) {
-                    continue;
-                }
-                if self.is_blocked_spot(cx, cy, radius * 0.8) {
-                    continue;
-                }
-                it.pos = Some([cx, cy]);
-                break;
-            }
-        }
-        if it.pos.is_none() {
-            // Last: rings out from the town's centre to its edge, any dry spot clear of the rail and of
-            // every street (a landmark never stands on a street).
-            let ring_step = f64::max(12.0, radius);
-            let mut r = ring_step;
-            'search: while r <= base_radius_m {
-                let n = f64::max(8.0, ((2.0 * PI * r) / ring_step).ceil());
-                let mut k = 0.0;
-                while k < n {
-                    let a = primary_axis_rad + (k / n) * PI * 2.0;
-                    k += 1.0;
-                    let cx = center[0] + f64::cos(a) * r;
-                    let cy = center[1] + f64::sin(a) * r;
-                    if !self.clear_of_streets(it.item.kind, it.item.scale, cx, cy, it.angle, it.lm_style, it.lm_spec) {
-                        continue;
-                    }
-                    if ctx.is_in_water(cx, cy, radius * 0.45) {
-                        continue;
-                    }
-                    if !ctx.is_inside_envelope(cx, cy) {
-                        continue;
-                    }
-                    if self.is_blocked_spot(cx, cy, radius * 0.6) {
-                        continue;
-                    }
-                    it.pos = Some([cx, cy]);
-                    break 'search;
-                }
-                r += ring_step;
-            }
+            it.pos = self.ring_spot(it);
         }
         // Nowhere in the town clear of its streets: the landmark is not drawn.
         it.pos.is_none()
     }
 
-    /// `besideStreet(scale)`.
-    fn beside_street(&mut self, it: &LandmarkItem<'s>, bs: &BesideStreetLocals, scale: InstitutionScale) -> Option<(Pt, f64)> {
-        let i = it.i;
-        let ctx = self.ctx;
+    fn beside_street_locals(&self, it: &LandmarkItem<'s>) -> BesideStreetLocals {
         let kind = it.item.kind;
+        let (min_r, max_r) = landmark_ring(kind, it.radius, self.ward_part.plaza_radius_m, self.ctx.base_radius_m);
+        BesideStreetLocals {
+            is_core: is_core_kind(kind),
+            min_r,
+            max_r,
+            preferred_hub_points: preferred_hub_points(kind, &self.landmarks),
+            // Dry grain- and paper-handling landmarks stay inland away from damp ocean salt air.
+            avoid_ocean_air: kind == K::Mill || kind == K::PaperMill || kind == K::Granary || kind == K::Bakery,
+            // First try freshwater riverbanks (for watermills), then street segments closest to a
+            // parent functional hub, then inside the institution's assigned ward, then city-wide streets.
+            prefer_river_bank: (kind == K::Mill || kind == K::PaperMill) && !self.ctx.local_river_runs.is_empty(),
+            prefer_assigned_ward: prefers_assigned_ward(it),
+        }
+    }
+
+    /// `besideStreet(scale)`.
+    pub(super) fn beside_street(&mut self, it: &LandmarkItem<'s>, bs: &BesideStreetLocals, scale: InstitutionScale) -> Option<(Pt, f64)> {
         let rad = scale_size_meters(scale, it.lm_spec.tile_anchor.footprint_scale_multiplier) * 0.72;
         let use_main = (it.item.scale == InstitutionScale::Monumental || it.item.scale == InstitutionScale::Major)
             && !self.main_street_anchors.is_empty();
         let n_pools = if use_main { 2 } else { 1 };
-        let mut passes: Vec<Pass> = Vec::with_capacity(5);
-        if bs.prefer_river_bank {
-            passes.push(Pass::River);
-        }
-        if !bs.preferred_hub_points.is_empty() {
-            passes.push(Pass::Hub);
-        }
-        if bs.prefer_assigned_ward {
-            passes.push(Pass::Ward);
-        }
-        if bs.avoid_ocean_air {
-            passes.push(Pass::AnyDry);
-        }
-        passes.push(Pass::Any);
-        for mode in passes {
-            let enforce_ocean_margin = bs.avoid_ocean_air && mode != Pass::Any;
+        for mode in bs.passes() {
+            let scan = PassScan { mode, rad, scale, enforce_ocean_margin: bs.avoid_ocean_air && mode != Pass::Any };
             for pool_idx in 0..n_pools {
-                let pool: &[StreetAnchor] =
-                    if use_main && pool_idx == 0 { &self.main_street_anchors } else { &self.street_anchors };
-                // `candidates` is the pool itself except in the river and hub passes (filtered, sorted copies).
-                let filtered: Option<Vec<StreetAnchor>> = match mode {
-                    Pass::River => {
-                        let mut c: Vec<StreetAnchor> = pool
-                            .iter()
-                            .copied()
-                            .filter(|a| self.dist_to_freshwater_river_bank(a.pos[0], a.pos[1]) <= 145.0)
-                            .collect();
-                        c.sort_by(|a, b| {
-                            self.dist_to_freshwater_river_bank(a.pos[0], a.pos[1]).total_cmp(&self.dist_to_freshwater_river_bank(b.pos[0], b.pos[1]))
-                        });
-                        Some(c)
-                    }
-                    Pass::Hub => {
-                        let mut c: Vec<StreetAnchor> =
-                            pool.iter().copied().filter(|a| bs.min_dist_to_hub(a.pos[0], a.pos[1]) <= 210.0).collect();
-                        c.sort_by(|a, b| bs.min_dist_to_hub(a.pos[0], a.pos[1]).total_cmp(&bs.min_dist_to_hub(b.pos[0], b.pos[1])));
-                        Some(c)
-                    }
-                    _ => None,
-                };
-                let n_cand = filtered.as_ref().map_or(pool.len(), |c| c.len());
-                let mut checked_anchors = 0;
-                let scan_limit = if mode == Pass::Any || mode == Pass::AnyDry { 36 } else { n_cand };
-                let try_both_sides = mode == Pass::River || mode == Pass::Hub;
-                let mut sa = 0;
-                while sa < n_cand && checked_anchors < scan_limit {
-                    let cand = match &filtered {
-                        Some(c) => c[sa],
-                        None => {
-                            let pool: &[StreetAnchor] =
-                                if use_main && pool_idx == 0 { &self.main_street_anchors } else { &self.street_anchors };
-                            pool[(sa + i * 3) % n_cand]
-                        }
-                    };
-                    let this_sa = sa;
-                    sa += 1;
-                    if (mode == Pass::Any || mode == Pass::AnyDry)
-                        && (cand.dist_from_center < bs.min_r || cand.dist_from_center > bs.max_r)
-                    {
-                        continue;
-                    }
-                    if mode == Pass::Ward && !point_in_poly(cand.pos[0], cand.pos[1], it.ward_ring) {
-                        continue;
-                    }
-                    checked_anchors += 1;
-                    let first_side = if this_sa % 2 == 0 { 1.0 } else { -1.0 };
-                    let n_sides = if try_both_sides { 2 } else { 1 };
-                    let off = f64::max(
-                        rad + 10.0,
-                        self.reach_of(kind, scale, it.lm_style, it.lm_spec) + cand.half_w + LANDMARK_STREET_MARGIN_M + 0.5,
-                    );
-                    for side_idx in 0..n_sides {
-                        let side = if side_idx == 0 { first_side } else { -first_side };
-                        let cx = cand.pos[0] - f64::sin(cand.angle_rad) * off * side;
-                        let cy = cand.pos[1] + f64::cos(cand.angle_rad) * off * side;
-                        if mode == Pass::Ward && !point_in_poly(cx, cy, it.ward_ring) {
-                            continue;
-                        }
-                        if enforce_ocean_margin && self.is_near_ocean_harbor(cx, cy, 190.0) {
-                            continue;
-                        }
-                        if !self.clear_of_streets(kind, scale, cx, cy, cand.angle_rad, it.lm_style, it.lm_spec) {
-                            continue;
-                        }
-                        if ctx.is_in_water(cx, cy, rad * 0.45) {
-                            continue;
-                        }
-                        if !ctx.is_inside_envelope(cx, cy) {
-                            continue;
-                        }
-                        if self.occupancy.overlaps(cx, cy, rad, 6.0) {
-                            continue;
-                        }
-                        if self.is_blocked_spot(cx, cy, rad) {
-                            continue;
-                        }
-                        return Some(([cx, cy], cand.angle_rad));
-                    }
+                let main = use_main && pool_idx == 0;
+                if let Some(found) = self.scan_pool(it, bs, &scan, main) {
+                    return Some(found);
                 }
             }
+        }
+        None
+    }
+
+    fn anchor_pool(&self, main: bool) -> &[StreetAnchor] {
+        if main {
+            &self.main_street_anchors
+        } else {
+            &self.street_anchors
+        }
+    }
+
+    /// `candidates` is the pool itself except in the river and hub passes (filtered, sorted copies).
+    fn pass_candidates(&self, mode: Pass, pool: &[StreetAnchor], bs: &BesideStreetLocals) -> Option<Vec<StreetAnchor>> {
+        match mode {
+            Pass::River => {
+                let bank = |a: &StreetAnchor| self.dist_to_freshwater_river_bank(a.pos[0], a.pos[1]);
+                let mut c: Vec<StreetAnchor> = pool.iter().copied().filter(|a| bank(a) <= 145.0).collect();
+                c.sort_by(|a, b| bank(a).total_cmp(&bank(b)));
+                Some(c)
+            }
+            Pass::Hub => {
+                let hub = |a: &StreetAnchor| bs.min_dist_to_hub(a.pos[0], a.pos[1]);
+                let mut c: Vec<StreetAnchor> = pool.iter().copied().filter(|a| hub(a) <= 210.0).collect();
+                c.sort_by(|a, b| hub(a).total_cmp(&hub(b)));
+                Some(c)
+            }
+            _ => None,
+        }
+    }
+
+    /// One pass over one anchor pool: the anchors in the pass's ring or ward, each tried on one
+    /// side (both sides in the river and hub passes).
+    fn scan_pool(&mut self, it: &LandmarkItem<'s>, bs: &BesideStreetLocals, scan: &PassScan, main: bool) -> Option<(Pt, f64)> {
+        let mode = scan.mode;
+        let filtered = self.pass_candidates(mode, self.anchor_pool(main), bs);
+        let n_cand = filtered.as_ref().map_or(self.anchor_pool(main).len(), |c| c.len());
+        let mut checked_anchors = 0;
+        let scan_limit = if mode == Pass::Any || mode == Pass::AnyDry { 36 } else { n_cand };
+        let mut sa = 0;
+        while sa < n_cand && checked_anchors < scan_limit {
+            let cand = match &filtered {
+                Some(c) => c[sa],
+                None => self.anchor_pool(main)[(sa + it.i * 3) % n_cand],
+            };
+            let this_sa = sa;
+            sa += 1;
+            if (mode == Pass::Any || mode == Pass::AnyDry) && (cand.dist_from_center < bs.min_r || cand.dist_from_center > bs.max_r) {
+                continue;
+            }
+            if mode == Pass::Ward && !point_in_poly(cand.pos[0], cand.pos[1], it.ward_ring) {
+                continue;
+            }
+            checked_anchors += 1;
+            if let Some(found) = self.try_anchor_sides(it, scan, cand, this_sa) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// The landmark set back from street anchor `cand` on its side(s), where clear.
+    fn try_anchor_sides(&mut self, it: &LandmarkItem<'s>, scan: &PassScan, cand: StreetAnchor, this_sa: usize) -> Option<(Pt, f64)> {
+        let (ctx, kind, scale, rad, mode) = (self.ctx, it.item.kind, scan.scale, scan.rad, scan.mode);
+        let first_side = if this_sa % 2 == 0 { 1.0 } else { -1.0 };
+        let n_sides = if mode == Pass::River || mode == Pass::Hub { 2 } else { 1 };
+        let off = f64::max(
+            rad + 10.0,
+            self.reach_of(kind, scale, it.lm_style, it.lm_spec) + cand.half_w + LANDMARK_STREET_MARGIN_M + 0.5,
+        );
+        for side_idx in 0..n_sides {
+            let side = if side_idx == 0 { first_side } else { -first_side };
+            let cx = cand.pos[0] - f64::sin(cand.angle_rad) * off * side;
+            let cy = cand.pos[1] + f64::cos(cand.angle_rad) * off * side;
+            if mode == Pass::Ward && !point_in_poly(cx, cy, it.ward_ring) {
+                continue;
+            }
+            if scan.enforce_ocean_margin && self.is_near_ocean_harbor(cx, cy, 190.0) {
+                continue;
+            }
+            if !self.clear_of_streets(kind, scale, cx, cy, cand.angle_rad, it.lm_style, it.lm_spec) {
+                continue;
+            }
+            if ctx.is_in_water(cx, cy, rad * 0.45) || !ctx.is_inside_envelope(cx, cy) {
+                continue;
+            }
+            if self.occupancy.overlaps(cx, cy, rad, 6.0) || self.is_blocked_spot(cx, cy, rad) {
+                continue;
+            }
+            return Some(([cx, cy], cand.angle_rad));
         }
         None
     }

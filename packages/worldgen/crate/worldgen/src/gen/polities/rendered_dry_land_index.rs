@@ -3,6 +3,7 @@
 //! queries from O(V_world) to O(1)-amortized across polities, roads, bridges, and rural economy.
 
 use crate::core::{RiverIslandKind, WaterbodyKind, WorldState};
+use crate::grid_buckets::GridBuckets;
 use crate::gen::hydrology::ring_spatial::{collect_covered_grid_cells_f32, GridParityRing, YStripRing};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
@@ -25,17 +26,43 @@ struct DryLandRiverPoly {
 pub struct RenderedDryLandIndex {
     stamp: [usize; 8],
     has_landmass: bool,
+    frame: GridFrame,
+    landmass: GridParityRing,
+    lakes: Vec<YStripRing>,
+    lake_cells: GridBuckets<u32>,
+    river_polys: Vec<DryLandRiverPoly>,
+    river_poly_cells: GridBuckets<u32>,
+    salt_shore_buckets: GridBuckets<ShoreEdge>,
+    cell_may_have_water: Vec<u8>,
+}
+
+/// The `COLS`×`ROWS` grid over the map's bounds.
+#[derive(Clone, Copy)]
+struct GridFrame {
     min_lon: f64,
     min_lat: f64,
     inv_dx: f64,
     inv_dy: f64,
-    landmass: GridParityRing,
-    lakes: Vec<YStripRing>,
-    lake_cells: Vec<Vec<u32>>,
-    river_polys: Vec<DryLandRiverPoly>,
-    river_poly_cells: Vec<Vec<u32>>,
-    salt_shore_buckets: Vec<Vec<ShoreEdge>>,
-    cell_may_have_water: Vec<u8>,
+}
+
+impl GridFrame {
+    /// The grid column of `lon`, clamped onto the grid.
+    #[inline]
+    fn col(&self, lon: f64) -> usize {
+        (((lon - self.min_lon) * self.inv_dx).floor() as isize).clamp(0, (COLS - 1) as isize) as usize
+    }
+
+    /// The grid row of `lat`, clamped onto the grid.
+    #[inline]
+    fn row(&self, lat: f64) -> usize {
+        (((lat - self.min_lat) * self.inv_dy).floor() as isize).clamp(0, (ROWS - 1) as isize) as usize
+    }
+
+    /// The grid cells (row by row) of the box from `lo` to `hi`.
+    fn cells_of_box(self, lo: [f64; 2], hi: [f64; 2]) -> impl Iterator<Item = usize> {
+        let (x0, x1, y0, y1) = (self.col(lo[0]), self.col(hi[0]), self.row(lo[1]), self.row(hi[1]));
+        (y0..=y1).flat_map(move |gy| (x0..=x1).map(move |gx| gy * COLS + gx))
+    }
 }
 
 static SHARED_DRY_IDX: Mutex<Option<Arc<RenderedDryLandIndex>>> = Mutex::new(None);
@@ -77,160 +104,126 @@ pub fn get_rendered_dry_land_index(state: &WorldState) -> Arc<RenderedDryLandInd
 
 fn build_index(state: &WorldState, stamp: [usize; 8]) -> RenderedDryLandIndex {
     let b = &state.meta.bounds;
-    let min_lon = b.min_lon;
-    let min_lat = b.min_lat;
-    let inv_dx = COLS as f64 / (b.max_lon - b.min_lon).max(1e-6);
-    let inv_dy = ROWS as f64 / (b.max_lat - b.min_lat).max(1e-6);
-    let has_landmass = !state.landmass_polygons.is_empty();
-
-    let landmass = GridParityRing::from_f64_rings(
-        &state.landmass_polygons,
-        min_lon,
-        min_lat,
-        inv_dx,
-        inv_dy,
-        COLS,
-        ROWS,
-    );
-
-    let max_gx = (COLS - 1) as isize;
-    let max_gy = (ROWS - 1) as isize;
-    let mut lakes = Vec::new();
-    let mut lake_cells = vec![Vec::new(); COLS * ROWS];
-    for wb in &state.waterbodies {
-        if wb.kind == WaterbodyKind::Ocean || wb.polygon_rings.is_empty() {
-            continue;
-        }
-        let ys = YStripRing::from_f64_rings(&wb.polygon_rings);
-        if ys.is_empty() {
-            continue;
-        }
-        let idx = lakes.len() as u32;
-        let x0 = (((ys.bb[0] - min_lon) * inv_dx).floor() as isize).clamp(0, max_gx) as usize;
-        let x1 = (((ys.bb[2] - min_lon) * inv_dx).floor() as isize).clamp(0, max_gx) as usize;
-        let y0 = (((ys.bb[1] - min_lat) * inv_dy).floor() as isize).clamp(0, max_gy) as usize;
-        let y1 = (((ys.bb[3] - min_lat) * inv_dy).floor() as isize).clamp(0, max_gy) as usize;
-        for gy in y0..=y1 {
-            let row = gy * COLS;
-            for gx in x0..=x1 {
-                lake_cells[row + gx].push(idx);
-            }
-        }
-        lakes.push(ys);
-    }
-
-    let mut river_polys = Vec::new();
-    let mut river_poly_cells = vec![Vec::new(); COLS * ROWS];
-    let mut covered_scratch = Vec::with_capacity(64);
-    for river in &state.rivers {
-        let Some(ref polys) = river.water_polygons else { continue };
-        for poly in polys {
-            if poly.outer_ring.len() < 6 {
-                continue;
-            }
-            let outer = YStripRing::from_f32_flat(&poly.outer_ring[..]);
-            if outer.is_empty() {
-                continue;
-            }
-            let mut habitable_islands = Vec::new();
-            for (idx, isl) in poly.islands.iter().enumerate() {
-                let is_bar = poly
-                    .island_kinds
-                    .get(idx)
-                    .is_some_and(|k| *k == RiverIslandKind::GravelBar);
-                if !is_bar && isl.len() >= 6 {
-                    let iys = YStripRing::from_f32_flat(&isl[..]);
-                    if !iys.is_empty() {
-                        habitable_islands.push(iys);
-                    }
-                }
-            }
-            let pi = river_polys.len() as u32;
-            collect_covered_grid_cells_f32(
-                &poly.outer_ring[..],
-                &outer,
-                min_lon,
-                min_lat,
-                inv_dx,
-                inv_dy,
-                COLS,
-                ROWS,
-                &mut covered_scratch,
-            );
-            for &ci in &covered_scratch {
-                river_poly_cells[ci].push(pi);
-            }
-            river_polys.push(DryLandRiverPoly { outer, habitable_islands });
-        }
-    }
-
-    let mut salt_shore_buckets = vec![Vec::new(); COLS * ROWS];
-    let mut insert_ring_edges = |ring: &[[f64; 2]], is_ocean: bool| {
-        let n = ring.len();
-        if n < 3 {
-            return;
-        }
-        for i in 0..n {
-            let a = ring[i];
-            let b = ring[(i + 1) % n];
-            let x0 = (((a[0].min(b[0]) - min_lon) * inv_dx).floor() as isize).clamp(0, max_gx) as usize;
-            let x1 = (((a[0].max(b[0]) - min_lon) * inv_dx).floor() as isize).clamp(0, max_gx) as usize;
-            let y0 = (((a[1].min(b[1]) - min_lat) * inv_dy).floor() as isize).clamp(0, max_gy) as usize;
-            let y1 = (((a[1].max(b[1]) - min_lat) * inv_dy).floor() as isize).clamp(0, max_gy) as usize;
-            let e = ShoreEdge { a, b, is_ocean };
-            for gy in y0..=y1 {
-                let row = gy * COLS;
-                for gx in x0..=x1 {
-                    salt_shore_buckets[row + gx].push(e);
-                }
-            }
-        }
+    let frame = GridFrame {
+        min_lon: b.min_lon,
+        min_lat: b.min_lat,
+        inv_dx: COLS as f64 / (b.max_lon - b.min_lon).max(1e-6),
+        inv_dy: ROWS as f64 / (b.max_lat - b.min_lat).max(1e-6),
     };
-    for ring in &state.landmass_polygons {
-        insert_ring_edges(ring, true);
-    }
-    for wb in &state.waterbodies {
-        if wb.kind == WaterbodyKind::SaltwaterLake {
-            for ring in &wb.polygon_rings {
-                insert_ring_edges(ring, false);
-            }
-        }
-    }
-
-    let mut cell_may_have_water = vec![0u8; COLS * ROWS];
-    if has_landmass {
-        let dx = 1.0 / inv_dx;
-        let dy = 1.0 / inv_dy;
-        for gy in 0..ROWS {
-            let cy = min_lat + (gy as f64 + 0.5) * dy;
-            let row = gy * COLS;
-            for gx in 0..COLS {
-                let ci = row + gx;
-                if !salt_shore_buckets[ci].is_empty()
-                    || !lake_cells[ci].is_empty()
-                    || !river_poly_cells[ci].is_empty()
-                    || !landmass.contains([min_lon + (gx as f64 + 0.5) * dx, cy])
-                {
-                    cell_may_have_water[ci] = 1;
-                }
-            }
-        }
-    }
-
-    RenderedDryLandIndex {
+    let has_landmass = !state.landmass_polygons.is_empty();
+    let landmass =
+        GridParityRing::from_f64_rings(&state.landmass_polygons, frame.min_lon, frame.min_lat, frame.inv_dx, frame.inv_dy, COLS, ROWS);
+    let (lakes, lake_cells) = index_lakes(state, frame);
+    let (river_polys, river_poly_cells) = index_river_polys(state, frame);
+    let salt_shore_buckets = index_salt_shore_edges(state, frame);
+    let mut index = RenderedDryLandIndex {
         stamp,
         has_landmass,
-        min_lon,
-        min_lat,
-        inv_dx,
-        inv_dy,
+        frame,
         landmass,
         lakes,
         lake_cells,
         river_polys,
         river_poly_cells,
         salt_shore_buckets,
-        cell_may_have_water,
+        cell_may_have_water: vec![0u8; COLS * ROWS],
+    };
+    if has_landmass {
+        index.mark_cells_that_may_have_water();
+    }
+    index
+}
+
+/// Every lake's outline, and the grid cells its bounding box covers.
+fn index_lakes(state: &WorldState, frame: GridFrame) -> (Vec<YStripRing>, GridBuckets<u32>) {
+    let lakes: Vec<YStripRing> = state
+        .waterbodies
+        .iter()
+        .filter(|wb| wb.kind != WaterbodyKind::Ocean && !wb.polygon_rings.is_empty())
+        .map(|wb| YStripRing::from_f64_rings(&wb.polygon_rings))
+        .filter(|ys| !ys.is_empty())
+        .collect();
+    let lake_cells = GridBuckets::build(COLS * ROWS, || {
+        lakes.iter().enumerate().flat_map(move |(idx, ys)| {
+            frame.cells_of_box([ys.bb[0], ys.bb[1]], [ys.bb[2], ys.bb[3]]).map(move |ci| (ci, idx as u32))
+        })
+    });
+    (lakes, lake_cells)
+}
+
+/// Every river water polygon (with its habitable islands), and the grid cells it covers.
+fn index_river_polys(state: &WorldState, frame: GridFrame) -> (Vec<DryLandRiverPoly>, GridBuckets<u32>) {
+    let mut river_polys = Vec::new();
+    let mut covered_pairs: Vec<(u32, u32)> = Vec::new();
+    let mut covered_scratch = Vec::with_capacity(64);
+    let water_polys = state.rivers.iter().filter_map(|r| r.water_polygons.as_ref()).flatten();
+    for poly in water_polys.filter(|p| p.outer_ring.len() >= 6) {
+        let outer = YStripRing::from_f32_flat(&poly.outer_ring[..]);
+        if outer.is_empty() {
+            continue;
+        }
+        let habitable_islands = poly
+            .islands
+            .iter()
+            .enumerate()
+            .filter(|&(idx, isl)| !poly.island_kinds.get(idx).is_some_and(|k| *k == RiverIslandKind::GravelBar) && isl.len() >= 6)
+            .map(|(_, isl)| YStripRing::from_f32_flat(&isl[..]))
+            .filter(|iys| !iys.is_empty())
+            .collect();
+        let pi = river_polys.len() as u32;
+        let GridFrame { min_lon, min_lat, inv_dx, inv_dy } = frame;
+        collect_covered_grid_cells_f32(&poly.outer_ring[..], &outer, min_lon, min_lat, inv_dx, inv_dy, COLS, ROWS, &mut covered_scratch);
+        covered_pairs.extend(covered_scratch.iter().map(|&ci| (ci as u32, pi)));
+        river_polys.push(DryLandRiverPoly { outer, habitable_islands });
+    }
+    let cells = GridBuckets::build(COLS * ROWS, || covered_pairs.iter().map(|&(ci, pi)| (ci as usize, pi)));
+    (river_polys, cells)
+}
+
+/// The edges of the landmass outlines (ocean shore) and saltwater lake outlines, by every grid
+/// cell their bounding boxes cover.
+fn index_salt_shore_edges(state: &WorldState, frame: GridFrame) -> GridBuckets<ShoreEdge> {
+    let salt_lakes = state.waterbodies.iter().filter(|wb| wb.kind == WaterbodyKind::SaltwaterLake);
+    let rings: Vec<(&[[f64; 2]], bool)> = state
+        .landmass_polygons
+        .iter()
+        .map(|r| (r.as_slice(), true))
+        .chain(salt_lakes.flat_map(|wb| wb.polygon_rings.iter().map(|r| (r.as_slice(), false))))
+        .filter(|(ring, _)| ring.len() >= 3)
+        .collect();
+    GridBuckets::build(COLS * ROWS, || {
+        rings.iter().flat_map(move |&(ring, is_ocean)| {
+            let n = ring.len();
+            (0..n).flat_map(move |i| {
+                let (a, b) = (ring[i], ring[(i + 1) % n]);
+                let e = ShoreEdge { a, b, is_ocean };
+                let (lo, hi) = ([a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])]);
+                frame.cells_of_box(lo, hi).map(move |ci| (ci, e))
+            })
+        })
+    })
+}
+
+impl RenderedDryLandIndex {
+    /// Marks every grid cell holding shore, lake or river water, or whose center is off the land.
+    fn mark_cells_that_may_have_water(&mut self) {
+        let f = self.frame;
+        let dx = 1.0 / f.inv_dx;
+        let dy = 1.0 / f.inv_dy;
+        for gy in 0..ROWS {
+            let cy = f.min_lat + (gy as f64 + 0.5) * dy;
+            let row = gy * COLS;
+            for gx in 0..COLS {
+                let ci = row + gx;
+                if !self.salt_shore_buckets.of(ci).is_empty()
+                    || !self.lake_cells.of(ci).is_empty()
+                    || !self.river_poly_cells.of(ci).is_empty()
+                    || !self.landmass.contains([f.min_lon + (gx as f64 + 0.5) * dx, cy])
+                {
+                    self.cell_may_have_water[ci] = 1;
+                }
+            }
+        }
     }
 }
 
@@ -240,9 +233,7 @@ impl RenderedDryLandIndex {
         if !self.has_landmass {
             return true;
         }
-        let gx = (((lon - self.min_lon) * self.inv_dx).floor() as isize).clamp(0, (COLS - 1) as isize) as usize;
-        let gy = (((lat - self.min_lat) * self.inv_dy).floor() as isize).clamp(0, (ROWS - 1) as isize) as usize;
-        let ci = gy * COLS + gx;
+        let ci = self.frame.row(lat) * COLS + self.frame.col(lon);
         if self.cell_may_have_water[ci] == 0 {
             return true;
         }
@@ -250,12 +241,12 @@ impl RenderedDryLandIndex {
             return false;
         }
 
-        for &li in &self.lake_cells[ci] {
+        for &li in self.lake_cells.of(ci) {
             if self.lakes[li as usize].contains(lon, lat) {
                 return false;
             }
         }
-        for &pi in &self.river_poly_cells[ci] {
+        for &pi in self.river_poly_cells.of(ci) {
             let rp = &self.river_polys[pi as usize];
             if rp.outer.contains(lon, lat) {
                 let on_habitable = rp.habitable_islands.iter().any(|isl| isl.contains(lon, lat));
@@ -274,16 +265,14 @@ impl RenderedDryLandIndex {
         if !self.has_landmass {
             return true;
         }
-        let gx = (((lon - self.min_lon) * self.inv_dx).floor() as isize).clamp(0, (COLS - 1) as isize) as usize;
-        let gy = (((lat - self.min_lat) * self.inv_dy).floor() as isize).clamp(0, (ROWS - 1) as isize) as usize;
-        let ci = gy * COLS + gx;
+        let ci = self.frame.row(lat) * COLS + self.frame.col(lon);
         if self.cell_may_have_water[ci] == 0 {
             return true;
         }
         if !self.landmass.contains([lon, lat]) {
             return false;
         }
-        !self.lake_cells[ci].iter().any(|&li| self.lakes[li as usize].contains(lon, lat))
+        !self.lake_cells.of(ci).iter().any(|&li| self.lakes[li as usize].contains(lon, lat))
     }
 
     /// Fast O(1)-grid early-exit check: returns `false` only when every grid cell touched by the
@@ -294,21 +283,8 @@ impl RenderedDryLandIndex {
         if !self.has_landmass {
             return false;
         }
-        let max_gx = (COLS - 1) as isize;
-        let max_gy = (ROWS - 1) as isize;
-        let x0 = (((a[0].min(b[0]) - self.min_lon) * self.inv_dx).floor() as isize).clamp(0, max_gx) as usize;
-        let x1 = (((a[0].max(b[0]) - self.min_lon) * self.inv_dx).floor() as isize).clamp(0, max_gx) as usize;
-        let y0 = (((a[1].min(b[1]) - self.min_lat) * self.inv_dy).floor() as isize).clamp(0, max_gy) as usize;
-        let y1 = (((a[1].max(b[1]) - self.min_lat) * self.inv_dy).floor() as isize).clamp(0, max_gy) as usize;
-        for gy in y0..=y1 {
-            let row = gy * COLS;
-            for gx in x0..=x1 {
-                if self.cell_may_have_water[row + gx] != 0 {
-                    return true;
-                }
-            }
-        }
-        false
+        let (lo, hi) = ([a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])]);
+        self.frame.cells_of_box(lo, hi).any(|ci| self.cell_may_have_water[ci] != 0)
     }
 
     /// Visits all ocean & saltwater-lake shoreline edges whose grid cells overlap
@@ -321,18 +297,9 @@ impl RenderedDryLandIndex {
         pad_lat: f64,
         mut f: impl FnMut(ShoreEdge),
     ) {
-        let max_gx = (COLS - 1) as isize;
-        let max_gy = (ROWS - 1) as isize;
-        let x0 = (((lon - pad_lon - self.min_lon) * self.inv_dx).floor() as isize).clamp(0, max_gx) as usize;
-        let x1 = (((lon + pad_lon - self.min_lon) * self.inv_dx).floor() as isize).clamp(0, max_gx) as usize;
-        let y0 = (((lat - pad_lat - self.min_lat) * self.inv_dy).floor() as isize).clamp(0, max_gy) as usize;
-        let y1 = (((lat + pad_lat - self.min_lat) * self.inv_dy).floor() as isize).clamp(0, max_gy) as usize;
-        for gy in y0..=y1 {
-            let row = gy * COLS;
-            for gx in x0..=x1 {
-                for &edge in &self.salt_shore_buckets[row + gx] {
-                    f(edge);
-                }
+        for ci in self.frame.cells_of_box([lon - pad_lon, lat - pad_lat], [lon + pad_lon, lat + pad_lat]) {
+            for &edge in self.salt_shore_buckets.of(ci) {
+                f(edge);
             }
         }
     }

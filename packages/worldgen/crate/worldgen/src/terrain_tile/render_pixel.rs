@@ -6,22 +6,64 @@ use super::escarpment::apply_waterfall_escarpment_elevation;
 use super::render::{TileFrame, ABYSS};
 use super::tri::LoadedTri;
 use crate::core::terrain_surface::compute_cell_elevation_gradients::surface_elevation_in_triangle;
+use crate::core::terrain_surface::ground_candidate_ids::IdBuildScratch;
 use crate::core::terrain_surface::ground_candidates_of::{
-    filter_ground_candidates_for_box, ground_candidates_of_with_elev, smooth_ground_elevation_with_candidates, GroundCandidates,
+    filter_ground_candidates_for_box, smooth_ground_elevation_from_ids, smooth_ground_elevation_with_candidates, GroundCand,
+    GroundCandidates, GroundInputs,
 };
 use crate::core::terrain_surface::volcanic_relief::evaluate_volcanic_relief_specs_at_lon_lat;
 use rustc_hash::FxHashMap;
-use std::borrow::Cow;
 
-/// The ground candidates of the last real cell a band sampled, and (z ≥ 6) those of every cell it met,
-/// filtered to the tile.
+/// The ground candidates of the last real cell a band sampled: at z ≥ 6 those of every cell it met,
+/// filtered to the tile; below that, the cell's ids in the cache's id table. A band reuses its
+/// buffers, so sampling allocates nothing per pixel.
 struct NearCandidates {
     cell: usize,
     lon: f64,
     lat: f64,
     elev: f64,
-    owned: Option<GroundCandidates>,
+    /// At z ≥ 6, the candidates of `cell` filtered to the tile.
+    current: GroundCandidates,
+    scratch: IdBuildScratch,
     by_cell: FxHashMap<usize, GroundCandidates>,
+}
+
+impl NearCandidates {
+    fn new() -> Self {
+        let current = GroundCandidates { entries: Vec::new(), land_mode: 0 };
+        Self { cell: usize::MAX, lon: 0.0, lat: 0.0, elev: 0.0, current, scratch: IdBuildScratch::default(), by_cell: FxHashMap::default() }
+    }
+
+    /// Moves on to real cell `near`: its site, its height and (z ≥ 6) its candidates.
+    fn load(&mut self, f: &TileFrame<'_>, near: usize) {
+        let (c, state) = (f.cache, f.state);
+        self.cell = near;
+        self.lon = state.mesh.cell_lon[near] as f64;
+        self.lat = state.mesh.cell_lat[near] as f64;
+        self.elev = c.base_elev[near] as f64;
+        if !f.use_filtered {
+            return;
+        }
+        if !self.by_cell.contains_key(&near) {
+            let inputs = ground_inputs(f);
+            let (ids, land_mode) = c.cand_ids.of(inputs, near, &mut self.scratch);
+            let entries: Vec<GroundCand> = ids.iter().map(|&id| inputs.candidate(self.lon, self.lat, id)).collect();
+            let full = GroundCandidates { entries, land_mode };
+            let [min_lon, max_lon, min_lat, max_lat] = f.query;
+            let filtered = filter_ground_candidates_for_box(&full, min_lon, max_lon, min_lat, max_lat).into_owned();
+            self.by_cell.insert(near, filtered);
+        }
+        let kept = &self.by_cell[&near];
+        self.current.entries.clear();
+        self.current.entries.extend_from_slice(&kept.entries);
+        self.current.land_mode = kept.land_mode;
+    }
+}
+
+/// The tile cache's ground: volcano-raised cell heights and their gradients and reach.
+#[inline]
+fn ground_inputs<'a>(f: &TileFrame<'a>) -> GroundInputs<'a> {
+    GroundInputs { state: f.state, field: &f.cache.ground, elev: &f.cache.base_elev }
 }
 
 /// One band's walk: the triangle and cell it is at, and where its current row started.
@@ -39,7 +81,7 @@ impl BandWalk {
         if f.tri_count > 0 && init_tri >= 0 && init_tri < f.tri_count {
             tri.load(f.cache, init_tri);
         }
-        let cand = NearCandidates { cell: usize::MAX, lon: 0.0, lat: 0.0, elev: 0.0, owned: None, by_cell: FxHashMap::default() };
+        let cand = NearCandidates::new();
         Self { row_start_tri: tri.idx, tri, last_cell: init_cell, row_start_cell: init_cell, cand }
     }
 
@@ -222,31 +264,17 @@ fn nearest_real_cell(f: &TileFrame<'_>, w: &mut BandWalk, q_lon: f64, q_lat: f64
 /// volcanic relief.
 #[inline]
 fn ground_elevation(f: &TileFrame<'_>, cand: &mut NearCandidates, near: usize, q_lon: f64, q_lat: f64) -> f64 {
-    let (c, state) = (f.cache, f.state);
     if near != cand.cell {
-        cand.cell = near;
-        cand.lon = state.mesh.cell_lon[near] as f64;
-        cand.lat = state.mesh.cell_lat[near] as f64;
-        cand.elev = c.base_elev[near] as f64;
-        cand.owned = if f.use_filtered {
-            let [min_lon, max_lon, min_lat, max_lat] = f.query;
-            let entry = cand.by_cell.entry(near).or_insert_with(|| {
-                let full = ground_candidates_of_with_elev(state, &c.ground, near as u32, &c.cand_table, &c.base_elev);
-                match filter_ground_candidates_for_box(full, min_lon, max_lon, min_lat, max_lat) {
-                    Cow::Borrowed(b) => b.clone(),
-                    Cow::Owned(o) => o,
-                }
-            });
-            Some(entry.clone())
-        } else {
-            None
-        };
+        cand.load(f, near);
     }
-    let cands: &GroundCandidates = match &cand.owned {
-        Some(o) => o,
-        None => ground_candidates_of_with_elev(state, &c.ground, near as u32, &c.cand_table, &c.base_elev),
+    let c = f.cache;
+    let mut elev = if f.use_filtered {
+        smooth_ground_elevation_with_candidates(&cand.current, cand.lon, cand.lat, cand.elev, q_lon, q_lat)
+    } else {
+        let inputs = ground_inputs(f);
+        let (ids, land_mode) = c.cand_ids.of(inputs, near, &mut cand.scratch);
+        smooth_ground_elevation_from_ids(inputs, ids, land_mode, near, q_lon, q_lat)
     };
-    let mut elev = smooth_ground_elevation_with_candidates(cands, cand.lon, cand.lat, cand.elev, q_lon, q_lat);
     if !f.volcano_specs.is_empty() {
         elev += evaluate_volcanic_relief_specs_at_lon_lat(&c.volcano_relief, &f.volcano_specs, q_lon, q_lat);
     }
