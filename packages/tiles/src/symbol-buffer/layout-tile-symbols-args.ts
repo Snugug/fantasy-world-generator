@@ -9,4 +9,6 @@ export interface LayoutTileSymbolsArgs {
   atlas: SdfGlyphAtlas;
   tileZoom: number;
   sharedCollisionTree?: RBush<BBoxItem>;
+  /** Markers (capital stars) that realm titles move off rather than print over. */
+  avoid?: RBush<BBoxItem>;
 }

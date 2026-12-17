@@ -2,7 +2,7 @@
 import { compileCityAdjustedMacroLines, compileCityTileLayers, type MacroTransitSource } from '../city-tile.js';
 import { extrudeVtLines, type LineGpuBuffers } from '../line-buffer.js';
 import { type PolygonGpuBuffers, triangulateVtPolygons, type VtLikeFeature } from '../polygon-buffer.js';
-import { layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
+import { capitalMarkerBoxes, layoutTileSymbols, type SymbolGpuBuffers } from '../symbol-buffer.js';
 import { compileTilePointSymbolLayers } from './rebuild-monotonic-point-indexes.js';
 import {
   type CompiledTilePayload,
@@ -107,10 +107,14 @@ function addLines(self: TilePipeline, coord: TileCoord, bundle: TileBundleBuffer
   if (self.cellsVtIndex) put(parts, 'lines', 'cells', extrudeVtLines(vtFeatures(self.cellsVtIndex, coord)));
 }
 
-/** Country titles float in their own collision tree; point icons and names share one in visual priority order. */
+/**
+ * Country titles float in their own collision tree, moved off any capital star they would cover;
+ * point icons and names share one in visual priority order.
+ */
 function addSymbolsAndCity(self: TilePipeline, coord: TileCoord, parts: TileParts): void {
   const countryFeatures = self.getSourceFeatures(null, 'country-labels', coord);
-  put(parts, 'symbols', 'country-labels', layoutTileSymbols(countryFeatures, self.glyphAtlas, coord.z));
+  const capitals = capitalMarkerBoxes(self.getSourceFeatures(null, 'city-labels', coord), coord.z);
+  put(parts, 'symbols', 'country-labels', layoutTileSymbols(countryFeatures, self.glyphAtlas, coord.z, undefined, capitals));
   for (const [name, buf] of Object.entries(compileTilePointSymbolLayers(self, coord))) put(parts, 'symbols', name, buf);
   const city = compileCityTileLayers(
     self.state,

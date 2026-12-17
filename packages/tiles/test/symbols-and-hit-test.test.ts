@@ -14,6 +14,7 @@ import { generateWorld, recomputeWorldClimate, rescaleWorldState } from '@fantas
 import {
   buildNaturalLandmarksGeoJsonSource,
   buildSdfGlyphAtlas,
+  capitalMarkerBoxes,
   createSymbolCollisionTree,
   groupRingsIntoPolygons,
   layoutPointSymbolLayers,
@@ -119,6 +120,23 @@ describe('label layout in a tile', () => {
     it.each([4, 8, 12])('at zoom %i the country title and every settlement of every rank are drawn', (zoom) => {
       expect(quadCount(layoutTileSymbols(features, atlas, zoom))).toBe(everything);
     });
+  });
+});
+
+describe('country titles and capital stars', () => {
+  // Guards against a country title printed across a capital's star, hiding it.
+  it.each([3, 6, 10])('at zoom %i a country title anchored on a capital moves clear of its star', (zoom) => {
+    const atlas = buildSdfGlyphAtlas('TIRILMARAGNE ');
+    const title = { id: 10, type: 1 as const, tags: { name: 'TIRILMARAGNE', category: 5, priority: 100, minZoom: 0 }, geometry: [[2048, 2048]] as Array<[number, number]> };
+    const capital = { id: 1, type: 1 as const, tags: { name: 'Tirilmar', category: 4, priority: 40, minZoom: 0 }, geometry: [[2060, 2052]] as Array<[number, number]> };
+    const stars = capitalMarkerBoxes([capital], zoom);
+    const symbols = layoutTileSymbols([title], atlas, zoom, undefined, stars);
+    expect(quadCount(symbols)).toBe('TIRILMARAGNE'.length);
+    // Each letter quad's box in tile units (offsets are px; 8 tile units per px at the tile's zoom).
+    const [star] = stars.all();
+    const ys = column(symbols, 3).map((oy) => 2048 + oy * 8);
+    const overlapsStar = Math.min(...ys) < star!.maxY && Math.max(...ys) > star!.minY;
+    expect(overlapsStar).toBe(false);
   });
 });
 
