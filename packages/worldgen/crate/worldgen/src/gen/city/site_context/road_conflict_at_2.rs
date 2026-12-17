@@ -3,6 +3,8 @@
 use super::build_city_site_context_args::SiteBuild;
 use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
 use super::road_conflict_at::SitingRoadSeg;
+use super::rail_approach_reach::approaches_reachable;
+use super::rail_approach_solver::{rail_deflect_radius, ApproachSite};
 use super::road_conflict_search::SiteSearch;
 use crate::gen::city::geom_helpers::Pt;
 pub(crate) use super::road_conflict_helpers::box_of;
@@ -33,7 +35,32 @@ impl RoadConflictAtState<'_, '_> {
         if lay.building.is_none() || self.plaza_hit(lay, 0.0, 0.0) {
             return false;
         }
-        !self.wet_footprint(&self.not_bridged(lay)) && self.throat_leads_dry(lay) && self.approaches_turn_clear(lay)
+        !self.wet_footprint(&self.not_bridged(lay))
+            && self.throat_leads_dry(lay)
+            && self.approaches_turn_clear(lay)
+            && (!self.need_reachable_approaches || self.approaches_reachable(lay))
+    }
+
+    /// Whether every line into a station laid out as `lay` has a way round on to it clear of what
+    /// its approach must keep off (`approaches_reachable`).
+    fn approaches_reachable(&self, lay: &StationLayout) -> bool {
+        let site = ApproachSite { lay, hub: lay.hub, deflect_r: rail_deflect_radius(self.b.base_radius_m, lay.hub) };
+        approaches_reachable(self.b, site)
+    }
+
+    /// The station sited clear of roads and water from its first layout. If some line into it has
+    /// no way round on to it there, the nearest site where every line has, if any.
+    pub(crate) fn site_station(&mut self, first: StationLayout) -> StationLayout {
+        let found = self.city_site_context_road_conflict_at_road_conflict_at(&first);
+        let lay = self.city_site_context_road_conflict_at_part3(first.clone(), found);
+        if self.approaches_reachable(&lay) {
+            return lay;
+        }
+        self.need_reachable_approaches = true;
+        match self.city_site_context_road_conflict_at_road_conflict_at(&first) {
+            Some(found) => self.city_site_context_road_conflict_at_part3(first, Some(found)),
+            None => lay,
+        }
     }
 
     /// `roadConflictAt(lay, ox, oy, includeTrails)`: a siting road, shifted by `-(ox, oy)`, runs

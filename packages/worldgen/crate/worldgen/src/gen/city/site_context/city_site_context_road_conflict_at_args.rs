@@ -31,4 +31,6 @@ pub(crate) struct RoadConflictAtState<'s, 'a> {
     pub rux2: f64,
     pub ruy2: f64,
     pub offsets: Vec<[f64; 3]>,
+    /// A site is clear only if every line into it has a way round on to it (`approaches_reachable`).
+    pub need_reachable_approaches: bool,
 }

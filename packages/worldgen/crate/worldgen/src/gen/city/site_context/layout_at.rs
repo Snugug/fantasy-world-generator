@@ -40,6 +40,7 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
             rux2: 0.0,
             ruy2: 0.0,
             offsets: Vec::new(),
+            need_reachable_approaches: false,
         }
     }
 

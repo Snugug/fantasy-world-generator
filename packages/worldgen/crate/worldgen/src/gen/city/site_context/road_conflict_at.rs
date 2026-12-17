@@ -2,6 +2,7 @@
 
 use super::build_city_site_context_args::SiteBuild;
 use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
+use super::rail_approach_solver::rail_deflect_radius;
 use crate::gen::city::geom_helpers::Pt;
 
 // Existing regional road corridors (city radial spokes from center to each external gate, regional
@@ -36,15 +37,13 @@ impl SiteBuild<'_> {
         let (lay, hub0) = {
             let mut st = RoadConflictAtState::city_site_context_road_conflict_at_layout_at(self);
             let first = if unclear { st.layout_at(st.hub0, false) } else { first0 };
-            let found = st.city_site_context_road_conflict_at_road_conflict_at(&first);
-            (st.city_site_context_road_conflict_at_part3(first, found), st.hub0)
+            (st.site_station(first), st.hub0)
         };
         let mut lay = lay;
         lay.moved_m = Some(crate::math::len2(lay.hub[0] - hub0[0], lay.hub[1] - hub0[1]));
         let hub = lay.hub;
         self.rail_hub_meters = Some(hub);
-        self.rail_deflect_radius_m =
-            f64::min(9_200.0, f64::max(self.base_radius_m * 1.25, crate::math::len2(hub[0], hub[1]) * 2.45));
+        self.rail_deflect_radius_m = rail_deflect_radius(self.base_radius_m, hub);
         self.used_hub_positions.push(hub);
         self.station_layout = Some(lay);
     }
