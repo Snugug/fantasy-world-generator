@@ -1,7 +1,8 @@
-//! World-grid-aware, aperiodic, tangent-splitting Nile / Mississippi delta distributary tracing.
-//! Splits strictly tangent (`0°` initial divergence) with cubic shoulder peels, broad aperiodic
-//! multi-octave 2D spatial fBm + Ornstein-Uhlenbeck curvature integration (zero periodic sine
-//! waves, zero straight CAD rays!), and smooth coastline-normal steering (`incidence >= 40°`).
+//! World-grid-aware, aperiodic Nile / Mississippi delta distributary tracing. Each arm leaves its
+//! fork along the heading `delta_fork` gives it, then turns toward its target with a cubic shoulder
+//! peel, broad aperiodic multi-octave 2D spatial fBm + Ornstein-Uhlenbeck curvature integration
+//! (zero periodic sine waves, zero straight CAD rays!), and smooth coastline-normal steering
+//! (`incidence >= 40°`).
 
 use super::delta_clearance::{violates_arm_clearance, ExistingDeltaArm};
 use super::delta_fan::angle_diff;
@@ -10,7 +11,7 @@ use super::river_grid::RiverSpatialGrid;
 use super::terrain_surface::HydroSurface;
 use crate::gen::spline::Point2D;
 
-/// Traces a single organically curving delta distributary starting strictly tangent to
+/// Traces a single organically curving delta distributary leaving its fork along
 /// `start_heading`, avoiding both sibling delta arms and ALL other rivers in `world_grid`.
 #[allow(clippy::too_many_arguments)]
 pub fn trace_sinuous_distributary(

@@ -1,5 +1,6 @@
 //! Port of packages/generator/src/hydrology/cell-runoff.ts.
 
+use super::drain_order::{catchment_top_elevation, drain_order, DrainItem};
 use super::extract_lake_contours::extract_lake_contours;
 use super::major_basins::HydrologyMajorBasins;
 use super::sanitize_river_polyline::is_dry_land_at_float32;
@@ -9,22 +10,6 @@ use crate::gen::terrain_ground::TerrainGround;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 
 use rustc_hash::FxHashMap;
-
-/// `DrainItem`: a dry-land cell or a lake (by index into `lakeRecords`), with its sort key.
-#[derive(Clone, Copy, Debug)]
-pub enum DrainItem {
-    Cell { id: usize, key: f64 },
-    Lake { lake: usize, key: f64 },
-}
-
-impl DrainItem {
-    #[inline]
-    fn key(&self) -> f64 {
-        match *self {
-            DrainItem::Cell { key, .. } | DrainItem::Lake { key, .. } => key,
-        }
-    }
-}
 
 pub struct HydrologyCellRunoff {
     pub downhill: Vec<i32>,
@@ -36,6 +21,8 @@ pub struct HydrologyCellRunoff {
     pub sources: Vec<usize>,
     /// Authoritative river ID owning each dry cell (`0` = unowned), committed ONLY after acceptance.
     pub cell_owner_river_id: Vec<u32>,
+    /// The highest ground draining to each dry cell (m), before delta progradation.
+    pub catchment_top: Vec<f32>,
 }
 
 /// Part of `generateHydrology`: `downhill`, `areaScale`, `cellRunoff`, `DrainItem`, `drainOrder`, `lakeInflow` and what goes with them.
@@ -121,16 +108,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
     }
     let area_scale = 4000.0 / f64::max(400.0, n as f64);
     let cell_runoff = |precip: f32| -> f64 { f64::max(0.06, precip as f64 * 0.0048 * area_scale) };
-    let mut drain_order: Vec<DrainItem> = Vec::new();
-    for c in 0..n {
-        if cells.waterbody_id[c] == -1 {
-            drain_order.push(DrainItem::Cell { id: c, key: filled[c] });
-        }
-    }
-    for (li, lake) in mb.lake_records.iter().enumerate() {
-        drain_order.push(DrainItem::Lake { lake: li, key: lake.min_filled });
-    }
-    drain_order.sort_by(|a, b| b.key().total_cmp(&a.key()));
+    let drain_order = drain_order(cells, mb);
     let mut lake_inflow = vec![0f64; mb.lake_records.len() + 1];
     let mut lake_trib_inflow = vec![0f64; mb.lake_records.len() + 1];
     for item in &drain_order {
@@ -235,6 +213,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
         }
     }
     let WorldState { mesh, cells, rivers: state_rivers, .. } = state;
+    let catchment_top = catchment_top_elevation(cells, mb, &downhill, &lake_outlet_wid);
     // 5. Extract meandering river polylines strictly on dry land.
     //    Allow lake-feeding tributaries (`hops >= 1`) and guarantee every outflowing freshwater lake
     //    receives at least its strongest catchment feeder river.
@@ -343,5 +322,6 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
         rivers,
         sources,
         cell_owner_river_id: vec![0u32; n],
+        catchment_top,
     }
 }

@@ -22,6 +22,8 @@ pub(super) struct RiverTask {
     pub traced: TracedRiverChain,
     pub chain: Vec<usize>,
     pub source_lake_wid: Option<i32>,
+    /// The highest ground draining to the river's cells (m).
+    pub catchment_top_m: f64,
 }
 
 pub(super) struct EvolvedRiverOutput {
@@ -114,7 +116,10 @@ pub(super) fn try_prepare_task(
     if chain.len() < min_cells || (chain.len() < 2 && traced.terminal_pt.is_none() && !is_lake_outlet) {
         return None;
     }
-    Some(RiverTask { rank_idx, traced, chain, source_lake_wid })
+    let catchment_top_m = chain
+        .iter()
+        .fold(f64::NEG_INFINITY, |t, &c| t.max(cr.catchment_top[c].max(cells.elevation_meters[c]) as f64));
+    Some(RiverTask { rank_idx, traced, chain, source_lake_wid, catchment_top_m })
 }
 
 /// A river's valley axis through its traced cells: points, the cell each lies in, and discharge.
@@ -179,7 +184,7 @@ pub(super) fn evolve_single_river(
     if axis.pts.len() < 2 {
         return None;
     }
-    let RiverTask { traced, chain, source_lake_wid, .. } = task;
+    let RiverTask { traced, chain, source_lake_wid, catchment_top_m, .. } = task;
     let mouth_wid = traced.mouth_wid;
     let is_lake_outlet = source_lake_wid.is_some();
     let h_source = surf.sample_elev(axis.pts[0][0], axis.pts[0][1]);
@@ -209,7 +214,7 @@ pub(super) fn evolve_single_river(
     let mouth_kind = if traced.hit_confluence {
         RiverMouthKind::Confluence
     } else {
-        classify_river_mouth(surf, &clean_pts, &clean_flux, mouth_wid)
+        classify_river_mouth(surf, &clean_pts, &clean_flux, mouth_wid, catchment_top_m)
     };
     Some(EvolvedRiverOutput {
         chain,
