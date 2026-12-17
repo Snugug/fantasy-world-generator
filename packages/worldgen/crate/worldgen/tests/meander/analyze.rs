@@ -21,7 +21,6 @@ pub struct RiverMeanderMetrics {
     pub length_m: f64,
     pub mean_width_m: f64,
     pub mean_ds_m: f64,
-    pub mean_slope: f64,
     pub sinuosity: f64,
     /// RMS(kappa - smooth5(kappa)) / RMS(kappa): high-frequency curvature roughness ratio.
     pub hf_curvature_roughness: f64,
@@ -37,7 +36,25 @@ pub struct RiverMeanderMetrics {
     pub max_turn_deg_per_km_10km: f64,
     pub worst_window_events: Vec<(f64, usize, f64)>,
     pub bends: Vec<BendSample>,
+    pub reaches: Vec<ReachSample>,
 }
+
+/// A stretch of river whose local slope stays in one class, and its sinuosity. Sinuosity is a
+/// property of a reach, not a whole river: a mountain-fed river has a steep head and a lowland
+/// course, and each is judged as what it is.
+pub struct ReachSample {
+    pub upland: bool,
+    pub sinuosity: f64,
+}
+
+/// Half-length of the window a vertex's local slope is read over (m).
+const SLOPE_HALF_WINDOW_M: f64 = 5_000.0;
+/// Shortest reach whose sinuosity is counted (m): the shortest river the audit measures.
+const MIN_REACH_M: f64 = 12_000.0;
+/// Floodplain lowland: local slope at most this.
+pub const LOWLAND_SLOPE: f64 = 0.0028;
+/// Steep upland: local slope at least this.
+const UPLAND_SLOPE: f64 = 0.0075;
 
 /// The stem measured: its points, cumulative arc length, widths and ground elevations, and the
 /// last vertex counted (`end_i`, short of a trimmed mouth).
@@ -198,13 +215,60 @@ fn bend_samples(s: &Stem, rev_events: &[(f64, usize, f64)]) -> Vec<BendSample> {
     bends
 }
 
+/// Slope class of each stem vertex from the ground drop across a 10 km window: `Some(false)`
+/// lowland, `Some(true)` upland, `None` in between or where the window is cut short.
+fn slope_classes(s: &Stem) -> Vec<Option<bool>> {
+    let (mut lo, mut hi) = (0usize, 0usize);
+    (0..=s.end_i)
+        .map(|i| {
+            while s.cum_s[i] - s.cum_s[lo] > SLOPE_HALF_WINDOW_M {
+                lo += 1;
+            }
+            hi = hi.max(i);
+            while hi < s.end_i && s.cum_s[hi + 1] - s.cum_s[i] <= SLOPE_HALF_WINDOW_M {
+                hi += 1;
+            }
+            let span = s.cum_s[hi] - s.cum_s[lo];
+            if span < SLOPE_HALF_WINDOW_M {
+                return None;
+            }
+            let slope = (s.elevs[lo] - s.elevs[hi]).max(0.0) / span;
+            if slope <= LOWLAND_SLOPE {
+                Some(false)
+            } else if slope >= UPLAND_SLOPE {
+                Some(true)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// The stem's runs of one slope class at least `MIN_REACH_M` long, with their sinuosity.
+fn reach_samples(state: &WorldState, s: &Stem) -> Vec<ReachSample> {
+    let classes = slope_classes(s);
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    for i in 1..=s.end_i + 1 {
+        if i <= s.end_i && classes[i] == classes[start] {
+            continue;
+        }
+        let arc = s.cum_s[i - 1] - s.cum_s[start];
+        if let Some(upland) = classes[start].filter(|_| arc >= MIN_REACH_M) {
+            let chord = dist_m(state, s.pts[start], s.pts[i - 1]).max(1.0);
+            out.push(ReachSample { upland, sinuosity: arc / chord });
+        }
+        start = i;
+    }
+    out
+}
+
 /// Computes cumulative arc length, local curvature, heading reversals (>= min_bend_deg), and roughness.
 pub fn analyze_river(state: &WorldState, tg: &TerrainGround, r: &River) -> Option<RiverMeanderMetrics> {
     let s = stem_of(state, tg, r)?;
     let (end_i, span_len) = (s.end_i, s.span_len);
     let chord = dist_m(state, s.pts[0], s.pts[end_i]).max(1.0);
     let sinuosity = span_len / chord;
-    let mean_slope = ((s.elevs[0] - s.elevs[end_i]).max(0.0)) / span_len;
     let mean_width_m = s.widths[..=end_i].iter().sum::<f64>() / (end_i + 1) as f64;
     let mean_ds_m = span_len / end_i as f64;
 
@@ -218,13 +282,13 @@ pub fn analyze_river(state: &WorldState, tg: &TerrainGround, r: &River) -> Optio
     let reversals_per_10km = (rev_events.len() as f64) * 10_000.0 / span_len;
     let (max_reversals_in_15km, max_sharp_reversals_in_15km, worst_window_events) = max_events_in_15km(&rev_events);
     let bends = bend_samples(&s, &rev_events);
+    let reaches = reach_samples(state, &s);
 
     Some(RiverMeanderMetrics {
         river_id: r.id,
         length_m: span_len,
         mean_width_m,
         mean_ds_m,
-        mean_slope,
         sinuosity,
         hf_curvature_roughness,
         curv_sign_flip_rate,
@@ -234,5 +298,6 @@ pub fn analyze_river(state: &WorldState, tg: &TerrainGround, r: &River) -> Optio
         max_turn_deg_per_km_10km,
         worst_window_events,
         bends,
+        reaches,
     })
 }

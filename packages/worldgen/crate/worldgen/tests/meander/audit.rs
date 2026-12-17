@@ -1,7 +1,7 @@
 //! World-wide meander invariants: smoothness, reversal density, bend wavelength, non-periodicity
-//! and slope-dependent sinuosity, over every river of 12 km or more.
+//! and slope-dependent sinuosity (reach by reach), over every river of 12 km or more.
 
-use super::analyze::{analyze_river, RiverMeanderMetrics};
+use super::analyze::{analyze_river, RiverMeanderMetrics, LOWLAND_SLOPE};
 use super::periodicity::check_periodicity;
 use super::{coeff_of_variation, percentile};
 use fmg_worldgen::core::WorldState;
@@ -33,16 +33,18 @@ fn samples_of(metrics: &[RiverMeanderMetrics]) -> Samples {
     };
     for m in metrics {
         s.all_sinu.push(m.sinuosity);
-        if m.mean_slope <= 0.0028 {
-            s.lowland_sinu.push(m.sinuosity);
-        } else if m.mean_slope >= 0.0075 {
-            s.upland_sinu.push(m.sinuosity);
+        for r in &m.reaches {
+            if r.upland {
+                s.upland_sinu.push(r.sinuosity);
+            } else {
+                s.lowland_sinu.push(r.sinuosity);
+            }
         }
         for b in &m.bends {
             s.all_hw_m.push(b.half_wave_m);
             s.all_hw_over_ds.push(b.half_wave_m / b.mean_ds_m.max(1.0));
             s.all_excursions.push(b.excursion_deg);
-            if b.mean_slope <= 0.0028 && b.mean_width_m >= 75.0 {
+            if b.mean_slope <= LOWLAND_SLOPE && b.mean_width_m >= 75.0 {
                 s.lowland_lambda_over_w.push((2.0 * b.half_wave_m) / b.mean_width_m);
             }
         }
@@ -222,7 +224,8 @@ fn check_wavelengths(label: &str, s: &Samples, x: &Summary) {
     }
 }
 
-/// 5. Slope-dependent sinuosity bounds (anti-straight CAD AND anti-spaghetti).
+/// 5. Slope-dependent sinuosity bounds (anti-straight CAD AND anti-spaghetti), lowland and upland
+/// judged reach by reach.
 fn check_sinuosity(label: &str, s: &Samples, x: &Summary) {
     let Summary { med_all_sinu, max_all_sinu, med_low_sinu, med_up_sinu, .. } = *x;
     let (lowland_sinu, upland_sinu) = (&s.lowland_sinu, &s.upland_sinu);

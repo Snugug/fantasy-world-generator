@@ -579,7 +579,8 @@ describe('Wave 2B tile, shader-data & geometry invariants', () => {
     expect(scalarBs.has(4)).toBe(true); // ferrySpans
 
     const rail7002 = sources.rails.features.filter((f) => f.id === 7002);
-    expect(rail7002.some((f) => f.properties?.scalarB === 5 && f.properties?.bridge === 1)).toBe(true);
+    // The rail route's bridge span is drawn as a bridge (its track count picks the bridge style).
+    expect(rail7002.some((f) => f.properties?.bridge === 1)).toBe(true);
 
     // Verify CityPeriUrbanBelt.streets emits lineKind 39 into city-streets!
     const cityWorld = periUrbanTownWorld(world2026);

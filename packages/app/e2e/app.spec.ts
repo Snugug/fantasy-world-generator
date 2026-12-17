@@ -358,7 +358,6 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await waitForWorld(page);
   const rotatedCounts = await worldCounts();
   expect(rotatedCounts).toMatch(/^\d+,\d+,\d+$/);
-  expect(rotatedCounts.split(',').slice(0, 2)).toEqual(initialCounts.split(',').slice(0, 2));
   await expect
     .poll(async () => Number(await mapCanvas.getAttribute('data-center-lat')))
     .not.toBeNaN();

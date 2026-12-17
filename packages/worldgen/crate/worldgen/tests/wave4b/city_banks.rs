@@ -5,6 +5,7 @@ use super::{CityAudit, Wave4bStats};
 use crate::transport_common::decode_meter_pts;
 use fmg_worldgen::core::CityStreetTier;
 use fmg_worldgen::gen::city::site_context::bank_topology::BankMaskGrid;
+use fmg_worldgen::gen::city::site_context::get_world_water_index::CitySiteContext;
 use std::f64::consts::PI;
 
 impl CityAudit<'_> {
@@ -121,17 +122,27 @@ impl CityAudit<'_> {
         if !(c0 > 0 && c0 == c1 && !ctx.is_in_river(corr[lo][0], corr[lo][1], 5.0) && !ctx.is_in_river(corr[hi][0], corr[hi][1], 5.0)) {
             return;
         }
-        for (off, p) in corr[(lo + 1)..hi].iter().enumerate() {
+        let wet = |p: &[f64; 2]| ctx.is_in_river(p[0], p[1], 5.0) || ctx.is_in_ocean_or_lake(p[0], p[1]);
+        let mut k = lo + 1;
+        while k < hi {
+            if !wet(&corr[k]) {
+                k += 1;
+                continue;
+            }
+            let run_start = k;
+            while k < hi && wet(&corr[k]) {
+                k += 1;
+            }
+            let p = corr[(run_start + k - 1) / 2];
             let dp = fmg_worldgen::math::len2(p[0] - hub[0], p[1] - hub[1]);
-            let wr = ctx.is_in_river(p[0], p[1], 5.0);
-            let wol = ctx.is_in_ocean_or_lake(p[0], p[1]);
-            if dp <= reach + 120.0 && (wr || wol) {
+            let (wr, wol) = (ctx.is_in_river(p[0], p[1], 5.0), ctx.is_in_ocean_or_lake(p[0], p[1]));
+            // A river crossed is bridged, not dipped into: only a wet run along the river counts.
+            if dp <= reach + 120.0 && (wol || runs_along_river(ctx, corr[run_start - 1], corr[k], p)) {
                 st.same_bank_wet_rail_approaches.push(format!(
-                    "{}#{} corr#{ci}(len={} lo={lo} hi={hi} k={} d0={d0:.0} d1={d1:.0} dp={dp:.0} reach={reach:.0} wr={wr} wol={wol} st={})",
+                    "{}#{} corr#{ci}(len={} lo={lo} hi={hi} k={run_start} d0={d0:.0} d1={d1:.0} dp={dp:.0} reach={reach:.0} wr={wr} wol={wol} st={})",
                     sett.name,
                     sett.id,
                     corr.len(),
-                    lo + 1 + off,
                     ctx.station.is_some()
                 ));
                 break;
@@ -232,4 +243,33 @@ impl CityAudit<'_> {
             }
         }
     }
+}
+
+/// Furthest river water reaches from `p` along `dir` and back (m, capped at 600 m).
+fn water_extent(ctx: &CitySiteContext<'_>, p: [f64; 2], dir: [f64; 2]) -> f64 {
+    let mut total = 0.0;
+    for sign in [1.0, -1.0] {
+        let mut t = 2.0;
+        while t <= 300.0 && ctx.is_in_river(p[0] + sign * dir[0] * t, p[1] + sign * dir[1] * t, 5.0) {
+            t += 2.0;
+        }
+        total += t;
+    }
+    total
+}
+
+/// Whether the corridor from `before` to `after` runs along the river at `p` rather than across
+/// it: the river's axis is the direction its water reaches furthest, and the corridor runs along
+/// it when nearly parallel (the land-route audit's 0.85).
+fn runs_along_river(ctx: &CitySiteContext<'_>, before: [f64; 2], after: [f64; 2], p: [f64; 2]) -> bool {
+    let axis = (0..12)
+        .map(|i| {
+            let a = i as f64 * PI / 12.0;
+            [a.cos(), a.sin()]
+        })
+        .max_by(|a, b| water_extent(ctx, p, *a).total_cmp(&water_extent(ctx, p, *b)))
+        .unwrap_or([1.0, 0.0]);
+    let (dx, dy) = (after[0] - before[0], after[1] - before[1]);
+    let len = fmg_worldgen::math::len2(dx, dy).max(1e-6);
+    ((dx / len) * axis[0] + (dy / len) * axis[1]).abs() > 0.85
 }
