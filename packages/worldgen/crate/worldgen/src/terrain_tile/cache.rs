@@ -332,6 +332,6 @@ impl TerrainTileCache {
     }
 
     pub fn escarpments(&self, state: &WorldState) -> &[WaterfallEscarpmentRecord] {
-        self.escarpments.get_or_init(|| build_world_escarpments(state, &self.ground, &self.cand_table))
+        self.escarpments.get_or_init(|| build_world_escarpments(state, &self.ground, &self.cand_table, &self.base_elev))
     }
 }
