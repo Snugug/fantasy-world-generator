@@ -25,6 +25,7 @@ pub mod river_polygons;
 pub mod road_conflict_at_2;
 pub mod road_conflict_at;
 pub mod road_conflict_helpers;
+pub mod road_conflict_search;
 pub mod scan_shore_rings;
 pub mod site_hub;
 pub mod site_hub_corridor;
