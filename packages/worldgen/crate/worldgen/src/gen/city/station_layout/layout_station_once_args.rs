@@ -11,7 +11,8 @@ use super::station_layout::{
     DepotPlan, FootprintSeg, StationBuilding, StationGoodsLayout, StationPlatformArea, StationRect, StationServicePath,
     StationTrack, StationTurntable, AB,
 };
-use super::yard_choice::{ExchangeChoice, YardChoice};
+use super::exchange_choice::ExchangeChoice;
+use super::yard_choice::YardChoice;
 use crate::core::{RailEraParams, StationCall, StationPlan, StationPlanGoods};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
 

@@ -3,7 +3,7 @@
 use super::add_seg::{SegPart, SegStreet};
 use super::assign_station_services::assign_station_services;
 use super::layout_station_once_args::LayoutStationOnce;
-use super::route_train::{AssignInput, AssignLane};
+use super::assign_station_services_args::{AssignInput, AssignLane};
 use super::station_layout::{StationDir, StationGoodsLayout, StationPlatformKind, AB, TRACK_HALF_WIDTH_M};
 use crate::core::trip_service_id_for;
 use crate::gen::city::geom_helpers::Pt;
