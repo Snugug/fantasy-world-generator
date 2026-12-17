@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/naming/animism-spirit-spheres.ts.
 
-use super::build_markov_model::SphereEpithet;
+use super::deity_epithets::SphereEpithet;
 
 /// `niche` of an animist spirit sphere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2,6 +2,7 @@
 
 pub mod animism_spirit_spheres;
 pub mod build_markov_model;
+pub mod deity_epithets;
 pub mod generate_deity_set;
 pub mod generate_language_name;
 pub mod generate_polity_name;
