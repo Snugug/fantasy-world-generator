@@ -101,6 +101,7 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
     const installPipe = readRepoFile(
       'packages/app/src/worker/world.worker/install-active-world-pipeline.ts',
     );
+    const hitIndex = readRepoFile('packages/app/src/worker/world.worker/hit-index-readiness.ts');
     const finishTiles = readRepoFile(
       'packages/app/src/lib/worldStore/world-studio-store-save-world.ts',
     );
@@ -108,7 +109,7 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
     expect(finishTiles).toMatch(/self\.post\(\{\s*type:\s*'firstTilesReady'\s*\}\)/);
     expect(installPipe).toMatch(/firstTilesReady\.now\s*=\s*false/);
     expect(installPipe).toMatch(/tileCacheDb\.setFlushPaused\(true\)/);
-    expect(handleReq).toMatch(/!firstTilesReady\.now/);
+    expect(hitIndex).toMatch(/!firstTilesReady\.now/);
     expect(handleReq).toMatch(/tileCacheDb\.setFlushPaused\(false\)/);
     expect(poolHydrate).toMatch(/if\s*\(!firstTilesReady\.now\)/);
   });

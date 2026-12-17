@@ -35,6 +35,7 @@ describe('a hit test asked while the first tiles are compiling', () => {
     void whenHitIndexReady().then((i) => (index = i));
     await Promise.resolve();
     expect(index).toBeNull();
+    expect(state.spatialIndex.now).toBeNull();
 
     state.firstTilesReady.now = true;
     state.poolSlots.now = [{ busyJob: null }];
@@ -42,6 +43,16 @@ describe('a hit test asked while the first tiles are compiling', () => {
     await Promise.resolve();
     expect(index).toBe(state.spatialIndex.now);
     expect(index).not.toBeNull();
+  });
+
+  it('does not build the index before first paint, even with no tile being compiled', async () => {
+    state.poolSlots.now = [{ busyJob: null }];
+    let index: unknown = null;
+    void whenHitIndexReady().then((i) => (index = i));
+    settleHitIndexIfReady();
+    await Promise.resolve();
+    expect(index).toBeNull();
+    expect(state.spatialIndex.now).toBeNull();
   });
 
   it('is answered at once when the index already exists', async () => {
