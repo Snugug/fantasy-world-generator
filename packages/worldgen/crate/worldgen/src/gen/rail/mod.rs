@@ -64,6 +64,7 @@ pub mod plan_square_ends;
 pub mod plan_straighten;
 pub mod plan_straighten_pull;
 pub mod plan_through_running;
+pub mod through_check;
 pub mod plan_tidy;
 pub mod plan_trunks;
 pub mod plan_world;

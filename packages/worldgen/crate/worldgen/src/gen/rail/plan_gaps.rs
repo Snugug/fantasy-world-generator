@@ -10,6 +10,7 @@ use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::dry_land::edge_key;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::{is_seat, larger_first, nearer_first};
+use crate::gen::rail::plan_roundabout::JourneyFault;
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::plan_through_running::Faults;
 use crate::gen::rail::plan_world::pair_key_of;
@@ -18,6 +19,14 @@ use crate::gen::rail::report::{RailLineKind, RunOn, SkippedLine};
 use crate::gen::rail::rules::{HOME_DETOUR, RAIL_PLAN_RULES};
 use crate::gen::rail::services_rules::THROUGH_RUNNING_MAX_TURN_DEG;
 use crate::math::dot;
+
+/// The faults of the network as it stands, before a line is tried on it: by the drawn stretches,
+/// and by the planner's reading of station sides (each read when first needed).
+#[derive(Default)]
+struct NetworkFaults {
+    roundabout: Option<FxHashSet<JourneyFault>>,
+    far: Option<Faults>,
+}
 
 /// The gap stage's state.
 #[derive(Default)]
@@ -120,11 +129,19 @@ impl<'a> Plan<'a> {
             options.truncate(tries);
         }
         options.sort_unstable_by(nearer_first);
-        options.into_iter().find_map(|(_, st)| self.home_line_to(cap, seat, st))
+        // Nothing is laid while the options are tried: the network's own faults are read once.
+        let mut before = NetworkFaults::default();
+        options.into_iter().find_map(|(_, st)| self.home_line_to(cap, seat, st, &mut before))
     }
 
     /// A line of its own from `seat` to station `st`, if it keeps every rule a seat's way home must.
-    fn home_line_to(&mut self, cap: &'a Settlement, seat: &'a Settlement, st: &'a Settlement) -> Option<Vec<u32>> {
+    fn home_line_to(
+        &mut self,
+        cap: &'a Settlement,
+        seat: &'a Settlement,
+        st: &'a Settlement,
+        before: &mut NetworkFaults,
+    ) -> Option<Vec<u32>> {
         let carry_cos = -f64::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0);
         // Its own line: clear of the other stations.
         let clear: Vec<u32> = self.world.stations.iter().copied().filter(|&id| id != seat.id && id != st.id).collect();
@@ -142,26 +159,30 @@ impl<'a> Plan<'a> {
             return None;
         }
         // A seat's way home is not track beside other track, nor may it make any journey far round.
-        if !self.rules_hold(&path, false, false).is_empty() || self.adds_far_round(&path) {
+        if !self.rules_hold(&path, false, false).is_empty() || self.adds_far_round(&path, before) {
             return None;
         }
         Some(path)
     }
 
     /// Whether laying `path` makes a journey between places a line calls at far round by rail that
-    /// was not, on the drawn stretches or by the planner's own reading of station sides.
-    fn adds_far_round(&mut self, path: &[u32]) -> bool {
+    /// was not, on the drawn stretches or by the planner's own reading of station sides. `before`
+    /// holds the network's own faults, read on first use.
+    fn adds_far_round(&mut self, path: &[u32], before: &mut NetworkFaults) -> bool {
         let all: Vec<u32> = self.world.stations.iter().map(|id| self.world.settlement_by_id[id].cell_id).collect();
         let mut paths: Vec<&[u32]> = self.args.existing_pinned_rail_routes.iter().map(|r| &r.cell_path[..]).collect();
         paths.extend(self.route_line.line_paths.iter().map(|l| l.path.as_slice()));
-        let before = self.roundabout(&paths, &all);
+        let roundabout_before = before.roundabout.get_or_insert_with(|| self.roundabout(&paths, &all));
         paths.push(path);
         let after = self.roundabout(&paths, &all);
-        if after.iter().any(|k| !before.contains(k)) {
+        if after.iter().any(|k| !roundabout_before.contains(k)) {
             return true;
         }
-        let mut far_before = Faults::default();
-        self.through_running_ok(&[], Some(&mut far_before), None);
+        let far_before = before.far.get_or_insert_with(|| {
+            let mut far = Faults::default();
+            self.through_running_ok(&[], Some(&mut far), None);
+            far
+        });
         let mut far_after = Faults::default();
         self.through_running_ok(path, Some(&mut far_after), None);
         far_after.iter().any(|k| !far_before.contains(k))

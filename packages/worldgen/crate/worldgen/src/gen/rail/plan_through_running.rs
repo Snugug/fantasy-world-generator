@@ -3,16 +3,15 @@
 //! stops short of.
 
 use crate::core::Settlement;
-use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_calls::is_major_place;
 use crate::gen::rail::plan_corridor::StopsShort;
 use crate::gen::rail::plan_economy::{rail_meters_over, RailLinks};
+use crate::gen::rail::through_check::{Journeys, ThroughCheck, ThroughScratch};
 use crate::gen::rail::plan_roundabout::JourneyFault;
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
 use crate::math::dot;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 const RULES: &crate::gen::rail::rules::RailPlanRules = &RAIL_PLAN_RULES;
 
@@ -21,145 +20,16 @@ const RULES: &crate::gen::rail::rules::RailPlanRules = &RAIL_PLAN_RULES;
 pub struct PlanThroughRunning {
     /// Cells of every station of the plan's lines (only looked up).
     pub station_cells_all: FxHashSet<u32>,
+    /// The caches and buffers of the last check, for the next.
+    pub scratch: ThroughScratch,
 }
 
 /// Breaches a full reading collects instead of stopping at the first.
 pub type Faults = FxHashSet<JourneyFault>;
 
-/// What one through-running check keeps while it runs: the links read, and its side and turn caches.
-struct ThroughCheck<'l> {
-    links: &'l RailLinks,
-    /// Sides of stretches on the new path itself, read from the path.
-    path_side: FxHashMap<u64, i32>,
-    id_span: u64,
-    side_kept: FxHashMap<u64, i32>,
-    turns_kept: FxHashMap<u32, bool>,
-    far_limit: f64,
-}
-
 /// Whether a journey of `m` metres by rail between places `d` metres apart is far round.
 fn far_round(d: f64, m: f64) -> bool {
     (d < RULES.neighbour_km * 1000.0 && m > RULES.neighbour_detour * d) || m > RULES.far_detour * d
-}
-
-impl<'l> ThroughCheck<'l> {
-    fn new(p: &Plan<'_>, segs: &[Vec<u32>], links: &'l RailLinks) -> Self {
-        let id_span = p.world.id_span as u64;
-        let mut path_side: FxHashMap<u64, i32> = FxHashMap::default();
-        for seg in segs {
-            let a = p.world.settlement_by_cell[&seg[0]];
-            let b = p.world.settlement_by_cell[&seg[seg.len() - 1]];
-            path_side.insert(a.id as u64 * id_span + b.id as u64, p.world.rail_graph.side_of(a.cell_id, seg[1]));
-            path_side.insert(b.id as u64 * id_span + a.id as u64, p.world.rail_graph.side_of(b.cell_id, seg[seg.len() - 2]));
-        }
-        let far_limit = RULES.far_km * 1000.0 * RULES.far_detour;
-        ThroughCheck { links, path_side, id_span, side_kept: FxHashMap::default(), turns_kept: FxHashMap::default(), far_limit }
-    }
-
-    #[inline]
-    fn key(&self, a: u32, b: u32) -> u64 {
-        a as u64 * self.id_span + b as u64
-    }
-
-    /// The side of station `s` the track to `o` leaves by.
-    fn side(&mut self, p: &Plan<'_>, s: u32, o: u32) -> i32 {
-        let key = self.key(s, o);
-        if let Some(&v) = self.side_kept.get(&key) {
-            return v;
-        }
-        let v = match self.path_side.get(&key) {
-            Some(&v) => v,
-            None => p.side_toward(s, o),
-        };
-        self.side_kept.insert(key, v);
-        v
-    }
-
-    /// Whether a train may turn back at station `id`: a major place, or one whose tracks all leave one side.
-    fn turns_at(&mut self, p: &Plan<'_>, id: u32) -> bool {
-        if let Some(&v) = self.turns_kept.get(&id) {
-            return v;
-        }
-        let v = is_major_place(p.world.settlement_by_id[&id], p.args.water_port_ids) || {
-            let links = self.links;
-            let sides: Vec<i32> = links.get(&id).into_iter().flatten().map(|&(o, _)| self.side(p, id, o)).collect();
-            sides.len() >= 2 && sides.iter().all(|&x| x != 0 && x == sides[0])
-        };
-        self.turns_kept.insert(id, v);
-        v
-    }
-
-    /// Metres to each station reached from `from` without reversing, nearest first (each once).
-    fn run_from(&mut self, p: &Plan<'_>, from: u32, turns: bool) -> Vec<(u32, f64)> {
-        let links = self.links;
-        let mut best: Vec<(u32, f64)> = Vec::new();
-        let mut reached: FxHashSet<u32> = FxHashSet::default();
-        let mut seen: FxHashMap<u64, f64> = FxHashMap::default();
-        let mut heap = MinHeap::new();
-        // Runs by heap id: (metres, at, came from).
-        let mut runs: Vec<(f64, u32, u32)> = Vec::new();
-        for &(o, m) in links.get(&from).into_iter().flatten() {
-            runs.push((m, o, from));
-            heap.push((runs.len() - 1) as u32, m);
-        }
-        while let Some((top, _)) = heap.pop() {
-            let (m, at, prev) = runs[top as usize];
-            let key = self.key(at, prev);
-            if seen.get(&key).copied().unwrap_or(f64::INFINITY) <= m {
-                continue;
-            }
-            seen.insert(key, m);
-            // Runs leave the heap nearest first: a station's first run is its nearest.
-            if reached.insert(at) {
-                best.push((at, m));
-            }
-            if m > self.far_limit {
-                continue;
-            }
-            let in_side = self.side(p, at, prev);
-            let free = turns && self.turns_at(p, at);
-            for &(o, w) in links.get(&at).into_iter().flatten() {
-                if o == prev {
-                    continue;
-                }
-                let out_side = self.side(p, at, o);
-                if !free && in_side != 0 && out_side != 0 && in_side == out_side {
-                    continue;
-                }
-                runs.push((m + w, o, at));
-                heap.push((runs.len() - 1) as u32, m + w);
-            }
-        }
-        best
-    }
-
-    /// Every station reached from `from` without reversing, however far (in the order reached).
-    fn reach(&mut self, p: &Plan<'_>, from: u32) -> Vec<u32> {
-        let links = self.links;
-        let mut reach: Vec<u32> = Vec::new();
-        let mut reached: FxHashSet<u32> = FxHashSet::default();
-        let mut seen: FxHashSet<u64> = FxHashSet::default();
-        let mut queue: Vec<(u32, u32)> = links.get(&from).into_iter().flatten().map(|&(o, _)| (o, from)).collect();
-        while let Some((at, prev)) = queue.pop() {
-            if !seen.insert(self.key(at, prev)) {
-                continue;
-            }
-            if reached.insert(at) {
-                reach.push(at);
-            }
-            let in_side = self.side(p, at, prev);
-            for &(o, _) in links.get(&at).into_iter().flatten() {
-                if o == prev {
-                    continue;
-                }
-                let out_side = self.side(p, at, o);
-                if !(in_side != 0 && out_side != 0 && in_side == out_side) {
-                    queue.push((o, at));
-                }
-            }
-        }
-        reach
-    }
 }
 
 impl<'a> Plan<'a> {
@@ -171,7 +41,7 @@ impl<'a> Plan<'a> {
     /// Whether laying `path` keeps every journey it touches within the rules (`links` default to
     /// the network's with the path's stretches). With `collect`, every station is read and each
     /// breach is added to it instead of ending the check.
-    pub fn through_running_ok(&mut self, path: &[u32], mut collect: Option<&mut Faults>, links: Option<&RailLinks>) -> bool {
+    pub fn through_running_ok(&mut self, path: &[u32], collect: Option<&mut Faults>, links: Option<&RailLinks>) -> bool {
         let segs = self.world.split_at_stations(path);
         let owned_links;
         let links: &RailLinks = match links {
@@ -181,7 +51,16 @@ impl<'a> Plan<'a> {
                 &owned_links
             }
         };
-        let mut ck = ThroughCheck::new(self, &segs, links);
+        let scratch = std::mem::take(&mut self.through_running.scratch);
+        let mut ck = ThroughCheck::new(self, &segs, links, scratch);
+        let ok = self.journeys_and_ends_ok(&mut ck, path, &segs, collect);
+        self.through_running.scratch = ck.into_scratch();
+        ok
+    }
+
+    /// Whether every journey from the stations `path` touches, and every line end it makes, is
+    /// within the rules (with `collect`, every station is read).
+    fn journeys_and_ends_ok(&mut self, ck: &mut ThroughCheck<'_>, path: &[u32], segs: &[Vec<u32>], mut collect: Option<&mut Faults>) -> bool {
         let touched: Vec<u32> = if collect.is_some() {
             self.world.stations.iter().copied().collect()
         } else {
@@ -189,22 +68,27 @@ impl<'a> Plan<'a> {
         };
         let froms: &[u32] = if self.crowding.rings_are_no_journey && collect.is_none() { &[] } else { &touched };
         for &from in froms {
-            if !self.journeys_ok(&mut ck, from, collect.as_deref_mut()) {
+            if !self.journeys_ok(ck, from, collect.as_deref_mut()) {
                 return false;
             }
         }
-        self.ends_ok(&mut ck, path, &segs, &touched, collect)
+        self.ends_ok(ck, path, segs, &touched, collect)
     }
 
     /// Whether every journey from station `from` is within the rules.
-    fn journeys_ok(&mut self, ck: &mut ThroughCheck<'_>, from: u32, mut collect: Option<&mut Faults>) -> bool {
+    fn journeys_ok(&mut self, ck: &mut ThroughCheck<'_>, from: u32, collect: Option<&mut Faults>) -> bool {
+        ck.read_journeys(self, from);
+        let j = std::mem::take(&mut ck.journeys);
+        let ok = self.journeys_from_ok(&j, from, collect);
+        ck.journeys = j;
+        ok
+    }
+
+    /// Whether the journeys `j` from station `from` are within the rules.
+    fn journeys_from_ok(&mut self, j: &Journeys, from: u32, mut collect: Option<&mut Faults>) -> bool {
         let me: &'a Settlement = self.world.settlement_by_id[&from];
-        // Pairs a train links without reversing, measured along the shortest run journeys take.
-        let linked = ck.run_from(self, from, false);
-        let shortest: FxHashMap<u32, f64> = ck.run_from(self, from, true).into_iter().collect();
-        let best: Vec<(u32, f64)> = linked.iter().map(|&(o, lm)| (o, f64::min(lm, shortest.get(&o).copied().unwrap_or(f64::INFINITY)))).collect();
-        let linked: FxHashSet<u32> = linked.into_iter().map(|(o, _)| o).collect();
-        for o in ck.reach(self, from) {
+        let (best, linked, shortest) = (&j.best, &j.linked, &j.shortest);
+        for &o in &j.reach {
             if o == from || linked.contains(&o) {
                 continue;
             }
@@ -222,7 +106,7 @@ impl<'a> Plan<'a> {
             self.corridor.neighbours_why = format!("{}~{} over {far} km by rail without reversing, {km} km straight", me.name, so.name);
             return false;
         }
-        self.detours_ok(me, &best, collect)
+        self.detours_ok(me, best, collect)
     }
 
     /// Whether no journey from `me` linked without reversing runs far round.
