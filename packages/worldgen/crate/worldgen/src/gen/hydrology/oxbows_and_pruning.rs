@@ -1,7 +1,8 @@
 //! Detached oxbow cutoff excision & sweeping, full-polyline self-crossing pruning,
 //! and sharp-bend relaxation (`> 72°`) run strictly BEFORE polygon sweeping.
 
-use super::sweep_intersect::{find_first_neck_pinch, find_first_open_crossing};
+use super::neck_pinch::find_first_neck_pinch;
+use super::sweep_intersect::find_first_open_crossing;
 use super::terrain_surface::HydroSurface;
 use crate::gen::spline::{eval_barry_goldman, Point2D};
 
