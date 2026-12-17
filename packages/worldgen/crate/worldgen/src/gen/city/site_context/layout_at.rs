@@ -17,42 +17,7 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
         let state = b.state;
         let hub_now = b.rail_hub_meters.unwrap();
         let hub0: Pt = [hub_now[0], hub_now[1]];
-        let probe_outer = f64::max(b.base_radius_m * 0.85, 1_100.0);
-        let mut approaches: Vec<StationApproach> = Vec::new();
-        for corr in &b.rail_corridors {
-            let mut from_hub_bearing: Option<f64> = None;
-            if corr.pts.len() >= 2 && corr.entry_angles.len() == 1 {
-                let first = corr.pts[0];
-                let last = corr.pts[corr.pts.len() - 1];
-                let outer = if crate::math::len2(first[0] - hub0[0], first[1] - hub0[1])
-                    >= crate::math::len2(last[0] - hub0[0], last[1] - hub0[1])
-                {
-                    // Walk outward from the station end to `probe_outer`
-                    corr.pts
-                        .iter()
-                        .rev()
-                        .copied()
-                        .find(|p| crate::math::len2(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
-                        .unwrap_or(first)
-                } else {
-                    corr.pts
-                        .iter()
-                        .copied()
-                        .find(|p| crate::math::len2(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
-                        .unwrap_or(last)
-                };
-                if crate::math::len2(outer[0] - hub0[0], outer[1] - hub0[1]) > 150.0 {
-                    from_hub_bearing = Some(f64::atan2(outer[1] - hub0[1], outer[0] - hub0[0]));
-                }
-            }
-            if let Some(bearing_rad) = from_hub_bearing {
-                approaches.push(StationApproach { route_id: corr.route_id, bearing_rad });
-            } else {
-                for &a in &corr.entry_angles {
-                    approaches.push(StationApproach { route_id: corr.route_id, bearing_rad: a });
-                }
-            }
-        }
+        let (approaches, approach_outer) = station_approaches(b, hub0);
         let mut rail_route_ends: FxHashMap<u32, [u32; 2]> = FxHashMap::default();
         for r in &state.routes {
             if r.medium == RouteMedium::Rail {
@@ -63,6 +28,7 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
         RoadConflictAtState {
             b,
             approaches,
+            approach_outer,
             rail_route_ends,
             plaza_keep_r,
             quay_targets: OnceCell::new(),
@@ -195,4 +161,49 @@ impl<'s, 'a> RoadConflictAtState<'s, 'a> {
             params: None,
         })
     }
+}
+
+/// The station's approaches as seen from hub `hub0`: each corridor's bearing out to where its line
+/// lies well out from the station (with that point), else its entry angles.
+fn station_approaches(b: &SiteBuild<'_>, hub0: Pt) -> (Vec<StationApproach>, Vec<Option<Pt>>) {
+    let probe_outer = f64::max(b.base_radius_m * 0.85, 1_100.0);
+    let mut approaches: Vec<StationApproach> = Vec::new();
+    let mut approach_outer: Vec<Option<Pt>> = Vec::new();
+    for corr in &b.rail_corridors {
+        let mut from_hub_bearing: Option<(f64, Pt)> = None;
+        if corr.pts.len() >= 2 && corr.entry_angles.len() == 1 {
+            let first = corr.pts[0];
+            let last = corr.pts[corr.pts.len() - 1];
+            let outer = if crate::math::len2(first[0] - hub0[0], first[1] - hub0[1])
+                >= crate::math::len2(last[0] - hub0[0], last[1] - hub0[1])
+            {
+                // Walk outward from the station end to `probe_outer`
+                corr.pts
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|p| crate::math::len2(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
+                    .unwrap_or(first)
+            } else {
+                corr.pts
+                    .iter()
+                    .copied()
+                    .find(|p| crate::math::len2(p[0] - hub0[0], p[1] - hub0[1]) >= probe_outer)
+                    .unwrap_or(last)
+            };
+            if crate::math::len2(outer[0] - hub0[0], outer[1] - hub0[1]) > 150.0 {
+                from_hub_bearing = Some((f64::atan2(outer[1] - hub0[1], outer[0] - hub0[0]), outer));
+            }
+        }
+        if let Some((bearing_rad, outer)) = from_hub_bearing {
+            approaches.push(StationApproach { route_id: corr.route_id, bearing_rad });
+            approach_outer.push(Some(outer));
+        } else {
+            for &a in &corr.entry_angles {
+                approaches.push(StationApproach { route_id: corr.route_id, bearing_rad: a });
+                approach_outer.push(None);
+            }
+        }
+    }
+    (approaches, approach_outer)
 }

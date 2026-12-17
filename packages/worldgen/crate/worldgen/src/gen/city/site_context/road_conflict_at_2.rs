@@ -33,11 +33,11 @@ impl RoadConflictAtState<'_, '_> {
     }
 
     /// The whole footprint plus both throat lead-ins on dry land and off the plaza.
-    fn fully_clear(&self, lay: &StationLayout) -> bool {
+    pub(crate) fn fully_clear(&self, lay: &StationLayout) -> bool {
         if lay.building.is_none() || self.plaza_hit(lay, 0.0, 0.0) {
             return false;
         }
-        !self.wet_footprint(&self.not_bridged(lay)) && self.throat_leads_dry(lay)
+        !self.wet_footprint(&self.not_bridged(lay)) && self.throat_leads_dry(lay) && self.approaches_turn_clear(lay)
     }
 
     /// `roadConflictAt(lay, ox, oy, includeTrails)`.

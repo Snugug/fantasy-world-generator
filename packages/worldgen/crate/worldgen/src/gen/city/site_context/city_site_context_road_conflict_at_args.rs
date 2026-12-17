@@ -14,6 +14,8 @@ pub(crate) struct RoadConflictAtState<'s, 'a> {
     pub b: &'s SiteBuild<'a>,
     // layout-at.ts
     pub approaches: Vec<StationApproach>,
+    /// Where each approach's line lies well out from the station (None: known by its bearing only).
+    pub approach_outer: Vec<Option<Pt>>,
     /// `railRouteEnds` (only looked up).
     pub rail_route_ends: FxHashMap<u32, [u32; 2]>,
     pub plaza_keep_r: f64,
