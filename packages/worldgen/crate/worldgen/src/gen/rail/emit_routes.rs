@@ -4,7 +4,9 @@ use super::dry_land::edge_key;
 use super::emit::{crosses_track, crosses_track_boxed, track_box, Emit};
 use super::emit_chains::Chain;
 use super::emit_trunks::{OnTrunk, JUNCTION_THROATS_M};
+use super::emit_stems::insert_on_track;
 use super::lay_layers::JunctionEnds;
+use super::lay_rules::ThroatStem;
 use super::lay_stretch::{lay_stretch, StretchSpec};
 use super::plan_memo::LaidKey;
 use crate::core::{Route, RouteMedium, RouteTraffic, Settlement};
@@ -17,6 +19,7 @@ use rustc_hash::FxHashSet;
 struct Laid {
     coords: Vec<f32>,
     tunnel_spans: Vec<[i64; 2]>,
+    stems: [Option<ThroatStem>; 2],
 }
 
 /// A stretch to lay: its stations, the cells of its ends that run on track already laid
@@ -65,7 +68,7 @@ pub(super) fn laid_extent(cells: &[u32], laid: impl Fn(u64) -> bool) -> (usize, 
 
 /// Gives route `t` the junction point `p` as a point of its own at index `k` (its tunnels and shared
 /// runs move with it).
-fn add_point(t: &mut Route, k: usize, p: [f64; 2]) {
+pub(super) fn add_point(t: &mut Route, k: usize, p: [f64; 2]) {
     if k == 0 || k >= t.coordinates.len() / 2 {
         return;
     }
@@ -139,12 +142,22 @@ impl Emit<'_, '_> {
             at_u: self.tangent_at(ch.u, ch.cells[1]),
             at_v: self.tangent_at(ch.v, ch.cells[len - 2]),
         };
-        let (laid, head, tail) = self.lay_chain(ch, &ends);
+        let (mut laid, head, tail) = self.lay_chain(ch, &ends);
         for (end, trunk) in [(&head, ends.head_trunk), (&tail, ends.tail_trunk)] {
             if let (Some(e), Some(t)) = (end, trunk) {
                 if let Some(k) = e.insert_at {
-                    add_point(&mut self.trunks.out[t], k, e.at);
+                    let c: &[f32] = &self.trunks.out[t].coordinates;
+                    let at = |i: usize| [c[2 * i].to_bits(), c[2 * i + 1].to_bits()];
+                    let (a, b) = (at(k - 1), at(k));
+                    insert_on_track(&mut self.trunks.out, a, b, e.at);
                 }
+            }
+        }
+        // Each end that leaves its station by a throat runs out on the track of the lines leaving by it already.
+        let mut members = Vec::new();
+        for (at_start, station, own) in [(true, ch.u, head.is_none()), (false, ch.v, tail.is_none())] {
+            if let Some(stem) = laid.stems[usize::from(!at_start)].filter(|_| own) {
+                members.extend(self.share_stem(&mut laid.coords, &mut laid.tunnel_spans, station, stem, at_start).map(|m| (m, at_start)));
             }
         }
         let mut parts = Parts::default();
@@ -156,6 +169,9 @@ impl Emit<'_, '_> {
             parts.push_reversed(tl);
         }
         self.push_route(ch, s_u, s_v, parts);
+        for ((key, part), at_start) in members {
+            self.record_stem(key, part, at_start);
+        }
     }
 
     /// The stretch laid on the ground through its cells, free of their centres, leaving each station
@@ -247,6 +263,7 @@ impl Emit<'_, '_> {
         Laid {
             coords: stretch.coords.iter().copied().collect(),
             tunnel_spans: stretch.tunnel_spans.iter().map(|s| [s[0] as i64, s[1] as i64]).collect(),
+            stems: stretch.stems,
         }
     }
 

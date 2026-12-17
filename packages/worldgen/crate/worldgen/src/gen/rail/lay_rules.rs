@@ -61,6 +61,17 @@ pub struct LaidStretch {
     pub tunnel_spans: Vec<[u32; 2]>,
     /// False when no line held every rule, and the least bad one was laid.
     pub holds: bool,
+    /// The straight out of each station end (first, last) the stretch leaves by its throat, if it does.
+    pub stems: [Option<ThroatStem>; 2],
+}
+
+/// The straight a stretch leaves a station by, from the station to its throat point: the throat
+/// point (f64 bits, the same for every line leaving by that throat) and how many of the stretch's
+/// points from that end lie on it (the last is where the line curves away).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ThroatStem {
+    pub throat: [u64; 2],
+    pub pts: usize,
 }
 
 /// Candidate crossings on each gate.
