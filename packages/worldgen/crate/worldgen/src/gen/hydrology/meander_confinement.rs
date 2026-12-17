@@ -3,6 +3,7 @@
 
 use super::river_grid::RiverSpatialGrid;
 use super::terrain_surface::HydroSurface;
+use super::valley_axis::ValleyAxis;
 use crate::gen::spline::Point2D;
 
 /// Single-octave smooth spatial noise in `[-1.0, 1.0]` (zero high-frequency sub-octaves).
@@ -149,8 +150,7 @@ pub(super) fn is_valid_migration_pt(
     surf: &HydroSurface<'_>,
     grid: &RiverSpatialGrid,
     cand: Point2D,
-    valley_axis: &[Point2D],
-    valley_elev: &[f64],
+    valley: &ValleyAxis<'_>,
     h_source: f64,
     upstream_elev: f64,
     freedom: f64,
@@ -161,9 +161,7 @@ pub(super) fn is_valid_migration_pt(
     n: usize,
     cell_hint: &mut usize,
 ) -> bool {
-    let v_idx = ((idx as f64 / (n.max(2) - 1) as f64) * (valley_axis.len().saturating_sub(1) as f64)).round() as usize;
-    let v_idx = v_idx.min(valley_axis.len().saturating_sub(1));
-    let dist_axis = surf.dist_m(cand, valley_axis[v_idx]);
+    let (v_idx, dist_axis) = valley.station(surf, cand);
     if dist_axis > belt_min_half_width_m(surf, width_m, freedom, belt_mult, is_fine_pass) {
         let belt_half_w = belt_half_width_m(surf, cand, width_m, freedom, belt_mult, is_fine_pass);
         if dist_axis > belt_half_w {
@@ -188,7 +186,7 @@ pub(super) fn is_valid_migration_pt(
     // so genuine Howard-Knutson horseshoe bends can tighten & pinch off into detached oxbows, while
     // `incise_all_river_valleys` carves the final floodplain strictly downhill!).
     let terrace_wall = 3.0 + 5.5 * freedom * freedom;
-    let max_h = (valley_elev[v_idx] + terrace_wall).min(upstream_elev + terrace_wall).min(h_source + 0.5);
+    let max_h = (valley.elev[v_idx] + terrace_wall).min(upstream_elev + terrace_wall).min(h_source + 0.5);
     if h_cand > max_h {
         return false;
     }

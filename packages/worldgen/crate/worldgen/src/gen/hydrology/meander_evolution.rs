@@ -19,6 +19,7 @@ pub use super::meander_resample::{
     compute_slopes_and_widths as compute_river_slopes_and_widths, relax_valley_axis, resample_uniform as resample_river_uniform,
     smooth_centerline_dry,
 };
+use super::valley_axis::ValleyAxis;
 use crate::core::compute_river_width_meters;
 
 /// Meanders a river whose relaxed valley axis is `valley_pts` in two passes: valley-scale bends
@@ -40,11 +41,11 @@ pub(super) fn meander_river(
     smooth_centerline_dry(surf, &mut pts, 5, 0.34);
     let axis_a = pts.clone();
     let elev_a = monotonic_valley_elev(surf, &axis_a);
-    let pass = |valley_axis, valley_elev| MeanderPass {
+    let valley_a = ValleyAxis::new(surf, &axis_a, &elev_a);
+    let pass = |valley| MeanderPass {
         surf,
         grid,
-        valley_axis,
-        valley_elev,
+        valley,
         h_source,
         is_lake_outlet,
         is_ocean_mouth,
@@ -55,11 +56,12 @@ pub(super) fn meander_river(
         step_gain: 0.95,
         resample_ds_m: Some(macro_ds),
     };
-    pass(&axis_a, &elev_a).run(&mut pts, &mut flux);
+    pass(&valley_a).run(&mut pts, &mut flux);
 
     let (mut pts, mut flux) = refine_adaptive(surf, &pts, &flux);
     let axis_b = pts.clone();
     let elev_b = monotonic_valley_elev(surf, &axis_b);
+    let valley_b = ValleyAxis::new(surf, &axis_b, &elev_b);
     let avg_q = flux.iter().sum::<f64>() / flux.len().max(1) as f64;
     let avg_w = compute_river_width_meters(avg_q, surf.map_width_km);
     let fine_ds = (avg_w * 1.45).clamp(240.0, 340.0);
@@ -70,7 +72,7 @@ pub(super) fn meander_river(
         belt_mult: 16.0,
         step_gain: 1.05,
         resample_ds_m: Some(fine_ds),
-        ..pass(&axis_b, &elev_b)
+        ..pass(&valley_b)
     };
     if !resolves_alluvial_bends(surf, &pts, fine_ds) {
         return (pts, flux, Vec::new());
@@ -109,8 +111,8 @@ fn monotonic_valley_elev(surf: &HydroSurface<'_>, axis: &[Point2D]) -> Vec<f64> 
 pub struct MeanderPass<'a> {
     pub surf: &'a HydroSurface<'a>,
     pub grid: &'a RiverSpatialGrid,
-    pub valley_axis: &'a [Point2D],
-    pub valley_elev: &'a [f64],
+    /// The valley axis the channel migrates about, with its floor elevations.
+    pub valley: &'a ValleyAxis<'a>,
     pub h_source: f64,
     pub is_lake_outlet: bool,
     pub is_ocean_mouth: bool,
@@ -180,8 +182,7 @@ impl MeanderPass<'_> {
             surf,
             self.grid,
             pts,
-            self.valley_axis,
-            self.valley_elev,
+            self.valley,
             &p0.elevs,
             &p0.slopes,
             &p0.widths,
@@ -253,8 +254,7 @@ impl MeanderPass<'_> {
                 self.grid,
                 pts,
                 flux,
-                self.valley_axis,
-                self.valley_elev,
+                self.valley,
                 self.h_source,
                 self.is_lake_outlet,
                 self.is_ocean_mouth,

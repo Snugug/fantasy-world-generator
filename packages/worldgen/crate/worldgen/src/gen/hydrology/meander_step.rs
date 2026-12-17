@@ -244,8 +244,7 @@ fn vertex_move(
         pass.surf,
         pass.grid,
         cand,
-        pass.valley_axis,
-        pass.valley_elev,
+        pass.valley,
         pass.h_source,
         upstream_min,
         g.freedom,
@@ -299,14 +298,11 @@ fn raw_displacement(
     g: &Gates,
     i: usize,
 ) -> f64 {
-    let n = prev.len();
     let ds = f.seg_ds[i].max(80.0);
     let slope_act = if pass.capture_oxbows { g.freedom * g.freedom.sqrt() } else { g.freedom };
     let maturity = maturity_gain(pass, prof, f, g.freedom, i);
     let mut disp = f.r_eff[i] * ds * ds * pass.step_gain * maturity * slope_act * g.width_gate * g.end_taper;
-    let last = pass.valley_axis.len().saturating_sub(1);
-    let v_idx = (((i as f64 / (n.max(2) - 1) as f64) * last as f64).round() as usize).min(last);
-    let cur_dist = pass.surf.dist_m(prev[i], pass.valley_axis[v_idx]);
+    let cur_dist = pass.valley.station(pass.surf, prev[i]).1;
     let width = prof.widths[i];
     if cur_dist > belt_min_half_width_m(pass.surf, width, g.freedom, pass.belt_mult, pass.capture_oxbows) * 0.80 {
         let belt_hw = belt_half_width_m(pass.surf, prev[i], width, g.freedom, pass.belt_mult, pass.capture_oxbows);
