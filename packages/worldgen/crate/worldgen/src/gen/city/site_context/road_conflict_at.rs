@@ -21,10 +21,21 @@ pub(crate) struct SitingRoadSeg {
 impl SiteBuild<'_> {
     /// Part of `buildCitySiteContext`: the block at `corridor`, `rux`, `ruy`, `snx`, `sny`, `toCenterDot` and what goes with them.
     pub(crate) fn city_site_context_road_conflict_at(&mut self) {
-        self.city_site_context_road_conflict_at_site_hub();
+        self.city_site_context_road_conflict_at_site_hub(None);
+        // The hub is first sited for an estimate of the station's length. A station that does not fit
+        // where it was sited is sited again for the length it lays out to (its throat ends).
+        let (first0, unclear) = {
+            let st = RoadConflictAtState::city_site_context_road_conflict_at_layout_at(self);
+            let first = st.layout_at(st.hub0, false);
+            let unclear = !st.fully_clear(&first);
+            (first, unclear)
+        };
+        if unclear {
+            self.city_site_context_road_conflict_at_site_hub(Some([first0.throat_ends_m.a, first0.throat_ends_m.b]));
+        }
         let (lay, hub0) = {
             let mut st = RoadConflictAtState::city_site_context_road_conflict_at_layout_at(self);
-            let first = st.layout_at(st.hub0, false);
+            let first = if unclear { st.layout_at(st.hub0, false) } else { first0 };
             let found = st.city_site_context_road_conflict_at_road_conflict_at(&first);
             (st.city_site_context_road_conflict_at_part3(first, found), st.hub0)
         };

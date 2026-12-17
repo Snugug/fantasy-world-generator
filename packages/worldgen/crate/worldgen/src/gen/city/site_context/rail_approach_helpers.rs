@@ -7,6 +7,9 @@ use super::site_queries::SiteQueries;
 use crate::core::RouteMedium;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
 
+/// The tightest radius an acceptable approach curve may have, m.
+pub(crate) const ACCEPTABLE_RADIUS_M: f64 = 135.0;
+
 /// True if `(x, y)` lies inside or within `pad` of the harbor waterfront's shore arc or quay apron
 /// rectangle (matching `walls_and_water/push_water_area.rs` harbor quay dimensions).
 pub(crate) fn point_near_harbor_quay(hw: &HarborWaterfront, base_radius_m: f64, x: f64, y: f64, pad: f64) -> bool {

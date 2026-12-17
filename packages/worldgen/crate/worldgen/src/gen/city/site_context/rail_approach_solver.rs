@@ -17,7 +17,7 @@ use crate::gen::city::station_layout::StationEnd;
 use crate::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index;
 use rustc_hash::FxHashMap;
 
-const THROAT_LEAD_M: f64 = 40.0;
+pub(crate) const THROAT_LEAD_M: f64 = 40.0;
 
 fn stitch_deflected(raw_pts: &[Pt], sp_seg: usize, app_pts: &[Pt]) -> Vec<Pt> {
     let mut full = raw_pts[sp_seg + 1..].to_vec();

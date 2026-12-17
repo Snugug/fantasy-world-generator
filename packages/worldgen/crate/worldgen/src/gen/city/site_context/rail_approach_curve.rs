@@ -3,7 +3,7 @@
 
 use super::get_world_water_index::HarborWaterfront;
 use super::rail_approach_grid::{dry_grid_fallback_curve, eval_hermite, polish_approach_curve, signed_turn_rad};
-use super::rail_approach_helpers::{point_near_harbor_quay, resample_uniform};
+use super::rail_approach_helpers::{point_near_harbor_quay, resample_uniform, ACCEPTABLE_RADIUS_M};
 use super::site_queries::SiteQueries;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
@@ -103,7 +103,7 @@ impl CurveMetrics {
 
     pub(crate) fn is_acceptable(&self) -> bool {
         self.blocked == 0 && self.max_vtx_deg <= 32.0 && self.max_30m_deg <= 22.0
-            && self.min_radius_m >= 135.0 && self.zigzags == 0 && self.max_win_cum_deg <= 95.0
+            && self.min_radius_m >= ACCEPTABLE_RADIUS_M && self.zigzags == 0 && self.max_win_cum_deg <= 95.0
     }
 
     pub(crate) fn cost(&self) -> f64 {
