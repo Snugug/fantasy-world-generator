@@ -4,7 +4,7 @@ use super::build_demand::{
     benefit_of, paved_funding_order, total_build_cost, UpgradeCandidate, UpgradeDecision, UpgradeReason,
     PAVING_BUDGET_PER_CAPITA,
 };
-use super::compute_hinterland_scores::DEFAULT_PROSPERITY;
+use super::DEFAULT_PROSPERITY;
 use super::compute_production_and_demand::EconSettlement;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;

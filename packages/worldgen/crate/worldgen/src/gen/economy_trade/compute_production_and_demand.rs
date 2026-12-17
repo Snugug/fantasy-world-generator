@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/economy-trade/compute-production-and-demand.ts.
 
-use super::compute_hinterland_scores::{
+use super::{
     is_staple_good, manufactured_goods, raw_goods, workshop_share, GoodTonnes, HinterlandScores, SettlementGoods,
     DEFAULT_PROSPERITY, DEMAND_TONNES_PER_CAPITA, HINTERLAND_LABOUR_CAP, INPUT_TONNES_PER_OUTPUT, MANUFACTURED_GOODS_LEN,
     PROSPERITY_DEMAND_BASE, RAW_YIELD_TONNES_PER_WORKER, TONNES_PER_WORKSHOP_WORKER,

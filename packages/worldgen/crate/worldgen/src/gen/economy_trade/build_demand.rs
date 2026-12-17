@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/economy-trade/build-demand.ts.
 
-use super::compute_hinterland_scores::GoodTonnes;
+use super::GoodTonnes;
 use super::compute_production_and_demand::{
     is_water, reach_cost, state_tier_mult, DemandPair, EconSettlement, TrafficByClass, TrafficClass, TransportGraph,
     BORDER_CAPITAL_TONNES_PER_CAPITA, MARKET_TONNES_PER_CAPITA, MIN_SHIPMENT_TONNES, MODE_CHANGE_THROUGHPUT_WEIGHT,
