@@ -12,6 +12,7 @@ use super::meander_confinement::{
 use super::meander_resample::{coastal_smoothstep, floodplain_freedom, smoothstep};
 use super::river_grid::RiverSpatialGrid;
 use super::terrain_surface::HydroSurface;
+use super::valley_axis::ValleyAxis;
 use crate::gen::spline::Point2D;
 
 /// Verifies every sub-step along the straight lateral shift `origin -> origin + n * d_try`
@@ -25,8 +26,7 @@ fn displacement_path_valid(
     ny: f64,
     d_try: f64,
     ds: f64,
-    valley_axis: &[Point2D],
-    valley_elev: &[f64],
+    valley: &ValleyAxis<'_>,
     h_source: f64,
     upstream_elev: f64,
     freedom: f64,
@@ -47,8 +47,7 @@ fn displacement_path_valid(
             surf,
             grid,
             cand,
-            valley_axis,
-            valley_elev,
+            valley,
             h_source,
             upstream_elev,
             freedom,
@@ -73,8 +72,7 @@ pub(super) fn seed_meander_asymmetry(
     surf: &HydroSurface<'_>,
     grid: &RiverSpatialGrid,
     pts: &mut [Point2D],
-    valley_axis: &[Point2D],
-    valley_elev: &[f64],
+    valley: &ValleyAxis<'_>,
     elevs0: &[f64],
     slopes0: &[f64],
     widths0: &[f64],
@@ -172,8 +170,7 @@ pub(super) fn seed_meander_asymmetry(
                 ny,
                 d_try,
                 ds,
-                valley_axis,
-                valley_elev,
+                valley,
                 h_source,
                 run_min0,
                 freedom,
@@ -223,8 +220,7 @@ pub(super) fn seed_meander_asymmetry(
                 ny,
                 seed_disp[i],
                 ds_arr[i],
-                valley_axis,
-                valley_elev,
+                valley,
                 h_source,
                 run_mins[i],
                 freedoms[i],

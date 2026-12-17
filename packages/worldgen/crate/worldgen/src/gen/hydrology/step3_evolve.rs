@@ -6,7 +6,7 @@
 
 use super::cell_runoff::HydrologyCellRunoff;
 use super::confluence_join::attach_acute_confluence;
-use super::meander_evolution::{compute_river_slopes_and_widths, meander_river, relax_valley_axis};
+use super::meander_evolution::{compute_river_slopes_and_widths, meander_river, relax_valley_axis, RiverEnds};
 use super::meander_resample::offset_spring_from_cell_center;
 use super::outlets_and_banks::classify_river_mouth;
 use super::river_grid::{ExcisedOxbow, RiverSpatialGrid};
@@ -24,6 +24,8 @@ pub(super) struct RiverTask {
     pub source_lake_wid: Option<i32>,
     /// The highest ground draining to the river's cells (m).
     pub catchment_top_m: f64,
+    /// Discharge from which the river is alluvial (0 when it is from its source).
+    pub alluvial_q: f64,
 }
 
 pub(super) struct EvolvedRiverOutput {
@@ -119,7 +121,8 @@ pub(super) fn try_prepare_task(
     let catchment_top_m = chain
         .iter()
         .fold(f64::NEG_INFINITY, |t, &c| t.max(cr.catchment_top[c].max(cells.elevation_meters[c]) as f64));
-    Some(RiverTask { rank_idx, traced, chain, source_lake_wid, catchment_top_m })
+    let alluvial_q = if (cells.runoff_flux[chain[0]] as f64) < cr.alluvial_flux { cr.alluvial_flux } else { 0.0 };
+    Some(RiverTask { rank_idx, traced, chain, source_lake_wid, catchment_top_m, alluvial_q })
 }
 
 /// A river's valley axis through its traced cells: points, the cell each lies in, and discharge.
@@ -159,7 +162,7 @@ fn valley_axis_of(
     for (k, &cid) in chain.iter().enumerate() {
         run_q = f64::max(run_q, cells.runoff_flux[cid] as f64);
         let pt = if k == 0 && task.source_lake_wid.is_none() {
-            offset_spring_from_cell_center(surf, cid, chain.get(1).copied())
+            offset_spring_from_cell_center(surf, cid)
         } else {
             center(cid)
         };
@@ -168,7 +171,26 @@ fn valley_axis_of(
     if let Some(tp) = task.traced.terminal_pt {
         axis.push(tp, *chain.last().unwrap(), f64::max(run_q, task.traced.terminal_flux));
     }
+    if task.source_lake_wid.is_none() && axis.pts.len() >= 2 {
+        axis.pts[0] = highest_ground_on_leg(surf, axis.pts[0], axis.pts[1]);
+    }
     axis
+}
+
+/// The highest ground on the straight leg `a -> b`: a spring rises at the top of its course, so
+/// the river never climbs from where it rises over its source cell's crest.
+fn highest_ground_on_leg(surf: &HydroSurface<'_>, a: Point2D, b: Point2D) -> Point2D {
+    let steps = ((surf.dist_m(a, b) / 100.0).ceil() as usize).clamp(1, 400);
+    let mut best = (surf.sample_elev(a[0], a[1]), a);
+    for k in 1..steps {
+        let t = k as f64 / steps as f64;
+        let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        let h = surf.sample_elev(p[0], p[1]);
+        if h > best.0 {
+            best = (h, p);
+        }
+    }
+    best.1
 }
 
 /// Runs pure read-only HK meander evolution, confluence attachment, and sanitization for one river.
@@ -184,13 +206,13 @@ pub(super) fn evolve_single_river(
     if axis.pts.len() < 2 {
         return None;
     }
-    let RiverTask { traced, chain, source_lake_wid, catchment_top_m, .. } = task;
+    let RiverTask { traced, chain, source_lake_wid, catchment_top_m, alluvial_q, .. } = task;
     let mouth_wid = traced.mouth_wid;
     let is_lake_outlet = source_lake_wid.is_some();
     let h_source = surf.sample_elev(axis.pts[0][0], axis.pts[0][1]);
     relax_valley_axis(surf, &mut axis.pts, &axis.hints, h_source);
-    let (mut pts, mut flux, excised_oxbows) =
-        meander_river(surf, grid, &axis.pts, &axis.flux, h_source, is_lake_outlet, mouth_wid == 0);
+    let ends = RiverEnds { h_source, is_lake_outlet, is_ocean_mouth: mouth_wid == 0, alluvial_q };
+    let (mut pts, mut flux, excised_oxbows) = meander_river(surf, grid, &axis.pts, &axis.flux, &ends);
 
     let conf = traced.hit_confluence.then(|| {
         let approx = traced.confluence_approx_target.unwrap_or_else(|| *pts.last().unwrap());

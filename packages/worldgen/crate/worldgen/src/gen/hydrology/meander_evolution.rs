@@ -19,58 +19,93 @@ pub use super::meander_resample::{
     compute_slopes_and_widths as compute_river_slopes_and_widths, relax_valley_axis, resample_uniform as resample_river_uniform,
     smooth_centerline_dry,
 };
+use super::valley_axis::ValleyAxis;
 use crate::core::compute_river_width_meters;
+
+/// What a river's meander passes need to know about where it starts and ends.
+pub(super) struct RiverEnds {
+    pub h_source: f64,
+    pub is_lake_outlet: bool,
+    pub is_ocean_mouth: bool,
+    /// Discharge at the cell where the river's flux first reaches the drawn-river threshold.
+    /// Upstream of it lies the channel-head reach, a creek whose bends (`λ ≈ 11·W`, Leopold &
+    /// Wolman 1960) are far below the fine pass's spacing, so only valley bends shape it.
+    pub alluvial_q: f64,
+}
 
 /// Meanders a river whose relaxed valley axis is `valley_pts` in two passes: valley-scale bends
 /// on a coarse resampling, then alluvial bends that may cut off into oxbows on a fine one.
 /// Returns the centerline, its discharges and the excised oxbows.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn meander_river(
     surf: &HydroSurface<'_>,
     grid: &RiverSpatialGrid,
     valley_pts: &[Point2D],
     valley_flux: &[f64],
-    h_source: f64,
-    is_lake_outlet: bool,
-    is_ocean_mouth: bool,
+    ends: &RiverEnds,
 ) -> (Vec<Point2D>, Vec<f64>, Vec<ExcisedOxbow>) {
     let macro_hi = 2200.0 * (surf.map_width_km / 3200.0).clamp(1.0, 1.25);
     let macro_ds = (surf.avg_cell_spacing_m * 0.16).clamp(1150.0, macro_hi);
-    let (mut pts, mut flux) = resample_uniform(surf, valley_pts, valley_flux, macro_ds, 800);
+    // The same vertex budget as the pass's own resampling, so a long river is seeded and
+    // migrated at the valley spacing every other river gets, not a coarser one.
+    let (mut pts, mut flux) = resample_uniform(surf, valley_pts, valley_flux, macro_ds, MAX_RIVER_VERTICES);
     smooth_centerline_dry(surf, &mut pts, 5, 0.34);
     let axis_a = pts.clone();
     let elev_a = monotonic_valley_elev(surf, &axis_a);
-    let pass = |valley_axis, valley_elev| MeanderPass {
+    let valley_a = ValleyAxis::new(surf, &axis_a, &elev_a);
+    MeanderPass {
         surf,
         grid,
-        valley_axis,
-        valley_elev,
-        h_source,
-        is_lake_outlet,
-        is_ocean_mouth,
+        valley: &valley_a,
+        h_source: ends.h_source,
+        is_lake_outlet: ends.is_lake_outlet,
+        is_ocean_mouth: ends.is_ocean_mouth,
         capture_oxbows: false,
         iterations: 7,
         decay_min_m: (macro_ds * 1.65).max(2800.0),
         belt_mult: 18.0,
         step_gain: 0.95,
         resample_ds_m: Some(macro_ds),
-    };
-    pass(&axis_a, &elev_a).run(&mut pts, &mut flux);
+    }
+    .run(&mut pts, &mut flux);
+    // The channel-head reach keeps its valley bends; the fine pass starts where the river did.
+    let split = flux.iter().position(|&q| q >= ends.alluvial_q).unwrap_or(0).min(pts.len().saturating_sub(6));
+    let (mut head_pts, mut head_flux) = (pts[..split].to_vec(), flux[..split].to_vec());
+    let (pts, flux, oxbows) = meander_alluvial_reach(surf, grid, &pts[split..], &flux[split..], ends, split > 0);
+    head_pts.extend(pts);
+    head_flux.extend(flux);
+    (head_pts, head_flux, oxbows)
+}
 
-    let (mut pts, mut flux) = refine_adaptive(surf, &pts, &flux);
+/// The fine pass over the alluvial reach `pts` (refined first): alluvial bends that may cut off
+/// into oxbows. `below_head` when a channel-head reach runs above it.
+fn meander_alluvial_reach(
+    surf: &HydroSurface<'_>,
+    grid: &RiverSpatialGrid,
+    pts: &[Point2D],
+    flux: &[f64],
+    ends: &RiverEnds,
+    below_head: bool,
+) -> (Vec<Point2D>, Vec<f64>, Vec<ExcisedOxbow>) {
+    let (mut pts, mut flux) = refine_adaptive(surf, pts, flux);
     let axis_b = pts.clone();
     let elev_b = monotonic_valley_elev(surf, &axis_b);
+    let valley_b = ValleyAxis::new(surf, &axis_b, &elev_b);
     let avg_q = flux.iter().sum::<f64>() / flux.len().max(1) as f64;
     let avg_w = compute_river_width_meters(avg_q, surf.map_width_km);
     let fine_ds = (avg_w * 1.45).clamp(240.0, 340.0);
     let fine = MeanderPass {
+        surf,
+        grid,
+        valley: &valley_b,
+        h_source: if below_head { surf.sample_elev(pts[0][0], pts[0][1]) } else { ends.h_source },
+        is_lake_outlet: ends.is_lake_outlet,
+        is_ocean_mouth: ends.is_ocean_mouth,
         capture_oxbows: true,
         iterations: 34,
         decay_min_m: (avg_w * 1.85).max(fine_ds * 2.75).max(700.0),
         belt_mult: 16.0,
         step_gain: 1.05,
         resample_ds_m: Some(fine_ds),
-        ..pass(&axis_b, &elev_b)
     };
     if !resolves_alluvial_bends(surf, &pts, fine_ds) {
         return (pts, flux, Vec::new());
@@ -109,8 +144,8 @@ fn monotonic_valley_elev(surf: &HydroSurface<'_>, axis: &[Point2D]) -> Vec<f64> 
 pub struct MeanderPass<'a> {
     pub surf: &'a HydroSurface<'a>,
     pub grid: &'a RiverSpatialGrid,
-    pub valley_axis: &'a [Point2D],
-    pub valley_elev: &'a [f64],
+    /// The valley axis the channel migrates about, with its floor elevations.
+    pub valley: &'a ValleyAxis<'a>,
     pub h_source: f64,
     pub is_lake_outlet: bool,
     pub is_ocean_mouth: bool,
@@ -180,8 +215,7 @@ impl MeanderPass<'_> {
             surf,
             self.grid,
             pts,
-            self.valley_axis,
-            self.valley_elev,
+            self.valley,
             &p0.elevs,
             &p0.slopes,
             &p0.widths,
@@ -253,8 +287,7 @@ impl MeanderPass<'_> {
                 self.grid,
                 pts,
                 flux,
-                self.valley_axis,
-                self.valley_elev,
+                self.valley,
                 self.h_source,
                 self.is_lake_outlet,
                 self.is_ocean_mouth,

@@ -1,5 +1,6 @@
 //! Port of packages/generator/src/hydrology/cell-runoff.ts.
 
+use super::channel_head::channel_initiation_cells;
 use super::drain_order::{catchment_top_elevation, drain_order, DrainItem};
 use super::extract_lake_contours::extract_lake_contours;
 use super::major_basins::HydrologyMajorBasins;
@@ -23,6 +24,9 @@ pub struct HydrologyCellRunoff {
     pub cell_owner_river_id: Vec<u32>,
     /// The highest ground draining to each dry cell (m), before delta progradation.
     pub catchment_top: Vec<f32>,
+    /// Discharge at which a channel is large enough to build a floodplain and meander on it; above
+    /// it a channel exists only where slope–area initiation put one.
+    pub alluvial_flux: f64,
 }
 
 /// Part of `generateHydrology`: `downhill`, `areaScale`, `cellRunoff`, `DrainItem`, `drainOrder`, `lakeInflow` and what goes with them.
@@ -280,6 +284,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
             forced_feeder[cur] = true;
         }
     }
+    let initiates = channel_initiation_cells(mesh, cells, &state.meta, mb, &downhill);
     let cell_is_river = |c: usize| -> bool {
         if cells.waterbody_id[c] != -1 || (cells.elevation_meters[c] as f64) < 0.0 {
             return false;
@@ -288,7 +293,7 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
         if lake_outlet_wid.contains_key(&c) {
             return true;
         }
-        forced_feeder[c] || q >= flux_threshold || (drains_to_lake[c] && q >= lake_inflow_threshold)
+        initiates[c] || forced_feeder[c] || q >= flux_threshold || (drains_to_lake[c] && q >= lake_inflow_threshold)
     };
     let mut in_river_count = vec![0u8; n];
     for c in 0..n {
@@ -323,5 +328,6 @@ pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasi
         sources,
         cell_owner_river_id: vec![0u32; n],
         catchment_top,
+        alluvial_flux: flux_threshold,
     }
 }

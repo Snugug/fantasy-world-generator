@@ -13,6 +13,7 @@ use super::meander_confinement::{
 use super::meander_resample::{compute_dist_to_mouth, compute_slopes_and_widths, floodplain_freedom, smooth_centerline_dry, smoothstep};
 use super::river_grid::{excise_neck_cutoffs, ExcisedOxbow, RiverSpatialGrid};
 use super::terrain_surface::HydroSurface;
+use super::valley_axis::ValleyAxis;
 use crate::gen::spline::Point2D;
 
 /// Evolves up to `2` mature flat-floodplain bend apices locally under Howard–Knutson migration
@@ -23,8 +24,7 @@ pub(super) fn mature_floodplain_bend_cutoffs(
     grid: &RiverSpatialGrid,
     pts: &mut Vec<Point2D>,
     flux: &mut Vec<f64>,
-    valley_axis: &[Point2D],
-    valley_elev: &[f64],
+    valley: &ValleyAxis<'_>,
     h_source: f64,
     is_lake_outlet: bool,
     is_ocean_mouth: bool,
@@ -106,6 +106,7 @@ pub(super) fn mature_floodplain_bend_cutoffs(
         let mut prev = trial_pts.clone();
         let mut raw_k = vec![0.0_f64; m0];
         let mut r0 = vec![0.0_f64; m0];
+        let mut erod = vec![0.0_f64; m0];
         let mut seg_ds = vec![0.0_f64; m0];
         let mut normals = vec![[0.0_f64; 2]; m0];
         let mut step_disp = vec![0.0_f64; m0];
@@ -130,7 +131,8 @@ pub(super) fn mature_floodplain_bend_cutoffs(
             for i in k_lo..=k_hi {
                 let k_s = 0.25 * raw_k[i - 1] + 0.50 * raw_k[i] + 0.25 * raw_k[i + 1];
                 let erod_scale = (trial_widths[i] * 18.0).max(decay_min_m * 3.0).max(seg_ds[i] * 9.0);
-                r0[i] = smooth_erodibility(surf, prev[i], erod_scale) * k_s;
+                r0[i] = k_s;
+                erod[i] = smooth_erodibility(surf, prev[i], erod_scale);
             }
 
             let mut run_min_e = elevs[win_lo.min(elevs.len() - 1)];
@@ -168,12 +170,11 @@ pub(super) fn mature_floodplain_bend_cutoffs(
                     w_sum += wt;
                     r_sum += wt * r0[j];
                 }
-                let r_eff = -1.0 * r0[i] + 2.65 * (r_sum / w_sum.max(1e-9));
+                // Bank erosion is the bank's own erodibility times the near-bank flow (Ikeda et al. 1981).
+                let r_eff = erod[i] * (-1.0 * r0[i] + 2.65 * (r_sum / w_sum.max(1e-9)));
                 let mut raw_disp = r_eff * ds * ds * 1.05 * freedom * win_taper;
-                let v_idx = ((i as f64 / (m.max(2) - 1) as f64) * (valley_axis.len().saturating_sub(1) as f64)).round() as usize;
-                let v_idx = v_idx.min(valley_axis.len().saturating_sub(1));
                 let belt_hw = belt_half_width_m(surf, prev[i], trial_widths[i], freedom, 22.0, true);
-                let cur_dist = surf.dist_m(prev[i], valley_axis[v_idx]);
+                let cur_dist = valley.station(surf, prev[i]).1;
                 if cur_dist > belt_hw * 0.85 {
                     raw_disp *= (1.0 - smoothstep(belt_hw * 0.85, belt_hw, cur_dist)).max(0.05);
                 }
@@ -191,8 +192,7 @@ pub(super) fn mature_floodplain_bend_cutoffs(
                     surf,
                     grid,
                     cand,
-                    valley_axis,
-                    valley_elev,
+                    valley,
                     h_source,
                     run_min_e,
                     freedom,
