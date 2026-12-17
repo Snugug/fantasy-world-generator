@@ -10,7 +10,7 @@ use crate::core::WorldState;
 use rayon::prelude::*;
 
 /// Rows per band: the work of one Rayon task.
-const BAND_ROWS: usize = 16;
+const BAND_ROWS: usize = 8;
 /// `[elev, precip, temp, isLand]` of the deep ocean far off the map.
 pub(super) const ABYSS: [f32; 4] = [-2400.0, 400.0, 12.0, 0.0];
 
