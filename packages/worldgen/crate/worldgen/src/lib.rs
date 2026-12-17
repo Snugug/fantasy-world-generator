@@ -3,6 +3,7 @@
 pub mod core;
 pub mod dense;
 pub mod gen;
+pub(crate) mod grid_buckets;
 pub mod indexed_heap;
 pub mod loaded_world;
 pub mod math;

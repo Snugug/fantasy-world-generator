@@ -2,13 +2,13 @@
 
 use super::escarpment::{build_world_escarpments, WaterfallEscarpmentRecord};
 use crate::core::terrain_surface::compute_cell_elevation_gradients::GroundField;
-use crate::core::terrain_surface::ground_candidates_of::{
-    compute_ground_field_with_elev, get_ground_candidates_table, GroundCandidatesTable,
-};
+use crate::core::terrain_surface::ground_candidate_ids::GroundCandidateIds;
+use crate::core::terrain_surface::ground_candidates_of::{compute_ground_field_with_elev, get_ground_candidates_table};
 use crate::core::terrain_surface::volcanic_relief::{
     build_volcano_relief_field, evaluate_volcanic_relief_at_lon_lat, VolcanoReliefField,
 };
 use crate::core::{GeoBounds, WorldState};
+use crate::grid_buckets::GridBuckets;
 use crate::gen::triangulation::{Neighbors, Triangulation};
 use rayon::prelude::*;
 use std::sync::OnceLock;
@@ -25,7 +25,7 @@ pub struct CellSpatialGrid {
     min_lat: f64,
     inv_dx: f64,
     inv_dy: f64,
-    buckets: Vec<Vec<u32>>,
+    buckets: GridBuckets<u32>,
 }
 
 impl CellSpatialGrid {
@@ -33,15 +33,15 @@ impl CellSpatialGrid {
         let b = &state.meta.bounds;
         let inv_dx = GRID_DIM as f64 / (b.max_lon - b.min_lon).max(1e-6);
         let inv_dy = GRID_DIM as f64 / (b.max_lat - b.min_lat).max(1e-6);
-        let mut buckets = vec![Vec::new(); GRID_DIM * GRID_DIM];
         let n = state.mesh.cell_count as usize;
-        for c in 0..n {
+        let bucket_of = |c: usize| {
             let gx = (((state.mesh.cell_lon[c] as f64 - b.min_lon) * inv_dx).floor() as isize)
                 .clamp(0, (GRID_DIM - 1) as isize) as usize;
             let gy = (((state.mesh.cell_lat[c] as f64 - b.min_lat) * inv_dy).floor() as isize)
                 .clamp(0, (GRID_DIM - 1) as isize) as usize;
-            buckets[gy * GRID_DIM + gx].push(c as u32);
-        }
+            gy * GRID_DIM + gx
+        };
+        let buckets = GridBuckets::build(GRID_DIM * GRID_DIM, || (0..n).map(|c| (bucket_of(c), c as u32)));
         Self { min_lon: b.min_lon, min_lat: b.min_lat, inv_dx, inv_dy, buckets }
     }
 
@@ -56,7 +56,7 @@ impl CellSpatialGrid {
         for gy in y0..=y1 {
             let row = gy * GRID_DIM;
             for gx in x0..=x1 {
-                for &cid in &self.buckets[row + gx] {
+                for &cid in self.buckets.of(row + gx) {
                     let c = cid as usize;
                     let dx = mesh.cell_lon[c] as f64 - lon;
                     let dy = mesh.cell_lat[c] as f64 - lat;
@@ -87,7 +87,8 @@ pub struct TerrainTileCache {
     pub neighbors: Neighbors,
     pub site_start_tri: Vec<i32>,
     pub ground: GroundField,
-    pub cand_table: GroundCandidatesTable,
+    /// Every real cell's ground candidates, as ids.
+    pub cand_ids: GroundCandidateIds,
     pub grid: CellSpatialGrid,
     pub avg_spacing: f64,
     pub decay_scale: f64,
@@ -320,7 +321,7 @@ impl TerrainTileCache {
             neighbors,
             site_start_tri,
             ground,
-            cand_table: get_ground_candidates_table(state),
+            cand_ids: GroundCandidateIds::new(n),
             grid,
             avg_spacing,
             decay_scale,
@@ -332,6 +333,6 @@ impl TerrainTileCache {
     }
 
     pub fn escarpments(&self, state: &WorldState) -> &[WaterfallEscarpmentRecord] {
-        self.escarpments.get_or_init(|| build_world_escarpments(state, &self.ground, &self.cand_table))
+        self.escarpments.get_or_init(|| build_world_escarpments(state, &self.ground, &get_ground_candidates_table(state)))
     }
 }

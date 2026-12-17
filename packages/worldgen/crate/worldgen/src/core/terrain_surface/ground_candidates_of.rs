@@ -5,7 +5,8 @@
 //! classification (`0 = all_ocean`, `1 = all_positive_inland`, `2 = coastal_mixed`) that skips
 //! coastal-shelf blending for ~85% of cells with mathematically identical output.
 
-use super::compute_cell_elevation_gradients::{smoothstep01, GroundField, GROUND_CANDIDATE_RINGS};
+use super::compute_cell_elevation_gradients::{smoothstep01, GroundField};
+pub use super::ground_candidate_build::{build_ground_candidates_into, GroundInputs, RING_CELLS_CAPACITY};
 pub use super::ground_refresh::{compute_ground_field, compute_ground_field_with_elev, refresh_ground_for_dirty_cells};
 use crate::core::WorldState;
 use std::borrow::Cow;
@@ -65,59 +66,11 @@ pub(super) fn classify_land_mode(entries: &[GroundCand]) -> u8 {
     if all_ocean { 0 } else if all_pos_land { 1 } else { 2 }
 }
 
-/// `nearest_cell` and the cells within `GROUND_CANDIDATE_RINGS` neighbor steps of it.
-fn cells_within_rings(state: &WorldState, nearest_cell: u32) -> Vec<u32> {
-    let mesh = &state.mesh;
-    let mut seen = vec![nearest_cell];
-    let mut ring = 0..1;
-    for _ in 0..GROUND_CANDIDATE_RINGS {
-        let end = seen.len();
-        for idx in ring {
-            let c = seen[idx] as usize;
-            let around = mesh.cell_neighbor_offsets[c] as usize..mesh.cell_neighbor_offsets[c + 1] as usize;
-            for &nb in &mesh.cell_neighbor_ids[around] {
-                if !seen.contains(&nb) {
-                    seen.push(nb);
-                }
-            }
-        }
-        ring = end..seen.len();
-    }
-    seen
-}
-
 fn build_ground_candidates(state: &WorldState, field: &GroundField, nearest_cell: u32, elev: &[f32]) -> GroundCandidates {
-    let mesh = &state.mesh;
-    let near_lon = mesh.cell_lon[nearest_cell as usize] as f64;
-    let near_lat = mesh.cell_lat[nearest_cell as usize] as f64;
-    let cells = cells_within_rings(state, nearest_cell);
-    let mut entries = Vec::with_capacity(cells.len());
-    for c_u32 in cells {
-        let c = c_u32 as usize;
-        let cx = mesh.cell_lon[c] as f64;
-        let cy = mesh.cell_lat[c] as f64;
-        let r = field.reach[c] as f64;
-        let dx_n = cx - near_lon;
-        let dy_n = cy - near_lat;
-        let apart = (dx_n * dx_n + dy_n * dy_n).sqrt();
-        let x = apart - r * 1.000001;
-        let slack = (x - x.abs() * 1e-6 - 1e-9) as f32;
-        entries.push(GroundCand {
-            slack,
-            cx: cx as f32,
-            cy: cy as f32,
-            r: r as f32,
-            h0: elev[c],
-            gx: field.grad_lon[c],
-            gy: field.grad_lat[c],
-            id: c_u32,
-        });
-    }
-    // A point at distance `d` from the nearest site lies outside the reach disk of every
-    // candidate with `slack > d`: sorted by slack, an evaluation stops at the first such one.
-    entries.sort_unstable_by(|a, b| a.slack.total_cmp(&b.slack).then(a.id.cmp(&b.id)));
-    let land_mode = classify_land_mode(&entries);
-    GroundCandidates { entries, land_mode }
+    let mut ring_cells = Vec::with_capacity(RING_CELLS_CAPACITY);
+    let mut out = GroundCandidates { entries: Vec::new(), land_mode: 0 };
+    build_ground_candidates_into(GroundInputs { state, field, elev }, nearest_cell, &mut ring_cells, &mut out);
+    out
 }
 
 pub fn ground_candidates_of<'t>(
@@ -209,14 +162,53 @@ pub fn smooth_ground_elevation_with_candidates(
     lon: f64,
     lat: f64,
 ) -> f64 {
-    let near_dx = lon - near_lon;
-    let near_dy = lat - near_lat;
+    let near = NearSite { lon: near_lon, lat: near_lat, elev: near_elev };
+    smooth_ground_elevation_over(candidates.entries.iter().copied(), candidates.land_mode, near, lon, lat)
+}
+
+/// Smooth ground elevation from the candidate ids of `near_cell` (ascending slack), each
+/// candidate made only when the evaluation reaches it (allocation-free).
+#[inline]
+pub fn smooth_ground_elevation_from_ids(
+    inputs: GroundInputs<'_>,
+    ids: &[u32],
+    land_mode: u8,
+    near_cell: usize,
+    lon: f64,
+    lat: f64,
+) -> f64 {
+    let mesh = &inputs.state.mesh;
+    let near = NearSite { lon: mesh.cell_lon[near_cell] as f64, lat: mesh.cell_lat[near_cell] as f64, elev: inputs.elev[near_cell] as f64 };
+    let cands = ids.iter().map(|&id| inputs.candidate(near.lon, near.lat, id));
+    smooth_ground_elevation_over(cands, land_mode, near, lon, lat)
+}
+
+/// The site and height of the cell nearest the evaluated point.
+#[derive(Clone, Copy)]
+struct NearSite {
+    lon: f64,
+    lat: f64,
+    elev: f64,
+}
+
+/// Smooth ground elevation at (`lon`, `lat`) from `candidates` by ascending slack.
+#[inline]
+fn smooth_ground_elevation_over(
+    candidates: impl Iterator<Item = GroundCand>,
+    land_mode: u8,
+    near: NearSite,
+    lon: f64,
+    lat: f64,
+) -> f64 {
+    let near_dx = lon - near.lon;
+    let near_dy = lat - near.lat;
     let near_d = (near_dx * near_dx + near_dy * near_dy).sqrt() * 1.000001 + 1e-9;
+    let near_elev = near.elev;
     // Sorted by slack: the first candidate whose reach disk can not hold the point ends the list.
-    let reachable = candidates.entries.iter().take_while(|c| c.slack as f64 <= near_d);
+    let reachable = candidates.take_while(|c| c.slack as f64 <= near_d);
     let (mut w_sum, mut h_sum, mut land_w, mut land_h) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     for c in reachable {
-        match pull(c, lon, lat) {
+        match pull(&c, lon, lat) {
             Pull::None => {}
             Pull::At(h) => return h,
             Pull::Weighted { w, plane, h0 } => {
@@ -229,7 +221,7 @@ pub fn smooth_ground_elevation_with_candidates(
             }
         }
     }
-    if candidates.land_mode < 2 {
+    if land_mode < 2 {
         return if w_sum > 0.0 { h_sum / w_sum } else { near_elev };
     }
     if w_sum <= 0.0 {
