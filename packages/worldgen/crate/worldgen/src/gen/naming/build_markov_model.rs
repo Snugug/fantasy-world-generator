@@ -95,6 +95,27 @@ thread_local! {
     static MODEL_CACHE: RefCell<FxHashMap<String, Rc<MarkovModel>>> = RefCell::new(FxHashMap::default());
 }
 
+thread_local! {
+    /// The cache-key buffer, rebuilt in place by every lookup, so a cache hit allocates nothing.
+    static KEY_BUF: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// The cached model of `raw_words`, or the key to cache a new one under (the words joined by
+/// `\u{1}`).
+fn cached_model(raw_words: &[String]) -> Result<Rc<MarkovModel>, String> {
+    KEY_BUF.with(|k| {
+        let mut key = k.borrow_mut();
+        key.clear();
+        for (i, w) in raw_words.iter().enumerate() {
+            if i > 0 {
+                key.push('\u{1}');
+            }
+            key.push_str(w);
+        }
+        MODEL_CACHE.with(|c| c.borrow().get(key.as_str()).cloned()).ok_or_else(|| key.clone())
+    })
+}
+
 /// `isVowel`.
 #[inline]
 pub fn is_vowel(ch: char) -> bool {
@@ -161,16 +182,10 @@ fn push_transition<K: std::hash::Hash + Eq>(map: &mut FxHashMap<K, Vec<char>>, k
 
 /// `buildMarkovModel`.
 pub fn build_markov_model(raw_words: &[String]) -> Rc<MarkovModel> {
-    let mut cache_key = String::new();
-    for (i, w) in raw_words.iter().enumerate() {
-        if i > 0 {
-            cache_key.push('\u{1}');
-        }
-        cache_key.push_str(w);
-    }
-    if let Some(m) = MODEL_CACHE.with(|c| c.borrow().get(&cache_key).cloned()) {
-        return m;
-    }
+    let cache_key = match cached_model(raw_words) {
+        Ok(m) => return m,
+        Err(key) => key,
+    };
     let words = normalize_corpus_words(raw_words);
 
     let mut order2: FxHashMap<(char, char), Vec<char>> = FxHashMap::default();

@@ -55,18 +55,19 @@ impl<'a> ValleyAxis<'a> {
             let [bx, by] = self.bucket(p);
             by * self.dims[0] + bx
         }).collect();
+        // Counting sort: `starts[b]` first counts bucket `b`, then marks its end, then (filled
+        // from the last vertex back) its start, so each bucket lists its vertices in order.
         let mut starts = vec![0u32; nb + 1];
         for &k in &keys {
-            starts[k + 1] += 1;
+            starts[k] += 1;
         }
-        for b in 0..nb {
-            starts[b + 1] += starts[b];
+        for b in 1..=nb {
+            starts[b] += starts[b - 1];
         }
-        let mut fill = starts.clone();
         let mut items = vec![0u32; keys.len()];
-        for (i, &k) in keys.iter().enumerate() {
-            items[fill[k] as usize] = i as u32;
-            fill[k] += 1;
+        for (i, &k) in keys.iter().enumerate().rev() {
+            starts[k] -= 1;
+            items[starts[k] as usize] = i as u32;
         }
         (self.starts, self.items) = (starts, items);
     }

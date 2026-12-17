@@ -34,7 +34,10 @@ pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr
     let mut sink = CommitSink { grid: &mut grid, pending_deltas: &mut pending_deltas, evolved: &mut evolved };
     evolve_in_waves(state, (&tg, &hydro_static), mb, cr, &source_ranks, &mut sink);
 
-    finalize_evolved_rivers(state, &mut tg, &hydro_static, mb, cr, evolved, &pending_deltas, river_nav_threshold);
+    // Finalization registers every river afresh, in the evolution grid's storage.
+    grid.clear();
+    let pending = (&pending_deltas[..], grid);
+    finalize_evolved_rivers(state, &mut tg, &hydro_static, mb, cr, evolved, pending, river_nav_threshold);
 }
 
 /// Where committed rivers go, besides the cell runoff.

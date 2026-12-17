@@ -1,5 +1,5 @@
 //! Finalization stage of `hydrology_step3`: strict topological ordering (parents before tributaries)
-//! with a fresh `finalized_grid` (zero stale segments, zero self-collision), world-grid-aware sinuous
+//! with an emptied `finalized_grid` (zero stale segments, zero self-collision), world-grid-aware sinuous
 //! deltas, rendered-shoreline alignment & coastal lasso unwinding, post-Phase-3 crossing guards,
 //! global post-finalization oxbow sweeping, freshwater-lake reconciliation, valley incision, and waterfalls.
 
@@ -46,7 +46,7 @@ pub struct EvolvedMainStem {
 }
 
 /// Finalizes all evolved rivers in strict topological order (parents before tributaries) using a
-/// brand-new `finalized_grid`, sweeps globally-disjoint oxbows, reconciles freshwater lakes,
+/// emptied `finalized_grid`, sweeps globally-disjoint oxbows, reconciles freshwater lakes,
 /// incises valleys, and detects 4-regime waterfalls.
 #[allow(clippy::too_many_arguments)]
 pub fn finalize_evolved_rivers(
@@ -56,7 +56,7 @@ pub fn finalize_evolved_rivers(
     mb: &mut HydrologyMajorBasins,
     cr: &mut HydrologyCellRunoff,
     evolved: Vec<EvolvedMainStem>,
-    _pending_deltas: &[(usize, i32)],
+    (_pending_deltas, mut finalized_grid): (&[(usize, i32)], RiverSpatialGrid),
     river_nav_threshold: f64,
 ) {
     let order = topological_order_stems(&evolved);
@@ -69,8 +69,7 @@ pub fn finalize_evolved_rivers(
     let mut dropped_slots: FxHashSet<usize> = FxHashSet::default();
     let mut pending_oxbows: Vec<PendingOxbows> = Vec::new();
 
-    // Brand-new empty spatial grid: ONLY finalized stems & channels are inserted after finalization!
-    let mut finalized_grid = RiverSpatialGrid::new(&state.meta.bounds, 256, 192);
+    // An empty spatial grid: ONLY finalized stems & channels are inserted after finalization!
     for pi in 0..pinned_offset {
         let ppts = unpack_river_pts(&cr.rivers[pi]);
         finalized_grid.insert_polyline(pi, &ppts);

@@ -77,6 +77,15 @@ impl RiverSpatialGrid {
         }
     }
 
+    /// Empties the grid, keeping its storage for the rivers inserted next.
+    pub fn clear(&mut self) {
+        self.has_any = false;
+        self.heads.fill(NONE);
+        self.tails.fill(NONE);
+        self.segs.clear();
+        self.next.clear();
+    }
+
     #[inline]
     fn bucket(&self, b: usize) -> Bucket<'_> {
         Bucket { grid: self, at: self.heads[b] }
