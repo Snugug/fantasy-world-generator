@@ -5,6 +5,7 @@ use super::rail_bridge_spans::{
     apply_sanitized_route_output, collect_rail_junction_vertices, flag_runs, route_points, sanitize_route_by_shared_stretches,
     spans_to_seg_flags, BridgedLine,
 };
+use super::lay_draw::MIN_STEP_M;
 use super::rail_curve_fairing::fair_macro_rail_curves;
 use super::rail_hydro_deflect::{collapse_same_bank_meanders, deflect_ocean_and_lake_grazes, subdivide_wet_neighborhoods};
 use super::rail_junction_fillet::fillet_rail_junction_turnouts;
@@ -81,7 +82,8 @@ fn subdivide_exact_bridge_abutments(w: &Waters, line: &TrackLine) -> BridgedLine
     out
 }
 
-/// Pushes open-air segment `a -> b`, split at the banks of the water it crosses.
+/// Pushes open-air segment `a -> b`, split at the banks of the water it crosses (6 m back on dry
+/// ground).
 fn push_bridged_segment(w: &Waters, a: Point2D, b: Point2D, out: &mut BridgedLine) {
     let mut near = w.water_near(a, b);
     if !near.rivers && !near.sea {
@@ -103,12 +105,15 @@ fn push_bridged_segment(w: &Waters, a: Point2D, b: Point2D, out: &mut BridgedLin
         out.push(b, false, true);
         return;
     }
+    // A bank nearer than a drawn step to the point before it (or to `b`) is not a point of its own:
+    // the bridge runs on to that point, so no stub shorter than a drawn step is left.
+    let step_t = MIN_STEP_M / len_m;
     let mut cur_t = 0.0;
     for (t0, t1) in wet_intervals(&wet[..probes], 6.0 / len_m) {
-        if t0 > cur_t + 0.015 {
+        if t0 > cur_t + step_t {
             out.push(lerp(a, b, t0), false, false);
         }
-        if t1 < 0.985 {
+        if t1 < 1.0 - step_t {
             out.push(lerp(a, b, t1), false, true);
             cur_t = t1;
         } else {

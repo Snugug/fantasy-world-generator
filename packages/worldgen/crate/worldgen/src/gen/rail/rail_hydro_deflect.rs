@@ -2,7 +2,7 @@
 //! lake moved onto dry land, chords across coves bent round them, and river meanders cut off.
 
 use super::rail_bridge_spans::flag_runs;
-use super::rail_water::{lerp, midpoint, round_f32, wet_probe_span, TrackLine, Waters};
+use super::rail_water::{lerp, midpoint, probe_points, round_f32, wet_probe_span, TrackLine, Waters};
 use crate::gen::road_graph::river_bridge_probes::deflect_out_of_water;
 use crate::gen::spline::Point2D;
 
@@ -21,7 +21,8 @@ pub(super) fn subdivide_wet_neighborhoods(w: &Waters, line: &TrackLine) -> Track
     out
 }
 
-/// Pushes points every ~32 m over the wet part of `a -> b` (with 140 m either side).
+/// Pushes points every ~32 m over each wet part of `a -> b` (with 140 m either side; parts whose
+/// margins meet are one part).
 fn densify_wet_stretch(w: &Waters, a: Point2D, b: Point2D, out: &mut TrackLine) {
     let mut near = w.water_near(a, b);
     if !near.rivers && !near.sea {
@@ -33,20 +34,39 @@ fn densify_wet_stretch(w: &Waters, a: Point2D, b: Point2D, out: &mut TrackLine) 
     }
     near.lakes = near.sea && w.lakes.bbox_hits_any_lake(a, b);
     let probes = near.probes(len_m, 4);
-    let Some((fw, lw)) = wet_probe_span(a, b, probes, |p| w.water_at(p, near)) else { return };
+    let mut wet = vec![false; probes];
+    for (s, p) in probe_points(a, b, probes) {
+        wet[s] = w.water_at(p, near);
+    }
     let pad_t = (140.0 / len_m).min(0.45);
-    let t_lo = (fw as f64 / probes as f64 - pad_t).clamp(0.0, 1.0);
-    let t_hi = (lw as f64 / probes as f64 + pad_t).clamp(0.0, 1.0);
-    let sub_steps = ((((t_hi - t_lo) * len_m) / 32.0).ceil() as usize).clamp(2, 96);
-    if t_lo > 0.02 {
-        out.push(lerp(a, b, t_lo), false);
+    for (t_lo, t_hi) in padded_wet_parts(&wet, pad_t) {
+        let sub_steps = ((((t_hi - t_lo) * len_m) / 32.0).ceil() as usize).clamp(2, 96);
+        if t_lo > 0.02 {
+            out.push(lerp(a, b, t_lo), false);
+        }
+        for s in 1..sub_steps {
+            out.push(lerp(a, b, t_lo + (t_hi - t_lo) * (s as f64 / sub_steps as f64)), false);
+        }
+        if t_hi < 0.98 {
+            out.push(lerp(a, b, t_hi), false);
+        }
     }
-    for s in 1..sub_steps {
-        out.push(lerp(a, b, t_lo + (t_hi - t_lo) * (s as f64 / sub_steps as f64)), false);
+}
+
+/// The wet parts of a segment probed at `wet` (probe `s` at `s / wet.len()` of the way), as
+/// fractions of it, each `pad_t` wider either side; parts that then meet are merged.
+fn padded_wet_parts(wet: &[bool], pad_t: f64) -> Vec<(f64, f64)> {
+    let probes = wet.len() as f64;
+    let mut parts: Vec<(f64, f64)> = Vec::new();
+    for (first, end) in flag_runs(wet) {
+        let t_lo = (first as f64 / probes - pad_t).clamp(0.0, 1.0);
+        let t_hi = ((end - 1) as f64 / probes + pad_t).clamp(0.0, 1.0);
+        match parts.last_mut() {
+            Some(last) if t_lo <= last.1 => last.1 = last.1.max(t_hi),
+            _ => parts.push((t_lo, t_hi)),
+        }
     }
-    if t_hi < 0.98 {
-        out.push(lerp(a, b, t_hi), false);
-    }
+    parts
 }
 
 /// `line` with its points in the sea or a lake moved onto dry land, and its chords across coastal
