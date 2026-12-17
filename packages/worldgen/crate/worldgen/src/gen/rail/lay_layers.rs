@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::core::geo::haversine_meters;
 use crate::core::WorldState;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
-use crate::gen::rail::lay_cand_key::{offset_point, Cand, CandKey, Layers};
+use crate::gen::rail::lay_cand_key::{offset_point, unit_local, Cand, CandKey, Layers};
 use crate::gen::rail::lay_rules::{ChordCache, GATE_MARGIN, GATE_POINTS, JUNCTION_THROAT_METERS, THROAT_METERS};
 use crate::gen::rail::lay_stretch::StretchSpec;
 use crate::gen::rail::rail_water::{lerp, midpoint};
@@ -22,6 +22,9 @@ pub struct JunctionEnds {
     pub end: bool,
     pub throat_meters: Option<f64>,
 }
+
+/// Headings a station with no axis may be left by, evenly round.
+const FREE_THROAT_HEADINGS: usize = 16;
 
 /// A throat leaves by the end of the station the planner chose for it unless the way this far out
 /// says that is a hairpin, m.
@@ -106,6 +109,30 @@ impl LayerBuilder<'_> {
         None
     }
 
+    /// The throat ends a stretch end at `at` may be left by: along its axis `out`, or for a station
+    /// with no axis, each throat `free_throats` gives towards the gate it meets (`toward`). None:
+    /// the end has no throat (or no stretch to meet).
+    fn end_throat(&mut self, at: [f64; 2], out: Option<[f64; 2]>, cell: u32, tag: u8, on_track: bool, toward: Option<&Vec<Cand>>) -> Option<Vec<Cand>> {
+        match out {
+            Some(dir) => self.throat(at, dir, cell, tag, on_track).map(|t| vec![t]),
+            None => Some(self.free_throats(at, cell, tag, toward?)).filter(|t| !t.is_empty()),
+        }
+    }
+
+    /// The throats a station with no axis may be left by: one along each of `FREE_THROAT_HEADINGS`
+    /// headings, so the line may bend near the station (to cross a river there square on), and one
+    /// straight towards each candidate of the gate it meets (`toward`), so it may run straight in.
+    fn free_throats(&mut self, at: [f64; 2], cell: u32, tag: u8, toward: &[Cand]) -> Vec<Cand> {
+        let cos_lat = f64::cos(at[1].to_radians());
+        let round = (0..FREE_THROAT_HEADINGS).map(|k| {
+            let a = std::f64::consts::TAU * k as f64 / FREE_THROAT_HEADINGS as f64;
+            [a.cos(), a.sin()]
+        });
+        let straight = toward.iter().map(|c| unit_local(at[0], at[1], c.lon, c.lat, cos_lat)).filter(|d| d[0] != 0.0 || d[1] != 0.0);
+        let dirs: Vec<[f64; 2]> = round.chain(straight).collect();
+        dirs.into_iter().filter_map(|d| self.throat(at, d, cell, tag, false)).collect()
+    }
+
     /// The candidates where the line crosses from cell `u` to `v`: points along their shared edge
     /// (ordered from the lower cell's view, so both directions share their keys), or their midpoint.
     fn gate(&mut self, u: u32, v: u32) -> Vec<Cand> {
@@ -137,16 +164,16 @@ pub fn build_layers(state: &WorldState, spec: &StretchSpec<'_>, next_id: &mut u3
     b.push(vec![start], first);
     let start_out = spec.start_out.map(|so| if cells.len() >= 2 && !ends.start { b.unhairpinned(spec.start, so, false) } else { so });
     let end_out = spec.end_out.map(|eo| if cells.len() >= 2 && !ends.end { b.unhairpinned(spec.end, eo, true) } else { eo });
-    if let Some(t) = start_out.and_then(|so| b.throat(spec.start, so, first, b't', ends.start)) {
-        b.push(vec![t], first);
+    let gates: Vec<Vec<Cand>> = cells.windows(2).map(|w| b.gate(w[0], w[1])).collect();
+    if let Some(t) = b.end_throat(spec.start, start_out, first, b't', ends.start, gates.first()) {
+        b.push(t, first);
         b.layers.throat_start = true;
     }
-    for w in cells.windows(2) {
-        let gate = b.gate(w[0], w[1]);
-        b.push(gate, w[1]);
+    for (gate, w) in gates.iter().zip(cells.windows(2)) {
+        b.push(gate.clone(), w[1]);
     }
-    if let Some(t) = end_out.and_then(|eo| b.throat(spec.end, eo, last, b'u', ends.end)) {
-        b.push(vec![t], last);
+    if let Some(t) = b.end_throat(spec.end, end_out, last, b'u', ends.end, gates.last()) {
+        b.push(t, last);
         b.layers.throat_end = true;
     }
     let end = b.cand(spec.end, CandKey::Station(last));
