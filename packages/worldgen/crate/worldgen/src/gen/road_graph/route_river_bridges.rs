@@ -3,8 +3,9 @@
 
 use super::river_bridge_probes::{
     compute_wet_run_alignment, deflect_around_waterfall, deflect_out_of_water, emit_smooth_dry_approach, push_pt_dedup,
-    snap_perpendicular_crossing, subdivide_near_hydro, trim_crossing_to_banks,
+    snap_perpendicular_crossing, trim_crossing_to_banks,
 };
+use super::hydro_subdivide::subdivide_near_hydro;
 use super::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use super::route_bridge_cleanup::{
     extract_bridge_and_ferry_spans, needs_longitudinal_refinement, smooth_deflected_bank_run,
