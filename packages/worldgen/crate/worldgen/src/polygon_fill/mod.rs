@@ -29,6 +29,8 @@ pub struct FillScratch {
     kept: Vec<u32>,
     /// The kept points in sweep order, and each point's place in it.
     order: Vec<u32>,
+    /// Each kept point's sweep-order key, sorted to make `order`.
+    order_keys: Vec<SweepKey>,
     rank: Vec<u32>,
     regions: Vec<Region>,
     chains: Vec<Vec<(u32, Side)>>,
@@ -64,17 +66,35 @@ fn link_rings(pts: &[[f64; 2]], ring_starts: &[usize], links: &mut Vec<[u32; 2]>
     }
 }
 
+/// A point's place in sweep order, compared field by field (`y`, then `x`, then `i`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct SweepKey {
+    y: u64,
+    x: u64,
+    i: u32,
+}
+
+/// `v`'s bits, mapped so that unsigned order is `f64::total_cmp` order.
+#[inline]
+fn total_order_bits(v: f64) -> u64 {
+    let bits = v.to_bits();
+    if bits >> 63 == 1 { !bits } else { bits | (1 << 63) }
+}
+
 impl FillScratch {
-    /// Puts the kept points in sweep order: by y, then x, then index.
+    /// Puts the kept points in sweep order: by y, then x (both in `f64::total_cmp` order), then
+    /// index. The keys carry their own coordinates, so sorting reads no points.
     fn order_points(&mut self, pts: &[[f64; 2]]) {
         let links = &self.links;
+        self.order_keys.clear();
+        self.order_keys.extend(
+            (0..pts.len() as u32)
+                .filter(|&i| links[i as usize][1] != u32::MAX)
+                .map(|i| SweepKey { y: total_order_bits(pts[i as usize][1]), x: total_order_bits(pts[i as usize][0]), i }),
+        );
+        self.order_keys.sort_unstable();
         self.order.clear();
-        self.order.extend((0..pts.len() as u32).filter(|&i| links[i as usize][1] != u32::MAX));
-        let key = |i: u32| (pts[i as usize][1], pts[i as usize][0], i);
-        self.order.sort_unstable_by(|&a, &b| {
-            let (ka, kb) = (key(a), key(b));
-            ka.0.total_cmp(&kb.0).then(ka.1.total_cmp(&kb.1)).then(ka.2.cmp(&kb.2))
-        });
+        self.order.extend(self.order_keys.iter().map(|k| k.i));
         self.rank.clear();
         self.rank.resize(pts.len(), 0);
         for (r, &v) in self.order.iter().enumerate() {
