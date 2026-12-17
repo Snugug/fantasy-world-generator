@@ -121,6 +121,15 @@ impl<'a> TileFrame<'a> {
     }
 }
 
+impl TileFrame<'_> {
+    /// Row `row`'s latitude clamped onto the map, where the ground is sampled.
+    #[inline]
+    pub(super) fn q_lat_of(&self, row: usize) -> f64 {
+        let lat = self.lat_of_row[row];
+        if self.fully_inside { lat } else { lat.clamp(self.bounds[1], self.bounds[3]) }
+    }
+}
+
 pub fn build_terrain_field_tile(state: &WorldState, cache: &mut TerrainTileCache, z: u32, x: u32, y: u32) -> Vec<f32> {
     let mut out = vec![0.0_f32; TERRAIN_TILE_SIZE * TERRAIN_TILE_SIZE * 4];
     let (lon_of_col, lat_of_row) = tile_axes(z, x, y);
@@ -136,7 +145,11 @@ pub fn build_terrain_field_tile(state: &WorldState, cache: &mut TerrainTileCache
     let init_cell = cache.last_cell.min(frame.real_n.saturating_sub(1));
     out.par_chunks_mut(TERRAIN_TILE_SIZE * 4 * BAND_ROWS)
         .enumerate()
-        .for_each(|(band_idx, band_out)| render_band(&frame, BandWalk::new(&frame, init_tri, init_cell), band_idx, band_out));
+        .for_each(|(band_idx, band_out)| {
+            let rows = band_idx * BAND_ROWS..(band_idx * BAND_ROWS + band_out.len() / (TERRAIN_TILE_SIZE * 4));
+            let walk = BandWalk::new(&frame, init_tri, init_cell, rows.map(|row| frame.q_lat_of(row)));
+            render_band(&frame, walk, band_idx, band_out);
+        });
     out
 }
 
@@ -154,14 +167,14 @@ fn prebuild_ground_candidates(f: &TileFrame<'_>) {
 }
 
 /// Renders band `band_idx` into `band_out`, each row walking on from where the row above started.
-fn render_band(f: &TileFrame<'_>, mut walk: BandWalk, band_idx: usize, band_out: &mut [f32]) {
+fn render_band(f: &TileFrame<'_>, mut walk: BandWalk<'_>, band_idx: usize, band_out: &mut [f32]) {
     let row_start = band_idx * BAND_ROWS;
     let band_row_count = band_out.len() / (TERRAIN_TILE_SIZE * 4);
     let (min_lat, max_lat) = (f.bounds[1], f.bounds[3]);
     for local_row in 0..band_row_count {
         let lat = f.lat_of_row[row_start + local_row];
         let dy_out = if f.fully_inside { 0.0 } else { 0.0_f64.max(min_lat - lat).max(lat - max_lat) };
-        let q_lat = if f.fully_inside { lat } else { lat.clamp(min_lat, max_lat) };
+        let q_lat = f.q_lat_of(row_start + local_row);
         if local_row > 0 {
             walk.restart_row(f.cache);
         }
