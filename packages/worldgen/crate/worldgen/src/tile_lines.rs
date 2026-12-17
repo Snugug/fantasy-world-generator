@@ -257,12 +257,12 @@ mod tests {
                 let (a, b) = ([s[0].x, s[0].y], [s[1].x, s[1].y]);
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                 let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-                (p[0] - a[0] - dx * t).hypot(p[1] - a[1] - dy * t)
+                crate::math::len2(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t)
             }).fold(f64::INFINITY, f64::min)
         };
         for s in run.windows(2) {
             let (dx, dy) = (s[1].x - s[0].x, s[1].y - s[0].y);
-            let len = dx.hypot(dy);
+            let len = crate::math::len2(dx, dy);
             let n = [-dy / len, dx / len];
             for k in 0..50 {
                 let t = (k as f64 + 0.5) / 50.0;

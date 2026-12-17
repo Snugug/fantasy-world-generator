@@ -8,7 +8,7 @@
  * 3. Stalling pre-paint `first-tiles` with `SpatialQueryEngine`, `tile.worker` `structuredClone`
  *    hydration, or IndexedDB flush transactions before `firstTilesReady`.
  * 4. WASM binary size bloat (`fmg_wasm_bg.wasm`) or re-introducing slow math primitives
- *    (`pow(dx, 2.0)` in `Delaunay::step`, `.hypot` in `river_line_mesh.rs` and `route_clearance.rs`).
+ *    (`pow` or `f64::hypot` anywhere in the generator: on WebAssembly both run in software).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -153,18 +153,12 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
   });
 
   it('prevents re-introduction of known slow transcendental calls in hot inner loops', () => {
-    const delaunaySrc = readRepoFile(
-      'packages/worldgen/crate/worldgen/src/gen/vendor/d3_delaunay/delaunay.rs',
-    );
-    const stepFn = delaunaySrc.slice(delaunaySrc.indexOf('pub(crate) fn step('));
-    expect(stepFn.slice(0, stepFn.indexOf('pub fn hull_polygon'))).not.toMatch(/\bpow\(/);
-
-    const riverMeshSrc = readRepoFile('packages/worldgen/crate/worldgen/src/terrain_tile/river_line_mesh.rs');
-    expect(riverMeshSrc).not.toMatch(/\.hypot\(/);
-
-    const clearanceSrc = readRepoFile(
-      'packages/worldgen/crate/worldgen/src/gen/rural_economy/route_clearance.rs',
-    );
-    expect(clearanceSrc).not.toMatch(/\.hypot\(/);
+    // On WebAssembly `f64::hypot` and `pow` go to software routines built on emulated fused
+    // multiply-add (tens of times slower); the generator uses `crate::math::len2` and plain products.
+    const srcDir = path.join(REPO_ROOT, 'packages/worldgen/crate/worldgen/src');
+    const files = fs.readdirSync(srcDir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.rs'));
+    expect(files.length).toBeGreaterThan(100);
+    const offenders = files.filter((f) => /\.hypot\(|f64::hypot\(|\bpow\(/.test(fs.readFileSync(path.join(srcDir, f), 'utf8')));
+    expect(offenders).toEqual([]);
   });
 });
