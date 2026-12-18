@@ -12,8 +12,6 @@ pub struct BendSample {
     pub mean_width_m: f64,
     pub mean_ds_m: f64,
     pub mean_slope: f64,
-    pub start_pt: Point2D,
-    pub end_pt: Point2D,
 }
 
 pub struct RiverMeanderMetrics {
@@ -208,8 +206,6 @@ fn bend_samples(s: &Stem, rev_events: &[(f64, usize, f64)]) -> Vec<BendSample> {
             mean_width_m: mw,
             mean_ds_m: mds,
             mean_slope: mslope,
-            start_pt: s.pts[i0],
-            end_pt: s.pts[i1],
         });
     }
     bends
@@ -244,9 +240,19 @@ fn slope_classes(s: &Stem) -> Vec<Option<bool>> {
         .collect()
 }
 
-/// The stem's runs of one slope class at least `MIN_REACH_M` long, with their sinuosity.
+/// The mean distance between neighbouring cell centres (m): the square root of the map's area per cell.
+fn mean_cell_spacing_m(state: &WorldState) -> f64 {
+    let b = &state.meta.bounds;
+    let width = dist_m(state, [b.min_lon, (b.min_lat + b.max_lat) * 0.5], [b.max_lon, (b.min_lat + b.max_lat) * 0.5]);
+    let height = dist_m(state, [b.min_lon, b.min_lat], [b.min_lon, b.max_lat]);
+    (width * height / state.mesh.cell_count as f64).sqrt()
+}
+
+/// The stem's runs of one slope class at least `MIN_REACH_M` long (a steep run, longer than a
+/// cell too), with their sinuosity.
 fn reach_samples(state: &WorldState, s: &Stem) -> Vec<ReachSample> {
     let classes = slope_classes(s);
+    let cell_spacing = mean_cell_spacing_m(state);
     let mut out = Vec::new();
     let mut start = 0usize;
     for i in 1..=s.end_i + 1 {
@@ -254,7 +260,10 @@ fn reach_samples(state: &WorldState, s: &Stem) -> Vec<ReachSample> {
             continue;
         }
         let arc = s.cum_s[i - 1] - s.cum_s[start];
-        if let Some(upland) = classes[start].filter(|_| arc >= MIN_REACH_M) {
+        // A steep reach no longer than a cell lies on one smooth slope of the drawn ground, with
+        // nothing in it to bend around: its straightness says nothing about the river.
+        let long_enough = |upland: &bool| arc >= MIN_REACH_M && (!upland || arc > cell_spacing);
+        if let Some(upland) = classes[start].filter(long_enough) {
             let chord = dist_m(state, s.pts[start], s.pts[i - 1]).max(1.0);
             out.push(ReachSample { upland, sinuosity: arc / chord });
         }

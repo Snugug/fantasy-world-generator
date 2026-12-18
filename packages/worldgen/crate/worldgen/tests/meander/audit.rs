@@ -271,6 +271,8 @@ pub fn audit_meander_geometry(label: &str, state: &WorldState) {
     check_smoothness(label, &x);
     check_reversals(label, &metrics, &x);
     check_wavelengths(label, &s, &x);
-    check_periodicity(label, state, &metrics, (s.all_hw_m.len(), x.hw_cv, x.exc_cv));
+    check_periodicity(label, &metrics, (s.all_hw_m.len(), x.hw_cv, x.exc_cv));
     check_sinuosity(label, &s, &x);
 }
+
+

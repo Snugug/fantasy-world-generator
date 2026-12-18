@@ -210,8 +210,8 @@ impl Solver<'_, '_> {
             let (sp_pt, sp_t, sp_seg) = sample_at_arc(&ent.pts, &ent.cum, s);
             let mut obs = self.obs(self.same_bank(ent, f, sp_pt, sp_seg, lp));
             if relax_plaza {
-                // Keep strictly outside the realized civic plaza ring (`radius * 1.12 + 2 m`).
-                obs.plaza_r = f64::max(16.0, f64::min(84.0, self.b.base_radius_m * 0.16)) * 1.12 + 2.0;
+                // Keep strictly outside the realized civic plaza, 2 m beyond its furthest corner.
+                obs.plaza_r = super::rail_approach_curve::plaza_reach_m(self.b.base_radius_m) + 2.0;
             }
             let (curve, chk) = lay_curve(ent, (sp_pt, sp_t, sp_seg), lp, f, &obs);
             let (m, cost) = evaluate_curve_tiered_cost(&chk, &obs);

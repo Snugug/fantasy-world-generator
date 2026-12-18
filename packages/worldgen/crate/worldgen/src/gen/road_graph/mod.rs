@@ -6,12 +6,14 @@ pub mod get_route_spatial_cache;
 pub mod hydro_subdivide;
 pub mod lake_dry_index;
 pub mod planar_road_graph_state_add_path;
+pub mod bridge_approach_curve;
 pub mod river_bridge_probes;
 pub mod river_crossing_edge;
 pub mod river_crossing_index;
 pub mod river_crossing_queries;
 pub mod route_bridge_cleanup;
 pub mod route_river_bridges;
+pub mod square_crossing;
 pub mod smooth_single_road_chain_coords;
 pub mod terminal_wet_bridge;
 

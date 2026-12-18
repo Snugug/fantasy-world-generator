@@ -4,6 +4,7 @@
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 
+use crate::core::geo::haversine_meters;
 use crate::core::Settlement;
 use crate::gen::rail::dry_land::is_dry_land_cell;
 use crate::gen::rail::plan::Plan;
@@ -64,7 +65,9 @@ impl<'a> PlanCorridor<'a> {
         self.plain_step_costs[h]
     }
 
-    /// The bridge from cell `a` to cell `b`, where the water under it and the grade allow one.
+    /// The bridge from cell `a` to cell `b`, where the water under it and the grade allow one. It
+    /// runs between the places track passes through the two cells (a town's own place in its cell,
+    /// which may lie across a bay from the cell's centre), as the laid line does.
     pub fn bridge_span(&mut self, world: &PlanWorld<'_>, a: u32, b: u32) -> Option<BridgeSpan> {
         let key = if a < b { (a, b) } else { (b, a) };
         if let Some(had) = self.bridge_spans.get(&key) {
@@ -72,12 +75,13 @@ impl<'a> PlanCorridor<'a> {
         }
         let state = world.state;
         let mesh = &state.mesh;
-        let meters = world.cell_meters(a, b);
+        let nodes = &world.nodes;
+        let (alon, alat) = (nodes.lon[a as usize], nodes.lat[a as usize]);
+        let (blon, blat) = (nodes.lon[b as usize], nodes.lat[b as usize]);
+        let meters = haversine_meters(alon, alat, blon, blat, state.meta.planet_radius_meters);
         let mut water = 0.0;
         let n = f64::max(2.0, (meters / 250.0).ceil());
         let mut at = a as usize;
-        let (alon, alat) = (mesh.cell_lon[a as usize] as f64, mesh.cell_lat[a as usize] as f64);
-        let (blon, blat) = (mesh.cell_lon[b as usize] as f64, mesh.cell_lat[b as usize] as f64);
         let mut i = 1.0;
         while i < n {
             let t = i / n;

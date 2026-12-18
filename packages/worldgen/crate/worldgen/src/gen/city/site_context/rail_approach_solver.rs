@@ -166,7 +166,7 @@ pub(super) struct Solver<'s, 'a> {
 
 impl<'s, 'a> Solver<'s, 'a> {
     pub(super) fn new(b: &'s SiteBuild<'a>, site: ApproachSite<'s>, dry_idx: &'s RenderedDryLandIndex, entries: Vec<RawEntry>) -> Self {
-        let plaza_r = f64::max(16.0, f64::min(84.0, b.base_radius_m * 0.16)) * 1.12 + 6.0;
+        let plaza_r = super::rail_approach_curve::plaza_reach_m(b.base_radius_m) + 6.0;
         let hub = site.hub;
         let check_plaza = crate::math::len2(hub[0] - b.q.center[0], hub[1] - b.q.center[1]) > plaza_r + 12.0;
         let shared_with = shared_stems(&entries);

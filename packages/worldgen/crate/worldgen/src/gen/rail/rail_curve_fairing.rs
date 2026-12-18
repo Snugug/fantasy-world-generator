@@ -220,7 +220,7 @@ impl Corner<'_> {
             let ctrl = lerp(mid_chord, pts[self.ci], apex_scale);
             let (c1, c2) = (lerp(p_lo, ctrl, self.handle_frac), lerp(p_hi, ctrl, self.handle_frac));
             let arc: Vec<Point2D> = (0..=arc_steps).map(|k| round_f32(cubic_bezier(p_lo, c1, c2, p_hi, k as f64 / arc_steps as f64))).collect();
-            if !all_tun && !arc.windows(2).all(|s| self.w.chord_fair_ok(s[0], s[1], allow_br)) {
+            if !all_tun && !self.w.arc_fair_ok(&arc, allow_br) {
                 continue;
             }
             let mut check_arc = Vec::with_capacity(arc.len() + 2);

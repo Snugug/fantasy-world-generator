@@ -85,7 +85,8 @@ pub struct RailPlanMemo<'a> {
     pub plain_step_costs: Option<Vec<f64>>,
     /// Barred half-edges reflected in cached `he_metrics` / `plain_step_costs` (for sparse delta invalidation).
     pub prev_barred: Vec<u32>,
-    /// Cached `PlanCorridor::bridge_spans` across replan rounds (depends only on immutable mesh/elevation).
+    /// Cached `PlanCorridor::bridge_spans` across replan rounds (depends only on the mesh, the
+    /// elevations and where the settlements stand, as `nodes` does).
     pub bridge_spans: FxHashMap<(u32, u32), Option<super::plan_corridor::BridgeSpan>>,
     /// routeLine's ellipse of cells between two places, by settlement ids and whether it is the wide one.
     pub ellipse: FxHashMap<(u32, u32, bool), Mask>,

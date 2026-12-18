@@ -16,7 +16,7 @@ const HEAD_SITE_PRECIP_MM: f64 = 760.0;
 /// The `(a/b)·S²` a channel needs to start where `precip_mm` falls: the geometric middle of the
 /// field range, scaled inversely with precipitation as the saturation-overland-flow erosion
 /// threshold is (Dietrich et al. 1993, eq. 3), so heads sit lower in dry country.
-fn head_threshold_m(precip_mm: f64) -> f64 {
+pub(super) fn head_threshold_m(precip_mm: f64) -> f64 {
     (HEAD_AS2_RANGE_M.0 * HEAD_AS2_RANGE_M.1).sqrt() * HEAD_SITE_PRECIP_MM / precip_mm.max(1.0)
 }
 
@@ -64,4 +64,28 @@ fn upstream_cell_counts(cells: &WorldCells, mb: &HydrologyMajorBasins, downhill:
         }
     }
     count
+}
+
+/// Where a channel begins on the straight leg `top -> next` below a summit, as a fraction of the
+/// leg (`1.0`: not before `next`).
+///
+/// Nothing drains to a summit, so no channel starts on it. On the flank below, the ground a point
+/// drains per unit contour width is its distance from the top (a plane's; a cone's is half that),
+/// and the channel starts where that distance times the squared slope reaches the same field
+/// threshold as every other head. `ground_m(t)` is the ground at fraction `t` of the leg, which
+/// is `leg_m` long.
+pub(super) fn head_fraction_below_summit(ground_m: impl Fn(f64) -> f64, leg_m: f64, precip_mm: f64) -> f64 {
+    let need = head_threshold_m(precip_mm);
+    let steps = ((leg_m / 100.0).ceil() as usize).clamp(1, 400);
+    let step_m = leg_m / steps as f64;
+    let mut above = ground_m(0.0);
+    for k in 1..steps {
+        let here = ground_m(k as f64 / steps as f64);
+        let slope = ((above - here) / step_m).max(0.0);
+        if k as f64 * step_m * slope * slope >= need {
+            return k as f64 / steps as f64;
+        }
+        above = here;
+    }
+    1.0
 }

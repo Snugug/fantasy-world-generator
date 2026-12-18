@@ -4,7 +4,9 @@
 //! guaranteeing 100% bit-exact equivalence to sequential `source_ranks` execution (identical
 //! `RiverSpatialGrid` queries, cell ownership, confluence attachments, and `Prng` river naming).
 
+use super::axis_low_ground::seat_axis_in_low_ground;
 use super::cell_runoff::HydrologyCellRunoff;
+use super::channel_head::head_fraction_below_summit;
 use super::confluence_join::attach_acute_confluence;
 use super::meander_evolution::{compute_river_slopes_and_widths, meander_river, relax_valley_axis, RiverEnds};
 use super::meander_resample::offset_spring_from_cell_center;
@@ -173,8 +175,30 @@ fn valley_axis_of(
     }
     if task.source_lake_wid.is_none() && axis.pts.len() >= 2 {
         axis.pts[0] = highest_ground_on_leg(surf, axis.pts[0], axis.pts[1]);
+        if axis.pts.len() >= 3 && is_summit(state, chain[0]) {
+            axis.pts[0] = channel_head_below_summit(surf, axis.pts[0], axis.pts[1], cells.precip_mm[chain[0]] as f64);
+        }
     }
     axis
+}
+
+/// Whether no dry neighbour of cell `c` stands higher: nothing drains to it.
+fn is_summit(state: &WorldState, c: usize) -> bool {
+    let (mesh, cells) = (&state.mesh, &state.cells);
+    let (s, e) = (mesh.cell_neighbor_offsets[c] as usize, mesh.cell_neighbor_offsets[c + 1] as usize);
+    mesh.cell_neighbor_ids[s..e].iter().all(|&nb| cells.waterbody_id[nb as usize] != -1 || cells.elevation_meters[nb as usize] <= cells.elevation_meters[c])
+}
+
+/// The point on the leg `top -> next` where the river off a summit begins: part-way down the
+/// flank, or at `next` when the flank never gathers enough water (see `head_fraction_below_summit`).
+fn channel_head_below_summit(surf: &HydroSurface<'_>, top: Point2D, next: Point2D, precip_mm: f64) -> Point2D {
+    let at = |t: f64| [top[0] + (next[0] - top[0]) * t, top[1] + (next[1] - top[1]) * t];
+    let ground = |t: f64| {
+        let p = at(t);
+        surf.sample_elev(p[0], p[1])
+    };
+    // Short of `next` itself, which is the following vertex of the axis.
+    at(head_fraction_below_summit(ground, surf.dist_m(top, next), precip_mm).min(0.9))
 }
 
 /// The highest ground on the straight leg `a -> b`: a spring rises at the top of its course, so
@@ -212,6 +236,9 @@ pub(super) fn evolve_single_river(
     let h_source = surf.sample_elev(axis.pts[0][0], axis.pts[0][1]);
     relax_valley_axis(surf, &mut axis.pts, &axis.hints, h_source);
     let ends = RiverEnds { h_source, is_lake_outlet, is_ocean_mouth: mouth_wid == 0, alluvial_q };
+    if let Some((pts, flux)) = seat_axis_in_low_ground(surf, &axis.pts, &axis.flux) {
+        (axis.pts, axis.flux) = (pts, flux);
+    }
     let (mut pts, mut flux, excised_oxbows) = meander_river(surf, grid, &axis.pts, &axis.flux, &ends);
 
     let conf = traced.hit_confluence.then(|| {
@@ -306,3 +333,4 @@ pub(super) fn run_evolution_wave(
         })
         .collect()
 }
+

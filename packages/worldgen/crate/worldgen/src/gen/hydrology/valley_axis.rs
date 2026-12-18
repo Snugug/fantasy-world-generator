@@ -15,6 +15,8 @@ pub struct ValleyAxis<'a> {
     /// Bucket size in degrees of longitude and latitude; each spans at least `cell_m` meters.
     cell_deg: [f64; 2],
     cell_m: f64,
+    /// The greatest |latitude| of any axis vertex (degrees).
+    max_abs_lat: f64,
     dims: [usize; 2],
     /// Vertex indices by bucket (CSR: bucket `b` holds `items[starts[b]..starts[b + 1]]`).
     starts: Vec<u32>,
@@ -36,10 +38,10 @@ impl<'a> ValleyAxis<'a> {
         if pts.is_empty() {
             (lo, hi) = ([0.0; 2], [0.0; 2]);
         }
-        let max_abs_lat = lo[1].abs().max(hi[1].abs()).min(89.0);
-        let cell_deg = [cell_m / surf.m_per_deg_lon(max_abs_lat), cell_m / surf.m_per_deg_lat];
+        let max_abs_lat = lo[1].abs().max(hi[1].abs());
+        let cell_deg = [cell_m / surf.m_per_deg_lon(max_abs_lat.min(89.0)), cell_m / surf.m_per_deg_lat];
         let dims = [0, 1].map(|a| (((hi[a] - lo[a]) / cell_deg[a]).floor() as usize + 1).min(4096));
-        let mut axis = ValleyAxis { pts, elev, origin: lo, cell_deg, cell_m, dims, starts: Vec::new(), items: Vec::new() };
+        let mut axis = ValleyAxis { pts, elev, origin: lo, cell_deg, cell_m, max_abs_lat, dims, starts: Vec::new(), items: Vec::new() };
         axis.fill_buckets();
         axis
     }
@@ -78,9 +80,8 @@ impl<'a> ValleyAxis<'a> {
         if m < 2 {
             return (0, self.pts.first().map_or(0.0, |&a| surf.dist_m(p, a)));
         }
-        let nearest = self.nearest_vertex(surf, p);
+        let (nearest, mut d) = self.nearest_vertex(surf, p);
         let seg_d = |a: usize| surf.dist_m(p, closest_point_on_segment(p, self.pts[a], self.pts[a + 1]));
-        let mut d = surf.dist_m(p, self.pts[nearest]);
         if nearest > 0 {
             d = d.min(seg_d(nearest - 1));
         }
@@ -90,9 +91,18 @@ impl<'a> ValleyAxis<'a> {
         (nearest, d)
     }
 
-    /// Nearest axis vertex to `p`: buckets searched in growing square rings until no unsearched
-    /// bucket can hold a nearer vertex.
-    fn nearest_vertex(&self, surf: &HydroSurface<'_>, p: Point2D) -> usize {
+    /// Nearest axis vertex to `p` and its distance (m): buckets searched in growing square rings
+    /// until no unsearched bucket can hold a nearer vertex.
+    ///
+    /// A vertex's distance is measured only when it could be nearest. It is at least its north
+    /// offset, and at least its east offset at the highest latitude `p` or the axis reaches, where
+    /// a degree of longitude is shortest; a vertex either bound puts beyond the nearest so far is
+    /// passed over, which leaves the answer the same and spares its cosine.
+    fn nearest_vertex(&self, surf: &HydroSurface<'_>, p: Point2D) -> (usize, f64) {
+        // Just under the true bounds, so rounding in the measured distance never tips a skip.
+        const UNDER: f64 = 1.0 - 1e-9;
+        let m_lat = surf.m_per_deg_lat * UNDER;
+        let m_lon = surf.m_per_deg_lon(self.max_abs_lat.max(p[1].abs())) * UNDER;
         let [cx, cy] = self.bucket(p);
         let (mut best, mut best_d) = (0usize, f64::INFINITY);
         let max_r = self.dims[0].max(self.dims[1]);
@@ -109,7 +119,11 @@ impl<'a> ValleyAxis<'a> {
                     }
                     let b = by * self.dims[0] + bx;
                     for &i in &self.items[self.starts[b] as usize..self.starts[b + 1] as usize] {
-                        let d = surf.dist_m(p, self.pts[i as usize]);
+                        let v = self.pts[i as usize];
+                        if (v[1] - p[1]).abs() * m_lat > best_d || (v[0] - p[0]).abs() * m_lon > best_d {
+                            continue;
+                        }
+                        let d = surf.dist_m(p, v);
                         if d < best_d || (d == best_d && (i as usize) < best) {
                             (best, best_d) = (i as usize, d);
                         }
@@ -117,6 +131,6 @@ impl<'a> ValleyAxis<'a> {
                 }
             }
         }
-        best
+        (best, best_d)
     }
 }

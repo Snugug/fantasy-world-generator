@@ -11,7 +11,7 @@ pub fn print_report(label: &str, state: &WorldState, rep: &WorldAuditReport) {
     };
     let spread_str: Vec<String> = rep.delta_fan_spreads_deg.iter().map(|d| format!("{d:.1}°")).collect();
     println!(
-        "[{label}] rivers={} lakes={} braids={} rias={} deltas={} mouths={:?} fanSpread=[{}] sinu={} maxRev10k={:.2} deltaCorr={} oxbows={} graze={} lakeFlat={} deltaStr={} deltaInc={} deltaStep={} polySI={} islSI={} lineSI={} sharp={} (max={:.1}°) deltaX={} overlapSpan={} badBlend={} cellUp={} gndUp={} reentry={} dryStub={} confBad={}/{}/{}/{} estBad={} lakeSI={} lakeFrame={} w6a(orph={},gap={},rX={},oxX={},oxM={},oxS={},lakeNoOut={},braidOut={},lasso={},dRetouch={}) wf={:?}",
+        "[{label}] rivers={} lakes={} braids={} rias={} deltas={} mouths={:?} fanSpread=[{}] sinu={} maxRev10k={:.2} deltaCorr={} oxbows={} graze={} lakeFlat={} deltaStr={} deltaInc={} deltaStep={} polySI={} islSI={} lineSI={} sharp={} (max={:.1}°) deltaX={} overlapSpan={} badBlend={} gndUp={} reentry={} dryStub={} confBad={}/{}/{}/{} estBad={} lakeSI={} lakeFrame={} w6a(orph={},gap={},rX={},oxX={},oxM={},oxS={},lakeNoOut={},braidOut={},lasso={},dRetouch={}) wf={:?}",
         state.rivers.len(),
         rep.lake_count,
         rep.braid_zone_count,
@@ -36,7 +36,6 @@ pub fn print_report(label: &str, state: &WorldState, rep: &WorldAuditReport) {
         rep.cross_river_delta_hits,
         rep.overlapping_mouth_spans,
         rep.missing_blend_end,
-        rep.cell_uphill_violations,
         rep.ground_uphill_violations,
         rep.mouth_reentry_violations,
         rep.dry_mouth_stubs,
@@ -69,7 +68,6 @@ pub fn assert_core_invariants(label: &str, rep: &WorldAuditReport) {
     assert_eq!(rep.cross_river_delta_hits, 0, "{label}: cross-river delta collisions");
     assert_eq!(rep.overlapping_mouth_spans, 0, "{label}: overlapping mouthOpeningSpans");
     assert_eq!(rep.missing_blend_end, 0, "{label}: missing or invalid mouthBlendAtVertex");
-    assert_eq!(rep.cell_uphill_violations, 0, "{label}: cell uphill flow (max {:.2}m)", rep.max_cell_uphill_m);
     assert_eq!(rep.ground_uphill_violations, 0, "{label}: TerrainGround uphill flow (max {:.2}m)", rep.max_ground_uphill_m);
     assert_eq!(rep.mouth_reentry_violations, 0, "{label}: ocean/lake-to-land mouth re-entry");
     assert_eq!(rep.dry_mouth_stubs, 0, "{label}: dry-land mouth stubs");

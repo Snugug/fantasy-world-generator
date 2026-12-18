@@ -118,8 +118,6 @@ pub struct WorldAuditReport {
     pub cross_river_delta_hits: usize,
     pub overlapping_mouth_spans: usize,
     pub missing_blend_end: usize,
-    pub cell_uphill_violations: usize,
-    pub max_cell_uphill_m: f64,
     pub ground_uphill_violations: usize,
     pub max_ground_uphill_m: f64,
     pub mouth_reentry_violations: usize,

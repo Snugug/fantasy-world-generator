@@ -1,11 +1,18 @@
 //! Phase 2 of valley incision (`valley_incision.rs`): finds where the continuous Renka-Shepard ground
-//! (`TerrainGround`) rises along a river or channel, using the EXACT candidate set
-//! (`ground_candidates_of`) that `ground_elevation_at` evaluates, and the cell elevations that would
-//! cut it down to `<= 1.0 m` uphill everywhere (steep canyon benches, waterfall lips and coasts too).
+//! (`TerrainGround`) rises along a river or channel, and the smallest lowering of the cells around
+//! each rise that takes it out.
+//!
+//! The ground at a point is a blend of the tangent planes of the cells whose reach covers it, and
+//! each plane's tilt comes from that cell's neighbours, so a rise of a few metres can be the work
+//! of a dozen cells. Each one's part is measured (how far the rise falls when that cell alone is
+//! lowered a metre) and the cells are lowered in proportion to their parts: the least total change
+//! of cell heights that removes the rise.
 
-use super::valley_incision::grade_far_side_wall;
-use crate::core::terrain_surface::ground_candidates_of::{ground_candidates_of, smooth_ground_elevation, GroundCand};
-use crate::core::WorldState;
+use crate::core::terrain_surface::compute_cell_elevation_gradients::compute_single_cell_gradient_with_elev;
+use crate::core::terrain_surface::ground_candidates_of::{
+    ground_candidates_of, smooth_ground_elevation, smooth_ground_elevation_with_candidates, GroundCand, GroundCandidates,
+};
+use crate::core::{WorldState, PIN_ELEVATION};
 use crate::gen::terrain_ground::Ground;
 use rayon::prelude::*;
 
@@ -18,163 +25,202 @@ pub(super) struct GroundFixes {
     pub(super) floors: Vec<(usize, f32)>,
 }
 
-/// One pass (`gpass`) over every polyline (`poly_cells`: the cell under each of its vertices).
+/// One pass over the polylines marked in `active` (`poly_cells`: the cell under each vertex of
+/// each polyline). `uphill` holds every polyline's largest ground rise as last measured, and is
+/// brought up to date for the active ones: a polyline over ground that has not changed since it
+/// was last measured would be measured the same again, and its fixes are already made.
 pub(super) fn ground_fixes(
     state: &WorldState,
     ground: &Ground,
-    polylines: &[&[f32]],
-    poly_cells: &[Vec<usize>],
-    gpass: usize,
+    (polylines, poly_cells): (&[&[f32]], &[Vec<usize>]),
+    active: &[bool],
+    uphill: &mut [f64],
 ) -> GroundFixes {
-    let results: Vec<GroundFixes> = polylines
+    let results: Vec<Option<GroundFixes>> = polylines
         .par_iter()
         .enumerate()
-        .map(|(pi, coords)| polyline_fixes(state, ground, coords, &poly_cells[pi], gpass))
+        .map(|(pi, coords)| {
+            active[pi].then(|| SCRATCH.with_borrow_mut(|sc| polyline_fixes(state, ground, coords, &poly_cells[pi], sc)))
+        })
         .collect();
     let mut all = GroundFixes::default();
-    for r in results {
-        if r.max_uphill > all.max_uphill {
-            all.max_uphill = r.max_uphill;
+    for (pi, r) in results.into_iter().enumerate() {
+        if let Some(r) = r {
+            uphill[pi] = r.max_uphill;
+            all.caps.extend(r.caps);
+            all.floors.extend(r.floors);
         }
-        all.caps.extend(r.caps);
-        all.floors.extend(r.floors);
     }
+    all.max_uphill = uphill.iter().copied().fold(0.0, f64::max);
     all
 }
 
-/// A polyline vertex whose ground lies more than 0.45 m above the lowest ground upstream of it.
-struct Uphill {
+thread_local! {
+    /// This thread's working storage, reused from one polyline to the next.
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::default();
+}
+
+/// Working storage of `polyline_fixes`.
+#[derive(Default)]
+struct Scratch {
+    /// A copy of the cell heights, changed and put back while the cells' parts are measured.
+    elev: Vec<f32>,
+    /// The candidates covering a rise and the lowest point upstream of it.
+    at: Vec<GroundCand>,
+    low: Vec<GroundCand>,
+    /// One of those lists with some planes re-tilted.
+    tilted: GroundCandidates,
+    /// The cells around a rise, and each one's part in it.
+    cells: Vec<usize>,
+    parts: Vec<f64>,
+}
+
+/// A point of a polyline: the cell it lies in and where it is.
+#[derive(Clone, Copy)]
+struct Spot {
+    cell: usize,
     lon: f64,
     lat: f64,
-    g: f64,
-    /// The cell's elevation.
-    c_h: f64,
-    running_min_g: f64,
-    excess: f64,
-    /// What the ground there is cut toward.
-    target_h: f64,
-    gpass: usize,
+}
+
+/// Ground standing `over` metres too high at `at`, against the lowest ground upstream at `low`.
+struct Rise {
+    at: Spot,
+    low: Spot,
+    over: f64,
+    /// The land modes of the candidates of the cells of `at` and `low`.
+    modes: [u8; 2],
 }
 
 /// The fixes along one polyline, walking it downstream.
-fn polyline_fixes(state: &WorldState, ground: &Ground, coords: &[f32], pcells: &[usize], gpass: usize) -> GroundFixes {
+fn polyline_fixes(state: &WorldState, ground: &Ground, coords: &[f32], pcells: &[usize], sc: &mut Scratch) -> GroundFixes {
     let mut out = GroundFixes::default();
-    let mut running_min_g = f64::INFINITY;
-    let mut min_pt = (usize::MAX, 0.0_f64, 0.0_f64);
+    let mut lowest: Option<(Spot, f64)> = None;
+    let mut copied = false;
     for vi in 0..coords.len() / 2 {
-        let c = pcells[vi];
-        if state.cells.waterbody_id[c] != -1 || state.cells.elevation_meters[c] < 0.0 {
+        let at = Spot { cell: pcells[vi], lon: coords[vi * 2] as f64, lat: coords[vi * 2 + 1] as f64 };
+        if state.cells.waterbody_id[at.cell] != -1 || state.cells.elevation_meters[at.cell] < 0.0 {
             continue;
         }
-        let lon = coords[vi * 2] as f64;
-        let lat = coords[vi * 2 + 1] as f64;
-        let g = smooth_ground_elevation(state, &ground.field, &ground.table, c as u32, lon, lat);
+        let g = smooth_ground_elevation(state, &ground.field, &ground.table, at.cell as u32, at.lon, at.lat);
         if g < 0.0 {
             continue;
         }
-        let uphill = !running_min_g.is_infinite() && g > running_min_g + 0.45;
-        if !uphill {
-            running_min_g = g;
-            min_pt = (c, lon, lat);
+        let Some((low, low_g)) = lowest.filter(|&(_, low_g)| g > low_g + 0.45) else {
+            lowest = Some((at, g));
             continue;
+        };
+        out.max_uphill = out.max_uphill.max(g - low_g);
+        let cands = ground_candidates_of(state, &ground.field, at.cell as u32, &ground.table);
+        let low_cands = ground_candidates_of(state, &ground.field, low.cell as u32, &ground.table);
+        deepen_water_above(state, cands, at, low_g, &mut out.floors);
+        if !copied {
+            sc.elev.clear();
+            sc.elev.extend_from_slice(state.cells.elevation_meters.as_slice());
+            copied = true;
         }
-        let excess = g - running_min_g;
-        if excess > out.max_uphill {
-            out.max_uphill = excess;
-        }
-        let target_h = (running_min_g + 0.05).max(0.25);
-        let c_h = state.cells.elevation_meters[c] as f64;
-        let c_cap = if gpass < 8 && c_h > g + 4.0 { (c_h - excess * 1.35).max(target_h) } else { target_h } as f32;
-        out.caps.push((c, c_cap));
-        if gpass >= 3 && min_pt.0 != usize::MAX && c_h > running_min_g + 2.0 {
-            grade_beyond_lowest(state, ground, min_pt, target_h, &mut out.caps);
-        }
-        let up = Uphill { lon, lat, g, c_h, running_min_g, excess, target_h, gpass };
-        for e in &ground_candidates_of(state, &ground.field, c as u32, &ground.table).entries {
-            cut_candidate(state, &up, e, &mut out);
-        }
+        covering(cands, at, &mut sc.at);
+        covering(low_cands, low, &mut sc.low);
+        let rise = Rise { at, low, over: g - (low_g + 0.05), modes: [cands.land_mode, low_cands.land_mode] };
+        lower_for_rise(state, &rise, sc, &mut out.caps);
     }
     out
 }
 
-/// Grades the far side walls of the land cells whose planes dip steeply at the lowest point upstream
-/// (`min_pt`: its cell, lon and lat).
-fn grade_beyond_lowest(state: &WorldState, ground: &Ground, min_pt: (usize, f64, f64), target_h: f64, caps: &mut Vec<(usize, f32)>) {
-    let mcands = ground_candidates_of(state, &ground.field, min_pt.0 as u32, &ground.table);
-    for e in &mcands.entries {
-        let nb = e.id as usize;
-        if state.cells.waterbody_id[nb] != -1 {
-            continue;
-        }
-        let (x_nb, y_nb, h0) = (e.cx as f64, e.cy as f64, e.h0 as f64);
-        let (dx, dy, r) = (min_pt.1 - x_nb, min_pt.2 - y_nb, e.r as f64);
-        let pl = h0 + e.gx as f64 * dx + e.gy as f64 * dy;
-        if (dx * dx + dy * dy).sqrt() < r * 1.05 && pl < h0 - 3.0 {
-            grade_far_side_wall(state, nb, x_nb, y_nb, dx, dy, h0, target_h, caps);
-        }
-    }
+/// `out` becomes the candidates of `cands` whose reach covers `at`, in their order.
+fn covering(cands: &GroundCandidates, at: Spot, out: &mut Vec<GroundCand>) {
+    out.clear();
+    out.extend(cands.entries.iter().copied().filter(|e| {
+        let (dx, dy, r) = (at.lon - e.cx as f64, at.lat - e.cy as f64, e.r as f64);
+        dx * dx + dy * dy < r * r
+    }));
 }
 
-/// Cuts candidate `e` of an uphill vertex: deepens a water candidate whose plane stands above the
-/// lowest ground, or lowers a land candidate (and, past it, its neighbours or far side wall).
-fn cut_candidate(state: &WorldState, up: &Uphill, e: &GroundCand, out: &mut GroundFixes) {
-    let nb = e.id as usize;
-    let h0 = e.h0 as f64;
-    let (dx, dy, r) = (up.lon - e.cx as f64, up.lat - e.cy as f64, e.r as f64);
-    let d = (dx * dx + dy * dy).sqrt();
-    let plane = h0 + e.gx as f64 * dx + e.gy as f64 * dy;
-    if d >= r * 1.05 {
-        return;
-    }
-    if state.cells.waterbody_id[nb] != -1 {
-        if h0 < 0.0 && plane > up.running_min_g + 0.25 {
-            deepen_water(state, nb, h0, &mut out.floors);
+fn neighbours(state: &WorldState, c: usize) -> &[u32] {
+    let mesh = &state.mesh;
+    &mesh.cell_neighbor_ids[mesh.cell_neighbor_offsets[c] as usize..mesh.cell_neighbor_offsets[c + 1] as usize]
+}
+
+/// Ground height at `at` from `cover` (the candidates covering it, land mode `mode`) with cell
+/// heights `elev`, the planes of `moved` (if any) and of its neighbours re-tilted to them.
+fn ground_at(state: &WorldState, (cover, mode): (&[GroundCand], u8), tilted: &mut GroundCandidates, elev: &[f32], at: Spot, moved: Option<usize>) -> f64 {
+    tilted.entries.clear();
+    tilted.entries.extend_from_slice(cover);
+    tilted.land_mode = mode;
+    if let Some(moved) = moved {
+        for e in &mut tilted.entries {
+            let id = e.id as usize;
+            if id == moved || neighbours(state, moved).contains(&e.id) {
+                e.h0 = elev[id];
+                (e.gx, e.gy) = compute_single_cell_gradient_with_elev(state, elev, id);
+            }
         }
-        return;
     }
-    if !(h0 > up.running_min_g + 0.25 || plane > up.running_min_g + 0.25) {
-        return;
+    let mesh = &state.mesh;
+    smooth_ground_elevation_with_candidates(tilted, mesh.cell_lon[at.cell] as f64, mesh.cell_lat[at.cell] as f64, elev[at.cell] as f64, at.lon, at.lat)
+}
+
+/// How far `rise.at` stands above `rise.low` (see `ground_at`).
+fn rise_height(state: &WorldState, rise: &Rise, sc: &mut Scratch, moved: Option<usize>) -> f64 {
+    let at = ground_at(state, (&sc.at, rise.modes[0]), &mut sc.tilted, &sc.elev, rise.at, moved);
+    at - ground_at(state, (&sc.low, rise.modes[1]), &mut sc.tilted, &sc.elev, rise.low, moved)
+}
+
+/// The share of each rise taken out in one pass. Rises are corrected one by one though they share
+/// cells, so a full correction of one can put back its neighbour's; part corrections settle.
+const STEP: f64 = 0.6;
+
+/// Caps for the land cells around `rise` that take it out with the least total lowering: each
+/// cell's part is how far the rise falls when it alone is lowered a metre.
+fn lower_for_rise(state: &WorldState, rise: &Rise, sc: &mut Scratch, caps: &mut Vec<(usize, f32)>) {
+    let mut cells = std::mem::take(&mut sc.cells);
+    cells.clear();
+    for e in &sc.at {
+        cells.push(e.id as usize);
+        cells.extend(neighbours(state, e.id as usize).iter().map(|&n| n as usize));
     }
-    let u = (d / (r * 1.05).max(1e-6)).clamp(0.0, 1.0);
-    let new_h = if up.gpass < 8 && up.c_h > up.g + 4.0 && plane <= h0 + 0.4 {
-        (h0 - up.excess * (1.25 * (1.0 - 0.50 * u)).clamp(0.30, 1.25)).max(up.target_h)
-    } else {
-        let keep = (u * u * 0.65).min(0.60);
-        (up.target_h + (h0 - up.target_h).max(0.0) * keep).min(h0 - up.excess * 1.2).max(up.target_h)
-    } as f32;
-    out.caps.push((nb, new_h));
-    if plane > h0 + 0.4 {
-        lower_land_neighbours(state, nb, up, &mut out.caps);
-    } else if up.gpass >= 3 && plane < h0 - 3.0 {
-        grade_far_side_wall(state, nb, e.cx as f64, e.cy as f64, dx, dy, h0, up.target_h, &mut out.caps);
+    cells.sort_unstable();
+    cells.dedup();
+    cells.retain(|&c| state.cells.waterbody_id[c] == -1 && sc.elev[c] > 0.25 && (state.cells.pinned_mask[c] & PIN_ELEVATION) == 0);
+    let before = rise_height(state, rise, sc, None);
+    let mut parts = std::mem::take(&mut sc.parts);
+    parts.clear();
+    for &c in &cells {
+        let h = sc.elev[c];
+        sc.elev[c] = h - 1.0;
+        parts.push((before - rise_height(state, rise, sc, Some(c))).max(0.0));
+        sc.elev[c] = h;
+    }
+    let total: f64 = parts.iter().map(|p| p * p).sum();
+    if total >= 1e-9 {
+        for (&c, &part) in cells.iter().zip(&parts) {
+            if part > 0.0 {
+                caps.push((c, (sc.elev[c] as f64 - STEP * rise.over * part / total) as f32));
+            }
+        }
+    }
+    (sc.cells, sc.parts) = (cells, parts);
+}
+
+/// Deepens the water cells whose planes stand above the lowest ground upstream (`low_g`) at `at`.
+fn deepen_water_above(state: &WorldState, cands: &GroundCandidates, at: Spot, low_g: f64, floors: &mut Vec<(usize, f32)>) {
+    for e in &cands.entries {
+        let (nb, h0) = (e.id as usize, e.h0 as f64);
+        let (dx, dy, r) = (at.lon - e.cx as f64, at.lat - e.cy as f64, e.r as f64);
+        let plane = h0 + e.gx as f64 * dx + e.gy as f64 * dy;
+        if state.cells.waterbody_id[nb] != -1 && (dx * dx + dy * dy).sqrt() < r * 1.05 && h0 < 0.0 && plane > low_g + 0.25 {
+            deepen_water(state, nb, h0, floors);
+        }
     }
 }
 
 /// Deepens water cell `nb` (elevation `h0`) and its deep water neighbours.
 fn deepen_water(state: &WorldState, nb: usize, h0: f64, floors: &mut Vec<(usize, f32)>) {
     floors.push((nb, (h0 * 0.25).min(-2.0) as f32));
-    let sn = state.mesh.cell_neighbor_offsets[nb] as usize;
-    let en = state.mesh.cell_neighbor_offsets[nb + 1] as usize;
-    for j in sn..en {
-        let nb2 = state.mesh.cell_neighbor_ids[j] as usize;
-        let h2 = state.cells.elevation_meters[nb2] as f64;
-        if state.cells.waterbody_id[nb2] != -1 && h2 < -4.0 {
-            floors.push((nb2, (h2 * 0.35).min(-4.0) as f32));
-        }
-    }
-}
-
-/// Lowers the land neighbours of cell `nb` that stand above the lowest ground upstream.
-fn lower_land_neighbours(state: &WorldState, nb: usize, up: &Uphill, caps: &mut Vec<(usize, f32)>) {
-    let sn = state.mesh.cell_neighbor_offsets[nb] as usize;
-    let en = state.mesh.cell_neighbor_offsets[nb + 1] as usize;
-    for j in sn..en {
-        let nb2 = state.mesh.cell_neighbor_ids[j] as usize;
-        if state.cells.waterbody_id[nb2] == -1 {
-            let h2 = state.cells.elevation_meters[nb2] as f64;
-            if h2 > up.running_min_g + 0.5 {
-                caps.push((nb2, (up.target_h + (h2 - up.target_h) * 0.45).max(up.target_h) as f32));
-            }
+    for &nb2 in neighbours(state, nb) {
+        let h2 = state.cells.elevation_meters[nb2 as usize] as f64;
+        if state.cells.waterbody_id[nb2 as usize] != -1 && h2 < -4.0 {
+            floors.push((nb2 as usize, (h2 * 0.35).min(-4.0) as f32));
         }
     }
 }

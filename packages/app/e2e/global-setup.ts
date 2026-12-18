@@ -10,10 +10,19 @@ import {
 
 async function waitForIdbWarm(page: import('@playwright/test').Page): Promise<void> {
   const deadline = Date.now() + 20_000;
+  let seen = '';
   while (Date.now() < deadline) {
     const counts = await page.evaluate(async () => {
+      // Opening a database that does not exist yet creates it empty, and the app, opening it
+      // afterwards at the same version, never gets to add its stores. So only databases the app
+      // has already made are opened here.
+      const made = new Set((await indexedDB.databases()).map((d) => d.name));
       const countStore = (dbName: string, storeName: string): Promise<number> =>
         new Promise((resolve) => {
+          if (!made.has(dbName)) {
+            resolve(0);
+            return;
+          }
           const req = indexedDB.open(dbName);
           req.onerror = () => resolve(0);
           req.onsuccess = () => {
@@ -44,9 +53,12 @@ async function waitForIdbWarm(page: import('@playwright/test').Page): Promise<vo
       return { worlds, atlases, tiles };
     });
     if (counts.worlds >= 1 && counts.atlases >= 1 && counts.tiles >= 6) return;
+    seen = `${counts.worlds} worlds, ${counts.atlases} atlases, ${counts.tiles} tiles`;
     await page.waitForTimeout(200);
   }
-  throw new Error('Timed out waiting for IndexedDB world/atlas/tile caches to flush');
+  throw new Error(
+    `Timed out waiting for IndexedDB world/atlas/tile caches to flush (need 1 world, 1 atlas, 6 tiles; saw ${seen})`,
+  );
 }
 
 function removeSingletonLocks(dir: string): void {

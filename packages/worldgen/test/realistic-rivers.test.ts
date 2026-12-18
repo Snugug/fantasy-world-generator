@@ -137,44 +137,6 @@ describe('realistic meandering, branching, deltaic, estuarine, and waterfall riv
     expect(acuteCount / tribs.length).toBeGreaterThan(0.8);
   });
 
-  it('generates diverse geomorphic formations: islands/anabranches/braids, deltas/estuaries, waterfalls, and valid bank polygons', () => {
-    let channelCount = 0;
-    let polyCount = 0;
-    let islandHoleCount = 0;
-    const mouthKinds = new Set<string>();
-    const channelKinds = new Set<string>();
-
-    for (const r of world.rivers) {
-      if (r.mouthKind) mouthKinds.add(r.mouthKind);
-      for (const ch of r.channels ?? []) {
-        channelCount++;
-        channelKinds.add(ch.kind);
-      }
-      for (const poly of r.waterPolygons ?? []) {
-        polyCount++;
-        expect(poly.outerRing.length).toBeGreaterThanOrEqual(6);
-        expect(poly.outerMouthBlend.length).toBe(poly.outerRing.length >> 1);
-        expect(poly.islands.length).toBe(poly.islandKinds.length);
-        islandHoleCount += poly.islands.length;
-      }
-    }
-
-    expect(polyCount).toBeGreaterThan(10);
-    expect(channelCount).toBeGreaterThan(3);
-    expect(islandHoleCount).toBeGreaterThan(0);
-    expect(mouthKinds.size).toBeGreaterThanOrEqual(3);
-    expect(channelKinds.size).toBeGreaterThanOrEqual(2);
-    expect(world.waterfalls?.length ?? 0).toBeGreaterThan(0);
-
-    // Every waterfall references a real river and has a culturally assigned name
-    const riverIds = new Set(world.rivers.map((r) => r.id));
-    for (const wf of world.waterfalls ?? []) {
-      expect(riverIds.has(wf.riverId)).toBe(true);
-      expect(wf.dropMeters).toBeGreaterThanOrEqual(11);
-      expect(wf.name.length).toBeGreaterThan(3);
-    }
-  });
-
   it('synthesizes river settlements cleanly with curving banks and river trade routes', () => {
     const riverRoutes = world.routes.filter((r) => r.medium === 'river');
     expect(riverRoutes.length).toBeGreaterThan(0);

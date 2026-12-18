@@ -208,6 +208,13 @@ impl Waters<'_> {
         self.seg_river_wet_m(a, b) <= 135.0
     }
 
+    /// Whether the run of track `arc` may replace the track: `chord_fair_ok` of each piece, and the
+    /// river water under the whole run no more than one short bridge's.
+    pub fn arc_fair_ok(&self, arc: &[Point2D], allow_bridge: bool) -> bool {
+        arc.windows(2).all(|s| self.chord_fair_ok(s[0], s[1], allow_bridge))
+            && (!allow_bridge || arc.windows(2).map(|s| self.seg_river_wet_m(s[0], s[1])).sum::<f64>() <= 135.0)
+    }
+
     /// Whether `cand` is dry land clear of lakes and of rivers within `river_margin` metres.
     fn is_clear_ground(&self, cand: Point2D, river_margin: f64) -> bool {
         self.dry.is_dry_land(cand[0], cand[1])

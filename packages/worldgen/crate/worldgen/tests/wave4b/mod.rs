@@ -75,6 +75,14 @@ pub fn audit_wave4b_32k(state: &WorldState) -> Wave4bStats {
     st
 }
 
+/// The rail part of the audit alone: every rail route against the drawn sea, lakes and rivers.
+pub fn audit_rail_water(state: &WorldState) -> Wave4bStats {
+    let mut st = Wave4bStats::default();
+    let (lake_idx, river_idx, dry_idx) = (get_lake_polygon_index(state), get_river_crossing_index(state), get_rendered_dry_land_index(state));
+    rail_routes::audit_rail_routes(state, (&lake_idx, &river_idx, &dry_idx), &mut st);
+    st
+}
+
 /// The rings of the settlement's water areas of `kind` (at least three points).
 fn water_rings(geom: &RealizedSettlementGeometry, kind: CityWaterKind) -> Vec<Vec<[f64; 2]>> {
     geom.water_areas.iter().filter(|w| w.kind == kind && w.ring.len() >= 6).map(|w| decode_meter_pts(&w.ring)).collect()

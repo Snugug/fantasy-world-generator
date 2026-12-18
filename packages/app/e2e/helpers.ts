@@ -43,6 +43,8 @@ export async function latestCachedWorldTimestamp(page: Page): Promise<number> {
     () =>
       new Promise<number>((resolve) => {
         const req = indexedDB.open('fantasy-maps-world-cache');
+        // The app has not made this database yet: do not make an empty one in its place.
+        req.onupgradeneeded = () => req.transaction?.abort();
         req.onerror = () => resolve(0);
         req.onsuccess = () => {
           const db = req.result;

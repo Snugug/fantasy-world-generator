@@ -1,10 +1,10 @@
-//! Automated equivalence & performance regression tests for worldgen spatial indices,
-//! sweep-line polygon cleanup, and full-resolution `seed=2026` (`32k`) generation budgets.
+//! Equivalence tests for worldgen spatial indices and sweep-line polygon cleanup against brute
+//! force. Generation time is held by `perf_regression_ratchet`, on units that cancel the machine's
+//! speed and load; a wall-clock budget here measured the machine as much as the code.
 
 use fmg_worldgen::core::{
     create_prng, LandmassTemplate, RiverIslandKind, WaterbodyKind, WorldGenerationOverrides, WorldState,
 };
-use fmg_worldgen::gen::biomes::generate_biomes;
 use fmg_worldgen::gen::hydrology::bank_cleanup::proper_or_touch_intersect;
 use fmg_worldgen::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
 use fmg_worldgen::gen::hydrology::ring_geom::point_in_ring;
@@ -13,13 +13,10 @@ use fmg_worldgen::gen::hydrology::sweep_intersect::{
 };
 use fmg_worldgen::gen::hydrology::terrain_surface::segment_intersection;
 use fmg_worldgen::gen::hydrology::water_boundary_index::WaterBoundaryIndex;
-use fmg_worldgen::gen::polities::generate_settlements_and_polities::generate_settlements_and_polities;
 use fmg_worldgen::gen::polities::rendered_dry_land::is_on_rendered_dry_land;
-use fmg_worldgen::gen::settlement_ontology::generate_routes_and_economies;
 use fmg_worldgen::gen::spline::Point2D;
 use fmg_worldgen::gen::topology::generate_topology::generate_topology;
 use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
-use std::time::Instant;
 
 fn brute_force_is_on_rendered_dry_land(state: &WorldState, lon: f64, lat: f64) -> bool {
     if state.landmass_polygons.is_empty() {
@@ -170,61 +167,6 @@ fn sweep_line_matches_brute_force_exact_earliest_intersection() {
             "ring sweep mismatch on case {case}"
         );
         assert_eq!(bf_count, sw_count, "ring intersection count mismatch on case {case}");
-    }
-}
-
-#[test]
-fn seed_2026_default_32k_performance_budget() {
-    let t_total = Instant::now();
-    let overrides = WorldGenerationOverrides {
-        target_cell_count: Some(32_000),
-        template: Some(LandmassTemplate::Continents),
-        ..Default::default()
-    };
-
-    let t_mesh = Instant::now();
-    let mut state = initial_world_state(2026.0, &overrides);
-    let d_mesh = t_mesh.elapsed().as_secs_f64();
-
-    let t_topo = Instant::now();
-    generate_topology(&mut state);
-    let d_topo = t_topo.elapsed().as_secs_f64();
-
-    let t_ch = Instant::now();
-    generate_climate_and_hydrology(&mut state);
-    let d_ch = t_ch.elapsed().as_secs_f64();
-
-    let t_bio = Instant::now();
-    generate_biomes(&mut state);
-    let d_bio = t_bio.elapsed().as_secs_f64();
-
-    let t_pol = Instant::now();
-    generate_settlements_and_polities(&mut state);
-    let d_pol = t_pol.elapsed().as_secs_f64();
-
-    let t_re = Instant::now();
-    generate_routes_and_economies(&mut state);
-    let d_re = t_re.elapsed().as_secs_f64();
-
-    let d_total = t_total.elapsed().as_secs_f64();
-    eprintln!(
-        "[32k seed=2026] mesh={d_mesh:.3}s topo={d_topo:.3}s climate-hydrology={d_ch:.3}s \
-         biomes={d_bio:.3}s polities={d_pol:.3}s routes-economies={d_re:.3}s total={d_total:.3}s \
-         (rivers={}, settlements={}, routes={}, rural_sites={})",
-        state.rivers.len(),
-        state.settlements.len(),
-        state.routes.len(),
-        state.rural_sites.as_ref().map_or(0, |v| v.len()),
-    );
-
-    assert!(!state.rivers.is_empty());
-    assert!(!state.routes.is_empty());
-    assert!(state.rural_sites.as_ref().is_some_and(|v| !v.is_empty()));
-
-    #[cfg(not(debug_assertions))]
-    {
-        assert!(d_ch < 1.5, "climate-hydrology exceeded 1.5s release budget: {d_ch:.3}s");
-        assert!(d_total < 4.0, "full 32k worldgen exceeded 4.0s release budget: {d_total:.3}s");
     }
 }
 

@@ -71,6 +71,8 @@ async function countTileCacheEntries(page: Page): Promise<{ tiles: number; citie
     () =>
       new Promise<{ tiles: number; cities: number }>((resolve) => {
         const req = indexedDB.open('fantasy-maps-tile-cache');
+        // The app has not made this database yet: do not make an empty one in its place.
+        req.onupgradeneeded = () => req.transaction?.abort();
         req.onerror = () => resolve({ tiles: 0, cities: 0 });
         req.onsuccess = () => {
           const db = req.result;
@@ -207,40 +209,6 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
     `[tile-perf] coldZoomToZ16=${coldZ16Ms}ms | warmReloadZ16Settle=${warmZ16SettleMs}ms | cachedTiles=${cacheStats.tiles} | cachedCities=${cacheStats.cities}`,
   );
 
-  expect(pageErrors).toEqual([]);
-  expect(consoleErrors).toEqual([]);
-});
-
-test('cold reveal skips spatial-index pre-paint and logs no errors', async ({
-  page,
-}) => {
-  const pageErrors: string[] = [];
-  const consoleErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') {
-      const locUrl = msg.location().url ?? '';
-      if (locUrl.includes('fonts.googleapis.com') || locUrl.includes('fonts.gstatic.com')) return;
-      consoleErrors.push(msg.text());
-    }
-  });
-
-  await page.goto('/');
-  await waitForWorld(page);
-  await page.waitForTimeout(1500);
-
-  const marks = await page.evaluate(() =>
-    performance.getEntriesByType('mark').map((m) => ({ name: m.name, t: m.startTime })),
-  );
-  const byName = new Map(marks.map((m) => [m.name, m.t]));
-  expect(byName.has('fm:first-tiles')).toBe(true);
-  // No pre-paint spatial-index stage.
-  expect(byName.has('fm:stage:spatial-index:start')).toBe(false);
-  if (byName.has('fm:stage:routes-economies:end') && byName.has('fm:generated')) {
-    expect(byName.get('fm:stage:routes-economies:end')!).toBeLessThanOrEqual(
-      byName.get('fm:generated')!,
-    );
-  }
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });

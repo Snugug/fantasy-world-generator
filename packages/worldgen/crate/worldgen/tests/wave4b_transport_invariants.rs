@@ -10,7 +10,8 @@ use fmg_worldgen::gen::city::site_context::build_city_site_context::build_city_s
 use fmg_worldgen::gen::city::site_context::get_world_water_index::CityCaches;
 use fmg_worldgen::gen::city::synthesize_city::synthesize_settlement_geometry;
 use transport_common::build_full_world;
-use wave4b::{audit_wave4b_32k, Wave4bStats};
+use fmg_worldgen::pipeline::rescale_world_state_jsb;
+use wave4b::{audit_rail_water, audit_wave4b_32k, Wave4bStats};
 
 /// Prints the world's river, bridge, rail-corridor, estuary, spring and sprawl counts, and for
 /// seed 2026 the named settlements' figures.
@@ -160,4 +161,14 @@ fn wave4b_32k_invariants() {
         check_wave6c(&st, &state, seed, &mut failures);
     }
     assert!(failures.is_empty(), "Wave 4B 32k invariant failures:\n  {}", failures.join("\n  "));
+}
+
+/// A world resized by its owner is given new towns and new railways. Those railways keep to the
+/// same rule as a new world's: no track over the sea or a lake.
+#[test]
+fn a_resized_worlds_railways_run_over_no_sea_or_lake() {
+    let made = fmg_js::jsb::to_bytes(&build_full_world(2026, LandmassTemplate::Continents, 32_000)).unwrap();
+    let state: WorldState = fmg_js::jsb::from_bytes(&rescale_world_state_jsb(&made, 6_000.0).unwrap()).unwrap();
+    let st = audit_rail_water(&state);
+    assert!(st.rail_longitudinal_or_ocean_intrusions.is_empty(), "{:#?}", st.rail_longitudinal_or_ocean_intrusions);
 }

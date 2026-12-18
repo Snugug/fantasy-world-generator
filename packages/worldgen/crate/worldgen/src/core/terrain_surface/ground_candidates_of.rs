@@ -27,7 +27,7 @@ pub struct GroundCand {
 }
 
 /// For a nearest cell, the cells searched around it, by ascending `slack`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GroundCandidates {
     pub entries: Vec<GroundCand>,
     /// `0` = every candidate has `h0 < 0` (all ocean), `1` = every candidate plane is strictly > 0

@@ -1,8 +1,9 @@
 //! Anti-longitudinal-immersion valley-flank deflection, waterfall avoidance, perpendicular
 //! bank-to-bank crossing snapping, and `Route.bridge_spans` / `Route.ferry_spans` extraction.
 
+use super::square_crossing::{emit_crossing, CrossingCtx};
 use super::river_bridge_probes::{
-    compute_wet_run_alignment, deflect_around_waterfall, deflect_out_of_water, emit_smooth_dry_approach, push_pt_dedup,
+    compute_wet_run_alignment, deflect_around_waterfall, deflect_out_of_water, push_pt_dedup,
     snap_perpendicular_crossing, trim_crossing_to_banks,
 };
 use super::hydro_subdivide::subdivide_near_hydro;
@@ -21,6 +22,35 @@ use fmg_js::jsb::Float32Array;
 pub use super::river_bridge_probes::{BridgedLandRoute, MAX_WORLD_BRIDGE_SPAN_M};
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 
+/// Whether the path leaves the water of the wet run `run_start..=run_end` on the bank it entered
+/// from. Its offset from the river's centreline (the nearest centreline point to the path point)
+/// turns with the river round a bend, and reverses only where the path crosses the centreline: an
+/// even count of reversals from the dry point before the run to the dry point after it is one bank.
+fn wet_run_stays_on_one_bank(
+    dense: &[Point2D],
+    wet_hits: &[Option<super::river_crossing_index::RiverWaterHit>],
+    run_start: usize,
+    run_end: usize,
+    m_lon: f64,
+    m_lat: f64,
+) -> bool {
+    let offset = |p: Point2D, k: usize| {
+        let axis = wet_hits[k].unwrap().axis_pt;
+        [(p[0] - axis[0]) * m_lon, (p[1] - axis[1]) * m_lat]
+    };
+    let ends = [offset(dense[run_start - 1], run_start), offset(dense[run_end + 1], run_end)];
+    let offsets = std::iter::once(ends[0]).chain((run_start..=run_end).map(|k| offset(dense[k], k))).chain([ends[1]]);
+    let mut last: Option<[f64; 2]> = None;
+    let mut crossings = 0;
+    for d in offsets.filter(|d| crate::math::len2(d[0], d[1]) > 0.5) {
+        if last.is_some_and(|l| l[0] * d[0] + l[1] * d[1] < 0.0) {
+            crossings += 1;
+        }
+        last = Some(d);
+    }
+    crossings % 2 == 0
+}
+
 fn deflect_and_snap_pass(
     state: &WorldState,
     idx: &RiverCrossingIndex,
@@ -36,6 +66,8 @@ fn deflect_and_snap_pass(
 
     let mut clean: Vec<Point2D> = Vec::with_capacity(dense.len() + 16);
     let mut i = 0usize;
+    // The road laid before this index belongs to an earlier crossing: an approach never takes it back.
+    let mut floor_after_crossing = 0usize;
     while i < dense.len() {
         if wet_hits[i].is_none() {
             push_pt_dedup(&mut clean, dense[i]);
@@ -43,6 +75,7 @@ fn deflect_and_snap_pass(
             continue;
         }
         let run_start = i;
+        let floor = floor_after_crossing;
         let mut run_end = i;
         let mut max_w = wet_hits[i].unwrap().width_m;
         let mut run_len_m = 0.0;
@@ -74,6 +107,7 @@ fn deflect_and_snap_pass(
             i = run_end + 1;
             continue;
         }
+        let mut next_i = run_end + 1;
         let entry_dry = dense[run_start - 1];
         let exit_dry = dense[run_end + 1];
         let mid_idx = (run_start + run_end) / 2;
@@ -82,13 +116,7 @@ fn deflect_and_snap_pass(
 
         let cos_lat = f64::cos(mid_hit.axis_pt[1] * DEG_TO_RAD).max(0.15);
         let m_lon = m_per_deg * cos_lat;
-        let nx = -mid_hit.tangent[1];
-        let ny = mid_hit.tangent[0];
-        let s_entry = (entry_dry[0] - mid_hit.axis_pt[0]) * m_lon * nx
-            + (entry_dry[1] - mid_hit.axis_pt[1]) * m_per_deg * ny;
-        let s_exit = (exit_dry[0] - mid_hit.axis_pt[0]) * m_lon * nx
-            + (exit_dry[1] - mid_hit.axis_pt[1]) * m_per_deg * ny;
-        let same_bank = s_entry * s_exit > 0.0;
+        let same_bank = wet_run_stays_on_one_bank(dense, &wet_hits, run_start, run_end, m_lon, m_per_deg);
         let mean_align = compute_wet_run_alignment(dense, &wet_hits, run_start, run_end, m_per_deg);
         let is_longitudinal = same_bank
             || (run_len_m > (max_w * 3.5).max(450.0) && mean_align > 0.86)
@@ -195,14 +223,8 @@ fn deflect_and_snap_pass(
             max_w,
             m_per_deg,
         ) {
-            let bdx = (b1[0] - b0[0]) * m_lon;
-            let bdy = (b1[1] - b0[1]) * m_per_deg;
-            let bl = crate::math::len2(bdx, bdy).max(1e-6);
-            let out_in = [-bdx / bl, -bdy / bl];
-            let out_out = [bdx / bl, bdy / bl];
-            emit_smooth_dry_approach(state, idx, &mut clean, entry_dry, b0, true, out_in, max_w, min_bridge_w, r, m_per_deg, true);
-            push_pt_dedup(&mut clean, b1);
-            emit_smooth_dry_approach(state, idx, &mut clean, b1, exit_dry, false, out_out, max_w, min_bridge_w, r, m_per_deg, false);
+            let cx = CrossingCtx { state, idx, dense, wet_hits: &wet_hits, min_bridge_w, r, m_per_deg, m_lon, max_w };
+            next_i = emit_crossing(&cx, &mut clean, floor, (run_start, run_end), (b0, b1));
         } else {
             let mut cur_ref = entry_dry;
             for k in run_start..=run_end {
@@ -225,7 +247,8 @@ fn deflect_and_snap_pass(
                 }
             }
         }
-        i = run_end + 1;
+        floor_after_crossing = clean.len();
+        i = next_i;
     }
     clean
 }
@@ -320,3 +343,4 @@ pub fn sanitize_and_bridge_land_route_with(
     }
     BridgedLandRoute { coordinates: Float32Array::from(flat), bridge_spans, ferry_spans }
 }
+

@@ -1,5 +1,6 @@
 //! Hydrology & fluvial geomorphology pipeline.
 
+pub mod axis_low_ground;
 pub mod bank_cleanup;
 pub mod bank_polygons;
 pub mod branching;

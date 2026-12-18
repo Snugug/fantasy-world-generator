@@ -1,4 +1,4 @@
-//! 5. Monotonic elevation (discrete Voronoi + continuous TerrainGround) on main stem & channels.
+//! 5. Monotonic elevation (the continuous TerrainGround) on main stem & channels.
 
 use super::{World, WorldAuditReport};
 use fmg_worldgen::core::terrain_surface::ground_candidates_of::ground_candidates_of;
@@ -6,10 +6,11 @@ use fmg_worldgen::gen::spline::Point2D;
 use fmg_worldgen::gen::terrain_ground::ground_elevation_at;
 use fmg_worldgen::gen::voronoi_geom::find_nearest_cell;
 
-/// Walks `poly_pts` downstream, counting cell and ground elevation rises over the running low.
+/// Walks `poly_pts` downstream, counting rises of the drawn ground over the running low. (The
+/// river runs over that ground, off the cell centres: the height of the cell under a point of it
+/// is not the river's.)
 pub(super) fn check_elev_mono(w: &World<'_>, river_id: u32, poly_pts: &[Point2D], rep: &mut WorldAuditReport) {
     let (state, tg) = (w.state, &w.tg);
-    let mut run_cell = f64::INFINITY;
     let mut run_ground = f64::INFINITY;
     let mut hint = 0usize;
     for &p in poly_pts {
@@ -20,14 +21,6 @@ pub(super) fn check_elev_mono(w: &World<'_>, river_id: u32, poly_pts: &[Point2D]
         let ce = state.cells.elevation_meters[hint] as f64;
         if ce < 0.0 {
             continue;
-        }
-        if run_cell.is_infinite() {
-            run_cell = ce;
-        } else if ce > run_cell + 0.02 {
-            rep.cell_uphill_violations += 1;
-            rep.max_cell_uphill_m = rep.max_cell_uphill_m.max(ce - run_cell);
-        } else {
-            run_cell = ce;
         }
         let ge = ground_elevation_at(tg, state, p[0], p[1]);
         if ge >= 0.0 {

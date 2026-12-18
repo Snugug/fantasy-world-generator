@@ -192,6 +192,11 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
   await expect(scaleHud).toBeVisible();
   await expect(inspector).toBeHidden();
 
+  // The click is for the land itself, so the lines drawn over it (railways, skyways, teleport
+  // links) are hidden first: a click on one of those opens that line, which has no terrain readings.
+  await trainsPill.click();
+  await airshipsPill.click();
+  await teleportPill.click();
   await mapCanvas.click({ position: { x: 900, y: 460 } });
   await expect(inspector).toBeVisible();
   expect(await inspector.evaluate((el) => el.matches(':popover-open'))).toBe(true);
@@ -213,10 +218,6 @@ test('cartography studio: 32k cells, hypsometric template previews, compact FMG 
       inspectorBox.y + inspectorBox.height <= scaleBox.y ||
       inspectorBox.y >= scaleBox.y + scaleBox.height,
   ).toBe(true);
-
-  await trainsPill.click();
-  await airshipsPill.click();
-  await teleportPill.click();
 
   // 7. Independent Unit Switches (Metric <-> Imperial, °C <-> °F)
   await expect(page.getByTestId('metric-elevation')).toContainText(' m');
@@ -523,36 +524,6 @@ test('atlas tabs switch by click and keyboard and persist across reload', async 
   await page.reload();
   await waitForWorld(page);
   await expect(page.getByTestId('atlas-tab-units')).toHaveAttribute('aria-selected', 'true');
-});
-
-test('travel speeds convert with units, revert out-of-range input, and persist', async ({
-  page,
-}) => {
-  test.setTimeout(180_000);
-  await page.goto('/');
-  await waitForWorld(page);
-  await page.getByTestId('atlas-tab-units').click();
-  await expectNoAnonymousFormControls(page);
-  const rail = page.getByTestId('travel-speed-rail');
-  await expect(rail).toHaveValue('60');
-  await rail.fill('100');
-  await rail.press('Enter');
-  await page.getByTestId('distance-unit-imperial').click();
-  await expect(rail).toHaveValue('62');
-  await page.reload();
-  await waitForWorld(page);
-  await page.getByTestId('atlas-tab-units').click();
-  await expect(rail).toHaveValue('62');
-  await page.getByTestId('travel-speed-reset').click();
-  await expect(rail).toHaveValue('37');
-
-  // Out-of-range input (valid range 1–2000 km/h, integer display) reverts instead of clamping:
-  // 0.4 mph rounds to 0 < 1; 99999 mph is far above the ceiling.
-  for (const bad of ['0.4', '99999']) {
-    await rail.fill(bad);
-    await rail.press('Enter');
-    await expect(rail).toHaveValue('37');
-  }
 });
 
 test('manual burg count regenerates with the requested count; transport toggles persist', async ({

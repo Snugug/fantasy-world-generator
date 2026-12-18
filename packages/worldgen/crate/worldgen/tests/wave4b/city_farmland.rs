@@ -80,14 +80,8 @@ impl CityAudit<'_> {
             .ground_areas
             .iter()
             .filter(|g| g.kind != CityGroundKind::CanopyZone && g.ring.len() >= 6)
-            .filter_map(|g| {
-                let ring = decode_meter_pts(&g.ring);
-                let c = ring_centroid(&ring);
-                if pad_ring_opt.as_ref().is_some_and(|pr| point_in_poly(c[0], c[1], pr)) {
-                    return None;
-                }
-                Some(ring)
-            })
+            // Every field counts, wherever its middle lies: a sample is only taken off the pad.
+            .map(|g| decode_meter_pts(&g.ring))
             .collect();
         if farm_rings.len() >= 4 {
             let scan = self.farmland_scan(pad_ring_opt, farm_rings);
