@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context/layout-at.ts (station layout evaluation).
+//! Layout at for site context.
 
 use super::build_city_site_context_args::SiteBuild;
 use super::city_site_context_road_conflict_at_args::RoadConflictAtState;

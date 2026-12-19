@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/world/remap-world-geometry.ts.
+//! Remap world geometry helpers (`initial_world_state`, `bounds_equal`, `remap_world_geometry`) for world.
 
 use crate::core::{
     create_empty_world_cells, create_world_meta, GeoBounds, MeshGraph, River, WorldGenerationOverrides, WorldMeta, WorldState,

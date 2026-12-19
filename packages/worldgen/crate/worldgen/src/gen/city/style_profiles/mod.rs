@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/style-profiles.ts (barrel) and the style-profiles/ directory.
+//! Style profiles module (building_archetype, eurasian_and_west_african, americas_pacific_and_folk_fantasy, exotic_fantasy).
 
 pub mod building_archetype;
 pub mod eurasian_and_west_african;

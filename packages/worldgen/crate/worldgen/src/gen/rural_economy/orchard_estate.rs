@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/orchard-estate.ts.
+//! Implements `describe_rural_site_orchard_estate` for rural economy.
 
 use super::describe_rural_site_args::DescribeRuralSiteArgs;
 use super::resolve_mine_deposit::SiteDescriptor;

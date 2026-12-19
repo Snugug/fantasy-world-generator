@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/naming/generate-polity-name.ts.
+//! Generate polity name (`PolityNameOptions`, `ReligionNamingContext`, `generate_markov_word`, `generate_burg_name`) for naming.
 
 use super::build_markov_model::{build_markov_model, default_regime_titles, is_vowel_char, js_trim};
 use super::run_markov_walk::{capitalize_word, is_valid_generated_word, run_markov_walk, synthesize_fallback_word, CharSet};

@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/naming/build-markov-model.ts.
-//!
 //! Strings here are handled as sequences of `char`s where the TS indexes UTF-16 code units: the same
 //! thing for every character in the Basic Multilingual Plane, which covers all namebase data (the
 //! built-in corpus is ASCII).

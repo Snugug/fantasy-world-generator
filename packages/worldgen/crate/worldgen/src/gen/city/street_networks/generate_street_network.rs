@@ -1,9 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/generate-street-network.ts.
-//!
-//! The TS splits the giant original `generateStreetNetwork` into parts returning their closures and
-//! locals; here the whole closure state is one struct, [`StreetNetworkState`], and each part's
-//! closures are `impl` methods in that part's mirror file. `ctx` is passed to every method (the state
-//! outlives the site context: `connectKeyLandmarks` runs later).
+//! Generate street network (`EmittedBridge`, `MainRoadComponents`, `generate_street_network`) for street networks.
 
 use std::rc::Rc;
 

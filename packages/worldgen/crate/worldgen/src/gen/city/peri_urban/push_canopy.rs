@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/push-canopy.ts.
+//! Push canopy types (`PeriShape`) for peri urban.
 
 use super::build_peri_urban_belt_args::PeriUrbanBelt;
 use super::split_poly_across_segments::fence_material_for_style;

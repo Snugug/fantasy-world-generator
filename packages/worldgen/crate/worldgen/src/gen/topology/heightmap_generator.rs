@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/topology/heightmap-generator.ts.
-//!
 //! The class keeps the mesh and meta by reference and owns its `rng` (the TS shares the one `Prng`
 //! object between `generateTopology`, the generator and `runTemplateScript`; Rust reaches it as
 //! `gen.rng`). The method bodies live in the files mirroring the TS part files, as further `impl`

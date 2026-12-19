@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/wards-and-blocks/partition-city-wards.ts.
+//! Implements `partition_city_wards` for wards and blocks.
 
 use super::choose_ward_seed::WardPartitionResult;
 use super::partition_city_wards_args::PartitionCityWardsArgs;

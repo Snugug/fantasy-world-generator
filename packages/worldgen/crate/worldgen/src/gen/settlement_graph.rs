@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/settlement-graph.ts.
+//! Settlement graph (`GraphMedium`, `GraphEdge`, `is_surface_route`, `surface_cost_per_km`) for gen.
 
 use crate::core::geo::haversine_meters;
 use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};

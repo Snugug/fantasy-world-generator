@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/polities/place-candidate-burg.ts.
+//! What `settlementsAndPolitiesPlaceCandidateBurg` hands on.
 
 use super::create_stub_settlement::create_stub_settlement;
 use super::enforce_polity_culture_majority::enforce_polity_culture_majority;

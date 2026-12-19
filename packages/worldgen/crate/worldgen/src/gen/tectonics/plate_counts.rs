@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/plate-counts.ts.
+//! Implements `tectonic_topology_plate_counts` for tectonics.
 
 use super::boundary_relief::sculpt_boundary_relief;
 use super::build_warp_grid::smoothstep;

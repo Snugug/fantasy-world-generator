@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/add-id.ts.
+//! Implements `track_len` for station layout.
 
 use super::assign_station_services_args::AssignStationServices;
 use super::cut_path::{TrainState, TurnAllowed};

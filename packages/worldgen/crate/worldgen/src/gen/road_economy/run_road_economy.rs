@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-economy/run-road-economy.ts.
+//! Income per head (see PROSPERITY_*), from a settlement's own fields; 0 people earn 0 per head.
 
 use super::{
     build_transport, good_value, raw_goods, TransportBuild, WaterLane, ECONOMY_PASSES, FIRST_PAVING_PASS,

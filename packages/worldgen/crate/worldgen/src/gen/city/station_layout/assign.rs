@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/assign.ts.
+//! Assign helpers (`left`, `other`, `ab`) for station layout.
 
 use super::assign_station_services_args::AssignStationServices;
 use super::station_layout::{

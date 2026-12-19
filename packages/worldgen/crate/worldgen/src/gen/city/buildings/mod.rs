@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/buildings.ts (barrel) and the city/buildings/ directory.
+//! Buildings module (block_infill, build_footprint_geometry, buildings_init, generate_city_buildings_args, generate_city_buildings, and related modules).
 
 mod block_infill;
 pub mod build_footprint_geometry;

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/collect-passing-routes.ts.
+//! Collect passing routes for peri urban.
 
 use super::build_peri_urban_belt_args::{PeriUrbanBelt, SECTORS};
 use super::split_poly_across_segments::CorridorSeg;

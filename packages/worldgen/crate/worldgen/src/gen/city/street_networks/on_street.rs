@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/on-street.ts.
+//! On street for street networks.
 
 use rustc_hash::FxHashSet;
 

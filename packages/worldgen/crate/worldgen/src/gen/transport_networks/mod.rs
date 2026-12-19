@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/transport-networks.ts (barrel) and the transport-networks/ directory.
+//! Transport networks module (compute_city_metrics, pave_for_rail, upgrade_station_feeders, generate_airship_network, generate_teleportation_network).
 
 pub mod compute_city_metrics;
 pub mod pave_for_rail;

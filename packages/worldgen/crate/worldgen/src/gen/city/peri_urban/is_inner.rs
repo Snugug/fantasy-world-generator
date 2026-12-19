@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/is-inner.ts.
+//! Is inner (`IsInnerPart`, `populate_parcel_body_is_inner`) for peri urban.
 
 use super::peri_urban_belt_populate_parcel_body_args::ParcelBody;
 

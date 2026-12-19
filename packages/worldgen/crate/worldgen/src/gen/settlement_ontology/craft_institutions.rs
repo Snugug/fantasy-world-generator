@@ -1,5 +1,4 @@
-//! The craft and processing institutions of a settlement, drawn from their own PRNG.
-//! (Port of packages/generator/src/settlement-ontology/add-ward-2.ts.)
+//! Implements `add_craft_institutions` for settlement ontology.
 
 use super::settlement_site::{institution, tag, SettlementSite};
 use crate::core::{

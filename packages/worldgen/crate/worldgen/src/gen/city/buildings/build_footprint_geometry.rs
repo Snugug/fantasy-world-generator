@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/buildings/build-footprint-geometry.ts.
+//! Build footprint geometry (`WardEntryWithBbox`, `FootprintGeometry`, `target_range_by_band`, `find_ward_id_at`) for buildings.
 
 use crate::core::{CityBuildingKind, Prng, SettlementEconomy, SettlementScaleBand, WardLandUse};
 use crate::gen::city::geom_helpers::{

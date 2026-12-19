@@ -1,5 +1,4 @@
-//! Port of packages/generator/src/polities/settlements-and-polities-part3.ts: promotes inland
-//! towns to provincial seats, then stores the settlements and polities and subdivides them.
+//! Promotes inland.
 
 use super::place_candidate_burg::SettlementsAndPolitiesPlaceCandidateBurg;
 use super::resolve_settlement_anchor::is_coastal_land_cell;

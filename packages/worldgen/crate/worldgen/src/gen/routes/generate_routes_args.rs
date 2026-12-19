@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/generate-routes-args.ts.
+//! The read phase sees the state immutably; `routesWaterLanes` (which writes it) takes it apart.
 
 use crate::core::WorldState;
 

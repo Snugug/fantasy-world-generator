@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/naming/generate-deity-set.ts.
+//! Generates a culturally grounded sacred-figure set for any of the 8 `ReligionForm` paradigms.
 
 use super::animism_spirit_spheres::{
     AnimismSpiritSphere, SpiritNiche, ANIMISM_SPIRIT_SPHERES, COMMUNION_ASPECTS, DISCIPLINE_MASTER_EPITHETS,

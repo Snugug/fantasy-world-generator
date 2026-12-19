@@ -1,5 +1,4 @@
-//! Port of `generateRoutesAndEconomies` from
-//! packages/generator/src/settlement-ontology/rebuild-transport-networks.ts.
+//! Implements `generate_routes_and_economies` for settlement ontology.
 
 use super::synthesize_settlement_ontologies::synthesize_settlement_ontologies;
 use crate::core::WorldState;

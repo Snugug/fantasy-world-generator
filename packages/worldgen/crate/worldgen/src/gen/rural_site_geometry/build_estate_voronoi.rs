@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-site-geometry/build-estate-voronoi.ts.
+//! Build estate voronoi types (`BuildingShape`) for rural site geometry.
 
 use super::fence_material_for_style::to_world;
 use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;

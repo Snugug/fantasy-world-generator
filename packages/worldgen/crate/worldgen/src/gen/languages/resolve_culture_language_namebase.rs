@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/languages/resolve-culture-language-namebase.ts.
+//! Resolve culture language namebase helpers (`resolve_culture_language_namebase`, `resolve_namebase_by_id`, `build_culture_adjacency`) for languages.
 
 use crate::core::{Namebase, WorldState, LANGUAGE_PALETTE};
 use crate::gen::namebases::get_built_in_namebase;

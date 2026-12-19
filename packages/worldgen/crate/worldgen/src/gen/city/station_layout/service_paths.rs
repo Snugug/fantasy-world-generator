@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/service-paths.ts.
+//! Service paths for station layout.
 
 use super::add_seg::{SegPart, SegStreet};
 use super::assign_station_services::assign_station_services;

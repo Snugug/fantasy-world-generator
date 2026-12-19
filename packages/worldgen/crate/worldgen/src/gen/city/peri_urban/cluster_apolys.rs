@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/cluster-apolys.ts.
+//! Cluster apolys for peri urban.
 
 use super::build_peri_urban_belt_args::PeriUrbanBelt;
 use super::populate_orchard_canopies::OrchardCluster;

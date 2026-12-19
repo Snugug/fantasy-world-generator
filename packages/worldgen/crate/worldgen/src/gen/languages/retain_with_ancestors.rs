@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/languages/retain-with-ancestors.ts.
-//!
 //! The cultures are `state.cultures` (see `cultures.rs`); the TS's `Culture` references are indices
 //! into it.
 

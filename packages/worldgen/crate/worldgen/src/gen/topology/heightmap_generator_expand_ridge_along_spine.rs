@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/topology/heightmap-generator-expand-ridge-along-spine.ts.
+//! Heightmap generator expand ridge along spine for topology.
 
 use super::get_blob_power::clamp;
 use super::heightmap_generator::HeightmapGenerator;

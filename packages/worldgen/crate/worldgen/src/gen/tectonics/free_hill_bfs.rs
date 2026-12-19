@@ -1,5 +1,4 @@
-//! Port of packages/generator/src/tectonics/sculpt-free-hill-2.ts: the free-hill BFS of the
-//! continents sculptor.
+//! The free-hill BFS of the.
 //!
 //! The part's constants and its mutable locals (`oceanBase`, `prevLandDist`, `perContLandDists`) are
 //! the fields of [`TectonicTopologySculptFreeHillSculptFreeHill`]; the `sculptFreeHill` closure is

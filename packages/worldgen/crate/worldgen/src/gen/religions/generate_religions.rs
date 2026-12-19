@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/religions/generate-religions.ts.
+//! Implements `generate_religions` for religions.
 
 use super::assign_state_religions::assign_state_religions;
 use super::project_religions_to_cells::{project_religions_to_cells, run_spread_and_finalize};

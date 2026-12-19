@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-graph/get-route-spatial-cache.ts (barrel) and its directory.
+//! Get route spatial cache module (find_terrain_deflected_land_crossing, get_route_spatial_cache).
 
 pub mod find_terrain_deflected_land_crossing;
 #[allow(clippy::module_inception)]

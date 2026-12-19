@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/add-line.ts.
+//! Add line for street networks.
 
 use super::generate_street_network::StreetNetworkState;
 use crate::core::CityStreetTier;

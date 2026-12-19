@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/generate-tectonic-topology.ts.
+//! Runs the Tectonics-Driven FMG Sculpting Engine for the Wilson-cycle templates.
 
 use super::find_nearest_cell::{tectonic_topology_find_nearest_cell, TectonicTopologyFindNearestCell};
 use super::generate_tectonic_topology_args::GenerateTectonicTopologyArgs;

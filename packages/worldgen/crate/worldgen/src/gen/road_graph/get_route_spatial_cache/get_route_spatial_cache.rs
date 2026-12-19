@@ -1,9 +1,4 @@
-//! Port of packages/generator/src/road-graph/get-route-spatial-cache/get-route-spatial-cache.ts.
-//!
-//! The TS keeps one cache per `WorldState` object (a WeakMap plus the last state asked about),
-//! validated by a stamp of the mesh's first/last cell and waterbody ids. Here the state's identity is
-//! the address of its `cellLon` / `waterbodyId` / `elevationMeters` buffers, with the same stamp check;
-//! the cache lives in a thread-local slot.
+//! Implements `get_route_spatial_cache` for get route spatial cache.
 
 use super::find_terrain_deflected_land_crossing::{is_dry_land_cell, is_ocean_cell, RouteSpatialCache};
 use crate::core::WorldState;

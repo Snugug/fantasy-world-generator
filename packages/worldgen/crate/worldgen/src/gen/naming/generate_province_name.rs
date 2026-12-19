@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/naming/generate-province-name.ts.
+//! Generate province name (`ProvinceNamingOptions`, `SubdivisionName`, `generate_culture_ethnonym`, `generate_province_name`) for naming.
 
 use super::build_markov_model::js_trim;
 use super::generate_polity_name::{apply_state_suffix, generate_markov_word, to_roman, NameSet};

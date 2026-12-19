@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/cultures/culture-step-multiplier.ts.
+//! Culture step multiplier (`LandmassAnchor`, `culture_step_multiplier`, `find_major_landmass_anchors`) for cultures.
 
 use super::is_style_biomically_plausible::{is_forest_biome, is_hard_biome_style, is_style_biomically_plausible, CellNeighborhood};
 use crate::core::{ArchitecturalStyle, Biome, CultureType, WorldState, BIOMES};

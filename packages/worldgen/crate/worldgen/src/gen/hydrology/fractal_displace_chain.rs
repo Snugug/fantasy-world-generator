@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/hydrology/fractal-displace-chain.ts.
+//! Fractal displace chain helpers (`clamp`, `is_on_map_boundary`, `fractal_displace_chain`) for hydrology.
 
 use crate::gen::spline::Point2D;
 

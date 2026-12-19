@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/lay-platform-tracks.ts.
+//! Lay platform tracks for station layout.
 
 use super::layout_station_once_args::LayoutStationOnce;
 use super::platform_faces::{lay_bays, lay_goods_run_round, lay_terminus_faces, lay_through_faces, FaceGeometry};

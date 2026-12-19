@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/subdivisions/muni-adjacency.ts.
+//! Implements `subdivisions_muni_adjacency` for subdivisions.
 
 use super::assign_greedy_tint_indices::assign_greedy_tint_indices;
 use super::preserved_municipalities::SubdivisionsPreservedMunicipalities;

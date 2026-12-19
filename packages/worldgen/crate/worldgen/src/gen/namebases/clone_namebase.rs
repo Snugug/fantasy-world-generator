@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/namebases/clone-namebase.ts.
-//!
 //! The built-in namebase tables are static `NamebaseDef`s (generated from the TS modules by
 //! `scripts/gen-namebase-data.ts`); `DEFAULT_NAMEBASES` materialises them once as `Namebase`s.
 

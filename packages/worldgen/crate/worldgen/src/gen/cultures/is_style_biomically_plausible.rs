@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/cultures/is-style-biomically-plausible.ts.
+//! Is style biomically plausible (`EcologicalNiche`, `CellNeighborhood`, `is_ancient_monumental_style`, `style_to_namebase_ids`) for cultures.
 
 use super::score_style_ecological_fit::score_style_ecological_fit;
 use crate::core::{ArchitecturalStyle as S, Biome, WorldState, BIOMES};

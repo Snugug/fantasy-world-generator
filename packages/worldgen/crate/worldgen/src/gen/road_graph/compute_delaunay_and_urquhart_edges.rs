@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-graph/compute-delaunay-and-urquhart-edges.ts.
+//! Index into `mesh.cellNeighborIds` of the half-edge u -> v; panics when u and v are not neighbours.
 
 use super::get_route_spatial_cache::DEG_TO_RAD;
 use super::planar_road_graph_state_add_path::planar_road_graph_state_crosses_since;

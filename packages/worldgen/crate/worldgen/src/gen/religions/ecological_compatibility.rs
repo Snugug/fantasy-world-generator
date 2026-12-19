@@ -1,5 +1,4 @@
-//! Port of packages/generator/src/religions/ecological-compatibility.ts: a religion's ecological
-//! affinity and how well a settlement's environment suits it.
+//! A religion's ecological.
 
 use crate::core::{Biome, Religion, ReligionForm};
 

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/tail-to-junction.ts.
+//! Tail to junction for street networks.
 
 use super::generate_street_network::StreetNetworkState;
 use super::street_network_cut_line_args::{CutLineState, Join, Piece};

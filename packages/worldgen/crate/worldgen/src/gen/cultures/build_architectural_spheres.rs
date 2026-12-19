@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/cultures/build-architectural-spheres.ts.
+//! Build architectural spheres helpers (`build_architectural_spheres`, `pick_palette_color_for_culture`) for cultures.
 
 use super::culture_step_multiplier::{find_major_landmass_anchors, LandmassAnchor};
 use super::is_style_biomically_plausible::{inspect_cell_neighborhood, is_hard_biome_style, is_style_biomically_plausible, CellNeighborhood};

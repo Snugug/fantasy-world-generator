@@ -1,8 +1,4 @@
-//! Port of packages/generator/src/rural-economy/routes.ts.
-//!
-//! The TS part also returns aliases of `state.mesh`, `state.cells`, `state.settlements`,
-//! `state.cultures`, `state.namebases`, `state.routes` and `cells.ruralLandUse` (`landUse`); the Rust
-//! parts read those through `args.state`.
+//! Routes (`RuralEconomyRoutes`, `rural_economy_routes`) for rural economy.
 
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use crate::core::{Route, RuralSite};

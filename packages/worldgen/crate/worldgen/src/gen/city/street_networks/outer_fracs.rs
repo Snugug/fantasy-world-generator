@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/outer-fracs.ts.
+//! Outer fracs for street networks.
 
 use std::f64::consts::PI;
 

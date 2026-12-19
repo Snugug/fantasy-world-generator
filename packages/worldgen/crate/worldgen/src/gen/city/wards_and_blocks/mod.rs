@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/wards-and-blocks.ts (barrel) and the city/wards-and-blocks/ directory.
+//! Wards and blocks module (arboreal_canopy, build_realized_urban_pad, choose_ward_seed, partition_city_wards_args, partition_city_wards, and related modules).
 
 pub mod arboreal_canopy;
 pub mod build_realized_urban_pad;

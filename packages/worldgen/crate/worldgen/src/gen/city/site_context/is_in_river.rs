@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context/is-in-river.ts.
+//! Is in river for site context.
 
 
 use super::build_city_site_context_args::{RailTopology, RouteBearings, SiteBuild};

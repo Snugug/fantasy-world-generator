@@ -1,5 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/place-city-landmarks-part3.ts: the precursor
-//! ruin monuments of a reoccupied ruin.
+//! The precursor.
 
 use super::place_city_landmarks_args::PlaceCityLandmarks;
 use super::push_part::{parts_bounds_meters, push_landmark_part};

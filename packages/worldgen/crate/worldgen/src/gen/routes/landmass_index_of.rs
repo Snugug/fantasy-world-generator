@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/landmass-index-of.ts.
+//! Landmass index of helpers (`landmass_index_of`, `is_inside_drawn_landmass`) for routes.
 
 use super::land_clearance_at::{clamp_floor, LandmassPolygonIndex};
 use super::landmass_index_build::build_landmass_index;

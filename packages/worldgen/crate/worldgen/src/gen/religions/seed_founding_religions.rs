@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/religions/seed-founding-religions.ts.
+//! Seed founding religions helpers (`round_fixed`, `seed_founding_religions`) for religions.
 
 use super::religion_lookups::{build_naming_context, pick_palette_color, resolve_namebase_for_culture, settlement_has_harbor};
 use super::pick_paradigm_for_hearth::{pick_paradigm_for_hearth, roll_levers};

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/segment-stays-ocean.ts.
+//! Segment stays ocean (`ResolvedHarbor`, `segment_stays_ocean`, `is_point_in_drawn_ocean`) for routes.
 
 use super::find_nearest_drawn_coast_point::{ocean_clearance_of, segment_crosses_drawn_coast};
 use super::land_clearance_at::{are_mesh_neighbors_or_equal, clamp_floor, land_clearance_at, LandmassPolygonIndex, OceanClearance};

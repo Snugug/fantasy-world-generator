@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-economy/consolidate-redundant-roads.ts.
+//! The cells from `from` to `to` along a search's `prev` links.
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 pub use super::bend_lines::{bend_lines_through_towns, median_dry_edge_km, SMALL_LOOP_EDGES};

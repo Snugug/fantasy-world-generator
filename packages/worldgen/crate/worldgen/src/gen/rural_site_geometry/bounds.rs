@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-site-geometry/bounds.ts.
+//! Bounds for rural site geometry.
 
 use super::fence_material_for_style::expand_bounds_from_buffer;
 use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;

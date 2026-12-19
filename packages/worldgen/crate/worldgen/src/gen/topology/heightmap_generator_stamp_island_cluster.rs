@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/topology/heightmap-generator-stamp-island-cluster.ts.
+//! Heightmap generator stamp island cluster for topology.
 
 use super::get_blob_power::clamp;
 use super::heightmap_generator::{HeightmapGenerator, StraitDirection};

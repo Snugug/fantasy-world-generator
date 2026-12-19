@@ -1,5 +1,4 @@
-//! Port of packages/generator/src/settlement-ontology.ts (barrel) and the settlement-ontology/
-//! directory.
+//! Settlement ontology module (civic_institutions, commercial_institutions, craft_institutions, detect_terrain_features, generate_routes_and_economies, and related modules).
 
 mod civic_institutions;
 mod commercial_institutions;

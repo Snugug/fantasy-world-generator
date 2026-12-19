@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/route-train.ts.
+//! A start of `routeTrain`: a run of points on a track, travelled in their order.
 
 use super::cut_path::{TrainState, TurnAllowed};
 use super::station_layout::StationTrack;

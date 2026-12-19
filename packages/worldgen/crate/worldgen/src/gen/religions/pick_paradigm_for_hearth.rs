@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/religions/pick-paradigm-for-hearth.ts.
+//! Pick paradigm for hearth helpers (`pick_paradigm_for_hearth`, `roll_levers`) for religions.
 
 use super::religion_lookups::{biome_of, default_exclusivity, default_outreach, settlement_has_harbor, NON_MYSTERY_FORMS};
 use crate::core::{

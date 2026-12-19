@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/route-main-bypass.ts.
+//! Route main bypass for street networks.
 
 use super::generate_street_network::RailHit;
 use super::street_network_cut_line_args::{CutLineState, ValidBypass};

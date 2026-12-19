@@ -1,5 +1,3 @@
-//! Port of packages/core/src/rail-stations/rail-era-params.ts.
-//!
 //! Train service levels and station layouts. The era's values live in one table
 //! (`VICTORIAN_RAIL_PARAMS`); see the TS file for each value's source.
 

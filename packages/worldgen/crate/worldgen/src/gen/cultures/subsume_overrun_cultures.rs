@@ -1,6 +1,4 @@
-//! Subsumption vs Refugium classification after the conquest waves: a culture left with almost
-//! none of its land is subsumed by the conqueror that took most of it.
-//! (Port of the second part of packages/generator/src/cultures/final-subsumed.ts.)
+//! Implements `subsume_overrun_cultures` for cultures.
 
 use super::conquest_waves::TakenByMap;
 use super::culture_stage_setup::CultureStage;

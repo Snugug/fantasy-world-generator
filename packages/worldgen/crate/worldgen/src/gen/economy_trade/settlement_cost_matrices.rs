@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/economy-trade/settlement-cost-matrices.ts.
+//! Settlement cost matrices (`BestEnd`, `TransportPaths`, `route_for`, `settlement_cost_matrices`) for economy trade.
 
 use super::compute_production_and_demand::{
     build_adjacency, class_change_cost_table, Adjacency, ShortestPaths, TrafficClass, TransportGraph, CLASSES,

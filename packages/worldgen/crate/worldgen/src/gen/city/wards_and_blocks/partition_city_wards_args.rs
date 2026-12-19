@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/wards-and-blocks/partition-city-wards-args.ts.
+//! The arguments of `partitionCityWards`, as its parts take them.
 
 use crate::core::Prng;
 use crate::gen::city::site_context::CitySiteContext;

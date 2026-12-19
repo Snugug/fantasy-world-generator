@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/cut-path.ts.
+//! Cut path (`TrainState`, `TurnAllowed`, `cut_path`) for station layout.
 
 use super::station_layout::{StationServicePath, StationServicePathRole};
 use crate::gen::city::geom_helpers::Pt;

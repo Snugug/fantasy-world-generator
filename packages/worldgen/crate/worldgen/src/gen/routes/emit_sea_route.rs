@@ -1,8 +1,4 @@
-//! Port of packages/generator/src/routes/emit-sea-route.ts.
-//!
-//! `routesEmitSeaRoute` returns the shared working state of `generateRoutes` (its parts take it
-//! apart); here that is the struct [`RoutesEmitSeaRoute`], whose `emit_sea_route` method is the
-//! TS closure of the same name.
+//! Emit sea route (`RoutesEmitSeaRoute`, `pair_key_for`, `new_route`) for routes.
 
 use super::build_safe_sea_coordinates::build_safe_sea_coordinates;
 use super::find_sea_path::{polyline_length_meters, NetworkAdj, SeaEdgeSet, SeaPathResult};

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/topology/inland-sea.ts.
+//! Implements `template_script_inland_sea` for topology.
 
 use super::heightmap_generator::{HeightmapGenerator, InvertAxes, ModifyTarget};
 

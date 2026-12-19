@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/lay-yard.ts.
+//! Lay yard types (`YardFrame`, `YardOpts`) for station layout.
 
 use super::layout_station_once_args::LayoutStationOnce;
 use super::station_calls::PlatformBox;

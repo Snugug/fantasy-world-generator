@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/place-city-landmarks.ts.
+//! Implements `place_city_landmarks` for landmarks.
 
 use super::is_blocked_spot::place_city_landmarks_is_blocked_spot;
 use crate::core::{CityLandmarkFeature, Prng};

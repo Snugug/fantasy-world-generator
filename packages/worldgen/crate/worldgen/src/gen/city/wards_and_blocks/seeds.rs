@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/wards-and-blocks/seeds.ts.
+//! A ground-area object literal with only the keys `{ id, kind, wardId, ring, tone, minZoom, styleIndex? }`.
 
 use super::choose_ward_seed::{build_plaza_ring, choose_ward_seed, clip_polygon_by_bisector, find_matching_ward_rule, PlazaRing};
 use super::partition_city_wards_args::PartitionCityWardsArgs;

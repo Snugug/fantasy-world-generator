@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/world/recompute-world-climate.ts.
+//! Recompute world climate helpers (`rescale_world_state`, `recompute_world_climate`) for world.
 
 use super::remap_world_geometry::{bounds_equal, remap_world_geometry};
 use crate::core::{

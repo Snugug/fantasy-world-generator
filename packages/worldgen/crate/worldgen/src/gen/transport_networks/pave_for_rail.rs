@@ -1,4 +1,4 @@
-//! Port of `paveForRail` and `RAIL_SHARE_OF_PAVED` (packages/generator/src/transport-networks/upgrade-station-feeders.ts).
+//! Implements `pave_for_rail` for transport networks.
 
 use super::compute_city_metrics::endpoints_of;
 use super::upgrade_station_feeders::{set_surface_before_rail, PathKm};

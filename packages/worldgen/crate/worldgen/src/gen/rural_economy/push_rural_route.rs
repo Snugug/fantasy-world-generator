@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/push-rural-route.ts.
+//! Push rural route (`SpurRouter`, `rural_economy_push_rural_route`) for rural economy.
 
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use super::is_too_close::RuralEconomyIsTooClose;

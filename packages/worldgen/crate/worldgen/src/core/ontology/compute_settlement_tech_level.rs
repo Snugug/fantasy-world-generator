@@ -1,4 +1,4 @@
-//! Port of packages/core/src/ontology/compute-settlement-tech-level.ts.
+//! The `tier` argument of `deriveSubdivisionColorHex`.
 
 use super::religion::{PolityRegime, PolitySovereignty};
 use fmg_js::js_string_enum;

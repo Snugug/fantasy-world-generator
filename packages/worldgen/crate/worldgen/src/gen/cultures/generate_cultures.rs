@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/cultures/generate-cultures.ts.
+//! Implements `generate_cultures` for cultures.
 
 use super::color_and_name_cultures::color_and_name_cultures;
 use super::conquest_waves::run_conquest_waves;

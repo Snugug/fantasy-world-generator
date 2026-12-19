@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/connect-point-to-main-road-network.ts.
+//! Connect point to main road network types (`ConnectOptions`) for street networks.
 
 use super::generate_street_network::StreetNetworkState;
 use crate::core::CityStreetTier;

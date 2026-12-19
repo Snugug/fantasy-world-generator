@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/religions/normalize-settlement-shares.ts.
+//! Implements `normalize_settlement_shares` for religions.
 
 use super::religion_lookups::exclusivity_exponent;
 use crate::core::{Religion, ReligionForm, WorldState};

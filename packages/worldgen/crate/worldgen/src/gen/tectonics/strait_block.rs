@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/strait-block.ts.
+//! Implements `tectonic_topology_sculpt_free_hill_strait_block` for tectonics.
 
 use super::build_warp_grid::{clamp, smoothstep};
 use super::continent_sculpt::sculpt_continent;

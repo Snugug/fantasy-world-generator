@@ -1,8 +1,4 @@
-//! Port of packages/core/src/rail-stations/plan-station.ts.
-//!
-//! The TS memoises `railMainLineServiceIds` and `railStretchCapacities` per services array in
-//! module-level `WeakMap`s; here they are plain functions returning owned values, computed once per
-//! world by their caller (the city synthesis keeps them in `CityCaches`).
+//! Plan station (`RailStretchCapacity`, `plan_station`, `rail_main_line_service_ids`) for rail stations.
 
 use super::holding_points::{holding_point_span_m, holding_points_along, station_approach_m};
 use super::max_goods_sidings::{DirCounts, EndCounts, RunRoundFor, StationCall, StationPlan, StationSite};

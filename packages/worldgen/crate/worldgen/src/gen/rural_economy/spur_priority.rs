@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/spur-priority.ts.
+//! Spur priority (`RuralEconomySpurPriority`, `rural_economy_spur_priority`) for rural economy.
 
 use super::rural_cell_state::RuralCellState;
 use super::default_radius_meters_for::spur_priority;

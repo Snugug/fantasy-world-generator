@@ -1,5 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/assign.ts: the calls in the order they take
-//! their tracks, and the track each takes.
+//! The calls in the order they take.
 
 use super::assign::other;
 use super::assign_station_services_args::{AssignInput, AssignStationServices};

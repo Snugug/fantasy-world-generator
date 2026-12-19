@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/outer-fracs-2.ts: the amphibious canal-ring streets.
+//! The amphibious canal-ring streets.
 
 use std::f64::consts::PI;
 

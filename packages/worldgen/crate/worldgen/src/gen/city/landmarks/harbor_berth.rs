@@ -1,5 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/block1.ts: where a harbor quay, boathouse or naval
-//! yard berths on the waterfront.
+//! Where a harbor quay, boathouse or naval.
 
 use super::base_radius_m::LandmarkItem;
 use super::place_city_landmarks_args::PlaceCityLandmarks;

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/assign-station-services.ts.
+//! Implements `assign_station_services` for station layout.
 
 use super::assign_station_services_args::{AssignInput, AssignStationServices};
 use super::station_layout::StationServicePath;

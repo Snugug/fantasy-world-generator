@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context/push-gate-entry.ts.
+//! Implements `avg_angle` for site context.
 
 
 use super::build_city_site_context_args::SiteBuild;

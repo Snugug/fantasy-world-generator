@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/tectonics/extract-tectonic-boundaries.ts.
-//!
-//! `TectonicHeightmapTarget` is always the `HeightmapGenerator`, which Rust uses directly.
+//! Extract tectonic boundaries (`PlatePartition`, `BoundaryField`, `eval_plate_partition`, `propagate_boundary_field`) for tectonics.
 
 use super::build_warp_grid::{clamp, sample_grid, InternalPlate, WarpGrid};
 use crate::core::{MeshGraph, TectonicBoundary, TectonicBoundaryKind};

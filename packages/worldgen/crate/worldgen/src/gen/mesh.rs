@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/mesh.ts.
+//! Mesh helpers (`rotate_sheet_uv_cw`, `invert_sheet_uv_rotation`, `project_sheet_uv_to_bounds`) for gen.
 
 use crate::core::{
     create_prng, decompose_aspect_id, derive_seed, get_format_landscape_ratio, lon_lat_to_mercator_normalized,

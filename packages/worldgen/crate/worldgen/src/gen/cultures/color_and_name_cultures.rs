@@ -1,6 +1,4 @@
-//! The last steps of `generateCultures`: palette colors (living first, avoiding a neighbour's),
-//! the world's culture list, its languages and the cultures' ethnonyms.
-//! (Port of packages/generator/src/cultures/slot-counts.ts.)
+//! Implements `color_and_name_cultures` for cultures.
 
 use super::build_architectural_spheres::pick_palette_color_for_culture;
 use super::culture_stage_setup::CultureStage;

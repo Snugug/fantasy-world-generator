@@ -1,10 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/street-network-cut-line-args.ts.
-//!
-//! `StreetNetworkCutLineArgs` bundles the street network's parts for `streetNetworkCutLine`'s own
-//! parts. Here it is [`CutLineState`]: the closure state of `streetNetworkCutLine` (its parts'
-//! locals), holding the street network state it works on. TS object identity of raw lines (`out`,
-//! `pieces`, `links`, `dropped`, `targets`, `yardRoadLines`) is kept by indexes into one arena,
-//! `lines`, which starts as the network's `rawLines` (so a raw line's arena index is its raw index).
+//! Argument and working-state types for street network cut line.
 
 use rustc_hash::FxHashSet;
 

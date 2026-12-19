@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/sculpt-pangea.ts.
+//! Implements `sculpt_pangea_supercontinent` for tectonics.
 
 use super::build_warp_grid::{clamp, ContinentTier};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;

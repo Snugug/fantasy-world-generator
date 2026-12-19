@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/geom-helpers/segment-clearance-grid.ts.
+//! Segment clearance grid types (`SegmentClearanceGrid`) for geom helpers.
 
 use super::circle_occupancy_grid::{dist_point_to_segment_sq, grid_key};
 use rustc_hash::FxHashMap;

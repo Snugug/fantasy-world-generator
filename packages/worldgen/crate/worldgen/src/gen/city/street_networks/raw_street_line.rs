@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/city/street-networks/raw-street-line.ts.
-//!
 //! INTERFACE SETTLED BY THE CITY LEAD: `StreetNetworkResult`'s public fields and
 //! `connect_key_landmarks` are what walls, landmarks, buildings, wards and peri-urban read. The
 //! street-network port defines `StreetNetworkState` (the closure state `connectKeyLandmarks`

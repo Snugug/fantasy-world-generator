@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/walls-and-water/generate-walls-and-water.ts.
+//! Implements `generate_walls_and_water` for walls and water.
 
 use super::build_wall_circuit_ring::WallsAndWaterResult;
 use super::generate_walls_and_water_args::GenerateWallsAndWaterArgs;

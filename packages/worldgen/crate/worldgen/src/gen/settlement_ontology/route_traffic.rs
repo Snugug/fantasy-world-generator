@@ -1,5 +1,4 @@
-//! The pilgrimage and military traffic of every route, from the settlements at its ends.
-//! (Port of packages/generator/src/settlement-ontology/settlement-map.ts.)
+//! Implements `set_route_pilgrimage_and_military_traffic` for settlement ontology.
 
 use crate::core::WorldState;
 use crate::gen::religions::compute_pilgrimage_traffic::compute_pilgrimage_traffic;

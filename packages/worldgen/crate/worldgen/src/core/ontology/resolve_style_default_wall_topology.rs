@@ -1,4 +1,4 @@
-//! Port of packages/core/src/ontology/resolve-style-default-wall-topology.ts.
+//! Resolve style default wall topology (`SettlementArchitecture`, `Ward`, `resolve_landmark_palimpsest_style`, `resolve_settlement_scale_band`) for ontology.
 
 use super::compute_settlement_tech_level::{
     AdministrativeTier, ArchitectureLayeringMode, InstitutionKind, UrbanDensity, WardLandUse, WealthStratum,

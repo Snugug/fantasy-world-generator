@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/topology/template-script-part1.ts: the template a script runs for.
+//! The template a script runs for.
 
 use crate::core::{LandmassTemplate, WorldMeta};
 

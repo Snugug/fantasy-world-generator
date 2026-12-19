@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/religions/compute-pilgrimage-traffic.ts.
+//! Implements `compute_pilgrimage_traffic` for religions.
 
 use super::seed_founding_religions::round_fixed;
 use crate::core::{Religion, ReligionForm, WorldState};

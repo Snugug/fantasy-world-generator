@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/connect-key-landmarks.ts.
+//! Implements `street_network_connect_key_landmarks` for street networks.
 
 use super::connect_point_to_main_road_network::ConnectOptions;
 use super::encode_new_raw_lines::is_transit_kind;

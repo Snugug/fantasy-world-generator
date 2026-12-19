@@ -1,5 +1,4 @@
-//! Pass 2 of Epoch 1: Expansion / Conquest Waves along low-friction corridors (producing refugia
-//! & subsumed cultures). (Port of the first part of packages/generator/src/cultures/final-subsumed.ts.)
+//! Implements `run_conquest_waves` for cultures.
 
 use super::culture_stage_setup::CultureStage;
 use super::is_style_biomically_plausible::{

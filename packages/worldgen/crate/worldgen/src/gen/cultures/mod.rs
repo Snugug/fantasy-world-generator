@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/cultures.ts (barrel) and the cultures/ directory.
-//!
 //! Not ported yet: `recomputeCultures`.
 
 pub mod build_architectural_spheres;

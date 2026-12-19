@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/buildings/generate-city-buildings.ts.
+//! Implements `generate_city_buildings` for buildings.
 
 use super::generate_city_buildings_args::GenerateCityBuildingsArgs;
 use super::shed::city_buildings_shed;

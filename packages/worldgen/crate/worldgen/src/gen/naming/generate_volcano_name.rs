@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/naming/generate-volcano-name.ts.
+//! Implements `generate_volcano_name` for naming.
 
 use super::generate_polity_name::{generate_markov_word, to_roman, NameSet};
 use crate::core::{Namebase, Prng, VolcanoKind};

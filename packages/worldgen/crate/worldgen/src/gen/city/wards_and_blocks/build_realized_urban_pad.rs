@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/wards-and-blocks/build-realized-urban-pad.ts.
+//! Implements `build_realized_urban_pad` for wards and blocks.
 
 use crate::core::{
     dequantize_city_meters, CityBuildingFootprint, CityLandmarkFeature, CityStreetTier,

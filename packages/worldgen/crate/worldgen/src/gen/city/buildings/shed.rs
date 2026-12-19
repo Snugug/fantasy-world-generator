@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/buildings/shed.ts.
+//! Implements `city_buildings_shed` for buildings.
 
 use super::build_footprint_geometry::find_ward_id_at;
 use super::generate_city_buildings_args::GenerateCityBuildingsArgs;

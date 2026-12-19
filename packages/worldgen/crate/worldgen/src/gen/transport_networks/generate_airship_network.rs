@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/transport-networks/generate-airship-network.ts.
-//!
-//! `generateAirshipNetwork`, `generateTransportNetworks`.
+//! Implements `generate_transport_networks` for transport networks.
 
 use super::compute_city_metrics::{
     build_bowed_arc_coordinates, compute_city_metrics, endpoints_of, generate_rail_network, pair_key, pairs_of,

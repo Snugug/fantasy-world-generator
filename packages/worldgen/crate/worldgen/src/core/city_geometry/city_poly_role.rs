@@ -1,4 +1,4 @@
-//! Port of packages/core/src/city-geometry/city-poly-role.ts.
+//! City poly role types (`CityWardPolygon`, `CityGroundArea`, `CityWaterArea`, `CityWaterLine`) for city geometry.
 
 use crate::core::ontology::{InstitutionKind, InstitutionScale, TradeGood, UrbanDensity, WallMaterial, WardLandUse, WealthStratum};
 use fmg_js::js_string_enum;

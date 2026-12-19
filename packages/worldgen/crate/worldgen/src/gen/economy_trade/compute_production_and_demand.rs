@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/economy-trade/compute-production-and-demand.ts.
+//! Compute production and demand (`TransportMode`, `TransportEdge`, `compute_production_and_demand`, `mode_cost_per_tonne_km`) for economy trade.
 
 use super::{
     is_staple_good, manufactured_goods, raw_goods, workshop_share, GoodTonnes, HinterlandScores, SettlementGoods,

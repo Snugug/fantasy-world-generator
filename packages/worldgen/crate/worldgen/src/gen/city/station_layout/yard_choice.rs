@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/yard-choice.ts.
+//! Core yard choice types (`YardChoice`) for station layout.
 
 use super::fan_at::EndFan;
 use super::layout_station_once_args::LayoutStationOnce;

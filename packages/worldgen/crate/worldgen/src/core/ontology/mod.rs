@@ -1,4 +1,4 @@
-//! Port of packages/core/src/ontology.ts (barrel) and the ontology/ directory.
+//! Ontology module (compute_settlement_tech_level, historical_architectural_styles, religion, civic_institution_labels, craft_institution_labels, and related modules).
 
 pub mod compute_settlement_tech_level;
 pub mod historical_architectural_styles;

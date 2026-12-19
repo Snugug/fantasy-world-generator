@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/architectural-styles/ward.ts.
-//!
 //! The spec tables are static data: strings are `&'static str`, arrays `&'static [T]`, and `ward` /
 //! `inst` are `const fn`s so the tables are built at compile time.
 

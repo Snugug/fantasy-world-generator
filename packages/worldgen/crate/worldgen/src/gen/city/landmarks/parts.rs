@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/parts.ts.
+//! Parts for landmarks.
 
 use super::place_city_landmarks_args::PlaceCityLandmarks;
 use crate::core::InstitutionKind;

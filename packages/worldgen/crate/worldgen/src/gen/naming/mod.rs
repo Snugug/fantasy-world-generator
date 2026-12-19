@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/naming.ts (barrel) and the naming/ directory.
+//! Naming module (animism_spirit_spheres, build_markov_model, deity_epithets, generate_deity_set, generate_language_name, and related modules).
 
 pub mod animism_spirit_spheres;
 pub mod build_markov_model;

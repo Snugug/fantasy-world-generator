@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/settlement-ontology/synthesize-settlement-ontologies.ts.
-//!
-//! (`synthesize-settlement-ontologies-args.ts` and `settlement-ontologies-add-ward-args.ts` only
-//! bundle the arguments; the Rust parts take them as parameters.)
+//! Implements `synthesize_settlement_ontologies` for settlement ontology.
 
 use super::route_traffic::set_route_pilgrimage_and_military_traffic;
 use super::settlement_lookups::build_settlement_lookups;

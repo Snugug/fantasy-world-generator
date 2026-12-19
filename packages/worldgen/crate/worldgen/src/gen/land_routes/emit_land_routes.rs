@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/land-routes/emit-land-routes.ts.
+//! Implements `emit_land_routes` for land routes.
 
 use super::link_pieces::{link_edge_owners, link_pieces, nearest_other_settlement, settlements_by_cell};
 use super::orphan_pieces::orphan_pieces;

@@ -1,4 +1,4 @@
-//! Port of packages/core/src/rail-stations.ts (barrel) and the rail-stations/ directory.
+//! Rail stations module (holding_points, max_goods_sidings, plan_station, rail_era_params, stretch_capacity).
 
 pub mod holding_points;
 pub mod max_goods_sidings;

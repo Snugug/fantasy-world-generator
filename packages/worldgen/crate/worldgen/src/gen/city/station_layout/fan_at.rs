@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/fan-at.ts.
+//! Fan at types (`FanToe`, `EndFan`, `OuterOn`) for station layout.
 
 use super::layout_station_once_args::LayoutStationOnce;
 use super::station_layout::{

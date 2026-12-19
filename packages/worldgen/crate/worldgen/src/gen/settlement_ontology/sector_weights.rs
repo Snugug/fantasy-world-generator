@@ -1,6 +1,4 @@
-//! The last stage of a settlement's synthesis: its wards, its normalized economy sector weights
-//! and its final economy, institutions and boundary.
-//! (Port of packages/generator/src/settlement-ontology/raw-sectors.ts.)
+//! Implements `assign_wards_and_sectors` for settlement ontology.
 
 use super::detect_terrain_features::build_settlement_boundary;
 use super::settlement_lookups::SettlementLookups;

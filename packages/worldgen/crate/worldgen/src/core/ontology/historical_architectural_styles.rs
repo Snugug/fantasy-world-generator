@@ -1,4 +1,4 @@
-//! Port of packages/core/src/ontology/historical-architectural-styles.ts.
+//! Historical architectural styles (`Language`, `ArchitecturalSphere`, `get_styles_for_tone`, `is_living_culture`) for ontology.
 
 use fmg_js::js_string_enum;
 use fmg_js::JsObject;

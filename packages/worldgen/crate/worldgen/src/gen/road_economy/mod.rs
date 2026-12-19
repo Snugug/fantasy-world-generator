@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-economy.ts (barrel) and the road-economy/ directory.
+//! Road economy module (bend_lines, build_transport, economy_params, edge_users, consolidate_redundant_roads, and related modules).
 
 pub mod bend_lines;
 pub mod build_transport;

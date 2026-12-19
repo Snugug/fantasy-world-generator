@@ -1,6 +1,4 @@
-//! The living peoples of Epoch 1: the minority origins in their niches, and the Early Settler
-//! culture founded at each planned origin, inheriting its macro sphere's style.
-//! (Port of the first part of packages/generator/src/cultures/culture-by-id.ts.)
+//! Found living cultures helpers (`place_minority_origins`, `found_living_cultures`) for cultures.
 
 use super::culture_stage_setup::CultureStage;
 use super::is_style_biomically_plausible::{

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/ind-role.ts.
+//! Ind role for peri urban.
 
 use super::build_peri_urban_belt_args::{IndustrialRole, PeriUrbanBelt};
 use super::peri_urban_belt_populate_parcel_body_args::ParcelBody;

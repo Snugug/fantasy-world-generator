@@ -1,5 +1,4 @@
-//! The syncretic religions that emerge where two open religions meet at a crossroads.
-//! (Port of the second half of packages/generator/src/religions/spawn-emergent-religions.ts.)
+//! Up to two syncretic branches at the best crossroads. Returns whether any was founded.
 
 use super::religion_lookups::{build_naming_context, pick_palette_color, resolve_namebase_for_culture};
 use super::seed_founding_religions::round_fixed;

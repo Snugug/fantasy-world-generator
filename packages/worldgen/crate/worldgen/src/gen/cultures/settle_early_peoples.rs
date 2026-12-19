@@ -1,6 +1,4 @@
-//! Pass 1 of Epoch 1: the Early Settlers flood fill, each living people spreading from its
-//! origin over the unpinned dry land and a budget of water.
-//! (Port of the second part of packages/generator/src/cultures/culture-by-id.ts.)
+//! What the Early Settlers' spread hands on.
 
 use super::culture_stage_setup::CultureStage;
 use super::culture_step_multiplier::culture_step_multiplier;

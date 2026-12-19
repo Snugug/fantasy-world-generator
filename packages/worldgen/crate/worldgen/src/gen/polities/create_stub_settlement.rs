@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/polities/create-stub-settlement.ts.
+//! Implements `create_stub_settlement` for polities.
 
 use crate::core::{
     derive_seed, AdministrativeTier, Settlement, SettlementEconomy, SettlementPhysicalForm, WallTopology,

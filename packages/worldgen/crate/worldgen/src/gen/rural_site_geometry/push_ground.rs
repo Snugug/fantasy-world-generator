@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-site-geometry/push-ground.ts.
+//! Implements `rural_site_geometry_push_ground` for rural site geometry.
 
 use super::fence_material_for_style::fence_material_for_style;
 use super::site_scan::{SiteCorridors, SiteScan};

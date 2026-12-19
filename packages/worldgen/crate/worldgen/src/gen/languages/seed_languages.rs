@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/languages/seed-languages.ts.
-//!
-//! (`seedLanguagesCultures` in cultures.ts only reads `state.cultures`; it is inlined here.)
+//! Implements `seed_languages` for languages.
 
 use super::retain_with_ancestors::seed_languages_retain_with_ancestors;
 use super::secondary_languages::assign_secondary_languages;

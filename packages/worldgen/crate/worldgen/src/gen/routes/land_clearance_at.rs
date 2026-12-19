@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/land-clearance-at.ts.
+//! Land clearance at (`OceanClearance`, `LandmassRingBox`, `are_mesh_neighbors_or_equal`, `clamp_floor`) for routes.
 
 use crate::core::{MeshGraph, WorldState};
 use std::cell::RefCell;

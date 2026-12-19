@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/tectonics/add-plate.ts.
-//!
 //! The part's locals (`usedNames`, `plates`, `hotspots`, `divergentPairs`, `riftAxis`, `flipX`,
 //! `flipY`) are the fields of [`RegimePlatesAddPlate`]; the `addPlate` closure is its method.
 

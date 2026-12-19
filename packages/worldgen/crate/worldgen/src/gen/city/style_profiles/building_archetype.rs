@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/style-profiles/building-archetype.ts.
+//! Core building archetype types (`CityStyleProfile`) for style profiles.
 
 use crate::core::CityBuildingKind;
 use fmg_js::js_string_enum;

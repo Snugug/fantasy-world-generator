@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/rural-site-geometry/synthesize-rural-site-geometry-args.ts.
-//!
 //! Also holds `RuralSiteGeometry`, the one state struct of `synthesizeRuralSiteGeometry`: the locals
 //! of its parts (`pushGroundPart`, `buildEstateVoronoiPart`) as fields, their closures as `impl`
 //! methods in each part's mirror file.

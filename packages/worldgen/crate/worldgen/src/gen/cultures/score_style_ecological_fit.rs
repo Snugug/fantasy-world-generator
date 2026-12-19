@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/cultures/score-style-ecological-fit.ts.
+//! Score style ecological fit helpers (`score_style_ecological_fit`, `score_regional_ecological_fit`) for cultures.
 
 pub use super::culture_traits::{
     derive_culture_type, is_refugium_cell, resolve_namebase_by_id, select_namebase_id_for_style,

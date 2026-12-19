@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/describe-rural-site.ts.
+//! Implements `describe_rural_site` for rural economy.
 
 use super::brewery_winery::describe_rural_site_brewery_winery;
 use super::describe_rural_site_args::DescribeRuralSiteArgs;

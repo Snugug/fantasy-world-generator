@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/polities/enforce-polity-culture-majority.ts.
+//! Implements `enforce_polity_culture_majority` for polities.
 
 use crate::core::{is_living_culture, Biome, Polity, Settlement, WorldCells, WorldState, BIOMES, PIN_CULTURE};
 use rustc_hash::{FxHashMap, FxHashSet};

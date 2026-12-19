@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/religions/assign-state-religions.ts.
+//! Assign state religions helpers (`assign_state_religions`, `polity_official_religion_weight`, `assign_co_official_religions`) for religions.
 
 use super::ecological_compatibility::{derive_religion_ecology, ecological_compatibility, ReligionEcology};
 use super::religion_lookups::{biome_of, settlement_has_harbor};

@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/city/wards-and-blocks/choose-ward-seed.ts.
-//!
 //! INTERFACE SETTLED BY THE CITY LEAD: `WardPartitionResult`.
 
 use crate::core::{

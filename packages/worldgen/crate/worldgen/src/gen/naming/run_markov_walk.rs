@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/naming/run-markov-walk.ts.
+//! Run markov walk helpers (`is_valid_generated_word`, `capitalize_word`, `synthesize_fallback_word`) for naming.
 
 use super::build_markov_model::{
     contains_vowel, contains_vowel_chars, hyphen_count, is_vowel, last_segment_has_vowel, last_segment_length,

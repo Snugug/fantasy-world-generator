@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/religions.ts (barrel) and the religions/ directory.
+//! Religions module (assign_holy_sites, assign_state_religions, cell_owner_flood, compute_pilgrimage_traffic, compute_raw_influences, and related modules).
 
 mod assign_holy_sites;
 pub mod assign_state_religions;

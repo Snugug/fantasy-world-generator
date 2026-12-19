@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/city/station-layout.ts (barrel) and the city/station-layout/ directory.
-//!
 //! See the TS barrel's doc comment for the layout rules.
 
 pub mod add_id;

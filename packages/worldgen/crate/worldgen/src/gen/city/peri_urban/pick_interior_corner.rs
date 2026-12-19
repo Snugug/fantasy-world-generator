@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/pick-interior-corner.ts.
+//! Pick interior corner for peri urban.
 
 use super::build_peri_urban_belt_args::PeriUrbanBelt;
 use super::peri_urban_belt_populate_parcel_body_args::ParcelBody;

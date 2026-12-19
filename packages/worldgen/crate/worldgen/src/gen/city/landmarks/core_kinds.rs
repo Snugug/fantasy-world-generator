@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/core-kinds.ts.
+//! Core kinds helpers (`is_core_kind`, `is_outer_kind`) for landmarks.
 
 use super::place_city_landmarks_args::PlaceCityLandmarks;
 use crate::core::{InstitutionKind, Ward};

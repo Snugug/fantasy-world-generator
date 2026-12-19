@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/transport-networks/upgrade-station-feeders.ts.
-//!
-//! `upgradeStationFeeders`, `sharesRoadComponentWithAnother` (`paveForRail` is in pave_for_rail.rs).
+//! Upgrade station feeders (`PathKm`, `SharesRoadComponentWithAnother`, `upgrade_station_feeders`, `set_surface_before_rail`) for transport networks.
 
 use super::compute_city_metrics::endpoints_of;
 use crate::core::geo::haversine_meters;

@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/routes/routes-resolve-river-mouth-exit-args.ts.
-//!
-//! The TS bundles `args`, `emitSeaRoutePart` and `diagMetersPart`; the shared working state is
-//! passed separately (`&mut RoutesEmitSeaRoute`), so this holds the state and `diagMeters`.
+//! Argument and working-state types for routes resolve river mouth exit.
 
 use crate::core::WorldState;
 

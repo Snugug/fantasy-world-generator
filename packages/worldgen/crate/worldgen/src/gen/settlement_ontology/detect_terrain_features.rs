@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/settlement-ontology/detect-terrain-features.ts.
+//! Detect terrain features helpers (`primary_institution_kind_for`, `religion_tag_for`, `detect_terrain_features`) for settlement ontology.
 
 use crate::core::{DeityRank, InstitutionKind, Religion, ReligionForm, SettlementTerrainFeature, WorldState};
 use crate::core::geo::offset_lon_lat_meters;

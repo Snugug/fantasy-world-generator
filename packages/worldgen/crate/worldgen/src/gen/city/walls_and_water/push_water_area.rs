@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/walls-and-water/push-water-area.ts.
+//! Push water area (`WallsAndWaterPushWaterArea`, `emit_city_waterworks`) for walls and water.
 
 
 use super::build_wall_circuit_ring::WaterAreaMask;

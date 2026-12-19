@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/hydrology/sanitize-river-polyline.ts.
-//!
-//! `state` is passed as the `mesh` and `cells` it reads, plus the caller's nearest-cell grid cache
-//! (the TS module cache of `findNearestCell`).
+//! Sanitize river polyline (`SanitizedRiver`, `is_dry_land_at_float32`, `clean_river_cell_chain`) for hydrology.
 
 use super::fractal_displace_chain::clamp;
 use crate::core::{MeshGraph, WorldCells};

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/farmstead.ts.
+//! Implements `describe_rural_site_farmstead` for rural economy.
 
 use super::describe_rural_site_args::DescribeRuralSiteArgs;
 use super::resolve_mine_deposit::SiteDescriptor;

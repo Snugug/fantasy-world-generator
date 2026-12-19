@@ -1,6 +1,4 @@
-//! The commercial institutions of a settlement: markets, hospitality, maritime, freight, and the
-//! rail, airship and teleportation hubs.
-//! (Port of the second half of packages/generator/src/settlement-ontology/is-scholarly-hub.ts.)
+//! Implements `add_commercial_institutions` for settlement ontology.
 
 use super::settlement_lookups::SettlementLookups;
 use super::settlement_site::{institution, tag, SettlementSite};

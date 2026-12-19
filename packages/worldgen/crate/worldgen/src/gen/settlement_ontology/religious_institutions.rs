@@ -1,5 +1,4 @@
-//! The religious and educational institutions of a settlement.
-//! (Port of the first half of packages/generator/src/settlement-ontology/is-scholarly-hub.ts.)
+//! Religious institutions helpers (`add_religious_institutions`, `add_education_institutions`) for settlement ontology.
 
 use super::detect_terrain_features::{primary_institution_kind_for, religion_tag_for};
 use super::settlement_site::{institution, tag, SettlementSite};

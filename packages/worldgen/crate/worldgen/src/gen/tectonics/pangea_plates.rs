@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/pangea-plates.ts.
+//! Implements `add_pangea_plates` for tectonics.
 
 use super::add_plate::RegimePlatesAddPlate;
 use super::build_regime_plates_args::BuildRegimePlatesArgs;

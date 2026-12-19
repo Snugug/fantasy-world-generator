@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/build-landmark-parts.ts.
+//! Implements `build_landmark_parts` for landmarks.
 
 use super::build_landmark_parts_args::BuildLandmarkPartsArgs;
 use super::landmark_kind_shapes::push_landmark_kind_parts;

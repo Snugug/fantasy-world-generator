@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/street-segment-index.ts.
+//! A landmark part's outline in local metres.
 
 use crate::core::{dequantize_city_meters, CityLandmarkPart, InstitutionKind, InstitutionScale};
 use crate::gen::architectural_styles::{select_style_signature_institutions, SignatureInstitutionContext};

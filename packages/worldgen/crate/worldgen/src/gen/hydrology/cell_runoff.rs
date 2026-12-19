@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/hydrology/cell-runoff.ts.
+//! Cell runoff (`HydrologyCellRunoff`, `hydrology_cell_runoff`) for hydrology.
 
 use super::channel_head::channel_initiation_cells;
 use super::drain_order::catchment_top_elevation;

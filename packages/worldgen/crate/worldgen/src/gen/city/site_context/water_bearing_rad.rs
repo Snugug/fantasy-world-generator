@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context/water-bearing-rad.ts.
+//! Water bearing rad for site context.
 
 use super::build_city_site_context_args::{RailTopology, SiteBuild};
 use super::get_world_water_index::RailStationMode;

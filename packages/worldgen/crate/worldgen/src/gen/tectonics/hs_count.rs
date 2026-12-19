@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/hs-count.ts.
+//! Implements `regime_plates_hs_count` for tectonics.
 
 use super::add_plate::RegimePlatesAddPlate;
 use super::build_regime_plates_args::BuildRegimePlatesArgs;

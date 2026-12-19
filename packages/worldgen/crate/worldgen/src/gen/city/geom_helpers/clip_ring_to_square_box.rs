@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/geom-helpers/clip-ring-to-square-box.ts.
+//! Clip ring to square box helpers (`polygon_signed_area`, `ensure_winding`, `ensure_closed_unique_ring`) for geom helpers.
 
 
 /// `Pt = [number, number]`.

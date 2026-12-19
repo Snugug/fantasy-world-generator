@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-graph/find-mesh-path.ts.
+//! Find mesh path (`FindMeshPathOpts`, `find_mesh_path`, `collect_settlement_hinterland`) for road graph.
 
 use super::compute_delaunay_and_urquhart_edges::PlanarRoadGraphState;
 use super::get_route_spatial_cache::{create_route_search_scratch, get_route_spatial_cache, is_dry_land_cell, RouteSearchScratch, RouteSpatialCache, DEG_TO_RAD};

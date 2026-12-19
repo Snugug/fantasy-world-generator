@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-graph/smooth-single-road-chain-coords.ts.
+//! Runoff-flux threshold above which a cell counts as a river for road costing.
 
 use super::get_route_spatial_cache::{find_terrain_deflected_land_crossing, get_route_spatial_cache, segment_stays_dry_land};
 use super::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};

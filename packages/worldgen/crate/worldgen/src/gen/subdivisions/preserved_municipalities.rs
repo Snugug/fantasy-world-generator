@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/subdivisions/preserved-municipalities.ts.
-//!
 //! Like the provinces, every `Municipality` lives once in `muni_arena`; the lists hold arena indices.
 
 use super::preserved_provinces::SubdivisionsPreservedProvinces;

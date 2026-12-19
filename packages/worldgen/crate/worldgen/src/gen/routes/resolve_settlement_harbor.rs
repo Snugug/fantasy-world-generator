@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/resolve-settlement-harbor.ts.
+//! Implements `resolve_settlement_harbor` for routes.
 
 use super::build_safe_sea_coordinates::get_adjacent_ocean_cells;
 use super::find_nearest_drawn_coast_point::{find_nearest_drawn_coast_point, DrawnCoastPoint};

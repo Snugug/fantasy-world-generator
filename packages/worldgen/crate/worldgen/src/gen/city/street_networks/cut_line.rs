@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/cut-line.ts.
+//! Cut line for street networks.
 
 use rustc_hash::FxHashSet;
 

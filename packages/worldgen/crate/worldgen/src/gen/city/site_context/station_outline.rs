@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context/station-outline.ts.
+//! The station proper (tracks, platforms, building, forecourt; not a freight branch) as a rectangle along its axis, local metres.
 
 use crate::gen::city::station_layout::StationLayout;
 

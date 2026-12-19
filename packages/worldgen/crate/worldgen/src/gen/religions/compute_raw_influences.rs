@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/religions/compute-raw-influences.ts.
+//! Compute raw influences (`SettlementTraits`, `FaithSpread`, `compute_raw_influences`) for religions.
 
 use super::ecological_compatibility::{derive_religion_ecology, ecological_compatibility, ReligionEcology};
 use super::religion_lookups::{biome_of, border_multiplier, settlement_has_harbor};

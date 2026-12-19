@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/base-radius-m.ts.
+//! Base radius m types (`LandmarkItem`) for landmarks.
 
 use super::place_city_landmarks_args::PlaceCityLandmarks;
 use super::rail_station_building::{rail_station_building, RailStationBuildingSite};

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/bulk-exporters.ts.
+//! Implements `bulk_exporter_ids` for gen.
 
 use crate::core::WorldState;
 use rustc_hash::{FxHashMap, FxHashSet};

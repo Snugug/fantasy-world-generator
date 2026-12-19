@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-economy/find-upgrade-line.ts.
+//! Find upgrade line helpers (`find_upgrade_line`, `apply_upgrade_line`, `apply_upgrade_line_with_users`) for road economy.
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 use super::{

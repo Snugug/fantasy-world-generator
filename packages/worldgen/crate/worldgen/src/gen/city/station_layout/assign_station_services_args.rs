@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/assign-station-services-args.ts.
-//!
-//! `assignStationServices` was split into parts; here it is one state struct holding every part's
-//! locals, with each part an `impl` block in its mirror file.
+//! Argument and working-state types for assign station services.
 
 use super::station_layout::{StationDir, StationEnd, StationServicePath, StationTrack, StationTrackRole, AB};
 use crate::core::{RailEraParams, StationCall};

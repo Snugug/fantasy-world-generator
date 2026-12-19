@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes.ts (barrel) and packages/generator/src/routes/.
+//! Routes module (build_safe_sea_coordinates, diag_meters, emit_sea_route, find_nearest_drawn_coast_point, find_sea_path, and related modules).
 
 pub mod build_safe_sea_coordinates;
 pub mod diag_meters;

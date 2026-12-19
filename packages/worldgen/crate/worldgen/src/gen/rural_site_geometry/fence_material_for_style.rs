@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-site-geometry/fence-material-for-style.ts.
+//! Transforms local complex coordinates `(lx, ly)` rotated by `ang` around `(0, 0)`.
 
 use crate::core::{dequantize_city_meters, ArchitecturalStyle, WallMaterial};
 use crate::gen::city::geom_helpers::Pt;

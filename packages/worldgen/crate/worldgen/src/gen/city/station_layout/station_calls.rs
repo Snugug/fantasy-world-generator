@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/city/station-layout/station-calls.ts.
-//!
 //! INTERFACE SETTLED BY THE CITY LEAD (site-context builds `StationLayoutInput`): keep these two
 //! structs' fields as they are; the rest of the file is the station-layout port.
 

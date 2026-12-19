@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/polities/try-place-capital.ts.
+//! Try place capital (`SettlementsAndPolitiesTryPlaceCapital`, `max_neighbor_elev`, `first_living_culture_id`) for polities.
 
 use super::settlement_anchors::SettlementAnchors;
 use super::found_capitals::{found_capitals, CapitalTools};

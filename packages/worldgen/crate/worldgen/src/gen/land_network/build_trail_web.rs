@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/land-network/build-trail-web.ts.
+//! Build trail web (`LandNetwork`, `build_trail_web`) for land network.
 
 use super::edge_surfaces::{
     trail_cost_per_meter, EdgeSurfaces, LandLink, RoadSurface, TrailCostContext, DELAUNAY_DETOUR_RATIO,

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/beside-street.ts.
+//! The `besideStreet` closure's captured locals.
 
 use super::base_radius_m::LandmarkItem;
 use super::core_kinds::{is_core_kind, is_outer_kind};

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/hydrology/extract-contour-polygons.ts.
+//! Implements `extract_contour_polygons` for hydrology.
 
 use super::fractal_displace_chain::{clamp, fractal_displace_chain, is_on_map_boundary};
 use crate::core::{MeshGraph, WorldMeta};

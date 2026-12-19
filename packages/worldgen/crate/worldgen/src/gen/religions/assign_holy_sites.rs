@@ -1,5 +1,4 @@
-//! The holy sites of each religion.
-//! (Port of `assignHolySites` from packages/generator/src/religions/spawn-emergent-religions.ts.)
+//! Implements `assign_holy_sites` for religions.
 
 use super::religion_lookups::settlement_has_harbor;
 use super::spawn_emergent_religions::key_num;

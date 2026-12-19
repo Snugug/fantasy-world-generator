@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/b.ts.
+//! Rural cell state (`RuralCellState`, `prepare_rural_cell_state`) for rural economy.
 
 use super::cell_precompute::{precompute_rural_cells, CellPrecompute};
 use super::classify_land_use::classify_rural_land_use;

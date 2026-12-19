@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/layout-station-once.ts.
+//! Implements `layout_station_once` for station layout.
 
 use super::layout_station_once_args::LayoutStationOnce;
 use super::station_calls::{end_of, StationLayoutInput};

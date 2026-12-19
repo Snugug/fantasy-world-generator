@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/resolve-river-mouth-exit.ts.
+//! Implements `routes_resolve_river_mouth_exit` for routes.
 
 use super::emit_sea_route::RoutesEmitSeaRoute;
 use super::generate_routes_args::GenerateRoutesArgs;

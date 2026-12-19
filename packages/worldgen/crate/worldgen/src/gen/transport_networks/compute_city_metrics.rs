@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/transport-networks/compute-city-metrics.ts.
-//!
-//! `CityMetrics`, `TransportContext`, `pairKey`, `pairsOf`, `endpointsOf` and what goes with them.
+//! Compute city metrics (`CityMetrics`, `TransportContext`, `pair_key`, `pairs_of`) for transport networks.
 
 use super::pave_for_rail::pave_for_rail;
 use super::upgrade_station_feeders::upgrade_station_feeders;

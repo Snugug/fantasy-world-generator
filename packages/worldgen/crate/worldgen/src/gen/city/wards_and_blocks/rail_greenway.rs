@@ -1,5 +1,4 @@
-//! Port of packages/generator/src/city/wards-and-blocks/step2.ts: the railway right-of-way greenway
-//! with its trackside trees, and the station's platform ground.
+//! The railway right-of-way greenway.
 
 use super::partition_city_wards_args::PartitionCityWardsArgs;
 use super::seeds::{plain_ground_area, PartitionCityWardsSeeds};

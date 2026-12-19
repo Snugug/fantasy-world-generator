@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/tectonics.ts (barrel) and its directory.
-//!
-//! `tectonic-topology-sculpt-free-hill-args.ts` only bundles the parts' arguments for the TS split;
-//! Rust passes the context directly, so it has no counterpart.
+//! Tectonics module (add_plate, boundary_relief, build_regime_plates, build_regime_plates_args, build_warp_grid, and related modules).
 
 pub mod add_plate;
 mod boundary_relief;

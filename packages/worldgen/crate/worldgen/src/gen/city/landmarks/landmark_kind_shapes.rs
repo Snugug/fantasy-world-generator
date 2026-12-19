@@ -1,5 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/landmark-parts-part2.ts: the footprint parts of
-//! each kind of landmark, by kind and architectural style.
+//! The footprint parts of.
 
 use super::build_landmark_parts_args::BuildLandmarkPartsArgs;
 use super::push_part::LandmarkPartsPushPart;

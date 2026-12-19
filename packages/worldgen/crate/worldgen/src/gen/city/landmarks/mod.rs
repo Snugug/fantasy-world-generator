@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks.ts (barrel) and the city/landmarks/ directory.
+//! Landmarks module (base_radius_m, beside_street, build_landmark_parts_args, build_landmark_parts, core_kinds, and related modules).
 
 pub mod base_radius_m;
 pub mod beside_street;

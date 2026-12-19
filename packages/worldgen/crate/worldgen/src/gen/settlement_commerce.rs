@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/settlement-commerce.ts.
+//! What a settlement's surface (land, sea, river) routes say about its trade; transit is ignored.
 
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldState, MANUFACTURED_TRADE_GOODS};
 use crate::gen::road_economy::{prosperity_from_income, GoodLookup};

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context/build-city-site-context.ts.
+//! Implements `build_city_site_context` for site context.
 
 use super::build_city_site_context_args::SiteBuild;
 use super::get_world_water_index::{CityCaches, CitySiteContext};

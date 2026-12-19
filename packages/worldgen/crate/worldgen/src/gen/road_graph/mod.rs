@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-graph.ts (barrel) and the road-graph/ directory.
+//! Road graph module (compute_delaunay_and_urquhart_edges, find_mesh_path, get_route_spatial_cache, hydro_subdivide, lake_dry_index, and related modules).
 
 pub mod compute_delaunay_and_urquhart_edges;
 pub mod find_mesh_path;

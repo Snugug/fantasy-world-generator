@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/push-part.ts.
+//! Push part (`LandmarkPartsPushPart`, `landmark_parts_push_part`, `push_landmark_part`) for landmarks.
 
 use super::build_landmark_parts_args::BuildLandmarkPartsArgs;
 use super::street_segment_index::scale_size_meters;

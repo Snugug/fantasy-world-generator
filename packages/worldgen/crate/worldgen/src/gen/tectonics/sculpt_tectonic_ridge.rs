@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/tectonics/sculpt-tectonic-ridge.ts.
-//!
-//! `continentsStraitBlock` is the `continents_strait_block` field of the context.
+//! Sculpt tectonic ridge for tectonics.
 
 use super::build_warp_grid::clamp;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;

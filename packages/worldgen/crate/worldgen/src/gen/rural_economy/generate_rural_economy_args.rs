@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/generate-rural-economy-args.ts.
+//! The arguments of `generateRuralEconomy`, as its parts take them.
 
 use crate::core::WorldState;
 

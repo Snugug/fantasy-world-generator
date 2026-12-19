@@ -1,8 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/place-city-landmarks-args.ts.
-//!
-//! `placeCityLandmarks` was split into parts that pass its locals and closures along; here it is one
-//! state struct (`PlaceCityLandmarks`) holding the arguments and the locals of
-//! `placeCityLandmarksIsBlockedSpot`, with the closures as methods in each part's mirror file.
+//! Argument and working-state types for place city landmarks.
 
 use super::street_segment_index::{PendingInstitution, StreetSegmentIndex};
 use crate::core::{ArchitecturalStyle, CityLandmarkFeature, InstitutionKind, InstitutionScale, Prng};

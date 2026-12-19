@@ -1,11 +1,4 @@
-//! The plan every later step of `generateCultures` works from: the culture arena and id
-//! allocator, the surveyed dry land, the architectural spheres, the extinct precursors and the
-//! planned origins of the living peoples.
-//! (Port of packages/generator/src/cultures/alloc-culture-id.ts.)
-//!
-//! The TS keeps culture objects in several arrays at once (`livingCultures`, `extinctCultures`,
-//! `cultureById`, …) and mutates them through any of them. Here every culture lives once in
-//! `arena`; the arrays hold arena indices.
+//! Plan peoples (`CultureIdAllocator`, `NicheEntry`, `half_edge_haversine_meters`, `plan_peoples`) for cultures.
 
 use super::build_architectural_spheres::build_architectural_spheres;
 use super::extinct_precursors::{place_extinct_precursors, PrecursorInputs};

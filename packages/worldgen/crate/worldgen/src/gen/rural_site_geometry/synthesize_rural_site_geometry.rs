@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-site-geometry/synthesize-rural-site-geometry.ts.
+//! Implements `synthesize_rural_site_geometry` for rural site geometry.
 
 use super::push_ground::rural_site_geometry_push_ground;
 use super::synthesize_rural_site_geometry_args::SynthesizeRuralSiteGeometryArgs;

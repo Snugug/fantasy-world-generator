@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context/scan-shore-rings.ts.
+//! Implements `or_one` for site context.
 
 
 use super::build_city_site_context_args::{BestShore, SiteBuild};

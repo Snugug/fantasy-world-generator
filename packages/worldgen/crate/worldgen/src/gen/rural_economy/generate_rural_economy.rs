@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/generate-rural-economy.ts.
+//! Implements `generate_rural_economy` for rural economy.
 
 use super::rural_cell_state::prepare_rural_cell_state;
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;

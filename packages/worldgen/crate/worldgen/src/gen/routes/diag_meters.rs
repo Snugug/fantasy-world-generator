@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/diag-meters.ts.
+//! Implements `routes_diag_meters` for routes.
 
 use super::emit_sea_route::{pair_key_for, RoutesEmitSeaRoute};
 use super::find_sea_path::{find_sea_path, shortest_land_network_distance};

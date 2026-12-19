@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/walls-and-water/is-near-road-or-rail-corridor.ts.
+//! Is near road or rail corridor (`WallsAndWaterIsNearRoadOrRailCorridor`, `WallPolicy`, `build_fortifications`) for walls and water.
 
 
 use super::build_wall_circuit_ring::{always_unwalled_styles_has, WaterAreaMask};

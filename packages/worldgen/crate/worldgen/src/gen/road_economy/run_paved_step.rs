@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-economy/run-paved-step.ts.
+//! A first-look candidate: link index, its weight and its line.
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 use super::TransportBuild;

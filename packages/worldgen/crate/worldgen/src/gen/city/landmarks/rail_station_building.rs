@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/rail-station-building.ts.
+//! Rail station building (`RailStationBuildingSite`, `rail_station_building`, `station_building_parts`) for landmarks.
 
 use crate::core::{CityLandmarkPartRole, InstitutionScale, SettlementScaleBand};
 use crate::gen::city::geom_helpers::{rect_poly, rotate_translate, Pt};

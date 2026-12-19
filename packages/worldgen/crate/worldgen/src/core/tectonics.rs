@@ -1,4 +1,4 @@
-//! Port of packages/core/src/tectonics.ts.
+//! Tectonics types (`TectonicPlate`, `TectonicBoundary`, `Volcano`) for core.
 
 use fmg_js::js_string_enum;
 use fmg_js::jsb::Float32Array;

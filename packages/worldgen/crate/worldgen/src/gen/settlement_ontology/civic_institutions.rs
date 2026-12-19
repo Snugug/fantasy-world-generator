@@ -1,5 +1,4 @@
-//! The civic seats and military institutions of a settlement, and its faiths ranked by share.
-//! (Port of the second half of packages/generator/src/settlement-ontology/wall-topology.ts.)
+//! Civic institutions helpers (`add_civic_and_military_institutions`, `rank_settlement_faiths`) for settlement ontology.
 
 use super::settlement_lookups::SettlementLookups;
 use super::settlement_site::{tag, SettlementSite};

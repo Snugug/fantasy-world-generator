@@ -1,4 +1,4 @@
-//! Port of the packages/generator/src/city/ directory.
+//! City module (buildings, cadastral_fields, city_labels_and_bounds, geom_helpers, landmarks, and related modules).
 
 pub mod buildings;
 pub mod cadastral_fields;

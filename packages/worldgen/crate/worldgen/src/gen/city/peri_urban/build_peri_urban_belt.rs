@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/build-peri-urban-belt.ts.
+//! Implements `build_peri_urban_belt` for peri urban.
 
 use super::build_peri_urban_belt_args::PeriUrbanBelt;
 use crate::core::{Biome, CityBuildingFootprint, CityLandmarkFeature, CityPeriUrbanBelt, Prng};

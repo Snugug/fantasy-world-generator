@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/topology/run-template-script.ts.
-//!
-//! The TS passes `rng` beside `gen`; it is the generator's own `Prng`, reached here as `gen.rng`.
+//! Implements `run_template_script` for topology.
 
 use super::get_blob_power::clamp;
 use super::heightmap_generator::{AnchorEdge, HeightmapGenerator, InvertAxes, StraitDirection};

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/find-sea-path.ts.
+//! Find sea path (`SeaPathResult`, `find_sea_path`, `polyline_length_meters`) for routes.
 
 use super::land_clearance_at::DEG_TO_RAD;
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};

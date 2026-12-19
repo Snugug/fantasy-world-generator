@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/describe-rural-site-args.ts.
+//! The arguments of `describeRuralSite`, as its parts take them.
 
 use crate::core::{AgrarianRegime, ArchitecturalStyle, Biome, RuralSiteKind};
 

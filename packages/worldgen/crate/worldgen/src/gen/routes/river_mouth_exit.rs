@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/resolve-river-mouth-exit-2.ts: the exact ocean exit of a river.
+//! The exact ocean exit of a river.
 
 use super::build_safe_sea_coordinates::get_adjacent_ocean_cells;
 use super::find_nearest_drawn_coast_point::find_nearest_drawn_coast_point;

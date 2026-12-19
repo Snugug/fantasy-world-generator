@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/naming/animism-spirit-spheres.ts.
+//! Animism spirit spheres types (`SpiritNiche`, `AnimismSpiritSphere`, `SphereEpithets`, `PatronArchetype`) for naming.
 
 use super::deity_epithets::SphereEpithet;
 

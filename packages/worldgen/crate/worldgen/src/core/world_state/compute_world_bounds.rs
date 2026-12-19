@@ -1,4 +1,4 @@
-//! Port of packages/core/src/world-state/compute-world-bounds.ts.
+//! Compute world bounds (`MapAspectPreset`, `AspectParam`, `get_format_landscape_ratio`, `resolve_aspect_id`) for world state.
 
 use crate::core::geo::GeoBounds;
 use fmg_js::js_string_enum;

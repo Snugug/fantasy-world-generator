@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban.ts (barrel) and the city/peri-urban/ directory.
+//! Peri urban module (bounds, build_peri_urban_belt_args, build_peri_urban_belt, clip_voronoi_cell, cluster_apolys, and related modules).
 
 pub mod bounds;
 pub mod build_peri_urban_belt_args;

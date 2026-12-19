@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/synthesize-city.ts.
+//! Synthesize city (`CityStage`, `CityFabric`, `synthesize_settlement_geometry`, `synthesize_settlement_geometry_upto`) for city.
 
 use super::buildings::generate_city_buildings;
 use super::city_labels_and_bounds::{feature_bounds_meters, micro_labels};

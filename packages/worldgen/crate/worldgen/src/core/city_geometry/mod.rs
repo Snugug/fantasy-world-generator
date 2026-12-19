@@ -1,4 +1,4 @@
-//! Port of packages/core/src/city-geometry.ts (barrel) and the city-geometry/ directory.
+//! City geometry module (city_poly_role, compute_quantized_bounds_meters, transit_hubs).
 
 pub mod city_poly_role;
 pub mod compute_quantized_bounds_meters;

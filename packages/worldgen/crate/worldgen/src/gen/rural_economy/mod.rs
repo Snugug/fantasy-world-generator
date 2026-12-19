@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy.ts (barrel) and the rural-economy/ directory.
+//! Rural economy module (brewery_winery, cell_precompute, classify_land_use, default_radius_meters_for, describe_rural_site, and related modules).
 
 pub mod brewery_winery;
 pub mod cell_precompute;

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/economy-trade.ts (barrel) and the economy-trade/ directory.
+//! Economy trade module (build_demand, compute_hinterland_scores, economy_tables, compute_production_and_demand, decide_paved_upgrades, and related modules).
 
 pub mod build_demand;
 pub mod compute_hinterland_scores;

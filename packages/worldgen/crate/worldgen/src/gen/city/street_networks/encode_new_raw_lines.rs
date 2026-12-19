@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/city/street-networks/encode-new-raw-lines.ts.
-//!
 //! The running line's crossings are in `running_line_crossings.rs`, the precinct cuts in `precinct_street_cuts.rs`.
 
 use super::generate_street_network::StreetNetworkState;

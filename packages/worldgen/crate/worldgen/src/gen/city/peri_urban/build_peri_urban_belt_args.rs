@@ -1,9 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/build-peri-urban-belt-args.ts.
-//!
-//! The TS splits `buildPeriUrbanBelt` into parts that hand each other objects of locals and
-//! closures. The port keeps them as one state struct, [`PeriUrbanBelt`]: the arguments, then every
-//! part's locals (its `{ now }` boxes as plain fields). Each part's closures are `impl` methods in
-//! that part's mirror file.
+//! Argument and working-state types for build peri urban belt.
 
 use super::populate_orchard_canopies::ClippedParcel;
 use super::split_poly_across_segments::CorridorSeg;

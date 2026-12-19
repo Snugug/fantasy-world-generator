@@ -1,5 +1,3 @@
-//! Port of packages/core/src/terrain-surface/compute-cell-elevation-gradients.ts.
-//!
 //! The ground between cell centres: the one surface the map's relief is drawn from and the
 //! railway's grades are measured on. The triangulation is the caller's (`SurfaceTriangulation`).
 

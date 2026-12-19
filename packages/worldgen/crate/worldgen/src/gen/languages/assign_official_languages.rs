@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/languages/assign-official-languages.ts.
+//! Assign official languages helpers (`language_index`, `resolve_living_language_id`, `assign_liturgical_languages`) for languages.
 
 use crate::core::{
     AdministrativeTier, Language, LanguageKind, LanguageStatus, PolityRegime, Prng, ReligionForm, Settlement,

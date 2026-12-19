@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/sculpt-free-hill.ts.
+//! Implements `tectonic_topology_sculpt_free_hill` for tectonics.
 
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use super::free_hill_bfs::tectonic_topology_sculpt_free_hill_sculpt_free_hill;

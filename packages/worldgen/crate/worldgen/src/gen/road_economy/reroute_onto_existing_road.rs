@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-economy/reroute-onto-existing-road.ts.
+//! Fix round 2 (see the TS). Returns the number of runs given up.
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 use super::{surface_rank, REDUNDANT_DETOUR_RATIO};

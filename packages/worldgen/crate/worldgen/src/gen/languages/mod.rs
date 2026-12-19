@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/languages.ts (barrel) and the languages/ directory.
-//!
 //! Not ported yet: `recomputeLanguages`.
 
 pub mod assign_official_languages;

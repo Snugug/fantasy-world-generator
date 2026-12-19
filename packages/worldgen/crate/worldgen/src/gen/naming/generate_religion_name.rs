@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/naming/generate-religion-name.ts.
-//!
 //! Ported: the ethnonym helpers (`formEthnonym`, `ETHNONYM_QUALIFIERS`) and
 //! `generateReligionName` / `generateReligionTenets` (religions stage). Language names are in
 //! `generate_language_name`.

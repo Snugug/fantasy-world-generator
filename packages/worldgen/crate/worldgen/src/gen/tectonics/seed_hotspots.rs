@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/step3.ts: the mantle hotspots of `buildRegimePlates`.
+//! The mantle hotspots of `buildRegimePlates`.
 
 use super::add_plate::RegimePlatesAddPlate;
 use super::build_regime_plates_args::BuildRegimePlatesArgs;

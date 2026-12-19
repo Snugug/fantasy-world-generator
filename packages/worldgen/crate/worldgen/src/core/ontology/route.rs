@@ -1,4 +1,4 @@
-//! Port of packages/core/src/ontology/route.ts.
+//! Core route types (`ValueToWeight`, `TradeGoodSpec`, `SettlementEconomy`, `SettlementPhysicalForm`) for ontology.
 
 use super::compute_settlement_tech_level::{AdministrativeTier, Institution};
 use super::resolve_institution_label::SettlementTerrainFeature;

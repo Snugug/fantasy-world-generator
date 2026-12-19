@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/water-lanes.ts.
+//! Water lanes (`WaterLanesInput`, `routes_water_lanes`) for routes.
 
 use super::emit_sea_route::set_route_length;
 use super::find_sea_path::polyline_length_meters;

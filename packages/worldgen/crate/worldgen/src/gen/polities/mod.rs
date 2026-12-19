@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/polities.ts (barrel) and the polities/ directory.
+//! Polities module (capital_placer, create_stub_settlement, enforce_polity_culture_majority, found_capitals, generate_settlements_and_polities, and related modules).
 
 pub mod capital_placer;
 pub mod create_stub_settlement;

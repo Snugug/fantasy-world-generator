@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/settlement.ts.
+//! Settlement for peri urban.
 
 use super::build_peri_urban_belt_args::{
     ApronOutline, CanopyBounds, ExtractionPlan, FarmsteadQuotas, OrchardPlan, PeriUrbanBelt, SiteClimate, SECTORS,

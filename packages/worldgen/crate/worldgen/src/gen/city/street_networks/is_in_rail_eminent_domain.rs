@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/is-in-rail-eminent-domain.ts.
+//! Is in rail eminent domain for street networks.
 
 use super::generate_street_network::{RailRightOfWay, StreetNetworkState};
 use crate::core::{CityStreetTier, SettlementScaleBand};

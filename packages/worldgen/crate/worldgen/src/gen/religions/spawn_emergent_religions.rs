@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/religions/spawn-emergent-religions.ts.
+//! The ids, names, colors and hearths the religions have taken, emergent ones included.
 
 use super::religion_lookups::{build_naming_context, pick_palette_color, resolve_namebase_for_culture};
 use super::seed_founding_religions::round_fixed;

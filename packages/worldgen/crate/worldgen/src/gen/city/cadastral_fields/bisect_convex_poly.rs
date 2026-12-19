@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/cadastral-fields/bisect-convex-poly.ts.
+//! Bisect convex poly (`VoronoiParcelSeed`, `OrganicVoronoiCell`, `clip_poly_outside_wall_segment`, `slice_convex_poly_into_strips`) for cadastral fields.
 
 use super::split_poly_against_corridor_segment::{bbox_misses_segment, clip_polygon_half_plane, polygon_stats};
 use crate::core::prng::Prng;

@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/rail-drawn-journeys.ts.
-//!
-//! What the planner reads off the drawn track between plans (the modules are in ./rail/drawn_*.rs).
+//! Rail drawn journeys for gen.
 
 pub use super::rail::drawn_crowding::{drawn_bad_ends, drawn_capitals_apart, drawn_crowded};
 pub use super::rail::drawn_far_round::{drawn_far_round_pairs, drawn_far_round_pairs_within, drawn_stop_short_ends};

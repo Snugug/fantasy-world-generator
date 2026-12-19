@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/sample-adaptive-curve.ts.
+//! Implements `sample_adaptive_curve` for street networks.
 
 use super::generate_street_network::StreetNetworkState;
 use super::raw_street_line::angular_dist;

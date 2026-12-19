@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/subdivisions/preserved-provinces.ts.
-//!
-//! The TS keeps each `Province` in `provinces` and in a `provincesByPolity` list at once; here
-//! every province lives once in `prov_arena` and the lists hold arena indices.
+//! Preserved provinces (`SubdivisionsPreservedProvinces`, `subdivisions_preserved_provinces`) for subdivisions.
 
 use super::seat_partition::{grow_from_seats, EdgeCostCache, GrowScratch, Seat, SeatGrowth};
 use crate::core::{

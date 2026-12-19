@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/buildings/try-place-building.ts.
+//! Try place building types (`PlotStyle`, `WaterAreaEntry`, `StreetSeg`, `CityBuildingsTryPlaceBuilding`) for buildings.
 
 use super::build_footprint_geometry::{
     build_footprint_geometry, find_ward_id_at, resolve_ward_building_kind, WardEntryWithBbox,

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/bounds.ts.
+//! Bounds for peri urban.
 
 use super::build_peri_urban_belt_args::PeriUrbanBelt;
 use super::split_poly_across_segments::expand_bounds;

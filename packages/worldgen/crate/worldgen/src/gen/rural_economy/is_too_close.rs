@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/is-too-close.ts.
+//! Is too close (`SiteCandidate`, `IsTooClose`, `rural_economy_is_too_close`) for rural economy.
 
 use super::rural_cell_state::RuralCellState;
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;

@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/rail-economics.ts.
-//!
-//! What a railway costs and earns, and how much of it a polity builds (design §10, rail round 3).
-//! See the TS file for the sources of each figure.
+//! Rail economics (`RailDemandPair`, `RailEconomy`, `build_rail_economy`, `build_rail_economy_kept`) for gen.
 
 use crate::core::{LandRouteSurface, Route, RouteMedium, Settlement, TradeGood, WorldState};
 use crate::core::geo::haversine_meters;

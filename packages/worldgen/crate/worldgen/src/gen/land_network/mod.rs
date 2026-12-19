@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/land-network.ts (barrel) and the land-network/ directory.
+//! Land network module (build_trail_web, edge_surfaces, edge_surfaces_map, trail_connectivity).
 
 pub mod build_trail_web;
 pub mod edge_surfaces;

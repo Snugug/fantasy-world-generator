@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context/transit-hubs.ts.
+//! Transit hubs for site context.
 
 use super::build_city_site_context_args::SiteBuild;
 use super::push_gate_entry::avg_angle;

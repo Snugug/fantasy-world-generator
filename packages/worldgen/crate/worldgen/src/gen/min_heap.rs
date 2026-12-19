@@ -1,8 +1,4 @@
-//! Port of packages/generator/src/min-heap.ts.
-//!
-//! Binary min-heap of `(id, key)` ordered by key, then id; same sift order and tie behaviour as the
-//! TS class. (The TS keeps ids and keys in two parallel typed arrays; here each slot holds both, so a
-//! sift touches one cache line per level. The comparisons and moves are the TS ones.)
+//! Min heap types (`MinHeap`) for gen.
 
 #[derive(Clone, Copy, Debug)]
 struct Slot {

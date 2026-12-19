@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/clip-voronoi-cell.ts.
+//! Clip voronoi cell for peri urban.
 
 use super::build_peri_urban_belt_args::PeriUrbanBelt;
 use super::collect_passing_routes::min_dist_to_segs;

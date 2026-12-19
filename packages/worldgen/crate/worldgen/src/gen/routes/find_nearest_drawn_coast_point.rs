@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/find-nearest-drawn-coast-point.ts.
+//! Find nearest drawn coast point (`DrawnCoastPoint`, `segment_crosses_drawn_coast`, `find_nearest_drawn_coast_point`) for routes.
 
 use super::land_clearance_at::{clamp_floor, segments_touch_or_cross_2d, LandmassPolygonIndex, OceanClearance};
 use super::ocean_clearance_grid::build_ocean_clearance;

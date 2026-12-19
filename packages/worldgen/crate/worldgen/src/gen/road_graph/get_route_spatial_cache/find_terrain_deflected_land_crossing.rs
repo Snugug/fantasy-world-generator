@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-graph/get-route-spatial-cache/find-terrain-deflected-land-crossing.ts.
+//! Find terrain deflected land crossing (`RouteSearchScratch`, `OceanCrossing`, `is_dry_land_cell`, `is_ocean_cell`) for get route spatial cache.
 
 use crate::core::WorldState;
 use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;

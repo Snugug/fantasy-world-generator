@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/languages/project-languages-to-cells.ts.
+//! Project languages to cells helpers (`project_languages_to_cells`, `generate_languages_spread`) for languages.
 
 use super::assign_official_languages::{assign_liturgical_languages, assign_official_languages};
 use super::compute_spoken_language_shares::compute_spoken_language_shares;

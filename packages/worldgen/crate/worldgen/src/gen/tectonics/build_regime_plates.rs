@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/build-regime-plates.ts.
+//! Build regime plates (`RegimePlates`, `build_regime_plates`) for tectonics.
 
 use super::add_plate::regime_plates_add_plate;
 use super::build_regime_plates_args::BuildRegimePlatesArgs;

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/cadastral-fields/split-poly-against-corridor-segment.ts.
+//! Computes unsigned area, centroid, and bounding box of a simple polygon.
 
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, ensure_winding, Pt};
 

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-economy/through-towns-on-the-way.ts.
+//! Through towns on the way helpers (`end_polities`, `charge_build_cost`, `link_is_at_least`) for road economy.
 
 use super::{
     per_tonne_cost, surface_change, surface_of, surface_rank, trail_terrain_factor,

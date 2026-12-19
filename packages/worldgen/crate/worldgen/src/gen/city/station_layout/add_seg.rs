@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/add-seg.ts.
+//! Add seg types (`SegPart`, `SegStreet`) for station layout.
 
 use super::layout_station_once_args::LayoutStationOnce;
 use super::station_layout::{StationEnd, StationGoodsLayout, StationTrackRole, TRACK_HALF_WIDTH_M};

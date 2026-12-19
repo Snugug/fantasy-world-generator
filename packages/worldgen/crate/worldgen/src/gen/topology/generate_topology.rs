@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/topology/generate-topology.ts.
-//!
-//! `PreviewCacheEntry` / `previewMeshCache` belong to the template preview renderer, which is not
-//! ported.
+//! Implements `generate_topology` for topology.
 
 use super::get_blob_power::{clamp, is_boundary_open};
 use super::heightmap_generator::{HeightmapGenerator, ModifyTarget};

@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/city/site-context/city-site-context-road-conflict-at-args.ts.
-//!
-//! `CitySiteContextRoadConflictAtArgs` (the site build so far) and, with it, the locals the parts of
-//! `citySiteContextRoadConflictAt` share (`RoadConflictAtState`).
+//! Argument and working-state types for city site context road conflict at.
 
 use super::build_city_site_context_args::SiteBuild;
 use super::road_conflict_at::SitingRoadSeg;

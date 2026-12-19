@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/buildings/generate-city-buildings-args.ts.
+//! The arguments of `generateCityBuildings`, as its parts take them.
 
 use crate::core::{CityLandmarkFeature, Prng};
 use crate::gen::city::geom_helpers::CircleOccupancyGrid;

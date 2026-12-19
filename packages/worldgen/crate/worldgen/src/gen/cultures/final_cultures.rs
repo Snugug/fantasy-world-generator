@@ -1,6 +1,4 @@
-//! The final living, subsumed and extinct cultures, and the nearest-living-culture fallback that
-//! leaves every unpinned dry cell with a living culture.
-//! (Port of the last part of packages/generator/src/cultures/final-subsumed.ts.)
+//! The cultures in their final order (arena indices), and the living ones' ids and adjacency.
 
 use super::culture_stage_setup::CultureStage;
 use super::plan_peoples::PeoplesPlan;

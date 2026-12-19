@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/economy-trade/build-demand.ts.
+//! Build demand (`AssignmentResult`, `build_demand`, `assign_traffic`) for economy trade.
 
 use super::compute_production_and_demand::{
     is_water, reach_cost, state_tier_mult, DemandPair, EconSettlement, TrafficByClass, TrafficClass, TransportGraph,

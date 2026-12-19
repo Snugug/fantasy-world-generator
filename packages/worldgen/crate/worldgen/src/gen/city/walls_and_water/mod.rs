@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/walls-and-water.ts (barrel) and the city/walls-and-water/ directory.
+//! Walls and water module (build_wall_circuit_ring, fort_nodes, generate_walls_and_water_args, generate_walls_and_water, harbor_works, and related modules).
 
 pub mod build_wall_circuit_ring;
 pub mod fort_nodes;

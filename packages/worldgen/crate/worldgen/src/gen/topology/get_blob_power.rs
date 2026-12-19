@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/topology/get-blob-power.ts.
+//! Get blob power helpers (`is_boundary_open`, `clamp`, `get_blob_power`) for topology.
 
 use crate::core::LandmassTemplate;
 

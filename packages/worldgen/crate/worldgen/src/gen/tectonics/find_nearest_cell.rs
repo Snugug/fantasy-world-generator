@@ -1,10 +1,4 @@
-//! Port of packages/generator/src/tectonics/find-nearest-cell.ts.
-//!
-//! The TS splits `generateTectonicTopology` into parts that hand each other their locals and
-//! closures. Rust keeps the shared locals in one context, [`TectonicTopologyFindNearestCell`], built
-//! here; the closures (`findNearestCell`, `nextBfsId`, and in the other part files `sculptPlateHill`,
-//! `sculptPit`, `walkSpine`, `sculptTectonicRidge`) are its methods. `continentsStraitBlock` (from
-//! `sculpt-tectonic-ridge.ts`) is a field too, since both later parts read it.
+//! Find nearest cell (`TectonicTopologyFindNearestCell`, `tectonic_topology_find_nearest_cell`) for tectonics.
 
 use super::build_regime_plates::{build_regime_plates, RegimePlates};
 use super::build_warp_grid::{build_warp_grid, tectonic_regime, Hotspot, InternalPlate, TectonicRegimeConfig, WarpGrid};

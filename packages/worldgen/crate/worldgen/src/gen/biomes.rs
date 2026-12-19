@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/biomes.ts.
+//! Implements `generate_biomes` for gen.
 
 mod classify;
 

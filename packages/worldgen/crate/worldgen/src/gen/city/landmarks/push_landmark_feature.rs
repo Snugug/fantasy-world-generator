@@ -1,5 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/parts-2.ts: reserves a placed landmark's ground,
-//! builds its parts and records the landmark feature.
+//! Reserves a placed landmark's ground,.
 
 use super::base_radius_m::LandmarkItem;
 use super::build_landmark_parts::build_landmark_parts;

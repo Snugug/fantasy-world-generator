@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/noise.ts.
+//! Noise (`Noise2D`, `create_noise_2d`) for gen.
 
 use crate::core::create_prng;
 

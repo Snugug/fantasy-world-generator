@@ -1,4 +1,4 @@
-//! Port of packages/core/src/city-geometry/compute-quantized-bounds-meters.ts.
+//! Compute quantized bounds meters (`CityMicroLabel`, `CityPeriUrbanBelt`, `quantize_city_meters`, `dequantize_city_meters`) for city geometry.
 
 use super::city_poly_role::{
     CityBuildingFootprint, CityFortNode, CityGroundArea, CityLandmarkFeature, CityStreetSegment, CityWallSegment,

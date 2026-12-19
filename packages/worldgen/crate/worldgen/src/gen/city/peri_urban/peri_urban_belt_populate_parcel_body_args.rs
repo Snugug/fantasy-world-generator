@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/peri-urban-belt-populate-parcel-body-args.ts.
-//!
-//! `periUrbanBeltPopulateParcelBody` runs on the belt ([`super::build_peri_urban_belt_args::PeriUrbanBelt`]);
-//! the locals of its parts for the one parcel it populates are [`ParcelBody`].
+//! Argument and working-state types for peri urban belt populate parcel body.
 
 use super::populate_orchard_canopies::OrchardCluster;
 use crate::gen::city::cadastral_fields::PolyStats;

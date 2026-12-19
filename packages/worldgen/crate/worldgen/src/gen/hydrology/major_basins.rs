@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/hydrology/major-basins.ts.
+//! Major basins (`BasinComponent`, `LakeRecord`, `hydrology_major_basins`) for hydrology.
 
 use super::coastal_breach::breach_shallow_coastal_rims;
 use super::ocean_flood_fill::flood_fill_ocean;

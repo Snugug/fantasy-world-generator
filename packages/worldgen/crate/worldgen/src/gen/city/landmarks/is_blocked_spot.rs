@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/is-blocked-spot.ts.
+//! Is blocked spot for landmarks.
 
 use super::build_landmark_parts::build_landmark_parts;
 pub use super::landmarks_init::place_city_landmarks_is_blocked_spot;

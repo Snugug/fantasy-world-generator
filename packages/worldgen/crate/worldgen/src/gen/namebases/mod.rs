@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/namebases.ts (barrel) and the namebases/ directory.
+//! Namebases module (clone_namebase, near_east_and_sanskrit, european, asian_african_and_woodland, americas_pacific_and_sylvan, and related modules).
 
 pub mod clone_namebase;
 pub mod near_east_and_sanskrit;

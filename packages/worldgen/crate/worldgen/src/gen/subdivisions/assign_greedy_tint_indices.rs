@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/subdivisions/assign-greedy-tint-indices.ts.
+//! Assign greedy tint indices (`Tintable`, `biome_mult_table`, `assign_greedy_tint_indices`) for subdivisions.
 
 use crate::core::{Biome, Municipality, Province, BIOMES, SUBDIVISION_TINT_COUNT};
 use rustc_hash::{FxHashMap, FxHashSet};

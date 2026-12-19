@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/economy-trade/compute-hinterland-scores.ts.
+//! Compute hinterland scores (`GoodTonnes`, `SettlementGoods`, `compute_hinterland_scores`, `compute_base_populations`) for economy trade.
 
 use crate::core::{create_prng, ArchitecturalStyle, Biome, TradeGood, WorldState, BIOMES};
 use super::economy_tables::*;

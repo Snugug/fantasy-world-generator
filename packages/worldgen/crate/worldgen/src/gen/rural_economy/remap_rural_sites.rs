@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/remap-rural-sites.ts.
+//! Remaps `state.ruralSites` lon/lat and `state.ruralRoutes` during a world rescale.
 
 use crate::core::{RouteKey, WorldState};
 use crate::core::geo::haversine_meters;

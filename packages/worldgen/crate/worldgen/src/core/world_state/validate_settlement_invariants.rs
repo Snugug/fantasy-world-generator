@@ -1,4 +1,4 @@
-//! Port of packages/core/src/world-state/validate-settlement-invariants.ts (`createEmptyWorldCells`).
+//! Implements `create_empty_world_cells` for world state.
 
 use super::create_default_generation_params::WorldCells;
 use fmg_js::jsb::Typed;

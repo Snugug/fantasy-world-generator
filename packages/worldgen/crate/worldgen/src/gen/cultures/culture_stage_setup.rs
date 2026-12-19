@@ -1,6 +1,4 @@
-//! What the cultures stage starts from: its PRNG streams, the pinned cultures, the dry-land mask
-//! and cells cleared of every unpinned culture.
-//! (Port of packages/generator/src/cultures/pinned-cultures.ts.)
+//! Culture stage setup (`CultureStage`, `set_up_culture_stage`) for cultures.
 
 use crate::core::{create_prng, derive_seed, Culture, CultureStatus, Prng, WorldState, PIN_CULTURE};
 use rustc_hash::FxHashSet;

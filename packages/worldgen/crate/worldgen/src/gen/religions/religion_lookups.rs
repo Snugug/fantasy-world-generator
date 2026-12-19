@@ -1,6 +1,4 @@
-//! The per-form defaults and the settlement lookups (namebase, harbor, biome, naming context,
-//! palette color) the religion stages share.
-//! (Port of the tables and helpers of packages/generator/src/religions/ecological-compatibility.ts.)
+//! Religion lookups helpers (`default_exclusivity`, `default_outreach`, `exclusivity_exponent`) for religions.
 
 use crate::core::{
     Biome, Namebase, ReligionExclusivity, ReligionForm, ReligionOutreach, Settlement, SettlementTerrainFeature,

@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/city/palimpsest.ts.
-//!
-//! The TS returns an object of closures over the resolved values; here they are the fields of
-//! `CityPalimpsest` and its methods. Ward arguments (`Pick<Ward, ...>`) are always settlement wards.
+//! Palimpsest (`ResolvedBuildingStyle`, `CityPalimpsest`, `style_index_of`, `resolve_city_palimpsest`) for city.
 
 use super::style_profiles::{city_style_profiles, CityStyleProfile};
 use crate::core::{

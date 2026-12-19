@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/default-radius-meters-for.ts.
+//! Default radius meters for helpers (`default_radius_meters_for`, `coarse_cluster_hash`, `spur_priority`) for rural economy.
 
 use crate::core::RuralSiteKind;
 

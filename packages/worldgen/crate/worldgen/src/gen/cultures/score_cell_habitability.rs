@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/cultures/score-cell-habitability.ts.
+//! Score cell habitability helpers (`score_cell_habitability`, `is_cell_too_close`) for cultures.
 
 use super::is_style_biomically_plausible::{count_adjacent_ocean_cells, DEG_TO_RAD};
 use crate::core::{Biome, MeshGraph, WorldState, BIOMES};

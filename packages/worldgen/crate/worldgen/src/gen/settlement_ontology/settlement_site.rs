@@ -1,6 +1,4 @@
-//! The site of one settlement's synthesis: its polity, terrain, trade, walls, water and wealth
-//! shares, the institutions list and the `nextInstId` counter every later stage pushes to.
-//! (Port of the first half of packages/generator/src/settlement-ontology/wall-topology.ts.)
+//! Settlement site (`SettlementSite`, `institution`, `tag`) for settlement ontology.
 
 use super::detect_terrain_features::detect_terrain_features;
 use super::settlement_lookups::{MediumSet, SettlementLookups};

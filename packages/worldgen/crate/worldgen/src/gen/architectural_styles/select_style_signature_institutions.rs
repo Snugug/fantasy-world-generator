@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/architectural-styles/select-style-signature-institutions.ts.
+//! Returns the full architectural grammar, tile-anchoring rules, and citations for a style.
 
 use super::site_conditions::{architectural_style_specs, matches_site_condition};
 use super::ward::{

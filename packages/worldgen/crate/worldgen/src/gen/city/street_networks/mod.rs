@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks.ts (barrel) and the city/street-networks/ directory.
+//! Street networks module (add_crossing, add_line_body, add_line, add_spoke, bridge_connectivity, and related modules).
 
 pub mod add_crossing;
 pub mod add_line_body;

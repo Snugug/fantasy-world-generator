@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/sculpt-plate-hill.ts.
+//! Sculpt plate hill for tectonics.
 
 use super::add_plate::pair_key;
 use super::build_warp_grid::smoothstep;

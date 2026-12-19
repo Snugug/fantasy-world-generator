@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/land-routes/road-components.ts.
+//! Road components (`RoadChain`, `Piece`, `record_road_economy`, `scale_traffic`) for land routes.
 
 use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
 use crate::gen::land_network::{LandNetwork, RoadSurface};

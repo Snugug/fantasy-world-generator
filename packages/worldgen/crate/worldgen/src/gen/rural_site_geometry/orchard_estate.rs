@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-site-geometry/orchard-estate.ts.
+//! Orchard estate for rural site geometry.
 
 use super::build_estate_voronoi::BuildingShape;
 use super::fence_material_for_style::to_world;

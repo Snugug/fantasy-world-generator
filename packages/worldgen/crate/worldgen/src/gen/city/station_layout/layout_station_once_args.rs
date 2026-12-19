@@ -1,9 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/layout-station-once-args.ts.
-//!
-//! `layoutStationOnce` was split into parts that pass their locals and closures on; here it is one
-//! state struct, `LayoutStationOnce`, holding every part's locals (`{ now: x }` boxes are plain
-//! fields). Each part is an `impl` block in its part's mirror file; the constructor is the first part
-//! (`lay_platform_tracks.rs`).
+//! Argument and working-state types for layout station once.
 
 use super::station_calls::{Lane, PlatformBox, StationLayoutInput};
 use super::station_layout::{StationServicePath, StationTrack, AB};

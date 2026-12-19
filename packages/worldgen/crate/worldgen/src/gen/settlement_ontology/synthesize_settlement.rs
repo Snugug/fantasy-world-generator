@@ -1,6 +1,4 @@
-//! One settlement's synthesis: its site, institutions, wards and economy sectors.
-//! (Port of packages/generator/src/settlement-ontology/add-ward.ts. `cells.ts`, a pass-through of
-//! the lookups, needs no Rust counterpart: the stages read `rep` directly.)
+//! Synthesize settlement (`SettlementSpecialisms`, `synthesize_settlement`) for settlement ontology.
 
 use super::civic_institutions::{add_civic_and_military_institutions, rank_settlement_faiths};
 use super::commercial_institutions::add_commercial_institutions;

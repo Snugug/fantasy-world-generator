@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/compute-main-road-components.ts.
+//! Compute main road components for street networks.
 
 use std::rc::Rc;
 

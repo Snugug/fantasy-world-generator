@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/cultures/resolve-settlement-architecture.ts.
+//! Resolve settlement architecture helpers (`ruling_enclave_weight`, `substrate_urban_mult`, `has_adjacent_ocean_cell`) for cultures.
 
 use super::is_style_biomically_plausible::adapt_style_to_cell_biome;
 use crate::core::{

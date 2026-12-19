@@ -1,8 +1,4 @@
-//! Port of packages/generator/src/city/site-context/build-city-site-context-args.ts.
-//!
-//! `BuildCitySiteContextArgs` (`state`, `settlement`) and, with them, the locals the parts of
-//! `buildCitySiteContext` share (`SiteBuild`: the parts' `{ now }` boxes are plain fields). Each
-//! part is an `impl SiteBuild` block in its own mirror file.
+//! Argument and working-state types for build city site context.
 
 use super::get_world_water_index::{CityCaches, HarborWaterfront, LocalRailCorridor, LocalRoadCorridor, RailStationMode, RoadGateEntry};
 use super::is_in_river::SiteQueries;

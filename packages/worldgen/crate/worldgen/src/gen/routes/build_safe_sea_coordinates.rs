@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/build-safe-sea-coordinates.ts.
+//! Ordered anchor points of a sea lane with the ocean cell hint of each.
 
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
 use super::sea_lane_refine::refine_sea_lane;

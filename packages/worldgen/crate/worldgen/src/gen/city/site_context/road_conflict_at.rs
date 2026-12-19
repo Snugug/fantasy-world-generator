@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context/road-conflict-at.ts.
+//! Core road conflict at types (`SitingRoadSeg`) for site context.
 
 use super::build_city_site_context_args::SiteBuild;
 use super::city_site_context_road_conflict_at_args::RoadConflictAtState;

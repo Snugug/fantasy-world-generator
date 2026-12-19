@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/add-line-body.ts.
+//! Add line body (`BankBBridge`, `LineChecks`, `bisect`, `raw_line`) for street networks.
 
 use super::add_line_walk::LineWalk;
 use super::generate_street_network::StreetNetworkState;

@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/city/street-networks/ensure-main-road-connectivity.ts.
-//!
 //! The links it lays between road components are in `link_road_components.rs`.
 
 use std::f64::consts::PI;

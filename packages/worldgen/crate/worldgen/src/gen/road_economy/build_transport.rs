@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-economy/build-transport.ts.
+//! Build transport (`EdgeSurfacesExt`, `WaterLane`, `trail_terrain_factor`, `per_tonne_cost`) for road economy.
 
 use crate::core::{Settlement, WorldState};
 use crate::gen::economy_trade::{

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/polities/generate-settlements-and-polities.ts.
+//! Implements `generate_settlements_and_polities` for polities.
 
 use super::place_candidate_burg::settlements_and_polities_place_candidate_burg;
 use super::promote_inland_seats::settlements_and_polities_promote_inland_seats;

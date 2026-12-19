@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/religions/project-religions-to-cells.ts.
+//! Project religions to cells helpers (`project_religions_to_cells`, `run_spread_and_finalize`) for religions.
 
 use super::assign_holy_sites::assign_holy_sites;
 use super::assign_state_religions::assign_co_official_religions;

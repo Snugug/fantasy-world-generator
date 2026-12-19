@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/city/site-context/get-world-water-index.ts.
-//!
 //! INTERFACE SETTLED BY THE CITY LEAD: `CitySiteContext`'s public fields and methods, `CityCaches`
 //! (name, `new`), and the `Local*` / `HarborWaterfront` / `RoadGateEntry` / `RailStationMode` types
 //! are what every other city module codes against. The site-context port may add private fields

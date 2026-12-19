@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context.ts (barrel) and the city/site-context/ directory.
+//! Site context module (bank_mask_builder, bank_topology, build_city_site_context_args, build_city_site_context, city_site_context_road_conflict_at_args, and related modules).
 
 pub mod bank_mask_builder;
 pub mod bank_topology;

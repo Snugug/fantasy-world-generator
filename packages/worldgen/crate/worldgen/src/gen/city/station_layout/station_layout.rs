@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/station-layout.ts.
+//! A service using a station track, and which way along the axis it travels on it.
 
 use crate::core::{RailEraParams, StationCall, StationPlan};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};

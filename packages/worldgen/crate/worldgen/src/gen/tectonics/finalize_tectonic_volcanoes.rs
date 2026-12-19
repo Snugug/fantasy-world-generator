@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/finalize-tectonic-volcanoes.ts.
+//! Finalizes volcano elevations and cleans 1-cell coastal spikes after sea-contour calibration.
 
 use crate::core::terrain_surface::volcanic_relief::{
     build_volcano_relief_field_from_parts, evaluate_volcanic_relief_at_canonical,

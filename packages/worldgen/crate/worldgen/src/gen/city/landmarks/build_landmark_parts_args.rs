@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/landmarks/build-landmark-parts-args.ts.
+//! Argument and working-state types for build landmark parts.
 
 use crate::core::{ArchitecturalStyle, InstitutionKind, InstitutionScale};
 use crate::gen::architectural_styles::ArchitecturalStyleSpec;

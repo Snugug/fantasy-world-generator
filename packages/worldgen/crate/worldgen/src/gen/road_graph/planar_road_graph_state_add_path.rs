@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-graph/planar-road-graph-state-add-path.ts.
+//! Planar road graph state add path helpers (`planar_road_graph_state_add_path`, `planar_road_graph_state_crosses_since`) for road graph.
 
 use super::compute_delaunay_and_urquhart_edges::{road_edge_key, segments_properly_cross_2d, NeighborDist, PlanarRoadGraphState, RoadSegment, ROAD_GRID_SIZE};
 use crate::core::WorldState;

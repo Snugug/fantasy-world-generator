@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/build-regime-plates-args.ts.
+//! The arguments of `buildRegimePlates`, as its parts take them.
 
 use crate::core::{LandmassTemplate, Prng};
 

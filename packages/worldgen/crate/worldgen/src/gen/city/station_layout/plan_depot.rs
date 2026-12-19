@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/city/station-layout/plan-depot.ts.
-//!
 //! The search for a freight branch and depot: its measures, its targets and the ways off the station.
 //! The branch off one station end is in `depot_branch.rs`, the depot at its end in `depot_site.rs`.
 

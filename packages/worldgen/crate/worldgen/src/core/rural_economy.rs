@@ -1,4 +1,4 @@
-//! Port of packages/core/src/rural-economy.ts.
+//! A deterministic countryside agricultural, extractive, or rural craft/processing complex.
 
 use crate::core::city_geometry::{
     CityBuildingFootprint, CityGroundArea, CityMicroLabel, CityStreetSegment, CityWallSegment, CityWaterArea, CityWaterLine,

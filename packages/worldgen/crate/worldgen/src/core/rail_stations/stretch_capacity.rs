@@ -1,4 +1,4 @@
-//! Port of packages/core/src/rail-stations/stretch-capacity.ts.
+//! Erlang loads at a station, by direction (a→b, b→a) and by the end trains turn back at.
 
 use super::max_goods_sidings::{
     DirCounts, GoodsKind, SeparateReason, StationCall, StationPlan, StationPlanGoods, DEFAULT_ENGINE_LENGTH_M, MAX_GOODS_SIDINGS,

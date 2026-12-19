@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/add-spoke.ts.
+//! Add spoke for street networks.
 
 use std::f64::consts::PI;
 

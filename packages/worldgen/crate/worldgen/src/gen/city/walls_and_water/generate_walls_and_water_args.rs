@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/walls-and-water/generate-walls-and-water-args.ts.
+//! The arguments of `generateWallsAndWater`, as its parts take them.
 
 use crate::core::Prng;
 use crate::gen::city::site_context::CitySiteContext;

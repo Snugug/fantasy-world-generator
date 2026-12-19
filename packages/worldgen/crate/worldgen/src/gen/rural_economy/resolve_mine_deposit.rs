@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-economy/resolve-mine-deposit.ts.
+//! Resolve mine deposit (`MineDepositInfo`, `SiteDescriptor`, `resolve_agrarian_regime`, `resolve_mine_deposit`) for rural economy.
 
 use crate::core::{AgrarianRegime, ArchitecturalStyle, Biome, TradeGood};
 

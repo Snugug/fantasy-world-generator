@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/step.ts.
+//! Step for street networks.
 
 use super::generate_street_network::StreetNetworkState;
 use super::raw_street_line::GatePoint;

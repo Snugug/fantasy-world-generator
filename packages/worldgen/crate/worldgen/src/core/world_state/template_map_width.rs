@@ -1,4 +1,4 @@
-//! Port of packages/core/src/world-state/template-map-width.ts.
+//! Implements `default_map_width_km_for_template` for world state.
 
 use super::compute_world_bounds::LandmassTemplate;
 

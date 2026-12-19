@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/cultures/project-cultures-to-cells.ts.
+//! Implements `project_cultures_to_cells` for cultures.
 
 use super::is_style_biomically_plausible::DEG_TO_RAD;
 use crate::core::{is_living_culture, Settlement, WorldCells, WorldState, PIN_CULTURE};

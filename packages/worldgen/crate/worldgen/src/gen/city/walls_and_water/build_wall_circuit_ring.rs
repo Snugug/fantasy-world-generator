@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/city/walls-and-water/build-wall-circuit-ring.ts.
-//!
 //! INTERFACE SETTLED BY THE CITY LEAD: `WaterAreaMask` and `WallsAndWaterResult`.
 
 use crate::core::{

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/languages/compute-spoken-language-shares.ts.
+//! Implements `compute_spoken_language_shares` for languages.
 
 use super::assign_official_languages::{
     has_adjacent_ocean_cell, language_index, official_tier_weight, resolve_living_language_id, OFFICIAL_SLOT_SCALE,

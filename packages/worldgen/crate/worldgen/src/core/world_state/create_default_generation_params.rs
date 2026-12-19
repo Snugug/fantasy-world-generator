@@ -1,4 +1,4 @@
-//! Port of packages/core/src/world-state/create-default-generation-params.ts.
+//! Create default generation params (`WorldMeta`, `MeshGraph`, `create_default_generation_params`, `create_world_meta`) for world state.
 
 use super::cell_spatial_grid::{find_nearest_cell_in, CellSpatialGrid};
 use super::generation_param_types::{WorldGenerationOverrides, WorldGenerationParams};

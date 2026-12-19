@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/tectonics/sculpt-belt-ranges.ts.
+//! Sculpt belt ranges (`TectonicTopologySculptBeltRanges`, `tectonic_topology_sculpt_belt_ranges`) for tectonics.
 
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::{LandmassTemplate as T, TectonicCrustKind};

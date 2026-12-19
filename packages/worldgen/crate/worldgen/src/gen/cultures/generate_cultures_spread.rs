@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/cultures/generate-cultures-spread.ts.
-//!
 //! Ported: `generateCulturesSpread`. `recomputeCultures` (an editing operation that reaches
 //! `generateCultures`, languages and settlement ontology) is not ported yet.
 

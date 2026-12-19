@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/routes/generate-routes.ts.
+//! Implements `generate_routes` for routes.
 
 use super::diag_meters::routes_diag_meters;
 use super::emit_sea_route::{routes_emit_sea_route, RoutesEmitSeaRoute};

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/rural-site-geometry.ts (barrel) and the rural-site-geometry/ directory.
+//! Rural site geometry module (bounds, build_estate_voronoi, farmstead, fence_material_for_style, industrial_sites, and related modules).
 
 pub mod bounds;
 pub mod build_estate_voronoi;
