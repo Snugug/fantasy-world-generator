@@ -28,6 +28,6 @@ pub fn generate_hydrology(state: &mut WorldState) {
         derive_seed(major_basins_part.hydro_seed as f64, "landmass"),
     );
 
-    evolve_main_stems(state, &mut major_basins_part, &mut cell_runoff_part);
+    evolve_main_stems(state, &major_basins_part, &mut cell_runoff_part);
     store_evolved_rivers(state, major_basins_part, cell_runoff_part);
 }

@@ -17,7 +17,7 @@ use super::finalize_rivers::EvolvedMainStem;
 use super::crossing_guard::{register_and_pack_river, smooth_post_branching_seams, CrossingGuard, PendingOxbows};
 use super::terrain_surface::HydroSurface;
 use super::waterfalls::predetect_knickpoint_verts;
-use crate::core::{Prng, River, RiverChannel, RiverIslandKind, RiverWaterPolygon};
+use crate::core::{create_prng, derive_seed, Prng, River, RiverChannel, RiverIslandKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -82,7 +82,7 @@ struct StemWater {
 pub(super) struct StemFinalizer<'a> {
     pub(super) surf: &'a HydroSurface<'a>,
     pub(super) rivers: &'a mut Vec<River>,
-    pub(super) rng: &'a mut Prng,
+    pub(super) hydro_seed: u32,
     pub(super) finalized_grid: &'a mut RiverSpatialGrid,
     pub(super) river_nav_threshold: f64,
     pub(super) conf: ConfluenceHints,
@@ -98,11 +98,13 @@ impl StemFinalizer<'_> {
     pub(super) fn finalize_stem(&mut self, mut ev: EvolvedMainStem, r_slot: usize) -> bool {
         let Some(routed) = self.route_stem(&mut ev) else { return false };
         let RoutedStem { mut mouth_blends, align, conf_verts, first_conf } = routed;
-        let Some(water) = self.build_delta_and_branches(&mut ev, r_slot, &mut mouth_blends, &conf_verts, first_conf)
+        let mut river_rng = create_prng(derive_seed(self.hydro_seed as f64, &format!("river-finalize:{}", ev.id)));
+        let Some(water) =
+            self.build_delta_and_branches(&mut ev, r_slot, &mut mouth_blends, &conf_verts, first_conf, &mut river_rng)
         else {
             return false;
         };
-        self.sweep_trunk_and_register(ev, r_slot, mouth_blends, align, water);
+        self.sweep_trunk_and_register(ev, r_slot, mouth_blends, align, water, &mut river_rng);
         true
     }
 
@@ -214,6 +216,7 @@ impl StemFinalizer<'_> {
         mouth_blends: &mut Vec<f64>,
         conf_verts: &[usize],
         first_conf: Option<usize>,
+        rng: &mut Prng,
     ) -> Option<StemWater> {
         let surf = self.surf;
         let last_conf = conf_verts.iter().copied().max();
@@ -229,7 +232,7 @@ impl StemFinalizer<'_> {
             first_conf,
             last_conf,
             self.river_nav_threshold,
-            self.rng,
+            rng,
         );
         if !delta_out.keep_river {
             return None;
@@ -247,7 +250,7 @@ impl StemFinalizer<'_> {
             &wf_verts,
             conf_verts,
             self.river_nav_threshold,
-            self.rng,
+            rng,
         );
         all_channels.extend(branch_out.channels);
         all_polys.extend(branch_out.water_polygons);
@@ -281,6 +284,7 @@ impl StemFinalizer<'_> {
         mut mouth_blends: Vec<f64>,
         align: EndpointAlignResult,
         water: StemWater,
+        rng: &mut Prng,
     ) {
         let mut mouth_opening_span = water.mouth_opening_span;
         let mut all_polys = water.polys;
@@ -298,7 +302,7 @@ impl StemFinalizer<'_> {
             ev.mouth_wid,
             ev.mouth_kind,
             align.shore_outward_normal,
-            self.rng,
+            rng,
         );
         if !water.used_delta {
             mouth_blends = out.mouth_blends;

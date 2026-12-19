@@ -13,14 +13,14 @@ use super::evolution_waves::{
 use super::finalize_rivers::{finalize_evolved_rivers, EvolvedMainStem};
 use super::river_chain_trace::rank_river_sources;
 use super::terrain_surface::HydroSurface;
-use crate::core::{River, RiverMouthKind, WorldState};
+use crate::core::{create_prng, derive_seed, River, RiverMouthKind, WorldState};
 use crate::gen::terrain_ground::TerrainGround;
 use fmg_js::jsb::Float32Array;
 use rustc_hash::FxHashSet;
 
 /// Synthesizes realistic meandering, branching, deltaic, estuarine, and waterfall rivers.
 /// Assumes `state.waterbodies` and initial `state.landmass_polygons` are already extracted.
-pub fn evolve_main_stems(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr: &mut HydrologyCellRunoff) {
+pub fn evolve_main_stems(state: &mut WorldState, mb: &HydrologyMajorBasins, cr: &mut HydrologyCellRunoff) {
     let mut tg = TerrainGround::new();
 
     let source_ranks = rank_river_sources(state, mb, cr);
@@ -74,7 +74,7 @@ fn task_for(
 fn evolve_in_waves(
     state: &WorldState,
     (tg, hydro_static): (&TerrainGround, &HydroStaticData),
-    mb: &mut HydrologyMajorBasins,
+    mb: &HydrologyMajorBasins,
     cr: &mut HydrologyCellRunoff,
     source_ranks: &[(usize, f64, usize, f64)],
     sink: &mut CommitSink<'_>,
@@ -120,7 +120,7 @@ fn evolve_in_waves(
             done[idx] = true;
             if let Some(out) = out {
                 let owners = (&mut cr.next_river_id, &mut cr.cell_owner_river_id[..], &mut cr.rivers);
-                commit_evolved_river(out, &mut mb.rng, owners, sink);
+                commit_evolved_river(out, mb.hydro_seed, owners, sink);
             }
         }
     }
@@ -128,15 +128,16 @@ fn evolve_in_waves(
 
 fn commit_evolved_river(
     out: EvolvedRiverOutput,
-    rng: &mut crate::core::Prng,
+    hydro_seed: u32,
     (next_river_id, cell_owner_river_id, rivers): (&mut u32, &mut [u32], &mut Vec<River>),
     sink: &mut CommitSink<'_>,
 ) {
     let CommitSink { grid, pending_deltas, evolved } = sink;
     let id = *next_river_id;
     *next_river_id += 1;
-    let a = *rng.pick(SYLLABLES_A);
-    let b = *rng.pick(SYLLABLES_B);
+    let mut name_rng = create_prng(derive_seed(hydro_seed as f64, &format!("river-name:{id}")));
+    let a = *name_rng.pick(SYLLABLES_A);
+    let b = *name_rng.pick(SYLLABLES_B);
     let name = format!("{a}{b} River");
 
     // Commit atomic cell ownership ONLY AFTER river passes ALL acceptance checks!

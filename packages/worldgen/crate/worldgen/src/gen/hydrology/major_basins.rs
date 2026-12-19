@@ -5,7 +5,7 @@ use super::ocean_flood_fill::flood_fill_ocean;
 use super::extract_lake_contours::select_geomorphic_lakes;
 use super::major_basins_relief::compute_micro_relief_fields;
 use super::priority_flood::{EndorheicSink, PriorityFlood};
-use crate::core::{create_prng, derive_seed, MeshGraph, Prng, Waterbody, WaterbodyKind, WorldCells, WorldState, PIN_ELEVATION};
+use crate::core::{derive_seed, MeshGraph, Waterbody, WaterbodyKind, WorldCells, WorldState, PIN_ELEVATION};
 use crate::gen::noise::create_noise_2d;
 
 #[derive(Clone, Debug)]
@@ -33,15 +33,13 @@ pub struct HydrologyMajorBasins {
     pub hydro_seed: u32,
     pub lake_records: Vec<LakeRecord>,
     pub n: usize,
-    pub rng: Prng,
     pub waterbodies: Vec<Waterbody>,
 }
 
-/// Part of `generateHydrology`: `meta`, `mesh`, `cells`, `hydroSeed`, `rng`, `reliefNoise` and what goes with them.
+/// Part of `generateHydrology`: `meta`, `mesh`, `cells`, `hydroSeed`, `reliefNoise` and what goes with them.
 pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
     let WorldState { meta, mesh, cells, .. } = state;
     let hydro_seed = derive_seed(meta.world_seed as f64, "stage:hydrology");
-    let rng = create_prng(hydro_seed);
     let relief_noise = create_noise_2d(derive_seed(hydro_seed as f64, "micro-relief"));
     let n = mesh.cell_count as usize;
     cells.waterbody_id.fill(-1);
@@ -74,7 +72,7 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
     let major = select_geomorphic_lakes(meta, mesh, cells, &filled, &flood_parent, &basins, max_lakes);
     fill_minor_basins(cells, &filled, &basins, &major);
     let lake_records = assign_lake_records(cells, sink, &basins, &major);
-    HydrologyMajorBasins { filled, flood_parent, hydro_seed, lake_records, n, rng, waterbodies }
+    HydrologyMajorBasins { filled, flood_parent, hydro_seed, lake_records, n, waterbodies }
 }
 
 /// Connected components of cells the Priority-Flood raised by more than half a metre.

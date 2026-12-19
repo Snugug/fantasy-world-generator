@@ -42,7 +42,7 @@ pub fn finalize_evolved_rivers(
     state: &mut WorldState,
     tg: &mut TerrainGround,
     hydro_static: &HydroStaticData,
-    mb: &mut HydrologyMajorBasins,
+    mb: &HydrologyMajorBasins,
     cr: &mut HydrologyCellRunoff,
     evolved: Vec<EvolvedMainStem>,
     (_pending_deltas, mut finalized_grid): (&[(usize, i32)], RiverSpatialGrid),
@@ -64,7 +64,7 @@ pub fn finalize_evolved_rivers(
         let mut finalizer = StemFinalizer {
             surf: &surf,
             rivers: &mut cr.rivers,
-            rng: &mut mb.rng,
+            hydro_seed: mb.hydro_seed,
             finalized_grid: &mut finalized_grid,
             river_nav_threshold,
             conf: ConfluenceHints::collect(&surf, &evolved),
