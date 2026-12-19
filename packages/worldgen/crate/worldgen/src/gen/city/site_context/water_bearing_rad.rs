@@ -48,18 +48,18 @@ impl SiteBuild<'_> {
                 distinct_rail_branches.push(b);
             }
         }
-        let rail_branch_count = distinct_rail_branches.len() as f64;
+        let rail_branch_count = distinct_rail_branches.len();
         // Passenger lines calling here (goods services run over the same track).
         let rail_service_count = state
             .rail_services
             .iter()
             .flatten()
             .filter(|sv| sv.kind != RailServiceKind::Goods && sv.station_ids.contains(&settlement.id))
-            .count() as f64;
+            .count();
         let has_through_angle_pair = self.has_through_angle_pair();
         let mut rail_station_mode = RailStationMode::None;
         if self.has_rail_endpoint || settlement.institutions.iter().any(|inst| inst.kind == InstitutionKind::RailStation) {
-            if rail_branch_count >= 3.0 || rail_service_count >= 2.0 {
+            if rail_branch_count >= 3 || rail_service_count >= 2 {
                 rail_station_mode = RailStationMode::Central;
             } else if has_through_angle_pair {
                 rail_station_mode = RailStationMode::Through;

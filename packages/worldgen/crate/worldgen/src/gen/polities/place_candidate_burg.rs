@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 /// What `settlementsAndPolitiesPlaceCandidateBurg` hands on.
 pub struct SettlementsAndPolitiesPlaceCandidateBurg {
     pub base_town_spacing: f64,
-    pub max_provincials_per_polity: f64,
+    pub max_provincials_per_polity: usize,
     /// `settlementsByPolityId`: polity id -> indices into `settlements`, in insertion order.
     pub settlements_by_polity_id: BTreeMap<u32, Vec<usize>>,
 }
@@ -80,12 +80,12 @@ fn expand_polity_territories(state: &mut WorldState, tp: &mut SettlementsAndPoli
 /// The running tallies and thresholds that decide each new burg's administrative tier and name.
 struct BurgPlacer<'a> {
     state: &'a WorldState,
-    provincial_count_by_polity: FxHashMap<u32, f64>,
-    municipal_count: f64,
-    max_provincials_per_polity: f64,
-    max_municipals_total: f64,
+    provincial_count_by_polity: FxHashMap<u32, usize>,
+    municipal_count: usize,
+    max_provincials_per_polity: usize,
+    max_municipals_total: usize,
     capital_is_coastal_by_polity: FxHashMap<u32, bool>,
-    coastal_prov_count_by_polity: FxHashMap<u32, f64>,
+    coastal_prov_count_by_polity: FxHashMap<u32, usize>,
     top40_hab_threshold: f64,
     fallback_living_culture_id: u32,
 }
@@ -111,24 +111,24 @@ impl<'a> BurgPlacer<'a> {
     fn new(state: &'a WorldState, tp: &SettlementsAndPolitiesTryPlaceCapital) -> Self {
         let candidates = &tp.candidates;
         let target_settlement_count = tp.target_settlement_count;
-        let mut provincial_count_by_polity: FxHashMap<u32, f64> = FxHashMap::default();
-        let mut municipal_count = 0.0;
+        let mut provincial_count_by_polity: FxHashMap<u32, usize> = FxHashMap::default();
+        let mut municipal_count = 0usize;
         for s in &tp.settlements {
             if s.administrative_tier == AdministrativeTier::Provincial {
-                *provincial_count_by_polity.entry(s.polity_id).or_insert(0.0) += 1.0;
+                *provincial_count_by_polity.entry(s.polity_id).or_insert(0) += 1;
             } else if s.administrative_tier == AdministrativeTier::Municipal {
-                municipal_count += 1.0;
+                municipal_count += 1;
             }
         }
         let polity_len = tp.polities.len() as f64;
         let max_provincials_per_polity =
-            f64::min(6.0, f64::max(3.0, ((target_settlement_count / f64::max(1.0, polity_len)) * 0.085).round()));
-        let max_municipals_total = f64::max(polity_len * 3.0, (target_settlement_count * 0.34).round());
+            f64::min(6.0, f64::max(3.0, ((target_settlement_count / f64::max(1.0, polity_len)) * 0.085).round())) as usize;
+        let max_municipals_total = f64::max(polity_len * 3.0, (target_settlement_count * 0.34).round()) as usize;
         let capital_is_coastal_by_polity = coastal_capitals(state, tp);
-        let mut coastal_prov_count_by_polity: FxHashMap<u32, f64> = FxHashMap::default();
+        let mut coastal_prov_count_by_polity: FxHashMap<u32, usize> = FxHashMap::default();
         for s in &tp.settlements {
             if s.administrative_tier == AdministrativeTier::Provincial && is_coastal_land_cell(state, s.cell_id as usize) {
-                *coastal_prov_count_by_polity.entry(s.polity_id).or_insert(0.0) += 1.0;
+                *coastal_prov_count_by_polity.entry(s.polity_id).or_insert(0) += 1;
             }
         }
         let top40_hab_threshold = if !candidates.is_empty() {
@@ -154,10 +154,10 @@ impl<'a> BurgPlacer<'a> {
     /// The tier of a new burg at `c` in polity `pid`: provincial while the polity has room for
     /// one (and for a coastal one, on the coast), else municipal while the world has room.
     fn claim_tier(&mut self, pid: u32, c: usize, score: f64) -> AdministrativeTier {
-        let prov_count = self.provincial_count_by_polity.get(&pid).copied().unwrap_or(0.0);
+        let prov_count = self.provincial_count_by_polity.get(&pid).copied().unwrap_or(0);
         let c_is_coastal = is_coastal_land_cell(self.state, c);
-        let coastal_prov_count = self.coastal_prov_count_by_polity.get(&pid).copied().unwrap_or(0.0);
-        let max_coastal_prov = if self.capital_is_coastal_by_polity.get(&pid).copied().unwrap_or(false) { 1.0 } else { 2.0 };
+        let coastal_prov_count = self.coastal_prov_count_by_polity.get(&pid).copied().unwrap_or(0);
+        let max_coastal_prov = if self.capital_is_coastal_by_polity.get(&pid).copied().unwrap_or(false) { 1 } else { 2 };
         let mut tier = AdministrativeTier::None;
         if pid > 0
             && prov_count < self.max_provincials_per_polity
@@ -165,13 +165,13 @@ impl<'a> BurgPlacer<'a> {
             && (!c_is_coastal || coastal_prov_count < max_coastal_prov)
         {
             tier = AdministrativeTier::Provincial;
-            self.provincial_count_by_polity.insert(pid, prov_count + 1.0);
+            self.provincial_count_by_polity.insert(pid, prov_count + 1);
             if c_is_coastal {
-                self.coastal_prov_count_by_polity.insert(pid, coastal_prov_count + 1.0);
+                self.coastal_prov_count_by_polity.insert(pid, coastal_prov_count + 1);
             }
         } else if self.municipal_count < self.max_municipals_total && score > 0.52 {
             tier = AdministrativeTier::Municipal;
-            self.municipal_count += 1.0;
+            self.municipal_count += 1;
         }
         tier
     }

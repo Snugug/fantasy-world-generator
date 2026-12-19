@@ -38,7 +38,7 @@ impl ShareInputs {
             } else {
                 first_living_id
             };
-            base_living_cid[i] = (v as f64) as i64 as u16;
+            base_living_cid[i] = v as u16;
             is_harbor[i] = if has_adjacent_ocean_cell(state, s) { 1 } else { 0 };
         }
         ShareInputs { living_ids, graph, base_living_cid, is_harbor }

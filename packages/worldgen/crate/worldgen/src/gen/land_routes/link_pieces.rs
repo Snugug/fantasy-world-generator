@@ -64,7 +64,7 @@ pub(super) fn link_pieces(
     link: &LandLink,
     owner_of: &FxHashMap<RoadEdgeKey, u32>,
     settlement_id_at_cell: &FxHashMap<usize, u32>,
-    surface_of: &dyn Fn(&RoadEdgeKey) -> RoadSurface,
+    surface_of: impl Fn(&RoadEdgeKey) -> RoadSurface,
     pieces: &mut Vec<Piece>,
 ) {
     let cells = &link.cells;
@@ -79,15 +79,11 @@ pub(super) fn link_pieces(
         }
     };
     let (prev_settlement, next_settlement) = settlements_around(n, &settlement_at);
-    let mut start: i64 = -1;
+    let mut start: Option<usize> = None;
     let mut surface = RoadSurface::Trail;
-    let flush = |end: usize, start: &mut i64, surface: RoadSurface, pieces: &mut Vec<Piece>| {
-        if *start < 0 {
-            return;
-        }
-        let s = *start as usize;
+    let flush = |end: usize, start: &mut Option<usize>, surface: RoadSurface, pieces: &mut Vec<Piece>| {
+        let Some(s) = start.take() else { return };
         pieces.push(Piece { cells: cells[s..=end].to_vec(), surface, from_settlement_id: prev_settlement[s], to_settlement_id: next_settlement[end] });
-        *start = -1;
     };
     for k in 0..n.saturating_sub(1) {
         if k > 0 && settlement_at(k).is_some() {
@@ -99,11 +95,11 @@ pub(super) fn link_pieces(
             continue;
         }
         let s = surface_of(&key);
-        if start >= 0 && s != surface {
+        if start.is_some() && s != surface {
             flush(k, &mut start, surface, pieces);
         }
-        if start < 0 {
-            start = k as i64;
+        if start.is_none() {
+            start = Some(k);
             surface = s;
         }
     }

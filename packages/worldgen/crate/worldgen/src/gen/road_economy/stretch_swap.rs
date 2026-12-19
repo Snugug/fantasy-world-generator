@@ -98,7 +98,7 @@ impl StretchSwap<'_> {
     }
 
     fn passes_next(&self, line: &[usize], town: usize) -> bool {
-        line.len() >= 2 && line[1..line.len() - 1].iter().any(|&c| mesh_step(self.state, c, town) >= 0)
+        line.len() >= 2 && line[1..line.len() - 1].iter().any(|&c| mesh_step(self.state, c, town).is_some())
     }
 
     /// The moves that take every link using the whole of `give` onto `take` instead, or `None`

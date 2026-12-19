@@ -2,6 +2,7 @@
 //! packages/generator/src/city/station-layout/add-id.ts): off their own lines to the goods and back,
 //! (the depot's working from the branch's station end is in `depot_working.rs`).
 
+use super::add_id::AxisProj;
 use super::assign_station_services_args::AssignStationServices;
 use super::cut_path::{cut_path, TrainState};
 use super::route_train::{RoutePiece, TrainStart};
@@ -48,14 +49,14 @@ impl<'t> AssignStationServices<'t> {
     }
 
     /// The ways off each path in to the goods.
-    fn routes_in(&self, to_local: &dyn Fn(Pt) -> f64, train_m: f64, ins: &[&OwnPath], goal: &dyn Fn(&TrainState) -> bool) -> Vec<FoundRoute> {
+    fn routes_in(&self, axis: AxisProj, train_m: f64, ins: &[&OwnPath], goal: impl Fn(&TrainState) -> bool) -> Vec<FoundRoute> {
         let mut route_in: Vec<(usize, Vec<RoutePiece>)> = Vec::new();
         for (uid, in_p) in ins {
             let r = self.route(
-                to_local,
+                axis,
                 train_m,
                 &[TrainStart { track: in_p.track, pts: in_p.pts.clone(), engine_ahead: None, at_start: false }],
-                goal,
+                &goal,
             );
             if let Some(r) = r {
                 if !r.is_empty() {
@@ -67,12 +68,12 @@ impl<'t> AssignStationServices<'t> {
     }
 
     /// The ways from the goods back onto each path out.
-    fn routes_out(&self, to_local: &dyn Fn(Pt) -> f64, train_m: f64, outs: &[&OwnPath], start_out: &TrainStart) -> Vec<FoundRoute> {
+    fn routes_out(&self, axis: AxisProj, train_m: f64, outs: &[&OwnPath], start_out: &TrainStart) -> Vec<FoundRoute> {
         let mut route_out: Vec<(usize, Vec<RoutePiece>)> = Vec::new();
         for (uid, out_p) in outs {
             // Away engine first.
             let g = |st: &TrainState| st.track == out_p.track && (st.on_path)(&out_p.pts) && st.engine_ahead;
-            let r = self.route(to_local, train_m, std::slice::from_ref(start_out), &g);
+            let r = self.route(axis, train_m, std::slice::from_ref(start_out), g);
             if let Some(r) = r {
                 if !r.is_empty() {
                     route_out.push((*uid, r));
@@ -83,7 +84,7 @@ impl<'t> AssignStationServices<'t> {
     }
 
     /// Draws the usable ways in; where each leaves its own path, by the path's uid.
-    fn push_routes_in(&mut self, to_local: &dyn Fn(Pt) -> f64, service_id: u32, route_in: Vec<FoundRoute>, usable_in: Vec<bool>) -> FxHashMap<usize, Pt> {
+    fn push_routes_in(&mut self, axis: AxisProj, service_id: u32, route_in: Vec<FoundRoute>, usable_in: Vec<bool>) -> FxHashMap<usize, Pt> {
         let mut keep_to: FxHashMap<usize, Pt> = FxHashMap::default();
         for ((uid, r), ok) in route_in.into_iter().zip(usable_in) {
             if !ok {
@@ -91,7 +92,7 @@ impl<'t> AssignStationServices<'t> {
             }
             let first = r[0].pts[0];
             for piece in r {
-                self.push_piece(to_local, service_id, piece.track, piece.pts, piece.engine_ahead);
+                self.push_piece(axis, service_id, piece.track, piece.pts, piece.engine_ahead);
             }
             keep_to.insert(uid, first);
         }
@@ -99,7 +100,7 @@ impl<'t> AssignStationServices<'t> {
     }
 
     /// Draws the usable ways out; where each joins its own path, by the path's uid.
-    fn push_routes_out(&mut self, to_local: &dyn Fn(Pt) -> f64, service_id: u32, route_out: Vec<FoundRoute>, usable_out: Vec<bool>) -> FxHashMap<usize, Pt> {
+    fn push_routes_out(&mut self, axis: AxisProj, service_id: u32, route_out: Vec<FoundRoute>, usable_out: Vec<bool>) -> FxHashMap<usize, Pt> {
         let mut keep_from: FxHashMap<usize, Pt> = FxHashMap::default();
         for ((uid, r), ok) in route_out.into_iter().zip(usable_out) {
             if !ok {
@@ -107,7 +108,7 @@ impl<'t> AssignStationServices<'t> {
             }
             let last = r[r.len() - 1].pts[r[r.len() - 1].pts.len() - 1];
             for piece in r {
-                self.push_piece(to_local, service_id, piece.track, piece.pts, piece.engine_ahead);
+                self.push_piece(axis, service_id, piece.track, piece.pts, piece.engine_ahead);
             }
             keep_from.insert(uid, last);
         }
@@ -138,10 +139,10 @@ impl<'t> AssignStationServices<'t> {
     /// `leaveOwn(serviceId, goal, startOut, trailing)`: routes a train off its own lines to the goods and back.
     pub(super) fn leave_own(
         &mut self,
-        to_local: &dyn Fn(Pt) -> f64,
+        axis: AxisProj,
         train_m: f64,
         service_id: u32,
-        goal: &dyn Fn(&TrainState) -> bool,
+        goal: impl Fn(&TrainState) -> bool,
         start_out: &TrainStart,
         trailing: Option<StationDir>,
     ) -> bool {
@@ -158,11 +159,11 @@ impl<'t> AssignStationServices<'t> {
                 outs.retain(|(_, p)| p.role == StationServicePathRole::Out || p.dir == tr);
             }
         }
-        let route_in = self.routes_in(to_local, train_m, &ins, goal);
-        let route_out = self.routes_out(to_local, train_m, &outs, start_out);
+        let route_in = self.routes_in(axis, train_m, &ins, goal);
+        let route_out = self.routes_out(axis, train_m, &outs, start_out);
         let (usable_in, usable_out) = usable_routes(&own, &route_in, &route_out);
-        let keep_to = self.push_routes_in(to_local, service_id, route_in, usable_in);
-        let keep_from = self.push_routes_out(to_local, service_id, route_out, usable_out);
+        let keep_to = self.push_routes_in(axis, service_id, route_in, usable_in);
+        let keep_from = self.push_routes_out(axis, service_id, route_out, usable_out);
         self.cut_own_paths(&own, &keep_to, &keep_from);
         !keep_to.is_empty() && !keep_from.is_empty()
     }

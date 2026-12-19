@@ -38,7 +38,7 @@ struct StretchEnds<'s> {
 /// The stations of chain `ch` when it is a stretch to make a route for: two different stations, not
 /// all pinned track, and a pair with no route yet (marked as having one now).
 pub(super) fn new_stretch<'s>(
-    sbc: &dyn Fn(u32) -> Option<&'s Settlement>,
+    sbc: impl Fn(u32) -> Option<&'s Settlement>,
     pinned_edges: &FxHashSet<u64>,
     emitted: &mut FxHashSet<(i32, i32)>,
     ch: &Chain,

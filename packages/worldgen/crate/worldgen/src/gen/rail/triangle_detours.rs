@@ -115,7 +115,7 @@ impl Network<'_> {
 }
 
 /// The network of `routes`, with the stations a train may turn back at.
-fn network<'n>(by_id: &FxHashMap<u32, &Settlement>, r_km: f64, routes: &[&Route], is_interchange: &dyn Fn(u32) -> bool, limits: &'n DetourLimits) -> Network<'n> {
+fn network<'n>(by_id: &FxHashMap<u32, &Settlement>, r_km: f64, routes: &[&Route], is_interchange: impl Fn(u32) -> bool, limits: &'n DetourLimits) -> Network<'n> {
     let mut len_km: Vec<f64> = vec![0.0; routes.len()];
     let mut legs: FxHashMap<u32, Vec<DLeg>> = FxHashMap::default();
     for (ri, r) in routes.iter().enumerate() {
@@ -138,7 +138,7 @@ fn network<'n>(by_id: &FxHashMap<u32, &Settlement>, r_km: f64, routes: &[&Route]
 
 /// Pairs of stations (lower id first) a train links without reversing that lie further apart by
 /// rail than the detour rules allow.
-pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: &dyn Fn(u32) -> bool, l: &DetourLimits) -> FxHashSet<(u32, u32)> {
+pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: impl Fn(u32) -> bool, l: &DetourLimits) -> FxHashSet<(u32, u32)> {
     let by_id: FxHashMap<u32, &Settlement> = state.settlements.iter().map(|s| (s.id, s)).collect();
     let r_km = state.meta.planet_radius_meters / 1000.0;
     let net = network(&by_id, r_km, routes, is_interchange, l);

@@ -91,9 +91,9 @@ struct HinterlandRingTallies {
     fruit_acc: f64,
     dairy_acc: f64,
     gem_veins: f64,
-    med_cells: f64,
-    wine_cells: f64,
-    cider_cells: f64,
+    med_cells: usize,
+    wine_cells: usize,
+    cider_cells: usize,
 }
 
 fn has_salt_water_neighbor(state: &WorldState, c: usize) -> bool {
@@ -145,7 +145,7 @@ fn tally_hinterland_ring(state: &WorldState, ring: &std::collections::BTreeSet<u
         if biome == Biome::MediterraneanScrub
             || (temp >= 14.5 && precip <= 920.0 && biome != Biome::Desert && biome != Biome::Tundra)
         {
-            t.med_cells += 1.0;
+            t.med_cells += 1;
         }
         if biome == Biome::MediterraneanScrub
             || (temp >= 10.5
@@ -153,7 +153,7 @@ fn tally_hinterland_ring(state: &WorldState, ring: &std::collections::BTreeSet<u
                 && precip <= 1250.0
                 && !matches!(biome, Biome::Desert | Biome::Tundra | Biome::Alpine | Biome::BorealForest))
         {
-            t.wine_cells += 1.0;
+            t.wine_cells += 1;
         }
         if (3.5..=15.5).contains(&temp)
             && matches!(
@@ -161,7 +161,7 @@ fn tally_hinterland_ring(state: &WorldState, ring: &std::collections::BTreeSet<u
                 Biome::TemperateDeciduousForest | Biome::TemperateRainforest | Biome::BorealForest | Biome::TemperateGrassland
             )
         {
-            t.cider_cells += 1.0;
+            t.cider_cells += 1;
         }
     }
     t
@@ -182,11 +182,11 @@ fn build_settlement_hinterland_scores(
     } else {
         0.0
     };
-    let olive_eligible = t.med_cells > 0.0
+    let olive_eligible = t.med_cells > 0
         || ((style == Some(ArchitecturalStyle::GrecoRoman) || style == Some(ArchitecturalStyle::IslamicPersianate))
             && state.cells.temp_mean_c.get(s.cell_id as usize).map_or(12.0, |&v| v as f64) >= 11.5);
-    let wine_eligible = olive_eligible || t.wine_cells >= f64::max(1.0, (n * 0.2).floor());
-    let cider_eligible = t.cider_cells >= f64::max(1.0, (n * 0.25).floor());
+    let wine_eligible = olive_eligible || (t.wine_cells as f64) >= f64::max(1.0, (n * 0.2).floor());
+    let cider_eligible = (t.cider_cells as f64) >= f64::max(1.0, (n * 0.25).floor());
     let mut scores = [0.0f64; 22];
     scores[TradeGood::Grain as usize] = p.grain_score;
     scores[TradeGood::Timber as usize] = p.timber_score;

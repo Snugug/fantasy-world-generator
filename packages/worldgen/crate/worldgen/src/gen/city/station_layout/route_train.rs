@@ -28,8 +28,8 @@ pub struct RoutePiece {
 pub fn route_train(
     tracks: &[StationTrack],
     starts: &[TrainStart],
-    goal: &dyn Fn(&TrainState) -> bool,
-    can_turn: &dyn Fn(usize, bool, Pt, bool) -> TurnAllowed,
+    goal: impl Fn(&TrainState) -> bool,
+    can_turn: impl Fn(usize, bool, Pt, bool) -> TurnAllowed,
 ) -> Option<Vec<RoutePiece>> {
     let geo = TrackGeometry::new(tracks);
     let mut track_nodes = TrackNodes::default();
@@ -119,8 +119,8 @@ impl RouteSearch {
     fn run(
         &mut self,
         graph: &RouteGraph,
-        goal: &dyn Fn(&TrainState) -> bool,
-        can_turn: &dyn Fn(usize, bool, Pt, bool) -> TurnAllowed,
+        goal: impl Fn(&TrainState) -> bool,
+        can_turn: impl Fn(usize, bool, Pt, bool) -> TurnAllowed,
     ) -> Option<u64> {
         while !self.open.is_empty() {
             let (d, k, h, e, m) = self.take_nearest();
@@ -129,16 +129,16 @@ impl RouteSearch {
                 continue;
             }
             self.done.insert(key);
-            if graph.is_goal(goal, k, h, e) {
+            if graph.is_goal(&goal, k, h, e) {
                 return Some(key);
             }
-            self.expand(graph, can_turn, (d, k, h, e, m));
+            self.expand(graph, &can_turn, (d, k, h, e, m));
         }
         None
     }
 
     /// Opens the states one move on from a state: along its track, turned back, or over a join.
-    fn expand(&mut self, graph: &RouteGraph, can_turn: &dyn Fn(usize, bool, Pt, bool) -> TurnAllowed, state: (f64, usize, f64, u8, u8)) {
+    fn expand(&mut self, graph: &RouteGraph, can_turn: impl Fn(usize, bool, Pt, bool) -> TurnAllowed, state: (f64, usize, f64, u8, u8)) {
         let (d, k, h, e, m) = state;
         let (geo, nodes) = (graph.geo, &graph.nodes);
         let key = state_key(k, h, e, m);

@@ -140,7 +140,7 @@ pub fn build_road_chains<C: PartialEq>(
     state: &WorldState,
     net: &LandNetwork,
     settlement_by_cell: &SettlementByCell,
-    class_of_edge: &dyn Fn(&RoadEdgeKey) -> C,
+    class_of_edge: impl Fn(&RoadEdgeKey) -> C,
 ) -> FxHashMap<RoadEdgeKey, Rc<RoadChain>> {
     let road_graph = &net.road_graph;
     let mut topo_nodes: FxHashSet<usize> = FxHashSet::default();
@@ -206,7 +206,7 @@ pub fn assemble_road_coords(
     chain_by_edge: &FxHashMap<RoadEdgeKey, Rc<RoadChain>>,
     settlement_by_cell: &SettlementByCell,
     sub_cells: &[usize],
-    road_degree: &dyn Fn(usize) -> usize,
+    road_degree: impl Fn(usize) -> usize,
 ) -> Option<Float32Array> {
     let mut acc: Vec<Point2D> = Vec::new();
     let mut idx = 0usize;

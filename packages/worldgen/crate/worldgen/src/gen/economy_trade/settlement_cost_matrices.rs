@@ -59,12 +59,7 @@ fn shortest_paths_lazy(
         sp.dist[source * CLASSES + c] = 0.0;
         heap.push((source * CLASSES + c) as u32, 0.0);
     }
-    loop {
-        let key = heap.peek_key();
-        let state = heap.pop_id();
-        if state < 0 {
-            break;
-        }
+    while let Some((state, key)) = heap.pop() {
         let state = state as usize;
         if key > sp.dist[state] {
             continue;

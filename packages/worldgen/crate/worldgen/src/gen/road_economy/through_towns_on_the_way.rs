@@ -169,36 +169,41 @@ pub fn network_per_tonne(
     })
 }
 
-/// Mesh half-edge index from u to v, or -1 when they are not neighbours.
-pub fn mesh_step(state: &WorldState, u: usize, v: usize) -> i64 {
+/// Mesh half-edge index from `u` to `v`, or `None` when they are not neighbours.
+pub fn mesh_step(state: &WorldState, u: usize, v: usize) -> Option<usize> {
     let mesh = &state.mesh;
     for i in mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize {
         if mesh.cell_neighbor_ids[i] as usize == v {
-            return i as i64;
+            return Some(i);
         }
     }
-    -1
+    None
 }
 
 /// What bending a line through the towns beside it reads: the callers' `buildable` and
 /// `window_tier` rules, and the settlement cells.
-struct TownDetours<'a> {
+struct TownDetours<'a, B, W> {
     state: &'a WorldState,
     settlement_cells: &'a FxHashSet<usize>,
-    buildable: &'a dyn Fn(&LandNetwork, usize, usize, usize, RoadSurface) -> bool,
-    window_tier: &'a dyn Fn(&LandNetwork, &[usize], usize, usize) -> Option<RoadSurface>,
+    buildable: B,
+    window_tier: W,
     empty: SettlementByCell<'a>,
 }
 
-impl TownDetours<'_> {
+impl<B, W> TownDetours<'_, B, W>
+where
+    B: Fn(&LandNetwork, usize, usize, usize, RoadSurface) -> bool,
+    W: Fn(&LandNetwork, &[usize], usize, usize) -> Option<RoadSurface>,
+{
     /// True when a road of `tier` may step from `u` to its neighbour `v`.
     fn ok(&self, net: &mut LandNetwork, tier: RoadSurface, u: usize, v: usize) -> bool {
         let state = self.state;
-        let i = mesh_step(state, u, v);
-        if i < 0 || !is_dry_land_cell(state, v) {
+        let Some(i) = mesh_step(state, u, v) else {
+            return false;
+        };
+        if !is_dry_land_cell(state, v) {
             return false;
         }
-        let i = i as usize;
         if net.road_graph.edges.contains(&road_edge_key(u, v)) {
             return (self.buildable)(net, u, v, i, tier);
         }
@@ -291,7 +296,7 @@ impl TownDetours<'_> {
         }
         let mut adjacent: Vec<usize> = Vec::new();
         for (k, &c) in p.iter().enumerate() {
-            if mesh_step(self.state, c, town) >= 0 {
+            if mesh_step(self.state, c, town).is_some() {
                 adjacent.push(k);
             }
         }
@@ -326,8 +331,8 @@ pub fn through_towns_on_the_way(
     net: &mut LandNetwork,
     path: &[usize],
     settlement_cells: &FxHashSet<usize>,
-    buildable: &dyn Fn(&LandNetwork, usize, usize, usize, RoadSurface) -> bool,
-    window_tier: &dyn Fn(&LandNetwork, &[usize], usize, usize) -> Option<RoadSurface>,
+    buildable: impl Fn(&LandNetwork, usize, usize, usize, RoadSurface) -> bool,
+    window_tier: impl Fn(&LandNetwork, &[usize], usize, usize) -> Option<RoadSurface>,
 ) -> (Vec<usize>, BTreeMap<RoadEdgeKey, RoadSurface>) {
     let mut p: Vec<usize> = path.to_vec();
     let mut raised: BTreeMap<RoadEdgeKey, RoadSurface> = BTreeMap::new();

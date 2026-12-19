@@ -45,27 +45,7 @@ impl MinHeap {
         s[idx] = Slot { key, id };
     }
 
-    /// `peekKey()` (NaN when empty).
-    #[inline]
-    pub fn peek_key(&self) -> f64 {
-        match self.slots.first() {
-            Some(s) => s.key,
-            None => f64::NAN,
-        }
-    }
-
-    /// `popId()` (-1 when empty).
-    #[inline]
-    pub fn pop_id(&mut self) -> i64 {
-        if self.slots.is_empty() {
-            return -1;
-        }
-        let top_id = self.slots[0].id;
-        self.remove_top();
-        top_id as i64
-    }
-
-    /// `pop()`: `(id, key)`.
+    /// Removes and returns the minimum `(id, key)` pair, or `None` when empty.
     #[inline]
     pub fn pop(&mut self) -> Option<(u32, f64)> {
         let top = *self.slots.first()?;

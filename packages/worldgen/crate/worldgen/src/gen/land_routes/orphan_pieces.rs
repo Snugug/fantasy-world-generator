@@ -69,7 +69,7 @@ fn is_orphan_break_cell(
     net: &LandNetwork,
     orphan_adj: &BTreeMap<usize, Vec<usize>>,
     settlement_id_at_cell: &FxHashMap<usize, u32>,
-    surface_of: &dyn Fn(&RoadEdgeKey) -> RoadSurface,
+    surface_of: impl Fn(&RoadEdgeKey) -> RoadSurface,
     c: usize,
 ) -> bool {
     let nbs = &orphan_adj[&c];
@@ -84,7 +84,7 @@ fn is_orphan_break_cell(
 
 fn walk_orphan_chain(
     orphan_adj: &BTreeMap<usize, Vec<usize>>,
-    is_break: &dyn Fn(usize) -> bool,
+    is_break: impl Fn(usize) -> bool,
     visited: &mut FxHashSet<RoadEdgeKey>,
     start: usize,
     first: usize,
@@ -109,14 +109,14 @@ pub(crate) fn orphan_pieces(
     net: &LandNetwork,
     owned: &FxHashSet<RoadEdgeKey>,
     settlement_id_at_cell: &FxHashMap<usize, u32>,
-    surface_of: &dyn Fn(&RoadEdgeKey) -> RoadSurface,
-    nearest_other_settlement: &dyn Fn(u32) -> Option<u32>,
+    surface_of: impl Fn(&RoadEdgeKey) -> RoadSurface,
+    nearest_other_settlement: impl Fn(u32) -> Option<u32>,
 ) -> Vec<Piece> {
     let orphan_adj = build_orphan_adjacency(net, owned);
     if orphan_adj.is_empty() {
         return Vec::new();
     }
-    let is_break = |c: usize| is_orphan_break_cell(net, &orphan_adj, settlement_id_at_cell, surface_of, c);
+    let is_break = |c: usize| is_orphan_break_cell(net, &orphan_adj, settlement_id_at_cell, &surface_of, c);
 
     let mut visited: FxHashSet<RoadEdgeKey> = FxHashSet::default();
     let mut chains: Vec<Vec<usize>> = Vec::new();

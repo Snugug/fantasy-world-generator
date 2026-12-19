@@ -18,9 +18,8 @@ impl SpurRouter<'_> {
         self.hops_arr[sc] = 0;
         self.heap.push(start_cell as u32, 0.0);
 
-        while self.heap.size() > 0 {
-            let d_u = self.heap.peek_key();
-            let u = self.heap.pop_id() as usize;
+        while let Some((u, d_u)) = self.heap.pop() {
+            let u = u as usize;
             if d_u > self.dist_arr[u] + 1e-12 {
                 continue;
             }

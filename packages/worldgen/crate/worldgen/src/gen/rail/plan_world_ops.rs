@@ -142,7 +142,7 @@ impl<'a> PlanWorld<'a> {
                 let seg = &path[lo..=hi];
                 let chain: Vec<u32> = if a < b { seg.to_vec() } else { seg.iter().rev().copied().collect() };
                 self.chain_by_pair.insert(key, self.chain_list.len());
-                self.chain_list.push(Chain { lo: key.0, hi: key.1, chain, meters: Cell::new(f64::NAN), bbox: Cell::new(None) });
+                self.chain_list.push(Chain { lo: key.0, hi: key.1, chain, meters: Cell::new(None), bbox: Cell::new(None) });
                 self.joined_of.entry(a).or_default().push(b);
                 self.joined_of.entry(b).or_default().push(a);
             }

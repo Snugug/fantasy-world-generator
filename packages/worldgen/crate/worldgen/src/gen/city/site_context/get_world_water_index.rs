@@ -262,8 +262,8 @@ pub struct CitySiteContext<'a> {
     /// Deflected rail track centerlines in local city meters matching `city-tile.ts` cosine-bell deflection bit-for-bit.
     pub deflected_rail_corridors: Vec<Vec<Pt>>,
     pub rail_station_mode: RailStationMode,
-    pub rail_branch_count: f64,
-    pub rail_service_count: f64,
+    pub rail_branch_count: usize,
+    pub rail_service_count: usize,
     pub rail_hub_angle_rad: f64,
     pub rail_side_normal: Pt,
     /// The station laid out from the trains that use it (station-layout.ts), or null without rail.

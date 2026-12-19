@@ -19,11 +19,11 @@ pub struct FindMeshPathOpts<'s> {
 
 /// One A* search over dry cells toward `goal_cell`: the scratch arrays it writes (entries stamped
 /// with its `gen`), its budgets, and what a step costs.
-struct MeshSearch<'a, 'c> {
+struct MeshSearch<'a, F: FnMut(usize, usize, usize) -> f64> {
     state: &'a WorldState,
     spatial: &'a RouteSpatialCache,
     road_graph: &'a PlanarRoadGraphState,
-    edge_cost: &'c mut dyn FnMut(usize, usize, usize) -> f64,
+    edge_cost: F,
     no_settlements: SettlementByCell<'a>,
     goal_cell: usize,
     goal_lon: f64,
@@ -42,7 +42,7 @@ struct MeshSearch<'a, 'c> {
     to_goal_stamp: &'a mut [u32],
 }
 
-impl MeshSearch<'_, '_> {
+impl<F: FnMut(usize, usize, usize) -> f64> MeshSearch<'_, F> {
     /// The path of cells that reached the goal at cost `cur_g`.
     fn path_to_goal(&self, cur_g: f64) -> MeshPathResult {
         let goal_cell = self.goal_cell;
@@ -171,7 +171,7 @@ pub fn find_mesh_path(
     start_cell: usize,
     goal_cell: usize,
     road_graph: &PlanarRoadGraphState,
-    edge_cost: &mut dyn FnMut(usize, usize, usize) -> f64,
+    edge_cost: impl FnMut(usize, usize, usize) -> f64,
     opts: FindMeshPathOpts,
 ) -> Option<MeshPathResult> {
     let meta = &state.meta;

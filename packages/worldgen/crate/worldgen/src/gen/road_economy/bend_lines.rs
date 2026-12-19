@@ -61,12 +61,12 @@ pub fn bend_lines_through_towns(state: &WorldState, net: &mut LandNetwork, river
             net,
             &link_cells,
             &settlement_cells,
-            &|net, u, v, i, t| {
+            |net, u, v, i, t| {
                 t != RoadSurface::Trail
                     && (surface_rank(surface_of(net, u, v)) >= surface_rank(t)
                         || build_cost(state, u, v, i, t, river_threshold).is_finite())
             },
-            &window_tier,
+            window_tier,
         );
         if raised.is_empty() {
             continue;

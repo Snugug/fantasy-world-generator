@@ -33,15 +33,15 @@ pub(crate) struct RouteBearings {
 /// are, how many passenger services call, and the station topology that follows.
 pub(crate) struct RailTopology {
     pub distinct_branches: Vec<f64>,
-    pub branch_count: f64,
-    pub service_count: f64,
+    pub branch_count: usize,
+    pub service_count: usize,
     pub station_mode: RailStationMode,
 }
 
 impl RailTopology {
     /// The topology before the routes are read: no branches, no services, no station.
     pub(crate) fn unclassified() -> Self {
-        RailTopology { distinct_branches: Vec::new(), branch_count: 0.0, service_count: 0.0, station_mode: RailStationMode::None }
+        RailTopology { distinct_branches: Vec::new(), branch_count: 0, service_count: 0, station_mode: RailStationMode::None }
     }
 }
 

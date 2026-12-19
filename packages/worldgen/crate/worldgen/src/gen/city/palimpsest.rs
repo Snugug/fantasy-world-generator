@@ -239,7 +239,7 @@ impl CityPalimpsest {
     pub fn building_style(
         &self,
         ward: Option<&Ward>,
-        ward_index: f64,
+        ward_index: usize,
         x_meters: f64,
         y_meters: f64,
         building_seq: f64,
@@ -257,23 +257,21 @@ impl CityPalimpsest {
             if let (Some(substrate), Some(substrate_profile), Some(substrate_index)) =
                 (self.substrate_style, self.substrate_profile, self.substrate_style_index)
             {
-                
-                let seed_mix = self.seed_mix as i32;
-                let gx = (x_meters / 52.0).floor();
-                let gy = (y_meters / 52.0).floor();
-                let mut pocket = ((((gx as i64 as i32) ^ (0x9e3779b1u32 as i32)) as f64) as i64 as i32).wrapping_mul((0x85ebca6bu32 as f64) as i64 as i32)
-                    ^ ((((gy as i64 as i32) ^ (0xc2b2ae35u32 as i32)) as f64) as i64 as i32).wrapping_mul((0x27d4eb2d as f64) as i64 as i32)
+                let seed_mix = self.seed_mix;
+                let gx = (x_meters / 52.0).floor() as i64 as u32;
+                let gy = (y_meters / 52.0).floor() as i64 as u32;
+                let mut pocket = (gx ^ 0x9e3779b1).wrapping_mul(0x85ebca6b)
+                    ^ (gy ^ 0xc2b2ae35).wrapping_mul(0x27d4eb2d)
                     ^ seed_mix;
-                pocket = (((pocket ^ ((pocket as u32 >> 15) as i32)) as f64) as i64 as i32).wrapping_mul((0x735a2d97 as f64) as i64 as i32);
-                let pocket_val = ((pocket ^ ((pocket as u32 >> 16) as i32)) as u32) as f64 / 4294967296.0;
+                pocket = (pocket ^ (pocket >> 15)).wrapping_mul(0x735a2d97);
+                let pocket_val = (pocket ^ (pocket >> 16)) as f64 / 4294967296.0;
 
-                let mut local =
-                    (((((building_seq + 1.0) as i64 as i32) ^ seed_mix) as f64) as i64 as i32).wrapping_mul((0x9e3779b1u32 as f64) as i64 as i32);
-                local = (((local ^ ((local as u32 >> 13) as i32)) as f64) as i64 as i32).wrapping_mul((0x85ebca6bu32 as f64) as i64 as i32);
-                let local_val = ((local ^ ((local as u32 >> 16) as i32)) as u32) as f64 / 4294967296.0;
+                let mut local = (((building_seq + 1.0) as i64 as u32) ^ seed_mix).wrapping_mul(0x9e3779b1);
+                local = (local ^ (local >> 13)).wrapping_mul(0x85ebca6b);
+                let local_val = (local ^ (local >> 16)) as f64 / 4294967296.0;
 
                 let score = pocket_val * 0.65 + local_val * 0.35;
-                let threshold = if (ward_index % 3.0) == 1.0 {
+                let threshold = if ward_index % 3 == 1 {
                     f64::min(0.68, self.syncretic_base_share + 0.18)
                 } else {
                     self.syncretic_base_share
@@ -289,7 +287,7 @@ impl CityPalimpsest {
             }
         }
         let resolved = match ward {
-            Some(w) => self.ward_style(w, ward_index as usize),
+            Some(w) => self.ward_style(w, ward_index),
             None => self.primary_style,
         };
         ResolvedBuildingStyle { style: resolved, style_index: style_index_of(resolved), profile: city_style_profiles(resolved) }

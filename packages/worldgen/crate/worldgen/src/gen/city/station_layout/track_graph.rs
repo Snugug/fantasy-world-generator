@@ -199,7 +199,7 @@ impl<'g, 't> RouteGraph<'g, 't> {
     }
 
     /// Whether a train at node `k`, heading `h` with its engine leading or not (`e`), is where it was sent.
-    pub(super) fn is_goal(&self, goal: &dyn Fn(&TrainState) -> bool, k: usize, h: f64, e: u8) -> bool {
+    pub(super) fn is_goal(&self, goal: impl Fn(&TrainState) -> bool, k: usize, h: f64, e: u8) -> bool {
         let geo = self.geo;
         let (n_track, n_pos) = self.nodes[k];
         let ks = &self.by_track[&n_track];

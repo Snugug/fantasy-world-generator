@@ -86,8 +86,8 @@ fn greedy_upgrades(
     first: Vec<FirstLook>,
     tier: UpgradeTier,
     river_threshold: f64,
-    eligible: &dyn Fn(&LandNetwork, usize) -> bool,
-    decide: &mut dyn FnMut(&mut LandNetwork, usize, &UpgradeLine) -> bool,
+    eligible: impl Fn(&LandNetwork, usize) -> bool,
+    mut decide: impl FnMut(&mut LandNetwork, usize, &UpgradeLine) -> bool,
 ) -> u32 {
     let mut version = 0u32;
     let mut searches = 0u32;
@@ -181,8 +181,8 @@ pub fn run_cart_step(
         first,
         UpgradeTier::UnpavedRoad,
         river_threshold,
-        &|_, _| true,
-        &mut |net, li, line| {
+        |_, _| true,
+        |net, li, line| {
             let d = decide_cart_upgrades(std::slice::from_ref(&line.candidate)).remove(0);
             let built = d.built;
             decisions.push(d);
@@ -272,8 +272,8 @@ pub fn run_paved_step(
         first,
         UpgradeTier::PavedRoad,
         river_threshold,
-        &eligible,
-        &mut |net, li, line| {
+        eligible,
+        |net, li, line| {
             let d = decide_paved_upgrades(std::slice::from_ref(&line.candidate), &mut available).remove(0);
             let built = d.built;
             if built {

@@ -81,9 +81,8 @@ pub fn propagate_boundary_field(
         }
     }
 
-    while heap.size() > 0 {
-        let popped_key = heap.peek_key();
-        let u = heap.pop_id() as usize;
+    while let Some((u, popped_key)) = heap.pop() {
+        let u = u as usize;
         let du = dist[u] as f64;
         if popped_key > du + 1e-6 || du >= max_dist {
             continue;

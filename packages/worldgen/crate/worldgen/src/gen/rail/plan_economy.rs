@@ -114,12 +114,7 @@ impl RailMetersSearch {
         heap.clear();
         meters.insert(from, 0.0);
         heap.push(from, 0.0);
-        loop {
-            let u = heap.pop_id();
-            if u < 0 {
-                break;
-            }
-            let u = u as u32;
+        while let Some((u, _)) = heap.pop() {
             if !done.insert(u) {
                 continue;
             }

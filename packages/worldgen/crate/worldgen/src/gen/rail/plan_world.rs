@@ -28,8 +28,8 @@ pub struct Chain {
     pub lo: u32,
     pub hi: u32,
     pub chain: Vec<u32>,
-    /// Its length (NaN until asked for).
-    pub meters: Cell<f64>,
+    /// Its length (computed lazily on first query).
+    pub meters: Cell<Option<f64>>,
     /// Its cells' box: least and greatest lon, least and greatest lat (once asked for).
     pub bbox: Cell<Option<[f64; 4]>>,
 }

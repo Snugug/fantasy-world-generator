@@ -33,7 +33,7 @@ pub fn stations_along_service(
     station_ids: &[u32],
     route_ids: &[u32],
     pattern: Option<RailServicePattern>,
-    route_ends: &dyn Fn(u32) -> Option<[u32; 2]>,
+    route_ends: impl Fn(u32) -> Option<[u32; 2]>,
 ) -> Vec<StationAlong> {
     let first = match station_ids.first() {
         Some(&f) => f,

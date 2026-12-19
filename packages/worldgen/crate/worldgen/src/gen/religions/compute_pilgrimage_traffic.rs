@@ -37,9 +37,8 @@ impl PilgrimRoutes {
             }
         }
 
-        while heap.size() > 0 {
-            let d = heap.peek_key();
-            let u = heap.pop_id() as usize;
+        while let Some((u, d)) = heap.pop() {
+            let u = u as usize;
             if d > dist[u] {
                 continue;
             }

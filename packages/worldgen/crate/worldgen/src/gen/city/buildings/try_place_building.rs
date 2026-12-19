@@ -172,7 +172,7 @@ impl CityBuildingsTryPlaceBuilding<'_, '_> {
     pub fn resolve_plot_style(&self, ward_id: &str, px: f64, py: f64, seq: f64) -> PlotStyle {
         let entry = self.ward_by_id.get(ward_id);
         let resolved =
-            self.ctx.palimpsest.building_style(entry.map(|e| e.0), entry.map(|e| e.1 as f64).unwrap_or(0.0), px, py, seq);
+            self.ctx.palimpsest.building_style(entry.map(|e| e.0), entry.map_or(0, |e| e.1), px, py, seq);
         PlotStyle { profile: resolved.profile, style_index: resolved.style_index }
     }
 

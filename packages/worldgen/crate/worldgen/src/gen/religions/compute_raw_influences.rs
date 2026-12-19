@@ -162,9 +162,8 @@ fn flood_travel_cost(traits: &SettlementTraits, faith: &FaithSpread, dist: &mut 
     let mut heap = MinHeap::new();
     heap.push(hearth_idx as u32, 0.0);
 
-    while heap.size() > 0 {
-        let d = heap.peek_key();
-        let u = heap.pop_id() as usize;
+    while let Some((u, d)) = heap.pop() {
+        let u = u as usize;
         if d > dist[u] {
             continue;
         }

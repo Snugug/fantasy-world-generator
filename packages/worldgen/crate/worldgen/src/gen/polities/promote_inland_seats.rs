@@ -11,7 +11,7 @@ struct SeatPromotion<'a> {
     state: &'a WorldState,
     scores: &'a [f32],
     base_town_spacing: f64,
-    max_provincials_per_polity: f64,
+    max_provincials_per_polity: usize,
 }
 
 /// Where a polity's settlements lie: their centroid and the span of their bounding box.
@@ -54,7 +54,7 @@ fn polity_extent(settlements: &[Settlement], p_setts: &[usize], planet_radius: f
 
 /// A polity's capital and provincial seats while its inland towns are promoted.
 struct SeatTally {
-    prov_count: f64,
+    prov_count: usize,
     existing_major: Vec<usize>,
     /// The promotions, collected and applied once the pools are done.
     promoted: Vec<usize>,
@@ -112,7 +112,7 @@ impl SeatPromotion<'_> {
 
     /// `promoteFromPool`: promotes towns of `pool`, in order, that keep `target_sep` (relaxed
     /// in three passes) from every seat, until the polity has `limit` provincial seats.
-    fn promote_from_pool(&self, settlements: &[Settlement], pool: &[usize], limit: f64, target_sep: f64, tally: &mut SeatTally) {
+    fn promote_from_pool(&self, settlements: &[Settlement], pool: &[usize], limit: usize, target_sep: f64, tally: &mut SeatTally) {
         let planet_radius = self.state.meta.planet_radius_meters;
         for spacing_mult in [1.0, 0.68, 0.42] {
             let min_sep = target_sep * spacing_mult;
@@ -135,7 +135,7 @@ impl SeatPromotion<'_> {
                 }
                 tally.promoted.push(cand);
                 tally.existing_major.push(cand);
-                tally.prov_count += 1.0;
+                tally.prov_count += 1;
             }
         }
     }
@@ -158,8 +158,9 @@ impl SeatPromotion<'_> {
         let prov_count = existing_major
             .iter()
             .filter(|&&i| settlements[i].administrative_tier == AdministrativeTier::Provincial)
-            .count() as f64;
-        let desired_total_prov = f64::min(self.max_provincials_per_polity, f64::max(2.0, (p_setts.len() as f64 * 0.09).round()));
+            .count();
+        let desired_total_prov =
+            self.max_provincials_per_polity.min(f64::max(2.0, (p_setts.len() as f64 * 0.09).round()) as usize);
         if prov_count >= desired_total_prov {
             return;
         }
@@ -172,7 +173,7 @@ impl SeatPromotion<'_> {
         let target_sep = f64::max(self.base_town_spacing * 1.15, ext.span_meters * 0.22);
         let mut tally = SeatTally { prov_count, existing_major, promoted: Vec::new() };
         self.promote_from_pool(settlements, &lowland_inland, desired_total_prov, target_sep, &mut tally);
-        let min_fallback_prov = f64::min(2.0, desired_total_prov);
+        let min_fallback_prov = desired_total_prov.min(2);
         if tally.prov_count < min_fallback_prov {
             self.promote_from_pool(settlements, &upland_fallback, min_fallback_prov, target_sep, &mut tally);
         }

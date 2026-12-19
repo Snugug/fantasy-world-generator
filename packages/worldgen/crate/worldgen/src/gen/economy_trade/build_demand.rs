@@ -23,8 +23,8 @@ fn unordered_key(a: u32, b: u32) -> (u32, u32) {
 fn nearest_eligible(
     sorted: &[&EconSettlement<'_>],
     from: &EconSettlement<'_>,
-    eligible: &dyn Fn(&EconSettlement<'_>) -> bool,
-    market_cost: &dyn Fn(u32, u32) -> f64,
+    eligible: impl Fn(&EconSettlement<'_>) -> bool,
+    market_cost: impl Fn(u32, u32) -> f64,
 ) -> Option<usize> {
     let mut best: Option<usize> = None;
     let mut best_cost = f64::INFINITY;
@@ -45,18 +45,18 @@ fn append_market_demand(
     sorted: &[&EconSettlement<'_>],
     by_settlement_id: &FxHashMap<u32, &EconSettlement<'_>>,
     neighbour_pairs: &[[u32; 2]],
-    market_cost: &dyn Fn(u32, u32) -> f64,
+    market_cost: impl Fn(u32, u32) -> f64,
     pairs: &mut Vec<DemandPair>,
 ) {
     let mut market_pairs: BTreeMap<(u32, u32), DemandPair> = BTreeMap::new();
     for s in sorted {
         let partner = match s.tier {
-            AdministrativeTier::None => nearest_eligible(sorted, s, &|o| o.tier != AdministrativeTier::None, market_cost),
+            AdministrativeTier::None => nearest_eligible(sorted, s, |o| o.tier != AdministrativeTier::None, &market_cost),
             AdministrativeTier::Municipal => nearest_eligible(
                 sorted,
                 s,
-                &|o| o.tier == AdministrativeTier::Provincial || o.tier == AdministrativeTier::Capital,
-                market_cost,
+                |o| o.tier == AdministrativeTier::Provincial || o.tier == AdministrativeTier::Capital,
+                &market_cost,
             ),
             _ => None,
         };
@@ -135,7 +135,7 @@ fn append_state_demand(
 
 fn append_goods_demand(
     sorted: &[&EconSettlement<'_>],
-    cost: &dyn Fn(u32, u32) -> f64,
+    cost: impl Fn(u32, u32) -> f64,
     pairs: &mut Vec<DemandPair>,
 ) {
     // Goods: cheapest delivered cost first, within the good's reach. `remaining` is a Map keyed by
@@ -189,10 +189,10 @@ fn append_goods_demand(
 /// traffic travels.
 pub fn build_demand(
     settlements: &[EconSettlement<'_>],
-    cost: &dyn Fn(u32, u32) -> f64,
+    cost: impl Fn(u32, u32) -> f64,
     bordering_capital_pairs: &[[u32; 2]],
     neighbour_pairs: &[[u32; 2]],
-    market_cost: &dyn Fn(u32, u32) -> f64,
+    market_cost: impl Fn(u32, u32) -> f64,
 ) -> Vec<DemandPair> {
     let mut sorted: Vec<&EconSettlement<'_>> = settlements.iter().collect();
     sorted.sort_by_key(|a| a.id);

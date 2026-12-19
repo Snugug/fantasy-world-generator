@@ -208,8 +208,8 @@ pub fn find_upgrade_line(
         net,
         &found.path,
         &sett_lookup.set,
-        &|net, u, v, i, _t| on_line(state, net, tier, river_threshold, u, v, i).build.is_finite(),
-        &|_net, _p, _a, _b| Some(tier),
+        |net, u, v, i, _t| on_line(state, net, tier, river_threshold, u, v, i).build.is_finite(),
+        |_net, _p, _a, _b| Some(tier),
     );
 
     let candidate = upgrade.candidate(net, &net.links[link_idx], &path, tier_u, status_quo);

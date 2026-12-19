@@ -102,10 +102,12 @@ impl PlanWorld<'_> {
             let from = kept.chains;
             let links = Rc::make_mut(&mut kept.links);
             for c in &self.chain_list[from..] {
-                if c.meters.get().is_nan() {
-                    c.meters.set(self.path_meters(&c.chain));
-                }
-                add(links, c.lo, c.hi, c.meters.get());
+                let meters = c.meters.get().unwrap_or_else(|| {
+                    let m = self.path_meters(&c.chain);
+                    c.meters.set(Some(m));
+                    m
+                });
+                add(links, c.lo, c.hi, meters);
             }
             kept.chains = self.chain_list.len();
         }

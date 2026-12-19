@@ -217,7 +217,7 @@ fn assign_cells_to_spheres(
     let mut heap = MinHeap::new();
     for sp in spheres {
         best_cost[sp.origin_cell_id as usize] = 0.0;
-        cell_sphere_id[sp.origin_cell_id as usize] = (sp.id as f64) as i64 as u8;
+        cell_sphere_id[sp.origin_cell_id as usize] = sp.id as u8;
         heap.push(sp.origin_cell_id, 0.0);
     }
 
