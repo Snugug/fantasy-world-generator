@@ -4,6 +4,7 @@
 //! delta plains have genuine coastlines, fertile wetland/alluvial terrain, and polity ownership.
 
 use super::cell_runoff::HydrologyCellRunoff;
+use super::delta_shelf_fan::ShelfFan;
 use super::major_basins::HydrologyMajorBasins;
 use super::ria_morphology::{coastal_relief_near, offshore_shelf_depth_near};
 use super::terrain_surface::HydroSurface;
@@ -110,7 +111,40 @@ pub fn prograde_delta_shelf_cells(
         .max(1.0);
     let cell_spacing_m = (area_m2 / n as f64).sqrt().max(500.0);
 
-    // Find coastal land cells whose downhill step enters the ocean with major sediment-bearing flux.
+    let mouth_candidates = major_ocean_mouth_cells(state, cr);
+
+    let mut prograded_centers: Vec<[f64; 2]> = Vec::new();
+    let max_deltas = 5usize;
+
+    for (mouth_c, ocean_c, flux) in mouth_candidates {
+        if prograded_centers.len() >= max_deltas {
+            break;
+        }
+        let fan = ShelfFan::at_mouth(&state.mesh, (mouth_c, ocean_c, flux), m_per_deg_lat, cell_spacing_m);
+
+        // Keep prograded delta fans well separated (>= 6 cell spacings).
+        let too_close = prograded_centers.iter().any(|p| {
+            let dx = (fan.mx - p[0]) * fan.m_lon;
+            let dy = (fan.my - p[1]) * m_per_deg_lat;
+            (dx * dx + dy * dy).sqrt() < cell_spacing_m * 6.0
+        });
+        if too_close {
+            continue;
+        }
+
+        let Some(mut fan_cells) = fan.collect_shelf_cells(state) else { continue };
+        fan.close_trapped_ocean_pockets(state, &mut fan_cells);
+        fan.promote_to_delta_land(state, mb, &fan_cells);
+        fan.route_mouth_through_rim(state, cr, &fan_cells);
+
+        prograded_centers.push([fan.mx, fan.my]);
+    }
+}
+
+/// Find coastal land cells whose downhill step enters the ocean with major sediment-bearing flux:
+/// `(mouth cell, ocean cell, flux)`, highest discharge first.
+fn major_ocean_mouth_cells(state: &WorldState, cr: &HydrologyCellRunoff) -> Vec<(usize, usize, f64)> {
+    let n = state.mesh.cell_count as usize;
     let mut mouth_candidates: Vec<(usize, usize, f64)> = Vec::new();
     for c in 0..n {
         if state.cells.waterbody_id[c] != -1 {
@@ -136,189 +170,5 @@ pub fn prograde_delta_shelf_cells(
     }
     // Highest-discharge continental trunks prograde first; cap to top 5 distinct delta fans per world.
     mouth_candidates.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
-
-    let mut prograded_centers: Vec<[f64; 2]> = Vec::new();
-    let max_deltas = 5usize;
-
-    for (mouth_c, ocean_c, flux) in mouth_candidates {
-        if prograded_centers.len() >= max_deltas {
-            break;
-        }
-        let mx = state.mesh.cell_lon[mouth_c] as f64;
-        let my = state.mesh.cell_lat[mouth_c] as f64;
-        let m_lon = m_per_deg_lat * (my * std::f64::consts::PI / 180.0).cos().max(0.15);
-
-        // Keep prograded delta fans well separated (>= 6 cell spacings).
-        let too_close = prograded_centers.iter().any(|p| {
-            let dx = (mx - p[0]) * m_lon;
-            let dy = (my - p[1]) * m_per_deg_lat;
-            (dx * dx + dy * dy).sqrt() < cell_spacing_m * 6.0
-        });
-        if too_close {
-            continue;
-        }
-
-        // Compute outward seaward direction from mouth cell toward ocean cell.
-        let ox = state.mesh.cell_lon[ocean_c] as f64;
-        let oy = state.mesh.cell_lat[ocean_c] as f64;
-        let dx0 = (ox - mx) * m_lon;
-        let dy0 = (oy - my) * m_per_deg_lat;
-        let d0 = (dx0 * dx0 + dy0 * dy0).sqrt().max(1.0);
-        let ux = dx0 / d0;
-        let uy = dy0 / d0;
-
-        // Collect 1-ring & 2-ring shallow coastal-shelf ocean cells inside a ~110 deg arcuate fan.
-        let fan_radius = cell_spacing_m * (1.85 + ((flux - 82.0) / 260.0).clamp(0.0, 0.95));
-        let mut ring1: Vec<usize> = Vec::new();
-        let s0 = state.mesh.cell_neighbor_offsets[mouth_c] as usize;
-        let e0 = state.mesh.cell_neighbor_offsets[mouth_c + 1] as usize;
-        for i in s0..e0 {
-            let nb = state.mesh.cell_neighbor_ids[i] as usize;
-            if state.cells.waterbody_id[nb] == 0 && (state.cells.elevation_meters[nb] as f64) > -340.0 {
-                ring1.push(nb);
-            }
-        }
-        if ring1.is_empty() {
-            continue;
-        }
-
-        let mut fan_cells: Vec<(usize, f64)> = Vec::new();
-        let mut seen = vec![false; n];
-        let mut frontier = vec![ocean_c];
-        seen[ocean_c] = true;
-        for &nb in &ring1 {
-            if !seen[nb] {
-                seen[nb] = true;
-                frontier.push(nb);
-            }
-        }
-
-        let mut idx = 0usize;
-        while idx < frontier.len() {
-            let u = frontier[idx];
-            idx += 1;
-            let cx = state.mesh.cell_lon[u] as f64;
-            let cy = state.mesh.cell_lat[u] as f64;
-            let rx = (cx - mx) * m_lon;
-            let ry = (cy - my) * m_per_deg_lat;
-            let dist = (rx * rx + ry * ry).sqrt();
-            if dist > fan_radius || dist < 1.0 {
-                continue;
-            }
-            let cos_ang = (rx * ux + ry * uy) / dist;
-            // Arcuate Nile-like semicircle fan seaward of mouth cell.
-            if cos_ang < 0.12 {
-                continue;
-            }
-            if state.cells.waterbody_id[u] != 0 || (state.cells.elevation_meters[u] as f64) <= -340.0 {
-                continue;
-            }
-            fan_cells.push((u, dist));
-
-            let su = state.mesh.cell_neighbor_offsets[u] as usize;
-            let eu = state.mesh.cell_neighbor_offsets[u + 1] as usize;
-            for j in su..eu {
-                let nb = state.mesh.cell_neighbor_ids[j] as usize;
-                if !seen[nb] {
-                    seen[nb] = true;
-                    frontier.push(nb);
-                }
-            }
-        }
-
-        if fan_cells.len() < 2 {
-            continue;
-        }
-        // Cap delta fan to a realistic coastal bulge (3..8 Voronoi cells ~ 35..75 km across).
-        fan_cells.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-        let max_fan = if flux >= 180.0 { 7 } else { 5 };
-        fan_cells.truncate(max_fan);
-
-        // Morphologically close any 1-cell trapped ocean pocket surrounded on >= 50% of sides
-        // by land or prograded fan cells so concave `-220 m` ocean pockets never sit inside a delta!
-        let mut fan_set: rustc_hash::FxHashSet<usize> = fan_cells.iter().map(|&(c, _)| c).collect();
-        let mut enclosed_ocean: Vec<(usize, f64)> = Vec::new();
-        for &(fc, _) in &fan_cells {
-            let sf = state.mesh.cell_neighbor_offsets[fc] as usize;
-            let ef = state.mesh.cell_neighbor_offsets[fc + 1] as usize;
-            for j in sf..ef {
-                let nb = state.mesh.cell_neighbor_ids[j] as usize;
-                if state.cells.waterbody_id[nb] != 0 || fan_set.contains(&nb) {
-                    continue;
-                }
-                let sn = state.mesh.cell_neighbor_offsets[nb] as usize;
-                let en = state.mesh.cell_neighbor_offsets[nb + 1] as usize;
-                let deg = (en - sn).max(1);
-                let land_nbs = (sn..en)
-                    .filter(|&k| {
-                        let u = state.mesh.cell_neighbor_ids[k] as usize;
-                        state.cells.waterbody_id[u] != 0 || fan_set.contains(&u)
-                    })
-                    .count();
-                if land_nbs * 2 >= deg && land_nbs >= 3 {
-                    let rx = (state.mesh.cell_lon[nb] as f64 - mx) * m_lon;
-                    let ry = (state.mesh.cell_lat[nb] as f64 - my) * m_per_deg_lat;
-                    enclosed_ocean.push((nb, crate::math::len2(rx, ry)));
-                }
-            }
-        }
-        for (oc, d) in enclosed_ocean {
-            if fan_set.insert(oc) {
-                fan_cells.push((oc, d));
-            }
-        }
-
-        // Promote fan cells strictly DOWNHILL of `mouth_c` (never creating a +1.2..3.5 m uphill dam!).
-        let mouth_elev = (state.cells.elevation_meters[mouth_c] as f64).max(0.5);
-        let max_fan_elev = (mouth_elev - 0.15).max(0.25);
-        for &(fc, dist) in &fan_cells {
-            let t = (dist / fan_radius).clamp(0.0, 1.0);
-            let delta_elev = (mouth_elev * (0.85 - 0.55 * t)).clamp(0.20, max_fan_elev);
-            state.cells.waterbody_id[fc] = -1;
-            state.cells.elevation_meters[fc] = delta_elev as f32;
-            state.cells.runoff_flux[fc] = (flux * (0.45 + 0.35 * (1.0 - t))) as f32;
-            state.cells.precip_mm[fc] = (state.cells.precip_mm[fc] as f64).max(880.0) as f32;
-            mb.filled[fc] = delta_elev;
-        }
-
-        // Route downhill cleanly from `mouth_c` through the prograded delta rim out into open ocean!
-        let mut best_rim = ocean_c;
-        let mut best_rim_score = f64::NEG_INFINITY;
-        for &(fc, dist) in &fan_cells {
-            let sf = state.mesh.cell_neighbor_offsets[fc] as usize;
-            let ef = state.mesh.cell_neighbor_offsets[fc + 1] as usize;
-            let mut sea_nb: Option<usize> = None;
-            for j in sf..ef {
-                let nb = state.mesh.cell_neighbor_ids[j] as usize;
-                if state.cells.waterbody_id[nb] == 0 {
-                    sea_nb = Some(nb);
-                    break;
-                }
-            }
-            if let Some(s_nb) = sea_nb {
-                cr.downhill[fc] = s_nb as i32;
-                if dist > best_rim_score {
-                    best_rim_score = dist;
-                    best_rim = fc;
-                }
-            }
-        }
-        // Ensure `mouth_c` flows into an adjacent prograded fan cell that drains to ocean.
-        let mut linked = false;
-        for i in s0..e0 {
-            let nb = state.mesh.cell_neighbor_ids[i] as usize;
-            if nb == best_rim || fan_cells.iter().any(|&(fc, _)| fc == nb) {
-                if cr.downhill[nb] >= 0 {
-                    cr.downhill[mouth_c] = nb as i32;
-                    linked = true;
-                    break;
-                }
-            }
-        }
-        if !linked {
-            cr.downhill[mouth_c] = best_rim as i32;
-        }
-
-        prograded_centers.push([mx, my]);
-    }
+    mouth_candidates
 }

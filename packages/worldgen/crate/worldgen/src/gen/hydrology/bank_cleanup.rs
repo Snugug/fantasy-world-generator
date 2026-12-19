@@ -153,43 +153,11 @@ pub fn validate_and_fix_simple_ring_f32(ring: &mut Vec<Point2D>, blends: Option<
     let mut clean_exited = false;
     while ring.len() >= 4 && guard < 48 {
         guard += 1;
-        let n = ring.len();
-        let Some((i, j, t, ip_raw)) = find_first_ring_intersection(ring) else {
+        let Some(crossing) = find_first_ring_intersection(ring) else {
             clean_exited = true;
             break;
         };
-        let ip = [ip_raw[0] as f32 as f64, ip_raw[1] as f32 as f64];
-        let bi = b_vec[i] + (b_vec[(i + 1) % n] - b_vec[i]) * (t as f32);
-
-        let mut loop1_p = Vec::with_capacity(n);
-        let mut loop1_b = Vec::with_capacity(n);
-        loop1_p.push(ip);
-        loop1_b.push(bi);
-        for k in (i + 1)..=j {
-            loop1_p.push(ring[k]);
-            loop1_b.push(b_vec[k]);
-        }
-
-        let mut loop2_p = Vec::with_capacity(n);
-        let mut loop2_b = Vec::with_capacity(n);
-        loop2_p.push(ip);
-        loop2_b.push(bi);
-        for k in (j + 1)..n {
-            loop2_p.push(ring[k]);
-            loop2_b.push(b_vec[k]);
-        }
-        for k in 0..=i {
-            loop2_p.push(ring[k]);
-            loop2_b.push(b_vec[k]);
-        }
-
-        if ring_signed_area(&loop1_p).abs() >= ring_signed_area(&loop2_p).abs() {
-            *ring = loop1_p;
-            b_vec = loop1_b;
-        } else {
-            *ring = loop2_p;
-            b_vec = loop2_b;
-        }
+        keep_larger_cycle(ring, &mut b_vec, crossing);
         dedup_ring_f32(ring, &mut b_vec);
     }
 
@@ -234,4 +202,43 @@ fn dedup_ring_f32(ring: &mut Vec<Point2D>, blends: &mut Vec<f32>) {
     }
     *ring = out_p;
     *blends = out_b;
+}
+
+/// Splits `ring` (and its per-vertex `b_vec`) at a self-intersection `(i, j, t, point)` — edge
+/// `i` crossing edge `j` at parameter `t` along edge `i` — and keeps the cycle of larger area.
+fn keep_larger_cycle(ring: &mut Vec<Point2D>, b_vec: &mut Vec<f32>, crossing: (usize, usize, f64, Point2D)) {
+    let (i, j, t, ip_raw) = crossing;
+    let n = ring.len();
+    let ip = [ip_raw[0] as f32 as f64, ip_raw[1] as f32 as f64];
+    let bi = b_vec[i] + (b_vec[(i + 1) % n] - b_vec[i]) * (t as f32);
+
+    let mut loop1_p = Vec::with_capacity(n);
+    let mut loop1_b = Vec::with_capacity(n);
+    loop1_p.push(ip);
+    loop1_b.push(bi);
+    for k in (i + 1)..=j {
+        loop1_p.push(ring[k]);
+        loop1_b.push(b_vec[k]);
+    }
+
+    let mut loop2_p = Vec::with_capacity(n);
+    let mut loop2_b = Vec::with_capacity(n);
+    loop2_p.push(ip);
+    loop2_b.push(bi);
+    for k in (j + 1)..n {
+        loop2_p.push(ring[k]);
+        loop2_b.push(b_vec[k]);
+    }
+    for k in 0..=i {
+        loop2_p.push(ring[k]);
+        loop2_b.push(b_vec[k]);
+    }
+
+    if ring_signed_area(&loop1_p).abs() >= ring_signed_area(&loop2_p).abs() {
+        *ring = loop1_p;
+        *b_vec = loop1_b;
+    } else {
+        *ring = loop2_p;
+        *b_vec = loop2_b;
+    }
 }

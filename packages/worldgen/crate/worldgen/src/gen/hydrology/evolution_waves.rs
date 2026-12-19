@@ -1,4 +1,4 @@
-//! Deterministic wave-parallel main-stem river evolution for `hydrology::step3`.
+//! Deterministic wave-parallel main-stem river evolution for `hydrology::river_evolution`.
 //!
 //! Schedules spatially- and cell-disjoint rivers in parallel waves across Rayon threads while
 //! guaranteeing 100% bit-exact equivalence to sequential `source_ranks` execution (identical
@@ -13,7 +13,7 @@ use super::meander_resample::offset_spring_from_cell_center;
 use super::outlets_and_banks::classify_river_mouth;
 use super::river_grid::{ExcisedOxbow, RiverSpatialGrid};
 use super::sanitize_river_polyline::{clean_river_cell_chain, sanitize_river_polyline, SanitizedRiver};
-use super::step3_trace::{trace_river_cell_chain, TracedRiverChain};
+use super::river_chain_trace::{trace_river_cell_chain, TracedRiverChain};
 use super::terrain_surface::HydroSurface;
 use crate::core::{haversine_meters, River, RiverMouthKind, WorldState};
 use crate::gen::spline::Point2D;

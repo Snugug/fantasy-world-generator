@@ -1,12 +1,12 @@
 //! Post-Phase-3 global river-crossing guard & post-finalization global oxbow sweeping helpers
-//! for `step3_finalize.rs`.
+//! for `finalize_rivers.rs`.
 
 use super::confluence_hydraulics::enforce_tributary_confluence_widths;
-use super::confluence_join::attach_acute_confluence_to_parent;
+use super::confluence_join::{attach_acute_confluence_to_parent, ConfluenceResult};
 use super::meander_resample::compute_slopes_and_widths_capped;
 use super::oxbow_validate::{build_world_oxbow_context, sweep_excised_oxbow_polygons};
 use super::river_grid::{prune_local_self_crossings, relax_sharp_bends, ExcisedOxbow, RiverSpatialGrid};
-use super::step3_finalize::EvolvedMainStem;
+use super::finalize_rivers::EvolvedMainStem;
 use super::terrain_surface::HydroSurface;
 use crate::core::{River, RiverChannel, RiverMouthKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
@@ -26,29 +26,55 @@ pub(super) fn unpack_river_pts(rv: &River) -> Vec<Point2D> {
         .collect()
 }
 
-/// Guarantees ZERO post-Phase-3 interior crossings against `finalized_grid` (re-attaching
-/// tributaries if bend relaxation introduced a crossing, or converting any crossing ocean/lake
-/// stem cleanly into an acute confluence on the intercepted finalized river).
-/// Returns `false` if the river must be dropped because no crossing-free join exists.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn enforce_post_phase3_crossing_guard(
-    surf: &HydroSurface<'_>,
-    finalized_grid: &RiverSpatialGrid,
-    rivers: &[River],
-    delta_apex_by_id: &FxHashMap<u32, usize>,
-    ev: &mut EvolvedMainStem,
-    mouth_blends: &mut Vec<f64>,
-    parent_slot_opt: Option<usize>,
-    first_conf: Option<usize>,
-) -> bool {
-    if let (Some(p_slot), Some(cvi)) = (parent_slot_opt, ev.confluence_vertex_index) {
+/// What the post-Phase-3 crossing guard checks a stem against: the rivers finalized so far, the
+/// grid they are registered in, and where each of their deltas starts.
+pub(super) struct CrossingGuard<'a> {
+    pub(super) surf: &'a HydroSurface<'a>,
+    pub(super) finalized_grid: &'a RiverSpatialGrid,
+    pub(super) rivers: &'a [River],
+    pub(super) delta_apex_by_id: &'a FxHashMap<u32, usize>,
+}
+
+impl CrossingGuard<'_> {
+    /// Guarantees ZERO post-Phase-3 interior crossings against `finalized_grid` (re-attaching
+    /// tributaries if bend relaxation introduced a crossing, or converting any crossing ocean/lake
+    /// stem cleanly into an acute confluence on the intercepted finalized river).
+    /// Returns `false` if the river must be dropped because no crossing-free join exists.
+    pub(super) fn enforce(
+        &self,
+        ev: &mut EvolvedMainStem,
+        mouth_blends: &mut Vec<f64>,
+        parent_slot_opt: Option<usize>,
+        first_conf: Option<usize>,
+    ) -> bool {
+        if let (Some(p_slot), Some(cvi)) = (parent_slot_opt, ev.confluence_vertex_index) {
+            self.reattach_if_crossing_parent(ev, mouth_blends, p_slot, cvi, first_conf)
+        } else if let Some((_, hit_r, hit_v, is_stem)) = self.finalized_grid.find_first_crossing(&ev.pts) {
+            self.join_intercepted_river(ev, mouth_blends, (hit_r, hit_v, is_stem), first_conf)
+        } else {
+            true
+        }
+    }
+
+    /// Locks a tributary's last vertex onto its parent's confluence vertex `cvi` and, if bend
+    /// relaxation left it crossing a finalized river, re-attaches it to the parent. Returns
+    /// `false` if no crossing-free join exists.
+    fn reattach_if_crossing_parent(
+        &self,
+        ev: &mut EvolvedMainStem,
+        mouth_blends: &mut Vec<f64>,
+        p_slot: usize,
+        cvi: u32,
+        first_conf: Option<usize>,
+    ) -> bool {
+        let (surf, finalized_grid, rivers) = (self.surf, self.finalized_grid, self.rivers);
         let p = &rivers[p_slot];
         let pv = (cvi as usize).min((p.coordinates.len() / 2).saturating_sub(1));
         if let Some(last) = ev.pts.last_mut() {
             *last = [p.coordinates[pv * 2] as f64, p.coordinates[pv * 2 + 1] as f64];
         }
         if finalized_grid.find_first_crossing_except(&ev.pts, Some(p_slot), pv).is_some() {
-            let max_pv = delta_apex_by_id.get(&p.id).map(|a| a.saturating_sub(2));
+            let max_pv = self.delta_apex_by_id.get(&p.id).map(|a| a.saturating_sub(2));
             let Some(res) = attach_acute_confluence_to_parent(
                 surf,
                 finalized_grid,
@@ -63,49 +89,31 @@ pub(super) fn enforce_post_phase3_crossing_guard(
             };
             ev.parent_river_id = Some(res.parent_river_id);
             ev.confluence_vertex_index = Some(res.confluence_vertex_index);
-            let (_, sl, mut wd) = compute_slopes_and_widths_capped(
-                surf,
-                &ev.pts,
-                &ev.flux,
-                ev.source_lake_wid.is_some(),
-                first_conf,
-            );
-            enforce_tributary_confluence_widths(
-                &rivers[res.parent_slot],
-                res.confluence_vertex_index as usize,
-                &mut wd,
-                surf.map_width_km,
-            );
-            ev.slopes = sl;
-            ev.widths = wd;
+            self.resize_tributary_to_parent(ev, &res, first_conf);
             mouth_blends.resize(ev.pts.len(), 0.0);
-            let pre_pts = ev.pts.clone();
-            let pre_f = ev.flux.clone();
-            let pre_w = ev.widths.clone();
-            let pre_b = mouth_blends.clone();
-            prune_local_self_crossings(&mut ev.pts, &mut ev.flux, &mut ev.widths, mouth_blends);
-            relax_sharp_bends(surf, &mut ev.pts, &mut ev.flux, &mut ev.widths, mouth_blends, 66.0);
-            let pr = &rivers[res.parent_slot];
-            let pv2 = (res.confluence_vertex_index as usize).min((pr.coordinates.len() / 2).saturating_sub(1));
-            if let Some(last) = ev.pts.last_mut() {
-                *last = [pr.coordinates[pv2 * 2] as f64, pr.coordinates[pv2 * 2 + 1] as f64];
-            }
-            if finalized_grid.find_first_crossing_except(&ev.pts, Some(res.parent_slot), pv2).is_some() {
-                ev.pts = pre_pts;
-                ev.flux = pre_f;
-                ev.widths = pre_w;
-                *mouth_blends = pre_b;
-            }
-            ev.slopes.resize(ev.pts.len(), 0.0005);
+            self.relax_reattached_tributary(ev, mouth_blends, &res);
         }
-    } else if let Some((_, hit_r, hit_v, is_stem)) = finalized_grid.find_first_crossing(&ev.pts) {
-        let tr_id = rivers[hit_r].id;
-        let max_pv = delta_apex_by_id.get(&tr_id).map(|a| a.saturating_sub(2));
+        true
+    }
+
+    /// Converts an ocean/lake stem that crosses a finalized river (`hit` = river slot, vertex,
+    /// whether the main stem was hit) into an acute confluence on that river. Returns `false`
+    /// if no crossing-free join exists.
+    fn join_intercepted_river(
+        &self,
+        ev: &mut EvolvedMainStem,
+        mouth_blends: &mut Vec<f64>,
+        hit: (usize, usize, bool),
+        first_conf: Option<usize>,
+    ) -> bool {
+        let (hit_r, hit_v, is_stem) = hit;
+        let tr_id = self.rivers[hit_r].id;
+        let max_pv = self.delta_apex_by_id.get(&tr_id).map(|a| a.saturating_sub(2));
         let hint = if is_stem { hit_v } else { max_pv.unwrap_or(1) };
         let Some(res) = attach_acute_confluence_to_parent(
-            surf,
-            finalized_grid,
-            rivers,
+            self.surf,
+            self.finalized_grid,
+            self.rivers,
             hit_r,
             hint,
             max_pv,
@@ -119,6 +127,15 @@ pub(super) fn enforce_post_phase3_crossing_guard(
         ev.parent_river_id = Some(res.parent_river_id);
         ev.confluence_vertex_index = Some(res.confluence_vertex_index);
         clamp_tributary_tail_flux(&mut ev.flux);
+        self.resize_tributary_to_parent(ev, &res, first_conf);
+        *mouth_blends = vec![0.0_f64; ev.pts.len()];
+        self.relax_reattached_tributary(ev, mouth_blends, &res);
+        true
+    }
+
+    /// Recomputes a re-attached tributary's slopes and widths, capping the widths at its new parent.
+    fn resize_tributary_to_parent(&self, ev: &mut EvolvedMainStem, res: &ConfluenceResult, first_conf: Option<usize>) {
+        let surf = self.surf;
         let (_, sl, mut wd) = compute_slopes_and_widths_capped(
             surf,
             &ev.pts,
@@ -127,26 +144,30 @@ pub(super) fn enforce_post_phase3_crossing_guard(
             first_conf,
         );
         enforce_tributary_confluence_widths(
-            &rivers[res.parent_slot],
+            &self.rivers[res.parent_slot],
             res.confluence_vertex_index as usize,
             &mut wd,
             surf.map_width_km,
         );
         ev.slopes = sl;
         ev.widths = wd;
-        *mouth_blends = vec![0.0_f64; ev.pts.len()];
+    }
+
+    /// Prunes self-crossings and relaxes sharp bends on a re-attached tributary with its end
+    /// locked on the parent, undoing both if they make it cross a finalized river.
+    fn relax_reattached_tributary(&self, ev: &mut EvolvedMainStem, mouth_blends: &mut Vec<f64>, res: &ConfluenceResult) {
         let pre_pts = ev.pts.clone();
         let pre_f = ev.flux.clone();
         let pre_w = ev.widths.clone();
         let pre_b = mouth_blends.clone();
         prune_local_self_crossings(&mut ev.pts, &mut ev.flux, &mut ev.widths, mouth_blends);
-        relax_sharp_bends(surf, &mut ev.pts, &mut ev.flux, &mut ev.widths, mouth_blends, 66.0);
-        let pr = &rivers[res.parent_slot];
+        relax_sharp_bends(self.surf, &mut ev.pts, &mut ev.flux, &mut ev.widths, mouth_blends, 66.0);
+        let pr = &self.rivers[res.parent_slot];
         let pv2 = (res.confluence_vertex_index as usize).min((pr.coordinates.len() / 2).saturating_sub(1));
         if let Some(last) = ev.pts.last_mut() {
             *last = [pr.coordinates[pv2 * 2] as f64, pr.coordinates[pv2 * 2 + 1] as f64];
         }
-        if finalized_grid.find_first_crossing_except(&ev.pts, Some(res.parent_slot), pv2).is_some() {
+        if self.finalized_grid.find_first_crossing_except(&ev.pts, Some(res.parent_slot), pv2).is_some() {
             ev.pts = pre_pts;
             ev.flux = pre_f;
             ev.widths = pre_w;
@@ -154,7 +175,6 @@ pub(super) fn enforce_post_phase3_crossing_guard(
         }
         ev.slopes.resize(ev.pts.len(), 0.0005);
     }
-    true
 }
 
 fn clamp_tributary_tail_flux(flux: &mut [f64]) {

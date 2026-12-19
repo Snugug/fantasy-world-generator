@@ -55,68 +55,87 @@ pub fn build_apex_sectors(
     let right_room = prim_anchor - fan_min;
 
     if fan_span >= 0.88 && left_room >= 0.28 && right_room >= 0.28 && apex_flux >= 90.0 {
-        let min_flank = (fan_span * 0.23).max(0.22);
-        let c_lo_bound = fan_min + min_flank + 0.14;
-        let c_hi_bound = fan_max - min_flank - 0.14;
-        let c_center = if c_lo_bound < c_hi_bound {
-            prim_anchor.clamp(c_lo_bound, c_hi_bound)
-        } else {
-            fan_mid
-        };
-        let c_half = (fan_span * 0.16).clamp(0.14, 0.26);
-        let b_r = (c_center - c_half).max(fan_min + min_flank);
-        let b_l = (c_center + c_half).min(fan_max - min_flank);
-        let h_gap = (fan_span * 0.055).clamp(0.05, 0.10);
-
-        let r_lo = fan_min;
-        let r_hi = (b_r - h_gap).max(r_lo + 0.08);
-        let c_lo = (b_r + h_gap).min(b_l - 0.08);
-        let c_hi = (b_l - h_gap).max(c_lo + 0.08);
-        let l_lo = (b_l + h_gap).min(fan_max - 0.08);
-        let l_hi = fan_max;
-
-        let prim_share = 0.46 + 0.08 * rng.next();
-        let rem_share = 1.0 - prim_share;
-        let r_span = (r_hi - r_lo).max(0.08);
-        let l_span = (l_hi - l_lo).max(0.08);
-        let r_share = rem_share * (r_span / (r_span + l_span));
-        let l_share = rem_share - r_share;
-
-        let (r_ang, r_dist) = fan.best_target_in_sector(r_lo, r_hi, rng.next() - 0.5, fan_len);
-        let (c_ang, c_dist) = fan.best_target_in_sector(c_lo, c_hi, rng.next() - 0.5, fan_len);
-        let (l_ang, l_dist) = fan.best_target_in_sector(l_lo, l_hi, rng.next() - 0.5, fan_len);
-
-        vec![
-            ApexSector { ang_min: r_lo, ang_max: r_hi, target_angle: r_ang, ray_dist_m: r_dist, flux_share: r_share, is_primary: false },
-            ApexSector { ang_min: l_lo, ang_max: l_hi, target_angle: l_ang, ray_dist_m: l_dist, flux_share: l_share, is_primary: false },
-            ApexSector { ang_min: c_lo, ang_max: c_hi, target_angle: c_ang, ray_dist_m: c_dist, flux_share: prim_share, is_primary: true },
-        ]
+        three_way_apex_sectors(fan, prim_anchor, fan_len, rng)
     } else {
-        let prim_is_right = left_room >= right_room;
-        let oblique = right_room.min(left_room) < fan_span * 0.30;
-        let prim_frac = if oblique { 0.33 + 0.07 * rng.next() } else { 0.44 + 0.08 * rng.next() };
-        let h_gap = (fan_span * 0.07).clamp(0.05, 0.12);
-
-        let (p_lo, p_hi, f_lo, f_hi) = if prim_is_right {
-            let split = fan_min + fan_span * prim_frac;
-            (fan_min, (split - h_gap).max(fan_min + 0.08), (split + h_gap).min(fan_max - 0.08), fan_max)
-        } else {
-            let split = fan_max - fan_span * prim_frac;
-            ((split + h_gap).min(fan_max - 0.08), fan_max, fan_min, (split - h_gap).max(fan_min + 0.08))
-        };
-        let prim_share = if (f_hi - f_lo) > 0.85 {
-            0.50 + 0.06 * rng.next()
-        } else {
-            0.55 + 0.09 * rng.next()
-        };
-        let (f_ang, f_dist) = fan.best_target_in_sector(f_lo, f_hi, rng.next() - 0.5, fan_len);
-        let (p_ang, p_dist) = fan.best_target_in_sector(p_lo, p_hi, rng.next() - 0.5, fan_len);
-
-        vec![
-            ApexSector { ang_min: f_lo, ang_max: f_hi, target_angle: f_ang, ray_dist_m: f_dist, flux_share: 1.0 - prim_share, is_primary: false },
-            ApexSector { ang_min: p_lo, ang_max: p_hi, target_angle: p_ang, ray_dist_m: p_dist, flux_share: prim_share, is_primary: true },
-        ]
+        two_way_apex_sectors(fan, left_room, right_room, fan_len, rng)
     }
+}
+
+/// Splits a wide cape three ways: a primary sector centred near `prim_anchor` with a flanking
+/// sector on each side. Returns right flank, left flank, primary.
+fn three_way_apex_sectors(fan: &CoastalFanArc, prim_anchor: f64, fan_len: f64, rng: &mut Prng) -> Vec<ApexSector> {
+    let fan_min = fan.fan_min;
+    let fan_max = fan.fan_max;
+    let fan_mid = 0.5 * (fan_min + fan_max);
+    let fan_span = (fan_max - fan_min).max(0.30);
+    let min_flank = (fan_span * 0.23).max(0.22);
+    let c_lo_bound = fan_min + min_flank + 0.14;
+    let c_hi_bound = fan_max - min_flank - 0.14;
+    let c_center = if c_lo_bound < c_hi_bound {
+        prim_anchor.clamp(c_lo_bound, c_hi_bound)
+    } else {
+        fan_mid
+    };
+    let c_half = (fan_span * 0.16).clamp(0.14, 0.26);
+    let b_r = (c_center - c_half).max(fan_min + min_flank);
+    let b_l = (c_center + c_half).min(fan_max - min_flank);
+    let h_gap = (fan_span * 0.055).clamp(0.05, 0.10);
+
+    let r_lo = fan_min;
+    let r_hi = (b_r - h_gap).max(r_lo + 0.08);
+    let c_lo = (b_r + h_gap).min(b_l - 0.08);
+    let c_hi = (b_l - h_gap).max(c_lo + 0.08);
+    let l_lo = (b_l + h_gap).min(fan_max - 0.08);
+    let l_hi = fan_max;
+
+    let prim_share = 0.46 + 0.08 * rng.next();
+    let rem_share = 1.0 - prim_share;
+    let r_span = (r_hi - r_lo).max(0.08);
+    let l_span = (l_hi - l_lo).max(0.08);
+    let r_share = rem_share * (r_span / (r_span + l_span));
+    let l_share = rem_share - r_share;
+
+    let (r_ang, r_dist) = fan.best_target_in_sector(r_lo, r_hi, rng.next() - 0.5, fan_len);
+    let (c_ang, c_dist) = fan.best_target_in_sector(c_lo, c_hi, rng.next() - 0.5, fan_len);
+    let (l_ang, l_dist) = fan.best_target_in_sector(l_lo, l_hi, rng.next() - 0.5, fan_len);
+
+    vec![
+        ApexSector { ang_min: r_lo, ang_max: r_hi, target_angle: r_ang, ray_dist_m: r_dist, flux_share: r_share, is_primary: false },
+        ApexSector { ang_min: l_lo, ang_max: l_hi, target_angle: l_ang, ray_dist_m: l_dist, flux_share: l_share, is_primary: false },
+        ApexSector { ang_min: c_lo, ang_max: c_hi, target_angle: c_ang, ray_dist_m: c_dist, flux_share: prim_share, is_primary: true },
+    ]
+}
+
+/// Splits the fan two ways, the primary taking the side with less room (`left_room`/`right_room`
+/// either side of its anchor) and the flank the wider cape wing. Returns flank, primary.
+fn two_way_apex_sectors(fan: &CoastalFanArc, left_room: f64, right_room: f64, fan_len: f64, rng: &mut Prng) -> Vec<ApexSector> {
+    let fan_min = fan.fan_min;
+    let fan_max = fan.fan_max;
+    let fan_span = (fan_max - fan_min).max(0.30);
+    let prim_is_right = left_room >= right_room;
+    let oblique = right_room.min(left_room) < fan_span * 0.30;
+    let prim_frac = if oblique { 0.33 + 0.07 * rng.next() } else { 0.44 + 0.08 * rng.next() };
+    let h_gap = (fan_span * 0.07).clamp(0.05, 0.12);
+
+    let (p_lo, p_hi, f_lo, f_hi) = if prim_is_right {
+        let split = fan_min + fan_span * prim_frac;
+        (fan_min, (split - h_gap).max(fan_min + 0.08), (split + h_gap).min(fan_max - 0.08), fan_max)
+    } else {
+        let split = fan_max - fan_span * prim_frac;
+        ((split + h_gap).min(fan_max - 0.08), fan_max, fan_min, (split - h_gap).max(fan_min + 0.08))
+    };
+    let prim_share = if (f_hi - f_lo) > 0.85 {
+        0.50 + 0.06 * rng.next()
+    } else {
+        0.55 + 0.09 * rng.next()
+    };
+    let (f_ang, f_dist) = fan.best_target_in_sector(f_lo, f_hi, rng.next() - 0.5, fan_len);
+    let (p_ang, p_dist) = fan.best_target_in_sector(p_lo, p_hi, rng.next() - 0.5, fan_len);
+
+    vec![
+        ApexSector { ang_min: f_lo, ang_max: f_hi, target_angle: f_ang, ray_dist_m: f_dist, flux_share: 1.0 - prim_share, is_primary: false },
+        ApexSector { ang_min: p_lo, ang_max: p_hi, target_angle: p_ang, ray_dist_m: p_dist, flux_share: prim_share, is_primary: true },
+    ]
 }
 
 /// Partitions a mid-fan arm sector `[ang_min, ang_max]` into two well-separated child sectors

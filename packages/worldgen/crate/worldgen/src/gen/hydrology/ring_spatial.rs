@@ -87,21 +87,7 @@ impl YStripRing {
         };
         let inv_sy = if strip_count == 1 { 0.0 } else { strip_count as f64 / span_y };
 
-        let mut counts = vec![0u32; strip_count];
-        if strip_count == 1 {
-            counts[0] = raw.len() as u32;
-        } else {
-            let max_s = (strip_count - 1) as isize;
-            for e in &raw {
-                let y_lo = e[1].min(e[3]);
-                let y_hi = e[1].max(e[3]);
-                let s0 = (((y_lo - bb[1]) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
-                let s1 = (((y_hi - bb[1]) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
-                for c in &mut counts[s0..=s1] {
-                    *c += 1;
-                }
-            }
-        }
+        let counts = count_edges_per_strip(&raw, bb[1], inv_sy, strip_count);
 
         let mut offsets = Vec::with_capacity(strip_count + 1);
         let mut acc = 0u32;
@@ -111,24 +97,7 @@ impl YStripRing {
             offsets.push(acc);
         }
 
-        let mut edges = vec![[0.0_f64; 4]; acc as usize];
-        let mut cursor = offsets[..strip_count].to_vec();
-        if strip_count == 1 {
-            edges.copy_from_slice(&raw);
-        } else {
-            let max_s = (strip_count - 1) as isize;
-            for e in raw {
-                let y_lo = e[1].min(e[3]);
-                let y_hi = e[1].max(e[3]);
-                let s0 = (((y_lo - bb[1]) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
-                let s1 = (((y_hi - bb[1]) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
-                for s in s0..=s1 {
-                    let pos = cursor[s] as usize;
-                    edges[pos] = e;
-                    cursor[s] += 1;
-                }
-            }
-        }
+        let mut edges = bucket_edges_by_strip(raw, &offsets, bb[1], inv_sy, strip_count);
 
         // Sort each strip by max(xi, xj) descending so ray-cast queries break early once max_x < lon.
         for s in 0..strip_count {
@@ -188,4 +157,50 @@ impl YStripRing {
         }
         inside
     }
+}
+
+/// How many of the `raw` edges overlap each of the `strip_count` horizontal strips that start
+/// at latitude `min_y` and are `1 / inv_sy` tall.
+fn count_edges_per_strip(raw: &[[f64; 4]], min_y: f64, inv_sy: f64, strip_count: usize) -> Vec<u32> {
+    let mut counts = vec![0u32; strip_count];
+    if strip_count == 1 {
+        counts[0] = raw.len() as u32;
+    } else {
+        let max_s = (strip_count - 1) as isize;
+        for e in raw {
+            let y_lo = e[1].min(e[3]);
+            let y_hi = e[1].max(e[3]);
+            let s0 = (((y_lo - min_y) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
+            let s1 = (((y_hi - min_y) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
+            for c in &mut counts[s0..=s1] {
+                *c += 1;
+            }
+        }
+    }
+    counts
+}
+
+/// Copies each of the `raw` edges into every strip it overlaps; strip `s` occupies
+/// `offsets[s]..offsets[s + 1]` of the result.
+fn bucket_edges_by_strip(raw: Vec<[f64; 4]>, offsets: &[u32], min_y: f64, inv_sy: f64, strip_count: usize) -> Vec<[f64; 4]> {
+    let acc = offsets[strip_count];
+    let mut edges = vec![[0.0_f64; 4]; acc as usize];
+    let mut cursor = offsets[..strip_count].to_vec();
+    if strip_count == 1 {
+        edges.copy_from_slice(&raw);
+    } else {
+        let max_s = (strip_count - 1) as isize;
+        for e in raw {
+            let y_lo = e[1].min(e[3]);
+            let y_hi = e[1].max(e[3]);
+            let s0 = (((y_lo - min_y) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
+            let s1 = (((y_hi - min_y) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
+            for s in s0..=s1 {
+                let pos = cursor[s] as usize;
+                edges[pos] = e;
+                cursor[s] += 1;
+            }
+        }
+    }
+    edges
 }
