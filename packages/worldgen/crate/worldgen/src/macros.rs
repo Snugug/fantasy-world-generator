@@ -1,16 +1,16 @@
-//! Declaration macros for JS string-union enums across the WASM boundary.
+//! Declaration macros for wire string-union enums across the WASM boundary.
 
-/// A TypeScript string union (`'a' | 'b-c'`) as a Rust enum: every variant carries its JS string via
+/// A TypeScript string union (`'a' | 'b-c'`) as a Rust enum: every variant carries its wire string via
 /// `#[serde(rename = "...")]`, and the enum gets `ALL` (declaration order), `as_str()`, and `from_js()`.
 ///
 /// ```ignore
-/// js_string_enum! {
+/// string_enum! {
 ///     /// Doc.
 ///     pub enum RouteMedium { Land = "land", Sea = "sea" }
 /// }
 /// ```
 #[macro_export]
-macro_rules! js_string_enum {
+macro_rules! string_enum {
     (
         $(#[$meta:meta])*
         $vis:vis enum $name:ident {

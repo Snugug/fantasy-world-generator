@@ -11,7 +11,7 @@ use crate::core::WorldState;
 use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 pub use super::river_bridge_probes::{BridgedLandRoute, MAX_WORLD_BRIDGE_SPAN_M};
 

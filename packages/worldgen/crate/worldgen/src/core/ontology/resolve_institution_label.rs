@@ -5,9 +5,9 @@ use super::compute_settlement_tech_level::{InstitutionKind, InstitutionScale};
 use super::craft_institution_labels::CRAFT_INSTITUTION_LABELS;
 use super::historical_architectural_styles::ArchitecturalStyle;
 use super::resolve_style_default_wall_topology::sacred_labels;
-use fmg_js::js_string_enum;
+use crate::string_enum;
 
-js_string_enum! {
+string_enum! {
     pub enum SettlementTerrainFeature {
         Bluffs = "bluffs",
         RiverCrossing = "river-crossing",

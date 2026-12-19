@@ -1,10 +1,10 @@
 //! River, multi-channel, bank polygon, and waterfall data structures mirroring `packages/core/src/ontology/river.ts`.
 
-use fmg_js::js_string_enum;
-use fmg_js::jsb::Float32Array;
+use crate::string_enum;
+use crate::jsb::Float32Array;
 use serde::{Deserialize, Serialize};
 
-js_string_enum! {
+string_enum! {
     pub enum RiverMouthKind {
         Confluence = "confluence",
         Simple = "simple",
@@ -15,7 +15,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum RiverChannelKind {
         IslandSplit = "island-split",
         Anabranch = "anabranch",
@@ -24,7 +24,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum RiverIslandKind {
         Alluvial = "alluvial",
         GravelBar = "gravel-bar",
@@ -32,7 +32,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum WaterfallKind {
         Plunge = "plunge",
         Cataract = "cataract",

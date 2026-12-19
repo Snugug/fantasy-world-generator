@@ -8,7 +8,7 @@ use crate::core::{
 use crate::gen::city::geom_helpers::regular_poly;
 use crate::gen::city::palimpsest::style_index_of;
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::jsb::Int16Array;
+use crate::jsb::Int16Array;
 
 fn is_covered(existing_centers: &[[f64; 3]], x: f64, y: f64, min_gap_m: f64) -> bool {
     for e in existing_centers {

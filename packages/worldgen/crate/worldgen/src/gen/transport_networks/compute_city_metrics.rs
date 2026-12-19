@@ -13,7 +13,7 @@ use crate::gen::rail::plan::RailReports;
 use crate::gen::rail::traffic::refresh_rail_traffic;
 use crate::gen::road_graph::river_threshold_for;
 use crate::gen::terrain_ground::TerrainGround;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, BTreeSet};
 

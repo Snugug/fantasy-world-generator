@@ -9,7 +9,7 @@ use super::normalize_settlement_shares::normalize_settlement_shares;
 use super::spawn_emergent_religions::spawn_emergent_religions;
 use crate::core::{MeshGraph, Prng, Settlement, WorldCells, WorldState, PIN_RELIGION};
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::jsb::{Uint16Array, Uint32Array, Uint8Array};
+use crate::jsb::{Uint16Array, Uint32Array, Uint8Array};
 
 /// The religion share CSR the cells held before this projection (pinned cells keep their rows).
 struct PrevShares {

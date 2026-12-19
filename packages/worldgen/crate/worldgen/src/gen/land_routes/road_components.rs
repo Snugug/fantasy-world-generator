@@ -5,7 +5,7 @@ use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::road_economy::RoadEconomyResult;
 use crate::gen::road_graph::{road_edge_key, segment_stays_dry_land, smooth_single_road_chain_coords, RoadEdgeKey, SettlementByCell};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 use std::collections::BTreeMap;

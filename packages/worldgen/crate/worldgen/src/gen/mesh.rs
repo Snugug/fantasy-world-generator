@@ -5,7 +5,7 @@ use crate::core::{
     mercator_normalized_to_lon_lat, GeoBounds, MapAspectId, MapOrientation, MeshGraph, WorldMeta,
 };
 use crate::gen::voronoi_cells::VoronoiCells;
-use fmg_js::jsb::Typed;
+use crate::jsb::Typed;
 use rustc_hash::FxHashMap;
 
 /// `rotateSheetUvCw(u, v, rot)`.

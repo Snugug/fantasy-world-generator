@@ -13,7 +13,7 @@ use crate::core::{CityLandmarkFeature, CityWardPolygon, WorldState};
 use crate::gen::natural_landmarks::{extract_natural_landmarks, NaturalLandmarks};
 use crate::loaded_world::LoadedWorld;
 use city_a11y::{city_a11y_details, CityFrame};
-use fmg_js::jsb;
+use crate::jsb;
 use label_anchors::{polity_label_anchors, region_label_anchors};
 use by_id::ById;
 

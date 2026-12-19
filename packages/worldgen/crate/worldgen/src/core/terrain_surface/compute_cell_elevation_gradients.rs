@@ -2,7 +2,7 @@
 //! railway's grades are measured on. The triangulation is the caller's (`SurfaceTriangulation`).
 
 use crate::core::WorldState;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 use rayon::prelude::*;
 
 /// `{ gradLon, gradLat }` of `computeCellElevationGradients`.

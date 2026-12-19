@@ -10,10 +10,10 @@ pub use super::transit_hubs::{
 };
 use crate::core::ontology::{ArchitecturalStyle, SettlementScaleBand};
 use crate::core::rural_economy::AgrarianRegime;
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use serde::{Deserialize, Serialize};
 
-js_string_enum! {
+string_enum! {
     /// `CityMicroLabel.kind`.
     pub enum CityMicroLabelKind {
         Ward = "ward",
@@ -115,7 +115,7 @@ pub fn lon_lat_to_local_meters(origin_lon: f64, origin_lat: f64, lon: f64, lat: 
     [dx_meters, dy_meters]
 }
 
-fn encode_meter_pairs(pts: &[[f64; 2]]) -> fmg_js::jsb::Int16Array {
+fn encode_meter_pairs(pts: &[[f64; 2]]) -> crate::jsb::Int16Array {
     let mut out: Vec<i16> = Vec::with_capacity(pts.len() * 2);
     for p in pts {
         out.push(quantize_city_meters(p[0]) as i16);
@@ -124,7 +124,7 @@ fn encode_meter_pairs(pts: &[[f64; 2]]) -> fmg_js::jsb::Int16Array {
     out.into()
 }
 
-pub fn encode_meter_ring(pts: &[[f64; 2]]) -> fmg_js::jsb::Int16Array {
+pub fn encode_meter_ring(pts: &[[f64; 2]]) -> crate::jsb::Int16Array {
     let mut len = pts.len();
     if len >= 2 && (pts[0][0] - pts[len - 1][0]).abs() < 1e-6 && (pts[0][1] - pts[len - 1][1]).abs() < 1e-6 {
         len -= 1;
@@ -132,7 +132,7 @@ pub fn encode_meter_ring(pts: &[[f64; 2]]) -> fmg_js::jsb::Int16Array {
     encode_meter_pairs(&pts[..len])
 }
 
-pub fn encode_meter_polyline(pts: &[[f64; 2]]) -> fmg_js::jsb::Int16Array {
+pub fn encode_meter_polyline(pts: &[[f64; 2]]) -> crate::jsb::Int16Array {
     encode_meter_pairs(pts)
 }
 

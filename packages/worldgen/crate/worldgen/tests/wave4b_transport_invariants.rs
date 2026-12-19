@@ -167,8 +167,8 @@ fn wave4b_32k_invariants() {
 /// same rule as a new world's: no track over the sea or a lake.
 #[test]
 fn a_resized_worlds_railways_run_over_no_sea_or_lake() {
-    let made = fmg_js::jsb::to_bytes(&build_full_world(2026, LandmassTemplate::Continents, 32_000)).unwrap();
-    let state: WorldState = fmg_js::jsb::from_bytes(&rescale_world_state_jsb(&made, 6_000.0).unwrap()).unwrap();
+    let made = fmg_worldgen::jsb::to_bytes(&build_full_world(2026, LandmassTemplate::Continents, 32_000)).unwrap();
+    let state: WorldState = fmg_worldgen::jsb::from_bytes(&rescale_world_state_jsb(&made, 6_000.0).unwrap()).unwrap();
     let st = audit_rail_water(&state);
     assert!(st.rail_longitudinal_or_ocean_intrusions.is_empty(), "{:#?}", st.rail_longitudinal_or_ocean_intrusions);
 }

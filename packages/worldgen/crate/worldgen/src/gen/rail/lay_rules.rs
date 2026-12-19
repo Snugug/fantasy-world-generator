@@ -57,7 +57,7 @@ impl LayRules {
 /// A laid stretch: its points (lon, lat) from the first station to the second, and its tunnels as index ranges.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaidStretch {
-    pub coords: fmg_js::jsb::Float32Array,
+    pub coords: crate::jsb::Float32Array,
     pub tunnel_spans: Vec<[u32; 2]>,
     /// False when no line held every rule, and the least bad one was laid.
     pub holds: bool,

@@ -7,7 +7,7 @@ use crate::core::{
     CityGroundArea, CityGroundKind, CityWallSegment, TradeGood, WallMaterial,
 };
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, l_shape_poly, rect_poly, regular_poly, Pt};
-use fmg_js::jsb::Int16Array;
+use crate::jsb::Int16Array;
 
 impl PeriUrbanBelt<'_, '_> {
     /// `pushGround(rawPts, kind, tone, _minZoom, detailLabel, produceGood, parcelForm)`.

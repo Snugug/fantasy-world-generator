@@ -15,7 +15,7 @@ use crate::gen::road_graph::lake_dry_index::{get_lake_polygon_index, LakePolygon
 use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use crate::gen::road_graph::route_river_bridges::sanitize_and_bridge_land_route;
 use crate::gen::road_graph::smooth_single_road_chain_coords::{smooth_single_road_chain_coords, SettlementByCell};
-use fmg_js::jsb::Uint32Array;
+use crate::jsb::Uint32Array;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 

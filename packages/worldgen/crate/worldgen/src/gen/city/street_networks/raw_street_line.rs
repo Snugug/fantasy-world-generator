@@ -6,12 +6,12 @@
 use crate::core::{CityLandmarkFeature, CityRailCrossing, CityStreetSegment, CityStreetTier};
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::js_string_enum;
+use crate::string_enum;
 
 /// Width of a railway bridge's parapet and the deck beside the track, each side, metres. E.
 pub const RAIL_BRIDGE_PARAPET_M: f64 = 1.5;
 
-js_string_enum! {
+string_enum! {
     /// `RailStationAnchor.mode`.
     pub enum RailAnchorMode {
         Terminus = "terminus",

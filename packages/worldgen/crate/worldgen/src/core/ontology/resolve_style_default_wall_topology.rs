@@ -4,7 +4,7 @@ use super::compute_settlement_tech_level::{
     AdministrativeTier, ArchitectureLayeringMode, InstitutionKind, UrbanDensity, WardLandUse, WealthStratum,
 };
 use super::historical_architectural_styles::ArchitecturalStyle;
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -21,7 +21,7 @@ pub struct SettlementArchitecture {
     pub layering_mode: ArchitectureLayeringMode,
 }
 
-js_string_enum! {
+string_enum! {
     /// `WARD_CULTURE_TAGS`.
     pub enum WardCultureTag {
         ForeignQuarter = "foreign-quarter",
@@ -111,7 +111,7 @@ pub fn resolve_landmark_palimpsest_style(
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum WallTopology {
         Unwalled = "unwalled",
         RingWall = "ring-wall",
@@ -120,7 +120,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `SETTLEMENT_SCALE_BANDS`.
     pub enum SettlementScaleBand {
         Village = "village",
@@ -130,7 +130,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum WallMaterial {
         None = "none",
         Palisade = "palisade",

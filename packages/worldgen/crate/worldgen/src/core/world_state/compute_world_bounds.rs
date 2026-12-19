@@ -1,7 +1,7 @@
 //! Compute world bounds (`MapAspectPreset`, `AspectParam`, `get_format_landscape_ratio`, `resolve_aspect_id`) for world state.
 
 use crate::core::geo::GeoBounds;
-use fmg_js::js_string_enum;
+use crate::string_enum;
 
 pub const PIN_ELEVATION: u16 = 1 << 0;
 pub const PIN_CLIMATE: u16 = 1 << 1;
@@ -19,7 +19,7 @@ pub const MIN_MAP_WIDTH_KM: f64 = 400.0;
 pub const MAX_MAP_WIDTH_KM: f64 = 12_000.0;
 pub const DEFAULT_MAP_WIDTH_KM: f64 = 3_200.0;
 
-js_string_enum! {
+string_enum! {
     /// `LANDMASS_TEMPLATES` = `CANONICAL_LANDMASS_TEMPLATES` (the first 14), then `continent`,
     /// `inland-sea`.
     pub enum LandmassTemplate {
@@ -42,7 +42,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `MAP_FORMAT_IDS`.
     pub enum MapFormatId {
         R16x9 = "16:9",
@@ -52,7 +52,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `MAP_ORIENTATIONS`.
     pub enum MapOrientation {
         Landscape = "landscape",
@@ -60,7 +60,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `MAP_ASPECT_IDS`.
     pub enum MapAspectId {
         R16x9 = "16:9",
@@ -74,7 +74,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `CLIMATE_BAND_IDS`.
     pub enum ClimateBandId {
         Polar = "polar",

@@ -1,9 +1,9 @@
 //! Core building archetype types (`CityStyleProfile`) for style profiles.
 
 use crate::core::CityBuildingKind;
-use fmg_js::js_string_enum;
+use crate::string_enum;
 
-js_string_enum! {
+string_enum! {
     pub enum BuildingArchetype {
         CourtyardInsula = "courtyard-insula",
         BurgageRibbon = "burgage-ribbon",
@@ -35,7 +35,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum PlazaShape {
         Rect = "rect",
         Square = "square",
@@ -46,7 +46,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum WallShape {
         Octagon = "octagon",
         Organic = "organic",
@@ -57,7 +57,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum SubsurfaceFlavor {
         None = "none",
         Kiva = "kiva",
@@ -68,7 +68,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum WaterworksFlavor {
         None = "none",
         Aqueduct = "aqueduct",

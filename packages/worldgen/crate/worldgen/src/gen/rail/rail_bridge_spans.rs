@@ -4,7 +4,7 @@
 use super::rail_water::{lon_scale, TrackLine};
 use crate::core::{Route, RouteMedium};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A track line with a bridge flag per segment too.

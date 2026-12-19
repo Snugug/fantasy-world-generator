@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["js", "worldgen", "wasm"]
+members = ["worldgen", "wasm"]
 
 [workspace.package]
 edition = "2021"

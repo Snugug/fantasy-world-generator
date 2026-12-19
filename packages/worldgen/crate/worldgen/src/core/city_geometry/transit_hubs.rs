@@ -1,6 +1,6 @@
 //! Transit hub, rail service path, and authoritative rail approach types for `RealizedSettlementGeometry`.
 
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 // Under 2^24 with any town id, so it survives a float32 vertex attribute.
 pub const TRIP_SERVICE_ID_BASE: u32 = 1_000_000;
 
-js_string_enum! {
+string_enum! {
     /// A station throat end (`'a' | 'b'`).
     pub enum RailThroatEnd {
         A = "a",
@@ -53,7 +53,7 @@ pub struct RailThroatEnds {
 #[serde(rename_all = "camelCase")]
 pub struct CityTransitRailServices {
     pub throat_ends_m: RailThroatEnds,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::id_map::opt")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::id_map::opt")]
     pub route_ends: Option<BTreeMap<u32, RailThroatEnd>>,
     pub paths: Vec<CityRailServicePath>,
 }
@@ -102,13 +102,13 @@ pub struct CityTransitHubs {
     pub rail_axis_rad: f64,
     pub rail_throat_ends_m: RailThroatEnds,
     /// Station footprint rectangle corners in local meters.
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_null")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_null")]
     pub rail_station_outline_m: Option<Option<Vec<[f64; 2]>>>,
     /// Train services along station tracks.
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_null")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_null")]
     pub rail_services: Option<Option<CityTransitRailServices>>,
     /// Authoritative solved rail approach centerlines shared by Rust city generation and TS tile compilation.
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_null")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_null")]
     pub rail_approaches: Option<Option<CityTransitRailApproaches>>,
     /// Maritime / river harbor dock approach point in local meters, or null if no harbor.
     pub harbor_hub_meters: Option<[f64; 2]>,

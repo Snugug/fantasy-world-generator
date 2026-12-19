@@ -9,7 +9,7 @@ use crate::gen::settlement_ontology::generate_routes_and_economies;
 use crate::gen::topology::generate_topology::generate_topology;
 use crate::gen::world::remap_world_geometry::initial_world_state;
 use crate::pipeline::{generate_world, GenerateWorldParams};
-use fmg_js::jsb;
+use crate::jsb;
 use serde::{Deserialize, Serialize};
 
 fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8], what: &str) -> Result<T, String> {

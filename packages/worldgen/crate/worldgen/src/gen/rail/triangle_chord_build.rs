@@ -4,7 +4,7 @@
 use std::f64::consts::PI;
 
 use crate::core::{Route, RouteMedium, RouteTraffic, Settlement};
-use fmg_js::jsb::{Float32Array, Uint32Array};
+use crate::jsb::{Float32Array, Uint32Array};
 
 /// A line's leg out of a station: its route's points from the station outward.
 #[derive(Clone, Debug)]

@@ -5,14 +5,14 @@ use super::compute_city_metrics::{
     build_straight_line_coordinates, endpoints_of, pair_key, pairs_of, TransportContext,
 };
 use crate::core::{AdministrativeTier, Route, RouteMedium, RouteTraffic, Settlement, WorldState};
-use fmg_js::jsb::Uint32Array;
+use crate::jsb::Uint32Array;
 
 pub(super) fn new_transport_route(
     id: u32,
     medium: RouteMedium,
     a: &Settlement,
     b: &Settlement,
-    coordinates: fmg_js::jsb::Float32Array,
+    coordinates: crate::jsb::Float32Array,
     traffic: RouteTraffic,
 ) -> Route {
     Route {

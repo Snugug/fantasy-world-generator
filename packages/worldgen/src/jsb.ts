@@ -1,5 +1,5 @@
 /**
- * JSB: lossless binary encoding of JavaScript values, shared with the Rust crate (`fmg_js::jsb`).
+ * JSB: lossless binary encoding of JavaScript values, shared with the Rust crate (`fmg_worldgen::jsb`).
  * Keeps typed-array kinds, `undefined` vs `null` vs absent keys, `-0`, `NaN`, key order, Maps and
  * Sets — everything the world hash and byte-identity care about. See the Rust module for the format.
  */

@@ -6,7 +6,7 @@ use super::branching_braid::{quintic_bell, unit_normal_at};
 use super::terrain_surface::HydroSurface;
 use crate::core::{Prng, RiverChannel, RiverChannelKind};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 /// The shape of one island split along the original spine of its reach.
 struct IslandSplit<'a> {

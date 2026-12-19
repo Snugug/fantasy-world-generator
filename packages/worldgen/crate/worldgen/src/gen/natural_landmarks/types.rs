@@ -1,11 +1,11 @@
 //! The natural landmark records handed to the app (`NaturalLandmarkSummary` in TS).
 
 use crate::core::{GeoBounds, WaterbodyKind};
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-js_string_enum! {
+string_enum! {
     /// `NaturalLandmarkKind`.
     pub enum NaturalLandmarkKind {
         Lake = "lake",

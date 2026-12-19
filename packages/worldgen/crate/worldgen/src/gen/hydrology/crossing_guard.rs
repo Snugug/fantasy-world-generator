@@ -10,7 +10,7 @@ use super::finalize_rivers::EvolvedMainStem;
 use super::terrain_surface::HydroSurface;
 use crate::core::{River, RiverChannel, RiverMouthKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub(super) struct PendingOxbows {

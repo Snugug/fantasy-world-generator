@@ -8,7 +8,7 @@ use crate::core::{Settlement, WorldState};
 use crate::gen::road_graph::is_ocean_cell;
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 #[allow(clippy::too_many_arguments)]
 pub fn build_safe_sea_coordinates(

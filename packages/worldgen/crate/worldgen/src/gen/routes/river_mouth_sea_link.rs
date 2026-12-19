@@ -10,7 +10,7 @@ use super::river_mouth_seam::smooth_mouth_seam;
 use super::segment_stays_ocean::{segment_stays_ocean, ResolvedHarbor};
 use crate::core::{RouteMedium, RouteTraffic, Settlement, WorldState};
 use crate::core::geo::haversine_meters;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 /// The (up to 8) harbors nearest to the river mouth within reach, nearest first, with distances.
 fn nearest_ports_to_mouth<'s>(

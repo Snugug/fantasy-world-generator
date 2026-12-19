@@ -4,10 +4,10 @@ use crate::core::city_geometry::{
     CityBuildingFootprint, CityGroundArea, CityMicroLabel, CityStreetSegment, CityWallSegment, CityWaterArea, CityWaterLine,
 };
 use crate::core::ontology::{ArchitecturalStyle, TradeGood};
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use serde::{Deserialize, Serialize};
 
-js_string_enum! {
+string_enum! {
     /// `RURAL_LAND_USE_KINDS`: macro countryside land-use categories stored per cell in
     /// `WorldCells.ruralLandUse` (the index is `RURAL_LAND_USE_CODE`).
     pub enum RuralLandUseKind {
@@ -26,7 +26,7 @@ js_string_enum! {
 impl RuralLandUseKind {
 }
 
-js_string_enum! {
+string_enum! {
     /// `AGRARIAN_REGIMES`.
     pub enum AgrarianRegime {
         OpenFieldStrips = "open-field-strips",
@@ -41,7 +41,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `RURAL_SITE_KINDS`.
     pub enum RuralSiteKind {
         Farmstead = "farmstead",
@@ -60,7 +60,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `RURAL_SITE_CATEGORIES`.
     pub enum RuralSiteCategory {
         Agriculture = "agriculture",

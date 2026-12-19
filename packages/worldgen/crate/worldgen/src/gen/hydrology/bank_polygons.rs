@@ -9,7 +9,7 @@ pub use super::ring_geom::{ensure_ccw_with_blends, ensure_cw, pack_ring_f32, poi
 use super::terrain_surface::HydroSurface;
 use crate::core::{RiverIslandKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 /// Sweeps asymmetric left & right bank offsets along `pts` into a guaranteed simple (0-SI) CCW
 /// `RiverWaterPolygon` with curvature-bounded inner offsets, rounded outer-bend arcs, swallowtail

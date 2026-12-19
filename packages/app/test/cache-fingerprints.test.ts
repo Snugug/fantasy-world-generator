@@ -19,7 +19,6 @@ describe('the world fingerprint', () => {
       'app/src/worker/world-stages.ts',
       'worldgen/src/index.ts',
       'worldgen/crate/Cargo.lock',
-      'worldgen/crate/js/src/lib.rs',
       'worldgen/crate/worldgen/src/lib.rs',
       'worldgen/crate/wasm/src/lib.rs',
     ]) {

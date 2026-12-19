@@ -5,12 +5,12 @@ use super::economy_maps::{GoodTonnes, SectorShares, WealthShares};
 use super::resolve_institution_label::SettlementTerrainFeature;
 use super::resolve_style_default_wall_topology::{SettlementArchitecture, WallTopology, Ward};
 use crate::core::city_geometry::RealizedSettlementGeometry;
-use fmg_js::jsb::{Float32Array, Uint32Array};
-use fmg_js::js_string_enum;
+use crate::jsb::{Float32Array, Uint32Array};
+use crate::string_enum;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-js_string_enum! {
+string_enum! {
     pub enum ManmadeWaterFeature {
         Canal = "canal",
         ArtificialLake = "artificial-lake",
@@ -20,7 +20,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum EconomicSector {
         CropFarming = "crop-farming",
         Livestock = "livestock",
@@ -43,7 +43,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `TRADE_GOODS` = `RAW_TRADE_GOODS` (the first 12) then `MANUFACTURED_TRADE_GOODS`.
     pub enum TradeGood {
         Grain = "grain",
@@ -88,7 +88,7 @@ pub const MANUFACTURED_TRADE_GOODS: &[TradeGood] = &[
 /// `TRADE_GOODS`.
 pub const TRADE_GOODS: &[TradeGood] = TradeGood::ALL;
 
-js_string_enum! {
+string_enum! {
     pub enum TradeGoodCategory {
         Raw = "raw",
         Manufactured = "manufactured",
@@ -190,13 +190,13 @@ pub struct Settlement {
     pub municipality_id: Option<u32>,
     pub culture_id: u32,
     /// Culture id -> share (`Record<number, number>`).
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::id_map::opt")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::id_map::opt")]
     pub culture_shares: Option<BTreeMap<u32, f64>>,
     /// Religion id -> share (`Record<number, number>`).
-    #[serde(with = "fmg_js::id_map")]
+    #[serde(with = "crate::id_map")]
     pub religion_shares: BTreeMap<u32, f64>,
     /// Language id -> share (`Record<number, number>`).
-    #[serde(with = "fmg_js::id_map")]
+    #[serde(with = "crate::id_map")]
     pub language_shares: BTreeMap<u32, f64>,
     pub city_seed: u32,
     pub population: f64,
@@ -212,7 +212,7 @@ pub struct Settlement {
     pub architecture: Option<SettlementArchitecture>,
 }
 
-js_string_enum! {
+string_enum! {
     /// `BIOMES` (index = `WorldCells.biomeId`).
     pub enum Biome {
         Ocean = "ocean",
@@ -236,7 +236,7 @@ js_string_enum! {
 /// `BIOMES`.
 pub const BIOMES: &[Biome] = Biome::ALL;
 
-js_string_enum! {
+string_enum! {
     pub enum RouteMedium {
         Land = "land",
         River = "river",
@@ -247,7 +247,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum LandRouteSurface {
         Trail = "trail",
         UnpavedRoad = "unpaved-road",

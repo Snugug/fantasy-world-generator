@@ -4,7 +4,7 @@ use super::build_warp_grid::{clamp, sample_grid, InternalPlate, WarpGrid};
 use crate::core::{MeshGraph, TectonicBoundary, TectonicBoundaryKind};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::spline::{chaikin_smooth_open, Point2D};
-use fmg_js::jsb::Typed;
+use crate::jsb::Typed;
 
 use rustc_hash::FxHashMap;
 

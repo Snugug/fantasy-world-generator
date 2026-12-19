@@ -5,7 +5,7 @@ use super::compute_cell_elevation_gradients::{
 };
 use super::ground_candidates_of::{classify_land_mode, GroundCandidatesTable};
 use crate::core::WorldState;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 pub fn compute_ground_field(state: &WorldState) -> GroundField {
     compute_ground_field_with_elev(state, state.cells.elevation_meters.as_slice())

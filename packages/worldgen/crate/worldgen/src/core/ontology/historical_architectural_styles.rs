@@ -1,11 +1,11 @@
 //! Historical architectural styles (`Language`, `ArchitecturalSphere`, `get_styles_for_tone`, `is_living_culture`) for ontology.
 
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use super::religion::PolityRegime;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-js_string_enum! {
+string_enum! {
     /// `ARCHITECTURAL_STYLES`: the historical styles, then the fantasy ones.
     pub enum ArchitecturalStyle {
         GrecoRoman = "greco-roman",
@@ -55,7 +55,7 @@ impl ArchitecturalStyle {
     };
 }
 
-js_string_enum! {
+string_enum! {
     pub enum WorldTone {
         Historical = "historical",
         LowFantasy = "low-fantasy",
@@ -119,7 +119,7 @@ pub fn is_living_culture(c: &Culture) -> bool {
     c.status.unwrap_or(CultureStatus::Living) == CultureStatus::Living
 }
 
-js_string_enum! {
+string_enum! {
     /// `CULTURE_TYPES`.
     pub enum CultureType {
         Naval = "naval",
@@ -132,7 +132,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `LANGUAGE_KINDS`.
     pub enum LanguageKind {
         Language = "language",
@@ -140,7 +140,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `LANGUAGE_STATUSES`.
     pub enum LanguageStatus {
         Living = "living",
@@ -165,7 +165,7 @@ pub struct Language {
     pub pinned: bool,
 }
 
-js_string_enum! {
+string_enum! {
     /// `CULTURE_STATUSES`.
     pub enum CultureStatus {
         Living = "living",
@@ -238,7 +238,7 @@ pub struct Namebase {
     pub pinned: Option<bool>,
 }
 
-js_string_enum! {
+string_enum! {
     /// `RELIGION_FORMS`.
     pub enum ReligionForm {
         Pantheon = "pantheon",
@@ -252,7 +252,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `RELIGION_EXCLUSIVITIES`.
     pub enum ReligionExclusivity {
         Exclusive = "exclusive",
@@ -261,7 +261,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `RELIGION_OUTREACHES`.
     pub enum ReligionOutreach {
         Missionary = "missionary",
@@ -270,7 +270,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `RELIGION_ORIGIN_KINDS`.
     pub enum ReligionOriginKind {
         Original = "original",
@@ -279,7 +279,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `SACRED_FIGURE_KINDS`.
     pub enum SacredFigureKind {
         Deity = "deity",

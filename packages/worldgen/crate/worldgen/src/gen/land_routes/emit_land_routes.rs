@@ -16,7 +16,7 @@ use crate::gen::road_graph::{
     get_river_crossing_index, get_route_spatial_cache, half_edge_index, road_edge_key,
     sanitize_and_bridge_land_route_with, smooth_single_road_chain_coords, BridgedLandRoute, RoadEdgeKey, SettlementByCell,
 };
-use fmg_js::jsb::{Float32Array, Uint32Array};
+use crate::jsb::{Float32Array, Uint32Array};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;

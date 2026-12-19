@@ -6,7 +6,7 @@ use crate::core::WorldState;
 use crate::core::geo::haversine_meters;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 pub const MAX_WORLD_BRIDGE_SPAN_M: f64 = 300.0;

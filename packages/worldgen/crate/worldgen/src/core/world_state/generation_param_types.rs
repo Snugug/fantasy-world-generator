@@ -4,7 +4,7 @@
 use super::*;
 use crate::core::geo::GeoBounds;
 use crate::core::ontology::WorldTone;
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use serde::{Deserialize, Serialize};
 
 /// `number | 'auto'`.
@@ -64,7 +64,7 @@ pub struct TransportTechParams {
 pub const DEFAULT_TRANSPORT_TECH: TransportTechParams =
     TransportTechParams { rail: true, airship: true, teleportation: true, rail_tunnels: true, rail_maturity: 0.5 };
 
-js_string_enum! {
+string_enum! {
     /// `TRAVEL_MODES`: the ways of travel whose speed the world knows, slowest surface first.
     pub enum TravelMode {
         Sea = "sea",

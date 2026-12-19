@@ -7,7 +7,7 @@ use super::language_cell_dijkstra::{
 };
 use crate::core::{create_prng, derive_seed, WorldCells, WorldState, PIN_LANGUAGE};
 use crate::gen::settlement_graph::build_settlement_graph;
-use fmg_js::jsb::{Uint16Array, Uint32Array, Uint8Array};
+use crate::jsb::{Uint16Array, Uint32Array, Uint8Array};
 
 fn project_languages_without_settlements(cells: &mut WorldCells, n: usize, has_prev_csr: bool) {
     let mut new_offsets = vec![0u32; n + 1];

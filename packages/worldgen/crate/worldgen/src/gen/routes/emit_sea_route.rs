@@ -8,7 +8,7 @@ use super::sea_network_builder::build_sea_network_routes;
 use crate::core::{AdministrativeTier, Route, RouteMedium, RouteTraffic, Settlement, WorldState};
 use crate::gen::land_network::{build_trail_web, LandNetwork};
 use crate::gen::road_graph::{create_route_search_scratch, get_route_spatial_cache, half_edge_index, river_threshold_for, RouteSearchScratch};
-use fmg_js::jsb::{Float32Array, Uint32Array};
+use crate::jsb::{Float32Array, Uint32Array};
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
@@ -27,7 +27,7 @@ fn add_adj(adj: &mut NetworkAdj, id_a: i64, id_b: i64, dist: f64) {
 /// A new (unpinned) route as the generator creates it: keys in declaration order, no
 /// `lengthMeters` yet.
 #[allow(clippy::too_many_arguments)]
-pub fn new_route(id: u32, medium: RouteMedium, cell_path: Uint32Array, coordinates: fmg_js::jsb::Float32Array, from: i32, to: i32, traffic: RouteTraffic) -> Route {
+pub fn new_route(id: u32, medium: RouteMedium, cell_path: Uint32Array, coordinates: crate::jsb::Float32Array, from: i32, to: i32, traffic: RouteTraffic) -> Route {
     Route {
         id,
         medium,

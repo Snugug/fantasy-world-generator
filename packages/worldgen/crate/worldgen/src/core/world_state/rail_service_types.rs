@@ -1,7 +1,7 @@
 //! Rail service data types extracted from `create_default_generation_params.rs`.
 
 use crate::core::rail_stations::RailServiceKind;
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use serde::{Deserialize, Serialize};
 
 /// A train service: its trains call at `stationIds` in order, running over the rail routes
@@ -30,7 +30,7 @@ pub struct RailService {
     pub through_portions: Option<Vec<RailThroughPortion>>,
 }
 
-js_string_enum! {
+string_enum! {
     /// A train service's stopping pattern (see `RailService.pattern`).
     pub enum RailServicePattern {
         Stopping = "stopping",

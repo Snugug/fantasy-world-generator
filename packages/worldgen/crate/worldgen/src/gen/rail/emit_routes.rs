@@ -11,7 +11,7 @@ use super::lay_stretch::{lay_stretch, StretchSpec};
 use super::plan_memo::LaidKey;
 use crate::core::{Route, RouteMedium, RouteTraffic, Settlement};
 use crate::gen::land_routes::scale_traffic;
-use fmg_js::jsb::{Float32Array, Uint32Array};
+use crate::jsb::{Float32Array, Uint32Array};
 use rustc_hash::FxHashSet;
 
 /// A laid stretch: its points and tunnels.

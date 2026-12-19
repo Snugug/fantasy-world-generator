@@ -2,7 +2,7 @@
 
 use super::is_style_biomically_plausible::DEG_TO_RAD;
 use crate::core::{is_living_culture, Settlement, WorldCells, WorldState, PIN_CULTURE};
-use fmg_js::jsb::{Uint16Array, Uint32Array, Uint8Array};
+use crate::jsb::{Uint16Array, Uint32Array, Uint8Array};
 
 #[inline]
 fn is_dry_cell(cells: &WorldCells, c: usize) -> bool {

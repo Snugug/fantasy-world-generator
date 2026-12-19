@@ -15,7 +15,7 @@ use super::river_chain_trace::rank_river_sources;
 use super::terrain_surface::HydroSurface;
 use crate::core::{create_prng, derive_seed, River, RiverMouthKind, WorldState};
 use crate::gen::terrain_ground::TerrainGround;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 use rustc_hash::FxHashSet;
 
 /// Synthesizes realistic meandering, branching, deltaic, estuarine, and waterfall rivers.

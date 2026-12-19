@@ -1,7 +1,7 @@
 //! Basic 2D polygon ring geometry helpers (shoelace area, point-in-ring, winding order, `f32` packing).
 
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 /// Signed shoelace area in lon/lat space (`> 0` is CCW, `< 0` is CW).
 pub fn ring_signed_area(pts: &[Point2D]) -> f64 {

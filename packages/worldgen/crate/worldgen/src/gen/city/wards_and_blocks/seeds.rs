@@ -8,7 +8,7 @@ use crate::core::{
 };
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, inset_poly, point_in_poly, polygon_centroid, regular_poly, Pt};
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::jsb::Int16Array;
+use crate::jsb::Int16Array;
 use std::f64::consts::PI;
 
 /// A ground-area object literal with only the keys `{ id, kind, wardId, ring, tone, minZoom, styleIndex? }`.

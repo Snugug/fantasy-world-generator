@@ -9,7 +9,7 @@ use super::terrain_surface::HydroSurface;
 use super::water_boundary_index::mouth_target_for_waterbody;
 use crate::core::{Prng, RiverChannel, RiverChannelKind};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 pub(super) struct BuiltDeltaArm {
     pub(super) pts: Vec<Point2D>,

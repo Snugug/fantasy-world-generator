@@ -15,7 +15,7 @@ use crate::gen::city::station_layout::StationLayout;
 use crate::gen::terrain_ground::TerrainGround;
 use crate::core::VICTORIAN_RAIL_PARAMS;
 use crate::gen::rail_capacity::{rail_main_line_service_ids, rail_stretch_capacities, RailStretchCapacity};
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 
@@ -229,7 +229,7 @@ pub struct RoadGateEntry {
     pub surface: LandRouteSurface,
 }
 
-js_string_enum! {
+string_enum! {
     pub enum RailStationMode {
         None = "none",
         Terminus = "terminus",

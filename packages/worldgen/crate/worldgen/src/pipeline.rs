@@ -12,7 +12,7 @@ use crate::gen::settlement_ontology::generate_routes_and_economies;
 use crate::gen::topology::generate_topology::generate_topology;
 use crate::gen::world::recompute_world_climate::{recompute_world_climate, rescale_world_state};
 use crate::gen::world::remap_world_geometry::initial_world_state;
-use fmg_js::jsb;
+use crate::jsb;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

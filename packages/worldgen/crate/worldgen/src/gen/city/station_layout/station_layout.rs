@@ -2,10 +2,10 @@
 
 use crate::core::{RailEraParams, StationCall, StationPlan};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use std::collections::BTreeMap;
 
-js_string_enum! {
+string_enum! {
     pub enum StationTrackRole {
         Running = "running",
         Platform = "platform",
@@ -26,7 +26,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `'aToB' | 'bToA'`.
     pub enum StationDir {
         AToB = "aToB",
@@ -34,7 +34,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// A station end, `'a' | 'b'`.
     pub enum StationEnd {
         A = "a",
@@ -60,7 +60,7 @@ pub struct StationTrackService {
     pub dir: StationDir,
 }
 
-js_string_enum! {
+string_enum! {
     /// `StationServicePath.role`.
     pub enum StationServicePathRole {
         Through = "through",
@@ -95,7 +95,7 @@ pub struct StationServicePath {
     pub end_bands: StationServicePathEndBands,
 }
 
-js_string_enum! {
+string_enum! {
     pub enum StationPlatformKind {
         Side = "side",
         Island = "island",
@@ -141,7 +141,7 @@ pub struct AB<T> {
     pub b: T,
 }
 
-js_string_enum! {
+string_enum! {
     pub enum StationGoodsLayout {
         None = "none",
         Yard = "yard",

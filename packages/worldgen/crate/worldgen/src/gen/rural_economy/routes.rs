@@ -2,7 +2,7 @@
 
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use crate::core::{Route, RuralSite};
-use fmg_js::jsb::Uint8Array;
+use crate::jsb::Uint8Array;
 
 /// Part of `generateRuralEconomy`: the values `ruralEconomyRoutes` creates.
 pub struct RuralEconomyRoutes {

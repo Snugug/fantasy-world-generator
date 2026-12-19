@@ -1,7 +1,7 @@
 //! The `tier` argument of `deriveSubdivisionColorHex`.
 
 use super::religion::{PolityRegime, PolitySovereignty};
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -131,7 +131,7 @@ pub struct Municipality {
     pub pinned: bool,
 }
 
-js_string_enum! {
+string_enum! {
     pub enum AdministrativeTier {
         None = "none",
         Municipal = "municipal",
@@ -140,7 +140,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum InstitutionDomain {
         Civic = "civic",
         Military = "military",
@@ -150,7 +150,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `InstitutionKind` = `CivicInstitutionKind | MilitaryInstitutionKind | ReligiousInstitutionKind
     /// | EducationInstitutionKind | CommercialInstitutionKind`, in that order.
     pub enum InstitutionKind {
@@ -224,7 +224,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `SETTLEMENT_TECH_LEVELS`.
     pub enum SettlementTechLevel {
         Agrarian = "agrarian",
@@ -237,7 +237,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum InstitutionScale {
         Minor = "minor",
         Standard = "standard",
@@ -246,7 +246,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum InstitutionDistribution {
         Landmark = "landmark",
         Compound = "compound",
@@ -268,14 +268,14 @@ pub struct Institution {
     pub distribution: InstitutionDistribution,
     pub fortified: bool,
     /// Absent (`None`), present but `undefined` (`Some(None)`), or a tag.
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_undef")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
     pub tag: Option<Option<String>>,
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchored_ward_id: Option<String>,
 }
 
-js_string_enum! {
+string_enum! {
     pub enum WardLandUse {
         Residential = "residential",
         Commercial = "commercial",
@@ -291,7 +291,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum WealthStratum {
         Destitute = "destitute",
         Poor = "poor",
@@ -301,7 +301,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum UrbanDensity {
         Sparse = "sparse",
         Moderate = "moderate",
@@ -309,7 +309,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `ARCHITECTURE_LAYERING_MODES`.
     pub enum ArchitectureLayeringMode {
         Native = "native",

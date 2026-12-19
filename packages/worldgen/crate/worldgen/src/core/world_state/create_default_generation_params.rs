@@ -5,8 +5,8 @@ use super::generation_param_types::{WorldGenerationOverrides, WorldGenerationPar
 pub use super::rail_service_types::RailService;
 use super::template_map_width::default_map_width_km_for_template;
 use crate::core::geo::GeoBounds;
-use fmg_js::js_string_enum;
-use fmg_js::jsb::{Float32Array, Int32Array, Uint16Array, Uint32Array, Uint8Array};
+use crate::string_enum;
+use crate::jsb::{Float32Array, Int32Array, Uint16Array, Uint32Array, Uint8Array};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -149,7 +149,7 @@ pub struct WorldCells {
     pub pinned_mask: Uint16Array,
 }
 
-js_string_enum! {
+string_enum! {
     /// `Waterbody.kind`.
     pub enum WaterbodyKind {
         Ocean = "ocean",

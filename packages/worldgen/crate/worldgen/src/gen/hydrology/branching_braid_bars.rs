@@ -6,7 +6,7 @@ use super::branching_braid::quintic_bell;
 use super::terrain_surface::HydroSurface;
 use crate::core::{Prng, RiverChannel, RiverChannelKind, RiverIslandKind};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 /// Synthesizes `2..=7` staggered dry gravel & alluvial bar polygon holes strictly inside the
 /// braidplain and strictly clear of the navigable main thalweg `main_off_arr`.

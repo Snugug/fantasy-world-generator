@@ -201,9 +201,9 @@ only_seq!(SetProbe, tag::SET, false);
 ///
 /// | TS shape in the data | Rust field | attribute |
 /// | --- | --- | --- |
-/// | key always present, value or `undefined` | `Option<T>` | `#[serde(with = "fmg_js::jsb::field::undef")]` |
-/// | key absent, or present with value or `undefined` | `Option<Option<T>>` (`None` absent, `Some(None)` undefined) | `#[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_undef")]` |
-/// | key absent, or present with value or `null` | `Option<Option<T>>` (`None` absent, `Some(None)` null) | `#[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_null")]` |
+/// | key always present, value or `undefined` | `Option<T>` | `#[serde(with = "crate::jsb::field::undef")]` |
+/// | key absent, or present with value or `undefined` | `Option<Option<T>>` (`None` absent, `Some(None)` undefined) | `#[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]` |
+/// | key absent, or present with value or `null` | `Option<Option<T>>` (`None` absent, `Some(None)` null) | `#[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_null")]` |
 ///
 /// (`T | null` always present is a plain `Option<T>`; `foo?: T` never `undefined`/`null` is
 /// `Option<T>` with `#[serde(default, skip_serializing_if = "Option::is_none")]`.) Decoding maps
