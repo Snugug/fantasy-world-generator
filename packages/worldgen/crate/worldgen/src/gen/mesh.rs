@@ -6,7 +6,7 @@ use crate::core::{
 };
 use crate::gen::voronoi_cells::VoronoiCells;
 use fmg_js::jsb::Typed;
-use std::collections::BTreeMap;
+use rustc_hash::FxHashMap;
 
 /// `rotateSheetUvCw(u, v, rot)`.
 pub fn rotate_sheet_uv_cw(u: f64, v: f64, rot: u8) -> [f64; 2] {
@@ -103,14 +103,16 @@ fn relax_voronoi_sites(pts: &mut Vec<f64>, r: f64, cell_count: usize, relax_pass
     let min_clamp_y = 1e-4;
     let max_clamp_y = 1.0 - 1e-4;
 
+    let mut poly = Vec::with_capacity(12);
+    let mut scratch = Vec::with_capacity(12);
     for _pass in 0..relax_passes {
         let cells = VoronoiCells::new(pts.as_chunks::<2>().0, [0.0, 0.0, r, 1.0]);
         for c in 0..cell_count {
-            let Some(poly) = cells.cell(c) else {
+            if !cells.cell_into(c, &mut poly, &mut scratch) {
                 next_pts[c * 2] = pts[c * 2];
                 next_pts[c * 2 + 1] = pts[c * 2 + 1];
                 continue;
-            };
+            }
             let (out_x, out_y) = polygon_centroid(&poly);
             next_pts[c * 2] = if out_x < min_clamp_x {
                 min_clamp_x
@@ -138,15 +140,16 @@ struct VertexProjector<'a> {
     ny_south: f64,
     span_nx: f64,
     span_ny: f64,
-    vertex_key_map: BTreeMap<i64, u32>,
+    vertex_key_map: FxHashMap<i64, u32>,
     v_lons: Vec<f64>,
     v_lats: Vec<f64>,
 }
 
 impl<'a> VertexProjector<'a> {
-    fn new(bounds: &'a GeoBounds, rot: u8) -> Self {
+    fn new(bounds: &'a GeoBounds, rot: u8, cell_count: usize) -> Self {
         let [nx_min, ny_south] = lon_lat_to_mercator_normalized(bounds.min_lon, bounds.min_lat);
         let [nx_max, ny_north] = lon_lat_to_mercator_normalized(bounds.max_lon, bounds.max_lat);
+        let cap = cell_count * 2 + 16;
         VertexProjector {
             bounds,
             rot,
@@ -154,9 +157,9 @@ impl<'a> VertexProjector<'a> {
             ny_south,
             span_nx: nx_max - nx_min,
             span_ny: ny_north - ny_south,
-            vertex_key_map: BTreeMap::new(),
-            v_lons: Vec::new(),
-            v_lats: Vec::new(),
+            vertex_key_map: FxHashMap::with_capacity_and_hasher(cap, Default::default()),
+            v_lons: Vec::with_capacity(cap),
+            v_lats: Vec::with_capacity(cap),
         }
     }
 
@@ -198,7 +201,9 @@ fn project_mesh_graph(pts: &[f64], r: f64, rot: u8, bounds: &GeoBounds) -> MeshG
     let mut cell_vertex_list: Vec<u32> = Vec::with_capacity(cell_count * 6);
 
     let inv_r = 1.0 / r;
-    let mut projector = VertexProjector::new(bounds, rot);
+    let mut projector = VertexProjector::new(bounds, rot, cell_count);
+    let mut poly = Vec::with_capacity(12);
+    let mut scratch = Vec::with_capacity(12);
 
     for c in 0..cell_count {
         let cu = pts[c * 2] * inv_r;
@@ -211,7 +216,7 @@ fn project_mesh_graph(pts: &[f64], r: f64, rot: u8, bounds: &GeoBounds) -> MeshG
         cell_lat[c] = c_lat as f32;
 
         cell_vertex_offsets[c] = cell_vertex_list.len() as u32;
-        if let Some(poly) = cells.cell(c) {
+        if cells.cell_into(c, &mut poly, &mut scratch) {
             for p in &poly {
                 let u = f64::max(0.0, f64::min(1.0, p[0] * inv_r));
                 let v = f64::max(0.0, f64::min(1.0, p[1]));

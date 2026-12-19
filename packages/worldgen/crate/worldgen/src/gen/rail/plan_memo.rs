@@ -100,6 +100,8 @@ pub struct RailPlanMemo<'a> {
     pub rail_scratch: Option<super::search_types::RailSearchScratch>,
     /// The leg search's arrays, reused across replan rounds.
     pub legs_scratch: Option<LegScratch>,
+    /// Reusable `PlanStraighten` scratch (`sq_g`/`sq_prev`/`sq_stamp` + `river_of_cell`) across replan rounds.
+    pub straighten: Option<super::plan_straighten::PlanStraighten>,
     /// How many plans have been made with this memo.
     pub round: u32,
     /// buildRailEconomy for the world and the routes rail is planned over.

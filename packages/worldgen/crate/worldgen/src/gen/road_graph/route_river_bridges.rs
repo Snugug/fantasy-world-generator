@@ -40,19 +40,22 @@ pub fn sanitize_and_bridge_land_route_with(
     let m_per_deg = std::f64::consts::PI * r / 180.0;
     let min_bridge_w = 8.0;
 
-    let raw_pts: Vec<Point2D> = (0..n_raw).map(|i| [raw_coords[i * 2] as f64, raw_coords[i * 2 + 1] as f64]).collect();
-    // Exact AABB fast-path: skip dense hydro subdivision/cleanup when no segment comes near any river, waterfall, or waterbody.
-    if !raw_pts.windows(2).any(|w| {
-        idx.seg_bbox_hits_hydro(w[0], w[1], 120.0, min_bridge_w)
-            || idx.segment_near_waterfall(w[0], w[1], 120.0)
-            || dry_idx.bbox_may_have_water(w[0], w[1])
-    }) {
+    // Exact AABB fast-path: skip allocating `raw_pts` and dense hydro cleanup when dry.
+    let near_water = (0..n_raw - 1).any(|i| {
+        let a = [raw_coords[i * 2] as f64, raw_coords[i * 2 + 1] as f64];
+        let b = [raw_coords[i * 2 + 2] as f64, raw_coords[i * 2 + 3] as f64];
+        idx.seg_bbox_hits_hydro(a, b, 120.0, min_bridge_w)
+            || idx.segment_near_waterfall(a, b, 120.0)
+            || dry_idx.bbox_may_have_water(a, b)
+    });
+    if !near_water {
         return BridgedLandRoute {
             coordinates: Float32Array::from(raw_coords.to_vec()),
             bridge_spans: Vec::new(),
             ferry_spans: Vec::new(),
         };
     }
+    let raw_pts: Vec<Point2D> = (0..n_raw).map(|i| [raw_coords[i * 2] as f64, raw_coords[i * 2 + 1] as f64]).collect();
     // Subdivide segments near rivers finely (~36 m) so even narrow streams cannot slip between
     // consecutive vertices and leave long unsnapped crossing chords!
     let mut dense = subdivide_near_hydro(&raw_pts, idx, r, min_bridge_w, 36.0);

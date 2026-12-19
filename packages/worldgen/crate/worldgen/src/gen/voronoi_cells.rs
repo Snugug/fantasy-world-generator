@@ -41,23 +41,31 @@ impl VoronoiCells {
     /// Point `i`'s cell within the bounds, counter-clockwise and not closed (last != first); `None`
     /// for a duplicate point or a cell outside the bounds.
     pub fn cell(&self, i: usize) -> Option<Vec<[f64; 2]>> {
+        let mut poly = Vec::with_capacity(8);
+        let mut scratch = Vec::with_capacity(8);
+        self.cell_into(i, &mut poly, &mut scratch).then_some(poly)
+    }
+
+    /// Writes point `i`'s clipped cell into `poly`, reusing `poly` and `scratch` to avoid per-cell
+    /// heap allocations. Returns `false` for a duplicate point or a cell outside the bounds.
+    pub fn cell_into(&self, i: usize, poly: &mut Vec<[f64; 2]>, scratch: &mut Vec<[f64; 2]>) -> bool {
+        poly.clear();
         let e0 = self.inedge[i];
         if e0 == NONE {
-            return None;
+            return false;
         }
-        let mut ring = Vec::with_capacity(8);
         let mut e = e0;
         loop {
-            ring.push(self.centers[e as usize / 3]);
+            poly.push(self.centers[e as usize / 3]);
             e = self.tri.halfedges[next(e as usize)];
             if e == e0 || e == NONE {
                 break;
             }
         }
         // The walk turns clockwise.
-        ring.reverse();
-        let ring = clip_to_rect(ring, self.bounds);
-        (ring.len() >= 3).then_some(ring)
+        poly.reverse();
+        clip_to_rect_into(poly, scratch, self.bounds);
+        poly.len() >= 3
     }
 
     /// Each input point's neighbours (points whose cells share an edge), counter-clockwise.
@@ -74,29 +82,35 @@ impl VoronoiCells {
     }
 }
 
-/// A convex polygon clipped to `[x_min, y_min, x_max, y_max]` (Sutherland-Hodgman).
-fn clip_to_rect(mut poly: Vec<[f64; 2]>, [x0, y0, x1, y1]: [f64; 4]) -> Vec<[f64; 2]> {
+/// Clips a convex polygon in place to `[x_min, y_min, x_max, y_max]` (Sutherland-Hodgman), reusing `scratch`.
+fn clip_to_rect_into(poly: &mut Vec<[f64; 2]>, scratch: &mut Vec<[f64; 2]>, [x0, y0, x1, y1]: [f64; 4]) {
+    if poly.iter().all(|p| p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1) {
+        poly.dedup();
+        if poly.len() > 1 && poly.first() == poly.last() {
+            poly.pop();
+        }
+        return;
+    }
     // Each side as (axis, limit, keep the side above the limit).
     for (axis, limit, above) in [(0, x0, true), (0, x1, false), (1, y0, true), (1, y1, false)] {
         let inside = |p: &[f64; 2]| if above { p[axis] >= limit } else { p[axis] <= limit };
-        let mut out = Vec::with_capacity(poly.len() + 2);
+        scratch.clear();
         for k in 0..poly.len() {
             let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
             if inside(&a) {
-                out.push(a);
+                scratch.push(a);
             }
             if inside(&a) != inside(&b) {
                 let t = (limit - a[axis]) / (b[axis] - a[axis]);
                 let mut p = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
                 p[axis] = limit;
-                out.push(p);
+                scratch.push(p);
             }
         }
-        out.dedup();
-        if out.len() > 1 && out.first() == out.last() {
-            out.pop();
+        scratch.dedup();
+        if scratch.len() > 1 && scratch.first() == scratch.last() {
+            scratch.pop();
         }
-        poly = out;
+        std::mem::swap(poly, scratch);
     }
-    poly
 }

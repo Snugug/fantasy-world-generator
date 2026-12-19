@@ -208,34 +208,32 @@ pub fn assemble_road_coords(
     sub_cells: &[usize],
     road_degree: impl Fn(usize) -> usize,
 ) -> Option<Float32Array> {
-    let mut acc: Vec<Point2D> = Vec::new();
+    let mut acc: Vec<Point2D> = Vec::with_capacity(sub_cells.len() * 4);
     let mut idx = 0usize;
     while idx + 1 < sub_cells.len() {
         let ch = chain_by_edge.get(&road_edge_key(sub_cells[idx], sub_cells[idx + 1]))?;
         let forward = ch.u == sub_cells[idx];
-        let c_cells: Vec<usize> = if forward { ch.cells.clone() } else { ch.cells.iter().rev().copied().collect() };
-        let c_pts: Vec<Point2D> = if forward { ch.pts.clone() } else { ch.pts.iter().rev().copied().collect() };
-        let steps = c_cells.len() - 1;
+        let steps = ch.cells.len() - 1;
         if idx + steps >= sub_cells.len() {
             return None;
         }
         for k in 1..=steps {
-            if sub_cells[idx + k] != c_cells[k] {
+            let cell_k = if forward { ch.cells[k] } else { ch.cells[steps - k] };
+            if sub_cells[idx + k] != cell_k {
                 return None;
             }
         }
+        let n_pts = ch.pts.len();
         if acc.is_empty() {
-            acc.extend_from_slice(&c_pts);
+            if forward { acc.extend_from_slice(&ch.pts); } else { acc.extend(ch.pts.iter().rev().copied()); }
         } else {
-            let p_prev = acc[acc.len() - 2];
-            let p_join = acc[acc.len() - 1];
-            let p_next = c_pts[1];
+            let (p_prev, p_join) = (acc[acc.len() - 2], acc[acc.len() - 1]);
+            let p_next = if forward { ch.pts[1] } else { ch.pts[n_pts - 2] };
             let c_join = sub_cells[idx];
             let q1: Point2D = [((p_prev[0] * 0.35 + p_join[0] * 0.65) as f32 as f64), ((p_prev[1] * 0.35 + p_join[1] * 0.65) as f32 as f64)];
             let q2: Point2D = [((p_join[0] * 0.65 + p_next[0] * 0.35) as f32 as f64), ((p_join[1] * 0.65 + p_next[1] * 0.35) as f32 as f64)];
             // A join where a third road meets (degree > 2) keeps its point so branching roads end on it.
-            let junction = road_degree(c_join) > 2;
-            if !junction
+            if road_degree(c_join) <= 2
                 && !settlement_by_cell.contains_key(&c_join)
                 && segment_stays_dry_land(state, p_prev, q1, c_join)
                 && segment_stays_dry_land(state, q1, q2, c_join)
@@ -244,10 +242,8 @@ pub fn assemble_road_coords(
                 let last = acc.len() - 1;
                 acc[last] = q1;
                 acc.push(q2);
-                acc.extend_from_slice(&c_pts[1..]);
-            } else {
-                acc.extend_from_slice(&c_pts[1..]);
             }
+            if forward { acc.extend_from_slice(&ch.pts[1..]); } else { acc.extend(ch.pts[..n_pts - 1].iter().rev().copied()); }
         }
         idx += steps;
     }
