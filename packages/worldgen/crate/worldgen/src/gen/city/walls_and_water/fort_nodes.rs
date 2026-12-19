@@ -121,6 +121,19 @@ impl GateState {
     }
 }
 
+/// The wall segment's vertices in metres.
+fn wall_segment_points(seg: &CityWallSegment) -> Vec<Pt> {
+    let vc = seg.coords.len() >> 1;
+    let mut pts: Vec<Pt> = Vec::with_capacity(vc);
+    for k in 0..vc {
+        pts.push([
+            dequantize_city_meters(seg.coords[k * 2] as f64),
+            dequantize_city_meters(seg.coords[k * 2 + 1] as f64),
+        ]);
+    }
+    pts
+}
+
 /// Emits bastions/towers anchored strictly onto realized wall segments starting at `walls_start_idx`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_wall_anchored_fort_nodes(
@@ -153,13 +166,7 @@ pub(crate) fn emit_wall_anchored_fort_nodes(
         if vc < 2 {
             continue;
         }
-        let mut pts: Vec<Pt> = Vec::with_capacity(vc);
-        for k in 0..vc {
-            pts.push([
-                dequantize_city_meters(seg.coords[k * 2] as f64),
-                dequantize_city_meters(seg.coords[k * 2 + 1] as f64),
-            ]);
-        }
+        let pts = wall_segment_points(seg);
         if polyline_length(&pts) < 20.0 {
             continue;
         }

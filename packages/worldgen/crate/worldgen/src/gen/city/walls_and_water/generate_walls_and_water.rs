@@ -2,9 +2,9 @@
 
 use super::build_wall_circuit_ring::WallsAndWaterResult;
 use super::generate_walls_and_water_args::GenerateWallsAndWaterArgs;
-use super::is_near_road_or_rail_corridor::walls_and_water_is_near_road_or_rail_corridor;
-use super::push_water_area::walls_and_water_push_water_area;
-use super::step3::walls_and_water_step3;
+use super::is_near_road_or_rail_corridor::build_fortifications;
+use super::push_water_area::emit_city_waterworks;
+use super::water_gardens_and_aqueduct::emit_water_gardens_and_aqueduct;
 use crate::core::Prng;
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::street_networks::StreetNetworkResult;
@@ -17,9 +17,9 @@ pub fn generate_walls_and_water(
     rng: &mut Prng,
 ) -> WallsAndWaterResult {
     let mut args = GenerateWallsAndWaterArgs { ctx, profile, streets, rng };
-    let mut part = walls_and_water_is_near_road_or_rail_corridor(&mut args);
-    walls_and_water_push_water_area(&mut args, &mut part);
-    walls_and_water_step3(&mut args, &mut part);
+    let mut part = build_fortifications(&mut args);
+    emit_city_waterworks(&mut args, &mut part);
+    emit_water_gardens_and_aqueduct(&mut args, &mut part);
     WallsAndWaterResult {
         walls: part.walls,
         fort_nodes: part.fort_nodes,
