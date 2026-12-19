@@ -58,97 +58,114 @@ impl CutLineState<'_, '_> {
         false
     }
 
-    /// Part of `streetNetworkCutLine`: `segsNear`, `padB`, `onStreet`, `gone` (the goods yard's cart
-    /// roads entered from the street, the raw lines rebuilt, orphaned crossings dropped, and the main
-    /// road network reconnected).
-    pub(crate) fn on_street_part(&mut self) {
+    /// Where a way out of cart road `yr` may start: from its ends, or from along it (a gate in the yard's side).
+    fn yard_road_starts(&self, yr: usize) -> Vec<Pt> {
+            let pts = &self.lines[yr].pts;
+            let mut starts: Vec<Pt> = vec![pts[0], pts[pts.len() - 1]];
+            for i in 0..pts.len().saturating_sub(1) {
+                let a = pts[i];
+                let b = pts[i + 1];
+                let n = f64::max(1.0, (crate::math::len2(b[0] - a[0], b[1] - a[1]) / 10.0).ceil());
+                let mut k = 1.0;
+                while k < n {
+                    starts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+                    k += 1.0;
+                }
+            }
+            starts
+    }
+
+    /// From where the way e→q (unit direction u, length d) first comes onto a track's ground to where it leaves the last.
+    fn track_ground_span(&self, e: Pt, u: Pt, d: f64, reach_sq: f64) -> (f64, f64) {
+        let station = self.station;
+        let [ux, uy] = u;
+        let mut t0 = f64::INFINITY;
+        let mut t1 = f64::NEG_INFINITY;
+        let mut t = 0.0;
+        while t <= d {
+            let x = e[0] + ux * t;
+            let y = e[1] + uy * t;
+            let on_track = station
+                .tracks
+                .iter()
+                .enumerate()
+                .any(|(ti, tr)| !self.is_freight_track(ti) && Self::near_track(&tr.pts, x, y, reach_sq));
+            if on_track {
+                t0 = f64::min(t0, t);
+                t1 = f64::max(t1, t);
+            }
+            t += 0.5;
+        }
+        (t0, t1)
+    }
+
+    /// Whether the way passes over a running line at a double-track end between t0 and t1 along it.
+    fn passes_over_double_track(&self, e: Pt, u: Pt, t0: f64, t1: f64) -> bool {
+        let station = self.station;
+        let [ux, uy] = u;
+        let mut over_double = false;
+        let mut t = t0;
+        while t <= t1 && !over_double {
+            let x = e[0] + ux * t;
+            let y = e[1] + uy * t;
+            if self.double_track_toward([x, y]) {
+                over_double = self.main_tracks.iter().any(|&ti| Self::near_track(&station.tracks[ti].pts, x, y, 4.0));
+            }
+            t += 0.5;
+        }
+        over_double
+    }
+
+    /// Enters cart road `yr` from the nearest street, and lays the crossing over the tracks on the way.
+    fn enter_yard_road(&mut self, yr: usize) {
         let station = self.station;
         let block_m = self.block_m;
-        let yard_lines = self.net.yard_road_lines.clone();
-        for &yr in &yard_lines {
-            let (yr_tier, yr_width_m) = (self.lines[yr].tier, self.lines[yr].width_m);
-            // From its ends, or from along it (a gate in the yard's side).
-            let starts: Vec<Pt> = {
-                let pts = &self.lines[yr].pts;
-                let mut starts: Vec<Pt> = vec![pts[0], pts[pts.len() - 1]];
-                for i in 0..pts.len().saturating_sub(1) {
-                    let a = pts[i];
-                    let b = pts[i + 1];
-                    let n = f64::max(1.0, (crate::math::len2(b[0] - a[0], b[1] - a[1]) / 10.0).ceil());
-                    let mut k = 1.0;
-                    while k < n {
-                        starts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
-                        k += 1.0;
-                    }
-                }
-                starts
-            };
-            let best = self
-                .find_entrance(&starts, yr_width_m, 2.0 * block_m, false)
-                .or_else(|| self.find_entrance(&starts, yr_width_m, f64::INFINITY, true));
-            let Some(best) = best else { continue };
-            if best.d == 0.0 {
-                continue;
-            }
-            let over: Pt =
-                [best.q[0] + ((best.q[0] - best.e[0]) / best.d) * 1.0, best.q[1] + ((best.q[1] - best.e[1]) / best.d) * 1.0];
-            let link_id = self.lines.len();
-            self.lines.push(raw_line(yr_tier, vec![best.e, if best.d < 4.0 { over } else { best.q }], yr_width_m));
-            self.links.push(link_id);
-            // Over the tracks it crosses: a bridge where it crosses a running line at a double-track end, else on the level.
-            let ux = (best.q[0] - best.e[0]) / best.d;
-            let uy = (best.q[1] - best.e[1]) / best.d;
-            let rails = self.rails_between(best.e, best.q);
-            let on_main = |at: Pt| -> bool {
-                self.main_tracks.iter().any(|&ti| Self::near_track(&station.tracks[ti].pts, at[0], at[1], 0.01))
-            };
-            let bridge = rails.iter().any(|r| on_main(r.at) && self.double_track_toward(r.at));
-            // From where the road first comes onto a track's ground to where it leaves the last.
-            let reach_sq = f64::powf(2.0 + yr_width_m / 2.0 + 0.5, 2.0);
-            let mut t0 = f64::INFINITY;
-            let mut t1 = f64::NEG_INFINITY;
-            let mut t = 0.0;
-            while t <= best.d {
-                let x = best.e[0] + ux * t;
-                let y = best.e[1] + uy * t;
-                let on_track = station
-                    .tracks
-                    .iter()
-                    .enumerate()
-                    .any(|(ti, tr)| !self.is_freight_track(ti) && Self::near_track(&tr.pts, x, y, reach_sq));
-                if on_track {
-                    t0 = f64::min(t0, t);
-                    t1 = f64::max(t1, t);
-                }
-                t += 0.5;
-            }
-            if t1 < t0 {
-                continue;
-            }
-            t0 = f64::max(0.0, t0 - 0.5);
-            t1 = f64::min(best.d, t1 + 0.5);
-            // A bridge too where the road passes over a running line at a double-track end without cutting a rail of it.
-            let mut over_double = bridge;
-            let mut t = t0;
-            while t <= t1 && !over_double {
-                let x = best.e[0] + ux * t;
-                let y = best.e[1] + uy * t;
-                if self.double_track_toward([x, y]) {
-                    over_double = self.main_tracks.iter().any(|&ti| Self::near_track(&station.tracks[ti].pts, x, y, 4.0));
-                }
-                t += 0.5;
-            }
-            self.net.add_crossing(
-                self.ctx,
-                [best.e[0] + ux * t0, best.e[1] + uy * t0],
-                [best.e[0] + ux * t1, best.e[1] + uy * t1],
-                yr_tier,
-                yr_width_m,
-                over_double,
-                &rails,
-            );
+        let (yr_tier, yr_width_m) = (self.lines[yr].tier, self.lines[yr].width_m);
+        // From its ends, or from along it (a gate in the yard's side).
+        let starts = self.yard_road_starts(yr);
+        let best = self
+            .find_entrance(&starts, yr_width_m, 2.0 * block_m, false)
+            .or_else(|| self.find_entrance(&starts, yr_width_m, f64::INFINITY, true));
+        let Some(best) = best else { return };
+        if best.d == 0.0 {
+            return;
         }
-        // rawLines = out + links, less the dropped.
+        let over: Pt =
+            [best.q[0] + ((best.q[0] - best.e[0]) / best.d) * 1.0, best.q[1] + ((best.q[1] - best.e[1]) / best.d) * 1.0];
+        let link_id = self.lines.len();
+        self.lines.push(raw_line(yr_tier, vec![best.e, if best.d < 4.0 { over } else { best.q }], yr_width_m));
+        self.links.push(link_id);
+        // Over the tracks it crosses: a bridge where it crosses a running line at a double-track end, else on the level.
+        let ux = (best.q[0] - best.e[0]) / best.d;
+        let uy = (best.q[1] - best.e[1]) / best.d;
+        let rails = self.rails_between(best.e, best.q);
+        let on_main = |at: Pt| -> bool {
+            self.main_tracks.iter().any(|&ti| Self::near_track(&station.tracks[ti].pts, at[0], at[1], 0.01))
+        };
+        let bridge = rails.iter().any(|r| on_main(r.at) && self.double_track_toward(r.at));
+        // From where the road first comes onto a track's ground to where it leaves the last.
+        let reach_sq = f64::powf(2.0 + yr_width_m / 2.0 + 0.5, 2.0);
+        let (mut t0, mut t1) = self.track_ground_span(best.e, [ux, uy], best.d, reach_sq);
+        if t1 < t0 {
+            return;
+        }
+        t0 = f64::max(0.0, t0 - 0.5);
+        t1 = f64::min(best.d, t1 + 0.5);
+        // A bridge too where the road passes over a running line at a double-track end without cutting a rail of it.
+        let over_double = bridge || self.passes_over_double_track(best.e, [ux, uy], t0, t1);
+        self.net.add_crossing(
+            self.ctx,
+            [best.e[0] + ux * t0, best.e[1] + uy * t0],
+            [best.e[0] + ux * t1, best.e[1] + uy * t1],
+            yr_tier,
+            yr_width_m,
+            over_double,
+            &rails,
+        );
+    }
+
+    /// rawLines = out + links, less the dropped.
+    fn rebuild_raw_lines(&mut self) {
         let mut raw_lines = Vec::with_capacity(self.out.len() + self.links.len());
         let mut yard_raw: Vec<usize> = Vec::new();
         for &l in self.out.iter().chain(self.links.iter()) {
@@ -163,7 +180,10 @@ impl CutLineState<'_, '_> {
         self.net.raw_lines = raw_lines;
         self.net.yard_raw = yard_raw;
         self.net.bridge_of_raw.clear();
-        // A crossing whose street no longer runs beneath it (dropped, or trimmed back) goes with it.
+    }
+
+    /// A crossing whose street no longer runs beneath it (dropped, or trimmed back) goes with it.
+    fn drop_orphaned_crossings(&mut self) {
         let sb = self.sb;
         let pad_b = 40.0;
         let mut segs_near: Vec<[f64; 4]> = Vec::new();
@@ -199,6 +219,18 @@ impl CutLineState<'_, '_> {
                 .collect();
             self.net.crossings = keep;
         }
+    }
+
+    /// Part of `streetNetworkCutLine`: `segsNear`, `padB`, `onStreet`, `gone` (the goods yard's cart
+    /// roads entered from the street, the raw lines rebuilt, orphaned crossings dropped, and the main
+    /// road network reconnected).
+    pub(crate) fn on_street_part(&mut self) {
+        let yard_lines = self.net.yard_road_lines.clone();
+        for &yr in &yard_lines {
+            self.enter_yard_road(yr);
+        }
+        self.rebuild_raw_lines();
+        self.drop_orphaned_crossings();
         // Reconnect any external-gate or main arterial severed from the primary network by station cutting.
         self.net.ensure_main_road_connectivity(self.ctx);
         self.net.flush_new_bridges();

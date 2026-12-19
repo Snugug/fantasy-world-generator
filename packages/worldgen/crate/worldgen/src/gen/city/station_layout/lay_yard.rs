@@ -79,8 +79,9 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         (self.tracks_out.len() - 1) as i64
     }
 
-    /// A loading platform laid in the yard's frame, serving one track (−1: none).
-    fn yard_box(&mut self, frame: &YardFrame, a0: f64, a1: f64, c0: f64, c1: f64, kind: StationPlatformKind, track_idx: i64) {
+    /// A loading platform laid in the yard's frame (its extent `along` and `across` it), serving one track (−1: none).
+    fn yard_box(&mut self, frame: &YardFrame, along: [f64; 2], across: [f64; 2], kind: StationPlatformKind, track_idx: i64) {
+        let ([a0, a1], [c0, c1]) = (along, across);
         let ring: Vec<Pt> =
             vec![self.frame_at(frame, a0, c0), self.frame_at(frame, a1, c0), self.frame_at(frame, a1, c1), self.frame_at(frame, a0, c1)];
         if let (Some(p), Some(q)) = (frame.station(a0, c0), frame.station(a1, c1)) {
@@ -174,10 +175,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         if bank_to - bank_from > 6.0 {
             self.yard_box(
                 &frame,
-                bank_from,
-                bank_to,
-                off_js + side_edge,
-                off_js + side_edge + 3.0,
+                [bank_from, bank_to],
+                [off_js + side_edge, off_js + side_edge + 3.0],
                 StationPlatformKind::LoadingBank,
                 siding_track[js as usize],
             );
@@ -187,10 +186,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         if self.goods.cattle_dock {
             self.yard_box(
                 &frame,
-                a_buf + 1.0,
-                a_buf + 12.0,
-                off_jo + side_edge,
-                off_jo + side_edge + 6.0,
+                [a_buf + 1.0, a_buf + 12.0],
+                [off_jo + side_edge, off_jo + side_edge + 6.0],
                 StationPlatformKind::CattleDock,
                 siding_track[jo as usize],
             );

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/cut-line-2.ts.
+//! Port of packages/generator/src/city/street-networks/cut-line-2.ts: cutting one street where it meets the station.
 
 use super::add_line_body::raw_line;
 use super::street_network_cut_line_args::{CutLineState, Piece};
