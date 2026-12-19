@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::generate_street_network::{MainRoadComponents, StreetNetworkState};
+use super::raw_street_line::RawStreetLine;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, polyline_length, segment_intersection, Pt};
 use std::collections::BTreeMap;
 
@@ -65,6 +66,73 @@ fn lines_touch(pts_a: &[Pt], pts_b: &[Pt]) -> bool {
     false
 }
 
+/// The box about a line: [min x, min y, max x, max y].
+fn line_bbox(pts: &[Pt]) -> [f64; 4] {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for p in pts {
+        if p[0] < min_x {
+            min_x = p[0];
+        }
+        if p[1] < min_y {
+            min_y = p[1];
+        }
+        if p[0] > max_x {
+            max_x = p[0];
+        }
+        if p[1] > max_y {
+            max_y = p[1];
+        }
+    }
+    [min_x, min_y, max_x, max_y]
+}
+
+/// Union-find over the main roads (`indices` into the raw lines): two that touch share a root.
+fn union_touching(raw_lines: &[RawStreetLine], indices: &[usize], bboxes: &[[f64; 4]]) -> Vec<usize> {
+    let n = indices.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    for i in 0..n {
+        let bi = bboxes[i];
+        let pts_a = &raw_lines[indices[i]].pts;
+        for j in i + 1..n {
+            if find(&mut parent, i) == find(&mut parent, j) {
+                continue;
+            }
+            let bj = bboxes[j];
+            if bi[2] + TOUCH_TOL < bj[0] || bi[0] - TOUCH_TOL > bj[2] || bi[3] + TOUCH_TOL < bj[1] || bi[1] - TOUCH_TOL > bj[3] {
+                continue;
+            }
+            if lines_touch(pts_a, &raw_lines[indices[j]].pts) {
+                let ra = find(&mut parent, i);
+                let rb = find(&mut parent, j);
+                if ra != rb {
+                    parent[ra] = rb;
+                }
+            }
+        }
+    }
+    parent
+}
+
+/// The components (raw-line indices and total length of each), longest first.
+fn components_by_length(raw_lines: &[RawStreetLine], indices: &[usize], parent: &mut [usize]) -> Vec<(Vec<usize>, f64)> {
+    let n = indices.len();
+    let mut by_root: BTreeMap<usize, (Vec<usize>, f64)> = BTreeMap::new();
+    for i in 0..n {
+        let r = find(parent, i);
+        let raw_idx = indices[i];
+        let len = polyline_length(&raw_lines[raw_idx].pts);
+        let entry = by_root.entry(r).or_insert_with(|| (Vec::new(), 0.0));
+        entry.0.push(raw_idx);
+        entry.1 += len;
+    }
+    let mut sorted: Vec<(Vec<usize>, f64)> = by_root.into_values().collect();
+    sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
+    sorted
+}
+
 impl StreetNetworkState {
     /// `computeMainRoadComponents`: connected components of all actually-emitted main paved roads
     /// (arterial, causeway, bridge). Cached by `(rawLines.length, emittedBridges.length)` exactly as
@@ -91,59 +159,10 @@ impl StreetNetworkState {
         }
         let mut bboxes: Vec<[f64; 4]> = Vec::with_capacity(n);
         for &ri in &indices {
-            let pts = &raw_lines[ri].pts;
-            let mut min_x = f64::INFINITY;
-            let mut min_y = f64::INFINITY;
-            let mut max_x = f64::NEG_INFINITY;
-            let mut max_y = f64::NEG_INFINITY;
-            for p in pts {
-                if p[0] < min_x {
-                    min_x = p[0];
-                }
-                if p[1] < min_y {
-                    min_y = p[1];
-                }
-                if p[0] > max_x {
-                    max_x = p[0];
-                }
-                if p[1] > max_y {
-                    max_y = p[1];
-                }
-            }
-            bboxes.push([min_x, min_y, max_x, max_y]);
+            bboxes.push(line_bbox(&raw_lines[ri].pts));
         }
-        let mut parent: Vec<usize> = (0..n).collect();
-        for i in 0..n {
-            let bi = bboxes[i];
-            let pts_a = &raw_lines[indices[i]].pts;
-            for j in i + 1..n {
-                if find(&mut parent, i) == find(&mut parent, j) {
-                    continue;
-                }
-                let bj = bboxes[j];
-                if bi[2] + TOUCH_TOL < bj[0] || bi[0] - TOUCH_TOL > bj[2] || bi[3] + TOUCH_TOL < bj[1] || bi[1] - TOUCH_TOL > bj[3] {
-                    continue;
-                }
-                if lines_touch(pts_a, &raw_lines[indices[j]].pts) {
-                    let ra = find(&mut parent, i);
-                    let rb = find(&mut parent, j);
-                    if ra != rb {
-                        parent[ra] = rb;
-                    }
-                }
-            }
-        }
-        let mut by_root: BTreeMap<usize, (Vec<usize>, f64)> = BTreeMap::new();
-        for i in 0..n {
-            let r = find(&mut parent, i);
-            let raw_idx = indices[i];
-            let len = polyline_length(&raw_lines[raw_idx].pts);
-            let entry = by_root.entry(r).or_insert_with(|| (Vec::new(), 0.0));
-            entry.0.push(raw_idx);
-            entry.1 += len;
-        }
-        let mut sorted: Vec<(Vec<usize>, f64)> = by_root.into_values().collect();
-        sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut parent = union_touching(raw_lines, &indices, &bboxes);
+        let sorted = components_by_length(raw_lines, &indices, &mut parent);
         let primary_component = sorted.first().map(|c| c.0.clone()).unwrap_or_default();
         let components: Vec<Vec<usize>> = sorted.into_iter().map(|c| c.0).collect();
         self.cached_main_comp_raw_len = Some(self.raw_lines.len());

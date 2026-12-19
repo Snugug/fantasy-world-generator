@@ -2,18 +2,18 @@
 //! banks) for every emitted urban bridge (`Siermonne` floating-bridge invariant).
 
 use super::add_line_body::raw_line;
+use super::bridgehead_links::{bridgehead_link, BridgeheadLink};
 use super::generate_street_network::StreetNetworkState;
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{polyline_length, Pt};
 use crate::gen::city::site_context::CitySiteContext;
-use crate::gen::city::station_layout::on_station_footprint;
 
 #[inline]
-fn is_connectable_street(tier: CityStreetTier) -> bool {
+pub(super) fn is_connectable_street(tier: CityStreetTier) -> bool {
     !matches!(tier, CityStreetTier::Bridge | CityStreetTier::RailSpur | CityStreetTier::Subterranean)
 }
 
-fn segment_stays_dry(ctx: &CitySiteContext, a: Pt, b: Pt) -> bool {
+pub(super) fn segment_stays_dry(ctx: &CitySiteContext, a: Pt, b: Pt) -> bool {
     let d = crate::math::len2(b[0] - a[0], b[1] - a[1]);
     let steps = ((d / 10.0).ceil() as usize).clamp(2, 40);
     for s in 1..steps {
@@ -146,120 +146,14 @@ impl StreetNetworkState {
             let mut both_ends_ok = true;
 
             for (end_pt, out_dir) in [(b0, [-ux, -uy]), (b1, [ux, uy])] {
-                if !bank_has_realized_network(ctx, &self.raw_lines, end_pt) {
-                    both_ends_ok = false;
-                    break;
-                }
-                let end_comp = ctx.bank_grid().map_or(0, |bg| bg.component_at(end_pt[0], end_pt[1]));
-                // 1. Check if already tightly connected to an encodable (`>= 4.0 m`) non-bridge street vertex (`<= 10 m`).
-                let mut min_v_dist = f64::INFINITY;
-                for line in &self.raw_lines {
-                    if !is_connectable_street(line.tier) || line.pts.len() < 2 || polyline_length(&line.pts) < 4.0 {
-                        continue;
-                    }
-                    for &v in &line.pts {
-                        if end_comp > 0 && ctx.bank_grid().is_some_and(|bg| bg.component_at(v[0], v[1]) != end_comp) {
-                            continue;
-                        }
-                        let d = crate::math::len2(v[0] - end_pt[0], v[1] - end_pt[1]);
-                        if d < min_v_dist {
-                            min_v_dist = d;
-                        }
+                match bridgehead_link(ctx, &self.raw_lines, end_pt, out_dir) {
+                    BridgeheadLink::Joined => {}
+                    BridgeheadLink::Connector(path) => bridge_conns.push((path, conn_w)),
+                    BridgeheadLink::Unreachable => {
+                        both_ends_ok = false;
+                        break;
                     }
                 }
-                if min_v_dist <= 10.0 {
-                    continue;
-                }
-
-                // 2. Find closest dry same-bank point on any encodable (`>= 4.0 m`) non-bridge street
-                //    segment (or incoming regional road on `end_comp`).
-                let mut best_direct: Option<(f64, Pt)> = None;
-                let mut best_any: Option<(f64, Pt)> = None;
-                let mut consider_seg = |a: Pt, b: Pt| {
-                    let sdx = b[0] - a[0];
-                    let sdy = b[1] - a[1];
-                    let l2 = sdx * sdx + sdy * sdy;
-                    let u = if l2 > 1e-6 {
-                        (((end_pt[0] - a[0]) * sdx + (end_pt[1] - a[1]) * sdy) / l2).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    let proj = [a[0] + u * sdx, a[1] + u * sdy];
-                    if end_comp > 0 && ctx.bank_grid().is_some_and(|bg| bg.component_at(proj[0], proj[1]) != end_comp) {
-                        return;
-                    }
-                    if ctx.is_in_ocean_or_lake(proj[0], proj[1]) || ctx.is_in_river(proj[0], proj[1], 0.0) {
-                        return;
-                    }
-                    let d = crate::math::len2(proj[0] - end_pt[0], proj[1] - end_pt[1]);
-                    if d > 420.0 {
-                        return;
-                    }
-                    let station_pen = if on_station_footprint(ctx.station.as_ref(), proj[0], proj[1], 4.0, false) {
-                        400.0
-                    } else {
-                        0.0
-                    };
-                    let score = d + station_pen;
-                    if best_any.is_none_or(|(bs, _)| score < bs) {
-                        best_any = Some((score, proj));
-                    }
-                    if best_direct.is_none_or(|(bs, _)| score < bs) && segment_stays_dry(ctx, end_pt, proj) {
-                        best_direct = Some((score, proj));
-                    }
-                };
-
-                for line in &self.raw_lines {
-                    if !is_connectable_street(line.tier) || line.pts.len() < 2 || polyline_length(&line.pts) < 4.0 {
-                        continue;
-                    }
-                    for w in line.pts.windows(2) {
-                        consider_seg(w[0], w[1]);
-                    }
-                }
-                for road in &ctx.incoming_roads {
-                    for w in road.pts.windows(2) {
-                        consider_seg(w[0], w[1]);
-                    }
-                }
-
-                if let Some((_, target)) = best_direct {
-                    let d = crate::math::len2(target[0] - end_pt[0], target[1] - end_pt[1]);
-                    if d >= 4.5 {
-                        bridge_conns.push((vec![end_pt, target], conn_w));
-                    } else {
-                        let ext = [end_pt[0] + out_dir[0] * 6.0, end_pt[1] + out_dir[1] * 6.0];
-                        bridge_conns.push((vec![end_pt, target, ext], conn_w));
-                    }
-                    continue;
-                }
-
-                // 3. Straight line grazed a curving riverbank: try a clean 2-segment dry elbow.
-                if let Some((_, target)) = best_any {
-                    let base_ang = f64::atan2(out_dir[1], out_dir[0]);
-                    let mut found_elbow: Option<Vec<Pt>> = None;
-                    'elbow: for &d_out in &[18.0, 36.0, 65.0, 105.0, 155.0] {
-                        for &da in &[0.0_f64, 0.4, -0.4, 0.85, -0.85, 1.35, -1.35, 2.0, -2.0] {
-                            let a = base_ang + da;
-                            let mid = [end_pt[0] + a.cos() * d_out, end_pt[1] + a.sin() * d_out];
-                            if !ctx.is_dry(mid[0], mid[1], 1.0) {
-                                continue;
-                            }
-                            if segment_stays_dry(ctx, end_pt, mid) && segment_stays_dry(ctx, mid, target) {
-                                found_elbow = Some(vec![end_pt, mid, target]);
-                                break 'elbow;
-                            }
-                        }
-                    }
-                    if let Some(path) = found_elbow {
-                        bridge_conns.push((path, conn_w));
-                        continue;
-                    }
-                }
-
-                // 4. Unreachable or empty far bank: prune this bridge instead of fabricating a dead-end stub!
-                both_ends_ok = false;
-                break;
             }
 
             if both_ends_ok {

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/outer-fracs-2.ts.
+//! Port of packages/generator/src/city/street-networks/outer-fracs-2.ts: the amphibious canal-ring streets.
 
 use std::f64::consts::PI;
 
@@ -10,7 +10,7 @@ use crate::gen::city::site_context::CitySiteContext;
 impl StreetNetworkState {
     /// Part of `generateStreetNetwork`: the block at `outerFracs`, `ringRadii`, `spokeAngles`,
     /// `targetSpokes` (amphibious-canal-rings).
-    pub(crate) fn outer_fracs_2(&mut self, ctx: &CitySiteContext) {
+    pub(crate) fn emit_canal_rings(&mut self, ctx: &CitySiteContext) {
         let profile = self.profile;
         let (allow_alley, base_radius_m, inner_ring_r, is_village, outer_ring_r, primary_axis_rad) =
             (self.allow_alley, self.base_radius_m, self.inner_ring_r, self.is_village, self.outer_ring_r, self.primary_axis_rad);

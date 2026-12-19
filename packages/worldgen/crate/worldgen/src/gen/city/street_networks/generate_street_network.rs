@@ -48,6 +48,18 @@ pub(crate) struct CrossingEnd {
     pub to: Pt,
 }
 
+/// Eminent-domain railway right-of-way mask: the rail corridors' segments near the town (each with its
+/// box: x0, y0, x1, y1, min x, min y, max x, max y), the box about them all and the corridor's half width.
+pub(crate) struct RailRightOfWay {
+    pub(crate) segs: Vec<[f64; 8]>,
+    pub(crate) b_min_x: f64,
+    pub(crate) b_min_y: f64,
+    pub(crate) b_max_x: f64,
+    pub(crate) b_max_y: f64,
+    pub(crate) corridor_half_w: f64,
+    pub(crate) corridor_half_w_sq: f64,
+}
+
 /// The closure state of `generateStreetNetwork` that `connectKeyLandmarks` keeps using.
 pub struct StreetNetworkState {
     pub(crate) profile: CityStyleProfile,
@@ -67,13 +79,7 @@ pub struct StreetNetworkState {
     pub(crate) outer_ring_r: f64,
     pub(crate) dry_inner_r_sq: f64,
     pub(crate) emitted_bridges: Vec<EmittedBridge>,
-    pub(crate) rail_block_segs: Vec<[f64; 8]>,
-    pub(crate) rail_b_min_x: f64,
-    pub(crate) rail_b_min_y: f64,
-    pub(crate) rail_b_max_x: f64,
-    pub(crate) rail_b_max_y: f64,
-    pub(crate) rail_corridor_half_w: f64,
-    pub(crate) rail_corridor_half_w_sq: f64,
+    pub(crate) rail: RailRightOfWay,
     pub(crate) teleport_hub_pos: Option<Pt>,
     pub(crate) skyport_hub_pos: Option<Pt>,
     // ---- addSpoke part

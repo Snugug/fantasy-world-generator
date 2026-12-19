@@ -75,13 +75,9 @@ pub(crate) fn sanitize_rail_spurs_over_water(
     (sanitized, bridge_decks)
 }
 
-/// Clips realized `CityStreetSegment` polylines cleanly outside any `ArtificialLake` / `Pond`
-/// polygon rings so zero city streets ever slash across an urban pleasure lake or reservoir.
-pub fn clip_encoded_streets_outside_ponds(streets: &mut Vec<CityStreetSegment>, pond_rings: &[Vec<Pt>]) {
-    if pond_rings.is_empty() {
-        return;
-    }
-    let boxes: Vec<[f64; 4]> = pond_rings
+/// The box about each pond ring: [min x, min y, max x, max y].
+fn pond_boxes(pond_rings: &[Vec<Pt>]) -> Vec<[f64; 4]> {
+    pond_rings
         .iter()
         .map(|ring| {
             let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -93,9 +89,11 @@ pub fn clip_encoded_streets_outside_ponds(streets: &mut Vec<CityStreetSegment>, 
             }
             [x0, y0, x1, y1]
         })
-        .collect();
+        .collect()
+}
 
-    let in_any_pond = |x: f64, y: f64| -> bool {
+/// Whether a point lies in any pond.
+fn in_any_pond(pond_rings: &[Vec<Pt>], boxes: &[[f64; 4]], x: f64, y: f64) -> bool {
         for (pi, ring) in pond_rings.iter().enumerate() {
             let b = boxes[pi];
             if x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && point_in_poly(x, y, ring) {
@@ -103,7 +101,73 @@ pub fn clip_encoded_streets_outside_ponds(streets: &mut Vec<CityStreetSegment>, 
             }
         }
         false
-    };
+}
+
+/// A street's points (`n` of them) sampled every 5 m or closer, and whether each sample is in (or next to a stretch through) a pond.
+fn pond_wet_samples(st: &CityStreetSegment, n: usize, pond_rings: &[Vec<Pt>], boxes: &[[f64; 4]]) -> (Vec<Pt>, Vec<bool>) {
+    let pts: Vec<Pt> = (0..n)
+        .map(|i| [dequantize_city_meters(st.coords[i * 2] as f64), dequantize_city_meters(st.coords[i * 2 + 1] as f64)])
+        .collect();
+    let mut dense: Vec<Pt> = vec![pts[0]];
+    for w in pts.windows(2) {
+        let l = crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
+        let steps = ((l / 5.0).ceil() as usize).clamp(2, 256);
+        for s in 1..=steps {
+            let t = s as f64 / steps as f64;
+            dense.push([w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t]);
+        }
+    }
+    let mut wet: Vec<bool> = dense.iter().map(|p| in_any_pond(pond_rings, boxes, p[0], p[1])).collect();
+    for k in 0..dense.len().saturating_sub(1) {
+        let mx = (dense[k][0] + dense[k + 1][0]) * 0.5;
+        let my = (dense[k][1] + dense[k + 1][1]) * 0.5;
+        if in_any_pond(pond_rings, boxes, mx, my) {
+            wet[k] = true;
+            wet[k + 1] = true;
+        }
+    }
+    (dense, wet)
+}
+
+/// Pushes the street's dry stretches of 4 m or more: the first keeps the street's id, the rest take new ones.
+fn push_dry_pieces(out: &mut Vec<CityStreetSegment>, st: &CityStreetSegment, dense: &[Pt], wet: &[bool], next_id: &mut u32) {
+    let mut i = 0usize;
+    let mut first = true;
+    while i < dense.len() {
+        if wet[i] {
+            i += 1;
+            continue;
+        }
+        let s = i;
+        while i + 1 < dense.len() && !wet[i + 1] {
+            i += 1;
+        }
+        if i > s && polyline_length(&dense[s..=i]) >= 4.0 {
+            let id = if first {
+                first = false;
+                st.id
+            } else {
+                let nid = *next_id;
+                *next_id += 1;
+                nid
+            };
+            out.push(CityStreetSegment {
+                id,
+                coords: encode_meter_polyline(&dense[s..=i]),
+                ..st.clone()
+            });
+        }
+        i += 1;
+    }
+}
+
+/// Clips realized `CityStreetSegment` polylines cleanly outside any `ArtificialLake` / `Pond`
+/// polygon rings so zero city streets ever slash across an urban pleasure lake or reservoir.
+pub fn clip_encoded_streets_outside_ponds(streets: &mut Vec<CityStreetSegment>, pond_rings: &[Vec<Pt>]) {
+    if pond_rings.is_empty() {
+        return;
+    }
+    let boxes = pond_boxes(pond_rings);
 
     let mut next_id = streets.iter().map(|s| s.id).max().unwrap_or(0) + 1;
     let mut out: Vec<CityStreetSegment> = Vec::with_capacity(streets.len());
@@ -117,59 +181,12 @@ pub fn clip_encoded_streets_outside_ponds(streets: &mut Vec<CityStreetSegment>, 
             out.push(st);
             continue;
         }
-        let pts: Vec<Pt> = (0..n)
-            .map(|i| [dequantize_city_meters(st.coords[i * 2] as f64), dequantize_city_meters(st.coords[i * 2 + 1] as f64)])
-            .collect();
-        let mut dense: Vec<Pt> = vec![pts[0]];
-        for w in pts.windows(2) {
-            let l = crate::math::len2(w[1][0] - w[0][0], w[1][1] - w[0][1]);
-            let steps = ((l / 5.0).ceil() as usize).clamp(2, 256);
-            for s in 1..=steps {
-                let t = s as f64 / steps as f64;
-                dense.push([w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t]);
-            }
-        }
-        let mut wet: Vec<bool> = dense.iter().map(|p| in_any_pond(p[0], p[1])).collect();
-        for k in 0..dense.len().saturating_sub(1) {
-            let mx = (dense[k][0] + dense[k + 1][0]) * 0.5;
-            let my = (dense[k][1] + dense[k + 1][1]) * 0.5;
-            if in_any_pond(mx, my) {
-                wet[k] = true;
-                wet[k + 1] = true;
-            }
-        }
+        let (dense, wet) = pond_wet_samples(&st, n, pond_rings, &boxes);
         if wet.iter().all(|&w| !w) {
             out.push(st);
             continue;
         }
-        let mut i = 0usize;
-        let mut first = true;
-        while i < dense.len() {
-            if wet[i] {
-                i += 1;
-                continue;
-            }
-            let s = i;
-            while i + 1 < dense.len() && !wet[i + 1] {
-                i += 1;
-            }
-            if i > s && polyline_length(&dense[s..=i]) >= 4.0 {
-                let id = if first {
-                    first = false;
-                    st.id
-                } else {
-                    let nid = next_id;
-                    next_id += 1;
-                    nid
-                };
-                out.push(CityStreetSegment {
-                    id,
-                    coords: encode_meter_polyline(&dense[s..=i]),
-                    ..st.clone()
-                });
-            }
-            i += 1;
-        }
+        push_dry_pieces(&mut out, &st, &dense, &wet, &mut next_id);
     }
     *streets = out;
 }
