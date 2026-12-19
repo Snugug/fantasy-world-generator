@@ -8,7 +8,7 @@ use crate::core::{
     RailThroatEnds,
 };
 use crate::gen::city::geom_helpers::Pt;
-use crate::gen::city::station_layout::StationEnd;
+use crate::gen::city::station_layout::{StationEnd, StationLayout};
 use fmg_js::JsObject;
 use std::f64::consts::PI;
 
@@ -23,16 +23,46 @@ fn band(b: [f64; 2]) -> [u32; 2] {
     [b[0] as u32, b[1] as u32]
 }
 
+/// The station's services as the tiles read them: which end each route leaves by and the
+/// path each service takes through the station.
+fn rail_services(l: &StationLayout) -> CityTransitRailServices {
+    let mut route_ends: JsObject<RailThroatEnd> = JsObject::new();
+    for (k, v) in l.route_ends.iter() {
+        route_ends.insert(&k, throat_end(*v));
+    }
+    CityTransitRailServices {
+        throat_ends_m: RailThroatEnds { a: l.throat_ends_m.a, b: l.throat_ends_m.b },
+        route_ends: Some(route_ends),
+        paths: l
+            .service_paths
+            .iter()
+            .map(|p| CityRailServicePath {
+                service_id: p.service_id,
+                from: p.from.map(throat_end),
+                to: p.to.map(throat_end),
+                pts: p.pts.clone(),
+                end_weights: p.end_weights.clone(),
+                track_band: band(p.track_band),
+                end_bands: CityRailServiceEndBands {
+                    from: p.end_bands.from.map(band),
+                    to: p.end_bands.to.map(band),
+                },
+                freight: if l.freight_tracks.contains(&p.track) { Some(true) } else { None },
+            })
+            .collect(),
+    }
+}
+
 impl SiteBuild<'_> {
-    /// Part of `buildCitySiteContext`: `teleportHubMeters`, `teleportDeflectRadiusM`, `hasTeleportHub`, `transitHubs`.
-    pub(crate) fn city_site_context_transit_hubs(&mut self) -> CityTransitHubs {
+    /// The teleportation circle's hub and deflection radius, when the settlement has one.
+    fn place_teleport_hub(&mut self) -> (Option<Pt>, f64) {
         let settlement = self.settlement;
         let mut teleport_hub_meters: Option<Pt> = None;
         let mut teleport_deflect_radius_m = 0.0;
-        let has_teleport_hub = !self.teleport_bearings.is_empty()
+        let has_teleport_hub = !self.bearings.teleport.is_empty()
             || settlement.institutions.iter().any(|inst| inst.kind == InstitutionKind::TeleportationCircle);
         if has_teleport_hub {
-            let pref = avg_angle(&self.teleport_bearings, self.primary_axis_rad + PI * 0.72);
+            let pref = avg_angle(&self.bearings.teleport, self.primary_axis_rad + PI * 0.72);
             let hub = self.pick_distinct_dry_hub(
                 pref,
                 &[0.33, 0.50, 0.65, 0.28],
@@ -45,6 +75,12 @@ impl SiteBuild<'_> {
                 f64::min(9_200.0, f64::max(self.base_radius_m * 1.25, crate::math::len2(hub[0], hub[1]) * 2.45));
             self.used_hub_positions.push(hub);
         }
+        (teleport_hub_meters, teleport_deflect_radius_m)
+    }
+
+    /// Part of `buildCitySiteContext`: `teleportHubMeters`, `teleportDeflectRadiusM`, `hasTeleportHub`, `transitHubs`.
+    pub(crate) fn city_site_context_transit_hubs(&mut self) -> CityTransitHubs {
+        let (teleport_hub_meters, teleport_deflect_radius_m) = self.place_teleport_hub();
         let lay = self.station_layout.as_ref();
         CityTransitHubs {
             road_hand_off_radius_m: self.road_hand_off_radius_m,
@@ -58,33 +94,7 @@ impl SiteBuild<'_> {
                 b: l.throat_ends_m.b,
             }),
             rail_station_outline_m: Some(lay.map(station_outline)),
-            rail_services: Some(lay.map(|l| {
-                let mut route_ends: JsObject<RailThroatEnd> = JsObject::new();
-                for (k, v) in l.route_ends.iter() {
-                    route_ends.insert(&k, throat_end(*v));
-                }
-                CityTransitRailServices {
-                    throat_ends_m: RailThroatEnds { a: l.throat_ends_m.a, b: l.throat_ends_m.b },
-                    route_ends: Some(route_ends),
-                    paths: l
-                        .service_paths
-                        .iter()
-                        .map(|p| CityRailServicePath {
-                            service_id: p.service_id,
-                            from: p.from.map(throat_end),
-                            to: p.to.map(throat_end),
-                            pts: p.pts.clone(),
-                            end_weights: p.end_weights.clone(),
-                            track_band: band(p.track_band),
-                            end_bands: CityRailServiceEndBands {
-                                from: p.end_bands.from.map(band),
-                                to: p.end_bands.to.map(band),
-                            },
-                            freight: if l.freight_tracks.contains(&p.track) { Some(true) } else { None },
-                        })
-                        .collect(),
-                }
-            })),
+            rail_services: Some(lay.map(rail_services)),
             rail_approaches: self.rail_approaches.clone().map(Some),
             harbor_hub_meters: self.harbor_hub_meters,
             harbor_deflect_radius_m: self.harbor_deflect_radius_m,

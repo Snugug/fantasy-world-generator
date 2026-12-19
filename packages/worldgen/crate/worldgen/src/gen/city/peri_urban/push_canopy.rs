@@ -26,18 +26,9 @@ enum OrchardPrefer {
 }
 
 impl PeriUrbanBelt<'_, '_> {
-    /// Part of `buildPeriUrbanBelt`: `outerGuardCount`, `maxExtent`, `voronoiCells`, `groundAreas`, `waterLines`,
-    /// `enclosures` and what goes with them.
-    pub fn push_canopy_part(&mut self) {
-        let ctx = self.ctx;
-        let center = self.center;
-        let settlement = self.settlement;
-        let style = self.style;
-        let biome = self.biome;
-        let cell_spacing = self.cell_spacing;
-        let base_depth = self.base_depth;
-        let mean_urban_r = self.mean_urban_r;
-        let inner_guard_count = self.inner_guard_count;
+    /// Inner guard ring (inside the urban core) so inner field cells meet the town organically
+    fn seed_inner_guard_ring(&mut self) {
+        let (center, cell_spacing, inner_guard_count) = (self.center, self.cell_spacing, self.inner_guard_count);
         let mut i = 0.0;
         while i < inner_guard_count {
             let a = (i / inner_guard_count) * PI * 2.0;
@@ -52,7 +43,12 @@ impl PeriUrbanBelt<'_, '_> {
             });
             i += 1.0;
         }
-        // Farmland parcel rings filling the apron continuously
+    }
+
+    /// Farmland parcel rings filling the apron continuously
+    fn seed_farmland_rings(&mut self) {
+        let (ctx, center) = (self.ctx, self.center);
+        let (cell_spacing, base_depth, mean_urban_r) = (self.cell_spacing, self.apron.base_depth, self.mean_urban_r);
         let ring_count = self.ring_count;
         let mut ring = 0.0;
         while ring < ring_count {
@@ -83,7 +79,12 @@ impl PeriUrbanBelt<'_, '_> {
             }
             ring += 1.0;
         }
-        // Outer guard ring beyond the undulating outer apron so exterior field boundaries stay organic
+    }
+
+    /// Outer guard ring beyond the undulating outer apron so exterior field boundaries stay organic
+    fn seed_outer_guard_ring(&mut self) {
+        let center = self.center;
+        let (cell_spacing, base_depth, mean_urban_r) = (self.cell_spacing, self.apron.base_depth, self.mean_urban_r);
         let outer_guard_count = f64::max(
             20.0,
             f64::min(48.0, ((2.0 * PI * (mean_urban_r + base_depth)) / (cell_spacing * 0.9)).round()),
@@ -100,19 +101,12 @@ impl PeriUrbanBelt<'_, '_> {
             });
             i += 1.0;
         }
-        let max_extent = f64::min(7600.0, mean_urban_r + base_depth * 1.65 + cell_spacing * 1.5);
-        self.voronoi_cells = build_organic_voronoi_cells(
-            &self.seeds,
-            [center[0] - max_extent, center[1] - max_extent, center[0] + max_extent, center[1] + max_extent],
-        );
-        self.fence_mat = fence_material_for_style(style);
-        self.ward_id = settlement.wards.last().map_or_else(|| "ward-periurban".to_string(), |w| w.id.clone());
-        let sid = settlement.id;
-        self.g_id = 80_000 + sid * 400;
-        self.wl_id = 90_000 + sid * 80;
-        self.enc_id = 95_000 + sid * 240;
-        self.b_id = 85_000 + sid * 160;
-        let flux = self.flux;
+    }
+
+    /// Whether the land carries only pasture, and whether orchards grow here.
+    fn classify_land_use(&mut self) {
+        let (ctx, style, biome) = (self.ctx, self.style, self.biome);
+        let flux = self.climate.flux;
         self.is_arid_no_river = biome == Biome::Desert && flux < 4.0 && ctx.local_river_runs.is_empty();
         self.is_pastoral_only = biome == Biome::Tundra
             || biome == Biome::Alpine
@@ -125,19 +119,28 @@ impl PeriUrbanBelt<'_, '_> {
                 || biome == Biome::TropicalSeasonalForest
                 || biome == Biome::TropicalRainforest
                 || (biome == Biome::Desert && flux >= 4.0));
+    }
+
+    /// Orchard anchor sectors and planting axes.
+    fn orient_orchards(&mut self) {
+        let ctx = self.ctx;
         // Coherent angular anchor sectors for connected-component orchard/vineyard plots
-        self.orchard_sector_a = self.rng.range(-PI, PI);
-        self.orchard_sector_b =
-            ((self.orchard_sector_a + PI * 0.92 + self.rng.range(-0.35, 0.35) + PI * 3.0) % (PI * 2.0)) - PI;
+        self.orchards.sector_a = self.rng.range(-PI, PI);
+        self.orchards.sector_b =
+            ((self.orchards.sector_a + PI * 0.92 + self.rng.range(-0.35, 0.35) + PI * 3.0) % (PI * 2.0)) - PI;
         // Single consistent solar/contour trellis axis across the whole settlement
-        self.vineyard_axis_rad = if self.regime == AgrarianRegime::HillsideTerrace {
+        self.orchards.vineyard_axis_rad = if self.regime == AgrarianRegime::HillsideTerrace {
             ctx.contour_angle_rad
         } else {
             PI * 0.5 + self.rng.range(-0.12, 0.12)
         };
-        self.orchard_axis_a = self.vineyard_axis_rad + self.rng.range(-0.18, 0.18);
-        self.orchard_axis_b = self.vineyard_axis_rad + self.rng.range(-0.18, 0.18);
-        // Read settlement economy early
+        self.orchards.axis_a = self.orchards.vineyard_axis_rad + self.rng.range(-0.18, 0.18);
+        self.orchards.axis_b = self.orchards.vineyard_axis_rad + self.rng.range(-0.18, 0.18);
+    }
+
+    /// Read settlement economy early: the livestock leanings, and the crop each orchard cluster prefers.
+    fn read_crop_preferences(&mut self) -> (Option<OrchardPrefer>, Option<OrchardPrefer>) {
+        let settlement = self.settlement;
         let surplus = &settlement.economy.surplus_deficit;
         let prod = &settlement.economy.production;
         let s = |k: &str| surplus.get(k).copied().unwrap_or(0.0);
@@ -176,6 +179,11 @@ impl PeriUrbanBelt<'_, '_> {
         } else {
             None
         };
+        (cluster_a_pref, cluster_b_pref)
+    }
+
+    /// One consistent crop per contiguous orchard/vineyard cluster, different between the two.
+    fn pick_cluster_produce(&mut self, cluster_a_pref: Option<OrchardPrefer>, cluster_b_pref: Option<OrchardPrefer>) {
         let roll_a = self.rng.next();
         let cluster_a_prod = self.pick_orchard_cluster_produce(cluster_a_pref, roll_a);
         let roll_b = (self.rng.next() + 0.45) % 1.0;
@@ -184,8 +192,34 @@ impl PeriUrbanBelt<'_, '_> {
             let roll = (self.rng.next() + 0.68) % 1.0;
             cluster_b_prod = self.produce(CityGroundKind::Orchard, roll, true, false, false);
         }
-        self.cluster_a_prod = Some(cluster_a_prod);
-        self.cluster_b_prod = Some(cluster_b_prod);
+        self.orchards.cluster_a_prod = Some(cluster_a_prod);
+        self.orchards.cluster_b_prod = Some(cluster_b_prod);
+    }
+
+    /// Part of `buildPeriUrbanBelt`: `outerGuardCount`, `maxExtent`, `voronoiCells`, `groundAreas`, `waterLines`,
+    /// `enclosures` and what goes with them.
+    pub fn seed_parcels_and_plan_crops(&mut self) {
+        let (center, settlement, style) = (self.center, self.settlement, self.style);
+        let (cell_spacing, base_depth, mean_urban_r) = (self.cell_spacing, self.apron.base_depth, self.mean_urban_r);
+        self.seed_inner_guard_ring();
+        self.seed_farmland_rings();
+        self.seed_outer_guard_ring();
+        let max_extent = f64::min(7600.0, mean_urban_r + base_depth * 1.65 + cell_spacing * 1.5);
+        self.voronoi_cells = build_organic_voronoi_cells(
+            &self.seeds,
+            [center[0] - max_extent, center[1] - max_extent, center[0] + max_extent, center[1] + max_extent],
+        );
+        self.fence_mat = fence_material_for_style(style);
+        self.ward_id = settlement.wards.last().map_or_else(|| "ward-periurban".to_string(), |w| w.id.clone());
+        let sid = settlement.id;
+        self.g_id = 80_000 + sid * 400;
+        self.wl_id = 90_000 + sid * 80;
+        self.enc_id = 95_000 + sid * 240;
+        self.b_id = 85_000 + sid * 160;
+        self.classify_land_use();
+        self.orient_orchards();
+        let (cluster_a_pref, cluster_b_pref) = self.read_crop_preferences();
+        self.pick_cluster_produce(cluster_a_pref, cluster_b_pref);
     }
 
     fn pick_orchard_cluster_produce(&self, prefer: Option<OrchardPrefer>, fallback_roll: f64) -> ParcelProduceInfo {
@@ -222,12 +256,12 @@ impl PeriUrbanBelt<'_, '_> {
             near_river: Some(near_river),
             is_draft_paddock: Some(is_draft_paddock),
         };
-        resolve_parcel_produce(kind, self.regime, self.style, self.biome, self.temp_c, self.precip, roll, Some(&pctx))
+        resolve_parcel_produce(kind, self.regime, self.style, self.biome, self.climate.temp_c, self.climate.precip, roll, Some(&pctx))
     }
 
     /// `resolveParcelProduce(kind, regime, style, biome, tempC, precip, roll)` (no produce context).
     pub fn produce_no_ctx(&self, kind: CityGroundKind, roll: f64) -> ParcelProduceInfo {
-        resolve_parcel_produce(kind, self.regime, self.style, self.biome, self.temp_c, self.precip, roll, None)
+        resolve_parcel_produce(kind, self.regime, self.style, self.biome, self.climate.temp_c, self.climate.precip, roll, None)
     }
 
     pub fn pick_pasture_roll(&self, raw_roll: f64) -> f64 {

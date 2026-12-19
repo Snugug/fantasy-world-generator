@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context/road-conflict-at-2.ts.
+//! Siting the station clear of roads and water (ported from road-conflict-at-2.ts).
 
 use super::build_city_site_context_args::SiteBuild;
 use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
@@ -51,14 +51,14 @@ impl RoadConflictAtState<'_, '_> {
     /// The station sited clear of roads and water from its first layout. If some line into it has
     /// no way round on to it there, the nearest site where every line has, if any.
     pub(crate) fn site_station(&mut self, first: StationLayout) -> StationLayout {
-        let found = self.city_site_context_road_conflict_at_road_conflict_at(&first);
-        let lay = self.city_site_context_road_conflict_at_part3(first.clone(), found);
+        let found = self.search_clear_station_site(&first);
+        let lay = self.layout_for_found_site(first.clone(), found);
         if self.approaches_reachable(&lay) {
             return lay;
         }
         self.need_reachable_approaches = true;
-        match self.city_site_context_road_conflict_at_road_conflict_at(&first) {
-            Some(found) => self.city_site_context_road_conflict_at_part3(first, Some(found)),
+        match self.search_clear_station_site(&first) {
+            Some(found) => self.layout_for_found_site(first, Some(found)),
             None => lay,
         }
     }
@@ -94,7 +94,7 @@ impl RoadConflictAtState<'_, '_> {
     }
 
     /// Part of `citySiteContextRoadConflictAt`: `firstPlain`, `firstExchange`, `firstCore`, `outline`, `lastWet`, `sampleBoxes` and what goes with them.
-    pub(crate) fn city_site_context_road_conflict_at_road_conflict_at(&mut self, first: &StationLayout) -> Option<FoundSite> {
+    pub(crate) fn search_clear_station_site(&mut self, first: &StationLayout) -> Option<FoundSite> {
         let b = self.b;
         let center = b.q.center;
         // The station proper as the first site lays it, less its exchange sidings and engine turntable,

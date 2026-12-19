@@ -23,6 +23,32 @@ pub(crate) struct BestShore {
     pub is_ocean: bool,
 }
 
+/// The bearings routes leave the settlement on, by what travels them.
+#[derive(Default)]
+pub(crate) struct RouteBearings {
+    pub land: Vec<f64>,
+    pub rail: Vec<f64>,
+    pub water: Vec<f64>,
+    pub airship: Vec<f64>,
+    pub teleport: Vec<f64>,
+}
+
+/// How the rail lines meet at the settlement: the angularly distinct branches, how many there
+/// are, how many passenger services call, and the station topology that follows.
+pub(crate) struct RailTopology {
+    pub distinct_branches: Vec<f64>,
+    pub branch_count: f64,
+    pub service_count: f64,
+    pub station_mode: RailStationMode,
+}
+
+impl RailTopology {
+    /// The topology before the routes are read: no branches, no services, no station.
+    pub(crate) fn unclassified() -> Self {
+        RailTopology { distinct_branches: Vec::new(), branch_count: 0.0, service_count: 0.0, station_mode: RailStationMode::None }
+    }
+}
+
 pub(crate) struct SiteBuild<'a> {
     pub state: &'a WorldState,
     pub settlement: &'a Settlement,
@@ -57,19 +83,12 @@ pub(crate) struct SiteBuild<'a> {
     pub harbor_waterfront: Option<HarborWaterfront>,
     pub incoming_roads: Vec<LocalRoadCorridor>,
     pub rail_corridors: Vec<LocalRailCorridor>,
-    pub land_bearings: Vec<f64>,
-    pub rail_bearings: Vec<f64>,
-    pub water_bearings: Vec<f64>,
-    pub airship_bearings: Vec<f64>,
-    pub teleport_bearings: Vec<f64>,
+    pub bearings: RouteBearings,
     pub probe_dist: f64,
     pub has_rail_endpoint: bool,
 
     // citySiteContextWaterBearingRad
-    pub distinct_rail_branches: Vec<f64>,
-    pub rail_branch_count: f64,
-    pub rail_service_count: f64,
-    pub rail_station_mode: RailStationMode,
+    pub rail_topology: RailTopology,
     pub shoreline_points: Vec<Pt>,
     pub water_bearing_rad: Option<f64>,
     pub dry_envelope: Vec<Pt>,

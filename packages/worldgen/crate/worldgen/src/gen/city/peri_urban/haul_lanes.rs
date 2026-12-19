@@ -22,6 +22,9 @@ pub fn min_dist_to_segs(x: f64, y: f64, segs: &[[f64; 4]]) -> f64 {
     }
 }
 
+/// A candidate haul lane: its length, where it leaves the ring, and where it joins a road.
+type HaulLink = (f64, Pt, Pt);
+
 fn nearest_point_on_seg(px: f64, py: f64, s: &[f64; 4]) -> (Pt, f64) {
     let dx = s[2] - s[0];
     let dy = s[3] - s[1];
@@ -101,9 +104,8 @@ impl PeriUrbanBelt<'_, '_> {
         true
     }
 
-    /// Emits dry unpaved haul cart tracks (`CityPeriUrbanBelt.streets`) connecting EVERY realized
-    /// peri-urban `QuarryPit`, `IndustrialYard`, and `SaltPan` ground area to the road network.
-    pub fn emit_peri_urban_haul_lanes(&mut self) {
+    /// The rings of every extractive ground area, each with its priority (quarry pits, salt pans, yards).
+    fn haul_target_rings(&self) -> Vec<(u8, Vec<Pt>)> {
         let mut target_rings: Vec<(u8, Vec<Pt>)> = Vec::new();
         for ga in &self.ground_areas {
             let prio = match ga.kind {
@@ -121,12 +123,11 @@ impl PeriUrbanBelt<'_, '_> {
                 .collect();
             target_rings.push((prio, pts));
         }
-        if target_rings.is_empty() {
-            return;
-        }
-        // Connect QuarryPits first so every pit rim gets a guaranteed dry haul track to the road network.
-        target_rings.sort_by_key(|(prio, _)| *prio);
+        target_rings
+    }
 
+    /// Every road, street and gate segment a haul lane may join.
+    fn haul_candidate_segs(&self) -> Vec<[f64; 4]> {
         let mut candidate_segs: Vec<[f64; 4]> = self.road_segs.clone();
         for st in &self.streets.raw_lines {
             if matches!(
@@ -141,41 +142,135 @@ impl PeriUrbanBelt<'_, '_> {
         for g in &self.ctx.road_gate_entries {
             candidate_segs.push([g.pos[0] - 2.0, g.pos[1], g.pos[0] + 2.0, g.pos[1]]);
         }
+        candidate_segs
+    }
+
+    /// The shortest dry straight link from `ring` to a candidate segment (length 0 when the ring already
+    /// touches one), and the nearest links that would need a detour.
+    fn nearest_haul_links(&self, ring: &[Pt], candidate_segs: &[[f64; 4]]) -> (Option<HaulLink>, Vec<HaulLink>) {
+        let mut best_direct: Option<HaulLink> = None;
+        let mut fallback_cands: Vec<HaulLink> = Vec::new();
+        for &v in ring {
+            for s in candidate_segs {
+                let (rp, d) = nearest_point_on_seg(v[0], v[1], s);
+                if d < 20.0 {
+                    best_direct = Some((0.0, v, rp));
+                    break;
+                }
+                if d > 2600.0 {
+                    continue;
+                }
+                if !self.is_pt_peri_dry(rp[0], rp[1], 0.0) {
+                    continue;
+                }
+                if best_direct.is_none_or(|(bd, _, _)| d < bd) && self.segment_is_dry_haul(v, rp) {
+                    best_direct = Some((d, v, rp));
+                } else if fallback_cands.len() < 48 || fallback_cands.last().is_some_and(|(ld, _, _)| d < *ld) {
+                    fallback_cands.push((d, v, rp));
+                    if fallback_cands.len() > 64 {
+                        fallback_cands.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        fallback_cands.truncate(24);
+                    }
+                }
+            }
+            if best_direct.is_some_and(|(d, _, _)| d == 0.0) {
+                break;
+            }
+        }
+        (best_direct, fallback_cands)
+    }
+
+    /// A dry lane with one elbow set off to either side of a straight link.
+    fn one_elbow_detour(&self, distinct: &[HaulLink]) -> Option<Vec<Pt>> {
+        for &(_, start_pt, end_pt) in distinct {
+            let dx = end_pt[0] - start_pt[0];
+            let dy = end_pt[1] - start_pt[1];
+            let l = crate::math::len2(dx, dy).max(1.0);
+            let (nx, ny) = (-dy / l, dx / l);
+            for &off in &[35.0, 80.0, 145.0, 230.0, 340.0, 480.0] {
+                for sgn in [1.0, -1.0] {
+                    let wp = [
+                        (start_pt[0] + end_pt[0]) * 0.5 + nx * off * sgn,
+                        (start_pt[1] + end_pt[1]) * 0.5 + ny * off * sgn,
+                    ];
+                    if self.is_pt_peri_dry(wp[0], wp[1], 1.0)
+                        && self.segment_is_dry_haul(start_pt, wp)
+                        && self.segment_is_dry_haul(wp, end_pt)
+                    {
+                        return Some(vec![start_pt, wp, end_pt]);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// 2-elbow dry arc detour around urban edge / stream head if 1-elbow failed.
+    fn two_elbow_arc_detour(&self, distinct: &[HaulLink]) -> Option<Vec<Pt>> {
+        for &(_, start_pt, end_pt) in distinct.iter().take(6) {
+            let [cx, cy] = self.center;
+            let a0 = f64::atan2(start_pt[1] - cy, start_pt[0] - cx);
+            let a1 = f64::atan2(end_pt[1] - cy, end_pt[0] - cx);
+            let mut da = a1 - a0;
+            while da > std::f64::consts::PI {
+                da -= std::f64::consts::TAU;
+            }
+            while da < -std::f64::consts::PI {
+                da += std::f64::consts::TAU;
+            }
+            let r0 = crate::math::len2(start_pt[0] - cx, start_pt[1] - cy);
+            let r1 = crate::math::len2(end_pt[0] - cx, end_pt[1] - cy);
+            for &r_mult in &[1.0, 1.18, 0.85] {
+                let r_mid = ((r0 + r1) * 0.5 * r_mult).max(self.mean_urban_r + 24.0);
+                let wp1 = [cx + f64::cos(a0 + da * 0.33) * r_mid, cy + f64::sin(a0 + da * 0.33) * r_mid];
+                let wp2 = [cx + f64::cos(a0 + da * 0.67) * r_mid, cy + f64::sin(a0 + da * 0.67) * r_mid];
+                if self.is_pt_peri_dry(wp1[0], wp1[1], 1.0)
+                    && self.is_pt_peri_dry(wp2[0], wp2[1], 1.0)
+                    && self.segment_is_dry_haul(start_pt, wp1)
+                    && self.segment_is_dry_haul(wp1, wp2)
+                    && self.segment_is_dry_haul(wp2, end_pt)
+                {
+                    return Some(vec![start_pt, wp1, wp2, end_pt]);
+                }
+            }
+        }
+        None
+    }
+
+    /// A dry detour to one of the nearest distinct road points, for a ring with no dry straight link.
+    fn dry_haul_detour(&self, mut fallback_cands: Vec<HaulLink>) -> Option<Vec<Pt>> {
+        fallback_cands.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Deduplicate target endpoints so we test roads in different sectors/banks, not 20 points on the same blocked bank.
+        let mut distinct: Vec<HaulLink> = Vec::new();
+        for cand in fallback_cands {
+            if !distinct.iter().any(|(_, _, ep)| crate::math::len2(ep[0] - cand.2[0], ep[1] - cand.2[1]) < 45.0) {
+                distinct.push(cand);
+                if distinct.len() >= 12 {
+                    break;
+                }
+            }
+        }
+        self.one_elbow_detour(&distinct).or_else(|| self.two_elbow_arc_detour(&distinct))
+    }
+
+    /// Emits dry unpaved haul cart tracks (`CityPeriUrbanBelt.streets`) connecting EVERY realized
+    /// peri-urban `QuarryPit`, `IndustrialYard`, and `SaltPan` ground area to the road network.
+    pub fn emit_peri_urban_haul_lanes(&mut self) {
+        let mut target_rings = self.haul_target_rings();
+        if target_rings.is_empty() {
+            return;
+        }
+        // Connect QuarryPits first so every pit rim gets a guaranteed dry haul track to the road network.
+        target_rings.sort_by_key(|(prio, _)| *prio);
+
+        let mut candidate_segs = self.haul_candidate_segs();
         if candidate_segs.is_empty() {
             return;
         }
 
         let mut next_id = 95_000 + self.settlement.id * 64;
         for (_prio, ring) in target_rings {
-            let mut best_direct: Option<(f64, Pt, Pt)> = None;
-            let mut fallback_cands: Vec<(f64, Pt, Pt)> = Vec::new();
-            for &v in &ring {
-                for s in &candidate_segs {
-                    let (rp, d) = nearest_point_on_seg(v[0], v[1], s);
-                    if d < 20.0 {
-                        best_direct = Some((0.0, v, rp));
-                        break;
-                    }
-                    if d > 2600.0 {
-                        continue;
-                    }
-                    if !self.is_pt_peri_dry(rp[0], rp[1], 0.0) {
-                        continue;
-                    }
-                    if best_direct.is_none_or(|(bd, _, _)| d < bd) && self.segment_is_dry_haul(v, rp) {
-                        best_direct = Some((d, v, rp));
-                    } else if fallback_cands.len() < 48 || fallback_cands.last().is_some_and(|(ld, _, _)| d < *ld) {
-                        fallback_cands.push((d, v, rp));
-                        if fallback_cands.len() > 64 {
-                            fallback_cands.sort_by(|a, b| a.0.total_cmp(&b.0));
-                            fallback_cands.truncate(24);
-                        }
-                    }
-                }
-                if best_direct.is_some_and(|(d, _, _)| d == 0.0) {
-                    break;
-                }
-            }
+            let (best_direct, fallback_cands) = self.nearest_haul_links(&ring, &candidate_segs);
             if best_direct.is_some_and(|(d, _, _)| d == 0.0) {
                 continue;
             }
@@ -183,71 +278,7 @@ impl PeriUrbanBelt<'_, '_> {
                 let mid = [(start_pt[0] + end_pt[0]) * 0.5, (start_pt[1] + end_pt[1]) * 0.5];
                 Some(vec![start_pt, mid, end_pt])
             } else {
-                fallback_cands.sort_by(|a, b| a.0.total_cmp(&b.0));
-                // Deduplicate target endpoints so we test roads in different sectors/banks, not 20 points on the same blocked bank.
-                let mut distinct: Vec<(f64, Pt, Pt)> = Vec::new();
-                for cand in fallback_cands {
-                    if !distinct.iter().any(|(_, _, ep)| crate::math::len2(ep[0] - cand.2[0], ep[1] - cand.2[1]) < 45.0) {
-                        distinct.push(cand);
-                        if distinct.len() >= 12 {
-                            break;
-                        }
-                    }
-                }
-                let mut found: Option<Vec<Pt>> = None;
-                'search: for &(_, start_pt, end_pt) in &distinct {
-                    let dx = end_pt[0] - start_pt[0];
-                    let dy = end_pt[1] - start_pt[1];
-                    let l = crate::math::len2(dx, dy).max(1.0);
-                    let (nx, ny) = (-dy / l, dx / l);
-                    for &off in &[35.0, 80.0, 145.0, 230.0, 340.0, 480.0] {
-                        for sgn in [1.0, -1.0] {
-                            let wp = [
-                                (start_pt[0] + end_pt[0]) * 0.5 + nx * off * sgn,
-                                (start_pt[1] + end_pt[1]) * 0.5 + ny * off * sgn,
-                            ];
-                            if self.is_pt_peri_dry(wp[0], wp[1], 1.0)
-                                && self.segment_is_dry_haul(start_pt, wp)
-                                && self.segment_is_dry_haul(wp, end_pt)
-                            {
-                                found = Some(vec![start_pt, wp, end_pt]);
-                                break 'search;
-                            }
-                        }
-                    }
-                }
-                // 2-elbow dry arc detour around urban edge / stream head if 1-elbow failed.
-                if found.is_none() {
-                    'arc: for &(_, start_pt, end_pt) in distinct.iter().take(6) {
-                        let [cx, cy] = self.center;
-                        let a0 = f64::atan2(start_pt[1] - cy, start_pt[0] - cx);
-                        let a1 = f64::atan2(end_pt[1] - cy, end_pt[0] - cx);
-                        let mut da = a1 - a0;
-                        while da > std::f64::consts::PI {
-                            da -= std::f64::consts::TAU;
-                        }
-                        while da < -std::f64::consts::PI {
-                            da += std::f64::consts::TAU;
-                        }
-                        let r0 = crate::math::len2(start_pt[0] - cx, start_pt[1] - cy);
-                        let r1 = crate::math::len2(end_pt[0] - cx, end_pt[1] - cy);
-                        for &r_mult in &[1.0, 1.18, 0.85] {
-                            let r_mid = ((r0 + r1) * 0.5 * r_mult).max(self.mean_urban_r + 24.0);
-                            let wp1 = [cx + f64::cos(a0 + da * 0.33) * r_mid, cy + f64::sin(a0 + da * 0.33) * r_mid];
-                            let wp2 = [cx + f64::cos(a0 + da * 0.67) * r_mid, cy + f64::sin(a0 + da * 0.67) * r_mid];
-                            if self.is_pt_peri_dry(wp1[0], wp1[1], 1.0)
-                                && self.is_pt_peri_dry(wp2[0], wp2[1], 1.0)
-                                && self.segment_is_dry_haul(start_pt, wp1)
-                                && self.segment_is_dry_haul(wp1, wp2)
-                                && self.segment_is_dry_haul(wp2, end_pt)
-                            {
-                                found = Some(vec![start_pt, wp1, wp2, end_pt]);
-                                break 'arc;
-                            }
-                        }
-                    }
-                }
-                found
+                self.dry_haul_detour(fallback_cands)
             };
 
             if let Some(pts) = emitted_pts {

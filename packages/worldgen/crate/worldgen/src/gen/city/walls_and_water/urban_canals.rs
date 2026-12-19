@@ -85,6 +85,73 @@ fn nearest_river_bank_anchor(ctx: &CitySiteContext, cx: f64, cy: f64, max_r: f64
     best.map(|(_, bank, inward)| (bank, inward))
 }
 
+/// Anchor on the nearest real waterfront (harbor shore or nearest urban river bank): the
+/// anchor point and the direction inland from it.
+fn canal_waterfront_anchor(ctx: &CitySiteContext, cx: f64, cy: f64, base_r: f64) -> Option<(Pt, Pt)> {
+    if let Some(ref hw) = ctx.harbor_waterfront {
+        let wn = hw.water_normal;
+        Some((hw.anchor_point, [-wn[0], -wn[1]]))
+    } else {
+        nearest_river_bank_anchor(ctx, cx, cy, base_r * 0.95)
+    }
+}
+
+/// Whether a dock basin at `p_basin` is a clean dry site clear of plaza, roads, and rail, with
+/// a dry way to it from `anchor`.
+fn basin_site_clear(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, ctx: &CitySiteContext, anchor: Pt, p_basin: Pt, min_center_clear: f64) -> bool {
+    let (cx, cy) = (part.cx, part.cy);
+    // Keep strictly outside the inner ring & central civic plaza.
+    if crate::math::len2(p_basin[0] - cx, p_basin[1] - cy) < min_center_clear {
+        return false;
+    }
+    if !ctx.is_dry(p_basin[0], p_basin[1], 24.0) || !ctx.is_inside_envelope(p_basin[0], p_basin[1]) {
+        return false;
+    }
+    if part.is_near_road_or_rail_corridor(p_basin[0], p_basin[1], 26.0) {
+        return false;
+    }
+    // Verify interior canal path stays on dry land outside ocean/lakes.
+    let mut path_ok = true;
+    for s in 1..6 {
+        let t = s as f64 / 6.0;
+        let px = anchor[0] + (p_basin[0] - anchor[0]) * t;
+        let py = anchor[1] + (p_basin[1] - anchor[1]) * t;
+        if ctx.is_in_ocean_or_lake(px, py)
+            || !ctx.is_on_allowed_bank(px, py)
+            || part.is_near_road_or_rail_corridor(px, py, 12.0)
+        {
+            path_ok = false;
+            break;
+        }
+    }
+    path_ok && !part.is_near_road_or_rail_corridor(p_basin[0], p_basin[1], 32.0)
+}
+
+/// Subtle mid-vertex bend so the canal reads as an engineered urban cut, terminating in a
+/// stone-quayed inland dock basin (`CityWaterArea`) so BOTH endpoints touch real water!
+fn emit_canal_to_basin(part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, anchor: Pt, p_basin: Pt, ang: f64) {
+    let ux = f64::cos(ang);
+    let uy = f64::sin(ang);
+    let mid: Pt = [
+        (anchor[0] + p_basin[0]) * 0.5 - uy * 6.0,
+        (anchor[1] + p_basin[1]) * 0.5 + ux * 6.0,
+    ];
+    let canal_pts = [anchor, mid, p_basin];
+    let quay_ring = rect_poly(54.0, 36.0, ang, p_basin[0], p_basin[1]);
+    let basin_ring = rect_poly(42.0, 24.0, ang, p_basin[0], p_basin[1]);
+    part.push_water_area(CityWaterKind::Quay, &quay_ring, 10, Some(&basin_ring));
+    part.push_water_area(CityWaterKind::Canal, &basin_ring, 10, None);
+    part.water_lines.push(CityWaterLine {
+        id: part.water_line_id,
+        kind: CityWaterKind::Canal,
+        coords: encode_meter_polyline(&canal_pts),
+        width_meters: 10.0,
+        min_zoom: 11,
+    });
+    part.water_line_id += 1;
+    register_canal_clearance_strip(part, &canal_pts, 10.0);
+}
+
 /// Emits a connected hydraulic urban canal terminating in a real engineered inland dock basin
 /// (`CityWaterKind::Canal` polygon + flanking `Quay` apron) on dry road-clear ground, eliminating
 /// all 2-point dead-end canal stubs.
@@ -103,14 +170,7 @@ pub(crate) fn emit_connected_urban_canals(
     let base_r = part.base_radius_m;
 
     // Anchor on the nearest real waterfront (harbor shore or nearest urban river bank).
-    let (anchor, base_inward) = if let Some(ref hw) = ctx.harbor_waterfront {
-        let wn = hw.water_normal;
-        (hw.anchor_point, [-wn[0], -wn[1]])
-    } else if let Some((bank, inward)) = nearest_river_bank_anchor(ctx, cx, cy, base_r * 0.95) {
-        (bank, inward)
-    } else {
-        return;
-    };
+    let Some((anchor, base_inward)) = canal_waterfront_anchor(ctx, cx, cy, base_r) else { return };
 
     let canal_len = f64::min(210.0, f64::max(95.0, base_r * 0.30));
     let inner_ring_r = f64::max(60.0, f64::min(base_r * 0.23, 260.0));
@@ -123,54 +183,10 @@ pub(crate) fn emit_connected_urban_canals(
         let ux = f64::cos(ang);
         let uy = f64::sin(ang);
         let p_basin: Pt = [anchor[0] + ux * canal_len, anchor[1] + uy * canal_len];
-        // Keep strictly outside the inner ring & central civic plaza.
-        if crate::math::len2(p_basin[0] - cx, p_basin[1] - cy) < min_center_clear {
+        if !basin_site_clear(part, ctx, anchor, p_basin, min_center_clear) {
             continue;
         }
-        if !ctx.is_dry(p_basin[0], p_basin[1], 24.0) || !ctx.is_inside_envelope(p_basin[0], p_basin[1]) {
-            continue;
-        }
-        if part.is_near_road_or_rail_corridor(p_basin[0], p_basin[1], 26.0) {
-            continue;
-        }
-        // Verify interior canal path stays on dry land outside ocean/lakes.
-        let mut path_ok = true;
-        for s in 1..6 {
-            let t = s as f64 / 6.0;
-            let px = anchor[0] + (p_basin[0] - anchor[0]) * t;
-            let py = anchor[1] + (p_basin[1] - anchor[1]) * t;
-            if ctx.is_in_ocean_or_lake(px, py)
-                || !ctx.is_on_allowed_bank(px, py)
-                || part.is_near_road_or_rail_corridor(px, py, 12.0)
-            {
-                path_ok = false;
-                break;
-            }
-        }
-        if !path_ok || part.is_near_road_or_rail_corridor(p_basin[0], p_basin[1], 32.0) {
-            continue;
-        }
-
-        // Subtle mid-vertex bend so the canal reads as an engineered urban cut, terminating in a
-        // stone-quayed inland dock basin (`CityWaterArea`) so BOTH endpoints touch real water!
-        let mid: Pt = [
-            (anchor[0] + p_basin[0]) * 0.5 - uy * 6.0,
-            (anchor[1] + p_basin[1]) * 0.5 + ux * 6.0,
-        ];
-        let canal_pts = [anchor, mid, p_basin];
-        let quay_ring = rect_poly(54.0, 36.0, ang, p_basin[0], p_basin[1]);
-        let basin_ring = rect_poly(42.0, 24.0, ang, p_basin[0], p_basin[1]);
-        part.push_water_area(CityWaterKind::Quay, &quay_ring, 10, Some(&basin_ring));
-        part.push_water_area(CityWaterKind::Canal, &basin_ring, 10, None);
-        part.water_lines.push(CityWaterLine {
-            id: part.water_line_id,
-            kind: CityWaterKind::Canal,
-            coords: encode_meter_polyline(&canal_pts),
-            width_meters: 10.0,
-            min_zoom: 11,
-        });
-        part.water_line_id += 1;
-        register_canal_clearance_strip(part, &canal_pts, 10.0);
+        emit_canal_to_basin(part, anchor, p_basin, ang);
         return;
     }
 }

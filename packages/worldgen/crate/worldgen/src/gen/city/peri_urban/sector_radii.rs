@@ -47,17 +47,11 @@ pub(crate) fn scan_ring_into(center: Pt, buf: &[i16], target: &mut [f64; SECTORS
 }
 
 impl PeriUrbanBelt<'_, '_> {
-    /// Measures realized urban footprint + dry coastal/bank reach per angular sector, populating
-    /// `smooth_inner_r`, `smooth_wall_r`, `mean_urban_r`, and returning outer `wall_segs`.
-    pub(crate) fn measure_urban_sector_radii(&mut self) -> Vec<CorridorSeg> {
+    /// Farthest reach per sector of buildings, landmarks and minor streets, off the station footprint.
+    fn built_sector_radii(&self, max_built_r: f64) -> [f64; SECTORS] {
         let ctx = self.ctx;
         let center = self.center;
-        let base_radius_m = self.base_radius_m;
-
         let mut built_sector_r = [0.0; SECTORS];
-        let mut wall_sector_r = [0.0; SECTORS];
-        let max_built_r = base_radius_m * 2.4;
-        let max_wall_r = f64::min(4800.0, base_radius_m * 4.5);
         for b in self.buildings {
             // Skip rail goods sheds on the station footprint so they never expand `smooth_inner_r`
             // and carve a blank notch out of underlying Rail-OFF farmland.
@@ -91,7 +85,13 @@ impl PeriUrbanBelt<'_, '_> {
                 }
             }
         }
+        built_sector_r
+    }
 
+    /// Farthest wall reach per sector, with single-bin gate gaps filled, and the walls as corridor segments.
+    fn wall_sector_radii(&self, max_wall_r: f64) -> ([f64; SECTORS], Vec<CorridorSeg>) {
+        let center = self.center;
+        let mut wall_sector_r = [0.0; SECTORS];
         let mut wall_segs: Vec<CorridorSeg> = Vec::new();
         for w in &self.walls_water.walls {
             scan_ring_into(center, &w.coords, &mut wall_sector_r, max_wall_r, true);
@@ -115,6 +115,40 @@ impl PeriUrbanBelt<'_, '_> {
                 }
             }
         }
+        (wall_sector_r, wall_segs)
+    }
+
+    /// How far sector `i` runs out from the centre before open water or a forbidden bank.
+    fn dry_reach_in_sector(&self, i: usize) -> f64 {
+        let (ctx, center, base_radius_m) = (self.ctx, self.center, self.base_radius_m);
+        let a = ((i as f64 + 0.5) / SECTORS as f64) * PI * 2.0;
+        let (ux, uy) = (f64::cos(a), f64::sin(a));
+        let mut reach = 0.0;
+        let max_probe = base_radius_m * 0.90;
+        let step = f64::max(28.0, max_probe / 14.0);
+        let mut d = step;
+        while d <= max_probe {
+            let px = center[0] + ux * d;
+            let py = center[1] + uy * d;
+            if ctx.is_in_ocean_or_lake(px, py) || !ctx.is_on_allowed_bank(px, py) {
+                break;
+            }
+            reach = d;
+            d += step;
+        }
+        reach
+    }
+
+    /// Measures realized urban footprint + dry coastal/bank reach per angular sector, populating
+    /// `smooth_inner_r`, `smooth_wall_r`, `mean_urban_r`, and returning outer `wall_segs`.
+    pub(crate) fn measure_urban_sector_radii(&mut self) -> Vec<CorridorSeg> {
+        let ctx = self.ctx;
+        let base_radius_m = self.base_radius_m;
+
+        let max_built_r = base_radius_m * 2.4;
+        let max_wall_r = f64::min(4800.0, base_radius_m * 4.5);
+        let built_sector_r = self.built_sector_radii(max_built_r);
+        let (wall_sector_r, wall_segs) = self.wall_sector_radii(max_wall_r);
 
         let mut sector_r = [0.0; SECTORS];
         let mut dry_reach = [base_radius_m * 0.90; SECTORS];
@@ -122,21 +156,7 @@ impl PeriUrbanBelt<'_, '_> {
             let floor_r = if ctx.all_dry {
                 base_radius_m * 0.78
             } else {
-                let a = ((i as f64 + 0.5) / SECTORS as f64) * PI * 2.0;
-                let (ux, uy) = (f64::cos(a), f64::sin(a));
-                let mut reach = 0.0;
-                let max_probe = base_radius_m * 0.90;
-                let step = f64::max(28.0, max_probe / 14.0);
-                let mut d = step;
-                while d <= max_probe {
-                    let px = center[0] + ux * d;
-                    let py = center[1] + uy * d;
-                    if ctx.is_in_ocean_or_lake(px, py) || !ctx.is_on_allowed_bank(px, py) {
-                        break;
-                    }
-                    reach = d;
-                    d += step;
-                }
+                let reach = self.dry_reach_in_sector(i);
                 dry_reach[i] = reach;
                 f64::min(base_radius_m * 0.78, f64::max(36.0, reach * 0.72))
             };

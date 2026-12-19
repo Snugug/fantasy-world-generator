@@ -2,7 +2,8 @@
 //! 1-waypoint composite spline, and dry-preserving curvature fairing).
 
 use super::get_world_water_index::HarborWaterfront;
-use super::rail_approach_grid::{dry_grid_fallback_curve, polish_approach_curve, signed_turn_rad};
+use super::dry_grid_route::dry_grid_fallback_curve;
+use super::rail_approach_grid::{polish_approach_curve, signed_turn_rad};
 use super::rail_approach_sweep::search_hermite_and_waypoint;
 use super::rail_approach_helpers::{point_near_harbor_quay, resample_uniform, ACCEPTABLE_RADIUS_M};
 use super::site_queries::SiteQueries;

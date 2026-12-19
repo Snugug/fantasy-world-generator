@@ -62,6 +62,44 @@ pub fn poly_perimeter(poly: &[Pt]) -> f64 {
     p
 }
 
+/// Where the trellis row at `v` enters and leaves the polygon, along the row.
+fn row_span_at(local_pts: &[[f64; 2]], v: f64) -> (f64, f64) {
+    let n = local_pts.len();
+    let mut u_min = f64::INFINITY;
+    let mut u_max = f64::NEG_INFINITY;
+    for i in 0..n {
+        let p0 = local_pts[i];
+        let p1 = local_pts[(i + 1) % n];
+        if (p0[1] <= v && p1[1] >= v) || (p1[1] <= v && p0[1] >= v) {
+            let dy = p1[1] - p0[1];
+            if dy.abs() < 1e-6 {
+                if p0[0] < u_min {
+                    u_min = p0[0];
+                }
+                if p0[0] > u_max {
+                    u_max = p0[0];
+                }
+                if p1[0] < u_min {
+                    u_min = p1[0];
+                }
+                if p1[0] > u_max {
+                    u_max = p1[0];
+                }
+            } else {
+                let t = (v - p0[1]) / dy;
+                let u = p0[0] + t * (p1[0] - p0[0]);
+                if u < u_min {
+                    u_min = u;
+                }
+                if u > u_max {
+                    u_max = u;
+                }
+            }
+        }
+    }
+    (u_min, u_max)
+}
+
 impl PeriUrbanBelt<'_, '_> {
     /// Part of `buildPeriUrbanBelt`: `pushExteriorEnclosure`, `populateOrchardCanopies`, `polyPerimeter`,
     /// `corridorCount`, `corridorSplitBoxes`, `segmentCrossesCorridor` and what goes with them.
@@ -119,88 +157,52 @@ impl PeriUrbanBelt<'_, '_> {
         }
     }
 
-    /// 100% complete orchard tree grid OR edge-to-edge continuous parallel sun-facing vineyard trellises.
-    pub fn populate_orchard_canopies(&mut self, poly: &[Pt], axis_rad: f64, is_trellis: bool) {
-        let canopy_inset = inset_convex_poly(poly, if is_trellis { 2.8 } else { 3.2 });
-        if canopy_inset.len() < 3 {
-            return;
-        }
-        let c_stats = polygon_stats(&canopy_inset);
+    /// Edge-to-edge continuous parallel sun-facing vineyard trellises.
+    fn populate_trellis_rows(&mut self, canopy_inset: &[Pt], c_stats: &PolyStats, axis_rad: f64) {
         let cos_a = f64::cos(axis_rad);
         let sin_a = f64::sin(axis_rad);
-
-        if is_trellis {
-            // Project convex polygon into trellis-local (u along row, v across rows) frame and scanline-clip
-            let local_pts: Vec<[f64; 2]> = canopy_inset
-                .iter()
-                .map(|p| {
-                    let dx = p[0] - c_stats.cx;
-                    let dy = p[1] - c_stats.cy;
-                    [dx * cos_a + dy * sin_a, -dx * sin_a + dy * cos_a]
-                })
-                .collect();
-            let mut min_v = f64::INFINITY;
-            let mut max_v = f64::NEG_INFINITY;
-            for lp in &local_pts {
-                if lp[1] < min_v {
-                    min_v = lp[1];
-                }
-                if lp[1] > max_v {
-                    max_v = lp[1];
-                }
+        // Project convex polygon into trellis-local (u along row, v across rows) frame and scanline-clip
+        let local_pts: Vec<[f64; 2]> = canopy_inset
+            .iter()
+            .map(|p| {
+                let dx = p[0] - c_stats.cx;
+                let dy = p[1] - c_stats.cy;
+                [dx * cos_a + dy * sin_a, -dx * sin_a + dy * cos_a]
+            })
+            .collect();
+        let mut min_v = f64::INFINITY;
+        let mut max_v = f64::NEG_INFINITY;
+        for lp in &local_pts {
+            if lp[1] < min_v {
+                min_v = lp[1];
             }
-            let span_v = max_v - min_v;
-            if span_v < 5.0 {
-                return;
+            if lp[1] > max_v {
+                max_v = lp[1];
             }
-            let row_step = f64::max(6.8, f64::min(9.2, span_v / 16.0));
-            let n = local_pts.len();
-            let mut v = min_v + row_step * 0.5;
-            while v <= max_v - row_step * 0.35 {
-                let mut u_min = f64::INFINITY;
-                let mut u_max = f64::NEG_INFINITY;
-                for i in 0..n {
-                    let p0 = local_pts[i];
-                    let p1 = local_pts[(i + 1) % n];
-                    if (p0[1] <= v && p1[1] >= v) || (p1[1] <= v && p0[1] >= v) {
-                        let dy = p1[1] - p0[1];
-                        if dy.abs() < 1e-6 {
-                            if p0[0] < u_min {
-                                u_min = p0[0];
-                            }
-                            if p0[0] > u_max {
-                                u_max = p0[0];
-                            }
-                            if p1[0] < u_min {
-                                u_min = p1[0];
-                            }
-                            if p1[0] > u_max {
-                                u_max = p1[0];
-                            }
-                        } else {
-                            let t = (v - p0[1]) / dy;
-                            let u = p0[0] + t * (p1[0] - p0[0]);
-                            if u < u_min {
-                                u_min = u;
-                            }
-                            if u > u_max {
-                                u_max = u;
-                            }
-                        }
-                    }
-                }
-                let row_len = u_max - u_min - 1.6;
-                if row_len >= 5.5 {
-                    let u_mid = (u_min + u_max) * 0.5;
-                    let wx = c_stats.cx + u_mid * cos_a - v * sin_a;
-                    let wy = c_stats.cy + u_mid * sin_a + v * cos_a;
-                    self.push_canopy(&rect_poly(row_len, 3.1, axis_rad, wx, wy));
-                }
-                v += row_step;
-            }
+        }
+        let span_v = max_v - min_v;
+        if span_v < 5.0 {
             return;
         }
+        let row_step = f64::max(6.8, f64::min(9.2, span_v / 16.0));
+        let mut v = min_v + row_step * 0.5;
+        while v <= max_v - row_step * 0.35 {
+            let (u_min, u_max) = row_span_at(&local_pts, v);
+            let row_len = u_max - u_min - 1.6;
+            if row_len >= 5.5 {
+                let u_mid = (u_min + u_max) * 0.5;
+                let wx = c_stats.cx + u_mid * cos_a - v * sin_a;
+                let wy = c_stats.cy + u_mid * sin_a + v * cos_a;
+                self.push_canopy(&rect_poly(row_len, 3.1, axis_rad, wx, wy));
+            }
+            v += row_step;
+        }
+    }
 
+    /// A complete orchard tree grid.
+    fn populate_tree_grid(&mut self, canopy_inset: &[Pt], c_stats: &PolyStats, axis_rad: f64) {
+        let cos_a = f64::cos(axis_rad);
+        let sin_a = f64::sin(axis_rad);
         // Dense orderly fruit/olive/nut orchard grid filling 100% of the polygon evenly!
         let step = f64::max(9.0, f64::min(13.5, (c_stats.area / 145.0).sqrt()));
         let tree_r = f64::max(3.6, f64::min(5.1, step * 0.42));
@@ -208,7 +210,7 @@ impl PeriUrbanBelt<'_, '_> {
         let mut max_u = f64::NEG_INFINITY;
         let mut min_v = f64::INFINITY;
         let mut max_v = f64::NEG_INFINITY;
-        for p in &canopy_inset {
+        for p in canopy_inset {
             let dx = p[0] - c_stats.cx;
             let dy = p[1] - c_stats.cy;
             let u = dx * cos_a + dy * sin_a;
@@ -241,7 +243,7 @@ impl PeriUrbanBelt<'_, '_> {
             while lx <= max_u - step * 0.3 {
                 let tx = c_stats.cx + lx * cos_a - ly * sin_a;
                 let ty = c_stats.cy + lx * sin_a + ly * cos_a;
-                if point_in_poly(tx, ty, &canopy_inset) {
+                if point_in_poly(tx, ty, canopy_inset) {
                     for i in 0..6 {
                         crown[i][0] = tx + crown_dx[i];
                         crown[i][1] = ty + crown_dy[i];
@@ -251,6 +253,20 @@ impl PeriUrbanBelt<'_, '_> {
                 lx += step;
             }
             ly += step;
+        }
+    }
+
+    /// 100% complete orchard tree grid OR edge-to-edge continuous parallel sun-facing vineyard trellises.
+    pub fn populate_orchard_canopies(&mut self, poly: &[Pt], axis_rad: f64, is_trellis: bool) {
+        let canopy_inset = inset_convex_poly(poly, if is_trellis { 2.8 } else { 3.2 });
+        if canopy_inset.len() < 3 {
+            return;
+        }
+        let c_stats = polygon_stats(&canopy_inset);
+        if is_trellis {
+            self.populate_trellis_rows(&canopy_inset, &c_stats, axis_rad);
+        } else {
+            self.populate_tree_grid(&canopy_inset, &c_stats, axis_rad);
         }
     }
 }

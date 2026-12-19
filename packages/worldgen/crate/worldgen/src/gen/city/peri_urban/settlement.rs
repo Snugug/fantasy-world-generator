@@ -1,6 +1,8 @@
 //! Port of packages/generator/src/city/peri-urban/settlement.ts.
 
-use super::build_peri_urban_belt_args::{PeriUrbanBelt, SECTORS};
+use super::build_peri_urban_belt_args::{
+    ApronOutline, CanopyBounds, ExtractionPlan, FarmsteadQuotas, OrchardPlan, PeriUrbanBelt, SiteClimate, SECTORS,
+};
 use crate::core::{AgrarianRegime, CityBuildingFootprint, CityLandmarkFeature, Prng, WallMaterial};
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::street_networks::StreetNetworkResult;
@@ -9,7 +11,7 @@ use crate::gen::city::walls_and_water::WallsAndWaterResult;
 impl<'a, 's> PeriUrbanBelt<'a, 's> {
     /// Part of `buildPeriUrbanBelt`: `settlement`, `state`, `biome`, `style`, `styleIndex`, `scaleBand`
     /// and what goes with them. Every later part's locals start empty here.
-    pub fn settlement(
+    pub fn for_site(
         ctx: &'a CitySiteContext<'s>,
         streets: &'a StreetNetworkResult,
         walls_water: &'a WallsAndWaterResult,
@@ -32,20 +34,12 @@ impl<'a, 's> PeriUrbanBelt<'a, 's> {
             state: ctx.state,
             style: ctx.style,
             style_index: ctx.style_index,
-            cell_id: 0,
-            temp_c: 0.0,
-            precip: 0.0,
-            flux: 0.0,
-            elev: 0.0,
-            has_bluffs: false,
+            climate: SiteClimate::default(),
             regime: AgrarianRegime::OpenFieldStrips,
             smooth_inner_r: [0.0; SECTORS],
             smooth_wall_r: [0.0; SECTORS],
             mean_urban_r: 0.0,
-            ph1: 0.0,
-            ph2: 0.0,
-            ph3: 0.0,
-            base_depth: 0.0,
+            apron: ApronOutline::default(),
             wall_segs: Vec::new(),
             corridor_segs: Vec::new(),
             road_segs: Vec::new(),
@@ -67,41 +61,20 @@ impl<'a, 's> PeriUrbanBelt<'a, 's> {
             wl_id: 0,
             enc_id: 0,
             b_id: 0,
-            canopy_min_qx: 32767.0,
-            canopy_min_qy: 32767.0,
-            canopy_max_qx: -32768.0,
-            canopy_max_qy: -32768.0,
+            canopy_bounds: CanopyBounds::empty(),
             is_arid_no_river: false,
             is_pastoral_only: false,
             orchard_ok: false,
-            orchard_sector_a: 0.0,
-            orchard_sector_b: 0.0,
-            vineyard_axis_rad: 0.0,
-            orchard_axis_a: 0.0,
-            orchard_axis_b: 0.0,
             prefers_wool: false,
             prefers_dairy: false,
             pasture_bias: 0.0,
-            cluster_a_prod: None,
-            cluster_b_prod: None,
+            orchards: OrchardPlan::default(),
             corridor_split_boxes: Vec::new(),
             wall_clip_boxes: Vec::new(),
             clipped_cells: Vec::new(),
-            seismic: 0.0,
-            has_tectonics: false,
-            on_coast: false,
-            wants_gems: false,
-            wants_mine: false,
-            extractive_kind: None,
-            extractive_cell_idx: -1,
-            mine_center: None,
+            extraction: ExtractionPlan::none(),
             industrial_cell_roles: Vec::new(),
-            cluster_a_cells: Vec::new(),
-            cluster_b_cells: Vec::new(),
-            windmills_placed: 0,
-            max_windmills: 0,
-            draft_paddocks_placed: 0,
-            max_draft_paddocks: 0,
+            quotas: FarmsteadQuotas::default(),
         }
     }
 }

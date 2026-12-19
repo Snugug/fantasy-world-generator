@@ -1,13 +1,13 @@
-//! Port of packages/generator/src/city/site-context/city-site-context-road-conflict-at-part3.ts.
+//! The station layout a site search ends in (ported from city-site-context-road-conflict-at-part3.ts).
 
 use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
-use super::road_conflict_at_2::FoundSite;
+use super::station_siting::FoundSite;
 use crate::gen::city::station_layout::StationLayout;
 
 impl RoadConflictAtState<'_, '_> {
     /// Part of `citySiteContextRoadConflictAt`: Set-up. Returns the station with `onDryLand` set; the
     /// caller sets `movedM`, `railHubMeters`, `railDeflectRadiusM` and `usedHubPositions`.
-    pub(crate) fn city_site_context_road_conflict_at_part3(&self, first: StationLayout, found: Option<FoundSite>) -> StationLayout {
+    pub(crate) fn layout_for_found_site(&self, first: StationLayout, found: Option<FoundSite>) -> StationLayout {
         match found {
             Some(site) => {
                 let mut lay = match site {
