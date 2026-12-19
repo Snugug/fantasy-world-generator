@@ -2,21 +2,25 @@
 //!
 //! Not ported yet: `recomputeCultures`.
 
-pub mod alloc_culture_id;
 pub mod build_architectural_spheres;
-pub mod culture_by_id;
+mod color_and_name_cultures;
+mod conquest_waves;
+mod culture_stage_setup;
 pub mod culture_step_multiplier;
+pub mod culture_traits;
 mod extinct_precursors;
-pub mod final_subsumed;
+mod final_cultures;
+mod found_living_cultures;
 pub mod generate_cultures;
 pub mod generate_cultures_spread;
 pub mod is_style_biomically_plausible;
-pub mod pinned_cultures;
+mod plan_peoples;
 pub mod project_cultures_to_cells;
 pub mod resolve_settlement_architecture;
 pub mod score_cell_habitability;
 pub mod score_style_ecological_fit;
-pub mod slot_counts;
+mod settle_early_peoples;
+mod subsume_overrun_cultures;
 
 pub use generate_cultures::generate_cultures;
 pub use generate_cultures_spread::generate_cultures_spread;

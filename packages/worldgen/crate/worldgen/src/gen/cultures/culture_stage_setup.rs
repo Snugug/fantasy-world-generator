@@ -1,10 +1,12 @@
-//! Port of packages/generator/src/cultures/pinned-cultures.ts.
+//! What the cultures stage starts from: its PRNG streams, the pinned cultures, the dry-land mask
+//! and cells cleared of every unpinned culture.
+//! (Port of packages/generator/src/cultures/pinned-cultures.ts.)
 
 use crate::core::{create_prng, derive_seed, Culture, CultureStatus, Prng, WorldState, PIN_CULTURE};
 use rustc_hash::FxHashSet;
 
-/// What `culturesPinnedCultures` hands on (`meta`, `mesh`, `cells` are read from the state).
-pub struct CulturesPinnedCultures {
+/// What the set-up hands on (`meta`, `mesh`, `cells` are read from the state).
+pub struct CultureStage {
     pub dry_land_count: usize,
     pub dry_land_mask: Vec<u8>,
     pub epoch_rng: Prng,
@@ -15,8 +17,8 @@ pub struct CulturesPinnedCultures {
     pub sphere_rng: Prng,
 }
 
-/// Part of `generateCultures`: `meta`, `mesh`, `cells`, `n`, `sphereRng`, `epochRng` and what goes with them.
-pub fn cultures_pinned_cultures(state: &mut WorldState) -> CulturesPinnedCultures {
+/// Seeds the stage's PRNG streams, keeps the pinned cultures and clears the rest off the cells.
+pub fn set_up_culture_stage(state: &mut WorldState) -> CultureStage {
     let seed = state.meta.world_seed as f64;
     let n = state.mesh.cell_count as usize;
     let sphere_rng = create_prng(derive_seed(seed, "stage:cultures:spheres"));
@@ -56,7 +58,7 @@ pub fn cultures_pinned_cultures(state: &mut WorldState) -> CulturesPinnedCulture
             reserved_ids.insert(cells.culture_id[c] as u32);
         }
     }
-    CulturesPinnedCultures {
+    CultureStage {
         dry_land_count,
         dry_land_mask,
         epoch_rng,

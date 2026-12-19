@@ -7,4 +7,5 @@ pub mod ground_candidates_of;
 pub mod ground_refresh;
 pub mod volcanic_relief;
 pub mod volcanic_relief_profiles;
+mod volcanic_relief_shield;
 pub mod volcanic_relief_spec;

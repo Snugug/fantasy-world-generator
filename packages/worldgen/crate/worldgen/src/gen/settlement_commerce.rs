@@ -39,9 +39,7 @@ struct Acc {
     water_len: f64,
 }
 
-/// Builds the trade context of every settlement from its land, sea and river routes. Keyed by
-/// settlement id, in settlement order (a JS Map).
-pub fn compute_settlement_trade_contexts(state: &WorldState) -> BTreeMap<u32, SettlementTradeContext> {
+fn accumulate_settlement_routes(state: &WorldState) -> FxHashMap<i64, Acc> {
     // `polityOf.get(id)` of a missing id is undefined; ids are settlement ids or -1.
     let polity_of: FxHashMap<i64, u32> = state.settlements.iter().map(|s| (s.id as i64, s.polity_id)).collect();
     let mut acc: FxHashMap<i64, Acc> = FxHashMap::default();
@@ -73,40 +71,44 @@ pub fn compute_settlement_trade_contexts(state: &WorldState) -> BTreeMap<u32, Se
             }
         }
     }
+    acc
+}
+
+fn trade_context_from_acc(e: Option<&Acc>) -> SettlementTradeContext {
+    let Some(e) = e else {
+        return SettlementTradeContext {
+            has_land_route: false,
+            has_water_route: false,
+            crosses_polity_border: false,
+            land_share: 1.0,
+        };
+    };
+    let land_share = if !e.water {
+        1.0
+    } else if !e.land {
+        0.0
+    } else if e.land_w + e.water_w > 0.0 {
+        e.land_w / (e.land_w + e.water_w)
+    } else if e.land_len + e.water_len > 0.0 {
+        e.land_len / (e.land_len + e.water_len)
+    } else {
+        1.0
+    };
+    SettlementTradeContext {
+        has_land_route: e.land,
+        has_water_route: e.water,
+        crosses_polity_border: e.border,
+        land_share,
+    }
+}
+
+/// Builds the trade context of every settlement from its land, sea and river routes. Keyed by
+/// settlement id, in settlement order (a JS Map).
+pub fn compute_settlement_trade_contexts(state: &WorldState) -> BTreeMap<u32, SettlementTradeContext> {
+    let acc = accumulate_settlement_routes(state);
     let mut out = BTreeMap::new();
     for s in &state.settlements {
-        let Some(e) = acc.get(&(s.id as i64)) else {
-            out.insert(
-                s.id,
-                SettlementTradeContext {
-                    has_land_route: false,
-                    has_water_route: false,
-                    crosses_polity_border: false,
-                    land_share: 1.0,
-                },
-            );
-            continue;
-        };
-        let land_share = if !e.water {
-            1.0
-        } else if !e.land {
-            0.0
-        } else if e.land_w + e.water_w > 0.0 {
-            e.land_w / (e.land_w + e.water_w)
-        } else if e.land_len + e.water_len > 0.0 {
-            e.land_len / (e.land_len + e.water_len)
-        } else {
-            1.0
-        };
-        out.insert(
-            s.id,
-            SettlementTradeContext {
-                has_land_route: e.land,
-                has_water_route: e.water,
-                crosses_polity_border: e.border,
-                land_share,
-            },
-        );
+        out.insert(s.id, trade_context_from_acc(acc.get(&(s.id as i64))));
     }
     out
 }

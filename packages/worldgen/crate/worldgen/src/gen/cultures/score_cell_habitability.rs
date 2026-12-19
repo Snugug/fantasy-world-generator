@@ -7,7 +7,6 @@ use crate::core::geo::haversine_meters;
 
 /// `scoreCellHabitability`.
 pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
-    let mesh = &state.mesh;
     let cells = &state.cells;
     let elev = cells.elevation_meters[c] as f64;
     if elev < 0.0 || cells.waterbody_id[c] >= 0 {
@@ -19,8 +18,19 @@ pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
         return 0.02;
     }
 
-    let temp = cells.temp_mean_c[c] as f64;
-    let temp_score = if temp >= 2.0 && temp <= 28.0 {
+    let temp_score = temperature_score(cells.temp_mean_c[c] as f64);
+    let precip = cells.precip_mm[c] as f64;
+    let flux = f64::max(0.0, cells.runoff_flux[c] as f64);
+    let water_score = water_score(precip, flux);
+    let elev_score = elevation_score(state, c, elev);
+    let (biome_factor, arable_bonus) = biome_suitability(biome, elev, flux);
+
+    add_water_access_bonuses(state, c, flux, temp_score * water_score * elev_score * biome_factor + arable_bonus)
+}
+
+/// 1 across the temperate range, falling away towards the frozen and the scorching.
+fn temperature_score(temp: f64) -> f64 {
+    if temp >= 2.0 && temp <= 28.0 {
         1.0
     } else if temp >= -10.0 && temp < 2.0 {
         0.68 + ((temp + 10.0) / 12.0) * 0.32
@@ -30,20 +40,28 @@ pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
         f64::max(0.05, 0.68 * (1.0 - (-10.0 - temp) / 16.0))
     } else {
         f64::max(0.08, 0.9 * (1.0 - (temp - 30.0) / 14.0))
-    };
+    }
+}
 
-    let precip = cells.precip_mm[c] as f64;
-    let flux = f64::max(0.0, cells.runoff_flux[c] as f64);
+/// How well rain and river water together (`alluvial` water grows with the root of the flux)
+/// supply the cell: best between 350 and 1800 mm.
+fn water_score(precip: f64, flux: f64) -> f64 {
     let alluvial_mm = if flux > 1.0 { f64::min(600.0, flux.sqrt() * 70.0) } else { 0.0 };
     let effective_water_mm = precip + alluvial_mm;
-    let water_score = if effective_water_mm >= 350.0 && effective_water_mm <= 1800.0 {
+    if effective_water_mm >= 350.0 && effective_water_mm <= 1800.0 {
         0.95 + ((effective_water_mm - 350.0) / 1450.0) * 0.1
     } else if effective_water_mm < 350.0 {
         f64::max(0.08, (effective_water_mm / 350.0) * 0.95)
     } else {
         f64::max(0.75, 1.05 - ((effective_water_mm - 1800.0) / 2600.0) * 0.3)
-    };
+    }
+}
 
+/// 1 below 750 m and falling with height, cut hard for summits, ridges and rough or high
+/// surroundings from 500 m up.
+fn elevation_score(state: &WorldState, c: usize, elev: f64) -> f64 {
+    let mesh = &state.mesh;
+    let cells = &state.cells;
     let mut elev_score = if elev < 750.0 { 1.0 } else { f64::max(0.15, 1.0 - (elev - 750.0) / 2300.0) };
     if elev >= 500.0 {
         let s = mesh.cell_neighbor_offsets[c] as usize;
@@ -76,7 +94,11 @@ pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
             elev_score *= 0.34;
         }
     }
+    elev_score
+}
 
+/// `(biomeFactor, arableBonus)`: how the biome scales the cell's score, and what its farmland adds.
+fn biome_suitability(biome: Biome, elev: f64, flux: f64) -> (f64, f64) {
     let mut biome_factor = 0.85;
     let mut arable_bonus = 0.0;
     if biome == Biome::TemperateDeciduousForest
@@ -98,7 +120,11 @@ pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
         biome_factor = if flux >= 6.0 { 0.95 } else { 0.45 };
         arable_bonus = if flux >= 10.0 && elev < 750.0 { 0.12 } else { 0.0 };
     }
+    (biome_factor, arable_bonus)
+}
 
+/// `score` plus the river, harbor, estuary and inland-confluence bonuses, added in that order.
+fn add_water_access_bonuses(state: &WorldState, c: usize, flux: f64, score: f64) -> f64 {
     let river_bonus = f64::min(0.42, flux / 30.0);
     let ocean_neighbors = count_adjacent_ocean_cells(state, c);
     let harbor_bonus = if ocean_neighbors == 1 || ocean_neighbors == 2 {
@@ -112,12 +138,7 @@ pub fn score_cell_habitability(state: &WorldState, c: usize) -> f64 {
     let inland_confluence_bonus =
         if ocean_neighbors == 0 && flux >= 9.0 { f64::min(0.26, 0.08 + flux.sqrt() * 0.032) } else { 0.0 };
 
-    temp_score * water_score * elev_score * biome_factor
-        + arable_bonus
-        + river_bonus
-        + harbor_bonus
-        + estuary_bonus
-        + inland_confluence_bonus
+    score + river_bonus + harbor_bonus + estuary_bonus + inland_confluence_bonus
 }
 
 /// `isCellTooClose`.

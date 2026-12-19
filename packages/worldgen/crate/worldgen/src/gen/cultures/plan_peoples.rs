@@ -1,4 +1,7 @@
-//! Port of packages/generator/src/cultures/alloc-culture-id.ts.
+//! The plan every later step of `generateCultures` works from: the culture arena and id
+//! allocator, the surveyed dry land, the architectural spheres, the extinct precursors and the
+//! planned origins of the living peoples.
+//! (Port of packages/generator/src/cultures/alloc-culture-id.ts.)
 //!
 //! The TS keeps culture objects in several arrays at once (`livingCultures`, `extinctCultures`,
 //! `cultureById`, …) and mutates them through any of them. Here every culture lives once in
@@ -7,7 +10,7 @@
 use super::build_architectural_spheres::build_architectural_spheres;
 use super::extinct_precursors::{place_extinct_precursors, PrecursorInputs};
 use super::is_style_biomically_plausible::{inspect_cell_neighborhood, is_forest_biome, CellNeighborhood, NICHE_ORDER};
-use super::pinned_cultures::CulturesPinnedCultures;
+use super::culture_stage_setup::CultureStage;
 use super::score_cell_habitability::{is_cell_too_close, score_cell_habitability};
 use crate::core::geo::haversine_meters;
 use crate::core::{
@@ -42,8 +45,8 @@ pub struct NicheEntry {
     pub score: f64,
 }
 
-/// What `culturesAllocCultureId` hands on.
-pub struct CulturesAllocCultureId {
+/// What the plan hands on.
+pub struct PeoplesPlan {
     pub alloc: CultureIdAllocator,
     pub arena: Vec<Culture>,
     pub cell_sphere_id: Vec<u8>,
@@ -89,7 +92,7 @@ pub fn half_edge_haversine_meters(state: &WorldState, radius: f64) -> Vec<f64> {
 
 /// Each dry cell's habitability and neighbourhood (worked out in parallel), and the unpinned dry
 /// cells, most habitable first.
-fn survey_dry_land(state: &WorldState, part: &CulturesPinnedCultures) -> (Vec<f32>, Vec<Option<CellNeighborhood>>, Vec<usize>) {
+fn survey_dry_land(state: &WorldState, part: &CultureStage) -> (Vec<f32>, Vec<Option<CellNeighborhood>>, Vec<usize>) {
     let n = part.n;
     let mut habitability = vec![0f32; n];
     let mut neighborhoods: Vec<Option<CellNeighborhood>> = vec![None; n];
@@ -232,7 +235,7 @@ impl PeopleCounts {
 /// The macro architectural spheres (recorded on the world) and each cell's sphere.
 fn build_spheres(
     state: &mut WorldState,
-    part: &mut CulturesPinnedCultures,
+    part: &mut CultureStage,
     (habitability, neighborhoods, unpinned_dry_cells): (&[f32], &[Option<CellNeighborhood>], &[usize]),
     (diag_meters, half_edge_meters): (f64, &[f64]),
     style_pool: &'static [ArchitecturalStyle],
@@ -252,9 +255,9 @@ fn build_spheres(
     (spheres, cell_sphere_id)
 }
 
-/// Part of `generateCultures`: `nextCultureId`, `allocCultureId`, `habitability`, `neighborhoods`,
-/// `unpinnedDryCells`, `diagMeters` and what goes with them.
-pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinnedCultures) -> CulturesAllocCultureId {
+/// Surveys the dry land, builds the spheres, places the extinct precursors and plans the origins
+/// of the major peoples.
+pub fn plan_peoples(state: &mut WorldState, part: &mut CultureStage) -> PeoplesPlan {
     let mut alloc = CultureIdAllocator { next: 1, reserved: std::mem::take(&mut part.reserved_ids) };
     let (habitability, neighborhoods, unpinned_dry_cells) = survey_dry_land(state, part);
     let meta = &state.meta;
@@ -294,7 +297,7 @@ pub fn cultures_alloc_culture_id(state: &mut WorldState, part: &mut CulturesPinn
     let plan = plan_major_origins(state, &part.dry_land_mask, living, dry, pc.major_needed, pc.major_spacing);
     let niche_buckets = niche_buckets_of(state, &unpinned_dry_cells, &plan.placed_origin_set, &habitability, &neighborhoods);
     let start_niche_idx = part.epoch_rng.int(0.0, NICHE_ORDER.len() as f64 - 1.0) as usize;
-    CulturesAllocCultureId {
+    PeoplesPlan {
         half_edge_meters,
         alloc,
         arena,

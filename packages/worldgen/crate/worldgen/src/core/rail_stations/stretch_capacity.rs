@@ -196,67 +196,69 @@ fn or_zero(x: f64) -> f64 {
     }
 }
 
-/// Line capacity of one stretch and the holding points it needs (rule 11). O(1).
-pub fn stretch_capacity(traffic: &StretchTraffic, params: &RailEraParams) -> StretchCapacity {
-    let day = f64::max(params.operating_hours, 1e-9) * 60.0;
-    let np = f64::max(0.0, or_zero(traffic.passenger_trains_per_day));
-    let ng = f64::max(0.0, or_zero(traffic.goods_trains_per_day));
-    let run_p = (f64::max(0.0, traffic.length_m) / 1000.0 / f64::max(params.passenger_speed_kmh, 1e-9)) * 60.0;
-    let run_g = run_p * f64::max(1.0, params.goods_path_weight);
-    let along = |k: f64| -> Vec<f64> {
-        let n = k as usize;
-        (0..n).map(|i| (traffic.length_m * (i as f64 + 1.0)) / (k + 1.0)).collect()
-    };
-    if traffic.single_track {
-        let cap = params.single_track_utilisation_cap;
-        let m = params.crossing_margin_minutes;
-        let utilisation = (2.0 * (np * (run_p + m) + ng * (run_g + m))) / day;
-        let mut k = 0.0;
-        let mut over_capacity = false;
-        if utilisation > cap {
-            let room = cap * day - 2.0 * (np + ng) * m;
-            if room <= 0.0 {
-                over_capacity = true;
+fn holding_positions(length_m: f64, k: f64) -> Vec<f64> {
+    let n = k as usize;
+    (0..n).map(|i| (length_m * (i as f64 + 1.0)) / (k + 1.0)).collect()
+}
+
+fn single_track_stretch_capacity(
+    length_m: f64,
+    day: f64,
+    np: f64,
+    ng: f64,
+    run_p: f64,
+    run_g: f64,
+    params: &RailEraParams,
+) -> StretchCapacity {
+    let cap = params.single_track_utilisation_cap;
+    let m = params.crossing_margin_minutes;
+    let utilisation = (2.0 * (np * (run_p + m) + ng * (run_g + m))) / day;
+    let mut k = 0.0;
+    let mut over_capacity = false;
+    if utilisation > cap {
+        let room = cap * day - 2.0 * (np + ng) * m;
+        if room <= 0.0 {
+            over_capacity = true;
+            k = MAX_HOLDING_POINTS;
+        } else {
+            k = f64::max(0.0, ((2.0 * (np * run_p + ng * run_g)) / room - 1e-9).ceil() - 1.0);
+            if k > MAX_HOLDING_POINTS {
                 k = MAX_HOLDING_POINTS;
-            } else {
-                k = f64::max(0.0, ((2.0 * (np * run_p + ng * run_g)) / room - 1e-9).ceil() - 1.0);
-                if k > MAX_HOLDING_POINTS {
-                    k = MAX_HOLDING_POINTS;
-                    over_capacity = true;
-                }
+                over_capacity = true;
             }
         }
-        return StretchCapacity {
-            utilisation,
-            cap,
-            holding_points: k,
-            holding_along_m: along(k),
-            refuge_loops_at_ends: 0.0,
-            over_capacity,
-        };
     }
+    StretchCapacity {
+        utilisation,
+        cap,
+        holding_points: k,
+        holding_along_m: holding_positions(length_m, k),
+        refuge_loops_at_ends: 0.0,
+        over_capacity,
+    }
+}
+
+fn double_track_stretch_capacity(
+    length_m: f64,
+    day: f64,
+    np: f64,
+    ng: f64,
+    run_p: f64,
+    run_g: f64,
+    params: &RailEraParams,
+) -> StretchCapacity {
     let cap = params.utilisation_cap;
     let h = params.headway_minutes;
     let lag = run_g - run_p;
     let utilisation = (np * h + ng * (h + lag)) / day;
-    if utilisation <= cap {
+    if utilisation <= cap || np == 0.0 || ng == 0.0 {
         return StretchCapacity {
             utilisation,
             cap,
             holding_points: 0.0,
             holding_along_m: Vec::new(),
             refuge_loops_at_ends: 0.0,
-            over_capacity: false,
-        };
-    }
-    if np == 0.0 || ng == 0.0 {
-        return StretchCapacity {
-            utilisation,
-            cap,
-            holding_points: 0.0,
-            holding_along_m: Vec::new(),
-            refuge_loops_at_ends: 0.0,
-            over_capacity: true,
+            over_capacity: utilisation > cap,
         };
     }
     let room = cap * day - (np + ng) * h;
@@ -275,7 +277,28 @@ pub fn stretch_capacity(traffic: &StretchTraffic, params: &RailEraParams) -> Str
     // A goods train held at an end stands while a faster train clears the headway ahead and behind it.
     let held = ((ng / (day / 60.0)) * 2.0 * h) / 60.0;
     let refuge_loops_at_ends = tracks_for_load(held, cap, 1.0);
-    StretchCapacity { utilisation, cap, holding_points: k, holding_along_m: along(k), refuge_loops_at_ends, over_capacity }
+    StretchCapacity {
+        utilisation,
+        cap,
+        holding_points: k,
+        holding_along_m: holding_positions(length_m, k),
+        refuge_loops_at_ends,
+        over_capacity,
+    }
+}
+
+/// Line capacity of one stretch and the holding points it needs (rule 11). O(1).
+pub fn stretch_capacity(traffic: &StretchTraffic, params: &RailEraParams) -> StretchCapacity {
+    let day = f64::max(params.operating_hours, 1e-9) * 60.0;
+    let np = f64::max(0.0, or_zero(traffic.passenger_trains_per_day));
+    let ng = f64::max(0.0, or_zero(traffic.goods_trains_per_day));
+    let run_p = (f64::max(0.0, traffic.length_m) / 1000.0 / f64::max(params.passenger_speed_kmh, 1e-9)) * 60.0;
+    let run_g = run_p * f64::max(1.0, params.goods_path_weight);
+    if traffic.single_track {
+        single_track_stretch_capacity(traffic.length_m, day, np, ng, run_p, run_g, params)
+    } else {
+        double_track_stretch_capacity(traffic.length_m, day, np, ng, run_p, run_g, params)
+    }
 }
 
 /// `stationBuildingSize`'s result.

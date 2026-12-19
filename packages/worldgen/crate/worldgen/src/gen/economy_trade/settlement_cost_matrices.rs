@@ -10,47 +10,53 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
-/// Dijkstra over (node, class of the arriving edge) states.
-fn shortest_paths(graph: &TransportGraph, adj: &Adjacency, source: usize, land_only: bool, fast: Option<&mut IndexedHeap>) -> ShortestPaths {
-    let n = graph.node_count * CLASSES;
-    let mut dist = vec![f64::INFINITY; n];
-    let mut prev_state = vec![-1i32; n];
-    let mut prev_edge = vec![-1i32; n];
-    let mut used_water = vec![0u8; n];
-    let change = class_change_cost_table();
-    if let Some(heap) = fast {
-        // Step costs are non-negative (checked by the caller): same visits as the lazy heap below.
-        heap.reset(n);
-        for c in 0..WATER_CLASS {
-            dist[source * CLASSES + c] = 0.0;
-            heap.push_or_decrease((source * CLASSES + c) as u32, 0.0);
-        }
-        while let Some((state, key)) = heap.pop() {
-            let state = state as usize;
-            let node = state / CLASSES;
-            let cls = state - node * CLASSES;
-            let end = adj.start[node + 1];
-            for i in adj.start[node]..end {
-                let edge_cls = adj.cls[i] as usize;
-                if land_only && edge_cls == WATER_CLASS {
-                    continue;
-                }
-                let next = adj.other[i] * CLASSES + edge_cls;
-                let nd = key + adj.cost[i] + change[cls * CLASSES + edge_cls];
-                if nd < dist[next] {
-                    dist[next] = nd;
-                    prev_state[next] = state as i32;
-                    prev_edge[next] = adj.edge[i] as i32;
-                    used_water[next] = if edge_cls == WATER_CLASS { 1 } else { used_water[state] };
-                    heap.push_or_decrease(next as u32, nd);
-                }
+fn shortest_paths_indexed(
+    adj: &Adjacency,
+    source: usize,
+    land_only: bool,
+    change: &[f64; CLASSES * CLASSES],
+    heap: &mut IndexedHeap,
+    sp: &mut ShortestPaths,
+) {
+    // Step costs are non-negative (checked by the caller): same visits as the lazy heap below.
+    heap.reset(sp.dist.len());
+    for c in 0..WATER_CLASS {
+        sp.dist[source * CLASSES + c] = 0.0;
+        heap.push_or_decrease((source * CLASSES + c) as u32, 0.0);
+    }
+    while let Some((state, key)) = heap.pop() {
+        let state = state as usize;
+        let node = state / CLASSES;
+        let cls = state - node * CLASSES;
+        let end = adj.start[node + 1];
+        for i in adj.start[node]..end {
+            let edge_cls = adj.cls[i] as usize;
+            if land_only && edge_cls == WATER_CLASS {
+                continue;
+            }
+            let next = adj.other[i] * CLASSES + edge_cls;
+            let nd = key + adj.cost[i] + change[cls * CLASSES + edge_cls];
+            if nd < sp.dist[next] {
+                sp.dist[next] = nd;
+                sp.prev_state[next] = state as i32;
+                sp.prev_edge[next] = adj.edge[i] as i32;
+                sp.used_water[next] = if edge_cls == WATER_CLASS { 1 } else { sp.used_water[state] };
+                heap.push_or_decrease(next as u32, nd);
             }
         }
-        return ShortestPaths { dist, prev_state, prev_edge, used_water };
     }
+}
+
+fn shortest_paths_lazy(
+    adj: &Adjacency,
+    source: usize,
+    land_only: bool,
+    change: &[f64; CLASSES * CLASSES],
+    sp: &mut ShortestPaths,
+) {
     let mut heap = MinHeap::new();
     for c in 0..WATER_CLASS {
-        dist[source * CLASSES + c] = 0.0;
+        sp.dist[source * CLASSES + c] = 0.0;
         heap.push((source * CLASSES + c) as u32, 0.0);
     }
     loop {
@@ -60,7 +66,7 @@ fn shortest_paths(graph: &TransportGraph, adj: &Adjacency, source: usize, land_o
             break;
         }
         let state = state as usize;
-        if key > dist[state] {
+        if key > sp.dist[state] {
             continue;
         }
         let node = state / CLASSES;
@@ -73,16 +79,33 @@ fn shortest_paths(graph: &TransportGraph, adj: &Adjacency, source: usize, land_o
             }
             let next = adj.other[i] * CLASSES + edge_cls;
             let nd = key + adj.cost[i] + change[cls * CLASSES + edge_cls];
-            if nd < dist[next] {
-                dist[next] = nd;
-                prev_state[next] = state as i32;
-                prev_edge[next] = adj.edge[i] as i32;
-                used_water[next] = if edge_cls == WATER_CLASS { 1 } else { used_water[state] };
+            if nd < sp.dist[next] {
+                sp.dist[next] = nd;
+                sp.prev_state[next] = state as i32;
+                sp.prev_edge[next] = adj.edge[i] as i32;
+                sp.used_water[next] = if edge_cls == WATER_CLASS { 1 } else { sp.used_water[state] };
                 heap.push(next as u32, nd);
             }
         }
     }
-    ShortestPaths { dist, prev_state, prev_edge, used_water }
+}
+
+/// Dijkstra over (node, class of the arriving edge) states.
+fn shortest_paths(graph: &TransportGraph, adj: &Adjacency, source: usize, land_only: bool, fast: Option<&mut IndexedHeap>) -> ShortestPaths {
+    let n = graph.node_count * CLASSES;
+    let mut sp = ShortestPaths {
+        dist: vec![f64::INFINITY; n],
+        prev_state: vec![-1i32; n],
+        prev_edge: vec![-1i32; n],
+        used_water: vec![0u8; n],
+    };
+    let change = class_change_cost_table();
+    if let Some(heap) = fast {
+        shortest_paths_indexed(adj, source, land_only, &change, heap, &mut sp);
+    } else {
+        shortest_paths_lazy(adj, source, land_only, &change, &mut sp);
+    }
+    sp
 }
 
 /// `{ state, cost }` of `bestEnd`.

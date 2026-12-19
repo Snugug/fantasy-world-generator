@@ -1,7 +1,7 @@
 //! Part of alloc-culture-id.ts: Epoch 0 — the extinct precursor peoples (0–2 per map), each
 //! leaving a Ward-Perkins survival gradient of substrate culture about its homeland.
 
-use super::alloc_culture_id::CultureIdAllocator;
+use super::plan_peoples::CultureIdAllocator;
 use super::is_style_biomically_plausible::{
     inspect_cell_neighborhood, is_ancient_monumental_style, is_hard_biome_style, is_style_biomically_plausible, CellNeighborhood,
 };

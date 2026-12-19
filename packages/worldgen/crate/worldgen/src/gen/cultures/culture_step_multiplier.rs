@@ -19,116 +19,15 @@ pub fn culture_step_multiplier(
     let wid_to = cells.waterbody_id[to_cell];
     let elev_to = cells.elevation_meters[to_cell] as f64;
 
-    if wid_to == 0 {
-        let embark_penalty = if wid_from == -1 {
-            if culture_type == CultureType::Naval || culture_type == CultureType::Lake {
-                1.4
-            } else {
-                4.2
-            }
-        } else {
-            0.0
-        };
-        if culture_type == CultureType::Naval {
-            return (if elev_to > -650.0 { 1.35 } else { 4.8 }) + embark_penalty;
-        }
-        if culture_type == CultureType::River || culture_type == CultureType::Lake || culture_type == CultureType::Generic {
-            return (if elev_to > -650.0 { 4.8 } else { 13.5 }) + embark_penalty;
-        }
-        return (if elev_to > -650.0 { 6.5 } else { 16.0 }) + embark_penalty;
-    }
-    if wid_to >= 1 {
-        if culture_type == CultureType::Lake || culture_type == CultureType::Naval {
-            return 1.15;
-        }
-        if culture_type == CultureType::River {
-            return 2.1;
-        }
-        return 4.0;
+    if let Some(mult) = water_step_multiplier(culture_type, wid_from, wid_to, elev_to) {
+        return mult;
     }
 
     let elev_from = f64::max(0.0, cells.elevation_meters[from_cell] as f64);
-    let climb = (elev_to - elev_from).abs();
-
-    let elev_factor = if culture_type == CultureType::Highland {
-        if elev_to >= 500.0 {
-            0.82
-        } else {
-            1.05
-        }
-    } else if elev_to <= 550.0 {
-        0.9 + climb / 1000.0
-    } else if elev_to <= 1300.0 {
-        1.2 + (elev_to - 550.0) / 700.0 + climb / 800.0
-    } else {
-        f64::min(6.5, 2.8 + (elev_to - 1300.0) / 400.0 + climb / 600.0)
-    };
+    let elev_factor = elevation_step_factor(culture_type, elev_from, elev_to);
 
     let biome = BIOMES[cells.biome_id[to_cell] as usize];
-    let mut biome_factor = 1.0;
-    match culture_type {
-        CultureType::Naval => {
-            biome_factor = if hood_to.ocean_neighbors > 0 { 0.72 } else { 1.22 };
-        }
-        CultureType::Nomadic => {
-            if biome == Biome::TemperateGrassland {
-                biome_factor = 0.65;
-            } else if biome == Biome::Savanna {
-                biome_factor = 0.72;
-            } else if biome == Biome::MediterraneanScrub {
-                biome_factor = 0.85;
-            } else if biome == Biome::Desert || biome == Biome::Tundra {
-                biome_factor = 0.95;
-            } else if is_forest_biome(biome) {
-                biome_factor = 2.2;
-            } else if biome == Biome::Wetland {
-                biome_factor = 2.4;
-            }
-        }
-        CultureType::Hunting => {
-            if is_forest_biome(biome) {
-                biome_factor = 0.7;
-            } else if biome == Biome::Wetland {
-                biome_factor = 0.85;
-            } else if biome == Biome::Tundra {
-                biome_factor = 0.95;
-            } else if biome == Biome::Desert {
-                biome_factor = 1.9;
-            }
-        }
-        CultureType::River => {
-            if biome == Biome::Wetland {
-                biome_factor = 0.8;
-            } else if biome == Biome::Desert {
-                biome_factor = 1.5;
-            }
-        }
-        CultureType::Lake => {
-            if biome == Biome::Wetland {
-                biome_factor = 0.8;
-            } else if hood_to.lake_neighbors > 0 {
-                biome_factor = 0.76;
-            }
-        }
-        CultureType::Highland => {
-            if biome == Biome::Alpine {
-                biome_factor = 0.85;
-            }
-        }
-        CultureType::Generic => {
-            if biome == Biome::TemperateGrassland
-                || biome == Biome::TemperateDeciduousForest
-                || biome == Biome::MediterraneanScrub
-                || biome == Biome::Savanna
-            {
-                biome_factor = 0.9;
-            } else if biome == Biome::Desert || biome == Biome::Tundra || biome == Biome::Wetland {
-                biome_factor = 1.45;
-            } else if biome == Biome::Ice || biome == Biome::Alpine {
-                biome_factor = 2.3;
-            }
-        }
-    }
+    let mut biome_factor = biome_step_factor(culture_type, biome, hood_to);
 
     if let Some(style) = architectural_style {
         if is_hard_biome_style(style)
@@ -146,7 +45,143 @@ pub fn culture_step_multiplier(
         }
     }
 
+
     let flux_to = cells.runoff_flux[to_cell] as f64;
+    let river_factor = river_step_factor(culture_type, flux_to, major_river_flux, hood_to);
+
+    elev_factor * biome_factor * river_factor
+}
+
+/// The cost of stepping onto open sea (`wid_to == 0`, dearer in deep water and when embarking
+/// from land) or a lake (`wid_to >= 1`); `None` for a step onto land.
+fn water_step_multiplier(culture_type: CultureType, wid_from: i32, wid_to: i32, elev_to: f64) -> Option<f64> {
+    if wid_to == 0 {
+        let embark_penalty = if wid_from == -1 {
+            if culture_type == CultureType::Naval || culture_type == CultureType::Lake {
+                1.4
+            } else {
+                4.2
+            }
+        } else {
+            0.0
+        };
+        if culture_type == CultureType::Naval {
+            return Some((if elev_to > -650.0 { 1.35 } else { 4.8 }) + embark_penalty);
+        }
+        if culture_type == CultureType::River || culture_type == CultureType::Lake || culture_type == CultureType::Generic {
+            return Some((if elev_to > -650.0 { 4.8 } else { 13.5 }) + embark_penalty);
+        }
+        return Some((if elev_to > -650.0 { 6.5 } else { 16.0 }) + embark_penalty);
+    }
+    if wid_to >= 1 {
+        if culture_type == CultureType::Lake || culture_type == CultureType::Naval {
+            return Some(1.15);
+        }
+        if culture_type == CultureType::River {
+            return Some(2.1);
+        }
+        return Some(4.0);
+    }
+    None
+}
+
+/// How height and climb slow the step (a highland culture is at home above 500 m).
+fn elevation_step_factor(culture_type: CultureType, elev_from: f64, elev_to: f64) -> f64 {
+    let climb = (elev_to - elev_from).abs();
+
+    if culture_type == CultureType::Highland {
+        if elev_to >= 500.0 {
+            0.82
+        } else {
+            1.05
+        }
+    } else if elev_to <= 550.0 {
+        0.9 + climb / 1000.0
+    } else if elev_to <= 1300.0 {
+        1.2 + (elev_to - 550.0) / 700.0 + climb / 800.0
+    } else {
+        f64::min(6.5, 2.8 + (elev_to - 1300.0) / 400.0 + climb / 600.0)
+    }
+}
+
+fn nomadic_biome_factor(biome: Biome) -> f64 {
+    if biome == Biome::TemperateGrassland {
+        0.65
+    } else if biome == Biome::Savanna {
+        0.72
+    } else if biome == Biome::MediterraneanScrub {
+        0.85
+    } else if biome == Biome::Desert || biome == Biome::Tundra {
+        0.95
+    } else if is_forest_biome(biome) {
+        2.2
+    } else if biome == Biome::Wetland {
+        2.4
+    } else {
+        1.0
+    }
+}
+
+fn hunting_biome_factor(biome: Biome) -> f64 {
+    if is_forest_biome(biome) {
+        0.7
+    } else if biome == Biome::Wetland {
+        0.85
+    } else if biome == Biome::Tundra {
+        0.95
+    } else if biome == Biome::Desert {
+        1.9
+    } else {
+        1.0
+    }
+}
+
+fn generic_biome_factor(biome: Biome) -> f64 {
+    if matches!(
+        biome,
+        Biome::TemperateGrassland | Biome::TemperateDeciduousForest | Biome::MediterraneanScrub | Biome::Savanna
+    ) {
+        0.9
+    } else if matches!(biome, Biome::Desert | Biome::Tundra | Biome::Wetland) {
+        1.45
+    } else if biome == Biome::Ice || biome == Biome::Alpine {
+        2.3
+    } else {
+        1.0
+    }
+}
+
+/// How the biome of the cell stepped onto suits the culture's way of life.
+fn biome_step_factor(culture_type: CultureType, biome: Biome, hood_to: &CellNeighborhood) -> f64 {
+    match culture_type {
+        CultureType::Naval => if hood_to.ocean_neighbors > 0 { 0.72 } else { 1.22 },
+        CultureType::Nomadic => nomadic_biome_factor(biome),
+        CultureType::Hunting => hunting_biome_factor(biome),
+        CultureType::River => {
+            if biome == Biome::Wetland {
+                0.8
+            } else if biome == Biome::Desert {
+                1.5
+            } else {
+                1.0
+            }
+        }
+        CultureType::Lake => {
+            if biome == Biome::Wetland {
+                0.8
+            } else if hood_to.lake_neighbors > 0 {
+                0.76
+            } else {
+                1.0
+            }
+        }
+        CultureType::Highland => if biome == Biome::Alpine { 0.85 } else { 1.0 },
+        CultureType::Generic => generic_biome_factor(biome),
+    }
+}
+
+/// How rivers help river and lake cultures along, and how a major river bars the others.
+fn river_step_factor(culture_type: CultureType, flux_to: f64, major_river_flux: f64, hood_to: &CellNeighborhood) -> f64 {
     let mut river_factor = 1.0;
     if culture_type == CultureType::River {
         river_factor = if flux_to >= 4.0 { 0.72 } else { 1.1 };
@@ -155,8 +190,7 @@ pub fn culture_step_multiplier(
     } else if flux_to > major_river_flux {
         river_factor = f64::min(3.5, 1.85 + (flux_to - major_river_flux) / (major_river_flux * 2.5));
     }
-
-    elev_factor * biome_factor * river_factor
+    river_factor
 }
 
 /// A major landmass: `{ size, bestCell }`.

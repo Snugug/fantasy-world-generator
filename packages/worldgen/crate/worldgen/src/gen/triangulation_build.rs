@@ -54,85 +54,12 @@ pub(super) fn build(pts: &[[f64; 2]]) -> Triangulation {
 
     for &i in &order {
         let i = i as usize;
-        let p = pts[i];
-        let k = key(p);
-        let mut start = NONE;
-        for j in 0..hash_size {
-            start = hash[(k + j) % hash_size];
-            if start != NONE && b.hull_next[start as usize] != NONE {
-                break;
-            }
-        }
-        // The first hull edge `e -> next` that `p` sees (lies to the right of).
-        let start = b.hull_prev[start as usize] as usize;
-        let mut e = start;
-        loop {
-            let q = b.hull_next[e] as usize;
-            if orient(pts[e], pts[q], p) < 0.0 {
-                break;
-            }
-            e = q;
-            if e == start {
-                e = usize::MAX;
-                break;
-            }
-        }
-        if e == usize::MAX {
-            continue; // on the hull or inside it: a duplicate point
-        }
-
-        let q = b.hull_next[e] as usize;
-        let t = b.add_triangle(e, i, q, NONE, NONE, b.hull_tri[e]);
-        b.hull_tri[e] = t as u32;
-        b.hull_tri[i] = t as u32 + 1;
-        b.legalize(t + 2);
-
-        // Fan forward over the other visible edges.
-        let mut fwd = q;
-        loop {
-            let q = b.hull_next[fwd] as usize;
-            if orient(pts[fwd], pts[q], p) >= 0.0 {
-                break;
-            }
-            let t = b.add_triangle(i, q, fwd, NONE, b.hull_tri[fwd], b.hull_tri[i]);
-            b.hull_tri[i] = t as u32;
-            b.legalize(t + 1);
-            b.hull_next[fwd] = NONE;
-            fwd = q;
-        }
-        // And backward, when the first visible edge was where the search started.
-        if e == start {
-            loop {
-                let q = b.hull_prev[e] as usize;
-                if orient(pts[q], pts[e], p) >= 0.0 {
-                    break;
-                }
-                let t = b.add_triangle(q, i, e, NONE, b.hull_tri[e], b.hull_tri[q]);
-                b.hull_tri[q] = t as u32;
-                b.legalize(t + 2);
-                b.hull_next[e] = NONE;
-                e = q;
-            }
-        }
-
-        b.hull_prev[i] = e as u32;
-        b.hull_next[e] = i as u32;
-        b.hull_next[i] = fwd as u32;
-        b.hull_prev[fwd] = i as u32;
-        hull_start = e;
-        hash[k] = i as u32;
-        hash[key(pts[e])] = e as u32;
-    }
-
-    let mut hull = Vec::new();
-    let mut h = hull_start;
-    loop {
-        hull.push(h as u32);
-        h = b.hull_next[h] as usize;
-        if h == hull_start {
-            break;
+        if let Some(e) = b.insert_point(i, center, &mut hash) {
+            hull_start = e;
         }
     }
+
+    let hull = b.extract_hull(hull_start);
     Triangulation { triangles: b.triangles, halfedges: b.halfedges, hull }
 }
 
@@ -146,6 +73,92 @@ fn collinear(pts: &[[f64; 2]]) -> Triangulation {
 }
 
 impl Builder<'_> {
+    fn find_visible_hull_edge(&self, p: [f64; 2], k: usize, hash: &[u32]) -> Option<(usize, usize)> {
+        let hash_size = hash.len();
+        let mut start = NONE;
+        for j in 0..hash_size {
+            start = hash[(k + j) % hash_size];
+            if start != NONE && self.hull_next[start as usize] != NONE {
+                break;
+            }
+        }
+        // The first hull edge `e -> next` that `p` sees (lies to the right of).
+        let start = self.hull_prev[start as usize] as usize;
+        let mut e = start;
+        loop {
+            let q = self.hull_next[e] as usize;
+            if orient(self.pts[e], self.pts[q], p) < 0.0 {
+                return Some((start, e));
+            }
+            e = q;
+            if e == start {
+                return None; // on the hull or inside it: a duplicate point
+            }
+        }
+    }
+
+    fn insert_point(&mut self, i: usize, center: [f64; 2], hash: &mut [u32]) -> Option<usize> {
+        let p = self.pts[i];
+        let hash_size = hash.len();
+        let k = Triangulation::hash_key(center, p, hash_size);
+        let (start, mut e) = self.find_visible_hull_edge(p, k, hash)?;
+
+        let q = self.hull_next[e] as usize;
+        let t = self.add_triangle(e, i, q, NONE, NONE, self.hull_tri[e]);
+        self.hull_tri[e] = t as u32;
+        self.hull_tri[i] = t as u32 + 1;
+        self.legalize(t + 2);
+
+        // Fan forward over the other visible edges.
+        let mut fwd = q;
+        loop {
+            let q = self.hull_next[fwd] as usize;
+            if orient(self.pts[fwd], self.pts[q], p) >= 0.0 {
+                break;
+            }
+            let t = self.add_triangle(i, q, fwd, NONE, self.hull_tri[fwd], self.hull_tri[i]);
+            self.hull_tri[i] = t as u32;
+            self.legalize(t + 1);
+            self.hull_next[fwd] = NONE;
+            fwd = q;
+        }
+        // And backward, when the first visible edge was where the search started.
+        if e == start {
+            loop {
+                let q = self.hull_prev[e] as usize;
+                if orient(self.pts[q], self.pts[e], p) >= 0.0 {
+                    break;
+                }
+                let t = self.add_triangle(q, i, e, NONE, self.hull_tri[e], self.hull_tri[q]);
+                self.hull_tri[q] = t as u32;
+                self.legalize(t + 2);
+                self.hull_next[e] = NONE;
+                e = q;
+            }
+        }
+
+        self.hull_prev[i] = e as u32;
+        self.hull_next[e] = i as u32;
+        self.hull_next[i] = fwd as u32;
+        self.hull_prev[fwd] = i as u32;
+        hash[k] = i as u32;
+        hash[Triangulation::hash_key(center, self.pts[e], hash_size)] = e as u32;
+        Some(e)
+    }
+
+    fn extract_hull(&self, hull_start: usize) -> Vec<u32> {
+        let mut hull = Vec::new();
+        let mut h = hull_start;
+        loop {
+            hull.push(h as u32);
+            h = self.hull_next[h] as usize;
+            if h == hull_start {
+                break;
+            }
+        }
+        hull
+    }
+
     fn link(&mut self, a: usize, b: u32) {
         link(&mut self.halfedges, a, b);
     }

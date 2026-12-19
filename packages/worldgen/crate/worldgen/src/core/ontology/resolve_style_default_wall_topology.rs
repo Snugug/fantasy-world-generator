@@ -182,12 +182,7 @@ pub fn resolve_style_default_wall_topology(
     if style == S::ClockworkAutomaton {
         return if scale_band == B::Town { WallTopology::RingWall } else { WallTopology::ConcentricRings };
     }
-    if style == S::Maya
-        || style == S::Polynesian
-        || style == S::HillsideBurrow
-        || style == S::SylvanCanopy
-        || style == S::NagaAmphibious
-    {
+    if matches!(style, S::Maya | S::Polynesian | S::HillsideBurrow | S::SylvanCanopy | S::NagaAmphibious) {
         return WallTopology::Unwalled;
     }
     if style == S::LivingFlora {
@@ -217,7 +212,16 @@ pub fn resolve_style_default_wall_topology(
     if style == S::Puebloan {
         return WallTopology::RingWall;
     }
+    resolve_seat_and_scale_wall_topology(style, scale_band, options)
+}
 
+fn resolve_seat_and_scale_wall_topology(
+    style: ArchitecturalStyle,
+    scale_band: SettlementScaleBand,
+    options: WallTopologyOptions,
+) -> WallTopology {
+    use ArchitecturalStyle as S;
+    use SettlementScaleBand as B;
     let has_seat_or_bluffs = (options.administrative_tier.is_some()
         && options.administrative_tier != Some(AdministrativeTier::None))
         || options.has_bluffs.unwrap_or(false);
@@ -229,7 +233,7 @@ pub fn resolve_style_default_wall_topology(
         return if scale_band == B::City { WallTopology::WardWalls } else { WallTopology::ConcentricRings };
     }
 
-    if style == S::CentralMexican || style == S::Andean || style == S::SoutheastAsian || style == S::EastSouthernAfrican {
+    if matches!(style, S::CentralMexican | S::Andean | S::SoutheastAsian | S::EastSouthernAfrican) {
         if scale_band == B::Town {
             return if style == S::Andean && options.has_bluffs.unwrap_or(false) {
                 WallTopology::WardWalls
@@ -262,10 +266,7 @@ pub fn resolve_style_default_wall_topology(
         };
     }
     if options.inequality.unwrap_or(0.0) > 0.55
-        || style == S::SouthAsian
-        || style == S::EasternSlavic
-        || style == S::WestAfrican
-        || style == S::MedievalEuropean
+        || matches!(style, S::SouthAsian | S::EasternSlavic | S::WestAfrican | S::MedievalEuropean)
     {
         return WallTopology::ConcentricRings;
     }

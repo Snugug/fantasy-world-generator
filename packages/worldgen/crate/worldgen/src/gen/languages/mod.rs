@@ -4,6 +4,7 @@
 
 pub mod assign_official_languages;
 pub mod compute_spoken_language_shares;
+mod language_cell_dijkstra;
 pub mod project_languages_to_cells;
 pub mod resolve_culture_language_namebase;
 pub mod retain_with_ancestors;
