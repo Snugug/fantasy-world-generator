@@ -1,6 +1,6 @@
 // `Pt2`, `IndexedSettlementBox`, `SettlementBBoxIndex`, `buildSettlementBBoxIndex`, `IndexedRuralSiteBox`, `RuralSiteBBoxIndex` and what goes with them.
 import { degToRad, radToDeg, type RuralSite, type Settlement, type WorldState } from '@fantasy-maps/core';
-import RBush from 'rbush';
+import { StaticBBoxIndex } from '../spatial-index/bbox-index.js';
 
 export const CITY_POLYGON_SOURCES = ['city-ground', 'city-rail-ground', 'city-water', 'city-buildings'] as const;
 
@@ -35,7 +35,7 @@ export interface IndexedSettlementBox {
 }
 
 export class SettlementBBoxIndex {
-  private readonly tree = new RBush<IndexedSettlementBox>();
+  private readonly tree = new StaticBBoxIndex<IndexedSettlementBox>();
 
   constructor(state: WorldState) {
     const radiusM = state.meta.planetRadiusMeters;
@@ -84,7 +84,7 @@ export interface IndexedRuralSiteBox {
 }
 
 export class RuralSiteBBoxIndex {
-  private readonly tree = new RBush<IndexedRuralSiteBox>();
+  private readonly tree = new StaticBBoxIndex<IndexedRuralSiteBox>();
 
   constructor(state: WorldState) {
     const sites = state.ruralSites ?? [];

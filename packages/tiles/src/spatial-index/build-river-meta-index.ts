@@ -16,7 +16,7 @@ import {
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
-import type RBush from 'rbush';
+import type { StaticBBoxIndex } from './bbox-index.js';
 
 export function haversineDistanceMeters(
   lonA: number,
@@ -53,7 +53,7 @@ function resolveRiverMouth(
   river: River,
   riverById: ReadonlyMap<number, River>,
   waterbodyKindById: ReadonlyMap<number, 'ocean' | 'freshwater-lake' | 'saltwater-lake'>,
-  riverSegmentTree: RBush<IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>>,
+  riverSegmentTree: StaticBBoxIndex<IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>>,
   confluenceTolDeg: number,
   confluenceTolSq: number,
   tributaryCounts: Map<number, number>,
@@ -96,7 +96,7 @@ function resolveRiverMouth(
 
 function findSettlementsAlongRiver(
   coords: Float32Array,
-  settlementTree: RBush<IndexedEntity<Settlement>>,
+  settlementTree: StaticBBoxIndex<IndexedEntity<Settlement>>,
   corridorPadLat: number,
   radiusM: number,
 ): number[] {
@@ -159,10 +159,10 @@ export function buildRiverMetaIndex(
   state: WorldState,
   radiusM: number,
   waterbodyKindById: ReadonlyMap<number, 'ocean' | 'freshwater-lake' | 'saltwater-lake'>,
-  riverSegmentTree: RBush<
+  riverSegmentTree: StaticBBoxIndex<
     IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>
   >,
-  settlementTree: RBush<IndexedEntity<Settlement>>,
+  settlementTree: StaticBBoxIndex<IndexedEntity<Settlement>>,
 ): Map<number, HitRiverMeta> {
   const riverMetaById = new Map<number, HitRiverMeta>();
   const riverById = new Map<number, River>(state.rivers.map((r) => [r.id, r]));

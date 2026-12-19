@@ -5,14 +5,14 @@ import { layoutTileSymbolsEmitCenteredText } from './emit-centered-text.js';
 import type { LayoutTileSymbolsArgs } from './layout-tile-symbols-args.js';
 import { layoutTileSymbolsStep2 } from './step2.js';
 import type { BBoxItem, SymbolGpuBuffers } from './symbol-gpu-buffers.js';
-import type RBush from 'rbush';
+import type { BoxCollisionIndex } from '../spatial-index/bbox-index.js';
 
 export function layoutTileSymbols(
   features: ReadonlyArray<VtLikeFeature>,
   atlas: SdfGlyphAtlas,
   tileZoom: number = 6,
-  sharedCollisionTree?: RBush<BBoxItem>,
-  avoid?: RBush<BBoxItem>,
+  sharedCollisionTree?: BoxCollisionIndex,
+  avoid?: BoxCollisionIndex,
 ): SymbolGpuBuffers {
   const args: LayoutTileSymbolsArgs = { features, atlas, tileZoom, sharedCollisionTree, avoid };
   const emitCenteredTextPart = layoutTileSymbolsEmitCenteredText(args);

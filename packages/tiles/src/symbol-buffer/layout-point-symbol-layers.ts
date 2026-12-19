@@ -11,7 +11,7 @@ import {
   tryPlacePointLabel,
 } from './point-label-placement.js';
 import type { BBoxItem, SymbolGpuBuffers } from './symbol-gpu-buffers.js';
-import RBush from 'rbush';
+import { BoxCollisionIndex } from '../spatial-index/bbox-index.js';
 
 export interface PointSymbolLayerInput {
   name: string;
@@ -58,8 +58,8 @@ function placePrimaryDynamicIcons(
   targets: PointSymbolWriteTarget[],
   atlas: SdfGlyphAtlas,
   zoomGrow: number,
-  fullTree: RBush<BBoxItem>,
-  primaryTree: RBush<BBoxItem>,
+  fullTree: BoxCollisionIndex,
+  primaryTree: BoxCollisionIndex,
 ): TaggedPointSymbol[] {
   primaryDynamic.sort((a, b) => {
     if (a.spec.iconTier !== b.spec.iconTier) return a.spec.iconTier - b.spec.iconTier;
@@ -86,7 +86,7 @@ function placeSecondaryDynamicLayers(
   atlasBase: number,
   atlasPad: number,
   zoomGrow: number,
-  fullTree: RBush<BBoxItem>,
+  fullTree: BoxCollisionIndex,
 ): void {
   for (let li = 0; li < secondaryDynamicByLayer.length; li++) {
     const items = secondaryDynamicByLayer[li]!;
@@ -131,10 +131,10 @@ export function layoutPointSymbolLayers(
   layers: ReadonlyArray<PointSymbolLayerInput>,
   atlas: SdfGlyphAtlas,
   tileZoom: number = 6,
-  sharedCollisionTree?: RBush<BBoxItem>,
+  sharedCollisionTree?: BoxCollisionIndex,
 ): Record<string, SymbolGpuBuffers> {
-  const fullTree = sharedCollisionTree ?? new RBush<BBoxItem>();
-  const primaryTree = new RBush<BBoxItem>();
+  const fullTree = sharedCollisionTree ?? new BoxCollisionIndex();
+  const primaryTree = new BoxCollisionIndex();
   const atlasBase = atlas.baseFontSize ?? 24;
   const atlasPad = atlas.buffer ?? (atlasBase >= 48 ? 12 : atlasBase >= 36 ? 4 : 3);
   const zoomGrow = settlementZoomScale(tileZoom);

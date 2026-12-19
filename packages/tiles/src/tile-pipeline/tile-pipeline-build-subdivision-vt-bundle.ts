@@ -10,7 +10,7 @@ import type { SubdivisionOverlaySources } from '../world-geojson.js';
 import type { CompiledTileLayerPatch, SubdivisionVtBundle } from './collect-world-atlas-charset.js';
 import type { TilePipeline } from './tile-pipeline.js';
 import type { TileCoord } from '@fantasy-maps/core';
-import geojsonvt from 'geojson-vt';
+import { createTileFeatureIndex } from './tile-feature-index.js';
 
 /** Installs or clears the lazy Languages overlay vector-tile index on demand. */
 export function tilePipelineSetLanguagesSource(self: TilePipeline, collection: GeoJSON.FeatureCollection | null): void {
@@ -18,12 +18,8 @@ export function tilePipelineSetLanguagesSource(self: TilePipeline, collection: G
     self.languagesVtIndex = null;
     return;
   }
-  self.languagesVtIndex = geojsonvt(collection, {
-    maxZoom: 20,
-    indexMaxZoom: 7,
-    indexMaxPoints: 200_000,
+  self.languagesVtIndex = createTileFeatureIndex(collection, {
     tolerance: 0.25,
-    extent: 4096,
     buffer: 128,
     lineMetrics: false,
   });
@@ -35,12 +31,8 @@ export function tilePipelineSetCulturesSource(self: TilePipeline, collection: Ge
     self.culturesVtIndex = null;
     return;
   }
-  self.culturesVtIndex = geojsonvt(collection, {
-    maxZoom: 20,
-    indexMaxZoom: 7,
-    indexMaxPoints: 200_000,
+  self.culturesVtIndex = createTileFeatureIndex(collection, {
     tolerance: 0.25,
-    extent: 4096,
     buffer: 128,
     lineMetrics: false,
   });
@@ -57,36 +49,24 @@ export function tilePipelineBuildSubdivisionVtBundle(self: TilePipeline, sources
   return {
     polygons:
       sources.polygons.features.length > 0
-        ? geojsonvt(sources.polygons, {
-            maxZoom: 20,
-            indexMaxZoom: 7,
-            indexMaxPoints: 200_000,
+        ? createTileFeatureIndex(sources.polygons, {
             tolerance: 0.25,
-            extent: 4096,
             buffer: 128,
             lineMetrics: false,
           })
         : null,
     borders:
       sources.borders.features.length > 0
-        ? geojsonvt(sources.borders, {
-            maxZoom: 20,
-            indexMaxZoom: 7,
-            indexMaxPoints: 200_000,
+        ? createTileFeatureIndex(sources.borders, {
             tolerance: 0.25,
-            extent: 4096,
             buffer: 128,
             lineMetrics: true,
           })
         : null,
     labels:
       sources.labels.features.length > 0
-        ? geojsonvt(sources.labels, {
-            maxZoom: 20,
-            indexMaxZoom: 7,
-            indexMaxPoints: 200_000,
+        ? createTileFeatureIndex(sources.labels, {
             tolerance: 0.25,
-            extent: 4096,
             buffer: 1024,
             lineMetrics: false,
           })
@@ -144,24 +124,16 @@ export function tilePipelineSetVolcanoesSource(self: TilePipeline, collection: G
 export function tilePipelineSetSeismicSources(self: TilePipeline, zones: GeoJSON.FeatureCollection | null, faults: GeoJSON.FeatureCollection | null): void {
   self.seismicZonesVtIndex =
     zones && zones.features.length > 0
-      ? geojsonvt(zones, {
-          maxZoom: 20,
-          indexMaxZoom: 7,
-          indexMaxPoints: 200_000,
+      ? createTileFeatureIndex(zones, {
           tolerance: 0.25,
-          extent: 4096,
           buffer: 128,
           lineMetrics: false,
         })
       : null;
   self.faultLinesVtIndex =
     faults && faults.features.length > 0
-      ? geojsonvt(faults, {
-          maxZoom: 20,
-          indexMaxZoom: 7,
-          indexMaxPoints: 200_000,
+      ? createTileFeatureIndex(faults, {
           tolerance: 0.25,
-          extent: 4096,
           buffer: 128,
           lineMetrics: true,
         })
@@ -194,12 +166,8 @@ export function tilePipelineSetCellsSource(self: TilePipeline, collection: GeoJS
     self.cellsVtIndex = null;
     return;
   }
-  self.cellsVtIndex = geojsonvt(collection, {
-    maxZoom: 20,
-    indexMaxZoom: 7,
-    indexMaxPoints: 200_000,
+  self.cellsVtIndex = createTileFeatureIndex(collection, {
     tolerance: 0.25,
-    extent: 4096,
     buffer: 128,
     lineMetrics: true,
   });
@@ -209,12 +177,8 @@ export function tilePipelineSetCellsSource(self: TilePipeline, collection: GeoJS
 export function tilePipelineSetLandUseSources(self: TilePipeline, landUse: GeoJSON.FeatureCollection | null, ruralSites: GeoJSON.FeatureCollection | null): void {
   self.landUseVtIndex =
     landUse && landUse.features.length > 0
-      ? geojsonvt(landUse, {
-          maxZoom: 20,
-          indexMaxZoom: 7,
-          indexMaxPoints: 200_000,
+      ? createTileFeatureIndex(landUse, {
           tolerance: 0.25,
-          extent: 4096,
           buffer: 128,
           lineMetrics: false,
         })

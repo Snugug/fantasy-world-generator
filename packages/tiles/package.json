@@ -15,12 +15,7 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@fantasy-maps/core": "workspace:*",
-    "@mapbox/tiny-sdf": "^2.0.6",
-    "geojson-vt": "^4.0.2",
-    "kdbush": "^4.0.2",
-    "potpack": "^2.0.0",
-    "rbush": "^4.0.1"
+    "@fantasy-maps/core": "workspace:*"
   },
   "devDependencies": {
     "@fantasy-maps/worldgen": "workspace:*",

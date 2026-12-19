@@ -2,7 +2,7 @@ import type { VtLikeFeature } from '../polygon-buffer.js';
 import type { SdfGlyphAtlas } from '../sdf-atlas.js';
 import type { LayoutTileSymbolsArgs } from './layout-tile-symbols-args.js';
 import type { BBoxItem } from './symbol-gpu-buffers.js';
-import RBush from 'rbush';
+import { BoxCollisionIndex } from '../spatial-index/bbox-index.js';
 
 /** Where centered text is written: its vertex and index arrays and the next vertex number. */
 interface CenteredTextTarget {
@@ -60,7 +60,7 @@ export function layoutTileSymbolsEmitCenteredText(args: LayoutTileSymbolsArgs) {
   const { atlas, features, sharedCollisionTree, avoid } = args;
   const rank = (f: VtLikeFeature) => Number(f.tags?.priority ?? f.tags?.category ?? 0);
   const sorted = [...features].filter((f) => f.type === 1 && typeof f.tags?.name === 'string').sort((a, b) => rank(b) - rank(a));
-  const collisionTree = sharedCollisionTree ?? new RBush<BBoxItem>();
+  const collisionTree = sharedCollisionTree ?? new BoxCollisionIndex();
   const target: CenteredTextTarget = { verts: [], indices: [], vBase: { now: 0 } };
   // Approximate collision box in 0..4096 tile space (assuming ~512 CSS px/tile -> 8 tile units/px)
   const pxToTile = 8;

@@ -30,7 +30,7 @@ import {
   type Waterfall,
   type WealthStratum,
 } from '@fantasy-maps/core';
-import RBush from 'rbush';
+import { StaticBBoxIndex } from './bbox-index.js';
 
 export interface HitWardDetails {
   id: string;
@@ -229,8 +229,8 @@ export function getBuildingBboxes(geom: RealizedSettlementGeometry): Float32Arra
 
 export function buildPolygonTree(
   polygons: ReadonlyArray<ReadonlyArray<ReadonlyArray<[number, number]>>>,
-): RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>> {
-  const tree = new RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>();
+): StaticBBoxIndex<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>> {
+  const tree = new StaticBBoxIndex<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>();
   const items: Array<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>> = [];
   for (const polyRings of polygons) {
     const outer = polyRings[0];

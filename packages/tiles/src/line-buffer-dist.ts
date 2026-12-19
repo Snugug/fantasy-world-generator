@@ -1,7 +1,7 @@
 /**
  * Resolves the starting arc-length offset (in tile units) for clipped polyline `lineIdx` so
  * repeating line patterns (sleepers, dashes, bridge planks, wall merlons) stay seamless across
- * tile boundaries for both custom clipped features (`runStartDists`) and `geojson-vt` lineMetrics.
+ * tile boundaries for both custom clipped features (`runStartDists`) and tile-sliced line metrics.
  */
 export function resolveClippedLineStartDist(
   runStartDists: readonly number[] | undefined,

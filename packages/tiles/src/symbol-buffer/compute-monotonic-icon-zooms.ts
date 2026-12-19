@@ -2,7 +2,7 @@
 import { lonLatToMercatorNormalized } from '@fantasy-maps/core';
 import { settlementZoomScale } from './point-label-placement.js';
 import type { BBoxItem } from './symbol-gpu-buffers.js';
-import RBush from 'rbush';
+import { BoxCollisionIndex } from '../spatial-index/bbox-index.js';
 
 export interface MonotonicPointSourceInput {
   name: string;
@@ -123,7 +123,7 @@ function solveMonotonicAppearZooms(candidates: CandidatePoint[]): void {
   for (let z = 0; z <= MAX_SOLVE_ZOOM && unplaced.length > 0; z++) {
     const worldPx = TILE_CSS_PX * 2 ** z;
     const scale = settlementZoomScale(z);
-    const tree = new RBush<BBoxItem>();
+    const tree = new BoxCollisionIndex();
     if (placed.length > 0) {
       const existingBoxes: BBoxItem[] = new Array(placed.length);
       for (let i = 0; i < placed.length; i++) {

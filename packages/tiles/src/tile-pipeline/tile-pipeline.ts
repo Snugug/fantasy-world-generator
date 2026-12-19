@@ -38,23 +38,23 @@ import {
 import { rebuildMonotonicPointIndexes } from './rebuild-monotonic-point-indexes.js';
 import { tilePipelineGetTile } from './tile-pipeline-get-tile.js';
 import type { RuralSiteGeometryResolver, SettlementGeometryResolver, TileCoord, WorldState } from '@fantasy-maps/core';
-import geojsonvt from 'geojson-vt';
+import { createTileFeatureIndex, type TileFeatureIndex } from './tile-feature-index.js';
 
 export class TilePipeline {
-  readonly vtIndexes = new Map<string, ReturnType<typeof geojsonvt>>();
+  readonly vtIndexes = new Map<string, TileFeatureIndex>();
   readonly macroTransitIndexes = new Map<MacroTransitSource, IndexedMacroLineFeature[]>();
-  religionsVtIndex: ReturnType<typeof geojsonvt> | null = null;
-  languagesVtIndex: ReturnType<typeof geojsonvt> | null = null;
-  culturesVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  religionsVtIndex: TileFeatureIndex | null = null;
+  languagesVtIndex: TileFeatureIndex | null = null;
+  culturesVtIndex: TileFeatureIndex | null = null;
   provincesVt: SubdivisionVtBundle | null = null;
   municipalitiesVt: SubdivisionVtBundle | null = null;
-  volcanoesVtIndex: ReturnType<typeof geojsonvt> | null = null;
-  seismicZonesVtIndex: ReturnType<typeof geojsonvt> | null = null;
-  faultLinesVtIndex: ReturnType<typeof geojsonvt> | null = null;
-  cellsVtIndex: ReturnType<typeof geojsonvt> | null = null;
-  landUseVtIndex: ReturnType<typeof geojsonvt> | null = null;
-  ruralSitesVtIndex: ReturnType<typeof geojsonvt> | null = null;
-  naturalLandmarksVtIndex: ReturnType<typeof geojsonvt> | null = null;
+  volcanoesVtIndex: TileFeatureIndex | null = null;
+  seismicZonesVtIndex: TileFeatureIndex | null = null;
+  faultLinesVtIndex: TileFeatureIndex | null = null;
+  cellsVtIndex: TileFeatureIndex | null = null;
+  landUseVtIndex: TileFeatureIndex | null = null;
+  ruralSitesVtIndex: TileFeatureIndex | null = null;
+  naturalLandmarksVtIndex: TileFeatureIndex | null = null;
   volcanoesSourceOverride: GeoJSON.FeatureCollection | null = null;
   ruralSitesSourceOverride: GeoJSON.FeatureCollection | null = null;
   naturalLandmarksSource: GeoJSON.FeatureCollection | null = null;
@@ -98,7 +98,7 @@ export class TilePipeline {
   }
 
   getSourceFeatures(
-    primary: ReturnType<typeof geojsonvt> | null,
+    primary: TileFeatureIndex | null,
     fallbackKey?: string,
     coord?: TileCoord,
   ): VtLikeFeature[] {
@@ -269,12 +269,8 @@ export function tilePipelineSetReligionsSource(self: TilePipeline, collection: G
     self.religionsVtIndex = null;
     return;
   }
-  self.religionsVtIndex = geojsonvt(collection, {
-    maxZoom: 20,
-    indexMaxZoom: 7,
-    indexMaxPoints: 200_000,
+  self.religionsVtIndex = createTileFeatureIndex(collection, {
     tolerance: 0.25,
-    extent: 4096,
     buffer: 128,
     lineMetrics: false,
   });

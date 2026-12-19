@@ -37,28 +37,28 @@ import {
   type Waterfall,
   type WorldState,
 } from '@fantasy-maps/core';
-import type KDBush from 'kdbush';
-import RBush from 'rbush';
+import { StaticBBoxIndex } from './bbox-index.js';
+import type { MercatorPointGrid } from './mercator-point-grid.js';
 
 export class SpatialQueryEngine {
-  readonly mercatorKd: KDBush;
+  readonly mercatorKd: MercatorPointGrid;
   readonly cellNx: Float64Array;
   readonly cellNy: Float64Array;
   readonly mercatorSearchRadius: number;
   readonly hasLandmassPolygons: boolean;
-  readonly landmassTree: RBush<
+  readonly landmassTree: StaticBBoxIndex<
     IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>
   >;
-  readonly lakeTree: RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>;
-  readonly settlementTree = new RBush<IndexedEntity<Settlement>>();
-  readonly volcanoTree = new RBush<IndexedEntity<Volcano>>();
-  readonly waterfallTree = new RBush<IndexedEntity<Waterfall>>();
-  readonly ruralSiteTree = new RBush<IndexedEntity<RuralSite>>();
-  readonly riverSegmentTree = new RBush<
+  readonly lakeTree: StaticBBoxIndex<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>;
+  readonly settlementTree = new StaticBBoxIndex<IndexedEntity<Settlement>>();
+  readonly volcanoTree = new StaticBBoxIndex<IndexedEntity<Volcano>>();
+  readonly waterfallTree = new StaticBBoxIndex<IndexedEntity<Waterfall>>();
+  readonly ruralSiteTree = new StaticBBoxIndex<IndexedEntity<RuralSite>>();
+  readonly riverSegmentTree = new StaticBBoxIndex<
     IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>
   >();
-  readonly riverPolygonTree = new RBush<IndexedEntity<{ river: River; poly: RiverWaterPolygon }>>();
-  readonly routeSegmentTree = new RBush<
+  readonly riverPolygonTree = new StaticBBoxIndex<IndexedEntity<{ river: River; poly: RiverWaterPolygon }>>();
+  readonly routeSegmentTree = new StaticBBoxIndex<
     IndexedEntity<{ route: Route; ax: number; ay: number; bx: number; by: number }>
   >();
   readonly polityById = new Map<number, Polity>();
@@ -132,7 +132,7 @@ export class SpatialQueryEngine {
   isPointInTree(
     lon: number,
     lat: number,
-    tree: RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>,
+    tree: StaticBBoxIndex<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>,
   ): boolean {
     const candidates = tree.search({ minX: lon, minY: lat, maxX: lon, maxY: lat });
     for (let i = 0; i < candidates.length; i++) {

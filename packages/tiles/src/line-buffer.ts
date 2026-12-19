@@ -21,7 +21,7 @@ interface LineFeatureStyle {
   widthEnd: number;
   blendStart: number;
   blendEnd: number;
-  /** The part of the whole line this tile's piece covers (geojson-vt lineMetrics). */
+  /** The part of the whole line this tile's piece covers (`clipStart`/`clipEnd` line metrics). */
   clipStart: number;
   clipEnd: number;
   runStartDists: readonly number[] | undefined;
@@ -41,8 +41,8 @@ function lineFeatureStyle(f: VtLikeFeature): LineFeatureStyle {
   const scalarA = Number(f.tags?.scalarA ?? 1);
   const scalarB = Number(f.tags?.scalarB ?? 0);
   const isTaperedRiver = Number(f.tags?.isTaperedRiver ?? 0) === 1;
-  const rawClipStart = Number(f.tags?.mapbox_clip_start ?? 0);
-  const rawClipEnd = Number(f.tags?.mapbox_clip_end ?? 1);
+  const rawClipStart = Number(f.tags?.clipStart ?? f.tags?.mapbox_clip_start ?? 0);
+  const rawClipEnd = Number(f.tags?.clipEnd ?? f.tags?.mapbox_clip_end ?? 1);
   const clipStart = Number.isFinite(rawClipStart) ? rawClipStart : 0;
   const clipEnd = Number.isFinite(rawClipEnd) ? rawClipEnd : 1;
   const runStartDists = Array.isArray(f.tags?.runStartDists)

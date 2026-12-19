@@ -2,7 +2,7 @@
 import type { SdfGlyphAtlas } from '../sdf-atlas.js';
 import { type ClassifiedPointSymbol, classifyPointSymbol } from './classify-point-symbol.js';
 import type { BBoxItem } from './symbol-gpu-buffers.js';
-import type RBush from 'rbush';
+import type { BoxCollisionIndex } from '../spatial-index/bbox-index.js';
 
 export { type ClassifiedPointSymbol, classifyPointSymbol };
 
@@ -127,8 +127,8 @@ function buildLabelPlacementCandidates(
 
 function chooseLabelCandidate(
   candidates: ReadonlyArray<LabelPlacementCandidate>,
-  collisionTree: RBush<BBoxItem>,
-  fallbackCollisionTree?: RBush<BBoxItem>,
+  collisionTree: BoxCollisionIndex,
+  fallbackCollisionTree?: BoxCollisionIndex,
 ): LabelPlacementCandidate | null {
   for (let i = 0; i < candidates.length; i++) {
     const c = candidates[i]!;
@@ -191,8 +191,8 @@ export function tryPlacePointLabel(
   atlasPad: number,
   spec: ClassifiedPointSymbol,
   zoomGrow: number,
-  collisionTree: RBush<BBoxItem>,
-  fallbackCollisionTree?: RBush<BBoxItem>,
+  collisionTree: BoxCollisionIndex,
+  fallbackCollisionTree?: BoxCollisionIndex,
 ): boolean {
   const scale = spec.fontSize / atlasBase;
   const fallbackAdvance = atlasBase * 0.5;

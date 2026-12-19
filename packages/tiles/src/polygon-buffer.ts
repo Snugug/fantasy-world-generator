@@ -38,7 +38,7 @@ function signedRingArea(ring: Ring): number {
 
 /**
  * A feature's rings as polygons: each ring wound like the first starts a polygon, and the rings
- * wound the other way after it are its holes (the order geojson-vt writes them in).
+ * wound the other way after it are its holes (the order our tile slicer writes them in).
  */
 function polygonsOf(rings: readonly Ring[]): Ring[][] {
   const polygons: Ring[][] = [];

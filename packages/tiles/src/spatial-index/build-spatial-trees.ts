@@ -10,26 +10,21 @@ import {
   type Settlement,
   type WorldState,
 } from '@fantasy-maps/core';
-import KDBush from 'kdbush';
+import { MercatorPointGrid } from './mercator-point-grid.js';
 
 export function buildMercatorKdIndex(
   mesh: WorldState['mesh'],
   meta: WorldState['meta'],
-): { mercatorKd: KDBush; cellNx: Float64Array; cellNy: Float64Array; mercatorSearchRadius: number } {
+): { mercatorKd: MercatorPointGrid; cellNx: Float64Array; cellNy: Float64Array; mercatorSearchRadius: number } {
   const cellCount = mesh.cellCount;
   const cellNx = new Float64Array(cellCount);
   const cellNy = new Float64Array(cellCount);
-  const mercatorKd = new KDBush(Math.max(1, cellCount));
   for (let c = 0; c < cellCount; c++) {
     const [nx, ny] = lonLatToMercatorNormalized(mesh.cellLon[c]!, mesh.cellLat[c]!);
     cellNx[c] = nx;
     cellNy[c] = ny;
-    mercatorKd.add(nx, ny);
   }
-  if (cellCount === 0) {
-    mercatorKd.add(0.5, 0.5);
-  }
-  mercatorKd.finish();
+  const mercatorKd = new MercatorPointGrid(cellNx, cellNy);
 
   const [nxMin, nyNorth] = lonLatToMercatorNormalized(meta.bounds.minLon, meta.bounds.maxLat);
   const [nxMax, nySouth] = lonLatToMercatorNormalized(meta.bounds.maxLon, meta.bounds.minLat);

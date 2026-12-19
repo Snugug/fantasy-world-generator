@@ -18,7 +18,7 @@ import {
   type Waterfall,
   type WorldState,
 } from '@fantasy-maps/core';
-import type RBush from 'rbush';
+import type { StaticBBoxIndex } from './bbox-index.js';
 
 function resolveReligionShares(
   self: SpatialQueryEngine,
@@ -64,7 +64,7 @@ function resolveReligionShares(
 }
 
 function findClosestMarker<T extends { lon: number; lat: number }>(
-  tree: RBush<IndexedEntity<T>>,
+  tree: StaticBBoxIndex<IndexedEntity<T>>,
   lon: number,
   lat: number,
   cosLat: number,

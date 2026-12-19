@@ -40,7 +40,7 @@ function overlappingMacroLineFeatures(args: CompileCityAdjustedMacroLinesArgs) {
  * Adjusts macro regional transit polylines (`routes`, `rails`, `rail-services`, `airships`,
  * `teleportation`) at city-emergence zooms (`z >= 7`) so they integrate seamlessly with each city's
  * physical gates & distinct transit hubs instead of converging on `(0, 0)`.
- * Returns `null` when `coord.z < 7` or no city affects this tile (fast fallback to `geojson-vt`).
+ * Returns `null` when `coord.z < 7` or no city affects this tile (fast fallback to `TileFeatureIndex`).
  */
 export function compileCityAdjustedMacroLines(
   source: MacroTransitSource,
