@@ -1,10 +1,10 @@
-//! Phase 4 delta construction, apex smoothing, and Estuary/Lake fallback guard for `step3_finalize`.
+//! Phase 4 delta construction, apex smoothing, and Estuary/Lake fallback guard for `finalize_rivers`.
 
 use super::delta_network::build_organic_delta;
 use super::river_grid::{prune_local_self_crossings, relax_sharp_bends, RiverSpatialGrid};
 use super::shoreline_entry::align_river_endpoints;
-use super::step3_finalize::EvolvedMainStem;
-use super::step3_guard::CrossingGuard;
+use super::finalize_rivers::EvolvedMainStem;
+use super::crossing_guard::CrossingGuard;
 use super::terrain_surface::HydroSurface;
 use crate::core::{Prng, River, RiverChannel, RiverMouthKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;

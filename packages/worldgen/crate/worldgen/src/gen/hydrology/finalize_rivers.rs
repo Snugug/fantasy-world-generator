@@ -1,4 +1,4 @@
-//! Finalization stage of `hydrology_step3`: strict topological ordering (parents before tributaries)
+//! Finalization stage of `evolve_main_stems`: strict topological ordering (parents before tributaries)
 //! with an emptied `finalized_grid` (zero stale segments, zero self-collision), world-grid-aware sinuous
 //! deltas, rendered-shoreline alignment & coastal lasso unwinding, post-Phase-3 crossing guards,
 //! global post-finalization oxbow sweeping, freshwater-lake reconciliation, valley incision, and waterfalls.
@@ -9,7 +9,7 @@ use super::finalize_stem::{ConfluenceHints, StemFinalizer};
 use super::hydro_static::HydroStaticData;
 use super::major_basins::HydrologyMajorBasins;
 use super::river_grid::{ExcisedOxbow, RiverSpatialGrid};
-use super::step3_guard::{sweep_all_pending_oxbows, unpack_river_pts};
+use super::crossing_guard::{sweep_all_pending_oxbows, unpack_river_pts};
 use super::terrain_surface::HydroSurface;
 use super::valley_incision::incise_all_river_valleys;
 use super::waterfalls::detect_waterfalls;

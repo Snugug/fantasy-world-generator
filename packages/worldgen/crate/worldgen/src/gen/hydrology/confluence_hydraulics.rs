@@ -1,7 +1,7 @@
 //! Topological river ordering, pure tributary discharge & width continuity, and confluence
 //! exclusion masks so parents never pinch narrower downstream and tributaries never trumpet-flare.
 
-use super::step3_finalize::EvolvedMainStem;
+use super::finalize_rivers::EvolvedMainStem;
 use super::terrain_surface::HydroSurface;
 use crate::core::{river_vertex_width_meters, River, Waterbody, WaterbodyKind};
 use crate::gen::spline::Point2D;

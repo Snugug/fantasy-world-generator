@@ -1,12 +1,12 @@
 //! Post-Phase-3 global river-crossing guard & post-finalization global oxbow sweeping helpers
-//! for `step3_finalize.rs`.
+//! for `finalize_rivers.rs`.
 
 use super::confluence_hydraulics::enforce_tributary_confluence_widths;
 use super::confluence_join::{attach_acute_confluence_to_parent, ConfluenceResult};
 use super::meander_resample::compute_slopes_and_widths_capped;
 use super::oxbow_validate::{build_world_oxbow_context, sweep_excised_oxbow_polygons};
 use super::river_grid::{prune_local_self_crossings, relax_sharp_bends, ExcisedOxbow, RiverSpatialGrid};
-use super::step3_finalize::EvolvedMainStem;
+use super::finalize_rivers::EvolvedMainStem;
 use super::terrain_surface::HydroSurface;
 use crate::core::{River, RiverChannel, RiverMouthKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;

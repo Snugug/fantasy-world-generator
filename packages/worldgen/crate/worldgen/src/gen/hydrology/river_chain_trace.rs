@@ -1,4 +1,4 @@
-//! Source drainage-order ranking and atomic-ownership downhill cell-chain tracing for `step3.rs`.
+//! Source drainage-order ranking and atomic-ownership downhill cell-chain tracing for `river_evolution.rs`.
 
 use super::cell_runoff::HydrologyCellRunoff;
 use super::major_basins::HydrologyMajorBasins;

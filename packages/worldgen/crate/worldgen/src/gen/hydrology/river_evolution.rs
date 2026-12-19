@@ -1,17 +1,17 @@
 //! Main-stem river evolution stage: drainage-order sorting, pure tributary discharge,
 //! deterministic wave-parallel (by rank and overlap) two-scale non-periodic HK meandering with uniform resampling,
-//! acute tangential confluences, and handoff to `step3_finalize`.
+//! acute tangential confluences, and handoff to `finalize_rivers`.
 
 use super::cell_runoff::HydrologyCellRunoff;
 use super::fractal_displace_chain::{SYLLABLES_A, SYLLABLES_B};
 use super::hydro_static::HydroStaticData;
 use super::major_basins::HydrologyMajorBasins;
 use super::river_grid::RiverSpatialGrid;
-use super::step3_evolve::{
+use super::evolution_waves::{
     compute_chain_bbox, run_evolution_wave, try_prepare_task, EvolvedRiverOutput, PaddedBbox, RiverTask,
 };
-use super::step3_finalize::{finalize_evolved_rivers, EvolvedMainStem};
-use super::step3_trace::rank_river_sources;
+use super::finalize_rivers::{finalize_evolved_rivers, EvolvedMainStem};
+use super::river_chain_trace::rank_river_sources;
 use super::terrain_surface::HydroSurface;
 use crate::core::{River, RiverMouthKind, WorldState};
 use crate::gen::terrain_ground::TerrainGround;
@@ -20,7 +20,7 @@ use rustc_hash::FxHashSet;
 
 /// Synthesizes realistic meandering, branching, deltaic, estuarine, and waterfall rivers.
 /// Assumes `state.waterbodies` and initial `state.landmass_polygons` are already extracted.
-pub fn hydrology_step3(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr: &mut HydrologyCellRunoff) {
+pub fn evolve_main_stems(state: &mut WorldState, mb: &mut HydrologyMajorBasins, cr: &mut HydrologyCellRunoff) {
     let mut tg = TerrainGround::new();
 
     let source_ranks = rank_river_sources(state, mb, cr);
