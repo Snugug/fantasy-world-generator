@@ -87,16 +87,8 @@ function collectRunWetIntervals(
   return rawWet;
 }
 
-/**
- * Subdivides post-warp city `rails` polylines at exact wet river/estuary bank entry/exit points
- * (`>= 6 m` wet span, expanded by `+6 m` dry abutment overlap on each bank) so genuine river
- * crossings inside a city's deflection influence render with `scalarB = 5` stone bridge parapets.
- */
-export function tagWarpedRailBridges(
-  runs: ReadonlyArray<Pt2[]>,
-  activeCities: ReadonlyArray<ActiveCityHub>,
-  state: WorldState,
-): { plainRuns: Pt2[][]; bridgeRuns: Pt2[][] } {
+/** The active cities that have a hub and rivers near them, each with its river guard and its rivers' box in tile units. */
+function riverCitiesOf(activeCities: ReadonlyArray<ActiveCityHub>, state: WorldState): RiverCityEntry[] {
   const riverCities: RiverCityEntry[] = [];
   for (let i = 0; i < activeCities.length; i++) {
     const city = activeCities[i]!;
@@ -112,6 +104,74 @@ export function tagWarpedRailBridges(
       maxY: city.originY - guard.riverMinY * city.scale,
     });
   }
+  return riverCities;
+}
+
+/** The river cities whose rivers' box meets the box of `run`. */
+function riverCitiesNearRun(run: ReadonlyArray<Pt2>, riverCities: ReadonlyArray<RiverCityEntry>): RiverCityEntry[] {
+  let rMinX = Infinity, rMinY = Infinity, rMaxX = -Infinity, rMaxY = -Infinity;
+  for (let i = 0; i < run.length; i++) {
+    const [x, y] = run[i]!;
+    if (x < rMinX) rMinX = x;
+    if (y < rMinY) rMinY = y;
+    if (x > rMaxX) rMaxX = x;
+    if (y > rMaxY) rMaxY = y;
+  }
+  return riverCities.filter((rc) => rc.maxX >= rMinX && rc.minX <= rMaxX && rc.maxY >= rMinY && rc.minY <= rMaxY);
+}
+
+/**
+ * The stretches of `run` (distances along it, `cum` at each point) to draw as bridge: where it is
+ * over river water of the cities `near` for long enough, with an abutment on each bank, never
+ * reaching into a station's throat.
+ */
+function bridgeStretchesOfRun(run: Pt2[], cum: Float64Array, near: ReadonlyArray<RiverCityEntry>): Array<[number, number]> {
+  const totalLen = cum[run.length - 1]!;
+  const scale = near[0]!.city.scale;
+  const inThroat = (tx: number, ty: number): boolean =>
+    near.some(({ city }) => {
+      if (!city.throat) return false;
+      const dxH = tx - city.throat.hx;
+      const dyH = ty - city.throat.hy;
+      const len = throatEndRadius(city.throat, dxH, dyH, 0);
+      return dxH * dxH + dyH * dyH <= len * len + 1e-6;
+    });
+  const isWet = (tx: number, ty: number): boolean =>
+    !inThroat(tx, ty) &&
+    near.some(({ city, guard }) => {
+      const dxO = tx - city.originX;
+      const dyO = ty - city.originY;
+      const coverR = Math.max(city.maxInfluence, 1_150 * city.scale);
+      return dxO * dxO + dyO * dyO <= coverR * coverR &&
+        classifyPointInRiver(guard, dxO / city.scale, -dyO / city.scale, 0).inWater;
+    });
+  const mergedWet = mergeIntervals(collectRunWetIntervals(run, cum, near, isWet, Math.max(0.5, 2.5 * scale)), 0.5 * scale);
+  const minWetTU = MIN_BRIDGE_WET_SPAN_M * scale;
+  const abutTU = BRIDGE_ABUTMENT_OVERLAP_M * scale;
+  const expanded: Array<[number, number]> = [];
+  for (const [w0, w1] of mergedWet) {
+    if (w1 - w0 < minWetTU) continue;
+    let b0 = clampArcOutside(run, cum, Math.max(0, w0 - abutTU), w0, inThroat);
+    let b1 = clampArcOutside(run, cum, Math.min(totalLen, w1 + abutTU), w1, inThroat);
+    if (b0 > 0 && b0 < MIN_END_PIECE_TU) b0 = 0;
+    if (b1 < totalLen && totalLen - b1 < MIN_END_PIECE_TU) b1 = totalLen;
+    if ((b0 === 0 || b1 === totalLen) && b1 - b0 < MIN_END_PIECE_TU) continue;
+    if (b1 - b0 >= minWetTU) expanded.push([b0, b1]);
+  }
+  return expanded;
+}
+
+/**
+ * Subdivides post-warp city `rails` polylines at exact wet river/estuary bank entry/exit points
+ * (`>= 6 m` wet span, expanded by `+6 m` dry abutment overlap on each bank) so genuine river
+ * crossings inside a city's deflection influence render with `scalarB = 5` stone bridge parapets.
+ */
+export function tagWarpedRailBridges(
+  runs: ReadonlyArray<Pt2[]>,
+  activeCities: ReadonlyArray<ActiveCityHub>,
+  state: WorldState,
+): { plainRuns: Pt2[][]; bridgeRuns: Pt2[][] } {
+  const riverCities = riverCitiesOf(activeCities, state);
   if (riverCities.length === 0) return { plainRuns: runs.slice(), bridgeRuns: [] };
 
   const plainRuns: Pt2[][] = [];
@@ -119,15 +179,7 @@ export function tagWarpedRailBridges(
   for (let ri = 0; ri < runs.length; ri++) {
     const run = runs[ri]!;
     if (run.length < 2) continue;
-    let rMinX = Infinity, rMinY = Infinity, rMaxX = -Infinity, rMaxY = -Infinity;
-    for (let i = 0; i < run.length; i++) {
-      const [x, y] = run[i]!;
-      if (x < rMinX) rMinX = x;
-      if (y < rMinY) rMinY = y;
-      if (x > rMaxX) rMaxX = x;
-      if (y > rMaxY) rMaxY = y;
-    }
-    const near = riverCities.filter((rc) => rc.maxX >= rMinX && rc.minX <= rMaxX && rc.maxY >= rMinY && rc.minY <= rMaxY);
+    const near = riverCitiesNearRun(run, riverCities);
     if (near.length === 0) {
       plainRuns.push(run);
       continue;
@@ -141,37 +193,7 @@ export function tagWarpedRailBridges(
       plainRuns.push(run);
       continue;
     }
-    const scale = near[0]!.city.scale;
-    const inThroat = (tx: number, ty: number): boolean =>
-      near.some(({ city }) => {
-        if (!city.throat) return false;
-        const dxH = tx - city.throat.hx;
-        const dyH = ty - city.throat.hy;
-        const len = throatEndRadius(city.throat, dxH, dyH, 0);
-        return dxH * dxH + dyH * dyH <= len * len + 1e-6;
-      });
-    const isWet = (tx: number, ty: number): boolean =>
-      !inThroat(tx, ty) &&
-      near.some(({ city, guard }) => {
-        const dxO = tx - city.originX;
-        const dyO = ty - city.originY;
-        const coverR = Math.max(city.maxInfluence, 1_150 * city.scale);
-        return dxO * dxO + dyO * dyO <= coverR * coverR &&
-          classifyPointInRiver(guard, dxO / city.scale, -dyO / city.scale, 0).inWater;
-      });
-    const mergedWet = mergeIntervals(collectRunWetIntervals(run, cum, near, isWet, Math.max(0.5, 2.5 * scale)), 0.5 * scale);
-    const minWetTU = MIN_BRIDGE_WET_SPAN_M * scale;
-    const abutTU = BRIDGE_ABUTMENT_OVERLAP_M * scale;
-    const expanded: Array<[number, number]> = [];
-    for (const [w0, w1] of mergedWet) {
-      if (w1 - w0 < minWetTU) continue;
-      let b0 = clampArcOutside(run, cum, Math.max(0, w0 - abutTU), w0, inThroat);
-      let b1 = clampArcOutside(run, cum, Math.min(totalLen, w1 + abutTU), w1, inThroat);
-      if (b0 > 0 && b0 < MIN_END_PIECE_TU) b0 = 0;
-      if (b1 < totalLen && totalLen - b1 < MIN_END_PIECE_TU) b1 = totalLen;
-      if ((b0 === 0 || b1 === totalLen) && b1 - b0 < MIN_END_PIECE_TU) continue;
-      if (b1 - b0 >= minWetTU) expanded.push([b0, b1]);
-    }
+    const expanded = bridgeStretchesOfRun(run, cum, near);
     if (expanded.length === 0) {
       plainRuns.push(run);
       continue;

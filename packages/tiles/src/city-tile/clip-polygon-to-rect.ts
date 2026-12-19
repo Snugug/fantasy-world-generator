@@ -151,6 +151,30 @@ function ensureClosedWinding(ring: Pt2[], wantPositiveArea: boolean): Pt2[] | nu
   return dedup;
 }
 
+/** One pass of Sutherland–Hodgman: the ring `poly` cut to the side of an edge that `inside` accepts. */
+function clipRingAgainstEdge(
+  poly: Pt2[],
+  inside: (p: Pt2) => boolean,
+  intersect: (a: Pt2, b: Pt2) => Pt2,
+): Pt2[] {
+  if (poly.length === 0) return [];
+  const out: Pt2[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const aIn = inside(a);
+    const bIn = inside(b);
+    if (aIn && bIn) {
+      out.push(b);
+    } else if (aIn && !bIn) {
+      out.push(intersect(a, b));
+    } else if (!aIn && bIn) {
+      out.push(intersect(a, b), b);
+    }
+  }
+  return out;
+}
+
 export function clipPolygonToRect(
   ring: ReadonlyArray<Pt2>,
   minX: number = CLIP_MIN,
@@ -175,31 +199,8 @@ export function clipPolygonToRect(
     return ensureClosedWinding(ring as Pt2[], wantPositiveArea);
   }
 
-  const clipEdge = (
-    poly: Pt2[],
-    inside: (p: Pt2) => boolean,
-    intersect: (a: Pt2, b: Pt2) => Pt2,
-  ): Pt2[] => {
-    if (poly.length === 0) return [];
-    const out: Pt2[] = [];
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[i]!;
-      const b = poly[(i + 1) % poly.length]!;
-      const aIn = inside(a);
-      const bIn = inside(b);
-      if (aIn && bIn) {
-        out.push(b);
-      } else if (aIn && !bIn) {
-        out.push(intersect(a, b));
-      } else if (!aIn && bIn) {
-        out.push(intersect(a, b), b);
-      }
-    }
-    return out;
-  };
-
   let pts: Pt2[] = ring.map((p) => [p[0], p[1]]);
-  pts = clipEdge(
+  pts = clipRingAgainstEdge(
     pts,
     (p) => p[0] >= minX,
     (a, b) => {
@@ -207,7 +208,7 @@ export function clipPolygonToRect(
       return [minX, a[1] + t * (b[1] - a[1])];
     },
   );
-  pts = clipEdge(
+  pts = clipRingAgainstEdge(
     pts,
     (p) => p[0] <= maxX,
     (a, b) => {
@@ -215,7 +216,7 @@ export function clipPolygonToRect(
       return [maxX, a[1] + t * (b[1] - a[1])];
     },
   );
-  pts = clipEdge(
+  pts = clipRingAgainstEdge(
     pts,
     (p) => p[1] >= minY,
     (a, b) => {
@@ -223,7 +224,7 @@ export function clipPolygonToRect(
       return [a[0] + t * (b[0] - a[0]), minY];
     },
   );
-  pts = clipEdge(
+  pts = clipRingAgainstEdge(
     pts,
     (p) => p[1] <= maxY,
     (a, b) => {
