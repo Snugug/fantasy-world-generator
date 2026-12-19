@@ -93,93 +93,29 @@ pub fn discover_coastal_fan_arc(
     let shore_ang = ((shore_pt[1] - apex_pt[1]) * surf.m_per_deg_lat)
         .atan2((shore_pt[0] - apex_pt[0]) * m_lon);
     let apex_elev = surf.sample_elev(apex_pt[0], apex_pt[1]).max(0.0);
-    let max_elev_ok = (apex_elev + 26.0).max(42.0);
-    let max_ray_d = (fan_len * 2.25).clamp(28_000.0, 96_000.0);
-    let min_ray_d = (fan_len * 0.22).clamp(3_200.0, 9_500.0);
+    let caster = FanRayCaster {
+        surf,
+        world_grid,
+        self_river_idx,
+        apex_pt,
+        mouth_wid,
+        max_elev_ok: (apex_elev + 26.0).max(42.0),
+        max_ray_d: (fan_len * 2.25).clamp(28_000.0, 96_000.0),
+        min_ray_d: (fan_len * 0.22).clamp(3_200.0, 9_500.0),
+    };
 
-    const HALF_N: isize = 16;
-    const STEP_RAD: f64 = 7.5 * std::f64::consts::PI / 180.0;
     let mut hits: Vec<Option<FanRayHit>> = Vec::with_capacity((HALF_N * 2 + 1) as usize);
-
     for k in -HALF_N..=HALF_N {
         let ang = shore_ang + (k as f64) * STEP_RAD;
         if angle_diff(ang, init_tangent).abs() > 2.08 {
             hits.push(None);
             continue;
         }
-        let end_pt = surf.offset_m(apex_pt, ang.cos() * max_ray_d, ang.sin() * max_ray_d);
-        let Some((t, hit_pt, _, _, _)) =
-            surf.water_boundary.exact_segment_crossing(surf.state, apex_pt, end_pt, mouth_wid)
-        else {
-            hits.push(None);
-            continue;
-        };
-        let d = t * max_ray_d;
-        if d < min_ray_d || d > max_ray_d {
-            hits.push(None);
-            continue;
-        }
-        let mut interior_ok = true;
-        for f in [0.25, 0.50, 0.75] {
-            let p = [
-                apex_pt[0] + (hit_pt[0] - apex_pt[0]) * f,
-                apex_pt[1] + (hit_pt[1] - apex_pt[1]) * f,
-            ];
-            if !surf.water_boundary.is_inside_landmass(surf.state, p)
-                || surf.water_boundary.containing_lake(surf.state, p).is_some()
-                || surf.sample_elev(p[0], p[1]) > max_elev_ok
-            {
-                interior_ok = false;
-                break;
-            }
-        }
-        if !interior_ok {
-            hits.push(None);
-            continue;
-        }
-        let check_pt = [
-            apex_pt[0] + (hit_pt[0] - apex_pt[0]) * 0.85,
-            apex_pt[1] + (hit_pt[1] - apex_pt[1]) * 0.85,
-        ];
-        if world_grid.crosses_any_river(apex_pt, check_pt, Some(self_river_idx), usize::MAX) {
-            hits.push(None);
-            continue;
-        }
-        hits.push(Some(FanRayHit { ang, dist_m: d, shore_pt: hit_pt }));
+        hits.push(caster.cast(ang));
     }
 
     // Extract all contiguous runs of valid seaward rays and pick the cape run anchoring `shore_ang`.
-    let center_idx = HALF_N as usize;
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    let mut i = 0usize;
-    while i < hits.len() {
-        if hits[i].is_some() {
-            let s = i;
-            while i < hits.len() && hits[i].is_some() {
-                i += 1;
-            }
-            runs.push((s, i - 1));
-        } else {
-            i += 1;
-        }
-    }
-
-    let chosen = runs
-        .iter()
-        .copied()
-        .find(|&(s, e)| center_idx >= s && center_idx <= e)
-        .or_else(|| {
-            runs.iter()
-                .copied()
-                .filter(|&(s, e)| {
-                    let dist = if center_idx < s { s - center_idx } else { center_idx - e };
-                    dist <= 4
-                })
-                .max_by_key(|&(s, e)| e - s)
-        })
-        .or_else(|| runs.iter().copied().max_by_key(|&(s, e)| e - s));
-
-    let Some((rs, re)) = chosen else {
+    let Some((rs, re)) = choose_cape_run(&hits, HALF_N as usize) else {
         return CoastalFanArc {
             fan_min: shore_ang - 0.55,
             fan_max: shore_ang + 0.55,
@@ -202,24 +138,7 @@ pub fn discover_coastal_fan_arc(
     let mut fan_max = run_rays.last().unwrap().ang;
     let max_opening = 2.22_f64; // ~127° realistic arcuate/lobate Nile/Mississippi cap
     if fan_max - fan_min > max_opening {
-        let win_rays = ((max_opening / STEP_RAD).floor() as usize).max(2).min(run_rays.len());
-        let mut best_start = 0usize;
-        let mut best_score = f64::NEG_INFINITY;
-        for w0 in 0..=run_rays.len() - win_rays {
-            let slice = &run_rays[w0..w0 + win_rays];
-            let lo = slice.first().unwrap().ang;
-            let hi = slice.last().unwrap().ang;
-            let reach_sum: f64 = slice.iter().map(|r| r.dist_m).sum();
-            let shore_bonus = if shore_ang >= lo && shore_ang <= hi { 1.25 } else { 1.0 };
-            let mid = 0.5 * (lo + hi);
-            let align_bonus = 1.0 + 0.15 * angle_diff(init_tangent, mid).cos().max(0.0);
-            let score = reach_sum * shore_bonus * align_bonus;
-            if score > best_score {
-                best_score = score;
-                best_start = w0;
-            }
-        }
-        run_rays = run_rays[best_start..best_start + win_rays].to_vec();
+        run_rays = widest_reach_window(&run_rays, max_opening, shore_ang, init_tangent);
         fan_min = run_rays.first().unwrap().ang;
         fan_max = run_rays.last().unwrap().ang;
     }
@@ -236,6 +155,112 @@ pub fn discover_coastal_fan_arc(
         fan_max = mid + 0.17;
     }
     CoastalFanArc { fan_min, fan_max, rays: run_rays }
+}
+
+/// How many rays are cast either side of the shore direction.
+const HALF_N: isize = 16;
+/// The angle between neighbouring rays.
+const STEP_RAD: f64 = 7.5 * std::f64::consts::PI / 180.0;
+
+/// Casts rays from a delta apex to the rendered shoreline of its target water.
+struct FanRayCaster<'a> {
+    surf: &'a HydroSurface<'a>,
+    world_grid: &'a RiverSpatialGrid,
+    self_river_idx: usize,
+    apex_pt: Point2D,
+    mouth_wid: i32,
+    max_elev_ok: f64,
+    max_ray_d: f64,
+    min_ray_d: f64,
+}
+
+impl FanRayCaster<'_> {
+    /// Where the ray at `ang` meets the shoreline, if it does so within range over low dry land
+    /// and without crossing another river.
+    fn cast(&self, ang: f64) -> Option<FanRayHit> {
+        let (surf, apex_pt, max_ray_d) = (self.surf, self.apex_pt, self.max_ray_d);
+        let end_pt = surf.offset_m(apex_pt, ang.cos() * max_ray_d, ang.sin() * max_ray_d);
+        let (t, hit_pt, _, _, _) = surf.water_boundary.exact_segment_crossing(surf.state, apex_pt, end_pt, self.mouth_wid)?;
+        let d = t * max_ray_d;
+        if d < self.min_ray_d || d > max_ray_d {
+            return None;
+        }
+        for f in [0.25, 0.50, 0.75] {
+            let p = [
+                apex_pt[0] + (hit_pt[0] - apex_pt[0]) * f,
+                apex_pt[1] + (hit_pt[1] - apex_pt[1]) * f,
+            ];
+            if !surf.water_boundary.is_inside_landmass(surf.state, p)
+                || surf.water_boundary.containing_lake(surf.state, p).is_some()
+                || surf.sample_elev(p[0], p[1]) > self.max_elev_ok
+            {
+                return None;
+            }
+        }
+        let check_pt = [
+            apex_pt[0] + (hit_pt[0] - apex_pt[0]) * 0.85,
+            apex_pt[1] + (hit_pt[1] - apex_pt[1]) * 0.85,
+        ];
+        if self.world_grid.crosses_any_river(apex_pt, check_pt, Some(self.self_river_idx), usize::MAX) {
+            return None;
+        }
+        Some(FanRayHit { ang, dist_m: d, shore_pt: hit_pt })
+    }
+}
+
+/// The contiguous run of ray hits `(first, last)` that forms the cape: the one containing the
+/// centre ray, else the longest within four rays of it, else the longest anywhere.
+fn choose_cape_run(hits: &[Option<FanRayHit>], center_idx: usize) -> Option<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    while i < hits.len() {
+        if hits[i].is_some() {
+            let s = i;
+            while i < hits.len() && hits[i].is_some() {
+                i += 1;
+            }
+            runs.push((s, i - 1));
+        } else {
+            i += 1;
+        }
+    }
+
+    runs.iter()
+        .copied()
+        .find(|&(s, e)| center_idx >= s && center_idx <= e)
+        .or_else(|| {
+            runs.iter()
+                .copied()
+                .filter(|&(s, e)| {
+                    let dist = if center_idx < s { s - center_idx } else { center_idx - e };
+                    dist <= 4
+                })
+                .max_by_key(|&(s, e)| e - s)
+        })
+        .or_else(|| runs.iter().copied().max_by_key(|&(s, e)| e - s))
+}
+
+/// The window of neighbouring rays no wider than `max_opening` with the greatest summed reach,
+/// favouring windows that contain the shore direction and line up with the incoming trunk.
+fn widest_reach_window(run_rays: &[FanRayHit], max_opening: f64, shore_ang: f64, init_tangent: f64) -> Vec<FanRayHit> {
+    let win_rays = ((max_opening / STEP_RAD).floor() as usize).max(2).min(run_rays.len());
+    let mut best_start = 0usize;
+    let mut best_score = f64::NEG_INFINITY;
+    for w0 in 0..=run_rays.len() - win_rays {
+        let slice = &run_rays[w0..w0 + win_rays];
+        let lo = slice.first().unwrap().ang;
+        let hi = slice.last().unwrap().ang;
+        let reach_sum: f64 = slice.iter().map(|r| r.dist_m).sum();
+        let shore_bonus = if shore_ang >= lo && shore_ang <= hi { 1.25 } else { 1.0 };
+        let mid = 0.5 * (lo + hi);
+        let align_bonus = 1.0 + 0.15 * angle_diff(init_tangent, mid).cos().max(0.0);
+        let score = reach_sum * shore_bonus * align_bonus;
+        if score > best_score {
+            best_score = score;
+            best_start = w0;
+        }
+    }
+    run_rays[best_start..best_start + win_rays].to_vec()
 }
 
 /// Raycasts from an interior mid-fan fork point along a candidate sector `[lo, hi]` to verify

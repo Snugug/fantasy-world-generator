@@ -52,24 +52,14 @@ pub fn relax_sharp_bends(
             let la = crate::math::len2(ax, ay);
             let lb = crate::math::len2(bx, by);
             if la < 1.5 || lb < 1.5 {
-                pts.remove(i);
-                flux.remove(i);
-                widths.remove(i);
-                if i < blends.len() {
-                    blends.remove(i);
-                }
+                remove_vertex(pts, flux, widths, blends, i);
                 changed = true;
                 continue;
             }
             let cos_t = ((ax * bx + ay * by) / (la * lb)).clamp(-1.0, 1.0);
             if cos_t <= -0.70 {
                 // Acute hairpin spike (> 134 deg): delete spike vertex cleanly.
-                pts.remove(i);
-                flux.remove(i);
-                widths.remove(i);
-                if i < blends.len() {
-                    blends.remove(i);
-                }
+                remove_vertex(pts, flux, widths, blends, i);
                 changed = true;
                 if i > 1 {
                     i -= 1;
@@ -77,34 +67,10 @@ pub fn relax_sharp_bends(
                 continue;
             }
             if cos_t < cos_limit {
-                // Sharp kink (72..134 deg): Chaikin bevel into 2 smooth points along the corner!
-                let p_l = [0.30 * a[0] + 0.70 * b[0], 0.30 * a[1] + 0.70 * b[1]];
-                let p_r = [0.70 * b[0] + 0.30 * c[0], 0.70 * b[1] + 0.30 * c[1]];
-                let f_l = 0.30 * flux[i - 1] + 0.70 * flux[i];
-                let f_r = 0.70 * flux[i] + 0.30 * flux[i + 1];
-                let w_l = 0.30 * widths[i - 1] + 0.70 * widths[i];
-                let w_r = 0.70 * widths[i] + 0.30 * widths[i + 1];
-                let b_l = if i < blends.len() { 0.30 * blends[i - 1] + 0.70 * blends[i] } else { 0.0 };
-                let b_r = if i + 1 < blends.len() { 0.70 * blends[i] + 0.30 * blends[i + 1] } else { 0.0 };
-                if pts.len() < 2380 {
-                    pts[i] = p_l;
-                    flux[i] = f_l;
-                    widths[i] = w_l;
-                    if i < blends.len() {
-                        blends[i] = b_l;
-                    }
-                    pts.insert(i + 1, p_r);
-                    flux.insert(i + 1, f_r);
-                    widths.insert(i + 1, w_r);
-                    if i + 1 <= blends.len() {
-                        blends.insert(i + 1, b_r);
-                    }
-                    changed = true;
+                changed = true;
+                if bevel_sharp_kink(pts, flux, widths, blends, i) {
                     i += 2;
                     continue;
-                } else {
-                    pts[i] = [0.25 * a[0] + 0.50 * b[0] + 0.25 * c[0], 0.25 * a[1] + 0.50 * b[1] + 0.25 * c[1]];
-                    changed = true;
                 }
             }
             i += 1;
@@ -117,5 +83,50 @@ pub fn relax_sharp_bends(
         if flux[i] < flux[i - 1] {
             flux[i] = flux[i - 1];
         }
+    }
+}
+
+/// Removes vertex `i` from the centerline and its per-vertex values.
+fn remove_vertex(pts: &mut Vec<Point2D>, flux: &mut Vec<f64>, widths: &mut Vec<f64>, blends: &mut Vec<f64>, i: usize) {
+    pts.remove(i);
+    flux.remove(i);
+    widths.remove(i);
+    if i < blends.len() {
+        blends.remove(i);
+    }
+}
+
+/// Sharp kink (72..134 deg): Chaikin bevel into 2 smooth points along the corner! Returns
+/// whether the corner at vertex `i` was split in two; on a centerline already at its vertex
+/// limit the vertex is only pulled toward its neighbours.
+fn bevel_sharp_kink(pts: &mut Vec<Point2D>, flux: &mut Vec<f64>, widths: &mut Vec<f64>, blends: &mut Vec<f64>, i: usize) -> bool {
+    let a = pts[i - 1];
+    let b = pts[i];
+    let c = pts[i + 1];
+    let p_l = [0.30 * a[0] + 0.70 * b[0], 0.30 * a[1] + 0.70 * b[1]];
+    let p_r = [0.70 * b[0] + 0.30 * c[0], 0.70 * b[1] + 0.30 * c[1]];
+    let f_l = 0.30 * flux[i - 1] + 0.70 * flux[i];
+    let f_r = 0.70 * flux[i] + 0.30 * flux[i + 1];
+    let w_l = 0.30 * widths[i - 1] + 0.70 * widths[i];
+    let w_r = 0.70 * widths[i] + 0.30 * widths[i + 1];
+    let b_l = if i < blends.len() { 0.30 * blends[i - 1] + 0.70 * blends[i] } else { 0.0 };
+    let b_r = if i + 1 < blends.len() { 0.70 * blends[i] + 0.30 * blends[i + 1] } else { 0.0 };
+    if pts.len() < 2380 {
+        pts[i] = p_l;
+        flux[i] = f_l;
+        widths[i] = w_l;
+        if i < blends.len() {
+            blends[i] = b_l;
+        }
+        pts.insert(i + 1, p_r);
+        flux.insert(i + 1, f_r);
+        widths.insert(i + 1, w_r);
+        if i + 1 <= blends.len() {
+            blends.insert(i + 1, b_r);
+        }
+        true
+    } else {
+        pts[i] = [0.25 * a[0] + 0.50 * b[0] + 0.25 * c[0], 0.25 * a[1] + 0.50 * b[1] + 0.25 * c[1]];
+        false
     }
 }

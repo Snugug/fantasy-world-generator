@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/hydrology/major-basins.ts.
 
 use super::coastal_breach::breach_shallow_coastal_rims;
-use super::extract_contour_polygons::flood_fill_ocean;
+use super::ocean_flood_fill::flood_fill_ocean;
 use super::extract_lake_contours::select_geomorphic_lakes;
 use super::major_basins_relief::compute_micro_relief_fields;
 use super::priority_flood::{EndorheicSink, PriorityFlood};

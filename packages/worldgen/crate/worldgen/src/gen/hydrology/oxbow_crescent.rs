@@ -97,6 +97,15 @@ pub(super) fn fit_smooth_crescent_bezier(surf: &HydroSurface<'_>, raw: &[Point2D
         oy_y * handle_h + ey * flare + ey * best_skew * 0.30,
     );
 
+    let dense = sample_cubic_bezier(p0, c1, c2, p1);
+    let arc_est: f64 = dense.windows(2).map(|w| surf.dist_m(w[0], w[1])).sum();
+    let ds = (arc_est / 28.0).clamp(50.0, 85.0);
+    Some(uniform_centripetal_resample(surf, &dense, ds))
+}
+
+/// 49 points at even parameter steps along the cubic Bezier from `p0` to `p1` with control
+/// points `c1` and `c2`.
+fn sample_cubic_bezier(p0: Point2D, c1: Point2D, c2: Point2D, p1: Point2D) -> Vec<Point2D> {
     let mut dense = Vec::with_capacity(49);
     for s in 0..=48 {
         let t = s as f64 / 48.0;
@@ -110,9 +119,7 @@ pub(super) fn fit_smooth_crescent_bezier(surf: &HydroSurface<'_>, raw: &[Point2D
             b0 * p0[1] + b1 * c1[1] + b2 * c2[1] + b3 * p1[1],
         ]);
     }
-    let arc_est: f64 = dense.windows(2).map(|w| surf.dist_m(w[0], w[1])).sum();
-    let ds = (arc_est / 28.0).clamp(50.0, 85.0);
-    Some(uniform_centripetal_resample(surf, &dense, ds))
+    dense
 }
 
 /// Strips opposite-curvature neck inflection tails from both ends while preserving minimum arc length.

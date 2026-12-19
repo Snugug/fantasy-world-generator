@@ -197,39 +197,13 @@ pub fn align_delta_mouth_incidence(
         return;
     }
     let p_anc = pts[anc];
-    let is_land = |p: Point2D| -> bool {
-        surf.water_boundary.is_inside_landmass(surf.state, p)
-            && surf.water_boundary.containing_lake(surf.state, p).is_none()
-    };
+    let approach = MouthApproach { surf, world_grid, self_river_idx, start, arm_w_m, existing_arms };
     for &pull in &[480.0_f64, 340.0, 220.0, 130.0] {
         let land_pre = surf.offset_m(shore, -wn[0] * pull, -wn[1] * pull);
-        if !is_land(land_pre) {
+        if !approach.is_land(land_pre) {
             continue;
         }
-        let mut cand = Vec::with_capacity(steps);
-        let mut ok = true;
-        let mut prev = p_anc;
-        for s in 1..steps {
-            let t = s as f64 / steps as f64;
-            let om = 1.0 - t;
-            let p = [
-                om * om * p_anc[0] + 2.0 * om * t * land_pre[0] + t * t * shore[0],
-                om * om * p_anc[1] + 2.0 * om * t * land_pre[1] + t * t * shore[1],
-            ];
-            if !is_land(p)
-                || violates_arm_clearance(surf, prev, p, start, arm_w_m, existing_arms, anc + s)
-                || world_grid.crosses_any_river(prev, p, Some(self_river_idx), usize::MAX)
-            {
-                ok = false;
-                break;
-            }
-            cand.push(p);
-            prev = p;
-        }
-        if ok
-            && !violates_arm_clearance(surf, prev, shore, start, arm_w_m, existing_arms, n - 1)
-            && !world_grid.crosses_any_river(prev, shore, Some(self_river_idx), usize::MAX)
-        {
+        if let Some(cand) = approach.clear_bezier_interior(p_anc, land_pre, shore, anc, n) {
             for (k, p) in cand.into_iter().enumerate() {
                 pts[anc + 1 + k] = p;
             }
@@ -238,11 +212,67 @@ pub fn align_delta_mouth_incidence(
     }
     let step_back = surf.dist_m(pts[n - 2], shore).clamp(90.0, 260.0);
     let perp_pre = surf.offset_m(shore, -wn[0] * step_back, -wn[1] * step_back);
-    if is_land(perp_pre)
-        && !violates_arm_clearance(surf, pts[n - 3], perp_pre, start, arm_w_m, existing_arms, n - 2)
-        && !violates_arm_clearance(surf, perp_pre, shore, start, arm_w_m, existing_arms, n - 1)
-        && !world_grid.crosses_any_river(pts[n - 3], perp_pre, Some(self_river_idx), usize::MAX)
+    if approach.is_land(perp_pre)
+        && !approach.crowds_sibling(pts[n - 3], perp_pre, n - 2)
+        && !approach.crowds_sibling(perp_pre, shore, n - 1)
+        && !approach.crosses_river(pts[n - 3], perp_pre)
     {
         pts[n - 2] = perp_pre;
+    }
+}
+
+/// What a delta arm's final approach to the shore must stay clear of: water, its sibling arms
+/// and every other river.
+struct MouthApproach<'a> {
+    surf: &'a HydroSurface<'a>,
+    world_grid: &'a RiverSpatialGrid,
+    self_river_idx: usize,
+    start: Point2D,
+    arm_w_m: f64,
+    existing_arms: &'a [ExistingDeltaArm<'a>],
+}
+
+impl MouthApproach<'_> {
+    /// Whether `p` is on rendered land and not in a lake.
+    fn is_land(&self, p: Point2D) -> bool {
+        let surf = self.surf;
+        surf.water_boundary.is_inside_landmass(surf.state, p)
+            && surf.water_boundary.containing_lake(surf.state, p).is_none()
+    }
+
+    /// Whether the segment `a -> b` ending at the arm's vertex `vert_idx` crowds a sibling arm.
+    fn crowds_sibling(&self, a: Point2D, b: Point2D, vert_idx: usize) -> bool {
+        violates_arm_clearance(self.surf, a, b, self.start, self.arm_w_m, self.existing_arms, vert_idx)
+    }
+
+    /// Whether the segment `a -> b` crosses any other river.
+    fn crosses_river(&self, a: Point2D, b: Point2D) -> bool {
+        self.world_grid.crosses_any_river(a, b, Some(self.self_river_idx), usize::MAX)
+    }
+
+    /// The interior points of the quadratic Bezier `p_anc -> land_pre -> shore` replacing the
+    /// arm's vertices `anc + 1..n - 1`; `None` unless the whole curve, through to `shore`, stays
+    /// on land and clear of sibling arms and other rivers.
+    fn clear_bezier_interior(&self, p_anc: Point2D, land_pre: Point2D, shore: Point2D, anc: usize, n: usize) -> Option<Vec<Point2D>> {
+        let steps = (n - 1) - anc;
+        let mut cand = Vec::with_capacity(steps);
+        let mut prev = p_anc;
+        for s in 1..steps {
+            let t = s as f64 / steps as f64;
+            let om = 1.0 - t;
+            let p = [
+                om * om * p_anc[0] + 2.0 * om * t * land_pre[0] + t * t * shore[0],
+                om * om * p_anc[1] + 2.0 * om * t * land_pre[1] + t * t * shore[1],
+            ];
+            if !self.is_land(p) || self.crowds_sibling(prev, p, anc + s) || self.crosses_river(prev, p) {
+                return None;
+            }
+            cand.push(p);
+            prev = p;
+        }
+        if !self.crowds_sibling(prev, shore, n - 1) && !self.crosses_river(prev, shore) {
+            return Some(cand);
+        }
+        None
     }
 }

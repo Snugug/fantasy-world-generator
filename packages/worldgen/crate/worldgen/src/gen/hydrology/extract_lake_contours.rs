@@ -8,8 +8,8 @@ use super::bank_polygons::{point_in_ring, ring_signed_area};
 pub use super::lake_selection::select_geomorphic_lakes;
 use super::major_basins::LakeRecord;
 use super::marching_squares::{taubin_smooth_closed, trace_marching_squares};
-use crate::core::{derive_seed, WorldState};
-use crate::gen::noise::create_noise_2d;
+use super::lake_shore_field::LakeShoreField;
+use crate::core::{GeoBounds, WorldState};
 use crate::gen::spline::{sample_centripetal_catmull_rom, Point2D};
 use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
 use rustc_hash::FxHashSet;
@@ -36,39 +36,8 @@ pub fn extract_lake_contours(
         .max(1.0);
     let cell_spacing_m = (total_area_m2 / (mesh.cell_count.max(1) as f64)).sqrt().max(500.0);
 
-    // Local bounding box covering ALL Voronoi vertices (not just centroids!) of the lake's cells.
-    let (mut min_lon, mut max_lon) = (f64::INFINITY, f64::NEG_INFINITY);
-    let (mut min_lat, mut max_lat) = (f64::INFINITY, f64::NEG_INFINITY);
-    let mut centroids: Vec<Point2D> = Vec::with_capacity(lake.cell_ids.len());
-    let mut sum_lat = 0.0_f64;
-    let mut max_depth = 10.0_f64;
-    for &cid in &lake.cell_ids {
-        let cx = mesh.cell_lon[cid] as f64;
-        let cy = mesh.cell_lat[cid] as f64;
-        centroids.push([cx, cy]);
-        sum_lat += cy;
-        min_lon = min_lon.min(cx);
-        max_lon = max_lon.max(cx);
-        min_lat = min_lat.min(cy);
-        max_lat = max_lat.max(cy);
-        let vs = mesh.cell_vertex_offsets[cid] as usize;
-        let ve = mesh.cell_vertex_offsets[cid + 1] as usize;
-        for vi in vs..ve {
-            let vid = mesh.cell_vertex_ids[vi] as usize;
-            let vx = mesh.vertex_lon[vid] as f64;
-            let vy = mesh.vertex_lat[vid] as f64;
-            min_lon = min_lon.min(vx);
-            max_lon = max_lon.max(vx);
-            min_lat = min_lat.min(vy);
-            max_lat = max_lat.max(vy);
-        }
-        let depth = (lake.surface_elev - state.cells.elevation_meters[cid] as f64).max(0.0);
-        if depth > max_depth {
-            max_depth = depth;
-        }
-    }
-    let lake_lat = sum_lat / centroids.len().max(1) as f64;
-    let m_per_deg_lon = m_per_deg_lat * (lake_lat * std::f64::consts::PI / 180.0).cos().max(0.2);
+    let fp = LakeFootprint::measure(state, lake);
+    let m_per_deg_lon = m_per_deg_lat * (fp.lake_lat * std::f64::consts::PI / 180.0).cos().max(0.2);
 
     // Collect nearby ocean cell centroids (within 3 graph hops) for smooth C∞ ocean repulsion.
     let nearby_ocean = collect_nearby_ocean_centroids(state, &lake.cell_ids);
@@ -79,10 +48,10 @@ pub fn extract_lake_contours(
     let pad_lat = (cell_spacing_m * 1.85) / m_per_deg_lat;
     let eps_lon = (bounds.max_lon - bounds.min_lon) * 0.002;
     let eps_lat = (bounds.max_lat - bounds.min_lat) * 0.002;
-    let x0 = (min_lon - pad_lon).max(bounds.min_lon + eps_lon);
-    let x1 = (max_lon + pad_lon).min(bounds.max_lon - eps_lon);
-    let y0 = (min_lat - pad_lat).max(bounds.min_lat + eps_lat);
-    let y1 = (max_lat + pad_lat).min(bounds.max_lat - eps_lat);
+    let x0 = (fp.min_lon - pad_lon).max(bounds.min_lon + eps_lon);
+    let x1 = (fp.max_lon + pad_lon).min(bounds.max_lon - eps_lon);
+    let y0 = (fp.min_lat - pad_lat).max(bounds.min_lat + eps_lat);
+    let y1 = (fp.max_lat + pad_lat).min(bounds.max_lat - eps_lat);
     if x1 <= x0 + 1e-6 || y1 <= y0 + 1e-6 {
         return Vec::new();
     }
@@ -93,16 +62,7 @@ pub fn extract_lake_contours(
     let dx = (x1 - x0) / (nx - 1) as f64;
     let dy = (y1 - y0) / (ny - 1) as f64;
 
-    let shore_noise = create_noise_2d(derive_seed(hydro_seed as f64, &format!("lake-ms:{}", lake.wid)));
-    let fbm_scale = 1.0 / (cell_spacing_m * 0.54).max(1200.0);
-    let fbm_amp = (max_depth * 0.22).clamp(3.6, 12.0);
-    let k_soft = cell_spacing_m * 0.22;
-    let r_core = cell_spacing_m * 0.48;
-    let r_falloff = (cell_spacing_m * 0.42).max(500.0);
-    let core_bias_max = (max_depth * 0.36).clamp(3.5, 13.0);
-    let barrier_scale = max_depth * 1.15 + 28.0;
-    let ocean_sigma = (cell_spacing_m * 0.62).max(900.0);
-    let inv_ocean_sig2 = 1.0 / (ocean_sigma * ocean_sigma);
+    let shore = LakeShoreField::new(lake, hydro_seed, &fp.centroids, &nearby_ocean, fp.max_depth, cell_spacing_m, [m_per_deg_lon, m_per_deg_lat]);
 
     // Strictly C¹-continuous scalar field (`phi < 0` inside lake, `phi > 0` outside lake).
     // ZERO discrete `if is_lake_cell` branching -> zero Voronoi wall cliffs, zero axis-aligned snapping!
@@ -116,89 +76,75 @@ pub fn extract_lake_contours(
             let edge_i = i.min(nx - 1 - i);
             let edge_cells = edge_i.min(edge_j);
             if edge_cells == 0 {
-                field[j * nx + i] = max_depth + 60.0;
+                field[j * nx + i] = fp.max_depth + 60.0;
                 continue;
             }
-
-            // Smooth log-sum-exp (soft-min) distance to the basin's Voronoi centroids (C∞ smooth!).
-            let mut min_d = f64::INFINITY;
-            let mut dists_buf = [0.0_f64; 32];
-            let use_buf = centroids.len() <= dists_buf.len();
-            for (ci, &c) in centroids.iter().enumerate() {
-                let ddx = (lon - c[0]) * m_per_deg_lon;
-                let ddy = (lat - c[1]) * m_per_deg_lat;
-                let d = crate::math::len2(ddx, ddy);
-                if d < min_d {
-                    min_d = d;
-                }
-                if use_buf {
-                    dists_buf[ci] = d;
-                }
-            }
-            let mut exp_sum = 0.0_f64;
-            if use_buf {
-                for &d in &dists_buf[..centroids.len()] {
-                    exp_sum += (-(d - min_d) / k_soft).exp();
-                }
-            } else {
-                for &c in &centroids {
-                    let d = crate::math::len2((lon - c[0]) * m_per_deg_lon, (lat - c[1]) * m_per_deg_lat);
-                    exp_sum += (-(d - min_d) / k_soft).exp();
-                }
-            }
-            let d_soft = min_d - k_soft * exp_sum.max(1.0).ln();
-
-            let h_ground = sampler.sample(lon, lat);
-            let h_rel = h_ground - lake.surface_elev;
-            // Smooth bounded terrain term so extreme cliff outliers never crush organic shoreline coves.
-            let h_span = (max_depth * 1.15).max(16.0);
-            let h_eff = h_span * (h_rel / h_span).tanh();
-
-            // Smooth basin-core negative pull (C² quintic falloff from centroid core to rim).
-            let u_core = (1.0 - (d_soft / (cell_spacing_m * 0.72)).clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let core_w = u_core * u_core * (3.0 - 2.0 * u_core);
-            let core_pull = -core_bias_max * core_w;
-
-            // Smooth C¹ confining rim barrier outside `r_core` (0 value & 0 slope at `d_soft <= r_core`).
-            let excess = ((d_soft - r_core) / r_falloff).max(0.0);
-            let barrier = excess * excess * (1.0 + 0.35 * excess) * barrier_scale;
-
-            // Two-octave organic shoreline fBm (macro bays/peninsulas + micro coves).
-            let px = lon * m_per_deg_lon * fbm_scale;
-            let py = lat * m_per_deg_lat * fbm_scale;
-            let n_macro = shore_noise.fbm(px, py, 3);
-            let n_micro = shore_noise.fbm(px * 2.65 + 11.7, py * 2.65 - 5.3, 2);
-            let noise_term = (0.62 * n_macro + 0.38 * n_micro) * fbm_amp;
-
-            // Smooth C∞ Gaussian repulsion from nearby ocean cells (zero Voronoi ocean contact!).
-            let mut ocean_rep = 0.0_f64;
-            for &oc in &nearby_ocean {
-                let ddx = (lon - oc[0]) * m_per_deg_lon;
-                let ddy = (lat - oc[1]) * m_per_deg_lat;
-                let d2 = ddx * ddx + ddy * ddy;
-                if d2 < ocean_sigma * ocean_sigma * 9.0 {
-                    ocean_rep += 95.0 * (-d2 * inv_ocean_sig2).exp();
-                }
-            }
-
-            // Smooth outer safety frame within 3 cells of bbox border so contour NEVER touches border.
-            let frame_guard = if edge_cells < 4 {
-                let t = (4 - edge_cells) as f64 / 4.0;
-                t * t * (max_depth + 60.0)
-            } else {
-                0.0
-            };
-
-            let mut phi = h_eff + core_pull + barrier + noise_term + ocean_rep + frame_guard;
-            if min_d < cell_spacing_m * 0.22 && ocean_rep < 2.0 {
-                let c_u = 1.0 - (min_d / (cell_spacing_m * 0.22));
-                phi -= c_u * c_u * 6.0;
-            }
-            field[j * nx + i] = phi;
+            field[j * nx + i] = shore.phi_at(&mut sampler, lon, lat, edge_cells);
         }
     }
 
     let raw_loops = trace_marching_squares(&field, nx, ny, x0, y0, dx, dy);
+    shoreline_rings(raw_loops, &fp.centroids, bounds, eps_lon, eps_lat)
+}
+
+/// Where a lake's cells lie and how deep it gets.
+struct LakeFootprint {
+    min_lon: f64,
+    max_lon: f64,
+    min_lat: f64,
+    max_lat: f64,
+    centroids: Vec<Point2D>,
+    lake_lat: f64,
+    max_depth: f64,
+}
+
+impl LakeFootprint {
+    /// Local bounding box covering ALL Voronoi vertices (not just centroids!) of the lake's cells.
+    fn measure(state: &WorldState, lake: &LakeRecord) -> Self {
+        let mesh = &state.mesh;
+        let (mut min_lon, mut max_lon) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut min_lat, mut max_lat) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut centroids: Vec<Point2D> = Vec::with_capacity(lake.cell_ids.len());
+        let mut sum_lat = 0.0_f64;
+        let mut max_depth = 10.0_f64;
+        for &cid in &lake.cell_ids {
+            let cx = mesh.cell_lon[cid] as f64;
+            let cy = mesh.cell_lat[cid] as f64;
+            centroids.push([cx, cy]);
+            sum_lat += cy;
+            min_lon = min_lon.min(cx);
+            max_lon = max_lon.max(cx);
+            min_lat = min_lat.min(cy);
+            max_lat = max_lat.max(cy);
+            let vs = mesh.cell_vertex_offsets[cid] as usize;
+            let ve = mesh.cell_vertex_offsets[cid + 1] as usize;
+            for vi in vs..ve {
+                let vid = mesh.cell_vertex_ids[vi] as usize;
+                let vx = mesh.vertex_lon[vid] as f64;
+                let vy = mesh.vertex_lat[vid] as f64;
+                min_lon = min_lon.min(vx);
+                max_lon = max_lon.max(vx);
+                min_lat = min_lat.min(vy);
+                max_lat = max_lat.max(vy);
+            }
+            let depth = (lake.surface_elev - state.cells.elevation_meters[cid] as f64).max(0.0);
+            if depth > max_depth {
+                max_depth = depth;
+            }
+        }
+        let lake_lat = sum_lat / centroids.len().max(1) as f64;
+        LakeFootprint { min_lon, max_lon, min_lat, max_lat, centroids, lake_lat, max_depth }
+    }
+}
+
+/// Smooths the traced loops that enclose a lake cell into simple CCW closed rings, largest first.
+fn shoreline_rings(
+    raw_loops: Vec<Vec<Point2D>>,
+    centroids: &[Point2D],
+    bounds: &GeoBounds,
+    eps_lon: f64,
+    eps_lat: f64,
+) -> Vec<Vec<[f64; 2]>> {
     let mut rings: Vec<Vec<[f64; 2]>> = Vec::new();
     let clamp_min_x = bounds.min_lon + eps_lon;
     let clamp_max_x = bounds.max_lon - eps_lon;

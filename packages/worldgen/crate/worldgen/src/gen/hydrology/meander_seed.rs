@@ -86,158 +86,230 @@ pub(super) fn seed_meander_asymmetry(
 ) {
     let n0 = pts.len();
     let init_pts = pts.to_vec();
-    let taper_div = ((n0 as f64) / 6.0).clamp(2.0, 4.0);
-    let mut run_min0 = elevs0[0];
-    let mut run_mins = vec![elevs0[0]; n0];
-    let mut freedoms = vec![0.0_f64; n0];
-    let mut ds_arr = vec![300.0_f64; n0];
-    let mut cell_hint0 = surf.nearest_cell(init_pts[0][0], init_pts[0][1], 0);
-    let mut seed_disp = vec![0.0_f64; n0];
-    let mut seed_norm = vec![[0.0_f64; 2]; n0];
-    let mut seed_blocked = vec![false; n0];
-    let ws = compact_width_scale(surf);
+    let mut sc = SeedScratch {
+        run_mins: vec![elevs0[0]; n0],
+        freedoms: vec![0.0_f64; n0],
+        ds_arr: vec![300.0_f64; n0],
+        seed_disp: vec![0.0_f64; n0],
+        seed_norm: vec![[0.0_f64; 2]; n0],
+        seed_blocked: vec![false; n0],
+    };
+    let seeder = MeanderSeeder {
+        surf,
+        grid,
+        valley,
+        init_pts: &init_pts,
+        elevs0,
+        slopes0,
+        widths0,
+        dist_mouth0,
+        damp_len0,
+        h_source,
+        is_ocean_mouth,
+        capture_oxbows,
+        decay_min_m,
+        belt_mult,
+        ws: compact_width_scale(surf),
+    };
+    seeder.seed_displacements(&mut sc);
+    taper_wall_blocked_disp(&mut sc.seed_disp, &sc.seed_blocked);
+    let pre_smooth = sc.seed_disp.clone();
+    if !capture_oxbows && n0 >= 5 {
+        seeder.smooth_and_recheck(&mut sc, &pre_smooth);
+    }
     for i in 1..n0.saturating_sub(1) {
-        run_min0 = run_min0.min(elevs0[i - 1]);
-        run_mins[i] = run_min0;
-        let freedom = floodplain_freedom(slopes0[i] * ws);
-        freedoms[i] = freedom;
-        let min_free = if capture_oxbows { 0.55 } else { 0.12 };
-        if freedom < min_free {
-            continue;
+        if sc.seed_disp[i].abs() >= 1.0 {
+            pts[i] = surf.offset_m(init_pts[i], sc.seed_norm[i][0] * sc.seed_disp[i], sc.seed_norm[i][1] * sc.seed_disp[i]);
         }
-        let end_taper = ((i.min(n0 - 1 - i) as f64) / taper_div).clamp(0.0, 1.0)
-            * coastal_smoothstep(dist_mouth0[i], damp_len0);
-        if end_taper <= 1e-4 {
-            continue;
-        }
-        let (nx, ny, ds) = local_normal_and_ds(surf, &init_pts, i);
-        seed_norm[i] = [nx, ny];
-        ds_arr[i] = ds;
-        let disp = if capture_oxbows {
-            let (w_lo, w_hi) = fine_width_gate_bounds(surf);
-            let inland_ok =
-                !is_ocean_mouth || dist_mouth0[i] > (damp_len0 * 1.8).max(12_000.0 * compact_width_scale(surf));
-            let width_gate = smoothstep(w_lo, w_hi, widths0[i]);
-            if !inland_ok || width_gate <= 1e-4 {
+    }
+}
+
+/// Per-vertex working values of the seeding: the lowest elevation upstream, floodplain freedom,
+/// local spacing, and each vertex's lateral shift, the normal it shifts along, and whether it
+/// was blocked.
+struct SeedScratch {
+    run_mins: Vec<f64>,
+    freedoms: Vec<f64>,
+    ds_arr: Vec<f64>,
+    seed_disp: Vec<f64>,
+    seed_norm: Vec<[f64; 2]>,
+    seed_blocked: Vec<bool>,
+}
+
+/// The river being seeded (as it was before seeding) and what its bends must respect.
+struct MeanderSeeder<'a> {
+    surf: &'a HydroSurface<'a>,
+    grid: &'a RiverSpatialGrid,
+    valley: &'a ValleyAxis<'a>,
+    init_pts: &'a [Point2D],
+    elevs0: &'a [f64],
+    slopes0: &'a [f64],
+    widths0: &'a [f64],
+    dist_mouth0: &'a [f64],
+    damp_len0: f64,
+    h_source: f64,
+    is_ocean_mouth: bool,
+    capture_oxbows: bool,
+    decay_min_m: f64,
+    belt_mult: f64,
+    ws: f64,
+}
+
+impl MeanderSeeder<'_> {
+    /// Gives every interior vertex its seeded lateral shift, or marks it blocked when no scaled
+    /// version of the shift is valid.
+    fn seed_displacements(&self, sc: &mut SeedScratch) {
+        let (surf, init_pts, elevs0) = (self.surf, self.init_pts, self.elevs0);
+        let n0 = init_pts.len();
+        let taper_div = ((n0 as f64) / 6.0).clamp(2.0, 4.0);
+        let mut run_min0 = elevs0[0];
+        let mut cell_hint0 = surf.nearest_cell(init_pts[0][0], init_pts[0][1], 0);
+        for i in 1..n0.saturating_sub(1) {
+            run_min0 = run_min0.min(elevs0[i - 1]);
+            sc.run_mins[i] = run_min0;
+            let freedom = floodplain_freedom(self.slopes0[i] * self.ws);
+            sc.freedoms[i] = freedom;
+            let min_free = if self.capture_oxbows { 0.55 } else { 0.12 };
+            if freedom < min_free {
                 continue;
             }
-            let base_l = (widths0[i] * 1.85).max(ds * 2.75).max(decay_min_m);
-            let scale_a = (base_l * 5.0).max(widths0[i] * 14.0).max(ds * 13.5);
-            let scale_b = scale_a * 2.15;
-            let act_v = (smooth_seed_noise(surf, init_pts[i], scale_b * 1.4, 43.7) * 0.5 + 0.5).powf(1.4);
-            let seed_val = 0.60 * smooth_seed_noise(surf, init_pts[i], scale_a, 3.1)
-                + 0.40 * smooth_seed_noise(surf, init_pts[i], scale_b, 17.3);
-            let amp = (widths0[i] * 3.2).max(ds * 1.05 * width_gate).min(ds * 1.35);
-            (seed_val * amp * (0.38 + 1.25 * act_v) * freedom * width_gate * end_taper).clamp(-ds * 0.80, ds * 0.80)
-        } else {
-            // Broadband 1/f golden-ratio-spaced valley wander (4 non-harmonic octaves + intermittent
-            // reach activity) avoids narrow-band single-octave periodicity and Voronoi straight chords.
-            let s0 = (surf.avg_cell_spacing_m * 2.6 * ws).clamp(24_000.0 * ws, 72_000.0);
-            let s1 = s0 / 1.618;
-            let s2 = s1 / 1.618;
-            let s3 = (s2 / 1.618).max(decay_min_m * 1.9 * ws);
-            let geo_x = smooth_seed_noise(surf, init_pts[i], s0 * 2.2, 83.3);
-            let geo_y = smooth_seed_noise(surf, init_pts[i], s0 * 2.2, 97.1);
-            let warp0 = surf.offset_m(init_pts[i], geo_x * s0 * 0.55, geo_y * s0 * 0.55);
-            let v0 = smooth_seed_noise(surf, warp0, s0, 5.7);
-            let v1 = smooth_seed_noise(surf, warp0, s1, 19.3);
-            let warp = surf.offset_m(warp0, v0 * s2 * 0.65, v1 * s2 * 0.65);
-            let v2 = smooth_seed_noise(surf, warp, s2, 37.9);
-            let v3 = smooth_seed_noise(surf, warp, s3, 61.1);
-            let act_a = smooth_seed_noise(surf, init_pts[i], s0 * 0.62, 41.1);
-            let act_b = smooth_seed_noise(surf, warp, s1 * 0.78, 73.7);
-            let act_v = ((0.60 * act_a + 0.40 * act_b) * 0.5 + 0.5).clamp(0.0, 1.0).powf(1.45);
-            let macro_act = 0.45 + 0.85 * ((geo_x * 0.5 + 0.5).clamp(0.0, 1.0));
-            let amp = (surf.avg_cell_spacing_m * 0.58).min(ds * 4.6);
-            let broadband =
-                0.28 * geo_y + 0.36 * macro_act * v0 + (0.26 * v1 + 0.19 * v2 + 0.11 * v3) * (0.24 + 1.44 * act_v);
-            (broadband * amp * 2.22 * freedom * end_taper).clamp(-ds * 4.6, ds * 4.6)
-        };
-        if disp.abs() < 1.5 {
-            continue;
+            let end_taper = ((i.min(n0 - 1 - i) as f64) / taper_div).clamp(0.0, 1.0)
+                * coastal_smoothstep(self.dist_mouth0[i], self.damp_len0);
+            if end_taper <= 1e-4 {
+                continue;
+            }
+            let (nx, ny, ds) = local_normal_and_ds(surf, init_pts, i);
+            sc.seed_norm[i] = [nx, ny];
+            sc.ds_arr[i] = ds;
+            let disp = if self.capture_oxbows {
+                let Some(fine) = self.fine_bend_displacement(i, ds, freedom, end_taper) else { continue };
+                fine
+            } else {
+                self.valley_wander_displacement(i, ds, freedom, end_taper)
+            };
+            if disp.abs() < 1.5 {
+                continue;
+            }
+            if let Some(d_ok) = self.largest_valid_fraction(sc, i, disp, &mut cell_hint0) {
+                sc.seed_disp[i] = d_ok;
+            } else {
+                sc.seed_blocked[i] = true;
+            }
         }
-        let mut accepted = None;
+    }
+
+    /// The fine-pass shift at vertex `i`: two-octave bends on wide inland reaches only (`None`
+    /// near an ocean mouth or where the river is too narrow).
+    fn fine_bend_displacement(&self, i: usize, ds: f64, freedom: f64, end_taper: f64) -> Option<f64> {
+        let (surf, init_pts, widths0) = (self.surf, self.init_pts, self.widths0);
+        let (w_lo, w_hi) = fine_width_gate_bounds(surf);
+        let inland_ok = !self.is_ocean_mouth
+            || self.dist_mouth0[i] > (self.damp_len0 * 1.8).max(12_000.0 * compact_width_scale(surf));
+        let width_gate = smoothstep(w_lo, w_hi, widths0[i]);
+        if !inland_ok || width_gate <= 1e-4 {
+            return None;
+        }
+        let base_l = (widths0[i] * 1.85).max(ds * 2.75).max(self.decay_min_m);
+        let scale_a = (base_l * 5.0).max(widths0[i] * 14.0).max(ds * 13.5);
+        let scale_b = scale_a * 2.15;
+        let act_v = (smooth_seed_noise(surf, init_pts[i], scale_b * 1.4, 43.7) * 0.5 + 0.5).powf(1.4);
+        let seed_val = 0.60 * smooth_seed_noise(surf, init_pts[i], scale_a, 3.1)
+            + 0.40 * smooth_seed_noise(surf, init_pts[i], scale_b, 17.3);
+        let amp = (widths0[i] * 3.2).max(ds * 1.05 * width_gate).min(ds * 1.35);
+        Some((seed_val * amp * (0.38 + 1.25 * act_v) * freedom * width_gate * end_taper).clamp(-ds * 0.80, ds * 0.80))
+    }
+
+    /// Broadband 1/f golden-ratio-spaced valley wander (4 non-harmonic octaves + intermittent
+    /// reach activity) avoids narrow-band single-octave periodicity and Voronoi straight chords.
+    fn valley_wander_displacement(&self, i: usize, ds: f64, freedom: f64, end_taper: f64) -> f64 {
+        let (surf, init_pts, ws) = (self.surf, self.init_pts, self.ws);
+        let s0 = (surf.avg_cell_spacing_m * 2.6 * ws).clamp(24_000.0 * ws, 72_000.0);
+        let s1 = s0 / 1.618;
+        let s2 = s1 / 1.618;
+        let s3 = (s2 / 1.618).max(self.decay_min_m * 1.9 * ws);
+        let geo_x = smooth_seed_noise(surf, init_pts[i], s0 * 2.2, 83.3);
+        let geo_y = smooth_seed_noise(surf, init_pts[i], s0 * 2.2, 97.1);
+        let warp0 = surf.offset_m(init_pts[i], geo_x * s0 * 0.55, geo_y * s0 * 0.55);
+        let v0 = smooth_seed_noise(surf, warp0, s0, 5.7);
+        let v1 = smooth_seed_noise(surf, warp0, s1, 19.3);
+        let warp = surf.offset_m(warp0, v0 * s2 * 0.65, v1 * s2 * 0.65);
+        let v2 = smooth_seed_noise(surf, warp, s2, 37.9);
+        let v3 = smooth_seed_noise(surf, warp, s3, 61.1);
+        let act_a = smooth_seed_noise(surf, init_pts[i], s0 * 0.62, 41.1);
+        let act_b = smooth_seed_noise(surf, warp, s1 * 0.78, 73.7);
+        let act_v = ((0.60 * act_a + 0.40 * act_b) * 0.5 + 0.5).clamp(0.0, 1.0).powf(1.45);
+        let macro_act = 0.45 + 0.85 * ((geo_x * 0.5 + 0.5).clamp(0.0, 1.0));
+        let amp = (surf.avg_cell_spacing_m * 0.58).min(ds * 4.6);
+        let broadband =
+            0.28 * geo_y + 0.36 * macro_act * v0 + (0.26 * v1 + 0.19 * v2 + 0.11 * v3) * (0.24 + 1.44 * act_v);
+        (broadband * amp * 2.22 * freedom * end_taper).clamp(-ds * 4.6, ds * 4.6)
+    }
+
+    /// Whether vertex `i` can shift `d_try` metres along its normal without leaving its valley
+    /// or crossing other water.
+    fn shift_is_valid(&self, sc: &SeedScratch, i: usize, d_try: f64, cell_hint: &mut usize) -> bool {
+        let [nx, ny] = sc.seed_norm[i];
+        displacement_path_valid(
+            self.surf,
+            self.grid,
+            self.init_pts[i],
+            nx,
+            ny,
+            d_try,
+            sc.ds_arr[i],
+            self.valley,
+            self.h_source,
+            sc.run_mins[i],
+            sc.freedoms[i],
+            self.widths0[i],
+            self.belt_mult,
+            self.capture_oxbows,
+            i,
+            self.init_pts.len(),
+            cell_hint,
+        )
+    }
+
+    /// The largest of the full, 55% and 28% versions of the shift `disp` that vertex `i` can make.
+    fn largest_valid_fraction(&self, sc: &SeedScratch, i: usize, disp: f64, cell_hint: &mut usize) -> Option<f64> {
         for &frac in &[1.0_f64, 0.55, 0.28] {
             let d_try = disp * frac;
             if d_try.abs() < 1.5 {
                 break;
             }
-            if displacement_path_valid(
-                surf,
-                grid,
-                init_pts[i],
-                nx,
-                ny,
-                d_try,
-                ds,
-                valley,
-                h_source,
-                run_min0,
-                freedom,
-                widths0[i],
-                belt_mult,
-                capture_oxbows,
-                i,
-                n0,
-                &mut cell_hint0,
-            ) {
-                accepted = Some(d_try);
-                break;
+            if self.shift_is_valid(sc, i, d_try, cell_hint) {
+                return Some(d_try);
             }
         }
-        if let Some(d_ok) = accepted {
-            seed_disp[i] = d_ok;
-        } else {
-            seed_blocked[i] = true;
-        }
+        None
     }
-    taper_wall_blocked_disp(&mut seed_disp, &seed_blocked);
-    let pre_smooth = seed_disp.clone();
-    if !capture_oxbows && n0 >= 5 {
+
+    /// Smooths the shifts along the river three times, then puts back the unsmoothed shift
+    /// `pre_smooth` wherever the smoothed one is no longer valid.
+    fn smooth_and_recheck(&self, sc: &mut SeedScratch, pre_smooth: &[f64]) {
+        let (surf, init_pts) = (self.surf, self.init_pts);
+        let n0 = init_pts.len();
         for _ in 0..3 {
-            let prev_d = seed_disp.clone();
+            let prev_d = sc.seed_disp.clone();
             for i in 1..n0 - 1 {
-                if !seed_blocked[i] {
-                    seed_disp[i] = 0.25 * prev_d[i - 1] + 0.50 * prev_d[i] + 0.25 * prev_d[i + 1];
+                if !sc.seed_blocked[i] {
+                    sc.seed_disp[i] = 0.25 * prev_d[i - 1] + 0.50 * prev_d[i] + 0.25 * prev_d[i + 1];
                 }
             }
         }
         let mut hint = surf.nearest_cell(init_pts[0][0], init_pts[0][1], 0);
         for i in 1..n0 - 1 {
-            if (seed_disp[i] - pre_smooth[i]).abs() < 1.0 {
+            if (sc.seed_disp[i] - pre_smooth[i]).abs() < 1.0 {
                 continue;
             }
-            let [nx, ny] = seed_norm[i];
+            let [nx, ny] = sc.seed_norm[i];
             if nx == 0.0 && ny == 0.0 {
-                seed_disp[i] = 0.0;
+                sc.seed_disp[i] = 0.0;
                 continue;
             }
-            if !displacement_path_valid(
-                surf,
-                grid,
-                init_pts[i],
-                nx,
-                ny,
-                seed_disp[i],
-                ds_arr[i],
-                valley,
-                h_source,
-                run_mins[i],
-                freedoms[i],
-                widths0[i],
-                belt_mult,
-                capture_oxbows,
-                i,
-                n0,
-                &mut hint,
-            ) {
-                seed_disp[i] = pre_smooth[i];
+            if !self.shift_is_valid(sc, i, sc.seed_disp[i], &mut hint) {
+                sc.seed_disp[i] = pre_smooth[i];
             }
-        }
-    }
-    for i in 1..n0.saturating_sub(1) {
-        if seed_disp[i].abs() >= 1.0 {
-            pts[i] = surf.offset_m(init_pts[i], seed_norm[i][0] * seed_disp[i], seed_norm[i][1] * seed_disp[i]);
         }
     }
 }

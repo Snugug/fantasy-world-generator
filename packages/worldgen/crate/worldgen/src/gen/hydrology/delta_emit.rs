@@ -36,7 +36,68 @@ pub(super) fn finalize_and_emit_delta(
     mut built_arms: Vec<BuiltDeltaArm>,
     rng: &mut Prng,
 ) -> Option<DeltaResult> {
-    // Enforce minimum coastal mouth spacing `>= max(2.8 * (w1 + w2), 1650 m)` (keeping primary + widest mouths).
+    enforce_coastal_mouth_spacing(surf, &mut built_arms);
+    enforce_sibling_arm_clearance(surf, &mut built_arms);
+    prune_dead_end_arms(&mut built_arms);
+    built_arms.retain(|a| a.alive);
+
+    let coastal_count = built_arms.iter().filter(|a| a.reaches_water).count();
+    if coastal_count < 2 || !built_arms.iter().any(|a| a.is_primary && a.reaches_water) {
+        return None;
+    }
+
+    let mut delta = DeltaResult {
+        apex_idx,
+        main_tail_pts: Vec::new(),
+        main_tail_flux: Vec::new(),
+        main_tail_widths: Vec::new(),
+        main_tail_blends: Vec::new(),
+        main_opening_span: None,
+        channels: Vec::new(),
+        water_polygons: Vec::new(),
+    };
+    let mouth_target = mouth_target_for_waterbody(&surf.state.waterbodies, mouth_wid);
+
+    for arm in &built_arms {
+        let (sweep_pts, lhw, sweep_blends) = weld_delta_arm_to_parent(
+            surf,
+            &arm.pts,
+            &arm.widths,
+            &arm.blends,
+            &arm.parent_collar,
+            arm.is_dominant,
+        );
+        let islands = build_delta_mouth_bars(surf, &sweep_pts, &arm.widths, arm.reaches_water, rng);
+        if let Some(poly) = sweep_river_ribbon(surf, &sweep_pts, &lhw, &lhw, &sweep_blends, mouth_target, islands) {
+            delta.water_polygons.push(poly);
+        }
+
+        if arm.is_primary {
+            append_primary_arm_to_main_tail(&mut delta, arm);
+        } else {
+            delta.channels.push(pack_delta_arm_channel(arm, mouth_wid, nav_threshold));
+        }
+    }
+
+    if delta.main_tail_pts.len() < 3 {
+        return None;
+    }
+    let main_len: f64 = delta.main_tail_pts.windows(2).map(|w| surf.dist_m(w[0], w[1])).sum();
+    let main_str = surf.dist_m(delta.main_tail_pts[0], *delta.main_tail_pts.last().unwrap()).max(1.0);
+    if main_len >= 4_500.0 && main_len / main_str < 1.038 {
+        return None;
+    }
+    // Guarantee smooth <= 9% per-vertex width transition across the assembled primary tail
+    // (even after `prune_local_self_crossings` or multi-depth concatenation!).
+    for k in 1..delta.main_tail_widths.len() {
+        let prev = delta.main_tail_widths[k - 1].max(24.0);
+        delta.main_tail_widths[k] = delta.main_tail_widths[k].clamp(prev * 0.91, prev * 1.09);
+    }
+    Some(delta)
+}
+
+/// Enforce minimum coastal mouth spacing `>= max(2.8 * (w1 + w2), 1650 m)` (keeping primary + widest mouths).
+fn enforce_coastal_mouth_spacing(surf: &HydroSurface<'_>, built_arms: &mut [BuiltDeltaArm]) {
     let mut coastal_idxs: Vec<usize> = (0..built_arms.len())
         .filter(|&i| built_arms[i].reaches_water && built_arms[i].shore_pt.is_some())
         .collect();
@@ -60,8 +121,10 @@ pub(super) fn finalize_and_emit_delta(
             accepted_mouths.push((sp, w));
         }
     }
+}
 
-    // Enforce finite-width non-collar sibling arm clearance across all surviving arms (keeping primary & highest-flux).
+/// Enforce finite-width non-collar sibling arm clearance across all surviving arms (keeping primary & highest-flux).
+fn enforce_sibling_arm_clearance(surf: &HydroSurface<'_>, built_arms: &mut [BuiltDeltaArm]) {
     let mut keep_order: Vec<usize> = (0..built_arms.len()).filter(|&i| built_arms[i].alive).collect();
     keep_order.sort_by(|&a, &b| {
         built_arms[b]
@@ -84,11 +147,13 @@ pub(super) fn finalize_and_emit_delta(
         }
         accepted_idxs.push(idx);
     }
+}
 
-    // Prune ANY dead-end inland leaf distributary that never reached open water.
+/// Prune ANY dead-end inland leaf distributary that never reached open water.
+fn prune_dead_end_arms(built_arms: &mut [BuiltDeltaArm]) {
     loop {
         let mut child_alive = vec![false; built_arms.len()];
-        for arm in &built_arms {
+        for arm in built_arms.iter() {
             if arm.alive {
                 if let Some(p) = arm.parent_idx {
                     child_alive[p] = true;
@@ -106,88 +171,38 @@ pub(super) fn finalize_and_emit_delta(
             break;
         }
     }
-    built_arms.retain(|a| a.alive);
+}
 
-    let coastal_count = built_arms.iter().filter(|a| a.reaches_water).count();
-    if coastal_count < 2 || !built_arms.iter().any(|a| a.is_primary && a.reaches_water) {
-        return None;
+/// Appends a primary arm to the delta's main tail (skipping its first vertex when the tail
+/// already ends there) and takes over its mouth opening span.
+fn append_primary_arm_to_main_tail(delta: &mut DeltaResult, arm: &BuiltDeltaArm) {
+    let skip = if delta.main_tail_pts.is_empty() { 0 } else { 1 };
+    for k in skip..arm.pts.len() {
+        delta.main_tail_pts.push(arm.pts[k]);
+        delta.main_tail_flux.push(arm.flux);
+        delta.main_tail_widths.push(arm.widths[k]);
+        delta.main_tail_blends.push(arm.blends[k]);
     }
+    if arm.opening_span.is_some() {
+        delta.main_opening_span = arm.opening_span;
+    }
+}
 
-    let mut main_tail_pts = Vec::new();
-    let mut main_tail_flux = Vec::new();
-    let mut main_tail_widths = Vec::new();
-    let mut main_tail_blends = Vec::new();
-    let mut main_opening_span = None;
-    let mut channels = Vec::new();
-    let mut water_polygons = Vec::new();
-    let mouth_target = mouth_target_for_waterbody(&surf.state.waterbodies, mouth_wid);
-
-    for arm in &built_arms {
-        let (sweep_pts, lhw, sweep_blends) = weld_delta_arm_to_parent(
-            surf,
-            &arm.pts,
-            &arm.widths,
-            &arm.blends,
-            &arm.parent_collar,
-            arm.is_dominant,
-        );
-        let islands = build_delta_mouth_bars(surf, &sweep_pts, &arm.widths, arm.reaches_water, rng);
-        if let Some(poly) = sweep_river_ribbon(surf, &sweep_pts, &lhw, &lhw, &sweep_blends, mouth_target, islands) {
-            water_polygons.push(poly);
-        }
-
-        if arm.is_primary {
-            let skip = if main_tail_pts.is_empty() { 0 } else { 1 };
-            for k in skip..arm.pts.len() {
-                main_tail_pts.push(arm.pts[k]);
-                main_tail_flux.push(arm.flux);
-                main_tail_widths.push(arm.widths[k]);
-                main_tail_blends.push(arm.blends[k]);
-            }
-            if arm.opening_span.is_some() {
-                main_opening_span = arm.opening_span;
-            }
-        } else {
-            let mut coords = Vec::with_capacity(arm.pts.len() * 2);
-            for p in &arm.pts {
-                coords.push(p[0] as f32);
-                coords.push(p[1] as f32);
-            }
-            channels.push(RiverChannel {
-                kind: RiverChannelKind::Delta,
-                coordinates: Float32Array::from(coords),
-                discharge_at_vertex: Float32Array::from(vec![arm.flux as f32; arm.pts.len()]),
-                width_meters_at_vertex: Float32Array::from(arm.widths.iter().map(|&w| w as f32).collect::<Vec<_>>()),
-                mouth_blend_at_vertex: Some(Float32Array::from(arm.blends.iter().map(|&b| b as f32).collect::<Vec<_>>())),
-                mouth_waterbody_id: if arm.reaches_water { mouth_wid } else { -1 },
-                mouth_opening_span: arm.opening_span,
-                navigable: arm.reaches_water && arm.flux >= nav_threshold,
-            });
-        }
+/// Packs a secondary distributary as a `Delta` river channel.
+fn pack_delta_arm_channel(arm: &BuiltDeltaArm, mouth_wid: i32, nav_threshold: f64) -> RiverChannel {
+    let mut coords = Vec::with_capacity(arm.pts.len() * 2);
+    for p in &arm.pts {
+        coords.push(p[0] as f32);
+        coords.push(p[1] as f32);
     }
-
-    if main_tail_pts.len() < 3 {
-        return None;
+    RiverChannel {
+        kind: RiverChannelKind::Delta,
+        coordinates: Float32Array::from(coords),
+        discharge_at_vertex: Float32Array::from(vec![arm.flux as f32; arm.pts.len()]),
+        width_meters_at_vertex: Float32Array::from(arm.widths.iter().map(|&w| w as f32).collect::<Vec<_>>()),
+        mouth_blend_at_vertex: Some(Float32Array::from(arm.blends.iter().map(|&b| b as f32).collect::<Vec<_>>())),
+        mouth_waterbody_id: if arm.reaches_water { mouth_wid } else { -1 },
+        mouth_opening_span: arm.opening_span,
+        navigable: arm.reaches_water && arm.flux >= nav_threshold,
     }
-    let main_len: f64 = main_tail_pts.windows(2).map(|w| surf.dist_m(w[0], w[1])).sum();
-    let main_str = surf.dist_m(main_tail_pts[0], *main_tail_pts.last().unwrap()).max(1.0);
-    if main_len >= 4_500.0 && main_len / main_str < 1.038 {
-        return None;
-    }
-    // Guarantee smooth <= 9% per-vertex width transition across the assembled primary tail
-    // (even after `prune_local_self_crossings` or multi-depth concatenation!).
-    for k in 1..main_tail_widths.len() {
-        let prev = main_tail_widths[k - 1].max(24.0);
-        main_tail_widths[k] = main_tail_widths[k].clamp(prev * 0.91, prev * 1.09);
-    }
-    Some(DeltaResult {
-        apex_idx,
-        main_tail_pts,
-        main_tail_flux,
-        main_tail_widths,
-        main_tail_blends,
-        main_opening_span,
-        channels,
-        water_polygons,
-    })
 }
