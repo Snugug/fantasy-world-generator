@@ -1,5 +1,5 @@
-//! The generator's public entry points as one Rust API, mirroring `@fantasy-maps/generator`:
-//! `generateWorld` (world/remap-world-geometry.ts) and the world operations, each on JSB bytes for the WASM boundary (`fmg-wasm`) and on `WorldState` for native callers.
+//! Public entry points of the world generator (`generate_world` and world operations), each
+//! exposed over JSB bytes for the WASM boundary (`fmg-wasm`) and on `WorldState` for native callers.
 
 use crate::core::{
     ClimateBandId, GeoBounds, LandmassTemplate, MapAspectId, MapFormatId, MapOrientation, SettlementCountParam,

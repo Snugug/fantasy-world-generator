@@ -23,7 +23,7 @@ pub struct SmoothedRegionGraph {
     pub chains: Vec<SmoothedChain>,
 }
 
-/// Exact port of `extractSmoothedRegionGraph(state, topo, regionOfCell, layerSeed)`.
+/// Extracts smoothed region polygons and shared border chains for the cell partition given by `region_of_cell`.
 pub fn extract_smoothed_region_graph(
     state: &WorldState,
     topo: &VoronoiTopology,

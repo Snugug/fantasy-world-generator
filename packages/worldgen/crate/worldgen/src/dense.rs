@@ -1,4 +1,4 @@
-//! Not a port of a TS file: dense, generation-stamped maps from small integer keys (cell ids,
+//! Dense, generation-stamped maps from small integer keys (cell ids,
 //! search states) for the generator's many short searches. `get` / `insert` behave exactly like
 //! a `Map`'s (or `FxHashMap`'s) for lookups; iteration order is not offered, so they only replace
 //! maps whose order is never observed.

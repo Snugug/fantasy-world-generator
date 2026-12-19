@@ -94,8 +94,6 @@ pub struct TerrainTileCache {
     pub decay_scale: f64,
     pub min_half_dist_sq: Vec<f64>,
     escarpments: OnceLock<Vec<WaterfallEscarpmentRecord>>,
-    pub last_cell: usize,
-    pub last_tri: i32,
 }
 
 fn sample_ghost_shepard(
@@ -327,8 +325,6 @@ impl TerrainTileCache {
             decay_scale,
             min_half_dist_sq,
             escarpments: OnceLock::new(),
-            last_cell: 0,
-            last_tri: 0,
         }
     }
 

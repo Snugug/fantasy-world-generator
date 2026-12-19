@@ -1,6 +1,4 @@
-//! Pure-incision waterfall knickpoint escarpment relief for zoom >= 7 terrain tiles
-//! (exact Rust port of `packages/core/src/terrain-surface/build-waterfall-escarpment-records.ts`
-//! and `waterfall-escarpment.ts`).
+//! Pure-incision waterfall knickpoint escarpment relief for zoom >= 7 terrain tiles.
 
 use crate::core::terrain_surface::compute_cell_elevation_gradients::{smoothstep01, GroundField};
 use crate::core::terrain_surface::ground_candidates_of::{

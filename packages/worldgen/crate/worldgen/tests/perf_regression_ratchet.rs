@@ -121,11 +121,11 @@ fn measure_worldgen() -> (WorldState, Vec<StageSample>) {
 
 /// Terrain tile cache + 4 visible z=2 tiles (matching initial viewport load).
 fn measure_terrain_tiles(state: &WorldState) -> [StageSample; 2] {
-    let (mut tile_cache, s_tcache) = measure("terrain-cache-init", || TerrainTileCache::build(state));
+    let (tile_cache, s_tcache) = measure("terrain-cache-init", || TerrainTileCache::build(state));
     let (tile_checksum, s_tiles) = measure("terrain-tiles-4x", || {
         let mut acc = 0.0_f64;
         for &(x, y) in &[(1u32, 1u32), (2, 1), (1, 2), (2, 2)] {
-            let field = build_terrain_field_tile(state, &mut tile_cache, 2, x, y);
+            let field = build_terrain_field_tile(state, &tile_cache, 2, x, y);
             acc += field[0] as f64 + field[field.len() - 4] as f64;
         }
         acc

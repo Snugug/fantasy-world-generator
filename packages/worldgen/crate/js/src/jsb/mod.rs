@@ -1,4 +1,4 @@
-//! JSB: a lossless binary encoding of JavaScript values, shared with `harness/jsb.ts`.
+//! JSB: a lossless binary encoding of JavaScript values, shared with `packages/worldgen/src/jsb.ts`.
 //!
 //! It carries everything that matters for byte-identity and that JSON loses: typed arrays (by
 //! kind), `undefined` vs absent keys vs `null`, `-0`, `NaN`/`Infinity`, object key order, `Map`s

@@ -60,7 +60,7 @@ fn varint_len(mut n: u64) -> usize {
     len
 }
 
-/// Starts a counted container. The count is written as a minimal varint, as `harness/jsb.ts` does:
+/// Starts a counted container. The count is written as a minimal varint, matching `packages/worldgen/src/jsb.ts`:
 /// room is reserved for the expected count (`hint`, in items), and `finish` patches the real count
 /// in, moving the body when its varint is longer or shorter than the room reserved.
 pub(super) fn begin_counted<'a, 'b>(w: &'b mut Writer<'a>, t: u8, pairs: bool, hint: Option<usize>) -> SeqWriter<'a, 'b> {

@@ -206,7 +206,7 @@ fn nesting_depths(infos: &[RingInfo<'_>]) -> (Vec<i32>, Vec<i32>) {
     (depths, smallest_even)
 }
 
-/// Groups closed rings into outer+hole polygons (exact port of `groupRingsIntoPolygons`).
+/// Groups closed rings into outer+hole polygons by even-odd containment depth.
 pub fn group_rings_into_polygons(rings: &[Vec<Pt>]) -> Vec<Vec<Vec<Pt>>> {
     let mut infos: Vec<RingInfo<'_>> = Vec::with_capacity(rings.len());
     for ring in rings {

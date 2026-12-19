@@ -1,4 +1,4 @@
-//! Port of packages/core/src/geo.ts.
+//! Spherical geometry, Mercator projection, and geographic distance helpers.
 
 use serde::{Deserialize, Serialize};
 
@@ -60,7 +60,7 @@ pub fn mercator_normalized_to_lon_lat(nx: f64, ny: f64) -> [f64; 2] {
     [lon, lat]
 }
 
-/// Not a port of a TS function: a lower bound on `haversine_meters(lon1, lat1, lon2, lat2,
+/// A lower bound on `haversine_meters(lon1, lat1, lon2, lat2,
 /// radius_meters)` from the latitudes alone, so a caller can skip computing a distance that cannot beat its best.
 ///
 /// With both latitudes in [-90, 90] the cosines are >= 0, so `h >= sin_lat * sin_lat` and the

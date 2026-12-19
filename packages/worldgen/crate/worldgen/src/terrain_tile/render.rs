@@ -130,10 +130,9 @@ impl TileFrame<'_> {
     }
 }
 
-pub fn build_terrain_field_tile(state: &WorldState, cache: &mut TerrainTileCache, z: u32, x: u32, y: u32) -> Vec<f32> {
+pub fn build_terrain_field_tile(state: &WorldState, cache: &TerrainTileCache, z: u32, x: u32, y: u32) -> Vec<f32> {
     let mut out = vec![0.0_f32; TERRAIN_TILE_SIZE * TERRAIN_TILE_SIZE * 4];
     let (lon_of_col, lat_of_row) = tile_axes(z, x, y);
-    let cache: &TerrainTileCache = cache;
     let Some(frame) = TileFrame::new(state, cache, z, lon_of_col, lat_of_row) else {
         for px in out.chunks_exact_mut(4) {
             px.copy_from_slice(&ABYSS);
@@ -141,13 +140,11 @@ pub fn build_terrain_field_tile(state: &WorldState, cache: &mut TerrainTileCache
         return out;
     };
     prebuild_ground_candidates(&frame);
-    let init_tri = cache.last_tri;
-    let init_cell = cache.last_cell.min(frame.real_n.saturating_sub(1));
     out.par_chunks_mut(TERRAIN_TILE_SIZE * 4 * BAND_ROWS)
         .enumerate()
         .for_each(|(band_idx, band_out)| {
             let rows = band_idx * BAND_ROWS..(band_idx * BAND_ROWS + band_out.len() / (TERRAIN_TILE_SIZE * 4));
-            let walk = BandWalk::new(&frame, init_tri, init_cell, rows.map(|row| frame.q_lat_of(row)));
+            let walk = BandWalk::new(&frame, 0, 0, rows.map(|row| frame.q_lat_of(row)));
             render_band(&frame, walk, band_idx, band_out);
         });
     out

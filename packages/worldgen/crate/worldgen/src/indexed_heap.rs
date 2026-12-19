@@ -1,4 +1,4 @@
-//! Not a port of a TS file: an indexed 4-ary min-heap of `(key, id)` with decrease-key, ordered
+//! An indexed 4-ary min-heap of `(key, id)` with decrease-key, ordered
 //! exactly like `MinHeap` (key, then id). Used in place of a lazy-deletion `MinHeap` in Dijkstra
 //! searches whose step costs are checked non-negative (and not NaN) first: there every state's
 //! non-stale pop comes in (dist, id) order and no settled state is ever improved, so popping each

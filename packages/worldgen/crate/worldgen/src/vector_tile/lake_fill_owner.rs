@@ -2,7 +2,7 @@
 
 use crate::core::{MeshGraph, WorldState};
 
-/// Exact port of `getLakeFillOwner(state)`.
+/// Assigns each lake cell its nearest dry-land cell by multi-ring BFS so biome and polity polygons run smoothly under lakes.
 pub fn get_lake_fill_owner(state: &WorldState) -> Vec<i32> {
     let mesh = &state.mesh;
     let cells = &state.cells;

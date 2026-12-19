@@ -12,7 +12,6 @@ mod landmark_kind_shapes;
 pub mod landmarks_init;
 pub mod parts;
 pub mod place_city_landmarks_args;
-pub mod place_city_landmarks_parts_args;
 pub mod place_city_landmarks;
 mod precursor_ruins;
 mod push_landmark_feature;
