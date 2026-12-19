@@ -143,16 +143,16 @@ impl PeriUrbanBelt<'_, '_> {
         let settlement = self.settlement;
         let surplus = &settlement.economy.surplus_deficit;
         let prod = &settlement.economy.production;
-        let s = |k: &str| surplus.get(k).copied().unwrap_or(0.0);
-        let p = |k: &str| prod.get(k).copied().unwrap_or(0.0);
-        let prefers_wine = s("wine") > 0.5 || p("wine") > 1.0;
-        let prefers_olive = s("olive-oil") > 0.5 || p("olive-oil") > 1.0;
-        let prefers_cider = s("cider") > 0.5 || p("cider") > 1.0;
-        self.prefers_wool = s("wool") > s("dairy") && p("wool") > 1.0;
-        self.prefers_dairy = s("dairy") > 1.0 || p("dairy") > p("wool") * 1.4;
+        let prefers_wine = surplus.get_or0(TradeGood::Wine) > 0.5 || prod.get_or0(TradeGood::Wine) > 1.0;
+        let prefers_olive = surplus.get_or0(TradeGood::OliveOil) > 0.5 || prod.get_or0(TradeGood::OliveOil) > 1.0;
+        let prefers_cider = surplus.get_or0(TradeGood::Cider) > 0.5 || prod.get_or0(TradeGood::Cider) > 1.0;
+        self.prefers_wool = surplus.get_or0(TradeGood::Wool) > surplus.get_or0(TradeGood::Dairy) && prod.get_or0(TradeGood::Wool) > 1.0;
+        self.prefers_dairy = surplus.get_or0(TradeGood::Dairy) > 1.0 || prod.get_or0(TradeGood::Dairy) > prod.get_or0(TradeGood::Wool) * 1.4;
         self.pasture_bias = {
-            let livestock_val = p("livestock") + p("dairy") * 1.2 + p("wool") * 2.5;
-            let grain_val = p("grain");
+            let livestock_val = prod.get_or0(TradeGood::Livestock)
+                + prod.get_or0(TradeGood::Dairy) * 1.2
+                + prod.get_or0(TradeGood::Wool) * 2.5;
+            let grain_val = prod.get_or0(TradeGood::Grain);
             if livestock_val <= 0.0 && grain_val <= 0.0 {
                 0.0
             } else {

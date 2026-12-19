@@ -214,7 +214,7 @@ fn unused_polity_name(base: &Namebase, rng: &mut Prng, cap: &str, mut polity_nam
 
 /// `fullTitle`: one of the regime's titles (the namebase's own when it has any) around the name.
 fn polity_full_title(base: &Namebase, regime: PolityRegime, polity_name: &str, rng: &mut Prng) -> String {
-    let custom_titles = base.regime_titles.get(regime.as_str());
+    let custom_titles = base.regime_titles.get(&regime);
     let title: String = match custom_titles {
         Some(t) if !t.is_empty() => rng.pick(t).clone(),
         _ => rng.pick(default_regime_titles(regime)).to_string(),

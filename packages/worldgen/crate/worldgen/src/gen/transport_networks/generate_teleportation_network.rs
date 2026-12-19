@@ -32,7 +32,6 @@ pub(super) fn new_transport_route(
         pinned: false,
         length_meters: None,
         surface_before_rail: None,
-        key_order: Vec::new(),
     }
 }
 

@@ -4,11 +4,12 @@ use crate::core::Settlement;
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_straighten::call_limit;
+use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
 use crate::gen::rail::square_path::SquareCtx;
 use crate::gen::rail::square_segment_args::SquareSegmentArgs;
-use fmg_js::JsObject;
 use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 /// The stretch and its two stations.
 pub struct SquareStretch {
@@ -57,9 +58,9 @@ impl<'a> Plan<'a> {
         // shapes it, for the report.
         let sa = self.world.settlement_by_cell[&r[0]].id;
         let sb = self.world.settlement_by_cell[&r[r.len() - 1]].id;
-        let key = format!("{}:{}", sa.min(sb), sa.max(sb));
+        let key = pair_key_of(sa, sb);
         let why = if for_river_only { "laid again to keep off a river" } else { "laid again to meet its stations along their axes" };
-        self.report.not_straight.get_or_insert_with(JsObject::new).insert(&key, why.to_string());
+        self.report.not_straight.get_or_insert_with(BTreeMap::new).insert(key, why.to_string());
     }
 
     /// The stretch laid again square to its stations (and whether only to keep off a river), or

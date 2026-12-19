@@ -5,7 +5,7 @@ use super::find_sea_path::{polyline_length_meters, NetworkAdj, SeaEdgeSet, SeaPa
 use super::generate_routes_args::GenerateRoutesArgs;
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
 use super::sea_network_builder::build_sea_network_routes;
-use crate::core::{AdministrativeTier, Route, RouteKey, RouteMedium, RouteTraffic, Settlement, WorldState};
+use crate::core::{AdministrativeTier, Route, RouteMedium, RouteTraffic, Settlement, WorldState};
 use crate::gen::land_network::{build_trail_web, LandNetwork};
 use crate::gen::road_graph::{create_route_search_scratch, get_route_spatial_cache, half_edge_index, river_threshold_for, RouteSearchScratch};
 use fmg_js::jsb::{Float32Array, Uint32Array};
@@ -45,14 +45,12 @@ pub fn new_route(id: u32, medium: RouteMedium, cell_path: Uint32Array, coordinat
         pinned: false,
         length_meters: None,
         surface_before_rail: None,
-        key_order: Vec::new(),
     }
 }
 
-/// `r.lengthMeters = x` on a route that has no `lengthMeters` yet (the key goes last).
+/// Sets `r.length_meters`.
 pub fn set_route_length(r: &mut Route, meters: f64) {
     r.length_meters = Some(meters);
-    r.note_added(RouteKey::length_meters);
 }
 
 pub struct RoutesEmitSeaRoute<'s> {

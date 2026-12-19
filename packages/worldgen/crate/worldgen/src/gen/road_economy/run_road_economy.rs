@@ -8,7 +8,7 @@ use super::{
 use super::find_upgrade_line::RoadEconomyResult;
 use super::reroute_onto_existing_road::{build_post_roads, clamp, tidy_roads};
 use super::run_paved_step::{bordering_capital_pairs, link_traffic, links_by_id, run_cart_step, run_paved_step};
-use crate::core::{Settlement, TradeGood, WorldState, TRADE_GOODS, TRADE_GOOD_SPECS};
+use crate::core::{Settlement, WorldState, TRADE_GOODS, TRADE_GOOD_SPECS};
 use crate::gen::economy_trade::{
     assign_traffic, build_demand, compute_base_populations, compute_hinterland_scores, compute_production_and_demand,
     paving_budgets, settlement_cost_matrices, weighted_traffic, AssignmentResult, DemandPair, EconSettlement, GoodTonnes,
@@ -16,42 +16,23 @@ use crate::gen::economy_trade::{
 };
 use crate::gen::land_network::LandNetwork;
 use crate::gen::road_graph::RoadEdgeKey;
-use fmg_js::JsObject;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 
-/// `production[g] ?? 0` on either form a `GoodTonnes` takes: the road economy's own, or a
-/// settlement's `economy.production` object.
-pub trait GoodLookup {
-    fn good_or0(&self, g: TradeGood) -> f64;
-}
-
-impl GoodLookup for GoodTonnes {
-    fn good_or0(&self, g: TradeGood) -> f64 {
-        self.get_or0(g)
-    }
-}
-
-impl GoodLookup for JsObject<f64> {
-    fn good_or0(&self, g: TradeGood) -> f64 {
-        self.get(g.as_str()).copied().unwrap_or(0.0)
-    }
-}
-
 /// Income per head (see PROSPERITY_*), from a settlement's own fields; 0 people earn 0 per head.
-pub fn income_per_head(production: &impl GoodLookup, throughput: f64, population: f64) -> f64 {
+pub fn income_per_head(production: &GoodTonnes, throughput: f64, population: f64) -> f64 {
     if !(population > 0.0) {
         return 0.0;
     }
     let mut value = TRADE_MARGIN * throughput;
     for &g in TRADE_GOODS {
-        value += production.good_or0(g) * good_value(TRADE_GOOD_SPECS[g as usize].value_to_weight);
+        value += production.get_or0(g) * good_value(TRADE_GOOD_SPECS[g as usize].value_to_weight);
     }
     value / population
 }
 
 /// The single prosperity function (road economy growth loop and settlement-commerce.ts).
-pub fn prosperity_from_income(production: &impl GoodLookup, throughput: f64, population: f64) -> f64 {
+pub fn prosperity_from_income(production: &GoodTonnes, throughput: f64, population: f64) -> f64 {
     let iph = income_per_head(production, throughput, population);
     let lift = (PROSPERITY_RANGE * iph) / (iph + PROSPERITY_HALF_INCOME_PER_HEAD);
     clamp(PROSPERITY_MIN, PROSPERITY_MAX, PROSPERITY_BASE + lift)

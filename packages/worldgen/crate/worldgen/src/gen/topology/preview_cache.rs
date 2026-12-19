@@ -2,8 +2,7 @@
 
 use super::get_blob_power::clamp;
 use crate::core::{
-    create_world_meta, MapFormatId, MapOrientation, MeshGraph, WorldGenerationOverrides, WorldGenerationOverridesKey,
-    EARTH_RADIUS_METERS,
+    create_world_meta, MapFormatId, MapOrientation, MeshGraph, WorldGenerationOverrides, EARTH_RADIUS_METERS,
 };
 use crate::gen::mesh::{build_mesh, rotate_sheet_uv_cw};
 use crate::gen::triangulation::Triangulation;
@@ -29,11 +28,6 @@ fn preview_mesh(seed: u32, orientation: MapOrientation) -> MeshGraph {
         target_cell_count: Some(1000),
         format_id: Some(MapFormatId::R16x9),
         orientation: Some(orientation),
-        key_order: vec![
-            WorldGenerationOverridesKey::target_cell_count,
-            WorldGenerationOverridesKey::format_id,
-            WorldGenerationOverridesKey::orientation,
-        ],
         ..Default::default()
     };
     let meta = create_world_meta(seed as f64, &overrides, EARTH_RADIUS_METERS);

@@ -1,9 +1,9 @@
 //! Historical architectural styles (`Language`, `ArchitecturalSphere`, `get_styles_for_tone`, `is_living_culture`) for ontology.
 
 use fmg_js::js_string_enum;
-use fmg_js::JsObject;
 use super::religion::PolityRegime;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 js_string_enum! {
     /// `ARCHITECTURAL_STYLES`: the historical styles, then the fantasy ones.
@@ -232,8 +232,8 @@ pub struct Namebase {
     pub max_length: u32,
     pub repeatable_letters: String,
     pub state_suffix_rules: Vec<StateSuffixRule>,
-    /// `Partial<Record<PolityRegime, string[]>>`, keyed by `PolityRegime::as_str()`.
-    pub regime_titles: JsObject<Vec<String>>,
+    /// Custom regime titles keyed by `PolityRegime`.
+    pub regime_titles: BTreeMap<PolityRegime, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned: Option<bool>,
 }

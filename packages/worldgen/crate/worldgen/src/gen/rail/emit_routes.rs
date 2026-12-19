@@ -296,7 +296,6 @@ impl Emit<'_, '_> {
             pinned: false,
             length_meters: None,
             surface_before_rail: None,
-            key_order: Vec::new(),
         });
         let last = self.trunks.out.len() - 1;
         for w in ch.cells.windows(2) {

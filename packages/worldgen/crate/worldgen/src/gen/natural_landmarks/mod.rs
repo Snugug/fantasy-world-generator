@@ -75,8 +75,8 @@ pub fn extract_natural_landmarks(state: &WorldState) -> NaturalLandmarks {
     forest_names::name_forests(&mut ctx, &mut build);
     NaturalLandmarks {
         natural_landmarks: build.landmarks,
-        lake_names: crate::numbered_record(build.lake_names),
-        lake_outlines: crate::numbered_record(build.lake_outlines),
-        volcano_sacred_religion_ids: crate::numbered_record(build.volcano_sacred),
+        lake_names: build.lake_names.into_iter().collect(),
+        lake_outlines: build.lake_outlines.into_iter().collect(),
+        volcano_sacred_religion_ids: build.volcano_sacred.into_iter().collect(),
     }
 }

@@ -1,6 +1,6 @@
     use super::*;
-    use crate::collections::JsObject;
     use serde::{Deserialize, Serialize};
+    use std::collections::BTreeMap;
 
     #[derive(Serialize, Deserialize, Debug, PartialEq)]
     #[serde(rename_all = "camelCase")]
@@ -15,7 +15,8 @@
         ids: Uint16Array,
         kind: Kind,
         pair: (f64, f64),
-        shares: JsObject<f64>,
+        #[serde(with = "crate::id_map")]
+        shares: BTreeMap<u32, f64>,
     }
 
     #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -27,9 +28,9 @@
 
     #[test]
     fn round_trip_struct() {
-        let mut shares = JsObject::new();
-        shares.insert_num(3.0, 0.5);
-        shares.insert_num(1.0, 0.25);
+        let mut shares = BTreeMap::new();
+        shares.insert(3, 0.5);
+        shares.insert(1, 0.25);
         let d = Demo {
             id: 7,
             name: "Ærø".into(),

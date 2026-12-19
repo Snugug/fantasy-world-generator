@@ -230,5 +230,5 @@ pub fn generate_transport_networks(state: &mut WorldState, routes: &mut Vec<Rout
         }
         rail_services
     };
-    state.set_rail_services(rail_services);
+    state.rail_services = Some(rail_services);
 }

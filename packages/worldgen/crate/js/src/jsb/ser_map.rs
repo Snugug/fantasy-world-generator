@@ -11,9 +11,22 @@ pub struct MapWriter<'a, 'b> {
 /// Serializes an object key: strings as-is, numbers as `String(n)` (JS property keys are strings).
 struct KeyWriter<'c>(&'c mut Vec<u8>);
 
-macro_rules! key_num {
+macro_rules! key_int {
     ($($f:ident: $t:ty),*) => {$(
-        fn $f(self, v: $t) -> Result<()> { put_str(self.0, &crate::collections::key_str(v as f64)); Ok(()) }
+        fn $f(self, v: $t) -> Result<()> { put_str(self.0, &v.to_string()); Ok(()) }
+    )*};
+}
+
+macro_rules! key_float {
+    ($($f:ident: $t:ty),*) => {$(
+        fn $f(self, v: $t) -> Result<()> {
+            if v == 0.0 {
+                put_str(self.0, "0");
+            } else {
+                put_str(self.0, &v.to_string());
+            }
+            Ok(())
+        }
     )*};
 }
 
@@ -27,9 +40,9 @@ impl ser::Serializer for KeyWriter<'_> {
     type SerializeMap = ser::Impossible<(), Error>;
     type SerializeStruct = ser::Impossible<(), Error>;
     type SerializeStructVariant = ser::Impossible<(), Error>;
-    key_num!(serialize_i8: i8, serialize_i16: i16, serialize_i32: i32, serialize_i64: i64,
-             serialize_u8: u8, serialize_u16: u16, serialize_u32: u32, serialize_u64: u64,
-             serialize_f32: f32, serialize_f64: f64);
+    key_int!(serialize_i8: i8, serialize_i16: i16, serialize_i32: i32, serialize_i64: i64,
+             serialize_u8: u8, serialize_u16: u16, serialize_u32: u32, serialize_u64: u64);
+    key_float!(serialize_f32: f32, serialize_f64: f64);
     fn serialize_bool(self, v: bool) -> Result<()> {
         put_str(self.0, if v { "true" } else { "false" });
         Ok(())

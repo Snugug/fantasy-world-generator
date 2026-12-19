@@ -6,11 +6,10 @@ use crate::core::{
     create_prng, resolve_settlement_scale_band, resolve_style_default_wall_topology, ArchitecturalStyle,
     ArchitectureLayeringMode, Biome, Institution, InstitutionDistribution, InstitutionDomain, InstitutionKind,
     InstitutionScale, PolityRegime, Prng, Settlement, SettlementArchitecture, SettlementPhysicalForm,
-    SettlementTerrainFeature, WallTopology, WallTopologyOptions, WorldState, BIOMES,
+    SettlementTerrainFeature, WallTopology, WallTopologyOptions, WealthShares, WorldState, BIOMES,
 };
 use crate::gen::architectural_styles::get_architectural_style_spec;
 use crate::gen::settlement_commerce::{commercial_grants, settlement_prosperity, settlement_trade_flux, CommercialGrants};
-use fmg_js::JsObject;
 
 
 /// `{ id, domain, kind, scale, distribution, fortified, [tag,] pinned: false }`: `tag` is `None` when
@@ -63,7 +62,7 @@ pub struct SettlementSite {
     /// `(index into state.religions, share)`.
     pub sorted_faiths: Vec<(usize, f64)>,
     pub wall_topology: WallTopology,
-    pub wealth_shares: JsObject<f64>,
+    pub wealth_shares: WealthShares,
 }
 
 impl SettlementSite {
@@ -235,18 +234,18 @@ fn settle_walls_and_water(
 }
 
 /// 3. Normalized Wealth Shares
-fn normalized_wealth_shares(prosperity: f64, inequality: f64) -> JsObject<f64> {
+fn normalized_wealth_shares(prosperity: f64, inequality: f64) -> WealthShares {
     let raw_elite = 0.02 + prosperity * 0.06;
     let raw_affluent = 0.08 + prosperity * 0.14 * (1.0 - inequality * 0.4);
     let raw_destitute = 0.05 + inequality * 0.24;
     let raw_poor = 0.28 + inequality * 0.18;
     let raw_modest = f64::max(0.12, 1.0 - (raw_elite + raw_affluent + raw_destitute + raw_poor));
     let share_sum = raw_destitute + raw_poor + raw_modest + raw_affluent + raw_elite;
-    let mut wealth_shares: JsObject<f64> = JsObject::new();
-    wealth_shares.insert("destitute", raw_destitute / share_sum);
-    wealth_shares.insert("poor", raw_poor / share_sum);
-    wealth_shares.insert("modest", raw_modest / share_sum);
-    wealth_shares.insert("affluent", raw_affluent / share_sum);
-    wealth_shares.insert("elite", raw_elite / share_sum);
-    wealth_shares
+    WealthShares {
+        destitute: raw_destitute / share_sum,
+        poor: raw_poor / share_sum,
+        modest: raw_modest / share_sum,
+        affluent: raw_affluent / share_sum,
+        elite: raw_elite / share_sum,
+    }
 }

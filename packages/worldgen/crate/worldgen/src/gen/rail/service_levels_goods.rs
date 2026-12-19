@@ -5,17 +5,11 @@ use super::service_levels_passengers::{km_along, ServiceLevelContext, DAYS_PER_Y
 use super::services_geometry::{leaving_direction, turn_between};
 use super::services_rules::{JUNCTION_RUN_ON_MAX_TURN_DEG, THROUGH_RUNNING_MAX_TURN_DEG};
 use crate::core::rail_stations::rail_era_params::RailEraParams;
-use crate::core::{RailService, RailServiceKind, RailServicePattern, RailShortWorking, Route, RouteMedium, Settlement};
+use crate::core::{
+    RailService, RailServiceKind, RailServicePattern, RailShortWorking, Route, RouteMedium, Settlement, TradeGood,
+};
 use crate::gen::bulk_exporters::BULK_EXPORT_GOODS;
-use fmg_js::JsObject;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::BTreeSet;
-
-/// Surplus (above 0) or deficit of good `g`, tonnes a year.
-#[inline]
-fn sd(m: &JsObject<f64>, g: &str) -> f64 {
-    m.get(g).copied().unwrap_or(0.0)
-}
 
 /// Goods tonnes a year carried each way over each section, as difference arrays.
 struct GoodsFlows {
@@ -95,8 +89,7 @@ pub fn busiest_section_goods_tonnes(station_ids: &[u32], route_ids: &[u32], para
     let at = km_along(station_ids, route_ids, ctx);
     let towns: Vec<Option<&Settlement>> = station_ids.iter().map(|&id| ctx.settlement(id)).collect();
     let port_idx: Vec<usize> = (0..n).filter(|&i| ctx.ports.contains(&station_ids[i])).collect();
-    let goods: BTreeSet<String> =
-        towns.iter().flatten().flat_map(|s| s.economy.surplus_deficit.iter().map(|(g, _)| g.into_owned())).collect();
+    let present_mask = towns.iter().flatten().fold(0u32, |m, s| m | s.economy.surplus_deficit.present_mask());
     let mut decay = vec![0.0f64; n * n];
     for i in 0..n {
         for j in i + 1..n {
@@ -106,10 +99,13 @@ pub fn busiest_section_goods_tonnes(station_ids: &[u32], route_ids: &[u32], para
         }
     }
     let mut flows = GoodsFlows { fwd: vec![0.0; n], back: vec![0.0; n] };
-    for g in &goods {
-        let net: Vec<f64> = towns.iter().map(|s| s.map_or(0.0, |s| sd(&s.economy.surplus_deficit, g))).collect();
+    for &g in TradeGood::ALL {
+        if present_mask & (1 << g as u32) == 0 {
+            continue;
+        }
+        let net: Vec<f64> = towns.iter().map(|s| s.map_or(0.0, |s| s.economy.surplus_deficit.get_or0(g))).collect();
         let mut spare: Vec<f64> = net.iter().map(|&v| f64::max(0.0, v)).collect();
-        if BULK_EXPORT_GOODS.contains(&g.as_str()) && !port_idx.is_empty() {
+        if BULK_EXPORT_GOODS.contains(&g) && !port_idx.is_empty() {
             flows.to_ports(&mut spare, &at, &port_idx);
         }
         let short: Vec<f64> = net.iter().map(|&v| f64::max(0.0, -v)).collect();
@@ -188,7 +184,7 @@ impl<'c, 'a> GoodsServices<'c, 'a> {
 
 /// Bulk goods tonnes a year a settlement has to spare.
 fn bulk_spare(s: &Settlement) -> f64 {
-    BULK_EXPORT_GOODS.iter().fold(0.0, |t, g| t + f64::max(0.0, sd(&s.economy.surplus_deficit, g)))
+    BULK_EXPORT_GOODS.iter().fold(0.0, |t, &g| t + f64::max(0.0, s.economy.surplus_deficit.get_or0(g)))
 }
 
 /// The goods services over the track the passenger services run on: pick-up goods over every
@@ -251,8 +247,11 @@ fn market_for(e: u32, from: &Settlement, sbr: &ShortestByRail, params: &RailEraP
             continue;
         }
         let Some(s) = ctx.settlement(v).filter(|_| !ports) else { continue };
-        let take = BULK_EXPORT_GOODS.iter().fold(0.0, |t, g| {
-            t + f64::min(f64::max(0.0, sd(&from.economy.surplus_deficit, g)), f64::max(0.0, -sd(&s.economy.surplus_deficit, g)))
+        let take = BULK_EXPORT_GOODS.iter().fold(0.0, |t, &g| {
+            t + f64::min(
+                f64::max(0.0, from.economy.surplus_deficit.get_or0(g)),
+                f64::max(0.0, -s.economy.surplus_deficit.get_or0(g)),
+            )
         });
         let score = take / pow_km(f64::max(DEMAND_MIN_KM, d), params.demand_gamma);
         if take > 0.0 && score > best {

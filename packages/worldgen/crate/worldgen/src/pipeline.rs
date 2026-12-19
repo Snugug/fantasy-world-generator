@@ -3,7 +3,7 @@
 
 use crate::core::{
     ClimateBandId, GeoBounds, LandmassTemplate, MapAspectId, MapFormatId, MapOrientation, SettlementCountParam,
-    TransportTechOverrides, WorldGenerationOverrides, WorldGenerationOverridesKey, WorldState, WorldTone,
+    TransportTechOverrides, WorldGenerationOverrides, WorldState, WorldTone,
 };
 use crate::gen::biomes::generate_biomes;
 use crate::gen::hydrology::generate_climate_and_hydrology::generate_climate_and_hydrology;
@@ -12,64 +12,52 @@ use crate::gen::settlement_ontology::generate_routes_and_economies;
 use crate::gen::topology::generate_topology::generate_topology;
 use crate::gen::world::recompute_world_climate::{recompute_world_climate, rescale_world_state};
 use crate::gen::world::remap_world_geometry::initial_world_state;
-use fmg_js::{jsb, js_ordered_struct};
+use fmg_js::jsb;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-js_ordered_struct! {
-    /// `WorldGenerationOverrides & { worldSeed: number }`: `generateWorld`'s options, keys in the
-    /// caller's order (they are kept in `meta.params`).
-    #[derive(Clone, Debug)]
-    pub struct GenerateWorldParams keys GenerateWorldParamsKey {
-        "worldSeed" req world_seed: u32,
-        "targetCellCount" opt target_cell_count: u32,
-        "template" opt template: LandmassTemplate,
-        "aspectPreset" opt aspect_preset: MapAspectId,
-        "formatId" opt format_id: MapFormatId,
-        "orientation" opt orientation: MapOrientation,
-        "rotationQuarterTurns" opt rotation_quarter_turns: f64,
-        "mapWidthKm" opt map_width_km: f64,
-        "climateBand" opt climate_band: ClimateBandId,
-        "temperatureOffsetC" opt temperature_offset_c: f64,
-        "bounds" opt bounds: GeoBounds,
-        "polityCount" opt polity_count: u32,
-        "settlementCount" opt settlement_count: SettlementCountParam,
-        "worldTone" opt world_tone: WorldTone,
-        "transportTech" opt transport_tech: TransportTechOverrides,
-        "seaLevelOffsetMeters" opt sea_level_offset_meters: f64,
-        "rainfallMultiplier" opt rainfall_multiplier: f64,
-    }
+/// `WorldGenerationOverrides & { worldSeed: number }`: `generateWorld` options.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateWorldParams {
+    pub world_seed: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_cell_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<LandmassTemplate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_preset: Option<MapAspectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_id: Option<MapFormatId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<MapOrientation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_quarter_turns: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_width_km: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub climate_band: Option<ClimateBandId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_offset_c: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<GeoBounds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub polity_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settlement_count: Option<SettlementCountParam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_tone: Option<WorldTone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport_tech: Option<TransportTechOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sea_level_offset_meters: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rainfall_multiplier: Option<f64>,
 }
 
 impl GenerateWorldParams {
-    /// `const { worldSeed, ...overrides } = options`: the overrides keep their key order.
+    /// Extracts `WorldGenerationOverrides` without `world_seed`.
     pub fn overrides(&self) -> WorldGenerationOverrides {
-        use GenerateWorldParamsKey as P;
-        use WorldGenerationOverridesKey as O;
-        let key_order = self
-            .keys()
-            .into_iter()
-            .filter_map(|k| {
-                Some(match k {
-                    P::world_seed => return None,
-                    P::target_cell_count => O::target_cell_count,
-                    P::template => O::template,
-                    P::aspect_preset => O::aspect_preset,
-                    P::format_id => O::format_id,
-                    P::orientation => O::orientation,
-                    P::rotation_quarter_turns => O::rotation_quarter_turns,
-                    P::map_width_km => O::map_width_km,
-                    P::climate_band => O::climate_band,
-                    P::temperature_offset_c => O::temperature_offset_c,
-                    P::bounds => O::bounds,
-                    P::polity_count => O::polity_count,
-                    P::settlement_count => O::settlement_count,
-                    P::world_tone => O::world_tone,
-                    P::transport_tech => O::transport_tech,
-                    P::sea_level_offset_meters => O::sea_level_offset_meters,
-                    P::rainfall_multiplier => O::rainfall_multiplier,
-                })
-            })
-            .collect();
         WorldGenerationOverrides {
             target_cell_count: self.target_cell_count,
             template: self.template,
@@ -87,7 +75,6 @@ impl GenerateWorldParams {
             transport_tech: self.transport_tech.clone(),
             sea_level_offset_meters: self.sea_level_offset_meters,
             rainfall_multiplier: self.rainfall_multiplier,
-            key_order,
         }
     }
 }
@@ -185,7 +172,7 @@ pub fn generate_markov_word_jsb(namebase: &[u8], seed: u32, used_names: &[u8]) -
         max_length: input.max_length,
         repeatable_letters: input.repeatable_letters,
         state_suffix_rules: Vec::new(),
-        regime_titles: fmg_js::JsObject::default(),
+        regime_titles: BTreeMap::new(),
         pinned: None,
     };
     let used_vec: Vec<String> = decode(used_names, "usedNames")?;

@@ -7,8 +7,8 @@ use super::get_blob_power::clamp;
 use super::preview_cache::{build_preview_cache_entry, PreviewCacheEntry};
 use super::preview_ramp::{sample_hypsometric_ramp, COL_INLAND_LAKE};
 use crate::core::{
-    create_empty_world_cells, create_world_meta, LandmassTemplate, MapFormatId, WorldGenerationOverrides,
-    WorldGenerationOverridesKey, WorldState, EARTH_RADIUS_METERS,
+    create_empty_world_cells, create_world_meta, LandmassTemplate, MapFormatId, WorldGenerationOverrides, WorldState,
+    EARTH_RADIUS_METERS,
 };
 
 thread_local! {
@@ -22,12 +22,6 @@ fn preview_state(template: LandmassTemplate, seed: u32, entry: &PreviewCacheEntr
         template: Some(template),
         format_id: Some(MapFormatId::R16x9),
         orientation: Some(entry.orientation),
-        key_order: vec![
-            WorldGenerationOverridesKey::target_cell_count,
-            WorldGenerationOverridesKey::template,
-            WorldGenerationOverridesKey::format_id,
-            WorldGenerationOverridesKey::orientation,
-        ],
         ..Default::default()
     };
     let meta = create_world_meta(seed as f64, &overrides, EARTH_RADIUS_METERS);
@@ -56,7 +50,6 @@ fn preview_state(template: LandmassTemplate, seed: u32, entry: &PreviewCacheEntr
         rural_sites: None,
         rural_routes: None,
         rail_services: None,
-        key_order: Vec::new(),
     }
 }
 

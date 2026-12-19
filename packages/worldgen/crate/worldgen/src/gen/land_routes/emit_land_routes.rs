@@ -165,6 +165,5 @@ fn piece_route(piece: &Piece, bridged: BridgedLandRoute, t: &TrafficByClass, id:
         pinned: false,
         length_meters: None,
         surface_before_rail: None,
-        key_order: Vec::new(),
     }
 }

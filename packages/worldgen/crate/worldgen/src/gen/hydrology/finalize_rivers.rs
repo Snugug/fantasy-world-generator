@@ -109,5 +109,5 @@ pub fn finalize_evolved_rivers(
         let surf = HydroSurface::from_static(state, tg, &mb.filled, &cr.downhill, hydro_static);
         detect_waterfalls(&surf, &cr.rivers)
     };
-    state.set_waterfalls(waterfalls);
+    state.waterfalls = Some(waterfalls);
 }

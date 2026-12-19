@@ -1,13 +1,12 @@
 //! Rail economics (`RailDemandPair`, `RailEconomy`, `build_rail_economy`, `build_rail_economy_kept`) for gen.
 
-use crate::core::{LandRouteSurface, Route, RouteMedium, Settlement, TradeGood, WorldState};
+use crate::core::{LandRouteSurface, Route, RouteMedium, Settlement, WorldState};
 use crate::core::geo::haversine_meters;
 use crate::gen::economy_trade::{
-    build_demand, settlement_cost_matrices, EconSettlement, GoodTonnes, SettlementGoods, TrafficClass, TransportEdge,
+    build_demand, settlement_cost_matrices, EconSettlement, SettlementGoods, TrafficClass, TransportEdge,
     TransportGraph, TransportMode, TransportPaths,
 };
 use crate::gen::road_economy::bordering_capital_pairs;
-use fmg_js::JsObject;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
@@ -46,17 +45,6 @@ impl RailEconomy {
             _ => f64::INFINITY,
         }
     }
-}
-
-/// `{ ...JsObject }` of a settlement's economy goods record, as the road economy's `GoodTonnes`
-/// (same key order).
-fn good_tonnes_of(o: &JsObject<f64>) -> GoodTonnes {
-    let mut g = GoodTonnes::new();
-    for (k, &v) in o.iter() {
-        let good = TradeGood::from_js(&k).expect("economy record keys are trade goods");
-        g.set(good, v);
-    }
-    g
 }
 
 /// The world's settlements in id order.
@@ -151,9 +139,9 @@ fn rail_economy_on(state: &WorldState, graph: TransportGraph, neighbour_pairs: &
     let goods: Vec<SettlementGoods> = settlements
         .iter()
         .map(|s| SettlementGoods {
-            production: good_tonnes_of(&s.economy.production),
-            demand: good_tonnes_of(&s.economy.demand),
-            surplus_deficit: good_tonnes_of(&s.economy.surplus_deficit),
+            production: s.economy.production,
+            demand: s.economy.demand,
+            surplus_deficit: s.economy.surplus_deficit,
         })
         .collect();
     let econ: Vec<EconSettlement<'_>> = settlements

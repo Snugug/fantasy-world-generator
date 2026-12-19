@@ -4,7 +4,7 @@
 use super::*;
 use crate::core::geo::GeoBounds;
 use crate::core::ontology::WorldTone;
-use fmg_js::{js_ordered_struct, js_string_enum};
+use fmg_js::js_string_enum;
 use serde::{Deserialize, Serialize};
 
 /// `number | 'auto'`.
@@ -77,67 +77,88 @@ js_string_enum! {
     }
 }
 
-js_ordered_struct! {
-    /// `Partial<TransportTechParams>` (in `WorldGenerationOverrides`): keys in the caller's order.
-    #[derive(Clone, Debug, PartialEq, Default)]
-    pub struct TransportTechOverrides keys TransportTechOverridesKey {
-        "rail" opt rail: bool,
-        "airship" opt airship: bool,
-        "teleportation" opt teleportation: bool,
-        "railTunnels" opt rail_tunnels: bool,
-        "railMaturity" opt rail_maturity: f64,
-    }
+/// Partial overrides for `TransportTechParams`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TransportTechOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rail: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub airship: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teleportation: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rail_tunnels: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rail_maturity: Option<f64>,
 }
 
-js_ordered_struct! {
-    /// Overrides for generation parameters; a partial `transportTech` keeps the other defaults.
-    /// Keys are in the caller's order (it decides the key order of `WorldGenerationParams`).
-    #[derive(Clone, Debug, PartialEq, Default)]
-    pub struct WorldGenerationOverrides keys WorldGenerationOverridesKey {
-        "targetCellCount" opt target_cell_count: u32,
-        "template" opt template: LandmassTemplate,
-        "aspectPreset" opt aspect_preset: MapAspectId,
-        "formatId" opt format_id: MapFormatId,
-        "orientation" opt orientation: MapOrientation,
-        /// Any number; `createDefaultGenerationParams` normalises it to 0..3.
-        "rotationQuarterTurns" opt rotation_quarter_turns: f64,
-        "mapWidthKm" opt map_width_km: f64,
-        "climateBand" opt climate_band: ClimateBandId,
-        "temperatureOffsetC" opt temperature_offset_c: f64,
-        "bounds" opt bounds: GeoBounds,
-        "polityCount" opt polity_count: u32,
-        "settlementCount" opt settlement_count: SettlementCountParam,
-        "worldTone" opt world_tone: WorldTone,
-        "transportTech" opt transport_tech: TransportTechOverrides,
-        "seaLevelOffsetMeters" opt sea_level_offset_meters: f64,
-        "rainfallMultiplier" opt rainfall_multiplier: f64,
-    }
+/// Overrides for generation parameters; a partial `transportTech` keeps the other defaults.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldGenerationOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_cell_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<LandmassTemplate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_preset: Option<MapAspectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_id: Option<MapFormatId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<MapOrientation>,
+    /// Any number; `create_default_generation_params` normalizes it to 0..3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_quarter_turns: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_width_km: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub climate_band: Option<ClimateBandId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_offset_c: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<GeoBounds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub polity_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settlement_count: Option<SettlementCountParam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_tone: Option<WorldTone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport_tech: Option<TransportTechOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sea_level_offset_meters: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rainfall_multiplier: Option<f64>,
 }
 
-js_ordered_struct! {
-    /// Generation parameters. `createDefaultGenerationParams` builds them as
-    /// `{ defaults..., ...overrides, worldTone, transportTech, aspectPreset, ... bounds }`, so an
-    /// override key that is not one of the first six defaults comes before `worldTone` (e.g.
-    /// `formatId, orientation` for an a4-portrait world): the key order depends on the overrides.
-    /// Declaration order is the order with no such overrides.
-    #[derive(Clone, Debug, PartialEq)]
-    pub struct WorldGenerationParams keys WorldGenerationParamsKey {
-        "targetCellCount" req target_cell_count: u32,
-        "template" req template: LandmassTemplate,
-        "polityCount" req polity_count: u32,
-        "settlementCount" req settlement_count: SettlementCountParam,
-        "seaLevelOffsetMeters" req sea_level_offset_meters: f64,
-        "rainfallMultiplier" req rainfall_multiplier: f64,
-        "worldTone" opt world_tone: WorldTone,
-        "transportTech" req transport_tech: TransportTechParams,
-        "aspectPreset" opt aspect_preset: MapAspectId,
-        "formatId" opt format_id: MapFormatId,
-        "orientation" opt orientation: MapOrientation,
-        /// `0 | 1 | 2 | 3`.
-        "rotationQuarterTurns" opt rotation_quarter_turns: u8,
-        "mapWidthKm" opt map_width_km: f64,
-        "climateBand" opt climate_band: ClimateBandId,
-        "temperatureOffsetC" opt temperature_offset_c: f64,
-        "bounds" req bounds: GeoBounds,
-    }
+/// Resolved world generation parameters.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorldGenerationParams {
+    pub target_cell_count: u32,
+    pub template: LandmassTemplate,
+    pub polity_count: u32,
+    pub settlement_count: SettlementCountParam,
+    pub sea_level_offset_meters: f64,
+    pub rainfall_multiplier: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_tone: Option<WorldTone>,
+    pub transport_tech: TransportTechParams,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_preset: Option<MapAspectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_id: Option<MapFormatId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<MapOrientation>,
+    /// `0 | 1 | 2 | 3`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_quarter_turns: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_width_km: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub climate_band: Option<ClimateBandId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_offset_c: Option<f64>,
+    pub bounds: GeoBounds,
 }

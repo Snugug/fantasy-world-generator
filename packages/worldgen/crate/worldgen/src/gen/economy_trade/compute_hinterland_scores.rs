@@ -1,70 +1,14 @@
 //! Compute hinterland scores (`GoodTonnes`, `SettlementGoods`, `compute_hinterland_scores`, `compute_base_populations`) for economy trade.
 
 use crate::core::{create_prng, ArchitecturalStyle, Biome, TradeGood, WorldState, BIOMES};
+pub use crate::core::GoodTonnes;
 use super::economy_tables::*;
 use crate::gen::rail::compute_settlement_commodity_profiles;
 use crate::gen::road_graph::{collect_settlement_hinterland, compute_dry_land_components};
-use fmg_js::JsObject;
 use rustc_hash::FxHashMap;
 
-/// `GoodTonnes = Partial<Record<TradeGood, number>>`: a plain JS object whose keys come in insertion
-/// order, which is observable once it is spread into `Settlement.economy`. Values are kept by
-/// `TradeGood as usize`; `order` holds the keys in insertion order.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct GoodTonnes {
-    vals: [f64; 22],
-    present: u32,
-    order: Vec<TradeGood>,
-}
-
-impl GoodTonnes {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// `o[g]` (`None` = `undefined`).
-    #[inline]
-    pub fn get(&self, g: TradeGood) -> Option<f64> {
-        if self.present & (1 << g as u32) != 0 {
-            Some(self.vals[g as usize])
-        } else {
-            None
-        }
-    }
-
-    /// `o[g] ?? 0`.
-    #[inline]
-    pub fn get_or0(&self, g: TradeGood) -> f64 {
-        self.get(g).unwrap_or(0.0)
-    }
-
-    /// `o[g] = v` (a new key goes last).
-    #[inline]
-    pub fn set(&mut self, g: TradeGood, v: f64) {
-        if self.present & (1 << g as u32) == 0 {
-            self.present |= 1 << g as u32;
-            self.order.push(g);
-        }
-        self.vals[g as usize] = v;
-    }
-
-    /// Entries in JS key order.
-    pub fn iter(&self) -> impl Iterator<Item = (TradeGood, f64)> + '_ {
-        self.order.iter().map(move |&g| (g, self.vals[g as usize]))
-    }
-
-    /// `{ ...o }` as a plain JS object.
-    pub fn to_js_object(&self) -> JsObject<f64> {
-        let mut o = JsObject::new();
-        for (g, v) in self.iter() {
-            o.insert(g.as_str(), v);
-        }
-        o
-    }
-}
-
 /// `SettlementGoods`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SettlementGoods {
     pub production: GoodTonnes,
     pub demand: GoodTonnes,

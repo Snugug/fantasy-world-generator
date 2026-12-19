@@ -37,7 +37,6 @@ pub fn initial_world_state(world_seed: f64, overrides: &WorldGenerationOverrides
         rural_sites: Some(Vec::new()),
         rural_routes: None,
         rail_services: None,
-        key_order: Vec::new(),
     }
 }
 
@@ -183,7 +182,6 @@ fn remap_natural_features(state: &mut WorldState, remap_point: &impl Fn(f64, f64
 
 /// Remaps settlements (dropping unpinned city geometry) and routes (re-measuring their length).
 fn remap_settlements_and_routes(state: &mut WorldState, remap_point: &impl Fn(f64, f64) -> [f64; 2]) {
-    use crate::core::RouteKey;
     use crate::gen::routes::polyline_length_meters;
 
     for s in state.settlements.iter_mut() {
@@ -201,11 +199,7 @@ fn remap_settlements_and_routes(state: &mut WorldState, remap_point: &impl Fn(f6
     let radius = state.meta.planet_radius_meters;
     for route in state.routes.iter_mut() {
         remap_f32_pairs(&mut route.coordinates, remap_point);
-        let had = route.length_meters.is_some();
         route.length_meters = Some(polyline_length_meters(&route.coordinates, radius));
-        if !had {
-            route.note_added(RouteKey::length_meters);
-        }
     }
 }
 

@@ -28,7 +28,6 @@ fn build_world(seed: u32, template: LandmassTemplate, target_cell_count: u32) ->
         transport_tech: None,
         sea_level_offset_meters: None,
         rainfall_multiplier: None,
-        key_order: Vec::new(),
     };
     generate_world(&params, &mut |_, _| {})
 }

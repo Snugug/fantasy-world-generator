@@ -8,8 +8,8 @@ use super::territory_accum::{accumulate_territories, ByTier, Tally, TerritoryAcc
 use crate::core::{Biome, GeoBounds, Settlement, WorldState, BIOMES};
 use crate::gen::natural_landmarks::NaturalLandmark;
 use crate::js_round;
-use fmg_js::JsRecord;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct BiomeShare {
@@ -159,7 +159,11 @@ fn fallback_summary(state: &WorldState, seat: Option<&Settlement>, geo: Option<&
 }
 
 /// `Record<"polity:<id>" | "province:<id>" | "municipality:<id>", TerritoryGeographySummary>`.
-pub fn territory_geography_summaries(state: &WorldState, polity_geo: &[(u32, PolityGeo)], landmarks: &[NaturalLandmark]) -> JsRecord<TerritoryGeography> {
+pub fn territory_geography_summaries(
+    state: &WorldState,
+    polity_geo: &[(u32, PolityGeo)],
+    landmarks: &[NaturalLandmark],
+) -> BTreeMap<String, TerritoryGeography> {
     let accums = accumulate_territories(state);
     let (volcanoes, natural) = (volcano_members(state), landmark_members(landmarks));
     let seats: ById<&Settlement> = state.settlements.iter().map(|s| (s.id, s)).collect();
@@ -168,7 +172,7 @@ pub fn territory_geography_summaries(state: &WorldState, polity_geo: &[(u32, Pol
         .chain(state.provinces.iter().map(|p| (Tier::Province, p.id, p.seat_settlement_id)))
         .chain(state.municipalities.iter().map(|m| (Tier::Municipality, m.id, m.seat_settlement_id)));
     let geo_of: ById<&PolityGeo> = polity_geo.iter().map(|(id, g)| (*id, g)).collect();
-    let mut out = JsRecord::default();
+    let mut out = BTreeMap::new();
     for (tier, id, seat_id) in territories {
         let seat = seats.get(seat_id).copied();
         let geo = if tier == Tier::Polity { geo_of.get(id).copied() } else { None };
@@ -181,7 +185,7 @@ pub fn territory_geography_summaries(state: &WorldState, polity_geo: &[(u32, Pol
         };
         summary.volcano_ids = volcanoes.0.get(tier, id).cloned();
         summary.natural_landmark_ids = natural.0.get(tier, id).cloned();
-        out.0.push((format!("{}:{id}", tier.prefix()), summary));
+        out.insert(format!("{}:{id}", tier.prefix()), summary);
     }
     out
 }

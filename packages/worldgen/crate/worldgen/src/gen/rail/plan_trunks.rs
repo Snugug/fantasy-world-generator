@@ -59,7 +59,7 @@ impl<'a> Plan<'a> {
         }
         for &land in &lands {
             let v = self.trunks.target_km[&land];
-            self.report.cap_km.insert_num(land as f64, v);
+            self.report.cap_km.insert(land, v);
         }
         let mut ends: Vec<&'a Settlement> = self
             .world

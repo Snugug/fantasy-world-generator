@@ -1,6 +1,6 @@
 //! Build footprint geometry (`WardEntryWithBbox`, `FootprintGeometry`, `target_range_by_band`, `find_ward_id_at`) for buildings.
 
-use crate::core::{CityBuildingKind, Prng, SettlementEconomy, SettlementScaleBand, WardLandUse};
+use crate::core::{CityBuildingKind, EconomicSector as Sec, Prng, SettlementEconomy, SettlementScaleBand, TradeGood as G, WardLandUse};
 use crate::gen::city::geom_helpers::{
     ellipse_poly, inset_poly, l_shape_poly, point_in_poly, rect_poly, regular_poly, teardrop_poly, u_shape_poly, Pt,
 };
@@ -199,11 +199,10 @@ pub fn resolve_ward_building_kind(
     let Some(land_use) = land_use else { return base_kind };
     let prod = &economy.production;
     let sectors = &economy.sectors;
-    let p = |k: &str| prod.get(k).copied().unwrap_or(0.0);
-    let s = |k: &str| sectors.get(k).copied().unwrap_or(0.0);
-    let has_ore = p("ore") > 5.0 || s("mining") >= 0.08 || s("metallurgy") >= 0.08;
-    let has_timber = p("timber") > 15.0 || s("forestry") >= 0.08;
-    let has_livestock = p("livestock") > 5.0 || p("leatherwork") > 1.0 || s("livestock") >= 0.08;
+    let has_ore = prod.get_or0(G::Ore) > 5.0 || sectors.get_or0(Sec::Mining) >= 0.08 || sectors.get_or0(Sec::Metallurgy) >= 0.08;
+    let has_timber = prod.get_or0(G::Timber) > 15.0 || sectors.get_or0(Sec::Forestry) >= 0.08;
+    let has_livestock =
+        prod.get_or0(G::Livestock) > 5.0 || prod.get_or0(G::Leatherwork) > 1.0 || sectors.get_or0(Sec::Livestock) >= 0.08;
     let r = rng.next();
 
     match land_use {

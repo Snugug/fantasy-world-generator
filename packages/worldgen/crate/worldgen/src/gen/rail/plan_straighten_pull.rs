@@ -7,12 +7,12 @@ use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::is_calling_place;
 use crate::gen::rail::plan_memo::GROUND_PROFILE_OPTS;
 use crate::gen::rail::plan_straighten::{call_limit, ground_cost_of, RIVER_CELL_COST_M};
-use crate::gen::rail::plan_world::pair_key_str;
+use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::rules::{COS_MAX_STATION, RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};
 use crate::gen::rail_ground::ground_profile_of_piece;
 use crate::math::dot;
-use fmg_js::JsObject;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 
 /// The stretch between two stations being pulled tight, and what its pull must keep to.
 struct PullStretch<'s, 'a> {
@@ -183,7 +183,7 @@ impl<'a> Plan<'a> {
     /// Notes on the report whether the stretch was pulled straight end to end, and if not, why.
     fn note_straightness(&mut self, ps: &PullStretch<'_, 'a>, straight: bool, g: &mut PlanarRailGraphState<'a>) {
         let w = &self.world;
-        let key = pair_key_str(w.settlement_by_cell[&ps.seg[0]].id, w.settlement_by_cell[&ps.seg[ps.n]].id);
+        let key = pair_key_of(w.settlement_by_cell[&ps.seg[0]].id, w.settlement_by_cell[&ps.seg[ps.n]].id);
         if straight {
             if let Some(ns) = self.report.not_straight.as_mut() {
                 ns.remove(&key);
@@ -191,7 +191,7 @@ impl<'a> Plan<'a> {
             return;
         }
         let why = self.not_straight_why(ps, g);
-        self.report.not_straight.get_or_insert_with(JsObject::new).insert(&key, why);
+        self.report.not_straight.get_or_insert_with(BTreeMap::new).insert(key, why);
     }
 
     /// The rule that held the straight line between the stretch's stations back, for the report.

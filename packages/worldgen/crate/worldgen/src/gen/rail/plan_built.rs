@@ -82,7 +82,7 @@ impl<'a> Plan<'a> {
         let built_items: Vec<Vec<u32>> = self.route_line.line_paths.iter().map(|l| l.path.clone()).collect();
         self.report_lines();
         for (&land, &km) in &self.corridor.km_on_land {
-            self.report.charged_km.insert_num(land as f64, km);
+            self.report.charged_km.insert(land, km);
         }
         let mut built_graph = self.built_graph_of(&built_items);
         let through_axis = self.through_axes(&built_items);

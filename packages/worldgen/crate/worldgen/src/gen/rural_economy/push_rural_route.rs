@@ -7,8 +7,7 @@ use super::routes::RuralEconomyRoutes;
 use super::spur_detour::{deflect_spur_around_rural_sites, nearest_point_on, step_back_along_polyline};
 use super::spur_priority::RuralEconomySpurPriority;
 use crate::core::{
-    LandRouteSurface, Route, RouteKey, RouteMedium, RouteTraffic, RuralSite, RuralSiteKind, WorldState,
-    RURAL_ROUTE_KEY_ORDER,
+    LandRouteSurface, Route, RouteMedium, RouteTraffic, RuralSite, RuralSiteKind, WorldState,
 };
 use crate::core::geo::haversine_meters;
 use crate::gen::min_heap::MinHeap;
@@ -74,7 +73,7 @@ pub fn rural_economy_push_rural_route(
     rural_routes.sort_by_key(|a| a.id);
     let state = &mut *args.state;
     state.rural_sites = Some(rural_sites);
-    state.set_rural_routes(rural_routes);
+    state.rural_routes = Some(rural_routes);
 }
 
 impl<'a> SpurRouter<'a> {
@@ -291,13 +290,6 @@ impl<'a> SpurRouter<'a> {
         }
         let bridge_spans = (!bridged.bridge_spans.is_empty()).then_some(bridged.bridge_spans);
         let ferry_spans = (!bridged.ferry_spans.is_empty()).then_some(bridged.ferry_spans);
-        let mut key_order = RURAL_ROUTE_KEY_ORDER.to_vec();
-        if bridge_spans.is_some() {
-            key_order.push(RouteKey::bridge_spans);
-        }
-        if ferry_spans.is_some() {
-            key_order.push(RouteKey::ferry_spans);
-        }
         let route = Route {
             id: 900_000 + site.id,
             medium: RouteMedium::Land,
@@ -320,7 +312,6 @@ impl<'a> SpurRouter<'a> {
             pinned: false,
             length_meters: Some(length_m),
             surface_before_rail: None,
-            key_order,
         };
         self.rural_routes.push(route);
         out_pts

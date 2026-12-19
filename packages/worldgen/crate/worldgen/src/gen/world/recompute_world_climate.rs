@@ -2,8 +2,8 @@
 
 use super::remap_world_geometry::{bounds_equal, remap_world_geometry};
 use crate::core::{
-    compute_world_bounds, decompose_aspect_id, resolve_aspect_id, AspectParam, ClimateBandId, GeoBounds, MapAspectId, MapOrientation,
-    RouteKey, SettlementCountParam, WorldBoundsOptions, WorldGenerationParams, WorldGenerationParamsKey as K, WorldState,
+    compute_world_bounds, decompose_aspect_id, resolve_aspect_id, AspectParam, ClimateBandId, GeoBounds, MapAspectId,
+    MapOrientation, SettlementCountParam, WorldBoundsOptions, WorldGenerationParams, WorldState,
     DEFAULT_MAP_WIDTH_KM, MAX_MAP_WIDTH_KM, MIN_MAP_WIDTH_KM,
 };
 use crate::gen::biomes::generate_biomes;
@@ -13,15 +13,6 @@ use crate::gen::routes::polyline_length_meters;
 use crate::gen::rural_economy::generate_rural_economy;
 use crate::gen::settlement_ontology::generate_routes_and_economies;
 
-
-/// Sets an optional param, recording a newly added key last (JS property order).
-fn set_param<T>(params: &mut WorldGenerationParams, key: K, slot: impl FnOnce(&mut WorldGenerationParams) -> &mut Option<T>, value: T) {
-    let was = params.has_key(key);
-    *slot(params) = Some(value);
-    if !was {
-        params.note_added(key);
-    }
-}
 
 /// `state.meta.params.formatId ?? decomposeAspectId(state.meta.params.aspectPreset ?? '16:9').format`.
 fn format_id_of(params: &WorldGenerationParams) -> crate::core::MapFormatId {
@@ -43,11 +34,7 @@ fn bounds_for(aspect: MapAspectId, map_width_km: f64, climate_band: ClimateBandI
 }
 
 fn set_route_length(route: &mut crate::core::Route, radius: f64) {
-    let had = route.length_meters.is_some();
     route.length_meters = Some(polyline_length_meters(&route.coordinates, radius));
-    if !had {
-        route.note_added(RouteKey::length_meters);
-    }
 }
 
 /// Non-destructively rescales `state` to a new physical `mapWidthKm`, remapping all geometry into
@@ -65,8 +52,8 @@ pub fn rescale_world_state(state: &mut WorldState, map_width_km: f64) {
     let new_bounds = bounds_for(aspect_preset, clamped_width_km, climate_band, state.meta.planet_radius_meters);
 
     let params = &mut state.meta.params;
-    set_param(params, K::map_width_km, |p| &mut p.map_width_km, clamped_width_km);
-    set_param(params, K::aspect_preset, |p| &mut p.aspect_preset, aspect_preset);
+    params.map_width_km = Some(clamped_width_km);
+    params.aspect_preset = Some(aspect_preset);
     params.bounds = new_bounds.clone();
     state.meta.bounds = new_bounds.clone();
 
@@ -91,10 +78,10 @@ pub fn recompute_world_climate(state: &mut WorldState, climate_band_update: Opti
     let old_bounds = state.meta.bounds.clone();
     let params = &mut state.meta.params;
     if let Some(band) = climate_band_update {
-        set_param(params, K::climate_band, |p| &mut p.climate_band, band);
+        params.climate_band = Some(band);
     }
     if let Some(off) = temperature_offset_c_update {
-        set_param(params, K::temperature_offset_c, |p| &mut p.temperature_offset_c, off);
+        params.temperature_offset_c = Some(off);
     }
 
     let format_id = format_id_of(params);
@@ -106,7 +93,7 @@ pub fn recompute_world_climate(state: &mut WorldState, climate_band_update: Opti
     let new_bounds = bounds_for(aspect_preset, map_width_km, climate_band, state.meta.planet_radius_meters);
 
     let params = &mut state.meta.params;
-    set_param(params, K::aspect_preset, |p| &mut p.aspect_preset, aspect_preset);
+    params.aspect_preset = Some(aspect_preset);
     params.bounds = new_bounds.clone();
     state.meta.bounds = new_bounds.clone();
 

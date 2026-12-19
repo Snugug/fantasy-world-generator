@@ -2,7 +2,7 @@
 
 use super::compute_city_metrics::endpoints_of;
 use crate::core::geo::haversine_meters;
-use crate::core::{LandRouteSurface, MeshGraph, Route, RouteKey, RouteMedium, WorldState};
+use crate::core::{LandRouteSurface, MeshGraph, Route, RouteMedium, WorldState};
 use crate::gen::economy_trade::{decide_cart_upgrades, mode_cost_per_tonne_km, TransportMode, UpgradeCandidate, UpgradeTier};
 use crate::gen::land_network::build_cost;
 use crate::gen::min_heap::MinHeap;
@@ -302,13 +302,8 @@ pub fn upgrade_station_feeders(state: &WorldState, routes: &mut [Route], reports
     }
 }
 
-/// `r.surfaceBeforeRail = s` (a new key goes last).
 pub(super) fn set_surface_before_rail(r: &mut Route, s: LandRouteSurface) {
-    let had = r.surface_before_rail.is_some();
     r.surface_before_rail = Some(s);
-    if !had {
-        r.note_added(RouteKey::surface_before_rail);
-    }
 }
 
 /// The rail-off skyport rule (§6.9): a settlement qualifies when it shares a road component (cart or

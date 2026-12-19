@@ -52,17 +52,17 @@ struct StageBaseline {
 // intentionally tighter than the per-stage ceilings (+5% allocs/bytes) so small
 // papercuts across multiple stages cannot accumulate.
 const BASELINES: &[StageBaseline] = &[
-    StageBaseline { name: "mesh", alloc: Baseline(9_000, 20_500_000) },
+    StageBaseline { name: "mesh", alloc: Baseline(8_200, 20_000_000) },
     StageBaseline { name: "topology", alloc: Baseline(21_314, 26_247_849) },
     // 99 rivers on this world. A baseline is for the work a stage is asked to do: when the world is
     // meant to hold more or fewer rivers, measure this stage again and record what it then costs.
     // Steep reaches are traced down the fall line of the ground (measured again when that came in).
     StageBaseline { name: "climate-hydrology", alloc: Baseline(36_942, 164_500_000) },
     StageBaseline { name: "biomes", alloc: Baseline(4, 320_290) },
-    StageBaseline { name: "settlements-polities", alloc: Baseline(31_171, 33_076_116) },
+    StageBaseline { name: "settlements-polities", alloc: Baseline(27_000, 33_076_116) },
     // 109 railways and 987 routes on this world (103 and 975 before its rivers followed the fall
     // line): as with the rivers, this stage is measured again when the world it is given changes.
-    StageBaseline { name: "routes-economies", alloc: Baseline(1_250_000, 898_000_000) },
+    StageBaseline { name: "routes-economies", alloc: Baseline(1_165_000, 896_000_000) },
     StageBaseline { name: "terrain-cache-init", alloc: Baseline(9_214, 7_622_960) },
     StageBaseline { name: "terrain-tiles-4x", alloc: Baseline(6_937, 13_415_808) },
     StageBaseline { name: "fill-rivers", alloc: PerWorker },
@@ -70,8 +70,8 @@ const BASELINES: &[StageBaseline] = &[
     StageBaseline { name: "ystrip-50k", alloc: Baseline(0, 0) },
 ];
 
-const BASE_TOTAL_ALLOCS: u64 = 1_350_000;
-const BASE_TOTAL_BYTES: u64 = 1_185_000_000;
+const BASE_TOTAL_ALLOCS: u64 = 1_260_000;
+const BASE_TOTAL_BYTES: u64 = 1_182_000_000;
 
 #[test]
 fn seed_2026_32k_anti_papercut_ratchet() {

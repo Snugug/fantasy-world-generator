@@ -28,12 +28,6 @@ pub(crate) fn js_round(x: f64) -> f64 {
     if up - 0.5 > x { up - 1.0 } else { up }
 }
 
-/// A JS object of `entries` keyed by their ids, in JS property order (ascending ids).
-pub(crate) fn numbered_record<V>(mut entries: Vec<(u32, V)>) -> fmg_js::JsRecord<V> {
-    entries.sort_by_key(|e| e.0);
-    fmg_js::JsRecord(entries.into_iter().map(|(id, v)| (id.to_string(), v)).collect())
-}
-
 /// Active Rayon worker thread count.
 pub fn parallel_thread_count() -> usize {
     rayon::current_num_threads()

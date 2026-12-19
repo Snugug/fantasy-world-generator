@@ -207,60 +207,6 @@ fn resolve_format_and_rotation(
     (format_id, orientation, aspect_preset, rotation_quarter_turns)
 }
 
-fn build_param_key_order(
-    overrides: &WorldGenerationOverrides,
-) -> Vec<super::generation_param_types::WorldGenerationParamsKey> {
-    use super::generation_param_types::{WorldGenerationOverridesKey as O, WorldGenerationParamsKey as K};
-    let mut order: Vec<K> = vec![
-        K::target_cell_count,
-        K::template,
-        K::polity_count,
-        K::settlement_count,
-        K::sea_level_offset_meters,
-        K::rainfall_multiplier,
-    ];
-    for k in overrides.keys() {
-        let pk = match k {
-            O::target_cell_count => K::target_cell_count,
-            O::template => K::template,
-            O::aspect_preset => K::aspect_preset,
-            O::format_id => K::format_id,
-            O::orientation => K::orientation,
-            O::rotation_quarter_turns => K::rotation_quarter_turns,
-            O::map_width_km => K::map_width_km,
-            O::climate_band => K::climate_band,
-            O::temperature_offset_c => K::temperature_offset_c,
-            O::bounds => K::bounds,
-            O::polity_count => K::polity_count,
-            O::settlement_count => K::settlement_count,
-            O::world_tone => K::world_tone,
-            O::transport_tech => K::transport_tech,
-            O::sea_level_offset_meters => K::sea_level_offset_meters,
-            O::rainfall_multiplier => K::rainfall_multiplier,
-        };
-        if !order.contains(&pk) {
-            order.push(pk);
-        }
-    }
-    for pk in [
-        K::world_tone,
-        K::transport_tech,
-        K::aspect_preset,
-        K::format_id,
-        K::orientation,
-        K::rotation_quarter_turns,
-        K::map_width_km,
-        K::climate_band,
-        K::temperature_offset_c,
-        K::bounds,
-    ] {
-        if !order.contains(&pk) {
-            order.push(pk);
-        }
-    }
-    order
-}
-
 /// `createDefaultGenerationParams(overrides = {}, planetRadiusMeters = EARTH_RADIUS_METERS)`.
 pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, planet_radius_meters: f64) -> WorldGenerationParams {
     use super::compute_world_bounds::*;
@@ -293,10 +239,6 @@ pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, pl
         rail_maturity: tt.rail_maturity.unwrap_or(DEFAULT_TRANSPORT_TECH.rail_maturity),
     };
 
-    // Key order: the six defaults, then the override keys not among them (in the caller's order),
-    // then the trailing keys not yet present.
-    let order = build_param_key_order(overrides);
-
     WorldGenerationParams {
         target_cell_count: overrides.target_cell_count.unwrap_or(DEFAULT_TARGET_CELL_COUNT),
         template,
@@ -314,7 +256,6 @@ pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, pl
         climate_band: Some(climate_band),
         temperature_offset_c: Some(temperature_offset_c),
         bounds: computed_bounds,
-        key_order: order,
     }
 }
 

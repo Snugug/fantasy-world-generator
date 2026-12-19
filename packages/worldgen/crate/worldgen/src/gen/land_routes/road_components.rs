@@ -26,14 +26,14 @@ pub fn record_road_economy(state: &mut WorldState, result: &RoadEconomyResult) {
         s.economy.prosperity = result.prosperity.get(&s.id).copied().unwrap_or(s.economy.prosperity);
         match goods {
             Some(g) => {
-                s.economy.production = g.production.to_js_object();
-                s.economy.demand = g.demand.to_js_object();
-                s.economy.surplus_deficit = g.surplus_deficit.to_js_object();
+                s.economy.production = g.production;
+                s.economy.demand = g.demand;
+                s.economy.surplus_deficit = g.surplus_deficit;
             }
             None => {
-                s.economy.production = fmg_js::JsObject::new();
-                s.economy.demand = fmg_js::JsObject::new();
-                s.economy.surplus_deficit = fmg_js::JsObject::new();
+                s.economy.production = crate::core::GoodTonnes::new();
+                s.economy.demand = crate::core::GoodTonnes::new();
+                s.economy.surplus_deficit = crate::core::GoodTonnes::new();
             }
         }
         s.economy.trade_throughput = result.throughput.get(&s.id).copied().unwrap_or(0.0);

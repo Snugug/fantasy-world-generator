@@ -4,7 +4,7 @@
 use super::build_peri_urban_belt_args::{IndustrialRole, PeriUrbanBelt};
 use super::peri_urban_belt_populate_parcel_body_args::ParcelBody;
 use super::push_canopy::PeriShape;
-use crate::core::{CityBuildingKind, CityGroundKind, TradeGood, WallMaterial};
+use crate::core::{CityBuildingKind, CityGroundKind, EconomicSector, TradeGood, WallMaterial};
 use crate::gen::city::cadastral_fields::{bisect_convex_poly, polygon_stats};
 
 impl PeriUrbanBelt<'_, '_> {
@@ -14,9 +14,8 @@ impl PeriUrbanBelt<'_, '_> {
         let cell_ang = body.cell_ang;
         let settlement = self.settlement;
         let prod = &settlement.economy.production;
-        let p = |k: &str| prod.get(k).copied().unwrap_or(0.0);
         let sectors = &settlement.economy.sectors;
-        let has_timber = p("timber") > 15.0 || sectors.get("forestry").copied().unwrap_or(0.0) >= 0.08;
+        let has_timber = prod.get_or0(TradeGood::Timber) > 15.0 || sectors.get_or0(EconomicSector::Forestry) >= 0.08;
         self.push_ground(
             poly,
             CityGroundKind::IndustrialYard,
@@ -40,8 +39,7 @@ impl PeriUrbanBelt<'_, '_> {
         let cell_ang = body.cell_ang;
         let settlement = self.settlement;
         let prod = &settlement.economy.production;
-        let p = |k: &str| prod.get(k).copied().unwrap_or(0.0);
-        let is_dye = p("textiles") > p("leatherwork") * 1.25;
+        let is_dye = prod.get_or0(TradeGood::Textiles) > prod.get_or0(TradeGood::Leatherwork) * 1.25;
         self.push_ground(
             poly,
             CityGroundKind::IndustrialYard,
@@ -69,9 +67,8 @@ impl PeriUrbanBelt<'_, '_> {
         let cell_ang = body.cell_ang;
         let settlement = self.settlement;
         let prod = &settlement.economy.production;
-        let p = |k: &str| prod.get(k).copied().unwrap_or(0.0);
         let ci = body.ci;
-        let is_foundry = self.extraction.wants_mine || p("metalware") >= p("pottery");
+        let is_foundry = self.extraction.wants_mine || prod.get_or0(TradeGood::Metalware) >= prod.get_or0(TradeGood::Pottery);
         let is_brick = !is_foundry && ci % 2 == 0;
         let label = if is_foundry {
             "Iron Foundry"

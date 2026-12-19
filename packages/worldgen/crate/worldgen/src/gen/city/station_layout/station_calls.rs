@@ -134,7 +134,7 @@ pub struct StationLayoutInput<'a> {
 /// absolute surplus or deficit of every good, a year's tonnes over 365) (E).
 pub fn station_goods_tonnes_per_day(settlement: &Settlement) -> f64 {
     let mut t = 0.0;
-    for &v in settlement.economy.surplus_deficit.values() {
+    for v in settlement.economy.surplus_deficit.values() {
         if v.is_finite() {
             t += v.abs();
         }

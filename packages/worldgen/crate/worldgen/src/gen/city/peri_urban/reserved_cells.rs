@@ -2,7 +2,7 @@
 //! extractive settlement, and the industrial quarter outside the walls.
 
 use super::build_peri_urban_belt_args::{ExtractiveKind, IndustrialRole, PeriUrbanBelt};
-use crate::core::{SettlementScaleBand, SettlementTerrainFeature};
+use crate::core::{EconomicSector as Sec, SettlementScaleBand, SettlementTerrainFeature, TradeGood as G};
 use std::f64::consts::PI;
 
 impl PeriUrbanBelt<'_, '_> {
@@ -60,14 +60,19 @@ impl PeriUrbanBelt<'_, '_> {
         let prod = &settlement.economy.production;
         let surplus = &settlement.economy.surplus_deficit;
         let sectors = &settlement.economy.sectors;
-        let p = |k: &str| prod.get(k).copied().unwrap_or(0.0);
-        let s = |k: &str| surplus.get(k).copied().unwrap_or(0.0);
-        let sec = |k: &str| sectors.get(k).copied().unwrap_or(0.0);
-        self.extraction.wants_gems = p("gems") > 0.04 || s("gems") > 0.02;
-        self.extraction.wants_mine = self.extraction.wants_gems || s("ore") > 3.0 || p("ore") > 12.0 || sec("mining") >= 0.16;
-        let wants_quarry =
-            !self.extraction.wants_mine && (s("stone") > 10.0 || sec("quarrying") >= 0.14 || (self.climate.elev >= 450.0 && self.climate.has_bluffs));
-        let wants_salt = !self.extraction.wants_mine && !wants_quarry && self.extraction.on_coast && (s("salt") > 1.5 || p("salt") > 4.0);
+        self.extraction.wants_gems = prod.get_or0(G::Gems) > 0.04 || surplus.get_or0(G::Gems) > 0.02;
+        self.extraction.wants_mine = self.extraction.wants_gems
+            || surplus.get_or0(G::Ore) > 3.0
+            || prod.get_or0(G::Ore) > 12.0
+            || sectors.get_or0(Sec::Mining) >= 0.16;
+        let wants_quarry = !self.extraction.wants_mine
+            && (surplus.get_or0(G::Stone) > 10.0
+                || sectors.get_or0(Sec::Quarrying) >= 0.14
+                || (self.climate.elev >= 450.0 && self.climate.has_bluffs));
+        let wants_salt = !self.extraction.wants_mine
+            && !wants_quarry
+            && self.extraction.on_coast
+            && (surplus.get_or0(G::Salt) > 1.5 || prod.get_or0(G::Salt) > 4.0);
         self.extraction.kind = if self.extraction.wants_mine {
             Some(ExtractiveKind::Mine)
         } else if wants_quarry {
@@ -139,14 +144,13 @@ impl PeriUrbanBelt<'_, '_> {
     pub(super) fn reserve_industrial_cells(&mut self) {
         let settlement = self.settlement;
         let prod = &settlement.economy.production;
-        let p = |k: &str| prod.get(k).copied().unwrap_or(0.0);
         let n_cells = self.clipped_cells.len();
         let mut roles: Vec<Option<IndustrialRole>> = vec![None; n_cells];
         let wants_industrial_quarter = self.scale_band != SettlementScaleBand::Village
             || settlement.population >= 1800.0
-            || p("metalware") > 2.0
-            || p("leatherwork") > 2.0
-            || p("pottery") > 3.0;
+            || prod.get_or0(G::Metalware) > 2.0
+            || prod.get_or0(G::Leatherwork) > 2.0
+            || prod.get_or0(G::Pottery) > 3.0;
         let ext = self.extraction.cell_idx;
         // Tight wedges squeezed between two converging rail lines near town become Railside Timber & Coal Yards
         let mut rail_yard_placed = false;

@@ -191,6 +191,5 @@ pub(super) fn build_chord_route(rail_routes: &[&Route], station: u32, a: &Leg, b
         pinned: false,
         length_meters: None,
         surface_before_rail: None,
-        key_order: Vec::new(),
     }
 }

@@ -1,6 +1,6 @@
 //! Implements `set_route_pilgrimage_and_military_traffic` for settlement ontology.
 
-use crate::core::WorldState;
+use crate::core::{EconomicSector, WorldState};
 use crate::gen::religions::compute_pilgrimage_traffic::compute_pilgrimage_traffic;
 use rustc_hash::FxHashMap;
 
@@ -17,11 +17,16 @@ pub fn set_route_pilgrimage_and_military_traffic(state: &mut WorldState) {
         let a = settlement_map.get(&(r.from_settlement_id as i64)).map(|&i| &settlements[i]);
         let b = settlement_map.get(&(r.to_settlement_id as i64)).map(|&i| &settlements[i]);
         let (Some(a), Some(b)) = (a, b) else { continue };
-        let sector = |s: &crate::core::Settlement, k: &str| s.economy.sectors.get(k).copied().unwrap_or(0.0);
         if no_religions {
-            r.traffic.pilgrimage = f64::max(sector(a, "pilgrimage"), sector(b, "pilgrimage"));
+            r.traffic.pilgrimage = f64::max(
+                a.economy.sectors.get_or0(EconomicSector::Pilgrimage),
+                b.economy.sectors.get_or0(EconomicSector::Pilgrimage),
+            );
         }
-        r.traffic.military = f64::max(sector(a, "garrison"), sector(b, "garrison"));
+        r.traffic.military = f64::max(
+            a.economy.sectors.get_or0(EconomicSector::Garrison),
+            b.economy.sectors.get_or0(EconomicSector::Garrison),
+        );
     }
     if !state.religions.is_empty() {
         compute_pilgrimage_traffic(state);
