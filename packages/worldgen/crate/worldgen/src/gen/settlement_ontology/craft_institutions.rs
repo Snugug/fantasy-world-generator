@@ -1,89 +1,59 @@
-//! Port of packages/generator/src/settlement-ontology/add-ward-2.ts.
-//!
-//! Part of `settlementOntologiesAddWard`: `craftRng`, `hasRiverWater`, `grainAvail`, `livestockAvail`,
-//! `miningAvail`, `timberAvail` and what goes with them, ending with the `addWard` helper.
+//! The craft and processing institutions of a settlement, drawn from their own PRNG.
+//! (Port of packages/generator/src/settlement-ontology/add-ward-2.ts.)
 
-use super::is_scholarly_hub::SettlementOntologiesAddWardIsScholarlyHub;
-use super::wall_topology::{institution, tag, SettlementOntologiesAddWardWallTopology};
+use super::settlement_site::{institution, tag, SettlementSite};
 use crate::core::{
-    create_prng, derive_seed, AdministrativeTier, Biome, InstitutionDistribution, InstitutionDomain, InstitutionKind,
-    InstitutionScale, RouteMedium, Settlement, SettlementTerrainFeature, UrbanDensity, WallTopology, Ward, WardLandUse,
-    WealthStratum,
+    create_prng, derive_seed, AdministrativeTier, Biome, InstitutionDistribution as D, InstitutionDomain as Dom,
+    InstitutionKind as K, InstitutionScale as Sc, Prng, Settlement, SettlementTerrainFeature, WallTopology,
 };
+use crate::gen::rail::SettlementCommodityProfile;
 use fmg_js::JsObject;
-
-/// The wards list and the `addWard` helper (returns the index of the new ward in `wards`).
-pub struct SettlementOntologiesAddWardAddWard {
-    pub wards: Vec<Ward>,
-    ward_seq: u32,
-    settlement_id: u32,
-}
-
-impl SettlementOntologiesAddWardAddWard {
-    pub fn add_ward(
-        &mut self,
-        name: &str,
-        land_use: WardLandUse,
-        wealth: WealthStratum,
-        density: UrbanDensity,
-        enclosure_rank: u32,
-    ) -> usize {
-        let w = Ward {
-            id: format!("s{}-ward-{}", self.settlement_id, self.ward_seq),
-            name: name.to_string(),
-            land_use,
-            wealth,
-            density,
-            enclosure_rank,
-            institution_ids: Vec::new(),
-            pinned: false,
-            culture_tag: None,
-            culture_id: None,
-        };
-        self.ward_seq += 1;
-        self.wards.push(w);
-        self.wards.len() - 1
-    }
-}
 
 fn get(o: &JsObject<f64>, k: &str) -> f64 {
     o.get(k).copied().unwrap_or(0.0)
 }
 
-pub fn settlement_ontologies_add_ward_add_ward(
+/// What the settlement and its hinterland supply to more than one craft.
+struct CraftSupplies {
+    pop: f64,
+    capital: bool,
+    has_river_water: bool,
+    grain_avail: bool,
+    livestock_avail: bool,
+    mining_avail: bool,
+    timber_avail: bool,
+}
+
+/// Local & Peri-Urban Craft / Processing Industries (separate derived PRNG so upstream draws stay invariant)
+pub(super) fn add_craft_institutions(
     s: &Settlement,
-    wt: &mut SettlementOntologiesAddWardWallTopology,
-    hub: &SettlementOntologiesAddWardIsScholarlyHub,
-) -> SettlementOntologiesAddWardAddWard {
-    use InstitutionDistribution as D;
-    use InstitutionDomain as Dom;
-    use InstitutionKind as K;
-    use InstitutionScale as Sc;
-    let pop = s.population;
-    let capital = s.administrative_tier == AdministrativeTier::Capital;
-    let commodity = hub.commodity.as_ref();
-    let is_scholarly_hub = hub.is_scholarly_hub;
-    if wt.mediums.has(RouteMedium::Teleportation) {
-        let id = wt.next_inst_id();
-        wt.institutions.push(institution(
-            id,
-            Dom::Commercial,
-            K::TeleportationCircle,
-            if capital { Sc::Major } else { Sc::Standard },
-            if capital { D::Landmark } else { D::Portal },
-            capital,
-            None,
-        ));
-    }
-    // Local & Peri-Urban Craft / Processing Industries (separate derived PRNG so upstream draws stay invariant)
+    wt: &mut SettlementSite,
+    commodity: Option<&SettlementCommodityProfile>,
+    is_scholarly_hub: bool,
+) {
     let mut craft_rng = create_prng(derive_seed(s.city_seed as f64, "craft-institutions:v1"));
-    let has_river_water = wt.features.contains(&SettlementTerrainFeature::RiverCrossing) || wt.flux >= 6.0;
     let production = &s.economy.production;
-    let sectors = &s.economy.sectors;
-    let surplus = &s.economy.surplus_deficit;
-    let grain_avail = commodity.map_or(0.0, |c| c.grain_score) >= 0.18 || get(production, "grain") > 0.0;
-    let livestock_avail = commodity.map_or(0.0, |c| c.livestock_score) >= 0.25 || get(production, "livestock") > 0.0;
-    let mining_avail = commodity.map_or(0.0, |c| c.mining_score) >= 0.22 || get(production, "ore") > 0.0;
+    let supplies = CraftSupplies {
+        pop: s.population,
+        capital: s.administrative_tier == AdministrativeTier::Capital,
+        has_river_water: wt.features.contains(&SettlementTerrainFeature::RiverCrossing) || wt.flux >= 6.0,
+        grain_avail: commodity.map_or(0.0, |c| c.grain_score) >= 0.18 || get(production, "grain") > 0.0,
+        livestock_avail: commodity.map_or(0.0, |c| c.livestock_score) >= 0.25 || get(production, "livestock") > 0.0,
+        mining_avail: commodity.map_or(0.0, |c| c.mining_score) >= 0.22 || get(production, "ore") > 0.0,
+        timber_avail: commodity.map_or(0.0, |c| c.timber_score) >= 0.20 || get(production, "timber") > 10.0,
+    };
+    add_mill_and_smithy(wt, &mut craft_rng, &supplies);
+    add_food_and_hide_crafts(s, wt, &mut craft_rng, &supplies);
+    // Expanded raw-material & urban trade craft institutions (distinct from brewery/smithy/kiln)
+    add_everyday_trade_crafts(s, wt, &mut craft_rng, &supplies);
+    add_distillery_and_stonemason(s, wt, &mut craft_rng, &supplies);
+    add_jeweler_and_glassworks(s, wt, &mut craft_rng, &supplies);
+    add_paper_mill_and_granary(s, wt, &supplies, is_scholarly_hub);
+}
+
+/// The mill (on river water or grain) and the smithy.
+fn add_mill_and_smithy(wt: &mut SettlementSite, craft_rng: &mut Prng, supplies: &CraftSupplies) {
+    let &CraftSupplies { pop, has_river_water, grain_avail, mining_avail, .. } = supplies;
     if pop >= 450.0 && (grain_avail || has_river_water) {
         let id = wt.next_inst_id();
         wt.institutions.push(institution(
@@ -120,6 +90,12 @@ pub fn settlement_ontologies_add_ward_add_ward(
             Some(if mining_avail { Some("Ironworks".to_string()) } else { None }),
         ));
     }
+}
+
+/// The bakery, brewery (or winery or cider press), tannery and kiln.
+fn add_food_and_hide_crafts(s: &Settlement, wt: &mut SettlementSite, craft_rng: &mut Prng, supplies: &CraftSupplies) {
+    let &CraftSupplies { pop, has_river_water, grain_avail, livestock_avail, .. } = supplies;
+    let production = &s.economy.production;
     if pop >= 1_400.0 {
         let id = wt.next_inst_id();
         wt.institutions.push(institution(
@@ -177,20 +153,15 @@ pub fn settlement_ontologies_add_ward_add_ward(
             None,
         ));
     }
-    // Expanded raw-material & urban trade craft institutions (distinct from brewery/smithy/kiln)
-    let timber_avail = commodity.map_or(0.0, |c| c.timber_score) >= 0.20 || get(production, "timber") > 10.0;
+}
+
+/// The general store, carpenter and tailor.
+fn add_everyday_trade_crafts(s: &Settlement, wt: &mut SettlementSite, craft_rng: &mut Prng, supplies: &CraftSupplies) {
+    let &CraftSupplies { pop, timber_avail, .. } = supplies;
+    let production = &s.economy.production;
+    let sectors = &s.economy.sectors;
     let wool_or_textiles_avail =
         get(production, "wool") > 1.0 || get(production, "textiles") > 0.5 || get(sectors, "textiles") >= 0.05;
-    let stone_avail = get(production, "stone") > 10.0
-        || get(sectors, "quarrying") >= 0.06
-        || get(sectors, "masonry") >= 0.06
-        || wt.wall_topology != WallTopology::Unwalled;
-    let gems_or_high_wealth = get(production, "gems") > 0.05
-        || get(surplus, "gems") > 0.02
-        || capital
-        || (pop >= 8_000.0 && s.economy.prosperity >= 0.62);
-    let spirits_avail = get(production, "spirits") > 1.0 || get(production, "fruit") > 5.0 || grain_avail;
-    let glass_avail = get(production, "glassware") > 0.2;
     // General goods / provisioner shop in nearly every town and city
     if pop >= 650.0 {
         let id = wt.next_inst_id();
@@ -242,6 +213,18 @@ pub fn settlement_ontologies_add_ward_add_ward(
             None,
         ));
     }
+}
+
+/// The distillery and the stonemason's yard.
+fn add_distillery_and_stonemason(s: &Settlement, wt: &mut SettlementSite, craft_rng: &mut Prng, supplies: &CraftSupplies) {
+    let &CraftSupplies { pop, grain_avail, .. } = supplies;
+    let production = &s.economy.production;
+    let sectors = &s.economy.sectors;
+    let stone_avail = get(production, "stone") > 10.0
+        || get(sectors, "quarrying") >= 0.06
+        || get(sectors, "masonry") >= 0.06
+        || wt.wall_topology != WallTopology::Unwalled;
+    let spirits_avail = get(production, "spirits") > 1.0 || get(production, "fruit") > 5.0 || grain_avail;
     // Distillery (spirits / liquor — distinct from brewery)
     if pop >= 3_400.0 && spirits_avail && (pop >= 10_000.0 || craft_rng.next() < 0.58) {
         let id = wt.next_inst_id();
@@ -268,6 +251,18 @@ pub fn settlement_ontologies_add_ward_add_ward(
             None,
         ));
     }
+}
+
+/// The jeweler and the glassworks.
+fn add_jeweler_and_glassworks(s: &Settlement, wt: &mut SettlementSite, craft_rng: &mut Prng, supplies: &CraftSupplies) {
+    let &CraftSupplies { pop, capital, .. } = supplies;
+    let production = &s.economy.production;
+    let surplus = &s.economy.surplus_deficit;
+    let gems_or_high_wealth = get(production, "gems") > 0.05
+        || get(surplus, "gems") > 0.02
+        || capital
+        || (pop >= 8_000.0 && s.economy.prosperity >= 0.62);
+    let glass_avail = get(production, "glassware") > 0.2;
     // Jeweler / goldsmith / lapidary (gem-mining towns, capitals, and prosperous cities)
     if gems_or_high_wealth && (pop >= 3_000.0 || get(production, "gems") > 0.05) {
         let id = wt.next_inst_id();
@@ -294,6 +289,13 @@ pub fn settlement_ontologies_add_ward_add_ward(
             None,
         ));
     }
+}
+
+/// The paper mill, and a granary for a grain-milling town that has none.
+fn add_paper_mill_and_granary(s: &Settlement, wt: &mut SettlementSite, supplies: &CraftSupplies, is_scholarly_hub: bool) {
+    let &CraftSupplies { pop, grain_avail, timber_avail, .. } = supplies;
+    let production = &s.economy.production;
+    let surplus = &s.economy.surplus_deficit;
     // Paper mill (towns producing/selling paper or scholarly timber hubs)
     let paper_avail = get(production, "paper") > 0.04
         || get(surplus, "paper") > 0.04
@@ -323,6 +325,4 @@ pub fn settlement_ontologies_add_ward_add_ward(
             None,
         ));
     }
-    // 5. Wards partitioned across wealth, land use, and enclosureRank
-    SettlementOntologiesAddWardAddWard { wards: Vec::new(), ward_seq: 1, settlement_id: s.id }
 }

@@ -1,12 +1,7 @@
-//! Port of packages/generator/src/religions/ecological-compatibility.ts.
+//! Port of packages/generator/src/religions/ecological-compatibility.ts: a religion's ecological
+//! affinity and how well a settlement's environment suits it.
 
-use crate::core::{
-    Biome, Namebase, Religion, ReligionExclusivity, ReligionForm, ReligionOutreach, Settlement, SettlementTerrainFeature,
-    WorldState, RELIGION_PALETTE,
-};
-use crate::gen::languages::resolve_culture_language_namebase;
-use crate::gen::naming::ReligionNamingContext;
-use rustc_hash::FxHashSet;
+use crate::core::{Biome, Religion, ReligionForm};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReligionEcology {
@@ -32,6 +27,14 @@ fn is_forest_religion_biome(b: Biome) -> bool {
     )
 }
 
+fn has_tenet(r: &Religion, t: &str) -> bool {
+    r.tenets.iter().any(|x| x == t)
+}
+
+fn sphere_has(r: &Religion, pat: &str) -> bool {
+    r.deities.iter().any(|d| d.sphere.contains(pat))
+}
+
 /// Classifies a religion's ecological affinity from its paradigm, tenets, sacred figures, and hearth.
 pub fn derive_religion_ecology(
     r: &Religion,
@@ -40,272 +43,184 @@ pub fn derive_religion_ecology(
     hearth_flux: f64,
     hearth_harbor: bool,
 ) -> ReligionEcology {
-    let tenets = &r.tenets;
-    let has_tenet = |t: &str| tenets.iter().any(|x| x == t);
-    let sphere_has = |pat: &str| r.deities.iter().any(|d| d.sphere.contains(pat));
     use ReligionEcology as E;
     if r.form == ReligionForm::Animism {
-        if has_tenet("Sacred Waters") || sphere_has("Rivers") {
-            return E::Riparian;
-        }
-        if has_tenet("Tidal Offerings") || sphere_has("Tides") {
-            return E::Maritime;
-        }
-        if has_tenet("Sacred Groves") || sphere_has("Groves") {
-            return E::Forest;
-        }
-        if has_tenet("Highland Sanctuaries") || sphere_has("Peaks") {
-            return E::Highland;
-        }
-        if has_tenet("Oasis Custodianship") || sphere_has("Oases") {
-            return E::Arid;
-        }
-        if has_tenet("Hearth-Keeping") || sphere_has("Frost") {
-            return E::Tundra;
-        }
-        if has_tenet("Open-Sky Rites") || sphere_has("Sky & Thunder") {
-            return E::Steppe;
-        }
-        if hearth_flux >= 6.0 || hearth_biome == Biome::Wetland {
-            return E::Riparian;
-        }
-        if is_forest_religion_biome(hearth_biome) {
-            return E::Forest;
-        }
-        if hearth_harbor {
-            return E::Maritime;
-        }
-        if hearth_elev >= 600.0 || hearth_biome == Biome::Alpine {
-            return E::Highland;
-        }
-        if hearth_biome == Biome::Desert {
-            return E::Arid;
-        }
-        if hearth_biome == Biome::Tundra || hearth_biome == Biome::Ice {
-            return E::Tundra;
-        }
-        if hearth_biome == Biome::TemperateGrassland || hearth_biome == Biome::Savanna {
-            return E::Steppe;
-        }
-        return E::Universal;
+        return derive_animist_ecology(r, hearth_biome, hearth_elev, hearth_flux, hearth_harbor);
     }
     if matches!(r.form, ReligionForm::Patron | ReligionForm::Pantheon | ReligionForm::Discipline) {
-        if has_tenet("Tidal Offerings") || r.deities.iter().any(|d| d.sphere.contains("Tides") || d.sphere.contains("Seas")) {
+        if has_tenet(r, "Tidal Offerings") || r.deities.iter().any(|d| d.sphere.contains("Tides") || d.sphere.contains("Seas")) {
             return E::Maritime;
         }
-        if has_tenet("Highland Sanctuaries") && (hearth_elev >= 600.0 || hearth_biome == Biome::Alpine) {
+        if has_tenet(r, "Highland Sanctuaries") && (hearth_elev >= 600.0 || hearth_biome == Biome::Alpine) {
             return E::Highland;
         }
-        if has_tenet("Oasis Custodianship") && hearth_biome == Biome::Desert {
+        if has_tenet(r, "Oasis Custodianship") && hearth_biome == Biome::Desert {
             return E::Arid;
         }
     }
     E::Universal
 }
 
+/// An animist religion's ecology: named by its tenets or sacred figures, else its hearth's land.
+fn derive_animist_ecology(
+    r: &Religion,
+    hearth_biome: Biome,
+    hearth_elev: f64,
+    hearth_flux: f64,
+    hearth_harbor: bool,
+) -> ReligionEcology {
+    use ReligionEcology as E;
+    if has_tenet(r, "Sacred Waters") || sphere_has(r, "Rivers") {
+        return E::Riparian;
+    }
+    if has_tenet(r, "Tidal Offerings") || sphere_has(r, "Tides") {
+        return E::Maritime;
+    }
+    if has_tenet(r, "Sacred Groves") || sphere_has(r, "Groves") {
+        return E::Forest;
+    }
+    if has_tenet(r, "Highland Sanctuaries") || sphere_has(r, "Peaks") {
+        return E::Highland;
+    }
+    if has_tenet(r, "Oasis Custodianship") || sphere_has(r, "Oases") {
+        return E::Arid;
+    }
+    if has_tenet(r, "Hearth-Keeping") || sphere_has(r, "Frost") {
+        return E::Tundra;
+    }
+    if has_tenet(r, "Open-Sky Rites") || sphere_has(r, "Sky & Thunder") {
+        return E::Steppe;
+    }
+    if hearth_flux >= 6.0 || hearth_biome == Biome::Wetland {
+        return E::Riparian;
+    }
+    if is_forest_religion_biome(hearth_biome) {
+        return E::Forest;
+    }
+    if hearth_harbor {
+        return E::Maritime;
+    }
+    if hearth_elev >= 600.0 || hearth_biome == Biome::Alpine {
+        return E::Highland;
+    }
+    if hearth_biome == Biome::Desert {
+        return E::Arid;
+    }
+    if hearth_biome == Biome::Tundra || hearth_biome == Biome::Ice {
+        return E::Tundra;
+    }
+    if hearth_biome == Biome::TemperateGrassland || hearth_biome == Biome::Savanna {
+        return E::Steppe;
+    }
+    E::Universal
+}
+
 /// Ecological compatibility `[0.16..1.12]` of a religion's ecology with a settlement's environment.
 pub fn ecological_compatibility(ecology: ReligionEcology, biome: Biome, elev: f64, flux: f64, has_harbor: bool) -> f64 {
-    use Biome as B;
     match ecology {
         ReligionEcology::Universal => 1.0,
-        ReligionEcology::Riparian => {
-            if flux >= 6.0 || biome == B::Wetland {
-                return 1.1;
-            }
-            if is_forest_religion_biome(biome) || has_harbor {
-                return 0.72;
-            }
-            if matches!(biome, B::Desert | B::Tundra | B::Ice) {
-                return 0.16;
-            }
-            0.48
-        }
-        ReligionEcology::Forest => {
-            if is_forest_religion_biome(biome) {
-                return 1.1;
-            }
-            if biome == B::Wetland {
-                return 0.75;
-            }
-            if matches!(biome, B::Desert | B::Tundra | B::Ice | B::Alpine) {
-                return 0.16;
-            }
-            0.36
-        }
-        ReligionEcology::Maritime => {
-            if has_harbor {
-                return 1.12;
-            }
-            if flux >= 12.0 || biome == B::Wetland {
-                return 0.68;
-            }
-            0.22
-        }
-        ReligionEcology::Highland => {
-            if elev >= 550.0 || biome == B::Alpine {
-                return 1.1;
-            }
-            if elev >= 300.0 {
-                return 0.68;
-            }
-            0.28
-        }
-        ReligionEcology::Arid => {
-            if matches!(biome, B::Desert | B::MediterraneanScrub) {
-                return 1.1;
-            }
-            if matches!(biome, B::Savanna | B::TemperateGrassland) {
-                return 0.72;
-            }
-            if matches!(biome, B::Tundra | B::Ice | B::TropicalRainforest | B::TemperateRainforest) {
-                return 0.18;
-            }
-            0.42
-        }
-        ReligionEcology::Tundra => {
-            if matches!(biome, B::Tundra | B::Ice | B::BorealForest | B::Alpine) {
-                return 1.1;
-            }
-            if matches!(biome, B::TemperateDeciduousForest | B::TemperateGrassland) {
-                return 0.48;
-            }
-            0.16
-        }
-        ReligionEcology::Steppe => {
-            if matches!(biome, B::TemperateGrassland | B::Savanna | B::MediterraneanScrub) {
-                return 1.1;
-            }
-            if matches!(biome, B::Desert | B::Tundra) {
-                return 0.55;
-            }
-            if matches!(biome, B::TropicalRainforest | B::TemperateRainforest | B::Wetland | B::Ice) {
-                return 0.24;
-            }
-            0.5
-        }
+        ReligionEcology::Riparian => riparian_compatibility(biome, flux, has_harbor),
+        ReligionEcology::Forest => forest_compatibility(biome),
+        ReligionEcology::Maritime => maritime_compatibility(biome, flux, has_harbor),
+        ReligionEcology::Highland => highland_compatibility(biome, elev),
+        ReligionEcology::Arid => arid_compatibility(biome),
+        ReligionEcology::Tundra => tundra_compatibility(biome),
+        ReligionEcology::Steppe => steppe_compatibility(biome),
     }
 }
 
-/// `DEFAULT_EXCLUSIVITY[form]`.
-pub fn default_exclusivity(form: ReligionForm) -> ReligionExclusivity {
-    use ReligionExclusivity as X;
-    match form {
-        ReligionForm::Pantheon => X::Pluralist,
-        ReligionForm::Sovereign => X::Exclusive,
-        ReligionForm::Animism => X::Syncretic,
-        ReligionForm::Veneration => X::Pluralist,
-        ReligionForm::Patron => X::Exclusive,
-        ReligionForm::Discipline => X::Syncretic,
-        ReligionForm::Communion => X::Exclusive,
-        ReligionForm::Mystery => X::Syncretic,
+/// River and wetland faiths: at home on running water, lost in deserts and on ice.
+fn riparian_compatibility(biome: Biome, flux: f64, has_harbor: bool) -> f64 {
+    use Biome as B;
+    if flux >= 6.0 || biome == B::Wetland {
+        return 1.1;
     }
+    if is_forest_religion_biome(biome) || has_harbor {
+        return 0.72;
+    }
+    if matches!(biome, B::Desert | B::Tundra | B::Ice) {
+        return 0.16;
+    }
+    0.48
 }
 
-/// `DEFAULT_OUTREACH[form]`.
-pub fn default_outreach(form: ReligionForm) -> ReligionOutreach {
-    use ReligionOutreach as O;
-    match form {
-        ReligionForm::Pantheon => O::Communal,
-        ReligionForm::Sovereign => O::Missionary,
-        ReligionForm::Animism => O::Insular,
-        ReligionForm::Veneration => O::Insular,
-        ReligionForm::Patron => O::Communal,
-        ReligionForm::Discipline => O::Missionary,
-        ReligionForm::Communion => O::Missionary,
-        ReligionForm::Mystery => O::Communal,
+/// Grove faiths: at home in forest, lost wherever trees do not grow.
+fn forest_compatibility(biome: Biome) -> f64 {
+    use Biome as B;
+    if is_forest_religion_biome(biome) {
+        return 1.1;
     }
+    if biome == B::Wetland {
+        return 0.75;
+    }
+    if matches!(biome, B::Desert | B::Tundra | B::Ice | B::Alpine) {
+        return 0.16;
+    }
+    0.36
 }
 
-/// `EXCLUSIVITY_EXPONENT[exclusivity]`.
-pub fn exclusivity_exponent(x: ReligionExclusivity) -> f64 {
-    match x {
-        ReligionExclusivity::Exclusive => 1.4,
-        ReligionExclusivity::Pluralist => 1.0,
-        ReligionExclusivity::Syncretic => 0.86,
+/// Sea faiths: at home in a harbor, tolerable on a great river or wetland.
+fn maritime_compatibility(biome: Biome, flux: f64, has_harbor: bool) -> f64 {
+    use Biome as B;
+    if has_harbor {
+        return 1.12;
     }
+    if flux >= 12.0 || biome == B::Wetland {
+        return 0.68;
+    }
+    0.22
 }
 
-/// `BORDER_MULTIPLIER[outreach]` → `(polity, culture)`.
-pub fn border_multiplier(o: ReligionOutreach) -> (f64, f64) {
-    match o {
-        ReligionOutreach::Missionary => (1.15, 1.18),
-        ReligionOutreach::Communal => (1.45, 1.65),
-        ReligionOutreach::Insular => (2.1, 2.6),
+/// Mountain faiths: at home in the heights, weaker in the hills, weakest in the lowlands.
+fn highland_compatibility(biome: Biome, elev: f64) -> f64 {
+    use Biome as B;
+    if elev >= 550.0 || biome == B::Alpine {
+        return 1.1;
     }
+    if elev >= 300.0 {
+        return 0.68;
+    }
+    0.28
 }
 
-pub const NON_MYSTERY_FORMS: &[ReligionForm] = &[
-    ReligionForm::Pantheon,
-    ReligionForm::Sovereign,
-    ReligionForm::Animism,
-    ReligionForm::Veneration,
-    ReligionForm::Patron,
-    ReligionForm::Discipline,
-    ReligionForm::Communion,
-];
-
-pub fn resolve_namebase_for_culture(state: &WorldState, culture_id: Option<u32>) -> Namebase {
-    resolve_culture_language_namebase(state, culture_id).clone()
+/// Desert faiths: at home in dry land, lost in rainforest and on ice.
+fn arid_compatibility(biome: Biome) -> f64 {
+    use Biome as B;
+    if matches!(biome, B::Desert | B::MediterraneanScrub) {
+        return 1.1;
+    }
+    if matches!(biome, B::Savanna | B::TemperateGrassland) {
+        return 0.72;
+    }
+    if matches!(biome, B::Tundra | B::Ice | B::TropicalRainforest | B::TemperateRainforest) {
+        return 0.18;
+    }
+    0.42
 }
 
-pub fn settlement_has_harbor(state: &WorldState, s: &Settlement) -> bool {
-    if s.physical_form.terrain_features.contains(&SettlementTerrainFeature::Harbor) {
-        return true;
+/// Frost faiths: at home in the cold, weak in temperate land, lost elsewhere.
+fn tundra_compatibility(biome: Biome) -> f64 {
+    use Biome as B;
+    if matches!(biome, B::Tundra | B::Ice | B::BorealForest | B::Alpine) {
+        return 1.1;
     }
-    let mesh = &state.mesh;
-    let cells = &state.cells;
-    let c = s.cell_id as usize;
-    if c >= mesh.cell_count as usize {
-        return false;
+    if matches!(biome, B::TemperateDeciduousForest | B::TemperateGrassland) {
+        return 0.48;
     }
-    let start = mesh.cell_neighbor_offsets[c] as usize;
-    let end = mesh.cell_neighbor_offsets[c + 1] as usize;
-    for i in start..end {
-        if cells.waterbody_id[mesh.cell_neighbor_ids[i] as usize] == 0 {
-            return true;
-        }
-    }
-    false
+    0.16
 }
 
-/// `BIOMES[id]` (`undefined` past the end).
-pub fn biome_of(id: u8) -> Option<Biome> {
-    Biome::ALL.get(id as usize).copied()
-}
-
-pub fn build_naming_context(state: &WorldState, s: &Settlement) -> ReligionNamingContext {
-    let c = s.cell_id as usize;
-    let biome = biome_of(state.cells.biome_id[c]);
-    let elev = state.cells.elevation_meters.get(c).map_or(0.0, |&v| v as f64);
-    let flux = state.cells.runoff_flux.get(c).map_or(0.0, |&v| v as f64);
-    let tf = &s.physical_form.terrain_features;
-    ReligionNamingContext {
-        biome,
-        has_harbor: Some(settlement_has_harbor(state, s)),
-        has_river: Some(flux >= 6.0 || tf.contains(&SettlementTerrainFeature::RiverCrossing)),
-        is_highland: Some(elev >= 600.0 || tf.contains(&SettlementTerrainFeature::Bluffs)),
-        hearth_name: Some(s.name.clone()),
-        parent_name: None,
-        secondary_parent_name: None,
+/// Open-sky faiths: at home on grassland, lost in rainforest, wetland and on ice.
+fn steppe_compatibility(biome: Biome) -> f64 {
+    use Biome as B;
+    if matches!(biome, B::TemperateGrassland | B::Savanna | B::MediterraneanScrub) {
+        return 1.1;
     }
-}
-
-pub fn pick_palette_color(used_colors: &mut FxHashSet<String>, avoid_colors: &FxHashSet<String>, start_idx: usize) -> String {
-    let n = RELIGION_PALETTE.len();
-    for i in 0..n {
-        let c = RELIGION_PALETTE[(start_idx + i) % n];
-        let low = c.to_lowercase();
-        if !used_colors.contains(&low) && !avoid_colors.contains(&low) {
-            used_colors.insert(low);
-            return c.to_string();
-        }
+    if matches!(biome, B::Desert | B::Tundra) {
+        return 0.55;
     }
-    for i in 0..n {
-        let c = RELIGION_PALETTE[(start_idx + i) % n];
-        if !avoid_colors.contains(&c.to_lowercase()) {
-            used_colors.insert(c.to_lowercase());
-            return c.to_string();
-        }
+    if matches!(biome, B::TropicalRainforest | B::TemperateRainforest | B::Wetland | B::Ice) {
+        return 0.24;
     }
-    RELIGION_PALETTE[start_idx % n].to_string()
+    0.5
 }

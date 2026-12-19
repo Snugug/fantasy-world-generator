@@ -1,13 +1,42 @@
 //! Port of packages/generator/src/religions/project-religions-to-cells.ts.
 
+use super::assign_holy_sites::assign_holy_sites;
 use super::assign_state_religions::assign_co_official_religions;
+use super::cell_owner_flood::{flood_settlement_owners, SettlementPositions};
 use super::compute_pilgrimage_traffic::compute_pilgrimage_traffic;
 use super::compute_raw_influences::compute_raw_influences;
 use super::normalize_settlement_shares::normalize_settlement_shares;
-use super::spawn_emergent_religions::{assign_holy_sites, spawn_emergent_religions};
-use crate::core::{Prng, WorldState, PIN_RELIGION};
+use super::spawn_emergent_religions::spawn_emergent_religions;
+use crate::core::{MeshGraph, Prng, Settlement, WorldCells, WorldState, PIN_RELIGION};
 use crate::gen::settlement_graph::SettlementGraph;
 use fmg_js::jsb::{Uint16Array, Uint32Array, Uint8Array};
+
+/// The religion share CSR the cells held before this projection (pinned cells keep their rows).
+struct PrevShares {
+    offsets: Uint32Array,
+    ids: Uint16Array,
+    weights: Uint8Array,
+    has_csr: bool,
+}
+
+impl PrevShares {
+    /// Takes the share CSR out of `cells` (a valid one has `n + 1` offsets).
+    fn take_from(cells: &mut WorldCells, n: usize) -> Self {
+        let offsets = std::mem::take(&mut cells.religion_share_offsets);
+        let ids = std::mem::take(&mut cells.religion_share_ids);
+        let weights = std::mem::take(&mut cells.religion_share_weights);
+        let has_csr = offsets.len() == n + 1;
+        PrevShares { offsets, ids, weights, has_csr }
+    }
+}
+
+/// Unbounded sorted religion CSR per settlement (all faiths with share > 0), and its polity.
+struct SettlementShares {
+    offsets: Vec<u32>,
+    ids: Vec<u16>,
+    weights: Vec<u8>,
+    polity: Vec<u16>,
+}
 
 /// Projects settlement religion shares onto `WorldCells` (Dial's 4-bucket integer Dijkstra, CSR
 /// typed arrays, nearest-settlement fallback for uninhabited islands). Respects `PIN_RELIGION`.
@@ -17,47 +46,66 @@ pub fn project_religions_to_cells(state: &mut WorldState) {
     let mesh = &state.mesh;
     let cells = &mut state.cells;
 
-    let prev_offsets = std::mem::take(&mut cells.religion_share_offsets);
-    let prev_ids = std::mem::take(&mut cells.religion_share_ids);
-    let prev_weights = std::mem::take(&mut cells.religion_share_weights);
-    let has_prev_csr = prev_offsets.len() == n + 1;
+    let prev = PrevShares::take_from(cells, n);
 
     if settlements.is_empty() || state.religions.is_empty() {
-        let mut new_offsets = Uint32Array::zeros(n + 1);
-        let mut total_pinned: u32 = 0;
-        for c in 0..n {
-            let is_dry = cells.elevation_meters[c] >= 0.0 && cells.waterbody_id[c] == -1;
-            let keep = is_dry && (cells.pinned_mask[c] & PIN_RELIGION) != 0;
-            if !keep {
-                cells.religion_id[c] = 0;
-            } else if has_prev_csr {
-                total_pinned = total_pinned.wrapping_add(prev_offsets[c + 1].wrapping_sub(prev_offsets[c]));
-            }
-            new_offsets[c + 1] = total_pinned;
-        }
-        let mut new_ids = Uint16Array::zeros(total_pinned as usize);
-        let mut new_weights = Uint8Array::zeros(total_pinned as usize);
-        if total_pinned > 0 && has_prev_csr {
-            for c in 0..n {
-                let dst = new_offsets[c] as usize;
-                let cnt = new_offsets[c + 1] as usize - dst;
-                if cnt == 0 {
-                    continue;
-                }
-                let src = prev_offsets[c] as usize;
-                for k in 0..cnt {
-                    new_ids[dst + k] = prev_ids[src + k];
-                    new_weights[dst + k] = prev_weights[src + k];
-                }
-            }
-        }
-        cells.religion_share_offsets = new_offsets;
-        cells.religion_share_ids = new_ids;
-        cells.religion_share_weights = new_weights;
+        keep_pinned_shares_only(cells, n, &prev);
         return;
     }
 
-    // Unbounded sorted religion CSR per settlement (all faiths with share > 0)
+    let shares = settlement_shares(settlements);
+    let mut owner = flood_settlement_owners(settlements, cells, mesh, &shares.polity);
+    let positions = SettlementPositions::new(settlements);
+
+    // Pass 1: resolve island owners & compute CSR offsets
+    let (new_offsets, total_entries) = count_cell_entries(cells, mesh, &prev, &shares, &positions, &mut owner);
+    // Pass 2: pack flat CSR arrays
+    let (new_ids, new_weights) = pack_cell_shares(cells, &prev, &shares, &owner, &new_offsets, total_entries);
+
+    cells.religion_share_offsets = new_offsets;
+    cells.religion_share_ids = new_ids;
+    cells.religion_share_weights = new_weights;
+}
+
+/// Without settlements or religions: clears every unpinned cell's religion and keeps only the
+/// pinned dry cells' share rows.
+fn keep_pinned_shares_only(cells: &mut WorldCells, n: usize, prev: &PrevShares) {
+    let (prev_offsets, prev_ids, prev_weights, has_prev_csr) = (&prev.offsets, &prev.ids, &prev.weights, prev.has_csr);
+    let mut new_offsets = Uint32Array::zeros(n + 1);
+    let mut total_pinned: u32 = 0;
+    for c in 0..n {
+        let is_dry = cells.elevation_meters[c] >= 0.0 && cells.waterbody_id[c] == -1;
+        let keep = is_dry && (cells.pinned_mask[c] & PIN_RELIGION) != 0;
+        if !keep {
+            cells.religion_id[c] = 0;
+        } else if has_prev_csr {
+            total_pinned = total_pinned.wrapping_add(prev_offsets[c + 1].wrapping_sub(prev_offsets[c]));
+        }
+        new_offsets[c + 1] = total_pinned;
+    }
+    let mut new_ids = Uint16Array::zeros(total_pinned as usize);
+    let mut new_weights = Uint8Array::zeros(total_pinned as usize);
+    if total_pinned > 0 && has_prev_csr {
+        for c in 0..n {
+            let dst = new_offsets[c] as usize;
+            let cnt = new_offsets[c + 1] as usize - dst;
+            if cnt == 0 {
+                continue;
+            }
+            let src = prev_offsets[c] as usize;
+            for k in 0..cnt {
+                new_ids[dst + k] = prev_ids[src + k];
+                new_weights[dst + k] = prev_weights[src + k];
+            }
+        }
+    }
+    cells.religion_share_offsets = new_offsets;
+    cells.religion_share_ids = new_ids;
+    cells.religion_share_weights = new_weights;
+}
+
+/// Each settlement's religions by falling share (then id), their weights scaled to 1..255.
+fn settlement_shares(settlements: &[Settlement]) -> SettlementShares {
     let s_count = settlements.len();
     let mut s_offsets = vec![0u32; s_count + 1];
     let mut s_ids: Vec<u16> = Vec::new();
@@ -78,97 +126,23 @@ pub fn project_religions_to_cells(state: &mut WorldState) {
         }
         s_offsets[i + 1] = s_ids.len() as u32;
     }
+    SettlementShares { offsets: s_offsets, ids: s_ids, weights: s_weights, polity: s_polity }
+}
 
-    // Dial's 4-bucket integer Dijkstra
-    const INF: i32 = 0x3fff_ffff;
-    let mut dist = vec![INF; n];
-    let mut owner = vec![-1i32; n];
-    let b_cap = n.max(256);
-    let mut buckets: [Vec<i32>; 4] = [vec![0; b_cap], vec![0; b_cap], vec![0; b_cap], vec![0; b_cap]];
-    let mut b_len = [0usize; 4];
-    let mut queued: i64 = 0;
-
-    let elev_arr = &cells.elevation_meters;
-    let wb_arr = &cells.waterbody_id;
-    let pol_arr = &cells.polity_id;
-    let offsets = &mesh.cell_neighbor_offsets;
-    let nb_ids = &mesh.cell_neighbor_ids;
-
-    for (i, s) in settlements.iter().enumerate() {
-        let c = s.cell_id as usize;
-        if c >= n {
-            continue;
-        }
-        if elev_arr[c] < 0.0 || wb_arr[c] != -1 {
-            continue;
-        }
-        if dist[c] > 0 {
-            dist[c] = 0;
-            owner[c] = i as i32;
-            buckets[0][b_len[0]] = c as i32;
-            b_len[0] += 1;
-            queued += 1;
-        }
-    }
-
-    let mut cur_dist: i32 = 0;
-    while queued > 0 {
-        let slot = (cur_dist & 3) as usize;
-        let len = b_len[slot];
-        if len == 0 {
-            cur_dist += 1;
-            continue;
-        }
-        b_len[slot] = 0;
-        for bi in 0..len {
-            let c = buckets[slot][bi] as usize;
-            queued -= 1;
-            if dist[c] < cur_dist {
-                continue;
-            }
-            let own_idx = owner[c];
-            let own_pol = s_polity[own_idx as usize];
-            let start = offsets[c] as usize;
-            let end = offsets[c + 1] as usize;
-            for i in start..end {
-                let nb = nb_ids[i] as usize;
-                if elev_arr[nb] < 0.0 || wb_arr[nb] != -1 {
-                    continue;
-                }
-                let nd = cur_dist + if pol_arr[nb] == own_pol { 2 } else { 3 };
-                if nd < dist[nb] {
-                    dist[nb] = nd;
-                    owner[nb] = own_idx;
-                    let n_slot = (nd & 3) as usize;
-                    let n_pos = b_len[n_slot];
-                    if n_pos < b_cap {
-                        buckets[n_slot][n_pos] = nb as i32;
-                        b_len[n_slot] = n_pos + 1;
-                        queued += 1;
-                    }
-                }
-            }
-        }
-        cur_dist += 1;
-    }
-
+/// Pass 1: gives every dry unpinned cell no settlement reached its nearest settlement, and counts
+/// each cell's share entries. Returns the new CSR offsets and the entry total.
+fn count_cell_entries(
+    cells: &mut WorldCells,
+    mesh: &MeshGraph,
+    prev: &PrevShares,
+    shares: &SettlementShares,
+    positions: &SettlementPositions,
+    owner: &mut [i32],
+) -> (Uint32Array, u32) {
+    let n = owner.len();
+    let (prev_offsets, has_prev_csr, s_offsets) = (&prev.offsets, prev.has_csr, &shares.offsets);
     let cell_lon = &mesh.cell_lon;
     let cell_lat = &mesh.cell_lat;
-
-    let mut s_lon = vec![0f64; s_count];
-    let mut s_lat = vec![0f64; s_count];
-    let mut mean_lat = 0.0;
-    for (i, s) in settlements.iter().enumerate() {
-        s_lon[i] = s.lon;
-        s_lat[i] = s.lat;
-        mean_lat += s_lat[i];
-    }
-    mean_lat /= f64::max(1.0, s_count as f64);
-    let rad_lat = (mean_lat * std::f64::consts::PI) / 180.0;
-    let cos_lat = f64::max(0.2, 1.0 - (rad_lat * rad_lat) / 2.0 + (rad_lat * rad_lat * rad_lat * rad_lat) / 24.0);
-    let cos_lat_sq = cos_lat * cos_lat;
-
-    // Pass 1: resolve island owners & compute CSR offsets
     let mut new_offsets = Uint32Array::zeros(n + 1);
     let mut total_entries: u32 = 0;
     for c in 0..n {
@@ -198,16 +172,7 @@ pub fn project_religions_to_cells(state: &mut WorldState) {
         if own_idx < 0 {
             let lon = cell_lon[c] as f64;
             let lat = cell_lat[c] as f64;
-            let mut best_dist = f64::INFINITY;
-            for i in 0..s_count {
-                let d_lon = lon - s_lon[i];
-                let d_lat = lat - s_lat[i];
-                let d2 = d_lon * d_lon * cos_lat_sq + d_lat * d_lat;
-                if d2 < best_dist {
-                    best_dist = d2;
-                    own_idx = i as i32;
-                }
-            }
+            own_idx = positions.nearest(lon, lat, own_idx);
             owner[c] = own_idx;
         }
         if own_idx >= 0 {
@@ -216,8 +181,22 @@ pub fn project_religions_to_cells(state: &mut WorldState) {
         }
         new_offsets[c + 1] = total_entries;
     }
+    (new_offsets, total_entries)
+}
 
-    // Pass 2: pack flat CSR arrays
+/// Pass 2: packs each cell's row (a pinned cell's previous row or its lone religion, another
+/// cell's owner's shares) and sets the unpinned cells' leading religion.
+fn pack_cell_shares(
+    cells: &mut WorldCells,
+    prev: &PrevShares,
+    shares: &SettlementShares,
+    owner: &[i32],
+    new_offsets: &Uint32Array,
+    total_entries: u32,
+) -> (Uint16Array, Uint8Array) {
+    let n = owner.len();
+    let (prev_offsets, prev_ids, prev_weights, has_prev_csr) = (&prev.offsets, &prev.ids, &prev.weights, prev.has_csr);
+    let (s_offsets, s_ids, s_weights) = (&shares.offsets, &shares.ids, &shares.weights);
     let mut new_ids = Uint16Array::zeros(total_entries as usize);
     let mut new_weights = Uint8Array::zeros(total_entries as usize);
     for c in 0..n {
@@ -251,10 +230,7 @@ pub fn project_religions_to_cells(state: &mut WorldState) {
             new_weights[dst + k] = s_weights[src + k];
         }
     }
-
-    cells.religion_share_offsets = new_offsets;
-    cells.religion_share_ids = new_ids;
-    cells.religion_share_weights = new_weights;
+    (new_ids, new_weights)
 }
 
 pub fn run_spread_and_finalize(state: &mut WorldState, graph: &SettlementGraph, allow_emergence: bool, rng: &mut Prng) {
