@@ -6,15 +6,15 @@ use super::{
     REUSE_TRAVEL_SHARE, SETTLEMENT_PULL_SHARE, UPGRADE_SEARCH_BOUND_RATIO,
 };
 use super::settlement_cells_cache::settlement_cells_for;
+pub use super::edge_users::{build_edge_users, edge_keys_of, move_link, settle_surfaces, EdgeUsers};
 pub use super::settlement_cells_cache::{tier_surface, RoadEconomyResult, UpgradeLine};
 use super::through_towns_on_the_way::{
     charge_build_cost, end_polities, ends_joined_by_road, link_is_at_least, network_per_tonne, through_towns_on_the_way,
 };
 use crate::core::WorldState;
 use crate::gen::economy_trade::{mode_cost_per_tonne_km, UpgradeCandidate, UpgradeTier};
-use crate::gen::land_network::{build_cost, build_cost_per_km, road_effective_km, LandNetwork, RoadSurface};
-use crate::gen::road_graph::{find_mesh_path, half_edge_index, road_edge_key, RoadEdgeKey, FindMeshPathOpts};
-use rustc_hash::{FxHashMap, FxHashSet};
+use crate::gen::land_network::{build_cost, build_cost_per_km, road_effective_km, LandLink, LandNetwork, RoadSurface};
+use crate::gen::road_graph::{find_mesh_path, half_edge_index, road_edge_key, FindMeshPathOpts, MeshPathResult};
 use std::collections::BTreeMap;
 
 /// What `onLine` returns for an edge on the upgraded line.
@@ -40,56 +40,38 @@ fn on_line(state: &WorldState, net: &LandNetwork, tier: RoadSurface, river_thres
     OnLine { build: full, per_tonne: per_tonne_cost(state, u, v, i, tier, || 1.0), surface: tier }
 }
 
-/// §6.6 step 2, whole link (see the TS). Returns `None` when the link is already at `tier`
-/// throughout or no line pays (unless `force`).
-#[allow(clippy::too_many_arguments)]
-pub fn find_upgrade_line(
-    state: &WorldState,
-    net: &mut LandNetwork,
-    link_idx: usize,
-    tier_u: UpgradeTier,
-    weighted_tonnes: f64,
+/// A whole-link upgrade to `tier` for `w` weighted tonnes of traffic.
+struct LineUpgrade<'a> {
+    state: &'a WorldState,
+    tier: RoadSurface,
+    w: f64,
     river_threshold: f64,
-    force: bool,
-) -> Option<UpgradeLine> {
-    let tier = tier_surface(tier_u);
-    let link = &net.links[link_idx];
-    let (Some(&start), Some(&goal)) = (link.cells.first(), link.cells.last()) else { return None };
-    if start == goal {
-        return None;
-    }
-    let w = f64::max(0.0, weighted_tonnes);
-    if !(w > 0.0) && !force {
-        return None;
-    }
-    if link_is_at_least(net, link, tier) {
-        return None;
-    }
-    if ends_joined_by_road(state, net, link, tier) {
-        return None;
+}
+
+impl LineUpgrade<'_> {
+    /// The least a km of the line can cost: building and travelling at `tier`, or travelling
+    /// over road the network already has at `tier` or better.
+    fn cheapest_per_km(&self, net: &LandNetwork) -> f64 {
+        let (tier, w) = (self.tier, self.w);
+        let mut cheapest_per_km = build_cost_per_km(tier) + w * mode_cost_per_tonne_km(mode_of_surface(tier));
+        for &s in net.surface_of_edge.values() {
+            if surface_rank(s) >= surface_rank(tier) {
+                cheapest_per_km = f64::min(cheapest_per_km, w * mode_cost_per_tonne_km(mode_of_surface(s)));
+            }
+            if s == RoadSurface::PavedRoad {
+                break;
+            }
+        }
+        cheapest_per_km
     }
 
-    let mut cheapest_per_km = build_cost_per_km(tier) + w * mode_cost_per_tonne_km(mode_of_surface(tier));
-    for &s in net.surface_of_edge.values() {
-        if surface_rank(s) >= surface_rank(tier) {
-            cheapest_per_km = f64::min(cheapest_per_km, w * mode_cost_per_tonne_km(mode_of_surface(s)));
-        }
-        if s == RoadSurface::PavedRoad {
-            break;
-        }
-    }
-
-    let (current_length_km, current_per_tonne) = link_current_cost(state, net, link, river_threshold);
-    let status_quo = w
-        * f64::min(current_per_tonne, network_per_tonne(state, net, start, goal, river_threshold, current_per_tonne));
-    let sett_lookup = settlement_cells_for(state);
-    let is_settlement_cell = &sett_lookup.mask;
-    let link_id = link.id as u32;
-    let has_pinned = !net.pinned_edges.is_empty();
-    let tier_rank = surface_rank(tier);
-    let tier_mode_cost = mode_cost_per_tonne_km(mode_of_surface(tier));
-    let scratch = scratch_for(state);
-    let found = {
+    /// The cheapest line from `start` to `goal` to build or reuse at `tier`, drawn toward
+    /// settlement cells on the way, within the limits of `opts`.
+    fn search(&self, net: &LandNetwork, (start, goal): (usize, usize), is_settlement_cell: &[u8], opts: FindMeshPathOpts<'_>) -> Option<MeshPathResult> {
+        let (state, tier, w, river_threshold) = (self.state, self.tier, self.w, self.river_threshold);
+        let has_pinned = !net.pinned_edges.is_empty();
+        let tier_rank = surface_rank(tier);
+        let tier_mode_cost = mode_cost_per_tonne_km(mode_of_surface(tier));
         let surfaces = &net.surface_of_edge;
         let pinned = &net.pinned_edges;
         let mut edge_cost = |u: usize, v: usize, i: usize| -> f64 {
@@ -121,13 +103,97 @@ pub fn find_upgrade_line(
                 cost
             }
         };
+        find_mesh_path(state, start, goal, &net.road_graph, &mut edge_cost, opts)
+    }
+
+    /// What moving `link` onto the line `path` costs: the traffic's travel, the edges to build
+    /// and what each polity pays for them.
+    fn candidate(&self, net: &LandNetwork, link: &LandLink, path: &[usize], tier_u: UpgradeTier, status_quo: f64) -> UpgradeCandidate {
+        let (state, tier, w) = (self.state, self.tier, self.w);
+        let ends = end_polities(state, link);
+        let mut built_edges: Vec<[u32; 2]> = Vec::new();
+        let mut build_cost_by_polity: BTreeMap<u32, f64> = BTreeMap::new();
+        let mut surfaces: Vec<RoadSurface> = Vec::with_capacity(path.len());
+        let mut travel = 0.0;
+        for k in 0..path.len() - 1 {
+            let u = path[k];
+            let v = path[k + 1];
+            let e = on_line(state, net, tier, self.river_threshold, u, v, half_edge_index(state, u, v));
+            travel += w * e.per_tonne;
+            surfaces.push(e.surface);
+            if let Some(existing) = net.surface_of_edge.surface(&road_edge_key(u, v)) {
+                if surface_rank(existing) >= surface_rank(tier) {
+                    continue;
+                }
+            }
+            built_edges.push([u as u32, v as u32]);
+            charge_build_cost(&mut build_cost_by_polity, state.cells.polity_id[v] as u32, ends, e.build);
+        }
+        travel += w * surface_changes_per_tonne(&surfaces);
+
+        // `[...new Set(ends.filter((p) => p !== 0))].sort((x, y) => x - y)`.
+        let mut end_polity_ids: Vec<u32> = Vec::with_capacity(2);
+        for p in ends {
+            if p != 0 && !end_polity_ids.contains(&p) {
+                end_polity_ids.push(p);
+            }
+        }
+        end_polity_ids.sort_unstable();
+
+        UpgradeCandidate {
+            link_id: link.id as u32,
+            tier: tier_u,
+            status_quo_cost: status_quo,
+            new_travel_cost: travel,
+            build_cost_by_polity,
+            built_edges: Some(built_edges),
+            end_polity_ids: Some(end_polity_ids),
+        }
+    }
+}
+
+/// §6.6 step 2, whole link (see the TS). Returns `None` when the link is already at `tier`
+/// throughout or no line pays (unless `force`).
+#[allow(clippy::too_many_arguments)]
+pub fn find_upgrade_line(
+    state: &WorldState,
+    net: &mut LandNetwork,
+    link_idx: usize,
+    tier_u: UpgradeTier,
+    weighted_tonnes: f64,
+    river_threshold: f64,
+    force: bool,
+) -> Option<UpgradeLine> {
+    let tier = tier_surface(tier_u);
+    let link = &net.links[link_idx];
+    let (Some(&start), Some(&goal)) = (link.cells.first(), link.cells.last()) else { return None };
+    if start == goal {
+        return None;
+    }
+    let w = f64::max(0.0, weighted_tonnes);
+    if !(w > 0.0) && !force {
+        return None;
+    }
+    if link_is_at_least(net, link, tier) {
+        return None;
+    }
+    if ends_joined_by_road(state, net, link, tier) {
+        return None;
+    }
+
+    let upgrade = LineUpgrade { state, tier, w, river_threshold };
+    let cheapest_per_km = upgrade.cheapest_per_km(net);
+    let (current_length_km, current_per_tonne) = link_current_cost(state, net, link, river_threshold);
+    let status_quo = w
+        * f64::min(current_per_tonne, network_per_tonne(state, net, start, goal, river_threshold, current_per_tonne));
+    let sett_lookup = settlement_cells_for(state);
+    let scratch = scratch_for(state);
+    let found = {
         let mut scratch = scratch.borrow_mut();
-        find_mesh_path(
-            state,
-            start,
-            goal,
-            &mut net.road_graph,
-            &mut edge_cost,
+        upgrade.search(
+            net,
+            (start, goal),
+            &sett_lookup.mask,
             FindMeshPathOpts {
                 min_cost_per_meter: (cheapest_per_km * REUSE_TRAVEL_SHARE * SETTLEMENT_PULL_SHARE) / 1000.0,
                 max_raw_meters: Some(UPGRADE_SEARCH_BOUND_RATIO * current_length_km * 1000.0),
@@ -146,154 +212,8 @@ pub fn find_upgrade_line(
         &|_net, _p, _a, _b| Some(tier),
     );
 
-    let link = &net.links[link_idx];
-    let ends = end_polities(state, link);
-    let mut built_edges: Vec<[u32; 2]> = Vec::new();
-    let mut build_cost_by_polity: BTreeMap<u32, f64> = BTreeMap::new();
-    let mut surfaces: Vec<RoadSurface> = Vec::with_capacity(path.len());
-    let mut travel = 0.0;
-    for k in 0..path.len() - 1 {
-        let u = path[k];
-        let v = path[k + 1];
-        let e = on_line(state, net, tier, river_threshold, u, v, half_edge_index(state, u, v));
-        travel += w * e.per_tonne;
-        surfaces.push(e.surface);
-        if let Some(existing) = net.surface_of_edge.surface(&road_edge_key(u, v)) {
-            if surface_rank(existing) >= surface_rank(tier) {
-                continue;
-            }
-        }
-        built_edges.push([u as u32, v as u32]);
-        charge_build_cost(&mut build_cost_by_polity, state.cells.polity_id[v] as u32, ends, e.build);
-    }
-    travel += w * surface_changes_per_tonne(&surfaces);
-
-    // `[...new Set(ends.filter((p) => p !== 0))].sort((x, y) => x - y)`.
-    let mut end_polity_ids: Vec<u32> = Vec::with_capacity(2);
-    for p in ends {
-        if p != 0 && !end_polity_ids.contains(&p) {
-            end_polity_ids.push(p);
-        }
-    }
-    end_polity_ids.sort_unstable();
-
-    Some(UpgradeLine {
-        cells: path,
-        candidate: UpgradeCandidate {
-            link_id,
-            tier: tier_u,
-            status_quo_cost: status_quo,
-            new_travel_cost: travel,
-            build_cost_by_polity,
-            built_edges: Some(built_edges),
-            end_polity_ids: Some(end_polity_ids),
-        },
-    })
-}
-
-/// The edge keys along a link's cells.
-pub fn edge_keys_of(cells: &[usize]) -> Vec<RoadEdgeKey> {
-    let mut keys = Vec::with_capacity(cells.len().saturating_sub(1));
-    for k in 0..cells.len().saturating_sub(1) {
-        keys.push(road_edge_key(cells[k], cells[k + 1]));
-    }
-    keys
-}
-
-/// The links that use each edge (by link id), kept up by the callers that move links. `link_by_id`
-/// maps a link id to its index in `net.links`.
-pub struct EdgeUsers {
-    pub users_of: FxHashMap<RoadEdgeKey, FxHashSet<u32>>,
-    pub link_by_id: FxHashMap<u32, usize>,
-}
-
-pub fn build_edge_users(net: &LandNetwork) -> EdgeUsers {
-    let mut users_of: FxHashMap<RoadEdgeKey, FxHashSet<u32>> = FxHashMap::default();
-    for l in &net.links {
-        for key in edge_keys_of(&l.cells) {
-            users_of.entry(key).or_default().insert(l.id as u32);
-        }
-    }
-    let mut link_by_id = FxHashMap::default();
-    for (i, l) in net.links.iter().enumerate() {
-        link_by_id.insert(l.id as u32, i);
-    }
-    EdgeUsers { users_of, link_by_id }
-}
-
-/// Gives link `link_idx` new cells, keeping `users` in step.
-pub fn move_link(users: &mut EdgeUsers, net: &mut LandNetwork, link_idx: usize, cells: Vec<usize>) {
-    let link = &mut net.links[link_idx];
-    for key in edge_keys_of(&link.cells) {
-        if let Some(set) = users.users_of.get_mut(&key) {
-            set.remove(&(link.id as u32));
-            if set.is_empty() {
-                users.users_of.remove(&key);
-            }
-        }
-    }
-    link.cells = cells;
-    for key in edge_keys_of(&link.cells) {
-        users.users_of.entry(key).or_default().insert(link.id as u32);
-    }
-}
-
-const RANKED: [RoadSurface; 3] = [RoadSurface::Trail, RoadSurface::UnpavedRoad, RoadSurface::PavedRoad];
-
-/// Road keeps its surface only while a link that needs it uses it (see the TS).
-pub fn settle_surfaces(net: &mut LandNetwork, keys: &[RoadEdgeKey], users: Option<&EdgeUsers>) {
-    let mut wanted: BTreeMap<RoadEdgeKey, u8> = BTreeMap::new();
-    for &key in keys {
-        if !net.pinned_edges.contains(&key) {
-            wanted.insert(key, 0);
-        }
-    }
-    if wanted.is_empty() {
-        return;
-    }
-    let touching: Vec<usize> = match users {
-        Some(users) => {
-            let mut ids: Vec<u32> = Vec::new();
-            let mut seen: FxHashSet<u32> = FxHashSet::default();
-            for key in wanted.keys() {
-                if let Some(set) = users.users_of.get(key) {
-                    for &id in set {
-                        if seen.insert(id) {
-                            ids.push(id);
-                        }
-                    }
-                }
-            }
-            ids.iter().map(|id| users.link_by_id[id]).collect()
-        }
-        None => (0..net.links.len()).collect(),
-    };
-    for li in touching {
-        let link_keys = edge_keys_of(&net.links[li].cells);
-        let mut lowest = 2u8;
-        let mut touches = false;
-        for key in &link_keys {
-            lowest = lowest.min(surface_rank(net.surface_of_edge.surface(key).unwrap_or(RoadSurface::Trail)));
-            if wanted.contains_key(key) {
-                touches = true;
-            }
-        }
-        if !touches {
-            continue;
-        }
-        for key in &link_keys {
-            if let Some(w) = wanted.get_mut(key) {
-                if lowest > *w {
-                    *w = lowest;
-                }
-            }
-        }
-    }
-    for (&key, &rank) in &wanted {
-        if surface_rank(net.surface_of_edge.surface(&key).unwrap_or(RoadSurface::Trail)) > rank {
-            net.surface_of_edge.set(key, RANKED[rank as usize]);
-        }
-    }
+    let candidate = upgrade.candidate(net, &net.links[link_idx], &path, tier_u, status_quo);
+    Some(UpgradeLine { cells: path, candidate })
 }
 
 /// §6.6 steps 3–4: add the line, raise every edge of it below `tier` to `tier`, and move the link
