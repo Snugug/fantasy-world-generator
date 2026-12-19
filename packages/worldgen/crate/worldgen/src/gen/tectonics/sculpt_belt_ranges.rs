@@ -2,6 +2,7 @@
 
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::{LandmassTemplate as T, TectonicCrustKind};
+use crate::core::MeshGraph;
 use rustc_hash::FxHashSet;
 
 pub struct TectonicTopologySculptBeltRanges {
@@ -21,7 +22,82 @@ fn hypot_or_1(a: f64, b: f64) -> f64 {
     }
 }
 
+/// The connected clusters of `belt_mask` cells that have at least 6 cells, in cell order.
+fn belt_clusters(mesh: &MeshGraph, belt_mask: &[u8]) -> Vec<Vec<usize>> {
+    let n = mesh.cell_count as usize;
+    let mut visited = vec![0u8; n];
+    let mut clusters: Vec<Vec<usize>> = Vec::new();
+    for c in 0..n {
+        if belt_mask[c] == 0 || visited[c] == 1 {
+            continue;
+        }
+        visited[c] = 1;
+        let mut q = vec![c];
+        let mut qi = 0;
+        while qi < q.len() {
+            let u = q[qi];
+            let s = mesh.cell_neighbor_offsets[u] as usize;
+            let e = mesh.cell_neighbor_offsets[u + 1] as usize;
+            for i in s..e {
+                let nb = mesh.cell_neighbor_ids[i] as usize;
+                if belt_mask[nb] == 1 && visited[nb] == 0 {
+                    visited[nb] = 1;
+                    q.push(nb);
+                }
+            }
+            qi += 1;
+        }
+        if q.len() >= 6 {
+            clusters.push(q);
+        }
+    }
+    clusters
+}
+
 impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
+    /// The two cells of `comp` farthest apart (found by a double sweep from its first cell) and
+    /// the distance between them.
+    fn cluster_span(&self, comp: &[usize]) -> (usize, usize, f64) {
+        let cx = |c: usize| self.cell_x[c] as f64;
+        let cy = |c: usize| self.cell_y[c] as f64;
+        let p0 = comp[0];
+        let mut end_a = p0;
+        let mut max_d = -1.0;
+        for &c in comp {
+            let d = crate::math::len2(cx(c) - cx(p0), cy(c) - cy(p0));
+            if d > max_d {
+                max_d = d;
+                end_a = c;
+            }
+        }
+        let mut end_b = end_a;
+        max_d = -1.0;
+        for &c in comp {
+            let d = crate::math::len2(cx(c) - cx(end_a), cy(c) - cy(end_a));
+            if d > max_d {
+                max_d = d;
+                end_b = c;
+            }
+        }
+        (end_a, end_b, max_d)
+    }
+
+    /// Walks a spine from `a` to `b` through a waypoint: the cell of `cands` nearest their
+    /// midpoint pushed sideways by a random bend of up to `max_bend` of their separation.
+    fn bent_spine(&mut self, a: usize, b: usize, max_bend: f64, cands: &[usize], mask: Option<&[u8]>) -> Vec<usize> {
+        let mid_x = 0.5 * (self.cell_x[a] as f64 + self.cell_x[b] as f64);
+        let mid_y = 0.5 * (self.cell_y[a] as f64 + self.cell_y[b] as f64);
+        let dx = self.cell_x[b] as f64 - self.cell_x[a] as f64;
+        let dy = self.cell_y[b] as f64 - self.cell_y[a] as f64;
+        let bend = self.rng.range(-max_bend, max_bend);
+        let wp_cell = self.find_nearest_cell(mid_x - dy * bend, mid_y + dx * bend, Some(cands));
+        let mut used = FxHashSet::default();
+        let mut spine = self.walk_spine(a, wp_cell, &mut used, true, mask);
+        let s2 = self.walk_spine(wp_cell, b, &mut used, true, mask);
+        spine.extend_from_slice(&s2[1..]);
+        spine
+    }
+
     /// `sculptBeltRanges(beltMask, peakRange, maxRanges, minSpan, volcSettingCode, saltOffset)`.
     #[allow(clippy::too_many_arguments)]
     fn sculpt_belt_ranges(
@@ -35,35 +111,8 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
         volc_score: &mut [f32],
         volc_setting: &mut [u8],
     ) -> u32 {
-        let n = self.n;
-        let mesh = self.mesh;
         let orog = self.regime.orogeny_scale;
-        let mut visited = vec![0u8; n];
-        let mut clusters: Vec<Vec<usize>> = Vec::new();
-        for c in 0..n {
-            if belt_mask[c] == 0 || visited[c] == 1 {
-                continue;
-            }
-            visited[c] = 1;
-            let mut q = vec![c];
-            let mut qi = 0;
-            while qi < q.len() {
-                let u = q[qi];
-                let s = mesh.cell_neighbor_offsets[u] as usize;
-                let e = mesh.cell_neighbor_offsets[u + 1] as usize;
-                for i in s..e {
-                    let nb = mesh.cell_neighbor_ids[i] as usize;
-                    if belt_mask[nb] == 1 && visited[nb] == 0 {
-                        visited[nb] = 1;
-                        q.push(nb);
-                    }
-                }
-                qi += 1;
-            }
-            if q.len() >= 6 {
-                clusters.push(q);
-            }
-        }
+        let mut clusters = belt_clusters(self.mesh, belt_mask);
 
         clusters.sort_by_key(|a| std::cmp::Reverse(a.len()));
         let mut built = 0u32;
@@ -78,42 +127,11 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             if is_cont && used_plates_for_call.contains(&dom_plate) {
                 continue;
             }
-            let cx = |c: usize| self.cell_x[c] as f64;
-            let cy = |c: usize| self.cell_y[c] as f64;
-            let p0 = comp[0];
-            let mut end_a = p0;
-            let mut max_d = -1.0;
-            for &c in comp {
-                let d = crate::math::len2(cx(c) - cx(p0), cy(c) - cy(p0));
-                if d > max_d {
-                    max_d = d;
-                    end_a = c;
-                }
-            }
-            let mut end_b = end_a;
-            max_d = -1.0;
-            for &c in comp {
-                let d = crate::math::len2(cx(c) - cx(end_a), cy(c) - cy(end_a));
-                if d > max_d {
-                    max_d = d;
-                    end_b = c;
-                }
-            }
+            let (end_a, end_b, max_d) = self.cluster_span(comp);
             if max_d < min_span {
                 continue;
             }
-
-            let mid_x = 0.5 * (cx(end_a) + cx(end_b));
-            let mid_y = 0.5 * (cy(end_a) + cy(end_b));
-            let dx = cx(end_b) - cx(end_a);
-            let dy = cy(end_b) - cy(end_a);
-            let bend = self.rng.range(-0.14, 0.14);
-            let wp_cell = self.find_nearest_cell(mid_x - dy * bend, mid_y + dx * bend, Some(comp));
-
-            let mut used = FxHashSet::default();
-            let mut spine = self.walk_spine(end_a, wp_cell, &mut used, true, Some(belt_mask));
-            let s2 = self.walk_spine(wp_cell, end_b, &mut used, true, Some(belt_mask));
-            spine.extend_from_slice(&s2[1..]);
+            let spine = self.bent_spine(end_a, end_b, 0.14, comp, Some(belt_mask));
             if spine.len() >= 4 {
                 let peak = self.rng.range(peak_range[0], peak_range[1]) * orog;
                 self.sculpt_tectonic_ridge(
@@ -133,16 +151,11 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
     }
 }
 
-/// Part of `generateTectonicTopology`: `volcanoCandidateScore`, `volcanoCandidateSetting`, `orog`, `sculptBeltRanges`, ... .
-pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) -> TectonicTopologySculptBeltRanges {
+/// 1) Leading-edge inland subduction cordilleras: the belt of land cells they may rise on.
+fn subduction_belt_mask(ctx: &TectonicTopologyFindNearestCell<'_, '_>) -> Vec<u8> {
     let n = ctx.n;
     let tpl = ctx.tpl;
     let is_cont = tpl == T::Continents || tpl == T::Continent;
-    // --- 4B. Sculpt sharp branching FMG Mountain Ranges guided by REAL tectonic boundaries! ---
-    let mut volcano_candidate_score = vec![0f32; n];
-    let mut volcano_candidate_setting = vec![0u8; n];
-    let orog = ctx.regime.orogeny_scale;
-    // 1) Leading-edge inland subduction cordilleras
     let mut sub_belt_mask = vec![0u8; n];
     for c in 0..n {
         let d = ctx.fields.sub_cont_field.dist[c] as f64;
@@ -169,35 +182,25 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
     if tpl == T::OldWorld {
         sub_belt_mask.fill(0);
     }
-    let sub_ranges_built = ctx.sculpt_belt_ranges(
-        &sub_belt_mask,
-        if tpl == T::Pangea { [40.0, 54.0] } else { [46.0, 62.0] },
-        if tpl == T::Pangea { 1 } else { 4 },
-        0.09,
-        1,
-        10.0,
-        &mut volcano_candidate_score,
-        &mut volcano_candidate_setting,
-    );
-    // 2) Continent-continent collision sutures (Himalayan/Alpine spines)
+    sub_belt_mask
+}
+
+/// 2) Continent-continent collision sutures (Himalayan/Alpine spines): the land cells along them.
+fn collision_belt_mask(ctx: &TectonicTopologyFindNearestCell<'_, '_>) -> Vec<u8> {
+    let n = ctx.n;
     let mut coll_belt_mask = vec![0u8; n];
     for c in 0..n {
         if ctx.args.gen.h[c] as f64 >= 20.0 && ctx.fields.collision_field.dist[c] as f64 <= 0.085 {
             coll_belt_mask[c] = 1;
         }
     }
-    let coll_ranges_built = ctx.sculpt_belt_ranges(
-        &coll_belt_mask,
-        if tpl == T::Pangea { [52.0, 68.0] } else { [50.0, 66.0] },
-        3,
-        0.08,
-        0,
-        30.0,
-        &mut volcano_candidate_score,
-        &mut volcano_candidate_setting,
-    );
-    // 3) Ancient craton interior ranges
-    let target_interior_ranges = if tpl == T::OldWorld && sub_ranges_built + coll_ranges_built >= 1 {
+    coll_belt_mask
+}
+
+/// How many ancient craton interior ranges to build, given the `belt_ranges` already built
+/// along subduction and collision belts (`coll_ranges_built` of them on collisions).
+fn interior_range_target(tpl: T, belt_ranges: u32, coll_ranges_built: u32) -> u32 {
+    if tpl == T::OldWorld && belt_ranges >= 1 {
         0
     } else if tpl == T::Pangea {
         if coll_ranges_built >= 2 {
@@ -205,14 +208,42 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
         } else {
             1
         }
-    } else if sub_ranges_built + coll_ranges_built < 2 {
+    } else if belt_ranges < 2 {
         3
     } else {
         1
-    };
+    }
+}
+
+/// The farthest-apart of 30 random pairs of `land_cells` whose separation suits a range, if any.
+fn sample_range_ends(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, land_cells: &[usize]) -> Option<(usize, usize)> {
+    let mut best_a: i64 = -1;
+    let mut best_b: i64 = -1;
+    let mut best_d = 0.0;
+    for _ in 0..30 {
+        let a = land_cells[ctx.rng.int(0.0, (land_cells.len() - 1) as f64) as usize];
+        let b = land_cells[ctx.rng.int(0.0, (land_cells.len() - 1) as f64) as usize];
+        let d = crate::math::len2(ctx.cell_x[b] as f64 - ctx.cell_x[a] as f64, ctx.cell_y[b] as f64 - ctx.cell_y[a] as f64);
+        if d >= 0.12 && d <= 0.44 && d > best_d {
+            best_a = a as i64;
+            best_b = b as i64;
+            best_d = d;
+        }
+    }
+    if best_a >= 0 && best_b >= 0 {
+        Some((best_a as usize, best_b as usize))
+    } else {
+        None
+    }
+}
+
+/// 3) Ancient craton interior ranges: up to `target` of them, one per continental plate, tall
+/// when fewer than two `belt_ranges` were built.
+fn sculpt_interior_ranges(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, target: u32, belt_ranges: u32, volc_score: &mut [f32], volc_setting: &mut [u8]) {
+    let orog = ctx.regime.orogeny_scale;
     let mut interior_built = 0;
     for pi in 0..ctx.plates.len() {
-        if interior_built >= target_interior_ranges {
+        if interior_built >= target {
             break;
         }
         if ctx.plates[pi].crust_kind != TectonicCrustKind::Continental {
@@ -223,32 +254,9 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
         if land_cells.len() < 20 {
             continue;
         }
-        let mut best_a: i64 = -1;
-        let mut best_b: i64 = -1;
-        let mut best_d = 0.0;
-        for _ in 0..30 {
-            let a = land_cells[ctx.rng.int(0.0, (land_cells.len() - 1) as f64) as usize];
-            let b = land_cells[ctx.rng.int(0.0, (land_cells.len() - 1) as f64) as usize];
-            let d = crate::math::len2(ctx.cell_x[b] as f64 - ctx.cell_x[a] as f64, ctx.cell_y[b] as f64 - ctx.cell_y[a] as f64);
-            if d >= 0.12 && d <= 0.44 && d > best_d {
-                best_a = a as i64;
-                best_b = b as i64;
-                best_d = d;
-            }
-        }
-        if best_a >= 0 && best_b >= 0 {
-            let (ba, bb) = (best_a as usize, best_b as usize);
-            let mid_x = 0.5 * (ctx.cell_x[ba] as f64 + ctx.cell_x[bb] as f64);
-            let mid_y = 0.5 * (ctx.cell_y[ba] as f64 + ctx.cell_y[bb] as f64);
-            let dx = ctx.cell_x[bb] as f64 - ctx.cell_x[ba] as f64;
-            let dy = ctx.cell_y[bb] as f64 - ctx.cell_y[ba] as f64;
-            let bend = ctx.rng.range(-0.26, 0.26);
-            let wp_cell = ctx.find_nearest_cell(mid_x - dy * bend, mid_y + dx * bend, Some(&land_cells));
-            let mut used = FxHashSet::default();
-            let mut spine = ctx.walk_spine(ba, wp_cell, &mut used, true, None);
-            let s2 = ctx.walk_spine(wp_cell, bb, &mut used, true, None);
-            spine.extend_from_slice(&s2[1..]);
-            let peak_rng: [f64; 2] = if sub_ranges_built + coll_ranges_built < 2 { [46.0, 62.0] } else { [26.0, 38.0] };
+        if let Some((ba, bb)) = sample_range_ends(ctx, &land_cells) {
+            let spine = ctx.bent_spine(ba, bb, 0.26, &land_cells, None);
+            let peak_rng: [f64; 2] = if belt_ranges < 2 { [46.0, 62.0] } else { [26.0, 38.0] };
             let peak = ctx.rng.range(peak_rng[0], peak_rng[1]) * orog;
             ctx.sculpt_tectonic_ridge(
                 &spine,
@@ -256,12 +264,46 @@ pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNeares
                 60.0 + interior_built as f64,
                 true,
                 0,
-                &mut volcano_candidate_score,
-                &mut volcano_candidate_setting,
+                volc_score,
+                volc_setting,
             );
             interior_built += 1;
         }
     }
+}
+
+/// Part of `generateTectonicTopology`: `volcanoCandidateScore`, `volcanoCandidateSetting`, `orog`, `sculptBeltRanges`, ... .
+pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) -> TectonicTopologySculptBeltRanges {
+    let n = ctx.n;
+    let tpl = ctx.tpl;
+    // --- 4B. Sculpt sharp branching FMG Mountain Ranges guided by REAL tectonic boundaries! ---
+    let mut volcano_candidate_score = vec![0f32; n];
+    let mut volcano_candidate_setting = vec![0u8; n];
+    let sub_belt_mask = subduction_belt_mask(ctx);
+    let sub_ranges_built = ctx.sculpt_belt_ranges(
+        &sub_belt_mask,
+        if tpl == T::Pangea { [40.0, 54.0] } else { [46.0, 62.0] },
+        if tpl == T::Pangea { 1 } else { 4 },
+        0.09,
+        1,
+        10.0,
+        &mut volcano_candidate_score,
+        &mut volcano_candidate_setting,
+    );
+    let coll_belt_mask = collision_belt_mask(ctx);
+    let coll_ranges_built = ctx.sculpt_belt_ranges(
+        &coll_belt_mask,
+        if tpl == T::Pangea { [52.0, 68.0] } else { [50.0, 66.0] },
+        3,
+        0.08,
+        0,
+        30.0,
+        &mut volcano_candidate_score,
+        &mut volcano_candidate_setting,
+    );
+    let belt_ranges = sub_ranges_built + coll_ranges_built;
+    let target_interior_ranges = interior_range_target(tpl, belt_ranges, coll_ranges_built);
+    sculpt_interior_ranges(ctx, target_interior_ranges, belt_ranges, &mut volcano_candidate_score, &mut volcano_candidate_setting);
     // --- 4C. Tectonic ocean bathymetry, volcanic island arcs, rifts, hotspots & seismic hazard ---
     TectonicTopologySculptBeltRanges { arc_scale: ctx.regime.island_arc_scale, volcano_candidate_score, volcano_candidate_setting }
 }

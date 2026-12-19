@@ -4,7 +4,7 @@ use super::add_plate::regime_plates_add_plate;
 use super::build_regime_plates_args::BuildRegimePlatesArgs;
 use super::build_warp_grid::{Hotspot, InternalPlate, RiftAxis};
 use super::hs_count::regime_plates_hs_count;
-use super::step3::regime_plates_step3;
+use super::seed_hotspots::regime_plates_seed_hotspots;
 use crate::core::{LandmassTemplate, Prng};
 use rustc_hash::FxHashSet;
 
@@ -21,7 +21,7 @@ pub fn build_regime_plates(template: LandmassTemplate, r: f64, rng: &mut Prng) -
     let mut args = BuildRegimePlatesArgs { template, r, rng };
     let mut ap = regime_plates_add_plate(&mut args);
     let hs_count = regime_plates_hs_count(&mut args, &mut ap);
-    regime_plates_step3(&mut args, &mut ap, hs_count);
+    regime_plates_seed_hotspots(&mut args, &mut ap, hs_count);
     RegimePlates {
         plates: ap.plates,
         hotspots: ap.hotspots,
