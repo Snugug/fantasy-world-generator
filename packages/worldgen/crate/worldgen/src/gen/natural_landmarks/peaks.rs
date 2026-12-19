@@ -6,7 +6,6 @@ use super::sacred::{SacredCandidate, SacredKind, SacredTarget};
 use super::types::{NaturalLandmark, NaturalLandmarkKind};
 use super::{neighbors, LandmarkBuild};
 use crate::core::{haversine_meters, VolcanoActivity};
-use crate::js_round;
 
 /// Unoccupied dry cells of at least 1200 m that no neighbour overtops, at least 35 km from any volcano.
 fn peak_candidates(ctx: &LandmarkContext) -> Vec<u32> {
@@ -62,7 +61,7 @@ pub(super) fn collect_peaks(ctx: &mut LandmarkContext, build: &mut LandmarkBuild
         let word = ctx.pick_word(c, lon, lat);
         let forms = LandmarkContext::named(&word, &["Mount _", "_ Peak", "_ Crag", "_ Spire", "_ Horn", "_ Tor"]);
         let candidates = ctx.prioritize(forms, &[0.52, 0.2, 0.1, 0.08, 0.05, 0.05]);
-        let elev = js_round(cells.elevation_meters[c] as f64);
+        let elev = (cells.elevation_meters[c] as f64).round();
         let mut lm = NaturalLandmark::new(format!("peak:{c}"), NaturalLandmarkKind::Peak, c as u32, lon, lat);
         lm.name = ctx.unique_name(candidates);
         lm.elevation_meters = Some(elev);
@@ -72,7 +71,7 @@ pub(super) fn collect_peaks(ctx: &mut LandmarkContext, build: &mut LandmarkBuild
         lm.prominence = elev;
         let target = SacredTarget::Landmark(build.landmarks.len());
         let ring = cell_and_neighbors(ctx, c);
-        let area = js_round(ctx.avg_cell_area_km2);
+        let area = ctx.avg_cell_area_km2.round();
         build.candidates.push(SacredCandidate::new(SacredKind::Peak, lon, lat, c as u32, ring, elev, area, target));
         build.landmarks.push(lm);
     }
@@ -84,7 +83,7 @@ pub(super) fn collect_volcano_candidates(ctx: &LandmarkContext, build: &mut Land
     for v in &ctx.state.volcanoes {
         let c = v.cell_id as usize;
         let ring = if c < n { cell_and_neighbors(ctx, c) } else { vec![v.cell_id] };
-        let area = js_round(ctx.avg_cell_area_km2);
+        let area = ctx.avg_cell_area_km2.round();
         let target = SacredTarget::Volcano(v.id);
         let mut cand = SacredCandidate::new(SacredKind::Volcano, v.lon, v.lat, v.cell_id, ring, v.elevation_meters, area, target);
         cand.active_volcano = v.activity == VolcanoActivity::Active;

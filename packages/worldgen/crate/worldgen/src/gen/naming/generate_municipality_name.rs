@@ -1,6 +1,5 @@
-//! `generateMunicipalityName` of packages/generator/src/naming/generate-province-name.ts.
+//! Municipality name generator for polities and subdivisions.
 
-use super::build_markov_model::js_trim;
 use super::generate_polity_name::{to_roman, NameSet};
 use super::generate_province_name::SubdivisionName;
 use super::run_markov_walk::capitalize_word;
@@ -53,7 +52,7 @@ pub fn generate_municipality_name(
         rng.pick(municipality_forms(regime)).to_string()
     };
 
-    let base_name = if !js_trim(seat_name).is_empty() { capitalize_word(js_trim(seat_name)) } else { "Township".to_string() };
+    let base_name = if !seat_name.trim().is_empty() { capitalize_word(seat_name.trim()) } else { "Township".to_string() };
     let mut used_names = options.used_names;
     let mut name = base_name.clone();
     if let Some(u) = used_names.as_deref() {

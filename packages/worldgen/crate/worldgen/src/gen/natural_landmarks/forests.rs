@@ -10,7 +10,6 @@ use super::sacred::{SacredCandidate, SacredKind, SacredTarget};
 use super::types::{NaturalLandmark, NaturalLandmarkKind};
 use super::LandmarkBuild;
 use crate::core::{Biome, BIOMES};
-use crate::js_round;
 
 /// A forest landmark still waiting for its name (which depends on whether it was made sacred).
 pub(crate) struct PendingForest {
@@ -105,13 +104,13 @@ pub(super) fn add_forest(ctx: &mut LandmarkContext, build: &mut LandmarkBuild, b
     assign_ownership(&mut lm, &state.cells, &tract);
     let outlines = cells_boundary_rings(&state.mesh, &tract, &state.meta.bounds);
     let measured = if outlines.is_empty() { 0.0 } else { rings_area_km2(&outlines, ctx.planet_r) };
-    let area_km2 = if measured > 0.0 { f64::max(1.0, js_round(measured)) } else { js_round(tract.len() as f64 * ctx.avg_cell_area_km2) };
+    let area_km2 = if measured > 0.0 { f64::max(1.0, measured.round()) } else { (tract.len() as f64 * ctx.avg_cell_area_km2).round() };
     lm.bounds = rings_bounds(&outlines);
     lm.outlines = outlines;
     lm.area_km2 = Some(area_km2);
     lm.prominence = (tract.len() * 40) as f64;
     let target = SacredTarget::Forest(build.forests.len());
-    let elev = js_round(mean_elev);
+    let elev = mean_elev.round();
     build.candidates.push(SacredCandidate::new(SacredKind::Forest, lon, lat, centre, tract, elev, area_km2, target));
     build.forests.push(PendingForest { landmark: lm, word, biome, mean_elev });
 }

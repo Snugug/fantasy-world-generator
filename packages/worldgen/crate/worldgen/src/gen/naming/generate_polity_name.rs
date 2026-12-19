@@ -1,6 +1,6 @@
 //! Generate polity name (`PolityNameOptions`, `ReligionNamingContext`, `generate_markov_word`, `generate_burg_name`) for naming.
 
-use super::build_markov_model::{build_markov_model, default_regime_titles, is_vowel_char, js_trim};
+use super::build_markov_model::{build_markov_model, default_regime_titles, is_vowel_char};
 use super::run_markov_walk::{capitalize_word, is_valid_generated_word, run_markov_walk, synthesize_fallback_word, CharSet};
 use super::state_suffix_rules::{pick_weighted_rule, regime_suffix_rules, SuffixRules};
 use crate::core::{Biome, Namebase, PolityRegime, Prng, StateSuffixRule};
@@ -95,8 +95,8 @@ pub fn strip_trailing_vowels(s: &str) -> String {
 
 /// `applyStateSuffix`.
 pub fn apply_state_suffix(stem: &str, raw_suffix: &str) -> String {
-    let suffix = js_trim(raw_suffix.trim_start_matches('-')).to_lowercase();
-    let base_stem = js_trim(stem);
+    let suffix = raw_suffix.trim_start_matches('-').trim().to_lowercase();
+    let base_stem = stem.trim();
     if base_stem.is_empty() {
         return capitalize_word(if suffix.is_empty() { "ia" } else { &suffix });
     }
@@ -231,8 +231,8 @@ pub fn generate_polity_name(
     options: PolityNameOptions<'_>,
 ) -> (String, String) {
     let mut used_names = options.used_names;
-    let cap = if !js_trim(capital_name).is_empty() {
-        capitalize_word(js_trim(capital_name))
+    let cap = if !capital_name.trim().is_empty() {
+        capitalize_word(capital_name.trim())
     } else {
         generate_markov_word(base, rng, None)
     };

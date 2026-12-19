@@ -8,8 +8,6 @@ use super::sacred::{SacredCandidate, SacredKind, SacredTarget};
 use super::types::{NaturalLandmark, NaturalLandmarkKind};
 use super::{is_dry_land, neighbors, LandmarkBuild};
 use crate::core::{Waterbody, WaterbodyKind};
-use crate::gen::naming::build_markov_model::js_trim;
-use crate::js_round;
 use crate::summaries::by_id::ById;
 
 /// The cells of each lake, by waterbody id, in cell order.
@@ -80,7 +78,7 @@ fn lake_outlines(ctx: &LandmarkContext, w: &Waterbody, cids: &[u32]) -> Vec<Vec<
 
 /// The lake's kept name, or a fresh one in the language of the culture at `culture_cell`.
 fn lake_name(ctx: &mut LandmarkContext, w: &Waterbody, culture_cell: u32, lon: f64, lat: f64, area_km2: f64) -> String {
-    let kept = w.name.as_deref().map(js_trim).unwrap_or("");
+    let kept = w.name.as_deref().map(str::trim).unwrap_or("");
     if !kept.is_empty() {
         return kept.to_string();
     }
@@ -110,9 +108,9 @@ fn add_lake(ctx: &mut LandmarkContext, build: &mut LandmarkBuild, w: &Waterbody,
     let outlines = lake_outlines(ctx, w, cids);
     let measured = if outlines.is_empty() { 0.0 } else { rings_area_km2(&outlines, ctx.planet_r) };
     let area_km2 = if measured > 0.0 {
-        f64::max(1.0, js_round(measured))
+        f64::max(1.0, measured.round())
     } else {
-        js_round(cids.len().max(1) as f64 * ctx.avg_cell_area_km2)
+        (cids.len().max(1) as f64 * ctx.avg_cell_area_km2).round()
     };
     let name = lake_name(ctx, w, culture_cell, lon, lat, area_km2);
     build.lake_names.push((w.id, name.clone()));

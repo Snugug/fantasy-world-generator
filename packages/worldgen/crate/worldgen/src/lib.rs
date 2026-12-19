@@ -22,12 +22,6 @@ pub(crate) fn round_to(x: f64, digits: u32) -> f64 {
     (x * m).round() / m
 }
 
-/// `Math.round(x)`: halves round toward +infinity (`-2.5` -> `-2`), unlike `f64::round`.
-pub(crate) fn js_round(x: f64) -> f64 {
-    let up = x.ceil();
-    if up - 0.5 > x { up - 1.0 } else { up }
-}
-
 /// Active Rayon worker thread count.
 pub fn parallel_thread_count() -> usize {
     rayon::current_num_threads()

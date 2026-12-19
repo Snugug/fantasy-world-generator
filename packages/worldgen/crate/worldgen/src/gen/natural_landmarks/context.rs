@@ -4,7 +4,6 @@
 use super::neighbors;
 use crate::core::{create_prng, derive_seed, haversine_meters, Culture, Prng, Settlement, WorldState};
 use crate::gen::naming::{generate_markov_word, NameSet};
-use crate::js_round;
 use crate::summaries::by_id::ById;
 use rustc_hash::FxHashSet;
 
@@ -63,7 +62,7 @@ impl<'a> LandmarkContext<'a> {
         let height_km = f64::max(10.0, haversine_meters(mid_lon, b.min_lat, mid_lon, b.max_lat, planet_r) / 1000.0);
         let cell_count = f64::max(1.0, state.mesh.cell_count as f64);
         let avg = f64::max(10.0, (width_km * height_km) / cell_count);
-        let cells_for = |km2: f64, min: f64| f64::max(min, js_round(km2 / avg)) as usize;
+        let cells_for = |km2: f64, min: f64| f64::max(min, (km2 / avg).round()) as usize;
         let (occupied, near_occupied) = occupancy(state);
         Self {
             state,

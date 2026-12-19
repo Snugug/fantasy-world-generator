@@ -1,6 +1,5 @@
 //! Generate province name (`ProvinceNamingOptions`, `SubdivisionName`, `generate_culture_ethnonym`, `generate_province_name`) for naming.
 
-use super::build_markov_model::js_trim;
 use super::generate_polity_name::{apply_state_suffix, generate_markov_word, to_roman, NameSet};
 use super::generate_religion_name::{ethnonym_qualifiers, form_ethnonym, CultureEthnonymOptions};
 use super::run_markov_walk::capitalize_word;
@@ -134,7 +133,7 @@ fn province_form(regime: PolityRegime, rng: &mut Prng, options: &ProvinceNamingO
 
 /// `tryAccept`: the trimmed candidate, claimed in `used_names`, unless it is empty or taken.
 fn try_accept(used_names: &mut Option<&mut NameSet>, cand: String) -> Option<String> {
-    let trimmed = js_trim(&cand);
+    let trimmed = cand.trim();
     if trimmed.is_empty() {
         return None;
     }
@@ -220,8 +219,8 @@ pub fn generate_province_name(
     let form = province_form(regime, rng, &options);
     let mut used_names = options.used_names;
 
-    let clean_seat = if !js_trim(seat_name).is_empty() {
-        capitalize_word(js_trim(seat_name))
+    let clean_seat = if !seat_name.trim().is_empty() {
+        capitalize_word(seat_name.trim())
     } else {
         generate_markov_word(base, rng, None)
     };

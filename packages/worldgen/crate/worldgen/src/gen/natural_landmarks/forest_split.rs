@@ -5,7 +5,6 @@
 use super::context::LandmarkContext;
 use super::neighbors;
 use crate::core::haversine_meters;
-use crate::js_round;
 
 #[derive(Clone, Copy)]
 struct Frontier {
@@ -175,7 +174,7 @@ pub(super) fn split_forest(ctx: &mut LandmarkContext, comp: &[u32]) -> Vec<Vec<u
     for (i, &c) in comp.iter().enumerate() {
         local[c as usize] = Some(i);
     }
-    let k = f64::max(2.0, js_round(comp.len() as f64 / ctx.target_forest_cells as f64)) as usize;
+    let k = f64::max(2.0, (comp.len() as f64 / ctx.target_forest_cells as f64).round()) as usize;
     let seeds = spread_seeds(ctx, comp, k);
     let weights: Vec<f64> = seeds.iter().map(|_| 0.72 + ctx.rng.next() * 0.65).collect();
     let assigned = grow_from_seeds(ctx, comp, &local, &seeds, &weights);

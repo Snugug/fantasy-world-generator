@@ -7,7 +7,6 @@ use super::by_id::ById;
 use super::territory_accum::{accumulate_territories, ByTier, Tally, TerritoryAccum, Tier};
 use crate::core::{Biome, GeoBounds, Settlement, WorldState, BIOMES};
 use crate::gen::natural_landmarks::NaturalLandmark;
-use crate::js_round;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -114,11 +113,11 @@ fn summary_of(acc: &TerritoryAccum, anchor: Option<(f64, f64)>, bounds: Option<&
         anchor_lat: lat,
         bounds: bounds.cloned().unwrap_or_else(|| acc.extent.bounds.clone()),
         biomes,
-        min_elev_m: js_round(acc.min_elev),
-        max_elev_m: js_round(acc.max_elev),
-        min_temp_c: js_round(acc.min_temp * 10.0) / 10.0,
-        max_temp_c: js_round(acc.max_temp * 10.0) / 10.0,
-        mean_precip_mm: js_round(acc.sum_precip / n),
+        min_elev_m: acc.min_elev.round(),
+        max_elev_m: acc.max_elev.round(),
+        min_temp_c: (acc.min_temp * 10.0).round() / 10.0,
+        max_temp_c: (acc.max_temp * 10.0).round() / 10.0,
+        mean_precip_mm: (acc.sum_precip / n).round(),
         peak_seismic_hazard: acc.peak_seismic,
         cell_religions: id_shares(&acc.religions, acc.count),
         cell_languages: id_shares(&acc.languages, acc.count),
@@ -137,8 +136,8 @@ fn fallback_summary(state: &WorldState, seat: Option<&Settlement>, geo: Option<&
     let cells = &state.cells;
     let has_cell = cid < state.mesh.cell_count as usize;
     let biome = if has_cell { BIOMES.get(cells.biome_id[cid] as usize).copied() } else { None };
-    let elev = if has_cell { js_round(cells.elevation_meters[cid] as f64) } else { 0.0 };
-    let temp = if has_cell { js_round(cells.temp_mean_c[cid] as f64 * 10.0) / 10.0 } else { 12.0 };
+    let elev = if has_cell { (cells.elevation_meters[cid] as f64).round() } else { 0.0 };
+    let temp = if has_cell { (cells.temp_mean_c[cid] as f64 * 10.0).round() / 10.0 } else { 12.0 };
     TerritoryGeography {
         anchor_lon,
         anchor_lat,
@@ -148,7 +147,7 @@ fn fallback_summary(state: &WorldState, seat: Option<&Settlement>, geo: Option<&
         max_elev_m: elev,
         min_temp_c: temp,
         max_temp_c: temp,
-        mean_precip_mm: if has_cell { js_round(cells.precip_mm[cid] as f64) } else { 600.0 },
+        mean_precip_mm: if has_cell { (cells.precip_mm[cid] as f64).round() } else { 600.0 },
         peak_seismic_hazard: if has_cell { cells.seismic_hazard[cid] } else { 0 },
         cell_religions: Vec::new(),
         cell_languages: Vec::new(),
