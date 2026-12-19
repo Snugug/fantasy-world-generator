@@ -4,9 +4,10 @@ use super::delta_network::build_organic_delta;
 use super::river_grid::{prune_local_self_crossings, relax_sharp_bends, RiverSpatialGrid};
 use super::shoreline_entry::align_river_endpoints;
 use super::step3_finalize::EvolvedMainStem;
-use super::step3_guard::enforce_post_phase3_crossing_guard;
+use super::step3_guard::CrossingGuard;
 use super::terrain_surface::HydroSurface;
 use crate::core::{Prng, River, RiverChannel, RiverMouthKind, RiverWaterPolygon};
+use crate::gen::spline::Point2D;
 use rustc_hash::FxHashMap;
 
 pub(super) struct DeltaApplyOutcome {
@@ -83,63 +84,74 @@ pub(super) fn apply_or_fallback_delta(
         ev.slopes.resize(ev.pts.len(), 0.0005);
         mouth_blends.extend(delta.main_tail_blends);
 
-        if delta.apex_idx > 0 && delta.apex_idx + 1 < ev.pts.len() {
-            let a = ev.pts[delta.apex_idx - 1];
-            let b = ev.pts[delta.apex_idx];
-            let c = ev.pts[delta.apex_idx + 1];
-            let m_lon = surf.m_per_deg_lon(b[1]);
-            let (ax, ay) = ((b[0] - a[0]) * m_lon, (b[1] - a[1]) * surf.m_per_deg_lat);
-            let (bx, by) = ((c[0] - b[0]) * m_lon, (c[1] - b[1]) * surf.m_per_deg_lat);
-            let deg = ((ax * bx + ay * by) / (crate::math::len2(ax, ay).max(1.0) * crate::math::len2(bx, by).max(1.0)))
-                .clamp(-1.0, 1.0)
-                .acos()
-                .to_degrees();
-            if deg > 70.0 {
-                ev.pts[delta.apex_idx] = [
-                    0.25 * a[0] + 0.50 * b[0] + 0.25 * c[0],
-                    0.25 * a[1] + 0.50 * b[1] + 0.25 * c[1],
-                ];
-            }
-        }
+        soften_delta_apex_kink(surf, &mut ev.pts, delta.apex_idx);
 
         out.mouth_opening_span = delta.main_opening_span;
         out.channels = delta.channels;
         out.water_polygons = delta.water_polygons;
         out.used_delta = true;
     } else {
-        ev.mouth_kind = if ev.mouth_wid == 0 {
-            RiverMouthKind::Estuary
-        } else {
-            RiverMouthKind::Lake
-        };
-        let _ = align_river_endpoints(
-            surf,
-            finalized_grid,
-            &mut ev.pts,
-            &mut ev.flux,
-            &mut ev.widths,
-            &mut ev.slopes,
-            mouth_blends,
-            None,
-            ev.mouth_wid,
-            ev.mouth_kind,
-            last_conf,
-        );
-        prune_local_self_crossings(&mut ev.pts, &mut ev.flux, &mut ev.widths, mouth_blends);
-        relax_sharp_bends(surf, &mut ev.pts, &mut ev.flux, &mut ev.widths, mouth_blends, 66.0);
-        ev.slopes.resize(ev.pts.len(), 0.0005);
-        if !enforce_post_phase3_crossing_guard(
-            surf,
-            finalized_grid,
-            rivers,
-            delta_apex_by_id,
-            ev,
-            mouth_blends,
-            None,
-            first_conf,
-        ) {
+        let guard = CrossingGuard { surf, finalized_grid, rivers, delta_apex_by_id };
+        if !fall_back_to_plain_mouth(&guard, ev, mouth_blends, first_conf, last_conf) {
             out.keep_river = false;
         }
     }
     out
+}
+
+/// Eases the vertex where the delta's main arm was spliced onto the trunk if the stem turns
+/// more than 70° there.
+fn soften_delta_apex_kink(surf: &HydroSurface<'_>, pts: &mut [Point2D], apex_idx: usize) {
+    if apex_idx > 0 && apex_idx + 1 < pts.len() {
+        let a = pts[apex_idx - 1];
+        let b = pts[apex_idx];
+        let c = pts[apex_idx + 1];
+        let m_lon = surf.m_per_deg_lon(b[1]);
+        let (ax, ay) = ((b[0] - a[0]) * m_lon, (b[1] - a[1]) * surf.m_per_deg_lat);
+        let (bx, by) = ((c[0] - b[0]) * m_lon, (c[1] - b[1]) * surf.m_per_deg_lat);
+        let deg = ((ax * bx + ay * by) / (crate::math::len2(ax, ay).max(1.0) * crate::math::len2(bx, by).max(1.0)))
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees();
+        if deg > 70.0 {
+            pts[apex_idx] = [
+                0.25 * a[0] + 0.50 * b[0] + 0.25 * c[0],
+                0.25 * a[1] + 0.50 * b[1] + 0.25 * c[1],
+            ];
+        }
+    }
+}
+
+/// Turns a would-be delta into an aligned `Estuary`/`Lake` mouth and re-runs the crossing guard.
+/// Returns `false` if the river must be dropped.
+fn fall_back_to_plain_mouth(
+    guard: &CrossingGuard<'_>,
+    ev: &mut EvolvedMainStem,
+    mouth_blends: &mut Vec<f64>,
+    first_conf: Option<usize>,
+    last_conf: Option<usize>,
+) -> bool {
+    let surf = guard.surf;
+    ev.mouth_kind = if ev.mouth_wid == 0 {
+        RiverMouthKind::Estuary
+    } else {
+        RiverMouthKind::Lake
+    };
+    let _ = align_river_endpoints(
+        surf,
+        guard.finalized_grid,
+        &mut ev.pts,
+        &mut ev.flux,
+        &mut ev.widths,
+        &mut ev.slopes,
+        mouth_blends,
+        None,
+        ev.mouth_wid,
+        ev.mouth_kind,
+        last_conf,
+    );
+    prune_local_self_crossings(&mut ev.pts, &mut ev.flux, &mut ev.widths, mouth_blends);
+    relax_sharp_bends(surf, &mut ev.pts, &mut ev.flux, &mut ev.widths, mouth_blends, 66.0);
+    ev.slopes.resize(ev.pts.len(), 0.0005);
+    guard.enforce(ev, mouth_blends, None, first_conf)
 }

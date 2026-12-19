@@ -2,7 +2,7 @@
 
 use super::cell_runoff::HydrologyCellRunoff;
 use super::major_basins::HydrologyMajorBasins;
-use crate::core::WorldState;
+use crate::core::{MeshGraph, WorldState};
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use rustc_hash::FxHashSet;
@@ -58,24 +58,26 @@ pub fn rank_river_sources(
 pub fn trace_river_cell_chain(state: &WorldState, cr: &HydrologyCellRunoff, src: usize, n: usize) -> TracedRiverChain {
     let mesh = &state.mesh;
     let cells = &state.cells;
-    let mut raw_chain: Vec<usize> = Vec::new();
+    let mut chain = TracedRiverChain {
+        raw_chain: Vec::new(),
+        mouth_wid: -1,
+        terminal_pt: None,
+        terminal_flux: cells.runoff_flux[src] as f64,
+        hit_confluence: false,
+        candidate_parent_id: None,
+        confluence_approx_target: None,
+    };
     let mut local_seen: FxHashSet<usize> = FxHashSet::default();
     let mut cur: i64 = src as i64;
-    let mut mouth_wid: i32 = -1;
-    let mut terminal_pt: Option<Point2D> = None;
-    let mut terminal_flux = cells.runoff_flux[src] as f64;
-    let mut hit_confluence = false;
-    let mut candidate_parent_id: Option<u32> = None;
-    let mut confluence_approx_target: Option<Point2D> = None;
     let mut guard = 0usize;
 
     if cr.cell_owner_river_id[src] != 0 {
         // Lake outlet whose sill cell is already owned by a passing trunk: join that trunk directly.
-        raw_chain.push(src);
-        mouth_wid = -1;
-        hit_confluence = true;
-        candidate_parent_id = Some(cr.cell_owner_river_id[src]);
-        confluence_approx_target = Some([mesh.cell_lon[src] as f64, mesh.cell_lat[src] as f64]);
+        chain.raw_chain.push(src);
+        chain.mouth_wid = -1;
+        chain.hit_confluence = true;
+        chain.candidate_parent_id = Some(cr.cell_owner_river_id[src]);
+        chain.confluence_approx_target = Some([mesh.cell_lon[src] as f64, mesh.cell_lat[src] as f64]);
     } else {
         while cur >= 0
             && cells.waterbody_id[cur as usize] == -1
@@ -87,57 +89,63 @@ pub fn trace_river_cell_chain(state: &WorldState, cr: &HydrologyCellRunoff, src:
             if !local_seen.insert(cu) {
                 break;
             }
-            raw_chain.push(cu);
+            chain.raw_chain.push(cu);
 
             let nxt = cr.downhill[cu];
             if nxt < 0 {
                 break;
             }
-            let nx = nxt as usize;
-            let nxt_wid = cells.waterbody_id[nx];
-            let midpoint_or_avg = |a: usize, b: usize| -> Point2D {
-                match get_shared_voronoi_edge(mesh, a, b) {
-                    Some(edge) => edge.midpoint,
-                    None => [
-                        (mesh.cell_lon[a] as f64 + mesh.cell_lon[b] as f64) * 0.5,
-                        (mesh.cell_lat[a] as f64 + mesh.cell_lat[b] as f64) * 0.5,
-                    ],
-                }
-            };
-            if nxt_wid >= 1 {
-                mouth_wid = nxt_wid;
-                terminal_pt = Some(midpoint_or_avg(cu, nx));
-                terminal_flux = cells.runoff_flux[cu] as f64;
-                break;
-            }
-            if nxt_wid == 0 || (cells.elevation_meters[nx] as f64) < 0.0 {
-                mouth_wid = 0;
-                terminal_pt = Some(midpoint_or_avg(cu, nx));
-                terminal_flux = cells.runoff_flux[cu] as f64;
-                break;
-            }
-            let owner_id = cr.cell_owner_river_id[nx];
-            if owner_id != 0 {
-                // NEVER push parent cell `nx` onto tributary `raw_chain` (keeps pure `Q_trib_own`)!
-                mouth_wid = -1;
-                hit_confluence = true;
-                candidate_parent_id = Some(owner_id);
-                confluence_approx_target = Some([mesh.cell_lon[nx] as f64, mesh.cell_lat[nx] as f64]);
-                terminal_pt = Some(midpoint_or_avg(cu, nx));
-                terminal_flux = cells.runoff_flux[cu] as f64;
+            if chain.ends_before(state, cr, cu, nxt as usize) {
                 break;
             }
             cur = nxt as i64;
         }
     }
+    chain
+}
 
-    TracedRiverChain {
-        raw_chain,
-        mouth_wid,
-        terminal_pt,
-        terminal_flux,
-        hit_confluence,
-        candidate_parent_id,
-        confluence_approx_target,
+/// Where a river passes from cell `a` to cell `b`: the middle of their shared edge, or halfway
+/// between the two cell centres when they share none.
+fn midpoint_or_avg(mesh: &MeshGraph, a: usize, b: usize) -> Point2D {
+    match get_shared_voronoi_edge(mesh, a, b) {
+        Some(edge) => edge.midpoint,
+        None => [
+            (mesh.cell_lon[a] as f64 + mesh.cell_lon[b] as f64) * 0.5,
+            (mesh.cell_lat[a] as f64 + mesh.cell_lat[b] as f64) * 0.5,
+        ],
+    }
+}
+
+impl TracedRiverChain {
+    /// Ends the chain at cell `cu` if the next cell `nx` is a lake, the sea, or already owned by
+    /// another river; returns whether it ended.
+    fn ends_before(&mut self, state: &WorldState, cr: &HydrologyCellRunoff, cu: usize, nx: usize) -> bool {
+        let mesh = &state.mesh;
+        let cells = &state.cells;
+        let nxt_wid = cells.waterbody_id[nx];
+        if nxt_wid >= 1 {
+            self.mouth_wid = nxt_wid;
+            self.terminal_pt = Some(midpoint_or_avg(mesh, cu, nx));
+            self.terminal_flux = cells.runoff_flux[cu] as f64;
+            return true;
+        }
+        if nxt_wid == 0 || (cells.elevation_meters[nx] as f64) < 0.0 {
+            self.mouth_wid = 0;
+            self.terminal_pt = Some(midpoint_or_avg(mesh, cu, nx));
+            self.terminal_flux = cells.runoff_flux[cu] as f64;
+            return true;
+        }
+        let owner_id = cr.cell_owner_river_id[nx];
+        if owner_id != 0 {
+            // NEVER push parent cell `nx` onto tributary `raw_chain` (keeps pure `Q_trib_own`)!
+            self.mouth_wid = -1;
+            self.hit_confluence = true;
+            self.candidate_parent_id = Some(owner_id);
+            self.confluence_approx_target = Some([mesh.cell_lon[nx] as f64, mesh.cell_lat[nx] as f64]);
+            self.terminal_pt = Some(midpoint_or_avg(mesh, cu, nx));
+            self.terminal_flux = cells.runoff_flux[cu] as f64;
+            return true;
+        }
+        false
     }
 }
