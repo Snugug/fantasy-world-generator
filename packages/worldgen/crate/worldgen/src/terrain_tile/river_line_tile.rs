@@ -28,6 +28,35 @@ pub struct PreprojectedRiverLine {
     pub seg_poly_backed: Vec<u8>,
 }
 
+/// The river's width at point `i`: the traced one when it is a positive number, else from the discharge there.
+fn point_width_meters(raw_widths: Option<&[f32]>, discharges: &[f32], i: usize, map_width_km: f64) -> f32 {
+    let w = raw_widths.and_then(|rw| rw.get(i).copied());
+    match w {
+        Some(v) if v.is_finite() && v > 0.0 => v,
+        _ => compute_river_width_meters(discharges.get(i).copied().unwrap_or(0.6) as f64, map_width_km) as f32,
+    }
+}
+
+/// The mouth blend at point `i`, clamped to 0..1; 0 when there is none.
+fn point_blend(raw_blends: Option<&[f32]>, i: usize) -> f32 {
+    let b = raw_blends.and_then(|rb| rb.get(i).copied());
+    match b {
+        Some(v) if v.is_finite() => v.clamp(0.0, 1.0),
+        _ => 0.0,
+    }
+}
+
+/// Flags each segment whose midpoint lies inside one of the river's water polygons.
+fn mark_polygon_backed_segments(coords: &[f32], poly_rings: &[YStripRing], seg_poly_backed: &mut [u8]) {
+    for i in 0..seg_poly_backed.len() {
+        let mid_lon = (coords[i * 2] as f64 + coords[(i + 1) * 2] as f64) * 0.5;
+        let mid_lat = (coords[i * 2 + 1] as f64 + coords[(i + 1) * 2 + 1] as f64) * 0.5;
+        if poly_rings.iter().any(|r| r.contains(mid_lon, mid_lat)) {
+            seg_poly_backed[i] = 1;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn preproject_polyline(
     id: u32,
@@ -76,26 +105,12 @@ fn preproject_polyline(
         if i > 0 {
             cum_merc[i] = cum_merc[i - 1] + crate::math::len2(mx - nx[i - 1], my - ny[i - 1]);
         }
-        let w = raw_widths.and_then(|rw| rw.get(i).copied());
-        widths[i] = match w {
-            Some(v) if v.is_finite() && v > 0.0 => v,
-            _ => compute_river_width_meters(discharges.get(i).copied().unwrap_or(0.6) as f64, map_width_km) as f32,
-        };
-        let b = raw_blends.and_then(|rb| rb.get(i).copied());
-        blends[i] = match b {
-            Some(v) if v.is_finite() => v.clamp(0.0, 1.0),
-            _ => 0.0,
-        };
+        widths[i] = point_width_meters(raw_widths, discharges, i, map_width_km);
+        blends[i] = point_blend(raw_blends, i);
     }
 
     if !poly_rings.is_empty() {
-        for i in 0..n - 1 {
-            let mid_lon = (coords[i * 2] as f64 + coords[(i + 1) * 2] as f64) * 0.5;
-            let mid_lat = (coords[i * 2 + 1] as f64 + coords[(i + 1) * 2 + 1] as f64) * 0.5;
-            if poly_rings.iter().any(|r| r.contains(mid_lon, mid_lat)) {
-                seg_poly_backed[i] = 1;
-            }
-        }
+        mark_polygon_backed_segments(coords, poly_rings, &mut seg_poly_backed);
     }
 
     Some(PreprojectedRiverLine {

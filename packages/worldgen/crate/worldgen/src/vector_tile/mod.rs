@@ -6,11 +6,15 @@
 //! and the frame, and triangulates the polygons; per tile it clips those triangles and lines to the
 //! tile and extrudes the lines.
 
+mod coastline_mouths;
 mod coastlines;
 mod flat_clip_ring;
+mod lake_fill_owner;
 mod line_clip;
 mod poly_clip;
+mod region_chains;
 mod region_graph;
+mod region_rings;
 mod ring_group;
 mod tri_grid;
 mod voronoi_topo;
