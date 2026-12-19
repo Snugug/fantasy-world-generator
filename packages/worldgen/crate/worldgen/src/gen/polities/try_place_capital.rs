@@ -1,11 +1,11 @@
 //! Port of packages/generator/src/polities/try-place-capital.ts.
 
 use super::settlement_anchors::SettlementAnchors;
-use super::capital_placer::CapitalPlacer;
-use super::resolve_settlement_anchor::{compute_auto_settlement_count, is_coastal_land_cell};
+use super::found_capitals::{found_capitals, CapitalTools};
+use super::resolve_settlement_anchor::compute_auto_settlement_count;
 use crate::core::{
-    create_prng, derive_seed, haversine_meters, is_living_culture, Polity,
-    PolitySovereignty, Prng, Settlement, SettlementCountParam, WorldState, PIN_POLITY,
+    create_prng, derive_seed, haversine_meters, is_living_culture, Polity, Prng, Settlement, SettlementCountParam,
+    WorldState, PIN_POLITY,
 };
 use crate::gen::cultures::{generate_cultures, score_cell_habitability};
 use crate::gen::min_heap::MinHeap;
@@ -65,24 +65,10 @@ pub fn first_living_culture_id(state: &WorldState) -> u32 {
         .unwrap_or(0)
 }
 
-/// Part of `generateSettlementsAndPolities`: `meta`, `mesh`, `cells`, `rng`, `toponymRng`, `n` and
-/// what goes with them.
-pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> SettlementsAndPolitiesTryPlaceCapital {
-    if state.namebases.is_empty() {
-        state.namebases = clone_built_in_namebases();
-    }
-    if state.cultures.is_empty() {
-        generate_cultures(state);
-    }
-    let mut rng = create_prng(derive_seed(state.meta.world_seed as f64, "stage:polities"));
-    let mut toponym_rng = create_prng(derive_seed(state.meta.world_seed as f64, "stage:polities:toponyms"));
-    let n = state.mesh.cell_count as usize;
-    let mut scores = vec![0f32; n];
-    for c in 0..n {
-        scores[c] = score_cell_habitability(state, c) as f32;
-    }
-    // Fall-line settlement bonus: dry cells immediately downstream of navigation-blocking waterfalls
-    // are historic break-of-bulk / portage / waterpower hubs.
+/// Fall-line settlement bonus: dry cells immediately downstream of navigation-blocking waterfalls
+/// are historic break-of-bulk / portage / waterpower hubs.
+fn boost_fall_line_scores(state: &WorldState, scores: &mut [f32]) {
+    let n = scores.len();
     if let Some(ref waterfalls) = state.waterfalls {
         for wf in waterfalls {
             if !wf.blocks_navigation {
@@ -106,6 +92,21 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
             }
         }
     }
+}
+
+/// Every cell's habitability score, with the fall-line bonus.
+fn habitability_scores(state: &WorldState, n: usize) -> Vec<f32> {
+    let mut scores = vec![0f32; n];
+    for c in 0..n {
+        scores[c] = score_cell_habitability(state, c) as f32;
+    }
+    boost_fall_line_scores(state, &mut scores);
+    scores
+}
+
+/// The cells a settlement may stand on, most habitable first.
+fn ranked_candidates(scores: &[f32]) -> Vec<usize> {
+    let n = scores.len();
     let mut candidates: Vec<usize> = Vec::new();
     for c in 0..n {
         if scores[c] as f64 > 0.12 {
@@ -113,131 +114,22 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         }
     }
     candidates.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
-    let meta = &state.meta;
-    let diag_meters =
-        haversine_meters(meta.bounds.min_lon, meta.bounds.min_lat, meta.bounds.max_lon, meta.bounds.max_lat, meta.planet_radius_meters);
-    let polity_count = meta.params.polity_count as f64;
-    let cap_spacing = diag_meters / f64::max(3.0, polity_count * 1.35);
-    let target_settlement_count = match meta.params.settlement_count {
-        SettlementCountParam::Auto => compute_auto_settlement_count(state, candidates.len()),
-        SettlementCountParam::Count(v) => f64::min(candidates.len() as f64, f64::max(0.0, v.round())),
-    };
-    let settlements: Vec<Settlement> = state.settlements.iter().filter(|s| s.pinned).cloned().collect();
-    let polities: Vec<Polity> = state.polities.iter().filter(|p| p.pinned).cloned().collect();
-    let mut placed_cells: Vec<usize> = Vec::new();
-    let mut placed_cell_set: FxHashSet<usize> = FxHashSet::default();
-    for s in &settlements {
-        placed_cells.push(s.cell_id as usize);
-        placed_cell_set.insert(s.cell_id as usize);
-    }
-    let used_settlement_names: NameSet = settlements.iter().map(|s| s.name.clone()).collect();
-    let used_polity_names: NameSet = polities.iter().map(|p| p.name.clone()).collect();
-    let next_settlement_id = settlements.iter().fold(0, |m, s| m.max(s.id)) + 1;
-    let next_polity_id = polities.iter().fold(0, |m, p| m.max(p.id)) + 1;
-    let anchors = SettlementAnchors::new(state);
-    // 1. Place Polity Capitals, anchored in distinct cultural heartlands where possible
-    let target_capitals = f64::min(polity_count, f64::max(1.0, (candidates.len() as f64 / 8.0).floor()));
-    let mut used_capital_cultures: FxHashSet<u32> = FxHashSet::default();
-    for p in &polities {
-        if p.dominant_culture_id > 0 {
-            used_capital_cultures.insert(p.dominant_culture_id);
-        } else if let Some(cap) = settlements.iter().find(|s| s.id == p.capital_settlement_id) {
-            let cc = state.cells.culture_id[cap.cell_id as usize] as u32;
-            if cc > 0 {
-                used_capital_cultures.insert(cc);
-            }
-        }
-    }
-    let mut placer = CapitalPlacer {
-        state,
-        anchors: &anchors,
-        rng: &mut rng,
-        toponym_rng: &mut toponym_rng,
-        placed_cells,
-        placed_cell_set,
-        settlements,
-        polities,
-        used_settlement_names,
-        used_polity_names,
-        next_settlement_id,
-        next_polity_id,
-        city_state_count: 0,
-        target_capitals,
-        used_capital_cultures,
-    };
-    while (placer.polities.len() as f64) < target_capitals {
-        let mut placed = false;
-        if placer.polities.len() % 3 == 1 {
-            for &c in &candidates {
-                if !is_coastal_land_cell(state, c)
-                    && state.cells.elevation_meters[c] as f64 <= 350.0
-                    && max_neighbor_elev(state, c) <= 500.0
-                    && scores[c] as f64 >= 0.95
-                    && placer.try_place_capital(c, cap_spacing, true)
-                {
-                    placed = true;
-                    break;
-                }
-            }
-        }
-        if !placed {
-            for &c in &candidates {
-                if placer.try_place_capital(c, cap_spacing, true) {
-                    placed = true;
-                    break;
-                }
-            }
-        }
-        if !placed {
-            break;
-        }
-    }
-    if (placer.polities.len() as f64) < target_capitals {
-        for &c in &candidates {
-            if placer.polities.len() as f64 >= target_capitals {
-                break;
-            }
-            placer.try_place_capital(c, cap_spacing, false);
-        }
-    }
-    if (placer.polities.len() as f64) < target_capitals {
-        for &c in &candidates {
-            if placer.polities.len() as f64 >= target_capitals {
-                break;
-            }
-            placer.try_place_capital(c, cap_spacing * 0.6, false);
-        }
-    }
-    let CapitalPlacer {
-        placed_cells,
-        placed_cell_set,
-        settlements,
-        mut polities,
-        used_settlement_names,
-        next_settlement_id,
-        ..
-    } = placer;
-    // Optional vassal relation when >= 5 polities exist
-    if polities.len() >= 5 {
-        let suzerain_id = polities[0].id;
-        let last = polities.len() - 1;
-        let vassal = &mut polities[last];
-        if !vassal.pinned {
-            vassal.sovereignty = PolitySovereignty::Vassal;
-            vassal.suzerain_polity_id = Some(suzerain_id);
-        }
-    }
-    // 2. Dijkstra territory expansion from capitals (respecting PIN_POLITY & modulating by culture)
-    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * f64::powf(n as f64 / 4000.0, -0.22)));
-    let major_river_flux = river_threshold * 1.5;
+    candidates
+}
+
+/// Where the territory expansion starts: every cell unowned and unreached except the capitals,
+/// which are queued at no cost.
+struct TerritorySeeds {
+    best_cost: Vec<f64>,
+    owner_polity: Vec<u16>,
+    heap: MinHeap,
+}
+
+/// Clears the unpinned polity ownership and seeds the expansion at each polity's capital.
+fn seed_territories(state: &mut WorldState, polities: &[Polity], settlements: &[Settlement]) -> TerritorySeeds {
+    let n = state.mesh.cell_count as usize;
     let mut best_cost = vec![1e15f64; n];
     let mut owner_polity = vec![0u16; n];
-    let mut is_city_state_map: FxHashMap<u32, bool> = FxHashMap::default();
-    let mut dominant_culture_by_polity: FxHashMap<u32, u32> = FxHashMap::default();
-    for p in &polities {
-        is_city_state_map.insert(p.id, p.name.starts_with("Free City"));
-        dominant_culture_by_polity.insert(p.id, p.dominant_culture_id);
-    }
     let cells = &mut state.cells;
     for c in 0..n {
         if (cells.pinned_mask[c] & PIN_POLITY) == 0 {
@@ -245,7 +137,7 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         }
     }
     let mut heap = MinHeap::new();
-    for polity in &polities {
+    for polity in polities {
         let Some(cap) = settlements.iter().find(|s| s.id == polity.capital_settlement_id) else {
             continue;
         };
@@ -257,6 +149,44 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         }
         heap.push(cc as u32, 0.0);
     }
+    TerritorySeeds { best_cost, owner_polity, heap }
+}
+
+/// Part of `generateSettlementsAndPolities`: `meta`, `mesh`, `cells`, `rng`, `toponymRng`, `n` and
+/// what goes with them.
+pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> SettlementsAndPolitiesTryPlaceCapital {
+    if state.namebases.is_empty() {
+        state.namebases = clone_built_in_namebases();
+    }
+    if state.cultures.is_empty() {
+        generate_cultures(state);
+    }
+    let mut rng = create_prng(derive_seed(state.meta.world_seed as f64, "stage:polities"));
+    let mut toponym_rng = create_prng(derive_seed(state.meta.world_seed as f64, "stage:polities:toponyms"));
+    let n = state.mesh.cell_count as usize;
+    let scores = habitability_scores(state, n);
+    let candidates = ranked_candidates(&scores);
+    let meta = &state.meta;
+    let diag_meters =
+        haversine_meters(meta.bounds.min_lon, meta.bounds.min_lat, meta.bounds.max_lon, meta.bounds.max_lat, meta.planet_radius_meters);
+    let target_settlement_count = match meta.params.settlement_count {
+        SettlementCountParam::Auto => compute_auto_settlement_count(state, candidates.len()),
+        SettlementCountParam::Count(v) => f64::min(candidates.len() as f64, f64::max(0.0, v.round())),
+    };
+    let anchors = SettlementAnchors::new(state);
+    let tools = CapitalTools { anchors: &anchors, rng: &mut rng, toponym_rng: &mut toponym_rng };
+    let capitals = found_capitals(state, tools, &candidates, &scores, diag_meters);
+    let polities = &capitals.polities;
+    // 2. Dijkstra territory expansion from capitals (respecting PIN_POLITY & modulating by culture)
+    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * f64::powf(n as f64 / 4000.0, -0.22)));
+    let major_river_flux = river_threshold * 1.5;
+    let mut is_city_state_map: FxHashMap<u32, bool> = FxHashMap::default();
+    let mut dominant_culture_by_polity: FxHashMap<u32, u32> = FxHashMap::default();
+    for p in polities {
+        is_city_state_map.insert(p.id, p.name.starts_with("Free City"));
+        dominant_culture_by_polity.insert(p.id, p.dominant_culture_id);
+    }
+    let TerritorySeeds { best_cost, owner_polity, heap } = seed_territories(state, polities, &capitals.settlements);
     SettlementsAndPolitiesTryPlaceCapital {
         best_cost,
         candidates,
@@ -266,17 +196,17 @@ pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> Set
         is_city_state_map,
         major_river_flux,
         n,
-        next_settlement_id,
+        next_settlement_id: capitals.next_settlement_id,
         owner_polity,
-        placed_cell_set,
-        placed_cells,
-        polities,
+        placed_cell_set: capitals.placed_cell_set,
+        placed_cells: capitals.placed_cells,
+        polities: capitals.polities,
         anchors,
         rng,
         scores,
-        settlements,
+        settlements: capitals.settlements,
         target_settlement_count,
         toponym_rng,
-        used_settlement_names,
+        used_settlement_names: capitals.used_settlement_names,
     }
 }

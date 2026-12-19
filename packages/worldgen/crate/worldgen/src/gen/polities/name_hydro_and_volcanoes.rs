@@ -1,20 +1,14 @@
 //! Cultural naming for rivers, waterfalls, and volcanoes after polity/culture spread.
 
+use super::name_lakes::assign_geomorphic_lake_names;
 use super::try_place_capital::first_living_culture_id;
-use crate::core::{create_prng, derive_seed, Settlement, WaterbodyKind, WaterfallKind, WorldState};
+use crate::core::{create_prng, derive_seed, Settlement, WaterfallKind, WorldState};
 use crate::gen::languages::resolve_culture_language_namebase;
-use crate::gen::naming::{
-    generate_markov_word, generate_polity_name::to_roman, generate_river_name, generate_volcano_name, NameSet,
-};
+use crate::gen::naming::{generate_polity_name::to_roman, generate_river_name, generate_volcano_name, NameSet};
 use rustc_hash::FxHashMap;
 
-pub(crate) fn assign_river_waterfall_and_volcano_names(
-    state: &mut WorldState,
-    settlements: &[Settlement],
-    n: usize,
-    world_seed: u32,
-) {
-    // Assign culturally matched Markov river names post-culture spread using a decoupled PRNG
+/// Assign culturally matched Markov river names post-culture spread using a decoupled PRNG
+fn assign_river_names(state: &mut WorldState, world_seed: u32) {
     let mut river_rng = create_prng(derive_seed(world_seed as f64, "stage:river-names"));
     let mut used_river_names: NameSet = state.rivers.iter().filter(|r| r.pinned).map(|r| r.name.clone()).collect();
     for ri in 0..state.rivers.len() {
@@ -41,10 +35,12 @@ pub(crate) fn assign_river_waterfall_and_volcano_names(
         );
         state.rivers[ri].name = name;
     }
+}
 
-    // Sync waterfall names to their parent river's culturally assigned name (deduplicated).
-    // Process downstream-most falls FIRST (`vertex_index` descending per river) so when a river
-    // has two falls of the same kind, the UPSTREAM one is always named "Upper <River> Falls"!
+/// Sync waterfall names to their parent river's culturally assigned name (deduplicated).
+/// Process downstream-most falls FIRST (`vertex_index` descending per river) so when a river
+/// has two falls of the same kind, the UPSTREAM one is always named "Upper <River> Falls"!
+fn assign_waterfall_names(state: &mut WorldState) {
     if let Some(ref mut waterfalls) = state.waterfalls {
         let mut river_name_by_id: FxHashMap<u32, String> = FxHashMap::default();
         for r in &state.rivers {
@@ -87,8 +83,11 @@ pub(crate) fn assign_river_waterfall_and_volcano_names(
             wf.name = cand;
         }
     }
+}
 
-    // Assign culturally matched Markov volcano names post-culture spread using a decoupled PRNG
+/// Assign culturally matched Markov volcano names post-culture spread using a decoupled PRNG:
+/// by the culture of the volcano's cell, of a neighbouring cell or of the nearest settlement.
+fn assign_volcano_names(state: &mut WorldState, settlements: &[Settlement], n: usize, world_seed: u32) {
     let mut volcano_rng = create_prng(derive_seed(world_seed as f64, "stage:volcano-names"));
     let mut used_volcano_names: NameSet = NameSet::default();
     let fallback_volcano_culture_id = first_living_culture_id(state);
@@ -130,144 +129,17 @@ pub(crate) fn assign_river_waterfall_and_volcano_names(
         );
         state.volcanoes[vi].name = name;
     }
-
-    // Assign culturally matched, geomorphic lake names (`Tarn` strictly for alpine <= 180 km² lakes).
-    assign_geomorphic_lake_names(state, settlements, n, world_seed);
 }
 
-fn assign_geomorphic_lake_names(state: &mut WorldState, settlements: &[Settlement], n: usize, world_seed: u32) {
-    let mut lake_rng = create_prng(derive_seed(world_seed as f64, "stage:lake-names"));
-    let mut used_lakes: NameSet = NameSet::default();
-    let fallback_culture = first_living_culture_id(state);
-    let m_per_deg_lat = state.meta.planet_radius_meters * std::f64::consts::PI / 180.0;
-
-    for wi in 0..state.waterbodies.len() {
-        let kind = state.waterbodies[wi].kind;
-        if kind == WaterbodyKind::Ocean {
-            continue;
-        }
-        let wid = state.waterbodies[wi].id as i32;
-        let elev = state.waterbodies[wi].surface_elevation_meters;
-
-        // Compute true polygon area in km² and centroid from rendered lake rings.
-        let mut area_km2 = 0.0_f64;
-        let mut cx = 0.0_f64;
-        let mut cy = 0.0_f64;
-        let mut pt_cnt = 0usize;
-        for ring in &state.waterbodies[wi].polygon_rings {
-            if ring.len() < 3 {
-                continue;
-            }
-            let r_lat = ring.iter().map(|p| p[1]).sum::<f64>() / ring.len() as f64;
-            let m_lon = m_per_deg_lat * (r_lat * std::f64::consts::PI / 180.0).cos().max(0.15);
-            let mut sum = 0.0_f64;
-            for i in 0..ring.len() {
-                let a = ring[i];
-                let b = ring[(i + 1) % ring.len()];
-                sum += (a[0] * m_lon) * (b[1] * m_per_deg_lat) - (b[0] * m_lon) * (a[1] * m_per_deg_lat);
-                cx += a[0];
-                cy += a[1];
-                pt_cnt += 1;
-            }
-            area_km2 += (sum.abs() * 0.5) / 1e6;
-        }
-        if pt_cnt > 0 {
-            cx /= pt_cnt as f64;
-            cy /= pt_cnt as f64;
-        }
-
-        // Find dominant adjacent culture along the lake shore.
-        let mut culture_counts: FxHashMap<u32, usize> = FxHashMap::default();
-        for c in 0..n {
-            if state.cells.waterbody_id[c] != wid {
-                continue;
-            }
-            let s = state.mesh.cell_neighbor_offsets[c] as usize;
-            let e = state.mesh.cell_neighbor_offsets[c + 1] as usize;
-            for i in s..e {
-                let nb = state.mesh.cell_neighbor_ids[i] as usize;
-                let cid = state.cells.culture_id[nb] as u32;
-                if cid > 0 {
-                    *culture_counts.entry(cid).or_insert(0) += 1;
-                }
-            }
-        }
-        let mut culture_id = culture_counts
-            .into_iter()
-            .max_by_key(|&(_, cnt)| cnt)
-            .map(|(cid, _)| cid)
-            .unwrap_or(0);
-        if culture_id == 0 && !settlements.is_empty() && pt_cnt > 0 {
-            let mut best_d = f64::INFINITY;
-            for s in settlements {
-                let d = f64::powf(s.lon - cx, 2.0) + f64::powf(s.lat - cy, 2.0);
-                if d < best_d {
-                    best_d = d;
-                    culture_id = s.culture_id;
-                }
-            }
-        }
-        if culture_id == 0 {
-            culture_id = fallback_culture;
-        }
-
-        let nb = resolve_culture_language_namebase(state, Some(culture_id));
-        let stem = generate_markov_word(nb, &mut lake_rng, None);
-        let title_stem = if stem.is_empty() { "Aurelia".to_string() } else { stem };
-
-        let candidate = match kind {
-            WaterbodyKind::SaltwaterLake => {
-                if area_km2 >= 1400.0 {
-                    format!("{title_stem} Salt Sea")
-                } else {
-                    let suffixes = ["Salt Lake", "Salina", "Salt Mere"];
-                    let suf = suffixes[(lake_rng.next() * suffixes.len() as f64) as usize % suffixes.len()];
-                    format!("{title_stem} {suf}")
-                }
-            }
-            WaterbodyKind::FreshwaterLake | WaterbodyKind::Ocean => {
-                // `Tarn` is STRICTLY restricted to small alpine cirque lakes (`elev >= 900 m && area <= 180 km²`).
-                if elev >= 900.0 && area_km2 <= 180.0 {
-                    if lake_rng.next() < 0.72 {
-                        format!("{title_stem} Tarn")
-                    } else {
-                        format!("Loch {title_stem}")
-                    }
-                } else if area_km2 >= 1500.0 {
-                    if lake_rng.next() < 0.65 {
-                        format!("Lake {title_stem}")
-                    } else {
-                        format!("{title_stem} Water")
-                    }
-                } else if elev >= 450.0 {
-                    let pick = lake_rng.next();
-                    if pick < 0.45 {
-                        format!("Loch {title_stem}")
-                    } else if pick < 0.80 {
-                        format!("Lake {title_stem}")
-                    } else {
-                        format!("{title_stem} Water")
-                    }
-                } else {
-                    let pick = lake_rng.next();
-                    if pick < 0.50 {
-                        format!("Lake {title_stem}")
-                    } else if pick < 0.82 {
-                        format!("{title_stem} Mere")
-                    } else {
-                        format!("{title_stem} Water")
-                    }
-                }
-            }
-        };
-
-        let mut final_name = candidate.clone();
-        let mut n_idx = 2usize;
-        while used_lakes.contains(&final_name) {
-            final_name = format!("{candidate} {}", to_roman(n_idx as f64));
-            n_idx += 1;
-        }
-        used_lakes.insert(final_name.clone());
-        state.waterbodies[wi].name = Some(final_name);
-    }
+pub(crate) fn assign_river_waterfall_and_volcano_names(
+    state: &mut WorldState,
+    settlements: &[Settlement],
+    n: usize,
+    world_seed: u32,
+) {
+    assign_river_names(state, world_seed);
+    assign_waterfall_names(state);
+    assign_volcano_names(state, settlements, n, world_seed);
+    // Assign culturally matched, geomorphic lake names (`Tarn` strictly for alpine <= 180 km² lakes).
+    assign_geomorphic_lake_names(state, settlements, n, world_seed);
 }
