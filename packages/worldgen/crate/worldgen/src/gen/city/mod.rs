@@ -2,6 +2,7 @@
 
 pub mod buildings;
 pub mod cadastral_fields;
+mod city_labels_and_bounds;
 pub mod geom_helpers;
 pub mod landmarks;
 pub mod palimpsest;

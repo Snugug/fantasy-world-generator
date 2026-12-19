@@ -1,12 +1,11 @@
-//! Port of packages/generator/src/settlement-ontology/settlement-map.ts.
-//!
-//! Part of `synthesizeSettlementOntologies`: `settlementMap` (pilgrimage and military traffic).
+//! The pilgrimage and military traffic of every route, from the settlements at its ends.
+//! (Port of packages/generator/src/settlement-ontology/settlement-map.ts.)
 
 use crate::core::WorldState;
 use crate::gen::religions::compute_pilgrimage_traffic::compute_pilgrimage_traffic;
 use rustc_hash::FxHashMap;
 
-pub fn settlement_ontologies_settlement_map(state: &mut WorldState) {
+pub fn set_route_pilgrimage_and_military_traffic(state: &mut WorldState) {
     // Update pilgrimage (via two-pass religion pilgrimage routing when religions exist) & military traffic
     let settlement_map: FxHashMap<i64, usize> =
         state.settlements.iter().enumerate().map(|(i, s)| (s.id as i64, i)).collect();

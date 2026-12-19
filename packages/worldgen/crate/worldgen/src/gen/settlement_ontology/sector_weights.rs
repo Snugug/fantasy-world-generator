@@ -1,14 +1,13 @@
-//! Port of packages/generator/src/settlement-ontology/raw-sectors.ts.
-//!
-//! Part of `settlementOntologiesAddWard`: wards, `rawSectors`, `gScore`, `sectorTotal`,
-//! `normalizedSectors`, and the settlement's final economy, institutions, wards and boundary.
+//! The last stage of a settlement's synthesis: its wards, its normalized economy sector weights
+//! and its final economy, institutions and boundary.
+//! (Port of packages/generator/src/settlement-ontology/raw-sectors.ts.)
 
-use super::add_ward_2::SettlementOntologiesAddWardAddWard;
 use super::detect_terrain_features::build_settlement_boundary;
-use super::is_scholarly_hub::SettlementOntologiesAddWardIsScholarlyHub;
-use super::register_endpoint::SettlementOntologiesRegisterEndpoint;
-use super::wall_topology::SettlementOntologiesAddWardWallTopology;
+use super::settlement_lookups::SettlementLookups;
+use super::settlement_site::SettlementSite;
+use super::synthesize_settlement::SettlementSpecialisms;
 use super::ward_layout::lay_out_wards;
+use super::ward_list::WardList;
 use crate::core::{
     AdministrativeTier, Biome, InstitutionDomain, InstitutionKind, InstitutionScale, ReligionForm, Settlement,
     SettlementEconomy, SettlementTerrainFeature, WorldState,
@@ -16,13 +15,13 @@ use crate::core::{
 use crate::gen::rail::SettlementCommodityProfile;
 use fmg_js::JsObject;
 
-pub fn settlement_ontologies_add_ward_raw_sectors(
+pub fn assign_wards_and_sectors(
     state: &WorldState,
-    rep: &SettlementOntologiesRegisterEndpoint,
+    rep: &SettlementLookups,
     s: &mut Settlement,
-    mut wt: SettlementOntologiesAddWardWallTopology,
-    hub: SettlementOntologiesAddWardIsScholarlyHub,
-    mut aw: SettlementOntologiesAddWardAddWard,
+    mut wt: SettlementSite,
+    hub: SettlementSpecialisms,
+    mut aw: WardList,
 ) {
     lay_out_wards(state, rep, s, &mut wt, hub.is_scholarly_hub, &mut aw);
     // 6. Economic sector weights informed by 2-ring hinterland commodity production
@@ -42,7 +41,7 @@ pub fn settlement_ontologies_add_ward_raw_sectors(
 /// the biome and elevation without them).
 fn insert_land_sectors(
     raw_sectors: &mut JsObject<f64>,
-    wt: &SettlementOntologiesAddWardWallTopology,
+    wt: &SettlementSite,
     commodity: Option<&SettlementCommodityProfile>,
 ) {
     let biome = wt.biome;
@@ -92,7 +91,7 @@ fn insert_town_sectors(
     raw_sectors: &mut JsObject<f64>,
     state: &WorldState,
     s: &Settlement,
-    wt: &SettlementOntologiesAddWardWallTopology,
+    wt: &SettlementSite,
     is_scholarly_hub: bool,
 ) {
     use InstitutionKind as K;
@@ -135,9 +134,9 @@ fn insert_town_sectors(
 fn finish_settlement(
     state: &WorldState,
     s: &mut Settlement,
-    mut wt: SettlementOntologiesAddWardWallTopology,
+    mut wt: SettlementSite,
     normalized_sectors: JsObject<f64>,
-    aw: SettlementOntologiesAddWardAddWard,
+    aw: WardList,
 ) {
     let old = std::mem::replace(
         &mut s.economy,

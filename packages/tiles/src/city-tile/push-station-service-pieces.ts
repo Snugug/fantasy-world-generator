@@ -122,6 +122,32 @@ export function railStationsOf(state: WorldState): RailStations {
   return entry;
 }
 
+/** Whether a lon/lat line comes within the distance whose square is `maxReachSq` (metres) of `node`. */
+function lineComesWithin(
+  coords: ReadonlyArray<readonly [number, number]>, node: readonly [number, number], mPerDegLon: number, mPerDegLat: number,
+  maxReachSq: number,
+): boolean {
+  for (let i = 0; i < coords.length; i++) {
+    const a = coords[i]!;
+    const ax = (a[0] - node[0]) * mPerDegLon;
+    const ay = (a[1] - node[1]) * mPerDegLat;
+    if (ax * ax + ay * ay <= maxReachSq) return true;
+    if (i + 1 < coords.length) {
+      const b = coords[i + 1]!;
+      const bx = (b[0] - node[0]) * mPerDegLon;
+      const by = (b[1] - node[1]) * mPerDegLat;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 1e-6 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+      const cx = ax + dx * t;
+      const cy = ay + dy * t;
+      if (cx * cx + cy * cy <= maxReachSq) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Each service's band on the open line at a station's throat ends: by `${serviceId}|${end}`, the
  * [band, lanes] of every open-line piece of it drawn along a stretch of track that comes in to the
@@ -168,31 +194,7 @@ export function openLineEndBands(
     ) {
       continue;
     }
-    let touchesStation = false;
-    for (let i = 0; i < f.coords.length; i++) {
-      const a = f.coords[i]!;
-      const ax = (a[0] - node[0]) * mPerDegLon;
-      const ay = (a[1] - node[1]) * mPerDegLat;
-      if (ax * ax + ay * ay <= maxReachSq) {
-        touchesStation = true;
-        break;
-      }
-      if (i + 1 < f.coords.length) {
-        const b = f.coords[i + 1]!;
-        const bx = (b[0] - node[0]) * mPerDegLon;
-        const by = (b[1] - node[1]) * mPerDegLat;
-        const dx = bx - ax;
-        const dy = by - ay;
-        const l2 = dx * dx + dy * dy;
-        const t = l2 > 1e-6 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
-        const cx = ax + dx * t;
-        const cy = ay + dy * t;
-        if (cx * cx + cy * cy <= maxReachSq) {
-          touchesStation = true;
-          break;
-        }
-      }
-    }
+    const touchesStation = lineComesWithin(f.coords, node, mPerDegLon, mPerDegLat, maxReachSq);
     if (!touchesStation) continue;
     const band: [number, number] = [Number(f.tags.band ?? 0), Number(f.tags.lanes ?? 1)];
     const key = `${f.id}|${end}`;

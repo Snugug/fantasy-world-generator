@@ -1,6 +1,5 @@
-//! Port of packages/generator/src/settlement-ontology/register-endpoint.ts.
-//!
-//! Part of `synthesizeSettlementOntologies`: the lookups every settlement's synthesis reads. The
+//! The lookups every settlement's synthesis reads (port of
+//! packages/generator/src/settlement-ontology/register-endpoint.ts). The
 //! `Map`s of the TS are only ever looked up (never iterated), so they are hash maps here; the
 //! culture / religion / polity maps hold indexes into `state.cultures` / `state.religions` /
 //! `state.polities` (a later duplicate id wins, as with `new Map(entries)`).
@@ -36,7 +35,7 @@ impl MediumSet {
     }
 }
 
-pub struct SettlementOntologiesRegisterEndpoint {
+pub struct SettlementLookups {
     pub commodity_profiles: FxHashMap<u32, SettlementCommodityProfile>,
     pub connected_mediums: FxHashMap<i64, MediumSet>,
     pub culture_by_id: FxHashMap<u32, usize>,
@@ -51,7 +50,7 @@ pub struct SettlementOntologiesRegisterEndpoint {
     pub trade_contexts: BTreeMap<u32, SettlementTradeContext>,
 }
 
-pub fn settlement_ontologies_register_endpoint(state: &WorldState) -> SettlementOntologiesRegisterEndpoint {
+pub fn build_settlement_lookups(state: &WorldState) -> SettlementLookups {
     let polity_map: FxHashMap<u32, usize> = state.polities.iter().enumerate().map(|(i, p)| (p.id, i)).collect();
     let culture_by_id: FxHashMap<u32, usize> = state.cultures.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
     let religion_by_id: FxHashMap<u32, usize> = state.religions.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
@@ -89,7 +88,7 @@ pub fn settlement_ontologies_register_endpoint(state: &WorldState) -> Settlement
         state.settlements.iter().map(|st| st.economy.trade_throughput).filter(|&v| v > 0.0).collect();
     positive_trades.sort_by(f64::total_cmp);
     let median_trade = if !positive_trades.is_empty() { positive_trades[positive_trades.len() / 2] } else { 0.0 };
-    SettlementOntologiesRegisterEndpoint {
+    SettlementLookups {
         commodity_profiles,
         connected_mediums,
         culture_by_id,

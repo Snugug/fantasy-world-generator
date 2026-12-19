@@ -1,6 +1,7 @@
 // `MacroTransitSource`, `IndexedMacroLineFeature`, `indexMacroLineCollection`, `clipPolylineOutsideConvex`, `clipPolylineOutsideCircle`, `minDistSqPolylineToPoint` and what goes with them.
 import { lonLatToMercatorNormalized } from '@fantasy-maps/core';
 import type { Pt2 } from './clip-polygon-to-rect.js';
+import { flushKeptRun, type KeptRuns, pushKeptPoint } from './kept-runs.js';
 
 export type MacroTransitSource =
   | 'routes'
@@ -22,6 +23,34 @@ export interface IndexedMacroLineFeature {
 }
 
 const MACRO_CHUNK_SEGMENTS = 32;
+
+/** The box `[minX, minY, maxX, maxY]` of each run of `MACRO_CHUNK_SEGMENTS` segments of a line of `n` Mercator points. */
+function mercatorChunkBoxes(mercator: Float64Array, n: number): Float64Array {
+  const chunkCount = Math.ceil((n - 1) / MACRO_CHUNK_SEGMENTS);
+  const chunks = new Float64Array(chunkCount * 4);
+  for (let c = 0; c < chunkCount; c++) {
+    const iStart = c * MACRO_CHUNK_SEGMENTS;
+    const iEnd = Math.min(n - 1, (c + 1) * MACRO_CHUNK_SEGMENTS);
+    let cMinX = Infinity;
+    let cMinY = Infinity;
+    let cMaxX = -Infinity;
+    let cMaxY = -Infinity;
+    for (let i = iStart; i <= iEnd; i++) {
+      const nx = mercator[i * 2]!;
+      const ny = mercator[i * 2 + 1]!;
+      if (nx < cMinX) cMinX = nx;
+      if (ny < cMinY) cMinY = ny;
+      if (nx > cMaxX) cMaxX = nx;
+      if (ny > cMaxY) cMaxY = ny;
+    }
+    const b = c * 4;
+    chunks[b] = cMinX;
+    chunks[b + 1] = cMinY;
+    chunks[b + 2] = cMaxX;
+    chunks[b + 3] = cMaxY;
+  }
+  return chunks;
+}
 
 export function indexMacroLineCollection(
   collection: GeoJSON.FeatureCollection | undefined,
@@ -51,29 +80,7 @@ export function indexMacroLineCollection(
       if (lon > maxLon) maxLon = lon;
       if (lat > maxLat) maxLat = lat;
     }
-    const chunkCount = Math.ceil((n - 1) / MACRO_CHUNK_SEGMENTS);
-    const chunks = new Float64Array(chunkCount * 4);
-    for (let c = 0; c < chunkCount; c++) {
-      const iStart = c * MACRO_CHUNK_SEGMENTS;
-      const iEnd = Math.min(n - 1, (c + 1) * MACRO_CHUNK_SEGMENTS);
-      let cMinX = Infinity;
-      let cMinY = Infinity;
-      let cMaxX = -Infinity;
-      let cMaxY = -Infinity;
-      for (let i = iStart; i <= iEnd; i++) {
-        const nx = mercator[i * 2]!;
-        const ny = mercator[i * 2 + 1]!;
-        if (nx < cMinX) cMinX = nx;
-        if (ny < cMinY) cMinY = ny;
-        if (nx > cMaxX) cMaxX = nx;
-        if (ny > cMaxY) cMaxY = ny;
-      }
-      const b = c * 4;
-      chunks[b] = cMinX;
-      chunks[b + 1] = cMinY;
-      chunks[b + 2] = cMaxX;
-      chunks[b + 3] = cMaxY;
-    }
+    const chunks = mercatorChunkBoxes(mercator, n);
     const id = typeof f.id === 'number' ? f.id : Number(f.id ?? 0) || 0;
     out.push({
       id,
@@ -154,19 +161,7 @@ export function clipPolylineOutsideCircle(
 ): Pt2[][] {
   if (pts.length < 2 || r <= 0) return pts.length >= 2 ? [pts.map((p): Pt2 => [p[0], p[1]])] : [];
   const r2 = r * r;
-  const runs: Pt2[][] = [];
-  let cur: Pt2[] = [];
-
-  const pushPt = (p: Pt2) => {
-    const prev = cur[cur.length - 1];
-    if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 1e-3) {
-      cur.push(p);
-    }
-  };
-  const flush = () => {
-    if (cur.length >= 2) runs.push(cur);
-    cur = [];
-  };
+  const kept: KeptRuns = { runs: [], cur: [] };
 
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i]!;
@@ -188,10 +183,10 @@ export function clipPolylineOutsideCircle(
 
     if (disc <= 0) {
       if (aOut && bOut) {
-        if (cur.length === 0) pushPt([a[0], a[1]]);
-        pushPt([b[0], b[1]]);
+        if (kept.cur.length === 0) pushKeptPoint(kept, [a[0], a[1]]);
+        pushKeptPoint(kept, [b[0], b[1]]);
       } else {
-        flush();
+        flushKeptRun(kept);
       }
       continue;
     }
@@ -203,34 +198,34 @@ export function clipPolylineOutsideCircle(
     // Keep intervals in [0, 1] strictly outside (t0, t1)
     if (t1 <= 0 || t0 >= 1) {
       if (aOut && bOut) {
-        if (cur.length === 0) pushPt([a[0], a[1]]);
-        pushPt([b[0], b[1]]);
+        if (kept.cur.length === 0) pushKeptPoint(kept, [a[0], a[1]]);
+        pushKeptPoint(kept, [b[0], b[1]]);
       } else {
-        flush();
+        flushKeptRun(kept);
       }
     } else if (t0 <= 0 && t1 >= 1) {
-      flush();
+      flushKeptRun(kept);
     } else if (t0 > 0 && t1 < 1) {
       // Chord pierces circle: keep [0, t0] and [t1, 1] as two separate runs
-      if (cur.length === 0) pushPt([a[0], a[1]]);
-      pushPt([a[0] + dx * t0, a[1] + dy * t0]);
-      flush();
-      pushPt([a[0] + dx * t1, a[1] + dy * t1]);
-      pushPt([b[0], b[1]]);
+      if (kept.cur.length === 0) pushKeptPoint(kept, [a[0], a[1]]);
+      pushKeptPoint(kept, [a[0] + dx * t0, a[1] + dy * t0]);
+      flushKeptRun(kept);
+      pushKeptPoint(kept, [a[0] + dx * t1, a[1] + dy * t1]);
+      pushKeptPoint(kept, [b[0], b[1]]);
     } else if (t0 > 0) {
       // Enters circle at t0: keep [0, t0] then flush
-      if (cur.length === 0) pushPt([a[0], a[1]]);
-      pushPt([a[0] + dx * t0, a[1] + dy * t0]);
-      flush();
+      if (kept.cur.length === 0) pushKeptPoint(kept, [a[0], a[1]]);
+      pushKeptPoint(kept, [a[0] + dx * t0, a[1] + dy * t0]);
+      flushKeptRun(kept);
     } else {
       // Exits circle at t1: start fresh run [t1, 1]
-      flush();
-      pushPt([a[0] + dx * t1, a[1] + dy * t1]);
-      pushPt([b[0], b[1]]);
+      flushKeptRun(kept);
+      pushKeptPoint(kept, [a[0] + dx * t1, a[1] + dy * t1]);
+      pushKeptPoint(kept, [b[0], b[1]]);
     }
   }
-  flush();
-  return runs;
+  flushKeptRun(kept);
+  return kept.runs;
 }
 
 export function minDistSqPolylineToPoint(pts: ReadonlyArray<Pt2>, px: number, py: number): number {
