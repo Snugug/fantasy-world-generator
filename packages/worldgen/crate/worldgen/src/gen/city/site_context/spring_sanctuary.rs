@@ -51,12 +51,9 @@ impl SiteBuild<'_> {
         true
     }
 
-    /// Detects any in-city river spring (`rv.coordinates[0..2]` inside `base_radius_m * 1.05` on
-    /// allowed dry ground) and registers its reserved Civic Spring Precinct strictly clear of city
-    /// walls and deflected railway corridors (shifting outside the wall/rail if needed).
-    pub(crate) fn detect_spring_sanctuary(&mut self) {
+    /// The radius of the wall ring about the centre, when the settlement is walled.
+    fn wall_ring_radius(&self) -> Option<f64> {
         let settlement = self.settlement;
-        let [cx, cy] = self.q.center;
         let base_r = self.base_radius_m;
 
         let wall_style = self.palimpsest.wall_style();
@@ -71,12 +68,58 @@ impl SiteBuild<'_> {
             && wall_topo != WallTopology::Unwalled
             && nomadic_can_wall)
             || is_ruin;
-        let wall_r = if has_walls {
+        if has_walls {
             let scale = if wall_topo == WallTopology::ConcentricRings { 0.80 } else { 0.78 };
             Some(base_r * scale)
         } else {
             None
-        };
+        }
+    }
+
+    /// Shift cleanly outside the wall & clear of rail corridors if near the wall/rail.
+    fn shifted_spring_spot(&self, [sx, sy]: Pt, pool_radius_m: f64, apron_radius_m: f64, wall_r: Option<f64>) -> Option<Pt> {
+        let [cx, cy] = self.q.center;
+        let src_ang = f64::atan2(sy - cy, sx - cx);
+        let mut best: Option<(f64, Pt)> = None;
+        let mut target_radii: Vec<f64> = Vec::new();
+        if let Some(wr) = wall_r {
+            target_radii.push(wr + apron_radius_m + 48.0);
+            target_radii.push(wr + apron_radius_m + 90.0);
+            let src_r = crate::math::len2(sx - cx, sy - cy);
+            if src_r < wr - 15.0 && wr > apron_radius_m + 115.0 {
+                target_radii.push(wr - apron_radius_m - 52.0);
+            }
+        } else {
+            let src_r = crate::math::len2(sx - cx, sy - cy);
+            target_radii.push(src_r + 55.0);
+            target_radii.push((src_r - 55.0).max(75.0));
+        }
+        for &tr in &target_radii {
+            for &da in &[0.0_f64, 0.14, -0.14, 0.28, -0.28, 0.45, -0.45] {
+                let a = src_ang + da;
+                let px = cx + a.cos() * tr;
+                let py = cy + a.sin() * tr;
+                let shift = crate::math::len2(px - sx, py - sy);
+                if shift <= 200.0
+                    && self.is_spring_spot_clear(px, py, pool_radius_m, apron_radius_m, wall_r)
+                    && best.is_none_or(|(bd, _)| shift < bd)
+                {
+                    best = Some((shift, [px, py]));
+                }
+            }
+        }
+        best.map(|(_, pt)| pt)
+    }
+
+    /// Detects any in-city river spring (`rv.coordinates[0..2]` inside `base_radius_m * 1.05` on
+    /// allowed dry ground) and registers its reserved Civic Spring Precinct strictly clear of city
+    /// walls and deflected railway corridors (shifting outside the wall/rail if needed).
+    pub(crate) fn detect_spring_sanctuary(&mut self) {
+        let settlement = self.settlement;
+        let [cx, cy] = self.q.center;
+        let base_r = self.base_radius_m;
+
+        let wall_r = self.wall_ring_radius();
 
         for rv in &self.state.rivers {
             if rv.coordinates.len() < 4 || rv.source_lake_waterbody_id.is_some() {
@@ -97,37 +140,7 @@ impl SiteBuild<'_> {
             let chosen = if self.is_spring_spot_clear(sx, sy, pool_radius_m, apron_radius_m, wall_r) {
                 Some([sx, sy])
             } else {
-                // Shift cleanly outside the wall & clear of rail corridors if near the wall/rail.
-                let src_ang = f64::atan2(sy - cy, sx - cx);
-                let mut best: Option<(f64, Pt)> = None;
-                let mut target_radii: Vec<f64> = Vec::new();
-                if let Some(wr) = wall_r {
-                    target_radii.push(wr + apron_radius_m + 48.0);
-                    target_radii.push(wr + apron_radius_m + 90.0);
-                    let src_r = crate::math::len2(sx - cx, sy - cy);
-                    if src_r < wr - 15.0 && wr > apron_radius_m + 115.0 {
-                        target_radii.push(wr - apron_radius_m - 52.0);
-                    }
-                } else {
-                    let src_r = crate::math::len2(sx - cx, sy - cy);
-                    target_radii.push(src_r + 55.0);
-                    target_radii.push((src_r - 55.0).max(75.0));
-                }
-                for &tr in &target_radii {
-                    for &da in &[0.0_f64, 0.14, -0.14, 0.28, -0.28, 0.45, -0.45] {
-                        let a = src_ang + da;
-                        let px = cx + a.cos() * tr;
-                        let py = cy + a.sin() * tr;
-                        let shift = crate::math::len2(px - sx, py - sy);
-                        if shift <= 200.0
-                            && self.is_spring_spot_clear(px, py, pool_radius_m, apron_radius_m, wall_r)
-                            && best.is_none_or(|(bd, _)| shift < bd)
-                        {
-                            best = Some((shift, [px, py]));
-                        }
-                    }
-                }
-                best.map(|(_, pt)| pt)
+                self.shifted_spring_spot([sx, sy], pool_radius_m, apron_radius_m, wall_r)
             };
 
             if let Some(center) = chosen {

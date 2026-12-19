@@ -2,7 +2,7 @@
 //! how clear of roads a site is, then by whether the plan's goods depot and turntable fit there.
 
 use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
-use super::road_conflict_at_2::FoundSite;
+use super::station_siting::FoundSite;
 use crate::gen::city::station_layout::StationLayout;
 
 /// A candidate of the search: the first layout, or `laid[i]`.

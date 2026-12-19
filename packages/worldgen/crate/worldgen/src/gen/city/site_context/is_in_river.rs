@@ -1,283 +1,145 @@
 //! Port of packages/generator/src/city/site-context/is-in-river.ts.
 
-use super::build_city_site_context_args::SiteBuild;
-use super::clip_world_ring_to_local_box::{build_ring_bands, clip_world_ring_to_local_box, RingBands};
-use super::get_world_water_index::{bbox_overlaps_range, get_world_water_index, CityCaches, MeterRingWithBbox, RailStationMode};
-use super::river_polygons::extract_local_rivers_and_polys;
-pub use super::site_queries::SiteQueries;
-use crate::core::geo::{deg_to_rad, rad_to_deg};
-use crate::core::{
-    local_meters_to_lon_lat, lon_lat_to_local_meters, resolve_settlement_scale_band, ArchitecturalStyle, Biome, Settlement,
-    SettlementTerrainFeature, WorldState, BIOMES,
-};
-use crate::gen::architectural_styles::get_architectural_style_spec;
-use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, ring_bbox, Pt};
-use crate::gen::city::palimpsest::{resolve_city_palimpsest, style_index_of};
-use crate::gen::terrain_ground::ground_elevation_at;
-use std::f64::consts::PI;
 
-fn resolve_dry_land_biome(state: &WorldState, cell_id: usize) -> Biome {
-    let cells = &state.cells;
-    let raw = if cell_id < cells.biome_id.len() {
-        BIOMES.get(cells.biome_id[cell_id] as usize).copied().unwrap_or(Biome::TemperateDeciduousForest)
+use super::build_city_site_context_args::{RailTopology, RouteBearings, SiteBuild};
+use super::clip_world_ring_to_local_box::{build_ring_bands, RingBands};
+use super::get_world_water_index::{get_world_water_index, CityCaches};
+use super::river_polygons::extract_local_rivers_and_polys;
+use super::site_frame::{clip_water_rings, sample_elevation_plane, ElevationPlane, LocalClipBox, SiteEnvelope, SiteIdentity};
+pub use super::site_queries::SiteQueries;
+use crate::core::{Settlement, SettlementTerrainFeature, WorldState};
+use crate::gen::city::geom_helpers::Pt;
+
+/// What the first stage works out about the ground and water around the settlement.
+struct SiteSurroundings {
+    q: SiteQueries,
+    local_rivers: Vec<Vec<Pt>>,
+    all_dry: bool,
+    shore_search_r_sq: f64,
+}
+
+/// Everything the first stage of the build works out, before it is laid into the `SiteBuild`.
+struct FirstStage {
+    identity: SiteIdentity,
+    envelope: SiteEnvelope,
+    clip: LocalClipBox,
+    plane: ElevationPlane,
+    around: SiteSurroundings,
+}
+
+/// Nearby landmass & lake polygons, rivers and bank polygons clipped to the local city box, as
+/// the queries the later stages ask.
+fn survey_surroundings(
+    state: &WorldState,
+    settlement: &Settlement,
+    caches: &CityCaches,
+    clip: &LocalClipBox,
+    plane: &ElevationPlane,
+    base_radius_m: f64,
+) -> SiteSurroundings {
+    let clip_bound_m = clip.clip_bound_m;
+    // Nearby landmass & lake polygons clipped cleanly to local city box (wider search for harbors)
+    let water_idx = get_world_water_index(state, caches);
+    let landmass_rings = clip_water_rings(state, settlement, clip, &water_idx.landmass);
+    let lake_rings = clip_water_rings(state, settlement, clip, &water_idx.lakes);
+    let has_landmass_polys = !state.landmass_polygons.is_empty();
+    let full_box_dry_land = has_landmass_polys
+        && landmass_rings.len() == 1
+        && landmass_rings[0].ring.len() == 4
+        && lake_rings.is_empty()
+        && landmass_rings[0].ring.iter().all(|&[rx, ry]| {
+            (rx.abs() - clip_bound_m).abs() < 0.5 && (ry.abs() - clip_bound_m).abs() < 0.5
+        });
+    let landmass_bands: Vec<Option<RingBands>> = landmass_rings.iter().map(build_ring_bands).collect();
+    let lake_bands: Vec<Option<RingBands>> = lake_rings.iter().map(build_ring_bands).collect();
+    // Extract local rivers, secondary channels, and asymmetric bank polygons into local meters
+    let river_limit = clip_bound_m;
+    let (local_river_runs, local_river_polys) = extract_local_rivers_and_polys(
+        state,
+        water_idx,
+        settlement,
+        clip.m_per_deg_lon,
+        clip.m_per_deg_lat,
+        river_limit,
+        clip.q_min_lon,
+        clip.q_max_lon,
+        clip.q_min_lat,
+        clip.q_max_lat,
+    );
+    let local_rivers: Vec<Vec<Pt>> = local_river_runs.iter().map(|run| run.pts.clone()).collect();
+    let all_dry = full_box_dry_land && local_river_runs.is_empty() && local_river_polys.is_empty();
+    let shore_search_r = if clip.has_harbor {
+        f64::min(clip_bound_m - 40.0, 3_600.0)
     } else {
-        Biome::TemperateDeciduousForest
+        f64::min(clip_bound_m - 40.0, base_radius_m * 1.45)
     };
-    if !matches!(raw, Biome::Ocean | Biome::Lake) {
-        return raw;
-    }
-    let mesh = &state.mesh;
-    if cell_id < mesh.cell_count as usize && cell_id + 1 < mesh.cell_neighbor_offsets.len() {
-        let sx = mesh.cell_lon[cell_id] as f64;
-        let sy = mesh.cell_lat[cell_id] as f64;
-        let mut best_non_ice: Option<(f64, Biome)> = None;
-        let mut best_any: Option<(f64, Biome)> = None;
-        let mut consider = |nb: usize| {
-            let Some(&bid) = cells.biome_id.get(nb) else { return };
-            let Some(&b) = BIOMES.get(bid as usize) else { return };
-            if matches!(b, Biome::Ocean | Biome::Lake) {
-                return;
-            }
-            let d2 = (mesh.cell_lon[nb] as f64 - sx).powi(2) + (mesh.cell_lat[nb] as f64 - sy).powi(2);
-            if b != Biome::Ice && best_non_ice.is_none_or(|(bd, _)| d2 < bd) {
-                best_non_ice = Some((d2, b));
-            }
-            if best_any.is_none_or(|(bd, _)| d2 < bd) {
-                best_any = Some((d2, b));
-            }
-        };
-        let s0 = mesh.cell_neighbor_offsets[cell_id] as usize;
-        let e0 = mesh.cell_neighbor_offsets[cell_id + 1] as usize;
-        for &nb in &mesh.cell_neighbor_ids[s0..e0] {
-            let nbi = nb as usize;
-            consider(nbi);
-            if nbi + 1 < mesh.cell_neighbor_offsets.len() {
-                let s1 = mesh.cell_neighbor_offsets[nbi] as usize;
-                let e1 = mesh.cell_neighbor_offsets[nbi + 1] as usize;
-                for &nb2 in &mesh.cell_neighbor_ids[s1..e1] {
-                    consider(nb2 as usize);
-                }
-            }
-        }
-        if let Some((_, b)) = best_non_ice.or(best_any) {
-            return b;
-        }
-    }
-    Biome::TemperateDeciduousForest
+    let shore_search_r_sq = shore_search_r * shore_search_r;
+    let q = SiteQueries {
+        full_box_dry_land,
+        has_landmass_polys,
+        landmass_rings,
+        lake_rings,
+        landmass_bands,
+        lake_bands,
+        local_river_runs,
+        local_river_polys,
+        e0: plane.e0,
+        d_edx: plane.d_edx,
+        d_edy: plane.d_edy,
+        ..SiteQueries::default()
+    };
+    SiteSurroundings { q, local_rivers, all_dry, shore_search_r_sq }
 }
 
 impl<'a> SiteBuild<'a> {
     /// Part of `buildCitySiteContext`: `meta`, `cells`, `radiusM`, `culture`, `style`, `styleIndex` and what goes with them.
     pub(crate) fn city_site_context_is_in_river(state: &'a WorldState, settlement: &'a Settlement, caches: &'a CityCaches) -> Self {
-        let meta = &state.meta;
-        let radius_m = meta.planet_radius_meters;
-        let culture = state.cultures.iter().find(|c| c.id == settlement.culture_id);
-        let style: ArchitecturalStyle = settlement
-            .architecture
-            .as_ref()
-            .map(|a| a.primary_style)
-            .or(culture.map(|c| c.architectural_style))
-            .unwrap_or(ArchitecturalStyle::MedievalEuropean);
-        let style_index = style_index_of(style);
-        let style_spec = get_architectural_style_spec(style);
-        let palimpsest = resolve_city_palimpsest(state, settlement, style);
-        let scale_band = resolve_settlement_scale_band(settlement.population, settlement.administrative_tier);
-        let biome = resolve_dry_land_biome(state, settlement.cell_id as usize);
-        let raw_mult = style_spec.tile_anchor.footprint_scale_multiplier;
-        // Calibrate city physical span (~3,200 people/km^2 pre-industrial density) while honoring cultural multiplier
-        let scale_mult = 1.65 * raw_mult;
-        let mut envelope: Vec<Pt> = Vec::new();
-        if settlement.boundary_polygon.len() >= 3 {
-            for &[lon, lat] in &settlement.boundary_polygon {
-                let [dx, dy] = lon_lat_to_local_meters(settlement.lon, settlement.lat, lon, lat, radius_m);
-                envelope.push([dx * scale_mult, dy * scale_mult]);
-            }
-            envelope = ensure_closed_unique_ring(&envelope, 100.0).unwrap_or_default();
-        }
-        if envelope.len() < 3 {
-            let fallback_r = f64::max(
-                160.0,
-                (((f64::max(500.0, settlement.population) / 3_200.0) * 1_000_000.0) / PI).sqrt(),
-            ) * raw_mult;
-            envelope = Vec::with_capacity(24);
-            for i in 0..24 {
-                let a = (i as f64 / 24.0) * PI * 2.0;
-                envelope.push([f64::cos(a) * fallback_r, f64::sin(a) * fallback_r]);
-            }
-        }
-        let mut sum_r = 0.0;
-        let mut max_r = 0.0;
-        for &[x, y] in &envelope {
-            let r = crate::math::len2(x, y);
-            sum_r += r;
-            if r > max_r {
-                max_r = r;
-            }
-        }
-        let unclamped_r = f64::max(120.0, sum_r / envelope.len() as f64);
-        // Pre-industrial metropolises grow denser rather than sprawling to modern car-suburb radii
-        // (compress normalized human radius before cultural footprintScaleMultiplier so cyclopean/burrow ratios stay exact)
-        let norm_r = unclamped_r / f64::max(0.25, raw_mult);
-        let mut target_r = unclamped_r;
-        if norm_r > 1_600.0 {
-            let compressed_norm_r = f64::min(2_800.0, 1_600.0 + (norm_r - 1_600.0) * 0.45);
-            target_r = compressed_norm_r * raw_mult;
-            let comp_scale = target_r / unclamped_r;
-            for p in envelope.iter_mut() {
-                *p = [p[0] * comp_scale, p[1] * comp_scale];
-            }
-            max_r *= comp_scale;
-        }
-        if max_r > 7_000.0 {
-            let clamp_scale = 7_000.0 / max_r;
-            for p in envelope.iter_mut() {
-                *p = [p[0] * clamp_scale, p[1] * clamp_scale];
-            }
-            max_r = 7_000.0;
-        }
-        let base_radius_m = f64::min(7_000.0, target_r);
-        let max_extent_m = f64::min(7_400.0, f64::max(base_radius_m * 1.35, max_r * 1.15));
-        // Nearby landmass & lake polygons clipped cleanly to local city box (wider search for harbors)
-        let water_idx = get_world_water_index(state, caches);
+        let radius_m = state.meta.planet_radius_meters;
+        let identity = SiteIdentity::resolve(state, settlement);
+        let envelope = SiteEnvelope::build(settlement, radius_m, identity.style_spec.tile_anchor.footprint_scale_multiplier);
         let has_harbor = settlement.physical_form.terrain_features.contains(&SettlementTerrainFeature::Harbor);
-        let clip_bound_m = f64::min(
-            7_600.0,
-            if has_harbor { f64::max(max_extent_m + 600.0, 3_800.0) } else { max_extent_m + 400.0 },
-        );
-        let cos_lat = f64::max(1e-5, f64::cos(deg_to_rad(settlement.lat)));
-        let m_per_deg_lat = deg_to_rad(1.0) * radius_m;
-        let m_per_deg_lon = m_per_deg_lat * cos_lat;
-        let d_lat = rad_to_deg(clip_bound_m / radius_m);
-        let d_lon = rad_to_deg(clip_bound_m / (radius_m * cos_lat));
-        let q_min_lon = settlement.lon - d_lon;
-        let q_max_lon = settlement.lon + d_lon;
-        let q_min_lat = settlement.lat - d_lat;
-        let q_max_lat = settlement.lat + d_lat;
-        let clip_entries = |entries: &[super::get_world_water_index::LonLatRingEntry]| -> Vec<MeterRingWithBbox> {
-            let mut rings: Vec<MeterRingWithBbox> = Vec::new();
-            for entry in entries {
-                let clipped = clip_world_ring_to_local_box(
-                    state,
-                    entry,
-                    settlement.lon,
-                    settlement.lat,
-                    q_min_lon,
-                    q_max_lon,
-                    q_min_lat,
-                    q_max_lat,
-                    m_per_deg_lon,
-                    m_per_deg_lat,
-                    clip_bound_m,
-                );
-                if let Some(clipped) = clipped {
-                    let bbox = ring_bbox(&clipped);
-                    if bbox_overlaps_range(&bbox, clip_bound_m - 50.0) {
-                        rings.push(MeterRingWithBbox { bbox, ring: clipped });
-                    }
-                }
-            }
-            rings
-        };
-        let landmass_rings = clip_entries(&water_idx.landmass);
-        let lake_rings = clip_entries(&water_idx.lakes);
-        // Sample a 3-point local elevation plane via core's smoothGroundElevation
-        let probe = f64::max(40.0, base_radius_m * 0.45);
-        let e0 = ground_elevation_at(&caches.ground, state, settlement.lon, settlement.lat);
-        let [lon_e, lat_e] = local_meters_to_lon_lat(settlement.lon, settlement.lat, probe, 0.0, radius_m);
-        let [lon_n, lat_n] = local_meters_to_lon_lat(settlement.lon, settlement.lat, 0.0, probe, radius_m);
-        let e_x = ground_elevation_at(&caches.ground, state, lon_e, lat_e);
-        let e_y = ground_elevation_at(&caches.ground, state, lon_n, lat_n);
-        let d_edx = (e_x - e0) / probe;
-        let d_edy = (e_y - e0) / probe;
-        let gx_elev = (e_x - e0) * 2.0;
-        let gy_elev = (e_y - e0) * 2.0;
-        let uphill_angle_rad = if crate::math::len2(gx_elev, gy_elev) > 0.05 { f64::atan2(gy_elev, gx_elev) } else { PI * 0.35 };
-        let contour_angle_rad = uphill_angle_rad + PI * 0.5;
-        let has_landmass_polys = !state.landmass_polygons.is_empty();
-        let full_box_dry_land = has_landmass_polys
-            && landmass_rings.len() == 1
-            && landmass_rings[0].ring.len() == 4
-            && lake_rings.is_empty()
-            && landmass_rings[0].ring.iter().all(|&[rx, ry]| {
-                (rx.abs() - clip_bound_m).abs() < 0.5 && (ry.abs() - clip_bound_m).abs() < 0.5
-            });
-        let landmass_bands: Vec<Option<RingBands>> = landmass_rings.iter().map(build_ring_bands).collect();
-        let lake_bands: Vec<Option<RingBands>> = lake_rings.iter().map(build_ring_bands).collect();
-        // Extract local rivers, secondary channels, and asymmetric bank polygons into local meters
-        let river_limit = clip_bound_m;
-        let (local_river_runs, local_river_polys) = extract_local_rivers_and_polys(
-            state,
-            water_idx,
-            settlement,
-            m_per_deg_lon,
-            m_per_deg_lat,
-            river_limit,
-            q_min_lon,
-            q_max_lon,
-            q_min_lat,
-            q_max_lat,
-        );
-        let local_rivers: Vec<Vec<Pt>> = local_river_runs.iter().map(|run| run.pts.clone()).collect();
-        let all_dry = full_box_dry_land && local_river_runs.is_empty() && local_river_polys.is_empty();
-        let shore_search_r = if has_harbor {
-            f64::min(clip_bound_m - 40.0, 3_600.0)
-        } else {
-            f64::min(clip_bound_m - 40.0, base_radius_m * 1.45)
-        };
-        let shore_search_r_sq = shore_search_r * shore_search_r;
-        let q = SiteQueries {
-            full_box_dry_land,
-            has_landmass_polys,
-            landmass_rings,
-            lake_rings,
-            landmass_bands,
-            lake_bands,
-            local_river_runs,
-            local_river_polys,
-            e0,
-            d_edx,
-            d_edy,
-            ..SiteQueries::default()
-        };
+        let clip = LocalClipBox::around(settlement, radius_m, envelope.max_extent_m, has_harbor);
+        let plane = sample_elevation_plane(state, settlement, caches, radius_m, envelope.base_radius_m);
+        let around = survey_surroundings(state, settlement, caches, &clip, &plane, envelope.base_radius_m);
+        let first = FirstStage { identity, envelope, clip, plane, around };
+        Self::with_first_stage(state, settlement, caches, radius_m, first)
+    }
+
+    /// The build with the first stage's results filled in and every later stage's output empty.
+    fn with_first_stage(state: &'a WorldState, settlement: &'a Settlement, caches: &'a CityCaches, radius_m: f64, first: FirstStage) -> Self {
+        let FirstStage { identity, envelope, clip, plane, around } = first;
         SiteBuild {
             state,
             settlement,
             caches,
             radius_m,
-            style,
-            style_index,
-            style_spec,
-            palimpsest,
-            scale_band,
-            biome,
-            envelope,
-            base_radius_m,
-            max_extent_m,
-            has_harbor,
-            clip_bound_m,
-            m_per_deg_lat,
-            m_per_deg_lon,
-            uphill_angle_rad,
-            contour_angle_rad,
-            q,
-            local_rivers,
-            all_dry,
+            style: identity.style,
+            style_index: identity.style_index,
+            style_spec: identity.style_spec,
+            palimpsest: identity.palimpsest,
+            scale_band: identity.scale_band,
+            biome: identity.biome,
+            envelope: envelope.ring,
+            base_radius_m: envelope.base_radius_m,
+            max_extent_m: envelope.max_extent_m,
+            has_harbor: clip.has_harbor,
+            clip_bound_m: clip.clip_bound_m,
+            m_per_deg_lat: clip.m_per_deg_lat,
+            m_per_deg_lon: clip.m_per_deg_lon,
+            uphill_angle_rad: plane.uphill_angle_rad,
+            contour_angle_rad: plane.contour_angle_rad,
+            q: around.q,
+            local_rivers: around.local_rivers,
+            all_dry: around.all_dry,
             best_shore: None,
-            shore_search_r_sq,
+            shore_search_r_sq: around.shore_search_r_sq,
             harbor_waterfront: None,
             incoming_roads: Vec::new(),
             rail_corridors: Vec::new(),
-            land_bearings: Vec::new(),
-            rail_bearings: Vec::new(),
-            water_bearings: Vec::new(),
-            airship_bearings: Vec::new(),
-            teleport_bearings: Vec::new(),
+            bearings: RouteBearings::default(),
             probe_dist: 0.0,
             has_rail_endpoint: false,
-            distinct_rail_branches: Vec::new(),
-            rail_branch_count: 0.0,
-            rail_service_count: 0.0,
-            rail_station_mode: RailStationMode::None,
+            rail_topology: RailTopology::unclassified(),
             shoreline_points: Vec::new(),
             water_bearing_rad: None,
             dry_envelope: Vec::new(),

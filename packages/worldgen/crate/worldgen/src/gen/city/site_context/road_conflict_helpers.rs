@@ -1,4 +1,4 @@
-//! Wet-footprint and bounding-box helpers extracted from `road_conflict_at_2.rs`.
+//! Wet-footprint and bounding-box helpers extracted from `station_siting.rs`.
 
 use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
 use crate::gen::city::station_layout::{
