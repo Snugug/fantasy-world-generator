@@ -23,27 +23,28 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 role: ln.role,
                 conn_a: ln.conn_a,
                 conn_b: ln.conn_b,
-                track: self.lane_index_to_track.get(i).copied().unwrap_or(-1),
-                pts: self.lane_local.get(i).cloned().unwrap_or_default(),
+                track: self.throats.lane_index_to_track.get(i).copied().unwrap_or(-1),
+                pts: self.throats.lane_local.get(i).cloned().unwrap_or_default(),
                 run_y: AB {
-                    a: self.fan_a.toe.get(&i).map_or(ln.y, |t| t.run_y),
-                    b: self.fan_b.as_ref().and_then(|fb| fb.toe.get(&i)).map_or(ln.y, |t| t.run_y),
+                    a: self.throats.fan_a.toe.get(&i).map_or(ln.y, |t| t.run_y),
+                    b: self.throats.fan_b.as_ref().and_then(|fb| fb.toe.get(&i)).map_or(ln.y, |t| t.run_y),
                 },
             })
             .collect();
         let goods_platform_tracks: Vec<usize> = self
+            .features
             .platforms
             .iter()
             .filter(|p| p.kind == StationPlatformKind::LoadingBank || p.kind == StationPlatformKind::CattleDock)
             .flat_map(|p| p.tracks.iter().copied())
             .collect();
-        let goods_side = if self.goods_layout == StationGoodsLayout::Yard && self.yard_choice.is_some() {
-            Some(self.yard_choice.unwrap().side)
+        let goods_side = if self.goods_choice.goods_layout == StationGoodsLayout::Yard && self.goods_choice.yard_choice.is_some() {
+            Some(self.goods_choice.yard_choice.unwrap().side)
         } else {
-            self.exchange_choice.map(|ex| ex.yard.side)
+            self.goods_choice.exchange_choice.map(|ex| ex.yard.side)
         };
         // The way along the axis the exchange lead trails (from its heel towards its toe).
-        let exchange_trailing = self.exchange_choice.map(|ex| {
+        let exchange_trailing = self.goods_choice.exchange_choice.map(|ex| {
             if (if ex.outward { -ex.yard.s_e } else { ex.yard.s_e }) > 0.0 {
                 StationDir::AToB
             } else {
@@ -51,14 +52,14 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             }
         });
         let crossover_m = AB {
-            a: self.zone_a + self.fan_a.fan + 6.0,
-            b: match self.fan_b.as_ref() {
+            a: self.zone_a + self.throats.fan_a.fan + 6.0,
+            b: match self.throats.fan_b.as_ref() {
                 Some(fb) => self.zone_b + fb.fan + 6.0,
                 None => 0.0,
             },
         };
-        let freight_tracks = self.branch_tracks.clone();
-        let exchange_sidings = self.exchange_siding_tracks.clone();
+        let freight_tracks = self.freight.branch_tracks.clone();
+        let exchange_sidings = self.freight.exchange_siding_tracks.clone();
         let mut tracks = std::mem::take(&mut self.tracks_out);
         let service_paths = assign_station_services(AssignInput {
             calls: &self.calls,
@@ -71,7 +72,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             double_at: self.double_at,
             track_spacing_m: self.d,
             turnout_n: self.n_turn,
-            throat_ends_m: AB { a: self.throat_a, b: if self.terminus { 0.0 } else { self.throat_b } },
+            throat_ends_m: AB { a: self.throats.throat_a, b: if self.terminus { 0.0 } else { self.throats.throat_b } },
             zone_m: AB { a: self.zone_a, b: self.zone_b },
             crossover_m,
             platform_ends_m: AB { a: self.plat_end_a, b: self.plat_end_b },
@@ -80,7 +81,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             exchange_sidings: Some(exchange_sidings),
             trip_service_id: Some(trip_service_id_for(self.input.settlement.id)),
             exchange_trailing,
-            building_side: self.building_side,
+            building_side: self.features.building_side,
             to_world: &to_world,
         });
         self.tracks_out = tracks;
@@ -95,7 +96,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             }
         }
         let mut local_box: [f64; 4] = [f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY];
-        for sg in &self.footprint_segs {
+        for sg in &self.ground.footprint_segs {
             for [px, py] in [[sg[0], sg[1]], [sg[2], sg[3]]] {
                 let dx = px - hub[0];
                 let dy = py - hub[1];

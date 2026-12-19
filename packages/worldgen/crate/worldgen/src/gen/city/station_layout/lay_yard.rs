@@ -51,15 +51,15 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
     fn push_box(&mut self, b: &PlatformBox) {
         let ring: Vec<Pt> =
             vec![self.to_world(b.s0, b.y0), self.to_world(b.s1, b.y0), self.to_world(b.s1, b.y1), self.to_world(b.s0, b.y1)];
-        self.rects.push([b.s0, b.s1, b.y0, b.y1]);
+        self.ground.rects.push([b.s0, b.s1, b.y0, b.y1]);
         let tracks: Vec<usize> = b
             .lanes
             .iter()
-            .map(|&li| self.lane_index_to_track.get(li).copied().unwrap_or(-1))
+            .map(|&li| self.throats.lane_index_to_track.get(li).copied().unwrap_or(-1))
             .filter(|&t| t >= 0)
             .map(|t| t as usize)
             .collect();
-        self.platforms.push(StationPlatformArea { ring, tracks, kind: b.kind });
+        self.features.platforms.push(StationPlatformArea { ring, tracks, kind: b.kind });
     }
 
     /// `layYard(frame, hsLen, opts)`: a goods yard laid in a frame; returns its sidings' track indexes.
@@ -82,9 +82,9 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             let ring: Vec<Pt> =
                 vec![me.frame_at(&frame, a0, c0), me.frame_at(&frame, a1, c0), me.frame_at(&frame, a1, c1), me.frame_at(&frame, a0, c1)];
             if let (Some(p), Some(q)) = (frame.station(a0, c0), frame.station(a1, c1)) {
-                me.rects.push([f64::min(p[0], q[0]), f64::max(p[0], q[0]), f64::min(p[1], q[1]), f64::max(p[1], q[1])]);
+                me.ground.rects.push([f64::min(p[0], q[0]), f64::max(p[0], q[0]), f64::min(p[1], q[1]), f64::max(p[1], q[1])]);
             }
-            me.platforms.push(StationPlatformArea {
+            me.features.platforms.push(StationPlatformArea {
                 ring,
                 tracks: if track_idx >= 0 { vec![track_idx as usize] } else { Vec::new() },
                 kind,
@@ -126,9 +126,9 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 self.frame_at(&frame, shed_near, off_js + 6.0),
                 self.frame_at(&frame, shed_far, off_js + 6.0),
             ];
-            self.goods_shed = Some(ring);
+            self.features.goods_shed = Some(ring);
             if let (Some(p), Some(q)) = (frame.station(shed_far, off_js - 2.0), frame.station(shed_near, off_js + 6.0)) {
-                self.rects.push([f64::min(p[0], q[0]), f64::max(p[0], q[0]), f64::min(p[1], q[1]), f64::max(p[1], q[1])]);
+                self.ground.rects.push([f64::min(p[0], q[0]), f64::max(p[0], q[0]), f64::min(p[1], q[1]), f64::max(p[1], q[1])]);
             }
         }
         let side_edge = self.side_edge;
@@ -163,13 +163,13 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             let cr = self.siding_offset(j) + side_edge + 3.0 + 0.5 + 3.0;
             if j + 1 < sidings {
                 let road = vec![self.frame_at(&frame, a_buf, cr), self.frame_at(&frame, a_zone, cr)];
-                self.yard_roads.push(road);
+                self.features.yard_roads.push(road);
             }
             j += 2;
         }
         let c_out = off_jo + side_edge + (if self.goods.cattle_dock { 6.0 } else { 3.0 }) + 4.5;
         let road = vec![self.frame_at(&frame, a_buf - 6.0, c_out), self.frame_at(&frame, a_zone + 6.0, c_out)];
-        self.yard_roads.push(road);
+        self.features.yard_roads.push(road);
         siding_track
     }
 
@@ -181,11 +181,11 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             let mut pts: Vec<[f64; 2]> = Vec::new();
             // a end
             if ln.conn_a {
-                if let Some(ft) = self.fan_a.toe.get(&i).copied() {
+                if let Some(ft) = self.throats.fan_a.toe.get(&i).copied() {
                     let start = -(self.zone_a + ft.toe);
                     pts.extend(diverge_pts(start, ft.run_y, 1.0, ln.y - ft.run_y, n_turn));
-                } else if self.straight_a.contains(&i) {
-                    pts.push([-self.throat_a, ln.y]);
+                } else if self.throats.straight_a.contains(&i) {
+                    pts.push([-self.throats.throat_a, ln.y]);
                 } else {
                     pts.push([-self.zone_a, ln.y]);
                 }
@@ -193,15 +193,15 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 pts.push([ln.s0, ln.y]);
             }
             // b end
-            let fan_b_toe = self.fan_b.as_ref().map(|fb| fb.toe.get(&i).copied());
+            let fan_b_toe = self.throats.fan_b.as_ref().map(|fb| fb.toe.get(&i).copied());
             if ln.conn_b && fan_b_toe.is_some() {
                 if let Some(ft) = fan_b_toe.unwrap() {
                     let start = self.zone_b + ft.toe;
                     let mut dp = diverge_pts(start, ft.run_y, -1.0, ln.y - ft.run_y, n_turn);
                     dp.reverse();
                     pts.extend(dp);
-                } else if self.straight_b.contains(&i) {
-                    pts.push([self.throat_b, ln.y]);
+                } else if self.throats.straight_b.contains(&i) {
+                    pts.push([self.throats.throat_b, ln.y]);
                 } else {
                     pts.push([self.zone_b, ln.y]);
                 }
@@ -230,19 +230,19 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 }
             }
             let ti = self.add_track(ln.role, &pts);
-            self.lane_index_to_track[i] = ti;
-            self.lane_local[i] = pts;
+            self.throats.lane_index_to_track[i] = ti;
+            self.throats.lane_local[i] = pts;
         }
-        let throat_a = self.throat_a;
+        let throat_a = self.throats.throat_a;
         self.running_stubs(StationEnd::A, throat_a);
-        if self.fan_b.is_some() {
-            let throat_b = self.throat_b;
+        if self.throats.fan_b.is_some() {
+            let throat_b = self.throats.throat_b;
             self.running_stubs(StationEnd::B, throat_b);
         }
-        let (refuge_at_a, throat_a0) = (self.refuge_at_a, self.throat_a0);
+        let (refuge_at_a, throat_a0) = (self.throats.refuge_at_a, self.throats.throat_a0);
         self.lay_refuges(StationEnd::A, refuge_at_a, throat_a0);
-        if self.fan_b.is_some() {
-            let (refuge_at_b, throat_b0) = (self.refuge_at_b, self.throat_b0);
+        if self.throats.fan_b.is_some() {
+            let (refuge_at_b, throat_b0) = (self.throats.refuge_at_b, self.throats.throat_b0);
             self.lay_refuges(StationEnd::B, refuge_at_b, throat_b0);
         }
         // ---- Goods.
@@ -251,26 +251,26 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             self.push_box(b);
         }
         self.boxes = boxes;
-        let sidings = self.sidings;
+        let sidings = self.goods_sizes.sidings;
         let mut depot_from: i64 = -1;
-        if self.goods_layout == StationGoodsLayout::Yard && self.yard_choice.is_some() {
-            let yc = self.yard_choice.unwrap();
+        if self.goods_choice.goods_layout == StationGoodsLayout::Yard && self.goods_choice.yard_choice.is_some() {
+            let yc = self.goods_choice.yard_choice.unwrap();
             // Trailing lead: toe inward, diverging leg heading out towards the end.
             let s_toe = yc.s_e * (yc.plat_end + 8.0);
             let lead = diverge_pts(s_toe, yc.side * yc.y_outer, yc.s_e, yc.side * yc.dc, n_turn);
             self.add_track(StationTrackRole::GoodsLead, &lead);
             let js = s_toe + yc.s_e * yc.lc;
             // Headshunt beyond the neck, parallel to the running lines, ending short of the throat end.
-            let throat_here = if yc.end == StationEnd::A { self.throat_a0 } else { self.throat_b0 };
+            let throat_here = if yc.end == StationEnd::A { self.throats.throat_a0 } else { self.throats.throat_b0 };
             let hs_end = f64::min(js.abs() + 50.0, throat_here - 4.0);
-            let yard_len = self.yard_len;
+            let yard_len = self.goods_sizes.yard_len;
             self.lay_yard(
                 YardFrame::Station { js, k: yc.s_e, side: yc.side, y_neck: yc.y_neck },
                 hs_end - js.abs(),
                 YardOpts { sidings, len_m: yard_len, handling: true },
             );
-        } else if self.goods_layout == StationGoodsLayout::Depot && self.depot.is_some() {
-            let depot = self.depot.take().unwrap();
+        } else if self.goods_choice.goods_layout == StationGoodsLayout::Depot && self.goods_choice.depot.is_some() {
+            let depot = self.goods_choice.depot.take().unwrap();
             // Separate goods station: the freight branch off the station to its depot (planDepot).
             if let Some(neck) = depot.neck.as_ref() {
                 self.add_track(StationTrackRole::GoodsLead, neck);
@@ -280,8 +280,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 self.add_track(StationTrackRole::RunRound, sl);
             }
             let bi = self.add_track(StationTrackRole::GoodsBranch, &depot.branch);
-            if !self.branch_tracks.contains(&(bi as usize)) {
-                self.branch_tracks.push(bi as usize);
+            if !self.freight.branch_tracks.contains(&(bi as usize)) {
+                self.freight.branch_tracks.push(bi as usize);
             }
             if !depot.bridges.is_empty() {
                 let bridges: Vec<Vec<Pt>> =
@@ -289,7 +289,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 self.tracks_out[bi as usize].bridges = Some(bridges);
             }
             depot_from = self.tracks_out.len() as i64;
-            let depot_yard_len = self.depot_yard_len;
+            let depot_yard_len = self.goods_sizes.depot_yard_len;
             self.lay_yard(
                 YardFrame::Depot { j: depot.J, hd: depot.hd, n: depot.n },
                 depot.hs_len,
@@ -298,17 +298,17 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             // The depot's run-round loop beside the branch's approach (rule 9c).
             let pts: Vec<Pt> = depot.loop_.iter().map(|&[s, y]| self.to_world(s, y)).collect();
             self.tracks_out.push(StationTrack { role: StationTrackRole::RunRound, pts, bridges: None, services: None });
-            self.depot = Some(depot);
+            self.goods_choice.depot = Some(depot);
         }
         if depot_from >= 0 {
             for i in depot_from as usize..self.tracks_out.len() {
-                if !self.branch_tracks.contains(&i) {
-                    self.branch_tracks.push(i);
+                if !self.freight.branch_tracks.contains(&i) {
+                    self.freight.branch_tracks.push(i);
                 }
             }
         }
         // The exchange sidings (rule 9c of the plan): part of the station.
-        if let Some(ex) = self.exchange_choice {
+        if let Some(ex) = self.goods_choice.exchange_choice {
             let yc = ex.yard;
             // Alongside the platforms the lead runs in from its toe to the neck and the roads on in;
             // beyond the platform end it runs out from its toe and the roads on out.
@@ -317,20 +317,20 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
             let from = self.tracks_out.len();
             let lead = diverge_pts(ex.s_toe, yc.side * yc.y_outer, way, yc.side * yc.dc, n_turn);
             self.add_track(StationTrackRole::GoodsLead, &lead);
-            let (exchange_n, exchange_len_m) = (self.exchange_n, self.exchange_len_m);
+            let (exchange_n, exchange_len_m) = (self.goods_sizes.exchange_n, self.goods_sizes.exchange_len_m);
             let st = self.lay_yard(
                 YardFrame::Station { js, k: -way, side: yc.side, y_neck: yc.y_neck },
                 0.0,
                 YardOpts { sidings: exchange_n, len_m: exchange_len_m, handling: false },
             );
             // Track indexes from `layYard` are never −1 here (every siding has two points or more).
-            self.exchange_siding_tracks.extend(st.into_iter().map(|t| t as usize));
+            self.freight.exchange_siding_tracks.extend(st.into_iter().map(|t| t as usize));
             for i in from..self.tracks_out.len() {
-                self.exchange_tracks.push(i);
+                self.freight.exchange_tracks.push(i);
             }
         }
-        self.depot_platforms_from = if self.goods_layout == StationGoodsLayout::Depot {
-            self.platforms
+        self.features.depot_platforms_from = if self.goods_choice.goods_layout == StationGoodsLayout::Depot {
+            self.features.platforms
                 .iter()
                 .position(|p| p.kind == StationPlatformKind::LoadingBank || p.kind == StationPlatformKind::CattleDock)
                 .map_or(-1, |i| i as i64)

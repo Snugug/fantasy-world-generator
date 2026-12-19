@@ -5,9 +5,12 @@
 pub mod add_id;
 pub mod add_seg;
 pub mod assign;
+pub mod assign_calls;
 pub mod assign_station_services;
 pub mod assign_station_services_args;
 pub mod cut_path;
+pub mod depot_branch;
+pub mod depot_site;
 pub mod exchange_choice;
 pub mod fan_at;
 pub mod goods_working;
@@ -24,8 +27,10 @@ pub mod segment_near_station;
 pub mod service_paths;
 pub mod station_calls;
 pub mod station_layout;
+pub mod station_state;
 pub mod stretch_asks;
 pub mod throat_tracks;
+pub mod track_graph;
 pub mod turnout_curve;
 pub mod yard_choice;
 

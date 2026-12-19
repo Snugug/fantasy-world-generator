@@ -78,7 +78,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         // A curving freight branch's box would take in the ground inside its curve: it is kept clear
         // by its own line in the footprint instead.
         if role != StationTrackRole::GoodsBranch {
-            self.rects.push([s0, s1, y0 - TRACK_HALF_WIDTH_M, y1 + TRACK_HALF_WIDTH_M]);
+            self.ground.rects.push([s0, s1, y0 - TRACK_HALF_WIDTH_M, y1 + TRACK_HALF_WIDTH_M]);
         }
         let pts: Vec<Pt> = local.iter().map(|&[s, y]| self.to_world(s, y)).collect();
         self.tracks_out.push(StationTrack { role, pts, bridges: None, services: None });
@@ -222,33 +222,33 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
     /// Part of `layoutStationOnce`: `toWorld`, `rects`, `addTrack`, `EndFan`, `fanAt`, `leadReach` and what goes with them.
     pub fn fan_at_part(&mut self) {
         let params = self.params;
-        self.yard_len = f64::max(60.0, self.len_l);
+        self.goods_sizes.yard_len = f64::max(60.0, self.len_l);
         // A separate goods station: a freight branch from the station to a depot (rule 9 of the plan).
-        self.goods_layout = match self.goods.kind {
+        self.goods_choice.goods_layout = match self.goods.kind {
             GoodsKind::None => StationGoodsLayout::None,
             GoodsKind::Yard => StationGoodsLayout::Yard,
             GoodsKind::Separate => StationGoodsLayout::Depot,
         };
-        self.goods_fallback = None;
-        self.sidings = f64::min(self.goods.sidings, MAX_DRAWN_SIDINGS as f64) as i64;
+        self.goods_choice.goods_fallback = None;
+        self.goods_sizes.sidings = f64::min(self.goods.sidings, MAX_DRAWN_SIDINGS as f64) as i64;
         // Run-round loops for goods trains (plan rules 6 and 9c).
-        self.goods_train_m = goods_train_length_for(&params);
-        self.loop_ramp_m = diverge_length(self.d, self.n_turn);
-        self.loop_len_m = self.goods_train_m + 2.0 * self.loop_ramp_m;
+        self.goods_sizes.goods_train_m = goods_train_length_for(&params);
+        self.goods_sizes.loop_ramp_m = diverge_length(self.d, self.n_turn);
+        self.goods_sizes.loop_len_m = self.goods_sizes.goods_train_m + 2.0 * self.goods_sizes.loop_ramp_m;
         // The depot's sidings: siding 0 with the branch alongside is its run-round loop.
-        self.trip_train_m = trip_train_length_for(&params);
-        self.depot_fan_len = {
+        self.goods_sizes.trip_train_m = trip_train_length_for(&params);
+        self.goods_sizes.depot_fan_len = {
             let mut deltas: Vec<f64> = Vec::new();
             let mut j = 1;
-            while j < self.sidings {
+            while j < self.goods_sizes.sidings {
                 deltas.push(self.siding_offset(j));
                 j += 1;
             }
             let toes = ladder_toes(&deltas, self.n_turn, self.ladder_gap, 0.0);
             toes.last().copied().unwrap_or(0.0)
         };
-        self.engine_room_m = engine_length_for(&params) + params.platform_margin_m;
-        self.depot_yard_len =
-            f64::max(self.yard_len, self.trip_train_m + 2.0 * self.engine_room_m + 4.0 - self.depot_fan_len - 2.0);
+        self.goods_sizes.engine_room_m = engine_length_for(&params) + params.platform_margin_m;
+        self.goods_sizes.depot_yard_len =
+            f64::max(self.goods_sizes.yard_len, self.goods_sizes.trip_train_m + 2.0 * self.goods_sizes.engine_room_m + 4.0 - self.goods_sizes.depot_fan_len - 2.0);
     }
 }
