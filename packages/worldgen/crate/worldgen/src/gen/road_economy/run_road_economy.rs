@@ -265,14 +265,13 @@ impl<'a> EconomyWorld<'a> {
         }
         let mut lane_traffic: BTreeMap<(bool, i32, i32), TrafficByClass> = BTreeMap::new();
         for (i, lane) in lanes.iter().enumerate() {
-            let id = transport.lane_edge_ids[i];
-            if id < 0 {
+            let Some(id) = transport.lane_edge_ids[i] else {
                 continue;
-            }
+            };
             let lo = lane.from_settlement_id.min(lane.to_settlement_id);
             let hi = lane.from_settlement_id.max(lane.to_settlement_id);
             let key = (lane.mode == TransportMode::Sea, lo, hi);
-            let t = assignment.edge_traffic[id as usize];
+            let t = assignment.edge_traffic[id];
             let acc = lane_traffic.entry(key).or_default();
             acc.market += t.market;
             acc.goods += t.goods;

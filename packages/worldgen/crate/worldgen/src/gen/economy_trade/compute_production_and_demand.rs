@@ -169,13 +169,12 @@ pub struct TransportEdge {
     pub mode: TransportMode,
 }
 
-/// Nodes are dense indices. Settlements and road junctions are nodes. `node_of_settlement` is a
-/// JS Map: its insertion order (settlement id order) is kept.
+/// Nodes are dense indices. Settlements and road junctions are nodes.
 #[derive(Clone, Debug)]
 pub struct TransportGraph {
     pub node_count: usize,
     pub edges: Vec<TransportEdge>,
-    pub node_of_settlement: fmg_js::JsMap<u32, usize>,
+    pub node_of_settlement: FxHashMap<u32, usize>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

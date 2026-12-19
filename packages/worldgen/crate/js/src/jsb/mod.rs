@@ -80,7 +80,7 @@ mod value;
 
 pub use de::{from_bytes, Reader};
 pub use ser::{to_bytes, SeqWriter, Writer};
-pub use ser_map::{as_js_map, field, MapWriter};
+pub use ser_map::{field, MapWriter};
 pub use typed::{
     Elem, Float32Array, Float64Array, Int16Array, Int32Array, Int8Array, Typed, Uint16Array, Uint32Array,
     Uint8Array, Undefined,

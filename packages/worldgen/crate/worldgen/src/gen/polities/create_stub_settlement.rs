@@ -4,6 +4,7 @@ use crate::core::{
     derive_seed, AdministrativeTier, Settlement, SettlementEconomy, SettlementPhysicalForm, WallTopology,
 };
 use fmg_js::JsObject;
+use std::collections::BTreeMap;
 
 /// `createStubSettlement`.
 #[allow(clippy::too_many_arguments)]
@@ -34,9 +35,9 @@ pub fn create_stub_settlement(
         province_id: Some(0),
         municipality_id: Some(0),
         culture_id,
-        culture_shares: Some(JsObject::new()),
-        religion_shares: JsObject::new(),
-        language_shares: JsObject::new(),
+        culture_shares: Some(BTreeMap::new()),
+        religion_shares: BTreeMap::new(),
+        language_shares: BTreeMap::new(),
         city_seed: derive_seed(world_seed as f64, &format!("settlement:{id}")),
         population: 500.0,
         administrative_tier,

@@ -5,7 +5,6 @@ use super::assign_official_languages::{
 };
 use crate::core::{AdministrativeTier, Culture, Language, LanguageStatus, Polity, RouteMedium, Settlement, WorldState};
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::JsObject;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `Number(x.toFixed(4))`.
@@ -33,18 +32,14 @@ fn add_local_vernacular_weights(
     fallback_living_id: u32,
     weights: &mut BTreeMap<u32, f64>,
 ) {
-    let cult_share_entries: Vec<(f64, f64)> = match &s.culture_shares {
-        Some(o) => o.iter().filter(|(_, &v)| v > 0.0).map(|(k, &v)| (crate::parse_num(&k), v)).collect(),
+    let cult_share_entries: Vec<(u32, f64)> = match &s.culture_shares {
+        Some(o) => o.iter().filter(|(_, &v)| v > 0.0).map(|(&id, &v)| (id, v)).collect(),
         None => Vec::new(),
     };
     if !cult_share_entries.is_empty() {
         for &(cid_key, c_share) in &cult_share_entries {
-            let cult = if cid_key >= 0.0 && cid_key <= u32::MAX as f64 && (cid_key.fract() == 0.0) {
-                culture_by_id.get(&(cid_key as u32)).map(|&k| &cultures[k])
-            } else {
-                None
-            };
-            let Some(cult) = cult else { continue };
+            let Some(&k) = culture_by_id.get(&cid_key) else { continue };
+            let cult = &cultures[k];
             let c_lid = resolve_living_language_id(cult.primary_language_id, languages, lang_by_id, fallback_living_id);
             add_living_weight(weights, living_ids, c_lid, c_share * 1.0);
             for &sec_id in cult.secondary_language_ids.as_deref().unwrap_or(&[]) {
@@ -133,14 +128,14 @@ fn add_trade_contact_weights(
     }
 }
 
-fn normalize_spoken_shares(weights: &BTreeMap<u32, f64>, local_lid: u32) -> JsObject<f64> {
+fn normalize_spoken_shares(weights: &BTreeMap<u32, f64>, local_lid: u32) -> BTreeMap<u32, f64> {
     let mut sum = 0.0;
     for &v in weights.values() {
         sum += v;
     }
     if sum <= 0.0 {
-        let mut out = JsObject::new();
-        out.insert_num(local_lid as f64, 1.0);
+        let mut out = BTreeMap::new();
+        out.insert(local_lid, 1.0);
         return out;
     }
 
@@ -154,18 +149,19 @@ fn normalize_spoken_shares(weights: &BTreeMap<u32, f64>, local_lid: u32) -> JsOb
         kept_sum += e.1;
     }
 
-    let mut out: JsObject<f64> = JsObject::new();
+    let mut out: BTreeMap<u32, f64> = BTreeMap::new();
     let mut rounded_sum = 0.0;
     for e in &kept {
         let val = fixed4(e.1 / kept_sum);
-        out.insert_num(e.0 as f64, val);
+        out.insert(e.0, val);
         rounded_sum += val;
     }
-    let top_id = kept[0].0 as f64;
+    let top_id = kept[0].0;
     let diff = fixed4(1.0 - rounded_sum);
     if diff != 0.0 {
-        let cur = *out.get_num(top_id).unwrap();
-        out.insert_num(top_id, fixed4(cur + diff));
+        if let Some(cur) = out.get_mut(&top_id) {
+            *cur = fixed4(*cur + diff);
+        }
     }
     out
 }
@@ -203,7 +199,7 @@ pub fn compute_spoken_language_shares(state: &mut WorldState, graph: &Settlement
         is_harbor[i] = if has_adjacent_ocean_cell(state, s) { 1 } else { 0 };
     }
 
-    let mut results: Vec<Option<JsObject<f64>>> = vec![None; s_count];
+    let mut results: Vec<Option<BTreeMap<u32, f64>>> = vec![None; s_count];
     for i in 0..s_count {
         let s = &state.settlements[i];
         if s.pinned && !s.language_shares.is_empty() {

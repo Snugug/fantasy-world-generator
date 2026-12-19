@@ -97,7 +97,7 @@ pub(super) fn heading(leg: &Leg, d: f64) -> f64 {
 /// `v` scaled to unit length (left as it is where it has none).
 pub(super) fn unit(v: [f64; 2]) -> [f64; 2] {
     let l = crate::math::len2(v[0], v[1]);
-    let l = if crate::truthy(l) { l } else { 1.0 };
+    let l = if l > 0.0 { l } else { 1.0 };
     [v[0] / l, v[1] / l]
 }
 

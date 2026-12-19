@@ -96,7 +96,7 @@ pub fn generate_cultures_spread(state: &mut WorldState) {
         let top_cid = leading_culture(&normalized, base_cid);
         let s = &mut state.settlements[i];
         s.culture_shares = Some(normalized);
-        s.culture_id = top_cid as u32;
+        s.culture_id = top_cid;
     }
 
     project_cultures_to_cells(state);
@@ -247,11 +247,10 @@ fn add_two_hop_minorities(
 }
 
 /// The id of the culture with the largest normalized share (the lowest id on a tie).
-fn leading_culture(normalized: &fmg_js::JsObject<f64>, base_cid: u32) -> f64 {
-    let mut top_cid = base_cid as f64;
+fn leading_culture(normalized: &BTreeMap<u32, f64>, base_cid: u32) -> u32 {
+    let mut top_cid = base_cid;
     let mut top_share = -1.0;
-    for (k, &v) in normalized.iter() {
-        let cid = crate::parse_num(&k);
+    for (&cid, &v) in normalized {
         if v > top_share || (v == top_share && cid < top_cid) {
             top_share = v;
             top_cid = cid;

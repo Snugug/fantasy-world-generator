@@ -48,16 +48,12 @@ fn build_settlement_culture_csr(settlements: &[Settlement], fallback_living_id: 
     let mut weight_list: Vec<f64> = Vec::new();
 
     for (i, s) in settlements.iter().enumerate() {
-        polity[i] = (s.polity_id as f64) as i64 as u16;
-        let mut entries: Vec<(f64, f64)> = match &s.culture_shares {
-            Some(o) => o
-                .iter()
-                .map(|(k, &v)| (crate::parse_num(&k), v))
-                .filter(|&(_, v)| v > 0.0)
-                .collect(),
+        polity[i] = s.polity_id as u16;
+        let mut entries: Vec<(u32, f64)> = match &s.culture_shares {
+            Some(o) => o.iter().filter(|&(_, &v)| v > 0.0).map(|(&id, &v)| (id, v)).collect(),
             None => Vec::new(),
         };
-        entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
+        entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
         if entries.is_empty() {
             let cid = if s.culture_id > 0 { s.culture_id } else { fallback_living_id };
@@ -67,7 +63,7 @@ fn build_settlement_culture_csr(settlements: &[Settlement], fallback_living_id: 
             }
         } else {
             for &(cid, share) in &entries {
-                id_list.push(cid);
+                id_list.push(cid as f64);
                 weight_list.push(f64::max(1.0, f64::min(255.0, (share * 255.0).round())));
             }
         }

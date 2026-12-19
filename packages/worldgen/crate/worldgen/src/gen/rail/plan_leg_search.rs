@@ -259,7 +259,7 @@ impl<'a> Plan<'a> {
             if settled > MAX_STATES { " (cap)" } else { "" },
             search.leg_starts,
             search.refused,
-            crate::num_str((closest / 750.0).round()),
+            (closest / 750.0).round() as i64,
         );
         None
     }

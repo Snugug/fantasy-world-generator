@@ -141,11 +141,7 @@ pub fn ring_bbox(pts: &[Pt]) -> [f64; 4] {
 /// `b[0] - a[0] || 1e-9`.
 #[inline]
 fn or_eps(d: f64) -> f64 {
-    if crate::truthy(d) {
-        d
-    } else {
-        1e-9
-    }
+    if d != 0.0 && !d.is_nan() { d } else { 1e-9 }
 }
 
 fn clip_edge(poly: &[Pt], inside: impl Fn(&Pt) -> bool, intersect: impl Fn(&Pt, &Pt) -> Pt) -> Vec<Pt> {

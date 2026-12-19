@@ -55,7 +55,7 @@ impl<'t> AssignStationServices<'t> {
             }
             if let Some(&q) = out.last() {
                 let den = p[0] - q[0];
-                let t = (stop_s - q[0]) / (if crate::truthy(den) { den } else { 1e-9 });
+                let t = (stop_s - q[0]) / (if den != 0.0 && !den.is_nan() { den } else { 1e-9 });
                 out.push([stop_s, q[1] + (p[1] - q[1]) * t]);
             }
             break;

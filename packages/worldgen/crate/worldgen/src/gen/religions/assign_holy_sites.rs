@@ -1,7 +1,6 @@
 //! Implements `assign_holy_sites` for religions.
 
 use super::religion_lookups::settlement_has_harbor;
-use super::spawn_emergent_religions::key_num;
 use crate::core::{AdministrativeTier, PolityRegime, Religion, ReligionForm, WorldState};
 use std::collections::BTreeMap;
 
@@ -23,37 +22,31 @@ pub fn assign_holy_sites(state: &WorldState, religions: &mut [Religion]) {
 
         let (plurality_count, mut candidates) = rank_holy_site_candidates(state, &polity_by_id, r);
 
-        if plurality_count < 4.0 {
+        if plurality_count < 4 {
             continue;
         }
         candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let max_sites = f64::min(3.0, (plurality_count / 5.0).floor() + 1.0) as usize;
+        let max_sites = (plurality_count / 5 + 1).min(3);
         r.holy_site_settlement_ids = candidates.iter().take(max_sites).map(|c| c.0).collect();
     }
 }
 
 /// How many settlements `r` leads, and the scored settlements fit to be its holy sites: adopting
 /// capitals, cities, and a discipline's mountain seats, where it holds 35% or more.
-fn rank_holy_site_candidates(state: &WorldState, polity_by_id: &PolityFaiths, r: &Religion) -> (f64, Vec<(u32, f64)>) {
+fn rank_holy_site_candidates(state: &WorldState, polity_by_id: &PolityFaiths, r: &Religion) -> (usize, Vec<(u32, f64)>) {
     let settlements = &state.settlements;
     let cells = &state.cells;
-    let mut plurality_count = 0.0f64;
+    let mut plurality_count = 0usize;
     let mut candidates: Vec<(u32, f64)> = Vec::new();
 
     for s in settlements {
-        let share = s.religion_shares.get_num(r.id as f64).copied().unwrap_or(0.0);
+        let share = s.religion_shares.get(&r.id).copied().unwrap_or(0.0);
         if share <= 0.0 {
             continue;
         }
-        let mut is_plurality = true;
-        for (k, &v) in s.religion_shares.iter() {
-            if key_num(&k) != r.id as f64 && v > share {
-                is_plurality = false;
-                break;
-            }
-        }
+        let is_plurality = !s.religion_shares.iter().any(|(&k, &v)| k != r.id && v > share);
         if is_plurality {
-            plurality_count += 1.0;
+            plurality_count += 1;
         }
         if s.id == r.center_settlement_id {
             continue;

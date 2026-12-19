@@ -2,7 +2,6 @@
 
 use super::religion_lookups::exclusivity_exponent;
 use crate::core::{Religion, ReligionForm, WorldState};
-use fmg_js::JsObject;
 use std::collections::BTreeMap;
 
 struct Entry {
@@ -26,10 +25,10 @@ pub fn normalize_settlement_shares(
     religions: &[Religion],
     raw: &[Vec<f64>],
     write_to_settlements: bool,
-) -> Vec<JsObject<f64>> {
+) -> Vec<BTreeMap<u32, f64>> {
     // `polityById` (only `stateReligionId` is read).
     let polity_by_id: BTreeMap<u32, Option<u32>> = state.polities.iter().map(|p| (p.id, p.state_religion_id)).collect();
-    let mut result: Vec<JsObject<f64>> = Vec::with_capacity(state.settlements.len());
+    let mut result: Vec<BTreeMap<u32, f64>> = Vec::with_capacity(state.settlements.len());
 
     for i in 0..state.settlements.len() {
         let s = &mut state.settlements[i];
@@ -51,15 +50,15 @@ pub fn normalize_settlement_shares(
 
 /// One settlement's religion shares from its row of raw influences: all of the fallback religion
 /// when no influence reaches it.
-fn settlement_shares(religions: &[Religion], raw_row: &[f64], pol_state_rel: Option<u32>, inequality: f64) -> JsObject<f64> {
+fn settlement_shares(religions: &[Religion], raw_row: &[f64], pol_state_rel: Option<u32>, inequality: f64) -> BTreeMap<u32, f64> {
     let (weights, total) = exclusivity_weights(religions, raw_row);
     if total <= 1e-12 {
         let fallback_id = pol_state_rel
             .or_else(|| religions.iter().find(|r| r.form != ReligionForm::Mystery).map(|r| r.id))
             .or_else(|| religions.first().map(|r| r.id))
             .unwrap_or(1);
-        let mut shares = JsObject::new();
-        shares.insert_num(fallback_id as f64, 1.0);
+        let mut shares = BTreeMap::new();
+        shares.insert(fallback_id, 1.0);
         return shares;
     }
 
@@ -223,27 +222,27 @@ if (entry_sum - 1.0).abs() > 1e-9 {
 
 /// The entries rounded to four decimals, the rounding residual given to the leading open
 /// religion (`default_top_rid` names it when the entries hold none).
-fn rounded_shares(entries: &[Entry], default_top_rid: u32) -> JsObject<f64> {
-    let mut out: JsObject<f64> = JsObject::new();
+fn rounded_shares(entries: &[Entry], default_top_rid: u32) -> BTreeMap<u32, f64> {
+    let mut out: BTreeMap<u32, f64> = BTreeMap::new();
     let mut rounded_sum = 0.0;
     let mut top_rid = default_top_rid;
     let mut top_val = -1.0;
-for e in entries {
-    let rounded = (e.val * 10_000.0).round() / 10_000.0;
-    out.insert_num(e.rid as f64, rounded);
-    rounded_sum += rounded;
-    if !e.is_capped_mystery && rounded > top_val {
-        top_val = rounded;
-        top_rid = e.rid;
+    for e in entries {
+        let rounded = (e.val * 10_000.0).round() / 10_000.0;
+        out.insert(e.rid, rounded);
+        rounded_sum += rounded;
+        if !e.is_capped_mystery && rounded > top_val {
+            top_val = rounded;
+            top_rid = e.rid;
+        }
     }
-}
-if top_val < 0.0 {
-    top_rid = entries[0].rid;
-}
-let residual = ((1.0 - rounded_sum) * 10_000.0).round() / 10_000.0;
-if residual != 0.0 {
-    let cur = out.get_num(top_rid as f64).copied().unwrap_or(f64::NAN);
-    out.insert_num(top_rid as f64, ((cur + residual) * 10_000.0).round() / 10_000.0);
-}
+    if top_val < 0.0 {
+        top_rid = entries[0].rid;
+    }
+    let residual = ((1.0 - rounded_sum) * 10_000.0).round() / 10_000.0;
+    if residual != 0.0 {
+        let cur = out.get(&top_rid).copied().unwrap_or(f64::NAN);
+        out.insert(top_rid, ((cur + residual) * 10_000.0).round() / 10_000.0);
+    }
     out
 }

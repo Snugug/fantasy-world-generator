@@ -189,11 +189,7 @@ pub const MAX_HOLDING_POINTS: f64 = 100.0;
 
 /// `traffic.x || 0`.
 fn or_zero(x: f64) -> f64 {
-    if crate::truthy(x) {
-        x
-    } else {
-        0.0
-    }
+    if x.is_nan() { 0.0 } else { x }
 }
 
 fn holding_positions(length_m: f64, k: f64) -> Vec<f64> {

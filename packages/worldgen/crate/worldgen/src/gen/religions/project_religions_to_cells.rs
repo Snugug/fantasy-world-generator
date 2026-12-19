@@ -112,17 +112,17 @@ fn settlement_shares(settlements: &[Settlement]) -> SettlementShares {
     let mut s_weights: Vec<u8> = Vec::new();
     let mut s_polity = vec![0u16; s_count];
     for (i, s) in settlements.iter().enumerate() {
-        s_polity[i] = (s.polity_id as f64) as i64 as u16;
-        let mut sorted: Vec<(f64, f64)> = s
+        s_polity[i] = s.polity_id as u16;
+        let mut sorted: Vec<(u32, f64)> = s
             .religion_shares
             .iter()
-            .map(|(k, &v)| (crate::parse_num(&k), v))
-            .filter(|&(_, v)| v > 0.0)
+            .filter(|&(_, &v)| v > 0.0)
+            .map(|(&id, &v)| (id, v))
             .collect();
-        sorted.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
+        sorted.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         for &(rid, share) in &sorted {
-            s_ids.push(rid as i64 as u16);
-            s_weights.push((f64::min(255.0, f64::max(1.0, (share * 255.0).round()))) as i64 as u8);
+            s_ids.push(rid as u16);
+            s_weights.push((f64::min(255.0, f64::max(1.0, (share * 255.0).round()))) as u8);
         }
         s_offsets[i + 1] = s_ids.len() as u32;
     }

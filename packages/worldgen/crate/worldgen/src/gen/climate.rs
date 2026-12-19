@@ -70,7 +70,7 @@ pub fn generate_climate(state: &mut WorldState) {
     let width_km = f64::max(
         300.0,
         match meta.params.map_width_km {
-            Some(w) if crate::truthy(w) => w,
+            Some(w) if w != 0.0 && !w.is_nan() => w,
             _ => 1600.0,
         },
     );

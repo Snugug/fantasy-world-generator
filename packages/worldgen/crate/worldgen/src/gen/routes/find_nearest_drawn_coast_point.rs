@@ -146,7 +146,7 @@ impl NearestCoastEdge {
         let dy = idx.edge_by[bi] - idx.edge_ay[bi];
         let len = {
             let h = crate::math::len2(dx, dy);
-            if crate::truthy(h) {
+            if h != 0.0 && !h.is_nan() {
                 h
             } else {
                 1.0

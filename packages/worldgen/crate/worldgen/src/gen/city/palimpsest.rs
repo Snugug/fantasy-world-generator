@@ -93,7 +93,7 @@ fn street_and_wall_routing(
 /// substrate culture's share of the town (0.4 when unknown), kept within 0.32..0.5.
 fn syncretic_base_share_of(settlement: &Settlement, arch: &SettlementArchitecture) -> f64 {
     let raw_syncretic_share = match (arch.substrate_culture_id, &settlement.culture_shares) {
-        (Some(id), Some(shares)) => shares.get_num(id as f64).copied().unwrap_or(0.4),
+        (Some(id), Some(shares)) => shares.get(&id).copied().unwrap_or(0.4),
         _ => 0.4,
     };
     f64::max(0.32, f64::min(0.5, raw_syncretic_share))

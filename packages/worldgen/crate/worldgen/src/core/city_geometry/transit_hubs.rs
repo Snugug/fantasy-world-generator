@@ -1,8 +1,8 @@
 //! Transit hub, rail service path, and authoritative rail approach types for `RealizedSettlementGeometry`.
 
 use fmg_js::js_string_enum;
-use fmg_js::JsObject;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The service id a station's trip train is drawn under (rule 9c of the plan: the trip working between
 /// a depot station's exchange sidings and its depot is a train of its own, not one of the world's
@@ -53,8 +53,8 @@ pub struct RailThroatEnds {
 #[serde(rename_all = "camelCase")]
 pub struct CityTransitRailServices {
     pub throat_ends_m: RailThroatEnds,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub route_ends: Option<JsObject<RailThroatEnd>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::id_map::opt")]
+    pub route_ends: Option<BTreeMap<u32, RailThroatEnd>>,
     pub paths: Vec<CityRailServicePath>,
 }
 

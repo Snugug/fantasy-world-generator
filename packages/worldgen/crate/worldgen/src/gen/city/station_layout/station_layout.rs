@@ -2,7 +2,8 @@
 
 use crate::core::{RailEraParams, StationCall, StationPlan};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
-use fmg_js::{js_string_enum, JsObject};
+use fmg_js::js_string_enum;
+use std::collections::BTreeMap;
 
 js_string_enum! {
     pub enum StationTrackRole {
@@ -180,7 +181,7 @@ pub struct StationLayout {
     /// Metres out along the axis from the hub to each throat end (0: no throat at that end).
     pub throat_ends_m: AB<f64>,
     /// The end each stretch of track coming in to the station comes in by, by route id.
-    pub route_ends: JsObject<StationEnd>,
+    pub route_ends: BTreeMap<u32, StationEnd>,
     /// Platform zone end at each end (|s| of the outermost platform end).
     pub platform_ends_m: AB<f64>,
     pub tracks: Vec<StationTrack>,

@@ -214,7 +214,7 @@ pub fn rail_stretch_capacities(state: &WorldState, params: &RailEraParams) -> Fx
     for r in state.routes.iter().filter(|r| r.medium == RouteMedium::Rail) {
         let (p, g) = traffic.get(&r.id).copied().unwrap_or((0.0, 0.0));
         let length_m = match r.length_meters {
-            Some(lm) if crate::truthy(lm) && lm > 0.0 => lm,
+            Some(lm) if lm > 0.0 => lm,
             _ => approx_route_length_m(&r.coordinates),
         };
         let single_track = stretch_is_single_track(length_m, p, g, main_stretch.contains(&r.id), params);

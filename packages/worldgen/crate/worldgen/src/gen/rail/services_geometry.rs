@@ -31,7 +31,7 @@ pub fn leaving_direction(coords: &[f32], lon: f64, lat: f64, km: f64) -> [f64; 2
         }
     }
     let h = crate::math::len2(dx, dy);
-    let len = if crate::truthy(h) { h } else { 1.0 };
+    let len = if h > 0.0 { h } else { 1.0 };
     [dx / len, dy / len]
 }
 

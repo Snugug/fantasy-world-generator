@@ -3,7 +3,7 @@
 use super::layout_station_once_args::LayoutStationOnce;
 use super::station_calls::{end_of, StationLayoutInput};
 use super::station_layout::{StationEnd, StationLayout, AB};
-use fmg_js::JsObject;
+use std::collections::BTreeMap;
 
 /// `layoutStationOnce(input)`.
 pub fn layout_station_once(input: &StationLayoutInput) -> StationLayout {
@@ -16,9 +16,9 @@ pub fn layout_station_once(input: &StationLayoutInput) -> StationLayout {
     st.service_paths_part();
     let terminus = st.terminus;
     let axis_rad = st.axis_rad;
-    let mut route_ends: JsObject<StationEnd> = JsObject::new();
+    let mut route_ends: BTreeMap<u32, StationEnd> = BTreeMap::new();
     for ap in input.approaches {
-        route_ends.insert_num(ap.route_id as f64, if terminus { StationEnd::A } else { end_of(ap.bearing_rad, axis_rad) });
+        route_ends.insert(ap.route_id, if terminus { StationEnd::A } else { end_of(ap.bearing_rad, axis_rad) });
     }
     let mut freight_tracks = st.freight.branch_tracks.clone();
     freight_tracks.sort_unstable();

@@ -65,7 +65,7 @@ pub(super) struct RuralSitePlacer<'a> {
     is_too_close: &'a mut IsTooClose,
     rural_sites: &'a mut Vec<RuralSite>,
     route_clear: RouteClearanceIndex,
-    next_site_id: f64,
+    next_site_id: u32,
     used_names: FxHashSet<String>,
     pub(super) used_site_cells: FxHashSet<u32>,
     pub(super) placed_ore_mine_cells: Vec<u32>,
@@ -86,7 +86,7 @@ pub(super) fn place_rural_sites(
         buckets,
         is_too_close,
         rural_sites,
-        next_site_id: routes_part.pinned_sites.iter().fold(0.0, |m, s| f64::max(m, s.id as f64)) + 1.0,
+        next_site_id: routes_part.pinned_sites.iter().map(|s| s.id).max().unwrap_or(0) + 1,
         used_names: routes_part.pinned_sites.iter().map(|s| s.name.clone()).collect(),
         used_site_cells: occupied_cells.clone(),
         placed_ore_mine_cells: Vec::new(),
@@ -246,13 +246,13 @@ impl<'a> RuralSitePlacer<'a> {
         let suffix = desc.suffixes.get(suffix_idx as usize).copied().unwrap_or("Works");
         let mut base_name = match nb {
             Some(nb) => generate_burg_name(nb, site_rng, Some(&mut self.used_names)),
-            None => format!("Site {}", crate::num_str(self.next_site_id)),
+            None => format!("Site {}", self.next_site_id),
         };
         let mut full_name = format!("{base_name} {suffix}");
         if self.used_names.contains(&full_name) {
             base_name = match nb {
                 Some(nb) => generate_burg_name(nb, site_rng, Some(&mut self.used_names)),
-                None => format!("Site {}", crate::num_str(self.next_site_id)),
+                None => format!("Site {}", self.next_site_id),
             };
             full_name = format!("{base_name} {suffix}");
         }
@@ -271,8 +271,8 @@ impl<'a> RuralSitePlacer<'a> {
     ) {
         let (cells, b_part) = (&self.state.cells, &*self.b_part);
         let (kind, cu) = (setting.kind, setting.cell as usize);
-        let id = self.next_site_id as u32;
-        self.next_site_id += 1.0;
+        let id = self.next_site_id;
+        self.next_site_id += 1;
         let radius_meters = (default_radius_meters_for(kind) * (0.88 + radius_roll * 0.24)).round();
         let on_land_route = b_part.on_land_route[cu] == 1;
         self.rural_sites.push(RuralSite {

@@ -9,7 +9,7 @@ use crate::core::{
 };
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::station_layout::{StationEnd, StationLayout};
-use fmg_js::JsObject;
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 fn throat_end(e: StationEnd) -> RailThroatEnd {
@@ -26,10 +26,7 @@ fn band(b: [f64; 2]) -> [u32; 2] {
 /// The station's services as the tiles read them: which end each route leaves by and the
 /// path each service takes through the station.
 fn rail_services(l: &StationLayout) -> CityTransitRailServices {
-    let mut route_ends: JsObject<RailThroatEnd> = JsObject::new();
-    for (k, v) in l.route_ends.iter() {
-        route_ends.insert(&k, throat_end(*v));
-    }
+    let route_ends: BTreeMap<u32, RailThroatEnd> = l.route_ends.iter().map(|(&k, &v)| (k, throat_end(v))).collect();
     CityTransitRailServices {
         throat_ends_m: RailThroatEnds { a: l.throat_ends_m.a, b: l.throat_ends_m.b },
         route_ends: Some(route_ends),

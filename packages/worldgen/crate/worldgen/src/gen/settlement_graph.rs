@@ -160,7 +160,7 @@ fn add_route_graph_edges(
         );
         let (per_km, fixed) = if include_transit { transit_cost_per_km(r) } else { surface_cost_per_km(r) };
         let t = r.traffic.trade;
-        let trade = f64::max(0.0, f64::min(1.0, if crate::truthy(t) { t } else { 0.0 }));
+        let trade = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
         let base_cost = (length_km * per_km + fixed) * (1.0 / (1.0 + 0.85 * trade));
         push_undirected_edge(adj, u, v, ri as i32, GraphMedium::Route(r.medium), length_km, base_cost, trade);
     }

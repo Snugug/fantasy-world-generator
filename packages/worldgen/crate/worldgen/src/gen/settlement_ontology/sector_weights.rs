@@ -27,7 +27,7 @@ pub fn assign_wards_and_sectors(
     insert_land_sectors(&mut raw_sectors, &wt, hub.commodity.as_ref());
     insert_town_sectors(&mut raw_sectors, state, s, &wt, hub.is_scholarly_hub);
     let total = raw_sectors.values().fold(0.0, |a, &b| a + b);
-    let sector_total = if crate::truthy(total) { total } else { 1.0 };
+    let sector_total = if total > 0.0 { total } else { 1.0 };
     let mut normalized_sectors: JsObject<f64> = JsObject::new();
     for (k, &v) in raw_sectors.iter() {
         normalized_sectors.insert(&k, crate::round_to(v / sector_total, 4));

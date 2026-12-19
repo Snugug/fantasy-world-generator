@@ -1,34 +1,16 @@
-//! Collections with JavaScript iteration order.
+//! Collections with JavaScript property order for JSB serialization.
 //!
-//! * [`JsMap`] / [`JsSet`]: JS `Map` / `Set` — iteration in insertion order. Deleting must use
-//!   `shift_remove` (never `swap_remove`, which reorders); re-inserting a deleted key appends it at
-//!   the end, as in JS. Inserting an existing key keeps its position (as `Map.prototype.set` does).
-//! * [`JsObject`]: a plain JS object used as a dictionary (`Record<string, T>`, `Record<number, T>`,
-//!   `{}` with computed keys). Property order is JS's: array-index keys ("0".."4294967294") first in
-//!   ascending numeric order, then the other keys in insertion order.
+//! * [`JsObject`]: a plain JS object used as a dictionary (`Record<string, T>`, `{}` with computed
+//!   keys). Property order is JS's: array-index keys ("0".."4294967294") first in ascending numeric
+//!   order, then the other keys in insertion order.
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use rustc_hash::FxBuildHasher;
 use serde::de::{MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::fmt;
-
-/// JS `Map<K, V>`: insertion-ordered. Use `shift_remove` for `delete`.
-pub type JsMap<K, V> = IndexMap<K, V, FxBuildHasher>;
-/// JS `Set<K>`: insertion-ordered. Use `shift_remove` for `delete`.
-pub type JsSet<K> = IndexSet<K, FxBuildHasher>;
-
-/// A new empty [`JsMap`].
-pub fn js_map<K, V>() -> JsMap<K, V> {
-    IndexMap::with_hasher(FxBuildHasher)
-}
-
-/// A new empty [`JsSet`].
-pub fn js_set<K>() -> JsSet<K> {
-    IndexSet::with_hasher(FxBuildHasher)
-}
 
 /// If `key` is a JS array index ("0", "1", ..., "4294967294" in canonical form), its value.
 pub fn array_index_of(key: &str) -> Option<u32> {

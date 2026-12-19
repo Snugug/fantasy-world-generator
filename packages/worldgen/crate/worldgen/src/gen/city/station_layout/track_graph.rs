@@ -83,7 +83,7 @@ impl<'t> TrackGeometry<'t> {
         let a = self.point_at(ti, f64::max(0.0, f64::min(len, pos - 1.0)));
         let b = self.point_at(ti, f64::max(0.0, f64::min(len, pos + 1.0)));
         let lh = crate::math::len2(b[0] - a[0], b[1] - a[1]);
-        let l = if crate::truthy(lh) { lh } else { 1.0 };
+        let l = if lh > 0.0 { lh } else { 1.0 };
         [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
     }
 }

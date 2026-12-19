@@ -2,11 +2,10 @@
 
 use super::religion_lookups::{build_naming_context, pick_palette_color, resolve_namebase_for_culture};
 use super::seed_founding_religions::round_fixed;
-use super::spawn_emergent_religions::{key_num, EmergenceRoster};
+use super::spawn_emergent_religions::EmergenceRoster;
 use crate::core::{Prng, Religion, ReligionExclusivity, ReligionForm, ReligionOriginKind, ReligionOutreach, WorldState};
 use crate::gen::naming::{generate_deity_set, generate_religion_name, generate_religion_tenets};
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::JsObject;
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
@@ -23,7 +22,7 @@ pub(super) fn spawn_syncretic_religions(
     state: &WorldState,
     graph: &SettlementGraph,
     religions: &mut Vec<Religion>,
-    pass1_shares: &[JsObject<f64>],
+    pass1_shares: &[BTreeMap<u32, f64>],
     roster: &mut EmergenceRoster,
     rng: &mut Prng,
 ) -> bool {
@@ -51,7 +50,7 @@ fn find_crossroads(
     state: &WorldState,
     graph: &SettlementGraph,
     religions: &[Religion],
-    pass1_shares: &[JsObject<f64>],
+    pass1_shares: &[BTreeMap<u32, f64>],
     used_hearths: &FxHashSet<u32>,
 ) -> Vec<Crossroad> {
     let settlements = &state.settlements;
@@ -62,10 +61,8 @@ fn find_crossroads(
             continue;
         }
         let mut sorted: Vec<(usize, f64)> = Vec::new();
-        for (k, &v) in pass1_shares[i].iter() {
-            let n = key_num(&k);
-            let ri = if n >= 0.0 && n.fract() == 0.0 && n < 4294967296.0 { rel_by_id.get(&(n as u32)).copied() } else { None };
-            if let Some(ri) = ri {
+        for (&rid, &v) in &pass1_shares[i] {
+            if let Some(&ri) = rel_by_id.get(&rid) {
                 let r = &religions[ri];
                 if r.form != ReligionForm::Mystery && r.exclusivity != ReligionExclusivity::Exclusive {
                     sorted.push((ri, v));

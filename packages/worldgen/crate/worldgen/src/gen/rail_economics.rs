@@ -7,8 +7,7 @@ use crate::gen::economy_trade::{
     TransportGraph, TransportMode, TransportPaths,
 };
 use crate::gen::road_economy::bordering_capital_pairs;
-use fmg_js::collections::js_map;
-use fmg_js::{JsMap, JsObject};
+use fmg_js::JsObject;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
@@ -104,7 +103,7 @@ fn rail_economy_graph(state: &WorldState, routes: &[Route]) -> (TransportGraph, 
         let len = node_of_cell.len();
         *node_of_cell.entry(cell).or_insert(len)
     };
-    let mut node_of_settlement: JsMap<u32, usize> = js_map();
+    let mut node_of_settlement: FxHashMap<u32, usize> = FxHashMap::default();
     // (`cellOfSettlement` is filled but never read in the TS: omitted.)
     for s in &settlements {
         let n = node_at(s.cell_id);

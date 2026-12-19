@@ -6,7 +6,6 @@ use crate::core::{
     CultureStatus, SettlementScaleBand, SettlementTerrainFeature, DEFAULT_WORLD_TONE,
 };
 use crate::core::{Culture, Settlement, SettlementArchitecture, WorldState};
-use fmg_js::JsObject;
 use std::collections::BTreeMap;
 
 /// `RULING_ENCLAVE_WEIGHT[tier]`.
@@ -60,8 +59,8 @@ pub fn has_adjacent_ocean_cell(state: &WorldState, s: &Settlement) -> bool {
     false
 }
 
-/// `normalizeCultureWeights`: `weights` in Map order; returns the `Record<number, number>`.
-pub fn normalize_culture_weights(weights: &BTreeMap<u32, f64>, fallback_id: u32) -> JsObject<f64> {
+/// Normalizes culture weights into a share map summing to 1.0, falling back to `fallback_id`.
+pub fn normalize_culture_weights(weights: &BTreeMap<u32, f64>, fallback_id: u32) -> BTreeMap<u32, f64> {
     let mut total = 0.0;
     for &v in weights.values() {
         if v > 0.0 && v.is_finite() {
@@ -69,8 +68,8 @@ pub fn normalize_culture_weights(weights: &BTreeMap<u32, f64>, fallback_id: u32)
         }
     }
     if total <= 0.0 {
-        let mut out = JsObject::new();
-        out.insert_num(fallback_id as f64, 1.0);
+        let mut out = BTreeMap::new();
+        out.insert(fallback_id, 1.0);
         return out;
     }
 
@@ -83,10 +82,8 @@ pub fn normalize_culture_weights(weights: &BTreeMap<u32, f64>, fallback_id: u32)
 
     let kept: Vec<(u32, f64)> =
         entries.iter().enumerate().filter(|(idx, e)| *idx == 0 || e.1 >= 0.04).map(|(_, e)| *e).collect();
-    let mut kept_sum = kept.iter().fold(0.0, |acc, e| acc + e.1);
-    if !crate::truthy(kept_sum) {
-        kept_sum = 1.0;
-    }
+    let kept_sum = kept.iter().fold(0.0, |acc, e| acc + e.1);
+    let kept_sum = if kept_sum > 0.0 { kept_sum } else { 1.0 };
     let mut rounded: Vec<(u32, f64)> =
         kept.iter().map(|e| (e.0, ((e.1 / kept_sum) * 10000.0).round() / 10000.0)).collect();
     let rounded_sum = rounded.iter().fold(0.0, |acc, e| acc + e.1);
@@ -94,11 +91,7 @@ pub fn normalize_culture_weights(weights: &BTreeMap<u32, f64>, fallback_id: u32)
     if !rounded.is_empty() && diff != 0.0 {
         rounded[0].1 = f64::max(0.0001, ((rounded[0].1 + diff) * 10000.0).round() / 10000.0);
     }
-    let mut out = JsObject::new();
-    for e in &rounded {
-        out.insert_num(e.0 as f64, e.1);
-    }
-    out
+    rounded.into_iter().collect()
 }
 
 /// A settlement's architectural layers: its living culture's style, its ruler's, and the
@@ -150,7 +143,7 @@ impl ArchitectureLayers<'_> {
                 || s.administrative_tier == AdministrativeTier::Provincial)
         {
             let ruler_share =
-                s.culture_shares.as_ref().and_then(|o| o.get_num(rc.id as f64).copied()).unwrap_or(0.0);
+                s.culture_shares.as_ref().and_then(|o| o.get(&rc.id).copied()).unwrap_or(0.0);
             if ruler_share >= 0.08 && ruler_share <= 0.48 {
                 return Some(SettlementArchitecture {
                     primary_style: rs,
@@ -232,30 +225,24 @@ impl<'a> ArchitectureResolver<'a> {
     /// 4. Syncretic, from the largest minority culture of 22% or more whose style differs.
     fn syncretic_minority(&self, living_style: ArchitecturalStyle) -> Option<SettlementArchitecture> {
         let s = self.s;
-        let mut sorted_shares: Vec<(f64, f64)> = match &s.culture_shares {
-            Some(o) => o
-                .iter()
-                .map(|(k, &v)| (crate::parse_num(&k), v))
-                .filter(|&(cid, _)| cid != s.culture_id as f64)
-                .collect(),
+        let mut sorted_shares: Vec<(u32, f64)> = match &s.culture_shares {
+            Some(o) => o.iter().filter(|&(&cid, _)| cid != s.culture_id).map(|(&cid, &v)| (cid, v)).collect(),
             None => Vec::new(),
         };
-        sorted_shares.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
+        sorted_shares.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         for &(min_cid, share) in &sorted_shares {
             if share < 0.22 {
                 break;
             }
-            if min_cid >= 0.0 && min_cid <= u32::MAX as f64 {
-                if let Some(min_cult) = self.culture(min_cid as u32) {
-                    let min_style = self.adapt(min_cult.architectural_style);
-                    if min_style != living_style {
-                        return Some(SettlementArchitecture {
-                            primary_style: living_style,
-                            substrate_style: Some(min_style),
-                            substrate_culture_id: Some(min_cult.id),
-                            layering_mode: ArchitectureLayeringMode::Syncretic,
-                        });
-                    }
+            if let Some(min_cult) = self.culture(min_cid) {
+                let min_style = self.adapt(min_cult.architectural_style);
+                if min_style != living_style {
+                    return Some(SettlementArchitecture {
+                        primary_style: living_style,
+                        substrate_style: Some(min_style),
+                        substrate_culture_id: Some(min_cult.id),
+                        layering_mode: ArchitectureLayeringMode::Syncretic,
+                    });
                 }
             }
         }

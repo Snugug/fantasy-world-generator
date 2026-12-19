@@ -29,21 +29,21 @@ pub(super) fn build_settlement_language_csr(state: &WorldState) -> SettlementLan
         .unwrap_or(state.languages[0].id);
 
     for (i, s) in settlements.iter().enumerate() {
-        polity[i] = (s.polity_id as f64) as i64 as u16;
-        let mut entries: Vec<(f64, f64)> = s
+        polity[i] = s.polity_id as u16;
+        let mut entries: Vec<(u32, f64)> = s
             .language_shares
             .iter()
-            .map(|(k, &v)| (crate::parse_num(&k), v))
-            .filter(|&(_, v)| v > 0.0)
+            .filter(|&(_, &v)| v > 0.0)
+            .map(|(&id, &v)| (id, v))
             .collect();
-        entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
+        entries.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
         if entries.is_empty() {
             id_list.push(fallback_lang_id as f64);
             weight_list.push(255.0);
         } else {
             for &(lid, share) in &entries {
-                id_list.push(lid);
+                id_list.push(lid as f64);
                 weight_list.push(f64::max(1.0, f64::min(255.0, (share * 255.0).round())));
             }
         }

@@ -2,9 +2,7 @@
 
 use super::ser::{begin_counted, put_str, SeqWriter, Writer};
 use super::{tag, Error, Result};
-use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
-use serde::ser::{self, Serialize, Serializer};
-use std::fmt;
+use serde::ser::{self, Serialize};
 
 pub struct MapWriter<'a, 'b> {
     pub(super) s: SeqWriter<'a, 'b>,
@@ -182,54 +180,6 @@ macro_rules! only_seq {
 }
 only_seq!(MapProbe, tag::MAP, true);
 only_seq!(SetProbe, tag::SET, false);
-
-/// Serializes a JS `Map` (insertion-ordered pairs) — wrap a `JsMap` field with
-/// `#[serde(with = "fmg_js::jsb::as_js_map")]`.
-pub mod as_js_map {
-    use super::*;
-    use crate::collections::JsMap;
-    use std::hash::Hash;
-
-    struct Flat<'a, K, V>(&'a JsMap<K, V>);
-    impl<K: Serialize, V: Serialize> Serialize for Flat<'_, K, V> {
-        fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-            use ser::SerializeSeq;
-            let mut q = s.serialize_seq(Some(self.0.len() * 2))?;
-            for (k, v) in self.0 {
-                q.serialize_element(k)?;
-                q.serialize_element(v)?;
-            }
-            q.end()
-        }
-    }
-
-    pub fn serialize<K: Serialize, V: Serialize, S: Serializer>(m: &JsMap<K, V>, s: S) -> std::result::Result<S::Ok, S::Error> {
-        s.serialize_newtype_struct("\0jsb:Map", &Flat(m))
-    }
-
-    pub fn deserialize<'de, K, V, D>(d: D) -> std::result::Result<JsMap<K, V>, D::Error>
-    where
-        K: Deserialize<'de> + Hash + Eq,
-        V: Deserialize<'de>,
-        D: Deserializer<'de>,
-    {
-        struct Vis<K, V>(std::marker::PhantomData<(K, V)>);
-        impl<'de, K: Deserialize<'de> + Hash + Eq, V: Deserialize<'de>> Visitor<'de> for Vis<K, V> {
-            type Value = JsMap<K, V>;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("a JS Map")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> std::result::Result<Self::Value, A::Error> {
-                let mut m = crate::collections::js_map();
-                while let Some((k, v)) = a.next_entry()? {
-                    m.insert(k, v);
-                }
-                Ok(m)
-            }
-        }
-        d.deserialize_map(Vis(std::marker::PhantomData))
-    }
-}
 
 // -------------------------------------------------------------------------------------------------
 // Field helpers: keys that may hold `undefined` or `null`

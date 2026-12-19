@@ -66,7 +66,7 @@ fn label_land_components(state: &WorldState) -> Vec<i32> {
 fn map_scale_and_boost(meta: &WorldMeta) -> (f64, f64) {
     let map_scale_km = f64::max(800.0, {
         let w = meta.params.map_width_km.unwrap_or(f64::NAN);
-        if crate::truthy(w) {
+        if w != 0.0 && !w.is_nan() {
             w
         } else {
             3200.0

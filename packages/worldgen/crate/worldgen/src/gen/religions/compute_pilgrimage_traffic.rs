@@ -67,7 +67,7 @@ impl PilgrimRoutes {
                 continue;
             }
             let s = &settlements[i];
-            let share = s.religion_shares.get_num(r.id as f64).copied().unwrap_or(0.0);
+            let share = s.religion_shares.get(&r.id).copied().unwrap_or(0.0);
             if share < 0.15 {
                 continue;
             }

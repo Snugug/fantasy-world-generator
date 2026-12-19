@@ -160,7 +160,7 @@ impl<'t> AssignStationServices<'t> {
         let e1 = sp[sp.len() - 1];
         let e0 = sp[sp.len() - 2];
         let slh = crate::math::len2(e1[0] - e0[0], e1[1] - e0[1]);
-        let sl = if crate::truthy(slh) { slh } else { 1.0 };
+        let sl = if slh > 0.0 { slh } else { 1.0 };
         let back: Pt = [e1[0] + ((e0[0] - e1[0]) * f64::min(12.0, sl)) / sl, e1[1] + ((e0[1] - e1[1]) * f64::min(12.0, sl)) / sl];
         TrainStart { track: ti, pts: vec![e1, back], engine_ahead: None, at_start: true }
     }

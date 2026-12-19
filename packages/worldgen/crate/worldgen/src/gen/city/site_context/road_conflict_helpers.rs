@@ -97,7 +97,7 @@ impl RoadConflictAtState<'_, '_> {
     /// out along the axis before it turns, so where the tightest one is blocked, every one is.
     pub(crate) fn approaches_turn_clear(&self, lay: &StationLayout) -> bool {
         self.approaches.iter().zip(&self.approach_outer).all(|(ap, outer)| {
-            let end = lay.route_ends.get_num(ap.route_id as f64).copied().unwrap_or(StationEnd::A);
+            let end = lay.route_ends.get(&ap.route_id).copied().unwrap_or(StationEnd::A);
             let (ex, len) = match end {
                 StationEnd::A => ([-lay.u[0], -lay.u[1]], lay.throat_ends_m.a),
                 StationEnd::B => (lay.u, lay.throat_ends_m.b),

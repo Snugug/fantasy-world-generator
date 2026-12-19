@@ -230,26 +230,24 @@ fn leading_minority(
     s: &Settlement,
     arch: &SettlementArchitecture,
     harbor: bool,
-) -> Option<f64> {
+) -> Option<u32> {
     let is_cosmopolitan_hub = harbor || s.economy.trade_throughput > rep.median_trade;
     let culture_shares = s.culture_shares.as_ref().filter(|_| is_cosmopolitan_hub)?;
-    let mut minority_entries: Vec<(f64, f64)> = Vec::new();
-    for (k, &v) in culture_shares.iter() {
-        let cid = crate::parse_num(&k);
-        let known = cid >= 0.0 && cid < 4294967296.0 && cid.trunc() == cid && rep.culture_by_id.contains_key(&(cid as u32));
-        if cid != s.culture_id as f64
+    let mut minority_entries: Vec<(u32, f64)> = Vec::new();
+    for (&cid, &v) in culture_shares {
+        if cid != s.culture_id
             && (arch.layering_mode != ArchitectureLayeringMode::ConquestOverlay
-                || Some(cid) != arch.substrate_culture_id.map(|c| c as f64))
+                || Some(cid) != arch.substrate_culture_id)
             && v >= 0.08
-            && known
+            && rep.culture_by_id.contains_key(&cid)
         {
             minority_entries.push((cid, v));
         }
     }
-    let style_of = |cid: f64| state.cultures[rep.culture_by_id[&(cid as u32)]].architectural_style;
+    let style_of = |cid: u32| state.cultures[rep.culture_by_id[&cid]].architectural_style;
     // Minorities of another building style first, then the larger share, then the lower id.
-    let other_style = |cid: f64| style_of(cid) != arch.primary_style;
-    minority_entries.sort_by(|a, b| other_style(b.0).cmp(&other_style(a.0)).then(b.1.total_cmp(&a.1)).then(a.0.total_cmp(&b.0)));
+    let other_style = |cid: u32| style_of(cid) != arch.primary_style;
+    minority_entries.sort_by(|a, b| other_style(b.0).cmp(&other_style(a.0)).then(b.1.total_cmp(&a.1)).then(a.0.cmp(&b.0)));
     minority_entries.first().map(|&(cid, _)| cid)
 }
 
@@ -264,7 +262,7 @@ fn tag_foreign_quarter(
     w: &TownWards,
 ) {
     let Some(min_cid) = leading_minority(state, rep, s, arch, harbor) else { return };
-    let min_cult = &state.cultures[rep.culture_by_id[&(min_cid as u32)]];
+    let min_cult = &state.cultures[rep.culture_by_id[&min_cid]];
     let (outer, market) = (&aw.wards[w.outer], &aw.wards[w.market]);
     let fq_target = if outer.land_use == WardLandUse::Maritime && outer.culture_tag.is_none() {
         Some(w.outer)

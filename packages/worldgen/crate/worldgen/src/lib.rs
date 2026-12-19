@@ -34,22 +34,7 @@ pub(crate) fn numbered_record<V>(mut entries: Vec<(u32, V)>) -> fmg_js::JsRecord
     fmg_js::JsRecord(entries.into_iter().map(|(id, v)| (id.to_string(), v)).collect())
 }
 
-/// A numeric map key back to its number (NaN when it is not one).
-pub(crate) fn parse_num(s: &str) -> f64 {
-    s.parse().unwrap_or(f64::NAN)
-}
-
-/// A number as text: integers without a fractional part, others in shortest round-trip form.
-pub(crate) fn num_str(x: f64) -> String {
-    if x == 0.0 { "0".to_string() } else { format!("{x}") }
-}
-
 /// Active Rayon worker thread count.
 pub fn parallel_thread_count() -> usize {
     rayon::current_num_threads()
-}
-
-/// Whether a number counts as set: non-zero and not NaN.
-pub(crate) fn truthy(x: f64) -> bool {
-    x != 0.0 && !x.is_nan()
 }

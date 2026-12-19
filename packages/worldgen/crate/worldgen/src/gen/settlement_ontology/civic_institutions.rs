@@ -122,15 +122,9 @@ pub(super) fn rank_settlement_faiths(state: &WorldState, rep: &SettlementLookups
     part.holy_site_rel = rep.holy_site_religion_by_settlement.get(&s.id).copied();
     part.is_major_holy_site = part.hearth_rel.is_some() || part.holy_site_rel.is_some();
     let mut sorted_faiths: Vec<(usize, f64)> = Vec::new();
-    for (k, &share) in s.religion_shares.iter() {
-        let id = crate::parse_num(&k);
-        let r = if id >= 0.0 && id < 4294967296.0 && id.trunc() == id {
-            rep.religion_by_id.get(&(id as u32)).copied()
-        } else {
-            None
-        };
-        if let Some(r) = r {
-            if share > 0.0 {
+    for (&id, &share) in &s.religion_shares {
+        if share > 0.0 {
+            if let Some(&r) = rep.religion_by_id.get(&id) {
                 sorted_faiths.push((r, share));
             }
         }

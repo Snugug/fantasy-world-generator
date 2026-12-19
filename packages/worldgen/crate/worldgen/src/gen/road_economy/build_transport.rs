@@ -165,7 +165,7 @@ pub struct TransportBuild {
     /// roadEdgeKey → transport edge id (lookups only).
     pub edge_of_mesh_edge: FxHashMap<RoadEdgeKey, usize>,
     /// Transport edge id of each lane (by lane index), or -1 when a settlement is missing.
-    pub lane_edge_ids: Vec<i64>,
+    pub lane_edge_ids: Vec<Option<usize>>,
 }
 
 fn node_at(node_of_cell: &mut FxHashMap<usize, usize>, node_count: &mut usize, c: usize) -> usize {
@@ -301,7 +301,7 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
     let spatial = get_route_spatial_cache(state);
     let mut nodes = TransportNodes { node_of_cell: FxHashMap::default(), node_count: 0 };
 
-    let mut node_of_settlement: fmg_js::JsMap<u32, usize> = fmg_js::collections::js_map();
+    let mut node_of_settlement: FxHashMap<u32, usize> = FxHashMap::default();
     let mut settlement_cells: FxHashSet<usize> = FxHashSet::default();
     let mut sorted: Vec<&Settlement> = state.settlements.iter().collect();
     sorted.sort_by_key(|a| a.id);
@@ -315,15 +315,14 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
     let measure = ChainMeasure { net, state, dist: &spatial.half_edge_dist_meters, river_threshold };
     let (mut edges, edge_of_mesh_edge) = road_chain_edges(&measure, &mut nbs, &mut nodes);
 
-    let lane_edge_ids: Vec<i64> = lanes
+    let lane_edge_ids: Vec<Option<usize>> = lanes
         .iter()
         .map(|lane| {
-            let a = u32::try_from(lane.from_settlement_id).ok().and_then(|id| node_of_settlement.get(&id).copied());
-            let b = u32::try_from(lane.to_settlement_id).ok().and_then(|id| node_of_settlement.get(&id).copied());
-            let (Some(a), Some(b)) = (a, b) else { return -1 };
+            let a = u32::try_from(lane.from_settlement_id).ok().and_then(|id| node_of_settlement.get(&id).copied())?;
+            let b = u32::try_from(lane.to_settlement_id).ok().and_then(|id| node_of_settlement.get(&id).copied())?;
             let id = edges.len();
             edges.push(TransportEdge { id, a, b, length_km: lane.length_km, mode: lane.mode });
-            id as i64
+            Some(id)
         })
         .collect();
 

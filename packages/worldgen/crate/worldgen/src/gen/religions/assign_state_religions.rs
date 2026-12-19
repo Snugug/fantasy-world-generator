@@ -8,7 +8,6 @@ use crate::core::{
 };
 use crate::core::geo::haversine_meters;
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::JsObject;
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
@@ -193,10 +192,10 @@ pub fn polity_official_religion_weight(pol: Option<&Polity>, religion_id: u32) -
 
 /// Adopts co-official religions from Pass 1 settlement shares; true if any polity's
 /// `officialReligionIds` changed.
-pub fn assign_co_official_religions(state: &mut WorldState, religions: &[Religion], pass_shares: &[JsObject<f64>]) -> bool {
+pub fn assign_co_official_religions(state: &mut WorldState, religions: &[Religion], pass_shares: &[BTreeMap<u32, f64>]) -> bool {
     let rel_by_id: BTreeMap<u32, &Religion> = religions.iter().map(|r| (r.id, r)).collect();
     let mut changed = false;
-    let empty = JsObject::new();
+    let empty = BTreeMap::new();
 
     for pi in 0..state.polities.len() {
         let p = &state.polities[pi];
@@ -245,8 +244,8 @@ pub fn assign_co_official_religions(state: &mut WorldState, religions: &[Religio
 fn polity_population_by_religion(
     state: &WorldState,
     p: &Polity,
-    pass_shares: &[JsObject<f64>],
-    empty: &JsObject<f64>,
+    pass_shares: &[BTreeMap<u32, f64>],
+    empty: &BTreeMap<u32, f64>,
 ) -> (BTreeMap<u32, f64>, f64) {
     let mut pop_by_rel: BTreeMap<u32, f64> = BTreeMap::new();
     let mut total_pop = 0.0;
@@ -257,11 +256,10 @@ fn polity_population_by_religion(
         let pop = f64::max(1.0, s.population);
         total_pop += pop;
         let sh = pass_shares.get(i).unwrap_or(empty);
-        for (k, &v) in sh.iter() {
+        for (&rid, &v) in sh {
             if v <= 0.0 {
                 continue;
             }
-            let rid = crate::parse_num(&k) as u32;
             *pop_by_rel.entry(rid).or_insert(0.0) += pop * v;
         }
     }

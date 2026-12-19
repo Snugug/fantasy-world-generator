@@ -91,7 +91,7 @@ impl<'a> FaithSpread<'a> {
             traits.s_harbor[hearth_idx],
         );
         let (border_polity, border_culture) = border_multiplier(r.outreach);
-        let expansionism = f64::max(0.4, if crate::truthy(r.expansionism) { r.expansionism } else { 1.0 });
+        let expansionism = f64::max(0.4, if r.expansionism != 0.0 && !r.expansionism.is_nan() { r.expansionism } else { 1.0 });
         let scale_km = reach_scale_km(r.form, expansionism);
         let max_reach_eff = scale_km
             * (if r.form == ReligionForm::Animism {

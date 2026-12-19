@@ -1,8 +1,9 @@
-//! What the world generator shares with JavaScript across the WASM boundary: the JSB codec, the
-//! collections whose order the JS side sees (`JsMap`, `JsSet`, `JsObject`) and the JS string-union enums.
+//! What the world generator shares with JavaScript across the WASM boundary: the JSB codec,
+//! string-union enum macros, and integer-keyed map adapters.
 
 pub mod collections;
-pub mod macros;
+pub mod id_map;
 pub mod jsb;
+pub mod macros;
 
-pub use collections::{JsMap, JsObject, JsRecord, JsSet};
+pub use collections::{JsObject, JsRecord};

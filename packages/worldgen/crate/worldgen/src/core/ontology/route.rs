@@ -7,6 +7,7 @@ use crate::core::city_geometry::RealizedSettlementGeometry;
 use fmg_js::jsb::{Float32Array, Uint32Array};
 use fmg_js::{js_ordered_struct, js_string_enum, JsObject};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 js_string_enum! {
     pub enum ManmadeWaterFeature {
@@ -193,13 +194,15 @@ pub struct Settlement {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub municipality_id: Option<u32>,
     pub culture_id: u32,
-    /// `Record<number, number>` (culture id -> share).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub culture_shares: Option<JsObject<f64>>,
-    /// `Record<number, number>` (religion id -> share).
-    pub religion_shares: JsObject<f64>,
-    /// `Record<number, number>` (language id -> share).
-    pub language_shares: JsObject<f64>,
+    /// Culture id -> share (`Record<number, number>`).
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::id_map::opt")]
+    pub culture_shares: Option<BTreeMap<u32, f64>>,
+    /// Religion id -> share (`Record<number, number>`).
+    #[serde(with = "fmg_js::id_map")]
+    pub religion_shares: BTreeMap<u32, f64>,
+    /// Language id -> share (`Record<number, number>`).
+    #[serde(with = "fmg_js::id_map")]
+    pub language_shares: BTreeMap<u32, f64>,
     pub city_seed: u32,
     pub population: f64,
     pub administrative_tier: AdministrativeTier,

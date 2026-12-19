@@ -166,8 +166,8 @@ impl<'a> Plan<'a> {
             let mst = tree_meters(links, &inside, c.id);
             let tracks = links.count(c.id);
             if track > RAIL_PLAN_RULES.density_limit * (mst + radius * f64::max(2.0, tracks as f64)) + 1.0 {
-                let km = crate::num_str((track / 1000.0).round());
-                self.corridor.neighbours_why = format!("{km} km of track within {} km of {}", crate::num_str(RAIL_PLAN_RULES.density_km), c.name);
+                let km = (track / 1000.0).round() as i64;
+                self.corridor.neighbours_why = format!("{km} km of track within {} km of {}", RAIL_PLAN_RULES.density_km, c.name);
                 return false;
             }
         }

@@ -10,13 +10,8 @@ use crate::core::{
 use crate::core::geo::haversine_meters;
 use crate::gen::naming::{generate_deity_set, generate_religion_name, generate_religion_tenets};
 use crate::gen::settlement_graph::SettlementGraph;
-use fmg_js::JsObject;
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
-
-pub(super) fn key_num(k: &str) -> f64 {
-    crate::parse_num(k)
-}
 
 /// The ids, names, colors and hearths the religions have taken, emergent ones included.
 pub(super) struct EmergenceRoster {
@@ -54,7 +49,7 @@ pub fn spawn_emergent_religions(
     state: &WorldState,
     graph: &SettlementGraph,
     religions: &mut Vec<Religion>,
-    pass1_shares: &[JsObject<f64>],
+    pass1_shares: &[BTreeMap<u32, f64>],
     rng: &mut Prng,
 ) -> bool {
     let settlements = &state.settlements;
@@ -76,7 +71,7 @@ fn spawn_schisms(
     state: &WorldState,
     graph: &SettlementGraph,
     religions: &mut Vec<Religion>,
-    pass1_shares: &[JsObject<f64>],
+    pass1_shares: &[BTreeMap<u32, f64>],
     roster: &mut EmergenceRoster,
     rng: &mut Prng,
 ) -> bool {
@@ -104,37 +99,37 @@ fn spawn_schisms(
 }
 
 /// How many settlements each religion holds the largest share of.
-fn plurality_counts(settlements: &[Settlement], pass1_shares: &[JsObject<f64>]) -> BTreeMap<u32, f64> {
-    let mut plurality_counts: BTreeMap<u32, f64> = BTreeMap::new();
+fn plurality_counts(settlements: &[Settlement], pass1_shares: &[BTreeMap<u32, f64>]) -> BTreeMap<u32, usize> {
+    let mut plurality_counts: BTreeMap<u32, usize> = BTreeMap::new();
     for i in 0..settlements.len() {
-        let mut best_rid = 0.0;
+        let mut best_rid: Option<u32> = None;
         let mut best_share = 0.0;
-        for (k, &v) in pass1_shares[i].iter() {
+        for (&rid, &v) in &pass1_shares[i] {
             if v > best_share {
                 best_share = v;
-                best_rid = key_num(&k);
+                best_rid = Some(rid);
             }
         }
-        if best_rid > 0.0 {
-            *plurality_counts.entry(best_rid as u32).or_insert(0.0) += 1.0;
+        if let Some(rid) = best_rid.filter(|&id| id > 0) {
+            *plurality_counts.entry(rid).or_insert(0) += 1;
         }
     }
     plurality_counts
 }
 
 /// The original sovereign and pantheon religions leading eight or more settlements, widest first.
-fn rank_schism_parents(religions: &[Religion], plurality_counts: &BTreeMap<u32, f64>) -> Vec<usize> {
-    let count_of = |id: u32| plurality_counts.get(&id).copied().unwrap_or(0.0);
+fn rank_schism_parents(religions: &[Religion], plurality_counts: &BTreeMap<u32, usize>) -> Vec<usize> {
+    let count_of = |id: u32| plurality_counts.get(&id).copied().unwrap_or(0);
 
     let mut schism_parents: Vec<usize> = (0..religions.len())
         .filter(|&i| {
             let r = &religions[i];
             matches!(r.form, ReligionForm::Sovereign | ReligionForm::Pantheon)
                 && r.origin_kind == ReligionOriginKind::Original
-                && count_of(r.id) >= 8.0
+                && count_of(r.id) >= 8
         })
         .collect();
-    schism_parents.sort_by(|&a, &b| count_of(religions[b].id).total_cmp(&count_of(religions[a].id)));
+    schism_parents.sort_by(|&a, &b| count_of(religions[b].id).cmp(&count_of(religions[a].id)));
     schism_parents
 }
 
@@ -142,7 +137,7 @@ fn rank_schism_parents(religions: &[Religion], plurality_counts: &BTreeMap<u32, 
 /// from the parent's hearth `p_hearth` or under another polity.
 fn pick_schism_hearth(
     state: &WorldState,
-    pass1_shares: &[JsObject<f64>],
+    pass1_shares: &[BTreeMap<u32, f64>],
     used_hearths: &FxHashSet<u32>,
     parent: &Religion,
     p_hearth: &Settlement,
@@ -155,7 +150,7 @@ fn pick_schism_hearth(
         if used_hearths.contains(&s.id) {
             continue;
         }
-        let share = pass1_shares[i].get_num(parent.id as f64).copied().unwrap_or(0.0);
+        let share = pass1_shares[i].get(&parent.id).copied().unwrap_or(0.0);
         if share < 0.3 {
             continue;
         }

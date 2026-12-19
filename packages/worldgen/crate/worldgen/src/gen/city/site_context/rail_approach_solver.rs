@@ -114,7 +114,7 @@ pub(super) fn raw_entries(b: &SiteBuild<'_>, site: ApproachSite<'_>) -> Vec<RawE
         if pts.len() < 2 {
             continue;
         }
-        let st_end = lay.route_ends.get_num(corr.route_id as f64).copied().unwrap_or_else(|| {
+        let st_end = lay.route_ends.get(&corr.route_id).copied().unwrap_or_else(|| {
             let far = pts.last().copied().unwrap_or([0.0, 0.0]);
             let bearing = (far[1] - hub[1]).atan2(far[0] - hub[0]);
             if lay.terminus { StationEnd::A } else { end_of(bearing, lay.axis_rad) }

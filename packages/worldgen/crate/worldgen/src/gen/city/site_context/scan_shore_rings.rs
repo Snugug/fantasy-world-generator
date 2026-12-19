@@ -8,11 +8,7 @@ use crate::gen::city::geom_helpers::{ring_bbox, Pt};
 /// `x || 1` for a length.
 #[inline]
 pub(crate) fn or_one(x: f64) -> f64 {
-    if crate::truthy(x) {
-        x
-    } else {
-        1.0
-    }
+    if x != 0.0 && !x.is_nan() { x } else { 1.0 }
 }
 
 /// One shoreline edge under scan: which ring and edge it is, where it starts and how it runs.
