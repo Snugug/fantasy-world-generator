@@ -48,6 +48,96 @@ fn fg(ring: Vec<Pt>, hole: Option<Vec<Pt>>, kind: CityBuildingKind, height_class
     FootprintGeometry { ring, hole, kind, height_class }
 }
 
+/// A building plot: its center, width, depth and turn.
+#[derive(Clone, Copy)]
+struct Plot {
+    cx: f64,
+    cy: f64,
+    w: f64,
+    d: f64,
+    angle_rad: f64,
+}
+
+/// The footprint of the fantasy archetypes that always take their own shape, or `None` for the
+/// courtyard, burgage, longhouse, patio and compound styles.
+fn distinctive_footprint(profile: &CityStyleProfile, plot: Plot, height_class: u8, rng: &mut Prng) -> Option<FootprintGeometry> {
+    use BuildingArchetype as A;
+    use CityBuildingKind as K;
+    let Plot { cx, cy, w, d, angle_rad } = plot;
+    let arch = profile.archetype;
+    if arch == A::GerTent {
+        let r = f64::max(4.5, f64::min(w, d) * 0.48);
+        return Some(fg(regular_poly(10.0, r, angle_rad, cx, cy), None, K::Tent, 1));
+    }
+    if arch == A::TurfSmial {
+        return Some(fg(ellipse_poly(w * 0.52, d * 0.48, 10.0, angle_rad, cx, cy), None, K::Burrow, 1));
+    }
+    if arch == A::CanopyDeck {
+        let r = f64::max(5.5, f64::min(w, d) * 0.52);
+        return Some(fg(regular_poly(8.0, r, angle_rad, cx, cy), None, K::CanopyDeck, 2));
+    }
+    if arch == A::HiveHex {
+        let r = f64::max(5.5, f64::min(w, d) * 0.52);
+        let outer = regular_poly(6.0, r, angle_rad, cx, cy);
+        let hole = if rng.next() < profile.courtyard_prob { Some(inset_poly(&outer, 0.42, Some([cx, cy]))) } else { None };
+        return Some(fg(outer, hole, K::HiveCell, height_class));
+    }
+    if arch == A::FloraPod {
+        return Some(fg(teardrop_poly(w * 1.1, d * 0.9, angle_rad, cx, cy), None, K::FloraPod, height_class));
+    }
+    if arch == A::ClockworkGear {
+        let roll = rng.next();
+        if roll < 0.28 {
+            return Some(fg(regular_poly(8.0, f64::min(w, d) * 0.5, angle_rad, cx, cy), None, K::ClockworkModule, 2));
+        }
+        return Some(fg(rect_poly(w, d, angle_rad, cx, cy), None, K::ClockworkModule, height_class));
+    }
+    if arch == A::CyclopeanMonolith {
+        let outer =
+            if rng.next() < 0.35 { regular_poly(8.0, w * 0.52, angle_rad, cx, cy) } else { rect_poly(w, d, angle_rad, cx, cy) };
+        let hole = if rng.next() < 0.3 { Some(inset_poly(&outer, 0.4, Some([cx, cy]))) } else { None };
+        return Some(fg(outer, hole, K::Residential, 3));
+    }
+    if arch == A::LotusCourt {
+        return Some(lotus_court_footprint(plot, height_class, rng));
+    }
+    if arch == A::TerracedRoomblock {
+        return Some(terraced_roomblock_footprint(plot, height_class, rng));
+    }
+    None
+}
+
+/// A lotus court: an octagonal pool house, a broad hall or an L-shaped dock.
+fn lotus_court_footprint(plot: Plot, height_class: u8, rng: &mut Prng) -> FootprintGeometry {
+    use CityBuildingKind as K;
+    let Plot { cx, cy, w, d, angle_rad } = plot;
+    let roll = rng.next();
+    if roll < 0.38 {
+        let outer = regular_poly(8.0, f64::max(w, d) * 0.52, angle_rad, cx, cy);
+        let hole = if rng.next() < 0.45 { Some(inset_poly(&outer, 0.42, Some([cx, cy]))) } else { None };
+        return fg(outer, hole, K::Dock, 2);
+    }
+    if roll < 0.72 {
+        return fg(rect_poly(w * 1.15, d * 0.85, angle_rad, cx, cy), None, K::Residential, height_class);
+    }
+    fg(l_shape_poly(w * 1.08, d * 1.02, 0.50, 0.50, angle_rad, cx, cy), None, K::Dock, height_class)
+}
+
+/// A terraced roomblock: a round shrine now and then, otherwise a U- or L-shaped block.
+fn terraced_roomblock_footprint(plot: Plot, height_class: u8, rng: &mut Prng) -> FootprintGeometry {
+    use CityBuildingKind as K;
+    let Plot { cx, cy, w, d, angle_rad } = plot;
+    if rng.next() < 0.14 {
+        return fg(regular_poly(10.0, f64::min(w, d) * 0.44, angle_rad, cx, cy), None, K::Shrine, 1);
+    }
+    let ring = if rng.next() < 0.4 {
+        u_shape_poly(w, d, 0.32, 0.36, angle_rad, cx, cy)
+    } else {
+        l_shape_poly(w, d, 0.55, 0.55, angle_rad, cx, cy)
+    };
+    fg(ring, None, K::Residential, height_class)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn build_footprint_geometry(
     profile: &CityStyleProfile,
@@ -70,61 +160,8 @@ pub fn build_footprint_geometry(
         1
     };
 
-    if arch == A::GerTent {
-        let r = f64::max(4.5, f64::min(w, d) * 0.48);
-        return fg(regular_poly(10.0, r, angle_rad, cx, cy), None, K::Tent, 1);
-    }
-    if arch == A::TurfSmial {
-        return fg(ellipse_poly(w * 0.52, d * 0.48, 10.0, angle_rad, cx, cy), None, K::Burrow, 1);
-    }
-    if arch == A::CanopyDeck {
-        let r = f64::max(5.5, f64::min(w, d) * 0.52);
-        return fg(regular_poly(8.0, r, angle_rad, cx, cy), None, K::CanopyDeck, 2);
-    }
-    if arch == A::HiveHex {
-        let r = f64::max(5.5, f64::min(w, d) * 0.52);
-        let outer = regular_poly(6.0, r, angle_rad, cx, cy);
-        let hole = if rng.next() < profile.courtyard_prob { Some(inset_poly(&outer, 0.42, Some([cx, cy]))) } else { None };
-        return fg(outer, hole, K::HiveCell, height_class);
-    }
-    if arch == A::FloraPod {
-        return fg(teardrop_poly(w * 1.1, d * 0.9, angle_rad, cx, cy), None, K::FloraPod, height_class);
-    }
-    if arch == A::ClockworkGear {
-        let roll = rng.next();
-        if roll < 0.28 {
-            return fg(regular_poly(8.0, f64::min(w, d) * 0.5, angle_rad, cx, cy), None, K::ClockworkModule, 2);
-        }
-        return fg(rect_poly(w, d, angle_rad, cx, cy), None, K::ClockworkModule, height_class);
-    }
-    if arch == A::CyclopeanMonolith {
-        let outer =
-            if rng.next() < 0.35 { regular_poly(8.0, w * 0.52, angle_rad, cx, cy) } else { rect_poly(w, d, angle_rad, cx, cy) };
-        let hole = if rng.next() < 0.3 { Some(inset_poly(&outer, 0.4, Some([cx, cy]))) } else { None };
-        return fg(outer, hole, K::Residential, 3);
-    }
-    if arch == A::LotusCourt {
-        let roll = rng.next();
-        if roll < 0.38 {
-            let outer = regular_poly(8.0, f64::max(w, d) * 0.52, angle_rad, cx, cy);
-            let hole = if rng.next() < 0.45 { Some(inset_poly(&outer, 0.42, Some([cx, cy]))) } else { None };
-            return fg(outer, hole, K::Dock, 2);
-        }
-        if roll < 0.72 {
-            return fg(rect_poly(w * 1.15, d * 0.85, angle_rad, cx, cy), None, K::Residential, height_class);
-        }
-        return fg(l_shape_poly(w * 1.08, d * 1.02, 0.50, 0.50, angle_rad, cx, cy), None, K::Dock, height_class);
-    }
-    if arch == A::TerracedRoomblock {
-        if rng.next() < 0.14 {
-            return fg(regular_poly(10.0, f64::min(w, d) * 0.44, angle_rad, cx, cy), None, K::Shrine, 1);
-        }
-        let ring = if rng.next() < 0.4 {
-            u_shape_poly(w, d, 0.32, 0.36, angle_rad, cx, cy)
-        } else {
-            l_shape_poly(w, d, 0.55, 0.55, angle_rad, cx, cy)
-        };
-        return fg(ring, None, K::Residential, height_class);
+    if let Some(geom) = distinctive_footprint(profile, Plot { cx, cy, w, d, angle_rad }, height_class, rng) {
+        return geom;
     }
 
     // Courtyard, burgage, longhouse, patio, compound styles
@@ -169,79 +206,95 @@ pub fn resolve_ward_building_kind(
     let has_livestock = p("livestock") > 5.0 || p("leatherwork") > 1.0 || s("livestock") >= 0.08;
     let r = rng.next();
 
-    if land_use == WardLandUse::Artisanal {
-        // Genuine craft quarter: artisan workshops, forges, bakeries, brewhouses, kilns, and guild storefronts
-        if r < 0.34 {
-            return K::Workshop;
-        }
-        if r < 0.44 {
-            return K::Smithy;
-        }
-        if r < 0.51 {
-            return K::Bakery;
-        }
-        if r < 0.57 {
-            return K::Brewery;
-        }
-        if r < 0.63 {
-            return K::Kiln;
-        }
-        if r < 0.74 {
-            return K::Commercial;
-        }
-        return K::Residential;
+    match land_use {
+        WardLandUse::Artisanal => artisanal_kind(r),
+        WardLandUse::Industrial => industrial_kind(r, has_livestock, has_ore, has_timber),
+        WardLandUse::Commercial => commercial_kind(r),
+        WardLandUse::Maritime => maritime_kind(r),
+        _ => base_kind,
     }
-    if land_use == WardLandUse::Industrial {
-        // Heavy outer industry & storage: warehouses, workshops, kilns, tanneries, forges/smelters, sawmills (economy-gated!)
-        if r < 0.24 {
-            return K::Warehouse;
-        }
-        if r < 0.40 {
-            return K::Workshop;
-        }
-        if r < 0.48 {
-            return K::Kiln;
-        }
-        if r < 0.55 && has_livestock {
-            return K::Tannery;
-        }
-        if r < 0.61 && has_ore {
-            return K::Smelter;
-        }
-        if r < 0.66 && has_timber {
-            return K::Sawmill;
-        }
-        if r < 0.72 {
-            return K::Smithy;
-        }
-        return K::Residential;
+}
+
+/// Genuine craft quarter: artisan workshops, forges, bakeries, brewhouses, kilns, and guild storefronts
+fn artisanal_kind(r: f64) -> CityBuildingKind {
+    use CityBuildingKind as K;
+    if r < 0.34 {
+        return K::Workshop;
     }
-    if land_use == WardLandUse::Commercial {
-        if r < 0.38 {
-            return K::Commercial;
-        }
-        if r < 0.50 {
-            return K::Warehouse;
-        }
-        if r < 0.57 {
-            return K::Bakery;
-        }
-        if r < 0.63 {
-            return K::Workshop;
-        }
-        return K::Residential;
+    if r < 0.44 {
+        return K::Smithy;
     }
-    if land_use == WardLandUse::Maritime {
-        if r < 0.30 {
-            return K::Warehouse;
-        }
-        if r < 0.42 {
-            return K::Commercial;
-        }
-        if r < 0.50 {
-            return K::Workshop;
-        }
-        return K::Residential;
+    if r < 0.51 {
+        return K::Bakery;
     }
-    base_kind
+    if r < 0.57 {
+        return K::Brewery;
+    }
+    if r < 0.63 {
+        return K::Kiln;
+    }
+    if r < 0.74 {
+        return K::Commercial;
+    }
+    K::Residential
+}
+
+/// Heavy outer industry & storage: warehouses, workshops, kilns, tanneries, forges/smelters, sawmills (economy-gated!)
+fn industrial_kind(r: f64, has_livestock: bool, has_ore: bool, has_timber: bool) -> CityBuildingKind {
+    use CityBuildingKind as K;
+    if r < 0.24 {
+        return K::Warehouse;
+    }
+    if r < 0.40 {
+        return K::Workshop;
+    }
+    if r < 0.48 {
+        return K::Kiln;
+    }
+    if r < 0.55 && has_livestock {
+        return K::Tannery;
+    }
+    if r < 0.61 && has_ore {
+        return K::Smelter;
+    }
+    if r < 0.66 && has_timber {
+        return K::Sawmill;
+    }
+    if r < 0.72 {
+        return K::Smithy;
+    }
+    K::Residential
+}
+
+/// A commercial ward: shops, warehouses, bakeries and workshops among the houses.
+fn commercial_kind(r: f64) -> CityBuildingKind {
+    use CityBuildingKind as K;
+    if r < 0.38 {
+        return K::Commercial;
+    }
+    if r < 0.50 {
+        return K::Warehouse;
+    }
+    if r < 0.57 {
+        return K::Bakery;
+    }
+    if r < 0.63 {
+        return K::Workshop;
+    }
+    K::Residential
+}
+
+/// A maritime ward: warehouses, chandlers and workshops among the houses.
+fn maritime_kind(r: f64) -> CityBuildingKind {
+    use CityBuildingKind as K;
+    if r < 0.30 {
+        return K::Warehouse;
+    }
+    if r < 0.42 {
+        return K::Commercial;
+    }
+    if r < 0.50 {
+        return K::Workshop;
+    }
+    K::Residential
 }

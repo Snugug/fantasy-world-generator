@@ -2,7 +2,9 @@
 
 use super::build_landmark_parts_args::BuildLandmarkPartsArgs;
 use super::street_segment_index::scale_size_meters;
-use crate::core::{encode_meter_ring, ArchitecturalStyle, CityLandmarkPart, CityLandmarkPartRole};
+use crate::core::{
+    compute_quantized_bounds_meters, encode_meter_ring, ArchitecturalStyle, CityLandmarkPart, CityLandmarkPartRole,
+};
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, ensure_winding, Pt};
 
 /// Part of `buildLandmarkParts`: `style`, `styleSpec`, `s`, `parts`, `pushPart`.
@@ -51,4 +53,28 @@ impl LandmarkPartsPushPart {
     ) {
         push_landmark_part(&mut self.parts, raw_pts, role, height_class, roof_tone, hole_pts);
     }
+}
+
+/// `[minX, minY, maxX, maxY]` over the rings of a landmark's parts.
+pub(super) fn parts_bounds_meters(parts: &[CityLandmarkPart]) -> [f64; 4] {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for part in parts {
+        let b = compute_quantized_bounds_meters(&part.ring);
+        if b[0] < min_x {
+            min_x = b[0];
+        }
+        if b[1] < min_y {
+            min_y = b[1];
+        }
+        if b[2] > max_x {
+            max_x = b[2];
+        }
+        if b[3] > max_y {
+            max_y = b[3];
+        }
+    }
+    [min_x, min_y, max_x, max_y]
 }

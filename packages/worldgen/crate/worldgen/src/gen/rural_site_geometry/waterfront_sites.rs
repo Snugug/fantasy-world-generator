@@ -15,8 +15,6 @@ use crate::gen::city::geom_helpers::{rect_poly, regular_poly};
 impl<'a> RuralSiteGeometry<'a> {
     pub(crate) fn synthesize_watermill(&mut self) {
         let (r, ang, cos_a, sin_a) = (self.r, self.ang, self.cos_a, self.sin_a);
-        let primary_good = self.primary_good;
-        let site_type_label = self.site_type_label;
         let w = |lx: f64, ly: f64| to_world(lx, ly, cos_a, sin_a);
 
         // Measure exact local bank distance at lx=0 AND independently at each millrace arm station
@@ -26,24 +24,8 @@ impl<'a> RuralSiteGeometry<'a> {
         let bank_y = center_enter.clamp(24.0, 120.0);
         let race_y = (bank_y - 16.0).clamp(10.0, 96.0);
         let base_span_x = (r * 0.62).clamp(72.0, 132.0);
-        let resolve_arm = |sgn: f64| -> (f64, f64) {
-            let mut sx = base_span_x;
-            while sx >= 36.0 {
-                if let Some((ey, xy)) = self.measure_water_bank_span_at_x(sgn * sx, 220.0) {
-                    let w_span = (xy - ey).max(2.0);
-                    // Anchor into water (45% of channel width, clamped to [2.5 m, 7.0 m], strictly < exit_y!).
-                    let y_in = (ey + (w_span * 0.45).clamp(2.5, 7.0)).min(xy - 0.5).max(ey + 1.0);
-                    return (sgn * sx, y_in);
-                }
-                sx -= 12.0;
-            }
-            let fallback_in = (center_enter + ((center_exit - center_enter) * 0.45).clamp(2.5, 7.0))
-                .min(center_exit - 0.5)
-                .max(center_enter + 1.0);
-            (sgn * base_span_x, fallback_in)
-        };
-        let (arm_lx, arm_ly) = resolve_arm(-1.0);
-        let (arm_rx, arm_ry) = resolve_arm(1.0);
+        let (arm_lx, arm_ly) = self.millrace_arm(-1.0, base_span_x, center_enter, center_exit);
+        let (arm_rx, arm_ry) = self.millrace_arm(1.0, base_span_x, center_enter, center_exit);
 
         // Connected headrace + tailrace diverting from and returning directly to the real curved river bank!
         self.push_water_line(
@@ -67,6 +49,34 @@ impl<'a> RuralSiteGeometry<'a> {
             self.push_water_area(&pond_poly, CityWaterKind::Pond, 10.0);
         }
 
+        self.push_mill_compound(race_y);
+    }
+
+    /// Where one millrace arm meets the river: the widest station (stepping in from `base_span_x`)
+    /// with a measurable bank, anchored a little way into the water.
+    fn millrace_arm(&self, sgn: f64, base_span_x: f64, center_enter: f64, center_exit: f64) -> (f64, f64) {
+        let mut sx = base_span_x;
+        while sx >= 36.0 {
+            if let Some((ey, xy)) = self.measure_water_bank_span_at_x(sgn * sx, 220.0) {
+                let w_span = (xy - ey).max(2.0);
+                // Anchor into water (45% of channel width, clamped to [2.5 m, 7.0 m], strictly < exit_y!).
+                let y_in = (ey + (w_span * 0.45).clamp(2.5, 7.0)).min(xy - 0.5).max(ey + 1.0);
+                return (sgn * sx, y_in);
+            }
+            sx -= 12.0;
+        }
+        let fallback_in = (center_enter + ((center_exit - center_enter) * 0.45).clamp(2.5, 7.0))
+            .min(center_exit - 0.5)
+            .max(center_enter + 1.0);
+        (sgn * base_span_x, fallback_in)
+    }
+
+    /// The mill yard, meadow, lane, mill, store and miller's house on the dry bank.
+    fn push_mill_compound(&mut self, race_y: f64) {
+        let (r, cos_a, sin_a) = (self.r, self.cos_a, self.sin_a);
+        let primary_good = self.primary_good;
+        let site_type_label = self.site_type_label;
+        let w = |lx: f64, ly: f64| to_world(lx, ly, cos_a, sin_a);
         // All dry facilities strictly LANDWARD (-y <= race_y - 12):
         let mill_y = (race_y - 16.0).min(-2.0);
         self.push_parcel(

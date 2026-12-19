@@ -1,16 +1,14 @@
 //! Port of packages/generator/src/rural-site-geometry/push-ground.ts.
 
 use super::fence_material_for_style::fence_material_for_style;
+use super::site_scan::{SiteCorridors, SiteScan};
 use super::synthesize_rural_site_geometry_args::{style_index_of, RuralSiteGeometry, SynthesizeRuralSiteGeometryArgs};
-use super::water_mask::LonLatRingIndex;
 use crate::core::{
-    create_prng, derive_seed, encode_meter_polyline, encode_meter_ring, lon_lat_to_local_meters, Biome, CityGroundArea,
-    CityGroundKind, CityStreetSegment, CityStreetTier, CityWallSegment, CityWaterArea, CityWaterKind, CityWaterLine,
-    LandRouteSurface, Route, RouteMedium, TradeGood, WaterbodyKind, WorldState,
+    create_prng, derive_seed, encode_meter_polyline, encode_meter_ring, Biome, CityGroundArea, CityGroundKind,
+    CityStreetSegment, CityStreetTier, CityWallSegment, CityWaterArea, CityWaterKind, CityWaterLine, TradeGood, WorldState,
 };
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, Pt};
 use crate::gen::city::site_context::get_world_water_index::{get_world_water_index, CachedWorldWaterIndex, CityCaches};
-use crate::gen::city::site_context::river_polygons::extract_local_rivers_and_polys_at;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -61,139 +59,12 @@ pub fn rural_site_geometry_push_ground<'a>(args: SynthesizeRuralSiteGeometryArgs
     let r = f64::max(140.0, f64::min(520.0, site.radius_meters));
     let fence_mat = fence_material_for_style(site.style);
     let ward_id = format!("rural-{}", site.id);
-    // Local dry-land & passing-corridor bounds so countryside sites never spill into ocean/lakes/rivers
-    // or get bisected by passing highways or railway tracks.
     let planet_r = state.meta.planet_radius_meters;
-    let scan_r = r * 1.65 + 120.0;
-    let rad_to_deg_local = 180.0 / std::f64::consts::PI;
-    let cos_site_lat = f64::max(0.05, f64::cos((site.lat * std::f64::consts::PI) / 180.0));
-    let pad_lat = (scan_r / planet_r) * rad_to_deg_local;
-    let pad_lon = (scan_r / (planet_r * cos_site_lat)) * rad_to_deg_local;
-    let min_scan_lon = site.lon - pad_lon;
-    let max_scan_lon = site.lon + pad_lon;
-    let min_scan_lat = site.lat - pad_lat;
-    let max_scan_lat = site.lat + pad_lat;
-    let ring_overlaps_site = |ring: &[[f64; 2]]| -> bool {
-        let mut r_min_lon = f64::INFINITY;
-        let mut r_min_lat = f64::INFINITY;
-        let mut r_max_lon = f64::NEG_INFINITY;
-        let mut r_max_lat = f64::NEG_INFINITY;
-        for p in ring {
-            if p[0] < r_min_lon {
-                r_min_lon = p[0];
-            }
-            if p[0] > r_max_lon {
-                r_max_lon = p[0];
-            }
-            if p[1] < r_min_lat {
-                r_min_lat = p[1];
-            }
-            if p[1] > r_max_lat {
-                r_max_lat = p[1];
-            }
-        }
-        !(r_max_lon < min_scan_lon || r_min_lon > max_scan_lon || r_max_lat < min_scan_lat || r_min_lat > max_scan_lat)
-    };
-    let band_lo = site.lat - pad_lat * 4.0;
-    let band_hi = site.lat + pad_lat * 4.0;
-    let mut local_land_rings: Vec<LonLatRingIndex> = Vec::new();
-    for ring in &state.landmass_polygons {
-        if ring.len() >= 3 && ring_overlaps_site(ring) {
-            local_land_rings.push(LonLatRingIndex::new(ring, band_lo, band_hi));
-        }
-    }
-    let mut local_lake_rings: Vec<LonLatRingIndex> = Vec::new();
-    for wb in &state.waterbodies {
-        if wb.kind == WaterbodyKind::Ocean {
-            continue;
-        }
-        for ring in &wb.polygon_rings {
-            if ring.len() >= 3 && ring_overlaps_site(ring) {
-                local_lake_rings.push(LonLatRingIndex::new(ring, band_lo, band_hi));
-            }
-        }
-    }
-    let seg_outside_scan = |lon0: f64, lat0: f64, lon1: f64, lat1: f64| -> bool {
-        (lon0 < min_scan_lon && lon1 < min_scan_lon)
-            || (lon0 > max_scan_lon && lon1 > max_scan_lon)
-            || (lat0 < min_scan_lat && lat1 < min_scan_lat)
-            || (lat0 > max_scan_lat && lat1 > max_scan_lat)
-    };
-    let mut site_corridors: Vec<[f64; 5]> = Vec::new();
-    let mut site_road_corridors: Vec<[f64; 5]> = Vec::new();
-    let m_per_deg_lat = planet_r * std::f64::consts::PI / 180.0;
-    let m_per_deg_lon = m_per_deg_lat * cos_site_lat;
+    let scan = SiteScan::new(state, site, r);
+    let (local_land_rings, local_lake_rings) = scan.local_land_and_lake_rings();
     let water_idx = cached_rural_water_index(state);
-    let (local_river_runs, local_river_polys) = extract_local_rivers_and_polys_at(
-        state,
-        &water_idx,
-        site.lon,
-        site.lat,
-        m_per_deg_lon,
-        m_per_deg_lat,
-        scan_r + 180.0,
-        min_scan_lon,
-        max_scan_lon,
-        min_scan_lat,
-        max_scan_lat,
-    );
-    for run in &local_river_runs {
-        for i in 0..run.pts.len().saturating_sub(1) {
-            let p0 = run.pts[i];
-            let p1 = run.pts[i + 1];
-            let hw0 = run.half_widths_m.get(i).copied().unwrap_or(run.half_width_m);
-            let hw1 = run.half_widths_m.get(i + 1).copied().unwrap_or(run.half_width_m);
-            site_corridors.push([p0[0], p0[1], p1[0], p1[1], hw0.max(hw1) + 6.0]);
-        }
-    }
-    let rural_routes: &[Route] = match &state.rural_routes {
-        Some(rr) if !rr.is_empty() => rr,
-        _ => &[],
-    };
-    for rt in state.routes.iter().chain(rural_routes.iter()) {
-        if rt.medium != RouteMedium::Land && rt.medium != RouteMedium::Rail {
-            continue;
-        }
-        let c = &rt.coordinates;
-        let mut is_incident_spur = rt.to_rural_site_id == Some(site.id);
-        if rt.to_rural_site_id.is_some() && !is_incident_spur && c.len() >= 4 {
-            let p_start = lon_lat_to_local_meters(site.lon, site.lat, c[0] as f64, c[1] as f64, planet_r);
-            let p_end = lon_lat_to_local_meters(site.lon, site.lat, c[c.len() - 2] as f64, c[c.len() - 1] as f64, planet_r);
-            if crate::math::len2(p_start[0], p_start[1]) < 65.0 || crate::math::len2(p_end[0], p_end[1]) < 65.0 {
-                is_incident_spur = true;
-            }
-        }
-        let clear = if rt.medium == RouteMedium::Rail {
-            16.0
-        } else if rt.surface == Some(LandRouteSurface::PavedRoad) {
-            14.0
-        } else {
-            10.0
-        };
-        let mut k = 0usize;
-        while k + 3 < c.len() {
-            let lon0 = c[k] as f64;
-            let lat0 = c[k + 1] as f64;
-            let lon1 = c[k + 2] as f64;
-            let lat1 = c[k + 3] as f64;
-            if seg_outside_scan(lon0, lat0, lon1, lat1) {
-                k += 2;
-                continue;
-            }
-            let p0 = lon_lat_to_local_meters(site.lon, site.lat, lon0, lat0, planet_r);
-            let p1 = lon_lat_to_local_meters(site.lon, site.lat, lon1, lat1, planet_r);
-            if is_incident_spur && f64::max(crate::math::len2(p0[0], p0[1]), crate::math::len2(p1[0], p1[1])) < 55.0 {
-                k += 2;
-                continue;
-            }
-            let seg = [p0[0], p0[1], p1[0], p1[1], clear];
-            site_corridors.push(seg);
-            if !is_incident_spur {
-                site_road_corridors.push(seg);
-            }
-            k += 2;
-        }
-    }
+    let (local_river_runs, local_river_polys) = scan.local_rivers(&water_idx);
+    let SiteCorridors { all: site_corridors, roads: site_road_corridors } = scan.corridors(&local_river_runs);
     // Offset IDs cleanly per site so tile features have stable unique IDs
     let id_base = site.id * 1000;
     RuralSiteGeometry {
