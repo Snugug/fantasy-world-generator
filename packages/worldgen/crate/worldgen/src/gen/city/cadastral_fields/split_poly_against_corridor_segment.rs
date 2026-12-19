@@ -173,6 +173,54 @@ pub(crate) fn bbox_misses_segment(poly: &[Pt], ax: f64, ay: f64, bx: f64, by: f6
         || min_y > f64::max(ay, by) + clear_half_w
 }
 
+/// How a polygon lies against a corridor segment: its extent along the segment (`t`, 0 at `a` and
+/// 1 at `b`) and across it (signed distance), and whether any vertex is inside the clearance.
+struct CorridorExtent {
+    t_min: f64,
+    t_max: f64,
+    min_signed: f64,
+    max_signed: f64,
+    near_seg: bool,
+}
+
+/// Measures `poly` against the segment `a`-`b` (which must not be degenerate).
+fn corridor_extent(poly: &[Pt], a: Pt, b: Pt, clear_half_w: f64) -> CorridorExtent {
+    let [ax, ay] = a;
+    let [bx, by] = b;
+    let dx = bx - ax;
+    let dy = by - ay;
+    let len_sq = dx * dx + dy * dy;
+    let len = len_sq.sqrt();
+    let nx0 = -dy / len;
+    let ny0 = dx / len;
+    let mut t_min = f64::INFINITY;
+    let mut t_max = f64::NEG_INFINITY;
+    let mut min_signed = f64::INFINITY;
+    let mut max_signed = f64::NEG_INFINITY;
+    let mut near_seg = false;
+    let clear_sq = clear_half_w * clear_half_w;
+    for p in poly {
+        let t = ((p[0] - ax) * dx + (p[1] - ay) * dy) / len_sq;
+        if t < t_min {
+            t_min = t;
+        }
+        if t > t_max {
+            t_max = t;
+        }
+        let sd = (p[0] - ax) * nx0 + (p[1] - ay) * ny0;
+        if sd < min_signed {
+            min_signed = sd;
+        }
+        if sd > max_signed {
+            max_signed = sd;
+        }
+        if dist_point_to_segment_sq(p[0], p[1], ax, ay, bx, by) < clear_sq {
+            near_seg = true;
+        }
+    }
+    CorridorExtent { t_min, t_max, min_signed, max_signed, near_seg }
+}
+
 /// Splits a convex polygon on BOTH sides of a corridor segment with a clearance margin
 /// `clearHalfW`, preserving both abutting halves. `minArea` defaults to 550 in TS.
 #[allow(clippy::too_many_arguments)]
@@ -202,31 +250,8 @@ pub fn split_poly_against_corridor_segment(
 
     let nx0 = -dy / len;
     let ny0 = dx / len;
-    let mut t_min = f64::INFINITY;
-    let mut t_max = f64::NEG_INFINITY;
-    let mut min_signed = f64::INFINITY;
-    let mut max_signed = f64::NEG_INFINITY;
-    let mut near_seg = false;
-    let clear_sq = clear_half_w * clear_half_w;
-    for p in poly {
-        let t = ((p[0] - ax) * dx + (p[1] - ay) * dy) / len_sq;
-        if t < t_min {
-            t_min = t;
-        }
-        if t > t_max {
-            t_max = t;
-        }
-        let sd = (p[0] - ax) * nx0 + (p[1] - ay) * ny0;
-        if sd < min_signed {
-            min_signed = sd;
-        }
-        if sd > max_signed {
-            max_signed = sd;
-        }
-        if dist_point_to_segment_sq(p[0], p[1], ax, ay, bx, by) < clear_sq {
-            near_seg = true;
-        }
-    }
+    let CorridorExtent { t_min, t_max, min_signed, max_signed, near_seg } =
+        corridor_extent(poly, [ax, ay], [bx, by], clear_half_w);
     if t_max < -0.02 || t_min > 1.02 {
         return vec![poly.to_vec()];
     }

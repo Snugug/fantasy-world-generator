@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 
 /// Part of `generateRuralEconomy`: the values `ruralEconomyB` creates. Maps keep indexes into
 /// `state.cultures` / `state.namebases` / `state.settlements` (lookups only).
-pub struct RuralEconomyB {
+pub struct RuralCellState {
     pub b: GeoBounds,
     pub counts: Vec<u16>,
     pub culture_by_id: FxHashMap<u32, usize>,
@@ -34,7 +34,7 @@ pub struct RuralEconomyB {
 
 /// Part of `generateRuralEconomy`: `seed`, `rng`, `cultureById`, `namebaseById`, `settlementById`,
 /// `defaultNb` and what goes with them.
-pub fn rural_economy_b(args: &mut GenerateRuralEconomyArgs, routes_part: &RuralEconomyRoutes) -> RuralEconomyB {
+pub fn prepare_rural_cell_state(args: &mut GenerateRuralEconomyArgs, routes_part: &RuralEconomyRoutes) -> RuralCellState {
     let state = &mut *args.state;
     let n = routes_part.n;
     let mut land_use = state.cells.rural_land_use.take().expect("ruralLandUse");
@@ -65,7 +65,7 @@ pub fn rural_economy_b(args: &mut GenerateRuralEconomyArgs, routes_part: &RuralE
     let smoothed = land_use.to_vec();
     let counts = vec![0u16; 9];
     state.cells.rural_land_use = Some(land_use);
-    RuralEconomyB {
+    RuralCellState {
         b,
         counts,
         culture_by_id,

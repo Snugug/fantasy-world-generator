@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/rural-economy/spur-priority.ts.
 
-use super::b::RuralEconomyB;
+use super::rural_cell_state::RuralCellState;
 use super::default_radius_meters_for::spur_priority;
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use super::is_too_close::RuralEconomyIsTooClose;
@@ -31,7 +31,7 @@ pub struct RuralEconomySpurPriority {
 pub fn rural_economy_spur_priority(
     args: &mut GenerateRuralEconomyArgs,
     routes_part: &RuralEconomyRoutes,
-    b_part: &mut RuralEconomyB,
+    b_part: &mut RuralCellState,
     is_too_close_part: &mut RuralEconomyIsTooClose,
 ) -> RuralEconomySpurPriority {
     let state = &*args.state;
@@ -73,7 +73,7 @@ struct SpurNetwork {
 
 impl SpurNetwork {
     /// The network of the settlements alone, in id order.
-    fn of_settlements(state: &WorldState, b_part: &RuralEconomyB) -> Self {
+    fn of_settlements(state: &WorldState, b_part: &RuralCellState) -> Self {
         let mut settlement_by_cell: FxHashMap<u32, usize> = FxHashMap::default();
         let mut network_coord_by_cell: FxHashMap<u32, [f64; 2]> = FxHashMap::default();
         let mut network_sett_by_cell: FxHashMap<u32, i32> = FxHashMap::default();
@@ -91,7 +91,7 @@ impl SpurNetwork {
 
     /// Adds the cells of a land route (not a rural spur), each joined at the route vertex nearest
     /// its centre.
-    fn add_land_route(&mut self, state: &WorldState, b_part: &RuralEconomyB, r: &Route, n: usize) {
+    fn add_land_route(&mut self, state: &WorldState, b_part: &RuralCellState, r: &Route, n: usize) {
         let mesh = &state.mesh;
         if r.medium != RouteMedium::Land || r.to_rural_site_id.is_some() {
             return;

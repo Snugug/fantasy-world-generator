@@ -98,6 +98,77 @@ impl CityBuildingsTryPlaceBuilding<'_, '_> {
         false
     }
 
+    /// Whether a footprint of this radius may stand at the point: inside the envelope and clear of
+    /// rivers, the spring sanctuary and open water.
+    fn ground_is_open(&self, px: f64, py: f64, footprint_radius: f64, river_pad: f64) -> bool {
+        let ctx = self.ctx;
+        if !ctx.is_inside_envelope(px, py) {
+            return false;
+        }
+        if ctx.has_rivers() && ctx.is_in_river(px, py, river_pad) {
+            return false;
+        }
+        if let Some(sp) = ctx.spring_sanctuary {
+            if crate::math::len2(px - sp.center[0], py - sp.center[1]) < sp.exclusion_radius_m + footprint_radius {
+                return false;
+            }
+        }
+        if self.check_ocean_lake && ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(px, py) {
+            return false;
+        }
+        true
+    }
+
+    /// `None` when the point lies in a water area; otherwise whether one is within `river_pad`.
+    fn near_water_area(&self, px: f64, py: f64, river_pad: f64) -> Option<bool> {
+        let mut near_water_area = false;
+        for e in &self.water_area_entries {
+            if px >= e.bbox[0] - river_pad && px <= e.bbox[2] + river_pad && py >= e.bbox[1] - river_pad && py <= e.bbox[3] + river_pad
+            {
+                near_water_area = true;
+                if point_in_poly(px, py, e.ring) && !e.hole.is_some_and(|h| point_in_poly(px, py, h)) {
+                    return None;
+                }
+            }
+        }
+        Some(near_water_area)
+    }
+
+    /// Whether any of the building's outline is on the station (its outline, not just its centre
+    /// circle).
+    fn ring_on_station(&self, clean_ring: &[Pt], px: f64, py: f64, footprint_radius: f64) -> bool {
+        let ctx = self.ctx;
+        if ctx.station.is_some() && on_station_footprint(ctx.station.as_ref(), px, py, footprint_radius * 2.0 + 4.0, false) {
+            for vi in 0..clean_ring.len() {
+                let a = clean_ring[vi];
+                let b = clean_ring[(vi + 1) % clean_ring.len()];
+                for t in [0.0, 0.25, 0.5, 0.75] {
+                    if on_station_footprint(ctx.station.as_ref(), a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 3.0, false) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether any vertex of the outline stands in open water or a water area.
+    fn ring_in_water(&self, clean_ring: &[Pt], near_water_area: bool) -> bool {
+        let ctx = self.ctx;
+        if (self.check_ocean_lake && ctx.has_ocean_or_lake_water) || near_water_area {
+            for v in clean_ring {
+                let vx = v[0];
+                let vy = v[1];
+                if (self.check_ocean_lake && ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(vx, vy))
+                    || (near_water_area && self.is_blocked_water_area(vx, vy))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     pub fn resolve_plot_style(&self, ward_id: &str, px: f64, py: f64, seq: f64) -> PlotStyle {
         let entry = self.ward_by_id.get(ward_id);
         let resolved =
@@ -167,33 +238,12 @@ impl CityBuildingsTryPlaceBuilding<'_, '_> {
         ward_style_override: Option<PlotStyle>,
         resolved_ward_id: Option<String>,
     ) -> bool {
-        let ctx = self.ctx;
-        if !ctx.is_inside_envelope(px, py) {
-            return false;
-        }
         let footprint_radius = crate::math::len2(w, d) * 0.46;
         let river_pad = footprint_radius * 1.18 + 1.0;
-        if ctx.has_rivers() && ctx.is_in_river(px, py, river_pad) {
+        if !self.ground_is_open(px, py, footprint_radius, river_pad) {
             return false;
         }
-        if let Some(sp) = ctx.spring_sanctuary {
-            if crate::math::len2(px - sp.center[0], py - sp.center[1]) < sp.exclusion_radius_m + footprint_radius {
-                return false;
-            }
-        }
-        if self.check_ocean_lake && ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(px, py) {
-            return false;
-        }
-        let mut near_water_area = false;
-        for e in &self.water_area_entries {
-            if px >= e.bbox[0] - river_pad && px <= e.bbox[2] + river_pad && py >= e.bbox[1] - river_pad && py <= e.bbox[3] + river_pad
-            {
-                near_water_area = true;
-                if point_in_poly(px, py, e.ring) && !e.hole.is_some_and(|h| point_in_poly(px, py, h)) {
-                    return false;
-                }
-            }
-        }
+        let Some(near_water_area) = self.near_water_area(px, py, river_pad) else { return false };
 
         if occupancy.overlaps(px, py, footprint_radius, gap) {
             return false;
@@ -217,29 +267,8 @@ impl CityBuildingsTryPlaceBuilding<'_, '_> {
         if clean_ring.len() < 3 {
             return false;
         }
-        // Nothing of the building on the station (its outline, not just its centre circle).
-        if ctx.station.is_some() && on_station_footprint(ctx.station.as_ref(), px, py, footprint_radius * 2.0 + 4.0, false) {
-            for vi in 0..clean_ring.len() {
-                let a = clean_ring[vi];
-                let b = clean_ring[(vi + 1) % clean_ring.len()];
-                for t in [0.0, 0.25, 0.5, 0.75] {
-                    if on_station_footprint(ctx.station.as_ref(), a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 3.0, false) {
-                        return false;
-                    }
-                }
-            }
-        }
-
-        if (self.check_ocean_lake && ctx.has_ocean_or_lake_water) || near_water_area {
-            for v in &clean_ring {
-                let vx = v[0];
-                let vy = v[1];
-                if (self.check_ocean_lake && ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(vx, vy))
-                    || (near_water_area && self.is_blocked_water_area(vx, vy))
-                {
-                    return false;
-                }
-            }
+        if self.ring_on_station(&clean_ring, px, py, footprint_radius) || self.ring_in_water(&clean_ring, near_water_area) {
+            return false;
         }
 
         let clean_hole = match geom.hole {

@@ -25,6 +25,6 @@ pub fn place_city_landmarks(
         st.place_city_landmarks_parts(i);
         i += 1;
     }
-    st.place_city_landmarks_place_city_landmarks_part3();
+    st.place_precursor_ruins();
     st.landmarks
 }

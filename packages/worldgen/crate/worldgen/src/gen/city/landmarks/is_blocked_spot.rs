@@ -30,18 +30,8 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
                 return true;
             }
         }
-        for e in &self.water_ring_entries {
-            if x < e.bbox[0] - r || x > e.bbox[2] + r || y < e.bbox[1] - r || y > e.bbox[3] + r {
-                continue;
-            }
-            if is_in_water_area_mask(x, y, e)
-                || is_in_water_area_mask(x + r * 0.75, y, e)
-                || is_in_water_area_mask(x - r * 0.75, y, e)
-                || is_in_water_area_mask(x, y + r * 0.75, e)
-                || is_in_water_area_mask(x, y - r * 0.75, e)
-            {
-                return true;
-            }
+        if self.touches_water_area(x, y, r) {
+            return true;
         }
         let wall_reach = r * 0.55;
         for s in &self.wall_segs {
@@ -61,6 +51,38 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
                 }
             }
         }
+        if self.near_rail_corridor(x, y, r) {
+            return true;
+        }
+        // The station: its tracks, platforms, throats and goods yard.
+        // r is 0.72 × the landmark's size; its parts reach up to about 0.95 × size from the centre.
+        if on_station_footprint(ctx.station.as_ref(), x, y, r * 1.35 + 4.0, false) {
+            return true;
+        }
+        false
+    }
+
+    /// Whether the spot or a point 0.75 r to any side of it lies in a water area.
+    fn touches_water_area(&self, x: f64, y: f64, r: f64) -> bool {
+        for e in &self.water_ring_entries {
+            if x < e.bbox[0] - r || x > e.bbox[2] + r || y < e.bbox[1] - r || y > e.bbox[3] + r {
+                continue;
+            }
+            if is_in_water_area_mask(x, y, e)
+                || is_in_water_area_mask(x + r * 0.75, y, e)
+                || is_in_water_area_mask(x - r * 0.75, y, e)
+                || is_in_water_area_mask(x, y + r * 0.75, e)
+                || is_in_water_area_mask(x, y - r * 0.75, e)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether the spot is within the clearance of a railway line through the town.
+    fn near_rail_corridor(&self, x: f64, y: f64, r: f64) -> bool {
+        let ctx = self.ctx;
         let rail_clear_base = 20.0;
         for rail_pts in &ctx.deflected_rail_corridors {
             let reach = rail_clear_base + r * 0.65;
@@ -79,11 +101,6 @@ impl<'s, 'a> PlaceCityLandmarks<'s, 'a> {
                     return true;
                 }
             }
-        }
-        // The station: its tracks, platforms, throats and goods yard.
-        // r is 0.72 × the landmark's size; its parts reach up to about 0.95 × size from the centre.
-        if on_station_footprint(ctx.station.as_ref(), x, y, r * 1.35 + 4.0, false) {
-            return true;
         }
         false
     }

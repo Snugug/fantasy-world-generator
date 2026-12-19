@@ -1,6 +1,5 @@
 //! Port of packages/generator/src/rural-economy.ts (barrel) and the rural-economy/ directory.
 
-pub mod b;
 pub mod brewery_winery;
 pub mod cell_precompute;
 mod classify_land_use;
@@ -20,6 +19,7 @@ pub mod resolve_mine_deposit;
 mod river_bank_snapper;
 pub mod route_clearance;
 pub mod routes;
+pub mod rural_cell_state;
 mod score_site_candidates;
 mod smelter_candidates;
 pub mod snap_shoreline;

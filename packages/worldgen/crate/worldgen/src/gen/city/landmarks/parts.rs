@@ -26,7 +26,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
             it.pos = Some([h[0], h[1]]);
             it.angle = ctx.primary_axis_rad;
         } else if it.item.kind == InstitutionKind::Harbor || it.item.kind == InstitutionKind::NavalYard {
-            if self.place_city_landmarks_parts_block1(&mut it) {
+            if self.place_on_waterfront(&mut it) {
                 return;
             }
         } else if it.item.kind == InstitutionKind::Plaza
@@ -37,6 +37,6 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
         if it.pos.is_none() && self.place_city_landmarks_parts_beside_street(&mut it) {
             return;
         }
-        self.place_city_landmarks_parts_parts(&mut it);
+        self.push_landmark_feature(&mut it);
     }
 }

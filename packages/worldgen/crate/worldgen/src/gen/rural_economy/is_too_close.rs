@@ -1,6 +1,6 @@
 //! Port of packages/generator/src/rural-economy/is-too-close.ts.
 
-use super::b::RuralEconomyB;
+use super::rural_cell_state::RuralCellState;
 use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
 use super::routes::RuralEconomyRoutes;
 use super::score_site_candidates::score_site_candidates;
@@ -67,7 +67,7 @@ const fn code(k: RuralLandUseKind) -> u8 {
 pub fn rural_economy_is_too_close(
     args: &mut GenerateRuralEconomyArgs,
     routes_part: &RuralEconomyRoutes,
-    b_part: &mut RuralEconomyB,
+    b_part: &mut RuralCellState,
 ) -> RuralEconomyIsTooClose {
     let state = &mut *args.state;
     let n = routes_part.n;
@@ -105,7 +105,7 @@ pub fn rural_economy_is_too_close(
 }
 
 /// 5. Light 1-pass majority smoothing over non-pinned rural cells to eliminate single-cell speckles
-fn smooth_land_use_speckles(state: &WorldState, n: usize, land_use: &mut [u8], b_part: &mut RuralEconomyB) {
+fn smooth_land_use_speckles(state: &WorldState, n: usize, land_use: &mut [u8], b_part: &mut RuralCellState) {
     let (mesh, cells) = (&state.mesh, &state.cells);
     use RuralLandUseKind as L;
     for c in 0..n {
@@ -147,7 +147,7 @@ fn smooth_land_use_speckles(state: &WorldState, n: usize, land_use: &mut [u8], b
 }
 
 /// 2B. Multi-source BFS from ALL settlements & existing land roads (`roadHopDist`), capped at 8 hops
-fn road_hop_distances(state: &WorldState, n: usize, b_part: &RuralEconomyB) -> Vec<u8> {
+fn road_hop_distances(state: &WorldState, n: usize, b_part: &RuralCellState) -> Vec<u8> {
     let (mesh, cells) = (&state.mesh, &state.cells);
     let mut road_hop_dist = vec![255u8; n];
     let mut r_queue = vec![0usize; n];

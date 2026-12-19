@@ -1,7 +1,7 @@
 //! Quota-driven countryside site placement: step 6 of
 //! packages/generator/src/rural-economy/spur-priority.ts.
 
-use super::b::RuralEconomyB;
+use super::rural_cell_state::RuralCellState;
 use super::default_radius_meters_for::default_radius_meters_for;
 use super::describe_rural_site::describe_rural_site;
 use super::is_too_close::{IsTooClose, RuralEconomyIsTooClose, SiteCandidate};
@@ -60,7 +60,7 @@ impl SiteSetting<'_> {
 /// kinds placed so far left behind for later kinds.
 pub(super) struct RuralSitePlacer<'a> {
     pub(super) state: &'a WorldState,
-    pub(super) b_part: &'a mut RuralEconomyB,
+    pub(super) b_part: &'a mut RuralCellState,
     pub(super) buckets: &'a mut Vec<Vec<SiteCandidate>>,
     is_too_close: &'a mut IsTooClose,
     rural_sites: &'a mut Vec<RuralSite>,
@@ -76,7 +76,7 @@ pub(super) struct RuralSitePlacer<'a> {
 pub(super) fn place_rural_sites(
     state: &WorldState,
     routes_part: &RuralEconomyRoutes,
-    b_part: &mut RuralEconomyB,
+    b_part: &mut RuralCellState,
     is_too_close_part: &mut RuralEconomyIsTooClose,
 ) {
     let RuralEconomyIsTooClose { buckets, is_too_close, occupied_cells, quotas, rural_sites } = is_too_close_part;

@@ -22,13 +22,6 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
     occupancy: &'s mut CircleOccupancyGrid,
     rng: &'s mut Prng,
 ) -> PlaceCityLandmarks<'s, 'a> {
-    let settlement = ctx.settlement;
-    let style = ctx.style;
-    let scale_band = ctx.scale_band;
-    let biome = ctx.biome;
-    let center = ctx.center;
-    let terrain_features = &settlement.physical_form.terrain_features;
-    let water_features = &settlement.physical_form.water_features;
     // Reserve central plaza AND Civic Spring Sanctuary so landmarks/buildings never collide with them!
     occupancy.insert(ward_part.plaza_center[0], ward_part.plaza_center[1], ward_part.plaza_radius_m * 0.95);
     if let Some(sp) = ctx.spring_sanctuary {
@@ -40,6 +33,32 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
         .iter()
         .map(|w| WaterRingEntry { ring: &w.ring, hole: w.hole.as_deref(), bbox: ring_bbox(&w.ring) })
         .collect();
+    let wall_segs = wall_clearance_segments(walls_water);
+    let street_index = street_segment_index(streets);
+    let street_anchors = street_anchors_by_distance(streets, ctx.center);
+    let main_street_anchors: Vec<StreetAnchor> = street_anchors.iter().copied().filter(|a| a.is_main_road).collect();
+    let pending = pending_institutions(ctx);
+    PlaceCityLandmarks {
+        ctx,
+        ward_part,
+        streets,
+        walls_water,
+        occupancy,
+        rng,
+        water_ring_entries,
+        wall_segs,
+        street_index,
+        local_rings: FxHashMap::default(),
+        street_anchors,
+        main_street_anchors,
+        pending,
+        landmarks: Vec::new(),
+        lm_seq: 1,
+    }
+}
+
+/// Each wall segment as `[ax, ay, bx, by, halfThickness]` in meters.
+fn wall_clearance_segments(walls_water: &WallsAndWaterResult) -> Vec<[f64; 5]> {
     let mut wall_segs: Vec<[f64; 5]> = Vec::new();
     for w in &walls_water.walls {
         let n = w.coords.len() >> 1;
@@ -54,6 +73,11 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
             ]);
         }
     }
+    wall_segs
+}
+
+/// Every surface street segment, for testing landmark outlines against.
+fn street_segment_index(streets: &StreetNetworkResult) -> StreetSegmentIndex {
     let mut street_index = StreetSegmentIndex::new();
     for line in &streets.raw_lines {
         if line.tier == CityStreetTier::RailSpur || line.tier == CityStreetTier::Subterranean {
@@ -65,6 +89,12 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
             i += 1;
         }
     }
+    street_index
+}
+
+/// The midpoints of the arterial, secondary and causeway segments a landmark may front, nearest
+/// the center first.
+fn street_anchors_by_distance(streets: &StreetNetworkResult, center: [f64; 2]) -> Vec<StreetAnchor> {
     let mut street_anchors: Vec<StreetAnchor> = Vec::new();
     for line in &streets.raw_lines {
         if line.tier != CityStreetTier::Arterial
@@ -98,7 +128,27 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
         }
     }
     street_anchors.sort_by(|&a, &b| a.dist_from_center.total_cmp(&b.dist_from_center));
-    let main_street_anchors: Vec<StreetAnchor> = street_anchors.iter().copied().filter(|a| a.is_main_road).collect();
+    street_anchors
+}
+
+/// Placement order of the kinds: the station first, then the transit hubs, then trade and industry.
+fn prio(k: InstitutionKind) -> f64 {
+    use InstitutionKind as K;
+    match k {
+        K::RailStation => 0.0,
+        K::Harbor | K::Skyport | K::TeleportationCircle => 1.0,
+        K::Market | K::Mill | K::PaperMill | K::Manufactory => 2.0,
+        K::Granary => 3.0,
+        K::Warehouse | K::CustomsHouse | K::Bakery | K::GeneralStore | K::Jeweler => 5.0,
+        _ => 4.0,
+    }
+}
+
+/// The settlement's institutions in placement order, with a rail station and the style's signature
+/// institutions added where the settlement has none of that kind.
+fn pending_institutions(ctx: &CitySiteContext) -> Vec<PendingInstitution> {
+    let settlement = ctx.settlement;
+    let scale_band = ctx.scale_band;
     let central_station_scale = match scale_band {
         SettlementScaleBand::Village => InstitutionScale::Standard,
         SettlementScaleBand::Town => InstitutionScale::Major,
@@ -141,25 +191,22 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
             },
         );
     }
-    fn prio(k: InstitutionKind) -> f64 {
-        use InstitutionKind as K;
-        match k {
-            K::RailStation => 0.0,
-            K::Harbor | K::Skyport | K::TeleportationCircle => 1.0,
-            K::Market | K::Mill | K::PaperMill | K::Manufactory => 2.0,
-            K::Granary => 3.0,
-            K::Warehouse | K::CustomsHouse | K::Bakery | K::GeneralStore | K::Jeweler => 5.0,
-            _ => 4.0,
-        }
-    }
     pending.sort_by(|a, b| prio(a.kind).total_cmp(&prio(b.kind)));
+    push_signature_institutions(ctx, &mut pending, &mut present_kinds);
+    pending
+}
+
+/// Adds the style's signature institutions whose kind the settlement lacks.
+fn push_signature_institutions(ctx: &CitySiteContext, pending: &mut Vec<PendingInstitution>, present_kinds: &mut Vec<InstitutionKind>) {
+    let settlement = ctx.settlement;
+    let first_ward_id = || settlement.wards.first().map(|w| w.id.clone()).unwrap_or_else(|| "ward-0".to_string());
     let signatures = select_style_signature_institutions(
-        style,
+        ctx.style,
         &SignatureInstitutionContext {
-            scale_band,
-            terrain_features,
-            water_features,
-            biome,
+            scale_band: ctx.scale_band,
+            terrain_features: &settlement.physical_form.terrain_features,
+            water_features: &settlement.physical_form.water_features,
+            biome: ctx.biome,
             administrative_tier: Some(settlement.administrative_tier),
         },
     );
@@ -176,22 +223,5 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
             ward_id: first_ward_id(),
         });
         sig_idx += 1;
-    }
-    PlaceCityLandmarks {
-        ctx,
-        ward_part,
-        streets,
-        walls_water,
-        occupancy,
-        rng,
-        water_ring_entries,
-        wall_segs,
-        street_index,
-        local_rings: FxHashMap::default(),
-        street_anchors,
-        main_street_anchors,
-        pending,
-        landmarks: Vec::new(),
-        lm_seq: 1,
     }
 }

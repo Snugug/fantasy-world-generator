@@ -1,7 +1,7 @@
 //! Scoring of every reachable rural cell as a candidate site of each kind its land use supports
 //! (step 6 of packages/generator/src/rural-economy/is-too-close.ts).
 
-use super::b::RuralEconomyB;
+use super::rural_cell_state::RuralCellState;
 use super::is_too_close::SiteCandidate;
 use super::resolve_mine_deposit::SALT_BIOMES;
 use crate::core::{Biome, Prng, RuralLandUseKind, RuralSiteKind, WorldState, BIOMES};
@@ -51,7 +51,7 @@ pub(super) fn score_site_candidates(
     land_use: &[u8],
     road_hop_dist: &[u8],
     occupied_cells: &FxHashSet<u32>,
-    b_part: &mut RuralEconomyB,
+    b_part: &mut RuralCellState,
 ) -> Vec<Vec<SiteCandidate>> {
     let mut buckets: Vec<Vec<SiteCandidate>> = vec![Vec::new(); RuralSiteKind::ALL.len()];
     for c in 0..n {
@@ -85,7 +85,7 @@ pub(super) fn score_site_candidates(
 }
 
 /// Reads the cell's terrain and reach and draws its score jitter.
-fn cell_prospect(state: &WorldState, b_part: &mut RuralEconomyB, c: usize, hops: u8, r_hops: u8) -> CellProspect {
+fn cell_prospect(state: &WorldState, b_part: &mut RuralCellState, c: usize, hops: u8, r_hops: u8) -> CellProspect {
     let cells = &state.cells;
     let rng = &mut b_part.rng;
 
