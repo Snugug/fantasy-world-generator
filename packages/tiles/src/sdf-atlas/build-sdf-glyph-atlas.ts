@@ -141,67 +141,53 @@ export function prewarmDefaultSdfGlyphs(): void {
   buildSdfGlyphAtlas(DEFAULT_CHARSET + ARCHITECTURAL_LABEL_EXTRA_CHARS);
 }
 
-export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphAtlas {
-  const tinySdf = getSharedTinySdf();
+interface GlyphPackBox {
+  ch: string;
+  w: number;
+  h: number;
+  x?: number;
+  y?: number;
+  raw: RawGlyph;
+}
 
-  interface BoxItem {
-    ch: string;
-    w: number;
-    h: number;
-    x?: number;
-    y?: number;
-    raw: RawGlyph;
+function resolveOrRenderGlyph(ch: string, tinySdf: TinySDF | null): RawGlyph {
+  const cacheKey = `${tinySdf ? 'sdf' : 'syn'}:${ch}`;
+  const cached = renderedGlyphCache.get(cacheKey);
+  if (cached) return cached;
+
+  const rank = ([1, 2, 3, 4] as const).find((k) => RANK_MARKER_CHARS[k] === ch);
+  const ruralCat = ([40, 41, 42, 43, 44] as const).find((k) => RURAL_SITE_MARKER_CHARS[k] === ch);
+  const naturalCat = ([60, 61, 62, 63] as const).find((k) => NATURAL_MARKER_CHARS[k] === ch);
+
+  let raw: RawGlyph;
+  if (rank) {
+    raw = renderRankMarkerGlyph(rank);
+  } else if (ch === VOLCANO_ACTIVE_CHAR) {
+    raw = renderVolcanoMarkerGlyph(true);
+  } else if (ch === VOLCANO_DORMANT_CHAR) {
+    raw = renderVolcanoMarkerGlyph(false);
+  } else if (ruralCat) {
+    raw = renderRuralSiteMarkerGlyph(ruralCat);
+  } else if (naturalCat) {
+    raw = renderNaturalMarkerGlyph(naturalCat);
+  } else if (tinySdf) {
+    const drawn = tinySdf.draw(ch) as RawGlyph;
+    // Clone data because TinySDF may reuse or expose a slice of an internal buffer
+    raw = { ...drawn, data: new Uint8ClampedArray(drawn.data) };
+  } else {
+    raw = renderSyntheticFallbackGlyph(ch);
   }
+  renderedGlyphCache.set(cacheKey, raw);
+  return raw;
+}
 
-  const uniqueChars = Array.from(
-    new Set([
-      ...Array.from(charset),
-      ...Object.values(RANK_MARKER_CHARS),
-      VOLCANO_ACTIVE_CHAR,
-      VOLCANO_DORMANT_CHAR,
-      ...Object.values(RURAL_SITE_MARKER_CHARS),
-      ...Object.values(NATURAL_MARKER_CHARS),
-    ]),
-  );
-  const boxes: BoxItem[] = uniqueChars.map((ch) => {
-    const cacheKey = `${tinySdf ? 'sdf' : 'syn'}:${ch}`;
-    let raw = renderedGlyphCache.get(cacheKey);
-    if (!raw) {
-      const rank = ([1, 2, 3, 4] as const).find((k) => RANK_MARKER_CHARS[k] === ch);
-      const ruralCat = ([40, 41, 42, 43, 44] as const).find(
-        (k) => RURAL_SITE_MARKER_CHARS[k] === ch,
-      );
-      const naturalCat = ([60, 61, 62, 63] as const).find(
-        (k) => NATURAL_MARKER_CHARS[k] === ch,
-      );
-      if (rank) {
-        raw = renderRankMarkerGlyph(rank);
-      } else if (ch === VOLCANO_ACTIVE_CHAR) {
-        raw = renderVolcanoMarkerGlyph(true);
-      } else if (ch === VOLCANO_DORMANT_CHAR) {
-        raw = renderVolcanoMarkerGlyph(false);
-      } else if (ruralCat) {
-        raw = renderRuralSiteMarkerGlyph(ruralCat);
-      } else if (naturalCat) {
-        raw = renderNaturalMarkerGlyph(naturalCat);
-      } else if (tinySdf) {
-        const drawn = tinySdf.draw(ch) as RawGlyph;
-        // Clone data because TinySDF may reuse or expose a slice of an internal buffer
-        raw = { ...drawn, data: new Uint8ClampedArray(drawn.data) };
-      } else {
-        raw = renderSyntheticFallbackGlyph(ch);
-      }
-      renderedGlyphCache.set(cacheKey, raw);
-    }
-    return { ch, w: raw.width + 2, h: raw.height + 2, raw };
-  });
-
-  const { w, h } = potpack(boxes);
-  const width = Math.max(64, w);
-  const height = Math.max(64, h);
+function blitPackedGlyphBoxes(
+  boxes: ReadonlyArray<GlyphPackBox>,
+  width: number,
+  height: number,
+): { alphaTexels: Uint8Array; glyphs: Record<string, GlyphMetrics> } {
   const alphaTexels = new Uint8Array(width * height);
   const glyphs: Record<string, GlyphMetrics> = {};
-
   for (const box of boxes) {
     const bx = (box.x ?? 0) + 1;
     const by = (box.y ?? 0) + 1;
@@ -225,6 +211,30 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
       glyphAdvance: raw.glyphAdvance,
     };
   }
+  return { alphaTexels, glyphs };
+}
+
+export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphAtlas {
+  const tinySdf = getSharedTinySdf();
+  const uniqueChars = Array.from(
+    new Set([
+      ...Array.from(charset),
+      ...Object.values(RANK_MARKER_CHARS),
+      VOLCANO_ACTIVE_CHAR,
+      VOLCANO_DORMANT_CHAR,
+      ...Object.values(RURAL_SITE_MARKER_CHARS),
+      ...Object.values(NATURAL_MARKER_CHARS),
+    ]),
+  );
+  const boxes: GlyphPackBox[] = uniqueChars.map((ch) => {
+    const raw = resolveOrRenderGlyph(ch, tinySdf);
+    return { ch, w: raw.width + 2, h: raw.height + 2, raw };
+  });
+
+  const { w, h } = potpack(boxes);
+  const width = Math.max(64, w);
+  const height = Math.max(64, h);
+  const { alphaTexels, glyphs } = blitPackedGlyphBoxes(boxes, width, height);
 
   return {
     width,

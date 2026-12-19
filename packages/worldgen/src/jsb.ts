@@ -117,73 +117,77 @@ class Out {
   }
 }
 
+function writeComposite(out: Out, stack: Set<object>, o: object): void {
+  if (ArrayBuffer.isView(o)) {
+    const kind = KIND_BY_NAME.get(o.constructor.name);
+    if (kind === undefined) throw new Error(`encodeJsb: unsupported view ${o.constructor.name}`);
+    const ta = o as TypedArray;
+    out.byte(T.typed);
+    out.byte(kind);
+    out.varint(ta.length);
+    out.bytes(new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength));
+  } else if (Array.isArray(o)) {
+    out.byte(T.array);
+    out.varint(o.length);
+    for (let i = 0; i < o.length; i++) writeValue(out, stack, o[i]);
+  } else if (o instanceof Map) {
+    out.byte(T.map);
+    out.varint(o.size);
+    for (const [k, val] of o) {
+      writeValue(out, stack, k);
+      writeValue(out, stack, val);
+    }
+  } else if (o instanceof Set) {
+    out.byte(T.set);
+    out.varint(o.size);
+    for (const val of o) writeValue(out, stack, val);
+  } else {
+    const proto = Object.getPrototypeOf(o);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new Error(`encodeJsb: unsupported ${o.constructor?.name}`);
+    }
+    const keys = Object.keys(o);
+    out.byte(T.object);
+    out.varint(keys.length);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i]!;
+      out.str(k);
+      writeValue(out, stack, (o as Record<string, unknown>)[k]);
+    }
+  }
+}
+
+function writeValue(out: Out, stack: Set<object>, v: unknown): void {
+  if (v === undefined) return out.byte(T.undefined);
+  if (v === null) return out.byte(T.null);
+  switch (typeof v) {
+    case 'boolean':
+      return out.byte(v ? T.true : T.false);
+    case 'number':
+      out.byte(T.number);
+      return out.f64(v);
+    case 'string':
+      out.byte(T.string);
+      return out.str(v);
+    case 'object':
+      break;
+    default:
+      throw new Error(`encodeJsb: unsupported ${typeof v}`);
+  }
+  const o = v as object;
+  if (stack.has(o)) throw new Error('encodeJsb: cycle detected');
+  stack.add(o);
+  try {
+    writeComposite(out, stack, o);
+  } finally {
+    stack.delete(o);
+  }
+}
+
 /** Encodes `value` as a JSB file. Throws on functions, symbols, class instances and cycles. */
 export function encodeJsb(value: unknown): Uint8Array {
   const out = new Out();
   for (const b of MAGIC) out.byte(b);
-  const stack = new Set<object>();
-  const walk = (v: unknown): void => {
-    if (v === undefined) return out.byte(T.undefined);
-    if (v === null) return out.byte(T.null);
-    switch (typeof v) {
-      case 'boolean':
-        return out.byte(v ? T.true : T.false);
-      case 'number':
-        out.byte(T.number);
-        return out.f64(v);
-      case 'string':
-        out.byte(T.string);
-        return out.str(v);
-      case 'object':
-        break;
-      default:
-        throw new Error(`encodeJsb: unsupported ${typeof v}`);
-    }
-    const o = v as object;
-    if (stack.has(o)) throw new Error('encodeJsb: cycle detected');
-    stack.add(o);
-    try {
-      if (ArrayBuffer.isView(o)) {
-        const kind = KIND_BY_NAME.get(o.constructor.name);
-        if (kind === undefined) throw new Error(`encodeJsb: unsupported view ${o.constructor.name}`);
-        const ta = o as TypedArray;
-        out.byte(T.typed);
-        out.byte(kind);
-        out.varint(ta.length);
-        out.bytes(new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength));
-      } else if (Array.isArray(o)) {
-        out.byte(T.array);
-        out.varint(o.length);
-        for (let i = 0; i < o.length; i++) walk(o[i]);
-      } else if (o instanceof Map) {
-        out.byte(T.map);
-        out.varint(o.size);
-        for (const [k, val] of o) {
-          walk(k);
-          walk(val);
-        }
-      } else if (o instanceof Set) {
-        out.byte(T.set);
-        out.varint(o.size);
-        for (const val of o) walk(val);
-      } else {
-        const proto = Object.getPrototypeOf(o);
-        if (proto !== Object.prototype && proto !== null) {
-          throw new Error(`encodeJsb: unsupported ${o.constructor?.name}`);
-        }
-        const keys = Object.keys(o);
-        out.byte(T.object);
-        out.varint(keys.length);
-        for (let i = 0; i < keys.length; i++) {
-          const k = keys[i]!;
-          out.str(k);
-          walk((o as Record<string, unknown>)[k]);
-        }
-      }
-    } finally {
-      stack.delete(o);
-    }
-  };
-  walk(value);
+  writeValue(out, new Set<object>(), value);
   return out.buf.subarray(0, out.len);
 }

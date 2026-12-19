@@ -171,6 +171,122 @@ function pointToPolylineDist(p: [number, number], poly: ReadonlyArray<readonly [
   return best;
 }
 
+function auditRustApproachAlignment(
+  townName: string,
+  routeId: number,
+  local: ReadonlyArray<[number, number]>,
+  hx: number,
+  hy: number,
+  thDist: number,
+  rustApp: { spliceMeters: readonly [number, number]; pts: ReadonlyArray<readonly [number, number]> } | undefined,
+  problems: string[],
+): void {
+  if (!rustApp || rustApp.pts.length < 2) return;
+  const spDist = Math.hypot(rustApp.spliceMeters[0] - hx, rustApp.spliceMeters[1] - hy);
+  const endPt = rustApp.pts[rustApp.pts.length - 1]!;
+  const touchesThroat = local.some(([x, y]) => Math.hypot(x - endPt[0], y - endPt[1]) < 35);
+  if (!touchesThroat) return;
+  for (const pt of local) {
+    const dh = Math.hypot(pt[0] - hx, pt[1] - hy);
+    if (dh > thDist + 10 && dh < spDist - 40) {
+      const err = pointToPolylineDist(pt, rustApp.pts);
+      if (err > 3.0) {
+        problems.push(
+          `${townName} r#${routeId}: TS rail diverges ${err.toFixed(1)}m from Rust railApproaches at (${pt[0].toFixed(0)},${pt[1].toFixed(0)})`,
+        );
+        return;
+      }
+    }
+  }
+}
+
+function auditRunCurvatureAndSiting(
+  townName: string,
+  routeId: number,
+  local: ReadonlyArray<[number, number]>,
+  hx: number,
+  hy: number,
+  thDist: number,
+  guard: ReturnType<typeof getCityLocalRiverGuard>,
+  problems: string[],
+): boolean {
+  let tightUnder110m = false;
+  const m = measureCurvature(local);
+  if (m.maxVertexTurnDeg > 42) {
+    problems.push(`${townName} r#${routeId}: vertex kink ${m.maxVertexTurnDeg.toFixed(1)}° (> 42°)`);
+  }
+  if (m.max30mTurnDeg > 28) {
+    problems.push(`${townName} r#${routeId}: tight 30m turn ${m.max30mTurnDeg.toFixed(1)}° (minR=${m.minRadiusM.toFixed(0)}m)`);
+  }
+  if (m.minRadiusM < 60) {
+    problems.push(`${townName} r#${routeId}: curve radius ${m.minRadiusM.toFixed(0)}m (< 60m hard floor)`);
+  } else if (m.minRadiusM < 110) {
+    tightUnder110m = true;
+  }
+  if (m.zigzagCount > 0) {
+    problems.push(`${townName} r#${routeId}: ${m.zigzagCount} sharp zigzag reversals`);
+  }
+  if (m.maxWindowCumTurnDeg > 110) {
+    problems.push(`${townName} r#${routeId}: cumulative turn ${m.maxWindowCumTurnDeg.toFixed(1)}° in 300m`);
+  }
+  // Zero ocean/lake, quay, or non-hub plaza intrusions on approach runs
+  for (const [xm, ym] of local) {
+    if (Math.hypot(xm - hx, ym - hy) <= thDist + 2) continue;
+    // Ignore sub-pixel z13 MVT quantization (~1.2 m/unit): flag only genuine > 1.5 m water intrusions.
+    const deepInWater =
+      classifyPointInOceanOrLake(guard.water, xm, ym, 0) &&
+      [[1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].every(([ox, oy]) =>
+        classifyPointInOceanOrLake(guard.water, xm + ox!, ym + oy!, 0),
+      );
+    if (deepInWater) {
+      problems.push(`${townName} r#${routeId}: ocean/lake intrusion at (${xm.toFixed(0)},${ym.toFixed(0)})`);
+      break;
+    }
+    if (classifyPointInPolyList(guard.water.quayPolys, xm, ym, 0)) {
+      problems.push(`${townName} r#${routeId}: harbor quay intrusion at (${xm.toFixed(0)},${ym.toFixed(0)})`);
+      break;
+    }
+    const inPlaza = guard.water.plazaPolys.some(
+      (p) => !classifyPointInPoly(p, hx, hy, 12) && classifyPointInPoly(p, xm, ym, 0),
+    );
+    if (inPlaza) {
+      problems.push(`${townName} r#${routeId}: civic plaza intrusion at (${xm.toFixed(0)},${ym.toFixed(0)})`);
+      break;
+    }
+  }
+  return tightUnder110m;
+}
+
+function auditThroatEndsDry(
+  townName: string,
+  hx: number,
+  hy: number,
+  railAxisRad: number,
+  throatEnds: { a: number; b: number },
+  guard: ReturnType<typeof getCityLocalRiverGuard>,
+  problems: string[],
+): void {
+  const ux = Math.cos(railAxisRad);
+  const uy = Math.sin(railAxisRad);
+  for (const [lbl, sgn, len] of [
+    ['a', 1, throatEnds.a],
+    ['b', -1, throatEnds.b],
+  ] as const) {
+    if (len <= 0) continue;
+    for (const extra of [0, 25, 50]) {
+      const px = hx + ux * sgn * (len + extra);
+      const py = hy + uy * sgn * (len + extra);
+      const wet =
+        classifyPointInOceanOrLake(guard.water, px, py, 0) ||
+        (guard.hasRivers && classifyPointInRiver(guard, px, py, 0).inWater);
+      if (wet) {
+        problems.push(`${townName}: throat ${lbl}+${extra}m at (${px.toFixed(0)},${py.toFixed(0)}) is in water`);
+        break;
+      }
+    }
+  }
+}
+
 describe.each(Object.keys(RAIL_WORLDS))('%s: urban rail approach curvature & geometry realism', (name) => {
   it('obeys minimum curve radius, bounded turning angles, zero hairpins/zigzags, and dry-land siting across the full city approach zone', () => {
     const w = railWorld(name);
@@ -188,6 +304,7 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: urban rail approach curvature & geo
       const [hx, hy] = hubs.railHubMeters;
       const zoneR = Math.max(hubs.railDeflectRadiusM, 1400) + 400;
       const guard = getCityLocalRiverGuard(w, town.id, town.lon, town.lat, zoneR + 400, geom);
+      const thDist = Math.max(hubs.railThroatEndsM.a, hubs.railThroatEndsM.b);
 
       const approaches = hubs.railApproaches?.approaches ?? [];
       if (approaches.length === 0) {
@@ -201,94 +318,14 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: urban rail approach curvature & geo
         if (local.length < 3) continue;
         // Single-source-of-truth check: every TS rail vertex inside the Rust approach corridor
         // (between splice and throat) must lie on Rust's authoritative `railApproaches` curve.
-        const rustApp = appByRoute.get(routeId);
-        if (rustApp && rustApp.pts.length >= 2) {
-          const spDist = Math.hypot(rustApp.spliceMeters[0] - hx, rustApp.spliceMeters[1] - hy);
-          const thDist = Math.max(hubs.railThroatEndsM.a, hubs.railThroatEndsM.b);
-          const endPt = rustApp.pts[rustApp.pts.length - 1]!;
-          const touchesThroat = local.some(([x, y]) => Math.hypot(x - endPt[0], y - endPt[1]) < 35);
-          if (touchesThroat) {
-            for (const pt of local) {
-              const dh = Math.hypot(pt[0] - hx, pt[1] - hy);
-              if (dh > thDist + 10 && dh < spDist - 40) {
-                const err = pointToPolylineDist(pt, rustApp.pts);
-                if (err > 3.0) {
-                  problems.push(
-                    `${town.name} r#${routeId}: TS rail diverges ${err.toFixed(1)}m from Rust railApproaches at (${pt[0].toFixed(0)},${pt[1].toFixed(0)})`,
-                  );
-                  break;
-                }
-              }
-            }
-          }
-        }
+        auditRustApproachAlignment(town.name, routeId, local, hx, hy, thDist, appByRoute.get(routeId), problems);
         totalAuditedRuns++;
-        const m = measureCurvature(local);
-        if (m.maxVertexTurnDeg > 42) {
-          problems.push(`${town.name} r#${routeId}: vertex kink ${m.maxVertexTurnDeg.toFixed(1)}° (> 42°)`);
-        }
-        if (m.max30mTurnDeg > 28) {
-          problems.push(`${town.name} r#${routeId}: tight 30m turn ${m.max30mTurnDeg.toFixed(1)}° (minR=${m.minRadiusM.toFixed(0)}m)`);
-        }
-        if (m.minRadiusM < 60) {
-          problems.push(`${town.name} r#${routeId}: curve radius ${m.minRadiusM.toFixed(0)}m (< 60m hard floor)`);
-        } else if (m.minRadiusM < 110) {
+        if (auditRunCurvatureAndSiting(town.name, routeId, local, hx, hy, thDist, guard, problems)) {
           tightUnder110mRuns++;
-        }
-        if (m.zigzagCount > 0) {
-          problems.push(`${town.name} r#${routeId}: ${m.zigzagCount} sharp zigzag reversals`);
-        }
-        if (m.maxWindowCumTurnDeg > 110) {
-          problems.push(`${town.name} r#${routeId}: cumulative turn ${m.maxWindowCumTurnDeg.toFixed(1)}° in 300m`);
-        }
-        // Zero ocean/lake, quay, or non-hub plaza intrusions on approach runs
-        for (const [xm, ym] of local) {
-          if (Math.hypot(xm - hx, ym - hy) <= Math.max(hubs.railThroatEndsM.a, hubs.railThroatEndsM.b) + 2) continue;
-          // Ignore sub-pixel z13 MVT quantization (~1.2 m/unit): flag only genuine > 1.5 m water intrusions.
-          const deepInWater =
-            classifyPointInOceanOrLake(guard.water, xm, ym, 0) &&
-            [[1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].every(([ox, oy]) =>
-              classifyPointInOceanOrLake(guard.water, xm + ox!, ym + oy!, 0),
-            );
-          if (deepInWater) {
-            problems.push(`${town.name} r#${routeId}: ocean/lake intrusion at (${xm.toFixed(0)},${ym.toFixed(0)})`);
-            break;
-          }
-          if (classifyPointInPolyList(guard.water.quayPolys, xm, ym, 0)) {
-            problems.push(`${town.name} r#${routeId}: harbor quay intrusion at (${xm.toFixed(0)},${ym.toFixed(0)})`);
-            break;
-          }
-          const inPlaza = guard.water.plazaPolys.some(
-            (p) => !classifyPointInPoly(p, hx, hy, 12) && classifyPointInPoly(p, xm, ym, 0),
-          );
-          if (inPlaza) {
-            problems.push(`${town.name} r#${routeId}: civic plaza intrusion at (${xm.toFixed(0)},${ym.toFixed(0)})`);
-            break;
-          }
         }
       }
 
-      // Verify throat ends are dry
-      const axis = hubs.railAxisRad;
-      const ux = Math.cos(axis);
-      const uy = Math.sin(axis);
-      for (const [lbl, sgn, len] of [
-        ['a', 1, hubs.railThroatEndsM.a],
-        ['b', -1, hubs.railThroatEndsM.b],
-      ] as const) {
-        if (len <= 0) continue;
-        for (const extra of [0, 25, 50]) {
-          const px = hx + ux * sgn * (len + extra);
-          const py = hy + uy * sgn * (len + extra);
-          const wet =
-            classifyPointInOceanOrLake(guard.water, px, py, 0) ||
-            (guard.hasRivers && classifyPointInRiver(guard, px, py, 0).inWater);
-          if (wet) {
-            problems.push(`${town.name}: throat ${lbl}+${extra}m at (${px.toFixed(0)},${py.toFixed(0)}) is in water`);
-            break;
-          }
-        }
-      }
+      auditThroatEndsDry(town.name, hx, hy, hubs.railAxisRad, hubs.railThroatEndsM, guard, problems);
     }
 
     expect(totalAuditedRuns).toBeGreaterThan(0);

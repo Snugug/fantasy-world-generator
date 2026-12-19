@@ -23,6 +23,93 @@ interface TaggedPointSymbol {
   spec: ClassifiedPointSymbol;
 }
 
+function collectPointSymbolBuckets(
+  layers: ReadonlyArray<PointSymbolLayerInput>,
+  tileZoom: number,
+): {
+  monotonicItems: TaggedPointSymbol[];
+  primaryDynamic: TaggedPointSymbol[];
+  secondaryDynamicByLayer: TaggedPointSymbol[][];
+} {
+  const monotonicItems: TaggedPointSymbol[] = [];
+  const primaryDynamic: TaggedPointSymbol[] = [];
+  const secondaryDynamicByLayer: TaggedPointSymbol[][] = layers.map(() => []);
+
+  for (let li = 0; li < layers.length; li++) {
+    const feats = layers[li]!.features;
+    for (let fi = 0; fi < feats.length; fi++) {
+      const spec = classifyPointSymbol(feats[fi]!, tileZoom);
+      if (!spec) continue;
+      const item: TaggedPointSymbol = { layerIndex: li, spec };
+      if (spec.iconMonotonic) {
+        monotonicItems.push(item);
+      } else if (spec.iconTier <= 1) {
+        primaryDynamic.push(item);
+      } else {
+        secondaryDynamicByLayer[li]!.push(item);
+      }
+    }
+  }
+  return { monotonicItems, primaryDynamic, secondaryDynamicByLayer };
+}
+
+function placePrimaryDynamicIcons(
+  primaryDynamic: TaggedPointSymbol[],
+  targets: PointSymbolWriteTarget[],
+  atlas: SdfGlyphAtlas,
+  zoomGrow: number,
+  fullTree: RBush<BBoxItem>,
+  primaryTree: RBush<BBoxItem>,
+): TaggedPointSymbol[] {
+  primaryDynamic.sort((a, b) => {
+    if (a.spec.iconTier !== b.spec.iconTier) return a.spec.iconTier - b.spec.iconTier;
+    if (a.spec.tierSubOrder !== b.spec.tierSubOrder) return a.spec.tierSubOrder - b.spec.tierSubOrder;
+    return b.spec.priority - a.spec.priority;
+  });
+  const accepted: TaggedPointSymbol[] = [];
+  for (let i = 0; i < primaryDynamic.length; i++) {
+    const item = primaryDynamic[i]!;
+    const iconBox = computeIconBox(item.spec.pt, item.spec.halfIcon, zoomGrow);
+    if (fullTree.collides(iconBox)) continue;
+    fullTree.insert(iconBox);
+    primaryTree.insert(iconBox);
+    emitPointMarkerQuad(targets[item.layerIndex]!, atlas, item.spec);
+    accepted.push(item);
+  }
+  return accepted;
+}
+
+function placeSecondaryDynamicLayers(
+  secondaryDynamicByLayer: TaggedPointSymbol[][],
+  targets: PointSymbolWriteTarget[],
+  atlas: SdfGlyphAtlas,
+  atlasBase: number,
+  atlasPad: number,
+  zoomGrow: number,
+  fullTree: RBush<BBoxItem>,
+): void {
+  for (let li = 0; li < secondaryDynamicByLayer.length; li++) {
+    const items = secondaryDynamicByLayer[li]!;
+    if (items.length === 0) continue;
+    items.sort((a, b) => b.spec.priority - a.spec.priority);
+    const target = targets[li]!;
+    const accepted: ClassifiedPointSymbol[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const spec = items[i]!.spec;
+      const iconBox = computeIconBox(spec.pt, spec.halfIcon, zoomGrow);
+      if (fullTree.collides(iconBox)) continue;
+      fullTree.insert(iconBox);
+      emitPointMarkerQuad(target, atlas, spec);
+      accepted.push(spec);
+    }
+    for (let i = 0; i < accepted.length; i++) {
+      const spec = accepted[i]!;
+      if (!spec.showLabel) continue;
+      tryPlacePointLabel(target, atlas, atlasBase, atlasPad, spec, zoomGrow, fullTree);
+    }
+  }
+}
+
 /**
  * Lays out multiple point-symbol layers (`city-labels`, `volcanoes`, `natural-landmarks`,
  * `mines-quarries`, `rural-sites`) using a two-phase cartographic strategy:
@@ -52,110 +139,44 @@ export function layoutPointSymbolLayers(
   const atlasPad = atlas.buffer ?? (atlasBase >= 48 ? 12 : atlasBase >= 36 ? 4 : 3);
   const zoomGrow = settlementZoomScale(tileZoom);
 
-  const targets: PointSymbolWriteTarget[] = layers.map(() => ({
-    verts: [],
-    indices: [],
-    vBase: 0,
-  }));
-
-  const monotonicItems: TaggedPointSymbol[] = [];
-  const primaryDynamic: TaggedPointSymbol[] = [];
-  const secondaryDynamicByLayer: TaggedPointSymbol[][] = layers.map(() => []);
-
-  for (let li = 0; li < layers.length; li++) {
-    const feats = layers[li]!.features;
-    for (let fi = 0; fi < feats.length; fi++) {
-      const spec = classifyPointSymbol(feats[fi]!, tileZoom);
-      if (!spec) continue;
-      const item: TaggedPointSymbol = { layerIndex: li, spec };
-      if (spec.iconMonotonic) {
-        monotonicItems.push(item);
-      } else if (spec.iconTier <= 1) {
-        primaryDynamic.push(item);
-      } else {
-        secondaryDynamicByLayer[li]!.push(item);
-      }
-    }
-  }
+  const targets: PointSymbolWriteTarget[] = layers.map(() => ({ verts: [], indices: [], vBase: 0 }));
+  const { monotonicItems, primaryDynamic, secondaryDynamicByLayer } = collectPointSymbolBuckets(layers, tileZoom);
 
   // Pass 1 (Monotonic icons): unconditionally emit and reserve all globally-scheduled icons.
   for (let i = 0; i < monotonicItems.length; i++) {
     const item = monotonicItems[i]!;
     const iconBox = computeIconBox(item.spec.pt, item.spec.halfIcon, zoomGrow);
     fullTree.insert(iconBox);
-    if (item.spec.iconTier <= 1) {
-      primaryTree.insert(iconBox);
-    }
+    if (item.spec.iconTier <= 1) primaryTree.insert(iconBox);
     emitPointMarkerQuad(targets[item.layerIndex]!, atlas, item.spec);
   }
 
   // Pass 1 (Dynamic fallback for primary items without monotonic pre-solve).
-  primaryDynamic.sort((a, b) => {
-    if (a.spec.iconTier !== b.spec.iconTier) return a.spec.iconTier - b.spec.iconTier;
-    if (a.spec.tierSubOrder !== b.spec.tierSubOrder) return a.spec.tierSubOrder - b.spec.tierSubOrder;
-    return b.spec.priority - a.spec.priority;
-  });
-  const acceptedPrimaryDynamic: TaggedPointSymbol[] = [];
-  for (let i = 0; i < primaryDynamic.length; i++) {
-    const item = primaryDynamic[i]!;
-    const iconBox = computeIconBox(item.spec.pt, item.spec.halfIcon, zoomGrow);
-    if (fullTree.collides(iconBox)) continue;
-    fullTree.insert(iconBox);
-    primaryTree.insert(iconBox);
-    emitPointMarkerQuad(targets[item.layerIndex]!, atlas, item.spec);
-    acceptedPrimaryDynamic.push(item);
-  }
+  const acceptedPrimaryDynamic = placePrimaryDynamicIcons(
+    primaryDynamic, targets, atlas, zoomGrow, fullTree, primaryTree,
+  );
 
   // Pass 2 (Labels for monotonic items + dynamic primary items in strict layer + priority order).
   const labelQueue: TaggedPointSymbol[] = [...monotonicItems, ...acceptedPrimaryDynamic];
-  labelQueue.sort((a, b) => {
-    if (a.layerIndex !== b.layerIndex) return a.layerIndex - b.layerIndex;
-    return b.spec.priority - a.spec.priority;
-  });
+  labelQueue.sort((a, b) =>
+    a.layerIndex !== b.layerIndex ? a.layerIndex - b.layerIndex : b.spec.priority - a.spec.priority,
+  );
   for (let i = 0; i < labelQueue.length; i++) {
     const item = labelQueue[i]!;
     if (!item.spec.showLabel) continue;
     tryPlacePointLabel(
-      targets[item.layerIndex]!,
-      atlas,
-      atlasBase,
-      atlasPad,
-      item.spec,
-      zoomGrow,
-      fullTree,
+      targets[item.layerIndex]!, atlas, atlasBase, atlasPad, item.spec, zoomGrow, fullTree,
       item.spec.iconTier <= 1 ? primaryTree : undefined,
     );
   }
 
   // Pass 3 (Dynamic fallback for secondary items without monotonic pre-solve).
-  for (let li = 0; li < layers.length; li++) {
-    const items = secondaryDynamicByLayer[li]!;
-    if (items.length === 0) continue;
-    items.sort((a, b) => b.spec.priority - a.spec.priority);
-    const target = targets[li]!;
-    const accepted: ClassifiedPointSymbol[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const spec = items[i]!.spec;
-      const iconBox = computeIconBox(spec.pt, spec.halfIcon, zoomGrow);
-      if (fullTree.collides(iconBox)) continue;
-      fullTree.insert(iconBox);
-      emitPointMarkerQuad(target, atlas, spec);
-      accepted.push(spec);
-    }
-    for (let i = 0; i < accepted.length; i++) {
-      const spec = accepted[i]!;
-      if (!spec.showLabel) continue;
-      tryPlacePointLabel(target, atlas, atlasBase, atlasPad, spec, zoomGrow, fullTree);
-    }
-  }
+  placeSecondaryDynamicLayers(secondaryDynamicByLayer, targets, atlas, atlasBase, atlasPad, zoomGrow, fullTree);
 
   const out: Record<string, SymbolGpuBuffers> = {};
   for (let li = 0; li < layers.length; li++) {
     const t = targets[li]!;
-    out[layers[li]!.name] = {
-      vertices: Float32Array.from(t.verts),
-      indices: Uint32Array.from(t.indices),
-    };
+    out[layers[li]!.name] = { vertices: Float32Array.from(t.verts), indices: Uint32Array.from(t.indices) };
   }
   return out;
 }

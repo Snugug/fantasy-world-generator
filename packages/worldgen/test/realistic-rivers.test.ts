@@ -213,46 +213,117 @@ describe('realistic meandering, branching, deltaic, estuarine, and waterfall riv
     }
   });
 
-  it('enforces zero river crossings, bounded lake sizes, off-center springs, and true waterfall drops', () => {
-    const segCross = (
-      ax: number, ay: number, bx: number, by: number,
-      cx: number, cy: number, dx: number, dy: number,
-    ) => {
-      const ccw = (p1x: number, p1y: number, p2x: number, p2y: number, p3x: number, p3y: number) =>
-        (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
-      return ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy)
-        && ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy);
-    };
+function segmentsCross(
+  ax: number, ay: number, bx: number, by: number,
+  cx: number, cy: number, dx: number, dy: number,
+): boolean {
+  const ccw = (p1x: number, p1y: number, p2x: number, p2y: number, p3x: number, p3y: number) =>
+    (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
+  return ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy)
+    && ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy);
+}
 
+function countRiverCrossings(rivers: River[]): { selfCrossings: number; riverCrossings: number } {
+  let selfCrossings = 0;
+  let riverCrossings = 0;
+  for (const r of rivers) {
+    const c = r.coordinates;
+    const n = c.length >> 1;
+    for (let i = 0; i < n - 1; i++) {
+      for (let j = i + 3; j < n - 1; j++) {
+        if (segmentsCross(c[i * 2]!, c[i * 2 + 1]!, c[i * 2 + 2]!, c[i * 2 + 3]!, c[j * 2]!, c[j * 2 + 1]!, c[j * 2 + 2]!, c[j * 2 + 3]!)) {
+          selfCrossings++;
+        }
+      }
+    }
+  }
+  for (let a = 0; a < rivers.length; a++) {
+    const ca = rivers[a]!.coordinates;
+    const na = ca.length >> 1;
+    for (let b = a + 1; b < rivers.length; b++) {
+      const cb = rivers[b]!.coordinates;
+      const nb = cb.length >> 1;
+      for (let i = 0; i < na - 2; i++) {
+        for (let j = 0; j < nb - 2; j++) {
+          if (segmentsCross(ca[i * 2]!, ca[i * 2 + 1]!, ca[i * 2 + 2]!, ca[i * 2 + 3]!, cb[j * 2]!, cb[j * 2 + 1]!, cb[j * 2 + 2]!, cb[j * 2 + 3]!)) {
+            riverCrossings++;
+          }
+        }
+      }
+    }
+  }
+  return { selfCrossings, riverCrossings };
+}
+
+function nearestCellEuclid(world: WorldState, lon: number, lat: number): number {
+  let best = 0;
+  let bestD = Infinity;
+  for (let c = 0; c < world.mesh.cellCount; c++) {
+    const d = (world.mesh.cellLon[c]! - lon) ** 2 + (world.mesh.cellLat[c]! - lat) ** 2;
+    if (d < bestD) { bestD = d; best = c; }
+  }
+  return best;
+}
+
+function stepRiverByDistance(
+  coords: Float64Array | Float32Array | number[],
+  startIdx: number,
+  dir: -1 | 1,
+  limitM: number,
+  planetRadiusM: number,
+): number {
+  const n = coords.length >> 1;
+  let idx = startIdx;
+  let acc = 0;
+  while ((dir < 0 ? idx > 0 : idx + 1 < n) && acc < limitM) {
+    const next = idx + dir;
+    acc += haversineMeters(
+      coords[idx * 2]!,
+      coords[idx * 2 + 1]!,
+      coords[next * 2]!,
+      coords[next * 2 + 1]!,
+      planetRadiusM,
+    );
+    idx = next;
+  }
+  return idx;
+}
+
+function assertWaterfallTerrainDrops(world: WorldState): void {
+  const groundField = computeGroundField(world);
+  const sampleGround = (lon: number, lat: number) =>
+    smoothGroundElevation(world, groundField, nearestCellEuclid(world, lon, lat), lon, lat);
+  const lastVertByRiver = new Map<number, number>();
+  for (const wf of world.waterfalls ?? []) {
+    const rv = world.rivers.find((r) => r.id === wf.riverId)!;
+    const n = rv.coordinates.length >> 1;
+    const vi = wf.vertexIndex;
+    const prevVi = lastVertByRiver.get(wf.riverId);
+    if (prevVi !== undefined) expect(vi).toBeGreaterThan(prevVi);
+    lastVertByRiver.set(wf.riverId, vi);
+
+    // Strictly downhill locally across the knickpoint crest
+    const upIdx = Math.max(0, vi - 2);
+    const dnIdx = Math.min(n - 1, vi + 2);
+    const localUp = sampleGround(rv.coordinates[upIdx * 2]!, rv.coordinates[upIdx * 2 + 1]!);
+    const localDn = sampleGround(rv.coordinates[dnIdx * 2]!, rv.coordinates[dnIdx * 2 + 1]!);
+    expect(localUp).toBeGreaterThan(localDn);
+
+    // Continuous incised-profile drop over the ±1600 m knickpoint window meets per-regime physical floors
+    const lo = stepRiverByDistance(rv.coordinates, vi, -1, 1600, world.meta.planetRadiusMeters);
+    const hi = stepRiverByDistance(rv.coordinates, vi, 1, 1600, world.meta.planetRadiusMeters);
+    const contDrop =
+      sampleGround(rv.coordinates[lo * 2]!, rv.coordinates[lo * 2 + 1]!) -
+      sampleGround(rv.coordinates[hi * 2]!, rv.coordinates[hi * 2 + 1]!);
+    const minDropForKind =
+      wf.kind === 'plunge' ? 24 : wf.kind === 'cascade' || wf.kind === 'cataract' ? 14 : 8;
+    expect(contDrop).toBeGreaterThanOrEqual(minDropForKind);
+  }
+}
+
+  it('enforces zero river crossings, bounded lake sizes, off-center springs, and true waterfall drops', () => {
     // 1. Zero self-crossings and zero non-endpoint river-river crossings
-    let selfCrossings = 0;
-    let riverCrossings = 0;
-    for (const r of world.rivers) {
-      const c = r.coordinates;
-      const n = c.length >> 1;
-      for (let i = 0; i < n - 1; i++) {
-        for (let j = i + 3; j < n - 1; j++) {
-          if (segCross(c[i * 2]!, c[i * 2 + 1]!, c[i * 2 + 2]!, c[i * 2 + 3]!, c[j * 2]!, c[j * 2 + 1]!, c[j * 2 + 2]!, c[j * 2 + 3]!)) {
-            selfCrossings++;
-          }
-        }
-      }
-    }
-    for (let a = 0; a < world.rivers.length; a++) {
-      const ca = world.rivers[a]!.coordinates;
-      const na = ca.length >> 1;
-      for (let b = a + 1; b < world.rivers.length; b++) {
-        const cb = world.rivers[b]!.coordinates;
-        const nb = cb.length >> 1;
-        for (let i = 0; i < na - 2; i++) {
-          for (let j = 0; j < nb - 2; j++) {
-            if (segCross(ca[i * 2]!, ca[i * 2 + 1]!, ca[i * 2 + 2]!, ca[i * 2 + 3]!, cb[j * 2]!, cb[j * 2 + 1]!, cb[j * 2 + 2]!, cb[j * 2 + 3]!)) {
-              riverCrossings++;
-            }
-          }
-        }
-      }
-    }
+    const { selfCrossings, riverCrossings } = countRiverCrossings(world.rivers);
     expect(selfCrossings).toBe(0);
     expect(riverCrossings).toBe(0);
 
@@ -268,68 +339,7 @@ describe('realistic meandering, branching, deltaic, estuarine, and waterfall riv
 
     // 3. Every waterfall sits on a genuine continuous incised terrain drop (matching its 4-regime kind)
     //    and is ordered upstream -> downstream along its river
-    const groundField = computeGroundField(world);
-    const nearestCellEuclid = (lon: number, lat: number) => {
-      let best = 0;
-      let bestD = Infinity;
-      for (let c = 0; c < world.mesh.cellCount; c++) {
-        const d = (world.mesh.cellLon[c]! - lon) ** 2 + (world.mesh.cellLat[c]! - lat) ** 2;
-        if (d < bestD) { bestD = d; best = c; }
-      }
-      return best;
-    };
-    const sampleGround = (lon: number, lat: number) =>
-      smoothGroundElevation(world, groundField, nearestCellEuclid(lon, lat), lon, lat);
-    const lastVertByRiver = new Map<number, number>();
-    for (const wf of world.waterfalls ?? []) {
-      const rv = world.rivers.find((r) => r.id === wf.riverId)!;
-      const n = rv.coordinates.length >> 1;
-      const vi = wf.vertexIndex;
-      const prevVi = lastVertByRiver.get(wf.riverId);
-      if (prevVi !== undefined) {
-        expect(vi).toBeGreaterThan(prevVi);
-      }
-      lastVertByRiver.set(wf.riverId, vi);
-
-      // Strictly downhill locally across the knickpoint crest
-      const upIdx = Math.max(0, vi - 2);
-      const dnIdx = Math.min(n - 1, vi + 2);
-      const localUp = sampleGround(rv.coordinates[upIdx * 2]!, rv.coordinates[upIdx * 2 + 1]!);
-      const localDn = sampleGround(rv.coordinates[dnIdx * 2]!, rv.coordinates[dnIdx * 2 + 1]!);
-      expect(localUp).toBeGreaterThan(localDn);
-
-      // Continuous incised-profile drop over the ±1600 m knickpoint window meets per-regime physical floors
-      let lo = vi;
-      let accUp = 0;
-      while (lo > 0 && accUp < 1600) {
-        accUp += haversineMeters(
-          rv.coordinates[(lo - 1) * 2]!,
-          rv.coordinates[(lo - 1) * 2 + 1]!,
-          rv.coordinates[lo * 2]!,
-          rv.coordinates[lo * 2 + 1]!,
-          world.meta.planetRadiusMeters,
-        );
-        lo--;
-      }
-      let hi = vi;
-      let accDn = 0;
-      while (hi + 1 < n && accDn < 1600) {
-        accDn += haversineMeters(
-          rv.coordinates[hi * 2]!,
-          rv.coordinates[hi * 2 + 1]!,
-          rv.coordinates[(hi + 1) * 2]!,
-          rv.coordinates[(hi + 1) * 2 + 1]!,
-          world.meta.planetRadiusMeters,
-        );
-        hi++;
-      }
-      const contDrop =
-        sampleGround(rv.coordinates[lo * 2]!, rv.coordinates[lo * 2 + 1]!) -
-        sampleGround(rv.coordinates[hi * 2]!, rv.coordinates[hi * 2 + 1]!);
-      const minDropForKind =
-        wf.kind === 'plunge' ? 24 : wf.kind === 'cascade' || wf.kind === 'cataract' ? 14 : 8;
-      expect(contDrop).toBeGreaterThanOrEqual(minDropForKind);
-    }
+    assertWaterfallTerrainDrops(world);
 
     // 4. Watermills never sit on headwater spring sources
     for (const site of world.ruralSites ?? []) {

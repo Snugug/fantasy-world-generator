@@ -202,44 +202,100 @@ describe('roads and rail arriving at a city', () => {
     },
   );
 
+function pointInRing(px: number, py: number, ring: ReadonlyArray<[number, number]>): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i]![0];
+    const yi = ring[i]![1];
+    const xj = ring[j]![0];
+    const yj = ring[j]![1];
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function pointInLandmass(landmassPolygons: ReadonlyArray<ReadonlyArray<[number, number]>>, px: number, py: number): boolean {
+  let parity = 0;
+  for (const ring of landmassPolygons) {
+    if (pointInRing(px, py, ring)) parity ^= 1;
+  }
+  return parity === 1;
+}
+
+function distToRiverMeters(
+  rivers: ReadonlyArray<{ coordinates: Float32Array }>,
+  planetRadiusMeters: number,
+  px: number,
+  py: number,
+): number {
+  let best = Infinity;
+  for (const rv of rivers) {
+    const c = rv.coordinates;
+    for (let i = 0; i + 3 < c.length; i += 2) {
+      const ax = c[i]!;
+      const ay = c[i + 1]!;
+      const dx = c[i + 2]! - ax;
+      const dy = c[i + 3]! - ay;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 1e-18 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+      const d = haversineMeters(px, py, ax + t * dx, ay + t * dy, planetRadiusMeters);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+
+function auditWaterRouteTileForSettlement(
+  world: ReturnType<typeof fixture>['world'],
+  pipeline: ReturnType<typeof fixture>['pipeline'],
+  s: { name: string; lon: number; lat: number },
+  z: number,
+  onLand: string[],
+): { seaSegs: number; riverSegs: number } {
+  const scale = 2 ** z;
+  const coord = lonLatToTileXY(s.lon, s.lat, z);
+  const { payload } = pipeline.getTile(coord);
+  const buf = payload.lines['routes'];
+  if (!buf || buf.indices.length === 0) return { seaSegs: 0, riverSegs: 0 };
+  const v = buf.vertices;
+  const idx = buf.indices;
+  let seaSegs = 0;
+  let riverSegs = 0;
+  for (let ii = 0; ii < idx.length; ii += 6) {
+    const v0 = idx[ii]! * 10;
+    const v1 = idx[ii + 2]! * 10;
+    // category 4: scalarB 1 = sea lane, scalarB 2 = river route
+    if (!(v[v0 + 7]! > 3.5)) continue;
+    const isRiver = v[v0 + 9]! > 1.5;
+    const nx0 = (coord.x + v[v0]! / 4096) / scale;
+    const ny0 = (coord.y + v[v0 + 1]! / 4096) / scale;
+    const nx1 = (coord.x + v[v1]! / 4096) / scale;
+    const ny1 = (coord.y + v[v1 + 1]! / 4096) / scale;
+    const lonMid = ((nx0 + nx1) * 0.5) * 360 - 180;
+    const nMid = Math.PI - 2 * Math.PI * ((ny0 + ny1) * 0.5);
+    const latMid = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(nMid) - Math.exp(-nMid)));
+    if (isRiver) {
+      riverSegs++;
+      if (
+        pointInLandmass(world.landmassPolygons, lonMid, latMid) &&
+        distToRiverMeters(world.rivers, world.meta.planetRadiusMeters, lonMid, latMid) > 1500
+      ) {
+        onLand.push(`${s.name} river route ${v[v0 + 6]} seg midpoint off-river on land`);
+        break;
+      }
+    } else {
+      seaSegs++;
+      if (pointInLandmass(world.landmassPolygons, lonMid, latMid)) {
+        onLand.push(`${s.name} sea route ${v[v0 + 6]} seg midpoint on land`);
+        break;
+      }
+    }
+  }
+  return { seaSegs, riverSegs };
+}
+
   it('at city zoom, compiled sea and river route segments around water settlements stay off dry land', () => {
     const { world, pipeline } = fixture();
-    const pointInRing = (px: number, py: number, ring: ReadonlyArray<[number, number]>): boolean => {
-      let inside = false;
-      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const xi = ring[i]![0];
-        const yi = ring[i]![1];
-        const xj = ring[j]![0];
-        const yj = ring[j]![1];
-        if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
-      }
-      return inside;
-    };
-    const inLandmass = (px: number, py: number): boolean => {
-      let parity = 0;
-      for (const ring of world.landmassPolygons) {
-        if (pointInRing(px, py, ring)) parity ^= 1;
-      }
-      return parity === 1;
-    };
-    const distToRiverMeters = (px: number, py: number): number => {
-      let best = Infinity;
-      for (const rv of world.rivers) {
-        const c = rv.coordinates;
-        for (let i = 0; i + 3 < c.length; i += 2) {
-          const ax = c[i]!;
-          const ay = c[i + 1]!;
-          const dx = c[i + 2]! - ax;
-          const dy = c[i + 3]! - ay;
-          const l2 = dx * dx + dy * dy;
-          const t = l2 > 1e-18 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
-          const d = haversineMeters(px, py, ax + t * dx, ay + t * dy, world.meta.planetRadiusMeters);
-          if (d < best) best = d;
-        }
-      }
-      return best;
-    };
-
     const waterSettlements = world.settlements.filter((s) =>
       world.routes.some(
         (r) => (r.medium === 'sea' || r.medium === 'river') && (r.fromSettlementId === s.id || r.toSettlementId === s.id),
@@ -247,8 +303,6 @@ describe('roads and rail arriving at a city', () => {
     );
     expect(waterSettlements.length).toBeGreaterThan(0);
 
-    const z = 11;
-    const scale = 2 ** z;
     let seaSegsChecked = 0;
     let riverSegsChecked = 0;
     const onLand: string[] = [];
@@ -261,39 +315,9 @@ describe('roads and rail arriving at a city', () => {
       ),
     ].slice(0, 24);
     for (const s of sampledSettlements) {
-      const coord = lonLatToTileXY(s.lon, s.lat, z);
-      const { payload } = pipeline.getTile(coord);
-      const buf = payload.lines['routes'];
-      if (!buf || buf.indices.length === 0) continue;
-      const v = buf.vertices;
-      const idx = buf.indices;
-      for (let ii = 0; ii < idx.length; ii += 6) {
-        const v0 = idx[ii]! * 10;
-        const v1 = idx[ii + 2]! * 10;
-        // category 4: scalarB 1 = sea lane, scalarB 2 = river route
-        if (!(v[v0 + 7]! > 3.5)) continue;
-        const isRiver = v[v0 + 9]! > 1.5;
-        const nx0 = (coord.x + v[v0]! / 4096) / scale;
-        const ny0 = (coord.y + v[v0 + 1]! / 4096) / scale;
-        const nx1 = (coord.x + v[v1]! / 4096) / scale;
-        const ny1 = (coord.y + v[v1 + 1]! / 4096) / scale;
-        const lonMid = ((nx0 + nx1) * 0.5) * 360 - 180;
-        const nMid = Math.PI - 2 * Math.PI * ((ny0 + ny1) * 0.5);
-        const latMid = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(nMid) - Math.exp(-nMid)));
-        if (isRiver) {
-          riverSegsChecked++;
-          if (inLandmass(lonMid, latMid) && distToRiverMeters(lonMid, latMid) > 1500) {
-            onLand.push(`${s.name} river route ${v[v0 + 6]} seg midpoint off-river on land`);
-            break;
-          }
-        } else {
-          seaSegsChecked++;
-          if (inLandmass(lonMid, latMid)) {
-            onLand.push(`${s.name} sea route ${v[v0 + 6]} seg midpoint on land`);
-            break;
-          }
-        }
-      }
+      const counts = auditWaterRouteTileForSettlement(world, pipeline, s, 11, onLand);
+      seaSegsChecked += counts.seaSegs;
+      riverSegsChecked += counts.riverSegs;
     }
     expect(seaSegsChecked).toBeGreaterThan(0);
     if (world.routes.some((r) => r.medium === 'river')) {

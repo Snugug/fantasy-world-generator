@@ -193,83 +193,98 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: train services along a station\'s t
     expect(missing).toEqual([]);
   }, 600_000);
 
+function matchesFeatureSegment(fa: ReadonlyArray<Feature>, qx: number, qy: number, pCode: number): boolean {
+  for (const f of fa) {
+    for (const ra of f.geometry as number[][][]) {
+      for (let i = 0; i + 1 < ra.length; i++) {
+        const s0 = ra[i]!;
+        const s1 = ra[i + 1]!;
+        const s0x = s0[0]!;
+        const s0y = s0[1]!;
+        const s1x = s1[0]!;
+        const s1y = s1[1]!;
+        if (
+          Math.max(s0x, s1x) < qx - 1.5 ||
+          Math.min(s0x, s1x) > qx + 1.5 ||
+          Math.max(s0y, s1y) < qy - 1.5 ||
+          Math.min(s0y, s1y) > qy + 1.5
+        ) {
+          continue;
+        }
+        const dx = s1x - s0x;
+        const dy = s1y - s0y;
+        const l2 = dx * dx + dy * dy || 1;
+        const tt = Math.max(0, Math.min(1, ((qx - s0x) * dx + (qy - s0y) * dy) / l2));
+        const d = Math.hypot(s0x + dx * tt - qx, s0y + dy * tt - qy);
+        const code = (s0[2] ?? 0) + ((s1[2] ?? 0) - (s0[2] ?? 0)) * tt;
+        if (d <= 1 && Math.abs(code - pCode) < 1) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function sampleTileEdgeStrip(
+  A: Feature[],
+  B: Feature[],
+  ox: number,
+  oy: number,
+  label: string,
+  problems: string[],
+): number {
+  const aByKey = new Map<string, Feature[]>();
+  for (const f of A) {
+    const k = `${f.id}|${isService(f)}|${f.tags?.scalarB}`;
+    let list = aByKey.get(k);
+    if (!list) aByKey.set(k, (list = []));
+    list.push(f);
+  }
+  let checked = 0;
+  for (const fb of B) {
+    const fa = aByKey.get(`${fb.id}|${isService(fb)}|${fb.tags?.scalarB}`) ?? [];
+    const minPx = -96 - ox;
+    const maxPx = 4192 - ox;
+    const minPy = -96 - oy;
+    const maxPy = 4192 - oy;
+    for (const run of fb.geometry as number[][][]) {
+      for (let k = 0; k + 1 < run.length; k++) {
+        const r0 = run[k]!;
+        const r1 = run[k + 1]!;
+        const r0x = r0[0]!;
+        const r0y = r0[1]!;
+        const r1x = r1[0]!;
+        const r1y = r1[1]!;
+        if (
+          Math.max(r0x, r1x) < minPx ||
+          Math.min(r0x, r1x) > maxPx ||
+          Math.max(r0y, r1y) < minPy ||
+          Math.min(r0y, r1y) > maxPy
+        ) {
+          continue;
+        }
+        for (const t of [0, 0.5]) {
+          const qx = r0x + (r1x - r0x) * t + ox;
+          const qy = r0y + (r1y - r0y) * t + oy;
+          const q: TilePt = [qx, qy];
+          if (qx < -96 || qx > 4192 || qy < -96 || qy > 4192 || cutByTileEdge(q)) continue;
+          const pCode = (r0[2] ?? 0) + ((r1[2] ?? r0[2] ?? 0) - (r0[2] ?? 0)) * t;
+          checked++;
+          if (!matchesFeatureSegment(fa, qx, qy, pCode)) {
+            problems.push(`${label}: service ${fb.id} at (${qx.toFixed(0)}, ${qy.toFixed(0)})`);
+          }
+        }
+      }
+    }
+  }
+  return checked;
+}
+
   it('draws a service the same on both sides of every tile edge round a station', () => {
     const { w, resolve, compiler } = world(name);
     const problems: string[] = [];
     let checked = 0;
     // Where a run of one tile's piece lies in the strip both tiles draw (the clip buffer), the other
     // tile draws the same service there, on the same line, with the same code.
-    const sample = (A: Feature[], B: Feature[], ox: number, oy: number, label: string): void => {
-      const aByKey = new Map<string, Feature[]>();
-      for (const f of A) {
-        const k = `${f.id}|${isService(f)}|${f.tags?.scalarB}`;
-        let list = aByKey.get(k);
-        if (!list) aByKey.set(k, (list = []));
-        list.push(f);
-      }
-      for (const fb of B) {
-        const fa = aByKey.get(`${fb.id}|${isService(fb)}|${fb.tags?.scalarB}`) ?? [];
-        const minPx = -96 - ox;
-        const maxPx = 4192 - ox;
-        const minPy = -96 - oy;
-        const maxPy = 4192 - oy;
-        for (const run of fb.geometry as number[][][]) {
-          for (let k = 0; k + 1 < run.length; k++) {
-            const r0 = run[k]!;
-            const r1 = run[k + 1]!;
-            const r0x = r0[0]!;
-            const r0y = r0[1]!;
-            const r1x = r1[0]!;
-            const r1y = r1[1]!;
-            if (
-              Math.max(r0x, r1x) < minPx ||
-              Math.min(r0x, r1x) > maxPx ||
-              Math.max(r0y, r1y) < minPy ||
-              Math.min(r0y, r1y) > maxPy
-            ) {
-              continue;
-            }
-            for (const t of [0, 0.5]) {
-              const qx = r0x + (r1x - r0x) * t + ox;
-              const qy = r0y + (r1y - r0y) * t + oy;
-              const q: TilePt = [qx, qy];
-              if (qx < -96 || qx > 4192 || qy < -96 || qy > 4192 || cutByTileEdge(q)) continue;
-              const pCode = (r0[2] ?? 0) + ((r1[2] ?? r0[2] ?? 0) - (r0[2] ?? 0)) * t;
-              let ok = false;
-              for (const f of fa) {
-                for (const ra of f.geometry as number[][][]) {
-                  for (let i = 0; i + 1 < ra.length && !ok; i++) {
-                    const s0 = ra[i]!;
-                    const s1 = ra[i + 1]!;
-                    const s0x = s0[0]!;
-                    const s0y = s0[1]!;
-                    const s1x = s1[0]!;
-                    const s1y = s1[1]!;
-                    if (
-                      Math.max(s0x, s1x) < qx - 1.5 ||
-                      Math.min(s0x, s1x) > qx + 1.5 ||
-                      Math.max(s0y, s1y) < qy - 1.5 ||
-                      Math.min(s0y, s1y) > qy + 1.5
-                    ) {
-                      continue;
-                    }
-                    const dx = s1x - s0x;
-                    const dy = s1y - s0y;
-                    const l2 = dx * dx + dy * dy || 1;
-                    const tt = Math.max(0, Math.min(1, ((qx - s0x) * dx + (qy - s0y) * dy) / l2));
-                    const d = Math.hypot(s0x + dx * tt - qx, s0y + dy * tt - qy);
-                    const code = (s0[2] ?? 0) + ((s1[2] ?? 0) - (s0[2] ?? 0)) * tt;
-                    if (d <= 1 && Math.abs(code - pCode) < 1) ok = true;
-                  }
-                }
-              }
-              checked++;
-              if (!ok) problems.push(`${label}: service ${fb.id} at (${qx.toFixed(0)}, ${qy.toFixed(0)})`);
-            }
-          }
-        }
-      }
-    };
     const seenEdges = new Set<string>();
     for (const town of railStations(w)) {
       if (!resolve(w, town).transitHubs?.railServices?.paths.length) continue;
@@ -284,8 +299,8 @@ describe.each(Object.keys(RAIL_WORLDS))('%s: train services along a station\'s t
           if (seenEdges.has(edgeKey)) continue;
           seenEdges.add(edgeKey);
           const B = compiler.compile('rail-services', { z, x: c.x + dx, y: c.y + dy }) as Feature[];
-          sample(A, B, dx * 4096, dy * 4096, `${town.name} z${z} ${c.x},${c.y}+${dx},${dy}`);
-          sample(B, A, -dx * 4096, -dy * 4096, `${town.name} z${z} ${c.x + dx},${c.y + dy}-${dx},${dy}`);
+          checked += sampleTileEdgeStrip(A, B, dx * 4096, dy * 4096, `${town.name} z${z} ${c.x},${c.y}+${dx},${dy}`, problems);
+          checked += sampleTileEdgeStrip(B, A, -dx * 4096, -dy * 4096, `${town.name} z${z} ${c.x + dx},${c.y + dy}-${dx},${dy}`, problems);
         }
       }
     }
