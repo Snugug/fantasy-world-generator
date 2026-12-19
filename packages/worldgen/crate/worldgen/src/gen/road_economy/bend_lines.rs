@@ -12,24 +12,28 @@ use rustc_hash::FxHashSet;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+/// The lowest surface among the edges of link `li`.
+fn lowest_surface_of_link(net: &LandNetwork, li: usize) -> RoadSurface {
+    let mut link_tier = RoadSurface::PavedRoad;
+    let link = &net.links[li];
+    for k in 0..link.cells.len() - 1 {
+        let sf = net
+            .surface_of_edge
+            .surface(&road_edge_key(link.cells[k], link.cells[k + 1]))
+            .unwrap_or(RoadSurface::Trail);
+        if surface_rank(sf) < surface_rank(link_tier) {
+            link_tier = sf;
+        }
+    }
+    link_tier
+}
+
 /// Fix round 1, rule 2 after the fact (see the TS). Returns the number of lines bent.
 pub fn bend_lines_through_towns(state: &WorldState, net: &mut LandNetwork, river_threshold: f64) -> u32 {
     let settlement_cells: FxHashSet<usize> = state.settlements.iter().map(|s| s.cell_id as usize).collect();
     let mut bent = 0u32;
     for li in links_by_id(net) {
-        let mut link_tier = RoadSurface::PavedRoad;
-        {
-            let link = &net.links[li];
-            for k in 0..link.cells.len() - 1 {
-                let sf = net
-                    .surface_of_edge
-                    .surface(&road_edge_key(link.cells[k], link.cells[k + 1]))
-                    .unwrap_or(RoadSurface::Trail);
-                if surface_rank(sf) < surface_rank(link_tier) {
-                    link_tier = sf;
-                }
-            }
-        }
+        let link_tier = lowest_surface_of_link(net, li);
         if link_tier == RoadSurface::Trail {
             continue;
         }

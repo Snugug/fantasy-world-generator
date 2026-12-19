@@ -53,6 +53,107 @@ fn joined_by_road(net: &LandNetwork, a: usize, b: usize) -> bool {
     false
 }
 
+/// The root of settlement `x` in the lanes' union-find.
+fn find(parent: &FxHashMap<i32, i32>, mut x: i32) -> i32 {
+    while parent[&x] != x {
+        x = parent[&x];
+    }
+    x
+}
+
+/// Union-find over the settlements the water lanes join.
+fn settlements_joined_by_lanes(lanes: &[WaterLane]) -> FxHashMap<i32, i32> {
+    let mut parent: FxHashMap<i32, i32> = FxHashMap::default();
+    for lane in lanes {
+        for id in [lane.from_settlement_id, lane.to_settlement_id] {
+            parent.entry(id).or_insert(id);
+        }
+        let ra = find(&parent, lane.from_settlement_id);
+        let rb = find(&parent, lane.to_settlement_id);
+        if ra != rb {
+            parent.insert(ra.max(rb), ra.min(rb));
+        }
+    }
+    parent
+}
+
+/// The links (by index) of the cheapest way over the network's links from cell `ca` to cell
+/// `cb`, or `None` when no links join them.
+fn cheapest_link_path(state: &WorldState, net: &LandNetwork, links: &[usize], river_threshold: f64, ca: usize, cb: usize) -> Option<Vec<usize>> {
+    let mut adj: FxHashMap<usize, Vec<(usize, usize, f64)>> = FxHashMap::default();
+    for &li in links {
+        let link = &net.links[li];
+        let u = link.cells[0];
+        let v = link.cells[link.cells.len() - 1];
+        let cost = link_current_cost(state, net, link, river_threshold).1;
+        adj.entry(u).or_default().push((v, li, cost));
+        adj.entry(v).or_default().push((u, li, cost));
+    }
+    let mut dist: FxHashMap<usize, f64> = FxHashMap::default();
+    dist.insert(ca, 0.0);
+    let mut via: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
+    let mut heap = MinHeap::new();
+    heap.push(ca as u32, 0.0);
+    while heap.size() > 0 {
+        let (c, key) = pop_cell(&mut heap).unwrap();
+        if key > dist[&c] {
+            continue;
+        }
+        if c == cb {
+            break;
+        }
+        if let Some(list) = adj.get(&c) {
+            for &(to, li, cost) in list {
+                let d = key + cost;
+                if d < dist.get(&to).copied().unwrap_or(f64::INFINITY) {
+                    dist.insert(to, d);
+                    via.insert(to, (c, li));
+                    heap.push(to as u32, d);
+                }
+            }
+        }
+    }
+    if !dist.contains_key(&cb) {
+        return None;
+    }
+    let mut path: Vec<usize> = Vec::new();
+    let mut c = cb;
+    while c != ca {
+        let (from, li) = via[&c];
+        path.push(li);
+        c = from;
+    }
+    path.reverse();
+    Some(path)
+}
+
+/// Raises every link of `path` not yet joined by cart road to a cart road, noting in `entry`
+/// which links were built and which could not be.
+fn build_cart_road_along(
+    state: &WorldState,
+    net: &mut LandNetwork,
+    path: Vec<usize>,
+    weight_by_link: &FxHashMap<u32, f64>,
+    river_threshold: f64,
+    entry: &mut PostRoadPair,
+) {
+    for li in path {
+        if link_is_at_least(net, &net.links[li], RoadSurface::UnpavedRoad)
+            || ends_joined_by_road(state, net, &net.links[li], RoadSurface::UnpavedRoad)
+        {
+            continue;
+        }
+        let id = net.links[li].id as u32;
+        let w = f64::max(1.0, weight_by_link.get(&id).copied().unwrap_or(0.0));
+        let Some(line) = find_upgrade_line(state, net, li, UpgradeTier::UnpavedRoad, w, river_threshold, true) else {
+            entry.blocked_link_ids.push(id);
+            continue;
+        };
+        apply_upgrade_line(state, net, li, &line, UpgradeTier::UnpavedRoad);
+        entry.built_link_ids.push(id);
+    }
+}
+
 /// Rework E, the post road (see the TS).
 pub fn build_post_roads(
     state: &WorldState,
@@ -66,23 +167,7 @@ pub fn build_post_roads(
         by_id.insert(s.id, s);
     }
     let land_comp = compute_dry_land_components(state);
-    let mut parent: FxHashMap<i32, i32> = FxHashMap::default();
-    fn find(parent: &FxHashMap<i32, i32>, mut x: i32) -> i32 {
-        while parent[&x] != x {
-            x = parent[&x];
-        }
-        x
-    }
-    for lane in lanes {
-        for id in [lane.from_settlement_id, lane.to_settlement_id] {
-            parent.entry(id).or_insert(id);
-        }
-        let ra = find(&parent, lane.from_settlement_id);
-        let rb = find(&parent, lane.to_settlement_id);
-        if ra != rb {
-            parent.insert(ra.max(rb), ra.min(rb));
-        }
-    }
+    let parent = settlements_joined_by_lanes(lanes);
     let links = links_by_id(net);
     let mut out: Vec<PostRoadPair> = Vec::new();
     for [ida, idb] in bordering_capital_pairs(state) {
@@ -111,67 +196,12 @@ pub fn build_post_roads(
             out.push(entry);
             continue;
         }
-        let mut adj: FxHashMap<usize, Vec<(usize, usize, f64)>> = FxHashMap::default();
-        for &li in &links {
-            let link = &net.links[li];
-            let u = link.cells[0];
-            let v = link.cells[link.cells.len() - 1];
-            let cost = link_current_cost(state, net, link, river_threshold).1;
-            adj.entry(u).or_default().push((v, li, cost));
-            adj.entry(v).or_default().push((u, li, cost));
-        }
-        let mut dist: FxHashMap<usize, f64> = FxHashMap::default();
-        dist.insert(ca, 0.0);
-        let mut via: FxHashMap<usize, (usize, usize)> = FxHashMap::default();
-        let mut heap = MinHeap::new();
-        heap.push(ca as u32, 0.0);
-        while heap.size() > 0 {
-            let (c, key) = pop_cell(&mut heap).unwrap();
-            if key > dist[&c] {
-                continue;
-            }
-            if c == cb {
-                break;
-            }
-            if let Some(list) = adj.get(&c) {
-                for &(to, li, cost) in list {
-                    let d = key + cost;
-                    if d < dist.get(&to).copied().unwrap_or(f64::INFINITY) {
-                        dist.insert(to, d);
-                        via.insert(to, (c, li));
-                        heap.push(to as u32, d);
-                    }
-                }
-            }
-        }
-        if !dist.contains_key(&cb) {
+        let Some(path) = cheapest_link_path(state, net, &links, river_threshold, ca, cb) else {
             entry.status = PostRoadStatus::NoLandPath;
             out.push(entry);
             continue;
-        }
-        let mut path: Vec<usize> = Vec::new();
-        let mut c = cb;
-        while c != ca {
-            let (from, li) = via[&c];
-            path.push(li);
-            c = from;
-        }
-        path.reverse();
-        for li in path {
-            if link_is_at_least(net, &net.links[li], RoadSurface::UnpavedRoad)
-                || ends_joined_by_road(state, net, &net.links[li], RoadSurface::UnpavedRoad)
-            {
-                continue;
-            }
-            let id = net.links[li].id as u32;
-            let w = f64::max(1.0, weight_by_link.get(&id).copied().unwrap_or(0.0));
-            let Some(line) = find_upgrade_line(state, net, li, UpgradeTier::UnpavedRoad, w, river_threshold, true) else {
-                entry.blocked_link_ids.push(id);
-                continue;
-            };
-            apply_upgrade_line(state, net, li, &line, UpgradeTier::UnpavedRoad);
-            entry.built_link_ids.push(id);
-        }
+        };
+        build_cart_road_along(state, net, path, weight_by_link, river_threshold, &mut entry);
         entry.status = if !entry.blocked_link_ids.is_empty() { PostRoadStatus::Blocked } else { PostRoadStatus::Built };
         out.push(entry);
     }

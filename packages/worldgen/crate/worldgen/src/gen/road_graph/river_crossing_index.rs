@@ -3,7 +3,8 @@
 //! Uses a flat CSR `512×512` grid for zero per-cell heap allocations and tiny bucket sizes.
 
 use crate::core::WorldState;
-use crate::gen::hydrology::ring_spatial::{collect_covered_grid_cells_f32, YStripRing};
+use super::river_crossing_index_build::build_index;
+use crate::gen::hydrology::ring_spatial::YStripRing;
 use crate::gen::spline::Point2D;
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
@@ -52,7 +53,7 @@ pub(crate) struct IndexedWaterfall {
 }
 
 pub struct RiverCrossingIndex {
-    stamp: [usize; 8],
+    pub(super) stamp: [usize; 8],
     pub(crate) min_lon: f64,
     pub(crate) min_lat: f64,
     pub(crate) inv_dx: f64,
@@ -100,187 +101,6 @@ pub fn get_river_crossing_index(state: &WorldState) -> Arc<RiverCrossingIndex> {
     *SHARED_HYDRO_IDX.lock().unwrap() = Some(built.clone());
     LAST_HYDRO_IDX.with(|c| *c.borrow_mut() = Some(built.clone()));
     built
-}
-
-fn build_index(state: &WorldState, stamp: [usize; 8]) -> RiverCrossingIndex {
-    let b = &state.meta.bounds;
-    let min_lon = b.min_lon;
-    let min_lat = b.min_lat;
-    let span_lon = (b.max_lon - b.min_lon).max(1e-4);
-    let span_lat = (b.max_lat - b.min_lat).max(1e-4);
-    let inv_dx = GRID_RES as f64 / span_lon;
-    let inv_dy = GRID_RES as f64 / span_lat;
-    let m_per_deg_lat = std::f64::consts::PI * state.meta.planet_radius_meters / 180.0;
-    let n_cells = GRID_RES * GRID_RES;
-
-    let mut segs: Vec<IndexedSeg> = Vec::with_capacity(32_768);
-    let mut seg_counts: Vec<u32> = vec![0; n_cells];
-    let mut seg_ranges: Vec<(u16, u16, u16, u16)> = Vec::with_capacity(32_768);
-
-    let mut push_polyline = |river_id: u32, coords: &[f32], widths: Option<&[f32]>, disch: &[f32]| {
-        let vc = coords.len() / 2;
-        for i in 0..vc.saturating_sub(1) {
-            let a: Point2D = [coords[i * 2] as f64, coords[i * 2 + 1] as f64];
-            let b_pt: Point2D = [coords[(i + 1) * 2] as f64, coords[(i + 1) * 2 + 1] as f64];
-            let w = widths
-                .and_then(|ws| ws.get(i).copied())
-                .map(|w| w as f64)
-                .unwrap_or_else(|| {
-                    let q = disch.get(i).copied().unwrap_or(0.0) as f64;
-                    (12.0 * q.max(0.0).sqrt()).clamp(6.0, 220.0)
-                });
-            let cos_lat = f64::cos((a[1] + b_pt[1]) * 0.5 * DEG_TO_RAD).max(0.15);
-            let dx = (b_pt[0] - a[0]) * m_per_deg_lat * cos_lat;
-            let dy = (b_pt[1] - a[1]) * m_per_deg_lat;
-            let len = (dx * dx + dy * dy).sqrt();
-            let tangent = if len > 1e-3 { [dx / len, dy / len] } else { [1.0, 0.0] };
-            let pad_lat = (w * 0.65 + 40.0) / m_per_deg_lat;
-            let pad_lon = pad_lat / cos_lat;
-            let padded_bb = [
-                a[0].min(b_pt[0]) - pad_lon,
-                a[1].min(b_pt[1]) - pad_lat,
-                a[0].max(b_pt[0]) + pad_lon,
-                a[1].max(b_pt[1]) + pad_lat,
-            ];
-            let x0 = ((padded_bb[0] - min_lon) * inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-            let x1 = ((padded_bb[2] - min_lon) * inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-            let y0 = ((padded_bb[1] - min_lat) * inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-            let y1 = ((padded_bb[3] - min_lat) * inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-            for gy in y0..=y1 {
-                let row = gy * GRID_RES;
-                for gx in x0..=x1 {
-                    seg_counts[row + gx] += 1;
-                }
-            }
-            segs.push(IndexedSeg { river_id, a, b: b_pt, bb: padded_bb, width_m: w, tangent });
-            seg_ranges.push((x0 as u16, x1 as u16, y0 as u16, y1 as u16));
-        }
-    };
-
-    let mut polys: Vec<IndexedPoly> = Vec::new();
-    let mut poly_pairs: Vec<(u32, u32)> = Vec::with_capacity(4096);
-    let mut poly_counts: Vec<u32> = vec![0; n_cells];
-    let mut covered_scratch = Vec::with_capacity(256);
-
-    for rv in &state.rivers {
-        push_polyline(
-            rv.id,
-            &rv.coordinates[..],
-            rv.width_meters_at_vertex.as_ref().map(|w| &w[..]),
-            &rv.discharge_at_vertex[..],
-        );
-        if let Some(ref chs) = rv.channels {
-            for ch in chs {
-                push_polyline(
-                    rv.id,
-                    &ch.coordinates[..],
-                    Some(&ch.width_meters_at_vertex[..]),
-                    &ch.discharge_at_vertex[..],
-                );
-            }
-        }
-        if let Some(ref wps) = rv.water_polygons {
-            for wp in wps {
-                if wp.outer_ring.len() < 6 {
-                    continue;
-                }
-                let outer = YStripRing::from_f32_flat(&wp.outer_ring[..]);
-                if outer.is_empty() {
-                    continue;
-                }
-                let islands = wp
-                    .islands
-                    .iter()
-                    .filter(|r| r.len() >= 6)
-                    .map(|r| YStripRing::from_f32_flat(&r[..]))
-                    .filter(|ys| !ys.is_empty())
-                    .collect();
-                let pidx = polys.len() as u32;
-                collect_covered_grid_cells_f32(
-                    &wp.outer_ring[..],
-                    &outer,
-                    min_lon,
-                    min_lat,
-                    inv_dx,
-                    inv_dy,
-                    GRID_RES,
-                    GRID_RES,
-                    &mut covered_scratch,
-                );
-                for &ci in &covered_scratch {
-                    poly_counts[ci] += 1;
-                    poly_pairs.push((ci as u32, pidx));
-                }
-                polys.push(IndexedPoly { river_id: rv.id, outer, islands });
-            }
-        }
-    }
-
-    let mut seg_offsets = vec![0u32; n_cells + 1];
-    let mut poly_offsets = vec![0u32; n_cells + 1];
-    let mut has_hydro_cell = vec![0u8; n_cells];
-    for ci in 0..n_cells {
-        let sc = seg_counts[ci];
-        let pc = poly_counts[ci];
-        seg_offsets[ci + 1] = seg_offsets[ci] + sc;
-        poly_offsets[ci + 1] = poly_offsets[ci] + pc;
-        if sc != 0 || pc != 0 {
-            has_hydro_cell[ci] = 1;
-        }
-    }
-
-    let mut seg_cursor = seg_offsets[..n_cells].to_vec();
-    let mut seg_indices = vec![0u32; seg_offsets[n_cells] as usize];
-    for (si, &(x0, x1, y0, y1)) in seg_ranges.iter().enumerate() {
-        let idx = si as u32;
-        for gy in y0 as usize..=y1 as usize {
-            let row = gy * GRID_RES;
-            for gx in x0 as usize..=x1 as usize {
-                let ci = row + gx;
-                let pos = seg_cursor[ci] as usize;
-                seg_indices[pos] = idx;
-                seg_cursor[ci] = (pos + 1) as u32;
-            }
-        }
-    }
-
-    let mut poly_cursor = poly_offsets[..n_cells].to_vec();
-    let mut poly_indices = vec![0u32; poly_offsets[n_cells] as usize];
-    for (ci, pidx) in poly_pairs {
-        let c = ci as usize;
-        let pos = poly_cursor[c] as usize;
-        poly_indices[pos] = pidx;
-        poly_cursor[c] = (pos + 1) as u32;
-    }
-
-    let mut waterfalls = Vec::new();
-    if let Some(ref wfs) = state.waterfalls {
-        for wf in wfs {
-            waterfalls.push(IndexedWaterfall {
-                lon: wf.lon,
-                lat: wf.lat,
-                excl_m: (wf.width_meters * 2.5).max(350.0),
-            });
-        }
-    }
-
-    RiverCrossingIndex {
-        stamp,
-        min_lon,
-        min_lat,
-        inv_dx,
-        inv_dy,
-        m_per_deg_lat,
-        segs,
-        seg_offsets,
-        seg_indices,
-        polys,
-        poly_offsets,
-        poly_indices,
-        has_hydro_cell,
-        waterfalls,
-        half_edge_hydro: OnceLock::new(),
-    }
 }
 
 impl RiverCrossingIndex {

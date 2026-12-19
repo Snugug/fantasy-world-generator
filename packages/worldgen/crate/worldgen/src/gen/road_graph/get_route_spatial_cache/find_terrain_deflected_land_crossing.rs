@@ -4,7 +4,7 @@ use crate::core::WorldState;
 use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use crate::gen::spline::Point2D;
-use crate::gen::voronoi_geom::get_shared_voronoi_edge;
+use crate::gen::voronoi_geom::{get_shared_voronoi_edge, SharedVoronoiEdge};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 
@@ -81,77 +81,94 @@ fn segment_stays_dry_land_uncached(state: &WorldState, p0: Point2D, p1: Point2D,
     true
 }
 
-pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usize, p_u: Point2D, p_v: Point2D) -> Option<Point2D> {
-    let mesh = &state.mesh;
-    let cells = &state.cells;
-    let edge = get_shared_voronoi_edge(mesh, u, v)?;
+/// The two cells flanking the edge between a pair of cells, one toward each end of the edge:
+/// whether each is dry and how high it stands (99 999 when not dry).
+struct EdgeFlanks {
+    dry0: bool,
+    dry1: bool,
+    h0: f64,
+    h1: f64,
+}
 
-    let s_u = mesh.cell_neighbor_offsets[u] as usize;
-    let e_u = mesh.cell_neighbor_offsets[u + 1] as usize;
-    let s_v = mesh.cell_neighbor_offsets[v] as usize;
-    let e_v = mesh.cell_neighbor_offsets[v + 1] as usize;
-    let base_pair_h = [0.0, cells.elevation_meters[u] as f64, cells.elevation_meters[v] as f64].iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let mut dry0 = true;
-    let mut dry1 = true;
-    let mut h0 = base_pair_h;
-    let mut h1 = base_pair_h;
+impl EdgeFlanks {
+    fn of(state: &WorldState, u: usize, v: usize, edge: &SharedVoronoiEdge) -> Self {
+        let mesh = &state.mesh;
+        let cells = &state.cells;
+        let s_u = mesh.cell_neighbor_offsets[u] as usize;
+        let e_u = mesh.cell_neighbor_offsets[u + 1] as usize;
+        let s_v = mesh.cell_neighbor_offsets[v] as usize;
+        let e_v = mesh.cell_neighbor_offsets[v + 1] as usize;
+        let base_pair_h = [0.0, cells.elevation_meters[u] as f64, cells.elevation_meters[v] as f64].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let mut flanks = Self { dry0: true, dry1: true, h0: base_pair_h, h1: base_pair_h };
 
-    for i in s_u..e_u {
-        let w = mesh.cell_neighbor_ids[i] as usize;
-        if w == v {
-            continue;
-        }
-        let mut is_common = false;
-        for j in s_v..e_v {
-            if mesh.cell_neighbor_ids[j] as usize == w {
-                is_common = true;
-                break;
+        for i in s_u..e_u {
+            let w = mesh.cell_neighbor_ids[i] as usize;
+            if w == v {
+                continue;
+            }
+            let mut is_common = false;
+            for j in s_v..e_v {
+                if mesh.cell_neighbor_ids[j] as usize == w {
+                    is_common = true;
+                    break;
+                }
+            }
+            if !is_common {
+                continue;
+            }
+            let wx = mesh.cell_lon[w] as f64;
+            let wy = mesh.cell_lat[w] as f64;
+            let dx0 = wx - edge.v0[0];
+            let dy0 = wy - edge.v0[1];
+            let d0 = dx0 * dx0 + dy0 * dy0;
+            let dx1 = wx - edge.v1[0];
+            let dy1 = wy - edge.v1[1];
+            let d1 = dx1 * dx1 + dy1 * dy1;
+            let w_dry = is_dry_land_cell(state, w);
+            let w_h = if w_dry { f64::max(0.0, cells.elevation_meters[w] as f64) } else { 99_999.0 };
+            if d0 <= d1 {
+                flanks.dry0 = w_dry;
+                flanks.h0 = w_h;
+            } else {
+                flanks.dry1 = w_dry;
+                flanks.h1 = w_h;
             }
         }
-        if !is_common {
-            continue;
-        }
-        let wx = mesh.cell_lon[w] as f64;
-        let wy = mesh.cell_lat[w] as f64;
-        let dx0 = wx - edge.v0[0];
-        let dy0 = wy - edge.v0[1];
-        let d0 = dx0 * dx0 + dy0 * dy0;
-        let dx1 = wx - edge.v1[0];
-        let dy1 = wy - edge.v1[1];
-        let d1 = dx1 * dx1 + dy1 * dy1;
-        let w_dry = is_dry_land_cell(state, w);
-        let w_h = if w_dry { f64::max(0.0, cells.elevation_meters[w] as f64) } else { 99_999.0 };
-        if d0 <= d1 {
-            dry0 = w_dry;
-            h0 = w_h;
-        } else {
-            dry1 = w_dry;
-            h1 = w_h;
-        }
+        flanks
     }
 
-    let preferred_alpha = if !dry0 && dry1 {
-        0.68
-    } else if dry0 && !dry1 {
-        0.32
-    } else if h0 > h1 + 220.0 {
-        0.78
-    } else if h1 > h0 + 220.0 {
-        0.22
-    } else if h0 > h1 + 55.0 {
-        0.65
-    } else if h1 > h0 + 55.0 {
-        0.35
-    } else {
-        0.5
-    };
+    /// How far along the edge (from its first end) to cross: away from a wet flank, else away
+    /// from the higher one.
+    fn preferred_alpha(&self) -> f64 {
+        let (dry0, dry1, h0, h1) = (self.dry0, self.dry1, self.h0, self.h1);
+        if !dry0 && dry1 {
+            0.68
+        } else if dry0 && !dry1 {
+            0.32
+        } else if h0 > h1 + 220.0 {
+            0.78
+        } else if h1 > h0 + 220.0 {
+            0.22
+        } else if h0 > h1 + 55.0 {
+            0.65
+        } else if h1 > h0 + 55.0 {
+            0.35
+        } else {
+            0.5
+        }
+    }
+}
 
+/// A dry crossing point pulled from the edge toward the line between the two points, clear of
+/// waterfalls: preferring candidates that do not land inside wide river polygons.
+fn waterfall_clear_crossing(state: &WorldState, edge: &SharedVoronoiEdge, flanks: &EdgeFlanks, (u, v): (usize, usize), (p_u, p_v): (Point2D, Point2D)) -> Option<Point2D> {
+    let (h0, h1) = (flanks.h0, flanks.h1);
     let edge_weight = if (h0 - h1).abs() > 180.0 { 0.86 } else { 0.72 };
     let center_weight = 1.0 - edge_weight;
     let hydro = get_river_crossing_index(state);
     // Prefer candidates that stay clear of waterfalls and do not land inside wide river polygons.
     let mut fallback_dry: Option<Point2D> = None;
-    for alpha in [preferred_alpha, 0.5, 0.38, 0.62, 0.25, 0.75, 0.15, 0.85] {
+    for alpha in [flanks.preferred_alpha(), 0.5, 0.38, 0.62, 0.25, 0.75, 0.15, 0.85] {
         let ex = edge.v0[0] + (edge.v1[0] - edge.v0[0]) * alpha;
         let ey = edge.v0[1] + (edge.v1[1] - edge.v0[1]) * alpha;
         let cand: Point2D = [
@@ -171,7 +188,14 @@ pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usi
             }
         }
     }
-    if let Some(cand) = fallback_dry {
+    fallback_dry
+}
+
+pub fn find_terrain_deflected_land_crossing(state: &WorldState, u: usize, v: usize, p_u: Point2D, p_v: Point2D) -> Option<Point2D> {
+    let mesh = &state.mesh;
+    let edge = get_shared_voronoi_edge(mesh, u, v)?;
+    let flanks = EdgeFlanks::of(state, u, v, &edge);
+    if let Some(cand) = waterfall_clear_crossing(state, &edge, &flanks, (u, v), (p_u, p_v)) {
         return Some(cand);
     }
 

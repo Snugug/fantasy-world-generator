@@ -4,8 +4,8 @@ use super::compute_delaunay_and_urquhart_edges::{road_edge_key, segments_properl
 use crate::core::WorldState;
 use crate::core::geo::haversine_meters;
 
-/// `PlanarRoadGraphState.addPath`.
-pub fn planar_road_graph_state_add_path(self_: &mut PlanarRoadGraphState, state: &WorldState, cell_path: &[usize]) {
+/// Adds the path's new cells to the graph's nodes, counting each for its neighbours.
+fn add_path_nodes(self_: &mut PlanarRoadGraphState, state: &WorldState, cell_path: &[usize]) {
     let mesh = &state.mesh;
     for &c in cell_path {
         if !self_.nodes.contains(&c) {
@@ -20,6 +20,39 @@ pub fn planar_road_graph_state_add_path(self_: &mut PlanarRoadGraphState, state:
             }
         }
     }
+}
+
+/// Adds the road segment `u -> v` to the segment list and to every grid bucket it spans.
+fn add_segment(self_: &mut PlanarRoadGraphState, u: usize, v: usize) {
+    let ax = self_.node_nx[u];
+    let ay = self_.node_ny[u];
+    let bx = self_.node_nx[v];
+    let by = self_.node_ny[v];
+    let seg_idx = self_.segments.len();
+    self_.segments.push(RoadSegment { u, v, ax, ay, bx, by });
+    {
+        let mut tick = self_.seg_seen_tick.borrow_mut();
+        if seg_idx >= tick.len() {
+            let len = tick.len() * 2;
+            tick.resize(len, 0);
+        }
+    }
+    let x0 = self_.bucket_coord_x(if ax < bx { ax } else { bx });
+    let x1 = self_.bucket_coord_x(if ax > bx { ax } else { bx });
+    let y0 = self_.bucket_coord_y(if ay < by { ay } else { by });
+    let y1 = self_.bucket_coord_y(if ay > by { ay } else { by });
+    for by_cell in y0..=y1 {
+        let row_offset = by_cell * ROAD_GRID_SIZE;
+        for bx_cell in x0..=x1 {
+            self_.seg_buckets[row_offset + bx_cell].push(seg_idx as u32);
+        }
+    }
+}
+
+/// `PlanarRoadGraphState.addPath`.
+pub fn planar_road_graph_state_add_path(self_: &mut PlanarRoadGraphState, state: &WorldState, cell_path: &[usize]) {
+    let mesh = &state.mesh;
+    add_path_nodes(self_, state, cell_path);
     for i in 0..cell_path.len().saturating_sub(1) {
         let u = cell_path[i];
         let v = cell_path[i + 1];
@@ -40,29 +73,7 @@ pub fn planar_road_graph_state_add_path(self_: &mut PlanarRoadGraphState, state:
         }
         let cc = mesh.cell_count as usize;
         self_.edge_numbers.insert(if u < v { u * cc + v } else { v * cc + u });
-        let ax = self_.node_nx[u];
-        let ay = self_.node_ny[u];
-        let bx = self_.node_nx[v];
-        let by = self_.node_ny[v];
-        let seg_idx = self_.segments.len();
-        self_.segments.push(RoadSegment { u, v, ax, ay, bx, by });
-        {
-            let mut tick = self_.seg_seen_tick.borrow_mut();
-            if seg_idx >= tick.len() {
-                let len = tick.len() * 2;
-                tick.resize(len, 0);
-            }
-        }
-        let x0 = self_.bucket_coord_x(if ax < bx { ax } else { bx });
-        let x1 = self_.bucket_coord_x(if ax > bx { ax } else { bx });
-        let y0 = self_.bucket_coord_y(if ay < by { ay } else { by });
-        let y1 = self_.bucket_coord_y(if ay > by { ay } else { by });
-        for by_cell in y0..=y1 {
-            let row_offset = by_cell * ROAD_GRID_SIZE;
-            for bx_cell in x0..=x1 {
-                self_.seg_buckets[row_offset + bx_cell].push(seg_idx as u32);
-            }
-        }
+        add_segment(self_, u, v);
         self_.node_neighbors.entry(u).or_default().insert(v);
         self_.node_neighbors.entry(v).or_default().insert(u);
 
