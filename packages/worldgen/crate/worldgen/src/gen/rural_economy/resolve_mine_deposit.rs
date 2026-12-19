@@ -134,7 +134,6 @@ pub fn resolve_mine_deposit(
     on_coast: bool,
     roll: f64,
 ) -> MineDepositInfo {
-    use ArchitecturalStyle as S;
     let gem_threshold = if seismic >= 95.0 || elev >= 1100.0 {
         0.46
     } else if has_tectonics {
@@ -144,122 +143,154 @@ pub fn resolve_mine_deposit(
     };
     if roll < gem_threshold {
         let g = roll / f64::max(0.01, gem_threshold);
-        if (style == S::NorseScandinavian || style == S::EasternSlavic || biome == Biome::BorealForest)
-            && (on_coast || temp_c < 9.5)
-            && g < 0.22
-        {
-            return if g < 0.14 {
-                gem("Amber", "Amber Mine", &["Amber Pits", "Amber Mine"])
-            } else {
-                gem("Malachite", "Malachite Mine", &["Malachite Mine", "Malachite Pits"])
-            };
-        }
-        if biome == Biome::Desert || style == S::Puebloan || style == S::IslamicPersianate {
-            if g < 0.24 {
-                return turquoise();
-            }
-            if g < 0.46 {
-                return lapis();
-            }
-            if g < 0.64 {
-                return gem("Carnelian", "Carnelian Mine", &["Carnelian Mine", "Carnelian Pits"]);
-            }
-            if g < 0.80 {
-                return gem("Peridot", "Peridot Mine", &["Peridot Mine", "Peridot Pits"]);
-            }
-            if g < 0.90 {
-                return gem("Onyx", "Onyx Mine", &["Onyx Mine", "Onyx Pits"]);
-            }
-            return diamond();
-        }
-        if style == S::EastAsian || style == S::SoutheastAsian || style == S::Maya || style == S::CentralMexican {
-            if g < 0.28 {
-                return gem("Jade", "Jade Mine", &["Jade Mine", "Jade Quarry"]);
-            }
-            if g < 0.44 && (seismic >= 80.0 || style == S::Maya || style == S::CentralMexican) {
-                return obsidian();
-            }
-            if g < 0.56 {
-                return diamond();
-            }
-            if g < 0.68 {
-                return ruby();
-            }
-            if g < 0.80 {
-                return sapphire();
-            }
-            if g < 0.90 {
-                return gem("Tourmaline", "Tourmaline Mine", &["Tourmaline Mine", "Tourmaline Pits"]);
-            }
-            return emerald();
-        }
-        if biome == Biome::TropicalRainforest
-            || biome == Biome::TropicalSeasonalForest
-            || biome == Biome::Savanna
-            || style == S::SouthAsian
-            || style == S::WestAfrican
-            || style == S::EastSouthernAfrican
-        {
-            if g < 0.24 {
-                return diamond();
-            }
-            if g < 0.42 {
-                return ruby();
-            }
-            if g < 0.60 {
-                return sapphire();
-            }
-            if g < 0.74 {
-                return emerald();
-            }
-            if g < 0.84 {
-                return gem("Moonstone", "Moonstone Mine", &["Moonstone Mine", "Moonstone Pits"]);
-            }
-            if g < 0.92 {
-                return opal();
-            }
-            return topaz();
-        }
-        if g < 0.14 {
-            return diamond();
-        }
-        if g < 0.26 {
-            return sapphire();
-        }
-        if g < 0.36 {
-            return ruby();
-        }
-        if g < 0.46 {
-            return turquoise();
-        }
-        if g < 0.56 {
-            return emerald();
-        }
-        if g < 0.64 {
-            return opal();
-        }
-        if g < 0.72 {
-            return gem("Jade", "Jade Mine", &["Jade Mine", "Jade Pits"]);
-        }
-        if g < 0.78 {
-            return topaz();
-        }
-        if g < 0.84 {
-            return gem("Aquamarine", "Aquamarine Mine", &["Aquamarine Mine", "Aquamarine Pits"]);
-        }
-        if g < 0.89 {
-            return gem("Amethyst", "Amethyst Mine", &["Amethyst Mine", "Amethyst Pits"]);
-        }
-        if g < 0.93 {
-            return gem("Garnet", "Garnet Mine", &["Garnet Mine", "Garnet Pits"]);
-        }
-        if g < 0.97 {
-            return malachite();
-        }
-        return if seismic >= 90.0 { obsidian() } else { lapis() };
+        return gem_deposit(style, biome, temp_c, seismic, on_coast, g);
     }
 
     let m = (roll - gem_threshold) / f64::max(0.01, 1.0 - gem_threshold);
+    ore_deposit(elev, seismic, has_tectonics, m)
+}
+
+/// The gem a mine works, by the gem roll `g` in [0, 1) and the region's culture and biome.
+fn gem_deposit(style: ArchitecturalStyle, biome: Biome, temp_c: f64, seismic: f64, on_coast: bool, g: f64) -> MineDepositInfo {
+    use ArchitecturalStyle as S;
+    if (style == S::NorseScandinavian || style == S::EasternSlavic || biome == Biome::BorealForest)
+        && (on_coast || temp_c < 9.5)
+        && g < 0.22
+    {
+        return if g < 0.14 {
+            gem("Amber", "Amber Mine", &["Amber Pits", "Amber Mine"])
+        } else {
+            gem("Malachite", "Malachite Mine", &["Malachite Mine", "Malachite Pits"])
+        };
+    }
+    if biome == Biome::Desert || style == S::Puebloan || style == S::IslamicPersianate {
+        return desert_gem(g);
+    }
+    if style == S::EastAsian || style == S::SoutheastAsian || style == S::Maya || style == S::CentralMexican {
+        return east_asian_or_mesoamerican_gem(style, seismic, g);
+    }
+    if biome == Biome::TropicalRainforest
+        || biome == Biome::TropicalSeasonalForest
+        || biome == Biome::Savanna
+        || style == S::SouthAsian
+        || style == S::WestAfrican
+        || style == S::EastSouthernAfrican
+    {
+        return tropical_gem(g);
+    }
+    common_gem(seismic, g)
+}
+
+/// Gems of deserts and the Puebloan and Persianate worlds.
+fn desert_gem(g: f64) -> MineDepositInfo {
+    if g < 0.24 {
+        return turquoise();
+    }
+    if g < 0.46 {
+        return lapis();
+    }
+    if g < 0.64 {
+        return gem("Carnelian", "Carnelian Mine", &["Carnelian Mine", "Carnelian Pits"]);
+    }
+    if g < 0.80 {
+        return gem("Peridot", "Peridot Mine", &["Peridot Mine", "Peridot Pits"]);
+    }
+    if g < 0.90 {
+        return gem("Onyx", "Onyx Mine", &["Onyx Mine", "Onyx Pits"]);
+    }
+    diamond()
+}
+
+/// Gems of East and Southeast Asia and Mesoamerica.
+fn east_asian_or_mesoamerican_gem(style: ArchitecturalStyle, seismic: f64, g: f64) -> MineDepositInfo {
+    use ArchitecturalStyle as S;
+    if g < 0.28 {
+        return gem("Jade", "Jade Mine", &["Jade Mine", "Jade Quarry"]);
+    }
+    if g < 0.44 && (seismic >= 80.0 || style == S::Maya || style == S::CentralMexican) {
+        return obsidian();
+    }
+    if g < 0.56 {
+        return diamond();
+    }
+    if g < 0.68 {
+        return ruby();
+    }
+    if g < 0.80 {
+        return sapphire();
+    }
+    if g < 0.90 {
+        return gem("Tourmaline", "Tourmaline Mine", &["Tourmaline Mine", "Tourmaline Pits"]);
+    }
+    emerald()
+}
+
+/// Gems of the tropics, South Asia and sub-Saharan Africa.
+fn tropical_gem(g: f64) -> MineDepositInfo {
+    if g < 0.24 {
+        return diamond();
+    }
+    if g < 0.42 {
+        return ruby();
+    }
+    if g < 0.60 {
+        return sapphire();
+    }
+    if g < 0.74 {
+        return emerald();
+    }
+    if g < 0.84 {
+        return gem("Moonstone", "Moonstone Mine", &["Moonstone Mine", "Moonstone Pits"]);
+    }
+    if g < 0.92 {
+        return opal();
+    }
+    topaz()
+}
+
+/// Gems found anywhere else.
+fn common_gem(seismic: f64, g: f64) -> MineDepositInfo {
+    if g < 0.14 {
+        return diamond();
+    }
+    if g < 0.26 {
+        return sapphire();
+    }
+    if g < 0.36 {
+        return ruby();
+    }
+    if g < 0.46 {
+        return turquoise();
+    }
+    if g < 0.56 {
+        return emerald();
+    }
+    if g < 0.64 {
+        return opal();
+    }
+    if g < 0.72 {
+        return gem("Jade", "Jade Mine", &["Jade Mine", "Jade Pits"]);
+    }
+    if g < 0.78 {
+        return topaz();
+    }
+    if g < 0.84 {
+        return gem("Aquamarine", "Aquamarine Mine", &["Aquamarine Mine", "Aquamarine Pits"]);
+    }
+    if g < 0.89 {
+        return gem("Amethyst", "Amethyst Mine", &["Amethyst Mine", "Amethyst Pits"]);
+    }
+    if g < 0.93 {
+        return gem("Garnet", "Garnet Mine", &["Garnet Mine", "Garnet Pits"]);
+    }
+    if g < 0.97 {
+        return malachite();
+    }
+    if seismic >= 90.0 { obsidian() } else { lapis() }
+}
+
+/// The ore a mine works, by the ore roll `m` in [0, 1).
+fn ore_deposit(elev: f64, seismic: f64, has_tectonics: bool, m: f64) -> MineDepositInfo {
     if ((has_tectonics || elev >= 850.0) && m < 0.19) || m < 0.09 {
         return ore("Gold Ore", "Gold Mine", &["Gold Mine", "Gold Lode"]);
     }

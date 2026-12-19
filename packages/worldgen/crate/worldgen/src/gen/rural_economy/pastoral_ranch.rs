@@ -50,28 +50,7 @@ pub fn describe_rural_site_pastoral_ranch(args: &DescribeRuralSiteArgs) -> SiteD
         );
     }
     if style == ArchitecturalStyle::Nomadic || biome == Biome::TemperateGrassland {
-        if roll < 0.36 {
-            return d(
-                "Horses",
-                "Open-steppe horse breeding and grazing",
-                TradeGood::Livestock,
-                &["Stud Farm", "Horse Ranch", "Horse Pastures"],
-            );
-        }
-        if roll < 0.68 {
-            return d(
-                "Wool, Mutton",
-                "Extensive open-steppe wool flocks",
-                TradeGood::Wool,
-                &["Sheep Farm", "Sheep Pastures", "Wool Farm"],
-            );
-        }
-        return d(
-            "Beef, Hides",
-            "Open-range steppe cattle grazing",
-            TradeGood::Livestock,
-            &["Cattle Ranch", "Stockyards", "Cattle Pastures"],
-        );
+        return steppe_ranch(roll);
     }
     if roll < 0.52 {
         return d(
@@ -82,4 +61,30 @@ pub fn describe_rural_site_pastoral_ranch(args: &DescribeRuralSiteArgs) -> SiteD
         );
     }
     d("Wool, Mutton", "Enclosed upland sheep grazing", TradeGood::Wool, &["Sheep Farm", "Sheep Pastures", "Wool Farm"])
+}
+
+/// Open steppe: horse studs, wool flocks or range cattle.
+fn steppe_ranch(roll: f64) -> SiteDescriptor {
+    if roll < 0.36 {
+        return d(
+            "Horses",
+            "Open-steppe horse breeding and grazing",
+            TradeGood::Livestock,
+            &["Stud Farm", "Horse Ranch", "Horse Pastures"],
+        );
+    }
+    if roll < 0.68 {
+        return d(
+            "Wool, Mutton",
+            "Extensive open-steppe wool flocks",
+            TradeGood::Wool,
+            &["Sheep Farm", "Sheep Pastures", "Wool Farm"],
+        );
+    }
+    d(
+        "Beef, Hides",
+        "Open-range steppe cattle grazing",
+        TradeGood::Livestock,
+        &["Cattle Ranch", "Stockyards", "Cattle Pastures"],
+    )
 }

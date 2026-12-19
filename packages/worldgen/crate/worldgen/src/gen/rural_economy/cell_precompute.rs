@@ -17,22 +17,54 @@ pub(crate) struct CellPrecompute {
     pub flow_angle: Vec<f32>,
 }
 
-pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecompute {
-    let (mesh, cells, settlements) = (&state.mesh, &state.cells, &state.settlements);
-    let salt_lake_ids: FxHashSet<i32> = state
-        .waterbodies
-        .iter()
-        .filter(|wb| wb.kind == WaterbodyKind::SaltwaterLake)
-        .map(|wb| wb.id as i32)
-        .collect();
+/// Hop rings out from the settlements: per cell the hop count, the settlement it belongs to and
+/// whether a settlement stands on it.
+struct SettlementRings {
+    hop_dist: Vec<u8>,
+    nearest_sett_id: Vec<i32>,
+    is_settlement_cell: Vec<u8>,
+    sorted_settlements: Vec<usize>,
+}
 
+/// Per dry cell: slope grade, sea and salt-lake adjacency, and downhill flow angle.
+struct CellTerrain {
+    slope_grade: Vec<f32>,
+    touches_coast: Vec<u8>,
+    touches_salt_lake: Vec<u8>,
+    flow_angle: Vec<f32>,
+}
+
+pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecompute {
+    let on_land_route = land_route_cells(state, n);
+    let SettlementRings { hop_dist, nearest_sett_id, is_settlement_cell, sorted_settlements } =
+        settlement_hop_rings(state, n);
+    let CellTerrain { slope_grade, touches_coast, touches_salt_lake, flow_angle } = cell_terrain(state, n);
+
+    CellPrecompute {
+        on_land_route,
+        hop_dist,
+        nearest_sett_id,
+        is_settlement_cell,
+        sorted_settlements,
+        slope_grade,
+        touches_coast,
+        touches_salt_lake,
+        flow_angle,
+    }
+}
+
+/// The typical distance between neighbouring cell centres, from the map area per cell.
+fn approx_cell_spacing_m(state: &WorldState, n: usize) -> f64 {
     let b = &state.meta.bounds;
     let mid_lat_rad = ((b.min_lat + b.max_lat) * 0.5 * PI) / 180.0;
     let map_width_m =
         ((b.max_lon - b.min_lon) * PI) / 180.0 * state.meta.planet_radius_meters * f64::max(0.15, f64::cos(mid_lat_rad));
     let map_height_m = ((b.max_lat - b.min_lat) * PI) / 180.0 * state.meta.planet_radius_meters;
-    let approx_cell_spacing_m = f64::max(500.0, ((map_width_m * map_height_m) / f64::max(1.0, n as f64)).sqrt());
+    f64::max(500.0, ((map_width_m * map_height_m) / f64::max(1.0, n as f64)).sqrt())
+}
 
+/// Marks every cell a land route passes through.
+fn land_route_cells(state: &WorldState, n: usize) -> Vec<u8> {
     let mut on_land_route = vec![0u8; n];
     for r in &state.routes {
         if r.medium != RouteMedium::Land {
@@ -44,7 +76,12 @@ pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecom
             }
         }
     }
+    on_land_route
+}
 
+/// Multi-source BFS over dry cells from every settlement (in id order), capped at 11 hops.
+fn settlement_hop_rings(state: &WorldState, n: usize) -> SettlementRings {
+    let (mesh, cells, settlements) = (&state.mesh, &state.cells, &state.settlements);
     let mut hop_dist = vec![255u8; n];
     let mut nearest_sett_id = vec![-1i32; n];
     let mut is_settlement_cell = vec![0u8; n];
@@ -89,6 +126,19 @@ pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecom
             q_tail += 1;
         }
     }
+    SettlementRings { hop_dist, nearest_sett_id, is_settlement_cell, sorted_settlements }
+}
+
+/// Measures each dry cell against its neighbours: steepest drop, shores touched, downhill direction.
+fn cell_terrain(state: &WorldState, n: usize) -> CellTerrain {
+    let (mesh, cells) = (&state.mesh, &state.cells);
+    let salt_lake_ids: FxHashSet<i32> = state
+        .waterbodies
+        .iter()
+        .filter(|wb| wb.kind == WaterbodyKind::SaltwaterLake)
+        .map(|wb| wb.id as i32)
+        .collect();
+    let approx_cell_spacing_m = approx_cell_spacing_m(state, n);
 
     let mut slope_grade = vec![0f32; n];
     let mut touches_coast = vec![0u8; n];
@@ -127,16 +177,5 @@ pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecom
             flow_angle[c] = f64::atan2(dy, dx) as f32;
         }
     }
-
-    CellPrecompute {
-        on_land_route,
-        hop_dist,
-        nearest_sett_id,
-        is_settlement_cell,
-        sorted_settlements,
-        slope_grade,
-        touches_coast,
-        touches_salt_lake,
-        flow_angle,
-    }
+    CellTerrain { slope_grade, touches_coast, touches_salt_lake, flow_angle }
 }

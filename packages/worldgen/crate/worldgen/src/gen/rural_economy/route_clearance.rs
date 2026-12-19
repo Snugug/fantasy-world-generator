@@ -2,7 +2,7 @@
 //! (`Watermill`, `Saltworks`, `TanneryDyeworks`, `Farmstead`, etc.) is bisected by a passing
 //! highway, railway, or 3-way road junction.
 
-use crate::core::{LandRouteSurface, RouteMedium, RuralSiteKind, WorldState};
+use crate::core::{LandRouteSurface, Route, RouteMedium, RuralSiteKind, WorldState};
 use crate::gen::polities::rendered_dry_land::{is_on_rendered_dry_land, near_any_waterfall};
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use rustc_hash::FxHashMap;
@@ -48,16 +48,19 @@ pub fn compound_clear_m(kind: RuralSiteKind) -> f64 {
 impl RouteClearanceIndex {
     pub fn new(state: &WorldState) -> Self {
         let b = &state.meta.bounds;
-        let min_lon = b.min_lon;
-        let min_lat = b.min_lat;
         let span_x = (b.max_lon - b.min_lon).max(1e-4);
         let span_y = (b.max_lat - b.min_lat).max(1e-4);
-        let inv_dx = GRID_RES as f64 / span_x;
-        let inv_dy = GRID_RES as f64 / span_y;
-        let m_per_deg_lat = state.meta.planet_radius_meters * DEG_TO_RAD;
-
-        let mut segs: Vec<RouteSeg> = Vec::new();
-        let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); GRID_RES * GRID_RES];
+        let mut index = Self {
+            min_lon: b.min_lon,
+            min_lat: b.min_lat,
+            inv_dx: GRID_RES as f64 / span_x,
+            inv_dy: GRID_RES as f64 / span_y,
+            m_per_deg_lat: state.meta.planet_radius_meters * DEG_TO_RAD,
+            segs: Vec::new(),
+            buckets: vec![Vec::new(); GRID_RES * GRID_RES],
+            junctions: Vec::new(),
+            junc_buckets: vec![Vec::new(); GRID_RES * GRID_RES],
+        };
         let mut node_deg: FxHashMap<(i32, i32), (u16, f64, f64)> = FxHashMap::default();
 
         for rt in &state.routes {
@@ -67,60 +70,69 @@ impl RouteClearanceIndex {
             if rt.to_rural_site_id.is_some() {
                 continue;
             }
-            let half_w_m = if rt.medium == RouteMedium::Rail {
-                18.0
-            } else if rt.surface == Some(LandRouteSurface::PavedRoad) {
-                15.0
-            } else if rt.surface == Some(LandRouteSurface::UnpavedRoad) {
-                11.0
-            } else {
-                9.0
-            };
-            let coords = &rt.coordinates;
-            let n = coords.len() >> 1;
-            if n < 2 {
-                continue;
+            index.add_route(rt, &mut node_deg);
+        }
+
+        for (_, (deg, x, y)) in node_deg {
+            if deg >= 3 {
+                index.add_junction(x, y);
             }
-            for i in 0..n {
-                let x = coords[i * 2] as f64;
-                let y = coords[i * 2 + 1] as f64;
-                let key = ((x * 5000.0).round() as i32, (y * 5000.0).round() as i32);
-                let deg_inc = if i == 0 || i + 1 == n { 1u16 } else { 2u16 };
-                let e = node_deg.entry(key).or_insert((0, x, y));
-                e.0 = e.0.saturating_add(deg_inc);
-            }
-            for i in 0..(n - 1) {
-                let ax = coords[i * 2] as f64;
-                let ay = coords[i * 2 + 1] as f64;
-                let bx = coords[(i + 1) * 2] as f64;
-                let by = coords[(i + 1) * 2 + 1] as f64;
-                let idx = segs.len();
-                segs.push(RouteSeg { ax, ay, bx, by, half_w_m });
-                let gx0 = ((ax.min(bx) - min_lon) * inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-                let gx1 = ((ax.max(bx) - min_lon) * inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-                let gy0 = ((ay.min(by) - min_lat) * inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-                let gy1 = ((ay.max(by) - min_lat) * inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-                for gy in gy0..=gy1 {
-                    for gx in gx0..=gx1 {
-                        buckets[gy * GRID_RES + gx].push(idx);
-                    }
+        }
+        index
+    }
+
+    /// Indexes a trunk road or railway: its segments into the grid, its vertices into `node_deg`
+    /// (an end counts 1, a through vertex 2).
+    fn add_route(&mut self, rt: &Route, node_deg: &mut FxHashMap<(i32, i32), (u16, f64, f64)>) {
+        let (min_lon, min_lat, inv_dx, inv_dy) = (self.min_lon, self.min_lat, self.inv_dx, self.inv_dy);
+        let half_w_m = if rt.medium == RouteMedium::Rail {
+            18.0
+        } else if rt.surface == Some(LandRouteSurface::PavedRoad) {
+            15.0
+        } else if rt.surface == Some(LandRouteSurface::UnpavedRoad) {
+            11.0
+        } else {
+            9.0
+        };
+        let coords = &rt.coordinates;
+        let n = coords.len() >> 1;
+        if n < 2 {
+            return;
+        }
+        for i in 0..n {
+            let x = coords[i * 2] as f64;
+            let y = coords[i * 2 + 1] as f64;
+            let key = ((x * 5000.0).round() as i32, (y * 5000.0).round() as i32);
+            let deg_inc = if i == 0 || i + 1 == n { 1u16 } else { 2u16 };
+            let e = node_deg.entry(key).or_insert((0, x, y));
+            e.0 = e.0.saturating_add(deg_inc);
+        }
+        for i in 0..(n - 1) {
+            let ax = coords[i * 2] as f64;
+            let ay = coords[i * 2 + 1] as f64;
+            let bx = coords[(i + 1) * 2] as f64;
+            let by = coords[(i + 1) * 2 + 1] as f64;
+            let idx = self.segs.len();
+            self.segs.push(RouteSeg { ax, ay, bx, by, half_w_m });
+            let gx0 = ((ax.min(bx) - min_lon) * inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
+            let gx1 = ((ax.max(bx) - min_lon) * inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
+            let gy0 = ((ay.min(by) - min_lat) * inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
+            let gy1 = ((ay.max(by) - min_lat) * inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
+            for gy in gy0..=gy1 {
+                for gx in gx0..=gx1 {
+                    self.buckets[gy * GRID_RES + gx].push(idx);
                 }
             }
         }
+    }
 
-        let mut junctions: Vec<[f64; 2]> = Vec::new();
-        let mut junc_buckets: Vec<Vec<usize>> = vec![Vec::new(); GRID_RES * GRID_RES];
-        for (_, (deg, x, y)) in node_deg {
-            if deg >= 3 {
-                let ji = junctions.len();
-                junctions.push([x, y]);
-                let gx = ((x - min_lon) * inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-                let gy = ((y - min_lat) * inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
-                junc_buckets[gy * GRID_RES + gx].push(ji);
-            }
-        }
-
-        Self { min_lon, min_lat, inv_dx, inv_dy, m_per_deg_lat, segs, buckets, junctions, junc_buckets }
+    /// Indexes a vertex where three or more route ends meet.
+    fn add_junction(&mut self, x: f64, y: f64) {
+        let ji = self.junctions.len();
+        self.junctions.push([x, y]);
+        let gx = ((x - self.min_lon) * self.inv_dx).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
+        let gy = ((y - self.min_lat) * self.inv_dy).floor().clamp(0.0, (GRID_RES - 1) as f64) as usize;
+        self.junc_buckets[gy * GRID_RES + gx].push(ji);
     }
 
     fn grid_range(&self, lon: f64, lat: f64, pad_m: f64) -> (usize, usize, usize, usize) {
