@@ -2,6 +2,7 @@
 
 use super::build_markov_model::{build_markov_model, default_regime_titles, is_vowel_char, js_trim};
 use super::run_markov_walk::{capitalize_word, is_valid_generated_word, run_markov_walk, synthesize_fallback_word, CharSet};
+use super::state_suffix_rules::{pick_weighted_rule, regime_suffix_rules, SuffixRules};
 use crate::core::{Biome, Namebase, PolityRegime, Prng, StateSuffixRule};
 use rustc_hash::FxHashSet;
 
@@ -82,25 +83,6 @@ pub fn generate_burg_name(base: &Namebase, rng: &mut Prng, used_names: Option<&m
     generate_markov_word(base, rng, used_names)
 }
 
-/// `pickWeightedRule`.
-pub fn pick_weighted_rule<'a>(rules: &[&'a StateSuffixRule], rng: &mut Prng) -> &'a StateSuffixRule {
-    let mut total = 0.0;
-    for r in rules {
-        total += f64::max(0.0, r.weight.unwrap_or(1.0));
-    }
-    if total <= 0.0 {
-        return *rng.pick(rules);
-    }
-    let mut roll = rng.next() * total;
-    for r in rules {
-        roll -= f64::max(0.0, r.weight.unwrap_or(1.0));
-        if roll <= 0.0 {
-            return r;
-        }
-    }
-    rules[rules.len() - 1]
-}
-
 /// `TRAILING_VOWELS_RE` replace: drops the trailing run of vowels.
 pub fn strip_trailing_vowels(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
@@ -166,6 +148,80 @@ pub struct PolityNameOptions<'a> {
     pub used_names: Option<&'a mut NameSet>,
 }
 
+/// `Free City of <cap>` as both name and title, numbered when taken; claims it.
+fn free_city_name(cap: &str, used_names: &mut Option<&mut NameSet>) -> (String, String) {
+    let base_title = format!("Free City of {cap}");
+    let mut candidate = base_title.clone();
+    if let Some(u) = used_names.as_deref() {
+        if u.contains(&candidate) {
+            for i in 2..=25 {
+                let alt = format!("{base_title} {}", to_roman(i as f64));
+                if !u.contains(&alt) {
+                    candidate = alt;
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(u) = used_names.as_deref_mut() {
+        u.insert(candidate.clone());
+    }
+    (candidate.clone(), candidate)
+}
+
+/// A name not in `used` for a polity whose first choice `polity_name` is taken: `cap` under
+/// another suffix rule, else a coined stem under a weighted rule, else `polity_name` numbered
+/// (or as it is when every number is taken).
+fn unused_polity_name(base: &Namebase, rng: &mut Prng, cap: &str, mut polity_name: String, used: &NameSet, rules: &SuffixRules<'_>) -> String {
+    let primary_pool = &rules.pool;
+    let unconditional_rules = &rules.unconditional_rules;
+    let mut resolved = false;
+    let ia_rule2 = StateSuffixRule { suffix: "ia".to_string(), weight: Some(1.0), regimes: None };
+    let mut fallback_rules: Vec<&StateSuffixRule> = primary_pool.clone();
+    fallback_rules.extend(unconditional_rules.iter().copied());
+    fallback_rules.push(&ia_rule2);
+    for rule in &fallback_rules {
+        let candidate = apply_state_suffix(cap, &rule.suffix);
+        if !used.contains(&candidate) {
+            polity_name = candidate;
+            resolved = true;
+            break;
+        }
+    }
+    if !resolved {
+        for _attempt in 0..16 {
+            let stem = generate_markov_word(base, rng, None);
+            let rule = pick_weighted_rule(primary_pool, rng);
+            let candidate = apply_state_suffix(&stem, &rule.suffix);
+            if !used.contains(&candidate) {
+                polity_name = candidate;
+                resolved = true;
+                break;
+            }
+        }
+    }
+    if !resolved {
+        for i in 2..=25 {
+            let candidate = format!("{polity_name} {}", to_roman(i as f64));
+            if !used.contains(&candidate) {
+                polity_name = candidate;
+                break;
+            }
+        }
+    }
+    polity_name
+}
+
+/// `fullTitle`: one of the regime's titles (the namebase's own when it has any) around the name.
+fn polity_full_title(base: &Namebase, regime: PolityRegime, polity_name: &str, rng: &mut Prng) -> String {
+    let custom_titles = base.regime_titles.get(regime.as_str());
+    let title: String = match custom_titles {
+        Some(t) if !t.is_empty() => rng.pick(t).clone(),
+        _ => rng.pick(default_regime_titles(regime)).to_string(),
+    };
+    if title.contains("{name}") { title.replace("{name}", polity_name) } else { format!("{title} of {polity_name}") }
+}
+
 /// `generatePolityName`: `(name, fullTitle)`.
 pub fn generate_polity_name(
     base: &Namebase,
@@ -182,80 +238,19 @@ pub fn generate_polity_name(
     };
 
     if options.is_city_state {
-        let base_title = format!("Free City of {cap}");
-        let mut candidate = base_title.clone();
-        if let Some(u) = used_names.as_deref() {
-            if u.contains(&candidate) {
-                for i in 2..=25 {
-                    let alt = format!("{base_title} {}", to_roman(i as f64));
-                    if !u.contains(&alt) {
-                        candidate = alt;
-                        break;
-                    }
-                }
-            }
-        }
-        if let Some(u) = used_names.as_deref_mut() {
-            u.insert(candidate.clone());
-        }
-        return (candidate.clone(), candidate);
+        return free_city_name(&cap, &mut used_names);
     }
 
-    let regime_rules: Vec<&StateSuffixRule> = base
-        .state_suffix_rules
-        .iter()
-        .filter(|r| r.regimes.as_ref().is_some_and(|g| !g.is_empty() && g.contains(&regime)))
-        .collect();
-    let unconditional_rules: Vec<&StateSuffixRule> =
-        base.state_suffix_rules.iter().filter(|r| r.regimes.as_ref().is_none_or(|g| g.is_empty())).collect();
     let ia_rule = StateSuffixRule { suffix: "ia".to_string(), weight: Some(1.0), regimes: None };
-    let primary_pool: Vec<&StateSuffixRule> = if !regime_rules.is_empty() {
-        regime_rules
-    } else if !unconditional_rules.is_empty() {
-        unconditional_rules.clone()
-    } else {
-        vec![&ia_rule]
-    };
+    let rules = regime_suffix_rules(base, regime, &ia_rule);
+    let primary_pool = &rules.pool;
 
-    let selected_rule = pick_weighted_rule(&primary_pool, rng);
+    let selected_rule = pick_weighted_rule(primary_pool, rng);
     let mut polity_name = apply_state_suffix(&cap, &selected_rule.suffix);
 
     if let Some(used) = used_names.as_deref() {
         if used.contains(&polity_name) {
-            let mut resolved = false;
-            let ia_rule2 = StateSuffixRule { suffix: "ia".to_string(), weight: Some(1.0), regimes: None };
-            let mut fallback_rules: Vec<&StateSuffixRule> = primary_pool.clone();
-            fallback_rules.extend(unconditional_rules.iter().copied());
-            fallback_rules.push(&ia_rule2);
-            for rule in &fallback_rules {
-                let candidate = apply_state_suffix(&cap, &rule.suffix);
-                if !used.contains(&candidate) {
-                    polity_name = candidate;
-                    resolved = true;
-                    break;
-                }
-            }
-            if !resolved {
-                for _attempt in 0..16 {
-                    let stem = generate_markov_word(base, rng, None);
-                    let rule = pick_weighted_rule(&primary_pool, rng);
-                    let candidate = apply_state_suffix(&stem, &rule.suffix);
-                    if !used.contains(&candidate) {
-                        polity_name = candidate;
-                        resolved = true;
-                        break;
-                    }
-                }
-            }
-            if !resolved {
-                for i in 2..=25 {
-                    let candidate = format!("{polity_name} {}", to_roman(i as f64));
-                    if !used.contains(&candidate) {
-                        polity_name = candidate;
-                        break;
-                    }
-                }
-            }
+            polity_name = unused_polity_name(base, rng, &cap, polity_name, used, &rules);
         }
     }
 
@@ -263,13 +258,7 @@ pub fn generate_polity_name(
         u.insert(polity_name.clone());
     }
 
-    let custom_titles = base.regime_titles.get(regime.as_str());
-    let title: String = match custom_titles {
-        Some(t) if !t.is_empty() => rng.pick(t).clone(),
-        _ => rng.pick(default_regime_titles(regime)).to_string(),
-    };
-    let full_title =
-        if title.contains("{name}") { title.replace("{name}", &polity_name) } else { format!("{title} of {polity_name}") };
+    let full_title = polity_full_title(base, regime, &polity_name, rng);
 
     (polity_name, full_title)
 }

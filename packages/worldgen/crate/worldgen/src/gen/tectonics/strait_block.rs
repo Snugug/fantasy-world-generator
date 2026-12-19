@@ -4,7 +4,7 @@ use super::build_warp_grid::{clamp, smoothstep};
 use super::continent_sculpt::sculpt_continent;
 use super::extract_tectonic_boundaries::propagate_boundary_field;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
-use super::sculpt_free_hill_2::{sculpt_free_hill, TectonicTopologySculptFreeHillSculptFreeHill};
+use super::free_hill_bfs::{sculpt_free_hill, TectonicTopologySculptFreeHillSculptFreeHill};
 
 /// Part of `tectonicTopologySculptFreeHill`: `straitBlock`, `shelfCells`, `islandCount`, `compactIslandPow`.
 pub fn tectonic_topology_sculpt_free_hill_strait_block(

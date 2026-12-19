@@ -4,7 +4,7 @@
 
 use super::build_warp_grid::{clamp, smoothstep};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
-use super::sculpt_free_hill_2::{sculpt_free_hill, FreeHillConsts, TectonicTopologySculptFreeHillSculptFreeHill};
+use super::free_hill_bfs::{sculpt_free_hill, FreeHillConsts, TectonicTopologySculptFreeHillSculptFreeHill};
 use std::f64::consts::PI;
 
 /// The continent being sculpted: the constants, the land placed before it, its core cell's site

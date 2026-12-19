@@ -1,204 +1,13 @@
 //! Port of packages/generator/src/tectonics/finalize-tectonic-volcanoes.ts.
 
-use super::build_warp_grid::generate_initial_volcano_name;
 use crate::core::terrain_surface::volcanic_relief::{
     build_volcano_relief_field_from_parts, evaluate_volcanic_relief_at_canonical,
 };
-use crate::core::{
-    MapFormatId, MapOrientation, MeshGraph, Prng, Volcano, VolcanoActivity, VolcanoKind,
-    VolcanoTectonicSetting, WorldCells, WorldMeta, PIN_ELEVATION,
-};
-use rustc_hash::FxHashSet;
+use crate::core::{MapFormatId, MapOrientation, MeshGraph, Volcano, WorldCells, WorldMeta, PIN_ELEVATION};
 
-const SETTING_MAP: [VolcanoTectonicSetting; 5] = [
-    VolcanoTectonicSetting::SubductionArc,
-    VolcanoTectonicSetting::SubductionArc,
-    VolcanoTectonicSetting::IslandArc,
-    VolcanoTectonicSetting::Rift,
-    VolcanoTectonicSetting::Hotspot,
-];
-
-#[allow(clippy::too_many_arguments)]
-pub fn select_volcanoes(
-    mesh: &MeshGraph,
-    cell_x: &[f32],
-    cell_y: &[f32],
-    h: &[f32],
-    plate_id_arr: &[u8],
-    crust_type_arr: &[u8],
-    scores: &[f32],
-    settings: &[u8],
-    target_range: [f64; 2],
-    rng: &mut Prng,
-) -> Vec<Volcano> {
+/// 1. Gently eliminate 1-cell-wide isolated coastal land spikes surrounded by >=5 sea cells.
+fn demote_coastal_spikes(mesh: &MeshGraph, elev: &mut [f32], pinned: &[u16]) {
     let n = mesh.cell_count as usize;
-    let mut candidates: Vec<usize> = Vec::new();
-    let mut in_cand = vec![0u8; n];
-
-    for c in 0..n {
-        if mesh.cell_boundary_flags[c] == 1 {
-            continue;
-        }
-        let sc = scores[c] as f64;
-        if sc < 0.22 {
-            continue;
-        }
-        if (h[c] as f64) < 21.5 {
-            continue;
-        }
-
-        let mut is_peak = true;
-        let s = mesh.cell_neighbor_offsets[c] as usize;
-        let e = mesh.cell_neighbor_offsets[c + 1] as usize;
-        for i in s..e {
-            let nb = mesh.cell_neighbor_ids[i] as usize;
-            if scores[nb] as f64 > sc + 0.04 {
-                is_peak = false;
-                break;
-            }
-        }
-        if is_peak {
-            candidates.push(c);
-            in_cand[c] = 1;
-        }
-    }
-
-    if (candidates.len() as f64) < target_range[0] {
-        for c in 0..n {
-            if in_cand[c] != 0 || mesh.cell_boundary_flags[c] == 1 {
-                continue;
-            }
-            if h[c] as f64 >= 23.0 && scores[c] as f64 >= 0.08 {
-                candidates.push(c);
-                in_cand[c] = 1;
-            }
-        }
-    }
-
-    if (candidates.len() as f64) < target_range[0] {
-        for c in 0..n {
-            if in_cand[c] != 0 || mesh.cell_boundary_flags[c] == 1 {
-                continue;
-            }
-            if h[c] as f64 >= 38.0 {
-                candidates.push(c);
-                in_cand[c] = 1;
-            }
-        }
-    }
-
-    let pull = |c: usize| scores[c] as f64 + h[c] as f64 * 0.006;
-    candidates.sort_by(|&a, &b| pull(b).total_cmp(&pull(a)));
-
-    let target_count = rng.int(target_range[0], target_range[1]) as usize;
-    let mut chosen: Vec<usize> = Vec::new();
-    let mut used_names: FxHashSet<String> = FxHashSet::default();
-    let mut volcanoes: Vec<Volcano> = Vec::new();
-
-    for min_dist in [0.115, 0.072, 0.042] {
-        if chosen.len() >= target_count {
-            break;
-        }
-        let min_dist_sq = min_dist * min_dist;
-        let mut i = 0;
-        while i < candidates.len() && chosen.len() < target_count {
-            let c = candidates[i];
-            i += 1;
-            if chosen.contains(&c) {
-                continue;
-            }
-            let cx = cell_x[c] as f64;
-            let cy = cell_y[c] as f64;
-            let too_close = chosen.iter().any(|&o| {
-                let dx = cx - cell_x[o] as f64;
-                let dy = cy - cell_y[o] as f64;
-                dx * dx + dy * dy < min_dist_sq
-            });
-            if too_close {
-                continue;
-            }
-            chosen.push(c);
-        }
-    }
-
-    for (i, &c) in chosen.iter().enumerate() {
-        let sc = scores[c] as f64;
-        let setting_code = settings[c] as usize;
-        let tectonic_setting = SETTING_MAP.get(setting_code).copied().unwrap_or(VolcanoTectonicSetting::SubductionArc);
-        let is_oceanic = crust_type_arr[c] == 0;
-
-        let kind = match tectonic_setting {
-            VolcanoTectonicSetting::Rift => {
-                if rng.next() < 0.72 {
-                    VolcanoKind::RiftFissure
-                } else {
-                    VolcanoKind::Caldera
-                }
-            }
-            VolcanoTectonicSetting::Hotspot => {
-                if is_oceanic {
-                    VolcanoKind::Shield
-                } else if rng.next() < 0.65 {
-                    VolcanoKind::Caldera
-                } else {
-                    VolcanoKind::Shield
-                }
-            }
-            VolcanoTectonicSetting::IslandArc => {
-                if rng.next() < 0.78 {
-                    VolcanoKind::Stratovolcano
-                } else {
-                    VolcanoKind::Caldera
-                }
-            }
-            _ => {
-                if rng.next() < 0.82 {
-                    VolcanoKind::Stratovolcano
-                } else {
-                    VolcanoKind::Caldera
-                }
-            }
-        };
-
-        let active_prob = if sc > 0.5 {
-            0.72
-        } else if sc > 0.3 {
-            0.5
-        } else {
-            0.3
-        };
-        let activity = if rng.next() < active_prob { VolcanoActivity::Active } else { VolcanoActivity::Dormant };
-        let name = generate_initial_volcano_name(rng, kind, &mut used_names);
-
-        volcanoes.push(Volcano {
-            id: i as u32 + 1,
-            name,
-            cell_id: c as u32,
-            lon: mesh.cell_lon[c] as f64,
-            lat: mesh.cell_lat[c] as f64,
-            kind,
-            activity,
-            tectonic_setting,
-            elevation_meters: f64::max(400.0, (h[c] as f64 * 45.0).round()),
-            plate_id: plate_id_arr[c] as u32,
-        });
-    }
-
-    volcanoes
-}
-
-/// Finalizes volcano elevations and cleans 1-cell coastal spikes after sea-contour calibration.
-pub fn finalize_tectonic_volcanoes(
-    meta: &WorldMeta,
-    mesh: &MeshGraph,
-    cells: &mut WorldCells,
-    volcanoes: &mut Vec<Volcano>,
-) {
-    let n = mesh.cell_count as usize;
-    let elev = &mut cells.elevation_meters;
-    let pinned = &cells.pinned_mask;
-
-    // 1. Gently eliminate 1-cell-wide isolated coastal land spikes surrounded by >=5 sea cells
     for _ in 0..2 {
         let mut demote: Vec<usize> = Vec::new();
         for c in 0..n {
@@ -227,8 +36,11 @@ pub fn finalize_tectonic_volcanoes(
             elev[c] = -60.0;
         }
     }
+}
 
-    // 2. Two-ring offshore trench guard
+/// 2. Two-ring offshore trench guard.
+fn guard_offshore_trench(mesh: &MeshGraph, elev: &mut [f32], pinned: &[u16]) {
+    let n = mesh.cell_count as usize;
     let mut ring1 = vec![0u8; n];
     for c in 0..n {
         if elev[c] as f64 >= 0.0 {
@@ -261,35 +73,43 @@ pub fn finalize_tectonic_volcanoes(
             }
         }
     }
+}
 
-    if volcanoes.is_empty() {
-        return;
+/// The highest inland neighbour of `cid` standing 15 m or more above the sea, if any.
+fn highest_land_neighbor(mesh: &MeshGraph, elev: &[f32], cid: usize) -> Option<usize> {
+    let mut best_nb: i64 = -1;
+    let mut best_elev = 15.0;
+    let s = mesh.cell_neighbor_offsets[cid] as usize;
+    let e = mesh.cell_neighbor_offsets[cid + 1] as usize;
+    for i in s..e {
+        let nb = mesh.cell_neighbor_ids[i] as usize;
+        if mesh.cell_boundary_flags[nb] == 1 {
+            continue;
+        }
+        let el = elev[nb] as f64;
+        if el > best_elev {
+            best_elev = el;
+            best_nb = nb as i64;
+        }
     }
+    if best_nb < 0 {
+        return None;
+    }
+    Some(best_nb as usize)
+}
 
+/// Moves each volcano off the sea onto its highest land neighbour (dropping it when there is
+/// none) and lifts low sites; returns the kept volcanoes and each one's ground elevation.
+fn reseat_volcanoes(mesh: &MeshGraph, elev: &mut [f32], plate_id: &[u8], volcanoes: &[Volcano]) -> (Vec<Volcano>, Vec<f64>) {
     let mut kept: Vec<Volcano> = Vec::new();
     let mut pre_elev: Vec<f64> = Vec::new();
     for v in volcanoes.iter() {
         let mut cid = v.cell_id as usize;
         if (elev[cid] as f64) < 15.0 {
-            let mut best_nb: i64 = -1;
-            let mut best_elev = 15.0;
-            let s = mesh.cell_neighbor_offsets[cid] as usize;
-            let e = mesh.cell_neighbor_offsets[cid + 1] as usize;
-            for i in s..e {
-                let nb = mesh.cell_neighbor_ids[i] as usize;
-                if mesh.cell_boundary_flags[nb] == 1 {
-                    continue;
-                }
-                let el = elev[nb] as f64;
-                if el > best_elev {
-                    best_elev = el;
-                    best_nb = nb as i64;
-                }
-            }
-            if best_nb < 0 {
+            let Some(nb) = highest_land_neighbor(mesh, elev, cid) else {
                 continue;
-            }
-            cid = best_nb as usize;
+            };
+            cid = nb;
         }
 
         if (elev[cid] as f64) < 240.0 {
@@ -303,43 +123,70 @@ pub fn finalize_tectonic_volcanoes(
             lon: mesh.cell_lon[cid] as f64,
             lat: mesh.cell_lat[cid] as f64,
             elevation_meters: (elev[cid] as f64).round(),
-            plate_id: cells.plate_id[cid] as u32,
+            plate_id: plate_id[cid] as u32,
             ..v.clone()
         });
     }
+    (kept, pre_elev)
+}
 
-    if !kept.is_empty() {
-        if let (Some(cu), Some(cv)) = (mesh.canonical_cell_u.as_ref(), mesh.canonical_cell_v.as_ref()) {
-            let format_id = meta.params.format_id.unwrap_or(MapFormatId::R16x9);
-            let raw_rot = meta
-                .params
-                .rotation_quarter_turns
-                .unwrap_or(if meta.params.orientation == Some(MapOrientation::Portrait) { 1 } else { 0 });
-            let rot = raw_rot % 4;
-            let field = build_volcano_relief_field_from_parts(
-                &kept,
-                meta.world_seed,
-                meta.params.template,
-                format_id,
-                rot,
-                &meta.bounds,
-                Some(cu.as_slice()),
-                Some(cv.as_slice()),
-            );
-            let r = field.aspect_ratio;
-            for c in 0..n {
-                if (pinned[c] & PIN_ELEVATION) != 0 || (elev[c] as f64) < 0.0 {
-                    continue;
-                }
-                let delta = evaluate_volcanic_relief_at_canonical(&field, cu[c] as f64 * r, cv[c] as f64);
-                if delta > 0.0 {
-                    elev[c] = (elev[c] as f64 + delta) as f32;
-                }
+/// Raises the volcanic relief of the kept volcanoes on unpinned land, and sets each volcano's
+/// elevation to its ground elevation plus its rim height.
+fn raise_volcanic_relief(meta: &WorldMeta, mesh: &MeshGraph, elev: &mut [f32], pinned: &[u16], kept: &mut [Volcano], pre_elev: &[f64]) {
+    let n = mesh.cell_count as usize;
+    if let (Some(cu), Some(cv)) = (mesh.canonical_cell_u.as_ref(), mesh.canonical_cell_v.as_ref()) {
+        let format_id = meta.params.format_id.unwrap_or(MapFormatId::R16x9);
+        let raw_rot = meta
+            .params
+            .rotation_quarter_turns
+            .unwrap_or(if meta.params.orientation == Some(MapOrientation::Portrait) { 1 } else { 0 });
+        let rot = raw_rot % 4;
+        let field = build_volcano_relief_field_from_parts(
+            &kept,
+            meta.world_seed,
+            meta.params.template,
+            format_id,
+            rot,
+            &meta.bounds,
+            Some(cu.as_slice()),
+            Some(cv.as_slice()),
+        );
+        let r = field.aspect_ratio;
+        for c in 0..n {
+            if (pinned[c] & PIN_ELEVATION) != 0 || (elev[c] as f64) < 0.0 {
+                continue;
             }
-            for i in 0..kept.len() {
-                kept[i].elevation_meters = (pre_elev[i] + field.specs[i].rim_height_meters).round();
+            let delta = evaluate_volcanic_relief_at_canonical(&field, cu[c] as f64 * r, cv[c] as f64);
+            if delta > 0.0 {
+                elev[c] = (elev[c] as f64 + delta) as f32;
             }
         }
+        for i in 0..kept.len() {
+            kept[i].elevation_meters = (pre_elev[i] + field.specs[i].rim_height_meters).round();
+        }
+    }
+}
+
+/// Finalizes volcano elevations and cleans 1-cell coastal spikes after sea-contour calibration.
+pub fn finalize_tectonic_volcanoes(
+    meta: &WorldMeta,
+    mesh: &MeshGraph,
+    cells: &mut WorldCells,
+    volcanoes: &mut Vec<Volcano>,
+) {
+    let elev = &mut cells.elevation_meters;
+    let pinned = &cells.pinned_mask;
+    demote_coastal_spikes(mesh, elev, pinned);
+    guard_offshore_trench(mesh, elev, pinned);
+
+    if volcanoes.is_empty() {
+        return;
+    }
+
+    let (mut kept, pre_elev) = reseat_volcanoes(mesh, elev, &cells.plate_id, volcanoes);
+
+    if !kept.is_empty() {
+        raise_volcanic_relief(meta, mesh, elev, pinned, &mut kept, &pre_elev);
     }
     *volcanoes = kept;
 }

@@ -1,7 +1,7 @@
 //! Port of packages/generator/src/tectonics/sculpt-free-hill.ts.
 
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
-use super::sculpt_free_hill_2::tectonic_topology_sculpt_free_hill_sculpt_free_hill;
+use super::free_hill_bfs::tectonic_topology_sculpt_free_hill_sculpt_free_hill;
 use super::strait_block::tectonic_topology_sculpt_free_hill_strait_block;
 
 /// Part of `generateTectonicTopology`: the block at `contPlates`, `isThree`, `coreBlobPower`, ... .

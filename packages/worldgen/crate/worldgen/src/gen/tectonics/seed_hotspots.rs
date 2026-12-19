@@ -1,11 +1,11 @@
-//! Port of packages/generator/src/tectonics/step3.ts.
+//! Port of packages/generator/src/tectonics/step3.ts: the mantle hotspots of `buildRegimePlates`.
 
 use super::add_plate::RegimePlatesAddPlate;
 use super::build_regime_plates_args::BuildRegimePlatesArgs;
 use super::build_warp_grid::Hotspot;
 
-/// Part of `buildRegimePlates`: Set-up.
-pub fn regime_plates_step3(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate, hs_count: u32) {
+/// Part of `buildRegimePlates`: seeds `hs_count` mantle hotspots.
+pub fn regime_plates_seed_hotspots(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate, hs_count: u32) {
     let r = args.r;
     let rng = &mut *args.rng;
     for _ in 0..hs_count {

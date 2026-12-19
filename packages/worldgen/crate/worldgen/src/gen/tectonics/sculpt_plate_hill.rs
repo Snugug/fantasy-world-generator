@@ -8,6 +8,94 @@ use crate::core::{LandmassTemplate as T, TectonicCrustKind};
 use rustc_hash::FxHashSet;
 
 impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
+    /// Damps a hill step into `nb` inside `rift_block_dist` of a spreading rift (not on `continents` regimes).
+    fn damp_by_rift(&self, nb: usize, rift_block_dist: f64, damp: &mut f64) {
+        let is_cont = self.tpl == T::Continents || self.tpl == T::Continent;
+        if rift_block_dist > 0.0 && !is_cont {
+            let d_rift = self.fields.rift_clear_field.dist[nb] as f64;
+            if d_rift < rift_block_dist {
+                let t_r = smoothstep(rift_block_dist * 0.25, rift_block_dist, d_rift);
+                *damp *= 0.28 + 0.72 * t_r;
+                if d_rift < rift_block_dist * 0.48 {
+                    *damp *= 0.30;
+                }
+            }
+        }
+    }
+
+    /// A hill step out of its owner plate into `nb`: damped across a divergent pair, and given a
+    /// steeper `step_pow` onto an oceanic plate.
+    fn step_across_plate_border(&self, nb: usize, owner_plate_id: u32, base_pow: f64, step_pow: &mut f64, damp: &mut f64) {
+        let tpl = self.tpl;
+        let is_cont = tpl == T::Continents || tpl == T::Continent;
+        let nb_plate_id = self.args.cells.plate_id[nb] as u32;
+        if owner_plate_id > 0 && nb_plate_id != owner_plate_id {
+            if self.divergent_pairs.contains(&pair_key(owner_plate_id, nb_plate_id)) {
+                if !is_cont {
+                    *damp *= 0.22;
+                }
+            } else if self.plates[nb_plate_id as usize - 1].crust_kind == TectonicCrustKind::Oceanic {
+                *step_pow = f64::min(base_pow, if tpl == T::Pangea { self.line_power } else { self.shelf_blob_power });
+            }
+        }
+    }
+
+    /// Damps a hill step into `nb` at `(cx, cy)` towards the map rim, along a noise-warped ellipse
+    /// (`continents` regimes and `pangea` only).
+    fn damp_by_map_rim(&self, nb: usize, cx: f64, cy: f64, damp: &mut f64) {
+        let tpl = self.tpl;
+        let is_cont = tpl == T::Continents || tpl == T::Continent;
+        if is_cont {
+            let dx_e = (self.cell_u[nb] as f64 - 0.5) * 2.0;
+            let dy_e = (self.cell_v[nb] as f64 - 0.5) * 2.0;
+            let ellip_dist = 1.0 - crate::math::len2(dx_e, dy_e);
+            let edge_warp = 0.14 * self.noise.fbm(cx * 2.3 + 1.5, cy * 2.3 - 2.4, 3)
+                + 0.045 * self.detail_noise.fbm(cx * 6.0 - 3.1, cy * 6.0 + 4.2, 2);
+            let eff_clear = ellip_dist * 0.5 + edge_warp;
+            if eff_clear < 0.095 {
+                *damp *= 0.20 + 0.80 * smoothstep(-0.02, 0.095, eff_clear);
+            }
+        } else if tpl == T::Pangea {
+            let dx_e = (self.cell_u[nb] as f64 - 0.5) * 2.0;
+            let dy_e = (self.cell_v[nb] as f64 - 0.5) * 2.0;
+            let ellip_dist = 1.0 - crate::math::len2(dx_e, dy_e);
+            let edge_warp = 0.11 * self.noise.fbm(cx * 2.4 + 2.1, cy * 2.4 - 1.7, 3)
+                + 0.035 * self.detail_noise.fbm(cx * 6.2 - 2.9, cy * 6.2 + 3.8, 2);
+            let eff_clear = ellip_dist * 0.5 + edge_warp;
+            if eff_clear < 0.145 {
+                *damp *= 0.16 + 0.84 * smoothstep(0.015, 0.145, eff_clear);
+            }
+        }
+    }
+
+    /// Adds the hill the BFS left in `bfs_change` over `touched` to the heights: outright for a
+    /// sharp peak, else flattening towards the template's shield cap.
+    fn raise_plate_hill(&mut self, touched: &[usize], sharp_peak: bool) {
+        let tpl = self.tpl;
+        let h = &mut self.args.gen.h;
+        for &c in touched {
+            let delta = self.bfs_change[c] as f64;
+            if delta <= 0.0 {
+                continue;
+            }
+            let cur = h[c] as f64;
+            if sharp_peak {
+                h[c] = f64::min(96.0, cur + delta) as f32;
+            } else {
+                let max_shield = if tpl == T::Pangea {
+                    42.0
+                } else if tpl == T::OldWorld {
+                    49.0
+                } else {
+                    47.0
+                };
+                let headroom = f64::max(0.0, (max_shield - cur) / max_shield);
+                let eff_delta = if cur < 24.0 { delta } else { delta * (0.34 + 0.66 * headroom) };
+                h[c] = f64::min(max_shield, cur + eff_delta * (if cur < 23.0 { 1.0 } else { f64::max(0.14, headroom * 1.22) })) as f32;
+            }
+        }
+    }
+
     /// `sculptPlateHill(startCell, peakH, ownerPlateId, riftBlockDist, basePow = blobPower, sharpPeak = false)`.
     pub fn sculpt_plate_hill(
         &mut self,
@@ -23,8 +111,6 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
         self.bfs_change[start_cell] = peak_h as f32;
         let salt_x = (id & 63) as f64 * 1.37;
         let salt_y = (id & 63) as f64 * 1.13;
-        let tpl = self.tpl;
-        let is_cont = tpl == T::Continents || tpl == T::Continent;
         let mesh = self.mesh;
 
         let mut queue: Vec<usize> = vec![start_cell];
@@ -51,49 +137,9 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 let mut step_pow = base_pow;
                 let mut damp = 1.0;
 
-                if rift_block_dist > 0.0 && !is_cont {
-                    let d_rift = self.fields.rift_clear_field.dist[nb] as f64;
-                    if d_rift < rift_block_dist {
-                        let t_r = smoothstep(rift_block_dist * 0.25, rift_block_dist, d_rift);
-                        damp *= 0.28 + 0.72 * t_r;
-                        if d_rift < rift_block_dist * 0.48 {
-                            damp *= 0.30;
-                        }
-                    }
-                }
-
-                let nb_plate_id = self.args.cells.plate_id[nb] as u32;
-                if owner_plate_id > 0 && nb_plate_id != owner_plate_id {
-                    if self.divergent_pairs.contains(&pair_key(owner_plate_id, nb_plate_id)) {
-                        if !is_cont {
-                            damp *= 0.22;
-                        }
-                    } else if self.plates[nb_plate_id as usize - 1].crust_kind == TectonicCrustKind::Oceanic {
-                        step_pow = f64::min(base_pow, if tpl == T::Pangea { self.line_power } else { self.shelf_blob_power });
-                    }
-                }
-
-                if is_cont {
-                    let dx_e = (self.cell_u[nb] as f64 - 0.5) * 2.0;
-                    let dy_e = (self.cell_v[nb] as f64 - 0.5) * 2.0;
-                    let ellip_dist = 1.0 - crate::math::len2(dx_e, dy_e);
-                    let edge_warp = 0.14 * self.noise.fbm(cx * 2.3 + 1.5, cy * 2.3 - 2.4, 3)
-                        + 0.045 * self.detail_noise.fbm(cx * 6.0 - 3.1, cy * 6.0 + 4.2, 2);
-                    let eff_clear = ellip_dist * 0.5 + edge_warp;
-                    if eff_clear < 0.095 {
-                        damp *= 0.20 + 0.80 * smoothstep(-0.02, 0.095, eff_clear);
-                    }
-                } else if tpl == T::Pangea {
-                    let dx_e = (self.cell_u[nb] as f64 - 0.5) * 2.0;
-                    let dy_e = (self.cell_v[nb] as f64 - 0.5) * 2.0;
-                    let ellip_dist = 1.0 - crate::math::len2(dx_e, dy_e);
-                    let edge_warp = 0.11 * self.noise.fbm(cx * 2.4 + 2.1, cy * 2.4 - 1.7, 3)
-                        + 0.035 * self.detail_noise.fbm(cx * 6.2 - 2.9, cy * 6.2 + 3.8, 2);
-                    let eff_clear = ellip_dist * 0.5 + edge_warp;
-                    if eff_clear < 0.145 {
-                        damp *= 0.16 + 0.84 * smoothstep(0.015, 0.145, eff_clear);
-                    }
-                }
+                self.damp_by_rift(nb, rift_block_dist, &mut damp);
+                self.step_across_plate_border(nb, owner_plate_id, base_pow, &mut step_pow, &mut damp);
+                self.damp_by_map_rim(nb, cx, cy, &mut damp);
 
                 let p = match last_pow {
                     Some((bits, v)) if bits == step_pow.to_bits() => v,
@@ -112,28 +158,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
             }
         }
 
-        let h = &mut self.args.gen.h;
-        for &c in &touched {
-            let delta = self.bfs_change[c] as f64;
-            if delta <= 0.0 {
-                continue;
-            }
-            let cur = h[c] as f64;
-            if sharp_peak {
-                h[c] = f64::min(96.0, cur + delta) as f32;
-            } else {
-                let max_shield = if tpl == T::Pangea {
-                    42.0
-                } else if tpl == T::OldWorld {
-                    49.0
-                } else {
-                    47.0
-                };
-                let headroom = f64::max(0.0, (max_shield - cur) / max_shield);
-                let eff_delta = if cur < 24.0 { delta } else { delta * (0.34 + 0.66 * headroom) };
-                h[c] = f64::min(max_shield, cur + eff_delta * (if cur < 23.0 { 1.0 } else { f64::max(0.14, headroom * 1.22) })) as f32;
-            }
-        }
+        self.raise_plate_hill(&touched, sharp_peak);
     }
 
     /// `sculptPit(startCell, depthH, pitPow = blobPower)`.

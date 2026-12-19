@@ -65,6 +65,66 @@ pub struct HeightmapGenerator<'m> {
     pub strait_channel_cells: Vec<usize>,
 }
 
+/// Each cell's position on the unrotated sheet, in the unit square: the mesh's canonical
+/// coordinates, or the cell's Mercator position within the world bounds.
+fn raw_sheet_coordinates(mesh: &MeshGraph, meta: &WorldMeta) -> (Vec<f32>, Vec<f32>) {
+    let n = mesh.cell_count as usize;
+    let mut raw_nx = vec![0f32; n];
+    let mut raw_ny = vec![0f32; n];
+
+    match (&mesh.canonical_cell_u, &mesh.canonical_cell_v) {
+        (Some(cu), Some(cv)) if cu.len() == n && cv.len() == n => {
+            raw_nx.copy_from_slice(cu);
+            raw_ny.copy_from_slice(cv);
+        }
+        _ => {
+            let b = &meta.bounds;
+            let [nx_min, ny_south] = lon_lat_to_mercator_normalized(b.min_lon, b.min_lat);
+            let [nx_max, ny_north] = lon_lat_to_mercator_normalized(b.max_lon, b.max_lat);
+            let span_nx = if (nx_max - nx_min).abs() > 1e-9 { nx_max - nx_min } else { 1e-9 };
+            let span_ny = if (ny_north - ny_south).abs() > 1e-9 { ny_north - ny_south } else { -1e-9 };
+            let rot = sheet_rotation(meta);
+            for c in 0..n {
+                let [nx, ny] = lon_lat_to_mercator_normalized(mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64);
+                let su = clamp((nx - nx_min) / span_nx, 0.0, 1.0);
+                let sv = clamp((ny - ny_south) / span_ny, 0.0, 1.0);
+                let [u, v] = invert_sheet_uv_rotation(su, sv, rot);
+                raw_nx[c] = u as f32;
+                raw_ny[c] = v as f32;
+            }
+        }
+    }
+    (raw_nx, raw_ny)
+}
+
+/// A cell to start a nearest-cell walk from in each bucket of the `GRID_DIM` grid over the sheet.
+fn grid_cell_hints(raw_nx: &[f32], raw_ny: &[f32]) -> Vec<i32> {
+    let n = raw_nx.len();
+    let mut grid_hints = vec![-1i32; GRID_DIM * GRID_DIM];
+    let gd = GRID_DIM as f64;
+    for c in 0..n {
+        let x = raw_nx[c] as f64;
+        let y = raw_ny[c] as f64;
+        let gx = f64::min(gd - 1.0, (x * gd).floor());
+        let gy = f64::min(gd - 1.0, (y * gd).floor());
+        let g_idx = gy * gd + gx;
+        if g_idx >= 0.0 && (g_idx as usize) < grid_hints.len() && grid_hints[g_idx as usize] == -1 {
+            grid_hints[g_idx as usize] = c as i32;
+        }
+    }
+
+    // Ensure every bucket has a valid O(1) starting cell hint
+    let mut last_valid = 0;
+    for hint in grid_hints.iter_mut() {
+        if *hint >= 0 {
+            last_valid = *hint;
+        } else {
+            *hint = last_valid;
+        }
+    }
+    grid_hints
+}
+
 impl<'m> HeightmapGenerator<'m> {
     pub fn new(mesh: &'m MeshGraph, meta: &'m WorldMeta, rng: Prng) -> HeightmapGenerator<'m> {
         let n = mesh.cell_count as usize;
@@ -73,54 +133,8 @@ impl<'m> HeightmapGenerator<'m> {
         let warp_noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:topology-coastal"));
         let landscape_ratio = get_format_landscape_ratio(format_id_of(meta));
 
-        let mut raw_nx = vec![0f32; n];
-        let mut raw_ny = vec![0f32; n];
-
-        match (&mesh.canonical_cell_u, &mesh.canonical_cell_v) {
-            (Some(cu), Some(cv)) if cu.len() == n && cv.len() == n => {
-                raw_nx.copy_from_slice(cu);
-                raw_ny.copy_from_slice(cv);
-            }
-            _ => {
-                let b = &meta.bounds;
-                let [nx_min, ny_south] = lon_lat_to_mercator_normalized(b.min_lon, b.min_lat);
-                let [nx_max, ny_north] = lon_lat_to_mercator_normalized(b.max_lon, b.max_lat);
-                let span_nx = if (nx_max - nx_min).abs() > 1e-9 { nx_max - nx_min } else { 1e-9 };
-                let span_ny = if (ny_north - ny_south).abs() > 1e-9 { ny_north - ny_south } else { -1e-9 };
-                let rot = sheet_rotation(meta);
-                for c in 0..n {
-                    let [nx, ny] = lon_lat_to_mercator_normalized(mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64);
-                    let su = clamp((nx - nx_min) / span_nx, 0.0, 1.0);
-                    let sv = clamp((ny - ny_south) / span_ny, 0.0, 1.0);
-                    let [u, v] = invert_sheet_uv_rotation(su, sv, rot);
-                    raw_nx[c] = u as f32;
-                    raw_ny[c] = v as f32;
-                }
-            }
-        }
-
-        let mut grid_hints = vec![-1i32; GRID_DIM * GRID_DIM];
-        let gd = GRID_DIM as f64;
-        for c in 0..n {
-            let x = raw_nx[c] as f64;
-            let y = raw_ny[c] as f64;
-            let gx = f64::min(gd - 1.0, (x * gd).floor());
-            let gy = f64::min(gd - 1.0, (y * gd).floor());
-            let g_idx = gy * gd + gx;
-            if g_idx >= 0.0 && (g_idx as usize) < grid_hints.len() && grid_hints[g_idx as usize] == -1 {
-                grid_hints[g_idx as usize] = c as i32;
-            }
-        }
-
-        // Ensure every bucket has a valid O(1) starting cell hint
-        let mut last_valid = 0;
-        for hint in grid_hints.iter_mut() {
-            if *hint >= 0 {
-                last_valid = *hint;
-            } else {
-                *hint = last_valid;
-            }
-        }
+        let (raw_nx, raw_ny) = raw_sheet_coordinates(mesh, meta);
+        let grid_hints = grid_cell_hints(&raw_nx, &raw_ny);
 
         HeightmapGenerator {
             h: vec![0f32; n],
