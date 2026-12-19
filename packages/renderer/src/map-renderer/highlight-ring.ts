@@ -109,60 +109,45 @@ export function triangulateSimpleRing(pts: ReadonlyArray<readonly [number, numbe
   return new Float32Array(out);
 }
 
-/** Extrudes a mitered closed-loop stroke quad strip in screen pixels into NDC triangles. */
-export function extrudeClosedRingStroke(
-  screenPts: ReadonlyArray<readonly [number, number]>,
+function computeMiterOffset(
+  prev: readonly [number, number],
+  curr: readonly [number, number],
+  next: readonly [number, number],
   halfWidthPx: number,
-  viewportW: number,
-  viewportH: number,
-): Float32Array {
-  const n = screenPts.length;
-  if (n < 3 || halfWidthPx <= 0 || viewportW <= 0 || viewportH <= 0) return new Float32Array(0);
+  maxMiter: number,
+): [number, number] {
+  let d0x = curr[0] - prev[0];
+  let d0y = curr[1] - prev[1];
+  const len0 = Math.hypot(d0x, d0y) || 1;
+  d0x /= len0;
+  d0y /= len0;
 
-  const outer: Array<[number, number]> = [];
-  const inner: Array<[number, number]> = [];
-  const maxMiter = halfWidthPx * 2.4;
+  let d1x = next[0] - curr[0];
+  let d1y = next[1] - curr[1];
+  const len1 = Math.hypot(d1x, d1y) || 1;
+  d1x /= len1;
+  d1y /= len1;
 
-  for (let i = 0; i < n; i++) {
-    const [px, py] = screenPts[(i - 1 + n) % n]!;
-    const [cx, cy] = screenPts[i]!;
-    const [nx, ny] = screenPts[(i + 1) % n]!;
-
-    let d0x = cx - px;
-    let d0y = cy - py;
-    const len0 = Math.hypot(d0x, d0y) || 1;
-    d0x /= len0;
-    d0y /= len0;
-
-    let d1x = nx - cx;
-    let d1y = ny - cy;
-    const len1 = Math.hypot(d1x, d1y) || 1;
-    d1x /= len1;
-    d1y /= len1;
-
-    const n0x = -d0y;
-    const n0y = d0x;
-    const n1x = -d1y;
-    const n1y = d1x;
-
-    let mx = n0x + n1x;
-    let my = n0y + n1y;
-    const mLen = Math.hypot(mx, my);
-    let ox = n0x * halfWidthPx;
-    let oy = n0y * halfWidthPx;
-    if (mLen > 1e-4) {
-      mx /= mLen;
-      my /= mLen;
-      const denom = Math.max(0.4, mx * n0x + my * n0y);
-      const miterLen = Math.min(maxMiter, halfWidthPx / denom);
-      ox = mx * miterLen;
-      oy = my * miterLen;
-    }
-
-    outer.push([((cx + ox) * 2) / viewportW - 1, 1 - ((cy + oy) * 2) / viewportH]);
-    inner.push([((cx - ox) * 2) / viewportW - 1, 1 - ((cy - oy) * 2) / viewportH]);
+  const n0x = -d0y;
+  const n0y = d0x;
+  let mx = n0x - d1y;
+  let my = n0y + d1x;
+  const mLen = Math.hypot(mx, my);
+  if (mLen <= 1e-4) {
+    return [n0x * halfWidthPx, n0y * halfWidthPx];
   }
+  mx /= mLen;
+  my /= mLen;
+  const denom = Math.max(0.4, mx * n0x + my * n0y);
+  const miterLen = Math.min(maxMiter, halfWidthPx / denom);
+  return [mx * miterLen, my * miterLen];
+}
 
+function triangulateClosedQuadStrip(
+  outer: ReadonlyArray<readonly [number, number]>,
+  inner: ReadonlyArray<readonly [number, number]>,
+): Float32Array {
+  const n = outer.length;
   const out = new Float32Array(n * 12);
   let k = 0;
   for (let i = 0; i < n; i++) {
@@ -187,6 +172,35 @@ export function extrudeClosedRingStroke(
   return out;
 }
 
+/** Extrudes a mitered closed-loop stroke quad strip in screen pixels into NDC triangles. */
+export function extrudeClosedRingStroke(
+  screenPts: ReadonlyArray<readonly [number, number]>,
+  halfWidthPx: number,
+  viewportW: number,
+  viewportH: number,
+): Float32Array {
+  const n = screenPts.length;
+  if (n < 3 || halfWidthPx <= 0 || viewportW <= 0 || viewportH <= 0) return new Float32Array(0);
+
+  const outer: Array<[number, number]> = [];
+  const inner: Array<[number, number]> = [];
+  const maxMiter = halfWidthPx * 2.4;
+
+  for (let i = 0; i < n; i++) {
+    const curr = screenPts[i]!;
+    const [ox, oy] = computeMiterOffset(
+      screenPts[(i - 1 + n) % n]!,
+      curr,
+      screenPts[(i + 1) % n]!,
+      halfWidthPx,
+      maxMiter,
+    );
+    outer.push([((curr[0] + ox) * 2) / viewportW - 1, 1 - ((curr[1] + oy) * 2) / viewportH]);
+    inner.push([((curr[0] - ox) * 2) / viewportW - 1, 1 - ((curr[1] - oy) * 2) / viewportH]);
+  }
+  return triangulateClosedQuadStrip(outer, inner);
+}
+
 /** `MapRenderer.setHighlightRing`. */
 export function mapRendererSetHighlightRing(
   self: MapRenderer,
@@ -197,19 +211,11 @@ export function mapRendererSetHighlightRing(
   self.highlightStyle = style;
 }
 
-/** `MapRenderer.drawHighlightRing`. */
-export function mapRendererDrawHighlightRing(self: MapRenderer, gl: WebGL2RenderingContext): void {
-  const ring = self.highlightRing;
-  if (!ring || ring.length < 6) return;
-
-  const w = self.camera.widthPx;
-  const h = self.camera.heightPx;
-  if (w <= 0 || h <= 0) return;
-
+function projectRingToScreen(self: MapRenderer, ring: readonly number[]): Array<[number, number]> | null {
   const pts: Array<[number, number]> = [];
   for (let i = 0; i + 1 < ring.length; i += 2) {
     const [sx, sy] = self.camera.lonLatToScreen(ring[i]!, ring[i + 1]!);
-    if (!Number.isFinite(sx) || !Number.isFinite(sy)) return;
+    if (!Number.isFinite(sx) || !Number.isFinite(sy)) return null;
     pts.push([sx, sy]);
   }
   if (pts.length >= 2) {
@@ -217,8 +223,10 @@ export function mapRendererDrawHighlightRing(self: MapRenderer, gl: WebGL2Render
     const last = pts[pts.length - 1]!;
     if (Math.hypot(last[0] - first[0], last[1] - first[1]) < 1e-4) pts.pop();
   }
-  if (pts.length < 3) return;
+  return pts.length >= 3 ? pts : null;
+}
 
+function ensureHighlightGpuResources(self: MapRenderer, gl: WebGL2RenderingContext): boolean {
   if (!self.highlightProgram) {
     self.highlightProgram = self.getOrCompileProgram(
       '__highlight_ring',
@@ -230,12 +238,35 @@ export function mapRendererDrawHighlightRing(self: MapRenderer, gl: WebGL2Render
   }
   if (!self.highlightVao) self.highlightVao = gl.createVertexArray();
   if (!self.highlightVbo) self.highlightVbo = gl.createBuffer();
-  if (!self.highlightProgram || !self.highlightVao || !self.highlightVbo) return;
+  return Boolean(self.highlightProgram && self.highlightVao && self.highlightVbo);
+}
+
+function drawHighlightTriangles(
+  gl: WebGL2RenderingContext,
+  colorLoc: WebGLUniformLocation | null,
+  verts: Float32Array,
+  color: readonly [number, number, number, number],
+): void {
+  if (verts.length < 6 || color[3] <= 0) return;
+  gl.uniform4f(colorLoc, color[0], color[1], color[2], color[3]);
+  gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+  gl.drawArrays(gl.TRIANGLES, 0, verts.length >> 1);
+}
+
+/** `MapRenderer.drawHighlightRing`. */
+export function mapRendererDrawHighlightRing(self: MapRenderer, gl: WebGL2RenderingContext): void {
+  const ring = self.highlightRing;
+  const w = self.camera.widthPx;
+  const h = self.camera.heightPx;
+  if (!ring || ring.length < 6 || w <= 0 || h <= 0) return;
+
+  const pts = projectRingToScreen(self, ring);
+  if (!pts || !ensureHighlightGpuResources(self, gl)) return;
 
   gl.disable?.(gl.SCISSOR_TEST ?? 0x0c11);
   self.applyStencilMode('none');
   gl.useProgram(self.highlightProgram);
-  const colorLoc = self.getUniformLocationCached(self.highlightProgram, 'u_color');
+  const colorLoc = self.getUniformLocationCached(self.highlightProgram!, 'u_color');
   gl.bindVertexArray(self.highlightVao);
   gl.bindBuffer(gl.ARRAY_BUFFER, self.highlightVbo);
   gl.enableVertexAttribArray(0);
@@ -245,31 +276,16 @@ export function mapRendererDrawHighlightRing(self: MapRenderer, gl: WebGL2Render
     (sx * 2) / w - 1,
     1 - (sy * 2) / h,
   ]);
-  const fillVerts = triangulateSimpleRing(ndcPts);
   const fill = self.highlightStyle.fillColor ?? [0.831, 0.706, 0.459, 0.12];
-  if (fillVerts.length >= 6 && fill[3] > 0) {
-    gl.uniform4f(colorLoc, fill[0], fill[1], fill[2], fill[3]);
-    gl.bufferData(gl.ARRAY_BUFFER, fillVerts, gl.DYNAMIC_DRAW);
-    gl.drawArrays(gl.TRIANGLES, 0, fillVerts.length >> 1);
-  }
+  drawHighlightTriangles(gl, colorLoc, triangulateSimpleRing(ndcPts), fill);
 
   const casingW = self.highlightStyle.casingWidthPx ?? 5.0;
   const casingColor = self.highlightStyle.casingColor ?? [0.071, 0.086, 0.114, 0.85];
-  const casingVerts = extrudeClosedRingStroke(pts, casingW * 0.5, w, h);
-  if (casingVerts.length >= 6 && casingColor[3] > 0) {
-    gl.uniform4f(colorLoc, casingColor[0], casingColor[1], casingColor[2], casingColor[3]);
-    gl.bufferData(gl.ARRAY_BUFFER, casingVerts, gl.DYNAMIC_DRAW);
-    gl.drawArrays(gl.TRIANGLES, 0, casingVerts.length >> 1);
-  }
+  drawHighlightTriangles(gl, colorLoc, extrudeClosedRingStroke(pts, casingW * 0.5, w, h), casingColor);
 
   const lineW = self.highlightStyle.lineWidthPx ?? 3.0;
   const lineColor = self.highlightStyle.lineColor ?? [0.88, 0.75, 0.48, 0.98];
-  const lineVerts = extrudeClosedRingStroke(pts, lineW * 0.5, w, h);
-  if (lineVerts.length >= 6 && lineColor[3] > 0) {
-    gl.uniform4f(colorLoc, lineColor[0], lineColor[1], lineColor[2], lineColor[3]);
-    gl.bufferData(gl.ARRAY_BUFFER, lineVerts, gl.DYNAMIC_DRAW);
-    gl.drawArrays(gl.TRIANGLES, 0, lineVerts.length >> 1);
-  }
+  drawHighlightTriangles(gl, colorLoc, extrudeClosedRingStroke(pts, lineW * 0.5, w, h), lineColor);
 
   gl.bindVertexArray(null);
 }

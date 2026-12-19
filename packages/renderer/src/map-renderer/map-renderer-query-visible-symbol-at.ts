@@ -1,83 +1,86 @@
 // `mapRendererQueryVisibleSymbolAt`.
-import { tileKey } from '../tile-cache.js';
-import { type GpuTileEntry, smoothstep01, type VisibleSymbolHit } from './extract-symbol-boxes.js';
-import type { MapRenderer } from './map-renderer.js';
 import type { TileCoord } from '@fantasy-maps/core';
+import { tileKey } from '../tile-cache.js';
+import {
+  type DrawnSymbolBox,
+  type GpuTileEntry,
+  smoothstep01,
+  type VisibleSymbolHit,
+} from './extract-symbol-boxes.js';
+import type { MapRenderer } from './map-renderer.js';
 
-/**
- * Hit-tests only the symbols that are actually drawn on screen in the current viewport & style
- * (using the exact non-culled glyph/icon quads uploaded in each visible tile, shader zoom scales,
- * and zoom visibility cutoffs). Returns `null` if no visible clickable label is under `(sx, sy)`.
- */
-export function mapRendererQueryVisibleSymbolAt(
+interface QuerySlot {
+  gpu: GpuTileEntry;
+  mat: Float32Array;
+  clipMinX: number;
+  clipMinY: number;
+  clipMaxX: number;
+  clipMaxY: number;
+  clipped: boolean;
+}
+
+interface SymbolZoomScales {
+  settlement: number;
+  realm: number;
+  micro: number;
+  feature: number;
+}
+
+interface SymbolClassification {
+  kind: VisibleSymbolHit['kind'];
+  priority: number;
+  scale: number;
+  padPx: number;
+}
+
+function getOrComputeMatrix(
   self: MapRenderer,
-  sx: number,
-  sy: number,
-  extraPadPx: number = 0,
-): VisibleSymbolHit | null {
-  const zoom = self.camera.zoom;
-  const widthPx = self.camera.widthPx;
-  const heightPx = self.camera.heightPx;
-  if (widthPx <= 0 || heightPx <= 0) return null;
-
-  const visibleSymbolLayers = self.style.layers.filter(
-    (layer) =>
-      layer.primitive === 'symbol' &&
-      layer.visible !== false &&
-      (layer.opacity ?? 1.0) > 0.01 &&
-      (layer.minZoom === undefined || zoom >= layer.minZoom) &&
-      (layer.maxZoom === undefined || zoom <= layer.maxZoom),
-  );
-  if (visibleSymbolLayers.length === 0) return null;
-
-  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  const fbWidth = self.canvas.width || Math.max(1, Math.round(widthPx * dpr));
-  const fbHeight = self.canvas.height || Math.max(1, Math.round(heightPx * dpr));
-  const visibleCoords = self.camera.visibleTiles(20);
-
-  const matrixByDataKey = new Map<string, Float32Array>();
-  const getTileMat = (c: TileCoord): Float32Array => {
-    const k = tileKey(c);
-    let m = matrixByDataKey.get(k);
-    if (!m) {
-      m = self.camera.computeTileMatrix(c, 4096);
-      matrixByDataKey.set(k, m);
-    }
-    return m;
-  };
-
-  interface QuerySlot {
-    gpu: GpuTileEntry;
-    mat: Float32Array;
-    clipMinX: number;
-    clipMinY: number;
-    clipMaxX: number;
-    clipMaxY: number;
-    clipped: boolean;
+  cache: Map<string, Float32Array>,
+  coord: TileCoord,
+): Float32Array {
+  const key = tileKey(coord);
+  let mat = cache.get(key);
+  if (!mat) {
+    mat = self.camera.computeTileMatrix(coord, 4096);
+    cache.set(key, mat);
   }
+  return mat;
+}
+
+function collectQuerySlots(
+  self: MapRenderer,
+  fbWidth: number,
+  fbHeight: number,
+  dpr: number,
+): QuerySlot[] {
   const slots: QuerySlot[] = [];
   const seenExact = new Set<string>();
-  for (const coord of visibleCoords) {
+  const matrixByDataKey = new Map<string, Float32Array>();
+
+  for (const coord of self.camera.visibleTiles(20)) {
     const coverage = self.tileCache.resolveCoverage(coord, 3);
     for (let ci = 0; ci < coverage.length; ci++) {
       const slot = coverage[ci]!;
-      const mat = getTileMat(slot.dataCoord);
+      const mat = getOrComputeMatrix(self, matrixByDataKey, slot.dataCoord);
       if (slot.isExact) {
         const rk = tileKey(slot.dataCoord);
-        if (!seenExact.has(rk)) {
-          seenExact.add(rk);
-          slots.push({
-            gpu: slot.entry,
-            mat,
-            clipMinX: -Infinity,
-            clipMinY: -Infinity,
-            clipMaxX: Infinity,
-            clipMaxY: Infinity,
-            clipped: false,
-          });
-        }
+        if (seenExact.has(rk)) continue;
+        seenExact.add(rk);
+        slots.push({
+          gpu: slot.entry,
+          mat,
+          clipMinX: -Infinity,
+          clipMinY: -Infinity,
+          clipMaxX: Infinity,
+          clipMaxY: Infinity,
+          clipped: false,
+        });
       } else {
-        const [scX, scY, scW, scH] = self.camera.computeTileScissorRect(slot.slotCoord, fbWidth, fbHeight);
+        const [scX, scY, scW, scH] = self.camera.computeTileScissorRect(
+          slot.slotCoord,
+          fbWidth,
+          fbHeight,
+        );
         if (scW <= 0 || scH <= 0) continue;
         slots.push({
           gpu: slot.entry,
@@ -91,14 +94,124 @@ export function mapRendererQueryVisibleSymbolAt(
       }
     }
   }
+  return slots;
+}
+
+/** Matches SYMBOL_VERTEX_GLSL zoom visibility cutoffs, scales, and SDF/icon hit padding. */
+function classifySymbolCategory(
+  cat: number,
+  zoom: number,
+  scales: SymbolZoomScales,
+): SymbolClassification | null {
+  // Trim outer transparent SDF atlas pad so text hit boxes hug visible letters + halo;
+  // analytical marker icons have no SDF text pad and get +3px comfort margin.
+  const textPad = -2.0;
+  const iconPad = 3.0;
+
+  if (cat >= 4.5 && cat < 5.5) return { kind: 'realm', priority: 2, scale: scales.realm, padPx: textPad };
+  if (cat >= 0.5 && cat < 4.5) {
+    return zoom >= 14.5 ? null : { kind: 'city', priority: 3, scale: scales.settlement, padPx: textPad };
+  }
+  if (cat >= 10.5 && cat < 14.5) {
+    if (zoom >= 11.0) return null;
+    // Capital star beats realm text; tiny non-capital dots yield to overlapping realm text
+    return { kind: 'city', priority: cat >= 13.5 ? 3 : 1, scale: scales.settlement, padPx: iconPad };
+  }
+  if (cat >= 19.5 && cat < 20.5) {
+    return zoom < 14.0 ? null : { kind: 'ward', priority: 4, scale: scales.micro, padPx: textPad };
+  }
+  if (cat >= 20.5 && cat < 29.5) {
+    return zoom < 15.0 ? null : { kind: 'landmark', priority: 5, scale: scales.micro, padPx: textPad };
+  }
+  if (cat >= 29.5 && cat < 31.5) return { kind: 'volcano', priority: 3, scale: scales.feature, padPx: textPad };
+  if (cat >= 31.5 && cat < 39.5) return { kind: 'volcano', priority: 3, scale: scales.feature, padPx: iconPad };
+  if (cat >= 39.5 && cat < 45.5) {
+    return zoom < 6.5 || zoom >= 14.0 ? null : { kind: 'rural-site', priority: 3, scale: scales.feature, padPx: textPad };
+  }
+  if (cat >= 49.5 && cat < 55.5) {
+    return zoom >= 14.0 ? null : { kind: 'rural-site', priority: 3, scale: scales.feature, padPx: iconPad };
+  }
+  if (cat >= 59.5 && cat < 63.5) {
+    return zoom < 4.0 ? null : { kind: 'natural-landmark', priority: 2, scale: scales.feature, padPx: textPad };
+  }
+  if (cat >= 69.5 && cat < 73.5) return { kind: 'natural-landmark', priority: 2, scale: scales.feature, padPx: iconPad };
+  return null;
+}
+
+function hitTestSymbolBox(
+  box: DrawnSymbolBox,
+  m: Float32Array,
+  widthPx: number,
+  heightPx: number,
+  sx: number,
+  sy: number,
+  extraPadPx: number,
+  cls: SymbolClassification,
+): { anchorScreenX: number; anchorScreenY: number; dist: number } | null {
+  const clipX = m[0]! * box.anchorX + m[4]! * box.anchorY + m[12]!;
+  const clipY = m[1]! * box.anchorX + m[5]! * box.anchorY + m[13]!;
+  const clipW = m[3]! * box.anchorX + m[7]! * box.anchorY + m[15]!;
+  if (Math.abs(clipW) < 1e-6) return null;
+
+  const anchorScreenX = ((clipX / clipW) * 0.5 + 0.5) * widthPx;
+  const anchorScreenY = (0.5 - (clipY / clipW) * 0.5) * heightPx;
+  const effectivePadPx = cls.padPx + extraPadPx;
+  const left = anchorScreenX + box.minOffX * cls.scale - effectivePadPx;
+  const right = anchorScreenX + box.maxOffX * cls.scale + effectivePadPx;
+  const top = anchorScreenY + box.minOffY * cls.scale - effectivePadPx;
+  const bottom = anchorScreenY + box.maxOffY * cls.scale + effectivePadPx;
+  if (sx < left || sx > right || sy < top || sy > bottom) return null;
+
+  const dist = Math.hypot(sx - (left + right) * 0.5, sy - (top + bottom) * 0.5);
+  return { anchorScreenX, anchorScreenY, dist };
+}
+
+function computeSymbolZoomScales(zoom: number): SymbolZoomScales {
+  // Exact zoom scales from SYMBOL_VERTEX_GLSL
+  const settlement = 1.0 + (1.48 - 1.0) * smoothstep01(4.0, 12.0, zoom);
+  return {
+    settlement,
+    realm: 1.0 + (1.38 - 1.0) * smoothstep01(3.5, 8.0, zoom),
+    micro: 1.0 + (1.38 - 1.0) * smoothstep01(13.5, 18.0, zoom),
+    feature: settlement,
+  };
+}
+
+function getVisibleSymbolLayers(self: MapRenderer, zoom: number) {
+  return self.style.layers.filter(
+    (layer) =>
+      layer.primitive === 'symbol' &&
+      layer.visible !== false &&
+      (layer.opacity ?? 1.0) > 0.01 &&
+      (layer.minZoom === undefined || zoom >= layer.minZoom) &&
+      (layer.maxZoom === undefined || zoom <= layer.maxZoom),
+  );
+}
+
+/**
+ * Hit-tests only the symbols that are actually drawn on screen in the current viewport & style
+ * (using the exact non-culled glyph/icon quads uploaded in each visible tile, shader zoom scales,
+ * and zoom visibility cutoffs). Returns `null` if no visible clickable label is under `(sx, sy)`.
+ */
+export function mapRendererQueryVisibleSymbolAt(
+  self: MapRenderer,
+  sx: number,
+  sy: number,
+  extraPadPx: number = 0,
+): VisibleSymbolHit | null {
+  const { zoom, widthPx, heightPx } = self.camera;
+  if (widthPx <= 0 || heightPx <= 0) return null;
+
+  const visibleSymbolLayers = getVisibleSymbolLayers(self, zoom);
+  if (visibleSymbolLayers.length === 0) return null;
+
+  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  const fbWidth = self.canvas.width || Math.max(1, Math.round(widthPx * dpr));
+  const fbHeight = self.canvas.height || Math.max(1, Math.round(heightPx * dpr));
+  const slots = collectQuerySlots(self, fbWidth, fbHeight, dpr);
   if (slots.length === 0) return null;
 
-  // Exact zoom scales from SYMBOL_VERTEX_GLSL
-  const settlementScale = 1.0 + (1.48 - 1.0) * smoothstep01(4.0, 12.0, zoom);
-  const realmScale = 1.0 + (1.38 - 1.0) * smoothstep01(3.5, 8.0, zoom);
-  const microScale = 1.0 + (1.38 - 1.0) * smoothstep01(13.5, 18.0, zoom);
-  const featureScale = settlementScale;
-
+  const scales = computeSymbolZoomScales(zoom);
   let best: VisibleSymbolHit | null = null;
   let bestPriority = -1;
   let bestDist = Infinity;
@@ -112,109 +225,27 @@ export function mapRendererQueryVisibleSymbolAt(
       ) {
         continue;
       }
-      const mesh = slot.gpu.symbols.get(layer.source);
-      const boxes = mesh?.symbolBoxes;
+      const boxes = slot.gpu.symbols.get(layer.source)?.symbolBoxes;
       if (!boxes || boxes.length === 0) continue;
-      const m = slot.mat;
 
       for (let bi = 0; bi < boxes.length; bi++) {
-        const b = boxes[bi]!;
-        const cat = b.category;
-        let kind: VisibleSymbolHit['kind'] | null = null;
-        let priority = 0;
-        let scale = 1.0;
-        let padPx = -2.0; // trim outer transparent SDF atlas pad so hit box hugs visible letters + halo
+        const box = boxes[bi]!;
+        const cls = classifySymbolCategory(box.category, zoom, scales);
+        if (!cls || cls.priority < bestPriority) continue;
 
-        if (cat >= 4.5 && cat < 5.5) {
-          kind = 'realm';
-          priority = 2;
-          scale = realmScale;
-        } else if (cat >= 0.5 && cat < 4.5) {
-          if (zoom >= 14.5) continue; // macroShown = 1 - step(14.5, u_zoom)
-          kind = 'city';
-          priority = 3;
-          scale = settlementScale;
-        } else if (cat >= 10.5 && cat < 14.5) {
-          if (zoom >= 11.0) continue; // iconShown = 1 - step(11.0, u_zoom)
-          kind = 'city';
-          // Capital star beats realm text; tiny non-capital dots yield to overlapping realm text
-          priority = cat >= 13.5 ? 3 : 1;
-          scale = settlementScale;
-          padPx = 3.0; // analytical marker icon has no SDF text atlas pad
-        } else if (cat >= 19.5 && cat < 20.5) {
-          if (zoom < 14.0) continue; // wardShown = step(14.0, u_zoom)
-          kind = 'ward';
-          priority = 4;
-          scale = microScale;
-        } else if (cat >= 20.5 && cat < 29.5) {
-          if (zoom < 15.0) continue; // landmarkShown = step(15.0, u_zoom)
-          kind = 'landmark';
-          priority = 5;
-          scale = microScale;
-        } else if (cat >= 29.5 && cat < 31.5) {
-          kind = 'volcano';
-          priority = 3;
-          scale = featureScale;
-        } else if (cat >= 31.5 && cat < 39.5) {
-          kind = 'volcano';
-          priority = 3;
-          scale = featureScale;
-          padPx = 3.0; // analytical volcano marker icon has no SDF text pad
-        } else if (cat >= 39.5 && cat < 45.5) {
-          if (zoom < 6.5 || zoom >= 14.0) continue; // ruralTextShown = step(6.5, u_zoom) * (1 - step(14.0, u_zoom))
-          kind = 'rural-site';
-          priority = 3;
-          scale = featureScale;
-        } else if (cat >= 49.5 && cat < 55.5) {
-          if (zoom >= 14.0) continue; // ruralIconShown = 1 - step(14.0, u_zoom)
-          kind = 'rural-site';
-          priority = 3;
-          scale = featureScale;
-          padPx = 3.0; // analytical rural/mine marker icon has no SDF text pad
-        } else if (cat >= 59.5 && cat < 63.5) {
-          if (zoom < 4.0) continue; // matches naturalTextShown
-          kind = 'natural-landmark';
-          priority = 2;
-          scale = featureScale;
-        } else if (cat >= 69.5 && cat < 73.5) {
-          kind = 'natural-landmark';
-          priority = 2;
-          scale = featureScale;
-          padPx = 3.0; // analytical natural landmark marker icon has no SDF text pad
-        } else {
-          continue;
-        }
-
-        if (priority < bestPriority) continue;
-
-        const clipX = m[0]! * b.anchorX + m[4]! * b.anchorY + m[12]!;
-        const clipY = m[1]! * b.anchorX + m[5]! * b.anchorY + m[13]!;
-        const clipW = m[3]! * b.anchorX + m[7]! * b.anchorY + m[15]!;
-        if (Math.abs(clipW) < 1e-6) continue;
-        const anchorScreenX = ((clipX / clipW) * 0.5 + 0.5) * widthPx;
-        const anchorScreenY = (0.5 - (clipY / clipW) * 0.5) * heightPx;
-
-        const effectivePadPx = padPx + extraPadPx;
-        const left = anchorScreenX + b.minOffX * scale - effectivePadPx;
-        const right = anchorScreenX + b.maxOffX * scale + effectivePadPx;
-        const top = anchorScreenY + b.minOffY * scale - effectivePadPx;
-        const bottom = anchorScreenY + b.maxOffY * scale + effectivePadPx;
-        if (sx < left || sx > right || sy < top || sy > bottom) continue;
-
-        const centerX = (left + right) * 0.5;
-        const centerY = (top + bottom) * 0.5;
-        const dist = Math.hypot(sx - centerX, sy - centerY);
-        if (priority > bestPriority || dist < bestDist) {
-          const [lon, lat] = self.camera.screenToLonLat(anchorScreenX, anchorScreenY);
-          bestPriority = priority;
-          bestDist = dist;
+        const hit = hitTestSymbolBox(box, slot.mat, widthPx, heightPx, sx, sy, extraPadPx, cls);
+        if (!hit) continue;
+        if (cls.priority > bestPriority || hit.dist < bestDist) {
+          const [lon, lat] = self.camera.screenToLonLat(hit.anchorScreenX, hit.anchorScreenY);
+          bestPriority = cls.priority;
+          bestDist = hit.dist;
           best = {
             lon,
             lat,
-            anchorScreenX,
-            anchorScreenY,
-            category: cat,
-            kind,
+            anchorScreenX: hit.anchorScreenX,
+            anchorScreenY: hit.anchorScreenY,
+            category: box.category,
+            kind: cls.kind,
             source: layer.source,
           };
         }

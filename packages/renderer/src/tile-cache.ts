@@ -165,6 +165,67 @@ export class TileGpuCache<T> {
     return this.findNearestAncestor(coord);
   }
 
+  private hasAnyInZoomRange(minZ: number, maxZ: number): boolean {
+    for (let z = minZ; z <= maxZ; z++) {
+      if (this.hasAnyAtZoom(z)) return true;
+    }
+    return false;
+  }
+
+  private collectDescendantCoverage(
+    sub: TileCoord,
+    maxZ: number,
+    ancestor: { coord: TileCoord; entry: T } | null,
+    target: TileCacheCoverageSlot<T>[],
+  ): boolean {
+    const hit = this.get(sub);
+    if (hit !== undefined) {
+      target.push({ slotCoord: sub, dataCoord: sub, entry: hit, isExact: false });
+      return true;
+    }
+    if (sub.z >= maxZ || !this.hasAnyInZoomRange(sub.z + 1, maxZ)) return false;
+
+    const cz = sub.z + 1;
+    const cx = sub.x * 2;
+    const cy = sub.y * 2;
+    const children: [TileCoord, TileCoord, TileCoord, TileCoord] = [
+      { z: cz, x: cx, y: cy },
+      { z: cz, x: cx + 1, y: cy },
+      { z: cz, x: cx, y: cy + 1 },
+      { z: cz, x: cx + 1, y: cy + 1 },
+    ];
+
+    const subSlots: TileCacheCoverageSlot<T>[] = [];
+    const uncovered: TileCoord[] = [];
+    let foundAny = false;
+    for (let i = 0; i < 4; i++) {
+      const child = children[i]!;
+      const before = subSlots.length;
+      if (this.collectDescendantCoverage(child, maxZ, ancestor, subSlots)) {
+        foundAny = true;
+      } else {
+        subSlots.length = before;
+        uncovered.push(child);
+      }
+    }
+    if (!foundAny) return false;
+
+    for (let i = 0; i < subSlots.length; i++) {
+      target.push(subSlots[i]!);
+    }
+    if (ancestor) {
+      for (let i = 0; i < uncovered.length; i++) {
+        target.push({
+          slotCoord: uncovered[i]!,
+          dataCoord: ancestor.coord,
+          entry: ancestor.entry,
+          isExact: false,
+        });
+      }
+    }
+    return true;
+  }
+
   /**
    * Resolves non-overlapping render coverage for `coord`:
    * 1. Exact tile if cached (fresh or stale placeholder).
@@ -179,78 +240,10 @@ export class TileGpuCache<T> {
     }
 
     const ancestor = this.findNearestAncestor(coord);
-
-    // Quick O(1) check whether any deeper zoom level even exists in cache
-    let hasDeeper = false;
-    for (let dz = 1; dz <= maxDescendantDepth; dz++) {
-      if (this.hasAnyAtZoom(coord.z + dz)) {
-        hasDeeper = true;
-        break;
-      }
-    }
-
-    if (hasDeeper) {
+    const maxZ = coord.z + maxDescendantDepth;
+    if (this.hasAnyInZoomRange(coord.z + 1, maxZ)) {
       const out: TileCacheCoverageSlot<T>[] = [];
-      const collect = (sub: TileCoord, depth: number, target: TileCacheCoverageSlot<T>[]): boolean => {
-        const hit = this.get(sub);
-        if (hit !== undefined) {
-          target.push({ slotCoord: sub, dataCoord: sub, entry: hit, isExact: false });
-          return true;
-        }
-        if (depth >= maxDescendantDepth) return false;
-
-        // Check if any deeper zoom exists at all below sub.z
-        let deeperExists = false;
-        for (let z = sub.z + 1; z <= coord.z + maxDescendantDepth; z++) {
-          if (this.hasAnyAtZoom(z)) {
-            deeperExists = true;
-            break;
-          }
-        }
-        if (!deeperExists) return false;
-
-        const cz = sub.z + 1;
-        const cx = sub.x * 2;
-        const cy = sub.y * 2;
-        const children: [TileCoord, TileCoord, TileCoord, TileCoord] = [
-          { z: cz, x: cx, y: cy },
-          { z: cz, x: cx + 1, y: cy },
-          { z: cz, x: cx, y: cy + 1 },
-          { z: cz, x: cx + 1, y: cy + 1 },
-        ];
-
-        const subSlots: TileCacheCoverageSlot<T>[] = [];
-        const uncovered: TileCoord[] = [];
-        let foundAny = false;
-        for (let i = 0; i < 4; i++) {
-          const child = children[i]!;
-          const before = subSlots.length;
-          if (collect(child, depth + 1, subSlots)) {
-            foundAny = true;
-          } else {
-            subSlots.length = before;
-            uncovered.push(child);
-          }
-        }
-        if (!foundAny) return false;
-
-        for (let i = 0; i < subSlots.length; i++) {
-          target.push(subSlots[i]!);
-        }
-        if (ancestor) {
-          for (let i = 0; i < uncovered.length; i++) {
-            target.push({
-              slotCoord: uncovered[i]!,
-              dataCoord: ancestor.coord,
-              entry: ancestor.entry,
-              isExact: false,
-            });
-          }
-        }
-        return true;
-      };
-
-      if (collect(coord, 0, out)) {
+      if (this.collectDescendantCoverage(coord, maxZ, ancestor, out)) {
         return out;
       }
     }

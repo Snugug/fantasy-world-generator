@@ -1,11 +1,22 @@
 // `mapRendererInitSharedGpuResources`, `mapRendererGetOrCompileProgram`, `mapRendererCompileActiveStyle`, `mapRendererGetUniformLocationCached`, `mapRendererPatchTileLayers`, `mapRendererUploadGlyphAtlas`.
-import { getDefaultShadersForPrimitive, POSTPROCESS_PASSTHROUGH_FRAGMENT_GLSL, POSTPROCESS_VERTEX_GLSL } from '../default-shaders.js';
+import type { TileCoord } from '@fantasy-maps/core';
+import {
+  getDefaultShadersForPrimitive,
+  POSTPROCESS_PASSTHROUGH_FRAGMENT_GLSL,
+  POSTPROCESS_VERTEX_GLSL,
+} from '../default-shaders.js';
 import { compileGuardedProgram } from '../shader-compiler.js';
 import type { PostProcessPassSpec, ShaderDiagnostic, StyleLayerSpec } from '../style-spec.js';
 import { tileKey } from '../tile-cache.js';
-import { extractSymbolBoxes, type GlyphAtlasUpload, type GpuMeshEntry, type RawIndexedBuffers } from './extract-symbol-boxes.js';
+import type { GlyphAtlasUpload, RawIndexedBuffers } from './extract-symbol-boxes.js';
+import {
+  LINE_SYMBOL_STRIDE_BYTES,
+  LINE_SYMBOL_VERTEX_LAYOUT,
+  POLYGON_STRIDE_BYTES,
+  POLYGON_VERTEX_LAYOUT,
+  upsertGpuMeshMap,
+} from './gpu-mesh-upload.js';
 import type { MapRenderer } from './map-renderer.js';
-import type { TileCoord } from '@fantasy-maps/core';
 
 /** `MapRenderer.initSharedGpuResources`. */
 export function mapRendererInitSharedGpuResources(self: MapRenderer): void {
@@ -25,7 +36,14 @@ export function mapRendererInitSharedGpuResources(self: MapRenderer): void {
 }
 
 /** `MapRenderer.getOrCompileProgram`. */
-export function mapRendererGetOrCompileProgram(self: MapRenderer, passId: string, vertexSrc: string, fragmentSrc: string, fallbackVertexSrc: string, fallbackFragmentSrc: string): { program: WebGLProgram; diagnostic: ShaderDiagnostic | null } {
+export function mapRendererGetOrCompileProgram(
+  self: MapRenderer,
+  passId: string,
+  vertexSrc: string,
+  fragmentSrc: string,
+  fallbackVertexSrc: string,
+  fallbackFragmentSrc: string,
+): { program: WebGLProgram; diagnostic: ShaderDiagnostic | null } {
   const cacheKey = `${vertexSrc}\0${fragmentSrc}\0${fallbackVertexSrc}\0${fallbackFragmentSrc}`;
   const cached = self.programCache.get(cacheKey);
   if (cached) {
@@ -63,7 +81,10 @@ export function mapRendererEnsureLayerProgram(self: MapRenderer, layer: StyleLay
 }
 
 /** Lazily compiles a single deferred post-process pass program on first use. */
-export function mapRendererEnsurePostProgram(self: MapRenderer, pass: PostProcessPassSpec): WebGLProgram {
+export function mapRendererEnsurePostProgram(
+  self: MapRenderer,
+  pass: PostProcessPassSpec,
+): WebGLProgram {
   const existing = self.postPrograms.get(pass.id);
   if (existing) return existing;
   const res = self.getOrCompileProgram(
@@ -119,7 +140,11 @@ export function mapRendererCompileActiveStyle(self: MapRenderer): ShaderDiagnost
 }
 
 /** `MapRenderer.getUniformLocationCached`. */
-export function mapRendererGetUniformLocationCached(self: MapRenderer, prog: WebGLProgram, name: string): WebGLUniformLocation | null {
+export function mapRendererGetUniformLocationCached(
+  self: MapRenderer,
+  prog: WebGLProgram,
+  name: string,
+): WebGLUniformLocation | null {
   let map = self.uniformLocCache.get(prog);
   if (!map) {
     map = new Map();
@@ -131,113 +156,51 @@ export function mapRendererGetUniformLocationCached(self: MapRenderer, prog: Web
   return loc;
 }
 
+function retainPatchedLayerBuffers(
+  self: MapRenderer,
+  coord: TileCoord,
+  patch: {
+    polygons?: Record<string, RawIndexedBuffers>;
+    lines?: Record<string, RawIndexedBuffers>;
+    symbols?: Record<string, RawIndexedBuffers>;
+  },
+): void {
+  const retained = self.rawTileRetention.get(tileKey(coord));
+  if (!retained) return;
+  if (patch.polygons) Object.assign(retained.tile.polygons, patch.polygons);
+  if (patch.lines) Object.assign(retained.tile.lines, patch.lines);
+  if (patch.symbols) Object.assign(retained.tile.symbols, patch.symbols);
+}
+
 /**
  * Patches lazy polygon, line, and/or symbol GPU buffers onto an already-cached tile without
  * discarding or re-uploading any other layer geometry. Returns `true` if the tile was cached.
  */
-export function mapRendererPatchTileLayers(self: MapRenderer, coord: TileCoord, patch: {
-      polygons?: Record<string, RawIndexedBuffers>;
-      lines?: Record<string, RawIndexedBuffers>;
-      symbols?: Record<string, RawIndexedBuffers>;
-    }): boolean {
+export function mapRendererPatchTileLayers(
+  self: MapRenderer,
+  coord: TileCoord,
+  patch: {
+    polygons?: Record<string, RawIndexedBuffers>;
+    lines?: Record<string, RawIndexedBuffers>;
+    symbols?: Record<string, RawIndexedBuffers>;
+  },
+): boolean {
   const entry = self.tileCache.peek(coord);
   if (!entry) return false;
-  const key = tileKey(coord);
-  const retained = self.rawTileRetention.get(key);
-  if (retained) {
-    if (patch.polygons) {
-      for (const [src, raw] of Object.entries(patch.polygons)) {
-        retained.tile.polygons[src] = raw;
-      }
-    }
-    if (patch.lines) {
-      for (const [src, raw] of Object.entries(patch.lines)) {
-        retained.tile.lines[src] = raw;
-      }
-    }
-    if (patch.symbols) {
-      for (const [src, raw] of Object.entries(patch.symbols)) {
-        retained.tile.symbols[src] = raw;
-      }
-    }
-  }
+  retainPatchedLayerBuffers(self, coord, patch);
   if (self.contextLost) return true;
 
   const { gl } = self;
-  const upsertMap = (
-    target: Map<string, GpuMeshEntry>,
-    dict: Record<string, RawIndexedBuffers> | undefined,
-    layout: ReadonlyArray<{ size: number; offsetBytes: number }>,
-    strideBytes: number,
-    isSymbol = false,
-  ) => {
-    if (!dict) return;
-    for (const [source, raw] of Object.entries(dict)) {
-      const prev = target.get(source);
-      if (prev) {
-        gl.deleteVertexArray(prev.vao);
-        gl.deleteBuffer(prev.vbo);
-        gl.deleteBuffer(prev.ibo);
-        target.delete(source);
-      }
-      if (raw.indices.length === 0) continue;
-
-      const vao = gl.createVertexArray()!;
-      const vbo = gl.createBuffer()!;
-      const ibo = gl.createBuffer()!;
-      gl.bindVertexArray(vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-      gl.bufferData(gl.ARRAY_BUFFER, raw.vertices, gl.STATIC_DRAW);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, raw.indices, gl.STATIC_DRAW);
-      layout.forEach((attr, loc) => {
-        gl.enableVertexAttribArray(loc);
-        gl.vertexAttribPointer(loc, attr.size, gl.FLOAT, false, strideBytes, attr.offsetBytes);
-      });
-      gl.bindVertexArray(null);
-      target.set(source, {
-        vao,
-        vbo,
-        ibo,
-        indexCount: raw.indices.length,
-        ...(isSymbol ? { symbolBoxes: extractSymbolBoxes(raw.vertices) } : {}),
-      });
-    }
-  };
-
-  upsertMap(
-    entry.polygons,
-    patch.polygons,
-    [
-      { size: 2, offsetBytes: 0 },
-      { size: 4, offsetBytes: 8 },
-    ],
-    24,
-  );
-  upsertMap(
-    entry.lines,
-    patch.lines,
-    [
-      { size: 2, offsetBytes: 0 },
-      { size: 2, offsetBytes: 8 },
-      { size: 2, offsetBytes: 16 },
-      { size: 4, offsetBytes: 24 },
-    ],
-    40,
-  );
-  upsertMap(
+  upsertGpuMeshMap(gl, entry.polygons, patch.polygons, POLYGON_VERTEX_LAYOUT, POLYGON_STRIDE_BYTES);
+  upsertGpuMeshMap(gl, entry.lines, patch.lines, LINE_SYMBOL_VERTEX_LAYOUT, LINE_SYMBOL_STRIDE_BYTES);
+  upsertGpuMeshMap(
+    gl,
     entry.symbols,
     patch.symbols,
-    [
-      { size: 2, offsetBytes: 0 },
-      { size: 2, offsetBytes: 8 },
-      { size: 2, offsetBytes: 16 },
-      { size: 4, offsetBytes: 24 },
-    ],
-    40,
+    LINE_SYMBOL_VERTEX_LAYOUT,
+    LINE_SYMBOL_STRIDE_BYTES,
     true,
   );
-
   return true;
 }
 
