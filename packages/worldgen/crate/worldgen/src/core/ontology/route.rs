@@ -1,7 +1,7 @@
 //! Port of packages/core/src/ontology/route.ts.
 
 use super::compute_settlement_tech_level::{AdministrativeTier, Institution};
-use super::institution_style_labels_2::SettlementTerrainFeature;
+use super::resolve_institution_label::SettlementTerrainFeature;
 use super::resolve_style_default_wall_topology::{SettlementArchitecture, WallTopology, Ward};
 use crate::core::city_geometry::RealizedSettlementGeometry;
 use fmg_js::jsb::{Float32Array, Uint32Array};

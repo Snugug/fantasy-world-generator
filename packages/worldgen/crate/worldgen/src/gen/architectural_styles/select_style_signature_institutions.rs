@@ -1,7 +1,6 @@
 //! Port of packages/generator/src/architectural-styles/select-style-signature-institutions.ts.
 
-use super::architectural_style_specs_13::architectural_style_specs;
-use super::architectural_style_specs_1::matches_site_condition;
+use super::site_conditions::{architectural_style_specs, matches_site_condition};
 use super::ward::{
     is_scale_at_least, scale_band_rank, ArchitecturalStyleSpec, SignatureInstitutionContext,
     SignatureInstitutionRule,

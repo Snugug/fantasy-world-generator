@@ -1,10 +1,10 @@
-//! Port of packages/generator/src/languages/step3.ts.
+//! Assigns secondary languages to minor cultures from neighbouring major living languages.
 
 use super::retain_with_ancestors::SeedLanguagesRetainWithAncestors;
 use crate::core::{LanguageStatus, WorldState};
 
-/// Part of `seedLanguages`: Set-up.
-pub fn seed_languages_step3(state: &mut WorldState, rw: SeedLanguagesRetainWithAncestors) {
+/// Assigns a secondary language to each unpinned minor culture from its strongest neighbouring major culture.
+pub fn assign_secondary_languages(state: &mut WorldState, rw: SeedLanguagesRetainWithAncestors) {
     let SeedLanguagesRetainWithAncestors { culture_adj, culture_by_id, lang_by_id, languages } = rw;
     for ci in 0..state.cultures.len() {
         let c = &state.cultures[ci];

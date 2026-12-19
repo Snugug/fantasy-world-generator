@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/architectural-styles/architectural-style-specs-10.ts.
-//!
-//! The table literals are generated from the evaluated TS objects (every `ward` bias written out,
-//! defaults included), in the TS order.
+//! Architectural style specifications for subterranean, burrow, sylvan canopy, and xianxia traditions.
 
 #![allow(clippy::approx_constant)]
 
@@ -11,7 +8,7 @@ use crate::core::{
     UrbanDensity, WallMaterial, WardLandUse, WealthStratum,
 };
 
-pub static ARCHITECTURAL_STYLE_SPECS_10: &[ArchitecturalStyleSpec] = &[
+pub static FOLK_FANTASY_SPECS: &[ArchitecturalStyleSpec] = &[
     ArchitecturalStyleSpec {
         style: ArchitecturalStyle::SubterraneanHold,
         category: StyleCategory::Fantasy,
@@ -128,6 +125,118 @@ pub static ARCHITECTURAL_STYLE_SPECS_10: &[ArchitecturalStyleSpec] = &[
             "Oliver, P. (2003) Dwellings: The Vernacular House World Wide (Turf & Earth-Sheltered Farmsteads)",
             "Roy, R. (2006) Earth-Sheltered Houses: How to Build an Affordable Underground Home",
             "Mythic/Literary: Tolkien, J.R.R. (1937) Shire Smial & Communal Village-Green Vernacular",
+        ],
+    },
+    ArchitecturalStyleSpec {
+        style: ArchitecturalStyle::SylvanCanopy,
+        category: StyleCategory::Fantasy,
+        display_name: "Sylvan Canopy",
+        street_pattern: StreetNetworkPattern::ArborealCanopyWeb,
+        tile_anchor: TileAnchorRule {
+            snap_axes_to_incoming_routes: false,
+            conform_to_shoreline_and_rivers: ShorelineConformance::KampungStilts,
+            contour_alignment: ContourAlignment::FollowContours,
+            footprint_scale_multiplier: 1.5,
+            has_subterranean_layer: false,
+        },
+        habitation_mode: HabitationMode::Canopy,
+        kinship_structure: KinshipStructure::Communal,
+        wall_material: WallMaterial::None,
+        inequality_modifier: -0.16,
+        habitat_preference: HabitatPreference {
+            preferred_biomes: &[Biome::TemperateRainforest, Biome::TemperateDeciduousForest, Biome::TropicalRainforest, Biome::BorealForest],
+            elevation_preference: ElevationPreference::Any,
+            coastal_affinity: 0.2,
+            river_affinity: 0.55,
+            forest_affinity: 1.0,
+        },
+        wards: &[
+            ward(WardLandUse::Residential, "Flet & Bough-Deck Tiers", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(0.6, 0.0, 0.0, 0.0, 0.5, 0.0)),
+            ward(WardLandUse::Parkland, "Heart-Glade Basin & Fern Floor", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(0.9, 1.0, 0.0, 0.7, 0.0, 0.0)),
+            ward(WardLandUse::Sacred, "Heart-Tree Canopy Crown", SettlementScaleBand::Town, UrbanDensity::Sparse, WealthStratum::Elite, biases(0.95, 0.9, 0.0, 0.0, 0.8, 0.0)),
+            ward(WardLandUse::Artisanal, "Bowyer & Star-Silk Loom Boughs", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Affluent, biases(0.2, 0.0, 0.0, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Commercial, "Living-Root Span Exchange", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Affluent, biases(0.3, 0.0, 0.0, 0.6, 0.0, 0.7)),
+            ward(WardLandUse::Academic, "Lore-Singer Crown Observatory", SettlementScaleBand::City, UrbanDensity::Sparse, WealthStratum::Elite, biases(0.7, 0.0, 0.0, 0.0, 0.9, 0.0)),
+        ],
+        signature_institutions: &[
+            inst(InstitutionKind::Shrine, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Market, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Plaza, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::TownHall, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Guardhouse, SettlementScaleBand::Town, InstitutionScale::Minor, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Garden, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Theater, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Library, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Guildhall, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Clustered, None),
+            inst(InstitutionKind::Barracks, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Palace, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Parliament, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::University, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Clustered, None),
+            inst(InstitutionKind::Racecourse, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+        ],
+        citations: &[
+            "Lowman, M.D. & Rinker, H.B. (2004) Forest Canopies (Arboreal Walkways & Crown Ecology)",
+            "Coomaraswamy, A.K. (1928) Yakṣas: Sacred Banyan & Tree-Spirit Groves",
+            "Folkloric: Japanese Kodama Sacred Woods & Lothlórien Talans/Flets",
+        ],
+    },
+    ArchitecturalStyleSpec {
+        style: ArchitecturalStyle::XianxiaCelestial,
+        category: StyleCategory::Fantasy,
+        display_name: "Xianxia Celestial Sect",
+        street_pattern: StreetNetworkPattern::CragBridgeNetwork,
+        tile_anchor: TileAnchorRule {
+            snap_axes_to_incoming_routes: true,
+            conform_to_shoreline_and_rivers: ShorelineConformance::SetbackTerraces,
+            contour_alignment: ContourAlignment::SummitClusters,
+            footprint_scale_multiplier: 1.2,
+            has_subterranean_layer: false,
+        },
+        habitation_mode: HabitationMode::Surface,
+        kinship_structure: KinshipStructure::ExtendedClan,
+        wall_material: WallMaterial::AshlarMasonry,
+        inequality_modifier: 0.12,
+        habitat_preference: HabitatPreference {
+            preferred_biomes: &[Biome::Alpine, Biome::TemperateRainforest, Biome::BorealForest, Biome::TemperateDeciduousForest],
+            elevation_preference: ElevationPreference::Highland,
+            coastal_affinity: 0.2,
+            river_affinity: 0.5,
+            forest_affinity: 0.6,
+        },
+        wards: &[
+            ward(WardLandUse::Residential, "Foothill Outer-Disciple Terrace", SettlementScaleBand::Village, UrbanDensity::Moderate, WealthStratum::Modest, biases(-0.3, 0.0, 0.0, 0.0, 0.3, 0.8)),
+            ward(WardLandUse::Agrarian, "Spirit-Herb & Tea Cliff Plots", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(-0.7, 0.0, 0.0, 0.6, 0.5, 0.0)),
+            ward(WardLandUse::Sacred, "Bagua Peak & Jade Guan Core", SettlementScaleBand::Town, UrbanDensity::Sparse, WealthStratum::Elite, biases(0.95, 1.0, 0.0, 0.0, 0.95, 0.0)),
+            ward(WardLandUse::Academic, "Alchemy Pill & Sutra Peak", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Affluent, biases(0.7, 0.0, 0.0, 0.0, 0.85, 0.0)),
+            ward(WardLandUse::Commercial, "Mountain-Pass Spirit Market", SettlementScaleBand::Town, UrbanDensity::Dense, WealthStratum::Affluent, biases(0.1, 0.0, 0.7, 0.0, 0.0, 0.95)),
+            ward(WardLandUse::Military, "Cliff-Gate Sword-Trials Ridge", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Elite, biases(0.4, 0.0, 0.85, 0.0, 0.9, 0.0)),
+            ward(WardLandUse::Parkland, "Hot-Spring Cloud-Pine Terrace", SettlementScaleBand::City, UrbanDensity::Sparse, WealthStratum::Elite, biases(0.5, 0.0, 0.0, 0.8, 0.7, 0.0)),
+        ],
+        signature_institutions: &[
+            inst(InstitutionKind::Shrine, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Market, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Inn, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Portal, None),
+            inst(InstitutionKind::Plaza, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Monastery, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Bathhouse, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Guardhouse, SettlementScaleBand::Town, InstitutionScale::Minor, InstitutionDistribution::Portal, None),
+            inst(InstitutionKind::Citadel, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Arena, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Observatory, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Library, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Caravanserai, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CaravanCrossroads)),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Palace, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::University, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Racecourse, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+        ],
+        citations: &[
+            "Li Jie (1103) Yingzao Fashi (Song State Building Standards for Bracketed Timber Pavilions)",
+            "Verellen, F. (1995) The Beyond Within: Grotto-Heavens (Dongtian) in Taoist Ritual and Cosmology",
+            "Miller, T. (2015) Sacred Mountains and Suspended Cliff-Monastery Architecture in East Asia",
         ],
     },
 ];

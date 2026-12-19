@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/architectural-styles/architectural-style-specs-9.ts.
-//!
-//! The table literals are generated from the evaluated TS objects (every `ward` bias written out,
-//! defaults included), in the TS order.
+//! Architectural style specifications for Andean and Polynesian traditions.
 
 #![allow(clippy::approx_constant)]
 
@@ -11,7 +8,7 @@ use crate::core::{
     UrbanDensity, WallMaterial, WardLandUse, WealthStratum,
 };
 
-pub static ARCHITECTURAL_STYLE_SPECS_9: &[ArchitecturalStyleSpec] = &[
+pub static ANDEAN_AND_PACIFIC_SPECS: &[ArchitecturalStyleSpec] = &[
     ArchitecturalStyleSpec {
         style: ArchitecturalStyle::Andean,
         category: StyleCategory::Historical,

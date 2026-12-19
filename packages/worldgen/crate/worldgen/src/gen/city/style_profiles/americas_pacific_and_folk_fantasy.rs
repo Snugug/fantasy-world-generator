@@ -1,10 +1,10 @@
-//! Port of packages/generator/src/city/style-profiles/city-style-profiles-2.ts.
+//! City morphology profiles for East/Southern African, Americas, Pacific, and folk-fantasy architectural styles.
 
 use super::building_archetype::*;
 use crate::core::{ArchitecturalStyle, CityBuildingKind};
 
-/// `CITY_STYLE_PROFILES_2`, in its key order.
-pub const CITY_STYLE_PROFILES_2: &[(ArchitecturalStyle, CityStyleProfile)] = &[
+/// City morphology profiles for East/Southern African, Americas, Pacific, and folk-fantasy architectural styles.
+pub const AMERICAS_PACIFIC_AND_FOLK_FANTASY_PROFILES: &[(ArchitecturalStyle, CityStyleProfile)] = &[
     (
         ArchitecturalStyle::EastSouthernAfrican,
         CityStyleProfile {

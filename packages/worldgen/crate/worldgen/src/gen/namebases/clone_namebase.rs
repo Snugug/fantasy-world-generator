@@ -3,12 +3,12 @@
 //! The built-in namebase tables are static `NamebaseDef`s (generated from the TS modules by
 //! `scripts/gen-namebase-data.ts`); `DEFAULT_NAMEBASES` materialises them once as `Namebase`s.
 
-use super::default_namebases_1::DEFAULT_NAMEBASES_1;
-use super::default_namebases_2::DEFAULT_NAMEBASES_2;
-use super::default_namebases_3::DEFAULT_NAMEBASES_3;
-use super::default_namebases_4::DEFAULT_NAMEBASES_4;
-use super::default_namebases_5::DEFAULT_NAMEBASES_5;
-use super::default_namebases_6::DEFAULT_NAMEBASES_6;
+use super::near_east_and_sanskrit::NEAR_EAST_AND_SANSKRIT_NAMEBASES;
+use super::european::EUROPEAN_NAMEBASES;
+use super::asian_african_and_woodland::ASIAN_AFRICAN_AND_WOODLAND_NAMEBASES;
+use super::americas_pacific_and_sylvan::AMERICAS_PACIFIC_AND_SYLVAN_NAMEBASES;
+use super::folk_fantasy::FOLK_FANTASY_NAMEBASES;
+use super::planar_and_mythic::PLANAR_AND_MYTHIC_NAMEBASES;
 use crate::core::{ArchitecturalStyle, Namebase, PolityRegime, StateSuffixRule};
 use fmg_js::JsObject;
 use std::sync::OnceLock;
@@ -177,12 +177,12 @@ pub fn default_namebases() -> &'static [Namebase] {
     static CELL: OnceLock<Vec<Namebase>> = OnceLock::new();
     CELL.get_or_init(|| {
         [
-            DEFAULT_NAMEBASES_1,
-            DEFAULT_NAMEBASES_2,
-            DEFAULT_NAMEBASES_3,
-            DEFAULT_NAMEBASES_4,
-            DEFAULT_NAMEBASES_5,
-            DEFAULT_NAMEBASES_6,
+            NEAR_EAST_AND_SANSKRIT_NAMEBASES,
+            EUROPEAN_NAMEBASES,
+            ASIAN_AFRICAN_AND_WOODLAND_NAMEBASES,
+            AMERICAS_PACIFIC_AND_SYLVAN_NAMEBASES,
+            FOLK_FANTASY_NAMEBASES,
+            PLANAR_AND_MYTHIC_NAMEBASES,
             DEFAULT_NAMEBASES_7,
         ]
         .iter()

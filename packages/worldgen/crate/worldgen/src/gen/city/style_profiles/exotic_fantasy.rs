@@ -1,12 +1,12 @@
-//! Port of packages/generator/src/city/style-profiles/city-style-profiles-3.ts.
+//! City morphology profiles for amphibious, cyclopean, hive, flora, and clockwork styles, plus profile lookup.
 
 use super::building_archetype::*;
-use super::city_style_profiles_1::CITY_STYLE_PROFILES_1;
-use super::city_style_profiles_2::CITY_STYLE_PROFILES_2;
+use super::eurasian_and_west_african::EURASIAN_AND_WEST_AFRICAN_PROFILES;
+use super::americas_pacific_and_folk_fantasy::AMERICAS_PACIFIC_AND_FOLK_FANTASY_PROFILES;
 use crate::core::{ArchitecturalStyle, CityBuildingKind};
 
-/// `CITY_STYLE_PROFILES_3`, in its key order.
-pub const CITY_STYLE_PROFILES_3: &[(ArchitecturalStyle, CityStyleProfile)] = &[
+/// City morphology profiles for amphibious, cyclopean, hive, flora, and clockwork styles, plus profile lookup.
+pub const EXOTIC_FANTASY_PROFILES: &[(ArchitecturalStyle, CityStyleProfile)] = &[
     (
         ArchitecturalStyle::NagaAmphibious,
         CityStyleProfile {
@@ -124,9 +124,9 @@ pub const CITY_STYLE_PROFILES_3: &[(ArchitecturalStyle, CityStyleProfile)] = &[
     ),
 ];
 
-/// `CITY_STYLE_PROFILES` (`{ ...1, ...2, ...3 }`): the profile of every style.
+/// Returns the city morphology profile for `style`.
 pub fn city_style_profiles(style: ArchitecturalStyle) -> &'static CityStyleProfile {
-    for table in [CITY_STYLE_PROFILES_3, CITY_STYLE_PROFILES_2, CITY_STYLE_PROFILES_1] {
+    for table in [EXOTIC_FANTASY_PROFILES, AMERICAS_PACIFIC_AND_FOLK_FANTASY_PROFILES, EURASIAN_AND_WEST_AFRICAN_PROFILES] {
         for (s, p) in table {
             if *s == style {
                 return p;

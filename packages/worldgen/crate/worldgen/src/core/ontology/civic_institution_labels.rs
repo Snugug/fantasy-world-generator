@@ -1,10 +1,10 @@
-//! Port of packages/core/src/ontology/institution-style-labels-1.ts.
+//! Style-specific labels for civic, administrative, commercial, and monumental institutions.
 
 use super::compute_settlement_tech_level::InstitutionKind;
 use super::historical_architectural_styles::ArchitecturalStyle;
 
-/// `INSTITUTION_STYLE_LABELS_1`, in its key order.
-pub const INSTITUTION_STYLE_LABELS_1: &[(InstitutionKind, &[(ArchitecturalStyle, &str)])] = &[
+/// Style-specific names for civic, administrative, commercial, and monumental institutions.
+pub const CIVIC_INSTITUTION_LABELS: &[(InstitutionKind, &[(ArchitecturalStyle, &str)])] = &[
     (
         InstitutionKind::Racecourse,
         &[

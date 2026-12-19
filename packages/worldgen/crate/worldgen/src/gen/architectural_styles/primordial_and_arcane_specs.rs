@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/architectural-styles/architectural-style-specs-13.ts.
-//!
-//! The table literals are generated from the evaluated TS objects (every `ward` bias written out,
-//! defaults included), in the TS order.
+//! Architectural style specifications for amphibious, cyclopean, hive, living flora, and clockwork traditions.
 
 #![allow(clippy::approx_constant)]
 
@@ -11,7 +8,118 @@ use crate::core::{
     UrbanDensity, WallMaterial, WardLandUse, WealthStratum,
 };
 
-pub static ARCHITECTURAL_STYLE_SPECS_13: &[ArchitecturalStyleSpec] = &[
+pub static PRIMORDIAL_AND_ARCANE_SPECS: &[ArchitecturalStyleSpec] = &[
+    ArchitecturalStyleSpec {
+        style: ArchitecturalStyle::NagaAmphibious,
+        category: StyleCategory::Fantasy,
+        display_name: "Nāga Amphibious",
+        street_pattern: StreetNetworkPattern::AmphibiousCanalRings,
+        tile_anchor: TileAnchorRule {
+            snap_axes_to_incoming_routes: false,
+            conform_to_shoreline_and_rivers: ShorelineConformance::StraddleWater,
+            contour_alignment: ContourAlignment::FollowContours,
+            footprint_scale_multiplier: 1.3,
+            has_subterranean_layer: false,
+        },
+        habitation_mode: HabitationMode::Amphibious,
+        kinship_structure: KinshipStructure::ExtendedClan,
+        wall_material: WallMaterial::None,
+        inequality_modifier: 0.03,
+        habitat_preference: HabitatPreference {
+            preferred_biomes: &[Biome::Wetland, Biome::TropicalRainforest, Biome::TropicalSeasonalForest, Biome::TemperateRainforest],
+            elevation_preference: ElevationPreference::Lowland,
+            coastal_affinity: 0.95,
+            river_affinity: 0.95,
+            forest_affinity: 0.4,
+        },
+        wards: &[
+            ward(WardLandUse::Residential, "Tidal Pile-Dwellings & Kelp Courts", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(0.6, 0.0, 0.0, 0.95, 0.0, 0.0)),
+            ward(WardLandUse::Agrarian, "Submerged Kelp & Lotus Beds", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(-0.7, 0.0, 0.0, 1.0, 0.0, 0.0)),
+            ward(WardLandUse::Commercial, "Reef Pearl & Amber Channel", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Affluent, biases(0.5, 0.8, 0.0, 1.0, 0.0, 0.0)),
+            ward(WardLandUse::Sacred, "Flooded Lotus Court & Reef Shrine", SettlementScaleBand::Town, UrbanDensity::Sparse, WealthStratum::Elite, biases(0.95, 1.0, 0.0, 0.9, 0.0, 0.0)),
+            ward(WardLandUse::Maritime, "Submerged Tidal Pens & Lock Ring", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Modest, biases(0.2, 0.0, 0.0, 1.0, 0.0, 0.0)),
+            ward(WardLandUse::Civic, "Submerged Pearl-Reef Acropolis", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Elite, biases(0.9, 0.85, 0.0, 0.95, 0.0, 0.0)),
+        ],
+        signature_institutions: &[
+            inst(InstitutionKind::Shrine, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Harbor, SettlementScaleBand::Village, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::Market, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Plaza, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Waterworks, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Bathhouse, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Guardhouse, SettlementScaleBand::Town, InstitutionScale::Minor, InstitutionDistribution::Portal, None),
+            inst(InstitutionKind::NavalYard, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::CustomsHouse, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::Theater, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Academy, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Clustered, None),
+            inst(InstitutionKind::Library, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Palace, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Racecourse, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+        ],
+        citations: &[
+            "Vogel, J.Ph. (1926) Indian Serpent-Lore, or the Nāgas in Hindu Legend and Art",
+            "Mythic: Ryūgū-jō Dragon-Palace & Yoruba Olokun Undersea-Court Cosmologies",
+            "Pelling, M. (2003) Amphibious Vernacular Architecture: Lagoon Pile-Dwellings & Floating Settlements",
+        ],
+    },
+    ArchitecturalStyleSpec {
+        style: ArchitecturalStyle::CyclopeanPrimordial,
+        category: StyleCategory::Fantasy,
+        display_name: "Cyclopean Primordial",
+        street_pattern: StreetNetworkPattern::ProcessionalAxial,
+        tile_anchor: TileAnchorRule {
+            snap_axes_to_incoming_routes: true,
+            conform_to_shoreline_and_rivers: ShorelineConformance::QuaysAndBridges,
+            contour_alignment: ContourAlignment::CutGrid,
+            footprint_scale_multiplier: 3.2,
+            has_subterranean_layer: false,
+        },
+        habitation_mode: HabitationMode::Surface,
+        kinship_structure: KinshipStructure::ExtendedClan,
+        wall_material: WallMaterial::AshlarMasonry,
+        inequality_modifier: 0.16,
+        habitat_preference: HabitatPreference {
+            preferred_biomes: &[Biome::Desert, Biome::Alpine, Biome::Tundra, Biome::Savanna],
+            elevation_preference: ElevationPreference::Any,
+            coastal_affinity: 0.3,
+            river_affinity: 0.35,
+            forest_affinity: 0.05,
+        },
+        wards: &[
+            ward(WardLandUse::Residential, "Basalt Cyclopean Hall Blocks", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(0.6, 0.0, 0.0, 0.0, 0.4, 0.0)),
+            ward(WardLandUse::Sacred, "Titan Ziggurat & Obelisk Ring", SettlementScaleBand::Town, UrbanDensity::Sparse, WealthStratum::Elite, biases(0.95, 1.0, 0.0, 0.0, 0.7, 0.0)),
+            ward(WardLandUse::Commercial, "Astral Brass Concourse Market", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Affluent, biases(0.5, 0.85, 0.0, 0.0, 0.0, 0.9)),
+            ward(WardLandUse::Military, "Obsidian Bastion & Monolith Belt", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Elite, biases(0.6, 0.0, 0.9, 0.0, 0.8, 0.0)),
+            ward(WardLandUse::Academic, "Geomantic Ocular Archive Ward", SettlementScaleBand::City, UrbanDensity::Sparse, WealthStratum::Elite, biases(0.7, 0.6, 0.0, 0.0, 0.6, 0.0)),
+            ward(WardLandUse::Artisanal, "Brazen Foundry & Quarry Ward", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Modest, biases(-0.4, 0.0, 0.7, 0.0, 0.0, 0.0)),
+        ],
+        signature_institutions: &[
+            inst(InstitutionKind::Shrine, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Market, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Warehouse, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Portal, None),
+            inst(InstitutionKind::Plaza, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Waterworks, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, Some(SiteCondition::AridOrBluffs)),
+            inst(InstitutionKind::Guardhouse, SettlementScaleBand::Town, InstitutionScale::Minor, InstitutionDistribution::Portal, None),
+            inst(InstitutionKind::Citadel, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Arena, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Observatory, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Barracks, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Archive, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Palace, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::University, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Racecourse, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Necropolis, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+        ],
+        citations: &[
+            "Snorri Sturluson (Prose Edda: Jötunheimr Utgard Citadels)",
+            "Mythic: Vālmīki Rāmāyaṇa (Golden-Walled Asura Lanka) & Iram of the Pillars",
+            "Trigger, B.G. (1990) Monumental Architecture: A Thermodynamic Explanation of Symbolic Behaviour",
+        ],
+    },
     ArchitecturalStyleSpec {
         style: ArchitecturalStyle::InsectoidHive,
         category: StyleCategory::Fantasy,
@@ -129,9 +237,6 @@ pub static ARCHITECTURAL_STYLE_SPECS_13: &[ArchitecturalStyleSpec] = &[
             "Ludwig, F. et al. (2012) Living Architecture: Baubotanik & Khasi Living Root Bridges",
         ],
     },
-];
-
-pub static ARCHITECTURAL_STYLE_SPECS_14: &[ArchitecturalStyleSpec] = &[
     ArchitecturalStyleSpec {
         style: ArchitecturalStyle::ClockworkAutomaton,
         category: StyleCategory::Fantasy,
@@ -195,30 +300,3 @@ pub static ARCHITECTURAL_STYLE_SPECS_14: &[ArchitecturalStyleSpec] = &[
         ],
     },
 ];
-
-/// The tables spread into `ARCHITECTURAL_STYLE_SPECS`, in spread order (every style appears once).
-const ARCHITECTURAL_STYLE_SPEC_TABLES: [&[ArchitecturalStyleSpec]; 14] = [
-    super::architectural_style_specs_1::ARCHITECTURAL_STYLE_SPECS_1,
-    super::architectural_style_specs_2::ARCHITECTURAL_STYLE_SPECS_2,
-    super::architectural_style_specs_3::ARCHITECTURAL_STYLE_SPECS_3,
-    super::architectural_style_specs_4::ARCHITECTURAL_STYLE_SPECS_4,
-    super::architectural_style_specs_5::ARCHITECTURAL_STYLE_SPECS_5,
-    super::architectural_style_specs_6::ARCHITECTURAL_STYLE_SPECS_6,
-    super::architectural_style_specs_7::ARCHITECTURAL_STYLE_SPECS_7,
-    super::architectural_style_specs_8::ARCHITECTURAL_STYLE_SPECS_8,
-    super::architectural_style_specs_9::ARCHITECTURAL_STYLE_SPECS_9,
-    super::architectural_style_specs_10::ARCHITECTURAL_STYLE_SPECS_10,
-    super::architectural_style_specs_11::ARCHITECTURAL_STYLE_SPECS_11,
-    super::architectural_style_specs_12::ARCHITECTURAL_STYLE_SPECS_12,
-    ARCHITECTURAL_STYLE_SPECS_13,
-    ARCHITECTURAL_STYLE_SPECS_14,
-];
-
-/// `ARCHITECTURAL_STYLE_SPECS[style]`.
-pub fn architectural_style_specs(style: ArchitecturalStyle) -> &'static ArchitecturalStyleSpec {
-    ARCHITECTURAL_STYLE_SPEC_TABLES
-        .iter()
-        .flat_map(|t| t.iter())
-        .find(|s| s.style == style)
-        .expect("every architectural style has a spec")
-}

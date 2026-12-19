@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/architectural-styles/architectural-style-specs-5.ts.
-//!
-//! The table literals are generated from the evaluated TS objects (every `ward` bias written out,
-//! defaults included), in the TS order.
+//! Architectural style specifications for East Asian, Nomadic Steppe, and African traditions.
 
 #![allow(clippy::approx_constant)]
 
@@ -11,7 +8,7 @@ use crate::core::{
     UrbanDensity, WallMaterial, WardLandUse, WealthStratum,
 };
 
-pub static ARCHITECTURAL_STYLE_SPECS_5: &[ArchitecturalStyleSpec] = &[
+pub static EAST_ASIAN_AND_AFRICAN_SPECS: &[ArchitecturalStyleSpec] = &[
     ArchitecturalStyleSpec {
         style: ArchitecturalStyle::EastAsian,
         category: StyleCategory::Historical,
@@ -126,6 +123,117 @@ pub static ARCHITECTURAL_STYLE_SPECS_5: &[ArchitecturalStyleSpec] = &[
             "Bemmann, J. et al. (2010) Mongolian-German Karakorum Expedition: Excavations in the Craft-Quarters",
             "Allsen, T.T. (1997) Commodity and Exchange in the Mongol Empire (Ordu & Baliq Centers)",
             "Rogers, J.D. (2012) Inner Asian States and Empires: Theories and Synthesis",
+        ],
+    },
+    ArchitecturalStyleSpec {
+        style: ArchitecturalStyle::WestAfrican,
+        category: StyleCategory::Historical,
+        display_name: "West African",
+        street_pattern: StreetNetworkPattern::RadialBurgage,
+        tile_anchor: TileAnchorRule {
+            snap_axes_to_incoming_routes: true,
+            conform_to_shoreline_and_rivers: ShorelineConformance::QuaysAndBridges,
+            contour_alignment: ContourAlignment::FollowContours,
+            footprint_scale_multiplier: 1.15,
+            has_subterranean_layer: false,
+        },
+        habitation_mode: HabitationMode::Surface,
+        kinship_structure: KinshipStructure::ExtendedClan,
+        wall_material: WallMaterial::Earthwork,
+        inequality_modifier: 0.05,
+        habitat_preference: HabitatPreference {
+            preferred_biomes: &[Biome::Savanna, Biome::TropicalSeasonalForest, Biome::TropicalRainforest],
+            elevation_preference: ElevationPreference::Lowland,
+            coastal_affinity: 0.45,
+            river_affinity: 0.8,
+            forest_affinity: 0.5,
+        },
+        wards: &[
+            ward(WardLandUse::Residential, "Lineage Courtyard Compound", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(0.6, 0.6, 0.0, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Agrarian, "Yam & Oil-Palm Belt", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Poor, biases(-0.75, 0.0, 0.0, 0.5, 0.0, 0.0)),
+            ward(WardLandUse::Civic, "Aafin Royal Courtyard", SettlementScaleBand::Town, UrbanDensity::Moderate, WealthStratum::Elite, biases(0.95, 0.9, 0.0, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Commercial, "Oja Crossroads Market", SettlementScaleBand::Town, UrbanDensity::Dense, WealthStratum::Affluent, biases(0.75, 0.95, 0.0, 0.0, 0.0, 0.9)),
+            ward(WardLandUse::Artisanal, "Brass-Caster & Weaver Guilds", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Modest, biases(0.2, 0.0, 0.4, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Sacred, "Adobe Sanctuary & Griot Court", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Affluent, biases(0.7, 0.7, 0.0, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Military, "Eredo & Birni Rampart Belt", SettlementScaleBand::City, UrbanDensity::Sparse, WealthStratum::Modest, biases(-0.2, 0.0, 0.95, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Academic, "Sankore Scholar Quarter", SettlementScaleBand::Metropolis, UrbanDensity::Moderate, WealthStratum::Affluent, biases(0.55, 0.5, 0.0, 0.0, 0.0, 0.0)),
+        ],
+        signature_institutions: &[
+            inst(InstitutionKind::Shrine, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Market, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Granary, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Caravanserai, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CaravanCrossroads)),
+            inst(InstitutionKind::Plaza, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Harbor, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::Guardhouse, SettlementScaleBand::Town, InstitutionScale::Minor, InstitutionDistribution::Portal, None),
+            inst(InstitutionKind::Citadel, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Theater, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Guildhall, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Clustered, None),
+            inst(InstitutionKind::Library, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Palace, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::University, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Clustered, None),
+        ],
+        citations: &[
+            "Mabogunje, A.L. (1962) Yoruba Towns (Aafin–Oja Radial Morphology)",
+            "Prussin, L. (1986) Hatumere: Islamic Design in West Africa",
+            "Connah, G. (2015) African Civilizations: An Archaeological Perspective (3rd ed.)",
+        ],
+    },
+    ArchitecturalStyleSpec {
+        style: ArchitecturalStyle::EastSouthernAfrican,
+        category: StyleCategory::Historical,
+        display_name: "East & Southern African",
+        street_pattern: StreetNetworkPattern::CulDeSacTree,
+        tile_anchor: TileAnchorRule {
+            snap_axes_to_incoming_routes: true,
+            conform_to_shoreline_and_rivers: ShorelineConformance::QuaysAndBridges,
+            contour_alignment: ContourAlignment::FollowContours,
+            footprint_scale_multiplier: 1.1,
+            has_subterranean_layer: false,
+        },
+        habitation_mode: HabitationMode::Surface,
+        kinship_structure: KinshipStructure::ExtendedClan,
+        wall_material: WallMaterial::DryStone,
+        inequality_modifier: 0.04,
+        habitat_preference: HabitatPreference {
+            preferred_biomes: &[Biome::Savanna, Biome::MediterraneanScrub, Biome::TropicalSeasonalForest],
+            elevation_preference: ElevationPreference::Any,
+            coastal_affinity: 0.75,
+            river_affinity: 0.55,
+            forest_affinity: 0.25,
+        },
+        wards: &[
+            ward(WardLandUse::Residential, "Stone Cattle-Kraal Homesteads", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Modest, biases(0.6, 0.0, 0.0, 0.0, 0.4, 0.0)),
+            ward(WardLandUse::Agrarian, "Terraced Millet & Pastures", SettlementScaleBand::Village, UrbanDensity::Sparse, WealthStratum::Poor, biases(-0.7, 0.0, 0.5, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Maritime, "Swahili Coral-Rag Mtaa", SettlementScaleBand::Town, UrbanDensity::Dense, WealthStratum::Affluent, biases(0.3, 0.0, 0.0, 0.95, 0.0, 0.8)),
+            ward(WardLandUse::Commercial, "Monsoon Dhow & Gold Exchange", SettlementScaleBand::Town, UrbanDensity::Dense, WealthStratum::Affluent, biases(0.5, 0.0, 0.0, 0.85, 0.0, 0.85)),
+            ward(WardLandUse::Civic, "Dzimbabwe Granite Enclosure", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Elite, biases(0.9, 0.0, 0.0, 0.0, 0.8, 0.0)),
+            ward(WardLandUse::Sacred, "Conical Tower Sanctuary", SettlementScaleBand::City, UrbanDensity::Sparse, WealthStratum::Elite, biases(0.85, 0.7, 0.0, 0.0, 0.0, 0.0)),
+            ward(WardLandUse::Artisanal, "Gold-Smelting & Beadworks", SettlementScaleBand::City, UrbanDensity::Moderate, WealthStratum::Modest, biases(-0.1, 0.0, 0.5, 0.0, 0.0, 0.0)),
+        ],
+        signature_institutions: &[
+            inst(InstitutionKind::Shrine, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Market, SettlementScaleBand::Village, InstitutionScale::Minor, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Harbor, SettlementScaleBand::Village, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, None),
+            inst(InstitutionKind::Waterworks, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Landmark, Some(SiteCondition::AridOrBluffs)),
+            inst(InstitutionKind::CustomsHouse, SettlementScaleBand::Town, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::Guardhouse, SettlementScaleBand::Town, InstitutionScale::Minor, InstitutionDistribution::Portal, None),
+            inst(InstitutionKind::Citadel, SettlementScaleBand::City, InstitutionScale::Major, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Warehouse, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Portal, None),
+            inst(InstitutionKind::Caravanserai, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Portal, Some(SiteCondition::CaravanCrossroads)),
+            inst(InstitutionKind::School, SettlementScaleBand::City, InstitutionScale::Standard, InstitutionDistribution::Dispersed, None),
+            inst(InstitutionKind::Temple, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::Palace, SettlementScaleBand::Metropolis, InstitutionScale::Monumental, InstitutionDistribution::Compound, None),
+            inst(InstitutionKind::NavalYard, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Portal, Some(SiteCondition::CoastalOrRiver)),
+            inst(InstitutionKind::Treasury, SettlementScaleBand::Metropolis, InstitutionScale::Major, InstitutionDistribution::Landmark, None),
+        ],
+        citations: &[
+            "Pikirayi, I. (2001) The Zimbabwe Culture: Origins and Decline of Southern Zambezian States",
+            "Wynne-Jones, S. & Fleisher, J. (2016) Swahili Urban Worlds (Coral-Rag Mitaa)",
+            "Garlake, P.S. (1973) Great Zimbabwe",
         ],
     },
 ];

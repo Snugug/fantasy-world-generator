@@ -3,7 +3,7 @@
 //! (`seedLanguagesCultures` in cultures.ts only reads `state.cultures`; it is inlined here.)
 
 use super::retain_with_ancestors::seed_languages_retain_with_ancestors;
-use super::step3::seed_languages_step3;
+use super::secondary_languages::assign_secondary_languages;
 use crate::core::WorldState;
 
 /// Phase A (Stage 4): Seeds first-class `Language` trees (living languages, regional/cultural
@@ -15,5 +15,5 @@ pub fn seed_languages(state: &mut WorldState) {
         return;
     }
     let retain_with_ancestors_part = seed_languages_retain_with_ancestors(state);
-    seed_languages_step3(state, retain_with_ancestors_part);
+    assign_secondary_languages(state, retain_with_ancestors_part);
 }

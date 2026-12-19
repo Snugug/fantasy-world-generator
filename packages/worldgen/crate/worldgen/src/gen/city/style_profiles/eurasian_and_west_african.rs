@@ -1,10 +1,10 @@
-//! Port of packages/generator/src/city/style-profiles/city-style-profiles-1.ts.
+//! City morphology profiles for European, Near Eastern, Asian, Steppe, and West African architectural styles.
 
 use super::building_archetype::*;
 use crate::core::{ArchitecturalStyle, CityBuildingKind};
 
-/// `CITY_STYLE_PROFILES_1`, in its key order.
-pub const CITY_STYLE_PROFILES_1: &[(ArchitecturalStyle, CityStyleProfile)] = &[
+/// City morphology profiles for European, Near Eastern, Asian, Steppe, and West African architectural styles.
+pub const EURASIAN_AND_WEST_AFRICAN_PROFILES: &[(ArchitecturalStyle, CityStyleProfile)] = &[
     (
         ArchitecturalStyle::GrecoRoman,
         CityStyleProfile {
