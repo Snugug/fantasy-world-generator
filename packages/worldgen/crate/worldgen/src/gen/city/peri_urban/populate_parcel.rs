@@ -8,4 +8,11 @@ impl PeriUrbanBelt<'_, '_> {
     pub fn populate_parcel(&mut self, idx: usize) {
         self.populate_parcel_body(idx);
     }
+
+    /// Populates every clipped parcel in turn.
+    pub fn populate_all_parcels(&mut self) {
+        for idx in 0..self.clipped_cells.len() {
+            self.populate_parcel(idx);
+        }
+    }
 }

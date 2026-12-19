@@ -3,7 +3,8 @@
 use super::build_peri_urban_belt_args::{PeriUrbanBelt, SECTORS};
 use super::split_poly_across_segments::CorridorSeg;
 use crate::core::{
-    lon_lat_to_local_meters, CityStreetTier, LandRouteSurface, RouteMedium, SettlementScaleBand, SettlementTerrainFeature,
+    lon_lat_to_local_meters, CityStreetTier, LandRouteSurface, Route, RouteMedium, SettlementScaleBand,
+    SettlementTerrainFeature,
 };
 use crate::gen::city::station_layout::on_station_footprint;
 use crate::gen::rural_economy::resolve_agrarian_regime;
@@ -22,47 +23,48 @@ fn sample_sector(arr: &[f64; SECTORS], ang: f64) -> f64 {
     arr[i0] * (1.0 - t) + arr[i1] * t
 }
 
+/// Road, rail and river segments that bound the fields, while they are being collected.
+struct BoundingCorridors {
+    corridor_segs: Vec<CorridorSeg>,
+    road_segs: Vec<[f64; 4]>,
+    river_segs: Vec<[f64; 4]>,
+    rail_lines: Vec<Vec<[f64; 4]>>,
+}
+
+/// The lon/lat box around the settlement that regional routes are scanned in.
+struct RouteScanWindow {
+    min_lon: f64,
+    max_lon: f64,
+    min_lat: f64,
+    max_lat: f64,
+}
+
 impl PeriUrbanBelt<'_, '_> {
-    /// Part of `buildPeriUrbanBelt`: `cellId`, `tempC`, `precip`, `flux`, `elev`, `hasBluffs` and what goes with them.
-    pub fn collect_passing_routes_part(&mut self) {
-        let ctx = self.ctx;
+    /// The settlement cell's climate and relief, and the agrarian regime they give.
+    fn read_site_climate(&mut self) {
         let state = self.state;
         let settlement = self.settlement;
-        let center = self.center;
         let cell_id = settlement.cell_id as usize;
-        self.cell_id = cell_id;
-        self.temp_c = state.cells.temp_mean_c.get(cell_id).map_or(12.0, |v| *v as f64);
-        self.precip = state.cells.precip_mm.get(cell_id).map_or(700.0, |v| *v as f64);
-        self.flux = state.cells.runoff_flux.get(cell_id).map_or(0.0, |v| *v as f64);
-        self.elev = state.cells.elevation_meters.get(cell_id).map_or(100.0, |v| *v as f64);
-        self.has_bluffs = settlement.physical_form.terrain_features.contains(&SettlementTerrainFeature::Bluffs);
-        let approx_slope = if self.has_bluffs {
+        self.climate.cell_id = cell_id;
+        self.climate.temp_c = state.cells.temp_mean_c.get(cell_id).map_or(12.0, |v| *v as f64);
+        self.climate.precip = state.cells.precip_mm.get(cell_id).map_or(700.0, |v| *v as f64);
+        self.climate.flux = state.cells.runoff_flux.get(cell_id).map_or(0.0, |v| *v as f64);
+        self.climate.elev = state.cells.elevation_meters.get(cell_id).map_or(100.0, |v| *v as f64);
+        self.climate.has_bluffs = settlement.physical_form.terrain_features.contains(&SettlementTerrainFeature::Bluffs);
+        let approx_slope = if self.climate.has_bluffs {
             0.055
-        } else if self.elev > 900.0 {
+        } else if self.climate.elev > 900.0 {
             0.038
         } else {
             0.012
         };
-        self.regime = resolve_agrarian_regime(self.style, self.biome, self.precip, self.flux, approx_slope);
-        // 1. Measure both the built-up urban perimeter AND continuous outer wall circuit across 72 angular sectors
-        let wall_segs = self.measure_urban_sector_radii();
-        let mean_urban_r = self.mean_urban_r;
-        // Undulating organic outer agrarian apron depth (wider around big cities, irregular silhouette)
-        self.ph1 = self.rng.range(0.0, PI * 2.0);
-        self.ph2 = self.rng.range(0.0, PI * 2.0);
-        self.ph3 = self.rng.range(0.0, PI * 2.0);
-        let base_depth = match self.scale_band {
-            SettlementScaleBand::Metropolis => f64::max(640.0, mean_urban_r * 0.82),
-            SettlementScaleBand::City => f64::max(540.0, mean_urban_r * 0.88),
-            SettlementScaleBand::Town => f64::max(440.0, mean_urban_r * 0.96),
-            _ => f64::max(320.0, mean_urban_r * 1.15),
-        };
-        self.base_depth = base_depth;
-        // 2. Collect ALL road, rail, and river corridor segments that naturally bound fields
-        let mut corridor_segs: Vec<CorridorSeg> = Vec::new();
-        let mut road_segs: Vec<[f64; 4]> = Vec::new();
-        let mut river_segs: Vec<[f64; 4]> = Vec::new();
-        let mut rail_lines: Vec<Vec<[f64; 4]>> = Vec::new();
+        self.regime = resolve_agrarian_regime(self.style, self.biome, self.climate.precip, self.climate.flux, approx_slope);
+    }
+
+    /// Incoming roads as field-bounding corridors, and the city's own deflected rail lines.
+    fn push_incoming_roads_and_rails(&self, cs: &mut BoundingCorridors) {
+        let ctx = self.ctx;
+        let BoundingCorridors { corridor_segs, road_segs, rail_lines, .. } = cs;
         for road in &ctx.incoming_roads {
             let clear = f64::max(8.0, road.width_m * 0.9 + 4.0);
             for i in 0..road.pts.len().saturating_sub(1) {
@@ -83,80 +85,111 @@ impl PeriUrbanBelt<'_, '_> {
                 rail_lines.push(line_segs);
             }
         }
-        // Project ANY regional land/rail route in state.routes passing within the peri-urban apron
-        let apron_scan_r = f64::min(7600.0, mean_urban_r + base_depth * 1.65 + 450.0);
-        let planet_r = state.meta.planet_radius_meters;
-        let seen_incoming_route_ids: FxHashSet<u32> = ctx.incoming_roads.iter().map(|r| r.route_id).collect();
+    }
+
+    /// The lon/lat box within `apron_scan_r` meters of the settlement.
+    fn route_scan_window(&self, apron_scan_r: f64) -> RouteScanWindow {
+        let settlement = self.settlement;
+        let planet_r = self.state.meta.planet_radius_meters;
         let rad_to_deg_local = 180.0 / PI;
         let cos_lat_local = f64::max(0.05, f64::cos((settlement.lat * PI) / 180.0));
         let scan_pad_lat = (apron_scan_r / planet_r) * rad_to_deg_local;
         let scan_pad_lon = (apron_scan_r / (planet_r * cos_lat_local)) * rad_to_deg_local;
-        let min_scan_lon = settlement.lon - scan_pad_lon;
-        let max_scan_lon = settlement.lon + scan_pad_lon;
-        let min_scan_lat = settlement.lat - scan_pad_lat;
-        let max_scan_lat = settlement.lat + scan_pad_lat;
-        // collectPassingRoutes
+        RouteScanWindow {
+            min_lon: settlement.lon - scan_pad_lon,
+            max_lon: settlement.lon + scan_pad_lon,
+            min_lat: settlement.lat - scan_pad_lat,
+            max_lat: settlement.lat + scan_pad_lat,
+        }
+    }
+
+    /// Projects the stretches of one regional land or rail route inside the scan window into local corridors.
+    fn push_passing_route(
+        &self,
+        cs: &mut BoundingCorridors,
+        rt: &Route,
+        win: &RouteScanWindow,
+        seen_incoming_route_ids: &FxHashSet<u32>,
+    ) {
+        let settlement = self.settlement;
+        let mean_urban_r = self.mean_urban_r;
+        let planet_r = self.state.meta.planet_radius_meters;
         let settlement_id = settlement.id as i64;
-        for rt in &state.routes {
-            if rt.medium != RouteMedium::Land && rt.medium != RouteMedium::Rail {
-                continue;
+        let BoundingCorridors { corridor_segs, road_segs, rail_lines, .. } = cs;
+        if rt.medium != RouteMedium::Land && rt.medium != RouteMedium::Rail {
+            return;
+        }
+        // Skip routes already represented cleanly by deflectedRailCorridors when anchored on this city
+        if rt.medium == RouteMedium::Rail
+            && (rt.from_settlement_id as i64 == settlement_id || rt.to_settlement_id as i64 == settlement_id)
+        {
+            return;
+        }
+        let coords = &rt.coordinates;
+        if coords.len() < 4 {
+            return;
+        }
+        let is_land = rt.medium == RouteMedium::Land;
+        let clear = if is_land {
+            match rt.surface {
+                Some(LandRouteSurface::PavedRoad) => 15.0,
+                Some(LandRouteSurface::UnpavedRoad) => 11.0,
+                _ => 8.5,
             }
-            // Skip routes already represented cleanly by deflectedRailCorridors when anchored on this city
-            if rt.medium == RouteMedium::Rail
-                && (rt.from_settlement_id as i64 == settlement_id || rt.to_settlement_id as i64 == settlement_id)
+        } else {
+            7.0
+        };
+        let mut extra_rail_segs: Vec<[f64; 4]> = Vec::new();
+        let mut k = 0;
+        while k + 3 < coords.len() {
+            let lon0 = coords[k] as f64;
+            let lat0 = coords[k + 1] as f64;
+            let lon1 = coords[k + 2] as f64;
+            let lat1 = coords[k + 3] as f64;
+            k += 2;
+            if (lon0 < win.min_lon && lon1 < win.min_lon)
+                || (lon0 > win.max_lon && lon1 > win.max_lon)
+                || (lat0 < win.min_lat && lat1 < win.min_lat)
+                || (lat0 > win.max_lat && lat1 > win.max_lat)
             {
                 continue;
             }
-            let coords = &rt.coordinates;
-            if coords.len() < 4 {
+            let p0 = lon_lat_to_local_meters(settlement.lon, settlement.lat, lon0, lat0, planet_r);
+            let p1 = lon_lat_to_local_meters(settlement.lon, settlement.lat, lon1, lat1, planet_r);
+            // Avoid duplicating inner incomingRoad segments that already sit inside clipBoundM
+            if is_land
+                && seen_incoming_route_ids.contains(&rt.id)
+                && [p0[0].abs(), p0[1].abs(), p1[0].abs(), p1[1].abs()].iter().copied().fold(f64::NEG_INFINITY, f64::max) < mean_urban_r + 120.0
+            {
                 continue;
             }
-            let is_land = rt.medium == RouteMedium::Land;
-            let clear = if is_land {
-                match rt.surface {
-                    Some(LandRouteSurface::PavedRoad) => 15.0,
-                    Some(LandRouteSurface::UnpavedRoad) => 11.0,
-                    _ => 8.5,
-                }
+            if is_land {
+                corridor_segs.push([p0[0], p0[1], p1[0], p1[1], clear]);
+                road_segs.push([p0[0], p0[1], p1[0], p1[1]]);
             } else {
-                7.0
-            };
-            let mut extra_rail_segs: Vec<[f64; 4]> = Vec::new();
-            let mut k = 0;
-            while k + 3 < coords.len() {
-                let lon0 = coords[k] as f64;
-                let lat0 = coords[k + 1] as f64;
-                let lon1 = coords[k + 2] as f64;
-                let lat1 = coords[k + 3] as f64;
-                k += 2;
-                if (lon0 < min_scan_lon && lon1 < min_scan_lon)
-                    || (lon0 > max_scan_lon && lon1 > max_scan_lon)
-                    || (lat0 < min_scan_lat && lat1 < min_scan_lat)
-                    || (lat0 > max_scan_lat && lat1 > max_scan_lat)
-                {
-                    continue;
-                }
-                let p0 = lon_lat_to_local_meters(settlement.lon, settlement.lat, lon0, lat0, planet_r);
-                let p1 = lon_lat_to_local_meters(settlement.lon, settlement.lat, lon1, lat1, planet_r);
-                // Avoid duplicating inner incomingRoad segments that already sit inside clipBoundM
-                if is_land
-                    && seen_incoming_route_ids.contains(&rt.id)
-                    && [p0[0].abs(), p0[1].abs(), p1[0].abs(), p1[1].abs()].iter().copied().fold(f64::NEG_INFINITY, f64::max) < mean_urban_r + 120.0
-                {
-                    continue;
-                }
-                if is_land {
-                    corridor_segs.push([p0[0], p0[1], p1[0], p1[1], clear]);
-                    road_segs.push([p0[0], p0[1], p1[0], p1[1]]);
-                } else {
-                    extra_rail_segs.push([p0[0], p0[1], p1[0], p1[1]]);
-                }
-            }
-            if !extra_rail_segs.is_empty() {
-                rail_lines.push(extra_rail_segs);
+                extra_rail_segs.push([p0[0], p0[1], p1[0], p1[1]]);
             }
         }
-        for river in &ctx.local_river_runs {
+        if !extra_rail_segs.is_empty() {
+            rail_lines.push(extra_rail_segs);
+        }
+    }
+
+    /// Project ANY regional land/rail route in state.routes passing within the peri-urban apron
+    fn push_passing_routes(&self, cs: &mut BoundingCorridors) {
+        let apron_scan_r = f64::min(7600.0, self.mean_urban_r + self.apron.base_depth * 1.65 + 450.0);
+        let seen_incoming_route_ids: FxHashSet<u32> = self.ctx.incoming_roads.iter().map(|r| r.route_id).collect();
+        let win = self.route_scan_window(apron_scan_r);
+        // collectPassingRoutes
+        for rt in &self.state.routes {
+            self.push_passing_route(cs, rt, &win, &seen_incoming_route_ids);
+        }
+    }
+
+    /// Local river runs as corridors with their riparian clearance.
+    fn push_river_corridors(&self, cs: &mut BoundingCorridors) {
+        let BoundingCorridors { corridor_segs, river_segs, .. } = cs;
+        for river in &self.ctx.local_river_runs {
             for i in 0..river.pts.len().saturating_sub(1) {
                 let a = river.pts[i];
                 let b = river.pts[i + 1];
@@ -169,7 +202,12 @@ impl PeriUrbanBelt<'_, '_> {
                 river_segs.push([a[0], a[1], b[0], b[1]]);
             }
         }
-        // Keep outer urban arterials, secondary bypasses, bridges, and rail spurs clear too
+    }
+
+    /// Keep outer urban arterials, secondary bypasses, bridges, and rail spurs clear too
+    fn push_outer_street_corridors(&self, cs: &mut BoundingCorridors) {
+        let (ctx, center, mean_urban_r) = (self.ctx, self.center, self.mean_urban_r);
+        let BoundingCorridors { corridor_segs, road_segs, rail_lines, .. } = cs;
         for st in &self.streets.raw_lines {
             if st.rail_crossing.is_some()
                 || !matches!(
@@ -213,11 +251,37 @@ impl PeriUrbanBelt<'_, '_> {
                 rail_lines.push(spur_segs);
             }
         }
+    }
+
+    /// Part of `buildPeriUrbanBelt`: `cellId`, `tempC`, `precip`, `flux`, `elev`, `hasBluffs` and what goes with them.
+    pub fn survey_site_and_corridors(&mut self) {
+        self.read_site_climate();
+        // 1. Measure both the built-up urban perimeter AND continuous outer wall circuit across 72 angular sectors
+        let wall_segs = self.measure_urban_sector_radii();
+        let mean_urban_r = self.mean_urban_r;
+        // Undulating organic outer agrarian apron depth (wider around big cities, irregular silhouette)
+        self.apron.ph1 = self.rng.range(0.0, PI * 2.0);
+        self.apron.ph2 = self.rng.range(0.0, PI * 2.0);
+        self.apron.ph3 = self.rng.range(0.0, PI * 2.0);
+        let base_depth = match self.scale_band {
+            SettlementScaleBand::Metropolis => f64::max(640.0, mean_urban_r * 0.82),
+            SettlementScaleBand::City => f64::max(540.0, mean_urban_r * 0.88),
+            SettlementScaleBand::Town => f64::max(440.0, mean_urban_r * 0.96),
+            _ => f64::max(320.0, mean_urban_r * 1.15),
+        };
+        self.apron.base_depth = base_depth;
+        // 2. Collect ALL road, rail, and river corridor segments that naturally bound fields
+        let mut cs =
+            BoundingCorridors { corridor_segs: Vec::new(), road_segs: Vec::new(), river_segs: Vec::new(), rail_lines: Vec::new() };
+        self.push_incoming_roads_and_rails(&mut cs);
+        self.push_passing_routes(&mut cs);
+        self.push_river_corridors(&mut cs);
+        self.push_outer_street_corridors(&mut cs);
         self.wall_segs = wall_segs;
-        self.corridor_segs = corridor_segs;
-        self.road_segs = road_segs;
-        self.river_segs = river_segs;
-        self.rail_lines = rail_lines;
+        self.corridor_segs = cs.corridor_segs;
+        self.road_segs = cs.road_segs;
+        self.river_segs = cs.river_segs;
+        self.rail_lines = cs.rail_lines;
         // 3. Generate concentric jittered Voronoi seeds filling the entire organic apron
         self.cell_spacing = f64::max(105.0, f64::min(230.0, base_depth / 3.15));
         self.ring_count = f64::max(2.0, f64::min(4.0, (base_depth / self.cell_spacing).round()));
@@ -238,10 +302,10 @@ impl PeriUrbanBelt<'_, '_> {
 
     pub fn outer_r_at(&self, ang: f64) -> f64 {
         let m = 1.0
-            + 0.20 * f64::sin(2.0 * ang + self.ph1)
-            + 0.13 * f64::cos(3.0 * ang + self.ph2)
-            + 0.08 * f64::sin(5.0 * ang + self.ph3);
-        f64::min(6800.0, self.inner_r_at(ang) + self.base_depth * m)
+            + 0.20 * f64::sin(2.0 * ang + self.apron.ph1)
+            + 0.13 * f64::cos(3.0 * ang + self.apron.ph2)
+            + 0.08 * f64::sin(5.0 * ang + self.apron.ph3);
+        f64::min(6800.0, self.inner_r_at(ang) + self.apron.base_depth * m)
     }
 }
 

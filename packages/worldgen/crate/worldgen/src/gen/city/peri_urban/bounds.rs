@@ -13,8 +13,8 @@ impl PeriUrbanBelt<'_, '_> {
                 expand_bounds(&g.ring, 0.0, &mut bounds);
             }
         }
-        if self.canopy_min_qx <= self.canopy_max_qx {
-            let q = [self.canopy_min_qx as i16, self.canopy_min_qy as i16, self.canopy_max_qx as i16, self.canopy_max_qy as i16];
+        if self.canopy_bounds.min_qx <= self.canopy_bounds.max_qx {
+            let q = [self.canopy_bounds.min_qx as i16, self.canopy_bounds.min_qy as i16, self.canopy_bounds.max_qx as i16, self.canopy_bounds.max_qy as i16];
             expand_bounds(&q, 0.0, &mut bounds);
         }
         for wl in &self.water_lines {

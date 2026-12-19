@@ -7,8 +7,9 @@ use crate::gen::city::cadastral_fields::{inset_convex_poly, polygon_stats};
 use std::collections::VecDeque;
 
 impl PeriUrbanBelt<'_, '_> {
-    fn grow_orchard_cluster(&mut self, label: OrchardCluster, anchor_ang: f64, max_cells: u32) {
-        let ext = self.extractive_cell_idx;
+    /// The best unclaimed cell near `anchor_ang` to start an orchard cluster from.
+    fn best_orchard_seed(&self, anchor_ang: f64) -> Option<usize> {
+        let ext = self.extraction.cell_idx;
         let mut best_seed: Option<usize> = None;
         let mut best_score = f64::NEG_INFINITY;
         for (i, c) in self.clipped_cells.iter().enumerate() {
@@ -31,7 +32,13 @@ impl PeriUrbanBelt<'_, '_> {
                 best_seed = Some(i);
             }
         }
-        let Some(best_seed) = best_seed else { return };
+        best_seed
+    }
+
+    /// Grows a cluster of up to `max_cells` abutting cells outward from the best cell near `anchor_ang`.
+    fn grow_orchard_cluster(&mut self, label: OrchardCluster, anchor_ang: f64, max_cells: u32) {
+        let ext = self.extraction.cell_idx;
+        let Some(best_seed) = self.best_orchard_seed(anchor_ang) else { return };
 
         let mut queue: VecDeque<usize> = VecDeque::new();
         queue.push_back(best_seed);
@@ -83,8 +90,8 @@ impl PeriUrbanBelt<'_, '_> {
         // 5B-2. Connected-component orchard/vineyard clustering
         if self.orchard_ok && !self.clipped_cells.is_empty() {
             let max_a = if self.scale_band == SettlementScaleBand::Metropolis { 6 } else { 5 };
-            self.grow_orchard_cluster(OrchardCluster::A, self.orchard_sector_a, max_a);
-            self.grow_orchard_cluster(OrchardCluster::B, self.orchard_sector_b, 4);
+            self.grow_orchard_cluster(OrchardCluster::A, self.orchards.sector_a, max_a);
+            self.grow_orchard_cluster(OrchardCluster::B, self.orchards.sector_b, 4);
 
             // Re-inset contiguous orchard/vineyard cells with a seamless 0.35 m seam (no dividing windbreaks!)
             for c in &mut self.clipped_cells {
@@ -99,9 +106,9 @@ impl PeriUrbanBelt<'_, '_> {
             }
         }
         // Collect final contiguous orchard/vineyard polygons per cluster for exterior-only fencing
-        self.cluster_a_cells =
+        self.orchards.cluster_a_cells =
             (0..self.clipped_cells.len()).filter(|&i| self.clipped_cells[i].orchard_cluster == Some(OrchardCluster::A)).collect();
-        self.cluster_b_cells =
+        self.orchards.cluster_b_cells =
             (0..self.clipped_cells.len()).filter(|&i| self.clipped_cells[i].orchard_cluster == Some(OrchardCluster::B)).collect();
     }
 }
