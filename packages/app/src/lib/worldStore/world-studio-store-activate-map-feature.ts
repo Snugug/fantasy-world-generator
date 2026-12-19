@@ -121,8 +121,7 @@ export function worldStudioStoreCompleteCityEntry(self: WorldStudioStore, settle
   }
 }
 
-/** Frames a realm or zooms into a city, ward, or landmark when activated via click or Enter. */
-export function worldStudioStoreActivateMapFeature(self: WorldStudioStore, feature: MapA11yFeature): void {
+function recordViewReturnPoint(self: WorldStudioStore, feature: MapA11yFeature): void {
   const returnFeatureId = self.focusedFeature?.id ?? feature.id;
   const inStreetView =
     self.zoom >= STREET_A11Y_MIN_ZOOM && self.activeStreetSettlementId !== null;
@@ -133,37 +132,48 @@ export function worldStudioStoreActivateMapFeature(self: WorldStudioStore, featu
       : !topReturn ||
         topReturn.featureId !== returnFeatureId ||
         Math.abs(topReturn.zoom - self.zoom) >= 0.25;
-  if (shouldPushReturn) {
-    self.viewReturnStack = [
-      ...self.viewReturnStack,
-      {
-        lon: self.centerLon,
-        lat: self.centerLat,
-        zoom: self.zoom,
-        featureId: returnFeatureId,
-        label: inStreetView ? 'city street view' : 'world view',
-        kind: inStreetView ? 'city' : 'world',
-      },
-    ];
-  }
+  if (!shouldPushReturn) return;
+  self.viewReturnStack = [
+    ...self.viewReturnStack,
+    {
+      lon: self.centerLon,
+      lat: self.centerLat,
+      zoom: self.zoom,
+      featureId: returnFeatureId,
+      label: inStreetView ? 'city street view' : 'world view',
+      kind: inStreetView ? 'city' : 'world',
+    },
+  ];
+}
 
+function positionCameraForFeature(
+  self: WorldStudioStore,
+  feature: MapA11yFeature,
+  safeLon: number,
+  safeLat: number,
+): void {
+  if (!self.renderer) return;
+  const insets = self.computeVisibleInsets();
+  if (feature.kind === 'realm') {
+    self.renderer.camera.fitBoundsInInsets(feature.bounds, insets);
+  } else {
+    const minZoomByKind = { city: 15, 'rural-site': 14.5, ward: 16.5, landmark: 17.5 } as const;
+    self.renderer.camera.centerAtInInsets(
+      safeLon,
+      safeLat,
+      insets,
+      Math.max(self.renderer.camera.zoom, minZoomByKind[feature.kind]),
+    );
+  }
+  self.syncCameraFromRenderer();
+}
+
+/** Frames a realm or zooms into a city, ward, or landmark when activated via click or Enter. */
+export function worldStudioStoreActivateMapFeature(self: WorldStudioStore, feature: MapA11yFeature): void {
+  recordViewReturnPoint(self, feature);
   const safeLon = Math.max(-180, Math.min(180, feature.lon));
   const safeLat = clampLat(feature.lat);
-  const insets = self.computeVisibleInsets();
-  if (self.renderer) {
-    if (feature.kind === 'realm') {
-      self.renderer.camera.fitBoundsInInsets(feature.bounds, insets);
-    } else {
-      const minZoomByKind = { city: 15, 'rural-site': 14.5, ward: 16.5, landmark: 17.5 } as const;
-      self.renderer.camera.centerAtInInsets(
-        safeLon,
-        safeLat,
-        insets,
-        Math.max(self.renderer.camera.zoom, minZoomByKind[feature.kind]),
-      );
-    }
-    self.syncCameraFromRenderer();
-  }
+  positionCameraForFeature(self, feature, safeLon, safeLat);
 
   if (feature.kind === 'city') {
     self.prewarmSettlement(feature.settlementId);

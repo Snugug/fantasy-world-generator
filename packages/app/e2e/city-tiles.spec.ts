@@ -106,61 +106,8 @@ async function clickUntilStreetFocus(page: Page): Promise<void> {
   await expect(streetFocus).toBeVisible({ timeout: 3000 });
 }
 
-test('street-level city tiles: removes brown blob, renders progressive z8->z12->z16->z18 architectural fabric & themes, and supports street hit-testing', async ({
-  page,
-}) => {
-  const pageErrors: string[] = [];
-  const consoleErrors: string[] = [];
-
-  page.on('pageerror', (err) => pageErrors.push(err.message));
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') {
-      const locUrl = msg.location().url ?? '';
-      if (locUrl.includes('fonts.googleapis.com') || locUrl.includes('fonts.gstatic.com')) {
-        return;
-      }
-      consoleErrors.push(msg.text());
-    }
-  });
-
-  await page.goto('/');
-  await waitForWorld(page);
-
-  const mapCanvas = page.getByTestId('map-canvas');
-  const inspector = page.getByTestId('feature-inspector');
-  const toggleAtlasBtn = page.getByTestId('toggle-generator-panel');
-
-  // 1. Center default world capital and collapse World Atlas for clear viewport
-  await centerCapital(page, mapCanvas);
-  const styleText1 = ((await page.getByTestId('settlement-culture-style').textContent()) ?? '').trim();
-  expect(styleText1.length).toBeGreaterThan(2);
-  await page.getByTestId('inspector-close').click();
-
-  if ((await toggleAtlasBtn.getAttribute('aria-expanded')) === 'true') {
-    await toggleAtlasBtn.click();
-    await expect(toggleAtlasBtn).toHaveAttribute('aria-expanded', 'false');
-  }
-
-  // 2. Macro z8 check (no brown blob)
-  await zoomCenterTo(page, mapCanvas, 8.0);
-  await waitForTilesSettled(page, mapCanvas);
-  await saveShot(page, 'city-z8-political.png');
-
-  // 3. Transitional z12 check (city ground/streets/walls/landmarks emerging, burg dot fading)
-  await zoomCenterTo(page, mapCanvas, 12.0);
-  await waitForTilesSettled(page, mapCanvas);
-  await saveShot(page, 'city-z12-political.png');
-
-  // 4. Street-level z16 check (buildings, outlines, walls, micro-labels & inspector street focus)
-  await zoomCenterTo(page, mapCanvas, 16.0);
-  await waitForTilesSettled(page, mapCanvas);
-  await clickUntilStreetFocus(page);
-  await expect(inspector.getByTestId('inspector-breadcrumbs')).toBeVisible();
-  await expect(inspector.getByTestId('inspector-settlement')).toHaveCount(0);
-  await saveShot(page, 'city-z16-political.png');
-
-  // Verify WebGL center region at z16 contains varied architectural pixels (not one uniform brown polygon)
-  const centerColorVariety = await page.evaluate(() => {
+async function measureCenterColorVariety(page: Page): Promise<number> {
+  return page.evaluate(() => {
     const canvas = document.querySelector('[data-testid="map-canvas"]') as HTMLCanvasElement | null;
     if (!canvas) return 0;
     window.dispatchEvent(new Event('resize'));
@@ -168,11 +115,10 @@ test('street-level city tiles: removes brown blob, renders progressive z8->z12->
     if (!gl) return 0;
     const cx = Math.floor(canvas.width * 0.5);
     const cy = Math.floor(canvas.height * 0.5);
-    const span = 361;
     const x0 = Math.max(0, cx - 180);
     const y0 = Math.max(0, cy - 180);
-    const rw = Math.min(span, canvas.width - x0);
-    const rh = Math.min(span, canvas.height - y0);
+    const rw = Math.min(361, canvas.width - x0);
+    const rh = Math.min(361, canvas.height - y0);
     const buf = new Uint8Array(rw * rh * 4);
     gl.readPixels(x0, y0, rw, rh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
     const colors = new Set<string>();
@@ -184,14 +130,9 @@ test('street-level city tiles: removes brown blob, renders progressive z8->z12->
     }
     return colors.size;
   });
-  expect(centerColorVariety).toBeGreaterThan(4);
+}
 
-  // 5. Fine detail z18 check
-  await zoomCenterTo(page, mapCanvas, 18.0);
-  await waitForTilesSettled(page, mapCanvas);
-  await saveShot(page, 'city-z18-political.png');
-
-  // 6. Fantasy Parchment theme check at z16 + City Labels overlay toggle
+async function verifyParchmentAndCityLabels(page: Page, mapCanvas: Locator): Promise<void> {
   await zoomCenterTo(page, mapCanvas, 16.0);
   await waitForTilesSettled(page, mapCanvas);
   const toggleStyleBtn = page.getByTestId('toggle-style-panel');
@@ -210,34 +151,87 @@ test('street-level city tiles: removes brown blob, renders progressive z8->z12->
   await toggleStyleBtn.click();
   await expect(toggleStyleBtn).toHaveAttribute('aria-expanded', 'false');
   await saveShot(page, 'city-z16-parchment.png');
+}
 
-  // 7. Optional second seed (777) capture when generating visual review screenshots
-  if (process.env.CITY_SCREENSHOT_DIR) {
-    await toggleStyleBtn.click();
-    await page.getByTestId('style-option-clean-atlas').click();
-    await toggleStyleBtn.click();
+async function captureSeed777ShotsIfRequested(page: Page, mapCanvas: Locator): Promise<void> {
+  if (!process.env.CITY_SCREENSHOT_DIR) return;
+  const toggleStyleBtn = page.getByTestId('toggle-style-panel');
+  const toggleAtlasBtn = page.getByTestId('toggle-generator-panel');
+  await toggleStyleBtn.click();
+  await page.getByTestId('style-option-clean-atlas').click();
+  await toggleStyleBtn.click();
 
+  await toggleAtlasBtn.click();
+  await page.getByTestId('atlas-tab-geography').click();
+  const seedInput = page.getByTestId('seed-input');
+  await regenerate(
+    page,
+    async () => {
+      await seedInput.fill('777');
+      await seedInput.press('Enter');
+    },
+    WORLD_READY_TIMEOUT,
+  );
+
+  await centerCapital(page, mapCanvas);
+  if ((await toggleAtlasBtn.getAttribute('aria-expanded')) === 'true') {
     await toggleAtlasBtn.click();
-    await page.getByTestId('atlas-tab-geography').click();
-    const seedInput = page.getByTestId('seed-input');
-    await regenerate(
-      page,
-      async () => {
-        await seedInput.fill('777');
-        await seedInput.press('Enter');
-      },
-      WORLD_READY_TIMEOUT,
-    );
-
-    await centerCapital(page, mapCanvas);
-    if ((await toggleAtlasBtn.getAttribute('aria-expanded')) === 'true') {
-      await toggleAtlasBtn.click();
-    }
-    await zoomCenterTo(page, mapCanvas, 16.0);
-    await waitForTilesSettled(page, mapCanvas);
-    await clickUntilStreetFocus(page);
-    await saveShot(page, 'city-z16-seed2-political.png');
   }
+  await zoomCenterTo(page, mapCanvas, 16.0);
+  await waitForTilesSettled(page, mapCanvas);
+  await clickUntilStreetFocus(page);
+  await saveShot(page, 'city-z16-seed2-political.png');
+}
+
+test('street-level city tiles: removes brown blob, renders progressive z8->z12->z16->z18 architectural fabric & themes, and supports street hit-testing', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      const locUrl = msg.location().url ?? '';
+      if (locUrl.includes('fonts.googleapis.com') || locUrl.includes('fonts.gstatic.com')) return;
+      consoleErrors.push(msg.text());
+    }
+  });
+
+  await page.goto('/');
+  await waitForWorld(page);
+  const mapCanvas = page.getByTestId('map-canvas');
+  const inspector = page.getByTestId('feature-inspector');
+  const toggleAtlasBtn = page.getByTestId('toggle-generator-panel');
+
+  await centerCapital(page, mapCanvas);
+  const styleText1 = ((await page.getByTestId('settlement-culture-style').textContent()) ?? '').trim();
+  expect(styleText1.length).toBeGreaterThan(2);
+  await page.getByTestId('inspector-close').click();
+  if ((await toggleAtlasBtn.getAttribute('aria-expanded')) === 'true') {
+    await toggleAtlasBtn.click();
+    await expect(toggleAtlasBtn).toHaveAttribute('aria-expanded', 'false');
+  }
+
+  for (const [zoom, shot] of [[8.0, 'city-z8-political.png'], [12.0, 'city-z12-political.png']] as const) {
+    await zoomCenterTo(page, mapCanvas, zoom);
+    await waitForTilesSettled(page, mapCanvas);
+    await saveShot(page, shot);
+  }
+
+  await zoomCenterTo(page, mapCanvas, 16.0);
+  await waitForTilesSettled(page, mapCanvas);
+  await clickUntilStreetFocus(page);
+  await expect(inspector.getByTestId('inspector-breadcrumbs')).toBeVisible();
+  await expect(inspector.getByTestId('inspector-settlement')).toHaveCount(0);
+  await saveShot(page, 'city-z16-political.png');
+  expect(await measureCenterColorVariety(page)).toBeGreaterThan(4);
+
+  await zoomCenterTo(page, mapCanvas, 18.0);
+  await waitForTilesSettled(page, mapCanvas);
+  await saveShot(page, 'city-z18-political.png');
+
+  await verifyParchmentAndCityLabels(page, mapCanvas);
+  await captureSeed777ShotsIfRequested(page, mapCanvas);
 
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);

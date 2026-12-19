@@ -114,46 +114,50 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
     expect(fpAfter).not.toBe(fpBefore);
   });
 
+function makeReligiousSettlementFixture(): WorldState['settlements'][number] {
+  return {
+    id: 1,
+    religionShares: { 1: 0.65, 2: 0.35 },
+    institutions: [
+      {
+        id: 'inst-temple-1',
+        domain: 'religious',
+        kind: 'temple',
+        scale: 'major',
+        distribution: 'compound',
+        fortified: false,
+        tag: 'Faith of Sol',
+        anchoredWardId: 'w-sacred',
+        pinned: false,
+      },
+      {
+        id: 'inst-shrine-2',
+        domain: 'religious',
+        kind: 'shrine',
+        scale: 'minor',
+        distribution: 'dispersed',
+        fortified: false,
+        tag: 'Vael (Court of Vael)',
+        anchoredWardId: 'w-harbor',
+        pinned: false,
+      },
+      {
+        id: 'inst-market',
+        domain: 'economic',
+        kind: 'market',
+        scale: 'major',
+        distribution: 'landmark',
+        fortified: false,
+        tag: 'Grand Exchange',
+        anchoredWardId: 'w-trade',
+        pinned: false,
+      },
+    ],
+  } as unknown as WorldState['settlements'][number];
+}
+
   it('resolves the religion for religious landmarks and shrine buildings in a city inspector', () => {
-    const settlement = {
-      id: 1,
-      religionShares: { 1: 0.65, 2: 0.35 },
-      institutions: [
-        {
-          id: 'inst-temple-1',
-          domain: 'religious',
-          kind: 'temple',
-          scale: 'major',
-          distribution: 'compound',
-          fortified: false,
-          tag: 'Faith of Sol',
-          anchoredWardId: 'w-sacred',
-          pinned: false,
-        },
-        {
-          id: 'inst-shrine-2',
-          domain: 'religious',
-          kind: 'shrine',
-          scale: 'minor',
-          distribution: 'dispersed',
-          fortified: false,
-          tag: 'Vael (Court of Vael)',
-          anchoredWardId: 'w-harbor',
-          pinned: false,
-        },
-        {
-          id: 'inst-market',
-          domain: 'economic',
-          kind: 'market',
-          scale: 'major',
-          distribution: 'landmark',
-          fortified: false,
-          tag: 'Grand Exchange',
-          anchoredWardId: 'w-trade',
-          pinned: false,
-        },
-      ],
-    } as unknown as WorldState['settlements'][number];
+    const settlement = makeReligiousSettlementFixture();
 
     // Direct religion name on a temple landmark
     const temple = resolveStreetBuildingReligion(settlement, sampleReligions, {

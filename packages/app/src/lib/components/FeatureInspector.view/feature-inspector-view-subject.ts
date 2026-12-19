@@ -5,52 +5,93 @@ import { formatSlugLabel } from '../../studioHelpers.js';
 import type { Subject } from './active-drag.js';
 import type { FeatureInspectorView } from './feature-inspector-view.svelte.js';
 
-export function computeFeatureInspectorSubject(self: FeatureInspectorView): Subject {
-  const { activeTerritory, territoryModel, inspectedVolcano, inspectedNaturalLandmark } = self;
-  const { hit, feature, forcedVolcanoId, forcedNaturalLandmarkId, store } = self.props;
+type NaturalLandmark = NonNullable<FeatureInspectorView['inspectedNaturalLandmark']>;
+type InspectHit = NonNullable<FeatureInspectorView['props']['hit']>;
+type MapFeature = NonNullable<FeatureInspectorView['props']['feature']>;
 
-  if (activeTerritory && territoryModel) {
-    const meta = self.TERRITORY_HEADER[activeTerritory.kind];
+function volcanoSubject(name: string): Subject {
+  return { kind: 'volcano', icon: 'volcano', title: name, kicker: 'Volcano' };
+}
+
+function naturalLandmarkKicker(nl: NaturalLandmark): string {
+  if (nl.kind === 'lake') {
+    return nl.waterbodyKind === 'saltwater-lake' ? 'Saltwater Lake' : 'Freshwater Lake';
+  }
+  if (nl.kind === 'peak') return 'Mountain Peak';
+  return (nl.sacredReligionIds?.length ?? 0) > 0 || nl.sacredReligionId != null
+    ? 'Sacred Grove'
+    : 'Forest';
+}
+
+function naturalLandmarkSubject(
+  self: FeatureInspectorView,
+  nl: NaturalLandmark,
+  hitBiome?: InspectHit['biome'],
+): Subject {
+  const biomeHex = hitBiome ? BIOME_SWATCH_HEX[hitBiome] : undefined;
+  if (nl.kind === 'lake') {
     return {
-      kind: activeTerritory.kind,
-      icon: meta.icon,
-      title: territoryModel.name,
-      kicker: meta.label,
+      kind: 'water',
+      icon: self.WATER_ICON.icon,
+      swatchHex: biomeHex ?? '#4971a4',
+      title: nl.name,
+      kicker: naturalLandmarkKicker(nl),
     };
   }
+  return {
+    kind: 'natural-landmark',
+    icon: nl.kind === 'peak' ? 'landscape' : 'forest',
+    swatchHex: nl.kind === 'forest' ? (biomeHex ?? '#5d985d') : undefined,
+    title: nl.name,
+    kicker: naturalLandmarkKicker(nl),
+  };
+}
 
-  if (!hit) {
-    if (inspectedVolcano) {
-      return {
-        kind: 'volcano',
-        icon: 'volcano',
-        title: inspectedVolcano.name,
-        kicker: 'Volcano',
-      };
+function resolveLandmarkSubject(
+  self: FeatureInspectorView,
+  settlement: InspectHit['settlement'],
+  institutionId: string | undefined,
+  fallbackName: string,
+): Subject {
+  let title = fallbackName;
+  if (settlement) {
+    if (institutionId === 'ruin-1') {
+      title = self.ruinChipLabel(settlement);
+    } else {
+      const inst = settlement.institutions.find((i) => i.id === institutionId);
+      if (inst) title = self.institutionChipLabel(inst, settlement);
     }
-    if (inspectedNaturalLandmark) {
-      const nl = inspectedNaturalLandmark;
-      return {
-        kind: nl.kind === 'lake' ? 'water' : 'natural-landmark',
-        icon: nl.kind === 'lake' ? self.WATER_ICON.icon : nl.kind === 'peak' ? 'landscape' : 'forest',
-        swatchHex: nl.kind === 'lake' ? '#4971a4' : nl.kind === 'forest' ? '#5d985d' : undefined,
-        title: nl.name,
-        kicker:
-          nl.kind === 'lake'
-            ? nl.waterbodyKind === 'saltwater-lake'
-              ? 'Saltwater Lake'
-              : 'Freshwater Lake'
-            : nl.kind === 'peak'
-              ? 'Mountain Peak'
-              : (nl.sacredReligionIds?.length ?? 0) > 0 || nl.sacredReligionId != null
-                ? 'Sacred Grove'
-                : 'Forest',
-      };
-    }
-    return { kind: 'loading', icon: 'explore', title: 'Location details', kicker: null };
   }
+  return { kind: 'landmark', icon: 'account_balance', title, kicker: 'Landmark' };
+}
 
-  if (feature?.kind === 'realm') {
+function settlementSubject(
+  self: FeatureInspectorView,
+  settlement: NonNullable<InspectHit['settlement']>,
+): Subject {
+  const tier = self.TIER[settlement.administrativeTier];
+  return {
+    kind: 'settlement',
+    icon: tier.icon,
+    title: settlement.name,
+    kicker: tier.label,
+  };
+}
+
+function resolveNoHitSubject(self: FeatureInspectorView): Subject {
+  if (self.inspectedVolcano) return volcanoSubject(self.inspectedVolcano.name);
+  if (self.inspectedNaturalLandmark) {
+    return naturalLandmarkSubject(self, self.inspectedNaturalLandmark);
+  }
+  return { kind: 'loading', icon: 'explore', title: 'Location details', kicker: null };
+}
+
+function resolveFeatureSubject(
+  self: FeatureInspectorView,
+  hit: InspectHit,
+  feature: MapFeature,
+): Subject | null {
+  if (feature.kind === 'realm') {
     return {
       kind: 'realm',
       icon: self.TERRITORY_HEADER.realm.icon,
@@ -58,44 +99,19 @@ export function computeFeatureInspectorSubject(self: FeatureInspectorView): Subj
       kicker: 'Realm',
     };
   }
-  if (feature?.kind === 'ward') {
-    return {
-      kind: 'ward',
-      icon: 'holiday_village',
-      title: feature.name,
-      kicker: 'Ward',
-    };
+  if (feature.kind === 'ward') {
+    return { kind: 'ward', icon: 'holiday_village', title: feature.name, kicker: 'Ward' };
   }
-  if (feature?.kind === 'landmark') {
-    const s = hit.settlement;
-    let landmarkTitle = feature.name;
-    if (s) {
-      if (feature.institutionId === 'ruin-1') {
-        landmarkTitle = self.ruinChipLabel(s);
-      } else {
-        const inst = s.institutions.find((i) => i.id === feature.institutionId);
-        if (inst) landmarkTitle = self.institutionChipLabel(inst, s);
-      }
-    }
-    return {
-      kind: 'landmark',
-      icon: 'account_balance',
-      title: landmarkTitle,
-      kicker: 'Landmark',
-    };
+  if (feature.kind === 'landmark') {
+    return resolveLandmarkSubject(self, hit.settlement, feature.institutionId, feature.name);
   }
-  if (feature?.kind === 'city' && hit.settlement) {
-    const tier = self.TIER[hit.settlement.administrativeTier];
-    return {
-      kind: 'settlement',
-      icon: tier.icon,
-      title: hit.settlement.name,
-      kicker: tier.label,
-    };
+  if (feature.kind === 'city' && hit.settlement) {
+    return settlementSubject(self, hit.settlement);
   }
-  if (feature?.kind === 'rural-site') {
+  if (feature.kind === 'rural-site') {
     const rs =
-      (store.summary?.ruralSites ?? []).find((r) => r.id === feature.siteId) ?? hit.ruralSite;
+      (self.props.store.summary?.ruralSites ?? []).find((r) => r.id === feature.siteId) ??
+      hit.ruralSite;
     if (rs) {
       return {
         kind: 'rural-site',
@@ -105,37 +121,39 @@ export function computeFeatureInspectorSubject(self: FeatureInspectorView): Subj
       };
     }
   }
-  if (forcedVolcanoId != null && inspectedVolcano) {
-    return {
-      kind: 'volcano',
-      icon: 'volcano',
-      title: inspectedVolcano.name,
-      kicker: 'Volcano',
-    };
-  }
+  return null;
+}
+
+function resolveWaterSubject(self: FeatureInspectorView, hit: InspectHit): Subject {
+  const nl = self.inspectedNaturalLandmark;
+  const waterKindLabel =
+    hit.waterbodyKind === 'saltwater-lake'
+      ? 'Saltwater Lake'
+      : hit.waterbodyKind === 'freshwater-lake' || hit.biome === 'lake' || nl?.kind === 'lake'
+        ? 'Freshwater Lake'
+        : 'Ocean';
+  const lakeName =
+    nl?.kind === 'lake'
+      ? nl.name
+      : hit.waterbodyId != null
+        ? (self.props.store.summary?.lakeNames?.[hit.waterbodyId] ?? null)
+        : null;
+  return {
+    kind: 'water',
+    icon: self.WATER_ICON.icon,
+    swatchHex: BIOME_SWATCH_HEX[hit.biome] ?? '#4971a4',
+    title: lakeName ?? waterKindLabel,
+    kicker: waterKindLabel,
+  };
+}
+
+function resolveHitPrioritySubject(self: FeatureInspectorView, hit: InspectHit): Subject | null {
+  const { inspectedVolcano, inspectedNaturalLandmark } = self;
+  const { forcedVolcanoId, forcedNaturalLandmarkId } = self.props;
+
+  if (forcedVolcanoId != null && inspectedVolcano) return volcanoSubject(inspectedVolcano.name);
   if (forcedNaturalLandmarkId != null && inspectedNaturalLandmark) {
-    const nl = inspectedNaturalLandmark;
-    if (nl.kind === 'lake') {
-      return {
-        kind: 'water',
-        icon: self.WATER_ICON.icon,
-        swatchHex: BIOME_SWATCH_HEX[hit.biome] ?? '#4971a4',
-        title: nl.name,
-        kicker: nl.waterbodyKind === 'saltwater-lake' ? 'Saltwater Lake' : 'Freshwater Lake',
-      };
-    }
-    return {
-      kind: 'natural-landmark',
-      icon: nl.kind === 'peak' ? 'landscape' : 'forest',
-      swatchHex: nl.kind === 'forest' ? (BIOME_SWATCH_HEX[hit.biome] ?? '#5d985d') : undefined,
-      title: nl.name,
-      kicker:
-        nl.kind === 'peak'
-          ? 'Mountain Peak'
-          : (nl.sacredReligionIds?.length ?? 0) > 0 || nl.sacredReligionId != null
-            ? 'Sacred Grove'
-            : 'Forest',
-    };
+    return naturalLandmarkSubject(self, inspectedNaturalLandmark, hit.biome);
   }
   if (hit.ruralSite) {
     return {
@@ -146,22 +164,12 @@ export function computeFeatureInspectorSubject(self: FeatureInspectorView): Subj
     };
   }
   if (hit.landmark) {
-    const s = hit.settlement;
-    let landmarkTitle = hit.landmark.localizedLabel;
-    if (s) {
-      if (hit.landmark.institutionId === 'ruin-1') {
-        landmarkTitle = self.ruinChipLabel(s);
-      } else {
-        const inst = s.institutions.find((i) => i.id === hit.landmark?.institutionId);
-        if (inst) landmarkTitle = self.institutionChipLabel(inst, s);
-      }
-    }
-    return {
-      kind: 'landmark',
-      icon: 'account_balance',
-      title: landmarkTitle,
-      kicker: 'Landmark',
-    };
+    return resolveLandmarkSubject(
+      self,
+      hit.settlement,
+      hit.landmark.institutionId,
+      hit.landmark.localizedLabel,
+    );
   }
   if (hit.building) {
     return {
@@ -171,29 +179,14 @@ export function computeFeatureInspectorSubject(self: FeatureInspectorView): Subj
       kicker: hit.periUrbanKind ? 'Peri-urban building' : 'Building',
     };
   }
-  if (inspectedVolcano) {
-    return {
-      kind: 'volcano',
-      icon: 'volcano',
-      title: inspectedVolcano.name,
-      kicker: 'Volcano',
-    };
-  }
+  if (inspectedVolcano) return volcanoSubject(inspectedVolcano.name);
   if (inspectedNaturalLandmark && inspectedNaturalLandmark.kind !== 'lake') {
-    const nl = inspectedNaturalLandmark;
-    return {
-      kind: 'natural-landmark',
-      icon: nl.kind === 'peak' ? 'landscape' : 'forest',
-      swatchHex: nl.kind === 'forest' ? (BIOME_SWATCH_HEX[hit.biome] ?? '#5d985d') : undefined,
-      title: nl.name,
-      kicker:
-        nl.kind === 'peak'
-          ? 'Mountain Peak'
-          : (nl.sacredReligionIds?.length ?? 0) > 0 || nl.sacredReligionId != null
-            ? 'Sacred Grove'
-            : 'Forest',
-    };
+    return naturalLandmarkSubject(self, inspectedNaturalLandmark, hit.biome);
   }
+  return null;
+}
+
+function resolveHitTerrainSubject(self: FeatureInspectorView, hit: InspectHit): Subject {
   if (hit.waterfall) {
     return {
       kind: 'waterfall',
@@ -203,12 +196,7 @@ export function computeFeatureInspectorSubject(self: FeatureInspectorView): Subj
     };
   }
   if (hit.river) {
-    return {
-      kind: 'river',
-      icon: 'water',
-      title: hit.river.name,
-      kicker: 'River',
-    };
+    return { kind: 'river', icon: 'water', title: hit.river.name, kicker: 'River' };
   }
   if (hit.periUrbanKind) {
     return {
@@ -220,49 +208,15 @@ export function computeFeatureInspectorSubject(self: FeatureInspectorView): Subj
   }
   if (hit.route && self.isRouteOverlayActive(hit.route)) {
     const rt = self.routeTitleAndIcon(hit.route, hit.routeServiceKinds, hit.routeHasExpress);
-    return {
-      kind: 'route',
-      icon: rt.icon,
-      isAirship: rt.isAirship,
-      title: rt.label,
-      kicker: 'Route',
-    };
+    return { kind: 'route', icon: rt.icon, isAirship: rt.isAirship, title: rt.label, kicker: 'Route' };
   }
-  if (hit.settlement) {
-    const tier = self.TIER[hit.settlement.administrativeTier];
-    return {
-      kind: 'settlement',
-      icon: tier.icon,
-      title: hit.settlement.name,
-      kicker: tier.label,
-    };
-  }
+  if (hit.settlement) return settlementSubject(self, hit.settlement);
   if (
     hit.biome === 'ocean' ||
     hit.biome === 'lake' ||
-    inspectedNaturalLandmark?.kind === 'lake'
+    self.inspectedNaturalLandmark?.kind === 'lake'
   ) {
-    const waterKindLabel =
-      hit.waterbodyKind === 'saltwater-lake'
-        ? 'Saltwater Lake'
-        : hit.waterbodyKind === 'freshwater-lake' ||
-            hit.biome === 'lake' ||
-            inspectedNaturalLandmark?.kind === 'lake'
-          ? 'Freshwater Lake'
-          : 'Ocean';
-    const lakeName =
-      inspectedNaturalLandmark?.kind === 'lake'
-        ? inspectedNaturalLandmark.name
-        : hit.waterbodyId != null
-          ? (store.summary?.lakeNames?.[hit.waterbodyId] ?? null)
-          : null;
-    return {
-      kind: 'water',
-      icon: self.WATER_ICON.icon,
-      swatchHex: BIOME_SWATCH_HEX[hit.biome] ?? '#4971a4',
-      title: lakeName ?? waterKindLabel,
-      kicker: waterKindLabel,
-    };
+    return resolveWaterSubject(self, hit);
   }
   const biomeLabel = formatSlugLabel(hit.biome);
   return {
@@ -272,4 +226,25 @@ export function computeFeatureInspectorSubject(self: FeatureInspectorView): Subj
     title: biomeLabel,
     kicker: biomeLabel,
   };
+}
+
+export function computeFeatureInspectorSubject(self: FeatureInspectorView): Subject {
+  const { activeTerritory, territoryModel } = self;
+  const { hit, feature } = self.props;
+
+  if (activeTerritory && territoryModel) {
+    const meta = self.TERRITORY_HEADER[activeTerritory.kind];
+    return {
+      kind: activeTerritory.kind,
+      icon: meta.icon,
+      title: territoryModel.name,
+      kicker: meta.label,
+    };
+  }
+  if (!hit) return resolveNoHitSubject(self);
+  if (feature) {
+    const featureSubject = resolveFeatureSubject(self, hit, feature);
+    if (featureSubject) return featureSubject;
+  }
+  return resolveHitPrioritySubject(self, hit) ?? resolveHitTerrainSubject(self, hit);
 }

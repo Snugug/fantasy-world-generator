@@ -51,6 +51,104 @@ export function tileCacheDbQueueCitySave(self: TileCacheDb, scopeKey: string, se
   self.scheduleFlush();
 }
 
+type PendingTileEntry = [string, NonNullable<ReturnType<TileCacheDb['pendingTiles']['get']>>];
+type PendingCityEntry = [string, NonNullable<ReturnType<TileCacheDb['pendingCities']['get']>>];
+
+function flushTilesInTransaction(
+  self: TileCacheDb,
+  tx: IDBTransaction,
+  tilesBatch: readonly PendingTileEntry[],
+): void {
+  const tileStore = tx.objectStore(TILE_STORE);
+  const tileMetaStore = tx.objectStore(TILE_META_STORE);
+  for (const [key, rec] of tilesBatch) {
+    const meta: KeptTileMeta = {
+      scopeKey: rec.scopeKey,
+      z: rec.z,
+      x: rec.x,
+      y: rec.y,
+      minLon: rec.minLon,
+      minLat: rec.minLat,
+      maxLon: rec.maxLon,
+      maxLat: rec.maxLat,
+      byteLength: rec.byteLength,
+      lastUsedAt: rec.lastUsedAt,
+    };
+    tileStore.put({ payload: rec.payload }, key);
+    tileMetaStore.put(meta, key);
+  }
+  // Walk ONLY the lightweight metadata store (~150 B/tile) so LRU eviction never
+  // deserializes megabytes of binary tile payloads into worker memory.
+  let seenCount = 0;
+  let seenBytes = 0;
+  const cursorReq = tileMetaStore.index(IDX_USED).openCursor(null, 'prev');
+  cursorReq.onsuccess = () => {
+    const cur = cursorReq.result;
+    if (!cur) return;
+    const meta = cur.value as KeptTileMeta;
+    seenCount++;
+    seenBytes += meta.byteLength || 0;
+    if (seenCount > self.maxTileEntries || seenBytes > self.maxTileBytes) {
+      tileMetaStore.delete(cur.primaryKey);
+      tileStore.delete(cur.primaryKey);
+    }
+    cur.continue();
+  };
+}
+
+function flushCitiesInTransaction(
+  self: TileCacheDb,
+  tx: IDBTransaction,
+  citiesBatch: readonly PendingCityEntry[],
+): void {
+  const cityStore = tx.objectStore(CITY_STORE);
+  const cityMetaStore = tx.objectStore(CITY_META_STORE);
+  for (const [key, rec] of citiesBatch) {
+    const meta: KeptCityMeta = {
+      scopeKey: rec.scopeKey,
+      settlementId: rec.settlementId,
+      byteLength: rec.byteLength,
+      lastUsedAt: rec.lastUsedAt,
+    };
+    cityStore.put({ geometry: rec.geometry }, key);
+    cityMetaStore.put(meta, key);
+  }
+  let seenCities = 0;
+  const cursorReq = cityMetaStore.index(IDX_USED).openKeyCursor(null, 'prev');
+  cursorReq.onsuccess = () => {
+    const cur = cursorReq.result;
+    if (!cur) return;
+    if (++seenCities > self.maxCityEntries) {
+      cityMetaStore.delete(cur.primaryKey);
+      cityStore.delete(cur.primaryKey);
+    }
+    cur.continue();
+  };
+}
+
+async function runFlushTransaction(
+  self: TileCacheDb,
+  tilesBatch: readonly PendingTileEntry[],
+  citiesBatch: readonly PendingCityEntry[],
+): Promise<void> {
+  try {
+    const db = await self.open();
+    await new Promise<void>((resolve) => {
+      const storeNames: string[] = [];
+      if (tilesBatch.length > 0) storeNames.push(TILE_STORE, TILE_META_STORE);
+      if (citiesBatch.length > 0) storeNames.push(CITY_STORE, CITY_META_STORE);
+      const tx = db.transaction(storeNames, 'readwrite');
+      if (tilesBatch.length > 0) flushTilesInTransaction(self, tx, tilesBatch);
+      if (citiesBatch.length > 0) flushCitiesInTransaction(self, tx, citiesBatch);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } catch {
+    // Silent degradation: cache write failure never breaks tile rendering.
+  }
+}
+
 /** Flushes all queued tile and city writes in a single IDB transaction and enforces LRU budgets. */
 export function tileCacheDbFlush(self: TileCacheDb): Promise<void> {
   if (self.flushTimer !== null) {
@@ -65,87 +163,7 @@ export function tileCacheDbFlush(self: TileCacheDb): Promise<void> {
   self.pendingTiles.clear();
   self.pendingCities.clear();
 
-  self.flushing = self.flushing.then(async () => {
-    try {
-      const db = await self.open();
-      await new Promise<void>((resolve) => {
-        const storeNames: string[] = [];
-        if (tilesBatch.length > 0) storeNames.push(TILE_STORE, TILE_META_STORE);
-        if (citiesBatch.length > 0) storeNames.push(CITY_STORE, CITY_META_STORE);
-        const tx = db.transaction(storeNames, 'readwrite');
-
-        if (tilesBatch.length > 0) {
-          const tileStore = tx.objectStore(TILE_STORE);
-          const tileMetaStore = tx.objectStore(TILE_META_STORE);
-          for (const [key, rec] of tilesBatch) {
-            const meta: KeptTileMeta = {
-              scopeKey: rec.scopeKey,
-              z: rec.z,
-              x: rec.x,
-              y: rec.y,
-              minLon: rec.minLon,
-              minLat: rec.minLat,
-              maxLon: rec.maxLon,
-              maxLat: rec.maxLat,
-              byteLength: rec.byteLength,
-              lastUsedAt: rec.lastUsedAt,
-            };
-            tileStore.put({ payload: rec.payload }, key);
-            tileMetaStore.put(meta, key);
-          }
-          // Walk ONLY the lightweight metadata store (~150 B/tile) so LRU eviction never
-          // deserializes megabytes of binary tile payloads into worker memory.
-          let seenCount = 0;
-          let seenBytes = 0;
-          const cursorReq = tileMetaStore.index(IDX_USED).openCursor(null, 'prev');
-          cursorReq.onsuccess = () => {
-            const cur = cursorReq.result;
-            if (!cur) return;
-            const meta = cur.value as KeptTileMeta;
-            seenCount++;
-            seenBytes += meta.byteLength || 0;
-            if (seenCount > self.maxTileEntries || seenBytes > self.maxTileBytes) {
-              tileMetaStore.delete(cur.primaryKey);
-              tileStore.delete(cur.primaryKey);
-            }
-            cur.continue();
-          };
-        }
-
-        if (citiesBatch.length > 0) {
-          const cityStore = tx.objectStore(CITY_STORE);
-          const cityMetaStore = tx.objectStore(CITY_META_STORE);
-          for (const [key, rec] of citiesBatch) {
-            const meta: KeptCityMeta = {
-              scopeKey: rec.scopeKey,
-              settlementId: rec.settlementId,
-              byteLength: rec.byteLength,
-              lastUsedAt: rec.lastUsedAt,
-            };
-            cityStore.put({ geometry: rec.geometry }, key);
-            cityMetaStore.put(meta, key);
-          }
-          let seenCities = 0;
-          const cursorReq = cityMetaStore.index(IDX_USED).openKeyCursor(null, 'prev');
-          cursorReq.onsuccess = () => {
-            const cur = cursorReq.result;
-            if (!cur) return;
-            if (++seenCities > self.maxCityEntries) {
-              cityMetaStore.delete(cur.primaryKey);
-              cityStore.delete(cur.primaryKey);
-            }
-            cur.continue();
-          };
-        }
-
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-        tx.onabort = () => resolve();
-      });
-    } catch {
-      // Silent degradation: cache write failure never breaks tile rendering.
-    }
-  });
+  self.flushing = self.flushing.then(() => runFlushTransaction(self, tilesBatch, citiesBatch));
   return self.flushing;
 }
 

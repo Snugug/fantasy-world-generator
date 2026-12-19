@@ -198,64 +198,43 @@ describe('buildRealmA11yGroups', () => {
   });
 });
 
+function makeSunSearchGroups() {
+  const summary = makeSummary();
+  summary.polities.push({
+    id: 3,
+    name: 'Sunspire Marches',
+    colorHex: '#cc9944',
+    capitalSettlementId: 31,
+  } as never);
+  summary.settlements.push(
+    { id: 31, name: 'Sundown', polityId: 3, administrativeTier: 'capital', population: 25000, lon: 1, lat: 30 } as never,
+    { id: 32, name: 'New Sunhaven', polityId: 3, administrativeTier: 'municipal', population: 80000, lon: 2, lat: 31 } as never,
+    { id: 33, name: 'Sunlit Hamlet', polityId: 3, administrativeTier: 'none', population: 500, lon: 3, lat: 32 } as never,
+  );
+  const details = new Map<number, { wards: CityA11yWard[]; landmarks: CityA11yLandmark[] }>([
+    [
+      20,
+      {
+        wards: [{ id: 'w1', name: 'Sun Market', landUse: 'commercial', lon: 8.01, lat: 35.01, outline: [] }],
+        landmarks: [
+          {
+            institutionId: 'i1',
+            localizedLabel: 'Sun Temple',
+            kind: 'temple',
+            scale: 'major',
+            lon: 8.02,
+            lat: 35.02,
+          },
+        ],
+      },
+    ],
+  ]);
+  return buildRealmA11yGroups(summary, details, STREET_A11Y_MIN_ZOOM, 20);
+}
+
 describe('searchA11yFeatures', () => {
   it('matches case-insensitively, ranks exact then prefix before substring, prefers capitals/realms on ties, and caps to limit', () => {
-    const summary = makeSummary();
-    summary.polities.push({
-      id: 3,
-      name: 'Sunspire Marches',
-      colorHex: '#cc9944',
-      capitalSettlementId: 31,
-    } as never);
-    summary.settlements.push(
-      {
-        id: 31,
-        name: 'Sundown',
-        polityId: 3,
-        administrativeTier: 'capital',
-        population: 25000,
-        lon: 1,
-        lat: 30,
-      } as never,
-      {
-        id: 32,
-        name: 'New Sunhaven',
-        polityId: 3,
-        administrativeTier: 'municipal',
-        population: 80000,
-        lon: 2,
-        lat: 31,
-      } as never,
-      {
-        id: 33,
-        name: 'Sunlit Hamlet',
-        polityId: 3,
-        administrativeTier: 'none',
-        population: 500,
-        lon: 3,
-        lat: 32,
-      } as never,
-    );
-    const details = new Map<number, { wards: CityA11yWard[]; landmarks: CityA11yLandmark[] }>([
-      [
-        20,
-        {
-          wards: [{ id: 'w1', name: 'Sun Market', landUse: 'commercial', lon: 8.01, lat: 35.01, outline: [] }],
-          landmarks: [
-            {
-              institutionId: 'i1',
-              localizedLabel: 'Sun Temple',
-              kind: 'temple',
-              scale: 'major',
-              lon: 8.02,
-              lat: 35.02,
-            },
-          ],
-        },
-      ],
-    ]);
-
-    const groups = buildRealmA11yGroups(summary, details, STREET_A11Y_MIN_ZOOM, 20);
+    const groups = makeSunSearchGroups();
 
     // Empty query returns top features capped to limit, preferring realms and capitals
     const initial = searchA11yFeatures(groups, '', 4);

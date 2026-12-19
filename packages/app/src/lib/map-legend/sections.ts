@@ -19,11 +19,9 @@ import type { MapLegendArgs } from './map-legend-args.js';
 import { naturalFormationSections, ruralSiteEntries, seismicEntries } from './marker-entries.js';
 import { isLivingCulture } from '@fantasy-maps/core';
 
-/** Part of `mapLegend`: `road`, `sections`, `travel`, `borderEntries`, `livingLanguages`, `livingCultures` and what goes with them. */
-export function mapLegendSections(args: MapLegendArgs) {
-  const { cultures, languages, options, religions, style, tech } = args;
+function settlementAndRoadSections(style: MapLegendArgs['style']): LegendSection[] {
   const road = uniformOf(style, 'routes', 'u_strokeColor', INK);
-  const sections: LegendSection[] = [
+  return [
     {
       id: 'settlements',
       title: 'Points of Interest',
@@ -66,6 +64,9 @@ export function mapLegendSections(args: MapLegendArgs) {
       ],
     },
   ];
+}
+
+function travelEntries(style: MapLegendArgs['style'], tech: MapLegendArgs['tech']): LegendEntry[] {
   const travel: LegendEntry[] = [];
   if (tech.rail) {
     const rail = css(uniformOf(style, 'rails', 'u_strokeColor', INK));
@@ -74,25 +75,27 @@ export function mapLegendSections(args: MapLegendArgs) {
     if (tech.railTunnels) {
       travel.push({ id: 'railway-tunnel', label: 'Railway tunnel', description: 'Track under a hill, between the ticks at its portals.', sample: { kind: 'line', pattern: 'tunnel', color: rail, accent: casing } });
     }
-    travel.push({
-      id: 'train-routes',
-      label: 'Passenger trains',
-      description:
-        'One colour for each train service; services sharing track run side by side. Zoomed in to the streets, each is drawn on the track its trains run on: on both running tracks of the line, and through a station along the platform, through or bay track its trains use, sharing the track with the others that use it.',
-      sample: { kind: 'line', pattern: 'services', color: 'rgb(217 28 28)', accent: 'rgb(33 150 51)', casing: css(SERVICE_CASING) },
-    });
-    travel.push({
-      id: 'express-trains',
-      label: 'Express trains',
-      description: 'An express, calling only at the principal towns and junctions, drawn as a double line beside the all-stations trains on the same track.',
-      sample: { kind: 'line', pattern: 'express', color: 'rgb(217 28 28)', accent: css(SERVICE_CASING), casing: css(SERVICE_CASING) },
-    });
-    travel.push({
-      id: 'goods-trains',
-      label: 'Goods trains',
-      description: 'A goods service, drawn as a chain of wagons; it runs on the same track as passenger trains. At street zoom, where a town\'s goods go to a depot, a short trip train of its own colour carries the wagons between the station\'s exchange sidings and the depot.',
-      sample: { kind: 'line', pattern: 'goods', color: 'rgb(217 28 28)', accent: css(GOODS_COUPLING), casing: css(GOODS_CASING) },
-    });
+    travel.push(
+      {
+        id: 'train-routes',
+        label: 'Passenger trains',
+        description:
+          'One colour for each train service; services sharing track run side by side. Zoomed in to the streets, each is drawn on the track its trains run on: on both running tracks of the line, and through a station along the platform, through or bay track its trains use, sharing the track with the others that use it.',
+        sample: { kind: 'line', pattern: 'services', color: 'rgb(217 28 28)', accent: 'rgb(33 150 51)', casing: css(SERVICE_CASING) },
+      },
+      {
+        id: 'express-trains',
+        label: 'Express trains',
+        description: 'An express, calling only at the principal towns and junctions, drawn as a double line beside the all-stations trains on the same track.',
+        sample: { kind: 'line', pattern: 'express', color: 'rgb(217 28 28)', accent: css(SERVICE_CASING), casing: css(SERVICE_CASING) },
+      },
+      {
+        id: 'goods-trains',
+        label: 'Goods trains',
+        description: 'A goods service, drawn as a chain of wagons; it runs on the same track as passenger trains. At street zoom, where a town\'s goods go to a depot, a short trip train of its own colour carries the wagons between the station\'s exchange sidings and the depot.',
+        sample: { kind: 'line', pattern: 'goods', color: 'rgb(217 28 28)', accent: css(GOODS_COUPLING), casing: css(GOODS_CASING) },
+      },
+    );
   }
   if (tech.airship) {
     travel.push({
@@ -110,7 +113,10 @@ export function mapLegendSections(args: MapLegendArgs) {
       sample: { kind: 'line', pattern: 'teleport', color: css(uniformOf(style, 'teleportation', 'u_strokeColor', INK)), accent: css(uniformOf(style, 'teleportation', 'u_accentColor', TELEPORT_CASING), 1) },
     });
   }
-  if (travel.length > 0) sections.push({ id: 'travel', title: 'Rail & other travel', entries: travel });
+  return travel;
+}
+
+function borderAndWaterSection(style: MapLegendArgs['style']): LegendSection {
   const borderEntries: LegendEntry[] = [
     {
       id: 'border',
@@ -150,38 +156,30 @@ export function mapLegendSections(args: MapLegendArgs) {
       },
     });
   }
-  sections.push(
-    {
-      id: 'lines',
-      title: 'Borders & water',
-      entries: [
-        ...borderEntries,
-        {
-          id: 'river',
-          label: 'River',
-          description: 'Wider where it carries more water.',
-          sample: { kind: 'line', pattern: 'solid', color: css(uniformOf(style, 'rivers', 'u_strokeColor', INK)), widthPx: 2.4 },
-        },
-        {
-          id: 'coastline',
-          label: 'Coastline',
-          description: 'The edge of the land.',
-          sample: { kind: 'line', pattern: 'solid', color: css(uniformOf(style, 'coastlines', 'u_strokeColor', INK)), widthPx: 1.6 },
-        },
-      ],
-    },
-    ...naturalFormationSections(style, options),
-    {
-      id: 'biomes',
-      title: 'Biomes',
-      entries: BIOME_GUIDE_ENTRIES.map((b) => ({
-        id: `biome-${b.id}`,
-        label: b.label,
-        description: b.description,
-        sample: { kind: 'swatch', color: b.swatchHex },
-      })),
-    },
-  );
+  return {
+    id: 'lines',
+    title: 'Borders & water',
+    entries: [
+      ...borderEntries,
+      {
+        id: 'river',
+        label: 'River',
+        description: 'Wider where it carries more water.',
+        sample: { kind: 'line', pattern: 'solid', color: css(uniformOf(style, 'rivers', 'u_strokeColor', INK)), widthPx: 2.4 },
+      },
+      {
+        id: 'coastline',
+        label: 'Coastline',
+        description: 'The edge of the land.',
+        sample: { kind: 'line', pattern: 'solid', color: css(uniformOf(style, 'coastlines', 'u_strokeColor', INK)), widthPx: 1.6 },
+      },
+    ],
+  };
+}
+
+function worldLoreSections(args: MapLegendArgs): LegendSection[] {
+  const { cultures, languages, religions } = args;
+  const sections: LegendSection[] = [];
   if (religions.length > 0) {
     sections.push({
       id: 'religions',
@@ -231,6 +229,30 @@ export function mapLegendSections(args: MapLegendArgs) {
       })),
     });
   }
+  return sections;
+}
+
+/** Part of `mapLegend`: `road`, `sections`, `travel`, `borderEntries`, `livingLanguages`, `livingCultures` and what goes with them. */
+export function mapLegendSections(args: MapLegendArgs) {
+  const { options, style, tech } = args;
+  const sections: LegendSection[] = [...settlementAndRoadSections(style)];
+  const travel = travelEntries(style, tech);
+  if (travel.length > 0) sections.push({ id: 'travel', title: 'Rail & other travel', entries: travel });
+  sections.push(
+    borderAndWaterSection(style),
+    ...naturalFormationSections(style, options),
+    {
+      id: 'biomes',
+      title: 'Biomes',
+      entries: BIOME_GUIDE_ENTRIES.map((b) => ({
+        id: `biome-${b.id}`,
+        label: b.label,
+        description: b.description,
+        sample: { kind: 'swatch', color: b.swatchHex },
+      })),
+    },
+    ...worldLoreSections(args),
+  );
   if (options.hasTectonics) {
     const geoEntries = seismicEntries(style);
     if (geoEntries.length > 0) sections.push({ id: 'geology', title: 'Geology & Hazards', entries: geoEntries });

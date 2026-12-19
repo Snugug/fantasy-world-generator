@@ -77,6 +77,78 @@ function makeSettlement(overrides: Partial<Settlement> = {}): Settlement {
   } as unknown as Settlement;
 }
 
+function makeTerritoryGeography() {
+  return {
+    'polity:1': {
+      anchorLon: 1.5,
+      anchorLat: 2.5,
+      bounds: { minLon: 0, minLat: 0, maxLon: 3, maxLat: 3 },
+      biomes: [
+        { biome: 'temperate-deciduous-forest', share: 0.65 },
+        { biome: 'temperate-grassland', share: 0.35 },
+      ],
+      minElevM: 40,
+      maxElevM: 1850,
+      minTempC: 6.2,
+      maxTempC: 15.8,
+      meanPrecipMm: 890,
+      peakSeismicHazard: 0.25,
+      cellReligions: [{ id: 1, share: 1 }],
+      cellLanguages: [{ id: 1, share: 1 }],
+      cellCultures: [{ id: 1, share: 1 }],
+    },
+    'province:10': {
+      anchorLon: 1.5,
+      anchorLat: 2.5,
+      bounds: { minLon: 0, minLat: 0, maxLon: 2, maxLat: 2 },
+      biomes: [{ biome: 'temperate-grassland', share: 1 }],
+      minElevM: 120,
+      maxElevM: 740,
+      minTempC: 9.0,
+      maxTempC: 14.0,
+      meanPrecipMm: 760,
+      peakSeismicHazard: 0,
+      cellReligions: [],
+      cellLanguages: [],
+      cellCultures: [],
+    },
+    'municipality:100': {
+      anchorLon: 1.5,
+      anchorLat: 2.5,
+      bounds: { minLon: 1, minLat: 1, maxLon: 2, maxLat: 2 },
+      biomes: [{ biome: 'temperate-deciduous-forest', share: 1 }],
+      minElevM: 40,
+      maxElevM: 220,
+      minTempC: 12.1,
+      maxTempC: 13.5,
+      meanPrecipMm: 880,
+      peakSeismicHazard: 0.1,
+      cellReligions: [],
+      cellLanguages: [],
+      cellCultures: [],
+    },
+  };
+}
+
+function makeTestInstitution(
+  id: string,
+  kind: Institution['kind'],
+  scale: Institution['scale'],
+  opts: { anchoredWardId?: string; domain?: Institution['domain']; tag?: string } = {},
+): Institution {
+  return {
+    id,
+    kind,
+    scale,
+    anchoredWardId: opts.anchoredWardId ?? 'w1',
+    domain: opts.domain ?? 'civic',
+    distribution: 'landmark',
+    fortified: false,
+    pinned: false,
+    tag: opts.tag,
+  };
+}
+
 function makeSummary(): WorldSummary {
   const s1 = makeSettlement({ id: 1, name: 'Aldenmere', population: 12000 });
   const s2 = makeSettlement({
@@ -88,16 +160,9 @@ function makeSummary(): WorldSummary {
     economy: {
       ...s1.economy,
       prosperity: 35,
-      wealthShares: {
-        elite: 0.02,
-        affluent: 0.1,
-        modest: 0.4,
-        poor: 0.38,
-        destitute: 0.1,
-      },
+      wealthShares: { elite: 0.02, affluent: 0.1, modest: 0.4, poor: 0.38, destitute: 0.1 },
     },
   });
-
   const polity = {
     id: 1,
     name: 'Valenmark',
@@ -117,56 +182,7 @@ function makeSummary(): WorldSummary {
     polityGeo: {
       1: { anchorLon: 1.5, anchorLat: 2.5, bounds: { minLon: 0, minLat: 0, maxLon: 3, maxLat: 3 } },
     },
-    territoryGeography: {
-      'polity:1': {
-        anchorLon: 1.5,
-        anchorLat: 2.5,
-        bounds: { minLon: 0, minLat: 0, maxLon: 3, maxLat: 3 },
-        biomes: [
-          { biome: 'temperate-deciduous-forest', share: 0.65 },
-          { biome: 'temperate-grassland', share: 0.35 },
-        ],
-        minElevM: 40,
-        maxElevM: 1850,
-        minTempC: 6.2,
-        maxTempC: 15.8,
-        meanPrecipMm: 890,
-        peakSeismicHazard: 0.25,
-        cellReligions: [{ id: 1, share: 1 }],
-        cellLanguages: [{ id: 1, share: 1 }],
-        cellCultures: [{ id: 1, share: 1 }],
-      },
-      'province:10': {
-        anchorLon: 1.5,
-        anchorLat: 2.5,
-        bounds: { minLon: 0, minLat: 0, maxLon: 2, maxLat: 2 },
-        biomes: [{ biome: 'temperate-grassland', share: 1 }],
-        minElevM: 120,
-        maxElevM: 740,
-        minTempC: 9.0,
-        maxTempC: 14.0,
-        meanPrecipMm: 760,
-        peakSeismicHazard: 0,
-        cellReligions: [],
-        cellLanguages: [],
-        cellCultures: [],
-      },
-      'municipality:100': {
-        anchorLon: 1.5,
-        anchorLat: 2.5,
-        bounds: { minLon: 1, minLat: 1, maxLon: 2, maxLat: 2 },
-        biomes: [{ biome: 'temperate-deciduous-forest', share: 1 }],
-        minElevM: 40,
-        maxElevM: 220,
-        minTempC: 12.1,
-        maxTempC: 13.5,
-        meanPrecipMm: 880,
-        peakSeismicHazard: 0.1,
-        cellReligions: [],
-        cellLanguages: [],
-        cellCultures: [],
-      },
-    },
+    territoryGeography: makeTerritoryGeography(),
     cultures: [{ id: 1, name: 'Aldenic', colorHex: '#cc6644', status: 'living' }],
     religions: [
       { id: 1, name: 'Solaris', colorHex: '#e5c67b', deities: [], tenets: [] },
@@ -185,6 +201,205 @@ function makeSummary(): WorldSummary {
     routeCount: 0,
     glyphAtlas: { width: 1, height: 1, baseFontSize: 24, glyphs: {}, alphaTexels: new Uint8Array(1) },
   } as unknown as WorldSummary;
+}
+
+function makeSampleNaturalLandmarks(): NonNullable<WorldSummary['naturalLandmarks']> {
+  return [
+    {
+      id: 'lake-5',
+      kind: 'lake',
+      name: 'Mirror Lake',
+      lon: 1.3,
+      lat: 2.2,
+      cellId: 7,
+      waterbodyId: 5,
+      waterbodyKind: 'freshwater-lake',
+      sacredReligionId: 1,
+      polityId: 1,
+      provinceId: 10,
+      municipalityId: 100,
+      prominence: 600,
+    },
+    {
+      id: 'peak-8',
+      kind: 'peak',
+      name: 'Skycrest Peak',
+      lon: 1.6,
+      lat: 2.4,
+      cellId: 8,
+      elevationMeters: 3100,
+      polityId: 1,
+      provinceId: 10,
+      municipalityId: 100,
+      prominence: 3100,
+    },
+    {
+      id: 'forest-9',
+      kind: 'forest',
+      name: 'Whispering Grove',
+      lon: 1.4,
+      lat: 2.5,
+      cellId: 9,
+      sacredReligionId: 1,
+      polityId: 1,
+      provinceId: 10,
+      municipalityId: 100,
+      prominence: 450,
+    },
+  ];
+}
+
+function makeNatureLandmarksFixture(): WorldSummary {
+  const base = makeSummary();
+  const s1 = makeSettlement({
+    id: 1,
+    name: 'Sylva',
+    population: 30_000,
+    religionShares: { 1: 1 },
+    institutions: [makeTestInstitution('p1', 'palace', 'monumental')],
+  });
+  return {
+    ...base,
+    religions: [
+      {
+        id: 1,
+        name: 'Green Way',
+        colorHex: '#4f9f63',
+        form: 'animism',
+        centerSettlementId: 1,
+        deities: [],
+        tenets: ['Sacred Groves'],
+      } as unknown as WorldSummary['religions'][number],
+    ],
+    settlements: [s1],
+    volcanoes: [
+      {
+        id: 10,
+        name: 'Mount Ember',
+        kind: 'stratovolcano',
+        activity: 'active',
+        tectonicSetting: 'subduction-arc',
+        cellId: 4,
+        lon: 1.0,
+        lat: 2.0,
+        elevationMeters: 2800,
+        plateId: 1,
+      },
+    ],
+    volcanoSacredReligionIds: { 10: [1] },
+    naturalLandmarks: makeSampleNaturalLandmarks(),
+    territoryGeography: {
+      ...base.territoryGeography!,
+      'polity:1': {
+        ...base.territoryGeography!['polity:1']!,
+        volcanoIds: [10],
+        naturalLandmarkIds: ['lake-5', 'peak-8', 'forest-9'],
+      },
+    },
+  };
+}
+
+function makeSpreadLandmarksSummary(): WorldSummary {
+  const base = makeSummary();
+  const s1 = makeSettlement({
+    id: 1,
+    name: 'Capital',
+    population: 50_000,
+    institutions: [
+      makeTestInstitution('c1', 'palace', 'monumental', { anchoredWardId: 'w1' }),
+      makeTestInstitution('c2', 'university', 'monumental', { anchoredWardId: 'w1' }),
+      makeTestInstitution('c3', 'warehouse', 'monumental', { anchoredWardId: 'w1' }),
+      makeTestInstitution('c4', 'guardhouse', 'major', { anchoredWardId: 'w1' }),
+      makeTestInstitution('c5', 'arena', 'major', { anchoredWardId: 'w1' }),
+    ],
+  });
+  const s2 = makeSettlement({
+    id: 2,
+    name: 'Holybrook',
+    administrativeTier: 'provincial',
+    population: 4_000,
+    architecture: { primaryStyle: 'medieval-european', layeringMode: 'reoccupied-ruin' },
+    institutions: [makeTestInstitution('h1', 'temple', 'major', { anchoredWardId: 'w2' })],
+  });
+  const s3 = makeSettlement({
+    id: 3,
+    name: 'Starwatch',
+    administrativeTier: 'municipal',
+    population: 2_000,
+    institutions: [makeTestInstitution('st1', 'observatory', 'monumental', { anchoredWardId: 'w3' })],
+  });
+  return {
+    ...base,
+    settlements: [s1, s2, s3],
+    volcanoes: [
+      {
+        id: 77,
+        name: 'Mount Ashpeak',
+        kind: 'stratovolcano',
+        activity: 'active',
+        tectonicSetting: 'subduction-arc',
+        cellId: 5,
+        lon: 1.2,
+        lat: 2.1,
+        elevationMeters: 3420,
+        plateId: 1,
+      },
+    ],
+    territoryGeography: {
+      ...base.territoryGeography!,
+      'polity:1': { ...base.territoryGeography!['polity:1']!, volcanoIds: [77] },
+    },
+  };
+}
+
+function makeFilteredLandmarksSummary(): WorldSummary {
+  const base = makeSummary();
+  const cap = makeSettlement({
+    id: 1,
+    name: 'Yaromna',
+    population: 50_000,
+    institutions: [
+      makeTestInstitution('p1', 'palace', 'monumental'),
+      makeTestInstitution('t1', 'temple', 'monumental', { domain: 'religious', tag: 'Weave of Kalyug' }),
+    ],
+  });
+  const provHoly = makeSettlement({
+    id: 2,
+    name: 'Svetlograd',
+    administrativeTier: 'provincial',
+    population: 18_000,
+    architecture: { primaryStyle: 'medieval-european', layeringMode: 'reoccupied-ruin', substrateCultureId: 1 },
+    institutions: [
+      makeTestInstitution('p2', 'palace', 'monumental'),
+      makeTestInstitution('t2', 'temple', 'major', { domain: 'religious', tag: 'Weave of Kalyug' }),
+    ],
+  });
+  const provMundane = makeSettlement({
+    id: 3,
+    name: 'Novodvor',
+    administrativeTier: 'provincial',
+    population: 12_000,
+    architecture: { primaryStyle: 'medieval-european', layeringMode: 'reoccupied-ruin', substrateCultureId: 1 },
+    institutions: [
+      makeTestInstitution('t3', 'temple', 'major', { domain: 'religious', tag: 'Weave of Kalyug' }),
+    ],
+  });
+  return {
+    ...base,
+    religions: [
+      {
+        id: 1,
+        name: 'Weave of Kalyug',
+        colorHex: '#e5c67b',
+        form: 'deity',
+        centerSettlementId: 1,
+        holySiteSettlementIds: [2],
+        deities: [],
+        tenets: [],
+      } as unknown as WorldSummary['religions'][number],
+    ],
+    settlements: [cap, provHoly, provMundane],
+  };
 }
 
 describe('inspector-model', () => {
@@ -265,75 +480,7 @@ describe('inspector-model', () => {
   });
 
   it('spreads territory landmarks across cities, excludes mundane buildings, and surfaces volcanoes & ruins', () => {
-    const base = makeSummary();
-    const inst = (
-      id: string,
-      kind: Institution['kind'],
-      scale: Institution['scale'],
-      anchoredWardId: string,
-    ): Institution => ({
-      id,
-      kind,
-      scale,
-      anchoredWardId,
-      domain: 'civic',
-      distribution: 'landmark',
-      fortified: false,
-      pinned: false,
-    });
-    const s1 = makeSettlement({
-      id: 1,
-      name: 'Capital',
-      population: 50_000,
-      institutions: [
-        inst('c1', 'palace', 'monumental', 'w1'),
-        inst('c2', 'university', 'monumental', 'w1'),
-        inst('c3', 'warehouse', 'monumental', 'w1'),
-        inst('c4', 'guardhouse', 'major', 'w1'),
-        inst('c5', 'arena', 'major', 'w1'),
-      ],
-    });
-    const s2 = makeSettlement({
-      id: 2,
-      name: 'Holybrook',
-      administrativeTier: 'provincial',
-      population: 4_000,
-      architecture: { primaryStyle: 'medieval-european', layeringMode: 'reoccupied-ruin' },
-      institutions: [inst('h1', 'temple', 'major', 'w2')],
-    });
-    const s3 = makeSettlement({
-      id: 3,
-      name: 'Starwatch',
-      administrativeTier: 'municipal',
-      population: 2_000,
-      institutions: [inst('st1', 'observatory', 'monumental', 'w3')],
-    });
-    const richSummary: WorldSummary = {
-      ...base,
-      settlements: [s1, s2, s3],
-      volcanoes: [
-        {
-          id: 77,
-          name: 'Mount Ashpeak',
-          kind: 'stratovolcano',
-          activity: 'active',
-          tectonicSetting: 'subduction-arc',
-          cellId: 5,
-          lon: 1.2,
-          lat: 2.1,
-          elevationMeters: 3420,
-          plateId: 1,
-        },
-      ],
-      territoryGeography: {
-        ...base.territoryGeography!,
-        'polity:1': {
-          ...base.territoryGeography!['polity:1']!,
-          volcanoIds: [77],
-        },
-      },
-    };
-    const realm = buildTerritoryViewModel('realm', 1, richSummary)!;
+    const realm = buildTerritoryViewModel('realm', 1, makeSpreadLandmarksSummary())!;
     const labels = realm.majorLandmarks.map((l) => l.label);
     expect(labels).not.toContain('Warehouse');
     expect(labels).not.toContain('Guardhouse');
@@ -386,74 +533,7 @@ describe('inspector-model', () => {
   });
 
   it('filters generic provincial temples and non-seat palaces and deduplicates shared precursor ruins', () => {
-    const base = makeSummary();
-    const inst = (
-      id: string,
-      kind: Institution['kind'],
-      scale: Institution['scale'],
-      domain: Institution['domain'] = 'civic',
-      tag?: string,
-    ): Institution => ({
-      id,
-      kind,
-      scale,
-      anchoredWardId: 'w1',
-      domain,
-      distribution: 'landmark',
-      fortified: false,
-      pinned: false,
-      tag,
-    });
-
-    const cap = makeSettlement({
-      id: 1,
-      name: 'Yaromna',
-      population: 50_000,
-      institutions: [
-        inst('p1', 'palace', 'monumental', 'civic'),
-        inst('t1', 'temple', 'monumental', 'religious', 'Weave of Kalyug'),
-      ],
-    });
-    const provHoly = makeSettlement({
-      id: 2,
-      name: 'Svetlograd',
-      administrativeTier: 'provincial',
-      population: 18_000,
-      architecture: { primaryStyle: 'medieval-european', layeringMode: 'reoccupied-ruin', substrateCultureId: 1 },
-      institutions: [
-        inst('p2', 'palace', 'monumental', 'civic'),
-        inst('t2', 'temple', 'major', 'religious', 'Weave of Kalyug'),
-      ],
-    });
-    const provMundane = makeSettlement({
-      id: 3,
-      name: 'Novodvor',
-      administrativeTier: 'provincial',
-      population: 12_000,
-      architecture: { primaryStyle: 'medieval-european', layeringMode: 'reoccupied-ruin', substrateCultureId: 1 },
-      institutions: [
-        inst('t3', 'temple', 'major', 'religious', 'Weave of Kalyug'),
-      ],
-    });
-
-    const summary: WorldSummary = {
-      ...base,
-      religions: [
-        {
-          id: 1,
-          name: 'Weave of Kalyug',
-          colorHex: '#e5c67b',
-          form: 'deity',
-          centerSettlementId: 1,
-          holySiteSettlementIds: [2],
-          deities: [],
-          tenets: [],
-        } as unknown as WorldSummary['religions'][number],
-      ],
-      settlements: [cap, provHoly, provMundane],
-    };
-
-    const realm = buildTerritoryViewModel('realm', 1, summary)!;
+    const realm = buildTerritoryViewModel('realm', 1, makeFilteredLandmarksSummary())!;
     const institutionLandmarks = realm.majorLandmarks.filter((l) => l.kind === 'institution');
     // Novodvor has only a non-holy provincial temple and a duplicate precursor ruin (lower pop than Svetlograd)
     expect(institutionLandmarks.some((l) => l.settlementName === 'Novodvor')).toBe(false);
@@ -467,97 +547,7 @@ describe('inspector-model', () => {
   });
 
   it('includes lakes, peaks, and forests alongside volcanoes and prioritizes sacred groves for nature religions', () => {
-    const base = makeSummary();
-    const s1 = makeSettlement({
-      id: 1,
-      name: 'Sylva',
-      population: 30_000,
-      religionShares: { 1: 1 },
-      institutions: [{ id: 'p1', kind: 'palace', scale: 'monumental', domain: 'civic', distribution: 'landmark', fortified: false, pinned: false }],
-    });
-    const summary: WorldSummary = {
-      ...base,
-      religions: [
-        {
-          id: 1,
-          name: 'Green Way',
-          colorHex: '#4f9f63',
-          form: 'animism',
-          centerSettlementId: 1,
-          deities: [],
-          tenets: ['Sacred Groves'],
-        } as unknown as WorldSummary['religions'][number],
-      ],
-      settlements: [s1],
-      volcanoes: [
-        {
-          id: 10,
-          name: 'Mount Ember',
-          kind: 'stratovolcano',
-          activity: 'active',
-          tectonicSetting: 'subduction-arc',
-          cellId: 4,
-          lon: 1.0,
-          lat: 2.0,
-          elevationMeters: 2800,
-          plateId: 1,
-        },
-      ],
-      volcanoSacredReligionIds: { 10: [1] },
-      naturalLandmarks: [
-        {
-          id: 'lake-5',
-          kind: 'lake',
-          name: 'Mirror Lake',
-          lon: 1.3,
-          lat: 2.2,
-          cellId: 7,
-          waterbodyId: 5,
-          waterbodyKind: 'freshwater-lake',
-          sacredReligionId: 1,
-          polityId: 1,
-          provinceId: 10,
-          municipalityId: 100,
-          prominence: 600,
-        },
-        {
-          id: 'peak-8',
-          kind: 'peak',
-          name: 'Skycrest Peak',
-          lon: 1.6,
-          lat: 2.4,
-          cellId: 8,
-          elevationMeters: 3100,
-          polityId: 1,
-          provinceId: 10,
-          municipalityId: 100,
-          prominence: 3100,
-        },
-        {
-          id: 'forest-9',
-          kind: 'forest',
-          name: 'Whispering Grove',
-          lon: 1.4,
-          lat: 2.5,
-          cellId: 9,
-          sacredReligionId: 1,
-          polityId: 1,
-          provinceId: 10,
-          municipalityId: 100,
-          prominence: 450,
-        },
-      ],
-      territoryGeography: {
-        ...base.territoryGeography!,
-        'polity:1': {
-          ...base.territoryGeography!['polity:1']!,
-          volcanoIds: [10],
-          naturalLandmarkIds: ['lake-5', 'peak-8', 'forest-9'],
-        },
-      },
-    };
-
-    const realm = buildTerritoryViewModel('realm', 1, summary)!;
+    const realm = buildTerritoryViewModel('realm', 1, makeNatureLandmarksFixture())!;
     const labels = realm.majorLandmarks.map((l) => l.label);
     expect(labels).toContain('Mount Ember');
     expect(labels).toContain('Mirror Lake');

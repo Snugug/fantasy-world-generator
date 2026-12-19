@@ -105,30 +105,7 @@ async function countTileCacheEntries(page: Page): Promise<{ tiles: number; citie
   );
 }
 
-test('zero black pops on rapid zoom-out and reload-resistant city/world tile caching', async ({
-  page,
-}) => {
-  const pageErrors: string[] = [];
-  const consoleErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') {
-      const locUrl = msg.location().url ?? '';
-      if (locUrl.includes('fonts.googleapis.com') || locUrl.includes('fonts.gstatic.com')) return;
-      consoleErrors.push(msg.text());
-    }
-  });
-
-  await page.goto('/');
-  await waitForWorld(page);
-
-  const mapCanvas = page.getByTestId('map-canvas');
-  const toggleAtlasBtn = page.getByTestId('toggle-generator-panel');
-  if ((await toggleAtlasBtn.getAttribute('aria-expanded')) === 'true') {
-    await toggleAtlasBtn.click();
-  }
-
-  // Pan the capital to viewport center so z16 lands directly on street-level city architecture
+async function centerCapitalForTilePerf(page: Page, mapCanvas: Locator): Promise<void> {
   await expect(mapCanvas).toHaveAttribute('data-capital-screen-x', /.+/);
   for (let attempt = 0; attempt < 2; attempt++) {
     const capX = Number(await mapCanvas.getAttribute('data-capital-screen-x'));
@@ -149,8 +126,47 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
   await mapCanvas.click({ position: { x: capX, y: capY } });
   await expect(page.getByTestId('inspector-settlement')).toBeVisible({ timeout: 10_000 });
   await page.getByTestId('inspector-close').click();
+}
 
-  // 1. Zoom in deeply to z16 street view and measure cold city settle
+async function verifyRapidZoomOutZeroBlackPops(page: Page, mapCanvas: Locator): Promise<void> {
+  await page.mouse.move(720, 450);
+  for (const target of [12.0, 8.0, 5.0, 3.0]) {
+    const cur = Number(await mapCanvas.getAttribute('data-zoom'));
+    const steps = Math.max(1, Math.ceil(Math.abs(cur - target) / 1.4));
+    const perStep = (cur - target) / steps;
+    for (let i = 0; i < steps; i++) {
+      await page.mouse.wheel(0, perStep / 0.0022);
+    }
+    const midZoomSample = await sampleCanvasColors(page);
+    expect(midZoomSample.nearBlack).toBe(0);
+    expect(midZoomSample.uniqueBuckets).toBeGreaterThan(2);
+  }
+  await waitForTilesSettled(page, mapCanvas);
+}
+
+test('zero black pops on rapid zoom-out and reload-resistant city/world tile caching', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      const locUrl = msg.location().url ?? '';
+      if (locUrl.includes('fonts.googleapis.com') || locUrl.includes('fonts.gstatic.com')) return;
+      consoleErrors.push(msg.text());
+    }
+  });
+
+  await page.goto('/');
+  await waitForWorld(page);
+  const mapCanvas = page.getByTestId('map-canvas');
+  const toggleAtlasBtn = page.getByTestId('toggle-generator-panel');
+  if ((await toggleAtlasBtn.getAttribute('aria-expanded')) === 'true') {
+    await toggleAtlasBtn.click();
+  }
+  await centerCapitalForTilePerf(page, mapCanvas);
+
   const tColdStart = Date.now();
   await zoomCenterTo(page, mapCanvas, 16.0);
   await waitForTilesSettled(page, mapCanvas);
@@ -160,29 +176,11 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
   expect(z16Sample.nearBlack).toBe(0);
   expect(z16Sample.uniqueBuckets).toBeGreaterThan(4);
 
-  // 2. Rapidly zoom out across multiple zoom levels (z16 -> z12 -> z8 -> z5 -> z3)
-  // Sample immediately AFTER each large wheel zoom-out BEFORE waiting for new parent tiles!
-  await page.mouse.move(720, 450);
-  for (const target of [12.0, 8.0, 5.0, 3.0]) {
-    const cur = Number(await mapCanvas.getAttribute('data-zoom'));
-    // Fire a fast burst of zoom-out wheel ticks with zero sleep between ticks
-    const steps = Math.max(1, Math.ceil(Math.abs(cur - target) / 1.4));
-    const perStep = (cur - target) / steps;
-    for (let i = 0; i < steps; i++) {
-      await page.mouse.wheel(0, perStep / 0.0022);
-    }
-    // Check immediately — descendant coverage + pinned overview tiles must eliminate black pops!
-    const midZoomSample = await sampleCanvasColors(page);
-    expect(midZoomSample.nearBlack).toBe(0);
-    expect(midZoomSample.uniqueBuckets).toBeGreaterThan(2);
-  }
-  await waitForTilesSettled(page, mapCanvas);
+  await verifyRapidZoomOutZeroBlackPops(page, mapCanvas);
 
-  // 3. Zoom back into z16 (now warm in GPU/IDB) and wait for debounced IDB flush to commit
   await zoomCenterTo(page, mapCanvas, 16.0);
   await waitForTilesSettled(page, mapCanvas);
 
-  // Verify IndexedDB tile & city cache persisted entries before reload
   await expect
     .poll(async () => {
       const stats = await countTileCacheEntries(page);
@@ -193,7 +191,6 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
   expect(cacheStats.tiles).toBeGreaterThan(0);
   expect(cacheStats.cities).toBeGreaterThan(0);
 
-  // 4. Reload the page at z16 — both world cache and tile/city cache should restore cleanly & fast
   await page.reload();
   await waitForWorld(page);
   const tWarmStart = Date.now();
@@ -203,8 +200,6 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
   const reloadedZ16 = await sampleCanvasColors(page);
   expect(reloadedZ16.nearBlack).toBe(0);
   expect(reloadedZ16.uniqueBuckets).toBeGreaterThan(4);
-
-  // Log metrics for visibility in Playwright output
   console.log(
     `[tile-perf] coldZoomToZ16=${coldZ16Ms}ms | warmReloadZ16Settle=${warmZ16SettleMs}ms | cachedTiles=${cacheStats.tiles} | cachedCities=${cacheStats.cities}`,
   );

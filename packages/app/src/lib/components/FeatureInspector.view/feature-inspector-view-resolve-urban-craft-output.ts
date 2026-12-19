@@ -10,62 +10,76 @@ export function topSettlementGoods(s: Settlement, limit = 2): string[] {
   return entries.slice(0, limit).map(([k]) => formatSlugLabel(k));
 }
 
+type UrbanCraftOutput = { verb: 'Makes' | 'Sells' | 'Stores'; wares: string };
+
+const STATIC_URBAN_CRAFT_OUTPUT: Record<string, UrbanCraftOutput> = {
+  mill: { verb: 'Makes', wares: 'Flour, Meal' },
+  bakery: { verb: 'Makes', wares: 'Bread, Pastries' },
+  distillery: { verb: 'Makes', wares: 'Spirits, Liquor' },
+  smithy: { verb: 'Makes', wares: 'Tools, Ironwork' },
+  tannery: { verb: 'Makes', wares: 'Leather, Hides' },
+  kiln: { verb: 'Makes', wares: 'Pottery, Bricks' },
+  carpenter: { verb: 'Makes', wares: 'Furniture, Woodwork' },
+  jeweler: { verb: 'Makes', wares: 'Jewelry, Cut Gems' },
+  'general-store': { verb: 'Sells', wares: 'Provisions, Everyday Goods' },
+  glassworks: { verb: 'Makes', wares: 'Glassware, Bottles' },
+  stonemason: { verb: 'Makes', wares: 'Cut Stone, Masonry' },
+  'paper-mill': { verb: 'Makes', wares: 'Paper, Parchment' },
+  scriptorium: { verb: 'Makes', wares: 'Books, Manuscripts' },
+  granary: { verb: 'Stores', wares: 'Grain, Flour' },
+  smelter: { verb: 'Makes', wares: 'Metal Ingots' },
+  sawmill: { verb: 'Makes', wares: 'Lumber, Planks' },
+  commercial: { verb: 'Sells', wares: 'Local Goods, Provisions' },
+};
+
+function resolveBreweryOutput(prod: Settlement['economy']['production']): UrbanCraftOutput {
+  if ((prod.wine ?? 0) > 0.14 && (prod.wine ?? 0) >= (prod.cider ?? 0)) {
+    return { verb: 'Makes', wares: 'Wine' };
+  }
+  if ((prod.cider ?? 0) > 0.14) {
+    return { verb: 'Makes', wares: 'Cider, Ale' };
+  }
+  return { verb: 'Makes', wares: 'Ale, Beer' };
+}
+
+function resolveManufactoryOutput(prod: Settlement['economy']['production']): UrbanCraftOutput {
+  const goods: string[] = [];
+  if ((prod.ore ?? 0) > 0.1 || (prod.metalware ?? 0) > 0.1) goods.push('Metalwork');
+  if ((prod.wool ?? 0) > 0.1 || (prod.textiles ?? 0) > 0.1) goods.push('Textiles');
+  if ((prod.timber ?? 0) > 0.1) goods.push('Woodwork');
+  if (goods.length < 2) goods.push('Tools', 'Hardware');
+  return { verb: 'Makes', wares: goods.slice(0, 2).join(', ') };
+}
+
+function resolveWorkshopOutput(prod: Settlement['economy']['production']): UrbanCraftOutput {
+  const goods: string[] = [];
+  if ((prod.wool ?? 0) > 0.12 || (prod.textiles ?? 0) > 0.12) goods.push('Cloth');
+  if ((prod.timber ?? 0) > 0.12) goods.push('Woodwork');
+  if ((prod.ore ?? 0) > 0.12 || (prod.metalware ?? 0) > 0.12) goods.push('Hardware');
+  if ((prod.livestock ?? 0) > 0.12 || (prod.leatherwork ?? 0) > 0.12) goods.push('Leatherwork');
+  if (goods.length === 0) goods.push('Tools', 'Crafts');
+  return { verb: 'Makes', wares: goods.slice(0, 2).join(', ') };
+}
+
 export function featureInspectorViewResolveUrbanCraftOutput(
   kind: string | null,
   s: Settlement,
-): { verb: 'Makes' | 'Sells' | 'Stores'; wares: string } | null {
+): UrbanCraftOutput | null {
   if (!kind) return null;
+  const fixed = STATIC_URBAN_CRAFT_OUTPUT[kind];
+  if (fixed) return fixed;
+
   const prod = s.economy.production;
   switch (kind) {
-    case 'mill':
-      return { verb: 'Makes', wares: 'Flour, Meal' };
-    case 'bakery':
-      return { verb: 'Makes', wares: 'Bread, Pastries' };
     case 'brewery':
-      if ((prod.wine ?? 0) > 0.14 && (prod.wine ?? 0) >= (prod.cider ?? 0)) {
-        return { verb: 'Makes', wares: 'Wine' };
-      }
-      if ((prod.cider ?? 0) > 0.14) {
-        return { verb: 'Makes', wares: 'Cider, Ale' };
-      }
-      return { verb: 'Makes', wares: 'Ale, Beer' };
-    case 'distillery':
-      return { verb: 'Makes', wares: 'Spirits, Liquor' };
-    case 'smithy':
-      return { verb: 'Makes', wares: 'Tools, Ironwork' };
-    case 'tannery':
-      return { verb: 'Makes', wares: 'Leather, Hides' };
-    case 'kiln':
-      return { verb: 'Makes', wares: 'Pottery, Bricks' };
-    case 'carpenter':
-      return { verb: 'Makes', wares: 'Furniture, Woodwork' };
+      return resolveBreweryOutput(prod);
     case 'tailor':
       return {
         verb: 'Makes',
         wares: (prod.textiles ?? 0) > 0.25 ? 'Fine Cloth, Clothing' : 'Cloth, Clothing',
       };
-    case 'jeweler':
-      return { verb: 'Makes', wares: 'Jewelry, Cut Gems' };
-    case 'general-store':
-      return { verb: 'Sells', wares: 'Provisions, Everyday Goods' };
-    case 'glassworks':
-      return { verb: 'Makes', wares: 'Glassware, Bottles' };
-    case 'stonemason':
-      return { verb: 'Makes', wares: 'Cut Stone, Masonry' };
-    case 'paper-mill':
-      return { verb: 'Makes', wares: 'Paper, Parchment' };
-    case 'scriptorium':
-      return { verb: 'Makes', wares: 'Books, Manuscripts' };
-    case 'manufactory': {
-      const goods: string[] = [];
-      if ((prod.ore ?? 0) > 0.1 || (prod.metalware ?? 0) > 0.1) goods.push('Metalwork');
-      if ((prod.wool ?? 0) > 0.1 || (prod.textiles ?? 0) > 0.1) goods.push('Textiles');
-      if ((prod.timber ?? 0) > 0.1) goods.push('Woodwork');
-      if (goods.length < 2) goods.push('Tools', 'Hardware');
-      return { verb: 'Makes', wares: goods.slice(0, 2).join(', ') };
-    }
-    case 'granary':
-      return { verb: 'Stores', wares: 'Grain, Flour' };
+    case 'manufactory':
+      return resolveManufactoryOutput(prod);
     case 'warehouse': {
       const top = topSettlementGoods(s, 2);
       return { verb: 'Stores', wares: top.length > 0 ? top.join(', ') : 'Trade Goods' };
@@ -78,21 +92,8 @@ export function featureInspectorViewResolveUrbanCraftOutput(
       const top = topSettlementGoods(s, 3);
       return { verb: 'Sells', wares: top.length > 0 ? top.join(', ') : 'Local Goods' };
     }
-    case 'smelter':
-      return { verb: 'Makes', wares: 'Metal Ingots' };
-    case 'sawmill':
-      return { verb: 'Makes', wares: 'Lumber, Planks' };
-    case 'workshop': {
-      const goods: string[] = [];
-      if ((prod.wool ?? 0) > 0.12 || (prod.textiles ?? 0) > 0.12) goods.push('Cloth');
-      if ((prod.timber ?? 0) > 0.12) goods.push('Woodwork');
-      if ((prod.ore ?? 0) > 0.12 || (prod.metalware ?? 0) > 0.12) goods.push('Hardware');
-      if ((prod.livestock ?? 0) > 0.12 || (prod.leatherwork ?? 0) > 0.12) goods.push('Leatherwork');
-      if (goods.length === 0) goods.push('Tools', 'Crafts');
-      return { verb: 'Makes', wares: goods.slice(0, 2).join(', ') };
-    }
-    case 'commercial':
-      return { verb: 'Sells', wares: 'Local Goods, Provisions' };
+    case 'workshop':
+      return resolveWorkshopOutput(prod);
     default:
       return null;
   }

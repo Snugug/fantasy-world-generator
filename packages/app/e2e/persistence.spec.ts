@@ -636,21 +636,20 @@ test("a save changed in another tab is followed when moved, and never written ov
   expect(await savedText(page, 'elder-coast.fantasymap.json')).toBe(worldB);
 });
 
-test('footer offers Regenerate, Save, Open and Reset', async ({ page }) => {
-  test.setTimeout(240_000);
-  await page.goto('/');
-  await waitForWorld(page);
+async function readFooterButtonLabels(page: Page): Promise<string[]> {
+  return page
+    .getByTestId('atlas-footer')
+    .getByRole('button')
+    .evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim()));
+}
+
+async function verifyInitialFooterAndFirstSave(page: Page): Promise<void> {
   const footer = page.getByTestId('atlas-footer');
   const save = footer.getByTestId('save-world');
   const copy = footer.getByTestId('save-copy');
   const title = page.getByTestId('world-name');
-  const footerButtons = () =>
-    footer
-      .getByRole('button')
-      .evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim()));
 
-  // A world with no save: Regenerate, Save (unsplit — progressive disclosure), Open, Reset; the title is the panel's name.
-  expect(await footerButtons()).toEqual([
+  expect(await readFooterButtonLabels(page)).toEqual([
     'Regenerate',
     'Save this world (unsaved changes)',
     'Open a saved world',
@@ -662,7 +661,6 @@ test('footer offers Regenerate, Save, Open and Reset', async ({ page }) => {
   await expect(copy).toHaveCount(0);
   await expect(title).toHaveText('Atlas');
 
-  // Save asks for the world's name in the title; Escape cancels the save.
   await save.click();
   const input = page.getByTestId('world-name-input');
   await expect(input).toBeFocused();
@@ -671,7 +669,6 @@ test('footer offers Regenerate, Save, Open and Reset', async ({ page }) => {
   await expect(title).toHaveText('Atlas');
   expect(await savedFiles(page)).toEqual([]);
 
-  // Naming it and pressing Save again (not Enter) completes the save cleanly (one save, not two), under the name's slug.
   await save.click();
   await input.fill('Élan Vital');
   await save.click();
@@ -682,11 +679,23 @@ test('footer offers Regenerate, Save, Open and Reset', async ({ page }) => {
   await page.getByTestId('open-saves').click();
   await expect(page.getByTestId('save-row-elan-vital')).toContainText('Élan Vital');
   await page.keyboard.press('Escape');
+}
 
-  // Now it has a save: Save | + .
+test('footer offers Regenerate, Save, Open and Reset', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto('/');
+  await waitForWorld(page);
+  const footer = page.getByTestId('atlas-footer');
+  const save = footer.getByTestId('save-world');
+  const copy = footer.getByTestId('save-copy');
+  const title = page.getByTestId('world-name');
+  const input = page.getByTestId('world-name-input');
+
+  await verifyInitialFooterAndFirstSave(page);
+
   await expect(save).toHaveAttribute('aria-label', 'Save this world');
   await expect(copy).toHaveAttribute('aria-label', 'Save a new copy');
-  expect(await footerButtons()).toEqual([
+  expect(await readFooterButtonLabels(page)).toEqual([
     'Regenerate',
     'Save this world',
     'Save a new copy',
@@ -694,7 +703,6 @@ test('footer offers Regenerate, Save, Open and Reset', async ({ page }) => {
     'Reset to a new world',
   ]);
 
-  // Save overwrites that save.
   const savedAt = async () =>
     (JSON.parse(await savedText(page, 'elan-vital.fantasymap.json')) as { savedAt: string }).savedAt;
   const first = await savedAt();
@@ -702,7 +710,6 @@ test('footer offers Regenerate, Save, Open and Reset', async ({ page }) => {
   await expect.poll(savedAt).not.toBe(first);
   expect(await savedFiles(page)).toEqual(['elan-vital.fantasymap.json']);
 
-  // + makes a new copy, which is the world's save from then on.
   await copy.click();
   await expect
     .poll(() => savedFiles(page))
@@ -712,13 +719,11 @@ test('footer offers Regenerate, Save, Open and Reset', async ({ page }) => {
   await expect(page.getByTestId('save-row-elan-vital-2')).toHaveClass(/current/);
   await page.keyboard.press('Escape');
 
-  // The name is part of the session.
   await page.reload();
   await waitForWorld(page);
   await expect(title).toHaveText('Élan Vital');
   await expect(copy).toBeVisible();
 
-  // Reset starts a new world with no name and no save yet; Escape cancels rename, and dblclick Save makes one save.
   await buildWith(page, () => resetWorld(page));
   await expect(title).toHaveText('Atlas');
   await expect(copy).toHaveCount(0);
