@@ -19,6 +19,60 @@ pub(super) fn track_len(pts: &[Pt]) -> f64 {
     len
 }
 
+/// What a goods working is routed with: the measure along the axis, the branch and the depot's sidings.
+struct GoodsWorking<'w> {
+    to_local: &'w dyn Fn(Pt) -> f64,
+    branch_track: usize,
+    /// The sidings at the loading bank (the depot's where none is).
+    bank_sidings: Vec<usize>,
+    depot_sidings: Vec<usize>,
+    /// A start at the branch's station end, heading into the station.
+    branch_start: TrainStart,
+}
+
+/// `addId(m, k, id)`: the id among a key's ids, once.
+fn note_id<K: std::hash::Hash + Eq>(m: &mut FxHashMap<K, Vec<u32>>, k: K, id: u32) {
+    let l = m.entry(k).or_default();
+    if !l.contains(&id) {
+        l.push(id);
+    }
+}
+
+/// Sets a path's bands: its place among its track's services, blended into its place on each end's running line.
+fn set_path_bands(
+    p: &mut StationServicePath,
+    on_track_ids: &FxHashMap<usize, Vec<u32>>,
+    on_run_ids: &FxHashMap<(super::station_layout::StationEnd, StationDir), Vec<u32>>,
+) {
+    let own = &on_track_ids[&p.track];
+    let n_t = own.len() as f64;
+    // A track's bands lie in one order across it whichever way a train runs on it.
+    let k_fixed = own.iter().position(|&x| x == p.service_id).map_or(-1.0, |i| i as f64);
+    let k_t = if p.dir == StationDir::AToB { k_fixed } else { n_t - 1.0 - k_fixed };
+    let run_at = |e: Option<super::station_layout::StationEnd>| -> [f64; 2] {
+        match e.and_then(|e| on_run_ids.get(&(e, p.dir))) {
+            Some(l) => [l.iter().position(|&x| x == p.service_id).map_or(-1.0, |i| i as f64), l.len() as f64],
+            None => [k_t, n_t],
+        }
+    };
+    let [k_f, n_f] = run_at(p.from);
+    let [k_e, n_e] = run_at(p.to);
+    p.track_band = [k_t, n_t];
+    p.end_bands = StationServicePathEndBands {
+        from: if p.from.is_some() { Some([k_f, n_f]) } else { None },
+        to: if p.to.is_some() { Some([k_e, n_e]) } else { None },
+    };
+    p.bands = p
+        .end_weights
+        .iter()
+        .map(|&q| {
+            let w = q.abs();
+            let (k1, n1) = if q < 0.0 { (k_f, n_f) } else { (k_e, n_e) };
+            [k_t + (k1 - k_t) * w, n_t + (n1 - n_t) * w]
+        })
+        .collect();
+}
+
 impl<'t> AssignStationServices<'t> {
     /// `toLocal(q)`: s of a world point along the axis.
     pub(super) fn to_local_fn(&self) -> impl Fn(Pt) -> f64 {
@@ -111,147 +165,149 @@ impl<'t> AssignStationServices<'t> {
         TrainStart { track: ti, pts: vec![e1, back], engine_ahead: None, at_start: true }
     }
 
-    /// Part of `assignStationServices`: `onTrackIds`, `onRunIds`, `addId`.
-    pub fn add_id(&mut self) {
-        if let (Some(branch_track), false) = (self.branch_track, self.goods_calling.is_empty()) {
-            let to_local_c = self.to_local_fn();
-            let to_local: &dyn Fn(Pt) -> f64 = &to_local_c;
-            let goods_train_m = goods_train_length_for(self.inp.params);
-            let trip_m = trip_train_length_for(self.inp.params);
-            let mut train_m = goods_train_m;
-            let sidings_at_bank: Vec<usize> = self
-                .inp
-                .goods_platform_tracks
-                .as_deref()
-                .unwrap_or(&[])
-                .iter()
-                .copied()
-                .filter(|&ti| self.inp.tracks.get(ti).is_some_and(|t| t.role == StationTrackRole::Siding))
-                .collect();
-            let depot_sidings: Vec<usize> = self
-                .inp
-                .freight_tracks
-                .iter()
-                .copied()
-                .filter(|&ti| self.inp.tracks.get(ti).is_some_and(|t| t.role == StationTrackRole::Siding))
-                .collect();
-            let bank_sidings = if !sidings_at_bank.is_empty() { sidings_at_bank } else { depot_sidings.clone() };
-            let branch_start = {
-                let bp = &self.inp.tracks[branch_track].pts;
-                TrainStart { track: branch_track, pts: vec![bp[1], bp[0]], engine_ahead: None, at_start: false }
-            };
-            let exchange = self.exchange.clone();
-            if !exchange.is_empty() {
-                let in_road = exchange[0];
-                let out_road = exchange[std::cmp::min(1, exchange.len() - 1)];
-                let goods_calling = self.goods_calling.clone();
-                for service_id in goods_calling {
-                    // Wagons first into the road (the engine pushing them in from its end).
-                    let start_out = self.from_buffers(out_road);
-                    let worked = self.leave_own(
-                        to_local,
-                        train_m,
-                        service_id,
-                        &|st: &TrainState| st.track == in_road && st.at_far_end && !st.engine_ahead,
-                        &start_out,
-                        self.inp.exchange_trailing,
-                    );
-                    if worked && out_road != in_road {
-                        let start = self.from_buffers(in_road);
-                        let shunt = self.route(
-                            to_local,
-                            train_m,
-                            &[start],
-                            &|st: &TrainState| st.track == out_road && st.at_far_end && !st.engine_ahead,
-                        );
-                        self.push_route(to_local, service_id, shunt);
-                    }
-                }
-                if let Some(trip) = self.inp.trip_service_id {
-                    train_m = trip_m;
-                    let start = self.from_buffers(in_road);
-                    let out = self.route(
-                        to_local,
-                        train_m,
-                        &[start],
-                        &|st: &TrainState| st.track == branch_track && st.heading > 0.0 && st.engine_ahead,
-                    );
-                    self.push_route(to_local, trip, out);
-                    self.work_depot(to_local, train_m, trip, branch_track, &bank_sidings, &depot_sidings);
-                    let home = self.route(
-                        to_local,
-                        train_m,
-                        std::slice::from_ref(&branch_start),
-                        &|st: &TrainState| st.track == out_road && st.at_far_end && !st.engine_ahead,
-                    );
-                    self.push_route(to_local, trip, home);
-                }
-            } else {
-                let goods_calling = self.goods_calling.clone();
-                for service_id in goods_calling {
-                    if self.leave_own(
-                        to_local,
-                        train_m,
-                        service_id,
-                        &|st: &TrainState| st.track == branch_track && st.heading > 0.0 && st.engine_ahead,
-                        &branch_start,
-                        None,
-                    ) {
-                        self.work_depot(to_local, train_m, service_id, branch_track, &bank_sidings, &depot_sidings);
-                    }
-                }
+    /// The sidings at the loading bank (the depot's where none is), and the depot's sidings.
+    fn goods_sidings(&self) -> (Vec<usize>, Vec<usize>) {
+        let sidings_at_bank: Vec<usize> = self
+            .inp
+            .goods_platform_tracks
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .copied()
+            .filter(|&ti| self.inp.tracks.get(ti).is_some_and(|t| t.role == StationTrackRole::Siding))
+            .collect();
+        let depot_sidings: Vec<usize> = self
+            .inp
+            .freight_tracks
+            .iter()
+            .copied()
+            .filter(|&ti| self.inp.tracks.get(ti).is_some_and(|t| t.role == StationTrackRole::Siding))
+            .collect();
+        let bank_sidings = if !sidings_at_bank.is_empty() { sidings_at_bank } else { depot_sidings.clone() };
+        (bank_sidings, depot_sidings)
+    }
+
+    /// The goods trains' working (rule 3; rule 9c of the plan): over the exchange sidings where there are any, else onto the branch.
+    fn work_goods(&mut self, branch_track: usize) {
+        let to_local_c = self.to_local_fn();
+        let to_local: &dyn Fn(Pt) -> f64 = &to_local_c;
+        let goods_train_m = goods_train_length_for(self.inp.params);
+        let trip_m = trip_train_length_for(self.inp.params);
+        let (bank_sidings, depot_sidings) = self.goods_sidings();
+        let branch_start = {
+            let bp = &self.inp.tracks[branch_track].pts;
+            TrainStart { track: branch_track, pts: vec![bp[1], bp[0]], engine_ahead: None, at_start: false }
+        };
+        let exchange = self.exchange.clone();
+        let w = GoodsWorking { to_local, branch_track, bank_sidings, depot_sidings, branch_start };
+        if !exchange.is_empty() {
+            self.work_exchange(&w, &exchange, goods_train_m, trip_m);
+        } else {
+            self.work_branch_calls(&w, goods_train_m);
+        }
+    }
+
+    /// Each calling goods train sets its wagons into the exchange sidings; the trip train works them to the depot.
+    fn work_exchange(&mut self, w: &GoodsWorking, exchange: &[usize], train_m: f64, trip_m: f64) {
+        let to_local = w.to_local;
+        let in_road = exchange[0];
+        let out_road = exchange[std::cmp::min(1, exchange.len() - 1)];
+        let goods_calling = self.goods_calling.clone();
+        for service_id in goods_calling {
+            // Wagons first into the road (the engine pushing them in from its end).
+            let start_out = self.from_buffers(out_road);
+            let worked = self.leave_own(
+                to_local,
+                train_m,
+                service_id,
+                &|st: &TrainState| st.track == in_road && st.at_far_end && !st.engine_ahead,
+                &start_out,
+                self.inp.exchange_trailing,
+            );
+            if worked && out_road != in_road {
+                let start = self.from_buffers(in_road);
+                let shunt = self.route(
+                    to_local,
+                    train_m,
+                    &[start],
+                    &|st: &TrainState| st.track == out_road && st.at_far_end && !st.engine_ahead,
+                );
+                self.push_route(to_local, service_id, shunt);
             }
         }
-        // Bands (rule 5: a service is one line on a track): each track's services side by side by id;
-        // at each throat end, each running line's by id.
+        if let Some(trip) = self.inp.trip_service_id {
+            self.work_trip(w, trip, trip_m, in_road, out_road);
+        }
+    }
+
+    /// The trip train: out of the exchange road onto the branch, the depot's working, and home again.
+    fn work_trip(&mut self, w: &GoodsWorking, trip: u32, train_m: f64, in_road: usize, out_road: usize) {
+        let (to_local, branch_track) = (w.to_local, w.branch_track);
+        let start = self.from_buffers(in_road);
+        let out = self.route(
+            to_local,
+            train_m,
+            &[start],
+            &|st: &TrainState| st.track == branch_track && st.heading > 0.0 && st.engine_ahead,
+        );
+        self.push_route(to_local, trip, out);
+        self.work_depot(to_local, train_m, trip, branch_track, &w.bank_sidings, &w.depot_sidings);
+        let home = self.route(
+            to_local,
+            train_m,
+            std::slice::from_ref(&w.branch_start),
+            &|st: &TrainState| st.track == out_road && st.at_far_end && !st.engine_ahead,
+        );
+        self.push_route(to_local, trip, home);
+    }
+
+    /// Without exchange sidings each calling goods train runs onto the branch itself and works the depot.
+    fn work_branch_calls(&mut self, w: &GoodsWorking, train_m: f64) {
+        let (to_local, branch_track) = (w.to_local, w.branch_track);
+        let goods_calling = self.goods_calling.clone();
+        for service_id in goods_calling {
+            if self.leave_own(
+                to_local,
+                train_m,
+                service_id,
+                &|st: &TrainState| st.track == branch_track && st.heading > 0.0 && st.engine_ahead,
+                &w.branch_start,
+                None,
+            ) {
+                self.work_depot(to_local, train_m, service_id, branch_track, &w.bank_sidings, &w.depot_sidings);
+            }
+        }
+    }
+
+    /// Each track's services by id, and each running line's at each throat end (rule 5: a service is one line on a track).
+    fn band_ids(&self) -> (FxHashMap<usize, Vec<u32>>, FxHashMap<(super::station_layout::StationEnd, StationDir), Vec<u32>>) {
         let mut on_track_ids: FxHashMap<usize, Vec<u32>> = FxHashMap::default();
         let mut on_run_ids: FxHashMap<(super::station_layout::StationEnd, StationDir), Vec<u32>> = FxHashMap::default();
-        fn add_id<K: std::hash::Hash + Eq>(m: &mut FxHashMap<K, Vec<u32>>, k: K, id: u32) {
-            let l = m.entry(k).or_default();
-            if !l.contains(&id) {
-                l.push(id);
-            }
-        }
         for p in &self.paths {
-            add_id(&mut on_track_ids, p.track, p.service_id);
+            note_id(&mut on_track_ids, p.track, p.service_id);
             if let Some(f) = p.from {
-                add_id(&mut on_run_ids, (f, p.dir), p.service_id);
+                note_id(&mut on_run_ids, (f, p.dir), p.service_id);
             }
             if let Some(t) = p.to {
-                add_id(&mut on_run_ids, (t, p.dir), p.service_id);
+                note_id(&mut on_run_ids, (t, p.dir), p.service_id);
             }
         }
         for l in on_track_ids.values_mut().chain(on_run_ids.values_mut()) {
             l.sort_unstable();
         }
+        (on_track_ids, on_run_ids)
+    }
+
+    /// Part of `assignStationServices`: `onTrackIds`, `onRunIds`, `addId`.
+    pub fn add_id(&mut self) {
+        if let (Some(branch_track), false) = (self.branch_track, self.goods_calling.is_empty()) {
+            self.work_goods(branch_track);
+        }
+        // Bands (rule 5: a service is one line on a track): each track's services side by side by id;
+        // at each throat end, each running line's by id.
+        let (on_track_ids, on_run_ids) = self.band_ids();
         for p in self.paths.iter_mut() {
-            let own = &on_track_ids[&p.track];
-            let n_t = own.len() as f64;
-            // A track's bands lie in one order across it whichever way a train runs on it.
-            let k_fixed = own.iter().position(|&x| x == p.service_id).map_or(-1.0, |i| i as f64);
-            let k_t = if p.dir == StationDir::AToB { k_fixed } else { n_t - 1.0 - k_fixed };
-            let run_at = |e: Option<super::station_layout::StationEnd>| -> [f64; 2] {
-                match e.and_then(|e| on_run_ids.get(&(e, p.dir))) {
-                    Some(l) => [l.iter().position(|&x| x == p.service_id).map_or(-1.0, |i| i as f64), l.len() as f64],
-                    None => [k_t, n_t],
-                }
-            };
-            let [k_f, n_f] = run_at(p.from);
-            let [k_e, n_e] = run_at(p.to);
-            p.track_band = [k_t, n_t];
-            p.end_bands = StationServicePathEndBands {
-                from: if p.from.is_some() { Some([k_f, n_f]) } else { None },
-                to: if p.to.is_some() { Some([k_e, n_e]) } else { None },
-            };
-            p.bands = p
-                .end_weights
-                .iter()
-                .map(|&q| {
-                    let w = q.abs();
-                    let (k1, n1) = if q < 0.0 { (k_f, n_f) } else { (k_e, n_e) };
-                    [k_t + (k1 - k_t) * w, n_t + (n1 - n_t) * w]
-                })
-                .collect();
+            set_path_bands(p, &on_track_ids, &on_run_ids);
         }
     }
 }
