@@ -31,7 +31,6 @@ fn build_world(seed: u32, template: LandmassTemplate) -> WorldState {
         transport_tech: None,
         sea_level_offset_meters: None,
         rainfall_multiplier: None,
-        key_order: Vec::new(),
     };
     generate_world(&params, &mut |_, _| {})
 }
@@ -183,9 +182,9 @@ fn territory_summaries_cover_every_polity_and_name_only_real_landmarks() {
         let summaries = territory_geography_summaries(state, &geo, &found.natural_landmarks);
         let ids: HashSet<&str> = found.natural_landmarks.iter().map(|lm| lm.id.as_str()).collect();
         for p in &state.polities {
-            assert!(summaries.0.iter().any(|(k, _)| *k == format!("polity:{}", p.id)), "polity {} has a summary", p.id);
+            assert!(summaries.contains_key(&format!("polity:{}", p.id)), "polity {} has a summary", p.id);
         }
-        for (key, t) in &summaries.0 {
+        for (key, t) in &summaries {
             for id in t.natural_landmark_ids.iter().flatten() {
                 assert!(ids.contains(id.as_str()), "{key} names landmark {id}, which exists");
             }

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/topology/heightmap-generator-expand-ridge-along-spine.ts.
+//! Heightmap generator expand ridge along spine for topology.
 
 use super::get_blob_power::clamp;
 use super::heightmap_generator::HeightmapGenerator;
@@ -82,63 +82,47 @@ impl<'m> HeightmapGenerator<'m> {
         first_half
     }
 
-    /// `HeightmapGenerator.expandRidgeAlongSpine`.
-    pub fn expand_ridge_along_spine(&mut self, spine: &[usize], peak_base: f64, prefer_land: bool, ridge_salt: f64) {
-        if spine.len() < 3 {
-            return;
-        }
-        let id = self.next_run_id();
-        let pass_pos_a = self.rng.range(0.28, 0.48);
-        let pass_pos_b = self.rng.range(0.58, 0.78);
+    /// How high the ridge stands at the spine cell `c`, a fraction `u` along it: tapered at the
+    /// ends, dipped at the two passes `pass_pos` and roughened by ridged noise.
+    fn spine_prominence(&self, c: usize, u: f64, [pass_pos_a, pass_pos_b]: [f64; 2], ridge_salt: f64) -> f64 {
+        let end_taper = f64::sin(PI * clamp(u, 0.06, 0.94));
+        let pass_dip_a = 1.0 - 0.42 * f64::exp(-f64::powf(u - pass_pos_a, 2.0) / 0.0028);
+        let pass_dip_b = 1.0 - 0.38 * f64::exp(-f64::powf(u - pass_pos_b, 2.0) / 0.0028);
+        let ridge_mod = 0.78
+            + 0.44
+                * self.warp_noise.ridge(
+                    self.raw_nx[c] as f64 * 11.0 + ridge_salt * 3.1,
+                    self.raw_ny[c] as f64 * 11.0 - ridge_salt * 2.3,
+                    3,
+                );
+        let prominence = (0.64 + 0.36 * end_taper) * pass_dip_a * pass_dip_b * ridge_mod;
+        prominence
+    }
 
-        let mut queue: Vec<usize> = Vec::new();
-        let mut touched: Vec<usize> = Vec::new();
-        let len = spine.len();
-
-        for (i, &c) in spine.iter().enumerate() {
-            if self.stamp[c] == id {
-                continue;
+    /// Sprout occasional lateral spur ridges (Azgaar FMG `i % 6 === 0`): up to two random steps
+    /// from the spine cell `c`.
+    fn sprout_spur(&mut self, c: usize, id: u32, queue: &mut Vec<usize>, touched: &mut Vec<usize>) {
+        let mut spur_cur = c;
+        for _ in 0..2 {
+            let s = self.mesh.cell_neighbor_offsets[spur_cur] as f64;
+            let e = self.mesh.cell_neighbor_offsets[spur_cur + 1] as f64;
+            if e <= s {
+                break;
             }
-            let u = i as f64 / f64::max(1.0, (len - 1) as f64);
-            let end_taper = f64::sin(PI * clamp(u, 0.06, 0.94));
-            let pass_dip_a = 1.0 - 0.42 * f64::exp(-f64::powf(u - pass_pos_a, 2.0) / 0.0028);
-            let pass_dip_b = 1.0 - 0.38 * f64::exp(-f64::powf(u - pass_pos_b, 2.0) / 0.0028);
-            let ridge_mod = 0.78
-                + 0.44
-                    * self.warp_noise.ridge(
-                        self.raw_nx[c] as f64 * 11.0 + ridge_salt * 3.1,
-                        self.raw_ny[c] as f64 * 11.0 - ridge_salt * 2.3,
-                        3,
-                    );
-            let prominence = (0.64 + 0.36 * end_taper) * pass_dip_a * pass_dip_b * ridge_mod;
-
-            self.stamp[c] = id;
-            self.change[c] = (peak_base * prominence) as f32;
-            queue.push(c);
-            touched.push(c);
-
-            // Sprout occasional lateral spur ridges (Azgaar FMG `i % 6 === 0`)
-            if i % 6 == 0 && i > 1 && (i as i64) < len as i64 - 2 {
-                let mut spur_cur = c;
-                for _ in 0..2 {
-                    let s = self.mesh.cell_neighbor_offsets[spur_cur] as f64;
-                    let e = self.mesh.cell_neighbor_offsets[spur_cur + 1] as f64;
-                    if e <= s {
-                        break;
-                    }
-                    let nb = self.mesh.cell_neighbor_ids[self.rng.int(s, e - 1.0) as usize] as usize;
-                    if self.stamp[nb] == id {
-                        break;
-                    }
-                    self.stamp[nb] = id;
-                    self.change[nb] = (self.change[spur_cur] as f64 * (0.72 + self.rng.next() * 0.14)) as f32;
-                    queue.push(nb);
-                    touched.push(nb);
-                    spur_cur = nb;
-                }
+            let nb = self.mesh.cell_neighbor_ids[self.rng.int(s, e - 1.0) as usize] as usize;
+            if self.stamp[nb] == id {
+                break;
             }
+            self.stamp[nb] = id;
+            self.change[nb] = (self.change[spur_cur] as f64 * (0.72 + self.rng.next() * 0.14)) as f32;
+            queue.push(nb);
+            touched.push(nb);
+            spur_cur = nb;
         }
+    }
 
+    /// Spreads the ridge outwards from the queued spine and spur cells, decaying by `line_power`.
+    fn spread_ridge(&mut self, id: u32, mut queue: Vec<usize>, touched: &mut Vec<usize>) {
         let mut head = 0;
         while head < queue.len() {
             let q = queue[head];
@@ -164,8 +148,12 @@ impl<'m> HeightmapGenerator<'m> {
                 }
             }
         }
+    }
 
-        for &c in &touched {
+    /// Adds the ridge left in `change` over `touched` to the heights (damped under water when
+    /// the ridge prefers land).
+    fn raise_ridge(&mut self, touched: &[usize], prefer_land: bool) {
+        for &c in touched {
             let boost = self.change[c] as f64;
             if boost <= 0.0 {
                 continue;
@@ -181,6 +169,41 @@ impl<'m> HeightmapGenerator<'m> {
             };
             self.h[c] = f64::min(99.0, self.h[c] as f64 + boost * factor) as f32;
         }
+    }
+
+    /// `HeightmapGenerator.expandRidgeAlongSpine`.
+    pub fn expand_ridge_along_spine(&mut self, spine: &[usize], peak_base: f64, prefer_land: bool, ridge_salt: f64) {
+        if spine.len() < 3 {
+            return;
+        }
+        let id = self.next_run_id();
+        let pass_pos_a = self.rng.range(0.28, 0.48);
+        let pass_pos_b = self.rng.range(0.58, 0.78);
+
+        let mut queue: Vec<usize> = Vec::new();
+        let mut touched: Vec<usize> = Vec::new();
+        let len = spine.len();
+
+        for (i, &c) in spine.iter().enumerate() {
+            if self.stamp[c] == id {
+                continue;
+            }
+            let u = i as f64 / f64::max(1.0, (len - 1) as f64);
+            let prominence = self.spine_prominence(c, u, [pass_pos_a, pass_pos_b], ridge_salt);
+
+            self.stamp[c] = id;
+            self.change[c] = (peak_base * prominence) as f32;
+            queue.push(c);
+            touched.push(c);
+
+            // Sprout occasional lateral spur ridges (Azgaar FMG `i % 6 === 0`)
+            if i % 6 == 0 && i > 1 && (i as i64) < len as i64 - 2 {
+                self.sprout_spur(c, id, &mut queue, &mut touched);
+            }
+        }
+
+        self.spread_ridge(id, queue, &mut touched);
+        self.raise_ridge(&touched, prefer_land);
     }
 
     /// `HeightmapGenerator.addRange(count, heightRange, rangeX, rangeY, preferLand = true)`.

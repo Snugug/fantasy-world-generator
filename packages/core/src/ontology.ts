@@ -18,7 +18,7 @@ export {
   type SettlementArchitecture, WARD_CULTURE_TAGS, type WardCultureTag, resolveLandmarkPalimpsestStyle, type Ward, type WallTopology,
   SETTLEMENT_SCALE_BANDS, type SettlementScaleBand, type WallMaterial, resolveSettlementScaleBand,
 } from './ontology/resolve-style-default-wall-topology.js';
-export { resolveInstitutionLabel, type SettlementTerrainFeature } from './ontology/institution-style-labels-2.js';
+export { resolveInstitutionLabel, type SettlementTerrainFeature } from './ontology/craft-institution-labels.js';
 export {
   type ManmadeWaterFeature, type EconomicSector, RAW_TRADE_GOODS, MANUFACTURED_TRADE_GOODS, TRADE_GOODS, type RawTradeGood,
   type ManufacturedTradeGood, type TradeGood, type TradeGoodCategory, type TradeGoodSpec, TRADE_GOOD_SPECS, type SettlementEconomy,

@@ -9,7 +9,7 @@ use crate::gen::settlement_ontology::generate_routes_and_economies;
 use crate::gen::topology::generate_topology::generate_topology;
 use crate::gen::world::remap_world_geometry::initial_world_state;
 use crate::pipeline::{generate_world, GenerateWorldParams};
-use fmg_js::jsb;
+use crate::jsb;
 use serde::{Deserialize, Serialize};
 
 fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8], what: &str) -> Result<T, String> {
@@ -185,7 +185,7 @@ impl LoadedWorld {
     pub fn compile_tile_bundle(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
         self.ensure_tile_caches();
         let state = &self.state;
-        let terrain_cache = self.terrain_tile.as_mut().unwrap();
+        let terrain_cache = self.terrain_tile.as_ref().unwrap();
         let static_cache = self.static_vector_tiles.as_ref().unwrap();
         let pre_tri_rivers = self.pre_tri_rivers.as_ref().unwrap();
         let pre_river_lines = self.pre_river_lines.as_ref().unwrap();

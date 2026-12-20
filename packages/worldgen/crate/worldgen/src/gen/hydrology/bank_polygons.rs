@@ -1,6 +1,7 @@
 //! Asymmetric bank-ribbon polygon sweeping, streamlined hydrodynamic island rings, winding-order
 //! enforcement, and island-containment validation for `RiverWaterPolygon`.
 
+use super::bank_offsets::BankOffsets;
 use super::bank_cleanup::{
     rings_edges_intersect, separate_opposing_banks, untangle_open_polyline, validate_and_fix_simple_ring_f32,
 };
@@ -8,7 +9,7 @@ pub use super::ring_geom::{ensure_ccw_with_blends, ensure_cw, pack_ring_f32, poi
 use super::terrain_surface::HydroSurface;
 use crate::core::{RiverIslandKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 /// Sweeps asymmetric left & right bank offsets along `pts` into a guaranteed simple (0-SI) CCW
 /// `RiverWaterPolygon` with curvature-bounded inner offsets, rounded outer-bend arcs, swallowtail
@@ -26,108 +27,8 @@ pub fn sweep_river_ribbon(
     if n < 2 {
         return None;
     }
-    let mut left_pts = Vec::with_capacity(n + 16);
-    let mut right_pts = Vec::with_capacity(n + 16);
-    let mut left_b = Vec::with_capacity(n + 16);
-    let mut right_b = Vec::with_capacity(n + 16);
-    let mut min_w = f64::INFINITY;
-
-    for i in 0..n {
-        let p = pts[i];
-        let m_lon = surf.m_per_deg_lon(p[1]);
-        let lw_raw = left_half_w_m[i].max(3.0);
-        let rw_raw = right_half_w_m[i].max(3.0);
-        min_w = min_w.min(lw_raw).min(rw_raw);
-        let b = mouth_blends.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
-
-        if i == 0 || i == n - 1 {
-            let (dx, dy) = if i == 0 {
-                ((pts[1][0] - p[0]) * m_lon, (pts[1][1] - p[1]) * surf.m_per_deg_lat)
-            } else {
-                ((p[0] - pts[n - 2][0]) * m_lon, (p[1] - pts[n - 2][1]) * surf.m_per_deg_lat)
-            };
-            let l = (dx * dx + dy * dy).sqrt().max(1.0);
-            let nx = -dy / l;
-            let ny = dx / l;
-            left_pts.push(surf.offset_m(p, nx * lw_raw, ny * lw_raw));
-            right_pts.push(surf.offset_m(p, -nx * rw_raw, -ny * rw_raw));
-            left_b.push(b);
-            right_b.push(b);
-            continue;
-        }
-
-        let d0x = (p[0] - pts[i - 1][0]) * m_lon;
-        let d0y = (p[1] - pts[i - 1][1]) * surf.m_per_deg_lat;
-        let l0 = (d0x * d0x + d0y * d0y).sqrt().max(1.0);
-        let d1x = (pts[i + 1][0] - p[0]) * m_lon;
-        let d1y = (pts[i + 1][1] - p[1]) * surf.m_per_deg_lat;
-        let l1 = (d1x * d1x + d1y * d1y).sqrt().max(1.0);
-        let (u0x, u0y) = (d0x / l0, d0y / l0);
-        let (u1x, u1y) = (d1x / l1, d1y / l1);
-
-        let cross = u0x * u1y - u0y * u1x;
-        let dot = (u0x * u1x + u0y * u1y).clamp(-1.0, 1.0);
-        let theta = cross.atan2(dot); // > 0 = left turn (left bank is INNER/concave)
-        let ds_avg = 0.5 * (l0 + l1);
-        let r_local = if theta.abs() > 1e-4 { ds_avg / theta.abs() } else { 1e9 };
-        let inner_cap = (0.82 * r_local).max(3.0);
-
-        let sx = u0x + u1x;
-        let sy = u0y + u1y;
-        let sl = (sx * sx + sy * sy).sqrt();
-        let (bx, by, cos_half) = if sl < 1e-4 {
-            (u0x, u0y, 1.0)
-        } else {
-            let (bx, by) = (sx / sl, sy / sl);
-            (bx, by, (bx * u0x + by * u0y).clamp(0.55, 1.0))
-        };
-        let (bnx, bny) = (-by, bx);
-        let miter_mild = (1.0 / cos_half).min(1.15);
-
-        let n0 = (-u0y, u0x);
-        let n1 = (-u1y, u1x);
-        let round_outer = theta.abs() > 0.32; // > ~18 deg bend: rounded 2-segment outer arc!
-
-        if theta > 0.0 {
-            // Left bank is INNER (capped by curvature radius), right bank is OUTER.
-            let lw = (lw_raw * miter_mild).min(inner_cap);
-            left_pts.push(surf.offset_m(p, bnx * lw, bny * lw));
-            left_b.push(b);
-            if round_outer {
-                let ra = (-(n0.0 * 0.65 + bnx * 0.35), -(n0.1 * 0.65 + bny * 0.35));
-                let la = crate::math::len2(ra.0, ra.1).max(1e-6);
-                let rb = (-(n1.0 * 0.65 + bnx * 0.35), -(n1.1 * 0.65 + bny * 0.35));
-                let lb = crate::math::len2(rb.0, rb.1).max(1e-6);
-                right_pts.push(surf.offset_m(p, (ra.0 / la) * rw_raw, (ra.1 / la) * rw_raw));
-                right_pts.push(surf.offset_m(p, (rb.0 / lb) * rw_raw, (rb.1 / lb) * rw_raw));
-                right_b.push(b);
-                right_b.push(b);
-            } else {
-                let rw = rw_raw * miter_mild;
-                right_pts.push(surf.offset_m(p, -bnx * rw, -bny * rw));
-                right_b.push(b);
-            }
-        } else {
-            // Right bank is INNER (capped by curvature radius), left bank is OUTER.
-            let rw = (rw_raw * miter_mild).min(inner_cap);
-            right_pts.push(surf.offset_m(p, -bnx * rw, -bny * rw));
-            right_b.push(b);
-            if round_outer {
-                let la_v = (n0.0 * 0.65 + bnx * 0.35, n0.1 * 0.65 + bny * 0.35);
-                let la = crate::math::len2(la_v.0, la_v.1).max(1e-6);
-                let lb_v = (n1.0 * 0.65 + bnx * 0.35, n1.1 * 0.65 + bny * 0.35);
-                let lb = crate::math::len2(lb_v.0, lb_v.1).max(1e-6);
-                left_pts.push(surf.offset_m(p, (la_v.0 / la) * lw_raw, (la_v.1 / la) * lw_raw));
-                left_pts.push(surf.offset_m(p, (lb_v.0 / lb) * lw_raw, (lb_v.1 / lb) * lw_raw));
-                left_b.push(b);
-                left_b.push(b);
-            } else {
-                let lw = lw_raw * miter_mild;
-                left_pts.push(surf.offset_m(p, bnx * lw, bny * lw));
-                left_b.push(b);
-            }
-        }
-    }
+    let BankOffsets { mut left_pts, mut right_pts, mut left_b, mut right_b, min_w } =
+        BankOffsets::sweep(surf, pts, left_half_w_m, right_half_w_m, mouth_blends);
 
     // Untangle any inner-bank swallowtails & separate opposing banks BEFORE Chaikin smoothing.
     untangle_open_polyline(&mut left_pts, &mut left_b);
@@ -150,7 +51,22 @@ pub fn sweep_river_ribbon(
         return None;
     }
 
-    // Keep only strictly simple CW islands lying strictly inside `outer` with zero edge crossings.
+    let (islands, island_kinds) = pack_islands_inside(raw_islands, &outer);
+
+    Some(RiverWaterPolygon {
+        outer_ring: pack_ring_f32(&outer),
+        outer_mouth_blend: Float32Array::from(blends),
+        mouth_target,
+        islands,
+        island_kinds,
+    })
+}
+
+/// Keep only strictly simple CW islands lying strictly inside `outer` with zero edge crossings.
+fn pack_islands_inside(
+    raw_islands: Vec<(Vec<Point2D>, RiverIslandKind)>,
+    outer: &[Point2D],
+) -> (Vec<Float32Array>, Vec<RiverIslandKind>) {
     let mut accepted_rings: Vec<Vec<Point2D>> = Vec::new();
     let mut islands = Vec::new();
     let mut island_kinds = Vec::new();
@@ -159,7 +75,7 @@ pub fn sweep_river_ribbon(
             continue;
         }
         ensure_cw(&mut isl);
-        let inside_outer = isl.iter().all(|&p| point_in_ring(p, &outer)) && !rings_edges_intersect(&isl, &outer);
+        let inside_outer = isl.iter().all(|&p| point_in_ring(p, outer)) && !rings_edges_intersect(&isl, outer);
         if !inside_outer {
             continue;
         }
@@ -175,14 +91,7 @@ pub fn sweep_river_ribbon(
         island_kinds.push(kind);
         accepted_rings.push(isl);
     }
-
-    Some(RiverWaterPolygon {
-        outer_ring: pack_ring_f32(&outer),
-        outer_mouth_blend: Float32Array::from(blends),
-        mouth_target,
-        islands,
-        island_kinds,
-    })
+    (islands, island_kinds)
 }
 
 /// Builds a streamlined hydrodynamic island ring (rounded upstream prow peaking around ~30%
@@ -209,20 +118,7 @@ pub fn build_streamlined_island(
         return Vec::new();
     }
     let samples = ((total_len / (max_half_w_m * 0.9).max(90.0)).ceil() as usize).clamp(24, 40);
-    let mut resampled = Vec::with_capacity(samples);
-    let mut seg = 0usize;
-    for k in 0..samples {
-        let s = (k as f64 / (samples - 1) as f64) * total_len;
-        while seg + 2 < spine.len() && cum[seg + 1] < s {
-            seg += 1;
-        }
-        let sl = (cum[seg + 1] - cum[seg]).max(1e-9);
-        let t = ((s - cum[seg]) / sl).clamp(0.0, 1.0);
-        resampled.push([
-            spine[seg][0] + (spine[seg + 1][0] - spine[seg][0]) * t,
-            spine[seg][1] + (spine[seg + 1][1] - spine[seg][1]) * t,
-        ]);
-    }
+    let resampled = resample_spine_uniform(spine, &cum, samples);
 
     let n = resampled.len();
     let mut left = Vec::with_capacity(n);
@@ -270,6 +166,27 @@ pub fn build_streamlined_island(
     }
     ensure_cw(&mut ring);
     ring
+}
+
+/// `samples` points evenly spaced by arc length along `spine`, whose cumulative length at each
+/// vertex is `cum`.
+fn resample_spine_uniform(spine: &[Point2D], cum: &[f64], samples: usize) -> Vec<Point2D> {
+    let total_len = *cum.last().unwrap_or(&0.0);
+    let mut resampled = Vec::with_capacity(samples);
+    let mut seg = 0usize;
+    for k in 0..samples {
+        let s = (k as f64 / (samples - 1) as f64) * total_len;
+        while seg + 2 < spine.len() && cum[seg + 1] < s {
+            seg += 1;
+        }
+        let sl = (cum[seg + 1] - cum[seg]).max(1e-9);
+        let t = ((s - cum[seg]) / sl).clamp(0.0, 1.0);
+        resampled.push([
+            spine[seg][0] + (spine[seg + 1][0] - spine[seg][0]) * t,
+            spine[seg][1] + (spine[seg + 1][1] - spine[seg][1]) * t,
+        ]);
+    }
+    resampled
 }
 
 /// Smooth hydrodynamic teardrop envelope in `[0, 1]` with gradual prow entry (zero abrupt jump).

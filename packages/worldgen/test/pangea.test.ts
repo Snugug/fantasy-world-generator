@@ -34,6 +34,52 @@ interface PangeaMetrics {
   maxElev: number;
 }
 
+function cellTouchesOcean(mesh: WorldState['mesh'], elev: Float32Array, c: number): boolean {
+  const s = mesh.cellNeighborOffsets[c]!;
+  const en = mesh.cellNeighborOffsets[c + 1]!;
+  for (let i = s; i < en; i++) {
+    if (elev[mesh.cellNeighborIds[i]!]! < 0) return true;
+  }
+  return false;
+}
+
+function floodFillLandComponent(
+  mesh: WorldState['mesh'],
+  elev: Float32Array,
+  compByCell: Int32Array,
+  start: number,
+  id: number,
+): number {
+  const q = [start];
+  compByCell[start] = id;
+  let head = 0;
+  while (head < q.length) {
+    const cur = q[head++]!;
+    const cs = mesh.cellNeighborOffsets[cur]!;
+    const ce = mesh.cellNeighborOffsets[cur + 1]!;
+    for (let i = cs; i < ce; i++) {
+      const nb = mesh.cellNeighborIds[i]!;
+      if (compByCell[nb] === -1 && elev[nb]! >= 0) {
+        compByCell[nb] = id;
+        q.push(nb);
+      }
+    }
+  }
+  return q.length;
+}
+
+function computeLandComponentSizes(mesh: WorldState['mesh'], elev: Float32Array): number[] {
+  const n = mesh.cellCount;
+  const compByCell = new Int32Array(n).fill(-1);
+  const comps: number[] = [];
+  for (let c = 0; c < n; c++) {
+    if (elev[c]! < 0 || compByCell[c] !== -1) continue;
+    comps.push(floodFillLandComponent(mesh, elev, compByCell, c, comps.length));
+  }
+  comps.sort((a, b) => b - a);
+  return comps;
+}
+
 function measurePangea(state: WorldState): PangeaMetrics {
   const { mesh, cells } = state;
   const n = mesh.cellCount;
@@ -54,9 +100,6 @@ function measurePangea(state: WorldState): PangeaMetrics {
   let coastal = 0;
   let coastalLowland = 0;
   let maxElev = -Infinity;
-
-  const compByCell = new Int32Array(n).fill(-1);
-  const comps: number[] = [];
 
   for (let c = 0; c < n; c++) {
     const u = cu[c]!;
@@ -83,41 +126,12 @@ function measurePangea(state: WorldState): PangeaMetrics {
     if (e >= 1200) mountain++;
     if (e > maxElev) maxElev = e;
 
-    const s = mesh.cellNeighborOffsets[c]!;
-    const en = mesh.cellNeighborOffsets[c + 1]!;
-    let touchesOcean = false;
-    for (let i = s; i < en; i++) {
-      if (elev[mesh.cellNeighborIds[i]!]! < 0) {
-        touchesOcean = true;
-        break;
-      }
-    }
-    if (touchesOcean) {
+    if (cellTouchesOcean(mesh, elev, c)) {
       coastal++;
       if (e < 600) coastalLowland++;
     }
-
-    if (compByCell[c] === -1) {
-      const id = comps.length;
-      const q = [c];
-      compByCell[c] = id;
-      let head = 0;
-      while (head < q.length) {
-        const cur = q[head++]!;
-        const cs = mesh.cellNeighborOffsets[cur]!;
-        const ce = mesh.cellNeighborOffsets[cur + 1]!;
-        for (let i = cs; i < ce; i++) {
-          const nb = mesh.cellNeighborIds[i]!;
-          if (compByCell[nb] === -1 && elev[nb]! >= 0) {
-            compByCell[nb] = id;
-            q.push(nb);
-          }
-        }
-      }
-      comps.push(q.length);
-    }
   }
-  comps.sort((a, b) => b - a);
+  const comps = computeLandComponentSizes(mesh, elev);
 
   return {
     landFrac: land / n,

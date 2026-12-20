@@ -1,4 +1,4 @@
-//! Port of packages/core/src/world-state.ts (barrel) and the world-state/ directory.
+//! World state module (cell_spatial_grid, compute_world_bounds, generation_param_types, create_default_generation_params, rail_service_types, and related modules).
 
 pub mod cell_spatial_grid;
 pub mod compute_world_bounds;

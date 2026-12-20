@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/city/cadastral-fields/resolve-parcel-produce.ts.
-//!
 //! Each kind of ground has its own table of produce: `pick(roll, &[(below, produce), ...],
 //! otherwise)` takes the first produce whose threshold the roll is below.
 

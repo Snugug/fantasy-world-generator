@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/land-network/edge-surfaces.ts.
+//! Edge surfaces (`TrailCostContext`, `LandLink`, `max_grade`, `switchback_grade`) for land network.
 
 pub use super::edge_surfaces_map::EdgeSurfaces;
 use crate::core::{Biome, LandRouteSurface, WorldState};

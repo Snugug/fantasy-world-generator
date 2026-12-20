@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/geom-helpers/circle-occupancy-grid.ts.
+//! Circle occupancy grid (`SegmentHit`, `CircleOccupancyGrid`, `u_shape_poly`, `cross_poly`) for geom helpers.
 
 use super::clip_ring_to_square_box::{polygon_centroid, rotate_translate, Pt};
 use rustc_hash::FxHashMap;

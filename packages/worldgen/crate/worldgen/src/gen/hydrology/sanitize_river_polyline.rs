@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/hydrology/sanitize-river-polyline.ts.
-//!
-//! `state` is passed as the `mesh` and `cells` it reads, plus the caller's nearest-cell grid cache
-//! (the TS module cache of `findNearestCell`).
+//! Sanitize river polyline (`SanitizedRiver`, `is_dry_land_at_float32`, `clean_river_cell_chain`) for hydrology.
 
 use super::fractal_displace_chain::clamp;
 use crate::core::{MeshGraph, WorldCells};
@@ -104,6 +101,36 @@ pub fn sanitize_river_polyline(
     discharges: &[f64],
     hint_cell: usize,
 ) -> SanitizedRiver {
+    let (mut pts, mut flux) = merge_coincident_vertices(coords, discharges);
+
+    // 1. Excise any 2D self-intersecting loops
+    for _ in 0..4 {
+        if !excise_first_self_intersection(mesh, cells, &mut pts, &mut flux, hint_cell) {
+            break;
+        }
+    }
+
+    remove_reversal_folds(&mut pts, &mut flux);
+
+    // Ensure monotonic discharge and >= 5 vertices when valid dry-land span exists
+    for i in 1..flux.len() {
+        if flux[i] < flux[i - 1] {
+            flux[i] = flux[i - 1];
+        }
+    }
+    densify_to_five_vertices(mesh, cells, &mut pts, &mut flux, hint_cell);
+
+    let mut out_coords: Vec<f64> = Vec::with_capacity(pts.len() * 2);
+    for [x, y] in pts {
+        out_coords.push(x);
+        out_coords.push(y);
+    }
+    SanitizedRiver { coords: out_coords, discharges: flux }
+}
+
+/// The vertices of the packed polyline with runs of coincident points merged, each keeping the
+/// largest discharge of its run.
+fn merge_coincident_vertices(coords: &[f64], discharges: &[f64]) -> (Vec<[f64; 2]>, Vec<f64>) {
     let mut pts: Vec<[f64; 2]> = Vec::new();
     let mut flux: Vec<f64> = Vec::new();
     for i in 0..discharges.len() {
@@ -119,48 +146,54 @@ pub fn sanitize_river_polyline(
         pts.push([x, y]);
         flux.push(discharges[i]);
     }
+    (pts, flux)
+}
 
-    // 1. Excise any 2D self-intersecting loops
-    for _ in 0..4 {
-        let mut excised = false;
-        let mut i = 0usize;
-        while (i as i64) < pts.len() as i64 - 3 && !excised {
-            let mut j = i + 2;
-            while (j as i64) < pts.len() as i64 - 1 {
-                let t = compute_segment_intersection_param(
-                    pts[i][0],
-                    pts[i][1],
-                    pts[i + 1][0],
-                    pts[i + 1][1],
-                    pts[j][0],
-                    pts[j][1],
-                    pts[j + 1][0],
-                    pts[j + 1][1],
-                );
-                if let Some(t) = t {
-                    let ix = (pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t) as f32 as f64;
-                    let iy = (pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t) as f32 as f64;
-                    if is_dry_land_at_float32(mesh, cells, ix, iy, hint_cell) {
-                        let fj = flux[j];
-                        pts.splice(i + 1..j + 1, [[ix, iy]]);
-                        flux.splice(i + 1..j + 1, [fj]);
-                    } else {
-                        pts.drain(i + 1..j + 1);
-                        flux.drain(i + 1..j + 1);
-                    }
-                    excised = true;
-                    break;
+/// Cuts out the loop at the first place the polyline crosses itself, leaving the crossing
+/// point in its place when that is dry land. Returns whether it found one.
+fn excise_first_self_intersection(
+    mesh: &MeshGraph,
+    cells: &WorldCells,
+    pts: &mut Vec<[f64; 2]>,
+    flux: &mut Vec<f64>,
+    hint_cell: usize,
+) -> bool {
+    let mut i = 0usize;
+    while (i as i64) < pts.len() as i64 - 3 {
+        let mut j = i + 2;
+        while (j as i64) < pts.len() as i64 - 1 {
+            let t = compute_segment_intersection_param(
+                pts[i][0],
+                pts[i][1],
+                pts[i + 1][0],
+                pts[i + 1][1],
+                pts[j][0],
+                pts[j][1],
+                pts[j + 1][0],
+                pts[j + 1][1],
+            );
+            if let Some(t) = t {
+                let ix = (pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t) as f32 as f64;
+                let iy = (pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t) as f32 as f64;
+                if is_dry_land_at_float32(mesh, cells, ix, iy, hint_cell) {
+                    let fj = flux[j];
+                    pts.splice(i + 1..j + 1, [[ix, iy]]);
+                    flux.splice(i + 1..j + 1, [fj]);
+                } else {
+                    pts.drain(i + 1..j + 1);
+                    flux.drain(i + 1..j + 1);
                 }
-                j += 1;
+                return true;
             }
-            i += 1;
+            j += 1;
         }
-        if !excised {
-            break;
-        }
+        i += 1;
     }
+    false
+}
 
-    // 2. Remove sharp backward reversal folds (dot <= -0.82)
+/// 2. Remove sharp backward reversal folds (dot <= -0.82)
+fn remove_reversal_folds(pts: &mut Vec<[f64; 2]>, flux: &mut Vec<f64>) {
     for _ in 0..4 {
         let mut folded = false;
         let mut i = 1;
@@ -183,14 +216,17 @@ pub fn sanitize_river_polyline(
             break;
         }
     }
+}
 
-    // Ensure monotonic discharge and >= 5 vertices when valid dry-land span exists
-    for i in 1..flux.len() {
-        if flux[i] < flux[i - 1] {
-            flux[i] = flux[i - 1];
-        }
-    }
-
+/// Inserts dry-land midpoints, one at a time, until the polyline has five vertices or no
+/// midpoint is on dry land.
+fn densify_to_five_vertices(
+    mesh: &MeshGraph,
+    cells: &WorldCells,
+    pts: &mut Vec<[f64; 2]>,
+    flux: &mut Vec<f64>,
+    hint_cell: usize,
+) {
     while pts.len() >= 2 && pts.len() < 5 {
         let mut inserted = false;
         for i in 0..pts.len() - 1 {
@@ -208,11 +244,4 @@ pub fn sanitize_river_polyline(
             break;
         }
     }
-
-    let mut out_coords: Vec<f64> = Vec::with_capacity(pts.len() * 2);
-    for [x, y] in pts {
-        out_coords.push(x);
-        out_coords.push(y);
-    }
-    SanitizedRiver { coords: out_coords, discharges: flux }
 }

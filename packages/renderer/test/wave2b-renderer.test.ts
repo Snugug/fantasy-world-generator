@@ -19,6 +19,149 @@ import {
   SYMBOL_DEFAULT_FRAGMENT_GLSL,
   type MapRenderer,
 } from '../src/index.js';
+import {
+  validateWebGL2DrawBuffers,
+  WEBGL2_CONSTANTS,
+  WEBGL2_CORE_NOOPS,
+} from './helpers/mock-webgl2.js';
+
+interface BlitRecord {
+  readFbo: unknown;
+  drawFbo: unknown;
+  readBuf: number;
+  drawBufs: number[];
+  rect: [number, number, number, number, number, number, number, number];
+  filter: number;
+}
+
+function validateReadBuffer(boundReadFbo: unknown, buf: number): void {
+  const { BACK, NONE, COLOR_ATTACHMENT0, COLOR_ATTACHMENT1 } = WEBGL2_CONSTANTS;
+  if (boundReadFbo === null) {
+    if (buf !== BACK && buf !== NONE) {
+      throw new Error(`GL_INVALID_OPERATION: readBuffer invalid on default framebuffer: 0x${buf.toString(16)}`);
+    }
+  } else if (buf !== NONE && buf !== COLOR_ATTACHMENT0 && buf !== COLOR_ATTACHMENT1) {
+    throw new Error(`GL_INVALID_OPERATION: readBuffer invalid attachment 0x${buf.toString(16)}`);
+  }
+}
+
+interface MsaaMockState {
+  boundReadFbo: unknown;
+  boundDrawFbo: unknown;
+  fboReadBuf: Map<unknown, number>;
+  fboDrawBufs: Map<unknown, number[]>;
+  blits: BlitRecord[];
+}
+
+function bindFboTarget(state: MsaaMockState, target: number, fbo: unknown): void {
+  const { FRAMEBUFFER, READ_FRAMEBUFFER, DRAW_FRAMEBUFFER } = WEBGL2_CONSTANTS;
+  if (target === FRAMEBUFFER) {
+    state.boundReadFbo = fbo;
+    state.boundDrawFbo = fbo;
+  } else if (target === READ_FRAMEBUFFER) {
+    state.boundReadFbo = fbo;
+  } else if (target === DRAW_FRAMEBUFFER) {
+    state.boundDrawFbo = fbo;
+  } else {
+    throw new Error(`GL_INVALID_ENUM: bindFramebuffer target 0x${target.toString(16)}`);
+  }
+}
+
+function recordValidatedBlit(
+  state: MsaaMockState,
+  rect: [number, number, number, number, number, number, number, number],
+  filter: number,
+): void {
+  const { COLOR_ATTACHMENT0 } = WEBGL2_CONSTANTS;
+  const [sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1] = rect;
+  if (!state.boundReadFbo || !state.boundDrawFbo || state.boundReadFbo === state.boundDrawFbo) {
+    throw new Error('GL_INVALID_OPERATION: blitFramebuffer requires distinct read and draw FBOs');
+  }
+  if (sx0 !== dx0 || sy0 !== dy0 || sx1 !== dx1 || sy1 !== dy1) {
+    throw new Error('GL_INVALID_OPERATION: MSAA blitFramebuffer requires identical src and dst rects');
+  }
+  state.blits.push({
+    readFbo: state.boundReadFbo,
+    drawFbo: state.boundDrawFbo,
+    readBuf: state.fboReadBuf.get(state.boundReadFbo) ?? COLOR_ATTACHMENT0,
+    drawBufs: [...(state.fboDrawBufs.get(state.boundDrawFbo) ?? [COLOR_ATTACHMENT0])],
+    rect,
+    filter,
+  });
+}
+
+function createMsaaMrtHarness() {
+  const { MAX_SAMPLES, FRAMEBUFFER_COMPLETE } = WEBGL2_CONSTANTS;
+  const msaaCalls: Array<{ samples: number; format: number }> = [];
+  const texInternalFormats: number[] = [];
+  const drawBufferCalls: number[][] = [];
+  const state: MsaaMockState = {
+    boundReadFbo: null,
+    boundDrawFbo: null,
+    fboReadBuf: new Map(),
+    fboDrawBufs: new Map(),
+    blits: [],
+  };
+
+  const mockGl = {
+    ...WEBGL2_CONSTANTS,
+    ...WEBGL2_CORE_NOOPS,
+    getParameter: (p: number) => (p === MAX_SAMPLES ? 8 : 0),
+    texImage2D: (_t: number, _lvl: number, internalFormat: number) => {
+      texInternalFormats.push(internalFormat);
+    },
+    bindFramebuffer: (target: number, fbo: unknown) => bindFboTarget(state, target, fbo),
+    renderbufferStorageMultisample: (_t: number, samples: number, format: number) => {
+      msaaCalls.push({ samples, format });
+    },
+    drawBuffers: (bufs: number[]) => {
+      validateWebGL2DrawBuffers(state.boundDrawFbo, bufs);
+      const copy = [...bufs];
+      drawBufferCalls.push(copy);
+      state.fboDrawBufs.set(state.boundDrawFbo, copy);
+    },
+    readBuffer: (buf: number) => {
+      validateReadBuffer(state.boundReadFbo, buf);
+      state.fboReadBuf.set(state.boundReadFbo, buf);
+    },
+    blitFramebuffer: (
+      sx0: number, sy0: number, sx1: number, sy1: number,
+      dx0: number, dy0: number, dx1: number, dy1: number,
+      _mask: number, filter: number,
+    ) => recordValidatedBlit(state, [sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1], filter),
+    checkFramebufferStatus: () => FRAMEBUFFER_COMPLETE,
+  };
+
+  return {
+    mockGl,
+    msaaCalls,
+    texInternalFormats,
+    drawBufferCalls,
+    blits: state.blits,
+    fboReadBuf: state.fboReadBuf,
+    fboDrawBufs: state.fboDrawBufs,
+    getBoundFbos: () => ({ read: state.boundReadFbo, draw: state.boundDrawFbo }),
+  };
+}
+
+function createMockMrtRenderer(gl: unknown): MapRenderer {
+  return {
+    mrtMsaaFbo: null,
+    mrtMsaaColorRb: null,
+    mrtMsaaAuxRb: null,
+    mrtMsaaDepthStencilRb: null,
+    mrtMsaaSamples: 0,
+    mrtFbo: null,
+    mrtColorTex: null,
+    mrtAuxTex: null,
+    mrtDepthStencilRb: null,
+    pingPongFbo: null,
+    pingPongColorTex: null,
+    mrtWidth: 0,
+    mrtHeight: 0,
+    gl,
+  } as unknown as MapRenderer;
+}
 
 describe('Wave 2B WebGL2 MRT, MSAA, stencil, salinity & world-space shader contracts', () => {
   it('enforces semantic 4-channel MRT aux, salinity contrast (>= 0.12), opacity 1.0 lakes, and stencil bit-1 across ALL 4 themes', () => {
@@ -118,167 +261,19 @@ describe('Wave 2B WebGL2 MRT, MSAA, stencil, salinity & world-space shader contr
   });
 
   it('allocates 4x MSAA MRT renderbuffers when MAX_SAMPLES >= 4 and resolves both attachments per WebGL2 drawBuffers spec', () => {
-    const NONE = 0x0000;
-    const BACK = 0x0405;
-    const FRAMEBUFFER = 0x8d40;
-    const READ_FRAMEBUFFER = 0x8ca8;
-    const DRAW_FRAMEBUFFER = 0x8ca9;
-    const COLOR_ATTACHMENT0 = 0x8ce0;
-    const COLOR_ATTACHMENT1 = 0x8ce1;
-    const RGBA8 = 0x8058;
-
-    const msaaCalls: Array<{ samples: number; format: number }> = [];
-    const texInternalFormats: number[] = [];
-    const drawBufferCalls: number[][] = [];
-    const blits: Array<{
-      readFbo: unknown;
-      drawFbo: unknown;
-      readBuf: number;
-      drawBufs: number[];
-      rect: [number, number, number, number, number, number, number, number];
-      filter: number;
-    }> = [];
-
-    let boundReadFbo: unknown = null;
-    let boundDrawFbo: unknown = null;
-    const fboReadBuf = new Map<unknown, number>();
-    const fboDrawBufs = new Map<unknown, number[]>();
-
-    const validateDrawBuffers = (bufs: number[]) => {
-      if (boundDrawFbo === null) {
-        if (bufs.length > 1 || (bufs.length === 1 && bufs[0] !== BACK && bufs[0] !== NONE)) {
-          throw new Error(`GL_INVALID_OPERATION: drawBuffers invalid on default framebuffer: [${bufs.join(', ')}]`);
-        }
-        return;
-      }
-      for (let i = 0; i < bufs.length; i++) {
-        const b = bufs[i]!;
-        if (b !== NONE && b !== COLOR_ATTACHMENT0 + i) {
-          throw new Error(
-            `GL_INVALID_OPERATION: drawBuffers[${i}] = 0x${b.toString(16)} must be NONE or COLOR_ATTACHMENT${i}`,
-          );
-        }
-      }
-    };
-
-    const mockGl = {
-      NONE,
-      BACK,
-      TEXTURE_2D: 0x0de1,
-      RGBA: 0x1908,
-      RGBA8,
-      UNSIGNED_BYTE: 0x1401,
-      LINEAR: 0x2601,
-      NEAREST: 0x2600,
-      CLAMP_TO_EDGE: 0x812f,
-      TEXTURE_MIN_FILTER: 0x2801,
-      TEXTURE_MAG_FILTER: 0x2800,
-      TEXTURE_WRAP_S: 0x2802,
-      TEXTURE_WRAP_T: 0x2803,
-      FRAMEBUFFER,
-      READ_FRAMEBUFFER,
-      DRAW_FRAMEBUFFER,
-      RENDERBUFFER: 0x8d41,
-      DEPTH24_STENCIL8: 0x88f0,
-      DEPTH_STENCIL_ATTACHMENT: 0x821a,
-      COLOR_ATTACHMENT0,
-      COLOR_ATTACHMENT1,
-      COLOR_BUFFER_BIT: 0x4000,
-      MAX_SAMPLES: 0x8d57,
-      FRAMEBUFFER_COMPLETE: 0x8cd5,
-      getParameter: (p: number) => (p === 0x8d57 ? 8 : 0),
-      createTexture: () => ({}),
-      bindTexture: () => {},
-      texImage2D: (_t: number, _lvl: number, internalFormat: number) => {
-        texInternalFormats.push(internalFormat);
-      },
-      texParameteri: () => {},
-      createFramebuffer: () => ({}),
-      bindFramebuffer: (target: number, fbo: unknown) => {
-        if (target === FRAMEBUFFER) {
-          boundReadFbo = fbo;
-          boundDrawFbo = fbo;
-        } else if (target === READ_FRAMEBUFFER) {
-          boundReadFbo = fbo;
-        } else if (target === DRAW_FRAMEBUFFER) {
-          boundDrawFbo = fbo;
-        } else {
-          throw new Error(`GL_INVALID_ENUM: bindFramebuffer target 0x${target.toString(16)}`);
-        }
-      },
-      framebufferTexture2D: () => {},
-      createRenderbuffer: () => ({}),
-      bindRenderbuffer: () => {},
-      renderbufferStorage: () => {},
-      renderbufferStorageMultisample: (_t: number, samples: number, format: number) => {
-        msaaCalls.push({ samples, format });
-      },
-      framebufferRenderbuffer: () => {},
-      drawBuffers: (bufs: number[]) => {
-        validateDrawBuffers(bufs);
-        const copy = [...bufs];
-        drawBufferCalls.push(copy);
-        fboDrawBufs.set(boundDrawFbo, copy);
-      },
-      readBuffer: (buf: number) => {
-        if (boundReadFbo === null) {
-          if (buf !== BACK && buf !== NONE) {
-            throw new Error(`GL_INVALID_OPERATION: readBuffer invalid on default framebuffer: 0x${buf.toString(16)}`);
-          }
-        } else if (buf !== NONE && buf !== COLOR_ATTACHMENT0 && buf !== COLOR_ATTACHMENT1) {
-          throw new Error(`GL_INVALID_OPERATION: readBuffer invalid attachment 0x${buf.toString(16)}`);
-        }
-        fboReadBuf.set(boundReadFbo, buf);
-      },
-      blitFramebuffer: (
-        sx0: number,
-        sy0: number,
-        sx1: number,
-        sy1: number,
-        dx0: number,
-        dy0: number,
-        dx1: number,
-        dy1: number,
-        _mask: number,
-        filter: number,
-      ) => {
-        if (!boundReadFbo || !boundDrawFbo || boundReadFbo === boundDrawFbo) {
-          throw new Error('GL_INVALID_OPERATION: blitFramebuffer requires distinct read and draw FBOs');
-        }
-        if (sx0 !== dx0 || sy0 !== dy0 || sx1 !== dx1 || sy1 !== dy1) {
-          throw new Error('GL_INVALID_OPERATION: MSAA blitFramebuffer requires identical src and dst rects');
-        }
-        blits.push({
-          readFbo: boundReadFbo,
-          drawFbo: boundDrawFbo,
-          readBuf: fboReadBuf.get(boundReadFbo) ?? COLOR_ATTACHMENT0,
-          drawBufs: [...(fboDrawBufs.get(boundDrawFbo) ?? [COLOR_ATTACHMENT0])],
-          rect: [sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1],
-          filter,
-        });
-      },
-      checkFramebufferStatus: () => 0x8cd5,
-      deleteFramebuffer: () => {},
-      deleteTexture: () => {},
-      deleteRenderbuffer: () => {},
-    };
-
-    const mockSelf = {
-      mrtMsaaFbo: null,
-      mrtMsaaColorRb: null,
-      mrtMsaaAuxRb: null,
-      mrtMsaaDepthStencilRb: null,
-      mrtMsaaSamples: 0,
-      mrtFbo: null,
-      mrtColorTex: null,
-      mrtAuxTex: null,
-      mrtDepthStencilRb: null,
-      pingPongFbo: null,
-      pingPongColorTex: null,
-      mrtWidth: 0,
-      mrtHeight: 0,
-      gl: mockGl,
-    } as unknown as MapRenderer;
+    const { NONE, FRAMEBUFFER, DRAW_FRAMEBUFFER, COLOR_ATTACHMENT0, COLOR_ATTACHMENT1, RGBA8 } =
+      WEBGL2_CONSTANTS;
+    const {
+      mockGl,
+      msaaCalls,
+      texInternalFormats,
+      drawBufferCalls,
+      blits,
+      fboReadBuf,
+      fboDrawBufs,
+      getBoundFbos,
+    } = createMsaaMrtHarness();
+    const mockSelf = createMockMrtRenderer(mockGl);
 
     mapRendererEnsureMrtFramebuffer(mockSelf, 640, 480);
     expect(mockSelf.mrtMsaaFbo).not.toBeNull();
@@ -318,7 +313,6 @@ describe('Wave 2B WebGL2 MRT, MSAA, stencil, salinity & world-space shader contr
     // Must cleanly restore readBuffer, drawBuffers, and unbind both FBO targets after resolve.
     expect(fboReadBuf.get(mockSelf.mrtMsaaFbo)).toBe(COLOR_ATTACHMENT0);
     expect(fboDrawBufs.get(mockSelf.mrtFbo)).toEqual([COLOR_ATTACHMENT0, COLOR_ATTACHMENT1]);
-    expect(boundReadFbo).toBeNull();
-    expect(boundDrawFbo).toBeNull();
+    expect(getBoundFbos()).toEqual({ read: null, draw: null });
   });
 });

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/hydrology/generate-climate-and-hydrology.ts.
+//! Implements `generate_climate_and_hydrology` for hydrology.
 
 use super::generate_hydrology::generate_hydrology;
 use crate::core::WorldState;

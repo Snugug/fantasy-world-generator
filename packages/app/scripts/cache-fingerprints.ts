@@ -14,7 +14,6 @@ export const WORLD_SOURCES: readonly string[] = [
   'app/src/worker/world-stages.ts',
   'worldgen/src',
   'worldgen/crate/Cargo.lock',
-  'worldgen/crate/js/src',
   'worldgen/crate/worldgen/src',
   'worldgen/crate/wasm/src',
 ];

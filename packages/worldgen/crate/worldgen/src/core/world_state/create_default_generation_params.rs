@@ -1,12 +1,12 @@
-//! Port of packages/core/src/world-state/create-default-generation-params.ts.
+//! Create default generation params (`WorldMeta`, `MeshGraph`, `create_default_generation_params`, `create_world_meta`) for world state.
 
 use super::cell_spatial_grid::{find_nearest_cell_in, CellSpatialGrid};
 use super::generation_param_types::{WorldGenerationOverrides, WorldGenerationParams};
 pub use super::rail_service_types::RailService;
 use super::template_map_width::default_map_width_km_for_template;
 use crate::core::geo::GeoBounds;
-use fmg_js::js_string_enum;
-use fmg_js::jsb::{Float32Array, Int32Array, Uint16Array, Uint32Array, Uint8Array};
+use crate::string_enum;
+use crate::jsb::{Float32Array, Int32Array, Uint16Array, Uint32Array, Uint8Array};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -149,7 +149,7 @@ pub struct WorldCells {
     pub pinned_mask: Uint16Array,
 }
 
-js_string_enum! {
+string_enum! {
     /// `Waterbody.kind`.
     pub enum WaterbodyKind {
         Ocean = "ocean",
@@ -171,11 +171,15 @@ pub struct Waterbody {
 
 pub const GENERATOR_VERSION: &str = "0.1.0";
 
-/// `createDefaultGenerationParams(overrides = {}, planetRadiusMeters = EARTH_RADIUS_METERS)`.
-pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, planet_radius_meters: f64) -> WorldGenerationParams {
-    use super::compute_world_bounds::*;
-    use super::generation_param_types::*;
-    use crate::core::ontology::DEFAULT_WORLD_TONE;
+fn resolve_format_and_rotation(
+    overrides: &WorldGenerationOverrides,
+) -> (
+    super::compute_world_bounds::MapFormatId,
+    super::compute_world_bounds::MapOrientation,
+    super::compute_world_bounds::MapAspectId,
+    u8,
+) {
+    use super::compute_world_bounds::{decompose_aspect_id, resolve_aspect_id, MapAspectId, MapFormatId, MapOrientation};
     let mut format_id: MapFormatId = overrides.format_id.unwrap_or(MapFormatId::R16x9);
     let mut orientation: MapOrientation = overrides.orientation.unwrap_or(MapOrientation::Landscape);
     let mut aspect_preset: MapAspectId;
@@ -199,6 +203,16 @@ pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, pl
     } else {
         rotation_quarter_turns = if orientation == MapOrientation::Portrait { 1 } else { 0 };
     }
+
+    (format_id, orientation, aspect_preset, rotation_quarter_turns)
+}
+
+/// `createDefaultGenerationParams(overrides = {}, planetRadiusMeters = EARTH_RADIUS_METERS)`.
+pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, planet_radius_meters: f64) -> WorldGenerationParams {
+    use super::compute_world_bounds::*;
+    use super::generation_param_types::*;
+    use crate::core::ontology::DEFAULT_WORLD_TONE;
+    let (format_id, orientation, aspect_preset, rotation_quarter_turns) = resolve_format_and_rotation(overrides);
 
     let template = overrides.template.unwrap_or(LandmassTemplate::Continents);
     let map_width_km = overrides.map_width_km.unwrap_or_else(|| default_map_width_km_for_template(template));
@@ -225,57 +239,6 @@ pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, pl
         rail_maturity: tt.rail_maturity.unwrap_or(DEFAULT_TRANSPORT_TECH.rail_maturity),
     };
 
-    // Key order: the six defaults, then the override keys not among them (in the caller's order),
-    // then the trailing keys not yet present.
-    use WorldGenerationParamsKey as K;
-    let mut order: Vec<K> = vec![
-        K::target_cell_count,
-        K::template,
-        K::polity_count,
-        K::settlement_count,
-        K::sea_level_offset_meters,
-        K::rainfall_multiplier,
-    ];
-    for k in overrides.keys() {
-        let pk = match k {
-            WorldGenerationOverridesKey::target_cell_count => K::target_cell_count,
-            WorldGenerationOverridesKey::template => K::template,
-            WorldGenerationOverridesKey::aspect_preset => K::aspect_preset,
-            WorldGenerationOverridesKey::format_id => K::format_id,
-            WorldGenerationOverridesKey::orientation => K::orientation,
-            WorldGenerationOverridesKey::rotation_quarter_turns => K::rotation_quarter_turns,
-            WorldGenerationOverridesKey::map_width_km => K::map_width_km,
-            WorldGenerationOverridesKey::climate_band => K::climate_band,
-            WorldGenerationOverridesKey::temperature_offset_c => K::temperature_offset_c,
-            WorldGenerationOverridesKey::bounds => K::bounds,
-            WorldGenerationOverridesKey::polity_count => K::polity_count,
-            WorldGenerationOverridesKey::settlement_count => K::settlement_count,
-            WorldGenerationOverridesKey::world_tone => K::world_tone,
-            WorldGenerationOverridesKey::transport_tech => K::transport_tech,
-            WorldGenerationOverridesKey::sea_level_offset_meters => K::sea_level_offset_meters,
-            WorldGenerationOverridesKey::rainfall_multiplier => K::rainfall_multiplier,
-        };
-        if !order.contains(&pk) {
-            order.push(pk);
-        }
-    }
-    for pk in [
-        K::world_tone,
-        K::transport_tech,
-        K::aspect_preset,
-        K::format_id,
-        K::orientation,
-        K::rotation_quarter_turns,
-        K::map_width_km,
-        K::climate_band,
-        K::temperature_offset_c,
-        K::bounds,
-    ] {
-        if !order.contains(&pk) {
-            order.push(pk);
-        }
-    }
-
     WorldGenerationParams {
         target_cell_count: overrides.target_cell_count.unwrap_or(DEFAULT_TARGET_CELL_COUNT),
         template,
@@ -293,7 +256,6 @@ pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, pl
         climate_band: Some(climate_band),
         temperature_offset_c: Some(temperature_offset_c),
         bounds: computed_bounds,
-        key_order: order,
     }
 }
 

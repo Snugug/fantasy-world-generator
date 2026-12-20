@@ -105,6 +105,54 @@ export function mapViewportViewOnSelectionChange(self: MapViewportView) {
   }
 }
 
+function handleFeatureListNavigation(
+  self: MapViewportView,
+  e: KeyboardEvent,
+  feature: MapA11yFeature,
+  siblings: readonly MapA11yFeature[],
+  currentIdx: number,
+): void {
+  let target: MapA11yFeature | undefined;
+  switch (e.key) {
+    case 'ArrowRight':
+    case 'ArrowDown':
+      target = siblings[(currentIdx + 1) % siblings.length];
+      break;
+    case 'ArrowLeft':
+    case 'ArrowUp':
+      target = siblings[(currentIdx - 1 + siblings.length) % siblings.length];
+      break;
+    case 'Home':
+      target = siblings[0];
+      break;
+    case 'End':
+      target = siblings[siblings.length - 1];
+      break;
+    case 'Escape':
+      e.preventDefault();
+      e.stopPropagation();
+      self.stepUpOneLayer(feature);
+      return;
+    default:
+      if (e.key.length === 1 && /^[a-z]$/i.test(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const needle = e.key.toLowerCase();
+        for (let offset = 1; offset <= siblings.length; offset++) {
+          const cand = siblings[(currentIdx + offset) % siblings.length]!;
+          if (cand.name.toLowerCase().startsWith(needle)) {
+            self.focusFeatureButtonById(cand.id);
+            return;
+          }
+        }
+      }
+      return;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  if (target) self.focusFeatureButtonById(target.id);
+}
+
 /** `MapViewportView.onFeatureKeyDown`. */
 export function mapViewportViewOnFeatureKeyDown(self: MapViewportView, e: KeyboardEvent, feature: MapA11yFeature) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -136,59 +184,7 @@ export function mapViewportViewOnFeatureKeyDown(self: MapViewportView, e: Keyboa
   const siblings = getLayerFeatures(self.a11yGroups, layer);
   if (siblings.length === 0) return;
   const idx = siblings.findIndex((f) => f.id === feature.id);
-  const currentIdx = idx >= 0 ? idx : 0;
-
-  switch (e.key) {
-    case 'ArrowRight':
-    case 'ArrowDown': {
-      e.preventDefault();
-      e.stopPropagation();
-      const next = siblings[(currentIdx + 1) % siblings.length];
-      if (next) self.focusFeatureButtonById(next.id);
-      return;
-    }
-    case 'ArrowLeft':
-    case 'ArrowUp': {
-      e.preventDefault();
-      e.stopPropagation();
-      const prev = siblings[(currentIdx - 1 + siblings.length) % siblings.length];
-      if (prev) self.focusFeatureButtonById(prev.id);
-      return;
-    }
-    case 'Home': {
-      e.preventDefault();
-      e.stopPropagation();
-      const first = siblings[0];
-      if (first) self.focusFeatureButtonById(first.id);
-      return;
-    }
-    case 'End': {
-      e.preventDefault();
-      e.stopPropagation();
-      const last = siblings[siblings.length - 1];
-      if (last) self.focusFeatureButtonById(last.id);
-      return;
-    }
-    case 'Escape': {
-      e.preventDefault();
-      e.stopPropagation();
-      self.stepUpOneLayer(feature);
-      return;
-    }
-  }
-
-  if (e.key.length === 1 && /^[a-z]$/i.test(e.key)) {
-    e.preventDefault();
-    e.stopPropagation();
-    const needle = e.key.toLowerCase();
-    for (let offset = 1; offset <= siblings.length; offset++) {
-      const cand = siblings[(currentIdx + offset) % siblings.length]!;
-      if (cand.name.toLowerCase().startsWith(needle)) {
-        self.focusFeatureButtonById(cand.id);
-        return;
-      }
-    }
-  }
+  handleFeatureListNavigation(self, e, feature, siblings, idx >= 0 ? idx : 0);
 }
 
 /** The map feature a place shown in the inspector is, when it is one the keyboard can reach on the map. */

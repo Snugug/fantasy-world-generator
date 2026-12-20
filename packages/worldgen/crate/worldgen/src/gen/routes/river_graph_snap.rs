@@ -1,7 +1,7 @@
 //! AABB-accelerated settlement-to-river snapping and mouth-port proximity lookup for `river_graph`.
 
-use super::resolve_river_mouth_exit_2::{RiverMouthExit, RoutesResolveRiverMouthExitResolveRiverMouthExit};
-use crate::core::{river_vertex_width_meters, Settlement, WorldState};
+use super::river_mouth_exit::{RiverMouthExit, RiverMouthExitResolver};
+use crate::core::{river_vertex_width_meters, River, Settlement, WorldState};
 use crate::core::geo::{haversine_lat_lower_bound_meters, haversine_meters};
 
 /// Physical minimum navigable channel width (meters) for commercial barge trade routes.
@@ -13,17 +13,19 @@ pub(super) struct SnappedSettlement<'s> {
     pub(super) vertex_idx: usize,
 }
 
-/// Snaps settlements onto their nearest navigable river vertex using per-river AABB pre-filtering.
-pub(super) fn snap_settlements_to_rivers<'s>(
-    state: &'s WorldState,
-    ordered: &[&'s Settlement],
-    rme: &RoutesResolveRiverMouthExitResolveRiverMouthExit,
-    nav_q: f64,
-) -> Vec<SnappedSettlement<'s>> {
-    let r = state.meta.planet_radius_meters;
-    let map_w_km = state.meta.params.map_width_km.unwrap_or(3200.0);
-    let m_per_deg_lat = std::f64::consts::PI * r / 180.0;
-    let river_bbs: Vec<([f64; 4], f64)> = state
+/// The channel width (meters) at a river vertex: the surveyed width capped by the modelled one.
+pub(super) fn channel_width_meters(rv: &River, vi: usize, map_w_km: f64) -> f64 {
+    let model_w = river_vertex_width_meters(rv, vi, map_w_km);
+    rv.width_meters_at_vertex
+        .as_ref()
+        .and_then(|w| w.get(vi).copied())
+        .map(|w| (w as f64).min(model_w))
+        .unwrap_or(model_w)
+}
+
+/// Each river's `[min lon, min lat, max lon, max lat]` box and its widest half-width (meters).
+fn river_bounding_boxes(state: &WorldState) -> Vec<([f64; 4], f64)> {
+    state
         .rivers
         .iter()
         .map(|rv| {
@@ -45,62 +47,102 @@ pub(super) fn snap_settlements_to_rivers<'s>(
             }
             (bb, max_hw)
         })
-        .collect();
+        .collect()
+}
 
-    let mut snapped: Vec<SnappedSettlement<'s>> = Vec::new();
-    for &s in ordered {
+/// Snaps settlements to rivers: the search limits and per-river boxes shared by every settlement.
+struct RiverSnapper<'a> {
+    state: &'a WorldState,
+    rme: &'a RiverMouthExitResolver,
+    nav_q: f64,
+    r: f64,
+    map_w_km: f64,
+    m_per_deg_lat: f64,
+    river_bbs: Vec<([f64; 4], f64)>,
+}
+
+impl RiverSnapper<'_> {
+    /// The distance from settlement `s` to the bank at vertex `vi` of `rv`, when that vertex is
+    /// navigable and close enough to snap to.
+    fn snappable_bank_distance(&self, s: &Settlement, rv: &River, vi: usize) -> Option<f64> {
+        let rme = self.rme;
+        let q = rv.discharge_at_vertex.get(vi).copied().unwrap_or(0.0) as f64;
+        if q < self.nav_q {
+            return None;
+        }
+        let width_m = channel_width_meters(rv, vi, self.map_w_km);
+        if width_m < MIN_NAVIGABLE_RIVER_WIDTH_M {
+            return None;
+        }
+        let rx = rv.coordinates[vi * 2] as f64;
+        let ry = rv.coordinates[vi * 2 + 1] as f64;
+        let half_w = width_m * 0.5;
+        let limit = rme.max_river_bank_snap_meters + half_w;
+        if haversine_lat_lower_bound_meters(s.lon, s.lat, rx, ry, self.r) >= limit {
+            return None;
+        }
+        let d = haversine_meters(s.lon, s.lat, rx, ry, self.r);
+        let bank_dist = (d - half_w).max(0.0);
+        if bank_dist >= rme.max_river_bank_snap_meters {
+            return None;
+        }
+        if bank_dist > rme.max_cross_cell_river_snap_meters
+            && self.state.mesh.nearest_cell(rx, ry, s.cell_id as usize) != s.cell_id as usize
+        {
+            return None;
+        }
+        Some(bank_dist)
+    }
+
+    /// The navigable river vertex nearest to settlement `s`, as `(river index, vertex, bank distance)`.
+    fn nearest_navigable_vertex(&self, s: &Settlement) -> Option<(usize, usize, f64)> {
+        let rme = self.rme;
         let mut best: Option<(usize, usize, f64)> = None;
         let cos_s = (s.lat * std::f64::consts::PI / 180.0).cos().max(0.15);
-        for (ri, rv) in state.rivers.iter().enumerate() {
+        for (ri, rv) in self.state.rivers.iter().enumerate() {
             let v_count = rv.coordinates.len() / 2;
             if v_count < 3 {
                 continue;
             }
-            let (bb, max_hw) = river_bbs[ri];
+            let (bb, max_hw) = self.river_bbs[ri];
             let max_lim = rme.max_river_bank_snap_meters + max_hw;
-            let pad_lat = max_lim / m_per_deg_lat;
+            let pad_lat = max_lim / self.m_per_deg_lat;
             let pad_lon = pad_lat / cos_s;
             if s.lat < bb[1] - pad_lat || s.lat > bb[3] + pad_lat || s.lon < bb[0] - pad_lon || s.lon > bb[2] + pad_lon {
                 continue;
             }
             for vi in 0..v_count - 1 {
-                let q = rv.discharge_at_vertex.get(vi).copied().unwrap_or(0.0) as f64;
-                if q < nav_q {
-                    continue;
-                }
-                let model_w = river_vertex_width_meters(rv, vi, map_w_km);
-                let width_m = rv
-                    .width_meters_at_vertex
-                    .as_ref()
-                    .and_then(|w| w.get(vi).copied())
-                    .map(|w| (w as f64).min(model_w))
-                    .unwrap_or(model_w);
-                if width_m < MIN_NAVIGABLE_RIVER_WIDTH_M {
-                    continue;
-                }
-                let rx = rv.coordinates[vi * 2] as f64;
-                let ry = rv.coordinates[vi * 2 + 1] as f64;
-                let half_w = width_m * 0.5;
-                let limit = rme.max_river_bank_snap_meters + half_w;
-                if haversine_lat_lower_bound_meters(s.lon, s.lat, rx, ry, r) >= limit {
-                    continue;
-                }
-                let d = haversine_meters(s.lon, s.lat, rx, ry, r);
-                let bank_dist = (d - half_w).max(0.0);
-                if bank_dist >= rme.max_river_bank_snap_meters {
-                    continue;
-                }
-                if bank_dist > rme.max_cross_cell_river_snap_meters
-                    && state.mesh.nearest_cell(rx, ry, s.cell_id as usize) != s.cell_id as usize
-                {
-                    continue;
-                }
+                let Some(bank_dist) = self.snappable_bank_distance(s, rv, vi) else { continue };
                 if best.is_none_or(|(_, _, bd)| bank_dist < bd) {
                     best = Some((ri, vi, bank_dist));
                 }
             }
         }
-        if let Some((ri, vi, _)) = best {
+        best
+    }
+}
+
+/// Snaps settlements onto their nearest navigable river vertex using per-river AABB pre-filtering.
+pub(super) fn snap_settlements_to_rivers<'s>(
+    state: &'s WorldState,
+    ordered: &[&'s Settlement],
+    rme: &RiverMouthExitResolver,
+    nav_q: f64,
+) -> Vec<SnappedSettlement<'s>> {
+    let r = state.meta.planet_radius_meters;
+    let snapper = RiverSnapper {
+        state,
+        rme,
+        nav_q,
+        r,
+        map_w_km: state.meta.params.map_width_km.unwrap_or(3200.0),
+        m_per_deg_lat: std::f64::consts::PI * r / 180.0,
+        river_bbs: river_bounding_boxes(state),
+    };
+
+    let mut snapped: Vec<SnappedSettlement<'s>> = Vec::new();
+    for &s in ordered {
+        if let Some((ri, vi, _)) = snapper.nearest_navigable_vertex(s) {
             snapped.push(SnappedSettlement { settlement: s, river_idx: ri, vertex_idx: vi });
         }
     }

@@ -1,10 +1,9 @@
-//! Part of strait-block.ts: one free continent's land, sculpted on its own height buffer — an
-//! asymmetric bent spine with its heart, four curved sub-block lobes, three capes, open-coast bays,
-//! and rolling interior plateaus — each hill placed where it keeps clear of the other continents.
+//! Free continent sculpting on an isolated height buffer: asymmetric bent spine, curved lobes,
+//! capes, open-coast bays, and interior plateaus spaced clear of neighboring continents.
 
 use super::build_warp_grid::{clamp, smoothstep};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
-use super::sculpt_free_hill_2::{sculpt_free_hill, FreeHillConsts, TectonicTopologySculptFreeHillSculptFreeHill};
+use super::free_hill_bfs::{sculpt_free_hill, FreeHillConsts, TectonicTopologySculptFreeHillSculptFreeHill};
 use std::f64::consts::PI;
 
 /// The continent being sculpted: the constants, the land placed before it, its core cell's site

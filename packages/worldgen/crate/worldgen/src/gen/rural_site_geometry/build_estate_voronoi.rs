@@ -1,7 +1,7 @@
-//! Port of packages/generator/src/rural-site-geometry/build-estate-voronoi.ts.
+//! Build estate voronoi types (`BuildingShape`) for rural site geometry.
 
 use super::fence_material_for_style::to_world;
-use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;
+use super::synthesize_rural_site_geometry::RuralSiteGeometry;
 use crate::core::{encode_meter_ring, rural_site_type_label, CityBuildingFootprint, CityBuildingKind, CityGroundKind, TradeGood};
 use crate::gen::city::cadastral_fields::{
     build_organic_voronoi_cells, clip_polygon_half_plane, inset_convex_poly, polygon_stats, resolve_parcel_produce,
@@ -24,9 +24,8 @@ pub enum BuildingShape {
 }
 
 impl<'a> RuralSiteGeometry<'a> {
-    /// Part of `synthesizeRuralSiteGeometry`: `pushBuilding`, `siteTypeLabel`, `primaryGood`,
-    /// `polyPerimeterLocal`, `pushParcel`, `buildEstateVoronoi` (this sets the part's values).
-    pub fn rural_site_geometry_build_estate_voronoi(&mut self) {
+    /// Populates site type label and primary trade good metadata before building estate parcels.
+    pub(super) fn init_estate_metadata(&mut self) {
         self.site_type_label = rural_site_type_label(self.site);
         self.primary_good = self.site.goods.first().copied();
     }
@@ -151,6 +150,48 @@ impl<'a> RuralSiteGeometry<'a> {
         lane_end: Pt,
         inset_m: f64,
     ) -> Vec<Vec<Pt>> {
+        let seeds = self.estate_voronoi_seeds(yard_half_r, outer_r);
+        let ext = outer_r * 1.6;
+        let cells = build_organic_voronoi_cells(&seeds, [-ext, -ext, ext, ext]);
+        let mut all_segs: Vec<[f64; 5]> = Vec::with_capacity(1 + self.site_corridors.len());
+        all_segs.push([lane_start[0], lane_start[1], lane_end[0], lane_end[1], 6.5]);
+        all_segs.extend_from_slice(&self.site_corridors);
+        let mut out: Vec<Vec<Pt>> = Vec::new();
+        for cell in &cells {
+            let seed = cell.seed;
+            let raw = &cell.poly;
+            let a = f64::atan2(seed.y, seed.x);
+            let base = clip_polygon_half_plane(
+                raw,
+                f64::cos(a) * yard_half_r,
+                f64::sin(a) * yard_half_r,
+                f64::cos(a),
+                f64::sin(a),
+            );
+            if base.len() < 3 {
+                continue;
+            }
+            let pieces = split_by_corridors(base, &all_segs);
+            for piece in &pieces {
+                let poly = inset_convex_poly(piece, inset_m);
+                if poly.len() < 3 {
+                    continue;
+                }
+                let st = polygon_stats(&poly);
+                if st.area >= 1650.0
+                    && st.area / f64::max(1.0, Self::poly_perimeter_local(&poly)) >= 7.5
+                    && self.is_poly_dry(&poly, true)
+                {
+                    out.push(poly);
+                }
+            }
+        }
+        out
+    }
+
+    /// The Voronoi seeds of an estate: a guard ring around the yard, two organic rings of parcels
+    /// and an outer guard ring that shapes the perimeter.
+    fn estate_voronoi_seeds(&mut self, yard_half_r: f64, outer_r: f64) -> Vec<VoronoiParcelSeed> {
         let mut seeds: Vec<VoronoiParcelSeed> = Vec::with_capacity(8 + 18 + 16);
         let ph1 = self.rng.range(0.0, PI * 2.0);
         let ph2 = self.rng.range(0.0, PI * 2.0);
@@ -184,52 +225,23 @@ impl<'a> RuralSiteGeometry<'a> {
             let rad = outer_at(a) + 55.0;
             seeds.push(VoronoiParcelSeed { x: f64::cos(a) * rad, y: f64::sin(a) * rad, ring_frac: 1.2, is_guard: true });
         }
-        let ext = outer_r * 1.6;
-        let cells = build_organic_voronoi_cells(&seeds, [-ext, -ext, ext, ext]);
-        let mut all_segs: Vec<[f64; 5]> = Vec::with_capacity(1 + self.site_corridors.len());
-        all_segs.push([lane_start[0], lane_start[1], lane_end[0], lane_end[1], 6.5]);
-        all_segs.extend_from_slice(&self.site_corridors);
-        let mut out: Vec<Vec<Pt>> = Vec::new();
-        for cell in &cells {
-            let seed = cell.seed;
-            let raw = &cell.poly;
-            let a = f64::atan2(seed.y, seed.x);
-            let base = clip_polygon_half_plane(
-                raw,
-                f64::cos(a) * yard_half_r,
-                f64::sin(a) * yard_half_r,
-                f64::cos(a),
-                f64::sin(a),
-            );
-            if base.len() < 3 {
-                continue;
-            }
-            let mut pieces: Vec<Vec<Pt>> = vec![base];
-            let mut si = 0;
-            while si < all_segs.len() && !pieces.is_empty() {
-                let seg = all_segs[si];
-                let mut next: Vec<Vec<Pt>> = Vec::with_capacity(pieces.len());
-                for piece in &pieces {
-                    let parts = split_poly_against_corridor_segment(piece, seg[0], seg[1], seg[2], seg[3], seg[4], 850.0);
-                    next.extend(parts);
-                }
-                pieces = next;
-                si += 1;
-            }
-            for piece in &pieces {
-                let poly = inset_convex_poly(piece, inset_m);
-                if poly.len() < 3 {
-                    continue;
-                }
-                let st = polygon_stats(&poly);
-                if st.area >= 1650.0
-                    && st.area / f64::max(1.0, Self::poly_perimeter_local(&poly)) >= 7.5
-                    && self.is_poly_dry(&poly, true)
-                {
-                    out.push(poly);
-                }
-            }
-        }
-        out
+        seeds
     }
+}
+
+/// Cuts a parcel by each corridor in turn, keeping every piece left clear of them.
+fn split_by_corridors(base: Vec<Pt>, all_segs: &[[f64; 5]]) -> Vec<Vec<Pt>> {
+    let mut pieces: Vec<Vec<Pt>> = vec![base];
+    let mut si = 0;
+    while si < all_segs.len() && !pieces.is_empty() {
+        let seg = all_segs[si];
+        let mut next: Vec<Vec<Pt>> = Vec::with_capacity(pieces.len());
+        for piece in &pieces {
+            let parts = split_poly_against_corridor_segment(piece, seg[0], seg[1], seg[2], seg[3], seg[4], 850.0);
+            next.extend(parts);
+        }
+        pieces = next;
+        si += 1;
+    }
+    pieces
 }

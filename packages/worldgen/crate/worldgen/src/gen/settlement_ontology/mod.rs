@@ -1,17 +1,19 @@
-//! Port of packages/generator/src/settlement-ontology.ts (barrel) and the settlement-ontology/
-//! directory.
+//! Settlement ontology module (civic_institutions, commercial_institutions, craft_institutions, detect_terrain_features, generate_routes_and_economies, and related modules).
 
-pub mod add_ward;
-pub mod add_ward_2;
+mod civic_institutions;
+mod commercial_institutions;
+mod craft_institutions;
 pub mod detect_terrain_features;
 pub mod generate_routes_and_economies;
-pub mod is_scholarly_hub;
-pub mod raw_sectors;
-pub mod register_endpoint;
-pub mod settlement_map;
+mod religious_institutions;
+mod route_traffic;
+mod sector_weights;
+mod settlement_lookups;
+mod settlement_site;
+mod synthesize_settlement;
 pub mod synthesize_settlement_ontologies;
-pub mod wall_topology;
 mod ward_layout;
+mod ward_list;
 pub mod water_features;
 
 pub use generate_routes_and_economies::generate_routes_and_economies;

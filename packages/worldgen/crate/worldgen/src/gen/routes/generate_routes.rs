@@ -1,20 +1,23 @@
-//! Port of packages/generator/src/routes/generate-routes.ts.
+//! Land, maritime, and navigable river-estuary route network generation.
 
-use super::diag_meters::routes_diag_meters;
+use super::cross_sea_corridors::build_cross_sea_corridors;
 use super::emit_sea_route::{routes_emit_sea_route, RoutesEmitSeaRoute};
-use super::generate_routes_args::GenerateRoutesArgs;
-use super::resolve_river_mouth_exit::routes_resolve_river_mouth_exit;
+use super::river_graph::route_river_network;
+use super::river_mouth_exit::RiverMouthExitResolver;
 use super::water_lanes::{routes_water_lanes, WaterLanesInput};
 use crate::core::WorldState;
 
+/// Generates land trail webs, coastal and cross-sea maritime lanes, navigable river-mouth routes,
+/// and water-lane smoothing on `state`.
 pub fn generate_routes(state: &mut WorldState) {
     let input = {
         let _memo = crate::memo::MemoScope::enter();
-        let args = GenerateRoutesArgs { state: &*state };
-        let mut emit_sea_route_part = routes_emit_sea_route(&args);
-        let diag_meters_part = routes_diag_meters(&args, &mut emit_sea_route_part);
-        if !emit_sea_route_part.harbors.is_empty() && !args.state.rivers.is_empty() {
-            routes_resolve_river_mouth_exit(&args, &mut emit_sea_route_part, diag_meters_part);
+        let state_ref: &WorldState = &*state;
+        let mut emit_sea_route_part = routes_emit_sea_route(state_ref);
+        let diag_meters = build_cross_sea_corridors(state_ref, &mut emit_sea_route_part);
+        if !emit_sea_route_part.harbors.is_empty() && !state_ref.rivers.is_empty() {
+            let mouth_resolver = RiverMouthExitResolver::new(state_ref, diag_meters);
+            route_river_network(state_ref, &mut emit_sea_route_part, &mouth_resolver);
         }
         let RoutesEmitSeaRoute { land_network, next_route_id, river_threshold, routes, .. } = emit_sea_route_part;
         WaterLanesInput { land_network, next_route_id, river_threshold, routes }

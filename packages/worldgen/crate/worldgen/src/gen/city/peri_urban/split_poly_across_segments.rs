@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/peri-urban/split-poly-across-segments.ts.
+//! Per segment `[minX - clear, maxX + clear, minY - clear, maxY + clear]`: the exact box the corridor clip/split helpers reject against.
 
 use crate::core::{dequantize_city_meters, ArchitecturalStyle, WallMaterial};
 use crate::gen::city::cadastral_fields::split_poly_against_corridor_segment;

@@ -1,6 +1,6 @@
-//! Port of packages/generator/src/rural-economy/orchard-estate.ts.
+//! Implements `describe_rural_site_orchard_estate` for rural economy.
 
-use super::describe_rural_site_args::DescribeRuralSiteArgs;
+use super::describe_rural_site::DescribeRuralSiteArgs;
 use super::resolve_mine_deposit::SiteDescriptor;
 use crate::core::{ArchitecturalStyle, Biome, TradeGood};
 
@@ -13,7 +13,7 @@ fn d(
     SiteDescriptor { specialty, technique, goods: vec![good], suffixes }
 }
 
-/// Part of `describeRuralSite`: the case orchard estate.
+/// Describes an orchard or plantation estate based on biome, climate, and style.
 pub fn describe_rural_site_orchard_estate(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { biome, elev, roll, style, temp_c, .. } = *args;
     if biome == Biome::Desert {

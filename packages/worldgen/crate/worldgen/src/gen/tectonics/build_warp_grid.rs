@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/tectonics/build-warp-grid.ts.
-//!
-//! `TectonicTemplateId` is the subset of `LandmassTemplate` in [`TECTONIC_TEMPLATES`]; Rust keeps the
-//! `LandmassTemplate` value.
+//! Build warp grid (`TectonicRegimeConfig`, `PlateSeed`, `is_tectonic_template`, `tectonic_regime`) for tectonics.
 
 use crate::core::{LandmassTemplate, Prng, TectonicCrustKind, VolcanoKind};
 use crate::gen::noise::Noise2D;

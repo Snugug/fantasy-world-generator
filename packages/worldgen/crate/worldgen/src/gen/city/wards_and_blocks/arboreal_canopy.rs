@@ -1,6 +1,6 @@
-//! Arboreal canopy crown anchoring extracted from `build_realized_urban_pad.rs`.
+//! Anchors arboreal canopy-zone tree crowns beneath canopy-deck and flora-pod buildings and landmarks.
 
-use super::seeds::plain_ground_area;
+use super::ward_seeds::plain_ground_area;
 use crate::core::{
     dequantize_city_meters, encode_meter_ring, ArchitecturalStyle, CityBuildingFootprint, CityBuildingKind, CityGroundArea,
     CityGroundKind, CityLandmarkFeature, Prng,
@@ -8,6 +8,7 @@ use crate::core::{
 use crate::gen::city::geom_helpers::regular_poly;
 use crate::gen::city::palimpsest::style_index_of;
 use crate::gen::city::site_context::CitySiteContext;
+use crate::jsb::Int16Array;
 
 fn is_covered(existing_centers: &[[f64; 3]], x: f64, y: f64, min_gap_m: f64) -> bool {
     for e in existing_centers {
@@ -19,6 +20,31 @@ fn is_covered(existing_centers: &[[f64; 3]], x: f64, y: f64, min_gap_m: f64) -> 
         }
     }
     false
+}
+
+/// The mean of a quantized ring's `vc` vertices, in metres.
+fn quantized_ring_center(ring: &Int16Array, vc: usize) -> [f64; 2] {
+    let mut sx = 0.0;
+    let mut sy = 0.0;
+    let mut j = 0;
+    while j < ring.len() {
+        sx += dequantize_city_meters(ring[j] as f64);
+        sy += ring.get(j + 1).map_or(f64::NAN, |&v| dequantize_city_meters(v as f64));
+        j += 2;
+    }
+    [sx / vc as f64, sy / vc as f64]
+}
+
+/// The canopy crowns being anchored: where crowns already stand (`[x, y, radius]`) and the next
+/// free ground-area id.
+struct CanopyCrowns<'a, 'c> {
+    ctx: &'a CitySiteContext<'c>,
+    ground_areas: &'a mut Vec<CityGroundArea>,
+    rng: &'a mut Prng,
+    existing_centers: Vec<[f64; 3]>,
+    next_id: u32,
+    sylvan_idx: u32,
+    flora_idx: u32,
 }
 
 /// Anchors organic `canopy-zone` tree crowns directly underneath placed `canopy-deck` / `flora-pod`
@@ -46,17 +72,8 @@ pub fn append_arboreal_canopy_crowns(
         if vc < 3 {
             continue;
         }
-        let mut sx = 0.0;
-        let mut sy = 0.0;
         let mut max_r2 = 0.0;
-        let mut j = 0;
-        while j < ring.len() {
-            sx += dequantize_city_meters(ring[j] as f64);
-            sy += ring.get(j + 1).map_or(f64::NAN, |&v| dequantize_city_meters(v as f64));
-            j += 2;
-        }
-        let cx = sx / vc as f64;
-        let cy = sy / vc as f64;
+        let [cx, cy] = quantized_ring_center(ring, vc);
         let mut j = 0;
         while j < ring.len() {
             let dx = dequantize_city_meters(ring[j] as f64) - cx;
@@ -69,67 +86,67 @@ pub fn append_arboreal_canopy_crowns(
         existing_centers.push([cx, cy, f64::sqrt(max_r2)]);
     }
 
-    let mut next_id = max_id + 1;
+    let mut crowns = CanopyCrowns { ctx, ground_areas, rng, existing_centers, next_id: max_id + 1, sylvan_idx, flora_idx };
+    crowns.crown_landmarks(landmarks);
+    crowns.crown_buildings(buildings);
+}
 
-    for lm in landmarks {
-        let s_idx = lm.style_index.unwrap_or(ctx.style_index);
-        if s_idx != sylvan_idx && s_idx != flora_idx {
-            continue;
+impl CanopyCrowns<'_, '_> {
+    /// A crown under each sylvan or flora landmark that none covers yet.
+    fn crown_landmarks(&mut self, landmarks: &[CityLandmarkFeature]) {
+        let ctx = self.ctx;
+        for lm in landmarks {
+            let s_idx = lm.style_index.unwrap_or(ctx.style_index);
+            if s_idx != self.sylvan_idx && s_idx != self.flora_idx {
+                continue;
+            }
+            let [cx, cy] = lm.centroid;
+            if !ctx.is_dry(cx, cy, 0.0) || is_covered(&self.existing_centers, cx, cy, 24.0) {
+                continue;
+            }
+            let [x0, y0, x1, y1] = lm.bounds_meters;
+            let crown_r =
+                f64::max(24.0, f64::min(48.0, crate::math::len2(x1 - x0, y1 - y0) * 0.58 + self.rng.range(4.0, 10.0)));
+            self.push_crown(&lm.ward_id, [cx, cy], crown_r, s_idx);
         }
-        let [cx, cy] = lm.centroid;
-        if !ctx.is_dry(cx, cy, 0.0) || is_covered(&existing_centers, cx, cy, 24.0) {
-            continue;
-        }
-        let [x0, y0, x1, y1] = lm.bounds_meters;
-        let crown_r = f64::max(24.0, f64::min(48.0, crate::math::len2(x1 - x0, y1 - y0) * 0.58 + rng.range(4.0, 10.0)));
-        let rot = rng.range(0.0, 1.0);
-        ground_areas.push(plain_ground_area(
-            next_id,
-            CityGroundKind::CanopyZone,
-            lm.ward_id.clone(),
-            encode_meter_ring(&regular_poly(12.0, crown_r, rot, cx, cy)),
-            3,
-            10,
-            Some(s_idx),
-        ));
-        next_id += 1;
-        existing_centers.push([cx, cy, crown_r]);
     }
 
-    for b in buildings {
-        if b.kind != CityBuildingKind::CanopyDeck && b.kind != CityBuildingKind::FloraPod {
-            continue;
+    /// A crown under each canopy-deck or flora-pod building that none covers yet.
+    fn crown_buildings(&mut self, buildings: &[CityBuildingFootprint]) {
+        let ctx = self.ctx;
+        for b in buildings {
+            if b.kind != CityBuildingKind::CanopyDeck && b.kind != CityBuildingKind::FloraPod {
+                continue;
+            }
+            let vc = b.ring.len() >> 1;
+            if vc < 3 {
+                continue;
+            }
+            let [cx, cy] = quantized_ring_center(&b.ring, vc);
+            if !ctx.is_dry(cx, cy, 0.0) || is_covered(&self.existing_centers, cx, cy, 26.0) {
+                continue;
+            }
+            let crown_r = self.rng.range(22.0, 36.0);
+            let s_idx =
+                b.style_index.unwrap_or(if b.kind == CityBuildingKind::FloraPod { self.flora_idx } else { self.sylvan_idx });
+            self.push_crown(&b.ward_id, [cx, cy], crown_r, s_idx);
         }
-        let vc = b.ring.len() >> 1;
-        if vc < 3 {
-            continue;
-        }
-        let mut sx = 0.0;
-        let mut sy = 0.0;
-        let mut j = 0;
-        while j < b.ring.len() {
-            sx += dequantize_city_meters(b.ring[j] as f64);
-            sy += b.ring.get(j + 1).map_or(f64::NAN, |&v| dequantize_city_meters(v as f64));
-            j += 2;
-        }
-        let cx = sx / vc as f64;
-        let cy = sy / vc as f64;
-        if !ctx.is_dry(cx, cy, 0.0) || is_covered(&existing_centers, cx, cy, 26.0) {
-            continue;
-        }
-        let crown_r = rng.range(22.0, 36.0);
-        let s_idx = b.style_index.unwrap_or(if b.kind == CityBuildingKind::FloraPod { flora_idx } else { sylvan_idx });
-        let rot = rng.range(0.0, 1.0);
-        ground_areas.push(plain_ground_area(
-            next_id,
+    }
+
+    /// Adds a twelve-sided crown of radius `crown_r` at `c`, turned at random, and records it.
+    fn push_crown(&mut self, ward_id: &str, c: [f64; 2], crown_r: f64, s_idx: u32) {
+        let [cx, cy] = c;
+        let rot = self.rng.range(0.0, 1.0);
+        self.ground_areas.push(plain_ground_area(
+            self.next_id,
             CityGroundKind::CanopyZone,
-            b.ward_id.clone(),
+            ward_id.to_string(),
             encode_meter_ring(&regular_poly(12.0, crown_r, rot, cx, cy)),
             3,
             10,
             Some(s_idx),
         ));
-        next_id += 1;
-        existing_centers.push([cx, cy, crown_r]);
+        self.next_id += 1;
+        self.existing_centers.push([cx, cy, crown_r]);
     }
 }

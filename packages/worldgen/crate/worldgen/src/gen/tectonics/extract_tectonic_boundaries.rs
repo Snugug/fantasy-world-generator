@@ -1,12 +1,10 @@
-//! Port of packages/generator/src/tectonics/extract-tectonic-boundaries.ts.
-//!
-//! `TectonicHeightmapTarget` is always the `HeightmapGenerator`, which Rust uses directly.
+//! Extract tectonic boundaries (`PlatePartition`, `BoundaryField`, `eval_plate_partition`, `propagate_boundary_field`) for tectonics.
 
 use super::build_warp_grid::{clamp, sample_grid, InternalPlate, WarpGrid};
 use crate::core::{MeshGraph, TectonicBoundary, TectonicBoundaryKind};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::spline::{chaikin_smooth_open, Point2D};
-use fmg_js::jsb::Typed;
+use crate::jsb::Typed;
 
 use rustc_hash::FxHashMap;
 
@@ -83,9 +81,8 @@ pub fn propagate_boundary_field(
         }
     }
 
-    while heap.size() > 0 {
-        let popped_key = heap.peek_key();
-        let u = heap.pop_id() as usize;
+    while let Some((u, popped_key)) = heap.pop() {
+        let u = u as usize;
         let du = dist[u] as f64;
         if popped_key > du + 1e-6 || du >= max_dist {
             continue;
@@ -134,11 +131,9 @@ struct Group {
     segs: Vec<BoundaryEdgeSeg>,
 }
 
-pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSeg]) -> Vec<TectonicBoundary> {
-    if edge_segs.is_empty() {
-        return Vec::new();
-    }
-
+/// Groups the boundary edges by plate pair, kind and overriding plate; returns the groups and
+/// their keys in first-seen order.
+fn group_edge_segs(edge_segs: &[BoundaryEdgeSeg]) -> (FxHashMap<String, Group>, Vec<String>) {
     let mut groups: FxHashMap<String, Group> = FxHashMap::default();
     let mut keys: Vec<String> = Vec::new();
 
@@ -152,6 +147,85 @@ pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSe
         });
         grp.segs.push(*seg);
     }
+    (groups, keys)
+}
+
+/// A voronoi vertex's edges in a group: the vertex at the other end and the edge's index in the group.
+type VertexEdges = FxHashMap<u32, Vec<(u32, usize)>>;
+
+/// The edges at each vertex of a group, and the vertices to start chains from: ends and
+/// junctions first, then the vertices of closed loops, each in vertex order.
+fn chain_starts(grp: &Group) -> (VertexEdges, Vec<u32>) {
+    let mut adj: FxHashMap<u32, Vec<(u32, usize)>> = FxHashMap::default();
+    let mut vertices: Vec<u32> = Vec::new();
+    for (i, seg) in grp.segs.iter().enumerate() {
+        adj.entry(seg.va)
+            .or_insert_with(|| {
+                vertices.push(seg.va);
+                Vec::new()
+            })
+            .push((seg.vb, i));
+        adj.entry(seg.vb)
+            .or_insert_with(|| {
+                vertices.push(seg.vb);
+                Vec::new()
+            })
+            .push((seg.va, i));
+    }
+
+    vertices.sort_unstable();
+    let mut ordered_starts: Vec<u32> = vertices.iter().copied().filter(|v| adj[v].len() != 2).collect();
+    ordered_starts.extend(vertices.iter().copied().filter(|v| adj[v].len() == 2));
+    (adj, ordered_starts)
+}
+
+/// Follows unused edges from `start_v` along `first_edge` until a junction, an end or a used
+/// edge; returns the chain's vertices, the sum of its edges' intensities and its edge count.
+fn trace_chain(grp: &Group, adj: &VertexEdges, used_seg: &mut [u8], start_v: u32, first_edge: (u32, usize)) -> (Vec<u32>, f64, f64) {
+    let mut chain_verts: Vec<u32> = vec![start_v];
+    let mut inten_sum = 0.0;
+    let mut seg_count = 0.0;
+    let mut next_edge: Option<(u32, usize)> = Some(first_edge);
+
+    while let Some(ne) = next_edge {
+        if used_seg[ne.1] != 0 {
+            break;
+        }
+        used_seg[ne.1] = 1;
+        inten_sum += grp.segs[ne.1].intensity;
+        seg_count += 1.0;
+        let cur = ne.0;
+        chain_verts.push(cur);
+
+        match adj.get(&cur) {
+            Some(next_list) if next_list.len() <= 2 => {
+                next_edge = next_list.iter().copied().find(|e| used_seg[e.1] == 0);
+            }
+            _ => break,
+        }
+    }
+    (chain_verts, inten_sum, seg_count)
+}
+
+/// The chain's vertices as a lon/lat polyline (smoothed once when it has 4 points or more), flattened.
+fn chain_coordinates(mesh: &MeshGraph, chain_verts: &[u32]) -> Vec<f32> {
+    let raw_pts: Vec<Point2D> =
+        chain_verts.iter().map(|&v| [mesh.vertex_lon[v as usize] as f64, mesh.vertex_lat[v as usize] as f64]).collect();
+    let smoothed = if raw_pts.len() >= 4 { chaikin_smooth_open(&raw_pts, 1) } else { raw_pts };
+    let mut coords = vec![0f32; smoothed.len() * 2];
+    for (i, p) in smoothed.iter().enumerate() {
+        coords[i * 2] = p[0] as f32;
+        coords[i * 2 + 1] = p[1] as f32;
+    }
+    coords
+}
+
+pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSeg]) -> Vec<TectonicBoundary> {
+    if edge_segs.is_empty() {
+        return Vec::new();
+    }
+
+    let (groups, keys) = group_edge_segs(edge_segs);
 
     let mut out: Vec<TectonicBoundary> = Vec::new();
     let mut sorted_keys = keys;
@@ -159,27 +233,8 @@ pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSe
 
     for key in &sorted_keys {
         let grp = &groups[key];
-        let mut adj: FxHashMap<u32, Vec<(u32, usize)>> = FxHashMap::default();
-        let mut vertices: Vec<u32> = Vec::new();
-        for (i, seg) in grp.segs.iter().enumerate() {
-            adj.entry(seg.va)
-                .or_insert_with(|| {
-                    vertices.push(seg.va);
-                    Vec::new()
-                })
-                .push((seg.vb, i));
-            adj.entry(seg.vb)
-                .or_insert_with(|| {
-                    vertices.push(seg.vb);
-                    Vec::new()
-                })
-                .push((seg.va, i));
-        }
-
+        let (adj, ordered_starts) = chain_starts(grp);
         let mut used_seg = vec![0u8; grp.segs.len()];
-        vertices.sort_unstable();
-        let mut ordered_starts: Vec<u32> = vertices.iter().copied().filter(|v| adj[v].len() != 2).collect();
-        ordered_starts.extend(vertices.iter().copied().filter(|v| adj[v].len() == 2));
 
         for &start_v in &ordered_starts {
             let inc = &adj[&start_v];
@@ -188,41 +243,13 @@ pub fn extract_tectonic_boundaries(mesh: &MeshGraph, edge_segs: &[BoundaryEdgeSe
                     continue;
                 }
 
-                let mut chain_verts: Vec<u32> = vec![start_v];
-                let mut inten_sum = 0.0;
-                let mut seg_count = 0.0;
-                let mut next_edge: Option<(u32, usize)> = Some(first_edge);
-
-                while let Some(ne) = next_edge {
-                    if used_seg[ne.1] != 0 {
-                        break;
-                    }
-                    used_seg[ne.1] = 1;
-                    inten_sum += grp.segs[ne.1].intensity;
-                    seg_count += 1.0;
-                    let cur = ne.0;
-                    chain_verts.push(cur);
-
-                    match adj.get(&cur) {
-                        Some(next_list) if next_list.len() <= 2 => {
-                            next_edge = next_list.iter().copied().find(|e| used_seg[e.1] == 0);
-                        }
-                        _ => break,
-                    }
-                }
+                let (chain_verts, inten_sum, seg_count) = trace_chain(grp, &adj, &mut used_seg, start_v, first_edge);
 
                 if chain_verts.len() < 3 {
                     continue;
                 }
 
-                let raw_pts: Vec<Point2D> =
-                    chain_verts.iter().map(|&v| [mesh.vertex_lon[v as usize] as f64, mesh.vertex_lat[v as usize] as f64]).collect();
-                let smoothed = if raw_pts.len() >= 4 { chaikin_smooth_open(&raw_pts, 1) } else { raw_pts };
-                let mut coords = vec![0f32; smoothed.len() * 2];
-                for (i, p) in smoothed.iter().enumerate() {
-                    coords[i * 2] = p[0] as f32;
-                    coords[i * 2 + 1] = p[1] as f32;
-                }
+                let coords = chain_coordinates(mesh, &chain_verts);
 
                 out.push(TectonicBoundary {
                     id: out.len() as u32 + 1,

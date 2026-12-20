@@ -1,6 +1,5 @@
-//! Part of preserved-municipalities.ts: the provinces finished once partitioned — stray island
-//! and exclave cells given to their polity's nearest province seat, each polity's provinces
-//! tinted apart from their neighbours, and every unpinned province named.
+//! Province post-partition finalization: assigning stray island/exclave cells to their polity's
+//! nearest province seat, greedy adjacency tinting, and naming unpinned provinces.
 
 use super::assign_greedy_tint_indices::assign_greedy_tint_indices;
 use super::preserved_provinces::SubdivisionsPreservedProvinces;

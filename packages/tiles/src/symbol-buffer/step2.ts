@@ -10,6 +10,62 @@ import {
   tryPlacePointLabel,
 } from './point-label-placement.js';
 
+import type { VtLikeFeature } from '../polygon-buffer.js';
+
+function tryEmitCenteredTileLabel(
+  f: VtLikeFeature,
+  name: string,
+  pt: [number, number],
+  inTileBounds: boolean,
+  tileZoom: number,
+  emitCenteredText: LayoutTileSymbolsEmitCenteredText['emitCenteredText'],
+): boolean {
+  const category = Number(f.tags?.category ?? 1);
+  const isRealmTitle = category >= 4.5 && category < 5.5;
+  const isProvinceLabel = category >= 5.5 && category < 6.5;
+  const isMunicipalityLabel = category >= 6.5 && category < 7.5;
+  const isMicroLabel = category >= 19.5 && category < 29.5;
+  if (!isRealmTitle && !isProvinceLabel && !isMunicipalityLabel && !isMicroLabel) {
+    return false;
+  }
+
+  const minZoom =
+    f.tags?.minZoom !== undefined
+      ? Number(f.tags.minZoom)
+      : isMicroLabel
+        ? 14
+        : isMunicipalityLabel
+          ? 6
+          : isProvinceLabel
+            ? 4
+            : 0;
+  if (tileZoom < minZoom) return true;
+  if (f.tags?.maxZoom !== undefined && tileZoom > Number(f.tags.maxZoom)) return true;
+
+  const priority = Number(f.tags?.priority ?? category);
+  if (isRealmTitle) {
+    emitCenteredText(pt, inTileBounds, name, 21.0, 3.2, 2.4 * (21.0 / 24), priority, category, 1.0);
+  } else if (isProvinceLabel) {
+    emitCenteredText(pt, inTileBounds, name.toUpperCase(), 15.5, 2.7, 1.6, priority, category, 0.95);
+  } else if (isMunicipalityLabel) {
+    emitCenteredText(pt, inTileBounds, name, 12.8, 2.4, 0.35, priority, category, 0.92);
+  } else {
+    const isWard = category < 20.5;
+    emitCenteredText(
+      pt,
+      inTileBounds,
+      isWard ? name.toUpperCase() : name,
+      isWard ? 15.5 : 16.5,
+      isWard ? 2.8 : 2.9,
+      isWard ? 1.8 : 0.35,
+      priority,
+      category,
+      0.95,
+    );
+  }
+  return true;
+}
+
 /** Part of `layoutTileSymbols`: lays out centered titles and two-phase point markers + 4-way labels. */
 export function layoutTileSymbolsStep2(
   args: LayoutTileSymbolsArgs,
@@ -20,56 +76,17 @@ export function layoutTileSymbolsStep2(
     emitCenteredTextPart;
 
   const pointSpecs: ClassifiedPointSymbol[] = [];
-
   for (const f of sorted) {
     const name = String(f.tags?.name ?? '');
     if (!name) continue;
     const pt = f.geometry[0] as [number, number] | undefined;
     if (!pt) continue;
     const inTileBounds = pt[0] >= 0 && pt[0] < 4096 && pt[1] >= 0 && pt[1] < 4096;
-
-    const category = Number(f.tags?.category ?? 1);
-    const priority = Number(f.tags?.priority ?? category);
-    const isRealmTitle = category >= 4.5 && category < 5.5;
-    const isProvinceLabel = category >= 5.5 && category < 6.5;
-    const isMunicipalityLabel = category >= 6.5 && category < 7.5;
-    const isMicroLabel = category >= 19.5 && category < 29.5;
-
-    if (isRealmTitle || isProvinceLabel || isMunicipalityLabel || isMicroLabel) {
-      const minZoom =
-        f.tags?.minZoom !== undefined
-          ? Number(f.tags.minZoom)
-          : isMicroLabel
-            ? 14
-            : isMunicipalityLabel
-              ? 6
-              : isProvinceLabel
-                ? 4
-                : 0;
-      if (tileZoom < minZoom) continue;
-      if (f.tags?.maxZoom !== undefined && tileZoom > Number(f.tags.maxZoom)) continue;
-
-      if (isRealmTitle) {
-        emitCenteredText(pt, inTileBounds, name, 21.0, 3.2, 2.4 * (21.0 / 24), priority, category, 1.0);
-      } else if (isProvinceLabel) {
-        emitCenteredText(pt, inTileBounds, name.toUpperCase(), 15.5, 2.7, 1.6, priority, category, 0.95);
-      } else if (isMunicipalityLabel) {
-        emitCenteredText(pt, inTileBounds, name, 12.8, 2.4, 0.35, priority, category, 0.92);
-      } else {
-        const isWard = category < 20.5;
-        const text = isWard ? name.toUpperCase() : name;
-        const fontSize = isWard ? 15.5 : 16.5;
-        const haloWidth = isWard ? 2.8 : 2.9;
-        const tracking = isWard ? 1.8 : 0.35;
-        emitCenteredText(pt, inTileBounds, text, fontSize, haloWidth, tracking, priority, category, 0.95);
-      }
-      continue;
-    }
+    if (tryEmitCenteredTileLabel(f, name, pt, inTileBounds, tileZoom, emitCenteredText)) continue;
 
     const spec = classifyPointSymbol(f, tileZoom);
     if (spec) pointSpecs.push(spec);
   }
-
   if (pointSpecs.length === 0) return;
 
   const target: PointSymbolWriteTarget = { verts, indices, vBase: vBase.now };

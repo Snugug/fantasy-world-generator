@@ -1,9 +1,8 @@
-//! Part of `cutLine` (cut-line-2.ts) for main roads: the road is sampled every 1.5 m near the
-//! station, its runs inside the station footprint become gaps (merged across short trapped
-//! pockets), and each gap is crossed straight over the tracks, routed around the station, or cut.
+//! Main-road station cutting: samples roads every 1.5 m near the station, merges gaps across
+//! short trapped pockets, and crosses straight over the tracks, routes around the station, or cuts.
 
-use super::cut_line_2::{push_pt, LineCut};
-use super::street_network_cut_line_args::CutLineState;
+use super::cut_street_at_station::{push_pt, LineCut};
+use super::station_street_cut::CutLineState;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::station_layout::{on_station_platform, on_station_street_block};
 

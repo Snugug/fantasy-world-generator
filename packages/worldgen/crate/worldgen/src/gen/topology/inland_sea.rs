@@ -1,8 +1,8 @@
-//! Port of packages/generator/src/topology/inland-sea.ts.
+//! Implements `template_script_inland_sea` for topology.
 
 use super::heightmap_generator::{HeightmapGenerator, InvertAxes, ModifyTarget};
 
-/// Part of `runTemplateScript`: the case inland sea. `rng` is `gen.rng`.
+/// Heightmap template script for Mediterranean / inland-sea basins.
 pub fn template_script_inland_sea(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
     let meta = gen.meta;
     gen.invert(0.5, InvertAxes::XY);

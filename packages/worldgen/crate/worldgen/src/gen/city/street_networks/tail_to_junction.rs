@@ -1,7 +1,7 @@
-//! Port of packages/generator/src/city/street-networks/tail-to-junction.ts.
+//! Nearest-street, forecourt, junction-trim, and goods-yard clearance queries for station-cut streets.
 
 use super::generate_street_network::StreetNetworkState;
-use super::street_network_cut_line_args::{CutLineState, Join, Piece};
+use super::station_street_cut::{CutLineState, Join, Piece};
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, segment_intersection, Pt};
 use crate::gen::city::station_layout::{on_station_footprint, on_station_platform, on_station_street_block};

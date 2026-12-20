@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/city/street-networks/raw-street-line.ts.
-//!
 //! INTERFACE SETTLED BY THE CITY LEAD: `StreetNetworkResult`'s public fields and
 //! `connect_key_landmarks` are what walls, landmarks, buildings, wards and peri-urban read. The
 //! street-network port defines `StreetNetworkState` (the closure state `connectKeyLandmarks`
@@ -8,12 +6,12 @@
 use crate::core::{CityLandmarkFeature, CityRailCrossing, CityStreetSegment, CityStreetTier};
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::site_context::CitySiteContext;
-use fmg_js::js_string_enum;
+use crate::string_enum;
 
 /// Width of a railway bridge's parapet and the deck beside the track, each side, metres. E.
 pub const RAIL_BRIDGE_PARAPET_M: f64 = 1.5;
 
-js_string_enum! {
+string_enum! {
     /// `RailStationAnchor.mode`.
     pub enum RailAnchorMode {
         Terminus = "terminus",

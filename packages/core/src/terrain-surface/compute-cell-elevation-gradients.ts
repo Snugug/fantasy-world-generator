@@ -13,6 +13,96 @@ import type { WorldState } from '../world-state.js';
  * it (a Barth–Jespersen limiter: no invented peaks or pits between cells). A land cell treats a sea
  * neighbour as near sea level, and the other way round, so coasts do not pull slopes steep.
  */
+interface CellPlaneFit {
+  sxx: number;
+  sxy: number;
+  syy: number;
+  sxz: number;
+  syz: number;
+  minDh: number;
+  maxDh: number;
+  count: number;
+}
+
+function accumulateCellPlaneFit(
+  mesh: WorldState['mesh'],
+  elev: Float32Array,
+  c: number,
+): CellPlaneFit {
+  const lon = mesh.cellLon[c]!;
+  const lat = mesh.cellLat[c]!;
+  const h0 = elev[c]!;
+  const isLand0 = h0 >= 0;
+  const ns = mesh.cellNeighborOffsets[c]!;
+  const ne = mesh.cellNeighborOffsets[c + 1]!;
+
+  let sxx = 0;
+  let sxy = 0;
+  let syy = 0;
+  let sxz = 0;
+  let syz = 0;
+  let minDh = 0;
+  let maxDh = 0;
+  let count = 0;
+
+  for (let i = ns; i < ne; i++) {
+    const nb = mesh.cellNeighborIds[i]!;
+    const dx = mesh.cellLon[nb]! - lon;
+    const dy = mesh.cellLat[nb]! - lat;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < 1e-12) continue;
+
+    const hNbRaw = elev[nb]!;
+    let hNb = hNbRaw;
+    if (isLand0 && hNbRaw < 0) {
+      hNb = Math.max(-12, hNbRaw * 0.04);
+    } else if (!isLand0 && hNbRaw >= 0) {
+      hNb = Math.min(12, hNbRaw * 0.04);
+    }
+
+    const dh = hNb - h0;
+    if (dh < minDh) minDh = dh;
+    if (dh > maxDh) maxDh = dh;
+
+    const w = 1 / Math.max(1e-6, d2);
+    sxx += w * dx * dx;
+    sxy += w * dx * dy;
+    syy += w * dy * dy;
+    sxz += w * dx * dh;
+    syz += w * dy * dh;
+    count++;
+  }
+
+  return { sxx, sxy, syy, sxz, syz, minDh, maxDh, count };
+}
+
+function limitCellGradient(
+  mesh: WorldState['mesh'],
+  c: number,
+  gx: number,
+  gy: number,
+  minDh: number,
+  maxDh: number,
+): number {
+  const lon = mesh.cellLon[c]!;
+  const lat = mesh.cellLat[c]!;
+  const ns = mesh.cellNeighborOffsets[c]!;
+  const ne = mesh.cellNeighborOffsets[c + 1]!;
+  let alpha = 1;
+  for (let i = ns; i < ne; i++) {
+    const nb = mesh.cellNeighborIds[i]!;
+    const mx = (mesh.cellLon[nb]! - lon) * 0.5;
+    const my = (mesh.cellLat[nb]! - lat) * 0.5;
+    const delta = gx * mx + gy * my;
+    if (delta > maxDh && delta > 1e-9) {
+      alpha = Math.min(alpha, maxDh / delta);
+    } else if (delta < minDh && delta < -1e-9) {
+      alpha = Math.min(alpha, minDh / delta);
+    }
+  }
+  return alpha;
+}
+
 export function computeCellElevationGradients(
   state: WorldState,
   elevOverride?: Float32Array,
@@ -23,68 +113,12 @@ export function computeCellElevationGradients(
   const gradLon = new Float32Array(n);
   const gradLat = new Float32Array(n);
   for (let c = 0; c < n; c++) {
-    const lon = mesh.cellLon[c]!;
-    const lat = mesh.cellLat[c]!;
-    const h0 = elev[c]!;
-    const isLand0 = h0 >= 0;
-    const ns = mesh.cellNeighborOffsets[c]!;
-    const ne = mesh.cellNeighborOffsets[c + 1]!;
-
-    let sxx = 0;
-    let sxy = 0;
-    let syy = 0;
-    let sxz = 0;
-    let syz = 0;
-    let minDh = 0;
-    let maxDh = 0;
-    let count = 0;
-
-    for (let i = ns; i < ne; i++) {
-      const nb = mesh.cellNeighborIds[i]!;
-      const dx = mesh.cellLon[nb]! - lon;
-      const dy = mesh.cellLat[nb]! - lat;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < 1e-12) continue;
-
-      const hNbRaw = elev[nb]!;
-      let hNb = hNbRaw;
-      if (isLand0 && hNbRaw < 0) {
-        hNb = Math.max(-12, hNbRaw * 0.04);
-      } else if (!isLand0 && hNbRaw >= 0) {
-        hNb = Math.min(12, hNbRaw * 0.04);
-      }
-
-      const dh = hNb - h0;
-      if (dh < minDh) minDh = dh;
-      if (dh > maxDh) maxDh = dh;
-
-      const w = 1 / Math.max(1e-6, d2);
-      sxx += w * dx * dx;
-      sxy += w * dx * dy;
-      syy += w * dy * dy;
-      sxz += w * dx * dh;
-      syz += w * dy * dh;
-      count++;
-    }
-
-    const det = sxx * syy - sxy * sxy;
-    if (count >= 2 && det > 1e-12) {
-      const gx = ((syy * sxz - sxy * syz) / det) * 0.8;
-      const gy = ((sxx * syz - sxy * sxz) / det) * 0.8;
-
-      let alpha = 1;
-      for (let i = ns; i < ne; i++) {
-        const nb = mesh.cellNeighborIds[i]!;
-        const mx = (mesh.cellLon[nb]! - lon) * 0.5;
-        const my = (mesh.cellLat[nb]! - lat) * 0.5;
-        const delta = gx * mx + gy * my;
-        if (delta > maxDh && delta > 1e-9) {
-          alpha = Math.min(alpha, maxDh / delta);
-        } else if (delta < minDh && delta < -1e-9) {
-          alpha = Math.min(alpha, minDh / delta);
-        }
-      }
-
+    const fit = accumulateCellPlaneFit(mesh, elev, c);
+    const det = fit.sxx * fit.syy - fit.sxy * fit.sxy;
+    if (fit.count >= 2 && det > 1e-12) {
+      const gx = ((fit.syy * fit.sxz - fit.sxy * fit.syz) / det) * 0.8;
+      const gy = ((fit.sxx * fit.syz - fit.sxy * fit.sxz) / det) * 0.8;
+      const alpha = limitCellGradient(mesh, c, gx, gy, fit.minDh, fit.maxDh);
       gradLon[c] = gx * alpha;
       gradLat[c] = gy * alpha;
     }

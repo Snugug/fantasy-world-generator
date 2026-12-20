@@ -5,7 +5,7 @@ use super::compute_cell_elevation_gradients::{
 };
 use super::ground_candidates_of::{classify_land_mode, GroundCandidatesTable};
 use crate::core::WorldState;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 pub fn compute_ground_field(state: &WorldState) -> GroundField {
     compute_ground_field_with_elev(state, state.cells.elevation_meters.as_slice())
@@ -33,21 +33,12 @@ pub fn compute_ground_field_with_elev(state: &WorldState, elev: &[f32]) -> Groun
     GroundField { grad_lon: g.grad_lon, grad_lat: g.grad_lat, reach: Float32Array::from(reach_vec) }
 }
 
-/// Incrementally updates `field` gradients and already-memoized `table` entries affected by
-/// elevation changes in `dirty_elev_cells`, producing bit-identical results to a full rebuild.
-pub fn refresh_ground_for_dirty_cells(
-    state: &WorldState,
-    field: &mut GroundField,
-    table: &mut GroundCandidatesTable,
+fn collect_dirty_gradient_cells(
+    mesh: &crate::core::MeshGraph,
     dirty_elev_cells: &[usize],
-) {
-    if dirty_elev_cells.is_empty() {
-        return;
-    }
-    let mesh = &state.mesh;
-    let cells = &state.cells;
+    seen: &mut [u8],
+) -> Vec<usize> {
     let n = mesh.cell_count as usize;
-    let mut seen = vec![0u8; n];
     let mut grad_dirty: Vec<usize> = Vec::with_capacity(dirty_elev_cells.len() * 6);
     for &c in dirty_elev_cells {
         if c < n && seen[c] == 0 {
@@ -66,13 +57,14 @@ pub fn refresh_ground_for_dirty_cells(
             }
         }
     }
-    for &c in &grad_dirty {
-        let (gx, gy) = compute_single_cell_gradient(state, c);
-        field.grad_lon[c] = gx;
-        field.grad_lat[c] = gy;
-    }
+    grad_dirty
+}
 
-    let mut frontier = grad_dirty;
+fn expand_affected_candidate_cells(
+    mesh: &crate::core::MeshGraph,
+    mut frontier: Vec<usize>,
+    seen: &mut [u8],
+) -> Vec<usize> {
     let mut affected: Vec<usize> = frontier.clone();
     for _r in 0..GROUND_CANDIDATE_RINGS {
         let mut next: Vec<usize> = Vec::new();
@@ -90,7 +82,30 @@ pub fn refresh_ground_for_dirty_cells(
         }
         frontier = next;
     }
+    affected
+}
 
+/// Incrementally updates `field` gradients and already-memoized `table` entries affected by
+/// elevation changes in `dirty_elev_cells`, producing bit-identical results to a full rebuild.
+pub fn refresh_ground_for_dirty_cells(
+    state: &WorldState,
+    field: &mut GroundField,
+    table: &mut GroundCandidatesTable,
+    dirty_elev_cells: &[usize],
+) {
+    if dirty_elev_cells.is_empty() {
+        return;
+    }
+    let mesh = &state.mesh;
+    let cells = &state.cells;
+    let mut seen = vec![0u8; mesh.cell_count as usize];
+    let grad_dirty = collect_dirty_gradient_cells(mesh, dirty_elev_cells, &mut seen);
+    for &c in &grad_dirty {
+        let (gx, gy) = compute_single_cell_gradient(state, c);
+        field.grad_lon[c] = gx;
+        field.grad_lat[c] = gy;
+    }
+    let affected = expand_affected_candidate_cells(mesh, grad_dirty, &mut seen);
     for &c in &affected {
         if let Some(cands) = table[c].get_mut() {
             let mut touched = false;

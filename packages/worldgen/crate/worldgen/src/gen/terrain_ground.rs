@@ -1,14 +1,4 @@
-//! Port of packages/generator/src/terrain-ground.ts.
-//!
-//! The ground the map shows (core terrain-surface: the smooth ground through every cell's
-//! elevation and slope).
-//!
-//! The TS `WeakMap<WorldState, Ground>` becomes `TerrainGround`, which the caller creates once per
-//! world (`TerrainGround::new()`) and passes by `&` to every ground query of that world. Its `hint`
-//! is shared by all queries (as the TS shares `g.hint`), so ONE `TerrainGround` must serve the whole
-//! stage. Interior mutability keeps the queries `&self` and allocation-free once warm.
-//! `onForgetGround` callbacks have no equivalent: whoever owns other per-world caches resets them
-//! where it calls `forget_ground`.
+//! Terrain ground (`Ground`, `TerrainGround`, `ground_elevation_at`, `ground_sampler`) for gen.
 
 use crate::core::terrain_surface::compute_cell_elevation_gradients::GroundField;
 use crate::core::terrain_surface::ground_candidates_of::{

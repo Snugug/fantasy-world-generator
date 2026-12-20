@@ -1,4 +1,4 @@
-//! WASM entry points. Every world crosses the boundary as JSB bytes (`fmg_js::jsb`), decoded on the
+//! WASM entry points. Every world crosses the boundary as JSB bytes (`fmg_worldgen::jsb`), decoded on the
 //! JS side by `packages/worldgen/src/jsb.ts`.
 
 use fmg_worldgen::pipeline;

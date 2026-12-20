@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-graph/compute-delaunay-and-urquhart-edges.ts.
+//! Index into `mesh.cellNeighborIds` of the half-edge u -> v; panics when u and v are not neighbours.
 
 use super::get_route_spatial_cache::DEG_TO_RAD;
 use super::planar_road_graph_state_add_path::planar_road_graph_state_crosses_since;
@@ -85,34 +85,12 @@ fn by_dist(x: &SettlementEdge, y: &SettlementEdge) -> std::cmp::Ordering {
     x.dist.total_cmp(&y.dist).then(x.a.id.cmp(&y.a.id)).then(x.b.id.cmp(&y.b.id))
 }
 
-/// Builds the 2D cosine-corrected Delaunay triangulation and its Urquhart subgraph plus 1-ring
-/// Delaunay neighbour lists.
-pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_radius_meters: f64) -> SettlementProximityGraph<'a> {
-    let mut urquhart: Vec<SettlementEdge<'a>> = Vec::new();
-    let mut delaunay: Vec<SettlementEdge<'a>> = Vec::new();
-    let mut neighbors_by_id: BTreeMap<u32, Vec<&'a Settlement>> = BTreeMap::new();
-    let count = nodes.len();
-    if count < 2 {
-        return SettlementProximityGraph { urquhart, delaunay, neighbors_by_id };
-    }
-    if count == 2 {
-        let a = nodes[0];
-        let b = nodes[1];
-        let dist = haversine_meters(a.lon, a.lat, b.lon, b.lat, planet_radius_meters);
-        let edge = if a.id < b.id { SettlementEdge { a, b, dist } } else { SettlementEdge { a: b, b: a, dist } };
-        urquhart.push(edge);
-        delaunay.push(edge);
-        neighbors_by_id.insert(a.id, vec![b]);
-        neighbors_by_id.insert(b.id, vec![a]);
-        return SettlementProximityGraph { urquhart, delaunay, neighbors_by_id };
-    }
+/// The Delaunay edges between `nodes` as `(i, j, dist)` by pair key (in key order), and the
+/// keys of each triangle's longest edge (which the Urquhart graph drops).
+type DelaunayPairs = (BTreeMap<(usize, usize), (usize, usize, f64)>, FxHashSet<(usize, usize)>);
 
-    let mut lat_sum = 0.0;
-    for n in nodes {
-        lat_sum += n.lat;
-    }
-    let cos_lat = f64::max(0.15, f64::cos((lat_sum / count as f64) * DEG_TO_RAD));
-
+/// Triangulates the nodes (2D, longitudes scaled by `cos_lat`) and measures every edge.
+fn delaunay_pairs(nodes: &[&Settlement], cos_lat: f64, planet_radius_meters: f64) -> DelaunayPairs {
     let coords: Vec<[f64; 2]> = nodes.iter().map(|s| [s.lon * cos_lat, s.lat]).collect();
     let del = Triangulation::new(&coords);
     let pair_key = |i: usize, j: usize| if i < j { (i, j) } else { (j, i) };
@@ -157,6 +135,41 @@ pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_
             register_pair(&mut edge_map, hull[h] as usize, hull[h + 1] as usize);
         }
     }
+    (edge_map, dropped_from_urquhart)
+}
+
+/// The proximity graph of exactly two settlements: the one edge between them.
+fn two_node_proximity_graph<'a>(a: &'a Settlement, b: &'a Settlement, planet_radius_meters: f64) -> SettlementProximityGraph<'a> {
+    let dist = haversine_meters(a.lon, a.lat, b.lon, b.lat, planet_radius_meters);
+    let edge = if a.id < b.id { SettlementEdge { a, b, dist } } else { SettlementEdge { a: b, b: a, dist } };
+    let mut graph = SettlementProximityGraph::default();
+    graph.urquhart.push(edge);
+    graph.delaunay.push(edge);
+    graph.neighbors_by_id.insert(a.id, vec![b]);
+    graph.neighbors_by_id.insert(b.id, vec![a]);
+    graph
+}
+
+/// Builds the 2D cosine-corrected Delaunay triangulation and its Urquhart subgraph plus 1-ring
+/// Delaunay neighbour lists.
+pub fn compute_delaunay_and_urquhart_edges<'a>(nodes: &[&'a Settlement], planet_radius_meters: f64) -> SettlementProximityGraph<'a> {
+    let mut urquhart: Vec<SettlementEdge<'a>> = Vec::new();
+    let mut delaunay: Vec<SettlementEdge<'a>> = Vec::new();
+    let mut neighbors_by_id: BTreeMap<u32, Vec<&'a Settlement>> = BTreeMap::new();
+    let count = nodes.len();
+    if count < 2 {
+        return SettlementProximityGraph { urquhart, delaunay, neighbors_by_id };
+    }
+    if count == 2 {
+        return two_node_proximity_graph(nodes[0], nodes[1], planet_radius_meters);
+    }
+
+    let mut lat_sum = 0.0;
+    for n in nodes {
+        lat_sum += n.lat;
+    }
+    let cos_lat = f64::max(0.15, f64::cos((lat_sum / count as f64) * DEG_TO_RAD));
+    let (edge_map, dropped_from_urquhart) = delaunay_pairs(nodes, cos_lat, planet_radius_meters);
 
     let mut adj_temp: BTreeMap<u32, Vec<(&'a Settlement, f64)>> = BTreeMap::new();
     for (key, &(i, j, dist)) in edge_map.iter() {

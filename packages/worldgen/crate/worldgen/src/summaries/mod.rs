@@ -13,7 +13,7 @@ use crate::core::{CityLandmarkFeature, CityWardPolygon, WorldState};
 use crate::gen::natural_landmarks::{extract_natural_landmarks, NaturalLandmarks};
 use crate::loaded_world::LoadedWorld;
 use city_a11y::{city_a11y_details, CityFrame};
-use fmg_js::jsb;
+use crate::jsb;
 use label_anchors::{polity_label_anchors, region_label_anchors};
 use by_id::ById;
 
@@ -73,7 +73,8 @@ impl LoadedWorld {
 
     /// `Record<polityId, PolityGeoSummary>` as JSB.
     pub fn polity_geo_jsb(&self) -> Result<Vec<u8>, String> {
-        encode(&crate::numbered_record(polity_geo::polity_geo_summaries(&self.state)), "polity geography")
+        let by_id: std::collections::BTreeMap<u32, _> = polity_geo::polity_geo_summaries(&self.state).into_iter().collect();
+        encode(&by_id, "polity geography")
     }
 
     /// `Record<territoryKey, TerritoryGeographySummary>` as JSB.

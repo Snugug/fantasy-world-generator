@@ -1,7 +1,7 @@
-//! Port of packages/generator/src/routes/segment-stays-ocean.ts.
+//! Segment stays ocean (`ResolvedHarbor`, `segment_stays_ocean`, `is_point_in_drawn_ocean`) for routes.
 
 use super::find_nearest_drawn_coast_point::{ocean_clearance_of, segment_crosses_drawn_coast};
-use super::land_clearance_at::{are_mesh_neighbors_or_equal, clamp_floor, land_clearance_at, LandmassPolygonIndex};
+use super::land_clearance_at::{are_mesh_neighbors_or_equal, clamp_floor, land_clearance_at, LandmassPolygonIndex, OceanClearance};
 use super::landmass_index_of::{is_inside_drawn_landmass, landmass_index_of};
 use crate::core::WorldState;
 use crate::gen::road_graph::{get_route_spatial_cache, is_ocean_cell, RouteSpatialCache};
@@ -17,13 +17,10 @@ pub fn segment_stays_ocean(state: &WorldState, p0: Point2D, p1: Point2D, hint_ce
     })
 }
 
-fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hint_cell: usize) -> bool {
-    let x0 = p0[0] as f32 as f64;
-    let y0 = p0[1] as f32 as f64;
-    let x1 = p1[0] as f32 as f64;
-    let y1 = p1[1] as f32 as f64;
+/// Whether both ends of the segment lie in deep-ocean cells that are the same or neighbours
+/// (no land can then be near it).
+fn spans_adjacent_deep_ocean(state: &WorldState, spatial: &RouteSpatialCache, [x0, y0]: Point2D, [x1, y1]: Point2D, hint_cell: usize) -> bool {
     let mesh = &state.mesh;
-    let spatial = get_route_spatial_cache(state);
     if spatial.deep_ocean[hint_cell] == 1 {
         let c_start = mesh.nearest_cell(x0, y0, hint_cell);
         if spatial.deep_ocean[c_start] == 1 {
@@ -32,6 +29,46 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
                 return true;
             }
         }
+    }
+    false
+}
+
+/// How far (degrees) the walk along a segment may jump ahead from (lon64, lat64), in ocean cell
+/// `hint`, with no land in reach; not positive when the point must be probed instead.
+fn land_free_reach_deg(state: &WorldState, clearance: &OceanClearance, lon64: f64, lat64: f64, hint: usize) -> f64 {
+    let mesh = &state.mesh;
+    let bx = clamp_floor((lon64 - clearance.min_lon) * clearance.inv_step_lon, clearance.size) as usize;
+    let by = clamp_floor((lat64 - clearance.min_lat) * clearance.inv_step_lat, clearance.size) as usize;
+    let dx_c = mesh.cell_lon[hint] as f64 - lon64;
+    let dy_c = mesh.cell_lat[hint] as f64 - lat64;
+    let d = (dx_c * dx_c + dy_c * dy_c).sqrt();
+    let mut reach = (clearance.clear_deg[by * clearance.size + bx] as f64 - d) / 2.0 - 2e-4;
+    if !(reach > 0.0) {
+        reach = (land_clearance_at(state, clearance, lon64, lat64) * (1.0 - 1e-9) - d) / 2.0 - 2e-4;
+    }
+    reach
+}
+
+/// Whether (lon, lat) and the four points `eps` degrees east, west, north and south of it are
+/// all in ocean cells.
+fn point_and_probes_in_ocean(state: &WorldState, lon: f64, lat: f64, hint: usize, eps: f64) -> bool {
+    let mesh = &state.mesh;
+    is_ocean_cell(state, mesh.nearest_cell(lon, lat, hint))
+        && is_ocean_cell(state, mesh.nearest_cell(lon + eps, lat, hint))
+        && is_ocean_cell(state, mesh.nearest_cell(lon - eps, lat, hint))
+        && is_ocean_cell(state, mesh.nearest_cell(lon, lat + eps, hint))
+        && is_ocean_cell(state, mesh.nearest_cell(lon, lat - eps, hint))
+}
+
+fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hint_cell: usize) -> bool {
+    let x0 = p0[0] as f32 as f64;
+    let y0 = p0[1] as f32 as f64;
+    let x1 = p1[0] as f32 as f64;
+    let y1 = p1[1] as f32 as f64;
+    let mesh = &state.mesh;
+    let spatial = get_route_spatial_cache(state);
+    if spans_adjacent_deep_ocean(state, &spatial, [x0, y0], [x1, y1], hint_cell) {
+        return true;
     }
     let eps = 3.5e-5;
     let land_idx = landmass_index_of(state);
@@ -66,32 +103,17 @@ fn segment_stays_ocean_uncached(state: &WorldState, p0: Point2D, p1: Point2D, hi
         if !is_ocean_cell(state, hint) {
             return false;
         }
-        {
-            let bx = clamp_floor((lon64 - clearance.min_lon) * clearance.inv_step_lon, clearance.size) as usize;
-            let by = clamp_floor((lat64 - clearance.min_lat) * clearance.inv_step_lat, clearance.size) as usize;
-            let dx_c = mesh.cell_lon[hint] as f64 - lon64;
-            let dy_c = mesh.cell_lat[hint] as f64 - lat64;
-            let d = (dx_c * dx_c + dy_c * dy_c).sqrt();
-            let mut reach = (clearance.clear_deg[by * clearance.size + bx] as f64 - d) / 2.0 - 2e-4;
-            if !(reach > 0.0) {
-                reach = (land_clearance_at(state, &clearance, lon64, lat64) * (1.0 - 1e-9) - d) / 2.0 - 2e-4;
+        let reach = land_free_reach_deg(state, &clearance, lon64, lat64, hint);
+        if reach > 0.0 {
+            if step_deg > 0.0 {
+                s += (reach / step_deg).floor();
             }
-            if reach > 0.0 {
-                if step_deg > 0.0 {
-                    s += (reach / step_deg).floor();
-                }
-                s += 1.0;
-                continue;
-            }
+            s += 1.0;
+            continue;
         }
         let lon = lon64 as f32 as f64;
         let lat = lat64 as f32 as f64;
-        if !is_ocean_cell(state, mesh.nearest_cell(lon, lat, hint))
-            || !is_ocean_cell(state, mesh.nearest_cell(lon + eps, lat, hint))
-            || !is_ocean_cell(state, mesh.nearest_cell(lon - eps, lat, hint))
-            || !is_ocean_cell(state, mesh.nearest_cell(lon, lat + eps, hint))
-            || !is_ocean_cell(state, mesh.nearest_cell(lon, lat - eps, hint))
-        {
+        if !point_and_probes_in_ocean(state, lon, lat, hint, eps) {
             return false;
         }
         s += 1.0;

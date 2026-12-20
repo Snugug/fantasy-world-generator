@@ -101,8 +101,8 @@ impl<'a> Plan<'a> {
                 c.insert(JourneyFault::FarRound(from.min(o), from.max(o)));
                 continue;
             }
-            let far = crate::num_str((RULES.far_km * RULES.far_detour).round());
-            let km = crate::num_str((d / 1000.0).round());
+            let far = (RULES.far_km * RULES.far_detour).round() as i64;
+            let km = (d / 1000.0).round() as i64;
             self.corridor.neighbours_why = format!("{}~{} over {far} km by rail without reversing, {km} km straight", me.name, so.name);
             return false;
         }
@@ -129,7 +129,7 @@ impl<'a> Plan<'a> {
                 c.insert(JourneyFault::FarRound(from.min(o), from.max(o)));
                 continue;
             }
-            let (km, straight) = (crate::num_str((m / 1000.0).round()), crate::num_str((d / 1000.0).round()));
+            let (km, straight) = ((m / 1000.0).round() as i64, (d / 1000.0).round() as i64);
             self.corridor.neighbours_why = format!("{}~{} {km} km by rail without reversing, {straight} km straight", me.name, so.name);
             self.corridor.far_apart = Some((me.id, o));
             return false;

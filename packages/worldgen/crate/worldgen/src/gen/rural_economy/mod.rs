@@ -1,26 +1,29 @@
-//! Port of packages/generator/src/rural-economy.ts (barrel) and the rural-economy/ directory.
+//! Rural economy generation: land-use classification, rural site placement, and spur routing.
 
-pub mod b;
 pub mod brewery_winery;
 pub mod cell_precompute;
+mod classify_land_use;
 pub mod default_radius_meters_for;
 pub mod describe_rural_site;
-pub mod describe_rural_site_args;
 pub mod farmstead;
 pub mod generate_rural_economy;
-pub mod generate_rural_economy_args;
-pub mod is_too_close;
 pub mod orchard_estate;
 pub mod pastoral_ranch;
-pub mod push_rural_route;
+mod place_rural_sites;
 pub mod remap_rural_sites;
 pub mod resolve_mine_deposit;
+mod river_bank_snapper;
 pub mod route_clearance;
-pub mod routes;
+pub mod rural_cell_state;
+mod score_site_candidates;
+mod site_candidates;
+mod smelter_candidates;
 pub mod snap_shoreline;
 pub mod snap_waterfront;
 pub mod spur_detour;
-pub mod spur_priority;
+mod spur_network;
+mod spur_network_search;
+mod spur_router;
 
 pub use generate_rural_economy::generate_rural_economy;
 pub use remap_rural_sites::remap_rural_sites;

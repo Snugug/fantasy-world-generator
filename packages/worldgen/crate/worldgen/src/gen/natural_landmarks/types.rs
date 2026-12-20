@@ -1,10 +1,11 @@
 //! The natural landmark records handed to the app (`NaturalLandmarkSummary` in TS).
 
 use crate::core::{GeoBounds, WaterbodyKind};
-use fmg_js::{js_string_enum, JsRecord};
+use crate::string_enum;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
-js_string_enum! {
+string_enum! {
     /// `NaturalLandmarkKind`.
     pub enum NaturalLandmarkKind {
         Lake = "lake",
@@ -85,9 +86,9 @@ impl NaturalLandmark {
 pub struct NaturalLandmarks {
     pub natural_landmarks: Vec<NaturalLandmark>,
     /// `Record<waterbodyId, name>` for every lake.
-    pub lake_names: JsRecord<String>,
+    pub lake_names: BTreeMap<u32, String>,
     /// `Record<waterbodyId, rings>` for every lake with an outline.
-    pub lake_outlines: JsRecord<Vec<Vec<f64>>>,
+    pub lake_outlines: BTreeMap<u32, Vec<Vec<f64>>>,
     /// `Record<volcanoId, religionIds>` for every volcano a religion holds sacred.
-    pub volcano_sacred_religion_ids: JsRecord<Vec<u32>>,
+    pub volcano_sacred_religion_ids: BTreeMap<u32, Vec<u32>>,
 }

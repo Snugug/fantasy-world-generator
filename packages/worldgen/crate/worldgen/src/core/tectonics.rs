@@ -1,17 +1,17 @@
-//! Port of packages/core/src/tectonics.ts.
+//! Tectonics types (`TectonicPlate`, `TectonicBoundary`, `Volcano`) for core.
 
-use fmg_js::js_string_enum;
-use fmg_js::jsb::Float32Array;
+use crate::string_enum;
+use crate::jsb::Float32Array;
 use serde::{Deserialize, Serialize};
 
-js_string_enum! {
+string_enum! {
     pub enum TectonicCrustKind {
         Continental = "continental",
         Oceanic = "oceanic",
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum TectonicBoundaryKind {
         ConvergentCollision = "convergent-collision",
         ConvergentSubduction = "convergent-subduction",
@@ -21,7 +21,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum VolcanoKind {
         Stratovolcano = "stratovolcano",
         Shield = "shield",
@@ -30,14 +30,14 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum VolcanoActivity {
         Active = "active",
         Dormant = "dormant",
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum VolcanoTectonicSetting {
         SubductionArc = "subduction-arc",
         IslandArc = "island-arc",
@@ -46,7 +46,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum SeismicHazardLevel {
         Minimal = "minimal",
         Moderate = "moderate",

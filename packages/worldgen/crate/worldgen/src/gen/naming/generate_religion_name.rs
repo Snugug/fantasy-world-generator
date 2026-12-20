@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/naming/generate-religion-name.ts.
-//!
 //! Ported: the ethnonym helpers (`formEthnonym`, `ETHNONYM_QUALIFIERS`) and
 //! `generateReligionName` / `generateReligionTenets` (religions stage). Language names are in
 //! `generate_language_name`.
@@ -52,71 +50,83 @@ pub struct CultureEthnonymOptions<'a> {
     pub parent_stem: Option<String>,
 }
 
-/// Generates a distinct, culturally grounded religion name reflecting paradigm and lineage.
-pub fn generate_religion_name(
-    base: &Namebase,
+/// What a religion's name is built from: its paradigm and lineage, and the names of its chief
+/// figures and of its hearth.
+struct ReligionNameParts<'a> {
     form: ReligionForm,
     origin_kind: ReligionOriginKind,
-    deities: &[Deity],
-    rng: &mut Prng,
-    context: &ReligionNamingContext,
-    mut used_names: Option<&mut FxHashSet<String>>,
-) -> String {
-    let supreme = match deities.first() {
-        Some(d) => d.name.clone(),
-        None => generate_markov_word(base, rng, None),
-    };
-    let second = deities.get(1).map(|d| d.name.clone());
-    let hearth = match context.hearth_name.as_deref().map(|h| h.trim()) {
-        Some(h) if !h.is_empty() => h.to_string(),
-        _ => generate_markov_word(base, rng, None),
-    };
+    context: &'a ReligionNamingContext,
+    supreme: String,
+    second: Option<String>,
+    hearth: String,
+}
 
-    let build_candidates = |stem: &str| -> Vec<String> {
-        if origin_kind == ReligionOriginKind::Schism {
-            let parent_short = context
-                .parent_name
-                .as_deref()
-                .and_then(|p| p.split(' ').next_back())
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| supreme.clone());
-            return vec![
-                format!("{hearth} Rite"),
-                format!("Reformed {parent_short}"),
-                format!("Free Order of {supreme}"),
-                format!("New {stem} Covenant"),
-            ];
+impl ReligionNameParts<'_> {
+    /// The names of a schism: a rite of its hearth, or a reform of its parent.
+    fn schism_candidates(&self, stem: &str) -> Vec<String> {
+        let (context, supreme, hearth) = (self.context, &self.supreme, &self.hearth);
+        let parent_short = context
+            .parent_name
+            .as_deref()
+            .and_then(|p| p.split(' ').next_back())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| supreme.clone());
+        vec![
+            format!("{hearth} Rite"),
+            format!("Reformed {parent_short}"),
+            format!("Free Order of {supreme}"),
+            format!("New {stem} Covenant"),
+        ]
+    }
+
+    /// The names of a syncretic faith: a concord of its hearth.
+    fn syncretic_candidates(&self, stem: &str) -> Vec<String> {
+        let hearth = &self.hearth;
+        vec![
+            format!("{hearth} Concord"),
+            format!("Harmonized Way of {stem}"),
+            format!("Twin-Rite of {hearth}"),
+            format!("United {stem} Accord"),
+        ]
+    }
+
+    /// The names of a sovereign faith: of its rival pair when it has a second deity.
+    fn sovereign_candidates(&self, stem: &str) -> Vec<String> {
+        let supreme = &self.supreme;
+        match &self.second {
+            Some(second) => vec![
+                format!("Twin Scales of {supreme} & {second}"),
+                format!("Order of {supreme}"),
+                format!("The {stem} Creed"),
+                format!("Faith of {supreme}"),
+            ],
+            None => vec![
+                format!("Faith of {supreme}"),
+                format!("Order of {supreme}"),
+                format!("The {stem} Orthodoxy"),
+                format!("Crown of {supreme}"),
+            ],
         }
-        if origin_kind == ReligionOriginKind::Syncretic {
-            return vec![
-                format!("{hearth} Concord"),
-                format!("Harmonized Way of {stem}"),
-                format!("Twin-Rite of {hearth}"),
-                format!("United {stem} Accord"),
-            ];
+    }
+
+    /// The four names the religion may take around `stem`, by lineage and then by paradigm.
+    fn candidates(&self, stem: &str) -> Vec<String> {
+        let (supreme, hearth) = (&self.supreme, &self.hearth);
+        if self.origin_kind == ReligionOriginKind::Schism {
+            return self.schism_candidates(stem);
         }
-        match form {
+        if self.origin_kind == ReligionOriginKind::Syncretic {
+            return self.syncretic_candidates(stem);
+        }
+        match self.form {
             ReligionForm::Pantheon => vec![
                 format!("{supreme} Pantheon"),
                 format!("Rites of {stem}"),
                 format!("The {stem} Divines"),
                 format!("Circle of {supreme}"),
             ],
-            ReligionForm::Sovereign => match &second {
-                Some(second) => vec![
-                    format!("Twin Scales of {supreme} & {second}"),
-                    format!("Order of {supreme}"),
-                    format!("The {stem} Creed"),
-                    format!("Faith of {supreme}"),
-                ],
-                None => vec![
-                    format!("Faith of {supreme}"),
-                    format!("Order of {supreme}"),
-                    format!("The {stem} Orthodoxy"),
-                    format!("Crown of {supreme}"),
-                ],
-            },
+            ReligionForm::Sovereign => self.sovereign_candidates(stem),
             ReligionForm::Animism => vec![
                 format!("Spirits of {hearth}"),
                 format!("{stem} Spirit-Lore"),
@@ -154,7 +164,31 @@ pub fn generate_religion_name(
                 format!("The {stem} Pact"),
             ],
         }
+    }
+}
+
+/// Generates a distinct, culturally grounded religion name reflecting paradigm and lineage.
+pub fn generate_religion_name(
+    base: &Namebase,
+    form: ReligionForm,
+    origin_kind: ReligionOriginKind,
+    deities: &[Deity],
+    rng: &mut Prng,
+    context: &ReligionNamingContext,
+    mut used_names: Option<&mut FxHashSet<String>>,
+) -> String {
+    let supreme = match deities.first() {
+        Some(d) => d.name.clone(),
+        None => generate_markov_word(base, rng, None),
     };
+    let second = deities.get(1).map(|d| d.name.clone());
+    let hearth = match context.hearth_name.as_deref().map(|h| h.trim()) {
+        Some(h) if !h.is_empty() => h.to_string(),
+        _ => generate_markov_word(base, rng, None),
+    };
+
+    let parts = ReligionNameParts { form, origin_kind, context, supreme, second, hearth };
+    let build_candidates = |stem: &str| -> Vec<String> { parts.candidates(stem) };
 
     for _attempt in 0..12 {
         let stem = generate_markov_word(base, rng, None);

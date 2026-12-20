@@ -4,7 +4,7 @@
 use super::rail_water::{lon_scale, TrackLine};
 use crate::core::{Route, RouteMedium};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// A track line with a bridge flag per segment too.
@@ -92,20 +92,18 @@ pub(super) fn collect_rail_junction_vertices(routes: &[Route]) -> FxHashSet<Quan
     adj.into_iter().filter_map(|(k, nbrs)| (nbrs.len() >= 3).then_some(k)).collect()
 }
 
-/// Cleans `raw_pts` stretch by stretch between junctions. Each stretch is cleaned once, in one
-/// fixed direction, and kept in `cache`, so track shared by several routes comes out identical.
-pub(super) fn sanitize_route_by_shared_stretches(
+pub(super) fn collect_route_stretches(
     raw_pts: &[Point2D],
     tun_flags: &[bool],
     junctions: &FxHashSet<QuantPt>,
-    cache: &mut FxHashMap<StretchKey, BridgedLine>,
-    sanitize_stretch: impl Fn(&TrackLine) -> BridgedLine,
-) -> BridgedLine {
+    index_by_key: &mut FxHashMap<StretchKey, usize>,
+    unique: &mut Vec<TrackLine>,
+) -> Vec<(usize, bool)> {
     let n = raw_pts.len();
     let mut splits: Vec<usize> = vec![0];
     splits.extend((1..n - 1).filter(|&i| junctions.contains(&quant_pt_bits(raw_pts[i]))));
     splits.push(n - 1);
-    let mut out = BridgedLine::with_capacity(n * 2);
+    let mut refs = Vec::with_capacity(splits.len().saturating_sub(1));
     for w in splits.windows(2) {
         let (s, e) = (w[0], w[1]);
         if e <= s {
@@ -113,8 +111,21 @@ pub(super) fn sanitize_route_by_shared_stretches(
         }
         let (stretch, flip) = canonical_stretch(&raw_pts[s..=e], &tun_flags[s..e]);
         let key: StretchKey = (stretch.pts.iter().map(|&p| quant_pt_bits(p)).collect(), stretch.tun.clone());
-        let cleaned = cache.entry(key).or_insert_with(|| sanitize_stretch(&stretch));
-        out.append_stretch(cleaned, flip);
+        let id = *index_by_key.entry(key).or_insert_with(|| {
+            let id = unique.len();
+            unique.push(stretch);
+            id
+        });
+        refs.push((id, flip));
+    }
+    refs
+}
+
+/// Reassembles a sanitized route from its deduplicated stretch references.
+pub(super) fn assemble_sanitized_route(n_raw: usize, refs: &[(usize, bool)], cleaned: &[BridgedLine]) -> BridgedLine {
+    let mut out = BridgedLine::with_capacity(n_raw * 2);
+    for &(id, flip) in refs {
+        out.append_stretch(&cleaned[id], flip);
     }
     out
 }

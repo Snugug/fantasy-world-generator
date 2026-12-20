@@ -1,12 +1,12 @@
-//! Port of packages/generator/src/tectonics/strait-block.ts.
+//! Implements `tectonic_topology_sculpt_free_hill_strait_block` for tectonics.
 
 use super::build_warp_grid::{clamp, smoothstep};
 use super::continent_sculpt::sculpt_continent;
 use super::extract_tectonic_boundaries::propagate_boundary_field;
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
-use super::sculpt_free_hill_2::{sculpt_free_hill, TectonicTopologySculptFreeHillSculptFreeHill};
+use super::free_hill_bfs::{sculpt_free_hill, TectonicTopologySculptFreeHillSculptFreeHill};
 
-/// Part of `tectonicTopologySculptFreeHill`: `straitBlock`, `shelfCells`, `islandCount`, `compactIslandPow`.
+/// Sculpts each continental buffer, tracks shelf distances, places shelf islands, and builds the strait block mask.
 pub fn tectonic_topology_sculpt_free_hill_strait_block(
     ctx: &mut TectonicTopologyFindNearestCell<'_, '_>,
     part: &mut TectonicTopologySculptFreeHillSculptFreeHill,

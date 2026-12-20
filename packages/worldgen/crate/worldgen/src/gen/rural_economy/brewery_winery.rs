@@ -1,10 +1,10 @@
-//! Port of packages/generator/src/rural-economy/brewery-winery.ts.
+//! Implements `describe_rural_site_brewery_winery` for rural economy.
 
-use super::describe_rural_site_args::DescribeRuralSiteArgs;
+use super::describe_rural_site::DescribeRuralSiteArgs;
 use super::resolve_mine_deposit::SiteDescriptor;
 use crate::core::{ArchitecturalStyle, Biome, TradeGood};
 
-/// Part of `describeRuralSite`: the case brewery winery.
+/// Describes a brewery or winery site based on climate and style.
 pub fn describe_rural_site_brewery_winery(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { biome, roll, style, temp_c, .. } = *args;
     if style == ArchitecturalStyle::GrecoRoman || biome == Biome::MediterraneanScrub || (temp_c >= 11.0 && roll < 0.45) {

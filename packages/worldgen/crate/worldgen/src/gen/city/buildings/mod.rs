@@ -1,10 +1,12 @@
-//! Port of packages/generator/src/city/buildings.ts (barrel) and the city/buildings/ directory.
+//! City building placement: street-frontage passes, interior block infill,
+//! archetype footprint geometry, and station goods-shed placement.
 
-pub mod build_footprint_geometry;
-pub mod buildings_init;
-pub mod generate_city_buildings_args;
-pub mod generate_city_buildings;
-pub mod shed;
-pub mod try_place_building;
+mod block_infill;
+mod build_footprint_geometry;
+mod buildings_init;
+mod generate_city_buildings;
+mod placement_passes;
+mod street_frontage;
+mod try_place_building;
 
 pub use generate_city_buildings::generate_city_buildings;

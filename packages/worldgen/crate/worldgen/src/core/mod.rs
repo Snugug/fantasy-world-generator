@@ -1,4 +1,4 @@
-//! Port of packages/core/src/index.ts (barrel): `@fantasy-maps/core`.
+//! Core module (city_geometry, geo, ontology, prng, rail_stations, and related modules).
 
 pub mod city_geometry;
 pub mod geo;

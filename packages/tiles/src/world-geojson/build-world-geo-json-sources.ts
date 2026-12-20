@@ -10,7 +10,7 @@ import { worldGeoJsonSourcesStep3 } from './step3.js';
 import type { WorldState } from '@fantasy-maps/core';
 
 /**
- * The GeoJSON sources the tile pipeline cuts with geojson-vt. The static layers (sea, land,
+ * The GeoJSON sources the tile pipeline slices with `TileFeatureIndex`. The static layers (sea, land,
  * coastlines, lakes, biomes, countries, borders, map frame) and rivers are compiled per tile in
  * Rust (`compileTileBundleWasm`), so they are not here.
  */

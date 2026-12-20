@@ -62,6 +62,16 @@ function stripCommentsAndUrls(css: string): string {
     .replace(/url\((?:"[^"]*"|'[^']*'|[^)]*)\)/gi, 'url()');
 }
 
+function parseDeclaration(rawChunk: string, selector: string): Declaration | null {
+  const raw = rawChunk.trim();
+  if (!raw || raw.startsWith('@')) return null;
+  const colon = raw.indexOf(':');
+  if (colon <= 0) return null;
+  const prop = raw.slice(0, colon).trim().toLowerCase();
+  if (!/^[a-z-]+$/.test(prop)) return null;
+  return { selector, prop, value: raw.slice(colon + 1).trim() };
+}
+
 function extractDeclarations(rawCss: string): Declaration[] {
   const css = stripCommentsAndUrls(rawCss);
   const decls: Declaration[] = [];
@@ -71,15 +81,9 @@ function extractDeclarations(rawCss: string): Declaration[] {
   let quote: string | null = null;
 
   const flushDecl = () => {
-    const raw = buf.trim();
+    const parsed = parseDeclaration(buf, scopeSelectors.at(-1) ?? '');
     buf = '';
-    if (!raw || raw.startsWith('@')) return;
-    const colon = raw.indexOf(':');
-    if (colon <= 0) return;
-    const prop = raw.slice(0, colon).trim().toLowerCase();
-    if (!/^[a-z-]+$/.test(prop)) return;
-    const value = raw.slice(colon + 1).trim();
-    decls.push({ selector: scopeSelectors.at(-1) ?? '', prop, value });
+    if (parsed) decls.push(parsed);
   };
 
   for (let i = 0; i < css.length; i++) {
@@ -99,31 +103,19 @@ function extractDeclarations(rawCss: string): Declaration[] {
       buf += ch;
       continue;
     }
-    if (ch === '(') {
-      parenDepth++;
-      buf += ch;
+    if (ch === '(') parenDepth++;
+    else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+    else if (parenDepth === 0 && ch === '{') {
+      scopeSelectors.push(buf.trim());
+      buf = '';
       continue;
-    }
-    if (ch === ')') {
-      parenDepth = Math.max(0, parenDepth - 1);
-      buf += ch;
+    } else if (parenDepth === 0 && ch === '}') {
+      flushDecl();
+      scopeSelectors.pop();
       continue;
-    }
-    if (parenDepth === 0) {
-      if (ch === '{') {
-        scopeSelectors.push(buf.trim());
-        buf = '';
-        continue;
-      }
-      if (ch === '}') {
-        flushDecl();
-        scopeSelectors.pop();
-        continue;
-      }
-      if (ch === ';') {
-        flushDecl();
-        continue;
-      }
+    } else if (parenDepth === 0 && ch === ';') {
+      flushDecl();
+      continue;
     }
     buf += ch;
   }

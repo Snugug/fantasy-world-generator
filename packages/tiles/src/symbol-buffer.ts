@@ -1,4 +1,3 @@
-/// <reference path="./vendor-types.d.ts" />
 export {
   type SymbolGpuBuffers,
   type SymbolBBoxItem,

@@ -88,9 +88,18 @@ function parseView(v: unknown): WorldSave['view'] | undefined {
   return view;
 }
 
-/** Never throws: any unreadable or invalid file becomes `{ ok: false }` with a plain message. */
-export function parseSave(text: string, runningFingerprint: string): ParseResult {
-  const fail = (message: string): ParseResult => ({ ok: false, message });
+type ParsedHeader =
+  | {
+      ok: true;
+      name: string;
+      savedAt: string;
+      generator: WorldSave['generator'];
+      raw: Record<string, unknown>;
+    }
+  | { ok: false; message: string };
+
+function parseSaveHeader(text: string): ParsedHeader {
+  const fail = (message: string): ParsedHeader => ({ ok: false, message });
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -122,34 +131,8 @@ export function parseSave(text: string, runningFingerprint: string): ParseResult
   if (Number.isNaN(Date.parse(raw.savedAt))) {
     return fail('This world file is damaged: its save date is invalid.');
   }
-
-  const rec = raw.recipe;
-  if (!isObject(rec) || !Array.isArray(rec.edits)) {
-    return fail('This world file is damaged: its world recipe is missing or invalid.');
-  }
-  let base: WorldSettings | undefined;
-  try {
-    base =
-      gen.settingsVersion < WORLD_SETTINGS_VERSION
-        ? migrateWorldSettings(rec.base, gen.settingsVersion)
-        : isWorldSettings(rec.base)
-          ? rec.base
-          : undefined;
-  } catch {
-    base = undefined;
-  }
-  if (!base) return fail('This world file is damaged: its world settings are invalid.');
-  // Before v8 a recipe recorded in-place edits after its generate: the world is the settings they led to.
-  const recorded = { base, edits: rec.edits };
-  const legacy = gen.recipeVersion < WORLD_RECIPE_VERSION;
-  if (legacy ? !isV7WorldRecipe(recorded) : rec.edits.length !== 0) {
-    return fail('This world file is damaged: its edit history is invalid or uses an edit this version does not know.');
-  }
-  if (legacy && isV7WorldRecipe(recorded)) base = settingsAfterV7Edits(recorded);
-
-  const save: WorldSave = {
-    format: SAVE_FORMAT,
-    formatVersion: SAVE_FORMAT_VERSION,
+  return {
+    ok: true,
     name: raw.name,
     savedAt: raw.savedAt,
     generator: {
@@ -158,16 +141,65 @@ export function parseSave(text: string, runningFingerprint: string): ParseResult
       recipeVersion: gen.recipeVersion,
       settingsVersion: gen.settingsVersion,
     },
-    recipe: { base, edits: [] },
+    raw,
   };
-  const view = parseView(raw.view);
+}
+
+function parseSaveRecipe(
+  rawRecipe: unknown,
+  generator: WorldSave['generator'],
+): { ok: true; base: WorldSettings; versionNotice: boolean } | { ok: false; message: string } {
+  const fail = (message: string) => ({ ok: false as const, message });
+  if (!isObject(rawRecipe) || !Array.isArray(rawRecipe.edits)) {
+    return fail('This world file is damaged: its world recipe is missing or invalid.');
+  }
+  let base: WorldSettings | undefined;
+  try {
+    base =
+      generator.settingsVersion < WORLD_SETTINGS_VERSION
+        ? migrateWorldSettings(rawRecipe.base, generator.settingsVersion)
+        : isWorldSettings(rawRecipe.base)
+          ? rawRecipe.base
+          : undefined;
+  } catch {
+    base = undefined;
+  }
+  if (!base) return fail('This world file is damaged: its world settings are invalid.');
+  // Before v8 a recipe recorded in-place edits after its generate: the world is the settings they led to.
+  const recorded = { base, edits: rawRecipe.edits };
+  const legacy = generator.recipeVersion < WORLD_RECIPE_VERSION;
+  if (legacy ? !isV7WorldRecipe(recorded) : rawRecipe.edits.length !== 0) {
+    return fail('This world file is damaged: its edit history is invalid or uses an edit this version does not know.');
+  }
+  if (legacy && isV7WorldRecipe(recorded)) base = settingsAfterV7Edits(recorded);
+  return { ok: true, base, versionNotice: legacy && rawRecipe.edits.length > 0 };
+}
+
+/** Never throws: any unreadable or invalid file becomes `{ ok: false }` with a plain message. */
+export function parseSave(text: string, runningFingerprint: string): ParseResult {
+  const header = parseSaveHeader(text);
+  if (!header.ok) return header;
+
+  const recipe = parseSaveRecipe(header.raw.recipe, header.generator);
+  if (!recipe.ok) return recipe;
+
+  const save: WorldSave = {
+    format: SAVE_FORMAT,
+    formatVersion: SAVE_FORMAT_VERSION,
+    name: header.name,
+    savedAt: header.savedAt,
+    generator: header.generator,
+    recipe: { base: recipe.base, edits: [] },
+  };
+  const view = parseView(header.raw.view);
   if (view) save.view = view;
   return {
     ok: true,
     save,
     differentGenerator:
-      gen.fingerprint !== runningFingerprint || gen.recipeVersion < WORLD_RECIPE_VERSION,
-    versionNotice: legacy && rec.edits.length > 0,
+      header.generator.fingerprint !== runningFingerprint ||
+      header.generator.recipeVersion < WORLD_RECIPE_VERSION,
+    versionNotice: recipe.versionNotice,
   };
 }
 

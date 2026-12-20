@@ -108,7 +108,7 @@ impl<'a> Plan<'a> {
 
     /// Lays the best candidate still unlaid that `want` accepts, routed and within the rules
     /// (a crowding line only as a link). Returns whether one was laid.
-    pub fn lay_best_where(&mut self, want: &dyn Fn(&Plan<'a>, &Candidate<'a>) -> bool, kind: RailLineKind, seat: Option<u32>) -> bool {
+    pub fn lay_best_where(&mut self, want: impl Fn(&Plan<'a>, &Candidate<'a>) -> bool, kind: RailLineKind, seat: Option<u32>) -> bool {
         let mut list: Vec<(usize, f64)> = Vec::new();
         for (i, c) in self.trunks.candidates.iter().enumerate() {
             if !c.dead && (kind == RailLineKind::Link || !self.args.crowding_lines.contains(&pair_key_of(c.a.id, c.b.id))) && want(self, c) {

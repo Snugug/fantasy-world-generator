@@ -33,76 +33,90 @@ function zoomToInspected(self: MapViewportView): boolean {
   return false;
 }
 
-/** `MapViewportView.onViewportKeyDown`. */
-export function mapViewportViewOnViewportKeyDown(self: MapViewportView, e: KeyboardEvent) {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  const target = e.target as HTMLElement | null;
-  if (!target) return;
-  if (
+function isIgnoredViewportKeyTarget(target: HTMLElement): boolean {
+  return (
     target.tagName === 'INPUT' ||
     target.tagName === 'TEXTAREA' ||
     target.tagName === 'SELECT' ||
     target.isContentEditable ||
-    target.closest('[data-testid="map-location-finder"]')
+    Boolean(target.closest('[data-testid="map-location-finder"]'))
+  );
+}
+
+function enterCanvasKeyboardLayer(self: MapViewportView): void {
+  if (self.props.store.inspectorShown && zoomToInspected(self)) return;
+  if (
+    self.props.store.activeStreetSettlementId !== null &&
+    self.props.store.zoom >= STREET_A11Y_MIN_ZOOM
   ) {
+    const streetLayer: MapNavLayer = {
+      kind: 'streets',
+      settlementId: self.props.store.activeStreetSettlementId,
+    };
+    const streetItems = getLayerFeatures(self.a11yGroups, streetLayer);
+    if (streetItems[0]) {
+      self.activeLayer = streetLayer;
+      self.focusFeatureButtonById(streetItems[0].id);
+      return;
+    }
+  }
+  const firstRealm = getLayerFeatures(self.a11yGroups, { kind: 'realms' })[0];
+  if (firstRealm) {
+    self.activeLayer = { kind: 'realms' };
+    self.focusFeatureButtonById(firstRealm.id);
+  }
+}
+
+const ARROW_PAN_DIRECTIONS: Record<
+  string,
+  { dxSign: number; dySign: number; dir: 'north' | 'south' | 'west' | 'east' }
+> = {
+  ArrowUp: { dxSign: 0, dySign: 1, dir: 'north' },
+  ArrowDown: { dxSign: 0, dySign: -1, dir: 'south' },
+  ArrowLeft: { dxSign: 1, dySign: 0, dir: 'west' },
+  ArrowRight: { dxSign: -1, dySign: 0, dir: 'east' },
+};
+
+function handleViewportEscape(self: MapViewportView, target: HTMLElement, e: KeyboardEvent): void {
+  if (self.props.store.inspectorShown) {
+    e.preventDefault();
+    self.props.store.closeInspector();
     return;
   }
-  const insideMap = target === self.canvasEl || Boolean(self.navEl?.contains(target));
-  if (!insideMap) return;
+  if (target === self.canvasEl) {
+    const res = self.props.store.stepBackFromMapView();
+    if (res) {
+      e.preventDefault();
+      self.lastMatchedSelectionKey = '';
+      self.focusRestoredTarget(res.focusFeatureId);
+    }
+  }
+}
 
-  const step = e.shiftKey ? 320 : 120;
+/** `MapViewportView.onViewportKeyDown`. */
+export function mapViewportViewOnViewportKeyDown(self: MapViewportView, e: KeyboardEvent) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const target = e.target as HTMLElement | null;
+  if (!target || isIgnoredViewportKeyTarget(target)) return;
+  if (target !== self.canvasEl && !self.navEl?.contains(target)) return;
+
+  const pan = ARROW_PAN_DIRECTIONS[e.key];
+  if (pan) {
+    if (target !== self.canvasEl) return;
+    const step = e.shiftKey ? 320 : 120;
+    e.preventDefault();
+    self.lastMatchedSelectionKey = '';
+    self.props.store.panByKeyboard(pan.dxSign * step, pan.dySign * step, pan.dir);
+    return;
+  }
+
   switch (e.key) {
     case 'Enter':
     case ' ':
       if (target === self.canvasEl) {
         e.preventDefault();
-        if (self.props.store.inspectorShown && zoomToInspected(self)) break;
-        if (
-          self.props.store.activeStreetSettlementId !== null &&
-          self.props.store.zoom >= STREET_A11Y_MIN_ZOOM
-        ) {
-          const streetLayer: MapNavLayer = {
-            kind: 'streets',
-            settlementId: self.props.store.activeStreetSettlementId,
-          };
-          const streetItems = getLayerFeatures(self.a11yGroups, streetLayer);
-          if (streetItems[0]) {
-            self.activeLayer = streetLayer;
-            self.focusFeatureButtonById(streetItems[0].id);
-            break;
-          }
-        }
-        const realms = getLayerFeatures(self.a11yGroups, { kind: 'realms' });
-        const firstRealm = realms[0];
-        if (firstRealm) {
-          self.activeLayer = { kind: 'realms' };
-          self.focusFeatureButtonById(firstRealm.id);
-        }
+        enterCanvasKeyboardLayer(self);
       }
-      break;
-    case 'ArrowUp':
-      if (target !== self.canvasEl) return;
-      e.preventDefault();
-      self.lastMatchedSelectionKey = '';
-      self.props.store.panByKeyboard(0, step, 'north');
-      break;
-    case 'ArrowDown':
-      if (target !== self.canvasEl) return;
-      e.preventDefault();
-      self.lastMatchedSelectionKey = '';
-      self.props.store.panByKeyboard(0, -step, 'south');
-      break;
-    case 'ArrowLeft':
-      if (target !== self.canvasEl) return;
-      e.preventDefault();
-      self.lastMatchedSelectionKey = '';
-      self.props.store.panByKeyboard(step, 0, 'west');
-      break;
-    case 'ArrowRight':
-      if (target !== self.canvasEl) return;
-      e.preventDefault();
-      self.lastMatchedSelectionKey = '';
-      self.props.store.panByKeyboard(-step, 0, 'east');
       break;
     case '+':
     case '=':
@@ -116,7 +130,7 @@ export function mapViewportViewOnViewportKeyDown(self: MapViewportView, e: Keybo
       self.lastMatchedSelectionKey = '';
       self.props.store.zoomByKeyboard(-0.8);
       break;
-    case '0': {
+    case '0':
       e.preventDefault();
       self.lastMatchedSelectionKey = '';
       self.props.store.resetViewByKeyboard();
@@ -126,28 +140,54 @@ export function mapViewportViewOnViewportKeyDown(self: MapViewportView, e: Keybo
         self.canvasEl?.focus({ preventScroll: true });
       }
       break;
-    }
-    case 'Escape': {
-      if (self.props.store.inspectorShown) {
-        e.preventDefault();
-        self.props.store.closeInspector();
-        break;
-      }
-      if (target === self.canvasEl) {
-        const res = self.props.store.stepBackFromMapView();
-        if (res) {
-          e.preventDefault();
-          self.lastMatchedSelectionKey = '';
-          self.focusRestoredTarget(res.focusFeatureId);
-        }
-      }
+    case 'Escape':
+      handleViewportEscape(self, target, e);
       break;
-    }
     case '/':
       e.preventDefault();
       self.openFinder();
       break;
   }
+}
+
+function findClosestLonLatItem<T extends { lon: number; lat: number }>(
+  items: readonly T[],
+  cam: { lonLatToScreen(lon: number, lat: number): [number, number] },
+  anchorX: number,
+  anchorY: number,
+  maxDistPx: number,
+): T | null {
+  let best: T | null = null;
+  let bestDist = maxDistPx;
+  for (const item of items) {
+    const [fx, fy] = cam.lonLatToScreen(item.lon, item.lat);
+    const d = Math.hypot(fx - anchorX, fy - anchorY);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = item;
+    }
+  }
+  return best;
+}
+
+function collectA11yCandidates(self: MapViewportView, kind: string): MapA11yFeature[] {
+  const candidates: MapA11yFeature[] = [];
+  for (const group of self.a11yGroups) {
+    if (kind === 'realm') {
+      if (group.realm) candidates.push(group.realm);
+      continue;
+    }
+    if (kind === 'rural-site') {
+      candidates.push(...(group.ruralSites ?? []));
+      continue;
+    }
+    for (const cityNode of group.cities) {
+      if (kind === 'city') candidates.push(cityNode.feature);
+      else if (kind === 'ward') candidates.push(...cityNode.wards);
+      else if (kind === 'landmark') candidates.push(...cityNode.landmarks);
+    }
+  }
+  return candidates;
 }
 
 /**
@@ -168,78 +208,46 @@ export function mapViewportViewFindClickableSymbolAt(
 
   const cam = r.camera;
   if (hit.kind === 'natural-landmark') {
-    const list = self.props.store.summary?.naturalLandmarks ?? [];
-    let bestNl: NaturalLandmarkSummary | null = null;
-    let bestDist = 10;
-    for (const nl of list) {
-      const [fx, fy] = cam.lonLatToScreen(nl.lon, nl.lat);
-      const d = Math.hypot(fx - hit.anchorScreenX, fy - hit.anchorScreenY);
-      if (d <= bestDist) {
-        bestDist = d;
-        bestNl = nl;
-      }
-    }
+    const bestNl = findClosestLonLatItem(
+      self.props.store.summary?.naturalLandmarks ?? [],
+      cam,
+      hit.anchorScreenX,
+      hit.anchorScreenY,
+      10,
+    );
     return bestNl ? { kind: 'natural-landmark', landmark: bestNl } : null;
   }
-
   if (hit.kind === 'volcano') {
-    const list = self.props.store.summary?.volcanoes ?? [];
-    let bestV: Volcano | null = null;
-    let bestDist = 10;
-    for (const v of list) {
-      const [fx, fy] = cam.lonLatToScreen(v.lon, v.lat);
-      const d = Math.hypot(fx - hit.anchorScreenX, fy - hit.anchorScreenY);
-      if (d <= bestDist) {
-        bestDist = d;
-        bestV = v;
-      }
-    }
+    const bestV = findClosestLonLatItem(
+      self.props.store.summary?.volcanoes ?? [],
+      cam,
+      hit.anchorScreenX,
+      hit.anchorScreenY,
+      10,
+    );
     return bestV ? { kind: 'volcano', volcano: bestV } : null;
   }
 
-  const maxSnapPx = 8;
-  let best: MapA11yFeature | null = null;
-  let bestDist = maxSnapPx;
-
-  const check = (f: MapA11yFeature) => {
-    const [fx, fy] = cam.lonLatToScreen(f.lon, f.lat);
-    const d = Math.hypot(fx - hit.anchorScreenX, fy - hit.anchorScreenY);
-    if (d <= bestDist) {
-      bestDist = d;
-      best = f;
-    }
-  };
-
-  for (const group of self.a11yGroups) {
-    if (hit.kind === 'realm') {
-      if (group.realm) check(group.realm);
-      continue;
-    }
-    if (hit.kind === 'rural-site') {
-      for (const rs of group.ruralSites ?? []) check(rs);
-      continue;
-    }
-    for (const cityNode of group.cities) {
-      if (hit.kind === 'city') {
-        check(cityNode.feature);
-      } else if (hit.kind === 'ward') {
-        for (const w of cityNode.wards) check(w);
-      } else if (hit.kind === 'landmark') {
-        for (const lm of cityNode.landmarks) check(lm);
-      }
-    }
-  }
-
+  let best = findClosestLonLatItem(
+    collectA11yCandidates(self, hit.kind),
+    cam,
+    hit.anchorScreenX,
+    hit.anchorScreenY,
+    8,
+  );
   // Street-level rural-site micro-labels (z >= 14, emitted as ward-tier micro labels ~0.55*R south of site center)
   if (!best && hit.kind === 'ward') {
     const cosLat = Math.max(0.1, Math.cos((hit.lat * Math.PI) / 180));
     const pxPerMeter = (512 * 2 ** cam.zoom) / (2 * Math.PI * 6_371_008.8 * cosLat);
-    bestDist = Math.max(64, Math.min(320, pxPerMeter * 340));
-    for (const group of self.a11yGroups) {
-      for (const rs of group.ruralSites ?? []) check(rs);
-    }
+    const ruralSnapPx = Math.max(64, Math.min(320, pxPerMeter * 340));
+    best = findClosestLonLatItem(
+      collectA11yCandidates(self, 'rural-site'),
+      cam,
+      hit.anchorScreenX,
+      hit.anchorScreenY,
+      ruralSnapPx,
+    );
   }
-
   return best ? { kind: 'a11y', feature: best } : null;
 }
 

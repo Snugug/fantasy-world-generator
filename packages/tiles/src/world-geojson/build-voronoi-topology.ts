@@ -1,6 +1,11 @@
 // `buildVoronoiTopology`, `vertexPairHash`, `chaikinOpenKeepEndpoints`, `chaikinClosedLoop`, `BoundaryEdge`, `SmoothedChain` and what goes with them.
 import { chaikinClosedLoop, chaikinOpenKeepEndpoints, vertexPairHash } from './chaikin-helpers.js';
-import { clamp, isPointOnBounds, type Point2D, type VoronoiTopology } from './group-rings-into-polygons.js';
+import { clamp, type Point2D, type VoronoiTopology } from './group-rings-into-polygons.js';
+import {
+  collectCcwCellVertices,
+  displaceShorelineVertices,
+  VoronoiEdgeTable,
+} from './voronoi-edge-table.js';
 import type { WorldState } from '@fantasy-maps/core';
 
 const voronoiTopologyCache = new WeakMap<WorldState, VoronoiTopology>();
@@ -9,41 +14,8 @@ export function buildVoronoiTopology(state: WorldState): VoronoiTopology {
   const cached = voronoiTopologyCache.get(state);
   if (cached) return cached;
   const { meta, mesh, cells } = state;
-  const { bounds } = meta;
-  const epsLon = Math.max(1e-5, (bounds.maxLon - bounds.minLon) * 1e-4);
-  const epsLat = Math.max(1e-5, (bounds.maxLat - bounds.minLat) * 1e-4);
-
   const vCount = mesh.vertexCount;
-  const vStride = vCount + 1;
-  // Flat 4-slot open table per vertex (Voronoi vertices have degree <= 3) avoids 192k Map + 96k Set + 96k tuple allocs.
-  const slotOther = new Int32Array(vCount * 4);
-  slotOther.fill(-1);
-  const slotEdge = new Int32Array(vCount * 4);
-  let overflow: Map<number, number> | null = null;
-
-  let cap = Math.max(64, mesh.cellCount * 3 + 256);
-  let edgeCount = 0;
-  let edgeU = new Int32Array(cap);
-  let edgeV = new Int32Array(cap);
-  let edgeLeft = new Int32Array(cap);
-  let edgeRight = new Int32Array(cap);
-
-  const growEdges = (): void => {
-    const nextCap = cap * 2;
-    const nu = new Int32Array(nextCap);
-    const nv = new Int32Array(nextCap);
-    const nl = new Int32Array(nextCap);
-    const nr = new Int32Array(nextCap);
-    nu.set(edgeU);
-    nv.set(edgeV);
-    nl.set(edgeLeft);
-    nr.set(edgeRight);
-    edgeU = nu;
-    edgeV = nv;
-    edgeLeft = nl;
-    edgeRight = nr;
-    cap = nextCap;
-  };
+  const table = new VoronoiEdgeTable(vCount, mesh.cellCount);
 
   const touchesDryLand = new Uint8Array(vCount);
   const sumWaterLon = new Float64Array(vCount);
@@ -52,32 +24,7 @@ export function buildVoronoiTopology(state: WorldState): VoronoiTopology {
   const vids: number[] = [];
 
   for (let c = 0; c < mesh.cellCount; c++) {
-    const s = mesh.cellVertexOffsets[c]!;
-    const e = mesh.cellVertexOffsets[c + 1]!;
-    if (e - s < 3) continue;
-
-    vids.length = 0;
-    for (let i = s; i < e; i++) {
-      const vid = mesh.cellVertexIds[i]!;
-      if (vids.length === 0 || vids[vids.length - 1] !== vid) {
-        vids.push(vid);
-      }
-    }
-    while (vids.length >= 2 && vids[0] === vids[vids.length - 1]) {
-      vids.pop();
-    }
-    if (vids.length < 3) continue;
-
-    let area2 = 0;
-    for (let i = 0, len = vids.length, j = len - 1; i < len; j = i++) {
-      const vj = vids[j]!;
-      const vi = vids[i]!;
-      area2 +=
-        mesh.vertexLon[vj]! * mesh.vertexLat[vi]! - mesh.vertexLon[vi]! * mesh.vertexLat[vj]!;
-    }
-    if (area2 < 0) {
-      vids.reverse();
-    }
+    if (!collectCcwCellVertices(mesh, c, vids)) continue;
 
     const wid = cells.waterbodyId[c]!;
     const isLake = wid >= 1;
@@ -91,48 +38,7 @@ export function buildVoronoiTopology(state: WorldState): VoronoiTopology {
       const u = vids[k]!;
       const v = vids[(k + 1) % kLen]!;
       if (u === v) continue;
-
-      const isForward = u < v;
-      const uMin = isForward ? u : v;
-      const uMax = isForward ? v : u;
-      const base = uMin << 2;
-      let ei = -1;
-      for (let slot = 0; slot < 4; slot++) {
-        const other = slotOther[base + slot]!;
-        if (other === uMax) {
-          ei = slotEdge[base + slot]!;
-          break;
-        }
-        if (other === -1) {
-          if (edgeCount === cap) growEdges();
-          ei = edgeCount++;
-          slotOther[base + slot] = uMax;
-          slotEdge[base + slot] = ei;
-          edgeU[ei] = uMin;
-          edgeV[ei] = uMax;
-          edgeLeft[ei] = -1;
-          edgeRight[ei] = -1;
-          break;
-        }
-      }
-      if (ei === -1) {
-        const uKey = uMin * vStride + uMax;
-        if (!overflow) overflow = new Map();
-        const hit = overflow.get(uKey);
-        if (hit !== undefined) {
-          ei = hit;
-        } else {
-          if (edgeCount === cap) growEdges();
-          ei = edgeCount++;
-          overflow.set(uKey, ei);
-          edgeU[ei] = uMin;
-          edgeV[ei] = uMax;
-          edgeLeft[ei] = -1;
-          edgeRight[ei] = -1;
-        }
-      }
-      if (isForward) edgeLeft[ei] = c;
-      else edgeRight[ei] = c;
+      table.recordHalfEdge(u, v, c);
 
       if (isDryLand || isLake) {
         touchesDryLand[u] = 1;
@@ -144,37 +50,17 @@ export function buildVoronoiTopology(state: WorldState): VoronoiTopology {
     }
   }
 
-  const dispLon = Float64Array.from(mesh.vertexLon);
-  const dispLat = Float64Array.from(mesh.vertexLat);
-  const onMapBound = new Uint8Array(vCount);
-
-  for (let v = 0; v < vCount; v++) {
-    const vx = dispLon[v]!;
-    const vy = dispLat[v]!;
-    if (isPointOnBounds(vx, vy, bounds, epsLon, epsLat)) {
-      onMapBound[v] = 1;
-      continue;
-    }
-
-    // Push ocean-shoreline vertices slightly outward into adjacent ocean cells (homothetic 36% < 50%
-    // so opposite shores can never cross!) to guarantee 100% biome/polity coverage on rounded fractal headlands.
-    // Land-to-lake vertices stay unshifted because lake cells inherit continuous shore fill underneath `lakes`.
-    const wc = waterCnt[v]!;
-    if (touchesDryLand[v] === 1 && wc > 0) {
-      const wx = sumWaterLon[v]! / wc;
-      const wy = sumWaterLat[v]! / wc;
-      dispLon[v] = clamp(vx + (wx - vx) * 0.36, bounds.minLon, bounds.maxLon);
-      dispLat[v] = clamp(vy + (wy - vy) * 0.36, bounds.minLat, bounds.maxLat);
-    }
-  }
-
+  const { dispLon, dispLat, onMapBound } = displaceShorelineVertices(
+    mesh, meta.bounds, touchesDryLand, sumWaterLon, sumWaterLat, waterCnt,
+  );
+  const edgeCount = table.edgeCount;
   const topo: VoronoiTopology = {
-    vStride,
+    vStride: table.vStride,
     edgeCount,
-    edgeU: edgeU.subarray(0, edgeCount),
-    edgeV: edgeV.subarray(0, edgeCount),
-    edgeLeft: edgeLeft.subarray(0, edgeCount),
-    edgeRight: edgeRight.subarray(0, edgeCount),
+    edgeU: table.edgeU.subarray(0, edgeCount),
+    edgeV: table.edgeV.subarray(0, edgeCount),
+    edgeLeft: table.edgeLeft.subarray(0, edgeCount),
+    edgeRight: table.edgeRight.subarray(0, edgeCount),
     dispLon,
     dispLat,
     onMapBound,

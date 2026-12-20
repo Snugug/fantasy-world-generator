@@ -72,6 +72,63 @@ export function renderSyntheticFallbackGlyph(ch: string) {
   };
 }
 
+function polygonSignedDistance(pts: ReadonlyArray<[number, number]>, px: number, py: number): number {
+  let minD = Infinity;
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [ax, ay] = pts[j]!;
+    const [bx, by] = pts[i]!;
+    const ex = bx - ax;
+    const ey = by - ay;
+    const t = Math.max(0, Math.min(1, ((px - ax) * ex + (py - ay) * ey) / (ex * ex + ey * ey)));
+    minD = Math.min(minD, Math.hypot(px - ax - t * ex, py - ay - t * ey));
+    if (ay > py !== by > py && px < ((bx - ax) * (py - ay)) / (by - ay) + ax) inside = !inside;
+  }
+  return inside ? minD : -minD;
+}
+
+function buildFivePointStar(): Array<[number, number]> {
+  const starPts: Array<[number, number]> = [];
+  for (let i = 0; i < 10; i++) {
+    const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+    const rad = i % 2 === 0 ? 11 : 4.5;
+    starPts.push([rad * Math.cos(ang), rad * Math.sin(ang)]);
+  }
+  return starPts;
+}
+
+function sampleRankMarkerAlpha(
+  rank: 1 | 2 | 3 | 4,
+  dx: number,
+  dy: number,
+  r: number,
+  starPts: ReadonlyArray<[number, number]>,
+): number {
+  if (rank === 4) {
+    // Solid ink star with an ivory halo ~2 px outside its edge
+    const sd = polygonSignedDistance(starPts, dx, dy);
+    if (sd >= 0) return Math.min(255, Math.round(192 + sd * 40));
+    if (sd >= -2) return 172;
+    return Math.max(0, Math.round(172 - (-sd - 2) * 40));
+  }
+  if (rank === 3) {
+    // Regional seat: round ink centre dot + ivory gap + crisp outer ring
+    if (r <= 3.2) return Math.min(255, Math.round(192 + (3.2 - r) * 40));
+    if (r <= 5.7) return 172;
+    if (r <= 8.5) return Math.min(255, Math.round(191 + (1.4 - Math.abs(r - 7.1)) * 38));
+    return Math.max(0, Math.round(191 - (r - 8.5) * 34));
+  }
+  if (rank === 2) {
+    // Local seat: solid ink disc with halo falloff
+    if (r <= 7.6) return Math.min(255, Math.round(192 + (7.6 - r) * 40));
+    return Math.max(0, Math.round(191 - (r - 7.6) * 32));
+  }
+  // Town: opaque ivory interior + crisp dark ink ring + subtle outer halo
+  if (r <= 5.0) return 172;
+  if (r <= 8.2) return Math.min(255, Math.round(191 + (1.6 - Math.abs(r - 6.6)) * 38));
+  return Math.max(0, Math.round(191 - (r - 8.2) * 32));
+}
+
 export function renderRankMarkerGlyph(rank: 1 | 2 | 3 | 4) {
   // Analytical 28x28 SDF cartographic settlement markers, one per rank:
   // Cutoff 0.75 (~191): values > 191 render in u_textColor (dark ink),
@@ -79,80 +136,13 @@ export function renderRankMarkerGlyph(rank: 1 | 2 | 3 | 4) {
   const size = 28;
   const center = (size - 1) * 0.5;
   const data = new Uint8ClampedArray(size * size);
-
-  // Five-point star, one point up: outer r 11, inner r 4.5.
-  const starPts: Array<[number, number]> = [];
-  for (let i = 0; i < 10; i++) {
-    const ang = -Math.PI / 2 + (i * Math.PI) / 5;
-    const rad = i % 2 === 0 ? 11 : 4.5;
-    starPts.push([rad * Math.cos(ang), rad * Math.sin(ang)]);
-  }
-  // Signed distance to the star polygon: positive inside, negative outside.
-  const starSigned = (px: number, py: number) => {
-    let minD = Infinity;
-    let inside = false;
-    for (let i = 0, j = starPts.length - 1; i < starPts.length; j = i++) {
-      const [ax, ay] = starPts[j]!;
-      const [bx, by] = starPts[i]!;
-      const ex = bx - ax;
-      const ey = by - ay;
-      const t = Math.max(0, Math.min(1, ((px - ax) * ex + (py - ay) * ey) / (ex * ex + ey * ey)));
-      minD = Math.min(minD, Math.hypot(px - ax - t * ex, py - ay - t * ey));
-      if (ay > py !== by > py && px < ((bx - ax) * (py - ay)) / (by - ay) + ax) inside = !inside;
-    }
-    return inside ? minD : -minD;
-  };
+  const starPts = rank === 4 ? buildFivePointStar() : [];
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const dx = x - center;
       const dy = y - center;
-      const r = Math.hypot(dx, dy);
-      let val = 0;
-
-      if (rank === 4) {
-        // Solid ink star with an ivory halo ~2 px outside its edge
-        const sd = starSigned(dx, dy);
-        if (sd >= 0) {
-          val = Math.min(255, Math.round(192 + sd * 40));
-        } else if (sd >= -2) {
-          val = 172;
-        } else {
-          val = Math.max(0, Math.round(172 - (-sd - 2) * 40));
-        }
-      } else if (rank === 3) {
-        // Regional seat: round ink centre dot + ivory gap + crisp outer ring
-        if (r <= 3.2) {
-          const sd = 3.2 - r;
-          val = Math.min(255, Math.round(192 + sd * 40));
-        } else if (r <= 5.7) {
-          val = 172;
-        } else if (r <= 8.5) {
-          const sd = 1.4 - Math.abs(r - 7.1);
-          val = Math.min(255, Math.round(191 + sd * 38));
-        } else {
-          val = Math.max(0, Math.round(191 - (r - 8.5) * 34));
-        }
-      } else if (rank === 2) {
-        // Local seat: solid ink disc with halo falloff
-        if (r <= 7.6) {
-          val = Math.min(255, Math.round(192 + (7.6 - r) * 40));
-        } else {
-          val = Math.max(0, Math.round(191 - (r - 7.6) * 32));
-        }
-      } else {
-        // Town: opaque ivory interior + crisp dark ink ring + subtle outer halo
-        if (r <= 5.0) {
-          val = 172;
-        } else if (r <= 8.2) {
-          const sd = 1.6 - Math.abs(r - 6.6);
-          val = Math.min(255, Math.round(191 + sd * 38));
-        } else {
-          val = Math.max(0, Math.round(191 - (r - 8.2) * 32));
-        }
-      }
-
-      data[y * size + x] = val;
+      data[y * size + x] = sampleRankMarkerAlpha(rank, dx, dy, Math.hypot(dx, dy), starPts);
     }
   }
 
@@ -168,63 +158,38 @@ export function renderRankMarkerGlyph(rank: 1 | 2 | 3 | 4) {
   };
 }
 
+const VOLCANO_SILHOUETTE: ReadonlyArray<[number, number]> = [
+  [-10.2, 8.2],
+  [10.2, 8.2],
+  [3.6, -7.8],
+  [0.0, -5.0],
+  [-3.6, -7.8],
+];
+
+function sampleVolcanoMarkerAlpha(active: boolean, sd: number): number {
+  if (active) {
+    if (sd >= 0) return Math.min(255, Math.round(194 + sd * 38));
+    if (sd >= -2.1) return 172;
+    return Math.max(0, Math.round(172 - (-sd - 2.1) * 38));
+  }
+  // Dormant: hollow outlined volcanic cone (ivory interior, crisp dark rim, subtle outer halo)
+  const rim = 1.65 - Math.abs(sd - 1.15);
+  if (sd > 2.8) return 172;
+  if (rim >= 0) return Math.min(255, Math.round(192 + rim * 38));
+  if (sd >= -1.8) return 172;
+  return Math.max(0, Math.round(172 - (-sd - 1.8) * 36));
+}
+
 export function renderVolcanoMarkerGlyph(active: boolean) {
   // Analytical 28x28 SDF cartographic volcano peak (truncated triangle with summit crater notch)
   const size = 28;
   const center = (size - 1) * 0.5;
   const data = new Uint8ClampedArray(size * size);
 
-  // Volcano silhouette polygon (trapezoidal volcanic cone with shallow summit crater dip)
-  const pts: Array<[number, number]> = [
-    [-10.2, 8.2],
-    [10.2, 8.2],
-    [3.6, -7.8],
-    [0.0, -5.0],
-    [-3.6, -7.8],
-  ];
-  const polySigned = (px: number, py: number) => {
-    let minD = Infinity;
-    let inside = false;
-    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-      const [ax, ay] = pts[j]!;
-      const [bx, by] = pts[i]!;
-      const ex = bx - ax;
-      const ey = by - ay;
-      const t = Math.max(0, Math.min(1, ((px - ax) * ex + (py - ay) * ey) / (ex * ex + ey * ey)));
-      minD = Math.min(minD, Math.hypot(px - ax - t * ex, py - ay - t * ey));
-      if (ay > py !== by > py && px < ((bx - ax) * (py - ay)) / (by - ay) + ax) inside = !inside;
-    }
-    return inside ? minD : -minD;
-  };
-
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const dx = x - center;
-      const dy = y - center;
-      const sd = polySigned(dx, dy);
-      let val = 0;
-      if (active) {
-        if (sd >= 0) {
-          val = Math.min(255, Math.round(194 + sd * 38));
-        } else if (sd >= -2.1) {
-          val = 172;
-        } else {
-          val = Math.max(0, Math.round(172 - (-sd - 2.1) * 38));
-        }
-      } else {
-        // Dormant: hollow outlined volcanic cone (ivory interior, crisp dark rim, subtle outer halo)
-        const rim = 1.65 - Math.abs(sd - 1.15);
-        if (sd > 2.8) {
-          val = 172;
-        } else if (rim >= 0) {
-          val = Math.min(255, Math.round(192 + rim * 38));
-        } else if (sd >= -1.8) {
-          val = 172;
-        } else {
-          val = Math.max(0, Math.round(172 - (-sd - 1.8) * 36));
-        }
-      }
-      data[y * size + x] = val;
+      const sd = polygonSignedDistance(VOLCANO_SILHOUETTE, x - center, y - center);
+      data[y * size + x] = sampleVolcanoMarkerAlpha(active, sd);
     }
   }
 

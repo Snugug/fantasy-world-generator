@@ -1,12 +1,17 @@
-//! Port of packages/generator/src/land-network/build-trail-web.ts.
+//! Build trail web (`LandNetwork`, `build_trail_web`) for land network.
 
-use super::edge_surfaces::{trail_cost_per_meter, EdgeSurfaces, LandLink, RoadSurface, TrailCostContext, DELAUNAY_DETOUR_RATIO, TRAIL_REUSE_FACTOR};
-use crate::core::{RouteMedium, Settlement, WorldState};
+use super::edge_surfaces::{
+    trail_cost_per_meter, EdgeSurfaces, LandLink, RoadSurface, TrailCostContext, DELAUNAY_DETOUR_RATIO,
+    TRAIL_REUSE_FACTOR,
+};
+pub use super::trail_connectivity::CellUnion;
+use super::trail_connectivity::UrquhartDistances;
 use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
-use crate::gen::min_heap::MinHeap;
+use crate::core::{RouteMedium, Settlement, WorldState};
 use crate::gen::road_graph::{
-    compute_delaunay_and_urquhart_edges, compute_dry_land_components, create_route_search_scratch, find_mesh_path, get_route_spatial_cache,
-    road_edge_key, FindMeshPathOpts, MeshPathResult, PlanarRoadGraphState, RoadEdgeKey, RouteSearchScratch, SettlementEdge,
+    compute_delaunay_and_urquhart_edges, compute_dry_land_components, create_route_search_scratch, find_mesh_path,
+    get_route_spatial_cache, road_edge_key, FindMeshPathOpts, MeshPathResult, PlanarRoadGraphState, RoadEdgeKey,
+    RouteSearchScratch, SettlementEdge,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,97 +25,6 @@ pub struct LandNetwork {
     pub pinned_edges: BTreeSet<RoadEdgeKey>,
     /// Ids of links that could not avoid ice and summit cells and were pathed at finite cost (phase 2).
     pub ice_phase2_link_ids: Vec<usize>,
-}
-
-/// Union-find over mesh cells, tracking which cells the road network has joined.
-#[derive(Clone, Debug)]
-pub struct CellUnion {
-    parent: Vec<i32>,
-}
-
-impl CellUnion {
-    pub fn new(n: usize) -> Self {
-        CellUnion { parent: (0..n as i32).collect() }
-    }
-
-    pub fn find(&mut self, c: usize) -> usize {
-        let mut c = c;
-        let mut r = c;
-        while self.parent[r] as usize != r {
-            r = self.parent[r] as usize;
-        }
-        while self.parent[c] as usize != r {
-            let next = self.parent[c] as usize;
-            self.parent[c] = r as i32;
-            c = next;
-        }
-        r
-    }
-
-    pub fn union(&mut self, a: usize, b: usize) {
-        let ra = self.find(a);
-        let rb = self.find(b);
-        if ra == rb {
-            return;
-        }
-        if ra < rb {
-            self.parent[rb] = ra as i32;
-        } else {
-            self.parent[ra] = rb as i32;
-        }
-    }
-}
-
-/// Shortest Urquhart-graph distance (haversine-weighted) between every pair that needs it.
-struct UrquhartDistances {
-    index: FxHashMap<u32, usize>,
-    adj: Vec<Vec<(usize, f64)>>,
-    rows: FxHashMap<usize, Vec<f64>>,
-}
-
-impl UrquhartDistances {
-    fn new(nodes: &[&Settlement], urquhart: &[SettlementEdge]) -> Self {
-        let mut index = FxHashMap::default();
-        for (i, s) in nodes.iter().enumerate() {
-            index.insert(s.id, i);
-        }
-        let mut adj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); nodes.len()];
-        for e in urquhart {
-            let a = index[&e.a.id];
-            let b = index[&e.b.id];
-            adj[a].push((b, e.dist));
-            adj[b].push((a, e.dist));
-        }
-        UrquhartDistances { index, adj, rows: FxHashMap::default() }
-    }
-
-    fn dist(&mut self, from_id: u32, to_id: u32) -> f64 {
-        let from = self.index[&from_id];
-        let n = self.adj.len();
-        let adj = &self.adj;
-        let row = self.rows.entry(from).or_insert_with(|| {
-            let mut row = vec![f64::INFINITY; n];
-            row[from] = 0.0;
-            let mut heap = MinHeap::new();
-            heap.push(from as u32, 0.0);
-            while heap.size() > 0 {
-                let (id, key) = heap.pop().unwrap();
-                let id = id as usize;
-                if key > row[id] {
-                    continue;
-                }
-                for &(to, dist) in &adj[id] {
-                    let d = key + dist;
-                    if d < row[to] {
-                        row[to] = d;
-                        heap.push(to as u32, d);
-                    }
-                }
-            }
-            row
-        });
-        row[self.index[&to_id]]
-    }
 }
 
 struct TrailWeb<'s> {
@@ -170,15 +84,11 @@ impl TrailWeb<'_> {
     }
 }
 
-/// Seeds pinned land routes at their surface, then builds the trail web per landmass (§6.4).
-pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork {
+fn build_mercator_node_coords(state: &WorldState) -> (Vec<f64>, Vec<f64>) {
     let mesh = &state.mesh;
-    let meta = &state.meta;
-    let settlements = &state.settlements;
     let n = mesh.cell_count as usize;
-
     let mut settlement_by_cell: FxHashMap<usize, &Settlement> = FxHashMap::default();
-    for s in settlements {
+    for s in &state.settlements {
         settlement_by_cell.entry(s.cell_id as usize).or_insert(s);
     }
     let mut node_nx = vec![0.0; n];
@@ -191,21 +101,15 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
         node_nx[c] = nx;
         node_ny[c] = ny;
     }
+    (node_nx, node_ny)
+}
 
-    let mut web = TrailWeb {
-        state,
-        river_threshold,
-        road_graph: PlanarRoadGraphState::new(state, node_nx, node_ny),
-        links: Vec::new(),
-        surface_of_edge: EdgeSurfaces::new(mesh),
-        ice_phase2_link_ids: Vec::new(),
-        joined: CellUnion::new(n),
-        scratch: create_route_search_scratch(n),
-    };
+fn seed_pinned_land_routes(state: &WorldState, web: &mut TrailWeb<'_>) -> BTreeSet<RoadEdgeKey> {
+    let mesh = &state.mesh;
     let mut pinned_edges: BTreeSet<RoadEdgeKey> = BTreeSet::new();
-
     let is_mesh_step = |u: usize, v: usize| -> bool {
-        (mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize).any(|i| mesh.cell_neighbor_ids[i] as usize == v)
+        (mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize)
+            .any(|i| mesh.cell_neighbor_ids[i] as usize == v)
     };
     for r in &state.routes {
         if !r.pinned || r.medium != RouteMedium::Land {
@@ -226,12 +130,15 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
             web.joined.union(u, v);
         }
     }
+    pinned_edges
+}
 
+fn group_nodes_by_landmass(state: &WorldState) -> BTreeMap<i32, Vec<&Settlement>> {
     // One node per occupied dry cell (lowest settlement id), grouped by landmass.
     let land_comp = compute_dry_land_components(state);
     let mut nodes_by_comp: BTreeMap<i32, Vec<&Settlement>> = BTreeMap::new();
     let mut node_cells: FxHashSet<usize> = FxHashSet::default();
-    let mut sorted: Vec<&Settlement> = settlements.iter().collect();
+    let mut sorted: Vec<&Settlement> = state.settlements.iter().collect();
     sorted.sort_by_key(|a| a.id);
     for s in sorted {
         let comp = land_comp[s.cell_id as usize];
@@ -241,76 +148,92 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
         node_cells.insert(s.cell_id as usize);
         nodes_by_comp.entry(comp).or_default().push(s);
     }
+    nodes_by_comp
+}
 
-    for nodes in nodes_by_comp.values() {
-        if nodes.len() < 2 {
-            continue;
+fn dominant_web_root(joined: &mut CellUnion, nodes: &[&Settlement]) -> Option<usize> {
+    let mut counts: FxHashMap<usize, usize> = FxHashMap::default();
+    for s in nodes {
+        let r = joined.find(s.cell_id as usize);
+        *counts.entry(r).or_insert(0) += 1;
+    }
+    let mut best: Option<usize> = None;
+    let mut best_count = 0;
+    for s in nodes {
+        let r = joined.find(s.cell_id as usize);
+        let n = counts[&r];
+        if n > best_count {
+            best = Some(r);
+            best_count = n;
         }
+    }
+    if best_count == nodes.len() { None } else { best }
+}
 
-        let graph = compute_delaunay_and_urquhart_edges(nodes, meta.planet_radius_meters);
-        let urquhart_keys: FxHashSet<(u32, u32)> = graph.urquhart.iter().map(|e| (e.a.id, e.b.id)).collect();
-        let mut urq_dist = UrquhartDistances::new(nodes, &graph.urquhart);
-        let mut candidates: Vec<SettlementEdge> = graph.urquhart.clone();
-        for e in &graph.delaunay {
-            if urquhart_keys.contains(&(e.a.id, e.b.id)) {
+fn connect_landmass_trails(web: &mut TrailWeb<'_>, nodes: &[&Settlement], planet_radius_meters: f64) {
+    let graph = compute_delaunay_and_urquhart_edges(nodes, planet_radius_meters);
+    let urquhart_keys: FxHashSet<(u32, u32)> = graph.urquhart.iter().map(|e| (e.a.id, e.b.id)).collect();
+    let mut urq_dist = UrquhartDistances::new(nodes, &graph.urquhart);
+    let mut candidates: Vec<SettlementEdge> = graph.urquhart.clone();
+    for e in &graph.delaunay {
+        if !urquhart_keys.contains(&(e.a.id, e.b.id)) && urq_dist.dist(e.a.id, e.b.id) > DELAUNAY_DETOUR_RATIO * e.dist {
+            candidates.push(*e);
+        }
+    }
+    candidates.sort_by(|x, y| x.dist.total_cmp(&y.dist).then(x.a.id.cmp(&y.a.id)).then(x.b.id.cmp(&y.b.id)));
+    for e in &candidates {
+        web.try_link(e.a, e.b);
+    }
+
+    // Connectivity fallback.
+    let mut merged = true;
+    while merged {
+        merged = false;
+        for s in nodes {
+            let Some(root) = dominant_web_root(&mut web.joined, nodes) else { break };
+            if web.joined.find(s.cell_id as usize) == root {
                 continue;
             }
-            if urq_dist.dist(e.a.id, e.b.id) > DELAUNAY_DETOUR_RATIO * e.dist {
-                candidates.push(*e);
-            }
-        }
-        candidates.sort_by(|x, y| x.dist.total_cmp(&y.dist).then(x.a.id.cmp(&y.a.id)).then(x.b.id.cmp(&y.b.id)));
-        for e in &candidates {
-            web.try_link(e.a, e.b);
-        }
-
-        // Connectivity fallback.
-        let web_root = |joined: &mut CellUnion| -> Option<usize> {
-            let mut counts: FxHashMap<usize, usize> = FxHashMap::default();
-            for s in nodes {
-                let r = joined.find(s.cell_id as usize);
-                *counts.entry(r).or_insert(0) += 1;
-            }
-            let mut best: Option<usize> = None;
-            let mut best_count = 0;
-            for s in nodes {
-                let r = joined.find(s.cell_id as usize);
-                let n = counts[&r];
-                if n > best_count {
-                    best = Some(r);
-                    best_count = n;
-                }
-            }
-            if best_count == nodes.len() {
-                None
-            } else {
-                best
-            }
-        };
-        let mut merged = true;
-        while merged {
-            merged = false;
-            for s in nodes {
-                let Some(root) = web_root(&mut web.joined) else { break };
-                if web.joined.find(s.cell_id as usize) == root {
+            let mut others: Vec<(&Settlement, f64)> = nodes
+                .iter()
+                .filter(|t| t.id != s.id)
+                .map(|t| (*t, haversine_meters(s.lon, s.lat, t.lon, t.lat, planet_radius_meters)))
+                .collect();
+            others.sort_by(|x, y| x.1.total_cmp(&y.1).then(x.0.id.cmp(&y.0.id)));
+            for (t, _) in others {
+                if web.joined.find(t.cell_id as usize) == web.joined.find(s.cell_id as usize) {
                     continue;
                 }
-                let mut others: Vec<(&Settlement, f64)> = nodes
-                    .iter()
-                    .filter(|t| t.id != s.id)
-                    .map(|t| (*t, haversine_meters(s.lon, s.lat, t.lon, t.lat, meta.planet_radius_meters)))
-                    .collect();
-                others.sort_by(|x, y| x.1.total_cmp(&y.1).then(x.0.id.cmp(&y.0.id)));
-                for (t, _) in others {
-                    if web.joined.find(t.cell_id as usize) == web.joined.find(s.cell_id as usize) {
-                        continue;
-                    }
-                    if web.try_link(s, t) {
-                        merged = true;
-                        break;
-                    }
+                if web.try_link(s, t) {
+                    merged = true;
+                    break;
                 }
             }
+        }
+    }
+}
+
+/// Seeds pinned land routes at their surface, then builds the trail web per landmass (§6.4).
+pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork {
+    let n = state.mesh.cell_count as usize;
+    let (node_nx, node_ny) = build_mercator_node_coords(state);
+
+    let mut web = TrailWeb {
+        state,
+        river_threshold,
+        road_graph: PlanarRoadGraphState::new(state, node_nx, node_ny),
+        links: Vec::new(),
+        surface_of_edge: EdgeSurfaces::new(&state.mesh),
+        ice_phase2_link_ids: Vec::new(),
+        joined: CellUnion::new(n),
+        scratch: create_route_search_scratch(n),
+    };
+    let pinned_edges = seed_pinned_land_routes(state, &mut web);
+
+    let nodes_by_comp = group_nodes_by_landmass(state);
+    for nodes in nodes_by_comp.values() {
+        if nodes.len() >= 2 {
+            connect_landmass_trails(&mut web, nodes, state.meta.planet_radius_meters);
         }
     }
 

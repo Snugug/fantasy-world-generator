@@ -1,5 +1,5 @@
 // `SymbolGpuBuffers`, `BBoxItem`, `SymbolBBoxItem`, `createSymbolCollisionTree`.
-import RBush from 'rbush';
+import { BoxCollisionIndex } from '../spatial-index/bbox-index.js';
 
 export interface SymbolGpuBuffers {
   // 10 floats/vertex: [anchorX, anchorY, offsetX, offsetY, u, v, fontSize, haloWidth, priority, category]
@@ -16,6 +16,6 @@ export interface BBoxItem {
 
 export type SymbolBBoxItem = BBoxItem;
 
-export function createSymbolCollisionTree(): RBush<BBoxItem> {
-  return new RBush<BBoxItem>();
+export function createSymbolCollisionTree(): BoxCollisionIndex {
+  return new BoxCollisionIndex();
 }

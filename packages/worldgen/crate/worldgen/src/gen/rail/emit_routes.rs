@@ -11,7 +11,7 @@ use super::lay_stretch::{lay_stretch, StretchSpec};
 use super::plan_memo::LaidKey;
 use crate::core::{Route, RouteMedium, RouteTraffic, Settlement};
 use crate::gen::land_routes::scale_traffic;
-use fmg_js::jsb::{Float32Array, Uint32Array};
+use crate::jsb::{Float32Array, Uint32Array};
 use rustc_hash::FxHashSet;
 
 /// A laid stretch: its points and tunnels.
@@ -38,7 +38,7 @@ struct StretchEnds<'s> {
 /// The stations of chain `ch` when it is a stretch to make a route for: two different stations, not
 /// all pinned track, and a pair with no route yet (marked as having one now).
 pub(super) fn new_stretch<'s>(
-    sbc: &dyn Fn(u32) -> Option<&'s Settlement>,
+    sbc: impl Fn(u32) -> Option<&'s Settlement>,
     pinned_edges: &FxHashSet<u64>,
     emitted: &mut FxHashSet<(i32, i32)>,
     ch: &Chain,
@@ -296,7 +296,6 @@ impl Emit<'_, '_> {
             pinned: false,
             length_meters: None,
             surface_before_rail: None,
-            key_order: Vec::new(),
         });
         let last = self.trunks.out.len() - 1;
         for w in ch.cells.windows(2) {

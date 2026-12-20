@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/hydrology/fractal-displace-chain.ts.
+//! Fractal displace chain helpers (`clamp`, `is_on_map_boundary`, `fractal_displace_chain`) for hydrology.
 
 use crate::gen::spline::Point2D;
 
@@ -27,19 +27,17 @@ fn imul(a: u32, b: u32) -> u32 {
 }
 
 fn edge_jitter_hash(x0: f64, y0: f64, x1: f64, y1: f64, seed: u32) -> f64 {
-    let qx0 = ((x0 * 100_000.0).round()) as i64 as i32;
-    let qy0 = ((y0 * 100_000.0).round()) as i64 as i32;
-    let qx1 = ((x1 * 100_000.0).round()) as i64 as i32;
-    let qy1 = ((y1 * 100_000.0).round()) as i64 as i32;
-    let lo_x = f64::min(qx0 as f64, qx1 as f64) as i32;
-    let hi_x = f64::max(qx0 as f64, qx1 as f64) as i32;
-    let lo_y = f64::min(qy0 as f64, qy1 as f64) as i32;
-    let hi_y = f64::max(qy0 as f64, qy1 as f64) as i32;
+    let qx0 = (x0 * 100_000.0).round() as i64 as i32;
+    let qy0 = (y0 * 100_000.0).round() as i64 as i32;
+    let qx1 = (x1 * 100_000.0).round() as i64 as i32;
+    let qy1 = (y1 * 100_000.0).round() as i64 as i32;
+    let (lo_x, hi_x) = (qx0.min(qx1), qx0.max(qx1));
+    let (lo_y, hi_y) = (qy0.min(qy1), qy0.max(qy1));
     let mut h: u32 = seed
         ^ imul((lo_x as u32) ^ 0x5bd1e995, 0x9e3779b1)
         ^ imul((hi_x as u32) ^ 0x27d4eb2d, 0x85ebca77)
-        ^ imul(((lo_y as f64 + 17.0) as i64 as i32) as u32, 0xc2b2ae35)
-        ^ imul(((hi_y as f64 + 31.0) as i64 as i32) as u32, 0x165667b1);
+        ^ imul(lo_y.wrapping_add(17) as u32, 0xc2b2ae35)
+        ^ imul(hi_y.wrapping_add(31) as u32, 0x165667b1);
     h ^= h >> 15;
     h = imul(h, 0x2c1b3c6d);
     h ^= h >> 12;

@@ -1,11 +1,11 @@
-//! Port of packages/generator/src/city/landmarks/rail-station-building.ts.
+//! Rail station building siting and architectural massing (forecourt, main hall, wings, and clock tower).
 
 use crate::core::{CityLandmarkPartRole, InstitutionScale, SettlementScaleBand};
 use crate::gen::city::geom_helpers::{rect_poly, rotate_translate, Pt};
 use crate::gen::city::site_context::{CitySiteContext, RailStationMode};
 use crate::gen::city::street_networks::RailAnchorMode;
 
-/// `railStationBuilding`'s result.
+/// Resolved position, orientation, scale, mode, and forecourt point of a rail station building.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RailStationBuildingSite {
     pub center: Pt,

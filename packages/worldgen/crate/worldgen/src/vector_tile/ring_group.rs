@@ -130,24 +130,25 @@ fn normalize_closed_ring(raw: &[Pt], want_ccw: bool) -> Vec<Pt> {
     ring
 }
 
-/// Groups closed rings into outer+hole polygons (exact port of `groupRingsIntoPolygons`).
-pub fn group_rings_into_polygons(rings: &[Vec<Pt>]) -> Vec<Vec<Vec<Pt>>> {
-    struct RingInfo<'a> {
-        ring: &'a [Pt],
-        min_x: f64,
-        min_y: f64,
-        max_x: f64,
-        max_y: f64,
-        abs_area: f64,
-    }
-    let mut infos: Vec<RingInfo<'_>> = Vec::with_capacity(rings.len());
-    for ring in rings {
+/// A closed ring with its bounding box and unsigned area.
+struct RingInfo<'a> {
+    ring: &'a [Pt],
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+    abs_area: f64,
+}
+
+impl<'a> RingInfo<'a> {
+    /// Measures a ring; none for one with too few points or no area.
+    fn measure(ring: &'a [Pt]) -> Option<Self> {
         if ring.len() < 4 {
-            continue;
+            return None;
         }
         let abs_area = signed_lon_lat_area(ring).abs();
         if abs_area < 1e-14 {
-            continue;
+            return None;
         }
         let (mut min_x, mut min_y, mut max_x, mut max_y) =
             (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -157,17 +158,12 @@ pub fn group_rings_into_polygons(rings: &[Vec<Pt>]) -> Vec<Vec<Vec<Pt>>> {
             max_x = max_x.max(x);
             max_y = max_y.max(y);
         }
-        infos.push(RingInfo { ring, min_x, min_y, max_x, max_y, abs_area });
+        Some(RingInfo { ring, min_x, min_y, max_x, max_y, abs_area })
     }
-    if infos.is_empty() {
-        return Vec::new();
-    }
-    if infos.len() == 1 {
-        return vec![vec![normalize_closed_ring(infos[0].ring, true)]];
-    }
-    infos.sort_by(|a, b| b.abs_area.total_cmp(&a.abs_area));
 
-    let contains = |outer: &RingInfo<'_>, inner: &RingInfo<'_>| -> bool {
+    /// Whether the smaller ring `inner` lies inside this one: its box fits and two of three sample points are inside.
+    fn contains(&self, inner: &RingInfo<'_>) -> bool {
+        let outer = self;
         if outer.abs_area <= inner.abs_area
             || inner.min_x < outer.min_x
             || inner.max_x > outer.max_x
@@ -185,8 +181,11 @@ pub fn group_rings_into_polygons(rings: &[Vec<Pt>]) -> Vec<Vec<Vec<Pt>>> {
             }
         }
         votes >= 2
-    };
+    }
+}
 
+/// For each ring (largest first) how many larger rings contain it, and the last even-depth one that does (-1 if none).
+fn nesting_depths(infos: &[RingInfo<'_>]) -> (Vec<i32>, Vec<i32>) {
     let n = infos.len();
     let mut depths = vec![0i32; n];
     let mut smallest_even = vec![-1i32; n];
@@ -194,7 +193,7 @@ pub fn group_rings_into_polygons(rings: &[Vec<Pt>]) -> Vec<Vec<Vec<Pt>>> {
         let mut d = 0i32;
         let mut best_outer = -1i32;
         for j in 0..i {
-            if contains(&infos[j], &infos[i]) {
+            if infos[j].contains(&infos[i]) {
                 d += 1;
                 if (depths[j] & 1) == 0 {
                     best_outer = j as i32;
@@ -204,6 +203,27 @@ pub fn group_rings_into_polygons(rings: &[Vec<Pt>]) -> Vec<Vec<Vec<Pt>>> {
         depths[i] = d;
         smallest_even[i] = best_outer;
     }
+    (depths, smallest_even)
+}
+
+/// Groups closed rings into outer+hole polygons by even-odd containment depth.
+pub fn group_rings_into_polygons(rings: &[Vec<Pt>]) -> Vec<Vec<Vec<Pt>>> {
+    let mut infos: Vec<RingInfo<'_>> = Vec::with_capacity(rings.len());
+    for ring in rings {
+        if let Some(info) = RingInfo::measure(ring) {
+            infos.push(info);
+        }
+    }
+    if infos.is_empty() {
+        return Vec::new();
+    }
+    if infos.len() == 1 {
+        return vec![vec![normalize_closed_ring(infos[0].ring, true)]];
+    }
+    infos.sort_by(|a, b| b.abs_area.total_cmp(&a.abs_area));
+
+    let n = infos.len();
+    let (depths, smallest_even) = nesting_depths(&infos);
 
     let mut outer_poly_idx: Vec<usize> = vec![usize::MAX; n];
     let mut polygons: Vec<Vec<Vec<Pt>>> = Vec::new();

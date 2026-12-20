@@ -1,10 +1,8 @@
-//! Port of packages/core/src/terrain-surface/compute-cell-elevation-gradients.ts.
-//!
 //! The ground between cell centres: the one surface the map's relief is drawn from and the
 //! railway's grades are measured on. The triangulation is the caller's (`SurfaceTriangulation`).
 
 use crate::core::WorldState;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 use rayon::prelude::*;
 
 /// `{ gradLon, gradLat }` of `computeCellElevationGradients`.
@@ -12,6 +10,34 @@ use rayon::prelude::*;
 pub struct CellElevationGradients {
     pub grad_lon: Float32Array,
     pub grad_lat: Float32Array,
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn compute_gradient_limiter(
+    mesh: &crate::core::MeshGraph,
+    ns: usize,
+    ne: usize,
+    lon: f64,
+    lat: f64,
+    gx: f64,
+    gy: f64,
+    min_dh: f64,
+    max_dh: f64,
+) -> f64 {
+    let mut alpha = 1.0;
+    for i in ns..ne {
+        let nb = mesh.cell_neighbor_ids[i] as usize;
+        let mx = (mesh.cell_lon[nb] as f64 - lon) * 0.5;
+        let my = (mesh.cell_lat[nb] as f64 - lat) * 0.5;
+        let delta = gx * mx + gy * my;
+        if delta > max_dh && delta > 1e-9 {
+            alpha = f64::min(alpha, max_dh / delta);
+        } else if delta < min_dh && delta < -1e-9 {
+            alpha = f64::min(alpha, min_dh / delta);
+        }
+    }
+    alpha
 }
 
 /// Computes `(grad_lon, grad_lat)` for a single cell `c` from its 1-ring neighborhood using `elev`.
@@ -25,13 +51,8 @@ pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], 
     let ns = mesh.cell_neighbor_offsets[c] as usize;
     let ne = mesh.cell_neighbor_offsets[c + 1] as usize;
 
-    let mut sxx = 0.0;
-    let mut sxy = 0.0;
-    let mut syy = 0.0;
-    let mut sxz = 0.0;
-    let mut syz = 0.0;
-    let mut min_dh = 0.0;
-    let mut max_dh = 0.0;
+    let (mut sxx, mut sxy, mut syy, mut sxz, mut syz) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut min_dh, mut max_dh) = (0.0, 0.0);
     let mut count = 0u32;
 
     for i in ns..ne {
@@ -44,12 +65,13 @@ pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], 
         }
 
         let h_nb_raw = elev[nb] as f64;
-        let mut h_nb = h_nb_raw;
-        if is_land0 && h_nb_raw < 0.0 {
-            h_nb = f64::max(-12.0, h_nb_raw * 0.04);
+        let h_nb = if is_land0 && h_nb_raw < 0.0 {
+            f64::max(-12.0, h_nb_raw * 0.04)
         } else if !is_land0 && h_nb_raw >= 0.0 {
-            h_nb = f64::min(12.0, h_nb_raw * 0.04);
-        }
+            f64::min(12.0, h_nb_raw * 0.04)
+        } else {
+            h_nb_raw
+        };
 
         let dh = h_nb - h0;
         if dh < min_dh {
@@ -72,20 +94,7 @@ pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], 
     if count >= 2 && det > 1e-12 {
         let gx = ((syy * sxz - sxy * syz) / det) * 0.8;
         let gy = ((sxx * syz - sxy * sxz) / det) * 0.8;
-
-        let mut alpha = 1.0;
-        for i in ns..ne {
-            let nb = mesh.cell_neighbor_ids[i] as usize;
-            let mx = (mesh.cell_lon[nb] as f64 - lon) * 0.5;
-            let my = (mesh.cell_lat[nb] as f64 - lat) * 0.5;
-            let delta = gx * mx + gy * my;
-            if delta > max_dh && delta > 1e-9 {
-                alpha = f64::min(alpha, max_dh / delta);
-            } else if delta < min_dh && delta < -1e-9 {
-                alpha = f64::min(alpha, min_dh / delta);
-            }
-        }
-
+        let alpha = compute_gradient_limiter(mesh, ns, ne, lon, lat, gx, gy, min_dh, max_dh);
         ((gx * alpha) as f32, (gy * alpha) as f32)
     } else {
         (0.0, 0.0)

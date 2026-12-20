@@ -49,14 +49,7 @@ pub(crate) fn nearest_settlement_over_network(
     best.map(|(id, _)| id)
 }
 
-/// Network edges that belong to no link and are not pinned, cut into chains.
-pub(crate) fn orphan_pieces(
-    net: &LandNetwork,
-    owned: &FxHashSet<RoadEdgeKey>,
-    settlement_id_at_cell: &FxHashMap<usize, u32>,
-    surface_of: &dyn Fn(&RoadEdgeKey) -> RoadSurface,
-    nearest_other_settlement: &dyn Fn(u32) -> Option<u32>,
-) -> Vec<Piece> {
+fn build_orphan_adjacency(net: &LandNetwork, owned: &FxHashSet<RoadEdgeKey>) -> BTreeMap<usize, Vec<usize>> {
     let mut orphan_adj: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for key in &net.road_graph.edges {
         if owned.contains(key) || net.pinned_edges.contains(key) {
@@ -66,55 +59,81 @@ pub(crate) fn orphan_pieces(
         orphan_adj.entry(u).or_default().push(v);
         orphan_adj.entry(v).or_default().push(u);
     }
-    if orphan_adj.is_empty() {
-        return Vec::new();
-    }
     for list in orphan_adj.values_mut() {
         list.sort_unstable();
     }
+    orphan_adj
+}
 
-    let is_break = |c: usize| -> bool {
-        let nbs = &orphan_adj[&c];
-        if nbs.len() != 2 || settlement_id_at_cell.contains_key(&c) {
-            return true;
-        }
-        if net.road_graph.node_neighbors.get(&c).map_or(0, |s| s.len()) != 2 {
-            return true;
-        }
-        surface_of(&road_edge_key(c, nbs[0])) != surface_of(&road_edge_key(c, nbs[1]))
-    };
+fn is_orphan_break_cell(
+    net: &LandNetwork,
+    orphan_adj: &BTreeMap<usize, Vec<usize>>,
+    settlement_id_at_cell: &FxHashMap<usize, u32>,
+    surface_of: impl Fn(&RoadEdgeKey) -> RoadSurface,
+    c: usize,
+) -> bool {
+    let nbs = &orphan_adj[&c];
+    if nbs.len() != 2 || settlement_id_at_cell.contains_key(&c) {
+        return true;
+    }
+    if net.road_graph.node_neighbors.get(&c).map_or(0, |s| s.len()) != 2 {
+        return true;
+    }
+    surface_of(&road_edge_key(c, nbs[0])) != surface_of(&road_edge_key(c, nbs[1]))
+}
+
+fn walk_orphan_chain(
+    orphan_adj: &BTreeMap<usize, Vec<usize>>,
+    is_break: impl Fn(usize) -> bool,
+    visited: &mut FxHashSet<RoadEdgeKey>,
+    start: usize,
+    first: usize,
+) -> Vec<usize> {
+    let mut cells = vec![start, first];
+    visited.insert(road_edge_key(start, first));
+    let mut prev = start;
+    let mut curr = first;
+    while !is_break(curr) {
+        let next = orphan_adj[&curr].iter().copied().find(|&n| n != prev && !visited.contains(&road_edge_key(curr, n)));
+        let Some(next) = next else { break };
+        visited.insert(road_edge_key(curr, next));
+        cells.push(next);
+        prev = curr;
+        curr = next;
+    }
+    cells
+}
+
+/// Network edges that belong to no link and are not pinned, cut into chains.
+pub(crate) fn orphan_pieces(
+    net: &LandNetwork,
+    owned: &FxHashSet<RoadEdgeKey>,
+    settlement_id_at_cell: &FxHashMap<usize, u32>,
+    surface_of: impl Fn(&RoadEdgeKey) -> RoadSurface,
+    nearest_other_settlement: impl Fn(u32) -> Option<u32>,
+) -> Vec<Piece> {
+    let orphan_adj = build_orphan_adjacency(net, owned);
+    if orphan_adj.is_empty() {
+        return Vec::new();
+    }
+    let is_break = |c: usize| is_orphan_break_cell(net, &orphan_adj, settlement_id_at_cell, &surface_of, c);
 
     let mut visited: FxHashSet<RoadEdgeKey> = FxHashSet::default();
     let mut chains: Vec<Vec<usize>> = Vec::new();
-    let mut walk = |visited: &mut FxHashSet<RoadEdgeKey>, start: usize, first: usize| {
-        let mut cells = vec![start, first];
-        visited.insert(road_edge_key(start, first));
-        let mut prev = start;
-        let mut curr = first;
-        while !is_break(curr) {
-            let next = orphan_adj[&curr].iter().copied().find(|&n| n != prev && !visited.contains(&road_edge_key(curr, n)));
-            let Some(next) = next else { break };
-            visited.insert(road_edge_key(curr, next));
-            cells.push(next);
-            prev = curr;
-            curr = next;
-        }
-        chains.push(cells);
-    };
     for (&c, nbs) in &orphan_adj {
         if !is_break(c) {
             continue;
         }
         for &nb in nbs {
             if !visited.contains(&road_edge_key(c, nb)) {
-                walk(&mut visited, c, nb);
+                chains.push(walk_orphan_chain(&orphan_adj, &is_break, &mut visited, c, nb));
             }
         }
     }
     for (&c, nbs) in &orphan_adj {
         for &nb in nbs {
             if !visited.contains(&road_edge_key(c, nb)) {
-                walk(&mut visited, c, nb);
+                chains.push(walk_orphan_chain(&orphan_adj, &is_break, &mut visited, c, nb));
             }
         }
     }

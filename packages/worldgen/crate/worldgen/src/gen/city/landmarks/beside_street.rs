@@ -1,8 +1,8 @@
-//! Port of packages/generator/src/city/landmarks/beside-street.ts.
+//! Street-fronting landmark placement: searches street anchors across prioritized passes
+//! (freshwater riverbank, functional hub, assigned ward, dry inland, and general city streets).
 
-use super::base_radius_m::LandmarkItem;
-use super::core_kinds::{is_core_kind, is_outer_kind};
-use super::place_city_landmarks_args::{PlaceCityLandmarks, StreetAnchor};
+use super::landmark_placement::LandmarkItem;
+use super::place_city_landmarks::{is_core_kind, is_outer_kind, LandmarkPlacer, StreetAnchor};
 use super::street_segment_index::{scale_size_meters, LANDMARK_STREET_MARGIN_M};
 use crate::core::{CityLandmarkFeature, InstitutionKind as K, InstitutionScale, WardLandUse};
 use crate::gen::city::geom_helpers::{point_in_poly, Pt};
@@ -16,7 +16,7 @@ enum Pass {
     Any,
 }
 
-/// The `besideStreet` closure's captured locals.
+/// Search constraints and priority flags for street-side landmark placement.
 pub(super) struct BesideStreetLocals {
     pub(super) is_core: bool,
     pub(super) min_r: f64,
@@ -59,7 +59,7 @@ impl BesideStreetLocals {
     }
 }
 
-/// `SMALLER[scale]`.
+/// Next smaller institution scale step, or `None` at `Minor`.
 pub(super) fn smaller(sc: InstitutionScale) -> Option<InstitutionScale> {
     match sc {
         InstitutionScale::Monumental => Some(InstitutionScale::Major),
@@ -134,10 +134,10 @@ struct PassScan {
     enforce_ocean_margin: bool,
 }
 
-impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
-    /// Part of `placeCityLandmarksParts`: the block at `isCore`, `isOuter`, `minR`, `maxR`,
-    /// `preferredHubPoints`, `avoidOceanAir` and what goes with them. Returns `true` for `'return'`.
-    pub fn place_city_landmarks_parts_beside_street(&mut self, it: &mut LandmarkItem<'s>) -> bool {
+impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
+    /// Places a landmark beside a street anchor, falling back to ward-anchor sweep, scaled-down
+    /// street placement, random town spots, and expanding dry rings. Returns `true` if no site fits.
+    pub(super) fn place_beside_street(&mut self, it: &mut LandmarkItem<'s>) -> bool {
         let bs = self.beside_street_locals(it);
         if let Some((p, a)) = self.beside_street(it, &bs, it.item.scale) {
             it.pos = Some(p);
@@ -174,7 +174,7 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
         }
     }
 
-    /// `besideStreet(scale)`.
+    /// Searches street anchor pools across prioritized passes at the given institution `scale`.
     pub(super) fn beside_street(&mut self, it: &LandmarkItem<'s>, bs: &BesideStreetLocals, scale: InstitutionScale) -> Option<(Pt, f64)> {
         let rad = scale_size_meters(scale, it.lm_spec.tile_anchor.footprint_scale_multiplier) * 0.72;
         let use_main = (it.item.scale == InstitutionScale::Monumental || it.item.scale == InstitutionScale::Major)

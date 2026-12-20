@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/site-context/clip-world-ring-to-local-box.ts.
+//! Clip world ring to local box (`RingBands`, `clip_world_ring_to_local_box`, `point_in_ring_with_bbox`) for site context.
 
 use super::get_world_water_index::{collapse_runs_outside_box, project_poly_ring_to_meters_fast, LonLatRingEntry, MeterRingWithBbox};
 use crate::core::lon_lat_to_local_meters;

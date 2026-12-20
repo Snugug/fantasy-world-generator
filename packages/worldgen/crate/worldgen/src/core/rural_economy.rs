@@ -1,13 +1,13 @@
-//! Port of packages/core/src/rural-economy.ts.
+//! A deterministic countryside agricultural, extractive, or rural craft/processing complex.
 
 use crate::core::city_geometry::{
     CityBuildingFootprint, CityGroundArea, CityMicroLabel, CityStreetSegment, CityWallSegment, CityWaterArea, CityWaterLine,
 };
 use crate::core::ontology::{ArchitecturalStyle, TradeGood};
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use serde::{Deserialize, Serialize};
 
-js_string_enum! {
+string_enum! {
     /// `RURAL_LAND_USE_KINDS`: macro countryside land-use categories stored per cell in
     /// `WorldCells.ruralLandUse` (the index is `RURAL_LAND_USE_CODE`).
     pub enum RuralLandUseKind {
@@ -26,7 +26,7 @@ js_string_enum! {
 impl RuralLandUseKind {
 }
 
-js_string_enum! {
+string_enum! {
     /// `AGRARIAN_REGIMES`.
     pub enum AgrarianRegime {
         OpenFieldStrips = "open-field-strips",
@@ -41,7 +41,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `RURAL_SITE_KINDS`.
     pub enum RuralSiteKind {
         Farmstead = "farmstead",
@@ -60,7 +60,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `RURAL_SITE_CATEGORIES`.
     pub enum RuralSiteCategory {
         Agriculture = "agriculture",
@@ -149,114 +149,89 @@ pub fn rural_site_category_of(kind: RuralSiteKind) -> RuralSiteCategory {
     }
 }
 
+fn orchard_type_label(sp: &str) -> &'static str {
+    if sp.contains("wine") || sp.contains("grape") {
+        "Vineyard"
+    } else if sp.contains("olive") {
+        "Olive Grove"
+    } else if sp.contains("tea") {
+        "Tea Estate"
+    } else if sp.contains("silk") || sp.contains("mulberry") {
+        "Silk Grove"
+    } else if sp.contains("pepper") || sp.contains("cacao") {
+        "Spice Plantation"
+    } else if sp.contains("date") || sp.contains("pomegranate") {
+        "Oasis Grove"
+    } else {
+        "Orchard"
+    }
+}
+
+fn pastoral_type_label(sp: &str) -> &'static str {
+    if sp.contains("horse") {
+        "Horse Ranch"
+    } else if sp.contains("alpaca") {
+        "Alpaca Ranch"
+    } else if sp.contains("sheep") || sp.contains("wool") || sp.contains("mutton") {
+        "Sheep Farm"
+    } else if sp.contains("dairy") || sp.contains("milk") || sp.contains("cheese") {
+        "Dairy Farm"
+    } else if sp.contains("reindeer") || sp.contains("venison") {
+        "Reindeer Camp"
+    } else {
+        "Cattle Ranch"
+    }
+}
+
+fn watermill_type_label(sp: &str) -> &'static str {
+    if sp.contains("wool") || sp.contains("cloth") {
+        "Cloth Mill"
+    } else if sp.contains("paper") {
+        "Paper Mill"
+    } else if sp.contains("lumber") || sp.contains("timber") {
+        "Sawmill"
+    } else {
+        "Watermill"
+    }
+}
+
+fn brewery_type_label(sp: &str) -> &'static str {
+    if sp.contains("wine") {
+        "Winery"
+    } else if sp.contains("cider") {
+        "Cider Mill"
+    } else if sp.contains("mead") {
+        "Meadery"
+    } else if sp.contains("sake") {
+        "Sake Brewery"
+    } else {
+        "Brewery"
+    }
+}
+
 /// `ruralSiteTypeLabel(site)`: a single-purpose, human-readable site type label matching the
 /// site's actual specialty.
 pub fn rural_site_type_label(site: &RuralSite) -> &'static str {
     let sp = site.specialty.to_lowercase();
-    let has = |s: &str| sp.contains(s);
     match site.kind {
         RuralSiteKind::Farmstead => "Farmstead",
-        RuralSiteKind::OrchardEstate => {
-            if has("wine") || has("grape") {
-                return "Vineyard";
-            }
-            if has("olive") {
-                return "Olive Grove";
-            }
-            if has("tea") {
-                return "Tea Estate";
-            }
-            if has("silk") || has("mulberry") {
-                return "Silk Grove";
-            }
-            if has("pepper") || has("cacao") {
-                return "Spice Plantation";
-            }
-            if has("date") || has("pomegranate") {
-                return "Oasis Grove";
-            }
-            "Orchard"
-        }
-        RuralSiteKind::PastoralRanch => {
-            if has("horse") {
-                return "Horse Ranch";
-            }
-            if has("alpaca") {
-                return "Alpaca Ranch";
-            }
-            if has("sheep") || has("wool") || has("mutton") {
-                return "Sheep Farm";
-            }
-            if has("dairy") || has("milk") || has("cheese") {
-                return "Dairy Farm";
-            }
-            if has("reindeer") || has("venison") {
-                return "Reindeer Camp";
-            }
-            "Cattle Ranch"
-        }
-        RuralSiteKind::Mine => {
-            if site.goods.contains(&TradeGood::Gems) {
-                return "Gem Mine";
-            }
-            if has("coal") {
-                return "Coal Mine";
-            }
-            "Ore Mine"
-        }
+        RuralSiteKind::OrchardEstate => orchard_type_label(&sp),
+        RuralSiteKind::PastoralRanch => pastoral_type_label(&sp),
+        RuralSiteKind::Mine if site.goods.contains(&TradeGood::Gems) => "Gem Mine",
+        RuralSiteKind::Mine if sp.contains("coal") => "Coal Mine",
+        RuralSiteKind::Mine => "Ore Mine",
         RuralSiteKind::Quarry => "Stone Quarry",
         RuralSiteKind::Saltworks => "Saltworks",
-        RuralSiteKind::LoggingCamp => {
-            if has("charcoal") {
-                "Charcoal Works"
-            } else {
-                "Logging Camp"
-            }
-        }
-        RuralSiteKind::Watermill => {
-            if has("wool") || has("cloth") {
-                return "Cloth Mill";
-            }
-            if has("paper") {
-                return "Paper Mill";
-            }
-            if has("lumber") || has("timber") {
-                return "Sawmill";
-            }
-            "Watermill"
-        }
+        RuralSiteKind::LoggingCamp if sp.contains("charcoal") => "Charcoal Works",
+        RuralSiteKind::LoggingCamp => "Logging Camp",
+        RuralSiteKind::Watermill => watermill_type_label(&sp),
         RuralSiteKind::Windmill => "Windmill",
         RuralSiteKind::Smelter => "Smelter",
-        RuralSiteKind::KilnWorks => {
-            if has("glass") {
-                return "Glassworks";
-            }
-            if has("brick") {
-                return "Brickworks";
-            }
-            "Pottery Kilns"
-        }
-        RuralSiteKind::BreweryWinery => {
-            if has("wine") {
-                return "Winery";
-            }
-            if has("cider") {
-                return "Cider Mill";
-            }
-            if has("mead") {
-                return "Meadery";
-            }
-            if has("sake") {
-                return "Sake Brewery";
-            }
-            "Brewery"
-        }
-        RuralSiteKind::TanneryDyeworks => {
-            if has("dye") || has("cloth") {
-                "Dyeworks"
-            } else {
-                "Tannery"
-            }
-        }
+        RuralSiteKind::KilnWorks if sp.contains("glass") => "Glassworks",
+        RuralSiteKind::KilnWorks if sp.contains("brick") => "Brickworks",
+        RuralSiteKind::KilnWorks => "Pottery Kilns",
+        RuralSiteKind::BreweryWinery => brewery_type_label(&sp),
+        RuralSiteKind::TanneryDyeworks if sp.contains("dye") || sp.contains("cloth") => "Dyeworks",
+        RuralSiteKind::TanneryDyeworks => "Tannery",
     }
 }

@@ -5,7 +5,7 @@ use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_straighten::{all_distinct, SQUARE_DEG};
 use crate::gen::rail::rules::DEG_TO_RAD;
-use crate::gen::rail::square_segment_args::SquareSegmentArgs;
+use crate::gen::rail::square_segment::SquareSegmentArgs;
 use crate::math::dot;
 
 /// What squaring one line reads at its stations.

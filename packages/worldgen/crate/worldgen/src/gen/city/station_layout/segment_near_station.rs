@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/station-layout/segment-near-station.ts.
+//! Spatial footprint and clearance queries against a laid-out station.
 
 use super::station_layout::{FootprintSeg, StationLayout};
 

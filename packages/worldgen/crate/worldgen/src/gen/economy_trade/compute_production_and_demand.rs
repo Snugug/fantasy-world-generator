@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/economy-trade/compute-production-and-demand.ts.
+//! Compute production and demand (`TransportMode`, `TransportEdge`, `compute_production_and_demand`, `mode_cost_per_tonne_km`) for economy trade.
 
 use super::{
     is_staple_good, manufactured_goods, raw_goods, workshop_share, GoodTonnes, HinterlandScores, SettlementGoods,
@@ -7,6 +7,37 @@ use super::{
 };
 use crate::core::{AdministrativeTier, TradeGood, ValueToWeight, WorldState, TRADE_GOODS, TRADE_GOOD_SPECS};
 use rustc_hash::FxHashMap;
+
+fn add_manufactured_production(
+    hs: &HinterlandScores,
+    capacity_share: f64,
+    budget: &mut GoodTonnes,
+    production: &mut GoodTonnes,
+    demand: &mut GoodTonnes,
+) {
+    for good in manufactured_goods() {
+        if (good == TradeGood::OliveOil && !hs.olive_eligible)
+            || (good == TradeGood::Wine && !hs.wine_eligible)
+            || (good == TradeGood::Cider && !hs.cider_eligible)
+        {
+            continue;
+        }
+        let inputs = TRADE_GOOD_SPECS[good as usize].inputs;
+        let mut out = capacity_share;
+        for &input in inputs {
+            out = f64::min(out, budget.get_or0(input) / INPUT_TONNES_PER_OUTPUT);
+        }
+        if out <= 0.0 {
+            continue;
+        }
+        production.set(good, out);
+        for &input in inputs {
+            let used = out * INPUT_TONNES_PER_OUTPUT;
+            budget.set(input, budget.get_or0(input) - used);
+            demand.set(input, demand.get_or0(input) + used);
+        }
+    }
+}
 
 /// Tonnes per year of each good a settlement produces, consumes and has left over. An empty
 /// `inputs_available` map means first pass. Keyed by settlement id (lookups only).
@@ -25,13 +56,12 @@ pub fn compute_production_and_demand(
         let pros = prosperity.get(&s.id).copied().unwrap_or(DEFAULT_PROSPERITY);
         let labour = f64::min(pop, HINTERLAND_LABOUR_CAP);
         let hs = &hinterland[&s.id];
-        let scores = &hs.scores;
 
         let mut production = GoodTonnes::new();
         let mut demand = GoodTonnes::new();
 
         for good in raw_goods() {
-            let t = scores[good as usize] * labour * RAW_YIELD_TONNES_PER_WORKER[good as usize];
+            let t = hs.scores[good as usize] * labour * RAW_YIELD_TONNES_PER_WORKER[good as usize];
             if t > 0.0 {
                 production.set(good, t);
             }
@@ -45,31 +75,7 @@ pub fn compute_production_and_demand(
         let capacity_share =
             (pop * workshop_share(s.administrative_tier) * TONNES_PER_WORKSHOP_WORKER) / MANUFACTURED_GOODS_LEN as f64;
         if capacity_share > 0.0 {
-            for good in manufactured_goods() {
-                if good == TradeGood::OliveOil && !hs.olive_eligible {
-                    continue;
-                }
-                if good == TradeGood::Wine && !hs.wine_eligible {
-                    continue;
-                }
-                if good == TradeGood::Cider && !hs.cider_eligible {
-                    continue;
-                }
-                let inputs = TRADE_GOOD_SPECS[good as usize].inputs;
-                let mut out = capacity_share;
-                for &input in inputs {
-                    out = f64::min(out, budget.get_or0(input) / INPUT_TONNES_PER_OUTPUT);
-                }
-                if out <= 0.0 {
-                    continue;
-                }
-                production.set(good, out);
-                for &input in inputs {
-                    let used = out * INPUT_TONNES_PER_OUTPUT;
-                    budget.set(input, budget.get_or0(input) - used);
-                    demand.set(input, demand.get_or0(input) + used);
-                }
-            }
+            add_manufactured_production(hs, capacity_share, &mut budget, &mut production, &mut demand);
         }
 
         for &good in TRADE_GOODS {
@@ -163,13 +169,12 @@ pub struct TransportEdge {
     pub mode: TransportMode,
 }
 
-/// Nodes are dense indices. Settlements and road junctions are nodes. `node_of_settlement` is a
-/// JS Map: its insertion order (settlement id order) is kept.
+/// Nodes are dense indices. Settlements and road junctions are nodes.
 #[derive(Clone, Debug)]
 pub struct TransportGraph {
     pub node_count: usize,
     pub edges: Vec<TransportEdge>,
-    pub node_of_settlement: fmg_js::JsMap<u32, usize>,
+    pub node_of_settlement: FxHashMap<u32, usize>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

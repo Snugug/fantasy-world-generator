@@ -1,6 +1,5 @@
-// `worldStudioStoreCommitFocusedFeature2`, `worldStudioStoreConsumeSuppressFocusCenter`, `worldStudioStoreConsumePendingFocusFeatureId`, `worldStudioStoreClearFocusedFeature`, `worldStudioStorePanByKeyboard`, `worldStudioStoreZoomByKeyboard` and what goes with them.
+// `worldStudioStoreConsumeSuppressFocusCenter`, `worldStudioStoreConsumePendingFocusFeatureId`, `worldStudioStoreClearFocusedFeature`, `worldStudioStorePanByKeyboard`, `worldStudioStoreZoomByKeyboard` and what goes with them.
 import { cellBucket, startProgress, weightsFromTimings } from '../loading-progress.js';
-import type { MapA11yFeature } from '../map-a11y/model.js';
 import { resolveInitialCamera } from '../persistence/camera-restore.js';
 import { builtSettingsOf, generateRequestFor, recipeCacheKey } from '../persistence/recipe.js';
 import {
@@ -21,14 +20,8 @@ import { generatorFingerprint } from '../saves/generator-version.js';
 import type { SaveEntry } from '../saves/opfs-store.js';
 import { linkedSave, worldNameOnStart } from '../saves/studio-saves.js';
 import { applyTransportTechToStyle } from '../studioHelpers.js';
-import { worldStudioStoreCommitFocusedFeature } from './world-studio-store-activate-map-feature.js';
 import type { WorldStudioStore } from './world-studio-store.js';
 import { MapRenderer, type MapStyleSpec } from '@fantasy-maps/renderer';
-
-/** `WorldStudioStore.commitFocusedFeature`. */
-export function worldStudioStoreCommitFocusedFeature2(self: WorldStudioStore, feature: MapA11yFeature, lon: number, lat: number, announcement: string | null): void {
-  return worldStudioStoreCommitFocusedFeature(self, feature, lon, lat, announcement);
-}
 
 /** Consumes any pending camera-centering suppression for a programmatically restored feature focus. */
 export function worldStudioStoreConsumeSuppressFocusCenter(self: WorldStudioStore, featureId: string): boolean {

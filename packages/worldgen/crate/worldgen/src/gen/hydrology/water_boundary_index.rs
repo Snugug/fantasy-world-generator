@@ -72,40 +72,7 @@ impl WaterBoundaryIndex {
         );
         let has_landmass_rings = state.landmass_polygons.iter().any(|r| r.len() >= 3);
 
-        let mut lakes = FxHashMap::default();
-        let mut lake_entries = Vec::new();
-        let mut lake_cells = vec![Vec::new(); cols * rows];
-        let max_gx = (cols - 1) as isize;
-        let max_gy = (rows - 1) as isize;
-        for wb in &state.waterbodies {
-            if wb.id >= 1 && !wb.polygon_rings.is_empty() {
-                let ystrip = YStripRing::from_f64_rings(&wb.polygon_rings);
-                let group = build_ring_group(
-                    &wb.polygon_rings,
-                    bounds.min_lon,
-                    bounds.min_lat,
-                    inv_dx,
-                    inv_dy,
-                    cols,
-                    rows,
-                );
-                let idx = lake_entries.len();
-                if !ystrip.is_empty() {
-                    let x0 = (((ystrip.bb[0] - bounds.min_lon) * inv_dx).floor() as isize).clamp(0, max_gx) as usize;
-                    let x1 = (((ystrip.bb[2] - bounds.min_lon) * inv_dx).floor() as isize).clamp(0, max_gx) as usize;
-                    let y0 = (((ystrip.bb[1] - bounds.min_lat) * inv_dy).floor() as isize).clamp(0, max_gy) as usize;
-                    let y1 = (((ystrip.bb[3] - bounds.min_lat) * inv_dy).floor() as isize).clamp(0, max_gy) as usize;
-                    for gy in y0..=y1 {
-                        let row = gy * cols;
-                        for gx in x0..=x1 {
-                            lake_cells[row + gx].push(idx as u32);
-                        }
-                    }
-                }
-                lakes.insert(wb.id as i32, idx);
-                lake_entries.push(LakeEntry { wid: wb.id as i32, ystrip, group });
-            }
-        }
+        let (lakes, lake_entries, lake_cells) = index_lakes(state, inv_dx, inv_dy, cols, rows);
 
         Self {
             min_lon: bounds.min_lon,
@@ -251,4 +218,51 @@ fn build_ring_group(
         }
     }
     RingGroup { buckets }
+}
+
+/// Indexes every lake that has shoreline rings: lake id to entry, the entries themselves, and
+/// for each grid cell the entries whose bounding box covers it.
+fn index_lakes(
+    state: &WorldState,
+    inv_dx: f64,
+    inv_dy: f64,
+    cols: usize,
+    rows: usize,
+) -> (FxHashMap<i32, usize>, Vec<LakeEntry>, Vec<Vec<u32>>) {
+    let bounds: &GeoBounds = &state.meta.bounds;
+    let mut lakes = FxHashMap::default();
+    let mut lake_entries = Vec::new();
+    let mut lake_cells = vec![Vec::new(); cols * rows];
+    let max_gx = (cols - 1) as isize;
+    let max_gy = (rows - 1) as isize;
+    for wb in &state.waterbodies {
+        if wb.id >= 1 && !wb.polygon_rings.is_empty() {
+            let ystrip = YStripRing::from_f64_rings(&wb.polygon_rings);
+            let group = build_ring_group(
+                &wb.polygon_rings,
+                bounds.min_lon,
+                bounds.min_lat,
+                inv_dx,
+                inv_dy,
+                cols,
+                rows,
+            );
+            let idx = lake_entries.len();
+            if !ystrip.is_empty() {
+                let x0 = (((ystrip.bb[0] - bounds.min_lon) * inv_dx).floor() as isize).clamp(0, max_gx) as usize;
+                let x1 = (((ystrip.bb[2] - bounds.min_lon) * inv_dx).floor() as isize).clamp(0, max_gx) as usize;
+                let y0 = (((ystrip.bb[1] - bounds.min_lat) * inv_dy).floor() as isize).clamp(0, max_gy) as usize;
+                let y1 = (((ystrip.bb[3] - bounds.min_lat) * inv_dy).floor() as isize).clamp(0, max_gy) as usize;
+                for gy in y0..=y1 {
+                    let row = gy * cols;
+                    for gx in x0..=x1 {
+                        lake_cells[row + gx].push(idx as u32);
+                    }
+                }
+            }
+            lakes.insert(wb.id as i32, idx);
+            lake_entries.push(LakeEntry { wid: wb.id as i32, ystrip, group });
+        }
+    }
+    (lakes, lake_entries, lake_cells)
 }

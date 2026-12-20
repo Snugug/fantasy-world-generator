@@ -1,4 +1,4 @@
-//! Port of packages/core/src/prng.ts.
+//! Prng (`Prng`, `derive_seed`, `create_prng`) for core.
 
 
 /// `murmurMix32`.

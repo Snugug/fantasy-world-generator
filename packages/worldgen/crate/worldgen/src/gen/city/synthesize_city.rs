@@ -1,42 +1,22 @@
-//! Port of packages/generator/src/city/synthesize-city.ts.
+//! Synthesize city (`CityStage`, `CityFabric`, `synthesize_settlement_geometry`, `synthesize_settlement_geometry_upto`) for city.
 
 use super::buildings::generate_city_buildings;
+use super::city_labels_and_bounds::{feature_bounds_meters, micro_labels};
 use super::geom_helpers::CircleOccupancyGrid;
 use super::landmarks::place_city_landmarks;
 use super::peri_urban::build_peri_urban_belt;
-use super::site_context::{build_city_site_context, CityCaches};
-use super::street_networks::generate_street_network;
-use super::style_profiles::city_style_profiles;
-use super::walls_and_water::generate_walls_and_water;
+use super::site_context::{build_city_site_context, CityCaches, CitySiteContext};
+use super::street_networks::{generate_street_network, StreetNetworkResult};
+use super::style_profiles::{city_style_profiles, CityStyleProfile};
+use super::walls_and_water::{generate_walls_and_water, WallsAndWaterResult};
 use super::wards_and_blocks::{
     append_arboreal_canopy_crowns, build_realized_urban_pad, enforce_outer_sprawl_outside_walls, partition_city_wards,
+    WardPartitionResult,
 };
 use crate::core::{
-    compute_quantized_bounds_meters, create_prng, dequantize_city_meters, derive_seed, encode_meter_ring, ArchitecturalStyle,
-    CityGroundArea, CityGroundKind, CityMicroLabel, CityMicroLabelKind, InstitutionScale, RealizedSettlementGeometry,
-    Settlement, WorldState,
+    create_prng, derive_seed, encode_meter_ring, ArchitecturalStyle, CityBuildingFootprint, CityGroundArea, CityGroundKind,
+    CityLandmarkFeature, Prng, RealizedSettlementGeometry, Settlement, WorldState,
 };
-
-fn expand_bounds_from_buffer(buf: &[i16], pad_m: f64, bounds: &mut [f64; 4]) {
-    let mut i = 0;
-    while i + 1 < buf.len() {
-        let x = dequantize_city_meters(buf[i] as f64);
-        let y = dequantize_city_meters(buf[i + 1] as f64);
-        if x - pad_m < bounds[0] {
-            bounds[0] = x - pad_m;
-        }
-        if y - pad_m < bounds[1] {
-            bounds[1] = y - pad_m;
-        }
-        if x + pad_m > bounds[2] {
-            bounds[2] = x + pad_m;
-        }
-        if y + pad_m > bounds[3] {
-            bounds[3] = y + pad_m;
-        }
-        i += 2;
-    }
-}
 
 /// Lazily and deterministically synthesizes street-level geometry (`z10..z20`) for a settlement
 /// in quantized local tangent-plane meters (`Int16` at `0.25 m` resolution). `caches` holds the
@@ -69,73 +49,169 @@ pub enum CityStage {
 impl CityStage {
 }
 
-/// `synthesize_settlement_geometry`, stopping after `upto`.
-pub fn synthesize_settlement_geometry_upto(
-    state: &WorldState,
-    settlement: &Settlement,
-    caches: &CityCaches,
+/// The city's ground plan: its wards, its streets, and its walls and water.
+pub(super) struct CityFabric {
+    pub(super) ward_part: WardPartitionResult,
+    pub(super) streets: StreetNetworkResult,
+    pub(super) walls_water: WallsAndWaterResult,
+}
+
+/// One settlement's synthesis in progress: its site and style, the last step to run, and each
+/// step's own random stream.
+struct CitySynthesis<'c, 'a> {
+    ctx: &'c CitySiteContext<'a>,
+    profile: &'static CityStyleProfile,
     upto: CityStage,
-) -> RealizedSettlementGeometry {
-    use super::street_networks::StreetNetworkResult;
-    use super::walls_and_water::WallsAndWaterResult;
-    use super::wards_and_blocks::WardPartitionResult;
-    let ctx = build_city_site_context(state, settlement, caches);
-    let profile = city_style_profiles(ctx.style);
+    ward_rng: Prng,
+    street_rng: Prng,
+    wall_rng: Prng,
+    landmark_rng: Prng,
+    bldg_rng: Prng,
+    peri_rng: Prng,
+}
 
-    let seed = settlement.city_seed as f64;
-    let mut ward_rng = create_prng(derive_seed(seed, "micro-geometry:wards"));
-    let mut street_rng = create_prng(derive_seed(seed, "micro-geometry:streets"));
-    let mut wall_rng = create_prng(derive_seed(seed, "micro-geometry:walls"));
-    let mut landmark_rng = create_prng(derive_seed(seed, "micro-geometry:landmarks"));
-    let mut bldg_rng = create_prng(derive_seed(seed, "micro-geometry:buildings"));
-    let mut peri_rng = create_prng(derive_seed(seed, "micro-geometry:peri-urban"));
+/// The ward partition of a city whose wards step did not run.
+fn empty_ward_partition() -> WardPartitionResult {
+    WardPartitionResult {
+        wards: Vec::new(),
+        ward_rings: Vec::new(),
+        ground_areas: Vec::new(),
+        plaza_center: [0.0, 0.0],
+        plaza_radius_m: 0.0,
+        plaza_ring: Vec::new(),
+    }
+}
 
-    let mut ward_part = if upto >= CityStage::Wards {
-        partition_city_wards(&ctx, profile, &mut ward_rng)
-    } else {
-        WardPartitionResult {
-            wards: Vec::new(),
-            ward_rings: Vec::new(),
-            ground_areas: Vec::new(),
-            plaza_center: [0.0, 0.0],
-            plaza_radius_m: 0.0,
-            plaza_ring: Vec::new(),
+/// The walls and water of a city whose walls step did not run.
+fn empty_walls_and_water() -> WallsAndWaterResult {
+    WallsAndWaterResult {
+        walls: Vec::new(),
+        fort_nodes: Vec::new(),
+        water_areas: Vec::new(),
+        water_lines: Vec::new(),
+        wall_radii: Vec::new(),
+        water_area_rings: Vec::new(),
+    }
+}
+
+impl<'c, 'a> CitySynthesis<'c, 'a> {
+    /// Starts a settlement's synthesis, seeding each step's random stream from the city seed.
+    fn new(ctx: &'c CitySiteContext<'a>, settlement: &Settlement, upto: CityStage) -> Self {
+        let seed = settlement.city_seed as f64;
+        CitySynthesis {
+            ctx,
+            profile: city_style_profiles(ctx.style),
+            upto,
+            ward_rng: create_prng(derive_seed(seed, "micro-geometry:wards")),
+            street_rng: create_prng(derive_seed(seed, "micro-geometry:streets")),
+            wall_rng: create_prng(derive_seed(seed, "micro-geometry:walls")),
+            landmark_rng: create_prng(derive_seed(seed, "micro-geometry:landmarks")),
+            bldg_rng: create_prng(derive_seed(seed, "micro-geometry:buildings")),
+            peri_rng: create_prng(derive_seed(seed, "micro-geometry:peri-urban")),
         }
-    };
-    let mut streets = if upto >= CityStage::Streets {
-        generate_street_network(&ctx, ctx.palimpsest.street_profile(), &mut street_rng)
-    } else {
-        StreetNetworkResult { streets: Vec::new(), raw_lines: Vec::new(), gate_points: Vec::new(), rail_anchor: None, net: None }
-    };
-    let walls_water = if upto >= CityStage::Walls {
-        generate_walls_and_water(&ctx, ctx.palimpsest.wall_profile(), &streets, &mut wall_rng)
-    } else {
-        WallsAndWaterResult {
-            walls: Vec::new(),
-            fort_nodes: Vec::new(),
-            water_areas: Vec::new(),
-            water_lines: Vec::new(),
-            wall_radii: Vec::new(),
-            water_area_rings: Vec::new(),
-        }
-    };
-    if upto >= CityStage::Walls {
-        enforce_outer_sprawl_outside_walls(&ctx, &walls_water, &mut ward_part);
     }
 
-    let mut occupancy = CircleOccupancyGrid::new(f64::max(24.0, profile.block_size_m * 0.5));
-    let landmarks = if upto >= CityStage::Landmarks {
-        place_city_landmarks(&ctx, profile, &ward_part, &streets, &walls_water, &mut occupancy, &mut landmark_rng)
-    } else {
-        Vec::new()
-    };
-    // Ensure every transit hub & major/monumental institution connects directly onto the main paved
-    // arterial road network before ordinary buildings are packed around the streets.
-    if upto >= CityStage::Connect {
-        streets.connect_key_landmarks(&ctx, &landmarks);
+    /// Partitions the wards, lays the streets and raises the walls, then moves outer sprawl outside the walls.
+    fn lay_out_fabric(&mut self) -> CityFabric {
+        let (ctx, profile, upto) = (self.ctx, self.profile, self.upto);
+        let mut ward_part = if upto >= CityStage::Wards {
+            partition_city_wards(ctx, profile, &mut self.ward_rng)
+        } else {
+            empty_ward_partition()
+        };
+        let streets = if upto >= CityStage::Streets {
+            generate_street_network(ctx, ctx.palimpsest.street_profile(), &mut self.street_rng)
+        } else {
+            StreetNetworkResult { streets: Vec::new(), raw_lines: Vec::new(), gate_points: Vec::new(), rail_anchor: None, net: None }
+        };
+        let walls_water = if upto >= CityStage::Walls {
+            generate_walls_and_water(ctx, ctx.palimpsest.wall_profile(), &streets, &mut self.wall_rng)
+        } else {
+            empty_walls_and_water()
+        };
+        if upto >= CityStage::Walls {
+            enforce_outer_sprawl_outside_walls(ctx, &walls_water, &mut ward_part);
+        }
+        CityFabric { ward_part, streets, walls_water }
     }
-    // Clip realized streets cleanly outside any `ArtificialLake` / `Reservoir` (`CityWaterKind::Pond`)
-    // basins so zero city streets ever slash across a royal pleasure lake or urban pond!
+
+    /// Places the landmarks, joins the key ones to the main roads, keeps streets out of ponds, then packs the buildings.
+    fn place_structures(&mut self, fabric: &mut CityFabric) -> (Vec<CityLandmarkFeature>, Vec<CityBuildingFootprint>) {
+        let (ctx, profile, upto) = (self.ctx, self.profile, self.upto);
+        let CityFabric { ward_part, streets, walls_water } = fabric;
+        let mut occupancy = CircleOccupancyGrid::new(f64::max(24.0, profile.block_size_m * 0.5));
+        let landmarks = if upto >= CityStage::Landmarks {
+            place_city_landmarks(ctx, profile, ward_part, streets, walls_water, &mut occupancy, &mut self.landmark_rng)
+        } else {
+            Vec::new()
+        };
+        // Ensure every transit hub & major/monumental institution connects directly onto the main paved
+        // arterial road network before ordinary buildings are packed around the streets.
+        if upto >= CityStage::Connect {
+            streets.connect_key_landmarks(ctx, &landmarks);
+        }
+        clip_streets_outside_ponds(walls_water, streets);
+        let buildings = if upto >= CityStage::Buildings {
+            generate_city_buildings(
+                ctx,
+                profile,
+                ward_part,
+                streets,
+                walls_water,
+                &mut occupancy,
+                &mut self.bldg_rng,
+                &landmarks,
+            )
+        } else {
+            Vec::new()
+        };
+        (landmarks, buildings)
+    }
+
+    /// Lays the realized urban pad under the city (for the styles that have one) and splices the regional highways onto it.
+    fn add_urban_pad(
+        &self,
+        settlement: &Settlement,
+        fabric: &mut CityFabric,
+        landmarks: &[CityLandmarkFeature],
+        buildings: &[CityBuildingFootprint],
+    ) {
+        let (ctx, profile, upto) = (self.ctx, self.profile, self.upto);
+        let CityFabric { ward_part, streets, walls_water } = fabric;
+        if upto >= CityStage::Pad && (profile.emit_urban_pad || ctx.style == ArchitecturalStyle::NagaAmphibious || ctx.style == ArchitecturalStyle::Nomadic)
+        {
+            if let Some(pad_poly) = build_realized_urban_pad(ctx, streets, walls_water, landmarks, buildings) {
+                super::street_networks::highway_handoff::splice_regional_highway_handoffs(
+                    ctx,
+                    profile,
+                    &pad_poly,
+                    &walls_water.water_areas,
+                    streets,
+                );
+                ward_part.ground_areas.insert(
+                    0,
+                    CityGroundArea {
+                        id: 1,
+                        kind: CityGroundKind::UrbanPad,
+                        ward_id: settlement.wards.first().map(|w| w.id.clone()).unwrap_or_else(|| "ward-0".to_string()),
+                        ring: encode_meter_ring(&pad_poly),
+                        holes: None,
+                        tone: 0,
+                        min_zoom: 7,
+                        style_index: Some(ctx.style_index),
+                        detail_label: None,
+                        parcel_form: None,
+                        produce_good: None,
+                    },
+                );
+            }
+        }
+    }
+}
+
+/// Clip realized streets cleanly outside any `ArtificialLake` / `Reservoir` (`CityWaterKind::Pond`)
+/// basins so zero city streets ever slash across a royal pleasure lake or urban pond!
+fn clip_streets_outside_ponds(walls_water: &WallsAndWaterResult, streets: &mut StreetNetworkResult) {
     if !walls_water.water_areas.is_empty() {
         let pond_rings: Vec<Vec<[f64; 2]>> = walls_water
             .water_areas
@@ -153,134 +229,34 @@ pub fn synthesize_settlement_geometry_upto(
             .collect();
         super::street_networks::sanitize_rail_spurs::clip_encoded_streets_outside_ponds(&mut streets.streets, &pond_rings);
     }
-    let buildings = if upto >= CityStage::Buildings {
-        generate_city_buildings(
-            &ctx,
-            profile,
-            &ward_part,
-            &streets,
-            &walls_water,
-            &mut occupancy,
-            &mut bldg_rng,
-            &landmarks,
-        )
-    } else {
-        Vec::new()
-    };
+}
+
+/// `synthesize_settlement_geometry`, stopping after `upto`.
+pub fn synthesize_settlement_geometry_upto(
+    state: &WorldState,
+    settlement: &Settlement,
+    caches: &CityCaches,
+    upto: CityStage,
+) -> RealizedSettlementGeometry {
+    let ctx = build_city_site_context(state, settlement, caches);
+    let mut synthesis = CitySynthesis::new(&ctx, settlement, upto);
+    let mut fabric = synthesis.lay_out_fabric();
+    let (landmarks, buildings) = synthesis.place_structures(&mut fabric);
 
     if upto >= CityStage::Canopy {
-        append_arboreal_canopy_crowns(&ctx, &mut ward_part.ground_areas, &buildings, &landmarks, &mut ward_rng);
+        append_arboreal_canopy_crowns(&ctx, &mut fabric.ward_part.ground_areas, &buildings, &landmarks, &mut synthesis.ward_rng);
     }
+    synthesis.add_urban_pad(settlement, &mut fabric, &landmarks, &buildings);
 
-    if upto >= CityStage::Pad && (profile.emit_urban_pad || ctx.style == ArchitecturalStyle::NagaAmphibious || ctx.style == ArchitecturalStyle::Nomadic)
-    {
-        if let Some(pad_poly) = build_realized_urban_pad(&ctx, &streets, &walls_water, &landmarks, &buildings) {
-            super::street_networks::highway_handoff::splice_regional_highway_handoffs(
-                &ctx,
-                profile,
-                &pad_poly,
-                &walls_water.water_areas,
-                &mut streets,
-            );
-            ward_part.ground_areas.insert(
-                0,
-                CityGroundArea {
-                    id: 1,
-                    kind: CityGroundKind::UrbanPad,
-                    ward_id: settlement.wards.first().map(|w| w.id.clone()).unwrap_or_else(|| "ward-0".to_string()),
-                    ring: encode_meter_ring(&pad_poly),
-                    holes: None,
-                    tone: 0,
-                    min_zoom: 7,
-                    style_index: Some(ctx.style_index),
-                    detail_label: None,
-                    parcel_form: None,
-                    produce_good: None,
-                },
-            );
-        }
-    }
-
-    // Micro-labels: ward names at z14+ and localized institution names at z15..z16+
-    let mut labels: Vec<CityMicroLabel> = Vec::with_capacity(ward_part.wards.len() + landmarks.len());
-    let mut label_id = 1;
-    for w in &ward_part.wards {
-        labels.push(CityMicroLabel {
-            id: label_id,
-            text: w.name.clone(),
-            x_meters: w.centroid[0],
-            y_meters: w.centroid[1],
-            kind: CityMicroLabelKind::Ward,
-            min_zoom: 14,
-            priority: 10 + w.enclosure_rank,
-        });
-        label_id += 1;
-    }
-    for lm in &landmarks {
-        let is_major = lm.scale == InstitutionScale::Monumental || lm.scale == InstitutionScale::Major;
-        labels.push(CityMicroLabel {
-            id: label_id,
-            text: lm.localized_label.clone(),
-            x_meters: lm.centroid[0],
-            y_meters: lm.centroid[1],
-            kind: CityMicroLabelKind::Landmark,
-            min_zoom: if is_major { 15 } else { 16 },
-            priority: if is_major { 25 } else { 18 },
-        });
-        label_id += 1;
-    }
-
-    // Tight meter bounding box across all synthesized features
-    let mut bounds: [f64; 4] = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-    for w in &ward_part.wards {
-        expand_bounds_from_buffer(&w.ring, 0.0, &mut bounds);
-    }
-    for g in &ward_part.ground_areas {
-        expand_bounds_from_buffer(&g.ring, 0.0, &mut bounds);
-    }
-    for wa in &walls_water.water_areas {
-        expand_bounds_from_buffer(&wa.ring, 0.0, &mut bounds);
-    }
-    for wl in &walls_water.water_lines {
-        expand_bounds_from_buffer(&wl.coords, wl.width_meters, &mut bounds);
-    }
-    for st in &streets.streets {
-        expand_bounds_from_buffer(&st.coords, st.width_meters, &mut bounds);
-    }
-    for wall in &walls_water.walls {
-        expand_bounds_from_buffer(&wall.coords, wall.thickness_meters, &mut bounds);
-    }
-    for fnode in &walls_water.fort_nodes {
-        expand_bounds_from_buffer(&fnode.ring, 0.0, &mut bounds);
-    }
-    for b in &buildings {
-        expand_bounds_from_buffer(&b.ring, 0.0, &mut bounds);
-    }
-    for lm in &landmarks {
-        let lb = lm.bounds_meters;
-        if lb[0] < bounds[0] {
-            bounds[0] = lb[0];
-        }
-        if lb[1] < bounds[1] {
-            bounds[1] = lb[1];
-        }
-        if lb[2] > bounds[2] {
-            bounds[2] = lb[2];
-        }
-        if lb[3] > bounds[3] {
-            bounds[3] = lb[3];
-        }
-    }
-
-    if !bounds[0].is_finite() {
-        bounds = compute_quantized_bounds_meters(&encode_meter_ring(&ward_part.plaza_ring));
-    }
+    let labels = micro_labels(&fabric.ward_part, &landmarks);
+    let bounds = feature_bounds_meters(&fabric, &buildings, &landmarks);
 
     let peri_urban = if upto >= CityStage::All {
-        build_peri_urban_belt(&ctx, &streets, &walls_water, &landmarks, &buildings, &mut peri_rng)
+        build_peri_urban_belt(&ctx, &fabric.streets, &fabric.walls_water, &landmarks, &buildings, &mut synthesis.peri_rng)
     } else {
         None
     };
+    let CityFabric { ward_part, streets, walls_water } = fabric;
 
     RealizedSettlementGeometry {
         version: 1,

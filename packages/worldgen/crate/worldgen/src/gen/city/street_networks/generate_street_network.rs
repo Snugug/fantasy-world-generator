@@ -1,9 +1,4 @@
-//! Port of packages/generator/src/city/street-networks/generate-street-network.ts.
-//!
-//! The TS splits the giant original `generateStreetNetwork` into parts returning their closures and
-//! locals; here the whole closure state is one struct, [`StreetNetworkState`], and each part's
-//! closures are `impl` methods in that part's mirror file. `ctx` is passed to every method (the state
-//! outlives the site context: `connectKeyLandmarks` runs later).
+//! Street-network generation entry point (`generate_street_network`) and shared `StreetNetworkState`.
 
 use std::rc::Rc;
 
@@ -48,10 +43,21 @@ pub(crate) struct CrossingEnd {
     pub to: Pt,
 }
 
-/// The closure state of `generateStreetNetwork` that `connectKeyLandmarks` keeps using.
+/// Eminent-domain railway right-of-way mask: the rail corridors' segments near the town (each with its
+/// box: x0, y0, x1, y1, min x, min y, max x, max y), the box about them all and the corridor's half width.
+pub(crate) struct RailRightOfWay {
+    pub(crate) segs: Vec<[f64; 8]>,
+    pub(crate) b_min_x: f64,
+    pub(crate) b_min_y: f64,
+    pub(crate) b_max_x: f64,
+    pub(crate) b_max_y: f64,
+    pub(crate) corridor_half_w: f64,
+    pub(crate) corridor_half_w_sq: f64,
+}
+
+/// Shared mutable state built across street-network generation stages and retained for `connect_key_landmarks`.
 pub struct StreetNetworkState {
     pub(crate) profile: CityStyleProfile,
-    // ---- isInRailEminentDomain part
     pub(crate) base_radius_m: f64,
     pub(crate) scale_band: SettlementScaleBand,
     pub(crate) primary_axis_rad: f64,
@@ -67,17 +73,10 @@ pub struct StreetNetworkState {
     pub(crate) outer_ring_r: f64,
     pub(crate) dry_inner_r_sq: f64,
     pub(crate) emitted_bridges: Vec<EmittedBridge>,
-    pub(crate) rail_block_segs: Vec<[f64; 8]>,
-    pub(crate) rail_b_min_x: f64,
-    pub(crate) rail_b_min_y: f64,
-    pub(crate) rail_b_max_x: f64,
-    pub(crate) rail_b_max_y: f64,
-    pub(crate) rail_corridor_half_w: f64,
-    pub(crate) rail_corridor_half_w_sq: f64,
+    pub(crate) rail: RailRightOfWay,
     pub(crate) teleport_hub_pos: Option<Pt>,
     pub(crate) skyport_hub_pos: Option<Pt>,
-    // ---- addSpoke part
-    /// `radialArterialRays` (`{ angleRad, maxR }`); kept as the TS keeps it, never read.
+    /// Radial arterial rays recorded during spoke emission (`(angle_rad, max_r)`).
     #[allow(dead_code)]
     pub(crate) radial_arterial_rays: Vec<(f64, f64)>,
     pub(crate) core_outer_ring_r: f64,
@@ -93,23 +92,18 @@ pub struct StreetNetworkState {
     pub(crate) cached_main_comp_raw_len: Option<usize>,
     pub(crate) cached_main_comp_bridge_len: Option<usize>,
     pub(crate) cached_main_comp_result: Option<Rc<MainRoadComponents>>,
-    /// Raw-line index -> emitted bridge whose `pts` array the raw line shares (TS aliasing), for raw
-    /// lines pushed by `flushNewBridges` since `raw_lines` was last rebuilt.
+    /// Maps a flushed bridge raw-line index back to its `emitted_bridges` entry so point edits stay synced.
     pub(crate) bridge_of_raw: FxHashMap<usize, usize>,
-    // ---- ensureMainRoadConnectivity part
     pub(crate) real_gate_angles: Vec<f64>,
     pub(crate) transit_hub_angles: Vec<f64>,
-    // ---- addCrossing part
     pub(crate) rail_anchor: Option<RailStationAnchor>,
-    /// `yardRoadLines` as raw-line indexes (valid until the cut pass rebuilds `raw_lines`; then
-    /// `yard_raw` holds their new indexes).
+    /// Raw-line indices of goods-yard cart roads before station cutting rebuilds `raw_lines`.
     pub(crate) yard_road_lines: Vec<usize>,
     pub(crate) yard_raw: Vec<usize>,
     pub(crate) crossings: Vec<RawStreetLine>,
     pub(crate) crossing_ends: Vec<CrossingEnd>,
     pub(crate) unique_gates: Vec<GatePoint>,
     pub(crate) min_crossing_angle_rad: f64,
-    // ---- encodeNewRawLines part
     pub(crate) streets: Vec<CityStreetSegment>,
     pub(crate) id_seq: u32,
     pub(crate) encoded_raw_count: usize,
@@ -136,19 +130,19 @@ impl StreetNetworkState {
 }
 
 pub fn generate_street_network(ctx: &CitySiteContext, profile: &CityStyleProfile, rng: &mut Prng) -> StreetNetworkResult {
-    let mut s = StreetNetworkState::is_in_rail_eminent_domain_part(ctx, *profile);
-    s.add_spoke_part(ctx);
-    s.ensure_main_road_connectivity_part(ctx);
+    let mut s = StreetNetworkState::new(ctx, *profile);
+    s.init_pattern_geometry(ctx);
+    s.collect_approach_angles(ctx);
     // Streets propose river crossings first so urban bridges align with real avenues & grid axes;
     // embankments (for rivers >= 24 m) and any needed twin-bank fallback bridges run after.
     s.emit_street_pattern(ctx, profile, rng);
-    s.add_crossing_part(ctx);
+    s.connect_gates_and_transit_hubs(ctx);
     s.ensure_urban_bridges_and_embankments(ctx);
     if ctx.station.is_some() {
-        s.cut_line(ctx);
+        s.cut_streets_at_station(ctx);
     }
     s.connect_all_bridgeheads_to_streets(ctx);
-    s.encode_new_raw_lines_part(ctx);
+    s.finalize_and_encode_streets(ctx);
     let streets = std::mem::take(&mut s.streets);
     let raw_lines = std::mem::take(&mut s.raw_lines);
     let gate_points = std::mem::take(&mut s.unique_gates);

@@ -1,12 +1,11 @@
-//! Port of packages/generator/src/hydrology/major-basins.ts.
+//! Major basins (`BasinComponent`, `LakeRecord`, `hydrology_major_basins`) for hydrology.
 
 use super::coastal_breach::breach_shallow_coastal_rims;
-use super::extract_contour_polygons::flood_fill_ocean;
+use super::ocean_flood_fill::flood_fill_ocean;
 use super::extract_lake_contours::select_geomorphic_lakes;
-use super::fractal_displace_chain::clamp;
-use super::major_basins_relief::{compute_micro_relief_fields, MicroReliefFields};
-use crate::core::{create_prng, derive_seed, Prng, Waterbody, WaterbodyKind, WorldState, PIN_ELEVATION};
-use crate::gen::min_heap::MinHeap;
+use super::major_basins_relief::compute_micro_relief_fields;
+use super::priority_flood::{EndorheicSink, PriorityFlood};
+use crate::core::{derive_seed, MeshGraph, Waterbody, WaterbodyKind, WorldCells, WorldState, PIN_ELEVATION};
 use crate::gen::noise::create_noise_2d;
 
 #[derive(Clone, Debug)]
@@ -34,15 +33,14 @@ pub struct HydrologyMajorBasins {
     pub hydro_seed: u32,
     pub lake_records: Vec<LakeRecord>,
     pub n: usize,
-    pub rng: Prng,
     pub waterbodies: Vec<Waterbody>,
 }
 
-/// Part of `generateHydrology`: `meta`, `mesh`, `cells`, `hydroSeed`, `rng`, `reliefNoise` and what goes with them.
+/// Flood-fills boundary-connected ocean, applies priority-flood depression filling, and selects
+/// major endorheic and exorheic lake basins.
 pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
     let WorldState { meta, mesh, cells, .. } = state;
     let hydro_seed = derive_seed(meta.world_seed as f64, "stage:hydrology");
-    let rng = create_prng(hydro_seed);
     let relief_noise = create_noise_2d(derive_seed(hydro_seed as f64, "micro-relief"));
     let n = mesh.cell_count as usize;
     cells.waterbody_id.fill(-1);
@@ -57,160 +55,30 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
         polygon_rings: Vec::new(),
     }];
     // 2. Barnes (2014) Two-Queue Priority-Flood with 0..0.35m 2D FBM micro-relief
-    let MicroReliefFields { mut work_elev, norm_x, norm_y, ties } =
-        compute_micro_relief_fields(meta, mesh, cells, &relief_noise);
-    breach_shallow_coastal_rims(mesh, cells, &mut work_elev);
-    let tie_of = |c: usize| ties[c];
-    let mut filled = vec![0f64; n];
-    let mut flood_parent = vec![-1i32; n];
-    let mut visited = vec![0u8; n];
-    let mut open_heap = MinHeap::new();
-    let mut pit_queue = vec![0usize; n];
-    let mut pit_head = 0;
-    let mut pit_tail = 0;
-    let mut ocean_seed_count = 0;
+    let mut relief = compute_micro_relief_fields(meta, mesh, cells, &relief_noise);
+    breach_shallow_coastal_rims(mesh, cells, &mut relief.work_elev);
+    let mut flood = PriorityFlood::new(mesh, &relief, &relief_noise, n);
     let boundary_open = crate::gen::topology::is_boundary_open(meta.params.template);
-    for c in 0..n {
-        if cells.waterbody_id[c] == 0 {
-            let tie = tie_of(c);
-            filled[c] = work_elev[c] + tie;
-            visited[c] = 1;
-            open_heap.push(c as u32, filled[c]);
-            ocean_seed_count += 1;
-        } else if boundary_open && mesh.cell_boundary_flags[c] == 1 {
-            // Boundary-open templates (Mediterranean, OldWorld, etc.) drain off the map frame
-            // instead of ponding against the 90-degree rectangular map border.
-            let tie = tie_of(c);
-            filled[c] = work_elev[c] + tie;
-            visited[c] = 1;
-            open_heap.push(c as u32, filled[c]);
-        }
-    }
-    let mut endorheic_sink_cells: Vec<usize> = Vec::new();
-    let mut endorheic_sink_surface = 0.0;
-    if ocean_seed_count == 0 {
-        let mut min_boundary_elev = f64::INFINITY;
-        let mut min_interior_elev = f64::INFINITY;
-        let mut min_interior_cell: i64 = -1;
-
-        for c in 0..n {
-            let w = work_elev[c];
-            if mesh.cell_boundary_flags[c] == 1 {
-                if w < min_boundary_elev {
-                    min_boundary_elev = w;
-                }
-                let tie = tie_of(c);
-                filled[c] = w + tie;
-                visited[c] = 1;
-                open_heap.push(c as u32, filled[c]);
-            } else if w < min_interior_elev {
-                min_interior_elev = w;
-                min_interior_cell = c as i64;
-            }
-        }
-
-        if min_interior_cell >= 0 && min_interior_elev + 250.0 < min_boundary_elev {
-            let target_sink_count = clamp((n as f64 * 0.0085).round(), 6.0, 280.0) as usize;
-            let mut sink_heap = MinHeap::new();
-            let mut sink_seen = vec![0u8; n];
-            let mic = min_interior_cell as usize;
-            sink_seen[mic] = 1;
-            sink_heap.push(mic as u32, work_elev[mic]);
-
-            while endorheic_sink_cells.len() < target_sink_count && sink_heap.size() > 0 {
-                let cur = sink_heap.pop().unwrap().0 as usize;
-                if mesh.cell_boundary_flags[cur] == 1 {
-                    continue;
-                }
-                endorheic_sink_cells.push(cur);
-                if work_elev[cur] > endorheic_sink_surface {
-                    endorheic_sink_surface = work_elev[cur];
-                }
-                let s = mesh.cell_neighbor_offsets[cur] as usize;
-                let e = mesh.cell_neighbor_offsets[cur + 1] as usize;
-                for i in s..e {
-                    let nb = mesh.cell_neighbor_ids[i] as usize;
-                    if sink_seen[nb] == 0 && mesh.cell_boundary_flags[nb] == 0 {
-                        sink_seen[nb] = 1;
-                        sink_heap.push(nb as u32, work_elev[nb]);
-                    }
-                }
-            }
-
-            for &sc in &endorheic_sink_cells {
-                let tie = tie_of(sc);
-                filled[sc] = endorheic_sink_surface + tie;
-                visited[sc] = 1;
-                open_heap.push(sc as u32, filled[sc]);
-            }
-        }
-    }
-    let mut nb_buf = [0usize; 32];
-    while pit_head < pit_tail || open_heap.size() > 0 {
-        let c = if pit_head < pit_tail {
-            let v = pit_queue[pit_head];
-            pit_head += 1;
-            v
-        } else {
-            open_heap.pop().unwrap().0 as usize
-        };
-        let h_cur = filled[c];
-        let s = mesh.cell_neighbor_offsets[c] as usize;
-        let e = mesh.cell_neighbor_offsets[c + 1] as usize;
-
-        let mut nb_count = 0;
-        for i in s..e {
-            let nb = mesh.cell_neighbor_ids[i] as usize;
-            if visited[nb] != 0 {
-                continue;
-            }
-            if nb_count < nb_buf.len() {
-                nb_buf[nb_count] = nb;
-                nb_count += 1;
-            } else {
-                visited[nb] = 1;
-                flood_parent[nb] = c as i32;
-                if work_elev[nb] <= h_cur {
-                    filled[nb] = h_cur + 1.5e-4;
-                    pit_queue[pit_tail] = nb;
-                    pit_tail += 1;
-                } else {
-                    filled[nb] = work_elev[nb];
-                    open_heap.push(nb as u32, filled[nb]);
-                }
-            }
-        }
-
-        for i in 1..nb_count {
-            let v = nb_buf[i];
-            let kv = work_elev[v];
-            let mut j = i as i64 - 1;
-            while j >= 0 && work_elev[nb_buf[j as usize]] > kv {
-                nb_buf[(j + 1) as usize] = nb_buf[j as usize];
-                j -= 1;
-            }
-            nb_buf[(j + 1) as usize] = v;
-        }
-
-        for &nb in &nb_buf[..nb_count] {
-            if visited[nb] != 0 {
-                continue;
-            }
-            visited[nb] = 1;
-            flood_parent[nb] = c as i32;
-            let w_nb = work_elev[nb];
-            if w_nb <= h_cur {
-                let eps_step = 1.2e-4 + 6e-5 * (relief_noise.noise_2d(norm_x[nb] as f64 * 6.3, norm_y[nb] as f64 * 6.3) + 1.0);
-                filled[nb] = h_cur + eps_step;
-                pit_queue[pit_tail] = nb;
-                pit_tail += 1;
-            } else {
-                filled[nb] = w_nb;
-                open_heap.push(nb as u32, w_nb);
-            }
-        }
-    }
+    let ocean_seed_count = flood.seed_ocean_and_open_frame(cells, boundary_open);
+    let sink = if ocean_seed_count == 0 {
+        flood.seed_oceanless_world()
+    } else {
+        EndorheicSink { cells: Vec::new(), surface: 0.0 }
+    };
+    flood.run();
+    let PriorityFlood { filled, flood_parent, .. } = flood;
     // 3. FMG Depression Resolution
+    let basins = depression_basins(mesh, cells, &filled, &relief.work_elev);
+    let max_lakes = if !sink.cells.is_empty() { 9 } else { 10 };
+    let major = select_geomorphic_lakes(meta, mesh, cells, &filled, &flood_parent, &basins, max_lakes);
+    fill_minor_basins(cells, &filled, &basins, &major);
+    let lake_records = assign_lake_records(cells, sink, &basins, &major);
+    HydrologyMajorBasins { filled, flood_parent, hydro_seed, lake_records, n, waterbodies }
+}
+
+/// Connected components of cells the Priority-Flood raised by more than half a metre.
+fn depression_basins(mesh: &MeshGraph, cells: &WorldCells, filled: &[f64], work_elev: &[f64]) -> Vec<BasinComponent> {
+    let n = filled.len();
     let mut is_depressed = vec![0u8; n];
     for c in 0..n {
         if cells.waterbody_id[c] != 0 && filled[c] - work_elev[c] > 0.5 {
@@ -258,10 +126,13 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
         }
         basins.push(BasinComponent { cell_ids, max_depth, surface_elev, min_filled });
     }
-    let max_lakes = if !endorheic_sink_cells.is_empty() { 9 } else { 10 };
-    let major = select_geomorphic_lakes(meta, mesh, cells, &filled, &flood_parent, &basins, max_lakes);
+    basins
+}
+
+/// Raises the ground of every basin that is not kept as a lake to its filled level.
+fn fill_minor_basins(cells: &mut WorldCells, filled: &[f64], basins: &[BasinComponent], major: &[usize]) {
     let mut kept = vec![false; basins.len()];
-    for &i in &major {
+    for &i in major {
         kept[i] = true;
     }
     for (bi, basin) in basins.iter().enumerate() {
@@ -274,23 +145,32 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
             }
         }
     }
+}
+
+/// Numbers the lakes (endorheic sink first, then the kept basins) and stamps their cells.
+fn assign_lake_records(
+    cells: &mut WorldCells,
+    sink: EndorheicSink,
+    basins: &[BasinComponent],
+    major: &[usize],
+) -> Vec<LakeRecord> {
     let mut lake_records: Vec<LakeRecord> = Vec::new();
-    if !endorheic_sink_cells.is_empty() {
+    if !sink.cells.is_empty() {
         let wid = 1;
-        for &cid in &endorheic_sink_cells {
+        for &cid in &sink.cells {
             cells.waterbody_id[cid] = wid;
         }
         lake_records.push(LakeRecord {
             wid,
-            cell_ids: endorheic_sink_cells,
-            surface_elev: endorheic_sink_surface,
-            min_filled: endorheic_sink_surface,
+            cell_ids: sink.cells,
+            surface_elev: sink.surface,
+            min_filled: sink.surface,
             pour_lake_cell: -1,
             pour_exterior_cell: -1,
             kind: WaterbodyKind::SaltwaterLake,
         });
     }
-    for &bi in &major {
+    for &bi in major {
         let b = &basins[bi];
         let wid = lake_records.len() as i32 + 1;
         for &cid in &b.cell_ids {
@@ -306,5 +186,5 @@ pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
             kind: WaterbodyKind::FreshwaterLake,
         });
     }
-    HydrologyMajorBasins { filled, flood_parent, hydro_seed, lake_records, n, rng, waterbodies }
+    lake_records
 }

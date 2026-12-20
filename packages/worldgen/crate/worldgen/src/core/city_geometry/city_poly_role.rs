@@ -1,15 +1,15 @@
-//! Port of packages/core/src/city-geometry/city-poly-role.ts.
+//! City poly role types (`CityWardPolygon`, `CityGroundArea`, `CityWaterArea`, `CityWaterLine`) for city geometry.
 
 use crate::core::ontology::{InstitutionKind, InstitutionScale, TradeGood, UrbanDensity, WallMaterial, WardLandUse, WealthStratum};
-use fmg_js::js_string_enum;
-use fmg_js::jsb::Int16Array;
+use crate::string_enum;
+use crate::jsb::Int16Array;
 use serde::{Deserialize, Serialize};
 
 /// 0.25 m per quantized integer unit.
 pub const CITY_METER_SCALE: f64 = 4.0;
 pub const CITY_MAX_QUANTIZED: f64 = 32767.0;
 
-js_string_enum! {
+string_enum! {
     pub enum CityGroundKind {
         UrbanPad = "urban-pad",
         Block = "block",
@@ -29,7 +29,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum CityWaterKind {
         Canal = "canal",
         Moat = "moat",
@@ -42,7 +42,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum CityStreetTier {
         Arterial = "arterial",
         Secondary = "secondary",
@@ -55,7 +55,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum CityBuildingKind {
         Residential = "residential",
         Commercial = "commercial",
@@ -83,7 +83,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum CityLandmarkPartRole {
         Plinth = "plinth",
         Main = "main",
@@ -98,7 +98,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum CityFortNodeKind {
         Tower = "tower",
         Bastion = "bastion",
@@ -130,20 +130,20 @@ pub struct CityGroundArea {
     pub kind: CityGroundKind,
     pub ward_id: String,
     pub ring: Int16Array,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_undef")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
     pub holes: Option<Option<Vec<Int16Array>>>,
     pub tone: u32,
     pub min_zoom: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style_index: Option<u32>,
     /// Optional specific crop, orchard, livestock, or mine name (e.g., "Winter Wheat", "Apple Orchard", "Iron Mine").
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_undef")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
     pub detail_label: Option<Option<String>>,
     /// Optional parcel form / subtype shown in inspector kicker (e.g., "Open-field strip", "Market garden", "Draft paddock").
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_undef")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
     pub parcel_form: Option<Option<String>>,
     /// Optional primary trade good produced on this parcel (e.g., `'fruit'`, `'grain'`, `'dairy'`, `'olive-oil'`, `'gems'`).
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_undef")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
     pub produce_good: Option<Option<TradeGood>>,
 }
 
@@ -154,7 +154,7 @@ pub struct CityWaterArea {
     pub kind: CityWaterKind,
     pub ring: Int16Array,
     /// Absent (`None`), `undefined` (`Some(None)`) or holes.
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_undef")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
     pub holes: Option<Option<Vec<Int16Array>>>,
     pub min_zoom: u32,
 }
@@ -191,7 +191,7 @@ pub struct CityStreetSegment {
     pub rail_bridge: Option<bool>,
 }
 
-js_string_enum! {
+string_enum! {
     /// How a street crosses a railway (CityStreetSegment.railCrossing).
     pub enum CityRailCrossing {
         Bridge = "bridge",
@@ -237,7 +237,7 @@ pub struct CityBuildingFootprint {
     pub kind: CityBuildingKind,
     pub ring: Int16Array,
     /// Absent (`None`), `undefined` (`Some(None)`) or holes.
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_undef")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
     pub holes: Option<Option<Vec<Int16Array>>>,
     pub roof_tone: u32,
     /// `1 | 2 | 3`.
@@ -252,7 +252,7 @@ pub struct CityBuildingFootprint {
 pub struct CityLandmarkPart {
     pub ring: Int16Array,
     /// Absent (`None`), `undefined` (`Some(None)`) or holes.
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "fmg_js::jsb::field::absent_or_undef")]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
     pub holes: Option<Option<Vec<Int16Array>>>,
     pub role: CityLandmarkPartRole,
     pub roof_tone: u32,

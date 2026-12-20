@@ -1,24 +1,21 @@
-//! Port of packages/generator/src/city/landmarks.ts (barrel) and the city/landmarks/ directory.
+//! City landmark placement and multi-part architectural geometry:
+//! institution ordering, street/water/rail clearance, street-anchor and shoreline berthing,
+//! architectural part builders, rail station buildings/canopies, and precursor ruins.
 
-pub mod base_radius_m;
-pub mod beside_street;
-pub mod block1;
-pub mod build_landmark_parts_args;
-pub mod build_landmark_parts;
-pub mod core_kinds;
+mod beside_street;
+mod build_landmark_parts;
 mod fallback_spots;
-pub mod is_blocked_spot;
-pub mod landmark_parts_part2;
-pub mod landmarks_init;
-pub mod parts_2;
-pub mod parts;
-pub mod place_city_landmarks_args;
-pub mod place_city_landmarks_part3;
-pub mod place_city_landmarks_parts_args;
-pub mod place_city_landmarks;
-pub mod push_part;
-pub mod rail_station_building;
-pub mod street_segment_index;
+mod harbor_berth;
+mod landmark_kind_shapes;
+mod landmark_placement;
+mod landmarks_init;
+mod place_city_landmarks;
+mod precursor_ruins;
+mod rail_station_building;
+mod spot_clearance;
+mod station_canopies;
+mod street_segment_index;
+mod workshop_shapes;
 
 pub use place_city_landmarks::place_city_landmarks;
 pub use rail_station_building::rail_station_building;

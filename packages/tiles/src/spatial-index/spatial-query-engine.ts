@@ -3,6 +3,14 @@ import { assignRailServiceColors } from '../rail-service-colors.js';
 import { groupRingsIntoPolygons } from '../world-geojson.js';
 import { buildRiverMetaIndex } from './build-river-meta-index.js';
 import {
+  buildMercatorKdIndex,
+  buildPointEntityItems,
+  buildRiverSpatialItems,
+  buildRouteSegmentItems,
+  buildRuralSiteItems,
+  buildSettlementItems,
+} from './build-spatial-trees.js';
+import {
   buildPolygonTree,
   type HitRiverMeta,
   type HitTestResult,
@@ -12,13 +20,10 @@ import {
 import { spatialQueryEngineQueryFeaturesAt } from './spatial-query-engine-query-features-at.js';
 import {
   type Culture,
-  degToRad,
   type Language,
-  lonLatToMercatorNormalized,
   type Municipality,
   type Polity,
   type Province,
-  radToDeg,
   type Religion,
   type River,
   type RiverWaterPolygon,
@@ -32,28 +37,28 @@ import {
   type Waterfall,
   type WorldState,
 } from '@fantasy-maps/core';
-import KDBush from 'kdbush';
-import RBush from 'rbush';
+import { StaticBBoxIndex } from './bbox-index.js';
+import type { MercatorPointGrid } from './mercator-point-grid.js';
 
 export class SpatialQueryEngine {
-  readonly mercatorKd: KDBush;
+  readonly mercatorKd: MercatorPointGrid;
   readonly cellNx: Float64Array;
   readonly cellNy: Float64Array;
   readonly mercatorSearchRadius: number;
   readonly hasLandmassPolygons: boolean;
-  readonly landmassTree: RBush<
+  readonly landmassTree: StaticBBoxIndex<
     IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>
   >;
-  readonly lakeTree: RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>;
-  readonly settlementTree = new RBush<IndexedEntity<Settlement>>();
-  readonly volcanoTree = new RBush<IndexedEntity<Volcano>>();
-  readonly waterfallTree = new RBush<IndexedEntity<Waterfall>>();
-  readonly ruralSiteTree = new RBush<IndexedEntity<RuralSite>>();
-  readonly riverSegmentTree = new RBush<
+  readonly lakeTree: StaticBBoxIndex<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>;
+  readonly settlementTree = new StaticBBoxIndex<IndexedEntity<Settlement>>();
+  readonly volcanoTree = new StaticBBoxIndex<IndexedEntity<Volcano>>();
+  readonly waterfallTree = new StaticBBoxIndex<IndexedEntity<Waterfall>>();
+  readonly ruralSiteTree = new StaticBBoxIndex<IndexedEntity<RuralSite>>();
+  readonly riverSegmentTree = new StaticBBoxIndex<
     IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>
   >();
-  readonly riverPolygonTree = new RBush<IndexedEntity<{ river: River; poly: RiverWaterPolygon }>>();
-  readonly routeSegmentTree = new RBush<
+  readonly riverPolygonTree = new StaticBBoxIndex<IndexedEntity<{ river: River; poly: RiverWaterPolygon }>>();
+  readonly routeSegmentTree = new StaticBBoxIndex<
     IndexedEntity<{ route: Route; ax: number; ay: number; bx: number; by: number }>
   >();
   readonly polityById = new Map<number, Polity>();
@@ -77,28 +82,12 @@ export class SpatialQueryEngine {
   ) {
     const { mesh, meta } = state;
     this.planetRadiusMeters = meta.planetRadiusMeters;
-    const cellCount = mesh.cellCount;
-    this.cellNx = new Float64Array(cellCount);
-    this.cellNy = new Float64Array(cellCount);
-    this.mercatorKd = new KDBush(Math.max(1, cellCount));
-    for (let c = 0; c < cellCount; c++) {
-      const [nx, ny] = lonLatToMercatorNormalized(mesh.cellLon[c]!, mesh.cellLat[c]!);
-      this.cellNx[c] = nx;
-      this.cellNy[c] = ny;
-      this.mercatorKd.add(nx, ny);
-    }
-    if (cellCount === 0) {
-      this.mercatorKd.add(0.5, 0.5);
-    }
-    this.mercatorKd.finish();
 
-    const [nxMin, nyNorth] = lonLatToMercatorNormalized(meta.bounds.minLon, meta.bounds.maxLat);
-    const [nxMax, nySouth] = lonLatToMercatorNormalized(meta.bounds.maxLon, meta.bounds.minLat);
-    const mercSpan = Math.max(Math.abs(nxMax - nxMin), Math.abs(nySouth - nyNorth));
-    this.mercatorSearchRadius = Math.max(
-      1e-3,
-      (mercSpan / Math.sqrt(Math.max(1, cellCount))) * 2.8,
-    );
+    const kd = buildMercatorKdIndex(mesh, meta);
+    this.mercatorKd = kd.mercatorKd;
+    this.cellNx = kd.cellNx;
+    this.cellNy = kd.cellNy;
+    this.mercatorSearchRadius = kd.mercatorSearchRadius;
 
     const groupedLand = groupRingsIntoPolygons(state.landmassPolygons);
     this.hasLandmassPolygons = groupedLand.length > 0;
@@ -121,134 +110,19 @@ export class SpatialQueryEngine {
     for (const rt of state.routes) this.routeById.set(rt.id, rt);
     this.railServiceColorById = assignRailServiceColors(state.railServices ?? [], state.routes);
 
-    const vItems: Array<IndexedEntity<Volcano>> = (state.volcanoes ?? []).map((v) => ({
-      minX: v.lon,
-      minY: v.lat,
-      maxX: v.lon,
-      maxY: v.lat,
-      entity: v,
-    }));
-    this.volcanoTree.load(vItems);
+    this.volcanoTree.load(buildPointEntityItems(state.volcanoes ?? []));
+    this.waterfallTree.load(buildPointEntityItems(state.waterfalls ?? []));
+    this.ruralSiteTree.load(buildRuralSiteItems(state.ruralSites ?? [], meta.planetRadiusMeters));
+    this.settlementTree.load(buildSettlementItems(state.settlements, meta.planetRadiusMeters));
 
-    const wfItems: Array<IndexedEntity<Waterfall>> = (state.waterfalls ?? []).map((wf) => ({
-      minX: wf.lon,
-      minY: wf.lat,
-      maxX: wf.lon,
-      maxY: wf.lat,
-      entity: wf,
-    }));
-    this.waterfallTree.load(wfItems);
-
-    const rsRadiusM = meta.planetRadiusMeters;
-    const rsItems: Array<IndexedEntity<RuralSite>> = (state.ruralSites ?? []).map((rs) => {
-      const cosLat = Math.max(0.05, Math.cos(degToRad(rs.lat)));
-      const padM = Math.max(350, rs.radiusMeters * 1.45);
-      const padLat = radToDeg(padM / rsRadiusM);
-      const padLon = radToDeg(padM / (rsRadiusM * cosLat));
-      return {
-        minX: rs.lon - padLon,
-        minY: rs.lat - padLat,
-        maxX: rs.lon + padLon,
-        maxY: rs.lat + padLat,
-        entity: rs,
-      };
-    });
-    this.ruralSiteTree.load(rsItems);
-
-    const radiusM = meta.planetRadiusMeters;
-    const sItems: Array<IndexedEntity<Settlement>> = state.settlements.map((s) => {
-      let maxLonR = 0;
-      let maxLatR = 0;
-      for (const [x, y] of s.boundaryPolygon) {
-        const dl = Math.abs(x - s.lon);
-        const dt = Math.abs(y - s.lat);
-        if (dl > maxLonR) maxLonR = dl;
-        if (dt > maxLatR) maxLatR = dt;
-      }
-      const cosLat = Math.max(0.05, Math.cos(degToRad(s.lat)));
-      const minPadLat = radToDeg(4_500 / radiusM);
-      const minPadLon = radToDeg(4_500 / (radiusM * cosLat));
-      const padLon = Math.max(0.05, maxLonR * 3.5, minPadLon);
-      const padLat = Math.max(0.05, maxLatR * 3.5, minPadLat);
-      return {
-        minX: s.lon - padLon,
-        minY: s.lat - padLat,
-        maxX: s.lon + padLon,
-        maxY: s.lat + padLat,
-        entity: s,
-      };
-    });
-    this.settlementTree.load(sItems);
-
-    const rItems: Array<
-      IndexedEntity<{ river: River; ax: number; ay: number; bx: number; by: number }>
-    > = [];
-    const rPolyItems: Array<IndexedEntity<{ river: River; poly: RiverWaterPolygon }>> = [];
-    const pushRiverSegments = (river: River, coords: Float32Array) => {
-      for (let i = 0; i < coords.length - 2; i += 2) {
-        const ax = coords[i]!;
-        const ay = coords[i + 1]!;
-        const bx = coords[i + 2]!;
-        const by = coords[i + 3]!;
-        rItems.push({
-          minX: Math.min(ax, bx),
-          minY: Math.min(ay, by),
-          maxX: Math.max(ax, bx),
-          maxY: Math.max(ay, by),
-          entity: { river, ax, ay, bx, by },
-        });
-      }
-    };
-    for (const river of state.rivers) {
-      pushRiverSegments(river, river.coordinates);
-      for (const ch of river.channels ?? []) {
-        pushRiverSegments(river, ch.coordinates);
-      }
-      for (const poly of river.waterPolygons ?? []) {
-        const ring = poly.outerRing;
-        if (ring.length < 6) continue;
-        let minX = Infinity;
-        let minY = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-        for (let k = 0; k + 1 < ring.length; k += 2) {
-          const x = ring[k]!;
-          const y = ring[k + 1]!;
-          if (x < minX) minX = x;
-          if (y < minY) minY = y;
-          if (x > maxX) maxX = x;
-          if (y > maxY) maxY = y;
-        }
-        rPolyItems.push({ minX, minY, maxX, maxY, entity: { river, poly } });
-      }
-    }
-    this.riverSegmentTree.load(rItems);
-    this.riverPolygonTree.load(rPolyItems);
-
-    const rtItems: Array<
-      IndexedEntity<{ route: Route; ax: number; ay: number; bx: number; by: number }>
-    > = [];
-    const allRoutes = state.ruralRoutes?.length ? [...state.routes, ...state.ruralRoutes] : state.routes;
-    for (const route of allRoutes) {
-      for (let i = 0; i < route.coordinates.length - 2; i += 2) {
-        const ax = route.coordinates[i]!;
-        const ay = route.coordinates[i + 1]!;
-        const bx = route.coordinates[i + 2]!;
-        const by = route.coordinates[i + 3]!;
-        rtItems.push({
-          minX: Math.min(ax, bx),
-          minY: Math.min(ay, by),
-          maxX: Math.max(ax, bx),
-          maxY: Math.max(ay, by),
-          entity: { route, ax, ay, bx, by },
-        });
-      }
-    }
-    this.routeSegmentTree.load(rtItems);
+    const { segmentItems, polygonItems } = buildRiverSpatialItems(state.rivers);
+    this.riverSegmentTree.load(segmentItems);
+    this.riverPolygonTree.load(polygonItems);
+    this.routeSegmentTree.load(buildRouteSegmentItems(state.routes, state.ruralRoutes));
 
     this.riverMetaById = buildRiverMetaIndex(
       state,
-      radiusM,
+      meta.planetRadiusMeters,
       this.waterbodyKindById,
       this.riverSegmentTree,
       this.settlementTree,
@@ -258,7 +132,7 @@ export class SpatialQueryEngine {
   isPointInTree(
     lon: number,
     lat: number,
-    tree: RBush<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>,
+    tree: StaticBBoxIndex<IndexedEntity<ReadonlyArray<ReadonlyArray<[number, number]>>>>,
   ): boolean {
     const candidates = tree.search({ minX: lon, minY: lat, maxX: lon, maxY: lat });
     for (let i = 0; i < candidates.length; i++) {

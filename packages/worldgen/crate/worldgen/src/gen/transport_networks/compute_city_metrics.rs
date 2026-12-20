@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/transport-networks/compute-city-metrics.ts.
-//!
-//! `CityMetrics`, `TransportContext`, `pairKey`, `pairsOf`, `endpointsOf` and what goes with them.
+//! Compute city metrics (`CityMetrics`, `TransportContext`, `pair_key`, `pairs_of`) for transport networks.
 
 use super::pave_for_rail::pave_for_rail;
 use super::upgrade_station_feeders::upgrade_station_feeders;
@@ -15,7 +13,7 @@ use crate::gen::rail::plan::RailReports;
 use crate::gen::rail::traffic::refresh_rail_traffic;
 use crate::gen::road_graph::river_threshold_for;
 use crate::gen::terrain_ground::TerrainGround;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, BTreeSet};
 

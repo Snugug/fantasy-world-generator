@@ -76,8 +76,16 @@ pub fn call_limit(water_port_ids: &rustc_hash::FxHashSet<u32>, x: &Settlement) -
 }
 
 impl<'a> Plan<'a> {
-    /// The straighten part: the square search's scratch and the rivers' cells.
+    /// The straighten part: reuses `memo.straighten` across replan rounds (the rivers never move).
     pub fn plan_straighten(&mut self) {
+        if let Some(mut kept) = self.args.memo.straighten.take() {
+            if kept.sq_gen == u32::MAX {
+                kept.sq_stamp.fill(0);
+                kept.sq_gen = 0;
+            }
+            self.straighten = kept;
+            return;
+        }
         let state = self.args.state;
         let mesh = &state.mesh;
         let total = mesh.cell_neighbor_ids.len();

@@ -4,8 +4,8 @@
 use super::route_clearance::{compound_clear_m, RouteClearanceIndex};
 use super::snap_waterfront::{waterfront_footprint_is_dry, waterward_orientation, WaterfrontSnap};
 use crate::core::{RuralSiteKind, WorldState};
-use crate::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index;
-use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
+use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex, ShoreEdge};
+use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
 use std::f64::consts::PI;
 
 const DEG_TO_RAD: f64 = PI / 180.0;
@@ -25,21 +25,48 @@ pub fn snap_saltworks_to_shoreline(
     let m_lat = state.meta.planet_radius_meters * DEG_TO_RAD;
     let m_lon = m_lat * f64::cos(lat * DEG_TO_RAD).max(0.15);
     let clear_m = compound_clear_m(RuralSiteKind::Saltworks);
-    let salt_probes: &[[f64; 2]] = &[
-        [0.0, 0.0],
-        [-115.0, 48.0],
-        [75.0, 48.0],
-        [-115.0, -56.0],
-        [75.0, -56.0],
-        [135.0, 28.0],
-        [135.0, -28.0],
-    ];
+    let snapper =
+        SaltShoreSnapper { state, routes, river_idx: &river_idx, dry_idx: &dry_idx, lon, lat, max_dist_m, m_lat, m_lon, clear_m };
 
     let mut best: Option<(f64, WaterfrontSnap)> = None;
     let pad_lat = max_dist_m / m_lat;
     let pad_lon = max_dist_m / m_lon;
 
-    dry_idx.for_each_salt_shore_edge(lon, lat, pad_lon, pad_lat, |edge| {
+    dry_idx.for_each_salt_shore_edge(lon, lat, pad_lon, pad_lat, |edge| snapper.snap_to_edge(edge, &mut best));
+
+    best.map(|(_, s)| s)
+}
+
+/// Dry landward compound probes of a saltworks, in site-local meters.
+const SALT_PROBES: &[[f64; 2]] = &[
+    [0.0, 0.0],
+    [-115.0, 48.0],
+    [75.0, 48.0],
+    [-115.0, -56.0],
+    [75.0, -56.0],
+    [135.0, 28.0],
+    [135.0, -28.0],
+];
+
+/// The point a saltworks is being snapped from and the indexes its shore search reads.
+struct SaltShoreSnapper<'a> {
+    state: &'a WorldState,
+    routes: &'a RouteClearanceIndex,
+    river_idx: &'a RiverCrossingIndex,
+    dry_idx: &'a RenderedDryLandIndex,
+    lon: f64,
+    lat: f64,
+    max_dist_m: f64,
+    m_lat: f64,
+    m_lon: f64,
+    clear_m: f64,
+}
+
+impl SaltShoreSnapper<'_> {
+    /// Replaces `best` with a site set back inland of this shore edge, if the edge is nearer than
+    /// `best` and some setback is road-clear and dry.
+    fn snap_to_edge(&self, edge: ShoreEdge, best: &mut Option<(f64, WaterfrontSnap)>) {
+        let (lon, lat, m_lon, m_lat) = (self.lon, self.lat, self.m_lon, self.m_lat);
         let a = edge.a;
         let b = edge.b;
         let abx = (b[0] - a[0]) * m_lon;
@@ -54,7 +81,7 @@ pub fn snap_saltworks_to_shoreline(
         let sx = a[0] + (b[0] - a[0]) * t;
         let sy = a[1] + (b[1] - a[1]) * t;
         let d = crate::math::len2((lon - sx) * m_lon, (lat - sy) * m_lat);
-        if d > max_dist_m || best.is_some_and(|(bd, _)| d >= bd) {
+        if d > self.max_dist_m || best.is_some_and(|(bd, _)| d >= bd) {
             return;
         }
 
@@ -63,39 +90,43 @@ pub fn snap_saltworks_to_shoreline(
         let ny0 = abx / ab_l;
         let p_pos = (sx + (nx0 * 35.0) / m_lon, sy + (ny0 * 35.0) / m_lat);
         let p_neg = (sx - (nx0 * 35.0) / m_lon, sy - (ny0 * 35.0) / m_lat);
-        let pos_dry = dry_idx.is_dry_land(p_pos.0, p_pos.1);
-        let neg_dry = dry_idx.is_dry_land(p_neg.0, p_neg.1);
+        let pos_dry = self.dry_idx.is_dry_land(p_pos.0, p_pos.1);
+        let neg_dry = self.dry_idx.is_dry_land(p_neg.0, p_neg.1);
         let (in_nx, in_ny) = match (pos_dry, neg_dry) {
             (true, false) => (nx0, ny0),
             (false, true) => (-nx0, -ny0),
             _ => return,
         };
+        if let Some(snap) = self.site_inland_of(sx, sy, in_nx, in_ny, edge.is_ocean) {
+            *best = Some((d, snap));
+        }
+    }
+
+    /// The first setback inland of shore point `(sx, sy)` along `(in_nx, in_ny)` that is clear of
+    /// roads and keeps the compound dry.
+    fn site_inland_of(&self, sx: f64, sy: f64, in_nx: f64, in_ny: f64, is_ocean: bool) -> Option<WaterfrontSnap> {
+        let (m_lon, m_lat) = (self.m_lon, self.m_lat);
         let orient = waterward_orientation(-in_nx, -in_ny);
 
         for &setback in &[110.0, 145.0, 185.0, 230.0] {
             let bx = sx + (in_nx * setback) / m_lon;
             let by = sy + (in_ny * setback) / m_lat;
-            if !routes.is_clear_of_routes(bx, by, clear_m) {
+            if !self.routes.is_clear_of_routes(bx, by, self.clear_m) {
                 continue;
             }
-            if !waterfront_footprint_is_dry(state, &river_idx, bx, by, orient, salt_probes, m_lon, m_lat) {
+            if !waterfront_footprint_is_dry(self.state, self.river_idx, bx, by, orient, SALT_PROBES, m_lon, m_lat) {
                 continue;
             }
-            best = Some((
-                d,
-                WaterfrontSnap {
-                    lon: bx,
-                    lat: by,
-                    orientation_rad: orient,
-                    on_coast: edge.is_ocean,
-                    on_river: river_idx.query_river_water(bx, by, 500.0, 4.0).is_some(),
-                },
-            ));
-            break;
+            return Some(WaterfrontSnap {
+                lon: bx,
+                lat: by,
+                orientation_rad: orient,
+                on_coast: is_ocean,
+                on_river: self.river_idx.query_river_water(bx, by, 500.0, 4.0).is_some(),
+            });
         }
-    });
-
-    best.map(|(_, s)| s)
+        None
+    }
 }
 
 /// Truthful river proximity for `RuralSiteContext::on_river` across ALL 13 `RuralSiteKind`s

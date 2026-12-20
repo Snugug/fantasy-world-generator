@@ -89,30 +89,8 @@ pub(crate) fn conflicts_with_any_bridge_or_rail(
 }
 
 impl StreetNetworkState {
-    /// Post-street-pattern bridge guarantee & riverside embankments:
-    /// 1. Emits riverside embankment boulevards strictly on rivers with real channel width `>= 24 m`
-    ///    (leaving narrow `< 24 m` headwater creeks natural without 50 m twin-road trenches).
-    /// 2. If street-proposed crossings did not already satisfy the twin-bank minimum bridge guarantee
-    ///    (`>= 1` for Village/Town, `>= 2` for City/Metropolis when spaced sites exist), adds
-    ///    fallback crossings scored by proximity to actual street endpoints on BOTH banks.
-    pub(crate) fn ensure_urban_bridges_and_embankments(&mut self, ctx: &CitySiteContext) {
-        if !ctx.has_rivers() {
-            return;
-        }
-        self.emit_riverside_embankment_streets(ctx);
-        if ctx.is_single_bank_estuary() {
-            return;
-        }
-        let min_required = match ctx.scale_band {
-            SettlementScaleBand::City | SettlementScaleBand::Metropolis => 2,
-            _ => 1,
-        };
-        let has_secondary = ctx.queries.bank_grid.as_ref().is_some_and(|g| g.has_allowed_secondary_bank());
-        if !has_secondary || self.emitted_bridges.len() >= min_required {
-            return;
-        }
-
-        let max_span = max_bridge_span_for(ctx.scale_band, CityStreetTier::Arterial);
+    /// Fallback crossing sites along the rivers within reach, scored by proximity to actual streets on both banks (best first).
+    fn fallback_crossing_candidates(&self, ctx: &CitySiteContext, max_span: f64) -> Vec<(f64, Pt, Pt, f64)> {
         let [cx, cy] = ctx.center;
         let reach_r = self.base_radius_m * 1.08;
         let mut candidates: Vec<(f64, Pt, Pt, f64)> = Vec::new();
@@ -155,10 +133,14 @@ impl StreetNetworkState {
             }
         }
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+        candidates
+    }
 
+    /// Bridges the best fallback sites until `min_required` bridges stand, relaxing abutment and spacing by pass.
+    fn add_fallback_bridges(&mut self, ctx: &CitySiteContext, candidates: &[(f64, Pt, Pt, f64)], min_required: usize) {
         let bw = f64::max(12.0, self.profile.arterial_width_m * 1.25);
         for &(abut, enforce_sp) in &[(4.5_f64, true), (2.5, true), (2.5, false)] {
-            for &(_, pa, pb, span) in &candidates {
+            for &(_, pa, pb, span) in candidates {
                 if self.emitted_bridges.len() >= min_required {
                     break;
                 }
@@ -185,6 +167,35 @@ impl StreetNetworkState {
                 self.emitted_bridges.push(EmittedBridge { mid, pts: vec![b0, b1], width_m: bw });
             }
         }
+    }
+
+    /// Post-street-pattern bridge guarantee & riverside embankments:
+    /// 1. Emits riverside embankment boulevards strictly on rivers with real channel width `>= 24 m`
+    ///    (leaving narrow `< 24 m` headwater creeks natural without 50 m twin-road trenches).
+    /// 2. If street-proposed crossings did not already satisfy the twin-bank minimum bridge guarantee
+    ///    (`>= 1` for Village/Town, `>= 2` for City/Metropolis when spaced sites exist), adds
+    ///    fallback crossings scored by proximity to actual street endpoints on BOTH banks.
+    pub(crate) fn ensure_urban_bridges_and_embankments(&mut self, ctx: &CitySiteContext) {
+        if !ctx.has_rivers() {
+            return;
+        }
+        self.emit_riverside_embankment_streets(ctx);
+        if ctx.is_single_bank_estuary() {
+            return;
+        }
+        let min_required = match ctx.scale_band {
+            SettlementScaleBand::City | SettlementScaleBand::Metropolis => 2,
+            _ => 1,
+        };
+        let has_secondary = ctx.queries.bank_grid.as_ref().is_some_and(|g| g.has_allowed_secondary_bank());
+        if !has_secondary || self.emitted_bridges.len() >= min_required {
+            return;
+        }
+
+        let max_span = max_bridge_span_for(ctx.scale_band, CityStreetTier::Arterial);
+        let candidates = self.fallback_crossing_candidates(ctx, max_span);
+
+        self.add_fallback_bridges(ctx, &candidates, min_required);
         self.flush_new_bridges();
     }
 

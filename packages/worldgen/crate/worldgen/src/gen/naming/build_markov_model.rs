@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/naming/build-markov-model.ts.
-//!
 //! Strings here are handled as sequences of `char`s where the TS indexes UTF-16 code units: the same
 //! thing for every character in the Basic Multilingual Plane, which covers all namebase data (the
 //! built-in corpus is ASCII).
@@ -134,17 +132,11 @@ pub fn contains_vowel_chars(chars: &[char]) -> bool {
     chars.iter().any(|&c| is_vowel_char(c))
 }
 
-/// `s.trim()` with JS's whitespace set.
-#[inline]
-pub fn js_trim(s: &str) -> &str {
-    s.trim()
-}
-
 /// `normalizeCorpusWords`.
 fn normalize_corpus_words(words: &[String]) -> Vec<Vec<char>> {
     let mut cleaned: Vec<Vec<char>> = Vec::new();
     for raw in words {
-        let lower = js_trim(raw).to_lowercase();
+        let lower = raw.trim().to_lowercase();
         // .replace(/[^\p{L}-]/gu, '')
         let letters: Vec<char> = lower.chars().filter(|&c| c == '-' || c.is_alphabetic()).collect();
         // .replace(/-{2,}/g, '-')

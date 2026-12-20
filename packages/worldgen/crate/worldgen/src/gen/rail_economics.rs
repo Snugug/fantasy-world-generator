@@ -1,17 +1,12 @@
-//! Port of packages/generator/src/rail-economics.ts.
-//!
-//! What a railway costs and earns, and how much of it a polity builds (design §10, rail round 3).
-//! See the TS file for the sources of each figure.
+//! Rail economics (`RailDemandPair`, `RailEconomy`, `build_rail_economy`, `build_rail_economy_kept`) for gen.
 
-use crate::core::{LandRouteSurface, Route, RouteMedium, Settlement, TradeGood, WorldState};
+use crate::core::{LandRouteSurface, Route, RouteMedium, Settlement, WorldState};
 use crate::core::geo::haversine_meters;
 use crate::gen::economy_trade::{
-    build_demand, settlement_cost_matrices, EconSettlement, GoodTonnes, SettlementGoods, TrafficClass, TransportEdge,
+    build_demand, settlement_cost_matrices, EconSettlement, SettlementGoods, TrafficClass, TransportEdge,
     TransportGraph, TransportMode, TransportPaths,
 };
 use crate::gen::road_economy::bordering_capital_pairs;
-use fmg_js::collections::js_map;
-use fmg_js::{JsMap, JsObject};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
@@ -50,17 +45,6 @@ impl RailEconomy {
             _ => f64::INFINITY,
         }
     }
-}
-
-/// `{ ...JsObject }` of a settlement's economy goods record, as the road economy's `GoodTonnes`
-/// (same key order).
-fn good_tonnes_of(o: &JsObject<f64>) -> GoodTonnes {
-    let mut g = GoodTonnes::new();
-    for (k, &v) in o.iter() {
-        let good = TradeGood::from_js(&k).expect("economy record keys are trade goods");
-        g.set(good, v);
-    }
-    g
 }
 
 /// The world's settlements in id order.
@@ -107,7 +91,7 @@ fn rail_economy_graph(state: &WorldState, routes: &[Route]) -> (TransportGraph, 
         let len = node_of_cell.len();
         *node_of_cell.entry(cell).or_insert(len)
     };
-    let mut node_of_settlement: JsMap<u32, usize> = js_map();
+    let mut node_of_settlement: FxHashMap<u32, usize> = FxHashMap::default();
     // (`cellOfSettlement` is filled but never read in the TS: omitted.)
     for s in &settlements {
         let n = node_at(s.cell_id);
@@ -155,9 +139,9 @@ fn rail_economy_on(state: &WorldState, graph: TransportGraph, neighbour_pairs: &
     let goods: Vec<SettlementGoods> = settlements
         .iter()
         .map(|s| SettlementGoods {
-            production: good_tonnes_of(&s.economy.production),
-            demand: good_tonnes_of(&s.economy.demand),
-            surplus_deficit: good_tonnes_of(&s.economy.surplus_deficit),
+            production: s.economy.production,
+            demand: s.economy.demand,
+            surplus_deficit: s.economy.surplus_deficit,
         })
         .collect();
     let econ: Vec<EconSettlement<'_>> = settlements

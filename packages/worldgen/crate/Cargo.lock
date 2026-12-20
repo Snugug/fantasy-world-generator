@@ -55,25 +55,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
-name = "equivalent"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
-
-[[package]]
-name = "fmg-js"
-version = "0.1.0"
-dependencies = [
- "indexmap",
- "rustc-hash",
- "serde",
-]
-
-[[package]]
 name = "fmg-wasm"
 version = "0.1.0"
 dependencies = [
- "fmg-js",
  "fmg-worldgen",
  "js-sys",
  "wasm-bindgen",
@@ -84,8 +68,6 @@ dependencies = [
 name = "fmg-worldgen"
 version = "0.1.0"
 dependencies = [
- "fmg-js",
- "indexmap",
  "rayon",
  "rustc-hash",
  "serde",
@@ -113,22 +95,6 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "hashbrown"
-version = "0.17.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
-
-[[package]]
-name = "indexmap"
-version = "2.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
-dependencies = [
- "equivalent",
- "hashbrown",
 ]
 
 [[package]]

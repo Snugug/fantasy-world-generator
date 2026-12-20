@@ -58,11 +58,40 @@ pub fn deflect_spur_around_rural_sites(
             out.push(b);
             continue;
         }
-        let ux = abx / ab_len;
-        let uy = aby / ab_len;
-        let px = -uy;
-        let py = ux;
+        let leg = SpurLeg { a, m_lon, m_lat, abx, aby, ab_len, ux: abx / ab_len, uy: aby / ab_len };
 
+        let mut hits = leg.compounds_crossed(rural_sites, self_site_id);
+        hits.sort_by(|x, y| x.0.total_cmp(&y.0));
+
+        for (_, si, excl_r) in hits {
+            if let Some((wp1, wp2)) = leg.bypass_waypoints(state, &rural_sites[si], excl_r) {
+                out.push(wp1);
+                out.push(wp2);
+            }
+        }
+        out.push(b);
+    }
+    *pts = out;
+}
+
+/// One straight leg of a spur in local meters: its start, the meters per degree there, its
+/// vector, length and unit direction.
+struct SpurLeg {
+    a: [f64; 2],
+    m_lon: f64,
+    m_lat: f64,
+    abx: f64,
+    aby: f64,
+    ab_len: f64,
+    ux: f64,
+    uy: f64,
+}
+
+impl SpurLeg {
+    /// The other sites whose compounds this leg cuts through, as `(distance along the leg, index
+    /// into rural_sites, exclusion radius)` in site order.
+    fn compounds_crossed(&self, rural_sites: &[RuralSite], self_site_id: u32) -> Vec<(f64, usize, f64)> {
+        let SpurLeg { a, m_lon, m_lat, abx, aby, ab_len, ux, uy } = *self;
         let mut hits: Vec<(f64, usize, f64)> = Vec::new();
         for (si, other) in rural_sites.iter().enumerate() {
             if other.id == self_site_id {
@@ -83,42 +112,39 @@ pub fn deflect_spur_around_rural_sites(
                 hits.push((proj, si, excl_r));
             }
         }
-        hits.sort_by(|x, y| x.0.total_cmp(&y.0));
+        hits
+    }
 
-        for (_, si, excl_r) in hits {
-            let other = &rural_sites[si];
-            let acx = (other.lon - a[0]) * m_lon;
-            let acy = (other.lat - a[1]) * m_lat;
-            let signed_off = -(acx * px + acy * py);
-            let pref_sgn = if signed_off >= 0.0 { 1.0 } else { -1.0 };
-            let r_off = excl_r + 18.0;
-            let r_tan = r_off * 0.62;
-            let r_lat = r_off * 1.12;
-            let mut chosen: Option<([f64; 2], [f64; 2])> = None;
-            for sgn in [pref_sgn, -pref_sgn] {
-                let wp1 = [
-                    other.lon + (-ux * r_tan + px * sgn * r_lat) / m_lon,
-                    other.lat + (-uy * r_tan + py * sgn * r_lat) / m_lat,
-                ];
-                let wp2 = [
-                    other.lon + (ux * r_tan + px * sgn * r_lat) / m_lon,
-                    other.lat + (uy * r_tan + py * sgn * r_lat) / m_lat,
-                ];
-                if is_on_rendered_dry_land(state, wp1[0], wp1[1])
-                    && is_on_rendered_dry_land(state, wp2[0], wp2[1])
-                {
-                    chosen = Some((wp1, wp2));
-                    break;
-                }
-            }
-            if let Some((wp1, wp2)) = chosen {
-                out.push(wp1);
-                out.push(wp2);
+    /// Two dry waypoints that carry the leg around `other`'s compound, on the side the leg already
+    /// passes if that side is dry, else the opposite side.
+    fn bypass_waypoints(&self, state: &WorldState, other: &RuralSite, excl_r: f64) -> Option<([f64; 2], [f64; 2])> {
+        let SpurLeg { a, m_lon, m_lat, ux, uy, .. } = *self;
+        let px = -uy;
+        let py = ux;
+        let acx = (other.lon - a[0]) * m_lon;
+        let acy = (other.lat - a[1]) * m_lat;
+        let signed_off = -(acx * px + acy * py);
+        let pref_sgn = if signed_off >= 0.0 { 1.0 } else { -1.0 };
+        let r_off = excl_r + 18.0;
+        let r_tan = r_off * 0.62;
+        let r_lat = r_off * 1.12;
+        for sgn in [pref_sgn, -pref_sgn] {
+            let wp1 = [
+                other.lon + (-ux * r_tan + px * sgn * r_lat) / m_lon,
+                other.lat + (-uy * r_tan + py * sgn * r_lat) / m_lat,
+            ];
+            let wp2 = [
+                other.lon + (ux * r_tan + px * sgn * r_lat) / m_lon,
+                other.lat + (uy * r_tan + py * sgn * r_lat) / m_lat,
+            ];
+            if is_on_rendered_dry_land(state, wp1[0], wp1[1])
+                && is_on_rendered_dry_land(state, wp2[0], wp2[1])
+            {
+                return Some((wp1, wp2));
             }
         }
-        out.push(b);
+        None
     }
-    *pts = out;
 }
 
 /// The point of the polyline `pts` nearest `p` (planar in degrees, as the TS spur geometry is).

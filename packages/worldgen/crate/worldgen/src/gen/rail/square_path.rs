@@ -7,7 +7,7 @@ use crate::gen::rail::rules::{COS_MAX_RUNNING, COS_MAX_STATION};
 use crate::gen::rail::square_search::{SquareSearch, SquareSearchRun};
 use crate::gen::rail::square_seeds::SquareSeeds;
 use crate::gen::rail::square_segment::{SquareStretch, SquareWatch};
-use crate::gen::rail::square_segment_args::SquareSegmentArgs;
+use crate::gen::rail::square_segment::SquareSegmentArgs;
 use crate::math::dot;
 use rustc_hash::FxHashSet;
 

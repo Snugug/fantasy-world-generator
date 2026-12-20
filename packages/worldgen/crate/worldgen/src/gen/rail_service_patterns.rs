@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/rail-service-patterns.ts.
-//!
 //! Victorian stopping patterns: short workings folded into their line (rule 1), expresses (rule 2),
 //! through carriages onto branches (rule 3). See the TS file for the rules and their sources.
 

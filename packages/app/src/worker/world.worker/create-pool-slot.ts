@@ -31,6 +31,130 @@ import {
   worldGeneration,
 } from './resolve-rural-site-geometry.js';
 
+function syncSlotEnabledOverlays(slot: PoolSlot, gen: number): void {
+  const post = (req: TileWorkerRequest) => slot.worker.postMessage(req);
+  if (religionsOverlayEnabledGen.now === gen && cachedReligionsSource.now) {
+    post({ type: 'setReligionsSource', worldGen: gen, source: cachedReligionsSource.now });
+  }
+  if (languagesOverlayEnabledGen.now === gen && cachedLanguagesSource.now) {
+    post({ type: 'setLanguagesSource', worldGen: gen, source: cachedLanguagesSource.now });
+  }
+  if (culturesOverlayEnabledGen.now === gen && cachedCulturesSource.now) {
+    post({ type: 'setCulturesSource', worldGen: gen, source: cachedCulturesSource.now });
+  }
+  if (provincesOverlayEnabledGen.now === gen && cachedProvincesSources.now) {
+    post({ type: 'setProvincesSources', worldGen: gen, sources: cachedProvincesSources.now });
+  }
+  if (municipalitiesOverlayEnabledGen.now === gen && cachedMunicipalitiesSources.now) {
+    post({ type: 'setMunicipalitiesSources', worldGen: gen, sources: cachedMunicipalitiesSources.now });
+  }
+  if (volcanoesOverlayEnabledGen.now === gen && cachedVolcanoesSource.now) {
+    post({ type: 'setVolcanoesSource', worldGen: gen, source: cachedVolcanoesSource.now });
+  }
+  if (
+    seismicOverlayEnabledGen.now === gen &&
+    (cachedSeismicZonesSource.now || cachedFaultLinesSource.now)
+  ) {
+    post({
+      type: 'setSeismicSources',
+      worldGen: gen,
+      zones: cachedSeismicZonesSource.now,
+      faults: cachedFaultLinesSource.now,
+    });
+  }
+}
+
+function handleSlotReady(slot: PoolSlot, msgWorldGen: number): void {
+  if (msgWorldGen !== worldGeneration.now) return;
+  slot.worldGen = msgWorldGen;
+  slot.ready = true;
+  syncSlotEnabledOverlays(slot, msgWorldGen);
+  // Seed worker with any cities already synthesized for this world
+  for (const [sid, geom] of cityGeometryCache.entries()) {
+    const put: TileWorkerRequest = {
+      type: 'putCityGeometry',
+      worldGen: msgWorldGen,
+      settlementId: sid,
+      geometry: geom,
+    };
+    slot.worker.postMessage(put);
+  }
+  drainTileQueue();
+}
+
+function handleSlotMessage(slot: PoolSlot, msg: TileWorkerResponse): void {
+  if (msg.type === 'ready') {
+    handleSlotReady(slot, msg.worldGen);
+    return;
+  }
+
+  const job = slot.busyJob;
+  slot.busyJob = null;
+  releaseSlotCityClaims(slot);
+
+  if (msg.type === 'tileDone' && job && msg.jobId === job.jobId) {
+    if (msg.worldGen === worldGeneration.now) {
+      for (const item of msg.newlySynthesized) {
+        rememberCityGeometry(item.id, item.geometry, true);
+        broadcastCityGeometry(item.id, item.geometry, slot);
+      }
+      if (!isJobCancelled(job.epoch, job.coordKey)) {
+        deliverTilePayload(
+          job.requestId,
+          job.epoch,
+          job.priority,
+          msg.payload,
+          false,
+          activeTileScopeKey.now,
+        );
+      }
+    }
+  } else if (msg.type === 'tileError' && job && msg.jobId === job.jobId) {
+    // Fallback to inline compilation if worker missed a world sync
+    if (job.worldGen === worldGeneration.now && tilePipeline.now && !isJobCancelled(job.epoch, job.coordKey)) {
+      try {
+        const { payload } = tilePipeline.now.getTile(job.coord);
+        deliverTilePayload(
+          job.requestId,
+          job.epoch,
+          job.priority,
+          payload,
+          false,
+          activeTileScopeKey.now,
+        );
+      } catch (err) {
+        postError(job.requestId, err);
+      }
+    }
+  }
+  drainTileQueue();
+}
+
+function handleSlotError(slot: PoolSlot): void {
+  const failedJob = slot.busyJob;
+  slot.busyJob = null;
+  slot.ready = false;
+  releaseSlotCityClaims(slot);
+  try {
+    slot.worker.terminate();
+  } catch {
+    // Ignore
+  }
+  poolSlots.now = poolSlots.now.filter((s) => s !== slot);
+  if (poolSlots.now.length === 0) {
+    // Nested workers failed to load (e.g., restricted runtime): fall back cleanly to inline.
+    poolDisabled.now = true;
+  }
+  if (
+    failedJob &&
+    failedJob.worldGen === worldGeneration.now &&
+    !isJobCancelled(failedJob.epoch, failedJob.coordKey)
+  ) {
+    pendingTileQueue.unshift(failedJob);
+  }
+  drainTileQueue();
+}
+
 export function createPoolSlot(): PoolSlot | null {
   if (poolDisabled.now || typeof Worker === 'undefined') return null;
   try {
@@ -43,148 +167,8 @@ export function createPoolSlot(): PoolSlot | null {
       busyJob: null,
       claimedCityIds: [],
     };
-    worker.onmessage = (event: MessageEvent<TileWorkerResponse>) => {
-      const msg = event.data;
-      if (msg.type === 'ready') {
-        if (msg.worldGen === worldGeneration.now) {
-          slot.worldGen = msg.worldGen;
-          slot.ready = true;
-          if (religionsOverlayEnabledGen.now === worldGeneration.now && cachedReligionsSource.now) {
-            const setRel: TileWorkerRequest = {
-              type: 'setReligionsSource',
-              worldGen: msg.worldGen,
-              source: cachedReligionsSource.now,
-            };
-            slot.worker.postMessage(setRel);
-          }
-          if (languagesOverlayEnabledGen.now === worldGeneration.now && cachedLanguagesSource.now) {
-            const setLang: TileWorkerRequest = {
-              type: 'setLanguagesSource',
-              worldGen: msg.worldGen,
-              source: cachedLanguagesSource.now,
-            };
-            slot.worker.postMessage(setLang);
-          }
-          if (culturesOverlayEnabledGen.now === worldGeneration.now && cachedCulturesSource.now) {
-            const setCult: TileWorkerRequest = {
-              type: 'setCulturesSource',
-              worldGen: msg.worldGen,
-              source: cachedCulturesSource.now,
-            };
-            slot.worker.postMessage(setCult);
-          }
-          if (provincesOverlayEnabledGen.now === worldGeneration.now && cachedProvincesSources.now) {
-            const setProv: TileWorkerRequest = {
-              type: 'setProvincesSources',
-              worldGen: msg.worldGen,
-              sources: cachedProvincesSources.now,
-            };
-            slot.worker.postMessage(setProv);
-          }
-          if (municipalitiesOverlayEnabledGen.now === worldGeneration.now && cachedMunicipalitiesSources.now) {
-            const setMuni: TileWorkerRequest = {
-              type: 'setMunicipalitiesSources',
-              worldGen: msg.worldGen,
-              sources: cachedMunicipalitiesSources.now,
-            };
-            slot.worker.postMessage(setMuni);
-          }
-          if (volcanoesOverlayEnabledGen.now === worldGeneration.now && cachedVolcanoesSource.now) {
-            const setVolc: TileWorkerRequest = {
-              type: 'setVolcanoesSource',
-              worldGen: msg.worldGen,
-              source: cachedVolcanoesSource.now,
-            };
-            slot.worker.postMessage(setVolc);
-          }
-          if (
-            seismicOverlayEnabledGen.now === worldGeneration.now &&
-            (cachedSeismicZonesSource.now || cachedFaultLinesSource.now)
-          ) {
-            const setSeis: TileWorkerRequest = {
-              type: 'setSeismicSources',
-              worldGen: msg.worldGen,
-              zones: cachedSeismicZonesSource.now,
-              faults: cachedFaultLinesSource.now,
-            };
-            slot.worker.postMessage(setSeis);
-          }
-          // Seed worker with any cities already synthesized for this world
-          for (const [sid, geom] of cityGeometryCache.entries()) {
-            const put: TileWorkerRequest = {
-              type: 'putCityGeometry',
-              worldGen: msg.worldGen,
-              settlementId: sid,
-              geometry: geom,
-            };
-            slot.worker.postMessage(put);
-          }
-          drainTileQueue();
-        }
-        return;
-      }
-
-      const job = slot.busyJob;
-      slot.busyJob = null;
-      releaseSlotCityClaims(slot);
-
-      if (msg.type === 'tileDone' && job && msg.jobId === job.jobId) {
-        if (msg.worldGen === worldGeneration.now) {
-          for (const item of msg.newlySynthesized) {
-            rememberCityGeometry(item.id, item.geometry, true);
-            broadcastCityGeometry(item.id, item.geometry, slot);
-          }
-          if (!isJobCancelled(job.epoch, job.coordKey)) {
-            deliverTilePayload(
-              job.requestId,
-              job.epoch,
-              job.priority,
-              msg.payload,
-              false,
-              activeTileScopeKey.now,
-            );
-          }
-        }
-      } else if (msg.type === 'tileError' && job && msg.jobId === job.jobId) {
-        // Fallback to inline compilation if worker missed a world sync
-        if (job.worldGen === worldGeneration.now && tilePipeline.now && !isJobCancelled(job.epoch, job.coordKey)) {
-          try {
-            const { payload } = tilePipeline.now.getTile(job.coord);
-            deliverTilePayload(
-              job.requestId,
-              job.epoch,
-              job.priority,
-              payload,
-              false,
-              activeTileScopeKey.now,
-            );
-          } catch (err) {
-            postError(job.requestId, err);
-          }
-        }
-      }
-      drainTileQueue();
-    };
-    worker.onerror = () => {
-      const failedJob = slot.busyJob;
-      slot.busyJob = null;
-      slot.ready = false;
-      releaseSlotCityClaims(slot);
-      try {
-        worker.terminate();
-      } catch {
-        // Ignore
-      }
-      poolSlots.now = poolSlots.now.filter((s) => s !== slot);
-      if (poolSlots.now.length === 0) {
-        // Nested workers failed to load (e.g., restricted runtime): fall back cleanly to inline.
-        poolDisabled.now = true;
-      }
-      if (failedJob && failedJob.worldGen === worldGeneration.now && !isJobCancelled(failedJob.epoch, failedJob.coordKey)) {
-        pendingTileQueue.unshift(failedJob);
-      }
-      drainTileQueue();
-    };
+    worker.onmessage = (event: MessageEvent<TileWorkerResponse>) => handleSlotMessage(slot, event.data);
+    worker.onerror = () => handleSlotError(slot);
     return slot;
   } catch {
     poolDisabled.now = true;

@@ -1,4 +1,3 @@
-/// <reference path="./vendor-types.d.ts" />
 export {
   CITY_POLYGON_SOURCES, CITY_LINE_SOURCES, CITY_SYMBOL_SOURCES, type IndexedSettlementBox, SettlementBBoxIndex, buildSettlementBBoxIndex,
   type IndexedRuralSiteBox, RuralSiteBBoxIndex, buildRuralSiteBBoxIndex, clipPolygonToRect,

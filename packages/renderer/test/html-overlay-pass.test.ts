@@ -1,99 +1,36 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HtmlOverlayPass } from '../src/html-overlay-pass.js';
 import { FANTASY_PARCHMENT_STYLE, MapRenderer } from '../src/index.js';
+import {
+  createCanvasEventListeners,
+  WEBGL2_CONSTANTS,
+  WEBGL2_CORE_NOOPS,
+} from './helpers/mock-webgl2.js';
 
 function createOverlayGlMock() {
-  const texImage2D = vi.fn();
-  const texElementSubImage2D = vi.fn();
-  const texParameteri = vi.fn();
-  const drawArrays = vi.fn();
-  const deleteTexture = vi.fn();
-  const deleteProgram = vi.fn();
-  const deleteVertexArray = vi.fn();
-  const deleteBuffer = vi.fn();
-  const uniform4f = vi.fn();
-  const bindFramebuffer = vi.fn();
-  const enable = vi.fn();
-  const blendFunc = vi.fn();
+  const spies = {
+    texImage2D: vi.fn(),
+    texElementSubImage2D: vi.fn(),
+    texParameteri: vi.fn(),
+    drawArrays: vi.fn(),
+    deleteTexture: vi.fn(),
+    deleteProgram: vi.fn(),
+    deleteVertexArray: vi.fn(),
+    deleteBuffer: vi.fn(),
+    uniform4f: vi.fn(),
+    bindFramebuffer: vi.fn(),
+    enable: vi.fn(),
+    blendFunc: vi.fn(),
+  };
 
   const gl = {
-    VERTEX_SHADER: 0x8b31,
-    FRAGMENT_SHADER: 0x8b30,
-    COMPILE_STATUS: 0x8b81,
-    LINK_STATUS: 0x8b82,
-    ARRAY_BUFFER: 0x8892,
-    STATIC_DRAW: 0x88e4,
-    FLOAT: 0x1406,
-    TRIANGLES: 0x0004,
-    TEXTURE_2D: 0x0de1,
-    TEXTURE0: 0x84c0,
-    RGBA8: 0x8058,
-    RGBA: 0x1908,
-    UNSIGNED_BYTE: 0x1401,
-    LINEAR: 0x2601,
-    CLAMP_TO_EDGE: 0x812f,
-    TEXTURE_MIN_FILTER: 0x2801,
-    TEXTURE_MAG_FILTER: 0x2800,
-    TEXTURE_WRAP_S: 0x2802,
-    TEXTURE_WRAP_T: 0x2803,
-    BLEND: 0x0be2,
-    SRC_ALPHA: 0x0302,
-    ONE_MINUS_SRC_ALPHA: 0x0303,
-    FRAMEBUFFER: 0x8d40,
-    createShader: () => ({}),
-    shaderSource: () => {},
-    compileShader: () => {},
-    getShaderParameter: () => true,
-    getShaderInfoLog: () => '',
-    deleteShader: () => {},
-    createProgram: () => ({}),
-    attachShader: () => {},
-    linkProgram: () => {},
-    getProgramParameter: () => true,
-    getProgramInfoLog: () => '',
-    deleteProgram,
-    useProgram: () => {},
-    getUniformLocation: (_prog: unknown, name: string) => ({ name }),
-    uniform1i: () => {},
-    uniform2f: () => {},
-    uniform4f,
-    createVertexArray: () => ({}),
-    bindVertexArray: () => {},
-    deleteVertexArray,
-    createBuffer: () => ({}),
-    bindBuffer: () => {},
-    bufferData: () => {},
-    deleteBuffer,
-    enableVertexAttribArray: () => {},
-    vertexAttribPointer: () => {},
+    ...WEBGL2_CONSTANTS,
+    ...WEBGL2_CORE_NOOPS,
+    ...spies,
     createTexture: () => ({ id: 'tex' }),
-    bindTexture: () => {},
-    activeTexture: () => {},
-    texImage2D,
-    texElementSubImage2D,
-    texParameteri,
-    deleteTexture,
-    bindFramebuffer,
-    enable,
-    blendFunc,
-    drawArrays,
   };
 
-  return {
-    gl: gl as unknown as WebGL2RenderingContext,
-    texImage2D,
-    texElementSubImage2D,
-    texParameteri,
-    drawArrays,
-    deleteTexture,
-    deleteProgram,
-    deleteVertexArray,
-    deleteBuffer,
-    uniform4f,
-    bindFramebuffer,
-    enable,
-    blendFunc,
-  };
+  return { gl: gl as unknown as WebGL2RenderingContext, ...spies };
 }
 
 function createFakeHtmlCanvas(dims: { width: number; height: number } | Error) {
@@ -113,84 +50,22 @@ function createFakeHtmlCanvas(dims: { width: number; height: number } | Error) {
 
 function createRendererTestHarness(dims: { width: number; height: number } | Error = { width: 120, height: 40 }) {
   const base = createOverlayGlMock();
-  const listeners = new Map<string, Array<(e: Event) => void>>();
   const gl = {
     ...base.gl,
-    ELEMENT_ARRAY_BUFFER: 0x8893,
-    UNSIGNED_INT: 0x1405,
-    RGBA32F: 0x8814,
-    R8: 0x8229,
-    RED: 0x1903,
-    NEAREST: 0x2600,
-    TEXTURE1: 0x84c1,
-    STENCIL_TEST: 0x0b90,
-    SCISSOR_TEST: 0x0c11,
-    COLOR_BUFFER_BIT: 0x4000,
-    STENCIL_BUFFER_BIT: 0x0400,
-    RENDERBUFFER: 0x8d41,
-    DEPTH24_STENCIL8: 0x88f0,
-    DEPTH_STENCIL_ATTACHMENT: 0x821a,
-    ALWAYS: 0x0207,
-    EQUAL: 0x0202,
-    KEEP: 0x1e00,
-    REPLACE: 0x1e01,
-    COLOR: 0x1800,
-    COLOR_ATTACHMENT0: 0x8ce0,
-    COLOR_ATTACHMENT1: 0x8ce1,
-    UNPACK_ALIGNMENT: 0x0cf5,
-    getExtension: () => ({}),
-    pixelStorei: () => {},
-    uniform1f: () => {},
-    uniform3f: () => {},
-    uniformMatrix4fv: () => {},
-    createFramebuffer: () => ({}),
-    framebufferTexture2D: () => {},
-    createRenderbuffer: () => ({}),
-    bindRenderbuffer: () => {},
-    renderbufferStorage: () => {},
-    framebufferRenderbuffer: () => {},
-    deleteRenderbuffer: () => {},
-    drawBuffers: () => {},
-    deleteFramebuffer: () => {},
-    viewport: () => {},
-    clearColor: () => {},
-    clearStencil: () => {},
-    clearBufferfv: () => {},
-    clear: () => {},
-    disable: () => {},
-    stencilFunc: () => {},
-    stencilOp: () => {},
-    stencilMask: () => {},
     scissor: () => {},
-    drawElements: () => {},
   } as unknown as WebGL2RenderingContext;
 
-  const requestPaint = vi.fn();
-  const close = vi.fn();
-  const captureElementImage = vi.fn(() => {
-    if (dims instanceof Error) throw dims;
-    return { width: dims.width, height: dims.height, close };
-  });
-
+  const { listeners, addEventListener, removeEventListener } = createCanvasEventListeners();
+  const fake = createFakeHtmlCanvas(dims);
   const canvas = {
     width: 800,
     height: 600,
     clientWidth: 800,
     clientHeight: 600,
-    requestPaint,
-    captureElementImage,
-    addEventListener: (type: string, fn: (e: Event) => void) => {
-      const arr = listeners.get(type) ?? [];
-      arr.push(fn);
-      listeners.set(type, arr);
-    },
-    removeEventListener: (type: string, fn: (e: Event) => void) => {
-      const arr = listeners.get(type) ?? [];
-      listeners.set(
-        type,
-        arr.filter((cb) => cb !== fn),
-      );
-    },
+    requestPaint: fake.requestPaint,
+    captureElementImage: fake.captureElementImage,
+    addEventListener,
+    removeEventListener,
     getContext: () => gl,
   } as unknown as HTMLCanvasElement;
 
@@ -199,9 +74,9 @@ function createRendererTestHarness(dims: { width: number; height: number } | Err
     gl,
     canvas,
     listeners,
-    requestPaint,
-    captureElementImage,
-    close,
+    requestPaint: fake.requestPaint,
+    captureElementImage: fake.captureElementImage,
+    close: fake.close,
   };
 }
 

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/road-economy/build-transport.ts.
+//! Build transport (`EdgeSurfacesExt`, `WaterLane`, `trail_terrain_factor`, `per_tonne_cost`) for road economy.
 
 use crate::core::{Settlement, WorldState};
 use crate::gen::economy_trade::{
@@ -165,7 +165,7 @@ pub struct TransportBuild {
     /// roadEdgeKey → transport edge id (lookups only).
     pub edge_of_mesh_edge: FxHashMap<RoadEdgeKey, usize>,
     /// Transport edge id of each lane (by lane index), or -1 when a settlement is missing.
-    pub lane_edge_ids: Vec<i64>,
+    pub lane_edge_ids: Vec<Option<usize>>,
 }
 
 fn node_at(node_of_cell: &mut FxHashMap<usize, usize>, node_count: &mut usize, c: usize) -> usize {
@@ -205,40 +205,48 @@ impl Neighbours<'_> {
     }
 }
 
-pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane], river_threshold: f64) -> TransportBuild {
-    let spatial = get_route_spatial_cache(state);
-    let dist = &spatial.half_edge_dist_meters;
-    let road_graph = &net.road_graph;
-    let mut node_of_cell: FxHashMap<usize, usize> = FxHashMap::default();
-    let mut node_count = 0usize;
+/// What the length of a chain of road is measured with.
+struct ChainMeasure<'a> {
+    net: &'a LandNetwork,
+    state: &'a WorldState,
+    /// Length (m) of each mesh half-edge.
+    dist: &'a [f32],
+    river_threshold: f64,
+}
 
-    let mut node_of_settlement: fmg_js::JsMap<u32, usize> = fmg_js::collections::js_map();
-    let mut settlement_cells: FxHashSet<usize> = FxHashSet::default();
-    let mut sorted: Vec<&Settlement> = state.settlements.iter().collect();
-    sorted.sort_by_key(|a| a.id);
-    for s in sorted {
-        let n = node_at(&mut node_of_cell, &mut node_count, s.cell_id as usize);
-        node_of_settlement.insert(s.id, n);
-        settlement_cells.insert(s.cell_id as usize);
-    }
-    let mut nbs = Neighbours { net, cache: FxHashMap::default(), settlement_cells };
-
-    // Symmetric trail factor for an undirected chain: the mean of both directions.
-    let chain_edge_km = |u: usize, v: usize, surface: RoadSurface, start: usize, end: usize| -> f64 {
+impl ChainMeasure<'_> {
+    /// Symmetric trail factor for an undirected chain: the mean of both directions.
+    fn edge_km(&self, u: usize, v: usize, surface: RoadSurface, start: usize, end: usize) -> f64 {
+        let (net, state, river_threshold) = (self.net, self.state, self.river_threshold);
         let i = half_edge_index(state, u, v);
         if surface != RoadSurface::Trail {
             return road_effective_km(state, u, v, i, surface);
         }
-        let km = dist[i] as f64 / 1000.0;
+        let km = self.dist[i] as f64 / 1000.0;
         let j = half_edge_index(state, v, u);
         let fwd = trail_terrain_factor(state, net, u, v, i, river_threshold, end, false);
         let back = trail_terrain_factor(state, net, v, u, j, river_threshold, start, false);
         km * 0.5 * (fwd + back)
-    };
+    }
+}
 
+/// The transport graph's nodes so far: one per settlement cell and per cell where roads meet,
+/// end or change surface.
+struct TransportNodes {
+    node_of_cell: FxHashMap<usize, usize>,
+    node_count: usize,
+}
+
+/// One transport edge per chain of road between node cells, and the edge each mesh edge is on.
+fn road_chain_edges(
+    measure: &ChainMeasure<'_>,
+    nbs: &mut Neighbours<'_>,
+    nodes: &mut TransportNodes,
+) -> (Vec<TransportEdge>, FxHashMap<RoadEdgeKey, usize>) {
+    let net = measure.net;
     let mut edges: Vec<TransportEdge> = Vec::new();
     let mut edge_of_mesh_edge: FxHashMap<RoadEdgeKey, usize> = FxHashMap::default();
-    for &c in &road_graph.nodes {
+    for &c in &net.road_graph.nodes {
         if !nbs.is_node_cell(c) {
             continue;
         }
@@ -261,27 +269,19 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
             let id = edges.len();
             let mut length_km = 0.0;
             for k in 0..chain.len() - 1 {
-                length_km += chain_edge_km(chain[k], chain[k + 1], surface, c, cur);
+                length_km += measure.edge_km(chain[k], chain[k + 1], surface, c, cur);
                 edge_of_mesh_edge.insert(road_edge_key(chain[k], chain[k + 1]), id);
             }
-            let a = node_at(&mut node_of_cell, &mut node_count, c);
-            let b = node_at(&mut node_of_cell, &mut node_count, cur);
+            let a = node_at(&mut nodes.node_of_cell, &mut nodes.node_count, c);
+            let b = node_at(&mut nodes.node_of_cell, &mut nodes.node_count, cur);
             edges.push(TransportEdge { id, a, b, length_km, mode: mode_of_surface(surface) });
         }
     }
+    (edges, edge_of_mesh_edge)
+}
 
-    let lane_edge_ids: Vec<i64> = lanes
-        .iter()
-        .map(|lane| {
-            let a = u32::try_from(lane.from_settlement_id).ok().and_then(|id| node_of_settlement.get(&id).copied());
-            let b = u32::try_from(lane.to_settlement_id).ok().and_then(|id| node_of_settlement.get(&id).copied());
-            let (Some(a), Some(b)) = (a, b) else { return -1 };
-            let id = edges.len();
-            edges.push(TransportEdge { id, a, b, length_km: lane.length_km, mode: lane.mode });
-            id as i64
-        })
-        .collect();
-
+/// The transport edges each link runs over, in order along the link.
+fn transport_edges_of_links(net: &LandNetwork, edge_of_mesh_edge: &FxHashMap<RoadEdgeKey, usize>) -> FxHashMap<u32, Vec<usize>> {
     let mut edges_of_link: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
     for link in &net.links {
         let mut ids: Vec<usize> = Vec::new();
@@ -294,9 +294,42 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
         }
         edges_of_link.insert(link.id as u32, ids);
     }
+    edges_of_link
+}
+
+pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane], river_threshold: f64) -> TransportBuild {
+    let spatial = get_route_spatial_cache(state);
+    let mut nodes = TransportNodes { node_of_cell: FxHashMap::default(), node_count: 0 };
+
+    let mut node_of_settlement: FxHashMap<u32, usize> = FxHashMap::default();
+    let mut settlement_cells: FxHashSet<usize> = FxHashSet::default();
+    let mut sorted: Vec<&Settlement> = state.settlements.iter().collect();
+    sorted.sort_by_key(|a| a.id);
+    for s in sorted {
+        let n = node_at(&mut nodes.node_of_cell, &mut nodes.node_count, s.cell_id as usize);
+        node_of_settlement.insert(s.id, n);
+        settlement_cells.insert(s.cell_id as usize);
+    }
+    let mut nbs = Neighbours { net, cache: FxHashMap::default(), settlement_cells };
+
+    let measure = ChainMeasure { net, state, dist: &spatial.half_edge_dist_meters, river_threshold };
+    let (mut edges, edge_of_mesh_edge) = road_chain_edges(&measure, &mut nbs, &mut nodes);
+
+    let lane_edge_ids: Vec<Option<usize>> = lanes
+        .iter()
+        .map(|lane| {
+            let a = u32::try_from(lane.from_settlement_id).ok().and_then(|id| node_of_settlement.get(&id).copied())?;
+            let b = u32::try_from(lane.to_settlement_id).ok().and_then(|id| node_of_settlement.get(&id).copied())?;
+            let id = edges.len();
+            edges.push(TransportEdge { id, a, b, length_km: lane.length_km, mode: lane.mode });
+            Some(id)
+        })
+        .collect();
+
+    let edges_of_link = transport_edges_of_links(net, &edge_of_mesh_edge);
 
     TransportBuild {
-        graph: TransportGraph { node_count, edges, node_of_settlement },
+        graph: TransportGraph { node_count: nodes.node_count, edges, node_of_settlement },
         edges_of_link,
         edge_of_mesh_edge,
         lane_edge_ids,

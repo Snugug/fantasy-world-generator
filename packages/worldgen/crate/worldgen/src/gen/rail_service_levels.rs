@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/rail-service-levels.ts.
-//!
-//! How many trains a day each service runs (the modules are in rail/service_levels*.rs).
+//! Rail service levels for gen.
 
 pub use super::rail::service_levels::with_service_levels;
 pub use super::rail::service_levels_passengers::{

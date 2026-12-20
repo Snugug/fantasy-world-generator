@@ -306,42 +306,82 @@ describe('Wave 2B tile, shader-data & geometry invariants', () => {
     expect(maxNegDiff).toBeLessThan(-5);
   });
 
+function makeStraightBrookWaterfallFixture(planetR: number): {
+  river: River;
+  wf: Waterfall;
+  mPerDegLat: number;
+  mPerDegLon: number;
+} {
+  const mPerDegLat = (planetR * Math.PI) / 180;
+  const lat0 = 40;
+  const mPerDegLon = mPerDegLat * Math.cos((lat0 * Math.PI) / 180);
+  // Straight eastward river with narrow 7 m width (testing zero 12 m / 1.04x inflation).
+  const river: River = {
+    id: 55,
+    name: 'Silver Brook',
+    coordinates: new Float32Array([
+      10.0 - 400 / mPerDegLon, lat0,
+      10.0 - 200 / mPerDegLon, lat0,
+      10.0 + 200 / mPerDegLon, lat0,
+      10.0 + 600 / mPerDegLon, lat0,
+      10.0 + 1000 / mPerDegLon, lat0,
+    ]),
+    dischargeAtVertex: new Float32Array([4, 4, 4, 4, 4]),
+    widthMetersAtVertex: new Float32Array([7, 7, 7, 7, 7]),
+    mouthWaterbodyId: 0,
+    pinned: false,
+  };
+  // Place crest halfway between vertex 1 and 2 (at lon = 10.0, 200 m upstream of vertex 2!).
+  const wf: Waterfall = {
+    id: 12,
+    name: 'Silver Falls',
+    riverId: 55,
+    vertexIndex: 2,
+    lon: 10.0,
+    lat: lat0,
+    bearingRad: 0,
+    dropMeters: 32,
+    discharge: 4,
+    widthMeters: 7,
+    kind: 'cascade',
+    blocksNavigation: true,
+  };
+  return { river, wf, mPerDegLat, mPerDegLon };
+}
+
+function samplePolylineAtArcFraction(
+  coords: ReadonlyArray<[number, number]>,
+  targetFrac: number,
+  mPerDegLon: number,
+  mPerDegLat: number,
+): [number, number] {
+  const segLens: number[] = [];
+  let total = 0;
+  for (let i = 0; i + 1 < coords.length; i++) {
+    const a = coords[i]!;
+    const b = coords[i + 1]!;
+    const d = Math.hypot((b[0] - a[0]) * mPerDegLon, (b[1] - a[1]) * mPerDegLat);
+    segLens.push(d);
+    total += d;
+  }
+  let rem = targetFrac * total;
+  let lon = coords[0]![0];
+  let lat = coords[0]![1];
+  for (let i = 0; i < segLens.length; i++) {
+    if (rem <= segLens[i]! + 1e-6) {
+      const t = segLens[i]! > 0 ? Math.max(0, Math.min(1, rem / segLens[i]!)) : 0;
+      lon = coords[i]![0] + (coords[i + 1]![0] - coords[i]![0]) * t;
+      lat = coords[i]![1] + (coords[i + 1]![1] - coords[i]![1]) * t;
+      break;
+    }
+    rem -= segLens[i]!;
+  }
+  return [lon, lat];
+}
+
   it('aligns waterfall crest (uFlow = 0.24) within <= 2 m of [wf.lon, wf.lat] with exact width and icon 73', () => {
     const planetR = 6_371_000;
-    const mPerDegLat = (planetR * Math.PI) / 180;
-    const lat0 = 40;
-    const mPerDegLon = mPerDegLat * Math.cos((lat0 * Math.PI) / 180);
-    // Straight eastward river with narrow 7 m width (testing zero 12 m / 1.04x inflation).
-    const river: River = {
-      id: 55,
-      name: 'Silver Brook',
-      coordinates: new Float32Array([
-        10.0 - 400 / mPerDegLon, lat0,
-        10.0 - 200 / mPerDegLon, lat0,
-        10.0 + 200 / mPerDegLon, lat0,
-        10.0 + 600 / mPerDegLon, lat0,
-        10.0 + 1000 / mPerDegLon, lat0,
-      ]),
-      dischargeAtVertex: new Float32Array([4, 4, 4, 4, 4]),
-      widthMetersAtVertex: new Float32Array([7, 7, 7, 7, 7]),
-      mouthWaterbodyId: 0,
-      pinned: false,
-    };
-    // Place crest halfway between vertex 1 and 2 (at lon = 10.0, 200 m upstream of vertex 2!).
-    const wf: Waterfall = {
-      id: 12,
-      name: 'Silver Falls',
-      riverId: 55,
-      vertexIndex: 2,
-      lon: 10.0,
-      lat: lat0,
-      bearingRad: 0,
-      dropMeters: 32,
-      discharge: 4,
-      widthMeters: 7,
-      kind: 'cascade',
-      blocksNavigation: true,
-    };
+    const { river, wf, mPerDegLat, mPerDegLon } = makeStraightBrookWaterfallFixture(planetR);
 
     const { bars, labels } = buildWaterfallFeatures([wf], [river], planetR);
     expect(bars).toHaveLength(1);
@@ -355,28 +395,7 @@ describe('Wave 2B tile, shader-data & geometry invariants', () => {
     const coords = (bar.geometry as GeoJSON.LineString).coordinates as Array<[number, number]>;
     const b0 = Number(bar.properties?.blendStart ?? 0);
     const b1 = Number(bar.properties?.blendEnd ?? 1);
-    const targetFrac = (0.24 - b0) / (b1 - b0);
-    const segLens: number[] = [];
-    let total = 0;
-    for (let i = 0; i + 1 < coords.length; i++) {
-      const a = coords[i]!;
-      const b = coords[i + 1]!;
-      const d = Math.hypot((b[0] - a[0]) * mPerDegLon, (b[1] - a[1]) * mPerDegLat);
-      segLens.push(d);
-      total += d;
-    }
-    let rem = targetFrac * total;
-    let crestLon = coords[0]![0];
-    let crestLat = coords[0]![1];
-    for (let i = 0; i < segLens.length; i++) {
-      if (rem <= segLens[i]! + 1e-6) {
-        const t = segLens[i]! > 0 ? Math.max(0, Math.min(1, rem / segLens[i]!)) : 0;
-        crestLon = coords[i]![0] + (coords[i + 1]![0] - coords[i]![0]) * t;
-        crestLat = coords[i]![1] + (coords[i + 1]![1] - coords[i]![1]) * t;
-        break;
-      }
-      rem -= segLens[i]!;
-    }
+    const [crestLon, crestLat] = samplePolylineAtArcFraction(coords, (0.24 - b0) / (b1 - b0), mPerDegLon, mPerDegLat);
     const crestErrM = Math.hypot((crestLon - wf.lon) * mPerDegLon, (crestLat - wf.lat) * mPerDegLat);
     expect(crestErrM).toBeLessThanOrEqual(2.0);
 

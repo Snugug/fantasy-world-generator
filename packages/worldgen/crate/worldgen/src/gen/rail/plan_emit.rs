@@ -145,7 +145,7 @@ fn heading_at(st: &Settlement, r: &Route, km: f64) -> [f64; 2] {
         }
     }
     let l = crate::math::len2(v[0], v[1]);
-    let l = if crate::truthy(l) { l } else { 1.0 };
+    let l = if l > 0.0 { l } else { 1.0 };
     [v[0] / l, v[1] / l]
 }
 

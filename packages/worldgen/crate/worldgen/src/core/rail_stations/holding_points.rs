@@ -1,4 +1,4 @@
-//! Port of packages/core/src/rail-stations/holding-points.ts: where a stretch's holding points stand.
+//! Where a stretch's holding points stand.
 
 use super::rail_era_params::RailEraParams;
 use super::stretch_capacity::goods_train_length_for;

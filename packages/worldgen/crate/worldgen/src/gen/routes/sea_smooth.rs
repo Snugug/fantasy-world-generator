@@ -73,6 +73,30 @@ pub(super) fn pick_tangent_lead_to_target(
     best_rot.map(|(_, pt)| pt)
 }
 
+/// The two points of the widest isosceles bevel cutting off corner `b` of `a -> b -> c` whose
+/// three segments stay in ocean (`h` hints the first two, `h_next` the last).
+fn ocean_safe_bevel(state: &WorldState, [a, b, c]: [Point2D; 3], h: usize, h_next: usize) -> Option<(Point2D, Point2D)> {
+    let cos_lat = f64::cos(b[1] * DEG_TO_RAD).max(0.15);
+    let la = crate::math::len2((a[0] - b[0]) * cos_lat, a[1] - b[1]);
+    let lb = crate::math::len2((c[0] - b[0]) * cos_lat, c[1] - b[1]);
+    let min_l = la.min(lb);
+    if min_l > 1e-6 {
+        for &frac in &[0.38_f64, 0.25, 0.14] {
+            let fa = (min_l * frac / la).min(0.45);
+            let fb = (min_l * frac / lb).min(0.45);
+            let q: Point2D = [((b[0] + (a[0] - b[0]) * fa) as f32 as f64), ((b[1] + (a[1] - b[1]) * fa) as f32 as f64)];
+            let r: Point2D = [((b[0] + (c[0] - b[0]) * fb) as f32 as f64), ((b[1] + (c[1] - b[1]) * fb) as f32 as f64)];
+            if segment_stays_ocean(state, a, q, h)
+                && segment_stays_ocean(state, q, r, h)
+                && segment_stays_ocean(state, r, c, h_next)
+            {
+                return Some((q, r));
+            }
+        }
+    }
+    None
+}
+
 /// Runs ocean-safe corner beveling & Laplacian relaxation on interior vertices whose turn angle
 /// exceeds `30 deg`, guaranteeing smooth offshore harbor approaches (`<= 40 deg` turn angles).
 pub(super) fn relax_sharp_sea_corners(
@@ -110,33 +134,13 @@ pub(super) fn relax_sharp_sea_corners(
                 }
                 // Otherwise isosceles equal-length bevel `(q, r)` splits ANY corner (even 50:1 leg ratio!)
                 // into two equal angles `ang / 2`!
-                let cos_lat = f64::cos(b[1] * DEG_TO_RAD).max(0.15);
-                let la = crate::math::len2((a[0] - b[0]) * cos_lat, a[1] - b[1]);
-                let lb = crate::math::len2((c[0] - b[0]) * cos_lat, c[1] - b[1]);
-                let min_l = la.min(lb);
-                if min_l > 1e-6 {
-                    let mut beveled = false;
-                    for &frac in &[0.38_f64, 0.25, 0.14] {
-                        let fa = (min_l * frac / la).min(0.45);
-                        let fb = (min_l * frac / lb).min(0.45);
-                        let q: Point2D = [((b[0] + (a[0] - b[0]) * fa) as f32 as f64), ((b[1] + (a[1] - b[1]) * fa) as f32 as f64)];
-                        let r: Point2D = [((b[0] + (c[0] - b[0]) * fb) as f32 as f64), ((b[1] + (c[1] - b[1]) * fb) as f32 as f64)];
-                        if segment_stays_ocean(state, a, q, h)
-                            && segment_stays_ocean(state, q, r, h)
-                            && segment_stays_ocean(state, r, c, hints[i + 1])
-                        {
-                            next_pts.push(q);
-                            next_pts.push(r);
-                            next_hints.push(h);
-                            next_hints.push(h);
-                            any_change = true;
-                            beveled = true;
-                            break;
-                        }
-                    }
-                    if beveled {
-                        continue;
-                    }
+                if let Some((q, r)) = ocean_safe_bevel(state, [a, b, c], h, hints[i + 1]) {
+                    next_pts.push(q);
+                    next_pts.push(r);
+                    next_hints.push(h);
+                    next_hints.push(h);
+                    any_change = true;
+                    continue;
                 }
             }
             next_pts.push(b);

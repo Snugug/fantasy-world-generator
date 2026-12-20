@@ -9,60 +9,85 @@ import type { SpatialQueryEngineQueryFeaturesAtArgs } from './spatial-query-engi
 import type { SpatialQueryEngine } from './spatial-query-engine.js';
 import { classifySeismicHazard } from '@fantasy-maps/core';
 
-/** `SpatialQueryEngine.queryFeaturesAt`. */
-export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon: number, lat: number, zoom: number): HitTestResult {
-  const args: SpatialQueryEngineQueryFeaturesAtArgs = { self, lon, lat, zoom };
-  const inBoundsPart = spatialQueryEngineQueryFeaturesAtInBounds(args);
-  const { cellId, cells, inBounds, qNx, qNy } = inBoundsPart;
-  if (!inBounds) {
-    const oceanCell = self.findClosestMatchingCell(
-      qNx,
-      qNy,
-      (c) => cells.elevationMeters[c]! < 0,
-    );
-    const refId = oceanCell >= 0 ? oceanCell : cellId.now;
-    return {
-      lon,
-      lat,
-      cellId: refId,
-      elevationMeters:
-        oceanCell >= 0 ? cells.elevationMeters[oceanCell]! : Math.min(-200, cells.elevationMeters[cellId.now]!),
-      tempMeanC: cells.tempMeanC[refId]!,
-      precipMm: cells.precipMm[refId]!,
-      biome: 'ocean',
-      waterbodyKind: 'ocean',
-      polity: null,
-      province: null,
-      municipality: null,
-      culture: null,
-      cultures: [],
-      substrateCulture: null,
-      religion: null,
-      secondaryReligion: null,
-      religions: [],
-      languages: [],
-      settlement: null,
-      ward: null,
-      landmark: null,
-      building: null,
-      river: null,
-      waterfall: null,
-      route: null,
-      volcano: null,
-      ruralLandUse: 'none',
-      ruralSite: null,
-      periUrbanKind: null,
-      periUrbanLabel: null,
-      periUrbanForm: null,
-      periUrbanGood: null,
-      seismicHazard: 0,
-      seismicHazardLevel: 'minimal',
-      tectonicPlateName: null,
-    };
-  }
-  const sHitsPart = spatialQueryEngineQueryFeaturesAtSHits(args, inBoundsPart);
-  const provIdPart = spatialQueryEngineQueryFeaturesAtProvId(args, inBoundsPart, sHitsPart);
-  const rawLandUseCodePart = spatialQueryEngineQueryFeaturesAtRawLandUseCode(args, inBoundsPart, sHitsPart, provIdPart);
+import type { SpatialQueryEngineQueryFeaturesAtInBounds } from './in-bounds.js';
+import type { SpatialQueryEngineQueryFeaturesAtProvId } from './prov-id.js';
+import type { SpatialQueryEngineQueryFeaturesAtRawLandUseCode } from './raw-land-use-code.js';
+import type { SpatialQueryEngineQueryFeaturesAtSHits } from './s-hits.js';
+
+function buildOutOfBoundsOceanResult(
+  self: SpatialQueryEngine,
+  inBoundsPart: SpatialQueryEngineQueryFeaturesAtInBounds,
+  lon: number,
+  lat: number,
+): HitTestResult {
+  const { cellId, cells, qNx, qNy } = inBoundsPart;
+  const oceanCell = self.findClosestMatchingCell(qNx, qNy, (c) => cells.elevationMeters[c]! < 0);
+  const refId = oceanCell >= 0 ? oceanCell : cellId.now;
+  return {
+    lon,
+    lat,
+    cellId: refId,
+    elevationMeters:
+      oceanCell >= 0 ? cells.elevationMeters[oceanCell]! : Math.min(-200, cells.elevationMeters[cellId.now]!),
+    tempMeanC: cells.tempMeanC[refId]!,
+    precipMm: cells.precipMm[refId]!,
+    biome: 'ocean',
+    waterbodyKind: 'ocean',
+    polity: null,
+    province: null,
+    municipality: null,
+    culture: null,
+    cultures: [],
+    substrateCulture: null,
+    religion: null,
+    secondaryReligion: null,
+    religions: [],
+    languages: [],
+    settlement: null,
+    ward: null,
+    landmark: null,
+    building: null,
+    river: null,
+    waterfall: null,
+    route: null,
+    volcano: null,
+    ruralLandUse: 'none',
+    ruralSite: null,
+    periUrbanKind: null,
+    periUrbanLabel: null,
+    periUrbanForm: null,
+    periUrbanGood: null,
+    seismicHazard: 0,
+    seismicHazardLevel: 'minimal',
+    tectonicPlateName: null,
+  };
+}
+
+function resolveHitElevation(
+  self: SpatialQueryEngine,
+  cellId: number,
+  lon: number,
+  lat: number,
+  rawCellElev: number,
+  resolvedBiome: string,
+  surfaceOverrideBiome: string | null,
+): number {
+  if (surfaceOverrideBiome === 'ocean') return Math.min(-50, rawCellElev);
+  if (resolvedBiome === 'ocean' || resolvedBiome === 'lake' || rawCellElev < 0) return rawCellElev;
+  const smoothElev = sampleContinuousSurfaceElevation(self.state, cellId, lon, lat);
+  return smoothElev >= 0 ? smoothElev : Math.max(0.5, rawCellElev);
+}
+
+function buildInBoundsHitResult(
+  self: SpatialQueryEngine,
+  lon: number,
+  lat: number,
+  inBoundsPart: SpatialQueryEngineQueryFeaturesAtInBounds,
+  sHitsPart: SpatialQueryEngineQueryFeaturesAtSHits,
+  provIdPart: SpatialQueryEngineQueryFeaturesAtProvId,
+  rawLandUseCodePart: SpatialQueryEngineQueryFeaturesAtRawLandUseCode,
+): HitTestResult {
+  const { cellId, cells } = inBoundsPart;
   const {
     bestRiver, bestSettlement, hitBuilding, hitLandmark, hitPeriUrbanForm, hitPeriUrbanGood, hitPeriUrbanKind, hitPeriUrbanLabel,
     hitWard, surfaceOverrideBiome,
@@ -73,16 +98,9 @@ export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon:
   } = provIdPart;
   const { bestRuralSite, bestVolcano, bestWaterfall, languages, rawSeismic, ruralLandUse, tectonicPlateName } = rawLandUseCodePart;
   const riverMeta = bestRiver.now ? self.riverMetaById.get(bestRiver.now.id) : undefined;
-  const rawCellElev = cells.elevationMeters[cellId.now]!;
-  let elevationMeters: number;
-  if (surfaceOverrideBiome.now === 'ocean') {
-    elevationMeters = Math.min(-50, rawCellElev);
-  } else if (resolvedBiome === 'ocean' || resolvedBiome === 'lake' || rawCellElev < 0) {
-    elevationMeters = rawCellElev;
-  } else {
-    const smoothElev = sampleContinuousSurfaceElevation(self.state, cellId.now, lon, lat);
-    elevationMeters = smoothElev >= 0 ? smoothElev : Math.max(0.5, rawCellElev);
-  }
+  const elevationMeters = resolveHitElevation(
+    self, cellId.now, lon, lat, cells.elevationMeters[cellId.now]!, resolvedBiome, surfaceOverrideBiome.now,
+  );
   return {
     lon,
     lat,
@@ -125,4 +143,17 @@ export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon:
     ...(routeHasExpress.now ? { routeHasExpress: routeHasExpress.now } : {}),
     ...(railServices.now ? { railServices: railServices.now } : {}),
   };
+}
+
+/** `SpatialQueryEngine.queryFeaturesAt`. */
+export function spatialQueryEngineQueryFeaturesAt(self: SpatialQueryEngine, lon: number, lat: number, zoom: number): HitTestResult {
+  const args: SpatialQueryEngineQueryFeaturesAtArgs = { self, lon, lat, zoom };
+  const inBoundsPart = spatialQueryEngineQueryFeaturesAtInBounds(args);
+  if (!inBoundsPart.inBounds) {
+    return buildOutOfBoundsOceanResult(self, inBoundsPart, lon, lat);
+  }
+  const sHitsPart = spatialQueryEngineQueryFeaturesAtSHits(args, inBoundsPart);
+  const provIdPart = spatialQueryEngineQueryFeaturesAtProvId(args, inBoundsPart, sHitsPart);
+  const rawLandUseCodePart = spatialQueryEngineQueryFeaturesAtRawLandUseCode(args, inBoundsPart, sHitsPart, provIdPart);
+  return buildInBoundsHitResult(self, lon, lat, inBoundsPart, sHitsPart, provIdPart, rawLandUseCodePart);
 }

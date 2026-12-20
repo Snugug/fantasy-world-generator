@@ -1,13 +1,13 @@
-//! Peri-urban ground, canopy, enclosure, and building emission helpers split from `push_canopy.rs`.
+//! Peri-urban ground, canopy, enclosure, and farm building emission helpers.
 
-use super::build_peri_urban_belt_args::PeriUrbanBelt;
-use super::push_canopy::PeriShape;
+use super::belt_context::PeriUrbanBelt;
+use super::parcel_seeding::PeriShape;
 use crate::core::{
     encode_meter_polyline, encode_meter_ring, quantize_city_meters, CityBuildingFootprint, CityBuildingKind,
     CityGroundArea, CityGroundKind, CityWallSegment, TradeGood, WallMaterial,
 };
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, l_shape_poly, rect_poly, regular_poly, Pt};
-use fmg_js::jsb::Int16Array;
+use crate::jsb::Int16Array;
 
 impl PeriUrbanBelt<'_, '_> {
     /// `pushGround(rawPts, kind, tone, _minZoom, detailLabel, produceGood, parcelForm)`.
@@ -51,17 +51,17 @@ impl PeriUrbanBelt<'_, '_> {
         while i + 1 < ring.len() {
             let qx = ring[i] as f64;
             let qy = ring[i + 1] as f64;
-            if qx < self.canopy_min_qx {
-                self.canopy_min_qx = qx;
+            if qx < self.canopy_bounds.min_qx {
+                self.canopy_bounds.min_qx = qx;
             }
-            if qx > self.canopy_max_qx {
-                self.canopy_max_qx = qx;
+            if qx > self.canopy_bounds.max_qx {
+                self.canopy_bounds.max_qx = qx;
             }
-            if qy < self.canopy_min_qy {
-                self.canopy_min_qy = qy;
+            if qy < self.canopy_bounds.min_qy {
+                self.canopy_bounds.min_qy = qy;
             }
-            if qy > self.canopy_max_qy {
-                self.canopy_max_qy = qy;
+            if qy > self.canopy_bounds.max_qy {
+                self.canopy_bounds.max_qy = qy;
             }
             i += 2;
         }
@@ -76,17 +76,17 @@ impl PeriUrbanBelt<'_, '_> {
             let qy = quantize_city_meters(p[1]);
             ring.push(qx as i16);
             ring.push(qy as i16);
-            if qx < self.canopy_min_qx {
-                self.canopy_min_qx = qx;
+            if qx < self.canopy_bounds.min_qx {
+                self.canopy_bounds.min_qx = qx;
             }
-            if qx > self.canopy_max_qx {
-                self.canopy_max_qx = qx;
+            if qx > self.canopy_bounds.max_qx {
+                self.canopy_bounds.max_qx = qx;
             }
-            if qy < self.canopy_min_qy {
-                self.canopy_min_qy = qy;
+            if qy < self.canopy_bounds.min_qy {
+                self.canopy_bounds.min_qy = qy;
             }
-            if qy > self.canopy_max_qy {
-                self.canopy_max_qy = qy;
+            if qy > self.canopy_bounds.max_qy {
+                self.canopy_bounds.max_qy = qy;
             }
         }
         let id = self.g_id;

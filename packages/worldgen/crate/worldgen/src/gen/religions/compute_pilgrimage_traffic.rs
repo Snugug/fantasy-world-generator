@@ -1,33 +1,21 @@
-//! Port of packages/generator/src/religions/compute-pilgrimage-traffic.ts.
+//! Implements `compute_pilgrimage_traffic` for religions.
 
 use super::seed_founding_religions::round_fixed;
-use crate::core::{ReligionForm, WorldState};
+use crate::core::{Religion, ReligionForm, WorldState};
 use crate::gen::min_heap::MinHeap;
 use crate::gen::settlement_graph::{build_settlement_graph, is_surface_route, SettlementGraph};
 
-/// One reverse-Dijkstra pass from each religion's holy destinations, accumulating pilgrimage flow onto
-/// graph edges (`route_flows[routeIdx]`).
-fn accumulate_pilgrimage_pass(state: &WorldState, graph: &SettlementGraph, route_flows: &mut [f64]) {
-    let settlements = &state.settlements;
-    let religions = &state.religions;
-    let s_count = settlements.len();
-    if s_count == 0 || religions.is_empty() {
-        return;
-    }
+/// The cheapest routes from every settlement to a religion's holy places, as a parent tree.
+struct PilgrimRoutes {
+    dist: Vec<f64>,
+    parent_node: Vec<i32>,
+    parent_route: Vec<i32>,
+}
 
-    let mut dist = vec![0f64; s_count];
-    let mut parent_node = vec![-1i32; s_count];
-    let mut parent_route = vec![-1i32; s_count];
-
-    for r in religions {
-        if r.form == ReligionForm::Mystery {
-            continue;
-        }
-        let Some(&hearth_idx) = graph.idx_by_id.get(&r.center_settlement_id) else {
-            continue;
-        };
-        let patron_boost = if r.form == ReligionForm::Patron { 1.6 } else { 1.0 };
-
+impl PilgrimRoutes {
+    /// Reverse Dijkstra from the hearth and, a fixed offset further, each holy site.
+    fn grow_from_holy_places(&mut self, graph: &SettlementGraph, r: &Religion, hearth_idx: usize) {
+        let (dist, parent_node, parent_route) = (&mut self.dist, &mut self.parent_node, &mut self.parent_route);
         dist.fill(f64::INFINITY);
         parent_node.fill(-1);
         parent_route.fill(-1);
@@ -49,9 +37,8 @@ fn accumulate_pilgrimage_pass(state: &WorldState, graph: &SettlementGraph, route
             }
         }
 
-        while heap.size() > 0 {
-            let d = heap.peek_key();
-            let u = heap.pop_id() as usize;
+        while let Some((u, d)) = heap.pop() {
+            let u = u as usize;
             if d > dist[u] {
                 continue;
             }
@@ -66,13 +53,20 @@ fn accumulate_pilgrimage_pass(state: &WorldState, graph: &SettlementGraph, route
                 }
             }
         }
+    }
 
+    /// Adds the pilgrimage demand of each settlement following `r` to every route on its way.
+    fn add_flows(&self, state: &WorldState, r: &Religion, route_flows: &mut [f64]) {
+        let (dist, parent_node, parent_route) = (&self.dist, &self.parent_node, &self.parent_route);
+        let settlements = &state.settlements;
+        let s_count = settlements.len();
+        let patron_boost = if r.form == ReligionForm::Patron { 1.6 } else { 1.0 };
         for i in 0..s_count {
             if parent_node[i] == -1 {
                 continue;
             }
             let s = &settlements[i];
-            let share = s.religion_shares.get_num(r.id as f64).copied().unwrap_or(0.0);
+            let share = s.religion_shares.get(&r.id).copied().unwrap_or(0.0);
             if share < 0.15 {
                 continue;
             }
@@ -96,6 +90,31 @@ fn accumulate_pilgrimage_pass(state: &WorldState, graph: &SettlementGraph, route
                 steps += 1;
             }
         }
+    }
+}
+
+/// One reverse-Dijkstra pass from each religion's holy destinations, accumulating pilgrimage flow onto
+/// graph edges (`route_flows[routeIdx]`).
+fn accumulate_pilgrimage_pass(state: &WorldState, graph: &SettlementGraph, route_flows: &mut [f64]) {
+    let settlements = &state.settlements;
+    let religions = &state.religions;
+    let s_count = settlements.len();
+    if s_count == 0 || religions.is_empty() {
+        return;
+    }
+
+    let mut routes =
+        PilgrimRoutes { dist: vec![0f64; s_count], parent_node: vec![-1i32; s_count], parent_route: vec![-1i32; s_count] };
+
+    for r in religions {
+        if r.form == ReligionForm::Mystery {
+            continue;
+        }
+        let Some(&hearth_idx) = graph.idx_by_id.get(&r.center_settlement_id) else {
+            continue;
+        };
+        routes.grow_from_holy_places(graph, r, hearth_idx);
+        routes.add_flows(state, r, route_flows);
     }
 }
 

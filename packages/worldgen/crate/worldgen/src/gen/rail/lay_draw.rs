@@ -97,7 +97,7 @@ pub(crate) fn draw_laid(state: &WorldState, tg: &TerrainGround, rules: &LayRules
         (layers.throat_end && !je.end && n >= 3).then(|| ThroatStem { throat: throat_of(&pts[n - 2]), pts: d.out.len() - last_on.unwrap_or(0) }),
     ];
     let coords: Vec<f32> = d.out.iter().flat_map(|p| [p[0] as f32, p[1] as f32]).collect();
-    LaidStretch { coords: fmg_js::jsb::Float32Array::from(coords), tunnel_spans: d.spans, holds: line.holds, stems }
+    LaidStretch { coords: crate::jsb::Float32Array::from(coords), tunnel_spans: d.spans, holds: line.holds, stems }
 }
 
 impl Draw<'_> {

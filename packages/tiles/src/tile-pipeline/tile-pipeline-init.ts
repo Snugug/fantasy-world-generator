@@ -1,18 +1,14 @@
 // Initialization helper for `TilePipeline`.
 import type { WorldState } from '@fantasy-maps/core';
-import geojsonvt from 'geojson-vt';
+import { createTileFeatureIndex, type TileFeatureIndex } from './tile-feature-index.js';
 import { buildWorldGeoJsonSources, type WorldGeoJsonCollections } from '../world-geojson.js';
 import type { TilePipelineInitOptions } from './collect-world-atlas-charset.js';
 import { MONOTONIC_POINT_SOURCES } from './rebuild-monotonic-point-indexes.js';
 import type { TilePipeline } from './tile-pipeline.js';
 
-function createVtIndex(name: string, collection: GeoJSON.FeatureCollection): ReturnType<typeof geojsonvt> {
-  return geojsonvt(collection, {
-    maxZoom: 20,
-    indexMaxZoom: 4,
-    indexMaxPoints: 100_000,
+function createVtIndex(name: string, collection: GeoJSON.FeatureCollection): TileFeatureIndex {
+  return createTileFeatureIndex(collection, {
     tolerance: 0.25,
-    extent: 4096,
     buffer:
       name === 'country-labels' ||
       name === 'city-labels' ||

@@ -4,6 +4,7 @@ import type { CityA11yCacheEntry, CityItemRef, MapA11yFeature } from '../map-a11
 import { WorldStudioStoreActions2 } from './world-studio-store-actions2.js';
 import {
   worldStudioStoreActivateMapFeature,
+  worldStudioStoreCommitFocusedFeature,
   worldStudioStoreCompleteCityEntry,
   worldStudioStoreEnsureVisibleCityA11y,
   worldStudioStoreFocusMapFeature,
@@ -29,7 +30,6 @@ import {
 } from './world-studio-store-invalidate-settlement-geometry.js';
 import {
   worldStudioStoreClearFocusedFeature,
-  worldStudioStoreCommitFocusedFeature2,
   worldStudioStoreConsumePendingFocusFeatureId,
   worldStudioStoreConsumeSuppressFocusCenter,
   worldStudioStorePanByKeyboard,
@@ -132,7 +132,7 @@ export class WorldStudioStore extends WorldStudioStoreActions2 {
     lat: number,
     announcement: string | null,
   ): void {
-    return worldStudioStoreCommitFocusedFeature2(this, feature, lon, lat, announcement);
+    return worldStudioStoreCommitFocusedFeature(this, feature, lon, lat, announcement);
   }
 
   /** Restores a saved camera viewport position and zoom (e.g., when cancelling location search). */

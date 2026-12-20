@@ -16,12 +16,15 @@
   "type": "module",
   "scripts": {
     "build": "pnpm -r build",
-    "test": "vitest run",
+    "test": "pnpm run check:fn-length && vitest run",
     "test:perf": "cargo test --manifest-path packages/worldgen/crate/Cargo.toml --release -p fmg-worldgen --test perf_regression_ratchet -- --test-threads=1 --nocapture && vitest run packages/app/test/perf-regression-ratchet.test.ts packages/tiles/test/tile-pipeline-ratchet.test.ts",
     "test:coverage": "rm -rf node_modules/.cache/fantasy-maps-test-worlds && vitest run --coverage --poolOptions.forks.isolate=true",
     "bench": "vitest bench --run",
     "test:e2e": "pnpm --filter @fantasy-maps/app test:e2e",
-    "check": "pnpm run check:tests && pnpm --filter @fantasy-maps/app check",
+    "check": "pnpm run check:fn-length && pnpm run check:tests && pnpm --filter @fantasy-maps/app check",
+    "check:fn-length": "pnpm run check:fn-length:ts && pnpm run check:fn-length:rust",
+    "check:fn-length:ts": "node scripts/check-function-length.mjs",
+    "check:fn-length:rust": "cargo clippy --manifest-path packages/worldgen/crate/Cargo.toml --workspace --all-targets --release -- -A clippy::all -D clippy::too_many_lines",
     "check:tests": "tsc -p packages/core/tsconfig.test.json && tsc -p packages/worldgen/tsconfig.test.json && tsc -p packages/renderer/tsconfig.test.json && tsc -p packages/tiles/tsconfig.test.json",
     "dev": "pnpm --filter @fantasy-maps/app dev"
   },

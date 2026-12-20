@@ -40,6 +40,67 @@ function closestPointOnPolyline(
   return { seg: bestSeg, t: bestT, pt: bestPt, distSq: bestDistSq };
 }
 
+/** A solved approach curve placed in a tile (tile units). */
+interface ApproachInTile {
+  /** Where the curve leaves the line as the world draws it. */
+  spliceTile: Pt2;
+  /** The curve's end at the station. */
+  endTile: Pt2;
+  hubTile: Pt2;
+  /** How near the splice (or the station) a run must come to be taken as meeting it. */
+  tol: number;
+  /** The curve, as far as it is drawn: a branch's stops at its junction. */
+  appTile: Pt2[];
+  /** Whether the curve runs on to the station's throat end (not a branch stopping at a junction). */
+  reachesThroat: boolean;
+}
+
+/**
+ * The replacement for a run that never comes to the approach's splice point. A stretch of track
+ * (not a service) cut inside the replaced span is dropped (empty) when the piece splicing at the
+ * splice point already draws the whole curve; a service's short sub-run from the station is drawn
+ * along the curve as far as it goes. Null where the run is none of these.
+ */
+function approachForRunShortOfSplice(
+  run: ReadonlyArray<Pt2>, approach: CityRailApproach, city: ActiveCityHub, at: ApproachInTile, between: StationThroat['between'],
+  isService: boolean, throughRuns: Pt2[][],
+): Pt2[] | null {
+  const { originX, originY, throat } = city;
+  const { appTile, endTile, hubTile, reachesThroat, spliceTile, tol } = at;
+  if (!isService) {
+    // If `seenRailSegments` split this route inside its replaced approach span, drop the
+    // isolated inner fragment because the outer piece splicing at `spliceTile` already draws
+    // the complete authoritative curve from `spliceTile` to the junction/throat.
+    const spDist = Math.hypot(spliceTile[0] - originX, spliceTile[1] - originY);
+    const d0 = Math.hypot(run[0]![0] - originX, run[0]![1] - originY);
+    const d1 = Math.hypot(run[run.length - 1]![0] - originX, run[run.length - 1]![1] - originY);
+    if (Math.max(d0, d1) < spDist + tol && Math.min(d0, d1) < spDist - tol * 0.5) {
+      return [];
+    }
+    return null;
+  }
+  // Handle a short sub-run (e.g. triangle-chord service rider) that starts at the station and
+  // ends inside the splice radius without reaching `spliceTile`.
+  const stationAnchor: Pt2 = approach.junctionIdx !== undefined && throat
+    ? [throat.cx, throat.cy]
+    : endTile;
+  const dStartSq = (run[0]![0] - stationAnchor[0]) ** 2 + (run[0]![1] - stationAnchor[1]) ** 2;
+  const dEndSq = (run[run.length - 1]![0] - stationAnchor[0]) ** 2 + (run[run.length - 1]![1] - stationAnchor[1]) ** 2;
+  if (Math.min(dStartSq, dEndSq) > tol * tol) return null;
+  const startIsStation = dStartSq <= dEndSq;
+  const outerPt = startIsStation ? run[run.length - 1]! : run[0]!;
+  const hitOnApp = closestPointOnPolyline(appTile, outerPt[0], outerPt[1]);
+  const sub: Pt2[] = [hitOnApp.pt];
+  for (let i = hitOnApp.seg + 1; i < appTile.length; i++) pushUnique(sub, appTile[i]!);
+  if (reachesThroat && between === 'keep') pushUnique(sub, hubTile);
+  else if (reachesThroat && between === 'fade') {
+    const th: Pt2[] = [appTile[appTile.length - 1]!, hubTile];
+    throughRuns.push(startIsStation ? [th[1]!, th[0]!] : th);
+  }
+  if (startIsStation) sub.reverse();
+  return sub.length >= 2 ? sub : null;
+}
+
 /**
  * Replaces the inner city approach portion of a macro `rails` or `rail-services` polyline with
  * Rust's authoritative solved dry minimum-radius approach curve (`CityRailApproach`).
@@ -73,38 +134,8 @@ export function applyRailApproachToRun(
 
   const spHit = closestPointOnPolyline(run, spliceTile[0], spliceTile[1]);
   if (spHit.distSq > tolSq) {
-    if (!isService) {
-      // If `seenRailSegments` split this route inside its replaced approach span, drop the
-      // isolated inner fragment because the outer piece splicing at `spliceTile` already draws
-      // the complete authoritative curve from `spliceTile` to the junction/throat.
-      const spDist = Math.hypot(spliceTile[0] - originX, spliceTile[1] - originY);
-      const d0 = Math.hypot(run[0]![0] - originX, run[0]![1] - originY);
-      const d1 = Math.hypot(run[run.length - 1]![0] - originX, run[run.length - 1]![1] - originY);
-      if (Math.max(d0, d1) < spDist + tol && Math.min(d0, d1) < spDist - tol * 0.5) {
-        return [];
-      }
-      return null;
-    }
-    // Handle a short sub-run (e.g. triangle-chord service rider) that starts at the station and
-    // ends inside the splice radius without reaching `spliceTile`.
-    const stationAnchor: Pt2 = approach.junctionIdx !== undefined && throat
-      ? [throat.cx, throat.cy]
-      : endTile;
-    const dStartSq = (run[0]![0] - stationAnchor[0]) ** 2 + (run[0]![1] - stationAnchor[1]) ** 2;
-    const dEndSq = (run[run.length - 1]![0] - stationAnchor[0]) ** 2 + (run[run.length - 1]![1] - stationAnchor[1]) ** 2;
-    if (Math.min(dStartSq, dEndSq) > tolSq) return null;
-    const startIsStation = dStartSq <= dEndSq;
-    const outerPt = startIsStation ? run[run.length - 1]! : run[0]!;
-    const hitOnApp = closestPointOnPolyline(appTile, outerPt[0], outerPt[1]);
-    const sub: Pt2[] = [hitOnApp.pt];
-    for (let i = hitOnApp.seg + 1; i < appTile.length; i++) pushUnique(sub, appTile[i]!);
-    if (reachesThroat && between === 'keep') pushUnique(sub, hubTile);
-    else if (reachesThroat && between === 'fade') {
-      const th: Pt2[] = [appTile[appTile.length - 1]!, hubTile];
-      throughRuns.push(startIsStation ? [th[1]!, th[0]!] : th);
-    }
-    if (startIsStation) sub.reverse();
-    return sub.length >= 2 ? sub : null;
+    const at: ApproachInTile = { spliceTile, endTile, hubTile, tol, appTile, reachesThroat };
+    return approachForRunShortOfSplice(run, approach, city, at, between, isService, throughRuns);
   }
 
   // Split `run` at `spHit` into prefix `[0 .. spHit]` and suffix `[spHit .. last]` and identify

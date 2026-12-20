@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/spline.ts.
+//! Spline helpers (`eval_barry_goldman`, `sample_centripetal_catmull_rom_spans`, `sample_centripetal_catmull_rom`) for gen.
 
 pub type Point2D = [f64; 2];
 

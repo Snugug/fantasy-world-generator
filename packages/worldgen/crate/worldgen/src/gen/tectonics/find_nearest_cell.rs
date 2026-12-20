@@ -1,15 +1,9 @@
-//! Port of packages/generator/src/tectonics/find-nearest-cell.ts.
-//!
-//! The TS splits `generateTectonicTopology` into parts that hand each other their locals and
-//! closures. Rust keeps the shared locals in one context, [`TectonicTopologyFindNearestCell`], built
-//! here; the closures (`findNearestCell`, `nextBfsId`, and in the other part files `sculptPlateHill`,
-//! `sculptPit`, `walkSpine`, `sculptTectonicRidge`) are its methods. `continentsStraitBlock` (from
-//! `sculpt-tectonic-ridge.ts`) is a field too, since both later parts read it.
+//! Find nearest cell (`TectonicTopologyFindNearestCell`, `tectonic_topology_find_nearest_cell`) for tectonics.
 
 use super::build_regime_plates::{build_regime_plates, RegimePlates};
 use super::build_warp_grid::{build_warp_grid, tectonic_regime, Hotspot, InternalPlate, TectonicRegimeConfig, WarpGrid};
 use super::extract_tectonic_boundaries::eval_plate_partition;
-use super::generate_tectonic_topology_args::GenerateTectonicTopologyArgs;
+use super::generate_tectonic_topology::GenerateTectonicTopologyArgs;
 use super::plate_boundaries::{plate_boundary_fields, BoundaryFields, PlateLayout};
 use crate::core::{create_prng, derive_seed, get_format_landscape_ratio, LandmassTemplate, MeshGraph, Prng, TectonicCrustKind};
 use crate::gen::mesh::format_id_of;
@@ -51,7 +45,7 @@ pub struct TectonicTopologyFindNearestCell<'g, 'm> {
     pub bfs_stamp: Vec<u32>,
     pub bfs_change: Vec<f32>,
     bfs_run_id: u32,
-    /// `continentsStraitBlock.now` (`sculpt-tectonic-ridge.ts`).
+    /// Mask of cells blocking strait crossings during continental ridge sculpting.
     pub continents_strait_block: Option<Vec<u8>>,
 }
 
@@ -124,7 +118,7 @@ fn sculptor_powers(n: usize) -> [f64; 6] {
     ]
 }
 
-/// Part of `generateTectonicTopology`: `tpl`, `regime`, `mesh`, `cells`, `n`, `formatId` and what goes with them.
+/// Initializes the tectonic topology working context: plate partition, boundary fields, and abyssal floor.
 pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopologyArgs<'g, 'm>) -> TectonicTopologyFindNearestCell<'g, 'm> {
     let meta = args.meta;
     let tpl = meta.params.template;

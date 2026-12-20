@@ -2,7 +2,7 @@
 //! replan code keeps the last one).
 
 use super::drawn_readings::DrawnFault;
-use fmg_js::JsObject;
+use std::collections::BTreeMap;
 
 /// The kind of a rail line. `Home`: a line joining a seat to its capital at home; `Late`: a line laid
 /// in the major places' second pass.
@@ -113,8 +113,8 @@ pub struct GapLeft {
 /// What the last rail plan for a world built and what it left out, for reports and tests.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RailPlanReport {
-    pub cap_km: JsObject<f64>,
-    pub charged_km: JsObject<f64>,
+    pub cap_km: BTreeMap<i32, f64>,
+    pub charged_km: BTreeMap<i32, f64>,
     pub planned: Vec<PlannedLine>,
     pub lines: Vec<ReportLine>,
     pub skipped: Vec<SkippedLine>,
@@ -125,8 +125,8 @@ pub struct RailPlanReport {
     pub run_ons: Option<Vec<RunOn>>,
     pub relaxed_joins: Option<Vec<RelaxedJoin>>,
     pub villages_passed: Option<Vec<VillagesPassed>>,
-    /// Keyed `a:b` (station ids, a < b).
-    pub not_straight: Option<JsObject<String>>,
+    /// Keyed `(a, b)` (station ids, a < b).
+    pub not_straight: Option<BTreeMap<(u32, u32), String>>,
     pub barred_lines: Option<Vec<BarredLine>>,
     pub moved_branches: Option<Vec<MovedBranch>>,
     pub order: Vec<OrderUnit>,

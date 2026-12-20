@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/polities/place-candidate-burg.ts.
+//! What `settlementsAndPolitiesPlaceCandidateBurg` hands on.
 
 use super::create_stub_settlement::create_stub_settlement;
 use super::enforce_polity_culture_majority::enforce_polity_culture_majority;
@@ -15,20 +15,15 @@ use std::collections::BTreeMap;
 /// What `settlementsAndPolitiesPlaceCandidateBurg` hands on.
 pub struct SettlementsAndPolitiesPlaceCandidateBurg {
     pub base_town_spacing: f64,
-    pub max_provincials_per_polity: f64,
+    pub max_provincials_per_polity: usize,
     /// `settlementsByPolityId`: polity id -> indices into `settlements`, in insertion order.
     pub settlements_by_polity_id: BTreeMap<u32, Vec<usize>>,
 }
 
-/// Part of `generateSettlementsAndPolities`: `riverRng`, `usedRiverNames`, `habitableAreaFrac`,
-/// `baseTownSpacing`, `provincialCountByPolity`, `municipalCount` and what goes with them.
-pub fn settlements_and_polities_place_candidate_burg(
-    state: &mut WorldState,
-    tp: &mut SettlementsAndPolitiesTryPlaceCapital,
-) -> SettlementsAndPolitiesPlaceCandidateBurg {
-    let n = tp.n;
+/// Grows each polity outwards from its capital over the cells it can reach most cheaply, within
+/// its budget (a Dijkstra flood over terrain and culture costs).
+fn expand_polity_territories(state: &mut WorldState, tp: &mut SettlementsAndPolitiesTryPlaceCapital) {
     let planet_radius = state.meta.planet_radius_meters;
-    let world_seed = state.meta.world_seed;
     while let Some((curr_cell, curr_cost)) = tp.heap.pop() {
         let curr_cell = curr_cell as usize;
         if curr_cost > tp.best_cost[curr_cell] + 1e-4 {
@@ -80,30 +75,23 @@ pub fn settlements_and_polities_place_candidate_burg(
             }
         }
     }
-    // Enforce > 50% primary culture share per unpinned polity around its capital core
-    enforce_polity_culture_majority(state, &mut tp.polities, &tp.settlements, &tp.best_cost);
-    assign_river_waterfall_and_volcano_names(state, &tp.settlements, n, world_seed);
-    // 3. Place secondary settlements (provincial -> municipal -> none) with adaptive landmass spacing
-    //    AND dedicated Christaller agricultural market-town distribution across fertile inland plains/savannas
-    let state: &WorldState = state;
-    let candidates = &tp.candidates;
-    let target_settlement_count = tp.target_settlement_count;
-    let habitable_area_frac = f64::max(0.06, candidates.len() as f64 / f64::max(1.0, n as f64)).sqrt();
-    let base_town_spacing =
-        (tp.diag_meters * habitable_area_frac) / f64::max(8.0, f64::max(1.0, target_settlement_count).sqrt() * 1.85);
-    let mut provincial_count_by_polity: FxHashMap<u32, f64> = FxHashMap::default();
-    let mut municipal_count = 0.0;
-    for s in &tp.settlements {
-        if s.administrative_tier == AdministrativeTier::Provincial {
-            *provincial_count_by_polity.entry(s.polity_id).or_insert(0.0) += 1.0;
-        } else if s.administrative_tier == AdministrativeTier::Municipal {
-            municipal_count += 1.0;
-        }
-    }
-    let polity_len = tp.polities.len() as f64;
-    let max_provincials_per_polity =
-        f64::min(6.0, f64::max(3.0, ((target_settlement_count / f64::max(1.0, polity_len)) * 0.085).round()));
-    let max_municipals_total = f64::max(polity_len * 3.0, (target_settlement_count * 0.34).round());
+}
+
+/// The running tallies and thresholds that decide each new burg's administrative tier and name.
+struct BurgPlacer<'a> {
+    state: &'a WorldState,
+    provincial_count_by_polity: FxHashMap<u32, usize>,
+    municipal_count: usize,
+    max_provincials_per_polity: usize,
+    max_municipals_total: usize,
+    capital_is_coastal_by_polity: FxHashMap<u32, bool>,
+    coastal_prov_count_by_polity: FxHashMap<u32, usize>,
+    top40_hab_threshold: f64,
+    fallback_living_culture_id: u32,
+}
+
+/// Whether each polity's capital stands on the coast.
+fn coastal_capitals(state: &WorldState, tp: &SettlementsAndPolitiesTryPlaceCapital) -> FxHashMap<u32, bool> {
     // `new Map(settlements.map((s) => [s.id, s]))`: the last settlement with an id wins.
     let mut capital_by_settlement_id: FxHashMap<u32, usize> = FxHashMap::default();
     for (i, s) in tp.settlements.iter().enumerate() {
@@ -115,44 +103,86 @@ pub fn settlements_and_polities_place_candidate_burg(
             capital_is_coastal_by_polity.insert(p.id, is_coastal_land_cell(state, tp.settlements[ci].cell_id as usize));
         }
     }
-    let mut coastal_prov_count_by_polity: FxHashMap<u32, f64> = FxHashMap::default();
-    for s in &tp.settlements {
-        if s.administrative_tier == AdministrativeTier::Provincial && is_coastal_land_cell(state, s.cell_id as usize) {
-            *coastal_prov_count_by_polity.entry(s.polity_id).or_insert(0.0) += 1.0;
+    capital_is_coastal_by_polity
+}
+
+impl<'a> BurgPlacer<'a> {
+    /// Counts the provincial and municipal seats already placed and sets the caps on more.
+    fn new(state: &'a WorldState, tp: &SettlementsAndPolitiesTryPlaceCapital) -> Self {
+        let candidates = &tp.candidates;
+        let target_settlement_count = tp.target_settlement_count;
+        let mut provincial_count_by_polity: FxHashMap<u32, usize> = FxHashMap::default();
+        let mut municipal_count = 0usize;
+        for s in &tp.settlements {
+            if s.administrative_tier == AdministrativeTier::Provincial {
+                *provincial_count_by_polity.entry(s.polity_id).or_insert(0) += 1;
+            } else if s.administrative_tier == AdministrativeTier::Municipal {
+                municipal_count += 1;
+            }
+        }
+        let polity_len = tp.polities.len() as f64;
+        let max_provincials_per_polity =
+            f64::min(6.0, f64::max(3.0, ((target_settlement_count / f64::max(1.0, polity_len)) * 0.085).round())) as usize;
+        let max_municipals_total = f64::max(polity_len * 3.0, (target_settlement_count * 0.34).round()) as usize;
+        let capital_is_coastal_by_polity = coastal_capitals(state, tp);
+        let mut coastal_prov_count_by_polity: FxHashMap<u32, usize> = FxHashMap::default();
+        for s in &tp.settlements {
+            if s.administrative_tier == AdministrativeTier::Provincial && is_coastal_land_cell(state, s.cell_id as usize) {
+                *coastal_prov_count_by_polity.entry(s.polity_id).or_insert(0) += 1;
+            }
+        }
+        let top40_hab_threshold = if !candidates.is_empty() {
+            let idx = f64::min(candidates.len() as f64 - 1.0, (candidates.len() as f64 * 0.4).floor()) as usize;
+            tp.scores[candidates[idx]] as f64
+        } else {
+            0.0
+        };
+        let fallback_living_culture_id = first_living_culture_id(state);
+        BurgPlacer {
+            state,
+            provincial_count_by_polity,
+            municipal_count,
+            max_provincials_per_polity,
+            max_municipals_total,
+            capital_is_coastal_by_polity,
+            coastal_prov_count_by_polity,
+            top40_hab_threshold,
+            fallback_living_culture_id,
         }
     }
-    let top40_hab_threshold = if !candidates.is_empty() {
-        let idx = f64::min(candidates.len() as f64 - 1.0, (candidates.len() as f64 * 0.4).floor()) as usize;
-        tp.scores[candidates[idx]] as f64
-    } else {
-        0.0
-    };
-    let fallback_living_culture_id = first_living_culture_id(state);
-    let mut place_candidate_burg = |tp: &mut SettlementsAndPolitiesTryPlaceCapital, c: usize| {
-        let cells = &state.cells;
-        let [lon, lat] = resolve_settlement_anchor(state, c, &tp.anchors);
-        let pid = cells.polity_id[c] as u32;
-        let prov_count = provincial_count_by_polity.get(&pid).copied().unwrap_or(0.0);
-        let c_is_coastal = is_coastal_land_cell(state, c);
-        let coastal_prov_count = coastal_prov_count_by_polity.get(&pid).copied().unwrap_or(0.0);
-        let max_coastal_prov = if capital_is_coastal_by_polity.get(&pid).copied().unwrap_or(false) { 1.0 } else { 2.0 };
-        let score = tp.scores[c] as f64;
+
+    /// The tier of a new burg at `c` in polity `pid`: provincial while the polity has room for
+    /// one (and for a coastal one, on the coast), else municipal while the world has room.
+    fn claim_tier(&mut self, pid: u32, c: usize, score: f64) -> AdministrativeTier {
+        let prov_count = self.provincial_count_by_polity.get(&pid).copied().unwrap_or(0);
+        let c_is_coastal = is_coastal_land_cell(self.state, c);
+        let coastal_prov_count = self.coastal_prov_count_by_polity.get(&pid).copied().unwrap_or(0);
+        let max_coastal_prov = if self.capital_is_coastal_by_polity.get(&pid).copied().unwrap_or(false) { 1 } else { 2 };
         let mut tier = AdministrativeTier::None;
         if pid > 0
-            && prov_count < max_provincials_per_polity
+            && prov_count < self.max_provincials_per_polity
             && score > 0.65
             && (!c_is_coastal || coastal_prov_count < max_coastal_prov)
         {
             tier = AdministrativeTier::Provincial;
-            provincial_count_by_polity.insert(pid, prov_count + 1.0);
+            self.provincial_count_by_polity.insert(pid, prov_count + 1);
             if c_is_coastal {
-                coastal_prov_count_by_polity.insert(pid, coastal_prov_count + 1.0);
+                self.coastal_prov_count_by_polity.insert(pid, coastal_prov_count + 1);
             }
-        } else if municipal_count < max_municipals_total && score > 0.52 {
+        } else if self.municipal_count < self.max_municipals_total && score > 0.52 {
             tier = AdministrativeTier::Municipal;
-            municipal_count += 1.0;
+            self.municipal_count += 1;
         }
+        tier
+    }
 
+    /// Names a new burg at `c` from its culture's namebase, or sometimes, for a notable burg,
+    /// from the substrate culture's.
+    fn name_burg(&self, tp: &mut SettlementsAndPolitiesTryPlaceCapital, c: usize, tier: AdministrativeTier, score: f64) -> String {
+        let state = self.state;
+        let cells = &state.cells;
+        let top40_hab_threshold = self.top40_hab_threshold;
+        let fallback_living_culture_id = self.fallback_living_culture_id;
         let burg_culture_id = cells.culture_id[c] as u32;
         let sub_cid = cells.substrate_culture_id[c] as u32;
         let sub_str = cells.substrate_strength[c];
@@ -170,7 +200,19 @@ pub fn settlements_and_polities_place_candidate_burg(
                 fallback_living_culture_id
             }),
         );
-        let burg_name = generate_burg_name(burg_namebase, &mut tp.rng, Some(&mut tp.used_settlement_names));
+        generate_burg_name(burg_namebase, &mut tp.rng, Some(&mut tp.used_settlement_names))
+    }
+
+    /// Places a burg on the candidate cell `c`.
+    fn place(&mut self, tp: &mut SettlementsAndPolitiesTryPlaceCapital, c: usize) {
+        let state = self.state;
+        let cells = &state.cells;
+        let [lon, lat] = resolve_settlement_anchor(state, c, &tp.anchors);
+        let pid = cells.polity_id[c] as u32;
+        let score = tp.scores[c] as f64;
+        let tier = self.claim_tier(pid, c, score);
+        let burg_culture_id = cells.culture_id[c] as u32;
+        let burg_name = self.name_burg(tp, c, tier, score);
 
         tp.placed_cells.push(c);
         tp.placed_cell_set.insert(c);
@@ -184,71 +226,37 @@ pub fn settlements_and_polities_place_candidate_burg(
             lat,
             pid,
             burg_culture_id,
-            world_seed,
+            state.meta.world_seed,
             tier,
         ));
-    };
-    let mesh = &state.mesh;
-    let candidates = tp.candidates.clone();
-    // Stage 3A: Sparse regional hubs followed by interior agricultural market-towns (non-river, non-coast)
-    if (tp.settlements.len() as f64) < target_settlement_count {
-        let spacing0 = base_town_spacing * 0.95;
-        for &c in &candidates {
-            if tp.settlements.len() as f64 >= target_settlement_count {
-                break;
-            }
-            if tp.placed_cell_set.contains(&c) {
-                continue;
-            }
-            if is_cell_too_close(mesh, c, &tp.placed_cells, spacing0, planet_radius) {
-                continue;
-            }
-            place_candidate_burg(tp, c);
-        }
     }
-    let hinterland_cap = (target_settlement_count * 0.78).floor();
-    if (tp.settlements.len() as f64) < hinterland_cap {
-        let market_spacing = base_town_spacing * 0.74;
-        for &c in &candidates {
-            if tp.settlements.len() as f64 >= hinterland_cap {
+
+    /// Places burgs on the unused `candidates` (best first) that keep `spacing` from every
+    /// placed cell and pass `eligible`, until there are `cap` settlements.
+    fn place_spaced(&mut self, tp: &mut SettlementsAndPolitiesTryPlaceCapital, candidates: &[usize], spacing: f64, cap: f64, eligible: impl Fn(&SettlementsAndPolitiesTryPlaceCapital, usize) -> bool) {
+        let state = self.state;
+        let mesh = &state.mesh;
+        let planet_radius = state.meta.planet_radius_meters;
+        for &c in candidates {
+            if tp.settlements.len() as f64 >= cap {
                 break;
             }
             if tp.placed_cell_set.contains(&c) {
                 continue;
             }
-            if (tp.scores[c] as f64) < 0.58
-                || state.cells.runoff_flux[c] as f64 >= 8.0
-                || is_coastal_land_cell(state, c)
-            {
-                continue;
-            }
-            if is_cell_too_close(mesh, c, &tp.placed_cells, market_spacing, planet_radius) {
-                continue;
-            }
-            place_candidate_burg(tp, c);
-        }
-    }
-    // Stage 3B: Relax spacing to fill out exact targetSettlementCount
-    for factor in [0.72, 0.52, 0.36, 0.22, 0.12, 0.06] {
-        if tp.settlements.len() as f64 >= target_settlement_count {
-            break;
-        }
-        let spacing = base_town_spacing * factor;
-        for &c in &candidates {
-            if tp.settlements.len() as f64 >= target_settlement_count {
-                break;
-            }
-            if tp.placed_cell_set.contains(&c) {
+            if !eligible(tp, c) {
                 continue;
             }
             if is_cell_too_close(mesh, c, &tp.placed_cells, spacing, planet_radius) {
                 continue;
             }
-            place_candidate_burg(tp, c);
+            self.place(tp, c);
         }
     }
-    // Guarantee major interior river/savanna/agricultural towns achieve `'provincial'` status
-    // so kingdoms aren't governed exclusively from coastal ports.
+}
+
+/// `settlementsByPolityId`: the settlements of each polity, in placement order.
+fn settlements_by_polity(tp: &SettlementsAndPolitiesTryPlaceCapital) -> BTreeMap<u32, Vec<usize>> {
     let mut settlements_by_polity_id: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (i, s) in tp.settlements.iter().enumerate() {
         if s.polity_id == 0 {
@@ -256,5 +264,56 @@ pub fn settlements_and_polities_place_candidate_burg(
         }
         settlements_by_polity_id.entry(s.polity_id).or_default().push(i);
     }
+    settlements_by_polity_id
+}
+
+/// Expands polity territories, enforces cultural majority, names hydrography/volcanoes, and places
+/// secondary provincial and municipal settlements.
+pub fn settlements_and_polities_place_candidate_burg(
+    state: &mut WorldState,
+    tp: &mut SettlementsAndPolitiesTryPlaceCapital,
+) -> SettlementsAndPolitiesPlaceCandidateBurg {
+    let n = tp.n;
+    let world_seed = state.meta.world_seed;
+    expand_polity_territories(state, tp);
+    // Enforce > 50% primary culture share per unpinned polity around its capital core
+    enforce_polity_culture_majority(state, &mut tp.polities, &tp.settlements, &tp.best_cost);
+    assign_river_waterfall_and_volcano_names(state, &tp.settlements, n, world_seed);
+    // 3. Place secondary settlements (provincial -> municipal -> none) with adaptive landmass spacing
+    //    AND dedicated Christaller agricultural market-town distribution across fertile inland plains/savannas
+    let state: &WorldState = state;
+    let candidates = &tp.candidates;
+    let target_settlement_count = tp.target_settlement_count;
+    let habitable_area_frac = f64::max(0.06, candidates.len() as f64 / f64::max(1.0, n as f64)).sqrt();
+    let base_town_spacing =
+        (tp.diag_meters * habitable_area_frac) / f64::max(8.0, f64::max(1.0, target_settlement_count).sqrt() * 1.85);
+    let mut placer = BurgPlacer::new(state, tp);
+    let candidates = tp.candidates.clone();
+    // Stage 3A: Sparse regional hubs followed by interior agricultural market-towns (non-river, non-coast)
+    if (tp.settlements.len() as f64) < target_settlement_count {
+        let spacing0 = base_town_spacing * 0.95;
+        placer.place_spaced(tp, &candidates, spacing0, target_settlement_count, |_, _| true);
+    }
+    let hinterland_cap = (target_settlement_count * 0.78).floor();
+    if (tp.settlements.len() as f64) < hinterland_cap {
+        let market_spacing = base_town_spacing * 0.74;
+        placer.place_spaced(tp, &candidates, market_spacing, hinterland_cap, |tp, c| {
+            !((tp.scores[c] as f64) < 0.58
+                || state.cells.runoff_flux[c] as f64 >= 8.0
+                || is_coastal_land_cell(state, c))
+        });
+    }
+    // Stage 3B: Relax spacing to fill out exact targetSettlementCount
+    for factor in [0.72, 0.52, 0.36, 0.22, 0.12, 0.06] {
+        if tp.settlements.len() as f64 >= target_settlement_count {
+            break;
+        }
+        let spacing = base_town_spacing * factor;
+        placer.place_spaced(tp, &candidates, spacing, target_settlement_count, |_, _| true);
+    }
+    // Guarantee major interior river/savanna/agricultural towns achieve `'provincial'` status
+    // so kingdoms aren't governed exclusively from coastal ports.
+    let settlements_by_polity_id = settlements_by_polity(tp);
+    let max_provincials_per_polity = placer.max_provincials_per_polity;
     SettlementsAndPolitiesPlaceCandidateBurg { base_town_spacing, max_provincials_per_polity, settlements_by_polity_id }
 }

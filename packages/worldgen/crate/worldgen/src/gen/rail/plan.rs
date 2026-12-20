@@ -145,6 +145,7 @@ impl<'a> Plan<'a> {
         memo.plain_step_costs = Some(take(&mut self.corridor.plain_step_costs));
         memo.bridge_spans = take(&mut self.corridor.bridge_spans);
         memo.legs_scratch = Some(take(&mut self.legs.scratch));
+        memo.straighten = Some(take(&mut self.straighten));
         self.reports.report = Some(self.report);
         (self.args, self.reports)
     }

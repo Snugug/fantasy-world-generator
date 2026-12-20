@@ -2,9 +2,9 @@
 //! and outer wards with a park, college and sacred precinct where warranted; the ward each
 //! institution is anchored in; and the old-town, citadel and foreign-quarter culture tags.
 
-use super::add_ward_2::SettlementOntologiesAddWardAddWard;
-use super::register_endpoint::SettlementOntologiesRegisterEndpoint;
-use super::wall_topology::SettlementOntologiesAddWardWallTopology;
+use super::settlement_lookups::SettlementLookups;
+use super::settlement_site::SettlementSite;
+use super::ward_list::WardList;
 use crate::core::{
     AdministrativeTier, ArchitectureLayeringMode, Institution, InstitutionDistribution, InstitutionDomain, InstitutionKind,
     PolityRegime, ReligionForm, Settlement, SettlementArchitecture, SettlementTerrainFeature, UrbanDensity, WallTopology,
@@ -14,11 +14,11 @@ use crate::core::{
 /// Lays out the wards of `s` and anchors each of its institutions in one.
 pub(super) fn lay_out_wards(
     state: &WorldState,
-    rep: &SettlementOntologiesRegisterEndpoint,
+    rep: &SettlementLookups,
     s: &Settlement,
-    wt: &mut SettlementOntologiesAddWardWallTopology,
+    wt: &mut SettlementSite,
     is_scholarly_hub: bool,
-    aw: &mut SettlementOntologiesAddWardAddWard,
+    aw: &mut WardList,
 ) {
     if s.population < 2_500.0 {
         lay_out_village(state, s, wt, aw);
@@ -28,7 +28,7 @@ pub(super) fn lay_out_wards(
 }
 
 /// Anchors `inst` in ward `target`.
-fn anchor(inst: &mut Institution, aw: &mut SettlementOntologiesAddWardAddWard, target: usize) {
+fn anchor(inst: &mut Institution, aw: &mut WardList, target: usize) {
     inst.anchored_ward_id = Some(aw.wards[target].id.clone());
     aw.wards[target].institution_ids.push(inst.id.clone());
 }
@@ -38,10 +38,10 @@ fn anchor(inst: &mut Institution, aw: &mut SettlementOntologiesAddWardAddWard, t
 fn tag_layered_culture(
     state: &WorldState,
     s: &Settlement,
-    wt: &SettlementOntologiesAddWardWallTopology,
-    aw: &mut SettlementOntologiesAddWardAddWard,
+    wt: &SettlementSite,
+    aw: &mut WardList,
     citadel: usize,
-    old_town: impl FnOnce(&SettlementOntologiesAddWardAddWard) -> usize,
+    old_town: impl FnOnce(&WardList) -> usize,
 ) {
     let arch = &wt.arch;
     if arch.layering_mode == ArchitectureLayeringMode::DualCity {
@@ -59,8 +59,8 @@ fn tag_layered_culture(
 fn lay_out_village(
     state: &WorldState,
     s: &Settlement,
-    wt: &mut SettlementOntologiesAddWardWallTopology,
-    aw: &mut SettlementOntologiesAddWardAddWard,
+    wt: &mut SettlementSite,
+    aw: &mut WardList,
 ) {
     let enclosure = if wt.wall_topology == WallTopology::Unwalled { 0 } else { 1 };
     let center = aw.add_ward("Village Commons", WardLandUse::Residential, WealthStratum::Modest, UrbanDensity::Sparse, enclosure);
@@ -91,11 +91,11 @@ struct TownWards {
 /// A town: its wards, the institutions anchored in them, and its culture tags.
 fn lay_out_town(
     state: &WorldState,
-    rep: &SettlementOntologiesRegisterEndpoint,
+    rep: &SettlementLookups,
     s: &Settlement,
-    wt: &mut SettlementOntologiesAddWardWallTopology,
+    wt: &mut SettlementSite,
     is_scholarly_hub: bool,
-    aw: &mut SettlementOntologiesAddWardAddWard,
+    aw: &mut WardList,
 ) {
     let w = add_town_wards(state, s, wt, is_scholarly_hub, aw);
     for inst in wt.institutions.iter_mut() {
@@ -114,9 +114,9 @@ fn lay_out_town(
 fn add_town_wards(
     state: &WorldState,
     s: &Settlement,
-    wt: &SettlementOntologiesAddWardWallTopology,
+    wt: &SettlementSite,
     is_scholarly_hub: bool,
-    aw: &mut SettlementOntologiesAddWardAddWard,
+    aw: &mut WardList,
 ) -> TownWards {
     let capital = s.administrative_tier == AdministrativeTier::Capital;
     let max_enclosure: u32 = match wt.wall_topology {
@@ -151,7 +151,7 @@ fn add_town_wards(
 
 /// The sacred precinct's name: after the hearth religion (or its patron deity), else the
 /// primary faith.
-fn sacred_ward_name(state: &WorldState, wt: &SettlementOntologiesAddWardWallTopology) -> String {
+fn sacred_ward_name(state: &WorldState, wt: &SettlementSite) -> String {
     if let Some(h) = wt.hearth_rel {
         let h = &state.religions[h];
         match h.deities.first() {
@@ -226,45 +226,43 @@ fn town_ward_for(inst: &Institution, primary_religious_inst_ids: &[String], w: &
 /// style: `(culture id, share)`.
 fn leading_minority(
     state: &WorldState,
-    rep: &SettlementOntologiesRegisterEndpoint,
+    rep: &SettlementLookups,
     s: &Settlement,
     arch: &SettlementArchitecture,
     harbor: bool,
-) -> Option<f64> {
+) -> Option<u32> {
     let is_cosmopolitan_hub = harbor || s.economy.trade_throughput > rep.median_trade;
     let culture_shares = s.culture_shares.as_ref().filter(|_| is_cosmopolitan_hub)?;
-    let mut minority_entries: Vec<(f64, f64)> = Vec::new();
-    for (k, &v) in culture_shares.iter() {
-        let cid = crate::parse_num(&k);
-        let known = cid >= 0.0 && cid < 4294967296.0 && cid.trunc() == cid && rep.culture_by_id.contains_key(&(cid as u32));
-        if cid != s.culture_id as f64
+    let mut minority_entries: Vec<(u32, f64)> = Vec::new();
+    for (&cid, &v) in culture_shares {
+        if cid != s.culture_id
             && (arch.layering_mode != ArchitectureLayeringMode::ConquestOverlay
-                || Some(cid) != arch.substrate_culture_id.map(|c| c as f64))
+                || Some(cid) != arch.substrate_culture_id)
             && v >= 0.08
-            && known
+            && rep.culture_by_id.contains_key(&cid)
         {
             minority_entries.push((cid, v));
         }
     }
-    let style_of = |cid: f64| state.cultures[rep.culture_by_id[&(cid as u32)]].architectural_style;
+    let style_of = |cid: u32| state.cultures[rep.culture_by_id[&cid]].architectural_style;
     // Minorities of another building style first, then the larger share, then the lower id.
-    let other_style = |cid: f64| style_of(cid) != arch.primary_style;
-    minority_entries.sort_by(|a, b| other_style(b.0).cmp(&other_style(a.0)).then(b.1.total_cmp(&a.1)).then(a.0.total_cmp(&b.0)));
+    let other_style = |cid: u32| style_of(cid) != arch.primary_style;
+    minority_entries.sort_by(|a, b| other_style(b.0).cmp(&other_style(a.0)).then(b.1.total_cmp(&a.1)).then(a.0.cmp(&b.0)));
     minority_entries.first().map(|&(cid, _)| cid)
 }
 
 /// Names a free maritime, market or outer ward of a cosmopolitan town after its leading minority.
 fn tag_foreign_quarter(
     state: &WorldState,
-    rep: &SettlementOntologiesRegisterEndpoint,
+    rep: &SettlementLookups,
     s: &Settlement,
     arch: &SettlementArchitecture,
     harbor: bool,
-    aw: &mut SettlementOntologiesAddWardAddWard,
+    aw: &mut WardList,
     w: &TownWards,
 ) {
     let Some(min_cid) = leading_minority(state, rep, s, arch, harbor) else { return };
-    let min_cult = &state.cultures[rep.culture_by_id[&(min_cid as u32)]];
+    let min_cult = &state.cultures[rep.culture_by_id[&min_cid]];
     let (outer, market) = (&aw.wards[w.outer], &aw.wards[w.market]);
     let fq_target = if outer.land_use == WardLandUse::Maritime && outer.culture_tag.is_none() {
         Some(w.outer)

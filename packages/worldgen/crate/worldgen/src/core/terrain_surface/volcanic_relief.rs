@@ -22,6 +22,44 @@ pub struct VolcanoReliefField {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn resolve_volcano_canonical_uv(
+    v: &Volcano,
+    canonical_cell_u: Option<&[f32]>,
+    canonical_cell_v: Option<&[f32]>,
+    nx_min: f64,
+    ny_south: f64,
+    inv_span_nx: f64,
+    inv_span_ny: f64,
+    rot: u8,
+) -> (f64, f64) {
+    let cid = v.cell_id as usize;
+    match (canonical_cell_u, canonical_cell_v) {
+        (Some(u), Some(vv)) if cid < u.len() && cid < vv.len() => (u[cid] as f64, vv[cid] as f64),
+        _ => {
+            let [nx, ny] = lon_lat_to_mercator_normalized(v.lon, v.lat);
+            let su = (nx - nx_min) * inv_span_nx;
+            let sv = (ny - ny_south) * inv_span_ny;
+            unrotate_volcano_uv_cw(su, sv, rot)
+        }
+    }
+}
+
+fn expand_union_bounds(bounds: &mut [f64; 4], cx: f64, cy: f64, radius: f64) {
+    if cx - radius < bounds[0] {
+        bounds[0] = cx - radius;
+    }
+    if cx + radius > bounds[1] {
+        bounds[1] = cx + radius;
+    }
+    if cy - radius < bounds[2] {
+        bounds[2] = cy - radius;
+    }
+    if cy + radius > bounds[3] {
+        bounds[3] = cy + radius;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn build_volcano_relief_field_from_parts(
     volcanoes: &[Volcano],
     world_seed: u32,
@@ -42,22 +80,19 @@ pub fn build_volcano_relief_field_from_parts(
     let inv_span_ny = if span_ny.abs() > 1e-12 { 1.0 / span_ny } else { 0.0 };
 
     let mut specs = Vec::with_capacity(volcanoes.len());
-    let mut union_min_x = f64::INFINITY;
-    let mut union_max_x = f64::NEG_INFINITY;
-    let mut union_min_y = f64::INFINITY;
-    let mut union_max_y = f64::NEG_INFINITY;
+    let mut union_bounds = [f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY];
 
     for v in volcanoes {
-        let cid = v.cell_id as usize;
-        let (cu, cv) = match (canonical_cell_u, canonical_cell_v) {
-            (Some(u), Some(vv)) if cid < u.len() && cid < vv.len() => (u[cid] as f64, vv[cid] as f64),
-            _ => {
-                let [nx, ny] = lon_lat_to_mercator_normalized(v.lon, v.lat);
-                let su = (nx - nx_min) * inv_span_nx;
-                let sv = (ny - ny_south) * inv_span_ny;
-                unrotate_volcano_uv_cw(su, sv, rot)
-            }
-        };
+        let (cu, cv) = resolve_volcano_canonical_uv(
+            v,
+            canonical_cell_u,
+            canonical_cell_v,
+            nx_min,
+            ny_south,
+            inv_span_nx,
+            inv_span_ny,
+            rot,
+        );
         let cx = cu * aspect_ratio;
         let cy = cv;
         let spec = build_volcano_relief_spec(
@@ -73,18 +108,7 @@ pub fn build_volcano_relief_field_from_parts(
             span_nx,
             span_ny,
         );
-        if cx - spec.outer_radius < union_min_x {
-            union_min_x = cx - spec.outer_radius;
-        }
-        if cx + spec.outer_radius > union_max_x {
-            union_max_x = cx + spec.outer_radius;
-        }
-        if cy - spec.outer_radius < union_min_y {
-            union_min_y = cy - spec.outer_radius;
-        }
-        if cy + spec.outer_radius > union_max_y {
-            union_max_y = cy + spec.outer_radius;
-        }
+        expand_union_bounds(&mut union_bounds, cx, cy, spec.outer_radius);
         specs.push(spec);
     }
 
@@ -96,10 +120,10 @@ pub fn build_volcano_relief_field_from_parts(
         inv_span_nx,
         inv_span_ny,
         specs,
-        union_min_x,
-        union_max_x,
-        union_min_y,
-        union_max_y,
+        union_min_x: union_bounds[0],
+        union_max_x: union_bounds[1],
+        union_min_y: union_bounds[2],
+        union_max_y: union_bounds[3],
     }
 }
 

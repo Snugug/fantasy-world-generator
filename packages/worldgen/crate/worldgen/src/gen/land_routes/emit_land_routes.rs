@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/land-routes/emit-land-routes.ts.
+//! Implements `emit_land_routes` for land routes.
 
 use super::link_pieces::{link_edge_owners, link_pieces, nearest_other_settlement, settlements_by_cell};
 use super::orphan_pieces::orphan_pieces;
@@ -16,7 +16,7 @@ use crate::gen::road_graph::{
     get_river_crossing_index, get_route_spatial_cache, half_edge_index, road_edge_key,
     sanitize_and_bridge_land_route_with, smooth_single_road_chain_coords, BridgedLandRoute, RoadEdgeKey, SettlementByCell,
 };
-use fmg_js::jsb::{Float32Array, Uint32Array};
+use crate::jsb::{Float32Array, Uint32Array};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
@@ -165,6 +165,5 @@ fn piece_route(piece: &Piece, bridged: BridgedLandRoute, t: &TrafficByClass, id:
         pinned: false,
         length_meters: None,
         surface_before_rail: None,
-        key_order: Vec::new(),
     }
 }

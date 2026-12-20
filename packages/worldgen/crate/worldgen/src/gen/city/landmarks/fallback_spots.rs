@@ -1,14 +1,13 @@
-//! Part of beside-street.ts: where a landmark goes when no street anchor takes it — a spot about
-//! its ward (or the centre), a size smaller beside a street, a random spot in the town, and last
-//! any dry spot on rings out from the centre.
+//! Fallback landmark placement when no street anchor fits: radial sweeps around the ward
+//! or town center, scaled-down street placement, random town spots, and expanding dry rings.
 
-use super::base_radius_m::LandmarkItem;
 use super::beside_street::{smaller, BesideStreetLocals};
-use super::place_city_landmarks_args::PlaceCityLandmarks;
+use super::landmark_placement::LandmarkItem;
+use super::place_city_landmarks::LandmarkPlacer;
 use crate::gen::city::geom_helpers::{point_in_poly, Pt};
 use std::f64::consts::PI;
 
-impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
+impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
     /// 28 tries swept round the ward centre (the town centre for a core landmark), widening out;
     /// the first half stay inside the ward.
     pub(super) fn spot_about_anchor(&mut self, it: &LandmarkItem<'s>, bs: &BesideStreetLocals) -> Option<Pt> {

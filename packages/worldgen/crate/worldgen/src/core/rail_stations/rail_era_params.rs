@@ -1,11 +1,9 @@
-//! Port of packages/core/src/rail-stations/rail-era-params.ts.
-//!
 //! Train service levels and station layouts. The era's values live in one table
 //! (`VICTORIAN_RAIL_PARAMS`); see the TS file for each value's source.
 
-use fmg_js::js_string_enum;
+use crate::string_enum;
 
-js_string_enum! {
+string_enum! {
     /// A train service carries passengers or goods; both run over the same track.
     pub enum RailServiceKind {
         Passenger = "passenger",

@@ -1,6 +1,6 @@
-//! `generateLanguageName` and the glottonym helpers it uses (naming/religion-names.ts).
+//! Language name generator and glottonym helpers.
 
-use super::build_markov_model::{is_vowel_char, js_trim};
+use super::build_markov_model::is_vowel_char;
 use super::generate_polity_name::{generate_markov_word, strip_trailing_vowels, to_roman, NameSet};
 use crate::core::{CultureType, LanguageKind, LanguageStatus, Namebase, Prng};
 /// `DIALECT_QUALIFIERS[cultureType]`.
@@ -81,7 +81,7 @@ pub fn generate_language_name(
     let status = options.status.unwrap_or(LanguageStatus::Living);
     // `options.parentName ? … : undefined` ('' is falsy).
     let parent_base: Option<String> = match &options.parent_name {
-        Some(p) if !p.is_empty() => Some(js_trim(strip_classical_prefix(p)).to_string()),
+        Some(p) if !p.is_empty() => Some(strip_classical_prefix(p).trim().to_string()),
         _ => None,
     };
     let parent_truthy = parent_base.as_ref().is_some_and(|p| !p.is_empty());

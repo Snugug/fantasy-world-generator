@@ -1,6 +1,103 @@
 // `mapRendererEnsureMrtFramebuffer`, `mapRendererResolveMrtFramebuffer`, `mapRendererDisposeMrtResources`.
 import type { MapRenderer } from './map-renderer.js';
 
+function createRgba8TargetTexture(
+  gl: WebGL2RenderingContext,
+  rgba8: number,
+  width: number,
+  height: number,
+): WebGLTexture {
+  const tex = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, rgba8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+
+function attachMultisampleRenderbuffer(
+  gl: WebGL2RenderingContext,
+  rb: WebGLRenderbuffer,
+  renderbufferTarget: number,
+  attachment: number,
+  samples: number,
+  internalFormat: number,
+  width: number,
+  height: number,
+): void {
+  gl.bindRenderbuffer(renderbufferTarget, rb);
+  gl.renderbufferStorageMultisample(renderbufferTarget, samples, internalFormat, width, height);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, renderbufferTarget, rb);
+}
+
+/**
+ * Allocates 4x MSAA MRT renderbuffers when supported by WebGL2 so hardware antialiasing stays
+ * active even when post-processing passes are enabled (eliminating z8-z9 lake stippling &
+ * thin-line aliasing).
+ */
+function tryAllocateMsaaMrtTarget(
+  self: MapRenderer,
+  width: number,
+  height: number,
+  rgba8: number,
+  renderbufferTarget: number,
+  depth24Stencil8: number,
+  depthStencilAttach: number,
+): void {
+  const { gl } = self;
+  const maxSamples =
+    typeof gl.getParameter === 'function' ? Number(gl.getParameter(gl.MAX_SAMPLES ?? 0x8d57) ?? 0) : 0;
+  if (
+    maxSamples <= 1 ||
+    typeof gl.renderbufferStorageMultisample !== 'function' ||
+    typeof gl.blitFramebuffer !== 'function' ||
+    typeof gl.createRenderbuffer !== 'function'
+  ) {
+    return;
+  }
+
+  const samples = Math.min(4, maxSamples);
+  const msaaFbo = gl.createFramebuffer();
+  const colorRb = gl.createRenderbuffer();
+  const auxRb = gl.createRenderbuffer();
+  const dsRb = gl.createRenderbuffer();
+  if (!msaaFbo || !colorRb || !auxRb || !dsRb) {
+    if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
+    if (colorRb) gl.deleteRenderbuffer(colorRb);
+    if (auxRb) gl.deleteRenderbuffer(auxRb);
+    if (dsRb) gl.deleteRenderbuffer(dsRb);
+    return;
+  }
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
+  attachMultisampleRenderbuffer(gl, colorRb, renderbufferTarget, gl.COLOR_ATTACHMENT0, samples, rgba8, width, height);
+  attachMultisampleRenderbuffer(gl, auxRb, renderbufferTarget, gl.COLOR_ATTACHMENT1, samples, rgba8, width, height);
+  attachMultisampleRenderbuffer(gl, dsRb, renderbufferTarget, depthStencilAttach, samples, depth24Stencil8, width, height);
+  gl.bindRenderbuffer(renderbufferTarget, null);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+
+  const complete = gl.FRAMEBUFFER_COMPLETE ?? 0x8cd5;
+  const status =
+    typeof gl.checkFramebufferStatus === 'function'
+      ? gl.checkFramebufferStatus(gl.FRAMEBUFFER)
+      : complete;
+  if (status === complete) {
+    self.mrtMsaaFbo = msaaFbo;
+    self.mrtMsaaColorRb = colorRb;
+    self.mrtMsaaAuxRb = auxRb;
+    self.mrtMsaaDepthStencilRb = dsRb;
+    self.mrtMsaaSamples = samples;
+    return;
+  }
+
+  gl.deleteFramebuffer(msaaFbo);
+  gl.deleteRenderbuffer(colorRb);
+  gl.deleteRenderbuffer(auxRb);
+  gl.deleteRenderbuffer(dsRb);
+}
+
 /** Releases all MRT (MSAA + resolve + ping-pong) framebuffers, textures, and renderbuffers. */
 export function mapRendererDisposeMrtResources(self: MapRenderer): void {
   const { gl } = self;
@@ -40,19 +137,8 @@ export function mapRendererEnsureMrtFramebuffer(self: MapRenderer, width: number
   mapRendererDisposeMrtResources(self);
 
   const rgba8 = gl.RGBA8 ?? 0x8058;
-  const makeTex = () => {
-    const t = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, rgba8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    return t;
-  };
-
-  self.mrtColorTex = makeTex();
-  self.mrtAuxTex = makeTex();
+  self.mrtColorTex = createRgba8TargetTexture(gl, rgba8, width, height);
+  self.mrtAuxTex = createRgba8TargetTexture(gl, rgba8, width, height);
   self.mrtFbo = gl.createFramebuffer()!;
   gl.bindFramebuffer(gl.FRAMEBUFFER, self.mrtFbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, self.mrtColorTex, 0);
@@ -62,61 +148,15 @@ export function mapRendererEnsureMrtFramebuffer(self: MapRenderer, width: number
   const renderbufferTarget = gl.RENDERBUFFER ?? 0x8d41;
   const depth24Stencil8 = gl.DEPTH24_STENCIL8 ?? 0x88f0;
   const depthStencilAttach = gl.DEPTH_STENCIL_ATTACHMENT ?? 0x821a;
-
-  // Allocate 4x MSAA MRT renderbuffers when supported by WebGL2 so hardware antialiasing stays active
-  // even when post-processing passes are enabled (eliminating z8-z9 lake stippling & thin-line aliasing).
-  const maxSamples =
-    typeof gl.getParameter === 'function' ? Number(gl.getParameter(gl.MAX_SAMPLES ?? 0x8d57) ?? 0) : 0;
-  if (
-    maxSamples > 1 &&
-    typeof gl.renderbufferStorageMultisample === 'function' &&
-    typeof gl.blitFramebuffer === 'function' &&
-    typeof gl.createRenderbuffer === 'function'
-  ) {
-    const samples = Math.min(4, maxSamples);
-    const msaaFbo = gl.createFramebuffer();
-    const colorRb = gl.createRenderbuffer();
-    const auxRb = gl.createRenderbuffer();
-    const dsRb = gl.createRenderbuffer();
-    if (msaaFbo && colorRb && auxRb && dsRb) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
-
-      gl.bindRenderbuffer(renderbufferTarget, colorRb);
-      gl.renderbufferStorageMultisample(renderbufferTarget, samples, rgba8, width, height);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, renderbufferTarget, colorRb);
-
-      gl.bindRenderbuffer(renderbufferTarget, auxRb);
-      gl.renderbufferStorageMultisample(renderbufferTarget, samples, rgba8, width, height);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, renderbufferTarget, auxRb);
-
-      gl.bindRenderbuffer(renderbufferTarget, dsRb);
-      gl.renderbufferStorageMultisample(renderbufferTarget, samples, depth24Stencil8, width, height);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, depthStencilAttach, renderbufferTarget, dsRb);
-
-      gl.bindRenderbuffer(renderbufferTarget, null);
-      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-
-      const complete = gl.FRAMEBUFFER_COMPLETE ?? 0x8cd5;
-      const status = typeof gl.checkFramebufferStatus === 'function' ? gl.checkFramebufferStatus(gl.FRAMEBUFFER) : complete;
-      if (status === complete) {
-        self.mrtMsaaFbo = msaaFbo;
-        self.mrtMsaaColorRb = colorRb;
-        self.mrtMsaaAuxRb = auxRb;
-        self.mrtMsaaDepthStencilRb = dsRb;
-        self.mrtMsaaSamples = samples;
-      } else {
-        gl.deleteFramebuffer(msaaFbo);
-        gl.deleteRenderbuffer(colorRb);
-        gl.deleteRenderbuffer(auxRb);
-        gl.deleteRenderbuffer(dsRb);
-      }
-    } else {
-      if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
-      if (colorRb) gl.deleteRenderbuffer(colorRb);
-      if (auxRb) gl.deleteRenderbuffer(auxRb);
-      if (dsRb) gl.deleteRenderbuffer(dsRb);
-    }
-  }
+  tryAllocateMsaaMrtTarget(
+    self,
+    width,
+    height,
+    rgba8,
+    renderbufferTarget,
+    depth24Stencil8,
+    depthStencilAttach,
+  );
 
   // Only attach a single-sample depth-stencil RB to `mrtFbo` when MSAA is unavailable;
   // otherwise `mrtFbo` is strictly a color blit resolve target and needs no depth-stencil RB.
@@ -132,7 +172,7 @@ export function mapRendererEnsureMrtFramebuffer(self: MapRenderer, width: number
     }
   }
 
-  self.pingPongColorTex = makeTex();
+  self.pingPongColorTex = createRgba8TargetTexture(gl, rgba8, width, height);
   self.pingPongFbo = gl.createFramebuffer()!;
   gl.bindFramebuffer(gl.FRAMEBUFFER, self.pingPongFbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, self.pingPongColorTex, 0);

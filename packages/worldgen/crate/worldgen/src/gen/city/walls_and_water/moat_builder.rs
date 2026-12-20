@@ -1,7 +1,8 @@
 //! Hydrologically clipped, river- and coast-integrated city moat builder derived directly from the
 //! exact realized `outer_wall_ring` (zero double-jittered rings, zero `ctx.all_dry` contradiction).
 
-use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
+use super::fortification_state::WallsAndWaterState;
+use super::moat_arcs::walk_moat_arcs;
 use crate::core::{
     encode_meter_polyline, ArchitecturalStyle, Biome, CityWaterKind, CityWaterLine, ManmadeWaterFeature,
 };
@@ -123,32 +124,23 @@ fn offset_wall_centerline(ring: &[Pt], offset_m: f64, closed: bool, cx: f64, cy:
     out
 }
 
-/// Emits hydrologically supplied, river/coast-integrated city moats directly parallel to
-/// `part.outer_wall_ring`, terminating flush into rivers/coasts and leaving clean gate causeways.
-pub(crate) fn emit_river_integrated_moat(
-    part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
-    ctx: &CitySiteContext,
-    wall_shape: WallShape,
-    m_per_deg_lon: f64,
-    m_per_deg_lat: f64,
-) {
-    if !part.allow_walls || part.outer_wall_ring.len() < 4 {
-        return;
-    }
-    let wants_moat = part.water_features.contains(&ManmadeWaterFeature::Moat)
-        || part.style == ArchitecturalStyle::SoutheastAsian;
-    if !wants_moat {
-        return;
-    }
-
+/// Whether the ground holds water by itself: wetland, rainforest, or wet lowland.
+fn has_wet_water_table(part: &WallsAndWaterState<'_, '_>, ctx: &CitySiteContext) -> bool {
     let cell = part.settlement.cell_id as usize;
     let precip = ctx.state.cells.precip_mm.get(cell).copied().unwrap_or(0.0) as f64;
     let elev = ctx.state.cells.elevation_meters.get(cell).copied().unwrap_or(500.0) as f64;
-    let is_wet_table = part.biome == Biome::Wetland
+    part.biome == Biome::Wetland
         || part.biome == Biome::TropicalRainforest
-        || (precip > 850.0 && elev < 160.0);
+        || (precip > 850.0 && elev < 160.0)
+}
 
-    // Locate nearest external river vertex within 450 m of outer wall if no river runs inside city.
+/// Locate nearest external river vertex within 450 m of outer wall if no river runs inside city.
+fn nearest_external_river_vertex(
+    part: &WallsAndWaterState<'_, '_>,
+    ctx: &CitySiteContext,
+    m_per_deg_lon: f64,
+    m_per_deg_lat: f64,
+) -> Option<(f64, Pt)> {
     let mut nearby_river_pt: Option<(f64, Pt)> = None;
     if !ctx.has_rivers() && !ctx.has_ocean_or_lake_water {
         let max_d = part.base_radius_m + 450.0;
@@ -164,6 +156,56 @@ pub(crate) fn emit_river_integrated_moat(
             }
         }
     }
+    nearby_river_pt
+}
+
+/// Emits each arc as a moat polygon. Returns whether any was emitted and the moat point
+/// nearest the feeding river, if there is one.
+fn emit_moat_arcs(
+    part: &mut WallsAndWaterState<'_, '_>,
+    arcs: &[Vec<Pt>],
+    moat_w: f64,
+    nearby_river_pt: Option<(f64, Pt)>,
+) -> (bool, Option<(f64, Pt)>) {
+    let mut emitted_any = false;
+    let mut closest_moat_pt: Option<(f64, Pt)> = None;
+    for arc in arcs {
+        if let Some(poly) = sweep_moat_arc_polygon(arc, moat_w, part.cx, part.cy) {
+            if let Some((_, r_pt)) = nearby_river_pt {
+                for &pt in &poly {
+                    let d = crate::math::len2(pt[0] - r_pt[0], pt[1] - r_pt[1]);
+                    if closest_moat_pt.is_none_or(|(bd, _)| d < bd) {
+                        closest_moat_pt = Some((d, pt));
+                    }
+                }
+            }
+            part.push_water_area(CityWaterKind::Moat, &poly, 10, None);
+            emitted_any = true;
+        }
+    }
+    (emitted_any, closest_moat_pt)
+}
+
+/// Emits hydrologically supplied, river/coast-integrated city moats directly parallel to
+/// `part.outer_wall_ring`, terminating flush into rivers/coasts and leaving clean gate causeways.
+pub(crate) fn emit_river_integrated_moat(
+    part: &mut WallsAndWaterState<'_, '_>,
+    ctx: &CitySiteContext,
+    wall_shape: WallShape,
+    m_per_deg_lon: f64,
+    m_per_deg_lat: f64,
+) {
+    if !part.allow_walls || part.outer_wall_ring.len() < 4 {
+        return;
+    }
+    let wants_moat = part.water_features.contains(&ManmadeWaterFeature::Moat)
+        || part.style == ArchitecturalStyle::SoutheastAsian;
+    if !wants_moat {
+        return;
+    }
+
+    let is_wet_table = has_wet_water_table(part, ctx);
+    let nearby_river_pt = nearest_external_river_vertex(part, ctx, m_per_deg_lon, m_per_deg_lat);
 
     let has_water_supply = ctx.has_rivers() || ctx.has_ocean_or_lake_water || nearby_river_pt.is_some() || is_wet_table;
     if !has_water_supply {
@@ -178,84 +220,9 @@ pub(crate) fn emit_river_integrated_moat(
         return;
     }
 
-    // Walk the moat centerline, terminating FLUSH into river/creek water (`is_in_river(..., 0.0)`)
-    // rather than stopping early at dry bank margins or embankment stubs, while leaving clean gate
-    // and rail causeways on dry land.
-    let mut arcs: Vec<Vec<Pt>> = Vec::new();
-    let mut cur: Vec<Pt> = Vec::new();
-    let mut arc_len = 0.0;
-    let mut prev_in_river = false;
-    let mut prev_pt: Option<Pt> = None;
-    for w in centerline.windows(2) {
-        let a = w[0];
-        let b = w[1];
-        let seg_len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
-        let steps = ((seg_len / 14.0).ceil() as usize).clamp(1, 32);
-        for s in 0..=steps {
-            let t = s as f64 / steps as f64;
-            let px = a[0] + (b[0] - a[0]) * t;
-            let py = a[1] + (b[1] - a[1]) * t;
-            let in_river = ctx.is_in_river(px, py, 0.0);
-            let in_ocean_lake = ctx.is_in_ocean_or_lake(px, py);
-            let allowed = ctx.is_on_allowed_bank(px, py);
-            let near_corridor = part.is_near_road_or_rail_corridor(px, py, 14.0);
-            let ok = !in_ocean_lake && !in_river && allowed && !near_corridor;
-            if ok {
-                // Emerging from river water: anchor arc start flush inside river bank!
-                if cur.is_empty() && prev_in_river {
-                    if let Some(rp) = prev_pt {
-                        cur.push(rp);
-                    }
-                }
-                if let Some(&prev) = cur.last() {
-                    let step_d = crate::math::len2(px - prev[0], py - prev[1]);
-                    if step_d >= 2.0 {
-                        arc_len += step_d;
-                        cur.push([px, py]);
-                    }
-                } else {
-                    cur.push([px, py]);
-                }
-            } else {
-                // Entering river water: extend arc endpoint flush into river water before flushing!
-                if in_river && !cur.is_empty() {
-                    if let Some(&prev) = cur.last() {
-                        let step_d = crate::math::len2(px - prev[0], py - prev[1]);
-                        arc_len += step_d;
-                        cur.push([px, py]);
-                    }
-                }
-                if cur.len() >= 2 && arc_len >= 24.0 {
-                    arcs.push(std::mem::take(&mut cur));
-                } else {
-                    cur.clear();
-                }
-                arc_len = 0.0;
-            }
-            prev_in_river = in_river;
-            prev_pt = Some([px, py]);
-        }
-    }
-    if cur.len() >= 2 && arc_len >= 24.0 {
-        arcs.push(cur);
-    }
+    let arcs = walk_moat_arcs(part, ctx, &centerline);
 
-    let mut emitted_any = false;
-    let mut closest_moat_pt: Option<(f64, Pt)> = None;
-    for arc in &arcs {
-        if let Some(poly) = sweep_moat_arc_polygon(arc, moat_w, part.cx, part.cy) {
-            if let Some((_, r_pt)) = nearby_river_pt {
-                for &pt in &poly {
-                    let d = crate::math::len2(pt[0] - r_pt[0], pt[1] - r_pt[1]);
-                    if closest_moat_pt.is_none_or(|(bd, _)| d < bd) {
-                        closest_moat_pt = Some((d, pt));
-                    }
-                }
-            }
-            part.push_water_area(CityWaterKind::Moat, &poly, 10, None);
-            emitted_any = true;
-        }
-    }
+    let (emitted_any, closest_moat_pt) = emit_moat_arcs(part, &arcs, moat_w, nearby_river_pt);
 
     // If fed by a nearby off-city river (<= 450 m), add a genuine dry bank-to-moat feeder leat.
     if emitted_any {

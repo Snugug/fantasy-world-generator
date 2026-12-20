@@ -8,7 +8,7 @@ import {
 } from '../symbol-buffer.js';
 import type { TilePipeline } from './tile-pipeline.js';
 import type { TileCoord } from '@fantasy-maps/core';
-import geojsonvt from 'geojson-vt';
+import { createTileFeatureIndex, type TileFeatureIndex } from './tile-feature-index.js';
 
 export const MONOTONIC_POINT_SOURCES = new Set([
   'city-labels',
@@ -21,13 +21,9 @@ export const MONOTONIC_POINT_SOURCES = new Set([
 function indexPointCollection(
   collection: GeoJSON.FeatureCollection,
   buffer: number,
-): ReturnType<typeof geojsonvt> {
-  return geojsonvt(collection, {
-    maxZoom: 20,
-    indexMaxZoom: 7,
-    indexMaxPoints: 200_000,
+): TileFeatureIndex {
+  return createTileFeatureIndex(collection, {
     tolerance: 0.25,
-    extent: 4096,
     buffer,
     lineMetrics: false,
   });

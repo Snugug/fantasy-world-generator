@@ -1,7 +1,4 @@
-//! Port of packages/generator/src/subdivisions/preserved-provinces.ts.
-//!
-//! The TS keeps each `Province` in `provinces` and in a `provincesByPolity` list at once; here
-//! every province lives once in `prov_arena` and the lists hold arena indices.
+//! Preserved provinces (`SubdivisionsPreservedProvinces`, `subdivisions_preserved_provinces`) for subdivisions.
 
 use super::seat_partition::{grow_from_seats, EdgeCostCache, GrowScratch, Seat, SeatGrowth};
 use crate::core::{
@@ -286,8 +283,8 @@ fn partition_provinces(state: &mut WorldState, set: &ProvinceSet, t: &ProvinceTa
     grow_from_seats(&g, seats, edge, &mut cells.province_id, step);
 }
 
-/// Part of `generateSubdivisions`: `meta`, `mesh`, `cells`, `polities`, `settlements`, `n` and what
-/// goes with them.
+/// Preserves pinned provinces, seats new provincial capitals, and partitions province cells
+/// within each polity using least-cost overland growth.
 pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsPreservedProvinces {
     let n = state.mesh.cell_count as usize;
     if state.namebases.is_empty() {

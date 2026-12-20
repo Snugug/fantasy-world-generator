@@ -2,17 +2,26 @@ import type {
   BroadcastChannelLike,
   SessionMessage,
 } from '../persistence/session-channel';
-import { WORLD_SETTINGS_VERSION } from '../persistence/slices/world-settings';
 import {
   freeSaveId,
   parseSave,
-  saveIdentity,
-  serializeSave,
-  UUID_PATTERN,
   withSaveIdentity,
   worldSlug,
   type ParseResult,
 } from './format';
+import {
+  extractSaveName,
+  identityOfSave,
+  listSaveIds,
+  listSavesIn,
+  readSaveText,
+  removeSaveIn,
+  renameSaveIn,
+  SAVES_DIR,
+  writeSaveAt,
+  writeSaveFile,
+  type SaveOpsContext,
+} from './opfs-file-ops';
 
 /**
  * Which save is meant: its file (`id`) and its identity (`uuid`, kept for its whole life; null
@@ -62,17 +71,6 @@ export interface SaveStore {
   onChange(fn: () => void): () => void;
 }
 
-// lib.dom omits the async-iterable members of FileSystemDirectoryHandle.
-type IterableDirectory = FileSystemDirectoryHandle & {
-  entries(): AsyncIterable<[string, FileSystemHandle]>;
-};
-
-const DIR = 'saves';
-const SUFFIX = '.fantasymap.json';
-// A save's id is its file name stem: its name's slug (`elan-vital`, `elan-vital-2`), or the uuid
-// saves were stored under before they were named by slug.
-const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
 /** The part of the Web Locks API the store uses: `run` holds the lock `name` until it settles. */
 export interface SaveLocks {
   request<T>(name: string, run: () => Promise<T>): Promise<T>;
@@ -96,212 +94,20 @@ export function browserHasSaves(): boolean {
   return typeof nav?.storage?.getDirectory === 'function' && nav.locks !== undefined;
 }
 
-export function createSaveStore(opts: {
-  root: Promise<FileSystemDirectoryHandle> | null;
-  runningFingerprint: string;
-  channel?: BroadcastChannelLike;
-  /**
-   * Shared by every tab (`navigator.locks` by default), so two tabs never pick one file. Without
-   * it saves are unavailable: nothing would stop two tabs writing one file.
-   */
-  locks?: SaveLocks;
-}): SaveStore {
-  const { root, runningFingerprint, channel } = opts;
-  const locks = opts.locks ?? browserLocks();
+function createChangeNotifier(channel?: BroadcastChannelLike) {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((fn) => fn());
-
   const onMessage = (ev: MessageEvent<SessionMessage>) => {
     if (ev.data?.type === 'savesChanged') notify();
   };
   let subscribed = false;
 
-  const unavailable = () => new Error('Saved worlds are not available in this browser.');
-  const dir = async (): Promise<FileSystemDirectoryHandle> => {
-    if (!root || !locks) throw unavailable();
-    return (await root).getDirectoryHandle(DIR, { create: true });
-  };
-  /** Runs `run` holding the saves lock: no other tab or call picks a file or writes meanwhile. */
-  const locked = <T>(run: () => Promise<T>): Promise<T> => {
-    if (!locks) return Promise.reject(unavailable());
-    return locks.request(LOCK, run);
-  };
-  const noSuchSave = () => new NoSuchSaveError();
-  const fileName = (id: string) => {
-    if (!ID_PATTERN.test(id)) throw noSuchSave();
-    return `${id}${SUFFIX}`;
-  };
-  // Existing files only: a missing file (or invalid id) is "No such save", never created.
-  const open = async (d: FileSystemDirectoryHandle, id: string, create = false) => {
-    const name = fileName(id);
-    try {
-      return await d.getFileHandle(name, { create });
-    } catch (e) {
-      if (e instanceof DOMException && e.name === 'NotFoundError') throw noSuchSave();
-      throw e;
-    }
-  };
-
-  const readText = async (d: FileSystemDirectoryHandle, id: string): Promise<string> =>
-    (await (await open(d, id)).getFile()).text();
-
-  const write = async (
-    d: FileSystemDirectoryHandle,
-    id: string,
-    text: string,
-    create = false,
-  ) => {
-    const w = await (await open(d, id, create)).createWritable();
-    await w.write(text);
-    await w.close();
-  };
-
-  const changed = () => {
-    notify();
-    channel?.postMessage({ type: 'savesChanged' });
-  };
-
-  /** The ids of every save file in `d`. */
-  const ids = async (d: FileSystemDirectoryHandle): Promise<Set<string>> => {
-    const found = new Set<string>();
-    for await (const [name, handle] of (d as IterableDirectory).entries()) {
-      if (handle.kind === 'file' && name.endsWith(SUFFIX)) found.add(name.slice(0, -SUFFIX.length));
-    }
-    return found;
-  };
-
-  /** The save's name, from its text; a text that is not a save is refused. */
-  const nameIn = (text: string): string => {
-    const parsed = parseSave(text, runningFingerprint);
-    if (!parsed.ok) throw new Error(parsed.message);
-    return parsed.save.name;
-  };
-
-  /**
-   * The identity of the save stored at `id` as `text`: its `uuid` field, else (a save stored
-   * before saves had one, under a uuid) its uuid file name, else null.
-   */
-  const identityOf = (id: string, text: string): string | null =>
-    saveIdentity(text) ?? (UUID_PATTERN.test(id) ? id : null);
-
-  /** The text of the save `ref`; refuses when its file is gone or holds another save. */
-  const readRef = async (d: FileSystemDirectoryHandle, ref: SaveRef): Promise<string> => {
-    const text = await readText(d, ref.id);
-    if (identityOf(ref.id, text) !== ref.uuid) throw noSuchSave();
-    return text;
-  };
-
-  /**
-   * Writes `text` as the save `ref` (which must be at `ref.id`), keeping its identity (a save
-   * without one gets one now), at its name's slug: in place, or moved to the slug's first free
-   * place, the new file written before the old one is removed.
-   */
-  const writeAt = async (d: FileSystemDirectoryHandle, ref: SaveRef, text: string): Promise<SaveRef> => {
-    await readRef(d, ref);
-    const uuid = ref.uuid ?? crypto.randomUUID();
-    const target = freeSaveId(worldSlug(nameIn(text)), await ids(d), ref.id);
-    await write(d, target, withSaveIdentity(text, uuid), target !== ref.id);
-    if (target !== ref.id) await d.removeEntry(fileName(ref.id));
-    changed();
-    return { id: target, uuid };
-  };
-
-  const renameIn = async (d: FileSystemDirectoryHandle, ref: SaveRef, name: string): Promise<SaveRef> => {
-    const parsed = parseSave(await readRef(d, ref), runningFingerprint);
-    if (!parsed.ok) throw new Error(parsed.message);
-    const { save } = parsed;
-    // parseSave migrated the settings to the current shape; the file now says so.
-    const generator = { ...save.generator, settingsVersion: WORLD_SETTINGS_VERSION };
-    return writeAt(d, ref, serializeSave({ ...save, name, generator }));
-  };
-
-  const removeIn = async (d: FileSystemDirectoryHandle, ref: SaveRef): Promise<void> => {
-    await readRef(d, ref);
-    try {
-      await d.removeEntry(fileName(ref.id));
-    } catch (e) {
-      if (e instanceof DOMException && e.name === 'NotFoundError') throw noSuchSave();
-      throw e;
-    }
-    changed();
-  };
-
-  /** Every save in `d` that can be read as a save, newest first. */
-  const listIn = async (d: FileSystemDirectoryHandle): Promise<SaveEntry[]> => {
-    const entries: SaveEntry[] = [];
-    for await (const [name, handle] of (d as IterableDirectory).entries()) {
-      if (handle.kind !== 'file' || !name.endsWith(SUFFIX)) continue;
-      const id = name.slice(0, -SUFFIX.length);
-      try {
-        const text = await readText(d, id);
-        const parsed = parseSave(text, runningFingerprint);
-        if (!parsed.ok) continue;
-        entries.push({
-          id,
-          uuid: identityOf(id, text),
-          name: parsed.save.name,
-          savedAt: parsed.save.savedAt,
-          differentGenerator: parsed.differentGenerator,
-        });
-      } catch {
-        // unreadable file: skipped
-      }
-    }
-    return entries.sort((a, b) => {
-      const ta = Date.parse(a.savedAt);
-      const tb = Date.parse(b.savedAt);
-      if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) return tb - ta;
-      return a.savedAt < b.savedAt ? 1 : a.savedAt > b.savedAt ? -1 : 0;
-    });
-  };
-
   return {
-    available: root !== null && locks !== undefined,
-
-    // Reads hold the lock too: a file read while another call (or tab) writes it can fail
-    // mid-write, and a save skipped as unreadable would look deleted.
-    async list() {
-      const d = await dir();
-      return locked(() => listIn(d));
+    emit() {
+      notify();
+      channel?.postMessage({ type: 'savesChanged' });
     },
-
-    async read(id) {
-      const d = await dir();
-      return locked(async () => {
-        const text = await readText(d, id);
-        return { text, parsed: parseSave(text, runningFingerprint), uuid: identityOf(id, text) };
-      });
-    },
-
-    async create(text) {
-      const d = await dir();
-      const slug = worldSlug(nameIn(text));
-      const uuid = crypto.randomUUID();
-      const stored = withSaveIdentity(text, uuid);
-      return locked(async () => {
-        const id = freeSaveId(slug, await ids(d));
-        await write(d, id, stored, true);
-        changed();
-        return { id, uuid };
-      });
-    },
-
-    async overwrite(ref, text) {
-      const d = await dir();
-      return locked(() => writeAt(d, ref, text));
-    },
-
-    async rename(ref, name) {
-      const d = await dir();
-      return locked(() => renameIn(d, ref, name));
-    },
-
-    async remove(ref) {
-      const d = await dir();
-      return locked(() => removeIn(d, ref));
-    },
-
-    onChange(fn) {
+    onChange(fn: () => void): () => void {
       listeners.add(fn);
       if (channel && !subscribed) {
         channel.addEventListener('message', onMessage);
@@ -315,5 +121,79 @@ export function createSaveStore(opts: {
         }
       };
     },
+  };
+}
+
+export function createSaveStore(opts: {
+  root: Promise<FileSystemDirectoryHandle> | null;
+  runningFingerprint: string;
+  channel?: BroadcastChannelLike;
+  /**
+   * Shared by every tab (`navigator.locks` by default), so two tabs never pick one file. Without
+   * it saves are unavailable: nothing would stop two tabs writing one file.
+   */
+  locks?: SaveLocks;
+}): SaveStore {
+  const { root, runningFingerprint, channel } = opts;
+  const locks = opts.locks ?? browserLocks();
+  const notifier = createChangeNotifier(channel);
+  const unavailable = () => new Error('Saved worlds are not available in this browser.');
+  const dir = async (): Promise<FileSystemDirectoryHandle> => {
+    if (!root || !locks) throw unavailable();
+    return (await root).getDirectoryHandle(SAVES_DIR, { create: true });
+  };
+  /** Runs `run` holding the saves lock: no other tab or call picks a file or writes meanwhile. */
+  const locked = <T>(run: () => Promise<T>): Promise<T> =>
+    locks ? locks.request(LOCK, run) : Promise.reject(unavailable());
+  const opsCtx: SaveOpsContext = {
+    runningFingerprint,
+    noSuchSave: () => new NoSuchSaveError(),
+    onChanged: notifier.emit,
+  };
+
+  return {
+    available: root !== null && locks !== undefined,
+    // Reads hold the lock too: a file read while another call (or tab) writes it can fail
+    // mid-write, and a save skipped as unreadable would look deleted.
+    async list() {
+      const d = await dir();
+      return locked(() => listSavesIn(d, opsCtx));
+    },
+    async read(id) {
+      const d = await dir();
+      return locked(async () => {
+        const text = await readSaveText(d, id, opsCtx.noSuchSave);
+        return {
+          text,
+          parsed: parseSave(text, runningFingerprint),
+          uuid: identityOfSave(id, text),
+        };
+      });
+    },
+    async create(text) {
+      const d = await dir();
+      const slug = worldSlug(extractSaveName(text, runningFingerprint));
+      const uuid = crypto.randomUUID();
+      const stored = withSaveIdentity(text, uuid);
+      return locked(async () => {
+        const id = freeSaveId(slug, await listSaveIds(d));
+        await writeSaveFile(d, id, stored, opsCtx.noSuchSave, true);
+        notifier.emit();
+        return { id, uuid };
+      });
+    },
+    async overwrite(ref, text) {
+      const d = await dir();
+      return locked(() => writeSaveAt(d, ref, text, opsCtx));
+    },
+    async rename(ref, name) {
+      const d = await dir();
+      return locked(() => renameSaveIn(d, ref, name, opsCtx));
+    },
+    async remove(ref) {
+      const d = await dir();
+      return locked(() => removeSaveIn(d, ref, opsCtx));
+    },
+    onChange: notifier.onChange,
   };
 }

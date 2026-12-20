@@ -2,7 +2,7 @@
 //! and regime kinds.
 
 use super::*;
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use serde::{Deserialize, Serialize};
 
 /// `RELIGION_PALETTE`: 16 perceptually distinct cartographic faith colors.
@@ -11,7 +11,7 @@ pub const RELIGION_PALETTE: &[&str] = &[
     "#a5485b", "#4a8c7a", "#c2a43a", "#6a55a8", "#5d87a8", "#8f6b54",
 ];
 
-js_string_enum! {
+string_enum! {
     /// `Deity.rank`.
     pub enum DeityRank {
         Supreme = "supreme",
@@ -59,14 +59,14 @@ pub struct Religion {
     pub liturgical_language_id: Option<u32>,
 }
 
-js_string_enum! {
+string_enum! {
     pub enum PolitySovereignty {
         Sovereign = "sovereign",
         Vassal = "vassal",
     }
 }
 
-js_string_enum! {
+string_enum! {
     pub enum PolityRegime {
         Monarchy = "monarchy",
         Republic = "republic",

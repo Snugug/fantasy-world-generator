@@ -1,10 +1,10 @@
-//! Port of packages/generator/src/bulk-exporters.ts.
+//! Implements `bulk_exporter_ids` for gen.
 
-use crate::core::WorldState;
+use crate::core::{TradeGood, WorldState};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Raw goods whose surplus makes a settlement a bulk exporter that attracts a rail spur.
-pub const BULK_EXPORT_GOODS: [&str; 4] = ["grain", "timber", "stone", "ore"];
+pub const BULK_EXPORT_GOODS: [TradeGood; 4] = [TradeGood::Grain, TradeGood::Timber, TradeGood::Stone, TradeGood::Ore];
 /// Share of a landmass's settlements, ranked by bulk surplus, counted as bulk exporters.
 pub const BULK_EXPORTER_SHARE: f64 = 0.15;
 
@@ -20,7 +20,7 @@ pub fn bulk_exporter_ids(state: &WorldState, land_comp: &[i32]) -> FxHashSet<u32
         }
         let mut tonnes = 0.0;
         for g in BULK_EXPORT_GOODS {
-            tonnes += f64::max(0.0, s.economy.surplus_deficit.get(g).copied().unwrap_or(0.0));
+            tonnes += f64::max(0.0, s.economy.surplus_deficit.get_or0(g));
         }
         by_landmass.entry(comp).or_default().push((s.id, tonnes));
     }

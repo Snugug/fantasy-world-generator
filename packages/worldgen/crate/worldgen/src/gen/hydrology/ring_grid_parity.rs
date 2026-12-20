@@ -151,54 +151,91 @@ pub fn collect_covered_grid_cells_f32(
         return;
     }
 
-    let mut marks = vec![0u8; bw * bh];
-    for i in 0..n {
-        let j = if i + 1 < n { i + 1 } else { 0 };
-        let ax = flat[i * 2] as f64;
-        let ay = flat[i * 2 + 1] as f64;
-        let bx = flat[j * 2] as f64;
-        let by = flat[j * 2 + 1] as f64;
-        let x0 = (((ax.min(bx) - BOUNDARY_PAD_DEG - min_lon) * inv_dx).floor() as isize).clamp(bx0 as isize, bx1 as isize)
-            as usize;
-        let x1 = (((ax.max(bx) + BOUNDARY_PAD_DEG - min_lon) * inv_dx).floor() as isize).clamp(bx0 as isize, bx1 as isize)
-            as usize;
-        let y0 = (((ay.min(by) - BOUNDARY_PAD_DEG - min_lat) * inv_dy).floor() as isize).clamp(by0 as isize, by1 as isize)
-            as usize;
-        let y1 = (((ay.max(by) + BOUNDARY_PAD_DEG - min_lat) * inv_dy).floor() as isize).clamp(by0 as isize, by1 as isize)
-            as usize;
-        for gy in y0..=y1 {
-            let lrow = (gy - by0) * bw;
-            for gx in x0..=x1 {
-                marks[lrow + (gx - bx0)] = 2;
+    let window = GridWindow { min_lon, min_lat, inv_dx, inv_dy, cols, bx0, bx1, by0, by1 };
+    let marks = window.mark_edge_cells(flat);
+    window.push_edge_and_interior_cells(&marks, ystrip, out);
+}
+
+/// The block of grid cells `bx0..=bx1` by `by0..=by1` around one polygon, on a grid whose cell
+/// `(0, 0)` starts at `(min_lon, min_lat)` and whose cells are `1 / inv_dx` by `1 / inv_dy`.
+struct GridWindow {
+    min_lon: f64,
+    min_lat: f64,
+    inv_dx: f64,
+    inv_dy: f64,
+    cols: usize,
+    bx0: usize,
+    bx1: usize,
+    by0: usize,
+    by1: usize,
+}
+
+impl GridWindow {
+    /// One mark per cell of the block, row by row: `2` where an edge of the flat-`f32` polygon
+    /// passes through or beside the cell, else `0`.
+    fn mark_edge_cells(&self, flat: &[f32]) -> Vec<u8> {
+        let (min_lon, min_lat, inv_dx, inv_dy) = (self.min_lon, self.min_lat, self.inv_dx, self.inv_dy);
+        let (bx0, bx1, by0, by1) = (self.bx0, self.bx1, self.by0, self.by1);
+        let n = flat.len() >> 1;
+        let bw = bx1 - bx0 + 1;
+        let bh = by1 - by0 + 1;
+        let mut marks = vec![0u8; bw * bh];
+        for i in 0..n {
+            let j = if i + 1 < n { i + 1 } else { 0 };
+            let ax = flat[i * 2] as f64;
+            let ay = flat[i * 2 + 1] as f64;
+            let bx = flat[j * 2] as f64;
+            let by = flat[j * 2 + 1] as f64;
+            let x0 = (((ax.min(bx) - BOUNDARY_PAD_DEG - min_lon) * inv_dx).floor() as isize).clamp(bx0 as isize, bx1 as isize)
+                as usize;
+            let x1 = (((ax.max(bx) + BOUNDARY_PAD_DEG - min_lon) * inv_dx).floor() as isize).clamp(bx0 as isize, bx1 as isize)
+                as usize;
+            let y0 = (((ay.min(by) - BOUNDARY_PAD_DEG - min_lat) * inv_dy).floor() as isize).clamp(by0 as isize, by1 as isize)
+                as usize;
+            let y1 = (((ay.max(by) + BOUNDARY_PAD_DEG - min_lat) * inv_dy).floor() as isize).clamp(by0 as isize, by1 as isize)
+                as usize;
+            for gy in y0..=y1 {
+                let lrow = (gy - by0) * bw;
+                for gx in x0..=x1 {
+                    marks[lrow + (gx - bx0)] = 2;
+                }
             }
         }
+        marks
     }
 
-    let cell_w = 1.0 / inv_dx;
-    let cell_h = 1.0 / inv_dy;
-    for ly in 0..bh {
-        let gy = by0 + ly;
-        let cy = min_lat + (gy as f64 + 0.5) * cell_h;
-        let lrow = ly * bw;
-        let grow = gy * cols;
-        let mut prev = 2u8;
-        for lx in 0..bw {
-            let gx = bx0 + lx;
-            if marks[lrow + lx] == 2 {
-                out.push(grow + gx);
-                prev = 2;
-                continue;
-            }
-            let st = if prev != 2 {
-                prev
-            } else {
-                let cx = min_lon + (gx as f64 + 0.5) * cell_w;
-                let s = u8::from(ystrip.contains(cx, cy));
-                prev = s;
-                s
-            };
-            if st == 1 {
-                out.push(grow + gx);
+    /// Pushes the grid index of every edge-marked cell and of every unmarked cell whose centre
+    /// is inside the polygon (tested once per run of unmarked cells in a row).
+    fn push_edge_and_interior_cells(&self, marks: &[u8], ystrip: &YStripRing, out: &mut Vec<usize>) {
+        let (bx0, by0, cols) = (self.bx0, self.by0, self.cols);
+        let bw = self.bx1 - bx0 + 1;
+        let bh = self.by1 - by0 + 1;
+        let cell_w = 1.0 / self.inv_dx;
+        let cell_h = 1.0 / self.inv_dy;
+        for ly in 0..bh {
+            let gy = by0 + ly;
+            let cy = self.min_lat + (gy as f64 + 0.5) * cell_h;
+            let lrow = ly * bw;
+            let grow = gy * cols;
+            let mut prev = 2u8;
+            for lx in 0..bw {
+                let gx = bx0 + lx;
+                if marks[lrow + lx] == 2 {
+                    out.push(grow + gx);
+                    prev = 2;
+                    continue;
+                }
+                let st = if prev != 2 {
+                    prev
+                } else {
+                    let cx = self.min_lon + (gx as f64 + 0.5) * cell_w;
+                    let s = u8::from(ystrip.contains(cx, cy));
+                    prev = s;
+                    s
+                };
+                if st == 1 {
+                    out.push(grow + gx);
+                }
             }
         }
     }

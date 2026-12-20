@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/naming/run-markov-walk.ts.
+//! Run markov walk helpers (`is_valid_generated_word`, `capitalize_word`, `synthesize_fallback_word`) for naming.
 
 use super::build_markov_model::{
     contains_vowel, contains_vowel_chars, hyphen_count, is_vowel, last_segment_has_vowel, last_segment_length,
@@ -243,6 +243,35 @@ pub fn synthesize_fallback_word(
     capitalize_chars(&cleaned)
 }
 
+/// The most consonants a word may run together.
+const MAX_CONSONANT_RUN: usize = 3;
+
+/// A character to carry the walk on when the model offers no allowed transition: a vowel after
+/// two consonants, a start character for an empty word, else any character; `None` when none fits.
+fn pick_bridge_char(model: &MarkovModel, chars: &[char], min_len: usize, max_len: usize, repeatable: &CharSet, rng: &mut Prng) -> Option<char> {
+    let max_consonant_run = MAX_CONSONANT_RUN;
+    let need_vowel = !chars.is_empty() && trailing_run_length(chars, false) >= 2;
+    let bridge_pool: Vec<char> = if need_vowel {
+        model.vowels.clone()
+    } else if chars.is_empty() {
+        model.starts.clone()
+    } else {
+        let mut v = model.starts.clone();
+        v.extend_from_slice(&model.vowels);
+        v.extend_from_slice(&model.consonants);
+        v
+    };
+    let valid_bridge: Vec<char> = bridge_pool
+        .into_iter()
+        .filter(|&ch| is_next_char_allowed(chars, ch, min_len, max_len, repeatable, max_consonant_run))
+        .collect();
+    if !valid_bridge.is_empty() {
+        Some(*rng.pick(&valid_bridge))
+    } else {
+        None
+    }
+}
+
 /// `runMarkovWalk`.
 pub fn run_markov_walk(
     model: &MarkovModel,
@@ -254,7 +283,7 @@ pub fn run_markov_walk(
 ) -> Option<String> {
     let mut chars: Vec<char> = Vec::with_capacity(max_len + 4);
     let small_corpus = model.word_count < 15;
-    let max_consonant_run = 3;
+    let max_consonant_run = MAX_CONSONANT_RUN;
     let empty: Vec<char> = Vec::new();
     let mut valid2: Vec<char> = Vec::new();
     let mut valid1: Vec<char> = Vec::new();
@@ -294,26 +323,7 @@ pub fn run_markov_walk(
         {
             chosen = END;
         } else {
-            let need_vowel = !chars.is_empty() && trailing_run_length(&chars, false) >= 2;
-            let bridge_pool: Vec<char> = if need_vowel {
-                model.vowels.clone()
-            } else if chars.is_empty() {
-                model.starts.clone()
-            } else {
-                let mut v = model.starts.clone();
-                v.extend_from_slice(&model.vowels);
-                v.extend_from_slice(&model.consonants);
-                v
-            };
-            let valid_bridge: Vec<char> = bridge_pool
-                .into_iter()
-                .filter(|&ch| is_next_char_allowed(&chars, ch, min_len, max_len, repeatable, max_consonant_run))
-                .collect();
-            if !valid_bridge.is_empty() {
-                chosen = *rng.pick(&valid_bridge);
-            } else {
-                return None;
-            }
+            chosen = pick_bridge_char(model, &chars, min_len, max_len, repeatable, rng)?;
         }
 
         if chosen == END {

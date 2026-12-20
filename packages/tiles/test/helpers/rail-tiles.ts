@@ -1,4 +1,3 @@
-import geojsonvt from 'geojson-vt';
 import {
   localMetersToLonLat,
   lonLatToTileLocal,
@@ -12,8 +11,10 @@ import { sharedSettlementGeometry } from '../../../worldgen/test/helpers/rail-wo
 import {
   buildSettlementBBoxIndex,
   compileCityAdjustedMacroLines,
+  createTileFeatureIndex,
   indexMacroLineCollection,
   type MacroTransitSource,
+  type TileFeatureIndex,
 } from '../../src/index.js';
 import type { WorldGeoJsonSourcesLandSeaRiverRoutes } from '../../src/world-geojson/land-sea-river-routes.js';
 import { worldGeoJsonSourcesRailServiceFeatures } from '../../src/world-geojson/rail-service-features.js';
@@ -175,7 +176,7 @@ interface CachedTransitWorld {
   sources: Record<MacroTransitSource, GeoJSON.FeatureCollection>;
   bbox: ReturnType<typeof buildSettlementBBoxIndex>;
   indexed: Map<MacroTransitSource, ReturnType<typeof indexMacroLineCollection>>;
-  vtIndexes: Map<MacroTransitSource, ReturnType<typeof geojsonvt>>;
+  vtIndexes: Map<MacroTransitSource, TileFeatureIndex>;
 }
 const transitWorldCache = new WeakMap<WorldState, CachedTransitWorld>();
 
@@ -212,12 +213,8 @@ export function macroLineCompiler(world: WorldState, resolve: Resolver) {
         if (res === null) {
           let vt = vtIndexes.get(source);
           if (!vt) {
-            vt = geojsonvt(sources[source] as Parameters<typeof geojsonvt>[0], {
-              maxZoom: 20,
-              indexMaxZoom: 0,
-              indexMaxPoints: 200_000,
+            vt = createTileFeatureIndex(sources[source], {
               tolerance: 0.25,
-              extent: 4096,
               buffer: 128,
               lineMetrics: false,
             });

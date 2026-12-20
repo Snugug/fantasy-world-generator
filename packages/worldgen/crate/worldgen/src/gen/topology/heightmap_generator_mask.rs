@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/topology/heightmap-generator-mask.ts.
+//! Heightmap generator mask for topology.
 
 use super::get_blob_power::{clamp, is_boundary_open};
 use super::heightmap_generator::{AnchorEdge, HeightmapGenerator};

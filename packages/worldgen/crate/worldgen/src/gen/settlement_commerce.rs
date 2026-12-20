@@ -1,7 +1,7 @@
-//! Port of packages/generator/src/settlement-commerce.ts.
+//! What a settlement's surface (land, sea, river) routes say about its trade; transit is ignored.
 
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldState, MANUFACTURED_TRADE_GOODS};
-use crate::gen::road_economy::{prosperity_from_income, GoodLookup};
+use crate::gen::road_economy::prosperity_from_income;
 use crate::gen::routes::polyline_length_meters;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
@@ -16,7 +16,7 @@ pub const CUSTOMS_HOUSE_MIN_THROUGHPUT: f64 = 6_000.0;
 pub const CARAVANSERAI_MIN_THROUGHPUT: f64 = 4_000.0;
 pub const MANUFACTORY_MIN_OUTPUT: f64 = 1_500.0;
 pub const MANUFACTORY_MAJOR_OUTPUT: f64 = 5_000.0;
-pub const GUILDHALL_MIN_GOODS: f64 = 3.0;
+pub const GUILDHALL_MIN_GOODS: usize = 3;
 pub const GUILDHALL_GOOD_MIN_TONNES: f64 = 400.0;
 
 /// What a settlement's surface (land, sea, river) routes say about its trade; transit is ignored.
@@ -39,9 +39,7 @@ struct Acc {
     water_len: f64,
 }
 
-/// Builds the trade context of every settlement from its land, sea and river routes. Keyed by
-/// settlement id, in settlement order (a JS Map).
-pub fn compute_settlement_trade_contexts(state: &WorldState) -> BTreeMap<u32, SettlementTradeContext> {
+fn accumulate_settlement_routes(state: &WorldState) -> FxHashMap<i64, Acc> {
     // `polityOf.get(id)` of a missing id is undefined; ids are settlement ids or -1.
     let polity_of: FxHashMap<i64, u32> = state.settlements.iter().map(|s| (s.id as i64, s.polity_id)).collect();
     let mut acc: FxHashMap<i64, Acc> = FxHashMap::default();
@@ -73,40 +71,44 @@ pub fn compute_settlement_trade_contexts(state: &WorldState) -> BTreeMap<u32, Se
             }
         }
     }
+    acc
+}
+
+fn trade_context_from_acc(e: Option<&Acc>) -> SettlementTradeContext {
+    let Some(e) = e else {
+        return SettlementTradeContext {
+            has_land_route: false,
+            has_water_route: false,
+            crosses_polity_border: false,
+            land_share: 1.0,
+        };
+    };
+    let land_share = if !e.water {
+        1.0
+    } else if !e.land {
+        0.0
+    } else if e.land_w + e.water_w > 0.0 {
+        e.land_w / (e.land_w + e.water_w)
+    } else if e.land_len + e.water_len > 0.0 {
+        e.land_len / (e.land_len + e.water_len)
+    } else {
+        1.0
+    };
+    SettlementTradeContext {
+        has_land_route: e.land,
+        has_water_route: e.water,
+        crosses_polity_border: e.border,
+        land_share,
+    }
+}
+
+/// Builds the trade context of every settlement from its land, sea and river routes. Keyed by
+/// settlement id, in settlement order (a JS Map).
+pub fn compute_settlement_trade_contexts(state: &WorldState) -> BTreeMap<u32, SettlementTradeContext> {
+    let acc = accumulate_settlement_routes(state);
     let mut out = BTreeMap::new();
     for s in &state.settlements {
-        let Some(e) = acc.get(&(s.id as i64)) else {
-            out.insert(
-                s.id,
-                SettlementTradeContext {
-                    has_land_route: false,
-                    has_water_route: false,
-                    crosses_polity_border: false,
-                    land_share: 1.0,
-                },
-            );
-            continue;
-        };
-        let land_share = if !e.water {
-            1.0
-        } else if !e.land {
-            0.0
-        } else if e.land_w + e.water_w > 0.0 {
-            e.land_w / (e.land_w + e.water_w)
-        } else if e.land_len + e.water_len > 0.0 {
-            e.land_len / (e.land_len + e.water_len)
-        } else {
-            1.0
-        };
-        out.insert(
-            s.id,
-            SettlementTradeContext {
-                has_land_route: e.land,
-                has_water_route: e.water,
-                crosses_polity_border: e.border,
-                land_share,
-            },
-        );
+        out.insert(s.id, trade_context_from_acc(acc.get(&(s.id as i64))));
     }
     out
 }
@@ -135,7 +137,7 @@ pub fn settlement_trade_flux(s: &Settlement, ctx: &SettlementTradeContext) -> (f
 pub fn manufactured_output(s: &Settlement) -> f64 {
     let mut t = 0.0;
     for &g in MANUFACTURED_TRADE_GOODS {
-        t += s.economy.production.good_or0(g);
+        t += s.economy.production.get_or0(g);
     }
     t
 }
@@ -147,7 +149,7 @@ pub fn top_manufacturer_ids(state: &WorldState) -> FxHashSet<u32> {
         let mut best: Option<&Settlement> = None;
         let mut best_t = 0.0;
         for s in &state.settlements {
-            let t = s.economy.production.good_or0(g);
+            let t = s.economy.production.get_or0(g);
             if t > best_t || (t == best_t && t > 0.0 && best.is_some_and(|b| s.id < b.id)) {
                 best = Some(s);
                 best_t = t;
@@ -178,10 +180,10 @@ pub fn commercial_grants(
 ) -> CommercialGrants {
     let thr = s.economy.trade_throughput;
     let mode_change = ctx.has_land_route && ctx.has_water_route;
-    let mut goods_above = 0.0;
+    let mut goods_above = 0usize;
     for &g in MANUFACTURED_TRADE_GOODS {
-        if s.economy.production.good_or0(g) > GUILDHALL_GOOD_MIN_TONNES {
-            goods_above += 1.0;
+        if s.economy.production.get_or0(g) > GUILDHALL_GOOD_MIN_TONNES {
+            goods_above += 1;
         }
     }
     CommercialGrants {

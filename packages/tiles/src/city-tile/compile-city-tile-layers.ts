@@ -3,14 +3,50 @@ import { extrudeVtLines } from '../line-buffer.js';
 import { triangulateVtPolygons } from '../polygon-buffer.js';
 import type { SdfGlyphAtlas } from '../sdf-atlas.js';
 import { layoutTileSymbols } from '../symbol-buffer.js';
-import { cityTileLayersCityTileLayersPart3 } from './city-tile-layers-part3.js';
+import { createCityFeatureSink } from './city-feature-sink.js';
 import type { RuralSiteBBoxIndex, SettlementBBoxIndex } from './clip-polygon-to-rect.js';
 import { type CityCompiledTileLayers, emptyCityLayers } from './clip-polyline-to-rect.js';
 import type { CompileCityTileLayersArgs } from './compile-city-tile-layers-args.js';
-import { cityTileLayersGeom } from './geom.js';
-import { cityTileLayersPushClippedPoly } from './push-clipped-poly.js';
-import { cityTileLayersRuralCandidates } from './rural-candidates.js';
-import type { RuralSiteGeometryResolver, SettlementGeometryResolver, TileCoord, WorldState } from '@fantasy-maps/core';
+import { emitRuralSites, emitSettlementMicroLabels, emitSettlementPeriUrbanBelt } from './emit-peri-urban-and-rural-sites.js';
+import { emitSettlementBuildings, emitSettlementLandmarks } from './emit-settlement-buildings.js';
+import { emitSettlementFortNodes, emitSettlementWalls } from './emit-settlement-fortifications.js';
+import { emitSettlementGroundAreas, emitSettlementWaterAreas, emitSettlementWaterLines } from './emit-settlement-ground-and-water.js';
+import { emitSettlementRailTracks, emitSettlementStreets } from './emit-settlement-streets.js';
+import { settlementTileFrame } from './settlement-tile-frame.js';
+import { sortRailTracksByDrawOrder, sortStreetsByDrawOrder } from './sort-city-line-layers.js';
+import {
+  type RuralSite,
+  type RuralSiteGeometryResolver,
+  type Settlement,
+  type SettlementGeometryResolver,
+  type TileCoord,
+  tileXYToBounds,
+  type WorldState,
+} from '@fantasy-maps/core';
+
+/** The settlements and (from zoom 9, when they can be resolved) rural sites whose bounds are near the tile. */
+function cityTileCandidates(args: CompileCityTileLayersArgs): { candidates: Settlement[]; ruralCandidates: RuralSite[] } {
+  const { bboxIndex, coord, resolveRuralSiteGeometry, ruralSiteBboxIndex } = args;
+  const bounds = tileXYToBounds(coord);
+  const padLon = (bounds.maxLon - bounds.minLon) * 0.04;
+  const padLat = (bounds.maxLat - bounds.minLat) * 0.04;
+  const candidates = bboxIndex.searchBounds(
+    bounds.minLon - padLon,
+    bounds.minLat - padLat,
+    bounds.maxLon + padLon,
+    bounds.maxLat + padLat,
+  );
+  const ruralCandidates =
+    coord.z >= 9 && ruralSiteBboxIndex && resolveRuralSiteGeometry
+      ? ruralSiteBboxIndex.searchBounds(
+          bounds.minLon - padLon,
+          bounds.minLat - padLat,
+          bounds.maxLon + padLon,
+          bounds.maxLat + padLat,
+        )
+      : [];
+  return { candidates, ruralCandidates };
+}
 
 export function compileCityTileLayers(
   state: WorldState,
@@ -25,34 +61,43 @@ export function compileCityTileLayers(
     state, coord, bboxIndex, atlas, resolveSettlementGeometry, ruralSiteBboxIndex, resolveRuralSiteGeometry,
   };
   if (coord.z < 7) return emptyCityLayers();
-  const ruralCandidatesPart = cityTileLayersRuralCandidates(args);
-  const { candidates, ruralCandidates } = ruralCandidatesPart;
+  const { candidates, ruralCandidates } = cityTileCandidates(args);
   if (candidates.length === 0 && ruralCandidates.length === 0) return emptyCityLayers();
-  const pushClippedPolyPart = cityTileLayersPushClippedPoly(args);
+  const sink = createCityFeatureSink(state, coord);
   for (const s of candidates) {
-    cityTileLayersGeom(args, pushClippedPolyPart, s);
+    const frame = settlementTileFrame(args, sink, s);
+    if (!frame) continue;
+    emitSettlementGroundAreas(frame);
+    emitSettlementWaterAreas(frame);
+    emitSettlementWaterLines(frame);
+    emitSettlementStreets(frame);
+    emitSettlementRailTracks(frame);
+    emitSettlementWalls(frame);
+    emitSettlementFortNodes(frame);
+    emitSettlementBuildings(frame);
+    emitSettlementLandmarks(frame);
+    emitSettlementPeriUrbanBelt(frame);
+    emitSettlementMicroLabels(frame);
   }
-  const cityTileLayersPart3Part = cityTileLayersCityTileLayersPart3(args, ruralCandidatesPart, pushClippedPolyPart);
-  const {
-    buildingFeats, detailFeats, groundFeats, microLabelFeats, railDetailFeats, railGroundFeats, railTrackFeats, shadowFeats,
-    streetFeats, wallFeats, waterFeats,
-  } = pushClippedPolyPart;
+  emitRuralSites(args, sink, ruralCandidates);
+  sortStreetsByDrawOrder(sink.streetFeats);
+  sortRailTracksByDrawOrder(sink.railTrackFeats);
   return {
     polygons: {
-      'city-ground': triangulateVtPolygons(groundFeats),
-      'city-rail-ground': triangulateVtPolygons(railGroundFeats),
-      'city-water': triangulateVtPolygons(waterFeats),
-      'city-buildings': triangulateVtPolygons([...shadowFeats, ...buildingFeats]),
+      'city-ground': triangulateVtPolygons(sink.groundFeats),
+      'city-rail-ground': triangulateVtPolygons(sink.railGroundFeats),
+      'city-water': triangulateVtPolygons(sink.waterFeats),
+      'city-buildings': triangulateVtPolygons([...sink.shadowFeats, ...sink.buildingFeats]),
     },
     lines: {
-      'city-streets': extrudeVtLines(streetFeats),
-      'city-rail-tracks': extrudeVtLines(railTrackFeats),
-      'city-walls': extrudeVtLines(wallFeats),
-      'city-details': extrudeVtLines(detailFeats),
-      'city-rail-details': extrudeVtLines(railDetailFeats),
+      'city-streets': extrudeVtLines(sink.streetFeats),
+      'city-rail-tracks': extrudeVtLines(sink.railTrackFeats),
+      'city-walls': extrudeVtLines(sink.wallFeats),
+      'city-details': extrudeVtLines(sink.detailFeats),
+      'city-rail-details': extrudeVtLines(sink.railDetailFeats),
     },
     symbols: {
-      'city-micro-labels': layoutTileSymbols(microLabelFeats, atlas, coord.z),
+      'city-micro-labels': layoutTileSymbols(sink.microLabelFeats, atlas, coord.z),
     },
   };
 }

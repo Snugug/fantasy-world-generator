@@ -1,4 +1,4 @@
-//! Not a port of a TS file: exact memo tables for pure geometry predicates of one world.
+//! Exact memo tables for pure geometry predicates of one world.
 //!
 //! The predicates memoised here (`segmentStaysOcean`, `segmentStaysDryLand`, ...) read only the
 //! world's mesh, cells and drawn landmass polygons, which no stage changes while a [`MemoScope`] is

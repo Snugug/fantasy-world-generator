@@ -28,8 +28,8 @@ pub struct Chain {
     pub lo: u32,
     pub hi: u32,
     pub chain: Vec<u32>,
-    /// Its length (NaN until asked for).
-    pub meters: Cell<f64>,
+    /// Its length (computed lazily on first query).
+    pub meters: Cell<Option<f64>>,
     /// Its cells' box: least and greatest lon, least and greatest lat (once asked for).
     pub bbox: Cell<Option<[f64; 4]>>,
 }
@@ -91,12 +91,6 @@ pub fn pair_key_of(a: u32, b: u32) -> (u32, u32) {
     } else {
         (b, a)
     }
-}
-
-/// Two station ids as the string `min:max` (for keys that end in the report).
-pub fn pair_key_str(a: u32, b: u32) -> String {
-    let (lo, hi) = pair_key_of(a, b);
-    format!("{lo}:{hi}")
 }
 
 /// A new round of the memo: searches no plan has asked for since the plan before last are let go.

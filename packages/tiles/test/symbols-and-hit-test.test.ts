@@ -543,6 +543,56 @@ describe('natural landmark markers and layout', () => {
     }
   });
 
+function tileHasIconAt(
+  getTile: (z: number, x: number, y: number) => ReturnType<TilePipeline['getTile']>['payload'],
+  layer: string,
+  lon: number,
+  lat: number,
+  z: number,
+  minCat: number,
+  maxCat: number,
+): boolean {
+  const coord = lonLatToTileXY(lon, lat, z);
+  const buf = getTile(coord.z, coord.x, coord.y).symbols[layer];
+  if (!buf) return false;
+  const n = 2 ** z;
+  const tx = (((lon + 180) / 360) * n - coord.x) * 4096;
+  const latRad = (lat * Math.PI) / 180;
+  const ty = (((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n - coord.y) * 4096;
+  const vb = buf.vertices;
+  for (let i = 0; i < vb.length; i += 40) {
+    const cat = vb[i + 9]!;
+    if (cat >= minCat && cat <= maxCat && Math.hypot(vb[i]! - tx, vb[i + 1]! - ty) < 4) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertLayerIconsMonotonic(
+  getTile: (z: number, x: number, y: number) => ReturnType<TilePipeline['getTile']>['payload'],
+  layer: string,
+  items: ReadonlyArray<{ name: string; lon: number; lat: number }>,
+  minCat: number,
+  maxCat: number,
+): void {
+  const popOuts: string[] = [];
+  for (const item of items) {
+    let seen = false;
+    const trace: string[] = [];
+    for (let z = 0; z <= 8; z++) {
+      const vis = tileHasIconAt(getTile, layer, item.lon, item.lat, z, minCat, maxCat);
+      trace.push(vis ? String(z) : '.');
+      if (vis) seen = true;
+      else if (seen) {
+        popOuts.push(`${item.name}: ${trace.join('')}`);
+        break;
+      }
+    }
+  }
+  expect(popOuts, `${layer} icon pop-outs`).toEqual([]);
+}
+
   it('guarantees strict icon zoom monotonicity across all point layers in TilePipeline (z0..z8)', () => {
     const world = generateWorld({
       worldSeed: 2026,
@@ -575,57 +625,18 @@ describe('natural landmark markers and layout', () => {
       return t;
     };
 
-    const hasIconAt = (layer: string, lon: number, lat: number, z: number, minCat: number, maxCat: number) => {
-      const coord = lonLatToTileXY(lon, lat, z);
-      const buf = getTile(coord.z, coord.x, coord.y).symbols[layer];
-      if (!buf) return false;
-      const n = 2 ** z;
-      const tx = (((lon + 180) / 360) * n - coord.x) * 4096;
-      const latRad = (lat * Math.PI) / 180;
-      const ty = (((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n - coord.y) * 4096;
-      const vb = buf.vertices;
-      for (let i = 0; i < vb.length; i += 40) {
-        const cat = vb[i + 9]!;
-        if (cat >= minCat && cat <= maxCat && Math.hypot(vb[i]! - tx, vb[i + 1]! - ty) < 4) {
-          return true;
-        }
-      }
-      return false;
-    };
-
-    const assertMonotonic = (
-      layer: string,
-      items: ReadonlyArray<{ name: string; lon: number; lat: number }>,
-      minCat: number,
-      maxCat: number,
-    ) => {
-      const popOuts: string[] = [];
-      for (const item of items) {
-        let seen = false;
-        const trace: string[] = [];
-        for (let z = 0; z <= 8; z++) {
-          const vis = hasIconAt(layer, item.lon, item.lat, z, minCat, maxCat);
-          trace.push(vis ? String(z) : '.');
-          if (vis) seen = true;
-          else if (seen) {
-            popOuts.push(`${item.name}: ${trace.join('')}`);
-            break;
-          }
-        }
-      }
-      expect(popOuts, `${layer} icon pop-outs`).toEqual([]);
-    };
-
-    assertMonotonic('volcanoes', world.volcanoes, 32, 33);
-    assertMonotonic('city-labels', world.settlements, 11, 14);
-    assertMonotonic('natural-landmarks', fakeLandmarks, 70, 72);
-    assertMonotonic(
+    assertLayerIconsMonotonic(getTile, 'volcanoes', world.volcanoes, 32, 33);
+    assertLayerIconsMonotonic(getTile, 'city-labels', world.settlements, 11, 14);
+    assertLayerIconsMonotonic(getTile, 'natural-landmarks', fakeLandmarks, 70, 72);
+    assertLayerIconsMonotonic(
+      getTile,
       'mines-quarries',
       (world.ruralSites ?? []).filter((s) => s.category === 'mining'),
       50,
       54,
     );
-    assertMonotonic(
+    assertLayerIconsMonotonic(
+      getTile,
       'rural-sites',
       (world.ruralSites ?? []).filter((s) => s.category !== 'mining'),
       50,

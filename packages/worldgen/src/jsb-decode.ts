@@ -52,34 +52,37 @@ for (const [k, ctor, size] of KINDS) {
 const td = new TextDecoder();
 const u8Slice = Uint8Array.prototype.slice;
 
-/** Decodes a JSB file into fresh JS values (plain objects, arrays, typed arrays, Maps, Sets). */
-export function decodeJsb(bytes: Uint8Array): unknown {
-  for (let i = 0; i < 4; i++) if (bytes[i] !== MAGIC[i]) throw new Error('decodeJsb: not a JSB file');
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let pos = 4;
+const KEY_SLOTS = 1024;
+const KEY_MASK = KEY_SLOTS - 1;
 
-  const varint = (): number => {
-    const b0 = bytes[pos++]!;
+class JsbReader {
+  readonly dv: DataView;
+  pos = 4;
+  private readonly keyStrs = new Array<string | undefined>(KEY_SLOTS);
+  private readonly keyHashes = new Uint32Array(KEY_SLOTS);
+  private readonly keyLens = new Uint16Array(KEY_SLOTS);
+
+  constructor(readonly bytes: Uint8Array) {
+    this.dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+
+  varint(): number {
+    const b0 = this.bytes[this.pos++]!;
     if ((b0 & 0x80) === 0) return b0;
     let n = b0 & 0x7f;
     let mul = 128;
     for (;;) {
-      const b = bytes[pos++]!;
+      const b = this.bytes[this.pos++]!;
       n += (b & 0x7f) * mul;
       if ((b & 0x80) === 0) return n;
       mul *= 128;
     }
-  };
+  }
 
-  const KEY_SLOTS = 1024;
-  const KEY_MASK = KEY_SLOTS - 1;
-  const keyStrs = new Array<string | undefined>(KEY_SLOTS);
-  const keyHashes = new Uint32Array(KEY_SLOTS);
-  const keyLens = new Uint16Array(KEY_SLOTS);
-
-  const str = (): string => {
-    const n = varint();
+  str(): string {
+    const n = this.varint();
     if (n === 0) return '';
+    const { bytes, pos } = this;
     if (n <= 48) {
       let ascii = true;
       for (let i = 0; i < n; i++) {
@@ -91,18 +94,19 @@ export function decodeJsb(bytes: Uint8Array): unknown {
       if (ascii) {
         let s = '';
         for (let i = 0; i < n; i++) s += String.fromCharCode(bytes[pos + i]!);
-        pos += n;
+        this.pos = pos + n;
         return s;
       }
     }
     const s = td.decode(bytes.subarray(pos, pos + n));
-    pos += n;
+    this.pos = pos + n;
     return s;
-  };
+  }
 
-  const keyStr = (): string => {
-    const n = varint();
+  keyStr(): string {
+    const n = this.varint();
     if (n === 0) return '';
+    const { bytes, pos } = this;
     if (n <= 48) {
       let h = 2166136261 >>> 0;
       let ascii = true;
@@ -116,8 +120,8 @@ export function decodeJsb(bytes: Uint8Array): unknown {
       }
       if (ascii) {
         const slot = h & KEY_MASK;
-        const cached = keyStrs[slot];
-        if (cached !== undefined && keyHashes[slot] === h && keyLens[slot] === n) {
+        const cached = this.keyStrs[slot];
+        if (cached !== undefined && this.keyHashes[slot] === h && this.keyLens[slot] === n) {
           let eq = true;
           for (let i = 0; i < n; i++) {
             if (cached.charCodeAt(i) !== bytes[pos + i]) {
@@ -126,26 +130,78 @@ export function decodeJsb(bytes: Uint8Array): unknown {
             }
           }
           if (eq) {
-            pos += n;
+            this.pos = pos + n;
             return cached;
           }
         }
         let s = '';
         for (let i = 0; i < n; i++) s += String.fromCharCode(bytes[pos + i]!);
-        pos += n;
-        keyStrs[slot] = s;
-        keyHashes[slot] = h;
-        keyLens[slot] = n;
+        this.pos = pos + n;
+        this.keyStrs[slot] = s;
+        this.keyHashes[slot] = h;
+        this.keyLens[slot] = n;
         return s;
       }
     }
     const s = td.decode(bytes.subarray(pos, pos + n));
-    pos += n;
+    this.pos = pos + n;
     return s;
-  };
+  }
 
-  const read = (): unknown => {
-    const t = bytes[pos++];
+  private readArray(): unknown[] {
+    const n = this.varint();
+    // Fast path for `[lon, lat]` 2-number tuples (tens of thousands in landmass/lake rings).
+    if (n === 2 && this.bytes[this.pos] === T.number && this.bytes[this.pos + 9] === T.number) {
+      const x = this.dv.getFloat64(this.pos + 1, true);
+      const y = this.dv.getFloat64(this.pos + 10, true);
+      this.pos += 18;
+      return [x, y];
+    }
+    const a = new Array(n);
+    for (let i = 0; i < n; i++) a[i] = this.read();
+    return a;
+  }
+
+  private readObject(): Record<string, unknown> {
+    const n = this.varint();
+    const o: Record<string, unknown> = {};
+    for (let i = 0; i < n; i++) {
+      const k = this.keyStr();
+      o[k] = this.read();
+    }
+    return o;
+  }
+
+  private readTypedArray(): TypedArray {
+    const kind = this.bytes[this.pos++]!;
+    const n = this.varint();
+    const Ctor = CTOR_BY_KIND[kind]!;
+    const byteLen = n * SIZE_BY_KIND[kind]!;
+    // Fresh aligned buffer via native Uint8Array.prototype.slice (safe even when `bytes` is a Node Buffer).
+    const copy: Uint8Array = u8Slice.call(this.bytes, this.pos, this.pos + byteLen);
+    this.pos += byteLen;
+    return new Ctor(copy.buffer as ArrayBuffer);
+  }
+
+  private readMap(): Map<unknown, unknown> {
+    const n = this.varint();
+    const m = new Map();
+    for (let i = 0; i < n; i++) {
+      const k = this.read();
+      m.set(k, this.read());
+    }
+    return m;
+  }
+
+  private readSet(): Set<unknown> {
+    const n = this.varint();
+    const s = new Set();
+    for (let i = 0; i < n; i++) s.add(this.read());
+    return s;
+  }
+
+  read(): unknown {
+    const t = this.bytes[this.pos++];
     switch (t) {
       case T.undefined:
         return undefined;
@@ -156,64 +212,33 @@ export function decodeJsb(bytes: Uint8Array): unknown {
       case T.true:
         return true;
       case T.number: {
-        const x = dv.getFloat64(pos, true);
-        pos += 8;
+        const x = this.dv.getFloat64(this.pos, true);
+        this.pos += 8;
         return x;
       }
       case T.string:
-        return str();
-      case T.array: {
-        const n = varint();
-        // Fast path for `[lon, lat]` 2-number tuples (tens of thousands in landmass/lake rings).
-        if (n === 2 && bytes[pos] === T.number && bytes[pos + 9] === T.number) {
-          const x = dv.getFloat64(pos + 1, true);
-          const y = dv.getFloat64(pos + 10, true);
-          pos += 18;
-          return [x, y];
-        }
-        const a = new Array(n);
-        for (let i = 0; i < n; i++) a[i] = read();
-        return a;
-      }
-      case T.object: {
-        const n = varint();
-        const o: Record<string, unknown> = {};
-        for (let i = 0; i < n; i++) {
-          const k = keyStr();
-          o[k] = read();
-        }
-        return o;
-      }
-      case T.typed: {
-        const kind = bytes[pos++]!;
-        const n = varint();
-        const Ctor = CTOR_BY_KIND[kind]!;
-        const byteLen = n * SIZE_BY_KIND[kind]!;
-        // Fresh aligned buffer via native Uint8Array.prototype.slice (safe even when `bytes` is a Node Buffer).
-        const copy: Uint8Array = u8Slice.call(bytes, pos, pos + byteLen);
-        pos += byteLen;
-        return new Ctor(copy.buffer as ArrayBuffer);
-      }
-      case T.map: {
-        const n = varint();
-        const m = new Map();
-        for (let i = 0; i < n; i++) {
-          const k = read();
-          m.set(k, read());
-        }
-        return m;
-      }
-      case T.set: {
-        const n = varint();
-        const s = new Set();
-        for (let i = 0; i < n; i++) s.add(read());
-        return s;
-      }
+        return this.str();
+      case T.array:
+        return this.readArray();
+      case T.object:
+        return this.readObject();
+      case T.typed:
+        return this.readTypedArray();
+      case T.map:
+        return this.readMap();
+      case T.set:
+        return this.readSet();
       default:
-        throw new Error(`decodeJsb: bad tag ${t} at ${pos - 1}`);
+        throw new Error(`decodeJsb: bad tag ${t} at ${this.pos - 1}`);
     }
-  };
-  const v = read();
-  if (pos !== bytes.length) throw new Error(`decodeJsb: trailing bytes at ${pos}`);
+  }
+}
+
+/** Decodes a JSB file into fresh JS values (plain objects, arrays, typed arrays, Maps, Sets). */
+export function decodeJsb(bytes: Uint8Array): unknown {
+  for (let i = 0; i < 4; i++) if (bytes[i] !== MAGIC[i]) throw new Error('decodeJsb: not a JSB file');
+  const reader = new JsbReader(bytes);
+  const v = reader.read();
+  if (reader.pos !== bytes.length) throw new Error(`decodeJsb: trailing bytes at ${reader.pos}`);
   return v;
 }

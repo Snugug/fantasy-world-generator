@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/rail-services.ts.
-//!
-//! The train services of a rail network (the modules are in rail/services*.rs).
+//! Rail services for gen.
 
 pub use super::rail::services::derive_rail_services;
 pub use super::rail::services_geometry::leaving_direction;

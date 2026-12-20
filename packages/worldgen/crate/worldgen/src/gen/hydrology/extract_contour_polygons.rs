@@ -1,7 +1,7 @@
-//! Port of packages/generator/src/hydrology/extract-contour-polygons.ts.
+//! Implements `extract_contour_polygons` for hydrology.
 
 use super::fractal_displace_chain::{clamp, fractal_displace_chain, is_on_map_boundary};
-use crate::core::{MeshGraph, WorldCells, WorldMeta, PIN_ELEVATION};
+use crate::core::{MeshGraph, WorldMeta};
 use crate::gen::spline::{sample_centripetal_catmull_rom, Point2D};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -21,62 +21,93 @@ pub fn extract_contour_polygons(
     let inside_flags: Vec<u8> = (0..cell_count).map(|c| u8::from(is_inside(c))).collect();
 
     // Parallel chunked boundary-edge extraction (<=32 chunk Vecs instead of 32k per-cell Vecs).
-    let scan_chunk = |range: std::ops::Range<usize>| -> Vec<(u32, u32)> {
-        let mut out = Vec::new();
-        let mut stack_edges = [0u64; 64];
-        let mut spill: Vec<u64> = Vec::new();
-        for c in range {
-            if inside_flags[c] == 0 {
-                continue;
-            }
-            let v_start = mesh.cell_vertex_offsets[c] as usize;
-            let v_end = mesh.cell_vertex_offsets[c + 1] as usize;
-            let v_count = v_end - v_start;
-            if v_count < 3 {
-                continue;
-            }
-            let mut stack_len = 0usize;
-            spill.clear();
-            let n_start = mesh.cell_neighbor_offsets[c] as usize;
-            let n_end = mesh.cell_neighbor_offsets[c + 1] as usize;
-            for ni in n_start..n_end {
-                let nb = mesh.cell_neighbor_ids[ni] as usize;
-                if inside_flags[nb] == 0 {
-                    continue;
-                }
-                let nv_s = mesh.cell_vertex_offsets[nb] as usize;
-                let nv_e = mesh.cell_vertex_offsets[nb + 1] as usize;
-                let nv_count = nv_e - nv_s;
-                for k in 0..nv_count {
-                    let a = mesh.cell_vertex_ids[nv_s + k] as u64;
-                    let b = mesh.cell_vertex_ids[nv_s + ((k + 1) % nv_count)] as u64;
-                    let key = if a < b { a * v_stride + b } else { b * v_stride + a };
-                    if spill.is_empty() && stack_len < stack_edges.len() {
-                        stack_edges[stack_len] = key;
-                        stack_len += 1;
-                    } else {
-                        if spill.is_empty() {
-                            spill.extend_from_slice(&stack_edges[..stack_len]);
-                        }
-                        spill.push(key);
-                    }
-                }
-            }
-            let nb_edges: &[u64] = if spill.is_empty() { &stack_edges[..stack_len] } else { &spill };
-            for k in 0..v_count {
-                let va = mesh.cell_vertex_ids[v_start + k];
-                let vb = mesh.cell_vertex_ids[v_start + ((k + 1) % v_count)];
-                let (a, b) = (va as u64, vb as u64);
-                let undirected = if a < b { a * v_stride + b } else { b * v_stride + a };
-                if !nb_edges.contains(&undirected) {
-                    out.push((va, vb));
-                }
+    let per_cell_edges: Vec<Vec<(u32, u32)>> = vec![scan_boundary_edges(mesh, &inside_flags, v_stride, 0..cell_count)];
+
+    let raw_rings = chain_boundary_rings(mesh, v_stride, per_cell_edges);
+
+    let smoother = RingSmoother { mesh, min_lon, min_lat, max_lon, max_lat, eps_lon, eps_lat, contour_seed };
+    let rings: Vec<Vec<[f64; 2]>> = raw_rings.into_iter().filter_map(|ids| smoother.smooth_ring(ids)).collect();
+
+    rings
+}
+
+/// The directed edges of the inside cells in `range` that no inside neighbour shares.
+fn scan_boundary_edges(
+    mesh: &MeshGraph,
+    inside_flags: &[u8],
+    v_stride: u64,
+    range: std::ops::Range<usize>,
+) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    let mut stack_edges = [0u64; 64];
+    let mut spill: Vec<u64> = Vec::new();
+    for c in range {
+        if inside_flags[c] == 0 {
+            continue;
+        }
+        let v_start = mesh.cell_vertex_offsets[c] as usize;
+        let v_end = mesh.cell_vertex_offsets[c + 1] as usize;
+        let v_count = v_end - v_start;
+        if v_count < 3 {
+            continue;
+        }
+        let stack_len = gather_inside_neighbor_edges(mesh, inside_flags, v_stride, c, &mut stack_edges, &mut spill);
+        let nb_edges: &[u64] = if spill.is_empty() { &stack_edges[..stack_len] } else { &spill };
+        for k in 0..v_count {
+            let va = mesh.cell_vertex_ids[v_start + k];
+            let vb = mesh.cell_vertex_ids[v_start + ((k + 1) % v_count)];
+            let (a, b) = (va as u64, vb as u64);
+            let undirected = if a < b { a * v_stride + b } else { b * v_stride + a };
+            if !nb_edges.contains(&undirected) {
+                out.push((va, vb));
             }
         }
-        out
-    };
-    let per_cell_edges: Vec<Vec<(u32, u32)>> = vec![scan_chunk(0..cell_count)];
+    }
+    out
+}
 
+/// Gathers the undirected edge keys of every inside neighbour of cell `c` into `stack_edges`
+/// (returning how many), or all of them into `spill` once the stack buffer is full.
+fn gather_inside_neighbor_edges(
+    mesh: &MeshGraph,
+    inside_flags: &[u8],
+    v_stride: u64,
+    c: usize,
+    stack_edges: &mut [u64; 64],
+    spill: &mut Vec<u64>,
+) -> usize {
+    let mut stack_len = 0usize;
+    spill.clear();
+    let n_start = mesh.cell_neighbor_offsets[c] as usize;
+    let n_end = mesh.cell_neighbor_offsets[c + 1] as usize;
+    for ni in n_start..n_end {
+        let nb = mesh.cell_neighbor_ids[ni] as usize;
+        if inside_flags[nb] == 0 {
+            continue;
+        }
+        let nv_s = mesh.cell_vertex_offsets[nb] as usize;
+        let nv_e = mesh.cell_vertex_offsets[nb + 1] as usize;
+        let nv_count = nv_e - nv_s;
+        for k in 0..nv_count {
+            let a = mesh.cell_vertex_ids[nv_s + k] as u64;
+            let b = mesh.cell_vertex_ids[nv_s + ((k + 1) % nv_count)] as u64;
+            let key = if a < b { a * v_stride + b } else { b * v_stride + a };
+            if spill.is_empty() && stack_len < stack_edges.len() {
+                stack_edges[stack_len] = key;
+                stack_len += 1;
+            } else {
+                if spill.is_empty() {
+                    spill.extend_from_slice(&stack_edges[..stack_len]);
+                }
+                spill.push(key);
+            }
+        }
+    }
+    stack_len
+}
+
+/// Chains the boundary edges into closed rings of vertex ids (first vertex not repeated).
+fn chain_boundary_rings(mesh: &MeshGraph, v_stride: u64, per_cell_edges: Vec<Vec<(u32, u32)>>) -> Vec<Vec<u32>> {
     let mut next_vertex: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
     let mut start_edges: Vec<(u32, u32)> = Vec::new();
     for edges in per_cell_edges {
@@ -125,17 +156,34 @@ pub fn extract_contour_polygons(
         ring_ids.pop();
         raw_rings.push(ring_ids);
     }
+    raw_rings
+}
 
-    let smooth_ring = |unique_ids: Vec<u32>| -> Option<Vec<[f64; 2]>> {
+/// Turns a ring of mesh vertex ids into a smooth closed polygon inside the map bounds.
+struct RingSmoother<'a> {
+    mesh: &'a MeshGraph,
+    min_lon: f64,
+    min_lat: f64,
+    max_lon: f64,
+    max_lat: f64,
+    eps_lon: f64,
+    eps_lat: f64,
+    contour_seed: u32,
+}
+
+impl RingSmoother<'_> {
+    /// The smoothed closed polygon for `unique_ids`; stretches along the map edge stay straight.
+    fn smooth_ring(&self, unique_ids: Vec<u32>) -> Option<Vec<[f64; 2]>> {
+        let (min_lon, min_lat, max_lon, max_lat) = (self.min_lon, self.min_lat, self.max_lon, self.max_lat);
         let m = unique_ids.len();
         let mut raw_pts: Vec<Point2D> = Vec::with_capacity(m);
         let mut on_bound: Vec<bool> = Vec::with_capacity(m);
 
         for &vid in &unique_ids {
-            let x = clamp(mesh.vertex_lon[vid as usize] as f64, min_lon, max_lon);
-            let y = clamp(mesh.vertex_lat[vid as usize] as f64, min_lat, max_lat);
+            let x = clamp(self.mesh.vertex_lon[vid as usize] as f64, min_lon, max_lon);
+            let y = clamp(self.mesh.vertex_lat[vid as usize] as f64, min_lat, max_lat);
             raw_pts.push([x, y]);
-            on_bound.push(is_on_map_boundary(x, y, min_lon, min_lat, max_lon, max_lat, eps_lon, eps_lat));
+            on_bound.push(is_on_map_boundary(x, y, min_lon, min_lat, max_lon, max_lat, self.eps_lon, self.eps_lat));
         }
 
         let mut is_bound_edge: Vec<bool> = Vec::with_capacity(m);
@@ -152,18 +200,7 @@ pub fn extract_contour_polygons(
         }
 
         if !has_bound_edge {
-            let displaced = fractal_displace_chain(&raw_pts, true, contour_seed, min_lon, min_lat, max_lon, max_lat);
-            let mut curved = sample_centripetal_catmull_rom(&displaced, 2.0, true);
-            let cl = curved.len();
-            for p in curved.iter_mut().take(cl.saturating_sub(1)) {
-                p[0] = clamp(p[0], min_lon, max_lon);
-                p[1] = clamp(p[1], min_lat, max_lat);
-            }
-            if cl >= 4 {
-                curved[cl - 1] = curved[0];
-                return Some(curved);
-            }
-            return None;
+            return self.smooth_interior_ring(&raw_pts);
         }
 
         if !has_interior_edge {
@@ -172,6 +209,30 @@ pub fn extract_contour_polygons(
             return Some(closed_box);
         }
 
+        self.smooth_interior_runs(&raw_pts, &is_bound_edge)
+    }
+
+    /// Smooths a ring that never runs along the map edge.
+    fn smooth_interior_ring(&self, raw_pts: &[Point2D]) -> Option<Vec<[f64; 2]>> {
+        let (min_lon, min_lat, max_lon, max_lat) = (self.min_lon, self.min_lat, self.max_lon, self.max_lat);
+        let displaced = fractal_displace_chain(raw_pts, true, self.contour_seed, min_lon, min_lat, max_lon, max_lat);
+        let mut curved = sample_centripetal_catmull_rom(&displaced, 2.0, true);
+        let cl = curved.len();
+        for p in curved.iter_mut().take(cl.saturating_sub(1)) {
+            p[0] = clamp(p[0], min_lon, max_lon);
+            p[1] = clamp(p[1], min_lat, max_lat);
+        }
+        if cl >= 4 {
+            curved[cl - 1] = curved[0];
+            return Some(curved);
+        }
+        None
+    }
+
+    /// Smooths the runs of a ring that leave the map edge, keeping its map-edge runs straight.
+    fn smooth_interior_runs(&self, raw_pts: &[Point2D], is_bound_edge: &[bool]) -> Option<Vec<[f64; 2]>> {
+        let (min_lon, min_lat, max_lon, max_lat) = (self.min_lon, self.min_lat, self.max_lon, self.max_lat);
+        let m = raw_pts.len();
         let mut start_idx = 0;
         for i in 0..m {
             let prev_edge = is_bound_edge[(i + m - 1) % m];
@@ -199,7 +260,7 @@ pub fn extract_contour_polygons(
                     out_pts.push(*p);
                 }
             } else {
-                let displaced = fractal_displace_chain(&run_chain, false, contour_seed, min_lon, min_lat, max_lon, max_lat);
+                let displaced = fractal_displace_chain(&run_chain, false, self.contour_seed, min_lon, min_lat, max_lon, max_lat);
                 let curved = sample_centripetal_catmull_rom(&displaced, 2.0, false);
                 for k in 0..curved.len().saturating_sub(1) {
                     if k == 0 {
@@ -216,80 +277,6 @@ pub fn extract_contour_polygons(
             Some(out_pts)
         } else {
             None
-        }
-    };
-
-    let rings: Vec<Vec<[f64; 2]>> = raw_rings.into_iter().filter_map(smooth_ring).collect();
-
-    rings
-}
-
-pub fn flood_fill_ocean(mesh: &MeshGraph, cells: &mut WorldCells) {
-    let n = mesh.cell_count as usize;
-    let mut queue: Vec<usize> = Vec::new();
-
-    for c in 0..n {
-        if mesh.cell_boundary_flags[c] == 1 && (cells.elevation_meters[c] as f64) < 0.0 {
-            cells.waterbody_id[c] = 0;
-            queue.push(c);
-        }
-    }
-
-    if queue.is_empty() {
-        let mut visited = vec![0u8; n];
-        let mut largest_comp: Vec<usize> = Vec::new();
-        for c in 0..n {
-            if (cells.elevation_meters[c] as f64) < 0.0 && visited[c] == 0 {
-                let mut comp: Vec<usize> = Vec::new();
-                let mut bfs = vec![c];
-                visited[c] = 1;
-                let mut head = 0;
-                while head < bfs.len() {
-                    let cur = bfs[head];
-                    head += 1;
-                    comp.push(cur);
-                    let s = mesh.cell_neighbor_offsets[cur] as usize;
-                    let e = mesh.cell_neighbor_offsets[cur + 1] as usize;
-                    for i in s..e {
-                        let nb = mesh.cell_neighbor_ids[i] as usize;
-                        if (cells.elevation_meters[nb] as f64) < 0.0 && visited[nb] == 0 {
-                            visited[nb] = 1;
-                            bfs.push(nb);
-                        }
-                    }
-                }
-                if comp.len() > largest_comp.len() {
-                    largest_comp = comp;
-                }
-            }
-        }
-        for c in largest_comp {
-            cells.waterbody_id[c] = 0;
-            queue.push(c);
-        }
-    } else {
-        let mut head = 0;
-        while head < queue.len() {
-            let cur = queue[head];
-            head += 1;
-            let s = mesh.cell_neighbor_offsets[cur] as usize;
-            let e = mesh.cell_neighbor_offsets[cur + 1] as usize;
-            for i in s..e {
-                let nb = mesh.cell_neighbor_ids[i] as usize;
-                if (cells.elevation_meters[nb] as f64) < 0.0 && cells.waterbody_id[nb] != 0 {
-                    cells.waterbody_id[nb] = 0;
-                    queue.push(nb);
-                }
-            }
-        }
-    }
-
-    for c in 0..n {
-        if (cells.elevation_meters[c] as f64) < 0.0
-            && cells.waterbody_id[c] != 0
-            && (cells.pinned_mask[c] & PIN_ELEVATION) == 0
-        {
-            cells.elevation_meters[c] = f64::max(2.0, 6.0 + cells.elevation_meters[c] as f64 * 0.004) as f32;
         }
     }
 }

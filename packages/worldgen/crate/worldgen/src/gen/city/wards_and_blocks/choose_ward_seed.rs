@@ -1,6 +1,4 @@
-//! Port of packages/generator/src/city/wards-and-blocks/choose-ward-seed.ts.
-//!
-//! INTERFACE SETTLED BY THE CITY LEAD: `WardPartitionResult`.
+//! Ward seed placement, Voronoi half-plane clipping, central plaza geometry, and extramural sprawl rules.
 
 use crate::core::{
     dequantize_city_meters, encode_meter_ring, CityGroundArea, CityWardPolygon, Prng, SettlementScaleBand, WallTopology,
@@ -115,29 +113,37 @@ pub fn choose_ward_seed(
         angle = ctx.land_bearings[idx % ctx.land_bearings.len()] + rng.range(-0.25, 0.25);
     }
 
-    let mut sx = ctx.center[0] + f64::cos(angle) * r;
-    let mut sy = ctx.center[1] + f64::sin(angle) * r;
+    let sx = ctx.center[0] + f64::cos(angle) * r;
+    let sy = ctx.center[1] + f64::sin(angle) * r;
     if ctx.is_in_water(sx, sy, 0.0) {
-        if is_outer_sprawl && is_walled {
-            // Search dry extramural bearings strictly outside the wall radius first.
-            for &da in &[0.35, -0.35, 0.75, -0.75, 1.25, -1.25, 1.85, -1.85, 2.5, -2.5, PI] {
-                let tx = ctx.center[0] + f64::cos(angle + da) * r;
-                let ty = ctx.center[1] + f64::sin(angle + da) * r;
-                if ctx.is_dry(tx, ty, 10.0) && ctx.is_on_allowed_bank(tx, ty) {
-                    sx = tx;
-                    sy = ty;
-                    break;
-                }
+        return seed_out_of_water(ctx, [sx, sy], angle, r, is_outer_sprawl && is_walled);
+    }
+    [sx, sy]
+}
+
+/// Moves a seed that fell in water: an extramural one around the wall at the same radius to dry
+/// ground on the allowed bank, any other toward the center. Stays put when nothing better is found.
+fn seed_out_of_water(ctx: &CitySiteContext, seed: Pt, angle: f64, r: f64, extramural: bool) -> Pt {
+    let [mut sx, mut sy] = seed;
+    if extramural {
+        // Search dry extramural bearings strictly outside the wall radius first.
+        for &da in &[0.35, -0.35, 0.75, -0.75, 1.25, -1.25, 1.85, -1.85, 2.5, -2.5, PI] {
+            let tx = ctx.center[0] + f64::cos(angle + da) * r;
+            let ty = ctx.center[1] + f64::sin(angle + da) * r;
+            if ctx.is_dry(tx, ty, 10.0) && ctx.is_on_allowed_bank(tx, ty) {
+                sx = tx;
+                sy = ty;
+                break;
             }
-        } else {
-            for frac in [0.55, 0.3, 0.1] {
-                let tx = ctx.center[0] + (sx - ctx.center[0]) * frac;
-                let ty = ctx.center[1] + (sy - ctx.center[1]) * frac;
-                if !ctx.is_in_water(tx, ty, 0.0) {
-                    sx = tx;
-                    sy = ty;
-                    break;
-                }
+        }
+    } else {
+        for frac in [0.55, 0.3, 0.1] {
+            let tx = ctx.center[0] + (sx - ctx.center[0]) * frac;
+            let ty = ctx.center[1] + (sy - ctx.center[1]) * frac;
+            if !ctx.is_in_water(tx, ty, 0.0) {
+                sx = tx;
+                sy = ty;
+                break;
             }
         }
     }
@@ -208,7 +214,7 @@ pub fn enforce_outer_sprawl_outside_walls(
     }
 }
 
-/// `buildPlazaRing(...)` result.
+/// Geometry and radius of the central city plaza.
 pub struct PlazaRing {
     pub ring: Vec<Pt>,
     pub radius_m: f64,

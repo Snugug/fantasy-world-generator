@@ -7,16 +7,16 @@
 //
 //   node scripts/check-function-length.mjs [files...]   (default: every tracked .ts/.mts/.svelte file)
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import ts from 'typescript';
 
 const MAX = Number(process.env.FN_MAX ?? 60);
 
 const files = process.argv.length > 2
   ? process.argv.slice(2)
-  : execFileSync('git', ['ls-files', '*.ts', '*.mts', '*.svelte'], { encoding: 'utf8' })
+  : execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '*.ts', '*.mts', '*.svelte'], { encoding: 'utf8' })
       .split('\n')
-      .filter((f) => f && !f.endsWith('.d.ts'));
+      .filter((f) => f && !f.endsWith('.d.ts') && existsSync(f));
 
 /** Script blocks of a file as [source text, line offset] pairs. */
 function scripts(file, text) {

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/polities/resolve-settlement-anchor.ts.
+//! Resolve settlement anchor helpers (`is_coastal_land_cell`, `resolve_settlement_anchor`, `compute_auto_settlement_count`) for polities.
 
 use super::settlement_anchors::{AnchorIndex, SettlementAnchors};
 use super::rendered_dry_land::{bisect_inland_from_shore, near_any_waterfall};

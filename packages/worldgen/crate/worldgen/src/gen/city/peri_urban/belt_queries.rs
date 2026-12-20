@@ -1,7 +1,7 @@
 //! The belt's spatial queries: corridor crossings, rail proximity, abutting parcels and dry ground.
 
-use super::build_peri_urban_belt_args::PeriUrbanBelt;
-use super::populate_orchard_canopies::{nearest_on_seg, RailProximityInfo};
+use super::belt_context::PeriUrbanBelt;
+use super::orchard_canopies::{nearest_on_seg, RailProximityInfo};
 use super::split_poly_across_segments::segs_intersect;
 use crate::gen::city::cadastral_fields::polygon_stats;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
@@ -20,10 +20,9 @@ impl PeriUrbanBelt<'_, '_> {
 
     pub fn rail_proximity_info(&self, cx: f64, cy: f64) -> RailProximityInfo {
         if self.rail_lines.is_empty() {
-            return RailProximityInfo { min_dist: f64::INFINITY, squeezed_between_two_rails: false };
+            return RailProximityInfo { squeezed_between_two_rails: false };
         }
         let mut per_line: Vec<[f64; 3]> = Vec::new();
-        let mut min_dist = f64::INFINITY;
         for segs in &self.rail_lines {
             let mut best_sq = f64::INFINITY;
             let mut bnx = 0.0;
@@ -37,9 +36,6 @@ impl PeriUrbanBelt<'_, '_> {
                 }
             }
             let d = best_sq.sqrt();
-            if d < min_dist {
-                min_dist = d;
-            }
             if d < 340.0 {
                 per_line.push([bnx, bny, d]);
             }
@@ -66,7 +62,7 @@ impl PeriUrbanBelt<'_, '_> {
             }
             i += 1;
         }
-        RailProximityInfo { min_dist, squeezed_between_two_rails: squeezed }
+        RailProximityInfo { squeezed_between_two_rails: squeezed }
     }
 
     #[allow(clippy::too_many_arguments)]

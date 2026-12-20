@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/subdivisions/preserved-municipalities.ts.
-//!
 //! Like the provinces, every `Municipality` lives once in `muni_arena`; the lists hold arena indices.
 
 use super::preserved_provinces::SubdivisionsPreservedProvinces;
@@ -196,8 +194,8 @@ fn partition_municipalities(state: &mut WorldState, pp: &mut SubdivisionsPreserv
     muni_seat_cell_arr
 }
 
-/// Part of `generateSubdivisions`: `isBorderProv`, `provAdjacency`, `usedProvinceNames`,
-/// `preservedMunicipalities`, `preservedMuniSeatIds`, `nextMuniId` and what goes with them.
+/// Finalizes province stray cells, tinting, and naming, then preserves pinned municipalities and
+/// partitions remaining municipality territories within each province.
 pub fn subdivisions_preserved_municipalities(
     state: &mut WorldState,
     pp: &mut SubdivisionsPreservedProvinces,

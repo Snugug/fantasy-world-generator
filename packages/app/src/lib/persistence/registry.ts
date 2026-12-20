@@ -40,6 +40,125 @@ interface SliceInternal {
   flush(): Promise<void>;
 }
 
+interface SliceHost {
+  getGate(): Promise<void> | null;
+  canWrite(): boolean;
+  write(key: string, version: number, value: unknown): Promise<void>;
+}
+
+function decodeStoredRecord<T>(def: SliceDefinition<T>, record: StoredRecord): T | undefined {
+  let next: T | undefined;
+  try {
+    if (record.version === def.version) {
+      next = !def.validate || def.validate(record.value) ? (record.value as T) : undefined;
+    } else {
+      next = def.migrate?.(record.value, record.version);
+      if (next !== undefined && def.validate && !def.validate(next)) next = undefined;
+    }
+  } catch {
+    next = undefined;
+  }
+  if (next === undefined && def.unusableStoredFailsHydrate) {
+    console.error(`[persistence] stored ${def.key} cannot be used`, record);
+    throw new UnusableStoredRecord('part of it is damaged or from a version this app cannot open');
+  }
+  return next;
+}
+
+class ManagedSlice<T> implements SliceInternal {
+  value: T;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private dirty = false;
+  private touched = false;
+  private inflight: Promise<void> | null = null;
+  private listeners = new Set<(v: T) => void>();
+
+  constructor(
+    private def: SliceDefinition<T>,
+    private host: SliceHost,
+  ) {
+    this.value = def.defaults();
+  }
+
+  private notify(): void {
+    for (const fn of [...this.listeners]) fn(this.value);
+  }
+
+  flush = async (): Promise<void> => {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    const gate = this.host.getGate();
+    if (gate) await gate;
+    while (this.inflight) await this.inflight;
+    if (!this.dirty || !this.host.canWrite()) return;
+    this.dirty = false;
+    const p = this.host.write(this.def.key, this.def.version, this.value);
+    this.inflight = p;
+    await p;
+    if (this.inflight === p) this.inflight = null;
+  };
+
+  set = (next: T): void => {
+    this.value = next;
+    this.touched = true;
+    // Schedule the save before notifying, so a throwing subscriber cannot skip it.
+    this.dirty = true;
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.flush(), this.def.debounceMs ?? DEFAULT_DEBOUNCE_MS);
+    this.notify();
+  };
+
+  markDirty(): void {
+    this.dirty = true;
+  }
+
+  apply(record: StoredRecord): void {
+    if (this.touched) return;
+    const next = decodeStoredRecord(this.def, record);
+    if (next === undefined) return;
+    this.value = next;
+    try {
+      this.notify();
+    } catch (err) {
+      console.error('[persistence] subscriber threw during hydrate', err);
+    }
+  }
+
+  toPublic(): PersistedSlice<T> {
+    const managed = this;
+    return {
+      key: this.def.key,
+      get value() {
+        return managed.value;
+      },
+      set: this.set,
+      update: (fn) => {
+        const draft = structuredClone(this.value);
+        fn(draft);
+        this.set(draft);
+      },
+      reset: () => this.set(this.def.defaults()),
+      flush: this.flush,
+      subscribe: (fn) => {
+        this.listeners.add(fn);
+        return () => {
+          this.listeners.delete(fn);
+        };
+      },
+    };
+  }
+}
+
+function createSlicePair<T>(
+  def: SliceDefinition<T>,
+  host: SliceHost,
+): { slice: PersistedSlice<T>; internal: SliceInternal } {
+  const internal = new ManagedSlice(def, host);
+  return { slice: internal.toPublic(), internal };
+}
+
 export class SliceRegistry {
   private slices = new Map<string, SliceInternal>();
   private warned = false;
@@ -59,6 +178,14 @@ export class SliceRegistry {
     console.warn('[persistence] storage unavailable, not saving until a new world is chosen', err);
   }
 
+  private async writeSlice(key: string, version: number, value: unknown): Promise<void> {
+    try {
+      await this.backend.write(key, { version, savedAt: Date.now(), value });
+    } catch (err) {
+      this.warn(err);
+    }
+  }
+
   define<T>(def: SliceDefinition<T>): PersistedSlice<T> {
     if (this.slices.has(def.key)) throw new Error(`Duplicate persisted slice key: ${def.key}`);
     if (this.hydrateStarted && !this.warnedLateDefine) {
@@ -67,102 +194,12 @@ export class SliceRegistry {
         `[persistence] slice "${def.key}" was defined after hydrate and will keep its defaults; import it from slices/index`,
       );
     }
-
-    let value = def.defaults();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let dirty = false;
-    let touched = false;
-    let inflight: Promise<void> | null = null;
-    const listeners = new Set<(v: T) => void>();
-    const notify = () => {
-      for (const fn of [...listeners]) fn(value);
-    };
-
-    const flush = async (): Promise<void> => {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      if (this.gate) await this.gate;
-      while (inflight) await inflight;
-      if (!dirty || !this.canWrite) return;
-      dirty = false;
-      const p = (async () => {
-        try {
-          await this.backend.write(def.key, { version: def.version, savedAt: Date.now(), value });
-        } catch (err) {
-          this.warn(err);
-        }
-      })();
-      inflight = p;
-      await p;
-      if (inflight === p) inflight = null;
-    };
-
-    const set = (next: T): void => {
-      value = next;
-      touched = true;
-      // Schedule the save before notifying, so a throwing subscriber cannot skip it.
-      dirty = true;
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => void flush(), def.debounceMs ?? DEFAULT_DEBOUNCE_MS);
-      notify();
-    };
-
-    const slice: PersistedSlice<T> = {
-      key: def.key,
-      get value() {
-        return value;
-      },
-      set,
-      update(fn) {
-        const draft = structuredClone(value);
-        fn(draft);
-        set(draft);
-      },
-      reset() {
-        set(def.defaults());
-      },
-      flush,
-      subscribe(fn) {
-        listeners.add(fn);
-        return () => {
-          listeners.delete(fn);
-        };
-      },
-    };
-
-    this.slices.set(def.key, {
-      markDirty: () => {
-        dirty = true;
-      },
-      apply: (record) => {
-        if (touched) return;
-        let next: T | undefined;
-        try {
-          if (record.version === def.version) {
-            next = !def.validate || def.validate(record.value) ? (record.value as T) : undefined;
-          } else {
-            next = def.migrate?.(record.value, record.version);
-            if (next !== undefined && def.validate && !def.validate(next)) next = undefined;
-          }
-        } catch {
-          next = undefined;
-        }
-        if (next === undefined && def.unusableStoredFailsHydrate) {
-          console.error(`[persistence] stored ${def.key} cannot be used`, record);
-          throw new UnusableStoredRecord('part of it is damaged or from a version this app cannot open');
-        }
-        if (next === undefined) return;
-        value = next;
-        try {
-          notify();
-        } catch (err) {
-          console.error('[persistence] subscriber threw during hydrate', err);
-        }
-      },
-      flush,
+    const { slice, internal } = createSlicePair(def, {
+      getGate: () => this.gate,
+      canWrite: () => this.canWrite,
+      write: (key, version, value) => this.writeSlice(key, version, value),
     });
+    this.slices.set(def.key, internal);
     return slice;
   }
 

@@ -130,6 +130,77 @@ export function mapViewportViewOnPointerDown(self: MapViewportView, e: PointerEv
   }
 }
 
+type MapRendererLike = NonNullable<ReturnType<MapViewportView['props']['store']['getRenderer']>>;
+
+function updateCursorFromScreen(self: MapViewportView, r: MapRendererLike, sx: number, sy: number): void {
+  const [lon, lat] = r.camera.screenToLonLat(sx, sy);
+  self.props.store.cursorLon = lon;
+  self.props.store.cursorLat = lat;
+  self.props.store.inspectAt(lon, lat);
+}
+
+function handleSinglePointerMove(
+  self: MapViewportView,
+  r: MapRendererLike,
+  e: PointerEvent,
+  prev: ActivePointerEntry,
+  sx: number,
+  sy: number,
+): void {
+  const moveFromDown = Math.hypot(e.clientX - self.downClientX, e.clientY - self.downClientY);
+  if (moveFromDown > self.maxMoveDist) self.maxMoveDist = moveFromDown;
+
+  const panThreshold = e.pointerType === 'mouse' ? MOUSE_PAN_THRESHOLD_PX : TOUCH_PAN_THRESHOLD_PX;
+  if (!self.hasPanned) {
+    if (moveFromDown < panThreshold) return;
+    self.hasPanned = true;
+    if (!self.capturedPointers.has(e.pointerId)) {
+      self.capturedPointers.add(e.pointerId);
+      try {
+        self.canvasEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic events without active pointerId
+      }
+    }
+  }
+
+  const dx = e.clientX - prev.x;
+  const dy = e.clientY - prev.y;
+  if (dx !== 0 || dy !== 0) {
+    self.lastMatchedSelectionKey = '';
+    r.camera.panPixels(dx, dy);
+    self.props.store.onCameraMoved();
+    self.schedulePaint();
+  }
+  updateCursorFromScreen(self, r, sx, sy);
+}
+
+function handleTwoPointerPinch(self: MapViewportView, r: MapRendererLike, rect: DOMRect): void {
+  self.hadMultiTouch = true;
+  self.hasPanned = true;
+  const pts = Array.from(self.activePointers.values());
+  const p1 = pts[0]!;
+  const p2 = pts[1]!;
+  const midX = (p1.x + p2.x) * 0.5;
+  const midY = (p1.y + p2.y) * 0.5;
+  const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+
+  if (self.prevPinchMid !== null && self.prevPinchDist > 4 && dist > 4) {
+    const dx = midX - self.prevPinchMid.x;
+    const dy = midY - self.prevPinchMid.y;
+    if (dx !== 0 || dy !== 0) r.camera.panPixels(dx, dy);
+    const zoomDelta = Math.log2(dist / self.prevPinchDist);
+    if (Math.abs(zoomDelta) > 1e-5) {
+      r.camera.zoomAtScreenPoint(zoomDelta, midX - rect.left, midY - rect.top);
+    }
+    self.props.store.onCameraMoved();
+    self.schedulePaint();
+  }
+
+  self.prevPinchMid = { x: midX, y: midY };
+  self.prevPinchDist = dist;
+}
+
 /** `MapViewportView.onPointerMove`. */
 export function mapViewportViewOnPointerMove(self: MapViewportView, e: PointerEvent): void {
   const r = self.props.store.getRenderer();
@@ -142,10 +213,7 @@ export function mapViewportViewOnPointerMove(self: MapViewportView, e: PointerEv
   if (!self.activePointers.has(e.pointerId)) {
     if (e.pointerType !== 'mouse') return;
     self.applyHoveredSymbol(self.findClickableSymbolAt(sx, sy));
-    const [lon, lat] = r.camera.screenToLonLat(sx, sy);
-    self.props.store.cursorLon = lon;
-    self.props.store.cursorLat = lat;
-    self.props.store.inspectAt(lon, lat);
+    updateCursorFromScreen(self, r, sx, sy);
     return;
   }
 
@@ -157,64 +225,9 @@ export function mapViewportViewOnPointerMove(self: MapViewportView, e: PointerEv
   });
 
   if (self.activePointers.size === 1) {
-    const moveFromDown = Math.hypot(e.clientX - self.downClientX, e.clientY - self.downClientY);
-    if (moveFromDown > self.maxMoveDist) self.maxMoveDist = moveFromDown;
-
-    const panThreshold = e.pointerType === 'mouse' ? MOUSE_PAN_THRESHOLD_PX : TOUCH_PAN_THRESHOLD_PX;
-    if (!self.hasPanned) {
-      if (moveFromDown < panThreshold) return;
-      self.hasPanned = true;
-      if (!self.capturedPointers.has(e.pointerId)) {
-        self.capturedPointers.add(e.pointerId);
-        try {
-          self.canvasEl.setPointerCapture(e.pointerId);
-        } catch {
-          // Ignore synthetic events without active pointerId
-        }
-      }
-    }
-
-    const dx = e.clientX - prev.x;
-    const dy = e.clientY - prev.y;
-    if (dx !== 0 || dy !== 0) {
-      self.lastMatchedSelectionKey = '';
-      r.camera.panPixels(dx, dy);
-      self.props.store.onCameraMoved();
-      self.schedulePaint();
-    }
-    const [lon, lat] = r.camera.screenToLonLat(sx, sy);
-    self.props.store.cursorLon = lon;
-    self.props.store.cursorLat = lat;
-    self.props.store.inspectAt(lon, lat);
-    return;
-  }
-
-  if (self.activePointers.size === 2) {
-    self.hadMultiTouch = true;
-    self.hasPanned = true;
-    const pts = Array.from(self.activePointers.values());
-    const p1 = pts[0]!;
-    const p2 = pts[1]!;
-    const midX = (p1.x + p2.x) * 0.5;
-    const midY = (p1.y + p2.y) * 0.5;
-    const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-
-    if (self.prevPinchMid !== null && self.prevPinchDist > 4 && dist > 4) {
-      const dx = midX - self.prevPinchMid.x;
-      const dy = midY - self.prevPinchMid.y;
-      if (dx !== 0 || dy !== 0) {
-        r.camera.panPixels(dx, dy);
-      }
-      const zoomDelta = Math.log2(dist / self.prevPinchDist);
-      if (Math.abs(zoomDelta) > 1e-5) {
-        r.camera.zoomAtScreenPoint(zoomDelta, midX - rect.left, midY - rect.top);
-      }
-      self.props.store.onCameraMoved();
-      self.schedulePaint();
-    }
-
-    self.prevPinchMid = { x: midX, y: midY };
-    self.prevPinchDist = dist;
+    handleSinglePointerMove(self, r, e, prev, sx, sy);
+  } else if (self.activePointers.size === 2) {
+    handleTwoPointerPinch(self, r, rect);
   }
 }
 

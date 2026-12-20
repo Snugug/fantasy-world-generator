@@ -1,52 +1,63 @@
-//! Port of packages/generator/src/economy-trade/build-demand.ts.
+//! Build demand (`AssignmentResult`, `build_demand`, `assign_traffic`) for economy trade.
 
-use super::GoodTonnes;
 use super::compute_production_and_demand::{
     is_water, reach_cost, state_tier_mult, DemandPair, EconSettlement, TrafficByClass, TrafficClass, TransportGraph,
     BORDER_CAPITAL_TONNES_PER_CAPITA, MARKET_TONNES_PER_CAPITA, MIN_SHIPMENT_TONNES, MODE_CHANGE_THROUGHPUT_WEIGHT,
     NEIGHBOUR_TONNES_PER_CAPITA, PASS_THROUGH_THROUGHPUT_SHARE, STATE_TONNES_PER_CAPITA,
 };
 use super::settlement_cost_matrices::{market_distance_factor, route_for, TransportPaths};
+pub use super::upgrade_decisions::{
+    benefit_of, decide_cart_upgrades, paved_funding_order, total_build_cost, weighted_traffic, UpgradeCandidate,
+    UpgradeDecision, UpgradeReason, UpgradeTier, PAVING_BUDGET_PER_CAPITA, STATE_TRAFFIC_PREMIUM,
+};
+use super::GoodTonnes;
 use crate::core::{AdministrativeTier, TRADE_GOODS, TRADE_GOOD_SPECS};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 
-/// Demand pairs for one pass. `cost` is the goods-class cost; `market_cost` how market-class
-/// traffic travels.
-pub fn build_demand(
-    settlements: &[EconSettlement<'_>],
-    cost: &dyn Fn(u32, u32) -> f64,
-    bordering_capital_pairs: &[[u32; 2]],
-    neighbour_pairs: &[[u32; 2]],
-    market_cost: &dyn Fn(u32, u32) -> f64,
-) -> Vec<DemandPair> {
-    let mut sorted: Vec<&EconSettlement<'_>> = settlements.iter().collect();
-    sorted.sort_by_key(|a| a.id);
-    let mut pairs: Vec<DemandPair> = Vec::new();
-    let unordered_key = |a: u32, b: u32| -> (u32, u32) { if a < b { (a, b) } else { (b, a) } };
+#[inline]
+fn unordered_key(a: u32, b: u32) -> (u32, u32) {
+    if a < b { (a, b) } else { (b, a) }
+}
 
-    let nearest = |from: &EconSettlement<'_>, eligible: &dyn Fn(&EconSettlement<'_>) -> bool| -> Option<usize> {
-        let mut best: Option<usize> = None;
-        let mut best_cost = f64::INFINITY;
-        for (oi, o) in sorted.iter().enumerate() {
-            if o.id == from.id || !eligible(o) {
-                continue;
-            }
-            let c = market_cost(from.id, o.id);
-            if c.is_finite() && c < best_cost {
-                best = Some(oi);
-                best_cost = c;
-            }
+fn nearest_eligible(
+    sorted: &[&EconSettlement<'_>],
+    from: &EconSettlement<'_>,
+    eligible: impl Fn(&EconSettlement<'_>) -> bool,
+    market_cost: impl Fn(u32, u32) -> f64,
+) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    let mut best_cost = f64::INFINITY;
+    for (oi, o) in sorted.iter().enumerate() {
+        if o.id == from.id || !eligible(o) {
+            continue;
         }
-        best
-    };
+        let c = market_cost(from.id, o.id);
+        if c.is_finite() && c < best_cost {
+            best = Some(oi);
+            best_cost = c;
+        }
+    }
+    best
+}
+
+fn append_market_demand(
+    sorted: &[&EconSettlement<'_>],
+    by_settlement_id: &FxHashMap<u32, &EconSettlement<'_>>,
+    neighbour_pairs: &[[u32; 2]],
+    market_cost: impl Fn(u32, u32) -> f64,
+    pairs: &mut Vec<DemandPair>,
+) {
     let mut market_pairs: BTreeMap<(u32, u32), DemandPair> = BTreeMap::new();
-    for s in &sorted {
+    for s in sorted {
         let partner = match s.tier {
-            AdministrativeTier::None => nearest(s, &|o| o.tier != AdministrativeTier::None),
-            AdministrativeTier::Municipal => {
-                nearest(s, &|o| o.tier == AdministrativeTier::Provincial || o.tier == AdministrativeTier::Capital)
-            }
+            AdministrativeTier::None => nearest_eligible(sorted, s, |o| o.tier != AdministrativeTier::None, &market_cost),
+            AdministrativeTier::Municipal => nearest_eligible(
+                sorted,
+                s,
+                |o| o.tier == AdministrativeTier::Provincial || o.tier == AdministrativeTier::Capital,
+                &market_cost,
+            ),
             _ => None,
         };
         let Some(pi) = partner else { continue };
@@ -70,13 +81,11 @@ pub fn build_demand(
         let pair = if a < b { [a, b] } else { [b, a] };
         neighbour_keys.insert(unordered_key(a, b), pair);
     }
-    let by_settlement_id: FxHashMap<u32, &EconSettlement<'_>> = sorted.iter().map(|s| (s.id, *s)).collect();
     let mut neighbour_only: Vec<DemandPair> = Vec::new();
     let mut nkeys: Vec<[u32; 2]> = neighbour_keys.values().copied().collect();
     nkeys.sort_unstable();
     for [a, b] in nkeys {
-        let sa = by_settlement_id.get(&a);
-        let sb = by_settlement_id.get(&b);
+        let (sa, sb) = (by_settlement_id.get(&a), by_settlement_id.get(&b));
         let c = market_cost(a, b);
         let (Some(sa), Some(sb)) = (sa, sb) else { continue };
         if !c.is_finite() {
@@ -91,15 +100,21 @@ pub fn build_demand(
     }
     pairs.extend(market_pairs.into_values());
     pairs.extend(neighbour_only);
+}
 
-    // State.
+fn append_state_demand(
+    sorted: &[&EconSettlement<'_>],
+    by_settlement_id: &FxHashMap<u32, &EconSettlement<'_>>,
+    bordering_capital_pairs: &[[u32; 2]],
+    pairs: &mut Vec<DemandPair>,
+) {
     let mut capital_of_polity: BTreeMap<u32, &EconSettlement<'_>> = BTreeMap::new();
-    for s in &sorted {
+    for s in sorted {
         if s.tier == AdministrativeTier::Capital && !capital_of_polity.contains_key(&s.polity_id) {
             capital_of_polity.insert(s.polity_id, s);
         }
     }
-    for s in &sorted {
+    for s in sorted {
         if s.tier == AdministrativeTier::Capital {
             continue;
         }
@@ -116,9 +131,22 @@ pub fn build_demand(
             pairs.push(DemandPair { from_id: a, to_id: b, tonnes, cls: TrafficClass::State, good: None });
         }
     }
+}
 
+fn append_goods_demand(
+    sorted: &[&EconSettlement<'_>],
+    cost: impl Fn(u32, u32) -> f64,
+    pairs: &mut Vec<DemandPair>,
+) {
     // Goods: cheapest delivered cost first, within the good's reach. `remaining` is a Map keyed by
     // settlement id; only lookups are made, so a dense array by sorted position serves.
+    struct Cand {
+        from: u32,
+        to: u32,
+        fi: usize,
+        ti: usize,
+        cost: f64,
+    }
     let n = sorted.len();
     for &good in TRADE_GOODS {
         let reach = reach_cost(TRADE_GOOD_SPECS[good as usize].value_to_weight);
@@ -128,13 +156,6 @@ pub fn build_demand(
             if v.abs() > MIN_SHIPMENT_TONNES {
                 remaining[i] = Some(v);
             }
-        }
-        struct Cand {
-            from: u32,
-            to: u32,
-            fi: usize,
-            ti: usize,
-            cost: f64,
         }
         let mut candidates: Vec<Cand> = Vec::new();
         for (fi, f) in sorted.iter().enumerate() {
@@ -162,6 +183,24 @@ pub fn build_demand(
             pairs.push(DemandPair { from_id: c.from, to_id: c.to, tonnes, cls: TrafficClass::Goods, good: Some(good) });
         }
     }
+}
+
+/// Demand pairs for one pass. `cost` is the goods-class cost; `market_cost` how market-class
+/// traffic travels.
+pub fn build_demand(
+    settlements: &[EconSettlement<'_>],
+    cost: impl Fn(u32, u32) -> f64,
+    bordering_capital_pairs: &[[u32; 2]],
+    neighbour_pairs: &[[u32; 2]],
+    market_cost: impl Fn(u32, u32) -> f64,
+) -> Vec<DemandPair> {
+    let mut sorted: Vec<&EconSettlement<'_>> = settlements.iter().collect();
+    sorted.sort_by_key(|a| a.id);
+    let by_settlement_id: FxHashMap<u32, &EconSettlement<'_>> = sorted.iter().map(|s| (s.id, *s)).collect();
+    let mut pairs: Vec<DemandPair> = Vec::new();
+    append_market_demand(&sorted, &by_settlement_id, neighbour_pairs, market_cost, &mut pairs);
+    append_state_demand(&sorted, &by_settlement_id, bordering_capital_pairs, &mut pairs);
+    append_goods_demand(&sorted, cost, &mut pairs);
     pairs
 }
 
@@ -236,100 +275,4 @@ pub fn assign_traffic(graph: &TransportGraph, pairs: &[DemandPair], paths: &mut 
         }
     }
     AssignmentResult { edge_traffic, throughput, arrivals }
-}
-
-// ---- Upgrade arithmetic and paving budgets ----
-
-pub const STATE_TRAFFIC_PREMIUM: f64 = 8.0;
-
-pub const PAVING_BUDGET_PER_CAPITA: f64 = 9.3;
-
-/// `UpgradeCandidate['tier']`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UpgradeTier {
-    UnpavedRoad,
-    PavedRoad,
-}
-
-#[derive(Clone, Debug)]
-pub struct UpgradeCandidate {
-    pub link_id: u32,
-    pub tier: UpgradeTier,
-    pub status_quo_cost: f64,
-    pub new_travel_cost: f64,
-    /// JS Map polityId -> cost, insertion-ordered.
-    pub build_cost_by_polity: BTreeMap<u32, f64>,
-    pub built_edges: Option<Vec<[u32; 2]>>,
-    pub end_polity_ids: Option<Vec<u32>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UpgradeReason {
-    Pays,
-    DoesNotPay,
-    NoBudget,
-    UnclaimedLand,
-}
-
-#[derive(Clone, Debug)]
-pub struct UpgradeDecision {
-    pub candidate: UpgradeCandidate,
-    pub built: bool,
-    pub reason: UpgradeReason,
-    pub paid_by_polity: Option<BTreeMap<u32, f64>>,
-}
-
-pub fn weighted_traffic(t: &TrafficByClass, tier: UpgradeTier) -> f64 {
-    t.market + t.goods + t.state * if tier == UpgradeTier::PavedRoad { STATE_TRAFFIC_PREMIUM } else { 1.0 }
-}
-
-pub fn total_build_cost(c: &UpgradeCandidate) -> f64 {
-    let mut sum = 0.0;
-    for v in c.build_cost_by_polity.values() {
-        sum += v;
-    }
-    sum
-}
-
-pub fn benefit_of(c: &UpgradeCandidate) -> f64 {
-    c.status_quo_cost - c.new_travel_cost
-}
-
-/// Cart roads: built iff statusQuoCost - newTravelCost >= total build cost.
-pub fn decide_cart_upgrades(cands: &[UpgradeCandidate]) -> Vec<UpgradeDecision> {
-    cands
-        .iter()
-        .map(|c| {
-            let built = benefit_of(c) >= total_build_cost(c);
-            UpgradeDecision {
-                candidate: c.clone(),
-                built,
-                reason: if built { UpgradeReason::Pays } else { UpgradeReason::DoesNotPay },
-                paid_by_polity: None,
-            }
-        })
-        .collect()
-}
-
-/// Indices of `cands` in the order paving funds them.
-pub fn paved_funding_order(cands: &[UpgradeCandidate]) -> Vec<usize> {
-    let ratio = |c: &UpgradeCandidate| -> f64 {
-        let cost = total_build_cost(c);
-        let benefit = benefit_of(c);
-        if cost > 0.0 {
-            benefit / cost
-        } else if benefit > 0.0 {
-            f64::INFINITY
-        } else {
-            0.0
-        }
-    };
-    struct E {
-        i: usize,
-        link_id: u32,
-        r: f64,
-    }
-    let mut v: Vec<E> = cands.iter().enumerate().map(|(i, c)| E { i, link_id: c.link_id, r: ratio(c) }).collect();
-    v.sort_by(|a, b| b.r.total_cmp(&a.r).then(a.link_id.cmp(&b.link_id)).then(a.i.cmp(&b.i)));
-    v.into_iter().map(|e| e.i).collect()
 }

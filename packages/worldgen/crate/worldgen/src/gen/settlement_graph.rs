@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/settlement-graph.ts.
+//! Settlement graph (`GraphMedium`, `GraphEdge`, `is_surface_route`, `surface_cost_per_km`) for gen.
 
 use crate::core::geo::haversine_meters;
 use crate::core::{LandRouteSurface, Route, RouteMedium, WorldState};
@@ -119,27 +119,28 @@ fn compute_dry_land_components(state: &WorldState) -> Vec<i32> {
     comp
 }
 
-/// `buildSettlementGraph`: an undirected weighted settlement adjacency graph over either Phase 1
-/// pre-industrial routes (`include_transit = false`) or all active routes.
-pub fn build_settlement_graph(state: &WorldState, include_transit: bool) -> SettlementGraph {
-    let settlements = &state.settlements;
-    let routes = &state.routes;
-    let meta = &state.meta;
-    let count = settlements.len();
-    let mut adj: Vec<Vec<GraphEdge>> = (0..count).map(|_| Vec::new()).collect();
-    let mut idx_by_id: BTreeMap<u32, usize> = BTreeMap::new();
-    for (i, s) in settlements.iter().enumerate() {
-        idx_by_id.insert(s.id, i);
-    }
-    let lookup = |id: i32| -> Option<usize> {
-        if id < 0 {
-            None
-        } else {
-            idx_by_id.get(&(id as u32)).copied()
-        }
-    };
+fn push_undirected_edge(
+    adj: &mut [Vec<GraphEdge>],
+    u: usize,
+    v: usize,
+    route_idx: i32,
+    medium: GraphMedium,
+    length_km: f64,
+    base_cost: f64,
+    trade: f64,
+) {
+    adj[u].push(GraphEdge { to_idx: v, route_idx, medium, length_km, base_cost, trade });
+    adj[v].push(GraphEdge { to_idx: u, route_idx, medium, length_km, base_cost, trade });
+}
 
-    for (ri, r) in routes.iter().enumerate() {
+fn add_route_graph_edges(
+    state: &WorldState,
+    include_transit: bool,
+    idx_by_id: &BTreeMap<u32, usize>,
+    adj: &mut [Vec<GraphEdge>],
+) {
+    let lookup = |id: i32| if id < 0 { None } else { idx_by_id.get(&(id as u32)).copied() };
+    for (ri, r) in state.routes.iter().enumerate() {
         if !include_transit && !is_surface_route(r) {
             continue;
         }
@@ -149,94 +150,76 @@ pub fn build_settlement_graph(state: &WorldState, include_transit: bool) -> Sett
         if u == v {
             continue;
         }
-        let su = &settlements[u];
-        let sv = &settlements[v];
+        let su = &state.settlements[u];
+        let sv = &state.settlements[v];
         let length_km = f64::max(
             1.0,
             r.length_meters
-                .unwrap_or_else(|| haversine_meters(su.lon, su.lat, sv.lon, sv.lat, meta.planet_radius_meters))
+                .unwrap_or_else(|| haversine_meters(su.lon, su.lat, sv.lon, sv.lat, state.meta.planet_radius_meters))
                 / 1000.0,
         );
         let (per_km, fixed) = if include_transit { transit_cost_per_km(r) } else { surface_cost_per_km(r) };
         let t = r.traffic.trade;
-        let trade = f64::max(0.0, f64::min(1.0, if crate::truthy(t) { t } else { 0.0 }));
-        let traffic_discount = 1.0 / (1.0 + 0.85 * trade);
-        let base_cost = (length_km * per_km + fixed) * traffic_discount;
-        let medium = GraphMedium::Route(r.medium);
-        adj[u].push(GraphEdge { to_idx: v, route_idx: ri as i32, medium, length_km, base_cost, trade });
-        adj[v].push(GraphEdge { to_idx: u, route_idx: ri as i32, medium, length_km, base_cost, trade });
+        let trade = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
+        let base_cost = (length_km * per_km + fixed) * (1.0 / (1.0 + 0.85 * trade));
+        push_undirected_edge(adj, u, v, ri as i32, GraphMedium::Route(r.medium), length_km, base_cost, trade);
     }
+}
 
-    let has_isolated = adj.iter().any(|a| a.is_empty());
-    if has_isolated && count > 1 {
-        let comp = compute_dry_land_components(state);
-        for i in 0..count {
-            if !adj[i].is_empty() {
+fn connect_isolated_settlements(state: &WorldState, adj: &mut [Vec<GraphEdge>]) {
+    let settlements = &state.settlements;
+    let count = settlements.len();
+    let comp = compute_dry_land_components(state);
+    for i in 0..count {
+        if !adj[i].is_empty() {
+            continue;
+        }
+        let si = &settlements[i];
+        let ci = comp.get(si.cell_id as usize).copied().unwrap_or(-1);
+        let mut same_land: Vec<(usize, f64)> = Vec::new();
+        let mut best_cross_idx: i64 = -1;
+        let mut best_cross_km = f64::INFINITY;
+        for j in 0..count {
+            if i == j {
                 continue;
             }
-            let si = &settlements[i];
-            let ci = comp.get(si.cell_id as usize).copied().unwrap_or(-1);
-            let mut same_land: Vec<(usize, f64)> = Vec::new();
-            let mut best_cross_idx: i64 = -1;
-            let mut best_cross_km = f64::INFINITY;
-            for j in 0..count {
-                if i == j {
-                    continue;
-                }
-                let sj = &settlements[j];
-                let km = f64::max(
-                    1.0,
-                    haversine_meters(si.lon, si.lat, sj.lon, sj.lat, meta.planet_radius_meters) / 1000.0,
-                );
-                if ci >= 0 && comp.get(sj.cell_id as usize).copied() == Some(ci) {
-                    same_land.push((j, km));
-                } else if km < best_cross_km {
-                    best_cross_km = km;
-                    best_cross_idx = j as i64;
-                }
-            }
-            same_land.sort_by(|a, b| a.1.total_cmp(&b.1));
-            same_land.truncate(2);
-            for &(idx, km) in &same_land {
-                let base_cost = km * 4.5;
-                adj[i].push(GraphEdge {
-                    to_idx: idx,
-                    route_idx: -1,
-                    medium: GraphMedium::Overland,
-                    length_km: km,
-                    base_cost,
-                    trade: 0.0,
-                });
-                adj[idx].push(GraphEdge {
-                    to_idx: i,
-                    route_idx: -1,
-                    medium: GraphMedium::Overland,
-                    length_km: km,
-                    base_cost,
-                    trade: 0.0,
-                });
-            }
-            if same_land.is_empty() && best_cross_idx >= 0 {
-                let b = best_cross_idx as usize;
-                let base_cost = best_cross_km * 18.0 + 300.0;
-                adj[i].push(GraphEdge {
-                    to_idx: b,
-                    route_idx: -1,
-                    medium: GraphMedium::OpenSea,
-                    length_km: best_cross_km,
-                    base_cost,
-                    trade: 0.0,
-                });
-                adj[b].push(GraphEdge {
-                    to_idx: i,
-                    route_idx: -1,
-                    medium: GraphMedium::OpenSea,
-                    length_km: best_cross_km,
-                    base_cost,
-                    trade: 0.0,
-                });
+            let sj = &settlements[j];
+            let km = f64::max(
+                1.0,
+                haversine_meters(si.lon, si.lat, sj.lon, sj.lat, state.meta.planet_radius_meters) / 1000.0,
+            );
+            if ci >= 0 && comp.get(sj.cell_id as usize).copied() == Some(ci) {
+                same_land.push((j, km));
+            } else if km < best_cross_km {
+                best_cross_km = km;
+                best_cross_idx = j as i64;
             }
         }
+        same_land.sort_by(|a, b| a.1.total_cmp(&b.1));
+        same_land.truncate(2);
+        for &(idx, km) in &same_land {
+            push_undirected_edge(adj, i, idx, -1, GraphMedium::Overland, km, km * 4.5, 0.0);
+        }
+        if same_land.is_empty() && best_cross_idx >= 0 {
+            let b = best_cross_idx as usize;
+            push_undirected_edge(adj, i, b, -1, GraphMedium::OpenSea, best_cross_km, best_cross_km * 18.0 + 300.0, 0.0);
+        }
+    }
+}
+
+/// `buildSettlementGraph`: an undirected weighted settlement adjacency graph over either Phase 1
+/// pre-industrial routes (`include_transit = false`) or all active routes.
+pub fn build_settlement_graph(state: &WorldState, include_transit: bool) -> SettlementGraph {
+    let count = state.settlements.len();
+    let mut adj: Vec<Vec<GraphEdge>> = (0..count).map(|_| Vec::new()).collect();
+    let mut idx_by_id: BTreeMap<u32, usize> = BTreeMap::new();
+    for (i, s) in state.settlements.iter().enumerate() {
+        idx_by_id.insert(s.id, i);
+    }
+
+    add_route_graph_edges(state, include_transit, &idx_by_id, &mut adj);
+    if count > 1 && adj.iter().any(|a| a.is_empty()) {
+        connect_isolated_settlements(state, &mut adj);
     }
 
     SettlementGraph { adj, idx_by_id }

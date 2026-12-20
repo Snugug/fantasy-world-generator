@@ -96,6 +96,91 @@ function findNearestCell(state: WorldState, lon: number, lat: number, seedCell: 
   return best;
 }
 
+function sampleEscarpmentBaseProfile(
+  state: WorldState,
+  wf: Waterfall,
+  fx: number,
+  fy: number,
+  mPerDegLon: number,
+  mPerDegLat: number,
+  cliffHalfLenM: number,
+  longEnvM: number,
+  spanM: number,
+  dropMeters: number,
+  field: GroundField | null,
+  candTable: Array<GroundCandidates | undefined> | null,
+): Float32Array {
+  const baseProfile = new Float32Array(ESCARPMENT_PROFILE_INTERVALS + 1);
+  if (field && candTable && state.mesh && state.mesh.cellCount > 0) {
+    const { mesh, cells } = state;
+    let near = findNearestCell(state, wf.lon, wf.lat, -1);
+    for (let k = 0; k <= ESCARPMENT_PROFILE_INTERVALS; k++) {
+      const s = -cliffHalfLenM + (spanM * k) / ESCARPMENT_PROFILE_INTERVALS;
+      const sLon = wf.lon + (s * fx) / mPerDegLon;
+      const sLat = wf.lat + (s * fy) / mPerDegLat;
+      near = findNearestCell(state, sLon, sLat, near);
+      const cands = groundCandidatesOf(state, field, near, candTable);
+      baseProfile[k] = smoothGroundElevationWithCandidates(
+        cands,
+        mesh.cellLon[near]!,
+        mesh.cellLat[near]!,
+        cells.elevationMeters[near]!,
+        sLon,
+        sLat,
+      );
+    }
+    return baseProfile;
+  }
+  // Synthetic linear fallback for unit fixtures without a cell mesh.
+  for (let k = 0; k <= ESCARPMENT_PROFILE_INTERVALS; k++) {
+    const s = -cliffHalfLenM + (spanM * k) / ESCARPMENT_PROFILE_INTERVALS;
+    baseProfile[k] = (-dropMeters * s) / (2 * longEnvM);
+  }
+  return baseProfile;
+}
+
+interface EscarpmentBasisWeights {
+  active: boolean;
+  hLip: number;
+  hFoot: number;
+  aTail: number;
+  aUp: number;
+  aDown: number;
+  aMid: number;
+  aCliff: number;
+}
+
+function solveEscarpmentBasisWeights(
+  baseProfile: Float32Array,
+  dropMeters: number,
+): EscarpmentBasisWeights {
+  const hLip = baseProfile[0]!;
+  const hFoot = baseProfile[ESCARPMENT_PROFILE_INTERVALS]!;
+  const reachDrop = hLip - hFoot;
+  if (reachDrop <= 0.25) {
+    return { active: false, hLip, hFoot, aTail: 0, aUp: 0, aDown: 0, aMid: 0, aCliff: 0 };
+  }
+  const du = 1 / ESCARPMENT_PROFILE_INTERVALS;
+  const gUp = Math.max(0, (baseProfile[0]! - baseProfile[1]!) / du);
+  const gDown = Math.max(
+    0,
+    (baseProfile[ESCARPMENT_PROFILE_INTERVALS - 1]! - baseProfile[ESCARPMENT_PROFILE_INTERVALS]!) / du,
+  );
+  const gUpCapped = Math.min(gUp, 1.44 * reachDrop);
+  const gDownCapped = Math.min(gDown, 1.44 * reachDrop);
+  const aUpMax = gUpCapped / END_SLOPE_POWER;
+  const aDownMax = gDownCapped / END_SLOPE_POWER;
+  const maxCliff = Math.max(0, reachDrop - aUpMax - aDownMax);
+  const aCliff = Math.min(dropMeters, maxCliff);
+  const rem = reachDrop - aCliff;
+  const aTailIdeal = (END_SLOPE_POWER * rem - gUpCapped - gDownCapped) / (END_SLOPE_POWER - 2);
+  const aTail = Math.max(0, Math.min(rem, gUpCapped, gDownCapped, aTailIdeal));
+  const aUp = Math.max(0, (gUpCapped - aTail) / END_SLOPE_POWER);
+  const aDown = Math.max(0, (gDownCapped - aTail) / END_SLOPE_POWER);
+  const aMid = Math.max(0, rem - aTail - aUp - aDown);
+  return { active: true, hLip, hFoot, aTail, aUp, aDown, aMid, aCliff };
+}
+
 function buildEscarpmentRecord(
   state: WorldState,
   wf: Waterfall,
@@ -121,64 +206,10 @@ function buildEscarpmentRecord(
   const padLat = padM / mPerDegLat;
   const padLon = padM / mPerDegLon;
 
-  const baseProfile = new Float32Array(ESCARPMENT_PROFILE_INTERVALS + 1);
-  if (field && candTable && state.mesh && state.mesh.cellCount > 0) {
-    const { mesh, cells } = state;
-    let near = findNearestCell(state, wf.lon, wf.lat, -1);
-    for (let k = 0; k <= ESCARPMENT_PROFILE_INTERVALS; k++) {
-      const s = -cliffHalfLenM + (spanM * k) / ESCARPMENT_PROFILE_INTERVALS;
-      const sLon = wf.lon + (s * fx) / mPerDegLon;
-      const sLat = wf.lat + (s * fy) / mPerDegLat;
-      near = findNearestCell(state, sLon, sLat, near);
-      const cands = groundCandidatesOf(state, field, near, candTable);
-      baseProfile[k] = smoothGroundElevationWithCandidates(
-        cands,
-        mesh.cellLon[near]!,
-        mesh.cellLat[near]!,
-        cells.elevationMeters[near]!,
-        sLon,
-        sLat,
-      );
-    }
-  } else {
-    // Synthetic linear fallback for unit fixtures without a cell mesh.
-    for (let k = 0; k <= ESCARPMENT_PROFILE_INTERVALS; k++) {
-      const s = -cliffHalfLenM + (spanM * k) / ESCARPMENT_PROFILE_INTERVALS;
-      baseProfile[k] = (-dropMeters * s) / (2 * longEnvM);
-    }
-  }
-
-  const hLip = baseProfile[0]!;
-  const hFoot = baseProfile[ESCARPMENT_PROFILE_INTERVALS]!;
-  const reachDrop = hLip - hFoot;
-  let active = false;
-  let aTail = 0;
-  let aUp = 0;
-  let aDown = 0;
-  let aMid = 0;
-  let aCliff = 0;
-
-  if (reachDrop > 0.25) {
-    active = true;
-    const du = 1 / ESCARPMENT_PROFILE_INTERVALS;
-    const gUp = Math.max(0, (baseProfile[0]! - baseProfile[1]!) / du);
-    const gDown = Math.max(
-      0,
-      (baseProfile[ESCARPMENT_PROFILE_INTERVALS - 1]! - baseProfile[ESCARPMENT_PROFILE_INTERVALS]!) / du,
-    );
-    const gUpCapped = Math.min(gUp, 1.44 * reachDrop);
-    const gDownCapped = Math.min(gDown, 1.44 * reachDrop);
-    const aUpMax = gUpCapped / END_SLOPE_POWER;
-    const aDownMax = gDownCapped / END_SLOPE_POWER;
-    const maxCliff = Math.max(0, reachDrop - aUpMax - aDownMax);
-    aCliff = Math.min(dropMeters, maxCliff);
-    const rem = reachDrop - aCliff;
-    const aTailIdeal = (END_SLOPE_POWER * rem - gUpCapped - gDownCapped) / (END_SLOPE_POWER - 2);
-    aTail = Math.max(0, Math.min(rem, gUpCapped, gDownCapped, aTailIdeal));
-    aUp = Math.max(0, (gUpCapped - aTail) / END_SLOPE_POWER);
-    aDown = Math.max(0, (gDownCapped - aTail) / END_SLOPE_POWER);
-    aMid = Math.max(0, rem - aTail - aUp - aDown);
-  }
+  const baseProfile = sampleEscarpmentBaseProfile(
+    state, wf, fx, fy, mPerDegLon, mPerDegLat, cliffHalfLenM, longEnvM, spanM, dropMeters, field, candTable,
+  );
+  const weights = solveEscarpmentBasisWeights(baseProfile, dropMeters);
 
   return {
     id: wf.id,
@@ -201,14 +232,7 @@ function buildEscarpmentRecord(
     maxLon: wf.lon + padLon,
     minLat: wf.lat - padLat,
     maxLat: wf.lat + padLat,
-    active,
-    hLip,
-    hFoot,
-    aTail,
-    aUp,
-    aDown,
-    aMid,
-    aCliff,
+    ...weights,
     baseProfile,
   };
 }

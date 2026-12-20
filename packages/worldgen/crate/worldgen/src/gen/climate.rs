@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/climate.ts.
+//! Smooth, continuous planetary surface wind vector `(wx, wy)` by latitude.
 
 use super::climate_grid::{grid_precip_mm, GridFrame, GRID_X, GRID_Y};
 use crate::core::{deg_to_rad, MeshGraph, WorldCells, WorldState, PIN_CLIMATE};
@@ -70,7 +70,7 @@ pub fn generate_climate(state: &mut WorldState) {
     let width_km = f64::max(
         300.0,
         match meta.params.map_width_km {
-            Some(w) if crate::truthy(w) => w,
+            Some(w) if w != 0.0 && !w.is_nan() => w,
             _ => 1600.0,
         },
     );

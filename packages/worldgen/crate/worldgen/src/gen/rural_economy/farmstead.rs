@@ -1,6 +1,6 @@
-//! Port of packages/generator/src/rural-economy/farmstead.ts.
+//! Implements `describe_rural_site_farmstead` for rural economy.
 
-use super::describe_rural_site_args::DescribeRuralSiteArgs;
+use super::describe_rural_site::DescribeRuralSiteArgs;
 use super::resolve_mine_deposit::SiteDescriptor;
 use crate::core::{AgrarianRegime, ArchitecturalStyle, TradeGood};
 
@@ -8,7 +8,7 @@ fn grain(specialty: &'static str, technique: &'static str, suffixes: &'static [&
     SiteDescriptor { specialty, technique, goods: vec![TradeGood::Grain], suffixes }
 }
 
-/// Part of `describeRuralSite`: the case farmstead.
+/// Describes a farmstead site based on agrarian regime, climate, and style.
 pub fn describe_rural_site_farmstead(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { regime, roll, style, temp_c, .. } = *args;
     if regime == AgrarianRegime::RicePaddy {
@@ -18,18 +18,7 @@ pub fn describe_rural_site_farmstead(args: &DescribeRuralSiteArgs) -> SiteDescri
         return grain("Maize", "Canal-laced raised chinampa beds", &["Chinampas", "Causeway", "Beds"]);
     }
     if regime == AgrarianRegime::HillsideTerrace {
-        let andean = style == ArchitecturalStyle::Andean;
-        return grain(
-            if andean {
-                if roll < 0.55 { "Potatoes" } else { "Quinoa" }
-            } else if roll < 0.55 {
-                "Barley"
-            } else {
-                "Rye"
-            },
-            if andean { "Stone-revetted highland andenes" } else { "Contour hillside stone terraces" },
-            &["Terraces", "Hill Farm"],
-        );
+        return terrace_farmstead(style, roll);
     }
     if regime == AgrarianRegime::IrrigatedBasin {
         return grain(
@@ -63,6 +52,27 @@ pub fn describe_rural_site_farmstead(args: &DescribeRuralSiteArgs) -> SiteDescri
     if regime == AgrarianRegime::BocagePaddocks {
         return grain(if roll < 0.5 { "Oats" } else { "Rye" }, "Hedged bocage enclosures", &["Farm", "Farmstead"]);
     }
+    open_field_farmstead(temp_c, roll)
+}
+
+/// Hillside terraces: Andean andenes grow potatoes or quinoa, others barley or rye.
+fn terrace_farmstead(style: ArchitecturalStyle, roll: f64) -> SiteDescriptor {
+    let andean = style == ArchitecturalStyle::Andean;
+    grain(
+        if andean {
+            if roll < 0.55 { "Potatoes" } else { "Quinoa" }
+        } else if roll < 0.55 {
+            "Barley"
+        } else {
+            "Rye"
+        },
+        if andean { "Stone-revetted highland andenes" } else { "Contour hillside stone terraces" },
+        &["Terraces", "Hill Farm"],
+    )
+}
+
+/// Open-field strips: rye or barley where it is cold, wheat or barley elsewhere.
+fn open_field_farmstead(temp_c: f64, roll: f64) -> SiteDescriptor {
     grain(
         if temp_c < 10.0 {
             if roll < 0.55 { "Rye" } else { "Barley" }

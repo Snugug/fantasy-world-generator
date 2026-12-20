@@ -4,7 +4,7 @@
 use std::f64::consts::PI;
 
 use crate::core::{Route, RouteMedium, RouteTraffic, Settlement};
-use fmg_js::jsb::{Float32Array, Uint32Array};
+use crate::jsb::{Float32Array, Uint32Array};
 
 /// A line's leg out of a station: its route's points from the station outward.
 #[derive(Clone, Debug)]
@@ -97,7 +97,7 @@ pub(super) fn heading(leg: &Leg, d: f64) -> f64 {
 /// `v` scaled to unit length (left as it is where it has none).
 pub(super) fn unit(v: [f64; 2]) -> [f64; 2] {
     let l = crate::math::len2(v[0], v[1]);
-    let l = if crate::truthy(l) { l } else { 1.0 };
+    let l = if l > 0.0 { l } else { 1.0 };
     [v[0] / l, v[1] / l]
 }
 
@@ -191,6 +191,5 @@ pub(super) fn build_chord_route(rail_routes: &[&Route], station: u32, a: &Leg, b
         pinned: false,
         length_meters: None,
         surface_before_rail: None,
-        key_order: Vec::new(),
     }
 }

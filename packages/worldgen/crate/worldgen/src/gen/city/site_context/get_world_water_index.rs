@@ -1,11 +1,9 @@
-//! Port of packages/generator/src/city/site-context/get-world-water-index.ts.
-//!
 //! INTERFACE SETTLED BY THE CITY LEAD: `CitySiteContext`'s public fields and methods, `CityCaches`
 //! (name, `new`), and the `Local*` / `HarborWaterfront` / `RoadGateEntry` / `RailStationMode` types
 //! are what every other city module codes against. The site-context port may add private fields
 //! (`queries`, the caches' contents) but must not change the public ones.
 
-use super::is_in_river::SiteQueries;
+use super::site_queries::SiteQueries;
 use super::spring_sanctuary::SpringSanctuary;
 use crate::core::{
     ArchitecturalStyle, Biome, CityTransitHubs, LandRouteSurface, Settlement, SettlementScaleBand, WaterbodyKind, WorldState,
@@ -17,7 +15,7 @@ use crate::gen::city::station_layout::StationLayout;
 use crate::gen::terrain_ground::TerrainGround;
 use crate::core::VICTORIAN_RAIL_PARAMS;
 use crate::gen::rail_capacity::{rail_main_line_service_ids, rail_stretch_capacities, RailStretchCapacity};
-use fmg_js::js_string_enum;
+use crate::string_enum;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 
@@ -231,7 +229,7 @@ pub struct RoadGateEntry {
     pub surface: LandRouteSurface,
 }
 
-js_string_enum! {
+string_enum! {
     pub enum RailStationMode {
         None = "none",
         Terminus = "terminus",
@@ -261,11 +259,11 @@ pub struct CitySiteContext<'a> {
     pub incoming_roads: Vec<LocalRoadCorridor>,
     pub road_gate_entries: Vec<RoadGateEntry>,
     pub rail_corridors: Vec<LocalRailCorridor>,
-    /// Deflected rail track centerlines in local city meters matching `city-tile.ts` cosine-bell deflection bit-for-bit.
+    /// Deflected rail track centerlines in local city meters routed onto the sited station hub.
     pub deflected_rail_corridors: Vec<Vec<Pt>>,
     pub rail_station_mode: RailStationMode,
-    pub rail_branch_count: f64,
-    pub rail_service_count: f64,
+    pub rail_branch_count: usize,
+    pub rail_service_count: usize,
     pub rail_hub_angle_rad: f64,
     pub rail_side_normal: Pt,
     /// The station laid out from the trains that use it (station-layout.ts), or null without rail.

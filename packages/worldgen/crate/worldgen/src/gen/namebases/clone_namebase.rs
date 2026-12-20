@@ -1,16 +1,14 @@
-//! Port of packages/generator/src/namebases/clone-namebase.ts.
-//!
 //! The built-in namebase tables are static `NamebaseDef`s (generated from the TS modules by
 //! `scripts/gen-namebase-data.ts`); `DEFAULT_NAMEBASES` materialises them once as `Namebase`s.
 
-use super::default_namebases_1::DEFAULT_NAMEBASES_1;
-use super::default_namebases_2::DEFAULT_NAMEBASES_2;
-use super::default_namebases_3::DEFAULT_NAMEBASES_3;
-use super::default_namebases_4::DEFAULT_NAMEBASES_4;
-use super::default_namebases_5::DEFAULT_NAMEBASES_5;
-use super::default_namebases_6::DEFAULT_NAMEBASES_6;
+use super::near_east_and_sanskrit::NEAR_EAST_AND_SANSKRIT_NAMEBASES;
+use super::european::EUROPEAN_NAMEBASES;
+use super::asian_african_and_woodland::ASIAN_AFRICAN_AND_WOODLAND_NAMEBASES;
+use super::americas_pacific_and_sylvan::AMERICAS_PACIFIC_AND_SYLVAN_NAMEBASES;
+use super::folk_fantasy::FOLK_FANTASY_NAMEBASES;
+use super::planar_and_mythic::PLANAR_AND_MYTHIC_NAMEBASES;
 use crate::core::{ArchitecturalStyle, Namebase, PolityRegime, StateSuffixRule};
-use fmg_js::JsObject;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// A built-in `StateSuffixRule` literal.
@@ -36,9 +34,9 @@ pub struct NamebaseDef {
 
 impl NamebaseDef {
     fn to_namebase(&self) -> Namebase {
-        let mut regime_titles = JsObject::new();
-        for (regime, titles) in self.regime_titles {
-            regime_titles.insert(regime.as_str(), titles.iter().map(|t| t.to_string()).collect());
+        let mut regime_titles = BTreeMap::new();
+        for &(regime, titles) in self.regime_titles {
+            regime_titles.insert(regime, titles.iter().map(|t| t.to_string()).collect());
         }
         Namebase {
             id: self.id.to_string(),
@@ -177,12 +175,12 @@ pub fn default_namebases() -> &'static [Namebase] {
     static CELL: OnceLock<Vec<Namebase>> = OnceLock::new();
     CELL.get_or_init(|| {
         [
-            DEFAULT_NAMEBASES_1,
-            DEFAULT_NAMEBASES_2,
-            DEFAULT_NAMEBASES_3,
-            DEFAULT_NAMEBASES_4,
-            DEFAULT_NAMEBASES_5,
-            DEFAULT_NAMEBASES_6,
+            NEAR_EAST_AND_SANSKRIT_NAMEBASES,
+            EUROPEAN_NAMEBASES,
+            ASIAN_AFRICAN_AND_WOODLAND_NAMEBASES,
+            AMERICAS_PACIFIC_AND_SYLVAN_NAMEBASES,
+            FOLK_FANTASY_NAMEBASES,
+            PLANAR_AND_MYTHIC_NAMEBASES,
             DEFAULT_NAMEBASES_7,
         ]
         .iter()
@@ -191,29 +189,9 @@ pub fn default_namebases() -> &'static [Namebase] {
     })
 }
 
-/// `cloneNamebase`: a deep copy with the clone's key order (`regimeTitles` keeps only truthy
-/// entries; an absent `weight` / `regimes` / `pinned` stays absent).
+/// Deep copy of a `Namebase`.
 pub fn clone_namebase(base: &Namebase) -> Namebase {
-    let mut cloned_titles = JsObject::new();
-    for (regime, titles) in base.regime_titles.iter() {
-        cloned_titles.insert(&regime, titles.clone());
-    }
-    Namebase {
-        id: base.id.clone(),
-        name: base.name.clone(),
-        architectural_style_hint: base.architectural_style_hint,
-        words: base.words.clone(),
-        min_length: base.min_length,
-        max_length: base.max_length,
-        repeatable_letters: base.repeatable_letters.clone(),
-        state_suffix_rules: base
-            .state_suffix_rules
-            .iter()
-            .map(|rule| StateSuffixRule { suffix: rule.suffix.clone(), weight: rule.weight, regimes: rule.regimes.clone() })
-            .collect(),
-        regime_titles: cloned_titles,
-        pinned: base.pinned,
-    }
+    base.clone()
 }
 
 /// `getBuiltInNamebase`: the built-in namebase `id`, falling back to the first entry.

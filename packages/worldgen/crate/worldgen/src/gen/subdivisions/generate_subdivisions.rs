@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/subdivisions/generate-subdivisions.ts.
+//! Implements `generate_subdivisions` for subdivisions.
 
 use super::muni_adjacency::subdivisions_muni_adjacency;
 use super::preserved_municipalities::subdivisions_preserved_municipalities;

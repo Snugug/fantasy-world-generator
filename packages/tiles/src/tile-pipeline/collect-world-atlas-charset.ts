@@ -5,7 +5,7 @@ import { NATURAL_MARKER_CHARS } from '../sdf-atlas.js';
 import type { SymbolGpuBuffers } from '../symbol-buffer.js';
 import type { SubdivisionOverlaySources, WorldGeoJsonCollections } from '../world-geojson.js';
 import { ARCHITECTURAL_LABEL_EXTRA_CHARS, type RuralSiteGeometryResolver, type TileCoord, type WorldState } from '@fantasy-maps/core';
-import type geojsonvt from 'geojson-vt';
+import type { TileFeatureIndex } from './tile-feature-index.js';
 
 export interface TilePipelineInitOptions {
   precomputedSources?: WorldGeoJsonCollections;
@@ -78,9 +78,9 @@ export const MACRO_TRANSIT_SOURCES = new Set<string>([
 ]);
 
 export interface SubdivisionVtBundle {
-  polygons: ReturnType<typeof geojsonvt> | null;
-  borders: ReturnType<typeof geojsonvt> | null;
-  labels: ReturnType<typeof geojsonvt> | null;
+  polygons: TileFeatureIndex | null;
+  borders: TileFeatureIndex | null;
+  labels: TileFeatureIndex | null;
 }
 
 /**

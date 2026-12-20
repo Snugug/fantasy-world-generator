@@ -2,7 +2,7 @@
 import { lonLatToMercatorNormalized } from '@fantasy-maps/core';
 import { settlementZoomScale } from './point-label-placement.js';
 import type { BBoxItem } from './symbol-gpu-buffers.js';
-import RBush from 'rbush';
+import { BoxCollisionIndex } from '../spatial-index/bbox-index.js';
 
 export interface MonotonicPointSourceInput {
   name: string;
@@ -71,23 +71,10 @@ function resolvePointIconMetrics(
   };
 }
 
-/**
- * Computes a globally consistent, strictly zoom-monotonic `appearZoom` (`minZoom`) for every
- * point icon across all point symbol sources (`city-labels`, `volcanoes`, `natural-landmarks`,
- * `mines-quarries`, `rural-sites`).
- *
- * Invariant:
- * - Once an icon becomes visible at zoom `z = appearZoom`, it is NEVER culled at any zoom `z' > z`
- *   (no higher-priority neighbor popping in later, no text label erasing an icon, and no
- *   cross-tile buffer asymmetry).
- * - Because screen distance doubles (`2x`) each zoom while `settlementZoomScale(z)` grows by
- *   at most `1.08x`, any two icons accepted at `<= z` remain strictly collision-free at all `z' >= z`.
- */
-export function applyMonotonicIconZooms(
+function collectMonotonicCandidates(
   sources: ReadonlyArray<MonotonicPointSourceInput>,
-): Map<string, GeoJSON.FeatureCollection> {
+): CandidatePoint[] {
   const candidates: CandidatePoint[] = [];
-
   for (let si = 0; si < sources.length; si++) {
     const features = sources[si]!.collection.features;
     for (let fi = 0; fi < features.length; fi++) {
@@ -115,7 +102,6 @@ export function applyMonotonicIconZooms(
       });
     }
   }
-
   // Tie-break order among candidates eligible at the same zoom `z`:
   // 1. Earlier baseMinZoom first (features waiting from an earlier zoom enter as soon as room opens)
   // 2. Declared layer order (`city-labels` -> `volcanoes` -> `natural-landmarks` -> `mines-quarries` -> `rural-sites`)
@@ -127,14 +113,17 @@ export function applyMonotonicIconZooms(
     if (a.priority !== b.priority) return b.priority - a.priority;
     return a.featureIndex - b.featureIndex;
   });
+  return candidates;
+}
 
+function solveMonotonicAppearZooms(candidates: CandidatePoint[]): void {
   const placed: CandidatePoint[] = [];
   let unplaced: CandidatePoint[] = candidates;
 
   for (let z = 0; z <= MAX_SOLVE_ZOOM && unplaced.length > 0; z++) {
     const worldPx = TILE_CSS_PX * 2 ** z;
     const scale = settlementZoomScale(z);
-    const tree = new RBush<BBoxItem>();
+    const tree = new BoxCollisionIndex();
     if (placed.length > 0) {
       const existingBoxes: BBoxItem[] = new Array(placed.length);
       for (let i = 0; i < placed.length; i++) {
@@ -168,6 +157,25 @@ export function applyMonotonicIconZooms(
     }
     unplaced = stillUnplaced;
   }
+}
+
+/**
+ * Computes a globally consistent, strictly zoom-monotonic `appearZoom` (`minZoom`) for every
+ * point icon across all point symbol sources (`city-labels`, `volcanoes`, `natural-landmarks`,
+ * `mines-quarries`, `rural-sites`).
+ *
+ * Invariant:
+ * - Once an icon becomes visible at zoom `z = appearZoom`, it is NEVER culled at any zoom `z' > z`
+ *   (no higher-priority neighbor popping in later, no text label erasing an icon, and no
+ *   cross-tile buffer asymmetry).
+ * - Because screen distance doubles (`2x`) each zoom while `settlementZoomScale(z)` grows by
+ *   at most `1.08x`, any two icons accepted at `<= z` remain strictly collision-free at all `z' >= z`.
+ */
+export function applyMonotonicIconZooms(
+  sources: ReadonlyArray<MonotonicPointSourceInput>,
+): Map<string, GeoJSON.FeatureCollection> {
+  const candidates = collectMonotonicCandidates(sources);
+  solveMonotonicAppearZooms(candidates);
 
   // Clone each source collection with stamped `minZoom` = monotonic `appearZoom` + `iconMonotonic: 1`
   const appearBySource: Array<Map<number, number>> = sources.map(() => new Map<number, number>());

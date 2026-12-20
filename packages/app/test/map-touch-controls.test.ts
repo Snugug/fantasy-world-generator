@@ -14,42 +14,12 @@ import {
 import type { MapViewportView } from '../src/lib/components/MapViewport.view/map-viewport-view.svelte.js';
 import { computeInspectorAnchor } from '../src/lib/inspector/inspector-anchor.js';
 
-function createHarness() {
-  const panCalls: Array<[number, number]> = [];
-  const zoomCalls: Array<[number, number, number]> = [];
-  const inspectPlaceCalls: Array<[number, number, unknown, unknown]> = [];
-  const inspectAtCalls: Array<[number, number]> = [];
-  const symbolQueries: Array<[number, number, number | undefined]> = [];
-  const hoveredSymbols: unknown[] = [];
-  const capturedIds = new Set<number>();
-
-  const canvasEl = {
-    getBoundingClientRect: () => ({ left: 10, top: 20, width: 390, height: 844 }),
-    contains: (node: unknown) => node === canvasEl,
-    setPointerCapture: vi.fn((id: number) => capturedIds.add(id)),
-    releasePointerCapture: vi.fn((id: number) => capturedIds.delete(id)),
-  } as unknown as HTMLCanvasElement;
-
-  const renderer = {
-    camera: {
-      screenToLonLat: (sx: number, sy: number): [number, number] => [sx * 0.1, sy * 0.1],
-      panPixels: (dx: number, dy: number) => panCalls.push([dx, dy]),
-      zoomAtScreenPoint: (delta: number, sx: number, sy: number) => zoomCalls.push([delta, sx, sy]),
-    },
-  };
-
-  const store = {
-    cursorLon: 0,
-    cursorLat: 0,
-    getRenderer: () => renderer,
-    onCameraMoved: vi.fn(),
-    clearFocusedFeature: vi.fn(),
-    inspectAt: vi.fn((lon: number, lat: number) => inspectAtCalls.push([lon, lat])),
-    inspectPlace: vi.fn((lon: number, lat: number, feature?: unknown, opts?: unknown) =>
-      inspectPlaceCalls.push([lon, lat, feature, opts]),
-    ),
-  };
-
+function createHarnessViewport(
+  store: Record<string, unknown>,
+  canvasEl: HTMLCanvasElement,
+  symbolQueries: Array<[number, number, number | undefined]>,
+  hoveredSymbols: unknown[],
+): MapViewportView {
   const activePointers = new Map<number, { x: number; y: number; pointerType: string }>();
   const self = {
     props: { store },
@@ -90,7 +60,10 @@ function createHarness() {
       }
     },
   } as unknown as MapViewportView;
+  return self;
+}
 
+function makeTouchEventFactory(canvasEl: HTMLCanvasElement) {
   const makePointerEvent = (overrides: Partial<PointerEvent> = {}): PointerEvent =>
     ({
       pointerId: 1,
@@ -112,6 +85,48 @@ function createHarness() {
       target: canvasEl,
       ...overrides,
     }) as MouseEvent;
+
+  return { makePointerEvent, makeClickEvent };
+}
+
+function createHarness() {
+  const panCalls: Array<[number, number]> = [];
+  const zoomCalls: Array<[number, number, number]> = [];
+  const inspectPlaceCalls: Array<[number, number, unknown, unknown]> = [];
+  const inspectAtCalls: Array<[number, number]> = [];
+  const symbolQueries: Array<[number, number, number | undefined]> = [];
+  const hoveredSymbols: unknown[] = [];
+  const capturedIds = new Set<number>();
+
+  const canvasEl = {
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 390, height: 844 }),
+    contains: (node: unknown) => node === canvasEl,
+    setPointerCapture: vi.fn((id: number) => capturedIds.add(id)),
+    releasePointerCapture: vi.fn((id: number) => capturedIds.delete(id)),
+  } as unknown as HTMLCanvasElement;
+
+  const renderer = {
+    camera: {
+      screenToLonLat: (sx: number, sy: number): [number, number] => [sx * 0.1, sy * 0.1],
+      panPixels: (dx: number, dy: number) => panCalls.push([dx, dy]),
+      zoomAtScreenPoint: (delta: number, sx: number, sy: number) => zoomCalls.push([delta, sx, sy]),
+    },
+  };
+
+  const store = {
+    cursorLon: 0,
+    cursorLat: 0,
+    getRenderer: () => renderer,
+    onCameraMoved: vi.fn(),
+    clearFocusedFeature: vi.fn(),
+    inspectAt: vi.fn((lon: number, lat: number) => inspectAtCalls.push([lon, lat])),
+    inspectPlace: vi.fn((lon: number, lat: number, feature?: unknown, opts?: unknown) =>
+      inspectPlaceCalls.push([lon, lat, feature, opts]),
+    ),
+  };
+
+  const self = createHarnessViewport(store, canvasEl, symbolQueries, hoveredSymbols);
+  const { makePointerEvent, makeClickEvent } = makeTouchEventFactory(canvasEl);
 
   return {
     self,

@@ -2,7 +2,7 @@
 //! `LocalRiverRun`) plus road/rail corridor clearance queries for `RuralSiteGeometry`.
 
 use super::fence_material_for_style::to_world;
-use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;
+use super::synthesize_rural_site_geometry::RuralSiteGeometry;
 use crate::core::local_meters_to_lon_lat;
 use crate::gen::city::cadastral_fields::polygon_stats;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};

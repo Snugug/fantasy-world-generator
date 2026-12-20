@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/voronoi-geom.ts.
+//! Voronoi geom (`SharedVoronoiEdge`, `get_shared_voronoi_edge`, `find_nearest_cell`) for gen.
 
 use crate::core::MeshGraph;
 

@@ -1,15 +1,10 @@
 // `PointSymbolWriteTarget`, `ClassifiedPointSymbol`, `settlementZoomScale`, `computeIconBox`, `classifyPointSymbol`, `emitPointMarkerQuad`, `tryPlacePointLabel`.
-import type { VtLikeFeature } from '../polygon-buffer.js';
-import {
-  NATURAL_MARKER_CHARS,
-  RANK_MARKER_CHARS,
-  RURAL_SITE_MARKER_CHARS,
-  type SdfGlyphAtlas,
-  VOLCANO_ACTIVE_CHAR,
-  VOLCANO_DORMANT_CHAR,
-} from '../sdf-atlas.js';
+import type { SdfGlyphAtlas } from '../sdf-atlas.js';
+import { type ClassifiedPointSymbol, classifyPointSymbol } from './classify-point-symbol.js';
 import type { BBoxItem } from './symbol-gpu-buffers.js';
-import type RBush from 'rbush';
+import type { BoxCollisionIndex } from '../spatial-index/bbox-index.js';
+
+export { type ClassifiedPointSymbol, classifyPointSymbol };
 
 export const PX_TO_TILE = 8;
 
@@ -17,28 +12,6 @@ export interface PointSymbolWriteTarget {
   verts: number[];
   indices: number[];
   vBase: number;
-}
-
-export interface ClassifiedPointSymbol {
-  pt: [number, number];
-  inTileBounds: boolean;
-  name: string;
-  kind: 'city' | 'volcano' | 'natural' | 'rural';
-  /** 0 = always-visible primary landmark/capital, 1 = standard settlement, 2 = secondary landmark/rural. */
-  iconTier: 0 | 1 | 2;
-  /** Ordering within `iconTier === 0`: capitals (0) ahead of volcanoes (1). */
-  tierSubOrder: 0 | 1;
-  /** True when `minZoom` was solved globally by `applyMonotonicIconZooms` (never re-culled). */
-  iconMonotonic: boolean;
-  priority: number;
-  iconSize: number;
-  halfIcon: number;
-  haloWidth: number;
-  iconCategory: number;
-  textCategory: number;
-  markerChar: string;
-  fontSize: number;
-  showLabel: boolean;
 }
 
 /** Exact match to `SYMBOL_VERTEX_GLSL`'s `mix(1.0, 1.48, smoothstep(4.0, 12.0, u_zoom))`. */
@@ -59,120 +32,6 @@ export function computeIconBox(pt: [number, number], halfIcon: number, zoomGrow:
     minY: pt[1] - pad,
     maxX: pt[0] + pad,
     maxY: pt[1] + pad,
-  };
-}
-
-/** Classifies a point-with-icon feature (settlement, volcano, natural landmark, or rural site). */
-export function classifyPointSymbol(
-  f: VtLikeFeature,
-  tileZoom: number,
-): ClassifiedPointSymbol | null {
-  if (f.type !== 1) return null;
-  const name = typeof f.tags?.name === 'string' ? f.tags.name : '';
-  if (!name) return null;
-  const pt = f.geometry[0] as [number, number] | undefined;
-  if (!pt) return null;
-
-  const category = Number(f.tags?.category ?? 1);
-  // Realm (5), province (6), municipality (7), and micro labels (20..29) are centered text only.
-  if ((category >= 4.5 && category < 7.5) || (category >= 19.5 && category < 29.5)) {
-    return null;
-  }
-
-  const isVolcano = category >= 29.5 && category < 34.5;
-  const isRuralSite = category >= 39.5 && category < 45.5;
-  const isNaturalFeature = category >= 59.5 && category < 63.5;
-
-  const minZoom =
-    f.tags?.minZoom !== undefined
-      ? Number(f.tags.minZoom)
-      : isRuralSite
-        ? 4
-        : isNaturalFeature
-          ? 3
-          : isVolcano || category >= 4
-            ? 0
-            : 4;
-  if (tileZoom < minZoom) return null;
-  if (f.tags?.maxZoom !== undefined && tileZoom > Number(f.tags.maxZoom)) return null;
-
-  const inTileBounds = pt[0] >= 0 && pt[0] < 4096 && pt[1] >= 0 && pt[1] < 4096;
-  const priority = Number(f.tags?.priority ?? category);
-  const iconMonotonic = Number(f.tags?.iconMonotonic ?? 0) === 1;
-
-  if (isVolcano) {
-    const isActive = category >= 30.5;
-    const iconSize = 12.8;
-    return {
-      pt,
-      inTileBounds,
-      name,
-      kind: 'volcano',
-      iconTier: 0,
-      tierSubOrder: 1,
-      iconMonotonic,
-      priority,
-      iconSize,
-      halfIcon: iconSize * 0.5,
-      haloWidth: 1.85,
-      iconCategory: isActive ? 33 : 32,
-      textCategory: isActive ? 31 : 30,
-      markerChar: isActive ? VOLCANO_ACTIVE_CHAR : VOLCANO_DORMANT_CHAR,
-      fontSize: isActive ? 13.0 : 12.4,
-      showLabel: tileZoom >= 5,
-    };
-  }
-
-  if (isNaturalFeature || isRuralSite) {
-    const iconSize = isNaturalFeature ? 12.8 : 13.0;
-    const markerKey = isNaturalFeature
-      ? (Math.max(60, Math.min(63, Math.round(category))) as 60 | 61 | 62 | 63)
-      : (Math.max(40, Math.min(44, Math.round(category))) as 40 | 41 | 42 | 43 | 44);
-    return {
-      pt,
-      inTileBounds,
-      name,
-      kind: isNaturalFeature ? 'natural' : 'rural',
-      iconTier: 2,
-      tierSubOrder: 0,
-      iconMonotonic,
-      priority,
-      iconSize,
-      halfIcon: iconSize * 0.5,
-      haloWidth: isNaturalFeature ? 1.9 : 1.85,
-      iconCategory: markerKey + 10,
-      textCategory: markerKey,
-      markerChar: isNaturalFeature
-        ? NATURAL_MARKER_CHARS[markerKey as 60 | 61 | 62 | 63]
-        : RURAL_SITE_MARKER_CHARS[markerKey as 40 | 41 | 42 | 43 | 44],
-      fontSize: isNaturalFeature ? 12.5 : 12.2,
-      showLabel: isNaturalFeature ? tileZoom >= Math.max(4, minZoom) : tileZoom >= 6,
-    };
-  }
-
-  const iconSize = category >= 4 ? 14.0 : category === 3 ? 13.2 : category === 2 ? 12.5 : 12.0;
-  const rankKey = (Number.isFinite(category) ? Math.max(1, Math.min(4, Math.round(category))) : 1) as
-    | 1
-    | 2
-    | 3
-    | 4;
-  return {
-    pt,
-    inTileBounds,
-    name,
-    kind: 'city',
-    iconTier: category >= 4 ? 0 : 1,
-    tierSubOrder: 0,
-    iconMonotonic,
-    priority,
-    iconSize,
-    halfIcon: iconSize * 0.5,
-    haloWidth: category >= 4 ? 3.2 : category === 3 ? 3.0 : category === 2 ? 2.7 : 2.6,
-    iconCategory: 10 + category,
-    textCategory: category,
-    markerChar: RANK_MARKER_CHARS[rankKey],
-    fontSize: category >= 4 ? 19.0 : category === 3 ? 16.8 : category === 2 ? 15.2 : 14.0,
-    showLabel: true,
   };
 }
 
@@ -203,30 +62,13 @@ interface LabelPlacementCandidate {
   box: BBoxItem;
 }
 
-/**
- * Tries 4 cartographic anchor positions around a point marker (above, below, right, left) and
- * emits the first non-colliding placement. Reserves the box even for buffered out-of-tile
- * features so neighboring tiles agree deterministically across tile seams.
- */
-export function tryPlacePointLabel(
-  target: PointSymbolWriteTarget,
-  atlas: SdfGlyphAtlas,
-  atlasBase: number,
-  atlasPad: number,
-  spec: ClassifiedPointSymbol,
+function buildLabelPlacementCandidates(
+  pt: [number, number],
+  halfIcon: number,
+  fontSize: number,
+  totalAdvance: number,
   zoomGrow: number,
-  collisionTree: RBush<BBoxItem>,
-  fallbackCollisionTree?: RBush<BBoxItem>,
-): boolean {
-  const { pt, inTileBounds, name, halfIcon, fontSize, haloWidth, priority, textCategory } = spec;
-  const scale = fontSize / atlasBase;
-  const fallbackAdvance = atlasBase * 0.5;
-  const chars = Array.from(name);
-  let totalAdvance = 0;
-  for (const ch of chars) {
-    totalAdvance += (atlas.glyphs[ch]?.glyphAdvance ?? fallbackAdvance) * scale;
-  }
-
+): LabelPlacementCandidate[] {
   const unit = zoomGrow * PX_TO_TILE;
   const halfW = (totalAdvance * 0.5 + 3.5) * unit;
   const sideGap = halfIcon + 4.2;
@@ -235,7 +77,7 @@ export function tryPlacePointLabel(
   const sideTop = (fontSize * 0.48 + 2.0) * unit;
   const sideBot = (fontSize * 0.58 + 2.0) * unit;
 
-  const candidates: LabelPlacementCandidate[] = [
+  return [
     // 1. Centered above icon (cartographic default)
     {
       cursorStartX: -totalAdvance * 0.5,
@@ -281,30 +123,37 @@ export function tryPlacePointLabel(
       },
     },
   ];
+}
 
-  let chosen: LabelPlacementCandidate | null = null;
+function chooseLabelCandidate(
+  candidates: ReadonlyArray<LabelPlacementCandidate>,
+  collisionTree: BoxCollisionIndex,
+  fallbackCollisionTree?: BoxCollisionIndex,
+): LabelPlacementCandidate | null {
   for (let i = 0; i < candidates.length; i++) {
     const c = candidates[i]!;
-    if (!collisionTree.collides(c.box)) {
-      chosen = c;
-      break;
-    }
+    if (!collisionTree.collides(c.box)) return c;
   }
-  if (!chosen && fallbackCollisionTree) {
+  if (fallbackCollisionTree) {
     for (let i = 0; i < candidates.length; i++) {
       const c = candidates[i]!;
-      if (!fallbackCollisionTree.collides(c.box)) {
-        chosen = c;
-        break;
-      }
+      if (!fallbackCollisionTree.collides(c.box)) return c;
     }
   }
-  if (!chosen) return false;
+  return null;
+}
 
-  collisionTree.insert(chosen.box);
-  if (fallbackCollisionTree) fallbackCollisionTree.insert(chosen.box);
-  if (!inTileBounds) return true;
-
+function emitLabelGlyphQuads(
+  target: PointSymbolWriteTarget,
+  atlas: SdfGlyphAtlas,
+  atlasBase: number,
+  atlasPad: number,
+  spec: ClassifiedPointSymbol,
+  chars: ReadonlyArray<string>,
+  scale: number,
+  chosen: LabelPlacementCandidate,
+): void {
+  const { pt, fontSize, haloWidth, priority, textCategory } = spec;
   let cursorX = chosen.cursorStartX;
   const baselineY = chosen.baselineY;
   for (const ch of chars) {
@@ -328,5 +177,39 @@ export function tryPlacePointLabel(
     target.vBase += 4;
     cursorX += g.glyphAdvance * scale;
   }
+}
+
+/**
+ * Tries 4 cartographic anchor positions around a point marker (above, below, right, left) and
+ * emits the first non-colliding placement. Reserves the box even for buffered out-of-tile
+ * features so neighboring tiles agree deterministically across tile seams.
+ */
+export function tryPlacePointLabel(
+  target: PointSymbolWriteTarget,
+  atlas: SdfGlyphAtlas,
+  atlasBase: number,
+  atlasPad: number,
+  spec: ClassifiedPointSymbol,
+  zoomGrow: number,
+  collisionTree: BoxCollisionIndex,
+  fallbackCollisionTree?: BoxCollisionIndex,
+): boolean {
+  const scale = spec.fontSize / atlasBase;
+  const fallbackAdvance = atlasBase * 0.5;
+  const chars = Array.from(spec.name);
+  let totalAdvance = 0;
+  for (const ch of chars) {
+    totalAdvance += (atlas.glyphs[ch]?.glyphAdvance ?? fallbackAdvance) * scale;
+  }
+
+  const candidates = buildLabelPlacementCandidates(spec.pt, spec.halfIcon, spec.fontSize, totalAdvance, zoomGrow);
+  const chosen = chooseLabelCandidate(candidates, collisionTree, fallbackCollisionTree);
+  if (!chosen) return false;
+
+  collisionTree.insert(chosen.box);
+  if (fallbackCollisionTree) fallbackCollisionTree.insert(chosen.box);
+  if (!spec.inTileBounds) return true;
+
+  emitLabelGlyphQuads(target, atlas, atlasBase, atlasPad, spec, chars, scale, chosen);
   return true;
 }

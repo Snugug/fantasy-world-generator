@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/land-routes.ts (barrel) and the land-routes/ directory.
+//! Land routes module (emit_land_routes, link_pieces, orphan_pieces, road_components).
 
 pub mod emit_land_routes;
 mod link_pieces;

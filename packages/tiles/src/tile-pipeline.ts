@@ -1,4 +1,3 @@
-/// <reference path="./vendor-types.d.ts" />
 export {
   type TilePipelineInitOptions,
   type CompiledTileLayerPatch,
@@ -21,6 +20,12 @@ export {
   tilePipelineCompileLandUseTile,
 } from './tile-pipeline/tile-pipeline-build-subdivision-vt-bundle.js';
 export { tilePipelineGetTile } from './tile-pipeline/tile-pipeline-get-tile.js';
+export {
+  createTileFeatureIndex,
+  type SlicedTile,
+  TileFeatureIndex,
+  type TileIndexOptions,
+} from './tile-pipeline/tile-feature-index.js';
 export {
   setTileBundleAccelerator,
   type StaticVectorTileBuffers,

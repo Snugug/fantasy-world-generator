@@ -1,6 +1,4 @@
-//! Port of packages/core/src/rail-stations/max-goods-sidings.ts.
-//!
-//! See the TS file for the station layout rules (1–14) and their sources.
+//! Max goods sidings (`StationCall`, `StationAlong`, `stations_along_service`) for rail stations.
 
 use super::rail_era_params::RailServiceKind;
 use crate::core::RailServicePattern;
@@ -35,7 +33,7 @@ pub fn stations_along_service(
     station_ids: &[u32],
     route_ids: &[u32],
     pattern: Option<RailServicePattern>,
-    route_ends: &dyn Fn(u32) -> Option<[u32; 2]>,
+    route_ends: impl Fn(u32) -> Option<[u32; 2]>,
 ) -> Vec<StationAlong> {
     let first = match station_ids.first() {
         Some(&f) => f,

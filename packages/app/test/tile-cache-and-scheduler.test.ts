@@ -21,64 +21,124 @@ import {
   TileCacheDb,
 } from '../src/worker/tile-cache-db';
 
-/** Minimal in-memory IDBFactory fake supporting object stores, secondary indexes, and cursors. */
-function createFakeIndexedDB(stats?: { valueCursorCalls: Record<string, number> }): IDBFactory {
-  const databases = new Map<
-    string,
-    Map<string, { entries: Map<string, unknown>; indexes: Map<string, string> }>
-  >();
+type FakeStoreData = { entries: Map<string, unknown>; indexes: Map<string, string> };
+type FakeIdbStats = { valueCursorCalls: Record<string, number> };
 
-  const makeReq = <T>(run: () => T): IDBRequest<T> => {
-    const req: Record<string, unknown> = {
-      result: undefined,
-      error: null,
-      onsuccess: null,
-      onerror: null,
-    };
+function makeFakeIdbReq<T>(run: () => T): IDBRequest<T> {
+  const req: Record<string, unknown> = {
+    result: undefined,
+    error: null,
+    onsuccess: null,
+    onerror: null,
+  };
+  queueMicrotask(() => {
+    try {
+      req.result = run();
+      (req.onsuccess as ((ev: Event) => void) | null)?.({} as Event);
+    } catch (err) {
+      req.error = err;
+      (req.onerror as ((ev: Event) => void) | null)?.({} as Event);
+    }
+  });
+  return req as unknown as IDBRequest<T>;
+}
+
+function makeFakeCursorReq(
+  rows: Array<[string, unknown]>,
+  keysOnly: boolean,
+): IDBRequest<IDBCursorWithValue | IDBCursor | null> {
+  const req: Record<string, unknown> = {
+    result: null,
+    error: null,
+    onsuccess: null,
+    onerror: null,
+  };
+  let idx = 0;
+  const step = () => {
     queueMicrotask(() => {
-      try {
-        req.result = run();
+      if (idx >= rows.length) {
+        req.result = null;
         (req.onsuccess as ((ev: Event) => void) | null)?.({} as Event);
-      } catch (err) {
-        req.error = err;
-        (req.onerror as ((ev: Event) => void) | null)?.({} as Event);
+        return;
       }
+      const [primaryKey, value] = rows[idx++]!;
+      const cursor: Record<string, unknown> = { primaryKey, continue: () => step() };
+      if (!keysOnly) cursor.value = value;
+      req.result = cursor;
+      (req.onsuccess as ((ev: Event) => void) | null)?.({} as Event);
     });
-    return req as unknown as IDBRequest<T>;
   };
+  step();
+  return req as unknown as IDBRequest<IDBCursorWithValue | IDBCursor | null>;
+}
 
-  const makeCursorReq = (
-    rows: Array<[string, unknown]>,
-    keysOnly: boolean,
-  ): IDBRequest<IDBCursorWithValue | IDBCursor | null> => {
-    const req: Record<string, unknown> = {
-      result: null,
-      error: null,
-      onsuccess: null,
-      onerror: null,
-    };
-    let idx = 0;
-    const step = () => {
-      queueMicrotask(() => {
-        if (idx >= rows.length) {
-          req.result = null;
-          (req.onsuccess as ((ev: Event) => void) | null)?.({} as Event);
-          return;
-        }
-        const [primaryKey, value] = rows[idx++]!;
-        const cursor: Record<string, unknown> = {
-          primaryKey,
-          continue: () => step(),
-        };
-        if (!keysOnly) cursor.value = value;
-        req.result = cursor;
-        (req.onsuccess as ((ev: Event) => void) | null)?.({} as Event);
-      });
-    };
-    step();
-    return req as unknown as IDBRequest<IDBCursorWithValue | IDBCursor | null>;
+function makeFakeIndex(
+  storeName: string,
+  storeData: FakeStoreData,
+  idxName: string,
+  stats?: FakeIdbStats,
+) {
+  const keyPath = storeData.indexes.get(idxName)!;
+  const sortRows = (direction?: IDBCursorDirection) => {
+    const rows = [...storeData.entries.entries()];
+    rows.sort(([, a], [, b]) => {
+      const va = (a as Record<string, number | string>)[keyPath]!;
+      const vb = (b as Record<string, number | string>)[keyPath]!;
+      const cmp = va < vb ? -1 : va > vb ? 1 : 0;
+      return direction === 'prev' ? -cmp : cmp;
+    });
+    return rows;
   };
+  return {
+    openCursor: (_range?: IDBKeyRange, direction?: IDBCursorDirection) => {
+      if (stats) stats.valueCursorCalls[storeName] = (stats.valueCursorCalls[storeName] ?? 0) + 1;
+      return makeFakeCursorReq(sortRows(direction), false);
+    },
+    openKeyCursor: (_range?: IDBKeyRange, direction?: IDBCursorDirection) =>
+      makeFakeCursorReq(sortRows(direction), true),
+  };
+}
 
+function makeFakeDatabase(stores: Map<string, FakeStoreData>, stats?: FakeIdbStats) {
+  return {
+    objectStoreNames: { contains: (s: string) => stores.has(s) },
+    createObjectStore: (storeName: string) => {
+      const storeData: FakeStoreData = { entries: new Map(), indexes: new Map() };
+      stores.set(storeName, storeData);
+      return {
+        createIndex: (idxName: string, keyPath: string) => {
+          storeData.indexes.set(idxName, keyPath);
+        },
+      };
+    },
+    transaction: (_names: string | string[], _mode?: IDBTransactionMode) => {
+      const tx: Record<string, unknown> = {
+        oncomplete: null,
+        onerror: null,
+        onabort: null,
+        objectStore: (storeName: string) => {
+          const storeData = stores.get(storeName)!;
+          return {
+            get: (key: string) => makeFakeIdbReq(() => storeData.entries.get(key)),
+            put: (val: unknown, key: string) => storeData.entries.set(key, structuredClone(val)),
+            delete: (key: string) => storeData.entries.delete(key),
+            clear: () => storeData.entries.clear(),
+            index: (idxName: string) => makeFakeIndex(storeName, storeData, idxName, stats),
+          };
+        },
+      };
+      // Fire oncomplete after pending cursor microtasks settle
+      setTimeout(() => {
+        (tx.oncomplete as ((ev: Event) => void) | null)?.({} as Event);
+      }, 5);
+      return tx;
+    },
+  };
+}
+
+/** Minimal in-memory IDBFactory fake supporting object stores, secondary indexes, and cursors. */
+function createFakeIndexedDB(stats?: FakeIdbStats): IDBFactory {
+  const databases = new Map<string, Map<string, FakeStoreData>>();
   return {
     open(name: string) {
       const req: Record<string, unknown> = {
@@ -96,75 +156,8 @@ function createFakeIndexedDB(stats?: { valueCursorCalls: Record<string, number> 
           stores = new Map();
           databases.set(name, stores);
         }
-        const db = {
-          objectStoreNames: {
-            contains: (s: string) => stores!.has(s),
-          },
-          createObjectStore: (storeName: string) => {
-            const storeData = { entries: new Map<string, unknown>(), indexes: new Map<string, string>() };
-            stores!.set(storeName, storeData);
-            return {
-              createIndex: (idxName: string, keyPath: string) => {
-                storeData.indexes.set(idxName, keyPath);
-              },
-            };
-          },
-          transaction: (_names: string | string[], _mode?: IDBTransactionMode) => {
-            const tx: Record<string, unknown> = {
-              oncomplete: null,
-              onerror: null,
-              onabort: null,
-              objectStore: (storeName: string) => {
-                const storeData = stores!.get(storeName)!;
-                const makeIndex = (idxName: string) => {
-                  const keyPath = storeData.indexes.get(idxName)!;
-                  const sortRows = (direction?: IDBCursorDirection) => {
-                    const rows = [...storeData.entries.entries()];
-                    rows.sort(([, a], [, b]) => {
-                      const va = (a as Record<string, number | string>)[keyPath]!;
-                      const vb = (b as Record<string, number | string>)[keyPath]!;
-                      const cmp = va < vb ? -1 : va > vb ? 1 : 0;
-                      return direction === 'prev' ? -cmp : cmp;
-                    });
-                    return rows;
-                  };
-                  return {
-                    openCursor: (_range?: IDBKeyRange, direction?: IDBCursorDirection) => {
-                      if (stats) {
-                        stats.valueCursorCalls[storeName] = (stats.valueCursorCalls[storeName] ?? 0) + 1;
-                      }
-                      return makeCursorReq(sortRows(direction), false);
-                    },
-                    openKeyCursor: (_range?: IDBKeyRange, direction?: IDBCursorDirection) =>
-                      makeCursorReq(sortRows(direction), true),
-                  };
-                };
-                return {
-                  get: (key: string) => makeReq(() => storeData.entries.get(key)),
-                  put: (val: unknown, key: string) => {
-                    storeData.entries.set(key, structuredClone(val));
-                  },
-                  delete: (key: string) => {
-                    storeData.entries.delete(key);
-                  },
-                  clear: () => {
-                    storeData.entries.clear();
-                  },
-                  index: makeIndex,
-                };
-              },
-            };
-            // Fire oncomplete after pending cursor microtasks settle
-            setTimeout(() => {
-              (tx.oncomplete as ((ev: Event) => void) | null)?.({} as Event);
-            }, 5);
-            return tx;
-          },
-        };
-        req.result = db;
-        if (isNew) {
-          (req.onupgradeneeded as ((ev: Event) => void) | null)?.({} as Event);
-        }
+        req.result = makeFakeDatabase(stores, stats);
+        if (isNew) (req.onupgradeneeded as ((ev: Event) => void) | null)?.({} as Event);
         (req.onsuccess as ((ev: Event) => void) | null)?.({} as Event);
       });
       return req as unknown as IDBOpenDBRequest;

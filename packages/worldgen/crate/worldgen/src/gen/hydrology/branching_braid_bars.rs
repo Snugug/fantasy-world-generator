@@ -6,7 +6,7 @@ use super::branching_braid::quintic_bell;
 use super::terrain_surface::HydroSurface;
 use crate::core::{Prng, RiverChannel, RiverChannelKind, RiverIslandKind};
 use crate::gen::spline::Point2D;
-use fmg_js::jsb::Float32Array;
+use crate::jsb::Float32Array;
 
 /// Synthesizes `2..=7` staggered dry gravel & alluvial bar polygon holes strictly inside the
 /// braidplain and strictly clear of the navigable main thalweg `main_off_arr`.
@@ -122,6 +122,12 @@ pub(super) fn pack_braid_channel(pts: &[Point2D], flux: &[f64], widths: &[f64]) 
     }
 }
 
+/// Whether `p`, once quantized to `f32`, lies inside `braid_outer`.
+fn quantized_in_braid(p: Point2D, braid_outer: &[Point2D]) -> bool {
+    let q = [p[0] as f32 as f64, p[1] as f32 as f64];
+    point_in_ring(q, braid_outer)
+}
+
 /// Verifies (and pulls inward toward `orig_spine` if needed) that 100% of `f32`-quantized vertices
 /// AND segment midpoints of `ch_pts` lie strictly inside `braid_outer`. Returns `false` if any point
 /// still cannot be placed strictly inside `braid_outer`.
@@ -132,12 +138,37 @@ pub(super) fn constrain_channel_inside_braid(
     ks: &[usize],
     ch_pts: &mut [Point2D],
 ) -> bool {
-    let q_in = |p: Point2D| -> bool {
-        let q = [p[0] as f32 as f64, p[1] as f32 as f64];
-        point_in_ring(q, braid_outer)
-    };
+    if !pull_vertices_inside_braid(braid_outer, orig_spine, main_woven, ks, ch_pts) {
+        return false;
+    }
+    pull_midpoints_inside_braid(braid_outer, orig_spine, ks, ch_pts);
     let n = ch_pts.len();
     for i in 0..n {
+        if !quantized_in_braid(ch_pts[i], braid_outer) {
+            return false;
+        }
+        if i + 1 < n {
+            let a = [ch_pts[i][0] as f32 as f64, ch_pts[i][1] as f32 as f64];
+            let b = [ch_pts[i + 1][0] as f32 as f64, ch_pts[i + 1][1] as f32 as f64];
+            if !point_in_ring([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5], braid_outer) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Pulls every vertex outside `braid_outer` toward the spine (or the main thalweg where the
+/// spine itself is outside) until it is inside; `false` if one cannot be brought in.
+fn pull_vertices_inside_braid(
+    braid_outer: &[Point2D],
+    orig_spine: &[Point2D],
+    main_woven: &[Point2D],
+    ks: &[usize],
+    ch_pts: &mut [Point2D],
+) -> bool {
+    let q_in = |p: Point2D| -> bool { quantized_in_braid(p, braid_outer) };
+    for i in 0..ch_pts.len() {
         if !q_in(ch_pts[i]) {
             let k = ks[i].min(orig_spine.len() - 1);
             let target = if q_in(orig_spine[k]) { orig_spine[k] } else { main_woven[k] };
@@ -158,6 +189,13 @@ pub(super) fn constrain_channel_inside_braid(
             }
         }
     }
+    true
+}
+
+/// Up to four passes pulling both ends of any segment whose midpoint is outside `braid_outer`
+/// toward the spine.
+fn pull_midpoints_inside_braid(braid_outer: &[Point2D], orig_spine: &[Point2D], ks: &[usize], ch_pts: &mut [Point2D]) {
+    let n = ch_pts.len();
     for _pass in 0..4 {
         let mut all_mids_ok = true;
         for i in 0..n.saturating_sub(1) {
@@ -180,17 +218,4 @@ pub(super) fn constrain_channel_inside_braid(
             break;
         }
     }
-    for i in 0..n {
-        if !q_in(ch_pts[i]) {
-            return false;
-        }
-        if i + 1 < n {
-            let a = [ch_pts[i][0] as f32 as f64, ch_pts[i][1] as f32 as f64];
-            let b = [ch_pts[i + 1][0] as f32 as f64, ch_pts[i + 1][1] as f32 as f64];
-            if !point_in_ring([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5], braid_outer) {
-                return false;
-            }
-        }
-    }
-    true
 }

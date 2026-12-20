@@ -1,10 +1,11 @@
-//! Port of packages/generator/src/city/station-layout/station-layout.ts.
+//! Core data types, enums, and geometric constants describing a laid-out railway station.
 
 use crate::core::{RailEraParams, StationCall, StationPlan};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
-use fmg_js::{js_string_enum, JsObject};
+use crate::string_enum;
+use std::collections::BTreeMap;
 
-js_string_enum! {
+string_enum! {
     pub enum StationTrackRole {
         Running = "running",
         Platform = "platform",
@@ -25,7 +26,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// `'aToB' | 'bToA'`.
     pub enum StationDir {
         AToB = "aToB",
@@ -33,7 +34,7 @@ js_string_enum! {
     }
 }
 
-js_string_enum! {
+string_enum! {
     /// A station end, `'a' | 'b'`.
     pub enum StationEnd {
         A = "a",
@@ -48,7 +49,7 @@ pub struct StationTrack {
     pub pts: Vec<Pt>,
     /// Pieces of the track carried over a river on a bridge (a freight branch's crossing, rule 9d), each a straight [from, to] on `pts`.
     pub bridges: Option<Vec<Vec<Pt>>>,
-    /// The train services assigned to this track (`assignStationServices`).
+    /// The train services assigned to this track (`assign_station_services`).
     pub services: Option<Vec<StationTrackService>>,
 }
 
@@ -59,7 +60,7 @@ pub struct StationTrackService {
     pub dir: StationDir,
 }
 
-js_string_enum! {
+string_enum! {
     /// `StationServicePath.role`.
     pub enum StationServicePathRole {
         Through = "through",
@@ -76,7 +77,7 @@ pub struct StationServicePathEndBands {
     pub to: Option<[f64; 2]>,
 }
 
-/// One service's way through the station on its assigned track, for drawing (`assignStationServices`).
+/// One service's way through the station on its assigned track, for drawing (`assign_station_services`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StationServicePath {
     pub service_id: u32,
@@ -94,7 +95,7 @@ pub struct StationServicePath {
     pub end_bands: StationServicePathEndBands,
 }
 
-js_string_enum! {
+string_enum! {
     pub enum StationPlatformKind {
         Side = "side",
         Island = "island",
@@ -116,7 +117,7 @@ pub struct StationPlatformArea {
 /// A rectangle in station coordinates [s0, s1, y0, y1].
 pub type StationRect = [f64; 4];
 
-/// The station building and its forecourt (rule 12 of core rail-stations.ts), in world metres.
+/// The station building and its forecourt (plan rule 12), in world metres.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StationBuilding {
     pub center: Pt,
@@ -140,7 +141,7 @@ pub struct AB<T> {
     pub b: T,
 }
 
-js_string_enum! {
+string_enum! {
     pub enum StationGoodsLayout {
         None = "none",
         Yard = "yard",
@@ -180,7 +181,7 @@ pub struct StationLayout {
     /// Metres out along the axis from the hub to each throat end (0: no throat at that end).
     pub throat_ends_m: AB<f64>,
     /// The end each stretch of track coming in to the station comes in by, by route id.
-    pub route_ends: JsObject<StationEnd>,
+    pub route_ends: BTreeMap<u32, StationEnd>,
     /// Platform zone end at each end (|s| of the outermost platform end).
     pub platform_ends_m: AB<f64>,
     pub tracks: Vec<StationTrack>,

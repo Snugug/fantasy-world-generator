@@ -17,211 +17,97 @@ import {
   MapRenderer,
   triangulateSimpleRing,
 } from '../src/index.js';
+import {
+  validateMockProgramShaders,
+  validateMockShaderSource,
+  validateWebGL2DrawBuffers,
+  WEBGL2_CONSTANTS,
+  WEBGL2_CORE_NOOPS,
+} from './helpers/mock-webgl2.js';
+
+function createShaderAndUniformSpies() {
+  let linkedPrograms = 0;
+  let activeProgram: unknown = null;
+  let lastProgramSrc = '';
+  const roadPassValues: number[] = [];
+  const uniformWrites: Array<{ prog: unknown; name: string; value: number | number[] }> = [];
+
+  const record = (loc: { name?: string } | null, value: number | number[]) => {
+    if (loc?.name) uniformWrites.push({ prog: activeProgram, name: loc.name, value });
+  };
+
+  return {
+    get linkedPrograms() { return linkedPrograms; },
+    get lastProgramSrc() { return lastProgramSrc; },
+    roadPassValues,
+    uniformWrites,
+    methods: {
+      shaderSource: (s: { src: string }, src: string) => { s.src = src; },
+      getShaderParameter: (s: { src: string }) => validateMockShaderSource(s.src),
+      getShaderInfoLog: () => 'ERROR: 0:9: BAD_GLSL',
+      createProgram: () => ({ shaders: [] as Array<{ src: string }> }),
+      attachShader: (prog: { shaders: Array<{ src: string }> }, sh: { src: string }) => {
+        prog.shaders.push(sh);
+      },
+      linkProgram: () => { linkedPrograms++; },
+      getProgramParameter: (prog: { shaders: Array<{ src: string }> }) =>
+        validateMockProgramShaders(prog.shaders),
+      useProgram: (prog: unknown) => {
+        activeProgram = prog;
+        lastProgramSrc = ((prog as { shaders?: Array<{ src: string }> } | null)?.shaders ?? [])
+          .map((s) => s.src)
+          .join('\n');
+      },
+      uniform1f: (loc: { name?: string } | null, value: number) => {
+        record(loc, value);
+        if (loc?.name === 'u_roadPass') roadPassValues.push(value);
+      },
+      uniform2f: (loc: { name?: string } | null, x: number, y: number) => record(loc, [x, y]),
+      uniform3f: (loc: { name?: string } | null, x: number, y: number, z: number) =>
+        record(loc, [x, y, z]),
+      uniform4f: (loc: { name?: string } | null, x: number, y: number, z: number, w: number) =>
+        record(loc, [x, y, z, w]),
+    },
+  };
+}
 
 function createMockWebGL2() {
   let uploadedBuffers = 0;
   let drawArraysCalls = 0;
-  let linkedPrograms = 0;
-  const roadPassValues: number[] = [];
-  const uniformWrites: Array<{ prog: unknown; name: string; value: number | number[] }> = [];
-  let activeProgram: unknown = null;
-  let lastProgramSrc = '';
   const drawEvents: Array<{ op: 'arrays' | 'elements'; programSrc: string }> = [];
   const listeners = new Map<string, Array<(e: Event) => void>>();
   let boundDrawFbo: unknown = null;
+  const spies = createShaderAndUniformSpies();
 
-  const gl = {
-    VERTEX_SHADER: 0x8b31,
-    FRAGMENT_SHADER: 0x8b30,
-    COMPILE_STATUS: 0x8b81,
-    LINK_STATUS: 0x8b82,
-    ARRAY_BUFFER: 0x8892,
-    ELEMENT_ARRAY_BUFFER: 0x8893,
-    STATIC_DRAW: 0x88e4,
-    FLOAT: 0x1406,
-    UNSIGNED_INT: 0x1405,
-    TRIANGLES: 0x0004,
-    TEXTURE_2D: 0x0de1,
-    TEXTURE0: 0x84c0,
-    TEXTURE1: 0x84c1,
-    NONE: 0x0000,
-    BACK: 0x0405,
-    RGBA32F: 0x8814,
-    RGBA8: 0x8058,
-    RGBA: 0x1908,
-    R8: 0x8229,
-    RED: 0x1903,
-    UNSIGNED_BYTE: 0x1401,
-    NEAREST: 0x2600,
-    LINEAR: 0x2601,
-    CLAMP_TO_EDGE: 0x812f,
-    TEXTURE_MIN_FILTER: 0x2801,
-    TEXTURE_MAG_FILTER: 0x2800,
-    TEXTURE_WRAP_S: 0x2802,
-    TEXTURE_WRAP_T: 0x2803,
-    BLEND: 0x0be2,
-    STENCIL_TEST: 0x0b90,
-    SRC_ALPHA: 0x0302,
-    ONE_MINUS_SRC_ALPHA: 0x0303,
-    COLOR_BUFFER_BIT: 0x4000,
-    STENCIL_BUFFER_BIT: 0x0400,
-    FRAMEBUFFER: 0x8d40,
-    READ_FRAMEBUFFER: 0x8ca8,
-    DRAW_FRAMEBUFFER: 0x8ca9,
-    RENDERBUFFER: 0x8d41,
-    DEPTH24_STENCIL8: 0x88f0,
-    DEPTH_STENCIL_ATTACHMENT: 0x821a,
-    ALWAYS: 0x0207,
-    EQUAL: 0x0202,
-    KEEP: 0x1e00,
-    REPLACE: 0x1e01,
-    COLOR: 0x1800,
-    COLOR_ATTACHMENT0: 0x8ce0,
-    COLOR_ATTACHMENT1: 0x8ce1,
-    UNPACK_ALIGNMENT: 0x0cf5,
-    getExtension: () => ({}),
-    pixelStorei: () => {},
-    createShader: () => ({ src: '' }),
-    shaderSource: (s: { src: string }, src: string) => {
-      s.src = src;
-    },
-    compileShader: () => {},
-    getShaderParameter: (s: { src: string }) => {
-      if (s.src.includes('BAD_GLSL') || !s.src.trimStart().startsWith('#version 300 es')) return false;
-      let braces = 0;
-      let parens = 0;
-      for (const ch of s.src) {
-        if (ch === '{') braces++;
-        else if (ch === '}') braces--;
-        else if (ch === '(') parens++;
-        else if (ch === ')') parens--;
-        if (braces < 0 || parens < 0) return false;
-      }
-      return braces === 0 && parens === 0;
-    },
-    getShaderInfoLog: () => 'ERROR: 0:9: BAD_GLSL',
-    deleteShader: () => {},
-    createProgram: () => ({ shaders: [] as Array<{ src: string }> }),
-    attachShader: (prog: { shaders: Array<{ src: string }> }, sh: { src: string }) => {
-      prog.shaders.push(sh);
-    },
-    linkProgram: () => {
-      linkedPrograms++;
-    },
-    getProgramParameter: (prog: { shaders: Array<{ src: string }> }) => {
-      if (!prog.shaders.every((sh) => gl.getShaderParameter(sh))) return false;
-      if (prog.shaders.length !== 2) return true;
-      const [vs, fs] = prog.shaders;
-      const vertOuts = new Map<string, string>();
-      for (const m of vs!.src.matchAll(/^\s*out\s+(\w+)\s+(\w+)\s*;/gm)) {
-        vertOuts.set(m[2]!, m[1]!);
-      }
-      for (const m of fs!.src.matchAll(/^\s*in\s+(\w+)\s+(\w+)\s*;/gm)) {
-        if (vertOuts.get(m[2]!) !== m[1]!) return false;
-      }
-      return true;
-    },
-    getProgramInfoLog: () => '',
-    deleteProgram: () => {},
-    useProgram: (prog: unknown) => {
-      activeProgram = prog;
-      lastProgramSrc = ((prog as { shaders?: Array<{ src: string }> } | null)?.shaders ?? [])
-        .map((s) => s.src)
-        .join('\n');
-    },
-    getUniformLocation: (_prog: unknown, name: string) => ({ name }),
-    uniform1f: (loc: { name?: string } | null, value: number) => {
-      if (loc?.name) uniformWrites.push({ prog: activeProgram, name: loc.name, value });
-      if (loc?.name === 'u_roadPass') roadPassValues.push(value);
-    },
-    uniform1i: () => {},
-    uniform2f: (loc: { name?: string } | null, x: number, y: number) => {
-      if (loc?.name) uniformWrites.push({ prog: activeProgram, name: loc.name, value: [x, y] });
-    },
-    uniform3f: (loc: { name?: string } | null, x: number, y: number, z: number) => {
-      if (loc?.name) uniformWrites.push({ prog: activeProgram, name: loc.name, value: [x, y, z] });
-    },
-    uniform4f: (loc: { name?: string } | null, x: number, y: number, z: number, w: number) => {
-      if (loc?.name) uniformWrites.push({ prog: activeProgram, name: loc.name, value: [x, y, z, w] });
-    },
-    uniformMatrix4fv: () => {},
-    createVertexArray: () => ({}),
-    bindVertexArray: () => {},
-    deleteVertexArray: () => {},
+  return {
+    ...WEBGL2_CONSTANTS,
+    ...WEBGL2_CORE_NOOPS,
+    ...spies.methods,
     createBuffer: () => {
       uploadedBuffers++;
       return {};
     },
-    bindBuffer: () => {},
-    bufferData: () => {},
-    deleteBuffer: () => {},
-    enableVertexAttribArray: () => {},
-    vertexAttribPointer: () => {},
-    createTexture: () => ({}),
-    bindTexture: () => {},
-    texImage2D: () => {},
-    texParameteri: () => {},
-    activeTexture: () => {},
-    deleteTexture: () => {},
-    createFramebuffer: () => ({}),
     bindFramebuffer: (target: number, fbo: unknown) => {
-      if (target === 0x8d40 || target === 0x8ca9) boundDrawFbo = fbo;
-    },
-    framebufferTexture2D: () => {},
-    createRenderbuffer: () => ({}),
-    bindRenderbuffer: () => {},
-    renderbufferStorage: () => {},
-    framebufferRenderbuffer: () => {},
-    deleteRenderbuffer: () => {},
-    drawBuffers: (bufs: number[]) => {
-      if (boundDrawFbo === null) {
-        if (bufs.length > 1 || (bufs.length === 1 && bufs[0] !== 0x0405 && bufs[0] !== 0x0000)) {
-          throw new Error(`GL_INVALID_OPERATION: drawBuffers invalid on default framebuffer`);
-        }
-        return;
-      }
-      for (let i = 0; i < bufs.length; i++) {
-        if (bufs[i] !== 0x0000 && bufs[i] !== 0x8ce0 + i) {
-          throw new Error(
-            `GL_INVALID_OPERATION: drawBuffers[${i}] = 0x${bufs[i]!.toString(16)} must be NONE or COLOR_ATTACHMENT${i}`,
-          );
-        }
+      if (target === WEBGL2_CONSTANTS.FRAMEBUFFER || target === WEBGL2_CONSTANTS.DRAW_FRAMEBUFFER) {
+        boundDrawFbo = fbo;
       }
     },
-    deleteFramebuffer: () => {},
-    viewport: () => {},
-    clearColor: () => {},
-    clearStencil: () => {},
-    clearBufferfv: () => {},
-    clear: () => {},
-    enable: () => {},
-    disable: () => {},
-    stencilFunc: () => {},
-    stencilOp: () => {},
-    stencilMask: () => {},
-    blendFunc: () => {},
+    drawBuffers: (bufs: number[]) => validateWebGL2DrawBuffers(boundDrawFbo, bufs),
     drawArrays: () => {
       drawArraysCalls++;
-      drawEvents.push({ op: 'arrays', programSrc: lastProgramSrc });
+      drawEvents.push({ op: 'arrays', programSrc: spies.lastProgramSrc });
     },
     drawElements: () => {
-      drawEvents.push({ op: 'elements', programSrc: lastProgramSrc });
+      drawEvents.push({ op: 'elements', programSrc: spies.lastProgramSrc });
     },
-    get uploadedBuffers() {
-      return uploadedBuffers;
-    },
-    get drawArraysCalls() {
-      return drawArraysCalls;
-    },
-    get linkedPrograms() {
-      return linkedPrograms;
-    },
+    get uploadedBuffers() { return uploadedBuffers; },
+    get drawArraysCalls() { return drawArraysCalls; },
+    get linkedPrograms() { return spies.linkedPrograms; },
     drawEvents,
-    uniformWrites,
-    roadPassValues,
+    uniformWrites: spies.uniformWrites,
+    roadPassValues: spies.roadPassValues,
     listeners,
   };
-  return gl;
 }
 
 function createFakeCanvas(mockGl: ReturnType<typeof createMockWebGL2> | null) {

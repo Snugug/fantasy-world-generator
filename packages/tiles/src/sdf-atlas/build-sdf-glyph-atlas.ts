@@ -13,8 +13,8 @@ import {
   VOLCANO_ACTIVE_CHAR,
   VOLCANO_DORMANT_CHAR,
 } from './render-rank-marker-glyph.js';
-import TinySDF from '@mapbox/tiny-sdf';
-import potpack from 'potpack';
+import { packGlyphBoxes } from './pack-glyph-boxes.js';
+import { CanvasSdfRenderer } from './render-canvas-sdf-glyph.js';
 
 function renderRuralSiteMarkerGlyph(category: 40 | 41 | 42 | 43 | 44) {
   // Analytical 28x28 SDF cartographic markers for countryside agriculture, orchards, pastures, mines & industry.
@@ -95,16 +95,16 @@ const ATLAS_FONT_FAMILY =
 
 export type RawGlyph = ReturnType<typeof renderSyntheticFallbackGlyph>;
 
-let sharedTinySdf: TinySDF | null | undefined;
+let sharedSdfRenderer: CanvasSdfRenderer | null | undefined;
 
 const renderedGlyphCache = new Map<string, RawGlyph>();
 
-function getSharedTinySdf(): TinySDF | null {
-  if (sharedTinySdf !== undefined) return sharedTinySdf;
-  sharedTinySdf = null;
+function getSharedSdfRenderer(): CanvasSdfRenderer | null {
+  if (sharedSdfRenderer !== undefined) return sharedSdfRenderer;
+  sharedSdfRenderer = null;
   if (typeof document !== 'undefined' || typeof OffscreenCanvas !== 'undefined') {
     try {
-      const candidate = new TinySDF({
+      const candidate = new CanvasSdfRenderer({
         fontSize: ATLAS_FONT_SIZE,
         fontFamily: ATLAS_FONT_FAMILY,
         fontWeight: '600',
@@ -114,17 +114,14 @@ function getSharedTinySdf(): TinySDF | null {
       });
       const probe = candidate.draw('M');
       if (Number.isFinite(probe.width) && Number.isFinite(probe.height) && probe.glyphWidth > 0) {
-        sharedTinySdf = candidate;
-        renderedGlyphCache.set('sdf:M', {
-          ...(probe as RawGlyph),
-          data: new Uint8ClampedArray(probe.data),
-        });
+        sharedSdfRenderer = candidate;
+        renderedGlyphCache.set('sdf:M', probe);
       }
     } catch {
-      sharedTinySdf = null;
+      sharedSdfRenderer = null;
     }
   }
-  return sharedTinySdf;
+  return sharedSdfRenderer;
 }
 
 let defaultGlyphsWarmed = false;
@@ -137,71 +134,55 @@ let defaultGlyphsWarmed = false;
 export function prewarmDefaultSdfGlyphs(): void {
   if (defaultGlyphsWarmed) return;
   defaultGlyphsWarmed = true;
-  if (!getSharedTinySdf()) return;
+  if (!getSharedSdfRenderer()) return;
   buildSdfGlyphAtlas(DEFAULT_CHARSET + ARCHITECTURAL_LABEL_EXTRA_CHARS);
 }
 
-export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphAtlas {
-  const tinySdf = getSharedTinySdf();
+interface GlyphPackBox {
+  ch: string;
+  w: number;
+  h: number;
+  x?: number;
+  y?: number;
+  raw: RawGlyph;
+}
 
-  interface BoxItem {
-    ch: string;
-    w: number;
-    h: number;
-    x?: number;
-    y?: number;
-    raw: RawGlyph;
+function resolveOrRenderGlyph(ch: string, sdfRenderer: CanvasSdfRenderer | null): RawGlyph {
+  const cacheKey = `${sdfRenderer ? 'sdf' : 'syn'}:${ch}`;
+  const cached = renderedGlyphCache.get(cacheKey);
+  if (cached) return cached;
+
+  const rank = ([1, 2, 3, 4] as const).find((k) => RANK_MARKER_CHARS[k] === ch);
+  const ruralCat = ([40, 41, 42, 43, 44] as const).find((k) => RURAL_SITE_MARKER_CHARS[k] === ch);
+  const naturalCat = ([60, 61, 62, 63] as const).find((k) => NATURAL_MARKER_CHARS[k] === ch);
+
+  let raw: RawGlyph;
+  if (rank) {
+    raw = renderRankMarkerGlyph(rank);
+  } else if (ch === VOLCANO_ACTIVE_CHAR) {
+    raw = renderVolcanoMarkerGlyph(true);
+  } else if (ch === VOLCANO_DORMANT_CHAR) {
+    raw = renderVolcanoMarkerGlyph(false);
+  } else if (ruralCat) {
+    raw = renderRuralSiteMarkerGlyph(ruralCat);
+  } else if (naturalCat) {
+    raw = renderNaturalMarkerGlyph(naturalCat);
+  } else if (sdfRenderer) {
+    raw = sdfRenderer.draw(ch);
+  } else {
+    raw = renderSyntheticFallbackGlyph(ch);
   }
+  renderedGlyphCache.set(cacheKey, raw);
+  return raw;
+}
 
-  const uniqueChars = Array.from(
-    new Set([
-      ...Array.from(charset),
-      ...Object.values(RANK_MARKER_CHARS),
-      VOLCANO_ACTIVE_CHAR,
-      VOLCANO_DORMANT_CHAR,
-      ...Object.values(RURAL_SITE_MARKER_CHARS),
-      ...Object.values(NATURAL_MARKER_CHARS),
-    ]),
-  );
-  const boxes: BoxItem[] = uniqueChars.map((ch) => {
-    const cacheKey = `${tinySdf ? 'sdf' : 'syn'}:${ch}`;
-    let raw = renderedGlyphCache.get(cacheKey);
-    if (!raw) {
-      const rank = ([1, 2, 3, 4] as const).find((k) => RANK_MARKER_CHARS[k] === ch);
-      const ruralCat = ([40, 41, 42, 43, 44] as const).find(
-        (k) => RURAL_SITE_MARKER_CHARS[k] === ch,
-      );
-      const naturalCat = ([60, 61, 62, 63] as const).find(
-        (k) => NATURAL_MARKER_CHARS[k] === ch,
-      );
-      if (rank) {
-        raw = renderRankMarkerGlyph(rank);
-      } else if (ch === VOLCANO_ACTIVE_CHAR) {
-        raw = renderVolcanoMarkerGlyph(true);
-      } else if (ch === VOLCANO_DORMANT_CHAR) {
-        raw = renderVolcanoMarkerGlyph(false);
-      } else if (ruralCat) {
-        raw = renderRuralSiteMarkerGlyph(ruralCat);
-      } else if (naturalCat) {
-        raw = renderNaturalMarkerGlyph(naturalCat);
-      } else if (tinySdf) {
-        const drawn = tinySdf.draw(ch) as RawGlyph;
-        // Clone data because TinySDF may reuse or expose a slice of an internal buffer
-        raw = { ...drawn, data: new Uint8ClampedArray(drawn.data) };
-      } else {
-        raw = renderSyntheticFallbackGlyph(ch);
-      }
-      renderedGlyphCache.set(cacheKey, raw);
-    }
-    return { ch, w: raw.width + 2, h: raw.height + 2, raw };
-  });
-
-  const { w, h } = potpack(boxes);
-  const width = Math.max(64, w);
-  const height = Math.max(64, h);
+function blitPackedGlyphBoxes(
+  boxes: ReadonlyArray<GlyphPackBox>,
+  width: number,
+  height: number,
+): { alphaTexels: Uint8Array; glyphs: Record<string, GlyphMetrics> } {
   const alphaTexels = new Uint8Array(width * height);
   const glyphs: Record<string, GlyphMetrics> = {};
-
   for (const box of boxes) {
     const bx = (box.x ?? 0) + 1;
     const by = (box.y ?? 0) + 1;
@@ -225,13 +206,37 @@ export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphA
       glyphAdvance: raw.glyphAdvance,
     };
   }
+  return { alphaTexels, glyphs };
+}
+
+export function buildSdfGlyphAtlas(charset: string = DEFAULT_CHARSET): SdfGlyphAtlas {
+  const sdfRenderer = getSharedSdfRenderer();
+  const uniqueChars = Array.from(
+    new Set([
+      ...Array.from(charset),
+      ...Object.values(RANK_MARKER_CHARS),
+      VOLCANO_ACTIVE_CHAR,
+      VOLCANO_DORMANT_CHAR,
+      ...Object.values(RURAL_SITE_MARKER_CHARS),
+      ...Object.values(NATURAL_MARKER_CHARS),
+    ]),
+  );
+  const boxes: GlyphPackBox[] = uniqueChars.map((ch) => {
+    const raw = resolveOrRenderGlyph(ch, sdfRenderer);
+    return { ch, w: raw.width + 2, h: raw.height + 2, raw };
+  });
+
+  const { width: packedW, height: packedH } = packGlyphBoxes(boxes);
+  const width = Math.max(64, packedW);
+  const height = Math.max(64, packedH);
+  const { alphaTexels, glyphs } = blitPackedGlyphBoxes(boxes, width, height);
 
   return {
     width,
     height,
     alphaTexels,
     glyphs,
-    baseFontSize: tinySdf ? ATLAS_FONT_SIZE : 24,
-    buffer: tinySdf ? ATLAS_BUFFER : 3,
+    baseFontSize: sdfRenderer ? ATLAS_FONT_SIZE : 24,
+    buffer: sdfRenderer ? ATLAS_BUFFER : 3,
   };
 }

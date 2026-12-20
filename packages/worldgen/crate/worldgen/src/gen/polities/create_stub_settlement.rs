@@ -1,9 +1,10 @@
-//! Port of packages/generator/src/polities/create-stub-settlement.ts.
+//! Implements `create_stub_settlement` for polities.
 
 use crate::core::{
-    derive_seed, AdministrativeTier, Settlement, SettlementEconomy, SettlementPhysicalForm, WallTopology,
+    derive_seed, AdministrativeTier, GoodTonnes, SectorShares, Settlement, SettlementEconomy, SettlementPhysicalForm,
+    WallTopology, WealthShares,
 };
-use fmg_js::JsObject;
+use std::collections::BTreeMap;
 
 /// `createStubSettlement`.
 #[allow(clippy::too_many_arguments)]
@@ -18,12 +19,7 @@ pub fn create_stub_settlement(
     world_seed: u32,
     administrative_tier: AdministrativeTier,
 ) -> Settlement {
-    let mut wealth_shares = JsObject::new();
-    wealth_shares.insert("destitute", 0.1);
-    wealth_shares.insert("poor", 0.35);
-    wealth_shares.insert("modest", 0.35);
-    wealth_shares.insert("affluent", 0.15);
-    wealth_shares.insert("elite", 0.05);
+    let wealth_shares = WealthShares { destitute: 0.1, poor: 0.35, modest: 0.35, affluent: 0.15, elite: 0.05 };
     Settlement {
         id,
         name,
@@ -34,9 +30,9 @@ pub fn create_stub_settlement(
         province_id: Some(0),
         municipality_id: Some(0),
         culture_id,
-        culture_shares: Some(JsObject::new()),
-        religion_shares: JsObject::new(),
-        language_shares: JsObject::new(),
+        culture_shares: Some(BTreeMap::new()),
+        religion_shares: BTreeMap::new(),
+        language_shares: BTreeMap::new(),
         city_seed: derive_seed(world_seed as f64, &format!("settlement:{id}")),
         population: 500.0,
         administrative_tier,
@@ -50,10 +46,10 @@ pub fn create_stub_settlement(
             prosperity: 0.5,
             inequality: 0.25,
             wealth_shares,
-            sectors: JsObject::new(),
-            production: JsObject::new(),
-            demand: JsObject::new(),
-            surplus_deficit: JsObject::new(),
+            sectors: SectorShares::new(),
+            production: GoodTonnes::new(),
+            demand: GoodTonnes::new(),
+            surplus_deficit: GoodTonnes::new(),
             trade_throughput: 0.0,
         },
         institutions: Vec::new(),

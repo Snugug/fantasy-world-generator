@@ -1,5 +1,3 @@
-//! Port of packages/core/src/terrain-surface/ground-candidates-of.ts.
-//!
 //! Each cell's candidates are 32-byte `GroundCand` entries sorted by `slack`, so an evaluation
 //! stops at the first candidate whose reach disk cannot hold the point, plus a `land_mode`
 //! classification (`0 = all_ocean`, `1 = all_positive_inland`, `2 = coastal_mixed`) that skips

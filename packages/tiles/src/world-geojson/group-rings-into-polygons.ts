@@ -64,20 +64,16 @@ const groupedRingsCache = new WeakMap<
   Array<Array<Array<Point2D>>>
 >();
 
-export function groupRingsIntoPolygons(
-  rings: ReadonlyArray<ReadonlyArray<Point2D>>,
-): Array<Array<Array<Point2D>>> {
-  const cached = groupedRingsCache.get(rings);
-  if (cached) return cached;
-  interface RingInfo {
-    ring: ReadonlyArray<Point2D>;
-    minX: number;
-    minY: number;
-    maxX: number;
-    maxY: number;
-    absArea: number;
-  }
+interface RingInfo {
+  ring: ReadonlyArray<Point2D>;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  absArea: number;
+}
 
+function extractRingInfos(rings: ReadonlyArray<ReadonlyArray<Point2D>>): RingInfo[] {
   const infos: RingInfo[] = [];
   for (const ring of rings) {
     if (ring.length < 4) continue;
@@ -95,7 +91,37 @@ export function groupRingsIntoPolygons(
     }
     infos.push({ ring, minX, minY, maxX, maxY, absArea });
   }
+  return infos;
+}
 
+function ringContainsRing(outer: RingInfo, inner: RingInfo): boolean {
+  if (outer.absArea <= inner.absArea) return false;
+  if (
+    inner.minX < outer.minX ||
+    inner.maxX > outer.maxX ||
+    inner.minY < outer.minY ||
+    inner.maxY > outer.maxY
+  ) {
+    return false;
+  }
+  const openLen = Math.max(1, inner.ring.length - 1);
+  const i0 = 0;
+  const i1 = Math.floor(openLen / 3);
+  const i2 = Math.floor((2 * openLen) / 3);
+  let votes = 0;
+  if (pointInRing(inner.ring[i0]![0], inner.ring[i0]![1], outer.ring)) votes++;
+  if (pointInRing(inner.ring[i1]![0], inner.ring[i1]![1], outer.ring)) votes++;
+  if (pointInRing(inner.ring[i2]![0], inner.ring[i2]![1], outer.ring)) votes++;
+  return votes >= 2;
+}
+
+export function groupRingsIntoPolygons(
+  rings: ReadonlyArray<ReadonlyArray<Point2D>>,
+): Array<Array<Array<Point2D>>> {
+  const cached = groupedRingsCache.get(rings);
+  if (cached) return cached;
+
+  const infos = extractRingInfos(rings);
   if (infos.length === 0) {
     const empty: Array<Array<Array<Point2D>>> = [];
     groupedRingsCache.set(rings, empty);
@@ -110,29 +136,6 @@ export function groupRingsIntoPolygons(
   // Sort by absArea descending: any container of `i` MUST have index `j < i`.
   infos.sort((a, b) => b.absArea - a.absArea);
 
-  const contains = (outerIdx: number, innerIdx: number): boolean => {
-    const outer = infos[outerIdx]!;
-    const inner = infos[innerIdx]!;
-    if (outer.absArea <= inner.absArea) return false;
-    if (
-      inner.minX < outer.minX ||
-      inner.maxX > outer.maxX ||
-      inner.minY < outer.minY ||
-      inner.maxY > outer.maxY
-    ) {
-      return false;
-    }
-    const openLen = Math.max(1, inner.ring.length - 1);
-    const i0 = 0;
-    const i1 = Math.floor(openLen / 3);
-    const i2 = Math.floor((2 * openLen) / 3);
-    let votes = 0;
-    if (pointInRing(inner.ring[i0]![0], inner.ring[i0]![1], outer.ring)) votes++;
-    if (pointInRing(inner.ring[i1]![0], inner.ring[i1]![1], outer.ring)) votes++;
-    if (pointInRing(inner.ring[i2]![0], inner.ring[i2]![1], outer.ring)) votes++;
-    return votes >= 2;
-  };
-
   // Single pass: because `infos` is sorted descending by area, the last container `j < i`
   // with even depth is automatically the smallest-area containing outer ring!
   const depths = new Int32Array(infos.length);
@@ -142,7 +145,7 @@ export function groupRingsIntoPolygons(
     let d = 0;
     let bestOuter = -1;
     for (let j = 0; j < i; j++) {
-      if (contains(j, i)) {
+      if (ringContainsRing(infos[j]!, infos[i]!)) {
         d++;
         if ((depths[j]! & 1) === 0) bestOuter = j;
       }
@@ -153,7 +156,6 @@ export function groupRingsIntoPolygons(
 
   const outerPolyByIdx = new Map<number, Array<Array<Point2D>>>();
   const polygons: Array<Array<Array<Point2D>>> = [];
-
   for (let i = 0; i < infos.length; i++) {
     if ((depths[i]! & 1) === 0) {
       const poly: Array<Array<Point2D>> = [normalizeClosedRing(infos[i]!.ring, true)];

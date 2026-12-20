@@ -1,6 +1,4 @@
-//! Port of packages/generator/src (`@fantasy-maps/generator`). One module per TS file or directory.
-//!
-//! Files mirror the TS layout: `packages/generator/src/<path>.ts` -> `gen/<path>.rs`.
+//! Gen module (architectural_styles, biomes, city, climate, climate_grid, and related modules).
 
 pub mod architectural_styles;
 pub mod biomes;
@@ -44,11 +42,9 @@ pub mod rail_drawn_journeys;
 pub mod rail_economics;
 pub mod rail_economics_costs;
 pub mod rail_ground;
-pub mod rail_lay;
 pub mod rail_service_levels;
 pub mod rail_service_patterns;
 pub mod rail_services;
-pub mod rail_triangles;
 pub mod terrain_ground;
 pub mod transport_networks;
 pub mod world;

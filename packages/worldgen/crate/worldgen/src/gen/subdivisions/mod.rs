@@ -1,5 +1,3 @@
-//! Port of packages/generator/src/subdivisions.ts (barrel) and the subdivisions/ directory.
-//!
 //! Ported so far: `generateSubdivisions`. `recomputeSubdivisions` belongs to a later stage.
 
 pub mod assign_greedy_tint_indices;

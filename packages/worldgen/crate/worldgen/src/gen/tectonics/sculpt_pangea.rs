@@ -1,28 +1,19 @@
-//! Port of packages/generator/src/tectonics/sculpt-pangea.ts.
+//! Implements `sculpt_pangea_supercontinent` for tectonics.
 
 use super::build_warp_grid::{clamp, ContinentTier};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::TectonicCrustKind;
 
-pub fn sculpt_pangea_supercontinent(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
-    let r = ctx.r;
+/// Raises each craton: 18 hills shared out between the primary and the secondary cratons, seeded
+/// in their interiors.
+fn raise_craton_hills(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, cont_indices: &[usize]) {
     let blob_power = ctx.blob_power;
     let cont_blob_power = ctx.cont_blob_power;
-    let shelf_blob_power = ctx.shelf_blob_power;
-    let island_blob_power = ctx.island_blob_power;
-
-    let cont_indices: Vec<usize> = (0..ctx.plates.len())
-        .filter(|&pi| ctx.plates[pi].crust_kind == TectonicCrustKind::Continental)
-        .collect();
-    if cont_indices.is_empty() {
-        return;
-    }
-
     let total_hills = 18.0;
     let primary_count = cont_indices.iter().filter(|&&pi| ctx.plates[pi].tier == ContinentTier::Primary).count() as f64;
     let cont_len = cont_indices.len() as f64;
 
-    for &pi in &cont_indices {
+    for &pi in cont_indices {
         let pid = ctx.plates[pi].id;
         let tier = ctx.plates[pi].tier;
         let interior: Vec<usize> = ctx.plate_cells[pid as usize]
@@ -54,7 +45,12 @@ pub fn sculpt_pangea_supercontinent(ctx: &mut TectonicTopologyFindNearestCell<'_
             ctx.sculpt_plate_hill(seed, peak, pid, 0.0, pow, false);
         }
     }
+}
 
+/// Welds each craton to the next with a hill near the midpoint of their centres.
+fn weld_cratons(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, cont_indices: &[usize]) {
+    let r = ctx.r;
+    let cont_blob_power = ctx.cont_blob_power;
     for i in 0..cont_indices.len() {
         let a = cont_indices[i];
         let b = cont_indices[(i + 1) % cont_indices.len()];
@@ -69,7 +65,14 @@ pub fn sculpt_pangea_supercontinent(ctx: &mut TectonicTopologyFindNearestCell<'_
         let peak = ctx.rng.range(42.0, 52.0);
         ctx.sculpt_plate_hill(c, peak, a_id, 0.0, cont_blob_power, false);
     }
+}
 
+/// Shapes the coast: gulfs towards the eastern ocean plate, maybe a northern or southern bay,
+/// and maybe an island off the eastern gulf.
+fn sculpt_pangea_coast(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
+    let r = ctx.r;
+    let shelf_blob_power = ctx.shelf_blob_power;
+    let island_blob_power = ctx.island_blob_power;
     let east_ocean = (0..ctx.plates.len())
         .find(|&pi| ctx.plates[pi].crust_kind == TectonicCrustKind::Oceanic)
         .map(|pi| (ctx.plates[pi].cx, ctx.plates[pi].cy));
@@ -104,4 +107,17 @@ pub fn sculpt_pangea_supercontinent(ctx: &mut TectonicTopologyFindNearestCell<'_
             ctx.sculpt_plate_hill(c, peak, 0, 0.0, f64::min(shelf_blob_power, island_blob_power), false);
         }
     }
+}
+
+pub fn sculpt_pangea_supercontinent(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
+    let cont_indices: Vec<usize> = (0..ctx.plates.len())
+        .filter(|&pi| ctx.plates[pi].crust_kind == TectonicCrustKind::Continental)
+        .collect();
+    if cont_indices.is_empty() {
+        return;
+    }
+
+    raise_craton_hills(ctx, &cont_indices);
+    weld_cratons(ctx, &cont_indices);
+    sculpt_pangea_coast(ctx);
 }

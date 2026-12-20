@@ -5,6 +5,7 @@ import {
   getCityLocalRiverGuard,
 } from './city-local-river-index.js';
 import {
+  type CityLocalWaterIndex,
   classifyPointInOceanOrLake,
   classifyPointInPoly,
   classifyPointInPolyList,
@@ -115,6 +116,88 @@ export function isWarpedRailPointClear(
   return true;
 }
 
+// The four dampers below each take a displacement from (`oxM`, `oyM`) by (`dxM`, `dyM`) (metres
+// from the city's origin) and the fraction `tMax` of it still allowed, and return the fraction
+// that keeps it clear of their obstacle.
+
+/** 1. Unconditional ocean & lake dry-land chord guard (+8 m shore buffer). */
+function shoreSafeFraction(water: CityLocalWaterIndex, oxM: number, oyM: number, dxM: number, dyM: number, tMax: number): number {
+  if (
+    segmentHitsOceanOrLake(water, oxM, oyM, oxM + dxM * tMax, oyM + dyM * tMax, SHORE_PAD_M) &&
+    !classifyPointInOceanOrLake(water, oxM, oyM, 0)
+  ) {
+    const padM = classifyPointInOceanOrLake(water, oxM, oyM, SHORE_PAD_M) ? 0 : SHORE_PAD_M;
+    if (padM === SHORE_PAD_M || segmentHitsOceanOrLake(water, oxM, oyM, oxM + dxM * tMax, oyM + dyM * tMax, 0)) {
+      tMax = bisectSafeFraction(tMax, (t) =>
+        segmentHitsOceanOrLake(water, oxM, oyM, oxM + dxM * t, oyM + dyM * t, padM),
+      );
+    }
+  }
+  return tMax;
+}
+
+/** 2. Harbor pier / quay guard when the displaced point enters a quay from outside. */
+function quaySafeFraction(water: CityLocalWaterIndex, oxM: number, oyM: number, dxM: number, dyM: number, tMax: number): number {
+  if (!classifyPointInPolyList(water.quayPolys, oxM, oyM, 0)) {
+    const padM = classifyPointInPolyList(water.quayPolys, oxM, oyM, QUAY_PAD_M) ? 0 : QUAY_PAD_M;
+    if (segmentHitsPolyList(water.quayPolys, oxM, oyM, oxM + dxM * tMax, oyM + dyM * tMax, padM)) {
+      tMax = bisectSafeFraction(tMax, (t) =>
+        segmentHitsPolyList(water.quayPolys, oxM, oyM, oxM + dxM * t, oyM + dyM * t, padM),
+      );
+    }
+  }
+  return tMax;
+}
+
+/** 3. Civic plaza keep-clear guard (only when the displaced point enters a plaza that both its start and the hub sit outside). */
+function plazaSafeFraction(
+  water: CityLocalWaterIndex, oxM: number, oyM: number, dxM: number, dyM: number, hxM: number, hyM: number, tMax: number,
+): number {
+  let activePlazas: LocalWaterPoly[] | null = null;
+  for (let i = 0; i < water.plazaPolys.length; i++) {
+    const plaza = water.plazaPolys[i]!;
+    if (classifyPointInPoly(plaza, hxM, hyM, HUB_PLAZA_EXCLUSION_M)) continue;
+    if (classifyPointInPoly(plaza, oxM, oyM, 0)) continue;
+    if (!classifyPointInPoly(plaza, oxM + dxM * tMax, oyM + dyM * tMax, PLAZA_PAD_M)) continue;
+    if (!activePlazas) activePlazas = [];
+    activePlazas.push(plaza);
+  }
+  if (activePlazas && activePlazas.length > 0) {
+    const plazas = activePlazas;
+    const padM = classifyPointInPolyList(plazas, oxM, oyM, PLAZA_PAD_M) ? 0 : PLAZA_PAD_M;
+    if (segmentHitsPolyList(plazas, oxM, oyM, oxM + dxM * tMax, oyM + dyM * tMax, padM)) {
+      tMax = bisectSafeFraction(tMax, (t) =>
+        segmentHitsPolyList(plazas, oxM, oyM, oxM + dxM * t, oyM + dyM * t, padM),
+      );
+    }
+  }
+  return tMax;
+}
+
+/** 4. Same-bank river bow & opposite-bank chord-jump guard (+8 m bank buffer). */
+function sameBankSafeFraction(
+  guard: CityLocalRiverGuard, oxM: number, oyM: number, dxM: number, dyM: number, hxM: number, hyM: number, tMax: number,
+): number {
+  const curX = oxM + dxM * tMax;
+  const curY = oyM + dyM * tMax;
+  const hitIds = findChordHitRiverIds(guard, oxM, oyM, curX, curY, BANK_PAD_M);
+  if (hitIds.length > 0 && !classifyPointInRiver(guard, oxM, oyM, 0).inWater) {
+    const padM = classifyPointInRiver(guard, oxM, oyM, BANK_PAD_M).inWater ? 0 : BANK_PAD_M;
+    const activeHits = padM === BANK_PAD_M ? hitIds : findChordHitRiverIds(guard, oxM, oyM, curX, curY, 0);
+    const blockedIds: number[] = [];
+    for (let i = 0; i < activeHits.length; i++) {
+      const rid = activeHits[i]!;
+      if (isSameBankAsHub(guard, oxM, oyM, curX, curY, hxM, hyM, rid)) blockedIds.push(rid);
+    }
+    if (blockedIds.length > 0) {
+      tMax = bisectSafeFraction(tMax, (t) =>
+        segmentHitsBlockedRivers(guard, oxM, oyM, oxM + dxM * t, oyM + dyM * t, padM, blockedIds),
+      );
+    }
+  }
+  return tMax;
+}
+
 /**
  * Pure pointwise ocean-, lake-, quay-, plaza-, and same-bank-river-preserving rail guard:
  * given a pre-axis point `pBent` and its final warped position `pWarped` (in tile units),
@@ -187,72 +270,10 @@ export function guardSameBankRailPoint(
   const dyM = wyM - oyM;
   let tMax = 1.0;
 
-  // 1. Unconditional ocean & lake dry-land chord guard (+8 m shore buffer).
-  if (
-    nearOceanOrLake &&
-    segmentHitsOceanOrLake(water, oxM, oyM, oxM + dxM * tMax, oyM + dyM * tMax, SHORE_PAD_M) &&
-    !classifyPointInOceanOrLake(water, oxM, oyM, 0)
-  ) {
-    const padM = classifyPointInOceanOrLake(water, oxM, oyM, SHORE_PAD_M) ? 0 : SHORE_PAD_M;
-    if (padM === SHORE_PAD_M || segmentHitsOceanOrLake(water, oxM, oyM, oxM + dxM * tMax, oyM + dyM * tMax, 0)) {
-      tMax = bisectSafeFraction(tMax, (t) =>
-        segmentHitsOceanOrLake(water, oxM, oyM, oxM + dxM * t, oyM + dyM * t, padM),
-      );
-    }
-  }
-
-  // 2. Harbor pier / quay guard when pWarped enters a quay from outside.
-  if (tMax > 0 && hitQuay && !classifyPointInPolyList(water.quayPolys, oxM, oyM, 0)) {
-    const padM = classifyPointInPolyList(water.quayPolys, oxM, oyM, QUAY_PAD_M) ? 0 : QUAY_PAD_M;
-    if (segmentHitsPolyList(water.quayPolys, oxM, oyM, oxM + dxM * tMax, oyM + dyM * tMax, padM)) {
-      tMax = bisectSafeFraction(tMax, (t) =>
-        segmentHitsPolyList(water.quayPolys, oxM, oyM, oxM + dxM * t, oyM + dyM * t, padM),
-      );
-    }
-  }
-
-  // 3. Civic plaza keep-clear guard (only when pWarped enters a plaza that both pOrig and hub sit outside).
-  if (tMax > 0 && hitPlaza) {
-    let activePlazas: LocalWaterPoly[] | null = null;
-    for (let i = 0; i < water.plazaPolys.length; i++) {
-      const plaza = water.plazaPolys[i]!;
-      if (classifyPointInPoly(plaza, hxM, hyM, HUB_PLAZA_EXCLUSION_M)) continue;
-      if (classifyPointInPoly(plaza, oxM, oyM, 0)) continue;
-      if (!classifyPointInPoly(plaza, oxM + dxM * tMax, oyM + dyM * tMax, PLAZA_PAD_M)) continue;
-      if (!activePlazas) activePlazas = [];
-      activePlazas.push(plaza);
-    }
-    if (activePlazas && activePlazas.length > 0) {
-      const plazas = activePlazas;
-      const padM = classifyPointInPolyList(plazas, oxM, oyM, PLAZA_PAD_M) ? 0 : PLAZA_PAD_M;
-      if (segmentHitsPolyList(plazas, oxM, oyM, oxM + dxM * tMax, oyM + dyM * tMax, padM)) {
-        tMax = bisectSafeFraction(tMax, (t) =>
-          segmentHitsPolyList(plazas, oxM, oyM, oxM + dxM * t, oyM + dyM * t, padM),
-        );
-      }
-    }
-  }
-
-  // 4. Same-bank river bow & opposite-bank chord-jump guard (+8 m bank buffer).
-  if (tMax > 0 && nearRivers) {
-    const curX = oxM + dxM * tMax;
-    const curY = oyM + dyM * tMax;
-    const hitIds = findChordHitRiverIds(guard, oxM, oyM, curX, curY, BANK_PAD_M);
-    if (hitIds.length > 0 && !classifyPointInRiver(guard, oxM, oyM, 0).inWater) {
-      const padM = classifyPointInRiver(guard, oxM, oyM, BANK_PAD_M).inWater ? 0 : BANK_PAD_M;
-      const activeHits = padM === BANK_PAD_M ? hitIds : findChordHitRiverIds(guard, oxM, oyM, curX, curY, 0);
-      const blockedIds: number[] = [];
-      for (let i = 0; i < activeHits.length; i++) {
-        const rid = activeHits[i]!;
-        if (isSameBankAsHub(guard, oxM, oyM, curX, curY, hxM, hyM, rid)) blockedIds.push(rid);
-      }
-      if (blockedIds.length > 0) {
-        tMax = bisectSafeFraction(tMax, (t) =>
-          segmentHitsBlockedRivers(guard, oxM, oyM, oxM + dxM * t, oyM + dyM * t, padM, blockedIds),
-        );
-      }
-    }
-  }
+  if (nearOceanOrLake) tMax = shoreSafeFraction(water, oxM, oyM, dxM, dyM, tMax);
+  if (tMax > 0 && hitQuay) tMax = quaySafeFraction(water, oxM, oyM, dxM, dyM, tMax);
+  if (tMax > 0 && hitPlaza) tMax = plazaSafeFraction(water, oxM, oyM, dxM, dyM, hxM, hyM, tMax);
+  if (tMax > 0 && nearRivers) tMax = sameBankSafeFraction(guard, oxM, oyM, dxM, dyM, hxM, hyM, tMax);
 
   if (tMax >= 1.0) return pWarped;
   return [pOrig[0] + (pWarped[0] - pOrig[0]) * tMax, pOrig[1] + (pWarped[1] - pOrig[1]) * tMax];

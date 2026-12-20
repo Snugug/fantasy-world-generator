@@ -91,7 +91,7 @@ function macroLineFeatures(self: TilePipeline, coord: TileCoord, src: string): V
   );
 }
 
-/** Rivers and static lines from the bundle, the other line sources from geojson-vt. */
+/** Rivers and static lines from the bundle, the other line sources from `TileFeatureIndex`. */
 function addLines(self: TilePipeline, coord: TileCoord, bundle: TileBundleBuffers, parts: TileParts): void {
   for (const src of LINE_SOURCES) {
     if (src === 'rivers') {

@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/economy-trade/decide-paved-upgrades.ts.
+//! Decide paved upgrades helpers (`decide_paved_upgrades`, `paving_budgets`) for economy trade.
 
 use super::build_demand::{
     benefit_of, paved_funding_order, total_build_cost, UpgradeCandidate, UpgradeDecision, UpgradeReason,

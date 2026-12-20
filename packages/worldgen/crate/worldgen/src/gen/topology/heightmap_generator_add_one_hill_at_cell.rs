@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/topology/heightmap-generator-add-one-hill-at-cell.ts.
+//! Heightmap generator add one hill at cell for topology.
 
 use super::get_blob_power::{clamp, GRID_DIM};
 use super::heightmap_generator::{HeightmapGenerator, InvertAxes, ModifyTarget};

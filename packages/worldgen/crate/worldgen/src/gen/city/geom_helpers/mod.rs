@@ -1,4 +1,4 @@
-//! Port of packages/generator/src/city/geom-helpers.ts (barrel) and the geom-helpers/ directory.
+//! Geom helpers module (circle_occupancy_grid, clip_ring_to_square_box, segment_clearance_grid).
 
 pub mod circle_occupancy_grid;
 pub mod clip_ring_to_square_box;
