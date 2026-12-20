@@ -2,6 +2,7 @@ import { createBaselineEngine } from './baseline-engine.js';
 import { createCandidateAEngine } from './candidate-a/index.js';
 import { createCandidateBEngine } from './candidate-b/index.js';
 import { createCandidateCEngine } from './candidate-c/index.js';
+import { createCandidateDEngine } from './candidate-d/index.js';
 import { BAKEOFF_THEMES, BAKEOFF_WORLDS } from './camera-script.js';
 import {
   getStageContainer,
@@ -39,6 +40,7 @@ registerCandidateFactory('baseline', createBaselineEngine);
 registerCandidateFactory('a', createCandidateAEngine);
 registerCandidateFactory('b', createCandidateBEngine);
 registerCandidateFactory('c', createCandidateCEngine);
+registerCandidateFactory('d', createCandidateDEngine);
 
 export { registerCandidateFactory };
 

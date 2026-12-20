@@ -6,11 +6,11 @@
 //! - Zero-allocation `pop_ready()` with `queue_wait_ms` + `compile_ms` telemetry
 //! - Thread-local cached `web_sys::Performance` timer on `wasm32`
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use fmg_worldgen::bakeoff_tiles::{
-    compile_slice_tile, CompiledSliceTile, GlyphMetricsTable, SliceTileCache,
+    compile_slice_tile_cancellable, CompiledSliceTile, GlyphMetricsTable, SliceTileCache,
 };
 use fmg_worldgen::loaded_world::LoadedWorld;
 
@@ -79,16 +79,7 @@ fn compile_tile_with_cancel(
     key: TileKey,
     cancel: &AtomicBool,
 ) -> Option<CompiledSliceTile> {
-    if cancel.load(Ordering::Relaxed) {
-        return None;
-    }
-    // Cooperative cancellation hook: when Stage 1A merges `compile_slice_tile_cancellable`,
-    // this single call site swaps straight to `compile_slice_tile_cancellable(..., cancel)`.
-    let tile = compile_slice_tile(world, cache, atlas, key.z, key.x, key.y);
-    if cancel.load(Ordering::Relaxed) {
-        return None;
-    }
-    Some(tile)
+    compile_slice_tile_cancellable(world, cache, atlas, key.z, key.x, key.y, cancel)
 }
 
 struct SharedCore {

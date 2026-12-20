@@ -1,9 +1,14 @@
 import commonWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/common.wgsl?raw';
 import cityLineWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/city_line.wgsl?raw';
+import cityLinePullWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/city_line_pull.wgsl?raw';
 import cityPolygonWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/city_polygon.wgsl?raw';
+import computeCullLabelsWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/compute_cull_labels.wgsl?raw';
+import computeTerrainWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/compute_terrain.wgsl?raw';
 import lineWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/line.wgsl?raw';
+import linePullWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/line_pull.wgsl?raw';
 import polygonWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/polygon.wgsl?raw';
 import postprocessWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/postprocess.wgsl?raw';
+import postprocessStandaloneWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/postprocess_standalone.wgsl?raw';
 import riverWaterWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/river_water.wgsl?raw';
 import symbolWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/symbol.wgsl?raw';
 import terrainHillshadeWgsl from '../../../worldgen/crate/wasm/src/bakeoff_wgsl/terrain_hillshade.wgsl?raw';
@@ -31,10 +36,15 @@ export const BAKEOFF_WGSL_MODULES: ReadonlyArray<{ name: string; code: string }>
   { name: 'polygon.wgsl', code: `${commonWgsl}\n${polygonWgsl}` },
   { name: 'river_water.wgsl', code: `${commonWgsl}\n${riverWaterWgsl}` },
   { name: 'line.wgsl', code: `${commonWgsl}\n${lineWgsl}` },
+  { name: 'line_pull.wgsl', code: `${commonWgsl}\n${linePullWgsl}` },
   { name: 'city_polygon.wgsl', code: `${commonWgsl}\n${cityPolygonWgsl}` },
   { name: 'city_line.wgsl', code: `${commonWgsl}\n${cityLineWgsl}` },
+  { name: 'city_line_pull.wgsl', code: `${commonWgsl}\n${cityLinePullWgsl}` },
   { name: 'symbol.wgsl', code: `${commonWgsl}\n${symbolWgsl}` },
   { name: 'postprocess.wgsl', code: `${commonWgsl}\n${postprocessWgsl}` },
+  { name: 'postprocess_standalone.wgsl', code: postprocessStandaloneWgsl },
+  { name: 'compute_terrain.wgsl', code: computeTerrainWgsl },
+  { name: 'compute_cull_labels.wgsl', code: computeCullLabelsWgsl },
 ];
 
 export async function validateBakeoffWgsl(): Promise<WgslValidationResult> {

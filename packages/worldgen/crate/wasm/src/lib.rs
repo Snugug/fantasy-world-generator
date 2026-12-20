@@ -3,7 +3,9 @@
 
 pub mod bakeoff_runtime;
 pub mod bakeoff_webgl2;
+pub mod bakeoff_webgl2_gpu;
 pub mod bakeoff_webgpu;
+pub mod bakeoff_webgpu_gpu;
 
 use fmg_worldgen::bakeoff_tiles::{
     compile_clipped_segments, export_terrain_gpu_tables, GlyphMetricsTable, RawMesh, SliceLayerId,
