@@ -1,5 +1,6 @@
-//! WebGPU renderer state coordinator: `@group(0)` FrameUniforms, dynamic-offset `@group(1)` ring,
-//! `LruTileCache<GpuTile>`, `BundleCache`, frame submission, and `RGBA8` readback orchestration.
+//! WebGPU renderer state coordinator: `@group(0)` FrameUniforms, lean per-tile dynamic UBO ring,
+//! `LruTileCache<GpuTile>` with per-tile cached `GPURenderBundle`s, optional hardware
+//! `timestamp-query` ring, and clean transient `RGBA8` readback orchestration.
 
 #![cfg(web_sys_unstable_apis)]
 
@@ -11,22 +12,25 @@ use web_sys::{
 };
 
 use crate::bakeoff_runtime::{
-    build_frame_uniforms, slice_draw_plan, CameraState, FrameUniforms, LruTileCache, RenderSlot,
-    ThemeId, TileKey, DEFAULT_TILE_CACHE_CAPACITY,
+    build_frame_uniforms, now_ms, slice_draw_plan_ref, CameraState, FrameUniforms, LruTileCache,
+    RenderSlot, ThemeId, TileKey, DEFAULT_TILE_CACHE_CAPACITY,
 };
 
-use super::bundles::{record_frame_bundles, zoom_visibility_mask, BundleCache, BundleCacheKey};
+use super::bundles::{record_tile_bundles, zoom_visibility_mask, BundleEncoderTemplates};
 use super::device::{
-    aligned_rgba_bytes_per_row, buf_usage, configure_canvas_context, dynamic_ubo_stride, js_err,
-    parse_canvas_format, pop_error_scopes, push_error_scopes,
+    buf_usage, configure_canvas_context, dynamic_ubo_stride, js_err, parse_canvas_format,
 };
-use super::gpu_tile::GpuTile;
+use super::gpu_tile::{compute_tile_pass_slots, GpuTile, TileUploadScratch};
+use super::gpu_timer::GpuTimestampRing;
 use super::pipelines::PipelineCache;
-use super::render_pass::{encode_capture_copy, encode_post_pass, encode_scene_pass};
+use super::render_pass::{
+    count_frame_draw_calls, encode_capture_frame, encode_post_pass, encode_scene_pass,
+    PassBundleScratch,
+};
 use super::targets::{GlyphAtlasGpu, SceneTargets};
 use super::ubo_ring::DynamicUboRing;
 
-/// Complete WebGPU renderer owning device/queue/context, pipelines, targets, bundles, and tile cache.
+/// Complete WebGPU renderer owning device/queue/context, precompiled pipelines, targets, and tiles.
 pub struct WebGpuRenderer {
     device: GpuDevice,
     queue: GpuQueue,
@@ -37,8 +41,12 @@ pub struct WebGpuRenderer {
     pipelines: PipelineCache,
     targets: SceneTargets,
     glyph_atlas: GlyphAtlasGpu,
-    bundles: BundleCache,
+    bundle_templates: BundleEncoderTemplates,
+    gpu_timer: Option<GpuTimestampRing>,
     tile_cache: LruTileCache<GpuTile>,
+    upload_scratch: TileUploadScratch,
+    visible_tiles_scratch: Vec<(TileKey, [f32; 16])>,
+    pass_scratch: PassBundleScratch,
     cached_tiles_bytes: u64,
     next_tile_gen: u64,
     last_draw_calls: u32,
@@ -63,13 +71,14 @@ fn create_frame_ubo(
 
 impl WebGpuRenderer {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(
+    pub fn from_precompiled(
         canvas: &OffscreenCanvas,
         device: GpuDevice,
         preferred_format_str: &str,
-        float32_filterable: bool,
+        timestamp_query: bool,
         fb_width: u32,
         fb_height: u32,
+        pipelines: PipelineCache,
         glyph_atlas_r8: &[u8],
         atlas_w: u32,
         atlas_h: u32,
@@ -80,7 +89,6 @@ impl WebGpuRenderer {
         let min_align = device.limits().min_uniform_buffer_offset_alignment();
         let stride = dynamic_ubo_stride(min_align);
 
-        let pipelines = PipelineCache::new(&device, preferred_format, float32_filterable)?;
         let (frame_ubo, frame_bg) = create_frame_ubo(&device, &pipelines.layouts.frame_bgl)?;
         let ubo_ring = DynamicUboRing::new(&device, &pipelines.layouts.mesh_tile_bgl, stride)?;
         let targets = SceneTargets::new(
@@ -88,14 +96,19 @@ impl WebGpuRenderer {
             fb_width, fb_height,
         )?;
         let glyph_atlas = GlyphAtlasGpu::upload(
-            &device, &queue, &pipelines.layouts.symbol_atlas_bgl, &pipelines.layouts.linear_sampler,
-            glyph_atlas_r8, atlas_w, atlas_h,
+            &device, &queue, &pipelines.layouts.symbol_atlas_bgl,
+            &pipelines.layouts.linear_sampler, glyph_atlas_r8, atlas_w, atlas_h,
         )?;
+        let gpu_timer = if timestamp_query { GpuTimestampRing::new(&device).ok() } else { None };
 
         Ok(Self {
             device, queue, context, frame_ubo, frame_bg, ubo_ring, pipelines, targets, glyph_atlas,
-            bundles: BundleCache::default(),
+            bundle_templates: BundleEncoderTemplates::new(),
+            gpu_timer,
             tile_cache: LruTileCache::new(DEFAULT_TILE_CACHE_CAPACITY),
+            upload_scratch: TileUploadScratch::default(),
+            visible_tiles_scratch: Vec::with_capacity(24),
+            pass_scratch: PassBundleScratch::default(),
             cached_tiles_bytes: 0,
             next_tile_gen: 1,
             last_draw_calls: 0,
@@ -117,36 +130,71 @@ impl WebGpuRenderer {
         self.last_draw_calls
     }
 
-    #[inline]
-    pub fn invalidate_bundles(&mut self) {
-        self.bundles.invalidate();
-    }
-
     pub fn tracked_gpu_bytes(&self) -> u64 {
+        let timer_bytes = self.gpu_timer.as_ref().map_or(0, GpuTimestampRing::gpu_bytes);
         self.cached_tiles_bytes
             + self.targets.tracked_gpu_bytes()
             + self.glyph_atlas.gpu_bytes
             + self.ubo_ring.gpu_bytes()
+            + timer_bytes
             + 128
     }
 
+    /// Uploads a compiled tile using `r32float` terrain + 1 packed `mappedAtCreation` buffer.
+    /// Returns `(cpu_prep_ms, upload_ms)` and pins `z <= DEFAULT_PIN_MAX_ZOOM` (`z <= 5`).
     pub fn upload_ready_tile(
         &mut self,
         key: TileKey,
         tile: &CompiledSliceTile,
-        pinned: bool,
-    ) -> Result<(), JsError> {
+    ) -> Result<(f64, f64), JsError> {
+        let t_prep0 = now_ms();
+        let (meshes, _) = GpuTile::prepare_cpu(tile, &mut self.upload_scratch);
+        let (pass_local, ubo_count) = compute_tile_pass_slots(&meshes);
+        let cpu_prep_ms = (now_ms() - t_prep0).max(0.0);
+
+        let t_up0 = now_ms();
+        let (ubo_base, high_water) = self.ubo_ring.allocate_slots(ubo_count);
+        if let Err(e) = self.ensure_ubo_capacity(high_water) {
+            self.ubo_ring.free_slots(ubo_base, ubo_count);
+            return Err(e);
+        }
         let gen = self.next_tile_gen;
         self.next_tile_gen = self.next_tile_gen.wrapping_add(1).max(1);
-        let gpu_tile = GpuTile::upload(
+        let gpu_tile = match GpuTile::upload_prepared(
             &self.device, &self.queue, &self.pipelines.layouts.terrain_tile_bgl,
-            &self.ubo_ring.buffer, &self.pipelines.layouts.terrain_sampler, tile, gen,
-        )?;
+            &self.ubo_ring.buffer, &self.pipelines.layouts.terrain_sampler,
+            &self.upload_scratch, meshes, ubo_base, ubo_count, pass_local, gen,
+        ) {
+            Ok(t) => t,
+            Err(e) => {
+                self.ubo_ring.free_slots(ubo_base, ubo_count);
+                return Err(e);
+            }
+        };
+        let upload_ms = (now_ms() - t_up0).max(0.0);
+
         self.cached_tiles_bytes += gpu_tile.gpu_bytes;
-        let evicted = self.tile_cache.insert_pinned(key, gpu_tile, pinned);
+        let evicted = self.tile_cache.insert_default_pinned(key, gpu_tile);
         for (_, mut old) in evicted {
             self.cached_tiles_bytes = self.cached_tiles_bytes.saturating_sub(old.gpu_bytes);
+            self.ubo_ring.free_slots(old.ubo_base, old.ubo_count);
             old.destroy();
+        }
+        Ok((cpu_prep_ms, upload_ms))
+    }
+
+    fn ensure_ubo_capacity(&mut self, needed_slots: u32) -> Result<(), JsError> {
+        if self.ubo_ring.ensure_capacity(
+            &self.device, &self.pipelines.layouts.mesh_tile_bgl, needed_slots,
+        )? {
+            for k in self.tile_cache.keys() {
+                if let Some(t) = self.tile_cache.get_mut(k) {
+                    t.rebuild_terrain_bind_group(
+                        &self.device, &self.pipelines.layouts.terrain_tile_bgl,
+                        &self.ubo_ring.buffer, &self.pipelines.layouts.terrain_sampler,
+                    );
+                }
+            }
         }
         Ok(())
     }
@@ -163,70 +211,73 @@ impl WebGpuRenderer {
         Ok(())
     }
 
-    fn prepare_bundles_and_uniforms(
+    fn prepare_visible_and_uniforms(
         &mut self,
         cam: &CameraState,
         theme: ThemeId,
         slots: &[RenderSlot],
-        now_ms: f64,
+        frame_now_ms: f64,
     ) -> Result<(), JsError> {
-        let plan = slice_draw_plan(theme);
-        let needed_ubo = (slots.len() * plan.len()) as u32;
-        if self.ubo_ring.ensure_capacity(&self.device, &self.pipelines.layouts.mesh_tile_bgl, needed_ubo)? {
-            for k in self.tile_cache.keys() {
-                if let Some(t) = self.tile_cache.get_mut(k) {
-                    t.rebuild_terrain_bind_group(
-                        &self.device, &self.pipelines.layouts.terrain_tile_bgl,
-                        &self.ubo_ring.buffer, &self.pipelines.layouts.terrain_sampler,
-                    );
-                }
+        let plan = slice_draw_plan_ref(theme);
+        let zoom_mask = zoom_visibility_mask(plan, cam.zoom);
+        let ubo_gen = self.ubo_ring.generation;
+
+        self.visible_tiles_scratch.clear();
+        for slot in slots {
+            if !self.visible_tiles_scratch.iter().any(|(k, _)| *k == slot.data) {
+                self.visible_tiles_scratch.push((slot.data, slot.matrix_wgpu));
             }
-            self.bundles.invalidate();
         }
-        for s in slots {
-            let _ = self.tile_cache.get(s.data);
-        }
-        let zoom_mask = zoom_visibility_mask(&plan, cam.zoom);
-        let key = BundleCacheKey::build(theme, zoom_mask, slots, |k| {
-            self.tile_cache.peek(k).map_or(0, |t| t.generation)
-        });
-        if !self.bundles.matches(&key) {
-            let recorded = record_frame_bundles(
-                &self.device, &mut self.pipelines, &self.tile_cache, &self.frame_bg,
-                &self.ubo_ring.mesh_tile_bg, &self.glyph_atlas.bind_group,
-                &plan, slots, key, self.ubo_ring.stride,
-            )?;
-            self.bundles.set(recorded);
+        for &(data_key, _) in &self.visible_tiles_scratch {
+            let Some(tile) = self.tile_cache.get_mut(data_key) else {
+                continue;
+            };
+            if !tile.bundles_match(theme, zoom_mask, ubo_gen) {
+                let recorded = record_tile_bundles(
+                    &self.device, &self.bundle_templates, &self.pipelines, tile,
+                    &self.frame_bg, &self.ubo_ring.mesh_tile_bg, &self.glyph_atlas.bind_group,
+                    plan, theme, zoom_mask, ubo_gen, self.ubo_ring.stride,
+                )?;
+                tile.cached_bundles = Some(recorded);
+            }
         }
 
-        let frame_ubo: FrameUniforms = build_frame_uniforms(theme, cam, (now_ms * 0.001) as f32);
+        let frame_ubo: FrameUniforms = build_frame_uniforms(theme, cam, (frame_now_ms * 0.001) as f32);
         self.queue
             .write_buffer_with_u32_and_u8_slice(&self.frame_ubo, 0, frame_ubo.as_bytes())
             .map_err(|e| js_err("write frame ubo", e))?;
-        if let Some(cached) = self.bundles.current() {
-            self.ubo_ring.upload_frame_slots(&self.queue, slots, &plan, &cached.ubo_writes)?;
-            self.last_draw_calls = cached.scene_draw_calls + 1;
-        }
+        self.ubo_ring.upload_visible_tiles(
+            &self.queue, &self.tile_cache, &self.visible_tiles_scratch, plan,
+        )?;
+        self.last_draw_calls = count_frame_draw_calls(&self.tile_cache, slots);
         Ok(())
     }
 
-    /// Renders one complete frame (4x MSAA MRT scene pass + direct swapchain post-process pass).
+    /// Renders one complete frame (4x MSAA MRT scene pass + standalone post-process + GPU timer).
     pub fn render_frame(
         &mut self,
         cam: &CameraState,
         theme: ThemeId,
         slots: &[RenderSlot],
-        now_ms: f64,
+        frame_now_ms: f64,
     ) -> Result<(), JsError> {
         self.ensure_targets_size(cam.fb_width(), cam.fb_height())?;
-        self.prepare_bundles_and_uniforms(cam, theme, slots, now_ms)?;
+        self.prepare_visible_and_uniforms(cam, theme, slots, frame_now_ms)?;
         let swap_tex = self.context.get_current_texture().map_err(|e| js_err("get_current_texture", e))?;
         let swap_view = swap_tex.create_view().map_err(|e| js_err("swapchain view", e))?;
+        let ts_writes = self.gpu_timer.as_mut().and_then(GpuTimestampRing::begin_frame);
         let encoder = self.device.create_command_encoder();
-        if let Some(cached) = self.bundles.current() {
-            encode_scene_pass(&encoder, &self.targets, theme, slots, cached)?;
+        encode_scene_pass(
+            &encoder, &self.targets, &self.tile_cache, theme, slots,
+            &mut self.pass_scratch, ts_writes.as_ref().map(|t| &t.scene),
+        )?;
+        encode_post_pass(
+            &encoder, &self.pipelines, &self.frame_bg, &self.targets, theme, &swap_view,
+            false, ts_writes.as_ref().map(|t| &t.post),
+        )?;
+        if let (Some(timer), Some(ts)) = (self.gpu_timer.as_mut(), ts_writes) {
+            timer.resolve_frame(&encoder, ts.slot);
         }
-        encode_post_pass(&encoder, &self.pipelines, &self.frame_bg, &self.targets, theme, &swap_view, false)?;
         self.queue.submit(&[encoder.finish()]);
         Ok(())
     }
@@ -237,41 +288,41 @@ impl WebGpuRenderer {
         cam: &CameraState,
         theme: ThemeId,
         slots: &[RenderSlot],
-        now_ms: f64,
+        frame_now_ms: f64,
     ) -> Result<(GpuBuffer, [u32; 3]), JsError> {
         let (fb_w, fb_h) = (cam.fb_width(), cam.fb_height());
         self.ensure_targets_size(fb_w, fb_h)?;
-        self.prepare_bundles_and_uniforms(cam, theme, slots, now_ms)?;
-        self.targets.ensure_capture_target(&self.device)?;
+        self.prepare_visible_and_uniforms(cam, theme, slots, frame_now_ms)?;
+        let (cmd, staging, dims) = encode_capture_frame(
+            &self.device, &self.context, &self.pipelines, &self.frame_bg,
+            &mut self.targets, &self.tile_cache, theme, slots, &mut self.pass_scratch, fb_w, fb_h,
+        )?;
+        self.queue.submit(&[cmd]);
+        Ok((staging, dims))
+    }
 
-        let bytes_per_row = aligned_rgba_bytes_per_row(fb_w);
-        push_error_scopes(&self.device);
-        let buf_desc = GpuBufferDescriptor::new(bytes_per_row * fb_h, buf_usage::MAP_READ | buf_usage::COPY_DST);
-        buf_desc.set_label("bakeoff-capture-readback");
-        let staging = self.device.create_buffer(&buf_desc).map_err(|e| js_err("capture buffer", e));
-        pop_error_scopes(&self.device);
-        let staging = staging?;
+    pub fn release_capture_target(&mut self) {
+        self.targets.release_capture_target();
+    }
 
-        let swap_tex = self.context.get_current_texture().map_err(|e| js_err("get_current_texture", e))?;
-        let swap_view = swap_tex.create_view().map_err(|e| js_err("swapchain view", e))?;
-        let (cap_tex, cap_view) = self
-            .targets
-            .capture_target()
-            .ok_or_else(|| JsError::new("capture target unavailable"))?;
+    pub fn take_submitted_timestamp_slot(&mut self) -> i32 {
+        self.gpu_timer.as_mut().map_or(-1, GpuTimestampRing::take_submitted_slot)
+    }
 
-        let encoder = self.device.create_command_encoder();
-        if let Some(cached) = self.bundles.current() {
-            encode_scene_pass(&encoder, &self.targets, theme, slots, cached)?;
+    pub fn timestamp_readback_buffer(&self, slot: usize) -> Option<GpuBuffer> {
+        self.gpu_timer.as_ref().and_then(|t| t.readback_buffer(slot))
+    }
+
+    pub fn release_timestamp_slot(&mut self, slot: usize) {
+        if let Some(timer) = self.gpu_timer.as_mut() {
+            timer.release_slot(slot);
         }
-        encode_post_pass(&encoder, &self.pipelines, &self.frame_bg, &self.targets, theme, &swap_view, false)?;
-        encode_post_pass(&encoder, &self.pipelines, &self.frame_bg, &self.targets, theme, cap_view, true)?;
-        encode_capture_copy(&encoder, cap_tex, &staging, fb_w, fb_h, bytes_per_row)?;
-        self.queue.submit(&[encoder.finish()]);
-        Ok((staging, [fb_w, fb_h, bytes_per_row]))
     }
 
     pub fn dispose(&mut self) {
-        self.bundles.invalidate();
+        if let Some(timer) = self.gpu_timer.as_mut() {
+            timer.destroy();
+        }
         for (_, mut tile) in self.tile_cache.clear() {
             tile.destroy();
         }

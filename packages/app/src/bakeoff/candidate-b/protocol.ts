@@ -1,16 +1,13 @@
-import type { SdfGlyphAtlas } from '@fantasy-maps/tiles';
 import type {
   BakeoffCamera,
   BakeoffFrameStats,
   BakeoffInitResult,
+  BakeoffStepResult,
   BakeoffStyleId,
   BakeoffWorldConfig,
 } from '../types.js';
 
 export const GPU_MAP_MODE_READ = 0x0001;
-
-export const DEFAULT_ASCII_CHARSET =
-  " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
 
 export interface MinimalGpuBuffer {
   mapAsync(mode: number, offset?: number, size?: number): Promise<void>;
@@ -19,9 +16,17 @@ export interface MinimalGpuBuffer {
   destroy(): void;
 }
 
+export interface MinimalGpuUncapturedErrorEvent {
+  readonly error?: { readonly message?: string };
+}
+
 export interface MinimalGpuDevice {
   readonly queue: { onSubmittedWorkDone(): Promise<void> };
   readonly lost: Promise<{ reason?: string; message?: string }>;
+  addEventListener?(
+    type: 'uncapturederror',
+    listener: (ev: MinimalGpuUncapturedErrorEvent) => void,
+  ): void;
   destroy(): void;
 }
 
@@ -63,37 +68,11 @@ export type CandidateBResultMap = {
   setStyle: void;
   setCamera: void;
   waitForSettled: { settleMs: number; frameCount: number };
-  stepFrame: { cpuMs: number; gpuDoneMs: number };
+  stepFrame: BakeoffStepResult;
   captureRgba: { width: number; height: number; rgba: Uint8Array };
   getStats: BakeoffFrameStats;
   dispose: void;
 };
-
-/**
- * Packs `SdfGlyphAtlas` metrics into the exact flat `Float32Array` consumed by Rust's
- * `GlyphMetricsTable::from_packed_f32`:
- * `[baseFontSize, atlasPad, (codepoint, u0, v0, u1, v1, width, height, xoff, yoff, xadvance)*]`.
- */
-export function packGlyphMetrics(atlas: SdfGlyphAtlas): Float32Array {
-  const entries = Object.entries(atlas.glyphs);
-  const out = new Float32Array(2 + entries.length * 10);
-  out[0] = atlas.baseFontSize;
-  out[1] = atlas.buffer ?? 12;
-  let off = 2;
-  for (const [ch, g] of entries) {
-    out[off++] = ch.codePointAt(0) ?? 0;
-    out[off++] = g.u0;
-    out[off++] = g.v0;
-    out[off++] = g.u1;
-    out[off++] = g.v1;
-    out[off++] = g.width;
-    out[off++] = g.height;
-    out[off++] = g.glyphLeft;
-    out[off++] = g.glyphTop;
-    out[off++] = g.glyphAdvance;
-  }
-  return out;
-}
 
 /** Strips WebGPU's 256-byte-aligned row padding to produce tightly packed top-down `RGBA8`. */
 export function stripRgbaRowPadding(
@@ -115,19 +94,29 @@ export function stripRgbaRowPadding(
   return out;
 }
 
-/** Acquires a WebGPU device with optional `float32-filterable` support and preferred format. */
+/** Acquires a WebGPU device requesting `float32-filterable` and `timestamp-query` when supported. */
 export async function requestWebGpuDevice(): Promise<{
   device: MinimalGpuDevice;
   preferredFormat: string;
   float32Filterable: boolean;
+  timestampQuery: boolean;
 }> {
   const gpu = (navigator as unknown as { gpu?: MinimalGpuNamespace }).gpu;
   if (!gpu) throw new Error('WebGPU is not available (navigator.gpu is undefined)');
   const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('WebGPU requestAdapter() returned null');
   const float32Filterable = adapter.features.has('float32-filterable');
+  const timestampQuery = adapter.features.has('timestamp-query');
+  const requiredFeatures: string[] = [];
+  if (float32Filterable) requiredFeatures.push('float32-filterable');
+  if (timestampQuery) requiredFeatures.push('timestamp-query');
   const device = await adapter.requestDevice(
-    float32Filterable ? { requiredFeatures: ['float32-filterable'] } : undefined,
+    requiredFeatures.length > 0 ? { requiredFeatures } : undefined,
   );
-  return { device, preferredFormat: gpu.getPreferredCanvasFormat(), float32Filterable };
+  return {
+    device,
+    preferredFormat: gpu.getPreferredCanvasFormat(),
+    float32Filterable,
+    timestampQuery,
+  };
 }

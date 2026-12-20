@@ -1,5 +1,5 @@
 //! 4x MSAA MRT scene render targets (`color`, semantic `aux`, `depth24plus-stencil8`), single-sample
-//! resolve targets, lazy `rgba8unorm` capture target, and shared `r8unorm` SDF glyph atlas texture.
+//! resolve targets, transient `rgba8unorm` capture target, and shared `r8unorm` SDF glyph atlas.
 
 #![cfg(web_sys_unstable_apis)]
 
@@ -10,7 +10,7 @@ use web_sys::{
     GpuTexture, GpuTextureDescriptor, GpuTextureFormat, GpuTextureView,
 };
 
-use super::device::{js_err, pop_error_scopes, push_error_scopes, tex_usage};
+use super::device::{js_err, tex_usage};
 
 /// MSAA sample count for the MRT scene render pass (Spec §5.1 / §5.3).
 pub const MSAA_SAMPLE_COUNT: u32 = 4;
@@ -33,11 +33,17 @@ fn create_2d_texture(
     let tex = device
         .create_texture(&desc)
         .map_err(|e| js_err(label, e))?;
-    let view = tex.create_view().map_err(|e| js_err(label, e))?;
+    let view = match tex.create_view() {
+        Ok(v) => v,
+        Err(e) => {
+            tex.destroy();
+            return Err(js_err(label, e));
+        }
+    };
     Ok((tex, view))
 }
 
-/// 4x MSAA MRT scene targets + resolved single-sample color/aux views + post-process `@group(2)`.
+/// 4x MSAA MRT scene targets + resolved single-sample color/aux views + post-process `@group(1)`.
 pub struct SceneTargets {
     pub width: u32,
     pub height: u32,
@@ -66,19 +72,6 @@ impl SceneTargets {
     ) -> Result<Self, JsError> {
         let w = width.max(1);
         let h = height.max(1);
-        push_error_scopes(device);
-        let res = Self::allocate(device, post_bgl, scene_sampler, w, h);
-        pop_error_scopes(device);
-        res
-    }
-
-    fn allocate(
-        device: &GpuDevice,
-        post_bgl: &GpuBindGroupLayout,
-        scene_sampler: &GpuSampler,
-        w: u32,
-        h: u32,
-    ) -> Result<Self, JsError> {
         let (msaa_color, msaa_color_view) = create_2d_texture(
             device, w, h, GpuTextureFormat::Rgba8unorm, MSAA_SAMPLE_COUNT,
             tex_usage::RENDER_ATTACHMENT, "bakeoff-msaa-color",
@@ -125,7 +118,7 @@ impl SceneTargets {
         })
     }
 
-    /// Ensures the offscreen `rgba8unorm` (`RENDER_ATTACHMENT | COPY_SRC`) capture target exists.
+    /// Allocates a transient `rgba8unorm` (`RENDER_ATTACHMENT | COPY_SRC`) capture target.
     pub fn ensure_capture_target(&mut self, device: &GpuDevice) -> Result<(), JsError> {
         if self.capture_tex.is_none() {
             let usage = tex_usage::RENDER_ATTACHMENT | tex_usage::COPY_SRC;
@@ -139,7 +132,15 @@ impl SceneTargets {
         Ok(())
     }
 
-    /// Returns the lazily allocated `rgba8unorm` capture texture and view if initialized.
+    /// Destroys the transient capture target immediately after readback finishes (zero VRAM leak).
+    pub fn release_capture_target(&mut self) {
+        if let Some(tex) = self.capture_tex.take() {
+            tex.destroy();
+        }
+        self.capture_view = None;
+    }
+
+    /// Returns the transient `rgba8unorm` capture texture and view if allocated.
     pub fn capture_target(&self) -> Option<(&GpuTexture, &GpuTextureView)> {
         Some((self.capture_tex.as_ref()?, self.capture_view.as_ref()?))
     }
@@ -157,10 +158,7 @@ impl SceneTargets {
         self.depth_stencil.destroy();
         self.resolved_color.destroy();
         self.resolved_aux.destroy();
-        if let Some(tex) = self.capture_tex.take() {
-            tex.destroy();
-        }
-        self.capture_view = None;
+        self.release_capture_target();
     }
 }
 
@@ -196,11 +194,12 @@ impl GlyphAtlasGpu {
             let extent = GpuExtent3dDict::new(w);
             extent.set_height(h);
             extent.set_depth_or_array_layers(1);
-            queue
-                .write_texture_with_u8_slice_and_gpu_extent_3d_dict(
-                    &dst, &atlas_r8[..expected], &layout, &extent,
-                )
-                .map_err(|e| js_err("upload glyph atlas", e))?;
+            if let Err(e) = queue.write_texture_with_u8_slice_and_gpu_extent_3d_dict(
+                &dst, &atlas_r8[..expected], &layout, &extent,
+            ) {
+                texture.destroy();
+                return Err(js_err("upload glyph atlas", e));
+            }
         }
         let entries = [
             GpuBindGroupEntry::new_with_gpu_texture_view(0, &view),

@@ -11,7 +11,15 @@ import {
   type CandidateBWorkerState,
 } from './worker-runtime.js';
 
-const state: CandidateBWorkerState = { engine: null, device: null, deviceLost: null };
+const state: CandidateBWorkerState = {
+  engine: null,
+  device: null,
+  deviceLost: null,
+  uncapturedError: null,
+  lastGpuTimestampMs: null,
+};
+
+let queue: Promise<void> = Promise.resolve();
 
 async function dispatch(
   req: CandidateBRequest,
@@ -43,17 +51,18 @@ async function dispatch(
 
 self.onmessage = (ev: MessageEvent<CandidateBRequest>) => {
   const req = ev.data;
-  void dispatch(req)
-    .then(({ data, transfer }) => {
+  queue = queue.then(async () => {
+    try {
+      const { data, transfer } = await dispatch(req);
       const msg: CandidateBResponse = { id: req.id, ok: true, data };
       self.postMessage(msg, transfer ?? []);
-    })
-    .catch((err) => {
+    } catch (err) {
       const msg: CandidateBResponse = {
         id: req.id,
         ok: false,
         error: err instanceof Error ? err.message : String(err),
       };
       self.postMessage(msg);
-    });
+    }
+  });
 };
