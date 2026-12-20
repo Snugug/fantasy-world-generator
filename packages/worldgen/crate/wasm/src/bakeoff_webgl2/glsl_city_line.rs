@@ -1,0 +1,309 @@
+//! GLSL 300 es city line shaders (`city-streets`, `city-rail-tracks`, `city-walls`), reading
+//! `FrameBlock` + `TileDrawBlock` UBOs and supporting 3-pass streets and 3-pass synchronized rails.
+
+pub const CITY_LINE_VS: &str = r#"
+layout(location = 0) in vec2 a_pos;
+layout(location = 1) in vec2 a_extrude;
+layout(location = 2) in vec2 a_uv;
+layout(location = 3) in vec4 a_meta;
+
+out vec2 v_uv;
+out vec2 v_lineMetrics;
+out vec4 v_fmeta;
+
+void main() {
+  float px_per_tile_unit = (512.0 * exp2(frame.zoom - tile.tile_coord.z)) / 4096.0;
+  float phys_width_px = max(0.05, a_meta.z * px_per_tile_unit);
+  int line_kind = int(floor(a_meta.w + 0.5));
+  float z = frame.zoom;
+
+  float desired_width_px = phys_width_px;
+  if (line_kind == 0 || line_kind == 6) {
+    desired_width_px = max(phys_width_px, mix(2.75, 4.4, smoothstep(7.2, 13.5, z)));
+  } else if (line_kind == 1 || line_kind == 4) {
+    desired_width_px = max(phys_width_px, mix(1.20, 2.6, smoothstep(7.2, 14.0, z)));
+  } else if (line_kind == 2) {
+    desired_width_px = max(phys_width_px, mix(0.75, 1.8, smoothstep(7.2, 15.0, z)));
+  } else if (line_kind == 3) {
+    desired_width_px = max(phys_width_px, mix(3.1, 5.4, smoothstep(7.2, 13.5, z)));
+  } else if (line_kind == 7 || line_kind == 25 || line_kind == 41) {
+    desired_width_px = max(phys_width_px, 1.4);
+  } else if (line_kind >= 10 && line_kind <= 19) {
+    desired_width_px = max(phys_width_px, mix(1.5, 3.8, smoothstep(7.8, 13.5, z)));
+  } else if (line_kind >= 26 && line_kind <= 33) {
+    int t = (line_kind - 26) % 4;
+    float street_px = mix(1.20, 2.6, smoothstep(7.2, 14.0, z));
+    if (t == 0) street_px = mix(2.75, 4.4, smoothstep(7.2, 13.5, z));
+    else if (t == 2) street_px = mix(0.75, 1.8, smoothstep(7.2, 15.0, z));
+    desired_width_px = max(phys_width_px, line_kind <= 29 ? (street_px * 1.25 + 3.0) : street_px);
+  } else if (line_kind == 34) {
+    desired_width_px = max(phys_width_px, 1.0);
+  } else if (line_kind == 35) {
+    desired_width_px = max(phys_width_px, 3.6);
+  } else if (line_kind == 39) {
+    desired_width_px = max(phys_width_px, mix(0.65, 1.5, smoothstep(8.5, 15.0, z)));
+  }
+
+  float min_raster_px = 1.15 / max(frame.pixel_ratio, 1.0);
+  float geom_width_px = max(desired_width_px, min_raster_px);
+  float subpixel_alpha = clamp(desired_width_px / max(geom_width_px, 0.001), 0.0, 1.0);
+  if ((line_kind == 42 || line_kind == 43) && frame.px_per_meter > 0.0) {
+    subpixel_alpha *= smoothstep(1.9, 2.75, frame.px_per_meter);
+  }
+
+  float tile_per_px = 1.0 / max(px_per_tile_unit, 1e-6);
+  vec2 offset_pos = a_pos + a_extrude * (geom_width_px * 0.5 * tile_per_px);
+  if (line_kind >= 26 && line_kind <= 29 && frame.px_per_meter > 0.0) {
+    float bridge_end_pad_px = mix(5.5, 0.0, smoothstep(0.45, 1.35, frame.px_per_meter));
+    if (bridge_end_pad_px > 0.01) {
+      vec2 normal = a_extrude * a_uv.y;
+      vec2 tangent = vec2(normal.y, -normal.x);
+      float end_sign = a_uv.x < 0.001 ? -1.0 : 1.0;
+      offset_pos += tangent * (end_sign * bridge_end_pad_px * tile_per_px);
+    }
+  }
+
+  v_uv = a_uv;
+  v_fmeta = vec4(a_meta.x, a_meta.y, a_meta.w, subpixel_alpha);
+  v_lineMetrics = vec2(a_uv.x * px_per_tile_unit, geom_width_px * 0.5);
+  gl_Position = tile.tile_matrix * vec4(offset_pos, 0.0, 1.0);
+}
+"#;
+
+pub const CITY_LINE_FS: &str = r#"
+in vec2 v_uv;
+in vec2 v_lineMetrics;
+in vec4 v_fmeta;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outAux;
+
+vec3 street_pass_color(vec3 kerb, vec3 road, float core, bool pass_casing, bool pass_deck) {
+  if (pass_casing) return kerb;
+  if (pass_deck) return road;
+  return mix(kerb, road, core);
+}
+
+vec3 wall_core_color(int line_kind, CityPalette pal, float s_px, float half_w) {
+  switch (line_kind) {
+    case 10: {
+      float merlon = 1.0 - smoothstep(0.45, 0.65, fract(s_px / max(8.0, half_w * 2.4)));
+      return mix(vec3(0.62, 0.58, 0.53), vec3(0.78, 0.74, 0.68), merlon * 0.35);
+    }
+    case 11: return vec3(0.55, 0.53, 0.49);
+    case 12: return vec3(0.73, 0.57, 0.41);
+    case 13: return mix(pal.ground * 0.82, vec3(0.52, 0.47, 0.35), 0.55);
+    case 14: return vec3(0.47, 0.33, 0.21);
+    case 15: return mix(pal.roof_a, pal.plaza, 0.35);
+    case 16: return vec3(0.54, 0.38, 0.19);
+    case 17: return vec3(0.28, 0.44, 0.24);
+    default: return vec3(0.76, 0.58, 0.28);
+  }
+}
+
+void main() {
+  if (v_fmeta.w < 0.01) discard;
+  int style_idx = clamp(int(floor(v_fmeta.y + 0.5)), 0, 26);
+  int line_kind = int(floor(v_fmeta.z + 0.5));
+  float road_pass = tile.params0.z;
+
+  bool pass_casing = road_pass > 0.5 && road_pass < 1.5;
+  bool pass_deck = road_pass > 1.5 && road_pass < 2.5;
+  bool pass_over = road_pass > 2.5 && road_pass < 3.5;
+  bool rail_pass_ballast = road_pass > 3.5 && road_pass < 4.5;
+  bool rail_pass_sleepers = road_pass > 4.5 && road_pass < 5.5;
+  bool rail_pass_rails = road_pass > 5.5;
+
+  if (pass_casing && (line_kind == 3 || line_kind == 7 || line_kind == 25 || line_kind == 35 || line_kind >= 40)) discard;
+  if (pass_deck && (line_kind == 3 || line_kind == 5 || line_kind == 7 || line_kind == 25 || line_kind == 8 || line_kind == 35 || line_kind >= 40)) discard;
+  if (pass_over && (line_kind != 3 && line_kind != 7)) discard;
+
+  CityPalette pal = get_city_palette(style_idx);
+  float abs_y = abs(v_uv.y);
+  float s_px = v_lineMetrics.x;
+  float half_w = max(v_lineMetrics.y, 1.0);
+  float aa_y = clamp(0.65 / half_w, 0.015, 0.22);
+
+  vec3 col = pal.plaza;
+  float mask = 1.0 - smoothstep(1.0 - aa_y * 1.35, 1.0, abs_y);
+  float alpha = 1.0;
+
+  if (line_kind == 7 || line_kind == 25 || line_kind == 41) {
+    vec3 rail_dark = vec3(0.07, 0.09, 0.12);
+    vec3 rail_sleeper = mix(rail_dark, vec3(0.32, 0.29, 0.26), 0.34);
+    vec3 rail_light = vec3(0.98, 0.99, 1.0);
+    vec3 d = eval_rail_detail(abs_y, v_lineMetrics.y, s_px);
+    float tie = line_kind == 41 ? 0.0 : d.y;
+    float rails = d.z;
+    float base_a = mask * v_fmeta.w * tile.tile_coord.w;
+    vec4 out_c = vec4(mix(mix(rail_light, rail_sleeper, tie), rail_dark, rails), 0.98 * base_a);
+    if (rail_pass_ballast) out_c = vec4(rail_light, 0.98 * base_a);
+    else if (rail_pass_sleepers) out_c = vec4(rail_sleeper, 0.92 * tie * base_a);
+    else if (rail_pass_rails) out_c = vec4(rail_dark, 0.98 * rails * base_a);
+    if (out_c.a < 0.01) discard;
+    outColor = out_c;
+    outAux = vec4(0.0);
+    return;
+  }
+
+  if (line_kind == 42 || line_kind == 43) {
+    if (line_kind == 42 && (rail_pass_ballast || rail_pass_rails)) discard;
+    if (line_kind == 43 && (rail_pass_ballast || rail_pass_sleepers)) discard;
+    vec3 rail_dark = vec3(0.07, 0.09, 0.12);
+    vec3 rail_col = line_kind == 42 ? mix(rail_dark, vec3(0.32, 0.29, 0.26), 0.34) : rail_dark;
+    float a = (line_kind == 42 ? 0.92 : 0.96) * mask * v_fmeta.w * tile.tile_coord.w;
+    if (a < 0.01) discard;
+    outColor = vec4(rail_col, a);
+    outAux = vec4(0.0);
+    return;
+  }
+
+  if (line_kind == 0) {
+    float core = 1.0 - smoothstep(0.56 - aa_y, 0.56 + aa_y, abs_y);
+    vec3 kerb = vec3(0.26, 0.13, 0.06);
+    vec3 road = vec3(0.85, 0.53, 0.20);
+    float dash_period = max(16.0, half_w * 1.4);
+    float center_dash = (1.0 - smoothstep(0.08, 0.15, abs_y)) * step(0.45, fract(s_px / dash_period)) * smoothstep(3.5, 5.0, half_w);
+    road = mix(road, kerb, center_dash * 0.22);
+    col = street_pass_color(kerb, road, core, pass_casing, pass_deck);
+    if (pass_deck) mask = core;
+  } else if (line_kind == 1) {
+    float core = 1.0 - smoothstep(0.62 - aa_y, 0.62 + aa_y, abs_y);
+    col = street_pass_color(vec3(0.36, 0.21, 0.11), vec3(0.91, 0.72, 0.44), core, pass_casing, pass_deck);
+    if (pass_deck) mask = core;
+  } else if (line_kind == 2) {
+    alpha = 0.90;
+    float core = 1.0 - smoothstep(0.62 - aa_y, 0.62 + aa_y, abs_y);
+    col = street_pass_color(vec3(0.46, 0.31, 0.19), vec3(0.90, 0.79, 0.59), core, pass_casing, pass_deck);
+    if (pass_deck) mask = core;
+  } else if (line_kind == 3) {
+    float deck = 1.0 - smoothstep(0.56 - aa_y, 0.56 + aa_y, abs_y);
+    vec3 parapet = vec3(0.20, 0.11, 0.06);
+    vec3 deck_col = vec3(0.86, 0.56, 0.23);
+    float joint_period = max(14.0, half_w * 1.2);
+    float joint_half = max(0.8, joint_period * 0.055);
+    float joint = (1.0 - smoothstep(joint_half, joint_half + 0.8, abs(mod(s_px, joint_period) - joint_period * 0.5))) *
+                  smoothstep(3.0, 4.5, half_w);
+    deck_col = mix(deck_col, parapet, joint * 0.18);
+    col = mix(parapet, deck_col, deck);
+  } else if (line_kind == 4) {
+    alpha = 0.95;
+    float core = 1.0 - smoothstep(0.64 - aa_y, 0.64 + aa_y, abs_y);
+    col = street_pass_color(pal.roof_b * 0.55, pal.roof_a, core, pass_casing, pass_deck);
+    if (pass_deck) mask = core;
+  } else if (line_kind == 5) {
+    alpha = 0.88;
+    float period = max(10.0, half_w * 3.2);
+    if (fract(s_px / period) > 0.56) discard;
+    float core = 1.0 - smoothstep(0.60 - aa_y, 0.60 + aa_y, abs_y);
+    col = mix(vec3(0.18, 0.14, 0.12), pal.accent, core);
+  } else if (line_kind == 6) {
+    float core = 1.0 - smoothstep(0.58 - aa_y, 0.58 + aa_y, abs_y);
+    col = street_pass_color(vec3(0.26, 0.13, 0.06), vec3(0.87, 0.58, 0.26), core, pass_casing, pass_deck);
+    if (pass_deck) mask = core;
+  } else if (line_kind == 24) {
+    col = mix(vec3(0.33, 0.31, 0.29), pal.plaza, 0.15);
+    alpha = 0.92;
+  } else if (line_kind >= 26 && line_kind <= 33) {
+    int t = (line_kind - 26) % 4;
+    bool bridge = line_kind <= 29;
+    vec3 kerb = pal.roof_b * 0.55;
+    vec3 road = pal.roof_a;
+    if (t == 0) { kerb = vec3(0.26, 0.13, 0.06); road = vec3(0.85, 0.53, 0.20); }
+    else if (t == 1) { kerb = vec3(0.36, 0.21, 0.11); road = vec3(0.91, 0.72, 0.44); }
+    else if (t == 2) { kerb = vec3(0.46, 0.31, 0.19); road = vec3(0.90, 0.79, 0.59); }
+    alpha = bridge ? 1.0 : (t == 2 ? 0.90 : (t == 3 ? 0.95 : 1.0));
+    if (bridge) {
+      float y = v_uv.y;
+      float aa_b = clamp(0.8 / half_w, 0.02, 0.2);
+      if (y < -0.8 - aa_b) discard;
+      if (y > 0.8) {
+        col = vec3(0.05, 0.05, 0.07);
+        alpha *= 0.38 * (1.0 - smoothstep(0.97 - aa_b, 1.0, y));
+      } else {
+        float road_in = 1.0 - smoothstep(0.42 - aa_b, 0.42 + aa_b, abs_y);
+        float coping_in = 1.0 - smoothstep(0.52 - aa_b, 0.52 + aa_b, abs_y);
+        col = mix(vec3(0.14, 0.10, 0.07), mix(vec3(0.88, 0.85, 0.78), road, road_in), coping_in);
+        mask = 1.0 - smoothstep(0.8 - aa_b, 0.8, abs_y);
+      }
+    } else {
+      col = mix(kerb, road, 1.0 - smoothstep(0.62 - aa_y, 0.62 + aa_y, abs_y));
+    }
+  } else if (line_kind == 34) {
+    float px_half_w = v_lineMetrics.y;
+    float aa_r = clamp(0.6 / max(px_half_w, 0.5), 0.02, 0.4);
+    float rail_half = max(0.13, 0.6 / max(px_half_w, 0.5));
+    float rail = 1.0 - smoothstep(rail_half - aa_r, rail_half + aa_r, abs(abs_y - 0.53));
+    if (rail < 0.01) discard;
+    col = vec3(0.07, 0.09, 0.12);
+    alpha = rail * 0.95;
+    mask = 1.0;
+  } else if (line_kind == 35) {
+    if (rail_pass_sleepers || rail_pass_rails) discard;
+    float aa_b = clamp(0.8 / half_w, 0.02, 0.2);
+    float deck_in = 1.0 - smoothstep(0.62 - aa_b, 0.62 + aa_b, abs_y);
+    float coping_in = 1.0 - smoothstep(0.74 - aa_b, 0.74 + aa_b, abs_y);
+    col = mix(vec3(0.14, 0.10, 0.07), mix(vec3(0.88, 0.85, 0.78), vec3(0.62, 0.58, 0.52), deck_in), coping_in);
+  } else if (line_kind >= 36 && line_kind <= 38) {
+    if (line_kind == 36) { col = mix(pal.flora * 0.72, vec3(0.24, 0.36, 0.20), 0.52); alpha = 0.80; }
+    else if (line_kind == 37) { col = vec3(0.54, 0.51, 0.46); alpha = 0.76; }
+    else { col = vec3(0.48, 0.38, 0.27); alpha = 0.74; }
+  } else if (line_kind == 39) {
+    if (pass_casing) discard;
+    float edge_fade = 1.0 - smoothstep(0.62 - aa_y, 0.96, abs_y);
+    float rut = 0.08 * smoothstep(0.18, 0.44, abs_y) * (1.0 - smoothstep(0.44, 0.68, abs_y));
+    col = mix(vec3(0.56, 0.45, 0.34), vec3(0.44, 0.33, 0.23), rut * 3.5);
+    alpha = 0.72 * edge_fade;
+  } else if (line_kind == 40) {
+    if (rail_pass_ballast || rail_pass_sleepers) discard;
+    float core = 1.0 - smoothstep(0.48 - aa_y, 0.48 + aa_y, abs_y);
+    col = mix(vec3(0.08, 0.09, 0.11), vec3(0.44, 0.16, 0.12), core);
+    alpha = 0.98;
+  } else if (line_kind == 8) {
+    alpha = 0.94;
+    col = mix(pal.plaza * 0.62, pal.water_col, 1.0 - smoothstep(0.70 - aa_y, 0.70 + aa_y, abs_y));
+  } else if (line_kind >= 10 && line_kind <= 19) {
+    float core = 1.0 - smoothstep(0.68 - aa_y, 0.68 + aa_y, abs_y);
+    vec3 edge_ink = vec3(0.16, 0.14, 0.12);
+    vec3 core_col = vec3(0.56, 0.52, 0.47);
+    if (line_kind == 19) {
+      float period = max(14.0, half_w * 3.8);
+      float block_idx = floor(s_px / period);
+      float phase = fract(s_px / period);
+      float gap_roll = fract(sin(block_idx * 91.7 + v_fmeta.x * 13.1) * 43758.5453);
+      if (phase > 0.72 || (gap_roll > 0.74 && phase > 0.44)) discard;
+      core_col = mix(vec3(0.82, 0.79, 0.72), pal.flora * 0.70, gap_roll * 0.14);
+      edge_ink = vec3(0.18, 0.17, 0.15);
+      alpha = 0.96;
+    } else {
+      core_col = wall_core_color(line_kind, pal, s_px, half_w);
+    }
+    col = mix(edge_ink, core_col, core);
+  } else if (line_kind == 20) {
+    alpha = 0.78;
+    col = frame.theme_mode == 1u ? vec3(0.20, 0.14, 0.09) : vec3(0.16, 0.16, 0.20);
+  } else if (line_kind == 21) {
+    alpha = 0.86;
+    col = frame.theme_mode == 1u ? vec3(0.18, 0.12, 0.08) : vec3(0.13, 0.13, 0.17);
+  } else if (line_kind == 22) {
+    alpha = 0.65;
+    col = frame.theme_mode == 1u ? vec3(0.26, 0.19, 0.13) : vec3(0.24, 0.23, 0.25);
+  } else {
+    alpha = 0.82;
+    if (fract(s_px / 8.0) > 0.55) discard;
+    col = mix(pal.accent, vec3(0.22, 0.18, 0.15), 0.45);
+  }
+
+  col = harmonize_city_theme(col, frame.theme_mode);
+  float final_alpha = alpha * mask * v_fmeta.w * tile.tile_coord.w;
+  if (final_alpha < 0.01) discard;
+
+  outColor = vec4(col, final_alpha);
+  if (line_kind == 3 || line_kind == 35 || (line_kind >= 26 && line_kind <= 29)) {
+    outAux = vec4(0.0, 0.0, 0.0, final_alpha);
+  } else if (line_kind >= 10 && line_kind <= 19) {
+    outAux = vec4(0.0, 1.0, 0.0, final_alpha);
+  } else {
+    outAux = vec4(0.0);
+  }
+}
+"#;
