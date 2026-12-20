@@ -3,11 +3,17 @@ import {
   buildPanZoomTrajectory,
   CITY_ZOOM,
 } from './camera-script.js';
-import { percentile, rgbaToPngDataUrl } from './pixel-diff.js';
+import {
+  captureScenarioViewpoints,
+  captureToViewpoint,
+  createRunCanvas,
+} from './capture.js';
 import {
   measureMemorySnapshot,
   probeGpu,
   startLongTaskMonitor,
+  summarizePhaseSamples,
+  summarizeScenarioRuns,
   summarizeTiles,
 } from './telemetry.js';
 import type {
@@ -22,13 +28,13 @@ import type {
   ViewpointCapture,
 } from './types.js';
 
-export { probeGpu };
+export { createRunCanvas, probeGpu };
 
 export type EngineFactory = () => BakeoffEngine;
 
 const CANDIDATE_REGISTRY = new Map<CandidateId, EngineFactory>();
 
-/** Registers a candidate engine factory (used by Baseline and Stage 2/3 candidates A, B, C). */
+/** Registers a candidate engine factory (used by Baseline and Candidates A, B, C, D). */
 export function registerCandidateFactory(id: CandidateId, factory: EngineFactory): void {
   CANDIDATE_REGISTRY.set(id, factory);
 }
@@ -74,75 +80,27 @@ function nextAnimationFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-/** Mounts a brand-new `<canvas>` per run (required because `transferControlToOffscreen` is one-way). */
-export function createRunCanvas(
-  container: HTMLElement,
-  widthCssPx: number,
-  heightCssPx: number,
-  dpr: number,
-): HTMLCanvasElement {
-  container.replaceChildren();
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(widthCssPx * dpr));
-  canvas.height = Math.max(1, Math.round(heightCssPx * dpr));
-  canvas.style.width = `${widthCssPx}px`;
-  canvas.style.height = `${heightCssPx}px`;
-  canvas.style.display = 'block';
-  container.appendChild(canvas);
-  return canvas;
-}
-
 async function runTrajectoryPhase(
   engine: BakeoffEngine,
   frames: ReadonlyArray<BakeoffCamera>,
   waitGpuDone: boolean,
 ): Promise<PhaseTimingSummary> {
   const cpuMs: number[] = [];
-  const gpuMs: number[] = [];
-  let over16msCount = 0;
+  const gpuDoneMs: number[] = [];
+  const gpuTimestampMs: number[] = [];
+  const wallMs: number[] = [];
   for (const cam of frames) {
     await nextAnimationFrame();
+    const tWall0 = performance.now();
     const res = await engine.stepFrame(cam, waitGpuDone);
+    wallMs.push(performance.now() - tWall0);
     cpuMs.push(res.cpuMs);
-    gpuMs.push(res.gpuDoneMs);
-    if (res.cpuMs > 16.67) over16msCount++;
+    gpuDoneMs.push(res.gpuDoneMs);
+    if (typeof res.gpuTimestampMs === 'number' && Number.isFinite(res.gpuTimestampMs)) {
+      gpuTimestampMs.push(res.gpuTimestampMs);
+    }
   }
-  return {
-    frames: frames.length,
-    cpuP50Ms: percentile(cpuMs, 50),
-    cpuP95Ms: percentile(cpuMs, 95),
-    cpuP99Ms: percentile(cpuMs, 99),
-    gpuP50Ms: percentile(gpuMs, 50),
-    gpuP95Ms: percentile(gpuMs, 95),
-    gpuP99Ms: percentile(gpuMs, 99),
-    over16msCount,
-  };
-}
-
-async function captureToViewpoint(
-  engine: BakeoffEngine,
-  opts: {
-    candidateId: CandidateId;
-    worldId: string;
-    styleId: BakeoffStyleId;
-    view: 'overview' | 'city';
-    camera: BakeoffCamera;
-    includeRawRgba: boolean;
-  },
-): Promise<ViewpointCapture> {
-  const snap = await engine.captureRgba();
-  const pngDataUrl = rgbaToPngDataUrl(snap.rgba, snap.width, snap.height);
-  return {
-    candidateId: opts.candidateId,
-    worldId: opts.worldId,
-    styleId: opts.styleId,
-    view: opts.view,
-    camera: opts.camera,
-    width: snap.width,
-    height: snap.height,
-    pngDataUrl,
-    ...(opts.includeRawRgba ? { rgba: snap.rgba } : {}),
-  };
+  return summarizePhaseSamples(cpuMs, gpuDoneMs, gpuTimestampMs, wallMs);
 }
 
 type IterationOptions = Required<
@@ -156,48 +114,40 @@ type IterationOptions = Required<
     | 'heightCssPx'
     | 'dpr'
     | 'waitGpuDone'
-    | 'captureSnapshots'
-    | 'includeRawRgba'
   >
 > & {
   runIndex: number;
   onStatus?: (message: string) => void;
 };
 
+/** Executes one clean timed iteration with ZERO mid-run `captureRgba()` readbacks. */
 async function runSingleIteration(
   factory: EngineFactory,
   opts: IterationOptions,
-): Promise<{ metrics: BakeoffRunMetrics; overviewCap?: ViewpointCapture; cityCap?: ViewpointCapture }> {
+): Promise<BakeoffRunMetrics> {
   const canvas = createRunCanvas(opts.container, opts.widthCssPx, opts.heightCssPx, opts.dpr);
   const engine = factory();
   try {
     opts.onStatus?.(`${opts.candidateId} run ${opts.runIndex + 1}: init ${opts.world.id} (${opts.styleId})`);
-    const { worldGenMs, capital } = await engine.init(
+    const initRes = await engine.init(
       canvas, opts.widthCssPx, opts.heightCssPx, opts.dpr, opts.world, opts.styleId,
     );
+    const bootMs = initRes.bootMs ?? 0;
+    const { worldGenMs, capital } = initRes;
     const overview = buildOverviewCameraForWorld(opts.world);
     const cityView: BakeoffCamera = { centerLon: capital.lon, centerLat: capital.lat, zoom: CITY_ZOOM };
 
     await engine.setCamera(overview);
+    const tOv0 = performance.now();
     const ovSettle = await engine.waitForSettled();
+    const overviewFirstPaintMs = performance.now() - tOv0;
     const ovStats = await engine.getStats();
-    const wantSnap = opts.captureSnapshots && opts.runIndex === 0;
-    const overviewCap = wantSnap
-      ? await captureToViewpoint(engine, {
-          candidateId: opts.candidateId, worldId: opts.world.id, styleId: opts.styleId,
-          view: 'overview', camera: overview, includeRawRgba: opts.includeRawRgba,
-        })
-      : undefined;
 
     await engine.setCamera(cityView);
+    const tCity0 = performance.now();
     const citySettle = await engine.waitForSettled();
+    const citySettleMs = performance.now() - tCity0;
     const cityStats = await engine.getStats();
-    const cityCap = wantSnap
-      ? await captureToViewpoint(engine, {
-          candidateId: opts.candidateId, worldId: opts.world.id, styleId: opts.styleId,
-          view: 'city', camera: cityView, includeRawRgba: opts.includeRawRgba,
-        })
-      : undefined;
 
     const traj = buildPanZoomTrajectory(overview, capital, opts.widthCssPx);
     const lt = startLongTaskMonitor();
@@ -209,47 +159,28 @@ async function runSingleIteration(
     const finalStats = await engine.getStats();
     const memory = await measureMemorySnapshot(finalStats, opts.runIndex === 0);
     return {
-      overviewCap,
-      cityCap,
-      metrics: {
-        runIndex: opts.runIndex,
-        worldGenMs,
-        capital,
-        overviewFirstPaintMs: ovSettle.settleMs,
-        overviewFrameCount: ovSettle.frameCount,
-        overviewTiles: summarizeTiles(ovStats.tileSamples),
-        citySettleMs: citySettle.settleMs,
-        cityFrameCount: citySettle.frameCount,
-        cityTiles: summarizeTiles(cityStats.tileSamples.slice(ovStats.tileSamples.length)),
-        phases: { overviewPan, zoomIn, cityPan },
-        longTasks,
-        drawCallsLastFrame: finalStats.drawCalls,
-        cachedTiles: finalStats.cachedTiles,
-        memory,
-      },
+      runIndex: opts.runIndex,
+      bootMs,
+      worldGenMs,
+      capital,
+      overviewFirstPaintMs,
+      overviewFrameCount: ovSettle.frameCount,
+      overviewTiles: summarizeTiles(ovStats.tileSamples),
+      citySettleMs,
+      cityFrameCount: citySettle.frameCount,
+      cityTiles: summarizeTiles(cityStats.tileSamples.slice(ovStats.tileSamples.length)),
+      phases: { overviewPan, zoomIn, cityPan },
+      longTasks,
+      drawCallsLastFrame: finalStats.drawCalls,
+      cachedTiles: finalStats.cachedTiles,
+      memory,
     };
   } finally {
     await engine.dispose();
   }
 }
 
-function summarizeScenarioRuns(runs: ReadonlyArray<BakeoffRunMetrics>): BakeoffScenarioResult['summary'] {
-  return {
-    overviewFirstPaintP50Ms: percentile(runs.map((r) => r.overviewFirstPaintMs), 50),
-    overviewFirstPaintP95Ms: percentile(runs.map((r) => r.overviewFirstPaintMs), 95),
-    citySettleP50Ms: percentile(runs.map((r) => r.citySettleMs), 50),
-    citySettleP95Ms: percentile(runs.map((r) => r.citySettleMs), 95),
-    overviewTileP50Ms: percentile(runs.map((r) => r.overviewTiles.totalP50Ms), 50),
-    cityTileP50Ms: percentile(runs.map((r) => r.cityTiles.totalP50Ms), 50),
-    overviewPanCpuP50Ms: percentile(runs.map((r) => r.phases.overviewPan.cpuP50Ms), 50),
-    zoomInCpuP50Ms: percentile(runs.map((r) => r.phases.zoomIn.cpuP50Ms), 50),
-    cityPanCpuP50Ms: percentile(runs.map((r) => r.phases.cityPan.cpuP50Ms), 50),
-    longTaskCountP50: percentile(runs.map((r) => r.longTasks.count), 50),
-    longTaskTotalP50Ms: percentile(runs.map((r) => r.longTasks.totalMs), 50),
-  };
-}
-
-/** Runs a full cold-start + city-zoom + 180-frame trajectory scenario across `runs` iterations. */
+/** Runs a full cold-start + city-zoom + 180-frame trajectory scenario across `runs` timed iterations. */
 export async function runScenario(options: RunScenarioOptions): Promise<BakeoffScenarioResult> {
   const factory = getCandidateFactory(options.candidateId);
   if (!factory) {
@@ -259,28 +190,40 @@ export async function runScenario(options: RunScenarioOptions): Promise<BakeoffS
   const widthCssPx = options.widthCssPx ?? 1280;
   const heightCssPx = options.heightCssPx ?? 720;
   const dpr = options.dpr ?? (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+  const waitGpuDone = options.waitGpuDone ?? true;
 
   const runs: BakeoffRunMetrics[] = [];
-  const captures: BakeoffScenarioResult['captures'] = {};
   for (let i = 0; i < runsCount; i++) {
-    const res = await runSingleIteration(factory, {
-      candidateId: options.candidateId,
-      world: options.world,
-      styleId: options.styleId,
-      container: options.container,
-      widthCssPx,
-      heightCssPx,
-      dpr,
-      waitGpuDone: options.waitGpuDone ?? false,
-      captureSnapshots: options.captureSnapshots ?? true,
-      includeRawRgba: options.includeRawRgba ?? false,
-      runIndex: i,
-      onStatus: options.onStatus,
-    });
-    runs.push(res.metrics);
-    if (res.overviewCap) captures.overview = res.overviewCap;
-    if (res.cityCap) captures.city = res.cityCap;
+    runs.push(
+      await runSingleIteration(factory, {
+        candidateId: options.candidateId,
+        world: options.world,
+        styleId: options.styleId,
+        container: options.container,
+        widthCssPx,
+        heightCssPx,
+        dpr,
+        waitGpuDone,
+        runIndex: i,
+        onStatus: options.onStatus,
+      }),
+    );
   }
+
+  const captures =
+    options.captureSnapshots ?? true
+      ? await captureScenarioViewpoints(factory, {
+          candidateId: options.candidateId,
+          world: options.world,
+          styleId: options.styleId,
+          container: options.container,
+          widthCssPx,
+          heightCssPx,
+          dpr,
+          includeRawRgba: options.includeRawRgba ?? false,
+          onStatus: options.onStatus,
+        })
+      : {};
 
   return {
     candidateId: options.candidateId,

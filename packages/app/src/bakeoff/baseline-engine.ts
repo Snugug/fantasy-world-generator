@@ -1,22 +1,26 @@
 import { clampLat, type TileCoord } from '@fantasy-maps/core';
 import { MapRenderer } from '@fantasy-maps/renderer';
 import { computeOverviewTiles, pickBestTileIndex, tileCoordKey } from '../lib/tile-scheduler.js';
-import type { WorkerRequest, WorkerResponse, WorldSummary } from '../worker/protocol.js';
+import type { WorkerResponse } from '../worker/protocol.js';
 import { estimateTilePayloadBytes } from '../worker/tile-cache-db.js';
 import {
   buildSliceStyle,
-  clearTileCacheDb,
+  clearBakeoffCaches,
   collectBaselineStats,
   filterStyleToSlice,
   installDrawCallCounter,
+  WebGl2GpuTimer,
 } from './baseline-helpers.js';
+import { BaselineWorkerClient } from './baseline-worker-client.js';
 import { findLargestRailCapital } from './camera-script.js';
 import { flipRgbaTopDown } from './pixel-diff.js';
+import { computeBakeoffThreadBudget } from './telemetry.js';
 import type {
   BakeoffCamera,
   BakeoffEngine,
   BakeoffFrameStats,
   BakeoffInitResult,
+  BakeoffStepResult,
   BakeoffStyleId,
   BakeoffWorldConfig,
   TileTimingSample,
@@ -27,9 +31,15 @@ export { buildSliceStyle, filterStyleToSlice };
 const MAX_CONCURRENT_TILES = 8;
 const SETTLE_TIMEOUT_MS = 90_000;
 
+interface QueuedTile {
+  coord: TileCoord;
+  enqueuedAt: number;
+}
+
 interface InFlightTile {
   key: string;
   coord: TileCoord;
+  enqueuedAt: number;
   sentAt: number;
 }
 
@@ -38,11 +48,11 @@ class BaselineEngine implements BakeoffEngine {
 
   private canvas: HTMLCanvasElement | null = null;
   private renderer: MapRenderer | null = null;
-  private worker: Worker | null = null;
-  private nextRequestId = 1;
+  private gpuTimer: WebGl2GpuTimer | null = null;
+  private client: BaselineWorkerClient | null = null;
   private firstTilesNotified = false;
   private overviewKeys = new Set<string>();
-  private queued: TileCoord[] = [];
+  private queued: QueuedTile[] = [];
   private inFlightByReqId = new Map<number, InFlightTile>();
   private tileSamples: TileTimingSample[] = [];
   private tileGpuBytes = new Map<string, number>();
@@ -50,8 +60,6 @@ class BaselineEngine implements BakeoffEngine {
   private drawCalls = 0;
   private restoreDrawHooks: (() => void) | null = null;
   private onTileSettledHook: (() => void) | null = null;
-  private genReqId = -1;
-  private onGenDone: ((err: Error | null, summary?: WorldSummary) => void) | null = null;
 
   async init(
     canvas: HTMLCanvasElement,
@@ -61,7 +69,8 @@ class BaselineEngine implements BakeoffEngine {
     world: BakeoffWorldConfig,
     styleId: BakeoffStyleId,
   ): Promise<BakeoffInitResult> {
-    await clearTileCacheDb();
+    await clearBakeoffCaches();
+    const tBoot0 = performance.now();
     this.canvas = canvas;
     canvas.style.width = `${widthCssPx}px`;
     canvas.style.height = `${heightCssPx}px`;
@@ -73,13 +82,23 @@ class BaselineEngine implements BakeoffEngine {
       onRequestTile: (coord) => this.enqueueTile(coord),
     });
     this.renderer.camera.resize(widthCssPx, heightCssPx);
+    this.gpuTimer = new WebGl2GpuTimer(this.renderer.gl);
     this.restoreDrawHooks = installDrawCallCounter(this.renderer.gl, () => {
       this.drawCalls++;
     });
 
-    const t0 = performance.now();
-    const summary = await this.spawnAndGenerateWorld(world);
-    const worldGenMs = performance.now() - t0;
+    this.client = new BaselineWorkerClient({
+      onTile: (msg) => this.onTileReceived(msg),
+      onTileError: (reqId) => this.onTileError(reqId),
+    });
+
+    const tSpawn = performance.now();
+    const summary = await this.client.spawnAndGenerate(world);
+    await this.client.prewarmTileCaches(computeBakeoffThreadBudget().baselineEffectiveTileWorkers);
+    const tGenEnd = performance.now();
+    const genStart = this.client.meshStartTimestamp ?? tSpawn;
+    const bootMs = Math.max(0, genStart - tBoot0);
+    const worldGenMs = Math.max(0, tGenEnd - genStart);
 
     this.renderer.setPlanetRadiusMeters(summary.meta.planetRadiusMeters);
     this.renderer.uploadGlyphAtlas(summary.glyphAtlas);
@@ -87,57 +106,16 @@ class BaselineEngine implements BakeoffEngine {
     this.overviewKeys = new Set(
       computeOverviewTiles(summary.meta.bounds, 4).tiles.map(tileCoordKey),
     );
-    return { worldGenMs, capital: findLargestRailCapital(summary.settlements) };
+    return { bootMs, worldGenMs, capital: findLargestRailCapital(summary.settlements) };
   }
 
-  private spawnAndGenerateWorld(world: BakeoffWorldConfig): Promise<WorldSummary> {
-    const worker = new Worker(new URL('../worker/world.worker.ts', import.meta.url), {
-      type: 'module',
-      name: 'world',
-    });
-    this.worker = worker;
-    this.genReqId = this.nextRequestId++;
-
-    return new Promise<WorldSummary>((resolve, reject) => {
-      this.onGenDone = (err, summary) => {
-        this.onGenDone = null;
-        if (err || !summary) reject(err ?? new Error('Missing world summary'));
-        else resolve(summary);
-      };
-      worker.onmessage = (ev: MessageEvent<WorkerResponse>) => this.onWorkerMessage(ev.data);
-      worker.onerror = (ev: ErrorEvent) =>
-        this.onGenDone?.(new Error(ev.message || 'Baseline world worker crashed'));
-      worker.postMessage({
-        type: 'generate',
-        requestId: this.genReqId,
-        worldSeed: world.seed,
-        params: { template: world.templateId, targetCellCount: world.targetCellCount },
-      } satisfies WorkerRequest);
-    });
-  }
-
-  private onWorkerMessage(msg: WorkerResponse): void {
-    if (msg.type === 'generated' && msg.requestId === this.genReqId) {
-      this.onGenDone?.(null, msg.summary);
-      return;
-    }
-    if (msg.type === 'error') {
-      if (msg.requestId === this.genReqId) {
-        this.onGenDone?.(new Error(msg.message));
-        return;
-      }
-      const failed = this.inFlightByReqId.get(msg.requestId);
-      if (failed) {
-        this.inFlightByReqId.delete(msg.requestId);
-        this.renderer?.cancelTile(failed.coord);
-        this.pumpTileQueue();
-        this.onTileSettledHook?.();
-      }
-      return;
-    }
-    if (msg.type === 'tile') {
-      this.onTileReceived(msg);
-    }
+  private onTileError(requestId: number): void {
+    const failed = this.inFlightByReqId.get(requestId);
+    if (!failed) return;
+    this.inFlightByReqId.delete(requestId);
+    this.renderer?.cancelTile(failed.coord);
+    this.pumpTileQueue();
+    this.onTileSettledHook?.();
   }
 
   private onTileReceived(msg: Extract<WorkerResponse, { type: 'tile' }>): void {
@@ -146,11 +124,14 @@ class BaselineEngine implements BakeoffEngine {
     if (!this.renderer) return;
 
     const key = rec?.key ?? tileCoordKey(msg.payload.coord);
+    const receivedAt = performance.now();
     this.pumpTileQueue();
-    const tUpload0 = performance.now();
     this.renderer.uploadTile(msg.payload, { pinned: this.overviewKeys.has(key) });
-    const uploadMs = performance.now() - tUpload0;
-    const totalMs = rec ? performance.now() - rec.sentAt : uploadMs;
+    const uploadedAt = performance.now();
+    const uploadMs = uploadedAt - receivedAt;
+    const queueWaitMs = rec ? Math.max(0, rec.sentAt - rec.enqueuedAt) : 0;
+    const compileMs = rec ? Math.max(0, receivedAt - rec.sentAt) : 0;
+    const totalMs = rec ? uploadedAt - rec.enqueuedAt : uploadMs;
 
     this.tileGpuBytes.set(key, estimateTilePayloadBytes(msg.payload));
     this.tileSamples.push({
@@ -158,6 +139,8 @@ class BaselineEngine implements BakeoffEngine {
       x: msg.payload.coord.x,
       y: msg.payload.coord.y,
       totalMs,
+      queueWaitMs,
+      compileMs,
       uploadMs,
     });
     this.onTileSettledHook?.();
@@ -168,8 +151,8 @@ class BaselineEngine implements BakeoffEngine {
     for (const rec of this.inFlightByReqId.values()) {
       if (rec.key === key) return;
     }
-    if (this.queued.some((c) => tileCoordKey(c) === key)) return;
-    this.queued.push(coord);
+    if (this.queued.some((q) => tileCoordKey(q.coord) === key)) return;
+    this.queued.push({ coord, enqueuedAt: performance.now() });
     this.pumpTileQueue();
   }
 
@@ -177,10 +160,10 @@ class BaselineEngine implements BakeoffEngine {
     if (!this.renderer) return;
     const targetZ = Math.min(20, Math.max(0, Math.floor(this.renderer.camera.zoom)));
     const cancelled: TileCoord[] = [];
-    this.queued = this.queued.filter((c) => {
-      if (c.z === targetZ) return true;
-      this.renderer!.cancelTile(c);
-      cancelled.push(c);
+    this.queued = this.queued.filter((item) => {
+      if (item.coord.z === targetZ) return true;
+      this.renderer!.cancelTile(item.coord);
+      cancelled.push(item.coord);
       return false;
     });
     for (const [reqId, rec] of this.inFlightByReqId.entries()) {
@@ -189,35 +172,33 @@ class BaselineEngine implements BakeoffEngine {
       this.renderer.cancelTile(rec.coord);
       cancelled.push(rec.coord);
     }
-    if (cancelled.length > 0) {
-      this.worker?.postMessage({ type: 'cancelTiles', epoch: 1, coords: cancelled } satisfies WorkerRequest);
-    }
+    this.client?.cancelTiles(cancelled);
   }
 
   private pumpTileQueue(): void {
-    if (!this.renderer || !this.worker) return;
+    if (!this.renderer || !this.client) return;
     this.pruneObsoleteZoomTiles();
     const cam = this.renderer.camera;
     const targetZ = Math.min(20, Math.max(0, Math.floor(cam.zoom)));
 
     while (this.inFlightByReqId.size < MAX_CONCURRENT_TILES && this.queued.length > 0) {
-      const idx = pickBestTileIndex(this.queued, targetZ, cam.centerLon, cam.centerLat);
+      const idx = pickBestTileIndex(
+        this.queued.map((q) => q.coord),
+        targetZ,
+        cam.centerLon,
+        cam.centerLat,
+      );
       if (idx < 0) break;
-      const [coord] = this.queued.splice(idx, 1);
-      if (!coord) break;
-      const requestId = this.nextRequestId++;
+      const [item] = this.queued.splice(idx, 1);
+      if (!item) break;
+      const requestId = this.client.allocRequestId();
       this.inFlightByReqId.set(requestId, {
-        key: tileCoordKey(coord),
-        coord,
+        key: tileCoordKey(item.coord),
+        coord: item.coord,
+        enqueuedAt: item.enqueuedAt,
         sentAt: performance.now(),
       });
-      this.worker.postMessage({
-        type: 'requestTile',
-        requestId,
-        epoch: 1,
-        coord,
-        priority: 'visible',
-      } satisfies WorkerRequest);
+      this.client.requestTile(requestId, item.coord);
     }
   }
 
@@ -276,22 +257,27 @@ class BaselineEngine implements BakeoffEngine {
     this.renderAndCount();
     frameCount++;
     renderer.gl.finish();
+    this.gpuTimer?.clear();
     if (!this.firstTilesNotified) {
       this.firstTilesNotified = true;
-      this.worker?.postMessage({ type: 'firstTilesReady' } satisfies WorkerRequest);
+      this.client?.notifyFirstTilesReady();
     }
     return { settleMs: performance.now() - t0, frameCount };
   }
 
-  async stepFrame(cam: BakeoffCamera, waitGpuDone = false): Promise<{ cpuMs: number; gpuDoneMs: number }> {
+  async stepFrame(cam: BakeoffCamera, waitGpuDone = true): Promise<BakeoffStepResult> {
     const renderer = this.renderer;
     if (!renderer) throw new Error('BaselineEngine.stepFrame called before init');
     await this.setCamera(cam);
     const t0 = performance.now();
+    const query = this.gpuTimer?.begin() ?? null;
     this.renderAndCount();
+    this.gpuTimer?.end(query);
     const cpuMs = performance.now() - t0;
     if (waitGpuDone) renderer.gl.finish();
-    return { cpuMs, gpuDoneMs: performance.now() - t0 };
+    const gpuDoneMs = performance.now() - t0;
+    const gpuTimestampMs = this.gpuTimer?.pollLatestMs() ?? null;
+    return { cpuMs, gpuDoneMs, gpuTimestampMs };
   }
 
   async captureRgba(): Promise<{ width: number; height: number; rgba: Uint8Array }> {
@@ -311,6 +297,7 @@ class BaselineEngine implements BakeoffEngine {
   }
 
   async getStats(): Promise<BakeoffFrameStats> {
+    const wasmMemoryBytes = (await this.client?.getWasmMemoryBytes()) ?? 0;
     return collectBaselineStats(
       this.renderer,
       this.tileGpuBytes,
@@ -318,22 +305,24 @@ class BaselineEngine implements BakeoffEngine {
       this.queued.length + this.inFlightByReqId.size,
       this.drawCalls,
       this.tileSamples,
+      wasmMemoryBytes,
     );
   }
 
   async dispose(): Promise<void> {
     this.onTileSettledHook = null;
-    this.onGenDone = null;
+    this.gpuTimer?.clear();
+    this.gpuTimer = null;
     this.restoreDrawHooks?.();
     this.restoreDrawHooks = null;
-    this.worker?.terminate();
-    this.worker = null;
+    this.client?.dispose();
+    this.client = null;
     this.renderer?.destroy();
     this.renderer = null;
     this.canvas = null;
     this.queued = [];
     this.inFlightByReqId.clear();
-    await clearTileCacheDb();
+    await clearBakeoffCaches();
   }
 }
 

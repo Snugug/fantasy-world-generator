@@ -1,4 +1,14 @@
-export type CandidateId = 'baseline' | 'a' | 'b' | 'c';
+export type CandidateId = 'baseline' | 'a' | 'b' | 'c' | 'd';
+
+export const ALL_CANDIDATE_IDS: readonly CandidateId[] = ['baseline', 'a', 'b', 'c', 'd'] as const;
+
+export const CANDIDATE_LABELS: Readonly<Record<CandidateId, string>> = {
+  baseline: 'Baseline (TS WebGL2 + Pool)',
+  a: 'A: Rust + WebGPU (GPU-First)',
+  b: 'B: Rust + WebGPU (WASM Tiles)',
+  c: 'C: Rust + WebGL2 (WASM Tiles)',
+  d: 'D: Rust + WebGL2 (GPU-First)',
+};
 
 export type BakeoffStyleId = 'clean-atlas' | 'fantasy-parchment';
 
@@ -20,9 +30,11 @@ export interface TileTimingSample {
   x: number;
   y: number;
   totalMs: number;
-  gpuComputeMs?: number;
+  queueWaitMs?: number;
+  compileMs?: number;
   cpuPrepMs?: number;
-  uploadMs: number;
+  gpuComputeMs?: number;
+  uploadMs?: number;
 }
 
 export interface BakeoffFrameStats {
@@ -35,8 +47,17 @@ export interface BakeoffFrameStats {
 }
 
 export interface BakeoffInitResult {
+  /** Engine/WASM/device/atlas bootstrap time prior to world generation (defaults to 0). */
+  bootMs?: number;
   worldGenMs: number;
   capital: { lon: number; lat: number };
+}
+
+export interface BakeoffStepResult {
+  cpuMs: number;
+  gpuDoneMs: number;
+  /** True hardware GPU execution time via WebGPU `timestamp-query` or WebGL2 disjoint timer query. */
+  gpuTimestampMs?: number | null;
 }
 
 export interface BakeoffEngine {
@@ -54,7 +75,7 @@ export interface BakeoffEngine {
   /** Waits until all tiles for the current camera are compiled, uploaded, and drawn. */
   waitForSettled(): Promise<{ settleMs: number; frameCount: number }>;
   /** Renders one frame at the given camera; resolves when submitted (and optionally GPU-finished). */
-  stepFrame(cam: BakeoffCamera, waitGpuDone?: boolean): Promise<{ cpuMs: number; gpuDoneMs: number }>;
+  stepFrame(cam: BakeoffCamera, waitGpuDone?: boolean): Promise<BakeoffStepResult>;
   /** Captures RGBA8 top-down pixels at current framebuffer resolution for parity diffing. */
   captureRgba(): Promise<{ width: number; height: number; rgba: Uint8Array }>;
   getStats(): Promise<BakeoffFrameStats>;
@@ -115,18 +136,36 @@ export interface PhaseTimingSummary {
   gpuP50Ms: number;
   gpuP95Ms: number;
   gpuP99Ms: number;
+  gpuTimestampP50Ms: number | null;
+  gpuTimestampP95Ms: number | null;
+  wallP50Ms: number;
+  wallP95Ms: number;
+  wallP99Ms: number;
+  /** Kept for compatibility; equals `over16msCpuCount`. */
   over16msCount: number;
+  over16msCpuCount: number;
+  over16msGpuCount: number;
+  over16msWallCount: number;
 }
 
-export interface TileSetSummary {
+export interface TileTimingSummary {
   tileCount: number;
   totalP50Ms: number;
   totalP95Ms: number;
+  queueWaitP50Ms?: number;
+  queueWaitP95Ms?: number;
+  compileP50Ms?: number;
+  compileP95Ms?: number;
+  cpuPrepP50Ms?: number;
+  cpuPrepP95Ms?: number;
+  gpuComputeP50Ms?: number;
+  gpuComputeP95Ms?: number;
   uploadP50Ms: number;
   uploadP95Ms: number;
-  gpuComputeP50Ms?: number;
-  cpuPrepP50Ms?: number;
 }
+
+/** Backward-compatible alias for `TileTimingSummary`. */
+export type TileSetSummary = TileTimingSummary;
 
 export interface LongTaskSummary {
   supported: boolean;
@@ -144,14 +183,15 @@ export interface MemorySnapshot {
 
 export interface BakeoffRunMetrics {
   runIndex: number;
+  bootMs: number;
   worldGenMs: number;
   capital: { lon: number; lat: number };
   overviewFirstPaintMs: number;
   overviewFrameCount: number;
-  overviewTiles: TileSetSummary;
+  overviewTiles: TileTimingSummary;
   citySettleMs: number;
   cityFrameCount: number;
-  cityTiles: TileSetSummary;
+  cityTiles: TileTimingSummary;
   phases: {
     overviewPan: PhaseTimingSummary;
     zoomIn: PhaseTimingSummary;
@@ -184,6 +224,8 @@ export interface BakeoffScenarioResult {
   dpr: number;
   runs: BakeoffRunMetrics[];
   summary: {
+    bootP50Ms: number;
+    worldGenP50Ms: number;
     overviewFirstPaintP50Ms: number;
     overviewFirstPaintP95Ms: number;
     citySettleP50Ms: number;
@@ -193,6 +235,9 @@ export interface BakeoffScenarioResult {
     overviewPanCpuP50Ms: number;
     zoomInCpuP50Ms: number;
     cityPanCpuP50Ms: number;
+    overviewPanWallP50Ms: number;
+    zoomInWallP50Ms: number;
+    cityPanWallP50Ms: number;
     longTaskCountP50: number;
     longTaskTotalP50Ms: number;
   };
@@ -202,15 +247,27 @@ export interface BakeoffScenarioResult {
   };
 }
 
+export interface ThreadBudgetInfo {
+  bakeoffRayonThreads: number;
+  baselineWorldThreads: number;
+  baselineTileWorkers: number;
+  baselineTileThreadsEach: number;
+  baselineEffectiveTileWorkers: number;
+  baselinePeakConcurrentThreads: number;
+  baselineTotalPoolThreads: number;
+}
+
 export interface GpuProbeInfo {
   crossOriginIsolated: boolean;
   hardwareConcurrency: number;
   devicePixelRatio: number;
+  threadBudget: ThreadBudgetInfo;
   webgl2: {
     available: boolean;
     vendor: string | null;
     renderer: string | null;
     maxSamples: number | null;
+    disjointTimerQuery: boolean;
   };
   webgpu: {
     available: boolean;
@@ -220,7 +277,19 @@ export interface GpuProbeInfo {
     adapterDescription: string | null;
     isFallbackAdapter: boolean | null;
     float32Filterable: boolean;
+    timestampQuery: boolean;
   };
+}
+
+export interface CapitalDivergenceWarning {
+  worldId: string;
+  referenceCandidate: CandidateId;
+  referenceCapital: { lon: number; lat: number };
+  candidateId: CandidateId;
+  capital: { lon: number; lat: number };
+  deltaLonDeg: number;
+  deltaLatDeg: number;
+  maxDeltaDeg: number;
 }
 
 export interface WgslModuleValidation {
@@ -240,4 +309,5 @@ export interface BakeoffReport {
   generatedAtIso: string;
   gpu: GpuProbeInfo;
   scenarios: BakeoffScenarioResult[];
+  capitalWarnings?: CapitalDivergenceWarning[];
 }

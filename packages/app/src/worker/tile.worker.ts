@@ -10,11 +10,13 @@ import type {
 import {
   compileTileBundleWasm,
   fillPolygonsWasm,
+  getWasmThreadPoolSize,
   labelAnchorsWasm,
   registerWorldJsbBytes,
   synthesizeRuralSiteGeometry,
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/worldgen';
+import initWasm from '../../../worldgen/wasm/fmg_wasm.js';
 import {
   setPolygonFiller,
   setLabelAnchorAccelerator,
@@ -117,15 +119,33 @@ export type TileWorkerRequest =
     };
 
 export type TileWorkerResponse =
-  | { type: 'ready'; worldGen: number }
+  | { type: 'ready'; worldGen: number; wasmMemoryBytes?: number }
   | {
       type: 'tileDone';
       jobId: number;
       worldGen: number;
       payload: CompiledTilePayload;
       newlySynthesized: Array<{ id: number; geometry: RealizedSettlementGeometry }>;
+      wasmMemoryBytes?: number;
     }
   | { type: 'tileError'; jobId: number; worldGen: number; message: string };
+
+let localWasmMemory: WebAssembly.Memory | null = null;
+
+function readLocalWasmMemoryBytes(): number {
+  return localWasmMemory?.buffer.byteLength ?? 0;
+}
+
+async function cacheLocalWasmMemory(): Promise<void> {
+  if (localWasmMemory || getWasmThreadPoolSize() === 0) return;
+  try {
+    localWasmMemory = (await initWasm()).memory;
+  } catch {
+    // Ignore when WASM is unavailable (e.g. unit tests).
+  }
+}
+
+void cacheLocalWasmMemory();
 
 const MAX_CACHED_CITIES = 256;
 const cityGeometryCache = new Map<number, RealizedSettlementGeometry>();
@@ -203,7 +223,11 @@ function initWorld(msg: InitWorldRequest): void {
     naturalLandmarksSource: msg.naturalLandmarksSource ?? null,
     resolveRuralSiteGeometry,
   });
-  const ready: TileWorkerResponse = { type: 'ready', worldGen: msg.worldGen };
+  const ready: TileWorkerResponse = {
+    type: 'ready',
+    worldGen: msg.worldGen,
+    wasmMemoryBytes: readLocalWasmMemoryBytes(),
+  };
   self.postMessage(ready);
 }
 
@@ -256,6 +280,7 @@ function compileTile(msg: CompileTileRequest): void {
     worldGen: msg.worldGen,
     payload,
     newlySynthesized,
+    wasmMemoryBytes: readLocalWasmMemoryBytes(),
   };
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(done, transferables);
 }
