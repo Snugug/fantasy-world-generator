@@ -1,5 +1,6 @@
 // Terrain Relief Hillshade Shader (Fantasy Parchment theme) — concatenated after `common.wgsl`.
 // Zero vertex buffer: `@builtin(vertex_index)` emits 6-vertex unit quad [0..1] (`draw(6, 1, 0, 0)`).
+// Reads `.r` elevation only: compatible with BOTH `r32float` (compute) and `rgba32float` textures.
 // Set `USE_MANUAL_BILINEAR = true` (with `unfilterable-float` + `non-filtering` sampler) when
 // `float32-filterable` is unavailable on the adapter.
 

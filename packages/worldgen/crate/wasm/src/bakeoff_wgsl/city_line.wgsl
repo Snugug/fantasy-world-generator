@@ -1,10 +1,9 @@
 // City Line Shader (`city-streets`, `city-rail-tracks`, `city-walls`, `city-details`, `city-rail-details`)
 // Concatenated after `common.wgsl`.
-// Vertex stride: 40 bytes (@location(0..3): pos, extrude, uv, meta).
-// Uniforms:
-//   frame.zoom, frame.pixel_ratio, frame.px_per_meter, frame.theme_mode
-//   tile.tile_coord = (x, y, z, layer_opacity)
-//   tile.params0.z  = road_pass (0 single, 1 casing, 2 deck, 3 bridge, 4 rail ballast, 5 sleepers, 6 steel)
+// Vertex stride: 40 bytes (@location(0..3): pos, extrude, uv, fmeta).
+// Pipeline override `ROAD_PASS`: -1 reads `tile.params0.z` (0 single, 1..3 street, 4..6 rail).
+
+override ROAD_PASS: i32 = -1;
 
 struct CityLineVsIn {
   @location(0) pos: vec2<f32>,
@@ -17,12 +16,16 @@ struct CityLineVsOut {
   @builtin(position) clip_pos: vec4<f32>,
   @location(0) uv: vec2<f32>,
   @location(1) line_metrics: vec2<f32>,
-  @location(2) fmeta: vec4<f32>,
+  @location(2) @interpolate(flat) fmeta: vec4<f32>,
 };
 
 @vertex
 fn vs_main(in: CityLineVsIn) -> CityLineVsOut {
-  let px_per_tile_unit = (512.0 * exp2(frame.zoom - tile.tile_coord.z)) / 4096.0;
+  let px_per_tile_unit = select(
+    (512.0 * exp2(frame.zoom - tile.tile_coord.z)) / 4096.0,
+    512.0 * exp2(frame.zoom) * tile.extra.w,
+    tile.extra.w > 0.0
+  );
   let phys_width_px = max(0.05, in.fmeta.z * px_per_tile_unit);
   let line_kind = i32(floor(in.fmeta.w + 0.5));
   let z = frame.zoom;
@@ -87,7 +90,7 @@ fn street_pass_color(kerb: vec3<f32>, road: vec3<f32>, core: f32, pass_casing: b
   return mix(kerb, road, core);
 }
 
-fn wall_core_color(line_kind: i32, pal: CityPalette, s_px: f32, half_w: f32) -> vec3<f32> {
+fn wall_core_color(line_kind: i32, idx: u32, s_px: f32, half_w: f32) -> vec3<f32> {
   switch (line_kind) {
     case 10: {
       let merlon = 1.0 - smoothstep(0.45, 0.65, fract(s_px / max(8.0, half_w * 2.4)));
@@ -95,9 +98,9 @@ fn wall_core_color(line_kind: i32, pal: CityPalette, s_px: f32, half_w: f32) -> 
     }
     case 11: { return vec3<f32>(0.55, 0.53, 0.49); }
     case 12: { return vec3<f32>(0.73, 0.57, 0.41); }
-    case 13: { return mix(pal.ground * 0.82, vec3<f32>(0.52, 0.47, 0.35), 0.55); }
+    case 13: { return mix(CITY_PALETTE_LUT[idx].ground * 0.82, vec3<f32>(0.52, 0.47, 0.35), 0.55); }
     case 14: { return vec3<f32>(0.47, 0.33, 0.21); }
-    case 15: { return mix(pal.roof_a, pal.plaza, 0.35); }
+    case 15: { return mix(CITY_PALETTE_LUT[idx].roof_a, CITY_PALETTE_LUT[idx].plaza, 0.35); }
     case 16: { return vec3<f32>(0.54, 0.38, 0.19); }
     case 17: { return vec3<f32>(0.28, 0.44, 0.24); }
     default: { return vec3<f32>(0.76, 0.58, 0.28); }
@@ -107,9 +110,9 @@ fn wall_core_color(line_kind: i32, pal: CityPalette, s_px: f32, half_w: f32) -> 
 @fragment
 fn fs_main(in: CityLineVsOut) -> MrtOut {
   if (in.fmeta.w < 0.01) { discard; }
-  let style_idx = clamp(i32(floor(in.fmeta.y + 0.5)), 0, 26);
+  let idx = u32(clamp(i32(floor(in.fmeta.y + 0.5)), 0, 26));
   let line_kind = i32(floor(in.fmeta.z + 0.5));
-  let road_pass = tile.params0.z;
+  let road_pass = select(f32(ROAD_PASS), tile.params0.z, ROAD_PASS < 0);
 
   let pass_casing = road_pass > 0.5 && road_pass < 1.5;
   let pass_deck = road_pass > 1.5 && road_pass < 2.5;
@@ -122,18 +125,16 @@ fn fs_main(in: CityLineVsOut) -> MrtOut {
   if (pass_deck && (line_kind == 3 || line_kind == 5 || line_kind == 7 || line_kind == 25 || line_kind == 8 || line_kind == 35 || line_kind >= 40)) { discard; }
   if (pass_over && (line_kind != 3 && line_kind != 7)) { discard; }
 
-  let pal = get_city_palette(style_idx);
   let abs_y = abs(in.uv.y);
   let s_px = in.line_metrics.x;
   let half_w = max(in.line_metrics.y, 1.0);
   let aa_y = clamp(0.65 / half_w, 0.015, 0.22);
 
-  var col = pal.plaza;
+  var col = CITY_PALETTE_LUT[idx].plaza;
   var mask = 1.0 - smoothstep(1.0 - aa_y * 1.35, 1.0, abs_y);
   var alpha = 1.0;
 
   if (line_kind == 7 || line_kind == 25 || line_kind == 41) {
-    // Unharmonized physical rails matching overworld `rails` seamlessly across city boundaries.
     let rail_dark = vec3<f32>(0.07, 0.09, 0.12);
     let rail_sleeper = mix(rail_dark, vec3<f32>(0.32, 0.29, 0.26), 0.34);
     let rail_light = vec3<f32>(0.98, 0.99, 1.0);
@@ -189,26 +190,26 @@ fn fs_main(in: CityLineVsOut) -> MrtOut {
   } else if (line_kind == 4) {
     alpha = 0.95;
     let core = 1.0 - smoothstep(0.64 - aa_y, 0.64 + aa_y, abs_y);
-    col = street_pass_color(pal.roof_b * 0.55, pal.roof_a, core, pass_casing, pass_deck);
+    col = street_pass_color(CITY_PALETTE_LUT[idx].roof_b * 0.55, CITY_PALETTE_LUT[idx].roof_a, core, pass_casing, pass_deck);
     if (pass_deck) { mask = core; }
   } else if (line_kind == 5) {
     alpha = 0.88;
     let period = max(10.0, half_w * 3.2);
     if (fract(s_px / period) > 0.56) { discard; }
     let core = 1.0 - smoothstep(0.60 - aa_y, 0.60 + aa_y, abs_y);
-    col = mix(vec3<f32>(0.18, 0.14, 0.12), pal.accent, core);
+    col = mix(vec3<f32>(0.18, 0.14, 0.12), CITY_PALETTE_LUT[idx].accent, core);
   } else if (line_kind == 6) {
     let core = 1.0 - smoothstep(0.58 - aa_y, 0.58 + aa_y, abs_y);
     col = street_pass_color(vec3<f32>(0.26, 0.13, 0.06), vec3<f32>(0.87, 0.58, 0.26), core, pass_casing, pass_deck);
     if (pass_deck) { mask = core; }
   } else if (line_kind == 24) {
-    col = mix(vec3<f32>(0.33, 0.31, 0.29), pal.plaza, 0.15);
+    col = mix(vec3<f32>(0.33, 0.31, 0.29), CITY_PALETTE_LUT[idx].plaza, 0.15);
     alpha = 0.92;
   } else if (line_kind >= 26 && line_kind <= 33) {
     let t = (line_kind - 26) % 4;
     let bridge = line_kind <= 29;
-    var kerb = pal.roof_b * 0.55;
-    var road = pal.roof_a;
+    var kerb = CITY_PALETTE_LUT[idx].roof_b * 0.55;
+    var road = CITY_PALETTE_LUT[idx].roof_a;
     if (t == 0) { kerb = vec3<f32>(0.26, 0.13, 0.06); road = vec3<f32>(0.85, 0.53, 0.20); }
     else if (t == 1) { kerb = vec3<f32>(0.36, 0.21, 0.11); road = vec3<f32>(0.91, 0.72, 0.44); }
     else if (t == 2) { kerb = vec3<f32>(0.46, 0.31, 0.19); road = vec3<f32>(0.90, 0.79, 0.59); }
@@ -245,7 +246,7 @@ fn fs_main(in: CityLineVsOut) -> MrtOut {
     let coping_in = 1.0 - smoothstep(0.74 - aa_b, 0.74 + aa_b, abs_y);
     col = mix(vec3<f32>(0.14, 0.10, 0.07), mix(vec3<f32>(0.88, 0.85, 0.78), vec3<f32>(0.62, 0.58, 0.52), deck_in), coping_in);
   } else if (line_kind >= 36 && line_kind <= 38) {
-    if (line_kind == 36) { col = mix(pal.flora * 0.72, vec3<f32>(0.24, 0.36, 0.20), 0.52); alpha = 0.80; }
+    if (line_kind == 36) { col = mix(CITY_PALETTE_LUT[idx].flora * 0.72, vec3<f32>(0.24, 0.36, 0.20), 0.52); alpha = 0.80; }
     else if (line_kind == 37) { col = vec3<f32>(0.54, 0.51, 0.46); alpha = 0.76; }
     else { col = vec3<f32>(0.48, 0.38, 0.27); alpha = 0.74; }
   } else if (line_kind == 39) {
@@ -261,7 +262,7 @@ fn fs_main(in: CityLineVsOut) -> MrtOut {
     alpha = 0.98;
   } else if (line_kind == 8) {
     alpha = 0.94;
-    col = mix(pal.plaza * 0.62, pal.water_col, 1.0 - smoothstep(0.70 - aa_y, 0.70 + aa_y, abs_y));
+    col = mix(CITY_PALETTE_LUT[idx].plaza * 0.62, CITY_PALETTE_LUT[idx].water_col, 1.0 - smoothstep(0.70 - aa_y, 0.70 + aa_y, abs_y));
   } else if (line_kind >= 10 && line_kind <= 19) {
     let core = 1.0 - smoothstep(0.68 - aa_y, 0.68 + aa_y, abs_y);
     var edge_ink = vec3<f32>(0.16, 0.14, 0.12);
@@ -272,11 +273,11 @@ fn fs_main(in: CityLineVsOut) -> MrtOut {
       let phase = fract(s_px / period);
       let gap_roll = fract(sin(block_idx * 91.7 + in.fmeta.x * 13.1) * 43758.5453);
       if (phase > 0.72 || (gap_roll > 0.74 && phase > 0.44)) { discard; }
-      core_col = mix(vec3<f32>(0.82, 0.79, 0.72), pal.flora * 0.70, gap_roll * 0.14);
+      core_col = mix(vec3<f32>(0.82, 0.79, 0.72), CITY_PALETTE_LUT[idx].flora * 0.70, gap_roll * 0.14);
       edge_ink = vec3<f32>(0.18, 0.17, 0.15);
       alpha = 0.96;
     } else {
-      core_col = wall_core_color(line_kind, pal, s_px, half_w);
+      core_col = wall_core_color(line_kind, idx, s_px, half_w);
     }
     col = mix(edge_ink, core_col, core);
   } else if (line_kind == 20) {
@@ -291,7 +292,7 @@ fn fs_main(in: CityLineVsOut) -> MrtOut {
   } else {
     alpha = 0.82;
     if (fract(s_px / 8.0) > 0.55) { discard; }
-    col = mix(pal.accent, vec3<f32>(0.22, 0.18, 0.15), 0.45);
+    col = mix(CITY_PALETTE_LUT[idx].accent, vec3<f32>(0.22, 0.18, 0.15), 0.45);
   }
 
   col = harmonize_city_theme(col, frame.theme_mode);
