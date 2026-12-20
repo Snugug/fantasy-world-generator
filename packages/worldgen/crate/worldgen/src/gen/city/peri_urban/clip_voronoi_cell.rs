@@ -1,8 +1,8 @@
 //! Clip voronoi cell for peri urban.
 
-use super::build_peri_urban_belt_args::PeriUrbanBelt;
+use super::belt_context::PeriUrbanBelt;
 use super::collect_passing_routes::min_dist_to_segs;
-use super::populate_orchard_canopies::{poly_perimeter, ClippedParcel};
+use super::orchard_canopies::{poly_perimeter, ClippedParcel};
 use super::split_poly_across_segments::{clearance_boxes_of, push_poly_box, split_poly_across_segments};
 use crate::gen::city::cadastral_fields::{
     clip_poly_outside_wall_segment, clip_polygon_half_plane, inset_convex_poly, polygon_stats, VoronoiParcelSeed,
@@ -170,8 +170,13 @@ impl PeriUrbanBelt<'_, '_> {
         });
     }
 
-    /// Part of `buildPeriUrbanBelt`: `trimPolyToDryLand`, `polyCrossesCorridor`, `wallClipBoxes`, `clippedCells`,
-    /// `clipVoronoiCell`, `seismic` and what goes with them.
+    /// Precomputes padded bounding boxes for all field-splitting road and river corridors.
+    pub fn build_corridor_split_boxes(&mut self) {
+        self.corridor_split_boxes = clearance_boxes_of(&self.corridor_segs);
+    }
+
+    /// Clips all exterior Voronoi parcel cells against walls, corridors, and shorelines, then
+    /// reserves special-use extractive and industrial parcels.
     pub fn clip_cells_and_reserve_special_uses(&mut self) {
         self.wall_clip_boxes = clearance_boxes_of(&self.wall_segs);
         for ci in 0..self.voronoi_cells.len() {

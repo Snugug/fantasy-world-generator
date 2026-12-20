@@ -1,7 +1,7 @@
-// `worldStudioStoreOnCameraMoved`, `worldStudioStoreNewWorld`, `worldStudioStoreSetMapWidthKm`, `worldStudioStoreSyncRendererTransportLayers`, `worldStudioStoreSetTravelSpeedKmh`, `worldStudioStorePostPipeline2` and what goes with them.
+// `worldStudioStoreOnCameraMoved`, `worldStudioStoreNewWorld`, `worldStudioStoreSetMapWidthKm`, `worldStudioStoreSyncRendererTransportLayers`, `worldStudioStoreSetTravelSpeedKmh` and what goes with them.
 import { tickProgress } from '../loading-progress.js';
 import { type MapA11yFeature, STREET_A11Y_MIN_ZOOM } from '../map-a11y/model.js';
-import { generateRequestFor, type PipelineRequestBody } from '../persistence/recipe.js';
+import { generateRequestFor } from '../persistence/recipe.js';
 import { worldCurrentSaveSlice, worldNameSlice } from '../persistence/slices/index.js';
 import { worldSettingsOf } from '../persistence/studio-session.svelte.js';
 import { crashProgress, retryPlan } from '../pipeline-replies.js';
@@ -12,7 +12,6 @@ import {
   MIN_TRAVEL_SPEED_KMH,
   type TravelMode,
 } from '../studioHelpers.js';
-import { worldStudioStorePostPipeline } from './world-studio-store-save-world.js';
 import type { WorldStudioStore } from './world-studio-store.js';
 import { DEFAULT_MAP_WIDTH_KM, type GeoBounds, MAX_MAP_WIDTH_KM, MIN_MAP_WIDTH_KM } from '@fantasy-maps/core';
 
@@ -68,11 +67,6 @@ export function worldStudioStoreSetTravelSpeedKmh(self: WorldStudioStore, mode: 
   if (!Number.isFinite(kmh)) return;
   const v = Math.min(MAX_TRAVEL_SPEED_KMH, Math.max(MIN_TRAVEL_SPEED_KMH, kmh));
   self.travelSpeedsKmh = { ...self.travelSpeedsKmh, [mode]: v };
-}
-
-/** Starts a pipeline request: resets tile/hit state, starts progress, posts with a fresh requestId. */
-export function worldStudioStorePostPipeline2(self: WorldStudioStore, req: PipelineRequestBody, record: boolean): void {
-  return worldStudioStorePostPipeline(self, req, record);
 }
 
 /** Re-runs the failed run (after an error). */

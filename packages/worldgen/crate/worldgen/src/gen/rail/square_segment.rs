@@ -3,13 +3,21 @@
 use crate::core::Settlement;
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
+use crate::gen::rail::plan_square_ends::SquareLine;
 use crate::gen::rail::plan_straighten::call_limit;
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
 use crate::gen::rail::square_path::SquareCtx;
-use crate::gen::rail::square_segment_args::SquareSegmentArgs;
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
+
+/// The line's path, whether it may run on past its ends, the line, and which stretch.
+pub struct SquareSegmentArgs<'s, 'p> {
+    pub path: &'p [u32],
+    pub run_on: bool,
+    pub line: &'s SquareLine<'p>,
+    pub si: usize,
+}
 
 /// The stretch and its two stations.
 pub struct SquareStretch {

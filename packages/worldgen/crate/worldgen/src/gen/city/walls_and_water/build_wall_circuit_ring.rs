@@ -1,4 +1,4 @@
-//! INTERFACE SETTLED BY THE CITY LEAD: `WaterAreaMask` and `WallsAndWaterResult`.
+//! Wall circuit ring geometry builder, unwalled-style lookup, and `WallsAndWaterResult` types.
 
 use crate::core::{
     ArchitecturalStyle, CityFortNode, CityWallSegment, CityWaterArea, CityWaterLine, Prng,

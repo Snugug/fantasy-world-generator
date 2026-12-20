@@ -1,5 +1,4 @@
-//! How one bridgehead of an urban bridge joins the streets on its bank (part of the bridge
-//! connectivity guarantee): already joined, by a connector, or not at all.
+//! Resolves how each urban bridgehead connects onto same-bank city streets (already joined, dry connector/elbow, or prune).
 
 use super::bridge_connectivity::{bank_has_realized_network, is_connectable_street, segment_stays_dry};
 use super::raw_street_line::RawStreetLine;

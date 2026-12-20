@@ -1,7 +1,7 @@
 //! The harbor waterfront at the chosen shore edge: its shore arc, the normal into the water and
 //! the envelope's reach out to it (the harbor half of scan-shore-rings.ts).
 
-use super::build_city_site_context_args::{BestShore, SiteBuild};
+use super::site_build::{BestShore, SiteBuild};
 use super::get_world_water_index::HarborWaterfront;
 use super::scan_shore_rings::or_one;
 use crate::gen::city::geom_helpers::Pt;

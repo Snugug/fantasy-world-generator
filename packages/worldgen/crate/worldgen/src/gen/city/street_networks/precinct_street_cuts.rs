@@ -1,5 +1,4 @@
-//! A skyport's or teleportation circle's precinct is kept clear of streets (part of encode-new-raw-lines.ts):
-//! every street is cut where it would come onto the precinct; a street ending there is the way in.
+//! Cuts streets at circular skyport and teleportation-circle precincts so transit plazas stay clear of through traffic.
 
 use super::generate_street_network::StreetNetworkState;
 use super::raw_street_line::RawStreetLine;

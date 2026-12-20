@@ -2,7 +2,7 @@
 //! (for TS tile rendering) and `deflected_rail_corridors` (for Rust city clearance) from the exact
 //! same dry-routed, minimum-curve-radius-respecting approach curves.
 
-use super::build_city_site_context_args::SiteBuild;
+use super::site_build::SiteBuild;
 use super::rail_approach_curve::ApproachObstacles;
 use super::rail_approach_direct::shore_splice_s;
 use super::rail_approach_helpers::{corridor_bank_info, cum_arc, route_local_from_station, sample_at_arc};

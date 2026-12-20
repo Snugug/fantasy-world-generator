@@ -7,8 +7,9 @@ use super::landlocked_seas::fill_landlocked_seas;
 use super::run_template_script::run_template_script;
 use crate::core::{create_prng, derive_seed, LandmassTemplate as T, MeshGraph, WorldMeta, WorldState};
 use crate::gen::noise::create_noise_2d;
-use crate::gen::tectonics::generate_tectonic_topology_args::GenerateTectonicTopologyArgs;
-use crate::gen::tectonics::{finalize_tectonic_volcanoes, generate_tectonic_topology, is_tectonic_template};
+use crate::gen::tectonics::{
+    finalize_tectonic_volcanoes, generate_tectonic_topology, is_tectonic_template, GenerateTectonicTopologyArgs,
+};
 
 
 /// Shifts the heightmap so that between `min_frac` and `max_frac` of the counted cells (all, or

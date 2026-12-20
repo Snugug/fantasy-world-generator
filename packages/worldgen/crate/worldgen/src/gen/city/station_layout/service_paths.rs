@@ -1,16 +1,14 @@
-//! Service paths for station layout.
+//! Stage 7 of station layout: assigns services to tracks, footprints added crossovers, and computes `local_box`.
 
-use super::add_seg::{SegPart, SegStreet};
-use super::assign_station_services::assign_station_services;
-use super::layout_station_once_args::LayoutStationOnce;
-use super::assign_station_services_args::{AssignInput, AssignLane};
+use super::building_and_turntable::{SegPart, SegStreet};
+use super::layout_context::StationLayoutContext;
+use super::service_assignment_state::{assign_station_services, AssignInput, AssignLane};
 use super::station_layout::{StationDir, StationGoodsLayout, StationPlatformKind, AB, TRACK_HALF_WIDTH_M};
 use crate::core::trip_service_id_for;
 use crate::gen::city::geom_helpers::Pt;
 
-
-impl<'s, 'a> LayoutStationOnce<'s, 'a> {
-    /// The lanes as `assignStationServices` reads them: each with its track, its polyline and the running line it leaves at each end.
+impl<'s, 'a> StationLayoutContext<'s, 'a> {
+    /// Builds `AssignLane` descriptors for service assignment from the laid-out lanes and throat fans.
     fn assign_lanes(&self) -> Vec<AssignLane> {
         self
             .lanes
@@ -53,7 +51,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         })
     }
 
-    /// Facing crossovers added by assignStationServices are part of the station's core track footprint.
+    /// Facing crossovers added by `assign_station_services` are part of the station's core track footprint.
     fn add_assigned_track_footprints(&mut self) {
         for ti in self.tracks_before_assign..self.tracks_out.len() {
             let tp = self.tracks_out[ti].pts.clone();
@@ -84,8 +82,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         local_box
     }
 
-    /// Part of `layoutStationOnce`: `servicePaths`, `localBox`.
-    pub fn service_paths_part(&mut self) {
+    /// Stage 7: assigns services to station tracks, records footprints of added crossovers, and computes `local_box`.
+    pub(super) fn assign_services_and_bounds(&mut self) {
         let (hub, u, l) = (self.hub, self.u, self.l);
         let to_world = move |s: f64, y: f64| -> Pt { [hub[0] + u[0] * s + l[0] * y, hub[1] + u[1] * s + l[1] * y] };
         let lanes = self.assign_lanes();

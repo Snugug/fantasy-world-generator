@@ -1,7 +1,7 @@
-//! The harbor's works at the waterfront: the quay line and apron, the piers or river jetties
-//! and the ocean breakwaters (the harbor half of push-water-area.ts).
+//! The harbor's works at the waterfront: the quay line and apron, the piers or river jetties,
+//! and the ocean breakwaters.
 
-use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
+use super::fortification_state::WallsAndWaterState;
 use crate::core::{encode_meter_polyline, CityWaterKind, CityWaterLine, InstitutionKind, SettlementScaleBand, SettlementTerrainFeature};
 use crate::gen::city::geom_helpers::{rect_poly, Pt};
 use crate::gen::city::site_context::get_world_water_index::HarborWaterfront;
@@ -33,7 +33,7 @@ impl HarborWorks<'_, '_> {
     }
 
     /// Emit bank-conforming dry quay apron: check ALL corners and edges against river mouths & rail!
-    fn quay_clear(&self, part: &WallsAndWaterIsNearRoadOrRailCorridor, len_m: f64) -> bool {
+    fn quay_clear(&self, part: &WallsAndWaterState, len_m: f64) -> bool {
         let (ctx, anchor_point) = (self.ctx, self.anchor_point);
         let poly = self.quay_apron(len_m);
         if self.blocks_river_mouth(anchor_point[0], anchor_point[1], 16.0) {
@@ -57,7 +57,7 @@ impl HarborWorks<'_, '_> {
     }
 
     /// The quay apron at full length where that is clear, else at 45% of it, else none.
-    fn emit_quay_apron(&self, part: &mut WallsAndWaterIsNearRoadOrRailCorridor) {
+    fn emit_quay_apron(&self, part: &mut WallsAndWaterState) {
         let quay_len = self.quay_len;
         if self.quay_clear(part, quay_len) {
             part.push_water_area(CityWaterKind::Quay, &self.quay_apron(quay_len), 8, None);
@@ -68,7 +68,7 @@ impl HarborWorks<'_, '_> {
 
     /// Whether any of a pier's or breakwater's root, middle and tip falls in a river mouth
     /// (by `mouth_m`) or near a road or rail corridor (by `corridor_m`).
-    fn any_spot_blocked(&self, part: &WallsAndWaterIsNearRoadOrRailCorridor, spots: [Pt; 3], mouth_m: f64, corridor_m: f64) -> bool {
+    fn any_spot_blocked(&self, part: &WallsAndWaterState, spots: [Pt; 3], mouth_m: f64, corridor_m: f64) -> bool {
         spots.iter().any(|p| self.blocks_river_mouth(p[0], p[1], mouth_m))
             || spots.iter().any(|p| part.is_near_road_or_rail_corridor(p[0], p[1], corridor_m))
     }
@@ -89,7 +89,7 @@ impl HarborWorks<'_, '_> {
     }
 
     /// The piers (or river jetties) spaced along the quay.
-    fn emit_piers(&self, part: &mut WallsAndWaterIsNearRoadOrRailCorridor, pier_len: f64) {
+    fn emit_piers(&self, part: &mut WallsAndWaterState, pier_len: f64) {
         let (ctx, is_ocean, anchor_point, tangent_angle_rad, nx, ny, quay_len) =
             (self.ctx, self.is_ocean, self.anchor_point, self.tangent_angle_rad, self.nx, self.ny, self.quay_len);
         let tx = -ny;
@@ -123,7 +123,7 @@ impl HarborWorks<'_, '_> {
     }
 
     /// The two angled breakwaters flanking an ocean harbor.
-    fn emit_breakwaters(&self, part: &mut WallsAndWaterIsNearRoadOrRailCorridor, pier_len: f64) {
+    fn emit_breakwaters(&self, part: &mut WallsAndWaterState, pier_len: f64) {
         let (anchor_point, tangent_angle_rad, nx, ny, quay_len) = (self.anchor_point, self.tangent_angle_rad, self.nx, self.ny, self.quay_len);
         let tx = -ny;
         let ty = nx;
@@ -149,7 +149,7 @@ impl HarborWorks<'_, '_> {
 }
 
 /// The quay line along the shore arc.
-fn push_quay_line(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, shore_arc: &[Pt], width_meters: f64, min_zoom: u32) {
+fn push_quay_line(part: &mut WallsAndWaterState, shore_arc: &[Pt], width_meters: f64, min_zoom: u32) {
     part.water_lines.push(CityWaterLine {
         id: part.water_line_id,
         kind: CityWaterKind::Quay,
@@ -161,7 +161,7 @@ fn push_quay_line(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, shore_arc: &
 }
 
 /// A port's quay line, apron, piers and (on the ocean, past village size) breakwaters.
-fn emit_port(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySiteContext, hw: &HarborWaterfront) {
+fn emit_port(part: &mut WallsAndWaterState, ctx: &CitySiteContext, hw: &HarborWaterfront) {
     let base_radius_m = part.base_radius_m;
     let scale_band = part.scale_band;
     let is_ocean = hw.is_ocean;
@@ -185,7 +185,7 @@ fn emit_port(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySiteCon
 }
 
 /// Harbor waterfront quay, ocean breakwaters, and water-facing piers/river jetties
-pub(super) fn emit_harbor_works(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySiteContext) {
+pub(super) fn emit_harbor_works(part: &mut WallsAndWaterState, ctx: &CitySiteContext) {
     let settlement = part.settlement;
     let has_port_feature = part.terrain_features.contains(&SettlementTerrainFeature::Harbor)
         || settlement.institutions.iter().any(|inst| inst.kind == InstitutionKind::Harbor || inst.kind == InstitutionKind::NavalYard);

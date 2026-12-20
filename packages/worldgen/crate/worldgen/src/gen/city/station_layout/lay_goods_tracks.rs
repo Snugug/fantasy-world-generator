@@ -1,14 +1,13 @@
-//! The goods tracks of lay-yard.ts: the yard beside the platforms, the branch and its depot, and a depot
-//! station's exchange sidings.
+//! Goods track laying: on-site goods yard, separate freight branch and depot, and exchange sidings.
 
 use super::exchange_choice::ExchangeChoice;
 use super::lay_yard::{YardFrame, YardOpts};
-use super::layout_station_once_args::LayoutStationOnce;
+use super::layout_context::StationLayoutContext;
 use super::station_layout::{diverge_pts, StationEnd, StationTrack, StationTrackRole};
 use super::yard_choice::YardChoice;
 use crate::gen::city::geom_helpers::Pt;
 
-impl<'s, 'a> LayoutStationOnce<'s, 'a> {
+impl<'s, 'a> StationLayoutContext<'s, 'a> {
     /// The goods yard beside the platforms: its lead off the outermost track, its headshunt and its sidings.
     pub(super) fn lay_goods_yard(&mut self, yc: YardChoice, sidings: i64) {
         let n_turn = self.n_turn;

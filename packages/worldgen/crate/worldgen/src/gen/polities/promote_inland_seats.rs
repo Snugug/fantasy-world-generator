@@ -183,8 +183,8 @@ impl SeatPromotion<'_> {
     }
 }
 
-/// Part of `generateSettlementsAndPolities`: promotes inland provincial seats, then stores the
-/// settlements and polities in the state and subdivides the polities.
+/// Promotes inland provincial seats, stores settlements and polities on `state`, and runs
+/// administrative subdivision generation.
 pub fn settlements_and_polities_promote_inland_seats(
     state: &mut WorldState,
     tp: SettlementsAndPolitiesTryPlaceCapital,

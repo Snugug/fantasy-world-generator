@@ -1,4 +1,4 @@
-//! The crooked Mediterranean gateway strait (part of `heightmap-generator-stamp-island-cluster.ts`).
+//! Carves the crooked Mediterranean gateway strait and oceanic funnel gulf.
 
 use super::get_blob_power::clamp;
 use super::heightmap_generator::HeightmapGenerator;

@@ -1,6 +1,6 @@
 //! Continuous urban riverbank stone embankments (`CityWaterKind::Quay`).
 
-use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
+use super::fortification_state::WallsAndWaterState;
 use crate::core::{encode_meter_polyline, CityWaterKind, CityWaterLine, SettlementScaleBand};
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, ensure_winding, Pt};
 use crate::gen::city::site_context::get_world_water_index::LocalRiverRun;
@@ -40,7 +40,7 @@ struct BankSide {
 }
 
 /// Emits the quay line and ribbon gathered so far (if it has two points) and starts afresh.
-fn flush_bank_quay(cur: &mut Vec<Pt>, part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, side: BankSide) {
+fn flush_bank_quay(cur: &mut Vec<Pt>, part: &mut WallsAndWaterState<'_, '_>, side: BankSide) {
     let BankSide { sgn, quay_w, .. } = side;
     if cur.len() >= 2 {
         part.water_lines.push(CityWaterLine {
@@ -59,7 +59,7 @@ fn flush_bank_quay(cur: &mut Vec<Pt>, part: &mut WallsAndWaterIsNearRoadOrRailCo
 }
 
 /// Whether the way from `a` to `b` keeps `clear_m` off every road and rail corridor.
-fn bank_step_clear(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, a: Pt, b: Pt, clear_m: f64) -> bool {
+fn bank_step_clear(part: &WallsAndWaterState<'_, '_>, a: Pt, b: Pt, clear_m: f64) -> bool {
     let d = crate::math::len2(b[0] - a[0], b[1] - a[1]);
     let steps = ((d / 12.0).ceil() as usize).clamp(1, 16);
     for s in 1..=steps {
@@ -75,7 +75,7 @@ fn bank_step_clear(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, a: Pt, 
 
 /// The quay point on this bank beside vertex `i` of the run, when the channel is wide enough
 /// there, within reach of the centre and short of the mouth.
-fn bank_quay_point(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, run: &LocalRiverRun, i: usize, side: BankSide) -> Option<Pt> {
+fn bank_quay_point(part: &WallsAndWaterState<'_, '_>, run: &LocalRiverRun, i: usize, side: BankSide) -> Option<Pt> {
     let (cx, cy) = (part.cx, part.cy);
     let BankSide { sgn, reach_r, .. } = side;
     let p = run.pts[i];
@@ -100,7 +100,7 @@ fn bank_quay_point(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, run: &L
 }
 
 /// Embanks one side of a river run, breaking the quay wherever a point fails.
-fn embank_side(part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, ctx: &CitySiteContext, run: &LocalRiverRun, side: BankSide) {
+fn embank_side(part: &mut WallsAndWaterState<'_, '_>, ctx: &CitySiteContext, run: &LocalRiverRun, side: BankSide) {
     let quay_w = side.quay_w;
     let mut cur: Vec<Pt> = Vec::new();
     for i in 0..run.pts.len() {
@@ -126,7 +126,7 @@ fn embank_side(part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, ctx: &C
 /// Emits continuous stone `Quay` riverbank embankments along built-up urban river reaches inside
 /// `base_radius_m * 0.90` on allowed dry banks (clear of ocean mouths).
 pub(crate) fn emit_urban_river_embankments(
-    part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
+    part: &mut WallsAndWaterState<'_, '_>,
     ctx: &CitySiteContext,
 ) {
     if !ctx.has_rivers() || part.scale_band == SettlementScaleBand::Village {

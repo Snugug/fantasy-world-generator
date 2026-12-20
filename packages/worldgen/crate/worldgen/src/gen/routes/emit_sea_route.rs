@@ -2,7 +2,6 @@
 
 use super::build_safe_sea_coordinates::build_safe_sea_coordinates;
 use super::find_sea_path::{polyline_length_meters, NetworkAdj, SeaEdgeSet, SeaPathResult};
-use super::generate_routes_args::GenerateRoutesArgs;
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
 use super::sea_network_builder::build_sea_network_routes;
 use crate::core::{AdministrativeTier, Route, RouteMedium, RouteTraffic, Settlement, WorldState};
@@ -182,10 +181,9 @@ fn add_trail_web_links(state: &WorldState, land_network: &LandNetwork, land_netw
     }
 }
 
-/// Part of `generateRoutes`: `meta`, `mesh`, `settlements`, `routes`, `nextRouteId`,
-/// `riverThreshold` and what goes with them.
-pub fn routes_emit_sea_route<'s>(args: &GenerateRoutesArgs<'s>) -> RoutesEmitSeaRoute<'s> {
-    let state: &'s WorldState = args.state;
+/// Initializes pinned routes, builds the land trail web, resolves coastal harbors, and seeds
+/// the primary sea-lane network.
+pub fn routes_emit_sea_route<'s>(state: &'s WorldState) -> RoutesEmitSeaRoute<'s> {
     let meta = &state.meta;
     let mesh = &state.mesh;
     let settlements = &state.settlements;

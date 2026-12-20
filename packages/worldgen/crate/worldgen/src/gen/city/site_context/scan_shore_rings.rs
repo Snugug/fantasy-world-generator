@@ -1,7 +1,6 @@
-//! Implements `or_one` for site context.
+//! Coastal and lake shoreline scanning for harbor siting and envelope bounds setup.
 
-
-use super::build_city_site_context_args::{BestShore, SiteBuild};
+use super::site_build::{BestShore, SiteBuild};
 use crate::core::SettlementTerrainFeature;
 use crate::gen::city::geom_helpers::{ring_bbox, Pt};
 
@@ -132,8 +131,9 @@ impl SiteBuild<'_> {
         self.best_shore = best;
     }
 
-    /// Part of `buildCitySiteContext`: `scanShoreRings`, `harborWaterfront`, `envMinX`, `envMinY`, `envMaxX`, `envMaxY` and what goes with them.
-    pub(crate) fn city_site_context_scan_shore_rings(&mut self) {
+    /// Scans ocean/lake shorelines for a harbor waterfront (or river wharf fallback), records the
+    /// city envelope bounding box, and initializes corridor scan defaults.
+    pub(crate) fn survey_harbor_and_shoreline(&mut self) {
         let settlement = self.settlement;
         let has_rivers = !self.q.local_river_runs.is_empty() || !self.q.local_river_polys.is_empty();
         if !self.q.full_box_dry_land {

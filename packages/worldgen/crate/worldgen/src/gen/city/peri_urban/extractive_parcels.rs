@@ -1,8 +1,8 @@
 //! Dedicated peri-urban Mine, Stone Quarry, or Saltworks complex (uphill/outer rocky fringe!)
 
-use super::build_peri_urban_belt_args::{ExtractiveKind, PeriUrbanBelt};
-use super::peri_urban_belt_populate_parcel_body_args::ParcelBody;
-use super::push_canopy::PeriShape;
+use super::belt_context::{ExtractiveKind, PeriUrbanBelt};
+use super::parcel_classification::ParcelBody;
+use super::parcel_seeding::PeriShape;
 use crate::core::{ArchitecturalStyle, Biome, CityBuildingKind, CityGroundKind, TradeGood, WallMaterial};
 use crate::gen::city::cadastral_fields::{bisect_convex_poly, inset_convex_poly, polygon_stats};
 use crate::gen::rural_economy::resolve_mine_deposit;

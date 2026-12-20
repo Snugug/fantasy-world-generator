@@ -2,7 +2,7 @@
 //! extractive (`QuarryPit`, `IndustrialYard`, `SaltPan`) parcel cleanly to the road network, plus
 //! exact-width riparian dry-land helpers.
 
-use super::build_peri_urban_belt_args::PeriUrbanBelt;
+use super::belt_context::PeriUrbanBelt;
 use crate::core::{dequantize_city_meters, encode_meter_polyline, CityGroundKind, CityStreetSegment, CityStreetTier};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
 use crate::gen::city::station_layout::on_station_footprint;

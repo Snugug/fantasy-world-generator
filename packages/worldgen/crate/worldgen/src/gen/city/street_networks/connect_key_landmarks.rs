@@ -1,10 +1,10 @@
-//! Implements `street_network_connect_key_landmarks` for street networks.
+//! Connects placed key institutions and landmarks into the primary paved street network.
 
 use super::connect_point_to_main_road_network::ConnectOptions;
-use super::encode_new_raw_lines::is_transit_kind;
 use super::generate_street_network::StreetNetworkState;
 use super::landmark_outlines::{crosses_landmark, crosses_station, samples, touches_road, Outlines};
 use super::raw_street_line::StreetNetworkResult;
+use super::street_encoding::is_transit_kind;
 use crate::core::{CityLandmarkFeature, CityStreetTier, InstitutionKind, InstitutionScale};
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::landmarks::LANDMARK_STREET_MARGIN_M;
@@ -169,7 +169,7 @@ impl StreetNetworkState {
     /// landmarks) to the main paved road network.
     pub(crate) fn connect_key_landmarks(&mut self, ctx: &CitySiteContext, landmarks: &[CityLandmarkFeature]) {
         let spur_width = f64::max(8.5, self.profile.arterial_width_m * 0.85);
-        // Each landmark's outline (landmarks.ts parts), for keeping roads at its edge.
+        // Each landmark's footprint outline, for keeping roads at its edge.
         let o = Outlines::of(landmarks);
         // Clear of a landmark's parts: a road's half width and its footway.
         let pad = spur_width / 2.0 + LANDMARK_STREET_MARGIN_M + 0.5;

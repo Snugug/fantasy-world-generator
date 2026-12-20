@@ -1,4 +1,4 @@
-//! The regional highway gate avenues of add-crossing.ts: each gate's road brought in to the main road network.
+//! Regional highway gate avenues connecting external road entries into the urban arterial network.
 
 use super::connect_point_to_main_road_network::ConnectOptions;
 use super::generate_street_network::StreetNetworkState;

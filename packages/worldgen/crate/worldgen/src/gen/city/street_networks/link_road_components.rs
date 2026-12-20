@@ -1,5 +1,4 @@
-//! The links `ensureMainRoadConnectivity` lays between an isolated road component and the primary one
-//! (part of ensure-main-road-connectivity.ts): a straight link, a verified river bridge, or a bypass round the station.
+//! Links isolated main-road components to the primary component via straight roads, verified bridges, or station throat bypasses.
 
 use super::generate_street_network::{EmittedBridge, StreetNetworkState};
 use super::river_crossing_plan::{bridge_budget_for_scale, conflicts_with_any_bridge_or_rail, max_bridge_span_for};

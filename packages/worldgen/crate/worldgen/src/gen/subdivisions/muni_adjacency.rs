@@ -176,7 +176,8 @@ fn name_unpinned_municipalities(
     }
 }
 
-/// Part of `generateSubdivisions`: `muniAdjacency`, `usedMuniNames`.
+/// Assigns exclave municipalities, builds intra-province adjacency, applies greedy tinting,
+/// names municipalities, and writes subdivision results to `state`.
 pub fn subdivisions_muni_adjacency(
     state: &mut WorldState,
     mut pp: SubdivisionsPreservedProvinces,

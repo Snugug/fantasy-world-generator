@@ -1,4 +1,4 @@
-//! INTERFACE SETTLED BY THE CITY LEAD: `WardPartitionResult`.
+//! Ward seed placement, Voronoi half-plane clipping, central plaza geometry, and extramural sprawl rules.
 
 use crate::core::{
     dequantize_city_meters, encode_meter_ring, CityGroundArea, CityWardPolygon, Prng, SettlementScaleBand, WallTopology,
@@ -214,7 +214,7 @@ pub fn enforce_outer_sprawl_outside_walls(
     }
 }
 
-/// `buildPlazaRing(...)` result.
+/// Geometry and radius of the central city plaza.
 pub struct PlazaRing {
     pub ring: Vec<Pt>,
     pub radius_m: f64,

@@ -1,7 +1,7 @@
-//! The waterworks a building style brings: chinampa canals, the baray, the stepwell and the
-//! aguada, millpond or sap basin (the style half of push-water-area.ts).
+//! Style-specific city waterworks: chinampa canals, baray reservoirs, stepwells, and
+//! aguada, millpond, or sap basins.
 
-use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
+use super::fortification_state::WallsAndWaterState;
 use super::urban_canals::emit_connected_urban_canals;
 use crate::core::{ArchitecturalStyle, Biome, CityWaterKind, ManmadeWaterFeature, SettlementScaleBand, SettlementTerrainFeature};
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, rect_poly, regular_poly, rotate_translate};
@@ -9,7 +9,7 @@ use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::{CityStyleProfile, WaterworksFlavor};
 
 /// Central Mexican chinampa canals strictly gated on wetland / canal site
-fn emit_chinampa_canals(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySiteContext) {
+fn emit_chinampa_canals(part: &mut WallsAndWaterState, ctx: &CitySiteContext) {
     let (cx, cy, base_radius_m, primary_axis_rad) = (part.cx, part.cy, part.base_radius_m, part.primary_axis_rad);
     let count = match part.scale_band {
         SettlementScaleBand::Village => 3,
@@ -32,7 +32,7 @@ fn emit_chinampa_canals(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &
 
 /// The city's canals: chinampa strips for a Central Mexican wetland or canal site, else the
 /// connected urban canals.
-pub(super) fn emit_canals(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySiteContext) {
+pub(super) fn emit_canals(part: &mut WallsAndWaterState, ctx: &CitySiteContext) {
     let is_wetland_or_canal_site = part.biome == Biome::Wetland
         || part.terrain_features.contains(&SettlementTerrainFeature::Canals)
         || part.water_features.contains(&ManmadeWaterFeature::Canal);
@@ -44,7 +44,7 @@ pub(super) fn emit_canals(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx:
 }
 
 /// Southeast Asian rectilinear hydraulic Baray reservoir
-pub(super) fn emit_baray(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySiteContext) {
+pub(super) fn emit_baray(part: &mut WallsAndWaterState, ctx: &CitySiteContext) {
     let (cx, cy, base_radius_m, primary_axis_rad) = (part.cx, part.cy, part.base_radius_m, part.primary_axis_rad);
     if part.style == ArchitecturalStyle::SoutheastAsian && part.scale_band != SettlementScaleBand::Village {
         let baray_dist = base_radius_m * 0.58;
@@ -69,7 +69,7 @@ pub(super) fn emit_baray(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: 
 }
 
 /// South Asian stepwell
-pub(super) fn emit_stepwell(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySiteContext) {
+pub(super) fn emit_stepwell(part: &mut WallsAndWaterState, ctx: &CitySiteContext) {
     let (cx, cy, base_radius_m, primary_axis_rad) = (part.cx, part.cy, part.base_radius_m, part.primary_axis_rad);
     if part.style == ArchitecturalStyle::SouthAsian
         && (part.scale_band != SettlementScaleBand::Village || part.water_features.contains(&ManmadeWaterFeature::Reservoir))
@@ -86,7 +86,7 @@ pub(super) fn emit_stepwell(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ct
 }
 
 /// Maya karst aguada reservoir or Hillside Burrow millpond or Living Flora sap basin
-pub(super) fn emit_karst_or_mill_pond(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySiteContext, profile: &CityStyleProfile) {
+pub(super) fn emit_karst_or_mill_pond(part: &mut WallsAndWaterState, ctx: &CitySiteContext, profile: &CityStyleProfile) {
     let (cx, cy, base_radius_m, primary_axis_rad, style) = (part.cx, part.cy, part.base_radius_m, part.primary_axis_rad, part.style);
     if style == ArchitecturalStyle::Maya
         || style == ArchitecturalStyle::LivingFlora

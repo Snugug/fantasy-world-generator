@@ -108,7 +108,7 @@ fn plate_metadata(ctx: &TectonicTopologyFindNearestCell<'_, '_>) -> Vec<Tectonic
     out_plates
 }
 
-/// Part of `generateTectonicTopology`: `plateCounts`.
+/// Sculpts boundary relief, applies coastal detail/smoothing, and writes final plates, boundaries, and volcanoes.
 pub fn tectonic_topology_plate_counts(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, belt: TectonicTopologySculptBeltRanges) {
     let tpl = ctx.tpl;
     let regime = ctx.regime;

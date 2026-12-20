@@ -1,5 +1,4 @@
-//! The running line through the town beyond the station (part of encode-new-raw-lines.ts): every street
-//! crossing it crosses on a bridge where that end of the station is double track, on the level where it is single.
+//! Emits overbridges (double-track) or level crossings (single-track) where streets cross running rail lines outside the station.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 

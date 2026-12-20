@@ -1,4 +1,4 @@
-//! The links it lays between road components are in `link_road_components.rs`.
+//! Main-road connectivity pass and external approach-angle alignment (link helpers live in `link_road_components.rs`).
 
 use std::f64::consts::PI;
 
@@ -14,8 +14,8 @@ pub(crate) struct AxisMatch {
 }
 
 impl StreetNetworkState {
-    /// Part of `generateStreetNetwork`: `realGateAngles`, `transitHubAngles` (the values).
-    pub(crate) fn ensure_main_road_connectivity_part(&mut self, ctx: &CitySiteContext) {
+    /// Collects external highway gate angles and outer transit-hub bearings for pattern alignment.
+    pub(crate) fn collect_approach_angles(&mut self, ctx: &CitySiteContext) {
         self.real_gate_angles = ctx.road_gate_entries.iter().map(|g| g.angle_rad).collect();
         let hubs = [
             ctx.transit_hubs.teleport_hub_meters,

@@ -1,15 +1,15 @@
-//! Siting the station clear of roads and water (ported from road-conflict-at-2.ts).
+//! Siting the rail station clear of roads, water, and the central plaza, plus fallback layout
+//! finalization when no fully clear site exists within reach.
 
-use super::build_city_site_context_args::SiteBuild;
-use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
-use super::road_conflict_at::SitingRoadSeg;
 use super::rail_approach_reach::approaches_reachable;
 use super::rail_approach_solver::{rail_deflect_radius, ApproachSite};
-use super::road_conflict_search::SiteSearch;
-use crate::gen::city::geom_helpers::Pt;
 pub(crate) use super::road_conflict_helpers::box_of;
+use super::road_conflict_search::SiteSearch;
+use super::site_build::SiteBuild;
 use super::site_hub::max_hub_from_center;
+use super::station_layout_eval::{SitingRoadSeg, StationSitingState};
 use crate::core::LandRouteSurface;
+use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::station_layout::{
     footprint_outline_samples, on_station_footprint, on_station_street_block, segment_near_station, FootprintSeg,
     StationLayout,
@@ -22,7 +22,7 @@ pub(crate) enum FoundSite {
     At(StationLayout),
 }
 
-impl RoadConflictAtState<'_, '_> {
+impl StationSitingState<'_, '_> {
     /// `wetAt(0, 0, footprintOutlineSamples(segs, 8))`.
     pub(crate) fn wet_footprint(&self, segs: &[FootprintSeg]) -> bool {
         let pts = footprint_outline_samples(segs, 8.0);
@@ -93,7 +93,41 @@ impl RoadConflictAtState<'_, '_> {
         false
     }
 
-    /// Part of `citySiteContextRoadConflictAt`: `firstPlain`, `firstExchange`, `firstCore`, `outline`, `lastWet`, `sampleBoxes` and what goes with them.
+    /// Finalizes the station layout for the chosen site (or falls back to the nearest off-plaza
+    /// offset when no clear site was found), setting `on_dry_land`.
+    pub(crate) fn layout_for_found_site(&self, first: StationLayout, found: Option<FoundSite>) -> StationLayout {
+        match found {
+            Some(site) => {
+                let mut lay = match site {
+                    FoundSite::First => first,
+                    FoundSite::At(lay) => lay,
+                };
+                lay.on_dry_land = Some(true);
+                lay
+            }
+            None => {
+                // Nothing clear within reach: keep the first layout, moved off the plaza if it can be.
+                let mut lay: Option<StationLayout> = None;
+                for &[along, across_m, _] in &self.offsets {
+                    let ox = self.rux2 * along - self.ruy2 * across_m;
+                    let oy = self.ruy2 * along + self.rux2 * across_m;
+                    if self.plaza_hit(&first, ox, oy) {
+                        continue;
+                    }
+                    if along != 0.0 || across_m != 0.0 {
+                        lay = Some(self.layout_at([self.hub0[0] + ox, self.hub0[1] + oy], false));
+                    }
+                    break;
+                }
+                let mut lay = lay.unwrap_or(first);
+                lay.on_dry_land = Some(!self.wet_footprint(&self.not_bridged(&lay)));
+                lay
+            }
+        }
+    }
+
+    /// Prepares the station's core footprint outline, road-clearance segments, and candidate slide
+    /// offsets, then runs the tiered site search.
     pub(crate) fn search_clear_station_site(&mut self, first: &StationLayout) -> Option<FoundSite> {
         let b = self.b;
         let center = b.q.center;

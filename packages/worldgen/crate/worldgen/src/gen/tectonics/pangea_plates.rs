@@ -1,7 +1,7 @@
 //! Implements `add_pangea_plates` for tectonics.
 
 use super::add_plate::RegimePlatesAddPlate;
-use super::build_regime_plates_args::BuildRegimePlatesArgs;
+use super::build_regime_plates::BuildRegimePlatesArgs;
 use super::build_warp_grid::{clamp, ContinentTier, PlateSeed};
 use crate::core::TectonicCrustKind;
 use std::f64::consts::PI;

@@ -272,7 +272,7 @@ fn sculpt_interior_ranges(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, tar
     }
 }
 
-/// Part of `generateTectonicTopology`: `volcanoCandidateScore`, `volcanoCandidateSetting`, `orog`, `sculptBeltRanges`, ... .
+/// Sculpts subduction, collisional orogeny, and cratonic mountain ranges while scoring volcano candidates.
 pub fn tectonic_topology_sculpt_belt_ranges(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) -> TectonicTopologySculptBeltRanges {
     let n = ctx.n;
     let tpl = ctx.tpl;

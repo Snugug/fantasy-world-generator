@@ -1,9 +1,8 @@
-//! Smelter candidates around placed ore mines (part of step 6 of
-//! packages/generator/src/rural-economy/spur-priority.ts).
+//! Smelter candidate generation around placed ore mines.
 
-use super::is_too_close::SiteCandidate;
 use super::place_rural_sites::RuralSitePlacer;
 use super::resolve_mine_deposit::FOREST_BIOMES;
+use super::site_candidates::SiteCandidate;
 use crate::core::{RuralSiteKind, WorldState, BIOMES};
 use rustc_hash::FxHashSet;
 use std::collections::BTreeSet;
@@ -69,6 +68,6 @@ impl RuralSitePlacer<'_> {
             + (if has_stream { 0.35 } else { 0.0 })
             + (if b_part.on_land_route[c as usize] == 1 { 0.25 } else { 0.0 })
             + b_part.rng.next() * 0.2;
-        self.buckets[RuralSiteKind::Smelter as usize].push(SiteCandidate { cell_id: c, kind: RuralSiteKind::Smelter, score });
+        self.buckets[RuralSiteKind::Smelter as usize].push(SiteCandidate { cell_id: c, score });
     }
 }

@@ -1,5 +1,4 @@
-//! INTERFACE SETTLED BY THE CITY LEAD (site-context builds `StationLayoutInput`): keep these two
-//! structs' fields as they are; the rest of the file is the station-layout port.
+//! Public entry point (`layout_station`), station input types, service-call extraction, and approach helpers.
 
 use super::layout_station_once::layout_station_once;
 use super::station_layout::{diverge_length, StationEnd, StationLayout, StationPlatformKind, StationTrackRole, TRACK_HALF_WIDTH_M};
@@ -81,14 +80,14 @@ pub struct StationApproach {
     pub bearing_rad: f64,
 }
 
-/// `StationLayoutInput.depotTargets`: a list, or a function giving it (called lazily, memoised by the caller).
+/// Candidate depot targets: an eager slice or a lazy callback invoked only when a dock depot is planned.
 #[derive(Clone, Copy)]
 pub enum DepotTargets<'a> {
     List(&'a [Pt]),
     Lazy(&'a dyn Fn() -> Vec<Pt>),
 }
 
-/// `StationLayoutInput`. Closures are borrowed trait objects; `{ ...input, x }` is `StationLayoutInput { x, ..input.clone() }`.
+/// Inputs describing a settlement's rail site, services, and terrain predicates for station layout.
 #[derive(Clone)]
 pub struct StationLayoutInput<'a> {
     pub settlement: &'a Settlement,
@@ -121,7 +120,7 @@ pub struct StationLayoutInput<'a> {
     pub turntable_ext_at: Option<StationEnd>,
     /// Internal (`layoutStation`): custom extension length for `turntableExtAt`.
     pub turntable_ext_m: Option<f64>,
-    /// Capacity of a stretch of track by route id (rail-capacity.ts).
+    /// Capacity of a stretch of track by route id.
     pub stretch_capacity: Option<&'a dyn Fn(u32) -> Option<&'a RailStretchCapacity>>,
     /// Passenger services whose trains are main-line trains.
     pub main_line_service_ids: Option<&'a FxHashSet<u32>>,
@@ -179,7 +178,7 @@ fn least_trains(params: &RailEraParams, kind: RailServiceKind, ends: usize) -> f
     }
 }
 
-/// The station's calls from the world's services (see the TS doc comment).
+/// Extracts per-pass station calls from the world's rail services and their short workings.
 #[allow(clippy::too_many_arguments)]
 pub fn station_calls(
     settlement: &Settlement,
@@ -267,7 +266,7 @@ pub struct PlatformBox {
     pub kind: StationPlatformKind,
 }
 
-/// `layoutStation(input)`.
+/// Lays out a railway station for `input`, retrying with an extended throat end when needed for an engine turntable.
 pub fn layout_station(input: &StationLayoutInput) -> StationLayout {
     let laid = layout_station_once(input);
     if input.plain || laid.turntable_fallback.is_none() || input.turntable_ext_at.is_some() {

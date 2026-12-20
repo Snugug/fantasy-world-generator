@@ -1,7 +1,7 @@
-//! Initialization of `PlaceCityLandmarks` (occupancy reservation including Spring Sanctuary,
-//! water/wall/street indices, pending institution ordering) split out of `is_blocked_spot.rs`.
+//! Initialization of `LandmarkPlacer`: plaza and spring-sanctuary occupancy reservation,
+//! water/wall/street clearance indices, street anchors, and institution placement ordering.
 
-use super::place_city_landmarks_args::{PlaceCityLandmarks, StreetAnchor, WaterRingEntry};
+use super::place_city_landmarks::{LandmarkPlacer, StreetAnchor, WaterRingEntry};
 use super::street_segment_index::{PendingInstitution, StreetSegmentIndex};
 use crate::core::{
     dequantize_city_meters, CityStreetTier, InstitutionKind, InstitutionScale, Prng, SettlementScaleBand,
@@ -14,14 +14,14 @@ use crate::gen::city::walls_and_water::WallsAndWaterResult;
 use crate::gen::city::wards_and_blocks::WardPartitionResult;
 use rustc_hash::FxHashMap;
 
-pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
+pub(super) fn init_landmark_placer<'s, 'a>(
     ctx: &'s CitySiteContext<'a>,
     ward_part: &'s WardPartitionResult,
     streets: &'s StreetNetworkResult,
     walls_water: &'s WallsAndWaterResult,
     occupancy: &'s mut CircleOccupancyGrid,
     rng: &'s mut Prng,
-) -> PlaceCityLandmarks<'s, 'a> {
+) -> LandmarkPlacer<'s, 'a> {
     // Reserve central plaza AND Civic Spring Sanctuary so landmarks/buildings never collide with them!
     occupancy.insert(ward_part.plaza_center[0], ward_part.plaza_center[1], ward_part.plaza_radius_m * 0.95);
     if let Some(sp) = ctx.spring_sanctuary {
@@ -38,7 +38,7 @@ pub fn place_city_landmarks_is_blocked_spot<'s, 'a>(
     let street_anchors = street_anchors_by_distance(streets, ctx.center);
     let main_street_anchors: Vec<StreetAnchor> = street_anchors.iter().copied().filter(|a| a.is_main_road).collect();
     let pending = pending_institutions(ctx);
-    PlaceCityLandmarks {
+    LandmarkPlacer {
         ctx,
         ward_part,
         streets,

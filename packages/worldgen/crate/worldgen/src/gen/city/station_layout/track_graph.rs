@@ -1,8 +1,7 @@
-//! The tracks of a station as `routeTrain` searches them: distances along each track, the nodes where
-//! tracks join and where trains start, and the joins between them.
+//! Station track graph representation for `route_train`: cumulative track geometry, join nodes,
+//! start states, and adjacency lists.
 
-use super::cut_path::TrainState;
-use super::route_train::TrainStart;
+use super::route_train::{TrainStart, TrainState};
 use super::station_layout::{StationTrack, StationTrackRole};
 use crate::gen::city::geom_helpers::Pt;
 

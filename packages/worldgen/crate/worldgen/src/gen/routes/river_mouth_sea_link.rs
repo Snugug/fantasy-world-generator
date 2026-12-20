@@ -3,7 +3,7 @@
 use super::build_safe_sea_coordinates::build_safe_sea_coordinates_with_tangent;
 use super::emit_sea_route::{pair_key_for, RoutesEmitSeaRoute};
 use super::find_sea_path::{find_sea_path, SeaPathResult};
-use super::river_mouth_exit::{RiverMouthExit, RoutesResolveRiverMouthExitResolveRiverMouthExit};
+use super::river_mouth_exit::{RiverMouthExit, RiverMouthExitResolver};
 use super::resolve_settlement_harbor::resolve_settlement_harbor;
 use super::river_mouth_link::push_dedup_f32;
 use super::river_mouth_seam::smooth_mouth_seam;
@@ -101,7 +101,7 @@ fn join_river_to_sea_leg(state: &WorldState, full_coords: &[f32], mouth_exit: &R
 pub fn connect_mouth_to_sea_harbor<'s>(
     state: &'s WorldState,
     part: &mut RoutesEmitSeaRoute<'s>,
-    rme: &RoutesResolveRiverMouthExitResolveRiverMouthExit,
+    rme: &RiverMouthExitResolver,
     s: &'s Settlement,
     harbors: &[&'s Settlement],
     mouth_exit: &RiverMouthExit,

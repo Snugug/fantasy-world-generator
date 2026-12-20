@@ -1,4 +1,4 @@
-//! Implements `build_realized_urban_pad` for wards and blocks.
+//! Realized urban-pad ground polygon wrapping placed buildings, walls, core streets, and in-town landmarks.
 
 use crate::core::{
     dequantize_city_meters, CityBuildingFootprint, CityLandmarkFeature, CityStreetTier,
@@ -11,7 +11,7 @@ use std::f64::consts::PI;
 
 const N: usize = 48;
 
-/// The state `recordSample` closes over.
+/// Angular radial envelope accumulator around the city center.
 struct PadSamples {
     cx: f64,
     cy: f64,

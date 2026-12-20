@@ -1,31 +1,40 @@
-//! Implements `generate_walls_and_water` for walls and water.
+//! Entry point for city wall circuits, fortifications, and waterworks generation.
 
 use super::build_wall_circuit_ring::WallsAndWaterResult;
-use super::generate_walls_and_water_args::GenerateWallsAndWaterArgs;
-use super::is_near_road_or_rail_corridor::build_fortifications;
-use super::push_water_area::emit_city_waterworks;
+use super::city_waterworks::emit_city_waterworks;
+use super::fortification_state::build_fortifications;
 use super::water_gardens_and_aqueduct::emit_water_gardens_and_aqueduct;
 use crate::core::Prng;
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::street_networks::StreetNetworkResult;
 use crate::gen::city::style_profiles::CityStyleProfile;
 
+/// Shared inputs for wall-circuit and waterworks generation passes.
+pub(super) struct WallsAndWaterArgs<'a, 'c> {
+    pub ctx: &'a CitySiteContext<'c>,
+    pub profile: &'a CityStyleProfile,
+    pub streets: &'a StreetNetworkResult,
+    pub rng: &'a mut Prng,
+}
+
+/// Generates city fortification circuits, bastions, gatehouses, moats, quays, canals,
+/// basins, water gardens, and aqueducts.
 pub fn generate_walls_and_water(
     ctx: &CitySiteContext,
     profile: &CityStyleProfile,
     streets: &StreetNetworkResult,
     rng: &mut Prng,
 ) -> WallsAndWaterResult {
-    let mut args = GenerateWallsAndWaterArgs { ctx, profile, streets, rng };
-    let mut part = build_fortifications(&mut args);
-    emit_city_waterworks(&mut args, &mut part);
-    emit_water_gardens_and_aqueduct(&mut args, &mut part);
+    let mut args = WallsAndWaterArgs { ctx, profile, streets, rng };
+    let mut state = build_fortifications(&mut args);
+    emit_city_waterworks(&mut args, &mut state);
+    emit_water_gardens_and_aqueduct(&mut args, &mut state);
     WallsAndWaterResult {
-        walls: part.walls,
-        fort_nodes: part.fort_nodes,
-        water_areas: part.water_areas,
-        water_lines: part.water_lines,
-        wall_radii: part.wall_radii,
-        water_area_rings: part.water_area_rings,
+        walls: state.walls,
+        fort_nodes: state.fort_nodes,
+        water_areas: state.water_areas,
+        water_lines: state.water_lines,
+        wall_radii: state.wall_radii,
+        water_area_rings: state.water_area_rings,
     }
 }

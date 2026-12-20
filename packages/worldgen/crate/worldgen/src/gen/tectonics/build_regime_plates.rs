@@ -1,13 +1,21 @@
-//! Build regime plates (`RegimePlates`, `build_regime_plates`) for tectonics.
+//! Tectonic regime plate layout and mantle hotspot seeding.
 
-use super::add_plate::regime_plates_add_plate;
-use super::build_regime_plates_args::BuildRegimePlatesArgs;
+use super::add_plate::{regime_plates_add_plate, RegimePlatesAddPlate};
 use super::build_warp_grid::{Hotspot, InternalPlate, RiftAxis};
-use super::hs_count::regime_plates_hs_count;
-use super::seed_hotspots::regime_plates_seed_hotspots;
-use crate::core::{LandmassTemplate, Prng};
+use super::continents_plates::add_continents_plates;
+use super::pangea_plates::add_pangea_plates;
+use super::regime_plate_layouts::{add_fractious_plates, add_old_world_plates, add_shattered_plates};
+use crate::core::{LandmassTemplate as T, LandmassTemplate, Prng};
 use rustc_hash::FxHashSet;
 
+/// Parameters for constructing a tectonic regime's plate layout.
+pub struct BuildRegimePlatesArgs<'a> {
+    pub template: LandmassTemplate,
+    pub r: f64,
+    pub rng: &'a mut Prng,
+}
+
+/// Generated plate configuration, mantle hotspots, axis flips, and divergent pairs for a template.
 pub struct RegimePlates {
     pub plates: Vec<InternalPlate>,
     pub hotspots: Vec<Hotspot>,
@@ -17,11 +25,43 @@ pub struct RegimePlates {
     pub rift_axis: Option<RiftAxis>,
 }
 
+/// Populates plates for the active landmass template and draws the mantle hotspot count (1–3).
+fn populate_regime_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate) -> u32 {
+    let template = args.template;
+    if template == T::Continents || template == T::Continent {
+        add_continents_plates(args, ap);
+    } else if template == T::Pangea {
+        add_pangea_plates(args, ap);
+    } else if template == T::OldWorld {
+        add_old_world_plates(args, ap);
+    } else if template == T::Shattered {
+        add_shattered_plates(args, ap);
+    } else {
+        add_fractious_plates(args, ap);
+    }
+    // Mantle hotspots (1-3 stationary plumes whose trails align with overriding plate drift)
+    args.rng.int(1.0, 3.0) as u32
+}
+
+/// Seeds `hs_count` stationary mantle hotspots across the map interior.
+fn seed_hotspots(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate, hs_count: u32) {
+    let r = args.r;
+    let rng = &mut *args.rng;
+    for _ in 0..hs_count {
+        let x = rng.range(0.20, 0.80) * r;
+        let y = rng.range(0.20, 0.80);
+        let strength = rng.range(0.72, 1.05);
+        let trail_len = rng.range(0.14, 0.25);
+        ap.hotspots.push(Hotspot { x, y, strength, trail_len, plate_idx: 0 });
+    }
+}
+
+/// Builds the tectonic plates, rift metadata, and mantle hotspots for `template`.
 pub fn build_regime_plates(template: LandmassTemplate, r: f64, rng: &mut Prng) -> RegimePlates {
     let mut args = BuildRegimePlatesArgs { template, r, rng };
     let mut ap = regime_plates_add_plate(&mut args);
-    let hs_count = regime_plates_hs_count(&mut args, &mut ap);
-    regime_plates_seed_hotspots(&mut args, &mut ap, hs_count);
+    let hs_count = populate_regime_plates(&mut args, &mut ap);
+    seed_hotspots(&mut args, &mut ap, hs_count);
     RegimePlates {
         plates: ap.plates,
         hotspots: ap.hotspots,

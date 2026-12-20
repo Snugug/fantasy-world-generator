@@ -1,10 +1,9 @@
 //! Inner Von Thünen belt hugging the town edge: market gardens, draft paddocks, riverside
 //! meadows and town pastures.
 
-use super::build_peri_urban_belt_args::PeriUrbanBelt;
-use super::is_inner::IsInnerPart;
-use super::peri_urban_belt_populate_parcel_body_args::ParcelBody;
-use super::push_canopy::PeriShape;
+use super::belt_context::PeriUrbanBelt;
+use super::parcel_classification::{ParcelBody, ParcelProximity};
+use super::parcel_seeding::PeriShape;
 use crate::core::{CityBuildingKind, CityGroundKind};
 use crate::gen::city::cadastral_fields::{bisect_convex_poly, polygon_stats};
 
@@ -97,10 +96,10 @@ impl PeriUrbanBelt<'_, '_> {
     }
 
     /// Inner Von Thünen belt hugging the town edge
-    pub(super) fn populate_inner_belt_parcel(&mut self, body: &ParcelBody, is_inner_part: &IsInnerPart) {
-        let near_river = is_inner_part.near_river;
+    pub(super) fn populate_inner_belt_parcel(&mut self, body: &ParcelBody, proximity: &ParcelProximity) {
+        let near_river = proximity.near_river;
         let role_roll = body.role_roll;
-        if !self.is_pastoral_only && is_inner_part.near_road && role_roll < 0.58 {
+        if !self.is_pastoral_only && proximity.near_road && role_roll < 0.58 {
             self.populate_roadside_gardens(body);
         } else if near_river {
             self.populate_riverside_meadow(body);

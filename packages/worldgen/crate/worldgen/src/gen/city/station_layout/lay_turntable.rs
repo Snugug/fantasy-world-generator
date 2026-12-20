@@ -1,8 +1,8 @@
-//! The engine-turntable search of `addSeg`'s part, rule 14 (port of
-//! packages/generator/src/city/station-layout/add-seg.ts): where a turntable fits by the station.
+//! Engine turntable site search and placement (plan rule 14): finds dry, clear ground beside or
+//! beyond the platforms within the station ends.
 
-use super::add_seg::{SegPart, SegStreet};
-use super::layout_station_once_args::LayoutStationOnce;
+use super::building_and_turntable::{SegPart, SegStreet};
+use super::layout_context::StationLayoutContext;
 use super::station_layout::{
     diverge_length, diverge_pts, StationEnd, StationPlatformArea, StationPlatformKind, StationTrackRole, StationTurntable,
     STATION_BANK_CLEARANCE_M, TRACK_HALF_WIDTH_M,
@@ -49,7 +49,7 @@ struct TurntableSite {
     c_y: f64,
 }
 
-impl<'s, 'a> LayoutStationOnce<'s, 'a> {
+impl<'s, 'a> StationLayoutContext<'s, 'a> {
     /// The station's own tracks (not its goods branch, depot or exchange roads), in station coordinates.
     fn main_tracks_local(&self) -> Vec<Main> {
         let hub = self.hub;
@@ -258,7 +258,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         }
     }
 
-    /// The engine-turntable search of `addSeg`'s part (rule 14).
+    /// Searches for and places an engine turntable at one of `turn_ends` (plan rule 14).
     pub(super) fn lay_turntable(&mut self, turn_ends: &[StationEnd], yard_road_grid: &SegmentClearanceGrid, n_turn: f64) {
         let r = self.params.turntable_diameter_m / 2.0;
         let mains = self.main_tracks_local();

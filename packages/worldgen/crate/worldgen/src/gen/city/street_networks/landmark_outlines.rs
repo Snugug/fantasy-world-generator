@@ -1,5 +1,4 @@
-//! Each landmark's outline for `connectKeyLandmarks` (part of connect-key-landmarks.ts): how far a point or a
-//! road lies from a landmark, and whether a road runs through one or over the railway.
+//! Landmark footprint outlines and clearance tests for connecting key landmarks to streets.
 
 use super::generate_street_network::StreetNetworkState;
 use super::raw_street_line::RawStreetLine;
@@ -59,7 +58,7 @@ pub(super) struct Outlines {
 }
 
 impl Outlines {
-    /// Each landmark's outline (landmarks.ts parts), for keeping roads at its edge.
+    /// Builds each landmark's non-subterranean footprint rings and bounding boxes.
     pub(super) fn of(landmarks: &[CityLandmarkFeature]) -> Self {
         let rings: Vec<Vec<Vec<Pt>>> = landmarks
             .iter()

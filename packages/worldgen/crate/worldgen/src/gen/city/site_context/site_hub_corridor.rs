@@ -1,6 +1,6 @@
 //! Station hub core-distance bounds and dry throat-corridor clearance helpers split out of `site_hub.rs`.
 
-use super::build_city_site_context_args::SiteBuild;
+use super::site_build::SiteBuild;
 use super::site_queries::SiteQueries;
 use crate::gen::city::geom_helpers::Pt;
 

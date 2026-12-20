@@ -1,7 +1,7 @@
 //! Realizes `ManmadeWaterFeature::ArtificialLake` and style-appropriate `Reservoir` water basins
 //! on dry parkland/palace wards, plus aqueduct terminal cistern basins.
 
-use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
+use super::fortification_state::WallsAndWaterState;
 use crate::core::{
     ArchitecturalStyle, CityWaterKind, ManmadeWaterFeature, SettlementScaleBand,
 };
@@ -26,7 +26,7 @@ fn dist_to_wall_ring(px: f64, py: f64, ring: &[Pt]) -> f64 {
 }
 
 fn find_dry_basin_site(
-    part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
+    part: &WallsAndWaterState<'_, '_>,
     ctx: &CitySiteContext,
     radius_m: f64,
     dist_fracs: &[f64],
@@ -73,7 +73,7 @@ fn find_dry_basin_site(
 /// Emits `ManmadeWaterFeature::ArtificialLake` (formal/organic royal pleasure lake with optional
 /// central pavilion island) and `ManmadeWaterFeature::Reservoir` basins on dry urban parkland.
 pub(crate) fn emit_urban_basins(
-    part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
+    part: &mut WallsAndWaterState<'_, '_>,
     ctx: &CitySiteContext,
 ) {
     let base_r = part.base_radius_m;

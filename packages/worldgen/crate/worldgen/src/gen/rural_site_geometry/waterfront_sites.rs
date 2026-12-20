@@ -8,7 +8,7 @@
 
 use super::build_estate_voronoi::BuildingShape as Sh;
 use super::fence_material_for_style::to_world;
-use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;
+use super::synthesize_rural_site_geometry::RuralSiteGeometry;
 use crate::core::{CityBuildingKind as BK, CityGroundKind as GK, CityWaterKind, TradeGood};
 use crate::gen::city::geom_helpers::{rect_poly, regular_poly};
 

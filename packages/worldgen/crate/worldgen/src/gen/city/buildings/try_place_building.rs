@@ -1,9 +1,8 @@
-//! Try place building types (`PlotStyle`, `WaterAreaEntry`, `StreetSeg`, `CityBuildingsTryPlaceBuilding`) for buildings.
+//! Building placement state (`BuildingPlacer`) and single-building validation and insertion.
 
 use super::build_footprint_geometry::{
     build_footprint_geometry, find_ward_id_at, resolve_ward_building_kind, WardEntryWithBbox,
 };
-pub use super::buildings_init::city_buildings_try_place_building;
 use crate::core::{
     encode_meter_ring, CityBuildingFootprint, CityBuildingKind, Prng, SettlementScaleBand, Ward, WardLandUse,
 };
@@ -13,21 +12,21 @@ use crate::gen::city::station_layout::on_station_footprint;
 use crate::gen::city::style_profiles::CityStyleProfile;
 use rustc_hash::FxHashMap;
 
-/// `{ profile, styleIndex }` as `resolvePlotStyle` returns it.
+/// Resolved architectural style profile and palette index for a building plot.
 #[derive(Clone, Copy)]
-pub struct PlotStyle {
+pub(super) struct PlotStyle {
     pub profile: &'static CityStyleProfile,
     pub style_index: u32,
 }
 
-pub struct WaterAreaEntry<'a> {
+pub(super) struct WaterAreaEntry<'a> {
     pub ring: &'a [Pt],
     pub hole: Option<&'a [Pt]>,
     pub bbox: [f64; 4],
 }
 
-/// `streetSegs[]`.
-pub struct StreetSeg {
+/// Directed street segment eligible for building frontage placement.
+pub(super) struct StreetSeg {
     pub ax: f64,
     pub ay: f64,
     pub ux: f64,
@@ -38,9 +37,8 @@ pub struct StreetSeg {
     pub mid_dist: f64,
 }
 
-/// What `cityBuildingsTryPlaceBuilding` returns, plus the state its closures capture (the `now`
-/// boxes are plain fields).
-pub struct CityBuildingsTryPlaceBuilding<'a, 'c> {
+/// Mutable state and spatial indices shared across city building placement passes.
+pub(super) struct BuildingPlacer<'a, 'c> {
     pub ctx: &'a CitySiteContext<'c>,
     pub(super) clearance_grid: SegmentClearanceGrid,
     pub(super) water_area_entries: Vec<WaterAreaEntry<'a>>,
@@ -85,7 +83,7 @@ fn near_any_pt(x: f64, y: f64, pts: &[Pt], radius_m: f64) -> bool {
     false
 }
 
-impl CityBuildingsTryPlaceBuilding<'_, '_> {
+impl BuildingPlacer<'_, '_> {
     fn is_blocked_water_area(&self, x: f64, y: f64) -> bool {
         for e in &self.water_area_entries {
             if x < e.bbox[0] || x > e.bbox[2] || y < e.bbox[1] || y > e.bbox[3] {
@@ -169,7 +167,7 @@ impl CityBuildingsTryPlaceBuilding<'_, '_> {
         false
     }
 
-    pub fn resolve_plot_style(&self, ward_id: &str, px: f64, py: f64, seq: f64) -> PlotStyle {
+    pub(super) fn resolve_plot_style(&self, ward_id: &str, px: f64, py: f64, seq: f64) -> PlotStyle {
         let entry = self.ward_by_id.get(ward_id);
         let resolved =
             self.ctx.palimpsest.building_style(entry.map(|e| e.0), entry.map_or(0, |e| e.1), px, py, seq);
@@ -224,7 +222,7 @@ impl CityBuildingsTryPlaceBuilding<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn try_place_building(
+    pub(super) fn try_place_building(
         &mut self,
         rng: &mut Prng,
         occupancy: &mut CircleOccupancyGrid,

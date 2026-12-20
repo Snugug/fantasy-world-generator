@@ -2,13 +2,12 @@
 
 use super::cell_precompute::{precompute_rural_cells, CellPrecompute};
 use super::classify_land_use::classify_rural_land_use;
-use super::generate_rural_economy_args::GenerateRuralEconomyArgs;
-use super::routes::RuralEconomyRoutes;
-use crate::core::{create_prng, derive_seed, GeoBounds, Prng};
+use super::generate_rural_economy::PinnedRuralState;
+use crate::core::{create_prng, derive_seed, GeoBounds, Prng, WorldState};
 use rustc_hash::FxHashMap;
 
-/// Part of `generateRuralEconomy`: the values `ruralEconomyB` creates. Maps keep indexes into
-/// `state.cultures` / `state.namebases` / `state.settlements` (lookups only).
+/// Precomputed cell fields, lookup tables, and RNG state for rural economy generation. Maps keep
+/// indexes into `state.cultures` / `state.namebases` / `state.settlements`.
 pub struct RuralCellState {
     pub b: GeoBounds,
     pub counts: Vec<u16>,
@@ -32,11 +31,9 @@ pub struct RuralCellState {
     pub touches_salt_lake: Vec<u8>,
 }
 
-/// Part of `generateRuralEconomy`: `seed`, `rng`, `cultureById`, `namebaseById`, `settlementById`,
-/// `defaultNb` and what goes with them.
-pub fn prepare_rural_cell_state(args: &mut GenerateRuralEconomyArgs, routes_part: &RuralEconomyRoutes) -> RuralCellState {
-    let state = &mut *args.state;
-    let n = routes_part.n;
+/// Precomputes cell metrics, classifies macro rural land use, and builds lookup tables.
+pub(super) fn prepare_rural_cell_state(state: &mut WorldState, pinned: &PinnedRuralState) -> RuralCellState {
+    let n = pinned.n;
     let mut land_use = state.cells.rural_land_use.take().expect("ruralLandUse");
     let seed = derive_seed(state.meta.world_seed as f64, "rural-economy:v1");
     let rng = create_prng(seed);

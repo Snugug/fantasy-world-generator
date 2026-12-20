@@ -1,7 +1,6 @@
-//! The platform faces of `layoutStationOnce` (port of
-//! packages/generator/src/city/station-layout/lay-platform-tracks.ts): each direction's platform and
-//! through tracks, the bays and run-round loops where trains turn back, and a terminus's faces with
-//! its concourse. Lanes and boxes are in station coordinates (s along the axis, y across it).
+//! Platform face geometry for through stations, bays, goods run-round loops, and termini.
+//!
+//! Lanes and platform boxes are constructed in station coordinates (`s` along the axis, `y` across it).
 
 use super::station_calls::{Lane, LaneRelease, PlatformBox};
 use super::station_layout::{StationEnd, StationPlatformKind, StationTrackRole, AB};

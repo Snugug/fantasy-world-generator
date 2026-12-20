@@ -1,7 +1,7 @@
 //! Cutting one street where it meets the station.
 
-use super::add_line_body::raw_line;
-use super::street_network_cut_line_args::{CutLineState, Piece};
+use super::station_street_cut::{CutLineState, Piece};
+use super::street_line_emitter::raw_line;
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{polyline_length, Pt};
 use crate::gen::city::station_layout::{on_station_footprint, on_station_platform, on_station_street_block};
@@ -80,8 +80,8 @@ impl CutLineState<'_, '_> {
         !on_station_footprint(Some(self.station), p[0], p[1], pad, true)
     }
 
-    /// Part of `streetNetworkCutLine`: `cutLine`, run on every raw line.
-    pub(crate) fn cut_line_part(&mut self) {
+    /// Cuts every non-rail, non-yard raw street line where it intersects the station footprint.
+    pub(crate) fn cut_all_streets(&mut self) {
         for item in 0..self.lines.len() {
             self.cut_line_item(item);
         }

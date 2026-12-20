@@ -1,7 +1,7 @@
 //! Walking the moat centreline into dry arcs that end flush in river water and leave gate and
 //! rail causeways on dry land.
 
-use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
+use super::fortification_state::WallsAndWaterState;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::site_context::CitySiteContext;
 
@@ -17,7 +17,7 @@ struct MoatArcWalk {
 
 impl MoatArcWalk {
     /// Takes one sample of the centreline: extends the arc over dry clear ground, else ends it.
-    fn visit(&mut self, part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, ctx: &CitySiteContext, px: f64, py: f64) {
+    fn visit(&mut self, part: &WallsAndWaterState<'_, '_>, ctx: &CitySiteContext, px: f64, py: f64) {
         let (arcs, cur, arc_len) = (&mut self.arcs, &mut self.cur, &mut self.arc_len);
         let (prev_in_river, prev_pt) = (self.prev_in_river, self.prev_pt);
         let in_river = ctx.is_in_river(px, py, 0.0);
@@ -73,7 +73,7 @@ impl MoatArcWalk {
 /// Walk the moat centerline, terminating FLUSH into river/creek water (`is_in_river(..., 0.0)`)
 /// rather than stopping early at dry bank margins or embankment stubs, while leaving clean gate
 /// and rail causeways on dry land.
-pub(super) fn walk_moat_arcs(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, ctx: &CitySiteContext, centerline: &[Pt]) -> Vec<Vec<Pt>> {
+pub(super) fn walk_moat_arcs(part: &WallsAndWaterState<'_, '_>, ctx: &CitySiteContext, centerline: &[Pt]) -> Vec<Vec<Pt>> {
     let mut walk = MoatArcWalk::default();
     for w in centerline.windows(2) {
         let a = w[0];

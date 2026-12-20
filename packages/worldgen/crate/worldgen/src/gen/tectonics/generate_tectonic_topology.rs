@@ -1,12 +1,31 @@
 //! Runs the Tectonics-Driven FMG Sculpting Engine for the Wilson-cycle templates.
 
 use super::find_nearest_cell::{tectonic_topology_find_nearest_cell, TectonicTopologyFindNearestCell};
-use super::generate_tectonic_topology_args::GenerateTectonicTopologyArgs;
+use super::free_hill_bfs::tectonic_topology_sculpt_free_hill_sculpt_free_hill;
 use super::plate_counts::tectonic_topology_plate_counts;
 use super::sculpt_belt_ranges::tectonic_topology_sculpt_belt_ranges;
-use super::sculpt_free_hill::tectonic_topology_sculpt_free_hill;
 use super::sculpt_pangea::sculpt_pangea_supercontinent;
-use crate::core::{LandmassTemplate as T, TectonicCrustKind};
+use super::strait_block::tectonic_topology_sculpt_free_hill_strait_block;
+use crate::core::{
+    LandmassTemplate as T, TectonicBoundary, TectonicCrustKind, TectonicPlate, Volcano, WorldCells, WorldMeta,
+};
+use crate::gen::topology::heightmap_generator::HeightmapGenerator;
+
+/// Inputs and mutable outputs for Wilson-cycle tectonic topology generation.
+pub struct GenerateTectonicTopologyArgs<'g, 'm> {
+    pub cells: &'g mut WorldCells,
+    pub tectonic_plates: &'g mut Vec<TectonicPlate>,
+    pub tectonic_boundaries: &'g mut Vec<TectonicBoundary>,
+    pub volcanoes: &'g mut Vec<Volcano>,
+    pub gen: &'g mut HeightmapGenerator<'m>,
+    pub meta: &'m WorldMeta,
+}
+
+/// Sculpts drifting free continents, coastal shelves, and strait-blocking island chains.
+fn sculpt_continents(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
+    let mut part = tectonic_topology_sculpt_free_hill_sculpt_free_hill(ctx);
+    tectonic_topology_sculpt_free_hill_strait_block(ctx, &mut part);
+}
 
 /// `oldWorld`: hills over the eastern landmass and its northern and southern arms, with pits
 /// for the western ocean and the inner sea.
@@ -121,7 +140,7 @@ pub fn generate_tectonic_topology(args: GenerateTectonicTopologyArgs<'_, '_>) ->
     let tpl = ctx.tpl;
     let regime = ctx.regime;
     if tpl == T::Continents || tpl == T::Continent {
-        tectonic_topology_sculpt_free_hill(&mut ctx);
+        sculpt_continents(&mut ctx);
     } else if tpl == T::Pangea {
         sculpt_pangea_supercontinent(&mut ctx);
     } else if tpl == T::OldWorld {

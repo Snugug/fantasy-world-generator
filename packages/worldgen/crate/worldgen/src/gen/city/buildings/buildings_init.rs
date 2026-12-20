@@ -1,9 +1,8 @@
-//! Initialization of `CityBuildingsTryPlaceBuilding` (clearance grid, water masks, hub clustering)
-//! split out of `try_place_building.rs`.
+//! Initialization of `BuildingPlacer`: clearance grid, water masks, ward lookup, and landmark hubs.
 
 use super::build_footprint_geometry::{target_range_by_band, WardEntryWithBbox};
-use super::generate_city_buildings_args::GenerateCityBuildingsArgs;
-use super::try_place_building::{CityBuildingsTryPlaceBuilding, WaterAreaEntry};
+use super::generate_city_buildings::BuildingGenArgs;
+use super::try_place_building::{BuildingPlacer, WaterAreaEntry};
 use crate::core::{
     dequantize_city_meters, CityLandmarkFeature, CityStreetTier, InstitutionKind, SettlementScaleBand, Ward,
 };
@@ -15,9 +14,9 @@ use crate::gen::city::walls_and_water::WallsAndWaterResult;
 use crate::gen::city::wards_and_blocks::WardPartitionResult;
 use rustc_hash::FxHashMap;
 
-pub fn city_buildings_try_place_building<'a, 'c>(
-    args: &mut GenerateCityBuildingsArgs<'a, 'c>,
-) -> CityBuildingsTryPlaceBuilding<'a, 'c> {
+pub(super) fn init_building_placer<'a, 'c>(
+    args: &BuildingGenArgs<'a, 'c>,
+) -> BuildingPlacer<'a, 'c> {
     let ctx: &'a CitySiteContext<'c> = args.ctx;
     let profile = args.profile;
     let walls_water = args.walls_water;
@@ -37,7 +36,7 @@ pub fn city_buildings_try_place_building<'a, 'c>(
     let band_size_mult = band_size_mult(scale_band);
     let [max_clamped_w, max_clamped_d] = max_clamped_footprint(ctx, profile, band_size_mult);
     let [freight_hubs, grain_hubs, craft_hubs] = landmark_hubs(args.landmarks);
-    CityBuildingsTryPlaceBuilding {
+    BuildingPlacer {
         ctx,
         clearance_grid,
         water_area_entries,

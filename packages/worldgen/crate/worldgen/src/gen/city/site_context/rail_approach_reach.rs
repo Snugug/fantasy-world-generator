@@ -3,7 +3,7 @@
 //! straight, a turn) to the lead beyond the throat, clear of what the approach must keep off. Laid
 //! curves are no tighter than this, so where no such way is clear, no acceptable approach is.
 
-use super::build_city_site_context_args::SiteBuild;
+use super::site_build::SiteBuild;
 use super::rail_approach_curve::ApproachObstacles;
 use super::rail_approach_direct::{base_splice_s, candidate_splices};
 use super::rail_approach_helpers::{sample_at_arc, splice_wrong_bank, ACCEPTABLE_RADIUS_M};

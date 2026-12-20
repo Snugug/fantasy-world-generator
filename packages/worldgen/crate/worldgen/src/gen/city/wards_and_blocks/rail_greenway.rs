@@ -1,7 +1,6 @@
 //! The railway right-of-way greenway.
 
-use super::partition_city_wards_args::PartitionCityWardsArgs;
-use super::seeds::{plain_ground_area, PartitionCityWardsSeeds};
+use super::ward_seeds::{plain_ground_area, WardSeedPartition};
 use crate::core::{encode_meter_ring, ArchitecturalStyle, CityGroundArea, CityGroundKind, Prng};
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, point_in_poly, regular_poly, Pt};
 use crate::gen::city::site_context::CitySiteContext;
@@ -10,7 +9,7 @@ use crate::gen::city::station_layout::{on_station_footprint, StationPlatformKind
 const HALF_W: f64 = 21.0;
 const MAX_RAIL_TREES: u32 = 40;
 
-/// The state `pushRibbon` closes over.
+/// Mutable accumulator for railway embankment strips and trackside tree crowns.
 struct RibbonState<'a, 'b, 'c> {
     ctx: &'a CitySiteContext<'c>,
     rng: &'b mut Prng,
@@ -157,15 +156,18 @@ impl RibbonState<'_, '_, '_> {
     }
 }
 
-/// Part of `partitionCityWards`: the ground along the railway and under the station.
-pub fn push_rail_and_station_ground(args: &mut PartitionCityWardsArgs, seeds_part: &mut PartitionCityWardsSeeds) {
-    push_rail_greenways(args, seeds_part);
-    push_station_platform_ground(args.ctx, seeds_part);
+/// Appends railway right-of-way greenways, trackside trees, and station platform ground areas.
+pub(crate) fn push_rail_and_station_ground(
+    ctx: &CitySiteContext,
+    rng: &mut Prng,
+    seed_partition: &mut WardSeedPartition,
+) {
+    push_rail_greenways(ctx, rng, seed_partition);
+    push_station_platform_ground(ctx, seed_partition);
 }
 
-/// Eminent-domain railway right-of-way greenway & trackside vegetation along deflected rail corridors
-fn push_rail_greenways(args: &mut PartitionCityWardsArgs, seeds_part: &mut PartitionCityWardsSeeds) {
-    let ctx = args.ctx;
+/// Eminent-domain railway right-of-way greenway & trackside vegetation along deflected rail corridors.
+fn push_rail_greenways(ctx: &CitySiteContext, rng: &mut Prng, seed_partition: &mut WardSeedPartition) {
     let source_wards = &ctx.settlement.wards;
     if ctx.deflected_rail_corridors.is_empty() || ctx.style == ArchitecturalStyle::SubterraneanHold {
         return;
@@ -182,10 +184,10 @@ fn push_rail_greenways(args: &mut PartitionCityWardsArgs, seeds_part: &mut Parti
 
     let mut st = RibbonState {
         ctx,
-        rng: &mut *args.rng,
-        base_poly: &seeds_part.base_poly,
-        ground_areas: &mut seeds_part.ground_areas,
-        ground_id: &mut seeds_part.ground_id,
+        rng,
+        base_poly: &seed_partition.base_poly,
+        ground_areas: &mut seed_partition.ground_areas,
+        ground_id: &mut seed_partition.ground_id,
         primary_ward_id,
         lush_vegetation,
         rail_tree_count: 0,
@@ -220,8 +222,8 @@ fn push_rail_greenways(args: &mut PartitionCityWardsArgs, seeds_part: &mut Parti
 }
 
 /// Station platforms, the terminus concourse, loading banks and cattle docks, and the engine
-/// turntable's pit (tone 3) (station-layout.ts).
-fn push_station_platform_ground(ctx: &CitySiteContext, seeds_part: &mut PartitionCityWardsSeeds) {
+/// turntable's pit (tone 3).
+fn push_station_platform_ground(ctx: &CitySiteContext, seed_partition: &mut WardSeedPartition) {
     let source_wards = &ctx.settlement.wards;
     let Some(station) = ctx.station.as_ref() else { return };
     let ward_id = source_wards.first().map(|w| w.id.as_str()).unwrap_or("ward-0");
@@ -233,8 +235,8 @@ fn push_station_platform_ground(ctx: &CitySiteContext, seeds_part: &mut Partitio
             StationPlatformKind::TurntablePit => 3,
             _ => 2,
         };
-        seeds_part.ground_areas.push(plain_ground_area(
-            seeds_part.ground_id,
+        seed_partition.ground_areas.push(plain_ground_area(
+            seed_partition.ground_id,
             CityGroundKind::Platform,
             ward_id.to_string(),
             encode_meter_ring(&ring),
@@ -242,6 +244,6 @@ fn push_station_platform_ground(ctx: &CitySiteContext, seeds_part: &mut Partitio
             7,
             Some(ctx.style_index),
         ));
-        seeds_part.ground_id += 1;
+        seed_partition.ground_id += 1;
     }
 }

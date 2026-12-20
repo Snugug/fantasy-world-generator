@@ -1,8 +1,8 @@
-//! Phase A of packages/generator/src/city/buildings/shed.ts: buildings fronting the streets, walked
-//! segment by segment from the center outward.
+//! Street-frontage building placement: walks eligible street segments outward from the city center
+//! and places buildings on alternating sides of each street.
 
 use super::build_footprint_geometry::find_ward_id_at;
-use super::try_place_building::CityBuildingsTryPlaceBuilding;
+use super::try_place_building::BuildingPlacer;
 use crate::core::{Prng, SettlementScaleBand};
 use crate::gen::city::geom_helpers::CircleOccupancyGrid;
 use crate::gen::city::style_profiles::BuildingArchetype;
@@ -28,7 +28,7 @@ struct FrontagePlot {
     d: f64,
 }
 
-impl CityBuildingsTryPlaceBuilding<'_, '_> {
+impl BuildingPlacer<'_, '_> {
     /// `buildings.length`, as the targets are compared against it.
     pub(super) fn building_count(&self) -> f64 {
         self.buildings.len() as f64

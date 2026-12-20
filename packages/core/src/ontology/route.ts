@@ -1,7 +1,7 @@
 // `ManmadeWaterFeature`, `EconomicSector`, `RawTradeGood`, `ManufacturedTradeGood`, `TradeGood`, `TradeGoodCategory` and what goes with them.
 import type { RealizedSettlementGeometry } from '../city-geometry.js';
 import type { AdministrativeTier, Institution, WealthStratum } from './compute-settlement-tech-level.js';
-import type { SettlementTerrainFeature } from './institution-style-labels-2.js';
+import type { SettlementTerrainFeature } from './craft-institution-labels.js';
 import type { SettlementArchitecture, WallTopology, Ward } from './resolve-style-default-wall-topology.js';
 
 export type ManmadeWaterFeature =

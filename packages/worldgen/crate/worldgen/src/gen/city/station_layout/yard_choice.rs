@@ -1,13 +1,13 @@
-//! Core yard choice types (`YardChoice`) for station layout.
+//! Goods yard site selection, exchange siding coordination, and throat length sizing.
 
-use super::fan_at::EndFan;
-use super::layout_station_once_args::LayoutStationOnce;
+use super::layout_context::StationLayoutContext;
 use super::station_layout::{diverge_length, StationEnd, StationGoodsLayout, TRACK_HALF_WIDTH_M};
+use super::throat_fan::EndFan;
 use crate::core::{goods_train_length_for, SeparateReason};
 
-/// `yardChoice.now`.
+/// Chosen side, end, and neck geometry for an on-site goods yard or exchange yard.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct YardChoice {
+pub(super) struct YardChoice {
     pub side: f64,
     pub end: StationEnd,
     pub s_e: f64,
@@ -18,7 +18,7 @@ pub struct YardChoice {
     pub lc: f64,
 }
 
-impl<'s, 'a> LayoutStationOnce<'s, 'a> {
+impl<'s, 'a> StationLayoutContext<'s, 'a> {
     /// A depot station whose branch found no way becomes a yard station, with the reason noted.
     fn fall_back_from_depot(&mut self) {
         self.goods_choice.goods_layout = StationGoodsLayout::Yard;
@@ -175,9 +175,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         };
     }
 
-    /// Part of `layoutStationOnce`: `yardWidth`, `yardChoice`, `exchangeChoice`, `exchangeFallback`,
-    /// `exchangeN`, `exchangeLenM` and what goes with them.
-    pub fn yard_choice_part(&mut self) {
+    /// Stage 4: chooses goods yard / exchange siding sites (with depot fallback) and sizes both throats.
+    pub(super) fn choose_goods_yard_and_throats(&mut self) {
         let params = self.params;
         if self.goods_choice.goods_layout == StationGoodsLayout::Depot && self.goods_choice.depot.is_none() {
             self.fall_back_from_depot();

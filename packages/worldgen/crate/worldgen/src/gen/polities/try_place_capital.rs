@@ -152,8 +152,7 @@ fn seed_territories(state: &mut WorldState, polities: &[Polity], settlements: &[
     TerritorySeeds { best_cost, owner_polity, heap }
 }
 
-/// Part of `generateSettlementsAndPolities`: `meta`, `mesh`, `cells`, `rng`, `toponymRng`, `n` and
-/// what goes with them.
+/// Scores cell habitability, founds polity capitals, and seeds territorial expansion from them.
 pub fn settlements_and_polities_try_place_capital(state: &mut WorldState) -> SettlementsAndPolitiesTryPlaceCapital {
     if state.namebases.is_empty() {
         state.namebases = clone_built_in_namebases();

@@ -1,7 +1,7 @@
 //! Connected hydraulic urban canals (`CityWaterKind::Canal`) satisfying strict water-to-water
 //! or harbor-to-terminal-basin continuity, registered into building/landmark clearance.
 
-use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
+use super::fortification_state::WallsAndWaterState;
 use crate::core::{
     encode_meter_polyline, ArchitecturalStyle, CityWaterKind, CityWaterLine, ManmadeWaterFeature,
 };
@@ -9,7 +9,7 @@ use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, rect_poly, Pt};
 use crate::gen::city::site_context::CitySiteContext;
 
 fn register_canal_clearance_strip(
-    part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
+    part: &mut WallsAndWaterState<'_, '_>,
     pts: &[Pt],
     width_m: f64,
 ) {
@@ -98,7 +98,7 @@ fn canal_waterfront_anchor(ctx: &CitySiteContext, cx: f64, cy: f64, base_r: f64)
 
 /// Whether a dock basin at `p_basin` is a clean dry site clear of plaza, roads, and rail, with
 /// a dry way to it from `anchor`.
-fn basin_site_clear(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, ctx: &CitySiteContext, anchor: Pt, p_basin: Pt, min_center_clear: f64) -> bool {
+fn basin_site_clear(part: &WallsAndWaterState<'_, '_>, ctx: &CitySiteContext, anchor: Pt, p_basin: Pt, min_center_clear: f64) -> bool {
     let (cx, cy) = (part.cx, part.cy);
     // Keep strictly outside the inner ring & central civic plaza.
     if crate::math::len2(p_basin[0] - cx, p_basin[1] - cy) < min_center_clear {
@@ -129,7 +129,7 @@ fn basin_site_clear(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, ctx: &
 
 /// Subtle mid-vertex bend so the canal reads as an engineered urban cut, terminating in a
 /// stone-quayed inland dock basin (`CityWaterArea`) so BOTH endpoints touch real water!
-fn emit_canal_to_basin(part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, anchor: Pt, p_basin: Pt, ang: f64) {
+fn emit_canal_to_basin(part: &mut WallsAndWaterState<'_, '_>, anchor: Pt, p_basin: Pt, ang: f64) {
     let ux = f64::cos(ang);
     let uy = f64::sin(ang);
     let mid: Pt = [
@@ -156,7 +156,7 @@ fn emit_canal_to_basin(part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
 /// (`CityWaterKind::Canal` polygon + flanking `Quay` apron) on dry road-clear ground, eliminating
 /// all 2-point dead-end canal stubs.
 pub(crate) fn emit_connected_urban_canals(
-    part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
+    part: &mut WallsAndWaterState<'_, '_>,
     ctx: &CitySiteContext,
 ) {
     if !part.water_features.contains(&ManmadeWaterFeature::Canal)

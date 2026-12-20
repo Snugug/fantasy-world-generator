@@ -1,8 +1,8 @@
-//! Transit hubs for site context.
+//! Final assembly of `CityTransitHubs`, station core outline rectangle, rail service paths,
+//! and teleportation circle placement.
 
-use super::build_city_site_context_args::SiteBuild;
-use super::push_gate_entry::avg_angle;
-use super::station_outline::station_outline;
+use super::axes_and_gates::avg_angle;
+use super::site_build::SiteBuild;
 use crate::core::{
     CityRailServiceEndBands, CityRailServicePath, CityTransitHubs, CityTransitRailServices, InstitutionKind, RailThroatEnd,
     RailThroatEnds,
@@ -11,6 +11,29 @@ use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::station_layout::{StationEnd, StationLayout};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
+
+/// Returns the station proper (tracks, platforms, building, forecourt; excluding freight branches)
+/// as an axis-aligned rectangle in local meters.
+pub(crate) fn station_outline(lay: &StationLayout) -> Vec<[f64; 2]> {
+    let mut s0 = f64::INFINITY;
+    let mut s1 = f64::NEG_INFINITY;
+    let mut c0 = f64::INFINITY;
+    let mut c1 = f64::NEG_INFINITY;
+    for &[ax, ay, bx, by, r] in &lay.core_segs {
+        for [x, y] in [[ax, ay], [bx, by]] {
+            let sv = (x - lay.hub[0]) * lay.u[0] + (y - lay.hub[1]) * lay.u[1];
+            let cv = (x - lay.hub[0]) * lay.l[0] + (y - lay.hub[1]) * lay.l[1];
+            s0 = f64::min(s0, sv - r);
+            s1 = f64::max(s1, sv + r);
+            c0 = f64::min(c0, cv - r);
+            c1 = f64::max(c1, cv + r);
+        }
+    }
+    let at = |sv: f64, cv: f64| -> [f64; 2] {
+        [lay.hub[0] + lay.u[0] * sv + lay.l[0] * cv, lay.hub[1] + lay.u[1] * sv + lay.l[1] * cv]
+    };
+    vec![at(s0, c0), at(s1, c0), at(s1, c1), at(s0, c1)]
+}
 
 fn throat_end(e: StationEnd) -> RailThroatEnd {
     match e {
@@ -75,8 +98,8 @@ impl SiteBuild<'_> {
         (teleport_hub_meters, teleport_deflect_radius_m)
     }
 
-    /// Part of `buildCitySiteContext`: `teleportHubMeters`, `teleportDeflectRadiusM`, `hasTeleportHub`, `transitHubs`.
-    pub(crate) fn city_site_context_transit_hubs(&mut self) -> CityTransitHubs {
+    /// Places the teleportation hub (if present) and assembles the final `CityTransitHubs` payload.
+    pub(crate) fn assemble_transit_hubs(&mut self) -> CityTransitHubs {
         let (teleport_hub_meters, teleport_deflect_radius_m) = self.place_teleport_hub();
         let lay = self.station_layout.as_ref();
         CityTransitHubs {

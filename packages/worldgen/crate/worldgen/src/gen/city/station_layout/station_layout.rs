@@ -1,4 +1,4 @@
-//! A service using a station track, and which way along the axis it travels on it.
+//! Core data types, enums, and geometric constants describing a laid-out railway station.
 
 use crate::core::{RailEraParams, StationCall, StationPlan};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
@@ -49,7 +49,7 @@ pub struct StationTrack {
     pub pts: Vec<Pt>,
     /// Pieces of the track carried over a river on a bridge (a freight branch's crossing, rule 9d), each a straight [from, to] on `pts`.
     pub bridges: Option<Vec<Vec<Pt>>>,
-    /// The train services assigned to this track (`assignStationServices`).
+    /// The train services assigned to this track (`assign_station_services`).
     pub services: Option<Vec<StationTrackService>>,
 }
 
@@ -77,7 +77,7 @@ pub struct StationServicePathEndBands {
     pub to: Option<[f64; 2]>,
 }
 
-/// One service's way through the station on its assigned track, for drawing (`assignStationServices`).
+/// One service's way through the station on its assigned track, for drawing (`assign_station_services`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StationServicePath {
     pub service_id: u32,
@@ -117,7 +117,7 @@ pub struct StationPlatformArea {
 /// A rectangle in station coordinates [s0, s1, y0, y1].
 pub type StationRect = [f64; 4];
 
-/// The station building and its forecourt (rule 12 of core rail-stations.ts), in world metres.
+/// The station building and its forecourt (plan rule 12), in world metres.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StationBuilding {
     pub center: Pt,

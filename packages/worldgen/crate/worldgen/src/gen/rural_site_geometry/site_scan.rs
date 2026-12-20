@@ -1,6 +1,5 @@
-//! The scan window around a rural site and what crosses it: land and lake rings, rivers, and
-//! passing roads and rails (part of the port of
-//! packages/generator/src/rural-site-geometry/push-ground.ts).
+//! Local scan window around a rural site collecting intersecting land rings, lakes, rivers, and
+//! passing road or rail corridors.
 
 use super::water_mask::LonLatRingIndex;
 use crate::core::{lon_lat_to_local_meters, LandRouteSurface, Route, RouteMedium, RuralSite, WaterbodyKind, WorldState};

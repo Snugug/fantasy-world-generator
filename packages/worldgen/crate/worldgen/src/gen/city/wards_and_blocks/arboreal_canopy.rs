@@ -1,6 +1,6 @@
-//! Arboreal canopy crown anchoring extracted from `build_realized_urban_pad.rs`.
+//! Anchors arboreal canopy-zone tree crowns beneath canopy-deck and flora-pod buildings and landmarks.
 
-use super::seeds::plain_ground_area;
+use super::ward_seeds::plain_ground_area;
 use crate::core::{
     dequantize_city_meters, encode_meter_ring, ArchitecturalStyle, CityBuildingFootprint, CityBuildingKind, CityGroundArea,
     CityGroundKind, CityLandmarkFeature, Prng,

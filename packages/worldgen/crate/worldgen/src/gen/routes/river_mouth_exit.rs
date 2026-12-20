@@ -5,7 +5,6 @@ use super::find_nearest_drawn_coast_point::find_nearest_drawn_coast_point;
 use super::land_clearance_at::LandmassPolygonIndex;
 use super::landmass_index_of::landmass_index_of;
 use super::river_mouth_site::{clamp_to_first_shoreline_crossing, closest_ocean_across_edge, mouth_land_cell, MouthSite, OceanExitProbe};
-use super::routes_resolve_river_mouth_exit_args::RoutesResolveRiverMouthExitArgs;
 use super::segment_stays_ocean::pick_safe_harbor_point;
 use crate::core::{River, WorldState};
 use crate::gen::spline::Point2D;
@@ -22,9 +21,8 @@ pub struct RiverMouthExit {
     pub exit_dir: [f64; 2],
 }
 
-/// The values `routesResolveRiverMouthExitResolveRiverMouthExit` adds to the parts it is given
-/// (the rest are read from `RoutesEmitSeaRoute`), and its `resolveRiverMouthExit` closure.
-pub struct RoutesResolveRiverMouthExitResolveRiverMouthExit {
+/// River-mouth exit tolerances and landmass index used to resolve ocean exits for navigable rivers.
+pub struct RiverMouthExitResolver {
     pub diag_meters: f64,
     pub avg_cell_span_meters: f64,
     pub max_river_bank_snap_meters: f64,
@@ -33,22 +31,20 @@ pub struct RoutesResolveRiverMouthExitResolveRiverMouthExit {
     pub land_idx: Rc<LandmassPolygonIndex>,
 }
 
-/// Part of `routesResolveRiverMouthExit`.
-pub fn routes_resolve_river_mouth_exit_resolve_river_mouth_exit(given: &RoutesResolveRiverMouthExitArgs) -> RoutesResolveRiverMouthExitResolveRiverMouthExit {
-    let state = given.state;
-    let diag_meters = given.diag_meters;
-    let avg_cell_span_meters = diag_meters / f64::max(12.0, (state.mesh.cell_count as f64).sqrt());
-    RoutesResolveRiverMouthExitResolveRiverMouthExit {
-        diag_meters,
-        avg_cell_span_meters,
-        max_river_bank_snap_meters: f64::max(1200.0, avg_cell_span_meters * 0.22),
-        max_cross_cell_river_snap_meters: f64::min(1200.0, avg_cell_span_meters * 0.12),
-        max_mouth_port_snap_meters: f64::max(1500.0, avg_cell_span_meters * 0.25),
-        land_idx: landmass_index_of(state),
+impl RiverMouthExitResolver {
+    /// Builds snap tolerances and loads the landmass index for river-mouth resolution.
+    pub fn new(state: &WorldState, diag_meters: f64) -> Self {
+        let avg_cell_span_meters = diag_meters / f64::max(12.0, (state.mesh.cell_count as f64).sqrt());
+        Self {
+            diag_meters,
+            avg_cell_span_meters,
+            max_river_bank_snap_meters: f64::max(1200.0, avg_cell_span_meters * 0.22),
+            max_cross_cell_river_snap_meters: f64::min(1200.0, avg_cell_span_meters * 0.12),
+            max_mouth_port_snap_meters: f64::max(1500.0, avg_cell_span_meters * 0.25),
+            land_idx: landmass_index_of(state),
+        }
     }
-}
 
-impl RoutesResolveRiverMouthExitResolveRiverMouthExit {
     /// Resolves the exact ocean exit of an ocean-draining river.
     pub fn resolve_river_mouth_exit(&self, state: &WorldState, rv: &River, hint_cell: usize) -> Option<RiverMouthExit> {
         let coords = &rv.coordinates[..];

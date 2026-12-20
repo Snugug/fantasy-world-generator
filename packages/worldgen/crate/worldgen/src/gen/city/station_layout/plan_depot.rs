@@ -2,7 +2,7 @@
 //! The branch off one station end is in `depot_branch.rs`, the depot at its end in `depot_site.rs`.
 
 use super::depot_branch::DepotApproach;
-use super::layout_station_once_args::LayoutStationOnce;
+use super::layout_context::StationLayoutContext;
 use super::station_calls::DepotTargets;
 use super::station_layout::{diverge_length, ladder_toes, DepotPlan, StationEnd, StationGoodsLayout};
 use crate::core::{headshunt_length_for, SeparateReason};
@@ -24,7 +24,7 @@ pub(super) struct DepotMeasures {
     pub throat_guess: f64,
 }
 
-impl<'s, 'a> LayoutStationOnce<'s, 'a> {
+impl<'s, 'a> StationLayoutContext<'s, 'a> {
     /// Where the branch may head: the docks for a dock depot, else the commercial district.
     fn depot_targets(&self) -> Vec<Pt> {
         let input = self.input;
@@ -96,7 +96,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         crosses
     }
 
-    /// The freight branch and its depot (rules 9a–9d); see the TS doc comment. Null when none is.
+    /// Searches for a freight branch and separate goods depot (plan rules 9a–9d), returning `None` if no route fits.
     fn plan_depot(&self) -> Option<DepotPlan> {
         let targets = self.depot_targets();
         let m = self.depot_measures();
@@ -156,8 +156,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         None
     }
 
-    /// Part of `layoutStationOnce`: `planDepot`, `depot`.
-    pub fn plan_depot_part(&mut self) {
+    /// Stage 3: plans a separate freight branch and depot when the station uses a depot goods layout.
+    pub(super) fn plan_freight_depot(&mut self) {
         self.goods_choice.depot = if self.goods_choice.goods_layout == StationGoodsLayout::Depot { self.plan_depot() } else { None };
     }
 }

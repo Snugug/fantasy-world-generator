@@ -1,11 +1,11 @@
 //! Finalizes dry street runs and emits strictly verified, perpendicular river bridges capped at
 //! `<= 280-300 m` (zero dry bank-parallel bridges, zero open-mouth bridges, zero OBB collisions!).
 
-use super::add_line_body::{raw_line, BankBBridge};
 use super::generate_street_network::{EmittedBridge, StreetNetworkState};
 use super::river_crossing_plan::{
     bridge_budget_for_scale, conflicts_with_any_bridge_or_rail, max_bridge_span_for,
 };
+use super::street_line_emitter::{raw_line, BankBBridge};
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{polyline_length, Pt};
 use crate::gen::city::site_context::CitySiteContext;

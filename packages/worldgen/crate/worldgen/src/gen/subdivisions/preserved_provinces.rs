@@ -283,8 +283,8 @@ fn partition_provinces(state: &mut WorldState, set: &ProvinceSet, t: &ProvinceTa
     grow_from_seats(&g, seats, edge, &mut cells.province_id, step);
 }
 
-/// Part of `generateSubdivisions`: `meta`, `mesh`, `cells`, `polities`, `settlements`, `n` and what
-/// goes with them.
+/// Preserves pinned provinces, seats new provincial capitals, and partitions province cells
+/// within each polity using least-cost overland growth.
 pub fn subdivisions_preserved_provinces(state: &mut WorldState) -> SubdivisionsPreservedProvinces {
     let n = state.mesh.cell_count as usize;
     if state.namebases.is_empty() {

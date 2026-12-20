@@ -1,7 +1,7 @@
-//! The plate layouts of the `oldWorld`, `shattered` and `fractious` regimes (part of `hs-count.ts`).
+//! Plate layouts for the `oldWorld`, `shattered`, and `fractious` tectonic regimes.
 
 use super::add_plate::{pair_key, RegimePlatesAddPlate};
-use super::build_regime_plates_args::BuildRegimePlatesArgs;
+use super::build_regime_plates::BuildRegimePlatesArgs;
 use super::build_warp_grid::ContinentTier;
 use crate::core::TectonicCrustKind::{Continental, Oceanic};
 use std::f64::consts::PI;

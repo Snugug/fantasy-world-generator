@@ -1,4 +1,4 @@
-//! Segment near station helpers (`footprint_outline_samples`, `on_station_footprint`, `on_station_street_block`) for station layout.
+//! Spatial footprint and clearance queries against a laid-out station.
 
 use super::station_layout::{FootprintSeg, StationLayout};
 

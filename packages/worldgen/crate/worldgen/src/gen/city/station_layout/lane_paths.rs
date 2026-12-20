@@ -1,13 +1,11 @@
-//! A train's way along one lane of `assignStationServices` (port of
-//! packages/generator/src/city/station-layout/assign.ts): in from a throat end, the lane's own points,
-//! and how far a point is into an end's blend.
+//! Per-lane throat approach polylines (laying facing crossovers when needed), lane slicing, and throat blend weights.
 
-use super::assign::ab;
-use super::assign_station_services_args::AssignStationServices;
+use super::service_assignment_state::ServiceAssignmentState;
+use super::service_track_assignment::ab;
 use super::station_layout::{diverge_length, diverge_pts, StationDir, StationEnd, StationTrack, StationTrackRole};
 use crate::gen::city::geom_helpers::Pt;
 
-impl<'t> AssignStationServices<'t> {
+impl<'t> ServiceAssignmentState<'t> {
     /// From throat end `e` inwards to the start of lane `li`'s own points there (lays the facing crossover where needed).
     pub(super) fn approach(&mut self, e: StationEnd, dir: StationDir, li: usize) -> Vec<[f64; 2]> {
         let sgn = if e == StationEnd::A { -1.0 } else { 1.0 };

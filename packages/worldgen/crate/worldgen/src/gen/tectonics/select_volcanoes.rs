@@ -1,4 +1,4 @@
-//! `selectVolcanoes` of packages/generator/src/tectonics/finalize-tectonic-volcanoes.ts.
+//! Selects spaced volcano peaks from tectonic candidate scores and assigns initial names.
 
 use super::build_warp_grid::generate_initial_volcano_name;
 use crate::core::{MeshGraph, Prng, Volcano, VolcanoActivity, VolcanoKind, VolcanoTectonicSetting};

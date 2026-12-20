@@ -1,7 +1,7 @@
-//! Bounded Dijkstra over dry land cells from a rural site to the nearest road/settlement/trunk-spur
-//! cell (part of the port of packages/generator/src/rural-economy/push-rural-route.ts).
+//! Bounded Dijkstra over dry land cells from a rural site to the nearest road, settlement, or
+//! trunk-spur cell.
 
-use super::push_rural_route::SpurRouter;
+use super::spur_router::SpurRouter;
 use crate::gen::road_graph::river_crossing_index::EdgeHydroCost;
 use std::f64::consts::PI;
 

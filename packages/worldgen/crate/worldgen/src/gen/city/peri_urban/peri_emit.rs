@@ -1,7 +1,7 @@
-//! Peri-urban ground, canopy, enclosure, and building emission helpers split from `push_canopy.rs`.
+//! Peri-urban ground, canopy, enclosure, and farm building emission helpers.
 
-use super::build_peri_urban_belt_args::PeriUrbanBelt;
-use super::push_canopy::PeriShape;
+use super::belt_context::PeriUrbanBelt;
+use super::parcel_seeding::PeriShape;
 use crate::core::{
     encode_meter_polyline, encode_meter_ring, quantize_city_meters, CityBuildingFootprint, CityBuildingKind,
     CityGroundArea, CityGroundKind, CityWallSegment, TradeGood, WallMaterial,

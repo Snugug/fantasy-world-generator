@@ -1,7 +1,6 @@
-//! Part of retain-with-ancestors.ts: the tongues seeded for cultures without a kept language —
-//! classical/extinct tongues for the non-living cultures, then the living cultures grouped by
-//! namebase: a lone culture's own language (sometimes under a classical parent), or a shared
-//! parent tongue with each further culture speaking a dialect of it, or sharing a neighbour's.
+//! Language and dialect seeding for cultures without a retained language: classical/extinct tongues
+//! for non-living cultures, followed by living cultures grouped by namebase into standalone tongues,
+//! parent-dialect families, or shared neighbor languages.
 
 use super::resolve_culture_language_namebase::{pick_palette_color, resolve_namebase_by_id};
 use crate::core::{is_living_culture, CultureStatus, CultureType, Language, LanguageKind, LanguageStatus, Namebase, Prng, WorldState, LANGUAGE_PALETTE};

@@ -1,15 +1,15 @@
-//! The exchange-sidings search of `yardChoice` (port of packages/generator/src/city/station-layout/yard-choice.ts):
-//! where a depot station's exchange sidings fit beside the platforms.
+//! Exchange-sidings site search for a depot station (plan rule 9c): finds dry, clear ground
+//! alongside or beyond the platforms for exchange sidings.
 
-use super::fan_at::{FanToe, OuterOn};
-use super::layout_station_once_args::LayoutStationOnce;
+use super::layout_context::StationLayoutContext;
 use super::station_layout::{diverge_length, diverge_pts, ladder_toes, StationEnd, STATION_BANK_CLEARANCE_M, TRACK_HALF_WIDTH_M};
+use super::throat_fan::{FanToe, OuterOn};
 use super::yard_choice::YardChoice;
 use crate::core::{goods_train_length_for, platform_faces, station_building_size};
 
-/// `exchangeChoice.now`.
+/// Selected placement for a depot station's exchange sidings.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ExchangeChoice {
+pub(super) struct ExchangeChoice {
     pub yard: YardChoice,
     pub s_toe: f64,
     pub outward: bool,
@@ -67,7 +67,7 @@ struct ExchangeToe {
     lengthen_to: f64,
 }
 
-impl<'s, 'a> LayoutStationOnce<'s, 'a> {
+impl<'s, 'a> StationLayoutContext<'s, 'a> {
     /// The sidings' fan and width, and the depot's tracks at the station end.
     fn exchange_ground(&self) -> ExchangeGround {
         let n_turn = self.n_turn;
@@ -274,7 +274,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         }
     }
 
-    /// The exchange-sidings search of `yardChoice` (only at a depot station with a depot).
+    /// Searches for a dry, clear exchange-sidings site (only at a depot station with a planned depot).
     pub(super) fn lay_exchange_choice(&mut self) {
         let input = self.input;
         let ground = self.exchange_ground();
@@ -288,7 +288,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
                 if !outward && side != self.far_side {
                     continue;
                 }
-                // Pure tests only from here on: once chosen, the TS's remaining iterations change nothing.
+                // Pure predicates only from here on: once chosen, remaining iterations have no effect.
                 if self.goods_choice.exchange_choice.is_some() {
                     continue;
                 }

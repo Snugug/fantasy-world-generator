@@ -1,12 +1,11 @@
-//! The lanes laid as tracks through the throats (part of lay-yard.ts): each lane's polyline a side to b side,
-//! then the running stubs and refuge loops beyond the throats.
+//! Main-line lane polylines through the throats, running-line stubs, throat crossovers, and refuge loops.
 
-use super::layout_station_once_args::LayoutStationOnce;
+use super::layout_context::StationLayoutContext;
 use super::station_calls::Lane;
-use super::station_layout::{diverge_length, diverge_pts, StationEnd};
+use super::station_layout::{diverge_length, diverge_pts, StationEnd, StationTrackRole};
 
-impl<'s, 'a> LayoutStationOnce<'s, 'a> {
-    /// Lane `i` as a polyline (a side to b side): through each end's fan, to the throat or zone edge, or to its dead end.
+impl<'s, 'a> StationLayoutContext<'s, 'a> {
+    /// Builds lane `i`'s polyline (a side to b side) through each end's fan or release crossover.
     fn lane_polyline(&self, i: usize, ln: &Lane) -> Vec<[f64; 2]> {
         let n_turn = self.n_turn;
         let mut pts: Vec<[f64; 2]> = Vec::new();
@@ -63,7 +62,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         pts
     }
 
-    /// Every lane laid as a track, with its polyline kept by lane index.
+    /// Lays every lane as a track and stores its track index and local polyline by lane index.
     pub(super) fn lay_lane_tracks(&mut self) {
         for i in 0..self.lanes.len() {
             let ln = self.lanes[i].clone();
@@ -74,7 +73,54 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         }
     }
 
-    /// The running lines on beyond each throat, and the refuge loops there.
+    /// Lays running-line stubs not continued straight by a lane, plus the throat's trailing crossover.
+    fn running_stubs(&mut self, end: StationEnd, throat: f64) {
+        let sgn = if end == StationEnd::A { -1.0 } else { 1.0 };
+        let zone = self.zone_of(end);
+        let (straight_runs, innermost, fan_fan): (Vec<f64>, Vec<(f64, f64)>, f64) = {
+            let fan = if end == StationEnd::A { &self.throats.fan_a } else { self.throats.fan_b.as_ref().unwrap() };
+            (fan.straight.iter().map(|&(y, _)| y).collect(), fan.innermost.clone(), fan.fan)
+        };
+        for ry in self.run_ys_at(end) {
+            if straight_runs.contains(&ry) {
+                continue;
+            }
+            let inner = innermost.iter().find(|e| e.0 == ry).map(|e| e.1).unwrap_or(fan_fan);
+            self.add_track(StationTrackRole::Running, &[[sgn * throat, ry], [sgn * (zone + inner), ry]]);
+        }
+        if self.double_at_end(end) {
+            let c0 = zone + fan_fan + 6.0;
+            // Trailing crossover from the +y line out to the −y line in.
+            let pts = diverge_pts(sgn * (c0 + self.throats.xover_len), self.d / 2.0, -sgn, -self.d, self.n_turn);
+            self.add_track(StationTrackRole::Crossover, &pts);
+        }
+    }
+
+    /// Lays `k` nested refuge loops beyond `throat0` at `end` (plan rule 11).
+    fn lay_refuges(&mut self, end: StationEnd, k: f64, throat0: f64) {
+        if k <= 0.0 {
+            return;
+        }
+        let sgn = if end == StationEnd::A { -1.0 } else { 1.0 };
+        let sigma = sgn;
+        let d = self.d;
+        let n_turn = self.n_turn;
+        let run_y = (sigma * d) / 2.0;
+        let r0 = throat0 + 6.0;
+        let r1 = r0 + self.throats.refuge_len + 2.0 * k * self.throats.refuge_x;
+        let mut j = 1.0;
+        while j <= k {
+            let y0 = run_y + sigma * d * (j - 1.0);
+            let mut pts = diverge_pts(sgn * (r0 + (j - 1.0) * self.throats.refuge_x), y0, sgn, sigma * d, n_turn);
+            let mut out = diverge_pts(sgn * (r1 - (j - 1.0) * self.throats.refuge_x), y0, -sgn, sigma * d, n_turn);
+            out.reverse();
+            pts.extend(out);
+            self.add_track(StationTrackRole::Refuge, &pts);
+            j += 1.0;
+        }
+    }
+
+    /// Lays running-line stubs, crossovers, and refuge loops beyond each active throat.
     pub(super) fn lay_stubs_and_refuges(&mut self) {
         let throat_a = self.throats.throat_a;
         self.running_stubs(StationEnd::A, throat_a);

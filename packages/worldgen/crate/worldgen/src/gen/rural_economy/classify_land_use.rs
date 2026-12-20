@@ -1,5 +1,5 @@
-//! Step 4 of packages/generator/src/rural-economy/b.ts: the macro rural land use of one cell, from
-//! its reach from settlements, its biome and terrain, and its culture's farming.
+//! Macro rural land-use classification per cell from settlement reach, biome, terrain, and
+//! cultural agrarian regime.
 
 use super::cell_precompute::CellPrecompute;
 use super::default_radius_meters_for::coarse_cluster_hash;

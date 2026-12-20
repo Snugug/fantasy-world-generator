@@ -1,4 +1,5 @@
-//! A landmark part's outline in local metres.
+//! Spatial street-segment clearance index, quantized landmark ring decoding,
+//! transit precinct radius calculation, and institution footprint scaling.
 
 use crate::core::{dequantize_city_meters, CityLandmarkPart, InstitutionKind, InstitutionScale};
 use crate::gen::architectural_styles::{select_style_signature_institutions, SignatureInstitutionContext};

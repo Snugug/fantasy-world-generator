@@ -1,8 +1,8 @@
-//! Phase B & C of packages/generator/src/city/buildings/shed.ts: dense interior block infill
-//! focused in the urban core (0.08..0.72R) tapering naturally to the margins.
+//! Interior block infill: scatters candidate buildings on golden-angle spirals and jittered grids,
+//! focused in the urban core (0.08..0.72R) and tapering naturally to the margins.
 
 use super::build_footprint_geometry::find_ward_id_at;
-use super::try_place_building::CityBuildingsTryPlaceBuilding;
+use super::try_place_building::BuildingPlacer;
 use crate::core::{Prng, SettlementScaleBand};
 use crate::gen::city::geom_helpers::CircleOccupancyGrid;
 use crate::gen::city::style_profiles::{BuildingArchetype, CityStyleProfile};
@@ -20,7 +20,7 @@ struct InfillPass<'p> {
     core_span: f64,
 }
 
-impl CityBuildingsTryPlaceBuilding<'_, '_> {
+impl BuildingPlacer<'_, '_> {
     /// Scatters candidates on a golden-angle spiral or a jittered grid: a first pass up to the
     /// ideal count, then a tighter second pass if the minimum was not reached.
     pub(super) fn infill_blocks(&mut self, rng: &mut Prng, occupancy: &mut CircleOccupancyGrid, profile: &CityStyleProfile) {

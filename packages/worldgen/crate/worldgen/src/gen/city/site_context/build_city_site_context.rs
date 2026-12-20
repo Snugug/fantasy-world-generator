@@ -1,7 +1,7 @@
 //! Implements `build_city_site_context` for site context.
 
-use super::build_city_site_context_args::SiteBuild;
 use super::get_world_water_index::{CityCaches, CitySiteContext};
+use super::site_build::SiteBuild;
 use crate::core::{Settlement, WorldState};
 
 /// `buildCitySiteContext(state, settlement)`; the TS per-settlement context cache is not needed
@@ -11,17 +11,17 @@ pub fn build_city_site_context<'a>(
     settlement: &'a Settlement,
     caches: &'a CityCaches,
 ) -> CitySiteContext<'a> {
-    let mut b = SiteBuild::city_site_context_is_in_river(state, settlement, caches);
+    let mut b = SiteBuild::init_site_surroundings(state, settlement, caches);
     b.resolve_dry_center_and_banks();
-    b.city_site_context_scan_shore_rings();
-    b.city_site_context_water_bearing_rad();
-    b.city_site_context_push_gate_entry();
+    b.survey_harbor_and_shoreline();
+    b.classify_routes_and_shoreline();
+    b.resolve_axes_gates_and_hubs();
     if b.has_rail_hub {
-        b.city_site_context_road_conflict_at();
+        b.site_rail_station();
     }
-    b.city_site_context_deflect_local_rail_polyline();
+    b.deflect_rail_and_place_skyport();
     b.detect_spring_sanctuary();
-    let transit_hubs = b.city_site_context_transit_hubs();
+    let transit_hubs = b.assemble_transit_hubs();
     let q = b.q;
     CitySiteContext {
         state,

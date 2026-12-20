@@ -1,12 +1,11 @@
-//! Wards and blocks module (arboreal_canopy, build_realized_urban_pad, choose_ward_seed, partition_city_wards_args, partition_city_wards, and related modules).
+//! Ward partitioning, Voronoi ward cells, urban-pad geometry, canopy crowns, and railway greenways.
 
-pub mod arboreal_canopy;
-pub mod build_realized_urban_pad;
-pub mod choose_ward_seed;
-pub mod partition_city_wards_args;
-pub mod partition_city_wards;
+mod arboreal_canopy;
+mod build_realized_urban_pad;
+mod choose_ward_seed;
+mod partition_city_wards;
 mod rail_greenway;
-pub mod seeds;
+mod ward_seeds;
 
 pub use arboreal_canopy::append_arboreal_canopy_crowns;
 pub use build_realized_urban_pad::build_realized_urban_pad;

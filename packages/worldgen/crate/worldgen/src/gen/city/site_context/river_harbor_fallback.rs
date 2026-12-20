@@ -1,6 +1,6 @@
 //! Same-bank riverfront / estuary wharf fallback when no same-bank ocean coastline is reachable.
 
-use super::build_city_site_context_args::SiteBuild;
+use super::site_build::SiteBuild;
 use super::get_world_water_index::{HarborWaterfront, LocalRiverRun};
 use crate::gen::city::geom_helpers::Pt;
 

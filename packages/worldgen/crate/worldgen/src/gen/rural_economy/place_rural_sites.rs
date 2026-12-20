@@ -1,13 +1,12 @@
-//! Quota-driven countryside site placement: step 6 of
-//! packages/generator/src/rural-economy/spur-priority.ts.
+//! Quota-driven countryside rural site placement.
 
-use super::rural_cell_state::RuralCellState;
 use super::default_radius_meters_for::default_radius_meters_for;
 use super::describe_rural_site::describe_rural_site;
-use super::is_too_close::{IsTooClose, RuralEconomyIsTooClose, SiteCandidate};
+use super::generate_rural_economy::PinnedRuralState;
 use super::resolve_mine_deposit::{resolve_agrarian_regime, SiteDescriptor};
 use super::route_clearance::RouteClearanceIndex;
-use super::routes::RuralEconomyRoutes;
+use super::rural_cell_state::RuralCellState;
+use super::site_candidates::{IsTooClose, SiteCandidate, SiteCandidatePool};
 use crate::core::{
     create_prng, derive_seed, rural_site_category_of, AgrarianRegime, ArchitecturalStyle, Biome, Culture, Prng,
     RuralSite, RuralSiteContext, RuralSiteKind, TradeGood, WorldState, BIOMES,
@@ -72,22 +71,22 @@ pub(super) struct RuralSitePlacer<'a> {
     seen_gem_specialties: FxHashSet<&'static str>,
 }
 
-/// Places every kind's quota of rural sites into `is_too_close_part.rural_sites`, in quota order.
+/// Places every kind's quota of rural sites into `candidates.rural_sites`, in quota order.
 pub(super) fn place_rural_sites(
     state: &WorldState,
-    routes_part: &RuralEconomyRoutes,
+    pinned: &PinnedRuralState,
     b_part: &mut RuralCellState,
-    is_too_close_part: &mut RuralEconomyIsTooClose,
+    candidates: &mut SiteCandidatePool,
 ) {
-    let RuralEconomyIsTooClose { buckets, is_too_close, occupied_cells, quotas, rural_sites } = is_too_close_part;
+    let SiteCandidatePool { buckets, is_too_close, occupied_cells, quotas, rural_sites } = candidates;
     let mut placer = RuralSitePlacer {
         state,
         b_part,
         buckets,
         is_too_close,
         rural_sites,
-        next_site_id: routes_part.pinned_sites.iter().map(|s| s.id).max().unwrap_or(0) + 1,
-        used_names: routes_part.pinned_sites.iter().map(|s| s.name.clone()).collect(),
+        next_site_id: pinned.pinned_sites.iter().map(|s| s.id).max().unwrap_or(0) + 1,
+        used_names: pinned.pinned_sites.iter().map(|s| s.name.clone()).collect(),
         used_site_cells: occupied_cells.clone(),
         placed_ore_mine_cells: Vec::new(),
         seen_gem_specialties: FxHashSet::default(),

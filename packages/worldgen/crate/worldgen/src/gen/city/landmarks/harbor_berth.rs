@@ -1,7 +1,7 @@
-//! Where a harbor quay, boathouse or naval.
+//! Shoreline berth sampling and waterfront placement for harbors, boathouses, and naval yards.
 
-use super::base_radius_m::LandmarkItem;
-use super::place_city_landmarks_args::PlaceCityLandmarks;
+use super::landmark_placement::LandmarkItem;
+use super::place_city_landmarks::LandmarkPlacer;
 use super::street_segment_index::scale_size_meters;
 use crate::core::InstitutionScale;
 use crate::gen::city::geom_helpers::{rotate_translate, Pt};
@@ -17,7 +17,7 @@ struct ShoreBerth {
     ny: f64,
 }
 
-/// `SMALLER_HARBOR[scale]`.
+/// Next smaller scale step when stepping down a harbor footprint to fit a berth.
 fn smaller_harbor(sc: InstitutionScale) -> Option<InstitutionScale> {
     match sc {
         InstitutionScale::Monumental => Some(InstitutionScale::Major),
@@ -85,10 +85,10 @@ fn sample_shore_berths(wf: &HarborWaterfront, s: f64) -> Vec<ShoreBerth> {
     out
 }
 
-impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
-    /// Part of `placeCityLandmarksParts`: places a harbor or naval yard on the water's edge.
-    /// Returns `true` for `'return'` (no berth: the landmark is dropped).
-    pub fn place_on_waterfront(&mut self, it: &mut LandmarkItem<'s>) -> bool {
+impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
+    /// Places a harbor or naval yard strictly along the water's edge.
+    /// Returns `true` if no berth fits and the landmark should be dropped.
+    pub(super) fn place_on_waterfront(&mut self, it: &mut LandmarkItem<'s>) -> bool {
         let i = it.i;
         let ctx = self.ctx;
         let center = ctx.center;

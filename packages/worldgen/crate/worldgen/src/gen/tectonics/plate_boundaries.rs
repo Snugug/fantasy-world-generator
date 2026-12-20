@@ -1,6 +1,5 @@
-//! Part of find-nearest-cell.ts (steps 2–3 of `generateTectonicTopology`): every edge between
-//! cells of two plates classified by the plates' relative motion (collision, subduction, rift,
-//! ridge or transform), seeding the geodesic geological fields propagated from those boundaries.
+//! Plate-boundary edge classification by relative plate motion (collision, subduction, rift,
+//! ridge, or transform) and geodesic geological field propagation from those boundaries.
 
 use super::add_plate::pair_key;
 use super::build_warp_grid::{clamp, plate_velocity_at, InternalPlate, TectonicRegimeConfig};

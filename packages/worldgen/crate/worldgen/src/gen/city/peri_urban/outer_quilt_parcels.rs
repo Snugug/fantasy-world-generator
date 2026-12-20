@@ -1,10 +1,9 @@
 //! Outer agrarian quilt: river water-meadows, broad regional arable fields, and extensive outer
 //! pastures, each laid out the way the settlement's agrarian regime works its land.
 
-use super::build_peri_urban_belt_args::PeriUrbanBelt;
-use super::is_inner::IsInnerPart;
-use super::peri_urban_belt_populate_parcel_body_args::ParcelBody;
-use super::push_canopy::PeriShape;
+use super::belt_context::PeriUrbanBelt;
+use super::parcel_classification::{ParcelBody, ParcelProximity};
+use super::parcel_seeding::PeriShape;
 use crate::core::{encode_meter_polyline, AgrarianRegime, CityBuildingKind, CityGroundKind, CityWaterKind, CityWaterLine};
 use crate::gen::city::cadastral_fields::{
     bisect_convex_poly, inset_convex_poly, point_in_poly, polygon_stats, slice_convex_poly_into_strips,
@@ -229,11 +228,11 @@ impl PeriUrbanBelt<'_, '_> {
     }
 
     /// Outer agrarian quilt: river water-meadows, broad regional arable fields, and extensive outer pastures
-    pub(super) fn populate_outer_quilt_parcel(&mut self, body: &ParcelBody, is_inner_part: &IsInnerPart) {
+    pub(super) fn populate_outer_quilt_parcel(&mut self, body: &ParcelBody, proximity: &ParcelProximity) {
         let role_roll = body.role_roll;
         let regime = self.regime;
         let pasture_bias = self.pasture_bias;
-        if is_inner_part.near_river && !self.is_pastoral_only && role_roll < 0.52 {
+        if proximity.near_river && !self.is_pastoral_only && role_roll < 0.52 {
             self.populate_water_meadow(body);
         } else if self.is_pastoral_only
             || regime == AgrarianRegime::PastoralSteppe

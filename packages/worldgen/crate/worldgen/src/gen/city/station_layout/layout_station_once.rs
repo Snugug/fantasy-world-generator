@@ -1,19 +1,19 @@
-//! Implements `layout_station_once` for station layout.
+//! Single-pass station layout pipeline orchestrating stages 1 through 7.
 
-use super::layout_station_once_args::LayoutStationOnce;
+use super::layout_context::StationLayoutContext;
 use super::station_calls::{end_of, StationLayoutInput};
 use super::station_layout::{StationEnd, StationLayout, AB};
 use std::collections::BTreeMap;
 
-/// `layoutStationOnce(input)`.
-pub fn layout_station_once(input: &StationLayoutInput) -> StationLayout {
-    let mut st = LayoutStationOnce::lay_platform_tracks(input);
-    st.fan_at_part();
-    st.plan_depot_part();
-    st.yard_choice_part();
-    st.lay_yard_part();
-    st.add_seg_part();
-    st.service_paths_part();
+/// Runs one complete station layout pass (platforms, throats, goods/depot, structures, service paths).
+pub(super) fn layout_station_once(input: &StationLayoutInput) -> StationLayout {
+    let mut st = StationLayoutContext::lay_platform_tracks(input);
+    st.size_goods_tracks();
+    st.plan_freight_depot();
+    st.choose_goods_yard_and_throats();
+    st.lay_tracks_and_yards();
+    st.place_building_and_turntable();
+    st.assign_services_and_bounds();
     let terminus = st.terminus;
     let axis_rad = st.axis_rad;
     let mut route_ends: BTreeMap<u32, StationEnd> = BTreeMap::new();

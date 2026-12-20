@@ -1,8 +1,8 @@
 //! Gardens, orchards and siege-provision fields in the open pockets inside the walls.
 
-use super::build_peri_urban_belt_args::PeriUrbanBelt;
-use super::lay_out_intramural_plots::IntraScratch;
-use super::populate_orchard_canopies::poly_perimeter;
+use super::belt_context::PeriUrbanBelt;
+use super::intramural_plots::IntraScratch;
+use super::orchard_canopies::poly_perimeter;
 use super::split_poly_across_segments::split_poly_across_segments;
 use crate::core::CityGroundKind;
 use crate::gen::city::cadastral_fields::{

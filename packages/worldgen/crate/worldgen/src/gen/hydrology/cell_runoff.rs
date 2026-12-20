@@ -29,7 +29,8 @@ pub struct HydrologyCellRunoff {
     pub alluvial_flux: f64,
 }
 
-/// Part of `generateHydrology`: `downhill`, `areaScale`, `cellRunoff`, `DrainItem`, `drainOrder`, `lakeInflow` and what goes with them.
+/// Computes lake spill sills, steepest-gradient downhill routing, runoff accumulation, lake
+/// waterbodies, and river source initiation.
 pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasins) -> HydrologyCellRunoff {
     let n = mb.n;
     let flux_threshold = f64::min(26.0, f64::max(11.5, 13.5 * f64::powf(n as f64 / 4000.0, -0.10)));

@@ -1,7 +1,7 @@
 //! Build estate voronoi types (`BuildingShape`) for rural site geometry.
 
 use super::fence_material_for_style::to_world;
-use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;
+use super::synthesize_rural_site_geometry::RuralSiteGeometry;
 use crate::core::{encode_meter_ring, rural_site_type_label, CityBuildingFootprint, CityBuildingKind, CityGroundKind, TradeGood};
 use crate::gen::city::cadastral_fields::{
     build_organic_voronoi_cells, clip_polygon_half_plane, inset_convex_poly, polygon_stats, resolve_parcel_produce,
@@ -24,9 +24,8 @@ pub enum BuildingShape {
 }
 
 impl<'a> RuralSiteGeometry<'a> {
-    /// Part of `synthesizeRuralSiteGeometry`: `pushBuilding`, `siteTypeLabel`, `primaryGood`,
-    /// `polyPerimeterLocal`, `pushParcel`, `buildEstateVoronoi` (this sets the part's values).
-    pub fn rural_site_geometry_build_estate_voronoi(&mut self) {
+    /// Populates site type label and primary trade good metadata before building estate parcels.
+    pub(super) fn init_estate_metadata(&mut self) {
         self.site_type_label = rural_site_type_label(self.site);
         self.primary_good = self.site.goods.first().copied();
     }

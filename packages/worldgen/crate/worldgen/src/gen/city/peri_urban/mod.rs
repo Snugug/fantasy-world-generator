@@ -1,32 +1,33 @@
-//! Peri urban module (bounds, build_peri_urban_belt_args, build_peri_urban_belt, clip_voronoi_cell, cluster_apolys, and related modules).
+//! Peri-urban agrarian belt synthesis around a settlement's realized urban fringe.
+//!
+//! Pipeline orchestrated by [`build_peri_urban_belt`]:
+//! 1. Survey urban sector radii, climate/regime, and bounding road/river/rail corridors (`sector_radii`, `collect_passing_routes`).
+//! 2. Seed organic Voronoi parcels and resolve agrarian crop/orchard plans (`parcel_seeding`).
+//! 3. Clip Voronoi parcels against walls, corridors, and shorelines and reserve extractive/industrial quarters (`clip_voronoi_cell`, `reserved_cells`).
+//! 4. Grow contiguous orchard/vineyard clusters and lay out intramural garden pockets (`orchard_clustering`, `intramural_plots`, `intramural_pockets`).
+//! 5. Classify and populate each parcel with fields, meadows, canopies, enclosures, and farm buildings (`parcel_classification`, `parcel_population`, `extractive_parcels`, `industrial_parcels`, `inner_belt_parcels`, `outer_quilt_parcels`, `orchard_canopies`, `peri_emit`).
+//! 6. Emit unpaved haul tracks linking extractive yards to the road network (`haul_lanes`).
 
-pub mod bounds;
-pub mod build_peri_urban_belt_args;
-pub mod build_peri_urban_belt;
-pub mod clip_voronoi_cell;
-pub mod cluster_apolys;
-pub mod collect_passing_routes;
-pub mod extractive_parcels;
-pub mod haul_lanes;
-pub mod industrial_parcels;
-pub mod inner_belt_parcels;
-pub mod ind_role;
-pub mod is_inner;
-pub mod intramural_pockets;
-pub mod lay_out_intramural_plots;
-pub mod near_mine_pit;
-pub mod outer_quilt_parcels;
-pub mod peri_emit;
-pub mod peri_urban_belt_populate_parcel_body_args;
-pub mod pick_interior_corner;
-pub mod populate_orchard_canopies;
+mod belt_context;
 mod belt_queries;
-pub mod populate_parcel_body;
-pub mod populate_parcel;
-pub mod push_canopy;
-pub mod reserved_cells;
-pub mod sector_radii;
-pub mod settlement;
-pub mod split_poly_across_segments;
+mod build_peri_urban_belt;
+mod clip_voronoi_cell;
+mod collect_passing_routes;
+mod extractive_parcels;
+mod haul_lanes;
+mod industrial_parcels;
+mod inner_belt_parcels;
+mod intramural_plots;
+mod intramural_pockets;
+mod orchard_canopies;
+mod orchard_clustering;
+mod outer_quilt_parcels;
+mod parcel_classification;
+mod parcel_population;
+mod parcel_seeding;
+mod peri_emit;
+mod reserved_cells;
+mod sector_radii;
+mod split_poly_across_segments;
 
 pub use build_peri_urban_belt::build_peri_urban_belt;

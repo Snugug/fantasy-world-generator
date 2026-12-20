@@ -1,6 +1,6 @@
 //! Wet-footprint and bounding-box helpers extracted from `station_siting.rs`.
 
-use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
+use super::station_layout_eval::StationSitingState;
 use crate::gen::city::station_layout::{
     on_station_footprint, FootprintSeg, StationLayout, STATION_BANK_CLEARANCE_M,
 };
@@ -28,7 +28,7 @@ pub(crate) fn box_of(pts: &[f64]) -> [f64; 4] {
     [min_x, min_y, max_x, max_y]
 }
 
-impl RoadConflictAtState<'_, '_> {
+impl StationSitingState<'_, '_> {
     /// Unified station water check routed through `SiteQueries::is_in_river`.
     pub(crate) fn wet_at(&self, ox: f64, oy: f64, pts: &[f64], bx: [f64; 4]) -> bool {
         let n = pts.len() >> 1;

@@ -1,24 +1,20 @@
-//! Landmarks module (base_radius_m, beside_street, build_landmark_parts_args, build_landmark_parts, core_kinds, and related modules).
+//! City landmark placement and multi-part architectural geometry:
+//! institution ordering, street/water/rail clearance, street-anchor and shoreline berthing,
+//! architectural part builders, rail station buildings/canopies, and precursor ruins.
 
-pub mod base_radius_m;
-pub mod beside_street;
-pub mod build_landmark_parts_args;
-pub mod build_landmark_parts;
-pub mod core_kinds;
+mod beside_street;
+mod build_landmark_parts;
 mod fallback_spots;
 mod harbor_berth;
-pub mod is_blocked_spot;
 mod landmark_kind_shapes;
-pub mod landmarks_init;
-pub mod parts;
-pub mod place_city_landmarks_args;
-pub mod place_city_landmarks;
+mod landmark_placement;
+mod landmarks_init;
+mod place_city_landmarks;
 mod precursor_ruins;
-mod push_landmark_feature;
-pub mod push_part;
-pub mod rail_station_building;
+mod rail_station_building;
+mod spot_clearance;
 mod station_canopies;
-pub mod street_segment_index;
+mod street_segment_index;
 mod workshop_shapes;
 
 pub use place_city_landmarks::place_city_landmarks;

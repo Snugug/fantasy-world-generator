@@ -3,13 +3,13 @@
 
 use super::build_estate_voronoi::BuildingShape as Sh;
 use super::fence_material_for_style::to_world;
-use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;
+use super::synthesize_rural_site_geometry::RuralSiteGeometry;
 use crate::core::{ArchitecturalStyle, CityBuildingKind as BK, CityGroundKind as GK, CityWaterKind, TradeGood};
 use crate::gen::city::geom_helpers::regular_poly;
 use std::f64::consts::PI;
 
 impl<'a> RuralSiteGeometry<'a> {
-    /// Part of `synthesizeRuralSiteGeometry`: the case mine
+    /// Synthesizes a mine compound (excavation pits, tailings yard, sluice, headframe, smelter).
     pub(super) fn synthesize_mine(&mut self) {
         let site = self.site;
         let r = self.r;
@@ -31,7 +31,7 @@ impl<'a> RuralSiteGeometry<'a> {
         self.push_building(86.0, -12.0, 13.0, 10.0, BK::Residential, Sh::Rect, 1, 0.0, 0.0);
     }
 
-    /// Part of `synthesizeRuralSiteGeometry`: the case quarry
+    /// Synthesizes a stepped quarry with stone-cutting yard and haul track.
     pub(super) fn synthesize_quarry(&mut self) {
         let site = self.site;
         let r = self.r;
@@ -50,7 +50,7 @@ impl<'a> RuralSiteGeometry<'a> {
         self.push_building(102.0, -6.0, 13.0, 10.0, BK::Residential, Sh::Rect, 1, 0.0, 0.0);
     }
 
-    /// Part of `synthesizeRuralSiteGeometry`: the case logging camp
+    /// Synthesizes a logging or charcoal camp with surrounding managed woodland.
     pub(super) fn synthesize_logging_camp(&mut self) {
         let site = self.site;
         let r = self.r;
@@ -91,7 +91,7 @@ impl<'a> RuralSiteGeometry<'a> {
         self.push_building(-26.0, -16.0, 16.0, 11.0, BK::Residential, Sh::Rect, 1, 0.0, 0.0);
     }
 
-    /// Part of `synthesizeRuralSiteGeometry`: the case smelter
+    /// Synthesizes a smelter or bloomery foundry yard.
     pub(super) fn synthesize_smelter(&mut self) {
         let r = self.r;
         let (cos_a, sin_a) = (self.cos_a, self.sin_a);
@@ -105,7 +105,7 @@ impl<'a> RuralSiteGeometry<'a> {
         self.push_building(44.0, -16.0, 14.0, 14.0, BK::Kiln, Sh::Round, 2, 3.0, 0.0);
     }
 
-    /// Part of `synthesizeRuralSiteGeometry`: the case kiln works
+    /// Synthesizes a brickworks, glassworks, or pottery kiln yard with clay pit.
     pub(super) fn synthesize_kiln_works(&mut self) {
         let site = self.site;
         let r = self.r;

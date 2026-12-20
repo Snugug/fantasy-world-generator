@@ -1,6 +1,5 @@
-//! The working landmarks of `buildLandmarkParts`: harbors and naval yards, mills, and the bakery,
-//! brewery, smithy, tannery and kiln (part of the port of
-//! packages/generator/src/city/landmarks/landmark-parts-part2.ts).
+//! Industrial and waterfront landmark sub-building shapes: harbors, naval yards, watermills,
+//! windmills, bakeries, breweries, smithies, tanneries, and kilns.
 
 use super::landmark_kind_shapes::LandmarkDraft;
 use crate::core::{

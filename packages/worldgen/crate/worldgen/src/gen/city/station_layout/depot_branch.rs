@@ -1,13 +1,13 @@
-//! The freight branch off one station end towards a depot target (part of `planDepot`, rules 9a–9b).
+//! Freight branch routing off one station end toward a depot target (plan rules 9a–9b).
 
-use super::layout_station_once_args::LayoutStationOnce;
+use super::layout_context::StationLayoutContext;
 use super::plan_depot::DepotMeasures;
 use super::station_calls::arc_towards;
 use super::station_layout::{diverge_length, diverge_pts, DepotPlan, StationEnd};
 
 /// One way of reaching one depot target: the search state shared by every end, curve and depot site tried.
 pub(super) struct DepotApproach<'p, 's, 'a> {
-    pub once: &'p LayoutStationOnce<'s, 'a>,
+    pub once: &'p StationLayoutContext<'s, 'a>,
     pub m: &'p DepotMeasures,
     /// By a reversal: the branch trails off the running track at the throat.
     pub reverse: bool,

@@ -1,7 +1,7 @@
 //! The civic spring sanctuary: its stone terrace and curbed pool, and the subdivided,
 //! stone-banked headwater canal that leaves it.
 
-use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
+use super::fortification_state::WallsAndWaterState;
 use crate::core::{encode_meter_polyline, CityWaterKind, CityWaterLine, River};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, regular_poly, Pt};
 use crate::gen::city::site_context::CitySiteContext;
@@ -10,7 +10,7 @@ use crate::gen::city::station_layout::on_station_footprint;
 /// True if a spring basin at `(px, py)` with radius `clear_r` stays strictly clear of the
 /// realized outer wall circuit, wall segments, deflected railway corridors, and station footprint.
 fn spring_clear_of_wall_and_rail(
-    part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
+    part: &WallsAndWaterState<'_, '_>,
     ctx: &CitySiteContext,
     px: f64,
     py: f64,
@@ -43,7 +43,7 @@ fn spring_clear_of_wall_and_rail(
 
 /// A small stone spring-head basin at the first non-lake river source inside the peri-urban
 /// apron (`<= base_r * 2.5`) that is dry, on an allowed bank and clear of wall and rail.
-fn emit_spring_head_basin(part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, ctx: &CitySiteContext, m_per_deg_lon: f64, m_per_deg_lat: f64) {
+fn emit_spring_head_basin(part: &mut WallsAndWaterState<'_, '_>, ctx: &CitySiteContext, m_per_deg_lon: f64, m_per_deg_lat: f64) {
     let max_peri_r = f64::min(3200.0, part.base_radius_m * 2.55);
     for rv in &ctx.state.rivers {
         if rv.coordinates.len() < 4 || rv.source_lake_waterbody_id.is_some() {
@@ -67,7 +67,7 @@ fn emit_spring_head_basin(part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '
 }
 
 /// Realized jittered wall ring or rail sits too close: nudge cleanly outward or skip basin.
-fn relocate_spring_clear(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, ctx: &CitySiteContext, [sx, sy]: Pt, clear_r: f64) -> Option<Pt> {
+fn relocate_spring_clear(part: &WallsAndWaterState<'_, '_>, ctx: &CitySiteContext, [sx, sy]: Pt, clear_r: f64) -> Option<Pt> {
     let src_ang = f64::atan2(sy - part.cy, sx - part.cx);
     let mut relocated = None;
     for &dist in &[42.0_f64, 72.0, 108.0] {
@@ -91,7 +91,7 @@ fn relocate_spring_clear(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, c
 }
 
 /// The river's first vertices in local metres, out to just past the city's radius.
-fn headwater_points(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, rv: &River, m_per_deg_lon: f64, m_per_deg_lat: f64) -> Vec<Pt> {
+fn headwater_points(part: &WallsAndWaterState<'_, '_>, rv: &River, m_per_deg_lon: f64, m_per_deg_lat: f64) -> Vec<Pt> {
     let vc = rv.coordinates.len() >> 1;
     let mut raw: Vec<Pt> = Vec::new();
     for vi in 0..vc.min(18) {
@@ -134,7 +134,7 @@ fn subdivide_with_meander(raw: &[Pt]) -> Vec<Pt> {
 }
 
 /// The spring canal along `dense`, with flanking stone canal embankments along both banks.
-fn emit_spring_canal(part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, dense: &[Pt]) {
+fn emit_spring_canal(part: &mut WallsAndWaterState<'_, '_>, dense: &[Pt]) {
     part.water_lines.push(CityWaterLine {
         id: part.water_line_id,
         kind: CityWaterKind::Canal,
@@ -170,7 +170,7 @@ fn emit_spring_canal(part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, d
 /// spring pool, and subdivided stone-banked urban headwater canal — plus a small stone spring-head
 /// basin whenever a non-lake river source sits inside the peri-urban apron (`<= base_r * 2.5`).
 pub(crate) fn emit_reserved_spring_sanctuary(
-    part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
+    part: &mut WallsAndWaterState<'_, '_>,
     ctx: &CitySiteContext,
     m_per_deg_lon: f64,
     m_per_deg_lat: f64,

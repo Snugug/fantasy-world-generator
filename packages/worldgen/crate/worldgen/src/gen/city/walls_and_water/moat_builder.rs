@@ -1,7 +1,7 @@
 //! Hydrologically clipped, river- and coast-integrated city moat builder derived directly from the
 //! exact realized `outer_wall_ring` (zero double-jittered rings, zero `ctx.all_dry` contradiction).
 
-use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
+use super::fortification_state::WallsAndWaterState;
 use super::moat_arcs::walk_moat_arcs;
 use crate::core::{
     encode_meter_polyline, ArchitecturalStyle, Biome, CityWaterKind, CityWaterLine, ManmadeWaterFeature,
@@ -125,7 +125,7 @@ fn offset_wall_centerline(ring: &[Pt], offset_m: f64, closed: bool, cx: f64, cy:
 }
 
 /// Whether the ground holds water by itself: wetland, rainforest, or wet lowland.
-fn has_wet_water_table(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, ctx: &CitySiteContext) -> bool {
+fn has_wet_water_table(part: &WallsAndWaterState<'_, '_>, ctx: &CitySiteContext) -> bool {
     let cell = part.settlement.cell_id as usize;
     let precip = ctx.state.cells.precip_mm.get(cell).copied().unwrap_or(0.0) as f64;
     let elev = ctx.state.cells.elevation_meters.get(cell).copied().unwrap_or(500.0) as f64;
@@ -136,7 +136,7 @@ fn has_wet_water_table(part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>, ctx
 
 /// Locate nearest external river vertex within 450 m of outer wall if no river runs inside city.
 fn nearest_external_river_vertex(
-    part: &WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
+    part: &WallsAndWaterState<'_, '_>,
     ctx: &CitySiteContext,
     m_per_deg_lon: f64,
     m_per_deg_lat: f64,
@@ -162,7 +162,7 @@ fn nearest_external_river_vertex(
 /// Emits each arc as a moat polygon. Returns whether any was emitted and the moat point
 /// nearest the feeding river, if there is one.
 fn emit_moat_arcs(
-    part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
+    part: &mut WallsAndWaterState<'_, '_>,
     arcs: &[Vec<Pt>],
     moat_w: f64,
     nearby_river_pt: Option<(f64, Pt)>,
@@ -189,7 +189,7 @@ fn emit_moat_arcs(
 /// Emits hydrologically supplied, river/coast-integrated city moats directly parallel to
 /// `part.outer_wall_ring`, terminating flush into rivers/coasts and leaving clean gate causeways.
 pub(crate) fn emit_river_integrated_moat(
-    part: &mut WallsAndWaterIsNearRoadOrRailCorridor<'_, '_>,
+    part: &mut WallsAndWaterState<'_, '_>,
     ctx: &CitySiteContext,
     wall_shape: WallShape,
     m_per_deg_lon: f64,

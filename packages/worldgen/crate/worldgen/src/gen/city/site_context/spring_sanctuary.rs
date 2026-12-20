@@ -2,7 +2,7 @@
 //! deflection and BEFORE wards, streets, walls, or landmarks are laid) so in-city springs never
 //! collide with outer walls or deflected rail corridors and are never overwritten by highways.
 
-use super::build_city_site_context_args::SiteBuild;
+use super::site_build::SiteBuild;
 use crate::core::{AdministrativeTier, ArchitecturalStyle, ArchitectureLayeringMode, SettlementScaleBand, WallTopology};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};
 use crate::gen::city::station_layout::on_station_footprint;

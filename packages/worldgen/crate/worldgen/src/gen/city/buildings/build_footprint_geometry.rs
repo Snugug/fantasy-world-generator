@@ -1,4 +1,5 @@
-//! Build footprint geometry (`WardEntryWithBbox`, `FootprintGeometry`, `target_range_by_band`, `find_ward_id_at`) for buildings.
+//! Building footprint geometry by architectural archetype, ward land-use building kind
+//! resolution, scale-band density targets, and ward bounding-box lookup.
 
 use crate::core::{CityBuildingKind, EconomicSector as Sec, Prng, SettlementEconomy, SettlementScaleBand, TradeGood as G, WardLandUse};
 use crate::gen::city::geom_helpers::{
@@ -6,7 +7,7 @@ use crate::gen::city::geom_helpers::{
 };
 use crate::gen::city::style_profiles::{BuildingArchetype, CityStyleProfile};
 
-/// `TARGET_RANGE_BY_BAND[band]`: `[minTarget, maxTarget, idealTarget]`.
+/// Building target counts `[min, max, ideal]` for a settlement scale band.
 pub fn target_range_by_band(band: SettlementScaleBand) -> [f64; 3] {
     match band {
         SettlementScaleBand::Village => [30.0, 80.0, 58.0],
@@ -35,7 +36,7 @@ pub fn find_ward_id_at(x: f64, y: f64, ward_entries: &[WardEntryWithBbox]) -> &s
     ward_entries.first().map(|e| e.id.as_str()).unwrap_or("ward-0")
 }
 
-/// `buildFootprintGeometry`'s result.
+/// Geometry and classification produced for a single building footprint.
 pub struct FootprintGeometry {
     pub ring: Vec<Pt>,
     pub hole: Option<Vec<Pt>>,

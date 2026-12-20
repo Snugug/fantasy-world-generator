@@ -1,7 +1,7 @@
 //! The search over sites near the first one for a station clear of the city's roads: tiered by
 //! how clear of roads a site is, then by whether the plan's goods depot and turntable fit there.
 
-use super::city_site_context_road_conflict_at_args::RoadConflictAtState;
+use super::station_layout_eval::StationSitingState;
 use super::station_siting::FoundSite;
 use crate::gen::city::station_layout::StationLayout;
 
@@ -25,7 +25,7 @@ const MAX_UNCLEAR_TRIES: usize = 64;
 
 /// What the search has found so far.
 pub(super) struct SiteSearch<'s, 'f, 'a, 'b> {
-    st: &'s RoadConflictAtState<'a, 'b>,
+    st: &'s StationSitingState<'a, 'b>,
     first: &'f StationLayout,
     laid: Vec<StationLayout>,
     /// Clear, complete and clear of every incoming route.
@@ -59,7 +59,7 @@ fn counted(n: &mut usize, max: usize) -> Step {
 }
 
 impl<'s, 'f, 'a, 'b> SiteSearch<'s, 'f, 'a, 'b> {
-    pub(super) fn new(st: &'s RoadConflictAtState<'a, 'b>, first: &'f StationLayout, max_hub_core_r: f64) -> Self {
+    pub(super) fn new(st: &'s StationSitingState<'a, 'b>, first: &'f StationLayout, max_hub_core_r: f64) -> Self {
         SiteSearch {
             st,
             first,

@@ -1,7 +1,7 @@
 //! The part's locals (`usedNames`, `plates`, `hotspots`, `divergentPairs`, `riftAxis`, `flipX`,
 //! `flipY`) are the fields of [`RegimePlatesAddPlate`]; the `addPlate` closure is its method.
 
-use super::build_regime_plates_args::BuildRegimePlatesArgs;
+use super::build_regime_plates::BuildRegimePlatesArgs;
 use super::build_warp_grid::{generate_plate_name, ContinentTier, Hotspot, InternalPlate, PlateSeed, RiftAxis};
 use crate::core::TectonicCrustKind;
 use rustc_hash::FxHashSet;
@@ -27,7 +27,7 @@ pub struct RegimePlatesAddPlate {
     pub flip_y: bool,
 }
 
-/// Part of `buildRegimePlates`: `usedNames`, `plates`, `hotspots`, `divergentPairs`, `riftAxis`, `flipX` and what goes with them.
+/// Initializes empty plate collections and random axis flip flags for a regime build.
 pub fn regime_plates_add_plate(args: &mut BuildRegimePlatesArgs<'_>) -> RegimePlatesAddPlate {
     let flip_x = args.rng.next() < 0.5;
     let flip_y = args.rng.next() < 0.5;

@@ -1,6 +1,6 @@
 //! Route-sampling, bank-parity, and straight-lead helpers split out of `rail_approach_solver.rs`.
 
-use super::build_city_site_context_args::SiteBuild;
+use super::site_build::SiteBuild;
 use super::get_world_water_index::HarborWaterfront;
 use super::rail_approach_curve::ApproachObstacles;
 use super::site_queries::SiteQueries;

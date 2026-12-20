@@ -3,8 +3,8 @@
 
 use super::build_wall_circuit_ring::{always_unwalled_styles_has, build_wall_circuit_ring};
 use super::fort_nodes::{emit_wall_anchored_fort_nodes, CircuitSpec, GateState, WallRun};
-use super::generate_walls_and_water_args::GenerateWallsAndWaterArgs;
-use super::is_near_road_or_rail_corridor::{WallPolicy, WallsAndWaterIsNearRoadOrRailCorridor};
+use super::generate_walls_and_water::WallsAndWaterArgs;
+use super::fortification_state::{WallPolicy, WallsAndWaterState};
 use crate::core::{ArchitecturalStyle, CityStreetTier, Prng, SettlementScaleBand, WallMaterial, WallTopology};
 use crate::gen::city::geom_helpers::{segment_intersection, Pt};
 use crate::gen::city::site_context::CitySiteContext;
@@ -48,7 +48,7 @@ fn circuit_specs(ruin_only_circuit: bool, scale_band: SettlementScaleBand, wall_
 
 impl WallCircuitBuilder<'_, '_> {
     /// Trim wall runs cleanly across rivers, ocean, lakes, unbridged banks, and road/rail corridors
-    fn trace_wall_runs(&mut self, part: &mut WallsAndWaterIsNearRoadOrRailCorridor, c_spec: CircuitSpec, raw_loop: &[Pt]) {
+    fn trace_wall_runs(&mut self, part: &mut WallsAndWaterState, c_spec: CircuitSpec, raw_loop: &[Pt]) {
         let (ctx, material, wall_style_index, is_ruined_circuit, ruin_only_circuit) =
             (self.ctx, self.material, self.wall_style_index, self.is_ruined_circuit, self.ruin_only_circuit);
         let wall_id = &mut self.wall_id;
@@ -89,7 +89,7 @@ impl WallCircuitBuilder<'_, '_> {
     }
 
     /// A gatehouse wherever `l` crosses the wall loop.
-    fn add_gates_at_crossings(&mut self, gs: &mut GateState, part: &mut WallsAndWaterIsNearRoadOrRailCorridor, l: &RawStreetLine, raw_loop: &[Pt], walls_start_idx: usize) {
+    fn add_gates_at_crossings(&mut self, gs: &mut GateState, part: &mut WallsAndWaterState, l: &RawStreetLine, raw_loop: &[Pt], walls_start_idx: usize) {
         let ctx = self.ctx;
         for wi in 0..raw_loop.len() - 1 {
             let wa = raw_loop[wi];
@@ -122,7 +122,7 @@ impl WallCircuitBuilder<'_, '_> {
     }
 
     /// Gatehouses at exact intersections of incoming highways & major axes with outer wall circuit
-    fn emit_gatehouses(&mut self, part: &mut WallsAndWaterIsNearRoadOrRailCorridor, c_spec: CircuitSpec, raw_loop: &[Pt], walls_start_idx: usize) {
+    fn emit_gatehouses(&mut self, part: &mut WallsAndWaterState, c_spec: CircuitSpec, raw_loop: &[Pt], walls_start_idx: usize) {
         let (ctx, streets, major_street_lines) = (self.ctx, self.streets, self.major_street_lines);
         let (cx, cy, base_radius_m) = (part.cx, part.cy, part.base_radius_m);
         let mut gs = GateState { placed_gates: Vec::new(), material: self.material, thickness: c_spec.thickness, wall_style_index: self.wall_style_index };
@@ -149,7 +149,7 @@ impl WallCircuitBuilder<'_, '_> {
     }
 
     /// One circuit: its ring, its wall runs, its towers or bastions, and (outermost) its gatehouses.
-    fn build_circuit(&mut self, part: &mut WallsAndWaterIsNearRoadOrRailCorridor, c_spec: CircuitSpec, rng: &mut Prng) {
+    fn build_circuit(&mut self, part: &mut WallsAndWaterState, c_spec: CircuitSpec, rng: &mut Prng) {
         let (ctx, profile) = (self.ctx, self.profile);
         let pts = build_wall_circuit_ring(ctx, profile, c_spec.scale, rng);
         if pts.len() < 3 {
@@ -196,8 +196,8 @@ impl WallCircuitBuilder<'_, '_> {
 
 /// Builds every wall circuit the settlement's topology calls for, innermost first.
 pub(super) fn build_wall_circuits(
-    args: &mut GenerateWallsAndWaterArgs,
-    part: &mut WallsAndWaterIsNearRoadOrRailCorridor,
+    args: &mut WallsAndWaterArgs,
+    part: &mut WallsAndWaterState,
     major_street_lines: &[&RawStreetLine],
     policy: WallPolicy,
 ) {

@@ -8,8 +8,7 @@ use crate::core::CityStreetTier;
 use crate::gen::city::site_context::CitySiteContext;
 
 impl StreetNetworkState {
-    /// Part of `generateStreetNetwork`: the block at `outerFracs`, `ringRadii`, `spokeAngles`,
-    /// `targetSpokes` (amphibious-canal-rings).
+    /// Emits concentric dry causeway rings, spokes, and alleys for amphibious canal-ring settlements.
     pub(crate) fn emit_canal_rings(&mut self, ctx: &CitySiteContext) {
         let profile = self.profile;
         let (allow_alley, base_radius_m, inner_ring_r, is_village, outer_ring_r, primary_axis_rad) =

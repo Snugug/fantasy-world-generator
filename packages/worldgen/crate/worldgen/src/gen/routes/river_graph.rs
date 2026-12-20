@@ -6,7 +6,7 @@
 //! - Emits both inland-to-inland river trade legs and river-to-harbor / river-to-sea trade routes.
 
 use super::emit_sea_route::RoutesEmitSeaRoute;
-use super::river_mouth_exit::{RiverMouthExit, RoutesResolveRiverMouthExitResolveRiverMouthExit};
+use super::river_mouth_exit::{RiverMouthExit, RiverMouthExitResolver};
 use super::river_graph_snap::{channel_width_meters, snap_settlements_to_rivers, SnappedSettlement, MIN_NAVIGABLE_RIVER_WIDTH_M};
 use super::river_inland_legs::emit_inland_river_leg;
 use super::river_mouth_routes::emit_river_mouth_route;
@@ -16,7 +16,7 @@ use rustc_hash::FxHashMap;
 /// Navigability lookups over the river network shared by the route-emitting passes.
 pub(super) struct RiverNavigation<'s, 'r> {
     pub(super) state: &'s WorldState,
-    pub(super) rme: &'r RoutesResolveRiverMouthExitResolveRiverMouthExit,
+    pub(super) rme: &'r RiverMouthExitResolver,
     /// `meta.planet_radius_meters`.
     pub(super) r: f64,
     map_w_km: f64,
@@ -32,7 +32,7 @@ pub(super) struct RiverNavigation<'s, 'r> {
 impl<'s, 'r> RiverNavigation<'s, 'r> {
     fn new(
         state: &'s WorldState,
-        rme: &'r RoutesResolveRiverMouthExitResolveRiverMouthExit,
+        rme: &'r RiverMouthExitResolver,
         snapped: &[SnappedSettlement<'s>],
     ) -> Self {
         let river_idx_by_id: FxHashMap<u32, usize> =
@@ -111,7 +111,7 @@ impl<'s, 'r> RiverNavigation<'s, 'r> {
 pub fn route_river_network<'s>(
     state: &'s WorldState,
     part: &mut RoutesEmitSeaRoute<'s>,
-    rme: &RoutesResolveRiverMouthExitResolveRiverMouthExit,
+    rme: &RiverMouthExitResolver,
 ) {
     let nav_q = part.river_threshold * 0.55;
 

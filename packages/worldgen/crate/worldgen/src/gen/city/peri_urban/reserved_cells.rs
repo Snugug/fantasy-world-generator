@@ -1,7 +1,7 @@
 //! The cells set aside before farmland is laid out: the mine, quarry or saltworks of an
 //! extractive settlement, and the industrial quarter outside the walls.
 
-use super::build_peri_urban_belt_args::{ExtractiveKind, IndustrialRole, PeriUrbanBelt};
+use super::belt_context::{ExtractiveKind, IndustrialRole, PeriUrbanBelt};
 use crate::core::{EconomicSector as Sec, SettlementScaleBand, SettlementTerrainFeature, TradeGood as G};
 use std::f64::consts::PI;
 

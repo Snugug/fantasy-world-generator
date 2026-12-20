@@ -1,6 +1,6 @@
 //! Implements `describe_rural_site_farmstead` for rural economy.
 
-use super::describe_rural_site_args::DescribeRuralSiteArgs;
+use super::describe_rural_site::DescribeRuralSiteArgs;
 use super::resolve_mine_deposit::SiteDescriptor;
 use crate::core::{AgrarianRegime, ArchitecturalStyle, TradeGood};
 
@@ -8,7 +8,7 @@ fn grain(specialty: &'static str, technique: &'static str, suffixes: &'static [&
     SiteDescriptor { specialty, technique, goods: vec![TradeGood::Grain], suffixes }
 }
 
-/// Part of `describeRuralSite`: the case farmstead.
+/// Describes a farmstead site based on agrarian regime, climate, and style.
 pub fn describe_rural_site_farmstead(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { regime, roll, style, temp_c, .. } = *args;
     if regime == AgrarianRegime::RicePaddy {

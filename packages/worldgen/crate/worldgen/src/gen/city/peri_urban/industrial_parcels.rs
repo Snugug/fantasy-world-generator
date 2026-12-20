@@ -1,9 +1,9 @@
 //! The peri-urban industrial quarter's parcels: the railside yard, the tannery or dyeworks,
 //! and the kilns or foundry.
 
-use super::build_peri_urban_belt_args::{IndustrialRole, PeriUrbanBelt};
-use super::peri_urban_belt_populate_parcel_body_args::ParcelBody;
-use super::push_canopy::PeriShape;
+use super::belt_context::{IndustrialRole, PeriUrbanBelt};
+use super::parcel_classification::ParcelBody;
+use super::parcel_seeding::PeriShape;
 use crate::core::{CityBuildingKind, CityGroundKind, EconomicSector, TradeGood, WallMaterial};
 use crate::gen::city::cadastral_fields::{bisect_convex_poly, polygon_stats};
 

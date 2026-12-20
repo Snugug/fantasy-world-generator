@@ -1,7 +1,6 @@
-//! `validateMainBypass` (part of route-main-bypass.ts): whether a candidate way round or over the station can be
-//! built, and the crossings of the station's ground it would need.
+//! Validates candidate main-road station bypasses for dry clearance, platform height, and crossing angles.
 
-use super::street_network_cut_line_args::{BypassCrossing, CutLineState, ValidBypass};
+use super::station_street_cut::{BypassCrossing, CutLineState, ValidBypass};
 use crate::gen::city::geom_helpers::{polyline_length, Pt};
 use crate::gen::city::station_layout::{on_station_footprint, on_station_platform, on_station_street_block};
 

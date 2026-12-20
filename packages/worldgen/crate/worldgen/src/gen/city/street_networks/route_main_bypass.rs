@@ -1,7 +1,7 @@
-//! Route main bypass for street networks.
+//! Station-local coordinate transforms and bypass candidate generation for main roads around a rail station.
 
 use super::generate_street_network::RailHit;
-use super::street_network_cut_line_args::{CutLineState, ValidBypass};
+use super::station_street_cut::{CutLineState, ValidBypass};
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{polyline_length, segment_intersection, Pt};
 use crate::gen::city::station_layout::{on_station_street_block, segment_near_station};
@@ -18,9 +18,8 @@ struct BypassEnds {
 }
 
 impl CutLineState<'_, '_> {
-    /// Part of `streetNetworkCutLine`: the building + forecourt bounds in station local (s, y)
-    /// coordinates (`bS0`..`bY1`); the rest of the part is the methods below.
-    pub(crate) fn route_main_bypass_part(&mut self) {
+    /// Computes the station building and forecourt bounds in station-local `(s, y)` coordinates.
+    pub(crate) fn init_station_building_bounds(&mut self) {
         if let Some(b) = &self.station.building {
             for &p in b.ring.iter().chain(b.forecourt.iter()) {
                 let s = self.along_of(p);

@@ -1,15 +1,34 @@
-//! A start of `routeTrain`: a run of points on a track, travelled in their order.
+//! Shortest-path train routing over station tracks, accounting for engine orientation, shunting, and run-rounds.
 
-use super::cut_path::{TrainState, TurnAllowed};
 use super::station_layout::StationTrack;
 use super::track_graph::{RouteGraph, TrackGeometry, TrackNodes};
 use crate::gen::city::geom_helpers::Pt;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// A start of `routeTrain`: a run of points on a track, travelled in their order.
+/// A train's state on a station track evaluated by `route_train` goal predicates.
+pub(super) struct TrainState<'r> {
+    pub track: usize,
+    /// `+1` running the way the track's points run, `-1` against.
+    pub heading: f64,
+    /// Whether the train is within the span of `pts` (a path drawn on this track).
+    pub on_path: &'r dyn Fn(&[Pt]) -> bool,
+    /// Whether the train has reached the end of its track it is heading for, with no track beyond (buffers).
+    pub at_far_end: bool,
+    /// Whether its engine is at the end it is heading for (leading), not pushing from the rear.
+    pub engine_ahead: bool,
+}
+
+/// How a train may reverse at a track position (propelling shunt vs. running round its train).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct TurnAllowed {
+    pub shunt: bool,
+    pub run_round: bool,
+}
+
+/// A start of `route_train`: a run of points on a track, travelled in their order.
 #[derive(Clone, Debug)]
-pub struct TrainStart {
+pub(super) struct TrainStart {
     pub track: usize,
     pub pts: Vec<Pt>,
     pub engine_ahead: Option<bool>,
@@ -18,14 +37,14 @@ pub struct TrainStart {
 
 /// One piece of a train's way: the part of one track run along, in the order travelled.
 #[derive(Clone, Debug)]
-pub struct RoutePiece {
+pub(super) struct RoutePiece {
     pub track: usize,
     pub pts: Vec<Pt>,
     pub engine_ahead: bool,
 }
 
-/// The way a train runs over a station's tracks (see the TS doc comment); None where no such way exists.
-pub fn route_train(
+/// Finds the lowest-cost route for a train over `tracks` from `starts` to any state satisfying `goal`, or `None`.
+pub(super) fn route_train(
     tracks: &[StationTrack],
     starts: &[TrainStart],
     goal: impl Fn(&TrainState) -> bool,

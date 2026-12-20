@@ -1,14 +1,28 @@
 //! Implements `describe_rural_site` for rural economy.
 
 use super::brewery_winery::describe_rural_site_brewery_winery;
-use super::describe_rural_site_args::DescribeRuralSiteArgs;
 use super::farmstead::describe_rural_site_farmstead;
 use super::orchard_estate::describe_rural_site_orchard_estate;
 use super::pastoral_ranch::describe_rural_site_pastoral_ranch;
 use super::resolve_mine_deposit::{resolve_mine_deposit, SiteDescriptor};
 use crate::core::{AgrarianRegime, ArchitecturalStyle, Biome, RuralSiteKind, TradeGood};
 
-/// `describeRuralSite`.
+/// Input parameters describing a rural site's environmental and cultural context.
+#[derive(Clone, Copy, Debug)]
+pub struct DescribeRuralSiteArgs {
+    pub kind: RuralSiteKind,
+    pub regime: AgrarianRegime,
+    pub biome: Biome,
+    pub style: ArchitecturalStyle,
+    pub elev: f64,
+    pub temp_c: f64,
+    pub seismic: f64,
+    pub on_coast: bool,
+    pub has_tectonics: bool,
+    pub roll: f64,
+}
+
+/// Resolves specialty, production technique, trade goods, and naming suffixes for a rural site.
 #[allow(clippy::too_many_arguments)]
 pub fn describe_rural_site(
     kind: RuralSiteKind,
@@ -40,7 +54,7 @@ pub fn describe_rural_site(
     }
 }
 
-/// Part of `describeRuralSite`: the case mine.
+/// Describes a mine site based on deposit geology and architectural style.
 fn describe_mine(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { style, biome, elev, temp_c, seismic, has_tectonics, on_coast, roll, .. } = *args;
     let dep = resolve_mine_deposit(style, biome, elev, temp_c, seismic, has_tectonics, on_coast, roll);
@@ -64,7 +78,7 @@ fn describe_mine(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     }
 }
 
-/// Part of `describeRuralSite`: the case quarry.
+/// Describes a stone quarry based on elevation, biome, and style.
 fn describe_quarry(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { style, biome, elev, roll, .. } = *args;
     let stone = if elev >= 900.0 {
@@ -96,7 +110,7 @@ fn describe_quarry(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     }
 }
 
-/// Part of `describeRuralSite`: the case saltworks.
+/// Describes coastal tidal salterns or inland brine saltworks.
 fn describe_saltworks(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { on_coast, .. } = *args;
     SiteDescriptor {
@@ -111,7 +125,7 @@ fn describe_saltworks(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     }
 }
 
-/// Part of `describeRuralSite`: the case logging camp.
+/// Describes a charcoal burning or structural timber logging camp.
 fn describe_logging_camp(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { roll, .. } = *args;
     let is_charcoal = roll < 0.42;
@@ -131,7 +145,7 @@ fn describe_logging_camp(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     }
 }
 
-/// Part of `describeRuralSite`: the case watermill.
+/// Describes a watermill (fulling, paper, lumber, or grist).
 fn describe_watermill(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { biome, roll, .. } = *args;
     let is_wooded = super::resolve_mine_deposit::FOREST_BIOMES.contains(&biome);
@@ -179,7 +193,7 @@ fn describe_watermill(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     }
 }
 
-/// Part of `describeRuralSite`: the case windmill.
+/// Describes a wind-driven grain mill.
 fn describe_windmill(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { style, .. } = *args;
     SiteDescriptor {
@@ -194,7 +208,7 @@ fn describe_windmill(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     }
 }
 
-/// Part of `describeRuralSite`: the case smelter.
+/// Describes an ore smelter or bloomery forge.
 fn describe_smelter(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { style, .. } = *args;
     SiteDescriptor {
@@ -211,7 +225,7 @@ fn describe_smelter(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     }
 }
 
-/// Part of `describeRuralSite`: the case kiln works.
+/// Describes a glassworks, brickworks, or pottery kiln site.
 fn describe_kiln_works(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { style, roll, .. } = *args;
     let glass = roll < 0.22;
@@ -242,7 +256,7 @@ fn describe_kiln_works(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     }
 }
 
-/// Part of `describeRuralSite`: the case tannery / dyeworks.
+/// Describes a downstream tannery or dyeworks.
 fn describe_tannery_dyeworks(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { roll, .. } = *args;
     let dye = roll < 0.35;

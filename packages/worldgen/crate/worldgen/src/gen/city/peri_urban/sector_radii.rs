@@ -1,7 +1,7 @@
 //! Angular sector measurement of realized urban footprint (buildings, landmarks, streets, walls)
 //! and dry coastal/bank reach for peri-urban farmland apron seeding.
 
-use super::build_peri_urban_belt_args::{PeriUrbanBelt, SECTORS};
+use super::belt_context::{PeriUrbanBelt, SECTORS};
 use super::split_poly_across_segments::CorridorSeg;
 use crate::core::{dequantize_city_meters, CityStreetTier, InstitutionKind};
 use crate::gen::city::geom_helpers::Pt;

@@ -2,7 +2,7 @@
 
 use super::build_estate_voronoi::BuildingShape;
 use super::fence_material_for_style::to_world;
-use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;
+use super::synthesize_rural_site_geometry::RuralSiteGeometry;
 use crate::core::{encode_meter_polyline, AgrarianRegime, CityBuildingKind, CityGroundKind, CityWallSegment, TradeGood};
 use crate::gen::city::cadastral_fields::{inset_convex_poly, point_in_poly, polygon_stats, PolyStats};
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, rect_poly, regular_poly, Pt};
@@ -48,8 +48,8 @@ fn estate_crop(specialty: &str) -> (String, bool) {
 }
 
 impl<'a> RuralSiteGeometry<'a> {
-    /// Part of `synthesizeRuralSiteGeometry`: the case orchard estate
-    pub fn rural_site_geometry_orchard_estate(&mut self) {
+    /// Synthesizes an orchard, vineyard, or grove estate with row plantings and manor buildings.
+    pub(super) fn synthesize_orchard_estate(&mut self) {
         let site = self.site;
         let (r, ang, cos_a, sin_a) = (self.r, self.ang, self.cos_a, self.sin_a);
         let primary_good = self.primary_good;

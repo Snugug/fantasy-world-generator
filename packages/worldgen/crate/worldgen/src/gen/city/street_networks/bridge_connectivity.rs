@@ -1,9 +1,9 @@
 //! Guarantees 100% street-graph connectivity (`dist <= 18 m` to non-bridge street vertices on BOTH
 //! banks) for every emitted urban bridge (`Siermonne` floating-bridge invariant).
 
-use super::add_line_body::raw_line;
 use super::bridgehead_links::{bridgehead_link, BridgeheadLink};
 use super::generate_street_network::StreetNetworkState;
+use super::street_line_emitter::raw_line;
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{polyline_length, Pt};
 use crate::gen::city::site_context::CitySiteContext;

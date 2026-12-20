@@ -36,7 +36,8 @@ pub struct HydrologyMajorBasins {
     pub waterbodies: Vec<Waterbody>,
 }
 
-/// Part of `generateHydrology`: `meta`, `mesh`, `cells`, `hydroSeed`, `reliefNoise` and what goes with them.
+/// Flood-fills boundary-connected ocean, applies priority-flood depression filling, and selects
+/// major endorheic and exorheic lake basins.
 pub fn hydrology_major_basins(state: &mut WorldState) -> HydrologyMajorBasins {
     let WorldState { meta, mesh, cells, .. } = state;
     let hydro_seed = derive_seed(meta.world_seed as f64, "stage:hydrology");

@@ -1,6 +1,6 @@
-//! Rail station hub and axis placement split out of `layout_at.rs`.
+//! Initial rail station hub and axis placement for through, central, and terminus stations.
 
-use super::build_city_site_context_args::SiteBuild;
+use super::site_build::SiteBuild;
 pub(crate) use super::site_hub_corridor::max_hub_from_center;
 use crate::gen::city::geom_helpers::Pt;
 use std::f64::consts::{PI, TAU};
@@ -53,10 +53,10 @@ fn normalized(a: f64) -> f64 {
 }
 
 impl SiteBuild<'_> {
-    /// Part of `citySiteContextRoadConflictAt` (first half): the hub and axis of the station, before it
-    /// is laid out (`railHubMeters`, `railHubAngleRad`, `railSideNormal`). `span`: how far the station
-    /// reaches out to its throat ends (a, b) once a layout of it is known; until then an estimate.
-    pub(crate) fn city_site_context_road_conflict_at_site_hub(&mut self, span: Option<[f64; 2]>) {
+    /// Places the initial rail station hub and axis (`rail_hub_meters`, `rail_hub_angle_rad`,
+    /// `rail_side_normal`) before full layout evaluation. `span` provides realized throat lengths
+    /// `(a, b)` on a re-siting pass, or `None` to use initial estimates.
+    pub(crate) fn place_initial_rail_hub(&mut self, span: Option<[f64; 2]>) {
         let through = self.rail_is_through && (!self.rail_corridors.is_empty() || self.rail_topology.distinct_branches.len() >= 2);
         let (hub, axis) = if through { self.site_through_hub(span) } else { self.site_terminus_hub(span) };
         self.rail_hub_meters = Some(hub);

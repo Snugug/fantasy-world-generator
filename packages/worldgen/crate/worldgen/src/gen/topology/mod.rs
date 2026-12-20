@@ -15,7 +15,6 @@ pub mod preview;
 mod preview_cache;
 mod preview_ramp;
 pub mod run_template_script;
-pub mod script_template;
 
 pub use get_blob_power::is_boundary_open;
 pub use preview::render_template_preview_rgba;

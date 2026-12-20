@@ -3,13 +3,13 @@
 
 use super::build_estate_voronoi::BuildingShape as Sh;
 use super::fence_material_for_style::to_world;
-use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;
+use super::synthesize_rural_site_geometry::RuralSiteGeometry;
 use crate::core::{ArchitecturalStyle, CityBuildingKind as BK, CityGroundKind as GK, CityWaterKind, TradeGood};
 use crate::gen::city::cadastral_fields::resolve_parcel_produce;
 use crate::gen::city::geom_helpers::regular_poly;
 
 impl<'a> RuralSiteGeometry<'a> {
-    /// Part of `synthesizeRuralSiteGeometry`: the case pastoral ranch
+    /// Synthesizes a pastoral ranch with fenced pastures, pond, stockyard, and barns.
     pub(super) fn synthesize_pastoral_ranch(&mut self) {
         let site = self.site;
         let r = self.r;
@@ -67,7 +67,7 @@ impl<'a> RuralSiteGeometry<'a> {
         );
     }
 
-    /// Part of `synthesizeRuralSiteGeometry`: the case windmill
+    /// Synthesizes a grain windmill mound surrounded by arable strips and granary.
     pub(super) fn synthesize_windmill(&mut self) {
         let site = self.site;
         let (r, ang) = (self.r, self.ang);
@@ -92,7 +92,7 @@ impl<'a> RuralSiteGeometry<'a> {
         self.push_building(38.0, 10.0, 20.0, 12.0, BK::Granary, Sh::Rect, 2, 1.0, 0.0);
     }
 
-    /// Part of `synthesizeRuralSiteGeometry`: the case brewery / winery
+    /// Synthesizes a winery vineyard estate or brewery courtyard.
     pub(super) fn synthesize_brewery_winery(&mut self) {
         let site = self.site;
         let r = self.r;

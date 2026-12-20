@@ -1,6 +1,6 @@
-//! Lay yard types (`YardFrame`, `YardOpts`) for station layout.
+//! Track laying for main lanes, platforms, goods yards, depots, and exchange sidings.
 
-use super::layout_station_once_args::LayoutStationOnce;
+use super::layout_context::StationLayoutContext;
 use super::station_calls::PlatformBox;
 use super::station_layout::{
     diverge_pts, ladder_toes, StationGoodsLayout, StationPlatformArea, StationPlatformKind, StationTrack, StationTrackRole,
@@ -41,7 +41,7 @@ pub(super) struct YardOpts {
     pub handling: bool,
 }
 
-impl<'s, 'a> LayoutStationOnce<'s, 'a> {
+impl<'s, 'a> StationLayoutContext<'s, 'a> {
     #[inline]
     pub(super) fn frame_at(&self, frame: &YardFrame, a: f64, c: f64) -> Pt {
         match *frame {
@@ -196,8 +196,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         siding_track
     }
 
-    /// Part of `layoutStationOnce`: `runningStubs`, `layRefuges`, `platforms`, `yardRoads`, `goodsShed`, `pushBox` and what goes with them.
-    pub fn lay_yard_part(&mut self) {
+    /// Stage 5: lays lane tracks, throat stubs/refuges, platform areas, goods yard/depot, and exchange sidings.
+    pub(super) fn lay_tracks_and_yards(&mut self) {
         self.lay_lane_tracks();
         self.lay_stubs_and_refuges();
         // ---- Goods.

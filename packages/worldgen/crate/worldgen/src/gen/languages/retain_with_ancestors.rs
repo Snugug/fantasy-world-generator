@@ -66,8 +66,8 @@ fn retain_languages(state: &WorldState, retained_ids: &FxHashSet<u32>) -> Langua
     seeder
 }
 
-/// Part of `seedLanguages`: `rng`, `prevById`, `retainedIds`, `retainWithAncestors`, `languages`,
-/// `reservedIds` and what goes with them.
+/// Retains pinned languages and their ancestor lineages, then seeds new languages and dialects
+/// for cultures without a retained tongue.
 pub fn seed_languages_retain_with_ancestors(state: &mut WorldState) -> SeedLanguagesRetainWithAncestors {
     let retained_ids = retained_language_ids(state);
     let mut seeder = retain_languages(state, &retained_ids);

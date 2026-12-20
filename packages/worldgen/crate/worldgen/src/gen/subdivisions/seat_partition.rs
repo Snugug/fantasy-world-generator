@@ -1,7 +1,5 @@
-//! Part of preserved-provinces.ts and preserved-municipalities.ts: the multi-source least-cost
-//! partition both subdivision tiers share — every region grows from its seat cell over the
-//! cheapest overland paths, never leaving its parent (a province its polity, a municipality its
-//! province).
+//! Multi-source least-cost partition shared by province and municipality tiers: every region grows
+//! from its seat cell along cheapest overland paths without crossing its parent boundary.
 
 use super::assign_greedy_tint_indices::biome_mult_table;
 use crate::core::{deg_to_rad, MeshGraph, WorldState};

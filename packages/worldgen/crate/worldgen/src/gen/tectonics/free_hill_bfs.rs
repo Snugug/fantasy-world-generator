@@ -29,7 +29,7 @@ pub struct TectonicTopologySculptFreeHillSculptFreeHill {
     pub per_cont_land_dists: Vec<Vec<f32>>,
 }
 
-/// Part of `tectonicTopologySculptFreeHill`: `gen`, `bfsChange`, `bfsStamp`, `cellU`, `cellV`, `cellX` and what goes with them.
+/// Initializes BFS sculptor constants, ocean baseline, and shelf distance buffers for free continents.
 pub fn tectonic_topology_sculpt_free_hill_sculpt_free_hill(
     ctx: &TectonicTopologyFindNearestCell<'_, '_>,
 ) -> TectonicTopologySculptFreeHillSculptFreeHill {

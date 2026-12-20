@@ -3,7 +3,6 @@
 use super::get_blob_power::clamp;
 use super::heightmap_generator::{AnchorEdge, HeightmapGenerator, InvertAxes, StraitDirection};
 use super::inland_sea::template_script_inland_sea;
-use super::script_template::script_template;
 use crate::core::LandmassTemplate as T;
 use std::f64::consts::PI;
 
@@ -233,8 +232,7 @@ fn taklamakan_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
 
 /// Runs the height script of the world's template; returns its target land fraction range.
 pub fn run_template_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
-    let tpl = script_template(gen.meta);
-    match tpl {
+    match gen.meta.params.template {
         T::Continents | T::Continent => continents_script(gen),
         T::OldWorld => old_world_script(gen),
         T::Pangea => pangea_script(gen),

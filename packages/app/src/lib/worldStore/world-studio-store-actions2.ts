@@ -28,7 +28,6 @@ import {
   worldStudioStoreInvalidateSettlementGeometry,
   worldStudioStoreInvalidateTileRegion,
   worldStudioStoreNotifyPaintRendered,
-  worldStudioStorePostPipeline2,
   worldStudioStorePrewarmSettlement,
   worldStudioStoreRetryGeneration,
   worldStudioStoreSetTravelSpeedKmh,
@@ -46,6 +45,7 @@ import {
 } from './world-studio-store-pump-tile-queue.js';
 import {
   worldStudioStoreFinishFirstTiles,
+  worldStudioStorePostPipeline,
   worldStudioStoreRegenerate,
   worldStudioStoreResetTileQueues,
   worldStudioStoreStartFirstTiles,
@@ -82,7 +82,7 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
     req: PipelineRequestBody,
     record = true,
   ): void {
-    return worldStudioStorePostPipeline2(this, req, record);
+    return worldStudioStorePostPipeline(this, req, record);
   }
 
   /** Re-runs the failed run (after an error). */

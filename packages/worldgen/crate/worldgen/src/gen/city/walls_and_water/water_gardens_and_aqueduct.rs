@@ -1,8 +1,7 @@
-//! The last waterworks laid: Naga lotus water-gardens on the riverbanks and the aqueduct with
-//! its cistern (ported from step3.ts).
+//! Riverbank lotus water-gardens (for Naga Amphibious cities) and aqueducts with terminal cisterns.
 
-use super::generate_walls_and_water_args::GenerateWallsAndWaterArgs;
-use super::is_near_road_or_rail_corridor::WallsAndWaterIsNearRoadOrRailCorridor;
+use super::generate_walls_and_water::WallsAndWaterArgs;
+use super::fortification_state::WallsAndWaterState;
 use crate::core::{encode_meter_polyline, ArchitecturalStyle, CityWaterKind, CityWaterLine, ManmadeWaterFeature};
 use crate::gen::city::geom_helpers::{regular_poly, Pt};
 use crate::gen::city::site_context::get_world_water_index::LocalRiverRun;
@@ -47,7 +46,7 @@ fn reach_nearest_center(riv: &LocalRiverRun, cx: f64, cy: f64) -> RiverReach {
 
 /// One stepped lotus basin on each bank of the river, at the first of three spots along it
 /// that is dry, inside the city and clear of roads and rail, each fed by a short canal.
-fn emit_riverbank_lotus_basins(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySiteContext, riv: &LocalRiverRun) {
+fn emit_riverbank_lotus_basins(part: &mut WallsAndWaterState, ctx: &CitySiteContext, riv: &LocalRiverRun) {
     let (cx, cy, base_radius_m) = (part.cx, part.cy, part.base_radius_m);
     let RiverReach { pt: best_pt, ux: best_ux, uy: best_uy } = reach_nearest_center(riv, cx, cy);
     let nx = -best_uy;
@@ -89,7 +88,7 @@ fn emit_riverbank_lotus_basins(part: &mut WallsAndWaterIsNearRoadOrRailCorridor,
 }
 
 /// A single tidal pool toward the water when no other water area was laid.
-fn emit_fallback_tidal_pool(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySiteContext) {
+fn emit_fallback_tidal_pool(part: &mut WallsAndWaterState, ctx: &CitySiteContext) {
     let (cx, cy, base_radius_m, primary_axis_rad) = (part.cx, part.cy, part.base_radius_m, part.primary_axis_rad);
     let pool_ang = ctx.water_bearing_rad.unwrap_or(primary_axis_rad + 0.6);
     let px = cx + f64::cos(pool_ang) * f64::min(200.0, base_radius_m * 0.30);
@@ -105,7 +104,7 @@ fn emit_fallback_tidal_pool(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ct
 }
 
 /// Aqueduct line when site has aqueduct water feature (terminates cleanly in a stone cistern basin)
-fn emit_aqueduct(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySiteContext) {
+fn emit_aqueduct(part: &mut WallsAndWaterState, ctx: &CitySiteContext) {
     let (cx, cy, base_radius_m) = (part.cx, part.cy, part.base_radius_m);
     let aq_ang = ctx.uphill_angle_rad;
     let inner_pt = [
@@ -130,8 +129,8 @@ fn emit_aqueduct(part: &mut WallsAndWaterIsNearRoadOrRailCorridor, ctx: &CitySit
     }
 }
 
-/// Part of `generateWallsAndWater`: the Naga water-gardens and the aqueduct.
-pub fn emit_water_gardens_and_aqueduct(args: &mut GenerateWallsAndWaterArgs, part: &mut WallsAndWaterIsNearRoadOrRailCorridor) {
+/// Emits Naga Amphibious riverbank lotus water-gardens and site aqueducts with terminal cisterns.
+pub(super) fn emit_water_gardens_and_aqueduct(args: &mut WallsAndWaterArgs, part: &mut WallsAndWaterState) {
     let ctx = args.ctx;
     // Naga Amphibious: integrated stepped lotus water-gardens strictly on dry riverbanks inside the city core
     if part.style == ArchitecturalStyle::NagaAmphibious {

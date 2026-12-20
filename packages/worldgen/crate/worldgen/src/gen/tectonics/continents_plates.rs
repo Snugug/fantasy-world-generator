@@ -1,8 +1,8 @@
-//! The plate layout of the `continents` and `continent` regimes: two or three continental plates
-//! drifting apart, ringed by oceanic plates (part of `hs-count.ts`).
+//! Plate layout for the `continents` and `continent` regimes: two or three continental plates
+//! drifting apart, ringed by oceanic plates.
 
 use super::add_plate::{pair_key, RegimePlatesAddPlate};
-use super::build_regime_plates_args::BuildRegimePlatesArgs;
+use super::build_regime_plates::BuildRegimePlatesArgs;
 use super::build_warp_grid::{clamp, ContinentTier};
 use super::regime_plate_layouts::hypot_or;
 use crate::core::TectonicCrustKind::{Continental, Oceanic};

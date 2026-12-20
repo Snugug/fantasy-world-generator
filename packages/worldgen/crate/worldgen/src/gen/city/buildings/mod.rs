@@ -1,12 +1,12 @@
-//! Buildings module (block_infill, build_footprint_geometry, buildings_init, generate_city_buildings_args, generate_city_buildings, and related modules).
+//! City building placement: street-frontage passes, interior block infill,
+//! archetype footprint geometry, and station goods-shed placement.
 
 mod block_infill;
-pub mod build_footprint_geometry;
-pub mod buildings_init;
-pub mod generate_city_buildings_args;
-pub mod generate_city_buildings;
-pub mod shed;
+mod build_footprint_geometry;
+mod buildings_init;
+mod generate_city_buildings;
+mod placement_passes;
 mod street_frontage;
-pub mod try_place_building;
+mod try_place_building;
 
 pub use generate_city_buildings::generate_city_buildings;

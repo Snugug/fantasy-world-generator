@@ -1,7 +1,7 @@
 //! Where each incoming road is handed over to the streets: its gate on the hand-off circle, or
 //! the outermost dry point of the road itself (the road loop of push-gate-entry.ts).
 
-use super::build_city_site_context_args::SiteBuild;
+use super::site_build::SiteBuild;
 use super::get_world_water_index::{LocalRoadCorridor, RoadGateEntry};
 use crate::gen::city::geom_helpers::Pt;
 

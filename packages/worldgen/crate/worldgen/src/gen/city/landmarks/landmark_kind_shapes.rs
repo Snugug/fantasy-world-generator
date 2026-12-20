@@ -1,7 +1,7 @@
-//! The footprint parts of.
+//! Architectural footprint shape builders for institution landmarks (sanctuaries, venues,
+//! ringed precincts, seats of power, civic halls, and dispatch to station/workshop builders).
 
-use super::build_landmark_parts_args::BuildLandmarkPartsArgs;
-use super::push_part::LandmarkPartsPushPart;
+use super::build_landmark_parts::{LandmarkPartBuilder, LandmarkPartSpec};
 use super::station_canopies::push_station_parts;
 use super::street_segment_index::StreetSegmentIndex;
 use crate::core::{ArchitecturalStyle as St, CityLandmarkPartRole as Role, InstitutionKind as K};
@@ -19,20 +19,20 @@ pub(super) struct LandmarkDraft<'p> {
     pub(super) cx: f64,
     pub(super) cy: f64,
     pub(super) angle_rad: f64,
-    pub(super) pp: &'p mut LandmarkPartsPushPart,
+    pub(super) pp: &'p mut LandmarkPartBuilder,
 }
 
-/// Part of `buildLandmarkParts`: pushes the parts of the landmark's kind (a plain hall if the kind
-/// drew nothing).
-pub fn push_landmark_kind_parts(
-    args: &BuildLandmarkPartsArgs,
+/// Dispatches by institution kind to push the landmark's sub-building parts (falling back to
+/// a plain hall if nothing was emitted).
+pub(super) fn push_landmark_kind_parts(
+    spec: &LandmarkPartSpec,
     streets: Option<&mut StreetSegmentIndex>,
-    push_part_part: &mut LandmarkPartsPushPart,
+    builder: &mut LandmarkPartBuilder,
 ) {
-    let (kind, ctx) = (args.kind, args.ctx);
-    let (s, style) = (push_part_part.s, push_part_part.style);
-    let (cx, cy, angle_rad) = (args.cx, args.cy, args.angle_rad);
-    let mut d = LandmarkDraft { kind, style, s, cx, cy, angle_rad, pp: push_part_part };
+    let (kind, ctx) = (spec.kind, spec.ctx);
+    let (s, style) = (builder.s, builder.style);
+    let (cx, cy, angle_rad) = (spec.cx, spec.cy, spec.angle_rad);
+    let mut d = LandmarkDraft { kind, style, s, cx, cy, angle_rad, pp: builder };
     if kind == K::Temple || kind == K::Shrine || kind == K::Monastery || kind == K::Necropolis {
         d.push_sanctuary();
     } else if kind == K::Arena || kind == K::Racecourse || kind == K::Theater {
@@ -40,7 +40,7 @@ pub fn push_landmark_kind_parts(
     } else if kind == K::Observatory || kind == K::TeleportationCircle || kind == K::Skyport {
         d.push_ringed_precinct();
     } else if kind == K::RailStation {
-        push_station_parts(args, streets, d.pp);
+        push_station_parts(spec, streets, d.pp);
     } else if kind == K::Harbor || kind == K::NavalYard {
         d.push_harbor();
     } else if kind == K::Palace || kind == K::Parliament || kind == K::Citadel || kind == K::Barracks {

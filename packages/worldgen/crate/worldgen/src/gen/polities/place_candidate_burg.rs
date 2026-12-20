@@ -267,8 +267,8 @@ fn settlements_by_polity(tp: &SettlementsAndPolitiesTryPlaceCapital) -> BTreeMap
     settlements_by_polity_id
 }
 
-/// Part of `generateSettlementsAndPolities`: `riverRng`, `usedRiverNames`, `habitableAreaFrac`,
-/// `baseTownSpacing`, `provincialCountByPolity`, `municipalCount` and what goes with them.
+/// Expands polity territories, enforces cultural majority, names hydrography/volcanoes, and places
+/// secondary provincial and municipal settlements.
 pub fn settlements_and_polities_place_candidate_burg(
     state: &mut WorldState,
     tp: &mut SettlementsAndPolitiesTryPlaceCapital,

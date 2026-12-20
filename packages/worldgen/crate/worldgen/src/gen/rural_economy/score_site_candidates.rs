@@ -1,9 +1,8 @@
-//! Scoring of every reachable rural cell as a candidate site of each kind its land use supports
-//! (step 6 of packages/generator/src/rural-economy/is-too-close.ts).
+//! Scoring of every reachable rural cell as a candidate site of each kind its land use supports.
 
-use super::rural_cell_state::RuralCellState;
-use super::is_too_close::SiteCandidate;
 use super::resolve_mine_deposit::SALT_BIOMES;
+use super::rural_cell_state::RuralCellState;
+use super::site_candidates::SiteCandidate;
 use crate::core::{Biome, Prng, RuralLandUseKind, RuralSiteKind, WorldState, BIOMES};
 use rustc_hash::FxHashSet;
 use RuralLandUseKind as L;
@@ -40,7 +39,7 @@ impl CellProspect {
 
     /// Adds this cell to the `kind` bucket with the given score.
     fn push(&self, buckets: &mut [Vec<SiteCandidate>], kind: RuralSiteKind, score: f64) {
-        buckets[kind as usize].push(SiteCandidate { cell_id: self.c as u32, kind, score });
+        buckets[kind as usize].push(SiteCandidate { cell_id: self.c as u32, score });
     }
 }
 

@@ -1,10 +1,9 @@
-//! The depot's working in `addId` (port of packages/generator/src/city/station-layout/add-id.ts): from the
-//! branch's station end to the loading road, set back into the longest siding, and away engine first.
+//! Freight depot train working: runs down the branch to the loading bank, sets back into the
+//! departure siding, and leaves engine-first over the depot run-round loop.
 
-use super::add_id::{track_len, AxisProj};
-use super::assign_station_services_args::AssignStationServices;
-use super::cut_path::{TrainState, TurnAllowed};
-use super::route_train::{route_train, TrainStart};
+use super::route_train::{route_train, TrainStart, TrainState, TurnAllowed};
+use super::service_assignment_state::ServiceAssignmentState;
+use super::service_bands_and_goods::{track_len, AxisProj};
 use super::station_layout::StationTrackRole;
 use crate::gen::city::geom_helpers::Pt;
 
@@ -25,7 +24,7 @@ fn dist_to_polyline(q: Pt, pts: &[Pt]) -> f64 {
     m
 }
 
-impl<'t> AssignStationServices<'t> {
+impl<'t> ServiceAssignmentState<'t> {
     /// Along the branch and into a loading road, wagons first; the road reached, or `None`.
     fn run_to_bank(&mut self, axis: AxisProj, train_m: f64, service_id: u32, branch_track: usize, bank_sidings: &[usize]) -> Option<usize> {
         let branch_pts: Vec<Pt> = self.inp.tracks[branch_track].pts.clone();

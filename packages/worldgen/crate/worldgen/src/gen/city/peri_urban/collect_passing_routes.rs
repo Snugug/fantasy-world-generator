@@ -1,6 +1,6 @@
 //! Collect passing routes for peri urban.
 
-use super::build_peri_urban_belt_args::{PeriUrbanBelt, SECTORS};
+use super::belt_context::{PeriUrbanBelt, SECTORS};
 use super::split_poly_across_segments::CorridorSeg;
 use crate::core::{
     lon_lat_to_local_meters, CityStreetTier, LandRouteSurface, Route, RouteMedium, SettlementScaleBand,
@@ -253,7 +253,7 @@ impl PeriUrbanBelt<'_, '_> {
         }
     }
 
-    /// Part of `buildPeriUrbanBelt`: `cellId`, `tempC`, `precip`, `flux`, `elev`, `hasBluffs` and what goes with them.
+    /// Surveys site climate, urban perimeter radii, organic apron outline, and bounding corridors.
     pub fn survey_site_and_corridors(&mut self) {
         self.read_site_climate();
         // 1. Measure both the built-up urban perimeter AND continuous outer wall circuit across 72 angular sectors

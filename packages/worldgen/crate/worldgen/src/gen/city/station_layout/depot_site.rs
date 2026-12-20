@@ -1,5 +1,5 @@
-//! The depot at the end of its branch (part of `planDepot`, rules 9c–9d): the bridge on the way, the
-//! depot's ground and the finished plan.
+//! Freight depot site placement at the end of a branch (plan rules 9c–9d): river bridge spans,
+//! depot ground checks, and final `DepotPlan` assembly.
 
 use super::depot_branch::{BranchStart, BranchStraight, DepotApproach};
 use super::station_layout::{diverge_pts, DepotPlan};

@@ -1,7 +1,8 @@
-//! The precursor.
+//! Precursor ruin monument placement for reoccupied-ruin settlements (broken sanctuary,
+//! ancient watchtower, and crumbling colonnade).
 
-use super::place_city_landmarks_args::PlaceCityLandmarks;
-use super::push_part::{parts_bounds_meters, push_landmark_part};
+use super::build_landmark_parts::{parts_bounds_meters, push_landmark_part};
+use super::place_city_landmarks::LandmarkPlacer;
 use super::street_segment_index::LANDMARK_STREET_MARGIN_M;
 use crate::core::{
     ArchitectureLayeringMode, CityLandmarkFeature, CityLandmarkPart, CityLandmarkPartRole as Role, InstitutionKind,
@@ -18,9 +19,9 @@ struct Ruin {
     ang: f64,
 }
 
-impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
-    /// Part of `placeCityLandmarks`: the ruin monuments placed after the institutions.
-    pub fn place_precursor_ruins(&mut self) {
+impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
+    /// Places 2–3 ancient precursor ruin monuments inside reoccupied-ruin settlements.
+    pub(super) fn place_precursor_ruins(&mut self) {
         let ctx = self.ctx;
         let primary_axis_rad = ctx.primary_axis_rad;
         let scale_band = ctx.scale_band;
@@ -127,7 +128,6 @@ impl<'s, 'a: 's> PlaceCityLandmarks<'s, 'a> {
 fn ruin_parts(ruin: &Ruin, pos: Pt) -> Vec<CityLandmarkPart> {
     let Ruin { ri, s, ang, .. } = *ruin;
     let mut parts: Vec<CityLandmarkPart> = Vec::new();
-    // `pushRuinPart` is `pushPart`'s code.
     let mut push_ruin_part = |raw_pts: &[Pt], role: Role, height_class: u8, roof_tone: u32| {
         push_landmark_part(&mut parts, raw_pts, role, height_class, roof_tone, None);
     };

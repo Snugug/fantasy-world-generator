@@ -1,5 +1,5 @@
-//! Founding the polity capitals (part of `try-place-capital.ts`): the pinned ones first, then
-//! one per polity on the most habitable candidate cells.
+//! Founding polity capitals: pinned capitals first, then one per polity on the most habitable
+//! candidate cells.
 
 use super::capital_placer::CapitalPlacer;
 use super::resolve_settlement_anchor::is_coastal_land_cell;

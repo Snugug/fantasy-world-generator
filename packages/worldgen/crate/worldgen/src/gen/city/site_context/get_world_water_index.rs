@@ -3,7 +3,7 @@
 //! are what every other city module codes against. The site-context port may add private fields
 //! (`queries`, the caches' contents) but must not change the public ones.
 
-use super::is_in_river::SiteQueries;
+use super::site_queries::SiteQueries;
 use super::spring_sanctuary::SpringSanctuary;
 use crate::core::{
     ArchitecturalStyle, Biome, CityTransitHubs, LandRouteSurface, Settlement, SettlementScaleBand, WaterbodyKind, WorldState,
@@ -259,7 +259,7 @@ pub struct CitySiteContext<'a> {
     pub incoming_roads: Vec<LocalRoadCorridor>,
     pub road_gate_entries: Vec<RoadGateEntry>,
     pub rail_corridors: Vec<LocalRailCorridor>,
-    /// Deflected rail track centerlines in local city meters matching `city-tile.ts` cosine-bell deflection bit-for-bit.
+    /// Deflected rail track centerlines in local city meters routed onto the sited station hub.
     pub deflected_rail_corridors: Vec<Vec<Pt>>,
     pub rail_station_mode: RailStationMode,
     pub rail_branch_count: usize,

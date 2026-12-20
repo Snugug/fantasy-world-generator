@@ -37,7 +37,6 @@ export {
   worldStudioStoreSetMapWidthKm,
   worldStudioStoreSyncRendererTransportLayers,
   worldStudioStoreSetTravelSpeedKmh,
-  worldStudioStorePostPipeline2,
   worldStudioStoreRetryGeneration,
   worldStudioStoreFailStillCrashed,
   worldStudioStoreDismissProgress,
@@ -60,7 +59,6 @@ export {
   worldStudioStoreEnsureCityA11y,
 } from './worldStore/world-studio-store-invalidate-settlement-geometry.js';
 export {
-  worldStudioStoreCommitFocusedFeature2,
   worldStudioStoreConsumeSuppressFocusCenter,
   worldStudioStoreConsumePendingFocusFeatureId,
   worldStudioStoreClearFocusedFeature,

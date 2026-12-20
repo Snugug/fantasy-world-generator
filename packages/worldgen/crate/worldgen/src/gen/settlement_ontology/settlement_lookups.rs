@@ -1,8 +1,6 @@
-//! The lookups every settlement's synthesis reads (port of
-//! packages/generator/src/settlement-ontology/register-endpoint.ts). The
-//! `Map`s of the TS are only ever looked up (never iterated), so they are hash maps here; the
-//! culture / religion / polity maps hold indexes into `state.cultures` / `state.religions` /
-//! `state.polities` (a later duplicate id wins, as with `new Map(entries)`).
+//! Precomputed world-level lookups read during settlement ontology synthesis.
+//! Culture, religion, and polity maps store indexes into `state.cultures`, `state.religions`,
+//! and `state.polities` (last duplicate id wins).
 
 use crate::core::{ReligionForm, RouteMedium, WorldState};
 use crate::gen::rail::{compute_settlement_commodity_profiles, SettlementCommodityProfile};

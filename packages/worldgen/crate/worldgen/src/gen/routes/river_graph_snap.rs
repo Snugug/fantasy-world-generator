@@ -1,6 +1,6 @@
 //! AABB-accelerated settlement-to-river snapping and mouth-port proximity lookup for `river_graph`.
 
-use super::river_mouth_exit::{RiverMouthExit, RoutesResolveRiverMouthExitResolveRiverMouthExit};
+use super::river_mouth_exit::{RiverMouthExit, RiverMouthExitResolver};
 use crate::core::{river_vertex_width_meters, River, Settlement, WorldState};
 use crate::core::geo::{haversine_lat_lower_bound_meters, haversine_meters};
 
@@ -53,7 +53,7 @@ fn river_bounding_boxes(state: &WorldState) -> Vec<([f64; 4], f64)> {
 /// Snaps settlements to rivers: the search limits and per-river boxes shared by every settlement.
 struct RiverSnapper<'a> {
     state: &'a WorldState,
-    rme: &'a RoutesResolveRiverMouthExitResolveRiverMouthExit,
+    rme: &'a RiverMouthExitResolver,
     nav_q: f64,
     r: f64,
     map_w_km: f64,
@@ -126,7 +126,7 @@ impl RiverSnapper<'_> {
 pub(super) fn snap_settlements_to_rivers<'s>(
     state: &'s WorldState,
     ordered: &[&'s Settlement],
-    rme: &RoutesResolveRiverMouthExitResolveRiverMouthExit,
+    rme: &RiverMouthExitResolver,
     nav_q: f64,
 ) -> Vec<SnappedSettlement<'s>> {
     let r = state.meta.planet_radius_meters;

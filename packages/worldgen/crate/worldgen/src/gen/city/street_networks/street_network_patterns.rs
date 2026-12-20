@@ -55,9 +55,9 @@ impl StreetNetworkState {
         let pattern = self.pattern;
 
         if self.is_ortho_grid {
-            self.step(ctx);
+            self.emit_orthogonal_grid(ctx);
         } else if pattern == P::RadialBurgage || pattern == P::CulDeSacTree {
-            self.outer_fracs(ctx, rng);
+            self.emit_radial_burgage(ctx, rng);
         } else if pattern == P::ProcessionalAxial || pattern == P::MandalaConcentric {
             self.emit_axial_squares(ctx, profile);
         } else if pattern == P::PolycentricCauseway {

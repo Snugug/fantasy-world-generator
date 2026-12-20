@@ -1,6 +1,6 @@
 //! Implements `describe_rural_site_pastoral_ranch` for rural economy.
 
-use super::describe_rural_site_args::DescribeRuralSiteArgs;
+use super::describe_rural_site::DescribeRuralSiteArgs;
 use super::resolve_mine_deposit::SiteDescriptor;
 use crate::core::{ArchitecturalStyle, Biome, TradeGood};
 
@@ -13,7 +13,7 @@ fn d(
     SiteDescriptor { specialty, technique, goods: vec![good], suffixes }
 }
 
-/// Part of `describeRuralSite`: the case pastoral ranch.
+/// Describes a pastoral ranch site based on biome, elevation, and style.
 pub fn describe_rural_site_pastoral_ranch(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     let DescribeRuralSiteArgs { biome, elev, roll, style, .. } = *args;
     if biome == Biome::Tundra {

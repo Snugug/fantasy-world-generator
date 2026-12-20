@@ -1,7 +1,7 @@
 //! Dry civic center resolution prior to bank-topology partitioning and shore scanning.
 
 use super::bank_topology::build_bank_mask_grid;
-use super::build_city_site_context_args::SiteBuild;
+use super::site_build::SiteBuild;
 use super::inland_center::InlandCenterSearch;
 use super::scan_shore_rings::or_one;
 use crate::gen::city::geom_helpers::{dist_point_to_segment_sq, Pt};

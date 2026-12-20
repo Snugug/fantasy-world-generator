@@ -1,16 +1,85 @@
-//! Lay platform tracks for station layout.
+//! Stage 1 of station layout: builds the station frame, traffic plan, stretch requirements, and platform faces.
 
-use super::layout_station_once_args::LayoutStationOnce;
+use super::layout_context::{
+    FreightTracks, GoodsChoice, GoodsSizes, StationFeatures, StationGround, StationLayoutContext, StationThroats,
+};
 use super::platform_faces::{lay_bays, lay_goods_run_round, lay_terminus_faces, lay_through_faces, FaceGeometry};
-use super::station_calls::{station_calls, station_goods_tonnes_per_day, StationLayoutInput};
-use super::station_layout::StationEnd;
-use super::station_state::{FreightTracks, GoodsChoice, GoodsSizes, StationFeatures, StationGround, StationThroats};
-use super::stretch_asks::{double_track_ends, refuge_loops_asked};
-use crate::core::{plan_station, RailEraParams, StationCall, StationPlan, StationSite, VICTORIAN_RAIL_PARAMS};
+use super::station_calls::{end_of, station_calls, station_goods_tonnes_per_day, StationLayoutInput};
+use super::station_layout::{StationEnd, AB};
+use crate::core::{plan_station, DirCounts, RailEraParams, StationCall, StationPlan, StationSite, VICTORIAN_RAIL_PARAMS};
 use crate::gen::city::geom_helpers::Pt;
 
+/// Refuge loops requested by the stretches leaving the station (plan rule 11), per outgoing direction.
+fn refuge_loops_asked(input: &StationLayoutInput<'_>, terminus: bool, axis_rad: f64) -> DirCounts {
+    let mut refuge_asked = DirCounts { a_to_b: 0.0, b_to_a: 0.0 };
+    if let Some(sc) = input.stretch_capacity {
+        let mut seen: Vec<(u32, bool)> = Vec::new();
+        for ap in input.approaches {
+            let c = match sc(ap.route_id) {
+                Some(c) => c,
+                None => continue,
+            };
+            if !(c.refuge_loops_at_ends > 0.0) {
+                continue;
+            }
+            // true: aToB.
+            let dir_a_to_b = if terminus { false } else { end_of(ap.bearing_rad, axis_rad) == StationEnd::B };
+            let key = (ap.route_id, dir_a_to_b);
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            if dir_a_to_b {
+                refuge_asked.a_to_b = f64::max(refuge_asked.a_to_b, c.refuge_loops_at_ends);
+            } else {
+                refuge_asked.b_to_a = f64::max(refuge_asked.b_to_a, c.refuge_loops_at_ends);
+            }
+        }
+    }
+    refuge_asked
+}
 
-/// The station's goods a day, its calls and the plan made for them.
+/// Whether each throat end is double track (plan rule 13): double unless every stretch meeting it is single track.
+fn double_track_ends(input: &StationLayoutInput<'_>, terminus: bool, axis_rad: f64) -> AB<bool> {
+    let mut double_at = AB { a: true, b: true };
+    if let Some(sc) = input.stretch_capacity {
+        let mut seen = AB { a: false, b: false };
+        let mut any_double = AB { a: false, b: false };
+        for ap in input.approaches {
+            let c = match sc(ap.route_id) {
+                Some(c) => c,
+                None => continue,
+            };
+            let end = if terminus { StationEnd::A } else { end_of(ap.bearing_rad, axis_rad) };
+            match end {
+                StationEnd::A => {
+                    seen.a = true;
+                    if !c.single_track {
+                        any_double.a = true;
+                    }
+                }
+                StationEnd::B => {
+                    seen.b = true;
+                    if !c.single_track {
+                        any_double.b = true;
+                    }
+                }
+            }
+        }
+        if seen.a {
+            double_at.a = any_double.a;
+        }
+        if seen.b {
+            double_at.b = any_double.b;
+        }
+        if terminus {
+            double_at.b = double_at.a;
+        }
+    }
+    double_at
+}
+
+/// Computes the station's daily goods volume, its service calls, and the core station plan.
 fn station_traffic_plan(input: &StationLayoutInput, params: &RailEraParams) -> (f64, Vec<StationCall>, StationPlan) {
     let settlement = input.settlement;
     let (hub, terminus, axis_rad) = (input.hub, input.terminus, input.axis_rad);
@@ -39,16 +108,15 @@ fn station_traffic_plan(input: &StationLayoutInput, params: &RailEraParams) -> (
     (goods_tonnes_per_day, calls, plan)
 }
 
-impl<'s, 'a> LayoutStationOnce<'s, 'a> {
-    /// Part of `layoutStationOnce`: `params`, `settlement`, `hub`, `terminus`, `axisRad`, `u` and what
-    /// goes with them. The constructor of the state (every later part's locals start empty).
-    pub fn lay_platform_tracks(input: &'s StationLayoutInput<'a>) -> Self {
+impl<'s, 'a> StationLayoutContext<'s, 'a> {
+    /// Stage 1: initializes the layout context from `input` and lays all platform faces and lanes.
+    pub(super) fn lay_platform_tracks(input: &'s StationLayoutInput<'a>) -> Self {
         let mut st = Self::unlaid(input);
         st.lay_platform_faces();
         st
     }
 
-    /// The state with the station's frame, plan and dimensions, and nothing laid.
+    /// Initializes the layout context with the station's frame, traffic plan, and spacing constants.
     fn unlaid(input: &'s StationLayoutInput<'a>) -> Self {
         let params = *input.params.unwrap_or(&VICTORIAN_RAIL_PARAMS);
         let terminus = input.terminus;
@@ -64,7 +132,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         let half_l = len_l / 2.0;
         // Each throat end takes the track of the stretch(es) it meets (rule 13).
         let double_at = double_track_ends(input, terminus, axis_rad);
-        LayoutStationOnce {
+        StationLayoutContext {
             input,
             params,
             hub: input.hub,
@@ -109,7 +177,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         }
     }
 
-    /// Lays the platform faces and their tracks, and sets the platform zone's extent at each end.
+    /// Lays platform faces and lanes for a through station or terminus, setting platform and zone extents.
     fn lay_platform_faces(&mut self) {
         let (d, half_l, len_l, side_edge, island_sp) = (self.d, self.half_l, self.len_l, self.side_edge, self.island_sp);
         let (terminus, town_side, far_side) = (self.terminus, self.town_side, self.far_side);
@@ -132,7 +200,7 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         } else {
             plat_end_b = lay_terminus_faces(lanes, boxes, plan, geo, &g, self.double_at.a);
         }
-        // ---- Throats: plain track beyond the platforms, then the turnouts.
+        // Throats: plain track beyond the platforms, then the turnouts.
         let p2p = self.p2p;
         self.plat_end_a = plat_end_a;
         self.plat_end_b = plat_end_b;
@@ -140,8 +208,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         self.zone_b = if terminus { plat_end_b } else { plat_end_b + p2p };
     }
 
-    /// `runYsAt(end)`.
-    pub fn run_ys_at(&self, end: StationEnd) -> Vec<f64> {
+    /// Running-line lateral offsets at `end`: `[+d/2, -d/2]` for double track, `[0]` for single track.
+    pub(super) fn run_ys_at(&self, end: StationEnd) -> Vec<f64> {
         if self.double_at_end(end) {
             vec![self.d / 2.0, -self.d / 2.0]
         } else {
@@ -149,24 +217,24 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         }
     }
 
-    /// `doubleAt[end]`.
-    pub fn double_at_end(&self, end: StationEnd) -> bool {
+    /// Whether throat `end` is double track.
+    pub(super) fn double_at_end(&self, end: StationEnd) -> bool {
         match end {
             StationEnd::A => self.double_at.a,
             StationEnd::B => self.double_at.b,
         }
     }
 
-    /// `isWater = input.isWater ?? input.isWet`.
-    pub fn is_water(&self, x: f64, y: f64, m: f64) -> bool {
+    /// Water predicate at `(x, y)` with margin `m` (falls back to `input.is_wet`).
+    pub(super) fn is_water(&self, x: f64, y: f64, m: f64) -> bool {
         match self.input.is_water {
             Some(f) => f(x, y, m),
             None => (self.input.is_wet)(x, y, m),
         }
     }
 
-    /// `end === 'a' ? platEndA.now : platEndB.now`.
-    pub fn plat_end(&self, end: StationEnd) -> f64 {
+    /// Outermost platform extent `|s|` at `end`.
+    pub(super) fn plat_end(&self, end: StationEnd) -> f64 {
         if end == StationEnd::A {
             self.plat_end_a
         } else {
@@ -174,8 +242,8 @@ impl<'s, 'a> LayoutStationOnce<'s, 'a> {
         }
     }
 
-    /// `end === 'a' ? zoneA.now : zoneB.now` (`zoneOf`).
-    pub fn zone_of(&self, end: StationEnd) -> f64 {
+    /// Platform zone edge `|s|` at `end` (platform end plus plain-track clearance).
+    pub(super) fn zone_of(&self, end: StationEnd) -> f64 {
         if end == StationEnd::A {
             self.zone_a
         } else {

@@ -2,7 +2,7 @@
 
 use super::build_estate_voronoi::BuildingShape;
 use super::fence_material_for_style::to_world;
-use super::synthesize_rural_site_geometry_args::RuralSiteGeometry;
+use super::synthesize_rural_site_geometry::RuralSiteGeometry;
 use crate::core::{AgrarianRegime, CityBuildingKind, CityGroundKind};
 use crate::gen::city::cadastral_fields::{
     bisect_convex_poly, inset_convex_poly, point_in_poly, polygon_stats, resolve_parcel_produce, slice_convex_poly_into_strips,
@@ -12,8 +12,8 @@ use crate::gen::city::geom_helpers::{regular_poly, Pt};
 use std::f64::consts::PI;
 
 impl<'a> RuralSiteGeometry<'a> {
-    /// Part of `synthesizeRuralSiteGeometry`: the case farmstead
-    pub fn rural_site_geometry_farmstead(&mut self) {
+    /// Synthesizes cadastral farmstead fields, access lane, and steading buildings.
+    pub(super) fn synthesize_farmstead(&mut self) {
         let site = self.site;
         let (r, ang, cos_a, sin_a) = (self.r, self.ang, self.cos_a, self.sin_a);
         let primary_good = self.primary_good;
