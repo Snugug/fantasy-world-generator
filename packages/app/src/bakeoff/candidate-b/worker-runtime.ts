@@ -103,7 +103,7 @@ export async function runInit(
     float32Filterable,
   );
   const pipelinesPromise = Promise.all(
-    precompile.take_promises() as Promise<GPURenderPipeline>[],
+    precompile.take_promises() as Promise<unknown>[],
   );
   void pipelinesPromise.catch(() => {});
   const bootMs = performance.now() - tBoot0;
