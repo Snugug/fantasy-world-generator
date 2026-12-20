@@ -1,13 +1,12 @@
 // Macro Line Shader (`rivers`, `borders`, `routes`, `rails`, `coastlines`, `map-frame`)
 // Concatenated after `common.wgsl`.
-// Vertex stride: 40 bytes (@location(0..3): pos, extrude, uv, meta).
-// Uniforms:
-//   tile.tile_coord = (x, y, z, layer_opacity)
-//   tile.params0    = (line_width_px, route_mode, road_pass, border_mode)
-//   tile.params1    = (taper_by_scalar_a, dash_period, protect_coast_aux, 0.0)
-//   tile.color_a    = stroke_color
-//   tile.color_b    = sea_stroke_color (routes) or salt_coast_color (coastlines)
-//   tile.color_c    = accent_color (border halo / rail ballast light)
+// Vertex stride: 40 bytes (@location(0..3): pos, extrude, uv, fmeta).
+// Pipeline overrides (default -1 = read `tile.params0`/`params1` for full backwards compatibility).
+
+override ROUTE_MODE: i32 = -1;
+override ROAD_PASS: i32 = -1;
+override BORDER_MODE: i32 = -1;
+override TAPER_MODE: i32 = -1;
 
 struct LineVsIn {
   @location(0) pos: vec2<f32>,
@@ -20,17 +19,17 @@ struct LineVsOut {
   @builtin(position) clip_pos: vec4<f32>,
   @location(0) uv: vec2<f32>,
   @location(1) line_metrics: vec2<f32>,
-  @location(2) fmeta: vec4<f32>,
+  @location(2) @interpolate(flat) fmeta: vec4<f32>,
   @location(3) tunnel: vec2<f32>,
-  @location(4) aa_band: vec2<f32>,
+  @location(4) aa_band: vec3<f32>,
 };
 
 @vertex
 fn vs_main(in: LineVsIn) -> LineVsOut {
   let line_width_px = tile.params0.x;
-  let route_mode = tile.params0.y;
-  let border_mode = tile.params0.w;
-  let taper_by_scalar_a = tile.params1.x;
+  let route_mode = select(f32(ROUTE_MODE), tile.params0.y, ROUTE_MODE < 0);
+  let border_mode = select(f32(BORDER_MODE), tile.params0.w, BORDER_MODE < 0);
+  let taper_by_scalar_a = select(f32(TAPER_MODE), tile.params1.x, TAPER_MODE < 0);
 
   var desired_width_px = max(line_width_px, 0.25);
   var visibility = 1.0;
@@ -42,13 +41,11 @@ fn vs_main(in: LineVsIn) -> LineVsOut {
   if (taper_by_scalar_a > 0.5) {
     let width_meters = max(in.fmeta.z, 3.0);
     let base_river_px = line_width_px * clamp(0.28 + 0.085 * pow(width_meters, 0.56), 0.35, 5.2);
-    let river_zoom = pow(1.36, clamp(frame.zoom - 4.5, -1.5, 3.8));
-    desired_width_px = base_river_px * river_zoom;
+    desired_width_px = base_river_px * pow(1.36, clamp(frame.zoom - 4.5, -1.5, 3.8));
     if (frame.px_per_meter > 0.0) {
       let phys_river_px = clamp(width_meters * frame.px_per_meter, 1.4, 960.0);
       desired_width_px = mix(desired_width_px, phys_river_px, smoothstep(7.2, 9.8, frame.zoom));
-      let is_poly_backed = (cat > 1.5 && cat < 2.5) || (cat > 3.5 && cat < 4.5) || cat > 5.5;
-      if (is_poly_backed) {
+      if ((cat > 1.5 && cat < 2.5) || (cat > 3.5 && cat < 4.5) || cat > 5.5) {
         visibility *= 1.0 - smoothstep(1.8, 3.4, phys_river_px);
       }
     }
@@ -80,8 +77,7 @@ fn vs_main(in: LineVsIn) -> LineVsOut {
           is_single_track
         );
         let phys_track_m = select(2.0 * (OPEN_TRACK_CENTRE_M + OPEN_TRACK_HALF_M), 2.0 * OPEN_TRACK_HALF_M, is_single_track);
-        let phys_rail_px = max(phys_track_m * frame.px_per_meter, rail_floor_px);
-        desired_width_px = mix(desired_width_px, phys_rail_px, smoothstep(7.5, 9.5, frame.zoom));
+        desired_width_px = mix(desired_width_px, max(phys_track_m * frame.px_per_meter, rail_floor_px), smoothstep(7.5, 9.5, frame.zoom));
       }
       if (in.fmeta.w > 0.5 && in.fmeta.w < 4.5) { desired_width_px *= 1.8; }
       else if (in.fmeta.w > 4.5) { desired_width_px *= 1.38; }
@@ -89,11 +85,7 @@ fn vs_main(in: LineVsIn) -> LineVsOut {
     }
   } else if (route_mode > 0.5) {
     let cat_width = select(select(select(0.70, 1.12, cat > 1.5), 2.45, cat > 2.5), 0.95, cat > 3.5);
-    let route_zoom = select(
-      mix(1.28, 1.0, smoothstep(5.5, 7.8, frame.zoom)),
-      pow(1.14, clamp(frame.zoom - 4.8, -1.1, 4.5)),
-      cat > 3.5
-    );
+    let route_zoom = select(mix(1.28, 1.0, smoothstep(5.5, 7.8, frame.zoom)), pow(1.14, clamp(frame.zoom - 4.8, -1.1, 4.5)), cat > 3.5);
     desired_width_px = cat_width * max(line_width_px, 0.5) * route_zoom;
     if (cat < 1.5) { visibility = smoothstep(4.1, 5.5, frame.zoom); }
     else if (cat < 2.5) { visibility = smoothstep(2.6, 3.6, frame.zoom); }
@@ -104,8 +96,7 @@ fn vs_main(in: LineVsIn) -> LineVsOut {
         mix(2.75, 4.4, smoothstep(7.2, 13.5, frame.zoom)),
         cat > 2.5
       );
-      let city_road_px = max(road_meters * frame.px_per_meter, city_floor_px);
-      desired_width_px = mix(desired_width_px, city_road_px, smoothstep(7.0, 8.2, frame.zoom));
+      desired_width_px = mix(desired_width_px, max(road_meters * frame.px_per_meter, city_floor_px), smoothstep(7.0, 8.2, frame.zoom));
     }
     if (cat <= 3.5 && in.fmeta.w > 2.5 && in.fmeta.w < 3.5) {
       desired_width_px = max(desired_width_px * 1.18, 3.2);
@@ -113,25 +104,27 @@ fn vs_main(in: LineVsIn) -> LineVsOut {
   }
 
   let dpr = max(frame.pixel_ratio, 1.0);
-  let min_raster_px = 1.15 / dpr;
-  let core_width_px = max(desired_width_px, min_raster_px);
+  let core_width_px = max(desired_width_px, 1.15 / dpr);
   let subpixel_alpha = clamp(desired_width_px / max(core_width_px, 0.001), 0.0, 1.0) * visibility;
-  let use_aa_skirt = !is_border && !is_rail && route_mode < 0.5;
-  let aa_pad_px = select(0.0, 1.0 / dpr, use_aa_skirt);
+  let aa_pad_px = select(0.0, 1.0 / dpr, !is_border && !is_rail && route_mode < 0.5);
   let geom_width_px = core_width_px + 2.0 * aa_pad_px;
 
-  let px_per_tile_unit = (512.0 * exp2(frame.zoom - tile.tile_coord.z)) / 4096.0;
-  var tunnel = vec2<f32>(in.fmeta.w, in.fmeta.z * px_per_tile_unit);
+  let px_per_unit = select(
+    (512.0 * exp2(frame.zoom - tile.tile_coord.z)) / 4096.0,
+    512.0 * exp2(frame.zoom) * tile.extra.w,
+    tile.extra.w > 0.0
+  );
+  var tunnel = vec2<f32>(in.fmeta.w, in.fmeta.z * px_per_unit);
   if (is_rail && !(in.fmeta.w > -2.5 && in.fmeta.w < -1.5) && (in.fmeta.w < 0.5 || in.fmeta.w > 4.5) && frame.px_per_meter > 0.0) {
     tunnel.y = station_tracks_shown(frame.px_per_meter);
   }
-  let offset_pos = in.pos + in.extrude * (geom_width_px * 0.5 / px_per_tile_unit);
+  let offset_pos = in.pos + in.extrude * (geom_width_px * 0.5 / px_per_unit);
 
   var out: LineVsOut;
   out.uv = in.uv;
-  out.fmeta = vec4<f32>(in.fmeta.xyz, subpixel_alpha);
-  out.aa_band = vec2<f32>(core_width_px * 0.5, aa_pad_px);
-  out.line_metrics = vec2<f32>(in.uv.x * px_per_tile_unit, geom_width_px * 0.5);
+  out.fmeta = vec4<f32>(in.fmeta.xy, 0.0, 0.0);
+  out.aa_band = vec3<f32>(core_width_px * 0.5, aa_pad_px, subpixel_alpha);
+  out.line_metrics = vec2<f32>(in.uv.x * px_per_unit, geom_width_px * 0.5);
   out.tunnel = tunnel;
   out.clip_pos = tile.tile_matrix * vec4<f32>(offset_pos, 0.0, 1.0);
   return out;
@@ -139,12 +132,12 @@ fn vs_main(in: LineVsIn) -> LineVsOut {
 
 @fragment
 fn fs_main(in: LineVsOut) -> MrtOut {
-  if (in.fmeta.w < 0.01) { discard; }
+  if (in.aa_band.z < 0.01) { discard; }
 
-  let route_mode = tile.params0.y;
-  let road_pass = tile.params0.z;
-  let border_mode = tile.params0.w;
-  let taper_by_scalar_a = tile.params1.x;
+  let route_mode = select(f32(ROUTE_MODE), tile.params0.y, ROUTE_MODE < 0);
+  let road_pass = select(f32(ROAD_PASS), tile.params0.z, ROAD_PASS < 0);
+  let border_mode = select(f32(BORDER_MODE), tile.params0.w, BORDER_MODE < 0);
+  let taper_by_scalar_a = select(f32(TAPER_MODE), tile.params1.x, TAPER_MODE < 0);
   let dash_period = tile.params1.y;
   let protect_coast_aux = tile.params1.z;
 
@@ -160,10 +153,8 @@ fn fs_main(in: LineVsOut) -> MrtOut {
 
   var aa = 1.0 - smoothstep(0.55, 1.0, abs_y);
   if (in.aa_band.y > 0.001) {
-    let dpr = max(frame.pixel_ratio, 1.0);
-    let dist_px = abs_y * in.line_metrics.y;
-    let aa_half = 0.65 / dpr;
-    aa = 1.0 - smoothstep(max(0.0, in.aa_band.x - aa_half), in.aa_band.x + aa_half, dist_px);
+    let aa_half = 0.65 / max(frame.pixel_ratio, 1.0);
+    aa = 1.0 - smoothstep(max(0.0, in.aa_band.x - aa_half), in.aa_band.x + aa_half, abs_y * in.line_metrics.y);
   }
 
   if (is_border) {
@@ -327,7 +318,7 @@ fn fs_main(in: LineVsOut) -> MrtOut {
     if (dash_period > 0.5 && fract(s_px / (dash_period * 0.5)) > 0.58) { discard; }
   }
 
-  let alpha = stroke.a * tile.tile_coord.w * aa * in.fmeta.w;
+  let alpha = stroke.a * tile.tile_coord.w * aa * in.aa_band.z;
   if (alpha < 0.01) { discard; }
 
   var out: MrtOut;

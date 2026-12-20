@@ -1,11 +1,8 @@
 // Full-Screen Post-Process Shaders (`coastal-shelf`, `parchment-grain`) — concatenated after `common.wgsl`.
 // Zero vertex buffer: `vs_fullscreen` emits a 3-vertex full-screen triangle (`draw(3, 1, 0, 0)`).
 // Native WebGPU top-down UV (v = 0 at top) — renders directly to swapchain with zero Y-flip pass.
-// Bindings (@group(2)):
-//   @binding(0) scene_color: resolved single-sample scene color texture
-//   @binding(1) scene_aux:   resolved single-sample semantic aux texture
-//   @binding(2) scene_samp:  linear clamp-to-edge sampler
-// Entry points: `vs_fullscreen`, `fs_coastal_shelf`, `fs_parchment_grain`.
+// Uses precomputed 24-tap `const RING_DIRS` (zero runtime cos/sin).
+// Bindings (@group(2)): @binding(0) scene_color, @binding(1) scene_aux, @binding(2) scene_samp.
 
 @group(2) @binding(0) var scene_color: texture_2d<f32>;
 @group(2) @binding(1) var scene_aux: texture_2d<f32>;
@@ -16,28 +13,35 @@ struct PostVsOut {
   @location(0) uv: vec2<f32>,
 };
 
+// Precomputed 24-tap unit directions for 3 concentric 8-tap rings (phases 0, pi/8, pi/16).
+const RING_DIRS: array<vec2<f32>, 24> = array<vec2<f32>, 24>(
+  // Ring 0 (phase 0)
+  vec2<f32>( 1.00000000,  0.00000000), vec2<f32>( 0.70710678,  0.70710678),
+  vec2<f32>( 0.00000000,  1.00000000), vec2<f32>(-0.70710678,  0.70710678),
+  vec2<f32>(-1.00000000,  0.00000000), vec2<f32>(-0.70710678, -0.70710678),
+  vec2<f32>( 0.00000000, -1.00000000), vec2<f32>( 0.70710678, -0.70710678),
+  // Ring 1 (phase pi/8)
+  vec2<f32>( 0.92387953,  0.38268343), vec2<f32>( 0.38268343,  0.92387953),
+  vec2<f32>(-0.38268343,  0.92387953), vec2<f32>(-0.92387953,  0.38268343),
+  vec2<f32>(-0.92387953, -0.38268343), vec2<f32>(-0.38268343, -0.92387953),
+  vec2<f32>( 0.38268343, -0.92387953), vec2<f32>( 0.92387953, -0.38268343),
+  // Ring 2 (phase pi/16)
+  vec2<f32>( 0.98078528,  0.19509032), vec2<f32>( 0.55557023,  0.83146961),
+  vec2<f32>(-0.19509032,  0.98078528), vec2<f32>(-0.83146961,  0.55557023),
+  vec2<f32>(-0.98078528, -0.19509032), vec2<f32>(-0.55557023, -0.83146961),
+  vec2<f32>( 0.19509032, -0.98078528), vec2<f32>( 0.83146961, -0.55557023)
+);
+
 @vertex
 fn vs_fullscreen(@builtin(vertex_index) vi: u32) -> PostVsOut {
   var pos: vec2<f32>;
   var uv: vec2<f32>;
   switch (vi) {
-    case 0u: {
-      pos = vec2<f32>(-1.0, -1.0);
-      uv = vec2<f32>(0.0, 1.0);
-    }
-    case 1u: {
-      pos = vec2<f32>(3.0, -1.0);
-      uv = vec2<f32>(2.0, 1.0);
-    }
-    default: {
-      pos = vec2<f32>(-1.0, 3.0);
-      uv = vec2<f32>(0.0, -1.0);
-    }
+    case 0u: { pos = vec2<f32>(-1.0, -1.0); uv = vec2<f32>(0.0, 1.0); }
+    case 1u: { pos = vec2<f32>(3.0, -1.0); uv = vec2<f32>(2.0, 1.0); }
+    default: { pos = vec2<f32>(-1.0, 3.0); uv = vec2<f32>(0.0, -1.0); }
   }
-  var out: PostVsOut;
-  out.clip_pos = vec4<f32>(pos, 0.0, 1.0);
-  out.uv = uv;
-  return out;
+  return PostVsOut(vec4<f32>(pos, 0.0, 1.0), uv);
 }
 
 fn hash12(p: vec2<f32>) -> f32 {
@@ -46,14 +50,28 @@ fn hash12(p: vec2<f32>) -> f32 {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-fn sample_land_ring_avg(uv: vec2<f32>, px: vec2<f32>, radius_px: f32, phase_rad: f32) -> f32 {
-  var sum = 0.0;
-  for (var i = 0; i < 8; i = i + 1) {
-    let ang = phase_rad + f32(i) * 0.7853981634;
-    let s = textureSampleLevel(scene_aux, scene_samp, uv + vec2<f32>(cos(ang), sin(ang)) * px * radius_px, 0.0);
-    sum += s.g * s.a;
-  }
-  return sum * 0.125;
+fn land_tap(uv: vec2<f32>) -> f32 {
+  let s = textureSampleLevel(scene_aux, scene_samp, uv, 0.0);
+  return s.g * s.a;
+}
+
+fn sample_land_rings(uv: vec2<f32>, px: vec2<f32>, dpr: f32) -> vec3<f32> {
+  let r1 = px * (2.2 * dpr);
+  let r2 = px * (6.0 * dpr);
+  let r3 = px * (12.5 * dpr);
+  let c1 = (land_tap(uv + RING_DIRS[0] * r1) + land_tap(uv + RING_DIRS[1] * r1)
+          + land_tap(uv + RING_DIRS[2] * r1) + land_tap(uv + RING_DIRS[3] * r1)
+          + land_tap(uv + RING_DIRS[4] * r1) + land_tap(uv + RING_DIRS[5] * r1)
+          + land_tap(uv + RING_DIRS[6] * r1) + land_tap(uv + RING_DIRS[7] * r1)) * 0.125;
+  let c2 = (land_tap(uv + RING_DIRS[8] * r2) + land_tap(uv + RING_DIRS[9] * r2)
+          + land_tap(uv + RING_DIRS[10] * r2) + land_tap(uv + RING_DIRS[11] * r2)
+          + land_tap(uv + RING_DIRS[12] * r2) + land_tap(uv + RING_DIRS[13] * r2)
+          + land_tap(uv + RING_DIRS[14] * r2) + land_tap(uv + RING_DIRS[15] * r2)) * 0.125;
+  let c3 = (land_tap(uv + RING_DIRS[16] * r3) + land_tap(uv + RING_DIRS[17] * r3)
+          + land_tap(uv + RING_DIRS[18] * r3) + land_tap(uv + RING_DIRS[19] * r3)
+          + land_tap(uv + RING_DIRS[20] * r3) + land_tap(uv + RING_DIRS[21] * r3)
+          + land_tap(uv + RING_DIRS[22] * r3) + land_tap(uv + RING_DIRS[23] * r3)) * 0.125;
+  return vec3<f32>(c1, c2, c3);
 }
 
 @fragment
@@ -62,22 +80,17 @@ fn fs_coastal_shelf(in: PostVsOut) -> @location(0) vec4<f32> {
   let aux = textureSampleLevel(scene_aux, scene_samp, in.uv, 0.0);
   var col = scene.rgb;
 
-  // Gate bathymetric coastal shelf strictly on open ocean pixels (aux.a > 0.5 && aux.r > 0.5).
   if (aux.a > 0.5 && aux.r > 0.5) {
     let ocean_weight = smoothstep(0.5, 0.95, aux.r);
     if (ocean_weight > 0.01) {
       let dpr = max(frame.pixel_ratio, 1.0);
       let fb_size = max(vec2<f32>(textureDimensions(scene_color, 0)), vec2<f32>(1.0));
-      let px = vec2<f32>(1.0) / fb_size;
+      let rings = sample_land_rings(in.uv, vec2<f32>(1.0) / fb_size, dpr);
 
-      let c1 = sample_land_ring_avg(in.uv, px, 2.2 * dpr, 0.0);
-      let c2 = sample_land_ring_avg(in.uv, px, 6.0 * dpr, 0.3926990817);
-      let c3 = sample_land_ring_avg(in.uv, px, 12.5 * dpr, 0.1963495408);
-
-      let outer_band = smoothstep(0.02, 0.36, c3);
-      let mid_band = smoothstep(0.03, 0.38, c2);
-      let inner_band = smoothstep(0.04, 0.42, c1);
-      let field = clamp(c1 * 0.52 + c2 * 0.32 + c3 * 0.16, 0.0, 1.0);
+      let outer_band = smoothstep(0.02, 0.36, rings.z);
+      let mid_band = smoothstep(0.03, 0.38, rings.y);
+      let inner_band = smoothstep(0.04, 0.42, rings.x);
+      let field = clamp(rings.x * 0.52 + rings.y * 0.32 + rings.z * 0.16, 0.0, 1.0);
 
       let ocean_bg = frame.ocean_bg_color.rgb;
       let outer_col = mix(ocean_bg, vec3<f32>(0.46, 0.63, 0.82), 0.38);
@@ -104,18 +117,13 @@ fn fs_parchment_grain(in: PostVsOut) -> @location(0) vec4<f32> {
   let fb_size = max(vec2<f32>(textureDimensions(scene_color, 0)), vec2<f32>(1.0));
   var col = scene.rgb;
 
-  // Gate sepia shoreline wash & ripple contours strictly on open ocean pixels (aux.a > 0.5 && aux.r > 0.5).
   if (aux.a > 0.5 && aux.r > 0.5) {
     let ocean_weight = smoothstep(0.5, 0.95, aux.r);
     if (ocean_weight > 0.01) {
       let dpr = max(frame.pixel_ratio, 1.0);
-      let px = vec2<f32>(1.0) / fb_size;
+      let rings = sample_land_rings(in.uv, vec2<f32>(1.0) / fb_size, dpr);
 
-      let c1 = sample_land_ring_avg(in.uv, px, 2.2 * dpr, 0.0);
-      let c2 = sample_land_ring_avg(in.uv, px, 6.0 * dpr, 0.3926990817);
-      let c3 = sample_land_ring_avg(in.uv, px, 12.5 * dpr, 0.1963495408);
-
-      let coast_field = clamp(c1 * 0.52 + c2 * 0.33 + c3 * 0.15, 0.0, 1.0);
+      let coast_field = clamp(rings.x * 0.52 + rings.y * 0.33 + rings.z * 0.15, 0.0, 1.0);
       let shallows = vec3<f32>(0.898, 0.851, 0.733);
       let wave_ink = vec3<f32>(0.545, 0.455, 0.333);
 
@@ -127,7 +135,6 @@ fn fs_parchment_grain(in: PostVsOut) -> @location(0) vec4<f32> {
     }
   }
 
-  // Apply subtle parchment paper grain & antique vignette inside drawn map sheet; keep outer desk matte clean.
   if (aux.a > 0.5) {
     let grain = (hash12(in.uv * fb_size) - 0.5) * frame.grain_strength;
     let centered = in.uv - vec2<f32>(0.5);

@@ -1,8 +1,12 @@
-//! Non-blocking Rayon tile compilation scheduler (`TileScheduler`) and deterministic bounded LRU
-//! GPU tile cache (`LruTileCache`) shared by Candidates B & C.
+//! Non-blocking bounded-concurrency Rayon tile compilation scheduler (`TileScheduler`):
+//! - Built-in `scheduled` deduplication (`FxHashSet`) from enqueue until popped from `ready` or cancelled
+//! - Center-first priority pending queue ordered by squared Mercator distance to viewport center
+//! - Bounded active Rayon jobs (`max_active = (rayon::current_num_threads() / 2).clamp(2, 4)`)
+//! - Cooperative `Arc<AtomicBool>` cancellation per active job
+//! - Zero-allocation `pop_ready()` with `queue_wait_ms` + `compile_ms` telemetry
+//! - Thread-local cached `web_sys::Performance` timer on `wasm32`
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fmg_worldgen::bakeoff_tiles::{
@@ -10,49 +14,119 @@ use fmg_worldgen::bakeoff_tiles::{
 };
 use fmg_worldgen::loaded_world::LoadedWorld;
 
+pub use super::cache::{
+    should_pin_zoom, LruTileCache, DEFAULT_PIN_MAX_ZOOM, DEFAULT_TILE_CACHE_CAPACITY,
+};
 use super::camera::TileKey;
-
-/// Default bounded GPU tile cache capacity matching `TileGpuCache` (`384`).
-pub const DEFAULT_TILE_CACHE_CAPACITY: usize = 384;
+use super::scheduler_queue::{SchedulerState, SpawnSpec};
 
 /// A compiled representative slice tile delivered asynchronously from a Rayon worker thread.
 #[derive(Clone, Debug)]
 pub struct ReadyTile {
     pub key: TileKey,
     pub tile: CompiledSliceTile,
+    pub queue_wait_ms: f64,
     pub compile_ms: f64,
 }
 
+/// High-resolution monotonic timestamp in milliseconds (thread-local cached `Performance` on wasm32).
 #[cfg(target_arch = "wasm32")]
-fn now_ms() -> f64 {
+pub fn now_ms() -> f64 {
+    use std::cell::RefCell;
     use wasm_bindgen::JsCast;
-    js_sys::global()
-        .dyn_into::<web_sys::WorkerGlobalScope>()
-        .ok()
-        .and_then(|g| g.performance())
-        .map(|p| p.now())
-        .unwrap_or_else(js_sys::Date::now)
+    thread_local! {
+        static PERF: RefCell<Option<Option<web_sys::Performance>>> = const { RefCell::new(None) };
+    }
+    PERF.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let perf = slot.get_or_insert_with(|| {
+            js_sys::global()
+                .dyn_into::<web_sys::WorkerGlobalScope>()
+                .ok()
+                .and_then(|g| g.performance())
+        });
+        perf.as_ref().map(|p| p.now()).unwrap_or_else(js_sys::Date::now)
+    })
 }
 
+/// High-resolution monotonic timestamp in milliseconds (native host fallback).
 #[cfg(not(target_arch = "wasm32"))]
-fn now_ms() -> f64 {
+pub fn now_ms() -> f64 {
     use std::sync::OnceLock;
     use std::time::Instant;
     static EPOCH: OnceLock<Instant> = OnceLock::new();
     EPOCH.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
 }
 
-/// Non-blocking Rayon tile compiler queue owned by a single `OffscreenCanvas` worker engine.
-///
-/// Missing tiles are dispatched onto `wasm-bindgen-rayon` worker threads via `rayon::spawn` and
-/// drained non-blockingly on each `rAF` tick.
-pub struct TileScheduler {
+#[inline]
+fn default_max_active() -> usize {
+    (rayon::current_num_threads() / 2).clamp(2, 4)
+}
+
+#[inline]
+fn tile_center_dist_sq(key: TileKey, center_nx: f64, center_ny: f64) -> f64 {
+    let inv_scale = 1.0 / (1u64 << key.z.min(30)) as f64;
+    let dx = (key.x as f64 + 0.5) * inv_scale - center_nx;
+    let dy = (key.y as f64 + 0.5) * inv_scale - center_ny;
+    dx * dx + dy * dy
+}
+
+#[inline]
+fn compile_tile_with_cancel(
+    world: &LoadedWorld,
+    cache: &SliceTileCache,
+    atlas: &GlyphMetricsTable,
+    key: TileKey,
+    cancel: &AtomicBool,
+) -> Option<CompiledSliceTile> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    // Cooperative cancellation hook: when Stage 1A merges `compile_slice_tile_cancellable`,
+    // this single call site swaps straight to `compile_slice_tile_cancellable(..., cancel)`.
+    let tile = compile_slice_tile(world, cache, atlas, key.z, key.x, key.y);
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(tile)
+}
+
+struct SharedCore {
     world: Arc<LoadedWorld>,
     cache: Arc<SliceTileCache>,
     atlas: Arc<GlyphMetricsTable>,
-    in_flight: Arc<Mutex<HashMap<TileKey, u64>>>,
-    ready: Arc<Mutex<VecDeque<ReadyTile>>>,
-    next_token: Arc<AtomicU64>,
+    state: Mutex<SchedulerState>,
+}
+
+fn spawn_batch(core: &Arc<SharedCore>, batch: Vec<SpawnSpec>) {
+    for spec in batch {
+        let core = Arc::clone(core);
+        rayon::spawn(move || run_worker_job(core, spec));
+    }
+}
+
+fn run_worker_job(core: Arc<SharedCore>, spec: SpawnSpec) {
+    let t_start = now_ms();
+    let queue_wait_ms = (t_start - spec.enqueued_ms).max(0.0);
+    let compiled = compile_tile_with_cancel(
+        &core.world,
+        &core.cache,
+        &core.atlas,
+        spec.key,
+        &spec.cancel,
+    );
+    let compile_ms = (now_ms() - t_start).max(0.0);
+    let next_batch = core
+        .state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .finish_job(&spec, compiled, queue_wait_ms, compile_ms);
+    spawn_batch(&core, next_batch);
+}
+
+/// Non-blocking bounded-concurrency Rayon tile compiler queue owned by a worker engine.
+pub struct TileScheduler {
+    core: Arc<SharedCore>,
 }
 
 impl TileScheduler {
@@ -61,239 +135,153 @@ impl TileScheduler {
         cache: Arc<SliceTileCache>,
         atlas: Arc<GlyphMetricsTable>,
     ) -> Self {
+        Self::with_max_active(world, cache, atlas, default_max_active())
+    }
+
+    pub fn with_max_active(
+        world: Arc<LoadedWorld>,
+        cache: Arc<SliceTileCache>,
+        atlas: Arc<GlyphMetricsTable>,
+        max_active: usize,
+    ) -> Self {
         Self {
-            world,
-            cache,
-            atlas,
-            in_flight: Arc::new(Mutex::new(HashMap::new())),
-            ready: Arc::new(Mutex::new(VecDeque::new())),
-            next_token: Arc::new(AtomicU64::new(1)),
+            core: Arc::new(SharedCore {
+                world,
+                cache,
+                atlas,
+                state: Mutex::new(SchedulerState::new(max_active)),
+            }),
         }
     }
 
     #[inline]
     pub fn world(&self) -> &Arc<LoadedWorld> {
-        &self.world
+        &self.core.world
     }
 
     #[inline]
     pub fn cache(&self) -> &Arc<SliceTileCache> {
-        &self.cache
+        &self.core.cache
     }
 
     #[inline]
     pub fn atlas(&self) -> &Arc<GlyphMetricsTable> {
-        &self.atlas
+        &self.core.atlas
     }
 
     #[inline]
     pub fn capital_coord(&self) -> (f64, f64) {
-        self.cache.capital_coord()
+        self.core.cache.capital_coord()
     }
 
     #[inline]
     pub fn world_bounds(&self) -> [f64; 4] {
-        let b = &self.world.state.meta.bounds;
+        let b = &self.core.world.state.meta.bounds;
         [b.min_lon, b.min_lat, b.max_lon, b.max_lat]
     }
 
     #[inline]
     pub fn planet_radius_m(&self) -> f64 {
-        self.world.state.meta.planet_radius_meters
+        self.core.world.state.meta.planet_radius_meters
     }
 
-    /// Enqueues `key` onto the Rayon worker pool if not already in flight.
-    /// Returns `true` when newly dispatched, `false` if deduplicated.
+    /// Maximum concurrent Rayon tile compilation jobs permitted by this scheduler.
+    pub fn max_active(&self) -> usize {
+        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).max_active
+    }
+
+    /// Returns `true` if `key` is currently pending, compiling, or awaiting `pop_ready`.
+    pub fn is_scheduled(&self, key: TileKey) -> bool {
+        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).scheduled.contains(&key)
+    }
+
+    /// Enqueues `key` if not already pending, active, or queued in `ready`.
     pub fn request_tile(&self, key: TileKey) -> bool {
-        let token = {
-            let mut flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-            if flight.contains_key(&key) {
-                return false;
-            }
-            let tok = self.next_token.fetch_add(1, Ordering::Relaxed);
-            flight.insert(key, tok);
-            tok
+        let now = now_ms();
+        let (added, batch) = {
+            let mut st = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
+            let added = st.enqueue_one(key, 0.0, now);
+            let batch = st.take_spawn_batch();
+            (added, batch)
         };
-
-        let world = Arc::clone(&self.world);
-        let cache = Arc::clone(&self.cache);
-        let atlas = Arc::clone(&self.atlas);
-        let in_flight = Arc::clone(&self.in_flight);
-        let ready = Arc::clone(&self.ready);
-
-        rayon::spawn(move || {
-            let active = {
-                let flight = in_flight.lock().unwrap_or_else(|e| e.into_inner());
-                flight.get(&key).copied() == Some(token)
-            };
-            if !active {
-                return;
-            }
-            let t0 = now_ms();
-            let tile = compile_slice_tile(&world, &cache, &atlas, key.z, key.x, key.y);
-            let compile_ms = (now_ms() - t0).max(0.0);
-
-            let still_wanted = {
-                let mut flight = in_flight.lock().unwrap_or_else(|e| e.into_inner());
-                if flight.get(&key).copied() == Some(token) {
-                    flight.remove(&key);
-                    true
-                } else {
-                    false
-                }
-            };
-            if still_wanted {
-                let mut q = ready.lock().unwrap_or_else(|e| e.into_inner());
-                q.push_back(ReadyTile { key, tile, compile_ms });
-            }
-        });
-        true
+        spawn_batch(&self.core, batch);
+        added
     }
 
-    /// Drains up to `max_count` compiled tiles non-blockingly for GPU upload during the current frame.
+    /// Enqueues all missing tiles prioritized center-first by squared Mercator distance to
+    /// `(center_nx, center_ny)` and starts up to `max_active` Rayon jobs.
+    pub fn request_tiles_prioritized(
+        &self,
+        missing: &[TileKey],
+        center_nx: f64,
+        center_ny: f64,
+    ) -> usize {
+        if missing.is_empty() {
+            return 0;
+        }
+        let now = now_ms();
+        let (added_count, batch) = {
+            let mut st = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut added = 0usize;
+            for &key in missing {
+                let d2 = tile_center_dist_sq(key, center_nx, center_ny);
+                if st.enqueue_one(key, d2, now) {
+                    added += 1;
+                }
+            }
+            let batch = st.take_spawn_batch();
+            (added, batch)
+        };
+        spawn_batch(&self.core, batch);
+        added_count
+    }
+
+    /// Pops one compiled tile non-blockingly with zero heap allocation and releases its
+    /// `scheduled` deduplication slot.
+    pub fn pop_ready(&self) -> Option<ReadyTile> {
+        let mut st = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
+        let item = st.ready.pop_front()?;
+        st.scheduled.remove(&item.key);
+        Some(item)
+    }
+
+    /// Drains up to `max_count` compiled tiles non-blockingly (compat wrapper over `pop_ready`).
     pub fn drain_ready(&self, max_count: usize) -> Vec<ReadyTile> {
-        let mut q = self.ready.lock().unwrap_or_else(|e| e.into_inner());
-        let n = max_count.min(q.len());
+        let mut st = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
+        let n = max_count.min(st.ready.len());
         let mut out = Vec::with_capacity(n);
         for _ in 0..n {
-            if let Some(item) = q.pop_front() {
+            if let Some(item) = st.ready.pop_front() {
+                st.scheduled.remove(&item.key);
                 out.push(item);
             }
         }
         out
     }
 
-    /// Number of tiles currently compiling on Rayon threads plus queued in `ready`.
+    /// Total tiles pending in queue + actively compiling + waiting in `ready`.
     pub fn pending_count(&self) -> usize {
-        self.in_flight_count() + self.ready_count()
+        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).scheduled.len()
     }
 
+    /// Number of tiles currently waiting in the pending queue or compiling on Rayon threads.
     pub fn in_flight_count(&self) -> usize {
-        self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).len()
+        let st = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.pending.len() + st.active.len()
+    }
+
+    /// Number of tiles currently executing on Rayon worker threads.
+    pub fn active_count(&self) -> usize {
+        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).active.len()
     }
 
     pub fn ready_count(&self) -> usize {
-        self.ready.lock().unwrap_or_else(|e| e.into_inner()).len()
+        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).ready.len()
     }
 
-    /// Cancels any in-flight or un-drained ready tiles not listed in `keep`.
+    /// Cancels all pending, active, and un-popped ready tiles not listed in `keep`, flipping
+    /// cooperative `AtomicBool` cancel tokens on stale active Rayon jobs.
     pub fn cancel_stale(&self, keep: &[TileKey]) {
-        {
-            let mut flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-            flight.retain(|k, _| keep.contains(k));
-        }
-        {
-            let mut q = self.ready.lock().unwrap_or_else(|e| e.into_inner());
-            q.retain(|item| keep.contains(&item.key));
-        }
-    }
-}
-
-struct CacheEntry<T> {
-    value: T,
-    last_used: u64,
-    pinned: bool,
-}
-
-/// Generic bounded LRU GPU tile cache returning evicted entries for deterministic GPU cleanup.
-pub struct LruTileCache<T> {
-    capacity: usize,
-    tick: u64,
-    entries: HashMap<TileKey, CacheEntry<T>>,
-}
-
-impl<T> Default for LruTileCache<T> {
-    fn default() -> Self {
-        Self::new(DEFAULT_TILE_CACHE_CAPACITY)
-    }
-}
-
-impl<T> LruTileCache<T> {
-    pub fn new(capacity: usize) -> Self {
-        let cap = capacity.max(1);
-        Self { capacity: cap, tick: 0, entries: HashMap::with_capacity(cap) }
-    }
-
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    #[inline]
-    pub fn capacity(&self) -> usize {
-        self.capacity
-    }
-
-    #[inline]
-    pub fn contains(&self, key: TileKey) -> bool {
-        self.entries.contains_key(&key)
-    }
-
-    #[inline]
-    pub fn peek(&self, key: TileKey) -> Option<&T> {
-        self.entries.get(&key).map(|e| &e.value)
-    }
-
-    pub fn get(&mut self, key: TileKey) -> Option<&T> {
-        self.tick = self.tick.wrapping_add(1);
-        let tick = self.tick;
-        let entry = self.entries.get_mut(&key)?;
-        entry.last_used = tick;
-        Some(&entry.value)
-    }
-
-    pub fn get_mut(&mut self, key: TileKey) -> Option<&mut T> {
-        self.tick = self.tick.wrapping_add(1);
-        let tick = self.tick;
-        let entry = self.entries.get_mut(&key)?;
-        entry.last_used = tick;
-        Some(&mut entry.value)
-    }
-
-    /// Inserts `value` at `key` (unpinned) and returns any replaced or LRU-evicted entries.
-    pub fn insert(&mut self, key: TileKey, value: T) -> Vec<(TileKey, T)> {
-        self.insert_pinned(key, value, false)
-    }
-
-    /// Inserts `value` at `key` with optional pinning and returns any replaced/evicted entries.
-    pub fn insert_pinned(&mut self, key: TileKey, value: T, pinned: bool) -> Vec<(TileKey, T)> {
-        let mut evicted = Vec::new();
-        self.tick = self.tick.wrapping_add(1);
-        if let Some(old) = self.entries.insert(key, CacheEntry { value, last_used: self.tick, pinned }) {
-            evicted.push((key, old.value));
-        }
-        while self.entries.len() > self.capacity {
-            let victim = self
-                .entries
-                .iter()
-                .filter(|(_, e)| !e.pinned)
-                .min_by_key(|(k, e)| (e.last_used, **k))
-                .map(|(k, _)| *k);
-            let Some(vkey) = victim else {
-                break;
-            };
-            if let Some(old) = self.entries.remove(&vkey) {
-                evicted.push((vkey, old.value));
-            }
-        }
-        evicted
-    }
-
-    pub fn remove(&mut self, key: TileKey) -> Option<T> {
-        self.entries.remove(&key).map(|e| e.value)
-    }
-
-    /// Drains all cached entries so the caller can destroy their GPU resources cleanly.
-    pub fn clear(&mut self) -> Vec<(TileKey, T)> {
-        self.entries.drain().map(|(k, e)| (k, e.value)).collect()
-    }
-
-    pub fn keys(&self) -> Vec<TileKey> {
-        self.entries.keys().copied().collect()
+        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).cancel_stale(keep);
     }
 }

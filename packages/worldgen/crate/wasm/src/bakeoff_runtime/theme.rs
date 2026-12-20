@@ -1,6 +1,8 @@
 //! Theme definitions (`CleanAtlas`, `FantasyParchment`) and ordered representative-slice draw
 //! plans matching `packages/renderer/src/themes/` and `bakeoff_wgsl/README.md`.
 
+use std::sync::OnceLock;
+
 use fmg_worldgen::bakeoff_tiles::SliceLayerId;
 
 use super::camera::CameraState;
@@ -205,48 +207,18 @@ fn push_base_and_hydrology(out: &mut Vec<LayerPassSpec>, theme: ThemeId, p: &The
         ThemeId::CleanAtlas => ShaderFamily::TerrainHillshade,
         ThemeId::FantasyParchment => ShaderFamily::TerrainParchment,
     };
-    out.push(LayerPassSpec {
-        params1: [0.0, 0.0, 1.0, 0.0],
-        color_a: p.globals.ocean_bg_color,
-        ..base_pass("map-ocean", PassSource::Mesh(SliceLayerId::MapOcean), ShaderFamily::Polygon, StencilMode::None, 0.0, 1.0)
-    });
-    out.push(LayerPassSpec {
-        params1: [0.0, 0.0, 2.0, 0.0],
-        color_a: p.landmass,
-        ..base_pass("landmass", PassSource::Mesh(SliceLayerId::Landmass), ShaderFamily::Polygon, StencilMode::WriteMask, 0.0, 1.0)
-    });
-    out.push(LayerPassSpec {
-        params0: [1.0, 0.0, 0.0, 0.0],
-        ..base_pass("polities", PassSource::Mesh(SliceLayerId::Polities), ShaderFamily::Polygon, StencilMode::TestMask, 0.0, p.polities_opacity)
-    });
-    out.push(LayerPassSpec {
-        extra: [260.0, 260.0, 0.0, 0.0],
-        ..base_pass("terrain", PassSource::Terrain, terrain_shader, StencilMode::TestMask, 0.0, p.terrain_opacity)
-    });
-    out.push(base_pass("city-ground", PassSource::Mesh(SliceLayerId::CityGround), ShaderFamily::CityPolygon, StencilMode::TestMask, 7.0, 1.0));
-    out.push(base_pass("city-rail-ground", PassSource::Mesh(SliceLayerId::CityRailGround), ShaderFamily::CityPolygon, StencilMode::TestMask, 7.0, 1.0));
-    out.push(LayerPassSpec {
-        params0: [2.0, 0.0, 0.0, 0.0],
-        params1: [0.0, 0.0, 3.0, 0.0],
-        color_a: p.globals.lake_color,
-        color_b: p.globals.salt_lake_color,
-        ..base_pass("lakes", PassSource::Mesh(SliceLayerId::Lakes), ShaderFamily::Polygon, StencilMode::ClearMask, 0.0, 1.0)
-    });
-    out.push(LayerPassSpec {
-        params0: [1.15, 0.0, 0.0, 0.0],
-        params1: [1.0, 0.0, 0.0, 0.0],
-        color_a: p.river_color,
-        ..base_pass("rivers", PassSource::Mesh(SliceLayerId::Rivers), ShaderFamily::Line, StencilMode::WriteWaterMask, 0.0, p.river_opacity)
-    });
-    out.push(LayerPassSpec {
-        color_a: p.river_color,
-        ..base_pass("river-water", PassSource::Mesh(SliceLayerId::RiverWater), ShaderFamily::RiverWater, StencilMode::WriteWaterMask, 0.0, 1.0)
-    });
-    out.push(LayerPassSpec {
-        color_a: p.gravel_bar,
-        ..base_pass("river-bars", PassSource::Mesh(SliceLayerId::RiverBars), ShaderFamily::RiverBar, StencilMode::TestMask, 6.2, 0.94)
-    });
-    out.push(base_pass("city-water", PassSource::Mesh(SliceLayerId::CityWater), ShaderFamily::CityPolygon, StencilMode::None, 7.0, 1.0));
+    let mut push = |spec: LayerPassSpec| out.push(spec);
+    push(LayerPassSpec { params1: [0.0, 0.0, 1.0, 0.0], color_a: p.globals.ocean_bg_color, ..base_pass("map-ocean", PassSource::Mesh(SliceLayerId::MapOcean), ShaderFamily::Polygon, StencilMode::None, 0.0, 1.0) });
+    push(LayerPassSpec { params1: [0.0, 0.0, 2.0, 0.0], color_a: p.landmass, ..base_pass("landmass", PassSource::Mesh(SliceLayerId::Landmass), ShaderFamily::Polygon, StencilMode::WriteMask, 0.0, 1.0) });
+    push(LayerPassSpec { params0: [1.0, 0.0, 0.0, 0.0], ..base_pass("polities", PassSource::Mesh(SliceLayerId::Polities), ShaderFamily::Polygon, StencilMode::TestMask, 0.0, p.polities_opacity) });
+    push(LayerPassSpec { extra: [260.0, 260.0, 0.0, 0.0], ..base_pass("terrain", PassSource::Terrain, terrain_shader, StencilMode::TestMask, 0.0, p.terrain_opacity) });
+    push(base_pass("city-ground", PassSource::Mesh(SliceLayerId::CityGround), ShaderFamily::CityPolygon, StencilMode::TestMask, 7.0, 1.0));
+    push(base_pass("city-rail-ground", PassSource::Mesh(SliceLayerId::CityRailGround), ShaderFamily::CityPolygon, StencilMode::TestMask, 7.0, 1.0));
+    push(LayerPassSpec { params0: [2.0, 0.0, 0.0, 0.0], params1: [0.0, 0.0, 3.0, 0.0], color_a: p.globals.lake_color, color_b: p.globals.salt_lake_color, ..base_pass("lakes", PassSource::Mesh(SliceLayerId::Lakes), ShaderFamily::Polygon, StencilMode::ClearMask, 0.0, 1.0) });
+    push(LayerPassSpec { params0: [1.15, 0.0, 0.0, 0.0], params1: [1.0, 0.0, 0.0, 0.0], color_a: p.river_color, ..base_pass("rivers", PassSource::Mesh(SliceLayerId::Rivers), ShaderFamily::Line, StencilMode::WriteWaterMask, 0.0, p.river_opacity) });
+    push(LayerPassSpec { color_a: p.river_color, ..base_pass("river-water", PassSource::Mesh(SliceLayerId::RiverWater), ShaderFamily::RiverWater, StencilMode::WriteWaterMask, 0.0, 1.0) });
+    push(LayerPassSpec { color_a: p.gravel_bar, ..base_pass("river-bars", PassSource::Mesh(SliceLayerId::RiverBars), ShaderFamily::RiverBar, StencilMode::TestMask, 6.2, 0.94) });
+    push(base_pass("city-water", PassSource::Mesh(SliceLayerId::CityWater), ShaderFamily::CityPolygon, StencilMode::None, 7.0, 1.0));
 }
 
 fn push_borders_and_transport(out: &mut Vec<LayerPassSpec>, p: &ThemePalette) {
@@ -322,14 +294,29 @@ fn push_structures_and_symbols(out: &mut Vec<LayerPassSpec>, p: &ThemePalette) {
     }
 }
 
-/// Returns the exact ordered representative-slice draw passes for `theme` (all 22 vector/symbol
-/// layers + terrain, with multi-pass roads, synchronized rail Z-passes, and 2-pass ocean/land
-/// symbols).
-pub fn slice_draw_plan(theme: ThemeId) -> Vec<LayerPassSpec> {
+fn build_slice_draw_plan(theme: ThemeId) -> Box<[LayerPassSpec]> {
     let p = palette(theme);
     let mut out = Vec::with_capacity(34);
     push_base_and_hydrology(&mut out, theme, p);
     push_borders_and_transport(&mut out, p);
     push_structures_and_symbols(&mut out, p);
-    out
+    out.into_boxed_slice()
+}
+
+/// Returns a static zero-allocation slice of the exact ordered representative-slice draw passes
+/// for `theme` (all 22 vector/symbol layers + terrain, with multi-pass roads, synchronized rail
+/// Z-passes, and 2-pass ocean/land symbols).
+pub fn slice_draw_plan_ref(theme: ThemeId) -> &'static [LayerPassSpec] {
+    static CLEAN_ATLAS_PLAN: OnceLock<Box<[LayerPassSpec]>> = OnceLock::new();
+    static PARCHMENT_PLAN: OnceLock<Box<[LayerPassSpec]>> = OnceLock::new();
+    match theme {
+        ThemeId::CleanAtlas => CLEAN_ATLAS_PLAN.get_or_init(|| build_slice_draw_plan(theme)),
+        ThemeId::FantasyParchment => PARCHMENT_PLAN.get_or_init(|| build_slice_draw_plan(theme)),
+    }
+}
+
+/// Compatibility wrapper returning an owned `Vec<LayerPassSpec>`; prefer `slice_draw_plan_ref`
+/// on hot per-frame paths to avoid heap allocations.
+pub fn slice_draw_plan(theme: ThemeId) -> Vec<LayerPassSpec> {
+    slice_draw_plan_ref(theme).to_vec()
 }

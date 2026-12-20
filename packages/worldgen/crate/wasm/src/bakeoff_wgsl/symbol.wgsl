@@ -2,11 +2,9 @@
 // Concatenated after `common.wgsl`.
 // Vertex stride: 40 bytes (@location(0..3): anchor, offset, uv, sdf_params).
 // Bindings (@group(2)): @binding(0) glyph_atlas (R8Unorm), @binding(1) glyph_samp (linear clamp).
-// Uniforms:
-//   tile.tile_coord.w = layer_opacity
-//   tile.params1.w    = clear_ocean_aux (1.0 on ocean pass stencil == 0, 0.0 on land pass with aux writeMask = 0)
-//   tile.color_a      = text_color
-//   tile.color_b      = halo_color
+// Vertex stage culls hidden zoom/category labels to a degenerate clipped triangle (0 fs_main calls).
+
+override CLEAR_OCEAN_AUX: i32 = -1;
 
 @group(2) @binding(0) var glyph_atlas: texture_2d<f32>;
 @group(2) @binding(1) var glyph_samp: sampler;
@@ -21,13 +19,55 @@ struct SymbolVsIn {
 struct SymbolVsOut {
   @builtin(position) clip_pos: vec4<f32>,
   @location(0) uv: vec2<f32>,
-  @location(1) sdf_params: vec4<f32>,
+  @location(1) @interpolate(flat) sdf_params: vec4<f32>,
 };
+
+fn symbol_is_visible(cat: f32, z: f32) -> bool {
+  let is_macro_text = 1.0 - step(4.5, cat);
+  let is_realm = step(4.5, cat) * (1.0 - step(5.5, cat));
+  let is_province = step(5.5, cat) * (1.0 - step(6.5, cat));
+  let is_municipality = step(6.5, cat) * (1.0 - step(7.5, cat));
+  let is_burg_icon = step(10.5, cat) * (1.0 - step(14.5, cat));
+  let is_ward = step(19.5, cat) * (1.0 - step(20.5, cat));
+  let is_landmark = step(20.5, cat) * (1.0 - step(29.5, cat));
+  let is_volc_text = step(29.5, cat) * (1.0 - step(31.5, cat));
+  let is_volc_icon = step(31.5, cat) * (1.0 - step(39.5, cat));
+  let is_rural_text = step(39.5, cat) * (1.0 - step(45.5, cat));
+  let is_rural_icon = step(49.5, cat) * (1.0 - step(59.5, cat));
+  let is_natural_text = step(59.5, cat) * (1.0 - step(63.5, cat));
+  let is_natural_icon = step(69.5, cat) * (1.0 - step(73.5, cat));
+
+  let visible =
+    is_macro_text * (1.0 - step(14.5, z)) +
+    is_realm +
+    is_province * step(4.8, z) * (1.0 - step(12.5, z)) +
+    is_municipality * step(5.8, z) * (1.0 - step(13.5, z)) +
+    is_burg_icon * (1.0 - step(11.0, z)) +
+    is_ward * step(14.0, z) +
+    is_landmark * step(15.0, z) +
+    is_volc_text +
+    is_volc_icon +
+    is_rural_text * step(6.5, z) * (1.0 - step(14.0, z)) +
+    is_rural_icon * (1.0 - step(14.0, z)) +
+    is_natural_text * step(4.0, z) +
+    is_natural_icon;
+  return visible >= 0.5;
+}
 
 @vertex
 fn vs_main(in: SymbolVsIn) -> SymbolVsOut {
-  let anchor_clip = tile.tile_matrix * vec4<f32>(in.anchor, 0.0, 1.0);
+  var out: SymbolVsOut;
+  out.uv = in.uv;
+  out.sdf_params = in.sdf_params;
+
   let cat = in.sdf_params.w;
+  if (!symbol_is_visible(cat, frame.zoom)) {
+    // Collapse hidden labels outside clip volume so rasterizer emits 0 fragments.
+    out.clip_pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+    return out;
+  }
+
+  let anchor_clip = tile.tile_matrix * vec4<f32>(in.anchor, 0.0, 1.0);
   let is_realm = step(4.5, cat) * (1.0 - step(5.5, cat));
   let is_province = step(5.5, cat) * (1.0 - step(6.5, cat));
   let is_municipality = step(6.5, cat) * (1.0 - step(7.5, cat));
@@ -58,10 +98,6 @@ fn vs_main(in: SymbolVsIn) -> SymbolVsOut {
     scaled_offset.x * 2.0 / max(frame.viewport_size.x, 1.0),
     -scaled_offset.y * 2.0 / max(frame.viewport_size.y, 1.0)
   );
-
-  var out: SymbolVsOut;
-  out.uv = in.uv;
-  out.sdf_params = in.sdf_params;
   out.clip_pos = vec4<f32>(anchor_clip.xy + ndc_offset * anchor_clip.w, 0.0, anchor_clip.w);
   return out;
 }
@@ -73,49 +109,12 @@ fn fs_main(in: SymbolVsOut) -> MrtOut {
   let edge_w = clamp(fwidth(dist) * 0.72, 0.015, 0.048);
 
   let cat = in.sdf_params.w;
-  let is_macro_text = 1.0 - step(4.5, cat);
-  let is_realm = step(4.5, cat) * (1.0 - step(5.5, cat));
-  let is_province = step(5.5, cat) * (1.0 - step(6.5, cat));
-  let is_municipality = step(6.5, cat) * (1.0 - step(7.5, cat));
   let is_burg_icon = step(10.5, cat) * (1.0 - step(14.5, cat));
-  let is_ward = step(19.5, cat) * (1.0 - step(20.5, cat));
-  let is_landmark = step(20.5, cat) * (1.0 - step(29.5, cat));
-  let is_volc_text = step(29.5, cat) * (1.0 - step(31.5, cat));
   let is_volc_dormant = step(31.5, cat) * (1.0 - step(32.5, cat));
   let is_volc_active = step(32.5, cat) * (1.0 - step(39.5, cat));
-  let is_rural_text = step(39.5, cat) * (1.0 - step(45.5, cat));
   let is_rural_icon = step(49.5, cat) * (1.0 - step(59.5, cat));
   let is_natural_text = step(59.5, cat) * (1.0 - step(63.5, cat));
   let is_natural_icon = step(69.5, cat) * (1.0 - step(73.5, cat));
-
-  let z = frame.zoom;
-  let macro_shown = 1.0 - step(14.5, z);
-  let province_shown = step(4.8, z) * (1.0 - step(12.5, z));
-  let municipality_shown = step(5.8, z) * (1.0 - step(13.5, z));
-  let icon_shown = 1.0 - step(11.0, z);
-  let ward_shown = step(14.0, z);
-  let landmark_shown = step(15.0, z);
-  let rural_icon_shown = 1.0 - step(14.0, z);
-  let rural_text_shown = step(6.5, z) * (1.0 - step(14.0, z));
-  let natural_text_shown = step(4.0, z);
-
-  let visible =
-    is_macro_text * macro_shown +
-    is_realm +
-    is_province * province_shown +
-    is_municipality * municipality_shown +
-    is_burg_icon * icon_shown +
-    is_ward * ward_shown +
-    is_landmark * landmark_shown +
-    is_volc_text +
-    (is_volc_dormant + is_volc_active) +
-    is_rural_text * rural_text_shown +
-    is_rural_icon * rural_icon_shown +
-    is_natural_text * natural_text_shown +
-    is_natural_icon;
-  if (visible < 0.5) {
-    discard;
-  }
 
   let is_analytical_icon = max(
     max(is_burg_icon, is_volc_dormant + is_volc_active),
@@ -159,8 +158,9 @@ fn fs_main(in: SymbolVsOut) -> MrtOut {
     discard;
   }
 
+  let clear_ocean = select(CLEAR_OCEAN_AUX > 0, tile.params1.w > 0.5, CLEAR_OCEAN_AUX < 0);
   var out: MrtOut;
   out.color = vec4<f32>(col, a);
-  out.aux = select(vec4<f32>(0.0), vec4<f32>(0.0, 0.0, 0.0, a), tile.params1.w > 0.5);
+  out.aux = select(vec4<f32>(0.0), vec4<f32>(0.0, 0.0, 0.0, a), clear_ocean);
   return out;
 }
