@@ -1,4 +1,7 @@
 //! Explicit WebGPU bind group layouts, pipeline layouts, and shared samplers for Candidate B.
+//!
+//! Uses `postprocess_standalone.wgsl` (`@group(0)` Frame + `@group(1)` SceneTargets) with zero
+//! dummy empty bind group.
 
 #![cfg(web_sys_unstable_apis)]
 
@@ -18,7 +21,6 @@ pub struct PipelineLayouts {
     pub frame_bgl: GpuBindGroupLayout,
     pub mesh_tile_bgl: GpuBindGroupLayout,
     pub terrain_tile_bgl: GpuBindGroupLayout,
-    pub empty_bgl: GpuBindGroupLayout,
     pub symbol_atlas_bgl: GpuBindGroupLayout,
     pub post_bgl: GpuBindGroupLayout,
     pub mesh_layout: GpuPipelineLayout,
@@ -69,7 +71,8 @@ fn make_bgl(
 }
 
 fn make_pl(device: &GpuDevice, label: &str, bgls: &[&GpuBindGroupLayout]) -> GpuPipelineLayout {
-    let arr: Vec<JsNullable<GpuBindGroupLayout>> = bgls.iter().map(|b| js_some((*b).clone())).collect();
+    let arr: Vec<JsNullable<GpuBindGroupLayout>> =
+        bgls.iter().map(|b| js_some((*b).clone())).collect();
     let desc = GpuPipelineLayoutDescriptor::new(&arr);
     desc.set_label(label);
     device.create_pipeline_layout(&desc)
@@ -85,24 +88,26 @@ fn make_sampler(device: &GpuDevice, filter: GpuFilterMode, label: &str) -> GpuSa
     device.create_sampler_with_descriptor(&desc)
 }
 
+fn terrain_sampling_mode(
+    float32_filterable: bool,
+) -> (GpuTextureSampleType, GpuSamplerBindingType, GpuFilterMode) {
+    if float32_filterable {
+        (GpuTextureSampleType::Float, GpuSamplerBindingType::Filtering, GpuFilterMode::Linear)
+    } else {
+        (
+            GpuTextureSampleType::UnfilterableFloat,
+            GpuSamplerBindingType::NonFiltering,
+            GpuFilterMode::Nearest,
+        )
+    }
+}
+
 impl PipelineLayouts {
     pub fn new(device: &GpuDevice, float32_filterable: bool) -> Result<Self, JsError> {
         let frame_bgl = make_bgl(device, "frame-bgl", &[ubo_bgl_entry(0, false, 128)])?;
         let mesh_tile_bgl =
             make_bgl(device, "mesh-tile-bgl", &[ubo_bgl_entry(0, true, TILE_UBO_SIZE)])?;
-        let (t_sample, s_type, t_filter) = if float32_filterable {
-            (
-                GpuTextureSampleType::Float,
-                GpuSamplerBindingType::Filtering,
-                GpuFilterMode::Linear,
-            )
-        } else {
-            (
-                GpuTextureSampleType::UnfilterableFloat,
-                GpuSamplerBindingType::NonFiltering,
-                GpuFilterMode::Nearest,
-            )
-        };
+        let (t_sample, s_type, t_filter) = terrain_sampling_mode(float32_filterable);
         let terrain_tile_bgl = make_bgl(
             device,
             "terrain-tile-bgl",
@@ -112,7 +117,6 @@ impl PipelineLayouts {
                 samp_bgl_entry(2, s_type),
             ],
         )?;
-        let empty_bgl = make_bgl(device, "empty-bgl", &[])?;
         let symbol_atlas_bgl = make_bgl(
             device,
             "symbol-atlas-bgl",
@@ -134,14 +138,13 @@ impl PipelineLayouts {
         let terrain_layout = make_pl(device, "terrain-pl", &[&frame_bgl, &terrain_tile_bgl]);
         let symbol_layout =
             make_pl(device, "symbol-pl", &[&frame_bgl, &mesh_tile_bgl, &symbol_atlas_bgl]);
-        let post_layout = make_pl(device, "post-pl", &[&frame_bgl, &empty_bgl, &post_bgl]);
+        let post_layout = make_pl(device, "post-pl", &[&frame_bgl, &post_bgl]);
         let linear_sampler = make_sampler(device, GpuFilterMode::Linear, "linear-clamp-sampler");
         let terrain_sampler = make_sampler(device, t_filter, "terrain-sampler");
         Ok(Self {
             frame_bgl,
             mesh_tile_bgl,
             terrain_tile_bgl,
-            empty_bgl,
             symbol_atlas_bgl,
             post_bgl,
             mesh_layout,

@@ -1,5 +1,5 @@
-//! WebGPU bitflag constants, canvas context setup, error-scope helpers, zero-copy WASM slice
-//! byte views, and alignment utilities for Candidate B (`bakeoff_webgpu`).
+//! WebGPU bitflag constants, canvas context setup, zero-copy WASM slice byte views,
+//! and alignment utilities for Candidate B (`bakeoff_webgpu`).
 
 #[cfg(web_sys_unstable_apis)]
 use js_sys::JsNullable;
@@ -7,8 +7,7 @@ use js_sys::JsNullable;
 use wasm_bindgen::{JsCast, JsError, JsGeneric, JsValue, Nullable};
 #[cfg(web_sys_unstable_apis)]
 use web_sys::{
-    GpuCanvasConfiguration, GpuCanvasContext, GpuDevice, GpuErrorFilter, GpuTextureFormat,
-    OffscreenCanvas,
+    GpuCanvasConfiguration, GpuCanvasContext, GpuDevice, GpuTextureFormat, OffscreenCanvas,
 };
 
 /// WebGPU `GPUBufferUsage` bitflags (matching WebGPU spec §6.1).
@@ -19,6 +18,7 @@ pub mod buf_usage {
     pub const INDEX: u32 = 0x0010;
     pub const VERTEX: u32 = 0x0020;
     pub const UNIFORM: u32 = 0x0040;
+    pub const QUERY_RESOLVE: u32 = 0x0200;
 }
 
 /// WebGPU `GPUTextureUsage` bitflags (matching WebGPU spec §7.1).
@@ -147,26 +147,6 @@ pub fn configure_canvas_context(
     Ok(ctx)
 }
 
-/// Pushes matched `OutOfMemory` and `Validation` error scopes around pipeline/buffer/bundle work.
-#[cfg(web_sys_unstable_apis)]
-#[inline]
-pub fn push_error_scopes(device: &GpuDevice) {
-    device.push_error_scope(GpuErrorFilter::OutOfMemory);
-    device.push_error_scope(GpuErrorFilter::Validation);
-}
-
-/// Pops the matched `Validation` and `OutOfMemory` error scopes via `device.popErrorScope()`.
-/// Uses `js_sys::Reflect` so `GpuError` does not need to be added to `Cargo.toml`.
-#[cfg(web_sys_unstable_apis)]
-pub fn pop_error_scopes(device: &GpuDevice) {
-    if let Ok(val) = js_sys::Reflect::get(device.as_ref(), &JsValue::from_str("popErrorScope")) {
-        if let Ok(func) = val.dyn_into::<js_sys::Function>() {
-            let _ = func.call0(device.as_ref());
-            let _ = func.call0(device.as_ref());
-        }
-    }
-}
-
 /// Current WASM linear memory size in bytes (`0` on non-wasm32 test hosts).
 #[inline]
 pub fn wasm_memory_bytes() -> u64 {
@@ -177,27 +157,5 @@ pub fn wasm_memory_bytes() -> u64 {
     #[cfg(not(target_arch = "wasm32"))]
     {
         0
-    }
-}
-
-/// Monotonic millisecond timestamp matching worker `performance.now()` on wasm32.
-#[inline]
-pub fn now_ms() -> f64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        use wasm_bindgen::JsCast;
-        js_sys::global()
-            .dyn_into::<web_sys::WorkerGlobalScope>()
-            .ok()
-            .and_then(|g| g.performance())
-            .map(|p| p.now())
-            .unwrap_or_else(js_sys::Date::now)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        use std::sync::OnceLock;
-        use std::time::Instant;
-        static EPOCH: OnceLock<Instant> = OnceLock::new();
-        EPOCH.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
     }
 }

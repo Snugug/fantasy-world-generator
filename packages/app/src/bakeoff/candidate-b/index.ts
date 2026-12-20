@@ -3,6 +3,7 @@ import type {
   BakeoffEngine,
   BakeoffFrameStats,
   BakeoffInitResult,
+  BakeoffStepResult,
   BakeoffStyleId,
   BakeoffWorldConfig,
 } from '../types.js';
@@ -87,7 +88,7 @@ class CandidateBEngine implements BakeoffEngine {
     return this.call<'waitForSettled'>({ type: 'waitForSettled' });
   }
 
-  stepFrame(cam: BakeoffCamera, waitGpuDone = false): Promise<{ cpuMs: number; gpuDoneMs: number }> {
+  stepFrame(cam: BakeoffCamera, waitGpuDone = false): Promise<BakeoffStepResult> {
     return this.call<'stepFrame'>({ type: 'stepFrame', cam, waitGpuDone });
   }
 
