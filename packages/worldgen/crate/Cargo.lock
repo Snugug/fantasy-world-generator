@@ -60,6 +60,7 @@ version = "0.1.0"
 dependencies = [
  "fmg-worldgen",
  "js-sys",
+ "rayon",
  "wasm-bindgen",
  "wasm-bindgen-rayon",
  "web-sys",

@@ -242,6 +242,35 @@ async function run() {
     if (!wgsl.supported || !wgsl.modules.every((m) => m.ok)) process.exitCode = 1;
     return;
   }
+  if (has('parity-only')) {
+    const candidates = splitCsv('candidates', ['baseline', 'a', 'b', 'c']);
+    const worldIds = splitCsv('worlds', ['continents-2026', 'mediterranean-424242']);
+    const themes = splitCsv('themes', ['clean-atlas', 'fantasy-parchment']);
+    mkdirSync(join(OUT, 'renders'), { recursive: true });
+    const captureDataUrls = {};
+    for (const worldId of worldIds) {
+      for (const styleId of themes) {
+        for (const candidateId of candidates) {
+          for (const view of ['overview', 'city']) {
+            const t0 = Date.now();
+            const cap = await page.evaluate(
+              (opts) => window.__bakeoff.captureView(opts),
+              { candidateId, worldId, styleId, view, includeRawRgba: false },
+            );
+            const viewKey = `${worldId}-${styleId}-${view}`;
+            captureDataUrls[viewKey] ??= {};
+            captureDataUrls[viewKey][candidateId] = cap.pngDataUrl;
+            const name = `${candidateId}-${viewKey}.png`;
+            saveDataUrlPng(cap.pngDataUrl, join(OUT, 'renders', name));
+            console.log(`[cap] ${candidateId.padEnd(8)} ${viewKey} (${Date.now() - t0}ms, ${cap.width}x${cap.height})`);
+          }
+        }
+      }
+    }
+    const pixelDiffs = await computePairwiseDiffs(page, captureDataUrls, OUT);
+    writeFileSync(join(OUT, 'parity.json'), JSON.stringify({ generatedAtIso: new Date().toISOString(), gpu: probe, pixelDiffs, pageErrors: errors }, null, 2));
+    console.log(`Saved parity results to ${join(OUT, 'parity.json')} (${pixelDiffs.length} diffs, ${errors.length} errors)`);
+  }
   if (has('run-all')) {
     await runAllMatrix(page, probe, errors);
   }
