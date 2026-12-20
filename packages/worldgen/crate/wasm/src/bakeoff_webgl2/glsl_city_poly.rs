@@ -5,7 +5,7 @@ pub const CITY_POLY_VS: &str = r#"
 layout(location = 0) in vec2 a_pos;
 layout(location = 1) in vec4 a_meta;
 
-out vec4 v_fmeta;
+flat out vec4 v_fmeta;
 out vec2 v_worldPos;
 
 void main() {
@@ -19,7 +19,7 @@ void main() {
 "#;
 
 pub const CITY_POLY_FS: &str = r#"
-in vec4 v_fmeta;
+flat in vec4 v_fmeta;
 in vec2 v_worldPos;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;

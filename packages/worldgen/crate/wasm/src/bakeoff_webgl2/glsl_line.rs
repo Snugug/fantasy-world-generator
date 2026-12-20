@@ -9,9 +9,9 @@ layout(location = 3) in vec4 a_meta;
 
 out vec2 v_uv;
 out vec2 v_lineMetrics;
-out vec4 v_fmeta;
+flat out vec2 v_fmeta;
 out vec2 v_tunnel;
-out vec2 v_aaBand;
+out vec3 v_aaBand;
 
 void main() {
   float line_width_px = tile.params0.x;
@@ -112,8 +112,8 @@ void main() {
   vec2 offset_pos = a_pos + a_extrude * (geom_width_px * 0.5 / px_per_tile_unit);
 
   v_uv = a_uv;
-  v_fmeta = vec4(a_meta.xyz, subpixel_alpha);
-  v_aaBand = vec2(core_width_px * 0.5, aa_pad_px);
+  v_fmeta = a_meta.xy;
+  v_aaBand = vec3(core_width_px * 0.5, aa_pad_px, subpixel_alpha);
   v_lineMetrics = vec2(a_uv.x * px_per_tile_unit, geom_width_px * 0.5);
   v_tunnel = tunnel;
   gl_Position = tile.tile_matrix * vec4(offset_pos, 0.0, 1.0);
@@ -123,14 +123,14 @@ void main() {
 pub const LINE_FS: &str = r#"
 in vec2 v_uv;
 in vec2 v_lineMetrics;
-in vec4 v_fmeta;
+flat in vec2 v_fmeta;
 in vec2 v_tunnel;
-in vec2 v_aaBand;
+in vec3 v_aaBand;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 
 void main() {
-  if (v_fmeta.w < 0.01) discard;
+  if (v_aaBand.z < 0.01) discard;
 
   float route_mode = tile.params0.y;
   float road_pass = tile.params0.z;
@@ -322,7 +322,7 @@ void main() {
     if (dash_period > 0.5 && fract(s_px / (dash_period * 0.5)) > 0.58) discard;
   }
 
-  float alpha = stroke.a * tile.tile_coord.w * aa * v_fmeta.w;
+  float alpha = stroke.a * tile.tile_coord.w * aa * v_aaBand.z;
   if (alpha < 0.01) discard;
 
   outColor = vec4(stroke.rgb, alpha);

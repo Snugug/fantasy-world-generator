@@ -1,6 +1,6 @@
-//! GLSL 300 es SDF symbol shaders (`country-labels`, `city-labels`, `city-micro-labels`) and
-//! full-screen post-process shaders (`coastal-shelf`, `parchment-grain`), using zero-VBO
-//! `gl_VertexID` full-screen triangles with native WebGL2 bottom-up FBO UVs.
+//! GLSL 300 es SDF symbol shaders (`country-labels`, `city-labels`, `city-micro-labels`) with
+//! vertex-stage visibility culling and full-screen post-process shaders (`coastal-shelf`,
+//! `parchment-grain`) using precomputed 24-tap `const vec2[8]` unit direction tables.
 
 pub const SYMBOL_VS: &str = r#"
 layout(location = 0) in vec2 a_anchor;
@@ -9,11 +9,51 @@ layout(location = 2) in vec2 a_uv;
 layout(location = 3) in vec4 a_sdfParams;
 
 out vec2 v_uv;
-out vec4 v_sdfParams;
+flat out vec4 v_sdfParams;
+
+bool symbol_is_visible(float cat, float z) {
+  float is_macro_text = 1.0 - step(4.5, cat);
+  float is_realm = step(4.5, cat) * (1.0 - step(5.5, cat));
+  float is_province = step(5.5, cat) * (1.0 - step(6.5, cat));
+  float is_municipality = step(6.5, cat) * (1.0 - step(7.5, cat));
+  float is_burg_icon = step(10.5, cat) * (1.0 - step(14.5, cat));
+  float is_ward = step(19.5, cat) * (1.0 - step(20.5, cat));
+  float is_landmark = step(20.5, cat) * (1.0 - step(29.5, cat));
+  float is_volc_text = step(29.5, cat) * (1.0 - step(31.5, cat));
+  float is_volc_icon = step(31.5, cat) * (1.0 - step(39.5, cat));
+  float is_rural_text = step(39.5, cat) * (1.0 - step(45.5, cat));
+  float is_rural_icon = step(49.5, cat) * (1.0 - step(59.5, cat));
+  float is_natural_text = step(59.5, cat) * (1.0 - step(63.5, cat));
+  float is_natural_icon = step(69.5, cat) * (1.0 - step(73.5, cat));
+
+  float visible =
+    is_macro_text * (1.0 - step(14.5, z)) +
+    is_realm +
+    is_province * step(4.8, z) * (1.0 - step(12.5, z)) +
+    is_municipality * step(5.8, z) * (1.0 - step(13.5, z)) +
+    is_burg_icon * (1.0 - step(11.0, z)) +
+    is_ward * step(14.0, z) +
+    is_landmark * step(15.0, z) +
+    is_volc_text +
+    is_volc_icon +
+    is_rural_text * step(6.5, z) * (1.0 - step(14.0, z)) +
+    is_rural_icon * (1.0 - step(14.0, z)) +
+    is_natural_text * step(4.0, z) +
+    is_natural_icon;
+  return visible >= 0.5;
+}
 
 void main() {
-  vec4 anchor_clip = tile.tile_matrix * vec4(a_anchor, 0.0, 1.0);
+  v_uv = a_uv;
+  v_sdfParams = a_sdfParams;
+
   float cat = a_sdfParams.w;
+  if (!symbol_is_visible(cat, frame.zoom)) {
+    gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+    return;
+  }
+
+  vec4 anchor_clip = tile.tile_matrix * vec4(a_anchor, 0.0, 1.0);
   float is_realm = step(4.5, cat) * (1.0 - step(5.5, cat));
   float is_province = step(5.5, cat) * (1.0 - step(6.5, cat));
   float is_municipality = step(6.5, cat) * (1.0 - step(7.5, cat));
@@ -44,9 +84,6 @@ void main() {
     scaled_offset.x * 2.0 / max(frame.viewport_size.x, 1.0),
     -scaled_offset.y * 2.0 / max(frame.viewport_size.y, 1.0)
   );
-
-  v_uv = a_uv;
-  v_sdfParams = a_sdfParams;
   gl_Position = vec4(anchor_clip.xy + ndc_offset * anchor_clip.w, 0.0, anchor_clip.w);
 }
 "#;
@@ -54,7 +91,7 @@ void main() {
 pub const SYMBOL_FS: &str = r#"
 uniform sampler2D u_glyphAtlasTex;
 in vec2 v_uv;
-in vec4 v_sdfParams;
+flat in vec4 v_sdfParams;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 
@@ -63,37 +100,12 @@ void main() {
   float edge_w = clamp(fwidth(dist) * 0.72, 0.015, 0.048);
 
   float cat = v_sdfParams.w;
-  float is_macro_text = 1.0 - step(4.5, cat);
-  float is_realm = step(4.5, cat) * (1.0 - step(5.5, cat));
-  float is_province = step(5.5, cat) * (1.0 - step(6.5, cat));
-  float is_municipality = step(6.5, cat) * (1.0 - step(7.5, cat));
   float is_burg_icon = step(10.5, cat) * (1.0 - step(14.5, cat));
-  float is_ward = step(19.5, cat) * (1.0 - step(20.5, cat));
-  float is_landmark = step(20.5, cat) * (1.0 - step(29.5, cat));
-  float is_volc_text = step(29.5, cat) * (1.0 - step(31.5, cat));
   float is_volc_dormant = step(31.5, cat) * (1.0 - step(32.5, cat));
   float is_volc_active = step(32.5, cat) * (1.0 - step(39.5, cat));
-  float is_rural_text = step(39.5, cat) * (1.0 - step(45.5, cat));
   float is_rural_icon = step(49.5, cat) * (1.0 - step(59.5, cat));
   float is_natural_text = step(59.5, cat) * (1.0 - step(63.5, cat));
   float is_natural_icon = step(69.5, cat) * (1.0 - step(73.5, cat));
-
-  float z = frame.zoom;
-  float visible =
-    is_macro_text * (1.0 - step(14.5, z)) +
-    is_realm +
-    is_province * (step(4.8, z) * (1.0 - step(12.5, z))) +
-    is_municipality * (step(5.8, z) * (1.0 - step(13.5, z))) +
-    is_burg_icon * (1.0 - step(11.0, z)) +
-    is_ward * step(14.0, z) +
-    is_landmark * step(15.0, z) +
-    is_volc_text +
-    (is_volc_dormant + is_volc_active) +
-    is_rural_text * (step(6.5, z) * (1.0 - step(14.0, z))) +
-    is_rural_icon * (1.0 - step(14.0, z)) +
-    is_natural_text * step(4.0, z) +
-    is_natural_icon;
-  if (visible < 0.5) discard;
 
   float is_analytical_icon = max(
     max(is_burg_icon, is_volc_dormant + is_volc_active),
@@ -157,20 +169,49 @@ uniform sampler2D u_sceneAuxTex;
 in vec2 v_uv;
 layout(location = 0) out vec4 fragColor;
 
+const vec2 RING0_DIRS[8] = vec2[8](
+  vec2( 1.00000000,  0.00000000), vec2( 0.70710678,  0.70710678),
+  vec2( 0.00000000,  1.00000000), vec2(-0.70710678,  0.70710678),
+  vec2(-1.00000000,  0.00000000), vec2(-0.70710678, -0.70710678),
+  vec2( 0.00000000, -1.00000000), vec2( 0.70710678, -0.70710678)
+);
+const vec2 RING1_DIRS[8] = vec2[8](
+  vec2( 0.92387953,  0.38268343), vec2( 0.38268343,  0.92387953),
+  vec2(-0.38268343,  0.92387953), vec2(-0.92387953,  0.38268343),
+  vec2(-0.92387953, -0.38268343), vec2(-0.38268343, -0.92387953),
+  vec2( 0.38268343, -0.92387953), vec2( 0.92387953, -0.38268343)
+);
+const vec2 RING2_DIRS[8] = vec2[8](
+  vec2( 0.98078528,  0.19509032), vec2( 0.55557023,  0.83146961),
+  vec2(-0.19509032,  0.98078528), vec2(-0.83146961,  0.55557023),
+  vec2(-0.98078528, -0.19509032), vec2(-0.55557023, -0.83146961),
+  vec2( 0.19509032, -0.98078528), vec2( 0.83146961, -0.55557023)
+);
+
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.x, p.y, p.x) * 0.1031);
   p3 += vec3(dot(p3, p3.yzx + vec3(33.33)));
   return fract((p3.x + p3.y) * p3.z);
 }
 
-float sample_land_ring_avg(vec2 uv, vec2 px, float radius_px, float phase_rad) {
-  float sum = 0.0;
+float land_tap(vec2 uv) {
+  vec4 s = textureLod(u_sceneAuxTex, uv, 0.0);
+  return s.g * s.a;
+}
+
+vec3 sample_land_rings(vec2 uv, vec2 px, float dpr) {
+  vec2 r1 = px * (2.2 * dpr);
+  vec2 r2 = px * (6.0 * dpr);
+  vec2 r3 = px * (12.5 * dpr);
+  float c1 = 0.0;
+  float c2 = 0.0;
+  float c3 = 0.0;
   for (int i = 0; i < 8; i++) {
-    float ang = phase_rad + float(i) * 0.7853981634;
-    vec4 s = textureLod(u_sceneAuxTex, uv + vec2(cos(ang), sin(ang)) * px * radius_px, 0.0);
-    sum += s.g * s.a;
+    c1 += land_tap(uv + RING0_DIRS[i] * r1);
+    c2 += land_tap(uv + RING1_DIRS[i] * r2);
+    c3 += land_tap(uv + RING2_DIRS[i] * r3);
   }
-  return sum * 0.125;
+  return vec3(c1, c2, c3) * 0.125;
 }
 "#;
 
@@ -185,16 +226,12 @@ void main() {
     if (ocean_weight > 0.01) {
       float dpr = max(frame.pixel_ratio, 1.0);
       vec2 fb_size = max(vec2(textureSize(u_sceneColorTex, 0)), vec2(1.0));
-      vec2 px = vec2(1.0) / fb_size;
+      vec3 rings = sample_land_rings(v_uv, vec2(1.0) / fb_size, dpr);
 
-      float c1 = sample_land_ring_avg(v_uv, px, 2.2 * dpr, 0.0);
-      float c2 = sample_land_ring_avg(v_uv, px, 6.0 * dpr, 0.3926990817);
-      float c3 = sample_land_ring_avg(v_uv, px, 12.5 * dpr, 0.1963495408);
-
-      float outer_band = smoothstep(0.02, 0.36, c3);
-      float mid_band = smoothstep(0.03, 0.38, c2);
-      float inner_band = smoothstep(0.04, 0.42, c1);
-      float field = clamp(c1 * 0.52 + c2 * 0.32 + c3 * 0.16, 0.0, 1.0);
+      float outer_band = smoothstep(0.02, 0.36, rings.z);
+      float mid_band = smoothstep(0.03, 0.38, rings.y);
+      float inner_band = smoothstep(0.04, 0.42, rings.x);
+      float field = clamp(rings.x * 0.52 + rings.y * 0.32 + rings.z * 0.16, 0.0, 1.0);
 
       vec3 ocean_bg = frame.ocean_bg_color.rgb;
       vec3 outer_col = mix(ocean_bg, vec3(0.46, 0.63, 0.82), 0.38);
@@ -224,13 +261,9 @@ void main() {
     float ocean_weight = smoothstep(0.5, 0.95, aux.r);
     if (ocean_weight > 0.01) {
       float dpr = max(frame.pixel_ratio, 1.0);
-      vec2 px = vec2(1.0) / fb_size;
+      vec3 rings = sample_land_rings(v_uv, vec2(1.0) / fb_size, dpr);
 
-      float c1 = sample_land_ring_avg(v_uv, px, 2.2 * dpr, 0.0);
-      float c2 = sample_land_ring_avg(v_uv, px, 6.0 * dpr, 0.3926990817);
-      float c3 = sample_land_ring_avg(v_uv, px, 12.5 * dpr, 0.1963495408);
-
-      float coast_field = clamp(c1 * 0.52 + c2 * 0.33 + c3 * 0.15, 0.0, 1.0);
+      float coast_field = clamp(rings.x * 0.52 + rings.y * 0.33 + rings.z * 0.15, 0.0, 1.0);
       vec3 shallows = vec3(0.898, 0.851, 0.733);
       vec3 wave_ink = vec3(0.545, 0.455, 0.333);
 

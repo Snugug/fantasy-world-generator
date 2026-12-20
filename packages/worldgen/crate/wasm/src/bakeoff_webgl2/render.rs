@@ -1,200 +1,314 @@
-//! Zero-allocation WebGL2 UBO render pipeline: `FrameBlock` + `TileDrawBlock` UBO pair and
-//! typed 33-pass draw plan executor (terrain, scissored meshes, 2-pass ocean/land symbols, and
-//! full-screen post-process).
+//! Zero-allocation WebGL2 dynamic-UBO-ring render executor:
+//! - Packs all active `(pass, slot)` `TileDrawUniforms` into `UboRing` BEFORE issuing draws
+//! - Skips empty passes (0 matching tile meshes) before touching GL state
+//! - Batches all ocean symbol passes then all land symbol passes (disjoint stencil masks)
+//! - Tracks GL state via `GlStateCache`, uses clean per-attachment `clearBuffer*`, and avoids
+//!   redundant `bindVertexArray(None)` / `bindFramebuffer(None)` calls.
 
-use fmg_worldgen::bakeoff_tiles::SliceLayerId;
-use web_sys::{
-    WebGl2RenderingContext as GL, WebGlBuffer, WebGlTexture, WebGlVertexArrayObject,
-};
+use web_sys::{WebGl2RenderingContext as GL, WebGlTexture, WebGlVertexArrayObject};
 
 use crate::bakeoff_runtime::{
-    build_frame_uniforms, post_process_for_theme, theme_globals, CameraState, FrameUniforms,
-    LayerPassSpec, LruTileCache, PassSource, RenderSlot, ThemeId, TileDrawUniforms,
+    build_frame_uniforms, post_process_for_theme, theme_globals, CameraState, LayerPassSpec,
+    LruTileCache, PassSource, RenderSlot, StencilMode, ThemeId, TileDrawUniforms,
 };
 
-use super::gpu_tile::GpuTile;
-use super::programs::{ProgramId, ProgramSet, FRAME_UBO_BINDING, TILE_UBO_BINDING};
-use super::state::{apply_stencil_spec, stencil_spec_for_mode, symbol_stencil_spec};
+use super::gpu_tile::{GpuTile, MeshSlice};
+use super::programs::{ProgramId, ProgramSet};
+use super::state::{
+    stencil_spec_for_mode, symbol_stencil_spec, GlStateCache, EMPTY_VAO_ID,
+};
 use super::targets::MrtTargets;
+use super::ubo_ring::UboRing;
 
-/// Persistent `FrameBlock` (128 B, binding 0) and `TileDrawBlock` (192 B, binding 1) UBOs.
-pub struct UboPair {
-    frame_ubo: WebGlBuffer,
-    tile_ubo: WebGlBuffer,
+const ZERO_RGBA: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
+
+#[derive(Clone, Copy, Debug)]
+pub struct PlannedPass {
+    pub pass: LayerPassSpec,
+    pub start: usize,
+    pub end: usize,
 }
 
-impl UboPair {
-    pub fn new(gl: &GL) -> Result<Self, String> {
-        let frame_ubo = gl.create_buffer().ok_or("create_buffer (FrameBlock) failed")?;
-        gl.bind_buffer(GL::UNIFORM_BUFFER, Some(&frame_ubo));
-        gl.buffer_data_with_i32(GL::UNIFORM_BUFFER, 128, GL::DYNAMIC_DRAW);
-        gl.bind_buffer_base(GL::UNIFORM_BUFFER, FRAME_UBO_BINDING, Some(&frame_ubo));
-
-        let tile_ubo = gl.create_buffer().ok_or("create_buffer (TileDrawBlock) failed")?;
-        gl.bind_buffer(GL::UNIFORM_BUFFER, Some(&tile_ubo));
-        gl.buffer_data_with_i32(GL::UNIFORM_BUFFER, 192, GL::DYNAMIC_DRAW);
-        gl.bind_buffer_base(GL::UNIFORM_BUFFER, TILE_UBO_BINDING, Some(&tile_ubo));
-        Ok(Self { frame_ubo, tile_ubo })
-    }
-
-    #[inline]
-    pub fn upload_frame(&self, gl: &GL, frame: &FrameUniforms) {
-        gl.bind_buffer(GL::UNIFORM_BUFFER, Some(&self.frame_ubo));
-        gl.buffer_sub_data_with_i32_and_u8_array(GL::UNIFORM_BUFFER, 0, frame.as_bytes());
-    }
-
-    #[inline]
-    pub fn upload_tile(&self, gl: &GL, tile: &TileDrawUniforms) {
-        gl.bind_buffer(GL::UNIFORM_BUFFER, Some(&self.tile_ubo));
-        gl.buffer_sub_data_with_i32_and_u8_array(GL::UNIFORM_BUFFER, 0, tile.as_bytes());
-    }
-
-    pub const fn gpu_bytes() -> u64 {
-        128 + 192
-    }
-
-    pub fn dispose(&self, gl: &GL) {
-        gl.delete_buffer(Some(&self.frame_ubo));
-        gl.delete_buffer(Some(&self.tile_ubo));
-    }
+#[derive(Clone, Copy, Debug)]
+pub struct PlannedDraw {
+    pub slot_idx: usize,
+    pub ubo_offset: i32,
+    pub slice: Option<MeshSlice>,
+    pub scissored: bool,
 }
 
-/// Shared immutable draw context for one frame (zero heap allocations).
+/// Reusable per-frame draw plan scratch avoiding heap allocations during pan/zoom.
+#[derive(Default)]
+pub struct RenderScratch {
+    pub planned_passes: Vec<PlannedPass>,
+    pub planned_draws: Vec<PlannedDraw>,
+}
+
+/// Mutable + immutable draw context for one frame (zero heap allocations).
 pub struct FrameDrawCtx<'a> {
     pub gl: &'a GL,
     pub programs: &'a ProgramSet,
-    pub ubos: &'a UboPair,
+    pub ubo_ring: &'a mut UboRing,
     pub targets: &'a MrtTargets,
     pub empty_vao: &'a WebGlVertexArrayObject,
     pub glyph_atlas: Option<&'a WebGlTexture>,
     pub cache: &'a LruTileCache<GpuTile>,
+    pub scratch: &'a mut RenderScratch,
 }
 
-fn draw_terrain_pass(ctx: &FrameDrawCtx<'_>, pass: &LayerPassSpec, slots: &[RenderSlot]) -> u32 {
-    let mut draws = 0u32;
-    ctx.gl.active_texture(GL::TEXTURE0);
-    ctx.gl.enable(GL::SCISSOR_TEST);
-    ctx.gl.bind_vertex_array(Some(ctx.empty_vao));
-    for slot in slots {
-        let Some(tile) = ctx.cache.peek(slot.data) else { continue };
-        let [sx, sy, sw, sh] = slot.scissor_gl;
-        ctx.gl.scissor(sx, sy, sw, sh);
-        let ubo = TileDrawUniforms::from_pass(slot.matrix_gl, slot.data, pass);
-        ctx.ubos.upload_tile(ctx.gl, &ubo);
-        ctx.gl.bind_texture(GL::TEXTURE_2D, Some(&tile.terrain_tex));
-        ctx.gl.draw_arrays(GL::TRIANGLES, 0, 6);
-        draws += 1;
+/// Returns active passes in optimal state-minimized order: all non-symbol passes in draw-plan
+/// order, followed by all ocean symbol passes, then all land symbol passes.
+pub fn collect_ordered_passes(
+    draw_plan: &[LayerPassSpec],
+    zoom: f64,
+    has_glyph_atlas: bool,
+) -> Vec<LayerPassSpec> {
+    let mut out = Vec::with_capacity(draw_plan.len());
+    for &pass in draw_plan {
+        if pass.symbol_ocean_pass.is_none() && pass.visible_at_zoom(zoom) {
+            out.push(pass);
+        }
     }
-    ctx.gl.bind_vertex_array(None);
-    draws
+    if has_glyph_atlas {
+        for target_ocean in [true, false] {
+            for &pass in draw_plan {
+                if pass.symbol_ocean_pass == Some(target_ocean) && pass.visible_at_zoom(zoom) {
+                    out.push(pass);
+                }
+            }
+        }
+    }
+    out
 }
 
-fn draw_scissored_mesh_pass(
-    ctx: &FrameDrawCtx<'_>,
-    pass: &LayerPassSpec,
-    layer: SliceLayerId,
+fn plan_symbol_pass(
+    pass: LayerPassSpec,
+    layer: fmg_worldgen::bakeoff_tiles::SliceLayerId,
     slots: &[RenderSlot],
-) -> u32 {
-    let mut draws = 0u32;
-    ctx.gl.enable(GL::SCISSOR_TEST);
-    for slot in slots {
-        let Some(mesh) = ctx.cache.peek(slot.data).and_then(|t| t.mesh(layer)) else {
-            continue;
-        };
-        let [sx, sy, sw, sh] = slot.scissor_gl;
-        ctx.gl.scissor(sx, sy, sw, sh);
-        let ubo = TileDrawUniforms::from_pass(slot.matrix_gl, slot.data, pass);
-        ctx.ubos.upload_tile(ctx.gl, &ubo);
-        ctx.gl.bind_vertex_array(Some(&mesh.vao));
-        ctx.gl.draw_elements_with_i32(GL::TRIANGLES, mesh.index_count, GL::UNSIGNED_INT, 0);
-        draws += 1;
+    cache: &LruTileCache<GpuTile>,
+    ubo_ring: &mut UboRing,
+    scratch: &mut RenderScratch,
+) {
+    for want_exact in [true, false] {
+        for (slot_idx, slot) in slots.iter().enumerate() {
+            if slot.is_exact() != want_exact {
+                continue;
+            }
+            let Some(slice) = cache.peek(slot.data).and_then(|t| t.slice(layer)) else {
+                continue;
+            };
+            let ubo = TileDrawUniforms::from_pass(slot.matrix_gl, slot.data, &pass);
+            let ubo_offset = ubo_ring.push_tile(&ubo);
+            scratch.planned_draws.push(PlannedDraw {
+                slot_idx,
+                ubo_offset,
+                slice: Some(slice),
+                scissored: !want_exact,
+            });
+        }
     }
-    ctx.gl.bind_vertex_array(None);
-    draws
 }
 
-fn draw_symbol_pass(
-    ctx: &FrameDrawCtx<'_>,
-    pass: &LayerPassSpec,
-    layer: SliceLayerId,
+fn plan_single_pass(
+    pass: LayerPassSpec,
     slots: &[RenderSlot],
-    is_ocean_pass: bool,
-) -> u32 {
-    let Some(atlas) = ctx.glyph_atlas else { return 0 };
-    apply_stencil_spec(ctx.gl, symbol_stencil_spec(is_ocean_pass));
-    ctx.targets.set_aux_write_enabled(ctx.gl, is_ocean_pass);
-    ctx.gl.active_texture(GL::TEXTURE0);
-    ctx.gl.bind_texture(GL::TEXTURE_2D, Some(atlas));
-
-    let mut draws = 0u32;
-    ctx.gl.disable(GL::SCISSOR_TEST);
-    for slot in slots {
-        if !slot.is_exact() { continue; }
-        let Some(mesh) = ctx.cache.peek(slot.data).and_then(|t| t.mesh(layer)) else { continue };
-        let ubo = TileDrawUniforms::from_pass(slot.matrix_gl, slot.data, pass);
-        ctx.ubos.upload_tile(ctx.gl, &ubo);
-        ctx.gl.bind_vertex_array(Some(&mesh.vao));
-        ctx.gl.draw_elements_with_i32(GL::TRIANGLES, mesh.index_count, GL::UNSIGNED_INT, 0);
-        draws += 1;
+    cache: &LruTileCache<GpuTile>,
+    ubo_ring: &mut UboRing,
+    scratch: &mut RenderScratch,
+) {
+    let start = scratch.planned_draws.len();
+    match (pass.source, pass.symbol_ocean_pass) {
+        (PassSource::Terrain, _) => {
+            for (slot_idx, slot) in slots.iter().enumerate() {
+                if cache.peek(slot.data).is_none() {
+                    continue;
+                }
+                let ubo = TileDrawUniforms::from_pass(slot.matrix_gl, slot.data, &pass);
+                let ubo_offset = ubo_ring.push_tile(&ubo);
+                scratch.planned_draws.push(PlannedDraw {
+                    slot_idx,
+                    ubo_offset,
+                    slice: None,
+                    scissored: true,
+                });
+            }
+        }
+        (PassSource::Mesh(layer), None) => {
+            for (slot_idx, slot) in slots.iter().enumerate() {
+                let Some(slice) = cache.peek(slot.data).and_then(|t| t.slice(layer)) else {
+                    continue;
+                };
+                let ubo = TileDrawUniforms::from_pass(slot.matrix_gl, slot.data, &pass);
+                let ubo_offset = ubo_ring.push_tile(&ubo);
+                scratch.planned_draws.push(PlannedDraw {
+                    slot_idx,
+                    ubo_offset,
+                    slice: Some(slice),
+                    scissored: true,
+                });
+            }
+        }
+        (PassSource::Mesh(layer), Some(_)) => {
+            plan_symbol_pass(pass, layer, slots, cache, ubo_ring, scratch);
+        }
     }
-    ctx.gl.enable(GL::SCISSOR_TEST);
-    for slot in slots {
-        if slot.is_exact() { continue; }
-        let Some(mesh) = ctx.cache.peek(slot.data).and_then(|t| t.mesh(layer)) else { continue };
-        let [sx, sy, sw, sh] = slot.scissor_gl;
-        ctx.gl.scissor(sx, sy, sw, sh);
-        let ubo = TileDrawUniforms::from_pass(slot.matrix_gl, slot.data, pass);
-        ctx.ubos.upload_tile(ctx.gl, &ubo);
-        ctx.gl.bind_vertex_array(Some(&mesh.vao));
-        ctx.gl.draw_elements_with_i32(GL::TRIANGLES, mesh.index_count, GL::UNSIGNED_INT, 0);
-        draws += 1;
+    let end = scratch.planned_draws.len();
+    if end > start {
+        scratch.planned_passes.push(PlannedPass { pass, start, end });
     }
-    ctx.gl.bind_vertex_array(None);
-    ctx.targets.set_aux_write_enabled(ctx.gl, true);
-    draws
 }
 
-fn begin_scene_pass(ctx: &FrameDrawCtx<'_>, theme: ThemeId, fb_w: i32, fb_h: i32) {
-    let gl = ctx.gl;
-    ctx.targets.bind_scene_fbo(gl);
+fn prepare_frame_draws(
+    ctx: &mut FrameDrawCtx<'_>,
+    draw_plan: &[LayerPassSpec],
+    slots: &[RenderSlot],
+    zoom: f64,
+) {
+    ctx.ubo_ring.begin_frame();
+    ctx.scratch.planned_passes.clear();
+    ctx.scratch.planned_draws.clear();
+    if slots.is_empty() {
+        return;
+    }
+    for &pass in draw_plan {
+        if pass.symbol_ocean_pass.is_none() && pass.visible_at_zoom(zoom) {
+            plan_single_pass(pass, slots, ctx.cache, ctx.ubo_ring, ctx.scratch);
+        }
+    }
+    if ctx.glyph_atlas.is_some() {
+        for target_ocean in [true, false] {
+            for &pass in draw_plan {
+                if pass.symbol_ocean_pass == Some(target_ocean) && pass.visible_at_zoom(zoom) {
+                    plan_single_pass(pass, slots, ctx.cache, ctx.ubo_ring, ctx.scratch);
+                }
+            }
+        }
+    }
+}
+
+fn begin_scene_pass(
+    gl: &GL,
+    targets: &MrtTargets,
+    theme: ThemeId,
+    fb_w: i32,
+    fb_h: i32,
+    state: &mut GlStateCache,
+) {
+    targets.bind_scene_fbo(gl);
     gl.viewport(0, 0, fb_w, fb_h);
-    gl.disable(GL::SCISSOR_TEST);
-    gl.disable(GL::DEPTH_TEST);
+    state.set_scissor_enabled(gl, false);
     let bg = theme_globals(theme).background_color;
     gl.stencil_mask(0xff);
-    gl.clear_stencil(0);
-    gl.clear_color(bg[0], bg[1], bg[2], bg[3]);
-    gl.clear(GL::COLOR_BUFFER_BIT | GL::STENCIL_BUFFER_BIT);
-    gl.clear_bufferfv_with_f32_array(GL::COLOR, 1, &[0.0, 0.0, 0.0, 0.0]);
+    gl.clear_bufferfv_with_f32_array(GL::COLOR, 0, &bg);
+    gl.clear_bufferfv_with_f32_array(GL::COLOR, 1, &ZERO_RGBA);
+    gl.clear_bufferiv_with_i32_array(GL::STENCIL, 0, &[0]);
     gl.enable(GL::BLEND);
-    gl.blend_func_separate(GL::SRC_ALPHA, GL::ONE_MINUS_SRC_ALPHA, GL::ONE, GL::ONE_MINUS_SRC_ALPHA);
 }
 
-fn draw_post_process(ctx: &FrameDrawCtx<'_>, theme: ThemeId, fb_w: i32, fb_h: i32) -> u32 {
+fn setup_pass_state(
+    ctx: &FrameDrawCtx<'_>,
+    pass: &LayerPassSpec,
+    state: &mut GlStateCache,
+    symbol_atlas_bound: &mut bool,
+) -> bool {
     let gl = ctx.gl;
-    gl.disable(GL::SCISSOR_TEST);
-    gl.disable(GL::STENCIL_TEST);
+    let prog_id = ProgramId::from_shader_family(pass.shader);
+    if !state.use_program(gl, ctx.programs, prog_id) {
+        return false;
+    }
+    match pass.symbol_ocean_pass {
+        Some(is_ocean) => {
+            state.set_stencil(gl, symbol_stencil_spec(is_ocean));
+            state.set_aux_write_enabled(gl, ctx.targets, is_ocean);
+            if !*symbol_atlas_bound {
+                gl.active_texture(GL::TEXTURE0);
+                gl.bind_texture(GL::TEXTURE_2D, ctx.glyph_atlas);
+                *symbol_atlas_bound = true;
+            }
+        }
+        None => {
+            state.set_stencil(gl, stencil_spec_for_mode(pass.stencil));
+            state.set_aux_write_enabled(gl, ctx.targets, true);
+            if matches!(pass.source, PassSource::Terrain) {
+                gl.active_texture(GL::TEXTURE0);
+                state.bind_vao(gl, EMPTY_VAO_ID, ctx.empty_vao);
+                *symbol_atlas_bound = false;
+            }
+        }
+    }
+    true
+}
+
+fn execute_planned_pass(
+    ctx: &FrameDrawCtx<'_>,
+    planned: &PlannedPass,
+    slots: &[RenderSlot],
+    state: &mut GlStateCache,
+    symbol_atlas_bound: &mut bool,
+) -> u32 {
+    if !setup_pass_state(ctx, &planned.pass, state, symbol_atlas_bound) {
+        return 0;
+    }
+    let gl = ctx.gl;
+    let mut draws = 0u32;
+    for draw in &ctx.scratch.planned_draws[planned.start..planned.end] {
+        let slot = &slots[draw.slot_idx];
+        let Some(tile) = ctx.cache.peek(slot.data) else { continue };
+        if draw.scissored {
+            state.set_scissor_rect(gl, slot.scissor_gl);
+        } else {
+            state.set_scissor_enabled(gl, false);
+        }
+        ctx.ubo_ring.bind_tile_range(gl, draw.ubo_offset);
+        if let Some(slice) = draw.slice {
+            let Some((vao_id, vao)) = tile.vao_for(slice.is_wide) else { continue };
+            state.bind_vao(gl, vao_id, vao);
+            gl.draw_elements_with_i32(
+                GL::TRIANGLES,
+                slice.index_count,
+                GL::UNSIGNED_INT,
+                slice.index_offset_bytes,
+            );
+        } else {
+            gl.bind_texture(GL::TEXTURE_2D, Some(&tile.terrain_tex));
+            gl.draw_arrays(GL::TRIANGLES, 0, 6);
+        }
+        draws += 1;
+    }
+    draws
+}
+
+fn draw_post_process(
+    ctx: &FrameDrawCtx<'_>,
+    theme: ThemeId,
+    fb_w: i32,
+    fb_h: i32,
+    state: &mut GlStateCache,
+) -> u32 {
+    let gl = ctx.gl;
+    state.set_scissor_enabled(gl, false);
+    state.set_stencil(gl, stencil_spec_for_mode(StencilMode::None));
     ctx.targets.resolve_msaa(gl);
 
     gl.bind_framebuffer(GL::FRAMEBUFFER, None);
     gl.viewport(0, 0, fb_w, fb_h);
     gl.disable(GL::BLEND);
     let post_id = ProgramId::from_post_process(post_process_for_theme(theme));
-    let Some(prog) = ctx.programs.get(post_id) else { return 0 };
-    gl.use_program(Some(prog));
+    if !state.use_program(gl, ctx.programs, post_id) {
+        return 0;
+    }
     gl.active_texture(GL::TEXTURE0);
     gl.bind_texture(GL::TEXTURE_2D, ctx.targets.color_tex());
     gl.active_texture(GL::TEXTURE1);
     gl.bind_texture(GL::TEXTURE_2D, ctx.targets.aux_tex());
-    gl.bind_vertex_array(Some(ctx.empty_vao));
+    state.bind_vao(gl, EMPTY_VAO_ID, ctx.empty_vao);
     gl.draw_arrays(GL::TRIANGLES, 0, 3);
-    gl.bind_vertex_array(None);
     1
 }
 
 /// Executes the full scene + post-process frame and returns total WebGL2 draw calls issued.
 pub fn render_frame_passes(
-    ctx: &FrameDrawCtx<'_>,
+    ctx: &mut FrameDrawCtx<'_>,
     theme: ThemeId,
     cam: &CameraState,
     draw_plan: &[LayerPassSpec],
@@ -202,33 +316,21 @@ pub fn render_frame_passes(
     now_ms: f64,
 ) -> u32 {
     let (fb_w, fb_h) = (cam.fb_width() as i32, cam.fb_height() as i32);
+    prepare_frame_draws(ctx, draw_plan, slots, cam.zoom);
+
     let frame_ubo = build_frame_uniforms(theme, cam, (now_ms * 0.001) as f32);
-    ctx.ubos.upload_frame(ctx.gl, &frame_ubo);
-    begin_scene_pass(ctx, theme, fb_w, fb_h);
+    ctx.ubo_ring.upload_frame(ctx.gl, &frame_ubo);
+    ctx.ubo_ring.upload_tiles(ctx.gl);
+
+    let mut state = GlStateCache::default();
+    begin_scene_pass(ctx.gl, ctx.targets, theme, fb_w, fb_h, &mut state);
 
     let mut draws = 0u32;
-    let mut active_prog: Option<ProgramId> = None;
-    for pass in draw_plan {
-        if !pass.visible_at_zoom(cam.zoom) { continue; }
-        let prog_id = ProgramId::from_shader_family(pass.shader);
-        if active_prog != Some(prog_id) {
-            let Some(prog) = ctx.programs.get(prog_id) else { continue };
-            ctx.gl.use_program(Some(prog));
-            active_prog = Some(prog_id);
-        }
-        draws += match (pass.source, pass.symbol_ocean_pass) {
-            (PassSource::Terrain, _) => {
-                apply_stencil_spec(ctx.gl, stencil_spec_for_mode(pass.stencil));
-                draw_terrain_pass(ctx, pass, slots)
-            }
-            (PassSource::Mesh(layer), Some(is_ocean)) => {
-                draw_symbol_pass(ctx, pass, layer, slots, is_ocean)
-            }
-            (PassSource::Mesh(layer), None) => {
-                apply_stencil_spec(ctx.gl, stencil_spec_for_mode(pass.stencil));
-                draw_scissored_mesh_pass(ctx, pass, layer, slots)
-            }
-        };
+    let mut symbol_atlas_bound = false;
+    let pass_count = ctx.scratch.planned_passes.len();
+    for i in 0..pass_count {
+        let planned = ctx.scratch.planned_passes[i];
+        draws += execute_planned_pass(ctx, &planned, slots, &mut state, &mut symbol_atlas_bound);
     }
-    draws + draw_post_process(ctx, theme, fb_w, fb_h)
+    draws + draw_post_process(ctx, theme, fb_w, fb_h, &mut state)
 }

@@ -9,7 +9,7 @@ layout(location = 3) in vec4 a_meta;
 
 out vec2 v_uv;
 out vec2 v_lineMetrics;
-out vec4 v_fmeta;
+flat out vec4 v_fmeta;
 
 void main() {
   float px_per_tile_unit = (512.0 * exp2(frame.zoom - tile.tile_coord.z)) / 4096.0;
@@ -73,7 +73,7 @@ void main() {
 pub const CITY_LINE_FS: &str = r#"
 in vec2 v_uv;
 in vec2 v_lineMetrics;
-in vec4 v_fmeta;
+flat in vec4 v_fmeta;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
 

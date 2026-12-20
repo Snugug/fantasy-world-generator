@@ -1,28 +1,12 @@
-import type { SdfGlyphAtlas } from '@fantasy-maps/tiles';
 import type {
   BakeoffCamera,
   BakeoffEngine,
   BakeoffFrameStats,
   BakeoffInitResult,
+  BakeoffStepResult,
   BakeoffStyleId,
   BakeoffWorldConfig,
 } from '../types.js';
-
-/** Packs `SdfGlyphAtlas` into the flat `Float32Array` expected by `GlyphMetricsTable::from_packed_f32`. */
-export function packGlyphMetrics(atlas: SdfGlyphAtlas): Float32Array {
-  const entries = Object.entries(atlas.glyphs);
-  const out = new Float32Array(2 + entries.length * 10);
-  out[0] = atlas.baseFontSize;
-  out[1] = atlas.buffer ?? (atlas.baseFontSize >= 48 ? 12 : atlas.baseFontSize >= 36 ? 4 : 3);
-  for (let i = 0; i < entries.length; i++) {
-    const [ch, g] = entries[i]!;
-    out.set(
-      [ch.codePointAt(0) ?? 0, g.u0, g.v0, g.u1, g.v1, g.width, g.height, g.glyphLeft, g.glyphTop, g.glyphAdvance],
-      2 + i * 10,
-    );
-  }
-  return out;
-}
 
 export type CandidateCPayload =
   | {
@@ -134,11 +118,8 @@ class CandidateCEngine implements BakeoffEngine {
     return this.call<{ settleMs: number; frameCount: number }>({ type: 'waitForSettled' });
   }
 
-  stepFrame(
-    cam: BakeoffCamera,
-    waitGpuDone = false,
-  ): Promise<{ cpuMs: number; gpuDoneMs: number }> {
-    return this.call<{ cpuMs: number; gpuDoneMs: number }>({
+  stepFrame(cam: BakeoffCamera, waitGpuDone = false): Promise<BakeoffStepResult> {
+    return this.call<BakeoffStepResult>({
       type: 'stepFrame',
       cam,
       waitGpuDone,

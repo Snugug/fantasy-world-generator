@@ -1,160 +1,46 @@
-//! Strongly-typed WebGL2 shader program registry (`ProgramId`, `ProgramSet`) binding
-//! `FrameBlock` -> binding 0, `TileDrawBlock` -> binding 1, and static texture sampler units once
-//! at startup (zero string lookups or per-frame uniform location queries).
+//! Two-phase parallel WebGL2 program compilation (`ProgramSet::begin_compile_all` + `finalize`)
+//! overlapping ANGLE shader compilation with world generation via `KHR_parallel_shader_compile`,
+//! sharing identical vertex shaders across terrain, river, and post-process programs.
 
 use web_sys::{WebGl2RenderingContext as GL, WebGlProgram, WebGlShader};
 
-use crate::bakeoff_runtime::{PostProcessKind, ShaderFamily};
-
-use super::glsl_city_line::{CITY_LINE_FS, CITY_LINE_VS};
-use super::glsl_city_poly::{CITY_POLY_FS, CITY_POLY_VS};
-use super::glsl_common::{GLSL_CITY_PALETTE, GLSL_HEADER, GLSL_LINE_HELPERS, GLSL_UBO_BLOCKS};
-use super::glsl_line::{LINE_FS, LINE_VS};
-use super::glsl_post::{
-    post_coastal_shelf_fs, post_parchment_grain_fs, POST_VS, SYMBOL_FS, SYMBOL_VS,
+pub use super::program_sources::{
+    fragment_shader_source_for, shader_sources_for, vertex_shader_source_for, ProgramId,
+    VertexShaderId, FRAME_UBO_BINDING, PROGRAM_COUNT, TILE_UBO_BINDING, VERTEX_SHADER_COUNT,
 };
-use super::glsl_terrain::{terrain_hillshade_fs, terrain_parchment_fs, TERRAIN_VS};
-use super::glsl_vector::{POLYGON_FS, POLYGON_VS, RIVER_BAR_FS, RIVER_VS, RIVER_WATER_FS};
 
-pub const FRAME_UBO_BINDING: u32 = 0;
-pub const TILE_UBO_BINDING: u32 = 1;
-pub const PROGRAM_COUNT: usize = 11;
-
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ProgramId {
-    TerrainHillshade = 0,
-    TerrainParchment = 1,
-    Polygon = 2,
-    RiverWater = 3,
-    RiverBar = 4,
-    Line = 5,
-    CityPolygon = 6,
-    CityLine = 7,
-    Symbol = 8,
-    CoastalShelf = 9,
-    ParchmentGrain = 10,
-}
-
-impl ProgramId {
-    pub const ALL: [ProgramId; PROGRAM_COUNT] = [
-        Self::TerrainHillshade,
-        Self::TerrainParchment,
-        Self::Polygon,
-        Self::RiverWater,
-        Self::RiverBar,
-        Self::Line,
-        Self::CityPolygon,
-        Self::CityLine,
-        Self::Symbol,
-        Self::CoastalShelf,
-        Self::ParchmentGrain,
-    ];
-
-    #[inline]
-    pub const fn index(self) -> usize {
-        self as usize
-    }
-
-    #[inline]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::TerrainHillshade => "terrain-hillshade",
-            Self::TerrainParchment => "terrain-parchment",
-            Self::Polygon => "polygon",
-            Self::RiverWater => "river-water",
-            Self::RiverBar => "river-bar",
-            Self::Line => "line",
-            Self::CityPolygon => "city-polygon",
-            Self::CityLine => "city-line",
-            Self::Symbol => "symbol",
-            Self::CoastalShelf => "coastal-shelf",
-            Self::ParchmentGrain => "parchment-grain",
-        }
-    }
-
-    #[inline]
-    pub const fn from_shader_family(family: ShaderFamily) -> Self {
-        match family {
-            ShaderFamily::TerrainHillshade => Self::TerrainHillshade,
-            ShaderFamily::TerrainParchment => Self::TerrainParchment,
-            ShaderFamily::Polygon => Self::Polygon,
-            ShaderFamily::RiverWater => Self::RiverWater,
-            ShaderFamily::RiverBar => Self::RiverBar,
-            ShaderFamily::Line => Self::Line,
-            ShaderFamily::CityPolygon => Self::CityPolygon,
-            ShaderFamily::CityLine => Self::CityLine,
-            ShaderFamily::Symbol => Self::Symbol,
-        }
-    }
-
-    #[inline]
-    pub const fn from_post_process(kind: PostProcessKind) -> Self {
-        match kind {
-            PostProcessKind::CoastalShelf => Self::CoastalShelf,
-            PostProcessKind::ParchmentGrain => Self::ParchmentGrain,
-        }
-    }
-}
-
-/// Composes `(vertex_glsl, fragment_glsl)` for `id` with shared `std140` UBO blocks and helpers.
-pub fn shader_sources_for(id: ProgramId, manual_bilinear: bool) -> (String, String) {
-    let base = format!("{GLSL_HEADER}{GLSL_UBO_BLOCKS}");
-    match id {
-        ProgramId::TerrainHillshade => (
-            format!("{base}{TERRAIN_VS}"),
-            format!("{base}{}", terrain_hillshade_fs(manual_bilinear)),
-        ),
-        ProgramId::TerrainParchment => (
-            format!("{base}{TERRAIN_VS}"),
-            format!("{base}{}", terrain_parchment_fs(manual_bilinear)),
-        ),
-        ProgramId::Polygon => (format!("{base}{POLYGON_VS}"), format!("{base}{POLYGON_FS}")),
-        ProgramId::RiverWater => (
-            format!("{base}{RIVER_VS}"),
-            format!("{base}{GLSL_LINE_HELPERS}{RIVER_WATER_FS}"),
-        ),
-        ProgramId::RiverBar => (
-            format!("{base}{RIVER_VS}"),
-            format!("{base}{GLSL_LINE_HELPERS}{RIVER_BAR_FS}"),
-        ),
-        ProgramId::Line => (
-            format!("{base}{GLSL_LINE_HELPERS}{LINE_VS}"),
-            format!("{base}{GLSL_LINE_HELPERS}{LINE_FS}"),
-        ),
-        ProgramId::CityPolygon => (
-            format!("{base}{CITY_POLY_VS}"),
-            format!("{base}{GLSL_LINE_HELPERS}{GLSL_CITY_PALETTE}{CITY_POLY_FS}"),
-        ),
-        ProgramId::CityLine => (
-            format!("{base}{CITY_LINE_VS}"),
-            format!("{base}{GLSL_LINE_HELPERS}{GLSL_CITY_PALETTE}{CITY_LINE_FS}"),
-        ),
-        ProgramId::Symbol => (format!("{base}{SYMBOL_VS}"), format!("{base}{SYMBOL_FS}")),
-        ProgramId::CoastalShelf => (
-            format!("{base}{POST_VS}"),
-            format!("{base}{}", post_coastal_shelf_fs()),
-        ),
-        ProgramId::ParchmentGrain => (
-            format!("{base}{POST_VS}"),
-            format!("{base}{}", post_parchment_grain_fs()),
-        ),
-    }
-}
-
-fn compile_shader(gl: &GL, kind: u32, src: &str, label: &str) -> Result<WebGlShader, String> {
+fn start_shader(gl: &GL, kind: u32, src: &str, label: &str) -> Result<WebGlShader, String> {
     let shader = gl
         .create_shader(kind)
         .ok_or_else(|| format!("create_shader failed for {label}"))?;
     gl.shader_source(&shader, src);
     gl.compile_shader(&shader);
-    let ok = gl.get_shader_parameter(&shader, GL::COMPILE_STATUS).as_bool().unwrap_or(false);
-    if !ok {
-        let log = gl.get_shader_info_log(&shader).unwrap_or_default();
-        gl.delete_shader(Some(&shader));
-        return Err(format!("GLSL compile failed ({label}): {log}"));
-    }
     Ok(shader)
+}
+
+fn format_link_failure(
+    gl: &GL,
+    prog: &WebGlProgram,
+    vs: &WebGlShader,
+    fs: &WebGlShader,
+    id: ProgramId,
+) -> String {
+    let vs_ok = gl.get_shader_parameter(vs, GL::COMPILE_STATUS).as_bool().unwrap_or(false);
+    let fs_ok = gl.get_shader_parameter(fs, GL::COMPILE_STATUS).as_bool().unwrap_or(false);
+    let mut msg = format!("GLSL link failed ({}):", id.name());
+    if !vs_ok {
+        let log = gl.get_shader_info_log(vs).unwrap_or_default();
+        msg.push_str(&format!(" VS compile error: {log}"));
+    }
+    if !fs_ok {
+        let log = gl.get_shader_info_log(fs).unwrap_or_default();
+        msg.push_str(&format!(" FS compile error: {log}"));
+    }
+    let plog = gl.get_program_info_log(prog).unwrap_or_default();
+    if !plog.is_empty() {
+        msg.push_str(&format!(" Program log: {plog}"));
+    }
+    msg
 }
 
 fn bind_static_program_state(gl: &GL, prog: &WebGlProgram, id: ProgramId) {
@@ -190,65 +76,129 @@ fn bind_static_program_state(gl: &GL, prog: &WebGlProgram, id: ProgramId) {
     }
 }
 
-fn compile_program(gl: &GL, id: ProgramId, manual_bilinear: bool) -> Result<WebGlProgram, String> {
-    let (vs_src, fs_src) = shader_sources_for(id, manual_bilinear);
-    let vs = compile_shader(gl, GL::VERTEX_SHADER, &vs_src, id.name())?;
-    let fs = match compile_shader(gl, GL::FRAGMENT_SHADER, &fs_src, id.name()) {
-        Ok(s) => s,
-        Err(e) => {
-            gl.delete_shader(Some(&vs));
-            return Err(e);
-        }
-    };
-    let prog = gl
-        .create_program()
-        .ok_or_else(|| format!("create_program failed for {}", id.name()))?;
-    gl.attach_shader(&prog, &vs);
-    gl.attach_shader(&prog, &fs);
-    gl.link_program(&prog);
-    gl.delete_shader(Some(&vs));
-    gl.delete_shader(Some(&fs));
-    let ok = gl.get_program_parameter(&prog, GL::LINK_STATUS).as_bool().unwrap_or(false);
-    if !ok {
-        let log = gl.get_program_info_log(&prog).unwrap_or_default();
-        gl.delete_program(Some(&prog));
-        return Err(format!("GLSL link failed ({}): {log}", id.name()));
-    }
-    bind_static_program_state(gl, &prog, id);
-    Ok(prog)
+struct PendingShaders {
+    vs: [Option<WebGlShader>; VERTEX_SHADER_COUNT],
+    fs: [Option<WebGlShader>; PROGRAM_COUNT],
 }
 
-/// Fixed-size array of all compiled WebGL2 programs indexed directly by `ProgramId`.
+impl PendingShaders {
+    fn empty() -> Self {
+        Self {
+            vs: std::array::from_fn(|_| None),
+            fs: std::array::from_fn(|_| None),
+        }
+    }
+
+    fn delete_all(&mut self, gl: &GL) {
+        for slot in &mut self.vs {
+            if let Some(sh) = slot.take() {
+                gl.delete_shader(Some(&sh));
+            }
+        }
+        for slot in &mut self.fs {
+            if let Some(sh) = slot.take() {
+                gl.delete_shader(Some(&sh));
+            }
+        }
+    }
+}
+
+/// Fixed-size registry of all 11 WebGL2 programs with non-blocking parallel compilation.
 pub struct ProgramSet {
     programs: [Option<WebGlProgram>; PROGRAM_COUNT],
+    pending: Option<PendingShaders>,
+    finalized: bool,
 }
 
 impl ProgramSet {
-    pub fn compile_all(gl: &GL, manual_bilinear: bool) -> Result<Self, String> {
-        let mut set = Self { programs: std::array::from_fn(|_| None) };
-        for id in ProgramId::ALL {
-            match compile_program(gl, id, manual_bilinear) {
-                Ok(prog) => set.programs[id.index()] = Some(prog),
-                Err(e) => {
-                    set.dispose(gl);
-                    return Err(e);
-                }
-            }
+    /// Kicks off compilation of 8 shared vertex shaders + 11 fragment shaders and links all 11
+    /// programs WITHOUT blocking on `COMPILE_STATUS`/`LINK_STATUS`.
+    pub fn begin_compile_all(gl: &GL, manual_bilinear: bool) -> Result<Self, String> {
+        let mut set = Self {
+            programs: std::array::from_fn(|_| None),
+            pending: Some(PendingShaders::empty()),
+            finalized: false,
+        };
+        if let Err(e) = set.kick_off_all(gl, manual_bilinear) {
+            set.dispose(gl);
+            return Err(e);
         }
-        gl.use_program(None);
+        gl.flush();
         Ok(set)
+    }
+
+    fn kick_off_all(&mut self, gl: &GL, manual_bilinear: bool) -> Result<(), String> {
+        let pending = self.pending.as_mut().expect("pending shaders present");
+        for vid in VertexShaderId::ALL {
+            let src = vertex_shader_source_for(vid);
+            pending.vs[vid.index()] = Some(start_shader(gl, GL::VERTEX_SHADER, &src, vid.name())?);
+        }
+        for id in ProgramId::ALL {
+            let fs_src = fragment_shader_source_for(id, manual_bilinear);
+            let fs = start_shader(gl, GL::FRAGMENT_SHADER, &fs_src, id.name())?;
+            let vs = pending.vs[id.vertex_shader_id().index()].as_ref().expect("vs created");
+            let prog = gl
+                .create_program()
+                .ok_or_else(|| format!("create_program failed for {}", id.name()))?;
+            gl.attach_shader(&prog, vs);
+            gl.attach_shader(&prog, &fs);
+            gl.link_program(&prog);
+            pending.fs[id.index()] = Some(fs);
+            self.programs[id.index()] = Some(prog);
+        }
+        Ok(())
+    }
+
+    /// Verifies `LINK_STATUS` (inspecting `COMPILE_STATUS` only on failure), binds static UBO
+    /// blocks & sampler units, and detaches/deletes intermediate shader objects.
+    pub fn finalize(&mut self, gl: &GL) -> Result<(), String> {
+        if self.finalized {
+            return Ok(());
+        }
+        let mut pending = self
+            .pending
+            .take()
+            .ok_or_else(|| "ProgramSet already disposed".to_string())?;
+        for id in ProgramId::ALL {
+            let prog = self.programs[id.index()]
+                .as_ref()
+                .ok_or_else(|| format!("missing program {}", id.name()))?;
+            let vs = pending.vs[id.vertex_shader_id().index()].as_ref().expect("vs");
+            let fs = pending.fs[id.index()].as_ref().expect("fs");
+            let ok = gl.get_program_parameter(prog, GL::LINK_STATUS).as_bool().unwrap_or(false);
+            if !ok {
+                let err = format_link_failure(gl, prog, vs, fs, id);
+                pending.delete_all(gl);
+                self.dispose(gl);
+                return Err(err);
+            }
+            bind_static_program_state(gl, prog, id);
+            gl.detach_shader(prog, vs);
+            gl.detach_shader(prog, fs);
+        }
+        pending.delete_all(gl);
+        gl.use_program(None);
+        self.finalized = true;
+        Ok(())
     }
 
     #[inline]
     pub fn get(&self, id: ProgramId) -> Option<&WebGlProgram> {
+        if !self.finalized {
+            return None;
+        }
         self.programs[id.index()].as_ref()
     }
 
     pub fn dispose(&mut self, gl: &GL) {
+        if let Some(mut pending) = self.pending.take() {
+            pending.delete_all(gl);
+        }
         for slot in &mut self.programs {
             if let Some(prog) = slot.take() {
                 gl.delete_program(Some(&prog));
             }
         }
+        self.finalized = false;
     }
 }
