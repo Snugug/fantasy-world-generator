@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 fmg-worldgen = { path = "../worldgen" }
 rayon.workspace = true
+rustc-hash.workspace = true
 wasm-bindgen = "=0.2.130"
 js-sys = "0.3"
 wasm-bindgen-rayon = "1.3"
@@ -24,6 +25,7 @@ web-sys = { version = "0.3", features = [
   "WebGlBuffer",
   "WebGlFramebuffer",
   "WebGlProgram",
+  "WebGlQuery",
   "WebGlRenderbuffer",
   "WebGlShader",
   "WebGlTexture",
@@ -54,6 +56,11 @@ web-sys = { version = "0.3", features = [
   "GpuCommandBuffer",
   "GpuCommandEncoder",
   "GpuCompareFunction",
+  "GpuComputePassDescriptor",
+  "GpuComputePassEncoder",
+  "GpuComputePassTimestampWrites",
+  "GpuComputePipeline",
+  "GpuComputePipelineDescriptor",
   "GpuDepthStencilState",
   "GpuDevice",
   "GpuDeviceDescriptor",
@@ -71,6 +78,10 @@ web-sys = { version = "0.3", features = [
   "GpuPipelineLayoutDescriptor",
   "GpuPrimitiveState",
   "GpuPrimitiveTopology",
+  "GpuProgrammableStage",
+  "GpuQuerySet",
+  "GpuQuerySetDescriptor",
+  "GpuQueryType",
   "GpuQueue",
   "GpuRenderBundle",
   "GpuRenderBundleDescriptor",
@@ -80,6 +91,7 @@ web-sys = { version = "0.3", features = [
   "GpuRenderPassDepthStencilAttachment",
   "GpuRenderPassDescriptor",
   "GpuRenderPassEncoder",
+  "GpuRenderPassTimestampWrites",
   "GpuRenderPipeline",
   "GpuRenderPipelineDescriptor",
   "GpuSampler",
@@ -90,6 +102,8 @@ web-sys = { version = "0.3", features = [
   "GpuShaderModuleDescriptor",
   "GpuStencilFaceState",
   "GpuStencilOperation",
+  "GpuStorageTextureAccess",
+  "GpuStorageTextureBindingLayout",
   "GpuStoreOp",
   "GpuSupportedFeatures",
   "GpuSupportedLimits",
@@ -106,6 +120,7 @@ web-sys = { version = "0.3", features = [
   "GpuTextureView",
   "GpuTextureViewDescriptor",
   "GpuTextureViewDimension",
+  "GpuUncapturedErrorEvent",
   "GpuVertexAttribute",
   "GpuVertexBufferLayout",
   "GpuVertexFormat",
