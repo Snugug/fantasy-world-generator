@@ -235,15 +235,9 @@ pub(super) fn populate_base_polygons(
         .static_vector_tile_cache()
         .expect("SliceTileCache::build must be called before compiling tiles");
     let pre_tri_rivers = world.pre_tri_rivers().expect("pre_tri_rivers initialized");
-    let ((static_polys, river_polys), active_cities) = rayon::join(
-        || {
-            rayon::join(
-                || extract_static_polygons(static_cache, z, x, y),
-                || extract_river_polygons_indexed(pre_tri_rivers, &cache.grids.pre_tri_rivers, z, x, y),
-            )
-        },
-        || resolve_active_cities(world, cache, z, x, y),
-    );
+    let static_polys = extract_static_polygons(static_cache, z, x, y);
+    let river_polys = extract_river_polygons_indexed(pre_tri_rivers, &cache.grids.pre_tri_rivers, z, x, y);
+    let active_cities = resolve_active_cities(world, cache, z, x, y);
     let (map_ocean, landmass, lakes, polities) = static_polys;
     let (river_water, river_bars) = river_polys;
     meshes[SliceLayerId::MapOcean.index()] = map_ocean;

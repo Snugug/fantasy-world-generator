@@ -30,8 +30,8 @@ use super::world_pack::{
 
 /// Max indirect label draws executed per pass (screen holds <= ~200 non-overlapping labels).
 pub const MAX_WORLD_LABEL_INDIRECT_SLOTS: u32 = 384;
-/// Maximum occupancy grid words (supports up to 4096×4096 px @ 8×8 px cells = 8192 words = 32 KB).
-pub const OCC_GRID_WORDS: u32 = 8192;
+/// Maximum occupancy grid words (supports up to 2560×2048 px @ 4×4 px cells = 16384 words = 64 KB).
+pub const OCC_GRID_WORDS: u32 = 16384;
 
 /// Complete upload-once world GPU buffers + compute culling/label buffers + static layer bundles.
 pub struct WorldGpuResources {

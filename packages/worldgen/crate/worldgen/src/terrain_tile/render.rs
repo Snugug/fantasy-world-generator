@@ -181,9 +181,46 @@ pub fn build_terrain_field_tile_cancellable(
     if is_cancelled(cancel) { None } else { Some(out) }
 }
 
-/// Builds ground candidates for real cells in and around the tile using `CellSpatialGrid`
-/// (avoiding an O(N) scan over all 32,000 world cells per tile).
-fn prebuild_ground_candidates(f: &TileFrame<'_>) {
+/// Flat single-thread-per-tile cancellable terrain builder (zero nested Rayon work-stealing).
+/// Ideal when `TileScheduler` already runs up to N tiles concurrently across the Rayon pool.
+pub fn build_terrain_field_tile_flat_cancellable(
+    state: &WorldState,
+    cache: &TerrainTileCache,
+    z: u32,
+    x: u32,
+    y: u32,
+    cancel: Option<&AtomicBool>,
+) -> Option<Vec<f32>> {
+    if is_cancelled(cancel) {
+        return None;
+    }
+    let mut out = vec![0.0_f32; TERRAIN_TILE_SIZE * TERRAIN_TILE_SIZE * 4];
+    let (lon_of_col, lat_of_row) = tile_axes(z, x, y);
+    let Some(frame) = TileFrame::new(state, cache, z, lon_of_col, lat_of_row) else {
+        for px in out.chunks_exact_mut(4) {
+            px.copy_from_slice(&ABYSS);
+        }
+        return Some(out);
+    };
+    if is_cancelled(cancel) {
+        return None;
+    }
+    prebuild_ground_candidates_serial(&frame);
+    if is_cancelled(cancel) {
+        return None;
+    }
+    for (band_idx, band_out) in out.chunks_mut(TERRAIN_TILE_SIZE * 4 * BAND_ROWS).enumerate() {
+        if is_cancelled(cancel) {
+            return None;
+        }
+        let rows = band_idx * BAND_ROWS..(band_idx * BAND_ROWS + band_out.len() / (TERRAIN_TILE_SIZE * 4));
+        let walk = BandWalk::new(&frame, 0, 0, rows.map(|row| frame.q_lat_of(row)));
+        render_band(&frame, walk, band_idx, band_out, cancel);
+    }
+    if is_cancelled(cancel) { None } else { Some(out) }
+}
+
+fn collect_tile_ground_cells(f: &TileFrame<'_>) -> Vec<usize> {
     let (c, mesh) = (f.cache, &f.state.mesh);
     let margin = c.avg_spacing * 3.0;
     let [min_lon, max_lon, min_lat, max_lat] = f.query;
@@ -202,18 +239,37 @@ fn prebuild_ground_candidates(f: &TileFrame<'_>) {
             }
         }
     });
+    cells.sort_unstable();
+    cells.dedup_by_key(|c| *c >> 4);
+    cells
+}
+
+/// Builds ground candidates for real cells in and around the tile using `CellSpatialGrid`
+/// (avoiding an O(N) scan over all 32,000 world cells per tile).
+fn prebuild_ground_candidates(f: &TileFrame<'_>) {
+    let cells = collect_tile_ground_cells(f);
     if cells.is_empty() {
         return;
     }
-    cells.sort_unstable();
-    cells.dedup_by_key(|c| *c >> 4);
     let inputs = ground_inputs(f);
     cells.par_chunks(64).for_each(|run| {
         let mut scratch = IdBuildScratch::default();
         for &cell in run {
-            let _ = c.cand_ids.of(inputs, cell, &mut scratch);
+            let _ = f.cache.cand_ids.of(inputs, cell, &mut scratch);
         }
     });
+}
+
+fn prebuild_ground_candidates_serial(f: &TileFrame<'_>) {
+    let cells = collect_tile_ground_cells(f);
+    if cells.is_empty() {
+        return;
+    }
+    let inputs = ground_inputs(f);
+    let mut scratch = IdBuildScratch::default();
+    for &cell in &cells {
+        let _ = f.cache.cand_ids.of(inputs, cell, &mut scratch);
+    }
 }
 
 /// Renders band `band_idx` into `band_out`, each row walking on from where the row above started.

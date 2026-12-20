@@ -60,7 +60,7 @@ pub fn now_ms() -> f64 {
 
 #[inline]
 fn default_max_active() -> usize {
-    (rayon::current_num_threads() / 2).clamp(2, 4)
+    rayon::current_num_threads().clamp(2, 8)
 }
 
 #[inline]

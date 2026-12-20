@@ -229,6 +229,9 @@ impl SliceTileCache {
     /// Does NOT pre-synthesize any city (including the capital); synthesis runs lazily on demand.
     pub fn build(world: &mut LoadedWorld) -> Self {
         world.ensure_tile_caches();
+        if let Some(tc) = world.terrain_tile_cache() {
+            let _ = tc.escarpments(&world.state);
+        }
         let state = &world.state;
         let rail_ids = settlement_rail_ids(state);
         let radius_m = state.meta.planet_radius_meters;

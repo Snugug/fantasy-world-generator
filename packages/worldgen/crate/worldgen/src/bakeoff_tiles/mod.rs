@@ -40,7 +40,7 @@ use static_extract::{extract_river_lines_indexed, extract_static_lines_indexed};
 use symbols::compile_symbol_layers;
 
 use crate::loaded_world::LoadedWorld;
-use crate::terrain_tile::render::build_terrain_field_tile_cancellable;
+use crate::terrain_tile::render::build_terrain_field_tile_flat_cancellable;
 use crate::tile_lines::LineMesh;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -61,43 +61,30 @@ fn compile_line_and_city_groups(
     let sc = world.static_vector_tile_cache().expect("static_vector_tile_cache initialized");
     let rl = world.pre_river_lines().expect("pre_river_lines initialized");
     let [m_rivers, m_borders, m_coasts, m_frame, m_routes, m_rails, m_streets, m_rtracks, m_walls] = line_meshes;
-    let (_, (_, city_out)) = rayon::join(
-        || {
-            extract_river_lines_indexed(rl, &cache.grids.pre_river_lines, z, x, y, &mut LineSink::Cpu(m_rivers));
-            extract_static_lines_indexed(
-                sc,
-                &cache.grids,
-                z,
-                x,
-                y,
-                &mut LineSink::Cpu(m_coasts),
-                &mut LineSink::Cpu(m_borders),
-                &mut LineSink::Cpu(m_frame),
-            );
-        },
-        || {
-            rayon::join(
-                || {
-                    compile_macro_line_layer_indexed(
-                        &cache.routes, &cache.grids.routes, active_cities, false, z, x, y, &mut LineSink::Cpu(m_routes),
-                    );
-                    compile_macro_line_layer_indexed(
-                        &cache.rails, &cache.grids.rails, active_cities, true, z, x, y, &mut LineSink::Cpu(m_rails),
-                    );
-                },
-                || {
-                    compile_city_layers(
-                        active_cities,
-                        z,
-                        &mut LineSink::Cpu(m_streets),
-                        &mut LineSink::Cpu(m_rtracks),
-                        &mut LineSink::Cpu(m_walls),
-                    )
-                },
-            )
-        },
+    extract_river_lines_indexed(rl, &cache.grids.pre_river_lines, z, x, y, &mut LineSink::Cpu(m_rivers));
+    extract_static_lines_indexed(
+        sc,
+        &cache.grids,
+        z,
+        x,
+        y,
+        &mut LineSink::Cpu(m_coasts),
+        &mut LineSink::Cpu(m_borders),
+        &mut LineSink::Cpu(m_frame),
     );
-    city_out
+    compile_macro_line_layer_indexed(
+        &cache.routes, &cache.grids.routes, active_cities, false, z, x, y, &mut LineSink::Cpu(m_routes),
+    );
+    compile_macro_line_layer_indexed(
+        &cache.rails, &cache.grids.rails, active_cities, true, z, x, y, &mut LineSink::Cpu(m_rails),
+    );
+    compile_city_layers(
+        active_cities,
+        z,
+        &mut LineSink::Cpu(m_streets),
+        &mut LineSink::Cpu(m_rtracks),
+        &mut LineSink::Cpu(m_walls),
+    )
 }
 
 fn compile_all_vector_layers_cancellable(
@@ -159,11 +146,10 @@ pub fn compile_slice_tile_cancellable(
     let terrain_cache = world
         .terrain_tile_cache()
         .expect("SliceTileCache::build must be called before compile_slice_tile");
-    let (terrain_opt, meshes_opt) = rayon::join(
-        || build_terrain_field_tile_cancellable(&world.state, terrain_cache, z, x, y, Some(cancel)),
-        || compile_all_vector_layers_cancellable(world, cache, atlas, z, x, y, cancel),
-    );
-    Some(CompiledSliceTile { z, x, y, terrain_rgba32f: terrain_opt?, meshes: meshes_opt? })
+    let terrain_rgba32f =
+        build_terrain_field_tile_flat_cancellable(&world.state, terrain_cache, z, x, y, Some(cancel))?;
+    let meshes = compile_all_vector_layers_cancellable(world, cache, atlas, z, x, y, cancel)?;
+    Some(CompiledSliceTile { z, x, y, terrain_rgba32f, meshes })
 }
 
 /// Compiles the full representative bake-off tile (`260×260` RGBA32F terrain + all 22 vector and

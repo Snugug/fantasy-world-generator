@@ -167,8 +167,8 @@ fn append_line_layer(
         let c = &chunks[r.chunk_index as usize];
         out_descs.push(ChunkDesc {
             aabb: [c.min_nx, c.min_ny, c.max_nx, c.max_ny],
-            zoom_and_inst: [min_zoom, 99.0, r.count as f32, 0.0],
-            draw_args: [6, 0, 0, base_seg + r.first],
+            zoom_and_inst: [min_zoom, 99.0, 1.0, 0.0],
+            draw_args: [r.count * 6, (base_seg + r.first) * 6, 0, 0],
         });
         out_cids.push(r.chunk_index);
     }
@@ -233,6 +233,11 @@ pub fn pack_world_geometry(scene: &WorldGpuScene) -> PackedWorldGeometry {
 /// Computes exact screen-space offset bbox `[min_off_x, min_off_y, max_off_x, max_off_y]` from
 /// `WorldGpuLabels.mesh` vertices so city text sitting above its icon never collides with its own icon.
 pub fn compute_tight_label_box(labels: &WorldGpuLabels, r: &GpuLabelRecord) -> [f32; 4] {
+    // City rank marker icons (categories 11..=14) use a compact 6×6 px core collision box so a
+    // city's text baseline (`-(half_icon + 3.6)`) never collides with its own marker dot.
+    if (11..=14).contains(&r.category) {
+        return [-3.0, -3.0, 3.0, 3.0];
+    }
     let start = r.first_index as usize;
     let end = (start + r.index_count as usize).min(labels.mesh.indices.len());
     let (mut min_x, mut min_y, mut max_x, mut max_y) =

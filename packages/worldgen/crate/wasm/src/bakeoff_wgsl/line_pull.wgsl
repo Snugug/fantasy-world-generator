@@ -21,7 +21,8 @@ struct LinePullVsOut {
 
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) inst: u32) -> LinePullVsOut {
-  let pv = pull_segment_vertex(segments[inst], vi);
+  let seg_idx = inst + (vi / 6u);
+  let pv = pull_segment_vertex(segments[seg_idx], vi % 6u);
   var out: LinePullVsOut;
   if (!pv.valid) {
     out.clip_pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);

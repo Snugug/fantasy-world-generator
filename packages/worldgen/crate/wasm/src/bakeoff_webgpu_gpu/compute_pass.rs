@@ -50,15 +50,15 @@ fn upload_cull_and_label_ubos(
         .map_err(|e| js_err("write cull ubo", e))?;
 
     let [cx, cy] = lon_lat_to_mercator(cam.center_lon, cam.center_lat);
-    let cols = ((cam.width_px.max(1.0) / 8.0).ceil() as u32).max(1);
-    let rows = ((cam.height_px.max(1.0) / 8.0).ceil() as u32).max(1);
+    let cols = ((cam.width_px.max(1.0) / 4.0).ceil() as u32).max(1);
+    let rows = ((cam.height_px.max(1.0) / 4.0).ceil() as u32).max(1);
     let occ_words = ((cols * rows).div_ceil(32)).min(OCC_GRID_WORDS);
     let lbl_stride = world.label_ubo_stride as usize;
     let slots = world.label_tiers.len().max(1) + 1;
     let mut lbl_bytes = vec![0u8; lbl_stride * slots];
     let mk_lbl_u = |start: u32, count: u32| LabelCollideUniforms {
         cam_center_world: [cx as f32, cy as f32, cam.world_pixels() as f32, cam.zoom as f32],
-        viewport_pad: [cam.width_px as f32, cam.height_px as f32, 8.0, 2.0],
+        viewport_pad: [cam.width_px as f32, cam.height_px as f32, 4.0, 1.0],
         grid_dims: [cols, rows, occ_words, world.label_count],
         tier_range: [start, count, 1, 0],
     };

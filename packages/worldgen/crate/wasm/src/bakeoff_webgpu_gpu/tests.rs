@@ -165,7 +165,7 @@ fn pack_world_geometry_combines_poly_and_line_ranges() {
     assert_eq!(packed.poly_descs[1].draw_args, [3, 3, 3, 0]);
     assert_eq!(packed.line_spans[WorldLineKind::Coastlines as usize].desc_count, 1);
     assert_eq!(packed.line_spans[WorldLineKind::Routes as usize].desc_count, 1);
-    assert_eq!(packed.line_descs[1].draw_args, [6, 0, 0, 2]);
+    assert_eq!(packed.line_descs[1].draw_args, [6, 12, 0, 0]);
     assert_eq!(packed.line_descs[1].zoom_and_inst[2], 1.0);
 }
 
@@ -194,7 +194,7 @@ fn tight_label_boxes_separate_city_text_from_its_own_icon() {
     };
     let icon_box = compute_tight_label_box(&labels, &labels.records[0]);
     let text_box = compute_tight_label_box(&labels, &labels.records[1]);
-    assert_eq!(icon_box, [-7.0, -7.0, 7.0, 7.0]);
+    assert_eq!(icon_box, [-3.0, -3.0, 3.0, 3.0]);
     assert_eq!(text_box, [-25.0, -26.0, 25.0, -10.0]);
     assert!(text_box[3] < icon_box[1]); // text sits strictly above icon!
     let (descs, tiers) = pack_world_label_descs(&labels);
