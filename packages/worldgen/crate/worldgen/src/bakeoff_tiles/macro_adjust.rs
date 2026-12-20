@@ -143,13 +143,30 @@ fn split_run_at_throat(
     flush_run(&mut in_run, through);
 }
 
-/// Deflects macro rail stretches onto active station hubs and splits/fades inside station throats.
+/// Deflects macro rail stretches onto active station hubs (splicing solved `CityRailApproach`
+/// curves when available) and splits/fades inside station throats.
 pub fn adjust_rail_runs(
     mut runs: Vec<Vec<[f64; 2]>>,
+    route_id: u32,
     cities: &[ActiveCityFootprint],
     through_runs: &mut Vec<Vec<[f64; 2]>>,
 ) -> Vec<Vec<[f64; 2]>> {
     for city in cities {
+        if let Some(approach) = super::rail_approach::find_solved_approach(city, route_id) {
+            let mut next = Vec::with_capacity(runs.len());
+            for run in runs {
+                match super::rail_approach::apply_solved_approach(&run, approach, city, through_runs) {
+                    Some(spliced) => {
+                        if spliced.len() >= 2 {
+                            next.push(spliced);
+                        }
+                    }
+                    None => next.push(run),
+                }
+            }
+            runs = next;
+            continue;
+        }
         let Some(ref th) = city.rail_throat else { continue };
         for run in &mut runs {
             for p in run.iter_mut() {

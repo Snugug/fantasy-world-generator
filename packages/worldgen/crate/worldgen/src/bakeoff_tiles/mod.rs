@@ -13,6 +13,7 @@ pub mod line_extrude;
 mod macro_adjust;
 pub mod macro_lines;
 mod macro_prep;
+mod rail_approach;
 mod static_extract;
 mod symbol_layout;
 pub mod symbols;

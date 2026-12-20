@@ -234,12 +234,32 @@ function populateSelect(
   }
 }
 
+function downloadReportJson(report: BakeoffReport): void {
+  const slim = JSON.stringify(
+    report,
+    (k, v) => (k === 'rgba' ? undefined : k === 'pngDataUrl' ? `[PNG ${String(v).length} chars]` : v),
+    2,
+  );
+  void fetch('/__bakeoff-save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: slim,
+  }).catch(() => {});
+  const blob = new Blob([slim], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'bakeoff-55-host-results.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5_000);
+}
+
 function wireControls(api: BakeoffWindowApi): void {
   const candSel = document.getElementById('cand-select') as HTMLSelectElement | null;
   const worldSel = document.getElementById('world-select') as HTMLSelectElement | null;
   const themeSel = document.getElementById('theme-select') as HTMLSelectElement | null;
   const runsInput = document.getElementById('runs-input') as HTMLInputElement | null;
   const runBtn = document.getElementById('run-btn') as HTMLButtonElement | null;
+  const runAllBtn = document.getElementById('run-all-btn') as HTMLButtonElement | null;
   const capBtn = document.getElementById('capture-btn') as HTMLButtonElement | null;
 
   if (candSel) {
@@ -257,7 +277,17 @@ function wireControls(api: BakeoffWindowApi): void {
     const worldId = worldSel?.value || BAKEOFF_WORLDS[0]!.id;
     const styleId = (themeSel?.value as BakeoffStyleId) || 'clean-atlas';
     const runs = Math.max(1, Number(runsInput?.value) || 1);
-    void api.runScenario({ candidateId, worldId, styleId, runs }).catch((err) => {
+    void api.runScenario({ candidateId, worldId, styleId, runs, waitGpuDone: true }).catch((err) => {
+      setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  });
+
+  runAllBtn?.addEventListener('click', () => {
+    const runs = Math.max(1, Number(runsInput?.value) || 3);
+    void api.runAll({ runs, waitGpuDone: true, captureSnapshots: false }).then((report) => {
+      downloadReportJson(report);
+      setStatus(`Saved (${report.scenarios.length} scenarios)`);
+    }).catch((err) => {
       setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
     });
   });

@@ -174,7 +174,11 @@ pub fn compile_macro_line_layer(
         }
         if is_rails {
             through_runs.clear();
-            let runs = if line.is_tunnel { vec![proj] } else { adjust_rail_runs(vec![proj], cities, &mut through_runs) };
+            let runs = if line.is_tunnel {
+                vec![proj]
+            } else {
+                adjust_rail_runs(vec![proj], line.route_id, cities, &mut through_runs)
+            };
             emit_runs_clipped(&runs, style, sa, sb, sink, &mut scratch);
             emit_runs_clipped(&through_runs, style, sa, f64::from(STATION_THROUGH_SCALAR_B), sink, &mut scratch);
         } else {

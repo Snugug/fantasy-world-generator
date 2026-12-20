@@ -55,10 +55,13 @@ export function startLongTaskMonitor(): { stop: () => LongTaskSummary } {
 }
 
 /** Captures cross-worker JS+WASM memory via `measureUserAgentSpecificMemory()` plus engine stats. */
-export async function measureMemorySnapshot(stats: BakeoffFrameStats): Promise<MemorySnapshot> {
+export async function measureMemorySnapshot(
+  stats: BakeoffFrameStats,
+  includeCrossWorkerGc = true,
+): Promise<MemorySnapshot> {
   let jsWasmTotalBytes: number | null = null;
   const perf = performance as PerformanceWithMemory;
-  if (typeof perf.measureUserAgentSpecificMemory === 'function') {
+  if (includeCrossWorkerGc && typeof perf.measureUserAgentSpecificMemory === 'function') {
     try {
       const mem = await perf.measureUserAgentSpecificMemory();
       jsWasmTotalBytes = mem.bytes;

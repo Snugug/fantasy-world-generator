@@ -60,7 +60,7 @@ fn write_vertex(
   extrude: vec2<f32>,
   dist_along: f32,
   side: f32,
-  meta: vec4<f32>,
+  fmeta: vec4<f32>,
 ) {
   let o = v_idx * 10u;
   out_verts[o + 0u] = pos.x;
@@ -69,10 +69,10 @@ fn write_vertex(
   out_verts[o + 3u] = extrude.y;
   out_verts[o + 4u] = dist_along;
   out_verts[o + 5u] = side;
-  out_verts[o + 6u] = meta.x;
-  out_verts[o + 7u] = meta.y;
-  out_verts[o + 8u] = meta.z;
-  out_verts[o + 9u] = meta.w;
+  out_verts[o + 6u] = fmeta.x;
+  out_verts[o + 7u] = fmeta.y;
+  out_verts[o + 8u] = fmeta.z;
+  out_verts[o + 9u] = fmeta.w;
 }
 
 @compute @workgroup_size(64)
@@ -90,14 +90,14 @@ fn cs_line_extrude(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let v_base = seg_idx * 4u;
   let i_base = seg_idx * 6u;
-  let meta = vec4<f32>(seg.v1.z, seg.v1.w, seg.v2.x, seg.v2.y);
+  let fmeta = vec4<f32>(seg.v1.z, seg.v1.w, seg.v2.x, seg.v2.y);
 
   if (seg_len <= 1e-5) {
     let z = vec2<f32>(0.0, 0.0);
-    write_vertex(v_base + 0u, p0, z, seg.v1.x, -1.0, meta);
-    write_vertex(v_base + 1u, p0, z, seg.v1.x, 1.0, meta);
-    write_vertex(v_base + 2u, p0, z, seg.v1.y, -1.0, meta);
-    write_vertex(v_base + 3u, p0, z, seg.v1.y, 1.0, meta);
+    write_vertex(v_base + 0u, p0, z, seg.v1.x, -1.0, fmeta);
+    write_vertex(v_base + 1u, p0, z, seg.v1.x, 1.0, fmeta);
+    write_vertex(v_base + 2u, p0, z, seg.v1.y, -1.0, fmeta);
+    write_vertex(v_base + 3u, p0, z, seg.v1.y, 1.0, fmeta);
     out_indices[i_base + 0u] = v_base;
     out_indices[i_base + 1u] = v_base;
     out_indices[i_base + 2u] = v_base;
@@ -130,10 +130,10 @@ fn cs_line_extrude(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 
-  write_vertex(v_base + 0u, p0, -e0, seg.v1.x, -1.0, meta);
-  write_vertex(v_base + 1u, p0, e0, seg.v1.x, 1.0, meta);
-  write_vertex(v_base + 2u, p1, -e1, seg.v1.y, -1.0, meta);
-  write_vertex(v_base + 3u, p1, e1, seg.v1.y, 1.0, meta);
+  write_vertex(v_base + 0u, p0, -e0, seg.v1.x, -1.0, fmeta);
+  write_vertex(v_base + 1u, p0, e0, seg.v1.x, 1.0, fmeta);
+  write_vertex(v_base + 2u, p1, -e1, seg.v1.y, -1.0, fmeta);
+  write_vertex(v_base + 3u, p1, e1, seg.v1.y, 1.0, fmeta);
 
   out_indices[i_base + 0u] = v_base + 0u;
   out_indices[i_base + 1u] = v_base + 1u;

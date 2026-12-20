@@ -207,7 +207,7 @@ async function runSingleIteration(
     const longTasks = lt.stop();
 
     const finalStats = await engine.getStats();
-    const memory = await measureMemorySnapshot(finalStats);
+    const memory = await measureMemorySnapshot(finalStats, opts.runIndex === 0);
     return {
       overviewCap,
       cityCap,
