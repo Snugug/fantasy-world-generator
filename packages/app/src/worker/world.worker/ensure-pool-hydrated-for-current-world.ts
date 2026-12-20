@@ -35,6 +35,7 @@ import {
   poolDisabled,
   poolHydrationStartedGen,
   poolHydrationTimers,
+  poolMaxWorkersOverride,
   poolSlots,
   provincesOverlayEnabledGen,
   religionsOverlayEnabledGen,
@@ -97,7 +98,9 @@ export function ensurePoolHydratedForCurrentWorld(): void {
 
   // Stagger worker creation & structured-clone handoff across ticks so the coordinator stays
   // responsive to incoming tile requests, IDB lookups, and hit-tests.
-  for (let i = 0; i < POOL_SIZE; i++) {
+  const targetPoolSize =
+    poolMaxWorkersOverride.now !== null ? Math.min(POOL_SIZE, poolMaxWorkersOverride.now) : POOL_SIZE;
+  for (let i = 0; i < targetPoolSize; i++) {
     const delayMs = i === 0 ? 0 : i * 28;
     const timer = setTimeout(() => {
       if (targetGen !== worldGeneration.now || currentState.now !== state || tilePipeline.now !== pipeline || poolDisabled.now) {

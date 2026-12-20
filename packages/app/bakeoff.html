@@ -165,7 +165,13 @@
       <div class="controls">
         <label for="cand-select">
           Candidate
-          <select id="cand-select"></select>
+          <select id="cand-select">
+            <option value="baseline">Baseline (TS WebGL2 + Pool)</option>
+            <option value="a">A: Rust + WebGPU (GPU-First)</option>
+            <option value="b">B: Rust + WebGPU (WASM Tiles)</option>
+            <option value="c">C: Rust + WebGL2 (WASM Tiles)</option>
+            <option value="d">D: Rust + WebGL2 (GPU-First)</option>
+          </select>
         </label>
         <label for="world-select">
           World

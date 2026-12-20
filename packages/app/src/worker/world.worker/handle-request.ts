@@ -1,5 +1,9 @@
 // `handleRequest`.
 import type { WorkerRequest, WorkerResponse } from '../protocol.js';
+import {
+  handleRequestGetWasmMemory,
+  handleRequestPrewarmTileCaches,
+} from './bakeoff-hooks.js';
 import { handleRequestEnableCellsOverlay } from './enable-cells-overlay.js';
 import { handleRequestEnableCulturesOverlay } from './enable-cultures-overlay.js';
 import { handleRequestEnableLandUseOverlay } from './enable-land-use-overlay.js';
@@ -51,6 +55,8 @@ const DELEGATED: Partial<Record<WorkerRequest['type'], (args: HandleRequestArgs)
   enableCellsOverlay: handleRequestEnableCellsOverlay,
   enableLandUseOverlay: handleRequestEnableLandUseOverlay,
   requestCityA11y: handleRequestRequestCityA11y,
+  getWasmMemory: handleRequestGetWasmMemory,
+  prewarmTileCaches: handleRequestPrewarmTileCaches,
 };
 
 /** Acts on one request from the page. */

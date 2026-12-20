@@ -83,6 +83,9 @@ function handleSlotReady(slot: PoolSlot, msgWorldGen: number): void {
 }
 
 function handleSlotMessage(slot: PoolSlot, msg: TileWorkerResponse): void {
+  if ('wasmMemoryBytes' in msg && typeof msg.wasmMemoryBytes === 'number' && msg.wasmMemoryBytes > 0) {
+    slot.wasmMemoryBytes = msg.wasmMemoryBytes;
+  }
   if (msg.type === 'ready') {
     handleSlotReady(slot, msg.worldGen);
     return;
@@ -166,6 +169,7 @@ export function createPoolSlot(): PoolSlot | null {
       hydratingGen: -1,
       busyJob: null,
       claimedCityIds: [],
+      wasmMemoryBytes: 0,
     };
     worker.onmessage = (event: MessageEvent<TileWorkerResponse>) => handleSlotMessage(slot, event.data);
     worker.onerror = () => handleSlotError(slot);

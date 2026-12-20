@@ -148,11 +148,15 @@ export interface PoolSlot {
   hydratingGen: number;
   busyJob: PendingTileJob | null;
   claimedCityIds: number[];
+  wasmMemoryBytes: number;
 }
 
 /** How many tile workers to start: their share of the machine's threads (`wasm-thread-budget.ts`). */
 export const POOL_SIZE = wasmThreadBudget(typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined)
   .tileWorkers;
+
+/** Optional bake-off override capping active tile workers (`null` in production). */
+export const poolMaxWorkersOverride: { now: number | null } = { now: null };
 
 export const poolSlots: { now: PoolSlot[] } = { now: [] };
 

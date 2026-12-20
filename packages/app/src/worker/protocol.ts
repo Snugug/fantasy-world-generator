@@ -101,7 +101,11 @@ export type WorkerRequest =
   /** Lazily builds the land-cell grid outlines overlay (0 ms when unused) and patches cached tiles. */
   | { type: 'enableCellsOverlay'; epoch: number; coords: TileCoord[] }
   /** Lazily builds the Rural Land Use + Countryside Sites overlays (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableLandUseOverlay'; epoch: number; coords: TileCoord[] };
+  | { type: 'enableLandUseOverlay'; epoch: number; coords: TileCoord[] }
+  /** Bake-off fairness hook: queries total WASM linear memory across `world.worker` and active `tile.worker`s. */
+  | { type: 'getWasmMemory'; requestId: number }
+  /** Bake-off fairness hook: pre-builds `ensure_tile_caches()` (without city synthesis) and optionally caps tile pool size. */
+  | { type: 'prewarmTileCaches'; requestId: number; maxTileWorkers?: number };
 
 export type {
   CityA11yLandmark,
@@ -198,4 +202,12 @@ export type WorkerResponse =
       phase: 'start' | 'end';
       elapsedMs: number;
     }
+  | {
+      type: 'wasmMemory';
+      requestId: number;
+      worldBytes: number;
+      tilePoolBytes: number;
+      totalBytes: number;
+    }
+  | { type: 'tileCachesPrewarmed'; requestId: number }
   | { type: 'error'; requestId: number; message: string };
