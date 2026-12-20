@@ -3,8 +3,8 @@
 //! plus `CityMicroLabels` extraction, reading straight from `RealizedSettlementGeometry`.
 
 use super::city_codes::{
-    ground_role_code, project_quantized_pairs, street_draw_order, street_line_kind, wall_line_kind, water_role_code,
-    PolyMeshAcc, LINE_KIND_FREIGHT_TRACK, LINE_KIND_RAIL_BRIDGE_DECK, LINE_KIND_WATER,
+    ground_role_code, project_quantized_into, street_draw_order, street_line_kind, wall_line_kind, water_role_code,
+    CityClipScratch, PolyMeshAcc, LINE_KIND_FREIGHT_TRACK, LINE_KIND_RAIL_BRIDGE_DECK, LINE_KIND_WATER,
 };
 use super::city_structures::{emit_buildings, emit_fort_nodes, emit_landmarks, emit_peri_urban_and_labels};
 use super::line_extrude::{clip_tile_polyline_with_phase, LineSink, TileLineRun, DEFAULT_MAX_MITER};
@@ -13,7 +13,6 @@ use super::types::RawMesh;
 use crate::core::city_geometry::{
     CityGroundArea, CityGroundKind, CityStreetTier, CityWallSegment, CityWaterLine, RealizedSettlementGeometry,
 };
-use crate::jsb::Int16Array;
 use crate::polygon_fill::FillScratch;
 use crate::tile_clip::ClipBox;
 use crate::tile_lines::LinePt;
@@ -62,6 +61,7 @@ pub(super) struct CityTileAcc {
     pub walls: Vec<QueuedCityLine>,
     pub micro_labels: Vec<MicroLabelItem>,
     pub scratch: FillScratch,
+    pub clip: CityClipScratch,
 }
 
 pub(super) struct CityPlace {
@@ -78,13 +78,6 @@ pub(super) struct CityPlace {
 fn line_clip_box(tu_per_m: f64, max_half_m: f64) -> ClipBox {
     let pad = (max_half_m * tu_per_m * 1.35).ceil().clamp(128.0, 2048.0);
     ClipBox::with_buffer(pad)
-}
-
-pub(super) fn project_holes(holes: Option<&Option<Vec<Int16Array>>>, ox: f64, oy: f64, scale: f64) -> Vec<Vec<[f64; 2]>> {
-    let Some(Some(list)) = holes else {
-        return Vec::new();
-    };
-    list.iter().map(|h| project_quantized_pairs(&h[..], ox, oy, scale)).collect()
 }
 
 fn city_touches_tile(geom: &RealizedSettlementGeometry, ox: f64, oy: f64, scale: f64, clip: ClipBox) -> bool {
@@ -137,11 +130,19 @@ pub(super) fn emit_ground_areas(acc: &mut CityTileAcc, p: &CityPlace, areas: &[C
             && (g.kind == CityGroundKind::Platform
                 || (g.kind == CityGroundKind::Park && g.tone == 2 && g.min_zoom <= 9)
                 || (g.kind == CityGroundKind::CanopyZone && g.tone == 3 && g.style_index.is_none()));
-        let outer = project_quantized_pairs(&g.ring[..], p.ox, p.oy, p.scale);
-        let holes = project_holes(g.holes.as_ref(), p.ox, p.oy, p.scale);
         let attrs = [g.id as f32, style as f32, ground_role_code(g.kind), (g.min_zoom * 10 + (g.tone & 3)) as f32];
         let target = if is_rail { &mut acc.rail_ground } else { &mut acc.ground };
-        target.push_clipped_poly(&outer, &holes, attrs, &mut acc.scratch);
+        target.push_quantized_poly(
+            &g.ring[..],
+            g.holes.as_ref(),
+            p.ox,
+            p.oy,
+            p.scale,
+            0.0,
+            attrs,
+            &mut acc.clip,
+            &mut acc.scratch,
+        );
     }
 }
 
@@ -150,10 +151,18 @@ fn emit_water_and_lines(acc: &mut CityTileAcc, p: &CityPlace, geom: &RealizedSet
         if w.min_zoom > acc.zoom_max {
             continue;
         }
-        let outer = project_quantized_pairs(&w.ring[..], p.ox, p.oy, p.scale);
-        let holes = project_holes(w.holes.as_ref(), p.ox, p.oy, p.scale);
         let attrs = [w.id as f32, p.wall_style as f32, water_role_code(w.kind), (w.min_zoom * 10) as f32];
-        acc.water.push_clipped_poly(&outer, &holes, attrs, &mut acc.scratch);
+        acc.water.push_quantized_poly(
+            &w.ring[..],
+            w.holes.as_ref(),
+            p.ox,
+            p.oy,
+            p.scale,
+            0.0,
+            attrs,
+            &mut acc.clip,
+            &mut acc.scratch,
+        );
     }
     emit_water_lines(acc, p, &geom.water_lines, p.wall_style, 0.0);
 }
@@ -163,9 +172,9 @@ pub(super) fn emit_water_lines(acc: &mut CityTileAcc, p: &CityPlace, lines: &[Ci
         if wl.min_zoom > acc.zoom_max {
             continue;
         }
-        let proj = project_quantized_pairs(&wl.coords[..], p.ox, p.oy, p.scale);
+        project_quantized_into(&wl.coords[..], p.ox, p.oy, p.scale, &mut acc.clip.line_pts);
         let sa = (wl.width_meters * p.scale).max(min_w);
-        for run in clip_tile_polyline_with_phase(&proj, p.line_clip, 0.0) {
+        for run in clip_tile_polyline_with_phase(&acc.clip.line_pts, p.line_clip, 0.0) {
             acc.streets.push(QueuedCityLine {
                 order: street_draw_order(LINE_KIND_WATER),
                 fid: wl.id as f32,
@@ -183,8 +192,8 @@ fn emit_streets_and_rails(acc: &mut CityTileAcc, p: &CityPlace, geom: &RealizedS
         if st.min_zoom > acc.zoom_max || st.rail_crossing.is_some() {
             continue;
         }
-        let proj = project_quantized_pairs(&st.coords[..], p.ox, p.oy, p.scale);
-        let runs = clip_tile_polyline_with_phase(&proj, p.line_clip, 0.0);
+        project_quantized_into(&st.coords[..], p.ox, p.oy, p.scale, &mut acc.clip.line_pts);
+        let runs = clip_tile_polyline_with_phase(&acc.clip.line_pts, p.line_clip, 0.0);
         if runs.is_empty() {
             continue;
         }
@@ -216,11 +225,11 @@ pub(super) fn emit_walls(acc: &mut CityTileAcc, p: &CityPlace, walls: &[CityWall
         if w.min_zoom > acc.zoom_max {
             continue;
         }
-        let proj = project_quantized_pairs(&w.coords[..], p.ox, p.oy, p.scale);
+        project_quantized_into(&w.coords[..], p.ox, p.oy, p.scale, &mut acc.clip.line_pts);
         let kind = wall_line_kind(w.material, w.ruined.unwrap_or(false), w.enclosure_rank);
         let cat = w.style_index.unwrap_or(default_style) as f32;
         let sa = w.thickness_meters * p.scale;
-        for run in clip_tile_polyline_with_phase(&proj, p.line_clip, 0.0) {
+        for run in clip_tile_polyline_with_phase(&acc.clip.line_pts, p.line_clip, 0.0) {
             acc.walls.push(QueuedCityLine {
                 order: 0,
                 fid: w.id as f32,
@@ -267,6 +276,7 @@ pub fn compile_city_layers(
         walls: Vec::new(),
         micro_labels: Vec::new(),
         scratch: FillScratch::default(),
+        clip: CityClipScratch::default(),
     };
     for city in cities {
         let Some(place) = build_city_place(city) else { continue };

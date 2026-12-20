@@ -1,12 +1,12 @@
 //! Building, landmark, fortification node, peri-urban belt, and micro-label emitters for `city_layers.rs`.
+//! Uses single-triangulation + shadow-offset emission for interior structures and reusable clip scratch.
 
 use super::city_codes::{
-    building_role_code, fort_node_role_code, landmark_role_code, project_quantized_pairs, shift_ring,
-    CITY_CLIP_MAX, CITY_CLIP_MIN, LINE_KIND_DIRT_TRACK, ROLE_RUIN_MASONRY, ROLE_SHADOW,
+    building_role_code, fort_node_role_code, landmark_role_code, project_quantized_into, CITY_CLIP_MAX,
+    CITY_CLIP_MIN, LINE_KIND_DIRT_TRACK, ROLE_RUIN_MASONRY, ROLE_SHADOW,
 };
 use super::city_layers::{
-    emit_ground_areas, emit_walls, emit_water_lines, project_holes, CityPlace, CityTileAcc, MicroLabelItem,
-    QueuedCityLine,
+    emit_ground_areas, emit_walls, emit_water_lines, CityPlace, CityTileAcc, MicroLabelItem, QueuedCityLine,
 };
 use super::line_extrude::clip_tile_polyline_with_phase;
 use crate::core::city_geometry::{
@@ -26,15 +26,22 @@ pub fn emit_buildings(acc: &mut CityTileAcc, p: &CityPlace, list: &[CityBuilding
             .style_index
             .or_else(|| use_ward_style.then(|| p.ward_styles.get(&b.ward_id).copied()).flatten())
             .unwrap_or(p.style_idx) as f32;
-        let outer = project_quantized_pairs(&b.ring[..], p.ox, p.oy, p.scale);
-        let holes = project_holes(b.holes.as_ref(), p.ox, p.oy, p.scale);
         let sh = 1.8 * f64::from(b.height_class) * p.scale;
-        let sh_outer = shift_ring(&outer, sh, sh);
-        let sh_holes: Vec<Vec<[f64; 2]>> = holes.iter().map(|h| shift_ring(h, sh, sh)).collect();
         let sh_attrs = [b.id as f32, style, ROLE_SHADOW, (b.min_zoom * 10 + u32::from(b.height_class)) as f32];
-        acc.shadows.push_clipped_poly(&sh_outer, &sh_holes, sh_attrs, &mut acc.scratch);
         let b_attrs = [b.id as f32, style, building_role_code(b.kind), (b.min_zoom * 10 + (b.roof_tone & 3)) as f32];
-        acc.buildings.push_clipped_poly(&outer, &holes, b_attrs, &mut acc.scratch);
+        acc.buildings.push_with_shadow(
+            &mut acc.shadows,
+            &b.ring[..],
+            b.holes.as_ref(),
+            p.ox,
+            p.oy,
+            p.scale,
+            sh,
+            b_attrs,
+            sh_attrs,
+            &mut acc.clip,
+            &mut acc.scratch,
+        );
     }
 }
 
@@ -60,14 +67,23 @@ pub fn emit_fort_nodes(acc: &mut CityTileAcc, p: &CityPlace, geom: &RealizedSett
             continue;
         }
         let ruined = fn_node.ruined.unwrap_or(false);
-        let outer = project_quantized_pairs(&fn_node.ring[..], p.ox, p.oy, p.scale);
         let attrs = [
             (100_000 + fn_node.id) as f32,
             fn_node.style_index.unwrap_or(p.wall_style) as f32,
             fort_node_role_code(fn_node.kind, ruined),
             (fn_node.min_zoom * 10 + u32::from(ruined) * 3) as f32,
         ];
-        acc.buildings.push_clipped_poly(&outer, &[], attrs, &mut acc.scratch);
+        acc.buildings.push_quantized_poly(
+            &fn_node.ring[..],
+            None,
+            p.ox,
+            p.oy,
+            p.scale,
+            0.0,
+            attrs,
+            &mut acc.clip,
+            &mut acc.scratch,
+        );
     }
 }
 
@@ -83,8 +99,8 @@ pub fn emit_landmarks(acc: &mut CityTileAcc, p: &CityPlace, geom: &RealizedSettl
         let ruined = lm.ruined.unwrap_or(false);
         for (pi, part) in lm.parts.iter().enumerate() {
             let fid = (50_000 + lm.id * 16 + pi as u32) as f32;
-            let outer = project_quantized_pairs(&part.ring[..], p.ox, p.oy, p.scale);
-            let holes = project_holes(part.holes.as_ref(), p.ox, p.oy, p.scale);
+            let role = if ruined { ROLE_RUIN_MASONRY } else { landmark_role_code(part.role) };
+            let b_attrs = [fid, style, role, (lm.min_zoom * 10 + landmark_part_tone(lm, part)) as f32];
             let casts_shadow = !matches!(
                 part.role,
                 CityLandmarkPartRole::Courtyard
@@ -95,14 +111,33 @@ pub fn emit_landmarks(acc: &mut CityTileAcc, p: &CityPlace, geom: &RealizedSettl
             );
             if casts_shadow {
                 let sh = 1.8 * f64::from(part.height_class) * p.scale;
-                let sh_outer = shift_ring(&outer, sh, sh);
-                let sh_holes: Vec<Vec<[f64; 2]>> = holes.iter().map(|h| shift_ring(h, sh, sh)).collect();
                 let sh_attrs = [fid, style, ROLE_SHADOW, (lm.min_zoom * 10 + u32::from(part.height_class)) as f32];
-                acc.shadows.push_clipped_poly(&sh_outer, &sh_holes, sh_attrs, &mut acc.scratch);
+                acc.buildings.push_with_shadow(
+                    &mut acc.shadows,
+                    &part.ring[..],
+                    part.holes.as_ref(),
+                    p.ox,
+                    p.oy,
+                    p.scale,
+                    sh,
+                    b_attrs,
+                    sh_attrs,
+                    &mut acc.clip,
+                    &mut acc.scratch,
+                );
+            } else {
+                acc.buildings.push_quantized_poly(
+                    &part.ring[..],
+                    part.holes.as_ref(),
+                    p.ox,
+                    p.oy,
+                    p.scale,
+                    0.0,
+                    b_attrs,
+                    &mut acc.clip,
+                    &mut acc.scratch,
+                );
             }
-            let role = if ruined { ROLE_RUIN_MASONRY } else { landmark_role_code(part.role) };
-            let attrs = [fid, style, role, (lm.min_zoom * 10 + landmark_part_tone(lm, part)) as f32];
-            acc.buildings.push_clipped_poly(&outer, &holes, attrs, &mut acc.scratch);
         }
     }
 }
@@ -115,9 +150,9 @@ pub fn emit_peri_urban_and_labels(acc: &mut CityTileAcc, p: &CityPlace, geom: &R
             if st.min_zoom > acc.zoom_max {
                 continue;
             }
-            let proj = project_quantized_pairs(&st.coords[..], p.ox, p.oy, p.scale);
+            project_quantized_into(&st.coords[..], p.ox, p.oy, p.scale, &mut acc.clip.line_pts);
             let sa = (st.width_meters * p.scale).max(1.2);
-            for run in clip_tile_polyline_with_phase(&proj, p.line_clip, 0.0) {
+            for run in clip_tile_polyline_with_phase(&acc.clip.line_pts, p.line_clip, 0.0) {
                 acc.streets.push(QueuedCityLine {
                     order: 3,
                     fid: (1_500_000 + st.id) as f32,

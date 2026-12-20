@@ -1,25 +1,28 @@
 //! Idiomatic Rust representative tile compiler and GPU compute input table exporter for the
-//! Issue #55 Phase 1 rendering bake-off.
+//! Issue #55 rendering bake-off.
 //!
 //! Reads directly from `LoadedWorld` / `WorldState` / `RealizedSettlementGeometry` into flat typed
-//! vertex/index buffers (`RawMesh`) with zero GeoJSON intermediates.
+//! vertex/index buffers (`RawMesh`) with zero GeoJSON intermediates, CSR spatial indexing,
+//! lock-free lazy city synthesis, and cooperative cancellation.
 
 pub mod cache;
-mod city_codes;
+pub(crate) mod city_codes;
 pub mod city_layers;
+mod city_poly_acc;
 mod city_structures;
 pub mod gpu_tables;
 pub mod line_extrude;
-mod macro_adjust;
+pub(crate) mod macro_adjust;
 pub mod macro_lines;
-mod macro_prep;
+pub(crate) mod macro_prep;
 mod rail_approach;
+pub(crate) mod spatial_grid;
 mod static_extract;
 mod symbol_layout;
 pub mod symbols;
 pub mod types;
 
-pub use cache::{IndexedSettlement, LabelAnchor, SliceTileCache};
+pub use cache::{IndexedSettlement, LabelAnchor, SliceSpatialGrids, SliceTileCache};
 pub use gpu_tables::{
     compile_clipped_segments, export_terrain_gpu_tables, ClippedSegmentsBundle, TerrainGpuTables,
 };
@@ -28,53 +31,97 @@ pub use types::{
     LINE_LAYER_COUNT, RANK_MARKER_CHARS, SLICE_LAYER_COUNT,
 };
 
-use city_layers::compile_city_layers;
+use city_layers::{compile_city_layers, CityTilePolysAndLabels};
 use gpu_tables::populate_base_polygons;
 use line_extrude::{line_mesh_into_raw, LineSink};
-use macro_lines::compile_macro_line_layer;
-use static_extract::{extract_river_lines, extract_static_lines};
+use macro_lines::{compile_macro_line_layer_indexed, ActiveCityFootprint};
+use static_extract::{extract_river_lines_indexed, extract_static_lines_indexed};
 use symbols::compile_symbol_layers;
 
 use crate::loaded_world::LoadedWorld;
-use crate::terrain_tile::build_terrain_field_tile;
+use crate::terrain_tile::render::build_terrain_field_tile_cancellable;
 use crate::tile_lines::LineMesh;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-fn compile_all_vector_layers(
+#[inline]
+fn cancelled(cancel: &AtomicBool) -> bool {
+    cancel.load(Ordering::Relaxed)
+}
+
+fn compile_line_and_city_groups(
+    world: &LoadedWorld,
+    cache: &SliceTileCache,
+    active_cities: &[ActiveCityFootprint],
+    z: u32,
+    x: u32,
+    y: u32,
+    line_meshes: &mut [LineMesh; LINE_LAYER_COUNT],
+) -> CityTilePolysAndLabels {
+    let sc = world.static_vector_tile_cache().expect("static_vector_tile_cache initialized");
+    let rl = world.pre_river_lines().expect("pre_river_lines initialized");
+    let [m_rivers, m_borders, m_coasts, m_frame, m_routes, m_rails, m_streets, m_rtracks, m_walls] = line_meshes;
+    let (_, (_, city_out)) = rayon::join(
+        || {
+            extract_river_lines_indexed(rl, &cache.grids.pre_river_lines, z, x, y, &mut LineSink::Cpu(m_rivers));
+            extract_static_lines_indexed(
+                sc,
+                &cache.grids,
+                z,
+                x,
+                y,
+                &mut LineSink::Cpu(m_coasts),
+                &mut LineSink::Cpu(m_borders),
+                &mut LineSink::Cpu(m_frame),
+            );
+        },
+        || {
+            rayon::join(
+                || {
+                    compile_macro_line_layer_indexed(
+                        &cache.routes, &cache.grids.routes, active_cities, false, z, x, y, &mut LineSink::Cpu(m_routes),
+                    );
+                    compile_macro_line_layer_indexed(
+                        &cache.rails, &cache.grids.rails, active_cities, true, z, x, y, &mut LineSink::Cpu(m_rails),
+                    );
+                },
+                || {
+                    compile_city_layers(
+                        active_cities,
+                        z,
+                        &mut LineSink::Cpu(m_streets),
+                        &mut LineSink::Cpu(m_rtracks),
+                        &mut LineSink::Cpu(m_walls),
+                    )
+                },
+            )
+        },
+    );
+    city_out
+}
+
+fn compile_all_vector_layers_cancellable(
     world: &LoadedWorld,
     cache: &SliceTileCache,
     atlas: &GlyphMetricsTable,
     z: u32,
     x: u32,
     y: u32,
-) -> [RawMesh; SLICE_LAYER_COUNT] {
-    let static_cache = world.static_vector_tile_cache().expect("static_vector_tile_cache initialized");
-    let pre_river_lines = world.pre_river_lines().expect("pre_river_lines initialized");
+    cancel: &AtomicBool,
+) -> Option<[RawMesh; SLICE_LAYER_COUNT]> {
+    if cancelled(cancel) {
+        return None;
+    }
     let mut meshes: [RawMesh; SLICE_LAYER_COUNT] = std::array::from_fn(|_| RawMesh::default());
     let active_cities = populate_base_polygons(world, cache, z, x, y, &mut meshes);
+    if cancelled(cancel) {
+        return None;
+    }
 
     let mut line_meshes: [LineMesh; LINE_LAYER_COUNT] = std::array::from_fn(|_| LineMesh::default());
-    let [m_rivers, m_borders, m_coasts, m_frame, m_routes, m_rails, m_streets, m_rtracks, m_walls] = &mut line_meshes;
-
-    extract_river_lines(pre_river_lines, z, x, y, &mut LineSink::Cpu(m_rivers));
-    extract_static_lines(
-        static_cache,
-        z,
-        x,
-        y,
-        &mut LineSink::Cpu(m_coasts),
-        &mut LineSink::Cpu(m_borders),
-        &mut LineSink::Cpu(m_frame),
-    );
-    compile_macro_line_layer(&cache.routes, &active_cities, false, z, x, y, &mut LineSink::Cpu(m_routes));
-    compile_macro_line_layer(&cache.rails, &active_cities, true, z, x, y, &mut LineSink::Cpu(m_rails));
-
-    let city_out = compile_city_layers(
-        &active_cities,
-        z,
-        &mut LineSink::Cpu(m_streets),
-        &mut LineSink::Cpu(m_rtracks),
-        &mut LineSink::Cpu(m_walls),
-    );
+    let city_out = compile_line_and_city_groups(world, cache, &active_cities, z, x, y, &mut line_meshes);
+    if cancelled(cancel) {
+        return None;
+    }
 
     meshes[SliceLayerId::CityGround.index()] = city_out.ground;
     meshes[SliceLayerId::CityRailGround.index()] = city_out.rail_ground;
@@ -85,10 +132,37 @@ fn compile_all_vector_layers(
     }
 
     let (country, city, micro) = compile_symbol_layers(cache, atlas, &city_out.micro_labels, z, x, y);
+    if cancelled(cancel) {
+        return None;
+    }
     meshes[SliceLayerId::CountryLabels.index()] = country;
     meshes[SliceLayerId::CityLabels.index()] = city;
     meshes[SliceLayerId::CityMicroLabels.index()] = micro;
-    meshes
+    Some(meshes)
+}
+
+/// Cooperatively cancellable representative slice tile compiler. Checks `cancel` between terrain
+/// row bands and major vector layer groups, returning `None` immediately when cancelled.
+pub fn compile_slice_tile_cancellable(
+    world: &LoadedWorld,
+    cache: &SliceTileCache,
+    atlas: &GlyphMetricsTable,
+    z: u32,
+    x: u32,
+    y: u32,
+    cancel: &AtomicBool,
+) -> Option<CompiledSliceTile> {
+    if cancelled(cancel) {
+        return None;
+    }
+    let terrain_cache = world
+        .terrain_tile_cache()
+        .expect("SliceTileCache::build must be called before compile_slice_tile");
+    let (terrain_opt, meshes_opt) = rayon::join(
+        || build_terrain_field_tile_cancellable(&world.state, terrain_cache, z, x, y, Some(cancel)),
+        || compile_all_vector_layers_cancellable(world, cache, atlas, z, x, y, cancel),
+    );
+    Some(CompiledSliceTile { z, x, y, terrain_rgba32f: terrain_opt?, meshes: meshes_opt? })
 }
 
 /// Compiles the full representative bake-off tile (`260×260` RGBA32F terrain + all 22 vector and
@@ -102,12 +176,7 @@ pub fn compile_slice_tile(
     x: u32,
     y: u32,
 ) -> CompiledSliceTile {
-    let terrain_cache = world
-        .terrain_tile_cache()
-        .expect("SliceTileCache::build must be called before compile_slice_tile");
-    let (terrain_rgba32f, meshes) = rayon::join(
-        || build_terrain_field_tile(&world.state, terrain_cache, z, x, y),
-        || compile_all_vector_layers(world, cache, atlas, z, x, y),
-    );
-    CompiledSliceTile { z, x, y, terrain_rgba32f, meshes }
+    let never = AtomicBool::new(false);
+    compile_slice_tile_cancellable(world, cache, atlas, z, x, y, &never)
+        .expect("uncancelled compile_slice_tile always produces a tile")
 }

@@ -24,7 +24,9 @@ fn encode<T: Serialize>(value: &T, what: &str) -> Result<Vec<u8>, String> {
 /// and per-settlement city synthesis without re-encoding.
 pub struct LoadedWorld {
     pub state: WorldState,
-    caches: std::sync::Mutex<crate::gen::city::CityCaches>,
+    /// Pool of reusable `CityCaches` instances checked out per synthesis call so concurrent city
+    /// synthesis across Rayon workers never serializes on a single coarse lock.
+    caches: std::sync::Mutex<Vec<crate::gen::city::CityCaches>>,
     terrain_tile: Option<crate::terrain_tile::TerrainTileCache>,
     pre_tri_rivers: Option<Vec<crate::terrain_tile::PreTriPoly>>,
     pre_river_lines: Option<Vec<crate::terrain_tile::PreprojectedRiverLine>>,
@@ -37,7 +39,7 @@ impl LoadedWorld {
     pub fn from_state(state: WorldState) -> Self {
         Self {
             state,
-            caches: std::sync::Mutex::new(crate::gen::city::CityCaches::new()),
+            caches: std::sync::Mutex::new(Vec::new()),
             terrain_tile: None,
             pre_tri_rivers: None,
             pre_river_lines: None,
@@ -81,6 +83,7 @@ impl LoadedWorld {
     }
 
     fn invalidate_tile_caches(&mut self) {
+        self.caches.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.terrain_tile = None;
         self.pre_tri_rivers = None;
         self.pre_river_lines = None;
@@ -262,15 +265,73 @@ impl LoadedWorld {
         self.pre_river_lines.as_deref()
     }
 
-    /// Thread-safe settlement geometry synthesis reusing the resident world's `CityCaches`.
+    /// Thread-safe settlement geometry synthesis checking out a reusable `CityCaches` from the
+    /// pool so concurrent cities synthesize in parallel without holding a global mutex.
     pub fn synthesize_settlement_geometry(&self, index: usize) -> Option<crate::core::RealizedSettlementGeometry> {
         let settlement = self.state.settlements.get(index)?;
-        let caches = self.caches.lock().unwrap_or_else(|e| e.into_inner());
-        Some(crate::gen::city::synthesize_city::synthesize_settlement_geometry(
+        let caches = self
+            .caches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop()
+            .unwrap_or_default();
+        let geom = crate::gen::city::synthesize_city::synthesize_settlement_geometry(
             &self.state,
             settlement,
             &caches,
-        ))
+        );
+        self.caches.lock().unwrap_or_else(|e| e.into_inner()).push(caches);
+        Some(geom)
+    }
+
+    /// Collects all unique non-ASCII characters (plus their uppercase forms) from world polity,
+    /// settlement, ward, river, waterbody, volcano, and rural-site names so every rendering engine
+    /// builds the exact same glyph atlas charset.
+    pub fn world_extra_chars(&self) -> String {
+        let mut chars = Vec::new();
+        let mut push_str = |s: &str| {
+            for ch in s.chars() {
+                if !ch.is_ascii() {
+                    chars.push(ch);
+                    for uc in ch.to_uppercase() {
+                        if !uc.is_ascii() {
+                            chars.push(uc);
+                        }
+                    }
+                }
+            }
+        };
+        for p in &self.state.polities {
+            push_str(&p.name);
+        }
+        for s in &self.state.settlements {
+            push_str(&s.name);
+            for w in &s.wards {
+                push_str(&w.name);
+            }
+            if let Some(ref g) = s.realized_geometry {
+                for l in &g.labels {
+                    push_str(&l.text);
+                }
+            }
+        }
+        for r in &self.state.rivers {
+            push_str(&r.name);
+        }
+        for w in &self.state.waterbodies {
+            if let Some(ref name) = w.name {
+                push_str(name);
+            }
+        }
+        for v in &self.state.volcanoes {
+            push_str(&v.name);
+        }
+        for rs in self.state.rural_sites.as_deref().unwrap_or(&[]) {
+            push_str(&rs.name);
+        }
+        chars.sort_unstable();
+        chars.dedup();
+        chars.into_iter().collect()
     }
 
     /// `synthesizeRuralSiteGeometry(state, state.ruralSites[index])`.

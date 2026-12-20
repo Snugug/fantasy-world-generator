@@ -6,22 +6,55 @@ use crate::tile_clip::TILE_EXTENT;
 
 pub const PX_TO_TILE: f64 = 8.0;
 const REALM_TITLE_SHIFTS: [f64; 4] = [-2.0, 2.0, -3.0, 3.0];
+const COLLISION_GRID_DIM: usize = 16;
+const COLLISION_MIN: f64 = -1024.0;
+const COLLISION_INV_SPAN: f64 = COLLISION_GRID_DIM as f64 / (TILE_EXTENT + 2048.0);
 
-/// Compact cache-friendly 2D AABB collision set for per-tile symbol placement.
-#[derive(Default)]
+/// Fast 16×16 tile-space grid AABB collision index (eliminating O(N²) linear scans).
 pub struct BoxCollisionIndex {
     boxes: Vec<[f64; 4]>,
+    cells: [Vec<u32>; COLLISION_GRID_DIM * COLLISION_GRID_DIM],
+}
+
+impl Default for BoxCollisionIndex {
+    fn default() -> Self {
+        Self { boxes: Vec::new(), cells: std::array::from_fn(|_| Vec::new()) }
+    }
+}
+
+#[inline]
+fn collision_cell_range(b: [f64; 4]) -> (usize, usize, usize, usize) {
+    let clamp = |v: f64| (((v - COLLISION_MIN) * COLLISION_INV_SPAN).floor() as isize).clamp(0, (COLLISION_GRID_DIM - 1) as isize) as usize;
+    (clamp(b[0]), clamp(b[2]), clamp(b[1]), clamp(b[3]))
 }
 
 impl BoxCollisionIndex {
     pub fn collides(&self, b: [f64; 4]) -> bool {
-        self.boxes
-            .iter()
-            .any(|o| b[0] <= o[2] && b[2] >= o[0] && b[1] <= o[3] && b[3] >= o[1])
+        let (x0, x1, y0, y1) = collision_cell_range(b);
+        for gy in y0..=y1 {
+            let row = gy * COLLISION_GRID_DIM;
+            for gx in x0..=x1 {
+                for &idx in &self.cells[row + gx] {
+                    let o = self.boxes[idx as usize];
+                    if b[0] <= o[2] && b[2] >= o[0] && b[1] <= o[3] && b[3] >= o[1] {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     pub fn insert(&mut self, b: [f64; 4]) {
+        let id = self.boxes.len() as u32;
         self.boxes.push(b);
+        let (x0, x1, y0, y1) = collision_cell_range(b);
+        for gy in y0..=y1 {
+            let row = gy * COLLISION_GRID_DIM;
+            for gx in x0..=x1 {
+                self.cells[row + gx].push(id);
+            }
+        }
     }
 }
 

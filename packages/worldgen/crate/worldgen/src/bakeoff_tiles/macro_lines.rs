@@ -1,13 +1,15 @@
 //! Per-tile compilation of macro `Routes` and `Rails` with city-footprint clipping and rail hub
-//! deflection at `z >= 7`, targeting either CPU `LineMesh` or Candidate A's GPU `ClippedSegment`s.
+//! deflection at `z >= 7`, targeting either CPU `LineMesh` or GPU `ClippedSegment`s.
 
 use super::cache::{IndexedSettlement, SliceTileCache};
-use super::line_extrude::{clip_tile_polyline_with_phase, LineSink, DEFAULT_MAX_MITER};
+use super::line_extrude::{clip_tile_polyline_with_phase, LineSink, TileLineRun, DEFAULT_MAX_MITER};
 use super::macro_adjust::{adjust_rail_runs, adjust_road_runs, poly_bbox};
 use super::macro_prep::{PreprojectedMacroLine, STATION_THROUGH_SCALAR_B};
+use super::spatial_grid::MercatorCsrGrid;
 use crate::core::city_geometry::{CityGroundKind, RealizedSettlementGeometry, CITY_METER_SCALE};
 use crate::core::geo::{deg_to_rad, lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat};
 use crate::loaded_world::LoadedWorld;
+use crate::math::len2;
 use crate::tile_clip::{ClipBox, TileFrame, TILE_EXTENT};
 use crate::tile_lines::LinePt;
 use std::sync::Arc;
@@ -25,6 +27,7 @@ pub struct ActiveCityFootprint {
     pub urban_hull: Option<Vec<[f64; 2]>>,
     pub urban_box: [f64; 4],
     pub station_quad: Option<Vec<[f64; 2]>>,
+    pub station_box: Option<[f64; 4]>,
     pub rail_throat: Option<RailThroatFrame>,
     pub geom: Arc<RealizedSettlementGeometry>,
 }
@@ -95,6 +98,7 @@ fn build_active_city(
         }
         None => (450.0 * tu_per_m, None, None),
     };
+    let station_box = station_quad.as_deref().map(poly_bbox);
     ActiveCityFootprint {
         origin_x,
         origin_y,
@@ -103,6 +107,7 @@ fn build_active_city(
         urban_hull,
         urban_box,
         station_quad,
+        station_box,
         rail_throat,
         geom,
     }
@@ -133,6 +138,57 @@ pub fn resolve_active_cities(
     out
 }
 
+/// Streams a normalized Mercator polyline directly into tile-space clipped runs (preserving phase)
+/// without allocating a full unclipped projected coordinate vector.
+fn clip_norm_polyline_with_phase(frame: &TileFrame, nx: &[f64], ny: &[f64], clip: ClipBox) -> Vec<TileLineRun> {
+    if nx.len() < 2 {
+        return Vec::new();
+    }
+    let mut runs = Vec::new();
+    let mut cur: Vec<[f64; 2]> = Vec::new();
+    let mut cur_start = 0.0;
+    let mut cum = 0.0;
+    let mut a = frame.to_tile([nx[0], ny[0]]);
+    for i in 1..nx.len() {
+        let b = frame.to_tile([nx[i], ny[i]]);
+        let seg_len = len2(b[0] - a[0], b[1] - a[1]);
+        if let Some((t0, t1)) = clip.segment(a, b) {
+            let p0 = [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0];
+            let p1 = [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1];
+            if cur.is_empty() || t0 > 1e-6 {
+                if cur.len() >= 2 {
+                    runs.push(TileLineRun { pts: std::mem::take(&mut cur), start_dist: cur_start });
+                } else {
+                    cur.clear();
+                }
+                cur_start = cum + t0 * seg_len;
+                cur.push(p0);
+            }
+            let prev = *cur.last().unwrap();
+            if (p1[0] - prev[0]).powi(2) + (p1[1] - prev[1]).powi(2) > 1e-6 {
+                cur.push(p1);
+            }
+            if t1 < 1.0 - 1e-6 {
+                if cur.len() >= 2 {
+                    runs.push(TileLineRun { pts: std::mem::take(&mut cur), start_dist: cur_start });
+                } else {
+                    cur.clear();
+                }
+            }
+        } else if cur.len() >= 2 {
+            runs.push(TileLineRun { pts: std::mem::take(&mut cur), start_dist: cur_start });
+        } else {
+            cur.clear();
+        }
+        cum += seg_len;
+        a = b;
+    }
+    if cur.len() >= 2 {
+        runs.push(TileLineRun { pts: cur, start_dist: cur_start });
+    }
+    runs
+}
+
 fn emit_runs_clipped(
     runs: &[Vec<[f64; 2]>],
     style: [f32; 2],
@@ -148,6 +204,58 @@ fn emit_runs_clipped(
     }
 }
 
+fn rail_adjust_clip(cities: &[ActiveCityFootprint]) -> ClipBox {
+    let mut buf = 512.0_f64;
+    for city in cities {
+        if let Some(ref th) = city.rail_throat {
+            let need = th.deflect_r + 128.0;
+            buf = buf.max(need.min(8192.0));
+        }
+    }
+    ClipBox::with_buffer(buf)
+}
+
+fn compile_one_macro_line(
+    line: &PreprojectedMacroLine,
+    frame: &TileFrame,
+    cities: &[ActiveCityFootprint],
+    is_rails: bool,
+    adjust_clip: ClipBox,
+    sink: &mut LineSink<'_>,
+    scratch: &mut Vec<LinePt>,
+    through_runs: &mut Vec<Vec<[f64; 2]>>,
+) {
+    let style = [line.fid, line.cat];
+    let (sa, sb) = (f64::from(line.scalar_a), f64::from(line.scalar_b));
+    if cities.is_empty() {
+        for clipped in clip_norm_polyline_with_phase(frame, &line.nx, &line.ny, MACRO_CLIP) {
+            sink.push_tile_run(&clipped, style, sa, sb, DEFAULT_MAX_MITER, scratch);
+        }
+        return;
+    }
+    let pre_runs: Vec<Vec<[f64; 2]>> = clip_norm_polyline_with_phase(frame, &line.nx, &line.ny, adjust_clip)
+        .into_iter()
+        .map(|r| r.pts)
+        .collect();
+    if pre_runs.is_empty() {
+        return;
+    }
+    if is_rails {
+        through_runs.clear();
+        let runs = if line.is_tunnel {
+            pre_runs
+        } else {
+            adjust_rail_runs(pre_runs, line.route_id, cities, through_runs)
+        };
+        emit_runs_clipped(&runs, style, sa, sb, sink, scratch);
+        emit_runs_clipped(through_runs, style, sa, f64::from(STATION_THROUGH_SCALAR_B), sink, scratch);
+    } else {
+        let skip_handoff = line.cat > 3.5 || line.scalar_b == 3.0 || line.scalar_b == 4.0;
+        let runs = adjust_road_runs(pre_runs, cities, skip_handoff);
+        emit_runs_clipped(&runs, style, sa, sb, sink, scratch);
+    }
+}
+
 /// Compiles macro `Routes` or `Rails` for tile `(z, x, y)` into `sink`.
 pub fn compile_macro_line_layer(
     lines: &[PreprojectedMacroLine],
@@ -160,31 +268,38 @@ pub fn compile_macro_line_layer(
 ) {
     let frame = TileFrame::new(z, x, y);
     let touch_clip = if cities.is_empty() { MACRO_CLIP } else { ClipBox::with_buffer(512.0) };
+    let adjust_clip = if is_rails && !cities.is_empty() { rail_adjust_clip(cities) } else { touch_clip };
     let mut scratch = Vec::with_capacity(256);
     let mut through_runs = Vec::new();
     for line in lines.iter().filter(|l| frame.touches(touch_clip, [l.min_nx, l.min_ny], [l.max_nx, l.max_ny])) {
-        let proj: Vec<[f64; 2]> = line.nx.iter().zip(&line.ny).map(|(&mx, &my)| frame.to_tile([mx, my])).collect();
-        let style = [line.fid, line.cat];
-        let (sa, sb) = (f64::from(line.scalar_a), f64::from(line.scalar_b));
-        if cities.is_empty() {
-            for clipped in clip_tile_polyline_with_phase(&proj, MACRO_CLIP, 0.0) {
-                sink.push_tile_run(&clipped, style, sa, sb, DEFAULT_MAX_MITER, &mut scratch);
-            }
+        compile_one_macro_line(line, &frame, cities, is_rails, adjust_clip, sink, &mut scratch, &mut through_runs);
+    }
+}
+
+/// CSR-grid accelerated macro `Routes` / `Rails` compiler for tile `(z, x, y)`.
+pub fn compile_macro_line_layer_indexed(
+    lines: &[PreprojectedMacroLine],
+    grid: &MercatorCsrGrid,
+    cities: &[ActiveCityFootprint],
+    is_rails: bool,
+    z: u32,
+    x: u32,
+    y: u32,
+    sink: &mut LineSink<'_>,
+) {
+    let frame = TileFrame::new(z, x, y);
+    let touch_clip = if cities.is_empty() { MACRO_CLIP } else { ClipBox::with_buffer(512.0) };
+    let adjust_clip = if is_rails && !cities.is_empty() { rail_adjust_clip(cities) } else { touch_clip };
+    let [lo, hi] = frame.normalized(touch_clip);
+    let mut cands = Vec::new();
+    grid.collect_sorted(lo, hi, &mut cands);
+    let mut scratch = Vec::with_capacity(256);
+    let mut through_runs = Vec::new();
+    for &idx in &cands {
+        let line = &lines[idx as usize];
+        if !frame.touches(touch_clip, [line.min_nx, line.min_ny], [line.max_nx, line.max_ny]) {
             continue;
         }
-        if is_rails {
-            through_runs.clear();
-            let runs = if line.is_tunnel {
-                vec![proj]
-            } else {
-                adjust_rail_runs(vec![proj], line.route_id, cities, &mut through_runs)
-            };
-            emit_runs_clipped(&runs, style, sa, sb, sink, &mut scratch);
-            emit_runs_clipped(&through_runs, style, sa, f64::from(STATION_THROUGH_SCALAR_B), sink, &mut scratch);
-        } else {
-            let skip_handoff = line.cat > 3.5 || line.scalar_b == 3.0 || line.scalar_b == 4.0;
-            let runs = adjust_road_runs(vec![proj], cities, skip_handoff);
-            emit_runs_clipped(&runs, style, sa, sb, sink, &mut scratch);
-        }
+        compile_one_macro_line(line, &frame, cities, is_rails, adjust_clip, sink, &mut scratch, &mut through_runs);
     }
 }

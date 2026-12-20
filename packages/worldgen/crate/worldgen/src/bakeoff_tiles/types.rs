@@ -237,59 +237,46 @@ pub struct GlyphEntry {
 }
 
 /// Compact immutable SDF glyph metrics table shared across Rayon worker threads.
+/// Uses an O(1) direct `[Option<GlyphEntry>; 128]` ASCII fast-path and `FxHashMap` for Unicode.
 #[derive(Clone, Debug)]
 pub struct GlyphMetricsTable {
     pub base_font_size: f32,
     pub atlas_pad: f32,
+    ascii: [Option<GlyphEntry>; 128],
     glyphs: FxHashMap<u32, GlyphEntry>,
 }
 
 impl GlyphMetricsTable {
+    fn insert_entry(ascii: &mut [Option<GlyphEntry>; 128], glyphs: &mut FxHashMap<u32, GlyphEntry>, cp: u32, e: GlyphEntry) {
+        if cp < 128 {
+            ascii[cp as usize] = Some(e);
+        }
+        glyphs.insert(cp, e);
+    }
+
     /// Deterministic ASCII + rank-marker metrics table for unit tests without a browser Canvas.
     pub fn ascii_default() -> Self {
-        let base_font_size = 48.0_f32;
-        let atlas_pad = 12.0_f32;
-        let mut glyphs = FxHashMap::default();
-        let cols = 16usize;
+        let (base_font_size, atlas_pad, cols) = (48.0_f32, 12.0_f32, 16usize);
         let cell = 1.0_f32 / cols as f32;
+        let mut ascii = [None; 128];
+        let mut glyphs = FxHashMap::default();
         for (idx, cp) in (32u32..=126u32).enumerate() {
-            let col = (idx % cols) as f32;
-            let row = (idx / cols) as f32;
-            let advance = if cp == 32 { 16.0 } else { 28.0 };
-            glyphs.insert(
-                cp,
-                GlyphEntry {
-                    u0: col * cell,
-                    v0: row * cell,
-                    u1: (col + 0.9) * cell,
-                    v1: (row + 0.9) * cell,
-                    width: 48.0,
-                    height: 48.0,
-                    xoff: 2.0,
-                    yoff: 36.0,
-                    xadvance: advance,
-                },
-            );
+            let (col, row) = ((idx % cols) as f32, (idx / cols) as f32);
+            let e = GlyphEntry {
+                u0: col * cell, v0: row * cell, u1: (col + 0.9) * cell, v1: (row + 0.9) * cell,
+                width: 48.0, height: 48.0, xoff: 2.0, yoff: 36.0, xadvance: if cp == 32 { 16.0 } else { 28.0 },
+            };
+            Self::insert_entry(&mut ascii, &mut glyphs, cp, e);
         }
         for (k, ch) in RANK_MARKER_CHARS.iter().enumerate() {
-            let row = 6.0_f32;
-            let col = k as f32;
-            glyphs.insert(
-                *ch as u32,
-                GlyphEntry {
-                    u0: col * cell,
-                    v0: row * cell,
-                    u1: (col + 0.9) * cell,
-                    v1: (row + 0.9) * cell,
-                    width: 28.0,
-                    height: 28.0,
-                    xoff: 3.0,
-                    yoff: 11.0,
-                    xadvance: 24.0,
-                },
-            );
+            let (col, row) = (k as f32, 6.0_f32);
+            let e = GlyphEntry {
+                u0: col * cell, v0: row * cell, u1: (col + 0.9) * cell, v1: (row + 0.9) * cell,
+                width: 28.0, height: 28.0, xoff: 3.0, yoff: 11.0, xadvance: 24.0,
+            };
+            Self::insert_entry(&mut ascii, &mut glyphs, *ch as u32, e);
         }
-        Self { base_font_size, atlas_pad, glyphs }
+        Self { base_font_size, atlas_pad, ascii, glyphs }
     }
 
     /// Unpacks a flat JS-provided `Float32Array`:
@@ -298,27 +285,19 @@ impl GlyphMetricsTable {
         let base_font_size = data.first().copied().filter(|v| *v > 0.0).unwrap_or(48.0);
         let default_pad = if base_font_size >= 48.0 { 12.0 } else if base_font_size >= 36.0 { 4.0 } else { 3.0 };
         let atlas_pad = data.get(1).copied().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default_pad);
+        let mut ascii = [None; 128];
         let mut glyphs = FxHashMap::default();
         if data.len() > 2 {
             for rec in data[2..].chunks_exact(10) {
                 let cp = rec[0].round() as u32;
-                glyphs.insert(
-                    cp,
-                    GlyphEntry {
-                        u0: rec[1],
-                        v0: rec[2],
-                        u1: rec[3],
-                        v1: rec[4],
-                        width: rec[5],
-                        height: rec[6],
-                        xoff: rec[7],
-                        yoff: rec[8],
-                        xadvance: rec[9],
-                    },
-                );
+                let e = GlyphEntry {
+                    u0: rec[1], v0: rec[2], u1: rec[3], v1: rec[4],
+                    width: rec[5], height: rec[6], xoff: rec[7], yoff: rec[8], xadvance: rec[9],
+                };
+                Self::insert_entry(&mut ascii, &mut glyphs, cp, e);
             }
         }
-        Self { base_font_size, atlas_pad, glyphs }
+        Self { base_font_size, atlas_pad, ascii, glyphs }
     }
 
     /// Packs this metrics table back into the flat `f32` representation used by `from_packed_f32`.
@@ -339,6 +318,11 @@ impl GlyphMetricsTable {
 
     #[inline]
     pub fn get(&self, ch: char) -> Option<&GlyphEntry> {
-        self.glyphs.get(&(ch as u32))
+        let cp = ch as u32;
+        if cp < 128 {
+            self.ascii[cp as usize].as_ref()
+        } else {
+            self.glyphs.get(&cp)
+        }
     }
 }

@@ -4,8 +4,10 @@
 use super::cache::SliceTileCache;
 use super::city_layers::compile_city_layers;
 use super::line_extrude::LineSink;
-use super::macro_lines::{compile_macro_line_layer, resolve_active_cities, ActiveCityFootprint};
-use super::static_extract::{extract_river_lines, extract_river_polygons, extract_static_lines, extract_static_polygons};
+use super::macro_lines::{compile_macro_line_layer_indexed, resolve_active_cities, ActiveCityFootprint};
+use super::static_extract::{
+    extract_river_lines_indexed, extract_river_polygons_indexed, extract_static_lines_indexed, extract_static_polygons,
+};
 use super::symbols::compile_symbol_layers;
 use super::types::{GlyphMetricsTable, RawMesh, SliceLayerId, LINE_LAYER_COUNT, SLICE_LAYER_COUNT};
 use crate::core::VolcanoKind;
@@ -237,7 +239,7 @@ pub(super) fn populate_base_polygons(
         || {
             rayon::join(
                 || extract_static_polygons(static_cache, z, x, y),
-                || extract_river_polygons(pre_tri_rivers, z, x, y),
+                || extract_river_polygons_indexed(pre_tri_rivers, &cache.grids.pre_tri_rivers, z, x, y),
             )
         },
         || resolve_active_cities(world, cache, z, x, y),
@@ -270,9 +272,10 @@ pub fn compile_clipped_segments(
 
     let active_cities = populate_base_polygons(world, cache, z, x, y, &mut cpu_meshes);
     let [s_rivers, s_borders, s_coasts, s_frame, s_routes, s_rails, s_streets, s_rtracks, s_walls] = &mut segs;
-    extract_river_lines(pre_river_lines, z, x, y, &mut LineSink::GpuSegments(s_rivers));
-    extract_static_lines(
+    extract_river_lines_indexed(pre_river_lines, &cache.grids.pre_river_lines, z, x, y, &mut LineSink::GpuSegments(s_rivers));
+    extract_static_lines_indexed(
         static_cache,
+        &cache.grids,
         z,
         x,
         y,
@@ -280,8 +283,26 @@ pub fn compile_clipped_segments(
         &mut LineSink::GpuSegments(s_borders),
         &mut LineSink::GpuSegments(s_frame),
     );
-    compile_macro_line_layer(&cache.routes, &active_cities, false, z, x, y, &mut LineSink::GpuSegments(s_routes));
-    compile_macro_line_layer(&cache.rails, &active_cities, true, z, x, y, &mut LineSink::GpuSegments(s_rails));
+    compile_macro_line_layer_indexed(
+        &cache.routes,
+        &cache.grids.routes,
+        &active_cities,
+        false,
+        z,
+        x,
+        y,
+        &mut LineSink::GpuSegments(s_routes),
+    );
+    compile_macro_line_layer_indexed(
+        &cache.rails,
+        &cache.grids.rails,
+        &active_cities,
+        true,
+        z,
+        x,
+        y,
+        &mut LineSink::GpuSegments(s_rails),
+    );
 
     let city_out = compile_city_layers(
         &active_cities,

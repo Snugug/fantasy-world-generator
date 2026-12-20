@@ -1,12 +1,16 @@
 //! Immutable, `Sync`-safe world-level cache for representative bake-off tile compilation.
+//!
+//! Uses lock-free `OnceLock` slots for lazy on-demand city synthesis (no capital pre-synthesis)
+//! and 32×32 CSR spatial grids over `[0, 1]²` normalized Mercator for O(1) tile queries.
 
 use super::macro_prep::{build_macro_rails, build_macro_routes, PreprojectedMacroLine};
+use super::spatial_grid::MercatorCsrGrid;
 use crate::core::geo::{deg_to_rad, lon_lat_to_mercator_normalized, rad_to_deg};
 use crate::core::{AdministrativeTier, RealizedSettlementGeometry, RouteMedium, Settlement, WorldState};
 use crate::loaded_world::LoadedWorld;
 use crate::summaries::label_anchors::polity_label_anchors;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 
 /// Pre-indexed settlement bounding box and metadata for fast tile queries.
 #[derive(Clone, Debug)]
@@ -19,6 +23,10 @@ pub struct IndexedSettlement {
     pub min_lat: f64,
     pub max_lon: f64,
     pub max_lat: f64,
+    pub min_nx: f64,
+    pub min_ny: f64,
+    pub max_nx: f64,
+    pub max_ny: f64,
     pub population: f64,
     pub is_capital: bool,
     pub has_rail: bool,
@@ -35,6 +43,20 @@ pub struct LabelAnchor {
     pub min_zoom: u32,
 }
 
+/// 32×32 CSR spatial indices for all world-level vector & label collections.
+pub struct SliceSpatialGrids {
+    pub routes: MercatorCsrGrid,
+    pub rails: MercatorCsrGrid,
+    pub settlements: MercatorCsrGrid,
+    pub country_labels: MercatorCsrGrid,
+    pub city_labels: MercatorCsrGrid,
+    pub pre_river_lines: MercatorCsrGrid,
+    pub pre_tri_rivers: MercatorCsrGrid,
+    pub coastlines: MercatorCsrGrid,
+    pub borders: MercatorCsrGrid,
+    pub map_frame: MercatorCsrGrid,
+}
+
 /// Shared immutable tile compilation cache built once per world from `&mut LoadedWorld`.
 ///
 /// Safe to share across any number of Rayon threads via `&SliceTileCache`.
@@ -44,8 +66,10 @@ pub struct SliceTileCache {
     pub settlements: Vec<IndexedSettlement>,
     pub country_labels: Vec<LabelAnchor>,
     pub city_labels: Vec<LabelAnchor>,
+    pub grids: SliceSpatialGrids,
     capital_coord: (f64, f64),
-    settlement_geom: Mutex<FxHashMap<usize, Arc<RealizedSettlementGeometry>>>,
+    extra_chars: String,
+    settlement_geom: Vec<OnceLock<Option<Arc<RealizedSettlementGeometry>>>>,
 }
 
 fn settlement_rail_ids(state: &WorldState) -> FxHashSet<u32> {
@@ -74,15 +98,23 @@ fn index_settlement(index: usize, s: &Settlement, radius_m: f64, rail_ids: &FxHa
     let min_pad_lon = rad_to_deg(10_500.0 / (radius_m * cos_lat));
     let pad_lon = (max_lon_r * 5.0).max(min_pad_lon);
     let pad_lat = (max_lat_r * 5.0).max(min_pad_lat);
+    let (min_lon, max_lon) = (s.lon - pad_lon, s.lon + pad_lon);
+    let (min_lat, max_lat) = (s.lat - pad_lat, s.lat + pad_lat);
+    let [min_nx, min_ny] = lon_lat_to_mercator_normalized(min_lon, max_lat);
+    let [max_nx, max_ny] = lon_lat_to_mercator_normalized(max_lon, min_lat);
     IndexedSettlement {
         index,
         id: s.id,
         lon: s.lon,
         lat: s.lat,
-        min_lon: s.lon - pad_lon,
-        min_lat: s.lat - pad_lat,
-        max_lon: s.lon + pad_lon,
-        max_lat: s.lat + pad_lat,
+        min_lon,
+        min_lat,
+        max_lon,
+        max_lat,
+        min_nx,
+        min_ny,
+        max_nx,
+        max_ny,
         population: s.population,
         is_capital: s.administrative_tier == AdministrativeTier::Capital,
         has_rail: rail_ids.contains(&s.id),
@@ -108,14 +140,7 @@ fn build_country_labels(state: &WorldState) -> Vec<LabelAnchor> {
     for p in &state.polities {
         if let Some(&[lon, lat]) = anchors.get(&p.id) {
             let [nx, ny] = lon_lat_to_mercator_normalized(lon, lat);
-            out.push(LabelAnchor {
-                name: p.name.clone(),
-                nx,
-                ny,
-                category: 5.0,
-                priority: 100.0,
-                min_zoom: 0,
-            });
+            out.push(LabelAnchor { name: p.name.clone(), nx, ny, category: 5.0, priority: 100.0, min_zoom: 0 });
         }
     }
     out
@@ -144,8 +169,62 @@ fn build_city_labels(state: &WorldState) -> Vec<LabelAnchor> {
     out
 }
 
+fn build_spatial_grids(
+    world: &LoadedWorld,
+    routes: &[PreprojectedMacroLine],
+    rails: &[PreprojectedMacroLine],
+    settlements: &[IndexedSettlement],
+    country_labels: &[LabelAnchor],
+    city_labels: &[LabelAnchor],
+) -> SliceSpatialGrids {
+    let sc = world.static_vector_tile_cache().expect("static_vector_tile_cache initialized");
+    let rlines = world.pre_river_lines().expect("pre_river_lines initialized");
+    let rtris = world.pre_tri_rivers().expect("pre_tri_rivers initialized");
+
+    let (g_routes, (g_rails, g_settle)) = rayon::join(
+        || MercatorCsrGrid::build(routes.len(), |i| [routes[i].min_nx, routes[i].min_ny, routes[i].max_nx, routes[i].max_ny]),
+        || {
+            rayon::join(
+                || MercatorCsrGrid::build(rails.len(), |i| [rails[i].min_nx, rails[i].min_ny, rails[i].max_nx, rails[i].max_ny]),
+                || MercatorCsrGrid::build(settlements.len(), |i| [settlements[i].min_nx, settlements[i].min_ny, settlements[i].max_nx, settlements[i].max_ny]),
+            )
+        },
+    );
+    let ((g_clbl, g_slbl), (g_rl, g_rt)) = rayon::join(
+        || {
+            (
+                MercatorCsrGrid::build(country_labels.len(), |i| [country_labels[i].nx, country_labels[i].ny, country_labels[i].nx, country_labels[i].ny]),
+                MercatorCsrGrid::build(city_labels.len(), |i| [city_labels[i].nx, city_labels[i].ny, city_labels[i].nx, city_labels[i].ny]),
+            )
+        },
+        || {
+            (
+                MercatorCsrGrid::build(rlines.len(), |i| [rlines[i].min_nx, rlines[i].min_ny, rlines[i].max_nx, rlines[i].max_ny]),
+                MercatorCsrGrid::build(rtris.len(), |i| [rtris[i].min_nx, rtris[i].min_ny, rtris[i].max_nx, rtris[i].max_ny]),
+            )
+        },
+    );
+    let coastlines = MercatorCsrGrid::build(sc.coastlines.len(), |i| [sc.coastlines[i].min_nx, sc.coastlines[i].min_ny, sc.coastlines[i].max_nx, sc.coastlines[i].max_ny]);
+    let borders = MercatorCsrGrid::build(sc.borders.len(), |i| [sc.borders[i].min_nx, sc.borders[i].min_ny, sc.borders[i].max_nx, sc.borders[i].max_ny]);
+    let map_frame = MercatorCsrGrid::build(sc.map_frame.len(), |i| [sc.map_frame[i].min_nx, sc.map_frame[i].min_ny, sc.map_frame[i].max_nx, sc.map_frame[i].max_ny]);
+
+    SliceSpatialGrids {
+        routes: g_routes,
+        rails: g_rails,
+        settlements: g_settle,
+        country_labels: g_clbl,
+        city_labels: g_slbl,
+        pre_river_lines: g_rl,
+        pre_tri_rivers: g_rt,
+        coastlines,
+        borders,
+        map_frame,
+    }
+}
+
 impl SliceTileCache {
     /// Initializes all resident caches on `world` and builds the immutable `SliceTileCache`.
+    /// Does NOT pre-synthesize any city (including the capital); synthesis runs lazily on demand.
     pub fn build(world: &mut LoadedWorld) -> Self {
         world.ensure_tile_caches();
         let state = &world.state;
@@ -169,19 +248,20 @@ impl SliceTileCache {
             || rayon::join(|| build_country_labels(state), || build_city_labels(state)),
         );
 
-        let mut pre_geom = FxHashMap::default();
-        for (i, s) in state.settlements.iter().enumerate() {
-            if let Some(ref g) = s.realized_geometry {
-                pre_geom.insert(i, Arc::new((**g).clone()));
-            }
-        }
-        if let Some(cap) = best_cap {
-            if !pre_geom.contains_key(&cap.index) {
-                if let Some(g) = world.synthesize_settlement_geometry(cap.index) {
-                    pre_geom.insert(cap.index, Arc::new(g));
+        let settlement_geom: Vec<OnceLock<Option<Arc<RealizedSettlementGeometry>>>> = state
+            .settlements
+            .iter()
+            .map(|s| {
+                let lock = OnceLock::new();
+                if let Some(ref g) = s.realized_geometry {
+                    let _ = lock.set(Some(Arc::new((**g).clone())));
                 }
-            }
-        }
+                lock
+            })
+            .collect();
+
+        let grids = build_spatial_grids(world, &routes, &rails, &settlements, &country_labels, &city_labels);
+        let extra_chars = world.world_extra_chars();
 
         Self {
             routes,
@@ -189,9 +269,17 @@ impl SliceTileCache {
             settlements,
             country_labels,
             city_labels,
+            grids,
             capital_coord,
-            settlement_geom: Mutex::new(pre_geom),
+            extra_chars,
+            settlement_geom,
         }
+    }
+
+    /// Unique non-ASCII characters (plus uppercase forms) across all world names for glyph atlas parity.
+    #[inline]
+    pub fn world_extra_chars(&self) -> &str {
+        &self.extra_chars
     }
 
     /// Geographic `(lon, lat)` of the largest rail-connected capital (with graceful fallbacks).
@@ -211,18 +299,22 @@ impl SliceTileCache {
         (x, y)
     }
 
-    /// Thread-safe on-demand lookup/synthesis of a settlement's `RealizedSettlementGeometry`.
+    /// Lock-free O(1) lookup / single-flight on-demand synthesis of a settlement's geometry.
     pub fn resolve_settlement_geometry(
         &self,
         world: &LoadedWorld,
         index: usize,
     ) -> Option<Arc<RealizedSettlementGeometry>> {
-        if let Some(existing) = self.settlement_geom.lock().unwrap_or_else(|e| e.into_inner()).get(&index) {
-            return Some(Arc::clone(existing));
-        }
-        let geom = Arc::new(world.synthesize_settlement_geometry(index)?);
-        let mut map = self.settlement_geom.lock().unwrap_or_else(|e| e.into_inner());
-        Some(Arc::clone(map.entry(index).or_insert(geom)))
+        let slot = self.settlement_geom.get(index)?;
+        slot.get_or_init(|| world.synthesize_settlement_geometry(index).map(Arc::new))
+            .as_ref()
+            .map(Arc::clone)
+    }
+
+    /// Returns whether settlement `index` has already been synthesized/cached (test/diagnostic helper).
+    #[inline]
+    pub fn is_settlement_cached(&self, index: usize) -> bool {
+        self.settlement_geom.get(index).is_some_and(|slot| slot.get().is_some())
     }
 
     /// Returns all settlements whose padded geographic bounding box intersects `[min_lon..max_lon] × [min_lat..max_lat]`.
@@ -233,9 +325,17 @@ impl SliceTileCache {
         max_lon: f64,
         max_lat: f64,
     ) -> Vec<&IndexedSettlement> {
-        self.settlements
-            .iter()
-            .filter(|s| s.max_lon >= min_lon && s.min_lon <= max_lon && s.max_lat >= min_lat && s.min_lat <= max_lat)
+        let [lo_x, lo_y] = lon_lat_to_mercator_normalized(min_lon, max_lat);
+        let [hi_x, hi_y] = lon_lat_to_mercator_normalized(max_lon, min_lat);
+        let mut cands = Vec::new();
+        self.grids.settlements.collect_sorted([lo_x, lo_y], [hi_x, hi_y], &mut cands);
+        cands
+            .into_iter()
+            .filter_map(|idx| {
+                let s = &self.settlements[idx as usize];
+                (s.max_lon >= min_lon && s.min_lon <= max_lon && s.max_lat >= min_lat && s.min_lat <= max_lat)
+                    .then_some(s)
+            })
             .collect()
     }
 }

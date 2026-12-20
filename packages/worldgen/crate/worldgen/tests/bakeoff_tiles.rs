@@ -3,14 +3,15 @@
 //! vertex/index buffer invariants, thread-safe determinism, and Candidate A GPU tables.
 
 use fmg_worldgen::bakeoff_tiles::{
-    compile_clipped_segments, compile_slice_tile, export_terrain_gpu_tables, CompiledSliceTile,
-    GlyphMetricsTable, LayerKind, RawMesh, SliceLayerId, SliceTileCache, CLIPPED_SEGMENT_FLOATS,
-    LINE_LAYER_COUNT, SLICE_LAYER_COUNT,
+    compile_clipped_segments, compile_slice_tile, compile_slice_tile_cancellable, export_terrain_gpu_tables,
+    CompiledSliceTile, GlyphMetricsTable, LayerKind, RawMesh, SliceLayerId, SliceTileCache,
+    CLIPPED_SEGMENT_FLOATS, LINE_LAYER_COUNT, SLICE_LAYER_COUNT,
 };
 use fmg_worldgen::core::geo::lon_lat_to_mercator_normalized;
 use fmg_worldgen::core::LandmassTemplate;
 use fmg_worldgen::loaded_world::LoadedWorld;
 use fmg_worldgen::pipeline::{generate_world, GenerateWorldParams};
+use std::sync::atomic::AtomicBool;
 use std::sync::OnceLock;
 
 fn assert_send_sync<T: Send + Sync>() {}
@@ -223,5 +224,49 @@ fn terrain_gpu_tables_and_clipped_segments_are_valid() {
         if !full.mesh(*layer).is_empty() {
             assert!(!data.is_empty(), "expected clipped segments for non-empty line layer {:?}", layer);
         }
+    }
+}
+
+#[test]
+fn cancellation_lazy_capital_and_extra_chars_invariants() {
+    // Fresh world to verify NO capital pre-synthesis happens during SliceTileCache::build
+    let params = GenerateWorldParams {
+        world_seed: 2027,
+        target_cell_count: Some(2_000),
+        template: Some(LandmassTemplate::Continents),
+        ..Default::default()
+    };
+    let state = generate_world(&params, &mut |_, _| {});
+    let mut world = LoadedWorld::from_state(state);
+    let cache = SliceTileCache::build(&mut world);
+
+    for (i, s) in world.state.settlements.iter().enumerate() {
+        if s.realized_geometry.is_none() {
+            assert!(
+                !cache.is_settlement_cached(i),
+                "settlement {i} must not be pre-synthesized in SliceTileCache::build"
+            );
+        }
+    }
+
+    assert_eq!(cache.world_extra_chars(), world.world_extra_chars());
+    assert!(cache.world_extra_chars().chars().all(|c| !c.is_ascii()));
+
+    let atlas = GlyphMetricsTable::ascii_default();
+    let (x, y) = cache.capital_tile_coord(14);
+
+    // Pre-cancelled token returns None immediately
+    let cancelled = AtomicBool::new(true);
+    assert!(compile_slice_tile_cancellable(&world, &cache, &atlas, 14, x, y, &cancelled).is_none());
+
+    // Uncancelled token compiles normally and triggers lazy capital synthesis
+    let active = AtomicBool::new(false);
+    let tile = compile_slice_tile_cancellable(&world, &cache, &atlas, 14, x, y, &active)
+        .expect("uncancelled compile must succeed");
+    assert_valid_tile(&tile);
+    let repeat = compile_slice_tile(&world, &cache, &atlas, 14, x, y);
+    assert_eq!(tile.terrain_rgba32f, repeat.terrain_rgba32f);
+    for layer in SliceLayerId::ALL {
+        assert_eq!(tile.mesh(layer), repeat.mesh(layer));
     }
 }

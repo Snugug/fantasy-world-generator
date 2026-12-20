@@ -85,8 +85,7 @@ pub fn adjust_road_runs(
         }
     }
     for city in cities {
-        if let Some(ref quad) = city.station_quad {
-            let b = poly_bbox(quad);
+        if let (Some(ref quad), Some(b)) = (&city.station_quad, city.station_box) {
             runs = clip_runs_outside_predicate(runs, |p| {
                 p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] && point_in_ring(p, quad)
             });

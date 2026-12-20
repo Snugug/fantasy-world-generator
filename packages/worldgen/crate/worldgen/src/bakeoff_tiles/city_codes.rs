@@ -1,13 +1,12 @@
-//! Exact shader numeric codes (`CITY_POLY_ROLE` / `CITY_LINE_KIND`), Sutherland-Hodgman
-//! tile-rectangle polygon clipping, and ear-clipping polygon accumulator for city layers.
+//! Exact shader numeric codes (`CITY_POLY_ROLE` / `CITY_LINE_KIND`) for city layers, plus
+//! re-exports of the ping-pong tile-rectangle polygon accumulator from `city_poly_acc.rs`.
 
-use super::types::RawMesh;
+pub use super::city_poly_acc::{project_quantized_into, CityClipScratch, PolyMeshAcc};
+
 use crate::core::city_geometry::{
     CityBuildingKind, CityFortNodeKind, CityGroundKind, CityLandmarkPartRole, CityStreetTier, CityWaterKind,
-    CITY_METER_SCALE,
 };
 use crate::core::WallMaterial;
-use crate::polygon_fill::{fill_triangles, FillScratch};
 use crate::tile_clip::TILE_EXTENT;
 
 pub const CITY_CLIP_MIN: f64 = -128.0;
@@ -137,136 +136,5 @@ pub fn wall_line_kind(mat: WallMaterial, ruined: bool, enclosure_rank: u32) -> f
         WallMaterial::ChitinResin => 16.0,
         WallMaterial::LivingThorn => 17.0,
         WallMaterial::BrassLattice => 18.0,
-    }
-}
-
-/// Projects quantized city coordinates `[qx, qy, ...]` (0.25 m units) into tile space.
-pub fn project_quantized_pairs(coords: &[i16], ox: f64, oy: f64, scale: f64) -> Vec<[f64; 2]> {
-    let mut out = Vec::with_capacity(coords.len() / 2);
-    let inv_s = scale / CITY_METER_SCALE;
-    for pair in coords.chunks_exact(2) {
-        out.push([ox + (pair[0] as f64) * inv_s, oy - (pair[1] as f64) * inv_s]);
-    }
-    out
-}
-
-/// Shifts a projected ring by `(dx, dy)` in tile units (used for building/landmark shadows).
-pub fn shift_ring(ring: &[[f64; 2]], dx: f64, dy: f64) -> Vec<[f64; 2]> {
-    ring.iter().map(|&[x, y]| [x + dx, y + dy]).collect()
-}
-
-fn clip_half_plane(src: &[[f64; 2]], axis: usize, limit: f64, keep_ge: bool) -> Vec<[f64; 2]> {
-    if src.len() < 3 {
-        return Vec::new();
-    }
-    let inside = |p: [f64; 2]| if keep_ge { p[axis] >= limit } else { p[axis] <= limit };
-    let mut out = Vec::with_capacity(src.len() + 2);
-    let mut prev = *src.last().unwrap();
-    let mut prev_in = inside(prev);
-    for &cur in src {
-        let cur_in = inside(cur);
-        if cur_in != prev_in {
-            let d = cur[axis] - prev[axis];
-            let t = if d.abs() > 1e-12 { (limit - prev[axis]) / d } else { 0.0 };
-            let mut cut = [prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t];
-            cut[axis] = limit;
-            out.push(cut);
-        }
-        if cur_in {
-            out.push(cur);
-        }
-        prev = cur;
-        prev_in = cur_in;
-    }
-    out
-}
-
-/// Clips a ring against `[CITY_CLIP_MIN, CITY_CLIP_MAX]^2`; returns empty when outside.
-pub fn clip_ring_to_tile(ring: &[[f64; 2]]) -> Vec<[f64; 2]> {
-    if ring.len() < 3 {
-        return Vec::new();
-    }
-    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for &[x, y] in ring {
-        x0 = x0.min(x);
-        y0 = y0.min(y);
-        x1 = x1.max(x);
-        y1 = y1.max(y);
-    }
-    if x1 < CITY_CLIP_MIN || x0 > CITY_CLIP_MAX || y1 < CITY_CLIP_MIN || y0 > CITY_CLIP_MAX {
-        return Vec::new();
-    }
-    if x0 >= CITY_CLIP_MIN && x1 <= CITY_CLIP_MAX && y0 >= CITY_CLIP_MIN && y1 <= CITY_CLIP_MAX {
-        return ring.to_vec();
-    }
-    let r = clip_half_plane(ring, 0, CITY_CLIP_MIN, true);
-    let r = clip_half_plane(&r, 0, CITY_CLIP_MAX, false);
-    let r = clip_half_plane(&r, 1, CITY_CLIP_MIN, true);
-    let r = clip_half_plane(&r, 1, CITY_CLIP_MAX, false);
-    if r.len() >= 3 { r } else { Vec::new() }
-}
-
-/// Accumulates triangulated 6-float city polygon vertices (`[x, y, fid, cat, scalar_a, scalar_b]`).
-#[derive(Default)]
-pub struct PolyMeshAcc {
-    pub verts: Vec<f32>,
-    pub indices: Vec<u32>,
-    v_count: u32,
-}
-
-impl PolyMeshAcc {
-    pub fn push_clipped_poly(
-        &mut self,
-        outer: &[[f64; 2]],
-        holes: &[Vec<[f64; 2]>],
-        attrs: [f32; 4],
-        scratch: &mut FillScratch,
-    ) -> bool {
-        let c_outer = clip_ring_to_tile(outer);
-        if c_outer.len() < 3 {
-            return false;
-        }
-        let mut pts = c_outer;
-        let mut ring_starts = Vec::new();
-        for h in holes {
-            let ch = clip_ring_to_tile(h);
-            if ch.len() >= 3 {
-                ring_starts.push(pts.len());
-                pts.extend(ch);
-            }
-        }
-        let tris = fill_triangles(&pts, &ring_starts, scratch);
-        if tris.is_empty() {
-            return false;
-        }
-        let base = self.v_count;
-        let [fid, cat, sa, sb] = attrs;
-        self.verts.reserve(pts.len() * 6);
-        for &[x, y] in &pts {
-            self.verts.extend_from_slice(&[x as f32, y as f32, fid, cat, sa, sb]);
-        }
-        self.indices.reserve(tris.len() * 3);
-        for &[a, b, c] in tris {
-            self.indices.extend_from_slice(&[base + a, base + b, base + c]);
-        }
-        self.v_count += pts.len() as u32;
-        true
-    }
-
-    pub fn append(&mut self, other: &Self) {
-        if other.indices.is_empty() {
-            return;
-        }
-        let base = self.v_count;
-        self.verts.extend_from_slice(&other.verts);
-        self.indices.reserve(other.indices.len());
-        for &i in &other.indices {
-            self.indices.push(base + i);
-        }
-        self.v_count += other.v_count;
-    }
-
-    pub fn into_raw(self) -> RawMesh {
-        RawMesh { vertices: self.verts, indices: self.indices }
     }
 }

@@ -11,9 +11,10 @@ use super::symbol_layout::{
     CenteredSpec, SymbolAcc, PX_TO_TILE,
 };
 use super::types::{GlyphMetricsTable, RawMesh, RANK_MARKER_CHARS};
-use crate::tile_clip::{TileFrame, TILE_EXTENT};
+use crate::tile_clip::{ClipBox, TileFrame, TILE_EXTENT};
 
 const SYMBOL_BUF: f64 = 1024.0;
+const SYMBOL_CLIP: ClipBox = ClipBox::with_buffer(SYMBOL_BUF);
 
 #[inline]
 fn in_symbol_buffer(pt: [f64; 2]) -> bool {
@@ -84,25 +85,28 @@ fn label_candidates(pt: [f64; 2], half_icon: f64, fs: f64, total_adv: f64, zoom_
 }
 
 fn compile_country_labels(cache: &SliceTileCache, atlas: &GlyphMetricsTable, frame: &TileFrame, z: u32) -> RawMesh {
+    let [lo, hi] = frame.normalized(SYMBOL_CLIP);
     let mut avoid = BoxCollisionIndex::default();
     let zoom_grow = settlement_zoom_scale(z);
-    for c in &cache.city_labels {
+    cache.grids.city_labels.for_each_in_box(lo, hi, |idx| {
+        let c = &cache.city_labels[idx as usize];
         if c.category >= 4.0 {
             let pt = frame.to_tile([c.nx, c.ny]);
             if in_symbol_buffer(pt) {
                 avoid.insert(compute_icon_box(pt, 7.0, zoom_grow));
             }
         }
-    }
-    let mut items: Vec<([f64; 2], &str, f32)> = cache
-        .country_labels
-        .iter()
-        .filter(|a| z >= a.min_zoom && !a.name.is_empty())
-        .filter_map(|a| {
+    });
+    let mut items: Vec<([f64; 2], &str, f32)> = Vec::new();
+    cache.grids.country_labels.for_each_in_box(lo, hi, |idx| {
+        let a = &cache.country_labels[idx as usize];
+        if z >= a.min_zoom && !a.name.is_empty() {
             let pt = frame.to_tile([a.nx, a.ny]);
-            in_symbol_buffer(pt).then_some((pt, a.name.as_str(), a.priority))
-        })
-        .collect();
+            if in_symbol_buffer(pt) {
+                items.push((pt, a.name.as_str(), a.priority));
+            }
+        }
+    });
     items.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.1.cmp(b.1)));
     let mut acc = SymbolAcc::default();
     let mut tree = BoxCollisionIndex::default();
@@ -158,15 +162,17 @@ fn place_city_icons<'a>(
 }
 
 fn compile_city_labels(cache: &SliceTileCache, atlas: &GlyphMetricsTable, frame: &TileFrame, z: u32) -> RawMesh {
-    let mut specs: Vec<CitySymbolSpec<'_>> = cache
-        .city_labels
-        .iter()
-        .filter(|a| z >= a.min_zoom && !a.name.is_empty())
-        .filter_map(|a| {
+    let [lo, hi] = frame.normalized(SYMBOL_CLIP);
+    let mut specs: Vec<CitySymbolSpec<'_>> = Vec::new();
+    cache.grids.city_labels.for_each_in_box(lo, hi, |idx| {
+        let a = &cache.city_labels[idx as usize];
+        if z >= a.min_zoom && !a.name.is_empty() {
             let pt = frame.to_tile([a.nx, a.ny]);
-            in_symbol_buffer(pt).then(|| classify_city_label(&a.name, pt, a.category, a.priority))
-        })
-        .collect();
+            if in_symbol_buffer(pt) {
+                specs.push(classify_city_label(&a.name, pt, a.category, a.priority));
+            }
+        }
+    });
     specs.sort_by(|a, b| a.tier.cmp(&b.tier).then_with(|| b.priority.total_cmp(&a.priority)).then_with(|| a.name.cmp(b.name)));
 
     let zoom_grow = settlement_zoom_scale(z);

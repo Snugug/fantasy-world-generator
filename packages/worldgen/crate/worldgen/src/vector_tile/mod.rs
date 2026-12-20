@@ -19,6 +19,7 @@ mod ring_group;
 mod tri_grid;
 mod voronoi_topo;
 
+use crate::bakeoff_tiles::RawMesh;
 use crate::core::{derive_seed, GeoBounds, WaterbodyKind, WorldState};
 use coastlines::{build_clipped_coastlines, StaticLineRaw};
 use line_clip::{compile_static_lines_for_tile, preproject_static_lines, PreprojectedStaticLine};
@@ -206,6 +207,31 @@ impl StaticVectorTileCache {
             borders,
             map_frame: preproject_static_lines(&map_frame_raw),
         }
+    }
+
+    /// Zero-copy typed extraction of `(map_ocean, landmass, lakes, polities)` polygon meshes for
+    /// tile `(z, x, y)`. Skips `biomes` and static lines and avoids `Vec<u8>` serialization.
+    pub fn clip_slice_polygons(&self, z: u32, x: u32, y: u32) -> (RawMesh, RawMesh, RawMesh, RawMesh) {
+        let ((p0, p1), (p2, p4)) = rayon::join(
+            || {
+                (
+                    clip_static_polys_for_tile(&self.map_ocean, z, x, y),
+                    clip_static_polys_for_tile(&self.landmass, z, x, y),
+                )
+            },
+            || {
+                (
+                    clip_static_polys_for_tile(&self.lakes, z, x, y),
+                    clip_static_polys_for_tile(&self.polities, z, x, y),
+                )
+            },
+        );
+        (
+            RawMesh { vertices: p0.verts, indices: p0.indices },
+            RawMesh { vertices: p1.verts, indices: p1.indices },
+            RawMesh { vertices: p2.verts, indices: p2.indices },
+            RawMesh { vertices: p4.verts, indices: p4.indices },
+        )
     }
 
     /// Compiles all 8 static layers for tile `(z, x, y)` into one 4-byte-aligned LE binary buffer:

@@ -2,6 +2,7 @@
 //! with (`river_triangulate.rs`), cut to the tile and packed as the renderer's polygon buffers.
 
 use super::river_triangulate::PreTriPoly;
+use crate::bakeoff_tiles::RawMesh;
 use crate::tile_clip::{ClipBox, Placement, TileFrame};
 
 /// What the river polygon layers keep of each tile: the tile and 128 units around it.
@@ -61,9 +62,9 @@ fn clip_poly(pre: &PreTriPoly, frame: &TileFrame, water: &mut TriAcc, bars: &mut
     }
 }
 
-/// Clips all pre-triangulated river water & gravel-bar triangles intersecting tile `(z, x, y)`
-/// and packs `[w_vlen, w_ilen, b_vlen, b_ilen, w_verts, w_indices, b_verts, b_indices]` LE.
-pub fn compile_river_water_tile_binary(polys: &[PreTriPoly], z: u32, x: u32, y: u32) -> Vec<u8> {
+/// Zero-copy typed extraction of `(river_water, river_bars)` meshes for tile `(z, x, y)` from
+/// all pre-triangulated river polygons touching the tile.
+pub fn compile_river_water_tile_meshes(polys: &[PreTriPoly], z: u32, x: u32, y: u32) -> (RawMesh, RawMesh) {
     let frame = TileFrame::new(z, x, y);
     let mut water = TriAcc::default();
     let mut bars = TriAcc::default();
@@ -72,20 +73,53 @@ pub fn compile_river_water_tile_binary(polys: &[PreTriPoly], z: u32, x: u32, y: 
             clip_poly(pre, &frame, &mut water, &mut bars);
         }
     }
+    (
+        RawMesh { vertices: water.verts, indices: water.indices },
+        RawMesh { vertices: bars.verts, indices: bars.indices },
+    )
+}
 
-    let total_words = 4 + water.verts.len() + water.indices.len() + bars.verts.len() + bars.indices.len();
+/// Zero-copy typed extraction of `(river_water, river_bars)` meshes for tile `(z, x, y)` visiting
+/// only the pre-filtered polygon `indices` from a spatial index.
+pub fn compile_river_water_tile_meshes_subset(
+    polys: &[PreTriPoly],
+    indices: &[u32],
+    z: u32,
+    x: u32,
+    y: u32,
+) -> (RawMesh, RawMesh) {
+    let frame = TileFrame::new(z, x, y);
+    let mut water = TriAcc::default();
+    let mut bars = TriAcc::default();
+    for &idx in indices {
+        let pre = &polys[idx as usize];
+        if frame.touches(RIVER_POLY_CLIP, [pre.min_nx, pre.min_ny], [pre.max_nx, pre.max_ny]) {
+            clip_poly(pre, &frame, &mut water, &mut bars);
+        }
+    }
+    (
+        RawMesh { vertices: water.verts, indices: water.indices },
+        RawMesh { vertices: bars.verts, indices: bars.indices },
+    )
+}
+
+/// Clips all pre-triangulated river water & gravel-bar triangles intersecting tile `(z, x, y)`
+/// and packs `[w_vlen, w_ilen, b_vlen, b_ilen, w_verts, w_indices, b_verts, b_indices]` LE.
+pub fn compile_river_water_tile_binary(polys: &[PreTriPoly], z: u32, x: u32, y: u32) -> Vec<u8> {
+    let (water, bars) = compile_river_water_tile_meshes(polys, z, x, y);
+    let total_words = 4 + water.vertices.len() + water.indices.len() + bars.vertices.len() + bars.indices.len();
     let mut out = Vec::with_capacity(total_words * 4);
-    out.extend_from_slice(&(water.verts.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(water.vertices.len() as u32).to_le_bytes());
     out.extend_from_slice(&(water.indices.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(bars.verts.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(bars.vertices.len() as u32).to_le_bytes());
     out.extend_from_slice(&(bars.indices.len() as u32).to_le_bytes());
-    for &v in &water.verts {
+    for &v in &water.vertices {
         out.extend_from_slice(&v.to_le_bytes());
     }
     for &i in &water.indices {
         out.extend_from_slice(&i.to_le_bytes());
     }
-    for &v in &bars.verts {
+    for &v in &bars.vertices {
         out.extend_from_slice(&v.to_le_bytes());
     }
     for &i in &bars.indices {
