@@ -3,59 +3,40 @@ import type {
   BakeoffEngine,
   BakeoffFrameStats,
   BakeoffInitResult,
+  BakeoffStepResult,
   BakeoffStyleId,
   BakeoffWorldConfig,
 } from '../types.js';
-import type { CandidateAWorkerRequest, CandidateAWorkerResponse } from './protocol.js';
+import type { CandidateARequest, CandidateAResponse, CandidateAResultMap } from './protocol.js';
 
-interface PendingCall {
-  readonly resolve: (resp: CandidateAWorkerResponse) => void;
-  readonly reject: (err: Error) => void;
+interface PendingRpc {
+  resolve: (value: unknown) => void;
+  reject: (err: Error) => void;
 }
 
 class CandidateAEngine implements BakeoffEngine {
   readonly id = 'a' as const;
 
   private worker: Worker | null = null;
-  private nextRequestId = 1;
-  private pending = new Map<number, PendingCall>();
+  private nextId = 1;
+  private pending = new Map<number, PendingRpc>();
 
-  private ensureWorker(): Worker {
-    if (this.worker) return this.worker;
-    const worker = new Worker(new URL('./worker.ts', import.meta.url), {
-      type: 'module',
-      name: 'candidate-a-webgpu',
+  private call<T extends CandidateARequest['type']>(
+    payload: Omit<Extract<CandidateARequest, { type: T }>, 'id'>,
+    transfer: Transferable[] = [],
+  ): Promise<CandidateAResultMap[T]> {
+    const worker = this.worker;
+    if (!worker) return Promise.reject(new Error('CandidateAEngine worker is not active'));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+      worker.postMessage({ ...payload, id } as CandidateARequest, transfer);
     });
-    worker.onmessage = (ev: MessageEvent<CandidateAWorkerResponse>) => {
-      const msg = ev.data;
-      const call = this.pending.get(msg.requestId);
-      if (!call) return;
-      this.pending.delete(msg.requestId);
-      if (msg.type === 'error') {
-        call.reject(new Error(msg.message));
-      } else {
-        call.resolve(msg);
-      }
-    };
-    worker.onerror = (ev: ErrorEvent) => {
-      const err = new Error(ev.message || 'Candidate A WebGPU worker crashed');
-      for (const call of this.pending.values()) call.reject(err);
-      this.pending.clear();
-    };
-    this.worker = worker;
-    return worker;
   }
 
-  private call(req: CandidateAWorkerRequest, transfer?: Transferable[]): Promise<CandidateAWorkerResponse> {
-    const worker = this.ensureWorker();
-    return new Promise<CandidateAWorkerResponse>((resolve, reject) => {
-      this.pending.set(req.requestId, { resolve, reject });
-      if (transfer && transfer.length > 0) {
-        worker.postMessage(req, transfer);
-      } else {
-        worker.postMessage(req);
-      }
-    });
+  private rejectAll(err: Error): void {
+    for (const entry of this.pending.values()) entry.reject(err);
+    this.pending.clear();
   }
 
   async init(
@@ -68,90 +49,73 @@ class CandidateAEngine implements BakeoffEngine {
   ): Promise<BakeoffInitResult> {
     canvas.style.width = `${widthCssPx}px`;
     canvas.style.height = `${heightCssPx}px`;
+    canvas.width = Math.max(1, Math.round(widthCssPx * dpr));
+    canvas.height = Math.max(1, Math.round(heightCssPx * dpr));
     const offscreen = canvas.transferControlToOffscreen();
-    const requestId = this.nextRequestId++;
-    const resp = await this.call(
-      {
-        type: 'init',
-        requestId,
-        canvas: offscreen,
-        widthCssPx,
-        heightCssPx,
-        dpr,
-        world,
-        styleId,
-      },
+
+    const worker = new Worker(new URL('./worker.ts', import.meta.url), {
+      type: 'module',
+      name: 'bakeoff-candidate-a',
+    });
+    this.worker = worker;
+    worker.onmessage = (ev: MessageEvent<CandidateAResponse>) => {
+      const msg = ev.data;
+      const entry = this.pending.get(msg.id);
+      if (!entry) return;
+      this.pending.delete(msg.id);
+      if (msg.ok) entry.resolve(msg.data);
+      else entry.reject(new Error(msg.error));
+    };
+    worker.onerror = (ev: ErrorEvent) => {
+      this.rejectAll(new Error(ev.message || 'Candidate A worker crashed'));
+    };
+
+    return this.call<'init'>(
+      { type: 'init', canvas: offscreen, widthCssPx, heightCssPx, dpr, world, styleId },
       [offscreen],
     );
-    if (resp.type !== 'initOk') {
-      throw new Error(`Unexpected Candidate A init response: ${resp.type}`);
-    }
-    return resp.result;
   }
 
-  async setStyle(styleId: BakeoffStyleId): Promise<void> {
-    await this.call({ type: 'setStyle', requestId: this.nextRequestId++, styleId });
+  setStyle(styleId: BakeoffStyleId): Promise<void> {
+    return this.call<'setStyle'>({ type: 'setStyle', styleId });
   }
 
-  async setCamera(cam: BakeoffCamera): Promise<void> {
-    await this.call({ type: 'setCamera', requestId: this.nextRequestId++, cam });
+  setCamera(cam: BakeoffCamera): Promise<void> {
+    return this.call<'setCamera'>({ type: 'setCamera', cam });
   }
 
-  async waitForSettled(): Promise<{ settleMs: number; frameCount: number }> {
-    const resp = await this.call({ type: 'waitForSettled', requestId: this.nextRequestId++ });
-    if (resp.type !== 'settled') {
-      throw new Error(`Unexpected Candidate A settled response: ${resp.type}`);
-    }
-    return { settleMs: resp.settleMs, frameCount: resp.frameCount };
+  waitForSettled(): Promise<{ settleMs: number; frameCount: number }> {
+    return this.call<'waitForSettled'>({ type: 'waitForSettled' });
   }
 
-  async stepFrame(
-    cam: BakeoffCamera,
-    waitGpuDone = false,
-  ): Promise<{ cpuMs: number; gpuDoneMs: number }> {
-    const resp = await this.call({
-      type: 'stepFrame',
-      requestId: this.nextRequestId++,
-      cam,
-      waitGpuDone,
-    });
-    if (resp.type !== 'frame') {
-      throw new Error(`Unexpected Candidate A frame response: ${resp.type}`);
-    }
-    return { cpuMs: resp.cpuMs, gpuDoneMs: resp.gpuDoneMs };
+  stepFrame(cam: BakeoffCamera, waitGpuDone = false): Promise<BakeoffStepResult> {
+    return this.call<'stepFrame'>({ type: 'stepFrame', cam, waitGpuDone });
   }
 
-  async captureRgba(): Promise<{ width: number; height: number; rgba: Uint8Array }> {
-    const resp = await this.call({ type: 'captureRgba', requestId: this.nextRequestId++ });
-    if (resp.type !== 'rgba') {
-      throw new Error(`Unexpected Candidate A capture response: ${resp.type}`);
-    }
-    return { width: resp.width, height: resp.height, rgba: resp.rgba };
+  captureRgba(): Promise<{ width: number; height: number; rgba: Uint8Array }> {
+    return this.call<'captureRgba'>({ type: 'captureRgba' });
   }
 
-  async getStats(): Promise<BakeoffFrameStats> {
-    const resp = await this.call({ type: 'getStats', requestId: this.nextRequestId++ });
-    if (resp.type !== 'stats') {
-      throw new Error(`Unexpected Candidate A stats response: ${resp.type}`);
-    }
-    return resp.stats;
+  getStats(): Promise<BakeoffFrameStats> {
+    return this.call<'getStats'>({ type: 'getStats' });
   }
 
   async dispose(): Promise<void> {
-    if (!this.worker) return;
+    const worker = this.worker;
+    if (!worker) return;
     try {
-      await this.call({ type: 'dispose', requestId: this.nextRequestId++ });
+      await this.call<'dispose'>({ type: 'dispose' });
     } catch {
-      // Ignore worker errors during teardown.
+      // Worker may already have errored or terminated.
     } finally {
-      this.worker.terminate();
       this.worker = null;
-      this.pending.clear();
+      this.rejectAll(new Error('CandidateAEngine disposed'));
+      worker.terminate();
     }
   }
 }
 
-/** Creates the Candidate A `BakeoffEngine` (WebGPU Compute + Worker OffscreenCanvas Render Bundles). */
+/** Creates the Candidate A `BakeoffEngine` (Pure Rust/WASM GPU-First WebGPU engine). */
 export function createCandidateAEngine(): BakeoffEngine {
   return new CandidateAEngine();
 }
