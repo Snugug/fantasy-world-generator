@@ -1,31 +1,22 @@
 //! 4x MSAA MRT scene render targets (`RGBA8` color + `RGBA8` aux + `DEPTH24_STENCIL8` renderbuffers,
-//! resolved via `blit_framebuffer` to single-sample textures) and top-down RGBA row flip helper.
+//! resolved via `blit_framebuffer` to immutable `texStorage2D` single-sample textures, followed by
+//! `gl.invalidateFramebuffer` matching WebGPU `StoreOp::Discard`) and top-down RGBA row flip helper.
 
 use wasm_bindgen::JsValue;
 use web_sys::{WebGl2RenderingContext as GL, WebGlFramebuffer, WebGlRenderbuffer, WebGlTexture};
 
-fn make_draw_buffers_array(a: u32, b: u32) -> js_sys::Array {
-    let arr = js_sys::Array::new_with_length(2);
-    arr.set(0, JsValue::from(a));
-    arr.set(1, JsValue::from(b));
+fn make_gl_enum_array(values: &[u32]) -> js_sys::Array {
+    let arr = js_sys::Array::new_with_length(values.len() as u32);
+    for (i, &val) in values.iter().enumerate() {
+        arr.set(i as u32, JsValue::from(val));
+    }
     arr
 }
 
-fn create_rgba8_texture(gl: &GL, width: i32, height: i32) -> Result<WebGlTexture, String> {
+fn create_immutable_rgba8_texture(gl: &GL, width: i32, height: i32) -> Result<WebGlTexture, String> {
     let tex = gl.create_texture().ok_or("create_texture failed for MRT target")?;
     gl.bind_texture(GL::TEXTURE_2D, Some(&tex));
-    gl.tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_u8_array(
-        GL::TEXTURE_2D,
-        0,
-        GL::RGBA8 as i32,
-        width,
-        height,
-        0,
-        GL::RGBA,
-        GL::UNSIGNED_BYTE,
-        None,
-    )
-    .map_err(|e| format!("tex_image_2d MRT target failed: {e:?}"))?;
+    gl.tex_storage_2d(GL::TEXTURE_2D, 1, GL::RGBA8, width, height);
     gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_MIN_FILTER, GL::LINEAR as i32);
     gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_MAG_FILTER, GL::LINEAR as i32);
     gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_WRAP_S, GL::CLAMP_TO_EDGE as i32);
@@ -47,7 +38,7 @@ fn attach_msaa_rb(
     gl.framebuffer_renderbuffer(GL::FRAMEBUFFER, attachment, GL::RENDERBUFFER, Some(rb));
 }
 
-/// Manages 4x MSAA MRT scene FBO, single-sample resolve FBO, and pre-allocated `drawBuffers` lists.
+/// Manages 4x MSAA MRT scene FBO, single-sample resolve FBO, and pre-allocated attachment arrays.
 pub struct MrtTargets {
     width: i32,
     height: i32,
@@ -63,6 +54,7 @@ pub struct MrtTargets {
     draw_bufs_both: js_sys::Array,
     draw_bufs_color_only: js_sys::Array,
     draw_bufs_aux_only: js_sys::Array,
+    msaa_invalidate_attachments: js_sys::Array,
 }
 
 impl MrtTargets {
@@ -79,9 +71,14 @@ impl MrtTargets {
             color_tex: None,
             aux_tex: None,
             single_ds_rb: None,
-            draw_bufs_both: make_draw_buffers_array(GL::COLOR_ATTACHMENT0, GL::COLOR_ATTACHMENT1),
-            draw_bufs_color_only: make_draw_buffers_array(GL::COLOR_ATTACHMENT0, GL::NONE),
-            draw_bufs_aux_only: make_draw_buffers_array(GL::NONE, GL::COLOR_ATTACHMENT1),
+            draw_bufs_both: make_gl_enum_array(&[GL::COLOR_ATTACHMENT0, GL::COLOR_ATTACHMENT1]),
+            draw_bufs_color_only: make_gl_enum_array(&[GL::COLOR_ATTACHMENT0, GL::NONE]),
+            draw_bufs_aux_only: make_gl_enum_array(&[GL::NONE, GL::COLOR_ATTACHMENT1]),
+            msaa_invalidate_attachments: make_gl_enum_array(&[
+                GL::COLOR_ATTACHMENT0,
+                GL::COLOR_ATTACHMENT1,
+                GL::DEPTH_STENCIL_ATTACHMENT,
+            ]),
         }
     }
 
@@ -92,12 +89,34 @@ impl MrtTargets {
         }
         self.dispose(gl);
 
-        let color_tex = create_rgba8_texture(gl, w, h)?;
-        let aux_tex = create_rgba8_texture(gl, w, h)?;
-        let resolve_fbo = gl.create_framebuffer().ok_or("create_framebuffer failed")?;
+        let color_tex = create_immutable_rgba8_texture(gl, w, h)?;
+        let aux_tex = match create_immutable_rgba8_texture(gl, w, h) {
+            Ok(t) => t,
+            Err(e) => {
+                gl.delete_texture(Some(&color_tex));
+                return Err(e);
+            }
+        };
+        let Some(resolve_fbo) = gl.create_framebuffer() else {
+            gl.delete_texture(Some(&color_tex));
+            gl.delete_texture(Some(&aux_tex));
+            return Err("create_framebuffer failed".to_string());
+        };
         gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&resolve_fbo));
-        gl.framebuffer_texture_2d(GL::FRAMEBUFFER, GL::COLOR_ATTACHMENT0, GL::TEXTURE_2D, Some(&color_tex), 0);
-        gl.framebuffer_texture_2d(GL::FRAMEBUFFER, GL::COLOR_ATTACHMENT1, GL::TEXTURE_2D, Some(&aux_tex), 0);
+        gl.framebuffer_texture_2d(
+            GL::FRAMEBUFFER,
+            GL::COLOR_ATTACHMENT0,
+            GL::TEXTURE_2D,
+            Some(&color_tex),
+            0,
+        );
+        gl.framebuffer_texture_2d(
+            GL::FRAMEBUFFER,
+            GL::COLOR_ATTACHMENT1,
+            GL::TEXTURE_2D,
+            Some(&aux_tex),
+            0,
+        );
         gl.draw_buffers(&self.draw_bufs_both);
 
         self.color_tex = Some(color_tex);
@@ -136,7 +155,15 @@ impl MrtTargets {
         gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&fbo));
         attach_msaa_rb(gl, &c_rb, GL::COLOR_ATTACHMENT0, samples, GL::RGBA8, w, h);
         attach_msaa_rb(gl, &a_rb, GL::COLOR_ATTACHMENT1, samples, GL::RGBA8, w, h);
-        attach_msaa_rb(gl, &ds_rb, GL::DEPTH_STENCIL_ATTACHMENT, samples, GL::DEPTH24_STENCIL8, w, h);
+        attach_msaa_rb(
+            gl,
+            &ds_rb,
+            GL::DEPTH_STENCIL_ATTACHMENT,
+            samples,
+            GL::DEPTH24_STENCIL8,
+            w,
+            h,
+        );
         gl.bind_renderbuffer(GL::RENDERBUFFER, None);
         gl.draw_buffers(&self.draw_bufs_both);
 
@@ -159,7 +186,12 @@ impl MrtTargets {
             gl.bind_framebuffer(GL::FRAMEBUFFER, Some(fbo));
             gl.bind_renderbuffer(GL::RENDERBUFFER, Some(&rb));
             gl.renderbuffer_storage(GL::RENDERBUFFER, GL::DEPTH24_STENCIL8, w, h);
-            gl.framebuffer_renderbuffer(GL::FRAMEBUFFER, GL::DEPTH_STENCIL_ATTACHMENT, GL::RENDERBUFFER, Some(&rb));
+            gl.framebuffer_renderbuffer(
+                GL::FRAMEBUFFER,
+                GL::DEPTH_STENCIL_ATTACHMENT,
+                GL::RENDERBUFFER,
+                Some(&rb),
+            );
             gl.bind_renderbuffer(GL::RENDERBUFFER, None);
             self.single_ds_rb = Some(rb);
         }
@@ -178,7 +210,8 @@ impl MrtTargets {
         gl.draw_buffers(bufs);
     }
 
-    /// Blit-resolves MSAA color & aux renderbuffers into single-sample textures for post-process.
+    /// Blit-resolves MSAA color & aux renderbuffers into single-sample textures and immediately
+    /// invalidates the transient MSAA renderbuffers (`StoreOp::Discard` equivalent).
     pub fn resolve_msaa(&self, gl: &GL) {
         let (Some(msaa), Some(resolve)) = (&self.msaa_fbo, &self.resolve_fbo) else {
             return;
@@ -195,9 +228,7 @@ impl MrtTargets {
         gl.draw_buffers(&self.draw_bufs_aux_only);
         gl.blit_framebuffer(0, 0, w, h, 0, 0, w, h, GL::COLOR_BUFFER_BIT, GL::NEAREST);
 
-        gl.read_buffer(GL::COLOR_ATTACHMENT0);
-        gl.draw_buffers(&self.draw_bufs_both);
-        gl.bind_framebuffer(GL::FRAMEBUFFER, None);
+        let _ = gl.invalidate_framebuffer(GL::READ_FRAMEBUFFER, &self.msaa_invalidate_attachments);
     }
 
     #[inline]
@@ -213,7 +244,6 @@ impl MrtTargets {
     pub fn tracked_gpu_bytes(&self) -> u64 {
         let px = (self.width.max(0) as u64) * (self.height.max(0) as u64);
         if self.msaa_fbo.is_some() {
-            // MSAA: (color 4 B + aux 4 B + depth24/stencil8 4 B) * samples + resolved (color 4 B + aux 4 B).
             px * (12 * self.msaa_samples.max(1) as u64 + 8)
         } else {
             px * 12
@@ -232,6 +262,12 @@ impl MrtTargets {
         self.width = 0;
         self.height = 0;
         self.msaa_samples = 0;
+    }
+}
+
+impl Default for MrtTargets {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

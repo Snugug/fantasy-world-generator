@@ -1,5 +1,8 @@
-//! Candidate C: Everything in Rust/WASM rendering through WebGL2 (`web-sys` + `std140` UBOs +
-//! pre-baked VAOs + 4x MSAA MRT + non-blocking `rayon::spawn` `TileScheduler`).
+//! Candidate C: Pure Rust/WASM (`web-sys`) WASM-Tiles + WebGL2 Render Engine featuring:
+//! - Overlapped parallel GLSL compilation (`new_context` + `attach_world` + `KHR_parallel_shader_compile`)
+//! - Dynamic UBO Ring + `bindBufferRange` (single `STREAM_DRAW` orphan per frame)
+//! - Packed per-tile buffers (at most 2 VBOs + 1 EBO + 2 VAOs) & immutable `R32F` terrain textures
+//! - Non-blocking `EXT_disjoint_timer_query_webgl2` ring & `gl.invalidateFramebuffer` MSAA discard.
 
 pub mod glsl_city_line;
 pub mod glsl_city_poly;
@@ -9,15 +12,18 @@ pub mod glsl_post;
 pub mod glsl_terrain;
 pub mod glsl_vector;
 pub mod gpu_tile;
+pub mod program_sources;
 pub mod programs;
 pub mod render;
 pub mod state;
+pub mod stats;
+pub mod streaming;
 pub mod targets;
+pub mod timer_query;
+pub mod ubo_ring;
 
 #[cfg(test)]
 mod tests;
-
-use std::collections::{HashMap, HashSet};
 
 use wasm_bindgen::prelude::*;
 use web_sys::{
@@ -25,102 +31,122 @@ use web_sys::{
 };
 
 use crate::bakeoff_runtime::{
-    clamp_lat, init_bakeoff_scheduler_from_params, resolve_slots, slice_draw_plan, CameraState,
-    LayerPassSpec, LruTileCache, RenderSlot, ThemeId, TileKey, TileScheduler,
-    DEFAULT_TILE_CACHE_CAPACITY,
+    clamp_lat, slice_draw_plan_ref, BakeoffPreparedWorld, CameraState, ThemeId, TileScheduler,
 };
 
-use gpu_tile::GpuTile;
+use gpu_tile::upload_glyph_atlas;
 use programs::ProgramSet;
-use render::{render_frame_passes, FrameDrawCtx, UboPair};
-use state::{
-    format_stats_json, init_gpu_core, initial_camera, now_ms, wasm_memory_bytes, TileTimingSample,
-};
+use render::{render_frame_passes, FrameDrawCtx, RenderScratch};
+use state::{default_camera, init_gpu_core, initial_camera};
+use stats::{format_stats_json, wasm_memory_bytes};
+use streaming::TileStreamState;
 use targets::{flip_rgba_rows_top_down, MrtTargets};
+use timer_query::TimerQueryRing;
+use ubo_ring::UboRing;
 
 #[wasm_bindgen]
 pub struct BakeoffWebGl2Engine {
     _canvas: OffscreenCanvas,
     gl: GL,
-    scheduler: TileScheduler,
+    scheduler: Option<TileScheduler>,
     camera: CameraState,
     theme: ThemeId,
-    draw_plan: Vec<LayerPassSpec>,
     programs: ProgramSet,
-    ubos: UboPair,
+    ubo_ring: UboRing,
     targets: MrtTargets,
+    timer_queries: TimerQueryRing,
     empty_vao: Option<WebGlVertexArrayObject>,
     glyph_atlas_tex: Option<WebGlTexture>,
     glyph_atlas_bytes: u64,
     float_linear_supported: bool,
-    tile_cache: LruTileCache<GpuTile>,
-    cached_tile_gpu_bytes: u64,
-    in_pipeline: HashSet<TileKey>,
-    requested_at: HashMap<TileKey, f64>,
-    tile_samples: Vec<TileTimingSample>,
+    stream: TileStreamState,
+    render_scratch: RenderScratch,
     last_draw_calls: u32,
     disposed: bool,
 }
 
 #[wasm_bindgen]
 impl BakeoffWebGl2Engine {
-    #[allow(clippy::too_many_arguments)]
-    #[wasm_bindgen(constructor)]
-    pub fn new(
+    /// Step 1 (`bootMs`): creates WebGL2 context, queries `KHR_parallel_shader_compile` &
+    /// `EXT_disjoint_timer_query_webgl2`, and kicks off parallel GLSL compile+link WITHOUT blocking.
+    pub fn new_context(
         canvas: OffscreenCanvas,
         width_px: f64,
         height_px: f64,
         dpr: f64,
-        params_jsb: &[u8],
-        packed_glyph_metrics: &[f32],
-        glyph_atlas_r8: &[u8],
-        atlas_w: u32,
-        atlas_h: u32,
         style_id: &str,
     ) -> Result<BakeoffWebGl2Engine, JsError> {
-        let scheduler = init_bakeoff_scheduler_from_params(params_jsb, packed_glyph_metrics)
-            .map_err(|e| JsError::new(&e))?;
-        let camera = initial_camera(&scheduler, width_px, height_px, dpr);
-        let gpu = init_gpu_core(
-            &canvas,
-            camera.fb_width(),
-            camera.fb_height(),
-            glyph_atlas_r8,
-            atlas_w,
-            atlas_h,
-        )?;
-        let theme = ThemeId::from_style_str(style_id);
-        let draw_plan = slice_draw_plan(theme);
+        let camera = default_camera(width_px, height_px, dpr);
+        let gpu = init_gpu_core(&canvas, camera.fb_width(), camera.fb_height())?;
         Ok(Self {
             _canvas: canvas,
             gl: gpu.gl,
-            scheduler,
+            scheduler: None,
             camera,
-            theme,
-            draw_plan,
+            theme: ThemeId::from_style_str(style_id),
             programs: gpu.programs,
-            ubos: gpu.ubos,
+            ubo_ring: gpu.ubo_ring,
             targets: gpu.targets,
+            timer_queries: gpu.timer_queries,
             empty_vao: Some(gpu.empty_vao),
-            glyph_atlas_tex: gpu.glyph_atlas_tex,
-            glyph_atlas_bytes: gpu.glyph_atlas_bytes,
+            glyph_atlas_tex: None,
+            glyph_atlas_bytes: 0,
             float_linear_supported: gpu.float_linear_supported,
-            tile_cache: LruTileCache::new(DEFAULT_TILE_CACHE_CAPACITY),
-            cached_tile_gpu_bytes: 0,
-            in_pipeline: HashSet::new(),
-            requested_at: HashMap::new(),
-            tile_samples: Vec::new(),
+            stream: TileStreamState::new(),
+            render_scratch: RenderScratch::default(),
             last_draw_calls: 0,
             disposed: false,
         })
     }
 
-    pub fn set_style(&mut self, style_id: &str) {
-        let next = ThemeId::from_style_str(style_id);
-        if next != self.theme {
-            self.theme = next;
-            self.draw_plan = slice_draw_plan(next);
+    /// Step 2 (`worldGenMs`): finalizes overlapped shader links, binds static UBOs/samplers,
+    /// uploads the immutable `R8` glyph atlas, and attaches the generated `BakeoffPreparedWorld`.
+    pub fn attach_world(
+        &mut self,
+        prepared: &mut BakeoffPreparedWorld,
+        packed_glyph_metrics: &[f32],
+        glyph_atlas_r8: &[u8],
+        atlas_w: u32,
+        atlas_h: u32,
+    ) -> Result<(), JsError> {
+        if self.disposed {
+            return Err(JsError::new("BakeoffWebGl2Engine already disposed"));
         }
+        self.programs.finalize(&self.gl).map_err(|e| JsError::new(&e))?;
+        if let Some(old) = self.glyph_atlas_tex.take() {
+            self.gl.delete_texture(Some(&old));
+            self.glyph_atlas_bytes = 0;
+        }
+        let (tex, bytes) = match upload_glyph_atlas(&self.gl, glyph_atlas_r8, atlas_w, atlas_h)
+            .map_err(|e| JsError::new(&e))?
+        {
+            Some((t, b)) => (Some(t), b),
+            None => (None, 0),
+        };
+        let scheduler = match prepared.into_scheduler(packed_glyph_metrics) {
+            Ok(s) => s,
+            Err(e) => {
+                if let Some(t) = tex {
+                    self.gl.delete_texture(Some(&t));
+                }
+                return Err(JsError::new(&e));
+            }
+        };
+        self.stream.clear(&self.gl);
+        self.glyph_atlas_tex = tex;
+        self.glyph_atlas_bytes = bytes;
+        self.camera = initial_camera(
+            &scheduler,
+            self.camera.width_px,
+            self.camera.height_px,
+            self.camera.dpr,
+        );
+        self.scheduler = Some(scheduler);
+        Ok(())
+    }
+
+    pub fn set_style(&mut self, style_id: &str) {
+        self.theme = ThemeId::from_style_str(style_id);
     }
 
     pub fn set_camera(&mut self, center_lon: f64, center_lat: f64, zoom: f64) {
@@ -129,25 +155,41 @@ impl BakeoffWebGl2Engine {
         self.camera.zoom = zoom;
     }
 
-    pub fn pump_and_render(&mut self, now: f64, upload_budget_ms: f64, wait_gpu_done: bool) -> u32 {
+    /// Cancels stale tiles, dispatches center-first missing tiles to Rayon, and drains ready tiles
+    /// within `upload_budget_ms` (0 = unlimited) WITHOUT issuing a render pass.
+    pub fn pump_tiles(&mut self, upload_budget_ms: f64) -> u32 {
         if self.disposed {
             return 0;
         }
-        self.drain_ready_tiles(upload_budget_ms);
-        let (slots, missing) = self.resolve_and_request_slots();
-        self.render_slots(&slots, now);
+        let Some(scheduler) = self.scheduler.as_ref() else { return 0 };
+        self.stream.pump(
+            &self.gl,
+            &self.camera,
+            scheduler,
+            upload_budget_ms,
+            self.float_linear_supported,
+        )
+    }
+
+    pub fn pump_and_render(&mut self, now: f64, upload_budget_ms: f64, wait_gpu_done: bool) -> u32 {
+        if self.disposed || self.scheduler.is_none() {
+            return 0;
+        }
+        let pending = self.pump_tiles(upload_budget_ms);
+        self.stream.touch_slots();
+        self.render_current_slots(now, true);
         if wait_gpu_done {
             self.gl.finish();
         }
-        missing.len().max(self.scheduler.pending_count()) as u32
+        pending
     }
 
     pub fn pending_tiles(&self) -> u32 {
-        self.scheduler.pending_count() as u32
+        self.scheduler.as_ref().map(|s| s.pending_count() as u32).unwrap_or(0)
     }
 
     pub fn ready_tiles(&self) -> u32 {
-        self.scheduler.ready_count() as u32
+        self.scheduler.as_ref().map(|s| s.ready_count() as u32).unwrap_or(0)
     }
 
     pub fn finish_gpu(&self) {
@@ -156,18 +198,22 @@ impl BakeoffWebGl2Engine {
         }
     }
 
+    pub fn last_gpu_timestamp_ms(&self) -> Option<f64> {
+        self.timer_queries.last_gpu_ms()
+    }
+
     pub fn stats_json(&self) -> String {
-        let tracked_gpu = self.cached_tile_gpu_bytes
+        let tracked_gpu = self.stream.cached_gpu_bytes()
             + self.glyph_atlas_bytes
             + self.targets.tracked_gpu_bytes()
-            + UboPair::gpu_bytes();
+            + self.ubo_ring.tracked_gpu_bytes();
         format_stats_json(
-            self.scheduler.pending_count(),
-            self.tile_cache.len(),
+            self.pending_tiles() as usize,
+            self.stream.cache().len(),
             self.last_draw_calls,
             wasm_memory_bytes(),
             tracked_gpu,
-            &self.tile_samples,
+            self.stream.samples(),
         )
     }
 
@@ -175,8 +221,11 @@ impl BakeoffWebGl2Engine {
         if self.disposed {
             return Err(JsError::new("BakeoffWebGl2Engine already disposed"));
         }
-        let (slots, _) = resolve_slots(&self.camera, &|k| self.tile_cache.contains(k), 4);
-        self.render_slots(&slots, 0.0);
+        if let Some(scheduler) = self.scheduler.as_ref() {
+            let _ = self.stream.drain_ready(&self.gl, scheduler, 0.0, self.float_linear_supported);
+        }
+        self.stream.resolve_for_capture(&self.camera);
+        self.render_current_slots(0.0, false);
         self.gl.finish();
 
         let (w, h) = (self.camera.fb_width() as usize, self.camera.fb_height() as usize);
@@ -206,13 +255,10 @@ impl BakeoffWebGl2Engine {
             return;
         }
         self.disposed = true;
-        self.scheduler.cancel_stale(&[]);
-        self.in_pipeline.clear();
-        self.requested_at.clear();
-        for (_, mut tile) in self.tile_cache.clear() {
-            tile.dispose(&self.gl);
+        if let Some(sched) = self.scheduler.take() {
+            sched.cancel_stale(&[]);
         }
-        self.cached_tile_gpu_bytes = 0;
+        self.stream.clear(&self.gl);
         if let Some(tex) = self.glyph_atlas_tex.take() {
             self.gl.delete_texture(Some(&tex));
         }
@@ -220,96 +266,51 @@ impl BakeoffWebGl2Engine {
         if let Some(vao) = self.empty_vao.take() {
             self.gl.delete_vertex_array(Some(&vao));
         }
+        self.timer_queries.dispose(&self.gl);
         self.targets.dispose(&self.gl);
-        self.ubos.dispose(&self.gl);
+        self.ubo_ring.dispose(&self.gl);
         self.programs.dispose(&self.gl);
     }
 
     pub fn capital_coords(&self) -> Vec<f64> {
-        let (lon, lat) = self.scheduler.capital_coord();
+        let (lon, lat) = self.scheduler.as_ref().map(|s| s.capital_coord()).unwrap_or((0.0, 0.0));
         vec![lon, lat]
     }
 
     pub fn bounds(&self) -> Vec<f64> {
-        self.scheduler.world_bounds().to_vec()
+        self.scheduler
+            .as_ref()
+            .map(|s| s.world_bounds().to_vec())
+            .unwrap_or_else(|| vec![-180.0, -85.0, 180.0, 85.0])
     }
 }
 
 impl BakeoffWebGl2Engine {
-    fn drain_ready_tiles(&mut self, upload_budget_ms: f64) {
-        let drain_t0 = now_ms();
-        while self.scheduler.ready_count() > 0 {
-            let batch = self.scheduler.drain_ready(1);
-            let Some(ready) = batch.into_iter().next() else { break };
-            self.in_pipeline.remove(&ready.key);
-
-            let up_t0 = now_ms();
-            let Ok(gpu_tile) = GpuTile::upload(&self.gl, &ready.tile, self.float_linear_supported)
-            else {
-                continue;
-            };
-            let upload_ms = (now_ms() - up_t0).max(0.0);
-            let total_ms = self
-                .requested_at
-                .remove(&ready.key)
-                .map(|req| (now_ms() - req).max(ready.compile_ms + upload_ms))
-                .unwrap_or(ready.compile_ms + upload_ms);
-
-            self.cached_tile_gpu_bytes += gpu_tile.gpu_bytes;
-            let pinned = ready.key.z <= 4;
-            for (_, mut evicted) in self.tile_cache.insert_pinned(ready.key, gpu_tile, pinned) {
-                self.cached_tile_gpu_bytes =
-                    self.cached_tile_gpu_bytes.saturating_sub(evicted.gpu_bytes);
-                evicted.dispose(&self.gl);
-            }
-            self.tile_samples.push(TileTimingSample {
-                z: ready.key.z,
-                x: ready.key.x,
-                y: ready.key.y,
-                total_ms,
-                cpu_prep_ms: ready.compile_ms,
-                upload_ms,
-            });
-            if upload_budget_ms > 0.0 && (now_ms() - drain_t0) >= upload_budget_ms {
-                break;
-            }
-        }
-    }
-
-    fn resolve_and_request_slots(&mut self) -> (Vec<RenderSlot>, Vec<TileKey>) {
-        let (slots, missing) = resolve_slots(&self.camera, &|k| self.tile_cache.contains(k), 4);
-        self.scheduler.cancel_stale(&missing);
-        self.in_pipeline.retain(|k| missing.contains(k));
-        self.requested_at.retain(|k, _| missing.contains(k));
-        let now = now_ms();
-        for &key in &missing {
-            if !self.in_pipeline.contains(&key) && self.scheduler.request_tile(key) {
-                self.in_pipeline.insert(key);
-                self.requested_at.insert(key, now);
-            }
-        }
-        for slot in &slots {
-            let _ = self.tile_cache.get(slot.data);
-        }
-        (slots, missing)
-    }
-
-    fn render_slots(&mut self, slots: &[RenderSlot], now: f64) {
+    fn render_current_slots(&mut self, now: f64, record_timer: bool) {
         let (fb_w, fb_h) = (self.camera.fb_width(), self.camera.fb_height());
         if self.targets.ensure(&self.gl, fb_w, fb_h).is_err() {
             return;
         }
         let Some(empty_vao) = self.empty_vao.as_ref() else { return };
-        let ctx = FrameDrawCtx {
+        if record_timer {
+            self.timer_queries.begin_frame(&self.gl);
+        }
+        let mut ctx = FrameDrawCtx {
             gl: &self.gl,
             programs: &self.programs,
-            ubos: &self.ubos,
+            ubo_ring: &mut self.ubo_ring,
             targets: &self.targets,
             empty_vao,
             glyph_atlas: self.glyph_atlas_tex.as_ref(),
-            cache: &self.tile_cache,
+            cache: self.stream.cache(),
+            scratch: &mut self.render_scratch,
         };
+        let draw_plan = slice_draw_plan_ref(self.theme);
+        let slots = self.stream.slots();
         self.last_draw_calls =
-            render_frame_passes(&ctx, self.theme, &self.camera, &self.draw_plan, slots, now);
+            render_frame_passes(&mut ctx, self.theme, &self.camera, draw_plan, slots, now);
+        if record_timer {
+            self.timer_queries.end_frame(&self.gl);
+        }
     }
 }

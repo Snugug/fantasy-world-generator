@@ -1,11 +1,11 @@
-//! Shared GLSL 300 es prelude for Candidate C: exact `std140` `FrameBlock` (128 B) and
-//! `TileDrawBlock` (192 B) matching `bakeoff_runtime::uniforms`, plus shared cartographic helpers
-//! and the 27-style architectural city palette.
+//! Shared GLSL 300 es preludes for Candidate C: modular `std140` `FrameBlock` (128 B) and
+//! `TileDrawBlock` (192 B) matching `bakeoff_runtime::uniforms`, trimmed per-stage cartographic
+//! helpers, and `const vec3[27]` lookup tables for the 27-style architectural city palette.
 
 pub const GLSL_HEADER: &str = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
 
-/// Binding 0 (`FrameBlock`, 128 B) and Binding 1 (`TileDrawBlock`, 192 B) in `std140` layout.
-pub const GLSL_UBO_BLOCKS: &str = r#"
+/// Binding 0 (`FrameBlock`, 128 B) in `std140` layout.
+pub const GLSL_FRAME_BLOCK: &str = r#"
 layout(std140) uniform FrameBlock {
   vec2 viewport_size;
   float zoom;
@@ -23,7 +23,10 @@ layout(std140) uniform FrameBlock {
   vec4 salt_lake_color;
   vec4 shallow_tint;
 } frame;
+"#;
 
+/// Binding 1 (`TileDrawBlock`, 192 B) in `std140` layout.
+pub const GLSL_TILE_BLOCK: &str = r#"
 layout(std140) uniform TileDrawBlock {
   mat4 tile_matrix;
   vec4 tile_coord;
@@ -37,17 +40,11 @@ layout(std140) uniform TileDrawBlock {
 } tile;
 "#;
 
-/// Shared hydrology, rail, border, and two-pass road helpers used by line/river shaders.
-pub const GLSL_LINE_HELPERS: &str = r#"
-const float TWO_PI = 6.28318530718;
-const float TWO_PI_OVER_4096 = 0.0015339807878856412;
-const float OPEN_TRACK_CENTRE_M = 1.70;
-const float OPEN_TRACK_HALF_M = 1.35;
+/// Spatial frequency constant shared by water, gravel bar, and city surface pattern shaders.
+pub const GLSL_TWO_PI_4096: &str = "\nconst float TWO_PI_OVER_4096 = 0.0015339807878856412;\n";
 
-float station_tracks_shown(float px_per_meter) {
-  return step(0.125, 3.4 * px_per_meter);
-}
-
+/// River/lake water target color resolver (requires `GLSL_FRAME_BLOCK`).
+pub const GLSL_WATER_TARGET_HELPER: &str = r#"
 vec3 resolve_water_target_rgb(vec3 base_rgb, bool is_salt, bool is_fresh) {
   if (is_salt) {
     vec3 fallback = frame.lake_color.a > 0.01 ? frame.lake_color.rgb : base_rgb;
@@ -58,7 +55,20 @@ vec3 resolve_water_target_rgb(vec3 base_rgb, bool is_salt, bool is_fresh) {
   }
   return frame.ocean_color.a > 0.01 ? frame.ocean_color.rgb : base_rgb;
 }
+"#;
 
+/// Open-track geometry constants and station-visibility gate shared by line vertex/fragment stages.
+pub const GLSL_RAIL_CONSTS: &str = r#"
+const float OPEN_TRACK_CENTRE_M = 1.70;
+const float OPEN_TRACK_HALF_M = 1.35;
+
+float station_tracks_shown(float px_per_meter) {
+  return step(0.125, 3.4 * px_per_meter);
+}
+"#;
+
+/// Twin-rail + sleeper + ballast procedural detail helper shared by macro and city rail shaders.
+pub const GLSL_RAIL_DETAIL_HELPER: &str = r#"
 vec3 eval_rail_detail(float t, float tr_half_px, float s_px) {
   float detail = smoothstep(1.1, 1.8, tr_half_px);
   float aa_r = clamp(0.6 / max(tr_half_px, 0.5), 0.02, 0.4);
@@ -74,7 +84,10 @@ vec3 eval_rail_detail(float t, float tr_half_px, float s_px) {
   float bed = 1.0 - smoothstep(1.0 - aa_r, 1.0 + aa_r, t);
   return vec3(bed, tie, rails);
 }
+"#;
 
+/// Macro-line helpers (borders, rail tunnels, two-pass roads) used only by `LINE_FS`.
+pub const GLSL_MACRO_LINE_HELPERS: &str = r#"
 struct LineEval {
   vec4 stroke;
   float aa;
@@ -174,7 +187,7 @@ LineEval eval_two_pass_road(
 }
 "#;
 
-/// 27-style architectural city palette + theme harmonization shared by city polygon/line shaders.
+/// 27-style architectural city palette via `const vec3[27]` lookup tables + theme harmonization.
 pub const GLSL_CITY_PALETTE: &str = r#"
 struct CityPalette {
   vec3 ground;
@@ -187,36 +200,101 @@ struct CityPalette {
   vec3 water_col;
 };
 
+const vec3 CITY_GROUND[27] = vec3[27](
+  vec3(0.92,0.89,0.83), vec3(0.87,0.83,0.75), vec3(0.85,0.83,0.77),
+  vec3(0.84,0.80,0.72), vec3(0.93,0.87,0.73), vec3(0.94,0.86,0.69),
+  vec3(0.91,0.84,0.71), vec3(0.76,0.80,0.64), vec3(0.89,0.88,0.83),
+  vec3(0.84,0.83,0.69), vec3(0.86,0.72,0.58), vec3(0.87,0.83,0.75),
+  vec3(0.86,0.79,0.62), vec3(0.88,0.76,0.62), vec3(0.88,0.87,0.82),
+  vec3(0.65,0.75,0.55), vec3(0.77,0.77,0.68), vec3(0.63,0.77,0.54),
+  vec3(0.58,0.60,0.64), vec3(0.66,0.79,0.50), vec3(0.33,0.53,0.35),
+  vec3(0.80,0.86,0.82), vec3(0.68,0.82,0.77), vec3(0.38,0.39,0.43),
+  vec3(0.84,0.77,0.57), vec3(0.72,0.82,0.64), vec3(0.74,0.75,0.76)
+);
+const vec3 CITY_BLOCK[27] = vec3[27](
+  vec3(0.87,0.83,0.76), vec3(0.82,0.78,0.70), vec3(0.77,0.74,0.68),
+  vec3(0.78,0.74,0.65), vec3(0.88,0.81,0.66), vec3(0.89,0.80,0.61),
+  vec3(0.86,0.77,0.63), vec3(0.72,0.76,0.59), vec3(0.84,0.82,0.77),
+  vec3(0.79,0.78,0.63), vec3(0.80,0.65,0.50), vec3(0.80,0.76,0.68),
+  vec3(0.81,0.75,0.58), vec3(0.83,0.69,0.54), vec3(0.82,0.80,0.75),
+  vec3(0.71,0.76,0.60), vec3(0.73,0.72,0.65), vec3(0.70,0.78,0.57),
+  vec3(0.52,0.54,0.59), vec3(0.61,0.75,0.46), vec3(0.38,0.58,0.38),
+  vec3(0.75,0.82,0.78), vec3(0.60,0.77,0.72), vec3(0.33,0.34,0.38),
+  vec3(0.79,0.71,0.50), vec3(0.66,0.77,0.57), vec3(0.68,0.70,0.72)
+);
+const vec3 CITY_PLAZA[27] = vec3[27](
+  vec3(0.94,0.91,0.85), vec3(0.85,0.82,0.77), vec3(0.81,0.77,0.70),
+  vec3(0.86,0.82,0.75), vec3(0.94,0.88,0.76), vec3(0.95,0.90,0.78),
+  vec3(0.93,0.86,0.74), vec3(0.84,0.79,0.67), vec3(0.91,0.89,0.85),
+  vec3(0.86,0.80,0.68), vec3(0.88,0.76,0.63), vec3(0.91,0.88,0.81),
+  vec3(0.90,0.83,0.67), vec3(0.91,0.81,0.68), vec3(0.93,0.91,0.87),
+  vec3(0.93,0.91,0.85), vec3(0.85,0.83,0.78), vec3(0.56,0.55,0.53),
+  vec3(0.68,0.69,0.72), vec3(0.79,0.78,0.67), vec3(0.55,0.70,0.46),
+  vec3(0.91,0.93,0.90), vec3(0.86,0.89,0.84), vec3(0.26,0.27,0.32),
+  vec3(0.89,0.81,0.58), vec3(0.82,0.86,0.70), vec3(0.80,0.81,0.82)
+);
+const vec3 CITY_FLORA[27] = vec3[27](
+  vec3(0.50,0.64,0.42), vec3(0.47,0.63,0.40), vec3(0.43,0.57,0.41),
+  vec3(0.45,0.60,0.38), vec3(0.35,0.62,0.38), vec3(0.40,0.60,0.34),
+  vec3(0.42,0.62,0.36), vec3(0.35,0.58,0.33), vec3(0.44,0.62,0.42),
+  vec3(0.56,0.65,0.43), vec3(0.42,0.58,0.34), vec3(0.48,0.60,0.38),
+  vec3(0.49,0.63,0.39), vec3(0.55,0.61,0.45), vec3(0.32,0.61,0.36),
+  vec3(0.31,0.56,0.31), vec3(0.46,0.61,0.37), vec3(0.34,0.63,0.35),
+  vec3(0.38,0.50,0.40), vec3(0.38,0.64,0.33), vec3(0.25,0.48,0.30),
+  vec3(0.40,0.63,0.48), vec3(0.26,0.58,0.48), vec3(0.36,0.46,0.38),
+  vec3(0.48,0.57,0.35), vec3(0.34,0.62,0.34), vec3(0.42,0.56,0.45)
+);
+const vec3 CITY_ROOF_A[27] = vec3[27](
+  vec3(0.76,0.44,0.31), vec3(0.70,0.37,0.28), vec3(0.54,0.40,0.29),
+  vec3(0.58,0.45,0.32), vec3(0.82,0.68,0.48), vec3(0.78,0.60,0.40),
+  vec3(0.76,0.45,0.32), vec3(0.64,0.42,0.27), vec3(0.36,0.42,0.50),
+  vec3(0.95,0.93,0.87), vec3(0.73,0.42,0.28), vec3(0.72,0.59,0.38),
+  vec3(0.68,0.51,0.32), vec3(0.79,0.58,0.39), vec3(0.89,0.85,0.78),
+  vec3(0.90,0.86,0.75), vec3(0.75,0.61,0.37), vec3(0.78,0.65,0.42),
+  vec3(0.45,0.47,0.52), vec3(0.45,0.67,0.36), vec3(0.78,0.59,0.34),
+  vec3(0.32,0.58,0.56), vec3(0.84,0.51,0.52), vec3(0.58,0.51,0.34),
+  vec3(0.75,0.52,0.23), vec3(0.58,0.75,0.32), vec3(0.74,0.54,0.30)
+);
+const vec3 CITY_ROOF_B[27] = vec3[27](
+  vec3(0.88,0.81,0.70), vec3(0.42,0.45,0.51), vec3(0.66,0.31,0.25),
+  vec3(0.46,0.39,0.34), vec3(0.87,0.79,0.64), vec3(0.84,0.70,0.52),
+  vec3(0.82,0.60,0.38), vec3(0.75,0.44,0.30), vec3(0.31,0.35,0.41),
+  vec3(0.87,0.83,0.74), vec3(0.79,0.55,0.36), vec3(0.86,0.82,0.74),
+  vec3(0.55,0.41,0.27), vec3(0.76,0.48,0.37), vec3(0.75,0.38,0.30),
+  vec3(0.73,0.61,0.39), vec3(0.45,0.47,0.52), vec3(0.63,0.47,0.30),
+  vec3(0.35,0.37,0.42), vec3(0.53,0.71,0.40), vec3(0.68,0.49,0.28),
+  vec3(0.29,0.48,0.62), vec3(0.26,0.63,0.59), vec3(0.24,0.25,0.30),
+  vec3(0.56,0.37,0.20), vec3(0.87,0.71,0.34), vec3(0.34,0.46,0.58)
+);
+const vec3 CITY_ACCENT[27] = vec3[27](
+  vec3(0.85,0.68,0.40), vec3(0.60,0.50,0.37), vec3(0.51,0.57,0.44),
+  vec3(0.28,0.64,0.54), vec3(0.18,0.56,0.71), vec3(0.86,0.74,0.44),
+  vec3(0.85,0.53,0.34), vec3(0.82,0.67,0.42), vec3(0.74,0.24,0.20),
+  vec3(0.66,0.30,0.24), vec3(0.82,0.63,0.32), vec3(0.60,0.57,0.51),
+  vec3(0.76,0.56,0.34), vec3(0.23,0.67,0.66), vec3(0.27,0.60,0.49),
+  vec3(0.73,0.30,0.27), vec3(0.84,0.68,0.33), vec3(0.88,0.85,0.79),
+  vec3(0.88,0.56,0.22), vec3(0.76,0.54,0.28), vec3(0.88,0.82,0.55),
+  vec3(0.88,0.73,0.32), vec3(0.93,0.78,0.68), vec3(0.82,0.66,0.30),
+  vec3(0.88,0.69,0.26), vec3(0.84,0.48,0.56), vec3(0.86,0.69,0.32)
+);
+const vec3 CITY_WATER[27] = vec3[27](
+  vec3(0.27,0.53,0.73), vec3(0.26,0.48,0.67), vec3(0.22,0.44,0.63),
+  vec3(0.25,0.48,0.66), vec3(0.22,0.55,0.72), vec3(0.22,0.52,0.70),
+  vec3(0.24,0.54,0.68), vec3(0.23,0.52,0.66), vec3(0.26,0.51,0.68),
+  vec3(0.28,0.50,0.66), vec3(0.26,0.50,0.65), vec3(0.21,0.54,0.70),
+  vec3(0.25,0.49,0.67), vec3(0.26,0.53,0.67), vec3(0.23,0.54,0.70),
+  vec3(0.24,0.53,0.65), vec3(0.26,0.50,0.68), vec3(0.18,0.60,0.73),
+  vec3(0.21,0.46,0.63), vec3(0.27,0.56,0.72), vec3(0.23,0.54,0.64),
+  vec3(0.30,0.62,0.72), vec3(0.16,0.52,0.65), vec3(0.17,0.36,0.50),
+  vec3(0.32,0.52,0.56), vec3(0.26,0.58,0.66), vec3(0.22,0.47,0.64)
+);
+
 CityPalette get_city_palette(int s) {
-  switch (s) {
-    case 0: return CityPalette(vec3(0.92,0.89,0.83), vec3(0.87,0.83,0.76), vec3(0.94,0.91,0.85), vec3(0.50,0.64,0.42), vec3(0.76,0.44,0.31), vec3(0.88,0.81,0.70), vec3(0.85,0.68,0.40), vec3(0.27,0.53,0.73));
-    case 1: return CityPalette(vec3(0.87,0.83,0.75), vec3(0.82,0.78,0.70), vec3(0.85,0.82,0.77), vec3(0.47,0.63,0.40), vec3(0.70,0.37,0.28), vec3(0.42,0.45,0.51), vec3(0.60,0.50,0.37), vec3(0.26,0.48,0.67));
-    case 2: return CityPalette(vec3(0.85,0.83,0.77), vec3(0.77,0.74,0.68), vec3(0.81,0.77,0.70), vec3(0.43,0.57,0.41), vec3(0.54,0.40,0.29), vec3(0.66,0.31,0.25), vec3(0.51,0.57,0.44), vec3(0.22,0.44,0.63));
-    case 3: return CityPalette(vec3(0.84,0.80,0.72), vec3(0.78,0.74,0.65), vec3(0.86,0.82,0.75), vec3(0.45,0.60,0.38), vec3(0.58,0.45,0.32), vec3(0.46,0.39,0.34), vec3(0.28,0.64,0.54), vec3(0.25,0.48,0.66));
-    case 4: return CityPalette(vec3(0.93,0.87,0.73), vec3(0.88,0.81,0.66), vec3(0.94,0.88,0.76), vec3(0.35,0.62,0.38), vec3(0.82,0.68,0.48), vec3(0.87,0.79,0.64), vec3(0.18,0.56,0.71), vec3(0.22,0.55,0.72));
-    case 5: return CityPalette(vec3(0.94,0.86,0.69), vec3(0.89,0.80,0.61), vec3(0.95,0.90,0.78), vec3(0.40,0.60,0.34), vec3(0.78,0.60,0.40), vec3(0.84,0.70,0.52), vec3(0.86,0.74,0.44), vec3(0.22,0.52,0.70));
-    case 6: return CityPalette(vec3(0.91,0.84,0.71), vec3(0.86,0.77,0.63), vec3(0.93,0.86,0.74), vec3(0.42,0.62,0.36), vec3(0.76,0.45,0.32), vec3(0.82,0.60,0.38), vec3(0.85,0.53,0.34), vec3(0.24,0.54,0.68));
-    case 7: return CityPalette(vec3(0.76,0.80,0.64), vec3(0.72,0.76,0.59), vec3(0.84,0.79,0.67), vec3(0.35,0.58,0.33), vec3(0.64,0.42,0.27), vec3(0.75,0.44,0.30), vec3(0.82,0.67,0.42), vec3(0.23,0.52,0.66));
-    case 8: return CityPalette(vec3(0.89,0.88,0.83), vec3(0.84,0.82,0.77), vec3(0.91,0.89,0.85), vec3(0.44,0.62,0.42), vec3(0.36,0.42,0.50), vec3(0.31,0.35,0.41), vec3(0.74,0.24,0.20), vec3(0.26,0.51,0.68));
-    case 9: return CityPalette(vec3(0.84,0.83,0.69), vec3(0.79,0.78,0.63), vec3(0.86,0.80,0.68), vec3(0.56,0.65,0.43), vec3(0.95,0.93,0.87), vec3(0.87,0.83,0.74), vec3(0.66,0.30,0.24), vec3(0.28,0.50,0.66));
-    case 10: return CityPalette(vec3(0.86,0.72,0.58), vec3(0.80,0.65,0.50), vec3(0.88,0.76,0.63), vec3(0.42,0.58,0.34), vec3(0.73,0.42,0.28), vec3(0.79,0.55,0.36), vec3(0.82,0.63,0.32), vec3(0.26,0.50,0.65));
-    case 11: return CityPalette(vec3(0.87,0.83,0.75), vec3(0.80,0.76,0.68), vec3(0.91,0.88,0.81), vec3(0.48,0.60,0.38), vec3(0.72,0.59,0.38), vec3(0.86,0.82,0.74), vec3(0.60,0.57,0.51), vec3(0.21,0.54,0.70));
-    case 12: return CityPalette(vec3(0.86,0.79,0.62), vec3(0.81,0.75,0.58), vec3(0.90,0.83,0.67), vec3(0.49,0.63,0.39), vec3(0.68,0.51,0.32), vec3(0.55,0.41,0.27), vec3(0.76,0.56,0.34), vec3(0.25,0.49,0.67));
-    case 13: return CityPalette(vec3(0.88,0.76,0.62), vec3(0.83,0.69,0.54), vec3(0.91,0.81,0.68), vec3(0.55,0.61,0.45), vec3(0.79,0.58,0.39), vec3(0.76,0.48,0.37), vec3(0.23,0.67,0.66), vec3(0.26,0.53,0.67));
-    case 14: return CityPalette(vec3(0.88,0.87,0.82), vec3(0.82,0.80,0.75), vec3(0.93,0.91,0.87), vec3(0.32,0.61,0.36), vec3(0.89,0.85,0.78), vec3(0.75,0.38,0.30), vec3(0.27,0.60,0.49), vec3(0.23,0.54,0.70));
-    case 15: return CityPalette(vec3(0.65,0.75,0.55), vec3(0.71,0.76,0.60), vec3(0.93,0.91,0.85), vec3(0.31,0.56,0.31), vec3(0.90,0.86,0.75), vec3(0.73,0.61,0.39), vec3(0.73,0.30,0.27), vec3(0.24,0.53,0.65));
-    case 16: return CityPalette(vec3(0.77,0.77,0.68), vec3(0.73,0.72,0.65), vec3(0.85,0.83,0.78), vec3(0.46,0.61,0.37), vec3(0.75,0.61,0.37), vec3(0.45,0.47,0.52), vec3(0.84,0.68,0.33), vec3(0.26,0.50,0.68));
-    case 17: return CityPalette(vec3(0.63,0.77,0.54), vec3(0.70,0.78,0.57), vec3(0.56,0.55,0.53), vec3(0.34,0.63,0.35), vec3(0.78,0.65,0.42), vec3(0.63,0.47,0.30), vec3(0.88,0.85,0.79), vec3(0.18,0.60,0.73));
-    case 18: return CityPalette(vec3(0.58,0.60,0.64), vec3(0.52,0.54,0.59), vec3(0.68,0.69,0.72), vec3(0.38,0.50,0.40), vec3(0.45,0.47,0.52), vec3(0.35,0.37,0.42), vec3(0.88,0.56,0.22), vec3(0.21,0.46,0.63));
-    case 19: return CityPalette(vec3(0.66,0.79,0.50), vec3(0.61,0.75,0.46), vec3(0.79,0.78,0.67), vec3(0.38,0.64,0.33), vec3(0.45,0.67,0.36), vec3(0.53,0.71,0.40), vec3(0.76,0.54,0.28), vec3(0.27,0.56,0.72));
-    case 20: return CityPalette(vec3(0.33,0.53,0.35), vec3(0.38,0.58,0.38), vec3(0.55,0.70,0.46), vec3(0.25,0.48,0.30), vec3(0.78,0.59,0.34), vec3(0.68,0.49,0.28), vec3(0.88,0.82,0.55), vec3(0.23,0.54,0.64));
-    case 21: return CityPalette(vec3(0.80,0.86,0.82), vec3(0.75,0.82,0.78), vec3(0.91,0.93,0.90), vec3(0.40,0.63,0.48), vec3(0.32,0.58,0.56), vec3(0.29,0.48,0.62), vec3(0.88,0.73,0.32), vec3(0.30,0.62,0.72));
-    case 22: return CityPalette(vec3(0.68,0.82,0.77), vec3(0.60,0.77,0.72), vec3(0.86,0.89,0.84), vec3(0.26,0.58,0.48), vec3(0.84,0.51,0.52), vec3(0.26,0.63,0.59), vec3(0.93,0.78,0.68), vec3(0.16,0.52,0.65));
-    case 23: return CityPalette(vec3(0.38,0.39,0.43), vec3(0.33,0.34,0.38), vec3(0.26,0.27,0.32), vec3(0.36,0.46,0.38), vec3(0.58,0.51,0.34), vec3(0.24,0.25,0.30), vec3(0.82,0.66,0.30), vec3(0.17,0.36,0.50));
-    case 24: return CityPalette(vec3(0.84,0.77,0.57), vec3(0.79,0.71,0.50), vec3(0.89,0.81,0.58), vec3(0.48,0.57,0.35), vec3(0.75,0.52,0.23), vec3(0.56,0.37,0.20), vec3(0.88,0.69,0.26), vec3(0.32,0.52,0.56));
-    case 25: return CityPalette(vec3(0.72,0.82,0.64), vec3(0.66,0.77,0.57), vec3(0.82,0.86,0.70), vec3(0.34,0.62,0.34), vec3(0.58,0.75,0.32), vec3(0.87,0.71,0.34), vec3(0.84,0.48,0.56), vec3(0.26,0.58,0.66));
-    default: return CityPalette(vec3(0.74,0.75,0.76), vec3(0.68,0.70,0.72), vec3(0.80,0.81,0.82), vec3(0.42,0.56,0.45), vec3(0.74,0.54,0.30), vec3(0.34,0.46,0.58), vec3(0.86,0.69,0.32), vec3(0.22,0.47,0.64));
-  }
+  int i = clamp(s, 0, 26);
+  return CityPalette(
+    CITY_GROUND[i], CITY_BLOCK[i], CITY_PLAZA[i], CITY_FLORA[i],
+    CITY_ROOF_A[i], CITY_ROOF_B[i], CITY_ACCENT[i], CITY_WATER[i]
+  );
 }
 
 vec3 harmonize_city_theme(vec3 rgb, uint theme_mode) {
