@@ -1,0 +1,112 @@
+//! Idiomatic Rust representative tile compiler and GPU compute input table exporter for the
+//! Issue #55 Phase 1 rendering bake-off.
+//!
+//! Reads directly from `LoadedWorld` / `WorldState` / `RealizedSettlementGeometry` into flat typed
+//! vertex/index buffers (`RawMesh`) with zero GeoJSON intermediates.
+
+pub mod cache;
+mod city_codes;
+pub mod city_layers;
+mod city_structures;
+pub mod gpu_tables;
+pub mod line_extrude;
+mod macro_adjust;
+pub mod macro_lines;
+mod macro_prep;
+mod static_extract;
+mod symbol_layout;
+pub mod symbols;
+pub mod types;
+
+pub use cache::{IndexedSettlement, LabelAnchor, SliceTileCache};
+pub use gpu_tables::{
+    compile_clipped_segments, export_terrain_gpu_tables, ClippedSegmentsBundle, TerrainGpuTables,
+};
+pub use types::{
+    CompiledSliceTile, GlyphEntry, GlyphMetricsTable, LayerKind, RawMesh, SliceLayerId, CLIPPED_SEGMENT_FLOATS,
+    LINE_LAYER_COUNT, RANK_MARKER_CHARS, SLICE_LAYER_COUNT,
+};
+
+use city_layers::compile_city_layers;
+use gpu_tables::populate_base_polygons;
+use line_extrude::{line_mesh_into_raw, LineSink};
+use macro_lines::compile_macro_line_layer;
+use static_extract::{extract_river_lines, extract_static_lines};
+use symbols::compile_symbol_layers;
+
+use crate::loaded_world::LoadedWorld;
+use crate::terrain_tile::build_terrain_field_tile;
+use crate::tile_lines::LineMesh;
+
+fn compile_all_vector_layers(
+    world: &LoadedWorld,
+    cache: &SliceTileCache,
+    atlas: &GlyphMetricsTable,
+    z: u32,
+    x: u32,
+    y: u32,
+) -> [RawMesh; SLICE_LAYER_COUNT] {
+    let static_cache = world.static_vector_tile_cache().expect("static_vector_tile_cache initialized");
+    let pre_river_lines = world.pre_river_lines().expect("pre_river_lines initialized");
+    let mut meshes: [RawMesh; SLICE_LAYER_COUNT] = std::array::from_fn(|_| RawMesh::default());
+    let active_cities = populate_base_polygons(world, cache, z, x, y, &mut meshes);
+
+    let mut line_meshes: [LineMesh; LINE_LAYER_COUNT] = std::array::from_fn(|_| LineMesh::default());
+    let [m_rivers, m_borders, m_coasts, m_frame, m_routes, m_rails, m_streets, m_rtracks, m_walls] = &mut line_meshes;
+
+    extract_river_lines(pre_river_lines, z, x, y, &mut LineSink::Cpu(m_rivers));
+    extract_static_lines(
+        static_cache,
+        z,
+        x,
+        y,
+        &mut LineSink::Cpu(m_coasts),
+        &mut LineSink::Cpu(m_borders),
+        &mut LineSink::Cpu(m_frame),
+    );
+    compile_macro_line_layer(&cache.routes, &active_cities, false, z, x, y, &mut LineSink::Cpu(m_routes));
+    compile_macro_line_layer(&cache.rails, &active_cities, true, z, x, y, &mut LineSink::Cpu(m_rails));
+
+    let city_out = compile_city_layers(
+        &active_cities,
+        z,
+        &mut LineSink::Cpu(m_streets),
+        &mut LineSink::Cpu(m_rtracks),
+        &mut LineSink::Cpu(m_walls),
+    );
+
+    meshes[SliceLayerId::CityGround.index()] = city_out.ground;
+    meshes[SliceLayerId::CityRailGround.index()] = city_out.rail_ground;
+    meshes[SliceLayerId::CityWater.index()] = city_out.water;
+    meshes[SliceLayerId::CityBuildings.index()] = city_out.buildings;
+    for (layer, lm) in SliceLayerId::LINE_LAYERS.into_iter().zip(line_meshes) {
+        meshes[layer.index()] = line_mesh_into_raw(lm);
+    }
+
+    let (country, city, micro) = compile_symbol_layers(cache, atlas, &city_out.micro_labels, z, x, y);
+    meshes[SliceLayerId::CountryLabels.index()] = country;
+    meshes[SliceLayerId::CityLabels.index()] = city;
+    meshes[SliceLayerId::CityMicroLabels.index()] = micro;
+    meshes
+}
+
+/// Compiles the full representative bake-off tile (`260×260` RGBA32F terrain + all 22 vector and
+/// symbol layers) for slippy-map tile `(z, x, y)`, running terrain rasterization and vector
+/// compilation concurrently via Rayon.
+pub fn compile_slice_tile(
+    world: &LoadedWorld,
+    cache: &SliceTileCache,
+    atlas: &GlyphMetricsTable,
+    z: u32,
+    x: u32,
+    y: u32,
+) -> CompiledSliceTile {
+    let terrain_cache = world
+        .terrain_tile_cache()
+        .expect("SliceTileCache::build must be called before compile_slice_tile");
+    let (terrain_rgba32f, meshes) = rayon::join(
+        || build_terrain_field_tile(&world.state, terrain_cache, z, x, y),
+        || compile_all_vector_layers(world, cache, atlas, z, x, y),
+    );
+    CompiledSliceTile { z, x, y, terrain_rgba32f, meshes }
+}

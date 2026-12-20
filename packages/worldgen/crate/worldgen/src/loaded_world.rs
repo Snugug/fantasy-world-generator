@@ -24,7 +24,7 @@ fn encode<T: Serialize>(value: &T, what: &str) -> Result<Vec<u8>, String> {
 /// and per-settlement city synthesis without re-encoding.
 pub struct LoadedWorld {
     pub state: WorldState,
-    caches: crate::gen::city::CityCaches,
+    caches: std::sync::Mutex<crate::gen::city::CityCaches>,
     terrain_tile: Option<crate::terrain_tile::TerrainTileCache>,
     pre_tri_rivers: Option<Vec<crate::terrain_tile::PreTriPoly>>,
     pre_river_lines: Option<Vec<crate::terrain_tile::PreprojectedRiverLine>>,
@@ -34,10 +34,10 @@ pub struct LoadedWorld {
 }
 
 impl LoadedWorld {
-    fn from_state(state: WorldState) -> Self {
+    pub fn from_state(state: WorldState) -> Self {
         Self {
             state,
-            caches: crate::gen::city::CityCaches::new(),
+            caches: std::sync::Mutex::new(crate::gen::city::CityCaches::new()),
             terrain_tile: None,
             pre_tri_rivers: None,
             pre_river_lines: None,
@@ -236,9 +236,41 @@ impl LoadedWorld {
 
     /// `synthesizeSettlementGeometry(state, state.settlements[index])`.
     pub fn synthesize_settlement_geometry_jsb(&mut self, index: usize) -> Result<Vec<u8>, String> {
-        let settlement = self.state.settlements.get(index).ok_or_else(|| format!("no settlement at index {index}"))?;
-        let geometry = crate::gen::city::synthesize_city::synthesize_settlement_geometry(&self.state, settlement, &self.caches);
+        let geometry = self
+            .synthesize_settlement_geometry(index)
+            .ok_or_else(|| format!("no settlement at index {index}"))?;
         encode(&geometry, "settlement geometry")
+    }
+
+    /// Read-only accessor for the built `TerrainTileCache` (`ensure_tile_caches` initializes it).
+    pub fn terrain_tile_cache(&self) -> Option<&crate::terrain_tile::TerrainTileCache> {
+        self.terrain_tile.as_ref()
+    }
+
+    /// Read-only accessor for the built `StaticVectorTileCache` (`ensure_tile_caches` initializes it).
+    pub fn static_vector_tile_cache(&self) -> Option<&crate::vector_tile::StaticVectorTileCache> {
+        self.static_vector_tiles.as_ref()
+    }
+
+    /// Read-only accessor for pre-triangulated river polygons (`ensure_tile_caches` initializes it).
+    pub fn pre_tri_rivers(&self) -> Option<&[crate::terrain_tile::PreTriPoly]> {
+        self.pre_tri_rivers.as_deref()
+    }
+
+    /// Read-only accessor for preprojected river centrelines (`ensure_tile_caches` initializes it).
+    pub fn pre_river_lines(&self) -> Option<&[crate::terrain_tile::PreprojectedRiverLine]> {
+        self.pre_river_lines.as_deref()
+    }
+
+    /// Thread-safe settlement geometry synthesis reusing the resident world's `CityCaches`.
+    pub fn synthesize_settlement_geometry(&self, index: usize) -> Option<crate::core::RealizedSettlementGeometry> {
+        let settlement = self.state.settlements.get(index)?;
+        let caches = self.caches.lock().unwrap_or_else(|e| e.into_inner());
+        Some(crate::gen::city::synthesize_city::synthesize_settlement_geometry(
+            &self.state,
+            settlement,
+            &caches,
+        ))
     }
 
     /// `synthesizeRuralSiteGeometry(state, state.ruralSites[index])`.
