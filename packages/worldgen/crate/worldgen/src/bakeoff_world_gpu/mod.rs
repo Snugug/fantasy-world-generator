@@ -27,9 +27,10 @@ pub use world_scene::{
     WORLD_CHUNK_DIM, WORLD_CHUNK_SCALE,
 };
 
+use crate::bakeoff_tiles::rayon_once::RayonOnceCell;
 use crate::bakeoff_tiles::{GlyphMetricsTable, SliceTileCache};
 use crate::loaded_world::LoadedWorld;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// Shared upload-once GPU-First cache for a single world (`Sync`-safe across Rayon workers).
 ///
@@ -40,7 +41,7 @@ pub struct WorldGpuCache {
     pub terrain: WorldTerrainGpuTables,
     pub scene: WorldGpuScene,
     pub labels: WorldGpuLabels,
-    cities: Vec<OnceLock<Option<Arc<CityGpuScene>>>>,
+    cities: Vec<RayonOnceCell<Option<Arc<CityGpuScene>>>>,
 }
 
 impl WorldGpuCache {
@@ -52,7 +53,7 @@ impl WorldGpuCache {
             || WorldTerrainGpuTables::build(world),
             || rayon::join(|| WorldGpuScene::build(world, slice_cache), || WorldGpuLabels::build(slice_cache, atlas)),
         );
-        let cities = (0..slice_cache.settlements.len()).map(|_| OnceLock::new()).collect();
+        let cities = (0..slice_cache.settlements.len()).map(|_| RayonOnceCell::new()).collect();
         Self { terrain, scene, labels, cities }
     }
 

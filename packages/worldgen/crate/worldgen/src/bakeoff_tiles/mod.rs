@@ -16,6 +16,7 @@ pub(crate) mod macro_adjust;
 pub mod macro_lines;
 pub(crate) mod macro_prep;
 mod rail_approach;
+pub mod rayon_once;
 pub(crate) mod spatial_grid;
 mod static_extract;
 mod symbol_layout;

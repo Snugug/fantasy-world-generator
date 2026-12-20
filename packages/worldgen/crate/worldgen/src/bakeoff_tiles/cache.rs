@@ -10,7 +10,9 @@ use crate::core::{AdministrativeTier, RealizedSettlementGeometry, RouteMedium, S
 use crate::loaded_world::LoadedWorld;
 use crate::summaries::label_anchors::polity_label_anchors;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+
+use super::rayon_once::RayonOnceCell;
 
 /// Pre-indexed settlement bounding box and metadata for fast tile queries.
 #[derive(Clone, Debug)]
@@ -69,7 +71,7 @@ pub struct SliceTileCache {
     pub grids: SliceSpatialGrids,
     capital_coord: (f64, f64),
     extra_chars: String,
-    settlement_geom: Vec<OnceLock<Option<Arc<RealizedSettlementGeometry>>>>,
+    settlement_geom: Vec<RayonOnceCell<Option<Arc<RealizedSettlementGeometry>>>>,
 }
 
 fn settlement_rail_ids(state: &WorldState) -> FxHashSet<u32> {
@@ -248,13 +250,13 @@ impl SliceTileCache {
             || rayon::join(|| build_country_labels(state), || build_city_labels(state)),
         );
 
-        let settlement_geom: Vec<OnceLock<Option<Arc<RealizedSettlementGeometry>>>> = state
+        let settlement_geom: Vec<RayonOnceCell<Option<Arc<RealizedSettlementGeometry>>>> = state
             .settlements
             .iter()
             .map(|s| {
-                let lock = OnceLock::new();
+                let lock = RayonOnceCell::new();
                 if let Some(ref g) = s.realized_geometry {
-                    let _ = lock.set(Some(Arc::new((**g).clone())));
+                    lock.set_precomputed(Some(Arc::new((**g).clone())));
                 }
                 lock
             })
