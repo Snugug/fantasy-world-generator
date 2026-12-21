@@ -4,7 +4,7 @@
 use web_sys::{WebGl2RenderingContext as GL, WebGlQuery, WebGlTexture, WebGlVertexArrayObject};
 
 use crate::bakeoff_runtime::StencilMode;
-use crate::bakeoff_webgl2::state::{
+use super::gl_helpers::{
     apply_stencil_spec, stencil_spec_for_mode, symbol_stencil_spec, StencilSpec,
 };
 

@@ -47,7 +47,7 @@ wasm_opt() {
 
 # Its own target dir, so switching between this nightly build and the native test builds in
 # `target/` rebuilds neither.
-RUSTFLAGS="${RUSTFLAGS:-} --cfg=web_sys_unstable_apis $panic_flags -C target-feature=+atomics,+bulk-memory,+mutable-globals,+simd128,+nontrapping-fptoint,+sign-ext -C link-arg=--shared-memory -C link-arg=--import-memory -C link-arg=--export-memory -C link-arg=--max-memory=1073741824 -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base" \
+RUSTFLAGS="${RUSTFLAGS:-} $panic_flags -C target-feature=+atomics,+bulk-memory,+mutable-globals,+simd128,+nontrapping-fptoint,+sign-ext -C link-arg=--shared-memory -C link-arg=--import-memory -C link-arg=--export-memory -C link-arg=--max-memory=1073741824 -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base" \
   flock "$lock" cargo "+$nightly" build --profile "$profile" "$net" --quiet --manifest-path "$crate/Cargo.toml" \
     --target-dir "$crate/target-wasm" -p fmg-wasm --target wasm32-unknown-unknown \
     -Z build-std=panic_abort,std

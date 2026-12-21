@@ -1,6 +1,5 @@
-//! GLSL 300 es terrain hillshade shaders (`CleanAtlas` and `FantasyParchment`), reading
-//! `FrameBlock` + `TileDrawBlock` UBOs and zero-VBO `gl_VertexID` unit quads with optional
-//! manual bilinear fallback when `OES_texture_float_linear` is absent.
+//! GLSL 300 es terrain hillshade shaders (`CleanAtlas` and `FantasyParchment`) and river
+//! water/gravel-bar fragment shaders owned by `bakeoff_webgl2_gpu`.
 
 pub const TERRAIN_VS: &str = r#"
 out vec2 v_texUv;
@@ -162,3 +161,80 @@ pub fn terrain_parchment_fs(manual_bilinear: bool) -> String {
     let flag = if manual_bilinear { "1" } else { "0" };
     format!("#define USE_MANUAL_BILINEAR {flag}\n{TERRAIN_SAMPLE_AND_SOBEL}\n{TERRAIN_PARCHMENT_BODY}")
 }
+
+pub const RIVER_WATER_FS: &str = r#"
+in float v_mouthBlend;
+flat in float v_mouthTarget;
+flat in float v_cat;
+in vec2 v_worldWaterPos;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outAux;
+
+float water_octave(vec2 p_rad, float harm_a, float harm_b, float phase) {
+  float w1 = sin(p_rad.x * harm_a + sin(p_rad.y * harm_b + phase) * 1.35);
+  float w2 = sin(p_rad.y * (harm_a + harm_b) * 0.5 - p_rad.x * harm_b * 0.5 + phase * 1.7);
+  return w1 * 0.58 + w2 * 0.42;
+}
+
+void main() {
+  float fw = max(length(fwidth(v_worldWaterPos)), 1e-4);
+  vec3 water_rgb = tile.color_a.rgb;
+  float mb = smoothstep(0.0, 1.0, clamp(v_mouthBlend, 0.0, 1.0));
+  vec3 target_rgb = resolve_water_target_rgb(water_rgb, v_mouthTarget >= 1.5, v_mouthTarget >= 0.5);
+  vec3 col = mix(water_rgb, target_rgb, mb);
+
+  float shimmer_vis = smoothstep(9.0, 11.8, frame.zoom) * (1.0 - mb * 0.85);
+  if (shimmer_vis > 0.01) {
+    vec2 p_rad = v_worldWaterPos * TWO_PI_OVER_4096;
+    float p1 = (4096.0 / 40.0) / fw;
+    float p2 = (4096.0 / 128.0) / fw;
+    float p3 = (4096.0 / 416.0) / fw;
+    float p4 = (4096.0 / 1344.0) / fw;
+    float k1 = smoothstep(3.5, 9.0, p1) * (1.0 - smoothstep(60.0, 145.0, p1));
+    float k2 = smoothstep(3.5, 9.0, p2) * (1.0 - smoothstep(60.0, 145.0, p2));
+    float k3 = smoothstep(3.5, 9.0, p3) * (1.0 - smoothstep(60.0, 145.0, p3));
+    float k4 = smoothstep(3.5, 9.0, p4);
+    float w_sum = k1 + k2 + k3 + k4;
+    if (w_sum > 0.001) {
+      float wave = 0.0;
+      if (k1 > 0.001) wave += k1 * water_octave(p_rad, 40.0, 32.0, 0.4);
+      if (k2 > 0.001) wave += k2 * water_octave(p_rad, 128.0, 96.0, 1.3);
+      if (k3 > 0.001) wave += k3 * water_octave(p_rad, 416.0, 320.0, 2.5);
+      if (k4 > 0.001) wave += k4 * water_octave(p_rad, 1344.0, 1024.0, 3.7);
+      col *= 1.0 + (wave / max(w_sum, 1.0)) * 0.045 * shimmer_vis;
+    }
+  }
+
+  outColor = vec4(col, 1.0);
+  outAux = vec4(0.0, 0.0, 0.0, 1.0);
+}
+"#;
+
+pub const RIVER_BAR_FS: &str = r#"
+in float v_mouthBlend;
+flat in float v_mouthTarget;
+flat in float v_cat;
+in vec2 v_worldWaterPos;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outAux;
+
+void main() {
+  float fw = max(length(fwidth(v_worldWaterPos)), 1e-4);
+  vec3 col = tile.color_a.rgb;
+  float detail = smoothstep(8.5, 11.5, frame.zoom);
+  if (detail > 0.01) {
+    vec2 p_rad = v_worldWaterPos * TWO_PI_OVER_4096;
+    float p_mid = (4096.0 / 320.0) / fw;
+    float p_fine = (4096.0 / 1024.0) / fw;
+    float w_mid = smoothstep(3.0, 8.0, p_mid) * (1.0 - smoothstep(50.0, 120.0, p_mid));
+    float w_fine = smoothstep(3.0, 8.0, p_fine);
+    float g_mid = sin(p_rad.x * 320.0 + p_rad.y * 256.0) * cos(p_rad.y * 384.0 - p_rad.x * 192.0);
+    float g_fine = sin(p_rad.x * 1024.0 - p_rad.y * 768.0) * cos(p_rad.y * 1152.0 + p_rad.x * 640.0);
+    float grain = (g_mid * w_mid + g_fine * w_fine) / max(w_mid + w_fine, 1.0);
+    col *= 1.0 + grain * 0.038 * detail;
+  }
+
+  outColor = vec4(col, tile.color_a.a * tile.tile_coord.w);
+  outAux = vec4(0.0);
+}
+"#;

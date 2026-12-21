@@ -1,8 +1,8 @@
-// Drives packages/app/bakeoff.html in Chrome with Vulkan WebGPU enabled.
+// Drives packages/app/bakeoff.html in Chrome to benchmark/parity-check Baseline vs Contender D.
 // Usage:
-//   node packages/app/scripts/bakeoff-run.mjs --validate-wgsl [--port 4173]
 //   node packages/app/scripts/bakeoff-run.mjs --probe [--headed] [--port 4173]
-//   node packages/app/scripts/bakeoff-run.mjs --run-all [--headed] [--port 4173] [--candidates baseline,a,b,c,d] [--runs 3] [--out reports/bakeoff-55]
+//   node packages/app/scripts/bakeoff-run.mjs --parity-only [--swiftshader] [--port 4173] [--out reports/bakeoff-55-parity]
+//   node packages/app/scripts/bakeoff-run.mjs --run-all [--headed] [--port 4173] [--candidates baseline,d] [--runs 3] [--out reports/bakeoff-55]
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { chromium } = createRequire(resolve(appDir, 'package.json'))('@playwright/test');
 
-const ALL_CANDIDATES = ['baseline', 'a', 'b', 'c', 'd'];
+const ALL_CANDIDATES = ['baseline', 'd'];
 
 const argv = process.argv.slice(2);
 const arg = (k, d) => {
@@ -89,16 +89,7 @@ function checkCapitalWarnings(scenarios, thresholdDeg = 1e-3) {
 }
 
 async function computePairwiseDiffs(page, captureDataUrls, outDir) {
-  const pairs = [
-    ['a', 'baseline'],
-    ['b', 'baseline'],
-    ['c', 'baseline'],
-    ['d', 'baseline'],
-    ['a', 'b'],
-    ['a', 'd'],
-    ['b', 'c'],
-    ['c', 'd'],
-  ];
+  const pairs = [['d', 'baseline']];
   const diffs = [];
   for (const [key, map] of Object.entries(captureDataUrls)) {
     for (const [lhs, rhs] of pairs) {
@@ -310,13 +301,6 @@ async function run() {
     });
     console.log('ADAPTERS', JSON.stringify(extra));
     await browser.close();
-    return;
-  }
-  if (has('validate-wgsl')) {
-    const wgsl = await page.evaluate(() => window.__bakeoff.validateWgsl());
-    console.log('WGSL_VALIDATION', JSON.stringify(wgsl, null, 2));
-    await browser.close();
-    if (!wgsl.supported || !wgsl.modules.every((m) => m.ok)) process.exitCode = 1;
     return;
   }
   if (has('parity-only')) await runParityOnly(page, probe, errors);

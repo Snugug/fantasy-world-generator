@@ -3,15 +3,13 @@
 use super::camera::{CameraProjection, CameraState, TileKey};
 
 /// One non-overlapping scissored render slot pairing a viewport tile region (`view`) with the
-/// cached tile payload (`data`) supplying its geometry and terrain.
+/// cached tile payload (`data`) supplying its terrain texture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderSlot {
     pub view: TileKey,
     pub data: TileKey,
     pub scissor_gl: [i32; 4],
-    pub scissor_wgpu: [u32; 4],
     pub matrix_gl: [f32; 16],
-    pub matrix_wgpu: [f32; 16],
 }
 
 impl RenderSlot {
@@ -23,18 +21,16 @@ impl RenderSlot {
 
 #[inline]
 fn push_slot(proj: &CameraProjection, view: TileKey, data: TileKey, out: &mut Vec<RenderSlot>) {
-    let (scissor_gl, scissor_wgpu) = proj.tile_scissors(view);
-    if scissor_gl[2] <= 0 || scissor_gl[3] <= 0 || scissor_wgpu[2] == 0 || scissor_wgpu[3] == 0 {
+    let scissor_gl = proj.tile_scissor_gl(view);
+    if scissor_gl[2] <= 0 || scissor_gl[3] <= 0 {
         return;
     }
-    let mat = proj.tile_ndc_matrix(data);
+    let matrix_gl = proj.tile_ndc_matrix(data);
     out.push(RenderSlot {
         view,
         data,
         scissor_gl,
-        scissor_wgpu,
-        matrix_gl: mat,
-        matrix_wgpu: mat,
+        matrix_gl,
     });
 }
 

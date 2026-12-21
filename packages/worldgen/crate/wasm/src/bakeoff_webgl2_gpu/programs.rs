@@ -10,8 +10,9 @@
 use web_sys::{WebGl2RenderingContext as GL, WebGlProgram, WebGlShader, WebGlUniformLocation};
 
 use crate::bakeoff_runtime::{PostProcessKind, ShaderFamily};
-use crate::bakeoff_webgl2::glsl_terrain::{terrain_hillshade_fs, terrain_parchment_fs, TERRAIN_VS};
-use crate::bakeoff_webgl2::glsl_vector::{RIVER_BAR_FS, RIVER_WATER_FS};
+use super::glsl_terrain_and_river::{
+    terrain_hillshade_fs, terrain_parchment_fs, RIVER_BAR_FS, RIVER_WATER_FS, TERRAIN_VS,
+};
 
 use super::glsl_city_line_pull::{CITY_LINE_PULL_FS, CITY_LINE_PULL_VS};
 use super::glsl_city_poly::{

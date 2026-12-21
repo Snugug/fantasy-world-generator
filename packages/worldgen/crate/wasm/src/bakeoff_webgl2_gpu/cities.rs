@@ -14,7 +14,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer, WebGlVertexArrayObject};
 
-use crate::bakeoff_webgl2::gpu_tile::f32_slice_as_bytes;
+use super::gl_helpers::f32_slice_as_bytes;
 
 use super::world_gpu::{configure_symbol_vao, next_gpu_tag, GpuLineBuf, GpuPolyMesh};
 

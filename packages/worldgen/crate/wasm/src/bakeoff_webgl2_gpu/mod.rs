@@ -8,11 +8,13 @@
 
 pub mod cities;
 mod engine_ops;
+pub mod gl_helpers;
 pub mod glsl_city_line_pull;
 pub mod glsl_city_poly;
 pub mod glsl_common;
 pub mod glsl_line_pull;
 pub mod glsl_scene;
+pub mod glsl_terrain_and_river;
 pub mod glsl_terrain_relief;
 pub mod glsl_terrain_rtt;
 pub mod label_cull;
@@ -43,11 +45,10 @@ use crate::bakeoff_runtime::{
     clamp_lat, decode_glyph_atlas, resolve_slots_into, BakeoffPreparedWorld, CameraState,
     LruTileCache, RenderSlot, ThemeId, TileKey, DEFAULT_TILE_CACHE_CAPACITY,
 };
-use crate::bakeoff_webgl2::gpu_tile::upload_glyph_atlas;
-use crate::bakeoff_webgl2::targets::flip_rgba_rows_top_down;
 
 use cities::CityGpuManager;
 use engine_ops::AttachedWorld;
+use gl_helpers::{flip_rgba_rows_top_down, upload_glyph_atlas};
 use programs::ProgramBank;
 use render_plan::FrameScratch;
 use state_cache::{GlStateCache, TimerQueryRing};

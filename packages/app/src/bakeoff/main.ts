@@ -1,12 +1,8 @@
 import { createBaselineEngine } from './baseline-engine.js';
-import { createCandidateAEngine } from './candidate-a/index.js';
-import { createCandidateBEngine } from './candidate-b/index.js';
-import { createCandidateCEngine } from './candidate-c/index.js';
 import { createCandidateDEngine } from './candidate-d/index.js';
 import { BAKEOFF_THEMES, BAKEOFF_WORLDS } from './camera-script.js';
 import {
   getStageContainer,
-  refreshCandidateSelect,
   setOutput,
   setStatus,
   updateGpuBadge,
@@ -19,7 +15,6 @@ import {
   probeGpu,
   registerCandidateFactory,
   runScenario,
-  type EngineFactory,
 } from './runner.js';
 import { checkCapitalDivergence } from './telemetry.js';
 import {
@@ -32,29 +27,12 @@ import {
   type CandidateId,
   type GpuProbeInfo,
   type ViewpointCapture,
-  type WgslValidationResult,
 } from './types.js';
-import { validateBakeoffWgsl } from './wgsl-validate.js';
 
 registerCandidateFactory('baseline', createBaselineEngine);
-registerCandidateFactory('a', createCandidateAEngine);
-registerCandidateFactory('b', createCandidateBEngine);
-registerCandidateFactory('c', createCandidateCEngine);
 registerCandidateFactory('d', createCandidateDEngine);
 
 export { registerCandidateFactory };
-
-/** Optional hook for Stage 2D to register Candidate D (`Rust + WebGL2 GPU-First`). */
-export function registerCandidateD(factory: EngineFactory): void {
-  registerCandidateFactory('d', factory);
-  refreshCandidateSelect();
-}
-
-let wgslValidator: (() => Promise<WgslValidationResult>) | null = validateBakeoffWgsl;
-
-export function registerWgslValidator(fn: () => Promise<WgslValidationResult>): void {
-  wgslValidator = fn;
-}
 
 function resolveWorld(worldId?: string): BakeoffWorldConfig {
   return BAKEOFF_WORLDS.find((w) => w.id === worldId) ?? BAKEOFF_WORLDS[0]!;
@@ -108,7 +86,6 @@ export interface BakeoffWindowApi {
     meanAbsDelta: number;
     diffPngDataUrl: string;
   };
-  validateWgsl: () => Promise<WgslValidationResult>;
 }
 
 declare global {
@@ -210,13 +187,6 @@ function compareRgbaApi(
   };
 }
 
-async function validateWgslApi(): Promise<WgslValidationResult> {
-  if (!wgslValidator) {
-    return { supported: false, modules: [], error: 'No WGSL validator registered' };
-  }
-  return wgslValidator();
-}
-
 function buildApi(): BakeoffWindowApi {
   return {
     listCandidates: listRegisteredCandidates,
@@ -225,7 +195,6 @@ function buildApi(): BakeoffWindowApi {
     runAll: runAllApi,
     captureView: captureViewApi,
     compareRgba: compareRgbaApi,
-    validateWgsl: validateWgslApi,
   };
 }
 
@@ -237,10 +206,6 @@ async function boot(): Promise<void> {
   const probe = await api.probeGpu();
   updateGpuBadge(probe);
   setStatus('Ready');
-
-  if (new URLSearchParams(window.location.search).get('validateWgsl') === '1') {
-    setOutput(await api.validateWgsl());
-  }
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {

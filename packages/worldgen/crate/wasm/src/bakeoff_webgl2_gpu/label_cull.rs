@@ -8,7 +8,7 @@ use fmg_worldgen::bakeoff_world_gpu::GpuLabelRecord;
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer};
 
 use crate::bakeoff_runtime::{lon_lat_to_mercator, CameraState};
-use crate::bakeoff_webgl2::gpu_tile::u32_slice_as_bytes;
+use super::gl_helpers::u32_slice_as_bytes;
 
 pub const LABEL_CELL_PX: f64 = 8.0;
 

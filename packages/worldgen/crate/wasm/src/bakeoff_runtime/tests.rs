@@ -1,13 +1,9 @@
-//! Unit tests for `bakeoff_runtime` (uniform layouts, camera & RTC matrices, zero-alloc slot
-//! resolution, static draw plan, `FxHashMap` LRU cache pinning, and bounded priority scheduler).
+//! Unit tests for `bakeoff_runtime` (std140 uniform layouts, camera & RTC matrices, zero-alloc
+//! slot resolution, static draw plan, and `FxHashMap` LRU cache pinning).
 
 use std::mem::{offset_of, size_of};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use fmg_worldgen::bakeoff_tiles::{GlyphMetricsTable, SliceLayerId, SliceTileCache};
-use fmg_worldgen::loaded_world::LoadedWorld;
-use fmg_worldgen::pipeline::{generate_world, GenerateWorldParams};
+use fmg_worldgen::bakeoff_tiles::SliceLayerId;
 
 use super::*;
 
@@ -20,21 +16,8 @@ fn mul_mat4_vec2(m: &[f32; 16], x: f32, y: f32) -> [f32; 4] {
     ]
 }
 
-fn build_test_scheduler(max_active: usize) -> TileScheduler {
-    let params = GenerateWorldParams {
-        world_seed: 2026,
-        target_cell_count: Some(500),
-        ..Default::default()
-    };
-    let mut loaded = LoadedWorld::from_state(generate_world(&params, &mut |_, _| {}));
-    let slice_cache = Arc::new(SliceTileCache::build(&mut loaded));
-    let world = Arc::new(loaded);
-    let atlas = Arc::new(GlyphMetricsTable::ascii_default());
-    TileScheduler::with_max_active(world, slice_cache, atlas, max_active)
-}
-
 #[test]
-fn frame_uniforms_exact_128_byte_wgsl_layout() {
+fn frame_uniforms_exact_128_byte_std140_layout() {
     assert_eq!(size_of::<FrameUniforms>(), 128);
     assert_eq!(offset_of!(FrameUniforms, viewport_size), 0);
     assert_eq!(offset_of!(FrameUniforms, zoom), 8);
@@ -54,7 +37,7 @@ fn frame_uniforms_exact_128_byte_wgsl_layout() {
 }
 
 #[test]
-fn tile_draw_uniforms_exact_192_byte_wgsl_layout() {
+fn tile_draw_uniforms_exact_192_byte_std140_layout() {
     assert_eq!(size_of::<TileDrawUniforms>(), 192);
     assert_eq!(offset_of!(TileDrawUniforms, tile_matrix), 0);
     assert_eq!(offset_of!(TileDrawUniforms, tile_coord), 64);
@@ -68,7 +51,7 @@ fn tile_draw_uniforms_exact_192_byte_wgsl_layout() {
 }
 
 #[test]
-fn webgpu_matrix_maps_unit_tile_to_native_top_down_ndc() {
+fn webgl2_matrix_maps_unit_tile_to_top_down_ndc() {
     let cam = CameraState {
         center_lon: 0.0,
         center_lat: 0.0,
@@ -78,7 +61,7 @@ fn webgpu_matrix_maps_unit_tile_to_native_top_down_ndc() {
         dpr: 1.0,
         planet_radius_m: 6_371_008.8,
     };
-    let m = cam.tile_matrix_webgpu(TileKey::new(0, 0, 0));
+    let m = cam.tile_matrix_webgl2(TileKey::new(0, 0, 0));
     let tl = mul_mat4_vec2(&m, 0.0, 0.0);
     let br = mul_mat4_vec2(&m, 4096.0, 4096.0);
     assert!((tl[0] - (-1.0)).abs() < 1e-6 && (tl[1] - 1.0).abs() < 1e-6 && tl[2].abs() < 1e-6);
@@ -86,7 +69,7 @@ fn webgpu_matrix_maps_unit_tile_to_native_top_down_ndc() {
 }
 
 #[test]
-fn webgl2_matrix_and_rtc_matrices_match_camera_formula() {
+fn webgl2_matrix_and_rtc_matrix_match_camera_formula() {
     let cam = CameraState {
         center_lon: 12.5,
         center_lat: 37.25,
@@ -98,10 +81,8 @@ fn webgl2_matrix_and_rtc_matrices_match_camera_formula() {
     };
     let coord = TileKey::new(5, 17, 12);
     let m = cam.tile_matrix_webgl2(coord);
-    let rtc_wgpu = chunk_rtc_matrix_webgpu(&cam, 17.0 / 32.0, 12.0 / 32.0, 1.0 / (32.0 * 4096.0));
     let rtc_gl = chunk_rtc_matrix_webgl2(&cam, 17.0 / 32.0, 12.0 / 32.0, 1.0 / (32.0 * 4096.0));
     for i in 0..16 {
-        assert!((m[i] - rtc_wgpu[i]).abs() < 1e-6);
         assert!((m[i] - rtc_gl[i]).abs() < 1e-6);
     }
 
@@ -165,101 +146,4 @@ fn lru_tile_cache_evicts_lru_and_pins_z_le_5_by_default() {
     let evicted = cache.insert_default_pinned(unpinned_b, 30u32);
     assert_eq!(evicted, vec![(unpinned_a, 20)]);
     assert!(cache.contains(pinned_z5) && cache.contains(unpinned_b) && !cache.contains(unpinned_a));
-}
-
-#[test]
-fn tile_scheduler_deduplicates_through_ready_and_prioritizes_center_first() {
-    let scheduler = build_test_scheduler(2);
-    assert_eq!(scheduler.max_active(), 2);
-
-    let key = TileKey::new(4, 8, 8);
-    assert!(scheduler.request_tile(key));
-    assert!(!scheduler.request_tile(key));
-    assert!(scheduler.is_scheduled(key));
-
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while scheduler.ready_count() == 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(scheduler.ready_count(), 1);
-    // Still deduplicated while sitting in `ready` (fixes Candidate B's missing `in_pipeline` bug).
-    assert!(scheduler.is_scheduled(key));
-    assert!(!scheduler.request_tile(key));
-
-    let item = scheduler.pop_ready().expect("ready tile");
-    assert_eq!(item.key, key);
-    assert_eq!(item.tile.terrain_rgba32f.len(), 260 * 260 * 4);
-    assert!(item.queue_wait_ms >= 0.0 && item.compile_ms >= 0.0);
-    assert!(!scheduler.is_scheduled(key));
-    assert_eq!(scheduler.pending_count(), 0);
-}
-
-#[test]
-fn tile_scheduler_prioritized_batch_and_cancel_stale_work() {
-    let scheduler = build_test_scheduler(2);
-    let keys = [
-        TileKey::new(4, 0, 0),
-        TileKey::new(4, 15, 15),
-        TileKey::new(4, 8, 8),
-        TileKey::new(4, 7, 8),
-    ];
-    let added = scheduler.request_tiles_prioritized(&keys, 0.5, 0.5);
-    assert_eq!(added, 4);
-    assert!(scheduler.active_count() <= 2);
-
-    let keep = [TileKey::new(4, 8, 8)];
-    scheduler.cancel_stale(&keep);
-    assert!(!scheduler.is_scheduled(TileKey::new(4, 0, 0)));
-    assert!(!scheduler.is_scheduled(TileKey::new(4, 15, 15)));
-    assert!(!scheduler.is_scheduled(TileKey::new(4, 7, 8)));
-
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while scheduler.pending_count() > 0 && scheduler.ready_count() == 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    if let Some(ready) = scheduler.pop_ready() {
-        assert_eq!(ready.key, TileKey::new(4, 8, 8));
-    }
-    assert_eq!(scheduler.pending_count(), 0);
-}
-
-#[test]
-fn wgsl_shaders_satisfy_structural_and_keyword_invariants() {
-    let shaders: &[(&str, &str)] = &[
-        ("common.wgsl", include_str!("../bakeoff_wgsl/common.wgsl")),
-        ("terrain_hillshade.wgsl", include_str!("../bakeoff_wgsl/terrain_hillshade.wgsl")),
-        ("terrain_parchment.wgsl", include_str!("../bakeoff_wgsl/terrain_parchment.wgsl")),
-        ("polygon.wgsl", include_str!("../bakeoff_wgsl/polygon.wgsl")),
-        ("river_water.wgsl", include_str!("../bakeoff_wgsl/river_water.wgsl")),
-        ("line.wgsl", include_str!("../bakeoff_wgsl/line.wgsl")),
-        ("line_pull.wgsl", include_str!("../bakeoff_wgsl/line_pull.wgsl")),
-        ("city_polygon.wgsl", include_str!("../bakeoff_wgsl/city_polygon.wgsl")),
-        ("city_line.wgsl", include_str!("../bakeoff_wgsl/city_line.wgsl")),
-        ("city_line_pull.wgsl", include_str!("../bakeoff_wgsl/city_line_pull.wgsl")),
-        ("symbol.wgsl", include_str!("../bakeoff_wgsl/symbol.wgsl")),
-        ("postprocess.wgsl", include_str!("../bakeoff_wgsl/postprocess.wgsl")),
-        ("postprocess_standalone.wgsl", include_str!("../bakeoff_wgsl/postprocess_standalone.wgsl")),
-        ("compute_terrain.wgsl", include_str!("../bakeoff_wgsl/compute_terrain.wgsl")),
-        ("compute_cull_labels.wgsl", include_str!("../bakeoff_wgsl/compute_cull_labels.wgsl")),
-    ];
-    for &(name, src) in shaders {
-        assert!(src.lines().count() <= 350, "{name} exceeds 350 lines");
-        let (mut braces, mut parens) = (0i32, 0i32);
-        for line in src.lines() {
-            let code = line.split("//").next().unwrap_or("");
-            for tok in code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
-                assert_ne!(tok, "meta", "WGSL reserved keyword `meta` used in {name}");
-            }
-            for ch in code.chars() {
-                match ch {
-                    '{' => braces += 1,
-                    '}' => braces -= 1,
-                    '(' => parens += 1,
-                    ')' => parens -= 1,
-                    _ => {}
-                }
-            }
-        }
-        assert_eq!((braces, parens), (0, 0), "unbalanced delimiters in {name}");
-    }
 }

@@ -103,17 +103,14 @@ function createRecordingEngineFactory(events: string[], waitGpuArgs: boolean[]):
 }
 
 describe('bakeoff harness helpers', () => {
-  it('defines the canonical worlds, themes, 5 candidates, and 23 representative slice layers', () => {
+  it('defines the canonical worlds, themes, locked-in candidates (Baseline vs D), and 23 slice layers', () => {
     expect(BAKEOFF_WORLDS.map((w) => [w.id, w.seed, w.templateId, w.targetCellCount])).toEqual([
       ['continents-2026', 2026, 'continents', 32_000],
       ['mediterranean-424242', 424242, 'mediterranean', 32_000],
     ]);
     expect(BAKEOFF_THEMES).toEqual(['clean-atlas', 'fantasy-parchment']);
-    expect(ALL_CANDIDATE_IDS).toEqual(['baseline', 'a', 'b', 'c', 'd']);
+    expect(ALL_CANDIDATE_IDS).toEqual(['baseline', 'd']);
     expect(CANDIDATE_LABELS.baseline).toBe('Baseline (TS WebGL2 + Pool)');
-    expect(CANDIDATE_LABELS.a).toBe('A: Rust + WebGPU (GPU-First)');
-    expect(CANDIDATE_LABELS.b).toBe('B: Rust + WebGPU (WASM Tiles)');
-    expect(CANDIDATE_LABELS.c).toBe('C: Rust + WebGL2 (WASM Tiles)');
     expect(CANDIDATE_LABELS.d).toBe('D: Rust + WebGL2 (GPU-First)');
     expect(SLICE_LAYER_IDS).toHaveLength(23);
     expect(new Set(SLICE_LAYER_IDS).size).toBe(23);
@@ -259,7 +256,7 @@ describe('bakeoff harness helpers', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const makeScenario = (
-        candidateId: 'baseline' | 'a' | 'd',
+        candidateId: 'baseline' | 'd',
         capital: { lon: number; lat: number },
       ): BakeoffScenarioResult =>
         ({
@@ -271,7 +268,7 @@ describe('bakeoff harness helpers', () => {
 
       const clean = checkCapitalDivergence([
         makeScenario('baseline', { lon: 10.0, lat: 20.0 }),
-        makeScenario('a', { lon: 10.0004, lat: 19.9996 }),
+        makeScenario('d', { lon: 10.0004, lat: 19.9996 }),
       ]);
       expect(clean).toEqual([]);
 
@@ -333,9 +330,9 @@ describe('bakeoff harness helpers', () => {
     expect(parch.layers).toHaveLength(SLICE_LAYER_IDS.length);
     expect(FANTASY_PARCHMENT_STYLE.layers.length).toBeGreaterThan(SLICE_LAYER_IDS.length);
 
-    const fakeFactory = () => ({ id: 'a' }) as unknown as BakeoffEngine;
-    registerCandidateFactory('a', fakeFactory);
-    expect(getCandidateFactory('a')).toBe(fakeFactory);
-    expect(listRegisteredCandidates()).toContain('a');
+    const fakeFactory = () => ({ id: 'd' }) as unknown as BakeoffEngine;
+    registerCandidateFactory('d', fakeFactory);
+    expect(getCandidateFactory('d')).toBe(fakeFactory);
+    expect(listRegisteredCandidates()).toContain('d');
   });
 });

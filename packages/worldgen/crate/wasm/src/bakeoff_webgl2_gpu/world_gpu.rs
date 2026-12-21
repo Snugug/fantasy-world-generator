@@ -10,7 +10,7 @@ use fmg_worldgen::bakeoff_world_gpu::{
 };
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer, WebGlVertexArrayObject};
 
-use crate::bakeoff_webgl2::gpu_tile::{
+use super::gl_helpers::{
     f32_slice_as_bytes, u32_slice_as_bytes, LINE_SYMBOL_STRIDE_BYTES, POLYGON_STRIDE_BYTES,
 };
 

@@ -1,5 +1,5 @@
-//! Camera projection, tile coordinate math, WebGL2/WebGPU matrices, RTC chunk matrices,
-//! and scissor rectangles shared by Candidates A, B, C & D.
+//! Camera projection, tile coordinate math, WebGL2 matrices, RTC chunk matrices,
+//! and scissor rectangles for the pure-Rust WebGL2 renderer.
 
 use fmg_worldgen::core::geo::{
     clamp_lat as core_clamp_lat, lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat,
@@ -152,15 +152,12 @@ impl CameraProjection {
     }
 
     #[inline]
-    pub(super) fn tile_scissors(&self, coord: TileKey) -> ([i32; 4], [u32; 4]) {
+    pub(super) fn tile_scissor_gl(&self, coord: TileKey) -> [i32; 4] {
         let (x0, x1, y_top, y_bot) = self.tile_fb_edges(coord);
         let w = (x1 - x0).max(0);
-        let h_wgpu = (y_bot - y_top).max(0);
         let gl_y0 = (self.fb_h - y_bot).clamp(0, self.fb_h);
         let gl_y1 = (self.fb_h - y_top).clamp(0, self.fb_h);
-        let sc_gl = [x0, gl_y0, w, (gl_y1 - gl_y0).max(0)];
-        let sc_wgpu = [x0 as u32, y_top as u32, w as u32, h_wgpu as u32];
-        (sc_gl, sc_wgpu)
+        [x0, gl_y0, w, (gl_y1 - gl_y0).max(0)]
     }
 
     #[inline]
@@ -212,19 +209,9 @@ impl CameraState {
         CameraProjection::from_camera(self).tile_ndc_matrix(coord)
     }
 
-    /// Column-major 4×4 matrix mapping tile `[0..4096]` → native WebGPU clip space.
-    pub fn tile_matrix_webgpu(&self, coord: TileKey) -> [f32; 16] {
-        CameraProjection::from_camera(self).tile_ndc_matrix(coord)
-    }
-
     /// Bottom-up WebGL2 scissor `[x, y, width, height]` matching `camera.ts:computeTileScissorRect`.
     pub fn scissor_gl(&self, coord: TileKey) -> [i32; 4] {
-        CameraProjection::from_camera(self).tile_scissors(coord).0
-    }
-
-    /// Top-down WebGPU scissor `[x, y, width, height]` (`y = 0` at framebuffer top).
-    pub fn scissor_wgpu(&self, coord: TileKey) -> [u32; 4] {
-        CameraProjection::from_camera(self).tile_scissors(coord).1
+        CameraProjection::from_camera(self).tile_scissor_gl(coord)
     }
 
     /// Screen CSS pixels per physical meter at the viewport center latitude.
@@ -233,17 +220,6 @@ impl CameraState {
         let radius = self.planet_radius_m.max(1.0);
         (self.world_pixels() / (2.0 * std::f64::consts::PI * radius * cos_lat)) as f32
     }
-}
-
-/// Column-major 4×4 RTC matrix mapping chunk-local `(lx, ly)` where
-/// `world_nx = origin_nx + lx * chunk_scale` → native WebGPU NDC (computed in `f64`).
-pub fn chunk_rtc_matrix_webgpu(
-    cam: &CameraState,
-    origin_nx: f64,
-    origin_ny: f64,
-    chunk_scale: f64,
-) -> [f32; 16] {
-    CameraProjection::from_camera(cam).rtc_ndc_matrix(origin_nx, origin_ny, chunk_scale)
 }
 
 /// Column-major 4×4 RTC matrix mapping chunk-local `(lx, ly)` where

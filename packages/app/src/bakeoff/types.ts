@@ -1,12 +1,9 @@
-export type CandidateId = 'baseline' | 'a' | 'b' | 'c' | 'd';
+export type CandidateId = 'baseline' | 'd';
 
-export const ALL_CANDIDATE_IDS: readonly CandidateId[] = ['baseline', 'a', 'b', 'c', 'd'] as const;
+export const ALL_CANDIDATE_IDS: readonly CandidateId[] = ['baseline', 'd'] as const;
 
 export const CANDIDATE_LABELS: Readonly<Record<CandidateId, string>> = {
   baseline: 'Baseline (TS WebGL2 + Pool)',
-  a: 'A: Rust + WebGPU (GPU-First)',
-  b: 'B: Rust + WebGPU (WASM Tiles)',
-  c: 'C: Rust + WebGL2 (WASM Tiles)',
   d: 'D: Rust + WebGL2 (GPU-First)',
 };
 
@@ -290,19 +287,6 @@ export interface CapitalDivergenceWarning {
   deltaLonDeg: number;
   deltaLatDeg: number;
   maxDeltaDeg: number;
-}
-
-export interface WgslModuleValidation {
-  name: string;
-  ok: boolean;
-  errors: string[];
-  warnings: string[];
-}
-
-export interface WgslValidationResult {
-  supported: boolean;
-  modules: WgslModuleValidation[];
-  error?: string;
 }
 
 export interface BakeoffReport {
