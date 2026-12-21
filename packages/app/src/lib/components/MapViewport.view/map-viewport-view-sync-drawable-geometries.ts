@@ -38,6 +38,7 @@ export function mapViewportViewSchedulePaint(self: MapViewportView) {
             if (!cur) return;
             cur.renderFrame(performance.now());
             self.props.store.notifyPaintRendered();
+            self.syncDrawableGeometries(htmlCanvas, cur);
           });
           paintWatchdogByView.set(self, inner);
         });

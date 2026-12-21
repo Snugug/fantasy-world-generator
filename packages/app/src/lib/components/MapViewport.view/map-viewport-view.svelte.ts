@@ -115,6 +115,14 @@ function registerRenderEffects(view: MapViewportView): void {
   });
 
   $effect(() => {
+    if (view.props.store.progress !== null || !view.htmlInCanvas || !view.canvasEl) return;
+    const r = view.props.store.getRenderer();
+    if (!r) return;
+    view.syncDrawableGeometries(view.canvasEl as HtmlInCanvasElement, r);
+    view.schedulePaint();
+  });
+
+  $effect(() => {
     if (!view.props.store.hasAnimatedShader) return;
     let rafId = 0;
     const tick = (nowMs: number) => {

@@ -13,6 +13,10 @@ export async function waitForWorld(page: Page, timeout = WORLD_READY_TIMEOUT): P
   await expect(page.getByTestId('world-summary')).toHaveAttribute('data-settlements', /^\d+$/, {
     timeout,
   });
+  // On a fresh page load, the first check can resolve before bootSession mounts <App> and shows
+  // the loading overlay; re-confirm the overlay is gone and the studio is interactive (not inert).
+  await expect(page.getByTestId('loading-overlay')).toHaveCount(0, { timeout });
+  await expect(page.getByTestId('studio-content')).not.toHaveAttribute('inert', { timeout });
 }
 
 /** Apply changed settings with the Atlas's Regenerate button (changing a setting never rebuilds the world). */
