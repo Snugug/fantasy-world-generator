@@ -4,7 +4,7 @@ use super::belt_context::PeriUrbanBelt;
 use super::orchard_canopies::OrchardCluster;
 use super::parcel_classification::{classify_parcel_proximity, ParcelBody};
 use super::parcel_seeding::PeriShape;
-use crate::core::{CityBuildingKind, CityGroundKind, TradeGood, WallMaterial};
+use crate::core::{CityBuildingKind, CityGroundKind, WallMaterial};
 
 impl PeriUrbanBelt<'_, '_> {
     /// Populates every clipped parcel in order with spatially zoned land uses and buildings.
@@ -33,7 +33,7 @@ impl PeriUrbanBelt<'_, '_> {
             CityGroundKind::Orchard,
             if is_a { 0 } else { 1 },
             Some(c_prod.label),
-            Some(c_prod.good),
+            c_prod.trade_good,
             Some(c_prod.form),
         );
         self.push_exterior_enclosure(poly, idx, &c_polys, None);
@@ -45,7 +45,7 @@ impl PeriUrbanBelt<'_, '_> {
         self.populate_orchard_canopies(poly, c_axis, is_trellis);
         if body.ring_frac < 0.36 && self.rng.next() < 0.35 {
             if let Some(spot) = body.pick_interior_corner(12.0) {
-                let b_kind = if c_prod.good == TradeGood::Wine || c_prod.good == TradeGood::Cider {
+                let b_kind = if matches!(c_prod.label, "Wine Vineyard" | "Apple Orchard" | "Pear Orchard") {
                     CityBuildingKind::Brewery
                 } else {
                     CityBuildingKind::Barn
@@ -59,7 +59,7 @@ impl PeriUrbanBelt<'_, '_> {
     fn populate_mine_fringe_pasture(&mut self, body: &ParcelBody) {
         let (poly, ci) = (&body.poly, body.ci);
         let pr = self.produce_no_ctx(CityGroundKind::Pasture, 0.65);
-        self.push_ground(poly, CityGroundKind::Pasture, ci % 4, Some(pr.label), Some(pr.good), Some("Upland pasture"));
+        self.push_ground(poly, CityGroundKind::Pasture, ci % 4, Some(pr.label), pr.trade_good, Some("Upland pasture"));
         self.push_enclosure(poly, Some(WallMaterial::DryStone));
     }
 

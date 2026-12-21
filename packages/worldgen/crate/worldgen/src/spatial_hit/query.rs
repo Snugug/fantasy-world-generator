@@ -176,6 +176,7 @@ fn assemble_in_bounds_result<'a>(
         peri_urban_label: details.peri_urban_label.take(),
         peri_urban_form: details.peri_urban_form.take(),
         peri_urban_good: details.peri_urban_good.take(),
+        peri_urban_produces: details.peri_urban_produces.take(),
         seismic_hazard: extra.seismic_hazard,
         seismic_hazard_level: extra.seismic_hazard_level,
         tectonic_plate_name: extra.tectonic_plate_name,

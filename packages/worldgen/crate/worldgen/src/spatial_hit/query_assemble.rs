@@ -60,6 +60,7 @@ pub(crate) fn build_out_of_bounds_ocean_result<'a>(
         peri_urban_label: None,
         peri_urban_form: None,
         peri_urban_good: None,
+        peri_urban_produces: None,
         seismic_hazard: 0,
         seismic_hazard_level: SeismicHazardLevel::Minimal,
         tectonic_plate_name: None,

@@ -239,11 +239,17 @@ pub fn build_organic_voronoi_cells(seeds: &[VoronoiParcelSeed], bounds: [f64; 4]
     out
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParcelProduceInfo {
     pub label: &'static str,
     pub form: &'static str,
+    /// Legacy non-optional trade good slot; prefer `trade_good` and `produces` for accurate output.
     pub good: TradeGood,
+    /// Accurate macro `TradeGood` produced by this parcel (`None` for fallow land or local crops
+    /// without a macro trade good such as hops, hay, vegetables, tubers, and legumes).
+    pub trade_good: Option<TradeGood>,
+    /// Crisp concrete product label for inspection (`None` for resting fallow land).
+    pub produces: Option<&'static str>,
     pub is_trellis: Option<bool>,
 }
 

@@ -21,7 +21,7 @@ impl PeriUrbanBelt<'_, '_> {
             CityGroundKind::IndustrialYard,
             0,
             Some(if has_timber { "Timber Yard" } else { "Freight Yard" }),
-            Some(if has_timber { TradeGood::Timber } else { TradeGood::Stone }),
+            if has_timber { Some(TradeGood::Timber) } else { None },
             Some("Railside yard"),
         );
         self.push_enclosure(poly, Some(WallMaterial::DryStone));
@@ -39,13 +39,23 @@ impl PeriUrbanBelt<'_, '_> {
         let cell_ang = body.cell_ang;
         let settlement = self.settlement;
         let prod = &settlement.economy.production;
-        let is_dye = prod.get_or0(TradeGood::Textiles) > prod.get_or0(TradeGood::Leatherwork) * 1.25;
+        let silk = prod.get_or0(TradeGood::Silk);
+        let textiles = prod.get_or0(TradeGood::Textiles);
+        let is_dye = textiles + silk * 4.0 > prod.get_or0(TradeGood::Leatherwork) * 1.25;
+        let is_silk_dye = is_dye && silk > 0.15 && silk * 4.0 >= textiles;
+        let (label, good) = if is_silk_dye {
+            ("Silk Dyeworks", TradeGood::Silk)
+        } else if is_dye {
+            ("Dyeworks", TradeGood::Textiles)
+        } else {
+            ("Tannery", TradeGood::Leatherwork)
+        };
         self.push_ground(
             poly,
             CityGroundKind::IndustrialYard,
             2,
-            Some(if is_dye { "Dyeworks" } else { "Tannery" }),
-            Some(if is_dye { TradeGood::Textiles } else { TradeGood::Leatherwork }),
+            Some(label),
+            Some(good),
             Some("Industrial quarter"),
         );
         self.push_enclosure(poly, Some(WallMaterial::DryStone));
@@ -77,8 +87,14 @@ impl PeriUrbanBelt<'_, '_> {
         } else {
             "Pottery Kilns"
         };
-        let good = if is_foundry { TradeGood::Metalware } else { TradeGood::Pottery };
-        self.push_ground(poly, CityGroundKind::IndustrialYard, 1, Some(label), Some(good), Some("Industrial quarter"));
+        let good = if is_foundry {
+            Some(TradeGood::Metalware)
+        } else if is_brick {
+            None
+        } else {
+            Some(TradeGood::Pottery)
+        };
+        self.push_ground(poly, CityGroundKind::IndustrialYard, 1, Some(label), good, Some("Industrial quarter"));
         self.push_enclosure(poly, Some(WallMaterial::DryStone));
         let yards = bisect_convex_poly(poly, 1.0, 3.0, self.rng, 1400.0, 18.0);
         for (yi, yard) in yards.iter().enumerate() {

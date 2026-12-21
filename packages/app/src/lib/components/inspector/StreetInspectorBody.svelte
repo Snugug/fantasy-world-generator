@@ -208,7 +208,7 @@
     settlement: { id: s.id, name: s.name },
     ward: resolvedWard ? { id: resolvedWard.id, name: resolvedWard.name } : null,
   })}
-  {@const buildingCraft = !hit.periUrbanGood ? view.resolveUrbanCraftOutput(b.kind, s) : null}
+  {@const buildingCraft = !hit.periUrbanKind && !hit.periUrbanGood ? view.resolveUrbanCraftOutput(b.kind, s) : null}
   <InspectorBreadcrumbs items={crumbs} onNavigate={view.navigateBreadcrumb} />
   <div class="street-focus-block" data-testid="inspector-street-focus">
     {#if buildingCraft}

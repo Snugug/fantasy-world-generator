@@ -21,6 +21,7 @@ pub enum PeriShape {
 /// Economic crop preference for a contiguous orchard or vineyard cluster.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OrchardPrefer {
+    Silk,
     Wine,
     Olive,
     Cider,
@@ -144,43 +145,30 @@ impl PeriUrbanBelt<'_, '_> {
         let settlement = self.settlement;
         let surplus = &settlement.economy.surplus_deficit;
         let prod = &settlement.economy.production;
+        let prefers_silk = surplus.get_or0(TradeGood::Silk) > 0.08 || prod.get_or0(TradeGood::Silk) > 0.15;
         let prefers_wine = surplus.get_or0(TradeGood::Wine) > 0.5 || prod.get_or0(TradeGood::Wine) > 1.0;
         let prefers_olive = surplus.get_or0(TradeGood::OliveOil) > 0.5 || prod.get_or0(TradeGood::OliveOil) > 1.0;
         let prefers_cider = surplus.get_or0(TradeGood::Cider) > 0.5 || prod.get_or0(TradeGood::Cider) > 1.0;
         self.prefers_wool = surplus.get_or0(TradeGood::Wool) > surplus.get_or0(TradeGood::Dairy) && prod.get_or0(TradeGood::Wool) > 1.0;
         self.prefers_dairy = surplus.get_or0(TradeGood::Dairy) > 1.0 || prod.get_or0(TradeGood::Dairy) > prod.get_or0(TradeGood::Wool) * 1.4;
-        self.pasture_bias = {
-            let livestock_val = prod.get_or0(TradeGood::Livestock)
-                + prod.get_or0(TradeGood::Dairy) * 1.2
-                + prod.get_or0(TradeGood::Wool) * 2.5;
-            let grain_val = prod.get_or0(TradeGood::Grain);
-            if livestock_val <= 0.0 && grain_val <= 0.0 {
-                0.0
-            } else {
-                let share = livestock_val / f64::max(1.0, livestock_val + grain_val * 0.45);
-                f64::max(-0.18, f64::min(0.28, share - 0.35))
-            }
-        };
-        // One consistent crop per contiguous orchard/vineyard cluster
-        let cluster_a_pref = if prefers_wine {
-            Some(OrchardPrefer::Wine)
-        } else if prefers_olive {
-            Some(OrchardPrefer::Olive)
-        } else if prefers_cider {
-            Some(OrchardPrefer::Cider)
+        let livestock_val = prod.get_or0(TradeGood::Livestock)
+            + prod.get_or0(TradeGood::Dairy) * 1.2
+            + prod.get_or0(TradeGood::Wool) * 2.5;
+        let grain_val = prod.get_or0(TradeGood::Grain);
+        self.pasture_bias = if livestock_val <= 0.0 && grain_val <= 0.0 {
+            0.0
         } else {
-            None
+            let share = livestock_val / f64::max(1.0, livestock_val + grain_val * 0.45);
+            f64::max(-0.18, f64::min(0.28, share - 0.35))
         };
-        let cluster_b_pref = if prefers_olive && cluster_a_pref != Some(OrchardPrefer::Olive) {
-            Some(OrchardPrefer::Olive)
-        } else if prefers_cider && cluster_a_pref != Some(OrchardPrefer::Cider) {
-            Some(OrchardPrefer::Cider)
-        } else if prefers_wine && cluster_a_pref != Some(OrchardPrefer::Wine) {
-            Some(OrchardPrefer::Wine)
-        } else {
-            None
-        };
-        (cluster_a_pref, cluster_b_pref)
+        let prefs = [
+            prefers_silk.then_some(OrchardPrefer::Silk),
+            prefers_wine.then_some(OrchardPrefer::Wine),
+            prefers_olive.then_some(OrchardPrefer::Olive),
+            prefers_cider.then_some(OrchardPrefer::Cider),
+        ];
+        let mut iter = prefs.into_iter().flatten();
+        (iter.next(), iter.next())
     }
 
     /// One consistent crop per contiguous orchard/vineyard cluster, different between the two.
@@ -226,14 +214,15 @@ impl PeriUrbanBelt<'_, '_> {
     fn pick_orchard_cluster_produce(&self, prefer: Option<OrchardPrefer>, fallback_roll: f64) -> ParcelProduceInfo {
         let probe_rolls = [0.12, 0.48, 0.72, 0.88, fallback_roll];
         if let Some(prefer) = prefer {
-            let target_good = match prefer {
-                OrchardPrefer::Wine => TradeGood::Wine,
-                OrchardPrefer::Olive => TradeGood::OliveOil,
-                OrchardPrefer::Cider => TradeGood::Cider,
-            };
             for r in probe_rolls {
                 let cand = self.produce(CityGroundKind::Orchard, r, true, false, false);
-                if cand.good == target_good {
+                let matched = match prefer {
+                    OrchardPrefer::Silk => cand.trade_good == Some(TradeGood::Silk),
+                    OrchardPrefer::Wine => cand.label == "Wine Vineyard",
+                    OrchardPrefer::Olive => cand.label == "Olive Grove",
+                    OrchardPrefer::Cider => matches!(cand.label, "Apple Orchard" | "Pear Orchard"),
+                };
+                if matched {
                     return cand;
                 }
             }

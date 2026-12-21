@@ -7,8 +7,8 @@ import {
   type Settlement,
   type TravelSpeedsKmh,
 } from '@fantasy-maps/core';
-import type { HitRailServiceSummary } from '../renderer/hit-types.js';
-import type { DistanceUnit } from '../studioHelpers.js';
+import type { HitRailServiceSummary, HitTestResult } from '../renderer/hit-types.js';
+import { formatSlugLabel, type DistanceUnit } from '../studioHelpers.js';
 import type { BreadcrumbItem } from './types.js';
 
 /** Honest qualitative height classification for `CityBuilding.heightClass` (`1 | 2 | 3`). */
@@ -304,4 +304,18 @@ export function formatRuinDisplayName(
     return `${cleanSubstrate} Sanctuary Ruins`;
   }
   return `${settlement.name} Sanctuary Ruins`;
+}
+
+/**
+ * Resolves the concrete `Produces` label for an inspected peri-urban parcel.
+ * Prefers the authoritative `periUrbanProduces` string emitted by spatial hit-testing,
+ * suppresses `Produces` for resting fallow fields, and falls back to `periUrbanGood`
+ * only when no concrete output label is available.
+ */
+export function resolvePeriUrbanProduces(
+  hit: Pick<HitTestResult, 'periUrbanLabel' | 'periUrbanGood' | 'periUrbanProduces'>,
+): string | null {
+  if (hit.periUrbanProduces != null) return hit.periUrbanProduces;
+  if (hit.periUrbanLabel?.trim().toLowerCase() === 'fallow') return null;
+  return hit.periUrbanGood ? formatSlugLabel(hit.periUrbanGood) : null;
 }

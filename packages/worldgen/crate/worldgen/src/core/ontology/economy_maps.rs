@@ -1,7 +1,7 @@
 //! Fixed-size, zero-allocation economy maps (`WealthShares`, `SectorShares`, `GoodTonnes`)
 //! serialized to JS objects over the WASM boundary.
 
-use super::route::{EconomicSector, TradeGood};
+use super::route::{EconomicSector, TradeGood, TRADE_GOOD_COUNT};
 use serde::de::{MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -111,7 +111,7 @@ impl<'de> Deserialize<'de> for SectorShares {
 /// Sparse map from `TradeGood` to annual tonnes (`Partial<Record<TradeGood, number>>`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GoodTonnes {
-    vals: [f64; 22],
+    vals: [f64; TRADE_GOOD_COUNT],
     present: u32,
 }
 

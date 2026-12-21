@@ -17,6 +17,7 @@ export {
   formatInstitutionDisplayName,
   formatRailServiceName,
   formatRuinDisplayName,
+  resolvePeriUrbanProduces,
   ringsToSvgPath,
   routeLengthKm,
 } from './formatters.js';

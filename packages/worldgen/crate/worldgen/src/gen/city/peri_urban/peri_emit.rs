@@ -6,6 +6,7 @@ use crate::core::{
     encode_meter_polyline, encode_meter_ring, quantize_city_meters, CityBuildingFootprint, CityBuildingKind,
     CityGroundArea, CityGroundKind, CityWallSegment, TradeGood, WallMaterial,
 };
+use crate::gen::city::cadastral_fields::resolve_parcel_output_for_label;
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, l_shape_poly, rect_poly, regular_poly, Pt};
 use crate::jsb::Int16Array;
 
@@ -27,6 +28,10 @@ impl PeriUrbanBelt<'_, '_> {
         if kind == CityGroundKind::CanopyZone {
             self.note_canopy_ring(&ring);
         }
+        let resolved_good = match detail_label {
+            Some(lbl) => resolve_parcel_output_for_label(lbl, produce_good).0,
+            None => produce_good,
+        };
         let id = self.g_id;
         self.g_id += 1;
         self.ground_areas.push(CityGroundArea {
@@ -41,7 +46,7 @@ impl PeriUrbanBelt<'_, '_> {
             style_index: Some(self.style_index),
             detail_label: Some(detail_label.map(str::to_string)),
             parcel_form: Some(parcel_form.map(str::to_string)),
-            produce_good: Some(produce_good),
+            produce_good: Some(resolved_good),
         });
         true
     }
