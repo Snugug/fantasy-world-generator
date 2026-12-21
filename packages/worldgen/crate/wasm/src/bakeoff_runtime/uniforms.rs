@@ -102,7 +102,7 @@ impl StudioPassSpec {
     #[inline]
     pub fn visible_at_zoom(&self, zoom: f64) -> bool {
         let z = zoom as f32;
-        z >= self.min_zoom && z <= self.max_zoom
+        z >= self.min_zoom && z < self.max_zoom
     }
 }
 

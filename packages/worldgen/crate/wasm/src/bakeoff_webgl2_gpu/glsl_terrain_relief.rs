@@ -189,7 +189,7 @@ float fetch_profile_at(uint base_v4, int k) {
   return v.w;
 }
 
-float eval_escarpment(uint eid, float lon, float lat) {
+float eval_escarpment(uint eid, vec2 tile_ori, vec2 pos_off) {
   uint hb = rtt.grid_bases2.z + eid * 5u;
   vec4 e0 = fetch_relief(hb);
   vec4 e1 = fetch_relief(hb + 1u);
@@ -197,8 +197,8 @@ float eval_escarpment(uint eid, float lon, float lat) {
   vec4 e3 = fetch_relief(hb + 3u);
   vec4 e4 = fetch_relief(hb + 4u);
 
-  float dx = (lon - e0.x) * e0.z;
-  float dy = (lat - e0.y) * e0.w;
+  float dx = ((tile_ori.x - e0.x) + pos_off.x) * e0.z;
+  float dy = ((tile_ori.y - e0.y) + pos_off.y) * e0.w;
   float s = dx * e1.x + dy * e1.y;
   if (s <= -e2.x || s >= e2.y) return 0.0;
   float abs_t = abs(dx * e1.z + dy * e1.w);

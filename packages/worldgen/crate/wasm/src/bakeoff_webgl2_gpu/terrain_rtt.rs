@@ -14,8 +14,8 @@ use crate::bakeoff_runtime::TileKey;
 
 use super::programs::{ProgramBank, ProgramId, TERRAIN_RTT_UBO_BINDING};
 pub use super::terrain_rtt_pack::{
-    data_tex_coord, data_tex_height, TerrainRttUniforms, DATA_TEX_MASK, DATA_TEX_SHIFT,
-    DATA_TEX_WIDTH,
+    data_tex_coord, data_tex_height, populate_tile_rtt_uniforms, TerrainRttUniforms, DATA_TEX_MASK,
+    DATA_TEX_SHIFT, DATA_TEX_WIDTH,
 };
 use super::terrain_rtt_pack::{
     build_base_rtt_uniforms, pack_pos_elev_rgba, pack_relief_rgba, pack_u32_grid_tables,
@@ -87,7 +87,7 @@ impl TerrainRttGpu {
             rtt_fbo,
             rtt_ubo,
             base_uniforms,
-            table_gpu_bytes: b0 + b1 + b2 + b3 + b4 + 192,
+            table_gpu_bytes: b0 + b1 + b2 + b3 + b4 + std::mem::size_of::<TerrainRttUniforms>() as u64,
         })
     }
 
@@ -126,9 +126,7 @@ impl TerrainRttGpu {
         let tex = alloc_terrain_r32f_tex(gl, float_linear)?;
         gl.framebuffer_texture_2d(GL::FRAMEBUFFER, GL::COLOR_ATTACHMENT0, GL::TEXTURE_2D, Some(&tex), 0);
         let mut u = self.base_uniforms;
-        u.tile_info[0] = key.z;
-        u.tile_info[1] = key.x;
-        u.tile_info[2] = key.y;
+        populate_tile_rtt_uniforms(&mut u, key);
         gl.bind_buffer(GL::UNIFORM_BUFFER, Some(&self.rtt_ubo));
         gl.buffer_sub_data_with_i32_and_u8_array(GL::UNIFORM_BUFFER, 0, u.as_bytes());
         gl.draw_arrays(GL::TRIANGLES, 0, 3);

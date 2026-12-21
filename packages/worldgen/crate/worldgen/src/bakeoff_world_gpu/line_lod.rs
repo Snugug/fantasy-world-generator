@@ -6,7 +6,10 @@
 //! as soon as the user zooms into regional/city scales.
 
 use super::world_scene::{ChunkedLineLayer, WorldChunkGrid, WORLD_CHUNK_COUNT};
-use super::world_scene_lines::{finalize_buckets, push_segment, river_line_cat};
+use super::world_scene_lines::{
+    finalize_buckets, pack_interp_unit, pack_interp_widths, push_segment, push_segment_with_flags,
+    river_line_cat, SEG_FLAG_INTERP_SCALARS,
+};
 use crate::bakeoff_tiles::line_extrude::DEFAULT_MAX_MITER;
 use crate::bakeoff_tiles::macro_prep::PreprojectedMacroLine;
 use crate::math::len2;
@@ -124,10 +127,10 @@ fn build_overview_rivers(grid: &mut WorldChunkGrid, lines: &[PreprojectedRiverLi
             let backed = line.seg_poly_backed[i0] != 0;
             let prev = (k > 0).then(|| [line.nx[idx[k - 1]], line.ny[idx[k - 1]]]);
             let next = (k < last).then(|| [line.nx[idx[k + 2]], line.ny[idx[k + 2]]]);
-            let sa = (line.widths[i0] + line.widths[i1]) * 0.5;
-            let sb = (line.blends[i0] + line.blends[i1]) * 0.5;
+            let sa = pack_interp_widths(line.widths[i0], line.widths[i1]);
+            let sb = pack_interp_unit(line.blends[i0], line.blends[i1]);
             let attrs = [line.id as f32, river_line_cat(line.mouth_kind, backed), sa, sb];
-            push_segment(
+            push_segment_with_flags(
                 grid,
                 &mut buckets,
                 [line.nx[i0], line.ny[i0]],
@@ -137,6 +140,7 @@ fn build_overview_rivers(grid: &mut WorldChunkGrid, lines: &[PreprojectedRiverLi
                 line.cum_merc[i0],
                 line.cum_merc[i1],
                 attrs,
+                SEG_FLAG_INTERP_SCALARS,
                 RIVER_MAX_MITER,
             );
         }

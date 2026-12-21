@@ -36,7 +36,8 @@ pub(super) struct AttachedWorld {
 }
 
 impl BakeoffWebGl2GpuEngine {
-    pub(super) fn attach_loaded_world_inner(
+    /// Rust-internal direct world attachment (reused by `attach_world` and `WorldHandle`).
+    pub fn attach_loaded_world(
         &mut self,
         mut world: Arc<LoadedWorld>,
         cache: Arc<SliceTileCache>,
@@ -53,11 +54,12 @@ impl BakeoffWebGl2GpuEngine {
             world_mut.ensure_tile_caches();
         }
         let world_gpu = Arc::new(WorldGpuCache::build_from_cached(&world, &cache, &atlas));
-        self.attach_world_gpu_inner(world, cache, world_gpu, atlas, glyph_atlas_r8, atlas_w, atlas_h)
+        self.attach_world_gpu(world, cache, world_gpu, atlas, glyph_atlas_r8, atlas_w, atlas_h)
     }
 
+    /// Rust-internal direct attachment from an already-compiled `Arc<WorldGpuCache>`.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn attach_world_gpu_inner(
+    pub fn attach_world_gpu(
         &mut self,
         world: Arc<LoadedWorld>,
         slice_cache: Arc<SliceTileCache>,
@@ -260,6 +262,7 @@ impl BakeoffWebGl2GpuEngine {
             &self.camera,
             draw_plan,
             self.visibility_mask,
+            &self.layer_opacities,
             &self.slots_scratch,
             &att.world_gpu,
             &att.world_bufs,

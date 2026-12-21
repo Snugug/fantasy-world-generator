@@ -26,6 +26,8 @@ export interface StudioRendererClientOptions {
   htmlOverlayCanvas?: HTMLCanvasElement | null;
   initialStyle: MapStyleSpec;
   transport: StudioRendererTransport;
+  /** Invoked whenever in-flight frame or RTT tile pending count changes. */
+  onPendingTilesChange?: (pendingCount: number) => void;
 }
 
 /**
@@ -41,18 +43,24 @@ export class StudioRendererClient implements MapRendererLike {
   private style: MapStyleSpec;
   private readonly transport: StudioRendererTransport;
   private readonly htmlOverlay: HtmlFocusOverlay | null;
+  private readonly onPendingTilesChange: ((pendingCount: number) => void) | null;
   private visibleSymbols: Float32Array = new Float32Array(0);
   private pendingRenderRaf = 0;
   private lastSentW = 0;
   private lastSentH = 0;
   private lastSentDpr = 0;
   private lastFrameKey = '';
+  private nextFrameSeq = 1;
+  private latestSentSeq = 0;
+  private latestAckedSeq = 0;
+  private lastPendingRttTiles = 0;
   private sceneDirty = true;
   private disposed = false;
 
   constructor(opts: StudioRendererClientOptions) {
     this.style = cloneStyle(opts.initialStyle);
     this.transport = opts.transport;
+    this.onPendingTilesChange = opts.onPendingTilesChange ?? null;
     const cssW = Math.max(1, opts.renderCanvas.clientWidth || opts.renderCanvas.width || 800);
     const cssH = Math.max(1, opts.renderCanvas.clientHeight || opts.renderCanvas.height || 600);
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
@@ -96,8 +104,10 @@ export class StudioRendererClient implements MapRendererLike {
     this.style = cloneStyle(nextStyle);
     this.sceneDirty = true;
     const mask = encodeStyleVisibilityMask(this.style);
+    const frameSeq = this.allocateFrameSeq();
     this.transport.post({
       type: 'setStyle',
+      frameSeq,
       styleId: this.style.id,
       visibilityMaskLo: mask.lo,
       visibilityMaskHi: mask.hi,
@@ -112,11 +122,12 @@ export class StudioRendererClient implements MapRendererLike {
 
   setHighlightRing(ringLonLat: readonly number[] | null, _style?: HighlightRingStyle): void {
     this.sceneDirty = true;
+    const frameSeq = this.allocateFrameSeq();
     if (!ringLonLat || ringLonLat.length < 6) {
-      this.transport.post({ type: 'setHighlightRing', coords: null });
+      this.transport.post({ type: 'setHighlightRing', frameSeq, coords: null });
     } else {
       const coords = new Float64Array(ringLonLat);
-      this.transport.post({ type: 'setHighlightRing', coords }, [coords.buffer]);
+      this.transport.post({ type: 'setHighlightRing', frameSeq, coords }, [coords.buffer]);
     }
     this.scheduleWorkerFrame();
   }
@@ -125,7 +136,8 @@ export class StudioRendererClient implements MapRendererLike {
     const layer = this.style.layers.find((l) => l.id === layerId);
     if (layer) layer.visible = visible;
     this.sceneDirty = true;
-    this.transport.post({ type: 'setLayerVisibility', layerId, visible });
+    const frameSeq = this.allocateFrameSeq();
+    this.transport.post({ type: 'setLayerVisibility', frameSeq, layerId, visible });
     this.scheduleWorkerFrame();
   }
 
@@ -136,20 +148,50 @@ export class StudioRendererClient implements MapRendererLike {
     }
     this.sceneDirty = true;
     const mask = encodeStyleVisibilityMask(this.style);
-    this.transport.post({ type: 'setVisibilityMask', lo: mask.lo, hi: mask.hi });
+    const frameSeq = this.allocateFrameSeq();
+    this.transport.post({ type: 'setVisibilityMask', frameSeq, lo: mask.lo, hi: mask.hi });
     this.scheduleWorkerFrame();
   }
 
   setLayerOpacity(layerId: string, opacity: number): void {
+    const clamped = Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
     const layer = this.style.layers.find((l) => l.id === layerId);
-    if (layer) layer.opacity = opacity;
+    if (layer) layer.opacity = clamped;
     this.sceneDirty = true;
+    const frameSeq = this.allocateFrameSeq();
+    this.transport.post({ type: 'setLayerOpacity', frameSeq, layerId, opacity: clamped });
     this.scheduleWorkerFrame();
   }
 
   /** Marks the map scene dirty (e.g. after world replacement or geometry invalidation). */
   markDirty(): void {
     this.sceneDirty = true;
+  }
+
+  /** Current effective pending work count (`> 0` while any sent frame is unacknowledged or RTT tiles remain). */
+  pendingCount(): number {
+    const inFlight = this.latestSentSeq > this.latestAckedSeq ? 1 : 0;
+    return Math.max(inFlight, this.lastPendingRttTiles);
+  }
+
+  /** Records a worker `frameRendered` acknowledgement and returns the updated effective pending count. */
+  acknowledgeFrame(frameSeq: number, pendingRttTiles: number): number {
+    if (frameSeq > this.latestAckedSeq) {
+      this.latestAckedSeq = frameSeq;
+    }
+    this.lastPendingRttTiles = Math.max(0, pendingRttTiles);
+    return this.pendingCount();
+  }
+
+  /** Clears in-flight frame tracking after a worker error or crash. */
+  resetPendingFrames(): void {
+    this.latestAckedSeq = this.latestSentSeq;
+    this.lastPendingRttTiles = 0;
+  }
+
+  /** Highest monotonic `frameSeq` dispatched to the worker so far. */
+  getLatestSentSeq(): number {
+    return this.latestSentSeq;
   }
 
   /** Receives the latest culled visible-symbol snapshot posted by `world.worker.ts`. */
@@ -180,7 +222,8 @@ export class StudioRendererClient implements MapRendererLike {
       this.lastSentW = cssW;
       this.lastSentH = cssH;
       this.lastSentDpr = dpr;
-      this.transport.post({ type: 'resize', widthCssPx: cssW, heightCssPx: cssH, dpr });
+      const frameSeq = this.allocateFrameSeq();
+      this.transport.post({ type: 'resize', frameSeq, widthCssPx: cssW, heightCssPx: cssH, dpr });
     }
   }
 
@@ -218,6 +261,13 @@ export class StudioRendererClient implements MapRendererLike {
     });
   }
 
+  private allocateFrameSeq(): number {
+    const seq = this.nextFrameSeq++;
+    this.latestSentSeq = seq;
+    this.onPendingTilesChange?.(this.pendingCount());
+    return seq;
+  }
+
   private dispatchRenderFrame(): void {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const cssW = Math.max(1, this.camera.widthPx);
@@ -231,8 +281,10 @@ export class StudioRendererClient implements MapRendererLike {
       this.lastSentH = cssH;
       this.lastSentDpr = dpr;
     }
+    const frameSeq = this.allocateFrameSeq();
     this.transport.post({
       type: 'renderFrame',
+      frameSeq,
       centerLon: this.camera.centerLon,
       centerLat: this.camera.centerLat,
       zoom: this.camera.zoom,

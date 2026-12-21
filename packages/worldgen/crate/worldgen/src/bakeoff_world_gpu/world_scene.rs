@@ -58,14 +58,48 @@ impl WorldChunkMeta {
     }
 }
 
-/// Contiguous draw range belonging to one chunk inside a flat layer buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Contiguous draw range belonging to one chunk inside a flat layer buffer, paired with this
+/// layer's own tight chunk-local RTC AABB `[min_rx, min_ry, max_rx, max_ry]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChunkDrawRange {
     pub chunk_index: u32,
     /// First triangle index (for `ChunkedPolyLayer`) or first segment index (for `ChunkedLineLayer`).
     pub first: u32,
     /// Number of indices (for `ChunkedPolyLayer`) or number of segments (for `ChunkedLineLayer`).
     pub count: u32,
+    /// Tight chunk-local RTC AABB `[min_rx, min_ry, max_rx, max_ry]` for per-layer frustum culling.
+    pub rtc_bounds: [f32; 4],
+}
+
+impl ChunkDrawRange {
+    /// Converts this range's tight chunk-local RTC AABB to normalized Mercator `[min_nx, min_ny, max_nx, max_ny]`.
+    #[inline]
+    pub fn merc_bounds(&self, meta: &WorldChunkMeta) -> [f64; 4] {
+        let inv = 1.0 / f64::from(meta.chunk_scale);
+        [
+            meta.origin_nx + f64::from(self.rtc_bounds[0]) * inv,
+            meta.origin_ny + f64::from(self.rtc_bounds[1]) * inv,
+            meta.origin_nx + f64::from(self.rtc_bounds[2]) * inv,
+            meta.origin_ny + f64::from(self.rtc_bounds[3]) * inv,
+        ]
+    }
+
+    /// Returns `true` if this range's own Mercator AABB intersects `[min_nx, min_ny, max_nx, max_ny]`.
+    #[inline]
+    pub fn intersects_view(
+        &self,
+        meta: &WorldChunkMeta,
+        min_nx: f64,
+        min_ny: f64,
+        max_nx: f64,
+        max_ny: f64,
+    ) -> bool {
+        if self.rtc_bounds[0] > self.rtc_bounds[2] || self.rtc_bounds[1] > self.rtc_bounds[3] {
+            return false;
+        }
+        let [b0, b1, b2, b3] = self.merc_bounds(meta);
+        b2 >= min_nx && b0 <= max_nx && b3 >= min_ny && b1 <= max_ny
+    }
 }
 
 /// Flat contiguous polygon buffer (`24 B/vert = [rx, ry, fid, cat, sa, sb]`) with per-chunk ranges.
@@ -76,6 +110,28 @@ pub struct ChunkedPolyLayer {
     pub ranges: Vec<ChunkDrawRange>,
 }
 
+impl ChunkedPolyLayer {
+    /// Returns all chunk ranges in this layer whose own tight AABB intersects `[min_nx, min_ny, max_nx, max_ny]`.
+    pub fn visible_ranges(
+        &self,
+        chunks: &[WorldChunkMeta],
+        min_nx: f64,
+        min_ny: f64,
+        max_nx: f64,
+        max_ny: f64,
+    ) -> Vec<ChunkDrawRange> {
+        self.ranges
+            .iter()
+            .copied()
+            .filter(|r| {
+                chunks
+                    .get(r.chunk_index as usize)
+                    .is_some_and(|m| r.intersects_view(m, min_nx, min_ny, max_nx, max_ny))
+            })
+            .collect()
+    }
+}
+
 /// Flat contiguous line segment buffer (`64 B/seg = 16 f32`, chunk-local RTC) with per-chunk ranges.
 ///
 /// Distance fields `dist0`/`dist1` are scaled by `WORLD_CHUNK_SCALE` (same units as `rx`/`ry`).
@@ -83,6 +139,28 @@ pub struct ChunkedPolyLayer {
 pub struct ChunkedLineLayer {
     pub segments: Vec<f32>,
     pub ranges: Vec<ChunkDrawRange>,
+}
+
+impl ChunkedLineLayer {
+    /// Returns all chunk ranges in this layer whose own tight AABB intersects `[min_nx, min_ny, max_nx, max_ny]`.
+    pub fn visible_ranges(
+        &self,
+        chunks: &[WorldChunkMeta],
+        min_nx: f64,
+        min_ny: f64,
+        max_nx: f64,
+        max_ny: f64,
+    ) -> Vec<ChunkDrawRange> {
+        self.ranges
+            .iter()
+            .copied()
+            .filter(|r| {
+                chunks
+                    .get(r.chunk_index as usize)
+                    .is_some_and(|m| r.intersects_view(m, min_nx, min_ny, max_nx, max_ny))
+            })
+            .collect()
+    }
 }
 
 /// Complete upload-once static & macro world vector scene partitioned into a 16×16 RTC chunk grid.
@@ -127,12 +205,13 @@ impl WorldChunkGrid {
         let cell_w = span_x / WORLD_CHUNK_DIM as f64;
         let cell_h = span_y / WORLD_CHUNK_DIM as f64;
         let mut chunks = Vec::with_capacity(WORLD_CHUNK_COUNT);
+        let snap = |v: f64| (v * WORLD_CHUNK_SCALE).round() / WORLD_CHUNK_SCALE;
         for cy in 0..WORLD_CHUNK_DIM {
             for cx in 0..WORLD_CHUNK_DIM {
                 chunks.push(WorldChunkMeta {
                     key: ChunkKey { cx: cx as u8, cy: cy as u8 },
-                    origin_nx: min_nx + (cx as f64 + 0.5) * cell_w,
-                    origin_ny: min_ny + (cy as f64 + 0.5) * cell_h,
+                    origin_nx: snap(min_nx + (cx as f64 + 0.5) * cell_w),
+                    origin_ny: snap(min_ny + (cy as f64 + 0.5) * cell_h),
                     chunk_scale: WORLD_CHUNK_SCALE as f32,
                     min_nx: f32::INFINITY,
                     min_ny: f32::INFINITY,
@@ -185,7 +264,7 @@ impl WorldGpuScene {
         let world_merc_bounds = [min_nx, min_ny, max_nx, max_ny];
 
         let mut grid = WorldChunkGrid::new(world_merc_bounds);
-        let (map_ocean, landmass, lakes, polities) = build_static_poly_layers(&mut grid, sc, world_merc_bounds);
+        let (map_ocean, landmass, lakes, polities) = build_static_poly_layers(&mut grid, sc);
         let (river_water, river_bars) = build_river_poly_layers(&mut grid, pre_tri_rivers);
         let (coastlines, borders, map_frame) = build_static_line_layers(&mut grid, sc);
         let rivers = build_river_line_layer(&mut grid, pre_river_lines);

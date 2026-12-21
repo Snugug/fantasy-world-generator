@@ -3,8 +3,8 @@
 //! (upload-once 40 B/vert SDF glyph VBO + streaming visible EBO).
 
 use fmg_worldgen::bakeoff_world_gpu::{
-    ChunkDrawRange, ChunkedLineLayer, ChunkedPolyLayer, StudioLayerId, WorldGpuLabels,
-    WorldGpuScene, OVERVIEW_LINE_LOD_MAX_ZOOM, OVERVIEW_ROUTES_LOD_MAX_ZOOM,
+    ChunkDrawRange, ChunkedLineLayer, ChunkedPolyLayer, StudioLayerId, WorldChunkMeta,
+    WorldGpuLabels, WorldGpuScene, OVERVIEW_LINE_LOD_MAX_ZOOM, OVERVIEW_ROUTES_LOD_MAX_ZOOM,
 };
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer, WebGlVertexArrayObject};
 
@@ -40,12 +40,37 @@ impl GpuChunkedPolys {
     }
 }
 
-/// One non-empty chunk's pre-bound instanced VAO pointing into its layer's single shared VBO.
+/// One non-empty chunk's pre-bound instanced VAO pointing into its layer's single shared VBO,
+/// paired with this layer's own tight chunk-local RTC AABB for per-layer frustum culling.
 pub struct ChunkLineVao {
     pub chunk_index: u32,
     pub vao: WebGlVertexArrayObject,
     pub vao_tag: u64,
     pub seg_count: i32,
+    pub rtc_bounds: [f32; 4],
+}
+
+impl ChunkLineVao {
+    /// Returns `true` if this chunk's own Mercator AABB intersects `[min_nx, min_ny, max_nx, max_ny]`.
+    #[inline]
+    pub fn intersects_view(
+        &self,
+        meta: &WorldChunkMeta,
+        min_nx: f64,
+        min_ny: f64,
+        max_nx: f64,
+        max_ny: f64,
+    ) -> bool {
+        if self.rtc_bounds[0] > self.rtc_bounds[2] || self.rtc_bounds[1] > self.rtc_bounds[3] {
+            return false;
+        }
+        let inv = 1.0 / f64::from(meta.chunk_scale);
+        let b0 = meta.origin_nx + f64::from(self.rtc_bounds[0]) * inv;
+        let b1 = meta.origin_ny + f64::from(self.rtc_bounds[1]) * inv;
+        let b2 = meta.origin_nx + f64::from(self.rtc_bounds[2]) * inv;
+        let b3 = meta.origin_ny + f64::from(self.rtc_bounds[3]) * inv;
+        b2 >= min_nx && b0 <= max_nx && b3 >= min_ny && b1 <= max_ny
+    }
 }
 
 /// Upload-once 16×16 chunked world line layer: 1 shared `64 B/seg` VBO + per-chunk instanced VAOs.
@@ -75,6 +100,7 @@ impl GpuChunkedLines {
                 vao,
                 vao_tag: next_gpu_tag(),
                 seg_count: r.count as i32,
+                rtc_bounds: r.rtc_bounds,
             });
         }
         gl.bind_vertex_array(None);

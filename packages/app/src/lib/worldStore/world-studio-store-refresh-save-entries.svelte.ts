@@ -159,6 +159,9 @@ export function worldStudioStoreAttachCanvas(
       post: (msg, transfer) => self.post(msg as WorkerRequest, transfer),
       captureRgba: () => self.captureRendererRgba(),
     },
+    onPendingTilesChange: (pendingCount) => {
+      self.pendingTileCount = pendingCount;
+    },
   });
   if (typeof window !== 'undefined') {
     (

@@ -80,6 +80,7 @@ export type WorkerRequest =
     }
   | {
       type: 'renderFrame';
+      frameSeq: number;
       centerLon: number;
       centerLat: number;
       zoom: number;
@@ -87,12 +88,19 @@ export type WorkerRequest =
       heightCssPx: number;
       dpr: number;
     }
-  | { type: 'resize'; widthCssPx: number; heightCssPx: number; dpr: number }
-  | { type: 'setStyle'; styleId: string; visibilityMaskLo: number; visibilityMaskHi: number }
-  | { type: 'setLayerVisibility'; layerId: string; visible: boolean }
-  | { type: 'setVisibilityMask'; lo: number; hi: number }
+  | { type: 'resize'; widthCssPx: number; heightCssPx: number; dpr: number; frameSeq?: number }
+  | {
+      type: 'setStyle';
+      styleId: string;
+      visibilityMaskLo: number;
+      visibilityMaskHi: number;
+      frameSeq?: number;
+    }
+  | { type: 'setLayerVisibility'; layerId: string; visible: boolean; frameSeq?: number }
+  | { type: 'setVisibilityMask'; lo: number; hi: number; frameSeq?: number }
+  | { type: 'setLayerOpacity'; layerId: string; opacity: number; frameSeq?: number }
   | { type: 'setPlanetRadiusMeters'; radiusMeters: number }
-  | { type: 'setHighlightRing'; coords: Float64Array | null }
+  | { type: 'setHighlightRing'; coords: Float64Array | null; frameSeq?: number }
   | { type: 'captureRgba'; requestId: number }
   | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number }
   | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number }
@@ -158,6 +166,6 @@ export type WorkerResponse =
       phase: 'start' | 'end';
       elapsedMs: number;
     }
-  | { type: 'frameRendered'; pendingTiles: number; visibleSymbols?: Float32Array }
+  | { type: 'frameRendered'; frameSeq: number; pendingTiles: number; visibleSymbols?: Float32Array }
   | { type: 'capturedRgba'; requestId: number; width: number; height: number; rgba: Uint8Array }
   | { type: 'error'; requestId: number; message: string };

@@ -176,6 +176,7 @@ describe('first-tiles pure-Rust frameRendered invariants', () => {
     // Intermediate frameRendered with pending tiles keeps loading overlay open.
     worldStudioStoreHandleWorkerMessage(h.store, {
       type: 'frameRendered',
+      frameSeq: 1,
       pendingTiles: 2,
     });
     expect(h.raw.pendingTileCount).toBe(2);
@@ -194,6 +195,7 @@ describe('first-tiles pure-Rust frameRendered invariants', () => {
 
     worldStudioStoreHandleWorkerMessage(h.store, {
       type: 'frameRendered',
+      frameSeq: 1,
       pendingTiles: 0,
       visibleSymbols: snap,
     });

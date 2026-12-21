@@ -9,6 +9,7 @@ use fmg_worldgen::bakeoff_world_gpu::{
 
 use crate::bakeoff_runtime::{lon_lat_to_mercator, CameraState};
 
+use super::engine_invalidate::tile_overlaps_merc_bounds;
 use super::highlight_gpu::build_highlight_ring_geometry;
 use super::label_cull::{
     label_screen_box, label_zoom_scale, label_zoom_visible, world_symbol_bucket, LabelCullGrid,
@@ -17,10 +18,11 @@ use super::label_cull::{
 use super::programs::{shader_sources_for, ProgramId, PROGRAM_COUNT};
 use super::stats::{format_stats_json, TileTimingSample};
 use super::terrain_rtt::{
-    data_tex_coord, data_tex_height, TerrainRttUniforms, DATA_TEX_MASK, DATA_TEX_SHIFT,
-    DATA_TEX_WIDTH,
+    data_tex_coord, data_tex_height, populate_tile_rtt_uniforms, TerrainRttUniforms, DATA_TEX_MASK,
+    DATA_TEX_SHIFT, DATA_TEX_WIDTH,
 };
 use super::ubo_ring::{align_up, FRAME_UBO_BYTES, TILE_UBO_BYTES};
+use crate::bakeoff_runtime::TileKey;
 
 #[test]
 fn all_14_glsl_programs_compose_valid_300_es() {
@@ -85,7 +87,7 @@ fn line_pull_and_post_use_idiomatic_webgl2_primitives() {
 fn ubo_sizes_and_ring_alignment_math() {
     assert_eq!(FRAME_UBO_BYTES, 128);
     assert_eq!(TILE_UBO_BYTES, 192);
-    assert_eq!(std::mem::size_of::<TerrainRttUniforms>(), 192);
+    assert_eq!(std::mem::size_of::<TerrainRttUniforms>(), 240);
     assert_eq!(align_up(192, 256), 256);
     assert_eq!(align_up(192, 64), 192);
     assert_eq!(align_up(192, 32), 192);
@@ -252,4 +254,73 @@ fn stats_json_emits_stage_1c_schema() {
     assert!(json.contains("\"trackedGpuBytes\":14500000"));
     assert!(json.contains("\"gpuComputeMs\":0.420"));
     assert!(json.contains("\"uploadMs\":0.000"));
+}
+
+#[test]
+fn terrain_rtt_high_zoom_z18_coordinates_have_zero_staircase_quantization() {
+    let key = TileKey::new(18, 138_211, 95_402);
+    let mut u = TerrainRttUniforms {
+        bounds: [0.0; 4],
+        tri_grid: [0.0; 4],
+        scale_info: [0.0; 4],
+        volc_t0: [0.0; 4],
+        volc_t1: [0.0; 4],
+        volc_union_y: [0.0; 4],
+        bounds_ny: [0.0; 4],
+        tile_origin: [0.0; 4],
+        tile_steps: [0.0; 4],
+        tile_merc: [0.0; 4],
+        tile_info: [0; 4],
+        grid_bases0: [0; 4],
+        grid_bases1: [0; 4],
+        grid_bases2: [0; 4],
+        counts_flags: [0; 4],
+    };
+    populate_tile_rtt_uniforms(&mut u, key);
+
+    let inv_scale = 1.0 / (1u64 << key.z) as f64;
+    let cp_lon = u.tile_origin[0] - 0.125_f32;
+    let cp_lat = u.tile_origin[1] + 0.085_f32;
+    let mut prev_dvx = f32::NEG_INFINITY;
+    let mut prev_dvy = f32::INFINITY;
+    for g in 120..=140 {
+        let uv = (g as f32) - 130.0_f32;
+        let off_lon = u.tile_origin[2] + uv * u.tile_steps[0];
+        let off_lat = u.tile_origin[3] + uv * (u.tile_steps[1] + uv * u.tile_steps[2]);
+
+        // Exact GLSL f32 offset relative to a nearby Voronoi cell center `cp`.
+        let dvx = (u.tile_origin[0] - cp_lon) + off_lon;
+        let dvy = (u.tile_origin[1] - cp_lat) + off_lat;
+        assert!(dvx > prev_dvx, "adjacent z=18 X texels must stay strictly distinct at g={g}");
+        assert!(dvy < prev_dvy, "adjacent z=18 Y texels must stay strictly distinct at g={g}");
+        if prev_dvx.is_finite() {
+            let step_x = (dvx - prev_dvx) as f64;
+            let expected_x = 360.0 * inv_scale / 256.0;
+            assert!((step_x - expected_x).abs() < 1e-7, "X staircase drift at g={g}: {step_x} vs {expected_x}");
+        }
+        prev_dvx = dvx;
+        prev_dvy = dvy;
+
+        // Verify parity against exact f64 Mercator coordinates.
+        let nx_ref = (f64::from(key.x) + (f64::from(g) - 1.5) / 256.0) * inv_scale;
+        let ny_ref = (f64::from(key.y) + (f64::from(g) - 1.5) / 256.0) * inv_scale;
+        let lon_ref = nx_ref * 360.0 - 180.0;
+        let lat_ref = (std::f64::consts::PI - 2.0 * std::f64::consts::PI * ny_ref)
+            .sinh()
+            .atan()
+            .to_degrees();
+        let lon_gpu = f64::from(u.tile_origin[0]) + f64::from(off_lon);
+        let lat_gpu = f64::from(u.tile_origin[1]) + f64::from(off_lat);
+        assert!((lon_gpu - lon_ref).abs() < 1e-6, "lon err at g={g}");
+        assert!((lat_gpu - lat_ref).abs() < 1e-6, "lat err at g={g}");
+    }
+}
+
+#[test]
+fn region_invalidation_tile_overlap_matches_mercator_footprints() {
+    let bounds = [0.26, 0.26, 0.49, 0.49];
+    assert!(tile_overlaps_merc_bounds(TileKey::new(0, 0, 0), bounds));
+    assert!(tile_overlaps_merc_bounds(TileKey::new(2, 1, 1), bounds));
+    assert!(!tile_overlaps_merc_bounds(TileKey::new(2, 0, 0), bounds));
+    assert!(!tile_overlaps_merc_bounds(TileKey::new(2, 2, 2), bounds));
 }
