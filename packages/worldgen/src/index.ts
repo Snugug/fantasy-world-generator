@@ -38,6 +38,7 @@ import {
 
 export { decodeJsb, encodeJsb } from './jsb.js';
 export {
+  getWasm,
   getWasmThreadPoolSize,
   initWorldgen,
   waitForWasmThreadPool,
@@ -49,6 +50,7 @@ export type {
   WasmTileBundleBuffers,
 } from './river-triangulate-decode.js';
 export {
+  attachWorldToRendererWasm,
   compileTileBundleWasm,
   decodeWorldFromJsb,
   getCachedWorldJsbBytes,
@@ -56,9 +58,11 @@ export {
   getWorldJsbBytes,
   hasDeferredHeavyGeometry,
   hasResidentWorldHandle,
+  hitTestWasm,
   hydrateDeferredWorldGeometry,
   registerWorldJsbBytes,
   releaseWorld,
+  worldExtraCharsWasm,
   type DeferredRiverCounts,
 } from './tile-accel.js';
 

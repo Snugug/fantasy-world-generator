@@ -7,7 +7,7 @@ import {
   type Settlement,
   type TravelSpeedsKmh,
 } from '@fantasy-maps/core';
-import type { HitRailServiceSummary } from '@fantasy-maps/tiles';
+import type { HitRailServiceSummary } from '../renderer/hit-types.js';
 import type { DistanceUnit } from '../studioHelpers.js';
 import type { BreadcrumbItem } from './types.js';
 

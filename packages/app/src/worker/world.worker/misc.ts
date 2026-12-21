@@ -7,6 +7,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   try {
     handleRequest(msg);
   } catch (err) {
+    console.error('[world.worker] request failed:', msg.type, err);
     const reqId = 'requestId' in msg ? msg.requestId : 0;
     const response: WorkerResponse = {
       type: 'error',

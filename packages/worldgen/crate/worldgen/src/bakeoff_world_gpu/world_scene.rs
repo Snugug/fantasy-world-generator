@@ -7,14 +7,17 @@
 //! (RTC) `f32` coordinates (`(nx - origin_nx) * WORLD_CHUNK_SCALE`) so `f32` remains sub-pixel
 //! accurate up to `z = 20` with zero per-tile CPU clipping.
 
+use super::line_lod::{build_overview_line_layers, OverviewLineLayers};
 use super::world_scene_lines::{build_macro_line_layer, build_river_line_layer, build_static_line_layers};
 use super::world_scene_polys::{build_river_poly_layers, build_static_poly_layers};
+use super::world_scene_waterfalls::build_waterfall_line_layer;
 use crate::bakeoff_tiles::SliceTileCache;
 use crate::core::geo::lon_lat_to_mercator_normalized;
 use crate::loaded_world::LoadedWorld;
 
-/// World chunk grid resolution (`16×16 = 256` chunks).
-pub const WORLD_CHUNK_DIM: usize = 16;
+/// World chunk grid resolution (`8×8 = 64` chunks: 4× fewer overview draw calls than 16×16 while
+/// maintaining sub-pixel RTC `f32` precision through `z = 20`).
+pub const WORLD_CHUNK_DIM: usize = 8;
 pub const WORLD_CHUNK_COUNT: usize = WORLD_CHUNK_DIM * WORLD_CHUNK_DIM;
 /// RTC coordinate scale (`(nx - origin_nx) * 65536.0`).
 pub const WORLD_CHUNK_SCALE: f64 = 65536.0;
@@ -96,13 +99,16 @@ pub struct WorldGpuScene {
     pub polities: ChunkedPolyLayer,
     pub river_water: ChunkedPolyLayer,
     pub river_bars: ChunkedPolyLayer,
-    // Lines (6)
+    // Lines (7)
     pub coastlines: ChunkedLineLayer,
     pub borders: ChunkedLineLayer,
     pub map_frame: ChunkedLineLayer,
     pub rivers: ChunkedLineLayer,
+    pub waterfalls: ChunkedLineLayer,
     pub routes: ChunkedLineLayer,
     pub rails: ChunkedLineLayer,
+    /// Simplified overview line LOD (`z < 5.5`, `routes` `z < 4.1`) eliminating micro-segment overdraw.
+    pub overview: OverviewLineLayers,
 }
 
 pub(super) struct WorldChunkGrid {
@@ -114,7 +120,7 @@ pub(super) struct WorldChunkGrid {
 }
 
 impl WorldChunkGrid {
-    fn new(world_bounds: [f64; 4]) -> Self {
+    pub(super) fn new(world_bounds: [f64; 4]) -> Self {
         let [min_nx, min_ny, max_nx, max_ny] = world_bounds;
         let span_x = (max_nx - min_nx).max(1e-6);
         let span_y = (max_ny - min_ny).max(1e-6);
@@ -183,8 +189,10 @@ impl WorldGpuScene {
         let (river_water, river_bars) = build_river_poly_layers(&mut grid, pre_tri_rivers);
         let (coastlines, borders, map_frame) = build_static_line_layers(&mut grid, sc);
         let rivers = build_river_line_layer(&mut grid, pre_river_lines);
+        let waterfalls = build_waterfall_line_layer(&mut grid, &world.state);
         let routes = build_macro_line_layer(&mut grid, &slice_cache.routes);
         let rails = build_macro_line_layer(&mut grid, &slice_cache.rails);
+        let overview = build_overview_line_layers(&mut grid, sc, pre_river_lines, &slice_cache.routes, &slice_cache.rails);
 
         Self {
             world_merc_bounds,
@@ -201,8 +209,10 @@ impl WorldGpuScene {
             borders,
             map_frame,
             rivers,
+            waterfalls,
             routes,
             rails,
+            overview,
         }
     }
 

@@ -55,7 +55,7 @@ import {
   mapViewportViewUpdateDrawableGeometry,
 } from './map-viewport-view-sync-drawable-geometries.js';
 import type { MapViewportView } from './map-viewport-view.svelte.js';
-import type { MapRenderer } from '@fantasy-maps/renderer';
+import type { StudioRendererClient } from '../../renderer/studio-renderer-client.js';
 
 /** The state of `MapViewportView` (1 of 2): its fields, as they were declared. */
 export class MapViewportViewState1 {
@@ -114,7 +114,7 @@ export class MapViewportViewState1 {
     this.activeGeometryEls.delete(el);
   };
 
-  readonly syncDrawableGeometries = (htmlCanvas: HtmlInCanvasElement, renderer: MapRenderer) => mapViewportViewSyncDrawableGeometries(this, htmlCanvas, renderer);
+  readonly syncDrawableGeometries = (htmlCanvas: HtmlInCanvasElement, renderer: StudioRendererClient) => mapViewportViewSyncDrawableGeometries(this, htmlCanvas, renderer);
 
   readonly handleCanvasPaint = (event: CanvasPaintEventLike) => mapViewportViewHandleCanvasPaint(this, event);
 
@@ -199,6 +199,10 @@ export class MapViewportViewState1 {
   shellEl!: HTMLDivElement;
 
   canvasEl!: HTMLCanvasElement;
+
+  renderCanvasEl: HTMLCanvasElement | undefined = undefined;
+
+  canvasAttached = false;
 
   readonly htmlInCanvas = supportsHtmlInCanvas();
 

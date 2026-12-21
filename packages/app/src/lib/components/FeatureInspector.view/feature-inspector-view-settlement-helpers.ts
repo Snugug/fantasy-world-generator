@@ -7,7 +7,7 @@ import {
   type Religion,
   type Settlement,
 } from '@fantasy-maps/core';
-import type { HitTestResult } from '@fantasy-maps/tiles';
+import type { HitTestResult } from '../../renderer/hit-types.js';
 import {
   formatInstitutionDisplayName,
   formatRuinDisplayName,

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { resolveLandmarkPalimpsestStyle, type Religion, type Settlement } from '@fantasy-maps/core';
-  import type { HitTestResult } from '@fantasy-maps/tiles';
+  import type { HitTestResult } from '../../renderer/hit-types.js';
   import { buildBreadcrumbs, formatBuildingHeightClass } from '../../inspector/inspector-model.js';
   import {
     formatArchitectureHeritage,

@@ -2,7 +2,7 @@
 //! in ONE `STREAM_DRAW` call, streams culled label EBOs, executes all recorded `DrawCmd`s through
 //! `GlStateCache`, resolves 4x MSAA MRT with `invalidateFramebuffer`, and runs post-process.
 
-use fmg_worldgen::bakeoff_tiles::SliceLayerId;
+use fmg_worldgen::bakeoff_world_gpu::StudioLayerId;
 use web_sys::{WebGl2RenderingContext as GL, WebGlTexture, WebGlVertexArrayObject};
 
 use crate::bakeoff_runtime::{
@@ -11,6 +11,7 @@ use crate::bakeoff_runtime::{
 };
 
 use super::cities::CityGpuManager;
+use super::highlight_gpu::HighlightRingGpu;
 use super::label_cull::upload_visible_label_indices;
 use super::programs::{ProgramBank, ProgramId};
 use super::render_plan::{CityLineKind, DrawCmd, FrameScratch};
@@ -18,7 +19,7 @@ use super::state_cache::GlStateCache;
 use super::targets::MrtTargets;
 use super::terrain_rtt::TerrainTileTex;
 use super::ubo_ring::UboRing;
-use super::world_gpu::{GpuChunkedLines, GpuChunkedPolys, GpuWorldBuffers};
+use super::world_gpu::GpuWorldBuffers;
 
 pub struct ExecCtx<'a> {
     pub gl: &'a GL,
@@ -30,30 +31,7 @@ pub struct ExecCtx<'a> {
     pub terrain_cache: &'a LruTileCache<TerrainTileTex>,
     pub world_bufs: &'a GpuWorldBuffers,
     pub cities: &'a CityGpuManager,
-}
-
-fn world_poly_of(bufs: &GpuWorldBuffers, layer: SliceLayerId) -> Option<&GpuChunkedPolys> {
-    Some(match layer {
-        SliceLayerId::MapOcean => &bufs.map_ocean,
-        SliceLayerId::Landmass => &bufs.landmass,
-        SliceLayerId::Polities => &bufs.polities,
-        SliceLayerId::Lakes => &bufs.lakes,
-        SliceLayerId::RiverWater => &bufs.river_water,
-        SliceLayerId::RiverBars => &bufs.river_bars,
-        _ => return None,
-    })
-}
-
-fn world_line_of(bufs: &GpuWorldBuffers, layer: SliceLayerId) -> Option<&GpuChunkedLines> {
-    Some(match layer {
-        SliceLayerId::Rivers => &bufs.rivers,
-        SliceLayerId::Borders => &bufs.borders,
-        SliceLayerId::Routes => &bufs.routes,
-        SliceLayerId::Rails => &bufs.rails,
-        SliceLayerId::Coastlines => &bufs.coastlines,
-        SliceLayerId::MapFrame => &bufs.map_frame,
-        _ => return None,
-    })
+    pub highlight_ring: &'a HighlightRingGpu,
 }
 
 fn begin_scene_fbo(gl: &GL, targets: &MrtTargets, theme: ThemeId, fb_w: i32, fb_h: i32) {
@@ -100,11 +78,11 @@ fn exec_world_poly(
     prog: ProgramId,
     stencil: StencilMode,
     ubo_off: i32,
-    layer: SliceLayerId,
+    layer: StudioLayerId,
     first_index: i32,
     index_count: i32,
 ) -> u32 {
-    let Some(mesh) = world_poly_of(ctx.world_bufs, layer).and_then(|p| p.mesh.as_ref()) else { return 0 };
+    let Some(mesh) = ctx.world_bufs.world_poly(layer).and_then(|p| p.mesh.as_ref()) else { return 0 };
     if !state.use_program(ctx.gl, ctx.programs, prog) { return 0; }
     state.set_aux_write(ctx.gl, ctx.targets, true);
     state.set_stencil_mode(ctx.gl, stencil);
@@ -121,14 +99,15 @@ fn exec_world_line(
     ubos: &UboRing,
     state: &mut GlStateCache,
     scratch: &FrameScratch,
+    zoom: f64,
     prog: ProgramId,
     stencil: StencilMode,
     ubo_off: i32,
-    layer: SliceLayerId,
+    layer: StudioLayerId,
     chunk_slot: usize,
     use_overrides: bool,
 ) -> u32 {
-    let Some(chunk) = world_line_of(ctx.world_bufs, layer).and_then(|l| l.chunks.get(chunk_slot)) else { return 0 };
+    let Some(chunk) = ctx.world_bufs.world_line_for_zoom(layer, zoom).and_then(|l| l.chunks.get(chunk_slot)) else { return 0 };
     if !state.use_program(ctx.gl, ctx.programs, prog) { return 0; }
     state.set_aux_write(ctx.gl, ctx.targets, true);
     state.set_stencil_mode(ctx.gl, stencil);
@@ -152,16 +131,16 @@ fn exec_city_poly(
     stencil: StencilMode,
     ubo_off: i32,
     city_idx: usize,
-    layer: SliceLayerId,
+    layer: StudioLayerId,
     first_index: i32,
     index_count: i32,
 ) -> u32 {
     let Some(city) = ctx.cities.get(city_idx) else { return 0 };
     let mesh = match layer {
-        SliceLayerId::CityGround => city.city_ground.as_ref(),
-        SliceLayerId::CityRailGround => city.city_rail_ground.as_ref(),
-        SliceLayerId::CityWater => city.city_water.as_ref(),
-        SliceLayerId::CityBuildings => city.city_buildings.as_ref(),
+        StudioLayerId::CityGround => city.city_ground.as_ref(),
+        StudioLayerId::CityRailGround => city.city_rail_ground.as_ref(),
+        StudioLayerId::CityWater => city.city_water.as_ref(),
+        StudioLayerId::CityBuildings => city.city_buildings.as_ref(),
         _ => None,
     };
     let Some(mesh) = mesh else { return 0 };
@@ -191,6 +170,8 @@ fn exec_city_line(
         CityLineKind::Streets => city.city_streets.as_ref(),
         CityLineKind::RailTracks => city.city_rail_tracks.as_ref(),
         CityLineKind::Walls => city.city_walls.as_ref(),
+        CityLineKind::Details => city.city_details.as_ref(),
+        CityLineKind::RailDetails => city.city_rail_details.as_ref(),
         CityLineKind::Routes => city.city_routes.as_ref(),
         CityLineKind::Rails => city.city_rails.as_ref(),
         CityLineKind::RailsThrough => city.city_rails_through.as_ref(),
@@ -209,6 +190,41 @@ fn exec_city_line(
     1
 }
 
+fn exec_highlight_ring(
+    ctx: &ExecCtx<'_>,
+    ubos: &UboRing,
+    state: &mut GlStateCache,
+    fill_ubo: i32,
+    casing_ubo: i32,
+    line_ubo: i32,
+) -> u32 {
+    let mut draws = 0u32;
+    state.set_aux_write(ctx.gl, ctx.targets, true);
+    state.set_stencil_mode(ctx.gl, StencilMode::None);
+    state.set_scissor(ctx.gl, None);
+    if let Some(fill) = ctx.highlight_ring.fill.as_ref() {
+        if state.use_program(ctx.gl, ctx.programs, ProgramId::Polygon) {
+            state.bind_vao(ctx.gl, fill.vao_tag, Some(&fill.vao));
+            ubos.bind_slot(ctx.gl, fill_ubo);
+            ctx.gl.draw_elements_with_i32(GL::TRIANGLES, fill.index_count, GL::UNSIGNED_INT, 0);
+            draws += 1;
+        }
+    }
+    if let Some(stroke) = ctx.highlight_ring.stroke.as_ref() {
+        if state.use_program(ctx.gl, ctx.programs, ProgramId::LinePull) {
+            state.set_line_overrides(ctx.gl, ctx.programs, 0, &[]);
+            state.bind_vao(ctx.gl, stroke.vao_tag, Some(&stroke.vao));
+            ubos.bind_slot(ctx.gl, casing_ubo);
+            ctx.gl.draw_arrays_instanced(GL::TRIANGLES, 0, 6, stroke.seg_count);
+            ubos.bind_slot(ctx.gl, line_ubo);
+            ctx.gl.draw_arrays_instanced(GL::TRIANGLES, 0, 6, stroke.seg_count);
+            draws += 2;
+        }
+    }
+    draws
+}
+
+#[allow(clippy::too_many_arguments)]
 fn exec_symbol(
     ctx: &ExecCtx<'_>,
     ubos: &UboRing,
@@ -237,6 +253,7 @@ fn exec_draw_cmd(
     ubos: &UboRing,
     state: &mut GlStateCache,
     scratch: &FrameScratch,
+    zoom: f64,
     cmd: DrawCmd,
 ) -> u32 {
     match cmd {
@@ -247,7 +264,7 @@ fn exec_draw_cmd(
             exec_world_poly(ctx, ubos, state, prog, stencil, ubo_off, layer, first_index, index_count)
         }
         DrawCmd::WorldLine { prog, stencil, ubo_off, layer, chunk_slot, use_overrides } => {
-            exec_world_line(ctx, ubos, state, scratch, prog, stencil, ubo_off, layer, chunk_slot, use_overrides)
+            exec_world_line(ctx, ubos, state, scratch, zoom, prog, stencil, ubo_off, layer, chunk_slot, use_overrides)
         }
         DrawCmd::CityPoly { prog, stencil, ubo_off, city_idx, layer, first_index, index_count } => {
             exec_city_poly(ctx, ubos, state, prog, stencil, ubo_off, city_idx, layer, first_index, index_count)
@@ -255,9 +272,12 @@ fn exec_draw_cmd(
         DrawCmd::CityLine { prog, stencil, ubo_off, city_idx, kind } => {
             exec_city_line(ctx, ubos, state, prog, stencil, ubo_off, city_idx, kind)
         }
-        DrawCmd::WorldSymbols { ubo_off, is_ocean, index_count } => {
+        DrawCmd::HighlightRing { fill_ubo, casing_ubo, line_ubo } => {
+            exec_highlight_ring(ctx, ubos, state, fill_ubo, casing_ubo, line_ubo)
+        }
+        DrawCmd::WorldSymbols { ubo_off, is_ocean, first_index, index_count } => {
             let Some(vao) = ctx.world_bufs.world_labels.vao.as_ref() else { return 0 };
-            exec_symbol(ctx, ubos, state, ubo_off, is_ocean, ctx.world_bufs.world_labels.vao_tag, vao, 0, index_count)
+            exec_symbol(ctx, ubos, state, ubo_off, is_ocean, ctx.world_bufs.world_labels.vao_tag, vao, first_index, index_count)
         }
         DrawCmd::CitySymbols { ubo_off, is_ocean, city_idx, first_index, index_count } => {
             let Some(city) = ctx.cities.get(city_idx) else { return 0 };
@@ -312,7 +332,7 @@ pub fn execute_frame_draws(
 
     let mut draws = 0u32;
     for &cmd in &scratch.commands {
-        draws += exec_draw_cmd(ctx, ubos, state, scratch, cmd);
+        draws += exec_draw_cmd(ctx, ubos, state, scratch, cam.zoom, cmd);
     }
     state.set_aux_write(ctx.gl, ctx.targets, true);
     state.bind_vao(ctx.gl, 0, None);

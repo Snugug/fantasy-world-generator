@@ -22,6 +22,13 @@
   onkeydown={view.onViewportKeyDown}
   onfocusout={view.onShellFocusOut}
 >
+  {#if view.htmlInCanvas}
+    <canvas
+      bind:this={view.renderCanvasEl}
+      class="map-render-canvas"
+      aria-hidden="true"
+    ></canvas>
+  {/if}
   <canvas
     bind:this={view.canvasEl}
     class="map-canvas"

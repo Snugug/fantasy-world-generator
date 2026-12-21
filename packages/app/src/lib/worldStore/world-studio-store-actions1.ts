@@ -48,7 +48,7 @@ import {
   TransportTechParams,
   WorldTone,
 } from '@fantasy-maps/core';
-import type { ViewportInsets } from '@fantasy-maps/renderer';
+import type { ViewportInsets } from '../map-style/index.js';
 
 /** Methods of `WorldStudioStore` (1 of 3); each hands its work to a function of its own. */
 export class WorldStudioStoreActions1 extends WorldStudioStoreState2 {
@@ -70,8 +70,12 @@ export class WorldStudioStoreActions1 extends WorldStudioStoreState2 {
     return worldStudioStoreComputeVisibleInsets(this);
   }
 
-  attachCanvas(this: WorldStudioStore, canvas: HTMLCanvasElement): void {
-    return worldStudioStoreAttachCanvas(this, canvas);
+  attachCanvas(
+    this: WorldStudioStore,
+    canvas: HTMLCanvasElement,
+    htmlOverlayCanvas: HTMLCanvasElement | null = null,
+  ): void {
+    return worldStudioStoreAttachCanvas(this, canvas, htmlOverlayCanvas);
   }
 
   /**

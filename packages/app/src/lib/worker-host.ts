@@ -6,7 +6,7 @@ export interface WorkerLike {
   /** A script load failure delivers a plain Event despite the ErrorEvent type. */
   onerror: ((ev: ErrorEvent) => void) | null;
   onmessageerror: ((ev: MessageEvent) => void) | null;
-  postMessage(req: WorkerRequest): void;
+  postMessage(req: WorkerRequest, transfer?: Transferable[]): void;
   terminate(): void;
 }
 
@@ -82,8 +82,13 @@ export class WorkerHost {
   }
 
   /** Posts to the live worker; dropped while crashed. */
-  post(req: WorkerRequest): void {
-    if (!this.crashed) this.worker?.postMessage(req);
+  post(req: WorkerRequest, transfer?: Transferable[]): void {
+    if (this.crashed) return;
+    if (transfer && transfer.length > 0) {
+      this.worker?.postMessage(req, transfer);
+    } else {
+      this.worker?.postMessage(req);
+    }
   }
 
   /**

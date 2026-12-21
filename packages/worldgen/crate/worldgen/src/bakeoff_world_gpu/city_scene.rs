@@ -6,6 +6,7 @@
 //! `city_buildings` is SINGLE-triangulated with ZERO duplicated shadow triangles — the GPU vertex
 //! shader offsets each `shadow_ranges[k]` by `(offset_local, offset_local)` during the shadow pass!
 
+use super::city_scene_details::build_city_detail_lines;
 use super::city_scene_lines::{build_city_local_lines, build_city_macro_overrides};
 use super::city_scene_polys::build_city_polygons;
 use super::label_mesh::build_city_micro_labels;
@@ -62,6 +63,8 @@ pub struct CityGpuScene {
     pub city_streets: Vec<f32>,
     pub city_rail_tracks: Vec<f32>,
     pub city_walls: Vec<f32>,
+    pub city_details: Vec<f32>,
+    pub city_rail_details: Vec<f32>,
     pub city_routes: Vec<f32>,
     pub city_rails: Vec<f32>,
     pub city_rails_through: Vec<f32>,
@@ -113,6 +116,7 @@ impl CityGpuScene {
         let (city_ground, city_rail_ground, city_water, city_buildings, shadow_ranges) =
             build_city_polygons(&geom, &ward_styles);
         let (city_streets, city_rail_tracks, city_walls) = build_city_local_lines(&geom);
+        let (city_details, city_rail_details) = build_city_detail_lines(&geom, &ward_styles);
         let (micro_labels, micro_label_mesh) =
             build_city_micro_labels(&geom.labels, origin_nx, origin_ny, merc_per_meter, atlas);
         let (override_box_merc, city_routes, city_rails, city_rails_through) =
@@ -139,6 +143,8 @@ impl CityGpuScene {
             city_streets,
             city_rail_tracks,
             city_walls,
+            city_details,
+            city_rail_details,
             city_routes,
             city_rails,
             city_rails_through,

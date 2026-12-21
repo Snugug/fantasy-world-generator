@@ -7,7 +7,6 @@ import { worldSettingsOf } from '../persistence/studio-session.svelte.js';
 import { crashProgress, retryPlan } from '../pipeline-replies.js';
 import {
   effectiveLayerVisibility,
-  isOverlayChecked,
   MAX_TRAVEL_SPEED_KMH,
   MIN_TRAVEL_SPEED_KMH,
   type TravelMode,
@@ -23,8 +22,6 @@ export function worldStudioStoreOnCameraMoved(self: WorldStudioStore): void {
     self.pendingEnterSettlementId = null;
     self.pendingFocusFeatureId = null;
   }
-  self.pruneOffscreenTileRequests();
-  self.cancelPendingPrefetch();
   self.prewarmVisibleSettlements();
   self.saveCamera();
   self.ensureVisibleCityA11y();
@@ -53,12 +50,10 @@ export function worldStudioStoreSetMapWidthKm(self: WorldStudioStore, widthKm: n
 /** `WorldStudioStore.syncRendererTransportLayers`. */
 export function worldStudioStoreSyncRendererTransportLayers(self: WorldStudioStore): void {
   if (!self.renderer) return;
-  for (const layer of self.activeStyle.layers) {
-    self.renderer.setLayerVisibility(
-      layer.id,
-      effectiveLayerVisibility(layer.id, layer.visible !== false, self.builtTransportTech),
-    );
-  }
+  const baseById = new Map(self.activeStyle.layers.map((l) => [l.id, l.visible !== false]));
+  self.renderer.syncLayerVisibilities((id, fallback) =>
+    effectiveLayerVisibility(id, baseById.get(id) ?? fallback, self.builtTransportTech),
+  );
   self.requestRender();
 }
 
@@ -122,18 +117,6 @@ export function worldStudioStoreNotifyPaintRendered(self: WorldStudioStore): voi
   self.maybeFinishFirstTiles();
 }
 
-/** `WorldStudioStore.cancelPendingPrefetch`. */
-export function worldStudioStoreCancelPendingPrefetch(self: WorldStudioStore): void {
-  if (self.prefetchTimer !== null) {
-    clearTimeout(self.prefetchTimer);
-    self.prefetchTimer = null;
-  }
-  if (self.prefetchQueue.length > 0) {
-    self.prefetchQueue = [];
-    self.queuedPrefetchKeys.clear();
-  }
-}
-
 /** `WorldStudioStore.prewarmSettlement`. */
 export function worldStudioStorePrewarmSettlement(self: WorldStudioStore, settlementId: number): void {
   if (self.isGenerating || !self.summary || self.prewarmedSettlementIds.has(settlementId)) return;
@@ -155,96 +138,26 @@ export function worldStudioStoreGenerate(self: WorldStudioStore): void {
 }
 
 /**
- * Invalidates cached tiles overlapping `bounds` (GPU + IndexedDB) without flashing black.
+ * Invalidates cached tiles overlapping `bounds` in the worker without flashing black.
  * Hook for future regional user-specific edits (heightmap sculpting, border/culture painting, routes).
  */
 export function worldStudioStoreInvalidateTileRegion(self: WorldStudioStore, bounds: GeoBounds): void {
   self.post({ type: 'invalidateRegion', bounds });
-  if (self.renderer) {
-    self.hasStalePlaceholderTiles = true;
-    self.renderer.invalidateRegionKeepVisuals(bounds);
-    self.requestRender();
-  }
+  self.renderer?.markDirty();
+  self.requestRender();
 }
 
 /**
- * Invalidates a settlement's synthesized geometry and overlapping tiles across worker pool, GPU,
- * and IndexedDB. Hook for future city copy-on-edit (wards, streets, buildings, landmarks).
+ * Invalidates a settlement's synthesized geometry and overlapping tiles in the worker.
+ * Hook for future city copy-on-edit (wards, streets, buildings, landmarks).
  */
 export function worldStudioStoreInvalidateSettlementGeometry(self: WorldStudioStore, settlementId: number, bounds?: GeoBounds): void {
   self.prewarmedSettlementIds.delete(settlementId);
   self.cityA11yCache.delete(settlementId);
   self.cityA11yVersion++;
   self.post({ type: 'invalidateSettlement', settlementId, bounds });
-  if (self.renderer && bounds) {
-    self.hasStalePlaceholderTiles = true;
-    self.renderer.invalidateRegionKeepVisuals(bounds);
-    self.requestRender();
-  }
-}
-
-/**
- * Lazily triggers Cultures overlay GeoJSON compilation & cached-tile patching only when the
- * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
- */
-export function worldStudioStoreEnsureCulturesOverlayLoaded(self: WorldStudioStore): void {
-  if (!self.summary || !self.renderer) return;
-  if (!isOverlayChecked(self.activeStyle, 'cultures')) return;
-  if (self.culturesOverlayRequestedWorldSeq === self.worldSeq) return;
-  self.culturesOverlayRequestedWorldSeq = self.worldSeq;
-  self.post({
-    type: 'enableCulturesOverlay',
-    epoch: self.tileEpoch,
-    coords: self.collectOrderedCachedCoords(),
-  });
-}
-
-/**
- * Lazily triggers Provinces overlay GeoJSON compilation & cached-tile patching only when the
- * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
- */
-export function worldStudioStoreEnsureProvincesOverlayLoaded(self: WorldStudioStore): void {
-  if (!self.summary || !self.renderer) return;
-  if (!isOverlayChecked(self.activeStyle, 'provinces')) return;
-  if (self.provincesOverlayRequestedWorldSeq === self.worldSeq) return;
-  self.provincesOverlayRequestedWorldSeq = self.worldSeq;
-  self.post({
-    type: 'enableProvincesOverlay',
-    epoch: self.tileEpoch,
-    coords: self.collectOrderedCachedCoords(),
-  });
-}
-
-/**
- * Lazily triggers Municipalities overlay GeoJSON compilation & cached-tile patching only when
- * enabled (or persisted ON). Cold loads pay 0 ms when off.
- */
-export function worldStudioStoreEnsureMunicipalitiesOverlayLoaded(self: WorldStudioStore): void {
-  if (!self.summary || !self.renderer) return;
-  if (!isOverlayChecked(self.activeStyle, 'municipalities')) return;
-  if (self.municipalitiesOverlayRequestedWorldSeq === self.worldSeq) return;
-  self.municipalitiesOverlayRequestedWorldSeq = self.worldSeq;
-  self.post({
-    type: 'enableMunicipalitiesOverlay',
-    epoch: self.tileEpoch,
-    coords: self.collectOrderedCachedCoords(),
-  });
-}
-
-/**
- * Lazily triggers Land Use & Rural Sites overlay compilation & cached-tile patching only when
- * enabled (or persisted ON). Cold loads pay 0 ms when off.
- */
-export function worldStudioStoreEnsureLandUseOverlayLoaded(self: WorldStudioStore): void {
-  if (!self.summary || !self.renderer) return;
-  if (!isOverlayChecked(self.activeStyle, 'land-use')) return;
-  if (self.landUseOverlayRequestedWorldSeq === self.worldSeq) return;
-  self.landUseOverlayRequestedWorldSeq = self.worldSeq;
-  self.post({
-    type: 'enableLandUseOverlay',
-    epoch: self.tileEpoch,
-    coords: self.collectOrderedCachedCoords(),
-  });
+  self.renderer?.markDirty();
+  self.requestRender();
 }
 
 /** `WorldStudioStore.inspectAt`. */

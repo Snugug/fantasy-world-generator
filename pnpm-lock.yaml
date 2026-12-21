@@ -181,12 +181,6 @@ importers:
       '@fantasy-maps/core':
         specifier: workspace:*
         version: link:../core
-      '@fantasy-maps/renderer':
-        specifier: workspace:*
-        version: link:../renderer
-      '@fantasy-maps/tiles':
-        specifier: workspace:*
-        version: link:../tiles
       '@fantasy-maps/worldgen':
         specifier: workspace:*
         version: link:../worldgen
@@ -214,25 +208,6 @@ importers:
         version: 6.4.6(@types/node@22.20.7)
 
   packages/core: {}
-
-  packages/renderer:
-    dependencies:
-      '@fantasy-maps/core':
-        specifier: workspace:*
-        version: link:../core
-
-  packages/tiles:
-    dependencies:
-      '@fantasy-maps/core':
-        specifier: workspace:*
-        version: link:../core
-    devDependencies:
-      '@fantasy-maps/worldgen':
-        specifier: workspace:*
-        version: link:../worldgen
-      '@types/geojson':
-        specifier: ^7946.0.15
-        version: 7946.0.16
 
   packages/worldgen:
     dependencies:

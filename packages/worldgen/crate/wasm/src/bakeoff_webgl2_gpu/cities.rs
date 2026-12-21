@@ -28,6 +28,8 @@ pub struct GpuCity {
     pub city_streets: Option<GpuLineBuf>,
     pub city_rail_tracks: Option<GpuLineBuf>,
     pub city_walls: Option<GpuLineBuf>,
+    pub city_details: Option<GpuLineBuf>,
+    pub city_rail_details: Option<GpuLineBuf>,
     pub city_routes: Option<GpuLineBuf>,
     pub city_rails: Option<GpuLineBuf>,
     pub city_rails_through: Option<GpuLineBuf>,
@@ -46,6 +48,8 @@ impl GpuCity {
         let city_streets = GpuLineBuf::upload(gl, &scene.city_streets)?;
         let city_rail_tracks = GpuLineBuf::upload(gl, &scene.city_rail_tracks)?;
         let city_walls = GpuLineBuf::upload(gl, &scene.city_walls)?;
+        let city_details = GpuLineBuf::upload(gl, &scene.city_details)?;
+        let city_rail_details = GpuLineBuf::upload(gl, &scene.city_rail_details)?;
         let city_routes = GpuLineBuf::upload(gl, &scene.city_routes)?;
         let city_rails = GpuLineBuf::upload(gl, &scene.city_rails)?;
         let city_rails_through = GpuLineBuf::upload(gl, &scene.city_rails_through)?;
@@ -54,16 +58,23 @@ impl GpuCity {
             upload_city_micro_labels(gl, &scene.micro_label_mesh.vertices, shared_label_ebo)?;
 
         let mut gpu_bytes = lbl_bytes;
-        for m in [&city_ground, &city_rail_ground, &city_water, &city_buildings] {
-            if let Some(p) = m { gpu_bytes += p.gpu_bytes; }
+        for p in [&city_ground, &city_rail_ground, &city_water, &city_buildings].into_iter().flatten() {
+            gpu_bytes += p.gpu_bytes;
         }
-        for l in [&city_streets, &city_rail_tracks, &city_walls, &city_routes, &city_rails, &city_rails_through] {
-            if let Some(b) = l { gpu_bytes += b.gpu_bytes; }
+        for b in [
+            &city_streets, &city_rail_tracks, &city_walls, &city_details, &city_rail_details,
+            &city_routes, &city_rails, &city_rails_through,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            gpu_bytes += b.gpu_bytes;
         }
 
         Ok(Self {
             scene, city_ground, city_rail_ground, city_water, city_buildings,
-            city_streets, city_rail_tracks, city_walls, city_routes, city_rails, city_rails_through,
+            city_streets, city_rail_tracks, city_walls, city_details, city_rail_details,
+            city_routes, city_rails, city_rails_through,
             micro_label_vao, micro_label_vao_tag, micro_label_vbo, gpu_bytes,
         })
     }
@@ -76,6 +87,8 @@ impl GpuCity {
         if let Some(l) = self.city_streets { l.dispose(gl); }
         if let Some(l) = self.city_rail_tracks { l.dispose(gl); }
         if let Some(l) = self.city_walls { l.dispose(gl); }
+        if let Some(l) = self.city_details { l.dispose(gl); }
+        if let Some(l) = self.city_rail_details { l.dispose(gl); }
         if let Some(l) = self.city_routes { l.dispose(gl); }
         if let Some(l) = self.city_rails { l.dispose(gl); }
         if let Some(l) = self.city_rails_through { l.dispose(gl); }

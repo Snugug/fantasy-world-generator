@@ -82,7 +82,7 @@ impl MrtTargets {
         }
     }
 
-    pub fn ensure(&mut self, gl: &GL, width: u32, height: u32) -> Result<(), String> {
+    pub fn ensure(&mut self, gl: &GL, width: u32, height: u32, allow_msaa: bool) -> Result<(), String> {
         let (w, h) = (width.max(1) as i32, height.max(1) as i32);
         if self.resolve_fbo.is_some() && self.width == w && self.height == h {
             return Ok(());
@@ -100,7 +100,9 @@ impl MrtTargets {
         self.color_tex = Some(color_tex);
         self.aux_tex = Some(aux_tex);
         self.resolve_fbo = Some(resolve_fbo);
-        self.try_alloc_msaa(gl, w, h);
+        if allow_msaa {
+            self.try_alloc_msaa(gl, w, h);
+        }
         if self.msaa_fbo.is_none() {
             self.attach_single_sample_ds(gl, w, h);
         }

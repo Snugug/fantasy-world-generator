@@ -3,6 +3,7 @@ import type { InitInput } from '../wasm/fmg_wasm.js';
 
 export type WasmApi = typeof wasmModule;
 export type WasmWorldHandle = wasmModule.WorldHandle;
+export type WasmRendererEngine = wasmModule.BakeoffWebGl2GpuEngine;
 
 /** What the module is loaded from: its bytes, a URL, a `Response` or a compiled module. */
 type WasmSource = InitInput;

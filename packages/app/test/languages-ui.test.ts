@@ -6,7 +6,7 @@ import {
   type Polity,
   type Settlement,
 } from '@fantasy-maps/core';
-import { BUILT_IN_STYLES, CLEAN_ATLAS_STYLE } from '@fantasy-maps/renderer';
+import { BUILT_IN_STYLES, CLEAN_ATLAS_STYLE } from '../src/lib/map-style/index.js';
 import {
   applyOverlayVisibility,
   CARTOGRAPHIC_OVERLAYS,

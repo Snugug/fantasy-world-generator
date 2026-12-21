@@ -5,6 +5,8 @@ use super::world_scene::{
     ChunkDrawRange, ChunkedPolyLayer, WorldChunkGrid, WORLD_CHUNK_COUNT, WORLD_CHUNK_SCALE,
 };
 use crate::bakeoff_tiles::RawMesh;
+use crate::core::geo::lon_lat_to_mercator_normalized;
+use crate::polygon_fill::{fill_triangles, FillScratch};
 use crate::terrain_tile::PreTriPoly;
 use crate::tile_clip::{ClipBox, Placement, TILE_EXTENT};
 use crate::vector_tile::StaticVectorTileCache;
@@ -184,4 +186,45 @@ pub(super) fn build_river_poly_layers(grid: &mut WorldChunkGrid, polys: &[PreTri
         }
     }
     (finalize_poly_buckets(b_water), finalize_poly_buckets(b_bars))
+}
+
+/// Triangulates raw lon/lat outer+hole polygons (in parallel via Rayon) and partitions them into
+/// the 16×16 RTC `WorldChunkGrid` for lazy world polygon overlays.
+pub(super) fn build_raw_poly_layer(
+    grid: &mut WorldChunkGrid,
+    raw_polys: &[([f32; 4], Vec<Vec<[f64; 2]>>)],
+) -> ChunkedPolyLayer {
+    if raw_polys.is_empty() {
+        return ChunkedPolyLayer::default();
+    }
+    let triangulated: Vec<([f32; 4], Vec<[[f64; 2]; 3]>)> = raw_polys
+        .par_iter()
+        .map_init(FillScratch::default, |scratch, (attrs, rings)| {
+            let mut pts = Vec::new();
+            let mut ring_starts = Vec::new();
+            for ring in rings.iter().filter(|r| r.len() >= 3) {
+                if !pts.is_empty() {
+                    ring_starts.push(pts.len());
+                }
+                pts.extend(ring.iter().map(|&[lon, lat]| lon_lat_to_mercator_normalized(lon, lat)));
+            }
+            if pts.len() < 3 {
+                return None;
+            }
+            let tris: Vec<[[f64; 2]; 3]> = fill_triangles(&pts, &ring_starts, scratch)
+                .iter()
+                .map(|t| t.map(|i| pts[i as usize]))
+                .collect();
+            (!tris.is_empty()).then_some((*attrs, tris))
+        })
+        .flatten()
+        .collect();
+
+    let mut buckets = (0..WORLD_CHUNK_COUNT).map(|_| ChunkPolyAcc::default()).collect::<Vec<_>>();
+    for (attrs, tris) in triangulated {
+        for tri in tris {
+            emit_norm_tri(grid, &mut buckets, tri, attrs);
+        }
+    }
+    finalize_poly_buckets(buckets)
 }

@@ -151,7 +151,12 @@ function mountViewport(view: MapViewportView): () => void {
   const attach = () => {
     if (attached) return;
     attached = true;
-    view.props.store.attachCanvas(view.canvasEl);
+    view.canvasAttached = true;
+    if (view.htmlInCanvas && view.renderCanvasEl) {
+      view.props.store.attachCanvas(view.renderCanvasEl, view.canvasEl);
+    } else {
+      view.props.store.attachCanvas(view.canvasEl, null);
+    }
   };
   void view.props.store.workerStarted.then(attach);
   const fallback = setTimeout(attach, 1000);

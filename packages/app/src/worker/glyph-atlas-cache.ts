@@ -1,4 +1,4 @@
-import type { SdfGlyphAtlas } from '@fantasy-maps/tiles';
+import type { SdfGlyphAtlas } from '../lib/renderer/sdf-glyph-atlas.js';
 
 /**
  * Persistent IndexedDB cache for compiled SDF glyph atlases, keyed by the world's exact sorted

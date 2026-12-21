@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Religion, Settlement } from '@fantasy-maps/core';
-  import type { HitTestResult } from '@fantasy-maps/tiles';
+  import type { HitTestResult } from '../../renderer/hit-types.js';
   import {
     buildBreadcrumbs,
     formatChannelWidth,

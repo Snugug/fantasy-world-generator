@@ -19,10 +19,10 @@ export const WORLD_SOURCES: readonly string[] = [
 ];
 
 /**
- * The source that decides what a compiled tile is: the world's (natural landmarks extraction is in
- * the Rust/WASM generator) and the tile compiler.
+ * The source that decides what rendered assets are: the world's (all rendering & spatial hit
+ * logic lives in Rust/WASM `packages/worldgen/crate/`).
  */
-export const TILE_SOURCES: readonly string[] = [...WORLD_SOURCES, 'tiles/src'];
+export const TILE_SOURCES: readonly string[] = [...WORLD_SOURCES];
 
 /** A fingerprint of every file under `sources` (files or directories, relative to `packagesDir`). */
 export function hashSources(packagesDir: string, sources: readonly string[]): string {

@@ -1,4 +1,4 @@
-import { BUILT_IN_STYLES, CLEAN_ATLAS_STYLE, type MapStyleSpec } from '@fantasy-maps/renderer';
+import { BUILT_IN_STYLES, CLEAN_ATLAS_STYLE, type MapStyleSpec } from '../../map-style/index.js';
 import { CARTOGRAPHIC_OVERLAYS } from '../../studioHelpers/cartographic-overlays';
 import { defineSlice } from '../registry';
 

@@ -3,7 +3,7 @@
  * Rust/WASM tile compilation bindings.
  */
 import type { RiverChannel, RiverWaterPolygon, TileCoord, WorldState } from '@fantasy-maps/core';
-import { getWasm, isWasmReady, type WasmWorldHandle } from './init-wasm.js';
+import { getWasm, isWasmReady, type WasmRendererEngine, type WasmWorldHandle } from './init-wasm.js';
 import { decodeJsb, encodeJsb } from './jsb.js';
 import { decodeCompiledTileBundle, type WasmTileBundleBuffers } from './river-triangulate-decode.js';
 
@@ -114,4 +114,26 @@ export function releaseWorld(state: WorldState): void {
 export function compileTileBundleWasm(state: WorldState, coord: TileCoord): WasmTileBundleBuffers | null {
   if (!isWasmReady()) return null;
   return decodeCompiledTileBundle(handleOf(state).compile_tile_bundle(coord.z >>> 0, coord.x >>> 0, coord.y >>> 0));
+}
+
+/** Executes pure-Rust spatial hit-testing on the resident `WorldHandle` and returns `HitTestResult`. */
+export function hitTestWasm(state: WorldState, lon: number, lat: number, zoom: number): unknown {
+  return decodeJsb(handleOf(state).hit_test_jsb(lon, lat, zoom));
+}
+
+/** Attaches `state`'s resident `WorldHandle` directly to the Rust WebGL2 GPU-First engine. */
+export function attachWorldToRendererWasm(
+  state: WorldState,
+  engine: WasmRendererEngine,
+  packedGlyphMetrics: Float32Array,
+  glyphAtlasR8: Uint8Array,
+  atlasW: number,
+  atlasH: number,
+): Float64Array {
+  return handleOf(state).attach_to_renderer(engine, packedGlyphMetrics, glyphAtlasR8, atlasW >>> 0, atlasH >>> 0);
+}
+
+/** Returns unique non-ASCII characters across world names for unified glyph atlas construction. */
+export function worldExtraCharsWasm(state: WorldState): string {
+  return handleOf(state).world_extra_chars();
 }

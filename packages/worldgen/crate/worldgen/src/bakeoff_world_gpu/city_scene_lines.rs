@@ -19,16 +19,16 @@ use crate::tile_clip::ClipBox;
 use crate::tile_lines::LinePt;
 use std::sync::Arc;
 
-struct LocalQueuedLine {
-    order: u8,
-    fid: f32,
-    cat: f32,
-    width_m: f64,
-    kind: f64,
-    pts: Vec<[f64; 2]>,
+pub(super) struct LocalQueuedLine {
+    pub(super) order: u8,
+    pub(super) fid: f32,
+    pub(super) cat: f32,
+    pub(super) width_m: f64,
+    pub(super) kind: f64,
+    pub(super) pts: Vec<[f64; 2]>,
 }
 
-fn flush_local_lines(mut queued: Vec<LocalQueuedLine>, sort: bool) -> Vec<f32> {
+pub(super) fn flush_local_lines(mut queued: Vec<LocalQueuedLine>, sort: bool) -> Vec<f32> {
     if sort && queued.len() > 1 {
         queued.sort_by_key(|q| q.order);
     }
@@ -146,6 +146,9 @@ fn append_peri_urban_lines(
         });
     }
     for w in &pu.enclosures {
+        if w.enclosure_rank == 0 {
+            continue;
+        }
         project_quantized_into(&w.coords[..], 0.0, 0.0, 1.0, buf);
         let kind = wall_line_kind(w.material, w.ruined.unwrap_or(false), w.enclosure_rank);
         walls.push(LocalQueuedLine {

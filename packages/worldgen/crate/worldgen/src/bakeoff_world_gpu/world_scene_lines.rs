@@ -16,7 +16,7 @@ fn to_rtc(p: [f64; 2], origin: [f64; 2]) -> [f32; 2] {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn push_segment(
+pub(super) fn push_segment(
     grid: &mut WorldChunkGrid,
     buckets: &mut [Vec<f32>],
     p0: [f64; 2],
@@ -61,7 +61,7 @@ fn push_segment(
     ]);
 }
 
-fn finalize_buckets(buckets: Vec<Vec<f32>>) -> ChunkedLineLayer {
+pub(super) fn finalize_buckets(buckets: Vec<Vec<f32>>) -> ChunkedLineLayer {
     let total_floats: usize = buckets.iter().map(Vec::len).sum();
     let mut segments = Vec::with_capacity(total_floats);
     let mut ranges = Vec::new();
@@ -78,7 +78,7 @@ fn finalize_buckets(buckets: Vec<Vec<f32>>) -> ChunkedLineLayer {
     ChunkedLineLayer { segments, ranges }
 }
 
-fn pack_polyline_uniform(
+pub(super) fn pack_polyline_uniform(
     grid: &mut WorldChunkGrid,
     buckets: &mut [Vec<f32>],
     nx: &[f64],
@@ -123,7 +123,7 @@ pub(super) fn build_static_line_layers(
 }
 
 #[inline]
-fn river_line_cat(mouth_kind: u8, poly_backed: bool) -> f32 {
+pub(super) fn river_line_cat(mouth_kind: u8, poly_backed: bool) -> f32 {
     let base = match mouth_kind {
         2 => 5.0,
         1 => 3.0,

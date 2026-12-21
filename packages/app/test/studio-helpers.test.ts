@@ -16,9 +16,9 @@ import { BIOMES, CANONICAL_LANDMASS_TEMPLATES, EARTH_RADIUS_METERS, type Settlem
 import {
   CLEAN_ATLAS_STYLE,
   HYPSOMETRIC_RELIEF_STYLE,
-  ViewportCamera,
   type MapStyleSpec,
-} from '@fantasy-maps/renderer';
+} from '../src/lib/map-style/index.js';
+import { ViewportCamera } from '../src/lib/renderer/camera.js';
 import { worldSettingsSlice } from '../src/lib/persistence/slices/index';
 import {
   applyOverlayVisibility,
@@ -277,17 +277,10 @@ describe('map overlays', () => {
 });
 
 describe('animation', () => {
-  it('a style needs redrawing every frame only if one of its active shaders reads the clock', () => {
+  it('a style needs redrawing every frame only when marked animated', () => {
     const animated: MapStyleSpec = {
       ...structuredClone(CLEAN_ATLAS_STYLE),
-      postProcess: [
-        {
-          id: 'test-wave',
-          enabled: true,
-          fragmentShader:
-            '#version 300 es\nprecision highp float;\nin vec2 v_uv;\nout vec4 fragColor;\nvoid main() { fragColor = vec4(sin(u_time)); }',
-        },
-      ],
+      animated: true,
     };
     expect(styleUsesTimeUniform(CLEAN_ATLAS_STYLE)).toBe(false);
     expect(styleUsesTimeUniform(animated)).toBe(true);

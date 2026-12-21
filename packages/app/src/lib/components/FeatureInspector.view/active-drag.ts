@@ -1,5 +1,5 @@
 // `ActiveDrag`, `Subject`, `SubjectKind`, `FeatureInspectorProps`, `pendingFeatureInspectorProps`.
-import type { HitTestResult } from '@fantasy-maps/tiles';
+import type { HitTestResult } from '../../renderer/hit-types.js';
 import type { Point } from '../../inspector-drag.js';
 import type { MapA11yFeature } from '../../map-a11y/model.js';
 import type { InspectedTerritory, WorldStudioStore } from '../../worldStore.svelte.js';

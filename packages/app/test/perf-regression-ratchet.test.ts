@@ -1,22 +1,20 @@
 /**
  * Anti-papercut architectural, bundle-size, and critical-path regression ratchet.
  *
- * Guards against the specific regressions that silently slow cold load without tripping loose
- * wall-clock timeouts:
- * 1. Re-adding a loading stage after the world is shown (late rail pop-in).
- * 2. Re-adding skipped stages (`spatial-index`) to `TAIL_STAGES` or letting `DEFAULT_STAGE_WEIGHTS_MS` drift.
- * 3. Stalling pre-paint `first-tiles` with `SpatialQueryEngine`, `tile.worker` `structuredClone`
- *    hydration, or IndexedDB flush transactions before `firstTilesReady`.
- * 4. WASM binary size bloat (`fmg_wasm_bg.wasm`) or re-introducing slow math primitives
- *    (`pow` or `f64::hypot` anywhere in the generator: on WebAssembly both run in software).
+ * Guards against the specific regressions that silently degrade cold load or re-introduce
+ * legacy JS tile/rendering code paths:
+ * 1. Re-adding legacy `@fantasy-maps/renderer`, `@fantasy-maps/tiles`, `tile.worker`, or JS
+ *    `SpatialQueryEngine` imports into the app or worker.
+ * 2. Bypassing `OffscreenCanvas` / `StudioRendererClient` in the main thread.
+ * 3. Re-adding skipped stages (`spatial-index`) to `TAIL_STAGES` or letting `DEFAULT_STAGE_WEIGHTS_MS` drift.
+ * 4. WASM binary size bloat (`fmg_wasm_bg.wasm`), missing COOP/COEP headers, or re-introducing
+ *    slow math primitives (`pow` or `f64::hypot` in the generator).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
-import type { CompiledTilePayload } from '@fantasy-maps/tiles';
+import { describe, expect, it } from 'vitest';
 import { DEFAULT_STAGE_WEIGHTS_MS, stagesForMode } from '../src/lib/loading-progress.js';
-import { TileCacheDb } from '../src/worker/tile-cache-db.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../../..');
@@ -25,17 +23,16 @@ function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
 }
 
-function makeDummyPayload(z: number, x: number, y: number): CompiledTilePayload {
-  return {
-    coord: { z, x, y },
-    terrainField: new Float32Array([10, 500, 15, 1]),
-    polygons: {},
-    lines: {},
-    symbols: {},
-  };
+function listCodeFiles(relDir: string): string[] {
+  const absDir = path.join(REPO_ROOT, relDir);
+  if (!fs.existsSync(absDir)) return [];
+  return fs
+    .readdirSync(absDir, { recursive: true, encoding: 'utf8' })
+    .filter((f) => /\.(ts|svelte|js|mjs)$/.test(f))
+    .map((f) => path.join(relDir, f));
 }
 
-describe('anti-papercut startup & critical-path regression ratchet', () => {
+describe('anti-papercut startup & pure-Rust renderer regression ratchet', () => {
   it('a generate run shows the generator stages, then the tile stages, and nothing after the map', () => {
     const stages = stagesForMode('generate');
     expect(stages).toEqual([
@@ -53,7 +50,6 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
 
   it('keeps DEFAULT_STAGE_WEIGHTS_MS tightly calibrated to current cold-load measurements', () => {
     const totalMs = stagesForMode('generate').reduce((sum, st) => sum + DEFAULT_STAGE_WEIGHTS_MS[st], 0);
-    // Ratchet ceilings: only tighten after verified speedups, never loosen to hide regressions.
     expect(DEFAULT_STAGE_WEIGHTS_MS['climate-hydrology']).toBeLessThanOrEqual(820);
     expect(DEFAULT_STAGE_WEIGHTS_MS['routes-economies']).toBeLessThanOrEqual(2250);
     expect(DEFAULT_STAGE_WEIGHTS_MS['tile-pipeline']).toBeLessThanOrEqual(150);
@@ -64,79 +60,53 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
     expect(Number(verMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(7);
   });
 
-  it('holds IndexedDB flushes while paused during first-tiles while still serving in-memory cache hits', async () => {
-    const openSpy = vi.fn(() => {
-      throw new Error('IDB open must not run while flush is paused before firstTilesReady');
+  it('enforces zero legacy @fantasy-maps/renderer, @fantasy-maps/tiles, tile.worker, or SpatialQueryEngine imports in app lib and worker', () => {
+    const appLibFiles = listCodeFiles('packages/app/src/lib');
+    const appTestFiles = listCodeFiles('packages/app/test');
+    const workerFiles = listCodeFiles('packages/app/src/worker');
+
+    const legacyImportRe = /from\s+['"]@fantasy-maps\/(renderer|tiles)['"]|tile\.worker|\bSpatialQueryEngine\b/;
+
+    const libOffenders = appLibFiles.filter((f) => legacyImportRe.test(readRepoFile(f)));
+    expect(libOffenders).toEqual([]);
+
+    const testOffenders = appTestFiles.filter((f) => {
+      if (f.endsWith('perf-regression-ratchet.test.ts')) return false;
+      return legacyImportRe.test(readRepoFile(f));
     });
-    const fakeIdb = { open: openSpy } as unknown as IDBFactory;
-    const db = new TileCacheDb({ indexedDB: fakeIdb, flushDelayMs: 5 });
+    expect(testOffenders).toEqual([]);
 
-    db.setFlushPaused(true);
-    for (let i = 0; i < 20; i++) {
-      db.queueTileSave('scope-test', makeDummyPayload(2, i, 0));
-    }
-    await new Promise((r) => setTimeout(r, 25));
-
-    // Even past the >=16 auto-flush threshold and flushDelayMs, zero IDB opens occur pre-paint.
-    expect(openSpy).not.toHaveBeenCalled();
-    expect(db.pendingTiles.size).toBe(20);
-
-    // Queued tiles are still served directly from memory without touching IndexedDB.
-    const hit = await db.loadTile('scope-test', { z: 2, x: 3, y: 0 });
-    expect(hit).not.toBeNull();
-    expect(hit!.terrainField[0]).toBe(10);
-    expect(openSpy).not.toHaveBeenCalled();
-
-    // Unpausing immediately triggers flush scheduling.
-    db.setFlushPaused(false);
-    await new Promise((r) => setTimeout(r, 25));
-    expect(openSpy).toHaveBeenCalled();
+    const workerOffenders = workerFiles.filter((f) => legacyImportRe.test(readRepoFile(f)));
+    expect(workerOffenders).toEqual([]);
   });
 
-  it('gates SpatialQueryEngine, tile.worker pool hydration, and IDB flush behind firstTilesReady', () => {
-    const handleReq = readRepoFile('packages/app/src/worker/world.worker/handle-request.ts');
-    const poolHydrate = readRepoFile(
-      'packages/app/src/worker/world.worker/ensure-pool-hydrated-for-current-world.ts',
-    );
-    const installPipe = readRepoFile(
-      'packages/app/src/worker/world.worker/install-active-world-pipeline.ts',
-    );
-    const hitIndex = readRepoFile('packages/app/src/worker/world.worker/hit-index-readiness.ts');
-    const finishTiles = readRepoFile(
-      'packages/app/src/lib/worldStore/world-studio-store-save-world.ts',
-    );
+  it('wires StudioRendererClient via OffscreenCanvas and resident worker rendering without JS tile queues', () => {
+    const clientSrc = readRepoFile('packages/app/src/lib/renderer/studio-renderer-client.ts');
+    expect(clientSrc).toMatch(/transferControlToOffscreen\s*\(/);
+    expect(clientSrc).toMatch(/type:\s*'attachCanvas'/);
+    expect(clientSrc).toMatch(/type:\s*'renderFrame'/);
 
-    expect(finishTiles).toMatch(/self\.post\(\{\s*type:\s*'firstTilesReady'\s*\}\)/);
-    expect(installPipe).toMatch(/firstTilesReady\.now\s*=\s*false/);
-    expect(installPipe).toMatch(/tileCacheDb\.setFlushPaused\(true\)/);
-    expect(hitIndex).toMatch(/!firstTilesReady\.now/);
-    expect(handleReq).toMatch(/tileCacheDb\.setFlushPaused\(false\)/);
-    expect(poolHydrate).toMatch(/if\s*\(!firstTilesReady\.now\)/);
+    const storeMsgSrc = readRepoFile('packages/app/src/lib/worldStore/world-studio-store-handle-worker-message.ts');
+    expect(storeMsgSrc).toMatch(/case\s*'frameRendered':/);
+    expect(storeMsgSrc).toMatch(/case\s*'capturedRgba':/);
+    expect(storeMsgSrc).not.toMatch(/uploadTile|patchTilePolygon/);
+
+    const workerSrc = listCodeFiles('packages/app/src/worker')
+      .map((f) => readRepoFile(f))
+      .join('\n');
+    expect(workerSrc).toMatch(/attachCanvas/);
+    expect(workerSrc).toMatch(/frameRendered/);
   });
 
   it('enforces the WASM binary size ratchet and COOP/COEP cross-origin isolation', () => {
     const wasmPath = path.join(REPO_ROOT, 'packages/worldgen/wasm/fmg_wasm_bg.wasm');
     const stat = fs.statSync(wasmPath);
-    // Current dist Rayon+atomics+SIMD128 stripped binary is ~8.86 MB (ceiling = 9.05 MB).
+    // Current dist Rayon+atomics+SIMD128+WebGL2-renderer+spatial-hit stripped binary is ~9.89 MB (ceiling = 10.2 MB).
     expect(stat.size).toBeGreaterThan(1_000_000);
-    expect(stat.size).toBeLessThanOrEqual(9_050_000);
+    expect(stat.size).toBeLessThanOrEqual(10_200_000);
 
-    // Guard overlapped Rayon boot, zero-copy JSB stage snapshots, the Rust tile bundle compiler,
-    // SDF prewarming, and deferred heavy-geometry hydration past first paint.
     const initWorker = readRepoFile('packages/app/src/worker/init-worldgen.ts');
-    expect(initWorker).toMatch(/deferThreadPool\s*:\s*self\.name\s*===\s*'world'/);
-    const worldWorker = readRepoFile('packages/app/src/worker/world.worker.ts');
-    expect(worldWorker).toMatch(/setTileBundleAccelerator\s*\(\s*compileTileBundleWasm\s*\)/);
-    const handleTile = readRepoFile('packages/app/src/worker/world.worker/handle-tile-request.ts');
-    expect(handleTile).toMatch(/deferHeavyGeometry\s*:\s*true/);
-    expect(handleTile).toMatch(/onIdleWhilePoolBoots\s*:\s*prewarmDefaultSdfGlyphs/);
-    expect(handleTile).toMatch(/snapshot\s*:\s*\(state\)\s*=>\s*getCachedWorldJsbBytes\(state\)/);
-    expect(handleTile).toMatch(/restore\s*:\s*\(bytes\)\s*=>\s*decodeWorldFromJsb\(bytes\)/);
-    const handleReq = readRepoFile('packages/app/src/worker/world.worker/handle-request.ts');
-    expect(handleReq).toMatch(/hydrateDeferredWorldGeometry\s*\(/);
-    const openKept = readRepoFile('packages/app/src/worker/world.worker/open-kept-world.ts');
-    const buildWorldFn = openKept.slice(openKept.indexOf('export async function buildWorld'));
-    expect(buildWorldFn).not.toMatch(/loadCachedGlyphAtlas\s*\(/);
+    expect(initWorker).toMatch(/deferThreadPool\s*:\s*true/);
 
     // Guard COOP/COEP headers for SharedArrayBuffer multi-threaded WASM in both Firebase Hosting & Vite.
     const firebaseJson = readRepoFile('firebase.json');
@@ -154,8 +124,6 @@ describe('anti-papercut startup & critical-path regression ratchet', () => {
   });
 
   it('prevents re-introduction of known slow transcendental calls in hot inner loops', () => {
-    // On WebAssembly `f64::hypot` and `pow` go to software routines built on emulated fused
-    // multiply-add (tens of times slower); the generator uses `crate::math::len2` and plain products.
     const srcDir = path.join(REPO_ROOT, 'packages/worldgen/crate/worldgen/src');
     const files = fs.readdirSync(srcDir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.rs'));
     expect(files.length).toBeGreaterThan(100);

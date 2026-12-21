@@ -6,10 +6,10 @@ class FakeWorker implements WorkerLike {
   onmessage: ((ev: MessageEvent<WorkerResponse>) => void) | null = null;
   onerror: ((ev: ErrorEvent) => void) | null = null;
   onmessageerror: ((ev: MessageEvent) => void) | null = null;
-  posted: WorkerRequest[] = [];
+  posted: Array<{ req: WorkerRequest; transfer?: Transferable[] }> = [];
   terminated = false;
-  postMessage(req: WorkerRequest): void {
-    this.posted.push(req);
+  postMessage(req: WorkerRequest, transfer?: Transferable[]): void {
+    this.posted.push(transfer ? { req, transfer } : { req });
   }
   terminate(): void {
     this.terminated = true;
@@ -47,7 +47,10 @@ describe('WorkerHost', () => {
     const { host, workers, onMessage } = setup();
     expect(workers).toHaveLength(1);
     host.post(hit);
-    expect(workers[0]!.posted).toEqual([hit]);
+    expect(workers[0]!.posted).toEqual([{ req: hit }]);
+    const buf = new Float64Array([1, 2]).buffer;
+    host.post(hit, [buf]);
+    expect(workers[0]!.posted[1]).toEqual({ req: hit, transfer: [buf] });
     workers[0]!.reply(reply);
     expect(onMessage).toHaveBeenCalledWith(reply);
   });
@@ -97,7 +100,7 @@ describe('WorkerHost', () => {
     expect(host.crashed).toBe(false);
 
     host.post(hit);
-    expect(workers[1]!.posted).toEqual([hit]);
+    expect(workers[1]!.posted).toEqual([{ req: hit }]);
     workers[1]!.reply(reply);
     expect(onMessage).toHaveBeenCalledTimes(1);
 
@@ -176,6 +179,6 @@ describe('WorkerHost', () => {
     expect(host.restartIfCrashed()).toBe(true);
     expect(host.crashed).toBe(false);
     host.post(hit);
-    expect(workers[0]!.posted).toEqual([hit]);
+    expect(workers[0]!.posted).toEqual([{ req: hit }]);
   });
 });

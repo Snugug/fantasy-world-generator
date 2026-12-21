@@ -1,27 +1,28 @@
 //! Zero-allocation Phase-1 frame recorder (`FrameScratch`, `DrawCmd`, `record_frame_draws`):
 //! culls visible world RTC chunks, computes city macro-override boxes, runs fast WASM 8×8 px
-//! label collision, and stages every `TileDrawUniforms` into `UboRing` BEFORE any GL draw call.
+//! label collision with per-layer bucketing & picking snapshots, and stages every
+//! `TileDrawUniforms` into `UboRing` BEFORE any GL draw call.
 
-use fmg_worldgen::bakeoff_tiles::SliceLayerId;
-use fmg_worldgen::bakeoff_world_gpu::{WorldGpuCache, WORLD_CHUNK_SCALE};
+use fmg_worldgen::bakeoff_world_gpu::{StudioLayerId, WorldGpuCache, WORLD_CHUNK_SCALE};
 use rustc_hash::FxHashSet;
 
 use crate::bakeoff_runtime::{
     chunk_rtc_matrix_webgl2, lon_lat_to_mercator, visible_world_bounds_nx_ny, CameraState,
-    LayerPassSpec, PassSource, RenderSlot, StencilMode, TileDrawUniforms, TileKey,
+    RenderSlot, ShaderFamily, StencilMode, StudioPassSpec, TileDrawUniforms, TileKey,
 };
 
 use super::cities::CityGpuManager;
-use super::label_cull::LabelCullGrid;
+use super::highlight_gpu::HighlightRingGpu;
+use super::label_cull::{LabelCullGrid, WORLD_SYMBOL_LAYER_COUNT};
 use super::programs::ProgramId;
-use super::render_passes::record_pass_layer;
+use super::render_passes::{record_highlight_ring, record_pass_layer};
 use super::ubo_ring::UboRing;
 use super::world_gpu::GpuWorldBuffers;
 
 pub const MAX_CITY_OVERRIDES: usize = 8;
 pub const INV_WORLD_CHUNK_SCALE: f64 = 1.0 / WORLD_CHUNK_SCALE;
 
-/// Recorded GPU draw command referencing a pre-staged `UboRing` offset.
+/// Recorded GPU draw command referencing pre-staged `UboRing` offsets.
 #[derive(Clone, Copy, Debug)]
 pub enum DrawCmd {
     Terrain {
@@ -34,7 +35,7 @@ pub enum DrawCmd {
         prog: ProgramId,
         stencil: StencilMode,
         ubo_off: i32,
-        layer: SliceLayerId,
+        layer: StudioLayerId,
         first_index: i32,
         index_count: i32,
     },
@@ -42,7 +43,7 @@ pub enum DrawCmd {
         prog: ProgramId,
         stencil: StencilMode,
         ubo_off: i32,
-        layer: SliceLayerId,
+        layer: StudioLayerId,
         chunk_slot: usize,
         use_overrides: bool,
     },
@@ -51,7 +52,7 @@ pub enum DrawCmd {
         stencil: StencilMode,
         ubo_off: i32,
         city_idx: usize,
-        layer: SliceLayerId,
+        layer: StudioLayerId,
         first_index: i32,
         index_count: i32,
     },
@@ -62,9 +63,15 @@ pub enum DrawCmd {
         city_idx: usize,
         kind: CityLineKind,
     },
+    HighlightRing {
+        fill_ubo: i32,
+        casing_ubo: i32,
+        line_ubo: i32,
+    },
     WorldSymbols {
         ubo_off: i32,
         is_ocean: bool,
+        first_index: i32,
         index_count: i32,
     },
     CitySymbols {
@@ -81,6 +88,8 @@ pub enum CityLineKind {
     Streets,
     RailTracks,
     Walls,
+    Details,
+    RailDetails,
     Routes,
     Rails,
     RailsThrough,
@@ -96,6 +105,8 @@ pub struct FrameScratch {
     pub override_boxes_fb: Vec<f32>,
     pub override_count: i32,
     pub label_grid: LabelCullGrid,
+    pub world_symbol_buckets: [Vec<u32>; WORLD_SYMBOL_LAYER_COUNT],
+    pub world_symbol_ranges: [(i32, i32); WORLD_SYMBOL_LAYER_COUNT],
     pub world_label_indices: Vec<u32>,
     pub city_label_indices: Vec<u32>,
     pub city_label_ranges: Vec<(usize, i32, i32)>,
@@ -159,28 +170,41 @@ fn collect_city_matrices_and_overrides(
 
 fn cull_all_labels(
     cam: &CameraState,
+    visibility_mask: u64,
     world_gpu: &WorldGpuCache,
     cities: &CityGpuManager,
     scratch: &mut FrameScratch,
 ) {
+    scratch.label_grid.clear_drawn();
     scratch.label_grid.reset(cam.width_px, cam.height_px);
-    scratch.world_label_indices.clear();
-    scratch.label_grid.cull_into(
+    for b in &mut scratch.world_symbol_buckets {
+        b.clear();
+    }
+    scratch.label_grid.cull_world_into(
         cam,
+        visibility_mask,
         &world_gpu.labels.records,
         &world_gpu.labels.mesh.indices,
-        &mut scratch.world_label_indices,
+        &mut scratch.world_symbol_buckets,
     );
+    scratch.world_label_indices.clear();
+    for (i, b) in scratch.world_symbol_buckets.iter().enumerate() {
+        let first = scratch.world_label_indices.len() as i32;
+        scratch.world_label_indices.extend_from_slice(b);
+        scratch.world_symbol_ranges[i] = (first, b.len() as i32);
+    }
 
     scratch.city_label_indices.clear();
     scratch.city_label_ranges.clear();
-    if cam.zoom >= 14.0 && !scratch.city_matrices.is_empty() {
+    let micro_vis = (visibility_mask & StudioLayerId::CityMicroLabels.bit()) != 0;
+    if micro_vis && cam.zoom >= 14.0 && !scratch.city_matrices.is_empty() {
         scratch.label_grid.reset(cam.width_px, cam.height_px);
         for &(city_idx, _, _, _, _) in &scratch.city_matrices {
             let Some(city) = cities.get(city_idx) else { continue };
             let first = scratch.city_label_indices.len() as i32;
             scratch.label_grid.cull_into(
                 cam,
+                visibility_mask,
                 &city.scene.micro_labels,
                 &city.scene.micro_label_mesh.indices,
                 &mut scratch.city_label_indices,
@@ -193,15 +217,17 @@ fn cull_all_labels(
     }
 }
 
-/// Records all draw commands & dynamic UBO slots for one frame (zero GL calls).
+/// Records all draw commands & dynamic UBO slots for one frame across all 49 layers (zero GL calls).
 #[allow(clippy::too_many_arguments)]
 pub fn record_frame_draws(
     cam: &CameraState,
-    draw_plan: &[LayerPassSpec],
+    draw_plan: &[StudioPassSpec],
+    visibility_mask: u64,
     terrain_slots: &[RenderSlot],
     world_gpu: &WorldGpuCache,
     world_bufs: &GpuWorldBuffers,
     cities: &CityGpuManager,
+    highlight_ring: &HighlightRingGpu,
     ubos: &mut UboRing,
     scratch: &mut FrameScratch,
 ) {
@@ -209,29 +235,34 @@ pub fn record_frame_draws(
     scratch.commands.clear();
     collect_visible_world_chunks(cam, world_gpu, scratch);
     collect_city_matrices_and_overrides(cam, cities, scratch);
-    cull_all_labels(cam, world_gpu, cities, scratch);
+    cull_all_labels(cam, visibility_mask, world_gpu, cities, scratch);
 
+    let mut highlight_emitted = !highlight_ring.is_active();
     for pass in draw_plan {
-        if !pass.visible_at_zoom(cam.zoom) {
+        if !highlight_emitted && pass.shader == ShaderFamily::Symbol {
+            record_highlight_ring(cam, highlight_ring, ubos, scratch);
+            highlight_emitted = true;
+        }
+        if (visibility_mask & pass.layer.bit()) == 0 || !pass.visible_at_zoom(cam.zoom) {
             continue;
         }
-        match pass.source {
-            PassSource::Terrain => {
-                let prog = ProgramId::from_shader_family(pass.shader);
-                for slot in terrain_slots {
-                    let ubo = TileDrawUniforms::from_pass(slot.matrix_gl, slot.data, pass);
-                    let ubo_off = ubos.push_tile(&ubo);
-                    scratch.commands.push(DrawCmd::Terrain {
-                        prog,
-                        ubo_off,
-                        tile_key: slot.data,
-                        scissor: slot.scissor_gl,
-                    });
-                }
+        if matches!(pass.layer, StudioLayerId::Terrain | StudioLayerId::HypsometricTint) {
+            let prog = ProgramId::from_shader_family(pass.shader);
+            for slot in terrain_slots {
+                let ubo = TileDrawUniforms::from_studio_pass(slot.matrix_gl, slot.data, pass);
+                let ubo_off = ubos.push_tile(&ubo);
+                scratch.commands.push(DrawCmd::Terrain {
+                    prog,
+                    ubo_off,
+                    tile_key: slot.data,
+                    scissor: slot.scissor_gl,
+                });
             }
-            PassSource::Mesh(layer) => {
-                record_pass_layer(pass, layer, cam, world_bufs, cities, ubos, scratch);
-            }
+        } else {
+            record_pass_layer(pass, cam, world_bufs, cities, ubos, scratch);
         }
+    }
+    if !highlight_emitted {
+        record_highlight_ring(cam, highlight_ring, ubos, scratch);
     }
 }

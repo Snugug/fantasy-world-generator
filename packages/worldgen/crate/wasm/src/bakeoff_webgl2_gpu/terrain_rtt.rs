@@ -166,7 +166,35 @@ fn alloc_terrain_r32f_tex(gl: &GL, float_linear: bool) -> Result<WebGlTexture, S
     Ok(tex)
 }
 
-/// Graceful CPU fallback when `EXT_color_buffer_float` is absent.
+/// Computes the `260×260` `f32` elevation plane for one terrain tile on CPU (parallel-safe).
+pub fn compute_terrain_tile_elev_cpu(world: &LoadedWorld, key: TileKey) -> Result<Vec<f32>, String> {
+    let tc = world.terrain_tile_cache().ok_or("terrain_tile_cache not initialized")?;
+    let rgba = build_terrain_field_tile(&world.state, tc, key.z, key.x, key.y);
+    Ok(rgba.chunks_exact(4).map(|c| c[0]).collect())
+}
+
+/// Uploads a CPU-computed `260×260` `f32` elevation plane into an immutable `R32F` texture.
+pub fn upload_terrain_tile_elev(
+    gl: &GL,
+    elev: &[f32],
+    float_linear: bool,
+    tag: u64,
+) -> Result<TerrainTileTex, String> {
+    let tex = alloc_terrain_r32f_tex(gl, float_linear)?;
+    gl.active_texture(GL::TEXTURE0);
+    gl.bind_texture(GL::TEXTURE_2D, Some(&tex));
+    gl.pixel_storei(GL::UNPACK_ALIGNMENT, 4);
+    // SAFETY: view is consumed synchronously by `texSubImage2D`.
+    let view = unsafe { js_sys::Float32Array::view(elev) };
+    gl.tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_array_buffer_view(
+        GL::TEXTURE_2D, 0, 0, 0, TERRAIN_TILE_SIDE, TERRAIN_TILE_SIDE, GL::RED, GL::FLOAT, Some(&view),
+    )
+    .map_err(|e| format!("texSubImage2D terrain fallback failed: {e:?}"))?;
+    gl.bind_texture(GL::TEXTURE_2D, None);
+    Ok(TerrainTileTex { tex, tag, gpu_bytes: TERRAIN_TILE_R32F_BYTES })
+}
+
+/// Graceful CPU fallback when `EXT_color_buffer_float` is absent or running on software WebGL2.
 pub fn rasterize_tile_cpu_fallback(
     gl: &GL,
     world: &LoadedWorld,
@@ -174,19 +202,6 @@ pub fn rasterize_tile_cpu_fallback(
     float_linear: bool,
     tag: u64,
 ) -> Result<TerrainTileTex, String> {
-    let tc = world.terrain_tile_cache().ok_or("terrain_tile_cache not initialized")?;
-    let rgba = build_terrain_field_tile(&world.state, tc, key.z, key.x, key.y);
-    let elev: Vec<f32> = rgba.chunks_exact(4).map(|c| c[0]).collect();
-    let tex = alloc_terrain_r32f_tex(gl, float_linear)?;
-    gl.active_texture(GL::TEXTURE0);
-    gl.bind_texture(GL::TEXTURE_2D, Some(&tex));
-    gl.pixel_storei(GL::UNPACK_ALIGNMENT, 4);
-    // SAFETY: view is consumed synchronously by `texSubImage2D`.
-    let view = unsafe { js_sys::Float32Array::view(&elev) };
-    gl.tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_array_buffer_view(
-        GL::TEXTURE_2D, 0, 0, 0, TERRAIN_TILE_SIDE, TERRAIN_TILE_SIDE, GL::RED, GL::FLOAT, Some(&view),
-    )
-    .map_err(|e| format!("texSubImage2D terrain fallback failed: {e:?}"))?;
-    gl.bind_texture(GL::TEXTURE_2D, None);
-    Ok(TerrainTileTex { tex, tag, gpu_bytes: TERRAIN_TILE_R32F_BYTES })
+    let elev = compute_terrain_tile_elev_cpu(world, key)?;
+    upload_terrain_tile_elev(gl, &elev, float_linear, tag)
 }

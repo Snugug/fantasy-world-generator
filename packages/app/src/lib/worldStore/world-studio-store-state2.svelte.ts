@@ -5,29 +5,17 @@ import { mirrorStudioToSlices } from '../persistence/studio-session.svelte.js';
 import { WorkerHost } from '../worker-host.js';
 import { takeOrCreateWorldWorker } from '../world-worker-preload.js';
 import { WorldStudioStoreState1 } from './world-studio-store-state1.svelte.js';
-import type { TileCoord } from '@fantasy-maps/core';
+
+export interface PendingCaptureRgba {
+  resolve: (value: { width: number; height: number; rgba: Uint8Array }) => void;
+  reject: (err: Error) => void;
+}
 
 /** The state of `WorldStudioStore` (2 of 2): its fields, as they were declared. */
 export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
   tileEpoch = 1;
 
   worldSeq = 0;
-
-  religionsOverlayRequestedWorldSeq = 0;
-
-  languagesOverlayRequestedWorldSeq = 0;
-
-  culturesOverlayRequestedWorldSeq = 0;
-
-  provincesOverlayRequestedWorldSeq = 0;
-
-  municipalitiesOverlayRequestedWorldSeq = 0;
-
-  seismicOverlayRequestedWorldSeq = 0;
-
-  cellsOverlayRequestedWorldSeq = 0;
-
-  landUseOverlayRequestedWorldSeq = 0;
 
   pendingInitialCamera: { lon: number; lat: number; zoom: number } | null = null;
 
@@ -43,52 +31,34 @@ export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
 
   pendingHitCoords: { lon: number; lat: number } | null = null;
 
-  tileRequestQueue: TileCoord[] = [];
-
-  queuedTileKeys = new Set<string>();
-
-  inFlightVisibleCoords = new Map<string, TileCoord>();
-
-  inFlightTileRequestIds = new Map<number, string>();
-
-  inFlightTiles = 0;
-
   pendingTileCount = $state(0);
+
+  /** Incremented whenever the worker delivers a fresh visible-symbol snapshot. */
+  visibleSymbolsVersion = $state(0);
 
   /**
    * The middle of `inspectableCapital`'s name where the map draws it (above, below or beside its
-   * marker), once a tile on screen draws it; null while no name is drawn for it.
+   * marker), once a frame on screen draws it; null while no name is drawn for it.
    */
   inspectableCapitalNameScreen = $derived.by((): [number, number] | null => {
-    void [this.pendingTileCount, this.activeStyle, this.inspectableCapitalScreen];
+    void [
+      this.pendingTileCount,
+      this.visibleSymbolsVersion,
+      this.activeStyle,
+      this.inspectableCapitalScreen,
+    ];
     const target = this.inspectableCapital;
     const box = target ? this.renderer?.drawnNameBoxAt(target.lon, target.lat) : null;
     return box ? [(box.left + box.right) / 2, (box.top + box.bottom) / 2] : null;
   });
 
-  static readonly MAX_CONCURRENT_TILE_REQUESTS = 8;
-
-  prefetchQueue: TileCoord[] = [];
-
-  queuedPrefetchKeys = new Set<string>();
-
-  inFlightPrefetchKeys = new Set<string>();
-
-  static readonly MAX_CONCURRENT_PREFETCH_REQUESTS = 2;
-
-  prefetchTimer: ReturnType<typeof setTimeout> | null = null;
-
-  overviewTileKeys = new Set<string>();
-
-  hasStalePlaceholderTiles = false;
-
   prewarmedSettlementIds = new Set<number>();
-
-  tileRenderRafId: number | null = null;
 
   cityA11yCache = new Map<number, CityA11yCacheEntry>();
 
   cityA11yInFlight = new Set<number>();
+
+  pendingCaptures = new Map<number, PendingCaptureRgba>();
 
   renderScheduler: (() => void) | null = null;
 

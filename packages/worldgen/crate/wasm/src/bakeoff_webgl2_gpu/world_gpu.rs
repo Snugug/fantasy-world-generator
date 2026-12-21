@@ -1,80 +1,20 @@
 //! Upload-once GPU buffers for `WorldGpuScene` (16×16 RTC world polygons & 64 B/seg instanced
-//! `WorldLineSegment` buffers) and `WorldGpuLabels` (upload-once 40 B/vert SDF glyph VBO +
-//! streaming visible EBO).
+//! `WorldLineSegment` buffers), lazy on-demand `GpuLazyOverlays`, and `WorldGpuLabels`
+//! (upload-once 40 B/vert SDF glyph VBO + streaming visible EBO).
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use fmg_worldgen::bakeoff_tiles::RawMesh;
 use fmg_worldgen::bakeoff_world_gpu::{
-    ChunkDrawRange, ChunkedLineLayer, ChunkedPolyLayer, WorldGpuLabels, WorldGpuScene,
+    ChunkDrawRange, ChunkedLineLayer, ChunkedPolyLayer, StudioLayerId, WorldGpuLabels,
+    WorldGpuScene, OVERVIEW_LINE_LOD_MAX_ZOOM, OVERVIEW_ROUTES_LOD_MAX_ZOOM,
 };
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer, WebGlVertexArrayObject};
 
-use super::gl_helpers::{
-    f32_slice_as_bytes, u32_slice_as_bytes, LINE_SYMBOL_STRIDE_BYTES, POLYGON_STRIDE_BYTES,
+use super::gl_helpers::f32_slice_as_bytes;
+use super::overlays_gpu::GpuLazyOverlays;
+
+pub use super::gpu_meshes::{
+    configure_instanced_line_vao, configure_symbol_vao, next_gpu_tag, GpuLineBuf, GpuPolyMesh,
+    LINE_SEG_STRIDE_BYTES,
 };
-
-pub const LINE_SEG_STRIDE_BYTES: i32 = 64;
-
-static NEXT_GPU_TAG: AtomicU64 = AtomicU64::new(1);
-
-#[inline]
-pub fn next_gpu_tag() -> u64 {
-    NEXT_GPU_TAG.fetch_add(1, Ordering::Relaxed)
-}
-
-/// Upload-once indexed polygon mesh (24 B/vert VBO + u32 EBO + pre-baked VAO).
-pub struct GpuPolyMesh {
-    pub vao: WebGlVertexArrayObject,
-    pub vao_tag: u64,
-    pub vbo: WebGlBuffer,
-    pub ebo: WebGlBuffer,
-    pub index_count: i32,
-    pub gpu_bytes: u64,
-}
-
-impl GpuPolyMesh {
-    pub fn upload(gl: &GL, raw: &RawMesh) -> Result<Option<Self>, String> {
-        if raw.is_empty() {
-            return Ok(None);
-        }
-        Self::upload_slices(gl, &raw.vertices, &raw.indices).map(Some)
-    }
-
-    pub fn upload_slices(gl: &GL, vertices: &[f32], indices: &[u32]) -> Result<Self, String> {
-        let vao = gl.create_vertex_array().ok_or("create_vertex_array (poly) failed")?;
-        let vbo = gl.create_buffer().ok_or("create_buffer (poly VBO) failed")?;
-        let ebo = gl.create_buffer().ok_or("create_buffer (poly EBO) failed")?;
-        let vb = f32_slice_as_bytes(vertices);
-        let ib = u32_slice_as_bytes(indices);
-
-        gl.bind_vertex_array(Some(&vao));
-        gl.bind_buffer(GL::ARRAY_BUFFER, Some(&vbo));
-        gl.buffer_data_with_u8_array(GL::ARRAY_BUFFER, vb, GL::STATIC_DRAW);
-        gl.bind_buffer(GL::ELEMENT_ARRAY_BUFFER, Some(&ebo));
-        gl.buffer_data_with_u8_array(GL::ELEMENT_ARRAY_BUFFER, ib, GL::STATIC_DRAW);
-        gl.enable_vertex_attrib_array(0);
-        gl.vertex_attrib_pointer_with_i32(0, 2, GL::FLOAT, false, POLYGON_STRIDE_BYTES, 0);
-        gl.enable_vertex_attrib_array(1);
-        gl.vertex_attrib_pointer_with_i32(1, 4, GL::FLOAT, false, POLYGON_STRIDE_BYTES, 8);
-        gl.bind_vertex_array(None);
-
-        Ok(Self {
-            vao,
-            vao_tag: next_gpu_tag(),
-            vbo,
-            ebo,
-            index_count: indices.len() as i32,
-            gpu_bytes: (vb.len() + ib.len()) as u64,
-        })
-    }
-
-    pub fn dispose(self, gl: &GL) {
-        gl.delete_vertex_array(Some(&self.vao));
-        gl.delete_buffer(Some(&self.vbo));
-        gl.delete_buffer(Some(&self.ebo));
-    }
-}
 
 /// Upload-once 16×16 chunked world polygon layer (1 VBO + 1 EBO + 1 VAO + per-chunk index ranges).
 pub struct GpuChunkedPolys {
@@ -97,56 +37,6 @@ impl GpuChunkedPolys {
         if let Some(m) = self.mesh {
             m.dispose(gl);
         }
-    }
-}
-
-/// Configures 4× `vec4` per-instance vertex attributes (`divisor = 1`, stride `64 B`) on the
-/// currently bound VAO referencing `vbo` at `base_byte_offset`.
-pub fn configure_instanced_line_vao(gl: &GL, vbo: &WebGlBuffer, base_byte_offset: i32) {
-    gl.bind_buffer(GL::ARRAY_BUFFER, Some(vbo));
-    for loc in 0..4u32 {
-        gl.enable_vertex_attrib_array(loc);
-        gl.vertex_attrib_pointer_with_i32(
-            loc,
-            4,
-            GL::FLOAT,
-            false,
-            LINE_SEG_STRIDE_BYTES,
-            base_byte_offset + (loc as i32) * 16,
-        );
-        gl.vertex_attrib_divisor(loc, 1);
-    }
-}
-
-/// Upload-once instanced `64 B/seg` line buffer (1 VBO + 1 VAO with `divisor = 1`).
-pub struct GpuLineBuf {
-    pub vao: WebGlVertexArrayObject,
-    pub vao_tag: u64,
-    pub vbo: WebGlBuffer,
-    pub seg_count: i32,
-    pub gpu_bytes: u64,
-}
-
-impl GpuLineBuf {
-    pub fn upload(gl: &GL, segments: &[f32]) -> Result<Option<Self>, String> {
-        let seg_count = (segments.len() / 16) as i32;
-        if seg_count <= 0 {
-            return Ok(None);
-        }
-        let vao = gl.create_vertex_array().ok_or("create_vertex_array (line) failed")?;
-        let vbo = gl.create_buffer().ok_or("create_buffer (line VBO) failed")?;
-        let bytes = f32_slice_as_bytes(segments);
-        gl.bind_vertex_array(Some(&vao));
-        gl.bind_buffer(GL::ARRAY_BUFFER, Some(&vbo));
-        gl.buffer_data_with_u8_array(GL::ARRAY_BUFFER, bytes, GL::STATIC_DRAW);
-        configure_instanced_line_vao(gl, &vbo, 0);
-        gl.bind_vertex_array(None);
-        Ok(Some(Self { vao, vao_tag: next_gpu_tag(), vbo, seg_count, gpu_bytes: bytes.len() as u64 }))
-    }
-
-    pub fn dispose(self, gl: &GL) {
-        gl.delete_vertex_array(Some(&self.vao));
-        gl.delete_buffer(Some(&self.vbo));
     }
 }
 
@@ -201,20 +91,6 @@ impl GpuChunkedLines {
     }
 }
 
-/// Configures the 40 B/vert SDF symbol attributes (`location 0..3`) on the bound VAO.
-pub fn configure_symbol_vao(gl: &GL, vbo: &WebGlBuffer, ebo: &WebGlBuffer) {
-    gl.bind_buffer(GL::ARRAY_BUFFER, Some(vbo));
-    gl.bind_buffer(GL::ELEMENT_ARRAY_BUFFER, Some(ebo));
-    gl.enable_vertex_attrib_array(0);
-    gl.vertex_attrib_pointer_with_i32(0, 2, GL::FLOAT, false, LINE_SYMBOL_STRIDE_BYTES, 0);
-    gl.enable_vertex_attrib_array(1);
-    gl.vertex_attrib_pointer_with_i32(1, 2, GL::FLOAT, false, LINE_SYMBOL_STRIDE_BYTES, 8);
-    gl.enable_vertex_attrib_array(2);
-    gl.vertex_attrib_pointer_with_i32(2, 2, GL::FLOAT, false, LINE_SYMBOL_STRIDE_BYTES, 16);
-    gl.enable_vertex_attrib_array(3);
-    gl.vertex_attrib_pointer_with_i32(3, 4, GL::FLOAT, false, LINE_SYMBOL_STRIDE_BYTES, 24);
-}
-
 /// Upload-once world SDF label VBO + streaming visible EBO + pre-baked VAO.
 pub struct GpuWorldLabelsBuf {
     pub vao: Option<WebGlVertexArrayObject>,
@@ -250,7 +126,7 @@ impl GpuWorldLabelsBuf {
     }
 }
 
-/// Complete upload-once GPU world vector & label buffers for Contender D.
+/// Complete upload-once GPU world vector, lazy overlay, & label buffers for the Studio engine.
 pub struct GpuWorldBuffers {
     pub map_ocean: GpuChunkedPolys,
     pub landmass: GpuChunkedPolys,
@@ -262,8 +138,15 @@ pub struct GpuWorldBuffers {
     pub borders: GpuChunkedLines,
     pub map_frame: GpuChunkedLines,
     pub rivers: GpuChunkedLines,
+    pub waterfalls: GpuChunkedLines,
     pub routes: GpuChunkedLines,
     pub rails: GpuChunkedLines,
+    pub overview_coastlines: GpuChunkedLines,
+    pub overview_borders: GpuChunkedLines,
+    pub overview_rivers: GpuChunkedLines,
+    pub overview_routes: GpuChunkedLines,
+    pub overview_rails: GpuChunkedLines,
+    pub overlays: GpuLazyOverlays,
     pub world_labels: GpuWorldLabelsBuf,
     pub total_gpu_bytes: u64,
 }
@@ -280,8 +163,14 @@ impl GpuWorldBuffers {
         let borders = GpuChunkedLines::upload(gl, &scene.borders)?;
         let map_frame = GpuChunkedLines::upload(gl, &scene.map_frame)?;
         let rivers = GpuChunkedLines::upload(gl, &scene.rivers)?;
+        let waterfalls = GpuChunkedLines::upload(gl, &scene.waterfalls)?;
         let routes = GpuChunkedLines::upload(gl, &scene.routes)?;
         let rails = GpuChunkedLines::upload(gl, &scene.rails)?;
+        let overview_coastlines = GpuChunkedLines::upload(gl, &scene.overview.coastlines)?;
+        let overview_borders = GpuChunkedLines::upload(gl, &scene.overview.borders)?;
+        let overview_rivers = GpuChunkedLines::upload(gl, &scene.overview.rivers)?;
+        let overview_routes = GpuChunkedLines::upload(gl, &scene.overview.routes)?;
+        let overview_rails = GpuChunkedLines::upload(gl, &scene.overview.rails)?;
         let world_labels = GpuWorldLabelsBuf::upload(gl, labels)?;
         let total_gpu_bytes = map_ocean.gpu_bytes
             + landmass.gpu_bytes
@@ -293,14 +182,72 @@ impl GpuWorldBuffers {
             + borders.gpu_bytes
             + map_frame.gpu_bytes
             + rivers.gpu_bytes
+            + waterfalls.gpu_bytes
             + routes.gpu_bytes
             + rails.gpu_bytes
+            + overview_coastlines.gpu_bytes
+            + overview_borders.gpu_bytes
+            + overview_rivers.gpu_bytes
+            + overview_routes.gpu_bytes
+            + overview_rails.gpu_bytes
             + world_labels.vbo_bytes;
         Ok(Self {
             map_ocean, landmass, lakes, polities, river_water, river_bars,
-            coastlines, borders, map_frame, rivers, routes, rails,
+            coastlines, borders, map_frame, rivers, waterfalls, routes, rails,
+            overview_coastlines, overview_borders, overview_rivers, overview_routes, overview_rails,
+            overlays: GpuLazyOverlays::default(),
             world_labels, total_gpu_bytes,
         })
+    }
+
+    /// Looks up either an eager world polygon layer or a resident lazy polygon overlay.
+    pub fn world_poly(&self, layer: StudioLayerId) -> Option<&GpuChunkedPolys> {
+        match layer {
+            StudioLayerId::MapOcean => Some(&self.map_ocean),
+            StudioLayerId::Landmass => Some(&self.landmass),
+            StudioLayerId::Lakes => Some(&self.lakes),
+            StudioLayerId::Polities => Some(&self.polities),
+            StudioLayerId::RiverWater => Some(&self.river_water),
+            StudioLayerId::RiverBars => Some(&self.river_bars),
+            _ => self.overlays.poly(layer),
+        }
+    }
+
+    /// Looks up either an eager world line layer or a resident lazy line overlay, selecting the
+    /// simplified overview LOD buffer at overview zooms (`z < 5.5`, `routes` `z < 4.1`).
+    pub fn world_line_for_zoom(&self, layer: StudioLayerId, zoom: f64) -> Option<&GpuChunkedLines> {
+        if zoom < OVERVIEW_LINE_LOD_MAX_ZOOM {
+            match layer {
+                StudioLayerId::Coastlines => return Some(&self.overview_coastlines),
+                StudioLayerId::Borders => return Some(&self.overview_borders),
+                StudioLayerId::Rivers => return Some(&self.overview_rivers),
+                StudioLayerId::Rails => return Some(&self.overview_rails),
+                StudioLayerId::Routes if zoom < OVERVIEW_ROUTES_LOD_MAX_ZOOM => {
+                    return Some(&self.overview_routes);
+                }
+                _ => {}
+            }
+        }
+        self.world_line(layer)
+    }
+
+    /// Looks up either an eager world line layer or a resident lazy line overlay.
+    pub fn world_line(&self, layer: StudioLayerId) -> Option<&GpuChunkedLines> {
+        match layer {
+            StudioLayerId::Rivers => Some(&self.rivers),
+            StudioLayerId::Waterfalls => Some(&self.waterfalls),
+            StudioLayerId::Borders => Some(&self.borders),
+            StudioLayerId::Routes => Some(&self.routes),
+            StudioLayerId::Rails => Some(&self.rails),
+            StudioLayerId::Coastlines => Some(&self.coastlines),
+            StudioLayerId::MapFrame => Some(&self.map_frame),
+            _ => self.overlays.line(layer),
+        }
+    }
+
+    #[inline]
+    pub fn tracked_gpu_bytes(&self) -> u64 {
+        self.total_gpu_bytes + self.overlays.total_gpu_bytes
     }
 
     pub fn dispose(self, gl: &GL) {
@@ -314,8 +261,15 @@ impl GpuWorldBuffers {
         self.borders.dispose(gl);
         self.map_frame.dispose(gl);
         self.rivers.dispose(gl);
+        self.waterfalls.dispose(gl);
         self.routes.dispose(gl);
         self.rails.dispose(gl);
+        self.overview_coastlines.dispose(gl);
+        self.overview_borders.dispose(gl);
+        self.overview_rivers.dispose(gl);
+        self.overview_routes.dispose(gl);
+        self.overview_rails.dispose(gl);
+        self.overlays.dispose(gl);
         self.world_labels.dispose(gl);
     }
 }

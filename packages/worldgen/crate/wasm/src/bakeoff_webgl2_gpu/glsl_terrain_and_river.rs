@@ -22,7 +22,7 @@ void main() {
 }
 "#;
 
-const TERRAIN_SAMPLE_AND_SOBEL: &str = r#"
+const TERRAIN_SAMPLE_FN: &str = r#"
 uniform sampler2D u_terrainTex;
 in vec2 v_texUv;
 layout(location = 0) out vec4 outColor;
@@ -46,7 +46,9 @@ float sample_terrain_height(vec2 uv, vec2 tex_dim, ivec2 max_coord) {
   return max(0.0, textureLod(u_terrainTex, uv, 0.0).r);
 #endif
 }
+"#;
 
+const TERRAIN_SOBEL_FN: &str = r#"
 vec3 compute_sobel_and_height(out float h_out) {
   ivec2 dims_i = textureSize(u_terrainTex, 0);
   vec2 tex_dim = vec2(dims_i);
@@ -152,14 +154,52 @@ void main() {
 }
 "#;
 
+const HYPSOMETRIC_TINT_BODY: &str = r#"
+vec3 hypsometric_ramp(float h) {
+  vec3 c0 = vec3(0.396, 0.686, 0.439);
+  vec3 c1 = vec3(0.620, 0.788, 0.478);
+  vec3 c2 = vec3(0.878, 0.847, 0.565);
+  vec3 c3 = vec3(0.824, 0.659, 0.427);
+  vec3 c4 = vec3(0.655, 0.467, 0.337);
+  vec3 c5 = vec3(0.925, 0.933, 0.949);
+
+  if (h < 200.0) return mix(c0, c1, clamp(h / 200.0, 0.0, 1.0));
+  if (h < 600.0) return mix(c1, c2, (h - 200.0) / 400.0);
+  if (h < 1250.0) return mix(c2, c3, (h - 600.0) / 650.0);
+  if (h < 2200.0) return mix(c3, c4, (h - 1250.0) / 950.0);
+  return mix(c4, c5, clamp((h - 2200.0) / 900.0, 0.0, 1.0));
+}
+
+void main() {
+  ivec2 dims_i = textureSize(u_terrainTex, 0);
+  float h = sample_terrain_height(v_texUv, vec2(dims_i), dims_i - ivec2(1));
+  float dh = max(fwidth(h), 0.5);
+  float interval = frame.zoom > 7.5 ? 100.0 : 250.0;
+  float phase = abs(fract(h / interval + 0.5) - 0.5) * interval;
+  float spacing_fade = smoothstep(2.5, 6.0, interval / dh);
+  float contour = (1.0 - smoothstep(0.35 * dh, 1.35 * dh, phase)) * spacing_fade * smoothstep(30.0, 140.0, h);
+
+  vec3 col = hypsometric_ramp(h);
+  col = mix(col, col * 0.78, contour * 0.28);
+
+  outColor = vec4(col, tile.tile_coord.w);
+  outAux = vec4(0.0);
+}
+"#;
+
 pub fn terrain_hillshade_fs(manual_bilinear: bool) -> String {
     let flag = if manual_bilinear { "1" } else { "0" };
-    format!("#define USE_MANUAL_BILINEAR {flag}\n{TERRAIN_SAMPLE_AND_SOBEL}\n{TERRAIN_HILLSHADE_BODY}")
+    format!("#define USE_MANUAL_BILINEAR {flag}\n{TERRAIN_SAMPLE_FN}\n{TERRAIN_SOBEL_FN}\n{TERRAIN_HILLSHADE_BODY}")
 }
 
 pub fn terrain_parchment_fs(manual_bilinear: bool) -> String {
     let flag = if manual_bilinear { "1" } else { "0" };
-    format!("#define USE_MANUAL_BILINEAR {flag}\n{TERRAIN_SAMPLE_AND_SOBEL}\n{TERRAIN_PARCHMENT_BODY}")
+    format!("#define USE_MANUAL_BILINEAR {flag}\n{TERRAIN_SAMPLE_FN}\n{TERRAIN_SOBEL_FN}\n{TERRAIN_PARCHMENT_BODY}")
+}
+
+pub fn hypsometric_tint_fs(manual_bilinear: bool) -> String {
+    let flag = if manual_bilinear { "1" } else { "0" };
+    format!("#define USE_MANUAL_BILINEAR {flag}\n{TERRAIN_SAMPLE_FN}\n{HYPSOMETRIC_TINT_BODY}")
 }
 
 pub const RIVER_WATER_FS: &str = r#"

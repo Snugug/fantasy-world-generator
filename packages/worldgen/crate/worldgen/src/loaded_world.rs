@@ -32,7 +32,9 @@ pub struct LoadedWorld {
     pre_river_lines: Option<Vec<crate::terrain_tile::PreprojectedRiverLine>>,
     static_vector_tiles: Option<crate::vector_tile::StaticVectorTileCache>,
     /// Natural landmarks, extracted on first request (`summaries`).
-    pub(crate) natural_landmarks: Option<crate::gen::natural_landmarks::NaturalLandmarks>,
+    pub(crate) natural_landmarks: std::sync::OnceLock<crate::gen::natural_landmarks::NaturalLandmarks>,
+    /// Lazily built spatial hit-test index (`spatial_hit`).
+    pub(crate) spatial_hit: std::sync::OnceLock<crate::spatial_hit::SpatialHitIndex>,
 }
 
 impl LoadedWorld {
@@ -44,7 +46,8 @@ impl LoadedWorld {
             pre_tri_rivers: None,
             pre_river_lines: None,
             static_vector_tiles: None,
-            natural_landmarks: None,
+            natural_landmarks: std::sync::OnceLock::new(),
+            spatial_hit: std::sync::OnceLock::new(),
         }
     }
 
@@ -88,7 +91,8 @@ impl LoadedWorld {
         self.pre_tri_rivers = None;
         self.pre_river_lines = None;
         self.static_vector_tiles = None;
-        self.natural_landmarks = None;
+        self.natural_landmarks = std::sync::OnceLock::new();
+        self.spatial_hit = std::sync::OnceLock::new();
     }
 
     pub fn to_jsb(&self) -> Result<Vec<u8>, String> {
@@ -120,12 +124,8 @@ impl LoadedWorld {
         let mut channels = 0u32;
         let mut polys = 0u32;
         for r in &self.state.rivers {
-            if let Some(ch) = &r.channels {
-                channels = channels.saturating_add(ch.len() as u32);
-            }
-            if let Some(wp) = &r.water_polygons {
-                polys = polys.saturating_add(wp.len() as u32);
-            }
+            channels = channels.saturating_add(r.channels.as_ref().map_or(0, Vec::len) as u32);
+            polys = polys.saturating_add(r.water_polygons.as_ref().map_or(0, Vec::len) as u32);
         }
         vec![channels, polys]
     }
@@ -166,18 +166,10 @@ impl LoadedWorld {
                 )
             },
         );
-        if let Some(v) = t_new {
-            self.terrain_tile = Some(v);
-        }
-        if let Some(v) = sv_new {
-            self.static_vector_tiles = Some(v);
-        }
-        if let Some(v) = rw_new {
-            self.pre_tri_rivers = Some(v);
-        }
-        if let Some(v) = rl_new {
-            self.pre_river_lines = Some(v);
-        }
+        self.terrain_tile = self.terrain_tile.take().or(t_new);
+        self.static_vector_tiles = self.static_vector_tiles.take().or(sv_new);
+        self.pre_tri_rivers = self.pre_tri_rivers.take().or(rw_new);
+        self.pre_river_lines = self.pre_river_lines.take().or(rl_new);
     }
 
     /// Compiles terrain field + 8 static vector layers + river water/bars + river lines in ONE
@@ -238,7 +230,7 @@ impl LoadedWorld {
     }
 
     /// `synthesizeSettlementGeometry(state, state.settlements[index])`.
-    pub fn synthesize_settlement_geometry_jsb(&mut self, index: usize) -> Result<Vec<u8>, String> {
+    pub fn synthesize_settlement_geometry_jsb(&self, index: usize) -> Result<Vec<u8>, String> {
         let geometry = self
             .synthesize_settlement_geometry(index)
             .ok_or_else(|| format!("no settlement at index {index}"))?;
@@ -335,7 +327,7 @@ impl LoadedWorld {
     }
 
     /// `synthesizeRuralSiteGeometry(state, state.ruralSites[index])`.
-    pub fn synthesize_rural_site_geometry_jsb(&mut self, index: usize) -> Result<Vec<u8>, String> {
+    pub fn synthesize_rural_site_geometry_jsb(&self, index: usize) -> Result<Vec<u8>, String> {
         let site = self
             .state
             .rural_sites
@@ -345,5 +337,12 @@ impl LoadedWorld {
             .ok_or_else(|| format!("no rural site at index {index}"))?;
         let geometry = crate::gen::rural_site_geometry::synthesize_rural_site_geometry(&self.state, site);
         encode(&geometry, "rural site geometry")
+    }
+
+    /// Executes spatial hit-testing on the resident world and returns the JSB-encoded `HitTestResult`.
+    pub fn hit_test_jsb(&self, lon: f64, lat: f64, zoom: f64) -> Result<Vec<u8>, String> {
+        let idx = self.ensure_spatial_hit_index();
+        let result = idx.query(self, lon, lat, zoom);
+        encode(&result, "hit test")
     }
 }

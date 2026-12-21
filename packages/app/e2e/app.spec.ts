@@ -88,15 +88,15 @@ async function verifyCanvasPixels(page: Page): Promise<void> {
   await expect
     .poll(
       async () =>
-        page.evaluate(() => {
-          const canvas = document.querySelector('[data-testid="map-canvas"]') as HTMLCanvasElement | null;
-          if (!canvas) return 0;
-          window.dispatchEvent(new Event('resize'));
-          const gl = canvas.getContext('webgl2');
-          if (!gl) return 0;
-          const { width: w, height: h } = canvas;
-          const buf = new Uint8Array(w * h * 4);
-          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+        page.evaluate(async () => {
+          const capture = (
+            window as unknown as {
+              __fmgCaptureRgba?: () => Promise<{ width: number; height: number; rgba: Uint8Array }>;
+            }
+          ).__fmgCaptureRgba;
+          if (!capture) return 0;
+          const { width: w, height: h, rgba: buf } = await capture();
+          if (w <= 0 || h <= 0 || buf.length < w * h * 4) return 0;
           const uniqueColors = new Set<string>();
           for (let gx = 1; gx <= 7; gx++) {
             for (let gy = 1; gy <= 7; gy++) {

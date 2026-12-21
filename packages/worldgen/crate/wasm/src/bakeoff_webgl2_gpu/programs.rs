@@ -11,7 +11,8 @@ use web_sys::{WebGl2RenderingContext as GL, WebGlProgram, WebGlShader, WebGlUnif
 
 use crate::bakeoff_runtime::{PostProcessKind, ShaderFamily};
 use super::glsl_terrain_and_river::{
-    terrain_hillshade_fs, terrain_parchment_fs, RIVER_BAR_FS, RIVER_WATER_FS, TERRAIN_VS,
+    hypsometric_tint_fs, terrain_hillshade_fs, terrain_parchment_fs, RIVER_BAR_FS, RIVER_WATER_FS,
+    TERRAIN_VS,
 };
 
 use super::glsl_city_line_pull::{CITY_LINE_PULL_FS, CITY_LINE_PULL_VS};
@@ -21,17 +22,19 @@ use super::glsl_city_poly::{
 use super::glsl_common::{
     GLSL_CITY_PALETTE, GLSL_HEADER, GLSL_LINE_HELPERS, GLSL_LINE_PULL_HELPERS, GLSL_UBO_BLOCKS,
 };
-use super::glsl_line_pull::{LINE_PULL_FS, LINE_PULL_VS};
+use super::glsl_line_pull::LINE_PULL_VS;
+use super::glsl_line_pull_fs::LINE_PULL_FS;
+use super::glsl_line_pull_modes::GLSL_LINE_PULL_MODES;
+use super::glsl_polygon::{POLYGON_FS, POLYGON_VS};
 use super::glsl_scene::{
-    post_coastal_shelf_fs, post_parchment_grain_fs, POLYGON_FS, POLYGON_VS, POST_VS, RIVER_VS,
-    SYMBOL_FS, SYMBOL_VS,
+    post_coastal_shelf_fs, post_parchment_grain_fs, POST_VS, RIVER_VS, SYMBOL_FS, SYMBOL_VS,
 };
 use super::glsl_terrain_rtt::{terrain_rtt_fs, TERRAIN_RTT_VS};
 
 pub const FRAME_UBO_BINDING: u32 = 0;
 pub const TILE_UBO_BINDING: u32 = 1;
 pub const TERRAIN_RTT_UBO_BINDING: u32 = 2;
-pub const PROGRAM_COUNT: usize = 13;
+pub const PROGRAM_COUNT: usize = 14;
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,16 +42,17 @@ pub enum ProgramId {
     TerrainRtt = 0,
     TerrainHillshade = 1,
     TerrainParchment = 2,
-    Polygon = 3,
-    RiverWater = 4,
-    RiverBar = 5,
-    LinePull = 6,
-    CityPolygon = 7,
-    CityPolygonShadow = 8,
-    CityLinePull = 9,
-    Symbol = 10,
-    CoastalShelf = 11,
-    ParchmentGrain = 12,
+    HypsometricTint = 3,
+    Polygon = 4,
+    RiverWater = 5,
+    RiverBar = 6,
+    LinePull = 7,
+    CityPolygon = 8,
+    CityPolygonShadow = 9,
+    CityLinePull = 10,
+    Symbol = 11,
+    CoastalShelf = 12,
+    ParchmentGrain = 13,
 }
 
 impl ProgramId {
@@ -56,6 +60,7 @@ impl ProgramId {
         Self::TerrainRtt,
         Self::TerrainHillshade,
         Self::TerrainParchment,
+        Self::HypsometricTint,
         Self::Polygon,
         Self::RiverWater,
         Self::RiverBar,
@@ -79,6 +84,7 @@ impl ProgramId {
             Self::TerrainRtt => "terrain-rtt",
             Self::TerrainHillshade => "terrain-hillshade",
             Self::TerrainParchment => "terrain-parchment",
+            Self::HypsometricTint => "hypsometric-tint",
             Self::Polygon => "polygon",
             Self::RiverWater => "river-water",
             Self::RiverBar => "river-bar",
@@ -97,6 +103,7 @@ impl ProgramId {
         match family {
             ShaderFamily::TerrainHillshade => Self::TerrainHillshade,
             ShaderFamily::TerrainParchment => Self::TerrainParchment,
+            ShaderFamily::HypsometricTint => Self::HypsometricTint,
             ShaderFamily::Polygon => Self::Polygon,
             ShaderFamily::RiverWater => Self::RiverWater,
             ShaderFamily::RiverBar => Self::RiverBar,
@@ -132,6 +139,10 @@ pub fn shader_sources_for(id: ProgramId, manual_bilinear: bool) -> (String, Stri
             format!("{base}{TERRAIN_VS}"),
             format!("{base}{}", terrain_parchment_fs(manual_bilinear)),
         ),
+        ProgramId::HypsometricTint => (
+            format!("{base}{TERRAIN_VS}"),
+            format!("{base}{}", hypsometric_tint_fs(manual_bilinear)),
+        ),
         ProgramId::Polygon => (format!("{base}{POLYGON_VS}"), format!("{base}{POLYGON_FS}")),
         ProgramId::RiverWater => (
             format!("{base}{RIVER_VS}"),
@@ -143,7 +154,7 @@ pub fn shader_sources_for(id: ProgramId, manual_bilinear: bool) -> (String, Stri
         ),
         ProgramId::LinePull => (
             format!("{base}{GLSL_LINE_HELPERS}{GLSL_LINE_PULL_HELPERS}{LINE_PULL_VS}"),
-            format!("{base}{GLSL_LINE_HELPERS}{LINE_PULL_FS}"),
+            format!("{base}{GLSL_LINE_HELPERS}{GLSL_LINE_PULL_MODES}{LINE_PULL_FS}"),
         ),
         ProgramId::CityPolygon => (
             format!("{base}{CITY_POLY_VS}"),
@@ -214,7 +225,9 @@ fn bind_static_uniforms(gl: &GL, prog: &WebGlProgram, id: ProgramId) {
             ("u_gridData", 3),
             ("u_relief", 4),
         ],
-        ProgramId::TerrainHillshade | ProgramId::TerrainParchment => &[("u_terrainTex", 0)],
+        ProgramId::TerrainHillshade
+        | ProgramId::TerrainParchment
+        | ProgramId::HypsometricTint => &[("u_terrainTex", 0)],
         ProgramId::Symbol => &[("u_glyphAtlasTex", 0)],
         ProgramId::CoastalShelf | ProgramId::ParchmentGrain => {
             &[("u_sceneColorTex", 0), ("u_sceneAuxTex", 1)]

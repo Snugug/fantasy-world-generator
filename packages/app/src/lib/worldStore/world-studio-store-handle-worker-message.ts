@@ -4,7 +4,6 @@ import { applyProgress, failProgress, markMadeBefore } from '../loading-progress
 import { STREET_A11Y_MIN_ZOOM } from '../map-a11y/model.js';
 import { markLoad, measureLoad } from '../perf-marks.js';
 import { routePipelineReply } from '../pipeline-replies.js';
-import { tileCoordKey } from '../tile-scheduler.js';
 import { worldStudioStoreApplyGenerated } from './world-studio-store-apply-generated.js';
 import type { WorldStudioStore } from './world-studio-store.js';
 
@@ -31,13 +30,10 @@ export function worldStudioStoreHandleWorkerMessage(self: WorldStudioStore, msg:
       return;
     case 'generated':
       return worldStudioStoreApplyGenerated(self, msg);
-    case 'tile':
-      return onTile(self, msg);
-    case 'tilePolygonPatch':
-    case 'tileLayerPatch':
-    case 'tileLinePatch':
-    case 'tileSymbolPatch':
-      return onTilePatch(self, msg);
+    case 'frameRendered':
+      return onFrameRendered(self, msg);
+    case 'capturedRgba':
+      return onCapturedRgba(self, msg);
     case 'cityA11y':
       return onCityA11y(self, msg);
     case 'hitResult':
@@ -56,8 +52,18 @@ function onProgress(self: WorldStudioStore, msg: Reply<'progress'>): void {
 }
 
 function onError(self: WorldStudioStore, msg: Reply<'error'>): void {
-  const failedTileKey = self.inFlightTileRequestIds.get(msg.requestId);
-  if (failedTileKey !== undefined) return onTileError(self, msg.requestId, failedTileKey);
+  const pendingCapture = self.pendingCaptures.get(msg.requestId);
+  if (pendingCapture) {
+    self.pendingCaptures.delete(msg.requestId);
+    pendingCapture.reject(new Error(msg.message));
+    return;
+  }
+  if (self.inspectRequest && msg.requestId === self.inspectRequest.requestId) {
+    console.error('[worldStore] hitTest failed:', msg.message);
+    self.inspectRequest = null;
+    self.hitTestInFlight = false;
+    return;
+  }
   const route = routePipelineReply(msg, self.pipelineRouting());
   if (route === 'ignore') return;
   if (self.progress && msg.requestId === self.activePipelineRequestId) {
@@ -66,79 +72,30 @@ function onError(self: WorldStudioStore, msg: Reply<'error'>): void {
   }
   self.isGenerating = false;
   self.hitTestInFlight = false;
-  self.resetTileQueues();
+  self.pendingTileCount = 0;
+  self.prewarmedSettlementIds.clear();
   self.cityA11yInFlight.clear();
   self.errorMessage = msg.message;
   self.maybeFinishFirstTiles();
 }
 
-function onTileError(self: WorldStudioStore, requestId: number, failedTileKey: string): void {
-  self.inFlightTileRequestIds.delete(requestId);
-  const coord = self.inFlightVisibleCoords.get(failedTileKey);
-  self.inFlightVisibleCoords.delete(failedTileKey);
-  self.inFlightTiles = self.inFlightVisibleCoords.size;
-  self.pumpTileQueue();
-  self.pendingTileCount = self.tileRequestQueue.length + self.inFlightTiles;
-  if (self.tileRequestQueue.length === 0 && self.inFlightTiles === 0) {
-    self.scheduleTileRender(self.firstTilesTimer !== null);
-    self.maybeFinishFirstTiles();
+function onFrameRendered(self: WorldStudioStore, msg: Reply<'frameRendered'>): void {
+  self.pendingTileCount = msg.pendingTiles;
+  if (msg.visibleSymbols && self.renderer) {
+    self.renderer.updateVisibleSymbols(msg.visibleSymbols);
+    self.visibleSymbolsVersion++;
   }
-  // Clear pending marker AFTER finishing first-tiles so a failing tile cannot loop infinitely
-  // during initial paint, while still allowing retry on subsequent camera movement.
-  if (coord) self.renderer?.cancelTile(coord);
-}
-
-function onTile(self: WorldStudioStore, msg: Reply<'tile'>): void {
-  self.inFlightTileRequestIds.delete(msg.requestId);
-  if (msg.epoch < self.tileEpoch) return;
-  const key = tileCoordKey(msg.payload.coord);
-  const wasVisible = self.inFlightVisibleCoords.delete(key);
-  self.inFlightPrefetchKeys.delete(key);
-  self.inFlightTiles = self.inFlightVisibleCoords.size;
-
-  const pinned = self.overviewTileKeys.has(key);
-  // Dispatch the next queued tile to the worker BEFORE uploading to WebGL so CPU tiling overlaps GPU upload.
-  self.pumpTileQueue();
-  self.pendingTileCount = self.tileRequestQueue.length + self.inFlightTiles;
-  const allVisibleSettled = self.tileRequestQueue.length === 0 && self.inFlightTiles === 0;
-  if (self.renderer) {
-    self.renderer.uploadTile(msg.payload, { pinned });
-    if (msg.priority !== 'prefetch' || wasVisible) {
-      const hiddenBehindFullModal =
-        self.firstTilesTimer !== null && self.progress?.mode === 'generate' && !allVisibleSettled;
-      if (!hiddenBehindFullModal) {
-        self.scheduleTileRender(allVisibleSettled && self.firstTilesTimer !== null);
-      }
-    }
-  }
-  if (allVisibleSettled) {
-    if (self.hasStalePlaceholderTiles && self.renderer) {
-      self.hasStalePlaceholderTiles = false;
-      self.renderer.purgeStaleTiles();
-    }
-    self.maybeFinishFirstTiles();
-    if (self.prefetchQueue.length > 0) {
-      self.pumpPrefetchQueue();
-    } else {
-      self.scheduleIdlePrefetch();
-    }
+  self.notifyPaintRendered();
+  if (msg.pendingTiles === 0 && self.firstTilesTimer !== null) {
+    self.finishFirstTiles(false);
   }
 }
 
-function onTilePatch(
-  self: WorldStudioStore,
-  msg: Reply<'tilePolygonPatch' | 'tileLayerPatch' | 'tileLinePatch' | 'tileSymbolPatch'>,
-): void {
-  if (msg.epoch < self.tileEpoch) return;
-  const renderer = self.renderer;
-  let patched: boolean | undefined;
-  if (msg.type === 'tilePolygonPatch') patched = renderer?.patchTilePolygon(msg.coord, msg.source, msg.buffer);
-  else if (msg.type === 'tileLinePatch') patched = renderer?.patchTileLine(msg.coord, msg.source, msg.buffer);
-  else if (msg.type === 'tileSymbolPatch') patched = renderer?.patchTileSymbol(msg.coord, msg.source, msg.buffer);
-  else {
-    patched = renderer?.patchTileLayers(msg.coord, { polygons: msg.polygons, lines: msg.lines, symbols: msg.symbols });
-  }
-  if (patched) self.scheduleTileRender();
+function onCapturedRgba(self: WorldStudioStore, msg: Reply<'capturedRgba'>): void {
+  const pending = self.pendingCaptures.get(msg.requestId);
+  if (!pending) return;
+  self.pendingCaptures.delete(msg.requestId);
+  pending.resolve({ width: msg.width, height: msg.height, rgba: msg.rgba });
 }
 
 function onCityA11y(self: WorldStudioStore, msg: Reply<'cityA11y'>): void {

@@ -1,5 +1,5 @@
 import type { Culture, Language, Religion, TransportTechParams } from '@fantasy-maps/core';
-import type { MapStyleSpec } from '@fantasy-maps/renderer';
+import type { MapStyleSpec } from '../map-style/index.js';
 
 /** The arguments of `mapLegend`, as its parts take them. */
 export interface MapLegendArgs {

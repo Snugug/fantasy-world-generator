@@ -12,7 +12,7 @@ import {
   TRAVEL_MODES,
   type TravelMode,
 } from '@fantasy-maps/core';
-import type { MapStyleSpec } from '@fantasy-maps/renderer';
+import type { MapStyleSpec } from '../map-style/index.js';
 
 /** A screen rectangle in canvas pixels, such as a panel laid over the map. */
 export interface ScreenRect {
@@ -62,8 +62,6 @@ export function pickCanvasInspectableSettlement(
     null
   );
 }
-
-const TIME_UNIFORM_RE = /\bu_time\b/;
 
 export interface BiomeGuideEntry {
   id: Biome;
@@ -158,16 +156,7 @@ export const BIOME_GUIDE_ENTRIES: readonly BiomeGuideEntry[] = BIOMES.map((id) =
 }));
 
 export function styleUsesTimeUniform(style: MapStyleSpec): boolean {
-  for (const layer of style.layers) {
-    if (layer.visible === false) continue;
-    if (layer.vertexShader && TIME_UNIFORM_RE.test(layer.vertexShader)) return true;
-    if (layer.fragmentShader && TIME_UNIFORM_RE.test(layer.fragmentShader)) return true;
-  }
-  for (const pass of style.postProcess ?? []) {
-    if (pass.enabled === false) continue;
-    if (TIME_UNIFORM_RE.test(pass.fragmentShader)) return true;
-  }
-  return false;
+  return Boolean(style.animated);
 }
 
 export const TRAVEL_MODE_TRANSPORT_TECH_KEY: Partial<

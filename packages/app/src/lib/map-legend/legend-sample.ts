@@ -1,5 +1,5 @@
 // `LegendSample`, `LegendEntry`, `LegendSection`, `Rgba`, `css`, `mix` and what goes with them.
-import type { MapStyleSpec } from '@fantasy-maps/renderer';
+import type { MapStyleSpec } from '../map-style/index.js';
 
 /** How a key entry's sample is drawn (see MapKeySample.svelte); each mirrors what the map's shaders draw. */
 export type LegendSample =

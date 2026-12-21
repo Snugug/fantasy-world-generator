@@ -1,6 +1,8 @@
 //! Core typed contracts for the rendering bake-off representative tile compiler:
 //! `SliceLayerId`, `RawMesh`, `CompiledSliceTile`, and `GlyphMetricsTable`.
 
+use crate::bakeoff_world_gpu::studio_layers::ALL_MARKER_CHARS;
+pub use crate::bakeoff_world_gpu::studio_layers::{StudioLayerId, STUDIO_LAYER_COUNT};
 use rustc_hash::FxHashMap;
 
 /// Total number of vector/symbol layers in the representative bake-off slice
@@ -268,8 +270,8 @@ impl GlyphMetricsTable {
             };
             Self::insert_entry(&mut ascii, &mut glyphs, cp, e);
         }
-        for (k, ch) in RANK_MARKER_CHARS.iter().enumerate() {
-            let (col, row) = (k as f32, 6.0_f32);
+        for (k, ch) in ALL_MARKER_CHARS.iter().enumerate() {
+            let (col, row) = ((k % cols) as f32, (6 + k / cols) as f32);
             let e = GlyphEntry {
                 u0: col * cell, v0: row * cell, u1: (col + 0.9) * cell, v1: (row + 0.9) * cell,
                 width: 28.0, height: 28.0, xoff: 3.0, yoff: 11.0, xadvance: 24.0,

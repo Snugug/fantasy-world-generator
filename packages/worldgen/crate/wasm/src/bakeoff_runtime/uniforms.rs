@@ -2,22 +2,35 @@
 //! `bakeoff_wgsl/README.md` (`FrameUniforms` = 128 B, `TileDrawUniforms` = 192 B), plus typed
 //! `ThemeId` and `StencilMode` enums shared by Candidates B & C.
 
+use fmg_worldgen::bakeoff_world_gpu::StudioLayerId;
+
 use super::camera::TileKey;
 use super::theme::LayerPassSpec;
 
-/// Active cartographic theme for the rendering bake-off.
+/// Active cartographic theme for the Studio WebGL2 engine (4 built-in themes).
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ThemeId {
     CleanAtlas = 0,
     FantasyParchment = 1,
+    HypsometricRelief = 2,
+    BiomesClimate = 3,
 }
 
 impl ThemeId {
+    pub const ALL: [ThemeId; 4] = [
+        Self::CleanAtlas,
+        Self::FantasyParchment,
+        Self::HypsometricRelief,
+        Self::BiomesClimate,
+    ];
+
     #[inline]
     pub fn from_style_str(style_id: &str) -> Self {
         match style_id {
             "fantasy-parchment" => Self::FantasyParchment,
+            "hypsometric-relief" => Self::HypsometricRelief,
+            "biomes-climate" => Self::BiomesClimate,
             _ => Self::CleanAtlas,
         }
     }
@@ -32,6 +45,8 @@ impl ThemeId {
         match self {
             Self::CleanAtlas => "clean-atlas",
             Self::FantasyParchment => "fantasy-parchment",
+            Self::HypsometricRelief => "hypsometric-relief",
+            Self::BiomesClimate => "biomes-climate",
         }
     }
 }
@@ -47,11 +62,12 @@ pub enum StencilMode {
     TestWaterMask,
 }
 
-/// Shader family backing each draw pass (maps directly to `bakeoff_wgsl/*.wgsl` and GLSL programs).
+/// Shader family backing each draw pass (maps directly to GLSL 300 es programs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShaderFamily {
     TerrainHillshade,
     TerrainParchment,
+    HypsometricTint,
     Polygon,
     RiverWater,
     RiverBar,
@@ -59,6 +75,35 @@ pub enum ShaderFamily {
     CityPolygon,
     CityLine,
     Symbol,
+}
+
+/// One ordered draw pass in the full 49-layer Studio draw plan.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StudioPassSpec {
+    pub layer: StudioLayerId,
+    pub shader: ShaderFamily,
+    pub stencil: StencilMode,
+    pub min_zoom: f32,
+    pub max_zoom: f32,
+    pub opacity: f32,
+    pub road_pass: f32,
+    /// `None` for non-symbols; `Some(true)` for Ocean/Lake pass (`stencil == 0`, aux writes on,
+    /// `clear_ocean_aux = 1.0`); `Some(false)` for Land pass (`stencil == 1`, aux writeMask = 0).
+    pub symbol_ocean_pass: Option<bool>,
+    pub params0: [f32; 4],
+    pub params1: [f32; 4],
+    pub color_a: [f32; 4],
+    pub color_b: [f32; 4],
+    pub color_c: [f32; 4],
+    pub extra: [f32; 4],
+}
+
+impl StudioPassSpec {
+    #[inline]
+    pub fn visible_at_zoom(&self, zoom: f64) -> bool {
+        let z = zoom as f32;
+        z >= self.min_zoom && z <= self.max_zoom
+    }
 }
 
 /// Theme post-process pass executed over resolved scene color + semantic aux targets.
@@ -174,6 +219,22 @@ impl TileDrawUniforms {
     /// Populates a `TileDrawUniforms` block from a tile matrix, tile coordinate, and `LayerPassSpec`.
     #[inline]
     pub fn from_pass(tile_matrix: [f32; 16], coord: TileKey, pass: &LayerPassSpec) -> Self {
+        Self {
+            tile_matrix,
+            tile_coord: [coord.x as f32, coord.y as f32, coord.z as f32, pass.opacity],
+            params0: pass.params0,
+            params1: pass.params1,
+            color_a: pass.color_a,
+            color_b: pass.color_b,
+            color_c: pass.color_c,
+            extra: pass.extra,
+            _pad1: [0.0; 4],
+        }
+    }
+
+    /// Populates a `TileDrawUniforms` block from a tile matrix, tile coordinate, and `StudioPassSpec`.
+    #[inline]
+    pub fn from_studio_pass(tile_matrix: [f32; 16], coord: TileKey, pass: &StudioPassSpec) -> Self {
         Self {
             tile_matrix,
             tile_coord: [coord.x as f32, coord.y as f32, coord.z as f32, pass.opacity],

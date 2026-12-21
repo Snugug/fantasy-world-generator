@@ -1,73 +1,5 @@
-//! GLSL 300 es RTC polygon, river-water/bar, SDF symbol, and 24-tap `const`-direction
-//! full-screen post-process shaders (`coastal-shelf`, `parchment-grain`) for Contender D.
-
-pub const POLYGON_VS: &str = r#"
-layout(location = 0) in vec2 a_pos;
-layout(location = 1) in vec4 a_meta;
-flat out vec4 v_fmeta;
-
-void main() {
-  v_fmeta = a_meta;
-  gl_Position = tile.tile_matrix * vec4(a_pos, 0.0, 1.0);
-}
-"#;
-
-pub const POLYGON_FS: &str = r#"
-flat in vec4 v_fmeta;
-layout(location = 0) out vec4 outColor;
-layout(location = 1) out vec4 outAux;
-
-const vec3 POLITY_COLORS[12] = vec3[12](
-  vec3(0.8950, 0.6200, 0.5950), vec3(0.5850, 0.7100, 0.8750), vec3(0.6400, 0.7950, 0.6050),
-  vec3(0.9050, 0.8050, 0.5650), vec3(0.7450, 0.6550, 0.8450), vec3(0.5650, 0.8000, 0.7650),
-  vec3(0.9200, 0.7050, 0.5400), vec3(0.6250, 0.6650, 0.8750), vec3(0.7650, 0.8350, 0.5650),
-  vec3(0.8850, 0.6300, 0.7200), vec3(0.5750, 0.7750, 0.8750), vec3(0.8650, 0.8100, 0.6150)
-);
-
-const vec3 SUBDIV_SHIFTS[6] = vec3[6](
-  vec3(0.0000, 0.0000, 0.0000), vec3(0.1400, 0.1100, 0.0400), vec3(-0.1500, -0.1200, -0.0500),
-  vec3(0.0400, 0.1100, 0.1500), vec3(-0.0800, -0.1300, -0.1500), vec3(0.1600, 0.1600, 0.1200)
-);
-
-const vec3 BIOME_COLORS[15] = vec3[15](
-  vec3(0.285, 0.445, 0.645), vec3(0.355, 0.535, 0.735), vec3(0.910, 0.945, 0.965),
-  vec3(0.735, 0.755, 0.675), vec3(0.335, 0.505, 0.395), vec3(0.265, 0.495, 0.385),
-  vec3(0.455, 0.635, 0.420), vec3(0.715, 0.795, 0.535), vec3(0.765, 0.725, 0.505),
-  vec3(0.905, 0.835, 0.635), vec3(0.820, 0.765, 0.500), vec3(0.365, 0.595, 0.365),
-  vec3(0.225, 0.475, 0.310), vec3(0.365, 0.575, 0.525), vec3(0.725, 0.705, 0.678)
-);
-
-void main() {
-  int palette_mode = int(floor(tile.params0.x + 0.5));
-  vec3 rgb = tile.color_a.rgb;
-
-  if (palette_mode == 1) {
-    rgb = POLITY_COLORS[int(mod(floor(v_fmeta.y + 0.5), 12.0))];
-  } else if (palette_mode == 2) {
-    if (v_fmeta.y > 2.5) {
-      vec4 salt = tile.color_b.a > 0.01 ? tile.color_b : frame.salt_lake_color;
-      if (salt.a > 0.01) rgb = salt.rgb;
-    }
-  } else if (palette_mode == 3) {
-    rgb = BIOME_COLORS[clamp(int(floor(v_fmeta.y + 0.5)), 0, 14)];
-  } else if (palette_mode == 4 || palette_mode == 5) {
-    vec3 base = POLITY_COLORS[int(mod(floor(v_fmeta.y + 0.5), 12.0))];
-    vec3 shift = SUBDIV_SHIFTS[int(mod(max(0.0, floor(v_fmeta.z + 0.5)), 6.0))];
-    rgb = clamp(base + shift * (palette_mode == 4 ? 1.0 : 0.75), vec3(0.04), vec3(0.98));
-  } else if (palette_mode == 6) {
-    int band = int(floor(v_fmeta.y + 0.5));
-    rgb = band <= 1 ? vec3(0.902, 0.659, 0.227) : (band == 2 ? vec3(0.875, 0.357, 0.149) : vec3(0.702, 0.106, 0.173));
-  }
-
-  outColor = vec4(rgb, tile.color_a.a * tile.tile_coord.w);
-  int aux_mode = int(floor(tile.params1.z + 0.5));
-  if (aux_mode == 1) outAux = vec4(1.0, 0.0, 0.0, 1.0);
-  else if (aux_mode == 2) outAux = vec4(0.0, 1.0, 0.0, 1.0);
-  else if (aux_mode == 3) outAux = vec4(0.0, 0.0, v_fmeta.y > 2.5 ? 1.0 : 0.5, 1.0);
-  else if (aux_mode == 4) outAux = vec4(0.0, 0.0, 0.0, 1.0);
-  else outAux = vec4(0.0);
-}
-"#;
+//! GLSL 300 es RTC river-water/bar vertex shader, 10-category SDF symbol shaders, and 24-tap
+//! `const`-direction full-screen post-process shaders (`coastal-shelf`, `parchment-grain`).
 
 pub const RIVER_VS: &str = r#"
 layout(location = 0) in vec2 a_pos;
@@ -185,6 +117,30 @@ void main() {
   float halo_alpha = smoothstep(halo_edge - edge_w * 1.5, halo_edge + edge_w * 1.3, dist);
 
   vec3 ink_rgb = tile.color_a.rgb;
+  if (is_volc_active > 0.5) {
+    ink_rgb = vec3(0.78, 0.18, 0.12);
+  } else if (is_volc_dormant > 0.5) {
+    ink_rgb = vec3(0.32, 0.27, 0.25);
+  } else if (is_rural_icon > 0.5) {
+    int rc = int(floor(cat + 0.5));
+    if (rc == 50) ink_rgb = vec3(0.62, 0.44, 0.12);
+    else if (rc == 51) ink_rgb = vec3(0.58, 0.22, 0.34);
+    else if (rc == 52) ink_rgb = vec3(0.24, 0.46, 0.20);
+    else if (rc == 53) ink_rgb = vec3(0.28, 0.24, 0.22);
+    else ink_rgb = vec3(0.62, 0.27, 0.14);
+  } else if (is_natural_icon > 0.5) {
+    int nc = int(floor(cat + 0.5));
+    if (nc == 70) ink_rgb = vec3(0.36, 0.30, 0.26);
+    else if (nc == 71) ink_rgb = vec3(0.18, 0.42, 0.22);
+    else if (nc == 73) ink_rgb = vec3(0.08, 0.36, 0.62);
+    else ink_rgb = vec3(0.16, 0.42, 0.62);
+  } else if (is_natural_text > 0.5) {
+    int nt = int(floor(cat + 0.5));
+    if (nt == 60) ink_rgb = vec3(0.30, 0.25, 0.22);
+    else if (nt == 61) ink_rgb = vec3(0.15, 0.34, 0.18);
+    else if (nt == 63) ink_rgb = vec3(0.11, 0.34, 0.55);
+    else ink_rgb = vec3(0.14, 0.36, 0.54);
+  }
   vec3 col = mix(tile.color_b.rgb, ink_rgb, fill_alpha);
   float a = max(halo_alpha * tile.color_b.a, fill_alpha * tile.color_a.a) * tile.tile_coord.w;
   if (a < 0.02) discard;

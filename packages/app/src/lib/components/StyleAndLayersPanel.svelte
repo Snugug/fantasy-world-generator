@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { BUILT_IN_STYLES } from '@fantasy-maps/renderer';
+  import { BUILT_IN_STYLES } from '../map-style/index.js';
   import { createCornerPanelTransition } from '../panelTransition.js';
   import { getVisibleOverlays, isOverlayChecked } from '../studioHelpers.js';
   import type { WorldStudioStore } from '../worldStore.svelte.js';

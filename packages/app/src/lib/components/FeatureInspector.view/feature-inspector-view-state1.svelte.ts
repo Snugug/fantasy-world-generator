@@ -10,7 +10,7 @@ import {
   type SacredFigureKind,
   type Settlement,
 } from '@fantasy-maps/core';
-import type { HitTestResult } from '@fantasy-maps/tiles';
+import type { HitTestResult } from '../../renderer/hit-types.js';
 import type { BreadcrumbItem } from '../../inspector/inspector-model.js';
 import {
   DOCK_INSET_PX,

@@ -1,4 +1,4 @@
-import { BUILT_IN_STYLES, type MapStyleSpec } from '@fantasy-maps/renderer';
+import { BUILT_IN_STYLES, type MapStyleSpec } from '../map-style/index.js';
 import type { WorldStudioStore } from '../worldStore.svelte.js';
 import {
   applyStyleOverrides,

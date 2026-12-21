@@ -28,30 +28,29 @@ async function waitForTilesSettled(page: Page, mapCanvas: Locator): Promise<void
 async function sampleCanvasColors(
   page: Page,
 ): Promise<{ total: number; nearBlack: number; uniqueBuckets: number }> {
-  return page.evaluate(() => {
-    const canvas = document.querySelector('[data-testid="map-canvas"]') as HTMLCanvasElement | null;
-    if (!canvas) return { total: 0, nearBlack: 0, uniqueBuckets: 0 };
-    // Force a synchronous paint into the drawing buffer before readPixels (preserveDrawingBuffer is false).
-    window.dispatchEvent(new Event('resize'));
-    const gl = canvas.getContext('webgl2');
-    if (!gl) return { total: 0, nearBlack: 0, uniqueBuckets: 0 };
-    const w = canvas.width;
-    const h = canvas.height;
+  return page.evaluate(async () => {
+    const capture = (
+      window as unknown as {
+        __fmgCaptureRgba?: () => Promise<{ width: number; height: number; rgba: Uint8Array }>;
+      }
+    ).__fmgCaptureRgba;
+    if (!capture) return { total: 0, nearBlack: 0, uniqueBuckets: 0 };
+    const { width: w, height: h, rgba: buf } = await capture();
+    if (w <= 0 || h <= 0 || buf.length < w * h * 4) {
+      return { total: 0, nearBlack: 0, uniqueBuckets: 0 };
+    }
     const x0 = Math.floor(w * 0.15);
     const y0 = Math.floor(h * 0.15);
     const rw = Math.max(1, Math.floor(w * 0.7));
     const rh = Math.max(1, Math.floor(h * 0.7));
-    // One single readPixels call avoids 63 separate SwiftShader pipeline flushes.
-    const buf = new Uint8Array(rw * rh * 4);
-    gl.readPixels(x0, y0, rw, rh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
     const buckets = new Set<string>();
     let total = 0;
     let nearBlack = 0;
     for (let gx = 1; gx <= 9; gx++) {
       for (let gy = 1; gy <= 7; gy++) {
-        const sx = Math.min(rw - 1, Math.floor((gx / 10) * rw));
-        const sy = Math.min(rh - 1, Math.floor((gy / 8) * rh));
-        const off = (sy * rw + sx) * 4;
+        const sx = Math.min(w - 1, x0 + Math.floor((gx / 10) * rw));
+        const sy = Math.min(h - 1, y0 + Math.floor((gy / 8) * rh));
+        const off = (sy * w + sx) * 4;
         const r = buf[off]!;
         const g = buf[off + 1]!;
         const b = buf[off + 2]!;
@@ -66,43 +65,43 @@ async function sampleCanvasColors(
   });
 }
 
-async function countTileCacheEntries(page: Page): Promise<{ tiles: number; cities: number }> {
-  return page.evaluate(
-    () =>
-      new Promise<{ tiles: number; cities: number }>((resolve) => {
-        const req = indexedDB.open('fantasy-maps-tile-cache');
-        // The app has not made this database yet: do not make an empty one in its place.
-        req.onupgradeneeded = () => req.transaction?.abort();
-        req.onerror = () => resolve({ tiles: 0, cities: 0 });
+async function countWorldAndAtlasCaches(page: Page): Promise<{ worlds: number; atlases: number }> {
+  return page.evaluate(async () => {
+    const made = new Set((await indexedDB.databases()).map((d) => d.name));
+    const countStore = (dbName: string, storeName: string): Promise<number> =>
+      new Promise((resolve) => {
+        if (!made.has(dbName)) {
+          resolve(0);
+          return;
+        }
+        const req = indexedDB.open(dbName);
+        req.onerror = () => resolve(0);
         req.onsuccess = () => {
           const db = req.result;
-          if (!db.objectStoreNames.contains('tiles') || !db.objectStoreNames.contains('cities')) {
+          if (!db.objectStoreNames.contains(storeName)) {
             db.close();
-            resolve({ tiles: 0, cities: 0 });
+            resolve(0);
             return;
           }
-          const tx = db.transaction(['tiles', 'cities'], 'readonly');
-          const tReq = tx.objectStore('tiles').count();
-          const cReq = tx.objectStore('cities').count();
-          let tiles = 0;
-          let cities = 0;
-          tReq.onsuccess = () => {
-            tiles = tReq.result;
-          };
-          cReq.onsuccess = () => {
-            cities = cReq.result;
-          };
-          tx.oncomplete = () => {
+          const tx = db.transaction(storeName, 'readonly');
+          const c = tx.objectStore(storeName).count();
+          c.onsuccess = () => {
+            const n = c.result;
             db.close();
-            resolve({ tiles, cities });
+            resolve(n);
           };
-          tx.onerror = () => {
+          c.onerror = () => {
             db.close();
-            resolve({ tiles: 0, cities: 0 });
+            resolve(0);
           };
         };
-      }),
-  );
+      });
+    const [worlds, atlases] = await Promise.all([
+      countStore('fantasy-maps-world-cache', 'worlds'),
+      countStore('fantasy-maps-glyph-atlas-cache', 'atlases'),
+    ]);
+    return { worlds, atlases };
+  });
 }
 
 async function centerCapitalForTilePerf(page: Page, mapCanvas: Locator): Promise<void> {
@@ -183,13 +182,13 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
 
   await expect
     .poll(async () => {
-      const stats = await countTileCacheEntries(page);
-      return stats.tiles > 0 && stats.cities > 0;
+      const stats = await countWorldAndAtlasCaches(page);
+      return stats.worlds > 0 && stats.atlases > 0;
     }, { timeout: 5_000 })
     .toBe(true);
-  const cacheStats = await countTileCacheEntries(page);
-  expect(cacheStats.tiles).toBeGreaterThan(0);
-  expect(cacheStats.cities).toBeGreaterThan(0);
+  const cacheStats = await countWorldAndAtlasCaches(page);
+  expect(cacheStats.worlds).toBeGreaterThan(0);
+  expect(cacheStats.atlases).toBeGreaterThan(0);
 
   await page.reload();
   await waitForWorld(page);
@@ -201,7 +200,7 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
   expect(reloadedZ16.nearBlack).toBe(0);
   expect(reloadedZ16.uniqueBuckets).toBeGreaterThan(4);
   console.log(
-    `[tile-perf] coldZoomToZ16=${coldZ16Ms}ms | warmReloadZ16Settle=${warmZ16SettleMs}ms | cachedTiles=${cacheStats.tiles} | cachedCities=${cacheStats.cities}`,
+    `[tile-perf] coldZoomToZ16=${coldZ16Ms}ms | warmReloadZ16Settle=${warmZ16SettleMs}ms | cachedWorlds=${cacheStats.worlds} | cachedAtlases=${cacheStats.atlases}`,
   );
 
   expect(pageErrors).toEqual([]);

@@ -14,6 +14,26 @@ pub struct GlCaps {
     pub float_linear: bool,
     pub parallel_compile: bool,
     pub disjoint_timer: bool,
+    pub is_software_renderer: bool,
+}
+
+fn detect_software_renderer(gl: &GL) -> bool {
+    const UNMASKED_RENDERER_WEBGL: u32 = 0x9246;
+    let renderer = if gl.get_extension("WEBGL_debug_renderer_info").ok().flatten().is_some() {
+        gl.get_parameter(UNMASKED_RENDERER_WEBGL)
+            .ok()
+            .and_then(|v| v.as_string())
+    } else {
+        None
+    }
+    .or_else(|| gl.get_parameter(GL::RENDERER).ok().and_then(|v| v.as_string()))
+    .unwrap_or_default()
+    .to_ascii_lowercase();
+    renderer.contains("swiftshader")
+        || renderer.contains("llvmpipe")
+        || renderer.contains("softpipe")
+        || renderer.contains("software")
+        || renderer.contains("microsoft basic render")
 }
 
 /// Creates a lean high-performance WebGL2 context (scene uses internal 4x MSAA MRT FBO).
@@ -44,6 +64,7 @@ pub fn create_webgl2_gpu_context(canvas: &OffscreenCanvas) -> Result<(GL, GlCaps
         float_linear: has("OES_texture_float_linear"),
         parallel_compile: has("KHR_parallel_shader_compile"),
         disjoint_timer: has("EXT_disjoint_timer_query_webgl2"),
+        is_software_renderer: detect_software_renderer(&gl),
     };
     Ok((gl, caps))
 }

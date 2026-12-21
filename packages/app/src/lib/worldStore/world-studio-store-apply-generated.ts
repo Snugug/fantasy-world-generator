@@ -22,8 +22,6 @@ export function worldStudioStoreApplyGenerated(self: WorldStudioStore, msg: Gene
   const prevBounds = self.summary ? { ...self.summary.meta.bounds } : null;
   self.isGenerating = false;
   self.summary = msg.summary;
-  self.updateOverviewTiles(msg.summary.meta.bounds);
-  self.hasStalePlaceholderTiles = false;
 
   // The world's own rotation, unless a rotation not yet applied is waiting.
   if (self.builtSettings?.rotationQuarterTurns === self.rotationQuarterTurns) {
@@ -41,21 +39,19 @@ export function worldStudioStoreApplyGenerated(self: WorldStudioStore, msg: Gene
     self.worldTone = msg.summary.meta.params.worldTone;
   }
 
-  if (self.renderer) frameWorld(self, msg, prevBounds);
+  frameWorld(self, msg, prevBounds);
   afterWorldShown(self, msg);
 }
 
 /**
- * Uploads the world's atlas and frames the camera: kept across a Width or climate change, else
+ * Syncs planet radius and frames the camera: kept across a Width or climate change, else
  * where the request asked, else fitted to the world.
  */
 function frameWorld(self: WorldStudioStore, msg: Generated, prevBounds: GeoBounds | null): void {
   const renderer = self.renderer!;
   self.syncRendererTransportLayers();
-  self.resetTileQueues();
-  renderer.clearTiles();
+  self.prewarmedSettlementIds.clear();
   renderer.setPlanetRadiusMeters(msg.summary.meta.planetRadiusMeters);
-  renderer.uploadGlyphAtlas(msg.summary.glyphAtlas);
 
   const isNonDestructiveReframe =
     (msg.mode === 'rescale' || msg.mode === 'recomputeClimate') &&
@@ -77,7 +73,7 @@ function frameWorld(self: WorldStudioStore, msg: Generated, prevBounds: GeoBound
   self.syncCameraFromRenderer();
 }
 
-/** Inspects where the cursor stands, loads the overlays shown, and starts the first tiles. */
+/** Inspects where the cursor stands, dispatches the first render frame, and starts first-tiles tracking. */
 function afterWorldShown(self: WorldStudioStore, msg: Generated): void {
   const hoverTarget = self.pendingHitCoords ?? {
     lon: self.centerLon,
@@ -88,23 +84,22 @@ function afterWorldShown(self: WorldStudioStore, msg: Generated): void {
   self.cursorLat = hoverTarget.lat;
   self.inspectAt(hoverTarget.lon, hoverTarget.lat);
 
+  self.renderedFingerprint = renderedWorldFingerprint(
+    msg.summary.meta,
+    self.builtSettings ?? worldSettingsOf(self),
+  );
+  self.saveCamera();
+
   if (self.renderer) {
-    self.ensureReligionsOverlayLoaded();
-    self.ensureLanguagesOverlayLoaded();
-    self.ensureCulturesOverlayLoaded();
-    self.ensureProvincesOverlayLoaded();
-    self.ensureMunicipalitiesOverlayLoaded();
-    self.ensureLandUseOverlayLoaded();
     self.ensureVisibleCityA11y();
-    // Discover and dispatch visible tiles synchronously instead of gating on async `onpaint`
-    // (which can stall 10s if hidden/occluded/dropped in HTML-in-Canvas mode).
-    self.awaitingFirstPaint = false;
+    self.pendingTileCount = 1;
+    self.awaitingFirstPaint = true;
+    self.startFirstTiles();
     self.renderer.renderFrame(performance.now());
     if (self.renderScheduler) {
       self.renderScheduler();
     }
+  } else {
+    self.startFirstTiles();
   }
-  self.renderedFingerprint = renderedWorldFingerprint(msg.summary.meta, self.builtSettings ?? worldSettingsOf(self));
-  self.saveCamera();
-  self.startFirstTiles();
 }

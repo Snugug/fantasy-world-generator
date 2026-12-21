@@ -1,13 +1,25 @@
-//! Upload-once world SDF label buffer (`WorldGpuLabels`) and `GpuLabelRecord` table shared by
-//! Contender A's GPU compute atomic-bitmask collision pass and Contender D's fast WASM collision pass.
+//! Upload-once world SDF label buffer (`WorldGpuLabels`) and `GpuLabelRecord` table covering
+//! all 9 world-level symbol layers (`country-labels`, `city-labels`, `province-labels`,
+//! `municipality-labels`, `natural-landmarks`, `volcanoes`, `waterfall-labels`, `mines-quarries`,
+//! `rural-sites`) plus shared record layout for `city-micro-labels`.
 //!
 //! Vertex layout matches `symbol.wgsl` (`40 B/vert = 10 f32`):
 //! `[anchor_x, anchor_y, off_x, off_y, u, v, font_size, halo_width, priority, category]`.
 
-use super::label_mesh::{measure_text, sort_label_records, GlyphMeshBuilder};
-use crate::bakeoff_tiles::{GlyphMetricsTable, RawMesh, SliceTileCache, RANK_MARKER_CHARS};
+use super::label_mesh::{sort_label_records, GlyphMeshBuilder};
+use super::labels_world::{
+    append_city_labels, append_country_labels, append_natural_landmark_labels, append_province_and_muni_labels,
+    append_rural_and_mine_labels, append_volcano_and_waterfall_labels,
+};
+use crate::bakeoff_tiles::{GlyphMetricsTable, RawMesh, SliceTileCache};
+use crate::loaded_world::LoadedWorld;
 
-/// 48-byte (`#[repr(C)]`, 3× `vec4`) GPU-aligned label collision & indirect-draw record.
+/// `GpuLabelRecord::symbol_kind` tag for text runs.
+pub const SYMBOL_KIND_TEXT: u32 = 0;
+/// `GpuLabelRecord::symbol_kind` tag for analytical SDF icon markers.
+pub const SYMBOL_KIND_ICON: u32 = 1;
+
+/// 64-byte (`#[repr(C)]`, 4× `vec4`) GPU-aligned label collision, visibility-mask, & picking record.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct GpuLabelRecord {
@@ -22,11 +34,19 @@ pub struct GpuLabelRecord {
     pub first_index: u32,
     pub index_count: u32,
     pub is_ocean_pass: u32,
-    pub _pad: u32,
+    /// `StudioLayerId as u32` for `visibility_mask` bit filtering & `VisibleSymbolHit.source`.
+    pub layer_id: u32,
+    /// Domain entity ID (`polity.id`, `province.id`, `municipality.id`, `settlement.id`,
+    /// `volcano.id`, `waterfall.id`, `rural_site.id`, natural-landmark index, or micro-label id).
+    pub entity_id: u32,
+    /// Symbol kind tag: `0 = text` (`SYMBOL_KIND_TEXT`), `1 = icon` (`SYMBOL_KIND_ICON`).
+    pub symbol_kind: u32,
+    pub _pad0: u32,
+    pub _pad1: u32,
 }
 
-/// Number of 32-bit words per packed `GpuLabelRecord`.
-pub const GPU_LABEL_RECORD_WORDS: usize = 12;
+/// Number of 32-bit words per packed `GpuLabelRecord` (`64 B = 16 u32`).
+pub const GPU_LABEL_RECORD_WORDS: usize = 16;
 
 impl GpuLabelRecord {
     #[inline]
@@ -43,110 +63,22 @@ impl GpuLabelRecord {
             self.first_index,
             self.index_count,
             self.is_ocean_pass,
-            self._pad,
+            self.layer_id,
+            self.entity_id,
+            self.symbol_kind,
+            self._pad0,
+            self._pad1,
         ]
     }
 }
 
-/// Upload-once flat SDF glyph mesh and descending-priority collision records for world labels
-/// (`country_labels` + `city_labels` icons & names).
+/// Upload-once flat SDF glyph mesh and descending-priority collision records for all 9 world symbol layers.
 #[derive(Clone, Debug, Default)]
 pub struct WorldGpuLabels {
     /// Flat 40 B/vert (`10 f32`) glyph quad mesh matching `symbol.wgsl` (normalized Mercator anchors).
     pub mesh: RawMesh,
     /// Label records sorted in descending `priority` order for deterministic GPU/WASM collision.
     pub records: Vec<GpuLabelRecord>,
-}
-
-fn append_country_records(
-    cache: &SliceTileCache,
-    atlas: &GlyphMetricsTable,
-    builder: &mut GlyphMeshBuilder,
-    records: &mut Vec<GpuLabelRecord>,
-) {
-    let font_size = 21.0;
-    let tracking = 2.4 * (21.0 / 24.0);
-    let half_h_px = (font_size * 0.65 + 5.0) as f32;
-    let baseline_y = font_size * 0.34;
-    for a in &cache.country_labels {
-        if a.name.is_empty() {
-            continue;
-        }
-        let adv = measure_text(&a.name, atlas, font_size, tracking);
-        let anchor = [a.nx as f32, a.ny as f32];
-        let params = [font_size as f32, 3.2, a.priority, 5.0];
-        let (first_index, index_count) =
-            builder.push_text_run(atlas, anchor, &a.name, -adv * 0.5, baseline_y, font_size, tracking, params);
-        if index_count > 0 {
-            records.push(GpuLabelRecord {
-                anchor_nx: anchor[0],
-                anchor_ny: anchor[1],
-                half_w_px: (adv * 0.5 + 8.0) as f32,
-                half_h_px,
-                priority: a.priority,
-                min_zoom: a.min_zoom as f32,
-                max_zoom: 22.0,
-                category: 5,
-                first_index,
-                index_count,
-                is_ocean_pass: 0,
-                _pad: 0,
-            });
-        }
-    }
-}
-
-fn append_city_records(
-    cache: &SliceTileCache,
-    atlas: &GlyphMetricsTable,
-    builder: &mut GlyphMeshBuilder,
-    records: &mut Vec<GpuLabelRecord>,
-) {
-    for a in &cache.city_labels {
-        if a.name.is_empty() {
-            continue;
-        }
-        let rank = (a.category.round() as i32).clamp(1, 4) as usize;
-        let (icon_size, halo, font_size) = match rank {
-            4 => (14.0_f64, 3.2_f32, 19.0_f64),
-            3 => (13.2, 3.0, 16.8),
-            2 => (12.5, 2.7, 15.2),
-            _ => (12.0, 2.6, 14.0),
-        };
-        let half_icon = icon_size * 0.5;
-        let anchor = [a.nx as f32, a.ny as f32];
-
-        if let Some(g) = atlas.get(RANK_MARKER_CHARS[rank - 1]) {
-            let first_index = builder.indices.len() as u32;
-            let h = half_icon as f32;
-            let icon_prio = a.priority + if rank == 4 { 10.0 } else { 5.0 };
-            let icon_cat = 10 + rank as u32;
-            builder.push_quad(
-                anchor[0], anchor[1], -h, -h, h, h, [g.u0, g.v0, g.u1, g.v1],
-                [icon_size as f32, halo, icon_prio, icon_cat as f32],
-            );
-            let icon_pad = (half_icon * 0.88 + 0.5) as f32;
-            records.push(GpuLabelRecord {
-                anchor_nx: anchor[0], anchor_ny: anchor[1], half_w_px: icon_pad, half_h_px: icon_pad,
-                priority: icon_prio, min_zoom: a.min_zoom as f32, max_zoom: 11.0,
-                category: icon_cat, first_index, index_count: 6, is_ocean_pass: 0, _pad: 0,
-            });
-        }
-
-        let adv = measure_text(&a.name, atlas, font_size, 0.0);
-        let baseline_y = -(half_icon + 3.6);
-        let params = [font_size as f32, halo, a.priority, rank as f32];
-        let (first_index, index_count) =
-            builder.push_text_run(atlas, anchor, &a.name, -adv * 0.5, baseline_y, font_size, 0.0, params);
-        if index_count > 0 {
-            records.push(GpuLabelRecord {
-                anchor_nx: anchor[0], anchor_ny: anchor[1],
-                half_w_px: (adv * 0.5 + 3.5) as f32, half_h_px: (font_size * 0.55 + 2.0) as f32,
-                priority: a.priority, min_zoom: a.min_zoom as f32, max_zoom: 14.5,
-                category: rank as u32, first_index, index_count, is_ocean_pass: 0, _pad: 0,
-            });
-        }
-    }
 }
 
 /// Packs a slice of `GpuLabelRecord`s into flat `u32` words for direct GPU storage buffer upload.
@@ -170,12 +102,26 @@ pub fn pack_label_records_bytes(records: &[GpuLabelRecord]) -> Vec<u8> {
 }
 
 impl WorldGpuLabels {
-    /// Builds the upload-once world label vertex/index buffer and descending-priority collision table.
-    pub fn build(cache: &SliceTileCache, atlas: &GlyphMetricsTable) -> Self {
+    /// Builds the upload-once world label vertex/index buffer and descending-priority collision
+    /// table across all 9 world-level symbol layers.
+    pub fn build(world: &LoadedWorld, _slice_cache: &SliceTileCache, atlas: &GlyphMetricsTable) -> Self {
         let mut builder = GlyphMeshBuilder::default();
-        let mut records = Vec::with_capacity(cache.country_labels.len() + cache.city_labels.len() * 2);
-        append_country_records(cache, atlas, &mut builder, &mut records);
-        append_city_records(cache, atlas, &mut builder, &mut records);
+        let est = world.state.polities.len()
+            + world.state.provinces.len()
+            + world.state.municipalities.len()
+            + world.state.settlements.len() * 2
+            + world.state.volcanoes.len() * 2
+            + world.state.waterfalls.as_deref().map_or(0, |w| w.len() * 2)
+            + world.state.rural_sites.as_deref().map_or(0, |r| r.len() * 2);
+        let mut records = Vec::with_capacity(est);
+
+        append_country_labels(world, atlas, &mut builder, &mut records);
+        append_province_and_muni_labels(world, atlas, &mut builder, &mut records);
+        append_city_labels(world, atlas, &mut builder, &mut records);
+        append_volcano_and_waterfall_labels(world, atlas, &mut builder, &mut records);
+        append_natural_landmark_labels(world, atlas, &mut builder, &mut records);
+        append_rural_and_mine_labels(world, atlas, &mut builder, &mut records);
+
         sort_label_records(&mut records);
         Self { mesh: builder.into_raw(), records }
     }

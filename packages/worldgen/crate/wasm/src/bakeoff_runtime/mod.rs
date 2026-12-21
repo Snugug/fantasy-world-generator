@@ -5,6 +5,9 @@
 pub mod cache;
 pub mod camera;
 pub mod slots;
+pub mod studio_palettes;
+pub mod studio_plan;
+pub mod studio_visibility;
 pub mod theme;
 pub mod uniforms;
 
@@ -20,12 +23,12 @@ pub use camera::{
     MAX_MERCATOR_LAT, TILE_EXTENT, TILE_PX,
 };
 pub use theme::{
-    build_frame_uniforms, post_process_for_theme, slice_draw_plan, slice_draw_plan_ref,
-    theme_globals, LayerPassSpec,
+    build_frame_uniforms, default_visibility_mask, post_process_for_theme, slice_draw_plan,
+    slice_draw_plan_ref, studio_draw_plan_ref, theme_globals, LayerPassSpec,
 };
 pub use uniforms::{
-    FrameUniforms, PassSource, PostProcessKind, ShaderFamily, StencilMode, ThemeGlobals, ThemeId,
-    TileDrawUniforms,
+    FrameUniforms, PassSource, PostProcessKind, ShaderFamily, StencilMode, StudioPassSpec,
+    ThemeGlobals, ThemeId, TileDrawUniforms,
 };
 
 use std::sync::Arc;

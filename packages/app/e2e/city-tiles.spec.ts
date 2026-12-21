@@ -107,24 +107,25 @@ async function clickUntilStreetFocus(page: Page): Promise<void> {
 }
 
 async function measureCenterColorVariety(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const canvas = document.querySelector('[data-testid="map-canvas"]') as HTMLCanvasElement | null;
-    if (!canvas) return 0;
-    window.dispatchEvent(new Event('resize'));
-    const gl = canvas.getContext('webgl2');
-    if (!gl) return 0;
-    const cx = Math.floor(canvas.width * 0.5);
-    const cy = Math.floor(canvas.height * 0.5);
+  return page.evaluate(async () => {
+    const capture = (
+      window as unknown as {
+        __fmgCaptureRgba?: () => Promise<{ width: number; height: number; rgba: Uint8Array }>;
+      }
+    ).__fmgCaptureRgba;
+    if (!capture) return 0;
+    const { width: w, height: h, rgba: buf } = await capture();
+    if (w <= 0 || h <= 0 || buf.length < w * h * 4) return 0;
+    const cx = Math.floor(w * 0.5);
+    const cy = Math.floor(h * 0.5);
     const x0 = Math.max(0, cx - 180);
     const y0 = Math.max(0, cy - 180);
-    const rw = Math.min(361, canvas.width - x0);
-    const rh = Math.min(361, canvas.height - y0);
-    const buf = new Uint8Array(rw * rh * 4);
-    gl.readPixels(x0, y0, rw, rh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    const rw = Math.min(361, w - x0);
+    const rh = Math.min(361, h - y0);
     const colors = new Set<string>();
     for (let dy = 0; dy < rh; dy += 30) {
       for (let dx = 0; dx < rw; dx += 30) {
-        const off = (dy * rw + dx) * 4;
+        const off = ((y0 + dy) * w + (x0 + dx)) * 4;
         colors.add(`${buf[off]! >> 3},${buf[off + 1]! >> 3},${buf[off + 2]! >> 3}`);
       }
     }

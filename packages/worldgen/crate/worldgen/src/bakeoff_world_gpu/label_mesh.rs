@@ -1,7 +1,8 @@
 //! SDF glyph quad builder, text measurement, and city micro-label builder shared by `labels.rs`
 //! and `city_scene.rs`.
 
-use super::labels::GpuLabelRecord;
+use super::labels::{GpuLabelRecord, SYMBOL_KIND_TEXT};
+use super::studio_layers::StudioLayerId;
 use crate::bakeoff_tiles::{GlyphMetricsTable, RawMesh};
 use crate::core::city_geometry::{CityMicroLabel, CityMicroLabelKind};
 
@@ -161,7 +162,11 @@ pub(super) fn build_city_micro_labels(
                 first_index,
                 index_count,
                 is_ocean_pass: 0,
-                _pad: 0,
+                layer_id: StudioLayerId::CityMicroLabels as u32,
+                entity_id: lbl.id,
+                symbol_kind: SYMBOL_KIND_TEXT,
+                _pad0: 0,
+                _pad1: 0,
             });
         }
     }

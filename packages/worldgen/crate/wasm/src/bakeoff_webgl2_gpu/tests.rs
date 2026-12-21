@@ -1,12 +1,19 @@
-//! Unit tests for Contender D (`bakeoff_webgl2_gpu`): GLSL 300 es composition across all 13
-//! programs, `std140` UBO layouts & alignment math, 2048-wide 2D data texture addressing,
-//! fast 8×8 px `u64` bitmask label collision, and Stage 1C `stats_json` formatting.
+//! Unit tests for the Studio WebGL2 GPU-First Engine (`bakeoff_webgl2_gpu`): GLSL 300 es
+//! composition across all 14 programs, `std140` UBO alignment, 2048-wide 2D data textures,
+//! highlight ring RTC geometry, fast 8×8 px `u64` label collision with visibility masks &
+//! `DrawnSymbolBox` snapshots, and Stage 1C `stats_json` formatting.
 
-use fmg_worldgen::bakeoff_world_gpu::GpuLabelRecord;
+use fmg_worldgen::bakeoff_world_gpu::{
+    GpuLabelRecord, StudioLayerId, SYMBOL_KIND_ICON, SYMBOL_KIND_TEXT,
+};
 
 use crate::bakeoff_runtime::{lon_lat_to_mercator, CameraState};
 
-use super::label_cull::{label_screen_box, label_zoom_scale, label_zoom_visible, LabelCullGrid};
+use super::highlight_gpu::build_highlight_ring_geometry;
+use super::label_cull::{
+    label_screen_box, label_zoom_scale, label_zoom_visible, world_symbol_bucket, LabelCullGrid,
+    DRAWN_SYMBOL_STRIDE, WORLD_SYMBOL_LAYER_COUNT,
+};
 use super::programs::{shader_sources_for, ProgramId, PROGRAM_COUNT};
 use super::stats::{format_stats_json, TileTimingSample};
 use super::terrain_rtt::{
@@ -16,7 +23,8 @@ use super::terrain_rtt::{
 use super::ubo_ring::{align_up, FRAME_UBO_BYTES, TILE_UBO_BYTES};
 
 #[test]
-fn all_13_glsl_programs_compose_valid_300_es() {
+fn all_14_glsl_programs_compose_valid_300_es() {
+    assert_eq!(PROGRAM_COUNT, 14);
     assert_eq!(ProgramId::ALL.len(), PROGRAM_COUNT);
     for manual in [false, true] {
         for id in ProgramId::ALL {
@@ -36,6 +44,19 @@ fn all_13_glsl_programs_compose_valid_300_es() {
             }
         }
     }
+
+    // Verify new studio shader features across HypsometricTint, Polygon, LinePull, and Symbol.
+    let (_, hfs) = shader_sources_for(ProgramId::HypsometricTint, false);
+    assert!(hfs.contains("hypsometric_ramp") && hfs.contains("fwidth(h)"));
+
+    let (_, poly_fs) = shader_sources_for(ProgramId::Polygon, false);
+    assert!(poly_fs.contains("RELIGION_COLORS") && poly_fs.contains("LANGUAGE_COLORS"));
+    assert!(poly_fs.contains("CULTURE_COLORS") && poly_fs.contains("LAND_USE_COLORS"));
+    assert!(poly_fs.contains("eval_share_hatch"));
+
+    let (_, sym_fs) = shader_sources_for(ProgramId::Symbol, false);
+    assert!(sym_fs.contains("is_volc_active") && sym_fs.contains("is_rural_icon"));
+    assert!(sym_fs.contains("is_natural_icon") && sym_fs.contains("is_natural_text"));
 }
 
 #[test]
@@ -43,7 +64,11 @@ fn line_pull_and_post_use_idiomatic_webgl2_primitives() {
     let (lvs, lfs) = shader_sources_for(ProgramId::LinePull, false);
     assert!(lvs.contains("gl_VertexID") && lvs.contains("pull_segment_vertex"));
     assert!(lvs.contains("flat out vec4 v_fmeta"));
+    assert!(lvs.contains("v_fmeta = vec4(pv.fmeta.xyz, 0.0)"));
+    assert!(lvs.contains("SERVICE_BAND_M") && lvs.contains("is_waterfall"));
     assert!(lfs.contains("u_overrideBoxes[8]") && lfs.contains("u_overrideCount"));
+    assert!(lfs.contains("eval_rail_service") && lfs.contains("eval_waterfall"));
+    assert!(lfs.contains("eval_airship") && lfs.contains("eval_teleport"));
 
     let (clvs, clfs) = shader_sources_for(ProgramId::CityLinePull, false);
     assert!(clvs.contains("pull_segment_vertex") && clfs.contains("CITY_PALETTES[idx]"));
@@ -88,6 +113,22 @@ fn data_texture_2d_bitshift_addressing_round_trips() {
     }
 }
 
+#[test]
+fn highlight_ring_triangulates_and_packs_closed_mitered_segments() {
+    assert!(build_highlight_ring_geometry(&[]).is_none());
+    assert!(build_highlight_ring_geometry(&[0.0, 0.0, 1.0, 0.0]).is_none());
+
+    let square = [0.0, 0.0, 0.1, 0.0, 0.1, 0.1, 0.0, 0.1, 0.0, 0.0];
+    let geom = build_highlight_ring_geometry(&square).expect("valid square ring");
+    assert_eq!(geom.fill_vertices.len(), 4 * 6);
+    assert_eq!(geom.fill_indices.len(), 6);
+    assert_eq!(geom.stroke_segments.len(), 4 * 16);
+    // Every segment should enable both prev+next miters (flags == 3.0).
+    for seg in geom.stroke_segments.as_chunks::<16>().0 {
+        assert_eq!(seg[14], 3.0);
+    }
+}
+
 fn test_camera(zoom: f64) -> CameraState {
     CameraState {
         center_lon: 0.0,
@@ -100,6 +141,7 @@ fn test_camera(zoom: f64) -> CameraState {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_record(
     nx: f32,
     ny: f32,
@@ -111,6 +153,9 @@ fn make_record(
     index_count: u32,
     min_zoom: f32,
     max_zoom: f32,
+    layer: StudioLayerId,
+    entity_id: u32,
+    symbol_kind: u32,
 ) -> GpuLabelRecord {
     GpuLabelRecord {
         anchor_nx: nx,
@@ -124,32 +169,51 @@ fn make_record(
         first_index,
         index_count,
         is_ocean_pass: 0,
-        _pad: 0,
+        layer_id: layer as u32,
+        entity_id,
+        symbol_kind,
+        _pad0: 0,
+        _pad1: 0,
     }
 }
 
 #[test]
-fn label_cull_respects_priority_and_non_self_colliding_city_icon_text() {
+fn label_cull_respects_visibility_mask_priority_and_records_drawn_snapshot() {
     let cam = test_camera(5.0);
     let [cnx, cny] = lon_lat_to_mercator(0.0, 0.0);
     let (nx, ny) = (cnx as f32, cny as f32);
 
     // Capital icon (cat 14) + capital name (cat 4) at exact same anchor MUST both survive!
-    let icon = make_record(nx, ny, 6.66, 6.66, 50.0, 14, 0, 6, 0.0, 11.0);
-    let name = make_record(nx, ny, 40.0, 12.0, 40.0, 4, 6, 12, 0.0, 14.5);
+    let icon = make_record(nx, ny, 6.66, 6.66, 50.0, 14, 0, 6, 0.0, 11.0, StudioLayerId::CityLabels, 42, SYMBOL_KIND_ICON);
+    let name = make_record(nx, ny, 40.0, 12.0, 40.0, 4, 6, 12, 0.0, 14.5, StudioLayerId::CityLabels, 42, SYMBOL_KIND_TEXT);
     // Lower-priority overlapping city name at same anchor MUST be culled!
-    let dup = make_record(nx, ny, 40.0, 12.0, 20.0, 2, 18, 6, 0.0, 14.5);
-    // Off-screen label MUST be culled!
-    let offscreen = make_record(0.01, 0.01, 20.0, 10.0, 99.0, 5, 24, 6, 0.0, 22.0);
+    let dup = make_record(nx, ny, 40.0, 12.0, 20.0, 2, 18, 6, 0.0, 14.5, StudioLayerId::CityLabels, 99, SYMBOL_KIND_TEXT);
+    // Hidden volcano layer record MUST be skipped when its visibility bit is 0!
+    let hidden_volc = make_record(nx + 0.02, ny, 8.0, 8.0, 99.0, 33, 24, 6, 0.0, 22.0, StudioLayerId::Volcanoes, 7, SYMBOL_KIND_ICON);
 
     let src_indices: Vec<u32> = (0..30).collect();
+    let vis_city_only = StudioLayerId::CityLabels.bit();
     let mut grid = LabelCullGrid::default();
+    grid.clear_drawn();
     grid.reset(cam.width_px, cam.height_px);
-    let mut out = Vec::new();
-    let accepted = grid.cull_into(&cam, &[offscreen, icon, name, dup], &src_indices, &mut out);
+    let mut buckets: [Vec<u32>; WORLD_SYMBOL_LAYER_COUNT] = std::array::from_fn(|_| Vec::new());
+    let accepted = grid.cull_world_into(&cam, vis_city_only, &[hidden_volc, icon, name, dup], &src_indices, &mut buckets);
 
-    assert_eq!(accepted, 2, "icon and its name above it should both be accepted");
-    assert_eq!(out, (0..18).collect::<Vec<u32>>());
+    assert_eq!(accepted, 2, "icon and its name above it should both be accepted while hidden volcano is skipped");
+    let city_bucket = world_symbol_bucket(StudioLayerId::CityLabels as u32).unwrap();
+    let volc_bucket = world_symbol_bucket(StudioLayerId::Volcanoes as u32).unwrap();
+    assert_eq!(buckets[city_bucket], (0..18).collect::<Vec<u32>>());
+    assert!(buckets[volc_bucket].is_empty());
+
+    // Verify 12-float DrawnSymbolBox snapshot.
+    let snap = grid.pack_drawn_symbols_f32();
+    assert_eq!(snap.len(), 2 * DRAWN_SYMBOL_STRIDE);
+    assert_eq!(snap[8], 14.0);
+    assert_eq!(snap[9], StudioLayerId::CityLabels as u32 as f32);
+    assert_eq!(snap[10], 42.0);
+    assert_eq!(snap[11], SYMBOL_KIND_ICON as f32);
+    assert_eq!(snap[DRAWN_SYMBOL_STRIDE + 8], 4.0);
+    assert_eq!(snap[DRAWN_SYMBOL_STRIDE + 11], SYMBOL_KIND_TEXT as f32);
 
     let ibox = label_screen_box(&icon, 640.0, 360.0, 5.0);
     let nbox = label_screen_box(&name, 640.0, 360.0, 5.0);
@@ -157,6 +221,16 @@ fn label_cull_respects_priority_and_non_self_colliding_city_icon_text() {
     assert!(label_zoom_scale(5, 8.0) > 1.3);
     assert!(!label_zoom_visible(&icon, 12.0));
     assert!(label_zoom_visible(&name, 12.0));
+
+    // Re-run with Volcanoes enabled: volcano must now survive into its bucket and snapshot!
+    let vis_both = StudioLayerId::CityLabels.bit() | StudioLayerId::Volcanoes.bit();
+    grid.clear_drawn();
+    grid.reset(cam.width_px, cam.height_px);
+    for b in &mut buckets { b.clear(); }
+    let accepted2 = grid.cull_world_into(&cam, vis_both, &[hidden_volc, icon, name, dup], &src_indices, &mut buckets);
+    assert_eq!(accepted2, 3);
+    assert_eq!(buckets[volc_bucket], (24..30).collect::<Vec<u32>>());
+    assert_eq!(grid.drawn_symbols().len(), 3);
 }
 
 #[test]

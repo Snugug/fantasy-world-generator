@@ -1,4 +1,3 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
@@ -47,24 +46,6 @@ function cacheVersionPlugin(): Plugin {
         res.end(tileFingerprint());
       });
     },
-    configurePreviewServer(server) {
-      server.middlewares.use('/__bakeoff-save', (req, res) => {
-        if (req.method !== 'POST') {
-          res.statusCode = 405;
-          res.end();
-          return;
-        }
-        const chunks: Buffer[] = [];
-        req.on('data', (c: Buffer) => chunks.push(c));
-        req.on('end', () => {
-          const outDir = resolve(packagesDir, '../reports/bakeoff-55-host');
-          mkdirSync(outDir, { recursive: true });
-          writeFileSync(resolve(outDir, 'results.json'), Buffer.concat(chunks));
-          res.setHeader('Content-Type', 'application/json');
-          res.end('{"ok":true}');
-        });
-      });
-    },
   };
 }
 
@@ -83,12 +64,6 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    rollupOptions: {
-      input: {
-        index: resolve(appDir, 'index.html'),
-        bakeoff: resolve(appDir, 'bakeoff.html'),
-      },
-    },
   },
   plugins: [svelte(), cacheVersionPlugin()],
   worker: {

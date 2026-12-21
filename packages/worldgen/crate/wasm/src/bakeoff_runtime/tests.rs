@@ -147,3 +147,82 @@ fn lru_tile_cache_evicts_lru_and_pins_z_le_5_by_default() {
     assert_eq!(evicted, vec![(unpinned_a, 20)]);
     assert!(cache.contains(pinned_z5) && cache.contains(unpinned_b) && !cache.contains(unpinned_a));
 }
+
+#[test]
+fn studio_draw_plan_covers_all_49_layers_and_4_themes() {
+    use fmg_worldgen::bakeoff_world_gpu::StudioLayerId;
+
+    assert_eq!(ThemeId::from_style_str("clean-atlas"), ThemeId::CleanAtlas);
+    assert_eq!(ThemeId::from_style_str("fantasy-parchment"), ThemeId::FantasyParchment);
+    assert_eq!(ThemeId::from_style_str("hypsometric-relief"), ThemeId::HypsometricRelief);
+    assert_eq!(ThemeId::from_style_str("biomes-climate"), ThemeId::BiomesClimate);
+
+    for theme in ThemeId::ALL {
+        let plan_a = studio_draw_plan_ref(theme);
+        let plan_b = studio_draw_plan_ref(theme);
+        assert!(std::ptr::eq(plan_a.as_ptr(), plan_b.as_ptr()));
+        for layer in StudioLayerId::ALL {
+            assert!(
+                plan_a.iter().any(|p| p.layer == layer),
+                "{theme:?} studio draw plan missing {layer:?}"
+            );
+        }
+        let expected_post = if theme == ThemeId::FantasyParchment {
+            PostProcessKind::ParchmentGrain
+        } else {
+            PostProcessKind::CoastalShelf
+        };
+        assert_eq!(post_process_for_theme(theme), expected_post);
+    }
+}
+
+#[test]
+fn default_visibility_masks_match_studio_themes() {
+    use fmg_worldgen::bakeoff_world_gpu::StudioLayerId;
+
+    let ca = default_visibility_mask(ThemeId::CleanAtlas);
+    let fp = default_visibility_mask(ThemeId::FantasyParchment);
+    let hr = default_visibility_mask(ThemeId::HypsometricRelief);
+    let bc = default_visibility_mask(ThemeId::BiomesClimate);
+
+    assert_ne!(ca & StudioLayerId::Polities.bit(), 0);
+    assert_ne!(ca & StudioLayerId::Rails.bit(), 0);
+    assert_ne!(ca & StudioLayerId::CityRailDetails.bit(), 0);
+    assert_eq!(ca & StudioLayerId::HypsometricTint.bit(), 0);
+    assert_eq!(ca & StudioLayerId::Biomes.bit(), 0);
+
+    assert_ne!(fp & StudioLayerId::Polities.bit(), 0);
+    assert_eq!(fp & StudioLayerId::Rails.bit(), 0);
+    assert_eq!(fp & StudioLayerId::CityRailDetails.bit(), 0);
+
+    assert_ne!(hr & StudioLayerId::HypsometricTint.bit(), 0);
+    assert_eq!(hr & StudioLayerId::Polities.bit(), 0);
+    assert_eq!(hr & StudioLayerId::Borders.bit(), 0);
+    assert_eq!(hr & StudioLayerId::Routes.bit(), 0);
+
+    assert_ne!(bc & StudioLayerId::Biomes.bit(), 0);
+    assert_ne!(bc & StudioLayerId::Routes.bit(), 0);
+    assert_eq!(bc & StudioLayerId::Polities.bit(), 0);
+    assert_eq!(bc & StudioLayerId::Borders.bit(), 0);
+
+    for hidden in [
+        StudioLayerId::Provinces,
+        StudioLayerId::Municipalities,
+        StudioLayerId::Religions,
+        StudioLayerId::Languages,
+        StudioLayerId::Cultures,
+        StudioLayerId::LandUse,
+        StudioLayerId::SeismicZones,
+        StudioLayerId::ProvinceBorders,
+        StudioLayerId::MunicipalityBorders,
+        StudioLayerId::FaultLines,
+        StudioLayerId::RailServices,
+        StudioLayerId::Airships,
+        StudioLayerId::Teleportation,
+        StudioLayerId::Cells,
+    ] {
+        for mask in [ca, fp, hr, bc] {
+            assert_eq!(mask & hidden.bit(), 0, "{hidden:?} should default hidden");
+        }
+    }
+}

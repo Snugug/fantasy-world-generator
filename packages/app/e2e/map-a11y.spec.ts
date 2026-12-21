@@ -238,11 +238,9 @@ async function verifyStreetLayerAndEscapeStepUp(
   await expect(canvas).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(shell).toHaveAttribute('data-map-layer', 'streets');
-  await page.waitForTimeout(600);
-  if (await page.getByTestId('feature-inspector').isVisible()) {
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('feature-inspector')).toBeHidden();
-  }
+  await expect(page.getByTestId('feature-inspector')).toBeVisible({ timeout: 10_000 });
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('feature-inspector')).toBeHidden();
 
   await page.keyboard.press('Escape');
   await expect(shell).toHaveAttribute('data-map-layer', 'cities');

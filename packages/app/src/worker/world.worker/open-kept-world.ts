@@ -1,23 +1,25 @@
-// `openKeptWorld`, `buildWorld`.
+import { waitForWasmThreadPool } from '@fantasy-maps/worldgen';
+import {
+  buildSdfGlyphAtlas,
+  collectWorldAtlasCharset,
+} from '../../lib/renderer/sdf-glyph-atlas.js';
 import { loadCachedGlyphAtlas, saveCachedGlyphAtlas } from '../glyph-atlas-cache.js';
 import type { GenerateParams, WorkerGenerationMode, WorkerResponse } from '../protocol.js';
 import { loadCachedWorld } from '../world-cache.js';
 import {
   buildingRequestId,
   cacheKeyOf,
+  cityGeometryCache,
   getNaturalLandmarksBundle,
+  installActiveWorld,
+  keepWorld,
   latestWorldRequestId,
   type PipelineRequest,
+  postError,
   postGenerated,
-  resolvedTileVersion,
   stages,
-  tileVersionNow,
   timed,
-} from './handle-tile-request.js';
-import { installActiveWorldPipeline, keepWorld, postError } from './install-active-world-pipeline.js';
-import { cityGeometryCache, resolveRuralSiteGeometry, resolveSettlementGeometry } from './resolve-rural-site-geometry.js';
-import { collectWorldAtlasCharset, TilePipeline } from '@fantasy-maps/tiles';
-import { waitForWasmThreadPool } from '@fantasy-maps/worldgen';
+} from './world-state.js';
 
 /**
  * Opens the finished world kept under `recipeKey` (the world of `world`'s settings) as the answer
@@ -43,42 +45,46 @@ export function openKeptWorld(
     }
   };
   if (recipeKey === undefined) return fallBack();
-  void Promise.all([cacheKeyOf(recipeKey).then(loadCachedWorld), tileVersionNow]).then(async ([state, tv]) => {
-    resolvedTileVersion.now = tv;
-    if (requestId !== latestWorldRequestId.now) return;
-    if (!state) return fallBack();
-    try {
-      const kept: WorkerResponse = { type: 'madeBefore', requestId };
-      self.postMessage(kept);
-      cityGeometryCache.clear();
-      const nat = getNaturalLandmarksBundle(state);
-      const charsetKey = collectWorldAtlasCharset(state, nat.extraChars);
-      const [cachedAtlas] = await Promise.all([loadCachedGlyphAtlas(charsetKey), waitForWasmThreadPool()]);
+  void cacheKeyOf(recipeKey)
+    .then(loadCachedWorld)
+    .then(async (state) => {
       if (requestId !== latestWorldRequestId.now) return;
-      const nextPipeline = timed(requestId, 'tile-pipeline', () =>
-        new TilePipeline(state, cachedAtlas ?? undefined, resolveSettlementGeometry, {
-          naturalLandmarksSource: nat.source,
-          extraAtlasChars: nat.extraChars,
-          resolveRuralSiteGeometry,
-        }),
-      );
-      if (!cachedAtlas) {
-        void saveCachedGlyphAtlas(charsetKey, nextPipeline.glyphAtlas);
+      if (!state) return fallBack();
+      try {
+        const kept: WorkerResponse = { type: 'madeBefore', requestId };
+        self.postMessage(kept);
+        cityGeometryCache.clear();
+        const nat = getNaturalLandmarksBundle(state);
+        const charsetKey = collectWorldAtlasCharset(state, nat.extraChars);
+        const [cachedAtlas] = await Promise.all([
+          loadCachedGlyphAtlas(charsetKey),
+          waitForWasmThreadPool(),
+        ]);
+        if (requestId !== latestWorldRequestId.now) return;
+        const glyphAtlas = timed(
+          requestId,
+          'tile-pipeline',
+          () => cachedAtlas ?? buildSdfGlyphAtlas(charsetKey),
+        );
+        if (!cachedAtlas) {
+          void saveCachedGlyphAtlas(charsetKey, glyphAtlas);
+        }
+        installActiveWorld(state, glyphAtlas);
+        postGenerated(requestId, mode, state, glyphAtlas);
+        setTimeout(() => {
+          if (requestId === latestWorldRequestId.now) {
+            stages.keep(world.worldSeed, world.params, state);
+          }
+        }, 600);
+      } catch (err) {
+        postError(requestId, err);
       }
-      installActiveWorldPipeline(state, nextPipeline, recipeKey, true);
-      postGenerated(requestId, mode, state, nextPipeline);
-      setTimeout(() => {
-        if (requestId === latestWorldRequestId.now) stages.keep(world.worldSeed, world.params, state);
-      }, 600);
-    } catch (err) {
-      postError(requestId, err);
-    }
-  });
+    });
 }
 
 /**
  * Builds the complete world (including railways, sea lanes, airships, and teleportation) in a
- * single pass before revealing the map — no secondary post-reveal generation.
+ * single pass before uploading GPU world buffers and revealing the map.
  */
 export async function buildWorld(msg: PipelineRequest): Promise<void> {
   const { requestId, worldSeed, params, cacheKey, type: mode } = msg;
@@ -87,23 +93,15 @@ export async function buildWorld(msg: PipelineRequest): Promise<void> {
   if (requestId !== latestWorldRequestId.now) return;
   const nat = getNaturalLandmarksBundle(state);
   const atlasCharset = collectWorldAtlasCharset(state, nat.extraChars);
-  // Skip cold IndexedDB lookup for the glyph atlas on fresh generation: prewarmed glyphs in
-  // memory pack in < 5 ms, whereas opening a cold IDB database just to get a cache miss costs ~45 ms.
-  const nextPipeline = timed(requestId, 'tile-pipeline', () =>
-    new TilePipeline(state, undefined, resolveSettlementGeometry, {
-      naturalLandmarksSource: nat.source,
-      extraAtlasChars: nat.extraChars,
-      resolveRuralSiteGeometry,
-    }),
-  );
-  installActiveWorldPipeline(state, nextPipeline, cacheKey);
-  postGenerated(requestId, mode, state, nextPipeline);
+  // Skip cold IndexedDB lookup on fresh generation: prewarmed glyphs in memory pack in < 5 ms.
+  const glyphAtlas = timed(requestId, 'tile-pipeline', () => buildSdfGlyphAtlas(atlasCharset));
+  installActiveWorld(state, glyphAtlas);
+  postGenerated(requestId, mode, state, glyphAtlas);
   keepWorld(requestId, cacheKey, state);
-  const atlasToSave = nextPipeline.glyphAtlas;
   setTimeout(() => {
     if (requestId === latestWorldRequestId.now) {
       stages.keep(worldSeed, params, state);
-      void saveCachedGlyphAtlas(atlasCharset, atlasToSave);
+      void saveCachedGlyphAtlas(atlasCharset, glyphAtlas);
     }
   }, 1500);
 }

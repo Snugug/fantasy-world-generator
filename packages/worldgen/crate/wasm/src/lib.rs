@@ -4,6 +4,10 @@
 pub mod bakeoff_runtime;
 pub mod bakeoff_webgl2_gpu;
 
+use std::sync::Arc;
+
+use bakeoff_webgl2_gpu::BakeoffWebGl2GpuEngine;
+use fmg_worldgen::bakeoff_tiles::SliceTileCache;
 use fmg_worldgen::pipeline;
 use wasm_bindgen::prelude::*;
 
@@ -44,11 +48,12 @@ pub fn generate_markov_word(namebase: &[u8], seed: u32, used_names: &[u8]) -> Re
     pipeline::generate_markov_word_jsb(namebase, seed, used_names).map_err(err)
 }
 
-/// A decoded world kept in WASM memory, for the many per-settlement calls of city synthesis
-/// (decoding the whole world for every city would cost more than synthesizing it).
+/// A decoded world kept in WASM memory, shared lock-free (`Arc<LoadedWorld>`) across rendering,
+/// spatial hit-testing, summaries, and per-settlement city synthesis.
 #[wasm_bindgen]
 pub struct WorldHandle {
-    world: pipeline::LoadedWorld,
+    world: Arc<pipeline::LoadedWorld>,
+    slice_cache: Option<Arc<SliceTileCache>>,
 }
 
 #[wasm_bindgen]
@@ -56,11 +61,12 @@ impl WorldHandle {
     #[wasm_bindgen(constructor)]
     pub fn new(state: &[u8]) -> Result<WorldHandle, JsError> {
         Ok(WorldHandle {
-            world: pipeline::LoadedWorld::from_jsb(state).map_err(err)?,
+            world: Arc::new(pipeline::LoadedWorld::from_jsb(state).map_err(err)?),
+            slice_cache: None,
         })
     }
 
-    /// Generates a world and keeps it resident in WASM memory for instant terrain tiling & synthesis.
+    /// Generates a world and keeps it resident in WASM memory for instant rendering & synthesis.
     pub fn generate(params: &[u8], on_progress: Option<js_sys::Function>) -> Result<WorldHandle, JsError> {
         let mut progress = |index: usize, end: bool| {
             if let Some(f) = &on_progress {
@@ -68,25 +74,57 @@ impl WorldHandle {
             }
         };
         Ok(WorldHandle {
-            world: pipeline::LoadedWorld::generate_jsb(params, &mut progress).map_err(err)?,
+            world: Arc::new(pipeline::LoadedWorld::generate_jsb(params, &mut progress).map_err(err)?),
+            slice_cache: None,
         })
     }
 
     /// Runs stage 0 (`mesh`, single-threaded) so JS can overlap Rayon worker pool startup with mesh creation.
     pub fn generate_mesh(params: &[u8]) -> Result<WorldHandle, JsError> {
         Ok(WorldHandle {
-            world: pipeline::LoadedWorld::generate_mesh_jsb(params).map_err(err)?,
+            world: Arc::new(pipeline::LoadedWorld::generate_mesh_jsb(params).map_err(err)?),
+            slice_cache: None,
         })
     }
 
     /// Runs stages 1..=5 (`topology` through `routes-economies`) after `generate_mesh`.
-    pub fn finish_generate(&mut self, on_progress: Option<js_sys::Function>) {
+    pub fn finish_generate(&mut self, on_progress: Option<js_sys::Function>) -> Result<(), JsError> {
         let mut progress = |index: usize, end: bool| {
             if let Some(f) = &on_progress {
                 let _ = f.call2(&JsValue::NULL, &JsValue::from(index as u32), &JsValue::from(end));
             }
         };
-        self.world.finish_generate(&mut progress);
+        let world = Arc::get_mut(&mut self.world)
+            .ok_or_else(|| JsError::new("WorldHandle already shared with renderer"))?;
+        world.finish_generate(&mut progress);
+        self.slice_cache = None;
+        Ok(())
+    }
+
+    /// Attaches this resident `WorldHandle` directly to the Rust WebGL2 GPU-First renderer with
+    /// zero `WorldState` duplication. Returns `[min_lon, min_lat, max_lon, max_lat]`.
+    pub fn attach_to_renderer(
+        &mut self,
+        engine: &mut BakeoffWebGl2GpuEngine,
+        packed_glyph_metrics: &[f32],
+        glyph_atlas_r8: &[u8],
+        atlas_w: u32,
+        atlas_h: u32,
+    ) -> Result<Vec<f64>, JsError> {
+        if self.slice_cache.is_none() {
+            let world = Arc::get_mut(&mut self.world)
+                .ok_or_else(|| JsError::new("WorldHandle tile caches must be initialized before sharing"))?;
+            self.slice_cache = Some(Arc::new(SliceTileCache::build(world)));
+        }
+        let cache = Arc::clone(self.slice_cache.as_ref().unwrap());
+        engine.attach_loaded_world(
+            Arc::clone(&self.world),
+            cache,
+            packed_glyph_metrics,
+            glyph_atlas_r8,
+            atlas_w,
+            atlas_h,
+        )
     }
 
     /// Encodes the resident world to JSB bytes.
@@ -97,7 +135,11 @@ impl WorldHandle {
     /// Encodes the resident world without heavy vector geometry (`landmassPolygons`,
     /// `rivers[i].waterPolygons`, `rivers[i].channels`) for fast first paint.
     pub fn encode_world_light_jsb(&mut self) -> Result<Vec<u8>, JsError> {
-        self.world.encode_world_light_jsb().map_err(err)
+        if let Some(world) = Arc::get_mut(&mut self.world) {
+            world.encode_world_light_jsb().map_err(err)
+        } else {
+            self.world.to_jsb().map_err(err)
+        }
     }
 
     /// Returns `[total_river_channels, total_river_water_polygons]` for deferred fingerprinting.
@@ -111,8 +153,20 @@ impl WorldHandle {
     }
 
     /// Compiles terrain field + 8 static vector layers + river water/bars + river lines in ONE call.
-    pub fn compile_tile_bundle(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
-        self.world.compile_tile_bundle(z, x, y)
+    pub fn compile_tile_bundle(&mut self, z: u32, x: u32, y: u32) -> Result<Vec<u8>, JsError> {
+        let world = Arc::get_mut(&mut self.world)
+            .ok_or_else(|| JsError::new("WorldHandle already shared with renderer"))?;
+        Ok(world.compile_tile_bundle(z, x, y))
+    }
+
+    /// Executes pure-Rust spatial hit-testing on the resident world and returns JSB `HitTestResult`.
+    pub fn hit_test_jsb(&self, lon: f64, lat: f64, zoom: f64) -> Result<Vec<u8>, JsError> {
+        self.world.hit_test_jsb(lon, lat, zoom).map_err(err)
+    }
+
+    /// Unique non-ASCII characters across world polity, settlement, ward, river, volcano, and rural names.
+    pub fn world_extra_chars(&self) -> String {
+        self.world.world_extra_chars()
     }
 
     /// Generates a Markov word from the resident world's namebase (avoids serializing the Namebase).
@@ -121,12 +175,12 @@ impl WorldHandle {
     }
 
     /// `synthesizeSettlementGeometry(state, state.settlements[index])` as JSB.
-    pub fn synthesize_settlement_geometry(&mut self, settlement_index: usize) -> Result<Vec<u8>, JsError> {
+    pub fn synthesize_settlement_geometry(&self, settlement_index: usize) -> Result<Vec<u8>, JsError> {
         self.world.synthesize_settlement_geometry_jsb(settlement_index).map_err(err)
     }
 
     /// `{ naturalLandmarks, lakeNames, lakeOutlines, volcanoSacredReligionIds }` as JSB.
-    pub fn natural_landmarks_jsb(&mut self) -> Result<Vec<u8>, JsError> {
+    pub fn natural_landmarks_jsb(&self) -> Result<Vec<u8>, JsError> {
         self.world.natural_landmarks_jsb().map_err(err)
     }
 
@@ -136,7 +190,7 @@ impl WorldHandle {
     }
 
     /// `Record<"polity:<id>" | "province:<id>" | "municipality:<id>", TerritoryGeographySummary>` as JSB.
-    pub fn territory_geography_jsb(&mut self) -> Result<Vec<u8>, JsError> {
+    pub fn territory_geography_jsb(&self) -> Result<Vec<u8>, JsError> {
         self.world.territory_geography_jsb().map_err(err)
     }
 
@@ -162,7 +216,7 @@ impl WorldHandle {
     }
 
     /// `synthesizeRuralSiteGeometry(state, state.ruralSites[index])` as JSB.
-    pub fn synthesize_rural_site_geometry(&mut self, site_index: usize) -> Result<Vec<u8>, JsError> {
+    pub fn synthesize_rural_site_geometry(&self, site_index: usize) -> Result<Vec<u8>, JsError> {
         self.world.synthesize_rural_site_geometry_jsb(site_index).map_err(err)
     }
 }

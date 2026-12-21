@@ -1,6 +1,6 @@
 <script lang="ts">
   import { resolveSettlementScaleBand, type Settlement } from '@fantasy-maps/core';
-  import type { HitTestResult } from '@fantasy-maps/tiles';
+  import type { HitTestResult } from '../../renderer/hit-types.js';
   import { buildBreadcrumbs, STRATA_ORDER } from '../../inspector/inspector-model.js';
   import { formatArchitectureHeritage, formatLanguageMeta, formatSlugLabel } from '../../studioHelpers.js';
   import { townCharacter, townSummary, townTrade, wealthBucket } from '../../town-standing.js';

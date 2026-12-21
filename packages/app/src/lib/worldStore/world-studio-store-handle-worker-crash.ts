@@ -12,16 +12,13 @@ export function worldStudioStoreHandleWorkerCrash(self: WorldStudioStore, messag
   self.progress = crashProgress(self.progress, message, () => self.idleCrashProgress());
   self.isGenerating = false;
   self.hitTestInFlight = false;
-  self.resetTileQueues();
+  self.pendingTileCount = 0;
+  self.prewarmedSettlementIds.clear();
   self.cityA11yInFlight.clear();
+  for (const pending of self.pendingCaptures.values()) {
+    pending.reject(new Error(message));
+  }
+  self.pendingCaptures.clear();
   self.worldSeq++;
-  self.religionsOverlayRequestedWorldSeq = 0;
-  self.languagesOverlayRequestedWorldSeq = 0;
-  self.culturesOverlayRequestedWorldSeq = 0;
-  self.provincesOverlayRequestedWorldSeq = 0;
-  self.municipalitiesOverlayRequestedWorldSeq = 0;
-  self.seismicOverlayRequestedWorldSeq = 0;
-  self.cellsOverlayRequestedWorldSeq = 0;
-  self.landUseOverlayRequestedWorldSeq = 0;
   self.errorMessage = message;
 }
