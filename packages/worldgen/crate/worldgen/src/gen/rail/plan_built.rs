@@ -1,5 +1,7 @@
 //! The network as built: its charged length by land, the built graph and the axis of each station.
 
+use std::rc::Rc;
+
 use rustc_hash::FxHashMap;
 
 use crate::core::WorldState;
@@ -27,7 +29,7 @@ pub struct PlanBuilt<'a> {
 #[derive(Clone, Debug)]
 pub struct FeederTonnes {
     pub built_links: RailLinks,
-    pub economy: RailEconomy,
+    pub economy: Rc<RailEconomy>,
     /// `fromStation`: rail metres from a station to every other, by station id (a pure memo).
     from_station: FxHashMap<u32, FxHashMap<u32, f64>>,
 }
@@ -90,7 +92,7 @@ impl<'a> Plan<'a> {
         let built_links = self.rail_links(&[]);
         let chain_traffic = self.traffic_over(&built_links);
         self.reports.feeder_tonnes =
-            Some(FeederTonnes { built_links: built_links.clone(), economy: self.economy().clone(), from_station: FxHashMap::default() });
+            Some(FeederTonnes { built_links: built_links.clone(), economy: self.economy_rc(), from_station: FxHashMap::default() });
         let any = !built_graph.edges.is_empty();
         self.built = PlanBuilt { built_graph: Some(built_graph), built_links, chain_traffic };
         any
@@ -194,7 +196,7 @@ impl<'a> Plan<'a> {
     /// The axis of each station two tracks of one line run through: along the line through it as
     /// finally laid (read to the next station or THROUGH_SIGHT_M out each way).
     fn through_axes(&self, built_items: &[Vec<u32>]) -> FxHashMap<u32, [f64; 2]> {
-        let mut sights: FxHashMap<u32, Vec<[f64; 2]>> = FxHashMap::default();
+        let mut sights: FxHashMap<u32, (u8, [[f64; 2]; 2])> = FxHashMap::default();
         for p in built_items {
             for i in 0..p.len() {
                 let st = p[i];
@@ -212,13 +214,17 @@ impl<'a> Plan<'a> {
                         .map(way_at)
                         .find(|&c| self.world.settlement_cells.contains(&c) || self.world.cell_meters(st, c) >= THROUGH_SIGHT_M)
                         .unwrap_or_else(|| way_at(way_len - 1));
-                    sights.entry(st).or_default().push(self.world.dir_of(st, far));
+                    let entry = sights.entry(st).or_insert((0, [[0.0; 2]; 2]));
+                    if (entry.0 as usize) < 2 {
+                        entry.1[entry.0 as usize] = self.world.dir_of(st, far);
+                    }
+                    entry.0 = entry.0.saturating_add(1);
                 }
             }
         }
         let mut through_axis: FxHashMap<u32, [f64; 2]> = FxHashMap::default();
-        for (&st, ds) in &sights {
-            if ds.len() != 2 || self.world.rail_graph.pinned_tangent.contains_key(&st) {
+        for (&st, &(cnt, ds)) in &sights {
+            if cnt != 2 || self.world.rail_graph.pinned_tangent.contains_key(&st) {
                 continue;
             }
             let (d1, d2) = (ds[0], ds[1]);

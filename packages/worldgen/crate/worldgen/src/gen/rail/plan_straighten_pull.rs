@@ -87,15 +87,7 @@ impl<'a> Plan<'a> {
     /// Whether straight piece `r` may replace the stretch's cells `i..=j` (`pulled_so_far`: the cells pulled before).
     fn pull_fits(&mut self, ps: &PullStretch<'_, 'a>, r: &[u32], i: usize, j: usize, pulled_so_far: &[u32], g: &mut PlanarRailGraphState<'a>) -> bool {
         let (seg, n) = (ps.seg, ps.n);
-        if (i..j).any(|k| g.edges.contains(&edge_key(seg[k], seg[k + 1]))) {
-            return false;
-        }
-        if !(self.straight_ground_cost(seg[i], seg[j]) <= self.way_ground_cost(seg, i, j)) {
-            return false;
-        }
-        let mut own2: FxHashSet<u32> = ps.own.clone();
-        own2.extend(pulled_so_far.iter().copied());
-        if !self.piece_ok(r, &own2, ps.land, g) || self.passes_watched(ps.watch, r) {
+        if !self.piece_ok_with(r, ps.own, pulled_so_far, ps.land, g) || self.passes_watched(ps.watch, r) {
             return false;
         }
         if i == 0 && !self.leaves_station(seg[0], r[1], ps.into_start, g) {
@@ -111,9 +103,10 @@ impl<'a> Plan<'a> {
     pub fn pull_tight(&mut self, path: &[u32], g: &mut PlanarRailGraphState<'a>) -> Vec<u32> {
         let land = self.world.land_comp[path[0] as usize];
         let mut out: Vec<u32> = vec![path[0]];
-        let segs = self.world.split_at_stations(path);
-        for si in 0..segs.len() {
-            let seg = &segs[si];
+        let ranges = self.world.split_ranges_at_stations(path);
+        for si in 0..ranges.len() {
+            let (lo, hi) = ranges[si];
+            let seg = &path[lo..=hi];
             let n = seg.len() - 1;
             if n < 2 {
                 out.extend_from_slice(&seg[1..]);
@@ -123,7 +116,7 @@ impl<'a> Plan<'a> {
             for c in seg {
                 own.remove(c);
             }
-            let next = segs.get(si + 1);
+            let next = ranges.get(si + 1).map(|&(nlo, nhi)| &path[nlo..=nhi]);
             let reach_km = self.world.cell_meters(seg[0], seg[n]) / 1000.0 + RAIL_PLAN_RULES.major_call_km + self.calls.cell_km;
             let watch = self.watch_of(seg, land, reach_km);
             let ps = PullStretch {
@@ -155,10 +148,14 @@ impl<'a> Plan<'a> {
             let mut found: Option<Vec<u32>> = None;
             let mut j = n;
             while j > i + 1 {
-                if let Some(r) = self.raster_line(seg[i], seg[j]) {
-                    if self.pull_fits(ps, &r, i, j, &pulled[..pulled.len() - 1], g) {
-                        found = Some(r);
-                        break;
+                if !(i..j).any(|k| g.edges.contains(&edge_key(seg[k], seg[k + 1])))
+                    && self.straight_ground_cost(seg[i], seg[j]) <= self.way_ground_cost(seg, i, j)
+                {
+                    if let Some(r) = self.raster_line(seg[i], seg[j]) {
+                        if self.pull_fits(ps, &r, i, j, &pulled[..pulled.len() - 1], g) {
+                            found = Some(r);
+                            break;
+                        }
                     }
                 }
                 j -= 1;
@@ -238,8 +235,18 @@ impl<'a> Plan<'a> {
     }
 }
 
-/// Whether no value of `xs` repeats.
+/// Whether no value of `xs` repeats (stack-checked for short paths to avoid hash allocations).
 pub(crate) fn all_distinct(xs: &[u32]) -> bool {
+    if xs.len() <= 32 {
+        for i in 0..xs.len() {
+            for j in (i + 1)..xs.len() {
+                if xs[i] == xs[j] {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
     let mut s: FxHashSet<u32> = FxHashSet::default();
     xs.iter().all(|&x| s.insert(x))
 }

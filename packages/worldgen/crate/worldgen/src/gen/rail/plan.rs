@@ -78,6 +78,10 @@ impl<'a> Plan<'a> {
     /// A plan of the world `args` describes, every part still empty.
     fn new(mut args: RailPlanArgs<'a>, reports: RailReports) -> Self {
         let world = PlanWorld::build(&mut args);
+        let route_line = PlanRouteLine {
+            scratch: args.memo.route_line_scratch.take().unwrap_or_default(),
+            ..PlanRouteLine::default()
+        };
         Plan {
             args,
             report: RailPlanReport::new(),
@@ -86,7 +90,7 @@ impl<'a> Plan<'a> {
             calls: PlanCalls::default(),
             corridor: PlanCorridor::default(),
             legs: PlanLegs::default(),
-            route_line: PlanRouteLine::default(),
+            route_line,
             hours: PlanHours::default(),
             crowding: PlanCrowding::default(),
             through_running: PlanThroughRunning::default(),
@@ -146,6 +150,9 @@ impl<'a> Plan<'a> {
         memo.bridge_spans = take(&mut self.corridor.bridge_spans);
         memo.legs_scratch = Some(take(&mut self.legs.scratch));
         memo.straighten = Some(take(&mut self.straighten));
+        memo.hours_scratch = Some(take(&mut self.hours));
+        memo.through_scratch = Some(take(&mut self.through_running.scratch));
+        memo.route_line_scratch = Some(take(&mut self.route_line.scratch));
         self.reports.report = Some(self.report);
         (self.args, self.reports)
     }

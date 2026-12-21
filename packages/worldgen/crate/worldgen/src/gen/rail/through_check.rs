@@ -4,7 +4,7 @@
 use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::is_major_place;
-use crate::gen::rail::plan_economy::RailLinks;
+use crate::gen::rail::plan_economy::{RailLinks, RailMetersSearch};
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -24,6 +24,8 @@ pub(super) struct ThroughCheck<'l> {
     runs: Runs,
     /// The journeys from the station last read.
     pub(super) journeys: Journeys,
+    /// Reusable Dijkstra scratch for `ends_ok`.
+    pub(super) end_search: RailMetersSearch,
 }
 
 /// A through-running check's caches and buffers while no check runs, so the next starts with
@@ -35,6 +37,7 @@ pub struct ThroughScratch {
     turns_kept: FxHashMap<u32, bool>,
     runs: Runs,
     journeys: Journeys,
+    end_search: RailMetersSearch,
 }
 
 /// Buffers a run from a station is worked out in.
@@ -62,27 +65,28 @@ pub(super) struct Journeys {
 }
 
 impl<'l> ThroughCheck<'l> {
-    /// A check of `segs` (the path's stretches) on `links`, in the room `scratch` holds.
-    pub(super) fn new(p: &Plan<'_>, segs: &[Vec<u32>], links: &'l RailLinks, scratch: ThroughScratch) -> Self {
+    /// A check of `path`'s station ranges `ranges` on `links`, in the room `scratch` holds.
+    pub(super) fn new(p: &Plan<'_>, path: &[u32], ranges: &[(usize, usize)], links: &'l RailLinks, scratch: ThroughScratch) -> Self {
         let id_span = p.world.id_span as u64;
-        let ThroughScratch { mut path_side, mut side_kept, mut turns_kept, runs, journeys } = scratch;
+        let ThroughScratch { mut path_side, mut side_kept, mut turns_kept, runs, journeys, end_search } = scratch;
         path_side.clear();
         side_kept.clear();
         turns_kept.clear();
-        for seg in segs {
+        for &(lo, hi) in ranges {
+            let seg = &path[lo..=hi];
             let a = p.world.settlement_by_cell[&seg[0]];
             let b = p.world.settlement_by_cell[&seg[seg.len() - 1]];
             path_side.insert(a.id as u64 * id_span + b.id as u64, p.world.rail_graph.side_of(a.cell_id, seg[1]));
             path_side.insert(b.id as u64 * id_span + a.id as u64, p.world.rail_graph.side_of(b.cell_id, seg[seg.len() - 2]));
         }
         let far_limit = RULES.far_km * 1000.0 * RULES.far_detour;
-        ThroughCheck { links, path_side, id_span, side_kept, turns_kept, far_limit, runs, journeys }
+        ThroughCheck { links, path_side, id_span, side_kept, turns_kept, far_limit, runs, journeys, end_search }
     }
 
     /// The check's caches and buffers, for the next check.
     pub(super) fn into_scratch(self) -> ThroughScratch {
-        let ThroughCheck { path_side, side_kept, turns_kept, runs, journeys, .. } = self;
-        ThroughScratch { path_side, side_kept, turns_kept, runs, journeys }
+        let ThroughCheck { path_side, side_kept, turns_kept, runs, journeys, end_search, .. } = self;
+        ThroughScratch { path_side, side_kept, turns_kept, runs, journeys, end_search }
     }
 
     #[inline]

@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
-fn shortest_paths_indexed(
+pub(super) fn shortest_paths_indexed(
     adj: &Adjacency,
     source: usize,
     land_only: bool,
@@ -47,7 +47,7 @@ fn shortest_paths_indexed(
     }
 }
 
-fn shortest_paths_lazy(
+pub(super) fn shortest_paths_lazy(
     adj: &Adjacency,
     source: usize,
     land_only: bool,
@@ -111,7 +111,7 @@ pub struct BestEnd {
 }
 
 /// Cheapest way to finish at `node` with the goods back on land.
-fn best_end(sp: &ShortestPaths, node: usize) -> BestEnd {
+pub(super) fn best_end(sp: &ShortestPaths, node: usize) -> BestEnd {
     let mut state = node * CLASSES;
     let mut cost = sp.dist[state];
     for c in 1..CLASSES {
@@ -262,33 +262,15 @@ pub fn settlement_cost_matrices(
     let active_nodes: Vec<usize> = nodes.iter().copied().flatten().collect();
     paths.precompute_batch(&active_nodes, false);
 
-    // Pre-identify every origin needing a land-only search and run those Dijkstras in parallel too.
-    let mut land_needed: Vec<usize> = Vec::new();
-    for (i, from) in nodes.iter().enumerate() {
-        let Some(from) = *from else { continue };
-        let all = paths.from(from, false);
-        for (j, to) in nodes.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            let Some(to) = *to else { continue };
-            let end = best_end(&all, to);
-            if end.cost.is_finite() && all.used_water[end.state] != 0 {
-                land_needed.push(from);
-                break;
-            }
-        }
-    }
-    paths.precompute_batch(&land_needed, true);
-
     let mut goods = Vec::with_capacity(nodes.len());
     let mut market = Vec::with_capacity(nodes.len());
+    let mut land_origins: Vec<(usize, usize)> = Vec::new();
     for (i, from) in nodes.iter().enumerate() {
         let mut g = vec![f64::INFINITY; settlement_ids.len()];
         let mut m = vec![f64::INFINITY; settlement_ids.len()];
         if let Some(from) = *from {
             let all = paths.from(from, false);
-            let mut land: Option<Rc<ShortestPaths>> = None;
+            let mut needs_land = false;
             for (j, to) in nodes.iter().enumerate() {
                 let Some(to) = *to else { continue };
                 if i == j {
@@ -300,15 +282,32 @@ pub fn settlement_cost_matrices(
                 g[j] = end.cost;
                 if !end.cost.is_finite() || all.used_water[end.state] == 0 {
                     m[j] = end.cost;
-                    continue;
+                } else {
+                    needs_land = true;
                 }
-                let l = land.get_or_insert_with(|| paths.from(from, true));
-                let by_land = best_end(l, to).cost;
-                m[j] = if by_land.is_finite() { by_land } else { end.cost };
+            }
+            if needs_land {
+                land_origins.push((i, from));
             }
         }
         goods.push(g);
         market.push(m);
+    }
+
+    let land_rows = super::cost_only_search::compute_land_only_market_rows(
+        &paths.adj,
+        paths.heap.is_some(),
+        graph.node_count * CLASSES,
+        &nodes,
+        &land_origins,
+    );
+    for (row_i, land_row) in land_rows {
+        for j in 0..settlement_ids.len() {
+            if !market[row_i][j].is_finite() && goods[row_i][j].is_finite() {
+                let by_land = land_row[j];
+                market[row_i][j] = if by_land.is_finite() { by_land } else { goods[row_i][j] };
+            }
+        }
     }
     CostMatrices { goods, market }
 }

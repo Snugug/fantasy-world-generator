@@ -5,9 +5,9 @@ use super::emit::Emit;
 use super::rules::{STATION_OFF_CENTRE_SHARE, STATION_SIGHT_CELLS};
 use super::services_rules::THROUGH_RUNNING_MAX_TURN_DEG;
 use crate::core::Settlement;
-use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
-use crate::gen::road_graph::lake_dry_index::{get_lake_polygon_index, LakePolygonIndex};
-use crate::gen::road_graph::river_crossing_index::{get_river_crossing_index, RiverCrossingIndex};
+use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
+use crate::gen::road_graph::lake_dry_index::LakePolygonIndex;
+use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::voronoi_geom::find_nearest_cell;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::PI;
@@ -44,12 +44,14 @@ impl DryGround {
 impl Emit<'_, '_> {
     /// Per-station `(lon, lat)` rail anchors: every station point (off-centre through-station or
     /// coastal terminus) strictly on dry land outside lakes and major river channels.
-    pub(super) fn compute_station_points(&self) -> FxHashMap<u32, [f64; 2]> {
+    pub(super) fn compute_station_points(&mut self) -> FxHashMap<u32, [f64; 2]> {
         let state = self.args.state;
+        self.args.laid_ground.ensure_world(state);
+        let lw = self.args.laid_ground.world();
         let ground = DryGround {
-            dry: get_rendered_dry_land_index(state),
-            lakes: get_lake_polygon_index(state),
-            rivers: get_river_crossing_index(state),
+            dry: Arc::clone(&lw.dry_idx),
+            lakes: Arc::clone(&lw.lake_idx),
+            rivers: Arc::clone(&lw.river_idx),
         };
         let pinned_at: FxHashSet<u32> = self
             .args

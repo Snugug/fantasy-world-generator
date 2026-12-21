@@ -178,30 +178,36 @@ fn node_at(node_of_cell: &mut FxHashMap<usize, usize>, node_count: &mut usize, c
 
 struct Neighbours<'a> {
     net: &'a LandNetwork,
-    cache: FxHashMap<usize, Rc<Vec<usize>>>,
     settlement_cells: FxHashSet<usize>,
 }
 
 impl Neighbours<'_> {
-    fn of(&mut self, c: usize) -> Rc<Vec<usize>> {
-        let road_graph = &self.net.road_graph;
-        self.cache
-            .entry(c)
-            .or_insert_with(|| {
-                let mut list: Vec<usize> =
-                    road_graph.node_neighbors.get(&c).map(|s| s.iter().copied().collect()).unwrap_or_default();
-                list.sort_unstable();
-                Rc::new(list)
-            })
-            .clone()
+    /// Returns the 2 neighbours of a degree-2 cell without allocating, or `None` if degree != 2.
+    #[inline]
+    fn pair_of(&self, c: usize) -> Option<(usize, usize)> {
+        let s = self.net.road_graph.node_neighbors.get(&c)?;
+        if s.len() != 2 {
+            return None;
+        }
+        let mut it = s.iter();
+        Some((*it.next().unwrap(), *it.next().unwrap()))
     }
 
-    fn is_node_cell(&mut self, c: usize) -> bool {
+    #[inline]
+    fn is_node_cell(&self, c: usize) -> bool {
         if self.settlement_cells.contains(&c) {
             return true;
         }
-        let nb = self.of(c);
-        nb.len() != 2 || surface_of(self.net, c, nb[0]) != surface_of(self.net, c, nb[1])
+        let Some((a, b)) = self.pair_of(c) else { return true };
+        surface_of(self.net, c, a) != surface_of(self.net, c, b)
+    }
+
+    fn sorted_into(&self, c: usize, out: &mut Vec<usize>) {
+        out.clear();
+        if let Some(s) = self.net.road_graph.node_neighbors.get(&c) {
+            out.extend(s.iter().copied());
+            out.sort_unstable();
+        }
     }
 }
 
@@ -240,27 +246,32 @@ struct TransportNodes {
 /// One transport edge per chain of road between node cells, and the edge each mesh edge is on.
 fn road_chain_edges(
     measure: &ChainMeasure<'_>,
-    nbs: &mut Neighbours<'_>,
+    nbs: &Neighbours<'_>,
     nodes: &mut TransportNodes,
 ) -> (Vec<TransportEdge>, FxHashMap<RoadEdgeKey, usize>) {
     let net = measure.net;
     let mut edges: Vec<TransportEdge> = Vec::new();
-    let mut edge_of_mesh_edge: FxHashMap<RoadEdgeKey, usize> = FxHashMap::default();
+    let mut edge_of_mesh_edge: FxHashMap<RoadEdgeKey, usize> =
+        FxHashMap::with_capacity_and_hasher(net.road_graph.edges.len(), Default::default());
+    let mut firsts: Vec<usize> = Vec::with_capacity(8);
+    let mut chain: Vec<usize> = Vec::with_capacity(32);
     for &c in &net.road_graph.nodes {
         if !nbs.is_node_cell(c) {
             continue;
         }
-        let firsts = nbs.of(c);
-        for &first in firsts.iter() {
+        nbs.sorted_into(c, &mut firsts);
+        for &first in &firsts {
             if edge_of_mesh_edge.contains_key(&road_edge_key(c, first)) {
                 continue;
             }
-            let mut chain = vec![c, first];
+            chain.clear();
+            chain.push(c);
+            chain.push(first);
             let mut prev = c;
             let mut cur = first;
             while !nbs.is_node_cell(cur) {
-                let nb = nbs.of(cur);
-                let next = if nb[0] == prev { nb[1] } else { nb[0] };
+                let (a, b) = nbs.pair_of(cur).expect("degree-2 non-node cell");
+                let next = if a == prev { b } else { a };
                 chain.push(next);
                 prev = cur;
                 cur = next;
@@ -310,10 +321,10 @@ pub fn build_transport(net: &LandNetwork, state: &WorldState, lanes: &[WaterLane
         node_of_settlement.insert(s.id, n);
         settlement_cells.insert(s.cell_id as usize);
     }
-    let mut nbs = Neighbours { net, cache: FxHashMap::default(), settlement_cells };
+    let nbs = Neighbours { net, settlement_cells };
 
     let measure = ChainMeasure { net, state, dist: &spatial.half_edge_dist_meters, river_threshold };
-    let (mut edges, edge_of_mesh_edge) = road_chain_edges(&measure, &mut nbs, &mut nodes);
+    let (mut edges, edge_of_mesh_edge) = road_chain_edges(&measure, &nbs, &mut nodes);
 
     let lane_edge_ids: Vec<Option<usize>> = lanes
         .iter()

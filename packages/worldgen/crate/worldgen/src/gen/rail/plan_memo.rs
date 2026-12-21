@@ -7,7 +7,7 @@ use super::lay_layers::{GateSteps, GateStepsKey};
 use super::lay_rules::LaidStretch;
 use super::rules::RAILWAY_ENGINEERING_RULES;
 use super::step_ground::HalfEdgeMetrics;
-use crate::core::{Route, Settlement};
+use crate::core::Settlement;
 use crate::gen::rail_economics::{RailEconomy, RAIL_ECONOMICS};
 use crate::gen::rail_ground::{GroundProfile, GroundProfileOpts};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -55,8 +55,6 @@ pub struct TakenLine {
 /// What the services of the last plan are worked out from, when asked (set in planEmit, run by generate).
 #[derive(Clone, Debug, Default)]
 pub struct ServicesAsked {
-    pub rail_routes: Vec<Route>,
-    pub water_port_ids: FxHashSet<u32>,
     pub bulk_ids: FxHashSet<u32>,
 }
 
@@ -105,7 +103,13 @@ pub struct RailPlanMemo<'a> {
     /// How many plans have been made with this memo.
     pub round: u32,
     /// buildRailEconomy for the world and the routes rail is planned over.
-    pub economy: Option<RailEconomy>,
+    pub economy: Option<Rc<RailEconomy>>,
+    /// Reusable `PlanHours` (`idx`, `demand_by`, `h`, scratch buffers) across replan rounds.
+    pub hours_scratch: Option<super::plan_hours::PlanHours>,
+    /// Reusable `ThroughScratch` across replan rounds.
+    pub through_scratch: Option<super::through_check::ThroughScratch>,
+    /// Reusable `PlanRouteLine` scratch (`forbid`, `cleared`, `leg_failures`, `ellipse`) across replan rounds.
+    pub route_line_scratch: Option<super::plan_route_line::RouteLineScratch>,
     /// Hours between every two settlements by road and water, before any rail.
     pub road_hours: Option<Vec<f64>>,
     /// Metres between the two cell centres of each half-edge (NaN: not yet worked out).

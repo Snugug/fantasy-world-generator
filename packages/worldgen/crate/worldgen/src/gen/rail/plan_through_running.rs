@@ -5,7 +5,7 @@
 use crate::core::Settlement;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_corridor::StopsShort;
-use crate::gen::rail::plan_economy::{rail_meters_over, RailLinks};
+use crate::gen::rail::plan_economy::RailLinks;
 use crate::gen::rail::through_check::{Journeys, ThroughCheck, ThroughScratch};
 use crate::gen::rail::plan_roundabout::JourneyFault;
 use crate::gen::rail::plan_route_line::RouteLineOpts;
@@ -33,38 +33,39 @@ fn far_round(d: f64, m: f64) -> bool {
 }
 
 impl<'a> Plan<'a> {
-    /// Resets the through-running stage's state.
+    /// Resets the through-running stage's state, reusing `memo.through_scratch` across replan rounds.
     pub fn plan_through_running(&mut self) {
-        self.through_running = PlanThroughRunning::default();
+        let scratch = self.args.memo.through_scratch.take().unwrap_or_default();
+        self.through_running = PlanThroughRunning { station_cells_all: FxHashSet::default(), scratch };
     }
 
     /// Whether laying `path` keeps every journey it touches within the rules (`links` default to
     /// the network's with the path's stretches). With `collect`, every station is read and each
     /// breach is added to it instead of ending the check.
     pub fn through_running_ok(&mut self, path: &[u32], collect: Option<&mut Faults>, links: Option<&RailLinks>) -> bool {
-        let segs = self.world.split_at_stations(path);
+        let ranges = self.world.split_ranges_at_stations(path);
         let owned_links;
         let links: &RailLinks = match links {
             Some(l) => l,
             None => {
-                owned_links = self.rail_links(&segs);
+                owned_links = self.world.links_with_path(path);
                 &owned_links
             }
         };
         let scratch = std::mem::take(&mut self.through_running.scratch);
-        let mut ck = ThroughCheck::new(self, &segs, links, scratch);
-        let ok = self.journeys_and_ends_ok(&mut ck, path, &segs, collect);
+        let mut ck = ThroughCheck::new(self, path, &ranges, links, scratch);
+        let ok = self.journeys_and_ends_ok(&mut ck, path, &ranges, collect);
         self.through_running.scratch = ck.into_scratch();
         ok
     }
 
     /// Whether every journey from the stations `path` touches, and every line end it makes, is
     /// within the rules (with `collect`, every station is read).
-    fn journeys_and_ends_ok(&mut self, ck: &mut ThroughCheck<'_>, path: &[u32], segs: &[Vec<u32>], mut collect: Option<&mut Faults>) -> bool {
+    fn journeys_and_ends_ok(&mut self, ck: &mut ThroughCheck<'_>, path: &[u32], ranges: &[(usize, usize)], mut collect: Option<&mut Faults>) -> bool {
         let touched: Vec<u32> = if collect.is_some() {
             self.world.stations.iter().copied().collect()
         } else {
-            self.stops_on(path).iter().map(|s| s.id).collect()
+            path.iter().filter_map(|c| self.world.settlement_by_cell.get(c).map(|s| s.id)).collect()
         };
         let froms: &[u32] = if self.crowding.rings_are_no_journey && collect.is_none() { &[] } else { &touched };
         for &from in froms {
@@ -72,7 +73,7 @@ impl<'a> Plan<'a> {
                 return false;
             }
         }
-        self.ends_ok(ck, path, segs, &touched, collect)
+        self.ends_ok(ck, path, ranges, &touched, collect)
     }
 
     /// Whether every journey from station `from` is within the rules.
@@ -142,27 +143,41 @@ impl<'a> Plan<'a> {
         &mut self,
         ck: &mut ThroughCheck<'_>,
         path: &[u32],
-        segs: &[Vec<u32>],
+        ranges: &[(usize, usize)],
         touched: &[u32],
         mut collect: Option<&mut Faults>,
     ) -> bool {
+        if path.is_empty() {
+            return true;
+        }
         let cone_cos = f64::cos((RULES.stop_short_cone_deg * std::f64::consts::PI) / 180.0);
         let links = ck.links;
-        for id in links.stations() {
-            if links.count(id) != 1 {
-                continue;
-            }
+        // Only stations actually on `path` with degree 1 in `links` can pass `path.contains(&me.cell_id)`;
+        // sort by ascending id to match `links.stations()` order without allocating `links.stations()`.
+        let mut path_ends: Vec<u32> = path
+            .iter()
+            .filter_map(|c| self.world.settlement_by_cell.get(c).map(|s| s.id))
+            .filter(|&id| links.count(id) == 1)
+            .collect();
+        if path_ends.is_empty() {
+            return true;
+        }
+        path_ends.sort_unstable();
+        path_ends.dedup();
+        for id in path_ends {
             let (only, _) = links.of(id).next().expect("one stretch");
             let me: &'a Settlement = self.world.settlement_by_id[&id];
             // Only an end this path makes, near it.
             let near = |t: &u32| self.world.dist(self.world.settlement_by_id[t], me) < RULES.far_km * 1000.0 * 2.0;
-            if !touched.iter().any(near) || !path.contains(&me.cell_id) {
+            if !touched.iter().any(near) {
                 continue;
             }
-            let ahead = self.world.dir_of(self.end_first_cell(ck, segs, me, only), me.cell_id);
-            let by_rail = rail_meters_over(links, id);
-            for &o in &by_rail.order {
-                let m = by_rail.meters[&o];
+            let ahead = self.world.dir_of(self.end_first_cell(ck, path, ranges, me, only), me.cell_id);
+            let mut end_search = std::mem::take(&mut ck.end_search);
+            end_search.run(links, id);
+            let mut stop_err = false;
+            for &o in &end_search.found.order {
+                let m = end_search.found.meters[&o];
                 let so: &'a Settlement = self.world.settlement_by_id[&o];
                 if o == id || !self.stops_short_of(me, so, m, path) || !(dot(ahead, self.world.dir_of(me.cell_id, so.cell_id)) >= cone_cos) {
                     continue;
@@ -177,6 +192,11 @@ impl<'a> Plan<'a> {
                 }
                 self.corridor.neighbours_why = format!("{} ends heading at {}", me.name, so.name);
                 self.corridor.stops_short = Some(StopsShort { at: id, to: so });
+                stop_err = true;
+                break;
+            }
+            ck.end_search = end_search;
+            if stop_err {
                 return false;
             }
         }
@@ -194,9 +214,12 @@ impl<'a> Plan<'a> {
     }
 
     /// The first cell of the one track at end `me` (towards station `nb`).
-    fn end_first_cell(&self, ck: &ThroughCheck<'_>, segs: &[Vec<u32>], me: &Settlement, nb: u32) -> u32 {
+    fn end_first_cell(&self, ck: &ThroughCheck<'_>, path: &[u32], ranges: &[(usize, usize)], me: &Settlement, nb: u32) -> u32 {
         let pc = if ck.path_side.contains_key(&ck.key(me.id, nb)) {
-            segs.iter().find(|seg| seg[0] == me.cell_id || seg[seg.len() - 1] == me.cell_id)
+            ranges.iter().find_map(|&(lo, hi)| {
+                let seg = &path[lo..=hi];
+                (seg[0] == me.cell_id || seg[seg.len() - 1] == me.cell_id).then_some(seg)
+            })
         } else {
             None
         };

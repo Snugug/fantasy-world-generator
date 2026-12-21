@@ -143,21 +143,23 @@ fn append_goods_demand(
     struct Cand {
         from: u32,
         to: u32,
-        fi: usize,
-        ti: usize,
+        fi: u32,
+        ti: u32,
         cost: f64,
     }
     let n = sorted.len();
+    let mut remaining: Vec<Option<f64>> = vec![None; n];
+    let mut candidates: Vec<Cand> = Vec::new();
     for &good in TRADE_GOODS {
         let reach = reach_cost(TRADE_GOOD_SPECS[good as usize].value_to_weight);
-        let mut remaining: Vec<Option<f64>> = vec![None; n];
+        remaining.fill(None);
         for (i, s) in sorted.iter().enumerate() {
             let v = s.goods.surplus_deficit.get_or0(good);
             if v.abs() > MIN_SHIPMENT_TONNES {
                 remaining[i] = Some(v);
             }
         }
-        let mut candidates: Vec<Cand> = Vec::new();
+        candidates.clear();
         for (fi, f) in sorted.iter().enumerate() {
             if remaining[fi].unwrap_or(0.0) <= 0.0 {
                 continue;
@@ -168,18 +170,19 @@ fn append_goods_demand(
                 }
                 let c = cost(f.id, t.id);
                 if c.is_finite() && c <= reach {
-                    candidates.push(Cand { from: f.id, to: t.id, fi, ti, cost: c });
+                    candidates.push(Cand { from: f.id, to: t.id, fi: fi as u32, ti: ti as u32, cost: c });
                 }
             }
         }
-        candidates.sort_by(|x, y| x.cost.total_cmp(&y.cost).then(x.from.cmp(&y.from)).then(x.to.cmp(&y.to)));
+        candidates.sort_unstable_by(|x, y| x.cost.total_cmp(&y.cost).then(x.from.cmp(&y.from)).then(x.to.cmp(&y.to)));
         for c in &candidates {
-            let tonnes = f64::min(remaining[c.fi].unwrap(), -remaining[c.ti].unwrap());
+            let (fi, ti) = (c.fi as usize, c.ti as usize);
+            let tonnes = f64::min(remaining[fi].unwrap(), -remaining[ti].unwrap());
             if tonnes <= MIN_SHIPMENT_TONNES {
                 continue;
             }
-            remaining[c.fi] = Some(remaining[c.fi].unwrap() - tonnes);
-            remaining[c.ti] = Some(remaining[c.ti].unwrap() + tonnes);
+            remaining[fi] = Some(remaining[fi].unwrap() - tonnes);
+            remaining[ti] = Some(remaining[ti].unwrap() + tonnes);
             pairs.push(DemandPair { from_id: c.from, to_id: c.to, tonnes, cls: TrafficClass::Goods, good: Some(good) });
         }
     }

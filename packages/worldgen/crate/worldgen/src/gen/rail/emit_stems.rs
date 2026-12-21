@@ -119,10 +119,15 @@ impl Emit<'_, '_> {
     /// leaving by the same throat; returns the member to record once its route is made.
     pub(super) fn share_stem(&mut self, coords: &mut Vec<f32>, spans: &mut Vec<[i64; 2]>, station: u32, stem: ThroatStem, at_start: bool) -> Option<(StemKey, Pt)> {
         let key: StemKey = (station, stem.throat);
-        let line = Flagged::read(coords, spans, at_start);
-        if stem.pts < 2 || stem.pts > line.pts.len() {
+        let n_pts = coords.len() / 2;
+        if stem.pts < 2 || stem.pts > n_pts {
             return None;
         }
+        if !self.trunks.stems.contains_key(&key) {
+            let pi = if at_start { stem.pts - 1 } else { n_pts - stem.pts };
+            return Some((key, [coords[2 * pi], coords[2 * pi + 1]]));
+        }
+        let line = Flagged::read(coords, spans, at_start);
         let own = line.head(stem.pts);
         let r = self.args.state.meta.planet_radius_meters;
         let reference = self.trunks.stems.get(&key).into_iter().flatten().filter_map(|m| member_stem(&self.trunks.out[m.route], m)).max_by(|a, b| {

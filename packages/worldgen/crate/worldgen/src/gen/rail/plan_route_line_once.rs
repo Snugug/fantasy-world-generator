@@ -20,8 +20,9 @@ use std::collections::BTreeSet;
 pub(super) struct LineRouting<'a, 'o> {
     /// The calls, in order.
     stops: Vec<&'a Settlement>,
-    /// Calls that may not be dropped.
-    fixed: FxHashSet<u32>,
+    /// Start/end settlement ids pinned against dropping (replaces a per-call `FxHashSet`).
+    first_fixed: u32,
+    last_fixed: Option<u32>,
     /// Places the line keeps clear of (dropped calls among them), in order.
     cleared: FxHashSet<u32>,
     dropped: Vec<u32>,
@@ -39,6 +40,13 @@ pub(super) struct LineRouting<'a, 'o> {
 }
 
 impl LineRouting<'_, '_> {
+    #[inline]
+    fn is_fixed(&self, id: u32) -> bool {
+        id == self.first_fixed
+            || self.last_fixed == Some(id)
+            || self.opts.fixed.is_some_and(|f| f.contains(&id))
+    }
+
     fn passing(&self, id: u32) -> bool {
         self.pass_by.is_some_and(|pb| pb.contains(&id))
     }
@@ -57,31 +65,44 @@ impl<'a> Plan<'a> {
             Some(pb) => stops_in.iter().enumerate().filter(|(i, s)| !pb.contains(&s.id) || *i == 0 || *i == n_in - 1).map(|(_, s)| *s).collect(),
             None => stops_in.to_vec(),
         };
-        let mut fixed: FxHashSet<u32> = opts.fixed.map(|f| f.iter().copied().collect()).unwrap_or_default();
-        fixed.insert(stops[0].id);
-        if opts.end_goals.is_none() {
-            fixed.insert(stops[stops.len() - 1].id);
-        }
+        let first_fixed = stops[0].id;
+        let last_fixed = opts.end_goals.is_none().then(|| stops[stops.len() - 1].id);
         let band_kept = band.as_ref().is_some_and(|b| self.args.memo.kept_corridors.as_ref().is_some_and(|k| k.contains(&(Rc::as_ptr(b) as usize))));
-        let mut forbid = std::mem::take(&mut self.route_line.forbid_scratch);
-        forbid.resize(self.args.state.mesh.cell_count as usize, 0);
+        let mut sc = std::mem::take(&mut self.route_line.scratch);
+        sc.forbid.resize(self.args.state.mesh.cell_count as usize, 0);
+        sc.cleared.clear();
+        if let Some(clear) = opts.clear {
+            for &id in clear {
+                if !pass_by.is_some_and(|pb| pb.contains(&id)) {
+                    sc.cleared.insert(id);
+                }
+            }
+        }
+        sc.leg_failures.clear();
+        sc.ellipse.clear();
         let mut r = LineRouting {
             land: self.world.land_comp[stops_in[0].cell_id as usize],
             stops,
-            fixed,
-            cleared: opts.clear.unwrap_or(&[]).iter().copied().filter(|id| !pass_by.is_some_and(|pb| pb.contains(id))).collect(),
+            first_fixed,
+            last_fixed,
+            cleared: sc.cleared,
             dropped: Vec::new(),
-            leg_failures: FxHashMap::default(),
-            ellipse: FxHashMap::default(),
+            leg_failures: sc.leg_failures,
+            ellipse: sc.ellipse,
             why: String::new(),
             band,
             band_kept,
             opts,
             pass_by,
-            forbid,
+            forbid: sc.forbid,
         };
         let result = self.settle_line(&mut r);
-        self.route_line.forbid_scratch = r.forbid;
+        self.route_line.scratch = super::plan_route_line::RouteLineScratch {
+            forbid: r.forbid,
+            cleared: r.cleared,
+            leg_failures: r.leg_failures,
+            ellipse: r.ellipse,
+        };
         (result, r.dropped)
     }
 
@@ -111,7 +132,8 @@ impl<'a> Plan<'a> {
     /// The line searched leg by leg through its calls: the path, and the call whose leg failed.
     fn route_legs(&mut self, r: &mut LineRouting<'a, '_>) -> (Vec<u32>, Option<usize>) {
         let n = r.stops.len();
-        let mut path: Vec<u32> = vec![r.stops[0].cell_id];
+        let mut path: Vec<u32> = Vec::with_capacity(32);
+        path.push(r.stops[0].cell_id);
         let mut in_dir: Option<[f64; 2]> = None;
         for i in 1..n {
             let last = i == n - 1;
@@ -174,7 +196,7 @@ impl<'a> Plan<'a> {
     fn drop_call(&mut self, r: &mut LineRouting<'a, '_>, fa: usize) -> ControlFlow<RouteLineResult> {
         let n = r.stops.len();
         let pair: Vec<&'a Settlement> =
-            [fa, fa - 1].into_iter().filter(|&i| !(r.opts.end_goals.is_some() && i == n - 1)).map(|i| r.stops[i]).filter(|s| !r.fixed.contains(&s.id)).collect();
+            [fa, fa - 1].into_iter().filter(|&i| !(r.opts.end_goals.is_some() && i == n - 1)).map(|i| r.stops[i]).filter(|s| !r.is_fixed(s.id)).collect();
         for s in &pair {
             *r.leg_failures.entry(s.id).or_insert(0) += 1;
         }

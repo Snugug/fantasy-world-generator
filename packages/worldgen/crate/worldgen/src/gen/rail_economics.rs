@@ -3,8 +3,8 @@
 use crate::core::{LandRouteSurface, Route, RouteMedium, Settlement, WorldState};
 use crate::core::geo::haversine_meters;
 use crate::gen::economy_trade::{
-    build_demand, settlement_cost_matrices, EconSettlement, SettlementGoods, TrafficClass, TransportEdge,
-    TransportGraph, TransportMode, TransportPaths,
+    build_demand, settlement_cost_matrices_only, EconSettlement, SettlementGoods, TrafficClass, TransportEdge,
+    TransportGraph, TransportMode,
 };
 use crate::gen::road_economy::bordering_capital_pairs;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -134,8 +134,7 @@ fn rail_economy_on(state: &WorldState, graph: TransportGraph, neighbour_pairs: &
     let settlements = settlements_in_id_order(state);
     let ids: Vec<u32> = settlements.iter().map(|s| s.id).collect();
     let index: FxHashMap<u32, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
-    let mut paths = TransportPaths::new(&graph);
-    let matrices = settlement_cost_matrices(&graph, &ids, &mut paths);
+    let matrices = settlement_cost_matrices_only(&graph, &ids);
     let goods: Vec<SettlementGoods> = settlements
         .iter()
         .map(|s| SettlementGoods {
@@ -183,7 +182,6 @@ fn rail_economy_on(state: &WorldState, graph: TransportGraph, neighbour_pairs: &
             busiest_tonnes = t;
         }
     }
-    drop(paths);
     RailEconomy { pairs, pairs_of, busiest_tonnes, index, goods: matrices.goods }
 }
 

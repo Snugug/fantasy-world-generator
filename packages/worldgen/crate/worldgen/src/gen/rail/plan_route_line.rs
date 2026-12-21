@@ -48,6 +48,15 @@ pub struct RouteLineResult {
     pub why: String,
 }
 
+/// Reusable buffers kept across `route_line_once` calls and replan rounds.
+#[derive(Default)]
+pub struct RouteLineScratch {
+    pub(crate) forbid: Vec<u8>,
+    pub(crate) cleared: FxHashSet<u32>,
+    pub(crate) leg_failures: FxHashMap<u32, u32>,
+    pub(crate) ellipse: FxHashMap<(u32, u32), Mask>,
+}
+
 /// The lines routed so far.
 #[derive(Default)]
 pub struct PlanRouteLine {
@@ -55,7 +64,7 @@ pub struct PlanRouteLine {
     pub crossing_tangent: FxHashMap<u32, Vec<CrossingTangent>>,
     pub line_paths: Vec<LinePath>,
     pub(crate) next_uid: u32,
-    pub(crate) forbid_scratch: Vec<u8>,
+    pub(crate) scratch: RouteLineScratch,
 }
 
 impl<'a> Plan<'a> {

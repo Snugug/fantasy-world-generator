@@ -11,7 +11,6 @@ use crate::gen::rail::plan_trunks::Candidate;
 use crate::gen::rail::plan_world::pair_key_of;
 use crate::gen::rail::report::{RailLineKind, SkippedLine};
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
-use rustc_hash::FxHashSet;
 
 impl<'a> Plan<'a> {
     /// Whether polities p and q border.
@@ -120,12 +119,9 @@ impl<'a> Plan<'a> {
         }
         list.sort_unstable_by(|p, q| q.1.total_cmp(&p.1).then(p.0.cmp(&q.0)));
         for &(ci, _) in &list {
-            if let Some(p) = self.trunks.candidates[ci].path.clone() {
-                if !self.still_free(&p) {
-                    self.trunks.candidates[ci].path = None;
-                }
-            }
-            let path = match self.trunks.candidates[ci].path.clone() {
+            let taken = self.trunks.candidates[ci].path.take();
+            let cached = taken.filter(|p| self.still_free(p));
+            let path = match cached {
                 Some(p) => Some(p),
                 None => self.route_candidate(ci),
             };
@@ -134,7 +130,6 @@ impl<'a> Plan<'a> {
                 continue;
             };
             if !self.rules_hold(&path, true, true).is_empty() {
-                self.trunks.candidates[ci].path = None;
                 continue;
             }
             self.lay_line(path, kind, seat);
@@ -148,10 +143,14 @@ impl<'a> Plan<'a> {
     /// short line to the water.
     pub fn joins_network(&self, c: &Candidate<'a>) -> bool {
         let parent = &self.world.parent;
-        let cap_roots: FxHashSet<u32> =
-            self.world.capitals.iter().filter(|x| self.world.stations.contains(&x.id)).map(|x| find_ro(parent, x.id)).collect();
         let (a, b) = (c.a, c.b);
-        if cap_roots.contains(&find_ro(parent, a.id)) || cap_roots.contains(&find_ro(parent, b.id)) {
+        let (ra, rb) = (find_ro(parent, a.id), find_ro(parent, b.id));
+        if self.world.capitals.iter().any(|x| {
+            self.world.stations.contains(&x.id) && {
+                let r = find_ro(parent, x.id);
+                r == ra || r == rb
+            }
+        }) {
             return true;
         }
         // A lone bulk-to-port line stands as a single two-end line without a capital.

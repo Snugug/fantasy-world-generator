@@ -78,6 +78,27 @@ fn add(links: &mut LinkMap, a: u32, b: u32, m: f64) {
 }
 
 impl PlanWorld<'_> {
+    /// Every stretch laid, plus the stretches of `path` between consecutive stations (without
+    /// cloning segments into `Vec<Vec<u32>>`).
+    pub fn links_with_path(&self, path: &[u32]) -> RailLinks {
+        let mut stretches: Vec<(u32, u32, f64)> = Vec::new();
+        let mut prev: Option<usize> = None;
+        for (i, &c) in path.iter().enumerate() {
+            if self.settlement_cells.contains(&c) {
+                if let Some(lo) = prev {
+                    let seg = &path[lo..=i];
+                    let a = self.settlement_by_cell[&seg[0]];
+                    let b = self.settlement_by_cell[&seg[seg.len() - 1]];
+                    if a.id != b.id && !self.chain_by_pair.contains_key(&pair_key_of(a.id, b.id)) {
+                        stretches.push((a.id, b.id, self.path_meters(seg)));
+                    }
+                }
+                prev = Some(i);
+            }
+        }
+        RailLinks { base: self.network_links(), extra: stretches }
+    }
+
     /// Every stretch laid, plus the stretches `extra` lays over them (those between two stations
     /// with no chain yet).
     pub fn links_with(&self, extra: &[Vec<u32>]) -> RailLinks {

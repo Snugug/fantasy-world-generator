@@ -5,6 +5,7 @@ use std::f64::consts::PI;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::{Route, Settlement, WorldState};
+use crate::gen::min_heap::MinHeap;
 use crate::math::dot;
 
 /// How far round a journey between two stations may go by rail.
@@ -18,11 +19,14 @@ pub struct DetourLimits {
     pub through_deg: f64,
 }
 
-/// A route out of a station: its index, the station at its far end, and its tangent leaving.
+/// A route out of a station: its index, compact destination index, arrival slot (`2*r + dir`),
+/// tangent leaving, and tangent arriving at `to`.
 struct DLeg {
     r: usize,
-    to: u32,
+    to: usize,
+    slot: usize,
     t: [f64; 2],
+    in_t: [f64; 2],
 }
 
 /// The unit tangent of route `r` where it leaves station `s` (by its first point apart from the
@@ -57,108 +61,204 @@ fn route_km(r: &Route, r_km: f64) -> f64 {
     m
 }
 
-/// The stations and routes a train may run over.
+/// Reusable scratch buffers for zero-allocation shortest-path runs over `Network`.
+struct DetourScratch {
+    seen: Vec<f64>,
+    seen_stamp: Vec<u32>,
+    seen_gen: u32,
+    state_km: Vec<f64>,
+    state_at: Vec<usize>,
+    state_via: Vec<usize>,
+    state_slot: Vec<usize>,
+    state_in_t: Vec<[f64; 2]>,
+    heap: MinHeap,
+}
+
+impl DetourScratch {
+    fn new(slots: usize) -> Self {
+        Self {
+            seen: vec![0.0; slots],
+            seen_stamp: vec![0; slots],
+            seen_gen: 0,
+            state_km: Vec::new(),
+            state_at: Vec::new(),
+            state_via: Vec::new(),
+            state_slot: Vec::new(),
+            state_in_t: Vec::new(),
+            heap: MinHeap::new(),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.seen_gen = self.seen_gen.wrapping_add(1);
+        if self.seen_gen == 0 {
+            self.seen_stamp.fill(0);
+            self.seen_gen = 1;
+        }
+        self.state_km.clear();
+        self.state_at.clear();
+        self.state_via.clear();
+        self.state_slot.clear();
+        self.state_in_t.clear();
+        self.heap.clear();
+    }
+
+    fn push(&mut self, km: f64, at: usize, via: usize, slot: usize, in_t: [f64; 2]) {
+        if self.seen_stamp[slot] == self.seen_gen && self.seen[slot] <= km {
+            return;
+        }
+        self.seen_stamp[slot] = self.seen_gen;
+        self.seen[slot] = km;
+        let idx = self.state_km.len() as u32;
+        self.state_km.push(km);
+        self.state_at.push(at);
+        self.state_via.push(via);
+        self.state_slot.push(slot);
+        self.state_in_t.push(in_t);
+        self.heap.push(idx, km);
+    }
+}
+
+/// The stations and routes a train may run over (stations indexed `0..ids.len()`).
 struct Network<'n> {
     limits: &'n DetourLimits,
-    legs: FxHashMap<u32, Vec<DLeg>>,
+    ids: Vec<u32>,
+    legs: Vec<Vec<DLeg>>,
     len_km: Vec<f64>,
     /// Stations a train may turn back at (interchanges, and stations no train runs through).
-    turns_at: FxHashSet<u32>,
+    turns_at: Vec<bool>,
     cos_limit: f64,
 }
 
 impl Network<'_> {
     /// Whether a train runs straight on from a track leaving along `a` to one leaving along `b`.
+    #[inline]
     fn through(&self, a: [f64; 2], b: [f64; 2]) -> bool {
         dot(a, b) <= self.cos_limit
     }
 
-    /// The least km by rail from station `from` to each station a train reaches without reversing
-    /// (with `turns`, also reversing where it may turn back).
-    fn run(&self, from: u32, turns: bool) -> FxHashMap<u32, f64> {
-        let mut best: FxHashMap<u32, f64> = FxHashMap::default();
-        // Per route, per station, the least km it was pushed at.
-        let mut seen: FxHashMap<(usize, u32), f64> = FxHashMap::default();
-        let mut heap: Vec<(f64, u32, usize)> = Vec::new();
-        let push = |seen: &mut FxHashMap<(usize, u32), f64>, heap: &mut Vec<(f64, u32, usize)>, km: f64, at: u32, via: usize| {
-            if !(*seen.get(&(via, at)).unwrap_or(&f64::INFINITY) <= km) {
-                seen.insert((via, at), km);
-                heap.push((km, at, via));
-            }
-        };
-        for lg in self.legs.get(&from).into_iter().flatten() {
-            push(&mut seen, &mut heap, self.len_km[lg.r], lg.to, lg.r);
+    /// The least km by rail from station `from` (compact index) to each station a train reaches
+    /// without reversing (with `turns`, also reversing where it may turn back), written into `best`.
+    fn run(&self, from: usize, turns: bool, sc: &mut DetourScratch, best: &mut [f64]) {
+        best.fill(f64::INFINITY);
+        sc.reset();
+        for lg in &self.legs[from] {
+            sc.push(self.len_km[lg.r], lg.to, lg.r, lg.slot, lg.in_t);
         }
-        while !heap.is_empty() {
-            let k = (1..heap.len()).fold(0, |k, i| if heap[i].0 < heap[k].0 { i } else { k });
-            let (km, at, via) = heap.remove(k);
-            if *seen.get(&(via, at)).unwrap_or(&f64::INFINITY) < km {
+        let max_km = self.limits.far_km * self.limits.far_detour * 4.0;
+        while let Some((id, _)) = sc.heap.pop() {
+            let idx = id as usize;
+            let km = sc.state_km[idx];
+            let slot = sc.state_slot[idx];
+            if sc.seen[slot] < km {
                 continue;
             }
-            if km < *best.get(&at).unwrap_or(&f64::INFINITY) {
-                best.insert(at, km);
+            let at = sc.state_at[idx];
+            if km < best[at] {
+                best[at] = km;
             }
-            if km > self.limits.far_km * self.limits.far_detour * 4.0 {
+            if km > max_km {
                 continue;
             }
-            let Some(list) = self.legs.get(&at) else { continue };
-            let in_t = list.iter().find(|lg| lg.r == via).expect("arrived by a route of the station").t;
-            let free = turns && self.turns_at.contains(&at);
-            for lg in list {
+            let via = sc.state_via[idx];
+            let in_t = sc.state_in_t[idx];
+            let free = turns && self.turns_at[at];
+            for lg in &self.legs[at] {
                 if lg.r != via && (free || self.through(in_t, lg.t)) {
-                    push(&mut seen, &mut heap, km + self.len_km[lg.r], lg.to, lg.r);
+                    sc.push(km + self.len_km[lg.r], lg.to, lg.r, lg.slot, lg.in_t);
                 }
             }
         }
-        best
     }
 }
 
 /// The network of `routes`, with the stations a train may turn back at.
-fn network<'n>(by_id: &FxHashMap<u32, &Settlement>, r_km: f64, routes: &[&Route], is_interchange: impl Fn(u32) -> bool, limits: &'n DetourLimits) -> Network<'n> {
+fn network<'n>(
+    by_id: &FxHashMap<u32, &Settlement>,
+    r_km: f64,
+    routes: &[&Route],
+    is_interchange: impl Fn(u32) -> bool,
+    limits: &'n DetourLimits,
+) -> Network<'n> {
+    let mut ids: Vec<u32> = routes
+        .iter()
+        .filter(|r| r.from_settlement_id != r.to_settlement_id)
+        .flat_map(|r| [r.from_settlement_id as u32, r.to_settlement_id as u32])
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let idx_of = |id: u32| ids.binary_search(&id).expect("station id present");
     let mut len_km: Vec<f64> = vec![0.0; routes.len()];
-    let mut legs: FxHashMap<u32, Vec<DLeg>> = FxHashMap::default();
+    let mut legs: Vec<Vec<DLeg>> = (0..ids.len()).map(|_| Vec::new()).collect();
     for (ri, r) in routes.iter().enumerate() {
         if r.from_settlement_id == r.to_settlement_id {
             continue;
         }
         len_km[ri] = route_km(r, r_km);
         let (from, to) = (r.from_settlement_id as u32, r.to_settlement_id as u32);
-        for (st, to) in [(from, to), (to, from)] {
-            legs.entry(st).or_default().push(DLeg { r: ri, to, t: tangent(r, by_id[&st]) });
-        }
+        let (fi, ti) = (idx_of(from), idx_of(to));
+        let t_from = tangent(r, by_id[&from]);
+        let t_to = tangent(r, by_id[&to]);
+        legs[fi].push(DLeg { r: ri, to: ti, slot: ri * 2, t: t_from, in_t: t_to });
+        legs[ti].push(DLeg { r: ri, to: fi, slot: ri * 2 + 1, t: t_to, in_t: t_from });
     }
     let cos_limit = f64::cos(((180.0 - limits.through_deg) * PI) / 180.0);
-    let mut net = Network { limits, legs, len_km, turns_at: FxHashSet::default(), cos_limit };
-    let through_any = |list: &[DLeg]| (0..list.len()).any(|i| (i + 1..list.len()).any(|j| net.through(list[i].t, list[j].t)));
-    let turns_at: FxHashSet<u32> = net.legs.iter().filter(|(&id, list)| is_interchange(id) || (list.len() >= 2 && !through_any(list))).map(|(&id, _)| id).collect();
-    net.turns_at = turns_at;
-    net
+    let through_any = |list: &[DLeg]| (0..list.len()).any(|i| (i + 1..list.len()).any(|j| dot(list[i].t, list[j].t) <= cos_limit));
+    let turns_at: Vec<bool> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| is_interchange(id) || (legs[i].len() >= 2 && !through_any(&legs[i])))
+        .collect();
+    Network { limits, ids, legs, len_km, turns_at, cos_limit }
 }
 
 /// Pairs of stations (lower id first) a train links without reversing that lie further apart by
 /// rail than the detour rules allow.
-pub fn detour_breaches(state: &WorldState, routes: &[&Route], is_interchange: impl Fn(u32) -> bool, l: &DetourLimits) -> FxHashSet<(u32, u32)> {
+pub fn detour_breaches(
+    state: &WorldState,
+    routes: &[&Route],
+    is_interchange: impl Fn(u32) -> bool,
+    l: &DetourLimits,
+) -> FxHashSet<(u32, u32)> {
     let by_id: FxHashMap<u32, &Settlement> = state.settlements.iter().map(|s| (s.id, s)).collect();
     let r_km = state.meta.planet_radius_meters / 1000.0;
     let net = network(&by_id, r_km, routes, is_interchange, l);
+    let n = net.ids.len();
     let mut out: FxHashSet<(u32, u32)> = FxHashSet::default();
-    let mut ids: Vec<u32> = net.legs.keys().copied().collect();
-    ids.sort_unstable();
-    for &from in &ids {
+    let mut sc = DetourScratch::new(routes.len() * 2);
+    let mut linked = vec![f64::INFINITY; n];
+    let mut best = vec![f64::INFINITY; n];
+    let mut near: Vec<(usize, f64)> = Vec::new();
+    for from_i in 0..n {
+        let from = net.ids[from_i];
         let a = by_id[&from];
-        let near: Vec<u32> = ids.iter().copied().filter(|&to| to > from && haversine_km(a, by_id[&to], r_km) < l.far_km).collect();
+        near.clear();
+        for to_i in (from_i + 1)..n {
+            let d = haversine_km(a, by_id[&net.ids[to_i]], r_km);
+            if d < l.far_km {
+                near.push((to_i, d));
+            }
+        }
         if near.is_empty() {
             continue;
         }
-        let linked = net.run(from, false);
-        let best = net.run(from, true);
-        for &to in &near {
-            let Some(&lk) = linked.get(&to) else { continue };
-            let d = haversine_km(a, by_id[&to], r_km);
-            let m = f64::min(*best.get(&to).unwrap_or(&f64::INFINITY), lk);
+        net.run(from_i, false, &mut sc, &mut linked);
+        let mut ran_best = false;
+        for &(to_i, d) in &near {
+            let lk = linked[to_i];
+            if !lk.is_finite() {
+                continue;
+            }
+            if !((d < l.neighbour_km && lk > l.neighbour_detour * d) || lk > l.far_detour * d) {
+                continue;
+            }
+            if !ran_best {
+                net.run(from_i, true, &mut sc, &mut best);
+                ran_best = true;
+            }
+            let m = f64::min(best[to_i], lk);
             if (d < l.neighbour_km && m > l.neighbour_detour * d) || m > l.far_detour * d {
-                out.insert((from, to));
+                out.insert((from, net.ids[to_i]));
             }
         }
     }

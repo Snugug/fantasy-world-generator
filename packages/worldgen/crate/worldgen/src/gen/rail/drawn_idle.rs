@@ -6,13 +6,20 @@ use crate::gen::min_heap::MinHeap;
 use rustc_hash::FxHashMap;
 
 /// Default travel speed of a route, km/h (None for a route that carries no travellers here).
-fn speed_kmh(r: &Route) -> Option<f64> {
+/// When `min_unpaved` is true, land routes below paved-road (including trails) travel at unpaved-road speed.
+fn speed_kmh(r: &Route, min_unpaved: bool) -> Option<f64> {
     match r.medium {
-        RouteMedium::Land => r.surface.map(|s| match s {
-            LandRouteSurface::Trail => 4.0,
-            LandRouteSurface::UnpavedRoad => 5.0,
-            LandRouteSurface::PavedRoad => 7.0,
-        }),
+        RouteMedium::Land => {
+            if min_unpaved {
+                Some(if r.surface == Some(LandRouteSurface::PavedRoad) { 7.0 } else { 5.0 })
+            } else {
+                r.surface.map(|s| match s {
+                    LandRouteSurface::Trail => 4.0,
+                    LandRouteSurface::UnpavedRoad => 5.0,
+                    LandRouteSurface::PavedRoad => 7.0,
+                })
+            }
+        }
         RouteMedium::Sea => Some(9.0),
         RouteMedium::River => Some(6.0),
         RouteMedium::Rail => Some(60.0),
@@ -44,11 +51,11 @@ struct Fastest {
 }
 
 impl<'r> Journeys<'r> {
-    fn new(routes: &[&'r Route], r_m: f64, kept: &mut Option<&mut DrawnReadings>) -> Self {
+    fn new(routes: &[&'r Route], r_m: f64, min_unpaved: bool, kept: &mut Option<&mut DrawnReadings>) -> Self {
         let mut usable: Vec<&Route> = Vec::new();
         let mut hours: Vec<f64> = Vec::new();
         for &r in routes.iter().filter(|r| r.to_rural_site_id.is_none()) {
-            let Some(v) = speed_kmh(r).filter(|_| r.from_settlement_id != r.to_settlement_id) else { continue };
+            let Some(v) = speed_kmh(r, min_unpaved).filter(|_| r.from_settlement_id != r.to_settlement_id) else { continue };
             hours.push(coordinate_meters(r, r_m, kept.as_deref_mut()) / 1000.0 / v);
             usable.push(r);
         }
@@ -137,9 +144,29 @@ pub fn drawn_idle_rail_stretches(
     state: &WorldState,
     routes: &[&Route],
     pairs: impl IntoIterator<Item = (i64, i64)>,
+    kept: Option<&mut DrawnReadings>,
+) -> DrawnFaults {
+    drawn_idle_rail_stretches_with_floor(state, routes, pairs, false, kept)
+}
+
+/// [`drawn_idle_rail_stretches`] treating every non-paved land route as unpaved road without cloning routes.
+pub fn drawn_idle_rail_stretches_min_unpaved(
+    state: &WorldState,
+    routes: &[&Route],
+    pairs: impl IntoIterator<Item = (i64, i64)>,
+    kept: Option<&mut DrawnReadings>,
+) -> DrawnFaults {
+    drawn_idle_rail_stretches_with_floor(state, routes, pairs, true, kept)
+}
+
+fn drawn_idle_rail_stretches_with_floor(
+    state: &WorldState,
+    routes: &[&Route],
+    pairs: impl IntoIterator<Item = (i64, i64)>,
+    min_unpaved: bool,
     mut kept: Option<&mut DrawnReadings>,
 ) -> DrawnFaults {
-    let net = Journeys::new(routes, state.meta.planet_radius_meters, &mut kept);
+    let net = Journeys::new(routes, state.meta.planet_radius_meters, min_unpaved, &mut kept);
     if !net.is_rail.contains(&true) {
         return DrawnFaults::new();
     }

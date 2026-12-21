@@ -115,8 +115,17 @@ impl<'a> PlanWorld<'a> {
 
     /// The pieces of `path` between consecutive settlement cells, as inclusive index ranges.
     pub fn split_ranges_at_stations(&self, path: &[u32]) -> Vec<(usize, usize)> {
-        let at: Vec<usize> = (0..path.len()).filter(|&i| self.settlement_cells.contains(&path[i])).collect();
-        at.windows(2).map(|w| (w[0], w[1])).collect()
+        let mut ranges = Vec::new();
+        let mut prev: Option<usize> = None;
+        for (i, &c) in path.iter().enumerate() {
+            if self.settlement_cells.contains(&c) {
+                if let Some(lo) = prev {
+                    ranges.push((lo, i));
+                }
+                prev = Some(i);
+            }
+        }
+        ranges
     }
 
     /// The pieces of `path` between consecutive settlement cells (inclusive).

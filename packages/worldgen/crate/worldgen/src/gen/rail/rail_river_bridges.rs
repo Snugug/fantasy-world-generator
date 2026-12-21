@@ -1,6 +1,7 @@
 //! The last clean-up of laid rail routes: track moved off sea, lakes and river beds, curves faired,
 //! bridges given exact abutments, and each route's tunnel and bridge spans written.
 
+use super::lay_layers::LaidGround;
 use super::rail_bridge_spans::{
     apply_sanitized_route_output, assemble_sanitized_route, collect_rail_junction_vertices, collect_route_stretches,
     flag_runs, route_points, spans_to_seg_flags, BridgedLine,
@@ -12,21 +13,17 @@ use super::rail_junction_fillet::fillet_rail_junction_turnouts;
 use super::rail_river_runs::deflect_longitudinal_river_pass;
 use super::rail_water::{lerp, probe_points, TrackLine, Waters};
 use crate::core::{Route, RouteMedium, WorldState};
-use crate::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index;
-use crate::gen::road_graph::lake_dry_index::get_lake_polygon_index;
-use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use crate::gen::spline::Point2D;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 /// Cleans every rail route against the water and writes its bridge spans, keeping its station
 /// ends, tunnels and shared spans; then fairs the turnouts at junctions.
-pub(crate) fn sanitize_and_bridge_rail_routes(state: &WorldState, routes: &mut [Route]) {
-    let rivers = get_river_crossing_index(state);
-    let dry = get_rendered_dry_land_index(state);
-    let lakes = get_lake_polygon_index(state);
+pub(crate) fn sanitize_and_bridge_rail_routes(state: &WorldState, routes: &mut [Route], laid_ground: &mut LaidGround) {
+    laid_ground.ensure_world(state);
+    let lw = laid_ground.world();
     let r = state.meta.planet_radius_meters;
-    let w = Waters { state, rivers: &rivers, dry: &dry, lakes: &lakes, r, m_per_deg: std::f64::consts::PI * r / 180.0 };
+    let w = Waters { state, rivers: &lw.river_idx, dry: &lw.dry_idx, lakes: &lw.lake_idx, r, m_per_deg: std::f64::consts::PI * r / 180.0 };
     let junctions = collect_rail_junction_vertices(routes);
     let mut index_by_key = FxHashMap::default();
     let mut unique_stretches = Vec::new();

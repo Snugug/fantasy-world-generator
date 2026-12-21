@@ -49,30 +49,59 @@ pub fn junction_triangle_chords(
     is_interchange: &dyn Fn(u32) -> bool,
     limits: &DetourLimits,
 ) -> Vec<Route> {
+    let degree_of = station_degrees(rail_routes);
+    let mut stations: Vec<u32> = degree_of
+        .iter()
+        .filter(|&(&st, &deg)| deg == 3 && !is_interchange(st))
+        .map(|(&st, _)| st)
+        .collect();
+    if stations.is_empty() {
+        return Vec::new();
+    }
+    stations.sort_unstable();
     let by_id: FxHashMap<u32, &Settlement> = state.settlements.iter().map(|s| (s.id, s)).collect();
+    let wanted: FxHashSet<u32> = stations.iter().copied().collect();
     let mut t = Triangles {
         state,
         rail_routes,
         is_interchange,
         limits,
         joined: rail_routes.iter().map(|r| pair(r.from_settlement_id as u32, r.to_settlement_id as u32)).collect(),
-        legs_at: legs_at(state, rail_routes, &by_id),
+        degree_of,
+        legs_at: legs_at(state, rail_routes, &by_id, &wanted),
         by_id,
-        segs: drawn_segs(rail_routes),
-        breaches: detour_breaches(state, rail_routes, is_interchange, limits),
+        segs: None,
+        breaches: None,
         chords: Vec::new(),
         next_id: start_id,
     };
-    let mut stations: Vec<u32> = t.legs_at.keys().copied().collect();
-    stations.sort_unstable();
     for station in stations {
         t.close_at(station);
     }
     t.chords
 }
 
-/// Each station's legs: the routes out of it, in route order.
-fn legs_at(state: &WorldState, rail_routes: &[&Route], by_id: &FxHashMap<u32, &Settlement>) -> FxHashMap<u32, Vec<Leg>> {
+/// Number of rail routes meeting each station (excluding self-loops).
+fn station_degrees(rail_routes: &[&Route]) -> FxHashMap<u32, u32> {
+    let mut deg: FxHashMap<u32, u32> = FxHashMap::default();
+    for r in rail_routes {
+        let (from, to) = (r.from_settlement_id as u32, r.to_settlement_id as u32);
+        if from == to {
+            continue;
+        }
+        *deg.entry(from).or_insert(0) += 1;
+        *deg.entry(to).or_insert(0) += 1;
+    }
+    deg
+}
+
+/// Each wanted station's legs: the routes out of it, in route order.
+fn legs_at(
+    state: &WorldState,
+    rail_routes: &[&Route],
+    by_id: &FxHashMap<u32, &Settlement>,
+    wanted: &FxHashSet<u32>,
+) -> FxHashMap<u32, Vec<Leg>> {
     let r_km = state.meta.planet_radius_meters / 1000.0;
     let mut legs_at: FxHashMap<u32, Vec<Leg>> = FxHashMap::default();
     for (ri, r) in rail_routes.iter().enumerate() {
@@ -81,32 +110,43 @@ fn legs_at(state: &WorldState, rail_routes: &[&Route], by_id: &FxHashMap<u32, &S
             continue;
         }
         for (st, far) in [(from, to), (to, from)] {
-            if let Some(&s) = by_id.get(&st) {
-                legs_at.entry(st).or_default().push(Leg::new(r, ri, s, far, r_km));
+            if wanted.contains(&st) {
+                if let Some(&s) = by_id.get(&st) {
+                    legs_at.entry(st).or_default().push(Leg::new(r, ri, s, far, r_km));
+                }
             }
         }
     }
     legs_at
 }
 
-/// A station's frame: km about it, and the bearings of its lines' far ends.
-struct Frame<'f> {
-    s: &'f Settlement,
-    by_id: &'f FxHashMap<u32, &'f Settlement>,
+/// A station's local tangent-plane projection (Copy, independent of `Triangles` borrows).
+#[derive(Clone, Copy)]
+struct LocalFrame {
+    cell_id: u32,
     cos: f64,
     r_km: f64,
     origin: [f64; 2],
 }
 
-impl Frame<'_> {
-    fn to_lon_lat(&self, p: [f64; 2]) -> [f64; 2] {
+impl LocalFrame {
+    fn to_lon_lat(self, p: [f64; 2]) -> [f64; 2] {
         [self.origin[0] + (p[0] / (self.r_km * self.cos)) * (180.0 / PI), self.origin[1] + (p[1] / self.r_km) * (180.0 / PI)]
     }
+}
 
+/// A station's frame: km about it, and the bearings of its lines' far ends.
+struct Frame<'f> {
+    s: &'f Settlement,
+    by_id: &'f FxHashMap<u32, &'f Settlement>,
+    local: LocalFrame,
+}
+
+impl Frame<'_> {
     /// The bearing to the station at the leg's far end.
     fn bearing(&self, leg: &Leg) -> [f64; 2] {
         let f = self.by_id[&leg.far];
-        unit([(f.lon - self.s.lon) * self.cos, f.lat - self.s.lat])
+        unit([(f.lon - self.s.lon) * self.local.cos, f.lat - self.s.lat])
     }
 
     /// The angle the lines meet at as the map shows it (between the bearings of their far ends), degrees.
@@ -123,11 +163,12 @@ struct Triangles<'t> {
     by_id: FxHashMap<u32, &'t Settlement>,
     /// Pairs of stations a line or chord already joins.
     joined: FxHashSet<(u32, u32)>,
+    degree_of: FxHashMap<u32, u32>,
     legs_at: FxHashMap<u32, Vec<Leg>>,
-    /// Every drawn rail segment, and the chords' as they are laid.
-    segs: Vec<Seg>,
-    /// Journeys sent far round before any chord.
-    breaches: FxHashSet<(u32, u32)>,
+    /// Every drawn rail segment, and the chords' as they are laid (built lazily on first chord check).
+    segs: Option<Vec<Seg>>,
+    /// Journeys sent far round before any chord (built lazily on first candidate chord).
+    breaches: Option<FxHashSet<(u32, u32)>>,
     chords: Vec<Route>,
     next_id: u32,
 }
@@ -136,33 +177,49 @@ impl Triangles<'_> {
     /// Lays at most one chord at a three-way junction (a branch meeting a through line): between the
     /// pair of lines meeting nearest a right angle that qualifies.
     fn close_at(&mut self, station: u32) {
-        let legs = &self.legs_at[&station];
+        let Some(legs) = self.legs_at.get(&station) else { return };
         if legs.len() != 3 || (self.is_interchange)(station) {
             return;
         }
         let s = self.by_id[&station];
         let r_km = self.state.meta.planet_radius_meters / 1000.0;
-        let frame = Frame { s, by_id: &self.by_id, cos: f64::cos((s.lat * PI) / 180.0), r_km, origin: legs[0].ll[0] };
-        let off_square = |(i, j): (usize, usize)| (frame.meet_at(&legs[i], &legs[j]) - 90.0).abs();
-        let mut order = [(0, 1), (0, 2), (1, 2)].map(|p| (off_square(p), p));
-        order.sort_unstable_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
+        let local = LocalFrame { cell_id: s.cell_id, cos: f64::cos((s.lat * PI) / 180.0), r_km, origin: legs[0].ll[0] };
+        let order = {
+            let frame = Frame { s, by_id: &self.by_id, local };
+            let off_square = |(i, j): (usize, usize)| (frame.meet_at(&legs[i], &legs[j]) - 90.0).abs();
+            let mut order = [(0, 1), (0, 2), (1, 2)].map(|p| (off_square(p), p));
+            order.sort_unstable_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
+            order
+        };
         for (_, (i, j)) in order {
-            let (a, b) = (&legs[i], &legs[j]);
-            if a.far == b.far || self.joined.contains(&pair(a.far, b.far)) || !self.worth_chord(&frame, legs, i, j) {
-                continue;
-            }
-            let Some((ka, kb, curve_ll)) = self.find_chord(&frame, a, b) else { continue };
-            self.segs.extend(curve_ll.windows(2).map(|w| (w[0][0], w[0][1], w[1][0], w[1][1], None, -1)));
-            let chord = build_chord_route(self.rail_routes, station, a, b, ka, kb, &curve_ll, self.next_id);
+            let (a_far, b_far) = {
+                let frame = Frame { s: self.by_id[&station], by_id: &self.by_id, local };
+                let legs = &self.legs_at[&station];
+                let (a, b) = (&legs[i], &legs[j]);
+                if a.far == b.far || self.joined.contains(&pair(a.far, b.far)) || !self.worth_chord(&frame, legs, i, j) {
+                    continue;
+                }
+                (a.far, b.far)
+            };
+            let Some((ka, kb, curve_ll)) = self.find_chord(local, station, i, j) else { continue };
+            let segs = self.segs.get_or_insert_with(|| drawn_segs(self.rail_routes));
+            segs.extend(curve_ll.windows(2).map(|w| (w[0][0], w[0][1], w[1][0], w[1][1], None, -1)));
+            let chord = {
+                let legs = &self.legs_at[&station];
+                build_chord_route(self.rail_routes, station, &legs[i], &legs[j], ka, kb, &curve_ll, self.next_id)
+            };
+            let breaches = self
+                .breaches
+                .get_or_insert_with(|| detour_breaches(self.state, self.rail_routes, self.is_interchange, self.limits));
             // Through running onto the other line must not link stations far round that were not before.
             let mut all: Vec<&Route> = Vec::with_capacity(self.rail_routes.len() + self.chords.len() + 1);
             all.extend_from_slice(self.rail_routes);
             all.extend(self.chords.iter());
             all.push(&chord);
-            if detour_breaches(self.state, &all, self.is_interchange, self.limits).iter().any(|k| !self.breaches.contains(k)) {
+            if detour_breaches(self.state, &all, self.is_interchange, self.limits).iter().any(|k| !breaches.contains(k)) {
                 continue;
             }
-            self.joined.insert(pair(a.far, b.far));
+            self.joined.insert(pair(a_far, b_far));
             self.chords.push(chord);
             self.next_id += 1;
             return;
@@ -175,7 +232,7 @@ impl Triangles<'_> {
     fn worth_chord(&self, frame: &Frame<'_>, legs: &[Leg], i: usize, j: usize) -> bool {
         let rules = &JUNCTION_TRIANGLE_RULES;
         let (a, b, third) = (&legs[i], &legs[j], &legs[3 - i - j]);
-        let dead_end = |far: u32| self.legs_at.get(&far).map_or(0, |l| l.len()) <= 1;
+        let dead_end = |far: u32| self.degree_of.get(&far).copied().unwrap_or(0) <= 1;
         if dead_end(a.far) && dead_end(b.far) {
             return false;
         }
@@ -189,20 +246,30 @@ impl Triangles<'_> {
         !(runs_into(a) && runs_into(b))
     }
 
-    /// The chord between legs `a` and `b`, leaving each tangentially a few km out (nearest first)
-    /// and turning from one onto the other: the points it leaves them at and its curve (lon/lat).
-    fn find_chord(&self, frame: &Frame<'_>, a: &Leg, b: &Leg) -> Option<(usize, usize, Vec<[f64; 2]>)> {
+    /// The chord between legs `i` and `j` at `station`, leaving each tangentially a few km out
+    /// (nearest first) and turning from one onto the other: the points it leaves them at and its curve (lon/lat).
+    fn find_chord(&mut self, local: LocalFrame, station: u32, i: usize, j: usize) -> Option<(usize, usize, Vec<[f64; 2]>)> {
         let rules = &JUNCTION_TRIANGLE_RULES;
+        let max_d = {
+            let legs = &self.legs_at[&station];
+            let (a, b) = (&legs[i], &legs[j]);
+            rules.max_share_of_stretch * f64::min(a.along[a.along.len() - 1], b.along[b.along.len() - 1])
+        };
         for &d in &rules.chord_km_tries {
-            if d > rules.max_share_of_stretch * f64::min(a.along[a.along.len() - 1], b.along[b.along.len() - 1]) {
+            if d > max_d {
                 break;
             }
-            let (Some(ka), Some(kb)) = (a.along.iter().position(|&x| x >= d), b.along.iter().position(|&x| x >= d)) else { continue };
-            if ka == 0 || kb == 0 || ka + 1 >= a.km.len() || kb + 1 >= b.km.len() {
-                continue;
-            }
-            let Some(curve_ll) = chord_curve(frame, a, b, ka, kb, d) else { continue };
-            if self.chord_clear(frame, a, b, ka, kb, &curve_ll) {
+            let (ka, kb, curve_ll) = {
+                let legs = &self.legs_at[&station];
+                let (a, b) = (&legs[i], &legs[j]);
+                let (Some(ka), Some(kb)) = (a.along.iter().position(|&x| x >= d), b.along.iter().position(|&x| x >= d)) else { continue };
+                if ka == 0 || kb == 0 || ka + 1 >= a.km.len() || kb + 1 >= b.km.len() {
+                    continue;
+                }
+                let Some(curve_ll) = chord_curve(local, a, b, ka, kb, d) else { continue };
+                (ka, kb, curve_ll)
+            };
+            if self.chord_clear(local, station, i, j, ka, kb, &curve_ll) {
                 return Some((ka, kb, curve_ll));
             }
         }
@@ -211,8 +278,8 @@ impl Triangles<'_> {
 
     /// Whether the chord's curve keeps to dry land and crosses no track (only the two segments of
     /// each line it leaves from are its own).
-    fn chord_clear(&self, frame: &Frame<'_>, a: &Leg, b: &Leg, ka: usize, kb: usize, curve_ll: &[[f64; 2]]) -> bool {
-        let mut prev_cell = frame.s.cell_id as usize;
+    fn chord_clear(&mut self, local: LocalFrame, station: u32, i: usize, j: usize, ka: usize, kb: usize, curve_ll: &[[f64; 2]]) -> bool {
+        let mut prev_cell = local.cell_id as usize;
         for &[lon, lat] in curve_ll {
             let c = find_nearest_cell(&self.state.mesh, lon, lat, prev_cell as f64);
             if !is_dry_land_cell(self.state, c as u32) {
@@ -220,16 +287,19 @@ impl Triangles<'_> {
             }
             prev_cell = c;
         }
+        let segs = self.segs.get_or_insert_with(|| drawn_segs(self.rail_routes));
+        let legs = &self.legs_at[&station];
+        let (a, b) = (&legs[i], &legs[j]);
         let own = [(a.route, [a.index(ka) - 1, a.index(ka)]), (b.route, [b.index(kb) - 1, b.index(kb)])];
         let path: Vec<[f64; 2]> = std::iter::once(a.ll[ka]).chain(curve_ll.iter().copied()).chain(std::iter::once(b.ll[kb])).collect();
-        !path.windows(2).any(|w| crosses_existing_seg(&self.segs, w[0], w[1], &own))
+        !path.windows(2).any(|w| crosses_existing_seg(segs, w[0], w[1], &own))
     }
 }
 
 /// The curve of a chord leaving leg `a` at point `ka` and `b` at `kb` (about `d` km out), as a
 /// quadratic Bézier through the corner the two tangents meet at; None where the tracks do not part
 /// widely enough there or the corner lies behind or too far out.
-fn chord_curve(frame: &Frame<'_>, a: &Leg, b: &Leg, ka: usize, kb: usize, d: f64) -> Option<Vec<[f64; 2]>> {
+fn chord_curve(local: LocalFrame, a: &Leg, b: &Leg, ka: usize, kb: usize, d: f64) -> Option<Vec<[f64; 2]>> {
     let (pp, qq) = (a.km[ka], b.km[kb]);
     // Outward tangents of each line where the chord meets it.
     let ta = unit([a.km[ka + 1][0] - a.km[ka - 1][0], a.km[ka + 1][1] - a.km[ka - 1][1]]);
@@ -254,7 +324,7 @@ fn chord_curve(frame: &Frame<'_>, a: &Leg, b: &Leg, ka: usize, kb: usize, d: f64
     let curve = (1..STEPS).map(|t| {
         let u = t as f64 / STEPS as f64;
         let at = |k: usize| f64::powf(1.0 - u, 2.0) * pp[k] + 2.0 * (1.0 - u) * u * cc[k] + u * u * qq[k];
-        frame.to_lon_lat([at(0), at(1)])
+        local.to_lon_lat([at(0), at(1)])
     });
     Some(curve.collect())
 }

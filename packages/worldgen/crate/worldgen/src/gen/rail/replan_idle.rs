@@ -1,13 +1,15 @@
 //! The idle-stretch check: a line with a stretch that, on the drawn network, is on no faster journey
 //! of two places that trade (owner ruling 2026-11-19: rail is judged by travel time) is barred.
 
+use std::rc::Rc;
+
 use super::drawn_readings::{DrawnFault, DrawnFaults};
 use super::replan_checks::stretches;
 use super::replan_main_lines::MainLineCheck;
 use super::replan_state::{LateBan, Replan, ReplanState};
 use super::report::{RailLineKind, ReportLine};
-use crate::core::{LandRouteSurface, Route, RouteMedium};
-use crate::gen::rail_drawn_journeys::drawn_idle_rail_stretches;
+use crate::core::{Route, RouteMedium};
+use crate::gen::rail::drawn_idle::{drawn_idle_rail_stretches, drawn_idle_rail_stretches_min_unpaved};
 use crate::gen::rail_economics::{build_rail_economy, build_rail_economy_kept};
 use crate::gen::transport_networks::compute_city_metrics::simulate_post_rail_base;
 
@@ -59,30 +61,19 @@ impl LateBars {
     }
 }
 
-/// The routes the idle reading runs over: land routes (unpaved roads where not paved) then the rail.
-fn idle_routes<'r>(base_routes: &'r [Route], modified: &'r [Option<Route>], rail: impl Iterator<Item = &'r Route>) -> Vec<&'r Route> {
-    let land = base_routes.iter().filter(|r| r.medium != RouteMedium::Rail);
-    let mut rs: Vec<&Route> = land.zip(modified.iter()).map(|(r, m)| m.as_ref().unwrap_or(r)).collect();
-    rs.extend(rail);
-    rs
-}
-
 impl<'a> Replan<'a> {
     /// The idle stretches of the drawn network: on the base economy, else after the rail.
     fn idle_stretches(&mut self, out: &[Route]) -> DrawnFaults {
         let (state, base_routes, pinned) = (self.args.state, self.args.base_routes, self.args.existing_pinned_rail_routes);
-        let economy = self.state.memo.economy.get_or_insert_with(|| build_rail_economy(state, base_routes));
-        let modified: Vec<Option<Route>> = base_routes
+        let economy = self.state.memo.economy.get_or_insert_with(|| Rc::new(build_rail_economy(state, base_routes)));
+        let rs: Vec<&Route> = base_routes
             .iter()
             .filter(|r| r.medium != RouteMedium::Rail)
-            .map(|r| {
-                let unpaved = r.medium == RouteMedium::Land && r.surface != Some(LandRouteSurface::PavedRoad);
-                unpaved.then(|| Route { surface: Some(LandRouteSurface::UnpavedRoad), ..r.clone() })
-            })
+            .chain(pinned.iter())
+            .chain(out.iter())
             .collect();
-        let rs = idle_routes(base_routes, &modified, pinned.iter().chain(out.iter()));
         let pairs = economy.pairs.iter().map(|p| (p.a as i64, p.b as i64));
-        let mut idle = drawn_idle_rail_stretches(state, &rs, pairs, Some(&mut self.state.drawn));
+        let mut idle = drawn_idle_rail_stretches_min_unpaved(state, &rs, pairs, Some(&mut self.state.drawn));
         if idle.is_empty() && self.args.simulate_post_rail_base {
             let rail: Vec<&Route> = pinned.iter().chain(out.iter()).collect();
             let post_base = simulate_post_rail_base(state, &mut self.reports, base_routes, &rail);

@@ -161,12 +161,21 @@ impl Emit<'_, '_> {
             }
         }
         let mut parts = Parts::default();
-        if let Some(hd) = head.as_ref() {
-            parts.push(&hd.coords, &hd.tunnels, true);
-        }
-        parts.push(&laid.coords, &laid.tunnel_spans, false);
-        if let Some(tl) = tail.as_ref() {
-            parts.push_reversed(tl);
+        if head.is_none() && tail.is_none() {
+            parts.coords = laid.coords;
+            parts.tunnels = laid.tunnel_spans.into_iter().map(|[a, b]| [a as u32, b as u32]).collect();
+        } else {
+            let total_coords = head.as_ref().map_or(0, |h| h.coords.len())
+                + laid.coords.len()
+                + tail.as_ref().map_or(0, |t| t.coords.len());
+            parts.coords.reserve(total_coords);
+            if let Some(hd) = head.as_ref() {
+                parts.push(&hd.coords, &hd.tunnels, true);
+            }
+            parts.push(&laid.coords, &laid.tunnel_spans, false);
+            if let Some(tl) = tail.as_ref() {
+                parts.push_reversed(tl);
+            }
         }
         self.push_route(ch, s_u, s_v, parts);
         for ((key, part), at_start) in members {
@@ -252,16 +261,18 @@ impl Emit<'_, '_> {
         };
         // The laid line is a function of these alone (and the world), so a later plan reads it back.
         let key = LaidKey::new(cells_in, start, end, start_out, end_out, h.is_some(), t.is_some(), throat_meters, smooth);
-        if !self.args.memo.laid.contains_key(&key) {
-            let junction_ends = JunctionEnds { start: h.is_some(), end: t.is_some(), throat_meters: (throat_meters > 0.0).then_some(throat_meters) };
-            let spec = StretchSpec { cells: cells_in, start, end, start_out, end_out, junction_ends, smooth };
-            let a = &mut self.args;
-            let stretch = lay_stretch(a.state, a.ground, a.laid_ground, a.lay_rules, &spec);
-            self.args.memo.laid.insert(key.clone(), stretch);
-        }
-        let stretch = &self.args.memo.laid[&key];
+        let stretch = match self.args.memo.laid.get(&key) {
+            Some(stretch) => stretch,
+            None => {
+                let junction_ends = JunctionEnds { start: h.is_some(), end: t.is_some(), throat_meters: (throat_meters > 0.0).then_some(throat_meters) };
+                let spec = StretchSpec { cells: cells_in, start, end, start_out, end_out, junction_ends, smooth };
+                let a = &mut self.args;
+                let stretch = lay_stretch(a.state, a.ground, a.laid_ground, a.lay_rules, &spec);
+                self.args.memo.laid.entry(key).or_insert(stretch)
+            }
+        };
         Laid {
-            coords: stretch.coords.iter().copied().collect(),
+            coords: stretch.coords.to_vec(),
             tunnel_spans: stretch.tunnel_spans.iter().map(|s| [s[0] as i64, s[1] as i64]).collect(),
             stems: stretch.stems,
         }

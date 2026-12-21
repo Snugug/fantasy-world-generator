@@ -8,7 +8,7 @@ use crate::core::geo::haversine_meters;
 use crate::core::Settlement;
 use crate::gen::rail::dry_land::is_dry_land_cell;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_economy::rail_meters_over;
+use crate::gen::rail::plan_economy::RailMetersSearch;
 use crate::gen::rail::plan_world::PlanWorld;
 use crate::gen::rail::report::RailLineKind;
 use crate::gen::rail::rules::RAILWAY_ENGINEERING_RULES;
@@ -156,8 +156,10 @@ impl<'a> Plan<'a> {
         }
         // The last index of each station on the path.
         let index_of: FxHashMap<u32, usize> = path.iter().enumerate().filter_map(|(i, c)| w.settlement_by_cell.get(c).map(|s| (s.id, i))).collect();
+        let mut search = RailMetersSearch::default();
         for i in 0..on_net.len() {
-            let back = rail_meters_over(&links, on_net[i]).meters;
+            search.run(&links, on_net[i]);
+            let back = &search.found.meters;
             for j in i + 1..on_net.len() {
                 let Some(&m) = back.get(&on_net[j]) else { continue };
                 best = f64::min(best, m + (along[index_of[&on_net[j]]] - along[index_of[&on_net[i]]]).abs());

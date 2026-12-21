@@ -53,13 +53,21 @@ impl<'a> Plan<'a> {
             if !self.world.stations.contains(&cap.id) {
                 continue;
             }
+            let mut from_cap: Option<FxHashMap<u32, f64>> = None;
             for seat in self.home_seats(cap) {
                 if self.args.no_home_seats.contains(&seat.id) {
                     continue;
                 }
-                if let Some(path) = self.home_line(cap, seat) {
+                let by = from_cap.get_or_insert_with(|| self.home_rail_from(cap.id));
+                let straight = self.world.dist(seat, cap);
+                if *by.get(&seat.id).unwrap_or(&f64::INFINITY) <= HOME_DETOUR * straight {
+                    continue;
+                }
+                let by_ref = from_cap.as_ref().unwrap();
+                if let Some(path) = self.home_line_with(cap, seat, by_ref) {
                     self.lay_line(path, RailLineKind::Home, Some(seat.id));
                     home_lines.insert(self.route_line.line_paths[self.route_line.line_paths.len() - 1].uid);
+                    from_cap = None;
                 }
             }
         }
@@ -105,10 +113,9 @@ impl<'a> Plan<'a> {
         by
     }
 
-    /// The home line for `seat` where its way to `cap` by rail is far round, if one keeps every rule.
-    fn home_line(&mut self, cap: &'a Settlement, seat: &'a Settlement) -> Option<Vec<u32>> {
+    /// The home line for `seat` where its way to `cap` by rail (`from_cap`) is far round, if one keeps every rule.
+    fn home_line_with(&mut self, cap: &'a Settlement, seat: &'a Settlement, from_cap: &FxHashMap<u32, f64>) -> Option<Vec<u32>> {
         let rules = &RAIL_PLAN_RULES;
-        let from_cap = self.home_rail_from(cap.id);
         let straight = self.world.dist(seat, cap);
         let now = *from_cap.get(&seat.id).unwrap_or(&f64::INFINITY);
         if now <= HOME_DETOUR * straight {
@@ -194,18 +201,38 @@ impl<'a> Plan<'a> {
     fn run_on_line_ends(&mut self) {
         let mut tried: FxHashSet<(u32, u32)> = FxHashSet::default();
         for li in 0..self.route_line.line_paths.len() {
-            let st = self.stations_of_path(&self.route_line.line_paths[li].path);
-            if st.len() < 2 {
+            let Some((s0, s1, s_prev, s_last)) = self.line_end_stations(&self.route_line.line_paths[li].path) else {
                 continue;
-            }
+            };
             // The way the line heads at its end: from the station before it (its cells zigzag).
-            for (end_cell, from) in [(st[0], st[1]), (st[st.len() - 1], st[st.len() - 2])] {
+            for (end_cell, from) in [(s0, s1), (s_last, s_prev)] {
                 self.run_on_end(end_cell, from, &mut tried);
             }
-            for end_cell in [st[0], st[st.len() - 1]] {
+            for end_cell in [s0, s_last] {
                 self.run_on_again(end_cell);
             }
         }
+    }
+
+    /// First two and last two station cells along `path` (zero allocations), or None if fewer than 2.
+    fn line_end_stations(&self, path: &[u32]) -> Option<(u32, u32, u32, u32)> {
+        let mut first = None;
+        let mut second = None;
+        let mut prev = None;
+        let mut last = None;
+        for &c in path {
+            if !self.world.settlement_cells.contains(&c) {
+                continue;
+            }
+            if first.is_none() {
+                first = Some(c);
+            } else if second.is_none() {
+                second = Some(c);
+            }
+            prev = last;
+            last = Some(c);
+        }
+        Some((first?, second?, prev?, last?))
     }
 
     /// Whether the station in `cell` ends one track.

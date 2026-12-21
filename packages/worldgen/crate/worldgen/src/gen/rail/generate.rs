@@ -20,8 +20,14 @@ pub struct GeneratedRail {
 
 /// The train services of the plan kept, with their service levels. `water_port_ids` is the set the
 /// plans were given.
-fn run_services_asked(state: &WorldState, asked: &ServicesAsked, water_port_ids: &FxHashSet<u32>) -> Vec<RailService> {
-    let rail_routes: Vec<&Route> = asked.rail_routes.iter().collect();
+fn run_services_asked(
+    state: &WorldState,
+    pinned: &[Route],
+    emitted: &[Route],
+    asked: &ServicesAsked,
+    water_port_ids: &FxHashSet<u32>,
+) -> Vec<RailService> {
+    let rail_routes: Vec<&Route> = pinned.iter().chain(emitted.iter()).collect();
     let passenger = derive_rail_services(state, &rail_routes, water_port_ids);
     with_service_levels(state, &passenger, &rail_routes, water_port_ids, &asked.bulk_ids, &VICTORIAN_RAIL_PARAMS)
 }
@@ -42,7 +48,7 @@ fn run_services_asked(state: &WorldState, asked: &ServicesAsked, water_port_ids:
 ///
 /// `reports`: the world's plan reports and feeder tonnes.
 pub fn generate_engineered_rail_routes(args: GenerateRailArgs<'_>, reports: &mut RailReports) -> GeneratedRail {
-    let (state, water_port_ids) = (args.state, args.water_port_ids);
+    let (state, water_port_ids, pinned) = (args.state, args.water_port_ids, args.existing_pinned_rail_routes);
     let state_part = replan_state(&args);
     let mut replan = Replan {
         args,
@@ -51,15 +57,15 @@ pub fn generate_engineered_rail_routes(args: GenerateRailArgs<'_>, reports: &mut
         reports: std::mem::take(reports),
     };
     replan.replan_loop();
-    let Replan { state: st, mut out, reports: mut rep, .. } = replan;
-    sanitize_and_bridge_rail_routes(state, &mut out);
+    let Replan { state: mut st, mut out, reports: mut rep, .. } = replan;
+    // The services of the plan kept (read off the pre-sanitized emitted routes, matching `RailPlanMemo.servicesOnAsk`).
+    let rail_services = st.memo.services_asked.as_ref().map(|asked| run_services_asked(state, pinned, &out, asked, water_port_ids));
+    sanitize_and_bridge_rail_routes(state, &mut out, &mut st.laid_ground);
     if let Some(final_report) = rep.report.as_mut() {
         if !st.barred_log.is_empty() {
             final_report.barred_lines = Some(st.barred_log);
         }
     }
     *reports = rep;
-    // The services of the plan kept (see RailPlanMemo.servicesOnAsk).
-    let rail_services = st.memo.services_asked.as_ref().map(|asked| run_services_asked(state, asked, water_port_ids));
     GeneratedRail { routes: out, rail_services }
 }

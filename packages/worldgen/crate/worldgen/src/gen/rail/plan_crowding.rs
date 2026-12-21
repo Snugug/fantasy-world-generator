@@ -4,7 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::core::Settlement;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_economy::{rail_meters_over, RailLinks};
+use crate::gen::rail::plan_economy::{RailLinks, RailMetersSearch};
 use crate::gen::rail::plan_world::Chain;
 use crate::gen::rail::rules::{RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};
 use std::f64::consts::PI;
@@ -100,9 +100,11 @@ fn tree_meters(links: &RailLinks, inside: &[u32], own: u32) -> f64 {
     let mut in_tree: FxHashSet<u32> = FxHashSet::default();
     in_tree.insert(first);
     let mut best: FxHashMap<u32, f64> = FxHashMap::default();
+    let mut search = RailMetersSearch::default();
     let (mut mst, mut last) = (0.0, first);
     while in_tree.len() < inside.len() {
-        let from = rail_meters_over(links, last).meters;
+        search.run(links, last);
+        let from = &search.found.meters;
         for &id in inside.iter().filter(|id| !in_tree.contains(id)) {
             let b = f64::min(best.get(&id).copied().unwrap_or(f64::INFINITY), from.get(&id).copied().unwrap_or(f64::INFINITY));
             best.insert(id, b);

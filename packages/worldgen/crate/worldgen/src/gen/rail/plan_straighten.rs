@@ -100,9 +100,17 @@ impl<'a> Plan<'a> {
         self.straighten = PlanStraighten { sq_g: vec![0.0; total], sq_prev: vec![0; total], sq_stamp: vec![0; total], sq_gen: 0, river_of_cell };
     }
 
-    /// The first rule the straight piece `cells_p` breaks on `g` (`own`: the line's other cells);
-    /// `town_rule`: a piece may not pass next to a settlement that is not a station.
-    fn piece_fault(&mut self, cells_p: &[u32], own: &FxHashSet<u32>, land: i32, g: &mut PlanarRailGraphState<'a>, town_rule: bool) -> Option<PieceFault> {
+    /// The first rule the straight piece `cells_p` breaks on `g` (`own` and `extra_own`: the line's
+    /// other cells); `town_rule`: a piece may not pass next to a settlement that is not a station.
+    fn piece_fault(
+        &mut self,
+        cells_p: &[u32],
+        own: &FxHashSet<u32>,
+        extra_own: &[u32],
+        land: i32,
+        g: &mut PlanarRailGraphState<'a>,
+        town_rule: bool,
+    ) -> Option<PieceFault> {
         let mesh = &self.args.state.mesh;
         for k in 1..cells_p.len() {
             let (u, v) = (cells_p[k - 1], cells_p[k]);
@@ -125,7 +133,7 @@ impl<'a> Plan<'a> {
             if g.has_node(v) {
                 return Some(PieceFault::OntoTrack(v));
             }
-            if own.contains(&v) {
+            if own.contains(&v) || extra_own.contains(&v) {
                 return Some(PieceFault::OverItself);
             }
             // No track within two cells of other track away from stations, and none next to a
@@ -143,12 +151,24 @@ impl<'a> Plan<'a> {
 
     /// Whether the straight piece `cells_p` keeps every track rule on `g`.
     pub fn piece_ok(&mut self, cells_p: &[u32], own: &FxHashSet<u32>, land: i32, g: &mut PlanarRailGraphState<'a>) -> bool {
-        self.piece_fault(cells_p, own, land, g, true).is_none()
+        self.piece_fault(cells_p, own, &[], land, g, true).is_none()
+    }
+
+    /// Whether the straight piece `cells_p` keeps every track rule on `g` against `own ∪ extra_own` without cloning `own`.
+    pub(super) fn piece_ok_with(
+        &mut self,
+        cells_p: &[u32],
+        own: &FxHashSet<u32>,
+        extra_own: &[u32],
+        land: i32,
+        g: &mut PlanarRailGraphState<'a>,
+    ) -> bool {
+        self.piece_fault(cells_p, own, extra_own, land, g, true).is_none()
     }
 
     /// Which track rule a straight piece breaks first, for reports.
     pub fn piece_why(&mut self, cells_p: &[u32], own: &FxHashSet<u32>, land: i32, g: &mut PlanarRailGraphState<'a>) -> String {
-        let fault = self.piece_fault(cells_p, own, land, g, false);
+        let fault = self.piece_fault(cells_p, own, &[], land, g, false);
         let name = |c: u32| self.world.settlement_by_cell.get(&c).map_or_else(|| format!("cell {c}"), |s| s.name.clone());
         match fault {
             Some(PieceFault::Gap) => "a gap".to_string(),
@@ -190,17 +210,18 @@ impl<'a> Plan<'a> {
         let mut cur: Vec<u32> = path.to_vec();
         let land = self.world.land_comp[cur[0] as usize];
         for _guard in 0..16 {
-            let segs = self.world.split_at_stations(&cur);
-            let Some(next) = (0..segs.len().saturating_sub(1)).find_map(|ii| self.skip_detour_at(&cur, &segs, ii, land, g)) else { break };
+            let ranges = self.world.split_ranges_at_stations(&cur);
+            let Some(next) = (0..ranges.len().saturating_sub(1)).find_map(|ii| self.skip_detour_at(&cur, &ranges, ii, land, g)) else { break };
             cur = next;
         }
         cur
     }
 
     /// `cur` with the detour through the station between stretches `ii` and `ii + 1` skipped, if it can be.
-    fn skip_detour_at(&mut self, cur: &[u32], segs: &[Vec<u32>], ii: usize, land: i32, g: &mut PlanarRailGraphState<'a>) -> Option<Vec<u32>> {
-        let (a, b) = (segs[ii][0], segs[ii][segs[ii].len() - 1]);
-        let c = segs[ii + 1][segs[ii + 1].len() - 1];
+    fn skip_detour_at(&mut self, cur: &[u32], ranges: &[(usize, usize)], ii: usize, land: i32, g: &mut PlanarRailGraphState<'a>) -> Option<Vec<u32>> {
+        let (lo0, hi0) = ranges[ii];
+        let (_lo1, hi1) = ranges[ii + 1];
+        let (a, b, c) = (cur[lo0], cur[hi0], cur[hi1]);
         if dot(self.world.dir_of(a, b), self.world.dir_of(b, c)) >= 0.0 {
             return None;
         }
@@ -208,11 +229,8 @@ impl<'a> Plan<'a> {
             return None;
         }
         let r = self.raster_line(a, c).filter(|r| r.len() >= 2)?;
-        let mut before: Vec<u32> = Vec::new();
-        for (k, sg) in segs[..ii].iter().enumerate() {
-            before.extend_from_slice(if k == 0 { &sg[..] } else { &sg[1..] });
-        }
-        let after: Vec<u32> = segs[ii + 2..].iter().flat_map(|sg| sg[1..].iter().copied()).collect();
+        let before = &cur[..=lo0];
+        let after = &cur[hi1 + 1..];
         let mut own: FxHashSet<u32> = before.iter().chain(after.iter()).copied().collect();
         own.remove(&a);
         own.remove(&c);
@@ -224,9 +242,10 @@ impl<'a> Plan<'a> {
         if !self.leaves_station(a, r[1], into_a, g) || !self.leaves_station(c, r[r.len() - 2], out_c, g) {
             return None;
         }
-        let mut next: Vec<u32> = if before.is_empty() { vec![a] } else { before };
+        let mut next: Vec<u32> = Vec::with_capacity(before.len() + r.len() + after.len());
+        next.extend_from_slice(before);
         next.extend_from_slice(&r[1..]);
-        next.extend_from_slice(&after);
+        next.extend_from_slice(after);
         all_distinct(&next).then_some(next)
     }
 }

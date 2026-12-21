@@ -10,9 +10,10 @@ use super::reroute_onto_existing_road::{build_post_roads, clamp, tidy_roads};
 use super::run_paved_step::{bordering_capital_pairs, link_traffic, links_by_id, run_cart_step, run_paved_step};
 use crate::core::{Settlement, WorldState, TRADE_GOODS, TRADE_GOOD_SPECS};
 use crate::gen::economy_trade::{
-    assign_traffic, build_demand, compute_base_populations, compute_hinterland_scores, compute_production_and_demand,
-    paving_budgets, settlement_cost_matrices, weighted_traffic, AssignmentResult, DemandPair, EconSettlement, GoodTonnes,
-    HinterlandScores, SettlementGoods, TrafficByClass, TransportMode, TransportPaths, UpgradeDecision, UpgradeTier,
+    assign_traffic_direct, build_demand, compute_base_populations, compute_hinterland_scores,
+    compute_production_and_demand, paving_budgets, settlement_cost_matrices_only, weighted_traffic, AssignmentResult,
+    DemandPair, EconSettlement, GoodTonnes, HinterlandScores, SettlementGoods, TrafficByClass, TransportMode,
+    UpgradeDecision, UpgradeTier,
 };
 use crate::gen::land_network::LandNetwork;
 use crate::gen::road_graph::RoadEdgeKey;
@@ -121,8 +122,7 @@ impl<'a> EconomyWorld<'a> {
         let (state, index) = (self.state, &self.index);
         let mut cart_weight: FxHashMap<u32, f64> = FxHashMap::default();
         let transport: TransportBuild = build_transport(net, state, self.lanes, self.river_threshold);
-        let mut paths = TransportPaths::new(&transport.graph);
-        let matrices = settlement_cost_matrices(&transport.graph, &self.settlement_ids, &mut paths);
+        let matrices = settlement_cost_matrices_only(&transport.graph, &self.settlement_ids);
         *pairs = build_demand(
             econ,
             &|a, b| matrices.goods[index[&a]][index[&b]],
@@ -130,7 +130,7 @@ impl<'a> EconomyWorld<'a> {
             &self.neighbour_pairs,
             &|a, b| matrices.market[index[&a]][index[&b]],
         );
-        let first = assign_traffic(&transport.graph, pairs, &mut paths);
+        let first = assign_traffic_direct(&transport.graph, pairs);
         for &li in &self.link_order {
             let link = &net.links[li];
             cart_weight.insert(
@@ -146,9 +146,7 @@ impl<'a> EconomyWorld<'a> {
     fn assign_and_pave(&self, net: &mut LandNetwork, econ: &[EconSettlement<'_>], progress: &mut EconomyProgress, pave: bool, searches: &mut u32) -> AssignmentResult {
         let (state, river_threshold) = (self.state, self.river_threshold);
         let transport = build_transport(net, state, self.lanes, river_threshold);
-        let mut paths = TransportPaths::new(&transport.graph);
-        paths.precompute_for_pairs(&transport.graph, &progress.pairs);
-        let assignment = assign_traffic(&transport.graph, &progress.pairs, &mut paths);
+        let assignment = assign_traffic_direct(&transport.graph, &progress.pairs);
         if pave {
             let mut paved_weight: FxHashMap<u32, f64> = FxHashMap::default();
             for &li in &self.link_order {
@@ -158,7 +156,6 @@ impl<'a> EconomyWorld<'a> {
                     weighted_traffic(&link_traffic(state, &link.cells, &transport, &assignment), UpgradeTier::PavedRoad),
                 );
             }
-            drop(paths);
             drop(transport);
             let budgets = paving_budgets(econ, &progress.prosperity);
             let paved = run_paved_step(state, net, &paved_weight, &budgets, &mut progress.committed_paving, river_threshold);
@@ -237,9 +234,7 @@ impl<'a> EconomyWorld<'a> {
     fn final_traffic(&self, net: &LandNetwork, pairs: &[DemandPair]) -> FinalTraffic {
         let lanes = self.lanes;
         let transport = build_transport(net, self.state, lanes, self.river_threshold);
-        let mut paths = TransportPaths::new(&transport.graph);
-        paths.precompute_for_pairs(&transport.graph, pairs);
-        let assignment = assign_traffic(&transport.graph, pairs, &mut paths);
+        let assignment = assign_traffic_direct(&transport.graph, pairs);
         let mut edge_traffic = FxHashMap::default();
         for (&key, &id) in &transport.edge_of_mesh_edge {
             edge_traffic.insert(key, assignment.edge_traffic[id]);
@@ -258,7 +253,6 @@ impl<'a> EconomyWorld<'a> {
             acc.goods += t.goods;
             acc.state += t.state;
         }
-        drop(paths);
         let throughput = assignment.throughput;
         drop(transport);
         FinalTraffic { throughput, edge_traffic, lane_traffic }

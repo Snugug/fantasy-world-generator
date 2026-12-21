@@ -4,8 +4,13 @@
 use super::river_crossing_edge::{dist_point_to_seg_sq_m, dist_seg_to_seg_sq_m};
 use super::river_crossing_index::{RiverCrossingIndex, GRID_RES};
 use crate::gen::spline::Point2D;
+use std::cell::RefCell;
 
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
+
+thread_local! {
+    static SEG_CROSS_SCRATCH: RefCell<(Vec<u32>, Vec<u32>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+}
 
 impl RiverCrossingIndex {
     /// Fast O(1)-grid early-exit check: true iff ANY grid bucket overlapping segment `(p0, p1)`
@@ -157,31 +162,35 @@ impl RiverCrossingIndex {
         let q2 = p0[0].max(p1[0]) + d_lon;
         let q3 = p0[1].max(p1[1]) + d_lat;
 
-        let mut cand_segs: Vec<u32> = Vec::new();
-        let mut cand_polys: Vec<u32> = Vec::new();
-        self.collect_candidates_in_box([q0, q1, q2, q3], min_width_m, &mut cand_segs, &mut cand_polys);
-        if cand_segs.is_empty() && cand_polys.is_empty() {
-            return false;
-        }
-        cand_segs.sort_unstable();
-        cand_segs.dedup();
-        if cand_polys.is_empty() {
-            return self.probes_hit_segment_tubes(p0, p1, m_lon, &mut cand_segs);
-        }
-        cand_polys.sort_unstable();
-        cand_polys.dedup();
-        let dx = (p1[0] - p0[0]) * m_lon;
-        let dy = (p1[1] - p0[1]) * m_lat;
-        let len_m = (dx * dx + dy * dy).sqrt();
-        let steps = ((len_m / 12.0).ceil() as usize).clamp(3, 256);
-        for s in 1..steps {
-            let t = s as f64 / steps as f64;
-            let px = p0[0] + (p1[0] - p0[0]) * t;
-            let py = p0[1] + (p1[1] - p0[1]) * t;
-            if self.point_in_candidate_water(px, py, &cand_segs, &cand_polys) {
-                return true;
+        SEG_CROSS_SCRATCH.with(|cell| {
+            let mut scratch = cell.borrow_mut();
+            let (cand_segs, cand_polys) = &mut *scratch;
+            cand_segs.clear();
+            cand_polys.clear();
+            self.collect_candidates_in_box([q0, q1, q2, q3], min_width_m, cand_segs, cand_polys);
+            if cand_segs.is_empty() && cand_polys.is_empty() {
+                return false;
             }
-        }
-        false
+            cand_segs.sort_unstable();
+            cand_segs.dedup();
+            if cand_polys.is_empty() {
+                return self.probes_hit_segment_tubes(p0, p1, m_lon, cand_segs);
+            }
+            cand_polys.sort_unstable();
+            cand_polys.dedup();
+            let dx = (p1[0] - p0[0]) * m_lon;
+            let dy = (p1[1] - p0[1]) * m_lat;
+            let len_m = (dx * dx + dy * dy).sqrt();
+            let steps = ((len_m / 12.0).ceil() as usize).clamp(3, 256);
+            for s in 1..steps {
+                let t = s as f64 / steps as f64;
+                let px = p0[0] + (p1[0] - p0[0]) * t;
+                let py = p0[1] + (p1[1] - p0[1]) * t;
+                if self.point_in_candidate_water(px, py, cand_segs, cand_polys) {
+                    return true;
+                }
+            }
+            false
+        })
     }
 }

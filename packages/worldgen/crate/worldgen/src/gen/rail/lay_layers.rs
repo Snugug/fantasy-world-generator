@@ -169,10 +169,11 @@ pub fn build_layers(state: &WorldState, spec: &StretchSpec<'_>, next_id: &mut u3
         b.push(t, first);
         b.layers.throat_start = true;
     }
-    for (gate, w) in gates.iter().zip(cells.windows(2)) {
-        b.push(gate.clone(), w[1]);
+    let end_throat = b.end_throat(spec.end, end_out, last, b'u', ends.end, gates.last());
+    for (gate, w) in gates.into_iter().zip(cells.windows(2)) {
+        b.push(gate, w[1]);
     }
-    if let Some(t) = b.end_throat(spec.end, end_out, last, b'u', ends.end, gates.last()) {
+    if let Some(t) = end_throat {
         b.push(t, last);
         b.layers.throat_end = true;
     }

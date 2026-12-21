@@ -12,7 +12,7 @@ use crate::gen::rail::emit_args::EmitRailArgs;
 use crate::gen::rail::graph::PlanarRailGraphState;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::is_major_place;
-use crate::gen::rail::plan_economy::{rail_meters_over, RailLinks};
+use crate::gen::rail::plan_economy::{RailLinks, RailMetersSearch};
 use crate::gen::rail::plan_memo::ServicesAsked;
 use crate::gen::rail::report::SkippedLine;
 use crate::gen::rail::rules::{SpurStep, RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};
@@ -37,24 +37,25 @@ fn reach_beyond(g: &PlanarRailGraphState<'_>, settlement_by_cell: &FxHashMap<u32
     let mut seen: FxHashSet<u32> = FxHashSet::default();
     seen.insert(station);
     seen.insert(first);
-    let mut frontier = vec![first];
+    let mut frontier = Vec::with_capacity(16);
+    frontier.push(first);
+    let mut next = Vec::with_capacity(16);
     let mut step = 0;
     while step < 40 && !frontier.is_empty() {
-        let mut next: Vec<u32> = Vec::new();
+        next.clear();
         for &c in &frontier {
             if let Some(s) = settlement_by_cell.get(&c) {
                 ids.insert(s.id);
             }
             if let Some(nbs) = g.node_neighbors.get(&c) {
                 for &nb in nbs {
-                    if !seen.contains(&nb) {
-                        seen.insert(nb);
+                    if seen.insert(nb) {
                         next.push(nb);
                     }
                 }
             }
         }
-        frontier = next;
+        std::mem::swap(&mut frontier, &mut next);
         step += 1;
     }
     ids
@@ -69,13 +70,14 @@ struct ContinuingFirst<'c, 'a> {
     economy: &'c RailEconomy,
     /// `railFrom`: rail metres from a settlement to every other on the built network (a pure memo).
     rail_from: FxHashMap<u32, FxHashMap<u32, f64>>,
+    search: RailMetersSearch,
 }
 
 impl ContinuingFirst<'_, '_> {
     fn built_meters_from(&mut self, id: u32) -> &FxHashMap<u32, f64> {
         if !self.rail_from.contains_key(&id) {
-            let m = rail_meters_over(self.built_links, id).meters;
-            self.rail_from.insert(id, m);
+            self.search.run(self.built_links, id);
+            self.rail_from.insert(id, self.search.found.meters.clone());
         }
         &self.rail_from[&id]
     }
@@ -177,6 +179,7 @@ impl<'a> Plan<'a> {
             built_links: &built.built_links,
             economy: &economy,
             rail_from: FxHashMap::default(),
+            search: RailMetersSearch::default(),
         };
         let mut continuing_first = |station: u32, first: u32, others: &[u32]| cf.call(station, first, others);
         let settlement_by_cell = |c: u32| world.settlement_by_cell.get(&c).copied();
@@ -309,19 +312,16 @@ impl<'a> Plan<'a> {
     /// over the same track; where the network is planned several times over, only the last plan's
     /// services are wanted, so they are left for the caller to ask for.
     fn ask_services(&mut self, emitted: &[Route]) {
+        if self.args.memo.services_on_ask == Some(true) {
+            self.args.memo.services_asked = Some(ServicesAsked { bulk_ids: self.calls.bulk_ids.clone() });
+            return;
+        }
         let state = self.args.state;
         let water_port_ids = self.args.water_port_ids;
         let existing = self.args.existing_pinned_rail_routes;
         let rr: Vec<&Route> = existing.iter().chain(emitted.iter()).collect();
-        if self.args.memo.services_on_ask == Some(true) {
-            self.args.memo.services_asked = Some(ServicesAsked {
-                rail_routes: rr.iter().map(|&r| r.clone()).collect(),
-                water_port_ids: water_port_ids.iter().copied().collect(),
-                bulk_ids: self.calls.bulk_ids.clone(),
-            });
-        } else {
-            let passenger = derive_rail_services(state, &rr, water_port_ids);
-            self.emit.rail_services = Some(with_service_levels(state, &passenger, &rr, water_port_ids, &self.calls.bulk_ids, &VICTORIAN_RAIL_PARAMS));
-        }
+        let passenger = derive_rail_services(state, &rr, water_port_ids);
+        self.emit.rail_services =
+            Some(with_service_levels(state, &passenger, &rr, water_port_ids, &self.calls.bulk_ids, &VICTORIAN_RAIL_PARAMS));
     }
 }

@@ -76,9 +76,10 @@ impl<'a> Plan<'a> {
     /// Whether candidate `ci` is routed and scored against the network as it stands; where not,
     /// it is routed (or dropped) and queued again at its new score.
     fn candidate_fresh(&mut self, ci: usize) -> bool {
-        if let Some(p) = self.trunks.candidates[ci].path.clone() {
-            if !self.still_free(&p) {
-                self.trunks.candidates[ci].path = None;
+        // A candidate's path is moved out, validated, and only put back if still valid.
+        if let Some(p) = self.trunks.candidates[ci].path.take() {
+            if self.still_free(&p) {
+                self.trunks.candidates[ci].path = Some(p);
             }
         }
         if self.trunks.candidates[ci].gen == self.trunks.gen && self.trunks.candidates[ci].path.is_some() {
@@ -104,17 +105,20 @@ impl<'a> Plan<'a> {
 
     /// A lone bulk line (touching no capital's piece) must stay a single line within maxLoneBulkKm.
     fn lone_bulk_too_long(&mut self, path: &[u32]) -> bool {
-        let cap_ids: Vec<u32> = self.world.capitals.iter().filter(|x| self.world.stations.contains(&x.id)).map(|x| x.id).collect();
-        let mut cap_roots: FxHashSet<u32> = FxHashSet::default();
-        for id in cap_ids {
-            cap_roots.insert(self.world.find(id));
-        }
-        for s in self.stops_on(path) {
-            if cap_roots.contains(&self.world.find(s.id)) {
+        let mut touches_station = false;
+        for &c in path {
+            let Some(&s) = self.world.settlement_by_cell.get(&c) else { continue };
+            let r = self.world.find(s.id);
+            if self.world.capitals.iter().any(|cap| {
+                self.world.stations.contains(&cap.id) && crate::gen::rail::plan_seats::find_ro(&self.world.parent, cap.id) == r
+            }) {
                 return false;
             }
+            if self.world.stations.contains(&s.id) {
+                touches_station = true;
+            }
         }
-        self.stops_on(path).iter().any(|s| self.world.stations.contains(&s.id)) || self.world.path_meters(path) > RULES.max_lone_bulk_km * 1000.0
+        touches_station || self.world.path_meters(path) > RULES.max_lone_bulk_km * 1000.0
     }
 
     /// Capitals that still lack rail, largest first: their best candidate, else a line to the

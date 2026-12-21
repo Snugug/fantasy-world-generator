@@ -3,6 +3,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::gen::economy_trade::TrafficByClass;
 use crate::gen::min_heap::MinHeap;
@@ -34,7 +35,7 @@ impl<'a> Plan<'a> {
         let state = self.args.state;
         let base_routes = self.args.base_routes;
         if self.args.memo.economy.is_none() {
-            self.args.memo.economy = Some(build_rail_economy(state, base_routes));
+            self.args.memo.economy = Some(Rc::new(build_rail_economy(state, base_routes)));
         }
         let world = &self.world;
         let paved_km = paved_km_by_polity_land(state, base_routes, &world.land_comp, |u, v| world.cell_meters(u, v));
@@ -44,7 +45,13 @@ impl<'a> Plan<'a> {
     /// The world's rail economy.
     #[inline]
     pub fn economy(&self) -> &RailEconomy {
-        self.args.memo.economy.as_ref().unwrap()
+        self.args.memo.economy.as_deref().unwrap()
+    }
+
+    /// Shared handle to the world's rail economy (zero-allocation clone).
+    #[inline]
+    pub fn economy_rc(&self) -> Rc<RailEconomy> {
+        Rc::clone(self.args.memo.economy.as_ref().unwrap())
     }
 
     /// Every stretch laid, plus `extra` stretches.
