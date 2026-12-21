@@ -4,6 +4,7 @@ use super::find_nearest_cell::{tectonic_topology_find_nearest_cell, TectonicTopo
 use super::free_hill_bfs::tectonic_topology_sculpt_free_hill_sculpt_free_hill;
 use super::plate_counts::tectonic_topology_plate_counts;
 use super::sculpt_belt_ranges::tectonic_topology_sculpt_belt_ranges;
+use super::sculpt_old_world::sculpt_old_world_continent;
 use super::sculpt_pangea::sculpt_pangea_supercontinent;
 use super::strait_block::tectonic_topology_sculpt_free_hill_strait_block;
 use crate::core::{
@@ -25,47 +26,6 @@ pub struct GenerateTectonicTopologyArgs<'g, 'm> {
 fn sculpt_continents(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
     let mut part = tectonic_topology_sculpt_free_hill_sculpt_free_hill(ctx);
     tectonic_topology_sculpt_free_hill_strait_block(ctx, &mut part);
-}
-
-/// `oldWorld`: hills over the eastern landmass and its northern and southern arms, with pits
-/// for the western ocean and the inner sea.
-fn sculpt_old_world(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
-    let r = ctx.r;
-    let blob_power = ctx.blob_power;
-    let shelf_blob_power = ctx.shelf_blob_power;
-    let hill = |ctx: &mut TectonicTopologyFindNearestCell<'_, '_>,
-                    xr: [f64; 2],
-                    yr: [f64; 2],
-                    pr: [f64; 2]| {
-        let tx = ctx.rng.range(xr[0], xr[1]) * r;
-        let ty = ctx.rng.range(yr[0], yr[1]);
-        let c = ctx.find_nearest_cell(tx, ty, None);
-        let peak = ctx.rng.range(pr[0], pr[1]);
-        ctx.sculpt_plate_hill(c, peak, 0, 0.0, blob_power, false);
-    };
-    for _ in 0..8 {
-        hill(ctx, [0.46, 0.96], [0.10, 0.90], [42.0, 56.0]);
-    }
-    for _ in 0..6 {
-        hill(ctx, [0.24, 0.74], [0.60, 0.94], [38.0, 52.0]);
-    }
-    for _ in 0..5 {
-        hill(ctx, [0.26, 0.76], [0.06, 0.36], [36.0, 50.0]);
-    }
-    for _ in 0..4 {
-        let tx = ctx.rng.range(0.02, 0.20) * r;
-        let ty = ctx.rng.range(0.10, 0.90);
-        let c = ctx.find_nearest_cell(tx, ty, None);
-        let depth = ctx.rng.range(24.0, 38.0);
-        ctx.sculpt_pit(c, depth, blob_power);
-    }
-    for _ in 0..4 {
-        let tx = ctx.rng.range(0.22, 0.66) * r;
-        let ty = ctx.rng.range(0.38, 0.62);
-        let c = ctx.find_nearest_cell(tx, ty, None);
-        let depth = ctx.rng.range(24.0, 38.0);
-        ctx.sculpt_pit(c, depth, shelf_blob_power);
-    }
 }
 
 /// `shattered`: a few hills on each continental fragment, clear of the map edge and the rifts.
@@ -144,7 +104,7 @@ pub fn generate_tectonic_topology(args: GenerateTectonicTopologyArgs<'_, '_>) ->
     } else if tpl == T::Pangea {
         sculpt_pangea_supercontinent(&mut ctx);
     } else if tpl == T::OldWorld {
-        sculpt_old_world(&mut ctx);
+        sculpt_old_world_continent(&mut ctx);
     } else if tpl == T::Shattered {
         sculpt_shattered(&mut ctx);
     } else {

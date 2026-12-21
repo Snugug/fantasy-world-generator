@@ -200,9 +200,7 @@ fn collision_belt_mask(ctx: &TectonicTopologyFindNearestCell<'_, '_>) -> Vec<u8>
 /// How many ancient craton interior ranges to build, given the `belt_ranges` already built
 /// along subduction and collision belts (`coll_ranges_built` of them on collisions).
 fn interior_range_target(tpl: T, belt_ranges: u32, coll_ranges_built: u32) -> u32 {
-    if tpl == T::OldWorld && belt_ranges >= 1 {
-        0
-    } else if tpl == T::Pangea {
+    if tpl == T::OldWorld || tpl == T::Pangea {
         if coll_ranges_built >= 2 {
             0
         } else {

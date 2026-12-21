@@ -3,8 +3,9 @@
 use super::add_plate::{regime_plates_add_plate, RegimePlatesAddPlate};
 use super::build_warp_grid::{Hotspot, InternalPlate, RiftAxis};
 use super::continents_plates::add_continents_plates;
+use super::old_world_plates::add_old_world_plates;
 use super::pangea_plates::add_pangea_plates;
-use super::regime_plate_layouts::{add_fractious_plates, add_old_world_plates, add_shattered_plates};
+use super::regime_plate_layouts::{add_fractious_plates, add_shattered_plates};
 use crate::core::{LandmassTemplate as T, LandmassTemplate, Prng};
 use rustc_hash::FxHashSet;
 

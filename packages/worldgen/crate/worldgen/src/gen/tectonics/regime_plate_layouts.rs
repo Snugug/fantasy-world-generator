@@ -1,4 +1,4 @@
-//! Plate layouts for the `oldWorld`, `shattered`, and `fractious` tectonic regimes.
+//! Plate layouts for the `shattered` and `fractious` tectonic regimes.
 
 use super::add_plate::{pair_key, RegimePlatesAddPlate};
 use super::build_regime_plates::BuildRegimePlatesArgs;
@@ -15,29 +15,6 @@ pub(super) fn hypot_or(dx: f64, dy: f64, d: f64) -> f64 {
     } else {
         h
     }
-}
-
-/// `oldWorld`: two continental plates closing on each other, with oceanic plates to the west.
-pub(super) fn add_old_world_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate) {
-    let r = args.r;
-    let (vx, vy) = (args.rng.range(-0.12, 0.16), -args.rng.range(0.42, 0.62));
-    let p_eurasia = ap.add_plate(args, 0.68 * r, 0.78, Continental, vx, vy, 1.24, 0.26, ContinentTier::Primary, 0);
-    let (vx, vy) = (args.rng.range(-0.14, 0.14), args.rng.range(0.48, 0.68));
-    let p_africa = ap.add_plate(args, 0.70 * r, 0.18, Continental, vx, vy, 1.16, 0.24, ContinentTier::Secondary, 0);
-    let (y, vx, vy) = (0.48 + args.rng.range(-0.05, 0.05), -args.rng.range(0.28, 0.45), args.rng.range(0.18, 0.35));
-    ap.add_plate(args, 0.40 * r, y, Oceanic, vx, vy, 0.74, 0.16, ContinentTier::None, 0);
-    let (vx, vy) = (-args.rng.range(0.55, 0.80), args.rng.range(-0.14, 0.14));
-    let p_west_n = ap.add_plate(args, 0.06 * r, 0.72, Oceanic, vx, vy, 1.04, 0.22, ContinentTier::None, 0);
-    let (vx, vy) = (-args.rng.range(0.55, 0.80), args.rng.range(-0.14, 0.14));
-    let p_west_s = ap.add_plate(args, 0.08 * r, 0.24, Oceanic, vx, vy, 1.04, 0.22, ContinentTier::None, 0);
-    let (vx, vy) = (args.rng.range(0.10, 0.25), args.rng.range(-0.10, 0.10));
-    ap.add_plate(args, 1.24 * r, 0.50, Oceanic, vx, vy, 0.90, 0.22, ContinentTier::None, 0);
-    let (vx, vy) = (args.rng.range(-0.15, 0.15), -args.rng.range(0.08, 0.20));
-    ap.add_plate(args, 0.55 * r, -0.22, Oceanic, vx, vy, 0.86, 0.22, ContinentTier::None, 0);
-    let k1 = pair_key(ap.plates[p_eurasia].id, ap.plates[p_west_n].id);
-    ap.divergent_pairs.insert(k1);
-    let k2 = pair_key(ap.plates[p_africa].id, ap.plates[p_west_s].id);
-    ap.divergent_pairs.insert(k2);
 }
 
 /// The continental fragments of `shattered`, on a jittered grid, all drifting apart from the centre.
