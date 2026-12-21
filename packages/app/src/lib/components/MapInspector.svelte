@@ -34,16 +34,11 @@
   /** Last resolved inspection while open, preventing popover hide/show flash during in-flight lookups when docked. */
   let lastInspected = $state.raw<typeof store.inspected>(null);
   let moveAnnouncement = $state('');
-  let announceTimer: ReturnType<typeof setTimeout> | null = null;
   let announceFrame: number | null = null;
   /** The map element focus came from when it moved into the inspector. */
   let cameFrom: HTMLElement | null = null;
 
   function clearMoveTimers(): void {
-    if (announceTimer !== null) {
-      clearTimeout(announceTimer);
-      announceTimer = null;
-    }
     if (announceFrame !== null) {
       cancelAnimationFrame(announceFrame);
       announceFrame = null;
@@ -52,21 +47,14 @@
 
   function announceMove(message: string): void {
     clearMoveTimers();
-    const setAndSchedule = () => {
-      moveAnnouncement = message;
-      announceTimer = setTimeout(() => {
-        moveAnnouncement = '';
-        announceTimer = null;
-      }, 1000);
-    };
     if (moveAnnouncement === message) {
       moveAnnouncement = '';
       announceFrame = requestAnimationFrame(() => {
         announceFrame = null;
-        setAndSchedule();
+        moveAnnouncement = message;
       });
     } else {
-      setAndSchedule();
+      moveAnnouncement = message;
     }
   }
 
@@ -99,6 +87,8 @@
     const shown = store.inspected ?? lastInspected;
     customPos = null;
     lastInspected = null;
+    clearMoveTimers();
+    moveAnnouncement = '';
     store.closeInspector();
     if (wasInside) restoreFocus(cameFrom, shown);
     cameFrom = null;
