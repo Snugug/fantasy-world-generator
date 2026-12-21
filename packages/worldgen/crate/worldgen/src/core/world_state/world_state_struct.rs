@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The generated world.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct WorldState {
     pub meta: WorldMeta,
@@ -19,8 +20,10 @@ pub struct WorldState {
     pub landmass_polygons: Vec<Vec<[f64; 2]>>,
     pub rivers: Vec<River>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub waterfalls: Option<Vec<Waterfall>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub architectural_spheres: Option<Vec<ArchitecturalSphere>>,
     pub tectonic_plates: Vec<TectonicPlate>,
     pub tectonic_boundaries: Vec<TectonicBoundary>,
@@ -35,9 +38,12 @@ pub struct WorldState {
     pub settlements: Vec<Settlement>,
     pub routes: Vec<Route>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub rural_sites: Option<Vec<RuralSite>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub rural_routes: Option<Vec<Route>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub rail_services: Option<Vec<RailService>>,
 }

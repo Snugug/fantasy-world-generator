@@ -11,6 +11,7 @@ use crate::string_enum;
 use serde::Serialize;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HitWardDetails {
     pub id: String,
@@ -19,12 +20,15 @@ pub struct HitWardDetails {
     pub wealth: WealthStratum,
     pub density: UrbanDensity,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub culture_tag: Option<WardCultureTag>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub culture_id: Option<u32>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HitLandmarkDetails {
     pub institution_id: String,
@@ -32,19 +36,23 @@ pub struct HitLandmarkDetails {
     pub localized_label: String,
     pub scale: InstitutionScale,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub ruined: Option<bool>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HitBuildingDetails {
     pub id: u32,
     pub kind: CityBuildingKind,
     pub ward_id: String,
+    #[cfg_attr(feature = "ts-export", ts(type = "1 | 2 | 3"))]
     pub height_class: u8,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HitRailServiceSummary {
     pub id: u32,
@@ -77,22 +85,27 @@ impl From<WaterbodyKind> for HitRiverMouthKind {
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HitRiverMeta {
     pub length_km: f64,
     pub approx_width_m: f64,
     pub mouth_kind: HitRiverMouthKind,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub mouth_form: Option<RiverMouthKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub confluence_river_name: Option<String>,
     pub tributary_count: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub channel_count: Option<usize>,
     pub settlement_ids: Vec<u32>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HitCultureShare<'a> {
     pub culture: &'a Culture,
@@ -100,6 +113,7 @@ pub struct HitCultureShare<'a> {
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HitSubstrateCulture<'a> {
     pub culture: &'a Culture,
@@ -107,6 +121,7 @@ pub struct HitSubstrateCulture<'a> {
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HitReligionShare<'a> {
     pub religion: &'a Religion,
@@ -114,6 +129,7 @@ pub struct HitReligionShare<'a> {
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HitLanguageShare<'a> {
     pub language: &'a Language,
@@ -122,6 +138,7 @@ pub struct HitLanguageShare<'a> {
 
 /// Complete hit-test result matching TypeScript `HitTestResult`.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HitTestResult<'a> {
     pub lon: f64,
@@ -132,8 +149,10 @@ pub struct HitTestResult<'a> {
     pub precip_mm: f64,
     pub biome: Biome,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub waterbody_kind: Option<WaterbodyKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub waterbody_id: Option<u32>,
     pub polity: Option<&'a Polity>,
     pub province: Option<&'a Province>,
@@ -151,6 +170,7 @@ pub struct HitTestResult<'a> {
     pub building: Option<HitBuildingDetails>,
     pub river: Option<&'a River>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub river_meta: Option<&'a HitRiverMeta>,
     pub waterfall: Option<&'a Waterfall>,
     pub route: Option<&'a Route>,
@@ -165,10 +185,13 @@ pub struct HitTestResult<'a> {
     pub seismic_hazard_level: SeismicHazardLevel,
     pub tectonic_plate_name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub route_service_kinds: Option<Vec<RailServiceKind>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub route_has_express: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub rail_services: Option<Vec<HitRailServiceSummary>>,
 }
 

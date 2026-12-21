@@ -107,6 +107,7 @@ string_enum! {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityWardPolygon {
     pub ward_id: String,
@@ -118,12 +119,14 @@ pub struct CityWardPolygon {
     pub ring: Int16Array,
     pub centroid: [f64; 2],
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub style_index: Option<u32>,
 }
 
 /// The `?:` string fields are created as `undefined` when there is nothing to say (absent: `None`,
 /// `undefined`: `Some(None)`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityGroundArea {
     pub id: u32,
@@ -131,35 +134,39 @@ pub struct CityGroundArea {
     pub ward_id: String,
     pub ring: Int16Array,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "Int16Array[]"))]
     pub holes: Option<Option<Vec<Int16Array>>>,
     pub tone: u32,
     pub min_zoom: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub style_index: Option<u32>,
-    /// Optional specific crop, orchard, livestock, or mine name (e.g., "Winter Wheat", "Apple Orchard", "Iron Mine").
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "string"))]
     pub detail_label: Option<Option<String>>,
-    /// Optional parcel form / subtype shown in inspector kicker (e.g., "Open-field strip", "Market garden", "Draft paddock").
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "string"))]
     pub parcel_form: Option<Option<String>>,
-    /// Optional primary trade good produced on this parcel (e.g., `'fruit'`, `'grain'`, `'dairy'`, `'olive-oil'`, `'gems'`).
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "TradeGood"))]
     pub produce_good: Option<Option<TradeGood>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityWaterArea {
     pub id: u32,
     pub kind: CityWaterKind,
     pub ring: Int16Array,
-    /// Absent (`None`), `undefined` (`Some(None)`) or holes.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "Int16Array[]"))]
     pub holes: Option<Option<Vec<Int16Array>>>,
     pub min_zoom: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityWaterLine {
     pub id: u32,
@@ -170,6 +177,7 @@ pub struct CityWaterLine {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityStreetSegment {
     pub id: u32,
@@ -177,17 +185,14 @@ pub struct CityStreetSegment {
     pub coords: Int16Array,
     pub width_meters: f64,
     pub min_zoom: u32,
-    /// Drawn over a railway the street crosses (owner 2026-11-25), above the rail layers: 'bridge' a
-    /// road bridge's deck, 'level' the street's surface over a level crossing, 'rails' a rail laid
-    /// through that surface. `tier` is the street carried; the street itself runs on beneath.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub rail_crossing: Option<CityRailCrossing>,
-    /// A station's freight branch or goods depot track (rail-spur): drawn at every city zoom, never faded with the station's own tracks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub freight: Option<bool>,
-    /// The deck of a railway bridge (rail-spur, with `freight`): a freight branch's river crossing
-    /// (core rail-stations.ts rule 9d), drawn beneath the track it carries, with parapets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub rail_bridge: Option<bool>,
 }
 
@@ -201,6 +206,7 @@ string_enum! {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityWallSegment {
     pub id: u32,
@@ -210,12 +216,15 @@ pub struct CityWallSegment {
     pub enclosure_rank: u32,
     pub min_zoom: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub style_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub ruined: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityFortNode {
     pub id: u32,
@@ -224,43 +233,49 @@ pub struct CityFortNode {
     pub ring: Int16Array,
     pub min_zoom: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub style_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub ruined: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityBuildingFootprint {
     pub id: u32,
     pub ward_id: String,
     pub kind: CityBuildingKind,
     pub ring: Int16Array,
-    /// Absent (`None`), `undefined` (`Some(None)`) or holes.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "Int16Array[]"))]
     pub holes: Option<Option<Vec<Int16Array>>>,
     pub roof_tone: u32,
-    /// `1 | 2 | 3`.
+    #[cfg_attr(feature = "ts-export", ts(type = "1 | 2 | 3"))]
     pub height_class: u8,
     pub min_zoom: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub style_index: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityLandmarkPart {
     pub ring: Int16Array,
-    /// Absent (`None`), `undefined` (`Some(None)`) or holes.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "Int16Array[]"))]
     pub holes: Option<Option<Vec<Int16Array>>>,
     pub role: CityLandmarkPartRole,
     pub roof_tone: u32,
-    /// `1 | 2 | 3 | 4`.
+    #[cfg_attr(feature = "ts-export", ts(type = "1 | 2 | 3 | 4"))]
     pub height_class: u8,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityLandmarkFeature {
     pub id: u32,
@@ -274,7 +289,9 @@ pub struct CityLandmarkFeature {
     pub bounds_meters: [f64; 4],
     pub min_zoom: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub style_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub ruined: Option<bool>,
 }

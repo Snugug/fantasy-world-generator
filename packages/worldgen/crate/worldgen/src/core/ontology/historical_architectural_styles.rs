@@ -150,6 +150,7 @@ string_enum! {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Language {
     pub id: u32,
@@ -157,9 +158,11 @@ pub struct Language {
     pub kind: LanguageKind,
     pub status: LanguageStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub parent_language_id: Option<u32>,
     pub namebase_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub origin_culture_id: Option<u32>,
     pub color_hex: String,
     pub pinned: bool,
@@ -175,6 +178,7 @@ string_enum! {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ArchitecturalSphere {
     pub id: u32,
@@ -185,13 +189,16 @@ pub struct ArchitecturalSphere {
 /// Field order is the creation order; `subsumedByCultureId` (cultures stage) and
 /// `secondaryLanguageIds` (languages stage) are added later, so they come last.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Culture {
     pub id: u32,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub status: Option<CultureStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub sphere_id: Option<u32>,
     pub primary_language_id: u32,
     pub namebase_id: String,
@@ -203,29 +210,37 @@ pub struct Culture {
     pub pinned: bool,
     /// Never set by the generator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub parent_culture_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub subsumed_by_culture_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub secondary_language_ids: Option<Vec<u32>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StateSuffixRule {
     pub suffix: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub weight: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub regimes: Option<Vec<PolityRegime>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Namebase {
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub architectural_style_hint: Option<ArchitecturalStyle>,
     pub words: Vec<String>,
     pub min_length: u32,
@@ -233,8 +248,10 @@ pub struct Namebase {
     pub repeatable_letters: String,
     pub state_suffix_rules: Vec<StateSuffixRule>,
     /// Custom regime titles keyed by `PolityRegime`.
+    #[cfg_attr(feature = "ts-export", ts(type = "Partial<Record<PolityRegime, string[]>>"))]
     pub regime_titles: BTreeMap<PolityRegime, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub pinned: Option<bool>,
 }
 

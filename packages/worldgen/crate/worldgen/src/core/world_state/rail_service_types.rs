@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 /// Key order: an express is created with `pattern` after `trainsPerDay`; `shortWorkings` and
 /// `throughPortions` are added later, to all-stations and goods services only.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RailService {
     pub id: u32,
@@ -21,12 +22,15 @@ pub struct RailService {
     pub trains_per_day: f64,
     /// How its trains stop (rail-service-patterns.ts).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub pattern: Option<RailServicePattern>,
     /// Shorter services folded into this one (rule 1 of rail-service-patterns.ts).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub short_workings: Option<Vec<RailShortWorking>>,
     /// Through carriages onto this branch (rule 3 of rail-service-patterns.ts).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub through_portions: Option<Vec<RailThroughPortion>>,
 }
 
@@ -40,6 +44,7 @@ string_enum! {
 
 /// A short working folded into its parent line (see `RailService.shortWorkings`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RailShortWorking {
     /// Every station it calls at, in order (all stations along its routes).
@@ -52,6 +57,7 @@ pub struct RailShortWorking {
 
 /// Through carriages from a main-line service onto a branch (see `RailService.throughPortions`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RailThroughPortion {
     /// The main-line service (express or all-stations) whose trains carry the carriages.

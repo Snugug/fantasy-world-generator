@@ -11,12 +11,14 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct BiomeShare {
     pub biome: Biome,
     pub share: f64,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct IdShare {
     pub id: u32,
     pub share: f64,
@@ -24,6 +26,7 @@ pub struct IdShare {
 
 /// `TerritoryGeographySummary`.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TerritoryGeography {
     pub anchor_lon: f64,
@@ -40,8 +43,10 @@ pub struct TerritoryGeography {
     pub cell_languages: Vec<IdShare>,
     pub cell_cultures: Vec<IdShare>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub volcano_ids: Option<Vec<u32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub natural_landmark_ids: Option<Vec<String>>,
 }
 

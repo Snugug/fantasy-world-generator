@@ -1,27 +1,22 @@
 // `SettlementArchitecture`, `WardCultureTag`, `resolveLandmarkPalimpsestStyle`, `Ward`, `WallTopology`, `SettlementScaleBand` and what goes with them.
+export {
+  SETTLEMENT_SCALE_BANDS,
+  WARD_CULTURE_TAGS,
+  type SettlementArchitecture,
+  type SettlementScaleBand,
+  type WallMaterial,
+  type WallTopology,
+  type Ward,
+  type WardCultureTag,
+} from '../generated/index.js';
 import type {
   AdministrativeTier,
-  ArchitectureLayeringMode,
+  ArchitecturalStyle,
   InstitutionKind,
-  UrbanDensity,
-  WardLandUse,
-  WealthStratum,
-} from './compute-settlement-tech-level.js';
-import type { ArchitecturalStyle } from './historical-architectural-styles.js';
-
-export interface SettlementArchitecture {
-  /** Dominant/newer/ruling visible architectural tradition. */
-  primaryStyle: ArchitecturalStyle;
-  /** Older/conquered/precursor or secondary blended stratum; always !== primaryStyle when set. */
-  substrateStyle?: ArchitecturalStyle;
-  /** Precursor, conquered, or secondary culture responsible for substrateStyle (when applicable). */
-  substrateCultureId?: number;
-  layeringMode: ArchitectureLayeringMode;
-}
-
-export const WARD_CULTURE_TAGS = ['foreign-quarter', 'citadel-enclave', 'old-town'] as const;
-
-export type WardCultureTag = (typeof WARD_CULTURE_TAGS)[number];
+  SettlementArchitecture,
+  SettlementScaleBand,
+  Ward,
+} from '../generated/index.js';
 
 const CONQUEST_SUBSTRATE_KINDS: ReadonlySet<InstitutionKind> = new Set<InstitutionKind>([
   'market',
@@ -83,37 +78,6 @@ export function resolveLandmarkPalimpsestStyle(
   }
   return SYNCRETIC_SUBSTRATE_KINDS.has(kind) ? arch.substrateStyle : arch.primaryStyle;
 }
-
-export interface Ward {
-  id: string;
-  name: string;
-  landUse: WardLandUse;
-  wealth: WealthStratum;
-  density: UrbanDensity;
-  enclosureRank: number;
-  institutionIds: string[];
-  cultureTag?: WardCultureTag;
-  cultureId?: number;
-  pinned: boolean;
-}
-
-export type WallTopology = 'unwalled' | 'ring-wall' | 'ward-walls' | 'concentric-rings';
-
-export const SETTLEMENT_SCALE_BANDS = ['village', 'town', 'city', 'metropolis'] as const;
-
-export type SettlementScaleBand = (typeof SETTLEMENT_SCALE_BANDS)[number];
-
-export type WallMaterial =
-  | 'none'
-  | 'palisade'
-  | 'earthwork'
-  | 'mudbrick'
-  | 'dry-stone'
-  | 'ashlar-masonry'
-  | 'roomblock-perimeter'
-  | 'chitin-resin'
-  | 'living-thorn'
-  | 'brass-lattice';
 
 /** Maps population and administrative tier into a coarse settlement scale band. */
 export function resolveSettlementScaleBand(

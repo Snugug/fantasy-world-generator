@@ -72,6 +72,7 @@ string_enum! {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RuralSiteContext {
     pub on_river: bool,
@@ -83,6 +84,7 @@ pub struct RuralSiteContext {
 
 /// A deterministic countryside agricultural, extractive, or rural craft/processing complex.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RuralSite {
     pub id: u32,
@@ -114,6 +116,7 @@ pub struct RuralSite {
 
 /// Lazily synthesized street/parcel-level vector geometry for a countryside `RuralSite`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RealizedRuralSiteGeometry {
     /// Always `1`.

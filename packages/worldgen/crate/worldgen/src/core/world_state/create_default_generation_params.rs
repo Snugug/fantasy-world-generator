@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct WorldMeta {
     /// `worldSeed >>> 0`.
@@ -22,6 +23,7 @@ pub struct WorldMeta {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MeshGraph {
     pub cell_count: u32,
@@ -36,12 +38,15 @@ pub struct MeshGraph {
     pub cell_neighbor_ids: Uint32Array,
     pub cell_boundary_flags: Uint8Array,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub canonical_cell_u: Option<Float32Array>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub canonical_cell_v: Option<Float32Array>,
     /// The index of the cell sites, built from `cell_lon`/`cell_lat` on first use; whoever moves
     /// the sites calls `sites_moved`.
     #[serde(skip)]
+    #[cfg_attr(feature = "ts-export", ts(skip))]
     pub(crate) sites: OnceLock<CellSpatialGrid>,
 }
 
@@ -100,6 +105,7 @@ impl MeshGraph {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct WorldCells {
     pub elevation_meters: Float32Array,
@@ -145,6 +151,7 @@ pub struct WorldCells {
     pub language_share_weights: Uint8Array,
     /// Macro rural land-use code per cell (`0` = none/wilderness, `1..8` = `RURAL_LAND_USE_CODE`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub rural_land_use: Option<Uint8Array>,
     pub pinned_mask: Uint16Array,
 }
@@ -159,11 +166,13 @@ string_enum! {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Waterbody {
     pub id: u32,
     pub kind: WaterbodyKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub name: Option<String>,
     pub surface_elevation_meters: f64,
     pub polygon_rings: Vec<Vec<[f64; 2]>>,

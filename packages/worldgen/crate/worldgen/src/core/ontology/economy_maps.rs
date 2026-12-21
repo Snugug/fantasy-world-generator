@@ -9,6 +9,7 @@ use std::fmt;
 
 /// Settlement wealth-stratum shares (`Record<WealthStratum, number>`).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct WealthShares {
     pub destitute: f64,
     pub poor: f64,
@@ -22,6 +23,21 @@ pub struct WealthShares {
 pub struct SectorShares {
     vals: [f64; 18],
     present: u32,
+}
+
+#[cfg(feature = "ts-export")]
+impl ts_rs::TS for SectorShares {
+    type WithoutGenerics = Self;
+    type OptionInnerType = Self;
+    fn ident(_cfg: &ts_rs::Config) -> String {
+        "Partial<Record<EconomicSector, number>>".to_owned()
+    }
+    fn name(_cfg: &ts_rs::Config) -> String {
+        "Partial<Record<EconomicSector, number>>".to_owned()
+    }
+    fn inline(cfg: &ts_rs::Config) -> String {
+        Self::name(cfg)
+    }
 }
 
 impl SectorShares {
@@ -97,6 +113,21 @@ impl<'de> Deserialize<'de> for SectorShares {
 pub struct GoodTonnes {
     vals: [f64; 22],
     present: u32,
+}
+
+#[cfg(feature = "ts-export")]
+impl ts_rs::TS for GoodTonnes {
+    type WithoutGenerics = Self;
+    type OptionInnerType = Self;
+    fn ident(_cfg: &ts_rs::Config) -> String {
+        "Partial<Record<TradeGood, number>>".to_owned()
+    }
+    fn name(_cfg: &ts_rs::Config) -> String {
+        "Partial<Record<TradeGood, number>>".to_owned()
+    }
+    fn inline(cfg: &ts_rs::Config) -> String {
+        Self::name(cfg)
+    }
 }
 
 impl GoodTonnes {

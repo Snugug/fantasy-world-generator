@@ -6,6 +6,7 @@ pub const EARTH_RADIUS_METERS: f64 = 6_371_008.8;
 pub const MAX_MERCATOR_LAT: f64 = 85.0511287798066;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GeoBounds {
     pub min_lon: f64,

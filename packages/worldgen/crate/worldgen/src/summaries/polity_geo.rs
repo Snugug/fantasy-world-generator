@@ -8,6 +8,7 @@ use serde::Serialize;
 
 /// `PolityGeoSummary`.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PolityGeo {
     pub anchor_lon: f64,

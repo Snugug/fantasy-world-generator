@@ -5,6 +5,7 @@ use crate::string_enum;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Polity {
     pub id: u32,
@@ -82,6 +83,7 @@ pub fn derive_subdivision_color_hex(polity_id: f64, tint_index: f64, tier: Subdi
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Province {
     /// 1-indexed unique province ID (0 = unclaimed / no province).
@@ -107,6 +109,7 @@ pub struct Province {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Municipality {
     /// 1-indexed unique municipality ID (0 = unclaimed / no municipality).
@@ -259,6 +262,7 @@ string_enum! {
 
 /// Field order is the generator's: `tag` comes before `pinned`, and `anchoredWardId` is added last.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Institution {
     pub id: String,
@@ -269,9 +273,11 @@ pub struct Institution {
     pub fortified: bool,
     /// Absent (`None`), present but `undefined` (`Some(None)`), or a tag.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::jsb::field::absent_or_undef")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "string"))]
     pub tag: Option<Option<String>>,
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub anchored_ward_id: Option<String>,
 }
 
