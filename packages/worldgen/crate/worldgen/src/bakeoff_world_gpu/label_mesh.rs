@@ -106,9 +106,8 @@ pub(super) fn sort_label_records(records: &mut [GpuLabelRecord]) {
     records.sort_by(|a, b| {
         b.priority
             .total_cmp(&a.priority)
-            .then_with(|| b.category.cmp(&a.category))
-            .then_with(|| a.anchor_nx.total_cmp(&b.anchor_nx))
-            .then_with(|| a.anchor_ny.total_cmp(&b.anchor_ny))
+            .then_with(|| a.feature_order().cmp(&b.feature_order()))
+            .then_with(|| b.symbol_kind.cmp(&a.symbol_kind))
             .then_with(|| a.first_index.cmp(&b.first_index))
     });
 }
@@ -124,7 +123,7 @@ pub(super) fn build_city_micro_labels(
 ) -> (Vec<GpuLabelRecord>, RawMesh) {
     let mut builder = GlyphMeshBuilder::default();
     let mut records = Vec::with_capacity(labels.len());
-    for lbl in labels {
+    for (fi, lbl) in labels.iter().enumerate() {
         if lbl.text.is_empty() {
             continue;
         }
@@ -153,8 +152,8 @@ pub(super) fn build_city_micro_labels(
             records.push(GpuLabelRecord {
                 anchor_nx: nx,
                 anchor_ny: ny,
-                half_w_px: (adv * 0.5 + 8.0) as f32,
-                half_h_px: (fs * 0.65 + 5.0) as f32,
+                half_w_px: ((adv * 0.5 + 8.0) * 0.95) as f32,
+                half_h_px: ((fs * 0.65 + 5.0) * 0.95) as f32,
                 priority: lbl.priority as f32,
                 min_zoom: min_z,
                 max_zoom: 22.0,
@@ -165,8 +164,8 @@ pub(super) fn build_city_micro_labels(
                 layer_id: StudioLayerId::CityMicroLabels as u32,
                 entity_id: lbl.id,
                 symbol_kind: SYMBOL_KIND_TEXT,
-                _pad0: 0,
-                _pad1: 0,
+                _pad0: GpuLabelRecord::pack_meta(1, false, fi as u32),
+                _pad1: (adv as f32).to_bits(),
             });
         }
     }

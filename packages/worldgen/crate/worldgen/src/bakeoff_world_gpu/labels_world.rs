@@ -1,9 +1,10 @@
-//! Per-layer world SDF symbol builders for all 9 world-level symbol layers:
-//! `country-labels`, `city-labels`, `province-labels`, `municipality-labels`,
-//! `natural-landmarks`, `volcanoes`, `waterfall-labels`, `mines-quarries`, `rural-sites`.
+//! Per-layer world SDF symbol builders for all 9 world-level symbol layers matching `c71a779d`
+//! priorities, prominence thresholds, min/max zooms, 4-way point label placements, and 5-shift
+//! realm title placements (`REALM_TITLE_SHIFTS`).
 
 use super::label_mesh::{measure_text, GlyphMeshBuilder};
 use super::labels::{GpuLabelRecord, SYMBOL_KIND_ICON, SYMBOL_KIND_TEXT};
+use super::labels_monotonic::{point_label_text_origins, MonotonicCandidate};
 use super::studio_layers::{
     StudioLayerId, NATURAL_MARKER_CHARS, RURAL_SITE_MARKER_CHARS, VOLCANO_ACTIVE_CHAR, VOLCANO_DORMANT_CHAR,
 };
@@ -14,161 +15,56 @@ use crate::core::tectonics::VolcanoActivity;
 use crate::core::AdministrativeTier;
 use crate::gen::natural_landmarks::{extract_natural_landmarks, NaturalLandmarkKind};
 use crate::loaded_world::LoadedWorld;
-use crate::summaries::label_anchors::polity_label_anchors;
 use rustc_hash::FxHashMap;
 
-struct PointSymbolSpec<'a> {
-    name: &'a str,
+pub(super) struct PointDraft {
+    name: String,
     nx: f32,
     ny: f32,
     layer: StudioLayerId,
     entity_id: u32,
+    feature_order: u32,
     marker: char,
     icon_size: f64,
     icon_cat: u32,
-    icon_prio: f32,
-    icon_min_z: f32,
+    priority: f32,
     icon_max_z: f32,
     font_size: f64,
     text_cat: u32,
-    text_prio: f32,
-    text_min_z: f32,
+    text_min_z_floor: u32,
     text_max_z: f32,
     halo: f32,
 }
 
-fn push_point_icon_and_text(
-    spec: &PointSymbolSpec<'_>,
-    atlas: &GlyphMetricsTable,
-    builder: &mut GlyphMeshBuilder,
-    records: &mut Vec<GpuLabelRecord>,
+fn push_point_draft(
+    drafts: &mut Vec<PointDraft>,
+    cands: &mut Vec<MonotonicCandidate>,
+    draft: PointDraft,
+    nx64: f64,
+    ny64: f64,
+    layer_rank: u8,
+    base_min_zoom: u32,
+    priority64: f64,
 ) {
-    let half_icon = spec.icon_size * 0.5;
-    let layer_id = spec.layer as u32;
-    if let Some(g) = atlas.get(spec.marker) {
-        let first_index = builder.indices.len() as u32;
-        let h = half_icon as f32;
-        builder.push_quad(
-            spec.nx, spec.ny, -h, -h, h, h, [g.u0, g.v0, g.u1, g.v1],
-            [spec.icon_size as f32, spec.halo, spec.icon_prio, spec.icon_cat as f32],
-        );
-        let pad = (half_icon * 0.88 + 0.5) as f32;
-        records.push(GpuLabelRecord {
-            anchor_nx: spec.nx, anchor_ny: spec.ny, half_w_px: pad, half_h_px: pad,
-            priority: spec.icon_prio, min_zoom: spec.icon_min_z, max_zoom: spec.icon_max_z,
-            category: spec.icon_cat, first_index, index_count: 6, is_ocean_pass: 0,
-            layer_id, entity_id: spec.entity_id, symbol_kind: SYMBOL_KIND_ICON, _pad0: 0, _pad1: 0,
-        });
-    }
-    if spec.name.is_empty() {
-        return;
-    }
-    let adv = measure_text(spec.name, atlas, spec.font_size, 0.0);
-    let baseline_y = -(half_icon + 3.6);
-    let params = [spec.font_size as f32, spec.halo, spec.text_prio, spec.text_cat as f32];
-    let (first_index, index_count) =
-        builder.push_text_run(atlas, [spec.nx, spec.ny], spec.name, -adv * 0.5, baseline_y, spec.font_size, 0.0, params);
-    if index_count > 0 {
-        records.push(GpuLabelRecord {
-            anchor_nx: spec.nx, anchor_ny: spec.ny,
-            half_w_px: (adv * 0.5 + 3.5) as f32, half_h_px: (spec.font_size * 0.55 + 2.0) as f32,
-            priority: spec.text_prio, min_zoom: spec.text_min_z, max_zoom: spec.text_max_z,
-            category: spec.text_cat, first_index, index_count, is_ocean_pass: 0,
-            layer_id, entity_id: spec.entity_id, symbol_kind: SYMBOL_KIND_TEXT, _pad0: 0, _pad1: 0,
-        });
-    }
+    let base_rad_px = draft.icon_size * 0.5 * 0.88 + 0.5;
+    cands.push(MonotonicCandidate {
+        nx: nx64,
+        ny: ny64,
+        base_min_zoom,
+        layer_rank,
+        priority: priority64,
+        feature_index: draft.feature_order,
+        base_rad_px,
+        appear_zoom: 15,
+    });
+    drafts.push(draft);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn push_centered_region_label(
-    text: &str,
-    nx: f32,
-    ny: f32,
-    layer: StudioLayerId,
-    entity_id: u32,
-    font_size: f64,
-    halo: f32,
-    tracking: f64,
-    pad_scale: f64,
-    priority: f32,
-    min_zoom: f32,
-    max_zoom: f32,
-    category: u32,
-    atlas: &GlyphMetricsTable,
-    builder: &mut GlyphMeshBuilder,
-    records: &mut Vec<GpuLabelRecord>,
-) {
-    if text.is_empty() {
-        return;
-    }
-    let adv = measure_text(text, atlas, font_size, tracking);
-    let params = [font_size as f32, halo, priority, category as f32];
-    let (first_index, index_count) =
-        builder.push_text_run(atlas, [nx, ny], text, -adv * 0.5, font_size * 0.34, font_size, tracking, params);
-    if index_count > 0 {
-        records.push(GpuLabelRecord {
-            anchor_nx: nx, anchor_ny: ny,
-            half_w_px: (adv * 0.5 + 8.0 * pad_scale) as f32,
-            half_h_px: (font_size * 0.65 + 5.0 * pad_scale) as f32,
-            priority, min_zoom, max_zoom, category, first_index, index_count, is_ocean_pass: 0,
-            layer_id: layer as u32, entity_id, symbol_kind: SYMBOL_KIND_TEXT, _pad0: 0, _pad1: 0,
-        });
-    }
-}
-
-pub(super) fn append_country_labels(
-    world: &LoadedWorld,
-    atlas: &GlyphMetricsTable,
-    builder: &mut GlyphMeshBuilder,
-    records: &mut Vec<GpuLabelRecord>,
-) {
-    let anchors: FxHashMap<u32, [f64; 2]> = polity_label_anchors(&world.state).into_iter().collect();
-    for p in &world.state.polities {
-        let Some(&[lon, lat]) = anchors.get(&p.id) else { continue };
-        let [nx, ny] = lon_lat_to_mercator_normalized(lon, lat);
-        push_centered_region_label(
-            &p.name, nx as f32, ny as f32, StudioLayerId::CountryLabels, p.id,
-            21.0, 3.2, 2.4 * (21.0 / 24.0), 1.0, 160.0, 0.0, 22.0, 5, atlas, builder, records,
-        );
-    }
-}
-
-pub(super) fn append_province_and_muni_labels(
-    world: &LoadedWorld,
-    atlas: &GlyphMetricsTable,
-    builder: &mut GlyphMeshBuilder,
-    records: &mut Vec<GpuLabelRecord>,
-) {
-    let prov_names: FxHashMap<u32, &str> = world.state.provinces.iter().map(|p| (p.id, p.name.as_str())).collect();
-    for chunk in world.province_label_anchors().chunks_exact(3) {
-        let id = chunk[0].round() as u32;
-        let Some(&name) = prov_names.get(&id) else { continue };
-        let [nx, ny] = lon_lat_to_mercator_normalized(chunk[1], chunk[2]);
-        let upper = name.to_uppercase();
-        push_centered_region_label(
-            &upper, nx as f32, ny as f32, StudioLayerId::ProvinceLabels, id,
-            15.5, 2.7, 1.6, 0.95, 32.0, 4.8, 12.5, 6, atlas, builder, records,
-        );
-    }
-    let muni_names: FxHashMap<u32, &str> = world.state.municipalities.iter().map(|m| (m.id, m.name.as_str())).collect();
-    for chunk in world.municipality_label_anchors().chunks_exact(3) {
-        let id = chunk[0].round() as u32;
-        let Some(&name) = muni_names.get(&id) else { continue };
-        let [nx, ny] = lon_lat_to_mercator_normalized(chunk[1], chunk[2]);
-        push_centered_region_label(
-            name, nx as f32, ny as f32, StudioLayerId::MunicipalityLabels, id,
-            12.8, 2.4, 0.35, 0.92, 24.0, 5.8, 13.5, 7, atlas, builder, records,
-        );
-    }
-}
-
-pub(super) fn append_city_labels(
-    world: &LoadedWorld,
-    atlas: &GlyphMetricsTable,
-    builder: &mut GlyphMeshBuilder,
-    records: &mut Vec<GpuLabelRecord>,
-) {
-    for s in &world.state.settlements {
+fn collect_city_drafts(world: &LoadedWorld, drafts: &mut Vec<PointDraft>, cands: &mut Vec<MonotonicCandidate>) {
+    for (fi, s) in world.state.settlements.iter().enumerate() {
+        if s.name.is_empty() {
+            continue;
+        }
         let is_cap = s.administrative_tier == AdministrativeTier::Capital;
         let rank: usize = match s.administrative_tier {
             AdministrativeTier::Capital => 4,
@@ -183,131 +79,216 @@ pub(super) fn append_city_labels(
             _ => (12.0, 2.6, 14.0),
         };
         let jitter = (s.id.wrapping_mul(2_654_435_761) as f64 / 4_294_967_296.0) * 0.99;
-        let (text_prio, icon_prio) = match rank {
-            4 => (210.0 + jitter as f32, 220.0 + jitter as f32),
-            3 => (125.0 + jitter as f32, 135.0 + jitter as f32),
-            2 => (95.0 + jitter as f32, 105.0 + jitter as f32),
-            _ => (38.0 + jitter as f32, 42.0 + jitter as f32),
-        };
-        let min_z = if is_cap { 0.0 } else { 4.0 };
+        let prio64 = if is_cap { 40.0 } else { 20.0 + jitter };
         let [nx, ny] = lon_lat_to_mercator_normalized(s.lon, s.lat);
-        push_point_icon_and_text(
-            &PointSymbolSpec {
-                name: &s.name, nx: nx as f32, ny: ny as f32, layer: StudioLayerId::CityLabels, entity_id: s.id,
-                marker: RANK_MARKER_CHARS[rank - 1], icon_size, icon_cat: 10 + rank as u32,
-                icon_prio, icon_min_z: min_z, icon_max_z: 11.0,
-                font_size, text_cat: rank as u32, text_prio, text_min_z: min_z, text_max_z: 14.5, halo,
+        push_point_draft(
+            drafts, cands,
+            PointDraft {
+                name: s.name.clone(), nx: nx as f32, ny: ny as f32, layer: StudioLayerId::CityLabels,
+                entity_id: s.id, feature_order: fi as u32, marker: RANK_MARKER_CHARS[rank - 1], icon_size,
+                icon_cat: 10 + rank as u32, priority: prio64 as f32, icon_max_z: 11.0, font_size,
+                text_cat: rank as u32, text_min_z_floor: 0, text_max_z: 14.5, halo,
             },
-            atlas, builder, records,
+            nx, ny, 0, if is_cap { 0 } else { 4 }, prio64,
         );
     }
 }
 
-pub(super) fn append_volcano_and_waterfall_labels(
+fn collect_volcano_and_waterfall_drafts(
     world: &LoadedWorld,
-    atlas: &GlyphMetricsTable,
-    builder: &mut GlyphMeshBuilder,
-    records: &mut Vec<GpuLabelRecord>,
+    drafts: &mut Vec<PointDraft>,
+    cands: &mut Vec<MonotonicCandidate>,
 ) {
-    for v in &world.state.volcanoes {
+    for (fi, v) in world.state.volcanoes.iter().enumerate() {
+        if v.name.is_empty() {
+            continue;
+        }
         let active = v.activity == VolcanoActivity::Active;
-        let prio = (if active { 80.0 } else { 50.0 } + v.elevation_meters * 0.001) as f32;
+        let prio64 = if active { 100.0 } else { 50.0 } + v.elevation_meters * 0.01;
         let [nx, ny] = lon_lat_to_mercator_normalized(v.lon, v.lat);
-        push_point_icon_and_text(
-            &PointSymbolSpec {
-                name: &v.name, nx: nx as f32, ny: ny as f32, layer: StudioLayerId::Volcanoes, entity_id: v.id,
+        push_point_draft(
+            drafts, cands,
+            PointDraft {
+                name: v.name.clone(), nx: nx as f32, ny: ny as f32, layer: StudioLayerId::Volcanoes,
+                entity_id: v.id, feature_order: fi as u32,
                 marker: if active { VOLCANO_ACTIVE_CHAR } else { VOLCANO_DORMANT_CHAR },
-                icon_size: 12.8, icon_cat: if active { 33 } else { 32 }, icon_prio: prio + 5.0,
-                icon_min_z: 0.0, icon_max_z: 22.0, font_size: if active { 13.0 } else { 12.4 },
-                text_cat: if active { 31 } else { 30 }, text_prio: prio, text_min_z: 5.0, text_max_z: 22.0, halo: 1.85,
+                icon_size: 12.8, icon_cat: if active { 33 } else { 32 }, priority: prio64 as f32,
+                icon_max_z: 22.0, font_size: if active { 13.0 } else { 12.4 },
+                text_cat: if active { 31 } else { 30 }, text_min_z_floor: 5, text_max_z: 22.0, halo: 1.85,
             },
-            atlas, builder, records,
+            nx, ny, 1, 0, prio64,
         );
     }
-    for wf in world.state.waterfalls.as_deref().unwrap_or(&[]) {
-        let min_z = if wf.blocks_navigation { 5.6 } else { 7.2 };
+    for (fi, wf) in world.state.waterfalls.as_deref().unwrap_or(&[]).iter().enumerate() {
+        if wf.name.is_empty() {
+            continue;
+        }
+        let base_min_z = if wf.blocks_navigation { 5 } else { 7 };
         let [nx, ny] = lon_lat_to_mercator_normalized(wf.lon, wf.lat);
-        push_point_icon_and_text(
-            &PointSymbolSpec {
-                name: &wf.name, nx: nx as f32, ny: ny as f32, layer: StudioLayerId::WaterfallLabels, entity_id: wf.id,
-                marker: NATURAL_MARKER_CHARS[3], icon_size: 12.8, icon_cat: 73, icon_prio: 48.0,
-                icon_min_z: min_z, icon_max_z: 22.0, font_size: 12.5, text_cat: 63, text_prio: 45.0,
-                text_min_z: min_z.max(4.0), text_max_z: 22.0, halo: 1.9,
+        push_point_draft(
+            drafts, cands,
+            PointDraft {
+                name: wf.name.clone(), nx: nx as f32, ny: ny as f32, layer: StudioLayerId::WaterfallLabels,
+                entity_id: wf.id, feature_order: fi as u32, marker: NATURAL_MARKER_CHARS[3],
+                icon_size: 12.8, icon_cat: 73, priority: 63.0, icon_max_z: 22.0, font_size: 12.5,
+                text_cat: 63, text_min_z_floor: 4, text_max_z: 22.0, halo: 1.9,
             },
-            atlas, builder, records,
+            nx, ny, 2, base_min_z, 63.0,
         );
     }
 }
 
-pub(super) fn append_natural_landmark_labels(
+fn collect_natural_landmark_drafts(
     world: &LoadedWorld,
-    atlas: &GlyphMetricsTable,
-    builder: &mut GlyphMeshBuilder,
-    records: &mut Vec<GpuLabelRecord>,
+    drafts: &mut Vec<PointDraft>,
+    cands: &mut Vec<MonotonicCandidate>,
 ) {
-    let nl = world
-        .natural_landmarks
-        .get_or_init(|| extract_natural_landmarks(&world.state));
+    let mut lake_cells: FxHashMap<i32, usize> = FxHashMap::default();
+    for &wid in world.state.cells.waterbody_id.iter() {
+        if wid > 0 {
+            *lake_cells.entry(wid).or_insert(0) += 1;
+        }
+    }
+    let nl = world.natural_landmarks.get_or_init(|| extract_natural_landmarks(&world.state));
     for (idx, lm) in nl.natural_landmarks.iter().enumerate() {
-        let (cat, prio, min_z, marker) = match lm.kind {
+        if lm.name.is_empty() {
+            continue;
+        }
+        let (cat, prio64, base_min_z, marker) = match lm.kind {
             NaturalLandmarkKind::Peak => {
                 let elev = lm.elevation_meters.unwrap_or(0.0);
-                let (p, z) = if elev >= 3200.0 { (78.0, 3.0) } else if elev >= 2200.0 { (64.0, 4.0) } else { (50.0, 5.0) };
+                let (p, z) = if elev >= 3200.0 { (78.0, 3) } else if elev >= 2200.0 { (64.0, 4) } else { (50.0, 5) };
                 (60u32, p, z, NATURAL_MARKER_CHARS[0])
             }
             NaturalLandmarkKind::Forest => {
                 let area = lm.area_km2.unwrap_or(0.0);
-                let (p, z) = if area >= 6000.0 { (72.0, 3.0) } else if area >= 3000.0 { (60.0, 5.0) } else { (48.0, 6.0) };
+                let (p, z) = if area >= 6000.0 { (72.0, 3) } else if area >= 3000.0 { (60.0, 5) } else { (48.0, 6) };
                 (61u32, p, z, NATURAL_MARKER_CHARS[1])
             }
             NaturalLandmarkKind::Lake => {
                 let area = lm.area_km2.unwrap_or(0.0);
-                let (p, z) = if area >= 1800.0 { (74.0, 3.0) } else if area >= 450.0 { (62.0, 4.0) } else { (50.0, 5.0) };
+                let cc = lm.waterbody_id.and_then(|wid| lake_cells.get(&(wid as i32)).copied()).unwrap_or(0);
+                let (p, z) = if area >= 1800.0 || cc >= 8 { (74.0, 3) } else if area >= 450.0 || cc >= 3 { (62.0, 4) } else { (50.0, 5) };
                 (62u32, p, z, NATURAL_MARKER_CHARS[2])
             }
         };
         let [nx, ny] = lon_lat_to_mercator_normalized(lm.lon, lm.lat);
-        push_point_icon_and_text(
-            &PointSymbolSpec {
-                name: &lm.name, nx: nx as f32, ny: ny as f32, layer: StudioLayerId::NaturalLandmarks,
-                entity_id: idx as u32, marker, icon_size: 12.8, icon_cat: cat + 10, icon_prio: prio + 5.0,
-                icon_min_z: min_z, icon_max_z: 22.0, font_size: 12.5, text_cat: cat, text_prio: prio,
-                text_min_z: min_z.max(4.0), text_max_z: 22.0, halo: 1.9,
+        push_point_draft(
+            drafts, cands,
+            PointDraft {
+                name: lm.name.clone(), nx: nx as f32, ny: ny as f32, layer: StudioLayerId::NaturalLandmarks,
+                entity_id: idx as u32, feature_order: idx as u32, marker, icon_size: 12.8, icon_cat: cat + 10,
+                priority: prio64 as f32, icon_max_z: 22.0, font_size: 12.5, text_cat: cat,
+                text_min_z_floor: 4, text_max_z: 22.0, halo: 1.9,
             },
-            atlas, builder, records,
+            nx, ny, 3, base_min_z, prio64,
         );
     }
 }
 
-pub(super) fn append_rural_and_mine_labels(
+fn collect_rural_and_mine_drafts(
     world: &LoadedWorld,
+    drafts: &mut Vec<PointDraft>,
+    cands: &mut Vec<MonotonicCandidate>,
+) {
+    let sites = world.state.rural_sites.as_deref().unwrap_or(&[]);
+    let mut mine_idx = 0u32;
+    for s in sites.iter().filter(|s| s.category == RuralSiteCategory::Mining && !s.name.is_empty()) {
+        let prio64 = if s.kind == RuralSiteKind::Mine { 76.0 } else { 68.0 };
+        let [nx, ny] = lon_lat_to_mercator_normalized(s.lon, s.lat);
+        push_point_draft(
+            drafts, cands,
+            PointDraft {
+                name: s.name.clone(), nx: nx as f32, ny: ny as f32, layer: StudioLayerId::MinesQuarries,
+                entity_id: s.id, feature_order: mine_idx, marker: RURAL_SITE_MARKER_CHARS[3], icon_size: 13.0,
+                icon_cat: 53, priority: prio64 as f32, icon_max_z: 14.0, font_size: 12.2, text_cat: 43,
+                text_min_z_floor: 6, text_max_z: 14.0, halo: 1.85,
+            },
+            nx, ny, 4, 4, prio64,
+        );
+        mine_idx += 1;
+    }
+    let mut rural_idx = 0u32;
+    for s in sites.iter().filter(|s| s.category != RuralSiteCategory::Mining && !s.name.is_empty()) {
+        let cat = match s.category {
+            RuralSiteCategory::Agriculture => 40,
+            RuralSiteCategory::Orchard => 41,
+            RuralSiteCategory::Livestock => 42,
+            _ => 44,
+        };
+        let ind = s.category == RuralSiteCategory::Industry;
+        let (prio64, base_min_z) = if ind { (65.0, 4) } else { (45.0, 5) };
+        let [nx, ny] = lon_lat_to_mercator_normalized(s.lon, s.lat);
+        push_point_draft(
+            drafts, cands,
+            PointDraft {
+                name: s.name.clone(), nx: nx as f32, ny: ny as f32, layer: StudioLayerId::RuralSites,
+                entity_id: s.id, feature_order: rural_idx, marker: RURAL_SITE_MARKER_CHARS[(cat - 40) as usize],
+                icon_size: 13.0, icon_cat: cat + 10, priority: prio64 as f32, icon_max_z: 14.0, font_size: 12.2,
+                text_cat: cat, text_min_z_floor: 6, text_max_z: 14.0, halo: 1.85,
+            },
+            nx, ny, 5, base_min_z, prio64,
+        );
+        rural_idx += 1;
+    }
+}
+
+pub(super) fn collect_world_point_drafts(world: &LoadedWorld) -> (Vec<PointDraft>, Vec<MonotonicCandidate>) {
+    let mut drafts = Vec::new();
+    let mut cands = Vec::new();
+    collect_city_drafts(world, &mut drafts, &mut cands);
+    collect_volcano_and_waterfall_drafts(world, &mut drafts, &mut cands);
+    collect_natural_landmark_drafts(world, &mut drafts, &mut cands);
+    collect_rural_and_mine_drafts(world, &mut drafts, &mut cands);
+    (drafts, cands)
+}
+
+pub(super) fn emit_point_drafts(
+    drafts: &[PointDraft],
+    cands: &[MonotonicCandidate],
     atlas: &GlyphMetricsTable,
     builder: &mut GlyphMeshBuilder,
     records: &mut Vec<GpuLabelRecord>,
 ) {
-    for s in world.state.rural_sites.as_deref().unwrap_or(&[]) {
-        let [nx, ny] = lon_lat_to_mercator_normalized(s.lon, s.lat);
-        let (layer, text_cat, prio, icon_min_z) = if s.category == RuralSiteCategory::Mining {
-            let p = if s.kind == RuralSiteKind::Mine { 20.0 } else { 17.0 };
-            (StudioLayerId::MinesQuarries, 43u32, p, 4.0)
-        } else {
-            let cat = match s.category {
-                RuralSiteCategory::Agriculture => 40,
-                RuralSiteCategory::Orchard => 41,
-                RuralSiteCategory::Livestock => 42,
-                _ => 44,
-            };
-            let ind = s.category == RuralSiteCategory::Industry;
-            (StudioLayerId::RuralSites, cat, if ind { 14.0 } else { 10.0 }, if ind { 4.0 } else { 5.0 })
-        };
-        push_point_icon_and_text(
-            &PointSymbolSpec {
-                name: &s.name, nx: nx as f32, ny: ny as f32, layer, entity_id: s.id,
-                marker: RURAL_SITE_MARKER_CHARS[(text_cat - 40) as usize], icon_size: 13.0,
-                icon_cat: text_cat + 10, icon_prio: prio + 2.0, icon_min_z, icon_max_z: 14.0,
-                font_size: 12.2, text_cat, text_prio: prio, text_min_z: 6.5, text_max_z: 14.0, halo: 1.85,
-            },
-            atlas, builder, records,
-        );
+    for (d, c) in drafts.iter().zip(cands.iter()) {
+        let half_icon = d.icon_size * 0.5;
+        let layer_id = d.layer as u32;
+        if let Some(g) = atlas.get(d.marker) {
+            let first_index = builder.indices.len() as u32;
+            let h = half_icon as f32;
+            builder.push_quad(
+                d.nx, d.ny, -h, -h, h, h, [g.u0, g.v0, g.u1, g.v1],
+                [d.icon_size as f32, d.halo, d.priority, d.icon_cat as f32],
+            );
+            let pad = (half_icon * 0.88 + 0.5) as f32;
+            records.push(GpuLabelRecord {
+                anchor_nx: d.nx, anchor_ny: d.ny, half_w_px: pad, half_h_px: pad,
+                priority: d.priority, min_zoom: c.appear_zoom as f32, max_zoom: d.icon_max_z,
+                category: d.icon_cat, first_index, index_count: 6, is_ocean_pass: 0,
+                layer_id, entity_id: d.entity_id, symbol_kind: SYMBOL_KIND_ICON,
+                _pad0: GpuLabelRecord::pack_meta(1, true, d.feature_order), _pad1: 0,
+            });
+        }
+        let adv = measure_text(&d.name, atlas, d.font_size, 0.0);
+        let params = [d.font_size as f32, d.halo, d.priority, d.text_cat as f32];
+        let origins = point_label_text_origins(half_icon, d.font_size, adv);
+        let first_index = builder.indices.len() as u32;
+        let mut per_slot_count = 0u32;
+        for (sx, by) in origins {
+            let (_, cnt) = builder.push_text_run(atlas, [d.nx, d.ny], &d.name, sx, by, d.font_size, 0.0, params);
+            per_slot_count = cnt;
+        }
+        if per_slot_count > 0 {
+            let text_min_z = c.appear_zoom.max(d.text_min_z_floor) as f32;
+            records.push(GpuLabelRecord {
+                anchor_nx: d.nx, anchor_ny: d.ny,
+                half_w_px: (adv * 0.5 + 3.5) as f32, half_h_px: (d.font_size * 0.55 + 2.0) as f32,
+                priority: d.priority, min_zoom: text_min_z, max_zoom: d.text_max_z,
+                category: d.text_cat, first_index, index_count: per_slot_count, is_ocean_pass: 0,
+                layer_id, entity_id: d.entity_id, symbol_kind: SYMBOL_KIND_TEXT,
+                _pad0: GpuLabelRecord::pack_meta(4, false, d.feature_order),
+                _pad1: (adv as f32).to_bits(),
+            });
+        }
     }
 }

@@ -234,6 +234,69 @@ fn label_cull_respects_visibility_mask_priority_and_records_drawn_snapshot() {
 }
 
 #[test]
+fn label_cull_prevents_pan_flicker_fractional_zoom_flicker_and_micro_overlap() {
+    let [cnx, cny] = lon_lat_to_mercator(0.0, 0.0);
+    let (nx, ny) = (cnx as f32, cny as f32);
+
+    let mut cap_icon = make_record(nx, ny, 6.66, 6.66, 40.0, 14, 0, 6, 0.0, 11.0, StudioLayerId::CityLabels, 1, SYMBOL_KIND_ICON);
+    cap_icon._pad0 = GpuLabelRecord::pack_meta(1, true, 0);
+    let mut cap_text = make_record(nx, ny, 40.0, 12.45, 40.0, 4, 6, 12, 0.0, 14.5, StudioLayerId::CityLabels, 1, SYMBOL_KIND_TEXT);
+    cap_text._pad0 = GpuLabelRecord::pack_meta(4, false, 0);
+    cap_text._pad1 = 73.0_f32.to_bits();
+    let mut country = make_record(nx, ny, 70.0, 18.65, 100.0, 5, 54, 12, 0.0, 22.0, StudioLayerId::CountryLabels, 1, SYMBOL_KIND_TEXT);
+    country._pad0 = GpuLabelRecord::pack_meta(5, false, 0);
+    country._pad1 = 124.0_f32.to_bits();
+    let records = [country, cap_icon, cap_text];
+    let src_indices: Vec<u32> = (0..120).collect();
+    let vis = StudioLayerId::CityLabels.bit() | StudioLayerId::CountryLabels.bit();
+
+    let mut grid = LabelCullGrid::default();
+    let mut buckets: [Vec<u32>; WORLD_SYMBOL_LAYER_COUNT] = std::array::from_fn(|_| Vec::new());
+
+    // Panning across sub-pixel and multi-pixel camera centers at z=6.4..6.7 must keep exact same surviving indices.
+    let mut baseline_city = Vec::new();
+    let mut baseline_country = Vec::new();
+    for (z, dlon, dlat) in [(6.4, 0.0, 0.0), (6.4, 0.13, -0.07), (6.5, 0.0, 0.0), (6.6, -0.09, 0.05), (6.7, 0.04, 0.04)] {
+        let mut cam = test_camera(z);
+        cam.center_lon = dlon;
+        cam.center_lat = dlat;
+        grid.clear_drawn();
+        grid.reset(cam.width_px, cam.height_px);
+        for b in &mut buckets { b.clear(); }
+        let accepted = grid.cull_world_into(&cam, vis, &records, &src_indices, &mut buckets);
+        assert_eq!(accepted, 3, "all 3 symbols must survive at z={z}, pan=({dlon},{dlat})");
+        let city_b = world_symbol_bucket(StudioLayerId::CityLabels as u32).unwrap();
+        let country_b = world_symbol_bucket(StudioLayerId::CountryLabels as u32).unwrap();
+        // Country title must pick shift slot 1 (indices 66..78) to dodge the capital star!
+        assert_eq!(buckets[country_b], (66..78).collect::<Vec<u32>>());
+        if baseline_city.is_empty() {
+            baseline_city = buckets[city_b].clone();
+            baseline_country = buckets[country_b].clone();
+        } else {
+            assert_eq!(buckets[city_b], baseline_city);
+            assert_eq!(buckets[country_b], baseline_country);
+        }
+    }
+
+    // At z=14.2, city micro-label overlapping surviving city text must be culled cleanly.
+    let cam14 = test_camera(14.2);
+    let vis14 = vis | StudioLayerId::CityMicroLabels.bit();
+    grid.clear_drawn();
+    grid.reset(cam14.width_px, cam14.height_px);
+    for b in &mut buckets { b.clear(); }
+    grid.cull_world_into(&cam14, vis14, &records, &src_indices, &mut buckets);
+    // City text sits above anchor (`ny - ~15px` at z=14); place a ward right on top of city text.
+    let ward_ny = ny - (18.0 / (512.0 * 16384.0)) as f32;
+    let ward_overlap = make_record(nx, ward_ny, 36.0, 14.0, 50.0, 20, 0, 6, 14.0, 22.0, StudioLayerId::CityMicroLabels, 10, SYMBOL_KIND_TEXT);
+    let ward_clear = make_record(nx, ny + (80.0 / (512.0 * 16384.0)) as f32, 36.0, 14.0, 40.0, 20, 6, 6, 14.0, 22.0, StudioLayerId::CityMicroLabels, 11, SYMBOL_KIND_TEXT);
+    grid.reset(cam14.width_px, cam14.height_px);
+    let mut micro_out = Vec::new();
+    let micro_n = grid.cull_into(&cam14, vis14, &[ward_overlap, ward_clear], &(0..12).collect::<Vec<u32>>(), &mut micro_out);
+    assert_eq!(micro_n, 1, "overlapping ward must yield to visible world city name while clear ward survives");
+    assert_eq!(micro_out, (6..12).collect::<Vec<u32>>());
+}
+
+#[test]
 fn stats_json_emits_stage_1c_schema() {
     let samples = [TileTimingSample {
         z: 5,
