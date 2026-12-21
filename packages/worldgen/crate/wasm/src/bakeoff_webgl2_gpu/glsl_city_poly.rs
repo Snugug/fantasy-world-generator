@@ -11,7 +11,7 @@ out vec2 v_worldPos;
 
 void main() {
   float min_z = floor((a_meta.w + 0.01) * 0.1);
-  if (min_z > floor(frame.zoom) + 1.5) {
+  if (min_z > floor(frame.zoom) + 1.01) {
     gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
     v_fmeta = vec4(0.0);
     v_worldPos = vec2(0.0);
@@ -36,7 +36,7 @@ layout(location = 1) in vec4 a_meta;
 
 void main() {
   float min_z = floor((a_meta.w + 0.01) * 0.1);
-  if (min_z > floor(frame.zoom) + 1.5) {
+  if (min_z > floor(frame.zoom) + 1.01) {
     gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
     return;
   }

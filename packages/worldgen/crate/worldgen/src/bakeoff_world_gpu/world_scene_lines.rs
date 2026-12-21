@@ -163,11 +163,41 @@ pub(super) fn build_river_line_layer(grid: &mut WorldChunkGrid, lines: &[Preproj
     finalize_buckets(buckets)
 }
 
+fn pack_polyline_rail_special(
+    grid: &mut WorldChunkGrid,
+    buckets: &mut [Vec<f32>],
+    l: &PreprojectedMacroLine,
+    max_miter: f32,
+) {
+    if l.nx.len() < 2 { return; }
+    let last = l.nx.len() - 2;
+    let mut total_merc = 0.0;
+    for i in 0..=last {
+        total_merc += len2(l.nx[i + 1] - l.nx[i], l.ny[i + 1] - l.ny[i]);
+    }
+    let mut cum = 0.0;
+    for i in 0..=last {
+        let (p0, p1) = ([l.nx[i], l.ny[i]], [l.nx[i + 1], l.ny[i + 1]]);
+        let seg_len = len2(p1[0] - p0[0], p1[1] - p0[1]);
+        let mid = cum + seg_len * 0.5;
+        let sa_merc = if l.is_tunnel { (total_merc - mid).max(0.0) } else { mid.min((total_merc - mid).max(0.0)) };
+        let sa = (sa_merc * WORLD_CHUNK_SCALE) as f32;
+        let prev = (i > 0).then(|| [l.nx[i - 1], l.ny[i - 1]]);
+        let next = (i < last).then(|| [l.nx[i + 2], l.ny[i + 2]]);
+        push_segment(grid, buckets, p0, p1, prev, next, cum, cum + seg_len, [l.fid, l.cat, sa, l.scalar_b], max_miter);
+        cum += seg_len;
+    }
+}
+
 pub(super) fn build_macro_line_layer(grid: &mut WorldChunkGrid, lines: &[PreprojectedMacroLine]) -> ChunkedLineLayer {
     let miter = DEFAULT_MAX_MITER as f32;
     let mut buckets = vec![Vec::new(); WORLD_CHUNK_COUNT];
     for l in lines {
-        pack_polyline_uniform(grid, &mut buckets, &l.nx, &l.ny, [l.fid, l.cat, l.scalar_a, l.scalar_b], miter);
+        if l.is_tunnel || l.is_passing_loop {
+            pack_polyline_rail_special(grid, &mut buckets, l, miter);
+        } else {
+            pack_polyline_uniform(grid, &mut buckets, &l.nx, &l.ny, [l.fid, l.cat, l.scalar_a, l.scalar_b], miter);
+        }
     }
     finalize_buckets(buckets)
 }

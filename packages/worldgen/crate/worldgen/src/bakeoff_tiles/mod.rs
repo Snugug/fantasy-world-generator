@@ -8,20 +8,33 @@
 pub mod cache;
 pub(crate) mod city_codes;
 pub mod city_layers;
+pub(crate) mod city_macro_ctx;
 mod city_poly_acc;
+pub(crate) mod city_rail_overrides;
+pub(crate) mod city_rail_services;
 mod city_structures;
 pub mod gpu_tables;
 pub mod line_extrude;
-pub(crate) mod macro_adjust;
+pub mod local_poly_geom;
+pub mod macro_adjust;
+pub mod macro_clip;
 pub mod macro_lines;
-pub(crate) mod macro_prep;
-mod rail_approach;
+pub mod macro_prep;
+pub mod rail_approach;
+pub mod rail_passing_loops;
+pub mod rail_river_guard;
+pub mod rail_river_guard_index;
+pub mod rail_river_guard_water;
 pub mod rayon_once;
 pub(crate) mod spatial_grid;
+pub mod station_throat;
+pub mod station_trackwork;
+pub mod station_trackwork_emit;
 mod static_extract;
 mod symbol_layout;
 pub mod symbols;
 pub mod types;
+pub mod warped_rail_bridges;
 
 pub use cache::{IndexedSettlement, LabelAnchor, SliceSpatialGrids, SliceTileCache};
 pub use gpu_tables::{
