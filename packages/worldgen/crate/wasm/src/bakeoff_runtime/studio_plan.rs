@@ -104,27 +104,20 @@ fn push_borders_and_roads(out: &mut Vec<StudioPassSpec>, p: &StudioThemePalette)
             ..base_studio_pass(StudioLayerId::CityStreets, ShaderFamily::CityLine, StencilMode::None, 7.0, 1.0)
         });
     }
-    out.push(StudioPassSpec {
-        max_zoom: 6.999,
-        params0: [1.0, 1.0, 0.0, 0.0],
-        color_a: p.route_stroke,
-        color_b: p.route_sea_stroke,
-        ..base_studio_pass(StudioLayerId::Routes, ShaderFamily::Line, StencilMode::None, 0.0, p.route_opacity)
-    });
     for road_pass in [1.0_f32, 2.0] {
         out.push(StudioPassSpec {
             road_pass,
             params0: [1.0, 1.0, road_pass, 0.0],
             color_a: p.route_stroke,
             color_b: p.route_sea_stroke,
-            ..base_studio_pass(StudioLayerId::Routes, ShaderFamily::Line, StencilMode::None, 7.0, p.route_opacity)
+            ..base_studio_pass(StudioLayerId::Routes, ShaderFamily::Line, StencilMode::None, 0.0, p.route_opacity)
         });
     }
 }
 
 fn push_transit_and_coast(out: &mut Vec<StudioPassSpec>, p: &StudioThemePalette) {
     out.push(StudioPassSpec {
-        max_zoom: 6.999,
+        max_zoom: 7.0,
         params0: [3.8, 2.0, 0.0, 0.0],
         params1: [0.0, 10.5, 0.0, 0.0],
         color_a: [0.07, 0.09, 0.12, 0.98],
@@ -204,7 +197,7 @@ fn push_structures_and_symbols(out: &mut Vec<StudioPassSpec>, p: &StudioThemePal
     out.push(base_studio_pass(StudioLayerId::CityDetails, ShaderFamily::CityLine, StencilMode::None, 7.0, 1.0));
     out.push(base_studio_pass(StudioLayerId::CityRailDetails, ShaderFamily::CityLine, StencilMode::None, 7.0, 1.0));
 
-    push_symbol_pair(out, StudioLayerId::MunicipalityLabels, 6.0, 0.92, p.muni_text, p.muni_halo);
+    push_symbol_pair(out, StudioLayerId::MunicipalityLabels, 5.8, 0.92, p.muni_text, p.muni_halo);
     push_symbol_pair(out, StudioLayerId::ProvinceLabels, 4.0, 0.95, p.prov_text, p.prov_halo);
     push_symbol_pair(out, StudioLayerId::NaturalLandmarks, 0.0, 1.0, p.natural_text, p.natural_halo);
     push_symbol_pair(out, StudioLayerId::Volcanoes, 0.0, 1.0, p.volcano_text, p.volcano_halo);

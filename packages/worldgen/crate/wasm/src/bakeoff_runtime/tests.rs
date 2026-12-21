@@ -226,3 +226,34 @@ fn default_visibility_masks_match_studio_themes() {
         }
     }
 }
+
+#[test]
+fn routes_and_rails_have_no_zoom_dead_zone_and_routes_are_two_pass_everywhere() {
+    use fmg_worldgen::bakeoff_world_gpu::StudioLayerId;
+
+    let plan = studio_draw_plan_ref(ThemeId::CleanAtlas);
+    for z in [3.0, 6.9995, 7.0, 14.0] {
+        let route_passes: Vec<f32> = plan
+            .iter()
+            .filter(|p| p.layer == StudioLayerId::Routes && p.visible_at_zoom(z))
+            .map(|p| p.road_pass)
+            .collect();
+        assert_eq!(route_passes, vec![1.0, 2.0], "Routes must draw 2-pass [1.0, 2.0] at z={z}");
+    }
+
+    for (z, expected) in [(3.0, vec![0.0]), (6.9995, vec![0.0]), (7.0, vec![4.0, 5.0, 6.0]), (14.0, vec![4.0, 5.0, 6.0])] {
+        let rail_passes: Vec<f32> = plan
+            .iter()
+            .filter(|p| p.layer == StudioLayerId::Rails && p.visible_at_zoom(z))
+            .map(|p| p.road_pass)
+            .collect();
+        assert_eq!(rail_passes, expected, "Rails zoom handoff mismatch at z={z}");
+    }
+
+    let muni_passes: Vec<_> = plan
+        .iter()
+        .filter(|p| p.layer == StudioLayerId::MunicipalityLabels)
+        .collect();
+    assert_eq!(muni_passes.len(), 2);
+    assert!(muni_passes.iter().all(|p| !p.visible_at_zoom(5.79) && p.visible_at_zoom(5.8)));
+}

@@ -6,7 +6,10 @@
 //! (`uFlow` in `blend_start..blend_end`) interpolate accurately across 64 B/seg `ChunkedLineLayer`.
 
 use super::world_scene::{ChunkedLineLayer, WorldChunkGrid, WORLD_CHUNK_COUNT};
-use super::world_scene_lines::{finalize_buckets, push_segment};
+use super::world_scene_lines::{
+    finalize_buckets, pack_interp_unit, pack_interp_widths, push_segment_with_flags,
+    SEG_FLAG_INTERP_SCALARS,
+};
 use crate::core::geo::lon_lat_to_mercator_normalized;
 use crate::core::{River, Waterfall, WaterfallKind, WorldState};
 use crate::math::len2;
@@ -221,12 +224,29 @@ pub(super) fn build_waterfall_line_layer(grid: &mut WorldChunkGrid, state: &Worl
         let fid = (idx + 1) as f32;
         let last = pts.len() - 2;
         for i in 0..=last {
-            let t_mid = ((dists[i] + dists[i + 1]) * 0.5 / total).clamp(0.0, 1.0);
-            let sa = (geom.width_start + (geom.width_end - geom.width_start) * t_mid) as f32;
-            let sb = (geom.blend_start + (geom.blend_end - geom.blend_start) * t_mid) as f32;
+            let t0 = (dists[i] / total).clamp(0.0, 1.0);
+            let t1 = (dists[i + 1] / total).clamp(0.0, 1.0);
+            let w0 = (geom.width_start + (geom.width_end - geom.width_start) * t0) as f32;
+            let w1 = (geom.width_start + (geom.width_end - geom.width_start) * t1) as f32;
+            let b0 = (geom.blend_start + (geom.blend_end - geom.blend_start) * t0) as f32;
+            let b1 = (geom.blend_start + (geom.blend_end - geom.blend_start) * t1) as f32;
+            let sa = pack_interp_widths(w0, w1);
+            let sb = pack_interp_unit(b0, b1);
             let prev = (i > 0).then(|| pts[i - 1]);
             let next = (i < last).then(|| pts[i + 2]);
-            push_segment(grid, &mut buckets, pts[i], pts[i + 1], prev, next, dists[i], dists[i + 1], [fid, cat, sa, sb], WATERFALL_MAX_MITER);
+            push_segment_with_flags(
+                grid,
+                &mut buckets,
+                pts[i],
+                pts[i + 1],
+                prev,
+                next,
+                dists[i],
+                dists[i + 1],
+                [fid, cat, sa, sb],
+                SEG_FLAG_INTERP_SCALARS,
+                WATERFALL_MAX_MITER,
+            );
         }
     }
     finalize_buckets(buckets)

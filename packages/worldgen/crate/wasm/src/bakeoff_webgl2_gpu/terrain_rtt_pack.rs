@@ -7,9 +7,12 @@ use fmg_worldgen::bakeoff_world_gpu::{
 use fmg_worldgen::core::geo::lon_lat_to_mercator_normalized;
 use web_sys::{WebGl2RenderingContext as GL, WebGlTexture};
 
+use crate::bakeoff_runtime::TileKey;
+
 pub const DATA_TEX_WIDTH: u32 = 2048;
 pub const DATA_TEX_SHIFT: u32 = 11;
 pub const DATA_TEX_MASK: u32 = DATA_TEX_WIDTH - 1;
+pub const TERRAIN_TILE_CENTER_TEXEL: f64 = 130.0;
 
 /// Computes immutable 2D data texture height for `texel_count` elements at width `2048`.
 #[inline]
@@ -26,7 +29,7 @@ pub const fn data_tex_coord(idx: u32) -> (u32, u32) {
     (idx & DATA_TEX_MASK, idx >> DATA_TEX_SHIFT)
 }
 
-/// Exact 192-byte `std140` `TerrainRttBlock` matching `glsl_terrain_rtt.rs`.
+/// Exact 240-byte `std140` `TerrainRttBlock` matching `glsl_terrain_rtt.rs`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerrainRttUniforms {
@@ -37,6 +40,9 @@ pub struct TerrainRttUniforms {
     pub volc_t1: [f32; 4],
     pub volc_union_y: [f32; 4],
     pub bounds_ny: [f32; 4],
+    pub tile_origin: [f32; 4],
+    pub tile_steps: [f32; 4],
+    pub tile_merc: [f32; 4],
     pub tile_info: [u32; 4],
     pub grid_bases0: [u32; 4],
     pub grid_bases1: [u32; 4],
@@ -44,12 +50,12 @@ pub struct TerrainRttUniforms {
     pub counts_flags: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<TerrainRttUniforms>() == 192);
+const _: () = assert!(std::mem::size_of::<TerrainRttUniforms>() == 240);
 
 impl TerrainRttUniforms {
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
-        // SAFETY: `TerrainRttUniforms` is `#[repr(C)]` with 12 contiguous 16-byte arrays.
+        // SAFETY: `TerrainRttUniforms` is `#[repr(C)]` with 15 contiguous 16-byte arrays.
         unsafe {
             std::slice::from_raw_parts(
                 (self as *const Self).cast::<u8>(),
@@ -57,6 +63,40 @@ impl TerrainRttUniforms {
             )
         }
     }
+}
+
+/// Computes `f64`-exact split `(hi, lo)` tile center origin and per-texel steps for `key`,
+/// eliminating `f32` coordinate staircase quantization in `TERRAIN_RTT_FS` at high zooms (`z >= 15`).
+pub fn populate_tile_rtt_uniforms(u: &mut TerrainRttUniforms, key: TileKey) {
+    let inv_scale = 1.0 / (1u64 << key.z.min(30)) as f64;
+    let nx_step = inv_scale / 256.0;
+    let nx_c = (f64::from(key.x) + (TERRAIN_TILE_CENTER_TEXEL - 1.5) / 256.0) * inv_scale;
+    let ny_c = ((f64::from(key.y) + (TERRAIN_TILE_CENTER_TEXEL - 1.5) / 256.0) * inv_scale)
+        .clamp(1e-9, 1.0 - 1e-9);
+    let lon_c = nx_c * 360.0 - 180.0;
+    let merc_y = std::f64::consts::PI - 2.0 * std::f64::consts::PI * ny_c;
+    let lat_rad = merc_y.sinh().atan();
+    let lat_c = lat_rad.to_degrees();
+    let dlon_step = nx_step * 360.0;
+    let cos_lat = lat_rad.cos();
+    let dlat1_step = -360.0 * cos_lat * nx_step;
+    let dlat2_step = -360.0 * std::f64::consts::PI * lat_rad.sin() * cos_lat * nx_step * nx_step;
+
+    let split = |v: f64| -> (f32, f32) {
+        let hi = v as f32;
+        (hi, (v - f64::from(hi)) as f32)
+    };
+    let (lon_hi, lon_lo) = split(lon_c);
+    let (lat_hi, lat_lo) = split(lat_c);
+    let (nx_hi, nx_lo) = split(nx_c);
+    let (ny_hi, ny_lo) = split(ny_c);
+
+    u.tile_info[0] = key.z;
+    u.tile_info[1] = key.x;
+    u.tile_info[2] = key.y;
+    u.tile_origin = [lon_hi, lat_hi, lon_lo, lat_lo];
+    u.tile_steps = [dlon_step as f32, dlat1_step as f32, dlat2_step as f32, nx_step as f32];
+    u.tile_merc = [nx_hi, ny_hi, nx_lo, ny_lo];
 }
 
 fn set_nearest_clamp(gl: &GL) {
@@ -211,6 +251,9 @@ pub fn build_base_rtt_uniforms(
         volc_t1: [t.volcano_transform[4], t.volcano_transform[5], t.volcano_transform[6], t.volcano_transform[7]],
         volc_union_y: [t.volcano_union_y[0], t.volcano_union_y[1], b_min_nx as f32, b_max_nx as f32],
         bounds_ny: [b_min_ny as f32, b_max_ny as f32, 0.0, 0.0],
+        tile_origin: [0.0; 4],
+        tile_steps: [0.0; 4],
+        tile_merc: [0.0; 4],
         tile_info: [0, 0, 0, t.real_cell_count],
         grid_bases0: bases0,
         grid_bases1: bases1,

@@ -72,6 +72,9 @@ function onError(self: WorldStudioStore, msg: Reply<'error'>): void {
   }
   self.isGenerating = false;
   self.hitTestInFlight = false;
+  if (typeof self.renderer?.resetPendingFrames === 'function') {
+    self.renderer.resetPendingFrames();
+  }
   self.pendingTileCount = 0;
   self.prewarmedSettlementIds.clear();
   self.cityA11yInFlight.clear();
@@ -80,13 +83,17 @@ function onError(self: WorldStudioStore, msg: Reply<'error'>): void {
 }
 
 function onFrameRendered(self: WorldStudioStore, msg: Reply<'frameRendered'>): void {
-  self.pendingTileCount = msg.pendingTiles;
+  const effectivePending =
+    typeof self.renderer?.acknowledgeFrame === 'function'
+      ? self.renderer.acknowledgeFrame(msg.frameSeq, msg.pendingTiles)
+      : msg.pendingTiles;
+  self.pendingTileCount = effectivePending;
   if (msg.visibleSymbols && self.renderer) {
     self.renderer.updateVisibleSymbols(msg.visibleSymbols);
     self.visibleSymbolsVersion++;
   }
   self.notifyPaintRendered();
-  if (msg.pendingTiles === 0 && self.firstTilesTimer !== null) {
+  if (effectivePending === 0 && self.firstTilesTimer !== null) {
     self.finishFirstTiles(false);
   }
 }

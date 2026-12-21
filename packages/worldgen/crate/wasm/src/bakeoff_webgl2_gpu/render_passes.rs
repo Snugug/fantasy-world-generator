@@ -2,7 +2,7 @@
 //! world RTC polygons/lines (eager + lazy overlays), city polygons/shadows/lines/details,
 //! city macro-road/rail overrides, GPU ward highlight ring, and 10-layer culled symbols.
 
-use fmg_worldgen::bakeoff_world_gpu::StudioLayerId;
+use fmg_worldgen::bakeoff_world_gpu::{StudioLayerId, WorldChunkMeta};
 
 use crate::bakeoff_runtime::{
     chunk_rtc_matrix_webgl2, CameraState, ShaderFamily, StudioPassSpec, TileDrawUniforms, TileKey,
@@ -19,16 +19,14 @@ use super::render_plan::{CityLineKind, DrawCmd, FrameScratch, INV_WORLD_CHUNK_SC
 use super::ubo_ring::UboRing;
 use super::world_gpu::{GpuChunkedLines, GpuChunkedPolys, GpuWorldBuffers};
 
+#[inline]
 fn chunk_matrix_of(scratch: &FrameScratch, ci: u32) -> Option<([f32; 16], f64, f64)> {
-    scratch
-        .chunk_matrices
-        .iter()
-        .find(|(id, _, _, _)| *id == ci)
-        .map(|&(_, mat, ox, oy)| (mat, ox, oy))
+    scratch.chunk_matrices.get(ci as usize).copied()
 }
 
 fn record_world_poly_pass(
     pass: &StudioPassSpec,
+    chunks: &[WorldChunkMeta],
     polys: &GpuChunkedPolys,
     ubos: &mut UboRing,
     scratch: &mut FrameScratch,
@@ -38,8 +36,10 @@ fn record_world_poly_pass(
     }
     let prog = ProgramId::from_shader_family(pass.shader);
     let is_river = matches!(pass.layer, StudioLayerId::RiverWater | StudioLayerId::RiverBars);
+    let [v0, v1, v2, v3] = scratch.view_bounds_padded;
     for r in &polys.ranges {
-        if !scratch.visible_chunk_set.contains(&r.chunk_index) {
+        let Some(meta) = chunks.get(r.chunk_index as usize) else { continue };
+        if !r.intersects_view(meta, v0, v1, v2, v3) {
             continue;
         }
         let Some((mat, ox, oy)) = chunk_matrix_of(scratch, r.chunk_index) else { continue };
@@ -63,14 +63,17 @@ fn record_world_poly_pass(
 
 fn record_world_line_pass(
     pass: &StudioPassSpec,
+    chunks: &[WorldChunkMeta],
     lines: &GpuChunkedLines,
     use_overrides: bool,
     ubos: &mut UboRing,
     scratch: &mut FrameScratch,
 ) {
     let prog = ProgramId::from_shader_family(pass.shader);
+    let [v0, v1, v2, v3] = scratch.view_bounds_padded;
     for (chunk_slot, c) in lines.chunks.iter().enumerate() {
-        if !scratch.visible_chunk_set.contains(&c.chunk_index) {
+        let Some(meta) = chunks.get(c.chunk_index as usize) else { continue };
+        if !c.intersects_view(meta, v0, v1, v2, v3) {
             continue;
         }
         let Some((mat, _, _)) = chunk_matrix_of(scratch, c.chunk_index) else { continue };
@@ -231,6 +234,7 @@ fn record_symbol_pass(
 pub fn record_pass_layer(
     pass: &StudioPassSpec,
     cam: &CameraState,
+    chunks: &[WorldChunkMeta],
     world_bufs: &GpuWorldBuffers,
     cities: &CityGpuManager,
     ubos: &mut UboRing,
@@ -254,22 +258,22 @@ pub fn record_pass_layer(
         StudioLayerId::CityRailDetails => record_city_lines(pass, CityLineKind::RailDetails, ProgramId::CityLinePull, cities, ubos, scratch),
         StudioLayerId::Routes => {
             if let Some(lines) = world_bufs.world_line_for_zoom(pass.layer, cam.zoom) {
-                record_world_line_pass(pass, lines, scratch.override_count > 0, ubos, scratch);
+                record_world_line_pass(pass, chunks, lines, scratch.override_count > 0, ubos, scratch);
             }
             record_city_lines(pass, CityLineKind::Routes, ProgramId::LinePull, cities, ubos, scratch);
         }
         StudioLayerId::Rails => {
             if let Some(lines) = world_bufs.world_line_for_zoom(pass.layer, cam.zoom) {
-                record_world_line_pass(pass, lines, scratch.override_count > 0, ubos, scratch);
+                record_world_line_pass(pass, chunks, lines, scratch.override_count > 0, ubos, scratch);
             }
             record_city_lines(pass, CityLineKind::Rails, ProgramId::LinePull, cities, ubos, scratch);
             record_city_lines(pass, CityLineKind::RailsThrough, ProgramId::LinePull, cities, ubos, scratch);
         }
         layer => {
             if let Some(polys) = world_bufs.world_poly(layer) {
-                record_world_poly_pass(pass, polys, ubos, scratch);
+                record_world_poly_pass(pass, chunks, polys, ubos, scratch);
             } else if let Some(lines) = world_bufs.world_line_for_zoom(layer, cam.zoom) {
-                record_world_line_pass(pass, lines, false, ubos, scratch);
+                record_world_line_pass(pass, chunks, lines, false, ubos, scratch);
             }
         }
     }

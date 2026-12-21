@@ -927,3 +927,90 @@ fn world_gpu_labels_populate_all_world_symbol_layers_with_metadata() {
         assert!(counts[StudioLayerId::RuralSites.index()] > 0, "rural-sites");
     }
 }
+
+#[test]
+fn static_world_polys_preserve_exact_unclipped_triangles_with_zero_subtile_seams() {
+    let (world, _, gpu_cache, _) = shared_world();
+    let sc = world.static_vector_tile_cache().expect("static_vector_tile_cache");
+    let scene = &gpu_cache.scene;
+
+    assert_eq!(scene.map_ocean.indices.len() / 3, sc.map_ocean.iter_world_triangles().len());
+    assert_eq!(scene.map_ocean.indices.len() / 3, 2, "map_ocean must remain 2 exact unsplit triangles");
+    assert_eq!(scene.landmass.indices.len() / 3, sc.landmass.iter_world_triangles().len());
+    assert_eq!(scene.lakes.indices.len() / 3, sc.lakes.iter_world_triangles().len());
+    assert_eq!(scene.polities.indices.len() / 3, sc.polities.iter_world_triangles().len());
+}
+
+#[test]
+fn lazy_overlay_chunk_bounds_cull_independently_of_eager_chunks() {
+    let (world, _, gpu_cache, _) = shared_world();
+    let scene = &gpu_cache.scene;
+    let [x0, y0, x1, y1] = scene.world_merc_bounds;
+
+    // Simulate empty eager chunk AABBs so only each overlay's OWN `rtc_bounds` can keep chunks visible.
+    let empty_eager_chunks: Vec<_> = scene
+        .chunks
+        .iter()
+        .map(|c| fmg_worldgen::bakeoff_world_gpu::WorldChunkMeta {
+            min_nx: f32::INFINITY,
+            min_ny: f32::INFINITY,
+            max_nx: f32::NEG_INFINITY,
+            max_ny: f32::NEG_INFINITY,
+            ..*c
+        })
+        .collect();
+
+    for layer in [StudioLayerId::Biomes, StudioLayerId::SeismicZones] {
+        let poly = gpu_cache.resolve_poly_overlay(world, layer).expect("poly overlay resolves");
+        for r in &poly.ranges {
+            assert!(r.rtc_bounds.iter().all(|v| v.is_finite()));
+            assert!(r.rtc_bounds[0] <= r.rtc_bounds[2] && r.rtc_bounds[1] <= r.rtc_bounds[3]);
+        }
+        let vis = poly.visible_ranges(&empty_eager_chunks, x0, y0, x1, y1);
+        assert_eq!(vis.len(), poly.ranges.len(), "{layer:?} must cull via its own chunk bounds");
+    }
+
+    let faults = gpu_cache.resolve_line_overlay(world, StudioLayerId::FaultLines).expect("fault-lines resolves");
+    for r in &faults.ranges {
+        assert!(r.rtc_bounds.iter().all(|v| v.is_finite()));
+        assert!(r.rtc_bounds[0] <= r.rtc_bounds[2] && r.rtc_bounds[1] <= r.rtc_bounds[3]);
+    }
+    let vis_faults = faults.visible_ranges(&empty_eager_chunks, x0, y0, x1, y1);
+    assert_eq!(vis_faults.len(), faults.ranges.len(), "fault-lines must cull via its own chunk bounds");
+}
+
+#[test]
+fn river_segments_pack_per_vertex_interpolated_taper_and_mouth_blend() {
+    let (_, _, gpu_cache, _) = shared_world();
+    let unpack_width = |packed: f32, end1: bool| -> f32 {
+        let p = (packed + 0.5) as u32;
+        let q = if end1 { (p >> 12) & 4095 } else { p & 4095 };
+        2.0_f32.powf((q as f32) * (16.0 / 4095.0))
+    };
+    let unpack_unit = |packed: f32, end1: bool| -> f32 {
+        let p = (packed + 0.5) as u32;
+        let q = if end1 { (p >> 12) & 4095 } else { p & 4095 };
+        (q as f32) / 4095.0
+    };
+
+    for (name, layer) in [("rivers", &gpu_cache.scene.rivers), ("overview.rivers", &gpu_cache.scene.overview.rivers)] {
+        assert!(!layer.segments.is_empty(), "{name} non-empty");
+        let mut saw_taper = false;
+        let mut saw_blend_ramp = false;
+        for seg in layer.segments.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+            let flags = seg[14].round() as u32;
+            assert_ne!(flags & 4, 0, "{name} must set SEG_FLAG_INTERP_SCALARS");
+            let (w0, w1) = (unpack_width(seg[8], false), unpack_width(seg[8], true));
+            let (b0, b1) = (unpack_unit(seg[9], false), unpack_unit(seg[9], true));
+            assert!(w0 >= 1.0 && w1 >= 1.0 && (0.0..=1.0).contains(&b0) && (0.0..=1.0).contains(&b1));
+            if (w1 - w0).abs() > 0.1 {
+                saw_taper = true;
+            }
+            if (b1 - b0).abs() > 0.01 {
+                saw_blend_ramp = true;
+            }
+        }
+        assert!(saw_taper, "{name} should preserve distinct per-vertex river width taper");
+        assert!(saw_blend_ramp, "{name} should preserve distinct per-vertex mouthBlend gradient");
+    }
+}

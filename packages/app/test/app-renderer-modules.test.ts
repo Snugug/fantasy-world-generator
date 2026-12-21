@@ -635,4 +635,59 @@ describe('layer-mask and StudioRendererClient', () => {
     await expect(client.captureRgba()).resolves.toEqual({ width: 1, height: 1, rgba });
     client.destroy();
   });
+
+  it('forwards setLayerOpacity, clears Fantasy Parchment rail bits, and tracks frameSeq pending-tile acks', () => {
+    const posted: Array<{ message: Record<string, unknown> }> = [];
+    const pendingEvents: number[] = [];
+    const fakeOffscreen = { width: 800, height: 600 } as unknown as OffscreenCanvas;
+    const fakeCanvas = {
+      width: 800,
+      height: 600,
+      clientWidth: 800,
+      clientHeight: 600,
+      transferControlToOffscreen: vi.fn(() => fakeOffscreen),
+    } as unknown as HTMLCanvasElement;
+
+    const client = new StudioRendererClient({
+      renderCanvas: fakeCanvas,
+      initialStyle: CLEAN_ATLAS_STYLE,
+      transport: {
+        post: (message) => posted.push({ message: message as Record<string, unknown> }),
+        captureRgba: async () => ({ width: 0, height: 0, rgba: new Uint8Array(0) }),
+      },
+      onPendingTilesChange: (count) => pendingEvents.push(count),
+    });
+
+    // Switching from Clean Atlas to Fantasy Parchment must clear all rail layer bits.
+    client.setStyle(FANTASY_PARCHMENT_STYLE);
+    const styleMsg = posted.find((p) => p.message.type === 'setStyle')!.message;
+    const lo = styleMsg.visibilityMaskLo as number;
+    const hi = styleMsg.visibilityMaskHi as number;
+    expect(lo & (1 << STUDIO_LAYER_INDEX.get('rails')!)).toBe(0);
+    expect(lo & (1 << STUDIO_LAYER_INDEX.get('city-rail-ground')!)).toBe(0);
+    expect(lo & (1 << STUDIO_LAYER_INDEX.get('city-rail-tracks')!)).toBe(0);
+    expect(hi & (1 << (STUDIO_LAYER_INDEX.get('city-rail-details')! - 32))).toBe(0);
+
+    // setLayerOpacity updates local style, clamps to [0, 1], and posts setLayerOpacity to worker.
+    client.setLayerOpacity('polities', 0.35);
+    expect(client.getStyle().layers.find((l) => l.id === 'polities')?.opacity).toBeCloseTo(0.35);
+    const opMsg = posted.find((p) => p.message.type === 'setLayerOpacity')!.message;
+    expect(opMsg).toMatchObject({ type: 'setLayerOpacity', layerId: 'polities', opacity: 0.35 });
+    expect(typeof opMsg.frameSeq).toBe('number');
+
+    client.setLayerOpacity('polities', 2.5);
+    expect(client.getStyle().layers.find((l) => l.id === 'polities')?.opacity).toBe(1);
+
+    // Monotonic frameSeq pending-tile sync: stays > 0 until latestSentSeq is acked AND RTT pending == 0.
+    const latestSeq = client.getLatestSentSeq();
+    expect(latestSeq).toBeGreaterThan(1);
+    expect(pendingEvents.some((n) => n >= 1)).toBe(true);
+    expect(client.pendingCount()).toBe(1);
+    expect(client.acknowledgeFrame(latestSeq - 1, 0)).toBe(1);
+    expect(client.acknowledgeFrame(latestSeq, 3)).toBe(3);
+    expect(client.acknowledgeFrame(latestSeq, 0)).toBe(0);
+    expect(client.pendingCount()).toBe(0);
+
+    client.destroy();
+  });
 });

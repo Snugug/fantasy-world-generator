@@ -32,6 +32,17 @@ pub struct StaticPolyLayer {
     grid: TriangleGrid,
 }
 
+impl StaticPolyLayer {
+    /// Iterates every un-clipped normalized-Mercator world triangle paired with its `[fid, cat, scalar_a, scalar_b]`.
+    #[inline]
+    pub fn iter_world_triangles(&self) -> impl ExactSizeIterator<Item = ([[f64; 2]; 3], PolyAttrs)> + '_ {
+        self.tris
+            .iter()
+            .zip(self.owner.iter())
+            .map(|(&tri, &owner)| (tri, self.attrs[owner as usize]))
+    }
+}
+
 /// `raw`'s rings in normalized Mercator and where each ring after the first starts; `None` without
 /// a ring of three points.
 fn project_rings(raw: &StaticPolyRaw) -> Option<(Vec<[f64; 2]>, Vec<usize>)> {

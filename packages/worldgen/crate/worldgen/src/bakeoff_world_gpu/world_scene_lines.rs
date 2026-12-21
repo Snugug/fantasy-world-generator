@@ -10,13 +10,35 @@ use crate::vector_tile::StaticVectorTileCache;
 
 const RIVER_MAX_MITER: f32 = 1.8;
 
+/// Segment flag bit (`4`) indicating `scalar_a` and `scalar_b` hold 2×12-bit packed endpoint
+/// pairs `(v0, v1)` interpolated linearly along the segment in `LINE_PULL_VS`.
+pub const SEG_FLAG_INTERP_SCALARS: u32 = 4;
+
+/// Packs start/end widths in meters `[1..=65536]` into an exact 24-bit integer `f32` (`2×12` bits,
+/// log2-quantized with `<= 0.14%` relative error, zero subnormals/NaN).
+#[inline]
+pub fn pack_interp_widths(w0: f32, w1: f32) -> f32 {
+    let q = |w: f32| -> u32 {
+        let lw = w.clamp(1.0, 65536.0).log2();
+        ((lw * (4095.0 / 16.0)).round() as u32).min(4095)
+    };
+    (q(w0) | (q(w1) << 12)) as f32
+}
+
+/// Packs start/end unit scalars `[0..=1]` into an exact 24-bit integer `f32` (`2×12` bits).
+#[inline]
+pub fn pack_interp_unit(u0: f32, u1: f32) -> f32 {
+    let q = |u: f32| -> u32 { ((u.clamp(0.0, 1.0) * 4095.0).round() as u32).min(4095) };
+    (q(u0) | (q(u1) << 12)) as f32
+}
+
 #[inline]
 fn to_rtc(p: [f64; 2], origin: [f64; 2]) -> [f32; 2] {
     [((p[0] - origin[0]) * WORLD_CHUNK_SCALE) as f32, ((p[1] - origin[1]) * WORLD_CHUNK_SCALE) as f32]
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn push_segment(
+pub(super) fn push_segment_with_flags(
     grid: &mut WorldChunkGrid,
     buckets: &mut [Vec<f32>],
     p0: [f64; 2],
@@ -26,6 +48,7 @@ pub(super) fn push_segment(
     dist0_merc: f64,
     dist1_merc: f64,
     attrs: [f32; 4],
+    extra_flags: u32,
     max_miter: f32,
 ) {
     let dx = p1[0] - p0[0];
@@ -38,7 +61,7 @@ pub(super) fn push_segment(
     let origin = grid.chunk_origin(ci);
     let r0 = to_rtc(p0, origin);
     let r1 = to_rtc(p1, origin);
-    let mut flags = 0u32;
+    let mut flags = extra_flags;
     let rp = match prev {
         Some(q) => {
             flags |= SEG_FLAG_HAS_PREV;
@@ -61,6 +84,22 @@ pub(super) fn push_segment(
     ]);
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_segment(
+    grid: &mut WorldChunkGrid,
+    buckets: &mut [Vec<f32>],
+    p0: [f64; 2],
+    p1: [f64; 2],
+    prev: Option<[f64; 2]>,
+    next: Option<[f64; 2]>,
+    dist0_merc: f64,
+    dist1_merc: f64,
+    attrs: [f32; 4],
+    max_miter: f32,
+) {
+    push_segment_with_flags(grid, buckets, p0, p1, prev, next, dist0_merc, dist1_merc, attrs, 0, max_miter);
+}
+
 pub(super) fn finalize_buckets(buckets: Vec<Vec<f32>>) -> ChunkedLineLayer {
     let total_floats: usize = buckets.iter().map(Vec::len).sum();
     let mut segments = Vec::with_capacity(total_floats);
@@ -71,8 +110,21 @@ pub(super) fn finalize_buckets(buckets: Vec<Vec<f32>>) -> ChunkedLineLayer {
         if count == 0 {
             continue;
         }
+        let (mut min_rx, mut min_ry) = (f32::INFINITY, f32::INFINITY);
+        let (mut max_rx, mut max_ry) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for seg in buf.as_chunks::<16>().0 {
+            min_rx = min_rx.min(seg[0]).min(seg[2]);
+            min_ry = min_ry.min(seg[1]).min(seg[3]);
+            max_rx = max_rx.max(seg[0]).max(seg[2]);
+            max_ry = max_ry.max(seg[1]).max(seg[3]);
+        }
         segments.extend_from_slice(&buf);
-        ranges.push(ChunkDrawRange { chunk_index: ci as u32, first: seg_cursor, count });
+        ranges.push(ChunkDrawRange {
+            chunk_index: ci as u32,
+            first: seg_cursor,
+            count,
+            rtc_bounds: [min_rx, min_ry, max_rx, max_ry],
+        });
         seg_cursor += count;
     }
     ChunkedLineLayer { segments, ranges }
@@ -143,10 +195,10 @@ pub(super) fn build_river_line_layer(grid: &mut WorldChunkGrid, lines: &[Preproj
             let backed = line.seg_poly_backed[i] != 0;
             let prev = (i > 0 && (line.seg_poly_backed[i - 1] != 0) == backed).then(|| [line.nx[i - 1], line.ny[i - 1]]);
             let next = (i + 1 < n_seg && (line.seg_poly_backed[i + 1] != 0) == backed).then(|| [line.nx[i + 2], line.ny[i + 2]]);
-            let sa = (line.widths[i] + line.widths[i + 1]) * 0.5;
-            let sb = (line.blends[i] + line.blends[i + 1]) * 0.5;
+            let sa = pack_interp_widths(line.widths[i], line.widths[i + 1]);
+            let sb = pack_interp_unit(line.blends[i], line.blends[i + 1]);
             let attrs = [line.id as f32, river_line_cat(line.mouth_kind, backed), sa, sb];
-            push_segment(
+            push_segment_with_flags(
                 grid,
                 &mut buckets,
                 [line.nx[i], line.ny[i]],
@@ -156,6 +208,7 @@ pub(super) fn build_river_line_layer(grid: &mut WorldChunkGrid, lines: &[Preproj
                 line.cum_merc[i],
                 line.cum_merc[i + 1],
                 attrs,
+                SEG_FLAG_INTERP_SCALARS,
                 RIVER_MAX_MITER,
             );
         }

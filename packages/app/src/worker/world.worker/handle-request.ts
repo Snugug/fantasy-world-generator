@@ -5,9 +5,12 @@ import { buildWorld, openKeptWorld } from './open-kept-world.js';
 import {
   handleAttachCanvas,
   handleCaptureRgba,
+  handleInvalidateRegion,
+  handleInvalidateSettlement,
   handleRenderFrame,
   handleResize,
   handleSetHighlightRing,
+  handleSetLayerOpacity,
   handleSetLayerVisibility,
   handleSetPlanetRadiusMeters,
   handleSetStyle,
@@ -39,6 +42,8 @@ export function handleRequest(msg: WorkerRequest): void {
       return handleSetLayerVisibility(msg);
     case 'setVisibilityMask':
       return handleSetVisibilityMask(msg);
+    case 'setLayerOpacity':
+      return handleSetLayerOpacity(msg);
     case 'setPlanetRadiusMeters':
       return handleSetPlanetRadiusMeters(msg);
     case 'setHighlightRing':
@@ -51,11 +56,15 @@ export function handleRequest(msg: WorkerRequest): void {
       return handleRequestCityA11y(msg);
     case 'invalidateRegion':
       editRevision.now++;
+      handleInvalidateRegion(msg);
       return;
-    case 'invalidateSettlement':
+    case 'invalidateSettlement': {
       editRevision.now++;
       cityGeometryCache.delete(msg.settlementId);
+      const idx = currentState.now?.settlements.findIndex((s) => s.id === msg.settlementId) ?? -1;
+      handleInvalidateSettlement(msg, idx);
       return;
+    }
     case 'prewarmSettlement':
       return handlePrewarmSettlement(msg);
     case 'restore':

@@ -7,6 +7,7 @@
 //!   GPU ward highlight ring, and synchronous visible-symbol picking snapshots
 
 pub mod cities;
+mod engine_invalidate;
 mod engine_ops;
 pub mod gl_helpers;
 pub mod glsl_city_line_pull;
@@ -40,11 +41,7 @@ pub mod world_gpu;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
-
-use fmg_worldgen::bakeoff_tiles::{GlyphMetricsTable, SliceTileCache};
-use fmg_worldgen::bakeoff_world_gpu::{StudioLayerId, WorldGpuCache};
-use fmg_worldgen::loaded_world::LoadedWorld;
+use fmg_worldgen::bakeoff_world_gpu::{StudioLayerId, STUDIO_LAYER_COUNT};
 use wasm_bindgen::prelude::*;
 use web_sys::{
     OffscreenCanvas, WebGl2RenderingContext as GL, WebGlTexture, WebGlVertexArrayObject,
@@ -76,6 +73,7 @@ pub struct BakeoffWebGl2GpuEngine {
     camera: CameraState,
     theme: ThemeId,
     visibility_mask: u64,
+    layer_opacities: [Option<f32>; STUDIO_LAYER_COUNT],
     programs: ProgramBank,
     ubos: UboRing,
     targets: MrtTargets,
@@ -95,37 +93,6 @@ pub struct BakeoffWebGl2GpuEngine {
     tile_samples: Vec<TileTimingSample>,
     last_draw_calls: u32,
     disposed: bool,
-}
-
-impl BakeoffWebGl2GpuEngine {
-    /// Rust-internal direct world attachment (reused by `attach_world` and ready for `WorldHandle`).
-    /// Returns `[min_lon, min_lat, max_lon, max_lat]`.
-    pub fn attach_loaded_world(
-        &mut self,
-        world: Arc<LoadedWorld>,
-        cache: Arc<SliceTileCache>,
-        packed_glyph_metrics: &[f32],
-        glyph_atlas_r8: &[u8],
-        atlas_w: u32,
-        atlas_h: u32,
-    ) -> Result<Vec<f64>, JsError> {
-        self.attach_loaded_world_inner(world, cache, packed_glyph_metrics, glyph_atlas_r8, atlas_w, atlas_h)
-    }
-
-    /// Rust-internal direct attachment from an already-compiled `Arc<WorldGpuCache>`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn attach_world_gpu(
-        &mut self,
-        world: Arc<LoadedWorld>,
-        cache: Arc<SliceTileCache>,
-        world_gpu: Arc<WorldGpuCache>,
-        atlas: Arc<GlyphMetricsTable>,
-        glyph_atlas_r8: &[u8],
-        atlas_w: u32,
-        atlas_h: u32,
-    ) -> Result<Vec<f64>, JsError> {
-        self.attach_world_gpu_inner(world, cache, world_gpu, atlas, glyph_atlas_r8, atlas_w, atlas_h)
-    }
 }
 
 #[wasm_bindgen]
@@ -171,6 +138,7 @@ impl BakeoffWebGl2GpuEngine {
             camera: cam,
             theme,
             visibility_mask: default_visibility_mask(theme),
+            layer_opacities: [None; STUDIO_LAYER_COUNT],
             programs,
             ubos,
             targets,
@@ -211,6 +179,7 @@ impl BakeoffWebGl2GpuEngine {
     pub fn set_style(&mut self, style_id: &str) {
         self.theme = ThemeId::from_style_str(style_id);
         self.visibility_mask = default_visibility_mask(self.theme);
+        self.layer_opacities = [None; STUDIO_LAYER_COUNT];
     }
 
     pub fn set_layer_visibility(&mut self, layer_id: &str, visible: bool) {
@@ -224,6 +193,21 @@ impl BakeoffWebGl2GpuEngine {
 
     pub fn set_visibility_mask(&mut self, lo: u32, hi: u32) {
         self.visibility_mask = u64::from(lo) | (u64::from(hi) << 32);
+    }
+
+    pub fn set_layer_opacity(&mut self, layer_id: &str, opacity: f32) {
+        let Some(layer) = StudioLayerId::from_str(layer_id) else { return };
+        if opacity.is_finite() {
+            self.layer_opacities[layer.index()] = Some(opacity.clamp(0.0, 1.0));
+        }
+    }
+
+    pub fn invalidate_region(&mut self, min_lon: f64, min_lat: f64, max_lon: f64, max_lat: f64) {
+        self.invalidate_region_inner(min_lon, min_lat, max_lon, max_lat);
+    }
+
+    pub fn invalidate_settlement(&mut self, settlement_idx: u32) {
+        self.invalidate_settlement_inner(settlement_idx);
     }
 
     pub fn set_planet_radius_meters(&mut self, radius_m: f64) {

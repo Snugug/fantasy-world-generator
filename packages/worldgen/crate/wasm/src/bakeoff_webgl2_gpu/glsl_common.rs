@@ -98,7 +98,17 @@ PulledLineVert pull_segment_vertex(
   vec2 pos = is_end1 ? p1 : p0;
   vec2 extrude = (is_end1 ? e1 : e0) * side;
   float dist = is_end1 ? dist_meta.y : dist_meta.x;
-  vec4 fmeta = vec4(dist_meta.z, dist_meta.w, scalars_prev.x, scalars_prev.y);
+  float sa = scalars_prev.x;
+  float sb = scalars_prev.y;
+  if ((flags & 4u) != 0u) {
+    uint pa = uint(scalars_prev.x + 0.5);
+    uint pb = uint(scalars_prev.y + 0.5);
+    uint qa = is_end1 ? ((pa >> 12u) & 4095u) : (pa & 4095u);
+    uint qb = is_end1 ? ((pb >> 12u) & 4095u) : (pb & 4095u);
+    sa = exp2(float(qa) * (16.0 / 4095.0));
+    sb = float(qb) * (1.0 / 4095.0);
+  }
+  vec4 fmeta = vec4(dist_meta.z, dist_meta.w, sa, sb);
   return PulledLineVert(pos, extrude, dir, vec2(dist, side), fmeta, true);
 }
 "#;

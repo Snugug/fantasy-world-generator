@@ -19,6 +19,9 @@ layout(std140) uniform TerrainRttBlock {
   vec4 volc_t1;         // (inv_span_nx, inv_span_ny, union_min_x, union_max_x)
   vec4 volc_union_y;    // (union_min_y, union_max_y, bounds_min_nx, bounds_max_nx)
   vec4 bounds_ny;       // (bounds_min_ny, bounds_max_ny, 0.0, 0.0)
+  vec4 tile_origin;     // (lon_c_hi, lat_c_hi, lon_c_lo, lat_c_lo)
+  vec4 tile_steps;      // (dlon_step, dlat1_step, dlat2_step, nx_step)
+  vec4 tile_merc;       // (nx_c_hi, ny_c_hi, nx_c_lo, ny_c_lo)
   uvec4 tile_info;      // (tile_z, tile_x, tile_y, real_cell_count)
   uvec4 grid_bases0;    // (cand_off_base, tri_idx_base, tri_off_base, tri_ids_base)
   uvec4 grid_bases1;    // (cell_off_base, cell_ids_base, volc_off_base, volc_ids_base)
@@ -47,10 +50,10 @@ vec4 fetch_relief(uint i) { return texelFetch(u_relief, dcoord(i), 0); }
 "#;
 
 const TERRAIN_RTT_KERNEL: &str = r#"
-float smooth_ground_elevation_from_ids(uint near, vec2 q_pos) {
+float smooth_ground_elevation_from_ids(uint near, vec2 tile_ori, vec2 q_off) {
   vec2 near_pos = fetch_pos_elev(near).xy;
   float near_elev = fetch_ground(near).x;
-  float near_d = length(q_pos - near_pos) * 1.000001 + 1e-6;
+  float near_d = length((tile_ori - near_pos) + q_off) * 1.000001 + 1e-6;
   uint c_start = fetch_grid(rtt.grid_bases0.x + near);
   uint c_end = fetch_grid(rtt.grid_bases0.x + near + 1u);
 
@@ -62,7 +65,7 @@ float smooth_ground_elevation_from_ids(uint near, vec2 q_pos) {
     vec4 cg = fetch_ground(cid);
     float r = cg.w;
     if (length(cp - near_pos) - r * 1.000001 > near_d) break;
-    vec2 dv = q_pos - cp;
+    vec2 dv = (tile_ori - cp) + q_off;
     float d2 = dot(dv, dv);
     if (d2 >= r * r) continue;
     float d = sqrt(d2);
@@ -88,12 +91,14 @@ float smooth_ground_elevation_from_ids(uint near, vec2 q_pos) {
   return raw + (max(coastal_floor, raw) - raw) * shelf_blend;
 }
 
-float surface_elev_in_tri(uint ia, uint ib, uint ic, vec3 w, vec2 pos) {
+float surface_elev_in_tri(uint ia, uint ib, uint ic, vec3 w, vec2 tile_ori, vec2 pos_off) {
   vec3 cw = max(w, vec3(0.0));
   vec3 nw = cw / max(cw.x + cw.y + cw.z, 1e-6);
   vec4 pa = fetch_pos_elev(ia); vec4 pb = fetch_pos_elev(ib); vec4 pc = fetch_pos_elev(ic);
   vec4 ga = fetch_ground(ia); vec4 gb = fetch_ground(ib); vec4 gc = fetch_ground(ic);
-  vec2 da = pos - pa.xy; vec2 db = pos - pb.xy; vec2 dc = pos - pc.xy;
+  vec2 da = (tile_ori - pa.xy) + pos_off;
+  vec2 db = (tile_ori - pb.xy) + pos_off;
+  vec2 dc = (tile_ori - pc.xy) + pos_off;
   return nw.x * (pa.z + ga.y * da.x + ga.z * da.y)
        + nw.y * (pb.z + gb.y * db.x + gb.z * db.y)
        + nw.z * (pc.z + gc.y * dc.x + gc.z * dc.y);
@@ -101,27 +106,34 @@ float surface_elev_in_tri(uint ia, uint ib, uint ic, vec3 w, vec2 pos) {
 
 void main() {
   ivec2 gid = ivec2(gl_FragCoord.xy);
-  float inv_scale = exp2(-float(rtt.tile_info.x));
-  float nx = (float(rtt.tile_info.y) + (float(gid.x) - 1.5) / 256.0) * inv_scale;
-  float ny = clamp((float(rtt.tile_info.z) + (float(gid.y) - 1.5) / 256.0) * inv_scale, 1e-6, 1.0 - 1e-6);
-  float lon = nx * 360.0 - 180.0;
-  float lat = atan(sinh(PI - TWO_PI * ny)) * RAD_TO_DEG;
+  vec2 uv = vec2(gid) - vec2(130.0);
+  float off_nx = rtt.tile_merc.z + uv.x * rtt.tile_steps.w;
+  float off_ny = rtt.tile_merc.w + uv.y * rtt.tile_steps.w;
+  float off_lon = rtt.tile_origin.z + uv.x * rtt.tile_steps.x;
+  float off_lat = rtt.tile_info.x >= 10u
+    ? (rtt.tile_origin.w + uv.y * (rtt.tile_steps.y + uv.y * rtt.tile_steps.z))
+    : (atan(sinh(PI - TWO_PI * clamp(rtt.tile_merc.y + off_ny, 1e-6, 1.0 - 1e-6))) * RAD_TO_DEG - rtt.tile_origin.y);
+  vec2 tile_ori = rtt.tile_origin.xy;
+  vec2 pos_off = vec2(off_lon, off_lat);
+  float lon = tile_ori.x + pos_off.x;
+  float lat = tile_ori.y + pos_off.y;
 
   float dist_out = length(vec2(
-    max(0.0, max(rtt.bounds.x - lon, lon - rtt.bounds.z)),
-    max(0.0, max(rtt.bounds.y - lat, lat - rtt.bounds.w))
+    max(0.0, max((rtt.bounds.x - tile_ori.x) - pos_off.x, pos_off.x - (rtt.bounds.z - tile_ori.x))),
+    max(0.0, max((rtt.bounds.y - tile_ori.y) - pos_off.y, pos_off.y - (rtt.bounds.w - tile_ori.y)))
   ));
   if (dist_out >= rtt.scale_info.x) {
     outElev = -2400.0;
     return;
   }
 
-  vec2 q_pos = vec2(clamp(lon, rtt.bounds.x, rtt.bounds.z), clamp(lat, rtt.bounds.y, rtt.bounds.w));
-  int tgx = clamp(int(floor((lon - rtt.tri_grid.x) * rtt.tri_grid.z)), 0, 63);
-  int tgy = clamp(int(floor((lat - rtt.tri_grid.y) * rtt.tri_grid.w)), 0, 63);
+  vec2 q_off = clamp(pos_off, rtt.bounds.xy - tile_ori, rtt.bounds.zw - tile_ori);
+  vec2 q_pos = tile_ori + q_off;
+  int tgx = clamp(int(floor(((tile_ori.x - rtt.tri_grid.x) + pos_off.x) * rtt.tri_grid.z)), 0, 63);
+  int tgy = clamp(int(floor(((tile_ori.y - rtt.tri_grid.y) + pos_off.y) * rtt.tri_grid.w)), 0, 63);
   uint tbin = uint(tgy * 64 + tgx);
-  int bgx = clamp(int(floor((q_pos.x - rtt.bounds.x) * rtt.scale_info.z)), 0, 63);
-  int bgy = clamp(int(floor((q_pos.y - rtt.bounds.y) * rtt.scale_info.w)), 0, 63);
+  int bgx = clamp(int(floor(((tile_ori.x - rtt.bounds.x) + q_off.x) * rtt.scale_info.z)), 0, 63);
+  int bgy = clamp(int(floor(((tile_ori.y - rtt.bounds.y) + q_off.y) * rtt.scale_info.w)), 0, 63);
   uint bbin = uint(bgy * 64 + bgx);
   uint real_n = rtt.tile_info.w;
 
@@ -142,7 +154,7 @@ void main() {
     vec2 pa = fetch_pos_elev(ia).xy;
     vec2 pb = fetch_pos_elev(ib).xy;
     vec2 pc = fetch_pos_elev(ic).xy;
-    vec2 v0 = pb - pa; vec2 v1 = pc - pa; vec2 v2 = vec2(lon, lat) - pa;
+    vec2 v0 = pb - pa; vec2 v1 = pc - pa; vec2 v2 = (tile_ori - pa) + pos_off;
     float den = v0.x * v1.y - v1.x * v0.y;
     if (abs(den) > 1e-12) {
       float inv_d = 1.0 / den;
@@ -156,16 +168,16 @@ void main() {
         break;
       }
     }
-    if (ia < real_n) { vec2 d = q_pos - pa; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = ia; } }
-    if (ib < real_n) { vec2 d = q_pos - pb; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = ib; } }
-    if (ic < real_n) { vec2 d = q_pos - pc; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = ic; } }
+    if (ia < real_n) { vec2 d = (tile_ori - pa) + q_off; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = ia; } }
+    if (ib < real_n) { vec2 d = (tile_ori - pb) + q_off; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = ib; } }
+    if (ic < real_n) { vec2 d = (tile_ori - pc) + q_off; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = ic; } }
   }
 
   if (found_tri) {
     near = 0xffffffffu; near_d2 = 1e30;
-    if (best_ia < real_n) { vec2 d = q_pos - fetch_pos_elev(best_ia).xy; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = best_ia; } }
-    if (best_ib < real_n) { vec2 d = q_pos - fetch_pos_elev(best_ib).xy; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = best_ib; } }
-    if (best_ic < real_n) { vec2 d = q_pos - fetch_pos_elev(best_ic).xy; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = best_ic; } }
+    if (best_ia < real_n) { vec2 d = (tile_ori - fetch_pos_elev(best_ia).xy) + q_off; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = best_ia; } }
+    if (best_ib < real_n) { vec2 d = (tile_ori - fetch_pos_elev(best_ib).xy) + q_off; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = best_ib; } }
+    if (best_ic < real_n) { vec2 d = (tile_ori - fetch_pos_elev(best_ic).xy) + q_off; float d2 = dot(d, d); if (d2 < near_d2) { near_d2 = d2; near = best_ic; } }
   }
 
   if (near >= real_n) {
@@ -178,7 +190,7 @@ void main() {
         uint ce = fetch_grid(rtt.grid_bases1.x + cbin + 1u);
         for (uint k = cs; k < ce; k++) {
           uint cid = fetch_grid(rtt.grid_bases1.y + k);
-          vec2 d = q_pos - fetch_pos_elev(cid).xy;
+          vec2 d = (tile_ori - fetch_pos_elev(cid).xy) + q_off;
           float d2 = dot(d, d);
           if (d2 < near_d2) { near_d2 = d2; near = cid; }
         }
@@ -192,7 +204,7 @@ void main() {
     for (uint k = cs; k < ce; k++) {
       uint cid = fetch_cand(k);
       if (cid < real_n) {
-        vec2 d = q_pos - fetch_pos_elev(cid).xy;
+        vec2 d = (tile_ori - fetch_pos_elev(cid).xy) + q_off;
         float d2 = dot(d, d);
         if (d2 < near_d2) { near_d2 = d2; near = cid; }
       }
@@ -201,15 +213,15 @@ void main() {
 
   float elev = -2400.0;
   if (near < real_n) {
-    elev = smooth_ground_elevation_from_ids(near, q_pos);
+    elev = smooth_ground_elevation_from_ids(near, tile_ori, q_off);
     if ((rtt.counts_flags.w & 1u) != 0u) {
       uint vs = fetch_grid(rtt.grid_bases1.z + bbin);
       uint ve = fetch_grid(rtt.grid_bases1.z + bbin + 1u);
       if (vs < ve) {
-        float qnx = clamp(nx, rtt.volc_union_y.z, rtt.volc_union_y.w);
-        float qny = clamp(ny, rtt.bounds_ny.x, rtt.bounds_ny.y);
-        float su = (qnx - rtt.volc_t0.z) * rtt.volc_t1.x;
-        float sv = (qny - rtt.volc_t0.w) * rtt.volc_t1.y;
+        float q_off_nx = clamp(off_nx, rtt.volc_union_y.z - rtt.tile_merc.x, rtt.volc_union_y.w - rtt.tile_merc.x);
+        float q_off_ny = clamp(off_ny, rtt.bounds_ny.x - rtt.tile_merc.y, rtt.bounds_ny.y - rtt.tile_merc.y);
+        float su = ((rtt.tile_merc.x - rtt.volc_t0.z) + q_off_nx) * rtt.volc_t1.x;
+        float sv = ((rtt.tile_merc.y - rtt.volc_t0.w) + q_off_ny) * rtt.volc_t1.y;
         vec2 cuv = unrotate_uv_cw(su, sv, uint(rtt.volc_t0.y + 0.5));
         float vcx = cuv.x * rtt.volc_t0.x;
         if (vcx >= rtt.volc_t1.z && vcx <= rtt.volc_t1.w && cuv.y >= rtt.volc_union_y.x && cuv.y <= rtt.volc_union_y.y) {
@@ -221,7 +233,7 @@ void main() {
       }
     }
   } else if (found_tri) {
-    elev = surface_elev_in_tri(best_ia, best_ib, best_ic, best_w, vec2(lon, lat));
+    elev = surface_elev_in_tri(best_ia, best_ib, best_ic, best_w, tile_ori, pos_off);
   }
 
   if (dist_out > 0.0) {
@@ -233,7 +245,7 @@ void main() {
     float delta = 0.0;
     for (uint k = es; k < ee; k++) {
       uint eid = fetch_grid(rtt.grid_bases2.y + k);
-      delta += eval_escarpment(eid, lon, lat);
+      delta += eval_escarpment(eid, tile_ori, pos_off);
     }
     if (delta < 0.0) {
       float adj = elev + delta;

@@ -3,8 +3,9 @@
 //! label collision with per-layer bucketing & picking snapshots, and stages every
 //! `TileDrawUniforms` into `UboRing` BEFORE any GL draw call.
 
-use fmg_worldgen::bakeoff_world_gpu::{StudioLayerId, WorldGpuCache, WORLD_CHUNK_SCALE};
-use rustc_hash::FxHashSet;
+use fmg_worldgen::bakeoff_world_gpu::{
+    StudioLayerId, WorldGpuCache, STUDIO_LAYER_COUNT, WORLD_CHUNK_SCALE,
+};
 
 use crate::bakeoff_runtime::{
     chunk_rtc_matrix_webgl2, lon_lat_to_mercator, visible_world_bounds_nx_ny, CameraState,
@@ -98,8 +99,8 @@ pub enum CityLineKind {
 /// Reusable per-frame scratch buffers (zero heap allocations on steady-state frames).
 #[derive(Default)]
 pub struct FrameScratch {
-    pub visible_chunk_set: FxHashSet<u32>,
-    pub chunk_matrices: Vec<(u32, [f32; 16], f64, f64)>,
+    pub view_bounds_padded: [f64; 4],
+    pub chunk_matrices: Vec<([f32; 16], f64, f64)>,
     pub visible_cities: Vec<usize>,
     pub city_matrices: Vec<(usize, [f32; 16], f64, f64, f32)>,
     pub override_boxes_fb: Vec<f32>,
@@ -119,13 +120,18 @@ fn collect_visible_world_chunks(
     scratch: &mut FrameScratch,
 ) {
     let [min_nx, min_ny, max_nx, max_ny] = visible_world_bounds_nx_ny(cam);
-    scratch.visible_chunk_set.clear();
+    let pad = 32.0 / cam.world_pixels().max(1.0);
+    scratch.view_bounds_padded = [
+        (min_nx - pad).max(0.0),
+        (min_ny - pad).max(0.0),
+        (max_nx + pad).min(1.0),
+        (max_ny + pad).min(1.0),
+    ];
     scratch.chunk_matrices.clear();
-    for ci in world_gpu.scene.visible_chunks(min_nx, min_ny, max_nx, max_ny) {
-        let meta = &world_gpu.scene.chunks[ci as usize];
+    scratch.chunk_matrices.reserve(world_gpu.scene.chunks.len());
+    for meta in &world_gpu.scene.chunks {
         let mat = chunk_rtc_matrix_webgl2(cam, meta.origin_nx, meta.origin_ny, INV_WORLD_CHUNK_SCALE);
-        scratch.visible_chunk_set.insert(ci);
-        scratch.chunk_matrices.push((ci, mat, meta.origin_nx, meta.origin_ny));
+        scratch.chunk_matrices.push((mat, meta.origin_nx, meta.origin_ny));
     }
 }
 
@@ -223,6 +229,7 @@ pub fn record_frame_draws(
     cam: &CameraState,
     draw_plan: &[StudioPassSpec],
     visibility_mask: u64,
+    layer_opacities: &[Option<f32>; STUDIO_LAYER_COUNT],
     terrain_slots: &[RenderSlot],
     world_gpu: &WorldGpuCache,
     world_bufs: &GpuWorldBuffers,
@@ -246,10 +253,17 @@ pub fn record_frame_draws(
         if (visibility_mask & pass.layer.bit()) == 0 || !pass.visible_at_zoom(cam.zoom) {
             continue;
         }
-        if matches!(pass.layer, StudioLayerId::Terrain | StudioLayerId::HypsometricTint) {
-            let prog = ProgramId::from_shader_family(pass.shader);
+        let mut eff_pass = *pass;
+        if let Some(op) = layer_opacities[pass.layer.index()] {
+            eff_pass.opacity = op;
+        }
+        if eff_pass.opacity <= 0.0 {
+            continue;
+        }
+        if matches!(eff_pass.layer, StudioLayerId::Terrain | StudioLayerId::HypsometricTint) {
+            let prog = ProgramId::from_shader_family(eff_pass.shader);
             for slot in terrain_slots {
-                let ubo = TileDrawUniforms::from_studio_pass(slot.matrix_gl, slot.data, pass);
+                let ubo = TileDrawUniforms::from_studio_pass(slot.matrix_gl, slot.data, &eff_pass);
                 let ubo_off = ubos.push_tile(&ubo);
                 scratch.commands.push(DrawCmd::Terrain {
                     prog,
@@ -259,7 +273,7 @@ pub fn record_frame_draws(
                 });
             }
         } else {
-            record_pass_layer(pass, cam, world_bufs, cities, ubos, scratch);
+            record_pass_layer(&eff_pass, cam, &world_gpu.scene.chunks, world_bufs, cities, ubos, scratch);
         }
     }
     if !highlight_emitted {
