@@ -7,10 +7,9 @@
 //! `[anchor_x, anchor_y, off_x, off_y, u, v, font_size, halo_width, priority, category]`.
 
 use super::label_mesh::{sort_label_records, GlyphMeshBuilder};
-use super::labels_world::{
-    append_city_labels, append_country_labels, append_natural_landmark_labels, append_province_and_muni_labels,
-    append_rural_and_mine_labels, append_volcano_and_waterfall_labels,
-};
+use super::labels_monotonic::solve_monotonic_icon_zooms;
+use super::labels_regions::{append_country_labels, append_province_and_muni_labels};
+use super::labels_world::{collect_world_point_drafts, emit_point_drafts};
 use crate::bakeoff_tiles::{GlyphMetricsTable, RawMesh, SliceTileCache};
 use crate::loaded_world::LoadedWorld;
 
@@ -18,6 +17,10 @@ use crate::loaded_world::LoadedWorld;
 pub const SYMBOL_KIND_TEXT: u32 = 0;
 /// `GpuLabelRecord::symbol_kind` tag for analytical SDF icon markers.
 pub const SYMBOL_KIND_ICON: u32 = 1;
+
+const PLACEMENT_COUNT_MASK: u32 = 0x0F;
+const FLAG_ICON_MONOTONIC: u32 = 1 << 4;
+const FEATURE_ORDER_SHIFT: u32 = 8;
 
 /// 64-byte (`#[repr(C)]`, 4× `vec4`) GPU-aligned label collision, visibility-mask, & picking record.
 #[repr(C)]
@@ -41,7 +44,10 @@ pub struct GpuLabelRecord {
     pub entity_id: u32,
     /// Symbol kind tag: `0 = text` (`SYMBOL_KIND_TEXT`), `1 = icon` (`SYMBOL_KIND_ICON`).
     pub symbol_kind: u32,
+    /// Packed layout metadata: bits `0..4` = pre-baked placement count, bit `4` = monotonic icon
+    /// flag, bits `8..32` = deterministic source feature order for equal-priority tie-breaking.
     pub _pad0: u32,
+    /// Optional `f32::to_bits(total_advance_px)` for exact 4-way point text box computation.
     pub _pad1: u32,
 }
 
@@ -49,6 +55,38 @@ pub struct GpuLabelRecord {
 pub const GPU_LABEL_RECORD_WORDS: usize = 16;
 
 impl GpuLabelRecord {
+    #[inline]
+    pub const fn pack_meta(placement_count: u32, icon_monotonic: bool, feature_order: u32) -> u32 {
+        (placement_count & PLACEMENT_COUNT_MASK)
+            | if icon_monotonic { FLAG_ICON_MONOTONIC } else { 0 }
+            | ((feature_order & 0x00FF_FFFF) << FEATURE_ORDER_SHIFT)
+    }
+
+    #[inline]
+    pub const fn placement_count(self) -> u32 {
+        let n = self._pad0 & PLACEMENT_COUNT_MASK;
+        if n == 0 { 1 } else { n }
+    }
+
+    #[inline]
+    pub const fn is_monotonic(self) -> bool {
+        (self._pad0 & FLAG_ICON_MONOTONIC) != 0
+    }
+
+    #[inline]
+    pub const fn feature_order(self) -> u32 {
+        self._pad0 >> FEATURE_ORDER_SHIFT
+    }
+
+    #[inline]
+    pub fn text_advance_px(self) -> f32 {
+        if self._pad1 != 0 {
+            f32::from_bits(self._pad1)
+        } else {
+            ((self.half_w_px - 3.5).max(0.0)) * 2.0
+        }
+    }
+
     #[inline]
     pub fn to_words(self) -> [u32; GPU_LABEL_RECORD_WORDS] {
         [
@@ -103,24 +141,21 @@ pub fn pack_label_records_bytes(records: &[GpuLabelRecord]) -> Vec<u8> {
 
 impl WorldGpuLabels {
     /// Builds the upload-once world label vertex/index buffer and descending-priority collision
-    /// table across all 9 world-level symbol layers.
+    /// table across all 9 world-level symbol layers with globally solved monotonic icon zooms.
     pub fn build(world: &LoadedWorld, _slice_cache: &SliceTileCache, atlas: &GlyphMetricsTable) -> Self {
         let mut builder = GlyphMeshBuilder::default();
+        let (drafts, mut candidates) = collect_world_point_drafts(world);
+        solve_monotonic_icon_zooms(&mut candidates);
+
         let est = world.state.polities.len()
             + world.state.provinces.len()
             + world.state.municipalities.len()
-            + world.state.settlements.len() * 2
-            + world.state.volcanoes.len() * 2
-            + world.state.waterfalls.as_deref().map_or(0, |w| w.len() * 2)
-            + world.state.rural_sites.as_deref().map_or(0, |r| r.len() * 2);
+            + drafts.len() * 2;
         let mut records = Vec::with_capacity(est);
 
         append_country_labels(world, atlas, &mut builder, &mut records);
         append_province_and_muni_labels(world, atlas, &mut builder, &mut records);
-        append_city_labels(world, atlas, &mut builder, &mut records);
-        append_volcano_and_waterfall_labels(world, atlas, &mut builder, &mut records);
-        append_natural_landmark_labels(world, atlas, &mut builder, &mut records);
-        append_rural_and_mine_labels(world, atlas, &mut builder, &mut records);
+        emit_point_drafts(&drafts, &candidates, atlas, &mut builder, &mut records);
 
         sort_label_records(&mut records);
         Self { mesh: builder.into_raw(), records }

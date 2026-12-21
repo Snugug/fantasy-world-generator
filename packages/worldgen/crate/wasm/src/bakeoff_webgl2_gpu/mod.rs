@@ -23,6 +23,7 @@ pub mod glsl_terrain_rtt;
 pub mod gpu_meshes;
 pub mod highlight_gpu;
 pub mod label_cull;
+mod label_layout;
 pub mod overlays_gpu;
 pub mod programs;
 pub mod render_exec;

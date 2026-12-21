@@ -11,6 +11,9 @@ mod city_scene_lines;
 mod city_scene_polys;
 mod label_mesh;
 pub mod labels;
+pub mod labels_layout;
+pub mod labels_monotonic;
+mod labels_regions;
 mod labels_world;
 pub mod line_lod;
 mod overlay_chains;
@@ -34,6 +37,12 @@ pub use city_scene::{CityGpuScene, ShadowClassRange, CITY_SHADOW_OFFSET_PER_CLAS
 pub use labels::{
     pack_label_records_bytes, pack_label_records_u32, GpuLabelRecord, WorldGpuLabels, GPU_LABEL_RECORD_WORDS,
     SYMBOL_KIND_ICON, SYMBOL_KIND_TEXT,
+};
+pub use labels_layout::{solve_world_label_layout, PlacedWorldSymbol, SolvedWorldLayout};
+pub use labels_monotonic::{
+    is_primary_point_layer, point_font_size, point_half_icon, point_label_candidate_boxes, point_layer_rank,
+    settlement_zoom_scale, solve_monotonic_icon_zooms, BoxHashGrid, MonotonicCandidate, MAX_MONOTONIC_ZOOM,
+    REALM_TITLE_SHIFTS, TILE_CSS_PX,
 };
 pub use line_lod::{OverviewLineLayers, OVERVIEW_LINE_LOD_MAX_ZOOM, OVERVIEW_ROUTES_LOD_MAX_ZOOM};
 pub use overlay_rail_colors::{assign_rail_service_colors, service_lane_code};
