@@ -44,7 +44,7 @@ string_enum! {
 }
 
 string_enum! {
-    /// `TRADE_GOODS` = `RAW_TRADE_GOODS` (the first 12) then `MANUFACTURED_TRADE_GOODS`.
+    /// `TRADE_GOODS` = `RAW_TRADE_GOODS` (the first 13) then `MANUFACTURED_TRADE_GOODS`.
     pub enum TradeGood {
         Grain = "grain",
         Fish = "fish",
@@ -58,6 +58,7 @@ string_enum! {
         Gems = "gems",
         Wool = "wool",
         Spices = "spices",
+        Silk = "silk",
         Textiles = "textiles",
         Metalware = "metalware",
         Pottery = "pottery",
@@ -70,6 +71,9 @@ string_enum! {
         Paper = "paper",
     }
 }
+
+/// Number of `TradeGood` variants (used for fixed-size per-good tables and maps).
+pub const TRADE_GOOD_COUNT: usize = TradeGood::ALL.len();
 
 /// `MANUFACTURED_TRADE_GOODS`.
 pub const MANUFACTURED_TRADE_GOODS: &[TradeGood] = &[
@@ -126,7 +130,7 @@ macro_rules! spec {
 }
 
 /// `TRADE_GOOD_SPECS`, indexed by `TradeGood as usize` (the `TRADE_GOODS` order).
-pub const TRADE_GOOD_SPECS: [TradeGoodSpec; 22] = [
+pub const TRADE_GOOD_SPECS: [TradeGoodSpec; TRADE_GOOD_COUNT] = [
     spec!(Grain, Raw, [], CropFarming, Bulk),
     spec!(Fish, Raw, [], Fishing, Bulk),
     spec!(Livestock, Raw, [], Livestock, Medium),
@@ -139,6 +143,7 @@ pub const TRADE_GOOD_SPECS: [TradeGoodSpec; 22] = [
     spec!(Gems, Raw, [], Mining, High),
     spec!(Wool, Raw, [], Livestock, Medium),
     spec!(Spices, Raw, [], CropFarming, High),
+    spec!(Silk, Raw, [], Textiles, High),
     spec!(Textiles, Manufactured, [Wool], Textiles, High),
     spec!(Metalware, Manufactured, [Ore, Timber], Metallurgy, High),
     spec!(Pottery, Manufactured, [], Craftwork, Medium),

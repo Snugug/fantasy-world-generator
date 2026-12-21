@@ -15,6 +15,7 @@ export const RAW_TRADE_GOODS = [
   'gems',
   'wool',
   'spices',
+  'silk',
 ] as const;
 export type RawTradeGood = (typeof RAW_TRADE_GOODS)[number];
 
@@ -33,7 +34,7 @@ export const MANUFACTURED_TRADE_GOODS = [
 export type ManufacturedTradeGood = (typeof MANUFACTURED_TRADE_GOODS)[number];
 
 export const TRADE_GOODS = [...RAW_TRADE_GOODS, ...MANUFACTURED_TRADE_GOODS] as const;
-export type TradeGood = "grain" | "fish" | "livestock" | "dairy" | "fruit" | "salt" | "timber" | "stone" | "ore" | "gems" | "wool" | "spices" | "textiles" | "metalware" | "pottery" | "leatherwork" | "spirits" | "cider" | "wine" | "olive-oil" | "glassware" | "paper";
+export type TradeGood = "grain" | "fish" | "livestock" | "dairy" | "fruit" | "salt" | "timber" | "stone" | "ore" | "gems" | "wool" | "spices" | "silk" | "textiles" | "metalware" | "pottery" | "leatherwork" | "spirits" | "cider" | "wine" | "olive-oil" | "glassware" | "paper";
 
 export interface TradeGoodSpec {
   id: TradeGood;
@@ -56,6 +57,7 @@ export const TRADE_GOOD_SPECS: Readonly<Record<TradeGood, TradeGoodSpec>> = {
   'gems': { id: 'gems', category: 'raw', inputs: [], primarySector: 'mining', valueToWeight: 'high' },
   'wool': { id: 'wool', category: 'raw', inputs: [], primarySector: 'livestock', valueToWeight: 'medium' },
   'spices': { id: 'spices', category: 'raw', inputs: [], primarySector: 'crop-farming', valueToWeight: 'high' },
+  'silk': { id: 'silk', category: 'raw', inputs: [], primarySector: 'textiles', valueToWeight: 'high' },
   'textiles': { id: 'textiles', category: 'manufactured', inputs: ['wool'], primarySector: 'textiles', valueToWeight: 'high' },
   'metalware': { id: 'metalware', category: 'manufactured', inputs: ['ore', 'timber'], primarySector: 'metallurgy', valueToWeight: 'high' },
   'pottery': { id: 'pottery', category: 'manufactured', inputs: [], primarySector: 'craftwork', valueToWeight: 'medium' },

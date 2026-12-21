@@ -8,6 +8,7 @@ use crate::core::{
     CityStreetSegment, CityStreetTier, CityWallSegment, CityWaterArea, CityWaterKind, CityWaterLine, RuralSite,
     TradeGood, WorldState,
 };
+use crate::gen::city::cadastral_fields::resolve_parcel_output_for_label;
 use crate::gen::city::geom_helpers::{ensure_closed_unique_ring, Pt};
 use crate::gen::city::site_context::get_world_water_index::{get_world_water_index, CachedWorldWaterIndex, CityCaches};
 use std::cell::RefCell;
@@ -121,6 +122,10 @@ impl<'a> RuralSiteGeometry<'a> {
         let Some(clean) = ensure_closed_unique_ring(raw_pts, 8.0) else {
             return;
         };
+        let resolved_good = match detail_label {
+            Some(lbl) => resolve_parcel_output_for_label(lbl, produce_good).0,
+            None => produce_good,
+        };
         let id = self.g_id;
         self.g_id += 1;
         self.ground_areas.push(CityGroundArea {
@@ -134,7 +139,7 @@ impl<'a> RuralSiteGeometry<'a> {
             style_index: Some(self.style_idx),
             detail_label: Some(detail_label.map(str::to_owned)),
             parcel_form: Some(parcel_form.map(str::to_owned)),
-            produce_good: Some(produce_good),
+            produce_good: Some(resolved_good),
         });
     }
 

@@ -181,6 +181,9 @@ pub struct HitTestResult<'a> {
     pub peri_urban_label: Option<String>,
     pub peri_urban_form: Option<String>,
     pub peri_urban_good: Option<TradeGood>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub peri_urban_produces: Option<String>,
     pub seismic_hazard: u8,
     pub seismic_hazard_level: SeismicHazardLevel,
     pub tectonic_plate_name: Option<&'a str>,

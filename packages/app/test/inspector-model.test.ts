@@ -17,7 +17,9 @@ import {
   formatInstitutionDisplayName,
   formatRailServiceName,
   formatRuinDisplayName,
+  resolvePeriUrbanProduces,
 } from '../src/lib/inspector/inspector-model.js';
+import { featureInspectorViewResolveUrbanCraftOutput } from '../src/lib/components/FeatureInspector.view/feature-inspector-view-resolve-urban-craft-output.js';
 import type { WorldSummary } from '../src/worker/protocol.js';
 
 function makeSettlement(overrides: Partial<Settlement> = {}): Settlement {
@@ -574,5 +576,83 @@ describe('inspector-model', () => {
       'Aldenmere',
       'Harbor Ward',
     ]);
+  });
+
+  it('resolves truthful peri-urban Produces labels, omits Fallow, and distinguishes Silk from Textiles', () => {
+    expect(
+      resolvePeriUrbanProduces({
+        periUrbanLabel: 'Mulberry Grove',
+        periUrbanGood: 'silk',
+        periUrbanProduces: 'Raw Silk',
+      }),
+    ).toBe('Raw Silk');
+    expect(
+      resolvePeriUrbanProduces({
+        periUrbanLabel: 'Fallow',
+        periUrbanGood: null,
+        periUrbanProduces: undefined,
+      }),
+    ).toBeNull();
+    // Even on legacy saves where a fallow field carried a stale periUrbanGood, Produces is suppressed
+    expect(
+      resolvePeriUrbanProduces({
+        periUrbanLabel: 'Fallow',
+        periUrbanGood: 'livestock',
+        periUrbanProduces: undefined,
+      }),
+    ).toBeNull();
+    expect(
+      resolvePeriUrbanProduces({
+        periUrbanLabel: 'Apple Orchard',
+        periUrbanGood: 'fruit',
+        periUrbanProduces: 'Apples',
+      }),
+    ).toBe('Apples');
+    expect(
+      resolvePeriUrbanProduces({
+        periUrbanLabel: 'Wine Vineyard',
+        periUrbanGood: 'fruit',
+        periUrbanProduces: 'Wine Grapes',
+      }),
+    ).toBe('Wine Grapes');
+    expect(
+      resolvePeriUrbanProduces({
+        periUrbanLabel: 'Hop Yard',
+        periUrbanGood: null,
+        periUrbanProduces: 'Hops',
+      }),
+    ).toBe('Hops');
+    expect(
+      resolvePeriUrbanProduces({
+        periUrbanLabel: 'Cabbage Plots',
+        periUrbanGood: null,
+        periUrbanProduces: 'Cabbage',
+      }),
+    ).toBe('Cabbage');
+    expect(
+      resolvePeriUrbanProduces({
+        periUrbanLabel: 'Silk Grove',
+        periUrbanGood: 'silk',
+        periUrbanProduces: undefined,
+      }),
+    ).toBe('Silk');
+  });
+
+  it('surfaces Silk separately from everyday Textiles in urban craft outputs', () => {
+    const silkTown = makeSettlement({
+      economy: {
+        ...makeSettlement().economy,
+        production: { silk: 1.2 },
+      },
+    });
+    expect(featureInspectorViewResolveUrbanCraftOutput('tailor', silkTown)).toEqual({
+      verb: 'Makes',
+      wares: 'Silk Garments, Fine Cloth',
+    });
+    expect(featureInspectorViewResolveUrbanCraftOutput('workshop', silkTown)).toEqual({
+      verb: 'Makes',
+      wares: 'Silk',
+    });
+    expect(featureInspectorViewResolveUrbanCraftOutput('manufactory', silkTown)?.wares).toContain('Silk');
   });
 });

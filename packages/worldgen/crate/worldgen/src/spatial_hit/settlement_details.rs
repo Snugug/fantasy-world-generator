@@ -5,9 +5,10 @@ use super::geom::{point_in_quantized_polygon, point_in_quantized_ring};
 use super::types::{HitBuildingDetails, HitLandmarkDetails, HitWardDetails};
 use super::SpatialHitIndex;
 use crate::core::{
-    lon_lat_to_local_meters, CityGroundKind, CityPeriUrbanBelt, RealizedRuralSiteGeometry,
+    lon_lat_to_local_meters, CityGroundArea, CityGroundKind, CityPeriUrbanBelt, RealizedRuralSiteGeometry,
     RealizedSettlementGeometry, Settlement, TradeGood,
 };
+use crate::gen::city::cadastral_fields::{format_trade_good_label, resolve_parcel_output_for_label};
 use crate::loaded_world::LoadedWorld;
 
 pub struct CachedSettlementGeom {
@@ -24,6 +25,21 @@ pub struct SettlementDetailHits {
     pub peri_urban_label: Option<String>,
     pub peri_urban_form: Option<String>,
     pub peri_urban_good: Option<TradeGood>,
+    pub peri_urban_produces: Option<String>,
+}
+
+fn record_ground_parcel_hit(pg: &CityGroundArea, out: &mut SettlementDetailHits) {
+    let label = pg.detail_label.clone().flatten();
+    let raw_good = pg.produce_good.flatten();
+    let (good, produces) = match label.as_deref() {
+        Some(lbl) => resolve_parcel_output_for_label(lbl, raw_good),
+        None => (raw_good, raw_good.map(format_trade_good_label)),
+    };
+    out.peri_urban_kind = Some(pg.kind);
+    out.peri_urban_label = label;
+    out.peri_urban_form = pg.parcel_form.clone().flatten();
+    out.peri_urban_good = good;
+    out.peri_urban_produces = produces.map(str::to_owned);
 }
 
 fn find_hit_landmark(geom: &RealizedSettlementGeometry, dx_m: f64, dy_m: f64) -> Option<HitLandmarkDetails> {
@@ -120,10 +136,7 @@ fn hit_test_peri_urban(
         }
         let holes = pg.holes.as_ref().and_then(|h| h.as_deref());
         if point_in_quantized_polygon(dx_m, dy_m, pg.ring.as_slice(), holes) {
-            out.peri_urban_kind = Some(pg.kind);
-            out.peri_urban_label = pg.detail_label.clone().flatten();
-            out.peri_urban_form = pg.parcel_form.clone().flatten();
-            out.peri_urban_good = pg.produce_good.flatten();
+            record_ground_parcel_hit(pg, out);
             break;
         }
     }
@@ -233,10 +246,7 @@ pub fn hit_test_rural_site_shape(
         }
         let holes = pg.holes.as_ref().and_then(|h| h.as_deref());
         if point_in_quantized_polygon(dx_m, dy_m, pg.ring.as_slice(), holes) {
-            out.peri_urban_kind = Some(pg.kind);
-            out.peri_urban_label = pg.detail_label.clone().flatten();
-            out.peri_urban_form = pg.parcel_form.clone().flatten();
-            out.peri_urban_good = pg.produce_good.flatten();
+            record_ground_parcel_hit(pg, out);
             hit_shape = true;
             break;
         }

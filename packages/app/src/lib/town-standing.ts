@@ -32,7 +32,7 @@ function tradeGoodWeightAndFloor(good: string): { weight: number; minTonnes: num
   const spec = TRADE_GOOD_SPECS[good as TradeGood];
   if (!spec) return { weight: 1, minTonnes: 1 };
   const weight = VALUE_WEIGHT[spec.valueToWeight];
-  // High-value goods (gems, spices, wine, olive oil, textiles, metalware) trade meaningfully
+  // High-value goods (gems, spices, silk, wine, olive oil, textiles, metalware) trade meaningfully
   // in much smaller tonnages than bulk grain, timber, or stone.
   const minTonnes = spec.valueToWeight === 'high' ? 0.08 : 1;
   return { weight, minTonnes };

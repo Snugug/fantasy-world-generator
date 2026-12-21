@@ -34,17 +34,25 @@ pub fn describe_rural_site_orchard_estate(args: &DescribeRuralSiteArgs) -> SiteD
         }
         return d("Citrus Fruit", "Irrigated tropical citrus orchard", TradeGood::Fruit, &["Citrus Groves", "Orchards"]);
     }
-    if (style == ArchitecturalStyle::EastAsian
+    if style == ArchitecturalStyle::EastAsian
         || style == ArchitecturalStyle::SouthAsian
-        || style == ArchitecturalStyle::XianxiaCelestial)
-        && elev >= 260.0
+        || style == ArchitecturalStyle::XianxiaCelestial
     {
-        let is_tea = roll < 0.65;
+        if elev >= 260.0 {
+            let is_tea = roll < 0.65;
+            return d(
+                if is_tea { "Highland Tea" } else { "Mulberry Silk" },
+                if is_tea { "Contoured hillside tea terraces" } else { "Terraced mulberry silk-grove" },
+                if is_tea { TradeGood::Spices } else { TradeGood::Silk },
+                if is_tea { &["Tea Terraces", "Tea Estate"] } else { &["Mulberry Grove", "Silk Estate"] },
+            );
+        }
+        let is_silk = roll < 0.55;
         return d(
-            if is_tea { "Highland Tea" } else { "Mulberry Silk" },
-            if is_tea { "Contoured hillside tea terraces" } else { "Terraced mulberry silk-grove" },
-            if is_tea { TradeGood::Spices } else { TradeGood::Textiles },
-            if is_tea { &["Tea Terraces", "Tea Estate"] } else { &["Mulberry Grove", "Silk Estate"] },
+            if is_silk { "Mulberry Silk" } else { "Peaches & Plums" },
+            if is_silk { "Irrigated lowland mulberry silk-grove" } else { "Walled courtyard fruit orchard" },
+            if is_silk { TradeGood::Silk } else { TradeGood::Fruit },
+            if is_silk { &["Mulberry Grove", "Silk Estate"] } else { &["Peach Orchards", "Fruit Groves"] },
         );
     }
     if biome == Biome::MediterraneanScrub

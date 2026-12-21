@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { TRADE_GOOD_SPECS } from '@fantasy-maps/core';
 import { townCharacter, townSummary, townTrade, wealthBucket } from '../src/lib/town-standing';
 
 // Owner, 2026-11-25: "income per head" told the reader nothing. A town's wealth is given as one of
@@ -47,6 +48,21 @@ describe('what a town sells and buys', () => {
 
   it('a town in balance sells and buys nothing', () => {
     expect(townTrade({ grain: 0.4, timber: -0.2 })).toEqual({ sells: [], buys: [] });
+  });
+
+  it('treats silk as a distinct high-value luxury trade good separate from textiles', () => {
+    expect(TRADE_GOOD_SPECS.silk).toEqual({
+      id: 'silk',
+      category: 'raw',
+      inputs: [],
+      primarySector: 'textiles',
+      valueToWeight: 'high',
+    });
+    expect(TRADE_GOOD_SPECS.textiles.id).toBe('textiles');
+    // Small luxury tonnage (0.25 t) trades meaningfully for silk while bulk grain at 0.4 t does not
+    const trade = townTrade({ silk: 0.25, grain: 0.4, textiles: -0.3 });
+    expect(trade.sells).toEqual(['silk']);
+    expect(trade.buys).toEqual(['textiles']);
   });
 });
 

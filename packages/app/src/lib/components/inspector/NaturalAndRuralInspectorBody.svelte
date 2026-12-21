@@ -5,6 +5,7 @@
     buildBreadcrumbs,
     formatChannelWidth,
     formatDistanceKm,
+    resolvePeriUrbanProduces,
   } from '../../inspector/inspector-model.js';
   import type { MapA11yFeature } from '../../map-a11y/model.js';
   import { formatElevation, formatSlugLabel } from '../../studioHelpers.js';
@@ -202,15 +203,16 @@
   />
 {:else if shownHit && view.subject.kind === 'peri-urban'}
   {@const crumbs = buildBreadcrumbs(view.resolveParents(shownHit, shownHit.settlement ?? null))}
+  {@const periUrbanProduces = resolvePeriUrbanProduces(shownHit)}
   {#if crumbs.length > 0}
     <InspectorBreadcrumbs items={crumbs} onNavigate={view.navigateBreadcrumb} />
   {/if}
-  {#if shownHit.periUrbanGood}
+  {#if periUrbanProduces}
     <div class="rural-site-card">
       <dl class="fact-list">
         <div>
           <dt>Produces</dt>
-          <dd>{formatSlugLabel(shownHit.periUrbanGood)}</dd>
+          <dd>{periUrbanProduces}</dd>
         </div>
       </dl>
     </div>
