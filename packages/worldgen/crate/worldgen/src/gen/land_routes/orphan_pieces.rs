@@ -105,9 +105,14 @@ fn walk_orphan_chain(
 }
 
 /// Network edges that belong to no link and are not pinned, cut into chains.
+/// Never emits a parallel duplicate for a settlement pair already linked directly unless the chain
+/// reaches an otherwise unreached settlement.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn orphan_pieces(
     net: &LandNetwork,
     owned: &FxHashSet<RoadEdgeKey>,
+    existing_pairs: &FxHashSet<(u32, u32)>,
+    owned_nodes: &FxHashSet<usize>,
     settlement_id_at_cell: &FxHashMap<usize, u32>,
     surface_of: impl Fn(&RoadEdgeKey) -> RoadSurface,
     nearest_other_settlement: impl Fn(u32) -> Option<u32>,
@@ -138,6 +143,7 @@ pub(crate) fn orphan_pieces(
         }
     }
 
+    let mut emitted_pairs: FxHashSet<(u32, u32)> = existing_pairs.clone();
     let mut pieces: Vec<Piece> = Vec::new();
     for cells in chains {
         let Some(from) = nearest_settlement_over_network(net, settlement_id_at_cell, cells[0], -1) else { continue };
@@ -147,6 +153,14 @@ pub(crate) fn orphan_pieces(
         if to == from {
             continue;
         }
+        let pair = (from.min(to), from.max(to));
+        let reaches_unreached = cells
+            .iter()
+            .any(|c| settlement_id_at_cell.contains_key(c) && !owned_nodes.contains(c));
+        if emitted_pairs.contains(&pair) && !reaches_unreached {
+            continue;
+        }
+        emitted_pairs.insert(pair);
         let surface = surface_of(&road_edge_key(cells[0], cells[1]));
         pieces.push(Piece { cells, surface, from_settlement_id: from, to_settlement_id: to });
     }

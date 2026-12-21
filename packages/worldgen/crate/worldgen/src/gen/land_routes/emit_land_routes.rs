@@ -46,8 +46,20 @@ pub fn emit_land_routes(state: &WorldState, result: &RoadEconomyResult, next_rou
         by_id.insert(s.id, s);
     }
     let owned: FxHashSet<RoadEdgeKey> = owner_of.keys().copied().collect();
+    let mut existing_pairs: FxHashSet<(u32, u32)> = FxHashSet::default();
+    for p in &pieces {
+        existing_pairs.insert((p.from_settlement_id.min(p.to_settlement_id), p.from_settlement_id.max(p.to_settlement_id)));
+    }
+    for l in &net.links {
+        existing_pairs.insert((l.from_settlement_id.min(l.to_settlement_id), l.from_settlement_id.max(l.to_settlement_id)));
+    }
+    let mut owned_nodes: FxHashSet<usize> = FxHashSet::default();
+    for &(u, v) in owned.iter().chain(net.pinned_edges.iter()) {
+        owned_nodes.insert(u);
+        owned_nodes.insert(v);
+    }
     let nearest_other = |id: u32| nearest_other_settlement(state, &by_id, id);
-    pieces.extend(orphan_pieces(net, &owned, &settlement_id_at_cell, &surface_of, &nearest_other));
+    pieces.extend(orphan_pieces(net, &owned, &existing_pairs, &owned_nodes, &settlement_id_at_cell, &surface_of, &nearest_other));
 
     let class_of_edge = |key: &RoadEdgeKey| -> EdgeClass {
         let s = surface_of(key);

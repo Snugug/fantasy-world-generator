@@ -6,7 +6,7 @@ use super::{
     REUSE_TRAVEL_SHARE, SETTLEMENT_PULL_SHARE, UPGRADE_SEARCH_BOUND_RATIO,
 };
 use super::settlement_cells_cache::settlement_cells_for;
-pub use super::edge_users::{build_edge_users, edge_keys_of, move_link, settle_surfaces, EdgeUsers};
+pub use super::edge_users::{build_edge_users, edge_keys_of, move_link, prune_unused_edges, settle_surfaces, EdgeUsers};
 pub use super::settlement_cells_cache::{tier_surface, RoadEconomyResult, UpgradeLine};
 use super::through_towns_on_the_way::{
     charge_build_cost, end_polities, ends_joined_by_road, link_is_at_least, network_per_tonne, through_towns_on_the_way,
@@ -246,10 +246,12 @@ pub fn apply_upgrade_line_with_users(
         move_link(u, net, link_idx, line.cells.clone());
         let keys = edge_keys_of(&prev);
         settle_surfaces(net, &keys, Some(u));
+        prune_unused_edges(state, net, &keys, Some(u));
         return;
     } else {
         std::mem::replace(&mut net.links[link_idx].cells, line.cells.clone())
     };
     let keys = edge_keys_of(&old);
     settle_surfaces(net, &keys, None);
+    prune_unused_edges(state, net, &keys, None);
 }
