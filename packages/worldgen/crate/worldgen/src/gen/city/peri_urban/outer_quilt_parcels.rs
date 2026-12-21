@@ -4,11 +4,15 @@
 use super::belt_context::PeriUrbanBelt;
 use super::parcel_classification::{ParcelBody, ParcelProximity};
 use super::parcel_seeding::PeriShape;
-use crate::core::{encode_meter_polyline, AgrarianRegime, CityBuildingKind, CityGroundKind, CityWaterKind, CityWaterLine};
+use crate::core::{
+    encode_meter_polyline, AgrarianRegime, ArchitecturalStyle, Biome, CityBuildingKind, CityGroundKind, CityWaterKind,
+    CityWaterLine,
+};
 use crate::gen::city::cadastral_fields::{
     bisect_convex_poly, inset_convex_poly, point_in_poly, polygon_stats, slice_convex_poly_into_strips,
 };
 use crate::gen::city::geom_helpers::regular_poly;
+use crate::gen::rural_economy::{RICE_PADDY_MONSOON_MIN_PRECIP_MM, RICE_PADDY_MONSOON_MIN_TEMP_C};
 
 impl PeriUrbanBelt<'_, '_> {
     fn push_canal(&mut self, body: &ParcelBody, max_half_span: f64, width_meters: f64) {
@@ -227,12 +231,32 @@ impl PeriUrbanBelt<'_, '_> {
         }
     }
 
+    /// Whether a parcel in a `RicePaddy` settlement has enough water (monsoon rain or river
+    /// canal reach) to sustain flooded paddy basins rather than dryland fields.
+    fn parcel_supports_rice_paddy(&self, body: &ParcelBody, proximity: &ParcelProximity) -> bool {
+        let rain_fed_monsoon = self.climate.precip >= RICE_PADDY_MONSOON_MIN_PRECIP_MM
+            && self.climate.temp_c >= RICE_PADDY_MONSOON_MIN_TEMP_C;
+        rain_fed_monsoon || proximity.near_river || (body.dist_river < 260.0 && body.ring_frac < 0.65)
+    }
+
+    /// Dryland fallback for outer/upland parcels beyond river-canal reach in a wet-regime settlement.
+    fn populate_dryland_fallback(&mut self, body: &ParcelBody) {
+        if self.climate.has_bluffs || self.climate.elev > 650.0 {
+            self.populate_hillside_terraces(body);
+        } else if self.style == ArchitecturalStyle::EastAsian {
+            self.populate_centuriated_blocks(body);
+        } else {
+            self.populate_open_field_furlong(body);
+        }
+    }
+
     /// Outer agrarian quilt: river water-meadows, broad regional arable fields, and extensive outer pastures
     pub(super) fn populate_outer_quilt_parcel(&mut self, body: &ParcelBody, proximity: &ParcelProximity) {
         let role_roll = body.role_roll;
         let regime = self.regime;
         let pasture_bias = self.pasture_bias;
-        if proximity.near_river && !self.is_pastoral_only && role_roll < 0.52 {
+        let water_meadow_cutoff = if regime == AgrarianRegime::RicePaddy { 0.26 } else { 0.52 };
+        if proximity.near_river && !self.is_pastoral_only && role_roll < water_meadow_cutoff {
             self.populate_water_meadow(body);
         } else if self.is_pastoral_only
             || regime == AgrarianRegime::PastoralSteppe
@@ -241,9 +265,17 @@ impl PeriUrbanBelt<'_, '_> {
         {
             self.populate_outer_pasture(body);
         } else if regime == AgrarianRegime::RicePaddy {
-            self.populate_rice_paddies(body);
+            if self.parcel_supports_rice_paddy(body, proximity) {
+                self.populate_rice_paddies(body);
+            } else {
+                self.populate_dryland_fallback(body);
+            }
         } else if regime == AgrarianRegime::ChinampaBeds {
-            self.populate_chinampa_beds(body);
+            if self.biome == Biome::Wetland || proximity.near_river || (body.dist_river < 240.0 && body.ring_frac < 0.65) {
+                self.populate_chinampa_beds(body);
+            } else {
+                self.populate_milpa(body);
+            }
         } else if regime == AgrarianRegime::HillsideTerrace {
             self.populate_hillside_terraces(body);
         } else if regime == AgrarianRegime::BocagePaddocks {

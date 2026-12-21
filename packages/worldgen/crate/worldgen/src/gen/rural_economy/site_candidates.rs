@@ -134,7 +134,7 @@ fn smooth_land_use_speckles(state: &WorldState, n: usize, land_use: &mut [u8], c
                 best = v;
             }
         }
-        if nb_total >= 3 && same == 0 && best_cnt >= 2 {
+        if best != code(L::ArablePaddy) && nb_total >= 3 && same == 0 && best_cnt >= 2 {
             cell_state.smoothed[c] = best;
         }
     }

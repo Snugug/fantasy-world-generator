@@ -14,50 +14,53 @@ pub const FOREST_BIOMES: &[Biome] = &[
     Biome::TropicalRainforest,
 ];
 
+/// Minimum mean annual temperature (°C) for river-irrigated flooded wet-rice paddies.
+pub const RICE_PADDY_RIVER_MIN_TEMP_C: f64 = 14.0;
+
+/// Minimum mean annual temperature (°C) for rain-fed monsoon flooded wet-rice paddies.
+pub const RICE_PADDY_MONSOON_MIN_TEMP_C: f64 = 16.0;
+
+/// Minimum annual precipitation (mm) for rain-fed monsoon flooded wet-rice paddies without a river.
+pub const RICE_PADDY_MONSOON_MIN_PRECIP_MM: f64 = 1350.0;
+
 /// `resolveAgrarianRegime`.
 pub fn resolve_agrarian_regime(
     style: ArchitecturalStyle,
     biome: Biome,
+    temp_c: f64,
     precip_mm: f64,
-    runoff_flux: f64,
+    has_drawn_river: bool,
     slope_grade: f64,
 ) -> AgrarianRegime {
     use ArchitecturalStyle as S;
-    if (biome == Biome::Wetland || style == S::CentralMexican) && (biome == Biome::Wetland || runoff_flux >= 14.0) {
-        return AgrarianRegime::ChinampaBeds;
-    }
-    if (style == S::EastAsian || style == S::SoutheastAsian || style == S::SouthAsian || style == S::NagaAmphibious)
-        && (precip_mm >= 950.0 || runoff_flux >= 10.0)
-    {
+    let is_wet_rice_culture = matches!(style, S::EastAsian | S::SoutheastAsian | S::SouthAsian | S::NagaAmphibious);
+    let wet_rice_ok = is_wet_rice_culture
+        && !matches!(biome, Biome::Desert | Biome::Tundra | Biome::Alpine | Biome::Ice)
+        && ((has_drawn_river && temp_c >= RICE_PADDY_RIVER_MIN_TEMP_C)
+            || (precip_mm >= RICE_PADDY_MONSOON_MIN_PRECIP_MM && temp_c >= RICE_PADDY_MONSOON_MIN_TEMP_C));
+    if wet_rice_ok {
         return if slope_grade >= 0.04 { AgrarianRegime::HillsideTerrace } else { AgrarianRegime::RicePaddy };
     }
-    if style == S::Andean
-        || style == S::Puebloan
-        || style == S::XianxiaCelestial
-        || style == S::SubterraneanHold
-        || slope_grade >= 0.036
+    if !is_wet_rice_culture
+        && temp_c >= 10.0
+        && ((style == S::CentralMexican && (biome == Biome::Wetland || has_drawn_river))
+            || (biome == Biome::Wetland && has_drawn_river))
     {
+        return AgrarianRegime::ChinampaBeds;
+    }
+    if matches!(style, S::Andean | S::Puebloan | S::XianxiaCelestial | S::SubterraneanHold) || slope_grade >= 0.036 {
         return AgrarianRegime::HillsideTerrace;
     }
-    if style == S::EgyptianMesopotamian
-        || style == S::IslamicPersianate
-        || (biome == Biome::Desert && runoff_flux >= 4.0)
-    {
+    if matches!(style, S::EgyptianMesopotamian | S::IslamicPersianate) || (biome == Biome::Desert && has_drawn_river) {
         return AgrarianRegime::IrrigatedBasin;
     }
     if style == S::Nomadic || biome == Biome::Tundra {
         return AgrarianRegime::PastoralSteppe;
     }
-    if style == S::Maya
-        || style == S::WestAfrican
-        || style == S::Mississippian
-        || style == S::Polynesian
-        || style == S::SylvanCanopy
-        || style == S::LivingFlora
-    {
+    if matches!(style, S::Maya | S::WestAfrican | S::Mississippian | S::Polynesian | S::SylvanCanopy | S::LivingFlora) {
         return AgrarianRegime::AgroforestryMilpa;
     }
-    if style == S::GrecoRoman || style == S::EastAsian || style == S::ClockworkAutomaton {
+    if matches!(style, S::GrecoRoman | S::EastAsian | S::ClockworkAutomaton) {
         return AgrarianRegime::CenturiatedGrid;
     }
     if style == S::HillsideBurrow || biome == Biome::TemperateRainforest {

@@ -106,9 +106,9 @@ impl PeriUrbanBelt<'_, '_> {
 
     /// Whether the land carries only pasture, and whether orchards grow here.
     fn classify_land_use(&mut self) {
-        let (ctx, style, biome) = (self.ctx, self.style, self.biome);
-        let flux = self.climate.flux;
-        self.is_arid_no_river = biome == Biome::Desert && flux < 4.0 && ctx.local_river_runs.is_empty();
+        let (style, biome) = (self.style, self.biome);
+        let has_river = self.climate.has_drawn_river;
+        self.is_arid_no_river = biome == Biome::Desert && !has_river;
         self.is_pastoral_only = biome == Biome::Tundra
             || biome == Biome::Alpine
             || style == ArchitecturalStyle::Nomadic
@@ -119,7 +119,7 @@ impl PeriUrbanBelt<'_, '_> {
                 || biome == Biome::TemperateRainforest
                 || biome == Biome::TropicalSeasonalForest
                 || biome == Biome::TropicalRainforest
-                || (biome == Biome::Desert && flux >= 4.0));
+                || (biome == Biome::Desert && has_river));
     }
 
     /// Orchard anchor sectors and planting axes.
