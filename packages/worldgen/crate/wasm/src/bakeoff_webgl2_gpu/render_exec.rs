@@ -14,7 +14,8 @@ use super::cities::CityGpuManager;
 use super::highlight_gpu::HighlightRingGpu;
 use super::label_cull::upload_visible_label_indices;
 use super::programs::{ProgramBank, ProgramId};
-use super::render_plan::{CityLineKind, DrawCmd, FrameScratch};
+use super::render_exec_city::{exec_city_line, exec_city_poly, exec_highlight_ring};
+use super::render_plan::{DrawCmd, FrameScratch};
 use super::state_cache::GlStateCache;
 use super::targets::MrtTargets;
 use super::terrain_rtt::TerrainTileTex;
@@ -105,7 +106,8 @@ fn exec_world_line(
     ubo_off: i32,
     layer: StudioLayerId,
     chunk_slot: usize,
-    use_overrides: bool,
+    override_start: u32,
+    override_count: u8,
 ) -> u32 {
     let Some(chunk) = ctx.world_bufs.world_line_for_zoom(layer, zoom).and_then(|l| l.chunks.get(chunk_slot)) else { return 0 };
     if !state.use_program(ctx.gl, ctx.programs, prog) { return 0; }
@@ -113,115 +115,19 @@ fn exec_world_line(
     state.set_stencil_mode(ctx.gl, stencil);
     state.set_scissor(ctx.gl, None);
     if prog == ProgramId::LinePull {
-        let cnt = if use_overrides { scratch.override_count } else { 0 };
-        state.set_line_overrides(ctx.gl, ctx.programs, cnt, &scratch.override_boxes_fb);
+        if override_count > 0 {
+            let s = override_start as usize;
+            let e = s + (override_count as usize) * 4;
+            let slice = scratch.chunk_override_boxes_fb.get(s..e).unwrap_or(&[]);
+            state.set_line_overrides(ctx.gl, ctx.programs, i32::from(override_count), slice);
+        } else {
+            state.set_line_overrides(ctx.gl, ctx.programs, 0, &[]);
+        }
     }
     state.bind_vao(ctx.gl, chunk.vao_tag, Some(&chunk.vao));
     ubos.bind_slot(ctx.gl, ubo_off);
     ctx.gl.draw_arrays_instanced(GL::TRIANGLES, 0, 6, chunk.seg_count);
     1
-}
-
-#[allow(clippy::too_many_arguments)]
-fn exec_city_poly(
-    ctx: &ExecCtx<'_>,
-    ubos: &UboRing,
-    state: &mut GlStateCache,
-    prog: ProgramId,
-    stencil: StencilMode,
-    ubo_off: i32,
-    city_idx: usize,
-    layer: StudioLayerId,
-    first_index: i32,
-    index_count: i32,
-) -> u32 {
-    let Some(city) = ctx.cities.get(city_idx) else { return 0 };
-    let mesh = match layer {
-        StudioLayerId::CityGround => city.city_ground.as_ref(),
-        StudioLayerId::CityRailGround => city.city_rail_ground.as_ref(),
-        StudioLayerId::CityWater => city.city_water.as_ref(),
-        StudioLayerId::CityBuildings => city.city_buildings.as_ref(),
-        _ => None,
-    };
-    let Some(mesh) = mesh else { return 0 };
-    if !state.use_program(ctx.gl, ctx.programs, prog) { return 0; }
-    state.set_aux_write(ctx.gl, ctx.targets, true);
-    state.set_stencil_mode(ctx.gl, stencil);
-    state.set_scissor(ctx.gl, None);
-    state.bind_vao(ctx.gl, mesh.vao_tag, Some(&mesh.vao));
-    ubos.bind_slot(ctx.gl, ubo_off);
-    ctx.gl.draw_elements_with_i32(GL::TRIANGLES, index_count, GL::UNSIGNED_INT, first_index * 4);
-    1
-}
-
-#[allow(clippy::too_many_arguments)]
-fn exec_city_line(
-    ctx: &ExecCtx<'_>,
-    ubos: &UboRing,
-    state: &mut GlStateCache,
-    prog: ProgramId,
-    stencil: StencilMode,
-    ubo_off: i32,
-    city_idx: usize,
-    kind: CityLineKind,
-) -> u32 {
-    let Some(city) = ctx.cities.get(city_idx) else { return 0 };
-    let buf = match kind {
-        CityLineKind::Streets => city.city_streets.as_ref(),
-        CityLineKind::RailTracks => city.city_rail_tracks.as_ref(),
-        CityLineKind::Walls => city.city_walls.as_ref(),
-        CityLineKind::Details => city.city_details.as_ref(),
-        CityLineKind::RailDetails => city.city_rail_details.as_ref(),
-        CityLineKind::Routes => city.city_routes.as_ref(),
-        CityLineKind::Rails => city.city_rails.as_ref(),
-        CityLineKind::RailsThrough => city.city_rails_through.as_ref(),
-    };
-    let Some(buf) = buf else { return 0 };
-    if !state.use_program(ctx.gl, ctx.programs, prog) { return 0; }
-    state.set_aux_write(ctx.gl, ctx.targets, true);
-    state.set_stencil_mode(ctx.gl, stencil);
-    state.set_scissor(ctx.gl, None);
-    if prog == ProgramId::LinePull {
-        state.set_line_overrides(ctx.gl, ctx.programs, 0, &[]);
-    }
-    state.bind_vao(ctx.gl, buf.vao_tag, Some(&buf.vao));
-    ubos.bind_slot(ctx.gl, ubo_off);
-    ctx.gl.draw_arrays_instanced(GL::TRIANGLES, 0, 6, buf.seg_count);
-    1
-}
-
-fn exec_highlight_ring(
-    ctx: &ExecCtx<'_>,
-    ubos: &UboRing,
-    state: &mut GlStateCache,
-    fill_ubo: i32,
-    casing_ubo: i32,
-    line_ubo: i32,
-) -> u32 {
-    let mut draws = 0u32;
-    state.set_aux_write(ctx.gl, ctx.targets, true);
-    state.set_stencil_mode(ctx.gl, StencilMode::None);
-    state.set_scissor(ctx.gl, None);
-    if let Some(fill) = ctx.highlight_ring.fill.as_ref() {
-        if state.use_program(ctx.gl, ctx.programs, ProgramId::Polygon) {
-            state.bind_vao(ctx.gl, fill.vao_tag, Some(&fill.vao));
-            ubos.bind_slot(ctx.gl, fill_ubo);
-            ctx.gl.draw_elements_with_i32(GL::TRIANGLES, fill.index_count, GL::UNSIGNED_INT, 0);
-            draws += 1;
-        }
-    }
-    if let Some(stroke) = ctx.highlight_ring.stroke.as_ref() {
-        if state.use_program(ctx.gl, ctx.programs, ProgramId::LinePull) {
-            state.set_line_overrides(ctx.gl, ctx.programs, 0, &[]);
-            state.bind_vao(ctx.gl, stroke.vao_tag, Some(&stroke.vao));
-            ubos.bind_slot(ctx.gl, casing_ubo);
-            ctx.gl.draw_arrays_instanced(GL::TRIANGLES, 0, 6, stroke.seg_count);
-            ubos.bind_slot(ctx.gl, line_ubo);
-            ctx.gl.draw_arrays_instanced(GL::TRIANGLES, 0, 6, stroke.seg_count);
-            draws += 2;
-        }
-    }
-    draws
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -263,14 +169,14 @@ fn exec_draw_cmd(
         DrawCmd::WorldPoly { prog, stencil, ubo_off, layer, first_index, index_count } => {
             exec_world_poly(ctx, ubos, state, prog, stencil, ubo_off, layer, first_index, index_count)
         }
-        DrawCmd::WorldLine { prog, stencil, ubo_off, layer, chunk_slot, use_overrides } => {
-            exec_world_line(ctx, ubos, state, scratch, zoom, prog, stencil, ubo_off, layer, chunk_slot, use_overrides)
+        DrawCmd::WorldLine { prog, stencil, ubo_off, layer, chunk_slot, override_start, override_count } => {
+            exec_world_line(ctx, ubos, state, scratch, zoom, prog, stencil, ubo_off, layer, chunk_slot, override_start, override_count)
         }
-        DrawCmd::CityPoly { prog, stencil, ubo_off, city_idx, layer, first_index, index_count } => {
-            exec_city_poly(ctx, ubos, state, prog, stencil, ubo_off, city_idx, layer, first_index, index_count)
+        DrawCmd::CityPoly { prog, stencil, ubo_off, city_idx, is_rural, layer, first_index, index_count } => {
+            exec_city_poly(ctx, ubos, state, prog, stencil, ubo_off, city_idx, is_rural, layer, first_index, index_count)
         }
-        DrawCmd::CityLine { prog, stencil, ubo_off, city_idx, kind } => {
-            exec_city_line(ctx, ubos, state, prog, stencil, ubo_off, city_idx, kind)
+        DrawCmd::CityLine { prog, stencil, ubo_off, city_idx, is_rural, kind } => {
+            exec_city_line(ctx, ubos, state, prog, stencil, ubo_off, city_idx, is_rural, kind)
         }
         DrawCmd::HighlightRing { fill_ubo, casing_ubo, line_ubo } => {
             exec_highlight_ring(ctx, ubos, state, fill_ubo, casing_ubo, line_ubo)
@@ -279,10 +185,17 @@ fn exec_draw_cmd(
             let Some(vao) = ctx.world_bufs.world_labels.vao.as_ref() else { return 0 };
             exec_symbol(ctx, ubos, state, ubo_off, is_ocean, ctx.world_bufs.world_labels.vao_tag, vao, first_index, index_count)
         }
-        DrawCmd::CitySymbols { ubo_off, is_ocean, city_idx, first_index, index_count } => {
-            let Some(city) = ctx.cities.get(city_idx) else { return 0 };
-            let Some(vao) = city.micro_label_vao.as_ref() else { return 0 };
-            exec_symbol(ctx, ubos, state, ubo_off, is_ocean, city.micro_label_vao_tag, vao, first_index, index_count)
+        DrawCmd::CitySymbols { ubo_off, is_ocean, city_idx, is_rural, first_index, index_count } => {
+            let (vao, tag) = if is_rural {
+                let Some(r) = ctx.cities.get_rural(city_idx) else { return 0 };
+                let Some(v) = r.micro_label_vao.as_ref() else { return 0 };
+                (v, r.micro_label_vao_tag)
+            } else {
+                let Some(c) = ctx.cities.get(city_idx) else { return 0 };
+                let Some(v) = c.micro_label_vao.as_ref() else { return 0 };
+                (v, c.micro_label_vao_tag)
+            };
+            exec_symbol(ctx, ubos, state, ubo_off, is_ocean, tag, vao, first_index, index_count)
         }
     }
 }

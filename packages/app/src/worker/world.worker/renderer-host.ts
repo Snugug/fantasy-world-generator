@@ -38,11 +38,14 @@ function scheduleRenderFrame(): void {
 }
 
 function scheduleIfReady(): void {
+  if (host.inFlightFrame !== null) host.dirtyWhileInFlight = true;
   if (host.engine && host.attachedState && host.lastCamera !== null) scheduleRenderFrame();
 }
 
 function disposeEngine(): void {
   clearRetryTimer();
+  host.inFlightFrame = null;
+  host.dirtyWhileInFlight = false;
   if (host.engine) {
     host.engine.dispose();
     host.engine.free();
@@ -107,6 +110,8 @@ export function handleAttachCanvas(msg: Extract<WorkerRequest, { type: 'attachCa
 
 export function attachWorldToRenderer(state: WorldState, glyphAtlas: SdfGlyphAtlas): void {
   clearRetryTimer();
+  host.inFlightFrame = null;
+  host.dirtyWhileInFlight = false;
   host.pendingWorld = { state, glyphAtlas };
   host.pendingHighlightRing = null;
   if (!host.engine) return;
@@ -116,10 +121,13 @@ export function attachWorldToRenderer(state: WorldState, glyphAtlas: SdfGlyphAtl
 function postFrameRendered(
   frameSeq: number,
   pendingTiles: number,
-  visibleSymbols: Float32Array,
+  visibleSymbols?: Float32Array,
 ): void {
-  const response: WorkerResponse = { type: 'frameRendered', frameSeq, pendingTiles, visibleSymbols };
-  if (visibleSymbols.buffer instanceof ArrayBuffer) {
+  const response: WorkerResponse =
+    visibleSymbols !== undefined
+      ? { type: 'frameRendered', frameSeq, pendingTiles, visibleSymbols }
+      : { type: 'frameRendered', frameSeq, pendingTiles };
+  if (visibleSymbols && visibleSymbols.buffer instanceof ArrayBuffer) {
     self.postMessage(response, [visibleSymbols.buffer]);
   } else {
     self.postMessage(response);
@@ -129,6 +137,22 @@ function postFrameRendered(
 function executeRenderFrame(): void {
   clearRetryTimer();
   if (!host.engine || !host.attachedState) return;
+  const hasRaf = typeof requestAnimationFrame === 'function';
+  if (host.inFlightFrame !== null) {
+    const done = typeof host.engine.poll_gpu_fence === 'function' ? host.engine.poll_gpu_fence() : true;
+    if (!done) {
+      scheduleRenderFrame();
+      return;
+    }
+    const finished = host.inFlightFrame;
+    host.inFlightFrame = null;
+    if (!host.dirtyWhileInFlight && finished.pendingTiles === 0) {
+      postFrameRendered(finished.frameSeq, 0);
+      return;
+    }
+    postFrameRendered(finished.frameSeq, Math.max(1, finished.pendingTiles));
+  }
+  host.dirtyWhileInFlight = false;
   const frameSeq = host.latestFrameSeq;
   const pendingFromFrame = host.engine.render_frame(
     performance.now(),
@@ -139,8 +163,18 @@ function executeRenderFrame(): void {
   const stats = JSON.parse(host.engine.stats_json()) as { pendingTiles?: number };
   const pendingTiles = Math.max(pendingFromFrame, stats.pendingTiles ?? 0);
   const visibleSymbols = host.engine.visible_symbols_snapshot();
-  postFrameRendered(frameSeq, pendingTiles, visibleSymbols);
-  if (pendingTiles > 0) scheduleRenderFrame();
+  const signaled =
+    !hasRaf || typeof host.engine.poll_gpu_fence !== 'function' ? true : host.engine.poll_gpu_fence();
+  if (signaled && !host.dirtyWhileInFlight) {
+    postFrameRendered(frameSeq, pendingTiles, visibleSymbols);
+    if (pendingTiles > 0) scheduleRenderFrame();
+  } else {
+    // Deliver CPU-culled visibleSymbols immediately so hover/click picking never goes stale,
+    // while keeping frameSeq unacknowledged (`0`) until the GPU fence signals completion.
+    postFrameRendered(0, Math.max(1, pendingTiles), visibleSymbols);
+    host.inFlightFrame = { frameSeq, pendingTiles };
+    scheduleRenderFrame();
+  }
 }
 
 export function handleRenderFrame(msg: Extract<WorkerRequest, { type: 'renderFrame' }>): void {
@@ -153,6 +187,7 @@ export function handleRenderFrame(msg: Extract<WorkerRequest, { type: 'renderFra
     heightCssPx: msg.heightCssPx,
     dpr: msg.dpr,
   };
+  if (host.inFlightFrame !== null) host.dirtyWhileInFlight = true;
   if (!host.engine || !host.attachedState) return;
   syncCameraAndViewport(host, host.engine, host.lastCamera);
   scheduleRenderFrame();

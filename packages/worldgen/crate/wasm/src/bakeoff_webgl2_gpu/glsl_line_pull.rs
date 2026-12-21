@@ -133,6 +133,7 @@ void main() {
   } else if (is_airship) {
     desired_width_px = max(line_width_px, 3.8) * pow(1.25, clamp(frame.zoom - 4.5, -1.0, 5.5));
   } else if (is_teleport) {
+    if (cat > 7.5 && pv.fmeta.w < 1.5 && frame.zoom >= 7.0) visibility = 0.0;
     desired_width_px = cat > 7.5
       ? max(line_width_px, 3.4) * pow(1.26, clamp(frame.zoom - 4.5, -0.8, 5.5))
       : max(line_width_px * 0.72, 2.8) * pow(1.22, clamp(frame.zoom - 4.5, -0.7, 5.5));

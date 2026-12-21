@@ -1,7 +1,7 @@
 //! Zero-allocation Phase-1 frame recorder (`FrameScratch`, `DrawCmd`, `record_frame_draws`):
-//! culls visible world RTC chunks, computes city macro-override boxes, runs fast WASM 8×8 px
-//! label collision with per-layer bucketing & picking snapshots, and stages every
-//! `TileDrawUniforms` into `UboRing` BEFORE any GL draw call.
+//! culls visible world RTC chunks, collects unlimited `f64` city override boxes (filtered per chunk),
+//! prepares standalone rural-site matrices, runs exact quantized-zoom label collision, and stages
+//! every `TileDrawUniforms` into `UboRing` BEFORE any GL draw call.
 
 use fmg_worldgen::bakeoff_world_gpu::{
     StudioLayerId, WorldGpuCache, STUDIO_LAYER_COUNT, WORLD_CHUNK_SCALE,
@@ -12,7 +12,7 @@ use crate::bakeoff_runtime::{
     RenderSlot, ShaderFamily, StencilMode, StudioPassSpec, TileDrawUniforms, TileKey,
 };
 
-use super::cities::CityGpuManager;
+use super::cities::{CityGpuManager, CityOverrideBox};
 use super::highlight_gpu::HighlightRingGpu;
 use super::label_cull::{LabelCullGrid, WORLD_SYMBOL_LAYER_COUNT};
 use super::programs::ProgramId;
@@ -46,13 +46,15 @@ pub enum DrawCmd {
         ubo_off: i32,
         layer: StudioLayerId,
         chunk_slot: usize,
-        use_overrides: bool,
+        override_start: u32,
+        override_count: u8,
     },
     CityPoly {
         prog: ProgramId,
         stencil: StencilMode,
         ubo_off: i32,
         city_idx: usize,
+        is_rural: bool,
         layer: StudioLayerId,
         first_index: i32,
         index_count: i32,
@@ -62,6 +64,7 @@ pub enum DrawCmd {
         stencil: StencilMode,
         ubo_off: i32,
         city_idx: usize,
+        is_rural: bool,
         kind: CityLineKind,
     },
     HighlightRing {
@@ -79,6 +82,7 @@ pub enum DrawCmd {
         ubo_off: i32,
         is_ocean: bool,
         city_idx: usize,
+        is_rural: bool,
         first_index: i32,
         index_count: i32,
     },
@@ -94,6 +98,9 @@ pub enum CityLineKind {
     Routes,
     Rails,
     RailsThrough,
+    RailServices,
+    Airships,
+    Teleportation,
 }
 
 /// Reusable per-frame scratch buffers (zero heap allocations on steady-state frames).
@@ -102,15 +109,18 @@ pub struct FrameScratch {
     pub view_bounds_padded: [f64; 4],
     pub chunk_matrices: Vec<([f32; 16], f64, f64)>,
     pub visible_cities: Vec<usize>,
+    pub visible_rural: Vec<usize>,
     pub city_matrices: Vec<(usize, [f32; 16], f64, f64, f32)>,
-    pub override_boxes_fb: Vec<f32>,
-    pub override_count: i32,
+    pub rural_matrices: Vec<(usize, [f32; 16], f64, f64, f32)>,
+    pub all_override_boxes: Vec<CityOverrideBox>,
+    pub chunk_override_boxes_fb: Vec<f32>,
+    pub chunk_override_scratch: Vec<[f64; 4]>,
     pub label_grid: LabelCullGrid,
     pub world_symbol_buckets: [Vec<u32>; WORLD_SYMBOL_LAYER_COUNT],
     pub world_symbol_ranges: [(i32, i32); WORLD_SYMBOL_LAYER_COUNT],
     pub world_label_indices: Vec<u32>,
     pub city_label_indices: Vec<u32>,
-    pub city_label_ranges: Vec<(usize, i32, i32)>,
+    pub city_label_ranges: Vec<(usize, bool, i32, i32)>,
     pub commands: Vec<DrawCmd>,
 }
 
@@ -135,43 +145,66 @@ fn collect_visible_world_chunks(
     }
 }
 
-fn collect_city_matrices_and_overrides(
+fn collect_site_matrices_and_overrides(
     cam: &CameraState,
     cities: &CityGpuManager,
     scratch: &mut FrameScratch,
 ) {
     scratch.city_matrices.clear();
-    scratch.override_boxes_fb.clear();
-    scratch.override_count = 0;
-
-    let [cx, cy] = lon_lat_to_mercator(cam.center_lon, cam.center_lat);
-    let wp = cam.world_pixels();
-    let half_w = cam.width_px.max(1.0) * 0.5;
-    let half_h = cam.height_px.max(1.0) * 0.5;
-    let dpr = cam.dpr.max(1.0);
-    let fb_h = cam.fb_height() as f64;
+    scratch.rural_matrices.clear();
+    scratch.chunk_override_boxes_fb.clear();
 
     for &idx in &scratch.visible_cities {
         let Some(city) = cities.get(idx) else { continue };
         let sc = &city.scene;
         let mat = chunk_rtc_matrix_webgl2(cam, sc.origin_nx, sc.origin_ny, sc.merc_per_meter);
         scratch.city_matrices.push((idx, mat, sc.origin_nx, sc.origin_ny, sc.merc_per_meter as f32));
-
-        if (scratch.override_count as usize) < MAX_CITY_OVERRIDES {
-            let [bx0, by0, bx1, by1] = sc.override_box_merc;
-            let fb_x0 = ((f64::from(bx0) - cx) * wp + half_w) * dpr;
-            let fb_x1 = ((f64::from(bx1) - cx) * wp + half_w) * dpr;
-            let fb_y0 = fb_h - ((f64::from(by1) - cy) * wp + half_h) * dpr;
-            let fb_y1 = fb_h - ((f64::from(by0) - cy) * wp + half_h) * dpr;
-            scratch.override_boxes_fb.extend_from_slice(&[
-                fb_x0 as f32,
-                fb_y0 as f32,
-                fb_x1 as f32,
-                fb_y1 as f32,
-            ]);
-            scratch.override_count += 1;
-        }
     }
+    for &idx in &scratch.visible_rural {
+        let Some(rural) = cities.get_rural(idx) else { continue };
+        let sc = &rural.scene;
+        let mat = chunk_rtc_matrix_webgl2(cam, sc.origin_nx, sc.origin_ny, sc.merc_per_meter);
+        scratch.rural_matrices.push((idx, mat, sc.origin_nx, sc.origin_ny, sc.merc_per_meter as f32));
+    }
+    let [cx, cy] = lon_lat_to_mercator(cam.center_lon, cam.center_lat);
+    cities.collect_override_boxes(&scratch.visible_cities, cx, cy, &mut scratch.all_override_boxes);
+}
+
+/// Projects chunk-overlapping `f64` city override boxes into `scratch.chunk_override_boxes_fb`.
+pub(super) fn stage_chunk_overrides(
+    cam: &CameraState,
+    chunk_bounds: [f64; 4],
+    scratch: &mut FrameScratch,
+) -> (u32, u8) {
+    if scratch.all_override_boxes.is_empty() {
+        return (0, 0);
+    }
+    CityGpuManager::filter_chunk_override_boxes(
+        &scratch.all_override_boxes,
+        chunk_bounds,
+        &mut scratch.chunk_override_scratch,
+    );
+    if scratch.chunk_override_scratch.is_empty() {
+        return (0, 0);
+    }
+    let start = scratch.chunk_override_boxes_fb.len() as u32;
+    let count = scratch.chunk_override_scratch.len().min(MAX_CITY_OVERRIDES);
+    let [cx, cy] = lon_lat_to_mercator(cam.center_lon, cam.center_lat);
+    let wp = cam.world_pixels();
+    let half_w = cam.width_px.max(1.0) * 0.5;
+    let half_h = cam.height_px.max(1.0) * 0.5;
+    let dpr = cam.dpr.max(1.0);
+    let fb_h = cam.fb_height() as f64;
+    for i in 0..count {
+        let [bx0, by0, bx1, by1] = scratch.chunk_override_scratch[i];
+        scratch.chunk_override_boxes_fb.extend_from_slice(&[
+            (((bx0 - cx) * wp + half_w) * dpr) as f32,
+            (fb_h - ((by1 - cy) * wp + half_h) * dpr) as f32,
+            (((bx1 - cx) * wp + half_w) * dpr) as f32,
+            (fb_h - ((by0 - cy) * wp + half_h) * dpr) as f32,
+        ]);
+    }
+    (start, count as u8)
 }
 
 fn cull_all_labels(
@@ -203,21 +236,30 @@ fn cull_all_labels(
     scratch.city_label_indices.clear();
     scratch.city_label_ranges.clear();
     let micro_vis = (visibility_mask & StudioLayerId::CityMicroLabels.bit()) != 0;
-    if micro_vis && cam.zoom >= 14.0 && !scratch.city_matrices.is_empty() {
+    if micro_vis && cam.zoom >= 14.0 && (!scratch.city_matrices.is_empty() || !scratch.rural_matrices.is_empty()) {
         scratch.label_grid.reset(cam.width_px, cam.height_px);
         for &(city_idx, _, _, _, _) in &scratch.city_matrices {
             let Some(city) = cities.get(city_idx) else { continue };
             let first = scratch.city_label_indices.len() as i32;
             scratch.label_grid.cull_into(
-                cam,
-                visibility_mask,
-                &city.scene.micro_labels,
-                &city.scene.micro_label_mesh.indices,
-                &mut scratch.city_label_indices,
+                cam, visibility_mask, &city.scene.micro_labels,
+                &city.scene.micro_label_mesh.indices, &mut scratch.city_label_indices,
             );
             let count = scratch.city_label_indices.len() as i32 - first;
             if count > 0 {
-                scratch.city_label_ranges.push((city_idx, first, count));
+                scratch.city_label_ranges.push((city_idx, false, first, count));
+            }
+        }
+        for &(site_idx, _, _, _, _) in &scratch.rural_matrices {
+            let Some(rural) = cities.get_rural(site_idx) else { continue };
+            let first = scratch.city_label_indices.len() as i32;
+            scratch.label_grid.cull_into(
+                cam, visibility_mask, &rural.scene.micro_labels,
+                &rural.scene.micro_label_mesh.indices, &mut scratch.city_label_indices,
+            );
+            let count = scratch.city_label_indices.len() as i32 - first;
+            if count > 0 {
+                scratch.city_label_ranges.push((site_idx, true, first, count));
             }
         }
     }
@@ -241,7 +283,7 @@ pub fn record_frame_draws(
     ubos.begin_frame();
     scratch.commands.clear();
     collect_visible_world_chunks(cam, world_gpu, scratch);
-    collect_city_matrices_and_overrides(cam, cities, scratch);
+    collect_site_matrices_and_overrides(cam, cities, scratch);
     cull_all_labels(cam, visibility_mask, world_gpu, cities, scratch);
 
     let mut highlight_emitted = !highlight_ring.is_active();
@@ -266,10 +308,7 @@ pub fn record_frame_draws(
                 let ubo = TileDrawUniforms::from_studio_pass(slot.matrix_gl, slot.data, &eff_pass);
                 let ubo_off = ubos.push_tile(&ubo);
                 scratch.commands.push(DrawCmd::Terrain {
-                    prog,
-                    ubo_off,
-                    tile_key: slot.data,
-                    scissor: slot.scissor_gl,
+                    prog, ubo_off, tile_key: slot.data, scissor: slot.scissor_gl,
                 });
             }
         } else {

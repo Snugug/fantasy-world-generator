@@ -51,6 +51,18 @@ pub struct ChunkLineVao {
 }
 
 impl ChunkLineVao {
+    /// Returns this chunk's own Mercator AABB `[min_nx, min_ny, max_nx, max_ny]`.
+    #[inline]
+    pub fn merc_bounds(&self, meta: &WorldChunkMeta) -> [f64; 4] {
+        let inv = 1.0 / f64::from(meta.chunk_scale);
+        [
+            meta.origin_nx + f64::from(self.rtc_bounds[0]) * inv,
+            meta.origin_ny + f64::from(self.rtc_bounds[1]) * inv,
+            meta.origin_nx + f64::from(self.rtc_bounds[2]) * inv,
+            meta.origin_ny + f64::from(self.rtc_bounds[3]) * inv,
+        ]
+    }
+
     /// Returns `true` if this chunk's own Mercator AABB intersects `[min_nx, min_ny, max_nx, max_ny]`.
     #[inline]
     pub fn intersects_view(
@@ -64,11 +76,7 @@ impl ChunkLineVao {
         if self.rtc_bounds[0] > self.rtc_bounds[2] || self.rtc_bounds[1] > self.rtc_bounds[3] {
             return false;
         }
-        let inv = 1.0 / f64::from(meta.chunk_scale);
-        let b0 = meta.origin_nx + f64::from(self.rtc_bounds[0]) * inv;
-        let b1 = meta.origin_ny + f64::from(self.rtc_bounds[1]) * inv;
-        let b2 = meta.origin_nx + f64::from(self.rtc_bounds[2]) * inv;
-        let b3 = meta.origin_ny + f64::from(self.rtc_bounds[3]) * inv;
+        let [b0, b1, b2, b3] = self.merc_bounds(meta);
         b2 >= min_nx && b0 <= max_nx && b3 >= min_ny && b1 <= max_ny
     }
 }

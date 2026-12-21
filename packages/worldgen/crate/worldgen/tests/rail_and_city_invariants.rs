@@ -65,7 +65,7 @@ fn shared_full_tech_world() -> &'static (LoadedWorld, SliceTileCache, WorldGpuCa
 }
 
 fn seg_min_zoom(seg: &[f32]) -> u32 {
-    (seg[14].round() as u32) >> 2
+    (seg[14].round() as u32) >> 3
 }
 
 fn make_box_poly(x0: f64, y0: f64, x1: f64, y1: f64) -> LocalWaterPoly {

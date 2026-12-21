@@ -28,6 +28,7 @@ mod label_layout;
 pub mod overlays_gpu;
 pub mod programs;
 pub mod render_exec;
+mod render_exec_city;
 mod render_passes;
 pub mod render_plan;
 pub mod state_cache;
@@ -44,7 +45,7 @@ mod tests;
 use fmg_worldgen::bakeoff_world_gpu::{StudioLayerId, STUDIO_LAYER_COUNT};
 use wasm_bindgen::prelude::*;
 use web_sys::{
-    OffscreenCanvas, WebGl2RenderingContext as GL, WebGlTexture, WebGlVertexArrayObject,
+    OffscreenCanvas, WebGl2RenderingContext as GL, WebGlSync, WebGlTexture, WebGlVertexArrayObject,
 };
 
 use crate::bakeoff_runtime::{
@@ -92,6 +93,7 @@ pub struct BakeoffWebGl2GpuEngine {
     frame_scratch: FrameScratch,
     tile_samples: Vec<TileTimingSample>,
     last_draw_calls: u32,
+    in_flight_sync: Option<WebGlSync>,
     disposed: bool,
 }
 
@@ -157,6 +159,7 @@ impl BakeoffWebGl2GpuEngine {
             frame_scratch: FrameScratch::default(),
             tile_samples: Vec::new(),
             last_draw_calls: 0,
+            in_flight_sync: None,
             disposed: false,
         })
     }
@@ -272,7 +275,25 @@ impl BakeoffWebGl2GpuEngine {
         if !self.disposed {
             self.gl.finish();
             self.timer_ring.poll(&self.gl);
+            if let Some(sync) = self.in_flight_sync.take() {
+                self.gl.delete_sync(Some(&sync));
+            }
         }
+    }
+
+    /// Non-blocking 0 ns WebGL2 GPU fence poll: returns `true` once the last submitted frame's
+    /// GPU commands have completed (caps GPU queue depth to 1 frame -> zero command-queue lag).
+    pub fn poll_gpu_fence(&mut self) -> bool {
+        if self.disposed { return true; }
+        let Some(sync) = self.in_flight_sync.as_ref() else { return true };
+        let status = self.gl.client_wait_sync_with_u32(sync, 0, 0);
+        if status == GL::ALREADY_SIGNALED || status == GL::CONDITION_SATISFIED || status == GL::WAIT_FAILED {
+            if let Some(s) = self.in_flight_sync.take() {
+                self.gl.delete_sync(Some(&s));
+            }
+            return true;
+        }
+        false
     }
 
     pub fn stats_json(&self) -> String {
@@ -313,6 +334,9 @@ impl BakeoffWebGl2GpuEngine {
             return;
         }
         self.disposed = true;
+        if let Some(sync) = self.in_flight_sync.take() {
+            self.gl.delete_sync(Some(&sync));
+        }
         self.clear_attached();
         if let Some(vao) = self.empty_vao.take() {
             self.gl.delete_vertex_array(Some(&vao));

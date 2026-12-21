@@ -18,6 +18,7 @@ export type MoveDirection = 'up' | 'down' | 'left' | 'right';
 export type DockEdge = 'top' | 'bottom' | 'left' | 'right';
 
 export const DRAG_THRESHOLD_PX = 4;
+export const TOUCH_DRAG_THRESHOLD_PX = 12;
 export const KEYBOARD_STEP_PX = 24;
 export const KEYBOARD_FAST_STEP_PX = 80;
 export const DOCK_INSET_PX = 12;

@@ -16,7 +16,13 @@ export interface StudioWebGl2GpuEngine extends BaseWebGl2GpuEngine {
   invalidate_region(min_lon: number, min_lat: number, max_lon: number, max_lat: number): void;
   invalidate_settlement(settlement_idx: number): void;
   resize(width_px: number, height_px: number, dpr: number): void;
+  poll_gpu_fence(): boolean;
   visible_symbols_snapshot(): Float32Array;
+}
+
+export interface InFlightGpuFrame {
+  frameSeq: number;
+  pendingTiles: number;
 }
 
 export interface CameraSnapshot {
@@ -48,6 +54,8 @@ export interface RendererHostState {
   lastCamera: CameraSnapshot | null;
   lastViewport: ViewportSnapshot | null;
   latestFrameSeq: number;
+  inFlightFrame: InFlightGpuFrame | null;
+  dirtyWhileInFlight: boolean;
   rafId: number | null;
   attachNonce: number;
   wasmReady: boolean;
@@ -68,6 +76,8 @@ export function createRendererHostState(): RendererHostState {
     lastCamera: null,
     lastViewport: null,
     latestFrameSeq: 0,
+    inFlightFrame: null,
+    dirtyWhileInFlight: false,
     rafId: null,
     attachNonce: 0,
     wasmReady: false,

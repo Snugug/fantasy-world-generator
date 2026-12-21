@@ -11,7 +11,7 @@ use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer};
 use crate::bakeoff_runtime::{lon_lat_to_mercator, mercator_to_lon_lat, CameraState};
 
 use super::gl_helpers::u32_slice_as_bytes;
-use super::label_layout::{cache_key_for, LayoutCacheKey};
+use super::label_layout::{cache_key_for, drawn_symbol_box_off, LayoutCacheKey};
 
 pub use super::label_layout::{
     label_screen_box, label_zoom_scale, label_zoom_visible, world_symbol_bucket, DrawnSymbolBox,
@@ -216,11 +216,12 @@ impl LabelCullGrid {
             let sx = (f64::from(rec.anchor_nx) - cx) * wp + half_w;
             let sy = (f64::from(rec.anchor_ny) - cy) * wp + half_h;
             let sc = f64::from(label_zoom_scale(rec.category, z));
+            let hit_off = drawn_symbol_box_off(rec, p.box_off);
             let rect = [
-                sx + f64::from(p.box_off[0]) * sc,
-                sy + f64::from(p.box_off[1]) * sc,
-                sx + f64::from(p.box_off[2]) * sc,
-                sy + f64::from(p.box_off[3]) * sc,
+                sx + hit_off[0] * sc,
+                sy + hit_off[1] * sc,
+                sx + hit_off[2] * sc,
+                sy + hit_off[3] * sc,
             ];
             if rect[2] < 0.0 || rect[0] > vp_w || rect[3] < 0.0 || rect[1] > vp_h {
                 continue;

@@ -120,6 +120,27 @@ pub fn label_screen_box(rec: &GpuLabelRecord, sx: f64, sy: f64, zoom: f32) -> [f
     }
 }
 
+/// Tight glyph-quad bounding box offset `[min_x, min_y, max_x, max_y]` (unscaled CSS px) for
+/// `DrawnSymbolBox` hit-testing and focus frames, stripping collision-avoidance padding from
+/// centered region titles (`country`, `province`, `municipality`) to match `c71a779d`.
+#[inline]
+pub fn drawn_symbol_box_off(rec: &GpuLabelRecord, box_off: [f32; 4]) -> [f64; 4] {
+    let region_fs = match rec.category {
+        5 => Some(21.0_f64),
+        6 => Some(15.5_f64),
+        7 => Some(12.8_f64),
+        _ => None,
+    };
+    if let Some(fs) = region_fs {
+        let adv = f64::from(rec.text_advance_px());
+        if adv > 0.0 {
+            let dy = 0.5 * (f64::from(box_off[1]) + f64::from(box_off[3]));
+            return [-adv * 0.5, dy - fs * 0.45, adv * 0.5, dy + fs * 0.40];
+        }
+    }
+    [f64::from(box_off[0]), f64::from(box_off[1]), f64::from(box_off[2]), f64::from(box_off[3])]
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LayoutCacheKey {
     z_q: i32,

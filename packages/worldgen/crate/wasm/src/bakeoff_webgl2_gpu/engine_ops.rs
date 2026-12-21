@@ -247,15 +247,13 @@ impl BakeoffWebGl2GpuEngine {
 
         let view_bounds = visible_world_bounds_nx_ny(&self.camera);
         att.cities.prepare_visible(
-            &self.gl,
-            view_bounds,
-            self.camera.zoom,
-            allow_sync_cities,
-            &att.world,
-            &att.slice_cache,
-            &att.atlas,
-            &att.world_gpu,
+            &self.gl, view_bounds, self.camera.zoom, allow_sync_cities,
+            &att.world, &att.slice_cache, &att.atlas, &att.world_gpu,
             &mut self.frame_scratch.visible_cities,
+        );
+        att.cities.prepare_visible_rural(
+            &self.gl, view_bounds, self.camera.zoom, allow_sync_cities,
+            &att.world, &att.atlas, &att.world_gpu, &mut self.frame_scratch.visible_rural,
         );
         let draw_plan = studio_draw_plan_ref(self.theme);
         record_frame_draws(
@@ -313,9 +311,15 @@ impl BakeoffWebGl2GpuEngine {
         let remaining_tiles = self.ensure_visible_terrain_tiles(max_rtt_tiles);
         let pending_cities = self.prepare_and_draw_scene(now, allow_sync_cities);
         self.timer_ring.end_frame(&self.gl);
+        if let Some(sync) = self.in_flight_sync.take() {
+            self.gl.delete_sync(Some(&sync));
+        }
         if wait_gpu_done {
             self.gl.finish();
             self.timer_ring.poll(&self.gl);
+        } else {
+            self.in_flight_sync = self.gl.fence_sync(GL::SYNC_GPU_COMMANDS_COMPLETE, 0);
+            self.gl.flush();
         }
         (remaining_tiles + pending_cities) as u32
     }

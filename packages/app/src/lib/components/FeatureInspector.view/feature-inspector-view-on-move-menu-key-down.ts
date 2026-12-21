@@ -2,6 +2,7 @@
 import {
   clampPosition,
   describeDragDestination,
+  DRAG_THRESHOLD_PX,
   exceedsDragThreshold,
   getInspectorTabbables,
   KEYBOARD_FAST_STEP_PX,
@@ -10,6 +11,7 @@ import {
   type Point,
   resolveInspectorTabWrap,
   stepPosition,
+  TOUCH_DRAG_THRESHOLD_PX,
 } from '../../inspector-drag.js';
 import type { FeatureInspectorView } from './feature-inspector-view.svelte.js';
 
@@ -78,7 +80,17 @@ export function featureInspectorViewStartPointerDrag(self: FeatureInspectorView,
 export function featureInspectorViewOnPointerMove(self: FeatureInspectorView, event: PointerEvent): void {
   if (!self.activeDrag || event.pointerId !== self.activeDrag.pointerId || !self.props.el) return;
   if (!self.activeDrag.moved) {
-    if (!exceedsDragThreshold(self.activeDrag.startX, self.activeDrag.startY, event.clientX, event.clientY)) {
+    const dragThreshold =
+      event.pointerType === 'mouse' ? DRAG_THRESHOLD_PX : TOUCH_DRAG_THRESHOLD_PX;
+    if (
+      !exceedsDragThreshold(
+        self.activeDrag.startX,
+        self.activeDrag.startY,
+        event.clientX,
+        event.clientY,
+        dragThreshold,
+      )
+    ) {
       return;
     }
     self.activeDrag.moved = true;

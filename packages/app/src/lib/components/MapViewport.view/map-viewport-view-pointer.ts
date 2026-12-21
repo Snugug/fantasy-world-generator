@@ -45,6 +45,18 @@ function isCanvasInspectionTarget(self: MapViewportView, target: EventTarget | n
   return el === self.canvasEl || Boolean(self.canvasEl?.contains(el));
 }
 
+function visibleAnchorCoords(
+  r: MapRendererLike,
+  featureLon: number,
+  featureLat: number,
+  clickLon: number,
+  clickLat: number,
+): [number, number] {
+  const [fx, fy] = r.camera.lonLatToScreen(featureLon, featureLat);
+  const onScreen = fx >= 0 && fx <= r.camera.widthPx && fy >= 0 && fy <= r.camera.heightPx;
+  return onScreen ? [featureLon, featureLat] : [clickLon, clickLat];
+}
+
 /** Shared canvas tap/click inspection dispatch for both pointer-up and fallback click paths. */
 export function mapViewportViewInspectCanvasPoint(
   self: MapViewportView,
@@ -64,24 +76,32 @@ export function mapViewportViewInspectCanvasPoint(
   // Clicking or tapping any drawn label/icon (realm, city, ward, landmark, rural, natural, volcano) inspects it directly.
   if (hitSym?.kind === 'a11y') {
     const clickedFeature = hitSym.feature;
+    // Realm titles can be vertically shifted off their capital star and span wide across the map;
+    // anchor the inspector at the clicked title position instead of jumping to the polity anchor.
+    const [aLon, aLat] =
+      clickedFeature.kind === 'realm'
+        ? [lon, lat]
+        : visibleAnchorCoords(r, clickedFeature.lon, clickedFeature.lat, lon, lat);
     self.props.store.cursorLon = clickedFeature.lon;
     self.props.store.cursorLat = clickedFeature.lat;
     self.props.store.inspectAt(clickedFeature.lon, clickedFeature.lat);
-    self.props.store.inspectPlace(clickedFeature.lon, clickedFeature.lat, clickedFeature);
+    self.props.store.inspectPlace(aLon, aLat, clickedFeature);
   } else if (hitSym?.kind === 'natural-landmark') {
     const clickedNatural = hitSym.landmark;
+    const [aLon, aLat] = visibleAnchorCoords(r, clickedNatural.lon, clickedNatural.lat, lon, lat);
     self.props.store.cursorLon = clickedNatural.lon;
     self.props.store.cursorLat = clickedNatural.lat;
     self.props.store.inspectAt(clickedNatural.lon, clickedNatural.lat);
-    self.props.store.inspectPlace(clickedNatural.lon, clickedNatural.lat, null, {
+    self.props.store.inspectPlace(aLon, aLat, null, {
       forcedNaturalLandmarkId: clickedNatural.id,
     });
   } else if (hitSym?.kind === 'volcano') {
     const clickedVolcano = hitSym.volcano;
+    const [aLon, aLat] = visibleAnchorCoords(r, clickedVolcano.lon, clickedVolcano.lat, lon, lat);
     self.props.store.cursorLon = clickedVolcano.lon;
     self.props.store.cursorLat = clickedVolcano.lat;
     self.props.store.inspectAt(clickedVolcano.lon, clickedVolcano.lat);
-    self.props.store.inspectPlace(clickedVolcano.lon, clickedVolcano.lat, null, {
+    self.props.store.inspectPlace(aLon, aLat, null, {
       forcedVolcanoId: clickedVolcano.id,
     });
   } else {

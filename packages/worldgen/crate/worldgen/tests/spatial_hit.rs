@@ -175,10 +175,15 @@ fn probe_settlement_targets(
             (lm.institution_id.clone(), local_meters_to_lon_lat(s_lon, s_lat, c[0], c[1], radius_m))
         })
     });
-    let bldg_pt = geom.buildings.first().map(|b| {
-        let c = ring_centroid_meters(b.ring.as_slice());
-        local_meters_to_lon_lat(s_lon, s_lat, c[0], c[1], radius_m)
-    });
+    let bldg_pt = geom
+        .buildings
+        .iter()
+        .find(|b| b.holes.as_ref().and_then(|h| h.as_ref()).map_or(true, |h| h.is_empty()))
+        .or_else(|| geom.buildings.first())
+        .map(|b| {
+            let c = ring_centroid_meters(b.ring.as_slice());
+            local_meters_to_lon_lat(s_lon, s_lat, c[0], c[1], radius_m)
+        });
     let ward_pt = geom
         .wards
         .first()

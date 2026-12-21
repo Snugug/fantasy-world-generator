@@ -172,16 +172,20 @@ impl Waters<'_> {
         })
     }
 
-    /// Whether `a -> b` touches the sea or a lake (rivers aside), ends included.
+    /// Whether `a -> b` touches the sea, a lake, or any non-bridgeable water polygon (`!is_dry_land`
+    /// outside bridgeable river centerlines), ends included.
     pub fn seg_ocean_or_lake(&self, a: Point2D, b: Point2D) -> bool {
         if !self.dry.bbox_may_have_water(a, b) {
             return false;
         }
         let has_lake = self.lakes.bbox_hits_any_lake(a, b);
-        let steps = ((self.meters(a, b) / 20.0).ceil() as usize).clamp(2, 48);
+        let has_hydro = self.river_near(a, b, 14.0);
+        let steps = ((self.meters(a, b) / 12.0).ceil() as usize).clamp(3, 96);
         (0..=steps).any(|s| {
-            let [px, py] = lerp(a, b, s as f64 / steps as f64);
-            !self.dry.is_land_not_ocean_or_lake(px, py) || (has_lake && self.lakes.point_in_any_lake(px, py))
+            let p = lerp(a, b, s as f64 / steps as f64);
+            !self.dry.is_land_not_ocean_or_lake(p[0], p[1])
+                || (has_lake && self.lakes.point_in_any_lake(p[0], p[1]))
+                || (!self.dry.is_dry_land(p[0], p[1]) && (!has_hydro || self.river_at(p, 14.0).is_none()))
         })
     }
 
