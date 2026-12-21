@@ -58,7 +58,7 @@ impl<'a> RuralSiteGeometry<'a> {
         let basins = bisect_convex_poly(poly, 2.0, 2.2, &mut self.rng, 1050.0, 15.0);
         for (bi, b) in basins.iter().enumerate() {
             let p = self.roll_parcel_produce(CityGroundKind::Paddy);
-            self.push_ground(b, CityGroundKind::Paddy, ((idx + bi) % 4) as f64, 9.0, Some(p.label), Some(p.good), None);
+            self.push_ground(b, CityGroundKind::Paddy, ((idx + bi) % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
         }
     }
 
@@ -68,7 +68,7 @@ impl<'a> RuralSiteGeometry<'a> {
         for (bi, b) in beds.iter().enumerate() {
             let k = if bi % 2 == 0 { CityGroundKind::Paddy } else { CityGroundKind::Field };
             let p = self.roll_parcel_produce(k);
-            self.push_ground(b, k, ((idx + bi) % 4) as f64, 9.0, Some(p.label), Some(p.good), None);
+            self.push_ground(b, k, ((idx + bi) % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
         }
     }
 
@@ -77,7 +77,7 @@ impl<'a> RuralSiteGeometry<'a> {
         let bands = slice_convex_poly_into_strips(poly, self.ang, 3.0, 2.6);
         for (bi, b) in bands.iter().enumerate() {
             let p = self.roll_parcel_produce(CityGroundKind::Terrace);
-            self.push_ground(b, CityGroundKind::Terrace, ((idx + bi) % 4) as f64, 9.0, Some(p.label), Some(p.good), None);
+            self.push_ground(b, CityGroundKind::Terrace, ((idx + bi) % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
             self.push_enclosure(b, 1.2, 12.0);
         }
     }
@@ -86,7 +86,7 @@ impl<'a> RuralSiteGeometry<'a> {
     fn push_bocage_paddock(&mut self, idx: usize, poly: &[Pt]) {
         let k = if idx % 3 == 0 { CityGroundKind::Pasture } else { CityGroundKind::Field };
         let p = self.roll_parcel_produce(k);
-        self.push_ground(poly, k, (idx % 4) as f64, 9.0, Some(p.label), Some(p.good), None);
+        self.push_ground(poly, k, (idx % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
         self.push_enclosure(poly, 1.3, 12.0);
     }
 
@@ -94,7 +94,7 @@ impl<'a> RuralSiteGeometry<'a> {
     fn push_milpa_plot(&mut self, idx: usize, poly: &[Pt], stats: &PolyStats) {
         let k = if idx % 4 == 0 { CityGroundKind::Orchard } else { CityGroundKind::Field };
         let p = self.roll_parcel_produce(k);
-        self.push_ground(poly, k, (idx % 4) as f64, 9.0, Some(p.label), Some(p.good), None);
+        self.push_ground(poly, k, (idx % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
         let inset = inset_convex_poly(poly, 10.0);
         if inset.len() >= 3 {
             for t in 0..3 {
@@ -114,9 +114,9 @@ impl<'a> RuralSiteGeometry<'a> {
         let fallback_prod = self.roll_parcel_produce(CityGroundKind::Field);
         let use_site_crop = idx % 3 != 2;
         let label: &str = if use_site_crop { &site.specialty } else { fallback_prod.label };
-        let good = if use_site_crop { self.primary_good.unwrap_or(fallback_prod.good) } else { fallback_prod.good };
+        let good = if use_site_crop { self.primary_good.or(fallback_prod.trade_good) } else { fallback_prod.trade_good };
         for (si, s) in strips.iter().enumerate() {
-            self.push_ground(s, CityGroundKind::Field, ((idx + si) % 4) as f64, 9.0, Some(label), Some(good), Some(fallback_prod.form));
+            self.push_ground(s, CityGroundKind::Field, ((idx + si) % 4) as f64, 9.0, Some(label), good, Some(fallback_prod.form));
         }
     }
 }

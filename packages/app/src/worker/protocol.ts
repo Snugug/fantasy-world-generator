@@ -9,7 +9,6 @@ import type {
   Religion,
   RuralSite,
   Settlement,
-  TileCoord,
   Volcano,
   WorldGenerationParams,
   WorldMeta,
@@ -22,14 +21,8 @@ import type {
   PolityGeoSummary,
   TerritoryGeographySummary,
 } from '@fantasy-maps/worldgen';
-import type {
-  CompiledTilePayload,
-  HitTestResult,
-  LineGpuBuffers,
-  PolygonGpuBuffers,
-  SdfGlyphAtlas,
-  SymbolGpuBuffers,
-} from '@fantasy-maps/tiles';
+import type { HitTestResult } from '../lib/renderer/hit-types.js';
+import type { SdfGlyphAtlas } from '../lib/renderer/sdf-glyph-atlas.js';
 
 export type LoadStage =
   | GenerationStage
@@ -68,40 +61,52 @@ export type WorkerRequest =
    * Open the finished world kept under `cacheKey`, the world of `worldSeed` and `params`: replies
    * `generated`, or `cacheMiss` when it is not kept.
    */
-  | { type: 'restore'; requestId: number; cacheKey: string; worldSeed: number; params: GenerateParams }
   | {
-      type: 'requestTile';
+      type: 'restore';
       requestId: number;
-      epoch: number;
-      coord: TileCoord;
-      priority?: 'visible' | 'prefetch';
+      cacheKey: string;
+      worldSeed: number;
+      params: GenerateParams;
     }
-  | { type: 'cancelTiles'; epoch: number; coords: TileCoord[] }
-  | { type: 'cancelBelowZoom'; minEpoch: number }
-  | { type: 'prewarmSettlement'; epoch: number; settlementId: number }
+  | {
+      type: 'attachCanvas';
+      canvas: OffscreenCanvas;
+      widthCssPx: number;
+      heightCssPx: number;
+      dpr: number;
+      styleId: string;
+      visibilityMaskLo: number;
+      visibilityMaskHi: number;
+    }
+  | {
+      type: 'renderFrame';
+      frameSeq: number;
+      centerLon: number;
+      centerLat: number;
+      zoom: number;
+      widthCssPx: number;
+      heightCssPx: number;
+      dpr: number;
+    }
+  | { type: 'resize'; widthCssPx: number; heightCssPx: number; dpr: number; frameSeq?: number }
+  | {
+      type: 'setStyle';
+      styleId: string;
+      visibilityMaskLo: number;
+      visibilityMaskHi: number;
+      frameSeq?: number;
+    }
+  | { type: 'setLayerVisibility'; layerId: string; visible: boolean; frameSeq?: number }
+  | { type: 'setVisibilityMask'; lo: number; hi: number; frameSeq?: number }
+  | { type: 'setLayerOpacity'; layerId: string; opacity: number; frameSeq?: number }
+  | { type: 'setPlanetRadiusMeters'; radiusMeters: number }
+  | { type: 'setHighlightRing'; coords: Float64Array | null; frameSeq?: number }
+  | { type: 'captureRgba'; requestId: number }
+  | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number }
+  | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number }
   | { type: 'invalidateRegion'; bounds: GeoBounds }
   | { type: 'invalidateSettlement'; settlementId: number; bounds?: GeoBounds }
-  | { type: 'hitTest'; requestId: number; lon: number; lat: number; zoom: number }
-  | { type: 'firstTilesReady' }
-  | { type: 'requestCityA11y'; requestId: number; epoch: number; settlementId: number }
-  /** Lazily builds the Religions GeoJSON overlay (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableReligionsOverlay'; epoch: number; coords: TileCoord[] }
-  /** Lazily builds the Languages GeoJSON overlay (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableLanguagesOverlay'; epoch: number; coords: TileCoord[] }
-  /** Lazily builds the Cultures GeoJSON overlay (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableCulturesOverlay'; epoch: number; coords: TileCoord[] }
-  /** Lazily builds the Provinces GeoJSON overlay bundle (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableProvincesOverlay'; epoch: number; coords: TileCoord[] }
-  /** Lazily builds the Municipalities GeoJSON overlay bundle (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableMunicipalitiesOverlay'; epoch: number; coords: TileCoord[] }
-  /** Lazily builds the Volcanoes symbol overlay (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableVolcanoesOverlay'; epoch: number; coords: TileCoord[] }
-  /** Lazily builds the Seismic Zones + Fault Lines overlays (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableSeismicOverlay'; epoch: number; coords: TileCoord[] }
-  /** Lazily builds the land-cell grid outlines overlay (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableCellsOverlay'; epoch: number; coords: TileCoord[] }
-  /** Lazily builds the Rural Land Use + Countryside Sites overlays (0 ms when unused) and patches cached tiles. */
-  | { type: 'enableLandUseOverlay'; epoch: number; coords: TileCoord[] };
+  | { type: 'prewarmSettlement'; epoch: number; settlementId: number };
 
 export type {
   CityA11yLandmark,
@@ -145,43 +150,6 @@ export type WorkerResponse =
   | { type: 'cacheMiss'; requestId: number }
   /** The world asked for was kept from before and is being opened, not made. */
   | { type: 'madeBefore'; requestId: number }
-  | {
-      type: 'tile';
-      requestId: number;
-      epoch: number;
-      payload: CompiledTilePayload;
-      priority?: 'visible' | 'prefetch';
-      fromCache?: boolean;
-    }
-  | {
-      type: 'tilePolygonPatch';
-      epoch: number;
-      coord: TileCoord;
-      source: 'religions' | 'languages' | 'cultures' | 'seismic-zones' | 'land-use';
-      buffer: PolygonGpuBuffers;
-    }
-  | {
-      type: 'tileLayerPatch';
-      epoch: number;
-      coord: TileCoord;
-      polygons?: Record<string, PolygonGpuBuffers>;
-      lines?: Record<string, LineGpuBuffers>;
-      symbols?: Record<string, SymbolGpuBuffers>;
-    }
-  | {
-      type: 'tileLinePatch';
-      epoch: number;
-      coord: TileCoord;
-      source: 'fault-lines' | 'cells';
-      buffer: LineGpuBuffers;
-    }
-  | {
-      type: 'tileSymbolPatch';
-      epoch: number;
-      coord: TileCoord;
-      source: 'volcanoes' | 'rural-sites';
-      buffer: SymbolGpuBuffers;
-    }
   | { type: 'hitResult'; requestId: number; result: HitTestResult | null }
   | {
       type: 'cityA11y';
@@ -198,4 +166,6 @@ export type WorkerResponse =
       phase: 'start' | 'end';
       elapsedMs: number;
     }
+  | { type: 'frameRendered'; frameSeq: number; pendingTiles: number; visibleSymbols?: Float32Array }
+  | { type: 'capturedRgba'; requestId: number; width: number; height: number; rgba: Uint8Array }
   | { type: 'error'; requestId: number; message: string };

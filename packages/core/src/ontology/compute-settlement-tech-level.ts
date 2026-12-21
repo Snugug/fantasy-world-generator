@@ -1,20 +1,46 @@
-// `Polity`, `Province`, `Municipality`, `AdministrativeTier`, `InstitutionDomain` and what goes with them.
-import type { PolityRegime, PolitySovereignty } from './historical-architectural-styles.js';
+// Re-exports generated Rust ontology types alongside UI fill palettes.
+export {
+  ARCHITECTURE_LAYERING_MODES,
+  SETTLEMENT_TECH_LEVELS,
+  type AdministrativeTier,
+  type ArchitectureLayeringMode,
+  type Institution,
+  type InstitutionDistribution,
+  type InstitutionDomain,
+  type InstitutionKind,
+  type InstitutionScale,
+  type Municipality,
+  type Polity,
+  type Province,
+  type SettlementTechLevel,
+  type UrbanDensity,
+  type WardLandUse,
+  type WealthStratum,
+} from '../generated/index.js';
+import type { InstitutionKind } from '../generated/index.js';
 
-export interface Polity {
-  id: number;
-  name: string;
-  colorHex: string;
-  sovereignty: PolitySovereignty;
-  suzerainPolityId: number | null;
-  regime: PolityRegime;
-  capitalSettlementId: number;
-  dominantCultureId: number;
-  officialLanguageIds: number[];
-  officialReligionIds: number[];
-  stateReligionId: number | null;
-  pinned: boolean;
-}
+export type CivicInstitutionKind = Extract<
+  InstitutionKind,
+  | 'palace' | 'parliament' | 'town-hall' | 'chancellery' | 'courthouse' | 'treasury' | 'mint'
+  | 'embassy' | 'prison' | 'granary' | 'park' | 'garden' | 'plaza' | 'racecourse' | 'arena'
+  | 'theater' | 'bathhouse' | 'waterworks'
+>;
+export type MilitaryInstitutionKind = Extract<
+  InstitutionKind,
+  'guardhouse' | 'barracks' | 'armory' | 'naval-yard' | 'citadel'
+>;
+export type ReligiousInstitutionKind = Extract<
+  InstitutionKind,
+  'shrine' | 'temple' | 'monastery' | 'necropolis'
+>;
+export type EducationInstitutionKind = Extract<
+  InstitutionKind,
+  'school' | 'scriptorium' | 'library' | 'archive' | 'academy' | 'university' | 'observatory' | 'arcane-spire'
+>;
+export type CommercialInstitutionKind = Exclude<
+  InstitutionKind,
+  CivicInstitutionKind | MilitaryInstitutionKind | ReligiousInstitutionKind | EducationInstitutionKind
+>;
 
 /** Exact 12-slot pastel polity fill RGB table shared with WebGL `polityColor(rawIdx)` (`idx = mod(polityId, 12)`). */
 export const POLITY_FILL_PALETTE_RGB: readonly (readonly [number, number, number])[] = [
@@ -43,189 +69,3 @@ export const SUBDIVISION_TINT_SHIFTS_RGB: readonly (readonly [number, number, nu
   [-0.08, -0.13, -0.15],
   [0.16, 0.16, 0.12],
 ] as const;
-
-export interface Province {
-  /** 1-indexed unique province ID (0 = unclaimed / no province). */
-  id: number;
-  /** Parent Polity.id. */
-  polityId: number;
-  /** Anchor settlement ID (the polity's capital or a provincial seat). */
-  seatSettlementId: number;
-  /** Short regional name (e.g. "Valenmark"). */
-  name: string;
-  /** Regime- and context-matched administrative form (e.g. "Duchy", "March", "Diocese", "Crownland"). */
-  form: string;
-  /** Formal full title (e.g. "Duchy of Valenmark"). */
-  fullName: string;
-  /** Tonal hex variant matching the exact WebGL subdivision fill color. */
-  colorHex: string;
-  /** 0..5 graph-colored tonal variation slot within the parent polity. */
-  tintIndex: number;
-  /** True for the province anchored on the polity's national capital. */
-  isCapitalProvince: boolean;
-  /** Protects name, form, seat, tintIndex, and colorHex across selective recompute. */
-  pinned: boolean;
-}
-
-export interface Municipality {
-  /** 1-indexed unique municipality ID (0 = unclaimed / no municipality). */
-  id: number;
-  /** Parent Polity.id. */
-  polityId: number;
-  /** Parent Province.id (strictly nested). */
-  provinceId: number;
-  /** Anchor settlement ID (capital, provincial seat, or municipal seat). */
-  seatSettlementId: number;
-  /** Local seat-derived name (e.g. "Oakhaven"). */
-  name: string;
-  /** Regime-matched local administrative form (e.g. "Shire", "Commune", "Parish", "Borough"). */
-  form: string;
-  /** Formal full title (e.g. "Shire of Oakhaven"). */
-  fullName: string;
-  /** Tonal hex variant matching the exact WebGL subdivision fill color. */
-  colorHex: string;
-  /** 0..5 graph-colored tonal variation slot within the parent province. */
-  tintIndex: number;
-  /** Protects name, form, seat, tintIndex, and colorHex across selective recompute. */
-  pinned: boolean;
-}
-
-export type AdministrativeTier = 'none' | 'municipal' | 'provincial' | 'capital';
-
-export type InstitutionDomain = 'civic' | 'military' | 'religious' | 'education' | 'commercial';
-
-export type CivicInstitutionKind =
-  | 'palace'
-  | 'parliament'
-  | 'town-hall'
-  | 'chancellery'
-  | 'courthouse'
-  | 'treasury'
-  | 'mint'
-  | 'embassy'
-  | 'prison'
-  | 'granary'
-  | 'park'
-  | 'garden'
-  | 'plaza'
-  | 'racecourse'
-  | 'arena'
-  | 'theater'
-  | 'bathhouse'
-  | 'waterworks';
-
-export type MilitaryInstitutionKind =
-  | 'guardhouse'
-  | 'barracks'
-  | 'armory'
-  | 'naval-yard'
-  | 'citadel';
-
-export type ReligiousInstitutionKind = 'shrine' | 'temple' | 'monastery' | 'necropolis';
-
-export type EducationInstitutionKind =
-  | 'school'
-  | 'scriptorium'
-  | 'library'
-  | 'archive'
-  | 'academy'
-  | 'university'
-  | 'observatory'
-  | 'arcane-spire';
-
-export type CommercialInstitutionKind =
-  | 'market'
-  | 'guildhall'
-  | 'bank'
-  | 'customs-house'
-  | 'warehouse'
-  | 'caravanserai'
-  | 'harbor'
-  | 'tavern'
-  | 'inn'
-  | 'manufactory'
-  | 'mill'
-  | 'bakery'
-  | 'brewery'
-  | 'distillery'
-  | 'smithy'
-  | 'tannery'
-  | 'kiln'
-  | 'carpenter'
-  | 'tailor'
-  | 'jeweler'
-  | 'general-store'
-  | 'glassworks'
-  | 'stonemason'
-  | 'paper-mill'
-  | 'rail-station'
-  | 'skyport'
-  | 'teleportation-circle';
-
-export type InstitutionKind =
-  | CivicInstitutionKind
-  | MilitaryInstitutionKind
-  | ReligiousInstitutionKind
-  | EducationInstitutionKind
-  | CommercialInstitutionKind;
-
-export const SETTLEMENT_TECH_LEVELS = [
-  'agrarian',
-  'craft-guild',
-  'scholarly',
-  'arcane',
-  'industrial',
-  'aeronautical',
-  'arcane-nexus',
-] as const;
-
-export type SettlementTechLevel = (typeof SETTLEMENT_TECH_LEVELS)[number];
-
-export type InstitutionScale = 'minor' | 'standard' | 'major' | 'monumental';
-
-export type InstitutionDistribution =
-  | 'landmark'
-  | 'compound'
-  | 'clustered'
-  | 'dispersed'
-  | 'portal'
-  | 'hierarchical';
-
-export interface Institution {
-  id: string;
-  domain: InstitutionDomain;
-  kind: InstitutionKind;
-  scale: InstitutionScale;
-  distribution: InstitutionDistribution;
-  fortified: boolean;
-  tag?: string;
-  anchoredWardId?: string;
-  pinned: boolean;
-}
-
-export type WardLandUse =
-  | 'residential'
-  | 'commercial'
-  | 'artisanal'
-  | 'industrial'
-  | 'maritime'
-  | 'civic'
-  | 'sacred'
-  | 'academic'
-  | 'military'
-  | 'parkland'
-  | 'agrarian';
-
-export type WealthStratum = 'destitute' | 'poor' | 'modest' | 'affluent' | 'elite';
-
-export type UrbanDensity = 'sparse' | 'moderate' | 'dense';
-
-export const ARCHITECTURE_LAYERING_MODES = [
-  'native',
-  'conquest-overlay',
-  'dual-city',
-  'reoccupied-ruin',
-  'syncretic',
-] as const;
-
-export type ArchitectureLayeringMode = (typeof ARCHITECTURE_LAYERING_MODES)[number];

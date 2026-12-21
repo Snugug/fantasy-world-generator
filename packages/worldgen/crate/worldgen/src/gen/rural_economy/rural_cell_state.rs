@@ -49,6 +49,7 @@ pub(super) fn prepare_rural_cell_state(state: &mut WorldState, pinned: &PinnedRu
     classify_rural_land_use(state, &mut land_use, seed, has_seismic, &culture_by_id, &pre);
     let CellPrecompute {
         on_land_route,
+        on_drawn_river: _,
         hop_dist,
         nearest_sett_id,
         is_settlement_cell,

@@ -10,16 +10,20 @@ pub trait Elem: Copy + Default + 'static {
     const KIND: u8;
     const SIZE: usize;
     const NAME: &'static str;
+    #[cfg(feature = "ts-export")]
+    const TS_NAME: &'static str;
     fn write_le(self, out: &mut Vec<u8>);
     fn read_le(b: &[u8]) -> Self;
 }
 
 macro_rules! elem {
-    ($t:ty, $kind:expr, $name:expr) => {
+    ($t:ty, $kind:expr, $name:expr, $ts_name:expr) => {
         impl Elem for $t {
             const KIND: u8 = $kind;
             const SIZE: usize = std::mem::size_of::<$t>();
             const NAME: &'static str = $name;
+            #[cfg(feature = "ts-export")]
+            const TS_NAME: &'static str = $ts_name;
             #[inline]
             fn write_le(self, out: &mut Vec<u8>) {
                 out.extend_from_slice(&self.to_le_bytes());
@@ -31,18 +35,33 @@ macro_rules! elem {
         }
     };
 }
-elem!(i8, 1, "\0jsb:Int8Array");
-elem!(u8, 2, "\0jsb:Uint8Array");
-elem!(i16, 4, "\0jsb:Int16Array");
-elem!(u16, 5, "\0jsb:Uint16Array");
-elem!(i32, 6, "\0jsb:Int32Array");
-elem!(u32, 7, "\0jsb:Uint32Array");
-elem!(f32, 8, "\0jsb:Float32Array");
-elem!(f64, 9, "\0jsb:Float64Array");
+elem!(i8, 1, "\0jsb:Int8Array", "Int8Array");
+elem!(u8, 2, "\0jsb:Uint8Array", "Uint8Array");
+elem!(i16, 4, "\0jsb:Int16Array", "Int16Array");
+elem!(u16, 5, "\0jsb:Uint16Array", "Uint16Array");
+elem!(i32, 6, "\0jsb:Int32Array", "Int32Array");
+elem!(u32, 7, "\0jsb:Uint32Array", "Uint32Array");
+elem!(f32, 8, "\0jsb:Float32Array", "Float32Array");
+elem!(f64, 9, "\0jsb:Float64Array", "Float64Array");
 
 /// A JS typed array (`Float32Array`, `Uint16Array`, ...) of element type `T`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Typed<T: Elem>(pub Vec<T>);
+
+#[cfg(feature = "ts-export")]
+impl<T: Elem> ts_rs::TS for Typed<T> {
+    type WithoutGenerics = Self;
+    type OptionInnerType = Self;
+    fn ident(_cfg: &ts_rs::Config) -> String {
+        T::TS_NAME.to_owned()
+    }
+    fn name(_cfg: &ts_rs::Config) -> String {
+        T::TS_NAME.to_owned()
+    }
+    fn inline(cfg: &ts_rs::Config) -> String {
+        Self::name(cfg)
+    }
+}
 
 pub type Int8Array = Typed<i8>;
 pub type Uint8Array = Typed<u8>;

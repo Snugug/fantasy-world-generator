@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BUILT_IN_STYLES, CLEAN_ATLAS_STYLE } from '@fantasy-maps/renderer';
+import { BUILT_IN_STYLES, CLEAN_ATLAS_STYLE } from '../src/lib/map-style/index.js';
 import {
   createDefaultBackend,
   IdbBackend,

@@ -4,6 +4,7 @@ import {
   DRAG_THRESHOLD_PX,
   KEYBOARD_FAST_STEP_PX,
   KEYBOARD_STEP_PX,
+  TOUCH_DRAG_THRESHOLD_PX,
   clampPosition,
   describeDragDestination,
   dockPosition,
@@ -22,6 +23,9 @@ describe('inspector-drag geometry helpers', () => {
     expect(exceedsDragThreshold(100, 100, 102, 102)).toBe(false);
     expect(exceedsDragThreshold(100, 100, 103, 103)).toBe(true);
     expect(DRAG_THRESHOLD_PX).toBe(4);
+    expect(TOUCH_DRAG_THRESHOLD_PX).toBe(12);
+    expect(exceedsDragThreshold(100, 100, 104, 104, TOUCH_DRAG_THRESHOLD_PX)).toBe(false);
+    expect(exceedsDragThreshold(100, 100, 112, 100, TOUCH_DRAG_THRESHOLD_PX)).toBe(true);
   });
 
   it('clamps positions within viewport bounds and handles oversized panels', () => {

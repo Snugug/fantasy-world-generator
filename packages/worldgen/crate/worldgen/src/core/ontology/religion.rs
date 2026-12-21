@@ -20,12 +20,14 @@ string_enum! {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Deity {
     pub id: String,
     pub name: String,
     pub kind: SacredFigureKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub epithet: Option<String>,
     pub sphere: String,
     pub rank: DeityRank,
@@ -33,6 +35,7 @@ pub struct Deity {
 
 /// `liturgicalLanguageId` is added by the languages stage, so it comes last.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Religion {
     pub id: u32,
@@ -42,20 +45,24 @@ pub struct Religion {
     pub outreach: ReligionOutreach,
     pub origin_kind: ReligionOriginKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub parent_religion_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub secondary_parent_religion_id: Option<u32>,
     pub deities: Vec<Deity>,
     pub tenets: Vec<String>,
     pub center_settlement_id: u32,
     pub holy_site_settlement_ids: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub origin_culture_id: Option<u32>,
     pub expansionism: f64,
     pub color_hex: String,
     pub is_cult: bool,
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub liturgical_language_id: Option<u32>,
 }
 

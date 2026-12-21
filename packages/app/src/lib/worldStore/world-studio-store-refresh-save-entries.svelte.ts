@@ -20,8 +20,10 @@ import { generatorFingerprint } from '../saves/generator-version.js';
 import type { SaveEntry } from '../saves/opfs-store.js';
 import { linkedSave, worldNameOnStart } from '../saves/studio-saves.js';
 import { applyTransportTechToStyle } from '../studioHelpers.js';
+import type { WorkerRequest } from '../../worker/protocol.js';
+import type { MapStyleSpec } from '../map-style/index.js';
+import { StudioRendererClient } from '../renderer/studio-renderer-client.js';
 import type { WorldStudioStore } from './world-studio-store.js';
-import { MapRenderer, type MapStyleSpec } from '@fantasy-maps/renderer';
 
 /** Consumes any pending camera-centering suppression for a programmatically restored feature focus. */
 export function worldStudioStoreConsumeSuppressFocusCenter(self: WorldStudioStore, featureId: string): boolean {
@@ -141,14 +143,36 @@ export function worldStudioStoreApplySettings(self: WorldStudioStore, world: Wor
 }
 
 /** `WorldStudioStore.attachCanvas`. */
-export function worldStudioStoreAttachCanvas(self: WorldStudioStore, canvas: HTMLCanvasElement): void {
-  self.renderer = new MapRenderer(canvas, {
+export function worldStudioStoreAttachCanvas(
+  self: WorldStudioStore,
+  renderCanvas: HTMLCanvasElement,
+  htmlOverlayCanvas: HTMLCanvasElement | null = null,
+): void {
+  self.renderer = new StudioRendererClient({
+    renderCanvas,
+    htmlOverlayCanvas,
     initialStyle: applyTransportTechToStyle(
       $state.snapshot(self.activeStyle) as MapStyleSpec,
       self.builtTransportTech,
     ),
-    onRequestTile: (coord) => self.requestTile(coord),
+    transport: {
+      post: (msg, transfer) => self.post(msg as WorkerRequest, transfer),
+      captureRgba: () => self.captureRendererRgba(),
+    },
+    onPendingTilesChange: (pendingCount) => {
+      self.pendingTileCount = pendingCount;
+    },
   });
+  if (typeof window !== 'undefined') {
+    (
+      window as unknown as {
+        __fmgCaptureRgba?: () => Promise<{ width: number; height: number; rgba: Uint8Array }>;
+      }
+    ).__fmgCaptureRgba = () => {
+      if (!self.renderer) return Promise.reject(new Error('Renderer not attached'));
+      return self.renderer.captureRgba();
+    };
+  }
   if (self.pendingInitialCamera) {
     self.renderer.camera.centerAt(
       self.pendingInitialCamera.lon,

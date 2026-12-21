@@ -2,7 +2,7 @@
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 use super::{surface_of, surface_rank};
-use super::find_upgrade_line::{edge_keys_of, move_link, settle_surfaces, EdgeUsers};
+use super::find_upgrade_line::{edge_keys_of, move_link, prune_unused_edges, settle_surfaces, EdgeUsers};
 use super::run_paved_step::without_loops;
 use super::through_towns_on_the_way::mesh_step;
 use crate::core::WorldState;
@@ -27,7 +27,7 @@ pub(super) struct SwapPlan {
 impl SwapPlan {
     /// Raises the road taken to `surface`, moves the links, and lets the road given up fall
     /// back to what its remaining links need.
-    pub(super) fn apply(self, net: &mut LandNetwork, users: &mut EdgeUsers, surface: RoadSurface) {
+    pub(super) fn apply(self, state: &WorldState, net: &mut LandNetwork, users: &mut EdgeUsers, surface: RoadSurface) {
         let take = self.take;
         for q in 0..take.len() - 1 {
             let ek = road_edge_key(take[q], take[q + 1]);
@@ -52,6 +52,7 @@ impl SwapPlan {
             move_link(users, net, m.link_idx, m.cells);
         }
         settle_surfaces(net, &before, Some(users));
+        prune_unused_edges(state, net, &before, Some(users));
     }
 }
 

@@ -1,5 +1,5 @@
 import { BIOMES, type TransportTechParams } from '@fantasy-maps/core';
-import { CLEAN_ATLAS_STYLE, FANTASY_PARCHMENT_STYLE, type MapStyleSpec } from '@fantasy-maps/renderer';
+import { CLEAN_ATLAS_STYLE, FANTASY_PARCHMENT_STYLE, type MapStyleSpec } from '../src/lib/map-style/index.js';
 import { describe, expect, it } from 'vitest';
 import { mapLegend, type LegendSection } from '../src/lib/map-legend';
 

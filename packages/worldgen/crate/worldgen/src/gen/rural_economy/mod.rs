@@ -27,4 +27,7 @@ mod spur_router;
 
 pub use generate_rural_economy::generate_rural_economy;
 pub use remap_rural_sites::remap_rural_sites;
-pub use resolve_mine_deposit::{resolve_agrarian_regime, resolve_mine_deposit};
+pub use resolve_mine_deposit::{
+    resolve_agrarian_regime, resolve_mine_deposit, RICE_PADDY_MONSOON_MIN_PRECIP_MM, RICE_PADDY_MONSOON_MIN_TEMP_C,
+    RICE_PADDY_RIVER_MIN_TEMP_C,
+};

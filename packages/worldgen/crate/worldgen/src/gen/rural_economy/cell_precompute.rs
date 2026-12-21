@@ -7,6 +7,7 @@ use std::f64::consts::PI;
 
 pub(crate) struct CellPrecompute {
     pub on_land_route: Vec<u8>,
+    pub on_drawn_river: Vec<u8>,
     pub hop_dist: Vec<u8>,
     pub nearest_sett_id: Vec<i32>,
     pub is_settlement_cell: Vec<u8>,
@@ -36,12 +37,14 @@ struct CellTerrain {
 
 pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecompute {
     let on_land_route = land_route_cells(state, n);
+    let on_drawn_river = drawn_river_cells(state, n);
     let SettlementRings { hop_dist, nearest_sett_id, is_settlement_cell, sorted_settlements } =
         settlement_hop_rings(state, n);
     let CellTerrain { slope_grade, touches_coast, touches_salt_lake, flow_angle } = cell_terrain(state, n);
 
     CellPrecompute {
         on_land_route,
+        on_drawn_river,
         hop_dist,
         nearest_sett_id,
         is_settlement_cell,
@@ -51,6 +54,47 @@ pub(crate) fn precompute_rural_cells(state: &WorldState, n: usize) -> CellPrecom
         touches_salt_lake,
         flow_angle,
     }
+}
+
+/// Marks every Voronoi cell traversed by an actual rendered river stem or secondary channel.
+fn drawn_river_cells(state: &WorldState, n: usize) -> Vec<u8> {
+    let mut on_river = vec![0u8; n];
+    if n == 0 {
+        return on_river;
+    }
+    let mesh = &state.mesh;
+    let mut hint = 0usize;
+    let mut mark_polyline = |coords: &[f32]| {
+        let mut i = 0;
+        while i + 1 < coords.len() {
+            let lon = coords[i] as f64;
+            let lat = coords[i + 1] as f64;
+            let c = mesh.nearest_cell(lon, lat, hint);
+            if c < n {
+                on_river[c] = 1;
+                hint = c;
+            }
+            if i + 3 < coords.len() {
+                let mlon = (lon + coords[i + 2] as f64) * 0.5;
+                let mlat = (lat + coords[i + 3] as f64) * 0.5;
+                let mc = mesh.nearest_cell(mlon, mlat, hint);
+                if mc < n {
+                    on_river[mc] = 1;
+                    hint = mc;
+                }
+            }
+            i += 2;
+        }
+    };
+    for rv in &state.rivers {
+        mark_polyline(&rv.coordinates);
+        if let Some(ref channels) = rv.channels {
+            for ch in channels {
+                mark_polyline(&ch.coordinates);
+            }
+        }
+    }
+    on_river
 }
 
 /// The typical distance between neighbouring cell centres, from the map area per cell.

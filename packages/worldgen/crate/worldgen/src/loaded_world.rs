@@ -24,25 +24,30 @@ fn encode<T: Serialize>(value: &T, what: &str) -> Result<Vec<u8>, String> {
 /// and per-settlement city synthesis without re-encoding.
 pub struct LoadedWorld {
     pub state: WorldState,
-    caches: crate::gen::city::CityCaches,
+    /// Pool of reusable `CityCaches` instances checked out per synthesis call so concurrent city
+    /// synthesis across Rayon workers never serializes on a single coarse lock.
+    caches: std::sync::Mutex<Vec<crate::gen::city::CityCaches>>,
     terrain_tile: Option<crate::terrain_tile::TerrainTileCache>,
     pre_tri_rivers: Option<Vec<crate::terrain_tile::PreTriPoly>>,
     pre_river_lines: Option<Vec<crate::terrain_tile::PreprojectedRiverLine>>,
     static_vector_tiles: Option<crate::vector_tile::StaticVectorTileCache>,
     /// Natural landmarks, extracted on first request (`summaries`).
-    pub(crate) natural_landmarks: Option<crate::gen::natural_landmarks::NaturalLandmarks>,
+    pub(crate) natural_landmarks: std::sync::OnceLock<crate::gen::natural_landmarks::NaturalLandmarks>,
+    /// Lazily built spatial hit-test index (`spatial_hit`).
+    pub(crate) spatial_hit: std::sync::OnceLock<crate::spatial_hit::SpatialHitIndex>,
 }
 
 impl LoadedWorld {
-    fn from_state(state: WorldState) -> Self {
+    pub fn from_state(state: WorldState) -> Self {
         Self {
             state,
-            caches: crate::gen::city::CityCaches::new(),
+            caches: std::sync::Mutex::new(Vec::new()),
             terrain_tile: None,
             pre_tri_rivers: None,
             pre_river_lines: None,
             static_vector_tiles: None,
-            natural_landmarks: None,
+            natural_landmarks: std::sync::OnceLock::new(),
+            spatial_hit: std::sync::OnceLock::new(),
         }
     }
 
@@ -81,11 +86,13 @@ impl LoadedWorld {
     }
 
     fn invalidate_tile_caches(&mut self) {
+        self.caches.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.terrain_tile = None;
         self.pre_tri_rivers = None;
         self.pre_river_lines = None;
         self.static_vector_tiles = None;
-        self.natural_landmarks = None;
+        self.natural_landmarks = std::sync::OnceLock::new();
+        self.spatial_hit = std::sync::OnceLock::new();
     }
 
     pub fn to_jsb(&self) -> Result<Vec<u8>, String> {
@@ -117,12 +124,8 @@ impl LoadedWorld {
         let mut channels = 0u32;
         let mut polys = 0u32;
         for r in &self.state.rivers {
-            if let Some(ch) = &r.channels {
-                channels = channels.saturating_add(ch.len() as u32);
-            }
-            if let Some(wp) = &r.water_polygons {
-                polys = polys.saturating_add(wp.len() as u32);
-            }
+            channels = channels.saturating_add(r.channels.as_ref().map_or(0, Vec::len) as u32);
+            polys = polys.saturating_add(r.water_polygons.as_ref().map_or(0, Vec::len) as u32);
         }
         vec![channels, polys]
     }
@@ -163,18 +166,10 @@ impl LoadedWorld {
                 )
             },
         );
-        if let Some(v) = t_new {
-            self.terrain_tile = Some(v);
-        }
-        if let Some(v) = sv_new {
-            self.static_vector_tiles = Some(v);
-        }
-        if let Some(v) = rw_new {
-            self.pre_tri_rivers = Some(v);
-        }
-        if let Some(v) = rl_new {
-            self.pre_river_lines = Some(v);
-        }
+        self.terrain_tile = self.terrain_tile.take().or(t_new);
+        self.static_vector_tiles = self.static_vector_tiles.take().or(sv_new);
+        self.pre_tri_rivers = self.pre_tri_rivers.take().or(rw_new);
+        self.pre_river_lines = self.pre_river_lines.take().or(rl_new);
     }
 
     /// Compiles terrain field + 8 static vector layers + river water/bars + river lines in ONE
@@ -235,14 +230,104 @@ impl LoadedWorld {
     }
 
     /// `synthesizeSettlementGeometry(state, state.settlements[index])`.
-    pub fn synthesize_settlement_geometry_jsb(&mut self, index: usize) -> Result<Vec<u8>, String> {
-        let settlement = self.state.settlements.get(index).ok_or_else(|| format!("no settlement at index {index}"))?;
-        let geometry = crate::gen::city::synthesize_city::synthesize_settlement_geometry(&self.state, settlement, &self.caches);
+    pub fn synthesize_settlement_geometry_jsb(&self, index: usize) -> Result<Vec<u8>, String> {
+        let geometry = self
+            .synthesize_settlement_geometry(index)
+            .ok_or_else(|| format!("no settlement at index {index}"))?;
         encode(&geometry, "settlement geometry")
     }
 
+    /// Read-only accessor for the built `TerrainTileCache` (`ensure_tile_caches` initializes it).
+    pub fn terrain_tile_cache(&self) -> Option<&crate::terrain_tile::TerrainTileCache> {
+        self.terrain_tile.as_ref()
+    }
+
+    /// Read-only accessor for the built `StaticVectorTileCache` (`ensure_tile_caches` initializes it).
+    pub fn static_vector_tile_cache(&self) -> Option<&crate::vector_tile::StaticVectorTileCache> {
+        self.static_vector_tiles.as_ref()
+    }
+
+    /// Read-only accessor for pre-triangulated river polygons (`ensure_tile_caches` initializes it).
+    pub fn pre_tri_rivers(&self) -> Option<&[crate::terrain_tile::PreTriPoly]> {
+        self.pre_tri_rivers.as_deref()
+    }
+
+    /// Read-only accessor for preprojected river centrelines (`ensure_tile_caches` initializes it).
+    pub fn pre_river_lines(&self) -> Option<&[crate::terrain_tile::PreprojectedRiverLine]> {
+        self.pre_river_lines.as_deref()
+    }
+
+    /// Thread-safe settlement geometry synthesis checking out a reusable `CityCaches` from the
+    /// pool so concurrent cities synthesize in parallel without holding a global mutex.
+    pub fn synthesize_settlement_geometry(&self, index: usize) -> Option<crate::core::RealizedSettlementGeometry> {
+        let settlement = self.state.settlements.get(index)?;
+        let caches = self
+            .caches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop()
+            .unwrap_or_default();
+        let geom = crate::gen::city::synthesize_city::synthesize_settlement_geometry(
+            &self.state,
+            settlement,
+            &caches,
+        );
+        self.caches.lock().unwrap_or_else(|e| e.into_inner()).push(caches);
+        Some(geom)
+    }
+
+    /// Collects all unique non-ASCII characters (plus their uppercase forms) from world polity,
+    /// settlement, ward, river, waterbody, volcano, and rural-site names so every rendering engine
+    /// builds the exact same glyph atlas charset.
+    pub fn world_extra_chars(&self) -> String {
+        let mut chars = Vec::new();
+        let mut push_str = |s: &str| {
+            for ch in s.chars() {
+                if !ch.is_ascii() {
+                    chars.push(ch);
+                    for uc in ch.to_uppercase() {
+                        if !uc.is_ascii() {
+                            chars.push(uc);
+                        }
+                    }
+                }
+            }
+        };
+        for p in &self.state.polities {
+            push_str(&p.name);
+        }
+        for s in &self.state.settlements {
+            push_str(&s.name);
+            for w in &s.wards {
+                push_str(&w.name);
+            }
+            if let Some(ref g) = s.realized_geometry {
+                for l in &g.labels {
+                    push_str(&l.text);
+                }
+            }
+        }
+        for r in &self.state.rivers {
+            push_str(&r.name);
+        }
+        for w in &self.state.waterbodies {
+            if let Some(ref name) = w.name {
+                push_str(name);
+            }
+        }
+        for v in &self.state.volcanoes {
+            push_str(&v.name);
+        }
+        for rs in self.state.rural_sites.as_deref().unwrap_or(&[]) {
+            push_str(&rs.name);
+        }
+        chars.sort_unstable();
+        chars.dedup();
+        chars.into_iter().collect()
+    }
+
     /// `synthesizeRuralSiteGeometry(state, state.ruralSites[index])`.
-    pub fn synthesize_rural_site_geometry_jsb(&mut self, index: usize) -> Result<Vec<u8>, String> {
+    pub fn synthesize_rural_site_geometry_jsb(&self, index: usize) -> Result<Vec<u8>, String> {
         let site = self
             .state
             .rural_sites
@@ -252,5 +337,12 @@ impl LoadedWorld {
             .ok_or_else(|| format!("no rural site at index {index}"))?;
         let geometry = crate::gen::rural_site_geometry::synthesize_rural_site_geometry(&self.state, site);
         encode(&geometry, "rural site geometry")
+    }
+
+    /// Executes spatial hit-testing on the resident world and returns the JSB-encoded `HitTestResult`.
+    pub fn hit_test_jsb(&self, lon: f64, lat: f64, zoom: f64) -> Result<Vec<u8>, String> {
+        let idx = self.ensure_spatial_hit_index();
+        let result = idx.query(self, lon, lat, zoom);
+        encode(&result, "hit test")
     }
 }

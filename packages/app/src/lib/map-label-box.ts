@@ -1,4 +1,4 @@
-import type { SdfGlyphAtlas } from '@fantasy-maps/tiles';
+import type { SdfGlyphAtlas } from './renderer/sdf-glyph-atlas.js';
 
 /**
  * How big the map draws a name, so the keyboard focus frame can sit exactly round it (owner,

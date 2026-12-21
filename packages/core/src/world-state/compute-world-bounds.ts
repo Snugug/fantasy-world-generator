@@ -1,6 +1,35 @@
 // `LandmassTemplate`, `MapFormatId`, `MapOrientation`, `MapAspectId`, `MapAspectPreset`, `getFormatLandscapeRatio` and what goes with them.
-import { degToRad, EARTH_RADIUS_METERS, type GeoBounds, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from '../geo.js';
-import type { WorldTone } from '../ontology.js';
+export {
+  CANONICAL_LANDMASS_TEMPLATES,
+  CLIMATE_BAND_IDS,
+  LANDMASS_TEMPLATES,
+  MAP_ASPECT_IDS,
+  MAP_FORMAT_IDS,
+  MAP_ORIENTATIONS,
+  TRAVEL_MODES,
+  type ClimateBandId,
+  type LandmassTemplate,
+  type MapAspectId,
+  type MapFormatId,
+  type MapOrientation,
+  type SettlementCountParam,
+  type TransportTechOverrides,
+  type TransportTechParams,
+  type TravelMode,
+  type WorldGenerationOverrides,
+  type WorldGenerationParams,
+} from '../generated/index.js';
+import type {
+  ClimateBandId,
+  GeoBounds,
+  MapAspectId,
+  MapFormatId,
+  MapOrientation,
+  TransportTechParams,
+  TravelMode,
+  WorldGenerationParams,
+} from '../generated/index.js';
+import { degToRad, EARTH_RADIUS_METERS, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from '../geo.js';
 
 export const PIN_ELEVATION = 1 << 0;
 
@@ -29,52 +58,6 @@ export const MIN_MAP_WIDTH_KM = 400;
 export const MAX_MAP_WIDTH_KM = 12_000;
 
 export const DEFAULT_MAP_WIDTH_KM = 3_200;
-
-export const CANONICAL_LANDMASS_TEMPLATES = [
-  'continents',
-  'old-world',
-  'pangea',
-  'archipelago',
-  'shattered',
-  'fractious',
-  'mediterranean',
-  'peninsula',
-  'isthmus',
-  'high-island',
-  'low-island',
-  'volcano',
-  'atoll',
-  'taklamakan',
-] as const;
-
-export const LANDMASS_TEMPLATES = [
-  ...CANONICAL_LANDMASS_TEMPLATES,
-  'continent',
-  'inland-sea',
-] as const;
-
-export type LandmassTemplate = (typeof LANDMASS_TEMPLATES)[number];
-
-export const MAP_FORMAT_IDS = ['16:9', '4:3', 'a4', 'letter'] as const;
-
-export type MapFormatId = (typeof MAP_FORMAT_IDS)[number];
-
-export const MAP_ORIENTATIONS = ['landscape', 'portrait'] as const;
-
-export type MapOrientation = (typeof MAP_ORIENTATIONS)[number];
-
-export const MAP_ASPECT_IDS = [
-  '16:9',
-  '9:16',
-  '4:3',
-  '3:4',
-  'a4-landscape',
-  'a4-portrait',
-  'letter-landscape',
-  'letter-portrait',
-] as const;
-
-export type MapAspectId = (typeof MAP_ASPECT_IDS)[number];
 
 export interface MapAspectPreset {
   id: MapAspectId;
@@ -128,22 +111,6 @@ export function decomposeAspectId(aspect: MapAspectId): {
     ? { format: found.format, orientation: found.orientation }
     : { format: '16:9', orientation: 'landscape' };
 }
-
-export const CLIMATE_BAND_IDS = [
-  'polar',
-  'subarctic',
-  'temperate',
-  'subtropical',
-  'tropical',
-  'equatorial',
-  'tropical-south',
-  'subtropical-south',
-  'temperate-south',
-  'subantarctic',
-  'polar-south',
-] as const;
-
-export type ClimateBandId = (typeof CLIMATE_BAND_IDS)[number];
 
 export interface ClimateBandPreset {
   id: ClimateBandId;
@@ -246,21 +213,6 @@ export function computeBoundsForAspect(
   };
 }
 
-export type SettlementCountParam = number | 'auto';
-
-export interface TransportTechParams {
-  rail: boolean;
-  airship: boolean;
-  teleportation: boolean;
-  /** Whether a railway may tunnel through ground too steep to climb in the open. */
-  railTunnels: boolean;
-  /**
-   * How far the railway age has run, 0 (rail is new) to 1 (mature). It sets how much main-line
-   * rail a polity has against its paved road, and how long a tunnel can be.
-   */
-  railMaturity: number;
-}
-
 export const DEFAULT_TRANSPORT_TECH: Readonly<TransportTechParams> = {
   rail: true,
   airship: true,
@@ -268,11 +220,6 @@ export const DEFAULT_TRANSPORT_TECH: Readonly<TransportTechParams> = {
   railTunnels: true,
   railMaturity: 0.5,
 };
-
-/** The ways of travel whose speed the world knows, slowest surface first. */
-export const TRAVEL_MODES = ['sea', 'river', 'trail', 'unpaved-road', 'paved-road', 'rail', 'airship'] as const;
-
-export type TravelMode = (typeof TRAVEL_MODES)[number];
 
 export type TravelSpeedsKmh = Record<TravelMode, number>;
 
@@ -289,29 +236,5 @@ export const DEFAULT_TRAVEL_SPEEDS_KMH: Readonly<TravelSpeedsKmh> = Object.freez
   rail: 60,
   airship: 90,
 });
-
-/** Overrides for generation parameters; a partial `transportTech` keeps the other defaults. */
-export type WorldGenerationOverrides = Partial<Omit<WorldGenerationParams, 'transportTech'>> & {
-  transportTech?: Partial<TransportTechParams>;
-};
-
-export interface WorldGenerationParams {
-  targetCellCount: number;
-  template: LandmassTemplate;
-  aspectPreset?: MapAspectId;
-  formatId?: MapFormatId;
-  orientation?: MapOrientation;
-  rotationQuarterTurns?: 0 | 1 | 2 | 3;
-  mapWidthKm?: number;
-  climateBand?: ClimateBandId;
-  temperatureOffsetC?: number;
-  bounds: GeoBounds;
-  polityCount: number;
-  settlementCount: SettlementCountParam;
-  worldTone?: WorldTone;
-  transportTech: TransportTechParams;
-  seaLevelOffsetMeters: number;
-  rainfallMultiplier: number;
-}
 
 export type GenerationParams = WorldGenerationParams;

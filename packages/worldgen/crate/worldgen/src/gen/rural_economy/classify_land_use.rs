@@ -60,6 +60,7 @@ struct CellLand {
     temp: f64,
     precip: f64,
     flux: f64,
+    on_river: bool,
     slope: f64,
     seismic: f64,
     coast: bool,
@@ -100,7 +101,7 @@ impl LandUseClassifier<'_> {
 
         let cluster =
             coarse_cluster_hash(mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64, self.seed as f64, self.cluster_freq);
-        let regime = resolve_agrarian_regime(style, biome, land.precip, land.flux, land.slope);
+        let regime = resolve_agrarian_regime(style, biome, land.temp, land.precip, land.on_river, land.slope);
 
         if is_extractive(&land, cluster) {
             return code(L::MiningQuarry);
@@ -147,6 +148,7 @@ impl LandUseClassifier<'_> {
             temp: cells.temp_mean_c[c] as f64,
             precip: cells.precip_mm[c] as f64,
             flux: cells.runoff_flux[c] as f64,
+            on_river: self.pre.on_drawn_river[c] == 1,
             slope: self.pre.slope_grade[c] as f64,
             seismic: if self.has_seismic { cells.seismic_hazard[c] as f64 } else { 0.0 },
             coast: self.pre.touches_coast[c] == 1,
@@ -171,12 +173,12 @@ fn is_extractive(land: &CellLand, cluster: f64) -> bool {
     is_salt_coast || (is_mineral_upland && cluster > 0.34) || is_quarry_hillside
 }
 
-/// Desert cells: orchards and irrigated fields along strong streams, thin pasture by weak ones.
+/// Desert cells: orchards and irrigated fields along drawn rivers, thin pasture by weak streams.
 fn desert_land_use(land: &CellLand, cluster: f64) -> u8 {
-    let (flux, hops) = (land.flux, land.hops);
-    if flux >= 5.0 && hops <= 6 {
+    let (flux, hops, on_river) = (land.flux, land.hops, land.on_river);
+    if on_river && hops <= 6 {
         if cluster < 0.28 && hops <= 3 { code(L::Orchard) } else { code(L::ArableIrrigated) }
-    } else if flux >= 2.0 && hops <= 4 {
+    } else if (on_river || flux >= 2.0) && hops <= 4 {
         code(L::Pasture)
     } else {
         code(L::None)

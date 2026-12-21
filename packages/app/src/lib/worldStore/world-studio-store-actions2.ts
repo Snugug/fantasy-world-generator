@@ -3,25 +3,15 @@ import { cellBucket, type ProgressState, startProgress, weightsFromTimings } fro
 import type { PipelineRequestBody } from '../persistence/recipe.js';
 import { perfStageTimingsSlice } from '../persistence/slices/index.js';
 import { DEFAULT_TRAVEL_SPEEDS_KMH, type TravelMode } from '../studioHelpers.js';
-import { computeOverviewTiles, tileCoordKey } from '../tile-scheduler.js';
 import { WorldStudioStoreActions1 } from './world-studio-store-actions1.js';
 import {
-  worldStudioStoreCollectOrderedCachedCoords,
-  worldStudioStoreCollectOrderedCachedTileCoords,
-  worldStudioStoreEnsureLanguagesOverlayLoaded,
-  worldStudioStoreEnsureReligionsOverlayLoaded,
   worldStudioStoreSelectBuiltInStyle,
   worldStudioStoreToggleLayer,
   worldStudioStoreToggleOverlay,
 } from './world-studio-store-ensure-religions-overlay-loaded.js';
 import {
-  worldStudioStoreCancelPendingPrefetch,
   worldStudioStoreClearFirstTilesTimer,
   worldStudioStoreDismissProgress,
-  worldStudioStoreEnsureCulturesOverlayLoaded,
-  worldStudioStoreEnsureLandUseOverlayLoaded,
-  worldStudioStoreEnsureMunicipalitiesOverlayLoaded,
-  worldStudioStoreEnsureProvincesOverlayLoaded,
   worldStudioStoreFailStillCrashed,
   worldStudioStoreGenerate,
   worldStudioStoreInspectAt,
@@ -37,21 +27,15 @@ import {
 import {
   worldStudioStorePreparePipelineTransition,
   worldStudioStorePrewarmVisibleSettlements,
-  worldStudioStorePruneOffscreenTileRequests,
-  worldStudioStorePumpPrefetchQueue,
-  worldStudioStorePumpTileQueue,
-  worldStudioStoreRequestTile,
-  worldStudioStoreScheduleIdlePrefetch,
 } from './world-studio-store-pump-tile-queue.js';
 import {
   worldStudioStoreFinishFirstTiles,
   worldStudioStorePostPipeline,
   worldStudioStoreRegenerate,
-  worldStudioStoreResetTileQueues,
   worldStudioStoreStartFirstTiles,
 } from './world-studio-store-save-world.js';
 import type { WorldStudioStore } from './world-studio-store.js';
-import type { GeoBounds, TileCoord } from '@fantasy-maps/core';
+import type { GeoBounds } from '@fantasy-maps/core';
 
 /** Methods of `WorldStudioStore` (2 of 3); each hands its work to a function of its own. */
 export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
@@ -77,11 +61,8 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
     this.travelSpeedsKmh = { ...DEFAULT_TRAVEL_SPEEDS_KMH };
   }
 
-  /** Starts a pipeline request: resets tile/hit state, starts progress, posts with a fresh requestId. */
-  postPipeline(this: WorldStudioStore, 
-    req: PipelineRequestBody,
-    record = true,
-  ): void {
+  /** Starts a pipeline request: resets hit state, starts progress, posts with a fresh requestId. */
+  postPipeline(this: WorldStudioStore, req: PipelineRequestBody, record = true): void {
     return worldStudioStorePostPipeline(this, req, record);
   }
 
@@ -124,7 +105,7 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
 
   maybeFinishFirstTiles(this: WorldStudioStore): void {
     if (this.firstTilesTimer === null || this.awaitingFirstPaint) return;
-    if (this.tileRequestQueue.length === 0 && this.inFlightTiles === 0) this.finishFirstTiles(false);
+    if (this.pendingTileCount === 0) this.finishFirstTiles(false);
   }
 
   /** Marks an awaited post-generation paint frame as rendered and finishes first-tiles when idle. */
@@ -134,31 +115,6 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
 
   finishFirstTiles(this: WorldStudioStore, timedOut: boolean): void {
     return worldStudioStoreFinishFirstTiles(this, timedOut);
-  }
-
-  resetTileQueues(this: WorldStudioStore): void {
-    return worldStudioStoreResetTileQueues(this);
-  }
-
-  cancelPendingPrefetch(this: WorldStudioStore): void {
-    return worldStudioStoreCancelPendingPrefetch(this);
-  }
-
-  updateOverviewTiles(this: WorldStudioStore, bounds: GeoBounds): void {
-    const { tiles } = computeOverviewTiles(bounds, 4);
-    this.overviewTileKeys = new Set(tiles.map(tileCoordKey));
-  }
-
-  pruneOffscreenTileRequests(this: WorldStudioStore): void {
-    return worldStudioStorePruneOffscreenTileRequests(this);
-  }
-
-  scheduleIdlePrefetch(this: WorldStudioStore): void {
-    return worldStudioStoreScheduleIdlePrefetch(this);
-  }
-
-  pumpPrefetchQueue(this: WorldStudioStore): void {
-    return worldStudioStorePumpPrefetchQueue(this);
   }
 
   prewarmSettlement(this: WorldStudioStore, settlementId: number): void {
@@ -178,7 +134,7 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
   }
 
   /**
-   * Invalidates cached tiles overlapping `bounds` (GPU + IndexedDB) without flashing black.
+   * Invalidates cached tiles overlapping `bounds` in the worker without flashing black.
    * Hook for future regional user-specific edits (heightmap sculpting, border/culture painting, routes).
    */
   invalidateTileRegion(this: WorldStudioStore, bounds: GeoBounds): void {
@@ -186,79 +142,15 @@ export class WorldStudioStoreActions2 extends WorldStudioStoreActions1 {
   }
 
   /**
-   * Invalidates a settlement's synthesized geometry and overlapping tiles across worker pool, GPU,
-   * and IndexedDB. Hook for future city copy-on-edit (wards, streets, buildings, landmarks).
+   * Invalidates a settlement's synthesized geometry and overlapping tiles in the worker.
+   * Hook for future city copy-on-edit (wards, streets, buildings, landmarks).
    */
   invalidateSettlementGeometry(this: WorldStudioStore, settlementId: number, bounds?: GeoBounds): void {
     return worldStudioStoreInvalidateSettlementGeometry(this, settlementId, bounds);
   }
 
-  requestTile(this: WorldStudioStore, coord: TileCoord): void {
-    return worldStudioStoreRequestTile(this, coord);
-  }
-
-  pumpTileQueue(this: WorldStudioStore): void {
-    return worldStudioStorePumpTileQueue(this);
-  }
-
   selectBuiltInStyle(this: WorldStudioStore, styleId: string): void {
     return worldStudioStoreSelectBuiltInStyle(this, styleId);
-  }
-
-  collectOrderedCachedTileCoords(this: WorldStudioStore): TileCoord[] {
-    return worldStudioStoreCollectOrderedCachedTileCoords(this);
-  }
-
-  /**
-   * Lazily triggers Religions, Volcanoes, and Seismic Zones overlay compilation & cached-tile
-   * patching only when enabled (or reloaded with them persisted ON). Cold loads pay 0 ms when off.
-   */
-  ensureReligionsOverlayLoaded(this: WorldStudioStore): void {
-    return worldStudioStoreEnsureReligionsOverlayLoaded(this);
-  }
-
-  /**
-   * Lazily triggers Languages overlay GeoJSON compilation & cached-tile patching only when the
-   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
-   */
-  ensureLanguagesOverlayLoaded(this: WorldStudioStore): void {
-    return worldStudioStoreEnsureLanguagesOverlayLoaded(this);
-  }
-
-  collectOrderedCachedCoords(this: WorldStudioStore): TileCoord[] {
-    return worldStudioStoreCollectOrderedCachedCoords(this);
-  }
-
-  /**
-   * Lazily triggers Cultures overlay GeoJSON compilation & cached-tile patching only when the
-   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
-   */
-  ensureCulturesOverlayLoaded(this: WorldStudioStore): void {
-    return worldStudioStoreEnsureCulturesOverlayLoaded(this);
-  }
-
-  /**
-   * Lazily triggers Provinces overlay GeoJSON compilation & cached-tile patching only when the
-   * user enables the overlay (or reloads with it persisted ON). Cold loads pay 0 ms when off.
-   */
-  ensureProvincesOverlayLoaded(this: WorldStudioStore): void {
-    return worldStudioStoreEnsureProvincesOverlayLoaded(this);
-  }
-
-  /**
-   * Lazily triggers Municipalities overlay GeoJSON compilation & cached-tile patching only when
-   * enabled (or persisted ON). Cold loads pay 0 ms when off.
-   */
-  ensureMunicipalitiesOverlayLoaded(this: WorldStudioStore): void {
-    return worldStudioStoreEnsureMunicipalitiesOverlayLoaded(this);
-  }
-
-  /**
-   * Lazily triggers Land Use & Rural Sites overlay compilation & cached-tile patching only when
-   * enabled (or persisted ON). Cold loads pay 0 ms when off.
-   */
-  ensureLandUseOverlayLoaded(this: WorldStudioStore): void {
-    return worldStudioStoreEnsureLandUseOverlayLoaded(this);
   }
 
   toggleOverlay(this: WorldStudioStore, overlayId: string, visible: boolean): void {

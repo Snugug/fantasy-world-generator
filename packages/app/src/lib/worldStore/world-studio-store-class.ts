@@ -10,7 +10,6 @@ import {
   worldStudioStoreFocusMapFeature,
   worldStudioStoreRemapCameraAcrossBounds,
   worldStudioStoreRestoreCameraView,
-  worldStudioStoreScheduleTileRender,
   worldStudioStoreStepBackFromMapView,
 } from './world-studio-store-activate-map-feature.js';
 import { worldStudioStoreGoToCityItem } from './world-studio-store-ensure-religions-overlay-loaded.js';
@@ -38,7 +37,7 @@ import {
   worldStudioStoreZoomByKeyboard,
 } from './world-studio-store-refresh-save-entries.svelte.js';
 import type { GeoBounds } from '@fantasy-maps/core';
-import type { MapRenderer } from '@fantasy-maps/renderer';
+import type { StudioRendererClient } from '../renderer/studio-renderer-client.js';
 
 export class WorldStudioStore extends WorldStudioStoreActions2 {
   /** Opens the inspector on the place at `lon`, `lat` (once the worker has looked it up). */
@@ -97,11 +96,6 @@ export class WorldStudioStore extends WorldStudioStoreActions2 {
 
   requestRender(this: WorldStudioStore): void {
     return worldStudioStoreRequestRender(this);
-  }
-
-  /** Coalesces rapid parallel tile arrivals into one WebGL frame per display refresh. */
-  scheduleTileRender(this: WorldStudioStore, flushNow: boolean = false): void {
-    return worldStudioStoreScheduleTileRender(this, flushNow);
   }
 
   /** Returns the reactive street-level accessibility cache keyed by settlement ID. */
@@ -193,12 +187,20 @@ export class WorldStudioStore extends WorldStudioStoreActions2 {
     return worldStudioStoreRemapCameraAcrossBounds(this, oldBounds, newBounds);
   }
 
-  getRenderer(this: WorldStudioStore): MapRenderer | null {
+  getRenderer(this: WorldStudioStore): StudioRendererClient | null {
     return this.renderer;
   }
 
-  post(this: WorldStudioStore, req: WorkerRequest): void {
-    this.worker.post(req);
+  captureRendererRgba(this: WorldStudioStore): Promise<{ width: number; height: number; rgba: Uint8Array }> {
+    return new Promise((resolve, reject) => {
+      const requestId = this.nextRequestId++;
+      this.pendingCaptures.set(requestId, { resolve, reject });
+      this.post({ type: 'captureRgba', requestId });
+    });
+  }
+
+  post(this: WorldStudioStore, req: WorkerRequest, transfer?: Transferable[]): void {
+    this.worker.post(req, transfer);
   }
 
   /** The worker died mid-request: show the error state (Retry restarts it) instead of hanging. */

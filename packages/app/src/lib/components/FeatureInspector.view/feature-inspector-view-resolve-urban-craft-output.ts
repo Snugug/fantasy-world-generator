@@ -42,8 +42,13 @@ function resolveBreweryOutput(prod: Settlement['economy']['production']): UrbanC
   return { verb: 'Makes', wares: 'Ale, Beer' };
 }
 
+function hasSilkProduction(prod: Settlement['economy']['production'], min = 0.05): boolean {
+  return (prod['silk-textiles'] ?? 0) > min || (prod['raw-silk'] ?? 0) > min * 1.6;
+}
+
 function resolveManufactoryOutput(prod: Settlement['economy']['production']): UrbanCraftOutput {
   const goods: string[] = [];
+  if (hasSilkProduction(prod)) goods.push('Silk Textiles');
   if ((prod.ore ?? 0) > 0.1 || (prod.metalware ?? 0) > 0.1) goods.push('Metalwork');
   if ((prod.wool ?? 0) > 0.1 || (prod.textiles ?? 0) > 0.1) goods.push('Textiles');
   if ((prod.timber ?? 0) > 0.1) goods.push('Woodwork');
@@ -53,6 +58,7 @@ function resolveManufactoryOutput(prod: Settlement['economy']['production']): Ur
 
 function resolveWorkshopOutput(prod: Settlement['economy']['production']): UrbanCraftOutput {
   const goods: string[] = [];
+  if (hasSilkProduction(prod)) goods.push('Spun Silk');
   if ((prod.wool ?? 0) > 0.12 || (prod.textiles ?? 0) > 0.12) goods.push('Cloth');
   if ((prod.timber ?? 0) > 0.12) goods.push('Woodwork');
   if ((prod.ore ?? 0) > 0.12 || (prod.metalware ?? 0) > 0.12) goods.push('Hardware');
@@ -76,7 +82,12 @@ export function featureInspectorViewResolveUrbanCraftOutput(
     case 'tailor':
       return {
         verb: 'Makes',
-        wares: (prod.textiles ?? 0) > 0.25 ? 'Fine Cloth, Clothing' : 'Cloth, Clothing',
+        wares:
+          hasSilkProduction(prod, 0.08)
+            ? 'Silk Garments, Silk Cloth'
+            : (prod.textiles ?? 0) > 0.25
+              ? 'Fine Cloth, Clothing'
+              : 'Cloth, Clothing',
       };
     case 'manufactory':
       return resolveManufactoryOutput(prod);

@@ -4,7 +4,7 @@ import type { LegendSection } from './legend-sample.js';
 import type { MapLegendArgs } from './map-legend-args.js';
 import { mapLegendSections } from './sections.js';
 import type { Culture, Language, Religion, TransportTechParams } from '@fantasy-maps/core';
-import type { MapStyleSpec } from '@fantasy-maps/renderer';
+import type { MapStyleSpec } from '../map-style/index.js';
 
 /**
  * Everything the map draws, in the colours of the style shown, grouped for the map key. Ways of

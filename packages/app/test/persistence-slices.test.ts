@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLEAN_ATLAS_STYLE } from '@fantasy-maps/renderer';
+import { CLEAN_ATLAS_STYLE } from '../src/lib/map-style/index.js';
 import {
   isStageTimings,
   isUiPanels,

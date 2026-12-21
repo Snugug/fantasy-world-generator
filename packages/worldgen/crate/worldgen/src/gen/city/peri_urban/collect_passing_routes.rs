@@ -49,6 +49,9 @@ impl PeriUrbanBelt<'_, '_> {
         self.climate.temp_c = state.cells.temp_mean_c.get(cell_id).map_or(12.0, |v| *v as f64);
         self.climate.precip = state.cells.precip_mm.get(cell_id).map_or(700.0, |v| *v as f64);
         self.climate.flux = state.cells.runoff_flux.get(cell_id).map_or(0.0, |v| *v as f64);
+        let max_apron_r = self.mean_urban_r + self.apron.base_depth * 1.45 + 220.0;
+        self.climate.has_drawn_river = !self.river_segs.is_empty()
+            && min_dist_to_segs(self.center[0], self.center[1], &self.river_segs) <= max_apron_r;
         self.climate.elev = state.cells.elevation_meters.get(cell_id).map_or(100.0, |v| *v as f64);
         self.climate.has_bluffs = settlement.physical_form.terrain_features.contains(&SettlementTerrainFeature::Bluffs);
         let approx_slope = if self.climate.has_bluffs {
@@ -58,7 +61,14 @@ impl PeriUrbanBelt<'_, '_> {
         } else {
             0.012
         };
-        self.regime = resolve_agrarian_regime(self.style, self.biome, self.climate.precip, self.climate.flux, approx_slope);
+        self.regime = resolve_agrarian_regime(
+            self.style,
+            self.biome,
+            self.climate.temp_c,
+            self.climate.precip,
+            self.climate.has_drawn_river,
+            approx_slope,
+        );
     }
 
     /// Incoming roads as field-bounding corridors, and the city's own deflected rail lines.
@@ -255,7 +265,6 @@ impl PeriUrbanBelt<'_, '_> {
 
     /// Surveys site climate, urban perimeter radii, organic apron outline, and bounding corridors.
     pub fn survey_site_and_corridors(&mut self) {
-        self.read_site_climate();
         // 1. Measure both the built-up urban perimeter AND continuous outer wall circuit across 72 angular sectors
         let wall_segs = self.measure_urban_sector_radii();
         let mean_urban_r = self.mean_urban_r;
@@ -282,6 +291,7 @@ impl PeriUrbanBelt<'_, '_> {
         self.road_segs = cs.road_segs;
         self.river_segs = cs.river_segs;
         self.rail_lines = cs.rail_lines;
+        self.read_site_climate();
         // 3. Generate concentric jittered Voronoi seeds filling the entire organic apron
         self.cell_spacing = f64::max(105.0, f64::min(230.0, base_depth / 3.15));
         self.ring_count = f64::max(2.0, f64::min(4.0, (base_depth / self.cell_spacing).round()));

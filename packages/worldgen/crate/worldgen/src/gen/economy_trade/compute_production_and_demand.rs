@@ -5,7 +5,7 @@ use super::{
     DEFAULT_PROSPERITY, DEMAND_TONNES_PER_CAPITA, HINTERLAND_LABOUR_CAP, INPUT_TONNES_PER_OUTPUT, MANUFACTURED_GOODS_LEN,
     PROSPERITY_DEMAND_BASE, RAW_YIELD_TONNES_PER_WORKER, TONNES_PER_WORKSHOP_WORKER,
 };
-use crate::core::{AdministrativeTier, TradeGood, ValueToWeight, WorldState, TRADE_GOODS, TRADE_GOOD_SPECS};
+use crate::core::{AdministrativeTier, Settlement, TradeGood, ValueToWeight, WorldState, TRADE_GOODS, TRADE_GOOD_SPECS};
 use rustc_hash::FxHashMap;
 
 fn add_manufactured_production(
@@ -37,6 +37,25 @@ fn add_manufactured_production(
             demand.set(input, demand.get_or0(input) + used);
         }
     }
+}
+
+/// Luxury demand multiplier for `TradeGood::Silk`, driven by affluent and elite wealth strata
+/// (falling back to prosperity and administrative court tier before wealth shares are synthesized).
+fn silk_luxury_demand_scale(s: &Settlement, pros: f64) -> f64 {
+    let ws = s.economy.wealth_shares;
+    let total = ws.destitute + ws.poor + ws.modest + ws.affluent + ws.elite;
+    let upper_share = if total > 0.0 {
+        (ws.affluent + 2.5 * ws.elite) / total
+    } else {
+        let tier_elite_boost = match s.administrative_tier {
+            AdministrativeTier::Capital => 0.10,
+            AdministrativeTier::Provincial => 0.05,
+            AdministrativeTier::Municipal => 0.02,
+            AdministrativeTier::None => 0.0,
+        };
+        (0.08 + pros * 0.12) + 2.5 * (0.02 + pros * 0.06 + tier_elite_boost)
+    };
+    (upper_share / 0.30).powf(1.5)
 }
 
 /// Tonnes per year of each good a settlement produces, consumes and has left over. An empty
@@ -79,7 +98,13 @@ pub fn compute_production_and_demand(
         }
 
         for &good in TRADE_GOODS {
-            let scale = if is_staple_good(good) { 1.0 } else { PROSPERITY_DEMAND_BASE + pros };
+            let scale = if is_staple_good(good) {
+                1.0
+            } else if good == TradeGood::SilkTextiles || good == TradeGood::RawSilk {
+                silk_luxury_demand_scale(s, pros)
+            } else {
+                PROSPERITY_DEMAND_BASE + pros
+            };
             demand.set(good, demand.get_or0(good) + pop * DEMAND_TONNES_PER_CAPITA[good as usize] * scale);
         }
 

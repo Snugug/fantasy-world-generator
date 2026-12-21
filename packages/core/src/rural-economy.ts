@@ -1,41 +1,25 @@
+export {
+  AGRARIAN_REGIMES,
+  RURAL_LAND_USE_CODE,
+  RURAL_LAND_USE_KINDS,
+  RURAL_SITE_CATEGORIES,
+  RURAL_SITE_KINDS,
+  type AgrarianRegime,
+  type RealizedRuralSiteGeometry,
+  type RuralLandUseKind,
+  type RuralSite,
+  type RuralSiteCategory,
+  type RuralSiteContext,
+  type RuralSiteKind,
+} from './generated/index.js';
 import type {
-  CityBuildingFootprint,
-  CityGroundArea,
-  CityMicroLabel,
-  CityStreetSegment,
-  CityWallSegment,
-  CityWaterArea,
-  CityWaterLine,
-} from './city-geometry.js';
-import type { ArchitecturalStyle, TradeGood } from './ontology.js';
-import type { WorldState } from './world-state.js';
-
-/** Macro countryside land-use categories stored per cell in `WorldCells.ruralLandUse`. */
-export const RURAL_LAND_USE_KINDS = [
-  'none',
-  'arable-strips',
-  'arable-paddy',
-  'arable-terrace',
-  'arable-irrigated',
-  'orchard',
-  'pasture',
-  'forestry',
-  'mining-quarry',
-] as const;
-
-export type RuralLandUseKind = (typeof RURAL_LAND_USE_KINDS)[number];
-
-export const RURAL_LAND_USE_CODE: Readonly<Record<RuralLandUseKind, number>> = {
-  none: 0,
-  'arable-strips': 1,
-  'arable-paddy': 2,
-  'arable-terrace': 3,
-  'arable-irrigated': 4,
-  orchard: 5,
-  pasture: 6,
-  forestry: 7,
-  'mining-quarry': 8,
-};
+  RealizedRuralSiteGeometry,
+  RuralLandUseKind,
+  RuralSite,
+  RuralSiteCategory,
+  RuralSiteKind,
+  WorldState,
+} from './generated/index.js';
 
 export interface RuralLandUseMeta {
   code: number;
@@ -122,48 +106,6 @@ export function ruralLandUseMetaByCode(code: number): RuralLandUseMeta | null {
   return RURAL_LAND_USE_SPECS[code - 1] ?? null;
 }
 
-export const AGRARIAN_REGIMES = [
-  'open-field-strips',
-  'centuriated-grid',
-  'bocage-paddocks',
-  'rice-paddy',
-  'hillside-terrace',
-  'chinampa-beds',
-  'irrigated-basin',
-  'agroforestry-milpa',
-  'pastoral-steppe',
-] as const;
-
-export type AgrarianRegime = (typeof AGRARIAN_REGIMES)[number];
-
-export const RURAL_SITE_KINDS = [
-  'farmstead',
-  'orchard-estate',
-  'pastoral-ranch',
-  'mine',
-  'quarry',
-  'saltworks',
-  'logging-camp',
-  'watermill',
-  'windmill',
-  'smelter',
-  'kiln-works',
-  'brewery-winery',
-  'tannery-dyeworks',
-] as const;
-
-export type RuralSiteKind = (typeof RURAL_SITE_KINDS)[number];
-
-export const RURAL_SITE_CATEGORIES = [
-  'agriculture',
-  'orchard',
-  'livestock',
-  'mining',
-  'industry',
-] as const;
-
-export type RuralSiteCategory = (typeof RURAL_SITE_CATEGORIES)[number];
-
 export function ruralSiteCategoryOf(kind: RuralSiteKind): RuralSiteCategory {
   switch (kind) {
     case 'farmstead':
@@ -222,6 +164,7 @@ export function ruralSiteTypeLabel(site: Pick<RuralSite, 'kind' | 'specialty' | 
     case 'logging-camp':
       return sp.includes('charcoal') ? 'Charcoal Works' : 'Logging Camp';
     case 'watermill':
+      if (sp.includes('silk')) return 'Silk Mill';
       if (sp.includes('wool') || sp.includes('cloth')) return 'Cloth Mill';
       if (sp.includes('paper')) return 'Paper Mill';
       if (sp.includes('lumber') || sp.includes('timber')) return 'Sawmill';
@@ -243,60 +186,6 @@ export function ruralSiteTypeLabel(site: Pick<RuralSite, 'kind' | 'specialty' | 
     case 'tannery-dyeworks':
       return sp.includes('dye') || sp.includes('cloth') ? 'Dyeworks' : 'Tannery';
   }
-}
-
-export interface RuralSiteContext {
-  onRiver: boolean;
-  onCoast: boolean;
-  nearRoad: boolean;
-  slopeGrade: number;
-  elevationMeters: number;
-}
-
-/** A deterministic countryside agricultural, extractive, or rural craft/processing complex. */
-export interface RuralSite {
-  id: number;
-  name: string;
-  kind: RuralSiteKind;
-  category: RuralSiteCategory;
-  /** Primary regional crop, animal, mineral, or craft output (e.g. 'Wheat', 'Olive Oil', 'Iron Ore'). */
-  specialty: string;
-  /** Historically grounded regional technique (e.g. 'Open-field ox-plough strips', 'Overshot watermill'). */
-  technique: string;
-  regime: AgrarianRegime;
-  cellId: number;
-  lon: number;
-  lat: number;
-  polityId: number;
-  cultureId: number;
-  style: ArchitecturalStyle;
-  nearestSettlementId: number;
-  /** Local primary axis in radians (aligned to river flow, contour, or road). */
-  orientationRad: number;
-  /** Realized complex footprint radius in meters (typically 120..520 m). */
-  radiusMeters: number;
-  /** Deterministic sub-seed for lazy high-zoom geometry synthesis. */
-  siteSeed: number;
-  goods: TradeGood[];
-  siteContext: RuralSiteContext;
-  pinned: boolean;
-}
-
-/** Lazily synthesized street/parcel-level vector geometry for a countryside `RuralSite`. */
-export interface RealizedRuralSiteGeometry {
-  version: 1;
-  siteId: number;
-  style: ArchitecturalStyle;
-  styleIndex: number;
-  /** Tight local-meter bounding box `[minX, minY, maxX, maxY]`. */
-  boundsMeters: [number, number, number, number];
-  groundAreas: CityGroundArea[];
-  waterAreas: CityWaterArea[];
-  waterLines: CityWaterLine[];
-  streets: CityStreetSegment[];
-  walls: CityWallSegment[];
-  buildings: CityBuildingFootprint[];
-  labels: CityMicroLabel[];
 }
 
 export type RuralSiteGeometryResolver = (

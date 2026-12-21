@@ -22,6 +22,7 @@ string_enum! {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityMicroLabel {
     pub id: u32,
@@ -34,6 +35,7 @@ pub struct CityMicroLabel {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityPeriUrbanBelt {
     pub regime: AgrarianRegime,
@@ -43,10 +45,12 @@ pub struct CityPeriUrbanBelt {
     pub enclosures: Vec<CityWallSegment>,
     pub buildings: Vec<CityBuildingFootprint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub streets: Option<Vec<CityStreetSegment>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RealizedSettlementGeometry {
     /// Always `1`.
@@ -54,8 +58,10 @@ pub struct RealizedSettlementGeometry {
     pub style: ArchitecturalStyle,
     pub style_index: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub street_style_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub wall_style_index: Option<u32>,
     pub scale_band: SettlementScaleBand,
     pub bounds_meters: [f64; 4],
@@ -70,9 +76,11 @@ pub struct RealizedSettlementGeometry {
     pub landmarks: Vec<CityLandmarkFeature>,
     pub labels: Vec<CityMicroLabel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub transit_hubs: Option<CityTransitHubs>,
     /// Surrounding peri-urban fields, orchards, pastures, enclosures, and rural craft buildings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub peri_urban: Option<CityPeriUrbanBelt>,
 }
 

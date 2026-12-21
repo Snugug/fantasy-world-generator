@@ -4,7 +4,8 @@ import { defineConfig, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { hashSources, TILE_SOURCES, WORLD_SOURCES } from './scripts/cache-fingerprints';
 
-const packagesDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const appDir = dirname(fileURLToPath(import.meta.url));
+const packagesDir = resolve(appDir, '..');
 
 /**
  * `virtual:world-cache-version` and `virtual:tile-cache-version`: fingerprints of the source that

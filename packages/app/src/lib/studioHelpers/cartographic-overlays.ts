@@ -1,7 +1,7 @@
 // `getVisibleOverlays`, `TransportTechSwitch`, `effectiveLayerVisibility`, `applyTransportTechToStyle`, `isOverlayChecked`, `applyOverlayVisibility` and what goes with them.
 import type { CartographicOverlayDef, CartographicOverlayId } from './compute-scale-bar.js';
 import { lonLatToMercatorNormalized, type TransportTechParams } from '@fantasy-maps/core';
-import type { MapStyleSpec } from '@fantasy-maps/renderer';
+import type { MapStyleSpec } from '../map-style/index.js';
 
 export const CARTOGRAPHIC_OVERLAYS: readonly CartographicOverlayDef[] = [
   {

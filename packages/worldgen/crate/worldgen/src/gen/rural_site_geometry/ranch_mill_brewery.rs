@@ -43,7 +43,7 @@ impl<'a> RuralSiteGeometry<'a> {
                 (idx % 4) as f64,
                 9.0,
                 Some(if is_hay { "Hay Meadow" } else { ranch_pasture_label }),
-                Some(if is_hay { TradeGood::Livestock } else { primary_good.unwrap_or(TradeGood::Livestock) }),
+                if is_hay { None } else { Some(primary_good.unwrap_or(TradeGood::Livestock)) },
                 Some(if is_hay { "Meadow" } else { "Pasture" }),
             );
             self.push_enclosure(poly, 1.3, 12.0);
@@ -102,15 +102,15 @@ impl<'a> RuralSiteGeometry<'a> {
         let w = |lx: f64, ly: f64| to_world(lx, ly, cos_a, sin_a);
         let sp_lower = site.specialty.to_lowercase();
         if sp_lower.contains("wine") {
-            let wine = Some(TradeGood::Wine);
-            self.push_parcel(-76.0, 46.0, 98.0, 74.0, GK::Orchard, 1.0, true, 0.0, Some("Wine Vineyard"), wine, Some("Vineyard"));
-            self.push_parcel(76.0, 46.0, 98.0, 74.0, GK::Orchard, 0.0, true, 0.0, Some("Wine Vineyard"), wine, Some("Vineyard"));
+            let fruit = Some(TradeGood::Fruit);
+            self.push_parcel(-76.0, 46.0, 98.0, 74.0, GK::Orchard, 1.0, true, 0.0, Some("Wine Vineyard"), fruit, Some("Vineyard"));
+            self.push_parcel(76.0, 46.0, 98.0, 74.0, GK::Orchard, 0.0, true, 0.0, Some("Wine Vineyard"), fruit, Some("Vineyard"));
         } else if sp_lower.contains("cider") {
-            let cider = Some(TradeGood::Cider);
-            self.push_parcel(-76.0, 46.0, 98.0, 74.0, GK::Orchard, 1.0, true, 0.0, Some("Apple Orchard"), cider, Some("Orchard"));
-            self.push_parcel(76.0, 46.0, 98.0, 74.0, GK::Orchard, 0.0, true, 0.0, Some("Apple Orchard"), cider, Some("Orchard"));
+            let fruit = Some(TradeGood::Fruit);
+            self.push_parcel(-76.0, 46.0, 98.0, 74.0, GK::Orchard, 1.0, true, 0.0, Some("Apple Orchard"), fruit, Some("Orchard"));
+            self.push_parcel(76.0, 46.0, 98.0, 74.0, GK::Orchard, 0.0, true, 0.0, Some("Apple Orchard"), fruit, Some("Orchard"));
         } else {
-            self.push_parcel(-76.0, 46.0, 98.0, 74.0, GK::Orchard, 1.0, true, 0.0, Some("Hop Yard"), Some(TradeGood::Spirits), Some("Hop yard"));
+            self.push_parcel(-76.0, 46.0, 98.0, 74.0, GK::Orchard, 1.0, true, 0.0, Some("Hop Yard"), None, Some("Hop yard"));
             self.push_parcel(76.0, 46.0, 98.0, 74.0, GK::Field, 0.0, true, 0.0, Some("Barley"), Some(TradeGood::Grain), Some("Open-field strip"));
         }
         self.push_parcel(0.0, -18.0, 88.0, 56.0, GK::IndustrialYard, 0.0, true, 0.0, Some("Brewhouse Court"), primary_good, Some(site_type_label));

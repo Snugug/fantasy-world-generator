@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TRANSPORT_TECH } from '@fantasy-maps/core';
-import { BUILT_IN_STYLES, CLEAN_ATLAS_STYLE } from '@fantasy-maps/renderer';
+import { BUILT_IN_STYLES, CLEAN_ATLAS_STYLE } from '../src/lib/map-style/index.js';
 import { applyOverlayVisibility, CARTOGRAPHIC_OVERLAYS, getVisibleOverlays } from '../src/lib/studioHelpers.js';
 import { mapLegend } from '../src/lib/map-legend.js';
 

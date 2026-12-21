@@ -2,19 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_TRANSPORT_TECH,
   RELIGION_PALETTE,
-  createEmptyWorldCells,
   type Religion,
   type WorldState,
 } from '@fantasy-maps/core';
-import { CLEAN_ATLAS_STYLE } from '@fantasy-maps/renderer';
+import { CLEAN_ATLAS_STYLE } from '../src/lib/map-style/index.js';
 import {
   CARTOGRAPHIC_OVERLAYS,
   getVisibleOverlays,
   resolveStreetBuildingReligion,
 } from '../src/lib/studioHelpers.js';
 import { mapLegend } from '../src/lib/map-legend.js';
-import { computeWorldContentFingerprint } from '../src/worker/tile-cache-db.js';
-import { fixtureWorldMeta } from '../../core/test/fixtures/world-meta.js';
 
 const sampleReligions: Religion[] = [
   {
@@ -51,7 +48,7 @@ const sampleReligions: Religion[] = [
   },
 ];
 
-describe('Religions overlay, Map Key, and cache fingerprint', () => {
+describe('Religions overlay and Map Key', () => {
   it('exposes a Religions overlay toggle mapped to the religions layer', () => {
     const def = CARTOGRAPHIC_OVERLAYS.find((o) => o.id === 'religions');
     expect(def).toBeDefined();
@@ -70,48 +67,6 @@ describe('Religions overlay, Map Key, and cache fingerprint', () => {
     expect(section!.entries.some((e) => e.id === 'religion-mixed')).toBe(false);
     expect(section!.entries.some((e) => e.label === 'Faith of Sol')).toBe(true);
     expect(section!.entries.some((e) => e.label === 'Court of Vael')).toBe(true);
-  });
-
-  it('includes cells.religionId in computeWorldContentFingerprint', () => {
-    const meta = fixtureWorldMeta(1);
-    const cells = createEmptyWorldCells(16);
-    const baseState = {
-      meta,
-      mesh: {
-        cellCount: 16,
-        vertexCount: 0,
-        cellLon: new Float32Array(16),
-        cellLat: new Float32Array(16),
-        vertexLon: new Float32Array(0),
-        vertexLat: new Float32Array(0),
-        cellNeighborOffsets: new Uint32Array(17),
-        cellNeighborIds: new Uint32Array(0),
-        cellVertexOffsets: new Uint32Array(17),
-        cellVertexIds: new Uint32Array(0),
-        cellBoundaryFlags: new Uint8Array(16),
-      },
-      cells,
-      waterbodies: [],
-      landmassPolygons: [],
-      rivers: [],
-      tectonicPlates: [],
-      tectonicBoundaries: [],
-      volcanoes: [],
-      cultures: [],
-      languages: [],
-      religions: [],
-      namebases: [],
-      polities: [],
-      provinces: [],
-      municipalities: [],
-      settlements: [],
-      routes: [],
-    } as WorldState;
-
-    const fpBefore = computeWorldContentFingerprint(baseState);
-    baseState.cells.religionId[0] = 3;
-    const fpAfter = computeWorldContentFingerprint(baseState);
-    expect(fpAfter).not.toBe(fpBefore);
   });
 
 function makeReligiousSettlementFixture(): WorldState['settlements'][number] {

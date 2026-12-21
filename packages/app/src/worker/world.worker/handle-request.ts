@@ -1,110 +1,85 @@
-// `handleRequest`.
+import { hitTestWasm } from '@fantasy-maps/worldgen';
+import type { HitTestResult } from '../../lib/renderer/hit-types.js';
 import type { WorkerRequest, WorkerResponse } from '../protocol.js';
-import { handleRequestEnableCellsOverlay } from './enable-cells-overlay.js';
-import { handleRequestEnableCulturesOverlay } from './enable-cultures-overlay.js';
-import { handleRequestEnableLandUseOverlay } from './enable-land-use-overlay.js';
-import { handleRequestEnableLanguagesOverlay } from './enable-languages-overlay.js';
-import { handleRequestEnableMunicipalitiesOverlay } from './enable-municipalities-overlay.js';
-import { handleRequestEnableProvincesOverlay } from './enable-provinces-overlay.js';
-import { handleRequestEnableReligionsOverlay } from './enable-religions-overlay.js';
-import { handleRequestEnableSeismicOverlay } from './enable-seismic-overlay.js';
-import { handleRequestEnableVolcanoesOverlay } from './enable-volcanoes-overlay.js';
-import type { HandleRequestArgs } from './handle-request-args.js';
-import {
-  ensurePoolHydratedForCurrentWorld,
-  poolHydrationDeferredGen,
-} from './ensure-pool-hydrated-for-current-world.js';
-import { handleTileRequest } from './handle-tile-request.js';
-import { settleHitIndexIfReady, whenHitIndexReady } from './hit-index-readiness.js';
-import { beginWorldRequest } from './install-active-world-pipeline.js';
-import { handleRequestInvalidateSettlement } from './invalidate-settlement.js';
 import { buildWorld, openKeptWorld } from './open-kept-world.js';
-import { handleRequestPrewarmSettlement } from './prewarm-settlement.js';
-import { handleRequestRequestCityA11y } from './request-city-a11y.js';
 import {
-  activeTileScopeKey,
-  cancelledKeysByEpoch,
+  handleAttachCanvas,
+  handleCaptureRgba,
+  handleInvalidateRegion,
+  handleInvalidateSettlement,
+  handleRenderFrame,
+  handleResize,
+  handleSetHighlightRing,
+  handleSetLayerOpacity,
+  handleSetLayerVisibility,
+  handleSetPlanetRadiusMeters,
+  handleSetStyle,
+  handleSetVisibilityMask,
+} from './renderer-host.js';
+import { handleRequestCityA11y } from './request-city-a11y.js';
+import {
+  beginWorldRequest,
   cityGeometryCache,
   currentState,
   editRevision,
-  firstTilesReady,
-  minActiveEpoch,
-  tileCacheDb,
-  tileCoordKey,
-  worldGeneration,
-} from './resolve-rural-site-geometry.js';
-import { hydrateDeferredWorldGeometry } from '@fantasy-maps/worldgen';
+  resolveSettlementGeometry,
+} from './world-state.js';
 
 type RequestOf<T extends WorkerRequest['type']> = Extract<WorkerRequest, { type: T }>;
-
-/** Requests handled by their own module, each given the request as `HandleRequestArgs`. */
-const DELEGATED: Partial<Record<WorkerRequest['type'], (args: HandleRequestArgs) => unknown>> = {
-  prewarmSettlement: handleRequestPrewarmSettlement,
-  invalidateSettlement: handleRequestInvalidateSettlement,
-  enableReligionsOverlay: handleRequestEnableReligionsOverlay,
-  enableLanguagesOverlay: handleRequestEnableLanguagesOverlay,
-  enableCulturesOverlay: handleRequestEnableCulturesOverlay,
-  enableProvincesOverlay: handleRequestEnableProvincesOverlay,
-  enableMunicipalitiesOverlay: handleRequestEnableMunicipalitiesOverlay,
-  enableVolcanoesOverlay: handleRequestEnableVolcanoesOverlay,
-  enableSeismicOverlay: handleRequestEnableSeismicOverlay,
-  enableCellsOverlay: handleRequestEnableCellsOverlay,
-  enableLandUseOverlay: handleRequestEnableLandUseOverlay,
-  requestCityA11y: handleRequestRequestCityA11y,
-};
 
 /** Acts on one request from the page. */
 export function handleRequest(msg: WorkerRequest): void {
   switch (msg.type) {
-    case 'cancelBelowZoom':
-      return cancelBelowZoom(msg);
-    case 'cancelTiles':
-      return cancelTiles(msg);
+    case 'attachCanvas':
+      return handleAttachCanvas(msg);
+    case 'renderFrame':
+      return handleRenderFrame(msg);
+    case 'resize':
+      return handleResize(msg);
+    case 'setStyle':
+      return handleSetStyle(msg);
+    case 'setLayerVisibility':
+      return handleSetLayerVisibility(msg);
+    case 'setVisibilityMask':
+      return handleSetVisibilityMask(msg);
+    case 'setLayerOpacity':
+      return handleSetLayerOpacity(msg);
+    case 'setPlanetRadiusMeters':
+      return handleSetPlanetRadiusMeters(msg);
+    case 'setHighlightRing':
+      return handleSetHighlightRing(msg);
+    case 'captureRgba':
+      return handleCaptureRgba(msg);
+    case 'hitTest':
+      return handleHitTest(msg);
+    case 'requestCityA11y':
+      return handleRequestCityA11y(msg);
     case 'invalidateRegion':
       editRevision.now++;
-      if (activeTileScopeKey.now) void tileCacheDb.invalidateRegion(activeTileScopeKey.now, msg.bounds);
+      handleInvalidateRegion(msg);
       return;
+    case 'invalidateSettlement': {
+      editRevision.now++;
+      cityGeometryCache.delete(msg.settlementId);
+      const idx = currentState.now?.settlements.findIndex((s) => s.id === msg.settlementId) ?? -1;
+      handleInvalidateSettlement(msg, idx);
+      return;
+    }
+    case 'prewarmSettlement':
+      return handlePrewarmSettlement(msg);
     case 'restore':
-      return restoreWorld(msg);
+      return handleRestoreWorld(msg);
     case 'generate':
     case 'rescale':
     case 'recomputeClimate':
       beginWorldRequest(msg.requestId);
       cityGeometryCache.clear();
-      // Settings built before (going back to a seed, or reopening) open the world kept for them.
       openKeptWorld(msg.requestId, msg.cacheKey, msg.type, msg, () => buildWorld(msg));
       return;
-    case 'requestTile':
-      return handleTileRequest(msg);
-    case 'firstTilesReady':
-      return onFirstTilesReady();
-    case 'hitTest':
-      return hitTest(msg);
-    default:
-      DELEGATED[msg.type]?.({ msg });
   }
 }
 
-function cancelBelowZoom(msg: RequestOf<'cancelBelowZoom'>): void {
-  minActiveEpoch.now = Math.max(minActiveEpoch.now, msg.minEpoch);
-  for (const ep of [...cancelledKeysByEpoch.keys()]) {
-    if (ep < minActiveEpoch.now) cancelledKeysByEpoch.delete(ep);
-  }
-}
-
-function cancelTiles(msg: RequestOf<'cancelTiles'>): void {
-  if (msg.epoch < minActiveEpoch.now || msg.coords.length === 0) return;
-  let set = cancelledKeysByEpoch.get(msg.epoch);
-  if (!set) {
-    set = new Set();
-    cancelledKeysByEpoch.set(msg.epoch, set);
-  }
-  for (const c of msg.coords) {
-    set.add(tileCoordKey(c));
-  }
-}
-
-function restoreWorld(msg: RequestOf<'restore'>): void {
+function handleRestoreWorld(msg: RequestOf<'restore'>): void {
   beginWorldRequest(msg.requestId);
   const { requestId, worldSeed, params } = msg;
   openKeptWorld(requestId, msg.cacheKey, 'generate', { worldSeed, params }, () => {
@@ -113,32 +88,19 @@ function restoreWorld(msg: RequestOf<'restore'>): void {
   });
 }
 
-function onFirstTilesReady(): void {
-  firstTilesReady.now = true;
-  if (currentState.now) {
-    hydrateDeferredWorldGeometry(currentState.now);
-  }
-  tileCacheDb.setFlushPaused(false);
-  if (poolHydrationDeferredGen.now === worldGeneration.now) {
-    ensurePoolHydratedForCurrentWorld();
-  }
-  settleHitIndexIfReady();
+function handleHitTest(msg: RequestOf<'hitTest'>): void {
+  const state = currentState.now;
+  const result = state
+    ? (hitTestWasm(state, msg.lon, msg.lat, msg.zoom) as HitTestResult | null)
+    : null;
+  const response: WorkerResponse = { type: 'hitResult', requestId: msg.requestId, result };
+  self.postMessage(response);
 }
 
-/**
- * Answers a hit test. The spatial index is built on first use, but never while the first visible
- * tiles are being compiled: a test that comes before then waits for the index, and is answered
- * the moment it is built.
- */
-function hitTest(msg: RequestOf<'hitTest'>): void {
-  if (!currentState.now) {
-    const empty: WorkerResponse = { type: 'hitResult', requestId: msg.requestId, result: null };
-    self.postMessage(empty);
-    return;
-  }
-  void whenHitIndexReady().then((index) => {
-    const result = index.queryFeaturesAt(msg.lon, msg.lat, msg.zoom);
-    const response: WorkerResponse = { type: 'hitResult', requestId: msg.requestId, result };
-    self.postMessage(response);
-  });
+function handlePrewarmSettlement(msg: RequestOf<'prewarmSettlement'>): void {
+  const state = currentState.now;
+  if (!state) return;
+  const settlement = state.settlements.find((s) => s.id === msg.settlementId);
+  if (!settlement || settlement.realizedGeometry || cityGeometryCache.has(settlement.id)) return;
+  resolveSettlementGeometry(state, settlement);
 }

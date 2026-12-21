@@ -1,30 +1,23 @@
 /**
- * Every worker that runs the world generator loads the multi-threaded WASM and starts its own Rayon
- * thread pool (`init-worldgen.ts`). A worker that calls into Rayon waits while its pool works, so the
- * threads that compute at once are the pools' threads; together they are kept to the machine's
- * `hardwareConcurrency`:
- *
- * - the world worker (`name: 'world'`): generation, edits and the tiles it compiles itself. Half the
- *   threads, at most 8 (generation gains little past that).
- * - the tile workers (`name: 'tile'`, `tileWorkers` of them): compile tiles once a world is shown.
- *   The other half, split evenly, at least two threads each where there are threads to spare.
+ * The unified world worker (`name: 'world'`) loads the multi-threaded WASM module and starts a
+ * single shared Rayon thread pool (`init-worldgen.ts`) for world generation, GPU scene assembly,
+ * and lazy on-demand city synthesis. Leaving one core free for the browser main thread & GPU
+ * process keeps 60 fps interaction responsive while giving Rayon up to 8 threads.
  */
 export interface WasmThreadBudget {
-  /** Rayon threads of the world worker. */
+  /** Rayon threads of the unified world/renderer worker. */
   world: number;
-  /** How many tile workers the world worker starts. */
+  /** Legacy field retained for budget contract compatibility (no separate tile workers run). */
   tileWorkers: number;
-  /** Rayon threads of each tile worker. */
+  /** Legacy field retained for budget contract compatibility. */
   tile: number;
 }
 
-/** The split of `hardwareConcurrency` (4 when the browser does not say) between the workers' pools. */
+/** Rayon thread budget derived from `hardwareConcurrency` (defaults to 4 when unavailable). */
 export function wasmThreadBudget(hardwareConcurrency: number | undefined): WasmThreadBudget {
   const cores = Math.max(2, Math.floor(hardwareConcurrency || 4));
-  const world = Math.min(8, Math.floor(cores / 2));
-  const rest = cores - world;
-  const tileWorkers = Math.max(1, Math.min(4, Math.floor(rest / 2)));
-  return { world, tileWorkers, tile: Math.floor(rest / tileWorkers) };
+  const world = Math.max(1, Math.min(8, cores - 1));
+  return { world, tileWorkers: 1, tile: 1 };
 }
 
 /** Rayon threads for the worker started with `name`. */

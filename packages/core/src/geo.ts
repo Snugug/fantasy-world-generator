@@ -1,12 +1,7 @@
+import type { GeoBounds } from './generated/index.js';
+export type { GeoBounds } from './generated/index.js';
 export const EARTH_RADIUS_METERS = 6_371_008.8;
 export const MAX_MERCATOR_LAT = 85.0511287798066;
-
-export interface GeoBounds {
-  minLon: number;
-  minLat: number;
-  maxLon: number;
-  maxLat: number;
-}
 
 export interface TileCoord {
   z: number;

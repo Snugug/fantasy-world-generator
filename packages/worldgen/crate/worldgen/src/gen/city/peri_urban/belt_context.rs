@@ -39,6 +39,7 @@ pub struct SiteClimate {
     pub temp_c: f64,
     pub precip: f64,
     pub flux: f64,
+    pub has_drawn_river: bool,
     pub elev: f64,
     pub has_bluffs: bool,
 }

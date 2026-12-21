@@ -8,15 +8,18 @@ use crate::string_enum;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SettlementArchitecture {
     /// Dominant/newer/ruling visible architectural tradition.
     pub primary_style: ArchitecturalStyle,
     /// Older/conquered/precursor or secondary blended stratum; always !== primaryStyle when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub substrate_style: Option<ArchitecturalStyle>,
     /// Precursor, conquered, or secondary culture responsible for substrateStyle (when applicable).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub substrate_culture_id: Option<u32>,
     pub layering_mode: ArchitectureLayeringMode,
 }
@@ -32,6 +35,7 @@ string_enum! {
 
 /// `cultureTag` / `cultureId` are added after creation, so they come after `pinned`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Ward {
     pub id: String,
@@ -43,8 +47,10 @@ pub struct Ward {
     pub institution_ids: Vec<String>,
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub culture_tag: Option<WardCultureTag>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub culture_id: Option<u32>,
 }
 

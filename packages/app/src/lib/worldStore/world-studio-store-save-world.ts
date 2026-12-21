@@ -218,11 +218,10 @@ export function worldStudioStoreStartFirstTiles(self: WorldStudioStore): void {
 export function worldStudioStoreFinishFirstTiles(self: WorldStudioStore, timedOut: boolean): void {
   self.awaitingFirstPaint = false;
   self.clearFirstTilesTimer();
-  if (self.renderer) {
+  if (timedOut && self.renderer) {
     self.renderer.renderFrame(performance.now());
-    self.renderScheduler?.();
   }
-  self.post({ type: 'firstTilesReady' });
+  self.renderScheduler?.();
   const p = self.progress;
   if (!p || p.error !== null) return;
   const now = performance.now();
@@ -240,21 +239,4 @@ export function worldStudioStoreFinishFirstTiles(self: WorldStudioStore, timedOu
     recordTimings(perfStageTimingsSlice.value, cellBucket(self.targetCellCount), durations),
   );
   self.progress = null;
-}
-
-/** `WorldStudioStore.resetTileQueues`. */
-export function worldStudioStoreResetTileQueues(self: WorldStudioStore): void {
-  self.tileRequestQueue = [];
-  self.queuedTileKeys.clear();
-  self.inFlightVisibleCoords.clear();
-  self.inFlightTileRequestIds.clear();
-  self.inFlightTiles = 0;
-  self.pendingTileCount = 0;
-  self.cancelPendingPrefetch();
-  self.inFlightPrefetchKeys.clear();
-  self.prewarmedSettlementIds.clear();
-  if (self.tileRenderRafId !== null && typeof cancelAnimationFrame === 'function') {
-    cancelAnimationFrame(self.tileRenderRafId);
-    self.tileRenderRafId = null;
-  }
 }

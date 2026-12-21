@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Waterfall } from '@fantasy-maps/core';
-  import type { HitTestResult } from '@fantasy-maps/tiles';
+  import type { HitTestResult } from '../../renderer/hit-types.js';
   import { buildBreadcrumbs, formatChannelWidth } from '../../inspector/inspector-model.js';
   import { formatElevation, formatSlugLabel } from '../../studioHelpers.js';
   import type { WorldStudioStore } from '../../worldStore.svelte.js';

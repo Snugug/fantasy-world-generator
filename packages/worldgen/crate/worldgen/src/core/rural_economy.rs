@@ -72,6 +72,7 @@ string_enum! {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RuralSiteContext {
     pub on_river: bool,
@@ -83,6 +84,7 @@ pub struct RuralSiteContext {
 
 /// A deterministic countryside agricultural, extractive, or rural craft/processing complex.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RuralSite {
     pub id: u32,
@@ -114,6 +116,7 @@ pub struct RuralSite {
 
 /// Lazily synthesized street/parcel-level vector geometry for a countryside `RuralSite`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RealizedRuralSiteGeometry {
     /// Always `1`.
@@ -184,7 +187,9 @@ fn pastoral_type_label(sp: &str) -> &'static str {
 }
 
 fn watermill_type_label(sp: &str) -> &'static str {
-    if sp.contains("wool") || sp.contains("cloth") {
+    if sp.contains("silk") {
+        "Silk Mill"
+    } else if sp.contains("wool") || sp.contains("cloth") {
         "Cloth Mill"
     } else if sp.contains("paper") {
         "Paper Mill"

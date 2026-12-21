@@ -7,7 +7,7 @@ import { generatorFingerprint } from '../saves/generator-version.js';
 import type { SaveRef } from '../saves/opfs-store.js';
 import { NAME_TO_SAVE, NO_WORLD_TO_SAVE, SAVES_UNAVAILABLE, SAVING, WAIT_TO_SAVE } from './studio-save-store.js';
 import type { WorldStudioStore } from './world-studio-store-class.js';
-import type { ViewportInsets } from '@fantasy-maps/renderer';
+import type { ViewportInsets } from '../map-style/index.js';
 
 /** Saves the on-screen camera against the world it belongs to. */
 export function worldStudioStoreSaveCamera(self: WorldStudioStore): void {

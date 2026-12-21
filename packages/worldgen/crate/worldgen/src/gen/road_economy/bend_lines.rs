@@ -1,7 +1,7 @@
 //! Town-bending road tidy pass and memoized median dry-edge length helper.
 
 use super::{surface_of, surface_rank};
-use super::find_upgrade_line::{edge_keys_of, settle_surfaces};
+use super::find_upgrade_line::{edge_keys_of, prune_unused_edges, settle_surfaces};
 use super::run_paved_step::links_by_id;
 use super::through_towns_on_the_way::through_towns_on_the_way;
 use crate::core::WorldState;
@@ -80,6 +80,7 @@ pub fn bend_lines_through_towns(state: &WorldState, net: &mut LandNetwork, river
         let before = std::mem::replace(&mut net.links[li].cells, cells);
         let keys = edge_keys_of(&before);
         settle_surfaces(net, &keys, None);
+        prune_unused_edges(state, net, &keys, None);
         bent += 1;
     }
     bent

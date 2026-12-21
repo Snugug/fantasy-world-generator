@@ -10,6 +10,7 @@ use serde::Serialize;
 
 /// `CityA11yWard`.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityA11yWard {
     pub id: String,
@@ -23,6 +24,7 @@ pub struct CityA11yWard {
 
 /// `CityA11yLandmark`.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityA11yLandmark {
     pub institution_id: String,
@@ -35,6 +37,7 @@ pub struct CityA11yLandmark {
 
 /// A town's wards and landmarks placed on the map.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct CityA11y {
     pub wards: Vec<CityA11yWard>,
     pub landmarks: Vec<CityA11yLandmark>,

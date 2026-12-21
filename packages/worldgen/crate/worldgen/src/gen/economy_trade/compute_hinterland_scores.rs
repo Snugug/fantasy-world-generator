@@ -1,6 +1,6 @@
 //! Compute hinterland scores (`GoodTonnes`, `SettlementGoods`, `compute_hinterland_scores`, `compute_base_populations`) for economy trade.
 
-use crate::core::{create_prng, ArchitecturalStyle, Biome, TradeGood, WorldState, BIOMES};
+use crate::core::{create_prng, ArchitecturalStyle, Biome, TradeGood, WorldState, BIOMES, TRADE_GOOD_COUNT};
 pub use crate::core::GoodTonnes;
 use super::economy_tables::*;
 use crate::gen::rail::compute_settlement_commodity_profiles;
@@ -19,7 +19,7 @@ pub struct SettlementGoods {
 /// every reader reads `scores[g] ?? 0` for raw goods, so absent entries are 0.
 #[derive(Clone, Debug)]
 pub struct HinterlandScores {
-    pub scores: [f64; 22],
+    pub scores: [f64; TRADE_GOOD_COUNT],
     pub food: f64,
     pub olive_eligible: bool,
     pub wine_eligible: bool,
@@ -32,6 +32,7 @@ struct HinterlandRingTallies {
     salt_share: f64,
     wool_acc: f64,
     spice_share: f64,
+    silk_acc: f64,
     fruit_acc: f64,
     dairy_acc: f64,
     gem_veins: f64,
@@ -86,29 +87,34 @@ fn tally_hinterland_ring(state: &WorldState, ring: &std::collections::BTreeSet<u
         if is_spice_biome(biome) {
             t.spice_share += 1.0;
         }
+        t.silk_acc += mulberry_silk_score(biome, temp, precip);
         if biome == Biome::MediterraneanScrub
             || (temp >= 14.5 && precip <= 920.0 && biome != Biome::Desert && biome != Biome::Tundra)
         {
             t.med_cells += 1;
         }
         if biome == Biome::MediterraneanScrub
-            || (temp >= 10.5
-                && temp <= 24.5
+            || ((10.5..=24.5).contains(&temp)
                 && precip <= 1250.0
                 && !matches!(biome, Biome::Desert | Biome::Tundra | Biome::Alpine | Biome::BorealForest))
         {
             t.wine_cells += 1;
         }
         if (3.5..=15.5).contains(&temp)
-            && matches!(
-                biome,
-                Biome::TemperateDeciduousForest | Biome::TemperateRainforest | Biome::BorealForest | Biome::TemperateGrassland
-            )
+            && matches!(biome, Biome::TemperateDeciduousForest | Biome::TemperateRainforest | Biome::BorealForest | Biome::TemperateGrassland)
         {
             t.cider_cells += 1;
         }
     }
     t
+}
+
+fn rural_site_silk_boost(state: &WorldState, settlement_id: u32) -> f64 {
+    let Some(sites) = state.rural_sites.as_deref() else { return 0.0 };
+    let has_silk_estate = sites
+        .iter()
+        .any(|rs| rs.nearest_settlement_id == settlement_id && rs.goods.contains(&TradeGood::RawSilk));
+    if has_silk_estate { 0.45 } else { 0.0 }
 }
 
 fn build_settlement_hinterland_scores(
@@ -126,12 +132,15 @@ fn build_settlement_hinterland_scores(
     } else {
         0.0
     };
+    let silk_seed_roll = create_prng(s.city_seed ^ 0x6c29d4b1).next();
+    let silk_base = (t.silk_acc / n) * silk_culture_factor(style, silk_seed_roll);
+    let silk_score = f64::min(1.0, f64::max(silk_base, rural_site_silk_boost(state, s.id)));
     let olive_eligible = t.med_cells > 0
         || ((style == Some(ArchitecturalStyle::GrecoRoman) || style == Some(ArchitecturalStyle::IslamicPersianate))
             && state.cells.temp_mean_c.get(s.cell_id as usize).map_or(12.0, |&v| v as f64) >= 11.5);
     let wine_eligible = olive_eligible || (t.wine_cells as f64) >= f64::max(1.0, (n * 0.2).floor());
     let cider_eligible = (t.cider_cells as f64) >= f64::max(1.0, (n * 0.25).floor());
-    let mut scores = [0.0f64; 22];
+    let mut scores = [0.0f64; TRADE_GOOD_COUNT];
     scores[TradeGood::Grain as usize] = p.grain_score;
     scores[TradeGood::Timber as usize] = p.timber_score;
     scores[TradeGood::Ore as usize] = ore_score;
@@ -144,6 +153,7 @@ fn build_settlement_hinterland_scores(
     scores[TradeGood::Salt as usize] = t.salt_share / n;
     scores[TradeGood::Wool as usize] = WOOL_LIVESTOCK_FRACTION * (t.wool_acc / n);
     scores[TradeGood::Spices as usize] = t.spice_share / n;
+    scores[TradeGood::RawSilk as usize] = silk_score;
     let food = f64::min(
         1.0,
         f64::max(

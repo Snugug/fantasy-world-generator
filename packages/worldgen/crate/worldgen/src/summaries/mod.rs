@@ -61,13 +61,12 @@ pub fn municipality_label_anchors(state: &WorldState) -> Vec<(u32, [f64; 2])> {
 
 impl LoadedWorld {
     /// The natural landmarks of the resident world, extracted once.
-    fn natural_landmarks(&mut self) -> &NaturalLandmarks {
-        let state = &self.state;
-        self.natural_landmarks.get_or_insert_with(|| extract_natural_landmarks(state))
+    fn natural_landmarks(&self) -> &NaturalLandmarks {
+        self.natural_landmarks.get_or_init(|| extract_natural_landmarks(&self.state))
     }
 
     /// `{ naturalLandmarks, lakeNames, lakeOutlines, volcanoSacredReligionIds }` as JSB.
-    pub fn natural_landmarks_jsb(&mut self) -> Result<Vec<u8>, String> {
+    pub fn natural_landmarks_jsb(&self) -> Result<Vec<u8>, String> {
         encode(self.natural_landmarks(), "natural landmarks")
     }
 
@@ -78,17 +77,16 @@ impl LoadedWorld {
     }
 
     /// `Record<territoryKey, TerritoryGeographySummary>` as JSB.
-    pub fn territory_geography_jsb(&mut self) -> Result<Vec<u8>, String> {
+    pub fn territory_geography_jsb(&self) -> Result<Vec<u8>, String> {
         let state = &self.state;
-        let geo = match self.natural_landmarks {
-            Some(_) => polity_geo::polity_geo_summaries(state),
-            None => {
-                let (geo, nl) = join(|| polity_geo::polity_geo_summaries(state), || extract_natural_landmarks(state));
-                self.natural_landmarks = Some(nl);
-                geo
-            }
+        let geo = if self.natural_landmarks.get().is_some() {
+            polity_geo::polity_geo_summaries(state)
+        } else {
+            let (geo, nl) = join(|| polity_geo::polity_geo_summaries(state), || extract_natural_landmarks(state));
+            let _ = self.natural_landmarks.set(nl);
+            geo
         };
-        let landmarks = self.natural_landmarks.as_ref().map_or(&[][..], |nl| &nl.natural_landmarks[..]);
+        let landmarks = self.natural_landmarks.get().map_or(&[][..], |nl| &nl.natural_landmarks[..]);
         encode(&territory::territory_geography_summaries(state, &geo, landmarks), "territory geography")
     }
 

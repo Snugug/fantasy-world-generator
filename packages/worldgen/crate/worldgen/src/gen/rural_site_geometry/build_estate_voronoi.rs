@@ -130,7 +130,7 @@ impl<'a> RuralSiteGeometry<'a> {
         ) {
             let roll = self.rng.next();
             let p = resolve_parcel_produce(kind, site.regime, site.style, self.biome, self.temp_c, self.precip, roll, None);
-            (p.label.to_owned(), Some(p.good), p.form.to_owned())
+            (p.label.to_owned(), p.trade_good, p.form.to_owned())
         } else {
             (format!("{} {}", site.specialty, site_type_label), self.primary_good, site_type_label.to_owned())
         };

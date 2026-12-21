@@ -1,5 +1,5 @@
 import type { AdministrativeTier } from '@fantasy-maps/core';
-import type { SdfGlyphAtlas } from '@fantasy-maps/tiles';
+import type { SdfGlyphAtlas } from './renderer/sdf-glyph-atlas.js';
 import type { MapA11yFeature } from './map-a11y/model.js';
 import { mapLabelBox, settlementLabelZoomScale } from './map-label-box.js';
 

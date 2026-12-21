@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Culture, TransportTechParams } from '@fantasy-maps/core';
-import { CLEAN_ATLAS_STYLE } from '@fantasy-maps/renderer';
+import { CLEAN_ATLAS_STYLE } from '../src/lib/map-style/index.js';
 import {
   CARTOGRAPHIC_OVERLAYS,
   formatArchitectureHeritage,

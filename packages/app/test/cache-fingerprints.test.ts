@@ -15,7 +15,6 @@ describe('the world fingerprint', () => {
     };
     for (const p of [
       'core/src/a.ts',
-      'tiles/src/c.ts',
       'app/src/worker/world-stages.ts',
       'worldgen/src/index.ts',
       'worldgen/crate/Cargo.lock',

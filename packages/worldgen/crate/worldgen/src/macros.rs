@@ -19,6 +19,7 @@ macro_rules! string_enum {
     ) => {
         $(#[$meta])*
         #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
         $vis enum $name {
             $( $(#[$vmeta])* #[serde(rename = $js)] $variant, )*
         }

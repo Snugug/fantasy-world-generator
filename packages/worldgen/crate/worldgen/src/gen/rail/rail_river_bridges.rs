@@ -57,19 +57,17 @@ fn sanitize_stretch(w: &Waters, raw: &TrackLine) -> BridgedLine {
     if line.pts.windows(2).any(|s| w.dry.bbox_may_have_water(s[0], s[1])) {
         line = deflect_ocean_and_lake_grazes(w, line);
     }
-    let mut rivers_moved = false;
     if line.pts.windows(2).any(|s| w.river_near(s[0], s[1], 0.0)) {
         let before_n = line.pts.len();
         line = deflect_longitudinal_river_pass(w, &line);
         line = collapse_same_bank_meanders(w, line);
         if line.pts.len() != before_n {
-            rivers_moved = true;
             line = subdivide_wet_neighborhoods(w, &line);
             line = deflect_longitudinal_river_pass(w, &line);
         }
-    }
-    if rivers_moved {
-        line = deflect_ocean_and_lake_grazes(w, line);
+        if line.pts.windows(2).any(|s| w.dry.bbox_may_have_water(s[0], s[1])) {
+            line = deflect_ocean_and_lake_grazes(w, line);
+        }
     }
     line = fair_macro_rail_curves(w, line);
     subdivide_exact_bridge_abutments(w, &line)

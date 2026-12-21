@@ -7,6 +7,7 @@ pub mod edge_users;
 pub mod consolidate_redundant_roads;
 pub mod find_upgrade_line;
 pub mod post_roads;
+mod reroute_link_line;
 pub mod reroute_onto_existing_road;
 pub mod run_paved_step;
 pub mod run_road_economy;

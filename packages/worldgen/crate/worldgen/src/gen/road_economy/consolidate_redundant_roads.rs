@@ -28,7 +28,7 @@ pub(super) fn trace_back(prev: &DenseMap<usize>, from: usize, to: usize) -> Vec<
 /// The lowest id among the links that use edge `key`.
 fn lowest_user(users: &EdgeUsers, key: &RoadEdgeKey) -> f64 {
     let mut low = f64::INFINITY;
-    for &id in &users.users_of[key] {
+    for &id in users.users_of[key].iter() {
         if (id as f64) < low {
             low = id as f64;
         }
@@ -78,9 +78,10 @@ impl Consolidation<'_> {
             }
             let a = start;
             start = k;
-            let stretch: Vec<usize> = cells[a..=k].to_vec();
+            let stretch = &cells[a..=k];
+            let keys = &cell_keys[a..k];
             k += 1;
-            if self.give_up_stretch(net, users, &stretch) {
+            if self.give_up_stretch(net, users, stretch, keys) {
                 return true;
             }
         }
@@ -90,8 +91,7 @@ impl Consolidation<'_> {
     /// Gives up `stretch` for other road that joins its ends within the detour limit, moving the
     /// links on it (or, failing that, the links on the other road onto the stretch). True when
     /// road was given up.
-    fn give_up_stretch(&self, net: &mut LandNetwork, users: &mut EdgeUsers, stretch: &[usize]) -> bool {
-        let keys: Vec<RoadEdgeKey> = edge_keys_of(stretch);
+    fn give_up_stretch(&self, net: &mut LandNetwork, users: &mut EdgeUsers, stretch: &[usize], keys: &[RoadEdgeKey]) -> bool {
         let surface = net.surface_of_edge.surface(&keys[0]).unwrap_or(RoadSurface::Trail);
         if surface == RoadSurface::Trail {
             return false;
@@ -103,17 +103,17 @@ impl Consolidation<'_> {
         for j in 0..stretch.len() - 1 {
             len += self.km(stretch[j], stretch[j + 1]);
         }
-        let own: FxHashSet<RoadEdgeKey> = keys.iter().copied().collect();
         let from = stretch[0];
         let to = stretch[stretch.len() - 1];
         if from == to {
             return false;
         }
         let limit = REDUNDANT_DETOUR_RATIO * len * (1.0 + 1e-12);
-        let Some(alt) = self.alternative_road(net, &own, surface, (from, to), limit) else { return false };
+        let Some(alt) = self.alternative_road(net, keys, surface, (from, to), limit) else { return false };
         if self.skirts_a_settlement(&alt) {
             return false;
         }
+        let own: FxHashSet<RoadEdgeKey> = keys.iter().copied().collect();
         let swap = StretchSwap {
             state: self.state,
             settlement_cells: &self.settlement_cells,
@@ -123,13 +123,13 @@ impl Consolidation<'_> {
             surface,
             alt: &alt,
         };
-        let Some(plan) = swap.plan(stretch, &keys) else { return false };
-        plan.apply(net, users, surface);
+        let Some(plan) = swap.plan(stretch, keys) else { return false };
+        plan.apply(self.state, net, users, surface);
         true
     }
 
     /// True when a road of the stretch's `surface` may run over the edge `c -> nb` of other road.
-    fn can_carry(&self, net: &LandNetwork, own: &FxHashSet<RoadEdgeKey>, surface: RoadSurface, c: usize, nb: usize) -> bool {
+    fn can_carry(&self, net: &LandNetwork, own: &[RoadEdgeKey], surface: RoadSurface, c: usize, nb: usize) -> bool {
         let ek = road_edge_key(c, nb);
         let sf = net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail);
         if own.contains(&ek) || sf == RoadSurface::Trail || net.pinned_edges.contains(&ek) {
@@ -148,11 +148,17 @@ impl Consolidation<'_> {
     fn alternative_road(
         &self,
         net: &LandNetwork,
-        own: &FxHashSet<RoadEdgeKey>,
+        own: &[RoadEdgeKey],
         surface: RoadSurface,
         (from, to): (usize, usize),
         limit: f64,
     ) -> Option<Vec<usize>> {
+        let has_entry = net.road_graph.node_neighbors.get(&from).is_some_and(|nbs| {
+            nbs.iter().any(|&nb| self.can_carry(net, own, surface, from, nb))
+        });
+        if !has_entry {
+            return None;
+        }
         crate::dense::with_f64_map(|best| {
             crate::dense::with_usize_map(|prev| {
                 best.insert(from, 0.0);

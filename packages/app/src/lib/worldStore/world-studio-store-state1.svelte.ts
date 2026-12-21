@@ -45,8 +45,9 @@ import {
   type TransportTechParams,
   type WorldTone,
 } from '@fantasy-maps/core';
-import { CLEAN_ATLAS_STYLE, type MapRenderer, type MapStyleSpec } from '@fantasy-maps/renderer';
-import type { HitTestResult } from '@fantasy-maps/tiles';
+import { CLEAN_ATLAS_STYLE, type MapStyleSpec } from '../map-style/index.js';
+import type { HitTestResult } from '../renderer/hit-types.js';
+import type { StudioRendererClient } from '../renderer/studio-renderer-client.js';
 
 /** The state of `WorldStudioStore` (1 of 2): its fields, as they were declared. */
 export class WorldStudioStoreState1 {
@@ -293,7 +294,7 @@ export class WorldStudioStoreState1 {
 
   worker!: WorkerHost;
 
-  renderer: MapRenderer | null = null;
+  renderer: StudioRendererClient | null = null;
 
   nextRequestId = 1;
 }

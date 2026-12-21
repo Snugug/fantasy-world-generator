@@ -1,5 +1,7 @@
 //! Rust/WASM world generator for fantasy-maps.
 
+pub mod bakeoff_tiles;
+pub mod bakeoff_world_gpu;
 pub mod core;
 pub mod dense;
 pub mod gen;
@@ -13,6 +15,7 @@ pub mod math;
 pub mod memo;
 pub mod pipeline;
 pub mod polygon_fill;
+pub mod spatial_hit;
 pub mod summaries;
 pub mod terrain_tile;
 pub mod tile_clip;

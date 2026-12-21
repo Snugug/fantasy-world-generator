@@ -44,7 +44,7 @@ string_enum! {
 }
 
 string_enum! {
-    /// `TRADE_GOODS` = `RAW_TRADE_GOODS` (the first 12) then `MANUFACTURED_TRADE_GOODS`.
+    /// `TRADE_GOODS` = `RAW_TRADE_GOODS` (the first 13) then `MANUFACTURED_TRADE_GOODS`.
     pub enum TradeGood {
         Grain = "grain",
         Fish = "fish",
@@ -58,7 +58,9 @@ string_enum! {
         Gems = "gems",
         Wool = "wool",
         Spices = "spices",
+        RawSilk = "raw-silk",
         Textiles = "textiles",
+        SilkTextiles = "silk-textiles",
         Metalware = "metalware",
         Pottery = "pottery",
         Leatherwork = "leatherwork",
@@ -71,9 +73,13 @@ string_enum! {
     }
 }
 
+/// Number of `TradeGood` variants (used for fixed-size per-good tables and maps).
+pub const TRADE_GOOD_COUNT: usize = TradeGood::ALL.len();
+
 /// `MANUFACTURED_TRADE_GOODS`.
 pub const MANUFACTURED_TRADE_GOODS: &[TradeGood] = &[
     TradeGood::Textiles,
+    TradeGood::SilkTextiles,
     TradeGood::Metalware,
     TradeGood::Pottery,
     TradeGood::Leatherwork,
@@ -126,7 +132,7 @@ macro_rules! spec {
 }
 
 /// `TRADE_GOOD_SPECS`, indexed by `TradeGood as usize` (the `TRADE_GOODS` order).
-pub const TRADE_GOOD_SPECS: [TradeGoodSpec; 22] = [
+pub const TRADE_GOOD_SPECS: [TradeGoodSpec; TRADE_GOOD_COUNT] = [
     spec!(Grain, Raw, [], CropFarming, Bulk),
     spec!(Fish, Raw, [], Fishing, Bulk),
     spec!(Livestock, Raw, [], Livestock, Medium),
@@ -139,7 +145,9 @@ pub const TRADE_GOOD_SPECS: [TradeGoodSpec; 22] = [
     spec!(Gems, Raw, [], Mining, High),
     spec!(Wool, Raw, [], Livestock, Medium),
     spec!(Spices, Raw, [], CropFarming, High),
+    spec!(RawSilk, Raw, [], Textiles, High),
     spec!(Textiles, Manufactured, [Wool], Textiles, High),
+    spec!(SilkTextiles, Manufactured, [RawSilk], Textiles, High),
     spec!(Metalware, Manufactured, [Ore, Timber], Metallurgy, High),
     spec!(Pottery, Manufactured, [], Craftwork, Medium),
     spec!(Leatherwork, Manufactured, [Livestock, Salt], Craftwork, Medium),
@@ -153,6 +161,7 @@ pub const TRADE_GOOD_SPECS: [TradeGoodSpec; 22] = [
 
 /// Economic profile of a settlement.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SettlementEconomy {
     pub prosperity: f64,
@@ -167,6 +176,7 @@ pub struct SettlementEconomy {
 
 /// `Settlement.physicalForm`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SettlementPhysicalForm {
     pub wall_topology: WallTopology,
@@ -176,6 +186,7 @@ pub struct SettlementPhysicalForm {
 
 /// Field order is the generator's: `architecture` is added by the ontology stage, so it is last.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Settlement {
     pub id: u32,
@@ -185,18 +196,23 @@ pub struct Settlement {
     pub lat: f64,
     pub polity_id: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub province_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub municipality_id: Option<u32>,
     pub culture_id: u32,
     /// Culture id -> share (`Record<number, number>`).
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::id_map::opt")]
+    #[cfg_attr(feature = "ts-export", ts(optional, type = "Record<number, number>"))]
     pub culture_shares: Option<BTreeMap<u32, f64>>,
     /// Religion id -> share (`Record<number, number>`).
     #[serde(with = "crate::id_map")]
+    #[cfg_attr(feature = "ts-export", ts(type = "Record<number, number>"))]
     pub religion_shares: BTreeMap<u32, f64>,
     /// Language id -> share (`Record<number, number>`).
     #[serde(with = "crate::id_map")]
+    #[cfg_attr(feature = "ts-export", ts(type = "Record<number, number>"))]
     pub language_shares: BTreeMap<u32, f64>,
     pub city_seed: u32,
     pub population: f64,
@@ -209,6 +225,7 @@ pub struct Settlement {
     pub realized_geometry: Option<Box<RealizedSettlementGeometry>>,
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub architecture: Option<SettlementArchitecture>,
 }
 
@@ -257,6 +274,7 @@ string_enum! {
 
 /// `Route.traffic`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RouteTraffic {
     pub trade: f64,
@@ -267,6 +285,7 @@ pub struct RouteTraffic {
 
 /// A transport route between settlements or to a rural site.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Route {
     pub id: u32,
@@ -274,38 +293,30 @@ pub struct Route {
     pub surface: Option<LandRouteSurface>,
     pub cell_path: Uint32Array,
     pub coordinates: Float32Array,
-    /// Underground stretches of the route, as inclusive index ranges into the points of
-    /// `coordinates` (point `k` is `coordinates[2k], coordinates[2k + 1]`). `[a, b]` with `a < b`
-    /// means the track from point `a` to point `b` runs in a tunnel; `a` and `b` are the portals.
-    /// Absent or empty means no tunnel. Only meaningful for `medium: 'rail'`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub tunnel_spans: Option<Vec<[u32; 2]>>,
-    /// For a rail stretch laid partly over other stretches' track (a triangle's chord stretch runs on
-    /// each line's track out to the chord), inclusive index ranges into the points of `coordinates`
-    /// that run on another stretch's track; the rest is track of its own. Track is counted once: a
-    /// measure of how much track there is skips these spans. Absent or empty means all its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub shared_spans: Option<Vec<[u32; 2]>>,
-    /// Inclusive vertex ranges `[a, b]` where a land/rail route crosses a river on a bridge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub bridge_spans: Option<Vec<[u32; 2]>>,
-    /// Inclusive vertex ranges `[a, b]` where a land route crosses a wide waterway by ferry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub ferry_spans: Option<Vec<[u32; 2]>>,
     pub from_settlement_id: i32,
     /// `-1` on a rural spur road.
     pub to_settlement_id: i32,
-    /// When set, this spur road connects `fromSettlementId` (or the road network) to countryside `RuralSite.id` (`toSettlementId` is `-1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub to_rural_site_id: Option<u32>,
     pub traffic: RouteTraffic,
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub length_meters: Option<f64>,
-    /// For a land route the railway upgraded (a station feeder made a cart road, or a road paved to
-    /// keep up with rail), the surface it had without rail; switching rail off or rebuilding it puts
-    /// that surface back. Absent on every other route (owner ruling 2026-11-19). Only `trail` or
-    /// `unpaved-road`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub surface_before_rail: Option<LandRouteSurface>,
 }

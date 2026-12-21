@@ -1,31 +1,7 @@
-// `worldStudioStoreScheduleTileRender`, `worldStudioStoreEnsureVisibleCityA11y`, `worldStudioStoreCommitFocusedFeature`, `worldStudioStoreRestoreCameraView`, `worldStudioStoreFocusMapFeature`, `worldStudioStoreCompleteCityEntry` and what goes with them.
+// `worldStudioStoreEnsureVisibleCityA11y`, `worldStudioStoreCommitFocusedFeature`, `worldStudioStoreRestoreCameraView`, `worldStudioStoreFocusMapFeature`, `worldStudioStoreCompleteCityEntry` and what goes with them.
 import { type MapA11yFeature, STREET_A11Y_MIN_ZOOM } from '../map-a11y/model.js';
 import type { WorldStudioStore } from './world-studio-store.js';
 import { clampLat, type GeoBounds, lonLatToMercatorNormalized, mercatorNormalizedToLonLat } from '@fantasy-maps/core';
-
-/** Coalesces rapid parallel tile arrivals into one WebGL frame per display refresh. */
-export function worldStudioStoreScheduleTileRender(self: WorldStudioStore, flushNow: boolean): void {
-  if (flushNow || typeof requestAnimationFrame !== 'function') {
-    if (self.tileRenderRafId !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(self.tileRenderRafId);
-      self.tileRenderRafId = null;
-    }
-    // Draw synchronously into the WebGL framebuffer before hiding the loading overlay so a
-    // coalesced/dropped async `requestPaint()` can never reveal a blank canvas.
-    self.renderer?.renderFrame(performance.now());
-    self.renderScheduler?.();
-    return;
-  }
-  if (self.renderScheduler) {
-    self.renderScheduler();
-    return;
-  }
-  if (self.tileRenderRafId !== null) return;
-  self.tileRenderRafId = requestAnimationFrame(() => {
-    self.tileRenderRafId = null;
-    self.renderer?.renderFrame(performance.now());
-  });
-}
 
 /** Prefetches street-level accessibility details for settlements visible near the viewport at street zoom. */
 export function worldStudioStoreEnsureVisibleCityA11y(self: WorldStudioStore): void {

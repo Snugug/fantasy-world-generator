@@ -3,6 +3,7 @@ import { createPrng } from '@fantasy-maps/core';
 import {
   generateMarkovWord,
   generateWorld,
+  hitTestWasm,
   renderTemplatePreviewRgba,
   synthesizeSettlementGeometry,
 } from '../src/index.js';
@@ -35,5 +36,13 @@ describe('@fantasy-maps/worldgen WASM API', () => {
 
     const city = synthesizeSettlementGeometry(world, world.settlements[0]!);
     expect(city.buildings.length).toBeGreaterThan(0);
+
+    const cap = world.settlements.find((s) => s.administrativeTier === 'capital') ?? world.settlements[0]!;
+    const hit1 = hitTestWasm(world, cap.lon, cap.lat, 5.0) as { settlement?: { id: number } | null };
+    expect(hit1.settlement?.id).toBe(cap.id);
+
+    const cloned = structuredClone(world);
+    const hit2 = hitTestWasm(cloned, cap.lon, cap.lat, 5.0) as { settlement?: { id: number } | null };
+    expect(hit2.settlement?.id).toBe(cap.id);
   });
 });

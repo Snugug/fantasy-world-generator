@@ -58,6 +58,7 @@ string_enum! {
 /// Lean plate metadata stored on tectonic worlds (engine state driving continents,
 /// boundaries, volcanoes, and seismic hazard — no map fill color or label overlay).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TectonicPlate {
     pub id: u32,
@@ -71,6 +72,7 @@ pub struct TectonicPlate {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TectonicBoundary {
     pub id: u32,
@@ -88,6 +90,7 @@ pub struct TectonicBoundary {
 /// Field order is the generator's creation order (`id, name, cellId, lon, lat, kind, ...`), not the
 /// interface's.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Volcano {
     pub id: u32,

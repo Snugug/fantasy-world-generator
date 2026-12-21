@@ -183,8 +183,8 @@ impl<'a> RuralSitePlacer<'a> {
         let style: ArchitecturalStyle =
             culture.map(|c| c.architectural_style).unwrap_or(ArchitecturalStyle::MedievalEuropean);
         let biome = BIOMES[cells.biome_id[cu] as usize];
+        let temp = cells.temp_mean_c[cu] as f64;
         let precip = cells.precip_mm[cu] as f64;
-        let flux = cells.runoff_flux[cu] as f64;
         let slope = b_part.slope_grade[cu] as f64;
         SiteSetting {
             kind,
@@ -199,9 +199,9 @@ impl<'a> RuralSitePlacer<'a> {
             style,
             biome,
             elev: cells.elevation_meters[cu] as f64,
-            temp: cells.temp_mean_c[cu] as f64,
+            temp,
             slope,
-            regime: resolve_agrarian_regime(style, biome, precip, flux, slope),
+            regime: resolve_agrarian_regime(style, biome, temp, precip, on_river, slope),
             seismic: if b_part.has_seismic { cells.seismic_hazard[cu] as f64 } else { 0.0 },
             has_tectonics: b_part.has_tectonics,
             site_seed: derive_seed(b_part.seed as f64, &format!("rural-site:{}:{}", c, kind.as_str())),

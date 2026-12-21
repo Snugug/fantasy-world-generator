@@ -8,7 +8,7 @@ import {
   STREET_A11Y_MIN_ZOOM,
 } from '../../map-a11y/model.js';
 import type { MapViewportView } from './map-viewport-view.svelte.js';
-import type { MapRenderer } from '@fantasy-maps/renderer';
+import type { StudioRendererClient } from '../../renderer/studio-renderer-client.js';
 
 const paintWatchdogByView = new WeakMap<MapViewportView, number>();
 
@@ -56,11 +56,19 @@ export function mapViewportViewApplyCanvasSize(self: MapViewportView, cssW: numb
   if (!self.canvasEl) return;
   const nextW = Math.max(1, Math.floor(pixelW));
   const nextH = Math.max(1, Math.floor(pixelH));
-  if (self.canvasEl.width !== nextW) self.canvasEl.width = nextW;
-  if (self.canvasEl.height !== nextH) self.canvasEl.height = nextH;
+  // Never mutate .width/.height on a canvas after transferControlToOffscreen() (throws InvalidStateError).
+  if (self.htmlInCanvas || !self.canvasAttached) {
+    if (self.canvasEl.width !== nextW) self.canvasEl.width = nextW;
+    if (self.canvasEl.height !== nextH) self.canvasEl.height = nextH;
+  }
+  if (self.htmlInCanvas && self.renderCanvasEl && !self.canvasAttached) {
+    if (self.renderCanvasEl.width !== nextW) self.renderCanvasEl.width = nextW;
+    if (self.renderCanvasEl.height !== nextH) self.renderCanvasEl.height = nextH;
+  }
   const r = self.props.store.getRenderer();
   if (r) {
-    r.camera.resize(cssW, cssH);
+    const dpr = cssW > 0 ? pixelW / cssW : window.devicePixelRatio || 1;
+    r.resizeViewport(cssW, cssH, dpr);
     self.props.store.syncCameraFromRenderer();
     if (syncRender) {
       r.renderFrame(performance.now());
@@ -99,7 +107,7 @@ export function mapViewportViewUpdateDrawableGeometry(self: MapViewportView, htm
 }
 
 /** `MapViewportView.syncDrawableGeometries`. */
-export function mapViewportViewSyncDrawableGeometries(self: MapViewportView, htmlCanvas: HtmlInCanvasElement, renderer: MapRenderer) {
+export function mapViewportViewSyncDrawableGeometries(self: MapViewportView, htmlCanvas: HtmlInCanvasElement, renderer: StudioRendererClient) {
   try {
     const vw = renderer.camera.widthPx;
     const vh = renderer.camera.heightPx;
