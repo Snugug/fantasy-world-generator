@@ -187,7 +187,9 @@ fn pastoral_type_label(sp: &str) -> &'static str {
 }
 
 fn watermill_type_label(sp: &str) -> &'static str {
-    if sp.contains("wool") || sp.contains("cloth") {
+    if sp.contains("silk") {
+        "Silk Mill"
+    } else if sp.contains("wool") || sp.contains("cloth") {
         "Cloth Mill"
     } else if sp.contains("paper") {
         "Paper Mill"

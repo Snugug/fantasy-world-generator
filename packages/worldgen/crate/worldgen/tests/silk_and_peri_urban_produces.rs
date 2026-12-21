@@ -52,7 +52,7 @@ fn mulberry_estate_site(state: &WorldState, settlement_idx: usize) -> RuralSite 
         name: "Silkbough Estate".to_owned(),
         kind: RuralSiteKind::OrchardEstate,
         category: RuralSiteCategory::Orchard,
-        specialty: "Mulberry Silk".to_owned(),
+        specialty: "Raw Silk".to_owned(),
         technique: "Terraced mulberry silk-grove".to_owned(),
         regime: AgrarianRegime::HillsideTerrace,
         cell_id: s.cell_id,
@@ -65,7 +65,7 @@ fn mulberry_estate_site(state: &WorldState, settlement_idx: usize) -> RuralSite 
         orientation_rad: 0.0,
         radius_meters: 240.0,
         site_seed: 42,
-        goods: vec![G::Silk],
+        goods: vec![G::RawSilk],
         site_context: RuralSiteContext {
             on_river: false,
             on_coast: false,
@@ -112,26 +112,38 @@ fn configure_silk_contrast_world(state: &mut WorldState) -> (u32, u32) {
 fn silk_is_distinct_high_value_luxury_trade_good() {
     assert_eq!(TRADE_GOODS.len(), TRADE_GOOD_COUNT);
     assert_eq!(TRADE_GOOD_SPECS.len(), TRADE_GOOD_COUNT);
-    assert_ne!(G::Silk, G::Textiles);
-    assert_eq!(G::Silk.as_str(), "silk");
+    assert_ne!(G::RawSilk, G::Textiles);
+    assert_ne!(G::SilkTextiles, G::Textiles);
+    assert_eq!(G::RawSilk.as_str(), "raw-silk");
+    assert_eq!(G::SilkTextiles.as_str(), "silk-textiles");
     assert_eq!(G::Textiles.as_str(), "textiles");
 
-    let silk = TRADE_GOOD_SPECS[G::Silk as usize];
-    assert_eq!(silk.id, G::Silk);
-    assert_eq!(silk.category, TradeGoodCategory::Raw);
-    assert_eq!(silk.primary_sector, EconomicSector::Textiles);
-    assert_eq!(silk.value_to_weight, ValueToWeight::High);
-    assert!(silk.inputs.is_empty());
+    let raw_silk = TRADE_GOOD_SPECS[G::RawSilk as usize];
+    assert_eq!(raw_silk.id, G::RawSilk);
+    assert_eq!(raw_silk.category, TradeGoodCategory::Raw);
+    assert_eq!(raw_silk.primary_sector, EconomicSector::Textiles);
+    assert_eq!(raw_silk.value_to_weight, ValueToWeight::High);
+    assert!(raw_silk.inputs.is_empty());
+
+    let silk_textiles = TRADE_GOOD_SPECS[G::SilkTextiles as usize];
+    assert_eq!(silk_textiles.id, G::SilkTextiles);
+    assert_eq!(silk_textiles.category, TradeGoodCategory::Manufactured);
+    assert_eq!(silk_textiles.primary_sector, EconomicSector::Textiles);
+    assert_eq!(silk_textiles.value_to_weight, ValueToWeight::High);
+    assert_eq!(silk_textiles.inputs, &[G::RawSilk]);
 
     let mut tonnes = GoodTonnes::new();
-    tonnes.set(G::Silk, 3.25);
+    tonnes.set(G::RawSilk, 3.25);
+    tonnes.set(G::SilkTextiles, 1.75);
     tonnes.set(G::Textiles, 14.5);
-    assert_eq!(tonnes.get(G::Silk), Some(3.25));
+    assert_eq!(tonnes.get(G::RawSilk), Some(3.25));
+    assert_eq!(tonnes.get(G::SilkTextiles), Some(1.75));
     assert_eq!(tonnes.get(G::Textiles), Some(14.5));
 
     let bytes = jsb::to_bytes(&tonnes).expect("serialize GoodTonnes");
     let decoded: Value = jsb::from_bytes(&bytes).expect("decode GoodTonnes as Value");
-    assert_eq!(decoded.get("silk"), Some(&Value::Number(3.25)));
+    assert_eq!(decoded.get("raw-silk"), Some(&Value::Number(3.25)));
+    assert_eq!(decoded.get("silk-textiles"), Some(&Value::Number(1.75)));
     assert_eq!(decoded.get("textiles"), Some(&Value::Number(14.5)));
     let back: GoodTonnes = jsb::from_bytes(&bytes).expect("deserialize GoodTonnes");
     assert_eq!(back, tonnes);
@@ -153,8 +165,8 @@ fn mulberry_orchard_estates_emit_silk_not_textiles() {
                 has_tectonics: false,
                 roll,
             });
-            assert_eq!(desc.specialty, "Mulberry Silk");
-            assert_eq!(desc.goods, vec![G::Silk]);
+            assert_eq!(desc.specialty, "Raw Silk");
+            assert_eq!(desc.goods, vec![G::RawSilk]);
             assert!(!desc.goods.contains(&G::Textiles));
         }
     }
@@ -165,9 +177,10 @@ fn silk_production_and_luxury_demand_scale_with_culture_climate_sites_and_wealth
     let mut state = mini_world(2026, 2_400, 4);
     let (silk_sid, non_silk_sid) = configure_silk_contrast_world(&mut state);
     let hs: FxHashMap<u32, HinterlandScores> = compute_hinterland_scores(&state);
-    assert!(hs[&silk_sid].scores[G::Silk as usize] > 0.3, "EastAsian mulberry settlement must produce Silk");
-    assert_eq!(hs[&non_silk_sid].scores[G::Silk as usize], 0.0, "Non-silk European settlement produces 0 Silk");
+    assert!(hs[&silk_sid].scores[G::RawSilk as usize] > 0.3, "EastAsian mulberry settlement must produce RawSilk");
+    assert_eq!(hs[&non_silk_sid].scores[G::RawSilk as usize], 0.0, "Non-silk European settlement produces 0 RawSilk");
 
+    state.settlements[0].administrative_tier = fmg_worldgen::core::AdministrativeTier::Capital;
     state.settlements[0].economy.wealth_shares =
         WealthShares { destitute: 0.02, poor: 0.08, modest: 0.45, affluent: 0.30, elite: 0.15 };
     state.settlements[1].economy.wealth_shares =
@@ -176,13 +189,18 @@ fn silk_production_and_luxury_demand_scale_with_culture_climate_sites_and_wealth
     let pros: FxHashMap<u32, f64> = state.settlements.iter().map(|s| (s.id, 0.5)).collect();
     let goods = compute_production_and_demand(&state, &pop, &pros, &FxHashMap::default(), &hs);
 
-    assert!(goods[&silk_sid].production.get_or0(G::Silk) > 0.0);
-    assert_eq!(goods[&non_silk_sid].production.get_or0(G::Silk), 0.0);
-    let elite_demand = goods[&silk_sid].demand.get_or0(G::Silk);
-    let poor_demand = goods[&non_silk_sid].demand.get_or0(G::Silk);
+    assert!(goods[&silk_sid].production.get_or0(G::RawSilk) > 0.0);
+    assert!(
+        goods[&silk_sid].production.get_or0(G::SilkTextiles) > 0.0,
+        "silk-producing capital must manufacture SilkTextiles from RawSilk"
+    );
+    assert_eq!(goods[&non_silk_sid].production.get_or0(G::RawSilk), 0.0);
+    assert_eq!(goods[&non_silk_sid].production.get_or0(G::SilkTextiles), 0.0);
+    let elite_demand = goods[&silk_sid].demand.get_or0(G::SilkTextiles);
+    let poor_demand = goods[&non_silk_sid].demand.get_or0(G::SilkTextiles);
     assert!(
         elite_demand > poor_demand * 5.0,
-        "affluent/elite Silk demand ({elite_demand}) should vastly exceed poor demand ({poor_demand})"
+        "affluent/elite SilkTextiles demand ({elite_demand}) should vastly exceed poor demand ({poor_demand})"
     );
 }
 
@@ -191,7 +209,7 @@ fn peri_urban_silk_textiles_and_fallow_outputs_are_accurate() {
     let mulberry = resolve_parcel_produce(
         GK::Orchard, AgrarianRegime::RicePaddy, S::EastAsian, B::TemperateDeciduousForest, 17.0, 1000.0, 0.50, None,
     );
-    assert_eq!((mulberry.label, mulberry.trade_good, mulberry.produces), ("Mulberry Grove", Some(G::Silk), Some("Raw Silk")));
+    assert_eq!((mulberry.label, mulberry.trade_good, mulberry.produces), ("Mulberry Grove", Some(G::RawSilk), Some("Raw Silk")));
 
     let flax = resolve_parcel_produce(
         GK::Field, AgrarianRegime::OpenFieldStrips, S::MedievalEuropean, B::TemperateDeciduousForest, 12.0, 750.0, 0.85, None,
@@ -244,7 +262,7 @@ fn assert_parcel_invariants(kind: GK, info: ParcelProduceInfo) {
     }
     assert!(info.produces.is_some(), "non-fallow parcel `{}` must have a produces label", info.label);
     if info.label == "Mulberry Grove" {
-        assert_eq!((info.trade_good, info.produces), (Some(G::Silk), Some("Raw Silk")));
+        assert_eq!((info.trade_good, info.produces), (Some(G::RawSilk), Some("Raw Silk")));
     }
     if matches!(kind, GK::Orchard | GK::Terrace) {
         assert!(
@@ -342,7 +360,7 @@ fn spatial_hit_exposes_truthful_peri_urban_produces_and_omits_fallow() {
                 assert_eq!(hit.get("periUrbanGood"), Some(&Value::Null), "`{label}` must have null periUrbanGood");
                 assert!(hit.get("periUrbanProduces").is_none(), "`{label}` must omit periUrbanProduces");
             } else if label == "Mulberry Grove" {
-                assert_eq!(hit.get("periUrbanGood"), Some(&Value::String("silk".to_owned())));
+                assert_eq!(hit.get("periUrbanGood"), Some(&Value::String("raw-silk".to_owned())));
                 assert_eq!(hit.get("periUrbanProduces"), Some(&Value::String("Raw Silk".to_owned())));
             } else {
                 assert!(

@@ -164,6 +164,7 @@ export function ruralSiteTypeLabel(site: Pick<RuralSite, 'kind' | 'specialty' | 
     case 'logging-camp':
       return sp.includes('charcoal') ? 'Charcoal Works' : 'Logging Camp';
     case 'watermill':
+      if (sp.includes('silk')) return 'Silk Mill';
       if (sp.includes('wool') || sp.includes('cloth')) return 'Cloth Mill';
       if (sp.includes('paper')) return 'Paper Mill';
       if (sp.includes('lumber') || sp.includes('timber')) return 'Sawmill';

@@ -145,7 +145,9 @@ impl PeriUrbanBelt<'_, '_> {
         let settlement = self.settlement;
         let surplus = &settlement.economy.surplus_deficit;
         let prod = &settlement.economy.production;
-        let prefers_silk = surplus.get_or0(TradeGood::Silk) > 0.08 || prod.get_or0(TradeGood::Silk) > 0.15;
+        let prefers_silk = surplus.get_or0(TradeGood::RawSilk) > 0.08
+            || prod.get_or0(TradeGood::RawSilk) > 0.15
+            || prod.get_or0(TradeGood::SilkTextiles) > 0.08;
         let prefers_wine = surplus.get_or0(TradeGood::Wine) > 0.5 || prod.get_or0(TradeGood::Wine) > 1.0;
         let prefers_olive = surplus.get_or0(TradeGood::OliveOil) > 0.5 || prod.get_or0(TradeGood::OliveOil) > 1.0;
         let prefers_cider = surplus.get_or0(TradeGood::Cider) > 0.5 || prod.get_or0(TradeGood::Cider) > 1.0;
@@ -217,7 +219,7 @@ impl PeriUrbanBelt<'_, '_> {
             for r in probe_rolls {
                 let cand = self.produce(CityGroundKind::Orchard, r, true, false, false);
                 let matched = match prefer {
-                    OrchardPrefer::Silk => cand.trade_good == Some(TradeGood::Silk),
+                    OrchardPrefer::Silk => cand.trade_good == Some(TradeGood::RawSilk),
                     OrchardPrefer::Wine => cand.label == "Wine Vineyard",
                     OrchardPrefer::Olive => cand.label == "Olive Grove",
                     OrchardPrefer::Cider => matches!(cand.label, "Apple Orchard" | "Pear Orchard"),

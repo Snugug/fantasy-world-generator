@@ -145,12 +145,24 @@ fn describe_logging_camp(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
     }
 }
 
-/// Describes a watermill (fulling, paper, lumber, or grist).
+/// Describes a watermill (silk reeling, fulling, paper, lumber, or grist).
 fn describe_watermill(args: &DescribeRuralSiteArgs) -> SiteDescriptor {
-    let DescribeRuralSiteArgs { biome, roll, .. } = *args;
+    let DescribeRuralSiteArgs { biome, style, roll, .. } = *args;
     let is_wooded = super::resolve_mine_deposit::FOREST_BIOMES.contains(&biome);
     let is_arid_or_barren = matches!(biome, Biome::Desert | Biome::Tundra | Biome::Alpine | Biome::Ice);
+    let is_silk_tradition = matches!(
+        style,
+        ArchitecturalStyle::EastAsian | ArchitecturalStyle::SouthAsian | ArchitecturalStyle::XianxiaCelestial
+    );
     let fulling = roll < 0.24;
+    if fulling && is_silk_tradition && !is_arid_or_barren {
+        return SiteDescriptor {
+            specialty: "Spun Silk",
+            technique: "Water-driven silk reeling and throwing frames",
+            goods: vec![TradeGood::SilkTextiles],
+            suffixes: &["Silk Mill", "Reeling Mill"],
+        };
+    }
     let paper = !fulling && !is_arid_or_barren && roll < 0.48;
     let saw = !fulling && !paper && is_wooded && roll < 0.72;
     SiteDescriptor {

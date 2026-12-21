@@ -113,7 +113,7 @@ fn rural_site_silk_boost(state: &WorldState, settlement_id: u32) -> f64 {
     let Some(sites) = state.rural_sites.as_deref() else { return 0.0 };
     let has_silk_estate = sites
         .iter()
-        .any(|rs| rs.nearest_settlement_id == settlement_id && rs.goods.contains(&TradeGood::Silk));
+        .any(|rs| rs.nearest_settlement_id == settlement_id && rs.goods.contains(&TradeGood::RawSilk));
     if has_silk_estate { 0.45 } else { 0.0 }
 }
 
@@ -153,7 +153,7 @@ fn build_settlement_hinterland_scores(
     scores[TradeGood::Salt as usize] = t.salt_share / n;
     scores[TradeGood::Wool as usize] = WOOL_LIVESTOCK_FRACTION * (t.wool_acc / n);
     scores[TradeGood::Spices as usize] = t.spice_share / n;
-    scores[TradeGood::Silk as usize] = silk_score;
+    scores[TradeGood::RawSilk as usize] = silk_score;
     let food = f64::min(
         1.0,
         f64::max(

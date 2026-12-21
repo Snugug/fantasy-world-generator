@@ -41,17 +41,17 @@ pub fn describe_rural_site_orchard_estate(args: &DescribeRuralSiteArgs) -> SiteD
         if elev >= 260.0 {
             let is_tea = roll < 0.65;
             return d(
-                if is_tea { "Highland Tea" } else { "Mulberry Silk" },
+                if is_tea { "Highland Tea" } else { "Raw Silk" },
                 if is_tea { "Contoured hillside tea terraces" } else { "Terraced mulberry silk-grove" },
-                if is_tea { TradeGood::Spices } else { TradeGood::Silk },
+                if is_tea { TradeGood::Spices } else { TradeGood::RawSilk },
                 if is_tea { &["Tea Terraces", "Tea Estate"] } else { &["Mulberry Grove", "Silk Estate"] },
             );
         }
         let is_silk = roll < 0.55;
         return d(
-            if is_silk { "Mulberry Silk" } else { "Peaches & Plums" },
+            if is_silk { "Raw Silk" } else { "Peaches & Plums" },
             if is_silk { "Irrigated lowland mulberry silk-grove" } else { "Walled courtyard fruit orchard" },
-            if is_silk { TradeGood::Silk } else { TradeGood::Fruit },
+            if is_silk { TradeGood::RawSilk } else { TradeGood::Fruit },
             if is_silk { &["Mulberry Grove", "Silk Estate"] } else { &["Peach Orchards", "Fruit Groves"] },
         );
     }

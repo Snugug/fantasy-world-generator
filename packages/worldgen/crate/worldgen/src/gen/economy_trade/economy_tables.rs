@@ -2,8 +2,8 @@
 //! good, pasture and orchard scores, workshop shares, and the raw and manufactured good lists.
 
 use crate::core::{
-    AdministrativeTier, ArchitecturalStyle, Biome, TradeGood, TradeGoodCategory, TRADE_GOODS, TRADE_GOOD_COUNT,
-    TRADE_GOOD_SPECS,
+    AdministrativeTier, ArchitecturalStyle, Biome, TradeGood, TradeGoodCategory, MANUFACTURED_TRADE_GOODS, TRADE_GOODS,
+    TRADE_GOOD_COUNT, TRADE_GOOD_SPECS,
 };
 
 /// `BASE_POPULATION_RANGE[tier]`.
@@ -27,8 +27,8 @@ pub const FOOD_SCORE_WEIGHTS_LIVESTOCK: f64 = 0.1;
 
 /// `DEMAND_TONNES_PER_CAPITA`, indexed by `TradeGood as usize`.
 pub const DEMAND_TONNES_PER_CAPITA: [f64; TRADE_GOOD_COUNT] = [
-    0.25, 0.02, 0.03, 0.0004, 0.0004, 0.005, 0.15, 0.05, 0.01, 0.00012, 0.004, 0.0002, 0.00018, 0.003, 0.004, 0.006,
-    0.002, 0.01, 0.0002, 0.0002, 0.00015, 0.0005, 0.0002,
+    0.25, 0.02, 0.03, 0.0004, 0.0004, 0.005, 0.15, 0.05, 0.01, 0.00012, 0.004, 0.0002, 0.00004, 0.003, 0.00018, 0.004,
+    0.006, 0.002, 0.01, 0.0002, 0.0002, 0.00015, 0.0005, 0.0002,
 ];
 
 /// `STAPLE_GOODS.has(g)`.
@@ -44,8 +44,8 @@ pub const HINTERLAND_LABOUR_CAP: f64 = 6_000.0;
 
 /// `RAW_YIELD_TONNES_PER_WORKER`, indexed by `TradeGood as usize`.
 pub const RAW_YIELD_TONNES_PER_WORKER: [f64; TRADE_GOOD_COUNT] = [
-    0.6, 0.15, 0.08, 0.0016, 0.002, 0.05, 0.4, 0.15, 0.06, 0.0018, 0.02, 0.003, 0.0025, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-    0.0, 0.0, 0.0, 0.0,
+    0.6, 0.15, 0.08, 0.0016, 0.002, 0.05, 0.4, 0.15, 0.06, 0.0018, 0.02, 0.003, 0.0032, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0,
 ];
 
 pub const STONE_MINING_MULTIPLIER: f64 = 1.5;
@@ -149,7 +149,7 @@ pub fn manufactured_goods() -> impl Iterator<Item = TradeGood> {
 }
 
 /// `MANUFACTURED_GOODS.length`.
-pub const MANUFACTURED_GOODS_LEN: usize = 10;
+pub const MANUFACTURED_GOODS_LEN: usize = MANUFACTURED_TRADE_GOODS.len();
 
 /// `RAW_GOODS`: `TRADE_GOODS` whose category is raw, in order.
 pub fn raw_goods() -> impl Iterator<Item = TradeGood> {

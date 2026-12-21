@@ -157,7 +157,8 @@ fn add_everyday_trade_crafts(s: &Settlement, wt: &mut SettlementSite, craft_rng:
     let sectors = &s.economy.sectors;
     let wool_or_textiles_avail = production.get_or0(G::Wool) > 1.0
         || production.get_or0(G::Textiles) > 0.5
-        || production.get_or0(G::Silk) > 0.1
+        || production.get_or0(G::RawSilk) > 0.1
+        || production.get_or0(G::SilkTextiles) > 0.05
         || sectors.get_or0(Sec::Textiles) >= 0.05;
     // General goods / provisioner shop in nearly every town and city
     if pop >= 650.0 {

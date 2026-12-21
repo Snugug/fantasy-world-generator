@@ -106,7 +106,7 @@ fn orchard_produce(s: &Site) -> ParcelProduceInfo {
     if style == S::EastAsian || style == S::SouthAsian || style == S::XianxiaCelestial {
         let options = [
             (0.34, trellis("Tea Plantation", "Tea terraces", Some(G::Spices))),
-            (0.64, info("Mulberry Grove", "Silk grove", Some(G::Silk))),
+            (0.64, info("Mulberry Grove", "Silk grove", Some(G::RawSilk))),
             (0.84, info("Peach Orchard", "Orchard", Some(G::Fruit))),
         ];
         return pick(roll, &options, info("Persimmon Orchard", "Orchard", Some(G::Fruit)));

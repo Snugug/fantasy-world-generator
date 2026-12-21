@@ -100,7 +100,7 @@ pub fn compute_production_and_demand(
         for &good in TRADE_GOODS {
             let scale = if is_staple_good(good) {
                 1.0
-            } else if good == TradeGood::Silk {
+            } else if good == TradeGood::SilkTextiles || good == TradeGood::RawSilk {
                 silk_luxury_demand_scale(s, pros)
             } else {
                 PROSPERITY_DEMAND_BASE + pros

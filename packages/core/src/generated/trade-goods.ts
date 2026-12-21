@@ -15,12 +15,13 @@ export const RAW_TRADE_GOODS = [
   'gems',
   'wool',
   'spices',
-  'silk',
+  'raw-silk',
 ] as const;
 export type RawTradeGood = (typeof RAW_TRADE_GOODS)[number];
 
 export const MANUFACTURED_TRADE_GOODS = [
   'textiles',
+  'silk-textiles',
   'metalware',
   'pottery',
   'leatherwork',
@@ -34,7 +35,7 @@ export const MANUFACTURED_TRADE_GOODS = [
 export type ManufacturedTradeGood = (typeof MANUFACTURED_TRADE_GOODS)[number];
 
 export const TRADE_GOODS = [...RAW_TRADE_GOODS, ...MANUFACTURED_TRADE_GOODS] as const;
-export type TradeGood = "grain" | "fish" | "livestock" | "dairy" | "fruit" | "salt" | "timber" | "stone" | "ore" | "gems" | "wool" | "spices" | "silk" | "textiles" | "metalware" | "pottery" | "leatherwork" | "spirits" | "cider" | "wine" | "olive-oil" | "glassware" | "paper";
+export type TradeGood = "grain" | "fish" | "livestock" | "dairy" | "fruit" | "salt" | "timber" | "stone" | "ore" | "gems" | "wool" | "spices" | "raw-silk" | "textiles" | "silk-textiles" | "metalware" | "pottery" | "leatherwork" | "spirits" | "cider" | "wine" | "olive-oil" | "glassware" | "paper";
 
 export interface TradeGoodSpec {
   id: TradeGood;
@@ -57,8 +58,9 @@ export const TRADE_GOOD_SPECS: Readonly<Record<TradeGood, TradeGoodSpec>> = {
   'gems': { id: 'gems', category: 'raw', inputs: [], primarySector: 'mining', valueToWeight: 'high' },
   'wool': { id: 'wool', category: 'raw', inputs: [], primarySector: 'livestock', valueToWeight: 'medium' },
   'spices': { id: 'spices', category: 'raw', inputs: [], primarySector: 'crop-farming', valueToWeight: 'high' },
-  'silk': { id: 'silk', category: 'raw', inputs: [], primarySector: 'textiles', valueToWeight: 'high' },
+  'raw-silk': { id: 'raw-silk', category: 'raw', inputs: [], primarySector: 'textiles', valueToWeight: 'high' },
   'textiles': { id: 'textiles', category: 'manufactured', inputs: ['wool'], primarySector: 'textiles', valueToWeight: 'high' },
+  'silk-textiles': { id: 'silk-textiles', category: 'manufactured', inputs: ['raw-silk'], primarySector: 'textiles', valueToWeight: 'high' },
   'metalware': { id: 'metalware', category: 'manufactured', inputs: ['ore', 'timber'], primarySector: 'metallurgy', valueToWeight: 'high' },
   'pottery': { id: 'pottery', category: 'manufactured', inputs: [], primarySector: 'craftwork', valueToWeight: 'medium' },
   'leatherwork': { id: 'leatherwork', category: 'manufactured', inputs: ['livestock', 'salt'], primarySector: 'craftwork', valueToWeight: 'medium' },

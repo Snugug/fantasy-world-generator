@@ -39,12 +39,12 @@ impl PeriUrbanBelt<'_, '_> {
         let cell_ang = body.cell_ang;
         let settlement = self.settlement;
         let prod = &settlement.economy.production;
-        let silk = prod.get_or0(TradeGood::Silk);
+        let silk = prod.get_or0(TradeGood::SilkTextiles) + prod.get_or0(TradeGood::RawSilk);
         let textiles = prod.get_or0(TradeGood::Textiles);
         let is_dye = textiles + silk * 4.0 > prod.get_or0(TradeGood::Leatherwork) * 1.25;
         let is_silk_dye = is_dye && silk > 0.15 && silk * 4.0 >= textiles;
         let (label, good) = if is_silk_dye {
-            ("Silk Dyeworks", TradeGood::Silk)
+            ("Silk Dyeworks", TradeGood::SilkTextiles)
         } else if is_dye {
             ("Dyeworks", TradeGood::Textiles)
         } else {

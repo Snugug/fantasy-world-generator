@@ -50,18 +50,25 @@ describe('what a town sells and buys', () => {
     expect(townTrade({ grain: 0.4, timber: -0.2 })).toEqual({ sells: [], buys: [] });
   });
 
-  it('treats silk as a distinct high-value luxury trade good separate from textiles', () => {
-    expect(TRADE_GOOD_SPECS.silk).toEqual({
-      id: 'silk',
+  it('treats raw-silk and silk-textiles as a distinct high-value luxury supply chain separate from textiles', () => {
+    expect(TRADE_GOOD_SPECS['raw-silk']).toEqual({
+      id: 'raw-silk',
       category: 'raw',
       inputs: [],
       primarySector: 'textiles',
       valueToWeight: 'high',
     });
+    expect(TRADE_GOOD_SPECS['silk-textiles']).toEqual({
+      id: 'silk-textiles',
+      category: 'manufactured',
+      inputs: ['raw-silk'],
+      primarySector: 'textiles',
+      valueToWeight: 'high',
+    });
     expect(TRADE_GOOD_SPECS.textiles.id).toBe('textiles');
-    // Small luxury tonnage (0.25 t) trades meaningfully for silk while bulk grain at 0.4 t does not
-    const trade = townTrade({ silk: 0.25, grain: 0.4, textiles: -0.3 });
-    expect(trade.sells).toEqual(['silk']);
+    // Small luxury tonnage (0.25 t) trades meaningfully for silk textiles while bulk grain at 0.4 t does not
+    const trade = townTrade({ 'silk-textiles': 0.25, grain: 0.4, textiles: -0.3 });
+    expect(trade.sells).toEqual(['silk-textiles']);
     expect(trade.buys).toEqual(['textiles']);
   });
 });

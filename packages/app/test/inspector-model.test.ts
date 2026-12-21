@@ -582,7 +582,7 @@ describe('inspector-model', () => {
     expect(
       resolvePeriUrbanProduces({
         periUrbanLabel: 'Mulberry Grove',
-        periUrbanGood: 'silk',
+        periUrbanGood: 'raw-silk',
         periUrbanProduces: 'Raw Silk',
       }),
     ).toBe('Raw Silk');
@@ -631,28 +631,30 @@ describe('inspector-model', () => {
     ).toBe('Cabbage');
     expect(
       resolvePeriUrbanProduces({
-        periUrbanLabel: 'Silk Grove',
-        periUrbanGood: 'silk',
+        periUrbanLabel: 'Silk Dyeworks',
+        periUrbanGood: 'silk-textiles',
         periUrbanProduces: undefined,
       }),
-    ).toBe('Silk');
+    ).toBe('Silk Textiles');
   });
 
-  it('surfaces Silk separately from everyday Textiles in urban craft outputs', () => {
+  it('surfaces Spun Silk and Silk Textiles separately from everyday Textiles in urban craft outputs', () => {
     const silkTown = makeSettlement({
       economy: {
         ...makeSettlement().economy,
-        production: { silk: 1.2 },
+        production: { 'silk-textiles': 0.4 },
       },
     });
     expect(featureInspectorViewResolveUrbanCraftOutput('tailor', silkTown)).toEqual({
       verb: 'Makes',
-      wares: 'Silk Garments, Fine Cloth',
+      wares: 'Silk Garments, Silk Cloth',
     });
     expect(featureInspectorViewResolveUrbanCraftOutput('workshop', silkTown)).toEqual({
       verb: 'Makes',
-      wares: 'Silk',
+      wares: 'Spun Silk',
     });
-    expect(featureInspectorViewResolveUrbanCraftOutput('manufactory', silkTown)?.wares).toContain('Silk');
+    expect(featureInspectorViewResolveUrbanCraftOutput('manufactory', silkTown)?.wares).toContain(
+      'Silk Textiles',
+    );
   });
 });
