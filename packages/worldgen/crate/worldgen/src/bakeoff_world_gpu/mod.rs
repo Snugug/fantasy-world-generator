@@ -25,6 +25,7 @@ mod overlay_rings;
 mod overlay_shares;
 mod overlay_voronoi;
 mod overlays;
+pub mod rural_site_scene;
 pub mod studio_layers;
 mod terrain_pack;
 pub mod terrain_tables;
@@ -47,6 +48,7 @@ pub use labels_monotonic::{
 pub use line_lod::{OverviewLineLayers, OVERVIEW_LINE_LOD_MAX_ZOOM, OVERVIEW_ROUTES_LOD_MAX_ZOOM};
 pub use overlay_rail_colors::{assign_rail_service_colors, service_lane_code};
 pub use overlay_shares::pack_share_nibbles;
+pub use rural_site_scene::{IndexedRuralSite, RuralSiteCache, RuralSiteGpuScene};
 pub use studio_layers::{
     StudioLayerId, ALL_MARKER_CHARS, NATURAL_MARKER_CHARS, RURAL_SITE_MARKER_CHARS, STUDIO_LAYER_COUNT,
     VOLCANO_ACTIVE_CHAR, VOLCANO_DORMANT_CHAR,
@@ -77,6 +79,7 @@ pub struct WorldGpuCache {
     pub labels: WorldGpuLabels,
     overlays: WorldOverlaySlots,
     cities: Vec<RayonOnceCell<Option<Arc<CityGpuScene>>>>,
+    pub rural_sites: RuralSiteCache,
 }
 
 impl WorldGpuCache {
@@ -100,7 +103,8 @@ impl WorldGpuCache {
             },
         );
         let cities = (0..slice_cache.settlements.len()).map(|_| RayonOnceCell::new()).collect();
-        Self { terrain, scene, labels, overlays: WorldOverlaySlots::new(), cities }
+        let rural_sites = RuralSiteCache::build(&world.state);
+        Self { terrain, scene, labels, overlays: WorldOverlaySlots::new(), cities, rural_sites }
     }
 
     /// Lock-free O(1) lookup / single-flight lazy compilation of a world polygon overlay:
@@ -149,5 +153,21 @@ impl WorldGpuCache {
     #[inline]
     pub fn is_city_compiled(&self, index: usize) -> bool {
         self.cities.get(index).is_some_and(|slot| slot.get().is_some())
+    }
+
+    /// Lock-free O(1) lookup / single-flight lazy compilation of standalone `RuralSite` `index`.
+    pub fn resolve_rural_site_scene(
+        &self,
+        world: &LoadedWorld,
+        atlas: &GlyphMetricsTable,
+        index: usize,
+    ) -> Option<Arc<RuralSiteGpuScene>> {
+        self.rural_sites.resolve(world, atlas, index)
+    }
+
+    /// Returns whether standalone `RuralSite` `index` has already been compiled.
+    #[inline]
+    pub fn is_rural_site_compiled(&self, index: usize) -> bool {
+        self.rural_sites.is_compiled(index)
     }
 }

@@ -11,11 +11,14 @@ use super::city_scene_lines::{build_city_local_lines, build_city_macro_overrides
 use super::city_scene_polys::build_city_polygons;
 use super::label_mesh::build_city_micro_labels;
 use super::labels::GpuLabelRecord;
+use super::overlay_lines::TELEPORT_SIGIL_RADIUS_M;
 use crate::bakeoff_tiles::cache::SliceTileCache;
+use crate::bakeoff_tiles::macro_adjust::{THROAT_BEND_MIN_M, THROAT_LEAD_M};
 use crate::bakeoff_tiles::{GlyphMetricsTable, RawMesh};
 use crate::core::city_geometry::RealizedSettlementGeometry;
 use crate::core::geo::{deg_to_rad, lon_lat_to_mercator_normalized};
 use crate::loaded_world::LoadedWorld;
+use crate::math::len2;
 use rustc_hash::FxHashMap;
 
 /// Shadow offset per building height class in city-local meters (`1.8 * height_class`).
@@ -37,6 +40,7 @@ pub struct ShadowClassRange {
 pub struct CityGpuScene {
     pub settlement_index: usize,
     pub settlement_id: u32,
+    pub has_rail: bool,
     pub origin_nx: f64,
     pub origin_ny: f64,
     /// Conversion factor `1.0 / (2 * PI * planet_radius_m * cos(lat))` from local meters to normalized Mercator.
@@ -48,9 +52,9 @@ pub struct CityGpuScene {
     pub radius_merc: f32,
     /// Base shadow offset per height class in city-local meters (`1.8`).
     pub shadow_offset_local: f32,
-    /// World Mercator AABB `[min_nx, min_ny, max_nx, max_ny]` where `city_routes`/`city_rails`
-    /// override global macro routes/rails.
-    pub override_box_merc: [f32; 4],
+    /// Exact `f64` world Mercator AABB `[min_nx, min_ny, max_nx, max_ny]` where city overrides
+    /// replace global macro routes/rails/services/airships/teleportation (zero `f32` seam drift).
+    pub override_box_merc: [f64; 4],
     // Polygons (city-local RTC meters, 24 B/vert = [rx, ry, fid, style, role, min_zoom*10 + tone])
     pub city_ground: RawMesh,
     pub city_rail_ground: RawMesh,
@@ -68,6 +72,9 @@ pub struct CityGpuScene {
     pub city_routes: Vec<f32>,
     pub city_rails: Vec<f32>,
     pub city_rails_through: Vec<f32>,
+    pub city_rail_services: Vec<f32>,
+    pub city_airships: Vec<f32>,
+    pub city_teleportation: Vec<f32>,
     // City micro-labels
     pub micro_labels: Vec<GpuLabelRecord>,
     pub micro_label_mesh: RawMesh,
@@ -82,11 +89,48 @@ fn compute_city_extents(geom: &RealizedSettlementGeometry) -> ([f64; 4], f64) {
         max_y = max_y.max(pu.bounds_meters[3]);
     }
     let mut override_r = min_x.abs().max(max_x.abs()).max(min_y.abs()).max(max_y.abs());
+    let [bx0, by0, bx1, by1] = geom.bounds_meters;
+    let center_shift = len2((bx0 + bx1) * 0.5, (by0 + by1) * 0.5);
     if let Some(ref h) = geom.transit_hubs {
-        override_r = override_r.max(h.road_hand_off_radius_m).max(h.rail_deflect_radius_m);
+        override_r = override_r.max(h.road_hand_off_radius_m);
+        if center_shift > 25.0 {
+            let core_r = h.road_hand_off_radius_m.min((bx1 - bx0).max(by1 - by0) * 0.46);
+            override_r = override_r.max(center_shift + core_r);
+        }
+        for (hub_opt, def_r) in [
+            (h.rail_hub_meters, h.rail_deflect_radius_m),
+            (h.harbor_hub_meters, h.harbor_deflect_radius_m),
+            (h.skyport_hub_meters, h.skyport_deflect_radius_m),
+            (h.teleport_hub_meters, h.teleport_deflect_radius_m),
+        ] {
+            if let Some([hx, hy]) = hub_opt {
+                let h_mag = len2(hx, hy);
+                if def_r > 0.0 {
+                    override_r = override_r.max(def_r + h_mag + 60.0);
+                }
+            }
+        }
+        if let Some([hx, hy]) = h.rail_hub_meters {
+            let h_mag = len2(hx, hy);
+            let max_t = h.rail_throat_ends_m.a.max(h.rail_throat_ends_m.b).max(0.0);
+            let reach = max_t + THROAT_LEAD_M + THROAT_BEND_MIN_M.max(1.5 * max_t);
+            override_r = override_r.max(h_mag + reach + 60.0);
+        }
+        if let Some([tx, ty]) = h.teleport_hub_meters {
+            override_r = override_r.max(len2(tx, ty) + TELEPORT_SIGIL_RADIUS_M + 16.0);
+        }
+        if let Some(Some(ref outline)) = h.rail_station_outline_m {
+            for &[x, y] in outline { override_r = override_r.max(len2(x, y) + 16.0); }
+        }
         if let Some(Some(ref apps)) = h.rail_approaches {
             for a in &apps.approaches {
-                override_r = override_r.max(a.splice_meters[0].abs()).max(a.splice_meters[1].abs());
+                override_r = override_r.max(len2(a.splice_meters[0], a.splice_meters[1]) + 64.0);
+                for &[x, y] in &a.pts { override_r = override_r.max(len2(x, y) + 64.0); }
+            }
+        }
+        if let Some(Some(ref rs)) = h.rail_services {
+            for p in &rs.paths {
+                for &[x, y] in &p.pts { override_r = override_r.max(len2(x, y) + 32.0); }
             }
         }
     }
@@ -119,12 +163,14 @@ impl CityGpuScene {
         let (city_details, city_rail_details) = build_city_detail_lines(&geom, &ward_styles);
         let (micro_labels, micro_label_mesh) =
             build_city_micro_labels(&geom.labels, origin_nx, origin_ny, merc_per_meter, atlas);
-        let (override_box_merc, city_routes, city_rails, city_rails_through) =
-            build_city_macro_overrides(slice_cache, s, geom, origin_nx, origin_ny, merc_per_meter, override_r_m);
+        let ov = build_city_macro_overrides(
+            world, slice_cache, s, geom, origin_nx, origin_ny, merc_per_meter, override_r_m,
+        );
 
         Some(Self {
             settlement_index,
             settlement_id: s.id,
+            has_rail: s.has_rail,
             origin_nx,
             origin_ny,
             merc_per_meter,
@@ -134,7 +180,7 @@ impl CityGpuScene {
             max_ny: (origin_ny - min_y * merc_per_meter) as f32,
             radius_merc: (override_r_m * merc_per_meter) as f32,
             shadow_offset_local: CITY_SHADOW_OFFSET_PER_CLASS_M,
-            override_box_merc,
+            override_box_merc: ov.override_box_merc,
             city_ground,
             city_rail_ground,
             city_water,
@@ -145,9 +191,12 @@ impl CityGpuScene {
             city_walls,
             city_details,
             city_rail_details,
-            city_routes,
-            city_rails,
-            city_rails_through,
+            city_routes: ov.city_routes,
+            city_rails: ov.city_rails,
+            city_rails_through: ov.city_rails_through,
+            city_rail_services: ov.city_rail_services,
+            city_airships: ov.city_airships,
+            city_teleportation: ov.city_teleportation,
             micro_labels,
             micro_label_mesh,
         })

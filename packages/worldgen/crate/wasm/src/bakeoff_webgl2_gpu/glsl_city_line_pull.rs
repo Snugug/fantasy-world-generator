@@ -13,6 +13,13 @@ out vec2 v_lineMetrics;
 flat out vec4 v_fmeta;
 
 void main() {
+  uint raw_flags = uint(a_next_flags.z + 0.5);
+  float min_z = float(raw_flags >> 2u);
+  if (min_z > 0.5 && min_z > floor(frame.zoom) + 0.01) {
+    gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+    v_fmeta = vec4(0.0);
+    return;
+  }
   PulledLineVert pv = pull_segment_vertex(a_p01, a_dist_meta, a_scalars_prev, a_next_flags, gl_VertexID);
   if (!pv.valid) {
     gl_Position = vec4(2.0, 2.0, 0.0, 1.0);

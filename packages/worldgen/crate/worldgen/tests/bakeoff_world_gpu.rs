@@ -725,7 +725,7 @@ fn city_gpu_scene_is_lazy_single_triangulated_and_valid() {
     for v in city.city_buildings.vertices.chunks_exact(6) {
         assert!((v[4] - 20.0).abs() > 0.5, "city_buildings must not contain duplicated shadow triangles");
     }
-    let (mut cursor, mut total_shadow_indices) = (0u32, 0u32);
+    let (mut cursor, mut total_shadow_indices) = (city.shadow_ranges[0].first_index, 0u32);
     for (k, r) in city.shadow_ranges.iter().enumerate() {
         assert_eq!(r.height_class, (k + 1) as u8);
         assert_eq!(r.first_index, cursor);
