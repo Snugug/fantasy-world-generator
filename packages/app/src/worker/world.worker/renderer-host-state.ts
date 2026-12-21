@@ -57,6 +57,8 @@ export interface RendererHostState {
   inFlightFrame: InFlightGpuFrame | null;
   dirtyWhileInFlight: boolean;
   rafId: number | null;
+  continueTimer: ReturnType<typeof setTimeout> | null;
+  lastRenderMs: number;
   attachNonce: number;
   wasmReady: boolean;
 }
@@ -79,10 +81,14 @@ export function createRendererHostState(): RendererHostState {
     inFlightFrame: null,
     dirtyWhileInFlight: false,
     rafId: null,
+    continueTimer: null,
+    lastRenderMs: 0,
     attachNonce: 0,
     wasmReady: false,
   };
 }
+
+export const MAX_RTT_TILES_PER_FRAME = 4;
 
 export function updateCachedMaskBit(
   state: RendererHostState,

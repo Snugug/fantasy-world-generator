@@ -20,6 +20,7 @@ pub mod macro_adjust;
 pub mod macro_clip;
 pub mod macro_lines;
 pub mod macro_prep;
+pub mod macro_prep_rails;
 pub mod rail_approach;
 pub mod rail_passing_loops;
 pub mod rail_river_guard;

@@ -5,12 +5,12 @@ import type { WorkerRequest, WorkerResponse } from '../protocol.js';
 import {
   applyCachedEngineState,
   createRendererHostState,
+  MAX_RTT_TILES_PER_FRAME,
   type StudioWebGl2GpuEngine,
   syncCameraAndViewport,
   updateCachedMaskBit,
 } from './renderer-host-state.js';
 
-const MAX_RTT_TILES_PER_FRAME = 4;
 const EMPTY_RING = new Float64Array(0);
 const host = createRendererHostState();
 
@@ -23,10 +23,18 @@ function clearRetryTimer(): void {
     cancelAnimationFrame(host.rafId);
     host.rafId = null;
   }
+  if (host.continueTimer !== null) {
+    clearTimeout(host.continueTimer);
+    host.continueTimer = null;
+  }
 }
 
 function scheduleRenderFrame(): void {
   if (host.rafId !== null) return;
+  if (host.continueTimer !== null) {
+    clearTimeout(host.continueTimer);
+    host.continueTimer = null;
+  }
   if (typeof requestAnimationFrame === 'function') {
     host.rafId = requestAnimationFrame(() => {
       host.rafId = null;
@@ -35,6 +43,22 @@ function scheduleRenderFrame(): void {
   } else {
     executeRenderFrame();
   }
+}
+
+/**
+ * Yields to the worker's macrotask queue before continuing background RTT tile work after a slow
+ * frame (>16 ms, e.g. software WebGL2) so queued `hitTest` / input messages are never starved.
+ */
+function scheduleContinuationFrame(lastRenderMs: number): void {
+  if (lastRenderMs <= 16) {
+    scheduleRenderFrame();
+    return;
+  }
+  if (host.rafId !== null || host.continueTimer !== null) return;
+  host.continueTimer = setTimeout(() => {
+    host.continueTimer = null;
+    scheduleRenderFrame();
+  }, 0);
 }
 
 function scheduleIfReady(): void {
@@ -141,7 +165,7 @@ function executeRenderFrame(): void {
   if (host.inFlightFrame !== null) {
     const done = typeof host.engine.poll_gpu_fence === 'function' ? host.engine.poll_gpu_fence() : true;
     if (!done) {
-      scheduleRenderFrame();
+      scheduleContinuationFrame(host.lastRenderMs);
       return;
     }
     const finished = host.inFlightFrame;
@@ -154,12 +178,10 @@ function executeRenderFrame(): void {
   }
   host.dirtyWhileInFlight = false;
   const frameSeq = host.latestFrameSeq;
-  const pendingFromFrame = host.engine.render_frame(
-    performance.now(),
-    MAX_RTT_TILES_PER_FRAME,
-    false,
-    false,
-  );
+  const frameStart = performance.now();
+  const pendingFromFrame = host.engine.render_frame(frameStart, MAX_RTT_TILES_PER_FRAME, false, false);
+  const renderMs = performance.now() - frameStart;
+  host.lastRenderMs = renderMs;
   const stats = JSON.parse(host.engine.stats_json()) as { pendingTiles?: number };
   const pendingTiles = Math.max(pendingFromFrame, stats.pendingTiles ?? 0);
   const visibleSymbols = host.engine.visible_symbols_snapshot();
@@ -167,13 +189,13 @@ function executeRenderFrame(): void {
     !hasRaf || typeof host.engine.poll_gpu_fence !== 'function' ? true : host.engine.poll_gpu_fence();
   if (signaled && !host.dirtyWhileInFlight) {
     postFrameRendered(frameSeq, pendingTiles, visibleSymbols);
-    if (pendingTiles > 0) scheduleRenderFrame();
+    if (pendingTiles > 0) scheduleContinuationFrame(renderMs);
   } else {
     // Deliver CPU-culled visibleSymbols immediately so hover/click picking never goes stale,
     // while keeping frameSeq unacknowledged (`0`) until the GPU fence signals completion.
     postFrameRendered(0, Math.max(1, pendingTiles), visibleSymbols);
     host.inFlightFrame = { frameSeq, pendingTiles };
-    scheduleRenderFrame();
+    scheduleContinuationFrame(renderMs);
   }
 }
 
