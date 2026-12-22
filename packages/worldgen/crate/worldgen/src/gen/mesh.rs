@@ -2,7 +2,7 @@
 
 use crate::core::{
     create_prng, decompose_aspect_id, derive_seed, get_format_landscape_ratio, lon_lat_to_mercator_normalized,
-    mercator_normalized_to_lon_lat, GeoBounds, MapAspectId, MapOrientation, MeshGraph, WorldMeta,
+    mercator_normalized_to_lon_lat, GeoBounds, MapAspectId, MapFormatId, MapOrientation, MeshGraph, WorldMeta,
 };
 use crate::gen::voronoi_cells::VoronoiCells;
 use crate::jsb::Typed;
@@ -63,10 +63,38 @@ pub fn sheet_rotation(meta: &WorldMeta) -> u8 {
 }
 
 /// `meta.params.formatId ?? decomposeAspectId(meta.params.aspectPreset ?? '16:9').format`.
-pub fn format_id_of(meta: &WorldMeta) -> crate::core::MapFormatId {
+pub fn format_id_of(meta: &WorldMeta) -> MapFormatId {
     meta.params
         .format_id
         .unwrap_or_else(|| decompose_aspect_id(meta.params.aspect_preset.unwrap_or(MapAspectId::R16x9)).0)
+}
+
+/// Resolved landmass birth orientation: explicit `landmass_orientation` when locked, otherwise the
+/// active sheet orientation derived from `sheet_rotation(meta)`.
+pub fn landmass_orientation(meta: &WorldMeta) -> MapOrientation {
+    meta.params.landmass_orientation.unwrap_or_else(|| {
+        if sheet_rotation(meta) % 2 == 1 {
+            MapOrientation::Portrait
+        } else {
+            MapOrientation::Landscape
+        }
+    })
+}
+
+/// Frame spans `(span_x, span_y)` for the landmass's native orientation (`span_x * span_y = r`).
+pub fn sheet_spans(format_id: MapFormatId, orientation: MapOrientation) -> (f64, f64) {
+    let r = get_format_landscape_ratio(format_id);
+    match orientation {
+        MapOrientation::Landscape => (r, 1.0),
+        MapOrientation::Portrait => (1.0, r),
+    }
+}
+
+/// Clockwise 90° turns (`0..=3`) from the landmass's native frame to the active sheet frame.
+pub fn relative_sheet_rotation(meta: &WorldMeta) -> u8 {
+    let sheet_rot = sheet_rotation(meta);
+    let base_rot = if landmass_orientation(meta) == MapOrientation::Portrait { 1 } else { 0 };
+    (sheet_rot + 4 - base_rot) % 4
 }
 
 fn polygon_centroid(poly: &[[f64; 2]]) -> (f64, f64) {
@@ -96,17 +124,17 @@ fn polygon_centroid(poly: &[[f64; 2]]) -> (f64, f64) {
     }
 }
 
-fn relax_voronoi_sites(pts: &mut Vec<f64>, r: f64, cell_count: usize, relax_passes: usize) {
+fn relax_voronoi_sites(pts: &mut Vec<f64>, span_x: f64, span_y: f64, cell_count: usize, relax_passes: usize) {
     let mut next_pts = vec![0.0f64; cell_count * 2];
-    let min_clamp_x = r * 1e-4;
-    let max_clamp_x = r * (1.0 - 1e-4);
-    let min_clamp_y = 1e-4;
-    let max_clamp_y = 1.0 - 1e-4;
+    let min_clamp_x = span_x * 1e-4;
+    let max_clamp_x = span_x * (1.0 - 1e-4);
+    let min_clamp_y = span_y * 1e-4;
+    let max_clamp_y = span_y * (1.0 - 1e-4);
 
     let mut poly = Vec::with_capacity(12);
     let mut scratch = Vec::with_capacity(12);
     for _pass in 0..relax_passes {
-        let cells = VoronoiCells::new(pts.as_chunks::<2>().0, [0.0, 0.0, r, 1.0]);
+        let cells = VoronoiCells::new(pts.as_chunks::<2>().0, [0.0, 0.0, span_x, span_y]);
         for c in 0..cell_count {
             if !cells.cell_into(c, &mut poly, &mut scratch) {
                 next_pts[c * 2] = pts[c * 2];
@@ -187,9 +215,9 @@ impl<'a> VertexProjector<'a> {
     }
 }
 
-fn project_mesh_graph(pts: &[f64], r: f64, rot: u8, bounds: &GeoBounds) -> MeshGraph {
+fn project_mesh_graph(pts: &[f64], span_x: f64, span_y: f64, rot_rel: u8, bounds: &GeoBounds) -> MeshGraph {
     let cell_count = pts.len() / 2;
-    let cells = VoronoiCells::new(pts.as_chunks::<2>().0, [0.0, 0.0, r, 1.0]);
+    let cells = VoronoiCells::new(pts.as_chunks::<2>().0, [0.0, 0.0, span_x, span_y]);
     let neighbors = cells.neighbors();
 
     let mut cell_lon: Typed<f32> = Typed::zeros(cell_count);
@@ -200,14 +228,15 @@ fn project_mesh_graph(pts: &[f64], r: f64, rot: u8, bounds: &GeoBounds) -> MeshG
     let mut cell_vertex_offsets: Typed<u32> = Typed::zeros(cell_count + 1);
     let mut cell_vertex_list: Vec<u32> = Vec::with_capacity(cell_count * 6);
 
-    let inv_r = 1.0 / r;
-    let mut projector = VertexProjector::new(bounds, rot, cell_count);
+    let inv_x = 1.0 / span_x;
+    let inv_y = 1.0 / span_y;
+    let mut projector = VertexProjector::new(bounds, rot_rel, cell_count);
     let mut poly = Vec::with_capacity(12);
     let mut scratch = Vec::with_capacity(12);
 
     for c in 0..cell_count {
-        let cu = pts[c * 2] * inv_r;
-        let cv = pts[c * 2 + 1];
+        let cu = pts[c * 2] * inv_x;
+        let cv = pts[c * 2 + 1] * inv_y;
         canonical_cell_u[c] = cu as f32;
         canonical_cell_v[c] = cv as f32;
 
@@ -218,8 +247,8 @@ fn project_mesh_graph(pts: &[f64], r: f64, rot: u8, bounds: &GeoBounds) -> MeshG
         cell_vertex_offsets[c] = cell_vertex_list.len() as u32;
         if cells.cell_into(c, &mut poly, &mut scratch) {
             for p in &poly {
-                let u = f64::max(0.0, f64::min(1.0, p[0] * inv_r));
-                let v = f64::max(0.0, f64::min(1.0, p[1]));
+                let u = f64::max(0.0, f64::min(1.0, p[0] * inv_x));
+                let v = f64::max(0.0, f64::min(1.0, p[1] * inv_y));
                 if u <= 1e-5 || u >= 1.0 - 1e-5 || v <= 1e-5 || v >= 1.0 - 1e-5 {
                     cell_boundary_flags[c] = 1;
                 }
@@ -249,14 +278,15 @@ fn project_mesh_graph(pts: &[f64], r: f64, rot: u8, bounds: &GeoBounds) -> MeshG
 
 pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
     let mut rng = create_prng(derive_seed(meta.world_seed as f64, "stage:mesh"));
-    let r = get_format_landscape_ratio(format_id_of(meta));
+    let (span_x, span_y) = sheet_spans(format_id_of(meta), landmass_orientation(meta));
+    let rot_rel = relative_sheet_rotation(meta);
 
-    // Uniform jittered grid in canonical landscape sheet space [0, R] x [0, 1]
+    // Uniform jittered grid in native landmass frame space [0, span_x] x [0, span_y]
     let target = f64::max(400.0, (meta.params.target_cell_count as f64).round());
-    let ny_count = f64::max(16.0, ((target / r).sqrt()).round());
+    let ny_count = f64::max(16.0, ((target * span_y / span_x).sqrt()).round());
     let nx_count = f64::max(16.0, (target / ny_count).round());
-    let step_x = r / nx_count;
-    let step_y = 1.0 / ny_count;
+    let step_x = span_x / nx_count;
+    let step_y = span_y / ny_count;
 
     let nx_count = nx_count as usize;
     let ny_count = ny_count as usize;
@@ -274,6 +304,6 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
 
     // 1 pass at 18k+ cells preserves organic blue-noise irregularity in half the time; 2 passes below 18k
     let relax_passes = if target >= 18_000.0 { 1 } else { 2 };
-    relax_voronoi_sites(&mut pts, r, cell_count, relax_passes);
-    project_mesh_graph(&pts, r, sheet_rotation(meta), &meta.bounds)
+    relax_voronoi_sites(&mut pts, span_x, span_y, cell_count, relax_passes);
+    project_mesh_graph(&pts, span_x, span_y, rot_rel, &meta.bounds)
 }

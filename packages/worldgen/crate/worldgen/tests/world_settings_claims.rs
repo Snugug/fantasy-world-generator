@@ -7,13 +7,14 @@
 
 use fmg_worldgen::core::{
     compute_quantized_bounds_meters, create_default_generation_params, create_world_meta, derive_subdivision_color_hex,
-    encode_meter_polyline, encode_meter_ring, get_styles_for_tone, resolve_style_default_wall_topology,
-    AdministrativeTier, ArchitecturalStyle, LandmassTemplate, MapAspectId, MapFormatId, MapOrientation,
-    SettlementScaleBand, SubdivisionTier, TransportTechOverrides, WallTopology, WallTopologyOptions,
-    WorldGenerationOverrides, WorldTone, ARCHITECTURAL_STYLES, DEFAULT_TRANSPORT_TECH, EARTH_RADIUS_METERS,
-    SUBDIVISION_TINT_COUNT,
+    encode_meter_polyline, encode_meter_ring, get_format_landscape_ratio, get_styles_for_tone,
+    lon_lat_to_mercator_normalized, resolve_style_default_wall_topology, AdministrativeTier, ArchitecturalStyle,
+    LandmassTemplate, MapAspectId, MapFormatId, MapOrientation, SettlementScaleBand, SubdivisionTier,
+    TransportTechOverrides, WallTopology, WallTopologyOptions, WorldGenerationOverrides, WorldTone,
+    ARCHITECTURAL_STYLES, DEFAULT_TRANSPORT_TECH, EARTH_RADIUS_METERS, SUBDIVISION_TINT_COUNT,
 };
 use fmg_worldgen::core::world_state::template_map_width::default_map_width_km_for_template;
+use fmg_worldgen::gen::mesh::{build_mesh, landmass_orientation, relative_sheet_rotation, sheet_spans};
 
 fn params(overrides: WorldGenerationOverrides) -> fmg_worldgen::core::WorldGenerationParams {
     create_default_generation_params(&overrides, EARTH_RADIUS_METERS)
@@ -45,6 +46,132 @@ fn asking_for_a_portrait_sheet_records_one_quarter_turn() {
     let meta = create_world_meta(2026.0, &overrides, EARTH_RADIUS_METERS);
     assert_eq!(meta.params.rotation_quarter_turns, Some(1));
     assert_eq!(meta.params.aspect_preset, Some(MapAspectId::A4Portrait));
+}
+
+#[test]
+fn landmass_orientation_and_relative_rotation_follow_truth_table() {
+    let r = get_format_landscape_ratio(MapFormatId::R16x9);
+
+    // Unlocked default (landmass_orientation: None)
+    let unlocked_cases = [
+        (0.0, MapOrientation::Landscape, 0u8, (r, 1.0)),
+        (1.0, MapOrientation::Portrait, 0u8, (1.0, r)),
+        (2.0, MapOrientation::Landscape, 2u8, (r, 1.0)),
+        (3.0, MapOrientation::Portrait, 2u8, (1.0, r)),
+    ];
+    for (turns, expected_ori, expected_rot_rel, expected_spans) in unlocked_cases {
+        let meta = create_world_meta(
+            2026.0,
+            &WorldGenerationOverrides {
+                format_id: Some(MapFormatId::R16x9),
+                rotation_quarter_turns: Some(turns),
+                landmass_orientation: None,
+                ..Default::default()
+            },
+            EARTH_RADIUS_METERS,
+        );
+        assert_eq!(meta.params.landmass_orientation, None);
+        let ori = landmass_orientation(&meta);
+        assert_eq!(ori, expected_ori, "unlocked turns={turns}");
+        assert_eq!(relative_sheet_rotation(&meta), expected_rot_rel, "unlocked turns={turns}");
+        assert_eq!(sheet_spans(MapFormatId::R16x9, ori), expected_spans, "unlocked turns={turns}");
+    }
+
+    // Locked on Landscape
+    for turns in 0..4u8 {
+        let meta = create_world_meta(
+            2026.0,
+            &WorldGenerationOverrides {
+                format_id: Some(MapFormatId::R16x9),
+                rotation_quarter_turns: Some(turns as f64),
+                landmass_orientation: Some(MapOrientation::Landscape),
+                ..Default::default()
+            },
+            EARTH_RADIUS_METERS,
+        );
+        assert_eq!(meta.params.landmass_orientation, Some(MapOrientation::Landscape));
+        let ori = landmass_orientation(&meta);
+        assert_eq!(ori, MapOrientation::Landscape, "locked landscape turns={turns}");
+        assert_eq!(relative_sheet_rotation(&meta), turns, "locked landscape turns={turns}");
+        assert_eq!(sheet_spans(MapFormatId::R16x9, ori), (r, 1.0), "locked landscape turns={turns}");
+    }
+
+    // Locked on Portrait
+    for (turns, expected_rot_rel) in [(1u8, 0u8), (2, 1), (3, 2), (0, 3)] {
+        let meta = create_world_meta(
+            2026.0,
+            &WorldGenerationOverrides {
+                format_id: Some(MapFormatId::R16x9),
+                rotation_quarter_turns: Some(turns as f64),
+                landmass_orientation: Some(MapOrientation::Portrait),
+                ..Default::default()
+            },
+            EARTH_RADIUS_METERS,
+        );
+        assert_eq!(meta.params.landmass_orientation, Some(MapOrientation::Portrait));
+        let ori = landmass_orientation(&meta);
+        assert_eq!(ori, MapOrientation::Portrait, "locked portrait turns={turns}");
+        assert_eq!(relative_sheet_rotation(&meta), expected_rot_rel, "locked portrait turns={turns}");
+        assert_eq!(sheet_spans(MapFormatId::R16x9, ori), (1.0, r), "locked portrait turns={turns}");
+    }
+}
+
+#[test]
+fn portrait_locked_mesh_preserves_canonical_geometry_and_rotates_lon_lat_by_90_deg() {
+    let meta_p = create_world_meta(
+        328_923.0,
+        &WorldGenerationOverrides {
+            target_cell_count: Some(600),
+            format_id: Some(MapFormatId::R16x9),
+            rotation_quarter_turns: Some(1.0),
+            landmass_orientation: Some(MapOrientation::Portrait),
+            ..Default::default()
+        },
+        EARTH_RADIUS_METERS,
+    );
+    let meta_l = create_world_meta(
+        328_923.0,
+        &WorldGenerationOverrides {
+            target_cell_count: Some(600),
+            format_id: Some(MapFormatId::R16x9),
+            rotation_quarter_turns: Some(2.0),
+            landmass_orientation: Some(MapOrientation::Portrait),
+            ..Default::default()
+        },
+        EARTH_RADIUS_METERS,
+    );
+
+    let mesh_p = build_mesh(&meta_p);
+    let mesh_l = build_mesh(&meta_l);
+
+    assert_eq!(mesh_p.cell_count, mesh_l.cell_count);
+    assert_eq!(mesh_p.vertex_count, mesh_l.vertex_count);
+    assert_eq!(mesh_p.canonical_cell_u, mesh_l.canonical_cell_u);
+    assert_eq!(mesh_p.canonical_cell_v, mesh_l.canonical_cell_v);
+    assert_ne!(mesh_p.cell_lon, mesh_l.cell_lon);
+    assert_ne!(mesh_p.cell_lat, mesh_l.cell_lat);
+
+    // Verify 90° CW sheet-space rotation of projected (lon, lat) from turns=1 (rot_rel=0) to turns=2 (rot_rel=1)
+    let [nx_p_min, ny_p_south] = lon_lat_to_mercator_normalized(meta_p.bounds.min_lon, meta_p.bounds.min_lat);
+    let [nx_p_max, ny_p_north] = lon_lat_to_mercator_normalized(meta_p.bounds.max_lon, meta_p.bounds.max_lat);
+    let [nx_l_min, ny_l_south] = lon_lat_to_mercator_normalized(meta_l.bounds.min_lon, meta_l.bounds.min_lat);
+    let [nx_l_max, ny_l_north] = lon_lat_to_mercator_normalized(meta_l.bounds.max_lon, meta_l.bounds.max_lat);
+
+    for c in 0..mesh_p.cell_count as usize {
+        let [nx_p, ny_p] = lon_lat_to_mercator_normalized(mesh_p.cell_lon[c] as f64, mesh_p.cell_lat[c] as f64);
+        let su_p = (nx_p - nx_p_min) / (nx_p_max - nx_p_min);
+        let sv_p = (ny_p - ny_p_south) / (ny_p_north - ny_p_south);
+
+        let [nx_l, ny_l] = lon_lat_to_mercator_normalized(mesh_l.cell_lon[c] as f64, mesh_l.cell_lat[c] as f64);
+        let su_l = (nx_l - nx_l_min) / (nx_l_max - nx_l_min);
+        let sv_l = (ny_l - ny_l_south) / (ny_l_north - ny_l_south);
+
+        assert!(
+            (su_l - sv_p).abs() < 1e-4 && (sv_l - (1.0 - su_p)).abs() < 1e-4,
+            "cell {c}: expected 90° CW rotation ({su_p:.5}, {sv_p:.5}) -> ({sv_p:.5}, {:.5}), got ({su_l:.5}, {sv_l:.5})",
+            1.0 - su_p
+        );
+    }
 }
 
 #[test]

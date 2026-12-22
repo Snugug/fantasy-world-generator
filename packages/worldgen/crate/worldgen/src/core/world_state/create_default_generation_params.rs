@@ -260,6 +260,7 @@ pub fn create_default_generation_params(overrides: &WorldGenerationOverrides, pl
         aspect_preset: Some(aspect_preset),
         format_id: Some(format_id),
         orientation: Some(orientation),
+        landmass_orientation: overrides.landmass_orientation,
         rotation_quarter_turns: Some(rotation_quarter_turns),
         map_width_km: Some(map_width_km),
         climate_band: Some(climate_band),

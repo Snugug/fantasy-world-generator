@@ -17,6 +17,7 @@ fn build_world(seed: u32, template: LandmassTemplate, target_cell_count: u32) ->
         aspect_preset: None,
         format_id: None,
         orientation: None,
+        landmass_orientation: None,
         rotation_quarter_turns: None,
         map_width_km: None,
         climate_band: None,

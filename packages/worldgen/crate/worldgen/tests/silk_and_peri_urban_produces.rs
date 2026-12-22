@@ -29,6 +29,7 @@ fn mini_world(seed: u32, cells: u32, polities: u32) -> WorldState {
             aspect_preset: None,
             format_id: None,
             orientation: None,
+            landmass_orientation: None,
             rotation_quarter_turns: None,
             map_width_km: None,
             climate_band: None,
