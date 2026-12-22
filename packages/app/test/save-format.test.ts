@@ -73,6 +73,8 @@ describe('save format', () => {
         temperatureOffsetC: -4,
         rotationQuarterTurns: turns,
         orientation: turns % 2 === 1 ? 'portrait' : 'landscape',
+        landmassLocked: true,
+        landmassOrientation: 'landscape',
       },
       edits: [],
     });
@@ -95,10 +97,52 @@ describe('save format', () => {
       edit((o) => {
         o.generator.settingsVersion = 2;
         delete o.recipe.base.transportTech;
+        delete o.recipe.base.landmassLocked;
+        delete o.recipe.base.landmassOrientation;
       }),
       FP,
     );
     expect(r.ok && r.save.recipe.base.transportTech).toEqual(worldSettingsSliceDef.defaults().transportTech);
+    expect(r.ok && r.save.recipe.base.landmassLocked).toBe(false);
+    expect(r.ok && r.save.recipe.base.landmassOrientation).toBe('landscape');
+  });
+
+  it('migrates v5 portrait and landscape saves cleanly while preserving mapWidthKm', () => {
+    const portrait = parseSave(
+      edit((o) => {
+        o.generator.settingsVersion = 5;
+        o.generator.recipeVersion = 19;
+        o.recipe.base.orientation = 'portrait';
+        o.recipe.base.rotationQuarterTurns = 1;
+        o.recipe.base.mapWidthKm = 5400;
+        delete o.recipe.base.landmassLocked;
+        delete o.recipe.base.landmassOrientation;
+      }),
+      FP,
+    );
+    expect(portrait.ok).toBe(true);
+    if (portrait.ok) {
+      expect(portrait.save.recipe.base.landmassLocked).toBe(true);
+      expect(portrait.save.recipe.base.landmassOrientation).toBe('landscape');
+      expect(portrait.save.recipe.base.mapWidthKm).toBe(5400);
+    }
+
+    const landscape = parseSave(
+      edit((o) => {
+        o.generator.settingsVersion = 5;
+        o.generator.recipeVersion = 19;
+        o.recipe.base.mapWidthKm = 5400;
+        delete o.recipe.base.landmassLocked;
+        delete o.recipe.base.landmassOrientation;
+      }),
+      FP,
+    );
+    expect(landscape.ok).toBe(true);
+    if (landscape.ok) {
+      expect(landscape.save.recipe.base.landmassLocked).toBe(false);
+      expect(landscape.save.recipe.base.landmassOrientation).toBe('landscape');
+      expect(landscape.save.recipe.base.mapWidthKm).toBe(5400);
+    }
   });
 
   it('rejects truncated JSON and wrong types without throwing', () => {

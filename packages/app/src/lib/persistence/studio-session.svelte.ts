@@ -19,6 +19,8 @@ export function worldSettingsOf(store: WorldStudioStore): WorldSettings {
     formatId: store.formatId,
     orientation: store.orientation,
     rotationQuarterTurns: store.rotationQuarterTurns,
+    landmassLocked: store.landmassLocked,
+    landmassOrientation: store.landmassOrientation,
     mapWidthKm: store.mapWidthKm,
     climateBand: store.climateBand,
     temperatureOffsetC: store.temperatureOffsetC,

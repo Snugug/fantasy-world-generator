@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('virtual:world-cache-version', () => ({ default: 'test-world-version' }));
 import { MemoryBackend, SliceRegistry } from '../src/lib/persistence/index';
 import {
   builtSettingsOf,
@@ -12,6 +13,7 @@ import {
 } from '../src/lib/persistence/recipe';
 import {
   isWorldRecipe,
+  isWorldSettings,
   WORLD_RECIPE_VERSION,
   worldRecipeSliceDef,
   worldSettingsSlice,
@@ -19,6 +21,8 @@ import {
   type WorldRecipe,
   type WorldSettings,
 } from '../src/lib/persistence/slices/index';
+import { WorldStudioStoreActions1 } from '../src/lib/worldStore/world-studio-store-actions1';
+import type { WorldStudioStore } from '../src/lib/worldStore/world-studio-store';
 
 const base = (): WorldSettings => worldSettingsSlice.value;
 const climate = (climateBand: WorldSettings['climateBand'], temperatureOffsetC = 0): V7RecipeEdit => ({
@@ -85,6 +89,10 @@ describe('the pipeline request for some settings', () => {
       settlementCount: 120,
       transportTech: { ...base().transportTech, rail: false },
       worldTone: 'low-fantasy',
+      orientation: 'portrait',
+      rotationQuarterTurns: 1,
+      landmassLocked: false,
+      landmassOrientation: 'portrait',
     };
     const req = generateRequestFor(s);
     expect(req.worldSeed).toBe(4242);
@@ -92,6 +100,7 @@ describe('the pipeline request for some settings', () => {
     expect(req.params.settlementCount).toBe(120);
     expect(req.params.transportTech).toEqual(s.transportTech);
     expect(req.params.worldTone).toBe('low-fantasy');
+    expect(req.params.landmassOrientation).toBe('portrait');
   });
 });
 
@@ -126,9 +135,39 @@ describe('the request that takes the built world to the wanted settings', () => 
   it('a rotation change is a full generate', () => {
     const s = { ...base(), rotationQuarterTurns: 0 as const, orientation: 'landscape' as const };
     for (const turns of [1, 2, 3] as const) {
-      const turned: WorldSettings = { ...s, rotationQuarterTurns: turns, orientation: turns % 2 ? 'portrait' : 'landscape' };
+      const ori = turns % 2 ? 'portrait' : 'landscape';
+      const turned: WorldSettings = {
+        ...s,
+        rotationQuarterTurns: turns,
+        orientation: ori,
+        landmassOrientation: ori,
+      };
       expect(pendingRequestFor(s, turned)).toEqual(generateRequestFor(turned));
     }
+  });
+
+  it('toggling landmassLocked alone needs no regenerate, and still allows rescale when width changes', () => {
+    const s = base();
+    const locked = { ...s, landmassLocked: true };
+    expect(pendingRequestFor(s, locked)).toBeNull();
+    const lockedWide = { ...locked, mapWidthKm: 6000 };
+    expect(pendingRequestFor(s, lockedWide)).toEqual(requestFor('rescale', lockedWide));
+  });
+
+  it('changing landmassOrientation triggers a full generate', () => {
+    const lockedPortrait: WorldSettings = {
+      ...base(),
+      rotationQuarterTurns: 1,
+      orientation: 'portrait',
+      landmassLocked: true,
+      landmassOrientation: 'landscape',
+    };
+    const unlockedPortrait: WorldSettings = {
+      ...lockedPortrait,
+      landmassLocked: false,
+      landmassOrientation: 'portrait',
+    };
+    expect(pendingRequestFor(lockedPortrait, unlockedPortrait)).toEqual(generateRequestFor(unlockedPortrait));
   });
 
   it('is a full generate from the new settings when anything else changed, or several kinds at once', () => {
@@ -200,6 +239,27 @@ describe('world.recipe slice', () => {
     expect(res.recipe?.base.worldTone).toBe(base().worldTone);
   });
 
+  it('a v19 landscape recipe migrates to v20 with unlocked landscape landmass', async () => {
+    const { landmassLocked: _l, landmassOrientation: _o, ...v5Base } = base();
+    const res = await hydrateStoredRecipe(19, { base: v5Base, edits: [] });
+    expect(res.outcome).toEqual({ ok: true });
+    expect(res.recipe).toEqual({
+      base: { ...v5Base, landmassLocked: false, landmassOrientation: 'landscape' },
+      edits: [],
+    });
+  });
+
+  it('a v19 portrait recipe migrates to v20 with locked landscape landmass', async () => {
+    const { landmassLocked: _l, landmassOrientation: _o, ...v5Base } = base();
+    const v5Portrait = { ...v5Base, orientation: 'portrait', rotationQuarterTurns: 1 };
+    const res = await hydrateStoredRecipe(19, { base: v5Portrait, edits: [] });
+    expect(res.outcome).toEqual({ ok: true });
+    expect(res.recipe).toEqual({
+      base: { ...v5Portrait, landmassLocked: true, landmassOrientation: 'landscape' },
+      edits: [],
+    });
+  });
+
   // The session from main, or one made earlier on this branch, recorded in-place edits.
   it('v7 recipe with edits migrates to its final settings', async () => {
     const edits: V7RecipeEdit[] = [
@@ -211,6 +271,7 @@ describe('world.recipe slice', () => {
     ];
     const { outcome, recipe } = await hydrateStoredRecipe(7, { base: base(), edits });
     expect(outcome.ok).toBe(true);
+    expect(isWorldSettings(recipe?.base)).toBe(true);
     expect(recipe).toEqual({
       base: {
         ...base(),
@@ -218,6 +279,8 @@ describe('world.recipe slice', () => {
         temperatureOffsetC: -5,
         rotationQuarterTurns: (base().rotationQuarterTurns + 3) % 4,
         orientation: (base().rotationQuarterTurns + 3) % 2 === 1 ? 'portrait' : 'landscape',
+        landmassLocked: true,
+        landmassOrientation: 'landscape',
         mapWidthKm: 6000,
       },
       edits: [],
@@ -268,5 +331,78 @@ describe('the key a finished world is kept under', () => {
       { ...base(), climateBand: 'tropical' as const },
     ].map((s) => recipeCacheKey({ base: s, edits: [] }));
     expect(new Set(keys).size).toBe(4);
+  });
+});
+
+describe('landmass lock and rotation transitions', () => {
+  function makeRotationStore(initial?: Partial<WorldSettings>, built?: WorldSettings | null) {
+    const s = { ...base(), ...initial };
+    const store = {
+      rotationQuarterTurns: s.rotationQuarterTurns,
+      orientation: s.orientation,
+      landmassLocked: s.landmassLocked,
+      landmassOrientation: s.landmassOrientation,
+      builtSettings: built ?? null,
+    } as unknown as WorldStudioStore;
+    return {
+      store,
+      rotate: () => WorldStudioStoreActions1.prototype.rotateMap.call(store),
+      toggleLock: () => WorldStudioStoreActions1.prototype.toggleLandmassLock.call(store),
+    };
+  }
+
+  it('unlocked rotateMap keeps landmassOrientation equal to orientation across 0 -> 1 -> 2 -> 3 -> 0', () => {
+    const { store, rotate } = makeRotationStore();
+    const expected = [
+      [1, 'portrait', 'portrait'],
+      [2, 'landscape', 'landscape'],
+      [3, 'portrait', 'portrait'],
+      [0, 'landscape', 'landscape'],
+    ] as const;
+    for (const [turns, ori, lmOri] of expected) {
+      rotate();
+      expect([store.rotationQuarterTurns, store.orientation, store.landmassOrientation]).toEqual([
+        turns,
+        ori,
+        lmOri,
+      ]);
+    }
+  });
+
+  it('locked rotateMap keeps landmassOrientation frozen across all 4 turns', () => {
+    const { store, rotate, toggleLock } = makeRotationStore();
+    toggleLock();
+    expect(store.landmassLocked).toBe(true);
+    expect(store.landmassOrientation).toBe('landscape');
+    for (const turns of [1, 2, 3, 0] as const) {
+      rotate();
+      expect(store.rotationQuarterTurns).toBe(turns);
+      expect(store.orientation).toBe(turns % 2 === 1 ? 'portrait' : 'landscape');
+      expect(store.landmassOrientation).toBe('landscape');
+    }
+  });
+
+  it('toggleLandmassLock captures builtSettings.landmassOrientation when locking and resets to orientation when unlocking', () => {
+    const builtPortrait: WorldSettings = {
+      ...base(),
+      rotationQuarterTurns: 1,
+      orientation: 'portrait',
+      landmassLocked: false,
+      landmassOrientation: 'portrait',
+    };
+    const { store, rotate, toggleLock } = makeRotationStore(
+      { rotationQuarterTurns: 1, orientation: 'portrait', landmassLocked: false, landmassOrientation: 'portrait' },
+      builtPortrait,
+    );
+    // Rotate to landscape (unapplied), then lock -> should lock the currently built portrait landmass
+    rotate();
+    expect(store.orientation).toBe('landscape');
+    toggleLock();
+    expect(store.landmassLocked).toBe(true);
+    expect(store.landmassOrientation).toBe('portrait');
+    // Unlocking resets landmassOrientation to current sheet orientation
+    toggleLock();
+    expect(store.landmassLocked).toBe(false);
+    expect(store.landmassOrientation).toBe('landscape');
   });
 });

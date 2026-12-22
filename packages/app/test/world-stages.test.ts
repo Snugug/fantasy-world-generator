@@ -192,6 +192,31 @@ describe('stage keys and the requests the store sends', () => {
     expect(baseParamsOf(generateRequestFor(s).params)).toEqual(generateRequestFor(atBase).params);
   });
 
+  it('baseParamsOf preserves landmassOrientation and stage cache separates distinct landmass orientations', () => {
+    const { stages, calls, reset } = counting();
+    const nativePortrait = generateRequestFor({
+      ...settings(),
+      rotationQuarterTurns: 1,
+      orientation: 'portrait',
+      landmassLocked: false,
+      landmassOrientation: 'portrait',
+    });
+    const lockedPortrait = generateRequestFor({
+      ...settings(),
+      rotationQuarterTurns: 1,
+      orientation: 'portrait',
+      landmassLocked: true,
+      landmassOrientation: 'landscape',
+    });
+    expect(baseParamsOf(nativePortrait.params).landmassOrientation).toBe('portrait');
+    expect(baseParamsOf(lockedPortrait.params).landmassOrientation).toBe('landscape');
+
+    stages.build(SEED, nativePortrait.params);
+    reset();
+    expect(stages.build(SEED, lockedPortrait.params).resumedFrom).toBeNull();
+    expect(calls.generate).toBe(1);
+  });
+
   it('a non-continents template at its automatic width is a pure base build with no rescale stage', () => {
     const { stages, calls } = counting();
     const pangeaWidth = getDefaultMapWidthKmForTemplate('pangea');

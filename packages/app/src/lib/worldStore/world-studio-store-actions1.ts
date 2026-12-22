@@ -247,6 +247,19 @@ export class WorldStudioStoreActions1 extends WorldStudioStoreState2 {
   rotateMap(this: WorldStudioStore): void {
     this.rotationQuarterTurns = ((this.rotationQuarterTurns + 1) % 4) as 0 | 1 | 2 | 3;
     this.orientation = this.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
+    if (!this.landmassLocked) {
+      this.landmassOrientation = this.orientation;
+    }
+  }
+
+  toggleLandmassLock(this: WorldStudioStore): void {
+    if (this.landmassLocked) {
+      this.landmassLocked = false;
+      this.landmassOrientation = this.orientation;
+    } else {
+      this.landmassLocked = true;
+      this.landmassOrientation = this.builtSettings?.landmassOrientation ?? this.orientation;
+    }
   }
 
   setMapWidthKm(this: WorldStudioStore, widthKm: number): void {

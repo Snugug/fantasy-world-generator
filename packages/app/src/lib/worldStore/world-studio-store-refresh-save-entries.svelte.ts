@@ -132,6 +132,8 @@ export function worldStudioStoreApplySettings(self: WorldStudioStore, world: Wor
   self.formatId = world.formatId;
   self.orientation = world.orientation;
   self.rotationQuarterTurns = world.rotationQuarterTurns;
+  self.landmassLocked = world.landmassLocked;
+  self.landmassOrientation = world.landmassOrientation;
   self.mapWidthKm = world.mapWidthKm;
   self.climateBand = world.climateBand;
   self.temperatureOffsetC = world.temperatureOffsetC;

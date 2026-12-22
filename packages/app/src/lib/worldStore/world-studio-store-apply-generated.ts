@@ -33,6 +33,12 @@ export function worldStudioStoreApplyGenerated(self: WorldStudioStore, msg: Gene
     }
   }
   if (
+    self.builtSettings?.landmassOrientation === self.landmassOrientation &&
+    msg.summary.meta.params.landmassOrientation !== undefined
+  ) {
+    self.landmassOrientation = msg.summary.meta.params.landmassOrientation;
+  }
+  if (
     self.builtSettings?.worldTone === self.worldTone &&
     msg.summary.meta.params.worldTone !== undefined
   ) {

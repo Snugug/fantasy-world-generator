@@ -47,6 +47,7 @@ describe('which world a camera is saved for', () => {
       template: s.template,
       formatId: s.formatId,
       orientation: s.orientation,
+      landmassOrientation: s.landmassOrientation,
       rotationQuarterTurns: s.rotationQuarterTurns,
       mapWidthKm: s.mapWidthKm,
       climateBand: s.climateBand,
@@ -83,7 +84,16 @@ describe('which world a camera is saved for', () => {
       climateBand: 'polar',
       rotationQuarterTurns: 1,
       orientation: 'portrait',
+      landmassLocked: false,
+      landmassOrientation: 'portrait',
     };
     expect(renderedWorldFingerprint(meta(s), s)).toBe(worldFingerprint(s));
+    const lockedLandscape: WorldSettings = {
+      ...s,
+      landmassLocked: true,
+      landmassOrientation: 'landscape',
+    };
+    expect(renderedWorldFingerprint(meta(lockedLandscape), s)).toBe(worldFingerprint(lockedLandscape));
+    expect(renderedWorldFingerprint(meta(lockedLandscape), s)).not.toBe(worldFingerprint(s));
   });
 });
