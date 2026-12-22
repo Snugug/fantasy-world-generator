@@ -9,7 +9,7 @@ export const TEMPLATE_DEFAULT_MAP_WIDTH_KM: Readonly<Record<LandmassTemplate, nu
   pangea: 9_600,
   continents: 6_400,
   continent: 6_400,
-  'old-world': 6_400,
+  'old-world': 4_000,
   fractious: 4_800,
   shattered: 4_000,
   mediterranean: 3_600,

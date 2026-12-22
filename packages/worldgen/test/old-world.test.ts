@@ -139,17 +139,18 @@ function measureOldWorld(state: WorldState): OldWorldMetrics {
 
 function expectOldWorldStandard(state: WorldState) {
   const m = measureOldWorld(state);
-  expect(m.landFrac).toBeGreaterThanOrEqual(0.44);
-  expect(m.landFrac).toBeLessThanOrEqual(0.64);
+  expect(m.landFrac).toBeGreaterThanOrEqual(0.34);
+  expect(m.landFrac).toBeLessThanOrEqual(0.58);
   expect(m.anchoredSideLandFrac).toBeGreaterThanOrEqual(0.90);
   expect(m.anchoredStrip5LandFrac).toBeGreaterThanOrEqual(0.92);
   expect(m.anchoredMaxGapFrac).toBeLessThanOrEqual(0.08);
   expect(m.oceanSideLandFrac).toBeLessThanOrEqual(0.02);
   expect(m.oceanStrip10LandFrac).toBeLessThanOrEqual(0.06);
-  expect(m.northEdgeLandFrac).toBeGreaterThanOrEqual(0.30);
-  expect(m.southEdgeLandFrac).toBeGreaterThanOrEqual(0.30);
+  expect(m.northEdgeLandFrac).toBeGreaterThanOrEqual(0.10);
+  expect(m.southEdgeLandFrac).toBeGreaterThanOrEqual(0.10);
+  expect(m.northEdgeLandFrac + m.southEdgeLandFrac).toBeGreaterThanOrEqual(0.45);
   expect(m.dominantTouchesAnchor).toBe(true);
-  expect(m.dominantCompFrac).toBeGreaterThanOrEqual(0.85);
+  expect(m.dominantCompFrac).toBeGreaterThanOrEqual(0.70);
 }
 
 describe('old-world open-boundary continental framing (#57)', () => {

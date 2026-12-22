@@ -1,11 +1,13 @@
-//! Resolution-independent continental sculpting for the `old-world` tectonic regime (#57).
+//! Resolution-independent continental sculpting, coastal bays, and offshore island chains
+//! for the `old-world` tectonic regime (#57).
 
 use super::build_warp_grid::{clamp, smoothstep, ContinentTier};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 use crate::core::TectonicCrustKind;
 
-/// Raises a smooth, noise-warped continental hinterland across the anchored eastern margin
-/// and its NE/SE flanks so the main landmass extends cleanly off-map at every mesh resolution.
+/// Raises a smooth, noise-warped continental hinterland strictly along the anchored eastern
+/// margin so the landmass extends cleanly off-map at every resolution without forcing a
+/// uniform U-shaped north/south rim.
 fn raise_anchored_hinterland(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
     let n = ctx.n;
     for c in 0..n {
@@ -14,41 +16,32 @@ fn raise_anchored_hinterland(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) 
             continue;
         }
         let u = ctx.cell_u[c] as f64;
-        let v = ctx.cell_v[c] as f64;
         let cx = ctx.cell_x[c] as f64;
         let cy = ctx.cell_y[c] as f64;
 
-        let warp_u = 0.065 * ctx.noise.fbm(cx * 2.2 + 3.1, cy * 2.2 - 1.7, 3)
-            + 0.022 * ctx.detail_noise.fbm(cx * 5.4 - 2.3, cy * 5.4 + 4.1, 2);
+        let warp_u = 0.055 * ctx.noise.fbm(cx * 2.2 + 3.1, cy * 2.2 - 1.7, 3)
+            + 0.020 * ctx.detail_noise.fbm(cx * 5.4 - 2.3, cy * 5.4 + 4.1, 2);
         let eff_u = u + warp_u;
 
-        // Broad continental mass anchored to the east edge (u -> 1), leaving u < 0.76 to
-        // organic plate-guided hills, peninsulas, and embayments.
-        let east_t = smoothstep(0.76, 0.92, eff_u);
-        // Northern and southern continental flanks extend smoothly off the NE and SE corners
-        let arm_lat = ((v - 0.50).abs() * 2.0).clamp(0.0, 1.0);
-        let arm_t = smoothstep(0.50, 0.80, eff_u) * smoothstep(0.38, 0.78, arm_lat);
-        let base_t = f64::max(east_t, arm_t * 0.85);
-        if base_t <= 0.001 {
+        let east_t = smoothstep(0.72, 0.90, eff_u);
+        if east_t <= 0.001 {
             continue;
         }
-
-        let rolling = ctx.noise.fbm(cx * 3.1 - 4.4, cy * 3.1 + 2.8, 3) * 4.2
-            + ctx.detail_noise.fbm(cx * 7.2 + 1.5, cy * 7.2 - 3.6, 2) * 1.8;
-        let target_h = 20.5 + base_t * 13.0 + rolling * base_t;
+        let rolling = ctx.noise.fbm(cx * 3.1 - 4.4, cy * 3.1 + 2.8, 3) * 4.0
+            + ctx.detail_noise.fbm(cx * 7.2 + 1.5, cy * 7.2 - 3.6, 2) * 1.6;
+        let target_h = 20.5 + east_t * 11.5 + rolling * east_t;
         if target_h > ctx.args.gen.h[c] as f64 {
-            ctx.args.gen.h[c] = clamp(target_h, 0.0, 44.0) as f32;
+            ctx.args.gen.h[c] = clamp(target_h, 0.0, 42.0) as f32;
         }
     }
 }
 
-/// Sculpts broad cratonic shield hills inside each continental plate so western peninsulas,
-/// shelves, and interior uplands have organic relief and seed-to-seed variety.
+/// Sculpts broad cratonic shield hills inside each continental plate so coastlines follow the
+/// seed's macro plate geometry (`Seaboard`, `Cape`, `OffsetBight`, or `InnerSea`).
 fn raise_craton_hills(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
     let cont_indices: Vec<usize> = (0..ctx.plates.len())
         .filter(|&pi| ctx.plates[pi].crust_kind == TectonicCrustKind::Continental)
         .collect();
-    let blob_power = ctx.blob_power;
     let cont_blob_power = ctx.cont_blob_power;
 
     for pi in cont_indices {
@@ -57,58 +50,170 @@ fn raise_craton_hills(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
         let candidates: Vec<usize> = ctx.plate_cells[pid as usize]
             .iter()
             .copied()
-            .filter(|&c| (ctx.cell_u[c] as f64) > 0.24)
+            .filter(|&c| (ctx.cell_u[c] as f64) > 0.28)
             .collect();
         if candidates.is_empty() {
             continue;
         }
-        let count = if tier == ContinentTier::Primary { 8 } else { 6 };
+        let count = if tier == ContinentTier::Primary { 5 } else { 4 };
         for _ in 0..count {
             let seed = candidates[ctx.rng.int(0.0, (candidates.len() - 1) as f64) as usize];
             let peak = if tier == ContinentTier::Primary {
-                ctx.rng.range(38.0, 52.0)
+                ctx.rng.range(30.0, 40.0)
             } else {
-                ctx.rng.range(34.0, 48.0)
+                ctx.rng.range(28.0, 38.0)
             };
-            let pow = if tier == ContinentTier::Primary { blob_power } else { cont_blob_power };
+            let pow = if tier == ContinentTier::Primary { cont_blob_power } else { ctx.shelf_blob_power };
             ctx.sculpt_plate_hill(seed, peak, pid, 0.0, pow, false);
         }
     }
 }
 
-/// Carves the inner Tethys/Mediterranean embayment bays and optional western shelf islands.
-///
-/// The western Atlantic plates already start at abyssal depth (`h = 3.2..4.6`) and continental
-/// hills drop off steeply at the oceanic plate boundary, so we only apply tightly localized
-/// (`line_power`) embayment carving inside the inner sea rather than wide `blob_power` pits
-/// that would bleed negative height across the eastern continent at high cell counts.
-fn sculpt_western_seas_and_islands(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
-    let (sx, sy) = (ctx.span_x, ctx.span_y);
-    let line_power = ctx.line_power;
-    let island_blob_power = ctx.island_blob_power;
+/// True when cell `c` sits at least 2 Voronoi rings inside oceanic crust, outside spreading
+/// rifts (`rift_clear_field`), and below sea level so offshore islands stay crisp and separated.
+fn is_clear_offshore_cell(ctx: &TectonicTopologyFindNearestCell<'_, '_>, c: usize) -> bool {
+    let is_ocean = |idx: usize| -> bool {
+        let p = ctx.args.cells.plate_id[idx] as usize;
+        p > 0 && ctx.plates[p - 1].crust_kind == TectonicCrustKind::Oceanic
+    };
+    if !is_ocean(c) || (ctx.args.gen.h[c] as f64) >= 15.0 {
+        return false;
+    }
+    if (ctx.fields.rift_clear_field.dist[c] as f64) < ctx.regime.rift_clearance * 1.15 {
+        return false;
+    }
+    let s1 = ctx.mesh.cell_neighbor_offsets[c] as usize;
+    let e1 = ctx.mesh.cell_neighbor_offsets[c + 1] as usize;
+    for &nb1 in &ctx.mesh.cell_neighbor_ids[s1..e1] {
+        let u1 = nb1 as usize;
+        if !is_ocean(u1) {
+            return false;
+        }
+        let s2 = ctx.mesh.cell_neighbor_offsets[u1] as usize;
+        let e2 = ctx.mesh.cell_neighbor_offsets[u1 + 1] as usize;
+        if ctx.mesh.cell_neighbor_ids[s2..e2].iter().any(|&nb2| !is_ocean(nb2 as usize)) {
+            return false;
+        }
+    }
+    true
+}
 
-    // Inner Tethys/Mediterranean embayment opening to the west (localized with line_power)
-    let sea_y = 0.50 + ctx.rng.range(-0.07, 0.07);
-    let sea_reach = ctx.rng.range(0.50, 0.64);
-    for _ in 0..3 {
-        let tx = ctx.rng.range(0.24, sea_reach) * sx;
-        let ty = clamp(sea_y + ctx.rng.range(-0.09, 0.09), 0.32, 0.68) * sy;
-        let c = ctx.find_nearest_cell(tx, ty, None);
-        let depth = ctx.rng.range(18.0, 28.0);
+/// Collects clear offshore oceanic cells in `u ∈ [min_u, max_u]` well clear of the far-west edge.
+fn offshore_ocean_cells(ctx: &TectonicTopologyFindNearestCell<'_, '_>, min_u: f64, max_u: f64) -> Vec<usize> {
+    let mut out = Vec::new();
+    for c in 0..ctx.n {
+        let u = ctx.cell_u[c] as f64;
+        let v = ctx.cell_v[c] as f64;
+        if u >= min_u && u <= max_u && v >= 0.10 && v <= 0.90 && is_clear_offshore_cell(ctx, c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Carves 2–3 localized coastal coves/bays along continental-oceanic borders so the shoreline
+/// has organic inlets without punching holes across the eastern interior.
+fn carve_coastal_inlets(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
+    let line_power = ctx.line_power;
+    let mut coast_ocean: Vec<usize> = Vec::new();
+    for c in 0..ctx.n {
+        let pid = ctx.args.cells.plate_id[c] as usize;
+        if pid == 0 || ctx.plates[pid - 1].crust_kind != TectonicCrustKind::Oceanic {
+            continue;
+        }
+        let u = ctx.cell_u[c] as f64;
+        if u < 0.30 || u > 0.76 {
+            continue;
+        }
+        let s = ctx.mesh.cell_neighbor_offsets[c] as usize;
+        let e = ctx.mesh.cell_neighbor_offsets[c + 1] as usize;
+        let touches_cont = ctx.mesh.cell_neighbor_ids[s..e].iter().any(|&nb| {
+            let np = ctx.args.cells.plate_id[nb as usize] as usize;
+            np > 0 && ctx.plates[np - 1].crust_kind == TectonicCrustKind::Continental
+        });
+        if touches_cont {
+            coast_ocean.push(c);
+        }
+    }
+    if coast_ocean.is_empty() {
+        return;
+    }
+    let pits = ctx.rng.int(2.0, 3.0) as usize;
+    for _ in 0..pits {
+        let c = coast_ocean[ctx.rng.int(0.0, (coast_ocean.len() - 1) as f64) as usize];
+        let depth = ctx.rng.range(16.0, 24.0);
         ctx.sculpt_pit(c, depth, line_power);
     }
+}
 
-    // Optional British-Isles / Atlantic shelf island offshore of the northern or southern arm
-    if ctx.rng.next() < 0.70 {
-        let iso_u = ctx.rng.range(0.20, 0.34);
-        let iso_v = if ctx.rng.next() < 0.65 {
-            ctx.rng.range(0.68, 0.86)
+/// Stamps one curving Greek/Aegean-style chain of 4–6 distinct multi-cell islands that survive
+/// smoothing & coastline cleanup while keeping navigable channels between adjacent islets.
+fn stamp_island_chain(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, anchor: usize) {
+    let (sx, sy) = (ctx.span_x, ctx.span_y);
+    let min_span = sx.min(sy);
+    let islet_pow = 0.65 * ctx.island_blob_power + 0.35 * ctx.line_power;
+    let major_pow = 0.85 * ctx.island_blob_power + 0.15 * ctx.line_power;
+    let mut x = ctx.cell_x[anchor] as f64;
+    let mut y = ctx.cell_y[anchor] as f64;
+    let mut angle = ctx.rng.range(0.0, std::f64::consts::TAU);
+    let curve = ctx.rng.range(-0.32, 0.32);
+    let steps = ctx.rng.int(4.0, 6.0) as usize;
+
+    for step in 0..steps {
+        let c = ctx.find_nearest_cell(x, y, None);
+        let cu = ctx.cell_u[c] as f64;
+        let cv = ctx.cell_v[c] as f64;
+        if cu >= 0.13 && cu <= 0.72 && cv >= 0.08 && cv <= 0.92 && is_clear_offshore_cell(ctx, c) {
+            let is_major = step == 0 || step == 3;
+            let peak = if is_major { ctx.rng.range(40.0, 48.0) } else { ctx.rng.range(36.0, 44.0) };
+            let pow = if is_major { major_pow } else { islet_pow };
+            ctx.sculpt_plate_hill(c, peak, 0, 0.0, pow, true);
         } else {
-            ctx.rng.range(0.14, 0.32)
+            // Deflect gently seaward if a step approaches a headland or rift
+            angle += 0.65;
+        }
+        let hop = ctx.rng.range(0.115, 0.165) * min_span;
+        angle += curve + ctx.rng.range(-0.16, 0.16);
+        x = clamp(x + angle.cos() * hop, 0.14 * sx, 0.70 * sx);
+        y = clamp(y + angle.sin() * hop, 0.10 * sy, 0.90 * sy);
+    }
+}
+
+/// Populates the western coastal waters and bays with 3 curving Aegean-style island chains
+/// plus 2 larger offshore shelf islands (British Isles / Sardinia / Crete scale).
+fn sculpt_offshore_islands_and_chains(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
+    let pool = offshore_ocean_cells(ctx, 0.15, 0.64);
+    if pool.is_empty() {
+        return;
+    }
+    for band in 0..3 {
+        let (v_lo, v_hi) = match band {
+            0 => (0.62, 0.90),
+            1 => (0.34, 0.66),
+            _ => (0.10, 0.38),
         };
-        let c = ctx.find_nearest_cell(iso_u * sx, iso_v * sy, None);
-        let peak = ctx.rng.range(24.0, 31.0);
-        ctx.sculpt_plate_hill(c, peak, 0, 0.0, island_blob_power, false);
+        let band_pool: Vec<usize> = pool
+            .iter()
+            .copied()
+            .filter(|&c| {
+                let v = ctx.cell_v[c] as f64;
+                v >= v_lo && v <= v_hi
+            })
+            .collect();
+        let src = if band_pool.is_empty() { &pool } else { &band_pool };
+        let anchor = src[ctx.rng.int(0.0, (src.len() - 1) as f64) as usize];
+        stamp_island_chain(ctx, anchor);
+    }
+
+    let shelf_pool = offshore_ocean_cells(ctx, 0.15, 0.56);
+    if shelf_pool.is_empty() {
+        return;
+    }
+    let shelf_pow = 0.85 * ctx.island_blob_power + 0.15 * ctx.shelf_blob_power;
+    for _ in 0..2 {
+        let c = shelf_pool[ctx.rng.int(0.0, (shelf_pool.len() - 1) as f64) as usize];
+        let peak = ctx.rng.range(38.0, 46.0);
+        ctx.sculpt_plate_hill(c, peak, 0, 0.0, shelf_pow, true);
     }
 }
 
@@ -120,17 +225,16 @@ pub fn guard_old_world_margins(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>
         let u = ctx.cell_u[c] as f64;
         let cx = ctx.cell_x[c] as f64;
         let cy = ctx.cell_y[c] as f64;
-        let warp = 0.038 * ctx.noise.fbm(cx * 2.4 - 1.7, cy * 2.4 + 2.9, 3);
+        let warp = 0.032 * ctx.noise.fbm(cx * 2.4 - 1.7, cy * 2.4 + 2.9, 3);
         let eff_u = u + warp;
 
-        // Open western ocean edge guard (never allows stray land on the ocean margin)
-        if u < 0.045 || eff_u < 0.105 {
+        if u < 0.040 || eff_u < 0.095 {
             let abyss = 3.0 + 1.6 * (0.5 + 0.5 * ctx.detail_noise.fbm(cx * 3.8 + 1.1, cy * 3.8 - 2.3, 2));
             let h = ctx.args.gen.h[c] as f64;
-            if u < 0.045 {
+            if u < 0.040 {
                 ctx.args.gen.h[c] = f64::min(h, abyss) as f32;
             } else {
-                let t = smoothstep(0.045, 0.105, eff_u);
+                let t = smoothstep(0.040, 0.095, eff_u);
                 ctx.args.gen.h[c] = f64::min(h, abyss + (h - abyss) * t) as f32;
             }
         }
@@ -141,5 +245,6 @@ pub fn guard_old_world_margins(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>
 pub fn sculpt_old_world_continent(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
     raise_anchored_hinterland(ctx);
     raise_craton_hills(ctx);
-    sculpt_western_seas_and_islands(ctx);
+    carve_coastal_inlets(ctx);
+    sculpt_offshore_islands_and_chains(ctx);
 }

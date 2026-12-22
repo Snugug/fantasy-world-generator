@@ -55,7 +55,7 @@ pub fn tectonic_regime(tpl: LandmassTemplate) -> &'static TectonicRegimeConfig {
             volcano_count: [10.0, 18.0],
         },
         LandmassTemplate::OldWorld => &TectonicRegimeConfig {
-            target_land_frac: [0.44, 0.64],
+            target_land_frac: [0.36, 0.54],
             sea_ringed: false,
             plate_count: [7.0, 9.0],
             rift_clearance: 0.032,

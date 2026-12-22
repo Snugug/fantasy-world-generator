@@ -57,6 +57,9 @@ struct OldWorldMetrics {
     south_edge_land_frac: f64,
     dominant_comp_frac: f64,
     dominant_touches_anchor: bool,
+    island_count: usize,
+    mid_coast_reach: f64,
+    flank_coast_reach: f64,
     lowland_frac: f64,
     mountain_frac: f64,
     max_elev: f32,
@@ -95,12 +98,12 @@ fn edge_fractions(state: &WorldState, su: &[f32], sv: &[f32]) -> (Vec<(f32, bool
     (west, east, n_land as f64 / n_tot.max(1) as f64, s_land as f64 / s_tot.max(1) as f64)
 }
 
-fn dominant_component(state: &WorldState) -> (Vec<i32>, i32, usize) {
+fn dominant_component(state: &WorldState) -> (Vec<i32>, i32, usize, usize) {
     let mesh = &state.mesh;
     let n = mesh.cell_count as usize;
     let elev = &state.cells.elevation_meters;
     let mut comp = vec![-1i32; n];
-    let (mut best_id, mut best_size, mut next_id) = (-1i32, 0usize, 0i32);
+    let (mut best_id, mut best_size, mut next_id, mut island_count) = (-1i32, 0usize, 0i32, 0usize);
     for c in 0..n {
         if elev[c] < 0.0 || comp[c] != -1 {
             continue;
@@ -123,12 +126,15 @@ fn dominant_component(state: &WorldState) -> (Vec<i32>, i32, usize) {
                 }
             }
         }
+        if q.len() >= 2 {
+            island_count += 1;
+        }
         if q.len() > best_size {
             best_size = q.len();
             best_id = cid;
         }
     }
-    (comp, best_id, best_size)
+    (comp, best_id, best_size, island_count.saturating_sub(1))
 }
 
 fn max_interior_water_gap(cells: &mut [(f32, bool, usize)]) -> f64 {
@@ -144,6 +150,21 @@ fn max_interior_water_gap(cells: &mut [(f32, bool, usize)]) -> f64 {
         }
     }
     if mid.is_empty() { 1.0 } else { best as f64 / mid.len() as f64 }
+}
+
+fn coast_reach_profile(sv: &[f32], comp: &[i32], dom_id: i32) -> (f64, f64) {
+    let (mut mid_n, mut mid_l, mut flk_n, mut flk_l) = (0usize, 0usize, 0usize, 0usize);
+    for (c, &v) in sv.iter().enumerate() {
+        let in_dom = comp[c] == dom_id;
+        if (0.35..=0.65).contains(&v) {
+            mid_n += 1;
+            if in_dom { mid_l += 1; }
+        } else {
+            flk_n += 1;
+            if in_dom { flk_l += 1; }
+        }
+    }
+    (mid_l as f64 / mid_n.max(1) as f64, flk_l as f64 / flk_n.max(1) as f64)
 }
 
 fn measure_old_world(state: &WorldState) -> OldWorldMetrics {
@@ -176,8 +197,9 @@ fn measure_old_world(state: &WorldState) -> OldWorldMetrics {
     let anchored_edge_land_frac = frac(anchor_cells);
     let ocean_edge_land_frac = frac(ocean_cells);
     let anchored_edge_max_gap_frac = max_interior_water_gap(anchor_cells);
-    let (comp, dom_id, dom_size) = dominant_component(state);
+    let (comp, dom_id, dom_size, island_count) = dominant_component(state);
     let dominant_touches_anchor = anchor_cells.iter().any(|&(_, is_land, c)| is_land && comp[c] == dom_id);
+    let (mid_coast_reach, flank_coast_reach) = coast_reach_profile(&sv, &comp, dom_id);
     OldWorldMetrics {
         land_frac: land as f64 / n as f64,
         anchored_edge_land_frac,
@@ -189,6 +211,9 @@ fn measure_old_world(state: &WorldState) -> OldWorldMetrics {
         south_edge_land_frac,
         dominant_comp_frac: dom_size as f64 / land.max(1) as f64,
         dominant_touches_anchor,
+        island_count,
+        mid_coast_reach,
+        flank_coast_reach,
         lowland_frac: lowland as f64 / land.max(1) as f64,
         mountain_frac: mountain as f64 / land.max(1) as f64,
         max_elev,
@@ -198,16 +223,20 @@ fn measure_old_world(state: &WorldState) -> OldWorldMetrics {
 fn assert_old_world_standard(seed: u32, cells: u32, aspect: MapAspectId, state: &WorldState) {
     let m = measure_old_world(state);
     let ctx = format!("seed={seed} cells={cells} aspect={aspect:?} metrics={m:?}");
-    assert!((0.44..=0.64).contains(&m.land_frac), "land_frac out of range: {ctx}");
+    assert!((0.34..=0.58).contains(&m.land_frac), "land_frac out of range: {ctx}");
     assert!(m.anchored_edge_land_frac >= 0.90, "anchored edge has water gap: {ctx}");
     assert!(m.anchored_strip5_land_frac >= 0.92, "anchored 5% strip has water gap: {ctx}");
     assert!(m.anchored_edge_max_gap_frac <= 0.08, "contiguous water gap on anchored edge: {ctx}");
     assert!(m.ocean_edge_land_frac <= 0.02, "opposite ocean edge has stray land: {ctx}");
     assert!(m.ocean_strip10_land_frac <= 0.06, "opposite ocean margin not open: {ctx}");
-    assert!(m.north_edge_land_frac >= 0.30, "northern continental flank fails to reach edge: {ctx}");
-    assert!(m.south_edge_land_frac >= 0.30, "southern continental flank fails to reach edge: {ctx}");
+    assert!(m.north_edge_land_frac >= 0.10, "northern continental flank fails to reach edge: {ctx}");
+    assert!(m.south_edge_land_frac >= 0.10, "southern continental flank fails to reach edge: {ctx}");
+    assert!(
+        m.north_edge_land_frac + m.south_edge_land_frac >= 0.45,
+        "combined north/south flanks too narrow: {ctx}"
+    );
     assert!(m.dominant_touches_anchor, "main continent does not touch anchored edge: {ctx}");
-    assert!(m.dominant_comp_frac >= 0.85, "main continent fragmented: {ctx}");
+    assert!(m.dominant_comp_frac >= 0.70, "main continent fragmented: {ctx}");
     assert!(m.lowland_frac >= 0.45, "expected broad continental lowlands: {ctx}");
     assert!(m.mountain_frac >= 0.01 && m.mountain_frac <= 0.30, "mountain relief out of band: {ctx}");
     assert!(m.max_elev >= 1400.0, "expected alpine collisional relief: {ctx}");
@@ -215,14 +244,35 @@ fn assert_old_world_standard(seed: u32, cells: u32, aspect: MapAspectId, state: 
 
 #[test]
 fn old_world_meets_open_boundary_standard_across_seeds() {
+    let mut protruding_mid_count = 0usize;
+    let mut indented_mid_count = 0usize;
+    let mut total_islands = 0usize;
     for seed in SEEDS {
         let state = make_old_world(seed, 4000, MapAspectId::R16x9);
         assert_old_world_standard(seed, 4000, MapAspectId::R16x9, &state);
+        let m = measure_old_world(&state);
+        if m.mid_coast_reach > m.flank_coast_reach + 0.03 {
+            protruding_mid_count += 1;
+        } else if m.flank_coast_reach > m.mid_coast_reach + 0.03 {
+            indented_mid_count += 1;
+        }
+        total_islands += m.island_count;
         assert!(state.tectonic_plates.len() >= 6, "seed={seed}: expected >=6 plates");
         let has_collision = state.tectonic_boundaries.iter().any(|b| b.kind == TectonicBoundaryKind::ConvergentCollision);
         assert!(has_collision, "seed={seed}: expected interior continent-continent collision suture");
         assert!(state.volcanoes.len() >= 6, "seed={seed}: expected >=6 volcanoes, got {}", state.volcanoes.len());
     }
+    // Verify genuine coastal silhouette diversity (not every seed is a central bay / mouth)
+    assert!(
+        protruding_mid_count >= 3 && indented_mid_count >= 3,
+        "expected diverse coastal silhouettes (protruding capes & bays), got protruding={protruding_mid_count}, indented={indented_mid_count}"
+    );
+    // Verify offshore islands & archipelago chains across seeds (average >= 3 multi-cell islands)
+    assert!(
+        total_islands >= SEEDS.len() * 3,
+        "expected offshore islands & island chains across seeds, got avg {:.2}/seed",
+        total_islands as f64 / SEEDS.len() as f64
+    );
 }
 
 #[test]

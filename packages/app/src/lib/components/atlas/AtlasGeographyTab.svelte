@@ -8,6 +8,7 @@
   import { formatMapWidth, formatTemperatureOffsetOption } from '../../studioHelpers.js';
   import type { WorldStudioStore } from '../../worldStore.svelte.js';
   import TemplatePicker from '../TemplatePicker.svelte';
+  import LandmassLockIcon from './LandmassLockIcon.svelte';
 
   let { store }: { store: WorldStudioStore } = $props();
 
@@ -134,9 +135,7 @@
           : 'Lock landmass on rotation (currently regenerates for orientation)'}
         onclick={() => store.toggleLandmassLock()}
       >
-        <span class="material-symbols-outlined" aria-hidden="true">
-          {store.landmassLocked ? 'lock' : 'lock_open'}
-        </span>
+        <LandmassLockIcon locked={store.landmassLocked} />
       </button>
     </div>
   </div>

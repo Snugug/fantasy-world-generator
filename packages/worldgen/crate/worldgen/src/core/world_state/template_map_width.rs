@@ -8,9 +8,9 @@ use super::compute_world_bounds::LandmassTemplate;
 pub fn default_map_width_km_for_template(template: LandmassTemplate) -> f64 {
     match template {
         LandmassTemplate::Pangea => 9_600.0,
-        LandmassTemplate::Continents | LandmassTemplate::Continent | LandmassTemplate::OldWorld => 6_400.0,
+        LandmassTemplate::Continents | LandmassTemplate::Continent => 6_400.0,
         LandmassTemplate::Fractious => 4_800.0,
-        LandmassTemplate::Shattered => 4_000.0,
+        LandmassTemplate::Shattered | LandmassTemplate::OldWorld => 4_000.0,
         LandmassTemplate::Mediterranean | LandmassTemplate::InlandSea => 3_600.0,
         LandmassTemplate::Archipelago => 2_400.0,
         LandmassTemplate::Taklamakan => 2_200.0,
