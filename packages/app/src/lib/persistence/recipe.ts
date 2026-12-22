@@ -33,6 +33,8 @@ export function requestFor(type: WorkerGenerationMode, s: WorldSettings): Pipeli
       orientation: s.orientation,
       landmassOrientation: s.landmassOrientation,
       rotationQuarterTurns: s.rotationQuarterTurns,
+      ...(s.flipHorizontal ? { flipHorizontal: true } : {}),
+      ...(s.flipVertical ? { flipVertical: true } : {}),
       mapWidthKm: s.mapWidthKm,
       climateBand: s.climateBand,
       temperatureOffsetC: s.temperatureOffsetC,

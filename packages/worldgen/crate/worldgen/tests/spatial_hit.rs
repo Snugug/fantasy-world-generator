@@ -22,6 +22,8 @@ fn build_test_world(seed: u32, template: LandmassTemplate) -> LoadedWorld {
         orientation: None,
         landmass_orientation: None,
         rotation_quarter_turns: None,
+        flip_horizontal: None,
+        flip_vertical: None,
         map_width_km: None,
         climate_band: None,
         temperature_offset_c: None,

@@ -74,6 +74,8 @@ table(
       'unlocked landscape with portrait landmassOrientation',
       { landmassLocked: false, orientation: 'landscape', rotationQuarterTurns: 0, landmassOrientation: 'portrait' },
     ],
+    ['flipHorizontal non-boolean', { flipHorizontal: 1 }],
+    ['flipVertical non-boolean', { flipVertical: 'yes' }],
     ['width below min', { mapWidthKm: 1 }],
     ['width above max', { mapWidthKm: 1e9 }],
     ['width NaN', { mapWidthKm: NaN }],
@@ -96,8 +98,8 @@ table(
 );
 
 describe('world.settings extras', () => {
-  it('uses settings version 6', () => {
-    expect(worldSettingsSliceDef.version).toBe(6);
+  it('uses settings version 7', () => {
+    expect(worldSettingsSliceDef.version).toBe(7);
   });
   it('accepts a consistent unlocked portrait rotation', () => {
     expect(
@@ -126,8 +128,12 @@ describe('world.settings extras', () => {
     expect(isWorldSettings({ ...worldSettingsSlice.value, settlementCount: 120 })).toBe(true);
   });
   const allTech = { rail: true, airship: true, teleportation: true, railTunnels: true, railMaturity: 0.5 };
+  const withoutFlips = (): Record<string, unknown> => {
+    const { flipHorizontal: _fh, flipVertical: _fv, ...rest } = worldSettingsSlice.value;
+    return rest;
+  };
   const withoutLandmassLock = (): Record<string, unknown> => {
-    const { landmassLocked: _omitLocked, landmassOrientation: _omitOri, ...rest } = worldSettingsSlice.value;
+    const { landmassLocked: _omitLocked, landmassOrientation: _omitOri, ...rest } = withoutFlips();
     return rest;
   };
   const withoutTechAndTone = (): Record<string, unknown> => {
@@ -156,6 +162,8 @@ describe('world.settings extras', () => {
       worldTone: 'high-fantasy',
       landmassLocked: false,
       landmassOrientation: 'landscape',
+      flipHorizontal: false,
+      flipVertical: false,
     });
   });
   it('v2 settings keep every field, gain all transport technology and default tone, and lose the old seed lock', async () => {
@@ -175,6 +183,8 @@ describe('world.settings extras', () => {
       worldTone: 'high-fantasy',
       landmassLocked: false,
       landmassOrientation: 'landscape',
+      flipHorizontal: false,
+      flipVertical: false,
     });
   });
   it('v3 settings preserve stored transportTech and gain default worldTone', async () => {
@@ -194,6 +204,8 @@ describe('world.settings extras', () => {
       worldTone: 'high-fantasy',
       landmassLocked: false,
       landmassOrientation: 'landscape',
+      flipHorizontal: false,
+      flipVertical: false,
     });
   });
   it('v4 settings snap mapWidthKm to the automatic width for their template', async () => {
@@ -212,6 +224,8 @@ describe('world.settings extras', () => {
       mapWidthKm: 9600,
       landmassLocked: false,
       landmassOrientation: 'landscape',
+      flipHorizontal: false,
+      flipVertical: false,
     });
   });
   it('v5 landscape settings migrate to unlocked landscape landmass and preserve mapWidthKm', async () => {
@@ -229,6 +243,8 @@ describe('world.settings extras', () => {
       ...v5Base,
       landmassLocked: false,
       landmassOrientation: 'landscape',
+      flipHorizontal: false,
+      flipVertical: false,
     });
   });
   it('v5 portrait settings migrate to locked landscape landmass to preserve legacy rotated landmass', async () => {
@@ -246,6 +262,25 @@ describe('world.settings extras', () => {
       ...v5Base,
       landmassLocked: true,
       landmassOrientation: 'landscape',
+      flipHorizontal: false,
+      flipVertical: false,
+    });
+  });
+  it('v6 settings migrate to v7 with unflipped axes and preserve mapWidthKm', async () => {
+    const backend = new MemoryBackend();
+    const v6Base = { ...withoutFlips(), mapWidthKm: 6400 };
+    backend.records.set('world.settings', {
+      version: 6,
+      savedAt: 1,
+      value: v6Base,
+    });
+    const reg = new SliceRegistry(backend);
+    const slice = reg.define(worldSettingsSliceDef);
+    await reg.hydrate();
+    expect(slice.value).toEqual({
+      ...v6Base,
+      flipHorizontal: false,
+      flipVertical: false,
     });
   });
   it('v1 settings that are out of range are dropped, leaving the defaults', async () => {
@@ -271,6 +306,8 @@ describe('world fingerprint', () => {
     formatId: { formatId: '4:3' },
     rotationQuarterTurns: { rotationQuarterTurns: 2 },
     landmassOrientation: { landmassOrientation: 'portrait' },
+    flipHorizontal: { flipHorizontal: true },
+    flipVertical: { flipVertical: true },
     mapWidthKm: { mapWidthKm: base.mapWidthKm + 1 },
     climateBand: { climateBand: 'polar' },
     temperatureOffsetC: { temperatureOffsetC: 3 },

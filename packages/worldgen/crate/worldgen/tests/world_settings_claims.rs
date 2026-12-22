@@ -299,3 +299,78 @@ fn the_bounds_of_a_stored_ring_are_its_smallest_and_largest_metres_on_each_axis(
     let square = [[-100.0, -100.0], [100.0, -100.0], [100.0, 100.0], [-100.0, 100.0]];
     assert_eq!(compute_quantized_bounds_meters(&encode_meter_ring(&square)), [-100.0, -100.0, 100.0, 100.0]);
 }
+
+fn build_locked_landscape_mesh(turns: f64, flip_h: Option<bool>, flip_v: Option<bool>) -> (fmg_worldgen::core::WorldMeta, fmg_worldgen::core::MeshGraph) {
+    let meta = create_world_meta(
+        2026.0,
+        &WorldGenerationOverrides {
+            target_cell_count: Some(500),
+            format_id: Some(MapFormatId::R16x9),
+            rotation_quarter_turns: Some(turns),
+            landmass_orientation: Some(MapOrientation::Landscape),
+            flip_horizontal: flip_h,
+            flip_vertical: flip_v,
+            ..Default::default()
+        },
+        EARTH_RADIUS_METERS,
+    );
+    let mesh = build_mesh(&meta);
+    (meta, mesh)
+}
+
+fn assert_all_cells_ccw(mesh: &fmg_worldgen::core::MeshGraph) {
+    for c in 0..mesh.cell_count as usize {
+        let s = mesh.cell_vertex_offsets[c] as usize;
+        let e = mesh.cell_vertex_offsets[c + 1] as usize;
+        let n = e - s;
+        if n < 3 {
+            continue;
+        }
+        let mut area2 = 0.0;
+        for k in 0..n {
+            let va = mesh.cell_vertex_ids[s + k] as usize;
+            let vb = mesh.cell_vertex_ids[s + ((k + 1) % n)] as usize;
+            area2 += (mesh.vertex_lon[va] as f64) * (mesh.vertex_lat[vb] as f64)
+                - (mesh.vertex_lon[vb] as f64) * (mesh.vertex_lat[va] as f64);
+        }
+        assert!(area2 > 0.0, "cell {c} polygon winding flipped CW (area2={area2})");
+    }
+}
+
+#[test]
+fn screen_space_flips_always_mirror_screen_axes_preserve_ccw_winding_and_commute_with_cw_rotation() {
+    let sheet_uv = |meta: &fmg_worldgen::core::WorldMeta, mesh: &fmg_worldgen::core::MeshGraph, c: usize| {
+        let [nx_min, ny_south] = lon_lat_to_mercator_normalized(meta.bounds.min_lon, meta.bounds.min_lat);
+        let [nx_max, ny_north] = lon_lat_to_mercator_normalized(meta.bounds.max_lon, meta.bounds.max_lat);
+        let [nx, ny] = lon_lat_to_mercator_normalized(mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64);
+        ((nx - nx_min) / (nx_max - nx_min), (ny - ny_south) / (ny_north - ny_south))
+    };
+
+    let (base_meta, base_mesh) = build_locked_landscape_mesh(1.0, None, None);
+    let (ew_meta, ew_mesh) = build_locked_landscape_mesh(1.0, Some(true), None);
+    let (ns_meta, ns_mesh) = build_locked_landscape_mesh(1.0, None, Some(true));
+    let (rot_after_ew_meta, rot_after_ew_mesh) = build_locked_landscape_mesh(2.0, Some(false), Some(true));
+
+    assert_eq!(base_mesh.cell_count, ew_mesh.cell_count);
+    assert_eq!(base_mesh.vertex_count, ew_mesh.vertex_count);
+    assert_eq!(base_mesh.canonical_cell_u, ew_mesh.canonical_cell_u);
+
+    for c in 0..base_mesh.cell_count as usize {
+        let (su0, sv0) = sheet_uv(&base_meta, &base_mesh, c);
+        let (su_ew, sv_ew) = sheet_uv(&ew_meta, &ew_mesh, c);
+        let (su_ns, sv_ns) = sheet_uv(&ns_meta, &ns_mesh, c);
+        let (su_r, sv_r) = sheet_uv(&rot_after_ew_meta, &rot_after_ew_mesh, c);
+
+        assert!((su_ew - (1.0 - su0)).abs() < 1e-4 && (sv_ew - sv0).abs() < 1e-4, "cell {c} E↔W flip failed");
+        assert!((su_ns - su0).abs() < 1e-4 && (sv_ns - (1.0 - sv0)).abs() < 1e-4, "cell {c} N↔S flip failed");
+        assert!(
+            (su_r - sv_ew).abs() < 1e-4 && (sv_r - (1.0 - su_ew)).abs() < 1e-4,
+            "cell {c} CW rotation after E↔W flip failed: got ({su_r}, {sv_r}), expected ({sv_ew}, {})",
+            1.0 - su_ew
+        );
+    }
+
+    for mesh in [&ew_mesh, &ns_mesh, &rot_after_ew_mesh] {
+        assert_all_cells_ccw(mesh);
+    }
+}

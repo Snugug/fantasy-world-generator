@@ -245,17 +245,40 @@ export class WorldStudioStoreActions1 extends WorldStudioStoreState2 {
   }
 
   rotateMap(this: WorldStudioStore): void {
-    this.rotationQuarterTurns = ((this.rotationQuarterTurns + 1) % 4) as 0 | 1 | 2 | 3;
-    this.orientation = this.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
     if (!this.landmassLocked) {
+      this.orientation = this.orientation === 'landscape' ? 'portrait' : 'landscape';
+      this.rotationQuarterTurns = this.orientation === 'portrait' ? 1 : 0;
       this.landmassOrientation = this.orientation;
+    } else {
+      this.rotationQuarterTurns = ((this.rotationQuarterTurns + 1) % 4) as 0 | 1 | 2 | 3;
+      this.orientation = this.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape';
+      const prevH = this.flipHorizontal;
+      this.flipHorizontal = this.flipVertical;
+      this.flipVertical = prevH;
     }
+  }
+
+  flipMapHorizontal(this: WorldStudioStore): void {
+    this.flipHorizontal = !this.flipHorizontal;
+  }
+
+  flipMapVertical(this: WorldStudioStore): void {
+    this.flipVertical = !this.flipVertical;
   }
 
   toggleLandmassLock(this: WorldStudioStore): void {
     if (this.landmassLocked) {
+      const baseRot = this.orientation === 'portrait' ? 1 : 0;
+      const wasSameOrientation180 =
+        this.landmassOrientation === this.orientation &&
+        (this.rotationQuarterTurns + 4 - baseRot) % 4 === 2;
       this.landmassLocked = false;
       this.landmassOrientation = this.orientation;
+      this.rotationQuarterTurns = baseRot;
+      if (wasSameOrientation180) {
+        this.flipHorizontal = !this.flipHorizontal;
+        this.flipVertical = !this.flipVertical;
+      }
     } else {
       this.landmassLocked = true;
       this.landmassOrientation = this.builtSettings?.landmassOrientation ?? this.orientation;

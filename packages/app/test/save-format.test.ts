@@ -99,6 +99,8 @@ describe('save format', () => {
         delete o.recipe.base.transportTech;
         delete o.recipe.base.landmassLocked;
         delete o.recipe.base.landmassOrientation;
+        delete o.recipe.base.flipHorizontal;
+        delete o.recipe.base.flipVertical;
       }),
       FP,
     );
@@ -117,6 +119,8 @@ describe('save format', () => {
         o.recipe.base.mapWidthKm = 5400;
         delete o.recipe.base.landmassLocked;
         delete o.recipe.base.landmassOrientation;
+        delete o.recipe.base.flipHorizontal;
+        delete o.recipe.base.flipVertical;
       }),
       FP,
     );
@@ -124,6 +128,8 @@ describe('save format', () => {
     if (portrait.ok) {
       expect(portrait.save.recipe.base.landmassLocked).toBe(true);
       expect(portrait.save.recipe.base.landmassOrientation).toBe('landscape');
+      expect(portrait.save.recipe.base.flipHorizontal).toBe(false);
+      expect(portrait.save.recipe.base.flipVertical).toBe(false);
       expect(portrait.save.recipe.base.mapWidthKm).toBe(5400);
     }
 
@@ -134,6 +140,8 @@ describe('save format', () => {
         o.recipe.base.mapWidthKm = 5400;
         delete o.recipe.base.landmassLocked;
         delete o.recipe.base.landmassOrientation;
+        delete o.recipe.base.flipHorizontal;
+        delete o.recipe.base.flipVertical;
       }),
       FP,
     );
@@ -141,6 +149,8 @@ describe('save format', () => {
     if (landscape.ok) {
       expect(landscape.save.recipe.base.landmassLocked).toBe(false);
       expect(landscape.save.recipe.base.landmassOrientation).toBe('landscape');
+      expect(landscape.save.recipe.base.flipHorizontal).toBe(false);
+      expect(landscape.save.recipe.base.flipVertical).toBe(false);
       expect(landscape.save.recipe.base.mapWidthKm).toBe(5400);
     }
   });

@@ -36,6 +36,10 @@ pub struct GenerateWorldParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation_quarter_turns: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip_horizontal: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip_vertical: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_width_km: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub climate_band: Option<ClimateBandId>,
@@ -68,6 +72,8 @@ impl GenerateWorldParams {
             orientation: self.orientation,
             landmass_orientation: self.landmass_orientation,
             rotation_quarter_turns: self.rotation_quarter_turns,
+            flip_horizontal: self.flip_horizontal,
+            flip_vertical: self.flip_vertical,
             map_width_km: self.map_width_km,
             climate_band: self.climate_band,
             temperature_offset_c: self.temperature_offset_c,

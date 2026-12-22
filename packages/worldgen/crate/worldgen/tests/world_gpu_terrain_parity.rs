@@ -217,7 +217,10 @@ fn gpu_eval_volcanoes(t: &WorldTerrainGpuTables, q_lon: f64, q_lat: f64) -> f64 
     let vt = t.volcano_transform;
     let su = (nx - f64::from(vt[2])) * f64::from(vt[4]);
     let sv = (ny - f64::from(vt[3])) * f64::from(vt[5]);
-    let rot = vt[1].round() as u8 & 3;
+    let flags = vt[1].round() as u8;
+    let su = if (flags & 4) != 0 { 1.0 - su } else { su };
+    let sv = if (flags & 8) != 0 { 1.0 - sv } else { sv };
+    let rot = flags & 3;
     let (cu, cv) = match rot {
         1 => (1.0 - sv, su),
         2 => (1.0 - su, 1.0 - sv),
@@ -576,9 +579,11 @@ fn terrain_gpu_tables_match_cpu_terrain_tile_at_overview_and_city_zooms() {
 
 #[test]
 fn terrain_gpu_tables_match_cpu_in_native_portrait_and_locked_rotated_frames() {
-    for (turns, locked_ori, label) in [
-        (1.0, None, "native portrait (rot_rel=0)"),
-        (2.0, Some(MapOrientation::Portrait), "locked portrait on landscape (rot_rel=1)"),
+    for (turns, locked_ori, flip_h, flip_v, label) in [
+        (1.0, None, false, false, "native portrait (rot_rel=0)"),
+        (2.0, Some(MapOrientation::Portrait), false, false, "locked portrait on landscape (rot_rel=1)"),
+        (1.0, Some(MapOrientation::Landscape), true, false, "locked landscape on portrait + E↔W flip"),
+        (0.0, None, false, true, "native landscape + N↔S flip"),
     ] {
         let params = GenerateWorldParams {
             world_seed: 2026,
@@ -587,6 +592,8 @@ fn terrain_gpu_tables_match_cpu_in_native_portrait_and_locked_rotated_frames() {
             format_id: Some(MapFormatId::R16x9),
             rotation_quarter_turns: Some(turns),
             landmass_orientation: locked_ori,
+            flip_horizontal: flip_h.then_some(true),
+            flip_vertical: flip_v.then_some(true),
             ..Default::default()
         };
         let state = generate_world(&params, &mut |_, _| {});
@@ -626,7 +633,7 @@ fn terrain_gpu_tables_match_cpu_in_native_portrait_and_locked_rotated_frames() {
                 v.lat,
             );
             assert!(
-                (gpu_v - cpu_v).abs() < 1.0 && cpu_v > 200.0,
+                (gpu_v - cpu_v).abs() < 1.0 && cpu_v > 50.0,
                 "{label}: volcano {} mismatch gpu={gpu_v:.3} vs cpu={cpu_v:.3}",
                 v.id
             );

@@ -155,7 +155,16 @@ export function worldStudioStoreRegenerate(self: WorldStudioStore): void {
     const landMoves =
       !built ||
       (
-        ['seed', 'template', 'formatId', 'rotationQuarterTurns', 'landmassOrientation', 'mapWidthKm'] as const
+        [
+          'seed',
+          'template',
+          'formatId',
+          'rotationQuarterTurns',
+          'landmassOrientation',
+          'flipHorizontal',
+          'flipVertical',
+          'mapWidthKm',
+        ] as const
       ).some((k) => built[k] !== wanted[k]);
     self.pendingInitialCamera =
       landMoves || !self.summary ? null : { lon: self.centerLon, lat: self.centerLat, zoom: self.zoom };

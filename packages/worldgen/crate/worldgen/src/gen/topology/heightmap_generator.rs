@@ -5,7 +5,10 @@
 
 use super::get_blob_power::{clamp, get_blob_power, get_line_power, GRID_DIM};
 use crate::core::{derive_seed, lon_lat_to_mercator_normalized, MeshGraph, Prng, WorldMeta};
-use crate::gen::mesh::{format_id_of, invert_sheet_uv_rotation, landmass_orientation, relative_sheet_rotation, sheet_spans};
+use crate::gen::mesh::{
+    format_id_of, invert_sheet_uv_transform, landmass_orientation, relative_sheet_rotation, sheet_flip_x,
+    sheet_flip_y, sheet_spans,
+};
 use crate::gen::noise::{create_noise_2d, Noise2D};
 
 /// `'x' | 'y' | 'xy'`.
@@ -83,11 +86,13 @@ fn raw_sheet_coordinates(mesh: &MeshGraph, meta: &WorldMeta) -> (Vec<f32>, Vec<f
             let span_nx = if (nx_max - nx_min).abs() > 1e-9 { nx_max - nx_min } else { 1e-9 };
             let span_ny = if (ny_north - ny_south).abs() > 1e-9 { ny_north - ny_south } else { -1e-9 };
             let rot = relative_sheet_rotation(meta);
+            let flip_x = sheet_flip_x(meta);
+            let flip_y = sheet_flip_y(meta);
             for c in 0..n {
                 let [nx, ny] = lon_lat_to_mercator_normalized(mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64);
                 let su = clamp((nx - nx_min) / span_nx, 0.0, 1.0);
                 let sv = clamp((ny - ny_south) / span_ny, 0.0, 1.0);
-                let [u, v] = invert_sheet_uv_rotation(su, sv, rot);
+                let [u, v] = invert_sheet_uv_transform(su, sv, rot, flip_x, flip_y);
                 raw_nx[c] = u as f32;
                 raw_ny[c] = v as f32;
             }

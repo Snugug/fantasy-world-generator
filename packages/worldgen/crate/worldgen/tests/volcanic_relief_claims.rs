@@ -245,3 +245,44 @@ fn portrait_volcanoes_remain_circular_aligned_and_earth_realistic_in_native_and_
         }
     }
 }
+
+#[test]
+fn volcanic_relief_matches_canonical_center_under_all_flips_and_rotations() {
+    for (turns, locked_ori, flip_h, flip_v) in [
+        (0.0, Some(MapOrientation::Landscape), true, false),
+        (0.0, Some(MapOrientation::Landscape), false, true),
+        (1.0, Some(MapOrientation::Landscape), true, false),
+        (1.0, Some(MapOrientation::Landscape), false, true),
+        (2.0, Some(MapOrientation::Portrait), true, true),
+        (3.0, Some(MapOrientation::Portrait), true, false),
+    ] {
+        let mut state = initial_world_state(
+            2026.0,
+            &WorldGenerationOverrides {
+                target_cell_count: Some(600),
+                template: Some(LandmassTemplate::Continents),
+                format_id: Some(MapFormatId::R16x9),
+                rotation_quarter_turns: Some(turns),
+                landmass_orientation: locked_ori,
+                flip_horizontal: Some(flip_h),
+                flip_vertical: Some(flip_v),
+                ..Default::default()
+            },
+        );
+        let cell = (state.mesh.cell_count as usize) / 3;
+        let v_lon = state.mesh.cell_lon[cell] as f64;
+        let v_lat = state.mesh.cell_lat[cell] as f64;
+        let mut v = volcano(1, VolcanoKind::Stratovolcano, VolcanoTectonicSetting::SubductionArc, (v_lon, v_lat));
+        v.cell_id = cell as u32;
+        state.volcanoes = vec![v];
+
+        let field = build_volcano_relief_field(&state);
+        let spec = &field.specs[0];
+        let by_lon_lat = evaluate_volcanic_relief_at_lon_lat(&field, v_lon, v_lat);
+        let by_canon = evaluate_volcanic_relief_at_canonical(&field, spec.cx, spec.cy);
+        assert!(
+            (by_lon_lat - by_canon).abs() < 1e-3 && by_canon > 350.0,
+            "turns={turns} flip=({flip_h},{flip_v}): lon/lat={by_lon_lat} vs canon={by_canon}"
+        );
+    }
+}

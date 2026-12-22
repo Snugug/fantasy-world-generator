@@ -22,17 +22,26 @@ fn h_range(seed: u32, id: u32, salt: u32, lo: f64, hi: f64) -> f64 {
     lo + (hi - lo) * hash_volcano_01(seed, id, salt)
 }
 
-pub fn rotate_volcano_uv_cw(u: f64, v: f64, rot: u8) -> (f64, f64) {
-    match rot {
+pub fn rotate_volcano_uv_cw(u: f64, v: f64, rot_flags: u8) -> (f64, f64) {
+    let (mut su, mut sv) = match rot_flags & 3 {
         0 => (u, v),
         1 => (v, 1.0 - u),
         2 => (1.0 - u, 1.0 - v),
         _ => (1.0 - v, u),
+    };
+    if (rot_flags & 4) != 0 {
+        su = 1.0 - su;
     }
+    if (rot_flags & 8) != 0 {
+        sv = 1.0 - sv;
+    }
+    (su, sv)
 }
 
-pub fn unrotate_volcano_uv_cw(su: f64, sv: f64, rot: u8) -> (f64, f64) {
-    match rot {
+pub fn unrotate_volcano_uv_cw(su: f64, sv: f64, rot_flags: u8) -> (f64, f64) {
+    let su = if (rot_flags & 4) != 0 { 1.0 - su } else { su };
+    let sv = if (rot_flags & 8) != 0 { 1.0 - sv } else { sv };
+    match rot_flags & 3 {
         0 => (su, sv),
         1 => (1.0 - sv, su),
         2 => (1.0 - su, 1.0 - sv),

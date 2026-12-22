@@ -27,6 +27,8 @@ export function renderedWorldFingerprint(meta: WorldMeta, store: WorldSettings):
     formatId: p.formatId ?? store.formatId,
     rotationQuarterTurns: p.rotationQuarterTurns ?? store.rotationQuarterTurns,
     landmassOrientation: p.landmassOrientation ?? store.landmassOrientation,
+    flipHorizontal: p.flipHorizontal ?? false,
+    flipVertical: p.flipVertical ?? false,
     mapWidthKm: p.mapWidthKm ?? store.mapWidthKm,
     climateBand: p.climateBand ?? store.climateBand,
     temperatureOffsetC: p.temperatureOffsetC ?? store.temperatureOffsetC,

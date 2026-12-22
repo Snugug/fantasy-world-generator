@@ -4,7 +4,7 @@ use crate::core::terrain_surface::volcanic_relief::{
     build_volcano_relief_field_from_parts, evaluate_volcanic_relief_at_canonical,
 };
 use crate::core::{MeshGraph, Volcano, WorldCells, WorldMeta, PIN_ELEVATION};
-use crate::gen::mesh::{format_id_of, landmass_orientation, relative_sheet_rotation, sheet_spans};
+use crate::gen::mesh::{format_id_of, landmass_orientation, sheet_spans, sheet_uv_transform_flags};
 
 /// 1. Gently eliminate 1-cell-wide isolated coastal land spikes surrounded by >=5 sea cells.
 fn demote_coastal_spikes(mesh: &MeshGraph, elev: &mut [f32], pinned: &[u16]) {
@@ -138,7 +138,7 @@ fn raise_volcanic_relief(meta: &WorldMeta, mesh: &MeshGraph, elev: &mut [f32], p
     if let (Some(cu), Some(cv)) = (mesh.canonical_cell_u.as_ref(), mesh.canonical_cell_v.as_ref()) {
         let (span_x, span_y) = sheet_spans(format_id_of(meta), landmass_orientation(meta));
         let aspect_ratio = span_x / span_y;
-        let rot = relative_sheet_rotation(meta);
+        let rot = sheet_uv_transform_flags(meta);
         let field = build_volcano_relief_field_from_parts(
             kept,
             meta.world_seed,

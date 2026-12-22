@@ -233,29 +233,51 @@ describe('world.recipe slice', () => {
   });
 
   it('a v8/v9 recipe stored before worldTone existed gains DEFAULT_WORLD_TONE', async () => {
-    const { worldTone: _omit, ...v3Settings } = base();
+    const { worldTone: _omit, flipHorizontal: _fh, flipVertical: _fv, ...v3Settings } = base();
     const res = await hydrateStoredRecipe(9, { base: v3Settings, edits: [] });
     expect(res.outcome).toEqual({ ok: true });
     expect(res.recipe?.base.worldTone).toBe(base().worldTone);
   });
 
-  it('a v19 landscape recipe migrates to v20 with unlocked landscape landmass', async () => {
-    const { landmassLocked: _l, landmassOrientation: _o, ...v5Base } = base();
+  it('a v19 landscape recipe migrates to v21 with unlocked landscape landmass and unflipped axes', async () => {
+    const { landmassLocked: _l, landmassOrientation: _o, flipHorizontal: _fh, flipVertical: _fv, ...v5Base } = base();
     const res = await hydrateStoredRecipe(19, { base: v5Base, edits: [] });
     expect(res.outcome).toEqual({ ok: true });
     expect(res.recipe).toEqual({
-      base: { ...v5Base, landmassLocked: false, landmassOrientation: 'landscape' },
+      base: {
+        ...v5Base,
+        landmassLocked: false,
+        landmassOrientation: 'landscape',
+        flipHorizontal: false,
+        flipVertical: false,
+      },
       edits: [],
     });
   });
 
-  it('a v19 portrait recipe migrates to v20 with locked landscape landmass', async () => {
-    const { landmassLocked: _l, landmassOrientation: _o, ...v5Base } = base();
+  it('a v19 portrait recipe migrates to v21 with locked landscape landmass and unflipped axes', async () => {
+    const { landmassLocked: _l, landmassOrientation: _o, flipHorizontal: _fh, flipVertical: _fv, ...v5Base } = base();
     const v5Portrait = { ...v5Base, orientation: 'portrait', rotationQuarterTurns: 1 };
     const res = await hydrateStoredRecipe(19, { base: v5Portrait, edits: [] });
     expect(res.outcome).toEqual({ ok: true });
     expect(res.recipe).toEqual({
-      base: { ...v5Portrait, landmassLocked: true, landmassOrientation: 'landscape' },
+      base: {
+        ...v5Portrait,
+        landmassLocked: true,
+        landmassOrientation: 'landscape',
+        flipHorizontal: false,
+        flipVertical: false,
+      },
+      edits: [],
+    });
+  });
+
+  it('a v20 recipe migrates to v21 with unflipped axes', async () => {
+    const { flipHorizontal: _fh, flipVertical: _fv, ...v6Base } = base();
+    const res = await hydrateStoredRecipe(20, { base: v6Base, edits: [] });
+    expect(res.outcome).toEqual({ ok: true });
+    expect(res.recipe).toEqual({
+      base: { ...v6Base, flipHorizontal: false, flipVertical: false },
       edits: [],
     });
   });
@@ -269,7 +291,14 @@ describe('world.recipe slice', () => {
       { type: 'rotate', quarterTurnsCw: 2 },
       climate('temperate-south', -5),
     ];
-    const { worldTone: _t, landmassLocked: _l, landmassOrientation: _o, ...v7Base } = base();
+    const {
+      worldTone: _t,
+      landmassLocked: _l,
+      landmassOrientation: _o,
+      flipHorizontal: _fh,
+      flipVertical: _fv,
+      ...v7Base
+    } = base();
     const { outcome, recipe } = await hydrateStoredRecipe(7, { base: v7Base, edits });
     expect(outcome.ok).toBe(true);
     expect(isWorldSettings(recipe?.base)).toBe(true);
@@ -335,7 +364,7 @@ describe('the key a finished world is kept under', () => {
   });
 });
 
-describe('landmass lock and rotation transitions', () => {
+describe('landmass lock, flip, and rotation transitions', () => {
   function makeRotationStore(initial?: Partial<WorldSettings>, built?: WorldSettings | null) {
     const s = { ...base(), ...initial };
     const store = {
@@ -343,21 +372,25 @@ describe('landmass lock and rotation transitions', () => {
       orientation: s.orientation,
       landmassLocked: s.landmassLocked,
       landmassOrientation: s.landmassOrientation,
+      flipHorizontal: s.flipHorizontal,
+      flipVertical: s.flipVertical,
       builtSettings: built ?? null,
     } as unknown as WorldStudioStore;
     return {
       store,
       rotate: () => WorldStudioStoreActions1.prototype.rotateMap.call(store),
+      flipH: () => WorldStudioStoreActions1.prototype.flipMapHorizontal.call(store),
+      flipV: () => WorldStudioStoreActions1.prototype.flipMapVertical.call(store),
       toggleLock: () => WorldStudioStoreActions1.prototype.toggleLandmassLock.call(store),
     };
   }
 
-  it('unlocked rotateMap keeps landmassOrientation equal to orientation across 0 -> 1 -> 2 -> 3 -> 0', () => {
+  it('unlocked rotateMap toggles strictly between landscape (0) and portrait (1) without 180° flips', () => {
     const { store, rotate } = makeRotationStore();
     const expected = [
       [1, 'portrait', 'portrait'],
-      [2, 'landscape', 'landscape'],
-      [3, 'portrait', 'portrait'],
+      [0, 'landscape', 'landscape'],
+      [1, 'portrait', 'portrait'],
       [0, 'landscape', 'landscape'],
     ] as const;
     for (const [turns, ori, lmOri] of expected) {
@@ -370,20 +403,31 @@ describe('landmass lock and rotation transitions', () => {
     }
   });
 
-  it('locked rotateMap keeps landmassOrientation frozen across all 4 turns', () => {
-    const { store, rotate, toggleLock } = makeRotationStore();
+  it('locked rotateMap keeps landmassOrientation frozen across all 4 turns and swaps screen-space flips', () => {
+    const { store, rotate, flipH, flipV, toggleLock } = makeRotationStore();
+    flipH();
+    expect([store.flipHorizontal, store.flipVertical]).toEqual([true, false]);
     toggleLock();
     expect(store.landmassLocked).toBe(true);
     expect(store.landmassOrientation).toBe('landscape');
-    for (const turns of [1, 2, 3, 0] as const) {
+    const expected = [
+      [1, 'portrait', false, true],
+      [2, 'landscape', true, false],
+      [3, 'portrait', false, true],
+      [0, 'landscape', true, false],
+    ] as const;
+    for (const [turns, ori, fh, fv] of expected) {
       rotate();
       expect(store.rotationQuarterTurns).toBe(turns);
-      expect(store.orientation).toBe(turns % 2 === 1 ? 'portrait' : 'landscape');
+      expect(store.orientation).toBe(ori);
       expect(store.landmassOrientation).toBe('landscape');
+      expect([store.flipHorizontal, store.flipVertical]).toEqual([fh, fv]);
     }
+    flipV();
+    expect([store.flipHorizontal, store.flipVertical]).toEqual([true, true]);
   });
 
-  it('toggleLandmassLock captures builtSettings.landmassOrientation when locking and resets to orientation when unlocking', () => {
+  it('toggleLandmassLock captures builtSettings.landmassOrientation when locking and resets cleanly on unlock', () => {
     const builtPortrait: WorldSettings = {
       ...base(),
       rotationQuarterTurns: 1,
@@ -405,5 +449,26 @@ describe('landmass lock and rotation transitions', () => {
     toggleLock();
     expect(store.landmassLocked).toBe(false);
     expect(store.landmassOrientation).toBe('landscape');
+    expect(store.rotationQuarterTurns).toBe(0);
+  });
+
+  it('unlocking from a 180°-rotated same-orientation state folds the 180° turn into flip flags', () => {
+    const { store, rotate, toggleLock } = makeRotationStore();
+    toggleLock();
+    rotate();
+    rotate();
+    expect([store.rotationQuarterTurns, store.orientation, store.flipHorizontal, store.flipVertical]).toEqual([
+      2,
+      'landscape',
+      false,
+      false,
+    ]);
+    toggleLock();
+    expect([store.landmassLocked, store.rotationQuarterTurns, store.flipHorizontal, store.flipVertical]).toEqual([
+      false,
+      0,
+      true,
+      true,
+    ]);
   });
 });

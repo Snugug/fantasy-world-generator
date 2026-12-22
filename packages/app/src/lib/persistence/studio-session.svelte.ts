@@ -21,6 +21,8 @@ export function worldSettingsOf(store: WorldStudioStore): WorldSettings {
     rotationQuarterTurns: store.rotationQuarterTurns,
     landmassLocked: store.landmassLocked,
     landmassOrientation: store.landmassOrientation,
+    flipHorizontal: store.flipHorizontal,
+    flipVertical: store.flipVertical,
     mapWidthKm: store.mapWidthKm,
     climateBand: store.climateBand,
     temperatureOffsetC: store.temperatureOffsetC,

@@ -119,24 +119,26 @@ export function settingsAfterV7Edits(recipe: V7WorldRecipe): WorldSettings {
  * v18: Urban & countryside Paper Mills and plain-English Factory / Printing House / Scribe Hall labels.
  * v19: Plain-English rural site and ward labels (removing archaic Sheepfold, Grange, Croft, Colliery, Fulling, Byre terms).
  * v20: Orientation-aware landmass generation and landmass lock (`landmassLocked`, `landmassOrientation`).
- * Stored `null` ("no recipe") always migrates cleanly to `null`; v7..v19 records fold any recorded
- * in-place edits into their final settings (filling `worldTone` / landmass lock fields where absent).
+ * v21: Screen-space East/West and North/South flip controls (`flipHorizontal`, `flipVertical`).
+ * Stored `null` ("no recipe") always migrates cleanly to `null`; v7..v20 records fold any recorded
+ * in-place edits into their final settings (filling `worldTone` / landmass lock / flip fields where absent).
  * Older or corrupt records fail hydrate (`unusableStoredFailsHydrate`), so the boot prompt asks the user.
  */
 export function migrateWorldRecipe(stored: unknown, fromVersion: number): WorldRecipe | null | undefined {
   if (stored === null) return null;
-  if (fromVersion < 7 || fromVersion > 19 || !isObject(stored)) return undefined;
+  if (fromVersion < 7 || fromVersion > 20 || !isObject(stored)) return undefined;
   const rawBase = stored.base;
+  const settingsVer = fromVersion < 10 ? 3 : fromVersion < 20 ? 5 : 6;
   const base = isWorldSettings(rawBase)
     ? rawBase
-    : migrateWorldSettings(rawBase, fromVersion < 10 ? 3 : 5, { preserveMapWidth: true });
+    : migrateWorldSettings(rawBase, settingsVer, { preserveMapWidth: true });
   if (!base) return undefined;
   const candidate = { base, edits: stored.edits };
   if (!isV7WorldRecipe(candidate)) return undefined;
   return { base: settingsAfterV7Edits(candidate), edits: [] };
 }
 
-export const WORLD_RECIPE_VERSION = 20;
+export const WORLD_RECIPE_VERSION = 21;
 
 export const worldRecipeSliceDef: SliceDefinition<WorldRecipe | null> = {
   key: 'world.recipe',

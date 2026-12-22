@@ -12,6 +12,7 @@ pub mod land_network;
 pub mod land_routes;
 pub mod languages;
 pub mod mesh;
+pub mod sheet_uv;
 pub mod min_heap;
 pub mod namebases;
 pub mod naming;

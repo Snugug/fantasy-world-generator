@@ -89,6 +89,10 @@ export class WorldStudioStoreState1 {
 
   landmassOrientation = $state<MapOrientation>('landscape');
 
+  flipHorizontal = $state(false);
+
+  flipVertical = $state(false);
+
   aspectPreset = $derived(resolveAspectId(this.formatId, this.orientation));
 
   mapWidthKm = $state(getDefaultMapWidthKmForTemplate('continents'));

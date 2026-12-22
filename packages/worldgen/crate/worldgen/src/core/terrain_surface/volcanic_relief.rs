@@ -6,7 +6,7 @@ use crate::core::{
     default_map_width_km_for_template, lon_lat_to_mercator_normalized, GeoBounds, LandmassTemplate, Volcano,
     WorldState,
 };
-use crate::gen::mesh::{format_id_of, landmass_orientation, relative_sheet_rotation, sheet_spans};
+use crate::gen::mesh::{format_id_of, landmass_orientation, sheet_spans, sheet_uv_transform_flags};
 
 pub struct VolcanoReliefField {
     pub aspect_ratio: f64,
@@ -130,7 +130,7 @@ pub fn build_volcano_relief_field_from_parts(
 pub fn build_volcano_relief_field(state: &WorldState) -> VolcanoReliefField {
     let (span_x, span_y) = sheet_spans(format_id_of(&state.meta), landmass_orientation(&state.meta));
     let aspect_ratio = span_x / span_y;
-    let rot = relative_sheet_rotation(&state.meta);
+    let rot = sheet_uv_transform_flags(&state.meta);
     build_volcano_relief_field_from_parts(
         &state.volcanoes,
         state.meta.world_seed,
