@@ -3,9 +3,10 @@
 use super::volcanic_relief_profiles::{sample_volcano_spec_canonical, VolcanoReliefSpec};
 use super::volcanic_relief_spec::{build_volcano_relief_spec, unrotate_volcano_uv_cw};
 use crate::core::{
-    default_map_width_km_for_template, get_format_landscape_ratio, lon_lat_to_mercator_normalized,
-    GeoBounds, LandmassTemplate, MapFormatId, Volcano, WorldState,
+    default_map_width_km_for_template, lon_lat_to_mercator_normalized, GeoBounds, LandmassTemplate, Volcano,
+    WorldState,
 };
+use crate::gen::mesh::{format_id_of, landmass_orientation, sheet_spans, sheet_uv_transform_flags};
 
 pub struct VolcanoReliefField {
     pub aspect_ratio: f64,
@@ -64,13 +65,12 @@ pub fn build_volcano_relief_field_from_parts(
     volcanoes: &[Volcano],
     world_seed: u32,
     template: LandmassTemplate,
-    format_id: MapFormatId,
+    aspect_ratio: f64,
     rot: u8,
     bounds: &GeoBounds,
     canonical_cell_u: Option<&[f32]>,
     canonical_cell_v: Option<&[f32]>,
 ) -> VolcanoReliefField {
-    let aspect_ratio = get_format_landscape_ratio(format_id);
     let template_height_km = default_map_width_km_for_template(template) / aspect_ratio;
     let [nx_min, ny_south] = lon_lat_to_mercator_normalized(bounds.min_lon, bounds.min_lat);
     let [nx_max, ny_north] = lon_lat_to_mercator_normalized(bounds.max_lon, bounds.max_lat);
@@ -128,13 +128,14 @@ pub fn build_volcano_relief_field_from_parts(
 }
 
 pub fn build_volcano_relief_field(state: &WorldState) -> VolcanoReliefField {
-    let format_id = state.meta.params.format_id.unwrap_or(MapFormatId::R16x9);
-    let rot = state.meta.params.rotation_quarter_turns.unwrap_or(0);
+    let (span_x, span_y) = sheet_spans(format_id_of(&state.meta), landmass_orientation(&state.meta));
+    let aspect_ratio = span_x / span_y;
+    let rot = sheet_uv_transform_flags(&state.meta);
     build_volcano_relief_field_from_parts(
         &state.volcanoes,
         state.meta.world_seed,
         state.meta.params.template,
-        format_id,
+        aspect_ratio,
         rot,
         &state.meta.bounds,
         state.mesh.canonical_cell_u.as_ref().map(|v| v.as_slice()),

@@ -49,7 +49,7 @@ fn raise_craton_hills(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, cont_in
 
 /// Welds each craton to the next with a hill near the midpoint of their centres.
 fn weld_cratons(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, cont_indices: &[usize]) {
-    let r = ctx.r;
+    let (sx, sy) = (ctx.span_x, ctx.span_y);
     let cont_blob_power = ctx.cont_blob_power;
     for i in 0..cont_indices.len() {
         let a = cont_indices[i];
@@ -59,8 +59,8 @@ fn weld_cratons(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, cont_indices:
         let a_cy = ctx.plates[a].cy;
         let b_cx = ctx.plates[b].cx;
         let b_cy = ctx.plates[b].cy;
-        let mx = clamp((a_cx + b_cx) * 0.5 + ctx.rng.range(-0.03, 0.03) * r, 0.24 * r, 0.76 * r);
-        let my = clamp((a_cy + b_cy) * 0.5 + ctx.rng.range(-0.03, 0.03), 0.22, 0.78);
+        let mx = clamp((a_cx + b_cx) * 0.5 + ctx.rng.range(-0.03, 0.03) * sx, 0.24 * sx, 0.76 * sx);
+        let my = clamp((a_cy + b_cy) * 0.5 + ctx.rng.range(-0.03, 0.03) * sy, 0.22 * sy, 0.78 * sy);
         let c = ctx.find_nearest_cell(mx, my, None);
         let peak = ctx.rng.range(42.0, 52.0);
         ctx.sculpt_plate_hill(c, peak, a_id, 0.0, cont_blob_power, false);
@@ -70,7 +70,7 @@ fn weld_cratons(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, cont_indices:
 /// Shapes the coast: gulfs towards the eastern ocean plate, maybe a northern or southern bay,
 /// and maybe an island off the eastern gulf.
 fn sculpt_pangea_coast(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
-    let r = ctx.r;
+    let (sx, sy) = (ctx.span_x, ctx.span_y);
     let shelf_blob_power = ctx.shelf_blob_power;
     let island_blob_power = ctx.island_blob_power;
     let east_ocean = (0..ctx.plates.len())
@@ -79,20 +79,20 @@ fn sculpt_pangea_coast(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
 
     if let Some((ecx, ecy)) = east_ocean {
         for _ in 0..2 {
-            let tx = clamp(ecx + ctx.rng.range(-0.10, 0.06) * r, 0.56 * r, 0.88 * r);
-            let ty = clamp(ecy + ctx.rng.range(-0.06, 0.06), 0.34, 0.66);
+            let tx = clamp(ecx + ctx.rng.range(-0.10, 0.06) * sx, 0.56 * sx, 0.88 * sx);
+            let ty = clamp(ecy + ctx.rng.range(-0.06, 0.06) * sy, 0.34 * sy, 0.66 * sy);
             let c = ctx.find_nearest_cell(tx, ty, None);
             let depth = ctx.rng.range(16.0, 26.0);
             ctx.sculpt_pit(c, depth, island_blob_power);
         }
     }
     if ctx.rng.next() < 0.7 {
-        let bay_x = ctx.rng.range(0.32, 0.68) * r;
-        let bay_y = if ctx.rng.next() < 0.5 {
+        let bay_x = ctx.rng.range(0.32, 0.68) * sx;
+        let bay_y = (if ctx.rng.next() < 0.5 {
             ctx.rng.range(0.79, 0.86)
         } else {
             ctx.rng.range(0.14, 0.21)
-        };
+        }) * sy;
         let c = ctx.find_nearest_cell(bay_x, bay_y, None);
         let depth = ctx.rng.range(14.0, 22.0);
         ctx.sculpt_pit(c, depth, island_blob_power);
@@ -100,8 +100,8 @@ fn sculpt_pangea_coast(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
 
     if let Some((ecx, ecy)) = east_ocean {
         if ctx.rng.next() < 0.75 {
-            let iso_x = clamp(ecx + ctx.rng.range(-0.04, 0.04) * r, 0.66 * r, 0.84 * r);
-            let iso_y = clamp(ecy + ctx.rng.range(-0.07, 0.07), 0.36, 0.64);
+            let iso_x = clamp(ecx + ctx.rng.range(-0.04, 0.04) * sx, 0.66 * sx, 0.84 * sx);
+            let iso_y = clamp(ecy + ctx.rng.range(-0.07, 0.07) * sy, 0.36 * sy, 0.64 * sy);
             let c = ctx.find_nearest_cell(iso_x, iso_y, None);
             let peak = ctx.rng.range(22.0, 27.0);
             ctx.sculpt_plate_hill(c, peak, 0, 0.0, f64::min(shelf_blob_power, island_blob_power), false);

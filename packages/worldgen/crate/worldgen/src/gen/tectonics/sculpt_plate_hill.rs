@@ -35,7 +35,8 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                     *damp *= 0.22;
                 }
             } else if self.plates[nb_plate_id as usize - 1].crust_kind == TectonicCrustKind::Oceanic {
-                *step_pow = f64::min(base_pow, if tpl == T::Pangea { self.line_power } else { self.shelf_blob_power });
+                let drop_pow = if tpl == T::Pangea || tpl == T::OldWorld { self.line_power } else { self.shelf_blob_power };
+                *step_pow = f64::min(base_pow, drop_pow);
             }
         }
     }

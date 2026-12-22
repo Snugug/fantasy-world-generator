@@ -4,7 +4,7 @@ use super::get_blob_power::clamp;
 use crate::core::{
     create_world_meta, MapFormatId, MapOrientation, MeshGraph, WorldGenerationOverrides, EARTH_RADIUS_METERS,
 };
-use crate::gen::mesh::{build_mesh, rotate_sheet_uv_cw};
+use crate::gen::mesh::{build_mesh, relative_sheet_rotation, rotate_sheet_uv_cw};
 use crate::gen::triangulation::Triangulation;
 
 /// A 1,000-cell mesh and, for each pixel of a preview, the three cells of the triangle it falls
@@ -22,8 +22,8 @@ pub(super) struct PreviewCacheEntry {
 /// The side of the square grid of buckets the triangles are sorted into.
 const BUCKET_DIM: usize = 16;
 
-/// The 1,000-cell preview mesh of `seed` in `orientation`.
-fn preview_mesh(seed: u32, orientation: MapOrientation) -> MeshGraph {
+/// The 1,000-cell preview mesh of `seed` in `orientation`, and its relative sheet rotation.
+fn preview_mesh(seed: u32, orientation: MapOrientation) -> (MeshGraph, u8) {
     let overrides = WorldGenerationOverrides {
         target_cell_count: Some(1000),
         format_id: Some(MapFormatId::R16x9),
@@ -31,10 +31,10 @@ fn preview_mesh(seed: u32, orientation: MapOrientation) -> MeshGraph {
         ..Default::default()
     };
     let meta = create_world_meta(seed as f64, &overrides, EARTH_RADIUS_METERS);
-    build_mesh(&meta)
+    (build_mesh(&meta), relative_sheet_rotation(&meta))
 }
 
-/// The cells' sheet positions as the preview shows them (rotated for portrait), flattened.
+/// The cells' sheet positions rotated by `rot` quarter-turns clockwise, flattened.
 fn sheet_points(mesh: &MeshGraph, rot: u8) -> Vec<f64> {
     let n = mesh.cell_count as usize;
     let cu = mesh.canonical_cell_u.as_ref().expect("preview mesh has canonical_cell_u");
@@ -102,8 +102,7 @@ fn containing_triangle(triangles: &[u32], su_pts: &[f64], cand_tris: &[usize], s
 /// Builds the preview mesh of `seed` and locates each of the `width × height` pixels in it.
 pub(super) fn build_preview_cache_entry(seed: u32, width: usize, height: usize) -> PreviewCacheEntry {
     let orientation = if height > width { MapOrientation::Portrait } else { MapOrientation::Landscape };
-    let rot: u8 = if orientation == MapOrientation::Portrait { 1 } else { 0 };
-    let mesh = preview_mesh(seed, orientation);
+    let (mesh, rot) = preview_mesh(seed, orientation);
     let n = mesh.cell_count as usize;
     let su_pts = sheet_points(&mesh, rot);
 

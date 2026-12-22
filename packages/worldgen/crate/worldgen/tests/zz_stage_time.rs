@@ -6,11 +6,9 @@ use std::time::Instant;
 
 fn params(seed: u32, template: T) -> GenerateWorldParams {
     GenerateWorldParams {
-        world_seed: seed, target_cell_count: None, template: Some(template), aspect_preset: None,
-        format_id: None, orientation: None, rotation_quarter_turns: None, map_width_km: None,
-        climate_band: None, temperature_offset_c: None, bounds: None, polity_count: None,
-        settlement_count: None, world_tone: None, transport_tech: None, sea_level_offset_meters: None,
-        rainfall_multiplier: None,
+        world_seed: seed,
+        template: Some(template),
+        ..Default::default()
     }
 }
 

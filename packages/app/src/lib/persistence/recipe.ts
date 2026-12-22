@@ -31,7 +31,10 @@ export function requestFor(type: WorkerGenerationMode, s: WorldSettings): Pipeli
       aspectPreset,
       formatId: s.formatId,
       orientation: s.orientation,
+      landmassOrientation: s.landmassOrientation,
       rotationQuarterTurns: s.rotationQuarterTurns,
+      ...(s.flipHorizontal ? { flipHorizontal: true } : {}),
+      ...(s.flipVertical ? { flipVertical: true } : {}),
       mapWidthKm: s.mapWidthKm,
       climateBand: s.climateBand,
       temperatureOffsetC: s.temperatureOffsetC,
@@ -113,7 +116,7 @@ export function builtSettingsOf(recipe: WorldRecipe | V7WorldRecipe | null): Wor
 export function pendingRequestFor(built: WorldSettings, wanted: WorldSettings): PipelineRequestBody | null {
   if (worldFingerprint(built) === worldFingerprint(wanted)) return null;
   const changed = (Object.keys(wanted) as (keyof WorldSettings)[]).filter(
-    (k) => JSON.stringify(built[k]) !== JSON.stringify(wanted[k]),
+    (k) => k !== 'landmassLocked' && JSON.stringify(built[k]) !== JSON.stringify(wanted[k]),
   );
   const only = (...keys: (keyof WorldSettings)[]) => changed.every((k) => keys.includes(k));
   if (only('mapWidthKm')) return requestFor('rescale', wanted);

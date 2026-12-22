@@ -33,6 +33,18 @@ export function worldStudioStoreApplyGenerated(self: WorldStudioStore, msg: Gene
     }
   }
   if (
+    self.builtSettings?.landmassOrientation === self.landmassOrientation &&
+    msg.summary.meta.params.landmassOrientation !== undefined
+  ) {
+    self.landmassOrientation = msg.summary.meta.params.landmassOrientation;
+  }
+  if (self.builtSettings?.flipHorizontal === self.flipHorizontal) {
+    self.flipHorizontal = msg.summary.meta.params.flipHorizontal ?? false;
+  }
+  if (self.builtSettings?.flipVertical === self.flipVertical) {
+    self.flipVertical = msg.summary.meta.params.flipVertical ?? false;
+  }
+  if (
     self.builtSettings?.worldTone === self.worldTone &&
     msg.summary.meta.params.worldTone !== undefined
   ) {

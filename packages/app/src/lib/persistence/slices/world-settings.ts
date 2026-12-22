@@ -26,6 +26,10 @@ export interface WorldSettings {
   formatId: MapFormatId;
   orientation: MapOrientation;
   rotationQuarterTurns: 0 | 1 | 2 | 3;
+  landmassLocked: boolean;
+  landmassOrientation: MapOrientation;
+  flipHorizontal: boolean;
+  flipVertical: boolean;
   mapWidthKm: number;
   climateBand: ClimateBandId;
   temperatureOffsetC: number;
@@ -55,6 +59,11 @@ export function isWorldSettings(v: unknown): v is WorldSettings {
   if (!(MAP_ORIENTATIONS as readonly unknown[]).includes(v.orientation)) return false;
   if (!isInt(v.rotationQuarterTurns, 0, 3)) return false;
   if (v.orientation !== (v.rotationQuarterTurns % 2 === 1 ? 'portrait' : 'landscape')) return false;
+  if (typeof v.landmassLocked !== 'boolean') return false;
+  if (!(MAP_ORIENTATIONS as readonly unknown[]).includes(v.landmassOrientation)) return false;
+  if (!v.landmassLocked && v.landmassOrientation !== v.orientation) return false;
+  if (typeof v.flipHorizontal !== 'boolean') return false;
+  if (typeof v.flipVertical !== 'boolean') return false;
   if (
     typeof v.mapWidthKm !== 'number' ||
     !Number.isFinite(v.mapWidthKm) ||
@@ -86,13 +95,16 @@ export function isWorldSettings(v: unknown): v is WorldSettings {
  * while v1 and v2 records gain both defaults.
  * v5: map width is chosen automatically from the landmass template; v1..v4 settings snap their
  * mapWidthKm to the template default (saved recipes pass `preserveMapWidth` to keep their width).
+ * v6: added landmassLocked & landmassOrientation; v1..v5 portrait settings lock to 'landscape' to
+ * preserve the legacy rotated-landscape landmass, while landscape settings unlock in 'landscape'.
+ * v7: added screen-space flipHorizontal & flipVertical (defaulting false for v1..v6).
  */
 export function migrateWorldSettings(
   stored: unknown,
   fromVersion: number,
   options: { preserveMapWidth?: boolean } = {},
 ): WorldSettings | undefined {
-  if (!isObject(stored) || fromVersion < 1 || fromVersion > 4) return undefined;
+  if (!isObject(stored) || fromVersion < 1 || fromVersion > 6) return undefined;
   const { seedLocked: _omitSeedLocked, ...rest } = stored;
   const next: Record<string, unknown> = { ...rest };
   if (fromVersion <= 3) {
@@ -102,13 +114,25 @@ export function migrateWorldSettings(
     next.transportTech = { ...DEFAULT_TRANSPORT_TECH };
   }
   if (fromVersion === 1) next.settlementCount = 'auto';
-  if (!options.preserveMapWidth && (CANONICAL_LANDMASS_TEMPLATES as readonly unknown[]).includes(next.template)) {
+  if (
+    fromVersion <= 4 &&
+    !options.preserveMapWidth &&
+    (CANONICAL_LANDMASS_TEMPLATES as readonly unknown[]).includes(next.template)
+  ) {
     next.mapWidthKm = getDefaultMapWidthKmForTemplate(next.template as LandmassTemplate);
+  }
+  if (fromVersion <= 5) {
+    next.landmassOrientation = 'landscape';
+    next.landmassLocked = next.orientation === 'portrait';
+  }
+  if (fromVersion <= 6) {
+    next.flipHorizontal = false;
+    next.flipVertical = false;
   }
   return isWorldSettings(next) ? next : undefined;
 }
 
-export const WORLD_SETTINGS_VERSION = 5;
+export const WORLD_SETTINGS_VERSION = 7;
 
 export const worldSettingsSliceDef: SliceDefinition<WorldSettings> = {
   key: 'world.settings',
@@ -119,6 +143,10 @@ export const worldSettingsSliceDef: SliceDefinition<WorldSettings> = {
     formatId: '16:9',
     orientation: 'landscape',
     rotationQuarterTurns: 0,
+    landmassLocked: false,
+    landmassOrientation: 'landscape',
+    flipHorizontal: false,
+    flipVertical: false,
     mapWidthKm: getDefaultMapWidthKmForTemplate('continents'),
     climateBand: 'temperate',
     temperatureOffsetC: 0,
@@ -141,6 +169,9 @@ export function worldFingerprint(s: WorldSettings): string {
     s.template,
     s.formatId,
     s.rotationQuarterTurns,
+    s.landmassOrientation,
+    s.flipHorizontal,
+    s.flipVertical,
     s.mapWidthKm,
     s.climateBand,
     s.temperatureOffsetC,

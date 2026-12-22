@@ -55,11 +55,11 @@ pub fn tectonic_regime(tpl: LandmassTemplate) -> &'static TectonicRegimeConfig {
             volcano_count: [10.0, 18.0],
         },
         LandmassTemplate::OldWorld => &TectonicRegimeConfig {
-            target_land_frac: [0.44, 0.64],
+            target_land_frac: [0.36, 0.54],
             sea_ringed: false,
             plate_count: [7.0, 9.0],
-            rift_clearance: 0.045,
-            orogeny_scale: 0.74,
+            rift_clearance: 0.032,
+            orogeny_scale: 0.98,
             island_arc_scale: 0.82,
             volcano_count: [10.0, 20.0],
         },
@@ -259,23 +259,22 @@ pub struct WarpGrid {
     pub dy: Vec<f32>,
 }
 
-pub fn build_warp_grid(r: f64, noise: &Noise2D) -> WarpGrid {
-    let cols = 72usize;
-    let rows = 44usize;
-    let min_x = -0.35 * r;
-    let max_x = 1.35 * r;
-    let min_y = -0.35;
-    let max_y = 1.35;
-    let span_x = max_x - min_x;
-    let span_y = max_y - min_y;
+pub fn build_warp_grid(span_x: f64, span_y: f64, noise: &Noise2D) -> WarpGrid {
+    let (cols, rows) = if span_x >= span_y { (72usize, 44usize) } else { (44usize, 72usize) };
+    let min_x = -0.35 * span_x;
+    let max_x = 1.35 * span_x;
+    let min_y = -0.35 * span_y;
+    let max_y = 1.35 * span_y;
+    let grid_span_x = max_x - min_x;
+    let grid_span_y = max_y - min_y;
     let total = cols * rows;
     let mut dx = vec![0f32; total];
     let mut dy = vec![0f32; total];
 
     for j in 0..rows {
-        let y = min_y + (j as f64 / (rows - 1) as f64) * span_y;
+        let y = min_y + (j as f64 / (rows - 1) as f64) * grid_span_y;
         for i in 0..cols {
-            let x = min_x + (i as f64 / (cols - 1) as f64) * span_x;
+            let x = min_x + (i as f64 / (cols - 1) as f64) * grid_span_x;
             let idx = j * cols + i;
             dx[idx] = (0.095 * noise.fbm(x * 1.35 + 2.3, y * 1.35 - 4.1, 2) + 0.032 * noise.fbm(x * 3.1 - 7.2, y * 3.1 + 1.9, 2)) as f32;
             dy[idx] = (0.095 * noise.fbm(x * 1.35 - 5.7, y * 1.35 + 3.4, 2) + 0.032 * noise.fbm(x * 3.1 + 4.8, y * 3.1 - 6.1, 2)) as f32;
@@ -287,8 +286,8 @@ pub fn build_warp_grid(r: f64, noise: &Noise2D) -> WarpGrid {
         rows,
         min_x,
         min_y,
-        inv_span_x: (cols - 1) as f64 / span_x,
-        inv_span_y: (rows - 1) as f64 / span_y,
+        inv_span_x: (cols - 1) as f64 / grid_span_x,
+        inv_span_y: (rows - 1) as f64 / grid_span_y,
         dx,
         dy,
     }

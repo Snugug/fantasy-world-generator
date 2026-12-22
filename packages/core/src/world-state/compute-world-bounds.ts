@@ -165,8 +165,11 @@ export function computeWorldBounds(options: WorldBoundsOptions = {}): GeoBounds 
 
   const parallelCircumferenceMeters =
     2 * Math.PI * planetRadiusMeters * Math.max(0.24, Math.cos(degToRad(effectiveLat)));
-  const rawSpanNx = (clampedWidthKm * 1000) / parallelCircumferenceMeters;
-  const rawSpanNy = rawSpanNx / ratio;
+  // `mapWidthKm` always specifies the sheet's long edge (width in landscape, height in portrait)
+  // so rotating a sheet preserves its exact physical dimensions and area.
+  const longSpan = (clampedWidthKm * 1000) / parallelCircumferenceMeters;
+  const rawSpanNx = ratio >= 1 ? longSpan : longSpan * ratio;
+  const rawSpanNy = ratio >= 1 ? longSpan / ratio : longSpan;
 
   // Keep Mercator sheet strictly within [-79.8°, +79.8°] and <= 324° lon while preserving exact sheet ratio
   const maxSpanNx = 0.90;

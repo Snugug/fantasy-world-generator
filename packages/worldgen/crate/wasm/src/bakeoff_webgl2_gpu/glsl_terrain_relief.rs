@@ -8,7 +8,10 @@ float wrap_angle_diff(float a, float b) {
   return d;
 }
 
-vec2 unrotate_uv_cw(float su, float sv, uint rot) {
+vec2 unrotate_uv_cw(float su, float sv, uint rot_flags) {
+  if ((rot_flags & 4u) != 0u) su = 1.0 - su;
+  if ((rot_flags & 8u) != 0u) sv = 1.0 - sv;
+  uint rot = rot_flags & 3u;
   if (rot == 0u) return vec2(su, sv);
   if (rot == 1u) return vec2(1.0 - sv, su);
   if (rot == 2u) return vec2(1.0 - su, 1.0 - sv);

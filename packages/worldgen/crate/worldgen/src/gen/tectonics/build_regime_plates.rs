@@ -3,15 +3,17 @@
 use super::add_plate::{regime_plates_add_plate, RegimePlatesAddPlate};
 use super::build_warp_grid::{Hotspot, InternalPlate, RiftAxis};
 use super::continents_plates::add_continents_plates;
+use super::old_world_plates::add_old_world_plates;
 use super::pangea_plates::add_pangea_plates;
-use super::regime_plate_layouts::{add_fractious_plates, add_old_world_plates, add_shattered_plates};
+use super::regime_plate_layouts::{add_fractious_plates, add_shattered_plates};
 use crate::core::{LandmassTemplate as T, LandmassTemplate, Prng};
 use rustc_hash::FxHashSet;
 
 /// Parameters for constructing a tectonic regime's plate layout.
 pub struct BuildRegimePlatesArgs<'a> {
     pub template: LandmassTemplate,
-    pub r: f64,
+    pub span_x: f64,
+    pub span_y: f64,
     pub rng: &'a mut Prng,
 }
 
@@ -45,11 +47,11 @@ fn populate_regime_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimeP
 
 /// Seeds `hs_count` stationary mantle hotspots across the map interior.
 fn seed_hotspots(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate, hs_count: u32) {
-    let r = args.r;
+    let (span_x, span_y) = (args.span_x, args.span_y);
     let rng = &mut *args.rng;
     for _ in 0..hs_count {
-        let x = rng.range(0.20, 0.80) * r;
-        let y = rng.range(0.20, 0.80);
+        let x = rng.range(0.20, 0.80) * span_x;
+        let y = rng.range(0.20, 0.80) * span_y;
         let strength = rng.range(0.72, 1.05);
         let trail_len = rng.range(0.14, 0.25);
         ap.hotspots.push(Hotspot { x, y, strength, trail_len, plate_idx: 0 });
@@ -57,8 +59,8 @@ fn seed_hotspots(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddP
 }
 
 /// Builds the tectonic plates, rift metadata, and mantle hotspots for `template`.
-pub fn build_regime_plates(template: LandmassTemplate, r: f64, rng: &mut Prng) -> RegimePlates {
-    let mut args = BuildRegimePlatesArgs { template, r, rng };
+pub fn build_regime_plates(template: LandmassTemplate, span_x: f64, span_y: f64, rng: &mut Prng) -> RegimePlates {
+    let mut args = BuildRegimePlatesArgs { template, span_x, span_y, rng };
     let mut ap = regime_plates_add_plate(&mut args);
     let hs_count = populate_regime_plates(&mut args, &mut ap);
     seed_hotspots(&mut args, &mut ap, hs_count);

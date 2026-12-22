@@ -157,7 +157,7 @@ function parseSaveRecipe(
   try {
     base =
       generator.settingsVersion < WORLD_SETTINGS_VERSION
-        ? migrateWorldSettings(rawRecipe.base, generator.settingsVersion)
+        ? migrateWorldSettings(rawRecipe.base, generator.settingsVersion, { preserveMapWidth: true })
         : isWorldSettings(rawRecipe.base)
           ? rawRecipe.base
           : undefined;

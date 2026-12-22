@@ -18,9 +18,10 @@ impl<'m> HeightmapGenerator<'m> {
         let cos_t = f64::cos(tilt);
         let sin_t = f64::sin(tilt);
 
+        let (sx, sy) = (self.span_x, self.span_y);
         for c in 0..self.mesh.cell_count as usize {
-            let dx = self.cell_nx(c) - 0.5;
-            let dy = self.cell_ny(c) - 0.5;
+            let dx = (self.cell_nx(c) - 0.5) * sx;
+            let dy = (self.cell_ny(c) - 0.5) * sy;
             let ux = (dx * cos_t + dy * sin_t) / ellip_x;
             let uy = (-dx * sin_t + dy * cos_t) / ellip_y;
             let rx = self.raw_nx[c] as f64;
@@ -56,23 +57,23 @@ impl<'m> HeightmapGenerator<'m> {
             }
             let lx = f64::cos(theta) * ellip_x * 0.93;
             let ly = f64::sin(theta) * ellip_y * 0.93;
-            let cx = clamp(0.5 + lx * cos_t - ly * sin_t, 0.14, 0.86);
-            let cy = clamp(0.5 + lx * sin_t + ly * cos_t, 0.14, 0.86);
+            let cx = clamp(0.5 + (lx * cos_t - ly * sin_t) / sx, 0.14, 0.86);
+            let cy = clamp(0.5 + (lx * sin_t + ly * cos_t) / sy, 0.14, 0.86);
             let cell = self.find_cell_at_norm(cx, cy);
             let peak = self.rng.range(10.0, 20.0);
             self.add_one_hill_at_cell(cell, peak, false);
         }
     }
 
-    /// Greedy Delaunay walk in canonical `[0, R] × [0, 1]` space.
+    /// Greedy Delaunay walk in canonical `[0, span_x] × [0, span_y]` space.
     pub fn find_canonical_cell(&self, u_target: f64, v_target: f64, hint_cell: i64) -> usize {
-        let r = self.landscape_ratio;
-        let tx = u_target * r;
-        let ty = v_target;
+        let (sx, sy) = (self.span_x, self.span_y);
+        let tx = u_target * sx;
+        let ty = v_target * sy;
         let n = self.mesh.cell_count as i64;
         let mut cur = 0.max((n - 1).min(hint_cell)) as usize;
-        let dx = self.raw_nx[cur] as f64 * r - tx;
-        let dy = self.raw_ny[cur] as f64 - ty;
+        let dx = self.raw_nx[cur] as f64 * sx - tx;
+        let dy = self.raw_ny[cur] as f64 * sy - ty;
         let mut best_dist = dx * dx + dy * dy;
 
         let mut guard: i64 = 0;
@@ -86,8 +87,8 @@ impl<'m> HeightmapGenerator<'m> {
             let e = self.mesh.cell_neighbor_offsets[cur + 1] as usize;
             for i in s..e {
                 let nb = self.mesh.cell_neighbor_ids[i] as usize;
-                let ndx = self.raw_nx[nb] as f64 * r - tx;
-                let ndy = self.raw_ny[nb] as f64 - ty;
+                let ndx = self.raw_nx[nb] as f64 * sx - tx;
+                let ndy = self.raw_ny[nb] as f64 * sy - ty;
                 let d = ndx * ndx + ndy * ndy;
                 if d < best_dist - 1e-14 {
                     best_dist = d;

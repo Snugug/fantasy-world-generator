@@ -154,9 +154,18 @@ export function worldStudioStoreRegenerate(self: WorldStudioStore): void {
   if (req.type === 'generate') {
     const landMoves =
       !built ||
-      (['seed', 'template', 'formatId', 'rotationQuarterTurns', 'mapWidthKm'] as const).some(
-        (k) => built[k] !== wanted[k],
-      );
+      (
+        [
+          'seed',
+          'template',
+          'formatId',
+          'rotationQuarterTurns',
+          'landmassOrientation',
+          'flipHorizontal',
+          'flipVertical',
+          'mapWidthKm',
+        ] as const
+      ).some((k) => built[k] !== wanted[k]);
     self.pendingInitialCamera =
       landMoves || !self.summary ? null : { lon: self.centerLon, lat: self.centerLat, zoom: self.zoom };
   }

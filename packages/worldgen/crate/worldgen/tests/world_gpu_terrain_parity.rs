@@ -7,7 +7,7 @@ use fmg_worldgen::bakeoff_world_gpu::{
     TERRAIN_GPU_GRID_DIM, VOLCANO_SPEC_FLOATS,
 };
 use fmg_worldgen::core::geo::lon_lat_to_mercator_normalized;
-use fmg_worldgen::core::LandmassTemplate;
+use fmg_worldgen::core::{LandmassTemplate, MapFormatId, MapOrientation};
 use fmg_worldgen::loaded_world::LoadedWorld;
 use fmg_worldgen::pipeline::{generate_world, GenerateWorldParams};
 use fmg_worldgen::terrain_tile::build_terrain_field_tile;
@@ -217,11 +217,14 @@ fn gpu_eval_volcanoes(t: &WorldTerrainGpuTables, q_lon: f64, q_lat: f64) -> f64 
     let vt = t.volcano_transform;
     let su = (nx - f64::from(vt[2])) * f64::from(vt[4]);
     let sv = (ny - f64::from(vt[3])) * f64::from(vt[5]);
-    let rot = vt[1].round() as u8 & 3;
+    let flags = vt[1].round() as u8;
+    let su = if (flags & 4) != 0 { 1.0 - su } else { su };
+    let sv = if (flags & 8) != 0 { 1.0 - sv } else { sv };
+    let rot = flags & 3;
     let (cu, cv) = match rot {
-        1 => (sv, 1.0 - su),
+        1 => (1.0 - sv, su),
         2 => (1.0 - su, 1.0 - sv),
-        3 => (1.0 - sv, su),
+        3 => (sv, 1.0 - su),
         _ => (su, sv),
     };
     let cx = cu * f64::from(vt[0]);
@@ -572,4 +575,68 @@ fn terrain_gpu_tables_match_cpu_terrain_tile_at_overview_and_city_zooms() {
     let (cap_lon, cap_lat) = cache.capital_coord();
     let cap_px = eval_terrain_gpu_reference(t, cap_lon, cap_lat, true);
     assert!(cap_px.iter().all(|v| v.is_finite()) && cap_px[3] == 1.0);
+}
+
+#[test]
+fn terrain_gpu_tables_match_cpu_in_native_portrait_and_locked_rotated_frames() {
+    for (turns, locked_ori, flip_h, flip_v, label) in [
+        (1.0, None, false, false, "native portrait (rot_rel=0)"),
+        (2.0, Some(MapOrientation::Portrait), false, false, "locked portrait on landscape (rot_rel=1)"),
+        (1.0, Some(MapOrientation::Landscape), true, false, "locked landscape on portrait + E↔W flip"),
+        (0.0, None, false, true, "native landscape + N↔S flip"),
+    ] {
+        let params = GenerateWorldParams {
+            world_seed: 2026,
+            target_cell_count: Some(2_000),
+            template: Some(LandmassTemplate::Continents),
+            format_id: Some(MapFormatId::R16x9),
+            rotation_quarter_turns: Some(turns),
+            landmass_orientation: locked_ori,
+            flip_horizontal: flip_h.then_some(true),
+            flip_vertical: flip_v.then_some(true),
+            ..Default::default()
+        };
+        let state = generate_world(&params, &mut |_, _| {});
+        let mut world = LoadedWorld::from_state(state);
+        let slice_cache = SliceTileCache::build(&mut world);
+        let atlas = GlyphMetricsTable::ascii_default();
+        let gpu_cache = WorldGpuCache::build(&mut world, &slice_cache, &atlas);
+        let t = &gpu_cache.terrain;
+        let tc = world.terrain_tile_cache().unwrap();
+        assert_terrain_table_shapes(t);
+        assert!(t.volcano_count > 0, "{label}: expected volcanoes");
+
+        // Overview z=5 parity across a 10×10 grid of sample pixels
+        let b = &world.state.meta.bounds;
+        let [nx, ny] = lon_lat_to_mercator_normalized((b.min_lon + b.max_lon) * 0.5, (b.min_lat + b.max_lat) * 0.5);
+        let (z5, x5, y5) = (5u32, ((nx * 32.0).floor() as u32).min(31), ((ny * 32.0).floor() as u32).min(31));
+        let cpu_z5 = build_terrain_field_tile(&world.state, tc, z5, x5, y5);
+        let mut max_elev = 0.0_f32;
+        for gy in 0..10 {
+            for gx in 0..10 {
+                let (col, row) = (12 + gx * 24, 12 + gy * 24);
+                let (lon, lat) = tile_pixel_lon_lat(z5, x5, y5, col, row);
+                let gpu_px = eval_terrain_gpu_reference(t, lon, lat, false);
+                let cpu_px = &cpu_z5[(row * TERRAIN_TILE_SIZE + col) * 4..];
+                max_elev = max_elev.max((gpu_px[0] - cpu_px[0]).abs());
+                assert_eq!(gpu_px[3], cpu_px[3], "{label}: z=5 isLand mismatch at ({col},{row})");
+            }
+        }
+        assert!(max_elev < 0.25, "{label}: z=5 max elevation diff too large: {max_elev} m");
+
+        // Direct volcano relief parity at every volcano's (lon, lat)
+        for v in &world.state.volcanoes {
+            let gpu_v = gpu_eval_volcanoes(t, v.lon, v.lat);
+            let cpu_v = fmg_worldgen::core::terrain_surface::volcanic_relief::evaluate_volcanic_relief_at_lon_lat(
+                &tc.volcano_relief,
+                v.lon,
+                v.lat,
+            );
+            assert!(
+                (gpu_v - cpu_v).abs() < 1.0 && cpu_v > 50.0,
+                "{label}: volcano {} mismatch gpu={gpu_v:.3} vs cpu={cpu_v:.3}",
+                v.id
+            );
+        }
+    }
 }

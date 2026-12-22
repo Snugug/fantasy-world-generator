@@ -84,6 +84,19 @@ describe('map sheet shape, size and position', () => {
     expect(Math.abs(widthKm - 800)).toBeLessThan(15);
   });
 
+  it('mapWidthKm always measures the long edge across landscape and portrait sheets', () => {
+    const land = computeWorldBounds({ aspect: '16:9', mapWidthKm: 2800, climateBand: 'temperate' });
+    const port = computeWorldBounds({ aspect: '9:16', mapWidthKm: 2800, climateBand: 'temperate' });
+    const [lx0, ly0] = lonLatToMercatorNormalized(land.minLon, land.maxLat);
+    const [lx1, ly1] = lonLatToMercatorNormalized(land.maxLon, land.minLat);
+    const [px0, py0] = lonLatToMercatorNormalized(port.minLon, port.maxLat);
+    const [px1, py1] = lonLatToMercatorNormalized(port.maxLon, port.minLat);
+    // Portrait swaps the Mercator width and height spans cleanly while preserving the long edge
+    expect(Math.abs((py1 - py0) - (lx1 - lx0))).toBeLessThan(1e-3);
+    expect(Math.abs((px1 - px0) - (ly1 - ly0))).toBeLessThan(1e-3);
+    expect(Math.abs(sheetRatio(port) - 9 / 16)).toBeLessThan(0.01);
+  });
+
   it('a southern temperate map lies wholly in the southern mid-latitudes', () => {
     const b = computeWorldBounds({ aspect: '16:9', mapWidthKm: 3200, climateBand: 'temperate-south' });
     expect(b.maxLat).toBeLessThan(-25);
