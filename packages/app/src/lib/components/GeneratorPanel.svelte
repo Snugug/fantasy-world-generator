@@ -302,6 +302,9 @@
     data-template={store.summary.meta.params.template}
     data-aspect={store.summary.meta.params.aspectPreset ?? store.aspectPreset}
     data-rotation={store.summary.meta.params.rotationQuarterTurns ?? store.rotationQuarterTurns}
+    data-landmass-orientation={store.summary.meta.params.landmassOrientation ??
+      store.landmassOrientation}
+    data-landmass-locked={String(store.landmassLocked)}
     data-climate={store.summary.meta.params.climateBand ?? store.climateBand}
     data-width-km={store.summary.meta.params.mapWidthKm ?? store.mapWidthKm}
     data-cells={store.summary.meta.params.targetCellCount}

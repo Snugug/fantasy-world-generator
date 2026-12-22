@@ -122,6 +122,22 @@
       >
         <span class="material-symbols-outlined" aria-hidden="true">rotate_90_degrees_cw</span>
       </button>
+      <button
+        type="button"
+        data-testid="lock-landmass-button"
+        class="icon-btn lock-btn"
+        class:locked={store.landmassLocked}
+        aria-pressed={store.landmassLocked}
+        aria-label="Lock landmass on rotation"
+        title={store.landmassLocked
+          ? 'Landmass locked (rotates current landmass) — click to unlock'
+          : 'Lock landmass on rotation (currently regenerates for orientation)'}
+        onclick={() => store.toggleLandmassLock()}
+      >
+        <span class="material-symbols-outlined" aria-hidden="true">
+          {store.landmassLocked ? 'lock' : 'lock_open'}
+        </span>
+      </button>
     </div>
   </div>
 
@@ -226,7 +242,26 @@
   .dimensions-meta {
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.25rem;
+  }
+
+  .dimensions-meta .metric-readout {
+    margin-inline-end: 0.25rem;
+  }
+
+  .dimensions-meta .icon-btn {
+    min-inline-size: 1.75rem;
+    min-block-size: 1.75rem;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    box-sizing: border-box;
+    transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+  }
+
+  .icon-btn.lock-btn.locked {
+    border-color: var(--accent-brass);
+    background: rgba(212, 180, 117, 0.13);
+    color: var(--accent-brass);
   }
 
   .format-grid {
