@@ -269,7 +269,8 @@ describe('world.recipe slice', () => {
       { type: 'rotate', quarterTurnsCw: 2 },
       climate('temperate-south', -5),
     ];
-    const { outcome, recipe } = await hydrateStoredRecipe(7, { base: base(), edits });
+    const { worldTone: _t, landmassLocked: _l, landmassOrientation: _o, ...v7Base } = base();
+    const { outcome, recipe } = await hydrateStoredRecipe(7, { base: v7Base, edits });
     expect(outcome.ok).toBe(true);
     expect(isWorldSettings(recipe?.base)).toBe(true);
     expect(recipe).toEqual({

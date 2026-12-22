@@ -34,7 +34,7 @@ fn preview_mesh(seed: u32, orientation: MapOrientation) -> (MeshGraph, u8) {
     (build_mesh(&meta), relative_sheet_rotation(&meta))
 }
 
-/// The cells' sheet positions as the preview shows them (rotated for portrait), flattened.
+/// The cells' sheet positions rotated by `rot` quarter-turns clockwise, flattened.
 fn sheet_points(mesh: &MeshGraph, rot: u8) -> Vec<f64> {
     let n = mesh.cell_count as usize;
     let cu = mesh.canonical_cell_u.as_ref().expect("preview mesh has canonical_cell_u");
