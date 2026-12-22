@@ -59,14 +59,18 @@ impl<'s, 'a> LegSearch<'s, 'a> {
         legs.gen = legs.gen.wrapping_add(1);
         if legs.gen == u32::MAX {
             let sc = &mut legs.scratch;
-            for stamps in [&mut sc.stamp, &mut sc.touch_stamp, &mut sc.heur_stamp, &mut sc.goal_stamp, &mut sc.junction_stamp, &mut sc.end_zone_stamp, &mut sc.flood_stamp] {
+            for s in &mut sc.he_state {
+                s.stamp = 0;
+            }
+            sc.cell_stamps.fill(Default::default());
+            for stamps in [&mut sc.heur_stamp, &mut sc.flood_stamp, &mut sc.bwd_flood_stamp, &mut sc.start_cell_stamp] {
                 stamps.fill(0);
             }
             legs.gen = 1;
         }
         let gen = legs.gen;
         for &(goal, extra) in q.goals {
-            legs.scratch.goal_stamp[goal as usize] = gen;
+            legs.scratch.cell_stamps[goal as usize].goal = gen;
             legs.scratch.goal_extra[goal as usize] = extra;
         }
         legs.touch(q.from);
@@ -106,9 +110,9 @@ impl<'s, 'a> LegSearch<'s, 'a> {
         let has_junction_goals = !self.junction_goal.is_empty();
         while let Some((he, top_key)) = self.legs.scratch.heap.pop() {
             let h = he as usize;
-            let g = self.legs.scratch.g[h];
+            let g = self.legs.scratch.he_state[h].g;
             let v = self.state.mesh.cell_neighbor_ids[h];
-            let hv = self.heur(v);
+            let hv = self.legs.scratch.heur_of[v as usize];
             if top_key - hv > g + 1e-6 {
                 continue;
             }
@@ -116,14 +120,18 @@ impl<'s, 'a> LegSearch<'s, 'a> {
                 break;
             }
             settled += 1;
-            if settled > MAX_STATES || (settled == REACH_CHECK_AT && self.best_end.is_none() && !self.an_end_is_reachable()) {
+            if settled > MAX_STATES {
+                break;
+            }
+            if settled == REACH_CHECK_AT && self.best_end.is_none() && !self.an_end_is_reachable() {
                 break;
             }
             let u = self.world.he_metrics.origin[h];
             closest = closest.min(hv);
-            if self.legs.scratch.goal_stamp[v as usize] == self.gen {
+            let cs = self.legs.scratch.cell_stamps[v as usize];
+            if cs.goal == self.gen {
                 self.arrive_at_goal(he, g, u, v);
-            } else if !(has_junction_goals && self.legs.scratch.junction_stamp[v as usize] == self.gen && self.arrive_at_junction(he, g, u, v))
+            } else if !(has_junction_goals && cs.junction == self.gen && self.arrive_at_junction(he, g, u, v))
                 && self.world.rail_graph.rail_ring_dist[v as usize] != 0
             {
                 self.expand(he, g, u, v);
@@ -133,9 +141,21 @@ impl<'s, 'a> LegSearch<'s, 'a> {
     }
 
     /// The cosine of the turn at `at` from `from` onto the way to the cell after the goal, if there is one.
-    fn onward_cos(&self, from: u32, at: u32) -> Option<f64> {
+    pub(super) fn onward_cos(&self, from: u32, at: u32) -> Option<f64> {
         let after = self.q.after.filter(|&a| a != at)?;
         Some(dot(self.world.dir_of(from, at), self.world.dir_of(at, after)))
+    }
+
+    /// Whether arriving at junction `v` from `u` is allowed by turn and onward-heading rules.
+    pub(super) fn can_arrive_at_junction(&self, u: u32, v: u32) -> bool {
+        let Some((suffix, _)) = self.junction_goal.get(&v) else { return false };
+        let cos = dot(self.world.dir_of(u, v), self.world.dir_of(v, suffix[0]));
+        if cos < *COS_MAX_STATION {
+            return false;
+        }
+        let last_from = if suffix.len() >= 2 { suffix[suffix.len() - 2] } else { v };
+        let goal = suffix[suffix.len() - 1];
+        !self.onward_cos(last_from, goal).is_some_and(|c| c < 0.0)
     }
 
     /// Notes an end at cost `cost` by half-edge `he` if it beats the best so far.
@@ -211,7 +231,7 @@ impl<'s, 'a> LegSearch<'s, 'a> {
         while he >= 0 {
             out.push(ids[he as usize]);
             first = he as u32;
-            he = self.legs.scratch.prev[he as usize] as i64;
+            he = self.legs.scratch.he_state[he as usize].prev as i64;
         }
         match self.seed_prefix.get(&first) {
             Some(prefix) => out.extend(prefix.iter().rev()),
@@ -241,18 +261,20 @@ impl<'s, 'a> LegSearch<'s, 'a> {
 
 impl<'a> Plan<'a> {
     /// The cheapest leg within the rules, searched anew (`legs.leg_stats` says why when there is none).
-    pub fn search_leg_anew(&mut self, q: &LegQuery<'_>) -> Option<Vec<u32>> {
+    /// Also returns whether any junction start or junction goal was available for this search.
+    pub fn search_leg_anew(&mut self, q: &LegQuery<'_>) -> (Option<Vec<u32>>, bool) {
         let Plan { world, legs, corridor, calls, .. } = self;
         let mut search = LegSearch::new(world, legs, corridor, q, calls.km_per_deg);
         search.seed();
+        let used_junctions = !search.seed_prefix.is_empty() || !search.junction_goal.is_empty();
         // Ending only at a goal, the search cannot succeed where each goal refuses every way in.
         if search.junction_goal.is_empty() && search.every_arrival_refused() {
             search.legs.leg_stats = "every way into the goal refused".to_string();
-            return None;
+            return (None, used_junctions);
         }
         let (settled, closest) = search.run();
         if let Some(end) = search.best_end {
-            return search.trace(end);
+            return (search.trace(end), used_junctions);
         }
         search.legs.leg_stats = format!(
             "settled {settled}{}, starts {}, arrivals refused {}, closest {} km",
@@ -261,6 +283,6 @@ impl<'a> Plan<'a> {
             search.refused,
             (closest / 750.0).round() as i64,
         );
-        None
+        (None, used_junctions)
     }
 }

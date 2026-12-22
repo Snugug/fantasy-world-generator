@@ -11,6 +11,7 @@ import {
   hasResidentWorldHandle,
   hydrateDeferredWorldGeometry,
   recomputeWorldClimate,
+  releaseWorld,
   rescaleWorldState,
   synthesizeSettlementGeometry,
 } from '@fantasy-maps/worldgen';
@@ -161,12 +162,16 @@ export function resolveSettlementGeometry(
 }
 
 export function installActiveWorld(state: WorldState, glyphAtlas: SdfGlyphAtlas): void {
+  const prev = currentState.now;
   worldGeneration.now++;
   editRevision.now = 0;
   currentState.now = state;
   cityGeometryState.now = state;
   cityGeometryCache.clear();
   attachWorldToRenderer(state, glyphAtlas);
+  if (prev && prev !== state) {
+    releaseWorld(prev);
+  }
 }
 
 export function postGenerated(

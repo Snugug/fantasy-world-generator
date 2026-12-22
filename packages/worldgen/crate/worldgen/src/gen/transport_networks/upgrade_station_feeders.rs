@@ -7,19 +7,31 @@ use crate::gen::economy_trade::{decide_cart_upgrades, mode_cost_per_tonne_km, Tr
 use crate::gen::land_network::build_cost;
 use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::plan::RailReports;
-use crate::gen::road_graph::river_threshold_for;
+use crate::gen::road_graph::{get_route_spatial_cache, river_threshold_for, RouteSpatialCache};
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-/// Kilometres along cell paths on the planet.
+/// Kilometres along cell paths on the planet, reusing precomputed half-edge distances when adjacent.
 pub(super) struct PathKm<'m> {
     pub(super) mesh: &'m MeshGraph,
     pub(super) r_m: f64,
+    pub(super) spatial: Rc<RouteSpatialCache>,
 }
 
-impl PathKm<'_> {
+impl<'m> PathKm<'m> {
+    pub(super) fn new(state: &'m WorldState) -> Self {
+        Self { mesh: &state.mesh, r_m: state.meta.planet_radius_meters, spatial: get_route_spatial_cache(state) }
+    }
+
     pub(super) fn step_km(&self, u: u32, v: u32) -> f64 {
         let mesh = self.mesh;
+        let (s, e) = (mesh.cell_neighbor_offsets[u as usize] as usize, mesh.cell_neighbor_offsets[u as usize + 1] as usize);
+        for i in s..e {
+            if mesh.cell_neighbor_ids[i] == v {
+                return self.spatial.half_edge_dist_meters[i] as f64 / 1000.0;
+            }
+        }
         haversine_meters(
             mesh.cell_lon[u as usize] as f64,
             mesh.cell_lat[u as usize] as f64,
@@ -264,8 +276,8 @@ pub fn upgrade_station_feeders(state: &WorldState, routes: &mut [Route], reports
     if station_ids.is_empty() {
         return;
     }
-    let path = PathKm { mesh: &state.mesh, r_m: state.meta.planet_radius_meters };
-    let mut cart = CartNetwork::new(PathKm { mesh: &state.mesh, r_m: path.r_m }, routes);
+    let path = PathKm::new(state);
+    let mut cart = CartNetwork::new(PathKm::new(state), routes);
     // Station feeders stay a small part of the cart roads: at most a twelfth more than without rail.
     let is_cart_road = |r: &&Route| r.medium == RouteMedium::Land && r.surface == Some(LandRouteSurface::UnpavedRoad);
     let cart_km: f64 = routes.iter().filter(is_cart_road).fold(0.0, |km, r| km + path.route_km(r));

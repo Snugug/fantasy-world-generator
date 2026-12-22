@@ -97,8 +97,19 @@ impl<'r> Journeys<'r> {
         Adjacency { start, to, route }
     }
 
-    /// Fastest hours over `adj` from place `from` into `out`.
-    fn fastest(&self, adj: &Adjacency, from: usize, out: &mut Fastest, done: &mut [bool], heap: &mut MinHeap) {
+    /// Fastest hours over `adj` from place `from` into `out`, stopping once all `target_mark == mark`
+    /// places (`targets_left`) are settled.
+    fn fastest(
+        &self,
+        adj: &Adjacency,
+        from: usize,
+        out: &mut Fastest,
+        done: &mut [bool],
+        heap: &mut MinHeap,
+        target_mark: &[u32],
+        mark: u32,
+        mut targets_left: usize,
+    ) {
         out.hours.fill(f64::INFINITY);
         done.fill(false);
         out.hours[from] = 0.0;
@@ -108,6 +119,12 @@ impl<'r> Journeys<'r> {
             let u = u as usize;
             if std::mem::replace(&mut done[u], true) {
                 continue;
+            }
+            if target_mark[u] == mark {
+                targets_left -= 1;
+                if targets_left == 0 {
+                    break;
+                }
             }
             let h = out.hours[u];
             for e in adj.start[u]..adj.start[u + 1] {
@@ -120,6 +137,41 @@ impl<'r> Journeys<'r> {
                 }
             }
         }
+    }
+
+    /// Connected components of `adj` and count of rail routes per component.
+    fn rail_components(&self, adj: &Adjacency) -> (Vec<usize>, Vec<usize>, Vec<bool>) {
+        let n = self.places();
+        let mut comp = vec![usize::MAX; n];
+        let mut stack = Vec::new();
+        let mut c = 0usize;
+        for i in 0..n {
+            if comp[i] != usize::MAX {
+                continue;
+            }
+            comp[i] = c;
+            stack.push(i);
+            while let Some(u) = stack.pop() {
+                for &v in &adj.to[adj.start[u]..adj.start[u + 1]] {
+                    if comp[v] == usize::MAX {
+                        comp[v] = c;
+                        stack.push(v);
+                    }
+                }
+            }
+            c += 1;
+        }
+        let mut comp_unused = vec![0usize; c];
+        let mut is_station = vec![false; n];
+        for (k, &rail) in self.is_rail.iter().enumerate() {
+            if rail {
+                let [a, b] = self.ends[k];
+                comp_unused[comp[a]] += 1;
+                is_station[a] = true;
+                is_station[b] = true;
+            }
+        }
+        (comp, comp_unused, is_station)
     }
 
     /// The routes of the fastest journey from `a` back from `b`, in that order.
@@ -159,6 +211,27 @@ pub fn drawn_idle_rail_stretches_min_unpaved(
     drawn_idle_rail_stretches_with_floor(state, routes, pairs, true, kept)
 }
 
+fn ordered_sources(
+    net: &Journeys<'_>,
+    pairs: impl IntoIterator<Item = (i64, i64)>,
+    comp: &[usize],
+    comp_unused: &[usize],
+    is_station: &[bool],
+) -> (Vec<Vec<usize>>, Vec<usize>) {
+    let n = net.places();
+    let mut by_source: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (a_id, b_id) in pairs {
+        if let (Some(&a), Some(&b)) = (net.place_of.get(&a_id), net.place_of.get(&b_id)) {
+            if comp[a] == comp[b] && comp_unused[comp[a]] > 0 {
+                by_source[a].push(b);
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..n).filter(|&a| !by_source[a].is_empty()).collect();
+    order.sort_unstable_by(|&a, &b| is_station[b].cmp(&is_station[a]).then_with(|| by_source[b].len().cmp(&by_source[a].len())));
+    (by_source, order)
+}
+
 fn drawn_idle_rail_stretches_with_floor(
     state: &WorldState,
     routes: &[&Route],
@@ -167,36 +240,56 @@ fn drawn_idle_rail_stretches_with_floor(
     mut kept: Option<&mut DrawnReadings>,
 ) -> DrawnFaults {
     let net = Journeys::new(routes, state.meta.planet_radius_meters, min_unpaved, &mut kept);
-    if !net.is_rail.contains(&true) {
+    let mut unused_rail = net.is_rail.iter().filter(|&&r| r).count();
+    if unused_rail == 0 {
         return DrawnFaults::new();
     }
     let n = net.places();
     let (all, no_rail) = (net.adjacency(true), net.adjacency(false));
+    let (comp, mut comp_unused, is_station) = net.rail_components(&all);
     // Each source's searches mark the rail its pairs use: the marks do not depend on the order.
-    let mut by_source: FxHashMap<i64, Vec<i64>> = FxHashMap::default();
-    for (a, b) in pairs {
-        by_source.entry(a).or_default().push(b);
-    }
-    let new_fastest = || Fastest { hours: vec![0.0; n], via: vec![0; n] };
-    let (mut with, mut without) = (new_fastest(), new_fastest());
+    let (by_source, order) = ordered_sources(&net, pairs, &comp, &comp_unused, &is_station);
+    let (mut with, mut without) = (Fastest { hours: vec![0.0; n], via: vec![0; n] }, Fastest { hours: vec![0.0; n], via: vec![0; n] });
     let (mut done, mut heap) = (vec![false; n], MinHeap::new());
-    let mut used = vec![false; net.usable.len()];
-    for (a_id, targets) in by_source.iter() {
-        let Some(&a) = net.place_of.get(a_id) else { continue };
-        net.fastest(&all, a, &mut with, &mut done, &mut heap);
-        let mut ran_no_rail = false;
-        for b in targets.iter().filter_map(|b_id| net.place_of.get(b_id).copied()) {
-            let h = with.hours[b];
-            if h == f64::INFINITY || !net.path_back(&with, a, b).any(|k| net.is_rail[k]) {
-                continue;
+    let (mut used, mut tmark, mut mark) = (vec![false; net.usable.len()], vec![0u32; n], 0u32);
+    let mut need_no_rail: Vec<usize> = Vec::new();
+    for a in order {
+        if unused_rail == 0 {
+            break;
+        }
+        let ca = comp[a];
+        if comp_unused[ca] == 0 {
+            continue;
+        }
+        mark += 1;
+        let mut tcount = 0usize;
+        for &b in &by_source[a] {
+            if tmark[b] != mark {
+                tmark[b] = mark;
+                tcount += 1;
             }
-            if !ran_no_rail {
-                net.fastest(&no_rail, a, &mut without, &mut done, &mut heap);
-                ran_no_rail = true;
+        }
+        net.fastest(&all, a, &mut with, &mut done, &mut heap, &tmark, mark, tcount);
+        need_no_rail.clear();
+        mark += 1;
+        for &b in &by_source[a] {
+            if with.hours[b] < f64::INFINITY && tmark[b] != mark && net.path_back(&with, a, b).any(|k| net.is_rail[k] && !used[k]) {
+                tmark[b] = mark;
+                need_no_rail.push(b);
             }
-            if h < without.hours[b] - 1e-9 {
-                for k in net.path_back(&with, a, b).filter(|&k| net.is_rail[k]) {
-                    used[k] = true;
+        }
+        if need_no_rail.is_empty() {
+            continue;
+        }
+        net.fastest(&no_rail, a, &mut without, &mut done, &mut heap, &tmark, mark, need_no_rail.len());
+        for &b in &need_no_rail {
+            if with.hours[b] < without.hours[b] - 1e-9 {
+                for k in net.path_back(&with, a, b) {
+                    if net.is_rail[k] && !used[k] {
+                        used[k] = true;
+                        unused_rail -= 1;
+                        comp_unused[ca] -= 1;
+                    }
                 }
             }
         }

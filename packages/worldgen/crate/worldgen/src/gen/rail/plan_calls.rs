@@ -77,7 +77,7 @@ impl<'a> Plan<'a> {
         memo.kept_corridors.get_or_insert_with(FxHashSet::default);
         memo.bands_within.get_or_insert_with(FxHashMap::default);
         let w = &self.world;
-        let bulk_ids = bulk_exporter_ids(state, &w.land_comp);
+        let bulk_ids = memo.bulk_ids.get_or_insert_with(|| bulk_exporter_ids(state, &w.land_comp)).clone();
         let mut paved_on_land: BTreeMap<i32, f64> = BTreeMap::new();
         for (key, &km) in &self.economy.paved_km {
             *paved_on_land.entry(key.1).or_insert(0.0) += km;
@@ -90,7 +90,14 @@ impl<'a> Plan<'a> {
                 settlements_on_land.entry(land).or_default().push(s);
             }
         }
-        let cell_km = self.mean_land_step_km();
+        let cell_km = match self.args.memo.cell_km {
+            Some(km) => km,
+            None => {
+                let km = self.mean_land_step_km();
+                self.args.memo.cell_km = Some(km);
+                km
+            }
+        };
         self.calls = PlanCalls { bulk_ids, cell_km, km_per_deg, paved_on_land, settlements_on_land, corridor_why: String::new() };
     }
 

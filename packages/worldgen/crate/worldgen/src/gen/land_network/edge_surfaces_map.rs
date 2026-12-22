@@ -33,6 +33,7 @@ pub struct EdgeSurfaces {
     offsets: Rc<[u32]>,
     ids: Rc<[u32]>,
     cell_count: usize,
+    counts: [u32; 4],
 }
 
 impl Deref for EdgeSurfaces {
@@ -50,6 +51,7 @@ impl EdgeSurfaces {
             offsets: Rc::from(&mesh.cell_neighbor_offsets[..]),
             ids: Rc::from(&mesh.cell_neighbor_ids[..]),
             cell_count: mesh.cell_count as usize,
+            counts: [0; 4],
         }
     }
 
@@ -71,8 +73,17 @@ impl EdgeSurfaces {
     }
 
     pub fn set(&mut self, key: RoadEdgeKey, surface: RoadSurface) {
-        self.map.insert(key, surface);
-        self.mirror(key, surface_code(surface));
+        let code = surface_code(surface);
+        if let Some(prev) = self.map.insert(key, surface) {
+            self.counts[surface_code(prev) as usize] -= 1;
+        }
+        self.counts[code as usize] += 1;
+        self.mirror(key, code);
+    }
+
+    #[inline]
+    pub fn has_surface(&self, surface: RoadSurface) -> bool {
+        self.counts[surface_code(surface) as usize] > 0
     }
 
     pub fn has(&self, key: &RoadEdgeKey) -> bool {

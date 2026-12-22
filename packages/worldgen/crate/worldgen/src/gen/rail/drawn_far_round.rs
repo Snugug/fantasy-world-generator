@@ -5,7 +5,7 @@ use super::drawn_readings::{
     drawn_route_km, has, keep_settlements_by_id, rail_km_from, rail_links_of, settlement_of, settlements_by_id, tangent_at,
     tangent_of_coords, DrawnFault, DrawnFaults, DrawnReadings, FarRoundLimits, Track,
 };
-use crate::core::geo::flat_line_km;
+use crate::core::geo::{flat_line_km, haversine_lat_lower_bound_meters, haversine_meters};
 use crate::core::{AdministrativeTier, Route, WorldState};
 use crate::math::dot;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -16,6 +16,12 @@ use std::f64::consts::PI;
 /// limits, the shortest run changing at central stations or turning at end stations (owner ruling
 /// 2026-11-19), as `FarRound(a, b)` with a < b. The reading the rail tests make, so the planner can check its
 /// drawn network the same way.
+enum FarQuery<'q> {
+    All,
+    Within(&'q DrawnFaults),
+    Remaining(&'q DrawnFaults),
+}
+
 pub fn drawn_far_round_pairs(
     state: &WorldState,
     rail: &[&Route],
@@ -23,7 +29,7 @@ pub fn drawn_far_round_pairs(
     limits: &FarRoundLimits,
     kept: Option<&mut DrawnReadings>,
 ) -> DrawnFaults {
-    far_round_pairs(state, rail, ports, limits, kept, None).expect("no bound given")
+    far_round_pairs(state, rail, ports, limits, kept, FarQuery::All).expect("no bound given")
 }
 
 /// [`drawn_far_round_pairs`] for a caller that only wants the pairs when every one of them is in
@@ -37,7 +43,19 @@ pub fn drawn_far_round_pairs_within(
     kept: Option<&mut DrawnReadings>,
     within: &DrawnFaults,
 ) -> Option<DrawnFaults> {
-    far_round_pairs(state, rail, ports, limits, kept, Some(within))
+    far_round_pairs(state, rail, ports, limits, kept, FarQuery::Within(within))
+}
+
+/// Subset of `only` that are still far-round faults in `rail` (checks only stations in `only`).
+pub fn drawn_far_round_remaining(
+    state: &WorldState,
+    rail: &[&Route],
+    ports: &FxHashSet<u32>,
+    limits: &FarRoundLimits,
+    kept: Option<&mut DrawnReadings>,
+    only: &DrawnFaults,
+) -> DrawnFaults {
+    far_round_pairs(state, rail, ports, limits, kept, FarQuery::Remaining(only)).expect("remaining always returns Some")
 }
 
 fn far_round_pairs(
@@ -46,17 +64,17 @@ fn far_round_pairs(
     ports: &FxHashSet<u32>,
     limits: &FarRoundLimits,
     mut kept: Option<&mut DrawnReadings>,
-    within: Option<&DrawnFaults>,
+    query: FarQuery<'_>,
 ) -> Option<DrawnFaults> {
     let r_m = state.meta.planet_radius_meters;
     let by_id = settlements_by_id(state, kept.as_deref_mut());
-    let (stations, tracks, all) = station_tracks(rail, r_m, &mut kept);
+    let (stations, track_offsets, track_flat, all) = station_tracks(rail, r_m, &mut kept);
     // Straight on within throughDeg: the tangents out of the station are within that of opposite.
     let carry_cos = f64::cos((limits.through_deg * PI) / 180.0);
-    let turns_at: Vec<bool> = stations
-        .iter()
-        .zip(&tracks)
-        .map(|(&id, list)| {
+    let turns_at: Vec<bool> = (0..stations.len())
+        .map(|si| {
+            let id = stations[si];
+            let list = &track_flat[track_offsets[si] as usize..track_offsets[si + 1] as usize];
             let s = settlement_of(state, &by_id, id as i64);
             let central = s.administrative_tier == AdministrativeTier::Capital
                 || (s.population >= limits.major_population
@@ -68,24 +86,64 @@ fn far_round_pairs(
             central || (list.len() >= 2 && !through)
         })
         .collect();
-    let search =
-        FarRoundSearch { state, by_id: &by_id, stations: &stations, tracks: &tracks, all: &all, rail, turns_at: &turns_at, limits, carry_cos, r_m };
-    let out = match within {
-        None => Some(search.all_pairs()),
-        Some(w) => search.pairs_within(w),
+    let station_lon: Vec<f64> = stations.iter().map(|&id| settlement_of(state, &by_id, id as i64).lon).collect();
+    let station_lat: Vec<f64> = stations.iter().map(|&id| settlement_of(state, &by_id, id as i64).lat).collect();
+    let max_straight_m = limits.neighbour_km.max(limits.far_km) * 1000.0;
+    let has_near_after: Vec<bool> = match query {
+        FarQuery::Remaining(_) => vec![true; stations.len()],
+        _ => (0..stations.len())
+            .map(|i| {
+                let (lon_i, lat_i) = (station_lon[i], station_lat[i]);
+                (i + 1..stations.len()).any(|j| {
+                    haversine_lat_lower_bound_meters(lon_i, lat_i, station_lon[j], station_lat[j], r_m) < max_straight_m
+                        && haversine_meters(lon_i, lat_i, station_lon[j], station_lat[j], r_m) < max_straight_m
+                })
+            })
+            .collect(),
+    };
+    let search = FarRoundSearch {
+        stations: &stations,
+        station_lon: &station_lon,
+        station_lat: &station_lat,
+        has_near_after: &has_near_after,
+        track_offsets: &track_offsets,
+        track_flat: &track_flat,
+        all: &all,
+        rail,
+        turns_at: &turns_at,
+        limits,
+        carry_cos,
+        r_m,
+    };
+    let out = match query {
+        FarQuery::All => Some(search.all_pairs()),
+        FarQuery::Within(w) => search.pairs_within(w),
+        FarQuery::Remaining(only) => Some(search.remaining_of(only)),
     };
     keep_settlements_by_id(kept, by_id);
     out
 }
 
-/// The stations of `rail` (ascending ids), the tracks out of each (by its index there), and each
-/// route as a track out of each of its stations.
-fn station_tracks(rail: &[&Route], r_m: f64, kept: &mut Option<&mut DrawnReadings>) -> (Vec<i32>, Vec<Vec<usize>>, Vec<Track>) {
+/// The stations of `rail` (ascending ids), CSR track lists out of each, and each route as two directed tracks.
+fn station_tracks(rail: &[&Route], r_m: f64, kept: &mut Option<&mut DrawnReadings>) -> (Vec<i32>, Vec<u32>, Vec<usize>, Vec<Track>) {
     let mut stations: Vec<i32> = rail.iter().flat_map(|r| [r.from_settlement_id, r.to_settlement_id]).collect();
     stations.sort_unstable();
     stations.dedup();
     let index = |id: i32| stations.binary_search(&id).expect("a route's station");
-    let mut tracks: Vec<Vec<usize>> = vec![Vec::new(); stations.len()];
+    let mut counts: Vec<u32> = vec![0; stations.len()];
+    for &route in rail {
+        counts[index(route.from_settlement_id)] += 1;
+        counts[index(route.to_settlement_id)] += 1;
+    }
+    let mut offsets: Vec<u32> = Vec::with_capacity(stations.len() + 1);
+    let mut acc = 0u32;
+    offsets.push(0);
+    for &c in &counts {
+        acc += c;
+        offsets.push(acc);
+    }
+    let mut cursor = offsets[..stations.len()].to_vec();
+    let mut flat: Vec<usize> = vec![0; acc as usize];
     let mut all: Vec<Track> = Vec::with_capacity(rail.len() * 2);
     for (ri, &route) in rail.iter().enumerate() {
         let km = far_round_km(kept, route, r_m);
@@ -94,11 +152,14 @@ fn station_tracks(rail: &[&Route], r_m: f64, kept: &mut Option<&mut DrawnReading
         let t_to = if from_id == to_id { t_from } else { kept_tangent(kept, route, to_id) };
         let back_slot = if from_id == to_id { ri * 2 } else { ri * 2 + 1 };
         for (at, to, tangent, in_tangent, slot) in [(from_id, to_id, t_from, t_to, ri * 2), (to_id, from_id, t_to, t_from, back_slot)] {
+            let ti = all.len();
             all.push(Track { route: ri, tangent, to, km, slot, next: index(to), in_tangent });
-            tracks[index(at)].push(all.len() - 1);
+            let si = index(at);
+            flat[cursor[si] as usize] = ti;
+            cursor[si] += 1;
         }
     }
-    (stations, tracks, all)
+    (stations, offsets, flat, all)
 }
 
 /// The tangent of `route` at station `id` (at a route from a station back to itself, the from end's).
@@ -131,27 +192,61 @@ pub fn drawn_stop_short_ends(
     max_km: f64,
     detour: f64,
     cone_deg: f64,
+    kept: Option<&mut DrawnReadings>,
+) -> DrawnFaults {
+    stop_short_ends(state, rail, max_km, detour, cone_deg, kept, None)
+}
+
+/// Subset of `only` that are still stop-short ends in `rail` (checks only end stations in `only`).
+pub fn drawn_stop_short_remaining(
+    state: &WorldState,
+    rail: &[&Route],
+    max_km: f64,
+    detour: f64,
+    cone_deg: f64,
+    kept: Option<&mut DrawnReadings>,
+    only: &DrawnFaults,
+) -> DrawnFaults {
+    stop_short_ends(state, rail, max_km, detour, cone_deg, kept, Some(only))
+}
+
+fn stop_short_ends(
+    state: &WorldState,
+    rail: &[&Route],
+    max_km: f64,
+    detour: f64,
+    cone_deg: f64,
     mut kept: Option<&mut DrawnReadings>,
+    only: Option<&DrawnFaults>,
 ) -> DrawnFaults {
     let by_id = settlements_by_id(state, kept.as_deref_mut());
     let r_m = state.meta.planet_radius_meters;
     let links = rail_links_of(rail, |r| drawn_route_km(r, r_m, kept.as_deref_mut()));
     // Each station's route, while it has only one.
-    let mut only: FxHashMap<i32, Option<usize>> = FxHashMap::default();
+    let mut only_route: FxHashMap<i32, Option<usize>> = FxHashMap::default();
     for (ri, r) in rail.iter().enumerate() {
         for a in [r.from_settlement_id, r.to_settlement_id] {
-            only.entry(a).and_modify(|v| *v = None).or_insert(Some(ri));
+            only_route.entry(a).and_modify(|v| *v = None).or_insert(Some(ri));
         }
     }
     let short = StopShort { max_km, detour, cone_cos: f64::cos((cone_deg * PI) / 180.0), r_k: r_m / 1000.0 };
     let mut out = DrawnFaults::new();
-    for (&id, &ri) in only.iter().filter_map(|(id, ri)| ri.as_ref().map(|ri| (id, ri))) {
+    for (&id, &ri) in only_route.iter().filter_map(|(id, ri)| ri.as_ref().map(|ri| (id, ri))) {
+        if let Some(filter) = only {
+            let has_id = filter.iter().any(|&f| matches!(f, DrawnFault::StopShort(e, _) if e == id as u32));
+            if !has_id {
+                continue;
+            }
+        }
         let me = settlement_of(state, &by_id, id as i64);
         let t = tangent_at(rail[ri], id);
         for (o, by_rail) in rail_km_from(&links, id) {
             let s = settlement_of(state, &by_id, o as i64);
             if o != id && short.stops_short(t, [s.lon - me.lon, s.lat - me.lat], me.lat, by_rail) {
-                out.insert(DrawnFault::StopShort(id as u32, o as u32));
+                let f = DrawnFault::StopShort(id as u32, o as u32);
+                if only.is_none_or(|flt| flt.contains(&f)) {
+                    out.insert(f);
+                }
             }
         }
     }

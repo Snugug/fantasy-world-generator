@@ -8,7 +8,6 @@ use crate::core::geo::haversine_meters;
 use crate::core::Settlement;
 use crate::gen::rail::dry_land::is_dry_land_cell;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_economy::RailMetersSearch;
 use crate::gen::rail::plan_world::PlanWorld;
 use crate::gen::rail::report::RailLineKind;
 use crate::gen::rail::rules::RAILWAY_ENGINEERING_RULES;
@@ -57,6 +56,7 @@ pub struct PlanCorridor<'a> {
 impl<'a> PlanCorridor<'a> {
     /// The search's own cost of step `he` into `v`, straight on, on new track (kept by half-edge;
     /// Infinity where the step may not be laid).
+    #[inline]
     pub fn plain_step_cost(&mut self, world: &mut PlanWorld<'_>, he: u32, v: u32) -> f64 {
         let h = he as usize;
         if self.plain_step_costs[h].is_nan() {
@@ -142,7 +142,7 @@ impl<'a> Plan<'a> {
     }
 
     /// The shortest ring, metres of track, that laying `path` would close (Infinity when none).
-    pub fn ring_closed_by(&self, path: &[u32]) -> f64 {
+    pub fn ring_closed_by(&mut self, path: &[u32]) -> f64 {
         let w = &self.world;
         let on_net: Vec<u32> = path.iter().filter_map(|c| w.settlement_by_cell.get(c)).map(|s| s.id).filter(|id| w.stations.contains(id)).collect();
         if on_net.len() < 2 {
@@ -152,11 +152,12 @@ impl<'a> Plan<'a> {
         let mut best = f64::INFINITY;
         let mut along: Vec<f64> = vec![0.0];
         for (i, p) in path.windows(2).enumerate() {
-            along.push(along[i] + w.cell_meters(p[0], p[1]));
+            along.push(along[i] + self.world.cell_meters(p[0], p[1]));
         }
         // The last index of each station on the path.
-        let index_of: FxHashMap<u32, usize> = path.iter().enumerate().filter_map(|(i, c)| w.settlement_by_cell.get(c).map(|s| (s.id, i))).collect();
-        let mut search = RailMetersSearch::default();
+        let index_of: FxHashMap<u32, usize> =
+            path.iter().enumerate().filter_map(|(i, c)| self.world.settlement_by_cell.get(c).map(|s| (s.id, i))).collect();
+        let search = &mut self.crowding.meters_search;
         for i in 0..on_net.len() {
             search.run(&links, on_net[i]);
             let back = &search.found.meters;

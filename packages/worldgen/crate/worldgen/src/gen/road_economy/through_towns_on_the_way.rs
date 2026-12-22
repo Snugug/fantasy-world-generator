@@ -234,20 +234,22 @@ where
     /// Shortest mesh path of at most three steps from `from` to `to` over allowed steps.
     fn leg(&self, net: &mut LandNetwork, tier: RoadSurface, from: usize, to: usize, avoid: &FxHashSet<usize>) -> Option<Vec<usize>> {
         let mesh = &self.state.mesh;
-        let mut frontier: Vec<Vec<usize>> = vec![vec![from]];
+        let mut frontier: Vec<([usize; 4], usize)> = vec![([from, 0, 0, 0], 1)];
+        let mut next: Vec<([usize; 4], usize)> = Vec::new();
         let mut seen: FxHashSet<usize> = FxHashSet::default();
         seen.insert(from);
         for _depth in 0..3 {
-            let mut next: Vec<Vec<usize>> = Vec::new();
-            for route in &frontier {
-                let c = route[route.len() - 1];
+            next.clear();
+            for &(route, len) in &frontier {
+                let c = route[len - 1];
                 for i in mesh.cell_neighbor_offsets[c] as usize..mesh.cell_neighbor_offsets[c + 1] as usize {
                     let x = mesh.cell_neighbor_ids[i] as usize;
                     if x == to {
                         if self.ok(net, tier, c, to) {
-                            let mut r = route.clone();
-                            r.push(to);
-                            return Some(r);
+                            let mut out = Vec::with_capacity(len + 1);
+                            out.extend_from_slice(&route[..len]);
+                            out.push(to);
+                            return Some(out);
                         }
                         continue;
                     }
@@ -255,12 +257,12 @@ where
                         continue;
                     }
                     seen.insert(x);
-                    let mut r = route.clone();
-                    r.push(x);
-                    next.push(r);
+                    let mut r = route;
+                    r[len] = x;
+                    next.push((r, len + 1));
                 }
             }
-            frontier = next;
+            std::mem::swap(&mut frontier, &mut next);
         }
         None
     }

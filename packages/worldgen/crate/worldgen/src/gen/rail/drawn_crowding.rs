@@ -111,7 +111,32 @@ pub fn drawn_crowded(
     radius_km: f64,
     limit: f64,
     skip: impl Fn(&Route) -> bool,
+    kept: Option<&mut DrawnReadings>,
+) -> DrawnFaults {
+    crowded_matching(state, rail, radius_km, limit, skip, kept, None)
+}
+
+/// Subset of `only` that are still crowded in `rail` (checks only stations in `only`).
+pub fn drawn_crowded_remaining(
+    state: &WorldState,
+    rail: &[&Route],
+    radius_km: f64,
+    limit: f64,
+    skip: impl Fn(&Route) -> bool,
+    kept: Option<&mut DrawnReadings>,
+    only: &DrawnFaults,
+) -> DrawnFaults {
+    crowded_matching(state, rail, radius_km, limit, skip, kept, Some(only))
+}
+
+fn crowded_matching(
+    state: &WorldState,
+    rail: &[&Route],
+    radius_km: f64,
+    limit: f64,
+    skip: impl Fn(&Route) -> bool,
     mut kept: Option<&mut DrawnReadings>,
+    only: Option<&DrawnFaults>,
 ) -> DrawnFaults {
     let rk = state.meta.planet_radius_meters / 1000.0;
     let by_id = settlements_by_id(state, kept.as_deref_mut());
@@ -121,13 +146,26 @@ pub fn drawn_crowded(
     }
     let mut ids: Vec<i32> = tracks_at.keys().copied().collect();
     ids.sort_unstable();
-    // Each counted route's box: a route whose box lies clear of a station's circle has no track in it.
-    let counted: Vec<(&Route, [f64; 4])> = rail.iter().filter(|r| !skip(r)).map(|&r| (r, track_box(&r.coordinates))).collect();
+    // Each counted route's box (cached in DrawnReadings): a route clear of a station's circle has no track in it.
+    let counted: Vec<(&Route, [f64; 4])> = rail
+        .iter()
+        .filter(|r| !skip(r))
+        .map(|&r| {
+            let b = match kept.as_deref_mut() {
+                Some(k) => *k.of(&r.coordinates).track_box.get_or_insert_with(|| track_box(&r.coordinates)),
+                None => track_box(&r.coordinates),
+            };
+            (r, b)
+        })
+        .collect();
     // Clear by a margin, so no piece left out could have counted.
     let reach_km = radius_km * 1.01 + 1.0;
     let mut tree = RailTree { rail, radius_m: state.meta.planet_radius_meters, links: None, from: FxHashMap::default() };
     let mut out = DrawnFaults::new();
     for &cid in &ids {
+        if only.is_some_and(|flt| !flt.contains(&DrawnFault::Crowded(cid as u32))) {
+            continue;
+        }
         let c = settlement_of(state, &by_id, cid as i64);
         let local = LocalKm { lon: c.lon, lat: c.lat, cos: f64::cos((c.lat * PI) / 180.0), rk };
         let inside: Vec<i32> = ids
@@ -152,22 +190,21 @@ pub fn drawn_crowded(
     out
 }
 
-/// Ends of lines at a place a line may not end at (not a capital, provincial seat, bulk exporter or port town), as `BadEnd(station)`.
-pub fn drawn_bad_ends(
-    state: &WorldState,
+/// Ends of lines at a place a line may not end at, reusing a prebuilt settlement index.
+pub fn drawn_bad_ends_with_by_id(
+    by_id: &FxHashMap<u32, &Settlement>,
     rail: &[&Route],
     ports: &FxHashSet<u32>,
     exporters: &FxHashSet<u32>,
     bulk_line_stations: &FxHashSet<u32>,
 ) -> DrawnFaults {
-    let by_id = settlements_by_id(state, None);
-    let mut count: FxHashMap<i32, u32> = FxHashMap::default();
+    let mut count: FxHashMap<i32, u32> = FxHashMap::with_capacity_and_hasher(rail.len() + 8, Default::default());
     for id in rail.iter().flat_map(|r| [r.from_settlement_id, r.to_settlement_id]) {
         *count.entry(id).or_insert(0) += 1;
     }
     let mut out = DrawnFaults::new();
     for (&id, _) in count.iter().filter(|(_, &n)| n == 1) {
-        let s = settlement_of(state, &by_id, id as i64);
+        let Some(&s) = by_id.get(&(id as u32)) else { continue };
         let tier = s.administrative_tier;
         let ok = tier == AdministrativeTier::Capital
             || tier == AdministrativeTier::Provincial
@@ -180,9 +217,26 @@ pub fn drawn_bad_ends(
     out
 }
 
-/// Capitals of bordering polities (`borders`: `(p, q, land)` with p < q) both with rail and on different pieces of the network, as `Apart(a, b)`.
-pub fn drawn_capitals_apart(state: &WorldState, rail: &[&Route], borders: &BTreeSet<(u32, u32, i32)>, land_of: &[i32]) -> DrawnFaults {
-    let mut parent: FxHashMap<i64, i64> = FxHashMap::default();
+/// Ends of lines at a place a line may not end at (not a capital, provincial seat, bulk exporter or port town), as `BadEnd(station)`.
+pub fn drawn_bad_ends(
+    state: &WorldState,
+    rail: &[&Route],
+    ports: &FxHashSet<u32>,
+    exporters: &FxHashSet<u32>,
+    bulk_line_stations: &FxHashSet<u32>,
+) -> DrawnFaults {
+    let by_id: FxHashMap<u32, &Settlement> = state.settlements.iter().map(|s| (s.id, s)).collect();
+    drawn_bad_ends_with_by_id(&by_id, rail, ports, exporters, bulk_line_stations)
+}
+
+/// Capitals of bordering polities (`borders`: `(p, q, land)` with p < q) both with rail and on different pieces of the network, reusing `capital_of`.
+pub fn drawn_capitals_apart_with_caps(
+    capital_of: &FxHashMap<u32, &Settlement>,
+    rail: &[&Route],
+    borders: &BTreeSet<(u32, u32, i32)>,
+    land_of: &[i32],
+) -> DrawnFaults {
+    let mut parent: FxHashMap<i64, i64> = FxHashMap::with_capacity_and_hasher(rail.len() + 8, Default::default());
     let find = |parent: &mut FxHashMap<i64, i64>, x: i64| -> i64 {
         let mut r = x;
         while let Some(&p) = parent.get(&r).filter(|&&p| p != r) {
@@ -191,7 +245,7 @@ pub fn drawn_capitals_apart(state: &WorldState, rail: &[&Route], borders: &BTree
         parent.insert(x, r);
         r
     };
-    let mut stations: FxHashSet<i64> = FxHashSet::default();
+    let mut stations: FxHashSet<i64> = FxHashSet::with_capacity_and_hasher(rail.len() + 8, Default::default());
     for r in rail {
         let (from, to) = (r.from_settlement_id as i64, r.to_settlement_id as i64);
         stations.extend([from, to]);
@@ -200,8 +254,6 @@ pub fn drawn_capitals_apart(state: &WorldState, rail: &[&Route], borders: &BTree
             parent.insert(a, b);
         }
     }
-    let capital_of: FxHashMap<u32, &Settlement> =
-        state.settlements.iter().filter(|s| s.administrative_tier == AdministrativeTier::Capital).map(|s| (s.polity_id, s)).collect();
     let mut out = DrawnFaults::new();
     for &(p, q, land) in borders {
         let (Some(&a), Some(&b)) = (capital_of.get(&p), capital_of.get(&q)) else { continue };
@@ -211,4 +263,11 @@ pub fn drawn_capitals_apart(state: &WorldState, rail: &[&Route], borders: &BTree
         }
     }
     out
+}
+
+/// Capitals of bordering polities (`borders`: `(p, q, land)` with p < q) both with rail and on different pieces of the network, as `Apart(a, b)`.
+pub fn drawn_capitals_apart(state: &WorldState, rail: &[&Route], borders: &BTreeSet<(u32, u32, i32)>, land_of: &[i32]) -> DrawnFaults {
+    let capital_of: FxHashMap<u32, &Settlement> =
+        state.settlements.iter().filter(|s| s.administrative_tier == AdministrativeTier::Capital).map(|s| (s.polity_id, s)).collect();
+    drawn_capitals_apart_with_caps(&capital_of, rail, borders, land_of)
 }

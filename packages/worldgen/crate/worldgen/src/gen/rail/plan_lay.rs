@@ -22,10 +22,11 @@ impl<'a> Plan<'a> {
     pub fn estimate(&self, c: &Candidate<'a>) -> f64 {
         if let Some(path) = &c.path {
             let lh = self.leg_hours_of(path);
-            return self.hours_saved(&lh.stops, &lh.hours) / (self.world.path_meters(path) / 1000.0);
+            self.hours_saved(&lh.stops, &lh.hours) / (self.world.path_meters(path) / 1000.0)
+        } else {
+            let km = (1.15 * self.world.dist(c.a, c.b)) / 1000.0;
+            self.hours_saved(&[c.a.id, c.b.id], &[km / SPEED_RAIL + STOP_HOURS]) / km
         }
-        let km = (1.15 * self.world.dist(c.a, c.b)) / 1000.0;
-        self.hours_saved(&[c.a.id, c.b.id], &[km / SPEED_RAIL + STOP_HOURS]) / km
     }
 
     /// Candidate `ci`'s line, routed and within the rules, or None (reported skipped).

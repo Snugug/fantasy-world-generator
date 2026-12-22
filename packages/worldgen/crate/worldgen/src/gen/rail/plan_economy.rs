@@ -38,7 +38,12 @@ impl<'a> Plan<'a> {
             self.args.memo.economy = Some(Rc::new(build_rail_economy(state, base_routes)));
         }
         let world = &self.world;
-        let paved_km = paved_km_by_polity_land(state, base_routes, &world.land_comp, |u, v| world.cell_meters(u, v));
+        let paved_km = self
+            .args
+            .memo
+            .paved_km
+            .get_or_insert_with(|| paved_km_by_polity_land(state, base_routes, &world.land_comp, |u, v| world.cell_meters(u, v)))
+            .clone();
         self.economy = PlanEconomy { paved_km };
     }
 

@@ -245,6 +245,16 @@ fn build(state: &WorldState, stamp_values: [f64; 7]) -> RouteSpatialCache {
     let measures = CellMeasures::of(state);
     let half_edge_eff_elev = half_edge_effective_elevations(state, &measures.cell_visual_elev);
     let (deep_ocean, deep_dry) = deep_cells(state, &measures.ocean1_ring, &measures.dry1_ring);
+    let mesh = &state.mesh;
+    let deg = super::find_terrain_deflected_land_crossing::DEG_TO_RAD;
+    let unit_xyz: Vec<[f64; 3]> = (0..mesh.cell_count as usize)
+        .map(|c| {
+            let lon = mesh.cell_lon[c] as f64 * deg;
+            let lat = mesh.cell_lat[c] as f64 * deg;
+            let cl = lat.cos();
+            [cl * lon.cos(), cl * lon.sin(), lat.sin()]
+        })
+        .collect();
 
     RouteSpatialCache {
         stamp_values,
@@ -256,6 +266,7 @@ fn build(state: &WorldState, stamp_values: [f64; 7]) -> RouteSpatialCache {
         cell_visual_elev: measures.cell_visual_elev,
         half_edge_dist_meters: measures.half_edge_dist_meters,
         half_edge_eff_elev,
+        unit_xyz,
         sea_step: (0..state.mesh.cell_neighbor_ids.len()).map(|_| std::cell::Cell::new(0)).collect(),
     }
 }

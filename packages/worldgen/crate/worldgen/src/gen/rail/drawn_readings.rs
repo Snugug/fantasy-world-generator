@@ -87,6 +87,8 @@ pub struct RouteReading {
     pub km_by_piece: Option<f64>,
     /// The tangents at the two ends (from end, to end).
     pub tangents: Option<[[f64; 2]; 2]>,
+    /// Bounding box `[min_lon, max_lon, min_lat, max_lat]` of the coordinates.
+    pub track_box: Option<[f64; 4]>,
 }
 
 /// What the readings work out about routes and settlements that does not change

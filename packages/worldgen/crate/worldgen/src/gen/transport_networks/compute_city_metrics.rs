@@ -1,6 +1,6 @@
 //! Compute city metrics (`CityMetrics`, `TransportContext`, `pair_key`, `pairs_of`) for transport networks.
 
-use super::pave_for_rail::pave_for_rail;
+use super::pave_for_rail::{pave_for_rail_with_land};
 use super::upgrade_station_feeders::upgrade_station_feeders;
 use crate::core::{
     AdministrativeTier, GeoBounds, PolityRegime, Route, RouteMedium, Settlement, TransportTechParams, WorldState,
@@ -224,17 +224,18 @@ pub fn build_straight_line_coordinates(
 /// as the roads would be once the railway `rail` made its feeders and paving. It captures only
 /// `state`; `railFeederTonnesFor(state)` (read by `upgradeStationFeeders`) is the `reports` of the
 /// planner calling it.
-pub fn simulate_post_rail_base(
+pub fn simulate_post_rail_base_with_land(
     state: &WorldState,
     reports: &mut RailReports,
     base: &[Route],
     rail: &[&Route],
+    land: &[i32],
 ) -> Vec<Route> {
     let mut sim: Vec<Route> = Vec::with_capacity(base.len() + rail.len());
     sim.extend(base.iter().cloned());
     sim.extend(rail.iter().map(|r| (*r).clone()));
     upgrade_station_feeders(state, &mut sim, reports);
-    pave_for_rail(state, &mut sim);
+    pave_for_rail_with_land(state, &mut sim, land);
     sim.retain(|r| r.medium != RouteMedium::Rail);
     sim
 }
@@ -279,7 +280,7 @@ pub fn generate_rail_network(
         routes.push(rail_route);
     }
     upgrade_station_feeders(state, routes, &mut ctx.rail_reports);
-    pave_for_rail(state, routes);
+    pave_for_rail_with_land(state, routes, &ctx.land_comp);
     refresh_rail_traffic(state, routes, &mut ctx.rail_reports.economies);
     generated.rail_services
 }

@@ -117,6 +117,7 @@ impl PlanarRailGraphState<'_> {
         let seg_idx = self.segments.len();
         self.segments.push(RailSegmentMerc { u, v, ax, ay, bx, by });
         self.seg_epoch += 1;
+        let ep = self.seg_epoch;
         if seg_idx >= self.seg_seen_tick.len() {
             let next = self.seg_seen_tick.len() * 2;
             self.seg_seen_tick.resize(next, 0);
@@ -126,12 +127,13 @@ impl PlanarRailGraphState<'_> {
         for b in grid_squares(self.seg_box_cells(u, v)) {
             self.seg_buckets[b].push(bseg);
             self.bucket_sig[b] = self.bucket_sig[b].wrapping_add(sig);
+            self.bucket_epoch[b] = ep;
         }
         seg_idx as u32
     }
 
     /// Whether mesh half-edge `he` (u -> v) would properly cross a built segment it does not share an
-    /// end with. Answers are kept while the segments stand; squares read are recorded while asked to.
+    /// end with. Answers are kept per grid-square epoch; squares read are recorded while asked to.
     pub fn would_cross_existing(&mut self, he: u32, u: u32, v: u32) -> bool {
         let h = he as usize;
         if self.built_half_edge[h] == 1 {
@@ -141,35 +143,78 @@ impl PlanarRailGraphState<'_> {
         if !read && self.segments.is_empty() {
             return false;
         }
-        let total = self.built_half_edge.len();
-        let stamp_now = ((self.seg_epoch as i32).wrapping_add(1)) << 1;
-        let had = self.cross_known.get_or_insert_with(|| vec![0; total])[h];
-        let is_known = had >> 1 == stamp_now >> 1;
-        if !read && is_known {
-            return (had & 1) == 1;
-        }
         let squares = self.seg_box_cells(u, v);
-        if read {
-            self.note_read(squares);
-            if is_known {
-                return (had & 1) == 1;
+        let (x0, x1, y0, y1) = squares;
+        if x0 == x1 && y0 == y1 {
+            let b = y0 * RAIL_GRID_SIZE + x0;
+            if read {
+                let gen = self.bucket_read_gen;
+                if self.bucket_read_stamp[b] != gen {
+                    self.bucket_read_stamp[b] = gen;
+                    self.buckets_read.as_mut().unwrap().push(b as u32);
+                }
+            }
+            if self.seg_buckets[b].is_empty() {
+                return false;
+            }
+            return self.cross_cached_for(h, self.bucket_epoch[b], squares, u, v);
+        }
+        let mut box_epoch = 0u32;
+        let mut any_non_empty = false;
+        let gen = self.bucket_read_gen;
+        for y in y0..=y1 {
+            let row = y * RAIL_GRID_SIZE;
+            for x in x0..=x1 {
+                let b = row + x;
+                if read && self.bucket_read_stamp[b] != gen {
+                    self.bucket_read_stamp[b] = gen;
+                    self.buckets_read.as_mut().unwrap().push(b as u32);
+                }
+                if !self.seg_buckets[b].is_empty() {
+                    any_non_empty = true;
+                    box_epoch = box_epoch.max(self.bucket_epoch[b]);
+                }
             }
         }
-        let crossed = !self.segments.is_empty() && self.crosses_in(squares, u, v);
-        self.cross_known.as_mut().unwrap()[h] = stamp_now | i32::from(crossed);
-        crossed
+        if !any_non_empty {
+            return false;
+        }
+        self.cross_cached_for(h, box_epoch, squares, u, v)
     }
 
-    /// Records the squares of a box as read (once each).
-    fn note_read(&mut self, squares: (usize, usize, usize, usize)) {
+    /// Records the grid squares spanned by edge `u - v` into `buckets_read` when recording is active.
+    #[inline]
+    pub fn record_edge_buckets(&mut self, u: u32, v: u32) {
+        if self.buckets_read.is_none() {
+            return;
+        }
+        let (x0, x1, y0, y1) = self.seg_box_cells(u, v);
         let gen = self.bucket_read_gen;
         let list = self.buckets_read.as_mut().unwrap();
-        for b in grid_squares(squares) {
-            if self.bucket_read_stamp[b] != gen {
-                self.bucket_read_stamp[b] = gen;
-                list.push(b as u32);
+        for y in y0..=y1 {
+            let row = y * RAIL_GRID_SIZE;
+            for x in x0..=x1 {
+                let b = row + x;
+                if self.bucket_read_stamp[b] != gen {
+                    self.bucket_read_stamp[b] = gen;
+                    list.push(b as u32);
+                }
             }
         }
+    }
+
+    /// Reads or updates `cross_known[h]` against `box_epoch` (nonzero, since at least one square is non-empty).
+    #[inline]
+    fn cross_cached_for(&mut self, h: usize, box_epoch: u32, squares: (usize, usize, usize, usize), u: u32, v: u32) -> bool {
+        let total = self.built_half_edge.len();
+        let stamp_now = (box_epoch.wrapping_add(1)) << 1;
+        let had = self.cross_known.get_or_insert_with(|| vec![0; total])[h];
+        if (had >> 1) == (stamp_now >> 1) {
+            return (had & 1) == 1;
+        }
+        let crossed = self.crosses_in(squares, u, v);
+        self.cross_known.as_mut().unwrap()[h] = stamp_now | u32::from(crossed);
+        crossed
     }
 
     /// Whether u -> v properly crosses a segment in the box `squares` that shares no end with it.
@@ -212,6 +257,7 @@ impl PlanarRailGraphState<'_> {
         self.set_built_half_edges(u, v, 0);
         self.set_built_half_edges(v, u, 0);
         self.seg_epoch += 1;
+        let ep = self.seg_epoch;
         let sig = seg_sig(u, v);
         for b in grid_squares(self.seg_box_cells(u, v)) {
             let bucket = &mut self.seg_buckets[b];
@@ -219,6 +265,7 @@ impl PlanarRailGraphState<'_> {
                 bucket.swap_remove(i);
             }
             self.bucket_sig[b] = self.bucket_sig[b].wrapping_sub(sig);
+            self.bucket_epoch[b] = ep;
         }
     }
 }

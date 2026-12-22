@@ -16,6 +16,8 @@ pub struct PlanCrowding {
     pub reachable_ahead: FxHashMap<(u32, u32), bool>,
     /// Whether rings count as no journey (while seats and branches are joined).
     pub rings_are_no_journey: bool,
+    /// Reusable Dijkstra scratch for `ring_closed_by` and `density_ok`.
+    pub(crate) meters_search: RailMetersSearch,
 }
 
 /// A circle of `radius` m around a place, on a local flat projection (m east and north of it).
@@ -95,12 +97,11 @@ fn chain_bbox(ch: &Chain, lon: &[f64], lat: &[f64]) -> [f64; 4] {
 }
 
 /// The metres by rail of a tree joining the stations `inside` (grown from the first, or from `own` with none).
-fn tree_meters(links: &RailLinks, inside: &[u32], own: u32) -> f64 {
+fn tree_meters(links: &RailLinks, inside: &[u32], own: u32, search: &mut RailMetersSearch) -> f64 {
     let first = inside.first().copied().unwrap_or(own);
     let mut in_tree: FxHashSet<u32> = FxHashSet::default();
     in_tree.insert(first);
     let mut best: FxHashMap<u32, f64> = FxHashMap::default();
-    let mut search = RailMetersSearch::default();
     let (mut mst, mut last) = (0.0, first);
     while in_tree.len() < inside.len() {
         search.run(links, last);
@@ -165,7 +166,7 @@ impl<'a> Plan<'a> {
             // In id order (the links are ordered by station id).
             let inside: Vec<u32> = station_ids.iter().copied().filter(|id| w.dist(w.settlement_by_id[id], c) <= radius).collect();
             let track = self.track_near(c, radius, path);
-            let mst = tree_meters(links, &inside, c.id);
+            let mst = tree_meters(links, &inside, c.id, &mut self.crowding.meters_search);
             let tracks = links.count(c.id);
             if track > RAIL_PLAN_RULES.density_limit * (mst + radius * f64::max(2.0, tracks as f64)) + 1.0 {
                 let km = (track / 1000.0).round() as i64;

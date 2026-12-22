@@ -154,7 +154,7 @@ impl<'a> Plan<'a> {
             };
             let Some(leg) = self.search_leg(&q) else { return (path, Some(i)) };
             // Track laid so far by this line is off limits to its own later legs.
-            for &c in &leg {
+            for &c in leg.iter() {
                 r.forbid[c as usize] = 1;
             }
             path.extend_from_slice(&leg[1..]);

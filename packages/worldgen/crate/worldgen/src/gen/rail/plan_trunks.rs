@@ -73,7 +73,15 @@ impl<'a> Plan<'a> {
             .collect();
         ends.sort_unstable_by_key(|s| s.id);
         let mut candidates = self.near_candidates(&ends);
-        self.trunks.bordering = self.bordering_polities();
+        let bordering = match self.args.memo.bordering_polities.as_ref() {
+            Some(b) => b.clone(),
+            None => {
+                let b = self.bordering_polities();
+                self.args.memo.bordering_polities = Some(b.clone());
+                b
+            }
+        };
+        self.trunks.bordering = bordering;
         for &p in &ends {
             for &q in &ends {
                 if self.capitals_bordering(p, q) && !candidates.iter().any(|c| std::ptr::eq(c.a, p) && std::ptr::eq(c.b, q)) {
@@ -89,27 +97,39 @@ impl<'a> Plan<'a> {
     }
 
     /// Lines between places a line may end at, each to its near neighbours on its landmass.
-    fn near_candidates(&self, ends: &[&'a Settlement]) -> Vec<Candidate<'a>> {
+    fn near_candidates(&mut self, ends: &[&'a Settlement]) -> Vec<Candidate<'a>> {
         let lc = |s: &Settlement| self.world.land_comp[s.cell_id as usize];
-        let mut candidates: Vec<Candidate<'a>> = Vec::new();
-        for (i, &a) in ends.iter().enumerate() {
-            for &b in &ends[i + 1..] {
-                if lc(a) != lc(b) {
-                    continue;
+        if self.args.memo.near_candidate_pairs.is_none() {
+            let mut pairs: Vec<(usize, usize)> = Vec::new();
+            for (i, &a) in ends.iter().enumerate() {
+                for (j, &b) in ends.iter().enumerate().skip(i + 1) {
+                    if lc(a) != lc(b) {
+                        continue;
+                    }
+                    let d = self.world.dist(a, b);
+                    if d > RULES.max_line_km * 1000.0 {
+                        continue;
+                    }
+                    // Near neighbours only.
+                    let nearer = |c: &&Settlement| {
+                        !std::ptr::eq(*c, a) && !std::ptr::eq(*c, b) && lc(c) == lc(a) && f64::max(self.world.dist(a, c), self.world.dist(b, c)) < d
+                    };
+                    if ends.iter().any(nearer) {
+                        continue;
+                    }
+                    pairs.push((i, j));
                 }
-                let d = self.world.dist(a, b);
-                if d > RULES.max_line_km * 1000.0 {
-                    continue;
-                }
-                // Near neighbours only.
-                let nearer = |c: &&Settlement| {
-                    !std::ptr::eq(*c, a) && !std::ptr::eq(*c, b) && lc(c) == lc(a) && f64::max(self.world.dist(a, c), self.world.dist(b, c)) < d
-                };
-                if ends.iter().any(nearer) || self.args.crowding_lines.contains(&pair_key_of(a.id, b.id)) {
-                    continue;
-                }
-                candidates.push(Candidate::new(a, b, lc(a)));
             }
+            self.args.memo.near_candidate_pairs = Some(pairs);
+        }
+        let pairs = self.args.memo.near_candidate_pairs.as_ref().unwrap();
+        let mut candidates: Vec<Candidate<'a>> = Vec::with_capacity(pairs.len());
+        for &(i, j) in pairs {
+            let (a, b) = (ends[i], ends[j]);
+            if self.args.crowding_lines.contains(&pair_key_of(a.id, b.id)) {
+                continue;
+            }
+            candidates.push(Candidate::new(a, b, lc(a)));
         }
         candidates
     }

@@ -18,9 +18,10 @@ use std::rc::Rc;
 /// What the pass reads from the world for every link.
 pub(super) struct Reroute<'a> {
     pub(super) state: &'a WorldState,
-    spatial: Rc<RouteSpatialCache>,
+    pub(super) spatial: Rc<RouteSpatialCache>,
     pub(super) settlement_cells: FxHashSet<usize>,
     pub(super) small_loop_km: f64,
+    pub(super) heap: std::cell::RefCell<crate::gen::min_heap::MinHeap>,
 }
 
 impl Reroute<'_> {
@@ -64,11 +65,14 @@ impl Reroute<'_> {
         }
         let cells = raw_cells.to_vec();
         let keys: Vec<RoadEdgeKey> = edge_keys_of(&cells);
+        let mut prefix_km = Vec::with_capacity(cells.len());
+        prefix_km.push(0.0);
         let mut line_km = 0.0;
         for k in 0..cells.len() - 1 {
             line_km += self.km(cells[k], cells[k + 1]);
+            prefix_km.push(line_km);
         }
-        let line = LinkLine { pass: self, li, link_id: net.links[li].id as u32, cells: &cells, keys: &keys, tier, line_km };
+        let line = LinkLine { pass: self, li, link_id: net.links[li].id as u32, cells: &cells, keys: &keys, prefix_km: &prefix_km, tier, line_km };
 
         if tier == RoadSurface::Trail {
             if self.try_runs_matching(net, users, &line, true, |n, u, key| {
@@ -139,6 +143,7 @@ pub fn reroute_onto_existing_road(state: &WorldState, net: &mut LandNetwork) -> 
         spatial: get_route_spatial_cache(state),
         settlement_cells: state.settlements.iter().map(|s| s.cell_id as usize).collect(),
         small_loop_km: SMALL_LOOP_EDGES * median_dry_edge_km(state),
+        heap: std::cell::RefCell::new(crate::gen::min_heap::MinHeap::new()),
     };
     let mut moved = 0u32;
     let mut users: EdgeUsers = build_edge_users(net);
@@ -156,7 +161,7 @@ pub fn tidy_roads(state: &WorldState, net: &mut LandNetwork, river_threshold: f6
         let removed = consolidate_redundant_roads(state, net, river_threshold);
         let rerouted = reroute_onto_existing_road(state, net);
         if bent + removed + rerouted == 0 {
-            return;
+            break;
         }
     }
 }

@@ -54,13 +54,10 @@ impl LineUpgrade<'_> {
     fn cheapest_per_km(&self, net: &LandNetwork) -> f64 {
         let (tier, w) = (self.tier, self.w);
         let mut cheapest_per_km = build_cost_per_km(tier) + w * mode_cost_per_tonne_km(mode_of_surface(tier));
-        for &s in net.surface_of_edge.values() {
-            if surface_rank(s) >= surface_rank(tier) {
-                cheapest_per_km = f64::min(cheapest_per_km, w * mode_cost_per_tonne_km(mode_of_surface(s)));
-            }
-            if s == RoadSurface::PavedRoad {
-                break;
-            }
+        if net.surface_of_edge.has_surface(RoadSurface::PavedRoad) {
+            cheapest_per_km = f64::min(cheapest_per_km, w * mode_cost_per_tonne_km(mode_of_surface(RoadSurface::PavedRoad)));
+        } else if tier != RoadSurface::PavedRoad && net.surface_of_edge.has_surface(RoadSurface::UnpavedRoad) {
+            cheapest_per_km = f64::min(cheapest_per_km, w * mode_cost_per_tonne_km(mode_of_surface(RoadSurface::UnpavedRoad)));
         }
         cheapest_per_km
     }

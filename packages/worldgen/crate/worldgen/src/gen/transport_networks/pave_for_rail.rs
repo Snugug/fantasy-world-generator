@@ -210,13 +210,18 @@ fn smooth_sandwiched_trails(
 /// stations until rail is half the paved road again. Every road paved without rail stays paved,
 /// parallel duplicates are never paved, and sandwiched trail holes are bridged or smoothed.
 pub fn pave_for_rail(state: &WorldState, routes: &mut [Route]) {
-    let path = PathKm { mesh: &state.mesh, r_m: state.meta.planet_radius_meters };
     let land = compute_dry_land_components(state);
-    let rail = km_by_land(routes, &land, &path, |r| r.medium == RouteMedium::Rail);
+    pave_for_rail_with_land(state, routes, &land);
+}
+
+/// [`pave_for_rail`] reusing precomputed dry-land components `land`.
+pub fn pave_for_rail_with_land(state: &WorldState, routes: &mut [Route], land: &[i32]) {
+    let path = PathKm::new(state);
+    let rail = km_by_land(routes, land, &path, |r| r.medium == RouteMedium::Rail);
     if rail.is_empty() {
         return;
     }
-    let mut paved = km_by_land(routes, &land, &path, |r| {
+    let mut paved = km_by_land(routes, land, &path, |r| {
         r.medium == RouteMedium::Land && r.surface == Some(LandRouteSurface::PavedRoad)
     });
     let stations: BTreeSet<i32> = endpoints_of(routes.iter(), RouteMedium::Rail);
@@ -227,7 +232,7 @@ pub fn pave_for_rail(state: &WorldState, routes: &mut [Route]) {
         .map(|s| s.id as i32)
         .collect();
     let rail_pair = rail_pair_km(routes, &path);
-    let ctx = PavingContext { land: &land, rail: &rail, stations: &stations, seats: &seats, rail_pair_km: &rail_pair };
+    let ctx = PavingContext { land, rail: &rail, stations: &stations, seats: &seats, rail_pair_km: &rail_pair };
     let mut net = PavedNetwork::new(state, routes, |r| path.route_km(r));
     let mut remaining = eligible_paving_candidates(routes, &path);
 

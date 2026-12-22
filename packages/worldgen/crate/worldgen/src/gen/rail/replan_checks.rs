@@ -171,12 +171,12 @@ fn short_of(st: &mut ReplanState<'_>, state: &WorldState, rs: &[&Route], unreach
 }
 
 impl HomeCheck<'_, '_> {
-    /// The faults of `rs` in the rule classes the whole network broke (`cap_apart` already read, if given).
+    /// The faults of `rs` from the whole network's existing faults (only checks stations in those faults).
     fn faults_of(&mut self, rs: &[&Route], cap_apart: Option<&DrawnFaults>) -> DrawnFaults {
         let (state, seat_track) = (self.state, &self.seat_track);
-        let mut set = if self.far.is_empty() { DrawnFaults::new() } else { self.st.far_round(state, rs) };
+        let mut set = if self.far.is_empty() { DrawnFaults::new() } else { self.st.far_round_remaining(state, rs, &self.far) };
         if !self.short.is_empty() {
-            set.extend(short_of(self.st, state, rs, &self.unreachable));
+            set.extend(self.st.stop_short_remaining(state, rs, RAIL_PLAN_RULES.drawn_stop_short_cone_deg, &self.short));
         }
         if !self.ends.is_empty() {
             set.extend(self.st.bad_ends(state, rs, &self.bulk));
@@ -188,7 +188,7 @@ impl HomeCheck<'_, '_> {
             }
         }
         if !self.crowd.is_empty() {
-            set.extend(self.st.crowded(state, rs, |r| seat_track.contains(&route_pair(r))));
+            set.extend(self.st.crowded_remaining(state, rs, |r| seat_track.contains(&route_pair(r)), &self.crowd));
         }
         set
     }
@@ -230,8 +230,9 @@ impl<'a> Replan<'a> {
         // A stretch another planned line runs over too is not this line's alone: a line laid out over
         // track already there (out to a junction, or on through it) lists every station on that track,
         // and taking that track away would take the other lines' faults with it.
+        let with_lands = fault_lands(&with_all, ck.st);
         let lines_on = lines_on(rep.lines.iter().map(|l| l.station_ids.as_slice()));
-        homes.iter().filter_map(|h| home_bad(&mut ck, h, &all, &with_all, &lines_on)).collect()
+        homes.iter().filter_map(|h| home_bad(&mut ck, h, &all, &with_all, &with_lands, &lines_on)).collect()
     }
 
     /// Ends `(a, b)` of a main or bulk line whose track crowds a station on the drawn track and
@@ -259,6 +260,9 @@ impl<'a> Replan<'a> {
             if !l.station_ids.iter().all(|&id| served.contains(&(id as i32))) {
                 continue;
             }
+            if st.crowded_remaining(state, &rest, skip, &crowded).len() == crowded.len() {
+                continue;
+            }
             let after = st.crowded(state, &rest, skip);
             if crowded.iter().any(|k| !after.contains(k)) && after.iter().all(|k| crowded.contains(k)) {
                 return Some((ends, own));
@@ -282,6 +286,20 @@ impl<'a> Replan<'a> {
     }
 }
 
+/// The landmasses touched by any fault in `faults`.
+pub(super) fn fault_lands(faults: &DrawnFaults, st: &ReplanState<'_>) -> FxHashSet<i32> {
+    let mut lands = FxHashSet::default();
+    for &f in faults {
+        let id = match f {
+            DrawnFault::FarRound(a, _) | DrawnFault::StopShort(a, _) | DrawnFault::Crowded(a) | DrawnFault::BadEnd(a) | DrawnFault::Apart(a, _) | DrawnFault::Stretch(a, _) | DrawnFault::PassedSeat(a, _) => a,
+        };
+        if let Some(&s) = st.by_id.get(&id) {
+            lands.insert(st.land_of[s.cell_id as usize]);
+        }
+    }
+    lands
+}
+
 /// Home line `h`, if taking away the stretches it alone runs over fixes faults of the drawn network
 /// (never splitting bordering capitals where it joins them).
 fn home_bad(
@@ -289,8 +307,14 @@ fn home_bad(
     h: &Home<'_>,
     all: &[&Route],
     with_all: &DrawnFaults,
+    with_lands: &FxHashSet<i32>,
     lines_on: &FxHashMap<(u32, u32), u32>,
 ) -> Option<HomeBad> {
+    if let Some(&s0) = h.station_ids.first().and_then(|id| ck.st.by_id.get(id)) {
+        if !with_lands.contains(&ck.st.land_of[s0.cell_id as usize]) {
+            return None;
+        }
+    }
     let pairs: FxHashSet<(u32, u32)> = stretches(h.station_ids).filter(|key| lines_on.get(key).copied().unwrap_or(0) <= 1).collect();
     if pairs.is_empty() {
         return None;

@@ -265,8 +265,23 @@ pub struct RouteSpatialCache {
     pub cell_visual_elev: Vec<f32>,
     pub half_edge_dist_meters: Vec<f32>,
     pub half_edge_eff_elev: Vec<f32>,
+    /// Unit-sphere Cartesian coordinates of each cell centre for fast trig-free chord lower bounds.
+    pub unit_xyz: Vec<[f64; 3]>,
     /// Per mesh half-edge `cur -> nb`: whether a sea search may step along it, i.e.
     /// `isOceanCell(nb) && findSafeOceanCrossing(cur, nb) !== null` (both pure for the cache's
     /// world): 0 not yet known, 1 yes, -1 no.
     pub sea_step: Vec<std::cell::Cell<i8>>,
+}
+
+impl RouteSpatialCache {
+    /// Straight-line chord length on a sphere of radius `radius_m` (always <= geodesic arc length).
+    #[inline]
+    pub fn chord_meters(&self, a: usize, b: usize, radius_m: f64) -> f64 {
+        let p = self.unit_xyz[a];
+        let q = self.unit_xyz[b];
+        let dx = p[0] - q[0];
+        let dy = p[1] - q[1];
+        let dz = p[2] - q[2];
+        (dx * dx + dy * dy + dz * dz).sqrt() * radius_m
+    }
 }

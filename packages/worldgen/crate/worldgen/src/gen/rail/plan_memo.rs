@@ -104,6 +104,13 @@ pub struct RailPlanMemo<'a> {
     pub round: u32,
     /// buildRailEconomy for the world and the routes rail is planned over.
     pub economy: Option<Rc<RailEconomy>>,
+    /// Immutable per-world economy/trunk caches reused across replan rounds.
+    pub paved_km: Option<std::collections::BTreeMap<(u32, i32), f64>>,
+    pub bulk_ids: Option<FxHashSet<u32>>,
+    pub cell_km: Option<f64>,
+    pub bordering_polities: Option<FxHashSet<(u32, u32)>>,
+    /// Gabriel-graph candidate pairs as indices into the sorted `ends` slice (before `crowding_lines` filtering).
+    pub near_candidate_pairs: Option<Vec<(usize, usize)>>,
     /// Reusable `PlanHours` (`idx`, `demand_by`, `h`, scratch buffers) across replan rounds.
     pub hours_scratch: Option<super::plan_hours::PlanHours>,
     /// Reusable `ThroughScratch` across replan rounds.
@@ -142,11 +149,14 @@ pub struct RailPlanMemo<'a> {
 pub struct LegMemoEntry {
     pub cells: Vec<u32>,
     pub buckets: Vec<u32>,
-    pub sig_a: i32,
-    pub sig_b: i32,
-    pub out: Option<Vec<u32>>,
+    pub bucket_sig: (i32, i32),
+    pub head_sig: (i32, i32),
+    pub tail_sig: (i32, i32),
+    pub out: Option<Rc<[u32]>>,
     pub stats: String,
     pub round: u32,
+    /// Whether the search had any junction starts or junction goals available.
+    pub used_junctions: bool,
 }
 
 /// Incrementally updates `he_metrics` and `plain_step_costs` for ONLY the half-edges whose barred status changed.

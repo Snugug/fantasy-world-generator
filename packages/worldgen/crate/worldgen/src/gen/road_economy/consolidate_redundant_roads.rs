@@ -41,7 +41,9 @@ struct Consolidation<'a> {
     state: &'a WorldState,
     spatial: Rc<RouteSpatialCache>,
     settlement_cells: FxHashSet<usize>,
+    is_settlement: Vec<u8>,
     river_threshold: f64,
+    heap: std::cell::RefCell<MinHeap>,
 }
 
 impl Consolidation<'_> {
@@ -109,11 +111,11 @@ impl Consolidation<'_> {
             return false;
         }
         let limit = REDUNDANT_DETOUR_RATIO * len * (1.0 + 1e-12);
-        let Some(alt) = self.alternative_road(net, keys, surface, (from, to), limit) else { return false };
+        let own: FxHashSet<RoadEdgeKey> = keys.iter().copied().collect();
+        let Some(alt) = self.alternative_road(net, &own, surface, (from, to), limit) else { return false };
         if self.skirts_a_settlement(&alt) {
             return false;
         }
-        let own: FxHashSet<RoadEdgeKey> = keys.iter().copied().collect();
         let swap = StretchSwap {
             state: self.state,
             settlement_cells: &self.settlement_cells,
@@ -129,7 +131,7 @@ impl Consolidation<'_> {
     }
 
     /// True when a road of the stretch's `surface` may run over the edge `c -> nb` of other road.
-    fn can_carry(&self, net: &LandNetwork, own: &[RoadEdgeKey], surface: RoadSurface, c: usize, nb: usize) -> bool {
+    fn can_carry(&self, net: &LandNetwork, own: &FxHashSet<RoadEdgeKey>, surface: RoadSurface, c: usize, nb: usize) -> bool {
         let ek = road_edge_key(c, nb);
         let sf = net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail);
         if own.contains(&ek) || sf == RoadSurface::Trail || net.pinned_edges.contains(&ek) {
@@ -148,7 +150,7 @@ impl Consolidation<'_> {
     fn alternative_road(
         &self,
         net: &LandNetwork,
-        own: &[RoadEdgeKey],
+        own: &FxHashSet<RoadEdgeKey>,
         surface: RoadSurface,
         (from, to): (usize, usize),
         limit: f64,
@@ -159,15 +161,33 @@ impl Consolidation<'_> {
         if !has_entry {
             return None;
         }
+        let has_exit = net.road_graph.node_neighbors.get(&to).is_some_and(|nbs| {
+            nbs.iter().any(|&nb| self.can_carry(net, own, surface, nb, to))
+        });
+        if !has_exit {
+            return None;
+        }
+        let heur_scale = self.state.meta.planet_radius_meters * 0.999 / 1000.0;
+        let heur = |c: usize| -> f64 {
+            if c == to { 0.0 } else { self.spatial.chord_meters(c, to, heur_scale) }
+        };
+        if heur(from) > limit {
+            return None;
+        }
         crate::dense::with_f64_map(|best| {
             crate::dense::with_usize_map(|prev| {
                 best.insert(from, 0.0);
-                let mut heap = MinHeap::new();
-                heap.push(from as u32, 0.0);
+                let mut heap = self.heap.borrow_mut();
+                heap.clear();
+                heap.push(from as u32, heur(from));
                 let mut reached = false;
                 while heap.size() > 0 {
-                    let (c, key) = pop_cell(&mut heap).unwrap();
-                    if key > best.get(c).unwrap() {
+                    let (c, f_key) = pop_cell(&mut heap).unwrap();
+                    let g_c = best.get(c).unwrap();
+                    if f_key > limit + 1e-9 {
+                        break;
+                    }
+                    if f_key - heur(c) > g_c + 1e-9 {
                         continue;
                     }
                     if c == to {
@@ -179,13 +199,14 @@ impl Consolidation<'_> {
                         if !self.can_carry(net, own, surface, c, nb) {
                             continue;
                         }
-                        let d = key + self.km(c, nb);
-                        if d > limit || d >= best.get(nb).unwrap_or(f64::INFINITY) {
+                        let d = g_c + self.km(c, nb);
+                        let h = heur(nb);
+                        if d + h > limit || d >= best.get(nb).unwrap_or(f64::INFINITY) {
                             continue;
                         }
                         best.insert(nb, d);
                         prev.insert(nb, c);
-                        heap.push(nb as u32, d);
+                        heap.push(nb as u32, d + h);
                     }
                 }
                 if !reached {
@@ -198,12 +219,11 @@ impl Consolidation<'_> {
 
     /// True when the other road passes next to a settlement it does not enter.
     fn skirts_a_settlement(&self, alt: &[usize]) -> bool {
-        let on_alt: FxHashSet<usize> = alt.iter().copied().collect();
         let mesh = &self.state.mesh;
         alt[1..alt.len() - 1].iter().any(|&c| {
             for q in mesh.cell_neighbor_offsets[c] as usize..mesh.cell_neighbor_offsets[c + 1] as usize {
                 let nb = mesh.cell_neighbor_ids[q] as usize;
-                if self.settlement_cells.contains(&nb) && !on_alt.contains(&nb) {
+                if self.is_settlement[nb] == 1 && !alt.contains(&nb) {
                     return true;
                 }
             }
@@ -214,12 +234,19 @@ impl Consolidation<'_> {
 
 /// Fix round 1, rule 1 after the fact (see the TS). Returns the number of stretches given up.
 pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, river_threshold: f64) -> u32 {
+    let mut is_settlement = vec![0u8; state.mesh.cell_count as usize];
+    for s in &state.settlements {
+        is_settlement[s.cell_id as usize] = 1;
+    }
     let pass = Consolidation {
         state,
         spatial: get_route_spatial_cache(state),
         settlement_cells: state.settlements.iter().map(|s| s.cell_id as usize).collect(),
+        is_settlement,
         river_threshold,
+        heap: std::cell::RefCell::new(MinHeap::new()),
     };
+    let links = links_by_id(net);
     let mut removed = 0u32;
     let mut users: EdgeUsers = build_edge_users(net);
     let mut changed = true;
@@ -227,7 +254,7 @@ pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, ri
     while changed && guard < 256 {
         guard += 1;
         changed = false;
-        for li in links_by_id(net) {
+        for &li in &links {
             if pass.consolidate_link(net, &mut users, li) {
                 removed += 1;
                 changed = true;
