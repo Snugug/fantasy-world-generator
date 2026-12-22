@@ -1,21 +1,48 @@
 //! Structural and paleogeographic invariants for the `old-world` landmass template (#57).
 
-use fmg_worldgen::core::{LandmassTemplate, MapAspectId, TectonicBoundaryKind, WorldGenerationOverrides, WorldState};
+use fmg_worldgen::core::{
+    lon_lat_to_mercator_normalized, LandmassTemplate, MapAspectId, MapFormatId, MapOrientation, TectonicBoundaryKind,
+    WorldGenerationOverrides, WorldState,
+};
 use fmg_worldgen::gen::topology::generate_topology::generate_topology;
+use fmg_worldgen::gen::topology::preview::render_template_preview_rgba;
 use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
 
-const SEEDS: [u32; 15] = [1, 2, 3, 7, 13, 14, 21, 41, 42, 77, 99, 101, 256, 777, 2026];
+const SEEDS: [u32; 16] = [1, 2, 3, 7, 13, 14, 21, 41, 42, 77, 99, 101, 256, 777, 2026, 328_923];
 
-fn make_old_world(seed: u32, cells: u32, aspect: MapAspectId) -> WorldState {
-    let overrides = WorldGenerationOverrides {
-        target_cell_count: Some(cells),
-        template: Some(LandmassTemplate::OldWorld),
-        aspect_preset: Some(aspect),
-        ..Default::default()
-    };
+fn make_old_world_with(seed: u32, overrides: WorldGenerationOverrides) -> WorldState {
     let mut state = initial_world_state(seed as f64, &overrides);
     generate_topology(&mut state);
     state
+}
+
+fn make_old_world(seed: u32, cells: u32, aspect: MapAspectId) -> WorldState {
+    make_old_world_with(
+        seed,
+        WorldGenerationOverrides {
+            target_cell_count: Some(cells),
+            template: Some(LandmassTemplate::OldWorld),
+            aspect_preset: Some(aspect),
+            ..Default::default()
+        },
+    )
+}
+
+fn screen_uv(state: &WorldState) -> (Vec<f32>, Vec<f32>) {
+    let b = &state.meta.bounds;
+    let [nx_min, ny_south] = lon_lat_to_mercator_normalized(b.min_lon, b.min_lat);
+    let [nx_max, ny_north] = lon_lat_to_mercator_normalized(b.max_lon, b.max_lat);
+    let inv_x = 1.0 / (nx_max - nx_min);
+    let inv_y = 1.0 / (ny_north - ny_south);
+    let n = state.mesh.cell_count as usize;
+    let mut su = Vec::with_capacity(n);
+    let mut sv = Vec::with_capacity(n);
+    for c in 0..n {
+        let [nx, ny] = lon_lat_to_mercator_normalized(state.mesh.cell_lon[c] as f64, state.mesh.cell_lat[c] as f64);
+        su.push(((nx - nx_min) * inv_x).clamp(0.0, 1.0) as f32);
+        sv.push(((ny - ny_south) * inv_y).clamp(0.0, 1.0) as f32);
+    }
+    (su, sv)
 }
 
 #[derive(Debug)]
@@ -35,10 +62,8 @@ struct OldWorldMetrics {
     max_elev: f32,
 }
 
-fn edge_fractions(state: &WorldState) -> (Vec<(f32, bool, usize)>, Vec<(f32, bool, usize)>, f64, f64) {
+fn edge_fractions(state: &WorldState, su: &[f32], sv: &[f32]) -> (Vec<(f32, bool, usize)>, Vec<(f32, bool, usize)>, f64, f64) {
     let mesh = &state.mesh;
-    let cu = mesh.canonical_cell_u.as_ref().expect("canonical_cell_u");
-    let cv = mesh.canonical_cell_v.as_ref().expect("canonical_cell_v");
     let elev = &state.cells.elevation_meters;
     let (mut west, mut east) = (Vec::new(), Vec::new());
     let (mut n_tot, mut n_land, mut s_tot, mut s_land) = (0usize, 0usize, 0usize, 0usize);
@@ -46,7 +71,7 @@ fn edge_fractions(state: &WorldState) -> (Vec<(f32, bool, usize)>, Vec<(f32, boo
         if mesh.cell_boundary_flags[c] != 1 {
             continue;
         }
-        let (u, v, is_land) = (cu[c], cv[c], elev[c] >= 0.0);
+        let (u, v, is_land) = (su[c], sv[c], elev[c] >= 0.0);
         let min_d = u.min(1.0 - u).min(v).min(1.0 - v);
         if u == min_d || u < 0.025 {
             west.push((v, is_land, c));
@@ -123,13 +148,13 @@ fn max_interior_water_gap(cells: &mut [(f32, bool, usize)]) -> f64 {
 
 fn measure_old_world(state: &WorldState) -> OldWorldMetrics {
     let n = state.mesh.cell_count as usize;
-    let cu = state.mesh.canonical_cell_u.as_ref().expect("canonical_cell_u");
+    let (su, sv) = screen_uv(state);
     let elev = &state.cells.elevation_meters;
     let (mut land, mut lowland, mut mountain, mut max_elev) = (0usize, 0usize, 0usize, f32::NEG_INFINITY);
     let (mut w10_n, mut w10_l, mut e10_n, mut e10_l) = (0usize, 0usize, 0usize, 0usize);
     let (mut w5_n, mut w5_l, mut e5_n, mut e5_l) = (0usize, 0usize, 0usize, 0usize);
     for c in 0..n {
-        let (u, e, is_land) = (cu[c], elev[c], elev[c] >= 0.0);
+        let (u, e, is_land) = (su[c], elev[c], elev[c] >= 0.0);
         if u < 0.10 { w10_n += 1; if is_land { w10_l += 1; } }
         if u > 0.90 { e10_n += 1; if is_land { e10_l += 1; } }
         if u < 0.05 { w5_n += 1; if is_land { w5_l += 1; } }
@@ -141,7 +166,7 @@ fn measure_old_world(state: &WorldState) -> OldWorldMetrics {
         max_elev = max_elev.max(e);
     }
     let anchor_east = (e10_l as f64 / e10_n.max(1) as f64) >= (w10_l as f64 / w10_n.max(1) as f64);
-    let (mut west, mut east, north_edge_land_frac, south_edge_land_frac) = edge_fractions(state);
+    let (mut west, mut east, north_edge_land_frac, south_edge_land_frac) = edge_fractions(state, &su, &sv);
     let frac = |xs: &[(f32, bool, usize)]| xs.iter().filter(|x| x.1).count() as f64 / xs.len().max(1) as f64;
     let (anchor_cells, ocean_cells, anchored_strip5_land_frac, ocean_strip10_land_frac) = if anchor_east {
         (&mut east, &west, e5_l as f64 / e5_n.max(1) as f64, w10_l as f64 / w10_n.max(1) as f64)
@@ -212,10 +237,100 @@ fn old_world_holds_across_preview_standard_and_full_resolutions() {
 
 #[test]
 fn old_world_holds_across_landscape_and_portrait_orientations() {
-    for aspect in [MapAspectId::R4x3, MapAspectId::R9x16, MapAspectId::A4Portrait] {
-        for seed in [1u32, 14, 42, 777, 2026] {
-            let state = make_old_world(seed, 4000, aspect);
+    // Native portrait Sword Coast across 16 seeds (including 328923)
+    for seed in SEEDS {
+        let state = make_old_world(seed, 4000, MapAspectId::R9x16);
+        assert_old_world_standard(seed, 4000, MapAspectId::R9x16, &state);
+    }
+    // Native landscape (turns 0, 2) and native portrait (turns 1, 3) across formats
+    for (format, turns, aspect) in [
+        (MapFormatId::R16x9, 0.0, MapAspectId::R16x9),
+        (MapFormatId::R16x9, 2.0, MapAspectId::R16x9),
+        (MapFormatId::R16x9, 1.0, MapAspectId::R9x16),
+        (MapFormatId::R16x9, 3.0, MapAspectId::R9x16),
+        (MapFormatId::R4x3, 0.0, MapAspectId::R4x3),
+        (MapFormatId::R4x3, 1.0, MapAspectId::R3x4),
+        (MapFormatId::A4, 1.0, MapAspectId::A4Portrait),
+    ] {
+        for seed in [1u32, 14, 42, 777, 2026, 328_923] {
+            let state = make_old_world_with(
+                seed,
+                WorldGenerationOverrides {
+                    target_cell_count: Some(4000),
+                    template: Some(LandmassTemplate::OldWorld),
+                    format_id: Some(format),
+                    rotation_quarter_turns: Some(turns),
+                    ..Default::default()
+                },
+            );
             assert_old_world_standard(seed, 4000, aspect, &state);
         }
     }
+    // Native portrait across preview, standard, and full resolutions (1k–32k cells)
+    for cells in [1000u32, 4000, 16000, 32000] {
+        for seed in [42u32, 328_923] {
+            let state = make_old_world(seed, cells, MapAspectId::R9x16);
+            assert_old_world_standard(seed, cells, MapAspectId::R9x16, &state);
+        }
+    }
+}
+
+fn assert_locked_rotation_pair(
+    seed: u32,
+    ori: MapOrientation,
+    native_turns: f64,
+    rotated_turns: f64,
+    native_aspect: MapAspectId,
+) {
+    let make = |turns: f64| {
+        make_old_world_with(
+            seed,
+            WorldGenerationOverrides {
+                target_cell_count: Some(4000),
+                template: Some(LandmassTemplate::OldWorld),
+                format_id: Some(MapFormatId::R16x9),
+                rotation_quarter_turns: Some(turns),
+                landmass_orientation: Some(ori),
+                ..Default::default()
+            },
+        )
+    };
+    let s_native = make(native_turns);
+    let s_rot = make(rotated_turns);
+    assert_eq!(s_native.mesh.cell_count, s_rot.mesh.cell_count);
+    assert_eq!(
+        s_native.cells.elevation_meters, s_rot.cells.elevation_meters,
+        "locked {ori:?} world must preserve identical elevations across 90° rotation"
+    );
+    assert_old_world_standard(seed, 4000, native_aspect, &s_native);
+    let (su, sv) = screen_uv(&s_rot);
+    let (_, _, n_frac, s_frac) = edge_fractions(&s_rot, &su, &sv);
+    assert!(
+        n_frac.max(s_frac) >= 0.90 && n_frac.min(s_frac) <= 0.02,
+        "expected locked {ori:?} rotated 90° to anchor North/South, got N={n_frac:.3}, S={s_frac:.3}"
+    );
+}
+
+#[test]
+fn old_world_locked_rotation_preserves_exact_elevations_across_90_degree_turns() {
+    assert_locked_rotation_pair(328_923, MapOrientation::Portrait, 1.0, 2.0, MapAspectId::R9x16);
+    assert_locked_rotation_pair(328_923, MapOrientation::Landscape, 0.0, 1.0, MapAspectId::R16x9);
+}
+
+#[test]
+fn old_world_portrait_preview_anchors_east_or_west_edge() {
+    let (w, h) = (90u32, 160u32);
+    let rgba = render_template_preview_rgba(LandmassTemplate::OldWorld, w, h, 328_923);
+    // In preview_ramp.rs, ocean pixels are blue-dominant (b > g && b > r) whereas land is warm/green (g >= b || r >= b).
+    let is_land_px = |px: u32, py: u32| -> bool {
+        let o = ((py * w + px) * 4) as usize;
+        let (r, g, b) = (rgba[o], rgba[o + 1], rgba[o + 2]);
+        !(b > r && b > g)
+    };
+    let west_land = (0..h).filter(|&y| is_land_px(1, y)).count() as f64 / h as f64;
+    let east_land = (0..h).filter(|&y| is_land_px(w - 2, y)).count() as f64 / h as f64;
+    assert!(
+        west_land.max(east_land) >= 0.85 && west_land.min(east_land) <= 0.05,
+        "portrait Old World preview must anchor East or West side, got west={west_land:.3}, east={east_land:.3}"
+    );
 }

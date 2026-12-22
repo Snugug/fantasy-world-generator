@@ -22,7 +22,7 @@ struct OldWorldContinentalIds {
 
 /// Adds the three continental plates anchored continuously along the eastern map border.
 fn add_continental_blocks(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate) -> OldWorldContinentalIds {
-    let r = args.r;
+    let (sx, sy) = (args.span_x, args.span_y);
     let tethys_y = 0.50 + args.rng.range(-0.09, 0.09);
     let north_reach = args.rng.range(0.32, 0.52);
     let south_reach = args.rng.range(0.30, 0.50);
@@ -31,12 +31,12 @@ fn add_continental_blocks(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimeP
     let eu_u = 0.72 + args.rng.range(-0.04, 0.04);
     let eu_v = clamp(tethys_y + args.rng.range(0.24, 0.30), 0.72, 0.84);
     let (vx, vy) = (args.rng.range(-0.14, 0.14), -args.rng.range(0.42, 0.62));
-    let p_eurasia = ap.add_plate(args, eu_u * r, eu_v, Continental, vx, vy, 1.24, 0.22, ContinentTier::Primary, 0);
+    let p_eurasia = ap.add_plate(args, eu_u * sx, eu_v * sy, Continental, vx, vy, 1.24, 0.22, ContinentTier::Primary, 0);
     let eu_seeds = [
-        PlateSeed { x: 1.02 * r, y: 0.92, weight: 1.22 },
-        PlateSeed { x: 1.02 * r, y: clamp(tethys_y + 0.20, 0.64, 0.80), weight: 1.18 },
-        PlateSeed { x: 0.76 * r, y: 1.04, weight: 1.14 },
-        PlateSeed { x: north_reach * r, y: clamp(tethys_y + 0.24, 0.68, 0.84), weight: 0.96 },
+        PlateSeed { x: 1.02 * sx, y: 0.92 * sy, weight: 1.22 },
+        PlateSeed { x: 1.02 * sx, y: clamp(tethys_y + 0.20, 0.64, 0.80) * sy, weight: 1.18 },
+        PlateSeed { x: 0.76 * sx, y: 1.04 * sy, weight: 1.14 },
+        PlateSeed { x: north_reach * sx, y: clamp(tethys_y + 0.24, 0.68, 0.84) * sy, weight: 0.96 },
     ];
     ap.plates[p_eurasia].seeds.extend_from_slice(&eu_seeds);
 
@@ -44,12 +44,12 @@ fn add_continental_blocks(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimeP
     let af_u = 0.72 + args.rng.range(-0.04, 0.04);
     let af_v = clamp(tethys_y - args.rng.range(0.24, 0.30), 0.16, 0.28);
     let (vx, vy) = (args.rng.range(-0.14, 0.14), args.rng.range(0.46, 0.66));
-    let p_africa = ap.add_plate(args, af_u * r, af_v, Continental, vx, vy, 1.20, 0.22, ContinentTier::Secondary, 0);
+    let p_africa = ap.add_plate(args, af_u * sx, af_v * sy, Continental, vx, vy, 1.20, 0.22, ContinentTier::Secondary, 0);
     let af_seeds = [
-        PlateSeed { x: 1.02 * r, y: 0.08, weight: 1.22 },
-        PlateSeed { x: 1.02 * r, y: clamp(tethys_y - 0.20, 0.20, 0.36), weight: 1.18 },
-        PlateSeed { x: 0.76 * r, y: -0.04, weight: 1.14 },
-        PlateSeed { x: south_reach * r, y: clamp(tethys_y - 0.24, 0.16, 0.32), weight: 0.94 },
+        PlateSeed { x: 1.02 * sx, y: 0.08 * sy, weight: 1.22 },
+        PlateSeed { x: 1.02 * sx, y: clamp(tethys_y - 0.20, 0.20, 0.36) * sy, weight: 1.18 },
+        PlateSeed { x: 0.76 * sx, y: -0.04 * sy, weight: 1.14 },
+        PlateSeed { x: south_reach * sx, y: clamp(tethys_y - 0.24, 0.16, 0.32) * sy, weight: 0.94 },
     ];
     ap.plates[p_africa].seeds.extend_from_slice(&af_seeds);
 
@@ -57,11 +57,11 @@ fn add_continental_blocks(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimeP
     let ar_u = 0.94 + args.rng.range(-0.03, 0.03);
     let ar_v = clamp(tethys_y + args.rng.range(-0.05, 0.05), 0.38, 0.62);
     let (vx, vy) = (-args.rng.range(0.12, 0.28), args.rng.range(0.18, 0.38));
-    let p_arabia = ap.add_plate(args, ar_u * r, ar_v, Continental, vx, vy, 1.16, 0.16, ContinentTier::Secondary, 0);
+    let p_arabia = ap.add_plate(args, ar_u * sx, ar_v * sy, Continental, vx, vy, 1.16, 0.16, ContinentTier::Secondary, 0);
     let ar_seeds = [
-        PlateSeed { x: 1.06 * r, y: ar_v, weight: 1.26 },
-        PlateSeed { x: 1.04 * r, y: clamp(ar_v + 0.16, 0.54, 0.74), weight: 1.16 },
-        PlateSeed { x: 1.04 * r, y: clamp(ar_v - 0.16, 0.26, 0.46), weight: 1.16 },
+        PlateSeed { x: 1.06 * sx, y: ar_v * sy, weight: 1.26 },
+        PlateSeed { x: 1.04 * sx, y: clamp(ar_v + 0.16, 0.54, 0.74) * sy, weight: 1.16 },
+        PlateSeed { x: 1.04 * sx, y: clamp(ar_v - 0.16, 0.26, 0.46) * sy, weight: 1.16 },
     ];
     ap.plates[p_arabia].seeds.extend_from_slice(&ar_seeds);
 
@@ -70,33 +70,33 @@ fn add_continental_blocks(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimeP
 
 /// Adds the western open-ocean plates and the remnant inner-sea basin between the two arms.
 fn add_ocean_basins(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate, cont: &OldWorldContinentalIds) {
-    let r = args.r;
+    let (sx, sy) = (args.span_x, args.span_y);
     let ty = cont.tethys_y;
 
     // Inner Tethys/Mediterranean remnant oceanic plate, bounded well west of the anchored edge
     let inner_u = args.rng.range(0.32, 0.44);
     let (vx, vy) = (-args.rng.range(0.24, 0.42), args.rng.range(0.16, 0.34));
-    let p_tethys = ap.add_plate(args, inner_u * r, ty, Oceanic, vx, vy, 0.80, 0.13, ContinentTier::None, 0);
+    let p_tethys = ap.add_plate(args, inner_u * sx, ty * sy, Oceanic, vx, vy, 0.80, 0.13, ContinentTier::None, 0);
     let gulf_tip_u = args.rng.range(0.50, 0.62);
     ap.plates[p_tethys].seeds.push(PlateSeed {
-        x: gulf_tip_u * r,
-        y: clamp(ty + args.rng.range(-0.04, 0.04), 0.36, 0.64),
+        x: gulf_tip_u * sx,
+        y: clamp(ty + args.rng.range(-0.04, 0.04), 0.36, 0.64) * sy,
         weight: 0.72,
     });
 
     // Western open Atlantic oceanic plates (diverging passive margin)
     let (vx, vy) = (-args.rng.range(0.55, 0.80), args.rng.range(-0.14, 0.14));
-    let p_west_n = ap.add_plate(args, 0.04 * r, 0.75, Oceanic, vx, vy, 1.08, 0.20, ContinentTier::None, 0);
+    let p_west_n = ap.add_plate(args, 0.04 * sx, 0.75 * sy, Oceanic, vx, vy, 1.08, 0.20, ContinentTier::None, 0);
     let (vx, vy) = (-args.rng.range(0.55, 0.80), args.rng.range(-0.14, 0.14));
-    let p_west_s = ap.add_plate(args, 0.05 * r, 0.25, Oceanic, vx, vy, 1.08, 0.20, ContinentTier::None, 0);
+    let p_west_s = ap.add_plate(args, 0.05 * sx, 0.25 * sy, Oceanic, vx, vy, 1.08, 0.20, ContinentTier::None, 0);
 
     // Far-northwest Arctic-Atlantic plate keeps the NW ocean open without touching the NE land edge
     let (vx, vy) = (-args.rng.range(0.26, 0.44), args.rng.range(0.16, 0.32));
-    let p_arctic = ap.add_plate(args, 0.24 * r, 1.12, Oceanic, vx, vy, 0.86, 0.16, ContinentTier::None, 0);
+    let p_arctic = ap.add_plate(args, 0.24 * sx, 1.12 * sy, Oceanic, vx, vy, 0.86, 0.16, ContinentTier::None, 0);
 
     // Far-southwest ocean plate mirrors the NW plate for clean open southwest waters
     let (vx, vy) = (-args.rng.range(0.26, 0.44), -args.rng.range(0.16, 0.32));
-    let p_sw = ap.add_plate(args, 0.24 * r, -0.12, Oceanic, vx, vy, 0.86, 0.16, ContinentTier::None, 0);
+    let p_sw = ap.add_plate(args, 0.24 * sx, -0.12 * sy, Oceanic, vx, vy, 0.86, 0.16, ContinentTier::None, 0);
 
     let eu_id = ap.plates[cont.eurasia].id;
     let af_id = ap.plates[cont.africa].id;

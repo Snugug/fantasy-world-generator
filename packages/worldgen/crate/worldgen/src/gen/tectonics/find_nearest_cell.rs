@@ -5,8 +5,8 @@ use super::build_warp_grid::{build_warp_grid, tectonic_regime, Hotspot, Internal
 use super::extract_tectonic_boundaries::eval_plate_partition;
 use super::generate_tectonic_topology::GenerateTectonicTopologyArgs;
 use super::plate_boundaries::{plate_boundary_fields, BoundaryFields, PlateLayout};
-use crate::core::{create_prng, derive_seed, get_format_landscape_ratio, LandmassTemplate, MeshGraph, Prng, TectonicCrustKind};
-use crate::gen::mesh::format_id_of;
+use crate::core::{create_prng, derive_seed, LandmassTemplate, MeshGraph, Prng, TectonicCrustKind};
+use crate::gen::mesh::{format_id_of, landmass_orientation, sheet_spans};
 use crate::gen::noise::{create_noise_2d, Noise2D};
 use rustc_hash::FxHashSet;
 
@@ -18,7 +18,8 @@ pub struct TectonicTopologyFindNearestCell<'g, 'm> {
     pub regime: &'static TectonicRegimeConfig,
     pub mesh: &'m MeshGraph,
     pub n: usize,
-    pub r: f64,
+    pub span_x: f64,
+    pub span_y: f64,
     pub rng: Prng,
     pub name_rng: Prng,
     pub noise: Noise2D,
@@ -50,7 +51,7 @@ pub struct TectonicTopologyFindNearestCell<'g, 'm> {
 }
 
 /// Each cell's canonical position: `(cell_u, cell_v)` in the unit square (flipped as the plates
-/// ask) and `(cell_x, cell_y)` with x stretched by the landscape ratio `r`.
+/// ask) and `(cell_x, cell_y)` scaled into the landmass's native `[0, span_x] × [0, span_y]` box.
 struct CellFrame {
     cell_x: Vec<f32>,
     cell_y: Vec<f32>,
@@ -58,15 +59,15 @@ struct CellFrame {
     cell_v: Vec<f32>,
 }
 
-fn cell_frame(raw_nx: &[f32], raw_ny: &[f32], n: usize, r: f64, flip_x: bool, flip_y: bool) -> CellFrame {
+fn cell_frame(raw_nx: &[f32], raw_ny: &[f32], n: usize, span_x: f64, span_y: f64, flip_x: bool, flip_y: bool) -> CellFrame {
     let mut f = CellFrame { cell_x: vec![0f32; n], cell_y: vec![0f32; n], cell_u: vec![0f32; n], cell_v: vec![0f32; n] };
     for c in 0..n {
         let u = if flip_x { 1.0 - raw_nx[c] as f64 } else { raw_nx[c] as f64 };
         let v = if flip_y { 1.0 - raw_ny[c] as f64 } else { raw_ny[c] as f64 };
         f.cell_u[c] = u as f32;
         f.cell_v[c] = v as f32;
-        f.cell_x[c] = (u * r) as f32;
-        f.cell_y[c] = v as f32;
+        f.cell_x[c] = (u * span_x) as f32;
+        f.cell_y[c] = (v * span_y) as f32;
     }
     f
 }
@@ -125,14 +126,14 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
     let regime = tectonic_regime(tpl);
     let mesh: &'m MeshGraph = args.gen.mesh;
     let n = mesh.cell_count as usize;
-    let r = get_format_landscape_ratio(format_id_of(meta));
+    let (span_x, span_y) = sheet_spans(format_id_of(meta), landmass_orientation(meta));
     let mut rng = create_prng(derive_seed(meta.world_seed as f64, "stage:tectonics"));
     let name_rng = create_prng(derive_seed(meta.world_seed as f64, "stage:tectonics-names"));
     let noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:tectonics-noise"));
     let detail_noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:tectonics-detail"));
-    let warp = build_warp_grid(r, &noise);
-    let RegimePlates { plates, mut hotspots, flip_x, flip_y, divergent_pairs, .. } = build_regime_plates(tpl, r, &mut rng);
-    let frame = cell_frame(&args.gen.raw_nx, &args.gen.raw_ny, n, r, flip_x, flip_y);
+    let warp = build_warp_grid(span_x, span_y, &noise);
+    let RegimePlates { plates, mut hotspots, flip_x, flip_y, divergent_pairs, .. } = build_regime_plates(tpl, span_x, span_y, &mut rng);
+    let frame = cell_frame(&args.gen.raw_nx, &args.gen.raw_ny, n, span_x, span_y, flip_x, flip_y);
     for hs in hotspots.iter_mut() {
         hs.plate_idx = eval_plate_partition(hs.x, hs.y, &plates, &warp).best_idx;
     }
@@ -152,7 +153,8 @@ pub fn tectonic_topology_find_nearest_cell<'g, 'm>(args: GenerateTectonicTopolog
         regime,
         mesh,
         n,
-        r,
+        span_x,
+        span_y,
         rng,
         name_rng,
         noise,

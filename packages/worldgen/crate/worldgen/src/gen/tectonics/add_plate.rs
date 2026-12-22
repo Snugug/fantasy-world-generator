@@ -59,7 +59,7 @@ impl RegimePlatesAddPlate {
         tier: ContinentTier,
         hemisphere: i8,
     ) -> usize {
-        let r = args.r;
+        let (span_x, span_y) = (args.span_x, args.span_y);
         let rng = &mut *args.rng;
         let id = self.plates.len() as u32 + 1;
         let strike = rng.range(0.0, PI);
@@ -68,13 +68,13 @@ impl RegimePlatesAddPlate {
         let mut seeds: Vec<PlateSeed> = vec![PlateSeed { x: cx, y: cy, weight }];
         let half_span = rng.range(sub_seed_spread * 0.55, sub_seed_spread);
         seeds.push(PlateSeed {
-            x: cx + cos_s * half_span * r * 0.65,
-            y: cy + sin_s * half_span,
+            x: cx + cos_s * half_span * span_x * 0.65,
+            y: cy + sin_s * half_span * span_y,
             weight: weight * rng.range(0.9, 1.08),
         });
         seeds.push(PlateSeed {
-            x: cx - cos_s * half_span * r * 0.65,
-            y: cy - sin_s * half_span,
+            x: cx - cos_s * half_span * span_x * 0.65,
+            y: cy - sin_s * half_span * span_y,
             weight: weight * rng.range(0.9, 1.08),
         });
         if rng.next() < 0.5 {
@@ -82,16 +82,16 @@ impl RegimePlatesAddPlate {
             let perp = strike + sign * rng.range(1.1, 2.0);
             let rad = rng.range(sub_seed_spread * 0.35, sub_seed_spread * 0.7);
             seeds.push(PlateSeed {
-                x: cx + f64::cos(perp) * rad * r * 0.6,
-                y: cy + f64::sin(perp) * rad,
+                x: cx + f64::cos(perp) * rad * span_x * 0.6,
+                y: cy + f64::sin(perp) * rad * span_y,
                 weight: weight * rng.range(0.86, 1.04),
             });
         }
 
         let name = generate_plate_name(rng, crust_kind, &mut self.used_names);
         let omega = rng.range(-0.14, 0.14);
-        let pivot_x = cx + rng.range(-0.2, 0.2) * r;
-        let pivot_y = cy + rng.range(-0.2, 0.2);
+        let pivot_x = cx + rng.range(-0.2, 0.2) * span_x;
+        let pivot_y = cy + rng.range(-0.2, 0.2) * span_y;
         self.plates.push(InternalPlate {
             id,
             name,

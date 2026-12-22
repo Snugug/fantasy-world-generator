@@ -114,18 +114,18 @@ pub(super) fn sculpt_continent(
 
 /// The primary continental heart, slightly offset along the spine.
 fn raise_heart(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, c: &Continent<'_>, buf: &mut [f32]) {
-    let r = ctx.r;
+    let (sx, sy) = (ctx.span_x, ctx.span_y);
     let (ax_x, ax_y, px_x, px_y, bend_sign, scale) = (c.ax[0], c.ax[1], c.px[0], c.px[1], c.bend_sign, c.scale);
     let hdx = ax_x * ctx.rng.range(0.03, 0.08) * scale + px_x * bend_sign * ctx.rng.range(0.01, 0.05) * scale;
     let hdy = ax_y * ctx.rng.range(0.03, 0.08) * scale + px_y * bend_sign * ctx.rng.range(0.01, 0.05) * scale;
-    let head_cell = c.pick_open_cell(ctx, hdx, hdy, [0.13 * r, 0.87 * r, 0.15, 0.85]);
+    let head_cell = c.pick_open_cell(ctx, hdx, hdy, [0.13 * sx, 0.87 * sx, 0.15 * sy, 0.85 * sy]);
     let peak = if c.k.is_three { ctx.rng.range(43.0, 49.0) } else { ctx.rng.range(46.0, 52.0) };
     c.hill(ctx, buf, head_cell, peak, c.k.core_blob_power);
 }
 
 /// 2. Curved tectonic sub-blocks: two along the spine, one to the bend side, one far cape.
 fn raise_lobes(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, c: &Continent<'_>, buf: &mut [f32]) {
-    let r = ctx.r;
+    let (sx, sy) = (ctx.span_x, ctx.span_y);
     let (k, is_three) = (c.k, c.k.is_three);
     let (ax_x, ax_y, px_x, px_y, bend_sign, scale) = (c.ax[0], c.ax[1], c.px[0], c.px[1], c.bend_sign, c.scale);
     let mut lobe_targets: Vec<Lobe> = Vec::with_capacity(4);
@@ -143,7 +143,7 @@ fn raise_lobes(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, c: &Continent<
     let dy = -ax_y * rng.range(0.16, 0.25) * scale - px_y * bend_sign * rng.range(0.02, 0.08) * scale;
     lobe_targets.push(Lobe { dx, dy, peak: if is_three { [29.0, 37.0] } else { [33.0, 41.0] }, pow: k.cape_blob_power });
     for lt in &lobe_targets {
-        let cell = c.pick_open_cell(ctx, lt.dx, lt.dy, [0.11 * r, 0.89 * r, 0.13, 0.87]);
+        let cell = c.pick_open_cell(ctx, lt.dx, lt.dy, [0.11 * sx, 0.89 * sx, 0.13 * sy, 0.87 * sy]);
         let peak = ctx.rng.range(lt.peak[0], lt.peak[1]);
         c.hill(ctx, buf, cell, peak, lt.pow);
     }
@@ -151,12 +151,12 @@ fn raise_lobes(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, c: &Continent<
 
 /// 3. Three dramatic asymmetric peninsulas / capes around the core.
 fn raise_capes(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, c: &Continent<'_>, buf: &mut [f32]) {
-    let r = ctx.r;
+    let (sx, sy) = (ctx.span_x, ctx.span_y);
     let cape_count = 3;
     for kk in 0..cape_count {
         let ang = c.axis_angle + (kk as f64 / cape_count as f64) * PI * 2.0 + ctx.rng.range(-0.42, 0.42);
         let rad = ctx.rng.range(0.16, 0.26) * c.scale;
-        let cell = c.pick_open_cell(ctx, f64::cos(ang) * rad, f64::sin(ang) * rad, [0.09 * r, 0.91 * r, 0.11, 0.89]);
+        let cell = c.pick_open_cell(ctx, f64::cos(ang) * rad, f64::sin(ang) * rad, [0.09 * sx, 0.91 * sx, 0.11 * sy, 0.89 * sy]);
         let peak = ctx.rng.range(31.0, 40.0);
         c.hill(ctx, buf, cell, peak, c.k.cape_blob_power);
     }

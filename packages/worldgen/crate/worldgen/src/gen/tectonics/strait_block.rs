@@ -59,7 +59,8 @@ fn track_continental_shelves(
         part.per_cont_land_dists.push(dist);
     }
     if more_to_place {
-        if let Some(dist) = shelf_distance(ctx, |c| ctx.args.gen.h[c] as f64 >= 16.5, ctx.r + 1.5) {
+        let max_span = ctx.span_x.max(ctx.span_y);
+        if let Some(dist) = shelf_distance(ctx, |c| ctx.args.gen.h[c] as f64 >= 16.5, max_span + 1.5) {
             part.prev_land_dist = Some(dist);
         }
     }

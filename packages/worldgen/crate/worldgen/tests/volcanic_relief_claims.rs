@@ -3,15 +3,17 @@
 //! from the code.
 
 use fmg_worldgen::core::terrain_surface::volcanic_relief::{
-    build_volcano_relief_field_from_parts, evaluate_volcanic_relief_at_canonical, evaluate_volcanic_relief_at_lon_lat,
-    VolcanoReliefField,
+    build_volcano_relief_field, build_volcano_relief_field_from_parts, evaluate_volcanic_relief_at_canonical,
+    evaluate_volcanic_relief_at_lon_lat, VolcanoReliefField,
 };
 use fmg_worldgen::core::terrain_surface::volcanic_relief_profiles::{sample_volcano_spec_canonical, VolcanoReliefSpec};
 use fmg_worldgen::core::world_state::template_map_width::default_map_width_km_for_template;
 use fmg_worldgen::core::{
-    compute_world_bounds, get_format_landscape_ratio, AspectParam, ClimateBandId, GeoBounds, LandmassTemplate,
-    MapAspectId, MapFormatId, Volcano, VolcanoActivity, VolcanoKind, VolcanoTectonicSetting, WorldBoundsOptions,
+    compute_world_bounds, get_format_landscape_ratio, lon_lat_to_mercator_normalized, AspectParam, ClimateBandId,
+    GeoBounds, LandmassTemplate, MapAspectId, MapFormatId, MapOrientation, Volcano, VolcanoActivity, VolcanoKind,
+    VolcanoTectonicSetting, WorldBoundsOptions, WorldGenerationOverrides,
 };
+use fmg_worldgen::gen::world::remap_world_geometry::initial_world_state;
 
 const KINDS: [VolcanoKind; 4] = [VolcanoKind::Stratovolcano, VolcanoKind::Caldera, VolcanoKind::Shield, VolcanoKind::RiftFissure];
 
@@ -54,7 +56,8 @@ fn volcano(id: u32, kind: VolcanoKind, setting: VolcanoTectonicSetting, (lon, la
 }
 
 fn field_of(v: Volcano, template: LandmassTemplate, b: &GeoBounds) -> VolcanoReliefField {
-    build_volcano_relief_field_from_parts(&[v], 2026, template, MapFormatId::R16x9, 0, b, None, None)
+    let aspect_ratio = get_format_landscape_ratio(MapFormatId::R16x9);
+    build_volcano_relief_field_from_parts(&[v], 2026, template, aspect_ratio, 0, b, None, None)
 }
 
 /// The relief of one volcano of `kind` at the middle of a 6400 km continents map.
@@ -175,4 +178,70 @@ fn relief_looked_up_by_longitude_and_latitude_matches_the_map_position() {
     let by_lon_lat = evaluate_volcanic_relief_at_lon_lat(&field, lon, lat);
     let by_canon = evaluate_volcanic_relief_at_canonical(&field, spec.cx, spec.cy);
     assert!((by_lon_lat - by_canon).abs() < 1e-4, "{by_lon_lat} vs {by_canon}");
+}
+
+#[test]
+fn portrait_volcanoes_remain_circular_aligned_and_earth_realistic_in_native_and_locked_frames() {
+    let r = get_format_landscape_ratio(MapFormatId::R16x9);
+    // Test both native portrait (turns=1, rot_rel=0) and locked portrait rotated 90° onto landscape (turns=2, rot_rel=1)
+    for (turns, locked_ori, label) in [
+        (1.0, None, "native portrait (rot_rel=0)"),
+        (2.0, Some(MapOrientation::Portrait), "locked portrait on landscape (rot_rel=1)"),
+    ] {
+        for template in [LandmassTemplate::Pangea, LandmassTemplate::Continents, LandmassTemplate::Shattered] {
+            let mut state = initial_world_state(
+                2026.0,
+                &WorldGenerationOverrides {
+                    target_cell_count: Some(600),
+                    template: Some(template),
+                    format_id: Some(MapFormatId::R16x9),
+                    rotation_quarter_turns: Some(turns),
+                    landmass_orientation: locked_ori,
+                    ..Default::default()
+                },
+            );
+            let center_cell = (state.mesh.cell_count as usize) / 2;
+            let v_lon = state.mesh.cell_lon[center_cell] as f64;
+            let v_lat = state.mesh.cell_lat[center_cell] as f64;
+            let mut v = volcano(1, VolcanoKind::Stratovolcano, VolcanoTectonicSetting::SubductionArc, (v_lon, v_lat));
+            v.cell_id = center_cell as u32;
+            state.volcanoes = vec![v];
+
+            let field = build_volcano_relief_field(&state);
+            let spec = &field.specs[0];
+
+            // 1. Lon/lat lookup matches canonical center (no 90° rotation mismatch)
+            let by_lon_lat = evaluate_volcanic_relief_at_lon_lat(&field, v_lon, v_lat);
+            let by_canon = evaluate_volcanic_relief_at_canonical(&field, spec.cx, spec.cy);
+            assert!(
+                (by_lon_lat - by_canon).abs() < 1e-3 && by_canon > 350.0,
+                "{label} {template:?}: lon/lat={by_lon_lat} vs canon={by_canon}"
+            );
+
+            // 2. Circularity in Mercator coordinates (EW span == NS span, ratio ≈ 1.0, not r^2 = 3.16)
+            let [nx_min, ny_south] = lon_lat_to_mercator_normalized(spec.min_lon, spec.min_lat);
+            let [nx_max, ny_north] = lon_lat_to_mercator_normalized(spec.max_lon, spec.max_lat);
+            let dx_merc = (nx_max - nx_min).abs();
+            let dy_merc = (ny_north - ny_south).abs();
+            let ratio_merc = dx_merc / dy_merc;
+            assert!(
+                (0.98..=1.02).contains(&ratio_merc),
+                "{label} {template:?}: volcano bounding box not circular in Mercator: dx/dy={ratio_merc:.4}"
+            );
+
+            // 3. Earth-realistic stratovolcano diameter in kilometres (14..32 km base, 1.2..3.1 km crater)
+            let w_km = default_map_width_km_for_template(template);
+            let h_km = w_km * r; // portrait native height = w_km / (1/r)
+            let base_km = spec.base_radius * 2.0 * h_km;
+            let inner_km = spec.inner_radius * 2.0 * h_km;
+            assert!(
+                (14.0..=32.0).contains(&base_km),
+                "{label} {template:?}: base diameter {base_km:.2} km outside [14, 32]"
+            );
+            assert!(
+                (1.2..=3.1).contains(&inner_km),
+                "{label} {template:?}: inner crater {inner_km:.2} km outside [1.2, 3.1]"
+            );
+        }
+    }
 }

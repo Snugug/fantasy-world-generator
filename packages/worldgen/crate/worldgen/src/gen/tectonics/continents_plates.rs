@@ -71,29 +71,32 @@ fn compute_oceanic_velocity(
     [(dx / d_len) * spd - (dy / d_len) * skew, (dy / d_len) * spd + (dx / d_len) * skew]
 }
 
-/// 1. Place 2 or 3 generously separated continental centers.
+/// 1. Place 2 or 3 generously separated continental centers along the sheet's longer axis.
 fn continent_centers(args: &mut BuildRegimePlatesArgs<'_>) -> Vec<[f64; 2]> {
-    let r = args.r;
+    let (sx, sy) = (args.span_x, args.span_y);
+    let portrait = sy > sx;
+    let (long_span, short_span) = if portrait { (sy, sx) } else { (sx, sy) };
+    let to_xy = |along: f64, across: f64| if portrait { [across, along] } else { [along, across] };
     let target_cont = if args.rng.next() < 0.48 { 2 } else { 3 };
     let mut cont_centers: Vec<[f64; 2]> = Vec::new();
     if target_cont == 2 {
         let rng = &mut *args.rng;
-        let v1 = rng.range(0.28, 0.72);
-        let v2 = clamp(if rng.next() < 0.6 { 1.0 - v1 + rng.range(-0.18, 0.18) } else { rng.range(0.28, 0.72) }, 0.26, 0.74);
-        let x1 = rng.range(0.19, 0.31) * r;
-        let x2 = rng.range(0.69, 0.81) * r;
-        cont_centers.push([x1, v1]);
-        cont_centers.push([x2, v2]);
+        let a1 = rng.range(0.28, 0.72);
+        let a2 = clamp(if rng.next() < 0.6 { 1.0 - a1 + rng.range(-0.18, 0.18) } else { rng.range(0.28, 0.72) }, 0.26, 0.74);
+        let l1 = rng.range(0.19, 0.31) * long_span;
+        let l2 = rng.range(0.69, 0.81) * long_span;
+        cont_centers.push(to_xy(l1, a1 * short_span));
+        cont_centers.push(to_xy(l2, a2 * short_span));
     } else {
         let rng = &mut *args.rng;
         let tri_flip = if rng.next() < 0.5 { 1.0 } else { -1.0 };
-        let x0 = rng.range(0.15, 0.24) * r;
-        let y0 = if tri_flip > 0.0 { rng.range(0.24, 0.44) } else { rng.range(0.56, 0.76) };
-        let x1 = rng.range(0.43, 0.57) * r;
-        let y1 = if tri_flip > 0.0 { rng.range(0.62, 0.78) } else { rng.range(0.22, 0.38) };
-        let x2 = rng.range(0.76, 0.85) * r;
-        let y2 = if tri_flip > 0.0 { rng.range(0.24, 0.46) } else { rng.range(0.54, 0.76) };
-        let mut tri = [[x0, y0], [x1, y1], [x2, y2]];
+        let l0 = rng.range(0.15, 0.24) * long_span;
+        let a0 = (if tri_flip > 0.0 { rng.range(0.24, 0.44) } else { rng.range(0.56, 0.76) }) * short_span;
+        let l1 = rng.range(0.43, 0.57) * long_span;
+        let a1 = (if tri_flip > 0.0 { rng.range(0.62, 0.78) } else { rng.range(0.22, 0.38) }) * short_span;
+        let l2 = rng.range(0.76, 0.85) * long_span;
+        let a2 = (if tri_flip > 0.0 { rng.range(0.24, 0.46) } else { rng.range(0.54, 0.76) }) * short_span;
+        let mut tri = [to_xy(l0, a0), to_xy(l1, a1), to_xy(l2, a2)];
         let mut i = tri.len() - 1;
         while i > 0 {
             let j = rng.int(0.0, i as f64) as usize;
@@ -107,15 +110,14 @@ fn continent_centers(args: &mut BuildRegimePlatesArgs<'_>) -> Vec<[f64; 2]> {
 
 /// 2. Scatters a jittered grid of oceanic plate centres around & between the continents.
 fn scatter_ocean_points(args: &mut BuildRegimePlatesArgs<'_>, cont_centers: &[[f64; 2]]) -> Vec<[f64; 2]> {
-    let r = args.r;
+    let (sx, sy) = (args.span_x, args.span_y);
     let mut ocean_pts: Vec<[f64; 2]> = Vec::new();
-    let cols = 4.0;
-    let rows = 3.0;
-    for gy in 0..3 {
-        for gx in 0..4 {
+    let (cols, rows) = if sx >= sy { (4usize, 3usize) } else { (3usize, 4usize) };
+    for gy in 0..rows {
+        for gx in 0..cols {
             let rng = &mut *args.rng;
-            let px = ((gx as f64 + 0.5 + rng.range(-0.30, 0.30)) / cols) * (r * 1.06) - 0.03 * r;
-            let py = ((gy as f64 + 0.5 + rng.range(-0.30, 0.30)) / rows) * 1.06 - 0.03;
+            let px = ((gx as f64 + 0.5 + rng.range(-0.30, 0.30)) / cols as f64) * (sx * 1.06) - 0.03 * sx;
+            let py = ((gy as f64 + 0.5 + rng.range(-0.30, 0.30)) / rows as f64) * (sy * 1.06) - 0.03 * sy;
             let too_close = cont_centers.iter().any(|cc| crate::math::len2(px - cc[0], py - cc[1]) < 0.28);
             if !too_close {
                 ocean_pts.push([px, py]);
@@ -126,7 +128,7 @@ fn scatter_ocean_points(args: &mut BuildRegimePlatesArgs<'_>, cont_centers: &[[f
 }
 
 /// Poisson-relaxes the oceanic plate centres away from each other and from the continents.
-fn relax_ocean_points(ocean_pts: &mut [[f64; 2]], cont_centers: &[[f64; 2]], min_sep: f64, r: f64) {
+fn relax_ocean_points(ocean_pts: &mut [[f64; 2]], cont_centers: &[[f64; 2]], min_sep: f64, sx: f64, sy: f64) {
     for _ in 0..2 {
         for i in 0..ocean_pts.len() {
             let mut fx = 0.0;
@@ -153,8 +155,8 @@ fn relax_ocean_points(ocean_pts: &mut [[f64; 2]], cont_centers: &[[f64; 2]], min
                     fy += (dy / d) * (0.30 - d) * 0.45;
                 }
             }
-            ocean_pts[i][0] = clamp(p[0] + fx, -0.05 * r, 1.05 * r);
-            ocean_pts[i][1] = clamp(p[1] + fy, -0.05, 1.05);
+            ocean_pts[i][0] = clamp(p[0] + fx, -0.05 * sx, 1.05 * sx);
+            ocean_pts[i][1] = clamp(p[1] + fy, -0.05 * sy, 1.05 * sy);
         }
     }
 }
@@ -196,14 +198,14 @@ fn add_continental_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimeP
 
 /// 4. Assign oceanic plate velocities physically.
 fn add_oceanic_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate, ocean_pts: &[[f64; 2]], drift: &ContinentDrift) {
-    let r = args.r;
+    let (sx, sy) = (args.span_x, args.span_y);
     let ContinentDrift { cont_specs, min_sep, mean_cx, mean_cy } = drift;
     let (min_sep, mean_cx, mean_cy) = (*min_sep, *mean_cx, *mean_cy);
     for pt in ocean_pts {
-        let u = pt[0] / r;
-        let v = pt[1];
+        let u = pt[0] / sx;
+        let v = pt[1] / sy;
         let edge_clear = [u, 1.0 - u, v, 1.0 - v].iter().copied().fold(f64::INFINITY, f64::min);
-        let [vx, vy] = compute_oceanic_velocity(args, &cont_specs, min_sep, mean_cx, mean_cy, pt[0], pt[1], edge_clear, 1.95);
+        let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, mean_cx, mean_cy, pt[0], pt[1], edge_clear, 1.95);
         let w = args.rng.range(0.90, 1.06);
         let hemi = if pt[0] >= mean_cx { 1 } else { -1 };
         ap.add_plate(args, pt[0], pt[1], Oceanic, vx, vy, w, 0.24, ContinentTier::None, hemi);
@@ -212,15 +214,15 @@ fn add_oceanic_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlate
 
 /// 4 lightweight outer abyssal rim plates beyond the frame.
 fn add_rim_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate, drift: &ContinentDrift) {
-    let r = args.r;
+    let (sx, sy) = (args.span_x, args.span_y);
     let ContinentDrift { cont_specs, min_sep, mean_cx, mean_cy } = drift;
     let (min_sep, mean_cx, mean_cy) = (*min_sep, *mean_cx, *mean_cy);
-    let a0 = [-0.14 * r, 0.5 + args.rng.range(-0.12, 0.12)];
-    let a1 = [1.14 * r, 0.5 + args.rng.range(-0.12, 0.12)];
-    let a2 = [0.5 * r + args.rng.range(-0.12, 0.12) * r, 1.14];
-    let a3 = [0.5 * r + args.rng.range(-0.12, 0.12) * r, -0.14];
+    let a0 = [-0.14 * sx, (0.5 + args.rng.range(-0.12, 0.12)) * sy];
+    let a1 = [1.14 * sx, (0.5 + args.rng.range(-0.12, 0.12)) * sy];
+    let a2 = [0.5 * sx + args.rng.range(-0.12, 0.12) * sx, 1.14 * sy];
+    let a3 = [0.5 * sx + args.rng.range(-0.12, 0.12) * sx, -0.14 * sy];
     for [ax, ay] in [a0, a1, a2, a3] {
-        let [vx, vy] = compute_oceanic_velocity(args, &cont_specs, min_sep, mean_cx, mean_cy, ax, ay, 0.0, 2.35);
+        let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, mean_cx, mean_cy, ax, ay, 0.0, 2.35);
         let hemi = if ax >= mean_cx { 1 } else { -1 };
         ap.add_plate(args, ax, ay, Oceanic, vx, vy, 0.78, 0.22, ContinentTier::None, hemi);
     }
@@ -228,12 +230,12 @@ fn add_rim_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAdd
 
 /// The plates of the `continents` and `continent` regimes.
 pub(super) fn add_continents_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate) {
-    let r = args.r;
+    let (sx, sy) = (args.span_x, args.span_y);
     let cont_centers = continent_centers(args);
     // 2. Build interlocking Poisson-relaxed oceanic plates around & between the continents.
     let mut ocean_pts = scatter_ocean_points(args, &cont_centers);
-    let min_sep = ((r * 1.06 * 1.06) / (cont_centers.len() + ocean_pts.len()) as f64).sqrt() * 0.74;
-    relax_ocean_points(&mut ocean_pts, &cont_centers, min_sep, r);
+    let min_sep = ((sx * sy * 1.06 * 1.06) / (cont_centers.len() + ocean_pts.len()) as f64).sqrt() * 0.74;
+    relax_ocean_points(&mut ocean_pts, &cont_centers, min_sep, sx, sy);
     let mut mean_cx = 0.0;
     let mut mean_cy = 0.0;
     for cc in &cont_centers {

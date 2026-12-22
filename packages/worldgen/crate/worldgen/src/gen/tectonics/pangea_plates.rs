@@ -181,15 +181,15 @@ fn push_ring_cratons(args: &mut BuildRegimePlatesArgs<'_>, cratons: &mut Vec<Cra
 
 /// Adds each craton as a continental plate, shifted so the assembly is centred.
 fn add_craton_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate, cratons: Vec<CratonSpec>, shift_u: f64, shift_v: f64) {
-    let r = args.r;
+    let (sx, sy) = (args.span_x, args.span_y);
     for c in cratons {
         let cu = clamp(c.u + shift_u, 0.28, 0.72);
         let cv = clamp(c.v + shift_v, 0.24, 0.76);
-        let idx = ap.add_plate(args, cu * r, cv, TectonicCrustKind::Continental, c.vx, c.vy, c.weight, c.spread, c.tier, 0);
+        let idx = ap.add_plate(args, cu * sx, cv * sy, TectonicCrustKind::Continental, c.vx, c.vy, c.weight, c.spread, c.tier, 0);
         for es in c.extra_seeds {
             ap.plates[idx].seeds.push(PlateSeed {
-                x: clamp(es.u + shift_u, 0.26, 0.74) * r,
-                y: clamp(es.v + shift_v, 0.22, 0.78),
+                x: clamp(es.u + shift_u, 0.26, 0.74) * sx,
+                y: clamp(es.v + shift_v, 0.22, 0.78) * sy,
                 weight: es.weight,
             });
         }
@@ -198,7 +198,7 @@ fn add_craton_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlates
 
 /// The oceanic plate of the eastern embayment, subducting when `emb_sub`.
 fn add_embayment_plate(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate, asm: &PangeaAssembly, emb_sub: bool) {
-    let r = args.r;
+    let (sx, sy) = (args.span_x, args.span_y);
     let PangeaAssembly { mode, gulf_y, shift_u, shift_v } = *asm;
     let emb_u = if mode == 0 {
         0.79
@@ -215,19 +215,19 @@ fn add_embayment_plate(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlat
     let emb_vx = if emb_sub { -args.rng.range(0.55, 0.75) } else { args.rng.range(0.05, 0.22) };
     let emb_vy = if emb_sub { args.rng.range(0.18, 0.36) } else { args.rng.range(-0.14, 0.14) };
     let emb_w = if mode == 0 { 1.00 } else { 1.04 };
-    let p_east = ap.add_plate(args, emb_u * r, emb_v, TectonicCrustKind::Oceanic, emb_vx, emb_vy, emb_w, 0.15, ContinentTier::None, 0);
+    let p_east = ap.add_plate(args, emb_u * sx, emb_v * sy, TectonicCrustKind::Oceanic, emb_vx, emb_vy, emb_w, 0.15, ContinentTier::None, 0);
     if mode == 0 {
         let w_inner = args.rng.range(0.82, 0.90);
         ap.plates[p_east].seeds.push(PlateSeed {
-            x: clamp(0.64 + shift_u, 0.56, 0.72) * r,
-            y: emb_v,
+            x: clamp(0.64 + shift_u, 0.56, 0.72) * sx,
+            y: emb_v * sy,
             weight: w_inner,
         });
     } else if mode == 1 {
-        let sy = clamp(0.50 + args.rng.range(-0.14, 0.14), 0.34, 0.66);
+        let s_v = clamp(0.50 + args.rng.range(-0.14, 0.14), 0.34, 0.66);
         ap.plates[p_east].seeds.push(PlateSeed {
-            x: clamp(0.76 + shift_u * 0.5, 0.68, 0.84) * r,
-            y: sy,
+            x: clamp(0.76 + shift_u * 0.5, 0.68, 0.84) * sx,
+            y: s_v * sy,
             weight: 0.84,
         });
     }
@@ -236,37 +236,37 @@ fn add_embayment_plate(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlat
 /// The outer oceanic plates to the west, south, north and east; `active_sub_flank` picks the
 /// one that subducts (1 west, 0 south).
 fn add_flank_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate, active_sub_flank: u32) {
-    let r = args.r;
+    let (sx, sy) = (args.span_x, args.span_y);
     let west_sub = active_sub_flank == 1;
-    let wy = 0.50 + args.rng.range(-0.07, 0.07);
+    let wy = (0.50 + args.rng.range(-0.07, 0.07)) * sy;
     let wvx = if west_sub { args.rng.range(0.62, 0.84) } else { -args.rng.range(0.06, 0.20) };
     let wvy = args.rng.range(-0.14, 0.14);
-    let p_west = ap.add_plate(args, 0.05 * r, wy, TectonicCrustKind::Oceanic, wvx, wvy, 1.10, 0.22, ContinentTier::None, 0);
-    let wb_x = args.rng.range(0.14, 0.22) * r;
-    let wb_y = args.rng.range(0.28, 0.72);
+    let p_west = ap.add_plate(args, 0.05 * sx, wy, TectonicCrustKind::Oceanic, wvx, wvy, 1.10, 0.22, ContinentTier::None, 0);
+    let wb_x = args.rng.range(0.14, 0.22) * sx;
+    let wb_y = args.rng.range(0.28, 0.72) * sy;
     ap.plates[p_west].seeds.push(PlateSeed { x: wb_x, y: wb_y, weight: 0.74 });
 
     let south_sub = active_sub_flank == 0;
-    let sx = 0.50 * r + args.rng.range(-0.05, 0.05) * r;
+    let s_x = 0.50 * sx + args.rng.range(-0.05, 0.05) * sx;
     let svx = args.rng.range(-0.14, 0.14);
     let svy = if south_sub { args.rng.range(0.62, 0.82) } else { -args.rng.range(0.06, 0.20) };
-    let p_south = ap.add_plate(args, sx, -0.05, TectonicCrustKind::Oceanic, svx, svy, 1.08, 0.22, ContinentTier::None, 0);
-    let sb_x = args.rng.range(0.32, 0.68) * r;
-    let sb_y = args.rng.range(0.14, 0.21);
+    let p_south = ap.add_plate(args, s_x, -0.05 * sy, TectonicCrustKind::Oceanic, svx, svy, 1.08, 0.22, ContinentTier::None, 0);
+    let sb_x = args.rng.range(0.32, 0.68) * sx;
+    let sb_y = args.rng.range(0.14, 0.21) * sy;
     ap.plates[p_south].seeds.push(PlateSeed { x: sb_x, y: sb_y, weight: 0.82 });
 
-    let nx = 0.50 * r + args.rng.range(-0.05, 0.05) * r;
+    let nx = 0.50 * sx + args.rng.range(-0.05, 0.05) * sx;
     let nvx = args.rng.range(-0.16, 0.16);
     let nvy = args.rng.range(0.06, 0.22);
-    let p_north = ap.add_plate(args, nx, 1.07, TectonicCrustKind::Oceanic, nvx, nvy, 1.06, 0.22, ContinentTier::None, 0);
-    let nb_x = args.rng.range(0.32, 0.68) * r;
-    let nb_y = args.rng.range(0.79, 0.86);
+    let p_north = ap.add_plate(args, nx, 1.07 * sy, TectonicCrustKind::Oceanic, nvx, nvy, 1.06, 0.22, ContinentTier::None, 0);
+    let nb_x = args.rng.range(0.32, 0.68) * sx;
+    let nb_y = args.rng.range(0.79, 0.86) * sy;
     ap.plates[p_north].seeds.push(PlateSeed { x: nb_x, y: nb_y, weight: 0.82 });
 
-    let ey = 0.50 + args.rng.range(-0.07, 0.07);
+    let ey = (0.50 + args.rng.range(-0.07, 0.07)) * sy;
     let evx = -args.rng.range(0.32, 0.52);
     let evy = args.rng.range(-0.14, 0.14);
-    ap.add_plate(args, 1.08 * r, ey, TectonicCrustKind::Oceanic, evx, evy, 1.02, 0.22, ContinentTier::None, 0);
+    ap.add_plate(args, 1.08 * sx, ey, TectonicCrustKind::Oceanic, evx, evy, 1.02, 0.22, ContinentTier::None, 0);
 }
 
 pub fn add_pangea_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate) {

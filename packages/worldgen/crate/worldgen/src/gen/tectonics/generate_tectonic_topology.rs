@@ -62,7 +62,7 @@ fn sculpt_shattered(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
 
 /// fractious: active tectonic mosaic across open borders
 fn sculpt_fractious(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
-    let r = ctx.r;
+    let (sx, sy) = (ctx.span_x, ctx.span_y);
     let shelf_blob_power = ctx.shelf_blob_power;
     let regime = ctx.regime;
     for pi in 0..ctx.plates.len() {
@@ -86,8 +86,8 @@ fn sculpt_fractious(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
         }
     }
     for _ in 0..4 {
-        let tx = ctx.rng.range(0.14, 0.86) * r;
-        let ty = ctx.rng.range(0.14, 0.86);
+        let tx = ctx.rng.range(0.14, 0.86) * sx;
+        let ty = ctx.rng.range(0.14, 0.86) * sy;
         let c = ctx.find_nearest_cell(tx, ty, None);
         let depth = ctx.rng.range(22.0, 34.0);
         ctx.sculpt_pit(c, depth, shelf_blob_power);

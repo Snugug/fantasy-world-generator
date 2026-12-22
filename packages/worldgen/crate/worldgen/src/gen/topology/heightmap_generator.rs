@@ -4,8 +4,8 @@
 //! blocks.
 
 use super::get_blob_power::{clamp, get_blob_power, get_line_power, GRID_DIM};
-use crate::core::{derive_seed, get_format_landscape_ratio, lon_lat_to_mercator_normalized, MeshGraph, Prng, WorldMeta};
-use crate::gen::mesh::{format_id_of, invert_sheet_uv_rotation, sheet_rotation};
+use crate::core::{derive_seed, lon_lat_to_mercator_normalized, MeshGraph, Prng, WorldMeta};
+use crate::gen::mesh::{format_id_of, invert_sheet_uv_rotation, landmass_orientation, relative_sheet_rotation, sheet_spans};
 use crate::gen::noise::{create_noise_2d, Noise2D};
 
 /// `'x' | 'y' | 'xy'`.
@@ -49,7 +49,8 @@ pub struct HeightmapGenerator<'m> {
     pub rng: Prng,
     pub blob_power: f64,
     pub line_power: f64,
-    pub landscape_ratio: f64,
+    pub span_x: f64,
+    pub span_y: f64,
     pub grid_hints: Vec<i32>,
     pub change: Vec<f32>,
     pub stamp: Vec<u32>,
@@ -81,7 +82,7 @@ fn raw_sheet_coordinates(mesh: &MeshGraph, meta: &WorldMeta) -> (Vec<f32>, Vec<f
             let [nx_max, ny_north] = lon_lat_to_mercator_normalized(b.max_lon, b.max_lat);
             let span_nx = if (nx_max - nx_min).abs() > 1e-9 { nx_max - nx_min } else { 1e-9 };
             let span_ny = if (ny_north - ny_south).abs() > 1e-9 { ny_north - ny_south } else { -1e-9 };
-            let rot = sheet_rotation(meta);
+            let rot = relative_sheet_rotation(meta);
             for c in 0..n {
                 let [nx, ny] = lon_lat_to_mercator_normalized(mesh.cell_lon[c] as f64, mesh.cell_lat[c] as f64);
                 let su = clamp((nx - nx_min) / span_nx, 0.0, 1.0);
@@ -129,7 +130,7 @@ impl<'m> HeightmapGenerator<'m> {
         let blob_power = get_blob_power(n as f64);
         let line_power = get_line_power(n as f64);
         let warp_noise = create_noise_2d(derive_seed(meta.world_seed as f64, "stage:topology-coastal"));
-        let landscape_ratio = get_format_landscape_ratio(format_id_of(meta));
+        let (span_x, span_y) = sheet_spans(format_id_of(meta), landmass_orientation(meta));
 
         let (raw_nx, raw_ny) = raw_sheet_coordinates(mesh, meta);
         let grid_hints = grid_cell_hints(&raw_nx, &raw_ny);
@@ -143,7 +144,8 @@ impl<'m> HeightmapGenerator<'m> {
             rng,
             blob_power,
             line_power,
-            landscape_ratio,
+            span_x,
+            span_y,
             grid_hints,
             change: vec![0f32; n],
             stamp: vec![0u32; n],

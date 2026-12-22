@@ -83,7 +83,7 @@ fn raise_craton_hills(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
 /// (`line_power`) embayment carving inside the inner sea rather than wide `blob_power` pits
 /// that would bleed negative height across the eastern continent at high cell counts.
 fn sculpt_western_seas_and_islands(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>) {
-    let r = ctx.r;
+    let (sx, sy) = (ctx.span_x, ctx.span_y);
     let line_power = ctx.line_power;
     let island_blob_power = ctx.island_blob_power;
 
@@ -91,8 +91,8 @@ fn sculpt_western_seas_and_islands(ctx: &mut TectonicTopologyFindNearestCell<'_,
     let sea_y = 0.50 + ctx.rng.range(-0.07, 0.07);
     let sea_reach = ctx.rng.range(0.50, 0.64);
     for _ in 0..3 {
-        let tx = ctx.rng.range(0.24, sea_reach) * r;
-        let ty = clamp(sea_y + ctx.rng.range(-0.09, 0.09), 0.32, 0.68);
+        let tx = ctx.rng.range(0.24, sea_reach) * sx;
+        let ty = clamp(sea_y + ctx.rng.range(-0.09, 0.09), 0.32, 0.68) * sy;
         let c = ctx.find_nearest_cell(tx, ty, None);
         let depth = ctx.rng.range(18.0, 28.0);
         ctx.sculpt_pit(c, depth, line_power);
@@ -106,7 +106,7 @@ fn sculpt_western_seas_and_islands(ctx: &mut TectonicTopologyFindNearestCell<'_,
         } else {
             ctx.rng.range(0.14, 0.32)
         };
-        let c = ctx.find_nearest_cell(iso_u * r, iso_v, None);
+        let c = ctx.find_nearest_cell(iso_u * sx, iso_v * sy, None);
         let peak = ctx.rng.range(24.0, 31.0);
         ctx.sculpt_plate_hill(c, peak, 0, 0.0, island_blob_power, false);
     }
