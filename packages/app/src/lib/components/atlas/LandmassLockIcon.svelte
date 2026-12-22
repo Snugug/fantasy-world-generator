@@ -4,20 +4,25 @@
   const uid = $props.id();
   const maskId = `landmass-lock-cutout-${uid}`;
 
-  // Official Material Symbols Outlined (wght=300, matching wght=200 GRAD=200 optical stroke)
-  // `vpn_lock` globe subpath — masked cleanly around the enlarged padlock below.
+  // Official Material Symbols Outlined (wght=300) `public` globe — cleanly masked around the
+  // globe_clock-proportioned upper-right padlock so the cutout halo is completely uniform.
   const GLOBE_PATH =
-    'M331.5-129.46q-69.35-29.46-120.96-80.77-51.62-51.31-81.08-120.66Q100-400.23 100-480q0-79.77 29.46-149.11 29.46-69.35 80.27-120.66 50.81-51.31 119.23-80.77Q397.39-860 474.92-860q41.16 0 82.93 7.73 41.76 7.73 66.92 18.35v59.31q0 33.61-25.54 59.34-25.54 25.73-59.54 25.73H434.92v80q0 18.23-13.11 31.35-13.12 13.11-31.35 13.11h-80V-480H560q19.23 0 32.15 13.12 12.93 13.11 12.93 31.96v125.07h40q28.61 0 50.54 16 21.92 16 29.92 41.62 43.46-48.31 66.27-106.04 22.8-57.73 22.8-118.88 0-13.85-.61-32.08-.62-18.23-2.62-30.46h45q2 10 2.81 26.5t.81 32.57q0 79.77-29.46 149.43-29.46 69.65-80.77 120.96-51.31 51.31-120.35 80.77Q560.38-100 480.62-100q-79.77 0-149.12-29.46Zm103.42-12.85v-87.54q-33 0-56.5-23.5t-23.5-56.5v-40L152.77-552q-4 21.85-5.69 37.12-1.69 15.26-1.69 32.65 0 130.92 82.23 226.81 82.23 95.88 207.3 113.11Z';
+    'M331.86-129.92q-69.37-29.92-120.68-81.21-51.31-51.29-81.25-120.63Q100-401.1 100-479.93q0-78.84 29.92-148.21t81.21-120.68q51.29-51.31 120.63-81.25Q401.1-860 479.93-860q78.84 0 148.21 29.92t120.68 81.21q51.31 51.29 81.25 120.63Q860-558.9 860-480.07q0 78.84-29.92 148.21t-81.21 120.68q-51.29 51.31-120.63 81.25Q558.9-100 480.07-100q-78.84 0-148.21-29.92Zm105.91-16.85v-80.85q-34.68 0-58.46-25.23-23.77-25.23-23.77-59.84v-42.85L154-557.08q-4.23 19.23-6.42 38.38-2.19 19.14-2.19 38.79 0 127.6 83.15 222.87 83.15 95.27 209.23 110.27Zm289.38-106.46q42.85-46.85 65.16-105.35 22.3-58.5 22.3-121.56 0-103.93-56.84-189.28-56.85-85.35-152.69-124.19v18.51q0 34.49-23.78 59.72-23.77 25.23-58.45 25.23h-85.08v85.07q0 17.17-12.92 28.28-12.93 11.11-29.79 11.11h-82.37V-480h253q17.17 0 28.28 12.62 11.11 12.61 11.11 29.61v125.08h42.06q28.4 0 50.24 16.57 21.84 16.58 29.77 42.89Z';
 
-  // Enlarged padlock (~1.4× larger than stock `vpn_lock` for 20px legibility), closed shackle
-  const LOCK_CLOSED_PATH =
-    'M618-488q-16 0-27-11t-11-27v-176q0-16 11-27t27-11h18v-48q0-42 29-71t71-29q42 0 71 29t29 71v48h18q16 0 27 11t11 27v176q0 16-11 27t-27 11H618Zm62-252h112v-48q0-23-16.5-39.5T736-844q-23 0-39.5 16.5T680-788v48Z';
+  const KEYHOLE_CUTOUT = 'M704-546a34 34 0 1 0 0-68a34 34 0 1 0 0 68Z';
 
-  // Same enlarged padlock body with only the shackle swung open to the right (`lock_open_right`)
-  const LOCK_OPEN_RIGHT_PATH =
-    'M618-488q-16 0-27-11t-11-27v-176q0-16 11-27t27-11h134v-48q0-41 28.5-69.5T850-886q41 0 69.5 28.5T948-788h-44q0-22.5-15.5-38.5T850-842q-23 0-38.5 16T796-788v48h58q16 0 27 11t11 27v176q0 16-11 27t-27 11H618Z';
+  // Upper-right padlock sized to match `globe_clock`'s badge footprint (~368×450 in 960×960)
+  const LOCK_CLOSED_OUTER =
+    'M562-440q-18 0-30-12t-12-30v-196q0-18 12-30t30-12h26v-54a116 116 0 0 1 232 0v54h26q18 0 30 12t12 30v196q0 18-12 30t-30 12Z';
+  const LOCK_CLOSED_PATH = `${LOCK_CLOSED_OUTER}M638-720h132v-54a66 66 0 0 0-132 0v54Z${KEYHOLE_CUTOUT}`;
+
+  // Identical lock body with only the shackle swung open to the right (`lock_open_right`)
+  const LOCK_OPEN_RIGHT_OUTER =
+    'M562-440q-18 0-30-12t-12-30v-196q0-18 12-30t30-12h158v-54a116 116 0 0 1 232 0h-50a66 66 0 0 0-132 0v54h76q18 0 30 12t12 30v196q0 18-12 30t-30 12Z';
+  const LOCK_OPEN_RIGHT_PATH = `${LOCK_OPEN_RIGHT_OUTER}${KEYHOLE_CUTOUT}`;
 
   let lockPath = $derived(locked ? LOCK_CLOSED_PATH : LOCK_OPEN_RIGHT_PATH);
+  let maskCutoutPath = $derived(locked ? LOCK_CLOSED_OUTER : LOCK_OPEN_RIGHT_OUTER);
 </script>
 
 <svg
@@ -32,11 +37,11 @@
   <defs>
     <mask id={maskId}>
       <rect x="0" y="-960" width="960" height="960" fill="white" />
-      <path d={lockPath} fill="black" stroke="black" stroke-width="110" stroke-linejoin="round" />
+      <path d={maskCutoutPath} fill="black" stroke="black" stroke-width="130" stroke-linejoin="round" />
     </mask>
   </defs>
   <path d={GLOBE_PATH} mask="url(#{maskId})" />
-  <path d={lockPath} />
+  <path d={lockPath} fill-rule="evenodd" />
 </svg>
 
 <style>
