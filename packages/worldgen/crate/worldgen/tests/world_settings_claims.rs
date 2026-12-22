@@ -184,6 +184,26 @@ fn every_template_gets_its_own_default_width_and_an_asked_width_wins() {
     assert_eq!(params(asked).map_width_km, Some(2400.0));
 }
 
+#[test]
+fn map_width_km_always_sets_the_long_edge_in_landscape_and_portrait() {
+    let land = params(WorldGenerationOverrides {
+        aspect_preset: Some(MapAspectId::R16x9),
+        map_width_km: Some(2800.0),
+        ..Default::default()
+    }).bounds;
+    let port = params(WorldGenerationOverrides {
+        aspect_preset: Some(MapAspectId::R9x16),
+        map_width_km: Some(2800.0),
+        ..Default::default()
+    }).bounds;
+    let [lx0, ly0] = lon_lat_to_mercator_normalized(land.min_lon, land.max_lat);
+    let [lx1, ly1] = lon_lat_to_mercator_normalized(land.max_lon, land.min_lat);
+    let [px0, py0] = lon_lat_to_mercator_normalized(port.min_lon, port.max_lat);
+    let [px1, py1] = lon_lat_to_mercator_normalized(port.max_lon, port.min_lat);
+    assert!(((py1 - py0) - (lx1 - lx0)).abs() < 1e-3, "portrait height must match landscape width");
+    assert!(((px1 - px0) - (ly1 - ly0)).abs() < 1e-3, "portrait width must match landscape height");
+}
+
 // ---- Generation parameters
 
 #[test]

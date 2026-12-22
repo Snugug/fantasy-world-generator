@@ -189,8 +189,14 @@ pub fn compute_world_bounds(options: WorldBoundsOptions) -> GeoBounds {
 
     let parallel_circumference_meters =
         2.0 * std::f64::consts::PI * planet_radius_meters * f64::max(0.24, f64::cos(deg_to_rad(effective_lat)));
-    let raw_span_nx = (clamped_width_km * 1000.0) / parallel_circumference_meters;
-    let raw_span_ny = raw_span_nx / ratio;
+    // `map_width_km` always specifies the sheet's long edge (width in landscape, height in portrait)
+    // so rotating a sheet preserves its exact physical dimensions and area.
+    let long_span = (clamped_width_km * 1000.0) / parallel_circumference_meters;
+    let (raw_span_nx, raw_span_ny) = if ratio >= 1.0 {
+        (long_span, long_span / ratio)
+    } else {
+        (long_span * ratio, long_span)
+    };
 
     let max_span_nx = 0.90;
     let max_span_ny = 0.72;
