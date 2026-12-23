@@ -9,8 +9,9 @@ use super::settlement_cells_cache::settlement_cells_for;
 pub use super::edge_users::{build_edge_users, edge_keys_of, move_link, prune_unused_edges, settle_surfaces, EdgeUsers};
 pub use super::settlement_cells_cache::{tier_surface, RoadEconomyResult, UpgradeLine};
 use super::through_towns_on_the_way::{
-    charge_build_cost, end_polities, ends_joined_by_road, link_is_at_least, network_per_tonne, through_towns_on_the_way,
+    charge_build_cost, end_polities, ends_joined_by_road_tracked, link_is_at_least, network_per_tonne, through_towns_on_the_way,
 };
+use super::upgrade_valid_box::{bbox_of_cells, search_ellipse_box, union_box};
 use crate::core::WorldState;
 use crate::gen::economy_trade::{mode_cost_per_tonne_km, UpgradeCandidate, UpgradeTier};
 use crate::gen::land_network::{build_cost, build_cost_per_km, road_effective_km, LandLink, LandNetwork, RoadSurface};
@@ -49,20 +50,28 @@ struct LineUpgrade<'a> {
 }
 
 impl LineUpgrade<'_> {
-    /// The least a km of the line can cost: building and travelling at `tier`, or travelling
-    /// over road the network already has at `tier` or better.
-    fn cheapest_per_km(&self, net: &LandNetwork) -> f64 {
+    /// Admissible lower bound on cost per meter for any edge inside `ellipse_box`.
+    /// Uses spatial road occupancy so distant roads elsewhere on the planet do not collapse the A*
+    /// heuristic to near-zero.
+    fn min_cost_per_meter(&self, net: &LandNetwork, ellipse_box: [f64; 4]) -> f64 {
         let (tier, w) = (self.tier, self.w);
-        let mut cheapest_per_km = build_cost_per_km(tier) + w * mode_cost_per_tonne_km(mode_of_surface(tier));
-        for &s in net.surface_of_edge.values() {
-            if surface_rank(s) >= surface_rank(tier) {
-                cheapest_per_km = f64::min(cheapest_per_km, w * mode_cost_per_tonne_km(mode_of_surface(s)));
-            }
-            if s == RoadSurface::PavedRoad {
-                break;
-            }
+        let tier_travel = w * mode_cost_per_tonne_km(mode_of_surface(tier));
+        let mut cheapest_per_km = build_cost_per_km(tier) + tier_travel;
+        let has_paved = net.surface_of_edge.has_surface_in_box(RoadSurface::PavedRoad, ellipse_box);
+        let has_unpaved = net.surface_of_edge.has_surface_in_box(RoadSurface::UnpavedRoad, ellipse_box);
+        if has_paved {
+            let paved_reuse = w * mode_cost_per_tonne_km(mode_of_surface(RoadSurface::PavedRoad)) * REUSE_TRAVEL_SHARE;
+            cheapest_per_km = f64::min(cheapest_per_km, paved_reuse);
+        } else if tier != RoadSurface::PavedRoad && has_unpaved {
+            let unpaved_reuse = w * mode_cost_per_tonne_km(mode_of_surface(RoadSurface::UnpavedRoad)) * REUSE_TRAVEL_SHARE;
+            cheapest_per_km = f64::min(cheapest_per_km, unpaved_reuse);
+        } else if tier == RoadSurface::PavedRoad && has_unpaved {
+            let upgrade_over_unpaved =
+                (build_cost_per_km(RoadSurface::PavedRoad) - build_cost_per_km(RoadSurface::UnpavedRoad))
+                    + tier_travel * REUSE_TRAVEL_SHARE;
+            cheapest_per_km = f64::min(cheapest_per_km, upgrade_over_unpaved);
         }
-        cheapest_per_km
+        (cheapest_per_km * SETTLEMENT_PULL_SHARE) / 1000.0
     }
 
     /// The cheapest line from `start` to `goal` to build or reuse at `tier`, drawn toward
@@ -157,7 +166,7 @@ impl LineUpgrade<'_> {
 #[allow(clippy::too_many_arguments)]
 pub fn find_upgrade_line(
     state: &WorldState,
-    net: &mut LandNetwork,
+    net: &LandNetwork,
     link_idx: usize,
     tier_u: UpgradeTier,
     weighted_tonnes: f64,
@@ -177,15 +186,21 @@ pub fn find_upgrade_line(
     if link_is_at_least(net, link, tier) {
         return None;
     }
-    if ends_joined_by_road(state, net, link, tier) {
+    let mut valid_box = bbox_of_cells(state, &link.cells);
+    if ends_joined_by_road_tracked(state, net, link, tier, Some(&mut valid_box)) {
         return None;
     }
 
     let upgrade = LineUpgrade { state, tier, w, river_threshold };
-    let cheapest_per_km = upgrade.cheapest_per_km(net);
     let (current_length_km, current_per_tonne) = link_current_cost(state, net, link, river_threshold);
+    let ellipse_box = search_ellipse_box(state, start, goal, current_length_km);
+    let min_cost_per_meter = upgrade.min_cost_per_meter(net, ellipse_box);
+    valid_box = union_box(valid_box, ellipse_box);
     let status_quo = w
-        * f64::min(current_per_tonne, network_per_tonne(state, net, start, goal, river_threshold, current_per_tonne));
+        * f64::min(
+            current_per_tonne,
+            network_per_tonne(state, net, start, goal, river_threshold, current_per_tonne, Some(&mut valid_box)),
+        );
     let sett_lookup = settlement_cells_for(state);
     let scratch = scratch_for(state);
     let found = {
@@ -195,7 +210,7 @@ pub fn find_upgrade_line(
             (start, goal),
             &sett_lookup.mask,
             FindMeshPathOpts {
-                min_cost_per_meter: (cheapest_per_km * REUSE_TRAVEL_SHARE * SETTLEMENT_PULL_SHARE) / 1000.0,
+                min_cost_per_meter,
                 max_raw_meters: Some(UPGRADE_SEARCH_BOUND_RATIO * current_length_km * 1000.0),
                 max_cost: Some(if force { f64::INFINITY } else { status_quo * (1.0 + 1e-9) }),
                 scratch: Some(&mut scratch),
@@ -213,7 +228,7 @@ pub fn find_upgrade_line(
     );
 
     let candidate = upgrade.candidate(net, &net.links[link_idx], &path, tier_u, status_quo);
-    Some(UpgradeLine { cells: path, candidate })
+    Some(UpgradeLine { cells: path, candidate, valid_box })
 }
 
 /// §6.6 steps 3–4: add the line, raise every edge of it below `tier` to `tier`, and move the link

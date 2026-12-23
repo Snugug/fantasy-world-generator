@@ -162,6 +162,46 @@ pub(super) fn is_valid_migration_pt(
     cell_hint: &mut usize,
 ) -> bool {
     let (v_idx, dist_axis) = valley.station(surf, cand);
+    let mut sampler = crate::gen::terrain_ground::ground_sampler(surf.tg, surf.state);
+    is_valid_migration_pt_at(
+        surf,
+        grid,
+        cand,
+        valley,
+        (v_idx, dist_axis),
+        h_source,
+        upstream_elev,
+        freedom,
+        width_m,
+        belt_mult,
+        is_fine_pass,
+        idx,
+        n,
+        cell_hint,
+        &mut sampler,
+    )
+}
+
+/// Validates a candidate migration point given its precomputed `(v_idx, dist_axis)` and a hoisted
+/// `GroundSampler` (avoids redundant valley bucket searches and `GroundCandidates` lookups).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn is_valid_migration_pt_at(
+    surf: &HydroSurface<'_>,
+    grid: &RiverSpatialGrid,
+    cand: Point2D,
+    valley: &ValleyAxis<'_>,
+    (v_idx, dist_axis): (usize, f64),
+    h_source: f64,
+    upstream_elev: f64,
+    freedom: f64,
+    width_m: f64,
+    belt_mult: f64,
+    is_fine_pass: bool,
+    idx: usize,
+    n: usize,
+    cell_hint: &mut usize,
+    sampler: &mut crate::gen::terrain_ground::GroundSampler<'_>,
+) -> bool {
     if dist_axis > belt_min_half_width_m(surf, width_m, freedom, belt_mult, is_fine_pass) {
         let belt_half_w = belt_half_width_m(surf, cand, width_m, freedom, belt_mult, is_fine_pass);
         if dist_axis > belt_half_w {
@@ -170,7 +210,7 @@ pub(super) fn is_valid_migration_pt(
     }
     let c = surf.nearest_cell(cand[0], cand[1], *cell_hint);
     *cell_hint = c;
-    if !surf.is_strictly_inland(cand, c) {
+    if !surf.is_strictly_inland_at_cell(cand, c) {
         return false;
     }
     // Enforce coastal setback during HK migration so inland bends NEVER migrate to graze
@@ -181,13 +221,12 @@ pub(super) fn is_valid_migration_pt(
             return false;
         }
     }
-    let h_cand = surf.sample_elev_at_cell(c, cand[0], cand[1]);
     // Tight valley confinement (`3.0 m` in hills/canyons, up to `8.5 m` on flat alluvial floodplains
     // so genuine Howard-Knutson horseshoe bends can tighten & pinch off into detached oxbows, while
     // `incise_all_river_valleys` carves the final floodplain strictly downhill!).
     let terrace_wall = 3.0 + 5.5 * freedom * freedom;
     let max_h = (valley.elev[v_idx] + terrace_wall).min(upstream_elev + terrace_wall).min(h_source + 0.5);
-    if h_cand > max_h {
+    if sampler.exceeds_at_cell(c, cand[0], cand[1], max_h) {
         return false;
     }
     if idx < n.saturating_sub(6) {

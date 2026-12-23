@@ -45,10 +45,12 @@ pub struct PlanarRailGraphState<'a> {
     pub(crate) seg_buckets: Vec<Vec<BucketSeg>>,
     pub(crate) seg_seen_tick: Vec<u32>,
     pub(crate) check_tick: u32,
-    /// Bumped whenever the set of segments changes (`cross_known` answers are good while it stands).
+    /// Bumped whenever the set of segments changes (`bucket_epoch` stamps the touched squares).
     pub(crate) seg_epoch: u32,
-    /// For each half-edge asked about, `2 * (segments then + 1) + (1 if it crossed)`.
-    pub(crate) cross_known: Option<Vec<i32>>,
+    /// Last `seg_epoch` at which each 64×64 grid square's segments changed (0: never touched).
+    pub(crate) bucket_epoch: Vec<u32>,
+    /// For each half-edge asked about, `((box_epoch + 1) << 1) | crossed`.
+    pub(crate) cross_known: Option<Vec<u32>>,
     /// For each square of the track grid, a sum over the segments it holds.
     pub bucket_sig: Vec<i32>,
     /// While set, every square `would_cross_existing` reads is added to it (once).
@@ -90,6 +92,7 @@ impl<'a> PlanarRailGraphState<'a> {
             seg_seen_tick: vec![0; 256],
             check_tick: 0,
             seg_epoch: 0,
+            bucket_epoch: vec![0; RAIL_GRID_SIZE * RAIL_GRID_SIZE],
             cross_known: None,
             bucket_sig: vec![0; RAIL_GRID_SIZE * RAIL_GRID_SIZE],
             buckets_read: None,
@@ -119,6 +122,7 @@ impl<'a> PlanarRailGraphState<'a> {
         self.seg_seen_tick.fill(0);
         self.check_tick = 0;
         self.seg_epoch = 0;
+        self.bucket_epoch.fill(0);
         if let Some(ck) = self.cross_known.as_mut() {
             ck.fill(0);
         }

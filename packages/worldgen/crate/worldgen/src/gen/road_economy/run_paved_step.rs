@@ -4,6 +4,9 @@ use crate::gen::road_economy::EdgeSurfacesExt;
 use super::TransportBuild;
 use super::find_upgrade_line::{apply_upgrade_line_with_users, build_edge_users, find_upgrade_line, UpgradeLine};
 use super::through_towns_on_the_way::link_is_at_least;
+use super::upgrade_valid_box::{
+    bbox_of_cells, benefit_per_cost, better_entry, refresh_if_dirty, union_box, PoolEntry,
+};
 use crate::core::{AdministrativeTier, Settlement, WorldState};
 use crate::gen::economy_trade::{
     decide_cart_upgrades, decide_paved_upgrades, AssignmentResult, TrafficByClass, UpgradeCandidate, UpgradeDecision,
@@ -11,6 +14,7 @@ use crate::gen::economy_trade::{
 };
 use crate::gen::land_network::{LandNetwork, RoadSurface};
 use crate::gen::road_graph::{get_route_spatial_cache, half_edge_index, road_edge_key};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 
@@ -46,39 +50,17 @@ pub struct CartStepResult {
     pub searches: u32,
 }
 
-/// Benefit per unit of build cost of a candidate (Infinity for a free line that saves anything).
-fn benefit_per_cost(c: &UpgradeCandidate) -> f64 {
-    let mut cost = 0.0;
-    for v in c.build_cost_by_polity.values() {
-        cost += v;
-    }
-    let benefit = c.status_quo_cost - c.new_travel_cost;
-    if cost > 0.0 {
-        benefit / cost
-    } else if benefit > 0.0 {
-        f64::INFINITY
-    } else {
-        0.0
-    }
-}
-
-/// A first-look candidate: link index, its weight and its line.
+/// A first-look candidate: link index, its weight, its line, and exact spatial invalidation box.
 pub struct FirstLook {
     pub link_idx: usize,
     pub w: f64,
     pub line: UpgradeLine,
+    pub valid_box: [f64; 4],
 }
 
-struct PoolEntry {
-    link_idx: usize,
-    link_id: u32,
-    w: f64,
-    line: UpgradeLine,
-    ratio: f64,
-    version: u32,
-}
-
-/// Lazy greedy order (fix round 1, rule 3), see the TS. `decide` returns true when it built.
+/// Lazy greedy order (fix round 1, rule 3) with exact spatial invalidation: an upgrade whose
+/// modified edges lie strictly outside a candidate's `valid_box` (without flipping `surface_flags`)
+/// cannot change `find_upgrade_line`, so distant links skip redundant re-searches bit-exactly.
 #[allow(clippy::too_many_arguments)]
 fn greedy_upgrades(
     state: &WorldState,
@@ -89,7 +71,7 @@ fn greedy_upgrades(
     eligible: impl Fn(&LandNetwork, usize) -> bool,
     mut decide: impl FnMut(&mut LandNetwork, usize, &UpgradeLine) -> bool,
 ) -> u32 {
-    let mut version = 0u32;
+    let mut dirty_boxes: Vec<[f64; 4]> = Vec::new();
     let mut searches = 0u32;
     let mut pool: Vec<PoolEntry> = first
         .into_iter()
@@ -100,47 +82,24 @@ fn greedy_upgrades(
             ratio: benefit_per_cost(&c.line.candidate),
             line: c.line,
             version: 0,
+            valid_box: c.valid_box,
         })
         .collect();
-    let better = |x: &PoolEntry, y: &PoolEntry| -> bool { x.ratio > y.ratio || (x.ratio == y.ratio && x.link_id < y.link_id) };
     loop {
-        let mut best_idx: Option<usize> = None;
-        for k in 0..pool.len() {
-            if !eligible(net, pool[k].link_idx) {
-                continue;
-            }
-            if best_idx.is_none_or(|b| better(&pool[k], &pool[b])) {
-                best_idx = Some(k);
-            }
-        }
+        let best_idx = (0..pool.len())
+            .filter(|&k| eligible(net, pool[k].link_idx))
+            .max_by(|&a, &b| if better_entry(&pool[a], &pool[b]) { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Less });
         let Some(best_idx) = best_idx else { break };
-        if pool[best_idx].version != version {
-            searches += 1;
-            let c = &pool[best_idx];
-            let line = find_upgrade_line(state, net, c.link_idx, tier, c.w, river_threshold, false);
-            let Some(line) = line else {
-                pool.remove(best_idx);
-                continue;
-            };
-            let c = &mut pool[best_idx];
-            c.ratio = benefit_per_cost(&line.candidate);
-            c.line = line;
-            c.version = version;
-            let c = &pool[best_idx];
-            let mut still_first = true;
-            for (k, o) in pool.iter().enumerate() {
-                if k != best_idx && eligible(net, o.link_idx) && better(o, c) {
-                    still_first = false;
-                    break;
-                }
-            }
-            if !still_first {
-                continue;
-            }
+        if pool[best_idx].version != dirty_boxes.len() as u32
+            && !refresh_if_dirty(state, net, &mut pool, best_idx, &dirty_boxes, tier, river_threshold, &eligible, &mut searches)
+        {
+            continue;
         }
         let c = pool.remove(best_idx);
+        let old_box = bbox_of_cells(state, &net.links[c.link_idx].cells);
+        let new_box = bbox_of_cells(state, &c.line.cells);
         if decide(net, c.link_idx, &c.line) {
-            version += 1;
+            dirty_boxes.push(union_box(old_box, new_box));
         }
     }
     searches
@@ -153,6 +112,28 @@ pub fn links_by_id(net: &LandNetwork) -> Vec<usize> {
     idx
 }
 
+/// Evaluates initial upgrade candidates for `todo` links in parallel chunks.
+fn parallel_first_look(
+    state: &WorldState,
+    net: &LandNetwork,
+    todo: &[(usize, f64)],
+    tier: UpgradeTier,
+    river_threshold: f64,
+) -> Vec<FirstLook> {
+    let chunk_size = (todo.len().div_ceil(3)).max(100);
+    todo.par_chunks(chunk_size)
+        .flat_map(|chunk| {
+            chunk
+                .iter()
+                .filter_map(|&(li, w)| {
+                    find_upgrade_line(state, net, li, tier, w, river_threshold, false)
+                        .map(|line| FirstLook { link_idx: li, w, valid_box: line.valid_box, line })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// One pass's cart-road step (§6.6).
 pub fn run_cart_step(
     state: &WorldState,
@@ -161,18 +142,15 @@ pub fn run_cart_step(
     river_threshold: f64,
 ) -> CartStepResult {
     let links = links_by_id(net);
-    let mut searches = 0u32;
-    let mut first: Vec<FirstLook> = Vec::new();
-    for li in links {
-        let w = weight_by_link.get(&(net.links[li].id as u32)).copied().unwrap_or(0.0);
-        if !(w > 0.0) || link_is_at_least(net, &net.links[li], RoadSurface::UnpavedRoad) {
-            continue;
-        }
-        searches += 1;
-        if let Some(line) = find_upgrade_line(state, net, li, UpgradeTier::UnpavedRoad, w, river_threshold, false) {
-            first.push(FirstLook { link_idx: li, w, line });
-        }
-    }
+    let todo: Vec<(usize, f64)> = links
+        .into_iter()
+        .filter_map(|li| {
+            let w = weight_by_link.get(&(net.links[li].id as u32)).copied().unwrap_or(0.0);
+            (w > 0.0 && !link_is_at_least(net, &net.links[li], RoadSurface::UnpavedRoad)).then_some((li, w))
+        })
+        .collect();
+    let mut searches = todo.len() as u32;
+    let first = parallel_first_look(state, net, &todo, UpgradeTier::UnpavedRoad, river_threshold);
     let mut decisions: Vec<UpgradeDecision> = Vec::new();
     let mut edge_users = build_edge_users(net);
     searches += greedy_upgrades(
@@ -227,43 +205,30 @@ pub fn run_paved_step(
     committed: &mut BTreeMap<u32, f64>,
     river_threshold: f64,
 ) -> PavedStepResult {
-    let mut available: BTreeMap<u32, f64> = BTreeMap::new();
-    for (&id, &v) in budgets {
-        available.insert(id, f64::max(0.0, v - committed.get(&id).copied().unwrap_or(0.0)));
-    }
-    let links = links_by_id(net);
-    // `new Map(settlements.map(s => [s.id, s]))`: a later duplicate id wins.
+    let mut available: BTreeMap<u32, f64> = budgets
+        .iter()
+        .map(|(&id, &v)| (id, f64::max(0.0, v - committed.get(&id).copied().unwrap_or(0.0))))
+        .collect();
     let mut settlement_by_id: FxHashMap<u32, &Settlement> = FxHashMap::default();
     for s in &state.settlements {
         settlement_by_id.insert(s.id, s);
     }
-    let mut searches = 0u32;
-
-    let mut first: Vec<FirstLook> = Vec::new();
-    for li in links {
-        let w = weight_by_link.get(&(net.links[li].id as u32)).copied().unwrap_or(0.0);
-        if !(w > 0.0) || link_is_at_least(net, &net.links[li], RoadSurface::PavedRoad) {
-            continue;
-        }
-        searches += 1;
-        if let Some(line) = find_upgrade_line(state, net, li, UpgradeTier::PavedRoad, w, river_threshold, false) {
-            first.push(FirstLook { link_idx: li, w, line });
-        }
-    }
+    let todo: Vec<(usize, f64)> = links_by_id(net)
+        .into_iter()
+        .filter_map(|li| {
+            let w = weight_by_link.get(&(net.links[li].id as u32)).copied().unwrap_or(0.0);
+            (w > 0.0 && !link_is_at_least(net, &net.links[li], RoadSurface::PavedRoad)).then_some((li, w))
+        })
+        .collect();
+    let mut searches = todo.len() as u32;
+    let first = parallel_first_look(state, net, &todo, UpgradeTier::PavedRoad, river_threshold);
     let first_look: Vec<UpgradeCandidate> = first.iter().map(|c| c.line.candidate.clone()).collect();
-
     let eligible = |net: &LandNetwork, li: usize| -> bool {
         let link = &net.links[li];
-        for id in [link.from_settlement_id, link.to_settlement_id] {
-            if let Some(s) = settlement_by_id.get(&id) {
-                if is_seat(s) || on_paved_road(net, s.cell_id as usize) {
-                    return true;
-                }
-            }
-        }
-        false
+        [link.from_settlement_id, link.to_settlement_id].iter().any(|id| {
+            settlement_by_id.get(id).is_some_and(|s| is_seat(s) || on_paved_road(net, s.cell_id as usize))
+        })
     };
-
     let mut decisions: Vec<UpgradeDecision> = Vec::new();
     let mut edge_users = build_edge_users(net);
     searches += greedy_upgrades(
@@ -278,10 +243,8 @@ pub fn run_paved_step(
             let built = d.built;
             if built {
                 apply_upgrade_line_with_users(state, net, li, line, UpgradeTier::PavedRoad, Some(&mut edge_users));
-                let paid = d.paid_by_polity.as_ref().unwrap_or(&d.candidate.build_cost_by_polity);
-                for (&polity, &cost) in paid {
-                    let prev = committed.get(&polity).copied().unwrap_or(0.0);
-                    committed.insert(polity, prev + cost);
+                for (&polity, &cost) in d.paid_by_polity.as_ref().unwrap_or(&d.candidate.build_cost_by_polity) {
+                    *committed.entry(polity).or_insert(0.0) += cost;
                 }
             }
             decisions.push(d);

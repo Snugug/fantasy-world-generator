@@ -8,8 +8,8 @@ use crate::core::{Settlement, WorldState};
 use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
 use crate::gen::triangulation::Triangulation;
 use rustc_hash::FxHashSet;
-use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicI8, AtomicU32, Ordering};
 
 /// Index into `mesh.cellNeighborIds` of the half-edge u -> v; panics when u and v are not neighbours.
 pub fn half_edge_index(state: &WorldState, u: usize, v: usize) -> usize {
@@ -215,12 +215,12 @@ pub struct NeighborDist {
 /// `PlanarRoadGraphState`. The TS object holds its `state`; here the methods that read the world
 /// take it as an argument. The search caches (`dryHalfEdge`, the crossing memo and tick) are
 /// interior-mutable so searches can read the graph while they fill them.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PlanarRoadGraphState {
     pub edges: BTreeSet<RoadEdgeKey>,
     pub nodes: BTreeSet<usize>,
     pub near_road_node_count: Vec<u8>,
-    pub dry_half_edge: Vec<Cell<i8>>,
+    pub dry_half_edge: Vec<AtomicI8>,
     pub node_neighbors: BTreeMap<usize, BTreeSet<usize>>,
     pub node_neighbor_dists: BTreeMap<usize, Vec<NeighborDist>>,
     pub segments: Vec<RoadSegment>,
@@ -229,15 +229,13 @@ pub struct PlanarRoadGraphState {
     pub(crate) min_ny: f64,
     pub(crate) inv_span_nx: f64,
     pub(crate) inv_span_ny: f64,
-    pub seg_seen_tick: RefCell<Vec<i64>>,
-    pub check_tick: Cell<i64>,
     pub node_nx: Vec<f64>,
     pub node_ny: Vec<f64>,
     pub cell_count: usize,
     /// `edges` again, as `low * cellCount + high`.
     pub edge_numbers: FxHashSet<usize>,
-    /// `would_cross_existing_at`'s answers by half-edge: (segments checked, crossed).
-    cross_by_half_edge: RefCell<Vec<(u32, bool)>>,
+    /// `would_cross_existing_at`'s answers by half-edge: `(segments_checked << 1) | crossed`.
+    cross_by_half_edge: Vec<AtomicU32>,
     /// `edges` again, by mesh half-edge (both halves of each edge between mesh neighbours).
     pub edge_by_half_edge: Vec<bool>,
 }
@@ -250,11 +248,12 @@ impl PlanarRoadGraphState {
         let span_x = f64::max(1e-6, (nx1 - nx0).abs());
         let span_y = f64::max(1e-6, (ny1 - ny0).abs());
         let n = state.mesh.cell_count as usize;
+        let he_len = state.mesh.cell_neighbor_ids.len();
         PlanarRoadGraphState {
             edges: BTreeSet::new(),
             nodes: BTreeSet::new(),
             near_road_node_count: vec![0; n],
-            dry_half_edge: (0..state.mesh.cell_neighbor_ids.len()).map(|_| Cell::new(0)).collect(),
+            dry_half_edge: (0..he_len).map(|_| AtomicI8::new(0)).collect(),
             node_neighbors: BTreeMap::new(),
             node_neighbor_dists: BTreeMap::new(),
             segments: Vec::new(),
@@ -263,14 +262,12 @@ impl PlanarRoadGraphState {
             min_ny: f64::min(ny0, ny1),
             inv_span_nx: ROAD_GRID_SIZE as f64 / span_x,
             inv_span_ny: ROAD_GRID_SIZE as f64 / span_y,
-            seg_seen_tick: RefCell::new(vec![0; 256]),
-            check_tick: Cell::new(0),
             node_nx,
             node_ny,
             cell_count: n,
             edge_numbers: FxHashSet::default(),
-            cross_by_half_edge: RefCell::default(),
-            edge_by_half_edge: vec![false; state.mesh.cell_neighbor_ids.len()],
+            cross_by_half_edge: (0..he_len).map(|_| AtomicU32::new(0)).collect(),
+            edge_by_half_edge: vec![false; he_len],
         }
     }
 
@@ -306,13 +303,11 @@ impl PlanarRoadGraphState {
     /// seen crossing keeps crossing (while it is not an edge), and one seen clear of the first `k`
     /// segments only needs segments `k..` checked.
     pub fn would_cross_existing_at(&self, u: usize, v: usize, i: usize) -> bool {
-        let now = self.segments.len();
-        let mut cache = self.cross_by_half_edge.borrow_mut();
-        if cache.is_empty() {
-            cache.resize(self.dry_half_edge.len(), (0, false));
-        }
-        let (k, crossed) = cache[i];
-        if k as usize == now {
+        let now = self.segments.len() as u32;
+        let packed = self.cross_by_half_edge[i].load(Ordering::Relaxed);
+        let k = packed >> 1;
+        let crossed = (packed & 1) != 0;
+        if k == now {
             return crossed;
         }
         let cc = self.cell_count;
@@ -323,7 +318,7 @@ impl PlanarRoadGraphState {
         } else {
             planar_road_graph_state_crosses_since(self, u, v, k as usize)
         };
-        cache[i] = (now as u32, crosses);
+        self.cross_by_half_edge[i].store((now << 1) | u32::from(crosses), Ordering::Relaxed);
         crosses
     }
 

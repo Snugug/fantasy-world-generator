@@ -1,10 +1,9 @@
 //! Find mesh path (`FindMeshPathOpts`, `find_mesh_path`, `collect_settlement_hinterland`) for road graph.
 
 use super::compute_delaunay_and_urquhart_edges::PlanarRoadGraphState;
-use super::get_route_spatial_cache::{create_route_search_scratch, get_route_spatial_cache, is_dry_land_cell, RouteSearchScratch, RouteSpatialCache, DEG_TO_RAD};
+use super::get_route_spatial_cache::{create_route_search_scratch, get_route_spatial_cache, is_dry_land_cell, RouteSearchScratch, RouteSpatialCache};
 use super::smooth_single_road_chain_coords::{has_dry_cell_crossing, MeshPathResult, SettlementByCell};
 use crate::core::WorldState;
-use crate::core::geo::haversine_meters;
 use crate::indexed_heap::OpenSet;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use std::collections::BTreeSet;
@@ -26,8 +25,6 @@ struct MeshSearch<'a, F: FnMut(usize, usize, usize) -> f64> {
     edge_cost: F,
     no_settlements: SettlementByCell<'a>,
     goal_cell: usize,
-    goal_lon: f64,
-    goal_lat: f64,
     heuristic_factor: f64,
     max_raw_meters: f64,
     max_cost: f64,
@@ -63,10 +60,10 @@ impl<F: FnMut(usize, usize, usize) -> f64> MeshSearch<'_, F> {
         if !is_dry_land_cell(state, nb) {
             return false;
         }
-        let mut dc = road_graph.dry_half_edge[i].get();
+        let mut dc = road_graph.dry_half_edge[i].load(std::sync::atomic::Ordering::Relaxed);
         if dc == 0 {
             dc = if has_dry_cell_crossing(state, cur, nb, &self.no_settlements) { 1 } else { -1 };
-            road_graph.dry_half_edge[i].set(dc);
+            road_graph.dry_half_edge[i].store(dc, std::sync::atomic::Ordering::Relaxed);
         }
         if dc < 0 {
             return false;
@@ -76,13 +73,14 @@ impl<F: FnMut(usize, usize, usize) -> f64> MeshSearch<'_, F> {
 
     /// Whether a path of `tentative_raw` meters to `nb` could still reach the goal within
     /// `max_raw_meters`.
-    fn within_raw_budget(&mut self, nb: usize, nb_lon: f64, nb_lat: f64, tentative_raw: f64) -> bool {
+    fn within_raw_budget(&mut self, nb: usize, tentative_raw: f64) -> bool {
         if self.max_raw_meters < f64::INFINITY {
             let gen = self.gen;
             let rem_straight = if self.to_goal_stamp[nb] == gen {
                 self.to_goal[nb]
             } else {
-                let r = haversine_meters(nb_lon, nb_lat, self.goal_lon, self.goal_lat, self.state.meta.planet_radius_meters) * 0.985;
+                // Chord length on the sphere is strictly <= geodesic arc length (admissible, trig-free).
+                let r = self.spatial.chord_meters(nb, self.goal_cell, self.state.meta.planet_radius_meters) * 0.985;
                 self.to_goal[nb] = r;
                 self.to_goal_stamp[nb] = gen;
                 r
@@ -98,7 +96,6 @@ impl<F: FnMut(usize, usize, usize) -> f64> MeshSearch<'_, F> {
     /// queueing those it improves within the cost budget.
     fn relax_neighbors(&mut self, open: &mut OpenSet, cur: usize, cur_g: f64) {
         let (mesh, gen) = (&self.state.mesh, self.gen);
-        let (goal_lon, goal_lat) = (self.goal_lon, self.goal_lat);
         let cur_raw = self.raw_meters[cur];
         let s = mesh.cell_neighbor_offsets[cur] as usize;
         let e = mesh.cell_neighbor_offsets[cur + 1] as usize;
@@ -113,9 +110,7 @@ impl<F: FnMut(usize, usize, usize) -> f64> MeshSearch<'_, F> {
             }
 
             let tentative_raw = cur_raw + self.spatial.half_edge_dist_meters[i] as f64;
-            let nb_lat = mesh.cell_lat[nb] as f64;
-            let nb_lon = mesh.cell_lon[nb] as f64;
-            if !self.within_raw_budget(nb, nb_lon, nb_lat, tentative_raw) {
+            if !self.within_raw_budget(nb, tentative_raw) {
                 continue;
             }
 
@@ -126,10 +121,12 @@ impl<F: FnMut(usize, usize, usize) -> f64> MeshSearch<'_, F> {
             let tentative_g = cur_g + step_cost;
             let best_nb_g = if self.stamp[nb] == gen { self.g_score[nb] } else { f64::INFINITY };
             if tentative_g < best_nb_g {
-                let cos_upper = f64::cos(f64::min(89.9, f64::max(nb_lat.abs(), goal_lat.abs())) * DEG_TO_RAD);
-                let dx_h = (nb_lon - goal_lon) * cos_upper;
-                let dy_h = nb_lat - goal_lat;
-                let h = (dx_h * dx_h + dy_h * dy_h).sqrt() * self.heuristic_factor;
+                // Chord distance * min_cost_per_meter is trig-free and strictly <= arc * min_cost_per_meter.
+                let h = if nb == self.goal_cell {
+                    0.0
+                } else {
+                    self.spatial.chord_meters(nb, self.goal_cell, self.heuristic_factor)
+                };
                 if tentative_g + h > self.max_cost {
                     continue;
                 }
@@ -223,9 +220,7 @@ pub fn find_mesh_path(
         edge_cost,
         no_settlements: SettlementByCell::default(),
         goal_cell,
-        goal_lon: mesh.cell_lon[goal_cell] as f64,
-        goal_lat: mesh.cell_lat[goal_cell] as f64,
-        heuristic_factor: DEG_TO_RAD * meta.planet_radius_meters * opts.min_cost_per_meter,
+        heuristic_factor: meta.planet_radius_meters * opts.min_cost_per_meter,
         max_raw_meters,
         max_cost,
         gen,

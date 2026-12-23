@@ -117,7 +117,16 @@ impl Emit<'_, '_> {
     pub fn emit_routes(&mut self) {
         let chains = std::mem::take(&mut self.chains.chains);
         super::emit_routes_par::prelay_independent_chains(self, &chains);
-        for ch in &chains {
+        let mut branch_waves = 0usize;
+        for (ci, ch) in chains.iter().enumerate() {
+            if branch_waves < 6 && ci > 0 {
+                let (pre, suf) = laid_extent(&ch.cells, |k| self.trunks.edge_route.contains_key(&k));
+                if ((pre > 0 && pre < ch.cells.len() - 1) || (suf < ch.cells.len() - 1 && suf > pre))
+                    && super::emit_routes_par::prelay_ready_branch_wave(self, &chains[ci..])
+                {
+                    branch_waves += 1;
+                }
+            }
             self.emit_chain(ch);
         }
         self.chains.chains = chains;
@@ -190,23 +199,47 @@ impl Emit<'_, '_> {
     /// curve away opens broadly instead of hooking off a short throat.
     fn lay_chain(&mut self, ch: &Chain, ends: &StretchEnds) -> (Laid, Option<OnTrunk>, Option<OnTrunk>) {
         let (head_trunk, tail_trunk) = (ends.head_trunk, ends.tail_trunk);
+        let head_plan = head_trunk.and_then(|ht| self.prepare_trunk_junction(ht, ends.s_u, ch.cells[ends.pre], ch.cells[ends.pre + 1]));
+        let tail_plan = tail_trunk.and_then(|tt| self.prepare_trunk_junction(tt, ends.s_v, ch.cells[ends.suf], ch.cells[ends.suf - 1]));
         let throats: &[f64] = if head_trunk.is_some() || tail_trunk.is_some() { &JUNCTION_THROATS_M } else { &[0.0] };
+        let max_choice = head_plan.as_ref().map_or(0, |p| p.len()).max(tail_plan.as_ref().map_or(0, |p| p.len())).min(64);
         let mut first: Option<(Laid, Option<OnTrunk>, Option<OnTrunk>)> = None;
         for &throat_meters in throats {
-            for choice in 0..64 {
-                let h = head_trunk.and_then(|ht| self.on_trunk(ht, ends.s_u, ch.cells[ends.pre], ch.cells[ends.pre + 1], choice));
-                let t = tail_trunk.and_then(|tt| self.on_trunk(tt, ends.s_v, ch.cells[ends.suf], ch.cells[ends.suf - 1], choice));
+            let mut choice = 0usize;
+            let mut need_uns = false;
+            while choice < 64 {
+                let h = head_trunk.and_then(|ht| head_plan.as_ref().and_then(|p| self.on_trunk_choice(ht, p, choice)));
+                let t = tail_trunk.and_then(|tt| tail_plan.as_ref().and_then(|p| self.on_trunk_choice(tt, p, choice)));
                 if choice > 0 && h.is_none() && t.is_none() {
                     break;
                 }
+                // After choices 0 and 1 both cross, pre-lay the next batch of choices in parallel into memo.laid.
+                if choice == 2 && max_choice >= 4 {
+                    super::emit_routes_par::prelay_choice_batch(
+                        self,
+                        ch,
+                        (ends.s_u, ends.s_v, ends.pre, ends.suf, ends.head_trunk, ends.tail_trunk, ends.at_u, ends.at_v),
+                        (head_plan.as_ref(), tail_plan.as_ref()),
+                        throat_meters,
+                        2..max_choice.min(8),
+                        need_uns,
+                    );
+                } else if choice > 2 && (choice - 2).is_multiple_of(6) && choice + 1 < max_choice {
+                    super::emit_routes_par::prelay_choice_batch(
+                        self,
+                        ch,
+                        (ends.s_u, ends.s_v, ends.pre, ends.suf, ends.head_trunk, ends.tail_trunk, ends.at_u, ends.at_v),
+                        (head_plan.as_ref(), tail_plan.as_ref()),
+                        throat_meters,
+                        choice..(choice + 6).min(max_choice),
+                        need_uns,
+                    );
+                }
                 let mut lay = self.lay_with(ch, ends, &h, &t, throat_meters, true);
-                // Smoothing slides the line within its cells; where that takes it across a line already
-                // drawn, the stretch is laid as it lay before smoothing.
                 if self.crosses_other(&lay.coords, head_trunk, tail_trunk) {
+                    need_uns = true;
                     lay = self.lay_with(ch, ends, &h, &t, throat_meters, false);
                 }
-                // Nor any track already drawn: a branch leaving early runs beside the track through
-                // cells other lines may also cross.
                 let crosses_trunk = |end: &Option<OnTrunk>, trunk: Option<usize>| {
                     end.is_some() && trunk.is_some_and(|i| crosses_track(&lay.coords, &self.trunks.out[i].coordinates))
                 };
@@ -217,6 +250,7 @@ impl Emit<'_, '_> {
                     return (lay, h, t);
                 }
                 first.get_or_insert((lay, h, t));
+                choice += 1;
             }
         }
         first.unwrap()

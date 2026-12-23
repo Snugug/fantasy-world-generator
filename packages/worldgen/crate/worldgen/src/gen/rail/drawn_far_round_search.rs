@@ -2,11 +2,9 @@
 //! reversing, and the pairs of stations far round by them (per station in parallel when it can).
 
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
-
-use super::drawn_readings::{settlement_of, DrawnFault, DrawnFaults, FarRoundLimits, Track};
-use crate::core::geo::haversine_meters;
-use crate::core::{Route, WorldState};
+use super::drawn_readings::{DrawnFault, DrawnFaults, FarRoundLimits, Track};
+use crate::core::geo::{haversine_lat_lower_bound_meters, haversine_meters};
+use crate::core::Route;
 use crate::gen::min_heap::MinHeap;
 use crate::math::dot;
 
@@ -67,12 +65,16 @@ impl Scratch {
 
 /// The drawn network as tracks out of each station, and what the search reads of the world.
 pub(super) struct FarRoundSearch<'s> {
-    pub state: &'s WorldState,
-    pub by_id: &'s FxHashMap<i64, usize>,
     /// The stations, ascending ids.
     pub stations: &'s [i32],
-    /// The tracks out of each station (by its index in `stations`).
-    pub tracks: &'s [Vec<usize>],
+    /// Precomputed station coordinates (indexed by station index `0..stations.len()`).
+    pub station_lon: &'s [f64],
+    pub station_lat: &'s [f64],
+    /// Whether station `from` has any station `to_i > from` within straight-line fault range.
+    pub has_near_after: &'s [bool],
+    /// CSR offsets into `track_flat` for each station index `0..stations.len()`.
+    pub track_offsets: &'s [u32],
+    pub track_flat: &'s [usize],
     pub all: &'s [Track],
     pub rail: &'s [&'s Route],
     /// Whether trains may turn at each station (by its index in `stations`).
@@ -83,20 +85,28 @@ pub(super) struct FarRoundSearch<'s> {
 }
 
 impl FarRoundSearch<'_> {
+    #[inline]
+    fn tracks_of(&self, i: usize) -> &[usize] {
+        &self.track_flat[self.track_offsets[i] as usize..self.track_offsets[i + 1] as usize]
+    }
+
     /// Km from station `from` (an index) to each station by rail without reversing, turning (with
-    /// `turns`) where trains turn.
-    fn run_from(&self, from: usize, turns: bool, best: &mut Reached, work: &mut Work) {
+    /// `turns`) where trains turn. When `max_km` is finite, stops popping once distance exceeds it.
+    fn run_from(&self, from: usize, turns: bool, max_km: f64, best: &mut Reached, work: &mut Work) {
         best.gen += 1;
         best.order.clear();
         work.seen.fill(f64::INFINITY);
         work.state_km.clear();
         work.state_track.clear();
         work.heap.clear();
-        for &ti in &self.tracks[from] {
+        for &ti in self.tracks_of(from) {
             work.reach(self.all, ti, self.all[ti].km);
         }
         while let Some((id, _)) = work.heap.pop() {
             let k = work.state_km[id as usize];
+            if k > max_km {
+                break;
+            }
             let arrived = &self.all[work.state_track[id as usize]];
             if work.seen[arrived.slot] < k {
                 continue;
@@ -112,7 +122,7 @@ impl FarRoundSearch<'_> {
             }
             let via = self.rail[arrived.route];
             let turn = turns && self.turns_at[at_i];
-            for &ti in &self.tracks[at_i] {
+            for &ti in self.tracks_of(at_i) {
                 let t = &self.all[ti];
                 if !std::ptr::eq(self.rail[t.route], via) && (turn || !(-dot(arrived.in_tangent, t.tangent) < self.carry_cos)) {
                     work.reach(self.all, ti, k + t.km);
@@ -129,24 +139,34 @@ impl FarRoundSearch<'_> {
     /// Gives `on_pair` each station after `from` (an index) that is far round from it (stopping,
     /// false, when it says so).
     fn pairs_from(&self, sc: &mut Scratch, from: usize, mut on_pair: impl FnMut(DrawnFault) -> bool) -> bool {
-        self.run_from(from, false, &mut sc.linked, &mut sc.work);
-        let a = settlement_of(self.state, self.by_id, self.stations[from] as i64);
+        if !self.has_near_after[from] {
+            return true;
+        }
+        self.run_from(from, false, f64::INFINITY, &mut sc.linked, &mut sc.work);
+        let (a_lon, a_lat) = (self.station_lon[from], self.station_lat[from]);
+        let max_straight_m = self.limits.neighbour_km.max(self.limits.far_km) * 1000.0;
+        let max_short_km =
+            (self.limits.neighbour_km * self.limits.neighbour_detour).max(self.limits.far_km * self.limits.far_detour);
         let mut best_ran = false;
         for &to_i in &sc.linked.order {
             if to_i <= from {
                 continue;
             }
-            let b = settlement_of(self.state, self.by_id, self.stations[to_i] as i64);
-            let straight = haversine_meters(a.lon, a.lat, b.lon, b.lat, self.r_m) / 1000.0;
+            let (b_lon, b_lat) = (self.station_lon[to_i], self.station_lat[to_i]);
+            if haversine_lat_lower_bound_meters(a_lon, a_lat, b_lon, b_lat, self.r_m) >= max_straight_m {
+                continue;
+            }
+            let straight = haversine_meters(a_lon, a_lat, b_lon, b_lat, self.r_m) / 1000.0;
             if !self.over_limit(straight, sc.linked.km[to_i]) {
                 continue;
             }
             if !best_ran {
-                self.run_from(from, true, &mut sc.shortest, &mut sc.work);
+                self.run_from(from, true, max_short_km, &mut sc.shortest, &mut sc.work);
                 best_ran = true;
             }
             let pair = DrawnFault::FarRound(self.stations[from] as u32, self.stations[to_i] as u32);
-            if self.over_limit(straight, sc.shortest.get(to_i).unwrap_or(f64::NAN)) && !on_pair(pair) {
+            let short_km = sc.shortest.get(to_i).unwrap_or(f64::INFINITY);
+            if self.over_limit(straight, short_km) && !on_pair(pair) {
                 return false;
             }
         }
@@ -193,5 +213,31 @@ impl FarRoundSearch<'_> {
             }
         }
         Some(out)
+    }
+
+    /// Subset of `only` that are still far-round faults in this network (runs Dijkstra only from
+    /// the distinct `a` stations appearing in `DrawnFault::FarRound(a, _)` of `only`).
+    pub fn remaining_of(&self, only: &DrawnFaults) -> DrawnFaults {
+        let mut from_ids: Vec<i32> = only
+            .iter()
+            .filter_map(|&f| match f {
+                DrawnFault::FarRound(a, _) => Some(a as i32),
+                _ => None,
+            })
+            .collect();
+        from_ids.sort_unstable();
+        from_ids.dedup();
+        let mut sc = Scratch::new(self.rail.len(), self.stations.len());
+        let mut out = DrawnFaults::new();
+        for id in from_ids {
+            let Ok(from) = self.stations.binary_search(&id) else { continue };
+            self.pairs_from(&mut sc, from, |pair| {
+                if only.contains(&pair) {
+                    out.insert(pair);
+                }
+                true
+            });
+        }
+        out
     }
 }

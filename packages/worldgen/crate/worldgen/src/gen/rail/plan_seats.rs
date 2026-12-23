@@ -71,16 +71,20 @@ impl<'a> Plan<'a> {
             return true;
         }
         let (starts, piece_q) = self.capital_pieces(p, pp, qq);
+        let mut tried_paths: Vec<Option<Vec<u32>>> = Vec::with_capacity(starts.len());
         for &a in &starts {
-            let Some(path) = self.line_to_path(a, &piece_q) else { continue };
-            if self.rules_hold(&path, true, true).is_empty() {
-                self.lay_line(path, RailLineKind::Link, None);
-                joined = true;
-                break;
+            let path = self.line_to_path(a, &piece_q);
+            if let Some(ref p_cells) = path {
+                if self.rules_hold(p_cells, true, true).is_empty() {
+                    self.lay_line(path.unwrap(), RailLineKind::Link, None);
+                    joined = true;
+                    break;
+                }
             }
+            tried_paths.push(path);
         }
         if !joined && self.world.find(p.id) != self.world.find(q.id) {
-            joined = self.join_relaxed(p, &starts, &piece_q);
+            joined = self.join_relaxed(p, &starts, &tried_paths);
         }
         if !joined && self.world.find(p.id) != self.world.find(q.id) {
             joined = self.join_last_resort(p, q, (pp, qq), &starts, &piece_q);
@@ -125,19 +129,19 @@ impl<'a> Plan<'a> {
     }
 
     /// A second try held as a seat's late line, checked on the drawn network after.
-    fn join_relaxed(&mut self, p: &'a Settlement, starts: &[&'a Settlement], piece_q: &[&'a Settlement]) -> bool {
+    fn join_relaxed(&mut self, p: &'a Settlement, starts: &[&'a Settlement], tried_paths: &[Option<Vec<u32>>]) -> bool {
         self.crowding.rings_are_no_journey = true;
         let mut joined = false;
-        for &a in starts {
+        for (&a, cached) in starts.iter().zip(tried_paths.iter()) {
             if self.args.late_banned.contains(&LateBan::To(p.id, a.id)) {
                 continue;
             }
-            let Some(path) = self.line_to_path(a, piece_q) else { continue };
-            if !self.rules_hold(&path, true, true).is_empty() {
+            let Some(path) = cached else { continue };
+            if !self.rules_hold(path, true, true).is_empty() {
                 continue;
             }
-            let station_ids: Vec<u32> = self.stops_on(&path).iter().map(|x| x.id).collect();
-            self.lay_line(path, RailLineKind::Link, Some(p.id));
+            let station_ids: Vec<u32> = self.stops_on(path).iter().map(|x| x.id).collect();
+            self.lay_line(path.clone(), RailLineKind::Link, Some(p.id));
             self.report.relaxed_joins.get_or_insert_with(Vec::new).push(RelaxedJoin { seat_id: p.id, station_ids });
             joined = true;
             break;

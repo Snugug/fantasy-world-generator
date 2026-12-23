@@ -88,8 +88,10 @@ pub struct RailPlanMemo<'a> {
     pub bridge_spans: FxHashMap<(u32, u32), Option<super::plan_corridor::BridgeSpan>>,
     /// routeLine's ellipse of cells between two places, by settlement ids and whether it is the wide one.
     pub ellipse: FxHashMap<(u32, u32, bool), Mask>,
-    /// gapCorridor, by `a>b` (settlement ids) as `(a, b)`.
-    pub corridor: FxHashMap<(u32, u32), Mask>,
+    /// Corridors by `(min_id, max_id, tier)`: tier 0 = gap (1.4x), tier 1 = wide (2.4x), tier 2 = outer (3.2x).
+    pub corridor: FxHashMap<(u32, u32, u8), Mask>,
+    /// Multi-goal corridors for `line_to`, by `(origin_id, target_ids, tier)`.
+    pub multi_corridor: FxHashMap<(u32, Vec<u32>, u8), Mask>,
     /// searchLeg, by what the search was asked.
     pub legs: FxHashMap<LegMemoKey, Vec<LegMemoEntry>>,
     /// Cached dry-land component IDs across replan rounds (mesh & waterbodies never change).
@@ -104,6 +106,13 @@ pub struct RailPlanMemo<'a> {
     pub round: u32,
     /// buildRailEconomy for the world and the routes rail is planned over.
     pub economy: Option<Rc<RailEconomy>>,
+    /// Immutable per-world economy/trunk caches reused across replan rounds.
+    pub paved_km: Option<std::collections::BTreeMap<(u32, i32), f64>>,
+    pub bulk_ids: Option<FxHashSet<u32>>,
+    pub cell_km: Option<f64>,
+    pub bordering_polities: Option<FxHashSet<(u32, u32)>>,
+    /// Gabriel-graph candidate pairs as indices into the sorted `ends` slice (before `crowding_lines` filtering).
+    pub near_candidate_pairs: Option<Vec<(usize, usize)>>,
     /// Reusable `PlanHours` (`idx`, `demand_by`, `h`, scratch buffers) across replan rounds.
     pub hours_scratch: Option<super::plan_hours::PlanHours>,
     /// Reusable `ThroughScratch` across replan rounds.
@@ -132,6 +141,8 @@ pub struct RailPlanMemo<'a> {
     pub bands_within: Option<FxHashMap<(usize, usize), Mask>>,
     /// What the plans have read of each step on the ground (see HalfEdgeGround).
     pub ground: Option<Rc<RefCell<HalfEdgeGround>>>,
+    /// Whether `ground` has been parallel pre-warmed for active paved landmasses.
+    pub he_ground_warmed: bool,
     /// The places a path passes (no soft calls), by the path: it reads only the path and what is the
     /// same in every plan of the planning (the settlements, the water ports and the mesh).
     pub passed: RefCell<FxHashMap<Vec<u32>, Vec<super::plan_calls::CallNeed<'a>>>>,
@@ -142,11 +153,14 @@ pub struct RailPlanMemo<'a> {
 pub struct LegMemoEntry {
     pub cells: Vec<u32>,
     pub buckets: Vec<u32>,
-    pub sig_a: i32,
-    pub sig_b: i32,
-    pub out: Option<Vec<u32>>,
+    pub bucket_sig: (i32, i32),
+    pub head_sig: (i32, i32),
+    pub tail_sig: (i32, i32),
+    pub out: Option<Rc<[u32]>>,
     pub stats: String,
     pub round: u32,
+    /// Whether the search had any junction starts or junction goals available.
+    pub used_junctions: bool,
 }
 
 /// Incrementally updates `he_metrics` and `plain_step_costs` for ONLY the half-edges whose barred status changed.

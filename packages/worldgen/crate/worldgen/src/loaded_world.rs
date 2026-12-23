@@ -81,6 +81,7 @@ impl LoadedWorld {
         }
         progress(5, false);
         generate_routes_and_economies(&mut self.state);
+        crate::pipeline::clear_generation_caches();
         progress(5, true);
         self.invalidate_tile_caches();
     }

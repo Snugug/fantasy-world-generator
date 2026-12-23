@@ -40,13 +40,20 @@ fn compute_gradient_limiter(
     alpha
 }
 
-/// Computes `(grad_lon, grad_lat)` for a single cell `c` from its 1-ring neighborhood using `elev`.
+/// Computes `(grad_lon, grad_lat)` for a single cell `c` from its 1-ring neighborhood using `elev`,
+/// overriding cell `moved` to `moved_h` without cloning `elev`.
 #[inline]
-pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], c: usize) -> (f32, f32) {
+pub fn compute_single_cell_gradient_with_override(
+    state: &WorldState,
+    elev: &[f32],
+    c: usize,
+    moved: usize,
+    moved_h: f32,
+) -> (f32, f32) {
     let mesh = &state.mesh;
     let lon = mesh.cell_lon[c] as f64;
     let lat = mesh.cell_lat[c] as f64;
-    let h0 = elev[c] as f64;
+    let h0 = (if c == moved { moved_h } else { elev[c] }) as f64;
     let is_land0 = h0 >= 0.0;
     let ns = mesh.cell_neighbor_offsets[c] as usize;
     let ne = mesh.cell_neighbor_offsets[c + 1] as usize;
@@ -64,7 +71,7 @@ pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], 
             continue;
         }
 
-        let h_nb_raw = elev[nb] as f64;
+        let h_nb_raw = (if nb == moved { moved_h } else { elev[nb] }) as f64;
         let h_nb = if is_land0 && h_nb_raw < 0.0 {
             f64::max(-12.0, h_nb_raw * 0.04)
         } else if !is_land0 && h_nb_raw >= 0.0 {
@@ -99,6 +106,12 @@ pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], 
     } else {
         (0.0, 0.0)
     }
+}
+
+/// Computes `(grad_lon, grad_lat)` for a single cell `c` from its 1-ring neighborhood using `elev`.
+#[inline]
+pub fn compute_single_cell_gradient_with_elev(state: &WorldState, elev: &[f32], c: usize) -> (f32, f32) {
+    compute_single_cell_gradient_with_override(state, elev, c, usize::MAX, 0.0)
 }
 
 #[inline]

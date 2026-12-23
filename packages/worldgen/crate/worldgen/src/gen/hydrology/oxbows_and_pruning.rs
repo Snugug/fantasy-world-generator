@@ -145,6 +145,7 @@ fn hermite_bridge(surf: &HydroSurface<'_>, pts: &mut [Point2D], lo: usize, hi: u
     let steps = hi - lo;
     let mut bridged = Vec::with_capacity(steps - 1);
     let mut all_inland = true;
+    let mut hint = surf.nearest_cell(p0[0], p0[1], 0);
     for s in 1..steps {
         let u = s as f64 / steps as f64;
         let u2 = u * u;
@@ -157,7 +158,8 @@ fn hermite_bridge(surf: &HydroSurface<'_>, pts: &mut [Point2D], lo: usize, hi: u
             h00 * p0[0] + h10 * m0[0] + h01 * p1[0] + h11 * m1[0],
             h00 * p0[1] + h10 * m0[1] + h01 * p1[1] + h11 * m1[1],
         ];
-        if !surf.is_strictly_inland(c, surf.nearest_cell(c[0], c[1], 0)) {
+        hint = surf.nearest_cell(c[0], c[1], hint);
+        if !surf.is_strictly_inland_at_cell(c, hint) {
             all_inland = false;
             break;
         }

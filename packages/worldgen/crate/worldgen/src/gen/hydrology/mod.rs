@@ -56,6 +56,7 @@ pub mod meander_evolution;
 pub mod meander_oxbow_cutoff;
 pub mod meander_resample;
 pub mod meander_seed;
+mod meander_disp;
 mod meander_step;
 mod mouth_flare;
 pub mod outlets_and_banks;
@@ -82,10 +83,17 @@ pub mod store_rivers;
 pub mod neck_pinch;
 pub mod sweep_intersect;
 pub mod terrain_surface;
+mod valley_ground_grad;
 mod valley_ground_relax;
+mod valley_ground_sens;
 pub mod valley_axis;
 pub mod valley_incision;
 pub mod water_boundary_index;
 pub mod water_boundary_queries;
 pub mod waterfalls;
+
+pub(crate) fn clear_hydrology_tls() {
+    meander_evolution::clear_meander_buffers_tls();
+    valley_ground_relax::clear_valley_scratch_tls();
+}
 

@@ -82,6 +82,13 @@ impl<'a> HydroSurface<'a> {
     pub fn sample_elevs_chain_into(&self, pts: &[Point2D], out: &mut Vec<f64>) {
         out.clear();
         out.resize(pts.len(), 0.0);
+        if pts.len() <= 512 {
+            let mut sampler = ground_sampler(self.tg, self.state);
+            for (h, p) in out.iter_mut().zip(pts) {
+                *h = sampler.sample(p[0], p[1]);
+            }
+            return;
+        }
         out.par_chunks_mut(128).zip(pts.par_chunks(128)).for_each(|(out, pts)| {
             let mut sampler = ground_sampler(self.tg, self.state);
             for (h, p) in out.iter_mut().zip(pts) {

@@ -82,11 +82,19 @@ pub fn ground_sampler<'a>(tg: &'a TerrainGround, state: &'a WorldState) -> Groun
 
 impl<'a> GroundSampler<'a> {
     pub fn sample(&mut self, lon: f64, lat: f64) -> f64 {
+        let mesh = &self.state.mesh;
+        let hint = if self.last_cell != usize::MAX { self.last_cell } else { GROUND_HINT.with(|h| h.get()) };
+        let c = mesh.nearest_cell(lon, lat, hint);
+        self.sample_at_cell(c, lon, lat)
+    }
+
+    /// Evaluates continuous ground elevation when nearest cell `c` is already known, reusing the
+    /// cached `GroundCandidates` while consecutive points stay in the same cell.
+    #[inline]
+    pub fn sample_at_cell(&mut self, c: usize, lon: f64, lat: f64) -> f64 {
         let state = self.state;
         let g = self.g;
         let mesh = &state.mesh;
-        let hint = if self.last_cell != usize::MAX { self.last_cell } else { GROUND_HINT.with(|h| h.get()) };
-        let c = mesh.nearest_cell(lon, lat, hint);
         if c != self.last_cell {
             self.last_cell = c;
             GROUND_HINT.with(|h| h.set(c));
@@ -100,5 +108,32 @@ impl<'a> GroundSampler<'a> {
             lon,
             lat,
         )
+    }
+
+    /// True if continuous ground elevation at `(lon, lat)` in nearest cell `c` exceeds `max_h`.
+    /// Fast-paths flat cells whose candidate upper bound is already `<= max_h` without evaluating
+    /// the 20-candidate Renka–Shepard blend (bit-identical result).
+    #[inline]
+    pub fn exceeds_at_cell(&mut self, c: usize, lon: f64, lat: f64, max_h: f64) -> bool {
+        let state = self.state;
+        let g = self.g;
+        if c != self.last_cell {
+            self.last_cell = c;
+            GROUND_HINT.with(|h| h.set(c));
+            self.last_cands = Some(ground_candidates_of(state, &g.field, c as u32, &g.table));
+        }
+        let cands = self.last_cands.unwrap();
+        if (cands.max_elev as f64) <= max_h {
+            return false;
+        }
+        let mesh = &state.mesh;
+        smooth_ground_elevation_with_candidates(
+            cands,
+            mesh.cell_lon[c] as f64,
+            mesh.cell_lat[c] as f64,
+            state.cells.elevation_meters[c] as f64,
+            lon,
+            lat,
+        ) > max_h
     }
 }

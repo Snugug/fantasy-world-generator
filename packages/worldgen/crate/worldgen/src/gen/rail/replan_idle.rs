@@ -11,7 +11,7 @@ use super::report::{RailLineKind, ReportLine};
 use crate::core::{Route, RouteMedium};
 use crate::gen::rail::drawn_idle::{drawn_idle_rail_stretches, drawn_idle_rail_stretches_min_unpaved};
 use crate::gen::rail_economics::{build_rail_economy, build_rail_economy_kept};
-use crate::gen::transport_networks::compute_city_metrics::simulate_post_rail_base;
+use crate::gen::transport_networks::compute_city_metrics::simulate_post_rail_base_with_land;
 
 const IDLE: &str = "a stretch on no faster journey of two places that trade";
 
@@ -76,7 +76,7 @@ impl<'a> Replan<'a> {
         let mut idle = drawn_idle_rail_stretches_min_unpaved(state, &rs, pairs, Some(&mut self.state.drawn));
         if idle.is_empty() && self.args.simulate_post_rail_base {
             let rail: Vec<&Route> = pinned.iter().chain(out.iter()).collect();
-            let post_base = simulate_post_rail_base(state, &mut self.reports, base_routes, &rail);
+            let post_base = simulate_post_rail_base_with_land(state, &mut self.reports, base_routes, &rail, &self.state.land_of);
             let post_economy = build_rail_economy_kept(state, &post_base, &mut self.reports.economies);
             let rs: Vec<&Route> = post_base.iter().chain(pinned.iter()).chain(out.iter()).collect();
             let pairs = post_economy.pairs.iter().map(|p| (p.a as i64, p.b as i64));

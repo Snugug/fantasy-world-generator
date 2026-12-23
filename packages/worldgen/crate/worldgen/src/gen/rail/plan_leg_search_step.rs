@@ -3,6 +3,7 @@
 
 use crate::gen::rail::plan_leg_search::{clamp_acos, LegSearch};
 use crate::gen::rail::plan_legs::{PARALLEL_COST, TURN_COST_PER_RAD2};
+use crate::gen::rail::plan_memo_keys::HeState;
 use crate::gen::rail::rules::{COS_MAX_RUNNING, COS_MAX_STATION, RAILWAY_ENGINEERING_RULES};
 use crate::math::dot;
 
@@ -25,7 +26,7 @@ impl LegSearch<'_, '_> {
         let state = self.state;
         let mesh = &state.mesh;
         let h = he as usize;
-        if self.legs.scratch.he_dir_x[h].is_nan() {
+        if self.legs.scratch.he_dir[h][0].is_nan() {
             self.fill_he_dir(he, u, v);
         }
         let at_settlement = self.legs.settlement_cell_flag[v as usize] == 1;
@@ -35,7 +36,7 @@ impl LegSearch<'_, '_> {
             g,
             u,
             v,
-            inward: [self.legs.scratch.he_dir_x[h], self.legs.scratch.he_dir_y[h]],
+            inward: self.legs.scratch.he_dir[h],
             limit: if at_settlement { *COS_MAX_STATION } else { *COS_MAX_RUNNING },
             turn_at: self.legs.scratch.turn_base[h] as i64 - s0 as i64,
         };
@@ -51,53 +52,75 @@ impl LegSearch<'_, '_> {
     }
 
     /// Notes half-edge `he` (from `u` to `v`) reached at cost `g` by way of `prev`, if that is cheaper.
+    #[inline]
     pub(super) fn reach(&mut self, he: u32, g: f64, prev: i32, w: u32) -> bool {
-        let sc = &mut self.legs.scratch;
-        let h = he as usize;
-        if sc.stamp[h] == self.gen && sc.g[h] <= g {
+        if g >= self.best_cost {
             return false;
         }
-        sc.stamp[h] = self.gen;
-        sc.g[h] = g;
-        sc.prev[h] = prev;
         let hw = self.heur(w);
+        if g + hw >= self.best_cost {
+            return false;
+        }
+        let sc = &mut self.legs.scratch;
+        let st = &mut sc.he_state[he as usize];
+        if st.stamp == self.gen && st.g <= g {
+            return false;
+        }
+        *st = HeState { g, stamp: self.gen, prev };
         self.legs.scratch.heap.push_min(he, g + hw);
         true
     }
 
     /// A step from `at.v` onto dry neighbour `w` by half-edge `he2`.
+    #[inline]
     fn step_to(&mut self, at: &At, he2: u32, w: u32) {
         let h2 = he2 as usize;
+        let wu = w as usize;
         let gen = self.gen;
         let rail = &self.world.rail_graph;
-        let ring_w = rail.rail_ring_dist[w as usize];
-        let sc = &self.legs.scratch;
-        if ring_w == 0 && sc.goal_stamp[w as usize] != gen && sc.junction_stamp[w as usize] != gen {
+        let ring_w = rail.rail_ring_dist[wu];
+        let cs = self.legs.scratch.cell_stamps[wu];
+        if ring_w == 0 && cs.goal != gen && cs.junction != gen {
             return;
         }
-        if ring_w == 1 && rail.station_ring[w as usize] != 1 && sc.end_zone_stamp[w as usize] != gen {
+        if ring_w == 1 && rail.station_ring[wu] != 1 && cs.end_zone != gen {
             return;
         }
-        if self.legs.scratch.he_dir_x[h2].is_nan() {
+        if self.legs.scratch.he_dir[h2][0].is_nan() {
             self.fill_he_dir(he2, at.v, w);
         }
-        let cos = dot(at.inward, [self.legs.scratch.he_dir_x[h2], self.legs.scratch.he_dir_y[h2]]);
+        let cos = dot(at.inward, self.legs.scratch.he_dir[h2]);
         if cos < at.limit {
             return;
         }
-        let mut c = self.corridor.plain_step_cost(self.world, he2, w);
-        if !c.is_finite() || self.world.rail_graph.would_cross_existing(he2, at.v, w) {
+        let mut c = self.corridor.plain_step_costs[h2];
+        if c.is_nan() {
+            c = self.corridor.plain_step_cost(self.world, he2, w);
+        }
+        if !c.is_finite() {
+            return;
+        }
+        let st_h2 = self.legs.scratch.he_state[h2];
+        let already_reached = st_h2.stamp == gen;
+        if already_reached {
+            if at.g + c >= st_h2.g {
+                return;
+            }
+        } else if self.world.rail_graph.would_cross_existing(he2, at.v, w) {
             return;
         }
         let ti = (at.turn_at + he2 as i64) as usize;
-        let sc = &mut self.legs.scratch;
-        if sc.turn_of[ti].is_nan() {
-            sc.turn_of[ti] = clamp_acos(cos);
-        }
-        let turn = sc.turn_of[ti];
-        c += turn * turn * TURN_COST_PER_RAD2 * self.world.he_metrics.dist_meters[h2] as f64;
-        let rail = &self.world.rail_graph;
-        if ring_w <= 2 && rail.station_ring[w as usize] != 1 && sc.goal_stamp[w as usize] != gen {
+        let tc = self.legs.scratch.turn_cost_of[ti];
+        let turn_cost = if tc.is_nan() {
+            let turn = clamp_acos(cos);
+            let computed = turn * turn * TURN_COST_PER_RAD2 * self.world.he_metrics.dist_meters[h2] as f64;
+            self.legs.scratch.turn_cost_of[ti] = computed;
+            computed
+        } else {
+            tc
+        };
+        c += turn_cost;
+        if ring_w <= 2 && self.world.rail_graph.station_ring[wu] != 1 && cs.goal != gen {
             c *= PARALLEL_COST;
         }
         self.reach(he2, at.g + c, at.he as i32, w);
@@ -111,11 +134,12 @@ impl LegSearch<'_, '_> {
         for hwx in mesh.cell_neighbor_offsets[w as usize]..mesh.cell_neighbor_offsets[w as usize + 1] {
             let x = mesh.cell_neighbor_ids[hwx as usize];
             self.legs.touch(x);
-            let sc = &self.legs.scratch;
-            if x == v || x == u || !self.cell_ok(x) || sc.dry_flag[x as usize] != 1 {
+            let xu = x as usize;
+            let cs = self.legs.scratch.cell_stamps[xu];
+            if x == v || x == u || !self.cell_ok(x) || self.legs.scratch.dry_flag[xu] != 1 {
                 continue;
             }
-            if self.world.rail_graph.has_node(x) && sc.goal_stamp[x as usize] != gen && sc.junction_stamp[x as usize] != gen {
+            if self.world.rail_graph.has_node(x) && cs.goal != gen && cs.junction != gen {
                 continue;
             }
             let cos_b = dot(at.inward, self.world.dir_of(v, x));
@@ -130,18 +154,17 @@ impl LegSearch<'_, '_> {
             let r = &RAILWAY_ENGINEERING_RULES;
             let ng = at.g
                 + span.meters * r.bridge_cost_factor
-                + (elev[x as usize] as f64 - elev[v as usize] as f64).abs() * r.climb_cost_meters_per_meter
+                + (elev[xu] as f64 - elev[v as usize] as f64).abs() * r.climb_cost_meters_per_meter
                 + turn * turn * TURN_COST_PER_RAD2 * span.meters;
-            let sc = &mut self.legs.scratch;
             let hx = hwx as usize;
-            if sc.stamp[hx] == gen && sc.g[hx] <= ng {
+            let st_x = self.legs.scratch.he_state[hx];
+            if st_x.stamp == gen && st_x.g <= ng {
                 continue;
             }
             let h2 = he2 as usize;
-            if sc.stamp[h2] != gen || sc.g[h2] > at.g {
-                sc.stamp[h2] = gen;
-                sc.g[h2] = at.g;
-                sc.prev[h2] = at.he as i32;
+            let st_2 = &mut self.legs.scratch.he_state[h2];
+            if st_2.stamp != gen || st_2.g > at.g {
+                *st_2 = HeState { g: at.g, stamp: gen, prev: at.he as i32 };
             }
             self.reach(hwx, ng, he2 as i32, x);
         }

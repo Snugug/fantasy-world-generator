@@ -2,7 +2,7 @@
 //! of it, each packed as a `GroundCand` and sorted by ascending `slack`, then their land mode.
 
 use super::compute_cell_elevation_gradients::{GroundField, GROUND_CANDIDATE_RINGS};
-use super::ground_candidates_of::{classify_land_mode, GroundCand, GroundCandidates, LandModeFold};
+use super::ground_candidates_of::{classify_land_mode, upper_bound_elev, GroundCand, GroundCandidates, LandModeFold};
 use crate::core::WorldState;
 
 /// Room for the cells within `GROUND_CANDIDATE_RINGS` steps of a cell (about 37 on a typical mesh).
@@ -131,6 +131,7 @@ pub fn build_ground_candidates_into(
     // candidate with `slack > d`: sorted by slack, an evaluation stops at the first such one.
     entries.sort_unstable_by_key(slack_order_key);
     out.land_mode = classify_land_mode(entries);
+    out.max_elev = upper_bound_elev(entries, inputs.elev[nearest_cell as usize], out.land_mode);
 }
 
 /// Appends the candidate ids of `nearest_cell` to `ids`, in the order `build_ground_candidates_into`

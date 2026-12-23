@@ -4,12 +4,22 @@ use super::find_terrain_deflected_land_crossing::{is_dry_land_cell, is_ocean_cel
 use crate::core::WorldState;
 use crate::core::geo::haversine_meters;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
 
-type Identity = (usize, usize, usize);
+type Identity = (usize, usize, usize, u64, u64);
+
+static LAST_SPATIAL: Mutex<Option<(Identity, Arc<RouteSpatialCache>)>> = Mutex::new(None);
 
 thread_local! {
-    static LAST_SPATIAL: RefCell<Option<(Identity, Rc<RouteSpatialCache>)>> = const { RefCell::new(None) };
+    static TLS_SPATIAL: RefCell<Option<(Identity, Arc<RouteSpatialCache>)>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn clear_route_spatial_cache_tls() {
+    TLS_SPATIAL.with(|cell| *cell.borrow_mut() = None);
+}
+
+pub(crate) fn clear_route_spatial_cache_global() {
+    *LAST_SPATIAL.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// Object.is for two numbers.
@@ -26,6 +36,8 @@ fn identity(state: &WorldState) -> Identity {
         state.mesh.cell_lon.as_ptr() as usize,
         state.cells.waterbody_id.as_ptr() as usize,
         state.cells.elevation_meters.as_ptr() as usize,
+        state.meta.world_seed as u64,
+        state.meta.planet_radius_meters.to_bits(),
     )
 }
 
@@ -45,17 +57,27 @@ fn stamp_values_of(state: &WorldState) -> [f64; 7] {
     ]
 }
 
-pub fn get_route_spatial_cache(state: &WorldState) -> Rc<RouteSpatialCache> {
+pub fn get_route_spatial_cache(state: &WorldState) -> Arc<RouteSpatialCache> {
     let id = identity(state);
-    let cached = LAST_SPATIAL.with(|c| c.borrow().as_ref().filter(|(i, _)| *i == id).map(|(_, rc)| rc.clone()));
     let stamp_values = stamp_values_of(state);
+    if let Some(hit) = TLS_SPATIAL.with(|cell| {
+        cell.borrow().as_ref().and_then(|(i, arc)| {
+            (*i == id && arc.stamp_values.iter().zip(stamp_values.iter()).all(|(a, b)| same_number(*a, *b)))
+                .then(|| arc.clone())
+        })
+    }) {
+        return hit;
+    }
+    let cached = LAST_SPATIAL.lock().unwrap().as_ref().filter(|(i, _)| *i == id).map(|(_, arc)| arc.clone());
     if let Some(cached) = cached {
         if cached.stamp_values.iter().zip(stamp_values.iter()).all(|(a, b)| same_number(*a, *b)) {
+            TLS_SPATIAL.with(|cell| *cell.borrow_mut() = Some((id, cached.clone())));
             return cached;
         }
     }
-    let built = Rc::new(build(state, stamp_values));
-    LAST_SPATIAL.with(|c| *c.borrow_mut() = Some((id, built.clone())));
+    let built = Arc::new(build(state, stamp_values));
+    *LAST_SPATIAL.lock().unwrap() = Some((id, built.clone()));
+    TLS_SPATIAL.with(|cell| *cell.borrow_mut() = Some((id, built.clone())));
     built
 }
 
@@ -245,17 +267,31 @@ fn build(state: &WorldState, stamp_values: [f64; 7]) -> RouteSpatialCache {
     let measures = CellMeasures::of(state);
     let half_edge_eff_elev = half_edge_effective_elevations(state, &measures.cell_visual_elev);
     let (deep_ocean, deep_dry) = deep_cells(state, &measures.ocean1_ring, &measures.dry1_ring);
+    let mesh = &state.mesh;
+    let deg = super::find_terrain_deflected_land_crossing::DEG_TO_RAD;
+    let unit_xyz: Vec<[f64; 3]> = (0..mesh.cell_count as usize)
+        .map(|c| {
+            let lon = mesh.cell_lon[c] as f64 * deg;
+            let lat = mesh.cell_lat[c] as f64 * deg;
+            let cl = lat.cos();
+            [cl * lon.cos(), cl * lon.sin(), lat.sin()]
+        })
+        .collect();
 
+    let max_half_edge_dist_meters = measures.half_edge_dist_meters.iter().copied().fold(0.0_f32, f32::max);
     RouteSpatialCache {
         stamp_values,
-        ocean_crossings: RefCell::default(),
+        ocean_crossings: Mutex::default(),
         deep_ocean,
         deep_dry,
         is_coastal_land: measures.is_coastal_land,
         peak_class: measures.peak_class,
         cell_visual_elev: measures.cell_visual_elev,
         half_edge_dist_meters: measures.half_edge_dist_meters,
+        max_half_edge_dist_meters,
         half_edge_eff_elev,
-        sea_step: (0..state.mesh.cell_neighbor_ids.len()).map(|_| std::cell::Cell::new(0)).collect(),
+        unit_xyz,
+        sea_step: (0..state.mesh.cell_neighbor_ids.len()).map(|_| std::sync::atomic::AtomicI8::new(0)).collect(),
+        half_edge_memo: std::array::from_fn(|_| OnceLock::new()),
     }
 }

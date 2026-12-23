@@ -3,7 +3,7 @@
 
 use super::plan_world::pair_key_of;
 use super::drawn_readings::{DrawnFault, DrawnFaults};
-use super::replan_checks::{bulk_line, lines_on, passed_seat_pairs, route_pair, seat_track, seats_passed_over, station_pairs, unreachable_end, without};
+use super::replan_checks::{bulk_line, fault_lands, lines_on, passed_seat_pairs, route_pair, seat_track, seats_passed_over, station_pairs, unreachable_end, without};
 use super::replan_state::{LateBan, Replan, ReplanState};
 use super::report::{RailLineKind, RailPlanReport};
 use super::rules::RAIL_PLAN_RULES;
@@ -194,12 +194,17 @@ impl<'s, 'a> MainLines<'s, 'a> {
     fn judge(&mut self, base: &Base<'_>, li: usize, own: &[(u32, u32)], rest: &[&Route]) -> Verdict {
         let state = self.state;
         match base {
-            Base::FarRound(b) => match self.far_within(rest, b) {
-                Some(after) => verdict(fixed_of(b, &after), b.len(), li),
-                None => Verdict::Skip,
-            },
+            Base::FarRound(b) => {
+                if self.st.far_round_remaining(state, rest, b).len() == b.len() {
+                    return Verdict::Skip;
+                }
+                match self.far_within(rest, b) {
+                    Some(after) => verdict(fixed_of(b, &after), b.len(), li),
+                    None => Verdict::Skip,
+                }
+            }
             Base::StopShort(b) => {
-                let after = self.st.stop_short(state, rest, RAIL_PLAN_RULES.drawn_stop_short_cone_deg);
+                let after = self.st.stop_short_remaining(state, rest, RAIL_PLAN_RULES.drawn_stop_short_cone_deg, b);
                 let fixed = fixed_of(b, &after);
                 if fixed.is_empty() {
                     return Verdict::Skip;
@@ -212,6 +217,9 @@ impl<'s, 'a> MainLines<'s, 'a> {
             }
             Base::Crowded(b) => {
                 let seat_track = &self.seat_track;
+                if self.st.crowded_remaining(state, rest, |r| seat_track.contains(&route_pair(r)), b).len() == b.len() {
+                    return Verdict::Skip;
+                }
                 let after = self.st.crowded(state, rest, |r| seat_track.contains(&route_pair(r)));
                 if after.iter().any(|k| !b.contains(k)) { Verdict::Skip } else { verdict(fixed_of(b, &after), b.len(), li) }
             }
@@ -226,10 +234,21 @@ impl<'s, 'a> MainLines<'s, 'a> {
 
     /// The best line to leave out: the latest-laid that fixes every fault, else the one that fixes most.
     fn find(&mut self, base: &Base<'_>) -> Option<BadMainLine> {
+        let base_lands: Option<FxHashSet<i32>> = match base {
+            Base::FarRound(b) | Base::StopShort(b) | Base::Crowded(b) | Base::PassedSeat(b) => Some(fault_lands(b, self.st)),
+            _ => None,
+        };
         let mut best: Option<(Vec<(u32, u32)>, Vec<DrawnFault>, f64)> = None;
         // Prefer removing later-laid (lower-value) main/bulk lines first.
         for li in (0..self.rep.lines.len()).rev() {
             let Some((line_ends, own)) = self.own_of(li) else { continue };
+            if let Some(lands) = &base_lands {
+                if let Some(&s0) = self.rep.lines[li].station_ids.first().and_then(|id| self.st.by_id.get(id)) {
+                    if !lands.contains(&self.st.land_of[s0.cell_id as usize]) {
+                        continue;
+                    }
+                }
+            }
             let relevant = match base {
                 Base::Idle(idle) => own.iter().any(|&(a, b)| idle.contains(&DrawnFault::Stretch(a, b))),
                 Base::Winding(b) => own.iter().any(|k| b.contains(k)),

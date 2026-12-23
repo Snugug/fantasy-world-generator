@@ -93,21 +93,19 @@ impl<'a> Replan<'a> {
     /// network is planned again. Where none changed what the planner reads, the next plan would be
     /// this one again: the loop has settled.
     fn replan_round(&mut self, out: &[Route], seats: &FxHashSet<u32>) -> bool {
-        // A home line that makes a journey far round on the drawn track (a loop a train runs round
-        // without reversing, where the plan's reading of station sides saw none) is not laid. Every
-        // seat flagged is dealt with in the same round.
         let home_bad = self.home_lines_far_round(out);
         let exhausted = self.bar_exhausted_homes(&home_bad);
         let retried = self.bar_retried_homes(&home_bad);
-        exhausted
-            || retried
-            || self.join_passed_seats_first(out)
-            || self.bar_moved_branches(out)
-            || self.bar_crowding_line(out)
-            || self.run_on_short_ends(out)
-            || (self.state.idle_rounds < MAX_HOME_REPLANS && self.bar_idle(out))
-            || self.bar_bad_main_line(out)
-            || self.free_lost_seats(out, seats)
+        if exhausted || retried || self.join_passed_seats_first(out) || self.bar_moved_branches(out) {
+            return true;
+        }
+        if self.bar_crowding_line(out) || self.run_on_short_ends(out) {
+            return true;
+        }
+        if self.state.idle_rounds < MAX_HOME_REPLANS && self.bar_idle(out) {
+            return true;
+        }
+        self.bar_bad_main_line(out) || self.free_lost_seats(out, seats)
     }
 
     /// Seats out of rounds get no home or late line; whether any did.

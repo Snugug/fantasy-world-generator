@@ -1,6 +1,7 @@
 //! The memo's structured keys (`LegMemoKey`, `LaidKey`) and the leg search's reusable scratch.
 
 use crate::core::WorldState;
+use crate::gen::min_heap::MinHeap;
 use crate::gen::rail::dry_land::is_dry_land_cell;
 use crate::gen::rail::plan_legs::LegQuery;
 use crate::indexed_heap::IndexedHeap;
@@ -53,34 +54,58 @@ impl LegMemoKey {
     }
 }
 
+/// Per-half-edge search state packed into one 16-byte cache-aligned record (replaces three separate arrays).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HeState {
+    pub g: f64,
+    pub stamp: u32,
+    pub prev: i32,
+}
+
+/// Per-cell search stamps packed into one 16-byte record (replaces four separate stamp arrays).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CellStamps {
+    pub touch: u32,
+    pub goal: u32,
+    pub junction: u32,
+    pub end_zone: u32,
+}
+
 /// The leg search's arrays, by half-edge and by cell, kept from one plan to the next. Stamps say
 /// which search wrote an entry.
 #[derive(Default)]
 pub struct LegScratch {
-    /// Cost so far, the half-edge before, and the stamp, of each half-edge reached.
-    pub g: Vec<f64>,
-    pub prev: Vec<i32>,
-    pub stamp: Vec<u32>,
-    /// Each half-edge's heading (x NaN: not yet worked out).
-    pub he_dir_x: Vec<f64>,
-    pub he_dir_y: Vec<f64>,
+    /// Cost so far, stamp, and previous half-edge of each half-edge reached.
+    pub he_state: Vec<HeState>,
+    /// Each half-edge's unit Mercator heading (`[NaN, 0.0]`: not yet worked out).
+    pub he_dir: Vec<[f64; 2]>,
     pub dry_flag: Vec<u8>,
     /// The estimate of what is left from each cell.
     pub heur_of: Vec<f64>,
     pub heur_stamp: Vec<u32>,
-    pub touch_stamp: Vec<u32>,
-    /// The search's goal cells (and their extra cost), the junctions it may end at, and the cells near its ends.
-    pub goal_stamp: Vec<u32>,
+    /// Touch, goal, junction, and end-zone stamps per cell.
+    pub cell_stamps: Vec<CellStamps>,
+    /// Extra cost for ending at each goal cell.
     pub goal_extra: Vec<f64>,
-    pub junction_stamp: Vec<u32>,
-    pub end_zone_stamp: Vec<u32>,
     pub heap: IndexedHeap,
     pub distinct_stamp: Vec<u32>,
-    /// The cells the reach check has flooded.
+    /// The cells the cell reach check has flooded (forward & backward).
     pub flood_stamp: Vec<u32>,
-    /// Where the turns from each half-edge start in `turn_of`, and the turns (NaN: not yet worked out).
+    pub bwd_flood_stamp: Vec<u32>,
+    pub start_cell_stamp: Vec<u32>,
+    pub flood_heap: MinHeap,
+    pub flood_buf: Vec<u32>,
+    pub bwd_flood_heap: MinHeap,
+    pub bwd_flood_buf: Vec<u32>,
+    /// On-demand backward cell-Dijkstra lower-bound distances and stamps.
+    pub bwd_dist: Vec<f64>,
+    pub bwd_dist_stamp: Vec<u32>,
+    pub bwd_settled_stamp: Vec<u32>,
+    pub frontier_stamp: Vec<u32>,
+    pub frontier_buf: Vec<u32>,
+    /// Start offset into `turn_cost_of` for each half-edge, and cached turn cost (NaN: uncomputed).
     pub turn_base: Vec<u32>,
-    pub turn_of: Vec<f64>,
+    pub turn_cost_of: Vec<f64>,
 }
 
 impl LegScratch {
@@ -88,8 +113,21 @@ impl LegScratch {
     pub fn take_or_init(slot: &mut Option<Self>, state: &WorldState) -> Self {
         let total = state.mesh.cell_neighbor_ids.len();
         let cell_count = state.mesh.cell_count as usize;
-        let mut sc = slot.take().filter(|s| s.g.len() == total && s.dry_flag.len() == cell_count).unwrap_or_else(|| Self::new(state));
-        for stamps in [&mut sc.stamp, &mut sc.heur_stamp, &mut sc.touch_stamp, &mut sc.goal_stamp, &mut sc.junction_stamp, &mut sc.end_zone_stamp, &mut sc.distinct_stamp, &mut sc.flood_stamp] {
+        let mut sc = slot.take().filter(|s| s.he_state.len() == total && s.dry_flag.len() == cell_count).unwrap_or_else(|| Self::new(state));
+        for s in &mut sc.he_state {
+            s.stamp = 0;
+        }
+        sc.cell_stamps.fill(CellStamps::default());
+        for stamps in [
+            &mut sc.heur_stamp,
+            &mut sc.distinct_stamp,
+            &mut sc.flood_stamp,
+            &mut sc.bwd_flood_stamp,
+            &mut sc.start_cell_stamp,
+            &mut sc.bwd_dist_stamp,
+            &mut sc.bwd_settled_stamp,
+            &mut sc.frontier_stamp,
+        ] {
             stamps.fill(0);
         }
         sc
@@ -105,23 +143,28 @@ impl LegScratch {
             turn_base[he + 1] = turn_base[he] + (mesh.cell_neighbor_offsets[v + 1] - mesh.cell_neighbor_offsets[v]);
         }
         Self {
-            g: vec![0.0; total],
-            prev: vec![0; total],
-            stamp: vec![0; total],
-            he_dir_x: vec![f64::NAN; total],
-            he_dir_y: vec![0.0; total],
+            he_state: vec![HeState::default(); total],
+            he_dir: vec![[f64::NAN, 0.0]; total],
             dry_flag: (0..cell_count).map(|c| u8::from(is_dry_land_cell(state, c as u32))).collect(),
             heur_of: vec![0.0; cell_count],
             heur_stamp: vec![0; cell_count],
-            touch_stamp: vec![0; cell_count],
-            goal_stamp: vec![0; cell_count],
+            cell_stamps: vec![CellStamps::default(); cell_count],
             goal_extra: vec![0.0; cell_count],
-            junction_stamp: vec![0; cell_count],
-            end_zone_stamp: vec![0; cell_count],
             heap: IndexedHeap::new(),
             distinct_stamp: vec![0; cell_count],
             flood_stamp: vec![0; cell_count],
-            turn_of: vec![f64::NAN; turn_base[total] as usize],
+            bwd_flood_stamp: vec![0; cell_count],
+            start_cell_stamp: vec![0; cell_count],
+            flood_heap: MinHeap::new(),
+            flood_buf: Vec::new(),
+            bwd_flood_heap: MinHeap::new(),
+            bwd_flood_buf: Vec::new(),
+            bwd_dist: vec![0.0; cell_count],
+            bwd_dist_stamp: vec![0; cell_count],
+            bwd_settled_stamp: vec![0; cell_count],
+            frontier_stamp: vec![0; cell_count],
+            frontier_buf: Vec::new(),
+            turn_cost_of: vec![f64::NAN; turn_base[total] as usize],
             turn_base,
         }
     }

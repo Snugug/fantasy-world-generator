@@ -1,13 +1,14 @@
 //! The layers a stretch is searched in (its stations, throats and gates), the gate steps kept
 //! between plans, and the ground a stretch is laid on.
 
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 use crate::core::geo::haversine_meters;
 use crate::core::WorldState;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
 use crate::gen::rail::lay_cand_key::{offset_point, unit_local, Cand, CandKey, Layers};
-use crate::gen::rail::lay_rules::{ChordCache, GATE_MARGIN, GATE_POINTS, JUNCTION_THROAT_METERS, THROAT_METERS};
+use crate::gen::rail::lay_rules::{Chord, ChordCache, GATE_MARGIN, GATE_POINTS, JUNCTION_THROAT_METERS, THROAT_METERS};
 use crate::gen::rail::lay_stretch::StretchSpec;
 use crate::gen::rail::rail_water::{lerp, midpoint};
 use crate::gen::road_graph::lake_dry_index::{get_lake_polygon_index, LakePolygonIndex};
@@ -219,10 +220,25 @@ pub(crate) struct LaidWorld {
     pub(crate) dry_idx: Arc<RenderedDryLandIndex>,
 }
 
-/// Scratch a stretch is laid with: ground samples for `read_chord`.
+/// Reusable DP buffers kept across stretches inside `LayScratch`.
+#[derive(Default)]
+pub(crate) struct DpScratch {
+    pub(crate) prev_breach: Vec<f64>,
+    pub(crate) prev_cost: Vec<f64>,
+    pub(crate) cur_breach: Vec<f64>,
+    pub(crate) cur_cost: Vec<f64>,
+    pub(crate) layer_off: Vec<usize>,
+    pub(crate) back: Vec<i32>,
+    pub(crate) tun: Vec<u8>,
+    pub(crate) in_u: Vec<[f64; 2]>,
+}
+
+/// Scratch a stretch is laid with: ground samples for `read_chord`, per-stretch chord cache, and DP buffers.
 #[derive(Default)]
 pub(crate) struct LayScratch {
     pub(crate) samples: Vec<f64>,
+    pub(crate) here: FxHashMap<(u32, u32), Chord>,
+    pub(crate) dp: DpScratch,
 }
 
 /// What laying keeps for one world: the chords read and the ground. The caller owns ONE per world

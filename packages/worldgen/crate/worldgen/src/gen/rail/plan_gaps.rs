@@ -176,23 +176,33 @@ impl<'a> Plan<'a> {
     /// was not, on the drawn stretches or by the planner's own reading of station sides. `before`
     /// holds the network's own faults, read on first use.
     fn adds_far_round(&mut self, path: &[u32], before: &mut NetworkFaults) -> bool {
-        let all: Vec<u32> = self.world.stations.iter().map(|id| self.world.settlement_by_id[id].cell_id).collect();
-        let mut paths: Vec<&[u32]> = self.args.existing_pinned_rail_routes.iter().map(|r| &r.cell_path[..]).collect();
-        paths.extend(self.route_line.line_paths.iter().map(|l| l.path.as_slice()));
-        let roundabout_before = before.roundabout.get_or_insert_with(|| self.roundabout(&paths, &all));
+        let land = self.world.land_comp[path[0] as usize];
+        let on_land: Vec<u32> = self
+            .world
+            .stations
+            .iter()
+            .map(|id| self.world.settlement_by_id[id].cell_id)
+            .filter(|&c| self.world.land_comp[c as usize] == land)
+            .collect();
+        let mut paths: Vec<&[u32]> = self
+            .args
+            .existing_pinned_rail_routes
+            .iter()
+            .map(|r| &r.cell_path[..])
+            .filter(|p| !p.is_empty() && self.world.land_comp[p[0] as usize] == land)
+            .collect();
+        paths.extend(self.route_line.line_paths.iter().filter(|l| l.land == land).map(|l| l.path.as_slice()));
+        let roundabout_before = before.roundabout.get_or_insert_with(|| self.roundabout(&paths, &on_land));
         paths.push(path);
-        let after = self.roundabout(&paths, &all);
-        if after.iter().any(|k| !roundabout_before.contains(k)) {
+        if self.roundabout_adds_fault(&paths, &on_land, roundabout_before) {
             return true;
         }
         let far_before = before.far.get_or_insert_with(|| {
             let mut far = Faults::default();
-            self.through_running_ok(&[], Some(&mut far), None);
+            self.through_running_faults_on_land(&[], land, &mut far);
             far
         });
-        let mut far_after = Faults::default();
-        self.through_running_ok(path, Some(&mut far_after), None);
-        far_after.iter().any(|k| !far_before.contains(k))
+        self.through_running_adds_fault_on_land(path, land, far_before)
     }
 
     /// A line ending pointed (within stopShortConeDeg) at a station under farKm ahead that it does

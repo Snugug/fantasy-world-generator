@@ -274,7 +274,8 @@ impl<'a> Plan<'a> {
             while stops.len() > 2 && joined(stops[0], stops[1]) {
                 stops.remove(0);
             }
-            let Some(p2) = self.route_line(&stops, None, &RouteLineOpts::default()).path else { break };
+            let p2 = self.route_line_banded(&stops, &RouteLineOpts::default()).path;
+            let Some(p2) = p2 else { break };
             path = p2;
             self.corridor.running_on = true;
             why = self.rules_hold(&path, true, true);

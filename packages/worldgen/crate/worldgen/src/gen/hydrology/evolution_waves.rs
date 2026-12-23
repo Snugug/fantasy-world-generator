@@ -205,11 +205,12 @@ fn channel_head_below_summit(surf: &HydroSurface<'_>, top: Point2D, next: Point2
 /// the river never climbs from where it rises over its source cell's crest.
 fn highest_ground_on_leg(surf: &HydroSurface<'_>, a: Point2D, b: Point2D) -> Point2D {
     let steps = ((surf.dist_m(a, b) / 100.0).ceil() as usize).clamp(1, 400);
-    let mut best = (surf.sample_elev(a[0], a[1]), a);
+    let mut sampler = crate::gen::terrain_ground::ground_sampler(surf.tg, surf.state);
+    let mut best = (sampler.sample(a[0], a[1]), a);
     for k in 1..steps {
         let t = k as f64 / steps as f64;
         let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        let h = surf.sample_elev(p[0], p[1]);
+        let h = sampler.sample(p[0], p[1]);
         if h > best.0 {
             best = (h, p);
         }

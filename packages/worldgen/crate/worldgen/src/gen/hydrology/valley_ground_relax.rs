@@ -8,9 +8,9 @@
 //! lowered a metre) and the cells are lowered in proportion to their parts: the least total change
 //! of cell heights that removes the rise.
 
-use crate::core::terrain_surface::compute_cell_elevation_gradients::compute_single_cell_gradient_with_elev;
+use super::valley_ground_sens::SensScratch;
 use crate::core::terrain_surface::ground_candidates_of::{
-    ground_candidates_of, smooth_ground_elevation, smooth_ground_elevation_with_candidates, GroundCand, GroundCandidates,
+    ground_candidates_of, smooth_ground_elevation_with_candidates, GroundCand, GroundCandidates,
 };
 use crate::core::{WorldState, PIN_ELEVATION};
 use crate::gen::terrain_ground::Ground;
@@ -36,12 +36,12 @@ pub(super) fn ground_fixes(
     active: &[bool],
     uphill: &mut [f64],
 ) -> GroundFixes {
+    let active_count = active.iter().filter(|&&a| a).count();
+    let allow_nested_par = active_count <= 3;
     let results: Vec<Option<GroundFixes>> = polylines
         .par_iter()
         .enumerate()
-        .map(|(pi, coords)| {
-            active[pi].then(|| SCRATCH.with_borrow_mut(|sc| polyline_fixes(state, ground, coords, &poly_cells[pi], sc)))
-        })
+        .map(|(pi, coords)| active[pi].then(|| polyline_fixes(state, ground, coords, &poly_cells[pi], allow_nested_par)))
         .collect();
     let mut all = GroundFixes::default();
     for (pi, r) in results.into_iter().enumerate() {
@@ -60,19 +60,20 @@ thread_local! {
     static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::default();
 }
 
+pub(crate) fn clear_valley_scratch_tls() {
+    SCRATCH.with(|s| *s.borrow_mut() = Scratch::default());
+}
+
 /// Working storage of `polyline_fixes`.
 #[derive(Default)]
 struct Scratch {
-    /// A copy of the cell heights, changed and put back while the cells' parts are measured.
-    elev: Vec<f32>,
     /// The candidates covering a rise and the lowest point upstream of it.
     at: Vec<GroundCand>,
     low: Vec<GroundCand>,
-    /// One of those lists with some planes re-tilted.
-    tilted: GroundCandidates,
     /// The cells around a rise, and each one's part in it.
     cells: Vec<usize>,
     parts: Vec<f64>,
+    sens: SensScratch,
 }
 
 /// A point of a polyline: the cell it lies in and where it is.
@@ -92,17 +93,64 @@ struct Rise {
     modes: [u8; 2],
 }
 
-/// The fixes along one polyline, walking it downstream.
-fn polyline_fixes(state: &WorldState, ground: &Ground, coords: &[f32], pcells: &[usize], sc: &mut Scratch) -> GroundFixes {
-    let mut out = GroundFixes::default();
+/// Evaluates one rise `(at, low, low_g, over)` into `(caps, floors)` using thread-local scratch `sc`.
+fn eval_rise(
+    state: &WorldState,
+    ground: &Ground,
+    elev: &[f32],
+    (at, low, low_g, over): (Spot, Spot, f64, f64),
+    sc: &mut Scratch,
+    caps: &mut Vec<(usize, f32)>,
+    floors: &mut Vec<(usize, f32)>,
+) {
+    let cands = ground_candidates_of(state, &ground.field, at.cell as u32, &ground.table);
+    let low_cands = if low.cell == at.cell {
+        cands
+    } else {
+        ground_candidates_of(state, &ground.field, low.cell as u32, &ground.table)
+    };
+    deepen_water_above(state, cands, at, low_g, floors);
+    covering(cands, at, &mut sc.at);
+    covering(low_cands, low, &mut sc.low);
+    let rise = Rise { at, low, over, modes: [cands.land_mode, low_cands.land_mode] };
+    lower_for_rise(state, elev, &rise, sc, caps);
+}
+
+/// Walks `coords` downstream, invoking `on_rise(at, low, low_g, over)` for every uphill vertex.
+fn visit_polyline_rises(
+    state: &WorldState,
+    ground: &Ground,
+    coords: &[f32],
+    pcells: &[usize],
+    max_uphill: &mut f64,
+    mut on_rise: impl FnMut((Spot, Spot, f64, f64)),
+) {
     let mut lowest: Option<(Spot, f64)> = None;
-    let mut copied = false;
+    let mesh = &state.mesh;
+    let elev = state.cells.elevation_meters.as_slice();
+    let mut last_cell = usize::MAX;
+    let mut last_cands: Option<&GroundCandidates> = None;
     for vi in 0..coords.len() / 2 {
         let at = Spot { cell: pcells[vi], lon: coords[vi * 2] as f64, lat: coords[vi * 2 + 1] as f64 };
-        if state.cells.waterbody_id[at.cell] != -1 || state.cells.elevation_meters[at.cell] < 0.0 {
+        if state.cells.waterbody_id[at.cell] != -1 || elev[at.cell] < 0.0 {
             continue;
         }
-        let g = smooth_ground_elevation(state, &ground.field, &ground.table, at.cell as u32, at.lon, at.lat);
+        let cands = if at.cell == last_cell {
+            last_cands.unwrap()
+        } else {
+            last_cell = at.cell;
+            let c = ground_candidates_of(state, &ground.field, at.cell as u32, &ground.table);
+            last_cands = Some(c);
+            c
+        };
+        let g = smooth_ground_elevation_with_candidates(
+            cands,
+            mesh.cell_lon[at.cell] as f64,
+            mesh.cell_lat[at.cell] as f64,
+            elev[at.cell] as f64,
+            at.lon,
+            at.lat,
+        );
         if g < 0.0 {
             continue;
         }
@@ -110,19 +158,57 @@ fn polyline_fixes(state: &WorldState, ground: &Ground, coords: &[f32], pcells: &
             lowest = Some((at, g));
             continue;
         };
-        out.max_uphill = out.max_uphill.max(g - low_g);
-        let cands = ground_candidates_of(state, &ground.field, at.cell as u32, &ground.table);
-        let low_cands = ground_candidates_of(state, &ground.field, low.cell as u32, &ground.table);
-        deepen_water_above(state, cands, at, low_g, &mut out.floors);
-        if !copied {
-            sc.elev.clear();
-            sc.elev.extend_from_slice(state.cells.elevation_meters.as_slice());
-            copied = true;
+        *max_uphill = (*max_uphill).max(g - low_g);
+        on_rise((at, low, low_g, g - (low_g + 0.05)));
+    }
+}
+
+/// The fixes along one polyline, walking it downstream. When only a few straggler polylines
+/// remain active (`allow_nested_par`), parallelizes across chunks of rises to saturate all Rayon
+/// cores while preserving exact vertex order; otherwise evaluates rises inline with zero extra allocs.
+fn polyline_fixes(state: &WorldState, ground: &Ground, coords: &[f32], pcells: &[usize], allow_nested_par: bool) -> GroundFixes {
+    let mut out = GroundFixes::default();
+    let elev = state.cells.elevation_meters.as_slice();
+    if !allow_nested_par {
+        let mut began = false;
+        SCRATCH.with_borrow_mut(|sc| {
+            visit_polyline_rises(state, ground, coords, pcells, &mut out.max_uphill, |r| {
+                if !began {
+                    sc.sens.begin_polyline();
+                    began = true;
+                }
+                eval_rise(state, ground, elev, r, sc, &mut out.caps, &mut out.floors);
+            });
+        });
+        return out;
+    }
+    let mut rises: Vec<(Spot, Spot, f64, f64)> = Vec::new();
+    visit_polyline_rises(state, ground, coords, pcells, &mut out.max_uphill, |r| rises.push(r));
+    if rises.len() >= 64 {
+        let chunks: Vec<(Vec<(usize, f32)>, Vec<(usize, f32)>)> = rises
+            .par_chunks(48)
+            .map(|chunk| {
+                SCRATCH.with_borrow_mut(|local_sc| {
+                    local_sc.sens.begin_polyline();
+                    let (mut caps, mut floors) = (Vec::new(), Vec::new());
+                    for &r in chunk {
+                        eval_rise(state, ground, elev, r, local_sc, &mut caps, &mut floors);
+                    }
+                    (caps, floors)
+                })
+            })
+            .collect();
+        for (caps, floors) in chunks {
+            out.caps.extend(caps);
+            out.floors.extend(floors);
         }
-        covering(cands, at, &mut sc.at);
-        covering(low_cands, low, &mut sc.low);
-        let rise = Rise { at, low, over: g - (low_g + 0.05), modes: [cands.land_mode, low_cands.land_mode] };
-        lower_for_rise(state, &rise, sc, &mut out.caps);
+    } else if !rises.is_empty() {
+        SCRATCH.with_borrow_mut(|sc| {
+            sc.sens.begin_polyline();
+            for r in rises {
+                eval_rise(state, ground, elev, r, sc, &mut out.caps, &mut out.floors);
+            }
+        });
     }
     out
 }
@@ -141,38 +227,13 @@ fn neighbours(state: &WorldState, c: usize) -> &[u32] {
     &mesh.cell_neighbor_ids[mesh.cell_neighbor_offsets[c] as usize..mesh.cell_neighbor_offsets[c + 1] as usize]
 }
 
-/// Ground height at `at` from `cover` (the candidates covering it, land mode `mode`) with cell
-/// heights `elev`, the planes of `moved` (if any) and of its neighbours re-tilted to them.
-fn ground_at(state: &WorldState, (cover, mode): (&[GroundCand], u8), tilted: &mut GroundCandidates, elev: &[f32], at: Spot, moved: Option<usize>) -> f64 {
-    tilted.entries.clear();
-    tilted.entries.extend_from_slice(cover);
-    tilted.land_mode = mode;
-    if let Some(moved) = moved {
-        for e in &mut tilted.entries {
-            let id = e.id as usize;
-            if id == moved || neighbours(state, moved).contains(&e.id) {
-                e.h0 = elev[id];
-                (e.gx, e.gy) = compute_single_cell_gradient_with_elev(state, elev, id);
-            }
-        }
-    }
-    let mesh = &state.mesh;
-    smooth_ground_elevation_with_candidates(tilted, mesh.cell_lon[at.cell] as f64, mesh.cell_lat[at.cell] as f64, elev[at.cell] as f64, at.lon, at.lat)
-}
-
-/// How far `rise.at` stands above `rise.low` (see `ground_at`).
-fn rise_height(state: &WorldState, rise: &Rise, sc: &mut Scratch, moved: Option<usize>) -> f64 {
-    let at = ground_at(state, (&sc.at, rise.modes[0]), &mut sc.tilted, &sc.elev, rise.at, moved);
-    at - ground_at(state, (&sc.low, rise.modes[1]), &mut sc.tilted, &sc.elev, rise.low, moved)
-}
-
 /// The share of each rise taken out in one pass. Rises are corrected one by one though they share
 /// cells, so a full correction of one can put back its neighbour's; part corrections settle.
 const STEP: f64 = 0.6;
 
 /// Caps for the land cells around `rise` that take it out with the least total lowering: each
 /// cell's part is how far the rise falls when it alone is lowered a metre.
-fn lower_for_rise(state: &WorldState, rise: &Rise, sc: &mut Scratch, caps: &mut Vec<(usize, f32)>) {
+fn lower_for_rise(state: &WorldState, elev: &[f32], rise: &Rise, sc: &mut Scratch, caps: &mut Vec<(usize, f32)>) {
     let mut cells = std::mem::take(&mut sc.cells);
     cells.clear();
     for e in &sc.at {
@@ -181,21 +242,21 @@ fn lower_for_rise(state: &WorldState, rise: &Rise, sc: &mut Scratch, caps: &mut 
     }
     cells.sort_unstable();
     cells.dedup();
-    cells.retain(|&c| state.cells.waterbody_id[c] == -1 && sc.elev[c] > 0.25 && (state.cells.pinned_mask[c] & PIN_ELEVATION) == 0);
-    let before = rise_height(state, rise, sc, None);
+    cells.retain(|&c| state.cells.waterbody_id[c] == -1 && elev[c] > 0.25 && (state.cells.pinned_mask[c] & PIN_ELEVATION) == 0);
     let mut parts = std::mem::take(&mut sc.parts);
-    parts.clear();
-    for &c in &cells {
-        let h = sc.elev[c];
-        sc.elev[c] = h - 1.0;
-        parts.push((before - rise_height(state, rise, sc, Some(c))).max(0.0));
-        sc.elev[c] = h;
-    }
+    sc.sens.compute_parts(
+        state,
+        elev,
+        (rise.at.cell, rise.at.lon, rise.at.lat, rise.modes[0], &sc.at),
+        (rise.low.cell, rise.low.lon, rise.low.lat, rise.modes[1], &sc.low),
+        &cells,
+        &mut parts,
+    );
     let total: f64 = parts.iter().map(|p| p * p).sum();
     if total >= 1e-9 {
         for (&c, &part) in cells.iter().zip(&parts) {
             if part > 0.0 {
-                caps.push((c, (sc.elev[c] as f64 - STEP * rise.over * part / total) as f32));
+                caps.push((c, (elev[c] as f64 - STEP * rise.over * part / total) as f32));
             }
         }
     }

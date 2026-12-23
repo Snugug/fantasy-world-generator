@@ -9,11 +9,12 @@ use super::plan_args::RailPlanArgs;
 use super::plan_memo::{PairProfiles, RailPlanMemo};
 use super::report::BarredLine;
 use super::rules::{SpurStep, DENSITY_KM, DENSITY_LIMIT, RAILWAY_ENGINEERING_RULES, RAIL_PLAN_RULES};
-use crate::core::{Route, RouteMedium, Settlement, WorldState};
+use crate::core::{AdministrativeTier, Route, RouteMedium, Settlement, WorldState};
 use crate::gen::bulk_exporters::bulk_exporter_ids;
+use crate::gen::rail::drawn_crowding::{drawn_bad_ends_with_by_id, drawn_capitals_apart_with_caps, drawn_crowded_remaining};
+use crate::gen::rail::drawn_far_round::{drawn_far_round_remaining, drawn_stop_short_remaining};
 use crate::gen::rail_drawn_journeys::{
-    create_drawn_readings, drawn_bad_ends, drawn_capitals_apart, drawn_crowded, drawn_far_round_pairs, drawn_stop_short_ends, DrawnReadings,
-    FarRoundLimits,
+    create_drawn_readings, drawn_crowded, drawn_far_round_pairs, drawn_stop_short_ends, DrawnReadings, FarRoundLimits,
 };
 use crate::gen::rail::drawn_readings::DrawnFaults;
 use crate::gen::road_graph::compute_dry_land_components;
@@ -61,6 +62,7 @@ pub struct ReplanState<'a> {
     /// Every line barred between plans, with its check and faults: put on the last plan's report.
     pub barred_log: Vec<BarredLine>,
     pub by_id: FxHashMap<u32, &'a Settlement>,
+    pub capital_of: FxHashMap<u32, &'a Settlement>,
     pub ports: FxHashSet<u32>,
     pub far_limits: FarRoundLimits,
     pub seat_home_rounds: FxHashMap<u32, u32>,
@@ -118,6 +120,12 @@ pub fn replan_state<'a>(args: &GenerateRailArgs<'a>) -> ReplanState<'a> {
     let mut memo = RailPlanMemo::default();
     memo.services_on_ask = Some(true);
     let by_id: FxHashMap<u32, &'a Settlement> = args.ordered_settlements.iter().map(|&x| (x.id, x)).collect();
+    let capital_of: FxHashMap<u32, &'a Settlement> = state
+        .settlements
+        .iter()
+        .filter(|s| s.administrative_tier == AdministrativeTier::Capital)
+        .map(|s| (s.polity_id, s))
+        .collect();
     let ports: FxHashSet<u32> = args
         .base_routes
         .iter()
@@ -151,6 +159,7 @@ pub fn replan_state<'a>(args: &GenerateRailArgs<'a>) -> ReplanState<'a> {
         drawn: create_drawn_readings(),
         barred_log: Vec::new(),
         by_id,
+        capital_of,
         ports,
         far_limits,
         seat_home_rounds: FxHashMap::default(),
@@ -180,14 +189,29 @@ impl ReplanState<'_> {
         drawn_crowded(state, all, DENSITY_KM, DENSITY_LIMIT, skip, Some(&mut self.drawn))
     }
 
+    /// Subset of `only` that are still far-round faults in `all`.
+    pub fn far_round_remaining(&mut self, state: &WorldState, all: &[&Route], only: &DrawnFaults) -> DrawnFaults {
+        drawn_far_round_remaining(state, all, &self.ports, &self.far_limits, Some(&mut self.drawn), only)
+    }
+
+    /// Subset of `only` that are still stop-short ends in `all`.
+    pub fn stop_short_remaining(&mut self, state: &WorldState, all: &[&Route], cone_deg: f64, only: &DrawnFaults) -> DrawnFaults {
+        drawn_stop_short_remaining(state, all, RAIL_PLAN_RULES.far_km, RAIL_PLAN_RULES.far_detour, cone_deg, Some(&mut self.drawn), only)
+    }
+
+    /// Subset of `only` that are still crowded in `all`.
+    pub fn crowded_remaining(&mut self, state: &WorldState, all: &[&Route], skip: impl Fn(&Route) -> bool, only: &DrawnFaults) -> DrawnFaults {
+        drawn_crowded_remaining(state, all, DENSITY_KM, DENSITY_LIMIT, skip, Some(&mut self.drawn), only)
+    }
+
     /// Line ends of `all` where none may end (`bulk`: the bulk lines' end stations).
-    pub fn bad_ends(&self, state: &WorldState, all: &[&Route], bulk: &FxHashSet<u32>) -> DrawnFaults {
-        drawn_bad_ends(state, all, &self.ports, &self.exporters, bulk)
+    pub fn bad_ends(&self, _state: &WorldState, all: &[&Route], bulk: &FxHashSet<u32>) -> DrawnFaults {
+        drawn_bad_ends_with_by_id(&self.by_id, all, &self.ports, &self.exporters, bulk)
     }
 
     /// Bordering capitals `all` leaves apart.
-    pub fn capitals_apart(&self, state: &WorldState, all: &[&Route]) -> DrawnFaults {
-        drawn_capitals_apart(state, all, &self.borders, &self.land_of)
+    pub fn capitals_apart(&self, _state: &WorldState, all: &[&Route]) -> DrawnFaults {
+        drawn_capitals_apart_with_caps(&self.capital_of, all, &self.borders, &self.land_of)
     }
 }
 

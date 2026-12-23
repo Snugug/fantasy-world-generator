@@ -6,7 +6,6 @@ use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::{get_shared_voronoi_edge, SharedVoronoiEdge};
 use rustc_hash::FxHashMap;
-use std::cell::RefCell;
 
 pub const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 
@@ -257,16 +256,56 @@ pub enum OceanCrossing {
 pub struct RouteSpatialCache {
     pub stamp_values: [f64; 7],
     /// Memo of `findSafeOceanCrossing` by `(lo, hi)` cell pair (lookups only).
-    pub ocean_crossings: RefCell<FxHashMap<(usize, usize), Option<OceanCrossing>>>,
+    pub ocean_crossings: std::sync::Mutex<FxHashMap<(usize, usize), Option<OceanCrossing>>>,
     pub deep_ocean: Vec<u8>,
     pub deep_dry: Vec<u8>,
     pub is_coastal_land: Vec<u8>,
     pub peak_class: Vec<u8>,
     pub cell_visual_elev: Vec<f32>,
     pub half_edge_dist_meters: Vec<f32>,
+    pub max_half_edge_dist_meters: f32,
     pub half_edge_eff_elev: Vec<f32>,
+    /// Unit-sphere Cartesian coordinates of each cell centre for fast trig-free chord lower bounds.
+    pub unit_xyz: Vec<[f64; 3]>,
     /// Per mesh half-edge `cur -> nb`: whether a sea search may step along it, i.e.
     /// `isOceanCell(nb) && findSafeOceanCrossing(cur, nb) !== null` (both pure for the cache's
     /// world): 0 not yet known, 1 yes, -1 no.
-    pub sea_step: Vec<std::cell::Cell<i8>>,
+    pub sea_step: Vec<std::sync::atomic::AtomicI8>,
+    /// Lock-free shared per-half-edge pure cost memos (`HE_ROAD_EFFECTIVE_KM`, `HE_BUILD_COST`, `HE_TRAIL_BASE`).
+    pub half_edge_memo: [std::sync::OnceLock<(u64, Vec<std::sync::atomic::AtomicU64>)>; crate::memo::HE_SLOTS],
+}
+
+impl RouteSpatialCache {
+    /// Straight-line chord length on a sphere of radius `radius_m` (always <= geodesic arc length).
+    #[inline]
+    pub fn chord_meters(&self, a: usize, b: usize, radius_m: f64) -> f64 {
+        let p = self.unit_xyz[a];
+        let q = self.unit_xyz[b];
+        let dx = p[0] - q[0];
+        let dy = p[1] - q[1];
+        let dz = p[2] - q[2];
+        (dx * dx + dy * dy + dz * dz).sqrt() * radius_m
+    }
+
+    /// Lock-free shared memo of a pure per-half-edge `f64` across all Rayon threads.
+    #[inline]
+    pub fn memo_half_edge(&self, slot: usize, key: u64, i: usize, n: usize, f: impl FnOnce() -> f64) -> f64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        const UNSET: u64 = u64::MAX;
+        let (stored_key, vals) = self.half_edge_memo[slot]
+            .get_or_init(|| (key, (0..n).map(|_| AtomicU64::new(UNSET)).collect()));
+        if *stored_key != key || i >= vals.len() {
+            return f();
+        }
+        let bits = vals[i].load(Ordering::Relaxed);
+        if bits != UNSET {
+            return f64::from_bits(bits);
+        }
+        let v = f();
+        let out_bits = v.to_bits();
+        if out_bits != UNSET {
+            vals[i].store(out_bits, Ordering::Relaxed);
+        }
+        v
+    }
 }

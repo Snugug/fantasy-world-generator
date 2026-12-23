@@ -7,7 +7,9 @@ use crate::core::WorldState;
 use crate::gen::rail::lay_cand_key::{unit_local, Cand, Layers};
 use crate::gen::rail::lay_draw::{draw_laid, LaidLine};
 use crate::gen::rail::lay_gates::Gates;
-use crate::gen::rail::lay_layers::{build_layers, gate_steps_of, is_gate_layer, GateSteps, GateStepsKey, JunctionEnds, LaidGround};
+use crate::gen::rail::lay_layers::{
+    build_layers, gate_steps_of, is_gate_layer, DpScratch, GateSteps, GateStepsKey, JunctionEnds, LaidGround,
+};
 use crate::gen::rail::lay_pricer::{turn_cost, Pricer};
 use crate::gen::rail::lay_rules::{Chord, LaidStretch, LayRules, MAX_TURN_RAD};
 use crate::gen::terrain_ground::TerrainGround;
@@ -48,7 +50,7 @@ pub(crate) fn lay_stretch_core(mut pr: Pricer<'_>, spec: &StretchSpec<'_>) -> La
         for i in 1..layers.cands.len() {
             dp.layer(i, &mut gate_steps);
         }
-        dp.walk_back()
+        dp.finish()
     };
     let mut pts: Vec<Cand> = pick.iter().enumerate().map(|(i, &k)| layers.cands[i][k]).collect();
     let gates = Gates { cands: &layers.cands, cell_of: &layers.cell_of, pick: &pick };
@@ -60,6 +62,35 @@ pub(crate) fn lay_stretch_core(mut pr: Pricer<'_>, spec: &StretchSpec<'_>) -> La
     let tunnel_on: Vec<bool> = chords.iter().zip(&layers.cell_of).map(|(ch, &cell)| pr.tunnels(ch, cell)).collect();
     let line = LaidLine { pts: &pts, chords: &chords, tunnel_on: &tunnel_on, layers: &layers, junction_ends: spec.junction_ends, holds };
     draw_laid(pr.state, pr.tg, pr.rules, &line)
+}
+
+/// Lays both the smoothed (`smooth=true`) and unsmoothed (`smooth=false`) variants of `spec` in a
+/// single DP + `gates.slide` pass (halving work when a branch's smoothed curve crosses another line).
+pub(crate) fn lay_stretch_both(mut pr: Pricer<'_>, spec: &StretchSpec<'_>) -> (LaidStretch, LaidStretch) {
+    let mut next_id: u32 = 0;
+    let layers = build_layers(pr.state, spec, &mut next_id);
+    let (pick, holds) = {
+        let rules = pr.rules;
+        let mut gate_steps = rules.gate_steps.borrow_mut();
+        let mut dp = Dp::new(&mut pr, &layers);
+        for i in 1..layers.cands.len() {
+            dp.layer(i, &mut gate_steps);
+        }
+        dp.finish()
+    };
+    let mut pts: Vec<Cand> = pick.iter().enumerate().map(|(i, &k)| layers.cands[i][k]).collect();
+    let gates = Gates { cands: &layers.cands, cell_of: &layers.cell_of, pick: &pick };
+    gates.slide(&mut pr, &mut pts, &mut next_id);
+    let uns_chords: Vec<Chord> = pts.windows(2).map(|w| pr.chord_of(&w[0], &w[1])).collect();
+    let uns_tun: Vec<bool> = uns_chords.iter().zip(&layers.cell_of).map(|(ch, &cell)| pr.tunnels(ch, cell)).collect();
+    let uns_line = LaidLine { pts: &pts, chords: &uns_chords, tunnel_on: &uns_tun, layers: &layers, junction_ends: spec.junction_ends, holds };
+    let unsmoothed = draw_laid(pr.state, pr.tg, pr.rules, &uns_line);
+    gates.smooth(&mut pr, &mut pts, &mut next_id);
+    let sm_chords: Vec<Chord> = pts.windows(2).map(|w| pr.chord_of(&w[0], &w[1])).collect();
+    let sm_tun: Vec<bool> = sm_chords.iter().zip(&layers.cell_of).map(|(ch, &cell)| pr.tunnels(ch, cell)).collect();
+    let sm_line = LaidLine { pts: &pts, chords: &sm_chords, tunnel_on: &sm_tun, layers: &layers, junction_ends: spec.junction_ends, holds };
+    let smoothed = draw_laid(pr.state, pr.tg, pr.rules, &sm_line);
+    (smoothed, unsmoothed)
 }
 
 /// No way yet.
@@ -94,49 +125,59 @@ impl PairChord {
     }
 }
 
+/// Borrowed gate-step cache slot for the current DP layer: read-only shared parent entry,
+/// mutable local entry, or none (when any of the three layers is not a gate layer).
+enum StepsSlot<'g> {
+    None,
+    Shared(&'g GateSteps),
+    Mut(&'g mut GateSteps),
+}
+
+impl StepsSlot<'_> {
+    #[inline]
+    fn read(&self, e: usize, pair_at: usize) -> Option<Step> {
+        let s = match self {
+            StepsSlot::None => return None,
+            StepsSlot::Shared(s) => *s,
+            StepsSlot::Mut(s) => &**s,
+        };
+        let t = s.turn[e];
+        (!t.is_nan()).then(|| (t, s.cost[e], s.breach[e], s.tunnel[pair_at]))
+    }
+
+    #[inline]
+    fn write(&mut self, e: usize, pair_at: usize, (turn, cc, cb, is_tun): Step) {
+        if let StepsSlot::Mut(s) = self {
+            (s.turn[e], s.cost[e], s.breach[e], s.tunnel[pair_at]) = (turn, cc, cb, is_tun);
+        }
+    }
+}
+
 /// The search over (layer, candidate, previous candidate): breaches are minimised first, then cost.
 struct Dp<'p, 'a> {
     pr: &'p mut Pricer<'a>,
     cands: &'p [Vec<Cand>],
     cell_of: &'p [u32],
-    /// Best breaches and cost to each (candidate, previous candidate) of the last layer laid, and
-    /// the layer being laid.
-    prev_breach: Vec<f64>,
-    prev_cost: Vec<f64>,
-    cur_breach: Vec<f64>,
-    cur_cost: Vec<f64>,
-    /// Where each layer's entries start in `back` and `tun`.
-    layer_off: Vec<usize>,
-    /// The best previous candidate of each entry, and whether its chord is tunnelled.
-    back: Vec<i32>,
-    tun: Vec<u8>,
+    buf: DpScratch,
     /// Candidates of the layer before the one being laid (one virtual predecessor for layer 0).
     prev_k: usize,
-    /// Directions into the current a from each candidate of the layer before it.
-    in_u: Vec<[f64; 2]>,
 }
 
 impl<'p, 'a> Dp<'p, 'a> {
     fn new(pr: &'p mut Pricer<'a>, layers: &'p Layers) -> Self {
-        let l = layers.cands.len();
-        let mut back = Vec::with_capacity(l * 49);
-        back.push(-1);
-        let mut tun = Vec::with_capacity(l * 49);
-        tun.push(0);
-        Dp {
-            pr,
-            cands: &layers.cands,
-            cell_of: &layers.cell_of,
-            prev_breach: vec![0.0],
-            prev_cost: vec![0.0],
-            cur_breach: Vec::with_capacity(64),
-            cur_cost: Vec::with_capacity(64),
-            layer_off: vec![0, 1],
-            back,
-            tun,
-            prev_k: 1,
-            in_u: Vec::new(),
-        }
+        let mut buf = std::mem::take(&mut pr.scratch.dp);
+        buf.prev_breach.clear();
+        buf.prev_breach.push(0.0);
+        buf.prev_cost.clear();
+        buf.prev_cost.push(0.0);
+        buf.layer_off.clear();
+        buf.layer_off.push(0);
+        buf.layer_off.push(1);
+        buf.back.clear();
+        buf.back.push(-1);
+        buf.tun.clear();
+        buf.tun.push(0);
+        Dp { pr, cands: &layers.cands, cell_of: &layers.cell_of, buf, prev_k: 1 }
     }
 
     /// Lays layer `i`. Between three gates the turn and the chord's cost are the same every time
@@ -148,63 +189,65 @@ impl<'p, 'a> Dp<'p, 'a> {
             b_layer: &cands[i],
             p_layer: (i >= 2).then(|| cands[i - 2].as_slice()),
             cell: self.cell_of[i - 1],
-            prev_tun_off: self.layer_off[i - 1],
+            prev_tun_off: self.buf.layer_off[i - 1],
         };
         let (ka, kb) = (at.a_layer.len(), at.b_layer.len());
-        self.cur_breach.clear();
-        self.cur_breach.resize(ka * kb, BIG);
-        self.cur_cost.clear();
-        self.cur_cost.resize(ka * kb, BIG);
-        let cur_off = self.back.len();
-        self.back.resize(cur_off + ka * kb, -1);
-        self.tun.resize(cur_off + ka * kb, 0);
+        self.buf.cur_breach.clear();
+        self.buf.cur_breach.resize(ka * kb, BIG);
+        self.buf.cur_cost.clear();
+        self.buf.cur_cost.resize(ka * kb, BIG);
+        let cur_off = self.buf.back.len();
+        self.buf.back.resize(cur_off + ka * kb, -1);
+        self.buf.tun.resize(cur_off + ka * kb, 0);
         let mut steps = match at.p_layer {
             Some(p) if is_gate_layer(p) && is_gate_layer(at.a_layer) && is_gate_layer(at.b_layer) => {
-                Some(gate_steps_of(gate_steps, (p[0].key, at.a_layer[0].key, at.b_layer[0].key, at.cell), ka * kb, self.prev_k))
+                let key = (p[0].key, at.a_layer[0].key, at.b_layer[0].key, at.cell);
+                if let Some(shared) = self.pr.parent_gates.and_then(|pg| pg.get(&key)) {
+                    StepsSlot::Shared(shared)
+                } else {
+                    StepsSlot::Mut(gate_steps_of(gate_steps, key, ka * kb, self.prev_k))
+                }
             }
-            _ => None,
+            _ => StepsSlot::None,
         };
         for a in 0..ka {
             let cos_lat_a = f64::cos((at.a_layer[a].lat * std::f64::consts::PI) / 180.0);
             if let Some(pl) = at.p_layer {
                 let x = &at.a_layer[a];
-                self.in_u.clear();
-                self.in_u.extend(pl[..self.prev_k].iter().map(|q| unit_local(q.lon, q.lat, x.lon, x.lat, cos_lat_a)));
+                self.buf.in_u.clear();
+                self.buf.in_u.extend(pl[..self.prev_k].iter().map(|q| unit_local(q.lon, q.lat, x.lon, x.lat, cos_lat_a)));
             }
             for b in 0..kb {
                 let (br, c, p, tun) = self.best_into(&at, a, b, cos_lat_a, &mut steps);
                 let e = b * ka + a;
-                self.cur_breach[e] = br;
-                self.cur_cost[e] = c;
-                self.back[cur_off + e] = p;
-                self.tun[cur_off + e] = tun;
+                self.buf.cur_breach[e] = br;
+                self.buf.cur_cost[e] = c;
+                self.buf.back[cur_off + e] = p;
+                self.buf.tun[cur_off + e] = tun;
             }
         }
-        std::mem::swap(&mut self.prev_breach, &mut self.cur_breach);
-        std::mem::swap(&mut self.prev_cost, &mut self.cur_cost);
-        self.layer_off.push(self.back.len());
+        std::mem::swap(&mut self.buf.prev_breach, &mut self.buf.cur_breach);
+        std::mem::swap(&mut self.buf.prev_cost, &mut self.buf.cur_cost);
+        self.buf.layer_off.push(self.buf.back.len());
         self.prev_k = ka;
     }
 
     /// The best way into b of this layer from a: (breaches, cost, previous candidate, tunnelled).
-    fn best_into(&mut self, at: &LayerAt<'_>, a: usize, b: usize, cos_lat_a: f64, steps: &mut Option<&mut GateSteps>) -> (f64, f64, i32, u8) {
+    fn best_into(&mut self, at: &LayerAt<'_>, a: usize, b: usize, cos_lat_a: f64, steps: &mut StepsSlot<'_>) -> (f64, f64, i32, u8) {
         let (mut best_br, mut best_c, mut best_p, mut best_tun) = (BIG, BIG, -1, 0);
         let mut pair = PairChord::default();
         let (xa, xb) = (&at.a_layer[a], &at.b_layer[b]);
         let out_v = unit_local(xa.lon, xa.lat, xb.lon, xb.lat, cos_lat_a);
         let pair_at = a * at.b_layer.len() + b;
         for p in 0..self.prev_k {
-            let sb = self.prev_breach[a * self.prev_k + p];
+            let sb = self.buf.prev_breach[a * self.prev_k + p];
             if sb >= BIG {
                 continue;
             }
             let e = pair_at * self.prev_k + p;
-            let kept = steps.as_deref().filter(|s| !s.turn[e].is_nan()).map(|s| (s.turn[e], s.cost[e], s.breach[e], s.tunnel[pair_at]));
-            let (turn, cc, cb, is_tun) = kept.unwrap_or_else(|| {
+            let (turn, cc, cb, is_tun) = steps.read(e, pair_at).unwrap_or_else(|| {
                 let step = self.step(at, a, b, p, out_v, &mut pair);
-                if let Some(s) = steps.as_deref_mut() {
-                    (s.turn[e], s.cost[e], s.breach[e], s.tunnel[pair_at]) = step;
-                }
+                steps.write(e, pair_at, step);
                 step
             });
             let mut br = sb;
@@ -212,10 +255,10 @@ impl<'p, 'a> Dp<'p, 'a> {
                 br += 1.0 + (turn - MAX_TURN_RAD);
             }
             br += cb;
-            if is_tun != 0 && self.tun[at.prev_tun_off + a * self.prev_k + p] == 1 && self.over_cap_back_to_back(at, a, b, p, &mut pair) {
+            if is_tun != 0 && self.buf.tun[at.prev_tun_off + a * self.prev_k + p] == 1 && self.over_cap_back_to_back(at, a, b, p, &mut pair) {
                 br += 1.0;
             }
-            let c = self.prev_cost[a * self.prev_k + p] + cc + turn_cost(turn);
+            let c = self.buf.prev_cost[a * self.prev_k + p] + cc + turn_cost(turn);
             if br < best_br - 1e-9 || ((br - best_br).abs() <= 1e-9 && c < best_c) {
                 (best_br, best_c, best_p, best_tun) = (br, c, p as i32, is_tun);
             }
@@ -225,7 +268,7 @@ impl<'p, 'a> Dp<'p, 'a> {
 
     /// Works out the step from a to b coming from p (see `Step`).
     fn step(&mut self, at: &LayerAt<'_>, a: usize, b: usize, p: usize, out_v: [f64; 2], pair: &mut PairChord) -> Step {
-        let turn = if at.p_layer.is_some() { clamp_acos(dot(self.in_u[p], out_v)) } else { 0.0 };
+        let turn = if at.p_layer.is_some() { clamp_acos(dot(self.buf.in_u[p], out_v)) } else { 0.0 };
         let ch = pair.chord(self.pr, &at.a_layer[a], &at.b_layer[b]);
         let flat = *pair.turnless.get_or_insert_with(|| self.pr.chord_cost_turnless(&ch, at.cell));
         let (cc, cb) = flat.unwrap_or_else(|| self.pr.chord_cost_of(&ch, at.cell, turn));
@@ -243,13 +286,13 @@ impl<'p, 'a> Dp<'p, 'a> {
     }
 
     /// The candidate picked on each layer, walked back from the best way into the end station;
-    /// and whether that way breaches nothing.
-    fn walk_back(&self) -> (Vec<usize>, bool) {
+    /// and whether that way breaches nothing. Restores `DpScratch` into `self.pr.scratch.dp`.
+    fn finish(self) -> (Vec<usize>, bool) {
         let l = self.cands.len();
         let mut best_a = 0usize;
         for a in 1..self.prev_k {
-            let (br, bb) = (self.prev_breach[a], self.prev_breach[best_a]);
-            if br < bb - 1e-9 || ((br - bb).abs() <= 1e-9 && self.prev_cost[a] < self.prev_cost[best_a]) {
+            let (br, bb) = (self.buf.prev_breach[a], self.buf.prev_breach[best_a]);
+            if br < bb - 1e-9 || ((br - bb).abs() <= 1e-9 && self.buf.prev_cost[a] < self.buf.prev_cost[best_a]) {
                 best_a = a;
             }
         }
@@ -257,8 +300,10 @@ impl<'p, 'a> Dp<'p, 'a> {
         pick[l - 2] = best_a;
         for i in (2..l).rev() {
             let ka = self.cands[i - 1].len();
-            pick[i - 2] = self.back[self.layer_off[i] + pick[i] * ka + pick[i - 1]] as usize;
+            pick[i - 2] = self.buf.back[self.buf.layer_off[i] + pick[i] * ka + pick[i - 1]] as usize;
         }
-        (pick, self.prev_breach[best_a] < 1e-9)
+        let holds = self.buf.prev_breach[best_a] < 1e-9;
+        self.pr.scratch.dp = self.buf;
+        (pick, holds)
     }
 }

@@ -1,7 +1,6 @@
 //! A whole line routed through its calls, leg by leg, and laid.
 
 use crate::core::Settlement;
-use crate::core::geo::haversine_meters;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::is_calling_place;
 use crate::gen::rail::plan_legs::LegQuery;
@@ -77,28 +76,54 @@ impl<'a> Plan<'a> {
     }
 
     /// The cheapest leg within the rules; a search an earlier plan made over the same track and ground is read back.
-    pub fn search_leg(&mut self, q: &LegQuery<'_>) -> Option<Vec<u32>> {
+    pub fn search_leg(&mut self, q: &LegQuery<'_>) -> Option<Rc<[u32]>> {
         let key = LegMemoKey::new(q, self.world.rail_graph.start_cos, self.legs.junctions_allowed);
         let Plan { args, legs, world, .. } = self;
         let round = args.memo.round;
-        // The newest kept search whose reading of the track still holds.
-        let kept = args.memo.legs.get_mut(&key).and_then(|list| list.iter_mut().rev().find(|e| legs.sign_leg(&world.rail_graph, q, &e.cells, &e.buckets) == (e.sig_a, e.sig_b)));
-        if let Some(e) = kept {
-            e.round = round;
-            if e.out.is_none() {
-                legs.leg_stats = e.stats.clone();
+        // The newest kept search whose reading of the track still holds (moved to back on hit).
+        if let Some(list) = args.memo.legs.get_mut(&key) {
+            if let Some(idx) = list.iter().rposition(|e| legs.leg_entry_matches(&world.rail_graph, q, e)) {
+                let last = list.len() - 1;
+                if idx != last {
+                    list.swap(idx, last);
+                }
+                let e = &mut list[last];
+                e.round = round;
+                if e.out.is_none() {
+                    legs.leg_stats = e.stats.clone();
+                }
+                return e.out.clone();
             }
-            return e.out.clone();
+        }
+        // A plain search (`junctions_allowed == false`) is identical to a junction-enabled search
+        // whenever the latter had zero junction starts and zero junction goals available.
+        if !legs.junctions_allowed {
+            let mut j_key = key.clone();
+            j_key.junctions_allowed = true;
+            if let Some(list) = args.memo.legs.get_mut(&j_key) {
+                if let Some(idx) = list.iter().rposition(|e| !e.used_junctions && legs.leg_entry_matches(&world.rail_graph, q, e)) {
+                    let e = &mut list[idx];
+                    e.round = round;
+                    if e.out.is_none() {
+                        legs.leg_stats = e.stats.clone();
+                    }
+                    return e.out.clone();
+                }
+            }
         }
         self.legs.touched = Vec::new();
         self.world.rail_graph.record_buckets(Some(Vec::new()));
-        let out = self.search_leg_anew(q);
+        let (out_vec, used_junctions) = self.search_leg_anew(q);
+        let out: Option<Rc<[u32]>> = out_vec.map(Rc::from);
         let buckets = self.world.rail_graph.buckets_read.take().unwrap_or_default();
         self.world.rail_graph.record_buckets(None);
         let cells = std::mem::take(&mut self.legs.touched);
-        let (sig_a, sig_b) = self.legs.sign_leg(&self.world.rail_graph, q, &cells, &buckets);
+        let bucket_sig = self.legs.sign_buckets(&self.world.rail_graph, &buckets);
+        let split = cells.len().min(16);
+        let head_sig = self.legs.sign_cells(&self.world.rail_graph, q, &cells[..split]);
+        let tail_sig = if split == cells.len() { (0, 0) } else { self.legs.sign_cells(&self.world.rail_graph, q, &cells[split..]) };
         let stats = if out.is_none() { self.legs.leg_stats.clone() } else { String::new() };
-        let entry = LegMemoEntry { cells, buckets, sig_a, sig_b, out: out.clone(), stats, round };
+        let entry = LegMemoEntry { cells, buckets, bucket_sig, head_sig, tail_sig, out: out.clone(), stats, round, used_junctions };
         let list = self.args.memo.legs.entry(key).or_default();
         list.push(entry);
         if list.len() > LEG_MEMO_PER_KEY {
@@ -158,6 +183,10 @@ impl<'a> Plan<'a> {
     pub(super) fn ellipse_mask(&self, a: &Settlement, b: &Settlement, factor: f64) -> Vec<u8> {
         let mesh = &self.args.state.mesh;
         let r = self.world.r;
+        let spatial = crate::gen::road_graph::get_route_spatial_cache(self.args.state);
+        let uxyz = &spatial.unit_xyz;
+        let ua = super::plan_corridor_mask::unit_vec_deg(a.lon, a.lat);
+        let ub = super::plan_corridor_mask::unit_vec_deg(b.lon, b.lat);
         let mut mask = vec![0u8; mesh.cell_count as usize];
         let reach = factor * self.world.dist(a, b);
         // Degrees of latitude beyond which a cell is farther than `reach` metres from either end.
@@ -178,7 +207,7 @@ impl<'a> Plan<'a> {
             if lon < min_lon || lon > max_lon {
                 continue;
             }
-            if haversine_meters(a.lon, a.lat, lon, lat, r) + haversine_meters(lon, lat, b.lon, b.lat, r) <= reach {
+            if super::plan_corridor_mask::within_ellipse_exact(ua, ub, uxyz[c], (a.lon, a.lat), (b.lon, b.lat), (lon, lat), r, reach) {
                 mask[c] = 1;
             }
         }

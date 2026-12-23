@@ -1,4 +1,4 @@
-import { waitForWasmThreadPool } from '@fantasy-maps/worldgen';
+import { releaseWorld, waitForWasmThreadPool } from '@fantasy-maps/worldgen';
 import {
   buildSdfGlyphAtlas,
   collectWorldAtlasCharset,
@@ -48,7 +48,10 @@ export function openKeptWorld(
   void cacheKeyOf(recipeKey)
     .then(loadCachedWorld)
     .then(async (state) => {
-      if (requestId !== latestWorldRequestId.now) return;
+      if (requestId !== latestWorldRequestId.now) {
+        if (state) releaseWorld(state);
+        return;
+      }
       if (!state) return fallBack();
       try {
         const kept: WorkerResponse = { type: 'madeBefore', requestId };
@@ -60,7 +63,10 @@ export function openKeptWorld(
           loadCachedGlyphAtlas(charsetKey),
           waitForWasmThreadPool(),
         ]);
-        if (requestId !== latestWorldRequestId.now) return;
+        if (requestId !== latestWorldRequestId.now) {
+          releaseWorld(state);
+          return;
+        }
         const glyphAtlas = timed(
           requestId,
           'tile-pipeline',
@@ -90,7 +96,10 @@ export async function buildWorld(msg: PipelineRequest): Promise<void> {
   const { requestId, worldSeed, params, cacheKey, type: mode } = msg;
   buildingRequestId.now = requestId;
   const { state } = await stages.buildAsync(worldSeed, params, { deferKeepLast: true });
-  if (requestId !== latestWorldRequestId.now) return;
+  if (requestId !== latestWorldRequestId.now) {
+    releaseWorld(state);
+    return;
+  }
   const nat = getNaturalLandmarksBundle(state);
   const atlasCharset = collectWorldAtlasCharset(state, nat.extraChars);
   // Skip cold IndexedDB lookup on fresh generation: prewarmed glyphs in memory pack in < 5 ms.

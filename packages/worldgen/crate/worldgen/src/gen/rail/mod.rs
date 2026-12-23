@@ -22,6 +22,7 @@ pub mod graph_nodes;
 pub mod graph_spatial;
 pub mod graph;
 pub mod half_edge_metrics;
+mod half_edge_metrics_par;
 pub mod lay_cand_key;
 pub mod lay_chord;
 pub mod lay_draw_curve;
@@ -38,6 +39,7 @@ pub mod plan_built;
 pub mod plan_built_graphs;
 pub mod plan_calls;
 pub mod plan_corridor;
+mod plan_corridor_mask;
 pub mod plan_crowding;
 pub mod plan_economy;
 pub mod plan_emit;
@@ -46,6 +48,7 @@ pub mod plan_last_resort;
 pub mod plan_lay;
 pub mod plan_hours_matrix;
 pub mod plan_hours;
+pub mod plan_leg_search_bwd;
 pub mod plan_leg_search_seed;
 pub mod plan_leg_search;
 pub mod plan_leg_search_reach;
@@ -109,3 +112,8 @@ pub mod triangle_detours;
 pub mod commodities;
 
 pub use commodities::*;
+
+pub(crate) fn clear_rail_tls() {
+    emit_routes_par::clear_lay_scratch_tls();
+    plan_corridor_mask::clear_corridor_queue_tls();
+}

@@ -238,12 +238,17 @@ impl<'a, 's> LandmassCrossings<'a, 's> {
             return;
         }
         self.path_attempts += 1.0;
+        let max_m = if existing_sea_dist_pre.is_finite() {
+            (cand_dist * 3.8).min(existing_sea_dist_pre / detour_factor + 1.0)
+        } else {
+            cand_dist * 3.8
+        };
         let Some(sea_result) = find_sea_path(
             state,
             a,
             b,
             &part.existing_sea_edges,
-            cand_dist * 3.8,
+            max_m,
             Some(&mut part.route_scratch),
             None,
             None,

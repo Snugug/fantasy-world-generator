@@ -10,12 +10,22 @@ use crate::gen::rail::search_types::REFUSED;
 use crate::math::dot;
 
 impl LegSearch<'_, '_> {
+    /// Advances `heur_gen` so cached geometric heuristics recompute with backward lower bounds.
+    pub(super) fn bump_heur_gen(&mut self) {
+        self.legs.heur_gen = self.legs.heur_gen.wrapping_add(1);
+        if self.legs.heur_gen == u32::MAX || self.legs.heur_gen == 0 {
+            self.legs.scratch.heur_stamp.fill(0);
+            self.legs.heur_gen = 1;
+        }
+        self.heur_gen = self.legs.heur_gen;
+    }
+
     /// The estimate of what is left from cell `c` to the nearest goal (kept for the search).
     #[inline]
     pub(super) fn heur(&mut self, c: u32) -> f64 {
         let cu = c as usize;
         let sc = &mut self.legs.scratch;
-        if sc.heur_stamp[cu] == self.gen {
+        if sc.heur_stamp[cu] == self.heur_gen {
             return sc.heur_of[cu];
         }
         let mesh = &self.state.mesh;
@@ -36,9 +46,16 @@ impl LegSearch<'_, '_> {
                 }
             }),
         };
-        sc.heur_stamp[cu] = self.gen;
-        sc.heur_of[cu] = best.sqrt() * self.heur_scale;
-        sc.heur_of[cu]
+        let geo_h = best.sqrt() * self.heur_scale;
+        let h = if self.bwd_active {
+            let bwd_h = if sc.bwd_settled_stamp[cu] == self.gen { sc.bwd_dist[cu] } else { self.bwd_floor };
+            geo_h.max(bwd_h * 1.15)
+        } else {
+            geo_h
+        };
+        sc.heur_stamp[cu] = self.heur_gen;
+        sc.heur_of[cu] = h;
+        h
     }
 
     /// Whether the search may enter cell `w`: on its land, in its band, and not forbidden (a goal always may).
@@ -47,15 +64,13 @@ impl LegSearch<'_, '_> {
         let wu = w as usize;
         self.world.land_comp[wu] == self.q.land
             && self.q.band.is_none_or(|b| b[wu] == 1)
-            && self.q.forbid.is_none_or(|f| f[wu] != 1 || self.legs.scratch.goal_stamp[wu] == self.gen)
+            && self.q.forbid.is_none_or(|f| f[wu] != 1 || self.legs.scratch.cell_stamps[wu].goal == self.gen)
     }
 
     /// Works out the heading of half-edge `he` (from `u` to `v`).
     #[inline]
     pub(super) fn fill_he_dir(&mut self, he: u32, u: u32, v: u32) {
-        let d = self.world.dir_of(u, v);
-        self.legs.scratch.he_dir_x[he as usize] = d[0];
-        self.legs.scratch.he_dir_y[he as usize] = d[1];
+        self.legs.scratch.he_dir[he as usize] = self.world.dir_of(u, v);
     }
 
     /// The cells along the track from `station` through its neighbour `t`, up to the first station or junction.
@@ -96,7 +111,7 @@ impl LegSearch<'_, '_> {
         let state = self.state;
         let mesh = &state.mesh;
         for n in mesh.cell_neighbor_offsets[j as usize]..mesh.cell_neighbor_offsets[j as usize + 1] {
-            self.legs.scratch.end_zone_stamp[mesh.cell_neighbor_ids[n as usize] as usize] = self.gen;
+            self.legs.scratch.cell_stamps[mesh.cell_neighbor_ids[n as usize] as usize].end_zone = self.gen;
         }
     }
 
@@ -119,14 +134,14 @@ impl LegSearch<'_, '_> {
         for c0 in std::iter::once(self.q.from).chain(self.q.goals.iter().map(|&(g, _)| g)) {
             legs.bfs_a.clear();
             legs.bfs_a.push(c0);
-            legs.scratch.end_zone_stamp[c0 as usize] = gen;
+            legs.scratch.cell_stamps[c0 as usize].end_zone = gen;
             for _ in 0..3 {
                 legs.bfs_b.clear();
                 for &c in &legs.bfs_a {
                     for k in mesh.cell_neighbor_offsets[c as usize]..mesh.cell_neighbor_offsets[c as usize + 1] {
                         let nb = mesh.cell_neighbor_ids[k as usize];
-                        if legs.scratch.end_zone_stamp[nb as usize] != gen {
-                            legs.scratch.end_zone_stamp[nb as usize] = gen;
+                        if legs.scratch.cell_stamps[nb as usize].end_zone != gen {
+                            legs.scratch.cell_stamps[nb as usize].end_zone = gen;
                             legs.bfs_b.push(nb);
                         }
                     }
@@ -144,7 +159,7 @@ impl LegSearch<'_, '_> {
         for he in mesh.cell_neighbor_offsets[from as usize]..mesh.cell_neighbor_offsets[from as usize + 1] {
             let w = mesh.cell_neighbor_ids[he as usize];
             self.legs.touch(w);
-            if !self.cell_ok(w) || (self.world.rail_graph.has_node(w) && self.legs.scratch.goal_stamp[w as usize] != gen) {
+            if !self.cell_ok(w) || (self.world.rail_graph.has_node(w) && self.legs.scratch.cell_stamps[w as usize].goal != gen) {
                 continue;
             }
             if self.world.rail_graph.edges.contains(&edge_key(from, w)) {
@@ -169,10 +184,8 @@ impl LegSearch<'_, '_> {
             }
             let h = he as usize;
             self.start_cells.push(w);
-            self.legs.scratch.stamp[h] = gen;
+            self.legs.scratch.he_state[h] = crate::gen::rail::plan_memo_keys::HeState { g: c0 + start_extra, stamp: gen, prev: -1 };
             self.leg_starts += 1;
-            self.legs.scratch.g[h] = c0 + start_extra;
-            self.legs.scratch.prev[h] = -1;
             let hw = self.heur(w);
             self.legs.scratch.heap.push_min(he, c0 + hw);
         }
@@ -207,7 +220,7 @@ impl LegSearch<'_, '_> {
         for he in mesh.cell_neighbor_offsets[j as usize]..mesh.cell_neighbor_offsets[j as usize + 1] {
             let w = mesh.cell_neighbor_ids[he as usize];
             self.legs.touch(w);
-            if !self.cell_ok(w) || (self.world.rail_graph.has_node(w) && self.legs.scratch.goal_stamp[w as usize] != gen) {
+            if !self.cell_ok(w) || (self.world.rail_graph.has_node(w) && self.legs.scratch.cell_stamps[w as usize].goal != gen) {
                 continue;
             }
             let cos = dot(track_dir, self.world.dir_of(j, w));
@@ -250,7 +263,7 @@ impl LegSearch<'_, '_> {
                     if self.junction_goal.get(&j).is_none_or(|had| had.1 > extra) {
                         let mut suffix: Vec<u32> = along[..k].iter().rev().copied().collect();
                         suffix.push(goal);
-                        self.legs.scratch.junction_stamp[j as usize] = self.gen;
+                        self.legs.scratch.cell_stamps[j as usize].junction = self.gen;
                         self.junction_goal.insert(j, (suffix, extra));
                     }
                     self.mark_zone_around(j);

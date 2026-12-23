@@ -88,6 +88,28 @@ impl GenerateWorldParams {
     }
 }
 
+/// Flushes global and per-Rayon-thread generation caches so consecutive world builds never retain
+/// stale indices or accumulate linear WASM memory across worlds.
+pub(crate) fn clear_generation_caches() {
+    crate::gen::road_graph::get_route_spatial_cache::clear_route_spatial_cache_global();
+    crate::gen::road_graph::river_crossing_index::clear_river_crossing_index_global();
+    crate::gen::road_graph::lake_dry_index::clear_lake_polygon_index_global();
+    let flush_tls = || {
+        crate::gen::road_graph::get_route_spatial_cache::clear_route_spatial_cache_tls();
+        crate::gen::road_graph::river_crossing_index::clear_river_crossing_index_tls();
+        crate::gen::road_graph::lake_dry_index::clear_lake_polygon_index_tls();
+        crate::gen::road_graph::planar_road_graph_state_add_path::clear_cross_seen_tls();
+        crate::gen::road_economy::clear_road_economy_tls();
+        crate::gen::routes::landmass_index_of::clear_landmass_index_tls();
+        crate::gen::routes::find_nearest_drawn_coast_point::clear_ocean_clearance_tls();
+        crate::gen::hydrology::clear_hydrology_tls();
+        crate::gen::rail::clear_rail_tls();
+        crate::dense::clear_dense_pools_tls();
+    };
+    flush_tls();
+    rayon::broadcast(|_| flush_tls());
+}
+
 /// `generateWorld(options, { onProgress })`. `progress(stageIndex, isEnd)` is called around every
 /// stage, like `onProgress`.
 pub fn generate_world(params: &GenerateWorldParams, progress: &mut dyn FnMut(usize, bool)) -> WorldState {
@@ -109,6 +131,7 @@ pub fn generate_world(params: &GenerateWorldParams, progress: &mut dyn FnMut(usi
     }
     progress(5, false);
     generate_routes_and_economies(&mut state);
+    clear_generation_caches();
     progress(5, true);
     state
 }

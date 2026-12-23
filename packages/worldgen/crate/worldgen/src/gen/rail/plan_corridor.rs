@@ -8,7 +8,7 @@ use crate::core::geo::haversine_meters;
 use crate::core::Settlement;
 use crate::gen::rail::dry_land::is_dry_land_cell;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_economy::RailMetersSearch;
+use crate::gen::rail::plan_route_line::{RouteLineOpts, RouteLineResult};
 use crate::gen::rail::plan_world::PlanWorld;
 use crate::gen::rail::report::RailLineKind;
 use crate::gen::rail::rules::RAILWAY_ENGINEERING_RULES;
@@ -57,6 +57,7 @@ pub struct PlanCorridor<'a> {
 impl<'a> PlanCorridor<'a> {
     /// The search's own cost of step `he` into `v`, straight on, on new track (kept by half-edge;
     /// Infinity where the step may not be laid).
+    #[inline]
     pub fn plain_step_cost(&mut self, world: &mut PlanWorld<'_>, he: u32, v: u32) -> f64 {
         let h = he as usize;
         if self.plain_step_costs[h].is_nan() {
@@ -79,25 +80,31 @@ impl<'a> PlanCorridor<'a> {
         let (alon, alat) = (nodes.lon[a as usize], nodes.lat[a as usize]);
         let (blon, blat) = (nodes.lon[b as usize], nodes.lat[b as usize]);
         let meters = haversine_meters(alon, alat, blon, blat, state.meta.planet_radius_meters);
+        let elev = &state.cells.elevation_meters;
+        let grade = (elev[b as usize] as f64 - elev[a as usize] as f64).abs() / f64::max(1.0, meters);
+        if grade > RAILWAY_ENGINEERING_RULES.ruling_gradient {
+            self.bridge_spans.insert(key, None);
+            return None;
+        }
         let mut water = 0.0;
+        let max_water = RAILWAY_ENGINEERING_RULES.bridge_max_water_km * 1000.0;
         let n = f64::max(2.0, (meters / 250.0).ceil());
+        let step_m = meters / n;
         let mut at = a as usize;
         let mut i = 1.0;
         while i < n {
             let t = i / n;
             at = find_nearest_cell(mesh, alon + (blon - alon) * t, alat + (blat - alat) * t, at as f64);
             if !is_dry_land_cell(state, at as u32) {
-                water += meters / n;
+                water += step_m;
+                if water > max_water {
+                    self.bridge_spans.insert(key, None);
+                    return None;
+                }
             }
             i += 1.0;
         }
-        let elev = &state.cells.elevation_meters;
-        let grade = (elev[b as usize] as f64 - elev[a as usize] as f64).abs() / f64::max(1.0, meters);
-        let out = if water <= RAILWAY_ENGINEERING_RULES.bridge_max_water_km * 1000.0 && grade <= RAILWAY_ENGINEERING_RULES.ruling_gradient {
-            Some(BridgeSpan { meters, water_meters: water })
-        } else {
-            None
-        };
+        let out = Some(BridgeSpan { meters, water_meters: water });
         self.bridge_spans.insert(key, out);
         out
     }
@@ -142,7 +149,7 @@ impl<'a> Plan<'a> {
     }
 
     /// The shortest ring, metres of track, that laying `path` would close (Infinity when none).
-    pub fn ring_closed_by(&self, path: &[u32]) -> f64 {
+    pub fn ring_closed_by(&mut self, path: &[u32]) -> f64 {
         let w = &self.world;
         let on_net: Vec<u32> = path.iter().filter_map(|c| w.settlement_by_cell.get(c)).map(|s| s.id).filter(|id| w.stations.contains(id)).collect();
         if on_net.len() < 2 {
@@ -152,11 +159,12 @@ impl<'a> Plan<'a> {
         let mut best = f64::INFINITY;
         let mut along: Vec<f64> = vec![0.0];
         for (i, p) in path.windows(2).enumerate() {
-            along.push(along[i] + w.cell_meters(p[0], p[1]));
+            along.push(along[i] + self.world.cell_meters(p[0], p[1]));
         }
         // The last index of each station on the path.
-        let index_of: FxHashMap<u32, usize> = path.iter().enumerate().filter_map(|(i, c)| w.settlement_by_cell.get(c).map(|s| (s.id, i))).collect();
-        let mut search = RailMetersSearch::default();
+        let index_of: FxHashMap<u32, usize> =
+            path.iter().enumerate().filter_map(|(i, c)| self.world.settlement_by_cell.get(c).map(|s| (s.id, i))).collect();
+        let search = &mut self.crowding.meters_search;
         for i in 0..on_net.len() {
             search.run(&links, on_net[i]);
             let back = &search.found.meters;
@@ -172,5 +180,29 @@ impl<'a> Plan<'a> {
     pub fn on_land_stations(&self, land: i32) -> Vec<&'a Settlement> {
         let list = self.calls.settlements_on_land.get(&land).map_or(&[][..], |l| &l[..]);
         list.iter().copied().filter(|s| self.world.stations.contains(&s.id)).collect()
+    }
+
+    /// Whether widening a corridor cannot fix a `route_line` failure (either no track can enter
+    /// or leave the endpoints at all, or a path was already found inside the narrower corridor and
+    /// failed only on intermediate call/clearance settling).
+    #[inline]
+    pub(crate) fn corridor_widen_futile(why: &str) -> bool {
+        why.contains("every way into the goal refused")
+            || why.contains("starts 0,")
+            || why.starts_with("could not keep clear of ")
+            || why.starts_with("could not call at ")
+            || why == "calls did not settle"
+    }
+
+    /// A line through `stops`, searched in progressively wider corridors (1.4x -> 2.6x).
+    pub fn route_line_banded(&mut self, stops: &[&'a Settlement], opts: &RouteLineOpts<'_>) -> RouteLineResult {
+        let (a, b) = (stops[0], stops[stops.len() - 1]);
+        let band0 = self.corridor_tier(a, b, 0);
+        let r0 = self.route_line(stops, Some(band0), opts);
+        if r0.path.is_some() || Self::corridor_widen_futile(&r0.why) {
+            return r0;
+        }
+        let band1 = self.corridor_tier(a, b, 1);
+        self.route_line(stops, Some(band1), opts)
     }
 }

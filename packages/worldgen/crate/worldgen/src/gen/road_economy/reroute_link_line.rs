@@ -2,13 +2,12 @@
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 use super::{surface_rank, REDUNDANT_DETOUR_RATIO};
-use super::consolidate_redundant_roads::trace_back;
 use super::find_upgrade_line::{move_link, prune_unused_edges, settle_surfaces, EdgeUsers};
-use super::reroute_onto_existing_road::Reroute;
+use super::reroute_onto_existing_road::{with_reroute_scratch, Reroute};
 use super::run_paved_step::without_loops;
 use super::through_towns_on_the_way::pop_cell;
+use super::upgrade_valid_box::include_cell;
 use crate::gen::land_network::{LandNetwork, RoadSurface};
-use crate::gen::min_heap::MinHeap;
 use crate::gen::road_graph::{road_edge_key, RoadEdgeKey};
 use rustc_hash::FxHashSet;
 
@@ -20,6 +19,7 @@ pub(super) struct LinkLine<'a> {
     pub(super) link_id: u32,
     pub(super) cells: &'a [usize],
     pub(super) keys: &'a [RoadEdgeKey],
+    pub(super) prefix_km: &'a [f64],
     pub(super) tier: RoadSurface,
     pub(super) line_km: f64,
 }
@@ -32,11 +32,16 @@ impl LinkLine<'_> {
         let cells = self.cells;
         let junction_tier = if self.tier == RoadSurface::Trail { RoadSurface::UnpavedRoad } else { self.tier };
         let run_keys = &self.keys[run_start..run_end];
+        let run_set: Option<FxHashSet<RoadEdgeKey>> = (run_keys.len() > 6).then(|| run_keys.iter().copied().collect());
+        let in_run = |ek: &RoadEdgeKey| match &run_set {
+            Some(s) => s.contains(ek),
+            None => run_keys.contains(ek),
+        };
         let at_junction = |net: &LandNetwork, q: usize| -> bool {
             if let Some(nbs) = net.road_graph.node_neighbors.get(&cells[q]) {
                 for &nb in nbs.iter() {
                     let ek = road_edge_key(cells[q], nb);
-                    if !run_keys.contains(&ek)
+                    if !in_run(&ek)
                         && surface_rank(net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail))
                             >= surface_rank(junction_tier)
                     {
@@ -46,25 +51,14 @@ impl LinkLine<'_> {
             }
             false
         };
-        if junctions_only {
-            let mut j_count = 0usize;
-            for q in run_start..=run_end {
-                if at_junction(net, q) {
-                    j_count += 1;
-                    if j_count >= 2 {
-                        break;
-                    }
-                }
-            }
-            if j_count < 2 {
-                return Vec::new();
-            }
-        }
         let mut cuts: Vec<usize> = Vec::new();
         for q in run_start..=run_end {
-            if at_junction(net, q) || (!junctions_only && (q == run_start || q == run_end)) {
+            if (!junctions_only && (q == run_start || q == run_end)) || at_junction(net, q) {
                 cuts.push(q);
             }
+        }
+        if cuts.len() < 2 {
+            return Vec::new();
         }
         let mut stretches: Vec<[usize; 2]> = Vec::new();
         for a in 0..cuts.len() {
@@ -76,6 +70,63 @@ impl LinkLine<'_> {
         stretches
     }
 
+    /// True when `cell` has at least one neighbor edge not matching `is_own` at or above `min_rank`.
+    fn has_usable_road_edge(net: &LandNetwork, cell: usize, min_rank: u8, is_own: &impl Fn(&RoadEdgeKey) -> bool) -> bool {
+        net.road_graph.node_neighbors.get(&cell).is_some_and(|nbs| {
+            nbs.iter().any(|&nb| {
+                let ek = road_edge_key(cell, nb);
+                !is_own(&ek) && surface_rank(net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail)) >= min_rank
+            })
+        })
+    }
+
+    #[inline]
+    fn trace_prev(prev: &[u32], from: usize, to: usize) -> Vec<usize> {
+        let mut alt = vec![to];
+        let mut cur = to;
+        while cur != from {
+            cur = prev[cur] as usize;
+            alt.push(cur);
+        }
+        alt.reverse();
+        alt
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn relax_alt_neighbors(
+        &self,
+        sc: &mut super::reroute_onto_existing_road::RerouteScratch,
+        net: &LandNetwork,
+        run_keys: &[RoadEdgeKey],
+        use_set: bool,
+        min_code: u8,
+        (c, to, gen): (usize, usize, u32),
+        (g_c, limit, heur_scale): (f64, f64, f64),
+    ) {
+        let mesh = &self.pass.state.mesh;
+        let edge_he = &net.road_graph.edge_by_half_edge;
+        let dist_m = &self.pass.spatial.half_edge_dist_meters;
+        let (s, e) = (mesh.cell_neighbor_offsets[c] as usize, mesh.cell_neighbor_offsets[c + 1] as usize);
+        for he in s..e {
+            if !edge_he[he] || net.surface_of_edge.code_of_he(he) < min_code {
+                continue;
+            }
+            let nb = mesh.cell_neighbor_ids[he] as usize;
+            let ek = road_edge_key(c, nb);
+            if if use_set { sc.run_set.contains(&ek) } else { run_keys.contains(&ek) } {
+                continue;
+            }
+            let d = g_c + dist_m[he] as f64 / 1000.0;
+            let h = if nb == to { 0.0 } else { self.pass.spatial.chord_meters(nb, to, heur_scale) };
+            if d + h <= limit && (sc.stamp[nb] != gen || d < sc.best[nb]) {
+                sc.stamp[nb] = gen;
+                sc.best[nb] = d;
+                sc.prev[nb] = c as u32;
+                sc.heap.push(nb as u32, d + h);
+            }
+        }
+    }
+
     /// The shortest way from `from` to `to`, of at most `limit` km, over road of `min_tier`
     /// or better that is not the run's own.
     fn alternative_road(
@@ -85,55 +136,49 @@ impl LinkLine<'_> {
         min_tier: RoadSurface,
         (from, to): (usize, usize),
         limit: f64,
+        tracked_box: &mut [f64; 4],
     ) -> Option<Vec<usize>> {
         let min_rank = surface_rank(min_tier);
-        let has_entry = net.road_graph.node_neighbors.get(&from).is_some_and(|nbs| {
-            nbs.iter().any(|&nb| {
-                let ek = road_edge_key(from, nb);
-                !run_keys.contains(&ek)
-                    && surface_rank(net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail)) >= min_rank
-            })
-        });
-        if !has_entry {
+        let min_code = min_rank + 1;
+        let heur_scale = self.pass.state.meta.planet_radius_meters * 0.999 / 1000.0;
+        let heur = |c: usize| -> f64 { if c == to { 0.0 } else { self.pass.spatial.chord_meters(c, to, heur_scale) } };
+        if heur(from) > limit {
             return None;
         }
-        crate::dense::with_f64_map(|best| {
-            crate::dense::with_usize_map(|prev| {
-                best.insert(from, 0.0);
-                let mut heap = MinHeap::new();
-                heap.push(from as u32, 0.0);
-                let mut reached = false;
-                while heap.size() > 0 {
-                    let (c, key) = pop_cell(&mut heap).unwrap();
-                    if key > best.get(c).unwrap() {
-                        continue;
-                    }
-                    if c == to {
-                        reached = true;
-                        break;
-                    }
-                    let Some(nbs) = net.road_graph.node_neighbors.get(&c) else { continue };
-                    for &nb in nbs.iter() {
-                        let ek = road_edge_key(c, nb);
-                        if run_keys.contains(&ek)
-                            || surface_rank(net.surface_of_edge.surface(&ek).unwrap_or(RoadSurface::Trail)) < min_rank
-                        {
-                            continue;
-                        }
-                        let d = key + self.pass.km(c, nb);
-                        if d > limit || d >= best.get(nb).unwrap_or(f64::INFINITY) {
-                            continue;
-                        }
-                        best.insert(nb, d);
-                        prev.insert(nb, c);
-                        heap.push(nb as u32, d);
-                    }
+        with_reroute_scratch(|sc| {
+            if !sc.same_road_component(self.pass.state, net, min_code, from, to) {
+                *tracked_box = [-180.0, 180.0, -90.0, 90.0];
+                return None;
+            }
+            let use_set = run_keys.len() > 6;
+            if use_set {
+                sc.run_set.clear();
+                sc.run_set.extend(run_keys.iter().copied());
+            }
+            let is_own = |ek: &RoadEdgeKey| if use_set { sc.run_set.contains(ek) } else { run_keys.contains(ek) };
+            if !Self::has_usable_road_edge(net, from, min_rank, &is_own) || !Self::has_usable_road_edge(net, to, min_rank, &is_own) {
+                return None;
+            }
+            let gen = sc.next_gen();
+            sc.stamp[from] = gen;
+            sc.best[from] = 0.0;
+            sc.heap.clear();
+            sc.heap.push(from as u32, heur(from));
+            while let Some((c, f_key)) = pop_cell(&mut sc.heap) {
+                let g_c = sc.best[c];
+                if f_key > limit + 1e-9 {
+                    break;
                 }
-                if !reached {
-                    return None;
+                if f_key - heur(c) > g_c + 1e-9 {
+                    continue;
                 }
-                Some(trace_back(prev, from, to))
-            })
+                include_cell(self.pass.state, tracked_box, c);
+                if c == to {
+                    return Some(Self::trace_prev(&sc.prev, from, to));
+                }
+                self.relax_alt_neighbors(sc, net, run_keys, use_set, min_code, (c, to, gen), (g_c, limit, heur_scale));
+            }
+            None
         })
     }
 
@@ -142,7 +187,7 @@ impl LinkLine<'_> {
     fn strands_a_town(&self, net: &LandNetwork, users: &EdgeUsers, run_keys: &[RoadEdgeKey], kept: &FxHashSet<usize>, (start, e): (usize, usize)) -> bool {
         let (tier, link_id) = (self.tier, self.link_id);
         self.cells[start + 1..e + 1].iter().any(|&town| {
-            if !self.pass.settlement_cells.contains(&town) || kept.contains(&town) {
+            if self.pass.sett.mask[town] == 0 || kept.contains(&town) {
                 return false;
             }
             if let Some(nbs) = net.road_graph.node_neighbors.get(&town) {
@@ -164,14 +209,11 @@ impl LinkLine<'_> {
     }
 
     /// tryStretch(start, e): give up edges start..=e of the line for other road, if allowed.
-    pub(super) fn try_stretch(&self, net: &mut LandNetwork, users: &mut EdgeUsers, start: usize, e: usize) -> bool {
+    pub(super) fn try_stretch(&self, net: &mut LandNetwork, users: &mut EdgeUsers, start: usize, e: usize, tracked_box: &mut [f64; 4]) -> bool {
         let (cells, keys) = (self.cells, self.keys);
         let run_keys = &keys[start..=e];
         let (from, to) = (cells[start], cells[e + 1]);
-        let mut run_km = 0.0;
-        for q in start..=e {
-            run_km += self.pass.km(cells[q], cells[q + 1]);
-        }
+        let run_km = self.prefix_km[e + 1] - self.prefix_km[start];
         let mut min_tier = RoadSurface::UnpavedRoad;
         let mut stretch_is_all_trail = true;
         for key in run_keys {
@@ -191,7 +233,7 @@ impl LinkLine<'_> {
         if !(limit > 0.0) || from == to {
             return false;
         }
-        let Some(alt) = self.alternative_road(net, run_keys, min_tier, (from, to), limit) else { return false };
+        let Some(alt) = self.alternative_road(net, run_keys, min_tier, (from, to), limit, tracked_box) else { return false };
         let mut alt_km = 0.0;
         for q in 0..alt.len() - 1 {
             alt_km += self.pass.km(alt[q], alt[q + 1]);
@@ -217,6 +259,9 @@ impl LinkLine<'_> {
         move_link(users, net, self.li, next);
         settle_surfaces(net, keys, Some(users));
         prune_unused_edges(self.pass.state, net, keys, Some(users));
+        if !stretch_is_all_trail {
+            with_reroute_scratch(|sc| sc.invalidate_comps());
+        }
         true
     }
 }

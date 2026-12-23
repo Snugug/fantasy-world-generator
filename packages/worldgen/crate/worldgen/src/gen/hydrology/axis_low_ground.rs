@@ -26,24 +26,27 @@ pub(super) fn seat_axis_in_low_ground(surf: &HydroSurface<'_>, pts: &[Point2D], 
     }
     let normals: Vec<[f64; 2]> = (0..n).map(|i| unit_normal_m(surf, st[i.saturating_sub(1)], st[(i + 1).min(n - 1)])).collect();
     let moved = |i: usize, off: f64| surf.offset_m(st[i], normals[i][0] * off, normals[i][1] * off);
-    let height = |i: usize, off: f64| {
-        let p = moved(i, off);
-        surf.sample_elev(p[0], p[1])
-    };
+    let mut sampler = crate::gen::terrain_ground::ground_sampler(surf.tg, surf.state);
     let mut offs = vec![0.0_f64; n];
     for i in 1..n {
         let at = offs[i - 1];
+        let p_prev = moved(i - 1, at);
+        let p_cur = moved(i, at);
+        let p_lo = moved(i - 1, at - ds * 0.5);
+        let p_hi = moved(i - 1, at + ds * 0.5);
         // Fall along the chord and across it, over one station's length each.
-        let along = height(i - 1, at) - height(i, at);
-        let across = height(i - 1, at - ds * 0.5) - height(i - 1, at + ds * 0.5);
+        let along = sampler.sample(p_prev[0], p_prev[1]) - sampler.sample(p_cur[0], p_cur[1]);
+        let across = sampler.sample(p_lo[0], p_lo[1]) - sampler.sample(p_hi[0], p_hi[1]);
         // The fall line's turn off the chord, 45 degrees at most. Where the chord itself does not
         // fall (a hollow: water stands there) the line holds its course.
         let turn = if along > 0.0 { (across / along).clamp(-1.0, 1.0) } else { 0.0 };
         offs[i] = (at + turn * ds).clamp(-reach[i], reach[i]);
     }
+    let mut hint = 0usize;
     let seated = (0..n).map(|i| {
         let p = moved(i, offs[i]);
-        if surf.is_strictly_inland_at_cell(p, surf.nearest_cell(p[0], p[1], 0)) { p } else { st[i] }
+        hint = surf.nearest_cell(p[0], p[1], hint);
+        if surf.is_strictly_inland_at_cell(p, hint) { p } else { st[i] }
     });
     Some((seated.collect(), st_flux))
 }

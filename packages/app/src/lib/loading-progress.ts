@@ -42,17 +42,17 @@ export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
 // desktop Chrome with multi-threaded Rayon WASM (COOP/COEP crossOriginIsolated).
 // `spatial-index` is built lazily on demand after initial tiles paint and is omitted from TAIL_STAGES.
 export const DEFAULT_STAGE_WEIGHTS_MS: Record<LoadStage, number> = {
-  mesh: 95,
-  topology: 135,
-  'climate-hydrology': 760,
-  biomes: 2,
-  'settlements-polities': 95,
-  'routes-economies': 2100,
+  mesh: 90,
+  topology: 145,
+  'climate-hydrology': 1500,
+  biomes: 3,
+  'settlements-polities': 140,
+  'routes-economies': 3000,
   remap: 29,
   climate: 96,
-  'tile-pipeline': 110,
+  'tile-pipeline': 2,
   'spatial-index': 1,
-  'first-tiles': 330,
+  'first-tiles': 360,
 };
 
 // Round to the nearest power-of-two thousand (1k, 2k, 4k, ... 32k, 64k).
@@ -114,10 +114,14 @@ function computeProgress(s: ProgressState, now: number): ProgressState {
     doneWeight += weightOf(st);
     doneActual += s.actualMs[st] ?? weightOf(st);
   }
+  const ratio = doneWeight > 0 ? doneActual / doneWeight : 1;
   const currentWeight = s.current ? weightOf(s.current) : 0;
   const elapsedInStage =
     s.current && s.currentStartedAt !== null ? Math.max(0, now - s.currentStartedAt) : 0;
-  const currentFraction = s.current ? Math.min(0.95, elapsedInStage / currentWeight) : 0;
+  const expectedCurrent = s.current
+    ? Math.max(1, currentWeight * (s.hasHistory && ratio > 0 ? ratio : 1))
+    : 0;
+  const currentFraction = s.current ? Math.min(0.95, elapsedInStage / expectedCurrent) : 0;
   const percent = Math.max(
     s.percent,
     Math.min(100, ((doneWeight + currentWeight * currentFraction) / total) * 100),
@@ -125,7 +129,6 @@ function computeProgress(s: ProgressState, now: number): ProgressState {
 
   let etaMs: number | null = null;
   if (s.hasHistory) {
-    const ratio = doneWeight > 0 ? doneActual / doneWeight : 1;
     const remaining = total - doneWeight - currentWeight * currentFraction;
     etaMs = Math.max(0, remaining * ratio);
   }

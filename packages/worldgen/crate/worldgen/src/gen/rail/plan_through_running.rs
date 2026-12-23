@@ -43,6 +43,27 @@ impl<'a> Plan<'a> {
     /// the network's with the path's stretches). With `collect`, every station is read and each
     /// breach is added to it instead of ending the check.
     pub fn through_running_ok(&mut self, path: &[u32], collect: Option<&mut Faults>, links: Option<&RailLinks>) -> bool {
+        self.through_running_check(path, collect, None, None, links)
+    }
+
+    /// Collects all through-running faults on landmass `land` into `collect`.
+    pub fn through_running_faults_on_land(&mut self, path: &[u32], land: i32, collect: &mut Faults) {
+        self.through_running_check(path, Some(collect), Some(land), None, None);
+    }
+
+    /// True as soon as laying `path` on landmass `land` produces any through-running fault not in `within`.
+    pub fn through_running_adds_fault_on_land(&mut self, path: &[u32], land: i32, within: &Faults) -> bool {
+        !self.through_running_check(path, None, Some(land), Some(within), None)
+    }
+
+    fn through_running_check(
+        &mut self,
+        path: &[u32],
+        collect: Option<&mut Faults>,
+        land_filter: Option<i32>,
+        within: Option<&Faults>,
+        links: Option<&RailLinks>,
+    ) -> bool {
         let ranges = self.world.split_ranges_at_stations(path);
         let owned_links;
         let links: &RailLinks = match links {
@@ -54,39 +75,52 @@ impl<'a> Plan<'a> {
         };
         let scratch = std::mem::take(&mut self.through_running.scratch);
         let mut ck = ThroughCheck::new(self, path, &ranges, links, scratch);
-        let ok = self.journeys_and_ends_ok(&mut ck, path, &ranges, collect);
+        let ok = self.journeys_and_ends_ok(&mut ck, path, &ranges, collect, land_filter, within);
         self.through_running.scratch = ck.into_scratch();
         ok
     }
 
     /// Whether every journey from the stations `path` touches, and every line end it makes, is
-    /// within the rules (with `collect`, every station is read).
-    fn journeys_and_ends_ok(&mut self, ck: &mut ThroughCheck<'_>, path: &[u32], ranges: &[(usize, usize)], mut collect: Option<&mut Faults>) -> bool {
-        let touched: Vec<u32> = if collect.is_some() {
-            self.world.stations.iter().copied().collect()
+    /// within the rules (with `collect`/`within`, every station on `land_filter` is read).
+    fn journeys_and_ends_ok(
+        &mut self,
+        ck: &mut ThroughCheck<'_>,
+        path: &[u32],
+        ranges: &[(usize, usize)],
+        mut collect: Option<&mut Faults>,
+        land_filter: Option<i32>,
+        within: Option<&Faults>,
+    ) -> bool {
+        let touched: Vec<u32> = if collect.is_some() || within.is_some() {
+            self.world
+                .stations
+                .iter()
+                .copied()
+                .filter(|id| land_filter.is_none_or(|l| self.world.land_comp[self.world.settlement_by_id[id].cell_id as usize] == l))
+                .collect()
         } else {
             path.iter().filter_map(|c| self.world.settlement_by_cell.get(c).map(|s| s.id)).collect()
         };
-        let froms: &[u32] = if self.crowding.rings_are_no_journey && collect.is_none() { &[] } else { &touched };
+        let froms: &[u32] = if self.crowding.rings_are_no_journey && collect.is_none() && within.is_none() { &[] } else { &touched };
         for &from in froms {
-            if !self.journeys_ok(ck, from, collect.as_deref_mut()) {
+            if !self.journeys_ok(ck, from, collect.as_deref_mut(), within) {
                 return false;
             }
         }
-        self.ends_ok(ck, path, ranges, &touched, collect)
+        self.ends_ok(ck, path, ranges, &touched, collect, within)
     }
 
     /// Whether every journey from station `from` is within the rules.
-    fn journeys_ok(&mut self, ck: &mut ThroughCheck<'_>, from: u32, collect: Option<&mut Faults>) -> bool {
+    fn journeys_ok(&mut self, ck: &mut ThroughCheck<'_>, from: u32, collect: Option<&mut Faults>, within: Option<&Faults>) -> bool {
         ck.read_journeys(self, from);
         let j = std::mem::take(&mut ck.journeys);
-        let ok = self.journeys_from_ok(&j, from, collect);
+        let ok = self.journeys_from_ok(&j, from, collect, within);
         ck.journeys = j;
         ok
     }
 
     /// Whether the journeys `j` from station `from` are within the rules.
-    fn journeys_from_ok(&mut self, j: &Journeys, from: u32, mut collect: Option<&mut Faults>) -> bool {
+    fn journeys_from_ok(&mut self, j: &Journeys, from: u32, mut collect: Option<&mut Faults>, within: Option<&Faults>) -> bool {
         let me: &'a Settlement = self.world.settlement_by_id[&from];
         let (best, linked, shortest) = (&j.best, &j.linked, &j.shortest);
         for &o in &j.reach {
@@ -98,8 +132,15 @@ impl<'a> Plan<'a> {
             if shortest.get(&o).is_some_and(|&m| !far_round(d, m)) || d >= RULES.far_km * 1000.0 {
                 continue;
             }
+            let fault = JourneyFault::FarRound(from.min(o), from.max(o));
+            if let Some(w) = within {
+                if !w.contains(&fault) {
+                    return false;
+                }
+                continue;
+            }
             if let Some(c) = collect.as_deref_mut() {
-                c.insert(JourneyFault::FarRound(from.min(o), from.max(o)));
+                c.insert(fault);
                 continue;
             }
             let far = (RULES.far_km * RULES.far_detour).round() as i64;
@@ -107,11 +148,11 @@ impl<'a> Plan<'a> {
             self.corridor.neighbours_why = format!("{}~{} over {far} km by rail without reversing, {km} km straight", me.name, so.name);
             return false;
         }
-        self.detours_ok(me, best, collect)
+        self.detours_ok(me, best, collect, within)
     }
 
     /// Whether no journey from `me` linked without reversing runs far round.
-    fn detours_ok(&mut self, me: &'a Settlement, best: &[(u32, f64)], mut collect: Option<&mut Faults>) -> bool {
+    fn detours_ok(&mut self, me: &'a Settlement, best: &[(u32, f64)], mut collect: Option<&mut Faults>, within: Option<&Faults>) -> bool {
         let from = me.id;
         for &(o, m) in best {
             // A run round a ring back to the station itself is no journey.
@@ -126,8 +167,15 @@ impl<'a> Plan<'a> {
             {
                 continue;
             }
+            let fault = JourneyFault::FarRound(from.min(o), from.max(o));
+            if let Some(w) = within {
+                if !w.contains(&fault) {
+                    return false;
+                }
+                continue;
+            }
             if let Some(c) = collect.as_deref_mut() {
-                c.insert(JourneyFault::FarRound(from.min(o), from.max(o)));
+                c.insert(fault);
                 continue;
             }
             let (km, straight) = ((m / 1000.0).round() as i64, (d / 1000.0).round() as i64);
@@ -146,6 +194,7 @@ impl<'a> Plan<'a> {
         ranges: &[(usize, usize)],
         touched: &[u32],
         mut collect: Option<&mut Faults>,
+        within: Option<&Faults>,
     ) -> bool {
         if path.is_empty() {
             return true;
@@ -183,11 +232,19 @@ impl<'a> Plan<'a> {
                     continue;
                 }
                 // In the second pass a station no line within the rules can reach from this end is no stop.
-                if self.crowding.rings_are_no_journey && collect.is_none() && !self.reachable_ahead(ck, me, so) {
+                if self.crowding.rings_are_no_journey && collect.is_none() && within.is_none() && !self.reachable_ahead(ck, me, so) {
+                    continue;
+                }
+                let fault = JourneyFault::StopsShort(id, o);
+                if let Some(w) = within {
+                    if !w.contains(&fault) {
+                        stop_err = true;
+                        break;
+                    }
                     continue;
                 }
                 if let Some(c) = collect.as_deref_mut() {
-                    c.insert(JourneyFault::StopsShort(id, o));
+                    c.insert(fault);
                     continue;
                 }
                 self.corridor.neighbours_why = format!("{} ends heading at {}", me.name, so.name);
@@ -239,7 +296,7 @@ impl<'a> Plan<'a> {
         let reach = match self.crowding.reachable_ahead.get(&(id, o)) {
             Some(&r) => r,
             None => {
-                let r = self.route_line(&[me, so], None, &RouteLineOpts::default()).path.is_some();
+                let r = self.route_line_banded(&[me, so], &RouteLineOpts::default()).path.is_some();
                 self.crowding.reachable_ahead.insert((id, o), r);
                 ck.side_kept.clear();
                 ck.turns_kept.clear();

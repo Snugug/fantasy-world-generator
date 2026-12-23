@@ -31,6 +31,8 @@ pub struct GroundCandidates {
     /// `0` = every candidate has `h0 < 0` (all ocean), `1` = every candidate plane is strictly > 0
     /// across its reach disk (all high inland), `2` = coastal/mixed (evaluate coastal shelf).
     pub land_mode: u8,
+    /// Conservative upper bound on `smooth_ground_elevation_with_candidates` anywhere in this cell.
+    pub max_elev: f32,
 }
 
 /// One memoized `GroundCandidates` slot per cell (thread-safe via `OnceLock`).
@@ -86,9 +88,28 @@ pub(super) fn classify_land_mode(entries: &[GroundCand]) -> u8 {
     fold.mode()
 }
 
+/// Conservative upper bound on `smooth_ground_elevation_with_candidates` across all points in cell
+/// `near_elev`, derived from each candidate plane's maximum value on its reach disk.
+#[inline]
+pub(super) fn upper_bound_elev(entries: &[GroundCand], near_elev: f32, land_mode: u8) -> f32 {
+    let mut hi = near_elev as f64;
+    if land_mode == 2 && hi < 0.0 {
+        hi = 0.0;
+    }
+    for c in entries {
+        let gx = c.gx as f64;
+        let gy = c.gy as f64;
+        let plane_max = c.h0 as f64 + (gx * gx + gy * gy).sqrt() * c.r as f64;
+        if plane_max > hi {
+            hi = plane_max;
+        }
+    }
+    (hi + 1e-2) as f32
+}
+
 fn build_ground_candidates(state: &WorldState, field: &GroundField, nearest_cell: u32, elev: &[f32]) -> GroundCandidates {
     let mut ring_cells = Vec::with_capacity(RING_CELLS_CAPACITY);
-    let mut out = GroundCandidates { entries: Vec::new(), land_mode: 0 };
+    let mut out = GroundCandidates { entries: Vec::new(), land_mode: 0, max_elev: f32::INFINITY };
     build_ground_candidates_into(GroundInputs { state, field, elev }, nearest_cell, &mut ring_cells, &mut out);
     out
 }
@@ -138,7 +159,7 @@ pub fn filter_ground_candidates_for_box(
         return Cow::Borrowed(cands);
     }
     let land_mode = if cands.land_mode < 2 { cands.land_mode } else { classify_land_mode(&entries) };
-    Cow::Owned(GroundCandidates { entries, land_mode })
+    Cow::Owned(GroundCandidates { entries, land_mode, max_elev: cands.max_elev })
 }
 
 /// What one candidate gives a point.

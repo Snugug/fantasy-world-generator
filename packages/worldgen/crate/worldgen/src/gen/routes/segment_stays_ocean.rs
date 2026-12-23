@@ -176,11 +176,11 @@ pub fn find_safe_ocean_crossing_in(spatial: &RouteSpatialCache, state: &WorldSta
     let lo = u.min(v);
     let hi = u.max(v);
     let key = (lo, hi);
-    if let Some(&hit) = spatial.ocean_crossings.borrow().get(&key) {
+    if let Some(&hit) = spatial.ocean_crossings.lock().unwrap().get(&key) {
         return hit;
     }
     let result = compute_safe_ocean_crossing(state, lo, hi);
-    spatial.ocean_crossings.borrow_mut().insert(key, result);
+    spatial.ocean_crossings.lock().unwrap().insert(key, result);
     result
 }
 

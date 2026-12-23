@@ -67,8 +67,10 @@ pub fn rescale_world_state(state: &mut WorldState, map_width_km: f64) {
     }
 
     if state.meta.params.settlement_count == SettlementCountParam::Auto && (clamped_width_km - prev_width_km).abs() >= 1.0 {
+        crate::pipeline::clear_generation_caches();
         generate_settlements_and_polities(state);
         generate_routes_and_economies(state);
+        crate::pipeline::clear_generation_caches();
     }
 }
 

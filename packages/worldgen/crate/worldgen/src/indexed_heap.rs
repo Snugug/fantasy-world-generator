@@ -129,6 +129,77 @@ impl IndexedHeap {
         }
         Some((top_id, top_key))
     }
+
+    /// Currently queued ids in arbitrary heap order.
+    #[inline]
+    pub fn ids(&self) -> &[u32] {
+        &self.ids
+    }
+
+    /// Recomputes keys for all queued ids, dropping any id whose new key is `None`, and restores
+    /// heap order in O(n) time.
+    pub fn rekey_and_prune(&mut self, mut key_of: impl FnMut(u32) -> Option<f64>) {
+        let mut write = 0usize;
+        for read in 0..self.ids.len() {
+            let id = self.ids[read];
+            if let Some(k) = key_of(id) {
+                self.ids[write] = id;
+                self.keys[write] = k;
+                self.pos[id as usize] = write as u32;
+                write += 1;
+            } else {
+                self.pos[id as usize] = u32::MAX;
+            }
+        }
+        self.ids.truncate(write);
+        self.keys.truncate(write);
+        if write <= 1 {
+            return;
+        }
+        let mut start = (write - 2) >> 2;
+        loop {
+            self.sift_down(start);
+            if start == 0 {
+                break;
+            }
+            start -= 1;
+        }
+    }
+
+    fn sift_down(&mut self, mut idx: usize) {
+        let len = self.ids.len();
+        let id = self.ids[idx];
+        let key = self.keys[idx];
+        loop {
+            let first = (idx << 2) + 1;
+            if first >= len {
+                break;
+            }
+            let end = (first + 4).min(len);
+            let mut best = first;
+            let mut bk = self.keys[first];
+            let mut bi = self.ids[first];
+            for c in first + 1..end {
+                let ck = self.keys[c];
+                let ci = self.ids[c];
+                if less(ck, ci, bk, bi) {
+                    best = c;
+                    bk = ck;
+                    bi = ci;
+                }
+            }
+            if !less(bk, bi, key, id) {
+                break;
+            }
+            self.keys[idx] = bk;
+            self.ids[idx] = bi;
+            self.pos[bi as usize] = idx as u32;
+            idx = best;
+        }
+        self.keys[idx] = key;
+        self.ids[idx] = id;
+        self.pos[id as usize] = idx as u32;
+    }
 }
 
 impl Default for IndexedHeap {

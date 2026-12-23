@@ -54,6 +54,8 @@ pub struct PlanLegs {
     pub(crate) scratch: LegScratch,
     /// The stamp of the search under way.
     pub(crate) gen: u32,
+    /// Independent stamp for `heur_of`/`heur_stamp` so mid-search heuristic upgrades invalidate cheaply.
+    pub(crate) heur_gen: u32,
     pub(crate) settlement_cell_flag: Vec<u8>,
     /// The cells the search under way read the track, the barred steps or its band at.
     pub(crate) touched: Vec<u32>,
@@ -68,22 +70,48 @@ impl PlanLegs {
     /// The search under way reads the track, the barred steps or its band at cell `c`.
     #[inline]
     pub fn touch(&mut self, c: u32) {
-        if self.scratch.touch_stamp[c as usize] != self.gen {
-            self.scratch.touch_stamp[c as usize] = self.gen;
+        let slot = &mut self.scratch.cell_stamps[c as usize].touch;
+        if *slot != self.gen {
+            *slot = self.gen;
             self.touched.push(c);
         }
     }
 
-    /// The signature of what a search reads of the track at `cells_read` and `buckets_read`.
-    pub fn sign_leg(&self, g: &PlanarRailGraphState<'_>, q: &LegQuery<'_>, cells_read: &[u32], buckets_read: &[u32]) -> (i32, i32) {
+    /// The signature of what a search reads of the grid squares `buckets_read`.
+    #[inline]
+    pub fn sign_buckets(&self, g: &PlanarRailGraphState<'_>, buckets_read: &[u32]) -> (i32, i32) {
         let (mut a, mut b) = (0i32, 0i32);
-        let mask_bits = |m: Option<&[u8]>, cu: usize| m.map_or(2, |m| i32::from(m[cu] == 1));
+        for &k in buckets_read {
+            let sig = g.bucket_sig[k as usize];
+            a = a.wrapping_add(mix_bits((k as i32) ^ 0x40000000, sig));
+            b ^= mix_bits(sig, (k as i32).wrapping_add(461_845_907));
+        }
+        (a, b)
+    }
+
+    /// The signature of what a search reads of the track, barred steps, and masks at `cells_read`.
+    pub fn sign_cells(&self, g: &PlanarRailGraphState<'_>, q: &LegQuery<'_>, cells_read: &[u32]) -> (i32, i32) {
+        match (q.band, q.forbid) {
+            (Some(band), Some(forbid)) => self.sign_cells_with(g, cells_read, |cu| (i32::from(band[cu] == 1) << 9) | (i32::from(forbid[cu] == 1) << 11)),
+            (Some(band), None) => self.sign_cells_with(g, cells_read, |cu| (i32::from(band[cu] == 1) << 9) | (2 << 11)),
+            (None, Some(forbid)) => self.sign_cells_with(g, cells_read, |cu| (2 << 9) | (i32::from(forbid[cu] == 1) << 11)),
+            (None, None) => self.sign_cells_with(g, cells_read, |_| (2 << 9) | (2 << 11)),
+        }
+    }
+
+    #[inline]
+    fn sign_cells_with(&self, g: &PlanarRailGraphState<'_>, cells_read: &[u32], mask_val: impl Fn(usize) -> i32) -> (i32, i32) {
+        let (mut a, mut b) = (0i32, 0i32);
+        let ring_dist = &g.rail_ring_dist;
+        let st_ring = &g.station_ring;
+        let barred = &self.barred_sig;
         for &c in cells_read {
             let cu = c as usize;
-            let ring = g.rail_ring_dist[cu] as i32;
-            let mut v: i32 = ring | ((g.station_ring[cu] as i32) << 8) | (mask_bits(q.band, cu) << 9) | (mask_bits(q.forbid, cu) << 11);
-            if self.barred_sig[cu] != 0 {
-                v = mix_bits(v, self.barred_sig[cu]);
+            let ring = ring_dist[cu] as i32;
+            let mut v: i32 = ring | ((st_ring[cu] as i32) << 8) | mask_val(cu);
+            let bs = barred[cu];
+            if bs != 0 {
+                v = mix_bits(v, bs);
             }
             if ring == 0 {
                 // A cell of track: its tracks, and its station's layout.
@@ -99,12 +127,25 @@ impl PlanLegs {
             a = a.wrapping_add(mix_bits(c as i32, v));
             b ^= mix_bits(v ^ 0x5bd1e995, c as i32);
         }
-        for &k in buckets_read {
-            let sig = g.bucket_sig[k as usize];
-            a = a.wrapping_add(mix_bits((k as i32) ^ 0x40000000, sig));
-            b ^= mix_bits(sig, (k as i32).wrapping_add(461_845_907));
-        }
         (a, b)
+    }
+
+    /// Whether a memo entry's buckets, start/goal head cells, and remaining cells all still match.
+    #[inline]
+    pub fn leg_entry_matches(
+        &self,
+        g: &PlanarRailGraphState<'_>,
+        q: &LegQuery<'_>,
+        e: &crate::gen::rail::plan_memo::LegMemoEntry,
+    ) -> bool {
+        if self.sign_buckets(g, &e.buckets) != e.bucket_sig {
+            return false;
+        }
+        let split = e.cells.len().min(16);
+        if self.sign_cells(g, q, &e.cells[..split]) != e.head_sig {
+            return false;
+        }
+        split == e.cells.len() || self.sign_cells(g, q, &e.cells[split..]) == e.tail_sig
     }
 }
 
@@ -115,6 +156,16 @@ impl<'a> Plan<'a> {
         let cell_count = state.mesh.cell_count as usize;
         // In land order (the map is ordered by land).
         let lands: Vec<i32> = self.calls.paved_on_land.iter().filter(|&(&l, &km)| l >= 0 && km > 0.0).map(|(&l, _)| l).collect();
+        if !self.args.memo.he_ground_warmed {
+            let station_cells: Vec<u32> = self.world.stationable.iter().map(|s| s.cell_id).collect();
+            super::half_edge_metrics_par::prewarm_half_edge_ground(
+                &self.world.he_metrics,
+                &self.world.land_comp,
+                &lands,
+                &station_cells,
+            );
+            self.args.memo.he_ground_warmed = true;
+        }
         // Head-on termini the world may have: one capital in six (of those with paved road), rounded up.
         let n_paved = self.world.capitals.iter().filter(|c| self.has_paved(c.polity_id, self.world.land_comp[c.cell_id as usize])).count();
         let mut settlement_cell_flag = vec![0u8; cell_count];

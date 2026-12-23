@@ -51,6 +51,21 @@ impl RunSearch {
 }
 
 impl<'a> Plan<'a> {
+    /// Whether the network of `paths` has any roundabout fault at `at` that is not in `within`.
+    pub fn roundabout_adds_fault(&self, paths: &[&[u32]], at: &[u32], within: &FxHashSet<JourneyFault>) -> bool {
+        let st = self.stretches_of(paths);
+        let mut s = RunSearch::default();
+        for &c in at {
+            if is_calling_place(self.world.settlement_by_cell[&c]) {
+                self.runs_without_reversing(&st, c, &mut s);
+                if self.far_round_from_adds(c, &st, &s.by, within) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Ways the network of `paths` leaves stations `at` (cells) badly off by rail.
     pub fn roundabout(&self, paths: &[&[u32]], at: &[u32]) -> FxHashSet<JourneyFault> {
         let st = self.stretches_of(paths);
@@ -115,26 +130,39 @@ impl<'a> Plan<'a> {
 
     /// Adds to `out` the journeys from station `c` made far round (and, at a line end, the stations it stops short of).
     fn far_round_from(&self, c: u32, st: &Stretches, by: &FxHashMap<u32, f64>, out: &mut FxHashSet<JourneyFault>) {
+        self.visit_far_round_from(c, st, by, |f| {
+            out.insert(f);
+            true
+        });
+    }
+
+    /// True as soon as any fault from station `c` is not in `within`.
+    fn far_round_from_adds(&self, c: u32, st: &Stretches, by: &FxHashMap<u32, f64>, within: &FxHashSet<JourneyFault>) -> bool {
+        !self.visit_far_round_from(c, st, by, |f| within.contains(&f))
+    }
+
+    /// Visits each fault from station `c`; stops early and returns `false` if `on_fault` returns `false`.
+    fn visit_far_round_from(&self, c: u32, st: &Stretches, by: &FxHashMap<u32, f64>, mut on_fault: impl FnMut(JourneyFault) -> bool) -> bool {
         let rules = &RAIL_PLAN_RULES;
         let cone_cos = f64::cos((rules.stop_short_cone_deg * PI) / 180.0);
         let me = self.world.settlement_by_cell[&c];
         let tracks: &[(u32, f64, u32)] = st.adj.get(&c).map_or(&[], |v| v.as_slice());
         let ahead = if tracks.len() == 1 { Some(self.world.dir_of(tracks[0].2, c)) } else { None };
-        // Each journey's faults go into the set: the order the stations are read in does not matter.
-        for &o in st.adj.keys() {
+        for (&o, &m) in by {
             if o == c || !is_calling_place(self.world.settlement_by_cell[&o]) {
                 continue;
             }
             let d = self.world.dist(me, self.world.settlement_by_cell[&o]);
-            // A pair no train links without reversing is not a journey one makes round.
-            let Some(&m) = by.get(&o) else { continue };
             if d >= rules.far_km * 1000.0 || !((d < rules.neighbour_km * 1000.0 && m > rules.neighbour_detour * d) || m > rules.far_detour * d) {
                 continue;
             }
-            out.insert(JourneyFault::FarRound(c.min(o), c.max(o)));
-            if ahead.is_some_and(|ahead| dot(ahead, self.world.dir_of(c, o)) >= cone_cos) {
-                out.insert(JourneyFault::StopsShort(c, o));
+            if !on_fault(JourneyFault::FarRound(c.min(o), c.max(o))) {
+                return false;
+            }
+            if ahead.is_some_and(|ahead| dot(ahead, self.world.dir_of(c, o)) >= cone_cos) && !on_fault(JourneyFault::StopsShort(c, o)) {
+                return false;
             }
         }
+        true
     }
 }
