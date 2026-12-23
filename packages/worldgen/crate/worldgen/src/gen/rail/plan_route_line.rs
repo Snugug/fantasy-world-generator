@@ -124,14 +124,8 @@ impl<'a> Plan<'a> {
         let head_sig = self.legs.sign_cells(&self.world.rail_graph, q, &cells[..split]);
         let tail_sig = if split == cells.len() { (0, 0) } else { self.legs.sign_cells(&self.world.rail_graph, q, &cells[split..]) };
         let stats = if out.is_none() { self.legs.leg_stats.clone() } else { String::new() };
-        let large = cells.len() > 2_000;
         let entry = LegMemoEntry { cells, buckets, bucket_sig, head_sig, tail_sig, out: out.clone(), stats, round, used_junctions };
         let list = self.args.memo.legs.entry(key).or_default();
-        if large && list.iter().filter(|e| e.cells.len() > 2_000).count() >= 4 {
-            if let Some(old_idx) = list.iter().position(|e| e.cells.len() > 2_000) {
-                list.remove(old_idx);
-            }
-        }
         list.push(entry);
         if list.len() > LEG_MEMO_PER_KEY {
             list.remove(0);

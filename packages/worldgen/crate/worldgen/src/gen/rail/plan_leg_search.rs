@@ -3,7 +3,7 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::core::WorldState;
+use crate::core::{MeshGraph, WorldState};
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_corridor::PlanCorridor;
 use crate::gen::rail::plan_legs::{LegQuery, PlanLegs, TURN_COST_PER_RAD2};
@@ -22,6 +22,13 @@ const REACH_CHECK_AT: u64 = 2_000;
 #[inline]
 pub(super) fn clamp_acos(x: f64) -> f64 {
     f64::acos(f64::max(-1.0, f64::min(1.0, x)))
+}
+
+/// Returns the directed half-edge from `u` to `v`, if `v` is a neighbor of `u`.
+#[inline]
+pub(super) fn half_edge_between(mesh: &MeshGraph, u: u32, v: u32) -> Option<u32> {
+    let (lo, hi) = (mesh.cell_neighbor_offsets[u as usize], mesh.cell_neighbor_offsets[u as usize + 1]);
+    (lo..hi).find(|&he| mesh.cell_neighbor_ids[he as usize] == v)
 }
 
 /// One leg search under way: what it reads, and the best end it has found.
@@ -91,7 +98,7 @@ impl<'s, 'a> LegSearch<'s, 'a> {
             gen,
             single_goal,
             cos_lat: f64::cos(mesh.cell_lat[q.from as usize] as f64 * DEG_TO_RAD),
-            heur_scale: km_per_deg * 1000.0 * 0.75,
+            heur_scale: km_per_deg * 1000.0 * 1.15,
             leg_starts: 0,
             seed_prefix: FxHashMap::default(),
             junction_goal: FxHashMap::default(),
@@ -116,7 +123,7 @@ impl<'s, 'a> LegSearch<'s, 'a> {
             if top_key - hv > g + 1e-6 {
                 continue;
             }
-            if g >= self.best_cost {
+            if top_key >= self.best_cost {
                 break;
             }
             settled += 1;
@@ -138,6 +145,16 @@ impl<'s, 'a> LegSearch<'s, 'a> {
             }
         }
         (settled, closest)
+    }
+
+    /// Squared distance from `c` to `q.from` for greedy backward flood ordering.
+    #[inline]
+    pub(super) fn dist_sq_to_from(&self, c: u32) -> f64 {
+        let mesh = &self.state.mesh;
+        let (cu, fu) = (c as usize, self.q.from as usize);
+        let dx = (mesh.cell_lon[cu] as f64 - mesh.cell_lon[fu] as f64) * self.cos_lat;
+        let dy = mesh.cell_lat[cu] as f64 - mesh.cell_lat[fu] as f64;
+        dx * dx + dy * dy
     }
 
     /// The cosine of the turn at `at` from `from` onto the way to the cell after the goal, if there is one.

@@ -3,19 +3,12 @@
 //! `buckets_read`. When unreachable, only the smaller cut component is touched for memo soundness.
 
 use crate::core::MeshGraph;
-use crate::gen::rail::plan_leg_search::LegSearch;
-
-/// Returns the directed half-edge from `u` to `v`, if `v` is a neighbor of `u`.
-#[inline]
-fn half_edge_between(mesh: &MeshGraph, u: u32, v: u32) -> Option<u32> {
-    let (lo, hi) = (mesh.cell_neighbor_offsets[u as usize], mesh.cell_neighbor_offsets[u as usize + 1]);
-    (lo..hi).find(|&he| mesh.cell_neighbor_ids[he as usize] == v)
-}
+use crate::gen::rail::plan_leg_search::{half_edge_between, LegSearch};
 
 impl LegSearch<'_, '_> {
     /// Whether the search may end at `c`: a goal, or a junction on the track into one.
     #[inline]
-    fn is_end(&self, c: u32) -> bool {
+    pub(super) fn is_end(&self, c: u32) -> bool {
         let cs = self.legs.scratch.cell_stamps[c as usize];
         cs.goal == self.gen || cs.junction == self.gen
     }
@@ -23,7 +16,7 @@ impl LegSearch<'_, '_> {
     /// Whether a plain step may enter `c`: on the leg's ground, no track unless the search may end
     /// there, and right beside track only at a station or near the leg's ends.
     #[inline]
-    fn may_step_into(&self, c: u32) -> bool {
+    pub(super) fn may_step_into(&self, c: u32) -> bool {
         let rail = &self.world.rail_graph;
         let cu = c as usize;
         let cs = self.legs.scratch.cell_stamps[cu];
@@ -37,7 +30,7 @@ impl LegSearch<'_, '_> {
 
     /// Whether `u` could appear as an interior (or start) dry cell of a forward flood path.
     #[inline]
-    fn can_precede(&self, u: u32) -> bool {
+    pub(super) fn can_precede(&self, u: u32) -> bool {
         let uu = u as usize;
         self.legs.scratch.start_cell_stamp[uu] == self.gen
             || (self.legs.scratch.dry_flag[uu] == 1 && self.cell_ok(u) && !self.world.rail_graph.has_node(u))
@@ -45,26 +38,26 @@ impl LegSearch<'_, '_> {
 
     /// True unless half-edge `he` is ALREADY known unbuildable (never triggers cold terrain sampling).
     #[inline]
-    fn step_not_known_blocked(&self, he: u32) -> bool {
+    pub(super) fn step_not_known_blocked(&self, he: u32) -> bool {
         let c = self.corridor.plain_step_costs[he as usize];
         c.is_nan() || c.is_finite()
     }
 
-    /// True unless bridge `a - b` is ALREADY known unbuildable (never triggers cold terrain sampling).
+    /// True if half-edge `he -> target` is buildable, computing `plain_step_cost` on demand.
     #[inline]
-    fn bridge_not_known_blocked(&self, a: u32, b: u32) -> bool {
-        let key = if a < b { (a, b) } else { (b, a) };
-        self.corridor.bridge_spans.get(&key).is_none_or(|opt| opt.is_some())
+    pub(super) fn step_buildable(&mut self, he: u32, target: u32) -> bool {
+        let c = self.corridor.plain_step_costs[he as usize];
+        if c.is_nan() {
+            self.corridor.plain_step_cost(self.world, he, target).is_finite()
+        } else {
+            c.is_finite()
+        }
     }
 
-    /// Squared distance from `c` to `q.from` for greedy backward flood ordering.
+    /// True if bridge `a - b` is buildable (cached in `corridor.bridge_spans` across rounds).
     #[inline]
-    fn dist_sq_to_from(&self, c: u32) -> f64 {
-        let mesh = &self.state.mesh;
-        let (cu, fu) = (c as usize, self.q.from as usize);
-        let dx = (mesh.cell_lon[cu] as f64 - mesh.cell_lon[fu] as f64) * self.cos_lat;
-        let dy = mesh.cell_lat[cu] as f64 - mesh.cell_lat[fu] as f64;
-        dx * dx + dy * dy
+    pub(super) fn bridge_buildable(&mut self, a: u32, b: u32) -> bool {
+        self.corridor.bridge_span(self.world, a, b).is_some()
     }
 
     /// Marks `c` reached by the forward flood and pushes it to the forward heap; returns true if it
@@ -119,7 +112,7 @@ impl LegSearch<'_, '_> {
         }
     }
 
-    fn touch_flood_cell(&mut self, mesh: &MeshGraph, c: u32) {
+    pub(super) fn touch_flood_cell(&mut self, mesh: &MeshGraph, c: u32) {
         self.legs.touch(c);
         for he in mesh.cell_neighbor_offsets[c as usize]..mesh.cell_neighbor_offsets[c as usize + 1] {
             let w = mesh.cell_neighbor_ids[he as usize];
@@ -198,7 +191,7 @@ impl LegSearch<'_, '_> {
                 if self.can_precede(nb)
                     && self.arrival(nb, g).is_some()
                     && half_edge_between(mesh, nb, g).is_some_and(|he| {
-                        self.step_not_known_blocked(he) && !self.world.rail_graph.would_cross_existing(he, nb, g)
+                        self.step_buildable(he, g) && !self.world.rail_graph.would_cross_existing(he, nb, g)
                     })
                     && self.push_bwd(nb)
                 {
@@ -231,7 +224,7 @@ impl LegSearch<'_, '_> {
                     && self.can_precede(nb)
                     && self.can_arrive_at_junction(nb, j)
                     && half_edge_between(mesh, nb, j).is_some_and(|he| {
-                        self.step_not_known_blocked(he) && !self.world.rail_graph.would_cross_existing(he, nb, j)
+                        self.step_buildable(he, j) && !self.world.rail_graph.would_cross_existing(he, nb, j)
                     })
                     && self.push_bwd(nb)
                 {
@@ -257,7 +250,7 @@ impl LegSearch<'_, '_> {
             if c == target || self.legs.settlement_cell_flag[c as usize] == 1 || !self.can_precede(c) {
                 continue;
             }
-            if self.bridge_not_known_blocked(c, target)
+            if self.bridge_buildable(c, target)
                 && half_edge_between(mesh, c, w).is_some_and(|he| !self.world.rail_graph.would_cross_existing(he, c, w))
                 && self.push_bwd(c)
             {
@@ -271,12 +264,13 @@ impl LegSearch<'_, '_> {
         let Some((c, _)) = self.legs.scratch.flood_heap.pop() else { return false };
         let mesh = &self.state.mesh;
         let at_settlement = self.legs.settlement_cell_flag[c as usize] == 1;
+        let probe_grades = self.legs.scratch.flood_buf.len() <= 64;
         for he in mesh.cell_neighbor_offsets[c as usize]..mesh.cell_neighbor_offsets[c as usize + 1] {
             let w = mesh.cell_neighbor_ids[he as usize];
             if self.legs.scratch.dry_flag[w as usize] == 1 {
                 if self.may_step_into(w)
                     && !self.is_end(w)
-                    && self.step_not_known_blocked(he)
+                    && (if probe_grades { self.step_buildable(he, w) } else { self.step_not_known_blocked(he) })
                     && !self.world.rail_graph.would_cross_existing(he, c, w)
                     && self.push_fwd(w)
                 {
@@ -300,8 +294,8 @@ impl LegSearch<'_, '_> {
                 || !self.cell_ok(x)
                 || self.world.rail_graph.has_node(x)
                 || self.is_end(x)
-                || !self.bridge_not_known_blocked(c, x)
                 || self.world.rail_graph.would_cross_existing(hx, w, x)
+                || !self.bridge_buildable(c, x)
             {
                 continue;
             }
@@ -317,12 +311,14 @@ impl LegSearch<'_, '_> {
         let mesh = &self.state.mesh;
         let step_in = self.may_step_into(v);
         let bridge_in = self.legs.scratch.dry_flag[v as usize] == 1 && self.cell_ok(v) && !self.world.rail_graph.has_node(v);
+        let probe_grades = self.legs.scratch.bwd_flood_buf.len() <= 128;
         for h in mesh.cell_neighbor_offsets[v as usize]..mesh.cell_neighbor_offsets[v as usize + 1] {
             let nb = mesh.cell_neighbor_ids[h as usize];
             if step_in
                 && self.can_precede(nb)
                 && half_edge_between(mesh, nb, v).is_some_and(|he| {
-                    self.step_not_known_blocked(he) && !self.world.rail_graph.would_cross_existing(he, nb, v)
+                    let ok = if probe_grades { self.step_buildable(he, v) } else { self.step_not_known_blocked(he) };
+                    ok && !self.world.rail_graph.would_cross_existing(he, nb, v)
                 })
                 && self.push_bwd(nb)
             {

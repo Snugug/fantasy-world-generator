@@ -3,7 +3,6 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -12,10 +11,8 @@ use crate::core::{AdministrativeTier, Settlement};
 use crate::gen::bulk_exporters::bulk_exporter_ids;
 use crate::gen::rail::dry_land::is_dry_land_cell;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_memo::Mask;
-use crate::gen::rail::plan_route_line::{RouteLineOpts, RouteLineResult};
 use crate::gen::rail::plan_world::pair_key_of;
-use crate::gen::rail::rules::{DEG_TO_RAD, RAIL_NETWORK_RULES, RAIL_PLAN_RULES};
+use crate::gen::rail::rules::{DEG_TO_RAD, RAIL_PLAN_RULES};
 
 /// A place a line passes without calling: `at` is the index of the line's nearest cell.
 #[derive(Clone, Copy, Debug)]
@@ -117,58 +114,6 @@ impl<'a> Plan<'a> {
             }
         }
         if step_count > 0 { step_sum / step_count as f64 / 1000.0 } else { 15.0 }
-    }
-
-    /// The corridor between `a` and `b` (kept in `memo.corridor`).
-    pub fn gap_corridor(&mut self, a: &Settlement, b: &Settlement) -> Mask {
-        let key = (a.id, b.id);
-        if let Some(kept) = self.args.memo.corridor.get(&key) {
-            return kept.clone();
-        }
-        let kept: Mask = Rc::new(self.gap_corridor_of(a, b));
-        self.args.memo.corridor.insert(key, kept.clone());
-        self.args.memo.kept_corridors.get_or_insert_with(FxHashSet::default).insert(Rc::as_ptr(&kept) as usize);
-        kept
-    }
-
-    /// Cells no farther from `a` and `b` together than a line of the longest allowed detour could reach.
-    pub fn gap_corridor_of(&self, a: &Settlement, b: &Settlement) -> Vec<u8> {
-        let mesh = &self.args.state.mesh;
-        let r = self.world.r;
-        let mut mask = vec![0u8; mesh.cell_count as usize];
-        let reach = RAIL_NETWORK_RULES.max_stretch_detour * self.world.dist(a, b) + 2.0 * self.calls.cell_km * 1000.0;
-        let mut queue: Vec<u32> = vec![a.cell_id];
-        mask[a.cell_id as usize] = 1;
-        let mut i = 0;
-        while i < queue.len() {
-            let c = queue[i] as usize;
-            for k in mesh.cell_neighbor_offsets[c] as usize..mesh.cell_neighbor_offsets[c + 1] as usize {
-                let nb = mesh.cell_neighbor_ids[k];
-                if mask[nb as usize] == 1 {
-                    continue;
-                }
-                let lon = mesh.cell_lon[nb as usize] as f64;
-                let lat = mesh.cell_lat[nb as usize] as f64;
-                if haversine_meters(a.lon, a.lat, lon, lat, r) + haversine_meters(lon, lat, b.lon, b.lat, r) > reach {
-                    continue;
-                }
-                mask[nb as usize] = 1;
-                queue.push(nb);
-            }
-            i += 1;
-        }
-        mask[b.cell_id as usize] = 1;
-        mask
-    }
-
-    /// A line through `stops`, searched in the corridor between its ends, else anywhere.
-    pub fn route_line_banded(&mut self, stops: &[&'a Settlement], opts: &RouteLineOpts<'_>) -> RouteLineResult {
-        let band = self.gap_corridor(stops[0], stops[stops.len() - 1]);
-        let r = self.route_line(stops, Some(band), opts);
-        if r.path.is_some() {
-            return r;
-        }
-        self.route_line(stops, None, opts)
     }
 
     /// Whether the line `path` would lay runs between ends barred as a crowding line.

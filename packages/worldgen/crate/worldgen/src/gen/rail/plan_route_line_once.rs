@@ -142,7 +142,8 @@ impl<'a> Plan<'a> {
                 Some(eg) if last => eg,
                 _ => &own_goal,
             };
-            let leg_band = self.leg_band(r, r.stops[i - 1].id, r.stops[i].id);
+            let single_goal = !(last && r.opts.end_goals.is_some());
+            let leg_band = self.leg_band(r, r.stops[i - 1], r.stops[i], single_goal && n > 2);
             let q = LegQuery {
                 from: path[path.len() - 1],
                 in_dir,
@@ -163,17 +164,23 @@ impl<'a> Plan<'a> {
         (path, None)
     }
 
-    /// The band a leg from `a` to `b` is searched in: the line's band, cut to the leg's ellipse if it has one.
-    fn leg_band(&mut self, r: &LineRouting<'a, '_>, a: u32, b: u32) -> Option<Mask> {
-        let Some(ell) = r.ellipse.get(&pair_key_of(a, b)).filter(|e| !e.is_empty()) else { return r.band.clone() };
-        let Some(band) = &r.band else { return Some(ell.clone()) };
-        let key = (Rc::as_ptr(ell) as usize, Rc::as_ptr(band) as usize);
+    /// The band a leg from `sa` to `sb` is searched in: the line's band, cut to the leg's
+    /// straightening ellipse if it has one, or to a 2.6x local corridor on multi-stop legs so an
+    /// individual stretch never wanders across the whole landmass.
+    fn leg_band(&mut self, r: &LineRouting<'a, '_>, sa: &Settlement, sb: &Settlement, local_cap: bool) -> Option<Mask> {
+        let narrow = match r.ellipse.get(&pair_key_of(sa.id, sb.id)).filter(|e| !e.is_empty()) {
+            Some(ell) => ell.clone(),
+            None if local_cap => self.corridor_tier(sa, sb, 1),
+            None => return r.band.clone(),
+        };
+        let Some(band) = &r.band else { return Some(narrow) };
+        let key = (Rc::as_ptr(&narrow) as usize, Rc::as_ptr(band) as usize);
         if r.band_kept {
             if let Some(had) = self.args.memo.bands_within.as_ref().and_then(|m| m.get(&key)) {
                 return Some(had.clone());
             }
         }
-        let cut: Mask = Rc::new(ell.iter().zip(band.iter()).map(|(&e, &b)| u8::from(e == 1 && b == 1)).collect());
+        let cut: Mask = Rc::new(narrow.iter().zip(band.iter()).map(|(&e, &b)| u8::from(e == 1 && b == 1)).collect());
         if r.band_kept {
             self.args.memo.bands_within.get_or_insert_with(FxHashMap::default).insert(key, cut.clone());
         }

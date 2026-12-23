@@ -296,7 +296,7 @@ impl<'a> Plan<'a> {
         let reach = match self.crowding.reachable_ahead.get(&(id, o)) {
             Some(&r) => r,
             None => {
-                let r = self.route_line(&[me, so], None, &RouteLineOpts::default()).path.is_some();
+                let r = self.route_line_banded(&[me, so], &RouteLineOpts::default()).path.is_some();
                 self.crowding.reachable_ahead.insert((id, o), r);
                 ck.side_kept.clear();
                 ck.turns_kept.clear();

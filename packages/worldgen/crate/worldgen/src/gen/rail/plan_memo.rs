@@ -88,8 +88,10 @@ pub struct RailPlanMemo<'a> {
     pub bridge_spans: FxHashMap<(u32, u32), Option<super::plan_corridor::BridgeSpan>>,
     /// routeLine's ellipse of cells between two places, by settlement ids and whether it is the wide one.
     pub ellipse: FxHashMap<(u32, u32, bool), Mask>,
-    /// gapCorridor, by `a>b` (settlement ids) as `(a, b)`.
-    pub corridor: FxHashMap<(u32, u32), Mask>,
+    /// Corridors by `(min_id, max_id, tier)`: tier 0 = gap (1.4x), tier 1 = wide (2.4x), tier 2 = outer (3.2x).
+    pub corridor: FxHashMap<(u32, u32, u8), Mask>,
+    /// Multi-goal corridors for `line_to`, by `(origin_id, target_ids, tier)`.
+    pub multi_corridor: FxHashMap<(u32, Vec<u32>, u8), Mask>,
     /// searchLeg, by what the search was asked.
     pub legs: FxHashMap<LegMemoKey, Vec<LegMemoEntry>>,
     /// Cached dry-land component IDs across replan rounds (mesh & waterbodies never change).

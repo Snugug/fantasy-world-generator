@@ -229,8 +229,8 @@ impl<'a> Plan<'a> {
         };
     }
 
-    /// A line from `t` to the nearest stations in `pool`, within `max_km`; searched in the
-    /// corridor to the farthest of them unless `whole_land`.
+    /// A line from `t` to the nearest stations in `pool`, within `max_km`; searched in widening
+    /// corridors covering all candidate goals before falling back to the whole landmass.
     pub fn line_to(&mut self, t: &'a Settlement, pool: &[&'a Settlement], max_km: f64, whole_land: bool) -> RouteLineResult {
         let mut cand: Vec<(f64, &'a Settlement)> = pool.iter().map(|&x| (self.world.dist(x, t), x)).collect();
         let tries = RAIL_PLAN_RULES.attach_stations as usize;
@@ -244,9 +244,22 @@ impl<'a> Plan<'a> {
             return RouteLineResult { path: None, why: "no station in reach".to_string() };
         };
         let goals: Vec<(u32, f64)> = cand.iter().map(|&(_, s)| (s.cell_id, 0.0)).collect();
-        let area = if whole_land { None } else { Some(self.gap_corridor(t, farthest)) };
         let opts = RouteLineOpts { end_goals: Some(&goals), ..Default::default() };
-        self.route_line(&[t, nearest], area, &opts)
+        if !whole_land {
+            let area = Some(self.gap_corridor(t, farthest));
+            return self.route_line(&[t, nearest], area, &opts);
+        }
+        let targets: Vec<&'a Settlement> = cand.iter().map(|&(_, s)| s).collect();
+        let band0 = self.multi_goal_corridor(t, &targets, 0);
+        let r0 = self.route_line(&[t, nearest], Some(band0), &opts);
+        if r0.path.is_some()
+            || r0.why.contains("every way into the goal refused")
+            || r0.why.contains("starts 0,")
+            || r0.why.starts_with("could not keep clear of ")
+        {
+            return r0;
+        }
+        self.route_line(&[t, nearest], None, &opts)
     }
 
     /// Tonne-hours a year a line through `stops` (with `leg_hours` between them) would save.

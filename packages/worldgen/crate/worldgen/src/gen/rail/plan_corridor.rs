@@ -8,12 +8,16 @@ use crate::core::geo::haversine_meters;
 use crate::core::Settlement;
 use crate::gen::rail::dry_land::is_dry_land_cell;
 use crate::gen::rail::plan::Plan;
+use crate::gen::rail::plan_memo::Mask;
+use crate::gen::rail::plan_route_line::{RouteLineOpts, RouteLineResult};
 use crate::gen::rail::plan_world::PlanWorld;
 use crate::gen::rail::report::RailLineKind;
-use crate::gen::rail::rules::RAILWAY_ENGINEERING_RULES;
+use crate::gen::rail::rules::{RAILWAY_ENGINEERING_RULES, RAIL_NETWORK_RULES};
 use crate::gen::rail::search_types::grade_forbids;
 use crate::gen::rail_economics::stage1_grade_penalty;
 use crate::gen::voronoi_geom::find_nearest_cell;
+use rustc_hash::FxHashSet;
+use std::rc::Rc;
 
 /// A bridge span: its length and the water under it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,25 +83,31 @@ impl<'a> PlanCorridor<'a> {
         let (alon, alat) = (nodes.lon[a as usize], nodes.lat[a as usize]);
         let (blon, blat) = (nodes.lon[b as usize], nodes.lat[b as usize]);
         let meters = haversine_meters(alon, alat, blon, blat, state.meta.planet_radius_meters);
+        let elev = &state.cells.elevation_meters;
+        let grade = (elev[b as usize] as f64 - elev[a as usize] as f64).abs() / f64::max(1.0, meters);
+        if grade > RAILWAY_ENGINEERING_RULES.ruling_gradient {
+            self.bridge_spans.insert(key, None);
+            return None;
+        }
         let mut water = 0.0;
+        let max_water = RAILWAY_ENGINEERING_RULES.bridge_max_water_km * 1000.0;
         let n = f64::max(2.0, (meters / 250.0).ceil());
+        let step_m = meters / n;
         let mut at = a as usize;
         let mut i = 1.0;
         while i < n {
             let t = i / n;
             at = find_nearest_cell(mesh, alon + (blon - alon) * t, alat + (blat - alat) * t, at as f64);
             if !is_dry_land_cell(state, at as u32) {
-                water += meters / n;
+                water += step_m;
+                if water > max_water {
+                    self.bridge_spans.insert(key, None);
+                    return None;
+                }
             }
             i += 1.0;
         }
-        let elev = &state.cells.elevation_meters;
-        let grade = (elev[b as usize] as f64 - elev[a as usize] as f64).abs() / f64::max(1.0, meters);
-        let out = if water <= RAILWAY_ENGINEERING_RULES.bridge_max_water_km * 1000.0 && grade <= RAILWAY_ENGINEERING_RULES.ruling_gradient {
-            Some(BridgeSpan { meters, water_meters: water })
-        } else {
-            None
-        };
+        let out = Some(BridgeSpan { meters, water_meters: water });
         self.bridge_spans.insert(key, out);
         out
     }
@@ -173,5 +183,120 @@ impl<'a> Plan<'a> {
     pub fn on_land_stations(&self, land: i32) -> Vec<&'a Settlement> {
         let list = self.calls.settlements_on_land.get(&land).map_or(&[][..], |l| &l[..]);
         list.iter().copied().filter(|s| self.world.stations.contains(&s.id)).collect()
+    }
+
+    /// The corridor between `a` and `b` at widening `tier` (0 = 1.4x, 1 = 2.6x, 2 = 3.2x), kept in `memo.corridor`.
+    pub fn corridor_tier(&mut self, a: &Settlement, b: &Settlement, tier: u8) -> Mask {
+        let key = (a.id.min(b.id), a.id.max(b.id), tier);
+        if let Some(kept) = self.args.memo.corridor.get(&key) {
+            return kept.clone();
+        }
+        let (factor, margin) = match tier {
+            0 => (RAIL_NETWORK_RULES.max_stretch_detour, 2.0),
+            1 => (2.6, 4.5),
+            _ => (3.2, 6.0),
+        };
+        let kept: Mask = Rc::new(self.corridor_of(a, b, factor, margin));
+        self.args.memo.corridor.insert(key, kept.clone());
+        self.args.memo.kept_corridors.get_or_insert_with(FxHashSet::default).insert(Rc::as_ptr(&kept) as usize);
+        kept
+    }
+
+    /// The narrow 1.4x corridor between `a` and `b` (kept in `memo.corridor`).
+    pub fn gap_corridor(&mut self, a: &Settlement, b: &Settlement) -> Mask {
+        self.corridor_tier(a, b, 0)
+    }
+
+    /// Cells no farther from `a` and `b` together than `factor` times their straight distance plus `margin` cells.
+    pub fn corridor_of(&self, a: &Settlement, b: &Settlement, factor: f64, margin: f64) -> Vec<u8> {
+        let mesh = &self.args.state.mesh;
+        let r = self.world.r;
+        let mut mask = vec![0u8; mesh.cell_count as usize];
+        let reach = factor * self.world.dist(a, b) + margin * self.calls.cell_km * 1000.0;
+        let mut queue: Vec<u32> = vec![a.cell_id];
+        mask[a.cell_id as usize] = 1;
+        let mut i = 0;
+        while i < queue.len() {
+            let c = queue[i] as usize;
+            for k in mesh.cell_neighbor_offsets[c] as usize..mesh.cell_neighbor_offsets[c + 1] as usize {
+                let nb = mesh.cell_neighbor_ids[k];
+                if mask[nb as usize] == 1 {
+                    continue;
+                }
+                let lon = mesh.cell_lon[nb as usize] as f64;
+                let lat = mesh.cell_lat[nb as usize] as f64;
+                if haversine_meters(a.lon, a.lat, lon, lat, r) + haversine_meters(lon, lat, b.lon, b.lat, r) > reach {
+                    continue;
+                }
+                mask[nb as usize] = 1;
+                queue.push(nb);
+            }
+            i += 1;
+        }
+        mask[b.cell_id as usize] = 1;
+        mask
+    }
+
+    /// A line through `stops`, searched in progressively wider corridors (1.4x -> 2.6x).
+    pub fn route_line_banded(&mut self, stops: &[&'a Settlement], opts: &RouteLineOpts<'_>) -> RouteLineResult {
+        let (a, b) = (stops[0], stops[stops.len() - 1]);
+        let band0 = self.corridor_tier(a, b, 0);
+        let r0 = self.route_line(stops, Some(band0), opts);
+        if r0.path.is_some()
+            || r0.why.contains("every way into the goal refused")
+            || r0.why.contains("starts 0,")
+        {
+            return r0;
+        }
+        let band1 = self.corridor_tier(a, b, 1);
+        self.route_line(stops, Some(band1), opts)
+    }
+
+    /// Union of ellipses from `t` to each target in `targets` (tier 0 = 1.5x + 3 cells, tier 1 = 2.4x + 4 cells).
+    pub(crate) fn multi_goal_corridor(&mut self, t: &Settlement, targets: &[&Settlement], tier: u8) -> Mask {
+        let ids: Vec<u32> = targets.iter().map(|s| s.id).collect();
+        let key = (t.id, ids, tier);
+        if let Some(kept) = self.args.memo.multi_corridor.get(&key) {
+            return kept.clone();
+        }
+        let (factor, margin) = if tier == 0 { (1.5, 3.0) } else { (2.4, 4.0) };
+        let mask = Rc::new(self.multi_goal_corridor_of(t, targets, factor, margin));
+        self.args.memo.multi_corridor.insert(key, mask.clone());
+        self.args.memo.kept_corridors.get_or_insert_with(FxHashSet::default).insert(Rc::as_ptr(&mask) as usize);
+        mask
+    }
+
+    fn multi_goal_corridor_of(&self, t: &Settlement, targets: &[&Settlement], factor: f64, margin: f64) -> Vec<u8> {
+        let mesh = &self.args.state.mesh;
+        let r = self.world.r;
+        let mut mask = vec![0u8; mesh.cell_count as usize];
+        let margin_m = margin * self.calls.cell_km * 1000.0;
+        let reaches: Vec<(f64, f64, f64)> =
+            targets.iter().map(|s| (s.lon, s.lat, factor * self.world.dist(t, s) + margin_m)).collect();
+        let mut queue: Vec<u32> = vec![t.cell_id];
+        mask[t.cell_id as usize] = 1;
+        let mut i = 0;
+        while i < queue.len() {
+            let c = queue[i] as usize;
+            for k in mesh.cell_neighbor_offsets[c] as usize..mesh.cell_neighbor_offsets[c + 1] as usize {
+                let nb = mesh.cell_neighbor_ids[k];
+                if mask[nb as usize] == 1 {
+                    continue;
+                }
+                let lon = mesh.cell_lon[nb as usize] as f64;
+                let lat = mesh.cell_lat[nb as usize] as f64;
+                let dt = haversine_meters(t.lon, t.lat, lon, lat, r);
+                if !reaches.iter().any(|&(glon, glat, reach)| dt + haversine_meters(lon, lat, glon, glat, r) <= reach) {
+                    continue;
+                }
+                mask[nb as usize] = 1;
+                queue.push(nb);
+            }
+            i += 1;
+        }
+        for s in targets {
+            mask[s.cell_id as usize] = 1;
+        }
+        mask
     }
 }
