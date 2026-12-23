@@ -156,6 +156,16 @@ impl<'a> Plan<'a> {
         let cell_count = state.mesh.cell_count as usize;
         // In land order (the map is ordered by land).
         let lands: Vec<i32> = self.calls.paved_on_land.iter().filter(|&(&l, &km)| l >= 0 && km > 0.0).map(|(&l, _)| l).collect();
+        if !self.args.memo.he_ground_warmed {
+            let station_cells: Vec<u32> = self.world.stationable.iter().map(|s| s.cell_id).collect();
+            super::half_edge_metrics_par::prewarm_half_edge_ground(
+                &self.world.he_metrics,
+                &self.world.land_comp,
+                &lands,
+                &station_cells,
+            );
+            self.args.memo.he_ground_warmed = true;
+        }
         // Head-on termini the world may have: one capital in six (of those with paved road), rounded up.
         let n_paved = self.world.capitals.iter().filter(|c| self.has_paved(c.polity_id, self.world.land_comp[c.cell_id as usize])).count();
         let mut settlement_cell_flag = vec![0u8; cell_count];

@@ -244,12 +244,13 @@ fn vertex_move(
 ) -> Move {
     let n = prev.len();
     let Some(g) = gates(pass, prof, i, n) else { return Move::Hold };
-    let cur_dist = if st_cache.0 == prev[i] {
-        st_cache.1 .1
+    let (cur_v, cur_dist) = if st_cache.0 == prev[i] {
+        st_cache.1
     } else {
-        let st = pass.valley.station(pass.surf, prev[i]);
+        let hint = (!st_cache.0[0].is_nan()).then_some(st_cache.1 .0);
+        let st = pass.valley.station_near(pass.surf, prev[i], hint);
         *st_cache = (prev[i], st);
-        st.1
+        st
     };
     let disp = raw_displacement(pass, prev, prof, f, &g, cur_dist, i);
     let base_p = biharmonic_base(prev, i, pass.capture_oxbows);
@@ -257,7 +258,7 @@ fn vertex_move(
     if pass.surf.dist_m(prev[i], cand) < 1.0 {
         return Move::Hold;
     }
-    let cand_station = pass.valley.station(pass.surf, cand);
+    let cand_station = pass.valley.station_near(pass.surf, cand, Some(cur_v));
     let valid = is_valid_migration_pt_at(
         pass.surf,
         pass.grid,

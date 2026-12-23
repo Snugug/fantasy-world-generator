@@ -6,16 +6,21 @@ use crate::core::WorldState;
 use crate::gen::road_graph::{get_route_spatial_cache, RouteSpatialCache};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 thread_local! {
     /// `landmassIndexCache`: keyed by the route spatial cache object (held, so its identity is stable).
-    static LANDMASS_INDEX_CACHE: RefCell<Option<(Rc<RouteSpatialCache>, Rc<LandmassPolygonIndex>)>> = const { RefCell::new(None) };
+    static LANDMASS_INDEX_CACHE: RefCell<Option<(Arc<RouteSpatialCache>, Rc<LandmassPolygonIndex>)>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn clear_landmass_index_tls() {
+    LANDMASS_INDEX_CACHE.with(|c| *c.borrow_mut() = None);
 }
 
 pub fn landmass_index_of(state: &WorldState) -> Rc<LandmassPolygonIndex> {
     let owner = get_route_spatial_cache(state);
     let poly_count = state.landmass_polygons.len();
-    let cached = LANDMASS_INDEX_CACHE.with(|c| c.borrow().as_ref().filter(|(o, _)| Rc::ptr_eq(o, &owner)).map(|(_, i)| i.clone()));
+    let cached = LANDMASS_INDEX_CACHE.with(|c| c.borrow().as_ref().filter(|(o, _)| Arc::ptr_eq(o, &owner)).map(|(_, i)| i.clone()));
     if let Some(cached) = cached {
         if cached.ring_count == poly_count {
             return cached;

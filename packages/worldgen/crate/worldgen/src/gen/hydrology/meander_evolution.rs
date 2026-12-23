@@ -163,6 +163,10 @@ thread_local! {
     static PASS_BUFFERS: std::cell::RefCell<(CurvatureField, MeanderStep)> = std::cell::RefCell::default();
 }
 
+pub(crate) fn clear_meander_buffers_tls() {
+    PASS_BUFFERS.with(|b| *b.borrow_mut() = Default::default());
+}
+
 impl MeanderPass<'_> {
     /// Runs bounded Howard–Knutson / Sylvester (2019) upstream-weighted curvature migration with
     /// non-periodic fBm bank erodibility, hybrid valley-wall + terrace-belt confinement, coastal

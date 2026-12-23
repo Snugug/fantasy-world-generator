@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 
 use crate::core::WorldState;
 use crate::gen::rail::lay_cand_key::{Cand, CandKey};
-use crate::gen::rail::lay_layers::{LaidWorld, LayScratch};
+use crate::gen::rail::lay_layers::{GateSteps, GateStepsKey, LaidWorld, LayScratch};
 use crate::gen::rail::lay_rules::{Chord, ChordCache, LayRules, RAD30, TURN_COST_30DEG_METERS};
 use crate::gen::rail_economics::stage1_grade_penalty;
 use crate::gen::terrain_ground::TerrainGround;
@@ -31,10 +31,10 @@ pub(crate) struct Pricer<'a> {
     pub(crate) world: &'a LaidWorld,
     /// Chords kept by another (the shared cache a parallel worker reads but does not fill).
     parent_chords: Option<&'a ChordCache>,
+    /// Gate steps kept by another (shared read-only cache for parallel workers).
+    pub(crate) parent_gates: Option<&'a FxHashMap<GateStepsKey, GateSteps>>,
     chords: &'a mut ChordCache,
     pub(crate) scratch: &'a mut LayScratch,
-    /// This stretch's chords by candidate ids.
-    here: FxHashMap<(u32, u32), Chord>,
 }
 
 impl<'a> Pricer<'a> {
@@ -47,7 +47,13 @@ impl<'a> Pricer<'a> {
         chords: &'a mut ChordCache,
         scratch: &'a mut LayScratch,
     ) -> Self {
-        Pricer { state, tg, rules, world, parent_chords, chords, scratch, here: FxHashMap::default() }
+        scratch.here.clear();
+        Pricer { state, tg, rules, world, parent_chords, parent_gates: None, chords, scratch }
+    }
+
+    pub(crate) fn with_parent_gates(mut self, parent_gates: Option<&'a FxHashMap<GateStepsKey, GateSteps>>) -> Self {
+        self.parent_gates = parent_gates;
+        self
     }
 
     #[inline]
@@ -57,11 +63,11 @@ impl<'a> Pricer<'a> {
 
     /// The chord from `a` to `b`, read when first asked for.
     pub(crate) fn chord_of(&mut self, a: &Cand, b: &Cand) -> Chord {
-        if let Some(c) = self.here.get(&(a.id, b.id)) {
+        if let Some(c) = self.scratch.here.get(&(a.id, b.id)) {
             return *c;
         }
         let c = self.chord_of_anew(a, b);
-        self.here.insert((a.id, b.id), c);
+        self.scratch.here.insert((a.id, b.id), c);
         c
     }
 

@@ -4,16 +4,18 @@
 use super::emit_sea_route::{pair_key_for, RoutesEmitSeaRoute};
 use super::find_sea_path::{find_sea_path, shortest_land_network_distance};
 use super::resolve_settlement_harbor::resolve_settlement_harbor;
-use super::segment_stays_ocean::find_safe_ocean_crossing;
+use super::segment_stays_ocean::find_safe_ocean_crossing_in;
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldState};
 use crate::core::geo::{haversine_lat_lower_bound_meters, haversine_meters};
-use crate::gen::road_graph::is_ocean_cell;
+use crate::gen::road_graph::{get_route_spatial_cache, is_ocean_cell};
+use std::sync::atomic::Ordering;
 use rustc_hash::FxHashSet;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Labels every ocean cell with the id of its connected ocean basin (-1 for other cells).
 fn label_ocean_basins(state: &WorldState) -> Vec<i32> {
     let mesh = &state.mesh;
+    let spatial = get_route_spatial_cache(state);
     let n = mesh.cell_count as usize;
     let mut ocean_comp = vec![-1i32; n];
     let mut next_ocean_comp = 0;
@@ -35,7 +37,15 @@ fn label_ocean_basins(state: &WorldState) -> Vec<i32> {
             let e = mesh.cell_neighbor_offsets[cur + 1] as usize;
             for k in s..e {
                 let nb = mesh.cell_neighbor_ids[k] as usize;
-                if ocean_comp[nb] == -1 && is_ocean_cell(state, nb) && find_safe_ocean_crossing(state, cur, nb).is_some() {
+                if ocean_comp[nb] != -1 || !is_ocean_cell(state, nb) {
+                    continue;
+                }
+                let mut step = spatial.sea_step[k].load(Ordering::Relaxed);
+                if step == 0 {
+                    step = if find_safe_ocean_crossing_in(&spatial, state, cur, nb).is_some() { 1 } else { -1 };
+                    spatial.sea_step[k].store(step, Ordering::Relaxed);
+                }
+                if step > 0 {
                     ocean_comp[nb] = oc_id;
                     oq.push(nb);
                 }
@@ -146,6 +156,17 @@ fn span_basin_with_sea_routes<'s>(state: &'s WorldState, part: &mut RoutesEmitSe
     }
 }
 
+fn regional_sea_max_meters(cand_dist: f64, existing_sea_dist: f64, land_dist: f64, port_links: usize) -> f64 {
+    let mut max_m = cand_dist * 3.2;
+    if existing_sea_dist.is_finite() {
+        max_m = max_m.min(existing_sea_dist / 1.65 + 1.0);
+    }
+    if port_links > 0 && land_dist.is_finite() {
+        max_m = max_m.min(land_dist * 6.0 + 1.0);
+    }
+    max_m
+}
+
 /// Regional coastal cabotage & cross-sea trade routes from harbor `a` to its 4 nearest harbors,
 /// where the sea route beats the existing sea and land networks, up to the port's link limit.
 fn add_regional_sea_links<'s>(state: &'s WorldState, part: &mut RoutesEmitSeaRoute<'s>, a: &'s Settlement, harbors: &[&'s Settlement]) {
@@ -157,44 +178,32 @@ fn add_regional_sea_links<'s>(state: &'s WorldState, part: &mut RoutesEmitSeaRou
         .map(|b| (b, haversine_meters(a.lon, a.lat, b.lon, b.lat, meta.planet_radius_meters)))
         .collect();
     candidates.sort_by(|x, y| x.1.total_cmp(&y.1));
-
     let max_port_links = match a.administrative_tier {
         AdministrativeTier::Capital => 4,
         AdministrativeTier::Provincial => 3,
         _ => 2,
     };
     let mut port_links = part.sea_network_adj.get(&(a.id as i64)).map_or(0, |l| l.len());
-
     for &(b, cand_dist) in candidates.iter().take(4) {
-        if port_links >= max_port_links {
-            break;
-        }
-        let sea_key = pair_key_for(RouteMedium::Sea, a.id as i64, b.id as i64);
-        if part.connected_pairs.contains(&sea_key) {
-            continue;
-        }
-        let Some(sea_result) = find_sea_path(
-            state,
-            a,
-            b,
-            &part.existing_sea_edges,
-            cand_dist * 3.2,
-            Some(&mut part.route_scratch),
-            None,
-            None,
-            Some(&mut part.harbor_cache),
-        ) else {
-            continue;
-        };
-        if sea_result.ocean_path.is_empty() {
+        if port_links >= max_port_links || part.connected_pairs.contains(&pair_key_for(RouteMedium::Sea, a.id as i64, b.id as i64)) {
             continue;
         }
         let existing_sea_dist = shortest_land_network_distance(&part.sea_network_adj, a.id as i64, b.id as i64);
-        if existing_sea_dist <= sea_result.length_meters * 1.65 {
+        if existing_sea_dist <= cand_dist * 1.65 {
             continue;
         }
-        let land_dist = shortest_land_network_distance(&part.land_network_adj, a.id as i64, b.id as i64);
-        if port_links > 0 && land_dist.is_finite() && sea_result.length_meters > land_dist * 6.0 {
+        let land_dist = if port_links > 0 { shortest_land_network_distance(&part.land_network_adj, a.id as i64, b.id as i64) } else { f64::INFINITY };
+        if port_links > 0 && land_dist.is_finite() && cand_dist > land_dist * 6.0 {
+            continue;
+        }
+        let max_m = regional_sea_max_meters(cand_dist, existing_sea_dist, land_dist, port_links);
+        let Some(sea_result) = find_sea_path(state, a, b, &part.existing_sea_edges, max_m, Some(&mut part.route_scratch), None, None, Some(&mut part.harbor_cache)) else {
+            continue;
+        };
+        if sea_result.ocean_path.is_empty()
+            || existing_sea_dist <= sea_result.length_meters * 1.65
+            || (port_links > 0 && land_dist.is_finite() && sea_result.length_meters > land_dist * 6.0)
+        {
             continue;
         }
         part.emit_sea_route(state, a, b, &sea_result);

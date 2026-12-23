@@ -53,7 +53,7 @@ pub(crate) struct IndexedWaterfall {
 }
 
 pub struct RiverCrossingIndex {
-    pub(super) stamp: [usize; 8],
+    pub(super) stamp: [usize; 10],
     pub(crate) min_lon: f64,
     pub(crate) min_lat: f64,
     pub(crate) inv_dx: f64,
@@ -76,16 +76,26 @@ thread_local! {
     static LAST_HYDRO_IDX: RefCell<Option<Arc<RiverCrossingIndex>>> = const { RefCell::new(None) };
 }
 
-fn stamp_of(state: &WorldState) -> [usize; 8] {
+pub(crate) fn clear_river_crossing_index_tls() {
+    LAST_HYDRO_IDX.with(|c| *c.borrow_mut() = None);
+}
+
+pub(crate) fn clear_river_crossing_index_global() {
+    *SHARED_HYDRO_IDX.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn stamp_of(state: &WorldState) -> [usize; 10] {
     let r_len = state.rivers.len();
     let r_ptr = state.rivers.as_ptr() as usize;
     let first_v = state.rivers.first().map_or(0, |r| r.coordinates.len());
     let last_v = state.rivers.last().map_or(0, |r| r.coordinates.len());
+    let first_c = state.rivers.first().and_then(|r| r.coordinates.first()).map_or(0, |&v| v.to_bits() as usize);
+    let seed = state.meta.world_seed as usize;
     let wf_len = state.waterfalls.as_ref().map_or(0, |w| w.len());
     let wf_ptr = state.waterfalls.as_ref().map_or(0, |w| w.as_ptr() as usize);
     let nb_ptr = state.mesh.cell_neighbor_ids.as_ptr() as usize;
     let nb_len = state.mesh.cell_neighbor_ids.len();
-    [r_ptr, r_len, first_v, last_v, wf_ptr, wf_len, nb_ptr, nb_len]
+    [r_ptr, r_len, first_v, last_v, first_c, seed, wf_ptr, wf_len, nb_ptr, nb_len]
 }
 
 pub fn get_river_crossing_index(state: &WorldState) -> Arc<RiverCrossingIndex> {

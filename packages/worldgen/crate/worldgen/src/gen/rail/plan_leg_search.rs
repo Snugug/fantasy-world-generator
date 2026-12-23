@@ -15,11 +15,11 @@ use crate::math::dot;
 /// Most half-edges a leg search settles.
 const MAX_STATES: u64 = 120_000;
 
+/// Half-edges settled before checking bidirectional cell reachability (zero memo pollution when reachable).
+const REACH_CHECK_AT: u64 = 250;
+
 /// Half-edges settled before upgrading the heuristic via backward cell-level Dijkstra.
 const BWD_POTENTIAL_AT: u64 = 800;
-
-/// Half-edges a leg search settles before it asks once whether any end is still within reach.
-const REACH_CHECK_AT: u64 = 2_000;
 
 /// `acos`, its argument clamped to [-1, 1].
 #[inline]
@@ -160,9 +160,6 @@ impl<'s, 'a> LegSearch<'s, 'a> {
             if settled > MAX_STATES {
                 break;
             }
-            if settled == REACH_CHECK_AT && self.best_end.is_none() && !self.an_end_is_reachable() {
-                break;
-            }
             let u = self.world.he_metrics.origin[h];
             closest = closest.min(hv);
             let cs = self.legs.scratch.cell_stamps[v as usize];
@@ -172,6 +169,9 @@ impl<'s, 'a> LegSearch<'s, 'a> {
                 && self.world.rail_graph.rail_ring_dist[v as usize] != 0
             {
                 self.expand(he, g, u, v);
+            }
+            if settled == REACH_CHECK_AT && self.best_end.is_none() && !self.an_end_is_reachable() {
+                break;
             }
             if settled == BWD_POTENTIAL_AT && self.best_end.is_none() && !self.compute_backward_potential() {
                 break;

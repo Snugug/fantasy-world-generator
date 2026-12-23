@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 pub struct LakePolygonIndex {
-    stamp: [usize; 3],
+    stamp: [usize; 5],
     global_bb: [f64; 4],
     lakes: Vec<YStripRing>,
 }
@@ -20,11 +20,21 @@ thread_local! {
     static LAST_LAKE_IDX: RefCell<Option<Arc<LakePolygonIndex>>> = const { RefCell::new(None) };
 }
 
-fn compute_stamp(state: &WorldState) -> [usize; 3] {
+pub(crate) fn clear_lake_polygon_index_tls() {
+    LAST_LAKE_IDX.with(|c| *c.borrow_mut() = None);
+}
+
+pub(crate) fn clear_lake_polygon_index_global() {
+    *SHARED_LAKE_IDX.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn compute_stamp(state: &WorldState) -> [usize; 5] {
     let ptr = state.waterbodies.as_ptr() as usize;
     let len = state.waterbodies.len();
     let first_rings = state.waterbodies.first().map_or(0, |w| w.polygon_rings.len());
-    [ptr, len, first_rings]
+    let seed = state.meta.world_seed as usize;
+    let min_lon = state.meta.bounds.min_lon.to_bits() as usize;
+    [ptr, len, first_rings, seed, min_lon]
 }
 
 pub fn get_lake_polygon_index(state: &WorldState) -> Arc<LakePolygonIndex> {

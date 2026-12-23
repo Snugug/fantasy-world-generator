@@ -3,9 +3,10 @@
 use super::compute_cell_elevation_gradients::{
     compute_cell_elevation_gradients_with_elev, compute_single_cell_gradient, GroundField, GROUND_CANDIDATE_RINGS, GROUND_REACH_FACTOR,
 };
-use super::ground_candidates_of::{classify_land_mode, GroundCandidatesTable};
+use super::ground_candidates_of::{classify_land_mode, upper_bound_elev, GroundCandidatesTable};
 use crate::core::WorldState;
 use crate::jsb::Float32Array;
+use rayon::prelude::*;
 
 pub fn compute_ground_field(state: &WorldState) -> GroundField {
     compute_ground_field_with_elev(state, state.cells.elevation_meters.as_slice())
@@ -100,10 +101,24 @@ pub fn refresh_ground_for_dirty_cells(
     let cells = &state.cells;
     let mut seen = vec![0u8; mesh.cell_count as usize];
     let grad_dirty = collect_dirty_gradient_cells(mesh, dirty_elev_cells, &mut seen);
-    for &c in &grad_dirty {
-        let (gx, gy) = compute_single_cell_gradient(state, c);
-        field.grad_lon[c] = gx;
-        field.grad_lat[c] = gy;
+    if grad_dirty.len() >= 128 {
+        let updated: Vec<(usize, f32, f32)> = grad_dirty
+            .par_iter()
+            .map(|&c| {
+                let (gx, gy) = compute_single_cell_gradient(state, c);
+                (c, gx, gy)
+            })
+            .collect();
+        for (c, gx, gy) in updated {
+            field.grad_lon[c] = gx;
+            field.grad_lat[c] = gy;
+        }
+    } else {
+        for &c in &grad_dirty {
+            let (gx, gy) = compute_single_cell_gradient(state, c);
+            field.grad_lon[c] = gx;
+            field.grad_lat[c] = gy;
+        }
     }
     let affected = expand_affected_candidate_cells(mesh, grad_dirty, &mut seen);
     for &c in &affected {
@@ -120,6 +135,7 @@ pub fn refresh_ground_for_dirty_cells(
             }
             if touched {
                 cands.land_mode = classify_land_mode(&cands.entries);
+                cands.max_elev = upper_bound_elev(&cands.entries, cells.elevation_meters[c], cands.land_mode);
             }
         }
     }

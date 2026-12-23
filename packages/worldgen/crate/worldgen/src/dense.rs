@@ -35,6 +35,15 @@ impl<T: Copy + Default> DenseMap<T> {
         }
     }
 
+    /// Ensures backing storage can hold keys `0..cap` in one allocation without doubling churn.
+    #[inline]
+    pub fn ensure_capacity(&mut self, cap: usize) {
+        if self.stamp.len() < cap {
+            self.stamp.resize(cap, 0);
+            self.vals.resize(cap, T::default());
+        }
+    }
+
     #[inline]
     pub fn insert(&mut self, k: usize, v: T) {
         if k >= self.stamp.len() {
@@ -67,6 +76,16 @@ pub fn with_f64_map<R>(f: impl FnOnce(&mut DenseMap<f64>) -> R) -> R {
     r
 }
 
+/// Runs `f` with an empty `DenseMap<f64>` pre-sized for `cap` keys (zero doubling churn).
+pub fn with_f64_map_sized<R>(cap: usize, f: impl FnOnce(&mut DenseMap<f64>) -> R) -> R {
+    let mut m = F64_POOL.with(|p| p.borrow_mut().pop()).unwrap_or_default();
+    m.clear();
+    m.ensure_capacity(cap);
+    let r = f(&mut m);
+    F64_POOL.with(|p| p.borrow_mut().push(m));
+    r
+}
+
 /// Runs `f` with an empty `DenseMap<usize>` (reused across calls; nesting is fine).
 pub fn with_usize_map<R>(f: impl FnOnce(&mut DenseMap<usize>) -> R) -> R {
     let mut m = USIZE_POOL.with(|p| p.borrow_mut().pop()).unwrap_or_default();
@@ -74,4 +93,10 @@ pub fn with_usize_map<R>(f: impl FnOnce(&mut DenseMap<usize>) -> R) -> R {
     let r = f(&mut m);
     USIZE_POOL.with(|p| p.borrow_mut().push(m));
     r
+}
+
+/// Drops thread-local pooled maps so WASM linear memory does not retain buffers across worlds.
+pub(crate) fn clear_dense_pools_tls() {
+    F64_POOL.with(|p| p.borrow_mut().clear());
+    USIZE_POOL.with(|p| p.borrow_mut().clear());
 }

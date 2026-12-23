@@ -42,12 +42,12 @@ export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
 // desktop Chrome with multi-threaded Rayon WASM (COOP/COEP crossOriginIsolated).
 // `spatial-index` is built lazily on demand after initial tiles paint and is omitted from TAIL_STAGES.
 export const DEFAULT_STAGE_WEIGHTS_MS: Record<LoadStage, number> = {
-  mesh: 105,
-  topology: 195,
-  'climate-hydrology': 2100,
-  biomes: 4,
-  'settlements-polities': 185,
-  'routes-economies': 4200,
+  mesh: 90,
+  topology: 145,
+  'climate-hydrology': 1500,
+  biomes: 3,
+  'settlements-polities': 140,
+  'routes-economies': 3000,
   remap: 29,
   climate: 96,
   'tile-pipeline': 2,

@@ -1,22 +1,28 @@
 //! Build trail web (`LandNetwork`, `build_trail_web`) for land network.
 
 use super::edge_surfaces::{
-    trail_cost_per_meter, EdgeSurfaces, LandLink, RoadSurface, TrailCostContext, DELAUNAY_DETOUR_RATIO,
-    TRAIL_REUSE_FACTOR,
+    trail_cost_per_meter, EdgeSurfaces, LandLink, RoadSurface, TrailCostContext,
+    DELAUNAY_DETOUR_RATIO, TRAIL_REUSE_FACTOR,
 };
 pub use super::trail_connectivity::CellUnion;
-use super::trail_connectivity::UrquhartDistances;
+use super::trail_connectivity::{
+    can_avoid_forbidden, cell_or_neighbor_stamped, compute_non_forbidden_components, UrquhartDistances,
+};
 use crate::core::geo::{haversine_meters, lon_lat_to_mercator_normalized};
 use crate::core::{RouteMedium, Settlement, WorldState};
+use crate::gen::road_economy::scratch_for;
 use crate::gen::road_graph::{
-    compute_delaunay_and_urquhart_edges, compute_dry_land_components, create_route_search_scratch, find_mesh_path,
-    get_route_spatial_cache, road_edge_key, FindMeshPathOpts, MeshPathResult, PlanarRoadGraphState, RoadEdgeKey,
-    RouteSearchScratch, SettlementEdge,
+    compute_delaunay_and_urquhart_edges, compute_dry_land_components, find_mesh_path,
+    get_route_spatial_cache, road_edge_key, FindMeshPathOpts, MeshPathResult, PlanarRoadGraphState,
+    RoadEdgeKey, RouteSearchScratch, SettlementEdge,
 };
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct LandNetwork {
     pub road_graph: PlanarRoadGraphState,
     pub links: Vec<LandLink>,
@@ -30,12 +36,13 @@ pub struct LandNetwork {
 struct TrailWeb<'s> {
     state: &'s WorldState,
     river_threshold: f64,
+    non_forbidden_comp: &'s [i32],
     road_graph: PlanarRoadGraphState,
     links: Vec<LandLink>,
     surface_of_edge: EdgeSurfaces,
     ice_phase2_link_ids: Vec<usize>,
     joined: CellUnion,
-    scratch: RouteSearchScratch,
+    scratch: Rc<RefCell<RouteSearchScratch>>,
 }
 
 impl TrailWeb<'_> {
@@ -48,18 +55,24 @@ impl TrailWeb<'_> {
         let mut cost = |u: usize, v: usize, i: usize| {
             trail_cost_per_meter(state, u, v, i, river_threshold, &context) * spatial.half_edge_dist_meters[i] as f64
         };
+        let mut scratch = self.scratch.borrow_mut();
         find_mesh_path(
             state,
             from.cell_id as usize,
             to.cell_id as usize,
             road_graph,
             &mut cost,
-            FindMeshPathOpts { min_cost_per_meter: TRAIL_REUSE_FACTOR, max_raw_meters: None, max_cost: None, scratch: Some(&mut self.scratch) },
+            FindMeshPathOpts { min_cost_per_meter: TRAIL_REUSE_FACTOR, max_raw_meters: None, max_cost: None, scratch: Some(&mut scratch) },
         )
     }
 
     fn try_link(&mut self, from: &Settlement, to: &Settlement) -> bool {
-        let found = match self.path_trail(from, to, true) {
+        let phase1 = if can_avoid_forbidden(&self.state.mesh, self.non_forbidden_comp, from.cell_id as usize, to.cell_id as usize) {
+            self.path_trail(from, to, true)
+        } else {
+            None
+        };
+        let found = match phase1 {
             Some(f) => f,
             None => match self.path_trail(from, to, false) {
                 Some(f) => {
@@ -184,12 +197,22 @@ fn connect_landmass_trails(web: &mut TrailWeb<'_>, nodes: &[&Settlement], planet
     for e in &candidates {
         web.try_link(e.a, e.b);
     }
+    connect_fallback_trails(web, nodes, planet_radius_meters);
+}
 
-    // Connectivity fallback.
+fn connect_fallback_trails(web: &mut TrailWeb<'_>, nodes: &[&Settlement], planet_radius_meters: f64) {
+    // When a settlement `s` fails its first phase-2 search (`None`), that unbounded A* flood has
+    // already visited every cell reachable from `s`; any target `t` whose cell and direct mesh
+    // neighbours were not stamped is provably unreachable, avoiding O(N^2) full-continent floods.
+    let mut unreachable_sources: FxHashSet<u32> = FxHashSet::default();
+    let mesh = &web.state.mesh;
     let mut merged = true;
     while merged {
         merged = false;
         for s in nodes {
+            if unreachable_sources.contains(&s.id) {
+                continue;
+            }
             let Some(root) = dominant_web_root(&mut web.joined, nodes) else { break };
             if web.joined.find(s.cell_id as usize) == root {
                 continue;
@@ -200,14 +223,24 @@ fn connect_landmass_trails(web: &mut TrailWeb<'_>, nodes: &[&Settlement], planet
                 .map(|t| (*t, haversine_meters(s.lon, s.lat, t.lon, t.lat, planet_radius_meters)))
                 .collect();
             others.sort_by(|x, y| x.1.total_cmp(&y.1).then(x.0.id.cmp(&y.0.id)));
+            let mut fail_gen: Option<u32> = None;
+            let mut linked_s = false;
             for (t, _) in others {
                 if web.joined.find(t.cell_id as usize) == web.joined.find(s.cell_id as usize) {
                     continue;
                 }
+                if fail_gen.is_some_and(|fg| !cell_or_neighbor_stamped(mesh, &web.scratch.borrow().stamp, t.cell_id as usize, fg)) {
+                    continue;
+                }
                 if web.try_link(s, t) {
                     merged = true;
+                    linked_s = true;
                     break;
                 }
+                fail_gen.get_or_insert_with(|| web.scratch.borrow().gen);
+            }
+            if !linked_s && fail_gen.is_some() {
+                unreachable_sources.insert(s.id);
             }
         }
     }
@@ -217,22 +250,34 @@ fn connect_landmass_trails(web: &mut TrailWeb<'_>, nodes: &[&Settlement], planet
 pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork {
     let n = state.mesh.cell_count as usize;
     let (node_nx, node_ny) = build_mercator_node_coords(state);
+    let _ = get_route_spatial_cache(state);
+    let non_forbidden_comp = compute_non_forbidden_components(state);
 
     let mut web = TrailWeb {
         state,
         river_threshold,
+        non_forbidden_comp: &non_forbidden_comp,
         road_graph: PlanarRoadGraphState::new(state, node_nx, node_ny),
         links: Vec::new(),
         surface_of_edge: EdgeSurfaces::new(&state.mesh),
         ice_phase2_link_ids: Vec::new(),
         joined: CellUnion::new(n),
-        scratch: create_route_search_scratch(n),
+        scratch: scratch_for(state),
     };
     let pinned_edges = seed_pinned_land_routes(state, &mut web);
 
     let nodes_by_comp = group_nodes_by_landmass(state);
-    for nodes in nodes_by_comp.values() {
-        if nodes.len() >= 2 {
+    let active_comps: Vec<&Vec<&Settlement>> = nodes_by_comp.values().filter(|v| v.len() >= 2).collect();
+    const PAR_MIN_SETTLEMENTS: usize = 60;
+    let large_indices: Vec<usize> = active_comps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| (v.len() >= PAR_MIN_SETTLEMENTS).then_some(i))
+        .collect();
+    if large_indices.len() >= 2 && pinned_edges.is_empty() {
+        build_large_landmasses_parallel(state, river_threshold, &non_forbidden_comp, &mut web, &active_comps, &large_indices);
+    } else {
+        for nodes in active_comps {
             connect_landmass_trails(&mut web, nodes, state.meta.planet_radius_meters);
         }
     }
@@ -243,5 +288,63 @@ pub fn build_trail_web(state: &WorldState, river_threshold: f64) -> LandNetwork 
         surface_of_edge: web.surface_of_edge,
         pinned_edges,
         ice_phase2_link_ids: web.ice_phase2_link_ids,
+    }
+}
+
+fn build_large_landmasses_parallel(
+    state: &WorldState,
+    river_threshold: f64,
+    non_forbidden_comp: &[i32],
+    web: &mut TrailWeb<'_>,
+    active_comps: &[&Vec<&Settlement>],
+    large_indices: &[usize],
+) {
+    let n = state.mesh.cell_count as usize;
+    let mut prebuilt: Vec<Option<(Vec<LandLink>, Vec<usize>)>> = vec![None; active_comps.len()];
+    let per_large: Vec<(usize, Vec<LandLink>, Vec<usize>)> = large_indices
+        .par_iter()
+        .map(|&ci| {
+            let mut local = TrailWeb {
+                state,
+                river_threshold,
+                non_forbidden_comp,
+                road_graph: PlanarRoadGraphState::new(state, web.road_graph.node_nx.clone(), web.road_graph.node_ny.clone()),
+                links: Vec::new(),
+                surface_of_edge: web.surface_of_edge.new_sharing(),
+                ice_phase2_link_ids: Vec::new(),
+                joined: CellUnion::new(n),
+                scratch: scratch_for(state),
+            };
+            connect_landmass_trails(&mut local, active_comps[ci], state.meta.planet_radius_meters);
+            (ci, local.links, local.ice_phase2_link_ids)
+        })
+        .collect();
+    for (ci, links, ice_ids) in per_large {
+        prebuilt[ci] = Some((links, ice_ids));
+    }
+    for (ci, &nodes) in active_comps.iter().enumerate() {
+        if let Some((links, ice_ids)) = prebuilt[ci].take() {
+            merge_landmass_links(state, web, links, ice_ids);
+        } else {
+            connect_landmass_trails(web, nodes, state.meta.planet_radius_meters);
+        }
+    }
+}
+
+fn merge_landmass_links(state: &WorldState, web: &mut TrailWeb<'_>, links: Vec<LandLink>, ice_ids: Vec<usize>) {
+    let base = web.links.len();
+    for ice in ice_ids {
+        web.ice_phase2_link_ids.push(base + ice);
+    }
+    for mut link in links {
+        link.id = web.links.len();
+        web.road_graph.add_path(state, &link.cells);
+        for w in link.cells.windows(2) {
+            let key = road_edge_key(w[0], w[1]);
+            if !web.surface_of_edge.has(&key) {
+                web.surface_of_edge.set(key, RoadSurface::Trail);
+            }
+        }
+        web.links.push(link);
     }
 }

@@ -3,7 +3,7 @@
 use super::reroute_onto_existing_road::PostRoadPair;
 use crate::core::{AdministrativeTier, Settlement, WorldState};
 use crate::gen::economy_trade::{SettlementGoods, TrafficByClass, UpgradeCandidate, UpgradeDecision, UpgradeTier};
-use crate::gen::land_network::{LandNetwork, RoadSurface};
+use crate::gen::land_network::{LandLink, LandNetwork, RoadSurface};
 use crate::gen::road_graph::RoadEdgeKey;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
@@ -23,20 +23,35 @@ pub fn tier_surface(t: UpgradeTier) -> RoadSurface {
 pub struct UpgradeLine {
     pub cells: Vec<usize>,
     pub candidate: UpgradeCandidate,
+    pub(crate) valid_box: [f64; 4],
 }
 
 pub(crate) struct SettlementCellsCache {
-    stamp: (usize, usize, usize),
+    stamp: (usize, usize, usize, u64, u32, u32),
     pub(crate) mask: Vec<u8>,
     pub(crate) set: FxHashSet<usize>,
 }
 
+thread_local! {
+    static SETTLEMENT_CELLS_TLS: RefCell<Option<Rc<SettlementCellsCache>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn clear_settlement_cells_cache_tls() {
+    SETTLEMENT_CELLS_TLS.with(|c| *c.borrow_mut() = None);
+}
+
 pub(crate) fn settlement_cells_for(state: &WorldState) -> Rc<SettlementCellsCache> {
-    thread_local! {
-        static CACHE: RefCell<Option<Rc<SettlementCellsCache>>> = const { RefCell::new(None) };
-    }
-    let stamp = (state.settlements.as_ptr() as usize, state.settlements.len(), state.mesh.cell_count as usize);
-    CACHE.with(|c| {
+    let first_cell = state.settlements.first().map_or(u32::MAX, |s| s.cell_id);
+    let last_cell = state.settlements.last().map_or(u32::MAX, |s| s.cell_id);
+    let stamp = (
+        state.settlements.as_ptr() as usize,
+        state.settlements.len(),
+        state.mesh.cell_count as usize,
+        state.meta.world_seed as u64,
+        first_cell,
+        last_cell,
+    );
+    SETTLEMENT_CELLS_TLS.with(|c| {
         if let Some(hit) = c.borrow().as_ref().filter(|x| x.stamp == stamp) {
             return hit.clone();
         }
@@ -68,6 +83,48 @@ pub struct RoadEconomyResult {
     pub decisions: Vec<UpgradeDecision>,
     pub post_roads: Vec<PostRoadPair>,
     pub searches_per_pass: Vec<u32>,
+}
+
+/// Settlement polity ids at the two ends of a link (0 when a settlement is missing or unclaimed).
+pub fn end_polities(state: &WorldState, link: &LandLink) -> [u32; 2] {
+    let mut a = 0;
+    let mut b = 0;
+    for s in &state.settlements {
+        if s.id == link.from_settlement_id {
+            a = s.polity_id;
+        }
+        if s.id == link.to_settlement_id {
+            b = s.polity_id;
+        }
+    }
+    [a, b]
+}
+
+/// Who pays for building edge u→v of a link whose end settlements belong to `ends`.
+pub fn charge_build_cost(by_polity: &mut BTreeMap<u32, f64>, holder: u32, ends: [u32; 2], cost: f64) {
+    let mut add = |id: u32, v: f64| {
+        let prev = by_polity.get(&id).copied().unwrap_or(0.0);
+        by_polity.insert(id, prev + v);
+    };
+    if holder != 0 {
+        add(holder, cost);
+        return;
+    }
+    let mut payers: Vec<u32> = Vec::with_capacity(2);
+    for p in ends {
+        if p != 0 && !payers.contains(&p) {
+            payers.push(p);
+        }
+    }
+    payers.sort_unstable();
+    if payers.is_empty() {
+        add(0, cost);
+    } else {
+        let n = payers.len() as f64;
+        for p in payers {
+            add(p, cost / n);
+        }
+    }
 }
 
 pub fn bordering_capital_pairs(state: &WorldState) -> Vec<[u32; 2]> {

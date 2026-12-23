@@ -221,13 +221,12 @@ pub(super) fn is_valid_migration_pt_at(
             return false;
         }
     }
-    let h_cand = sampler.sample_at_cell(c, cand[0], cand[1]);
     // Tight valley confinement (`3.0 m` in hills/canyons, up to `8.5 m` on flat alluvial floodplains
     // so genuine Howard-Knutson horseshoe bends can tighten & pinch off into detached oxbows, while
     // `incise_all_river_valleys` carves the final floodplain strictly downhill!).
     let terrace_wall = 3.0 + 5.5 * freedom * freedom;
     let max_h = (valley.elev[v_idx] + terrace_wall).min(upstream_elev + terrace_wall).min(h_source + 0.5);
-    if h_cand > max_h {
+    if sampler.exceeds_at_cell(c, cand[0], cand[1], max_h) {
         return false;
     }
     if idx < n.saturating_sub(6) {

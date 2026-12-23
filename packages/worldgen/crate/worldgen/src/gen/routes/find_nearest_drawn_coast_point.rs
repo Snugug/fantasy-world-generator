@@ -194,12 +194,16 @@ pub fn find_nearest_drawn_coast_point(
 
 thread_local! {
     /// `oceanClearanceCache`, keyed by the route spatial cache object.
-    static OCEAN_CLEARANCE_CACHE: RefCell<Option<(Rc<RouteSpatialCache>, Rc<OceanClearance>)>> = const { RefCell::new(None) };
+    static OCEAN_CLEARANCE_CACHE: RefCell<Option<(std::sync::Arc<RouteSpatialCache>, Rc<OceanClearance>)>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn clear_ocean_clearance_tls() {
+    OCEAN_CLEARANCE_CACHE.with(|c| *c.borrow_mut() = None);
 }
 
 pub fn ocean_clearance_of(state: &WorldState) -> Rc<OceanClearance> {
     let owner = get_route_spatial_cache(state);
-    if let Some(had) = OCEAN_CLEARANCE_CACHE.with(|c| c.borrow().as_ref().filter(|(o, _)| Rc::ptr_eq(o, &owner)).map(|(_, v)| v.clone())) {
+    if let Some(had) = OCEAN_CLEARANCE_CACHE.with(|c| c.borrow().as_ref().filter(|(o, _)| std::sync::Arc::ptr_eq(o, &owner)).map(|(_, v)| v.clone())) {
         return had;
     }
     let built = Rc::new(build_ocean_clearance(state));

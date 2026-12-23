@@ -3,14 +3,15 @@
 use super::{surface_of, surface_rank};
 use super::find_upgrade_line::{build_edge_users, edge_keys_of, move_link, prune_unused_edges, settle_surfaces, EdgeUsers};
 use super::run_paved_step::links_by_id;
+use super::settlement_cells_cache::settlement_cells_for;
 use super::through_towns_on_the_way::through_towns_on_the_way;
+use super::upgrade_valid_box::{bbox_of_cells, boxes_overlap, union_box, EMPTY_BOX};
 use crate::core::WorldState;
 use crate::gen::land_network::{build_cost, LandNetwork, RoadSurface};
 use crate::gen::road_economy::EdgeSurfacesExt;
 use crate::gen::road_graph::{get_route_spatial_cache, is_dry_land_cell, road_edge_key, RouteSpatialCache};
-use rustc_hash::FxHashSet;
 use std::cell::RefCell;
-use std::rc::{Rc, Weak};
+use std::sync::{Arc, Weak};
 
 /// The lowest surface among the edges of link `li`.
 fn lowest_surface_of_link(net: &LandNetwork, li: usize) -> RoadSurface {
@@ -60,16 +61,54 @@ fn unpinned_window_tier(net: &LandNetwork, p: &[usize], a: usize, b: usize, link
 
 /// Fix round 1, rule 2 after the fact (see the TS). Returns the number of lines bent.
 pub fn bend_lines_through_towns(state: &WorldState, net: &mut LandNetwork, river_threshold: f64) -> u32 {
-    let mut is_settlement = vec![0u8; state.mesh.cell_count as usize];
-    for s in &state.settlements {
-        is_settlement[s.cell_id as usize] = 1;
+    bend_lines_through_towns_tracked(state, net, river_threshold, None, None).0
+}
+
+fn apply_bend(
+    state: &WorldState,
+    net: &mut LandNetwork,
+    users: &mut Option<EdgeUsers>,
+    li: usize,
+    cells: Vec<usize>,
+    raised: &std::collections::BTreeMap<crate::gen::road_graph::RoadEdgeKey, RoadSurface>,
+) {
+    net.road_graph.add_path(state, &cells);
+    for (&key, &t) in raised {
+        if surface_rank(net.surface_of_edge.surface(&key).unwrap_or(RoadSurface::Trail)) < surface_rank(t) {
+            net.surface_of_edge.set(key, t);
+        }
     }
-    let settlement_cells: FxHashSet<usize> = state.settlements.iter().map(|s| s.cell_id as usize).collect();
+    let u = users.get_or_insert_with(|| build_edge_users(net));
+    let before = net.links[li].cells.clone();
+    move_link(u, net, li, cells);
+    let keys = edge_keys_of(&before);
+    settle_surfaces(net, &keys, Some(u));
+    prune_unused_edges(state, net, &keys, Some(u));
+}
+
+pub(crate) fn bend_lines_through_towns_tracked(
+    state: &WorldState,
+    net: &mut LandNetwork,
+    river_threshold: f64,
+    mut prev_boxes: Option<&mut [([f64; 4], bool)]>,
+    dirty: Option<[f64; 4]>,
+) -> (u32, [f64; 4]) {
+    let sett = settlement_cells_for(state);
     let mut users: Option<EdgeUsers> = None;
     let mut bent = 0u32;
+    let mut round_dirty = EMPTY_BOX;
     for li in links_by_id(net) {
+        if let (Some(pb), Some(d)) = (prev_boxes.as_deref(), dirty) {
+            if pb[li].1 && !boxes_overlap(pb[li].0, d) && !boxes_overlap(pb[li].0, round_dirty) {
+                continue;
+            }
+        }
+        let link_box = bbox_of_cells(state, &net.links[li].cells);
         let link_tier = lowest_surface_of_link(net, li);
-        if link_tier == RoadSurface::Trail || !has_town_beside(state, &net.links[li].cells, &is_settlement) {
+        if link_tier == RoadSurface::Trail || !has_town_beside(state, &net.links[li].cells, &sett.mask) {
+            if let Some(pb) = prev_boxes.as_deref_mut() {
+                pb[li] = (link_box, true);
+            }
             continue;
         }
         let link_cells = net.links[li].cells.clone();
@@ -77,7 +116,7 @@ pub fn bend_lines_through_towns(state: &WorldState, net: &mut LandNetwork, river
             state,
             net,
             &link_cells,
-            &settlement_cells,
+            &sett.set,
             |net, u, v, i, t| {
                 t != RoadSurface::Trail
                     && (surface_rank(surface_of(net, u, v)) >= surface_rank(t)
@@ -86,23 +125,20 @@ pub fn bend_lines_through_towns(state: &WorldState, net: &mut LandNetwork, river
             |net, p, a, b| unpinned_window_tier(net, p, a, b, link_tier),
         );
         if raised.is_empty() {
+            if let Some(pb) = prev_boxes.as_deref_mut() {
+                pb[li] = (link_box, true);
+            }
             continue;
         }
-        net.road_graph.add_path(state, &cells);
-        for (&key, &t) in &raised {
-            if surface_rank(net.surface_of_edge.surface(&key).unwrap_or(RoadSurface::Trail)) < surface_rank(t) {
-                net.surface_of_edge.set(key, t);
-            }
+        let mod_box = union_box(link_box, bbox_of_cells(state, &cells));
+        round_dirty = union_box(round_dirty, mod_box);
+        if let Some(pb) = prev_boxes.as_deref_mut() {
+            pb[li] = (mod_box, false);
         }
-        let u = users.get_or_insert_with(|| build_edge_users(net));
-        let before = net.links[li].cells.clone();
-        move_link(u, net, li, cells);
-        let keys = edge_keys_of(&before);
-        settle_surfaces(net, &keys, Some(u));
-        prune_unused_edges(state, net, &keys, Some(u));
+        apply_bend(state, net, &mut users, li, cells, &raised);
         bent += 1;
     }
-    bent
+    (bent, round_dirty)
 }
 
 pub const SMALL_LOOP_EDGES: f64 = 7.0;
@@ -115,7 +151,7 @@ thread_local! {
 pub fn median_dry_edge_km(state: &WorldState) -> f64 {
     let spatial = get_route_spatial_cache(state);
     let hit = MEDIAN_EDGE_KM.with(|c| {
-        c.borrow().as_ref().filter(|(w, _)| std::ptr::eq(w.as_ptr(), Rc::as_ptr(&spatial))).map(|(_, km)| *km)
+        c.borrow().as_ref().filter(|(w, _)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(&spatial))).map(|(_, km)| *km)
     });
     if let Some(km) = hit {
         return km;
@@ -134,6 +170,6 @@ pub fn median_dry_edge_km(state: &WorldState) -> f64 {
     }
     all.sort_by(f64::total_cmp);
     let km = if all.is_empty() { 0.0 } else { all[all.len() >> 1] / 1000.0 };
-    MEDIAN_EDGE_KM.with(|c| *c.borrow_mut() = Some((Rc::downgrade(&spatial), km)));
+    MEDIAN_EDGE_KM.with(|c| *c.borrow_mut() = Some((Arc::downgrade(&spatial), km)));
     km
 }

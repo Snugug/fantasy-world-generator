@@ -1,7 +1,6 @@
 //! A whole line routed through its calls, leg by leg, and laid.
 
 use crate::core::Settlement;
-use crate::core::geo::haversine_meters;
 use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::is_calling_place;
 use crate::gen::rail::plan_legs::LegQuery;
@@ -184,6 +183,10 @@ impl<'a> Plan<'a> {
     pub(super) fn ellipse_mask(&self, a: &Settlement, b: &Settlement, factor: f64) -> Vec<u8> {
         let mesh = &self.args.state.mesh;
         let r = self.world.r;
+        let spatial = crate::gen::road_graph::get_route_spatial_cache(self.args.state);
+        let uxyz = &spatial.unit_xyz;
+        let ua = super::plan_corridor_mask::unit_vec_deg(a.lon, a.lat);
+        let ub = super::plan_corridor_mask::unit_vec_deg(b.lon, b.lat);
         let mut mask = vec![0u8; mesh.cell_count as usize];
         let reach = factor * self.world.dist(a, b);
         // Degrees of latitude beyond which a cell is farther than `reach` metres from either end.
@@ -204,7 +207,7 @@ impl<'a> Plan<'a> {
             if lon < min_lon || lon > max_lon {
                 continue;
             }
-            if haversine_meters(a.lon, a.lat, lon, lat, r) + haversine_meters(lon, lat, b.lon, b.lat, r) <= reach {
+            if super::plan_corridor_mask::within_ellipse_exact(ua, ub, uxyz[c], (a.lon, a.lat), (b.lon, b.lat), (lon, lat), r, reach) {
                 mask[c] = 1;
             }
         }

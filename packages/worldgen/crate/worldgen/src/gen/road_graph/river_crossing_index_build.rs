@@ -205,7 +205,7 @@ fn indexed_waterfalls(state: &WorldState) -> Vec<IndexedWaterfall> {
 }
 
 /// Builds the index of the state's rivers, stamped with `stamp`.
-pub(super) fn build_index(state: &WorldState, stamp: [usize; 8]) -> RiverCrossingIndex {
+pub(super) fn build_index(state: &WorldState, stamp: [usize; 10]) -> RiverCrossingIndex {
     let n_cells = GRID_RES * GRID_RES;
     let mut grid = HydroGridBuilder::new(state);
     grid.push_rivers(state);

@@ -7,7 +7,7 @@ use super::step_ground::ground_profile_of_cell_pair;
 use crate::core::geo::haversine_meters;
 use crate::core::{CultureStatus, Route, TransportTechParams, WorldState};
 use crate::gen::rail_economics::{tunnel_cap_meters, RAIL_ECONOMICS};
-use crate::gen::terrain_ground::{ground_elevation_at, TerrainGround};
+use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
 use crate::gen::voronoi_geom::find_nearest_cell;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -228,9 +228,10 @@ fn drawn_samples(tg: &TerrainGround, state: &WorldState, r: &Route) -> Samples {
     let in_tunnel = |k: usize| tunnels.iter().any(|&[a, b]| k >= a.min(b) as usize && k <= a.max(b) as usize);
     let mut sm = Samples { h: Vec::new(), at: Vec::new(), open: Vec::new(), cell: Vec::new() };
     let mut hint = r.cell_path[0] as usize;
+    let mut sampler = ground_sampler(tg, state);
     let mut add = |sm: &mut Samples, lon: f64, lat: f64, at: f64, open: bool| {
         sm.at.push(at);
-        sm.h.push(f64::max(0.0, ground_elevation_at(tg, state, lon, lat)));
+        sm.h.push(f64::max(0.0, sampler.sample(lon, lat)));
         sm.open.push(open);
         hint = find_nearest_cell(&state.mesh, lon as f32 as f64, lat as f32 as f64, hint as f64);
         sm.cell.push(hint as u32);

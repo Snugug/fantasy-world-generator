@@ -62,7 +62,7 @@ const BASELINES: &[StageBaseline] = &[
     StageBaseline { name: "settlements-polities", alloc: Baseline(27_000, 33_076_116) },
     // 109 railways and 987 routes on this world (103 and 975 before its rivers followed the fall
     // line): as with the rivers, this stage is measured again when the world it is given changes.
-    StageBaseline { name: "routes-economies", alloc: Baseline(550_000, 600_000_000) },
+    StageBaseline { name: "routes-economies", alloc: Baseline(525_000, 600_000_000) },
     StageBaseline { name: "terrain-cache-init", alloc: Baseline(9_214, 7_622_960) },
     StageBaseline { name: "terrain-tiles-4x", alloc: Baseline(6_937, 13_415_808) },
     StageBaseline { name: "fill-rivers", alloc: PerWorker },
@@ -70,7 +70,7 @@ const BASELINES: &[StageBaseline] = &[
     StageBaseline { name: "ystrip-50k", alloc: Baseline(0, 0) },
 ];
 
-const BASE_TOTAL_ALLOCS: u64 = 650_000;
+const BASE_TOTAL_ALLOCS: u64 = 620_000;
 const BASE_TOTAL_BYTES: u64 = 890_000_000;
 
 #[test]

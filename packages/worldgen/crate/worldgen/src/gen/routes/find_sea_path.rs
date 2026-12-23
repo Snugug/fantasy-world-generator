@@ -32,6 +32,7 @@ struct SeaSearch<'a> {
     max_meters: f64,
     cos_min_lat: f64,
     heuristic_factor: f64,
+    raw_lb_factor: f64,
     gen: u32,
     g_score: &'a mut [f64],
     raw_meters: &'a mut [f64],
@@ -78,10 +79,10 @@ impl SeaSearch<'_> {
     /// half-edge in the spatial cache).
     fn can_sail(&self, i: usize, cur: usize, nb: usize) -> bool {
         let (state, spatial) = (self.state, self.spatial);
-        let mut step = spatial.sea_step[i].get();
+        let mut step = spatial.sea_step[i].load(std::sync::atomic::Ordering::Relaxed);
         if step == 0 {
             step = if is_ocean_cell(state, nb) && find_safe_ocean_crossing_in(spatial, state, cur, nb).is_some() { 1 } else { -1 };
-            spatial.sea_step[i].set(step);
+            spatial.sea_step[i].store(step, std::sync::atomic::Ordering::Relaxed);
         }
         step >= 0
     }
@@ -102,7 +103,14 @@ impl SeaSearch<'_> {
                 continue;
             }
             let dist = self.spatial.half_edge_dist_meters[i] as f64;
-            if cur_m + dist > self.max_meters {
+            let next_m = cur_m + dist;
+            if next_m > self.max_meters {
+                continue;
+            }
+            let dx_h = (mesh.cell_lon[nb] as f64 - self.to_settlement.lon) * self.cos_min_lat;
+            let dy_h = mesh.cell_lat[nb] as f64 - self.to_settlement.lat;
+            let deg_h = (dx_h * dx_h + dy_h * dy_h).sqrt();
+            if self.max_meters.is_finite() && next_m + deg_h * self.raw_lb_factor > self.max_meters {
                 continue;
             }
             let shelf_discount = if (cells.elevation_meters[nb] as f64) > -600.0 { 0.85 } else { 1.0 };
@@ -115,10 +123,8 @@ impl SeaSearch<'_> {
                 self.closed[nb] = 0;
                 self.came_from[nb] = cur as i32;
                 self.g_score[nb] = tentative_g;
-                self.raw_meters[nb] = cur_m + dist;
-                let dx_h = (mesh.cell_lon[nb] as f64 - self.to_settlement.lon) * self.cos_min_lat;
-                let dy_h = mesh.cell_lat[nb] as f64 - self.to_settlement.lat;
-                let h = (dx_h * dx_h + dy_h * dy_h).sqrt() * self.heuristic_factor;
+                self.raw_meters[nb] = next_m;
+                let h = deg_h * self.heuristic_factor;
                 open.push(nb as u32, tentative_g + h);
             }
         }
@@ -210,7 +216,9 @@ pub fn find_sea_path(
     let RouteSearchScratch { g_score, raw_meters, came_from, closed, stamp, heap, .. } = active;
 
     let cos_min_lat = f64::min(f64::cos(from_settlement.lat * DEG_TO_RAD), f64::cos(to_settlement.lat * DEG_TO_RAD));
-    let heuristic_factor = DEG_TO_RAD * meta.planet_radius_meters * 0.9 * 0.10;
+    let min_mult = if existing_sea_edges.is_empty() { 0.85 } else { 0.10 };
+    let heuristic_factor = DEG_TO_RAD * meta.planet_radius_meters * 0.9 * min_mult;
+    let raw_lb_factor = DEG_TO_RAD * meta.planet_radius_meters * 0.98;
 
     let mut open = open_set_for_starts(heap, start_oceans, n);
     let mut search = SeaSearch {
@@ -221,6 +229,7 @@ pub fn find_sea_path(
         max_meters,
         cos_min_lat,
         heuristic_factor,
+        raw_lb_factor,
         gen,
         g_score,
         raw_meters,

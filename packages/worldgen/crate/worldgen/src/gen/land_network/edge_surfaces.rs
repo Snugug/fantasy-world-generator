@@ -102,13 +102,13 @@ pub fn switchback_factor(grade: f64, tier: RoadSurface) -> f64 {
 
 /// Effective length (km) of a road at `tier` along a half-edge.
 pub fn road_effective_km(state: &WorldState, u: usize, v: usize, half_edge_index: usize, tier: RoadSurface) -> f64 {
+    let spatial = get_route_spatial_cache(state);
     if !is_step(state, u, v, half_edge_index) {
-        return road_effective_km_uncached(state, u, v, half_edge_index, tier);
+        return road_effective_km_on(&spatial, u, v, half_edge_index, tier);
     }
-    // Pure in (world, half-edge, tier): memoised while a `MemoScope` is open.
     let n = state.mesh.cell_neighbor_ids.len();
-    crate::memo::memo_half_edge(crate::memo::HE_ROAD_EFFECTIVE_KM + surface_slot(tier), 0, half_edge_index, n, || {
-        road_effective_km_uncached(state, u, v, half_edge_index, tier)
+    spatial.memo_half_edge(crate::memo::HE_ROAD_EFFECTIVE_KM + surface_slot(tier), 0, half_edge_index, n, || {
+        road_effective_km_on(&spatial, u, v, half_edge_index, tier)
     })
 }
 
@@ -131,11 +131,10 @@ fn surface_slot(s: RoadSurface) -> usize {
     }
 }
 
-fn road_effective_km_uncached(state: &WorldState, u: usize, v: usize, half_edge_index: usize, tier: RoadSurface) -> f64 {
-    let spatial = get_route_spatial_cache(state);
+fn road_effective_km_on(spatial: &RouteSpatialCache, u: usize, v: usize, half_edge_index: usize, tier: RoadSurface) -> f64 {
     let km = spatial.half_edge_dist_meters[half_edge_index] as f64 / 1000.0;
-    let grade = grade_on(&spatial, u, v, half_edge_index);
-    km * switchback_factor(grade, tier) + RISE_AND_FALL_KM_PER_METER * rise_fall_on(&spatial, u, v, half_edge_index)
+    let grade = grade_on(spatial, u, v, half_edge_index);
+    km * switchback_factor(grade, tier) + RISE_AND_FALL_KM_PER_METER * rise_fall_on(spatial, u, v, half_edge_index)
 }
 
 /// True for a cell a new trail may enter only as a last resort: ice, or a summit (peakClass 4).
@@ -170,7 +169,7 @@ pub fn trail_cost_per_meter(
     let step = is_step(state, u, v, half_edge_index);
     let base = if step {
         let n = state.mesh.cell_neighbor_ids.len();
-        crate::memo::memo_half_edge(crate::memo::HE_TRAIL_BASE, 0, half_edge_index, n, || trail_base_cost(state, &spatial, u, v, half_edge_index))
+        spatial.memo_half_edge(crate::memo::HE_TRAIL_BASE, 0, half_edge_index, n, || trail_base_cost(state, &spatial, u, v, half_edge_index))
     } else {
         trail_base_cost(state, &spatial, u, v, half_edge_index)
     };
@@ -238,9 +237,9 @@ pub fn build_cost(state: &WorldState, u: usize, v: usize, half_edge_index: usize
     if !is_step(state, u, v, half_edge_index) {
         return build_cost_uncached(state, u, v, half_edge_index, tier, river_threshold);
     }
-    // Pure in (world, half-edge, tier, river threshold): memoised while a `MemoScope` is open.
+    let spatial = get_route_spatial_cache(state);
     let n = state.mesh.cell_neighbor_ids.len();
-    crate::memo::memo_half_edge(crate::memo::HE_BUILD_COST + surface_slot(tier), river_threshold.to_bits(), half_edge_index, n, || {
+    spatial.memo_half_edge(crate::memo::HE_BUILD_COST + surface_slot(tier), river_threshold.to_bits(), half_edge_index, n, || {
         build_cost_uncached(state, u, v, half_edge_index, tier, river_threshold)
     })
 }

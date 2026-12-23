@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 /// Points along the shared edge a step may cross at, as shares of the edge.
-const STEP_CROSSINGS: [f64; 3] = [0.22, 0.5, 0.78];
+pub(super) const STEP_CROSSINGS: [f64; 3] = [0.22, 0.5, 0.78];
 
 fn step_rank(p: &GroundProfile) -> f64 {
     let r = &RAILWAY_ENGINEERING_RULES;
@@ -37,7 +37,7 @@ fn step_rank(p: &GroundProfile) -> f64 {
 
 /// The ground profile of the best way from cell `u` to `v`: straight, or (where that is steep or
 /// climbs much more than the rise) through the best of a few points on their shared edge.
-fn best_step_profile(tg: &TerrainGround, state: &WorldState, u: u32, v: u32) -> GroundProfile {
+pub(super) fn best_step_profile(tg: &TerrainGround, state: &WorldState, u: u32, v: u32) -> GroundProfile {
     let mesh = &state.mesh;
     let pu = [mesh.cell_lon[u as usize] as f64, mesh.cell_lat[u as usize] as f64];
     let pv = [mesh.cell_lon[v as usize] as f64, mesh.cell_lat[v as usize] as f64];
@@ -108,7 +108,7 @@ pub fn create_half_edge_ground(total: usize) -> HalfEdgeGround {
     }
 }
 
-static ICE_BIOME_IDX: LazyLock<i32> = LazyLock::new(|| BIOMES.iter().position(|b| *b == Biome::Ice).map_or(-1, |i| i as i32));
+pub(super) static ICE_BIOME_IDX: LazyLock<i32> = LazyLock::new(|| BIOMES.iter().position(|b| *b == Biome::Ice).map_or(-1, |i| i as i32));
 
 /// The metrics of every half-edge, to be filled as asked for. `tg` is the world's ground; `barred`
 /// the half-edges barred; `kept` is memo.ground (shared with the memo), when given.

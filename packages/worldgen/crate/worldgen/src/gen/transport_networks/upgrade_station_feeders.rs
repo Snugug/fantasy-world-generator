@@ -10,13 +10,13 @@ use crate::gen::rail::plan::RailReports;
 use crate::gen::road_graph::{get_route_spatial_cache, river_threshold_for, RouteSpatialCache};
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Kilometres along cell paths on the planet, reusing precomputed half-edge distances when adjacent.
 pub(super) struct PathKm<'m> {
     pub(super) mesh: &'m MeshGraph,
     pub(super) r_m: f64,
-    pub(super) spatial: Rc<RouteSpatialCache>,
+    pub(super) spatial: Arc<RouteSpatialCache>,
 }
 
 impl<'m> PathKm<'m> {

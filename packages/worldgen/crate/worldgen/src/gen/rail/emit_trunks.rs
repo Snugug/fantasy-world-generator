@@ -92,6 +92,22 @@ impl TrunkRun<'_> {
     }
 }
 
+/// Prepared junction candidates along one trunk route at a junction cell (hoisted out of the
+/// `throat × choice` search loop in `lay_chain` so `samples_through` and `junction_order` run once).
+pub struct TrunkJunction {
+    samples: Vec<Sample>,
+    order: Vec<usize>,
+    off: [f64; 2],
+    forward: bool,
+    radius: f64,
+}
+
+impl TrunkJunction {
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+}
+
 impl Emit<'_, '_> {
     /// Where each station stands on its track, and the routes already pinned.
     pub fn emit_trunks(&mut self) {
@@ -105,17 +121,17 @@ impl Emit<'_, '_> {
         self.trunks = EmitTrunks { station_point, emitted_pairs, next_id: self.args.start_route_id, ..Default::default() };
     }
 
-    /// Where a stretch leaves (or joins) route `out[trunk]` already laid at junction cell `junction`
-    /// towards `off_cell`, reached from station `from` at one end of that route: the `choice`th best
-    /// junction point, in the middle of the track's run through the junction cell.
-    pub fn on_trunk(&self, trunk: usize, from: &Settlement, junction: u32, off_cell: u32, choice: usize) -> Option<OnTrunk> {
+    /// Computes and orders all candidate junction points along `out[trunk]` at `junction` towards
+    /// `off_cell` once so `lay_chain` can probe choices in O(1) without re-sampling the trunk.
+    pub fn prepare_trunk_junction(&self, trunk: usize, from: &Settlement, junction: u32, off_cell: u32) -> Option<TrunkJunction> {
         let route = &self.trunks.out[trunk];
         let forward = route.from_settlement_id as i64 == from.id as i64;
         if !forward && route.to_settlement_id as i64 != from.id as i64 {
             return None;
         }
         let c: &[f32] = &route.coordinates;
-        let run = TrunkRun { c, n: c.len() / 2, forward, radius: self.args.state.meta.planet_radius_meters };
+        let radius = self.args.state.meta.planet_radius_meters;
+        let run = TrunkRun { c, n: c.len() / 2, forward, radius };
         let mut samples = self.samples_through(&run, junction, from.cell_id);
         if samples.is_empty() {
             samples = self.samples_near(&run, junction);
@@ -123,16 +139,30 @@ impl Emit<'_, '_> {
         if samples.is_empty() {
             return None;
         }
-        // The junction point: the first point of the track's run through the junction cell from which
-        // the branch's way off (the edge into its next cell) lies ahead.
         let mesh = &self.args.state.mesh;
         let off = match get_shared_voronoi_edge(mesh, junction as usize, off_cell as usize) {
             Some(e) => e.midpoint,
             None => [mesh.cell_lon[off_cell as usize] as f64, mesh.cell_lat[off_cell as usize] as f64],
         };
         let order = junction_order(&run, &samples, off);
-        let at = samples[*order.get(choice)?];
-        Some(branch_from(&run, route, at, off))
+        Some(TrunkJunction { samples, order, off, forward, radius })
+    }
+
+    /// The `choice`th best junction point from a prepared [`TrunkJunction`].
+    pub fn on_trunk_choice(&self, trunk: usize, plan: &TrunkJunction, choice: usize) -> Option<OnTrunk> {
+        let route = &self.trunks.out[trunk];
+        let c: &[f32] = &route.coordinates;
+        let run = TrunkRun { c, n: c.len() / 2, forward: plan.forward, radius: plan.radius };
+        let at = plan.samples[*plan.order.get(choice)?];
+        Some(branch_from(&run, route, at, plan.off))
+    }
+
+    /// Where a stretch leaves (or joins) route `out[trunk]` already laid at junction cell `junction`
+    /// towards `off_cell`, reached from station `from` at one end of that route: the `choice`th best
+    /// junction point, in the middle of the track's run through the junction cell.
+    pub fn on_trunk(&self, trunk: usize, from: &Settlement, junction: u32, off_cell: u32, choice: usize) -> Option<OnTrunk> {
+        let plan = self.prepare_trunk_junction(trunk, from, junction, off_cell)?;
+        self.on_trunk_choice(trunk, &plan, choice)
     }
 
     /// The track's run through the junction cell, from where it leaves the station's own reach; none

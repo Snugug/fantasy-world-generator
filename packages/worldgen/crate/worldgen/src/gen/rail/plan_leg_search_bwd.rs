@@ -63,11 +63,13 @@ impl LegSearch<'_, '_> {
         }
         self.legs.scratch.bwd_flood_heap.clear();
         self.seed_bwd_potential_ends(&mut unreached_frontier);
+        const MAX_BWD_POPS: u32 = 6_000;
         let mut reached_any = self.legs.scratch.frontier_buf.len() > unreached_frontier;
         let mut last_pop = 0.0f64;
         let mut heap_emptied = false;
+        let mut pops = 0u32;
 
-        while unreached_frontier > 0 {
+        while unreached_frontier > 0 && pops < MAX_BWD_POPS {
             let Some((w, d)) = self.legs.scratch.bwd_flood_heap.pop() else {
                 heap_emptied = true;
                 break;
@@ -79,13 +81,14 @@ impl LegSearch<'_, '_> {
             self.legs.scratch.bwd_settled_stamp[wu] = gen;
             self.legs.scratch.bwd_dist[wu] = d;
             last_pop = d;
+            pops += 1;
             if self.legs.scratch.frontier_stamp[wu] == gen {
                 reached_any = true;
                 break;
             }
             self.expand_bwd_predecessors(w, d);
         }
-        if !reached_any {
+        if !reached_any && heap_emptied {
             return false;
         }
         self.bwd_active = true;

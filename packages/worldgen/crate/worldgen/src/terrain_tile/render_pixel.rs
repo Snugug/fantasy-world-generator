@@ -31,7 +31,7 @@ struct NearCandidates {
 
 impl NearCandidates {
     fn new() -> Self {
-        let current = GroundCandidates { entries: Vec::new(), land_mode: 0 };
+        let current = GroundCandidates { entries: Vec::new(), land_mode: 0, max_elev: f32::INFINITY };
         Self { cell: usize::MAX, lon: 0.0, lat: 0.0, elev: 0.0, current, scratch: IdBuildScratch::default(), by_cell: FxHashMap::default() }
     }
 
@@ -49,7 +49,7 @@ impl NearCandidates {
             let inputs = ground_inputs(f);
             let (ids, land_mode) = c.cand_ids.of(inputs, near, &mut self.scratch);
             let entries: Vec<GroundCand> = ids.iter().map(|&id| inputs.candidate(self.lon, self.lat, id)).collect();
-            let full = GroundCandidates { entries, land_mode };
+            let full = GroundCandidates { entries, land_mode, max_elev: f32::INFINITY };
             let [min_lon, max_lon, min_lat, max_lat] = f.query;
             let filtered = filter_ground_candidates_for_box(&full, min_lon, max_lon, min_lat, max_lat).into_owned();
             self.by_cell.insert(near, filtered);

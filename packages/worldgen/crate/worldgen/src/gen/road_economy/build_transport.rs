@@ -94,6 +94,7 @@ pub fn surface_of(net: &LandNetwork, u: usize, v: usize) -> RoadSurface {
 thread_local! {
     static SCRATCH: RefCell<Option<(usize, Rc<RefCell<RouteSearchScratch>>)>> = const { RefCell::new(None) };
 }
+pub(crate) fn clear_transport_scratch_tls() { SCRATCH.with(|c| *c.borrow_mut() = None); }
 
 /// `scratchFor(state)`: one search scratch per world (reusing it never changes a search's answer).
 pub fn scratch_for(state: &WorldState) -> Rc<RefCell<RouteSearchScratch>> {
