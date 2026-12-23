@@ -15,10 +15,11 @@ pub fn predetect_knickpoint_verts(surf: &HydroSurface<'_>, pts: &[Point2D], flux
     }
     let mut cum_s = vec![0.0_f64; n];
     let mut elevs = Vec::with_capacity(n);
-    elevs.push(surf.sample_elev(pts[0][0], pts[0][1]));
+    let mut sampler = crate::gen::terrain_ground::ground_sampler(surf.tg, surf.state);
+    elevs.push(sampler.sample(pts[0][0], pts[0][1]));
     for i in 1..n {
         cum_s[i] = cum_s[i - 1] + surf.dist_m(pts[i - 1], pts[i]);
-        elevs.push(surf.sample_elev(pts[i][0], pts[i][1]));
+        elevs.push(sampler.sample(pts[i][0], pts[i][1]));
     }
     let mut hits = Vec::new();
     for i in 3..n.saturating_sub(4) {

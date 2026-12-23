@@ -250,16 +250,15 @@ impl<'a> Plan<'a> {
             return self.route_line(&[t, nearest], area, &opts);
         }
         let targets: Vec<&'a Settlement> = cand.iter().map(|&(_, s)| s).collect();
-        let band0 = self.multi_goal_corridor(t, &targets, 0);
-        let r0 = self.route_line(&[t, nearest], Some(band0), &opts);
-        if r0.path.is_some()
-            || r0.why.contains("every way into the goal refused")
-            || r0.why.contains("starts 0,")
-            || r0.why.starts_with("could not keep clear of ")
-        {
-            return r0;
+        let mut last = RouteLineResult { path: None, why: String::new() };
+        for tier in 0..=1u8 {
+            let band = self.multi_goal_corridor(t, &targets, tier);
+            last = self.route_line(&[t, nearest], Some(band), &opts);
+            if last.path.is_some() || Self::corridor_widen_futile(&last.why) {
+                return last;
+            }
         }
-        self.route_line(&[t, nearest], None, &opts)
+        last
     }
 
     /// Tonne-hours a year a line through `stops` (with `leg_hours` between them) would save.

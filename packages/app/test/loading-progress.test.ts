@@ -161,6 +161,19 @@ describe('loading-progress', () => {
     expect(eta(2) / eta(1)).toBeCloseTo(2);
   });
 
+  it('the time estimate ticks down at 1:1 wall-clock speed even when prior stages ran slower or faster than median', () => {
+    for (const factor of [0.5, 2.0]) {
+      let s = startProgress(1, 'generate', W, 0, true);
+      s = applyProgress(s, ev(1, 'mesh', 'start'), 0);
+      s = applyProgress(s, ev(1, 'mesh', 'end', W.mesh * factor), W.mesh * factor);
+      const t0 = 1000;
+      s = applyProgress(s, ev(1, 'routes-economies', 'start'), t0);
+      const dt = 500;
+      const later = tickProgress(s, t0 + dt);
+      expect(s.etaMs! - later.etaMs!).toBeCloseTo(dt, 4);
+    }
+  });
+
   // Owner, 2026-11-25: on the loading screen of a world opened from the kept worlds, "the things
   // that are already done should have green checkboxes".
   it('opening a kept world shows every stage that makes the world as done, and none of the stages that draw it', () => {

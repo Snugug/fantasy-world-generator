@@ -56,6 +56,7 @@ pub mod meander_evolution;
 pub mod meander_oxbow_cutoff;
 pub mod meander_resample;
 pub mod meander_seed;
+mod meander_disp;
 mod meander_step;
 mod mouth_flare;
 pub mod outlets_and_banks;

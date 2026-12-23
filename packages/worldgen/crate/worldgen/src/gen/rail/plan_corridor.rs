@@ -237,15 +237,24 @@ impl<'a> Plan<'a> {
         mask
     }
 
+    /// Whether widening a corridor cannot fix a `route_line` failure (either no track can enter
+    /// or leave the endpoints at all, or a path was already found inside the narrower corridor and
+    /// failed only on intermediate call/clearance settling).
+    #[inline]
+    pub(crate) fn corridor_widen_futile(why: &str) -> bool {
+        why.contains("every way into the goal refused")
+            || why.contains("starts 0,")
+            || why.starts_with("could not keep clear of ")
+            || why.starts_with("could not call at ")
+            || why == "calls did not settle"
+    }
+
     /// A line through `stops`, searched in progressively wider corridors (1.4x -> 2.6x).
     pub fn route_line_banded(&mut self, stops: &[&'a Settlement], opts: &RouteLineOpts<'_>) -> RouteLineResult {
         let (a, b) = (stops[0], stops[stops.len() - 1]);
         let band0 = self.corridor_tier(a, b, 0);
         let r0 = self.route_line(stops, Some(band0), opts);
-        if r0.path.is_some()
-            || r0.why.contains("every way into the goal refused")
-            || r0.why.contains("starts 0,")
-        {
+        if r0.path.is_some() || Self::corridor_widen_futile(&r0.why) {
             return r0;
         }
         let band1 = self.corridor_tier(a, b, 1);
@@ -259,7 +268,7 @@ impl<'a> Plan<'a> {
         if let Some(kept) = self.args.memo.multi_corridor.get(&key) {
             return kept.clone();
         }
-        let (factor, margin) = if tier == 0 { (1.5, 3.0) } else { (2.4, 4.0) };
+        let (factor, margin) = if tier == 0 { (1.5, 3.0) } else { (3.0, 5.0) };
         let mask = Rc::new(self.multi_goal_corridor_of(t, targets, factor, margin));
         self.args.memo.multi_corridor.insert(key, mask.clone());
         self.args.memo.kept_corridors.get_or_insert_with(FxHashSet::default).insert(Rc::as_ptr(&mask) as usize);
@@ -271,8 +280,15 @@ impl<'a> Plan<'a> {
         let r = self.world.r;
         let mut mask = vec![0u8; mesh.cell_count as usize];
         let margin_m = margin * self.calls.cell_km * 1000.0;
-        let reaches: Vec<(f64, f64, f64)> =
-            targets.iter().map(|s| (s.lon, s.lat, factor * self.world.dist(t, s) + margin_m)).collect();
+        let max_excess_m = if factor <= 1.6 { 600_000.0 } else { 950_000.0 };
+        let reaches: Vec<(f64, f64, f64)> = targets
+            .iter()
+            .map(|s| {
+                let d = self.world.dist(t, s);
+                let reach = (factor * d + margin_m).min(d + max_excess_m);
+                (s.lon, s.lat, reach)
+            })
+            .collect();
         let mut queue: Vec<u32> = vec![t.cell_id];
         mask[t.cell_id as usize] = 1;
         let mut i = 0;

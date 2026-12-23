@@ -230,7 +230,7 @@ impl MeanderPass<'_> {
         Some(p0.damp_len)
     }
 
-    /// Elevations, slopes, widths and distance to the mouth along `pts`.
+    /// Elevations, slopes, widths, cached substrate fields, and distance to the mouth along `pts`.
     fn profile(&self, pts: &[Point2D], flux: &[f64]) -> ChannelProfile {
         let surf = self.surf;
         let (elevs, slopes, widths) = compute_slopes_and_widths(surf, pts, flux, self.is_lake_outlet);
@@ -242,7 +242,22 @@ impl MeanderPass<'_> {
         } else {
             0.0
         };
-        ChannelProfile { elevs, slopes, widths, dist_mouth, damp_len }
+        let n = pts.len();
+        let mut erod = vec![0.0; n];
+        let mut decay_sub = vec![0.0; n];
+        let ds_est = self.resample_ds_m.unwrap_or(400.0).max(80.0);
+        for i in 1..n.saturating_sub(1) {
+            let erod_scale = (widths[i] * 18.0).max(self.decay_min_m * 3.0).max(ds_est * 9.0);
+            erod[i] = super::meander_confinement::smooth_erodibility(surf, pts[i], erod_scale);
+            let base_decay = if self.capture_oxbows {
+                (widths[i] * 1.85).max(ds_est * 2.75).max(self.decay_min_m)
+            } else {
+                (ds_est * 1.95).max(widths[i] * 3.0).max(self.decay_min_m)
+            };
+            let sub_fac = super::meander_confinement::substrate_decay_factor(surf, pts[i], base_decay);
+            decay_sub[i] = if self.capture_oxbows { sub_fac.max(0.92) } else { sub_fac.max(0.65) };
+        }
+        ChannelProfile { elevs, slopes, widths, dist_mouth, damp_len, erod, decay_sub }
     }
 
     /// Periodic damping, neck cutoffs and resampling after step `iter`. True when the profile

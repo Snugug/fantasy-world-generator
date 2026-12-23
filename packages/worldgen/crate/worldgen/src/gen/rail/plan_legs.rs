@@ -54,6 +54,8 @@ pub struct PlanLegs {
     pub(crate) scratch: LegScratch,
     /// The stamp of the search under way.
     pub(crate) gen: u32,
+    /// Independent stamp for `heur_of`/`heur_stamp` so mid-search heuristic upgrades invalidate cheaply.
+    pub(crate) heur_gen: u32,
     pub(crate) settlement_cell_flag: Vec<u8>,
     /// The cells the search under way read the track, the barred steps or its band at.
     pub(crate) touched: Vec<u32>,

@@ -10,12 +10,22 @@ use crate::gen::rail::search_types::REFUSED;
 use crate::math::dot;
 
 impl LegSearch<'_, '_> {
+    /// Advances `heur_gen` so cached geometric heuristics recompute with backward lower bounds.
+    pub(super) fn bump_heur_gen(&mut self) {
+        self.legs.heur_gen = self.legs.heur_gen.wrapping_add(1);
+        if self.legs.heur_gen == u32::MAX || self.legs.heur_gen == 0 {
+            self.legs.scratch.heur_stamp.fill(0);
+            self.legs.heur_gen = 1;
+        }
+        self.heur_gen = self.legs.heur_gen;
+    }
+
     /// The estimate of what is left from cell `c` to the nearest goal (kept for the search).
     #[inline]
     pub(super) fn heur(&mut self, c: u32) -> f64 {
         let cu = c as usize;
         let sc = &mut self.legs.scratch;
-        if sc.heur_stamp[cu] == self.gen {
+        if sc.heur_stamp[cu] == self.heur_gen {
             return sc.heur_of[cu];
         }
         let mesh = &self.state.mesh;
@@ -36,9 +46,16 @@ impl LegSearch<'_, '_> {
                 }
             }),
         };
-        sc.heur_stamp[cu] = self.gen;
-        sc.heur_of[cu] = best.sqrt() * self.heur_scale;
-        sc.heur_of[cu]
+        let geo_h = best.sqrt() * self.heur_scale;
+        let h = if self.bwd_active {
+            let bwd_h = if sc.bwd_settled_stamp[cu] == self.gen { sc.bwd_dist[cu] } else { self.bwd_floor };
+            geo_h.max(bwd_h * 1.15)
+        } else {
+            geo_h
+        };
+        sc.heur_stamp[cu] = self.heur_gen;
+        sc.heur_of[cu] = h;
+        h
     }
 
     /// Whether the search may enter cell `w`: on its land, in its band, and not forbidden (a goal always may).

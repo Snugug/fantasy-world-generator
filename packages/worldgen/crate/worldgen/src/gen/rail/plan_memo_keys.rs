@@ -97,6 +97,12 @@ pub struct LegScratch {
     pub flood_buf: Vec<u32>,
     pub bwd_flood_heap: MinHeap,
     pub bwd_flood_buf: Vec<u32>,
+    /// On-demand backward cell-Dijkstra lower-bound distances and stamps.
+    pub bwd_dist: Vec<f64>,
+    pub bwd_dist_stamp: Vec<u32>,
+    pub bwd_settled_stamp: Vec<u32>,
+    pub frontier_stamp: Vec<u32>,
+    pub frontier_buf: Vec<u32>,
     /// Start offset into `turn_cost_of` for each half-edge, and cached turn cost (NaN: uncomputed).
     pub turn_base: Vec<u32>,
     pub turn_cost_of: Vec<f64>,
@@ -112,7 +118,16 @@ impl LegScratch {
             s.stamp = 0;
         }
         sc.cell_stamps.fill(CellStamps::default());
-        for stamps in [&mut sc.heur_stamp, &mut sc.distinct_stamp, &mut sc.flood_stamp, &mut sc.bwd_flood_stamp, &mut sc.start_cell_stamp] {
+        for stamps in [
+            &mut sc.heur_stamp,
+            &mut sc.distinct_stamp,
+            &mut sc.flood_stamp,
+            &mut sc.bwd_flood_stamp,
+            &mut sc.start_cell_stamp,
+            &mut sc.bwd_dist_stamp,
+            &mut sc.bwd_settled_stamp,
+            &mut sc.frontier_stamp,
+        ] {
             stamps.fill(0);
         }
         sc
@@ -144,6 +159,11 @@ impl LegScratch {
             flood_buf: Vec::new(),
             bwd_flood_heap: MinHeap::new(),
             bwd_flood_buf: Vec::new(),
+            bwd_dist: vec![0.0; cell_count],
+            bwd_dist_stamp: vec![0; cell_count],
+            bwd_settled_stamp: vec![0; cell_count],
+            frontier_stamp: vec![0; cell_count],
+            frontier_buf: Vec::new(),
             turn_cost_of: vec![f64::NAN; turn_base[total] as usize],
             turn_base,
         }

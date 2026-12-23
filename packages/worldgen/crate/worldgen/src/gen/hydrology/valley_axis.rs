@@ -93,18 +93,14 @@ impl<'a> ValleyAxis<'a> {
 
     /// Nearest axis vertex to `p` and its distance (m): buckets searched in growing square rings
     /// until no unsearched bucket can hold a nearer vertex.
-    ///
-    /// A vertex's distance is measured only when it could be nearest. It is at least its north
-    /// offset, and at least its east offset at the highest latitude `p` or the axis reaches, where
-    /// a degree of longitude is shortest; a vertex either bound puts beyond the nearest so far is
-    /// passed over, which leaves the answer the same and spares its cosine.
     fn nearest_vertex(&self, surf: &HydroSurface<'_>, p: Point2D) -> (usize, f64) {
-        // Just under the true bounds, so rounding in the measured distance never tips a skip.
         const UNDER: f64 = 1.0 - 1e-9;
-        let m_lat = surf.m_per_deg_lat * UNDER;
-        let m_lon = surf.m_per_deg_lon(self.max_abs_lat.max(p[1].abs())) * UNDER;
+        let m_lat = surf.m_per_deg_lat;
+        let m_lon_p = surf.m_per_deg_lon(p[1]);
+        let m_lat_u = m_lat * UNDER;
+        let m_lon_u = surf.m_per_deg_lon(self.max_abs_lat.max(p[1].abs())) * UNDER;
         let [cx, cy] = self.bucket(p);
-        let (mut best, mut best_d) = (0usize, f64::INFINITY);
+        let (mut best, mut best_sq, mut best_d) = (0usize, f64::INFINITY, f64::INFINITY);
         let max_r = self.dims[0].max(self.dims[1]);
         for r in 0..=max_r {
             if best_d.is_finite() && (r as f64 - 1.0) * self.cell_m > best_d {
@@ -120,12 +116,21 @@ impl<'a> ValleyAxis<'a> {
                     let b = by * self.dims[0] + bx;
                     for &i in &self.items[self.starts[b] as usize..self.starts[b + 1] as usize] {
                         let v = self.pts[i as usize];
-                        if (v[1] - p[1]).abs() * m_lat > best_d || (v[0] - p[0]).abs() * m_lon > best_d {
+                        let dy_deg = (v[1] - p[1]).abs();
+                        if dy_deg * m_lat_u > best_d {
                             continue;
                         }
-                        let d = surf.dist_m(p, v);
-                        if d < best_d || (d == best_d && (i as usize) < best) {
-                            (best, best_d) = (i as usize, d);
+                        let dx_deg = (v[0] - p[0]).abs();
+                        if dx_deg * m_lon_u > best_d {
+                            continue;
+                        }
+                        let dx = dx_deg * m_lon_p;
+                        let dy = dy_deg * m_lat;
+                        let sq = dx * dx + dy * dy;
+                        if sq < best_sq || (sq == best_sq && (i as usize) < best) {
+                            best = i as usize;
+                            best_sq = sq;
+                            best_d = sq.sqrt();
                         }
                     }
                 }

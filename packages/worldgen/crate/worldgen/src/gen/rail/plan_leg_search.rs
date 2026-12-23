@@ -15,6 +15,9 @@ use crate::math::dot;
 /// Most half-edges a leg search settles.
 const MAX_STATES: u64 = 120_000;
 
+/// Half-edges settled before upgrading the heuristic via backward cell-level Dijkstra.
+const BWD_POTENTIAL_AT: u64 = 800;
+
 /// Half-edges a leg search settles before it asks once whether any end is still within reach.
 const REACH_CHECK_AT: u64 = 2_000;
 
@@ -45,6 +48,12 @@ pub(super) struct LegSearch<'s, 'a> {
     pub cos_lat: f64,
     /// Metres per degree of the estimate (a share of the true scale, so it never overestimates).
     pub heur_scale: f64,
+    /// Active stamp for `heur_stamp` / `heur_of`.
+    pub heur_gen: u32,
+    /// Whether on-demand backward cell-Dijkstra lower bounds are active.
+    pub bwd_active: bool,
+    /// Admissible lower bound for any cell not yet settled by backward cell-Dijkstra.
+    pub bwd_floor: f64,
     pub leg_starts: u32,
     /// The cells along the track out of the start before each seeded junction step, by that step's half-edge.
     pub seed_prefix: FxHashMap<u32, Vec<u32>>,
@@ -59,23 +68,41 @@ pub(super) struct LegSearch<'s, 'a> {
 }
 
 
+/// Advances per-search generation stamps, zeroing scratch arrays only on `u32` wrap-around.
+fn advance_search_stamps(legs: &mut PlanLegs) -> (u32, u32) {
+    legs.gen = legs.gen.wrapping_add(1);
+    if legs.gen == u32::MAX {
+        let sc = &mut legs.scratch;
+        for s in &mut sc.he_state {
+            s.stamp = 0;
+        }
+        sc.cell_stamps.fill(Default::default());
+        for stamps in [
+            &mut sc.heur_stamp,
+            &mut sc.flood_stamp,
+            &mut sc.bwd_flood_stamp,
+            &mut sc.start_cell_stamp,
+            &mut sc.bwd_dist_stamp,
+            &mut sc.bwd_settled_stamp,
+            &mut sc.frontier_stamp,
+        ] {
+            stamps.fill(0);
+        }
+        legs.gen = 1;
+    }
+    legs.heur_gen = legs.heur_gen.wrapping_add(1);
+    if legs.heur_gen == u32::MAX || legs.heur_gen == 0 {
+        legs.scratch.heur_stamp.fill(0);
+        legs.heur_gen = 1;
+    }
+    (legs.gen, legs.heur_gen)
+}
+
 impl<'s, 'a> LegSearch<'s, 'a> {
     fn new(world: &'s mut PlanWorld<'a>, legs: &'s mut PlanLegs, corridor: &'s mut PlanCorridor<'a>, q: &'s LegQuery<'s>, km_per_deg: f64) -> Self {
         let state = world.state;
         let mesh = &state.mesh;
-        legs.gen = legs.gen.wrapping_add(1);
-        if legs.gen == u32::MAX {
-            let sc = &mut legs.scratch;
-            for s in &mut sc.he_state {
-                s.stamp = 0;
-            }
-            sc.cell_stamps.fill(Default::default());
-            for stamps in [&mut sc.heur_stamp, &mut sc.flood_stamp, &mut sc.bwd_flood_stamp, &mut sc.start_cell_stamp] {
-                stamps.fill(0);
-            }
-            legs.gen = 1;
-        }
-        let gen = legs.gen;
+        let (gen, heur_gen) = advance_search_stamps(legs);
         for &(goal, extra) in q.goals {
             legs.scratch.cell_stamps[goal as usize].goal = gen;
             legs.scratch.goal_extra[goal as usize] = extra;
@@ -99,6 +126,9 @@ impl<'s, 'a> LegSearch<'s, 'a> {
             single_goal,
             cos_lat: f64::cos(mesh.cell_lat[q.from as usize] as f64 * DEG_TO_RAD),
             heur_scale: km_per_deg * 1000.0 * 1.15,
+            heur_gen,
+            bwd_active: false,
+            bwd_floor: 0.0,
             leg_starts: 0,
             seed_prefix: FxHashMap::default(),
             junction_goal: FxHashMap::default(),
@@ -142,6 +172,9 @@ impl<'s, 'a> LegSearch<'s, 'a> {
                 && self.world.rail_graph.rail_ring_dist[v as usize] != 0
             {
                 self.expand(he, g, u, v);
+            }
+            if settled == BWD_POTENTIAL_AT && self.best_end.is_none() && !self.compute_backward_potential() {
+                break;
             }
         }
         (settled, closest)

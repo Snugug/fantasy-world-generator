@@ -57,13 +57,16 @@ impl LegSearch<'_, '_> {
         if g >= self.best_cost {
             return false;
         }
+        let hw = self.heur(w);
+        if g + hw >= self.best_cost {
+            return false;
+        }
         let sc = &mut self.legs.scratch;
         let st = &mut sc.he_state[he as usize];
         if st.stamp == self.gen && st.g <= g {
             return false;
         }
         *st = HeState { g, stamp: self.gen, prev };
-        let hw = self.heur(w);
         self.legs.scratch.heap.push_min(he, g + hw);
         true
     }
