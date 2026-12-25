@@ -92,10 +92,9 @@ impl WorldGpuCache {
         Self::build_from_cached(world, slice_cache, atlas)
     }
 
-    /// Completes a warmed scene with the labels, which wait on the glyph atlas.
-    pub fn from_warm(world: &LoadedWorld, warm: WarmScene, atlas: &GlyphMetricsTable) -> (Self, Arc<SliceTileCache>) {
-        let WarmScene { slice_cache, terrain, scene } = warm;
-        let labels = WorldGpuLabels::build(world, &slice_cache, atlas);
+    /// The cache a warmed scene makes, and the tile cache it was built from.
+    pub fn from_warm(world: &LoadedWorld, warm: WarmScene) -> (Self, Arc<SliceTileCache>) {
+        let WarmScene { slice_cache, terrain, scene, labels } = warm;
         let cities = (0..slice_cache.settlements.len()).map(|_| RayonOnceCell::new()).collect();
         let rural_sites = RuralSiteCache::build(&world.state);
         (Self { terrain, scene, labels, overlays: WorldOverlaySlots::new(), cities, rural_sites }, slice_cache)

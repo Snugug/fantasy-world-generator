@@ -38,8 +38,8 @@ fn shared_world() -> &'static (LoadedWorld, SliceTileCache, WorldGpuCache, Glyph
 fn a_scene_warmed_on_the_pool_is_the_scene_built_at_attach() {
     let (world, _, built, atlas) = shared_world();
     let fresh = Arc::new(LoadedWorld::from_state(world.state.clone()));
-    let warm = SceneWarmup::start(Arc::clone(&fresh)).finish().expect("the pool builds the scene");
-    let (warmed, _) = WorldGpuCache::from_warm(&fresh, warm, atlas);
+    let warm = SceneWarmup::start(Arc::clone(&fresh), Arc::new(atlas.clone())).finish().expect("the pool builds the scene");
+    let (warmed, _) = WorldGpuCache::from_warm(&fresh, warm);
     assert_eq!(format!("{:?}", warmed.terrain), format!("{:?}", built.terrain));
     assert_eq!(format!("{:?}", warmed.scene), format!("{:?}", built.scene));
     assert_eq!(format!("{:?}", warmed.labels), format!("{:?}", built.labels));
@@ -59,9 +59,11 @@ fn caches_built_during_the_last_stage_match_the_finished_world() {
         for (z, x, y) in [(0, 0, 0), (3, 4, 3), (5, 16, 15)] {
             assert_eq!(generated.compile_tile_bundle(z, x, y), fresh.compile_tile_bundle(z, x, y), "tile {z}/{x}/{y}");
         }
-        let (early, late) = (WarmScene::build(&generated), WarmScene::build(&fresh));
+        let atlas = GlyphMetricsTable::ascii_default();
+        let (early, late) = (WarmScene::build(&generated, &atlas), WarmScene::build(&fresh, &atlas));
         assert_eq!(format!("{:?}", early.terrain), format!("{:?}", late.terrain));
         assert_eq!(format!("{:?}", early.scene), format!("{:?}", late.scene));
+        assert_eq!(format!("{:?}", early.labels), format!("{:?}", late.labels));
     }
 }
 

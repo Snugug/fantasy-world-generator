@@ -69,7 +69,7 @@ impl BakeoffWebGl2GpuEngine {
             return Err(JsError::new("BakeoffWebGl2GpuEngine already disposed"));
         }
         let atlas = decode_glyph_atlas(packed_glyph_metrics);
-        let (world_gpu, cache) = WorldGpuCache::from_warm(&world, warm, &atlas);
+        let (world_gpu, cache) = WorldGpuCache::from_warm(&world, warm);
         let image = GlyphAtlasImage { r8: glyph_atlas_r8, width: atlas_w, height: atlas_h };
         self.attach_world_gpu(world, cache, Arc::new(world_gpu), atlas, image)
     }

@@ -8,6 +8,7 @@ mod glyph_atlas;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use bakeoff_runtime::decode_glyph_atlas;
 use bakeoff_webgl2_gpu::BakeoffWebGl2GpuEngine;
 use fmg_worldgen::bakeoff_tiles::SliceTileCache;
 use fmg_worldgen::bakeoff_world_gpu::SceneWarmup;
@@ -122,7 +123,8 @@ impl WorldHandle {
     /// build overlaps whatever the caller does before `attach_to_renderer`, which collects it.
     pub fn start_render_warmup(&mut self) {
         if self.slice_cache.is_none() && self.warmup.is_none() {
-            self.warmup = Some(SceneWarmup::start(Arc::clone(&self.world)));
+            let metrics = decode_glyph_atlas(&self.atlas().packed_metrics());
+            self.warmup = Some(SceneWarmup::start(Arc::clone(&self.world), metrics));
         }
     }
 
