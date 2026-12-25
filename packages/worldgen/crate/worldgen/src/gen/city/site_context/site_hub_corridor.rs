@@ -123,11 +123,9 @@ impl SiteBuild<'_> {
     /// `axis` sit strictly on dry allowed land and do not aim straight into the civic plaza.
     pub(crate) fn station_corridor_dry(
         &self,
-        px: f64,
-        py: f64,
+        [px, py]: [f64; 2],
         axis: f64,
-        span_neg: f64,
-        span_pos: f64,
+        [span_neg, span_pos]: [f64; 2],
         margin: f64,
         lateral_m: f64,
         check_plaza: bool,

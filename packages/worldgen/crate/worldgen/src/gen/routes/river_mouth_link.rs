@@ -113,18 +113,25 @@ impl MouthToHarborLeg<'_> {
     }
 }
 
+/// Where a river route leaves its river for the sea: the river, the vertex the route docks at,
+/// and the river's way out of its mouth.
+pub struct MouthDock<'a> {
+    pub river: &'a River,
+    pub dock_vi: usize,
+    pub exit: &'a RiverMouthExit,
+}
+
 /// Appends a continuous, gap-free estuary-to-sea connector from a river route ending at `dock_vi`
 /// (on `mouth_rv`) through `mouth_exit.river_end_idx -> mouth_exit.mouth_sea_pt -> harbor.sea_pt`.
 pub fn append_mouth_to_harbor_connector<'s>(
     state: &'s WorldState,
     part: &mut RoutesEmitSeaRoute<'s>,
-    mouth_rv: &River,
-    dock_vi: usize,
-    mouth_exit: &RiverMouthExit,
+    dock: MouthDock<'_>,
     mouth_port: &'s Settlement,
     port_harbor: &ResolvedHarbor,
     coords: &mut Vec<f32>,
 ) {
+    let MouthDock { river: mouth_rv, dock_vi, exit: mouth_exit } = dock;
     let r = state.meta.planet_radius_meters;
     let end_vi = mouth_exit.river_end_idx.min((mouth_rv.coordinates.len() / 2).saturating_sub(1));
     if dock_vi < end_vi {

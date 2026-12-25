@@ -2,6 +2,7 @@
 
 use rustc_hash::FxHashSet;
 
+use super::hub_avenues_and_crossings::CarriedStreet;
 use super::station_street_cut::CutLineState;
 use super::street_line_emitter::raw_line;
 use crate::core::CityStreetTier;
@@ -156,8 +157,7 @@ impl CutLineState<'_, '_> {
             self.ctx,
             [best.e[0] + ux * t0, best.e[1] + uy * t0],
             [best.e[0] + ux * t1, best.e[1] + uy * t1],
-            yr_tier,
-            yr_width_m,
+            CarriedStreet { tier: yr_tier, width_m: yr_width_m },
             over_double,
             &rails,
         );

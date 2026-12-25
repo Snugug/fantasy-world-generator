@@ -38,6 +38,13 @@ fn lowest_user(users: &EdgeUsers, key: &RoadEdgeKey) -> f64 {
 }
 
 /// What the pass reads from the world for every stretch of road.
+/// A road surface with its tier code (its rank plus one).
+#[derive(Clone, Copy)]
+struct TierSurface {
+    surface: RoadSurface,
+    code: u8,
+}
+
 struct Consolidation<'a> {
     state: &'a WorldState,
     spatial: Arc<RouteSpatialCache>,
@@ -156,7 +163,8 @@ impl Consolidation<'_> {
     }
 
     #[inline]
-    fn can_carry_he(&self, net: &LandNetwork, own: &FxHashSet<RoadEdgeKey>, surface: RoadSurface, surf_code: u8, c: usize, nb: usize, he: usize) -> bool {
+    fn can_carry_he(&self, net: &LandNetwork, own: &FxHashSet<RoadEdgeKey>, tier: TierSurface, c: usize, nb: usize, he: usize) -> bool {
+        let TierSurface { surface, code: surf_code } = tier;
         let code = net.surface_of_edge.code_of_he(he);
         if code < 2 {
             return false;
@@ -214,7 +222,7 @@ impl Consolidation<'_> {
                             continue;
                         }
                         let nb = mesh.cell_neighbor_ids[he] as usize;
-                        if !self.can_carry_he(net, own, surface, surf_code, c, nb, he) {
+                        if !self.can_carry_he(net, own, TierSurface { surface, code: surf_code }, c, nb, he) {
                             continue;
                         }
                         let d = g_c + dist_m[he] as f64 / 1000.0;

@@ -2,7 +2,7 @@
 //! and keeps the nearest vertex whose bank can take a mill or tannery compound.
 
 use super::route_clearance::RouteClearanceIndex;
-use super::snap_waterfront::{
+use super::snap_waterfront::{WaterfrontFootprint, 
     probe_exact_river_bank, waterfront_footprint_is_dry_with, waterward_orientation, WaterfrontSnap,
 };
 use crate::core::{compute_river_width_meters, WorldState};
@@ -276,16 +276,9 @@ impl RiverBankSnapper<'_> {
         if align_dot < 0.72 {
             return None;
         }
-        if !waterfront_footprint_is_dry_with(
-            self.dry_idx,
-            self.river_idx,
-            bx,
-            by,
-            orient,
-            self.footprint_probes,
-            m_lon,
-            m_lat,
-        ) {
+        let footprint =
+            WaterfrontFootprint { lon: bx, lat: by, orientation_rad: orient, probes_local: self.footprint_probes, m_lon, m_lat };
+        if !waterfront_footprint_is_dry_with(self.dry_idx, self.river_idx, &footprint) {
             return None;
         }
         Some((bx, by, orient))

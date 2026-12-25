@@ -172,19 +172,27 @@ pub(crate) fn find_best_route<'a>(
     best_route
 }
 
+/// How far from a point marker a hit may land: in degrees of longitude and latitude, and the
+/// latitude reach squared.
+#[derive(Clone, Copy)]
+pub(crate) struct MarkerTolerance {
+    pub lon: f64,
+    pub lat: f64,
+    pub sq: f64,
+}
+
 pub(crate) fn find_closest_marker<F>(
     tree: &StaticBBoxIndex<u32>,
     lon: f64,
     lat: f64,
     tol: &LineTolerances,
-    marker_tol_lon: f64,
-    marker_tol_lat: f64,
-    marker_tol_sq: f64,
+    marker_tol: MarkerTolerance,
     coords_of: F,
 ) -> Option<usize>
 where
     F: Fn(usize) -> (f64, f64),
 {
+    let MarkerTolerance { lon: marker_tol_lon, lat: marker_tol_lat, sq: marker_tol_sq } = marker_tol;
     let mut best: Option<usize> = None;
     let mut best_d = marker_tol_sq;
     tree.search_each(

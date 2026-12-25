@@ -177,21 +177,20 @@ fn choose_point_text_slot(
 
 fn place_point_texts(
     records: &[GpuLabelRecord],
-    text_indices: &[u32],
-    has_point_icon: &FxHashSet<(u32, u32)>,
+    part: &PartitionedRecords,
     z_q: i32,
     world_px: f64,
     zoom_grow: f64,
     trees: &mut PointTrees,
     out: &mut Vec<PlacedWorldSymbol>,
 ) {
-    for &idx in text_indices {
+    for &idx in &part.point_texts {
         let rec = &records[idx as usize];
         if rec.symbol_kind != SYMBOL_KIND_TEXT || (rec.min_zoom.floor() as i32) > z_q {
             continue;
         }
         let key = (rec.layer_id, rec.entity_id);
-        if has_point_icon.contains(&key) && !trees.accepted_anchors.contains(&key) {
+        if part.has_point_icon.contains(&key) && !trees.accepted_anchors.contains(&key) {
             continue;
         }
         let wx = f64::from(rec.anchor_nx) * world_px;
@@ -323,16 +322,7 @@ pub fn solve_world_label_layout(
     };
 
     place_point_icons(records, &part.point_icons, z_clamped, world_px, zoom_grow, &mut trees, &mut placed);
-    place_point_texts(
-        records,
-        &part.point_texts,
-        &part.has_point_icon,
-        z_clamped,
-        world_px,
-        zoom_grow,
-        &mut trees,
-        &mut placed,
-    );
+    place_point_texts(records, &part, z_clamped, world_px, zoom_grow, &mut trees, &mut placed);
     place_country_titles(records, &part.countries, z_clamped, world_px, &trees.capitals, &mut placed);
     place_centered_region_layer(records, &part.provinces, z_clamped, world_px, &mut placed);
     place_centered_region_layer(records, &part.municipalities, z_clamped, world_px, &mut placed);

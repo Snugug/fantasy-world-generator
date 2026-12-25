@@ -5,7 +5,7 @@ use super::river_mouth_exit::RiverMouthExit;
 use super::resolve_settlement_harbor::resolve_settlement_harbor;
 use super::river_graph::RiverNavigation;
 use super::river_graph_snap::{find_mouth_port_along_reach, SnappedSettlement};
-use super::river_mouth_link::{append_mouth_to_harbor_connector, append_river_span_thalweg};
+use super::river_mouth_link::{append_mouth_to_harbor_connector, append_river_span_thalweg, MouthDock};
 use super::river_mouth_sea_link::connect_mouth_to_sea_harbor;
 use crate::core::{River, RouteMedium, RouteTraffic, Settlement};
 use crate::core::geo::haversine_meters;
@@ -100,9 +100,7 @@ fn emit_route_to_mouth_port<'s>(
         append_mouth_to_harbor_connector(
             state,
             part,
-            reach.rv,
-            dock_vi,
-            &reach.exit,
+            MouthDock { river: reach.rv, dock_vi, exit: &reach.exit },
             mp,
             &mp_harbor,
             &mut route_coords,

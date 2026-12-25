@@ -8,7 +8,7 @@ use super::query_assemble::{
     build_out_of_bounds_ocean_result, classify_water, resolve_admin_ids, resolve_rail_extras,
     resolve_terrain_extras,
 };
-use super::query_features::{
+use super::query_features::{MarkerTolerance, 
     find_best_route, find_best_rural_site, find_closest_marker, find_hit_river,
     find_nearest_cell_mercator, find_settlement_hit, resolve_hit_elevation, LineTolerances,
 };
@@ -42,14 +42,15 @@ fn resolve_point_features<'a>(
     let marker_tol_lat = (tol.px_deg_lat * 10.0).max(1e-5);
     let marker_tol_lon = marker_tol_lat / tol.cos_lat;
     let marker_tol_sq = marker_tol_lat * marker_tol_lat;
+    let marker_tol = MarkerTolerance { lon: marker_tol_lon, lat: marker_tol_lat, sq: marker_tol_sq };
     let volcano = find_closest_marker(
-        &index.volcano_tree, lon, lat, tol, marker_tol_lon, marker_tol_lat, marker_tol_sq,
+        &index.volcano_tree, lon, lat, tol, marker_tol,
         |i| (state.volcanoes[i].lon, state.volcanoes[i].lat),
     )
     .map(|i| &state.volcanoes[i]);
     let waterfall = state.waterfalls.as_deref().and_then(|wfs| {
         find_closest_marker(
-            &index.waterfall_tree, lon, lat, tol, marker_tol_lon, marker_tol_lat, marker_tol_sq,
+            &index.waterfall_tree, lon, lat, tol, marker_tol,
             |i| (wfs[i].lon, wfs[i].lat),
         )
         .map(|i| &wfs[i])

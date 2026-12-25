@@ -3,6 +3,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::generate_street_network::{RailHit, StreetNetworkState};
+use super::hub_avenues_and_crossings::CarriedStreet;
 use super::raw_street_line::RawStreetLine;
 use crate::core::CityStreetTier;
 use crate::gen::city::geom_helpers::{segment_intersection, Pt};
@@ -151,7 +152,7 @@ impl StreetNetworkState {
             let pending = self.pending_rail_crossings(ctx, &grid);
             // `addCrossing` only appends to `crossings`, which this loop does not read: applied in order.
             for (from, to, tier, w, double, rail) in pending {
-                self.add_crossing(ctx, from, to, tier, w, double, &[rail]);
+                self.add_crossing(ctx, from, to, CarriedStreet { tier, width_m: w }, double, &[rail]);
             }
         }
     }

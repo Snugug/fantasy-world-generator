@@ -46,30 +46,28 @@ pub fn waterward_orientation(wx: f64, wy: f64) -> f64 {
 
 /// True when the site center AND its dry landward compound core sit on rendered dry land
 /// (not inside ocean, lakes, gravel bars, or any river polygon / channel).
-pub(crate) fn waterfront_footprint_is_dry(
-    state: &WorldState,
-    river_idx: &RiverCrossingIndex,
-    lon: f64,
-    lat: f64,
-    orientation_rad: f64,
-    probes_local: &[[f64; 2]],
-    m_lon: f64,
-    m_lat: f64,
-) -> bool {
+pub(crate) fn waterfront_footprint_is_dry(state: &WorldState, river_idx: &RiverCrossingIndex, footprint: &WaterfrontFootprint<'_>) -> bool {
     let dry_idx = get_rendered_dry_land_index(state);
-    waterfront_footprint_is_dry_with(&dry_idx, river_idx, lon, lat, orientation_rad, probes_local, m_lon, m_lat)
+    waterfront_footprint_is_dry_with(&dry_idx, river_idx, footprint)
+}
+
+/// A waterfront site's footprint: its centre, the way it faces, the points of its compound
+/// (in metres about the centre, before turning), and the metres in a degree there.
+pub(crate) struct WaterfrontFootprint<'a> {
+    pub(crate) lon: f64,
+    pub(crate) lat: f64,
+    pub(crate) orientation_rad: f64,
+    pub(crate) probes_local: &'a [[f64; 2]],
+    pub(crate) m_lon: f64,
+    pub(crate) m_lat: f64,
 }
 
 pub(super) fn waterfront_footprint_is_dry_with(
     dry_idx: &RenderedDryLandIndex,
     river_idx: &RiverCrossingIndex,
-    lon: f64,
-    lat: f64,
-    orientation_rad: f64,
-    probes_local: &[[f64; 2]],
-    m_lon: f64,
-    m_lat: f64,
+    footprint: &WaterfrontFootprint<'_>,
 ) -> bool {
+    let WaterfrontFootprint { lon, lat, orientation_rad, probes_local, m_lon, m_lat } = *footprint;
     let cos_a = orientation_rad.cos();
     let sin_a = orientation_rad.sin();
     for &[lx, ly] in probes_local {

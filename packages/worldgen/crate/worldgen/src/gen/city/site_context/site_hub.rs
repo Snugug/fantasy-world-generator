@@ -163,7 +163,7 @@ impl SiteBuild<'_> {
                 if !self.q.is_dry(px, py, f.dry_clear_primary)
                     || !self.q.is_on_allowed_bank(px, py)
                     || !self.is_inside_dry(px, py)
-                    || !self.station_corridor_dry(px, py, f.tang, f.span[0], f.span[1], 8.0, 14.0, true)
+                    || !self.station_corridor_dry([px, py], f.tang, f.span, 8.0, 14.0, true)
                 {
                     continue;
                 }
@@ -213,7 +213,7 @@ impl SiteBuild<'_> {
                 let d_rail = crate::math::len2(px - rail_ref[0], py - rail_ref[1]);
                 for &da in tilts {
                     let axis = f.tang + da;
-                    if !self.station_corridor_dry(px, py, axis, span[0], span[1], corr_margin, lat_m, check_plaza) {
+                    if !self.station_corridor_dry([px, py], axis, [span[0], span[1]], corr_margin, lat_m, check_plaza) {
                         continue;
                     }
                     let score = f64::min(d_harbor, 700.0) - d_rail * 0.35 - (mult - 1.0_f64).abs() * 240.0 - da.abs() * 520.0;
@@ -267,7 +267,7 @@ impl SiteBuild<'_> {
 
     /// Whether the terminus's span (in along −axis, a buffer beyond) is dry at `(px, py)`.
     fn terminus_span_dry(&self, f: &TerminusFrame, px: f64, py: f64, axis: f64, margin: f64) -> bool {
-        self.station_corridor_dry(px, py, axis, f.span_in, 60.0, margin, 10.0, true)
+        self.station_corridor_dry([px, py], axis, [f.span_in, 60.0], margin, 10.0, true)
     }
 
     /// The terminus sited on the rail corridor: the dry point best placed, preferring one whose span is dry.

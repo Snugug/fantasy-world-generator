@@ -141,18 +141,19 @@ impl ChunkAcc {
     }
 }
 
-fn trace_pair(
-    graph: &TransportGraph,
-    slot_at_node: &[u32],
-    pair: &DemandPair,
+/// A demand pair leaving its origin node: the graph it travels, each node's settlement slot,
+/// and the slots of the settlements at its two ends.
+struct PairJourney<'a> {
+    graph: &'a TransportGraph,
+    slot_at_node: &'a [u32],
+    pair: &'a DemandPair,
     from: usize,
     from_slot: usize,
     to_slot: usize,
-    sp: &ShortestPaths,
-    end: BestEnd,
-    edges_back: &mut Vec<usize>,
-    acc: &mut ChunkAcc,
-) {
+}
+
+fn trace_pair(journey: &PairJourney<'_>, sp: &ShortestPaths, end: BestEnd, edges_back: &mut Vec<usize>, acc: &mut ChunkAcc) {
+    let PairJourney { graph, slot_at_node, pair, from, from_slot, to_slot } = *journey;
     if !end.cost.is_finite() {
         return;
     }
@@ -249,6 +250,14 @@ pub fn assign_traffic_direct(graph: &TransportGraph, pairs: &[DemandPair]) -> As
                     let mut ran_land = false;
                     for &(pi, to, from_slot, to_slot) in slice {
                         let pair = &pairs[pi as usize];
+                        let journey = PairJourney {
+                            graph,
+                            slot_at_node: &sidx.slot_at_node,
+                            pair,
+                            from,
+                            from_slot: from_slot as usize,
+                            to_slot: to_slot as usize,
+                        };
                         let end = best_end(&sc.all, to as usize);
                         let use_land =
                             pair.cls == TrafficClass::Market && end.cost.is_finite() && sc.all.used_water[end.state] != 0;
@@ -259,11 +268,11 @@ pub fn assign_traffic_direct(graph: &TransportGraph, pairs: &[DemandPair]) -> As
                             }
                             let by_land = best_end(&sc.land, to as usize);
                             if by_land.cost.is_finite() {
-                                trace_pair(graph, &sidx.slot_at_node, pair, from, from_slot as usize, to_slot as usize, &sc.land, by_land, &mut sc.edges_back, &mut acc);
+                                trace_pair(&journey, &sc.land, by_land, &mut sc.edges_back, &mut acc);
                                 continue;
                             }
                         }
-                        trace_pair(graph, &sidx.slot_at_node, pair, from, from_slot as usize, to_slot as usize, &sc.all, end, &mut sc.edges_back, &mut acc);
+                        trace_pair(&journey, &sc.all, end, &mut sc.edges_back, &mut acc);
                     }
                 }
                 acc

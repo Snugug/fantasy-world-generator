@@ -13,6 +13,13 @@ use crate::gen::city::site_context::{CitySiteContext, RailStationMode};
 use crate::gen::city::station_layout::{on_station_street_block, StationLayout, STATION_TRACK_DRAW_WIDTH_M};
 use crate::gen::city::style_profiles::SubsurfaceFlavor;
 
+/// The street a rail crossing carries: its tier and its width.
+#[derive(Clone, Copy)]
+pub(crate) struct CarriedStreet {
+    pub(crate) tier: CityStreetTier,
+    pub(crate) width_m: f64,
+}
+
 impl StreetNetworkState {
     /// Subsurface extras for styles with subterranean flavor if not already emitted.
     fn add_subsurface_spoke(&mut self, ctx: &CitySiteContext) {
@@ -143,11 +150,11 @@ impl StreetNetworkState {
         ctx: &CitySiteContext,
         from: Pt,
         to: Pt,
-        carried_tier: CityStreetTier,
-        carried_width_m: f64,
+        carried: CarriedStreet,
         bridge: bool,
         rails: &[RailHit],
     ) {
+        let CarriedStreet { tier: carried_tier, width_m: carried_width_m } = carried;
         let span = crate::math::len2(to[0] - from[0], to[1] - from[1]);
         if span < 1e-6 {
             return;

@@ -40,8 +40,7 @@ fn push_point_draft(
     drafts: &mut Vec<PointDraft>,
     cands: &mut Vec<MonotonicCandidate>,
     draft: PointDraft,
-    nx64: f64,
-    ny64: f64,
+    [nx64, ny64]: [f64; 2],
     layer_rank: u8,
     base_min_zoom: u32,
     priority64: f64,
@@ -89,7 +88,7 @@ fn collect_city_drafts(world: &LoadedWorld, drafts: &mut Vec<PointDraft>, cands:
                 icon_cat: 10 + rank as u32, priority: prio64 as f32, icon_max_z: 11.0, font_size,
                 text_cat: rank as u32, text_min_z_floor: 0, text_max_z: 14.5, halo,
             },
-            nx, ny, 0, if is_cap { 0 } else { 4 }, prio64,
+            [nx, ny], 0, if is_cap { 0 } else { 4 }, prio64,
         );
     }
 }
@@ -116,7 +115,7 @@ fn collect_volcano_and_waterfall_drafts(
                 icon_max_z: 22.0, font_size: if active { 13.0 } else { 12.4 },
                 text_cat: if active { 31 } else { 30 }, text_min_z_floor: 5, text_max_z: 22.0, halo: 1.85,
             },
-            nx, ny, 1, 0, prio64,
+            [nx, ny], 1, 0, prio64,
         );
     }
     for (fi, wf) in world.state.waterfalls.as_deref().unwrap_or(&[]).iter().enumerate() {
@@ -133,7 +132,7 @@ fn collect_volcano_and_waterfall_drafts(
                 icon_size: 12.8, icon_cat: 73, priority: 63.0, icon_max_z: 22.0, font_size: 12.5,
                 text_cat: 63, text_min_z_floor: 4, text_max_z: 22.0, halo: 1.9,
             },
-            nx, ny, 2, base_min_z, 63.0,
+            [nx, ny], 2, base_min_z, 63.0,
         );
     }
 }
@@ -181,7 +180,7 @@ fn collect_natural_landmark_drafts(
                 priority: prio64 as f32, icon_max_z: 22.0, font_size: 12.5, text_cat: cat,
                 text_min_z_floor: 4, text_max_z: 22.0, halo: 1.9,
             },
-            nx, ny, 3, base_min_z, prio64,
+            [nx, ny], 3, base_min_z, prio64,
         );
     }
 }
@@ -204,7 +203,7 @@ fn collect_rural_and_mine_drafts(
                 icon_cat: 53, priority: prio64 as f32, icon_max_z: 14.0, font_size: 12.2, text_cat: 43,
                 text_min_z_floor: 6, text_max_z: 14.0, halo: 1.85,
             },
-            nx, ny, 4, 4, prio64,
+            [nx, ny], 4, 4, prio64,
         );
     }
     let others = sites.iter().filter(|s| s.category != RuralSiteCategory::Mining && !s.name.is_empty());
@@ -226,7 +225,7 @@ fn collect_rural_and_mine_drafts(
                 icon_size: 13.0, icon_cat: cat + 10, priority: prio64 as f32, icon_max_z: 14.0, font_size: 12.2,
                 text_cat: cat, text_min_z_floor: 6, text_max_z: 14.0, halo: 1.85,
             },
-            nx, ny, 5, base_min_z, prio64,
+            [nx, ny], 5, base_min_z, prio64,
         );
     }
 }
