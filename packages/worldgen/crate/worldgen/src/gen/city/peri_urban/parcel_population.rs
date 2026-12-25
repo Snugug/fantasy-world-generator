@@ -44,7 +44,7 @@ impl PeriUrbanBelt<'_, '_> {
             self.orchards.cluster_b_cells = c_polys;
         }
         self.populate_orchard_canopies(poly, c_axis, is_trellis);
-        if body.ring_frac < 0.36 && self.rng.next() < 0.35 {
+        if body.ring_frac < 0.36 && self.rng.next_unit() < 0.35 {
             if let Some(spot) = body.pick_interior_corner(12.0) {
                 let b_kind = if matches!(c_prod.label, "Wine Vineyard" | "Apple Orchard" | "Pear Orchard") {
                     CityBuildingKind::Brewery

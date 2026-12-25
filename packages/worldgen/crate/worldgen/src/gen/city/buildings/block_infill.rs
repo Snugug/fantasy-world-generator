@@ -136,7 +136,7 @@ impl BuildingPlacer<'_, '_> {
         let sin_a = f64::sin(base_ang);
         let px = self.cx + lx * cos_a - ly * sin_a;
         let py = self.cy + lx * sin_a + ly * cos_a;
-        let angle_rad = base_ang + (if rng.next() < 0.5 { 0.0 } else { PI * 0.5 }) + rng.range(-0.2, 0.2) * profile.jitter;
+        let angle_rad = base_ang + (if rng.next_unit() < 0.5 { 0.0 } else { PI * 0.5 }) + rng.range(-0.2, 0.2) * profile.jitter;
         (px, py, angle_rad)
     }
 }

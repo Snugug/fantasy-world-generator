@@ -103,7 +103,7 @@ pub fn tunnel_cost_factor(ground_factor: f64, tunneller: bool) -> f64 {
 
 /// Share of a pair's traffic that goes by rail.
 pub fn share_by_rail(rail_cost: f64, present_cost: f64) -> f64 {
-    if !(present_cost > 0.0) {
+    if present_cost <= 0.0 || present_cost.is_nan() {
         return 0.0;
     }
     if !present_cost.is_finite() {

@@ -129,7 +129,7 @@ impl BranchingReach<'_> {
         let (surf, flux, slopes, cum_s) = (self.surf, self.flux, self.slopes, self.cum_s);
         let n = pts.len();
         //    Sample a per-river sediment-load propensity once so long rivers don't roll repeatedly.
-        let river_braid_roll = rng.next();
+        let river_braid_roll = rng.next_unit();
         let mut i = self.head_guard;
         let mut braid_count = 0usize;
         while i + 12 < n - self.tail_guard && braid_count < 1 {
@@ -155,7 +155,7 @@ impl BranchingReach<'_> {
                 let span_m = cum_s[end] - cum_s[start];
                 let accept_p = if s >= s_crit * 1.45 { 0.42 } else { 0.24 };
                 if end >= start + 8 && span_m >= 3200.0 && river_braid_roll < accept_p {
-                    let braid_intensity = ((s / s_crit - 1.0).clamp(0.0, 2.0) * 0.45 + 0.35 * rng.next()).clamp(0.22, 1.0);
+                    let braid_intensity = ((s / s_crit - 1.0).clamp(0.0, 2.0) * 0.45 + 0.35 * rng.next_unit()).clamp(0.22, 1.0);
                     if let Some((b_polys, threads)) =
                         build_bank_first_braid(surf, pts, SplitReach { flux, widths, start, end }, braid_intensity, rng)
                     {
@@ -207,7 +207,7 @@ impl BranchingReach<'_> {
     ) {
         let (surf, flux, slopes, cum_s) = (self.surf, self.flux, self.slopes, self.cum_s);
         let n = pts.len();
-        let max_islands = match (rng.next() * 4.0).floor() as usize {
+        let max_islands = match (rng.next_unit() * 4.0).floor() as usize {
             0 => 0,
             1 => 1,
             2 => 2,
@@ -220,13 +220,13 @@ impl BranchingReach<'_> {
                 i += 5;
                 continue;
             }
-            if rng.next() > 0.25 {
+            if rng.next_unit() > 0.25 {
                 i += 16;
                 continue;
             }
             let w_trunk = widths[i];
-            let island_w = (w_trunk * (0.85 + 1.05 * rng.next())).clamp(110.0, 460.0);
-            let target_len = (island_w * (4.4 + 3.2 * rng.next())).clamp(2400.0, 7800.0);
+            let island_w = (w_trunk * (0.85 + 1.05 * rng.next_unit())).clamp(110.0, 460.0);
+            let target_len = (island_w * (4.4 + 3.2 * rng.next_unit())).clamp(2400.0, 7800.0);
             let mut end = i + 8;
             while end + 1 < n - self.tail_guard && !occupied[end] && cum_s[end] - cum_s[i] < target_len {
                 end += 1;
@@ -246,7 +246,7 @@ impl BranchingReach<'_> {
                         out.bank_overrides[k] = Some(ov);
                     }
                     island_count += 1;
-                    let min_gap_m = 20_000.0 + rng.next() * 30_000.0;
+                    let min_gap_m = 20_000.0 + rng.next_unit() * 30_000.0;
                     let mut skip = end + 10;
                     while skip + 1 < n && cum_s[skip] - cum_s[end] < min_gap_m {
                         skip += 1;

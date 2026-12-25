@@ -113,7 +113,7 @@ pub fn build_ria_drowned_coves(
     let reach_limit = (lb * 1.45).max(3200.0);
     let candidate_stations = spaced_cove_stations(dist_from_mouth, n, reach_limit);
 
-    let target_coves = (2 + (rng.next() * 3.5).floor() as usize).clamp(2, 5);
+    let target_coves = (2 + (rng.next_unit() * 3.5).floor() as usize).clamp(2, 5);
     let mut cove_polys: Vec<RiverWaterPolygon> = Vec::new();
     let mut used_stations: Vec<usize> = Vec::new();
     let ria = RiaTrunk { surf, pts, left_hw, right_hw, mouth_blends, reach_limit, mouth_target };
@@ -201,12 +201,12 @@ impl RiaTrunk<'_> {
         let [nx, ny] = normal;
         let decay = (1.0 - d_shore / (self.reach_limit * 1.15)).clamp(0.30, 1.0);
         let base_hw = if side > 0.0 { self.left_hw[st] } else { self.right_hw[st] };
-        let cove_w0 = (base_hw * (0.50 + 0.25 * rng.next())).clamp(60.0, 260.0);
-        let cove_len = (cove_w0 * (2.2 + 1.6 * rng.next()) * decay).clamp(420.0, 1350.0);
+        let cove_w0 = (base_hw * (0.50 + 0.25 * rng.next_unit())).clamp(60.0, 260.0);
+        let cove_len = (cove_w0 * (2.2 + 1.6 * rng.next_unit()) * decay).clamp(420.0, 1350.0);
 
         // Angle cove gently upstream-and-outward (dendritic tributary angle ~45..78 deg from upstream).
         let side_angle = (side * ny).atan2(side * nx);
-        let upstream_bias = side * (0.28 + 0.30 * rng.next());
+        let upstream_bias = side * (0.28 + 0.30 * rng.next_unit());
         let dir_ang = side_angle + upstream_bias;
 
         let steps = ((cove_len / 220.0).round() as usize).clamp(5, 14);

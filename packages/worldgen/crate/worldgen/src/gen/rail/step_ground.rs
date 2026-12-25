@@ -78,9 +78,8 @@ pub fn segment_keeps_to_ground(tg: &TerrainGround, ax: f64, ay: f64, bx: f64, by
 
 /// Whether segments a-b and c-d cross at a point inside both (ends within float32 rounding of
 /// each other count as shared, not crossing).
-#[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn segments_properly_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> bool {
+pub fn segments_properly_cross_2d([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2], [dx, dy]: [f64; 2]) -> bool {
     let min_abx = if ax < bx { ax } else { bx };
     let max_abx = if ax > bx { ax } else { bx };
     let min_cdx = if cx < dx { cx } else { dx };
@@ -115,11 +114,7 @@ pub fn segments_properly_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, c
 
     let d3 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx);
     let d4 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
-    if (d3 >= -1e-13 && d4 >= -1e-13) || (d3 <= 1e-13 && d4 <= 1e-13) {
-        return false;
-    }
-
-    true
+    !((d3 >= -1e-13 && d4 >= -1e-13) || (d3 <= 1e-13 && d4 <= 1e-13))
 }
 
 /// The per-half-edge figures the planner prices steps with, filled as asked for

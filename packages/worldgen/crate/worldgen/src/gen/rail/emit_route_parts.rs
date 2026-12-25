@@ -26,7 +26,7 @@ impl Parts {
 
     /// The trunk's points from the junction on to the station: `tl` read the other way.
     pub(super) fn push_reversed(&mut self, tl: &OnTrunk) {
-        let rev: Vec<f32> = tl.coords.chunks_exact(2).rev().flatten().copied().collect();
+        let rev: Vec<f32> = tl.coords.as_chunks::<2>().0.iter().rev().flatten().copied().collect();
         let n1 = (tl.coords.len() / 2) as i64 - 1;
         let tun: Vec<[i64; 2]> = tl.tunnels.iter().map(|&[a, b]| [n1 - b, n1 - a]).collect();
         self.push(&rev, &tun, true);

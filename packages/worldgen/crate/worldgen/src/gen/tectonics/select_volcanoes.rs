@@ -114,7 +114,7 @@ fn space_out_volcanoes(candidates: &[usize], cell_x: &[f32], cell_y: &[f32], tar
 fn roll_volcano_kind(rng: &mut Prng, tectonic_setting: VolcanoTectonicSetting, is_oceanic: bool) -> VolcanoKind {
     match tectonic_setting {
         VolcanoTectonicSetting::Rift => {
-            if rng.next() < 0.72 {
+            if rng.next_unit() < 0.72 {
                 VolcanoKind::RiftFissure
             } else {
                 VolcanoKind::Caldera
@@ -123,21 +123,21 @@ fn roll_volcano_kind(rng: &mut Prng, tectonic_setting: VolcanoTectonicSetting, i
         VolcanoTectonicSetting::Hotspot => {
             if is_oceanic {
                 VolcanoKind::Shield
-            } else if rng.next() < 0.65 {
+            } else if rng.next_unit() < 0.65 {
                 VolcanoKind::Caldera
             } else {
                 VolcanoKind::Shield
             }
         }
         VolcanoTectonicSetting::IslandArc => {
-            if rng.next() < 0.78 {
+            if rng.next_unit() < 0.78 {
                 VolcanoKind::Stratovolcano
             } else {
                 VolcanoKind::Caldera
             }
         }
         _ => {
-            if rng.next() < 0.82 {
+            if rng.next_unit() < 0.82 {
                 VolcanoKind::Stratovolcano
             } else {
                 VolcanoKind::Caldera
@@ -191,7 +191,7 @@ pub fn select_volcanoes(
         } else {
             0.3
         };
-        let activity = if rng.next() < active_prob { VolcanoActivity::Active } else { VolcanoActivity::Dormant };
+        let activity = if rng.next_unit() < active_prob { VolcanoActivity::Active } else { VolcanoActivity::Dormant };
         let name = generate_initial_volcano_name(rng, kind, &mut used_names);
 
         volcanoes.push(Volcano {

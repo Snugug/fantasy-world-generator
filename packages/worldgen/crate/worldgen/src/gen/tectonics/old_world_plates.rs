@@ -208,7 +208,7 @@ fn add_oceanic_plates(
 
 /// Builds the full `old-world` tectonic plate system.
 pub fn add_old_world_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate) {
-    let style = pick_coast_style(args.rng.next());
+    let style = pick_coast_style(args.rng.next_unit());
     let cont = add_continental_plates(args, ap, style);
     add_oceanic_plates(args, ap, style, &cont);
 }

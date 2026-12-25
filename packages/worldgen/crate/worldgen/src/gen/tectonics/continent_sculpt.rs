@@ -95,7 +95,7 @@ pub(super) fn sculpt_continent(
     let scale = if k.is_three { ctx.rng.range(0.78, 0.88) } else { ctx.rng.range(0.95, 1.05) };
     let axis_angle = ctx.rng.range(0.0, PI);
     let ax = [f64::cos(axis_angle), f64::sin(axis_angle)];
-    let bend_sign = if ctx.rng.next() < 0.5 { 1.0 } else { -1.0 };
+    let bend_sign = if ctx.rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
     let cont = Continent {
         k,
         prev_land_dist: part.prev_land_dist.as_deref(),

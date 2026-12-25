@@ -69,7 +69,7 @@ pub(crate) fn select_settlement_water_features(
         && elev < 550.0
         && has_moat_water_supply
         && (flux > 4.0 || precip > 600.0 || has(SettlementTerrainFeature::RiverCrossing) || has(SettlementTerrainFeature::Harbor))
-        && (tier == AdministrativeTier::Capital || tier == AdministrativeTier::Provincial || rng.next() < 0.45)
+        && (tier == AdministrativeTier::Capital || tier == AdministrativeTier::Provincial || rng.next_unit() < 0.45)
     {
         water_features.push(ManmadeWaterFeature::Moat);
     }

@@ -44,11 +44,11 @@ struct PangeaAssembly {
 
 /// Mode 0: a northern and a southern craton around an eastern gulf at `gulf_y`, plus a north-eastern block.
 fn push_gulf_cratons(args: &mut BuildRegimePlatesArgs<'_>, cratons: &mut Vec<CratonSpec>, tilt: f64, gulf_y: f64) {
-    let south_larger = args.rng.next() < 0.7;
+    let south_larger = args.rng.next_unit() < 0.7;
     let north_w = if south_larger { args.rng.range(0.96, 1.06) } else { args.rng.range(1.06, 1.14) };
     let south_w = if south_larger { args.rng.range(1.06, 1.15) } else { args.rng.range(0.96, 1.06) };
 
-    let north_step = if args.rng.next() < 0.5 { 1.0 } else { -1.0 };
+    let north_step = if args.rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
     let u0 = 0.41 + args.rng.range(-0.025, 0.025);
     let vx0 = args.rng.range(0.08, 0.24);
     let vy0 = -args.rng.range(0.50, 0.70);
@@ -288,7 +288,7 @@ fn add_flank_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesA
 }
 
 pub fn add_pangea_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAddPlate) {
-    let mode_roll = args.rng.next();
+    let mode_roll = args.rng.next_unit();
     let mode: u8 = if mode_roll < 0.45 {
         0
     } else if mode_roll < 0.75 {

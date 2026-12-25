@@ -164,8 +164,8 @@ impl<'a> Plan<'a> {
         let mut best = f64::INFINITY;
         let mut px = 0.0;
         let mut py = 0.0;
-        for i in 0..path.len() {
-            let [clon, clat] = self.lon_lat_of(path[i]);
+        for (i, &cell) in path.iter().enumerate() {
+            let [clon, clat] = self.lon_lat_of(cell);
             let x = (clon - lon) * cos * kpd;
             let y = (clat - lat) * kpd;
             if i == 0 {
@@ -174,7 +174,7 @@ impl<'a> Plan<'a> {
                 let dx = x - px;
                 let dy = y - py;
                 let q = dx * dx + dy * dy;
-                let t = if q < 1e-12 { 0.0 } else { f64::max(0.0, f64::min(1.0, -(px * dx + py * dy) / q)) };
+                let t = if q < 1e-12 { 0.0 } else { crate::math::clamp_nan_hi(-(px * dx + py * dy) / q, 0.0, 1.0) };
                 best = f64::min(best, crate::math::len2(px + t * dx, py + t * dy));
             }
             px = x;

@@ -205,7 +205,7 @@ impl WardGround<'_, '_> {
         let cluster_max_r = f64::min(self.ctx.base_radius_m * 0.82, 1100.0);
         for c in 0..crown_count {
             let ang = (c as f64 / crown_count as f64) * PI * 2.0 + ward.i as f64 * 0.7;
-            let dist = (0.12 + self.rng.next() * 0.80) * cluster_max_r;
+            let dist = (0.12 + self.rng.next_unit() * 0.80) * cluster_max_r;
             let anchor = if c % 2 == 0 { ward.centroid } else { self.ctx.center };
             let radius_scale = if c % 2 == 0 { 0.45 } else { 1.0 };
             let cx = anchor[0] + f64::cos(ang) * dist * radius_scale;
@@ -244,7 +244,7 @@ impl WardGround<'_, '_> {
         let n_verts = 12;
         for vi in 0..n_verts {
             let a = (vi as f64 / n_verts as f64) * PI * 2.0;
-            let jitter = 0.86 + self.rng.next() * 0.24;
+            let jitter = 0.86 + self.rng.next_unit() * 0.24;
             let lx = f64::cos(a) * rx * jitter;
             let ly = f64::sin(a) * ry * jitter;
             let cos_a = f64::cos(p_ang);

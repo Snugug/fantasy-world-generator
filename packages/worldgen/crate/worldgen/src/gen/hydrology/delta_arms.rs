@@ -96,7 +96,7 @@ fn plan_arm(site: &DeltaSite<'_>, arm: &ArmSpec, room_for_two: bool, rng: &mut P
     let should_split =
         arm.depth < 3 && arm.flux >= 18.0 && sector_span >= 0.28 && ray_dist_m >= min_split_dist && room_for_two;
     let expected_len = if should_split {
-        (ray_dist_m * (0.36 + 0.14 * rng.next())).clamp(4_200.0, (ray_dist_m - 4_200.0).max(4_200.0))
+        (ray_dist_m * (0.36 + 0.14 * rng.next_unit())).clamp(4_200.0, (ray_dist_m - 4_200.0).max(4_200.0))
     } else {
         ray_dist_m
     };
@@ -126,9 +126,9 @@ fn trace_arm(
         );
         TracedArm { pts, reached_water, shore, end_heading }
     };
-    let mut traced = trace(arm.target_angle, 1.0, rng.next() * 83.0);
+    let mut traced = trace(arm.target_angle, 1.0, rng.next_unit() * 83.0);
     if seek_shore && !traced.reached_water {
-        let retry = trace(retry_target(site, arm), 0.94, rng.next() * 97.0 + 5.0);
+        let retry = trace(retry_target(site, arm), 0.94, rng.next_unit() * 97.0 + 5.0);
         if retry.reached_water && retry.pts.len() >= 4 {
             traced = retry;
         }

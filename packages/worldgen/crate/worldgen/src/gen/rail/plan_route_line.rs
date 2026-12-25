@@ -207,7 +207,7 @@ impl<'a> Plan<'a> {
             if lon < min_lon || lon > max_lon {
                 continue;
             }
-            if super::plan_corridor_mask::within_ellipse_exact(ua, ub, uxyz[c], (a.lon, a.lat), (b.lon, b.lat), (lon, lat), r, reach) {
+            if super::plan_corridor_mask::within_ellipse_exact(ua, ub, uxyz[c], (a.lon, a.lat), (b.lon, b.lat), (lon, lat), (r, reach)) {
                 mask[c] = 1;
             }
         }

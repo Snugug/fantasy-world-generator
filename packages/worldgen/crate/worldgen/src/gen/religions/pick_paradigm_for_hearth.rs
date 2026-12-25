@@ -127,7 +127,7 @@ pub fn pick_paradigm_for_hearth(
         total += w;
     }
 
-    let mut roll = rng.next() * total;
+    let mut roll = rng.next_unit() * total;
     for &(form, w) in &adjusted {
         roll -= w;
         if roll <= 0.0 {
@@ -140,11 +140,11 @@ pub fn pick_paradigm_for_hearth(
 pub fn roll_levers(form: ReligionForm, rng: &mut Prng) -> (ReligionExclusivity, ReligionOutreach) {
     let mut exclusivity = default_exclusivity(form);
     let mut outreach = default_outreach(form);
-    if form != ReligionForm::Mystery && rng.next() < 0.15 {
+    if form != ReligionForm::Mystery && rng.next_unit() < 0.15 {
         exclusivity = match exclusivity {
             ReligionExclusivity::Exclusive => ReligionExclusivity::Pluralist,
             ReligionExclusivity::Pluralist => {
-                if rng.next() < 0.5 {
+                if rng.next_unit() < 0.5 {
                     ReligionExclusivity::Exclusive
                 } else {
                     ReligionExclusivity::Syncretic
@@ -153,11 +153,11 @@ pub fn roll_levers(form: ReligionForm, rng: &mut Prng) -> (ReligionExclusivity, 
             ReligionExclusivity::Syncretic => ReligionExclusivity::Pluralist,
         };
     }
-    if form != ReligionForm::Mystery && form != ReligionForm::Animism && form != ReligionForm::Veneration && rng.next() < 0.15 {
+    if form != ReligionForm::Mystery && form != ReligionForm::Animism && form != ReligionForm::Veneration && rng.next_unit() < 0.15 {
         outreach = match outreach {
             ReligionOutreach::Missionary => ReligionOutreach::Communal,
             ReligionOutreach::Communal => {
-                if rng.next() < 0.6 {
+                if rng.next_unit() < 0.6 {
                     ReligionOutreach::Missionary
                 } else {
                     ReligionOutreach::Insular

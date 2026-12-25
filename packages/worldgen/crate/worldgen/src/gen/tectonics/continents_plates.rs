@@ -74,19 +74,19 @@ fn continent_centers(args: &mut BuildRegimePlatesArgs<'_>) -> Vec<[f64; 2]> {
     let portrait = sy > sx;
     let (long_span, short_span) = if portrait { (sy, sx) } else { (sx, sy) };
     let to_xy = |along: f64, across: f64| if portrait { [across, along] } else { [along, across] };
-    let target_cont = if args.rng.next() < 0.48 { 2 } else { 3 };
+    let target_cont = if args.rng.next_unit() < 0.48 { 2 } else { 3 };
     let mut cont_centers: Vec<[f64; 2]> = Vec::new();
     if target_cont == 2 {
         let rng = &mut *args.rng;
         let a1 = rng.range(0.28, 0.72);
-        let a2 = clamp(if rng.next() < 0.6 { 1.0 - a1 + rng.range(-0.18, 0.18) } else { rng.range(0.28, 0.72) }, 0.26, 0.74);
+        let a2 = clamp(if rng.next_unit() < 0.6 { 1.0 - a1 + rng.range(-0.18, 0.18) } else { rng.range(0.28, 0.72) }, 0.26, 0.74);
         let l1 = rng.range(0.19, 0.31) * long_span;
         let l2 = rng.range(0.69, 0.81) * long_span;
         cont_centers.push(to_xy(l1, a1 * short_span));
         cont_centers.push(to_xy(l2, a2 * short_span));
     } else {
         let rng = &mut *args.rng;
-        let tri_flip = if rng.next() < 0.5 { 1.0 } else { -1.0 };
+        let tri_flip = if rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
         let l0 = rng.range(0.15, 0.24) * long_span;
         let a0 = (if tri_flip > 0.0 { rng.range(0.24, 0.44) } else { rng.range(0.56, 0.76) }) * short_span;
         let l1 = rng.range(0.43, 0.57) * long_span;

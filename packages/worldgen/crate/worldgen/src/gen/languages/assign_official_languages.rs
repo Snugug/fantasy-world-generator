@@ -194,7 +194,7 @@ fn select_polity_official_languages(
 
     let is_decentralized =
         matches!(p.regime, PolityRegime::Republic | PolityRegime::Confederation | PolityRegime::Oligarchy);
-    if is_decentralized && top.1 >= 0.72 && rng.next() < 0.25 {
+    if is_decentralized && top.1 >= 0.72 && rng.next_unit() < 0.25 {
         return Vec::new();
     }
 
@@ -212,7 +212,7 @@ fn select_polity_official_languages(
         }
     }
 
-    if (p.regime == PolityRegime::Theocracy || p.regime == PolityRegime::Magocracy) && rng.next() < 0.45 {
+    if (p.regime == PolityRegime::Theocracy || p.regime == PolityRegime::Magocracy) && rng.next_unit() < 0.45 {
         let state_rel_id = p.official_religion_ids.first().copied().or(p.state_religion_id);
         let state_rel = state_rel_id.and_then(|id| rel_by_id.get(&id)).map(|&i| &religions[i]);
         let rel_lit = state_rel

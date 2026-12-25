@@ -54,8 +54,8 @@ impl PeriUrbanBelt<'_, '_> {
             produce_roll: 0.0,
             cell_ang: 0.0,
         };
-        body.role_roll = self.rng.next();
-        body.produce_roll = self.rng.next();
+        body.role_roll = self.rng.next_unit();
+        body.produce_roll = self.rng.next_unit();
         body.cell_ang = match self.regime {
             AgrarianRegime::CenturiatedGrid => self.ctx.primary_axis_rad,
             AgrarianRegime::HillsideTerrace => self.ctx.contour_angle_rad,

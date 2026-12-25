@@ -120,8 +120,7 @@ pub fn replan_state<'a>(args: &GenerateRailArgs<'a>) -> ReplanState<'a> {
     let land_of = compute_dry_land_components(state);
     let exporters = bulk_exporter_ids(state, &land_of);
     let borders = bordering_by_land(state, &land_of);
-    let mut memo = RailPlanMemo::default();
-    memo.services_on_ask = Some(true);
+    let memo = RailPlanMemo { services_on_ask: Some(true), ..Default::default() };
     let by_id: FxHashMap<u32, &'a Settlement> = args.ordered_settlements.iter().map(|&x| (x.id, x)).collect();
     let capital_of: FxHashMap<u32, &'a Settlement> = state
         .settlements

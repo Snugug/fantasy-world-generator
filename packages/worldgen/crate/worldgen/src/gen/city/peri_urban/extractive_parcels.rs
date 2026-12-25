@@ -15,7 +15,7 @@ impl PeriUrbanBelt<'_, '_> {
         let poly = &body.poly;
         let cell_ang = body.cell_ang;
         let (style, biome) = (self.style, self.biome);
-        let mine_roll = if self.extraction.wants_gems { self.rng.range(0.01, 0.21) } else { self.rng.next() };
+        let mine_roll = if self.extraction.wants_gems { self.rng.range(0.01, 0.21) } else { self.rng.next_unit() };
         let dep = resolve_mine_deposit(
             style, biome,
             SiteGround {

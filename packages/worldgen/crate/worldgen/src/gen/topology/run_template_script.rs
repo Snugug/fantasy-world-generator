@@ -13,7 +13,7 @@ fn continents_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
     gen.add_hill(4, [42.0, 58.0], [0.57, 0.85], [0.20, 0.78], false);
     gen.add_hill(5, [30.0, 48.0], [0.16, 0.84], [0.18, 0.82], false);
     let w = gen.rng.range(0.042, 0.062);
-    let dir = if gen.rng.next() < 0.75 { StraitDirection::Vertical } else { StraitDirection::Horizontal };
+    let dir = if gen.rng.next_unit() < 0.75 { StraitDirection::Vertical } else { StraitDirection::Horizontal };
     gen.add_strait(w, dir);
     gen.add_pit(5, [24.0, 42.0], [0.15, 0.85], [0.18, 0.82]);
     gen.add_trough(2, [14.0, 24.0], [0.18, 0.82], [0.18, 0.82]);
@@ -62,7 +62,7 @@ fn archipelago_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
     gen.add_range(3, [30.0, 46.0], [0.16, 0.84], [0.18, 0.82], false);
     gen.add_hill(24, [20.0, 40.0], [0.12, 0.88], [0.14, 0.86], false);
     gen.add_pit(9, [20.0, 36.0], [0.10, 0.90], [0.12, 0.88]);
-    let dir = if gen.rng.next() < 0.5 { StraitDirection::Vertical } else { StraitDirection::Horizontal };
+    let dir = if gen.rng.next_unit() < 0.5 { StraitDirection::Vertical } else { StraitDirection::Horizontal };
     gen.add_strait(0.05, dir);
     gen.apply_coastal_detail(11.5);
     gen.smooth(2.0);
@@ -91,7 +91,7 @@ fn fractious_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
     gen.add_hill(18, [34.0, 56.0], [0.06, 0.94], [0.08, 0.92], false);
     gen.add_trough(5, [22.0, 36.0], [0.08, 0.92], [0.10, 0.90]);
     gen.add_pit(7, [28.0, 48.0], [0.10, 0.90], [0.12, 0.88]);
-    let dir = if gen.rng.next() < 0.5 { StraitDirection::Vertical } else { StraitDirection::Horizontal };
+    let dir = if gen.rng.next_unit() < 0.5 { StraitDirection::Vertical } else { StraitDirection::Horizontal };
     gen.add_strait(0.038, dir);
     gen.apply_coastal_detail(10.5);
     gen.smooth(2.2);
@@ -102,7 +102,7 @@ fn fractious_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
 /// `peninsula`: land reaching in from the west edge, or from the south when the axis is vertical.
 fn peninsula_script(gen: &mut HeightmapGenerator<'_>) -> [f64; 2] {
     gen.invert(0.5, InvertAxes::XY);
-    let vertical_axis = gen.rng.next() < 0.35;
+    let vertical_axis = gen.rng.next_unit() < 0.35;
     if !vertical_axis {
         gen.add_hill(5, [48.0, 64.0], [0.02, 0.22], [0.14, 0.86], false);
         gen.add_hill(6, [36.0, 52.0], [0.18, 0.72], [0.24, 0.76], false);

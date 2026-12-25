@@ -156,12 +156,12 @@ fn rail_economy_on(state: &WorldState, graph: TransportGraph, neighbour_pairs: &
         .collect();
     let goods_cost = |a: u32, b: u32| -> f64 { matrices.goods[index[&a]][index[&b]] };
     let market_cost = |a: u32, b: u32| -> f64 { matrices.market[index[&a]][index[&b]] };
-    let demand = build_demand(&econ, &goods_cost, &bordering_capital_pairs(state), neighbour_pairs, &market_cost);
+    let demand = build_demand(&econ, goods_cost, &bordering_capital_pairs(state), neighbour_pairs, market_cost);
 
     let mut pairs: Vec<RailDemandPair> = Vec::new();
     let mut pairs_of: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
     for p in &demand {
-        if p.from_id == p.to_id || !(p.tonnes > 0.0) {
+        if p.from_id == p.to_id || p.tonnes <= 0.0 || p.tonnes.is_nan() {
             continue;
         }
         let present_cost =

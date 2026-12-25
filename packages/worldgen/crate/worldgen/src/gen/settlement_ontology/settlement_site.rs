@@ -169,7 +169,7 @@ fn draw_inequality(s: &Settlement, rng: &mut Prng, style: ArchitecturalStyle) ->
         } else {
             0.04
         })
-        + rng.next() * 0.15
+        + rng.next_unit() * 0.15
         + style_spec.inequality_modifier;
     crate::math::clamp_nan_lo(raw_inequality, 0.08, 0.92)
 }

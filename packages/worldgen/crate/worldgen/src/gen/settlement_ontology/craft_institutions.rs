@@ -67,7 +67,7 @@ fn add_mill_and_smithy(wt: &mut SettlementSite, craft_rng: &mut Prng, supplies: 
             tag(if has_river_water { "Watermill" } else { "Windmill" }),
         ));
     }
-    if pop >= 700.0 || (pop >= 350.0 && craft_rng.next() < 0.65) {
+    if pop >= 700.0 || (pop >= 350.0 && craft_rng.next_unit() < 0.65) {
         let id = wt.next_inst_id();
         wt.institutions.push(institution(
             id,
@@ -104,7 +104,7 @@ fn add_food_and_hide_crafts(s: &Settlement, wt: &mut SettlementSite, craft_rng: 
         ));
     }
     if pop >= 2_200.0
-        && (grain_avail || wt.biome == Biome::MediterraneanScrub || pop >= 2_500.0 || craft_rng.next() < 0.6)
+        && (grain_avail || wt.biome == Biome::MediterraneanScrub || pop >= 2_500.0 || craft_rng.next_unit() < 0.6)
     {
         let brew_tag = if production.get_or0(G::Wine) > 1.0 {
             Some("Winery".to_string())
@@ -136,7 +136,7 @@ fn add_food_and_hide_crafts(s: &Settlement, wt: &mut SettlementSite, craft_rng: 
             None,
         ));
     }
-    if pop >= 2_500.0 && (pop >= 5_000.0 || craft_rng.next() < 0.72) {
+    if pop >= 2_500.0 && (pop >= 5_000.0 || craft_rng.next_unit() < 0.72) {
         let id = wt.next_inst_id();
         wt.institutions.push(institution(
             id,
@@ -174,7 +174,7 @@ fn add_everyday_trade_crafts(s: &Settlement, wt: &mut SettlementSite, craft_rng:
         ));
     }
     // Carpenter / joiner / furniture woodworker (timber-backed or any substantial town)
-    if pop >= 1_200.0 && (timber_avail || pop >= 3_500.0 || craft_rng.next() < 0.6) {
+    if pop >= 1_200.0 && (timber_avail || pop >= 3_500.0 || craft_rng.next_unit() < 0.6) {
         let id = wt.next_inst_id();
         wt.institutions.push(institution(
             id,
@@ -224,7 +224,7 @@ fn add_distillery_and_stonemason(s: &Settlement, wt: &mut SettlementSite, craft_
         || wt.wall_topology != WallTopology::Unwalled;
     let spirits_avail = production.get_or0(G::Spirits) > 1.0 || production.get_or0(G::Fruit) > 5.0 || grain_avail;
     // Distillery (spirits / liquor — distinct from brewery)
-    if pop >= 3_400.0 && spirits_avail && (pop >= 10_000.0 || craft_rng.next() < 0.58) {
+    if pop >= 3_400.0 && spirits_avail && (pop >= 10_000.0 || craft_rng.next_unit() < 0.58) {
         let id = wt.next_inst_id();
         wt.institutions.push(institution(
             id,
@@ -237,7 +237,7 @@ fn add_distillery_and_stonemason(s: &Settlement, wt: &mut SettlementSite, craft_
         ));
     }
     // Stonemason yard (stone/quarrying/fortified towns)
-    if pop >= 3_200.0 && stone_avail && (pop >= 9_000.0 || craft_rng.next() < 0.52) {
+    if pop >= 3_200.0 && stone_avail && (pop >= 9_000.0 || craft_rng.next_unit() < 0.52) {
         let id = wt.next_inst_id();
         wt.institutions.push(institution(
             id,
@@ -275,7 +275,7 @@ fn add_jeweler_and_glassworks(s: &Settlement, wt: &mut SettlementSite, craft_rng
         ));
     }
     // Glassworks (cities manufacturing glassware or large craft centers)
-    if pop >= 6_500.0 && (glass_avail || (pop >= 18_000.0 && craft_rng.next() < 0.48)) {
+    if pop >= 6_500.0 && (glass_avail || (pop >= 18_000.0 && craft_rng.next_unit() < 0.48)) {
         let id = wt.next_inst_id();
         wt.institutions.push(institution(
             id,

@@ -189,7 +189,7 @@ impl<'a> BurgPlacer<'a> {
         let use_substrate_toponym = sub_cid > 0
             && sub_str >= 150
             && (tier == AdministrativeTier::Provincial || score >= top40_hab_threshold)
-            && tp.toponym_rng.next() < 0.55;
+            && tp.toponym_rng.next_unit() < 0.55;
         let burg_namebase = resolve_culture_language_namebase(
             state,
             Some(if use_substrate_toponym {

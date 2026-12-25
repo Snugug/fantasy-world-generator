@@ -131,7 +131,7 @@ impl<'a> LandmarkContext<'a> {
         }
         debug_assert_eq!(candidates.len(), weights.len());
         let total: f64 = weights.iter().fold(0.0, |a, w| a + w);
-        let mut r = self.rng.next() * total;
+        let mut r = self.rng.next_unit() * total;
         let mut idx = 0;
         for (i, w) in weights.iter().enumerate() {
             r -= w;

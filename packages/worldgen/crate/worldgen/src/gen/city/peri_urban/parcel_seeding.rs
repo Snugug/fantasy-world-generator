@@ -174,12 +174,12 @@ impl PeriUrbanBelt<'_, '_> {
 
     /// One consistent crop per contiguous orchard/vineyard cluster, different between the two.
     fn pick_cluster_produce(&mut self, cluster_a_pref: Option<OrchardPrefer>, cluster_b_pref: Option<OrchardPrefer>) {
-        let roll_a = self.rng.next();
+        let roll_a = self.rng.next_unit();
         let cluster_a_prod = self.pick_orchard_cluster_produce(cluster_a_pref, roll_a);
-        let roll_b = (self.rng.next() + 0.45) % 1.0;
+        let roll_b = (self.rng.next_unit() + 0.45) % 1.0;
         let mut cluster_b_prod = self.pick_orchard_cluster_produce(cluster_b_pref, roll_b);
         if cluster_b_prod.label == cluster_a_prod.label {
-            let roll = (self.rng.next() + 0.68) % 1.0;
+            let roll = (self.rng.next_unit() + 0.68) % 1.0;
             cluster_b_prod = self.produce(CityGroundKind::Orchard, roll, true, false, false);
         }
         self.orchards.cluster_a_prod = Some(cluster_a_prod);

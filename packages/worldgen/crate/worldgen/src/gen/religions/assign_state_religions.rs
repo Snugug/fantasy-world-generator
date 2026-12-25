@@ -38,7 +38,7 @@ pub fn assign_state_religions(state: &mut WorldState, religions: &[Religion], gr
             continue;
         }
 
-        if matches!(p.regime, PolityRegime::Republic | PolityRegime::Oligarchy) && rng.next() < 0.1 {
+        if matches!(p.regime, PolityRegime::Republic | PolityRegime::Oligarchy) && rng.next_unit() < 0.1 {
             let p = &mut state.polities[pi];
             p.official_religion_ids = Vec::new();
             p.state_religion_id = None;
@@ -105,7 +105,7 @@ fn pick_state_religion(
         if r.form == ReligionForm::Mystery
             && ((p.regime != PolityRegime::Theocracy && p.regime != PolityRegime::Magocracy)
                 || hearth.polity_id != p.id
-                || rng.next() >= 0.15)
+                || rng.next_unit() >= 0.15)
         {
             continue;
         }

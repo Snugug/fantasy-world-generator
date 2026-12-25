@@ -43,7 +43,7 @@ impl BridgedLine {
 
 /// The points of a route's flat `[lon, lat, ...]` coordinates.
 pub(super) fn route_points(route: &Route) -> Vec<Point2D> {
-    route.coordinates.chunks_exact(2).map(|c| [c[0] as f64, c[1] as f64]).collect()
+    route.coordinates.as_chunks::<2>().0.iter().map(|c| [c[0] as f64, c[1] as f64]).collect()
 }
 
 /// Writes `out` back onto `route`: its coordinates, its shared spans moved onto the new points,

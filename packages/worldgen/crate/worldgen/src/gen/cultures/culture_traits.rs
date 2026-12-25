@@ -48,7 +48,7 @@ pub fn derive_culture_type(
     } else if hood.ocean_neighbors >= 2
         || is_island
         || (hood.ocean_neighbors >= 1
-            && (style == S::Polynesian || style == S::NorseScandinavian || style == S::NagaAmphibious || rng.next() < 0.65))
+            && (style == S::Polynesian || style == S::NorseScandinavian || style == S::NagaAmphibious || rng.next_unit() < 0.65))
     {
         candidate = CultureType::Naval;
     } else if elev > 750.0 || hood.max_relief > 240.0 || biome == Biome::Alpine {

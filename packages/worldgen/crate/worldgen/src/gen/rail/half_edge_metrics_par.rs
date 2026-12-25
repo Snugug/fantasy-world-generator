@@ -72,7 +72,6 @@ fn can_build_dry_edge(state: &WorldState, lake_idx: &LakePolygonIndex, ui: usize
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn eval_undirected_edge(
     state: &WorldState,
     tg: &TerrainGround,

@@ -12,6 +12,9 @@ use crate::core::{AdministrativeTier, Route, Settlement, WorldState};
 use crate::gen::rail_drawn_journeys::drawn_far_round_pairs_within;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+/// Pairs of station ids: a line's ends, or the stretches between its stations.
+type Ends = Vec<(u32, u32)>;
+
 /// The rule a main line's drawn track is read with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MainLineCheck {
@@ -166,7 +169,7 @@ impl<'s, 'a> MainLines<'s, 'a> {
 
     /// The stretches of report line `li` no other line runs over, if it is a main or bulk line
     /// not barred already; with its ends.
-    fn own_of(&self, li: usize) -> Option<(Vec<(u32, u32)>, Vec<(u32, u32)>)> {
+    fn own_of(&self, li: usize) -> Option<(Ends, Ends)> {
         let l = &self.rep.lines[li];
         let ids = &l.station_ids;
         if (l.kind != RailLineKind::Main && l.kind != RailLineKind::Bulk) || ids.len() < 2 {
@@ -238,7 +241,7 @@ impl<'s, 'a> MainLines<'s, 'a> {
             Base::FarRound(b) | Base::StopShort(b) | Base::Crowded(b) | Base::PassedSeat(b) => Some(fault_lands(b, self.st)),
             _ => None,
         };
-        let mut best: Option<(Vec<(u32, u32)>, Vec<DrawnFault>, f64)> = None;
+        let mut best: Option<(Ends, Vec<DrawnFault>, f64)> = None;
         // Prefer removing later-laid (lower-value) main/bulk lines first.
         for li in (0..self.rep.lines.len()).rev() {
             let Some((line_ends, own)) = self.own_of(li) else { continue };

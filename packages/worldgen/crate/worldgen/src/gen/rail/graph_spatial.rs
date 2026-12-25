@@ -221,7 +221,7 @@ impl PlanarRailGraphState<'_> {
     fn crosses_in(&mut self, squares: (usize, usize, usize, usize), u: u32, v: u32) -> bool {
         let (ax, ay, bx, by) = (self.node_nx(u), self.node_ny(u), self.node_nx(v), self.node_ny(v));
         let crosses = |seg: &BucketSeg| {
-            seg.u != u && seg.u != v && seg.v != u && seg.v != v && segments_properly_cross_2d(ax, ay, bx, by, seg.ax, seg.ay, seg.bx, seg.by)
+            seg.u != u && seg.u != v && seg.v != u && seg.v != v && segments_properly_cross_2d([ax, ay], [bx, by], [seg.ax, seg.ay], [seg.bx, seg.by])
         };
         let (x0, x1, y0, y1) = squares;
         if x0 == x1 && y0 == y1 {

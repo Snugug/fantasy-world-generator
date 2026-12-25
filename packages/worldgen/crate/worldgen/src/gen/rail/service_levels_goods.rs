@@ -29,7 +29,7 @@ impl GoodsFlows {
     }
 
     /// Bulk goods to spare go to the nearest port along the line.
-    fn to_ports(&mut self, spare: &mut [f64], at: &[f64], port_idx: &[usize]) {
+    fn send_to_ports(&mut self, spare: &mut [f64], at: &[f64], port_idx: &[usize]) {
         for i in 0..spare.len() {
             if spare[i] <= 0.0 || port_idx.contains(&i) {
                 continue;
@@ -47,7 +47,7 @@ impl GoodsFlows {
 
     /// What can be moved of a good goes from the calls with some to spare to those short of it, by
     /// their shortfall and nearness (`decay`).
-    fn to_markets(&mut self, spare: &[f64], short: &[f64], decay: &[f64]) {
+    fn send_to_markets(&mut self, spare: &[f64], short: &[f64], decay: &[f64]) {
         let n = spare.len();
         let total_spare = spare.iter().fold(0.0, |a, &b| a + b);
         let moved = f64::min(total_spare, short.iter().fold(0.0, |a, &b| a + b));
@@ -106,10 +106,10 @@ pub fn busiest_section_goods_tonnes(station_ids: &[u32], route_ids: &[u32], para
         let net: Vec<f64> = towns.iter().map(|s| s.map_or(0.0, |s| s.economy.surplus_deficit.get_or0(g))).collect();
         let mut spare: Vec<f64> = net.iter().map(|&v| f64::max(0.0, v)).collect();
         if BULK_EXPORT_GOODS.contains(&g) && !port_idx.is_empty() {
-            flows.to_ports(&mut spare, &at, &port_idx);
+            flows.send_to_ports(&mut spare, &at, &port_idx);
         }
         let short: Vec<f64> = net.iter().map(|&v| f64::max(0.0, -v)).collect();
-        flows.to_markets(&spare, &short, &decay);
+        flows.send_to_markets(&spare, &short, &decay);
     }
     flows.busiest() / DAYS_PER_YEAR
 }

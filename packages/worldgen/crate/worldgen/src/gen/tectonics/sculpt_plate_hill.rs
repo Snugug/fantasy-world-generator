@@ -150,7 +150,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                         v
                     }
                 };
-                let val = p * (0.9 + self.rng.next() * 0.2) * fbm_bias * damp;
+                let val = p * (0.9 + self.rng.next_unit() * 0.2) * fbm_bias * damp;
                 self.bfs_change[nb] = val as f32;
                 touched.push(nb);
                 if val > 1.0 {
@@ -190,7 +190,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 self.bfs_stamp[nb] = id;
                 let fbm_bias =
                     1.0 + 0.04 * self.detail_noise.fbm(self.cell_x[nb] as f64 * 5.0 - salt_x, self.cell_y[nb] as f64 * 5.0 + salt_y, 3);
-                let val = *pit_cur_pow.get_or_insert_with(|| f64::powf(cur_change, pit_pow)) * (0.9 + self.rng.next() * 0.2) * fbm_bias;
+                let val = *pit_cur_pow.get_or_insert_with(|| f64::powf(cur_change, pit_pow)) * (0.9 + self.rng.next_unit() * 0.2) * fbm_bias;
                 self.bfs_change[nb] = val as f32;
                 touched.push(nb);
                 if val > 1.0 {
@@ -250,7 +250,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                     Some(m) if m[nb] == 0 => 0.045,
                     _ => 0.0,
                 };
-                let jitter = (self.rng.next() - 0.5) * 0.026;
+                let jitter = (self.rng.next_unit() - 0.5) * 0.026;
                 let score = d * 0.85 + progress_penalty + water_penalty + off_band_penalty + jitter;
                 if score < best_score {
                     best_score = score;

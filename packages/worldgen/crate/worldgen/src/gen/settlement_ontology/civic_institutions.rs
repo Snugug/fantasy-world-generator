@@ -77,7 +77,7 @@ fn add_local_seats(part: &mut SettlementSite, tier: AdministrativeTier, pop: f64
         }
         part.parkland_name = Some("Commons Park");
     } else if prosperity >= 0.45 && pop >= 2_500.0 {
-        let kind = if part.rng.next() < 0.6 { K::Park } else { K::Garden };
+        let kind = if part.rng.next_unit() < 0.6 { K::Park } else { K::Garden };
         part.push_inst(Dom::Civic, kind, Sc::Minor, D::Dispersed, false, None);
         part.parkland_name = Some("Commons Park");
     }

@@ -68,7 +68,7 @@ pub(crate) fn bezier_by_angle(p0: [f64; 2], ctrl: [f64; 2], p2: [f64; 2]) -> Vec
     for k in 1..FINE {
         let t = k as f64 / FINE as f64;
         let d = dir_at(t);
-        let dot_v = f64::max(-1.0, f64::min(1.0, dot(d, last)));
+        let dot_v = crate::math::clamp_nan_hi(dot(d, last), -1.0, 1.0);
         // `acos` is strictly decreasing on [-1, 1], so it is only worked out inside the 1e-12 band at the step.
         let stepped = if dot_v < cos_arc - 1e-12 {
             true

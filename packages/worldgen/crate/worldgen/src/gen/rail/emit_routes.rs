@@ -25,15 +25,16 @@ struct Laid {
 
 /// A stretch to lay: its stations, the cells of its ends that run on track already laid
 /// (`pre`..=`suf` is its own), the trunks it leaves at either end, and its tangents at its stations.
-struct StretchEnds<'s> {
-    s_u: &'s Settlement,
-    s_v: &'s Settlement,
-    pre: usize,
-    suf: usize,
-    head_trunk: Option<usize>,
-    tail_trunk: Option<usize>,
-    at_u: Option<[f64; 2]>,
-    at_v: Option<[f64; 2]>,
+#[derive(Clone, Copy)]
+pub(super) struct StretchEnds<'s> {
+    pub(super) s_u: &'s Settlement,
+    pub(super) s_v: &'s Settlement,
+    pub(super) pre: usize,
+    pub(super) suf: usize,
+    pub(super) head_trunk: Option<usize>,
+    pub(super) tail_trunk: Option<usize>,
+    pub(super) at_u: Option<[f64; 2]>,
+    pub(super) at_v: Option<[f64; 2]>,
 }
 
 /// The stations of chain `ch` when it is a stretch to make a route for: two different stations, not
@@ -172,7 +173,7 @@ impl Emit<'_, '_> {
         let head_plan = head_trunk.and_then(|ht| self.prepare_trunk_junction(ht, ends.s_u, ch.cells[ends.pre], ch.cells[ends.pre + 1]));
         let tail_plan = tail_trunk.and_then(|tt| self.prepare_trunk_junction(tt, ends.s_v, ch.cells[ends.suf], ch.cells[ends.suf - 1]));
         let throats: &[f64] = if head_trunk.is_some() || tail_trunk.is_some() { &JUNCTION_THROATS_M } else { &[0.0] };
-        let max_choice = head_plan.as_ref().map_or(0, |p| p.len()).max(tail_plan.as_ref().map_or(0, |p| p.len())).min(64);
+        let max_choice = head_plan.as_ref().map_or(0, |p| p.line_count()).max(tail_plan.as_ref().map_or(0, |p| p.line_count())).min(64);
         let mut first: Option<(Laid, Option<OnTrunk>, Option<OnTrunk>)> = None;
         for &throat_meters in throats {
             let mut choice = 0usize;
@@ -188,7 +189,7 @@ impl Emit<'_, '_> {
                     super::emit_routes_par::prelay_choice_batch(
                         self,
                         ch,
-                        (ends.s_u, ends.s_v, ends.pre, ends.suf, ends.head_trunk, ends.tail_trunk, ends.at_u, ends.at_v),
+                        ends,
                         (head_plan.as_ref(), tail_plan.as_ref()),
                         throat_meters,
                         2..max_choice.min(8),
@@ -198,7 +199,7 @@ impl Emit<'_, '_> {
                     super::emit_routes_par::prelay_choice_batch(
                         self,
                         ch,
-                        (ends.s_u, ends.s_v, ends.pre, ends.suf, ends.head_trunk, ends.tail_trunk, ends.at_u, ends.at_v),
+                        ends,
                         (head_plan.as_ref(), tail_plan.as_ref()),
                         throat_meters,
                         choice..(choice + 6).min(max_choice),
@@ -264,7 +265,7 @@ impl Emit<'_, '_> {
             None => self.station_end(ch.v, ends.s_v, ends.at_v),
         };
         // The laid line is a function of these alone (and the world), so a later plan reads it back.
-        let key = LaidKey::new(cells_in, start, end, start_out, end_out, h.is_some(), t.is_some(), throat_meters, smooth);
+        let key = LaidKey::new(cells_in, (start, end, start_out, end_out), (h.is_some(), t.is_some()), throat_meters, smooth);
         let stretch = match self.args.memo.laid.get(&key) {
             Some(stretch) => stretch,
             None => {

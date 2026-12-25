@@ -138,7 +138,7 @@ impl<'a> RuralSiteGeometry<'a> {
                 | CityGroundKind::Terrace
                 | CityGroundKind::Garden
         ) {
-            let roll = self.rng.next();
+            let roll = self.rng.next_unit();
             let p = resolve_parcel_produce(
                 kind, site.regime, site.style, self.biome,
                 ParcelClimate { temp_c: self.temp_c, precip_mm: self.precip }, roll, None,

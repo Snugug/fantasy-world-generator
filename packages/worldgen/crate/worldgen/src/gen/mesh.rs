@@ -229,9 +229,9 @@ pub fn build_mesh(meta: &WorldMeta) -> MeshGraph {
     let mut write_idx = 0;
     for iy in 0..ny_count {
         for ix in 0..nx_count {
-            pts[write_idx] = (ix as f64 + 0.12 + rng.next() * 0.76) * step_x;
+            pts[write_idx] = (ix as f64 + 0.12 + rng.next_unit() * 0.76) * step_x;
             write_idx += 1;
-            pts[write_idx] = (iy as f64 + 0.12 + rng.next() * 0.76) * step_y;
+            pts[write_idx] = (iy as f64 + 0.12 + rng.next_unit() * 0.76) * step_y;
             write_idx += 1;
         }
     }

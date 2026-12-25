@@ -49,12 +49,12 @@ pub(super) fn build_coupled_island_split(
 ) -> Option<BuiltIslandSplit> {
     let SplitReach { flux, widths, start, end } = reach;
     let seg_n = end - start + 1;
-    let side_sign = if rng.next() < 0.5 { 1.0 } else { -1.0 }; // +1 => secondary LEFT, main RIGHT
-    let sec_share = 0.28 + 0.16 * rng.next();
+    let side_sign = if rng.next_unit() < 0.5 { 1.0 } else { -1.0 }; // +1 => secondary LEFT, main RIGHT
+    let sec_share = 0.28 + 0.16 * rng.next_unit();
     let main_share = 1.0 - sec_share;
     let main_scale = main_share.sqrt().max(0.68);
     let sec_scale = sec_share.sqrt().max(0.46);
-    let isl_salt = rng.next() * 61.0;
+    let isl_salt = rng.next_unit() * 61.0;
 
     let orig_spine: Vec<Point2D> = pts[start..=end].to_vec();
     let isl_half_w = island_w_m * 0.44;

@@ -195,7 +195,7 @@ impl BuildingPlacer<'_, '_> {
         use CityBuildingKind as K;
         if base_kind == K::Residential || base_kind == K::Commercial || base_kind == K::Workshop {
             if !self.grain_hubs.is_empty() && near_any_pt(px, py, &self.grain_hubs, 95.0) {
-                let gr = rng.next();
+                let gr = rng.next_unit();
                 if gr < 0.36 {
                     return K::Granary;
                 }
@@ -207,7 +207,7 @@ impl BuildingPlacer<'_, '_> {
                 }
             }
             if !self.freight_hubs.is_empty() && near_any_pt(px, py, &self.freight_hubs, 110.0) {
-                let fr = rng.next();
+                let fr = rng.next_unit();
                 if fr < 0.44 {
                     return K::Warehouse;
                 }
@@ -219,7 +219,7 @@ impl BuildingPlacer<'_, '_> {
                 }
             }
             if !self.craft_hubs.is_empty() && near_any_pt(px, py, &self.craft_hubs, 82.0) {
-                let cr = rng.next();
+                let cr = rng.next_unit();
                 if cr < 0.36 {
                     return K::Workshop;
                 }

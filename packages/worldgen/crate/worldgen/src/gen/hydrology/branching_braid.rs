@@ -60,8 +60,8 @@ pub fn build_bank_first_braid(
     let n_threads = draw_thread_count(w_avg, rng);
 
     // 1. Place the navigable main thalweg smoothly along ONE clear outer lane (`main_side ∈ {-1, +1}`).
-    let main_side = if rng.next() < 0.5 { 1.0 } else { -1.0 };
-    let main_salt = rng.next() * 41.0;
+    let main_side = if rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
+    let main_salt = rng.next_unit() * 41.0;
     let belt = BraidBelt { surf, orig_spine: &orig_spine, span_m, max_belt_hw, main_salt };
     let (mut main_woven, main_off_arr) = belt.weave_main_thalweg(main_side);
     let (left_outer, right_outer) = belt.outer_banks(&widths[start..=end]);
@@ -126,11 +126,11 @@ fn braidplain_outer_ring(braid_poly: &RiverWaterPolygon) -> Option<Vec<Point2D>>
 /// Draws how many secondary threads (`2..=5`) a reach of mean width `w_avg` splits into.
 fn draw_thread_count(w_avg: f64, rng: &mut Prng) -> usize {
     let base_threads: usize = if w_avg >= 180.0 {
-        3 + (rng.next() * 3.0).floor() as usize
+        3 + (rng.next_unit() * 3.0).floor() as usize
     } else if w_avg >= 95.0 {
-        2 + (rng.next() * 3.0).floor() as usize
+        2 + (rng.next_unit() * 3.0).floor() as usize
     } else {
-        2 + usize::from(rng.next() > 0.45)
+        2 + usize::from(rng.next_unit() > 0.45)
     };
     base_threads.clamp(2, 5)
 }

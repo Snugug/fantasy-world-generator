@@ -43,38 +43,42 @@ pub type SavedKept = Vec<FxHashMap<LineKey, f64>>;
 
 /// A line's stops (as hour-matrix indices) and the hours along it to each, stored inline up to
 /// [`INLINE_STOPS`].
-pub(super) enum LineStops {
-    Inline { len: usize, at: [usize; INLINE_STOPS], along: [f64; INLINE_STOPS] },
-    Heap { at: Vec<usize>, along: Vec<f64> },
+pub(super) struct LineStops {
+    len: usize,
+    at: [usize; INLINE_STOPS],
+    along: [f64; INLINE_STOPS],
+    /// The stops and hours of a line with more stops than the inline room holds (empty otherwise).
+    long: (Vec<usize>, Vec<f64>),
 }
 
 impl LineStops {
     pub(super) fn new(idx: &FxHashMap<u32, usize>, stops: &[u32], leg_hours: &[f64]) -> Self {
         let len = stops.len();
+        let mut at = [0usize; INLINE_STOPS];
+        let mut along = [0.0f64; INLINE_STOPS];
         if len <= INLINE_STOPS {
-            let mut at = [0usize; INLINE_STOPS];
-            let mut along = [0.0f64; INLINE_STOPS];
             for (i, id) in stops.iter().enumerate() {
                 at[i] = idx[id];
             }
             for (i, &lh) in leg_hours.iter().enumerate() {
                 along[i + 1] = along[i] + lh;
             }
-            return LineStops::Inline { len, at, along };
+            return LineStops { len, at, along, long: Default::default() };
         }
-        let mut along: Vec<f64> = Vec::with_capacity(leg_hours.len() + 1);
-        along.push(0.0);
+        let mut long_along: Vec<f64> = Vec::with_capacity(leg_hours.len() + 1);
+        long_along.push(0.0);
         for &lh in leg_hours {
-            along.push(along[along.len() - 1] + lh);
+            long_along.push(long_along[long_along.len() - 1] + lh);
         }
-        LineStops::Heap { at: stops.iter().map(|id| idx[id]).collect(), along }
+        LineStops { len, at, along, long: (stops.iter().map(|id| idx[id]).collect(), long_along) }
     }
 
     #[inline]
     pub(super) fn slices(&self) -> (&[usize], &[f64]) {
-        match self {
-            LineStops::Inline { len, at, along } => (&at[..*len], &along[..*len]),
-            LineStops::Heap { at, along } => (at.as_slice(), along.as_slice()),
+        if self.len <= INLINE_STOPS {
+            (&self.at[..self.len], &self.along[..self.len])
+        } else {
+            (self.long.0.as_slice(), self.long.1.as_slice())
         }
     }
 

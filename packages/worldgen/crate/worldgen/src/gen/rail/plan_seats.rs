@@ -67,7 +67,7 @@ impl<'a> Plan<'a> {
             let (ra, rb) = (find_ro(&plan.world.parent, c.a.id), find_ro(&plan.world.parent, c.b.id));
             (ra == pp && rb == qq) || (ra == qq && rb == pp)
         };
-        if self.lay_best_where(&want, RailLineKind::Link, None) {
+        if self.lay_best_where(want, RailLineKind::Link, None) {
             return true;
         }
         let (starts, piece_q) = self.capital_pieces(p, pp, qq);

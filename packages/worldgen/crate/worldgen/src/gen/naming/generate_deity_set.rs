@@ -18,7 +18,7 @@ fn deity(id: String, name: String, kind: SacredFigureKind, epithet: &str, sphere
 
 /// One supreme deity, or sometimes a rival pair.
 fn sovereign_deities(base: &Namebase, rng: &mut Prng, used: &mut FxHashSet<String>) -> Vec<Deity> {
-    if rng.next() < 0.3 {
+    if rng.next_unit() < 0.3 {
         let [first, second] = *rng.pick(DUALISM_PAIRS);
         let n1 = generate_markov_word(base, rng, Some(&mut *used));
         let a = deity("deity-1".into(), n1, SacredFigureKind::Deity, first.epithet, first.sphere, DeityRank::Supreme);

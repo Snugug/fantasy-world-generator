@@ -128,9 +128,7 @@ pub fn precompute_half_edge_metrics<'a>(
         if g.origin.len() != total {
             let mut orig = vec![0u32; total];
             for u in 0..mesh.cell_count as usize {
-                for he in mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize {
-                    orig[he] = u as u32;
-                }
+                orig[mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize].fill(u as u32);
             }
             g.origin = Rc::new(orig);
         }
@@ -199,13 +197,13 @@ impl HalfEdgeMetrics<'_> {
 
     fn ensure_fill(&mut self, h: usize) -> u8 {
         self.filled[h] = 1;
-        if let Some(code) = self.from_kept(h) {
+        if let Some(code) = self.kept_stage(h) {
             return code;
         }
         // A step no plan has read: those around it are read with it (and kept), where the ground is kept.
         if self.has_kept {
             self.warm_around(h);
-            if let Some(code) = self.from_kept(h) {
+            if let Some(code) = self.kept_stage(h) {
                 return code;
             }
         }
@@ -244,7 +242,7 @@ impl HalfEdgeMetrics<'_> {
 
     /// What an earlier plan read of this step on the ground, where one did (the same but for the
     /// barred steps): its `valid_dry` code, else None.
-    fn from_kept(&mut self, h: usize) -> Option<u8> {
+    fn kept_stage(&mut self, h: usize) -> Option<u8> {
         if !self.has_kept {
             return None;
         }

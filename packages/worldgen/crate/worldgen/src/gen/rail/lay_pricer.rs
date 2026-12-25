@@ -1,6 +1,7 @@
 //! What a chord of a stretch costs: read once per pair of points (and kept by key for the world),
 //! priced for its grade, height, tunnels, turns and the water it crosses.
 
+use std::cmp::Ordering;
 use rustc_hash::FxHashMap;
 
 use crate::core::WorldState;
@@ -158,7 +159,7 @@ impl<'a> Pricer<'a> {
         let mut breach = self.chord_breach(ch);
         let comp = ch.sustained_grade * (1.0 + rules.curve_grade_compensation_factor * f64::sin(turn * 0.5));
         let mult = self.multiplier(ch, cell);
-        if !(comp > rules.ruling_gradient) {
+        if comp.partial_cmp(&rules.ruling_gradient) != Some(Ordering::Greater) {
             return (self.open_cost(ch, mult, ch.sustained_grade), breach);
         }
         let Some(tunnel_grade) = rules.tunnel_grade.filter(|_| ch.tunnel_meters > 0.0) else {

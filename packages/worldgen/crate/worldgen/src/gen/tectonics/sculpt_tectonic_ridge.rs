@@ -49,7 +49,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 break;
             }
             self.bfs_stamp[nb] = id;
-            self.bfs_change[nb] = (self.bfs_change[spur_cur] as f64 * (0.70 + self.rng.next() * 0.16)) as f32;
+            self.bfs_change[nb] = (self.bfs_change[spur_cur] as f64 * (0.70 + self.rng.next_unit() * 0.16)) as f32;
             queue.push(nb);
             touched.push(nb);
             spur_cur = nb;
@@ -75,7 +75,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                 if self.bfs_stamp[nb] == id {
                     continue;
                 }
-                let next_val = *cur_pow.get_or_insert_with(|| f64::powf(cur_val, self.line_power)) * (0.87 + self.rng.next() * 0.26);
+                let next_val = *cur_pow.get_or_insert_with(|| f64::powf(cur_val, self.line_power)) * (0.87 + self.rng.next_unit() * 0.26);
                 if next_val > 1.6 {
                     self.bfs_stamp[nb] = id;
                     self.bfs_change[nb] = next_val as f32;

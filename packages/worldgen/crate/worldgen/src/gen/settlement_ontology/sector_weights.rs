@@ -152,5 +152,5 @@ fn finish_settlement(
     s.wards = aw.wards;
     let planet_radius_meters = state.meta.planet_radius_meters;
     let rng = &mut wt.rng;
-    s.boundary_polygon = build_settlement_boundary(s.lon, s.lat, s.population, planet_radius_meters, || rng.next());
+    s.boundary_polygon = build_settlement_boundary(s.lon, s.lat, s.population, planet_radius_meters, || rng.next_unit());
 }

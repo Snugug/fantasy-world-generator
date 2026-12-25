@@ -214,7 +214,7 @@ fn random_points(rng: &mut impl FnMut() -> f64, b: &GeoBounds, n: usize) -> Vec<
 fn measure_spatial_queries(state: &WorldState) -> [StageSample; 2] {
     let b = &state.meta.bounds;
     let mut prng = create_prng(2_026_999);
-    let mut rng = || prng.next();
+    let mut rng = || prng.next_unit();
     let queries_10k = random_points(&mut rng, b, 10_000);
     // Warm spatial grid once before measuring queries.
     black_box(find_nearest_cell(&state.mesh, queries_10k[0].0, queries_10k[0].1, 0.0));

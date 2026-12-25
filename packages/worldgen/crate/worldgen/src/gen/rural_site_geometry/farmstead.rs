@@ -66,7 +66,7 @@ impl<'a> RuralSiteGeometry<'a> {
     /// Draws the next roll and resolves what a parcel of `kind` grows on this farm.
     fn roll_parcel_produce(&mut self, kind: CityGroundKind) -> ParcelProduceInfo {
         let site = self.site;
-        let roll = self.rng.next();
+        let roll = self.rng.next_unit();
         resolve_parcel_produce(
             kind, site.regime, site.style, self.biome, ParcelClimate { temp_c: self.temp_c, precip_mm: self.precip },
             roll, None,

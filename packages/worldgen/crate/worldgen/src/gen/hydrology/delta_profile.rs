@@ -54,7 +54,7 @@ pub fn build_delta_mouth_bars(
         let bar_hw = (w_loc * 0.14).clamp(24.0, 90.0);
         let span_m = surf.dist_m(arm_pts[mid0], arm_pts[mid1]);
         if span_m <= bar_hw * 11.0 && span_m >= bar_hw * 3.2 {
-            let side = if rng.next() < 0.5 { 1.0 } else { -1.0 };
+            let side = if rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
             let off = side * (bar_hw + w_loc * 0.14).min(w_loc * 0.34);
             if off.abs() > bar_hw + 12.0 {
                 let isl = super::bank_polygons::build_streamlined_island(
@@ -62,7 +62,7 @@ pub fn build_delta_mouth_bars(
                     &arm_pts[mid0..=mid1],
                     off,
                     bar_hw,
-                    rng.next() * 71.0,
+                    rng.next_unit() * 71.0,
                 );
                 if isl.len() >= 5 {
                     islands.push((isl, crate::core::RiverIslandKind::DeltaLobe));

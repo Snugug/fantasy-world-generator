@@ -182,19 +182,13 @@ pub struct LaidKey {
     pub throat_bits: u64,
 }
 
+/// Where a stretch to lay starts and ends, and the way it leaves each end where that is held.
+pub type LaidEnds = ([f64; 2], [f64; 2], Option<[f64; 2]>, Option<[f64; 2]>);
+
 impl LaidKey {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        cells_in: &[u32],
-        start: [f64; 2],
-        end: [f64; 2],
-        start_out: Option<[f64; 2]>,
-        end_out: Option<[f64; 2]>,
-        h: bool,
-        t: bool,
-        throat_meters: f64,
-        smooth: bool,
-    ) -> Self {
+    /// The key of the stretch over `cells_in` between `ends`, leaving a trunk at its head (`h`)
+    /// or tail (`t`) with a throat of `throat_meters`, smoothed or not.
+    pub fn new(cells_in: &[u32], (start, end, start_out, end_out): LaidEnds, (h, t): (bool, bool), throat_meters: f64, smooth: bool) -> Self {
         let pair = |d: [f64; 2]| [key_bits(d[0]), key_bits(d[1])];
         Self {
             cells: cells_in.to_vec(),

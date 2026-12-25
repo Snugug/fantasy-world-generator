@@ -57,15 +57,12 @@ pub fn rail_deep_dry(state: &WorldState) -> Vec<u8> {
 
 /// Whether the Mercator segment (ax, ay)-(bx, by) keeps to dry land and to the ground between its
 /// ends (`samples` points read where it is not plainly inland); `deep_dry` is `rail_deep_dry(state)`.
-#[allow(clippy::too_many_arguments)]
 pub fn merc_segment_stays_dry_land(
     tg: &TerrainGround,
     state: &WorldState,
     deep_dry: &[u8],
-    ax: f64,
-    ay: f64,
-    bx: f64,
-    by: f64,
+    [ax, ay]: [f64; 2],
+    [bx, by]: [f64; 2],
     hint_cell: u32,
     samples: u32,
 ) -> bool {

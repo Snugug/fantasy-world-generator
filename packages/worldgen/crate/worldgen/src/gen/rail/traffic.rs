@@ -153,7 +153,7 @@ fn carried_by_pair(
         let search = searches.entry(st_a.0).or_insert_with(|| rail_meters_over(links, st_a.0));
         let Some(&meters) = search.meters.get(&st_b.0) else { continue };
         let by_rail = p.tonnes * share_by_rail(st_a.1 + st_b.1 + rail_journey_cost(meters / 1000.0), p.present_cost);
-        if !(by_rail > 0.0) {
+        if by_rail <= 0.0 || by_rail.is_nan() {
             continue;
         }
         let mut at = st_b.0;

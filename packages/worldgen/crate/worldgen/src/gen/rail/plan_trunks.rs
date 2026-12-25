@@ -186,7 +186,7 @@ impl<'a> Plan<'a> {
                 let (x, y) = (find_ro(&p.world.parent, c.a.id), find_ro(&p.world.parent, c.b.id));
                 apart_ref.iter().any(|&(pp, qq)| (x == pp && y == qq) || (x == qq && y == pp))
             };
-            if self.lay_best_where(&joins, RailLineKind::Link, None) {
+            if self.lay_best_where(joins, RailLineKind::Link, None) {
                 continue;
             }
             if !apart.iter().any(|&(pp, qq)| self.cross_between(pp, qq, ends)) {

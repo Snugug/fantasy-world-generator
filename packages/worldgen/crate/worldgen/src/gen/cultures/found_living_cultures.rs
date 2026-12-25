@@ -192,7 +192,7 @@ fn settler_style(
         if must_replace
             || (best_alt != architectural_style
                 && best_alt_fit >= sphere_fit + 0.75
-                && epoch_rng.next() < (if is_major { 0.3 } else { 0.55 }))
+                && epoch_rng.next_unit() < (if is_major { 0.3 } else { 0.55 }))
         {
             architectural_style = best_alt;
         }

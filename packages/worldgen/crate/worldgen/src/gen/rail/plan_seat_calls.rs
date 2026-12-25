@@ -1,6 +1,7 @@
 //! Seats called at by a stretch passing them: the stretch laid again through the seat, or, where
 //! that was barred, a line through the seat beside it.
 
+use std::cmp::Ordering;
 use std::f64::consts::PI;
 
 use rustc_hash::FxHashSet;
@@ -175,6 +176,6 @@ impl<'a> Plan<'a> {
         }
         let Some(im) = p.iter().position(|&c| c == m.cell_id).filter(|&i| i > 0 && i < p.len() - 1) else { return false };
         let carry = -f64::cos((THROUGH_RUNNING_MAX_TURN_DEG * PI) / 180.0);
-        !(dot(self.world.dir_of(m.cell_id, p[im - 1]), self.world.dir_of(m.cell_id, p[im + 1])) > carry)
+        dot(self.world.dir_of(m.cell_id, p[im - 1]), self.world.dir_of(m.cell_id, p[im + 1])).partial_cmp(&carry) != Some(Ordering::Greater)
     }
 }

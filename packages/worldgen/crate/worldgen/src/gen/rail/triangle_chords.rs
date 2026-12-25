@@ -206,7 +206,7 @@ impl Triangles<'_> {
             segs.extend(curve_ll.windows(2).map(|w| (w[0][0], w[0][1], w[1][0], w[1][1], None, -1)));
             let chord = {
                 let legs = &self.legs_at[&station];
-                build_chord_route(self.rail_routes, station, &legs[i], &legs[j], ka, kb, &curve_ll, self.next_id)
+                build_chord_route(self.rail_routes, station, (&legs[i], ka), (&legs[j], kb), &curve_ll, self.next_id)
             };
             let breaches = self
                 .breaches
@@ -269,7 +269,7 @@ impl Triangles<'_> {
                 let Some(curve_ll) = chord_curve(local, a, b, ka, kb, d) else { continue };
                 (ka, kb, curve_ll)
             };
-            if self.chord_clear(local, station, i, j, ka, kb, &curve_ll) {
+            if self.chord_clear(local, station, (i, ka), (j, kb), &curve_ll) {
                 return Some((ka, kb, curve_ll));
             }
         }
@@ -278,7 +278,7 @@ impl Triangles<'_> {
 
     /// Whether the chord's curve keeps to dry land and crosses no track (only the two segments of
     /// each line it leaves from are its own).
-    fn chord_clear(&mut self, local: LocalFrame, station: u32, i: usize, j: usize, ka: usize, kb: usize, curve_ll: &[[f64; 2]]) -> bool {
+    fn chord_clear(&mut self, local: LocalFrame, station: u32, (i, ka): (usize, usize), (j, kb): (usize, usize), curve_ll: &[[f64; 2]]) -> bool {
         let mut prev_cell = local.cell_id as usize;
         for &[lon, lat] in curve_ll {
             let c = find_nearest_cell(&self.state.mesh, lon, lat, prev_cell as f64);

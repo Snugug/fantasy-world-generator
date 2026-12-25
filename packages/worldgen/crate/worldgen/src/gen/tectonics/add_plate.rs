@@ -29,8 +29,8 @@ pub struct RegimePlatesAddPlate {
 
 /// Initializes empty plate collections and random axis flip flags for a regime build.
 pub fn regime_plates_add_plate(args: &mut BuildRegimePlatesArgs<'_>) -> RegimePlatesAddPlate {
-    let flip_x = args.rng.next() < 0.5;
-    let flip_y = args.rng.next() < 0.5;
+    let flip_x = args.rng.next_unit() < 0.5;
+    let flip_y = args.rng.next_unit() < 0.5;
     RegimePlatesAddPlate {
         used_names: FxHashSet::default(),
         plates: Vec::new(),
@@ -82,8 +82,8 @@ impl RegimePlatesAddPlate {
             y: cy - sin_s * half_span * main_y,
             weight: weight * rng.range(0.9, 1.08),
         });
-        if rng.next() < 0.5 {
-            let sign = if rng.next() < 0.5 { 1.0 } else { -1.0 };
+        if rng.next_unit() < 0.5 {
+            let sign = if rng.next_unit() < 0.5 { 1.0 } else { -1.0 };
             let perp = strike + sign * rng.range(1.1, 2.0);
             let rad = rng.range(sub_seed_spread * 0.35, sub_seed_spread * 0.7);
             seeds.push(PlateSeed {

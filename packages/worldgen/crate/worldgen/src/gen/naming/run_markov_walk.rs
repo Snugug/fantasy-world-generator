@@ -312,7 +312,7 @@ pub fn run_markov_walk(
         valid1.extend(raw1.iter().copied().filter(|&c| filter_fn(c)));
 
         let prefer_backoff =
-            small_corpus && attempt > 0 && valid1.len() > 1 && (valid2.len() <= 1 || rng.next() < 0.35);
+            small_corpus && attempt > 0 && valid1.len() > 1 && (valid2.len() <= 1 || rng.next_unit() < 0.35);
 
         let chosen: char = if !prefer_backoff && !valid2.is_empty() {
             *rng.pick(&valid2)

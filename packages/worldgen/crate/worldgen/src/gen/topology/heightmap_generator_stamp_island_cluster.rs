@@ -57,8 +57,8 @@ impl<'m> HeightmapGenerator<'m> {
         };
 
         let base_offset = self.rng.range(0.36, 0.64);
-        let s_amp = self.rng.range(0.08, 0.16) * (if self.rng.next() < 0.5 { 1.0 } else { -1.0 });
-        let s_amp2 = self.rng.range(0.035, 0.075) * (if self.rng.next() < 0.5 { 1.0 } else { -1.0 });
+        let s_amp = self.rng.range(0.08, 0.16) * (if self.rng.next_unit() < 0.5 { 1.0 } else { -1.0 });
+        let s_amp2 = self.rng.range(0.035, 0.075) * (if self.rng.next_unit() < 0.5 { 1.0 } else { -1.0 });
         let s_phase = self.rng.range(0.0, PI * 2.0);
         let s_phase2 = self.rng.range(0.0, PI * 2.0);
         let skew = self.rng.range(-0.18, 0.18);
@@ -141,7 +141,7 @@ impl<'m> HeightmapGenerator<'m> {
                     let across = (-dx * dir_y + dy * dir_x).abs();
                     let fbm =
                         self.warp_noise.fbm(self.raw_nx[nb] as f64 * 9.5 + tx * 7.0, self.raw_ny[nb] as f64 * 9.5 - ty * 7.0, 2);
-                    let score = along * 1.4 - across * 1.8 + fbm * 0.14 + self.rng.next() * 0.06;
+                    let score = along * 1.4 - across * 1.8 + fbm * 0.14 + self.rng.next_unit() * 0.06;
                     if score > best_score {
                         best_score = score;
                         best_cand = nb as i64;
@@ -177,7 +177,7 @@ impl<'m> HeightmapGenerator<'m> {
         }
         self.island_moat_cells.extend_from_slice(&moat_list);
         for (i, &c) in cluster.iter().enumerate() {
-            let falloff = if i == 0 { 1.0 } else { 0.78 + self.rng.next() * 0.18 };
+            let falloff = if i == 0 { 1.0 } else { 0.78 + self.rng.next_unit() * 0.18 };
             self.h[c] = f64::max(26.0, peak_h * falloff) as f32;
         }
     }

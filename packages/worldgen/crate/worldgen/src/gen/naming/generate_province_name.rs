@@ -120,7 +120,7 @@ fn province_form(regime: PolityRegime, rng: &mut Prng, options: &ProvinceNamingO
         rng.pick(capital_province_forms(regime)).to_string()
     } else if let (true, Some(border)) = (options.is_border_province, border_province_forms(regime)) {
         let border_chance = if regime == PolityRegime::Stratocracy { 0.55 } else { 0.45 };
-        if rng.next() < border_chance {
+        if rng.next_unit() < border_chance {
             rng.pick(border).to_string()
         } else {
             rng.pick(standard_province_forms(regime)).to_string()
@@ -177,7 +177,7 @@ fn coined_province_name(base: &Namebase, rules: &SuffixRules<'_>, rng: &mut Prng
     let suffix_pool = &rules.pool;
     for attempt in 0..16 {
         let stem = generate_markov_word(base, rng, None);
-        let cand = if attempt < 8 && rng.next() < 0.45 {
+        let cand = if attempt < 8 && rng.next_unit() < 0.45 {
             let rule = pick_weighted_rule(suffix_pool, rng);
             apply_state_suffix(&stem, &rule.suffix)
         } else {
@@ -228,7 +228,7 @@ pub fn generate_province_name(
     let rules = regime_suffix_rules(base, regime, &ia_rule);
 
     let mut name: Option<String> = None;
-    let prefer_seat_derived = rng.next() < 0.55;
+    let prefer_seat_derived = rng.next_unit() < 0.55;
 
     if prefer_seat_derived {
         name = seat_derived_name(&clean_seat, &rules, rng, &mut used_names);

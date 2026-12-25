@@ -93,26 +93,26 @@ fn lake_name_candidate(kind: WaterbodyKind, title_stem: &str, area_km2: f64, ele
                 format!("{title_stem} Salt Sea")
             } else {
                 let suffixes = ["Salt Lake", "Salina", "Salt Mere"];
-                let suf = suffixes[(lake_rng.next() * suffixes.len() as f64) as usize % suffixes.len()];
+                let suf = suffixes[(lake_rng.next_unit() * suffixes.len() as f64) as usize % suffixes.len()];
                 format!("{title_stem} {suf}")
             }
         }
         WaterbodyKind::FreshwaterLake | WaterbodyKind::Ocean => {
             // `Tarn` is STRICTLY restricted to small alpine cirque lakes (`elev >= 900 m && area <= 180 km²`).
             if elev >= 900.0 && area_km2 <= 180.0 {
-                if lake_rng.next() < 0.72 {
+                if lake_rng.next_unit() < 0.72 {
                     format!("{title_stem} Tarn")
                 } else {
                     format!("Loch {title_stem}")
                 }
             } else if area_km2 >= 1500.0 {
-                if lake_rng.next() < 0.65 {
+                if lake_rng.next_unit() < 0.65 {
                     format!("Lake {title_stem}")
                 } else {
                     format!("{title_stem} Water")
                 }
             } else if elev >= 450.0 {
-                let pick = lake_rng.next();
+                let pick = lake_rng.next_unit();
                 if pick < 0.45 {
                     format!("Loch {title_stem}")
                 } else if pick < 0.80 {
@@ -121,7 +121,7 @@ fn lake_name_candidate(kind: WaterbodyKind, title_stem: &str, area_km2: f64, ele
                     format!("{title_stem} Water")
                 }
             } else {
-                let pick = lake_rng.next();
+                let pick = lake_rng.next_unit();
                 if pick < 0.50 {
                     format!("Lake {title_stem}")
                 } else if pick < 0.82 {

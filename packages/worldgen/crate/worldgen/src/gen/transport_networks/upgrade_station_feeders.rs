@@ -241,7 +241,7 @@ impl FeederJudge<'_> {
                 None => 0.0,
             };
         }
-        if !(tonnes > 0.0) {
+        if tonnes <= 0.0 || tonnes.is_nan() {
             return None;
         }
         let mut build_cost_by_polity: BTreeMap<u32, f64> = BTreeMap::new();

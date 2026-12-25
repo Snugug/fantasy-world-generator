@@ -120,9 +120,7 @@ impl PavingContext<'_> {
         let tier = if net.completes_partial_pair(r) {
             5
         } else if u_paved && v_paved {
-            if !net.same_component(u, v) {
-                4
-            } else if best_tier <= 4 && !net.has_short_paved_path(u, v, CORRIDOR_GAP_DETOUR_RATIO * km) {
+            if !net.same_component(u, v) || (best_tier <= 4 && !net.has_short_paved_path(u, v, CORRIDOR_GAP_DETOUR_RATIO * km)) {
                 4
             } else {
                 2

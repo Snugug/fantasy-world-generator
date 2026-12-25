@@ -88,8 +88,8 @@ impl<'r> WetRun<'r> {
         let same_bank = self.w.bank_side(&mid_hit, self.entry_dry()) * self.w.bank_side(&mid_hit, self.exit_dry()) > 0.0;
         let align = compute_wet_run_alignment(self.pts, self.hits, self.start, self.end, self.w.m_per_deg);
         if !follows_river(self.len_m, self.max_w, align, same_bank) {
-            for k in self.start..=self.end {
-                out.push(self.pts[k], false);
+            for &pt in &self.pts[self.start..=self.end] {
+                out.push(pt, false);
             }
             return;
         }

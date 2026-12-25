@@ -53,7 +53,7 @@ fn leaned_axis(g: &PlanarRailGraphState, station: u32, a: [f64; 2], b: [f64; 2],
         let axis = [ax / len, ay / len];
         chosen.get_or_insert(axis);
         let dry_to = |sign: f64| {
-            merc_segment_stays_dry_land(g.tg, g.state, deep_dry, sx, sy, sx + sign * axis[0] * reach, sy + sign * axis[1] * reach, station, 6)
+            merc_segment_stays_dry_land(g.tg, g.state, deep_dry, [sx, sy], [sx + sign * axis[0] * reach, sy + sign * axis[1] * reach], station, 6)
         };
         if dry_to(1.0) && dry_to(-1.0) {
             return axis;

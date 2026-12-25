@@ -150,10 +150,10 @@ impl<'a> RuralSitePlacer<'a> {
         } else if setting.slope >= 0.025 {
             self.b_part.flow_angle[c as usize] as f64 + PI * 0.5
         } else {
-            (site_rng.next() - 0.5) * PI
+            (site_rng.next_unit() - 0.5) * PI
         };
 
-        let radius_roll = site_rng.next();
+        let radius_roll = site_rng.next_unit();
         self.push_site(&setting, &desc, full_name, orientation_rad, radius_roll);
 
         self.used_site_cells.insert(orig_c);
@@ -203,7 +203,7 @@ impl<'a> RuralSitePlacer<'a> {
 
     /// Describes the site, re-rolling a gem mine whose specialty an earlier mine already has.
     fn describe_site(&mut self, setting: &SiteSetting, site_rng: &mut Prng) -> SiteDescriptor {
-        let mut desc = setting.describe(site_rng.next());
+        let mut desc = setting.describe(site_rng.next_unit());
         if setting.kind == RuralSiteKind::Mine && desc.goods.contains(&TradeGood::Gems) {
             if self.seen_gem_specialties.contains(desc.specialty) {
                 let max_gem_roll = if setting.seismic >= 95.0 || setting.elev >= 1100.0 {
@@ -214,7 +214,7 @@ impl<'a> RuralSitePlacer<'a> {
                     0.31
                 };
                 for _attempt in 0..12 {
-                    let alt = setting.describe(site_rng.next() * max_gem_roll);
+                    let alt = setting.describe(site_rng.next_unit() * max_gem_roll);
                     if alt.goods.contains(&TradeGood::Gems) && !self.seen_gem_specialties.contains(alt.specialty) {
                         desc = alt;
                         break;
@@ -234,7 +234,7 @@ impl<'a> RuralSitePlacer<'a> {
             .and_then(|c| b_part.namebase_by_id.get(&c.namebase_id).copied())
             .or(b_part.default_nb)
             .map(|i| &state.namebases[i]);
-        let suffix_idx = (site_rng.next() * desc.suffixes.len() as f64).floor();
+        let suffix_idx = (site_rng.next_unit() * desc.suffixes.len() as f64).floor();
         let suffix = desc.suffixes.get(suffix_idx as usize).copied().unwrap_or("Works");
         let mut base_name = match nb {
             Some(nb) => generate_burg_name(nb, site_rng, Some(&mut self.used_names)),

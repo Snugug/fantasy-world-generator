@@ -134,7 +134,7 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let want = |_p: &Plan<'a>, c: &Candidate<'a>| std::ptr::eq(c.a, cap) || std::ptr::eq(c.b, cap);
-            if self.lay_best_where(&want, RailLineKind::Main, None) {
+            if self.lay_best_where(want, RailLineKind::Main, None) {
                 continue;
             }
             let pool = self.on_land_stations(land);
@@ -220,7 +220,7 @@ impl<'a> Plan<'a> {
         };
         let kind = if rings_ok { RailLineKind::Late } else { RailLineKind::Main };
         let seat = if rings_ok { Some(m.id) } else { None };
-        if self.lay_best_where(&want, kind, seat) {
+        if self.lay_best_where(want, kind, seat) {
             return;
         }
         for st in self.major_tries(m, land, rings_ok) {

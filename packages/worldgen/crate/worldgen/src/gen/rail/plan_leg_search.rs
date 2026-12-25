@@ -24,7 +24,7 @@ const BWD_POTENTIAL_AT: u64 = 800;
 /// `acos`, its argument clamped to [-1, 1].
 #[inline]
 pub(super) fn clamp_acos(x: f64) -> f64 {
-    f64::acos(f64::max(-1.0, f64::min(1.0, x)))
+    crate::math::clamp_acos(x)
 }
 
 /// Returns the directed half-edge from `u` to `v`, if `v` is a neighbor of `u`.

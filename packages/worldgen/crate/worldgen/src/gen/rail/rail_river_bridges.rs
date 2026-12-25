@@ -17,6 +17,9 @@ use crate::gen::spline::Point2D;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+/// A route by index: its points, and the stretches it is made of (each by index, and whether read backwards).
+type RouteStretches = (usize, Vec<Point2D>, Vec<(usize, bool)>);
+
 /// Cleans every rail route against the water and writes its bridge spans, keeping its station
 /// ends, tunnels and shared spans; then fairs the turnouts at junctions.
 pub(crate) fn sanitize_and_bridge_rail_routes(state: &WorldState, routes: &mut [Route], laid_ground: &mut LaidGround) {
@@ -27,7 +30,7 @@ pub(crate) fn sanitize_and_bridge_rail_routes(state: &WorldState, routes: &mut [
     let junctions = collect_rail_junction_vertices(routes);
     let mut index_by_key = FxHashMap::default();
     let mut unique_stretches = Vec::new();
-    let mut per_route: Vec<(usize, Vec<Point2D>, Vec<(usize, bool)>)> = Vec::new();
+    let mut per_route: Vec<RouteStretches> = Vec::new();
     for (ri, route) in routes.iter().enumerate() {
         if route.medium != RouteMedium::Rail || route.coordinates.len() < 4 {
             continue;

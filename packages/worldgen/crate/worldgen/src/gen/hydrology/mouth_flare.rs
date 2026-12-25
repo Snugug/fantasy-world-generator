@@ -97,15 +97,15 @@ impl<'a> MouthFlare<'a> {
         let n = self.pts.len();
         let (s_coast, _) = dry_coastal_slope(self.surf, self.pts);
         let w_fluv = self.widths[self.shore_idx].max(24.0);
-        let flare_mult = (2.4 + 2.0 * (mouth_flux / 350.0).clamp(0.0, 1.0) * (0.75 + 0.5 * rng.next())).clamp(2.2, 4.4);
+        let flare_mult = (2.4 + 2.0 * (mouth_flux / 350.0).clamp(0.0, 1.0) * (0.75 + 0.5 * rng.next_unit())).clamp(2.2, 4.4);
         let b0 = (w_fluv * flare_mult).clamp(w_fluv * 2.2, 2600.0);
         let slope_norm = (s_coast / 0.0012).clamp(0.6, 2.5);
         let lb = ((w_fluv * 42.0) / slope_norm)
             .clamp(4_500.0, 22_000.0)
             .min(self.total_river_len * 0.22)
             .max(1800.0);
-        let salt_l = rng.next() * 47.0;
-        let salt_r = rng.next() * 73.0;
+        let salt_l = rng.next_unit() * 47.0;
+        let salt_r = rng.next_unit() * 73.0;
         let funnel = EstuaryFunnel { w_fluv, b0, lb, salt_l, salt_r };
 
         for i in 0..n {
@@ -163,8 +163,8 @@ impl<'a> MouthFlare<'a> {
                 if widths[mid] >= 950.0 {
                     let isl_hw = (widths[mid] * 0.12).clamp(45.0, 150.0);
                     // Offset strictly clear of thalweg centerline!
-                    let off = (if rng.next() < 0.5 { 1.0 } else { -1.0 }) * (isl_hw + widths[mid] * 0.14);
-                    let ring = build_streamlined_island(self.surf, &self.pts[s0..=s1], off, isl_hw, rng.next() * 91.0);
+                    let off = (if rng.next_unit() < 0.5 { 1.0 } else { -1.0 }) * (isl_hw + widths[mid] * 0.14);
+                    let ring = build_streamlined_island(self.surf, &self.pts[s0..=s1], off, isl_hw, rng.next_unit() * 91.0);
                     if ring.len() >= 6 {
                         self.shoal_islands.push((ring, RiverIslandKind::Alluvial));
                     }
@@ -179,9 +179,9 @@ impl<'a> MouthFlare<'a> {
         let n = pts.len();
         let w_fluv = self.widths[self.shore_idx].max(20.0);
         let lb = (w_fluv * 34.0).clamp(5_500.0, 16_000.0).min(self.total_river_len * 0.22).max(2000.0);
-        let b0 = (w_fluv * (2.0 + 1.2 * rng.next())).clamp(w_fluv * 1.8, 1400.0);
-        let salt_l = rng.next() * 61.0;
-        let salt_r = rng.next() * 89.0;
+        let b0 = (w_fluv * (2.0 + 1.2 * rng.next_unit())).clamp(w_fluv * 1.8, 1400.0);
+        let salt_l = rng.next_unit() * 61.0;
+        let salt_r = rng.next_unit() * 89.0;
         for i in 0..n {
             let x = (self.dist_from_mouth[i] - self.shore_dist_offset).max(0.0);
             let u_cut = ((2.8 - x / lb) / 0.6).clamp(0.0, 1.0);
@@ -220,9 +220,9 @@ impl<'a> MouthFlare<'a> {
         let w_fluv = self.widths[self.shore_idx].max(10.0);
         let flare_len = (w_fluv * 16.0).clamp(900.0, 3200.0).min(self.total_river_len * 0.20);
         let blend_len = (w_fluv * 14.0).clamp(1200.0, 6200.0).min(self.total_river_len * 0.25);
-        let flare_mult = 1.38 + 0.42 * rng.next();
-        let salt_l = rng.next() * 53.0;
-        let salt_r = rng.next() * 79.0;
+        let flare_mult = 1.38 + 0.42 * rng.next_unit();
+        let salt_l = rng.next_unit() * 53.0;
+        let salt_r = rng.next_unit() * 79.0;
         for i in 0..n {
             let x = (self.dist_from_mouth[i] - self.shore_dist_offset).max(0.0);
             let exp_f = (-x / flare_len.max(300.0)).exp();
