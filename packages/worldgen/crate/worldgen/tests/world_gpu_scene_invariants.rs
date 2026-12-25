@@ -25,9 +25,9 @@ fn shared_world() -> &'static (LoadedWorld, SliceTileCache, WorldGpuCache, Glyph
         };
         let state = generate_world(&params, &mut |_, _| {});
         let mut world = LoadedWorld::from_state(state);
-        let slice_cache = SliceTileCache::build(&mut world);
+        let slice_cache = SliceTileCache::build(&world);
         let atlas = GlyphMetricsTable::ascii_default();
-        let gpu_cache = WorldGpuCache::build(&mut world, &slice_cache, &atlas);
+        let gpu_cache = WorldGpuCache::build(&world, &slice_cache, &atlas);
         (world, slice_cache, gpu_cache, atlas)
     })
 }
@@ -182,11 +182,11 @@ fn assert_city_lines_and_micro_labels(city: &CityGpuScene) {
         assert!(segs.iter().all(|v| v.is_finite()), "{name} finite");
     }
     assert!(!city.city_details.is_empty(), "capital city must emit detail outlines");
-    for seg in city.city_details.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+    for seg in city.city_details.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
         let kind = seg[9].round() as i32;
         assert!((20..=23).contains(&kind) || (36..=38).contains(&kind), "city_details lineKind: {kind}");
     }
-    for seg in city.city_rail_details.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+    for seg in city.city_rail_details.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
         let kind = seg[9].round() as i32;
         assert!(kind == 24 || (26..=34).contains(&kind), "city_rail_details lineKind: {kind}");
     }
@@ -223,7 +223,7 @@ fn city_gpu_scene_is_lazy_single_triangulated_and_valid() {
     assert_valid_raw_mesh(&city.micro_label_mesh, 10, "micro_label_mesh");
     assert!(!city.city_ground.is_empty() && !city.city_buildings.is_empty() && !city.city_streets.is_empty());
 
-    for v in city.city_buildings.vertices.chunks_exact(6) {
+    for v in city.city_buildings.vertices.as_chunks::<6>().0 {
         assert!((v[4] - 20.0).abs() > 0.5, "city_buildings must not contain duplicated shadow triangles");
     }
     let (mut cursor, mut total_shadow_indices) = (city.shadow_ranges[0].first_index, 0u32);
@@ -324,7 +324,7 @@ fn assert_poly_overlay_valid(gpu: &WorldGpuCache, world: &LoadedWorld, layer: St
         assert!(!mesh.indices.is_empty(), "{layer:?} should produce polygons");
     }
     if matches!(layer, StudioLayerId::Religions | StudioLayerId::Languages | StudioLayerId::Cultures) {
-        for v in mesh.vertices.chunks_exact(6) {
+        for v in mesh.vertices.as_chunks::<6>().0 {
             let (m0, m1, m2) = (v[3].round() as u32, v[4].round() as u32, v[5].round() as u32);
             assert!(m0 > 0 || m1 > 0 || m2 > 0, "{layer:?} share vertex must have >= 1 active nibble");
         }
@@ -339,14 +339,14 @@ fn assert_line_overlay_valid(gpu: &WorldGpuCache, world: &LoadedWorld, layer: St
         assert!(!lines.segments.is_empty(), "cells wireframe must be non-empty");
     }
     if layer == StudioLayerId::RailServices && !lines.segments.is_empty() {
-        for seg in lines.segments.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+        for seg in lines.segments.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
             assert!((8..=10).contains(&(seg[7].round() as i32)));
             assert!((0..10).contains(&(seg[8].round() as i32)));
             assert!(seg[9] > 999_999.5);
         }
     }
     if layer == StudioLayerId::Teleportation && !lines.segments.is_empty() {
-        assert!(lines.segments.chunks_exact(CLIPPED_SEGMENT_FLOATS).any(|seg| seg[7] > 7.5));
+        assert!(lines.segments.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0.iter().any(|seg| seg[7] > 7.5));
     }
 }
 
@@ -354,7 +354,7 @@ fn assert_line_overlay_valid(gpu: &WorldGpuCache, world: &LoadedWorld, layer: St
 fn lazy_world_overlays_have_zero_startup_cost_and_valid_geometry() {
     let (world, slice_cache, _, atlas) = shared_world();
     let mut fresh_world = LoadedWorld::from_state(world.state.clone());
-    let fresh_gpu = WorldGpuCache::build(&mut fresh_world, slice_cache, atlas);
+    let fresh_gpu = WorldGpuCache::build(&fresh_world, slice_cache, atlas);
 
     let poly_overlays = [
         StudioLayerId::Biomes,
@@ -497,7 +497,7 @@ fn river_segments_pack_per_vertex_interpolated_taper_and_mouth_blend() {
         assert!(!layer.segments.is_empty(), "{name} non-empty");
         let mut saw_taper = false;
         let mut saw_blend_ramp = false;
-        for seg in layer.segments.chunks_exact(CLIPPED_SEGMENT_FLOATS) {
+        for seg in layer.segments.as_chunks::<CLIPPED_SEGMENT_FLOATS>().0 {
             let flags = seg[14].round() as u32;
             assert_ne!(flags & 4, 0, "{name} must set SEG_FLAG_INTERP_SCALARS");
             let (w0, w1) = (unpack_width(seg[8], false), unpack_width(seg[8], true));

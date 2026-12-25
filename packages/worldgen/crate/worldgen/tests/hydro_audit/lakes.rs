@@ -74,7 +74,7 @@ fn audit_lake_ring(w: &World<'_>, wb: &Waterbody, ring: &[[f64; 2]], rep: &mut W
     let unclosed = if ring.len() >= 2 && (ring[0][0] - ring.last().unwrap()[0]).abs() < 1e-9 {
         &ring[..ring.len() - 1]
     } else {
-        &ring[..]
+        ring
     };
     if count_ring_self_intersections_f32(unclosed) > 0 {
         rep.lake_si_count += 1;

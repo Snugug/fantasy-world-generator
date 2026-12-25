@@ -26,9 +26,9 @@ fn shared_world() -> &'static (LoadedWorld, SliceTileCache, WorldGpuCache, Glyph
         };
         let state = generate_world(&params, &mut |_, _| {});
         let mut world = LoadedWorld::from_state(state);
-        let slice_cache = SliceTileCache::build(&mut world);
+        let slice_cache = SliceTileCache::build(&world);
         let atlas = GlyphMetricsTable::ascii_default();
-        let gpu_cache = WorldGpuCache::build(&mut world, &slice_cache, &atlas);
+        let gpu_cache = WorldGpuCache::build(&world, &slice_cache, &atlas);
         (world, slice_cache, gpu_cache, atlas)
     })
 }
@@ -598,9 +598,9 @@ fn terrain_gpu_tables_match_cpu_in_native_portrait_and_locked_rotated_frames() {
         };
         let state = generate_world(&params, &mut |_, _| {});
         let mut world = LoadedWorld::from_state(state);
-        let slice_cache = SliceTileCache::build(&mut world);
+        let slice_cache = SliceTileCache::build(&world);
         let atlas = GlyphMetricsTable::ascii_default();
-        let gpu_cache = WorldGpuCache::build(&mut world, &slice_cache, &atlas);
+        let gpu_cache = WorldGpuCache::build(&world, &slice_cache, &atlas);
         let t = &gpu_cache.terrain;
         let tc = world.terrain_tile_cache().unwrap();
         assert_terrain_table_shapes(t);

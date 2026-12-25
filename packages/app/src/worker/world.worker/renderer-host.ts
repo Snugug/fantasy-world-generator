@@ -181,11 +181,10 @@ function executeRenderFrame(): void {
   const frameSeq = host.latestFrameSeq;
   const frameStart = performance.now();
   const tileBudget = host.firstPaint === 'page-camera' ? 0 : MAX_RTT_TILES_PER_FRAME;
-  const pendingFromFrame = host.engine.render_frame(frameStart, tileBudget, false, false);
+  // Terrain tiles still to draw plus towns still to prepare, as the engine counts them.
+  const pendingTiles = host.engine.render_frame(frameStart, tileBudget, false, false);
   const renderMs = performance.now() - frameStart;
   host.lastRenderMs = renderMs;
-  const stats = JSON.parse(host.engine.stats_json()) as { pendingTiles?: number };
-  const pendingTiles = Math.max(pendingFromFrame, stats.pendingTiles ?? 0);
   if (pendingTiles === 0) host.firstPaint = null;
   const visibleSymbols = host.engine.visible_symbols_snapshot();
   const signaled =

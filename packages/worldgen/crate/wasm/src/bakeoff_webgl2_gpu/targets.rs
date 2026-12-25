@@ -231,3 +231,9 @@ impl MrtTargets {
         self.msaa_samples = 0;
     }
 }
+
+impl Default for MrtTargets {
+    fn default() -> Self {
+        Self::new()
+    }
+}

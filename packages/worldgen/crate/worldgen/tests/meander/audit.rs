@@ -230,7 +230,7 @@ fn check_sinuosity(label: &str, s: &Samples, x: &Summary) {
     let Summary { med_all_sinu, max_all_sinu, med_low_sinu, med_up_sinu, .. } = *x;
     let (lowland_sinu, upland_sinu) = (&s.lowland_sinu, &s.upland_sinu);
     assert!(
-        med_all_sinu >= 1.07 && med_all_sinu <= 1.65,
+        (1.07..=1.65).contains(&med_all_sinu),
         "{label}: median river sinuosity {med_all_sinu:.3} outside [1.07, 1.65]"
     );
     assert!(
@@ -239,13 +239,13 @@ fn check_sinuosity(label: &str, s: &Samples, x: &Summary) {
     );
     if lowland_sinu.len() >= 3 {
         assert!(
-            med_low_sinu >= 1.07 && med_low_sinu <= 1.85,
+            (1.07..=1.85).contains(&med_low_sinu),
             "{label}: lowland floodplain median sinuosity {med_low_sinu:.3} outside [1.07, 1.85]"
         );
     }
     if upland_sinu.len() >= 3 {
         assert!(
-            med_up_sinu >= 1.01 && med_up_sinu <= 1.42,
+            (1.01..=1.42).contains(&med_up_sinu),
             "{label}: steep upland median sinuosity {med_up_sinu:.3} outside [1.01, 1.42]"
         );
     }

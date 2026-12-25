@@ -110,7 +110,7 @@ fn handoff_bench() {
         let mut world = LoadedWorld::from_state(state);
         let light = timed(&mut o, "light_jsb", || world.encode_world_light_jsb().expect("light"));
         timed(&mut o, "ensure_tile_caches", || world.ensure_tile_caches());
-        let cache = timed(&mut o, "slice_cache", || SliceTileCache::build(&mut world));
+        let cache = timed(&mut o, "slice_cache", || SliceTileCache::build(&world));
         let atlas = GlyphMetricsTable::ascii_default();
         timed(&mut o, "gpu_terrain", || WorldTerrainGpuTables::build(&world));
         timed(&mut o, "gpu_scene", || WorldGpuScene::build(&world, &cache));

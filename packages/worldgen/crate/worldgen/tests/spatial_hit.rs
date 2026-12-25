@@ -181,7 +181,7 @@ fn probe_settlement_targets(
     let bldg_pt = geom
         .buildings
         .iter()
-        .find(|b| b.holes.as_ref().and_then(|h| h.as_ref()).map_or(true, |h| h.is_empty()))
+        .find(|b| b.holes.as_ref().and_then(|h| h.as_ref()).is_none_or(|h| h.is_empty()))
         .or_else(|| geom.buildings.first())
         .map(|b| {
             let c = ring_centroid_meters(b.ring.as_slice());

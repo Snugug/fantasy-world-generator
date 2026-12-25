@@ -168,7 +168,7 @@ fn alloc_terrain_r32f_tex(gl: &GL, float_linear: bool) -> Result<WebGlTexture, S
 pub fn compute_terrain_tile_elev_cpu(world: &LoadedWorld, key: TileKey) -> Result<Vec<f32>, String> {
     let tc = world.terrain_tile_cache().ok_or("terrain_tile_cache not initialized")?;
     let rgba = build_terrain_field_tile(&world.state, tc, key.z, key.x, key.y);
-    Ok(rgba.chunks_exact(4).map(|c| c[0]).collect())
+    Ok(rgba.as_chunks::<4>().0.iter().map(|c| c[0]).collect())
 }
 
 /// Uploads a CPU-computed `260×260` `f32` elevation plane into an immutable `R32F` texture.
