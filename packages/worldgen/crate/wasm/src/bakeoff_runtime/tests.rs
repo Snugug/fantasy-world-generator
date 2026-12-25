@@ -3,8 +3,6 @@
 
 use std::mem::{offset_of, size_of};
 
-use fmg_worldgen::bakeoff_tiles::SliceLayerId;
-
 use super::*;
 
 fn mul_mat4_vec2(m: &[f32; 16], x: f32, y: f32) -> [f32; 4] {
@@ -94,7 +92,7 @@ fn webgl2_matrix_and_rtc_matrix_match_camera_formula() {
 }
 
 #[test]
-fn resolve_slots_into_reuses_buffers_and_matches_compat_wrapper() {
+fn resolve_slots_falls_back_to_a_cached_ancestor_for_missing_tiles() {
     let cam = CameraState {
         center_lon: 0.0,
         center_lat: 0.0,
@@ -105,29 +103,12 @@ fn resolve_slots_into_reuses_buffers_and_matches_compat_wrapper() {
         planet_radius_m: 6_371_008.8,
     };
     let root = TileKey::new(0, 0, 0);
-    let (slots, missing) = resolve_slots(&cam, &|k| k == root, 4);
-    let mut buf_slots = Vec::with_capacity(16);
-    let mut buf_missing = Vec::with_capacity(16);
-    resolve_slots_into(&cam, &|k| k == root, 4, &mut buf_slots, &mut buf_missing);
-    assert_eq!(slots, buf_slots);
-    assert_eq!(missing, buf_missing);
+    let mut slots = Vec::new();
+    let mut missing = Vec::new();
+    resolve_slots_into(&cam, &|k| k == root, 4, &mut slots, &mut missing);
     assert!(!missing.is_empty() && !slots.is_empty());
-    assert!(slots.iter().all(|s| s.data == root && !s.is_exact()));
-}
-
-#[test]
-fn draw_plan_ref_is_static_and_covers_all_22_slice_layers() {
-    for theme in [ThemeId::CleanAtlas, ThemeId::FantasyParchment] {
-        let plan_a = slice_draw_plan_ref(theme);
-        let plan_b = slice_draw_plan_ref(theme);
-        assert!(std::ptr::eq(plan_a.as_ptr(), plan_b.as_ptr()));
-        assert_eq!(plan_a, slice_draw_plan(theme).as_slice());
-        assert_eq!(plan_a.len(), 33);
-        for layer in SliceLayerId::ALL {
-            assert!(plan_a.iter().any(|p| p.source == PassSource::Mesh(layer)), "missing {layer:?}");
-        }
-        assert!(plan_a.iter().any(|p| p.source == PassSource::Terrain));
-    }
+    assert!(missing.iter().all(|k| k.z == 2));
+    assert!(slots.iter().all(|s| s.data == root && s.view.z == 2));
 }
 
 #[test]

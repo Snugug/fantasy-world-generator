@@ -35,7 +35,6 @@ impl BakeoffWebGl2GpuEngine {
         let evicted = keys.len();
         for k in keys {
             if let Some(tile) = self.terrain_cache.remove(k) {
-                self.terrain_tile_bytes = self.terrain_tile_bytes.saturating_sub(tile.gpu_bytes);
                 tile.dispose(&self.gl);
             }
         }

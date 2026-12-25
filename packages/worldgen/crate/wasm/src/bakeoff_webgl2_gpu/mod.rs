@@ -10,6 +10,7 @@ pub mod cities;
 mod engine_attach;
 mod engine_invalidate;
 mod engine_ops;
+pub mod gl_context;
 pub mod gl_helpers;
 pub mod glsl_city_line_pull;
 pub mod glsl_city_poly;
@@ -33,7 +34,6 @@ mod render_exec_city;
 mod render_passes;
 pub mod render_plan;
 pub mod state_cache;
-pub mod stats;
 pub mod targets;
 pub mod terrain_rtt;
 pub mod terrain_rtt_pack;
@@ -50,16 +50,16 @@ use web_sys::{
 };
 
 use crate::bakeoff_runtime::{
-    clamp_lat, default_visibility_mask, resolve_slots_into, BakeoffPreparedWorld, CameraState,
-    LruTileCache, RenderSlot, ThemeId, TileKey, DEFAULT_TILE_CACHE_CAPACITY,
+    clamp_lat, default_visibility_mask, CameraState, LruTileCache, RenderSlot, ThemeId, TileKey,
+    DEFAULT_TILE_CACHE_CAPACITY,
 };
 
 use engine_attach::AttachedWorld;
+use gl_context::{create_webgl2_gpu_context, GlCaps};
 use highlight_gpu::HighlightRingGpu;
 use programs::ProgramBank;
 use render_plan::FrameScratch;
-use state_cache::{GlStateCache, TimerQueryRing};
-use stats::{create_webgl2_gpu_context, GlCaps};
+use state_cache::GlStateCache;
 use targets::MrtTargets;
 use terrain_rtt::TerrainTileTex;
 use ubo_ring::UboRing;
@@ -78,19 +78,15 @@ pub struct BakeoffWebGl2GpuEngine {
     ubos: UboRing,
     targets: MrtTargets,
     state_cache: GlStateCache,
-    timer_ring: TimerQueryRing,
     empty_vao: Option<WebGlVertexArrayObject>,
     empty_vao_tag: u64,
     glyph_atlas_tex: Option<(WebGlTexture, u64)>,
-    glyph_atlas_bytes: u64,
     highlight_ring: HighlightRingGpu,
     attached: Option<AttachedWorld>,
     terrain_cache: LruTileCache<TerrainTileTex>,
-    terrain_tile_bytes: u64,
     slots_scratch: Vec<RenderSlot>,
     missing_scratch: Vec<TileKey>,
     frame_scratch: FrameScratch,
-    last_draw_calls: u32,
     in_flight_sync: Option<WebGlSync>,
     disposed: bool,
 }
@@ -128,7 +124,6 @@ impl BakeoffWebGl2GpuEngine {
             .ok_or_else(|| JsError::new("create_vertex_array failed"))?;
         let mut targets = MrtTargets::new();
         targets.ensure(&gl, fb_w, fb_h, !caps.is_software_renderer).map_err(|e| JsError::new(&e))?;
-        let timer_ring = TimerQueryRing::new(&gl, caps.disjoint_timer);
         let theme = ThemeId::from_style_str(style_id);
 
         Ok(Self {
@@ -143,37 +138,18 @@ impl BakeoffWebGl2GpuEngine {
             ubos,
             targets,
             state_cache: GlStateCache::default(),
-            timer_ring,
             empty_vao: Some(empty_vao),
             empty_vao_tag: next_gpu_tag(),
             glyph_atlas_tex: None,
-            glyph_atlas_bytes: 0,
             highlight_ring: HighlightRingGpu::default(),
             attached: None,
             terrain_cache: LruTileCache::new(DEFAULT_TILE_CACHE_CAPACITY),
-            terrain_tile_bytes: 0,
             slots_scratch: Vec::with_capacity(24),
             missing_scratch: Vec::with_capacity(24),
             frame_scratch: FrameScratch::default(),
-            last_draw_calls: 0,
             in_flight_sync: None,
             disposed: false,
         })
-    }
-
-    /// Phase 2 (`worldGenMs`): finalizes parallel shader links, builds `WorldGpuCache`, uploads
-    /// immutable terrain data textures, upload-once 16×16 RTC world geometry, and glyph atlas.
-    pub fn attach_world(
-        &mut self,
-        prepared: &mut BakeoffPreparedWorld,
-        packed_glyph_metrics: &[f32],
-        glyph_atlas_r8: &[u8],
-        atlas_w: u32,
-        atlas_h: u32,
-    ) -> Result<(), JsError> {
-        let (world, slice_cache) = prepared.take_parts().map_err(|e| JsError::new(&e))?;
-        self.attach_loaded_world(world, slice_cache, packed_glyph_metrics, glyph_atlas_r8, atlas_w, atlas_h)
-            .map(|_| ())
     }
 
     pub fn set_style(&mut self, style_id: &str) {
@@ -255,29 +231,6 @@ impl BakeoffWebGl2GpuEngine {
         self.render_frame_inner(now, max_rtt_tiles, allow_sync_cities, wait_gpu_done)
     }
 
-    pub fn pending_work(&self) -> u32 {
-        let Some(att) = self.attached.as_ref() else { return 0 };
-        let mut slots = Vec::new();
-        let mut missing = Vec::new();
-        resolve_slots_into(&self.camera, &|k| self.terrain_cache.contains(k), 4, &mut slots, &mut missing);
-        (missing.len() + att.cities.pending_count()) as u32
-    }
-
-    pub fn last_gpu_timestamp_ms(&mut self) -> f64 {
-        self.timer_ring.poll(&self.gl);
-        self.timer_ring.take_last_gpu_ms().unwrap_or(f64::NAN)
-    }
-
-    pub fn finish_gpu(&mut self) {
-        if !self.disposed {
-            self.gl.finish();
-            self.timer_ring.poll(&self.gl);
-            if let Some(sync) = self.in_flight_sync.take() {
-                self.gl.delete_sync(Some(&sync));
-            }
-        }
-    }
-
     /// Non-blocking 0 ns WebGL2 GPU fence poll: returns `true` once the last submitted frame's
     /// GPU commands have completed (caps GPU queue depth to 1 frame -> zero command-queue lag).
     pub fn poll_gpu_fence(&mut self) -> bool {
@@ -301,18 +254,6 @@ impl BakeoffWebGl2GpuEngine {
         vec![self.camera.fb_width(), self.camera.fb_height()]
     }
 
-    pub fn capital_coords(&self) -> Vec<f64> {
-        let Some(att) = self.attached.as_ref() else { return vec![0.0, 0.0] };
-        let (lon, lat) = att.slice_cache.capital_coord();
-        vec![lon, lat]
-    }
-
-    pub fn bounds(&self) -> Vec<f64> {
-        let Some(att) = self.attached.as_ref() else { return vec![0.0; 4] };
-        let b = &att.world.state.meta.bounds;
-        vec![b.min_lon, b.min_lat, b.max_lon, b.max_lat]
-    }
-
     pub fn dispose(&mut self) {
         if self.disposed {
             return;
@@ -325,7 +266,6 @@ impl BakeoffWebGl2GpuEngine {
         if let Some(vao) = self.empty_vao.take() {
             self.gl.delete_vertex_array(Some(&vao));
         }
-        self.timer_ring.dispose(&self.gl);
         self.targets.dispose(&self.gl);
         self.ubos.dispose(&self.gl);
         self.programs.dispose(&self.gl);

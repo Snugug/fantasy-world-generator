@@ -75,19 +75,6 @@ impl LabelCullGrid {
         out
     }
 
-    /// Exact floating-point AABB occupancy test on `micro_grid` (rejects off-viewport rects).
-    pub fn try_claim(&mut self, rect: [f64; 4], viewport_w: f64, viewport_h: f64) -> bool {
-        let [x0, y0, x1, y1] = rect;
-        if x1 < 0.0 || x0 > viewport_w || y1 < 0.0 || y0 > viewport_h {
-            return false;
-        }
-        if self.micro_grid.collides(rect) {
-            return false;
-        }
-        self.micro_grid.insert(rect);
-        true
-    }
-
     fn record_drawn(&mut self, rec: &GpuLabelRecord, rect: [f64; 4], sx: f64, sy: f64) {
         let [lon, lat] = mercator_to_lon_lat(f64::from(rec.anchor_nx), f64::from(rec.anchor_ny));
         self.drawn_symbols.push(DrawnSymbolBox {

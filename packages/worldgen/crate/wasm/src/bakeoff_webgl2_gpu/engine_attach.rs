@@ -94,11 +94,10 @@ impl BakeoffWebGl2GpuEngine {
             .map_err(|e| JsError::new(&e))?;
         let cities = CityGpuManager::new(&self.gl).map_err(|e| JsError::new(&e))?;
 
-        if let Some((tex, bytes)) = upload_glyph_atlas(&self.gl, glyph_atlas_r8, atlas_w, atlas_h)
+        if let Some(tex) = upload_glyph_atlas(&self.gl, glyph_atlas_r8, atlas_w, atlas_h)
             .map_err(|e| JsError::new(&e))?
         {
             self.glyph_atlas_tex = Some((tex, next_gpu_tag()));
-            self.glyph_atlas_bytes = bytes;
         }
         self.attached = Some(AttachedWorld {
             world,
@@ -117,11 +116,9 @@ impl BakeoffWebGl2GpuEngine {
         for (_, tile) in self.terrain_cache.clear() {
             tile.dispose(&self.gl);
         }
-        self.terrain_tile_bytes = 0;
         if let Some((tex, _)) = self.glyph_atlas_tex.take() {
             self.gl.delete_texture(Some(&tex));
         }
-        self.glyph_atlas_bytes = 0;
         if let Some(mut att) = self.attached.take() {
             att.cities.dispose(&self.gl);
             att.world_bufs.dispose(&self.gl);

@@ -208,15 +208,6 @@ impl MrtTargets {
         self.aux_tex.as_ref()
     }
 
-    pub fn tracked_gpu_bytes(&self) -> u64 {
-        let px = (self.width.max(0) as u64) * (self.height.max(0) as u64);
-        if self.msaa_fbo.is_some() {
-            px * (12 * self.msaa_samples.max(1) as u64 + 8)
-        } else {
-            px * 12
-        }
-    }
-
     pub fn dispose(&mut self, gl: &GL) {
         if let Some(f) = self.msaa_fbo.take() { gl.delete_framebuffer(Some(&f)); }
         if let Some(r) = self.msaa_color_rb.take() { gl.delete_renderbuffer(Some(&r)); }

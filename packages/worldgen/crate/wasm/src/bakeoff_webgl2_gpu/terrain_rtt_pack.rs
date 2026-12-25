@@ -10,8 +10,6 @@ use web_sys::{WebGl2RenderingContext as GL, WebGlTexture};
 use crate::bakeoff_runtime::TileKey;
 
 pub const DATA_TEX_WIDTH: u32 = 2048;
-pub const DATA_TEX_SHIFT: u32 = 11;
-pub const DATA_TEX_MASK: u32 = DATA_TEX_WIDTH - 1;
 pub const TERRAIN_TILE_CENTER_TEXEL: f64 = 130.0;
 
 /// Computes immutable 2D data texture height for `texel_count` elements at width `2048`.
@@ -21,12 +19,6 @@ pub const fn data_tex_height(texel_count: usize) -> u32 {
         return 1;
     }
     texel_count.div_ceil(DATA_TEX_WIDTH as usize) as u32
-}
-
-/// Computes `(x, y)` 2D texel coordinate matching GLSL `ivec2(idx & 2047u, idx >> 11u)`.
-#[inline]
-pub const fn data_tex_coord(idx: u32) -> (u32, u32) {
-    (idx & DATA_TEX_MASK, idx >> DATA_TEX_SHIFT)
 }
 
 /// Exact 240-byte `std140` `TerrainRttBlock` matching `glsl_terrain_rtt.rs`.
@@ -106,7 +98,7 @@ fn set_nearest_clamp(gl: &GL) {
     gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_WRAP_T, GL::CLAMP_TO_EDGE as i32);
 }
 
-pub fn upload_rgba32f_data_tex(gl: &GL, data: &[f32]) -> Result<(WebGlTexture, u64), String> {
+pub fn upload_rgba32f_data_tex(gl: &GL, data: &[f32]) -> Result<WebGlTexture, String> {
     let texels = data.len() / 4;
     let h = data_tex_height(texels) as i32;
     let w = DATA_TEX_WIDTH as i32;
@@ -124,10 +116,10 @@ pub fn upload_rgba32f_data_tex(gl: &GL, data: &[f32]) -> Result<(WebGlTexture, u
     )
     .map_err(|e| format!("texSubImage2D RGBA32F failed: {e:?}"))?;
     set_nearest_clamp(gl);
-    Ok((tex, (w as u64) * (h as u64) * 16))
+    Ok(tex)
 }
 
-pub fn upload_r32ui_data_tex(gl: &GL, data: &[u32]) -> Result<(WebGlTexture, u64), String> {
+pub fn upload_r32ui_data_tex(gl: &GL, data: &[u32]) -> Result<WebGlTexture, String> {
     let h = data_tex_height(data.len()) as i32;
     let w = DATA_TEX_WIDTH as i32;
     let mut padded = vec![0u32; (w as usize) * (h as usize)];
@@ -144,7 +136,7 @@ pub fn upload_r32ui_data_tex(gl: &GL, data: &[u32]) -> Result<(WebGlTexture, u64
     )
     .map_err(|e| format!("texSubImage2D R32UI failed: {e:?}"))?;
     set_nearest_clamp(gl);
-    Ok((tex, (w as u64) * (h as u64) * 4))
+    Ok(tex)
 }
 
 pub fn pack_pos_elev_rgba(t: &WorldTerrainGpuTables) -> Vec<f32> {

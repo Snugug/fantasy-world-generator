@@ -27,7 +27,6 @@ pub struct UboRing {
     tile_ring_ubo: WebGlBuffer,
     slot_stride: usize,
     staging: Vec<u8>,
-    last_uploaded_bytes: u64,
 }
 
 impl UboRing {
@@ -62,13 +61,7 @@ impl UboRing {
             tile_ring_ubo,
             slot_stride,
             staging: Vec::with_capacity(slot_stride * 256),
-            last_uploaded_bytes: init_cap as u64,
         })
-    }
-
-    #[inline]
-    pub const fn slot_stride(&self) -> usize {
-        self.slot_stride
     }
 
     /// Resets CPU staging for a new frame (retaining heap capacity — zero allocations).
@@ -97,7 +90,6 @@ impl UboRing {
         if !self.staging.is_empty() {
             gl.bind_buffer(GL::UNIFORM_BUFFER, Some(&self.tile_ring_ubo));
             gl.buffer_data_with_u8_array(GL::UNIFORM_BUFFER, &self.staging, GL::STREAM_DRAW);
-            self.last_uploaded_bytes = self.staging.len() as u64;
         }
     }
 
@@ -111,11 +103,6 @@ impl UboRing {
             byte_offset,
             TILE_UBO_BYTES,
         );
-    }
-
-    #[inline]
-    pub fn gpu_bytes(&self) -> u64 {
-        FRAME_UBO_BYTES as u64 + self.last_uploaded_bytes
     }
 
     pub fn dispose(&self, gl: &GL) {

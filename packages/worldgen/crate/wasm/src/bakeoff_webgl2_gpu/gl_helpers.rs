@@ -31,7 +31,7 @@ pub fn upload_glyph_atlas(
     alpha_r8: &[u8],
     width: u32,
     height: u32,
-) -> Result<Option<(WebGlTexture, u64)>, String> {
+) -> Result<Option<WebGlTexture>, String> {
     if alpha_r8.is_empty() || width == 0 || height == 0 {
         return Ok(None);
     }
@@ -60,7 +60,7 @@ pub fn upload_glyph_atlas(
     gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_WRAP_S, GL::CLAMP_TO_EDGE as i32);
     gl.tex_parameteri(GL::TEXTURE_2D, GL::TEXTURE_WRAP_T, GL::CLAMP_TO_EDGE as i32);
     gl.bind_texture(GL::TEXTURE_2D, None);
-    Ok(Some((tex, (width as u64) * (height as u64))))
+    Ok(Some(tex))
 }
 
 /// Flips WebGL bottom-up `readPixels` RGBA8 rows into top-down image order in-place.

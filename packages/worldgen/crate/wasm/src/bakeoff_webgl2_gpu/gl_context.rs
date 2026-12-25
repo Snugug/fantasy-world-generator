@@ -1,6 +1,5 @@
-//! High-performance WebGL2 context initialization, timing helpers, and exact Stage 1C
-//! `BakeoffFrameStats` JSON serialization for Contender D.
-
+//! WebGL2 context creation for the engine's `OffscreenCanvas` and the capability probe taken
+//! from it (`GlCaps`).
 
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -11,8 +10,6 @@ use web_sys::{OffscreenCanvas, WebGl2RenderingContext as GL};
 pub struct GlCaps {
     pub color_buffer_float: bool,
     pub float_linear: bool,
-    pub parallel_compile: bool,
-    pub disjoint_timer: bool,
     pub is_software_renderer: bool,
 }
 
@@ -61,41 +58,7 @@ pub fn create_webgl2_gpu_context(canvas: &OffscreenCanvas) -> Result<(GL, GlCaps
     let caps = GlCaps {
         color_buffer_float: has("EXT_color_buffer_float"),
         float_linear: has("OES_texture_float_linear"),
-        parallel_compile: has("KHR_parallel_shader_compile"),
-        disjoint_timer: has("EXT_disjoint_timer_query_webgl2"),
         is_software_renderer: detect_software_renderer(&gl),
     };
     Ok((gl, caps))
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn now_ms() -> f64 {
-    js_sys::global()
-        .dyn_into::<web_sys::WorkerGlobalScope>()
-        .ok()
-        .and_then(|g| g.performance())
-        .map(|p| p.now())
-        .unwrap_or_else(js_sys::Date::now)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn now_ms() -> f64 {
-    0.0
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn wasm_memory_bytes() -> u64 {
-    let Ok(mem) = wasm_bindgen::memory().dyn_into::<js_sys::WebAssembly::Memory>() else {
-        return 0;
-    };
-    let buf = mem.buffer();
-    js_sys::Reflect::get(&buf, &JsValue::from_str("byteLength"))
-        .ok()
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0) as u64
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn wasm_memory_bytes() -> u64 {
-    0
 }

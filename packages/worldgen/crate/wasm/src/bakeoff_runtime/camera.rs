@@ -5,7 +5,7 @@ use fmg_worldgen::core::geo::{
     clamp_lat as core_clamp_lat, lon_lat_to_mercator_normalized, mercator_normalized_to_lon_lat,
 };
 
-pub use super::slots::{resolve_slots, resolve_slots_into, RenderSlot};
+pub use super::slots::{resolve_slots_into, RenderSlot};
 
 pub const TILE_PX: f64 = 512.0;
 pub const TILE_EXTENT: f64 = 4096.0;
@@ -191,27 +191,9 @@ impl CameraState {
         (self.height_px.max(1.0) * self.dpr.max(1.0)).round().max(1.0) as u32
     }
 
-    /// Returns all slippy tiles at `min(max_zoom, floor(zoom))` overlapping the viewport.
-    pub fn visible_tiles(&self, max_zoom: u32) -> Vec<TileKey> {
-        let proj = CameraProjection::from_camera(self);
-        let (z, min_x, max_x, min_y, max_y) = proj.visible_tile_range(self.zoom, max_zoom);
-        let mut out = Vec::with_capacity(((max_x - min_x + 1) * (max_y - min_y + 1)) as usize);
-        for y in min_y..=max_y {
-            for x in min_x..=max_x {
-                out.push(TileKey { z, x, y });
-            }
-        }
-        out
-    }
-
     /// Column-major 4×4 matrix mapping tile `[0..4096]` → WebGL2 NDC (exact match to `camera.ts`).
     pub fn tile_matrix_webgl2(&self, coord: TileKey) -> [f32; 16] {
         CameraProjection::from_camera(self).tile_ndc_matrix(coord)
-    }
-
-    /// Bottom-up WebGL2 scissor `[x, y, width, height]` matching `camera.ts:computeTileScissorRect`.
-    pub fn scissor_gl(&self, coord: TileKey) -> [i32; 4] {
-        CameraProjection::from_camera(self).tile_scissor_gl(coord)
     }
 
     /// Screen CSS pixels per physical meter at the viewport center latitude.

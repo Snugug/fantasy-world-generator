@@ -1,5 +1,5 @@
 //! Per-frame work of `BakeoffWebGl2GpuEngine`: lazy overlay GPU uploads, terrain RTT tile
-//! batching, lazy city preparation, scene execution, capture and GPU byte accounting.
+//! batching, lazy city preparation, scene execution and capture.
 
 use std::sync::Arc;
 
@@ -48,9 +48,7 @@ impl BakeoffWebGl2GpuEngine {
     }
 
     fn insert_terrain_tile(&mut self, key: TileKey, tile: TerrainTileTex) {
-        self.terrain_tile_bytes += tile.gpu_bytes;
         for (_, evicted) in self.terrain_cache.insert_default_pinned(key, tile) {
-            self.terrain_tile_bytes = self.terrain_tile_bytes.saturating_sub(evicted.gpu_bytes);
             evicted.dispose(&self.gl);
         }
     }
@@ -148,7 +146,7 @@ impl BakeoffWebGl2GpuEngine {
             cities: &att.cities,
             highlight_ring: &self.highlight_ring,
         };
-        self.last_draw_calls = execute_frame_draws(
+        execute_frame_draws(
             &ctx,
             self.theme,
             &self.camera,
@@ -174,16 +172,13 @@ impl BakeoffWebGl2GpuEngine {
         if self.targets.ensure(&self.gl, fb_w, fb_h, !self.caps.is_software_renderer).is_err() {
             return 0;
         }
-        self.timer_ring.begin_frame(&self.gl);
         let remaining_tiles = self.ensure_visible_terrain_tiles(max_rtt_tiles);
         let pending_cities = self.prepare_and_draw_scene(now, allow_sync_cities);
-        self.timer_ring.end_frame(&self.gl);
         if let Some(sync) = self.in_flight_sync.take() {
             self.gl.delete_sync(Some(&sync));
         }
         if wait_gpu_done {
             self.gl.finish();
-            self.timer_ring.poll(&self.gl);
         } else {
             self.in_flight_sync = self.gl.fence_sync(GL::SYNC_GPU_COMMANDS_COMPLETE, 0);
             self.gl.flush();

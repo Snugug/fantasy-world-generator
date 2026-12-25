@@ -17,8 +17,7 @@ use super::label_cull::{
 };
 use super::programs::{shader_sources_for, ProgramId, PROGRAM_COUNT};
 use super::terrain_rtt::{
-    data_tex_coord, data_tex_height, populate_tile_rtt_uniforms, TerrainRttUniforms, DATA_TEX_MASK,
-    DATA_TEX_SHIFT, DATA_TEX_WIDTH,
+    data_tex_height, populate_tile_rtt_uniforms, TerrainRttUniforms, DATA_TEX_WIDTH,
 };
 use super::ubo_ring::{align_up, FRAME_UBO_BYTES, TILE_UBO_BYTES};
 use crate::bakeoff_runtime::TileKey;
@@ -97,20 +96,16 @@ fn ubo_sizes_and_ring_alignment_math() {
 }
 
 #[test]
-fn data_texture_2d_bitshift_addressing_round_trips() {
-    assert_eq!(DATA_TEX_WIDTH, 1u32 << DATA_TEX_SHIFT);
-    assert_eq!(DATA_TEX_MASK, DATA_TEX_WIDTH - 1);
+fn data_texture_height_holds_every_texel_at_the_shader_row_width() {
+    // `dcoord` in `glsl_terrain_rtt.rs` addresses texel `idx` at `(idx & 2047, idx >> 11)`.
+    assert_eq!(DATA_TEX_WIDTH, 2048);
     assert_eq!(data_tex_height(0), 1);
     assert_eq!(data_tex_height(1), 1);
     assert_eq!(data_tex_height(2048), 1);
     assert_eq!(data_tex_height(2049), 2);
     assert_eq!(data_tex_height(2_500_000), 1221);
-
     for idx in [0u32, 1, 2047, 2048, 2049, 4095, 4096, 1_234_567] {
-        let (x, y) = data_tex_coord(idx);
-        assert!(x < DATA_TEX_WIDTH);
-        assert_eq!(y * DATA_TEX_WIDTH + x, idx);
-        assert!(y < data_tex_height(idx as usize + 1));
+        assert!((idx >> 11) < data_tex_height(idx as usize + 1));
     }
 }
 

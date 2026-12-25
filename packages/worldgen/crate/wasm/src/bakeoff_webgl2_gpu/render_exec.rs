@@ -58,9 +58,9 @@ fn exec_terrain(
     ubo_off: i32,
     tile_key: TileKey,
     scissor: [i32; 4],
-) -> u32 {
-    let Some(tile) = ctx.terrain_cache.peek(tile_key) else { return 0 };
-    if !state.use_program(ctx.gl, ctx.programs, prog) { return 0; }
+) {
+    let Some(tile) = ctx.terrain_cache.peek(tile_key) else { return };
+    if !state.use_program(ctx.gl, ctx.programs, prog) { return; }
     state.set_aux_write(ctx.gl, ctx.targets, true);
     state.set_stencil_mode(ctx.gl, StencilMode::TestMask);
     state.set_scissor(ctx.gl, Some(scissor));
@@ -68,7 +68,6 @@ fn exec_terrain(
     state.bind_tex0(ctx.gl, tile.tag, &tile.tex);
     ubos.bind_slot(ctx.gl, ubo_off);
     ctx.gl.draw_arrays(GL::TRIANGLES, 0, 6);
-    1
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -82,16 +81,15 @@ fn exec_world_poly(
     layer: StudioLayerId,
     first_index: i32,
     index_count: i32,
-) -> u32 {
-    let Some(mesh) = ctx.world_bufs.world_poly(layer).and_then(|p| p.mesh.as_ref()) else { return 0 };
-    if !state.use_program(ctx.gl, ctx.programs, prog) { return 0; }
+) {
+    let Some(mesh) = ctx.world_bufs.world_poly(layer).and_then(|p| p.mesh.as_ref()) else { return };
+    if !state.use_program(ctx.gl, ctx.programs, prog) { return; }
     state.set_aux_write(ctx.gl, ctx.targets, true);
     state.set_stencil_mode(ctx.gl, stencil);
     state.set_scissor(ctx.gl, None);
     state.bind_vao(ctx.gl, mesh.vao_tag, Some(&mesh.vao));
     ubos.bind_slot(ctx.gl, ubo_off);
     ctx.gl.draw_elements_with_i32(GL::TRIANGLES, index_count, GL::UNSIGNED_INT, first_index * 4);
-    1
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -108,9 +106,9 @@ fn exec_world_line(
     chunk_slot: usize,
     override_start: u32,
     override_count: u8,
-) -> u32 {
-    let Some(chunk) = ctx.world_bufs.world_line_for_zoom(layer, zoom).and_then(|l| l.chunks.get(chunk_slot)) else { return 0 };
-    if !state.use_program(ctx.gl, ctx.programs, prog) { return 0; }
+) {
+    let Some(chunk) = ctx.world_bufs.world_line_for_zoom(layer, zoom).and_then(|l| l.chunks.get(chunk_slot)) else { return };
+    if !state.use_program(ctx.gl, ctx.programs, prog) { return; }
     state.set_aux_write(ctx.gl, ctx.targets, true);
     state.set_stencil_mode(ctx.gl, stencil);
     state.set_scissor(ctx.gl, None);
@@ -127,7 +125,6 @@ fn exec_world_line(
     state.bind_vao(ctx.gl, chunk.vao_tag, Some(&chunk.vao));
     ubos.bind_slot(ctx.gl, ubo_off);
     ctx.gl.draw_arrays_instanced(GL::TRIANGLES, 0, 6, chunk.seg_count);
-    1
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -141,9 +138,9 @@ fn exec_symbol(
     vao: &WebGlVertexArrayObject,
     first_index: i32,
     index_count: i32,
-) -> u32 {
-    let Some((atlas, atlas_tag)) = ctx.glyph_atlas else { return 0 };
-    if !state.use_program(ctx.gl, ctx.programs, ProgramId::Symbol) { return 0; }
+) {
+    let Some((atlas, atlas_tag)) = ctx.glyph_atlas else { return };
+    if !state.use_program(ctx.gl, ctx.programs, ProgramId::Symbol) { return; }
     state.set_symbol_stencil(ctx.gl, is_ocean);
     state.set_aux_write(ctx.gl, ctx.targets, is_ocean);
     state.set_scissor(ctx.gl, None);
@@ -151,7 +148,6 @@ fn exec_symbol(
     state.bind_vao(ctx.gl, vao_tag, Some(vao));
     ubos.bind_slot(ctx.gl, ubo_off);
     ctx.gl.draw_elements_with_i32(GL::TRIANGLES, index_count, GL::UNSIGNED_INT, first_index * 4);
-    1
 }
 
 fn exec_draw_cmd(
@@ -161,46 +157,46 @@ fn exec_draw_cmd(
     scratch: &FrameScratch,
     zoom: f64,
     cmd: DrawCmd,
-) -> u32 {
+) {
     match cmd {
         DrawCmd::Terrain { prog, ubo_off, tile_key, scissor } => {
-            exec_terrain(ctx, ubos, state, prog, ubo_off, tile_key, scissor)
+            exec_terrain(ctx, ubos, state, prog, ubo_off, tile_key, scissor);
         }
         DrawCmd::WorldPoly { prog, stencil, ubo_off, layer, first_index, index_count } => {
-            exec_world_poly(ctx, ubos, state, prog, stencil, ubo_off, layer, first_index, index_count)
+            exec_world_poly(ctx, ubos, state, prog, stencil, ubo_off, layer, first_index, index_count);
         }
         DrawCmd::WorldLine { prog, stencil, ubo_off, layer, chunk_slot, override_start, override_count } => {
-            exec_world_line(ctx, ubos, state, scratch, zoom, prog, stencil, ubo_off, layer, chunk_slot, override_start, override_count)
+            exec_world_line(ctx, ubos, state, scratch, zoom, prog, stencil, ubo_off, layer, chunk_slot, override_start, override_count);
         }
         DrawCmd::CityPoly { prog, stencil, ubo_off, city_idx, is_rural, layer, first_index, index_count } => {
-            exec_city_poly(ctx, ubos, state, prog, stencil, ubo_off, city_idx, is_rural, layer, first_index, index_count)
+            exec_city_poly(ctx, ubos, state, prog, stencil, ubo_off, city_idx, is_rural, layer, first_index, index_count);
         }
         DrawCmd::CityLine { prog, stencil, ubo_off, city_idx, is_rural, kind } => {
-            exec_city_line(ctx, ubos, state, prog, stencil, ubo_off, city_idx, is_rural, kind)
+            exec_city_line(ctx, ubos, state, prog, stencil, ubo_off, city_idx, is_rural, kind);
         }
         DrawCmd::HighlightRing { fill_ubo, casing_ubo, line_ubo } => {
-            exec_highlight_ring(ctx, ubos, state, fill_ubo, casing_ubo, line_ubo)
+            exec_highlight_ring(ctx, ubos, state, fill_ubo, casing_ubo, line_ubo);
         }
         DrawCmd::WorldSymbols { ubo_off, is_ocean, first_index, index_count } => {
-            let Some(vao) = ctx.world_bufs.world_labels.vao.as_ref() else { return 0 };
-            exec_symbol(ctx, ubos, state, ubo_off, is_ocean, ctx.world_bufs.world_labels.vao_tag, vao, first_index, index_count)
+            let Some(vao) = ctx.world_bufs.world_labels.vao.as_ref() else { return };
+            exec_symbol(ctx, ubos, state, ubo_off, is_ocean, ctx.world_bufs.world_labels.vao_tag, vao, first_index, index_count);
         }
         DrawCmd::CitySymbols { ubo_off, is_ocean, city_idx, is_rural, first_index, index_count } => {
             let (vao, tag) = if is_rural {
-                let Some(r) = ctx.cities.get_rural(city_idx) else { return 0 };
-                let Some(v) = r.micro_label_vao.as_ref() else { return 0 };
+                let Some(r) = ctx.cities.get_rural(city_idx) else { return };
+                let Some(v) = r.micro_label_vao.as_ref() else { return };
                 (v, r.micro_label_vao_tag)
             } else {
-                let Some(c) = ctx.cities.get(city_idx) else { return 0 };
-                let Some(v) = c.micro_label_vao.as_ref() else { return 0 };
+                let Some(c) = ctx.cities.get(city_idx) else { return };
+                let Some(v) = c.micro_label_vao.as_ref() else { return };
                 (v, c.micro_label_vao_tag)
             };
-            exec_symbol(ctx, ubos, state, ubo_off, is_ocean, tag, vao, first_index, index_count)
+            exec_symbol(ctx, ubos, state, ubo_off, is_ocean, tag, vao, first_index, index_count);
         }
     }
 }
 
-fn draw_post_process(ctx: &ExecCtx<'_>, theme: ThemeId, fb_w: i32, fb_h: i32) -> u32 {
+fn draw_post_process(ctx: &ExecCtx<'_>, theme: ThemeId, fb_w: i32, fb_h: i32) {
     let gl = ctx.gl;
     gl.disable(GL::SCISSOR_TEST);
     gl.disable(GL::STENCIL_TEST);
@@ -210,7 +206,7 @@ fn draw_post_process(ctx: &ExecCtx<'_>, theme: ThemeId, fb_w: i32, fb_h: i32) ->
     gl.viewport(0, 0, fb_w, fb_h);
     gl.disable(GL::BLEND);
     let post_id = ProgramId::from_post_process(post_process_for_theme(theme));
-    let Some(prog) = ctx.programs.get(post_id) else { return 0 };
+    let Some(prog) = ctx.programs.get(post_id) else { return };
     gl.use_program(Some(prog));
     gl.active_texture(GL::TEXTURE0);
     gl.bind_texture(GL::TEXTURE_2D, ctx.targets.color_tex());
@@ -219,7 +215,6 @@ fn draw_post_process(ctx: &ExecCtx<'_>, theme: ThemeId, fb_w: i32, fb_h: i32) ->
     gl.bind_vertex_array(Some(ctx.empty_vao));
     gl.draw_arrays(GL::TRIANGLES, 0, 3);
     gl.bind_vertex_array(None);
-    1
 }
 
 /// Uploads the frame UBO ring + culled label EBOs, runs all recorded draws, and post-processes.
@@ -231,7 +226,7 @@ pub fn execute_frame_draws(
     state: &mut GlStateCache,
     scratch: &FrameScratch,
     now_ms: f64,
-) -> u32 {
+) {
     let (fb_w, fb_h) = (cam.fb_width() as i32, cam.fb_height() as i32);
     let frame_ubo = build_frame_uniforms(theme, cam, (now_ms * 0.001) as f32);
     ubos.upload_frame_and_ring(ctx.gl, &frame_ubo);
@@ -243,11 +238,10 @@ pub fn execute_frame_draws(
     begin_scene_fbo(ctx.gl, ctx.targets, theme, fb_w, fb_h);
     state.reset();
 
-    let mut draws = 0u32;
     for &cmd in &scratch.commands {
-        draws += exec_draw_cmd(ctx, ubos, state, scratch, cam.zoom, cmd);
+        exec_draw_cmd(ctx, ubos, state, scratch, cam.zoom, cmd);
     }
     state.set_aux_write(ctx.gl, ctx.targets, true);
     state.bind_vao(ctx.gl, 0, None);
-    draws + draw_post_process(ctx, theme, fb_w, fb_h)
+    draw_post_process(ctx, theme, fb_w, fb_h);
 }

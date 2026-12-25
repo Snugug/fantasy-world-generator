@@ -12,13 +12,6 @@ pub struct RenderSlot {
     pub matrix_gl: [f32; 16],
 }
 
-impl RenderSlot {
-    #[inline]
-    pub const fn is_exact(&self) -> bool {
-        self.view.z == self.data.z && self.view.x == self.data.x && self.view.y == self.data.y
-    }
-}
-
 #[inline]
 fn push_slot(proj: &CameraProjection, view: TileKey, data: TileKey, out: &mut Vec<RenderSlot>) {
     let scissor_gl = proj.tile_scissor_gl(view);
@@ -87,16 +80,4 @@ pub fn resolve_slots_into(
             }
         }
     }
-}
-
-/// Resolves non-overlapping render slots for every visible tile and returns `(slots, missing)`.
-pub fn resolve_slots(
-    cam: &CameraState,
-    cached: &dyn Fn(TileKey) -> bool,
-    max_ancestor: u32,
-) -> (Vec<RenderSlot>, Vec<TileKey>) {
-    let mut slots = Vec::with_capacity(16);
-    let mut missing = Vec::new();
-    resolve_slots_into(cam, cached, max_ancestor, &mut slots, &mut missing);
-    (slots, missing)
 }

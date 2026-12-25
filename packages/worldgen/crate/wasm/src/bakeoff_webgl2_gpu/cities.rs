@@ -40,7 +40,6 @@ pub struct GpuCity {
     pub micro_label_vao: Option<WebGlVertexArrayObject>,
     pub micro_label_vao_tag: u64,
     pub micro_label_vbo: Option<WebGlBuffer>,
-    pub gpu_bytes: u64,
 }
 
 impl GpuCity {
@@ -61,30 +60,15 @@ impl GpuCity {
         let city_airships = GpuLineBuf::upload(gl, &scene.city_airships)?;
         let city_teleportation = GpuLineBuf::upload(gl, &scene.city_teleportation)?;
 
-        let (micro_label_vao, micro_label_vao_tag, micro_label_vbo, lbl_bytes) =
+        let (micro_label_vao, micro_label_vao_tag, micro_label_vbo) =
             upload_city_micro_labels(gl, &scene.micro_label_mesh.vertices, shared_label_ebo)?;
-
-        let mut gpu_bytes = lbl_bytes;
-        for p in [&city_ground, &city_rail_ground, &city_water, &city_buildings].into_iter().flatten() {
-            gpu_bytes += p.gpu_bytes;
-        }
-        for b in [
-            &city_streets, &city_rail_tracks, &city_walls, &city_details, &city_rail_details,
-            &city_routes, &city_rails, &city_rails_through, &city_rail_services,
-            &city_airships, &city_teleportation,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            gpu_bytes += b.gpu_bytes;
-        }
 
         Ok(Self {
             scene, city_ground, city_rail_ground, city_water, city_buildings,
             city_streets, city_rail_tracks, city_walls, city_details, city_rail_details,
             city_routes, city_rails, city_rails_through, city_rail_services,
             city_airships, city_teleportation,
-            micro_label_vao, micro_label_vao_tag, micro_label_vbo, gpu_bytes,
+            micro_label_vao, micro_label_vao_tag, micro_label_vbo,
         })
     }
 
@@ -113,8 +97,8 @@ pub(super) fn upload_city_micro_labels(
     gl: &GL,
     vertices: &[f32],
     shared_ebo: &WebGlBuffer,
-) -> Result<(Option<WebGlVertexArrayObject>, u64, Option<WebGlBuffer>, u64), String> {
-    if vertices.is_empty() { return Ok((None, 0, None, 0)); }
+) -> Result<(Option<WebGlVertexArrayObject>, u64, Option<WebGlBuffer>), String> {
+    if vertices.is_empty() { return Ok((None, 0, None)); }
     let vao = gl.create_vertex_array().ok_or("create_vertex_array (city micro labels) failed")?;
     let vbo = gl.create_buffer().ok_or("create_buffer (city micro label VBO) failed")?;
     let vb = f32_slice_as_bytes(vertices);
@@ -123,7 +107,7 @@ pub(super) fn upload_city_micro_labels(
     gl.buffer_data_with_u8_array(GL::ARRAY_BUFFER, vb, GL::STATIC_DRAW);
     configure_symbol_vao(gl, &vbo, shared_ebo);
     gl.bind_vertex_array(None);
-    Ok((Some(vao), next_gpu_tag(), Some(vbo), vb.len() as u64))
+    Ok((Some(vao), next_gpu_tag(), Some(vbo)))
 }
 
 type ReadyCityQueue = Arc<Mutex<Vec<(usize, Option<Arc<CityGpuScene>>)>>>;
@@ -135,7 +119,6 @@ pub struct CityGpuManager {
     ready: ReadyCityQueue,
     rural: RuralSiteGpuStore,
     pub shared_label_ebo: WebGlBuffer,
-    pub total_gpu_bytes: u64,
     cand_scratch: Vec<u32>,
 }
 
@@ -150,7 +133,6 @@ impl CityGpuManager {
             ready: Arc::new(Mutex::new(Vec::new())),
             rural: RuralSiteGpuStore::new(),
             shared_label_ebo,
-            total_gpu_bytes: 0,
             cand_scratch: Vec::with_capacity(16),
         })
     }
@@ -165,13 +147,12 @@ impl CityGpuManager {
             self.in_flight.remove(&idx);
             self.upload_slot(gl, idx, maybe_scene);
         }
-        self.rural.drain_ready(gl, &self.shared_label_ebo, &mut self.total_gpu_bytes);
+        self.rural.drain_ready(gl, &self.shared_label_ebo);
     }
 
     fn upload_slot(&mut self, gl: &GL, idx: usize, maybe_scene: Option<Arc<CityGpuScene>>) {
         if self.uploaded.contains_key(&idx) { return; }
         let entry = maybe_scene.and_then(|s| GpuCity::upload(gl, s, &self.shared_label_ebo).ok());
-        if let Some(ref c) = entry { self.total_gpu_bytes += c.gpu_bytes; }
         self.uploaded.insert(idx, entry);
     }
 
@@ -228,7 +209,7 @@ impl CityGpuManager {
     ) {
         self.rural.prepare_visible(
             gl, view_bounds, zoom, allow_sync, world, atlas, world_gpu,
-            &self.shared_label_ebo, &mut self.total_gpu_bytes, out_visible_rural,
+            &self.shared_label_ebo, out_visible_rural,
         );
     }
 
@@ -330,6 +311,5 @@ impl CityGpuManager {
         }
         self.rural.dispose(gl);
         gl.delete_buffer(Some(&self.shared_label_ebo));
-        self.total_gpu_bytes = 0;
     }
 }
