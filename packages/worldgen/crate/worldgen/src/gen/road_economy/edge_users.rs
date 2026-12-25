@@ -126,55 +126,61 @@ pub fn move_link(users: &mut EdgeUsers, net: &mut LandNetwork, link_idx: usize, 
 
 const RANKED: [RoadSurface; 3] = [RoadSurface::Trail, RoadSurface::UnpavedRoad, RoadSurface::PavedRoad];
 
-/// Road keeps its surface only while a link that needs it uses it (see the TS).
-pub fn settle_surfaces(net: &mut LandNetwork, keys: &[RoadEdgeKey], users: Option<&EdgeUsers>) {
-    let mut wanted: Vec<(RoadEdgeKey, u8)> = Vec::new();
+/// The unpinned edges of `keys`, each once in first-seen order with rank 0, and where each sits.
+fn wanted_edges(net: &LandNetwork, keys: &[RoadEdgeKey]) -> (Vec<(RoadEdgeKey, u8)>, FxHashMap<RoadEdgeKey, usize>) {
+    let mut wanted: Vec<(RoadEdgeKey, u8)> = Vec::with_capacity(keys.len());
+    let mut at: FxHashMap<RoadEdgeKey, usize> = FxHashMap::with_capacity_and_hasher(keys.len(), Default::default());
     for &key in keys {
-        if !net.pinned_edges.contains(&key) && !wanted.iter().any(|(k, _)| *k == key) {
-            wanted.push((key, 0));
+        if !net.pinned_edges.contains(&key) {
+            at.entry(key).or_insert_with(|| {
+                wanted.push((key, 0));
+                wanted.len() - 1
+            });
         }
     }
+    (wanted, at)
+}
+
+/// The links (by index) using any edge of `wanted`, in first-seen order; every link without `users`.
+fn links_touching(net: &LandNetwork, wanted: &[(RoadEdgeKey, u8)], users: Option<&EdgeUsers>) -> Vec<usize> {
+    let Some(users) = users else {
+        return (0..net.links.len()).collect();
+    };
+    let mut touching: Vec<usize> = Vec::new();
+    let mut seen: FxHashSet<u32> = FxHashSet::default();
+    for (key, _) in wanted {
+        if let Some(set) = users.users_of.get(key) {
+            for &id in set.iter() {
+                if seen.insert(id) {
+                    touching.push(users.link_by_id[&id]);
+                }
+            }
+        }
+    }
+    touching
+}
+
+/// Road keeps its surface only while a link that needs it uses it (see the TS).
+pub fn settle_surfaces(net: &mut LandNetwork, keys: &[RoadEdgeKey], users: Option<&EdgeUsers>) {
+    let (mut wanted, at) = wanted_edges(net, keys);
     if wanted.is_empty() {
         return;
     }
-    let touching: Vec<usize> = match users {
-        Some(users) => {
-            let mut ids: Vec<u32> = Vec::new();
-            let mut seen: FxHashSet<u32> = FxHashSet::default();
-            for (key, _) in &wanted {
-                if let Some(set) = users.users_of.get(key) {
-                    for &id in set.iter() {
-                        if seen.insert(id) {
-                            ids.push(id);
-                        }
-                    }
-                }
-            }
-            ids.iter().map(|id| users.link_by_id[id]).collect()
-        }
-        None => (0..net.links.len()).collect(),
-    };
-    for li in touching {
+    let mut hits: Vec<usize> = Vec::new();
+    for li in links_touching(net, &wanted, users) {
         let cells = &net.links[li].cells;
         let mut lowest = 2u8;
-        let mut touches = false;
+        hits.clear();
         for k in 0..cells.len().saturating_sub(1) {
             let key = road_edge_key(cells[k], cells[k + 1]);
             lowest = lowest.min(surface_rank(net.surface_of_edge.surface(&key).unwrap_or(RoadSurface::Trail)));
-            if wanted.iter().any(|(wk, _)| *wk == key) {
-                touches = true;
+            if let Some(&i) = at.get(&key) {
+                hits.push(i);
             }
         }
-        if !touches {
-            continue;
-        }
-        for k in 0..cells.len().saturating_sub(1) {
-            let key = road_edge_key(cells[k], cells[k + 1]);
-            if let Some((_, w)) = wanted.iter_mut().find(|(wk, _)| *wk == key) {
-                if lowest > *w {
-                    *w = lowest;
-                }
-            }
+        for &i in &hits {
+            let w = &mut wanted[i].1;
+            *w = (*w).max(lowest);
         }
     }
     for &(key, rank) in &wanted {
