@@ -2,7 +2,6 @@
 //! kernel setting needed. `start` arms a CPU-time interval timer whose signal lands on a running
 //! thread; the handler records that thread's id and return addresses. `finish` writes the raw
 //! samples and the process's memory map for `.parity/bench/prof.py` to symbolize.
-#![allow(clippy::missing_safety_doc)]
 use std::ffi::c_void;
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -149,7 +149,7 @@ impl<'p, 's, 'a> DepotApproach<'p, 's, 'a> {
             branch,
             lead_pts: if self.reverse { 0 } else { bs.lead.len() },
             neck: None,
-            J: site.jj,
+            j: site.jj,
             hd: st.hd,
             n: site.n,
             hs_len: self.m.hs_len,

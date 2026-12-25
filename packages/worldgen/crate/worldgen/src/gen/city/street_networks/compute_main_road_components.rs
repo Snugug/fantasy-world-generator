@@ -165,7 +165,7 @@ impl StreetNetworkState {
         let components: Vec<Vec<usize>> = sorted.into_iter().map(|c| c.0).collect();
         self.cached_main_comp_raw_len = Some(self.raw_lines.len());
         self.cached_main_comp_bridge_len = Some(self.emitted_bridges.len());
-        let res = Rc::new(MainRoadComponents { indices, components, primary_component });
+        let res = Rc::new(MainRoadComponents { components, primary_component });
         self.cached_main_comp_result = Some(res.clone());
         res
     }

@@ -40,9 +40,14 @@ fn paddock(dx: f64, dy: f64) -> f64 {
     (7.4 - reach).min(reach - 4.4).max(2.4 - hypot(dx, dy))
 }
 
+/// The scale the crossed bars' diagonal axes are drawn at: the eight-digit decimal 0.70710678 the
+/// glyphs were authored with, written as the exact ratio it stands for (not the constant 1/sqrt(2),
+/// which differs from it in the last places and would move the rasterized edges).
+const DIAGONAL_SCALE: f64 = 70_710_678.0 / 100_000_000.0;
+
 /// Mining or quarry: two crossed bars on the diagonals.
 fn crossed_picks(dx: f64, dy: f64) -> f64 {
-    let (u, v) = ((dx + dy) * 0.70710678, (dx - dy) * 0.70710678);
+    let (u, v) = ((dx + dy) * DIAGONAL_SCALE, (dx - dy) * DIAGONAL_SCALE);
     let bar = |across: f64, along: f64| (2.1 - across.abs()).min(8.6 - along.abs());
     bar(u, v).max(bar(v, u))
 }

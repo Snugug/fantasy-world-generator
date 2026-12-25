@@ -137,7 +137,6 @@ impl StreetNetworkState {
             rail: rail_right_of_way(ctx),
             teleport_hub_pos: ctx.transit_hubs.teleport_hub_meters,
             skyport_hub_pos: ctx.transit_hubs.skyport_hub_meters,
-            radial_arterial_rays: Vec::new(),
             core_outer_ring_r: 0.0,
             pattern: StreetNetworkPattern::OrthogonalGrid,
             cos_a: 0.0,

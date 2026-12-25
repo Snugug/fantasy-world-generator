@@ -41,8 +41,6 @@ pub(super) fn init_landmark_placer<'s, 'a>(
     LandmarkPlacer {
         ctx,
         ward_part,
-        streets,
-        walls_water,
         occupancy,
         rng,
         water_ring_entries,

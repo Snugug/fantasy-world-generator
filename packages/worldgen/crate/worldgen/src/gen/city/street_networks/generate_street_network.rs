@@ -22,8 +22,6 @@ pub(crate) struct EmittedBridge {
 /// `computeMainRoadComponents`'s result (raw-line indexes).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MainRoadComponents {
-    #[allow(dead_code)]
-    pub indices: Vec<usize>,
     pub components: Vec<Vec<usize>>,
     pub primary_component: Vec<usize>,
 }
@@ -76,9 +74,6 @@ pub struct StreetNetworkState {
     pub(crate) rail: RailRightOfWay,
     pub(crate) teleport_hub_pos: Option<Pt>,
     pub(crate) skyport_hub_pos: Option<Pt>,
-    /// Radial arterial rays recorded during spoke emission (`(angle_rad, max_r)`).
-    #[allow(dead_code)]
-    pub(crate) radial_arterial_rays: Vec<(f64, f64)>,
     pub(crate) core_outer_ring_r: f64,
     pub(crate) pattern: StreetNetworkPattern,
     pub(crate) cos_a: f64,

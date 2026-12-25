@@ -106,9 +106,6 @@ impl StreetNetworkState {
             pts.push([cx + f64::cos(a) * r, cy + f64::sin(a) * r]);
         }
         self.add_line(ctx, tier, pts, w, true, clip_to_city, false);
-        if tier == CityStreetTier::Arterial || tier == CityStreetTier::Causeway {
-            self.radial_arterial_rays.push((angle, r_end));
-        }
     }
 
     /// Exact ray-polygon distance from `center` to a polygon along `angle`.
@@ -188,14 +185,6 @@ impl StreetNetworkState {
             pts.push([self.cx + f64::cos(a) * eff_radius, self.cy + f64::sin(a) * eff_radius]);
         }
         self.add_line(ctx, tier, pts, w, true, false, false);
-    }
-
-    /// Projects a world-space point into the grid's local axis frame.
-    #[allow(dead_code)]
-    pub(crate) fn to_local_grid(&self, p: Pt) -> Pt {
-        let dx = p[0] - self.cx;
-        let dy = p[1] - self.cy;
-        [dx * self.cos_a + dy * self.sin_a, -dx * self.sin_a + dy * self.cos_a]
     }
 
     /// Caps a rectangular grid half-extent inside the envelope along `axis_angle` and its opposite.

@@ -80,7 +80,6 @@ impl StreetNetworkState {
     /// 5. A real regional highway gate avenue.
     pub(super) fn add_gate_avenue(&mut self, ctx: &CitySiteContext, gate: &RoadGateEntry) {
         let profile = self.profile;
-        let (cx, cy) = (self.cx, self.cy);
         let ux = f64::cos(gate.angle_rad);
         let uy = f64::sin(gate.angle_rad);
         // Overlap outward across the urban hull handoff boundary while staying dry for a 0.0 px seamless handoff
@@ -107,7 +106,6 @@ impl StreetNetworkState {
             Some((pt, _)) if !Self::segment_crosses_ocean_or_lake(ctx, gate.pos, pt) => {
                 // Terminate EXACTLY on the receiving ring/arterial centerline
                 self.add_line(ctx, CityStreetTier::Arterial, vec![outer_overlap_pt, gate.pos, pt], w, true, false, true);
-                self.radial_arterial_rays.push((gate.angle_rad, crate::math::len2(gate.pos[0] - cx, gate.pos[1] - cy)));
             }
             _ => {
                 // No direct inward ray intersection: join nearest main arterial

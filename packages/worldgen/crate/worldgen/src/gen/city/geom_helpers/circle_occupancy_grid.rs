@@ -161,8 +161,6 @@ struct Circle {
 /// Fast spatial occupancy grid for O(1) overlap rejection when placing buildings & landmarks.
 #[derive(Clone, Debug)]
 pub struct CircleOccupancyGrid {
-    #[allow(dead_code)]
-    cell_size: f64,
     inv_cell_size: f64,
     large_threshold: f64,
     max_small_r: f64,
@@ -174,7 +172,6 @@ impl CircleOccupancyGrid {
     /// `new CircleOccupancyGrid(cellSize = 28)`.
     pub fn new(cell_size: f64) -> Self {
         CircleOccupancyGrid {
-            cell_size,
             inv_cell_size: 1.0 / cell_size,
             large_threshold: cell_size * 0.75,
             max_small_r: 0.0,

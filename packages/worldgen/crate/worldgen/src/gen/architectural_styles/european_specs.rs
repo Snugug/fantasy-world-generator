@@ -1,6 +1,5 @@
 //! Architectural style specifications for European and Greco-Roman traditions.
 
-#![allow(clippy::approx_constant)]
 
 use super::ward::*;
 use crate::core::{

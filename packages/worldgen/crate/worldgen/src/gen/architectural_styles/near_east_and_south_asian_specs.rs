@@ -1,6 +1,5 @@
 //! Architectural style specifications for Near Eastern, Egyptian, and South/Southeast Asian traditions.
 
-#![allow(clippy::approx_constant)]
 
 use super::ward::*;
 use crate::core::{

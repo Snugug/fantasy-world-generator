@@ -50,7 +50,7 @@ impl<'s, 'a> StationLayoutContext<'s, 'a> {
         let depot_from = self.tracks_out.len() as i64;
         let depot_yard_len = self.goods_sizes.depot_yard_len;
         self.lay_yard(
-            YardFrame::Depot { j: depot.J, hd: depot.hd, n: depot.n },
+            YardFrame::Depot { j: depot.j, hd: depot.hd, n: depot.n },
             depot.hs_len,
             YardOpts { sidings, len_m: depot_yard_len, handling: true },
         );
