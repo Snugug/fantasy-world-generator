@@ -41,9 +41,7 @@ pub fn incise_all_river_valleys(
         }
         tg.refresh_elevations(state, &dirty_cells);
         mark_near(state, &dirty_cells, &mut near_dirty);
-        for (on, cells) in active.iter_mut().zip(&poly_cells) {
-            *on = cells.iter().any(|&c| near_dirty[c]);
-        }
+        active.par_iter_mut().zip(&poly_cells).for_each(|(on, cells)| *on = cells.iter().any(|&c| near_dirty[c]));
     }
 }
 
