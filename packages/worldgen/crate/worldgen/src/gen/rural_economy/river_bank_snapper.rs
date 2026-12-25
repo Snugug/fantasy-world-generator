@@ -11,12 +11,12 @@ use crate::gen::polities::rendered_dry_land_index::RenderedDryLandIndex;
 use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 
 /// One river or channel centerline with its per-vertex discharge, width and mouth blend.
-pub(super) struct ReachPolyline<'p> {
-    pub(super) coords: &'p [f32],
-    pub(super) discharges: &'p [f32],
-    pub(super) widths: Option<&'p [f32]>,
-    pub(super) mouth_blends: Option<&'p [f32]>,
-    pub(super) is_main: bool,
+struct ReachPolyline<'p> {
+    coords: &'p [f32],
+    discharges: &'p [f32],
+    widths: Option<&'p [f32]>,
+    mouth_blends: Option<&'p [f32]>,
+    is_main: bool,
 }
 
 /// A centerline vertex that passed the reach filters: its position, its offset and distance from
@@ -28,6 +28,59 @@ struct ReachVertex {
     dy: f64,
     d: f64,
     w_m: f64,
+}
+
+/// Vertices per stretch of a polyline in `ReachBoxes`.
+const STRETCH_VERTICES: usize = 16;
+
+/// The bounding box of one stretch of a centerline (unbounded when a vertex is not a number).
+#[derive(Clone, Copy)]
+pub(super) struct StretchBox {
+    min_lon: f32,
+    max_lon: f32,
+    min_lat: f32,
+    max_lat: f32,
+}
+
+impl StretchBox {
+    fn of(coords: &[f32]) -> Self {
+        let mut b = Self { min_lon: f32::INFINITY, max_lon: f32::NEG_INFINITY, min_lat: f32::INFINITY, max_lat: f32::NEG_INFINITY };
+        for xy in coords.chunks_exact(2) {
+            if xy[0].is_nan() || xy[1].is_nan() {
+                return Self { min_lon: f32::NEG_INFINITY, max_lon: f32::INFINITY, min_lat: f32::NEG_INFINITY, max_lat: f32::INFINITY };
+            }
+            b.min_lon = b.min_lon.min(xy[0]);
+            b.max_lon = b.max_lon.max(xy[0]);
+            b.min_lat = b.min_lat.min(xy[1]);
+            b.max_lat = b.max_lat.max(xy[1]);
+        }
+        b
+    }
+}
+
+/// Stretch boxes of every river centerline and channel of a world, in the order
+/// `snap_to_flowing_river_bank` scans them (each river, then its channels).
+pub(crate) struct ReachBoxes {
+    polylines: Vec<Vec<StretchBox>>,
+}
+
+impl ReachBoxes {
+    pub(super) fn of(state: &WorldState) -> Self {
+        let boxes_of = |coords: &[f32]| coords.chunks(STRETCH_VERTICES * 2).map(StretchBox::of).collect::<Vec<_>>();
+        let mut polylines = Vec::new();
+        for rv in &state.rivers {
+            polylines.push(boxes_of(&rv.coordinates));
+            for ch in rv.channels.iter().flatten() {
+                polylines.push(boxes_of(&ch.coordinates));
+            }
+        }
+        Self { polylines }
+    }
+
+    /// The stretch boxes of the `k`-th polyline in scan order.
+    pub(super) fn polyline(&self, k: usize) -> &[StretchBox] {
+        &self.polylines[k]
+    }
 }
 
 /// The point being snapped, the limits its kind of site sets, and the best bank found so far.
@@ -52,19 +105,67 @@ pub(super) struct RiverBankSnapper<'a> {
 }
 
 impl RiverBankSnapper<'_> {
+    /// Scans every river centerline, then that river's channels.
+    pub(super) fn scan_rivers(&mut self) {
+        let reach_boxes = self.routes.reach_boxes(self.state);
+        let mut polyline = 0;
+        for rv in &self.state.rivers {
+            let main = ReachPolyline {
+                coords: &rv.coordinates,
+                discharges: &rv.discharge_at_vertex,
+                widths: rv.width_meters_at_vertex.as_deref().map(|v| &**v),
+                mouth_blends: rv.mouth_blend_at_vertex.as_deref().map(|v| &**v),
+                is_main: true,
+            };
+            self.scan_polyline(&main, reach_boxes.polyline(polyline));
+            polyline += 1;
+            for ch in rv.channels.iter().flatten() {
+                let channel = ReachPolyline {
+                    coords: &ch.coordinates,
+                    discharges: &ch.discharge_at_vertex,
+                    widths: Some(&ch.width_meters_at_vertex),
+                    mouth_blends: ch.mouth_blend_at_vertex.as_deref().map(|v| &**v),
+                    is_main: false,
+                };
+                self.scan_polyline(&channel, reach_boxes.polyline(polyline));
+                polyline += 1;
+            }
+        }
+    }
+
     /// Tries every interior vertex of the polyline (skipping the headwater stretch of a main stem).
-    pub(super) fn scan_polyline(&mut self, line: &ReachPolyline) {
+    /// `boxes` are the polyline's stretch boxes from `ReachBoxes`: a stretch wholly out of reach
+    /// is passed over without visiting its vertices.
+    fn scan_polyline(&mut self, line: &ReachPolyline, boxes: &[StretchBox]) {
         let vc = line.coords.len() >> 1;
         if vc < 6 {
             return;
         }
         let start_vi = if line.is_main { (vc / 14).clamp(4, 14).min(vc.saturating_sub(2)) } else { 1 };
         let end_vi = vc.saturating_sub(1);
-        for vi in start_vi..end_vi {
-            if let Some(v) = self.usable_reach_vertex(line, vi) {
-                self.snap_beside_vertex(line, vi, &v);
+        for (stretch, stretch_box) in boxes.iter().enumerate().skip(start_vi / STRETCH_VERTICES) {
+            let first = (stretch * STRETCH_VERTICES).max(start_vi);
+            let last = ((stretch + 1) * STRETCH_VERTICES).min(end_vi);
+            if self.stretch_out_of_reach(stretch_box) {
+                continue;
+            }
+            for vi in first..last {
+                if let Some(v) = self.usable_reach_vertex(line, vi) {
+                    self.snap_beside_vertex(line, vi, &v);
+                }
             }
         }
+    }
+
+    /// True when every vertex inside `stretch_box` fails the distance test of
+    /// `usable_reach_vertex`: the box lies at least the current reach away along one axis.
+    fn stretch_out_of_reach(&self, stretch_box: &StretchBox) -> bool {
+        let lim = self.best.map_or(self.max_dist_m, |(bd, _)| bd.min(self.max_dist_m));
+        let south = (stretch_box.min_lat as f64 - self.lat) * self.m_lat;
+        let north = (stretch_box.max_lat as f64 - self.lat) * self.m_lat;
+        let west = (stretch_box.min_lon as f64 - self.lon) * self.m_lon;
+        let east = (stretch_box.max_lon as f64 - self.lon) * self.m_lon;
+        south >= lim || north <= -lim || west >= lim || east <= -lim
     }
 
     /// The vertex, if it is nearer than the best so far and the river there flows strongly enough,

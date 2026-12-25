@@ -2,10 +2,12 @@
 //! (`Watermill`, `Saltworks`, `TanneryDyeworks`, `Farmstead`, etc.) is bisected by a passing
 //! highway, railway, or 3-way road junction.
 
+use super::river_bank_snapper::ReachBoxes;
 use crate::core::{LandRouteSurface, Route, RouteMedium, RuralSiteKind, WorldState};
 use crate::gen::polities::rendered_dry_land::{is_on_rendered_dry_land, near_any_waterfall};
 use crate::gen::road_graph::river_crossing_index::get_river_crossing_index;
 use rustc_hash::FxHashMap;
+use std::cell::OnceCell;
 use std::f64::consts::PI;
 
 const GRID_RES: usize = 128;
@@ -30,6 +32,8 @@ pub struct RouteClearanceIndex {
     buckets: Vec<Vec<usize>>,
     junctions: Vec<[f64; 2]>,
     junc_buckets: Vec<Vec<usize>>,
+    /// Stretch boxes of the world's river centerlines, built on the first river-bank snap.
+    reach_boxes: OnceCell<ReachBoxes>,
 }
 
 /// Minimum center-to-road-edge clearance radius protecting each site kind's primary compound.
@@ -60,6 +64,7 @@ impl RouteClearanceIndex {
             buckets: vec![Vec::new(); GRID_RES * GRID_RES],
             junctions: Vec::new(),
             junc_buckets: vec![Vec::new(); GRID_RES * GRID_RES],
+            reach_boxes: OnceCell::new(),
         };
         let mut node_deg: FxHashMap<(i32, i32), (u16, f64, f64)> = FxHashMap::default();
 
@@ -79,6 +84,11 @@ impl RouteClearanceIndex {
             }
         }
         index
+    }
+
+    /// The stretch boxes of `state`'s river centerlines (the world this index was built for).
+    pub(super) fn reach_boxes(&self, state: &WorldState) -> &ReachBoxes {
+        self.reach_boxes.get_or_init(|| ReachBoxes::of(state))
     }
 
     /// Indexes a trunk road or railway: its segments into the grid, its vertices into `node_deg`

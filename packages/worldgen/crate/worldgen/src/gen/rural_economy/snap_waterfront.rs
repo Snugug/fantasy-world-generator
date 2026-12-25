@@ -5,7 +5,7 @@
 //!   `to_world(0, +1)` = `(-sin(orientation_rad), cos(orientation_rad))` ALWAYS points WATERWARD;
 //!   `to_world(0, -1)` ALWAYS points LANDWARD (`orientation_rad = atan2(-water_nx, water_ny)`).
 
-use super::river_bank_snapper::{ReachPolyline, RiverBankSnapper};
+use super::river_bank_snapper::RiverBankSnapper;
 use super::route_clearance::{compound_clear_m, RouteClearanceIndex};
 use crate::core::{RuralSiteKind, WorldState};
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
@@ -171,26 +171,6 @@ pub fn snap_to_flowing_river_bank(
         best: None,
     };
 
-    for rv in &state.rivers {
-        snapper.scan_polyline(&ReachPolyline {
-            coords: &rv.coordinates,
-            discharges: &rv.discharge_at_vertex,
-            widths: rv.width_meters_at_vertex.as_deref().map(|v| &**v),
-            mouth_blends: rv.mouth_blend_at_vertex.as_deref().map(|v| &**v),
-            is_main: true,
-        });
-        if let Some(ref channels) = rv.channels {
-            for ch in channels {
-                snapper.scan_polyline(&ReachPolyline {
-                    coords: &ch.coordinates,
-                    discharges: &ch.discharge_at_vertex,
-                    widths: Some(&ch.width_meters_at_vertex),
-                    mouth_blends: ch.mouth_blend_at_vertex.as_deref().map(|v| &**v),
-                    is_main: false,
-                });
-            }
-        }
-    }
-
+    snapper.scan_rivers();
     snapper.best.map(|(_, s)| s)
 }
