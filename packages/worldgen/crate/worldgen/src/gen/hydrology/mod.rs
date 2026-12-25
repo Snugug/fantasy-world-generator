@@ -65,6 +65,7 @@ pub mod oxbow_crescent;
 mod oxbow_setback;
 pub mod oxbow_validate;
 pub mod oxbows_and_pruning;
+mod polyline_self_intersection;
 mod priority_flood;
 pub mod ria_morphology;
 pub mod ring_geom;
