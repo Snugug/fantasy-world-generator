@@ -58,6 +58,9 @@ pub struct FirstLook {
     pub valid_box: [f64; 4],
 }
 
+/// Fewest links a thread takes at a time in `parallel_first_look`.
+const FIRST_LOOK_MIN_BATCH: usize = 4;
+
 /// Lazy greedy order (fix round 1, rule 3) with exact spatial invalidation: an upgrade whose
 /// modified edges lie strictly outside a candidate's `valid_box` (without flipping `surface_flags`)
 /// cannot change `find_upgrade_line`, so distant links skip redundant re-searches bit-exactly.
@@ -112,7 +115,8 @@ pub fn links_by_id(net: &LandNetwork) -> Vec<usize> {
     idx
 }
 
-/// Evaluates initial upgrade candidates for `todo` links in parallel chunks.
+/// Evaluates the initial upgrade candidate of each `todo` link, in parallel, in `todo` order.
+/// Each search only reads the network, so how the links are shared among threads changes nothing.
 fn parallel_first_look(
     state: &WorldState,
     net: &LandNetwork,
@@ -120,16 +124,11 @@ fn parallel_first_look(
     tier: UpgradeTier,
     river_threshold: f64,
 ) -> Vec<FirstLook> {
-    let chunk_size = (todo.len().div_ceil(3)).max(100);
-    todo.par_chunks(chunk_size)
-        .flat_map(|chunk| {
-            chunk
-                .iter()
-                .filter_map(|&(li, w)| {
-                    find_upgrade_line(state, net, li, tier, w, river_threshold, false)
-                        .map(|line| FirstLook { link_idx: li, w, valid_box: line.valid_box, line })
-                })
-                .collect::<Vec<_>>()
+    todo.par_iter()
+        .with_min_len(FIRST_LOOK_MIN_BATCH)
+        .filter_map(|&(li, w)| {
+            find_upgrade_line(state, net, li, tier, w, river_threshold, false)
+                .map(|line| FirstLook { link_idx: li, w, valid_box: line.valid_box, line })
         })
         .collect()
 }
