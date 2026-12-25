@@ -274,6 +274,22 @@ impl<'a> RulesTemplate<'a> {
     }
 }
 
+/// Most hands the stretches of one batch are dealt into.
+const LAY_HANDS_MOST: usize = 16;
+
+/// The jobs dealt into hands of two or more, longest first and one to each hand in turn, so the
+/// hands are about as much work as one another. A hand shares the chords its stretches read.
+fn deal_jobs(jobs: &[ParLayJob<'_>]) -> Vec<Vec<usize>> {
+    let mut order: Vec<usize> = (0..jobs.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(jobs[i].cells.len()));
+    let mut hands: Vec<Vec<usize>> = vec![Vec::new(); (jobs.len() / 2).clamp(1, LAY_HANDS_MOST)];
+    let count = hands.len();
+    for (k, idx) in order.into_iter().enumerate() {
+        hands[k % count].push(idx);
+    }
+    hands
+}
+
 /// Lays all independent stretches in parallel with Rayon work-stealing.
 fn lay_jobs(emit: &mut Emit<'_, '_>, jobs: &[ParLayJob<'_>]) -> Vec<Batch> {
     let (state, tg) = (emit.args.state, emit.args.ground);
@@ -284,11 +300,8 @@ fn lay_jobs(emit: &mut Emit<'_, '_>, jobs: &[ParLayJob<'_>]) -> Vec<Batch> {
     let base_rules = RulesTemplate::from_rules(emit.args.lay_rules);
     let parent_gates = emit.args.lay_rules.gate_steps.borrow();
     let parent_gates_ref: &FxHashMap<GateStepsKey, GateSteps> = &parent_gates;
-    let mut order: Vec<usize> = (0..jobs.len()).collect();
-    order.sort_unstable_by_key(|&i| std::cmp::Reverse(jobs[i].cells.len()));
-    let chunk_size = order.len().div_ceil(4).max(2);
-    order
-        .par_chunks(chunk_size)
+    deal_jobs(jobs)
+        .par_iter()
         .map(|chunk| {
             let mut out = Vec::with_capacity(chunk.len());
             let mut local_chords = ChordCache::default();
