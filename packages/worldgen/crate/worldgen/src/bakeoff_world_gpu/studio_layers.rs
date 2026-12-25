@@ -128,8 +128,8 @@ impl StudioLayerId {
         1u64 << (self as u32)
     }
 
-    #[allow(clippy::should_implement_trait)]
-    pub fn from_str(s: &str) -> Option<Self> {
+    /// The layer the app calls `id`, if there is one.
+    pub fn from_id(s: &str) -> Option<Self> {
         match s {
             "map-ocean" => Some(Self::MapOcean),
             "landmass" => Some(Self::Landmass),

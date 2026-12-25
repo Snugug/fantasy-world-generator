@@ -280,10 +280,10 @@ fn studio_layer_id_covers_all_49_layers_with_roundtrip_and_unique_bits() {
         assert_eq!(bit, 1u64 << idx);
         assert_eq!(mask & bit, 0, "duplicate bit for {layer:?}");
         mask |= bit;
-        assert_eq!(StudioLayerId::from_str(layer.as_str()), Some(layer));
+        assert_eq!(StudioLayerId::from_id(layer.as_str()), Some(layer));
     }
     assert_eq!(mask, (1u64 << 49) - 1);
-    assert_eq!(StudioLayerId::from_str("nonexistent-layer"), None);
+    assert_eq!(StudioLayerId::from_id("nonexistent-layer"), None);
     assert_eq!(StudioLayerId::MapOcean.as_str(), "map-ocean");
     assert_eq!(StudioLayerId::RuralSites.as_str(), "rural-sites");
 }

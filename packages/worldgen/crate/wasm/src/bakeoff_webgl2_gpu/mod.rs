@@ -165,7 +165,7 @@ impl BakeoffWebGl2GpuEngine {
     }
 
     pub fn set_layer_visibility(&mut self, layer_id: &str, visible: bool) {
-        let Some(layer) = StudioLayerId::from_str(layer_id) else { return };
+        let Some(layer) = StudioLayerId::from_id(layer_id) else { return };
         if visible {
             self.visibility_mask |= layer.bit();
         } else {
@@ -178,7 +178,7 @@ impl BakeoffWebGl2GpuEngine {
     }
 
     pub fn set_layer_opacity(&mut self, layer_id: &str, opacity: f32) {
-        let Some(layer) = StudioLayerId::from_str(layer_id) else { return };
+        let Some(layer) = StudioLayerId::from_id(layer_id) else { return };
         if opacity.is_finite() {
             self.layer_opacities[layer.index()] = Some(opacity.clamp(0.0, 1.0));
         }
