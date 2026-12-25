@@ -1,7 +1,7 @@
 //! Build demand (`AssignmentResult`, `build_demand`, `assign_traffic`) for economy trade.
 
 use super::compute_production_and_demand::{
-    is_water, reach_cost, state_tier_mult, DemandPair, EconSettlement, TrafficByClass, TrafficClass, TransportGraph,
+    is_water, state_tier_mult, DemandPair, EconSettlement, TrafficByClass, TrafficClass, TransportGraph,
     BORDER_CAPITAL_TONNES_PER_CAPITA, MARKET_TONNES_PER_CAPITA, MIN_SHIPMENT_TONNES, MODE_CHANGE_THROUGHPUT_WEIGHT,
     NEIGHBOUR_TONNES_PER_CAPITA, PASS_THROUGH_THROUGHPUT_SHARE, STATE_TONNES_PER_CAPITA,
 };
@@ -10,8 +10,9 @@ pub use super::upgrade_decisions::{
     benefit_of, decide_cart_upgrades, paved_funding_order, total_build_cost, weighted_traffic, UpgradeCandidate,
     UpgradeDecision, UpgradeReason, UpgradeTier, PAVING_BUDGET_PER_CAPITA, STATE_TRAFFIC_PREMIUM,
 };
+use super::goods_demand::append_goods_demand;
 use super::GoodTonnes;
-use crate::core::{AdministrativeTier, TRADE_GOODS, TRADE_GOOD_SPECS};
+use crate::core::AdministrativeTier;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 
@@ -20,19 +21,25 @@ fn unordered_key(a: u32, b: u32) -> (u32, u32) {
     if a < b { (a, b) } else { (b, a) }
 }
 
+/// The position in `sorted` (settlements in id order) of the settlement with `id`.
+fn position_of(sorted: &[&EconSettlement<'_>], id: u32) -> Option<usize> {
+    sorted.binary_search_by_key(&id, |s| s.id).ok()
+}
+
+/// Costs are asked for by position in the settlements sorted by id.
 fn nearest_eligible(
     sorted: &[&EconSettlement<'_>],
-    from: &EconSettlement<'_>,
+    fi: usize,
     eligible: impl Fn(&EconSettlement<'_>) -> bool,
-    market_cost: impl Fn(u32, u32) -> f64,
+    market_cost: impl Fn(usize, usize) -> f64,
 ) -> Option<usize> {
     let mut best: Option<usize> = None;
     let mut best_cost = f64::INFINITY;
     for (oi, o) in sorted.iter().enumerate() {
-        if o.id == from.id || !eligible(o) {
+        if oi == fi || !eligible(o) {
             continue;
         }
-        let c = market_cost(from.id, o.id);
+        let c = market_cost(fi, oi);
         if c.is_finite() && c < best_cost {
             best = Some(oi);
             best_cost = c;
@@ -41,20 +48,18 @@ fn nearest_eligible(
     best
 }
 
-fn append_market_demand(
+/// Each settlement's trade with its nearest market, keyed by the unordered pair of ids.
+fn nearest_market_pairs(
     sorted: &[&EconSettlement<'_>],
-    by_settlement_id: &FxHashMap<u32, &EconSettlement<'_>>,
-    neighbour_pairs: &[[u32; 2]],
-    market_cost: impl Fn(u32, u32) -> f64,
-    pairs: &mut Vec<DemandPair>,
-) {
+    market_cost: impl Fn(usize, usize) -> f64,
+) -> BTreeMap<(u32, u32), DemandPair> {
     let mut market_pairs: BTreeMap<(u32, u32), DemandPair> = BTreeMap::new();
-    for s in sorted {
+    for (si, s) in sorted.iter().enumerate() {
         let partner = match s.tier {
-            AdministrativeTier::None => nearest_eligible(sorted, s, |o| o.tier != AdministrativeTier::None, &market_cost),
+            AdministrativeTier::None => nearest_eligible(sorted, si, |o| o.tier != AdministrativeTier::None, &market_cost),
             AdministrativeTier::Municipal => nearest_eligible(
                 sorted,
-                s,
+                si,
                 |o| o.tier == AdministrativeTier::Provincial || o.tier == AdministrativeTier::Capital,
                 &market_cost,
             ),
@@ -64,7 +69,7 @@ fn append_market_demand(
         let partner = sorted[pi];
         let tonnes = MARKET_TONNES_PER_CAPITA
             * f64::min(s.population, partner.population)
-            * market_distance_factor(market_cost(s.id, partner.id));
+            * market_distance_factor(market_cost(si, pi));
         if tonnes > MIN_SHIPMENT_TONNES {
             market_pairs.insert(
                 unordered_key(s.id, partner.id),
@@ -72,7 +77,16 @@ fn append_market_demand(
             );
         }
     }
+    market_pairs
+}
 
+fn append_market_demand(
+    sorted: &[&EconSettlement<'_>],
+    neighbour_pairs: &[[u32; 2]],
+    market_cost: impl Fn(usize, usize) -> f64,
+    pairs: &mut Vec<DemandPair>,
+) {
+    let mut market_pairs = nearest_market_pairs(sorted, &market_cost);
     let mut neighbour_keys: BTreeMap<(u32, u32), [u32; 2]> = BTreeMap::new();
     for &[a, b] in neighbour_pairs {
         if a == b {
@@ -85,13 +99,14 @@ fn append_market_demand(
     let mut nkeys: Vec<[u32; 2]> = neighbour_keys.values().copied().collect();
     nkeys.sort_unstable();
     for [a, b] in nkeys {
-        let (sa, sb) = (by_settlement_id.get(&a), by_settlement_id.get(&b));
-        let c = market_cost(a, b);
-        let (Some(sa), Some(sb)) = (sa, sb) else { continue };
+        let (Some(ai), Some(bi)) = (position_of(sorted, a), position_of(sorted, b)) else { continue };
+        let c = market_cost(ai, bi);
         if !c.is_finite() {
             continue;
         }
-        let tonnes = NEIGHBOUR_TONNES_PER_CAPITA * f64::min(sa.population, sb.population) * market_distance_factor(c);
+        let tonnes = NEIGHBOUR_TONNES_PER_CAPITA
+            * f64::min(sorted[ai].population, sorted[bi].population)
+            * market_distance_factor(c);
         if let Some(existing) = market_pairs.get_mut(&unordered_key(a, b)) {
             existing.tonnes = f64::max(existing.tonnes, tonnes);
         } else if tonnes > MIN_SHIPMENT_TONNES {
@@ -102,12 +117,7 @@ fn append_market_demand(
     pairs.extend(neighbour_only);
 }
 
-fn append_state_demand(
-    sorted: &[&EconSettlement<'_>],
-    by_settlement_id: &FxHashMap<u32, &EconSettlement<'_>>,
-    bordering_capital_pairs: &[[u32; 2]],
-    pairs: &mut Vec<DemandPair>,
-) {
+fn append_state_demand(sorted: &[&EconSettlement<'_>], bordering_capital_pairs: &[[u32; 2]], pairs: &mut Vec<DemandPair>) {
     let mut capital_of_polity: BTreeMap<u32, &EconSettlement<'_>> = BTreeMap::new();
     for s in sorted {
         if s.tier == AdministrativeTier::Capital && !capital_of_polity.contains_key(&s.polity_id) {
@@ -125,71 +135,16 @@ fn append_state_demand(
         }
     }
     for &[a, b] in bordering_capital_pairs {
-        let (Some(sa), Some(sb)) = (by_settlement_id.get(&a), by_settlement_id.get(&b)) else { continue };
-        let tonnes = BORDER_CAPITAL_TONNES_PER_CAPITA * (sa.population * sb.population).sqrt();
+        let (Some(ai), Some(bi)) = (position_of(sorted, a), position_of(sorted, b)) else { continue };
+        let tonnes = BORDER_CAPITAL_TONNES_PER_CAPITA * (sorted[ai].population * sorted[bi].population).sqrt();
         if tonnes > MIN_SHIPMENT_TONNES {
             pairs.push(DemandPair { from_id: a, to_id: b, tonnes, cls: TrafficClass::State, good: None });
         }
     }
 }
 
-fn append_goods_demand(
-    sorted: &[&EconSettlement<'_>],
-    cost: impl Fn(u32, u32) -> f64,
-    pairs: &mut Vec<DemandPair>,
-) {
-    // Goods: cheapest delivered cost first, within the good's reach. `remaining` is a Map keyed by
-    // settlement id; only lookups are made, so a dense array by sorted position serves.
-    struct Cand {
-        from: u32,
-        to: u32,
-        fi: u32,
-        ti: u32,
-        cost: f64,
-    }
-    let n = sorted.len();
-    let mut remaining: Vec<Option<f64>> = vec![None; n];
-    let mut candidates: Vec<Cand> = Vec::new();
-    for &good in TRADE_GOODS {
-        let reach = reach_cost(TRADE_GOOD_SPECS[good as usize].value_to_weight);
-        remaining.fill(None);
-        for (i, s) in sorted.iter().enumerate() {
-            let v = s.goods.surplus_deficit.get_or0(good);
-            if v.abs() > MIN_SHIPMENT_TONNES {
-                remaining[i] = Some(v);
-            }
-        }
-        candidates.clear();
-        for (fi, f) in sorted.iter().enumerate() {
-            if remaining[fi].unwrap_or(0.0) <= 0.0 {
-                continue;
-            }
-            for (ti, t) in sorted.iter().enumerate() {
-                if remaining[ti].unwrap_or(0.0) >= 0.0 {
-                    continue;
-                }
-                let c = cost(f.id, t.id);
-                if c.is_finite() && c <= reach {
-                    candidates.push(Cand { from: f.id, to: t.id, fi: fi as u32, ti: ti as u32, cost: c });
-                }
-            }
-        }
-        candidates.sort_unstable_by(|x, y| x.cost.total_cmp(&y.cost).then(x.from.cmp(&y.from)).then(x.to.cmp(&y.to)));
-        for c in &candidates {
-            let (fi, ti) = (c.fi as usize, c.ti as usize);
-            let tonnes = f64::min(remaining[fi].unwrap(), -remaining[ti].unwrap());
-            if tonnes <= MIN_SHIPMENT_TONNES {
-                continue;
-            }
-            remaining[fi] = Some(remaining[fi].unwrap() - tonnes);
-            remaining[ti] = Some(remaining[ti].unwrap() + tonnes);
-            pairs.push(DemandPair { from_id: c.from, to_id: c.to, tonnes, cls: TrafficClass::Goods, good: Some(good) });
-        }
-    }
-}
-
 /// Demand pairs for one pass. `cost` is the goods-class cost; `market_cost` how market-class
-/// traffic travels.
+/// traffic travels. Both take settlement ids.
 pub fn build_demand(
     settlements: &[EconSettlement<'_>],
     cost: impl Fn(u32, u32) -> f64,
@@ -197,12 +152,33 @@ pub fn build_demand(
     neighbour_pairs: &[[u32; 2]],
     market_cost: impl Fn(u32, u32) -> f64,
 ) -> Vec<DemandPair> {
+    let mut ids: Vec<u32> = settlements.iter().map(|s| s.id).collect();
+    ids.sort_unstable();
+    build_demand_by_position(
+        settlements,
+        |a, b| cost(ids[a], ids[b]),
+        bordering_capital_pairs,
+        neighbour_pairs,
+        |a, b| market_cost(ids[a], ids[b]),
+    )
+}
+
+/// `build_demand` with the costs asked for by position in the settlements sorted by id (the ids
+/// must be distinct), which saves the callers that hold cost matrices in that order a lookup by
+/// id per pair.
+pub fn build_demand_by_position(
+    settlements: &[EconSettlement<'_>],
+    cost: impl Fn(usize, usize) -> f64,
+    bordering_capital_pairs: &[[u32; 2]],
+    neighbour_pairs: &[[u32; 2]],
+    market_cost: impl Fn(usize, usize) -> f64,
+) -> Vec<DemandPair> {
     let mut sorted: Vec<&EconSettlement<'_>> = settlements.iter().collect();
     sorted.sort_by_key(|a| a.id);
-    let by_settlement_id: FxHashMap<u32, &EconSettlement<'_>> = sorted.iter().map(|s| (s.id, *s)).collect();
+    assert!(sorted.windows(2).all(|w| w[0].id < w[1].id), "build_demand: settlement ids must be distinct");
     let mut pairs: Vec<DemandPair> = Vec::new();
-    append_market_demand(&sorted, &by_settlement_id, neighbour_pairs, market_cost, &mut pairs);
-    append_state_demand(&sorted, &by_settlement_id, bordering_capital_pairs, &mut pairs);
+    append_market_demand(&sorted, neighbour_pairs, market_cost, &mut pairs);
+    append_state_demand(&sorted, bordering_capital_pairs, &mut pairs);
     append_goods_demand(&sorted, cost, &mut pairs);
     pairs
 }

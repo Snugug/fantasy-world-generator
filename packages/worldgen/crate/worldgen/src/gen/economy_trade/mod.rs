@@ -2,6 +2,7 @@
 
 pub mod assign_traffic_direct;
 pub mod build_demand;
+mod goods_demand;
 pub mod compute_hinterland_scores;
 pub mod cost_only_search;
 pub mod economy_tables;

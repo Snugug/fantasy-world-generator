@@ -5,12 +5,12 @@ use super::{
     PROSPERITY_BASE, PROSPERITY_HALF_INCOME_PER_HEAD, PROSPERITY_MAX, PROSPERITY_MIN, PROSPERITY_RANGE,
     TRADE_GROWTH_CAP, TRADE_GROWTH_THROUGHPUT_PER_BASE, TRADE_MARGIN,
 };
-use super::find_upgrade_line::RoadEconomyResult;
+use super::find_upgrade_line::{build_edge_users, EdgeUsers, RoadEconomyResult};
 use super::reroute_onto_existing_road::{build_post_roads, clamp, tidy_roads};
 use super::run_paved_step::{bordering_capital_pairs, link_traffic, links_by_id, run_cart_step, run_paved_step};
 use crate::core::{Settlement, WorldState, TRADE_GOODS, TRADE_GOOD_SPECS};
 use crate::gen::economy_trade::{
-    assign_traffic_direct, build_demand, compute_base_populations, compute_hinterland_scores,
+    assign_traffic_direct, build_demand_by_position, compute_base_populations, compute_hinterland_scores,
     compute_production_and_demand, paving_budgets, settlement_cost_matrices_only, weighted_traffic, AssignmentResult,
     DemandPair, EconSettlement, GoodTonnes, HinterlandScores, SettlementGoods, TrafficByClass, TransportMode,
     UpgradeDecision, UpgradeTier,
@@ -47,13 +47,20 @@ struct EconomyWorld<'a> {
     /// The settlements in id order.
     settlements: Vec<&'a Settlement>,
     settlement_ids: Vec<u32>,
-    /// Position of each settlement in `settlement_ids`.
-    index: FxHashMap<u32, usize>,
     hinterland: FxHashMap<u32, HinterlandScores>,
     base: FxHashMap<u32, f64>,
     border_pairs: Vec<[u32; 2]>,
     link_order: Vec<usize>,
     neighbour_pairs: Vec<[u32; 2]>,
+}
+
+/// The land network with the links that use each of its edges. Every step that moves a link does
+/// so through `move_link`, which keeps `users` equal (as a map from edge to set of link ids) to a
+/// fresh `build_edge_users(&net)`; the steps read it only as such sets, so one index, built once,
+/// serves the whole run.
+struct Roads {
+    net: LandNetwork,
+    users: EdgeUsers,
 }
 
 /// What the passes carry from one to the next (besides the network and the goods).
@@ -89,8 +96,7 @@ impl<'a> EconomyWorld<'a> {
             .iter()
             .map(|&li| [net.links[li].from_settlement_id, net.links[li].to_settlement_id])
             .collect();
-        let index: FxHashMap<u32, usize> = settlement_ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
-        Self { state, lanes, river_threshold, settlements, settlement_ids, index, hinterland, base, border_pairs, link_order, neighbour_pairs }
+        Self { state, lanes, river_threshold, settlements, settlement_ids, hinterland, base, border_pairs, link_order, neighbour_pairs }
     }
 
     /// The population each settlement starts with: its own when pinned, else its base.
@@ -119,16 +125,17 @@ impl<'a> EconomyWorld<'a> {
     /// Works out this pass's demand `pairs` and assigns it over the network as it stands.
     /// Returns each link's weighted traffic for the cart-road step.
     fn cart_weights(&self, net: &LandNetwork, econ: &[EconSettlement<'_>], pairs: &mut Vec<DemandPair>) -> FxHashMap<u32, f64> {
-        let (state, index) = (self.state, &self.index);
+        let state = self.state;
         let mut cart_weight: FxHashMap<u32, f64> = FxHashMap::default();
         let transport: TransportBuild = build_transport(net, state, self.lanes, self.river_threshold);
         let matrices = settlement_cost_matrices_only(&transport.graph, &self.settlement_ids);
-        *pairs = build_demand(
+        // `econ` and the matrices are both in settlement id order, so a position is an index.
+        *pairs = build_demand_by_position(
             econ,
-            |a, b| matrices.goods[index[&a]][index[&b]],
+            |a, b| matrices.goods[a][b],
             &self.border_pairs,
             &self.neighbour_pairs,
-            |a, b| matrices.market[index[&a]][index[&b]],
+            |a, b| matrices.market[a][b],
         );
         let first = assign_traffic_direct(&transport.graph, pairs);
         for &li in &self.link_order {
@@ -143,7 +150,8 @@ impl<'a> EconomyWorld<'a> {
 
     /// Assigns the pass's demand again, over the network with its new cart roads, and (when
     /// `pave`) runs the paved-road step on that traffic. Adds the step's searches to `searches`.
-    fn assign_and_pave(&self, net: &mut LandNetwork, econ: &[EconSettlement<'_>], progress: &mut EconomyProgress, pave: bool, searches: &mut u32) -> AssignmentResult {
+    fn assign_and_pave(&self, roads: &mut Roads, econ: &[EconSettlement<'_>], progress: &mut EconomyProgress, pave: bool, searches: &mut u32) -> AssignmentResult {
+        let Roads { net, users } = roads;
         let (state, river_threshold) = (self.state, self.river_threshold);
         let transport = build_transport(net, state, self.lanes, river_threshold);
         let assignment = assign_traffic_direct(&transport.graph, &progress.pairs);
@@ -158,7 +166,7 @@ impl<'a> EconomyWorld<'a> {
             }
             drop(transport);
             let budgets = paving_budgets(econ, &progress.prosperity);
-            let paved = run_paved_step(state, net, &paved_weight, &budgets, &mut progress.committed_paving, river_threshold);
+            let paved = run_paved_step(state, net, users, &paved_weight, &budgets, &mut progress.committed_paving, river_threshold);
             *searches += paved.searches;
             progress.decisions.extend(paved.decisions);
         }
@@ -208,22 +216,22 @@ impl<'a> EconomyWorld<'a> {
     }
 
     /// One pass: demand, traffic, the cart and (when `pave`) paved upgrades, tidying and growth.
-    fn run_pass(&self, net: &mut LandNetwork, goods: &mut FxHashMap<u32, SettlementGoods>, progress: &mut EconomyProgress, pave: bool) {
+    fn run_pass(&self, roads: &mut Roads, goods: &mut FxHashMap<u32, SettlementGoods>, progress: &mut EconomyProgress, pave: bool) {
         let (state, river_threshold) = (self.state, self.river_threshold);
         let mut searches = 0u32;
         *goods = compute_production_and_demand(state, &progress.population, &progress.prosperity, &progress.inputs_available, &self.hinterland);
         let goods = &*goods;
         let econ = self.econ_settlements(&progress.population, goods);
 
-        let cart_weight = self.cart_weights(net, &econ, &mut progress.pairs);
-        let cart = run_cart_step(state, net, &cart_weight, river_threshold);
+        let cart_weight = self.cart_weights(&roads.net, &econ, &mut progress.pairs);
+        let cart = run_cart_step(state, &mut roads.net, &mut roads.users, &cart_weight, river_threshold);
         progress.last_cart_weight = cart_weight;
         searches += cart.searches;
         progress.decisions.extend(cart.decisions);
 
-        let assignment = self.assign_and_pave(net, &econ, progress, pave, &mut searches);
+        let assignment = self.assign_and_pave(roads, &econ, progress, pave, &mut searches);
 
-        tidy_roads(state, net, river_threshold);
+        tidy_roads(state, &mut roads.net, &mut roads.users, river_threshold);
 
         self.grow_settlements(&assignment, goods, progress);
         drop(econ);
@@ -263,20 +271,24 @@ impl<'a> EconomyWorld<'a> {
 /// post roads and the final assignment. Takes the land network and returns it in the result.
 pub fn run_road_economy(
     state: &WorldState,
-    mut net: LandNetwork,
+    net: LandNetwork,
     lanes: &[WaterLane],
     river_threshold: f64,
 ) -> RoadEconomyResult {
     let world = EconomyWorld::new(state, &net, lanes, river_threshold);
+    let users = build_edge_users(&net);
+    let mut roads = Roads { net, users };
     let mut progress = EconomyProgress { population: world.starting_population(), ..Default::default() };
     let mut goods: FxHashMap<u32, SettlementGoods> = FxHashMap::default();
 
     for pass in 0..ECONOMY_PASSES {
-        world.run_pass(&mut net, &mut goods, &mut progress, pass >= FIRST_PAVING_PASS);
+        world.run_pass(&mut roads, &mut goods, &mut progress, pass >= FIRST_PAVING_PASS);
     }
 
-    let post_roads = build_post_roads(state, &mut net, lanes, &progress.last_cart_weight, river_threshold);
-    tidy_roads(state, &mut net, river_threshold);
+    let Roads { mut net, mut users } = roads;
+    let post_roads = build_post_roads(state, &mut net, &mut users, lanes, &progress.last_cart_weight, river_threshold);
+    tidy_roads(state, &mut net, &mut users, river_threshold);
+    drop(users);
     let traffic = world.final_traffic(&net, &progress.pairs);
 
     RoadEconomyResult {

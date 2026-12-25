@@ -231,18 +231,15 @@ pub fn find_upgrade_line(
 }
 
 /// §6.6 steps 3–4: add the line, raise every edge of it below `tier` to `tier`, and move the link
-/// onto it. Road on the old line falls back to what the links still using it need.
-pub fn apply_upgrade_line(state: &WorldState, net: &mut LandNetwork, link_idx: usize, line: &UpgradeLine, tier_u: UpgradeTier) {
-    apply_upgrade_line_with_users(state, net, link_idx, line, tier_u, None);
-}
-
+/// onto it. Road on the old line falls back to what the links still using it need. `users` must
+/// hold the links using each edge of `net` (see `build_edge_users`); it is kept in step.
 pub fn apply_upgrade_line_with_users(
     state: &WorldState,
     net: &mut LandNetwork,
     link_idx: usize,
     line: &UpgradeLine,
     tier_u: UpgradeTier,
-    users: Option<&mut EdgeUsers>,
+    users: &mut EdgeUsers,
 ) {
     let tier = tier_surface(tier_u);
     net.road_graph.add_path(state, &line.cells);
@@ -255,17 +252,8 @@ pub fn apply_upgrade_line_with_users(
             net.surface_of_edge.set(key, tier);
         }
     }
-    let old = if let Some(u) = users {
-        let prev = net.links[link_idx].cells.clone();
-        move_link(u, net, link_idx, line.cells.clone());
-        let keys = edge_keys_of(&prev);
-        settle_surfaces(net, &keys, Some(u));
-        prune_unused_edges(state, net, &keys, Some(u));
-        return;
-    } else {
-        std::mem::replace(&mut net.links[link_idx].cells, line.cells.clone())
-    };
-    let keys = edge_keys_of(&old);
-    settle_surfaces(net, &keys, None);
-    prune_unused_edges(state, net, &keys, None);
+    let keys = edge_keys_of(&net.links[link_idx].cells);
+    move_link(users, net, link_idx, line.cells.clone());
+    settle_surfaces(net, &keys, Some(users));
+    prune_unused_edges(state, net, &keys, Some(users));
 }

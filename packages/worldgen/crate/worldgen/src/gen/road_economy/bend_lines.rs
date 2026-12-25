@@ -61,13 +61,14 @@ fn unpinned_window_tier(net: &LandNetwork, p: &[usize], a: usize, b: usize, link
 
 /// Fix round 1, rule 2 after the fact (see the TS). Returns the number of lines bent.
 pub fn bend_lines_through_towns(state: &WorldState, net: &mut LandNetwork, river_threshold: f64) -> u32 {
-    bend_lines_through_towns_tracked(state, net, river_threshold, None, None).0
+    let mut users = build_edge_users(net);
+    bend_lines_through_towns_tracked(state, net, river_threshold, &mut users, None, None).0
 }
 
 fn apply_bend(
     state: &WorldState,
     net: &mut LandNetwork,
-    users: &mut Option<EdgeUsers>,
+    u: &mut EdgeUsers,
     li: usize,
     cells: Vec<usize>,
     raised: &std::collections::BTreeMap<crate::gen::road_graph::RoadEdgeKey, RoadSurface>,
@@ -78,7 +79,6 @@ fn apply_bend(
             net.surface_of_edge.set(key, t);
         }
     }
-    let u = users.get_or_insert_with(|| build_edge_users(net));
     let before = net.links[li].cells.clone();
     move_link(u, net, li, cells);
     let keys = edge_keys_of(&before);
@@ -86,15 +86,16 @@ fn apply_bend(
     prune_unused_edges(state, net, &keys, Some(u));
 }
 
+/// `users` must hold the links using each edge of `net` (see `build_edge_users`); it is kept in step.
 pub(crate) fn bend_lines_through_towns_tracked(
     state: &WorldState,
     net: &mut LandNetwork,
     river_threshold: f64,
+    users: &mut EdgeUsers,
     mut prev_boxes: Option<&mut [([f64; 4], bool)]>,
     dirty: Option<[f64; 4]>,
 ) -> (u32, [f64; 4]) {
     let sett = settlement_cells_for(state);
-    let mut users: Option<EdgeUsers> = None;
     let mut bent = 0u32;
     let mut round_dirty = EMPTY_BOX;
     for li in links_by_id(net) {
@@ -135,7 +136,7 @@ pub(crate) fn bend_lines_through_towns_tracked(
         if let Some(pb) = prev_boxes.as_deref_mut() {
             pb[li] = (mod_box, false);
         }
-        apply_bend(state, net, &mut users, li, cells, &raised);
+        apply_bend(state, net, users, li, cells, &raised);
         bent += 1;
     }
     (bent, round_dirty)

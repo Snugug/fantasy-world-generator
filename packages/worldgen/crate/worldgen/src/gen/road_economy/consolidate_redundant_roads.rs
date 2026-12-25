@@ -256,13 +256,16 @@ impl Consolidation<'_> {
 
 /// Fix round 1, rule 1 after the fact (see the TS). Returns the number of stretches given up.
 pub fn consolidate_redundant_roads(state: &WorldState, net: &mut LandNetwork, river_threshold: f64) -> u32 {
-    consolidate_redundant_roads_tracked(state, net, river_threshold, None, None).0
+    let mut users = build_edge_users(net);
+    consolidate_redundant_roads_tracked(state, net, river_threshold, &mut users, None, None).0
 }
 
+/// `users` must hold the links using each edge of `net` (see `build_edge_users`); it is kept in step.
 pub(crate) fn consolidate_redundant_roads_tracked(
     state: &WorldState,
     net: &mut LandNetwork,
     river_threshold: f64,
+    users: &mut EdgeUsers,
     prev_boxes: Option<&mut [([f64; 4], bool)]>,
     external_dirty: Option<[f64; 4]>,
 ) -> (u32, [f64; 4]) {
@@ -279,7 +282,6 @@ pub(crate) fn consolidate_redundant_roads_tracked(
         heap: std::cell::RefCell::new(MinHeap::new()),
     };
     let links = links_by_id(net);
-    let mut users: EdgeUsers = build_edge_users(net);
     let (mut removed, mut total_dirty, mut dirty_boxes) = (0u32, EMPTY_BOX, Vec::<[f64; 4]>::new());
     let (mut checked_ver, mut link_box) = (vec![0u32; net.links.len()], vec![EMPTY_BOX; net.links.len()]);
     if let (Some(pb), Some(ed)) = (prev_boxes.as_deref(), external_dirty) {
@@ -298,7 +300,7 @@ pub(crate) fn consolidate_redundant_roads_tracked(
                 checked_ver[li] = cur_ver + 1;
                 continue;
             }
-            match pass.consolidate_link(net, &mut users, li) {
+            match pass.consolidate_link(net, users, li) {
                 Ok(dirty) => {
                     dirty_boxes.push(dirty);
                     total_dirty = union_box(total_dirty, dirty);

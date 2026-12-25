@@ -2,7 +2,7 @@
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 use super::TransportBuild;
-use super::find_upgrade_line::{apply_upgrade_line_with_users, build_edge_users, find_upgrade_line, UpgradeLine};
+use super::find_upgrade_line::{apply_upgrade_line_with_users, find_upgrade_line, EdgeUsers, UpgradeLine};
 use super::through_towns_on_the_way::link_is_at_least;
 use super::upgrade_valid_box::{
     bbox_of_cells, benefit_per_cost, better_entry, refresh_if_dirty, union_box, PoolEntry,
@@ -133,10 +133,12 @@ fn parallel_first_look(
         .collect()
 }
 
-/// One pass's cart-road step (§6.6).
+/// One pass's cart-road step (§6.6). `edge_users` must hold the links using each edge of `net`
+/// (see `build_edge_users`); it is kept in step.
 pub fn run_cart_step(
     state: &WorldState,
     net: &mut LandNetwork,
+    edge_users: &mut EdgeUsers,
     weight_by_link: &FxHashMap<u32, f64>,
     river_threshold: f64,
 ) -> CartStepResult {
@@ -151,7 +153,6 @@ pub fn run_cart_step(
     let mut searches = todo.len() as u32;
     let first = parallel_first_look(state, net, &todo, UpgradeTier::UnpavedRoad, river_threshold);
     let mut decisions: Vec<UpgradeDecision> = Vec::new();
-    let mut edge_users = build_edge_users(net);
     searches += greedy_upgrades(
         state,
         net,
@@ -164,7 +165,7 @@ pub fn run_cart_step(
             let built = d.built;
             decisions.push(d);
             if built {
-                apply_upgrade_line_with_users(state, net, li, line, UpgradeTier::UnpavedRoad, Some(&mut edge_users));
+                apply_upgrade_line_with_users(state, net, li, line, UpgradeTier::UnpavedRoad, edge_users);
             }
             built
         },
@@ -195,10 +196,12 @@ fn on_paved_road(net: &LandNetwork, cell: usize) -> bool {
     false
 }
 
-/// One pass's paved step (§6.6, rulings 2–3, rework D, fix round 1).
+/// One pass's paved step (§6.6, rulings 2–3, rework D, fix round 1). `edge_users` must hold the
+/// links using each edge of `net` (see `build_edge_users`); it is kept in step.
 pub fn run_paved_step(
     state: &WorldState,
     net: &mut LandNetwork,
+    edge_users: &mut EdgeUsers,
     weight_by_link: &FxHashMap<u32, f64>,
     budgets: &BTreeMap<u32, f64>,
     committed: &mut BTreeMap<u32, f64>,
@@ -229,7 +232,6 @@ pub fn run_paved_step(
         })
     };
     let mut decisions: Vec<UpgradeDecision> = Vec::new();
-    let mut edge_users = build_edge_users(net);
     searches += greedy_upgrades(
         state,
         net,
@@ -241,7 +243,7 @@ pub fn run_paved_step(
             let d = decide_paved_upgrades(std::slice::from_ref(&line.candidate), &mut available).remove(0);
             let built = d.built;
             if built {
-                apply_upgrade_line_with_users(state, net, li, line, UpgradeTier::PavedRoad, Some(&mut edge_users));
+                apply_upgrade_line_with_users(state, net, li, line, UpgradeTier::PavedRoad, edge_users);
                 for (&polity, &cost) in d.paid_by_polity.as_ref().unwrap_or(&d.candidate.build_cost_by_polity) {
                     *committed.entry(polity).or_insert(0.0) += cost;
                 }
