@@ -247,8 +247,8 @@ impl<'a> Plan<'a> {
             self.trunks.target_km.insert(land, v);
         }
         let mut pq = MinHeap::new();
-        for i in 0..self.trunks.candidates.len() {
-            let s = self.estimate(&self.trunks.candidates[i]);
+        let all: Vec<usize> = (0..self.trunks.candidates.len()).collect();
+        for (i, s) in self.estimates(&all).into_iter().enumerate() {
             let c = &mut self.trunks.candidates[i];
             c.score = s;
             c.gen = self.trunks.gen;

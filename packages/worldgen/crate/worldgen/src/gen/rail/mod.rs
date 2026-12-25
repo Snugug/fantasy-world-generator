@@ -48,6 +48,7 @@ pub mod plan_last_resort;
 pub mod plan_lay;
 pub mod plan_hours_matrix;
 pub mod plan_hours;
+mod plan_hours_saved;
 pub mod plan_leg_search_bwd;
 pub mod plan_leg_search_seed;
 pub mod plan_leg_search;

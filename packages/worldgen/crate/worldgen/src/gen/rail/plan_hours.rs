@@ -1,5 +1,6 @@
 //! The line to a place that keeps neighbours near, and the hours a line saves the journeys that trade.
 
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::core::Settlement;
@@ -7,16 +8,13 @@ use crate::gen::rail::plan::Plan;
 use crate::gen::rail::plan_calls::nearer_first;
 use crate::gen::rail::plan_hours_matrix::compute_road_hours;
 pub use crate::gen::rail::plan_hours_matrix::{LegHours, BRANCH_SHARE, RAIL_TARGET_SHARE, SPEED_RAIL, STOP_HOURS};
+use crate::gen::rail::plan_hours_saved::{LineStops, SavedKept};
 use crate::gen::rail::plan_memo::TakenLine;
 use crate::gen::rail::plan_route_line::{RouteLineOpts, RouteLineResult};
 use crate::gen::rail::rules::RAIL_PLAN_RULES;
 
 /// Most cells of the hours kept in `memo.taken`.
 const TAKEN_CELLS_MOST: usize = 12_000_000;
-
-/// Inline stop capacity for `hours_saved` / `relax_through` (covers virtually every rail line
-/// with zero heap allocation).
-const INLINE_STOPS: usize = 32;
 
 /// The hours part: hours between every two settlements as lines are taken in, and the trade between them.
 #[derive(Default)]
@@ -33,96 +31,13 @@ pub struct PlanHours {
     pub(crate) taken_follows: bool,
     pub(crate) taken_keeps: bool,
     pub(crate) taken_cells: usize,
-    pub(crate) row_before: Vec<f64>,
-    pub(crate) to_line: Vec<f64>,
+    /// The hours before the line being taken in, and how many cells of each row it changed (scratch).
+    pub(crate) before: Vec<f64>,
+    pub(crate) changed: Vec<usize>,
+    /// The hours from each stop of the line being taken in, before it (scratch).
     pub(crate) from_line: Vec<f64>,
-}
-
-/// A line's stops (as hour-matrix indices) and the hours along it to each, stored inline up to
-/// [`INLINE_STOPS`] to keep `hours_saved` zero-allocation.
-enum LineStops {
-    Inline { len: usize, at: [usize; INLINE_STOPS], along: [f64; INLINE_STOPS] },
-    Heap { at: Vec<usize>, along: Vec<f64> },
-}
-
-impl LineStops {
-    fn new(idx: &FxHashMap<u32, usize>, stops: &[u32], leg_hours: &[f64]) -> Self {
-        let len = stops.len();
-        if len <= INLINE_STOPS {
-            let mut at = [0usize; INLINE_STOPS];
-            let mut along = [0.0f64; INLINE_STOPS];
-            for (i, id) in stops.iter().enumerate() {
-                at[i] = idx[id];
-            }
-            for (i, &lh) in leg_hours.iter().enumerate() {
-                along[i + 1] = along[i] + lh;
-            }
-            return LineStops::Inline { len, at, along };
-        }
-        let mut along: Vec<f64> = Vec::with_capacity(leg_hours.len() + 1);
-        along.push(0.0);
-        for &lh in leg_hours {
-            along.push(along[along.len() - 1] + lh);
-        }
-        LineStops::Heap { at: stops.iter().map(|id| idx[id]).collect(), along }
-    }
-
-    #[inline]
-    fn slices(&self) -> (&[usize], &[f64]) {
-        match self {
-            LineStops::Inline { len, at, along } => (&at[..*len], &along[..*len]),
-            LineStops::Heap { at, along } => (at.as_slice(), along.as_slice()),
-        }
-    }
-
-    /// Hours from the settlement whose hours are `row` to stop `j`, boarding the line at its best stop.
-    #[inline]
-    fn to_stop(&self, row: &[f64], j: usize) -> f64 {
-        let (at, along) = self.slices();
-        let aj = along[j];
-        let mut best = f64::INFINITY;
-        for i in 0..at.len() {
-            let t = row[at[i]] + (aj - along[i]).abs();
-            if t < best {
-                best = t;
-            }
-        }
-        best
-    }
-
-    /// Tonne-hours the line saves the trade out of settlement `a` (`entry`: scratch, one per stop).
-    fn origin_saving(&self, h: &[f64], n: usize, entry: &mut [f64], a: usize, list: &[(usize, f64)]) -> f64 {
-        let (at, _) = self.slices();
-        let row_a = &h[a * n..a * n + n];
-        let mut min_entry = f64::INFINITY;
-        for (j, e) in entry.iter_mut().enumerate() {
-            *e = self.to_stop(row_a, j);
-            if *e < min_entry {
-                min_entry = *e;
-            }
-        }
-        if !min_entry.is_finite() {
-            return 0.0;
-        }
-        let mut local = 0.0;
-        for &(b, tonnes) in list {
-            let now = row_a[b];
-            if min_entry >= now {
-                continue;
-            }
-            let mut best = now;
-            for (j, &e) in entry.iter().enumerate() {
-                let t = e + h[at[j] * n + b];
-                if t < best {
-                    best = t;
-                }
-            }
-            if best < now {
-                local += tonnes * (if now.is_finite() { now - best } else { 24.0 * 30.0 });
-            }
-        }
-        local
-    }
+    /// What lines would save, kept by the lines taken before they were asked.
+    pub(crate) saved: SavedKept,
 }
 
 impl PlanHours {
@@ -137,48 +52,85 @@ impl PlanHours {
 
     /// Takes the line into the hours: every journey that is quicker by it. The cells it changed
     /// and their new hours, when `keeping`.
+    ///
+    /// A row of the hours changes by that row and the stops' rows as they were alone, so the rows
+    /// are shared out over the thread pool.
     fn relax_through(&mut self, line: &LineStops, keeping: bool) -> (Vec<u32>, Vec<f64>) {
         let (at, _) = line.slices();
-        let (n, k) = (self.n, at.len());
-        let h = &mut self.h;
-        self.to_line.resize(n * k, 0.0);
-        for a in 0..n {
-            for j in 0..k {
-                self.to_line[a * k + j] = line.to_stop(&h[a * n..a * n + n], j);
-            }
+        let n = self.n;
+        if n == 0 {
+            return (Vec::new(), Vec::new());
         }
         self.from_line.clear();
-        self.from_line.reserve(k * n);
+        self.from_line.reserve(at.len() * n);
         for &s in at {
-            self.from_line.extend_from_slice(&h[s * n..s * n + n]);
+            self.from_line.extend_from_slice(&self.h[s * n..s * n + n]);
         }
-        let (mut cells, mut hours) = (Vec::new(), Vec::new());
-        for a in 0..n {
-            let row = a * n;
-            if keeping {
-                self.row_before.copy_from_slice(&h[row..row + n]);
-            }
-            for j in 0..k {
-                let to = self.to_line[a * k + j];
-                // No way to the line here: nothing it leads to is nearer.
-                if to == f64::INFINITY {
-                    continue;
-                }
-                for b in 0..n {
-                    let t = to + self.from_line[j * n + b];
-                    if t < h[row + b] {
-                        h[row + b] = t;
-                    }
-                }
-            }
-            if keeping {
-                for b in (0..n).filter(|&b| h[row + b] != self.row_before[b]) {
-                    cells.push((row + b) as u32);
-                    hours.push(h[row + b]);
+        let from_line = self.from_line.as_slice();
+        self.before.resize(if keeping { self.h.len() } else { 0 }, 0.0);
+        self.changed.resize(n, 0);
+        let rows = self.h.par_chunks_mut(n).with_min_len(ROWS_AT_ONCE);
+        if !keeping {
+            rows.for_each(|row| relax_row(row, line, from_line));
+            return (Vec::new(), Vec::new());
+        }
+        rows.zip(self.before.par_chunks_mut(n)).zip(self.changed.par_iter_mut()).for_each(|((row, was), changed)| {
+            was.copy_from_slice(row);
+            relax_row(row, line, from_line);
+            *changed = row.iter().zip(was.iter()).filter(|(now, was)| now != was).count();
+        });
+        self.changed_cells()
+    }
+
+    /// The cells of the hours that differ from `before` (in order) and their hours, read off the
+    /// rows `changed` counts a difference in.
+    fn changed_cells(&self) -> (Vec<u32>, Vec<f64>) {
+        let n = self.n;
+        let total = self.changed.iter().sum();
+        let (mut cells, mut hours) = (Vec::with_capacity(total), Vec::with_capacity(total));
+        for (a, _) in self.changed.iter().enumerate().filter(|&(_, &count)| count > 0) {
+            let row = a * n..a * n + n;
+            for (b, (&now, &was)) in self.h[row.clone()].iter().zip(&self.before[row]).enumerate() {
+                if now != was {
+                    cells.push((a * n + b) as u32);
+                    hours.push(now);
                 }
             }
         }
         (cells, hours)
+    }
+}
+
+/// Fewest rows of the hours a thread takes at once.
+const ROWS_AT_ONCE: usize = 8;
+
+/// One settlement's hours (`row`) with the line taken in: to each stop by the hours as they
+/// were, then on from it by `from_line` (each stop's row before the line, one after another).
+fn relax_row(row: &mut [f64], line: &LineStops, from_line: &[f64]) {
+    let n = row.len();
+    let stops = line.slices().0.len();
+    let mut to_inline = [0.0f64; 32];
+    let mut to_heap = Vec::new();
+    let to: &mut [f64] = if stops <= to_inline.len() {
+        &mut to_inline[..stops]
+    } else {
+        to_heap.resize(stops, 0.0);
+        &mut to_heap
+    };
+    for (j, t) in to.iter_mut().enumerate() {
+        *t = line.to_stop(row, j);
+    }
+    for (&to, from) in to.iter().zip(from_line.chunks_exact(n)) {
+        // No way to the line here: nothing it leads to is nearer.
+        if to == f64::INFINITY {
+            continue;
+        }
+        for (hours, &on) in row.iter_mut().zip(from) {
+            let t = to + on;
+            if t < *hours {
+                *hours = t;
+            }
+        }
     }
 }
 
@@ -223,9 +175,10 @@ impl<'a> Plan<'a> {
             taken_follows: true,
             taken_keeps: true,
             taken_cells,
-            row_before: vec![0.0; n],
-            to_line: Vec::new(),
+            before: Vec::new(),
+            changed: Vec::new(),
             from_line: Vec::new(),
+            saved: SavedKept::new(),
         };
     }
 
@@ -261,19 +214,6 @@ impl<'a> Plan<'a> {
         last
     }
 
-    /// Tonne-hours a year a line through `stops` (with `leg_hours` between them) would save.
-    pub fn hours_saved(&self, stops: &[u32], leg_hours: &[f64]) -> f64 {
-        let hp = &self.hours;
-        let line = LineStops::new(&hp.idx, stops, leg_hours);
-        if stops.len() <= INLINE_STOPS {
-            let mut entry = [0.0f64; INLINE_STOPS];
-            let entry = &mut entry[..stops.len()];
-            return hp.demand_by.iter().fold(0.0, |saved, (a, list)| saved + line.origin_saving(&hp.h, hp.n, entry, *a, list));
-        }
-        let mut entry = vec![0.0f64; stops.len()];
-        hp.demand_by.iter().fold(0.0, |saved, (a, list)| saved + line.origin_saving(&hp.h, hp.n, &mut entry, *a, list))
-    }
-
     /// Takes a line through `stops` into the hours of the whole system (read back from the memo
     /// where the plan so far follows the last one).
     pub fn take_line(&mut self, stops: &[u32], leg_hours: &[f64]) {
@@ -284,8 +224,10 @@ impl<'a> Plan<'a> {
         if hp.taken_follows && hp.replay(taken.get(step), stops, leg_hours) {
             return;
         }
-        // From here this plan is its own: what later lines change is kept anew.
+        // From here this plan is its own: what later lines change is kept anew, and what lines
+        // would save once this one is taken is no longer what the last plan read.
         hp.taken_follows = false;
+        hp.saved.truncate(step + 1);
         if taken.len() > step {
             taken.truncate(step);
             hp.taken_cells = taken.iter().map(|t| t.cells.len()).sum();

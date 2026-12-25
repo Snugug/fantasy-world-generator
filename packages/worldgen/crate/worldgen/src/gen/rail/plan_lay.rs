@@ -4,7 +4,7 @@
 use crate::core::Settlement;
 use crate::gen::rail::dry_land::edge_key;
 use crate::gen::rail::plan::Plan;
-use crate::gen::rail::plan_hours::{SPEED_RAIL, STOP_HOURS};
+use crate::gen::rail::plan_hours::{LegHours, SPEED_RAIL, STOP_HOURS};
 use crate::gen::rail::plan_route_line::RouteLineOpts;
 use crate::gen::rail::plan_seats::find_ro;
 use crate::gen::rail::plan_trunks::Candidate;
@@ -18,15 +18,23 @@ impl<'a> Plan<'a> {
         self.trunks.bordering.contains(&(p.min(q), p.max(q)))
     }
 
-    /// Hours saved per kilometre of the candidate's line (estimated from its ends until routed).
-    pub fn estimate(&self, c: &Candidate<'a>) -> f64 {
-        if let Some(path) = &c.path {
-            let lh = self.leg_hours_of(path);
-            self.hours_saved(&lh.stops, &lh.hours) / (self.world.path_meters(path) / 1000.0)
-        } else {
-            let km = (1.15 * self.world.dist(c.a, c.b)) / 1000.0;
-            self.hours_saved(&[c.a.id, c.b.id], &[km / SPEED_RAIL + STOP_HOURS]) / km
+    /// Hours saved per kilometre of each candidate of `which`'s line (estimated from its ends
+    /// until routed), in the order asked.
+    pub fn estimates(&mut self, which: &[usize]) -> Vec<f64> {
+        let mut kms: Vec<f64> = Vec::with_capacity(which.len());
+        let mut lines: Vec<LegHours> = Vec::with_capacity(which.len());
+        for &ci in which {
+            let c = &self.trunks.candidates[ci];
+            if let Some(path) = &c.path {
+                lines.push(self.leg_hours_of(path));
+                kms.push(self.world.path_meters(path) / 1000.0);
+            } else {
+                let km = (1.15 * self.world.dist(c.a, c.b)) / 1000.0;
+                lines.push(LegHours { stops: vec![c.a.id, c.b.id], hours: vec![km / SPEED_RAIL + STOP_HOURS] });
+                kms.push(km);
+            }
         }
+        self.hours_saved_each(&lines).into_iter().zip(kms).map(|(saved, km)| saved / km).collect()
     }
 
     /// Candidate `ci`'s line, routed and within the rules, or None (reported skipped).
@@ -115,8 +123,9 @@ impl<'a> Plan<'a> {
                 list.push((i, 0.0));
             }
         }
-        for e in list.iter_mut() {
-            e.1 = self.estimate(&self.trunks.candidates[e.0]);
+        let which: Vec<usize> = list.iter().map(|e| e.0).collect();
+        for (e, score) in list.iter_mut().zip(self.estimates(&which)) {
+            e.1 = score;
         }
         list.sort_unstable_by(|p, q| q.1.total_cmp(&p.1).then(p.0.cmp(&q.0)));
         for &(ci, _) in &list {

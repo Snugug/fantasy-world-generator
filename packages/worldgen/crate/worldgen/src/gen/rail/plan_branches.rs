@@ -92,7 +92,7 @@ impl<'a> Plan<'a> {
                 return false;
             }
         }
-        let s = self.estimate(&self.trunks.candidates[ci]);
+        let s = self.estimates(&[ci])[0];
         let gen = self.trunks.gen;
         let c = &mut self.trunks.candidates[ci];
         c.score = s;
