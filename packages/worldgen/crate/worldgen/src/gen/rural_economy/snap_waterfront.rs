@@ -87,18 +87,14 @@ pub(super) fn waterfront_footprint_is_dry_with(
 
 /// Probes outward along unit normal `(nx, ny)` from a river centerline point `(rx, ry)` to find
 /// the exact rendered dry bank edge (no arbitrary 260 m cap!), then steps `setback_m` inland.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn probe_exact_river_bank(
     dry_idx: &RenderedDryLandIndex,
     river_idx: &RiverCrossingIndex,
-    rx: f64,
-    ry: f64,
-    nx: f64,
-    ny: f64,
+    [rx, ry]: [f64; 2],
+    [nx, ny]: [f64; 2],
     initial_half_w: f64,
     setback_m: f64,
-    m_lon: f64,
-    m_lat: f64,
+    [m_lon, m_lat]: [f64; 2],
 ) -> Option<(f64, f64)> {
     let is_wet = |d: f64| -> bool {
         let px = rx + (nx * d) / m_lon;

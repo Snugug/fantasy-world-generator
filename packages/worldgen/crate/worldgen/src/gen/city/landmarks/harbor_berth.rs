@@ -102,7 +102,7 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
             let wx = f64::cos(ctx.water_bearing_rad.unwrap_or_else(|| f64::atan2(sp[1] - center[1], sp[0] - center[0])));
             let wy = f64::sin(ctx.water_bearing_rad.unwrap_or_else(|| f64::atan2(sp[1] - center[1], sp[0] - center[0])));
             let cand_ang = f64::atan2(-wx, wy);
-            if self.clear_of_streets(it.item.kind, it.item.scale, sp[0], sp[1], cand_ang, it.lm_style, it.lm_spec) {
+            if self.clear_of_streets(it.item.kind, it.item.scale, sp, cand_ang, it.lm_style, it.lm_spec) {
                 it.pos = Some(sp);
                 it.angle = cand_ang;
             }
@@ -161,7 +161,7 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
         if self.occupancy.overlaps(px, py, sc_size * 0.45, 2.0) {
             return false;
         }
-        if !self.clear_of_streets(it.item.kind, sc, px, py, b.ang, it.lm_style, it.lm_spec) {
+        if !self.clear_of_streets(it.item.kind, sc, [px, py], b.ang, it.lm_style, it.lm_spec) {
             return false;
         }
         // Verify berth actually sits on the water's edge (waterward side near water, landward side dry)

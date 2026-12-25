@@ -97,7 +97,6 @@ fn join_river_to_sea_leg(state: &WorldState, full_coords: &[f32], mouth_exit: &R
 }
 
 /// Extends a river trade route from an un-harbored river mouth via ocean lane to the nearest port.
-#[allow(clippy::too_many_arguments)]
 pub fn connect_mouth_to_sea_harbor<'s>(
     state: &'s WorldState,
     part: &mut RoutesEmitSeaRoute<'s>,

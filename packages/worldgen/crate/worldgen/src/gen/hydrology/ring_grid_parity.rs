@@ -116,16 +116,12 @@ impl GridParityRing {
 
 /// Collects exact grid cell indices (`gy * cols + gx`) overlapped by a flat-`f32` polygon
 /// (boundary cells touched by edges + any strictly interior grid cells).
-#[allow(clippy::too_many_arguments)]
 pub fn collect_covered_grid_cells_f32(
     flat: &[f32],
     ystrip: &YStripRing,
-    min_lon: f64,
-    min_lat: f64,
-    inv_dx: f64,
-    inv_dy: f64,
-    cols: usize,
-    rows: usize,
+    [min_lon, min_lat]: [f64; 2],
+    [inv_dx, inv_dy]: [f64; 2],
+    [cols, rows]: [usize; 2],
     out: &mut Vec<usize>,
 ) {
     out.clear();

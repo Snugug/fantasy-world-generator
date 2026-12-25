@@ -152,8 +152,7 @@ pub fn point_in_ring_2d(px: f64, py: f64, ring: &[[f64; 2]]) -> bool {
     inside
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn segments_touch_or_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> bool {
+pub fn segments_touch_or_cross_2d([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2], [dx, dy]: [f64; 2]) -> bool {
     
     if f64::max(ax, bx) < f64::min(cx, dx) || f64::max(cx, dx) < f64::min(ax, bx) {
         return false;

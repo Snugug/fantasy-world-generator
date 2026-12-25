@@ -101,14 +101,12 @@ fn hub_target_params(geom: &RealizedSettlementGeometry, target: HubTarget, scale
     (hub_shift, deflect_r, hub_m.is_some() && deflect_r > 0.0)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_one_city_ctx(
     state: &WorldState,
     s: &IndexedSettlement,
     geom: Arc<RealizedSettlementGeometry>,
     target: HubTarget,
-    ref_origin_nx: f64,
-    ref_origin_ny: f64,
+    [ref_origin_nx, ref_origin_ny]: [f64; 2],
     ref_mpm: f64,
     rail_nodes: &FxHashMap<u32, [f64; 2]>,
 ) -> CityHubAdjustCtx {
@@ -231,10 +229,10 @@ pub fn build_overlapping_city_ctxs(
             let Some(g) = slice_cache.resolve_settlement_geometry(world, idx) else { continue };
             g
         };
-        out.push(build_one_city_ctx(&world.state, s, geom, target, origin_nx, origin_ny, merc_per_meter, rail_nodes));
+        out.push(build_one_city_ctx(&world.state, s, geom, target, [origin_nx, origin_ny], merc_per_meter, rail_nodes));
     }
     if !seen_self {
-        out.push(build_one_city_ctx(&world.state, self_s, Arc::clone(self_geom), target, origin_nx, origin_ny, merc_per_meter, rail_nodes));
+        out.push(build_one_city_ctx(&world.state, self_s, Arc::clone(self_geom), target, [origin_nx, origin_ny], merc_per_meter, rail_nodes));
     }
     out
 }

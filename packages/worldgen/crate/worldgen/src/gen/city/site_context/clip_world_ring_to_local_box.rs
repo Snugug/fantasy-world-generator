@@ -5,18 +5,12 @@ use crate::core::lon_lat_to_local_meters;
 use crate::core::WorldState;
 use crate::gen::city::geom_helpers::{clip_ring_to_square_box, point_in_poly, Pt};
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn clip_world_ring_to_local_box(
     state: &WorldState,
     entry: &LonLatRingEntry,
-    origin_lon: f64,
-    origin_lat: f64,
-    q_min_lon: f64,
-    q_max_lon: f64,
-    q_min_lat: f64,
-    q_max_lat: f64,
-    m_per_deg_lon: f64,
-    m_per_deg_lat: f64,
+    [origin_lon, origin_lat]: [f64; 2],
+    [q_min_lon, q_max_lon, q_min_lat, q_max_lat]: [f64; 4],
+    [m_per_deg_lon, m_per_deg_lat]: [f64; 2],
     clip_bound_m: f64,
 ) -> Option<Vec<Pt>> {
     if entry.max_lon < q_min_lon || entry.min_lon > q_max_lon || entry.max_lat < q_min_lat || entry.min_lat > q_max_lat {

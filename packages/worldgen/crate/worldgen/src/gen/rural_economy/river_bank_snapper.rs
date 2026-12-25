@@ -249,14 +249,11 @@ impl RiverBankSnapper<'_> {
         let (bx, by) = probe_exact_river_bank(
             self.dry_idx,
             self.river_idx,
-            v.rx,
-            v.ry,
-            bank_nx,
-            bank_ny,
+            [v.rx, v.ry],
+            [bank_nx, bank_ny],
             v.w_m * 0.5,
             self.setback_m,
-            m_lon,
-            m_lat,
+            [m_lon, m_lat],
         )?;
         // Waterward vector points FROM bank BACK toward the river: (-bank_nx, -bank_ny).
         let orient = waterward_orientation(-bank_nx, -bank_ny);

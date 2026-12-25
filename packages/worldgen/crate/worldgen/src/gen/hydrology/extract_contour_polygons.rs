@@ -213,7 +213,7 @@ impl RingSmoother<'_> {
             let x = clamp(self.mesh.vertex_lon[vid as usize] as f64, min_lon, max_lon);
             let y = clamp(self.mesh.vertex_lat[vid as usize] as f64, min_lat, max_lat);
             raw_pts.push([x, y]);
-            on_bound.push(is_on_map_boundary(x, y, min_lon, min_lat, max_lon, max_lat, self.eps_lon, self.eps_lat));
+            on_bound.push(is_on_map_boundary(x, y, [min_lon, min_lat, max_lon, max_lat], [self.eps_lon, self.eps_lat]));
         }
 
         let mut is_bound_edge: Vec<bool> = Vec::with_capacity(m);

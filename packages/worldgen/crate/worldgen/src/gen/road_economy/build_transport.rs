@@ -40,12 +40,10 @@ pub struct WaterLane {
 // ---------------------------------------------------------------------------
 
 /// Trail travel cost per metre stepping u → v relative to flat open ground (≥ 1).
-#[allow(clippy::too_many_arguments)]
 pub fn trail_terrain_factor(
     state: &WorldState,
     net: &LandNetwork,
-    u: usize,
-    v: usize,
+    [u, v]: [usize; 2],
     i: usize,
     river_threshold: f64,
     goal_cell: usize,
@@ -150,7 +148,7 @@ pub fn link_current_cost(state: &WorldState, net: &LandNetwork, link: &LandLink,
         surfaces.push(surface);
         length_km += km;
         per_tonne += per_tonne_cost(state, u, v, i, surface, || {
-            trail_terrain_factor(state, net, u, v, i, river_threshold, goal, false)
+            trail_terrain_factor(state, net, [u, v], i, river_threshold, goal, false)
         });
     }
     (length_km, per_tonne + surface_changes_per_tonne(&surfaces))
@@ -231,8 +229,8 @@ impl ChainMeasure<'_> {
         }
         let km = self.dist[i] as f64 / 1000.0;
         let j = half_edge_index(state, v, u);
-        let fwd = trail_terrain_factor(state, net, u, v, i, river_threshold, end, false);
-        let back = trail_terrain_factor(state, net, v, u, j, river_threshold, start, false);
+        let fwd = trail_terrain_factor(state, net, [u, v], i, river_threshold, end, false);
+        let back = trail_terrain_factor(state, net, [v, u], j, river_threshold, start, false);
         km * 0.5 * (fwd + back)
     }
 }

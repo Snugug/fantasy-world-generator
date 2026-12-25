@@ -164,7 +164,6 @@ fn poly_bbox(poly: &[Pt]) -> (f64, f64, f64, f64) {
 }
 
 /// The shared "fast AABB reject against segment + clearance" test.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn bbox_misses_segment(poly: &[Pt], ax: f64, ay: f64, bx: f64, by: f64, clear_half_w: f64) -> bool {
     let (min_x, min_y, max_x, max_y) = poly_bbox(poly);
     max_x < f64::min(ax, bx) - clear_half_w
@@ -223,7 +222,6 @@ fn corridor_extent(poly: &[Pt], a: Pt, b: Pt, clear_half_w: f64) -> CorridorExte
 
 /// Splits a convex polygon on BOTH sides of a corridor segment with a clearance margin
 /// `clearHalfW`, preserving both abutting halves. `minArea` defaults to 550 in TS.
-#[allow(clippy::too_many_arguments)]
 pub fn split_poly_against_corridor_segment(
     poly: &[Pt],
     ax: f64,

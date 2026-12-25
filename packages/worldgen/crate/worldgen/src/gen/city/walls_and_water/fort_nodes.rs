@@ -25,7 +25,6 @@ pub(crate) struct WallRun {
 }
 
 impl WallRun {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn flush_wall_run(
         &mut self,
         walls: &mut Vec<CityWallSegment>,
@@ -67,15 +66,13 @@ pub(crate) struct GateState {
 }
 
 impl GateState {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_gate(
         &mut self,
         ctx: &CitySiteContext,
         walls: &[CityWallSegment],
         fort_nodes: &mut Vec<CityFortNode>,
         fort_id: &mut u32,
-        gx: f64,
-        gy: f64,
+        [gx, gy]: [f64; 2],
         g_ang: f64,
     ) {
         if ctx.is_in_water(gx, gy, 5.0) || !ctx.is_on_allowed_bank(gx, gy) {

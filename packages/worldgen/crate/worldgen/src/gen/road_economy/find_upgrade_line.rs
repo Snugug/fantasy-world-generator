@@ -163,7 +163,6 @@ impl LineUpgrade<'_> {
 
 /// §6.6 step 2, whole link (see the TS). Returns `None` when the link is already at `tier`
 /// throughout or no line pays (unless `force`).
-#[allow(clippy::too_many_arguments)]
 pub fn find_upgrade_line(
     state: &WorldState,
     net: &LandNetwork,

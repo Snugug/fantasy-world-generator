@@ -65,7 +65,7 @@ impl StreetNetworkState {
             for pi in 0..line.pts.len().saturating_sub(1) {
                 let a = line.pts[pi];
                 let b = line.pts[pi + 1];
-                let Some(hit) = segment_intersection(gate_pos[0], gate_pos[1], inward_end[0], inward_end[1], a[0], a[1], b[0], b[1])
+                let Some(hit) = segment_intersection(gate_pos, inward_end, a, b)
                 else {
                     continue;
                 };

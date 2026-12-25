@@ -25,15 +25,12 @@ struct ContinentDrift {
 }
 
 /// `computeOceanicVelocity` of the `continents` branch.
-#[allow(clippy::too_many_arguments)]
 fn compute_oceanic_velocity(
     args: &mut BuildRegimePlatesArgs<'_>,
     cont_specs: &[ContSpec],
     min_sep: f64,
-    mean_cx: f64,
-    mean_cy: f64,
-    px: f64,
-    py: f64,
+    [mean_cx, mean_cy]: [f64; 2],
+    [px, py]: [f64; 2],
     edge_clear: f64,
     reach_mult: f64,
 ) -> [f64; 2] {
@@ -205,7 +202,7 @@ fn add_oceanic_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlate
         let u = pt[0] / sx;
         let v = pt[1] / sy;
         let edge_clear = [u, 1.0 - u, v, 1.0 - v].iter().copied().fold(f64::INFINITY, f64::min);
-        let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, mean_cx, mean_cy, pt[0], pt[1], edge_clear, 1.95);
+        let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, [mean_cx, mean_cy], *pt, edge_clear, 1.95);
         let w = args.rng.range(0.90, 1.06);
         let hemi = if pt[0] >= mean_cx { 1 } else { -1 };
         ap.add_plate(args, pt[0], pt[1], Oceanic, vx, vy, w, 0.24, ContinentTier::None, hemi);
@@ -222,7 +219,7 @@ fn add_rim_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAdd
     let a2 = [0.5 * sx + args.rng.range(-0.12, 0.12) * sx, 1.14 * sy];
     let a3 = [0.5 * sx + args.rng.range(-0.12, 0.12) * sx, -0.14 * sy];
     for [ax, ay] in [a0, a1, a2, a3] {
-        let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, mean_cx, mean_cy, ax, ay, 0.0, 2.35);
+        let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, [mean_cx, mean_cy], [ax, ay], 0.0, 2.35);
         let hemi = if ax >= mean_cx { 1 } else { -1 };
         ap.add_plate(args, ax, ay, Oceanic, vx, vy, 0.78, 0.22, ContinentTier::None, hemi);
     }

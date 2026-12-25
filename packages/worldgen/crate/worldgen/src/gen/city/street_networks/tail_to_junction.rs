@@ -125,7 +125,7 @@ impl CutLineState<'_, '_> {
             for k in 0..other.pts.len().saturating_sub(1) {
                 let c = other.pts[k];
                 let d = other.pts[k + 1];
-                let hit = segment_intersection(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]);
+                let hit = segment_intersection(a, b, c, d);
                 let mut hits: Vec<Pt> = Vec::with_capacity(3);
                 if let Some(h) = hit {
                     hits.push([h.x, h.y]);
@@ -234,7 +234,7 @@ impl CutLineState<'_, '_> {
             for i in 0..t.len().saturating_sub(1) {
                 let p = t[i];
                 let q = t[i + 1];
-                if segment_intersection(a[0], a[1], b[0], b[1], p[0], p[1], q[0], q[1]).is_none() {
+                if segment_intersection(a, b, p, q).is_none() {
                     continue;
                 }
                 if !across_main {

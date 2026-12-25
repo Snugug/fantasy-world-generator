@@ -49,18 +49,11 @@ pub fn unrotate_volcano_uv_cw(su: f64, sv: f64, rot_flags: u8) -> (f64, f64) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn canonical_box_to_lon_lat_bounds(
-    min_x: f64,
-    max_x: f64,
-    min_y: f64,
-    max_y: f64,
+    [min_x, max_x, min_y, max_y]: [f64; 4],
     aspect_ratio: f64,
     rot: u8,
-    nx_min: f64,
-    ny_south: f64,
-    span_nx: f64,
-    span_ny: f64,
+    [nx_min, ny_south, span_nx, span_ny]: [f64; 4],
 ) -> (f64, f64, f64, f64) {
     let inv_r = 1.0 / aspect_ratio;
     let corners = [
@@ -268,19 +261,14 @@ fn shape_rift_fissure(spec: &mut VolcanoReliefSpec, seed: u32, km_to_canon: f64)
     spec.outer_radius = crate::math::len2(spec.base_radius, spec.base_radius * spec.aspect + spec.curve_amp.abs()) * 1.04;
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn build_volcano_relief_spec(
     v: &Volcano,
-    cx: f64,
-    cy: f64,
+    [cx, cy]: [f64; 2],
     seed: u32,
     aspect_ratio: f64,
     template_height_km: f64,
     rot: u8,
-    nx_min: f64,
-    ny_south: f64,
-    span_nx: f64,
-    span_ny: f64,
+    [nx_min, ny_south, span_nx, span_ny]: [f64; 4],
 ) -> VolcanoReliefSpec {
     let km_to_canon = 1.0 / f64::max(200.0, template_height_km);
     let mut spec = unshaped_relief_spec(v, cx, cy, seed);
@@ -293,16 +281,10 @@ pub fn build_volcano_relief_spec(
     let outer_radius = spec.outer_radius;
 
     let (min_lon, max_lon, min_lat, max_lat) = canonical_box_to_lon_lat_bounds(
-        cx - outer_radius,
-        cx + outer_radius,
-        cy - outer_radius,
-        cy + outer_radius,
+        [cx - outer_radius, cx + outer_radius, cy - outer_radius, cy + outer_radius],
         aspect_ratio,
         rot,
-        nx_min,
-        ny_south,
-        span_nx,
-        span_ny,
+        [nx_min, ny_south, span_nx, span_ny],
     );
     spec.min_lon = min_lon;
     spec.max_lon = max_lon;

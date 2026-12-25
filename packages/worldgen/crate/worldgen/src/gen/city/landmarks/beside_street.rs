@@ -268,7 +268,7 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
             if scan.enforce_ocean_margin && self.is_near_ocean_harbor(cx, cy, 190.0) {
                 continue;
             }
-            if !self.clear_of_streets(kind, scale, cx, cy, cand.angle_rad, it.lm_style, it.lm_spec) {
+            if !self.clear_of_streets(kind, scale, [cx, cy], cand.angle_rad, it.lm_style, it.lm_spec) {
                 continue;
             }
             if ctx.is_in_water(cx, cy, rad * 0.45) || !ctx.is_inside_envelope(cx, cy) {

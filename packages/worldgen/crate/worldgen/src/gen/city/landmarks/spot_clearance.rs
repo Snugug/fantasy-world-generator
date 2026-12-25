@@ -144,13 +144,11 @@ impl<'s, 'a> LandmarkPlacer<'s, 'a> {
 
     /// Whether a landmark of this kind and scale placed at `(x, y)` with rotation `angle_rad`
     /// stands clear of every surface street.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn clear_of_streets(
         &mut self,
         kind: InstitutionKind,
         scale: InstitutionScale,
-        x: f64,
-        y: f64,
+        [x, y]: [f64; 2],
         angle_rad: f64,
         lm_style: ArchitecturalStyle,
         lm_spec: &'static ArchitecturalStyleSpec,

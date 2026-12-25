@@ -14,18 +14,7 @@ pub(super) struct GlyphMeshBuilder {
 }
 
 impl GlyphMeshBuilder {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn push_quad(
-        &mut self,
-        ax: f32,
-        ay: f32,
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
-        uv: [f32; 4],
-        params: [f32; 4],
-    ) {
+    pub(super) fn push_quad(&mut self, [ax, ay]: [f32; 2], [x0, y0, x1, y1]: [f32; 4], uv: [f32; 4], params: [f32; 4]) {
         let [u0, v0, u1, v1] = uv;
         let [fs, halo, prio, cat] = params;
         let b = self.v_count;
@@ -66,12 +55,8 @@ impl GlyphMeshBuilder {
             let x1 = x0 + f64::from(g.width) * scale;
             let y1 = y0 + f64::from(g.height) * scale;
             self.push_quad(
-                anchor[0],
-                anchor[1],
-                x0 as f32,
-                y0 as f32,
-                x1 as f32,
-                y1 as f32,
+                anchor,
+                [x0 as f32, y0 as f32, x1 as f32, y1 as f32],
                 [g.u0, g.v0, g.u1, g.v1],
                 params,
             );

@@ -159,7 +159,6 @@ fn bring_run_into_throat(
 }
 
 /// Full `#68` rail & rail-services deflection across all active cities.
-#[allow(clippy::too_many_arguments)]
 pub fn adjust_rail_runs_full(
     mut runs: Vec<Vec<[f64; 2]>>,
     route_id: u32,

@@ -173,7 +173,7 @@ pub fn network_per_tonne(
                 let rank_s = net.surface_of_edge.code_of_he(he).saturating_sub(1).min(2) as usize;
                 let surface = RANKED[rank_s];
                 let step = per_tonne_cost(state, c, nb, he, surface, || {
-                    trail_terrain_factor(state, net, c, nb, he, river_threshold, b, false)
+                    trail_terrain_factor(state, net, [c, nb], he, river_threshold, b, false)
                 }) + if c == a { 0.0 } else { surface_change(RANKED[rank], surface) };
                 let d = g_id + step;
                 let next = nb * 3 + rank_s;

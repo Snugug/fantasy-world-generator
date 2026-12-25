@@ -34,7 +34,7 @@ pub fn segment_crosses_drawn_coast(idx: &LandmassPolygonIndex, ax: f64, ay: f64,
             let b = row + bx_cell;
             for k in idx.bucket_offsets[b] as usize..idx.bucket_offsets[b + 1] as usize {
                 let ei = idx.bucket_edges[k] as usize;
-                if segments_touch_or_cross_2d(ax, ay, bx, by, idx.edge_ax[ei], idx.edge_ay[ei], idx.edge_bx[ei], idx.edge_by[ei]) {
+                if segments_touch_or_cross_2d([ax, ay], [bx, by], [idx.edge_ax[ei], idx.edge_ay[ei]], [idx.edge_bx[ei], idx.edge_by[ei]]) {
                     return true;
                 }
             }

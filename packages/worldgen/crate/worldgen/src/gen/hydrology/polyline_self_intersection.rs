@@ -2,8 +2,7 @@
 
 use super::fractal_displace_chain::clamp;
 
-#[allow(clippy::too_many_arguments)]
-fn compute_segment_intersection_param(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> Option<f64> {
+fn compute_segment_intersection_param([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2], [dx, dy]: [f64; 2]) -> Option<f64> {
     let r_x = bx - ax;
     let r_y = by - ay;
     let s_x = dx - cx;
@@ -26,7 +25,7 @@ fn compute_segment_intersection_param(ax: f64, ay: f64, bx: f64, by: f64, cx: f6
 #[inline]
 fn segments_meet(pts: &[[f64; 2]], i: usize, j: usize) -> Option<f64> {
     let (a, b, c, d) = (pts[i], pts[i + 1], pts[j], pts[j + 1]);
-    compute_segment_intersection_param(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1])
+    compute_segment_intersection_param(a, b, c, d)
 }
 
 /// The first two segments of `pts` that meet, `(i, j, parameter along i)` with `j >= i + 2`:

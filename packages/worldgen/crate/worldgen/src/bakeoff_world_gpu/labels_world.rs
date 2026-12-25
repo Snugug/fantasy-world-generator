@@ -254,7 +254,9 @@ pub(super) fn emit_point_drafts(
             let first_index = builder.indices.len() as u32;
             let h = half_icon as f32;
             builder.push_quad(
-                d.nx, d.ny, -h, -h, h, h, [g.u0, g.v0, g.u1, g.v1],
+                [d.nx, d.ny],
+                [-h, -h, h, h],
+                [g.u0, g.v0, g.u1, g.v1],
                 [d.icon_size as f32, d.halo, d.priority, d.icon_cat as f32],
             );
             let pad = (half_icon * 0.88 + 0.5) as f32;

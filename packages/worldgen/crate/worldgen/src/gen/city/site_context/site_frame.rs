@@ -222,14 +222,9 @@ pub(super) fn clip_water_rings(
         let clipped = clip_world_ring_to_local_box(
             state,
             entry,
-            settlement.lon,
-            settlement.lat,
-            clip.q_min_lon,
-            clip.q_max_lon,
-            clip.q_min_lat,
-            clip.q_max_lat,
-            clip.m_per_deg_lon,
-            clip.m_per_deg_lat,
+            [settlement.lon, settlement.lat],
+            [clip.q_min_lon, clip.q_max_lon, clip.q_min_lat, clip.q_max_lat],
+            [clip.m_per_deg_lon, clip.m_per_deg_lat],
             clip_bound_m,
         );
         if let Some(clipped) = clipped {

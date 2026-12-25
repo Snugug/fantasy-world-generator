@@ -46,7 +46,6 @@ pub fn invert_sheet_uv_transform(su: f64, sv: f64, rot: u8, flip_x: bool, flip_y
     invert_sheet_uv_rotation(su, sv, rot)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn project_sheet_uv_to_bounds(
     su: f64,
     sv: f64,

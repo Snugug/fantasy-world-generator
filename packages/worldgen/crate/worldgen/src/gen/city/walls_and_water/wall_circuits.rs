@@ -95,16 +95,7 @@ impl WallCircuitBuilder<'_, '_> {
             let wa = raw_loop[wi];
             let wb = raw_loop[wi + 1];
             for ri in 0..l.pts.len().saturating_sub(1) {
-                let hit = segment_intersection(
-                    wa[0],
-                    wa[1],
-                    wb[0],
-                    wb[1],
-                    l.pts[ri][0],
-                    l.pts[ri][1],
-                    l.pts[ri + 1][0],
-                    l.pts[ri + 1][1],
-                );
+                let hit = segment_intersection(wa, wb, l.pts[ri], l.pts[ri + 1]);
                 if let Some(hit) = hit {
                     let seg_ang = f64::atan2(l.pts[ri + 1][1] - l.pts[ri][1], l.pts[ri + 1][0] - l.pts[ri][0]);
                     gs.add_gate(
@@ -112,8 +103,7 @@ impl WallCircuitBuilder<'_, '_> {
                         &part.walls[walls_start_idx..],
                         &mut part.fort_nodes,
                         &mut self.fort_id,
-                        hit.x,
-                        hit.y,
+                        [hit.x, hit.y],
                         seg_ang,
                     );
                 }
@@ -140,8 +130,7 @@ impl WallCircuitBuilder<'_, '_> {
                     &part.walls[walls_start_idx..],
                     &mut part.fort_nodes,
                     &mut self.fort_id,
-                    cx + f64::cos(g.angle_rad) * base_radius_m * c_spec.scale * 0.94,
-                    cy + f64::sin(g.angle_rad) * base_radius_m * c_spec.scale * 0.94,
+                    [cx + f64::cos(g.angle_rad) * base_radius_m * c_spec.scale * 0.94, cy + f64::sin(g.angle_rad) * base_radius_m * c_spec.scale * 0.94],
                     g.angle_rad,
                 );
             }

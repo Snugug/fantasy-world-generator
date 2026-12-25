@@ -194,7 +194,6 @@ pub fn dist_sq_point_to_interior_edges(x: f64, y: f64, ring: &[f64], clip_r: f64
     best
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn segment_near_ring_edges(ax: f64, ay: f64, bx: f64, by: f64, ring: &[f64], pad_m: f64, clip_r: f64) -> bool {
     let pad2 = pad_m * pad_m;
     let (s_min_x, s_max_x) = (ax.min(bx) - pad_m, ax.max(bx) + pad_m);

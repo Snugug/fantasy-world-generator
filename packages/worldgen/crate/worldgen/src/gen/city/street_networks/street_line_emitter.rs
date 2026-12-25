@@ -80,17 +80,14 @@ impl StreetNetworkState {
     }
 
     /// Checks whether `(x, y)` is dry, inside the allowed envelope, and clear of rail exclusions.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn alb_is_point_ok(
         &self,
         ctx: &CitySiteContext,
         clip_to_city: bool,
         tier: CityStreetTier,
         allow_station: bool,
-        x: f64,
-        y: f64,
-        seg_water_free: bool,
-        seg_rail_free: bool,
+        [x, y]: [f64; 2],
+        [seg_water_free, seg_rail_free]: [bool; 2],
     ) -> bool {
         if !self.alb_inside_env(ctx, clip_to_city, x, y) {
             return false;

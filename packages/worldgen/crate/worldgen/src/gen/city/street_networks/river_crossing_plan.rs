@@ -32,7 +32,7 @@ pub fn min_bridge_spacing(span_m: f64) -> f64 {
 /// Checks oriented-deck non-intersection between two bridge spans `(a0, a1, wa)` and `(b0, b1, wb)`
 /// with a `16 m` lateral/abutment clearance margin so bridge decks never collide or form X-crossings.
 pub fn bridge_decks_conflict(a0: Pt, a1: Pt, wa: f64, b0: Pt, b1: Pt, wb: f64) -> bool {
-    if segment_intersection(a0[0], a0[1], a1[0], a1[1], b0[0], b0[1], b1[0], b1[1]).is_some() {
+    if segment_intersection(a0, a1, b0, b1).is_some() {
         return true;
     }
     let clear = (wa + wb) * 0.5 + 16.0;

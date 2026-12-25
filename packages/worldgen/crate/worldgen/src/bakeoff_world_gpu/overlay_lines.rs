@@ -151,14 +151,12 @@ fn build_city_medium_override(
 }
 
 /// Builds city-local deflected `airships` override segments (toward `skyport_hub_meters`).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_city_airships_override(
     state: &WorldState,
     cities: &[CityHubAdjustCtx],
     lo: [f64; 2],
     hi: [f64; 2],
-    origin_nx: f64,
-    origin_ny: f64,
+    [origin_nx, origin_ny]: [f64; 2],
     inv_mpm: f64,
     out_clip: ClipBox,
 ) -> Vec<f32> {
@@ -169,14 +167,12 @@ pub(super) fn build_city_airships_override(
 
 /// Builds city-local deflected `teleportation` ley lines + 68m physical arcane sigil rings
 /// centered at each active teleportation hub's `teleport_hub_meters` (`cat = 8.0`).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_city_teleportation_override(
     state: &WorldState,
     cities: &[CityHubAdjustCtx],
     lo: [f64; 2],
     hi: [f64; 2],
-    origin_nx: f64,
-    origin_ny: f64,
+    [origin_nx, origin_ny]: [f64; 2],
     inv_mpm: f64,
     out_clip: ClipBox,
 ) -> Vec<f32> {

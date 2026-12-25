@@ -139,7 +139,6 @@ fn terraced_roomblock_footprint(plot: Plot, height_class: u8, rng: &mut Prng) ->
     fg(ring, None, K::Residential, height_class)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn build_footprint_geometry(
     profile: &CityStyleProfile,
     cx: f64,

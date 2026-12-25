@@ -145,12 +145,8 @@ fn place_city_icons<'a>(
             if let Some(g) = atlas.get(s.marker_char) {
                 let h = s.half_icon as f32;
                 acc.push_quad(
-                    s.pt[0] as f32,
-                    s.pt[1] as f32,
-                    -h,
-                    -h,
-                    h,
-                    h,
+                    [s.pt[0] as f32, s.pt[1] as f32],
+                    [-h, -h, h, h],
                     [g.u0, g.v0, g.u1, g.v1],
                     [s.icon_size as f32, s.halo_width, s.priority, s.icon_cat],
                 );

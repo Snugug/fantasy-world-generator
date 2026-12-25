@@ -215,7 +215,7 @@ impl StreetNetworkState {
         let wf = hz.water_free && walk.prev_seg_water_free;
         let rf = hz.rail_free && walk.prev_seg_rail_free;
         let p_entry = bisect(cur_pt, walk.prev_pt, |x, y| {
-            self.alb_is_point_ok(ctx, lc.clip_to_city, lc.tier, lc.allow_station, x, y, wf, rf)
+            self.alb_is_point_ok(ctx, lc.clip_to_city, lc.tier, lc.allow_station, [x, y], [wf, rf])
         });
         if let Some((c_in, c_len)) = walk.crossing {
             if lc.allow_bridge && !at.in_ocean && !at.in_rail && at.in_env {
@@ -235,7 +235,7 @@ impl StreetNetworkState {
         let wf = hz.water_free && walk.prev_seg_water_free;
         let rf = hz.rail_free && walk.prev_seg_rail_free;
         let p_exit = bisect(walk.prev_pt, cur_pt, |x, y| {
-            self.alb_is_point_ok(ctx, lc.clip_to_city, lc.tier, lc.allow_station, x, y, wf, rf)
+            self.alb_is_point_ok(ctx, lc.clip_to_city, lc.tier, lc.allow_station, [x, y], [wf, rf])
         });
         let tail = walk.run[walk.run.len() - 1];
         if crate::math::len2(p_exit[0] - tail[0], p_exit[1] - tail[1]) >= 0.5 {

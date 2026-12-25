@@ -181,7 +181,7 @@ fn index_river_polys(state: &WorldState, frame: GridFrame) -> (Vec<DryLandRiverP
             .collect();
         let pi = river_polys.len() as u32;
         let GridFrame { min_lon, min_lat, inv_dx, inv_dy } = frame;
-        collect_covered_grid_cells_f32(&poly.outer_ring[..], &outer, min_lon, min_lat, inv_dx, inv_dy, COLS, ROWS, &mut covered_scratch);
+        collect_covered_grid_cells_f32(&poly.outer_ring[..], &outer, [min_lon, min_lat], [inv_dx, inv_dy], [COLS, ROWS], &mut covered_scratch);
         covered_pairs.extend(covered_scratch.iter().map(|&ci| (ci as u32, pi)));
         river_polys.push(DryLandRiverPoly { outer, habitable_islands });
     }

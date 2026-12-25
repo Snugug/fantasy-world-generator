@@ -79,7 +79,6 @@ fn add_official_language_weights(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn add_trade_contact_weights(
     i: usize,
     settlements: &[Settlement],

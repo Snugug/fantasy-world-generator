@@ -169,13 +169,9 @@ fn survey_surroundings(
         state,
         water_idx,
         settlement,
-        clip.m_per_deg_lon,
-        clip.m_per_deg_lat,
+        [clip.m_per_deg_lon, clip.m_per_deg_lat],
         river_limit,
-        clip.q_min_lon,
-        clip.q_max_lon,
-        clip.q_min_lat,
-        clip.q_max_lat,
+        [clip.q_min_lon, clip.q_max_lon, clip.q_min_lat, clip.q_max_lat],
     );
     let local_rivers: Vec<Vec<Pt>> = local_river_runs.iter().map(|run| run.pts.clone()).collect();
     let all_dry = full_box_dry_land && local_river_runs.is_empty() && local_river_polys.is_empty();

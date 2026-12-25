@@ -172,7 +172,6 @@ impl SensScratch {
     }
 
     /// Computes exact `(before - rise_height(c -> elev[c] - 1.0)).max(0.0)` for every `c` in `cells`.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn compute_parts(
         &mut self,
         state: &WorldState,

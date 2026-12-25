@@ -27,12 +27,10 @@ struct PointFeatureHits<'a> {
     rural_site: Option<&'a RuralSite>,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_point_features<'a>(
     index: &'a SpatialHitIndex,
     world: &'a LoadedWorld,
-    lon: f64,
-    lat: f64,
+    [lon, lat]: [f64; 2],
     zoom: f64,
     tol: &LineTolerances,
     has_settlement: bool,
@@ -139,7 +137,7 @@ fn assemble_in_bounds_result<'a>(
     let (religion, secondary_religion, religions) =
         resolve_religion_shares(index, state, cell_id, best_settlement, water.biome);
     let languages = resolve_language_shares(index, state, cell_id, best_settlement, water.biome);
-    let pts = resolve_point_features(index, world, lon, lat, zoom, tol, best_settlement.is_some(), details);
+    let pts = resolve_point_features(index, world, [lon, lat], zoom, tol, best_settlement.is_some(), details);
     let (route_service_kinds, route_has_express, rail_services) = resolve_rail_extras(index, state, best_route);
 
     HitTestResult {

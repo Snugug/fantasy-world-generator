@@ -134,7 +134,6 @@ impl<'a> VertexProjector<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn project_mesh_graph(
     pts: &[f64],
     span_x: f64,

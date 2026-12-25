@@ -44,11 +44,9 @@ pub(crate) struct SacredCandidate {
 }
 
 impl SacredCandidate {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         kind: SacredKind,
-        lon: f64,
-        lat: f64,
+        [lon, lat]: [f64; 2],
         primary_cell: u32,
         cells: Vec<u32>,
         elevation_meters: f64,

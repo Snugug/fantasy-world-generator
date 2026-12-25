@@ -116,17 +116,8 @@ pub struct SegmentHit {
     pub y: f64,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn segment_intersection(
-    ax: f64,
-    ay: f64,
-    bx: f64,
-    by: f64,
-    cx: f64,
-    cy: f64,
-    dx: f64,
-    dy: f64,
-) -> Option<SegmentHit> {
+/// Where segment `a`-`b` meets segment `c`-`d`.
+pub fn segment_intersection([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2], [dx, dy]: [f64; 2]) -> Option<SegmentHit> {
     let r_x = bx - ax;
     let r_y = by - ay;
     let s_x = dx - cx;

@@ -45,7 +45,7 @@ pub fn polygon_segment_distance(ring: &[Pt], ax: f64, ay: f64, bx: f64, by: f64)
     for i in 0..n {
         let p = ring[j];
         let q = ring[i];
-        if segment_intersection(ax, ay, bx, by, p[0], p[1], q[0], q[1]).is_some() {
+        if segment_intersection([ax, ay], [bx, by], p, q).is_some() {
             return 0.0;
         }
         best = [

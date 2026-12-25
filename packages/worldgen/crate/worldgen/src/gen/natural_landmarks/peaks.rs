@@ -72,7 +72,7 @@ pub(super) fn collect_peaks(ctx: &mut LandmarkContext, build: &mut LandmarkBuild
         let target = SacredTarget::Landmark(build.landmarks.len());
         let ring = cell_and_neighbors(ctx, c);
         let area = ctx.avg_cell_area_km2.round();
-        build.candidates.push(SacredCandidate::new(SacredKind::Peak, lon, lat, c as u32, ring, elev, area, target));
+        build.candidates.push(SacredCandidate::new(SacredKind::Peak, [lon, lat], c as u32, ring, elev, area, target));
         build.landmarks.push(lm);
     }
 }
@@ -85,7 +85,7 @@ pub(super) fn collect_volcano_candidates(ctx: &LandmarkContext, build: &mut Land
         let ring = if c < n { cell_and_neighbors(ctx, c) } else { vec![v.cell_id] };
         let area = ctx.avg_cell_area_km2.round();
         let target = SacredTarget::Volcano(v.id);
-        let mut cand = SacredCandidate::new(SacredKind::Volcano, v.lon, v.lat, v.cell_id, ring, v.elevation_meters, area, target);
+        let mut cand = SacredCandidate::new(SacredKind::Volcano, [v.lon, v.lat], v.cell_id, ring, v.elevation_meters, area, target);
         cand.active_volcano = v.activity == VolcanoActivity::Active;
         build.candidates.push(cand);
     }

@@ -22,15 +22,11 @@ pub struct VolcanoReliefField {
     pub union_max_y: f64,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_volcano_canonical_uv(
     v: &Volcano,
     canonical_cell_u: Option<&[f32]>,
     canonical_cell_v: Option<&[f32]>,
-    nx_min: f64,
-    ny_south: f64,
-    inv_span_nx: f64,
-    inv_span_ny: f64,
+    [nx_min, ny_south, inv_span_nx, inv_span_ny]: [f64; 4],
     rot: u8,
 ) -> (f64, f64) {
     let cid = v.cell_id as usize;
@@ -87,26 +83,19 @@ pub fn build_volcano_relief_field_from_parts(
             v,
             canonical_cell_u,
             canonical_cell_v,
-            nx_min,
-            ny_south,
-            inv_span_nx,
-            inv_span_ny,
+            [nx_min, ny_south, inv_span_nx, inv_span_ny],
             rot,
         );
         let cx = cu * aspect_ratio;
         let cy = cv;
         let spec = build_volcano_relief_spec(
             v,
-            cx,
-            cy,
+            [cx, cy],
             world_seed,
             aspect_ratio,
             template_height_km,
             rot,
-            nx_min,
-            ny_south,
-            span_nx,
-            span_ny,
+            [nx_min, ny_south, span_nx, span_ny],
         );
         expand_union_bounds(&mut union_bounds, cx, cy, spec.outer_radius);
         specs.push(spec);

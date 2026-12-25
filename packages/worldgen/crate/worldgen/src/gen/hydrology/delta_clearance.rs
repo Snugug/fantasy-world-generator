@@ -39,7 +39,6 @@ fn out_of_reach(c: Point2D, d: Point2D, a: Point2D, b: Point2D, probes: &[Point2
 /// True iff segment `a -> b` (with local width `w_self` on an arm rooted at `fork_start`)
 /// crosses or violates finite-width clearance `(w_self + w_other)*0.5 + max(w_self*1.1, 280m)`
 /// against any sibling/ancestor arm in `existing_arms` outside the shared fork collar.
-#[allow(clippy::too_many_arguments)]
 pub fn violates_arm_clearance(
     surf: &HydroSurface<'_>,
     a: Point2D,

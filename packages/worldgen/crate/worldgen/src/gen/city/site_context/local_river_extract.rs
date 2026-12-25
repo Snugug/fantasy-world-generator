@@ -248,47 +248,31 @@ impl RiverClipFrame {
 }
 
 /// Clips all nearby river main stems, secondary `channels`, and `water_polygons` into local city meters.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn extract_local_rivers_and_polys(
     state: &WorldState,
     water_idx: &CachedWorldWaterIndex,
     settlement: &Settlement,
-    m_per_deg_lon: f64,
-    m_per_deg_lat: f64,
+    [m_per_deg_lon, m_per_deg_lat]: [f64; 2],
     river_limit: f64,
-    q_min_lon: f64,
-    q_max_lon: f64,
-    q_min_lat: f64,
-    q_max_lat: f64,
+    [q_min_lon, q_max_lon, q_min_lat, q_max_lat]: [f64; 4],
 ) -> (Vec<LocalRiverRun>, Vec<LocalRiverWaterPoly>) {
     extract_local_rivers_and_polys_at(
         state,
         water_idx,
-        settlement.lon,
-        settlement.lat,
-        m_per_deg_lon,
-        m_per_deg_lat,
+        [settlement.lon, settlement.lat],
+        [m_per_deg_lon, m_per_deg_lat],
         river_limit,
-        q_min_lon,
-        q_max_lon,
-        q_min_lat,
-        q_max_lat,
+        [q_min_lon, q_max_lon, q_min_lat, q_max_lat],
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn extract_local_rivers_and_polys_at(
     state: &WorldState,
     water_idx: &CachedWorldWaterIndex,
-    origin_lon: f64,
-    origin_lat: f64,
-    m_per_deg_lon: f64,
-    m_per_deg_lat: f64,
+    [origin_lon, origin_lat]: [f64; 2],
+    [m_per_deg_lon, m_per_deg_lat]: [f64; 2],
     river_limit: f64,
-    q_min_lon: f64,
-    q_max_lon: f64,
-    q_min_lat: f64,
-    q_max_lat: f64,
+    [q_min_lon, q_max_lon, q_min_lat, q_max_lat]: [f64; 4],
 ) -> (Vec<LocalRiverRun>, Vec<LocalRiverWaterPoly>) {
     let frame = RiverClipFrame {
         map_width_km: state.meta.params.map_width_km.unwrap_or(3200.0),

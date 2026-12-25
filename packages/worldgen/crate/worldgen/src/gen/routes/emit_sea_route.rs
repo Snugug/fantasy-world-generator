@@ -28,7 +28,6 @@ fn add_adj(adj: &mut NetworkAdj, id_a: i64, id_b: i64, dist: f64) {
 
 /// A new (unpinned) route as the generator creates it: keys in declaration order, no
 /// `lengthMeters` yet.
-#[allow(clippy::too_many_arguments)]
 pub fn new_route(id: u32, medium: RouteMedium, cell_path: Uint32Array, coordinates: crate::jsb::Float32Array, from: i32, to: i32, traffic: RouteTraffic) -> Route {
     Route {
         id,

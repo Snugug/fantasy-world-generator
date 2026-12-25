@@ -58,7 +58,7 @@ fn lines_touch(pts_a: &[Pt], pts_b: &[Pt]) -> bool {
             {
                 continue;
             }
-            if segment_intersection(a0[0], a0[1], a1[0], a1[1], b0[0], b0[1], b1[0], b1[1]).is_some() {
+            if segment_intersection(a0, a1, b0, b1).is_some() {
                 return true;
             }
         }

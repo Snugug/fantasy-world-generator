@@ -216,7 +216,6 @@ impl<'m> HeightmapGenerator<'m> {
     }
 
     /// Adds an oblique curved peninsular mountain/hill spine between `(tx0, ty0)` and `(tx1, ty1)`.
-    #[allow(clippy::too_many_arguments)]
     pub fn add_peninsula_spine(&mut self, tx0: f64, ty0: f64, tx1: f64, ty1: f64, peak_h: f64, salt: f64) {
         self.has_data = true;
         let dx = tx1 - tx0;

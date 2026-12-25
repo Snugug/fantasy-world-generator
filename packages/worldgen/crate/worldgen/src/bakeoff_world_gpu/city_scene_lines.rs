@@ -218,14 +218,12 @@ fn project_to_local(nx: &[f64], ny: &[f64], origin_nx: f64, origin_ny: f64, inv_
 
 /// Builds ALL city-adjusted macro transit overrides (`routes`, `rails`, `rails_through`,
 /// `rail_services`, `airships`, `teleportation`) with exact `f64` override bounds.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_city_macro_overrides(
     world: &LoadedWorld,
     slice_cache: &SliceTileCache,
     s: &IndexedSettlement,
     geom: Arc<RealizedSettlementGeometry>,
-    origin_nx: f64,
-    origin_ny: f64,
+    [origin_nx, origin_ny]: [f64; 2],
     merc_per_meter: f64,
     override_r_m: f64,
 ) -> CityMacroOverrides {
@@ -269,12 +267,12 @@ pub(super) fn build_city_macro_overrides(
     let air_cities = build_overlapping_city_ctxs(
         world, slice_cache, s, &geom, lo, hi, origin_nx, origin_ny, merc_per_meter, HubTarget::Airship, &lookup.nodes_lon_lat,
     );
-    let city_airships = build_city_airships_override(&world.state, &air_cities, lo, hi, origin_nx, origin_ny, inv_mpm, out_clip);
+    let city_airships = build_city_airships_override(&world.state, &air_cities, lo, hi, [origin_nx, origin_ny], inv_mpm, out_clip);
 
     let tp_cities = build_overlapping_city_ctxs(
         world, slice_cache, s, &geom, lo, hi, origin_nx, origin_ny, merc_per_meter, HubTarget::Teleport, &lookup.nodes_lon_lat,
     );
-    let city_teleportation = build_city_teleportation_override(&world.state, &tp_cities, lo, hi, origin_nx, origin_ny, inv_mpm, out_clip);
+    let city_teleportation = build_city_teleportation_override(&world.state, &tp_cities, lo, hi, [origin_nx, origin_ny], inv_mpm, out_clip);
 
     CityMacroOverrides {
         override_box_merc, city_routes, city_rails, city_rails_through,

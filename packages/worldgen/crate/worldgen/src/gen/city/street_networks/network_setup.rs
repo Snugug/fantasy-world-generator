@@ -229,7 +229,7 @@ impl StreetNetworkState {
             if f64::max(a[1], b[1]) < s[5] - pad || f64::min(a[1], b[1]) > s[7] + pad {
                 continue;
             }
-            let near = segment_intersection(a[0], a[1], b[0], b[1], s[0], s[1], s[2], s[3]).is_some()
+            let near = segment_intersection(a, b, [s[0], s[1]], [s[2], s[3]]).is_some()
                 || dist_point_to_segment_sq(a[0], a[1], s[0], s[1], s[2], s[3]) <= hw_sq
                 || dist_point_to_segment_sq(b[0], b[1], s[0], s[1], s[2], s[3]) <= hw_sq
                 || dist_point_to_segment_sq(s[0], s[1], a[0], a[1], b[0], b[1]) <= hw_sq
