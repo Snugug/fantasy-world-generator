@@ -143,7 +143,7 @@ fn span_basin_with_sea_routes<'s>(state: &'s WorldState, part: &mut RoutesEmitSe
             );
             if let Some(sea_result) = sea_result {
                 if !sea_result.ocean_path.is_empty() {
-                    part.emit_sea_route(state, src, dst, &sea_result);
+                    part.emit_sea_route(src, dst, &sea_result);
                     in_sea_tree.insert(dst.id);
                     bridged = true;
                     break;
@@ -206,7 +206,7 @@ fn add_regional_sea_links<'s>(state: &'s WorldState, part: &mut RoutesEmitSeaRou
         {
             continue;
         }
-        part.emit_sea_route(state, a, b, &sea_result);
+        part.emit_sea_route(a, b, &sea_result);
         port_links += 1;
     }
 }

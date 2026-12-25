@@ -19,6 +19,7 @@ pub fn generate_routes(state: &mut WorldState) {
             let mouth_resolver = RiverMouthExitResolver::new(state_ref, diag_meters);
             route_river_network(state_ref, &mut emit_sea_route_part, &mouth_resolver);
         }
+        emit_sea_route_part.draw_pending_sea_lanes(state_ref);
         let RoutesEmitSeaRoute { next_route_id, river_threshold, routes, .. } = emit_sea_route_part;
         WaterLanesInput { land_network, next_route_id, river_threshold, routes }
     };

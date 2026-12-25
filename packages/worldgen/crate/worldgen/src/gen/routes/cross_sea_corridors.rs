@@ -262,7 +262,7 @@ impl<'a, 's> LandmassCrossings<'a, 's> {
         if existing_sea_dist_pre <= sea_result.length_meters * detour_factor {
             return;
         }
-        part.emit_sea_route(state, a, b, &sea_result);
+        part.emit_sea_route(a, b, &sea_result);
         self.used_a.insert(a.id);
         self.used_b.insert(b.id);
         self.existing_crossings += 1.0;

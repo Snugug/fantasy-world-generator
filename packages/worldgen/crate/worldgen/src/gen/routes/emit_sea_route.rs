@@ -1,6 +1,6 @@
 //! Emit sea route (`RoutesEmitSeaRoute`, `pair_key_for`, `new_route`) for routes.
 
-use super::build_safe_sea_coordinates::build_safe_sea_coordinates;
+use super::build_safe_sea_coordinates::{sea_lane_coordinates, SeaLaneEnd};
 use super::find_sea_path::{polyline_length_meters, NetworkAdj, SeaEdgeSet, SeaPathResult};
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
 use super::sea_network_builder::{add_regional_sea_routes, span_ocean_basins};
@@ -10,6 +10,7 @@ use crate::gen::road_graph::{
     create_route_search_scratch, get_river_crossing_index, get_route_spatial_cache, half_edge_index, river_threshold_for, RouteSearchScratch,
 };
 use crate::jsb::{Float32Array, Uint32Array};
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
@@ -54,8 +55,19 @@ pub fn set_route_length(r: &mut Route, meters: f64) {
     r.length_meters = Some(meters);
 }
 
+/// A sea route whose lane is still to be drawn: its place in `routes`, the ocean cells it
+/// crosses and the settlements it joins.
+pub struct PendingSeaLane<'s> {
+    route_idx: usize,
+    ocean_path: Vec<usize>,
+    from: &'s Settlement,
+    to: &'s Settlement,
+}
+
 pub struct RoutesEmitSeaRoute<'s> {
     pub connected_pairs: FxHashSet<PairKey>,
+    /// Sea routes emitted with no coordinates yet; `draw_pending_sea_lanes` fills them in.
+    pub pending_sea_lanes: Vec<PendingSeaLane<'s>>,
     pub existing_sea_edges: SeaEdgeSet,
     pub harbor_cache: HarborCache,
     pub harbor_id_set: FxHashSet<u32>,
@@ -72,7 +84,10 @@ pub struct RoutesEmitSeaRoute<'s> {
 }
 
 impl<'s> RoutesEmitSeaRoute<'s> {
-    pub fn emit_sea_route(&mut self, state: &'s WorldState, a: &'s Settlement, b: &'s Settlement, sea_result: &SeaPathResult) {
+    /// Records the sea route between `a` and `b` along `sea_result`'s ocean cells. Its lane is
+    /// drawn later, by `draw_pending_sea_lanes`: the lane depends only on the cells and the two
+    /// harbors, and nothing reads a sea route's coordinates before then.
+    pub fn emit_sea_route(&mut self, a: &'s Settlement, b: &'s Settlement, sea_result: &SeaPathResult) {
         let sea_key = pair_key_for(RouteMedium::Sea, a.id as i64, b.id as i64);
         if self.connected_pairs.contains(&sea_key) {
             return;
@@ -90,20 +105,46 @@ impl<'s> RoutesEmitSeaRoute<'s> {
         let last = sea_cell_path.len() - 1;
         sea_cell_path[last] = b.cell_id;
 
-        let coords = build_safe_sea_coordinates(state, &sea_result.ocean_path, a, b, None, None, Some(&mut self.harbor_cache));
+        self.pending_sea_lanes.push(PendingSeaLane {
+            route_idx: self.routes.len(),
+            ocean_path: sea_result.ocean_path.clone(),
+            from: a,
+            to: b,
+        });
         let id = self.next_route_id;
         self.next_route_id += 1;
         self.routes.push(new_route(
             id,
             RouteMedium::Sea,
             Uint32Array::from(sea_cell_path),
-            coords,
+            Float32Array::from(Vec::new()),
             a.id as i32,
             b.id as i32,
             RouteTraffic { trade: 0.85, administrative: 0.25, pilgrimage: 0.2, military: 0.25 },
         ));
         self.connected_pairs.insert(sea_key);
         add_adj(&mut self.sea_network_adj, a.id as i64, b.id as i64, sea_result.length_meters);
+    }
+
+    /// Draws the lane of every sea route emitted so far, in parallel. Each lane reads only the
+    /// world and its two harbors, so the threads it is drawn on change nothing.
+    pub fn draw_pending_sea_lanes(&mut self, state: &WorldState) {
+        let pending = std::mem::take(&mut self.pending_sea_lanes);
+        for lane in &pending {
+            resolve_settlement_harbor(state, lane.from, Some(&mut self.harbor_cache));
+            resolve_settlement_harbor(state, lane.to, Some(&mut self.harbor_cache));
+        }
+        let harbor_cache = &self.harbor_cache;
+        let end_at = |s: &'s Settlement| SeaLaneEnd::at_harbor(s, harbor_cache.get(&s.id).and_then(|h| h.as_deref()));
+        let jobs: Vec<(&PendingSeaLane, SeaLaneEnd, SeaLaneEnd)> =
+            pending.iter().map(|lane| (lane, end_at(lane.from), end_at(lane.to))).collect();
+        let drawn: Vec<Float32Array> = jobs
+            .par_iter()
+            .map_init(crate::memo::MemoScope::enter, |_memo, (lane, from, to)| sea_lane_coordinates(state, &lane.ocean_path, from, to))
+            .collect();
+        for (lane, coordinates) in pending.iter().zip(drawn) {
+            self.routes[lane.route_idx].coordinates = coordinates;
+        }
     }
 
     /// Appends a new river route between two settlements and marks the pair as connected.
@@ -212,6 +253,7 @@ pub fn routes_emit_sea_route<'s>(state: &'s WorldState) -> (RoutesEmitSeaRoute<'
     let _ = (get_route_spatial_cache(state), get_river_crossing_index(state));
     let mut part = RoutesEmitSeaRoute {
         connected_pairs,
+        pending_sea_lanes: Vec::new(),
         existing_sea_edges,
         harbor_cache: HarborCache::default(),
         harbor_id_set: FxHashSet::default(),

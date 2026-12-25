@@ -3,35 +3,12 @@
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
 use super::sea_lane_refine::refine_sea_lane;
 use super::sea_smooth::pick_tangent_lead_to_target;
-use super::segment_stays_ocean::{find_safe_ocean_crossing, pick_safe_harbor_point, segment_stays_ocean, OceanCrossing};
+use super::segment_stays_ocean::{find_safe_ocean_crossing, pick_safe_harbor_point, segment_stays_ocean, OceanCrossing, ResolvedHarbor};
 use crate::core::{Settlement, WorldState};
 use crate::gen::road_graph::is_ocean_cell;
 use crate::gen::spline::Point2D;
 use crate::gen::voronoi_geom::get_shared_voronoi_edge;
 use crate::jsb::Float32Array;
-
-#[allow(clippy::too_many_arguments)]
-pub fn build_safe_sea_coordinates(
-    state: &WorldState,
-    ocean_path: &[usize],
-    from_settlement: &Settlement,
-    to_settlement: &Settlement,
-    from_sea_pt_override: Option<Point2D>,
-    to_sea_pt_override: Option<Point2D>,
-    harbor_cache: Option<&mut HarborCache>,
-) -> Float32Array {
-    build_safe_sea_coordinates_with_tangent(
-        state,
-        ocean_path,
-        from_settlement,
-        to_settlement,
-        from_sea_pt_override,
-        to_sea_pt_override,
-        harbor_cache,
-        None,
-    )
-}
-
 
 /// Ordered anchor points of a sea lane with the ocean cell hint of each.
 pub(super) struct SeaLane {
@@ -210,25 +187,48 @@ pub fn build_safe_sea_coordinates_with_tangent(
     mut harbor_cache: Option<&mut HarborCache>,
     from_tangent: Option<[f64; 2]>,
 ) -> Float32Array {
+    let from_harbor = resolve_settlement_harbor(state, from_settlement, harbor_cache.as_deref_mut());
+    let to_harbor = resolve_settlement_harbor(state, to_settlement, harbor_cache.as_deref_mut());
+    let from = SeaLaneEnd {
+        settlement: from_settlement,
+        sea_pt: from_sea_pt_override.or_else(|| from_harbor.as_ref().map(|h| h.sea_pt)),
+        tangent: from_tangent.or_else(|| from_harbor.as_ref().map(|h| h.outward_normal)),
+    };
+    let to = SeaLaneEnd {
+        settlement: to_settlement,
+        sea_pt: to_sea_pt_override.or_else(|| to_harbor.as_ref().map(|h| h.sea_pt)),
+        tangent: to_harbor.as_ref().map(|h| h.outward_normal),
+    };
+    sea_lane_coordinates(state, ocean_path, &from, &to)
+}
+
+/// One end of a sea lane: the settlement, its sea point and the direction the lane leaves or
+/// reaches it by (when known).
+pub(super) struct SeaLaneEnd<'a> {
+    pub(super) settlement: &'a Settlement,
+    pub(super) sea_pt: Option<Point2D>,
+    pub(super) tangent: Option<[f64; 2]>,
+}
+
+impl<'a> SeaLaneEnd<'a> {
+    /// The end at `settlement`, by its resolved harbor (if it has one).
+    pub(super) fn at_harbor(settlement: &'a Settlement, harbor: Option<&ResolvedHarbor>) -> Self {
+        Self { settlement, sea_pt: harbor.map(|h| h.sea_pt), tangent: harbor.map(|h| h.outward_normal) }
+    }
+}
+
+/// The refined coordinates (lon, lat pairs) of the sea lane along `ocean_path` between two ends.
+/// Reads only the world, so lanes may be drawn on any thread in any order.
+pub(super) fn sea_lane_coordinates(state: &WorldState, ocean_path: &[usize], from: &SeaLaneEnd, to: &SeaLaneEnd) -> Float32Array {
     let mesh = &state.mesh;
     let first_ocean = ocean_path[0];
     let last_ocean = ocean_path[ocean_path.len() - 1];
 
-    let start_edge = get_shared_voronoi_edge(mesh, from_settlement.cell_id as usize, first_ocean);
-    let end_edge = get_shared_voronoi_edge(mesh, last_ocean, to_settlement.cell_id as usize);
+    let start_edge = get_shared_voronoi_edge(mesh, from.settlement.cell_id as usize, first_ocean);
+    let end_edge = get_shared_voronoi_edge(mesh, last_ocean, to.settlement.cell_id as usize);
 
     let first_center: Point2D = [((mesh.cell_lon[first_ocean] as f64) as f32 as f64), ((mesh.cell_lat[first_ocean] as f64) as f32 as f64)];
     let last_center: Point2D = [((mesh.cell_lon[last_ocean] as f64) as f32 as f64), ((mesh.cell_lat[last_ocean] as f64) as f32 as f64)];
-
-    let from_harbor_pt = pick_safe_harbor_point(state, first_ocean, start_edge.as_ref());
-    let to_harbor_pt = pick_safe_harbor_point(state, last_ocean, end_edge.as_ref());
-
-    let from_harbor = resolve_settlement_harbor(state, from_settlement, harbor_cache.as_deref_mut());
-    let to_harbor = resolve_settlement_harbor(state, to_settlement, harbor_cache.as_deref_mut());
-    let from_sea_pt = from_sea_pt_override.or_else(|| from_harbor.as_ref().map(|h| h.sea_pt));
-    let to_sea_pt = to_sea_pt_override.or_else(|| to_harbor.as_ref().map(|h| h.sea_pt));
-    let eff_from_tan = from_tangent.or_else(|| from_harbor.as_ref().map(|h| h.outward_normal));
-    let eff_to_tan = to_harbor.as_ref().map(|h| h.outward_normal);
 
     let ends = SeaLaneEnds {
         state,
@@ -237,12 +237,12 @@ pub fn build_safe_sea_coordinates_with_tangent(
         last_ocean,
         first_center,
         last_center,
-        from_harbor_pt,
-        to_harbor_pt,
-        from_sea_pt,
-        to_sea_pt,
-        eff_from_tan,
-        eff_to_tan,
+        from_harbor_pt: pick_safe_harbor_point(state, first_ocean, start_edge.as_ref()),
+        to_harbor_pt: pick_safe_harbor_point(state, last_ocean, end_edge.as_ref()),
+        from_sea_pt: from.sea_pt,
+        to_sea_pt: to.sea_pt,
+        eff_from_tan: from.tangent,
+        eff_to_tan: to.tangent,
     };
     let mut lane = SeaLane { pts: Vec::new(), hints: Vec::new() };
     if !ends.push_tangent_departure(&mut lane) {
