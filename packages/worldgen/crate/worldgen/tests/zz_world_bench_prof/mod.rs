@@ -76,6 +76,16 @@ pub fn start(usec: i64) {
     arm(usec);
 }
 
+/// Stops the timer; `resume` starts it again.
+pub fn pause() {
+    arm(0);
+}
+
+/// Samples again every `usec` microseconds after a `pause`.
+pub fn resume(usec: i64) {
+    arm(usec);
+}
+
 /// Stops sampling and writes `<path>.raw` (native-endian words) and `<path>.maps`.
 pub fn finish(path: &str) {
     arm(0);

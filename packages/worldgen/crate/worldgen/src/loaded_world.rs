@@ -11,6 +11,8 @@ use crate::gen::world::remap_world_geometry::initial_world_state;
 use crate::pipeline::{generate_world, GenerateWorldParams};
 use crate::jsb;
 use serde::{Deserialize, Serialize};
+use std::sync::mpsc::{sync_channel, Receiver};
+use std::sync::OnceLock;
 
 fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8], what: &str) -> Result<T, String> {
     jsb::from_bytes(bytes).map_err(|e| format!("{what}: decode: {e}"))
@@ -20,6 +22,61 @@ fn encode<T: Serialize>(value: &T, what: &str) -> Result<Vec<u8>, String> {
     jsb::to_bytes(value).map_err(|e| format!("{what}: encode: {e}"))
 }
 
+/// The four tile compilation caches of a world. They read its mesh, terrain, climate, biomes,
+/// water, rivers, volcanoes and each cell's polity: nothing the `routes-economies` stage writes.
+struct TileCaches {
+    terrain: crate::terrain_tile::TerrainTileCache,
+    static_vector: crate::vector_tile::StaticVectorTileCache,
+    river_polygons: Vec<crate::terrain_tile::PreTriPoly>,
+    river_lines: Vec<crate::terrain_tile::PreprojectedRiverLine>,
+}
+
+impl TileCaches {
+    fn build(state: &WorldState) -> Self {
+        let ((terrain, static_vector), (river_polygons, river_lines)) = rayon::join(
+            || {
+                rayon::join(
+                    || crate::terrain_tile::TerrainTileCache::build(state),
+                    || crate::vector_tile::StaticVectorTileCache::build(state),
+                )
+            },
+            || {
+                rayon::join(
+                    || crate::terrain_tile::pre_triangulate_rivers(state),
+                    || crate::terrain_tile::preproject_river_lines(state),
+                )
+            },
+        );
+        Self { terrain, static_vector, river_polygons, river_lines }
+    }
+}
+
+/// A world's `TileCaches` being built on the pool from a copy of the world taken before its last
+/// stage, while that stage runs on the calling thread.
+struct EarlyTileCaches {
+    built: Receiver<TileCaches>,
+}
+
+impl EarlyTileCaches {
+    /// Starts the build, or returns `None` where there is no pool to run it (the caches are then
+    /// built when first needed).
+    fn start(state: &WorldState) -> Option<Self> {
+        if rayon::current_num_threads() < 2 {
+            return None;
+        }
+        let before_last_stage = state.clone();
+        let (send, built) = sync_channel(1);
+        rayon::spawn(move || {
+            let _ = send.send(TileCaches::build(&before_last_stage));
+        });
+        Some(Self { built })
+    }
+
+    fn finish(self) -> Option<TileCaches> {
+        self.built.recv().ok()
+    }
+}
+
 /// A decoded or freshly generated world kept in WASM memory for repeated tile bundle compilation
 /// and per-settlement city synthesis without re-encoding.
 pub struct LoadedWorld {
@@ -27,14 +84,16 @@ pub struct LoadedWorld {
     /// Pool of reusable `CityCaches` instances checked out per synthesis call so concurrent city
     /// synthesis across Rayon workers never serializes on a single coarse lock.
     caches: std::sync::Mutex<Vec<crate::gen::city::CityCaches>>,
-    terrain_tile: Option<crate::terrain_tile::TerrainTileCache>,
-    pre_tri_rivers: Option<Vec<crate::terrain_tile::PreTriPoly>>,
-    pre_river_lines: Option<Vec<crate::terrain_tile::PreprojectedRiverLine>>,
-    static_vector_tiles: Option<crate::vector_tile::StaticVectorTileCache>,
+    terrain_tile: OnceLock<crate::terrain_tile::TerrainTileCache>,
+    pre_tri_rivers: OnceLock<Vec<crate::terrain_tile::PreTriPoly>>,
+    pre_river_lines: OnceLock<Vec<crate::terrain_tile::PreprojectedRiverLine>>,
+    static_vector_tiles: OnceLock<crate::vector_tile::StaticVectorTileCache>,
+    /// Held while the tile caches are built, so a second caller waits rather than builds them again.
+    tile_cache_build: std::sync::Mutex<()>,
     /// Natural landmarks, extracted on first request (`summaries`).
-    pub(crate) natural_landmarks: std::sync::OnceLock<crate::gen::natural_landmarks::NaturalLandmarks>,
+    pub(crate) natural_landmarks: OnceLock<crate::gen::natural_landmarks::NaturalLandmarks>,
     /// Lazily built spatial hit-test index (`spatial_hit`).
-    pub(crate) spatial_hit: std::sync::OnceLock<crate::spatial_hit::SpatialHitIndex>,
+    pub(crate) spatial_hit: OnceLock<crate::spatial_hit::SpatialHitIndex>,
 }
 
 impl LoadedWorld {
@@ -42,12 +101,13 @@ impl LoadedWorld {
         Self {
             state,
             caches: std::sync::Mutex::new(Vec::new()),
-            terrain_tile: None,
-            pre_tri_rivers: None,
-            pre_river_lines: None,
-            static_vector_tiles: None,
-            natural_landmarks: std::sync::OnceLock::new(),
-            spatial_hit: std::sync::OnceLock::new(),
+            terrain_tile: OnceLock::new(),
+            pre_tri_rivers: OnceLock::new(),
+            pre_river_lines: OnceLock::new(),
+            static_vector_tiles: OnceLock::new(),
+            tile_cache_build: std::sync::Mutex::new(()),
+            natural_landmarks: OnceLock::new(),
+            spatial_hit: OnceLock::new(),
         }
     }
 
@@ -66,7 +126,8 @@ impl LoadedWorld {
         Ok(Self::from_state(initial_world_state(params.world_seed as f64, &params.overrides())))
     }
 
-    /// Runs stages 1..=5 (`topology` through `routes-economies`) on a world created by `generate_mesh_jsb`.
+    /// Runs stages 1..=5 (`topology` through `routes-economies`) on a world created by
+    /// `generate_mesh_jsb`. The tile caches are built on the pool while the last stage runs.
     pub fn finish_generate(&mut self, progress: &mut dyn FnMut(usize, bool)) {
         let stages: [fn(&mut WorldState); 4] = [
             generate_topology,
@@ -80,20 +141,27 @@ impl LoadedWorld {
             progress(i + 1, true);
         }
         progress(5, false);
+        let early = EarlyTileCaches::start(&self.state);
         generate_routes_and_economies(&mut self.state);
         crate::pipeline::clear_generation_caches();
         progress(5, true);
         self.invalidate_tile_caches();
+        if let Some(caches) = early.and_then(EarlyTileCaches::finish) {
+            let _ = self.terrain_tile.set(caches.terrain);
+            let _ = self.static_vector_tiles.set(caches.static_vector);
+            let _ = self.pre_tri_rivers.set(caches.river_polygons);
+            let _ = self.pre_river_lines.set(caches.river_lines);
+        }
     }
 
     fn invalidate_tile_caches(&mut self) {
         self.caches.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        self.terrain_tile = None;
-        self.pre_tri_rivers = None;
-        self.pre_river_lines = None;
-        self.static_vector_tiles = None;
-        self.natural_landmarks = std::sync::OnceLock::new();
-        self.spatial_hit = std::sync::OnceLock::new();
+        self.terrain_tile = OnceLock::new();
+        self.pre_tri_rivers = OnceLock::new();
+        self.pre_river_lines = OnceLock::new();
+        self.static_vector_tiles = OnceLock::new();
+        self.natural_landmarks = OnceLock::new();
+        self.spatial_hit = OnceLock::new();
     }
 
     pub fn to_jsb(&self) -> Result<Vec<u8>, String> {
@@ -143,34 +211,18 @@ impl LoadedWorld {
         encode(&(&self.state.landmass_polygons, rivers), "world heavy geometry")
     }
 
-    /// Builds all 4 resident tile compilation caches concurrently on first tile request.
-    pub fn ensure_tile_caches(&mut self) {
-        let need_terrain = self.terrain_tile.is_none();
-        let need_static = self.static_vector_tiles.is_none();
-        let need_rw = self.pre_tri_rivers.is_none();
-        let need_rl = self.pre_river_lines.is_none();
-        if !need_terrain && !need_static && !need_rw && !need_rl {
+    /// Builds the 4 resident tile compilation caches concurrently, once: a caller that arrives
+    /// while another thread builds them waits for that build.
+    pub fn ensure_tile_caches(&self) {
+        let _building = self.tile_cache_build.lock().unwrap_or_else(|e| e.into_inner());
+        if self.terrain_tile.get().is_some() {
             return;
         }
-        let state = &self.state;
-        let (t_new, (sv_new, (rw_new, rl_new))) = rayon::join(
-            || need_terrain.then(|| crate::terrain_tile::TerrainTileCache::build(state)),
-            || {
-                rayon::join(
-                    || need_static.then(|| crate::vector_tile::StaticVectorTileCache::build(state)),
-                    || {
-                        rayon::join(
-                            || need_rw.then(|| crate::terrain_tile::pre_triangulate_rivers(state)),
-                            || need_rl.then(|| crate::terrain_tile::preproject_river_lines(state)),
-                        )
-                    },
-                )
-            },
-        );
-        self.terrain_tile = self.terrain_tile.take().or(t_new);
-        self.static_vector_tiles = self.static_vector_tiles.take().or(sv_new);
-        self.pre_tri_rivers = self.pre_tri_rivers.take().or(rw_new);
-        self.pre_river_lines = self.pre_river_lines.take().or(rl_new);
+        let caches = TileCaches::build(&self.state);
+        let _ = self.terrain_tile.set(caches.terrain);
+        let _ = self.static_vector_tiles.set(caches.static_vector);
+        let _ = self.pre_tri_rivers.set(caches.river_polygons);
+        let _ = self.pre_river_lines.set(caches.river_lines);
     }
 
     /// Compiles terrain field + 8 static vector layers + river water/bars + river lines in ONE
@@ -178,13 +230,13 @@ impl LoadedWorld {
     /// Binary format (4-byte-aligned LE):
     ///   Header (16B): `[terrain_f32_len: u32, static_bytes: u32, rw_bytes: u32, rl_bytes: u32]`
     ///   Payload: `[terrain f32s][static_bytes][rw_bytes][rl_bytes]`
-    pub fn compile_tile_bundle(&mut self, z: u32, x: u32, y: u32) -> Vec<u8> {
+    pub fn compile_tile_bundle(&self, z: u32, x: u32, y: u32) -> Vec<u8> {
         self.ensure_tile_caches();
         let state = &self.state;
-        let terrain_cache = self.terrain_tile.as_ref().unwrap();
-        let static_cache = self.static_vector_tiles.as_ref().unwrap();
-        let pre_tri_rivers = self.pre_tri_rivers.as_ref().unwrap();
-        let pre_river_lines = self.pre_river_lines.as_ref().unwrap();
+        let terrain_cache = self.terrain_tile.get().expect("terrain tile cache built");
+        let static_cache = self.static_vector_tiles.get().expect("static vector cache built");
+        let pre_tri_rivers = self.pre_tri_rivers.get().expect("river polygons built");
+        let pre_river_lines = self.pre_river_lines.get().expect("river lines built");
 
         let (terrain, (static_bytes, (rw_bytes, rl_bytes))) = rayon::join(
             || crate::terrain_tile::build_terrain_field_tile(state, terrain_cache, z, x, y),
@@ -240,22 +292,22 @@ impl LoadedWorld {
 
     /// Read-only accessor for the built `TerrainTileCache` (`ensure_tile_caches` initializes it).
     pub fn terrain_tile_cache(&self) -> Option<&crate::terrain_tile::TerrainTileCache> {
-        self.terrain_tile.as_ref()
+        self.terrain_tile.get()
     }
 
     /// Read-only accessor for the built `StaticVectorTileCache` (`ensure_tile_caches` initializes it).
     pub fn static_vector_tile_cache(&self) -> Option<&crate::vector_tile::StaticVectorTileCache> {
-        self.static_vector_tiles.as_ref()
+        self.static_vector_tiles.get()
     }
 
     /// Read-only accessor for pre-triangulated river polygons (`ensure_tile_caches` initializes it).
     pub fn pre_tri_rivers(&self) -> Option<&[crate::terrain_tile::PreTriPoly]> {
-        self.pre_tri_rivers.as_deref()
+        self.pre_tri_rivers.get().map(Vec::as_slice)
     }
 
     /// Read-only accessor for preprojected river centrelines (`ensure_tile_caches` initializes it).
     pub fn pre_river_lines(&self) -> Option<&[crate::terrain_tile::PreprojectedRiverLine]> {
-        self.pre_river_lines.as_deref()
+        self.pre_river_lines.get().map(Vec::as_slice)
     }
 
     /// Thread-safe settlement geometry synthesis checking out a reusable `CityCaches` from the

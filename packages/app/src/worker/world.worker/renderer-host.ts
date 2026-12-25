@@ -93,6 +93,7 @@ function uploadWorldToEngine(
     glyphAtlas.height,
   );
   host.attachedState = state;
+  host.firstPaint = 'stale-camera';
   applyCachedEngineState(host, eng, state);
   if (host.lastCamera !== null) {
     syncCameraAndViewport(host, eng, host.lastCamera);
@@ -179,11 +180,13 @@ function executeRenderFrame(): void {
   host.dirtyWhileInFlight = false;
   const frameSeq = host.latestFrameSeq;
   const frameStart = performance.now();
-  const pendingFromFrame = host.engine.render_frame(frameStart, MAX_RTT_TILES_PER_FRAME, false, false);
+  const tileBudget = host.firstPaint === 'page-camera' ? 0 : MAX_RTT_TILES_PER_FRAME;
+  const pendingFromFrame = host.engine.render_frame(frameStart, tileBudget, false, false);
   const renderMs = performance.now() - frameStart;
   host.lastRenderMs = renderMs;
   const stats = JSON.parse(host.engine.stats_json()) as { pendingTiles?: number };
   const pendingTiles = Math.max(pendingFromFrame, stats.pendingTiles ?? 0);
+  if (pendingTiles === 0) host.firstPaint = null;
   const visibleSymbols = host.engine.visible_symbols_snapshot();
   const signaled =
     !hasRaf || typeof host.engine.poll_gpu_fence !== 'function' ? true : host.engine.poll_gpu_fence();
@@ -211,6 +214,7 @@ export function handleRenderFrame(msg: Extract<WorkerRequest, { type: 'renderFra
   };
   if (host.inFlightFrame !== null) host.dirtyWhileInFlight = true;
   if (!host.engine || !host.attachedState) return;
+  if (host.firstPaint === 'stale-camera') host.firstPaint = 'page-camera';
   syncCameraAndViewport(host, host.engine, host.lastCamera);
   scheduleRenderFrame();
 }

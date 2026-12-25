@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use fmg_worldgen::bakeoff_tiles::{GlyphMetricsTable, SliceTileCache};
-use fmg_worldgen::bakeoff_world_gpu::WorldGpuCache;
+use fmg_worldgen::bakeoff_world_gpu::{WarmScene, WorldGpuCache};
 use fmg_worldgen::loaded_world::LoadedWorld;
 use wasm_bindgen::JsError;
 
@@ -39,7 +39,7 @@ impl BakeoffWebGl2GpuEngine {
     /// Rust-internal direct world attachment (reused by `attach_world` and `WorldHandle`).
     pub fn attach_loaded_world(
         &mut self,
-        mut world: Arc<LoadedWorld>,
+        world: Arc<LoadedWorld>,
         cache: Arc<SliceTileCache>,
         packed_glyph_metrics: &[f32],
         glyph_atlas_r8: &[u8],
@@ -50,11 +50,27 @@ impl BakeoffWebGl2GpuEngine {
             return Err(JsError::new("BakeoffWebGl2GpuEngine already disposed"));
         }
         let atlas = decode_glyph_atlas(packed_glyph_metrics);
-        if let Some(world_mut) = Arc::get_mut(&mut world) {
-            world_mut.ensure_tile_caches();
-        }
+        world.ensure_tile_caches();
         let world_gpu = Arc::new(WorldGpuCache::build_from_cached(&world, &cache, &atlas));
         self.attach_world_gpu(world, cache, world_gpu, atlas, glyph_atlas_r8, atlas_w, atlas_h)
+    }
+
+    /// Attaches a world whose scene was warmed on the pool: only its labels are still to build.
+    pub fn attach_warm_world(
+        &mut self,
+        world: Arc<LoadedWorld>,
+        warm: WarmScene,
+        packed_glyph_metrics: &[f32],
+        glyph_atlas_r8: &[u8],
+        atlas_w: u32,
+        atlas_h: u32,
+    ) -> Result<Vec<f64>, JsError> {
+        if self.disposed {
+            return Err(JsError::new("BakeoffWebGl2GpuEngine already disposed"));
+        }
+        let atlas = decode_glyph_atlas(packed_glyph_metrics);
+        let (world_gpu, cache) = WorldGpuCache::from_warm(&world, warm, &atlas);
+        self.attach_world_gpu(world, cache, Arc::new(world_gpu), atlas, glyph_atlas_r8, atlas_w, atlas_h)
     }
 
     /// Rust-internal direct attachment from an already-compiled `Arc<WorldGpuCache>`.

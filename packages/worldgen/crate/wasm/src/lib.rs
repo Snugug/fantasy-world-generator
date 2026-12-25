@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use bakeoff_webgl2_gpu::BakeoffWebGl2GpuEngine;
 use fmg_worldgen::bakeoff_tiles::SliceTileCache;
+use fmg_worldgen::bakeoff_world_gpu::SceneWarmup;
 use fmg_worldgen::pipeline;
 use wasm_bindgen::prelude::*;
 
@@ -54,6 +55,8 @@ pub fn generate_markov_word(namebase: &[u8], seed: u32, used_names: &[u8]) -> Re
 pub struct WorldHandle {
     world: Arc<pipeline::LoadedWorld>,
     slice_cache: Option<Arc<SliceTileCache>>,
+    /// The render scene being built on the pool since `start_render_warmup`.
+    warmup: Option<SceneWarmup>,
 }
 
 #[wasm_bindgen]
@@ -63,6 +66,7 @@ impl WorldHandle {
         Ok(WorldHandle {
             world: Arc::new(pipeline::LoadedWorld::from_jsb(state).map_err(err)?),
             slice_cache: None,
+            warmup: None,
         })
     }
 
@@ -76,6 +80,7 @@ impl WorldHandle {
         Ok(WorldHandle {
             world: Arc::new(pipeline::LoadedWorld::generate_jsb(params, &mut progress).map_err(err)?),
             slice_cache: None,
+            warmup: None,
         })
     }
 
@@ -84,6 +89,7 @@ impl WorldHandle {
         Ok(WorldHandle {
             world: Arc::new(pipeline::LoadedWorld::generate_mesh_jsb(params).map_err(err)?),
             slice_cache: None,
+            warmup: None,
         })
     }
 
@@ -98,7 +104,16 @@ impl WorldHandle {
             .ok_or_else(|| JsError::new("WorldHandle already shared with renderer"))?;
         world.finish_generate(&mut progress);
         self.slice_cache = None;
+        self.warmup = None;
         Ok(())
+    }
+
+    /// Starts building this world's render scene on the Rayon pool and returns at once, so the
+    /// build overlaps whatever the caller does before `attach_to_renderer`, which collects it.
+    pub fn start_render_warmup(&mut self) {
+        if self.slice_cache.is_none() && self.warmup.is_none() {
+            self.warmup = Some(SceneWarmup::start(Arc::clone(&self.world)));
+        }
     }
 
     /// Attaches this resident `WorldHandle` directly to the Rust WebGL2 GPU-First renderer with
@@ -111,12 +126,18 @@ impl WorldHandle {
         atlas_w: u32,
         atlas_h: u32,
     ) -> Result<Vec<f64>, JsError> {
-        if self.slice_cache.is_none() {
-            let world = Arc::get_mut(&mut self.world)
-                .ok_or_else(|| JsError::new("WorldHandle tile caches must be initialized before sharing"))?;
-            self.slice_cache = Some(Arc::new(SliceTileCache::build(world)));
+        if let Some(warm) = self.warmup.take().and_then(SceneWarmup::finish) {
+            self.slice_cache = Some(Arc::clone(&warm.slice_cache));
+            return engine.attach_warm_world(
+                Arc::clone(&self.world),
+                warm,
+                packed_glyph_metrics,
+                glyph_atlas_r8,
+                atlas_w,
+                atlas_h,
+            );
         }
-        let cache = Arc::clone(self.slice_cache.as_ref().unwrap());
+        let cache = Arc::clone(self.slice_cache.get_or_insert_with(|| Arc::new(SliceTileCache::build(&self.world))));
         engine.attach_loaded_world(
             Arc::clone(&self.world),
             cache,
@@ -153,10 +174,8 @@ impl WorldHandle {
     }
 
     /// Compiles terrain field + 8 static vector layers + river water/bars + river lines in ONE call.
-    pub fn compile_tile_bundle(&mut self, z: u32, x: u32, y: u32) -> Result<Vec<u8>, JsError> {
-        let world = Arc::get_mut(&mut self.world)
-            .ok_or_else(|| JsError::new("WorldHandle already shared with renderer"))?;
-        Ok(world.compile_tile_bundle(z, x, y))
+    pub fn compile_tile_bundle(&self, z: u32, x: u32, y: u32) -> Vec<u8> {
+        self.world.compile_tile_bundle(z, x, y)
     }
 
     /// Executes pure-Rust spatial hit-testing on the resident world and returns JSB `HitTestResult`.

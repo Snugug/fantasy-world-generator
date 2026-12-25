@@ -59,9 +59,9 @@ impl BakeoffPreparedWorld {
     /// Generates a world from `GenerateWorldParams` JSB bytes and builds shared tile caches
     /// (including `ensure_tile_caches()`, WITHOUT capital pre-synthesis).
     pub fn generate(params_jsb: &[u8]) -> Result<BakeoffPreparedWorld, JsError> {
-        let mut world = LoadedWorld::generate_jsb(params_jsb, &mut |_, _| {})
+        let world = LoadedWorld::generate_jsb(params_jsb, &mut |_, _| {})
             .map_err(|e| JsError::new(&e))?;
-        let cache = Arc::new(SliceTileCache::build(&mut world));
+        let cache = Arc::new(SliceTileCache::build(&world));
         Ok(Self {
             world: Some(Arc::new(world)),
             cache: Some(cache),

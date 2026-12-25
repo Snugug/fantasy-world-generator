@@ -68,3 +68,60 @@ fn world_bench() {
         zz_world_bench_prof::finish(&path);
     }
 }
+
+/// Milliseconds `run` takes, pushed to `out` under `name`.
+fn timed<T>(out: &mut Vec<String>, name: &str, run: impl FnOnce() -> T) -> T {
+    let t = Instant::now();
+    let v = run();
+    out.push(format!("{name}={:.1}", t.elapsed().as_secs_f64() * 1000.0));
+    v
+}
+
+/// What happens between the last generation stage and the first frame, step by step: the world's
+/// JSB for the page, its summaries, the tile caches and the upload-once GPU tables.
+#[test]
+#[ignore]
+fn handoff_bench() {
+    use fmg_worldgen::bakeoff_tiles::{GlyphMetricsTable, SliceTileCache};
+    use fmg_worldgen::bakeoff_world_gpu::{WorldGpuLabels, WorldGpuScene, WorldTerrainGpuTables};
+    use fmg_worldgen::loaded_world::LoadedWorld;
+    use fmg_worldgen::terrain_tile::{pre_triangulate_rivers, preproject_river_lines, TerrainTileCache};
+    use fmg_worldgen::vector_tile::StaticVectorTileCache;
+    let worlds = std::env::var("WORLDS").unwrap_or_else(|_| DEFAULT_WORLDS.to_string());
+    let prof = std::env::var("PROF").ok();
+    if prof.is_some() {
+        zz_world_bench_prof::start(500);
+        zz_world_bench_prof::pause();
+    }
+    for spec in worlds.split(',') {
+        let mut it = spec.split(':');
+        let (template, orientation) = (it.next().unwrap(), it.next().unwrap());
+        let seed: u32 = it.next().unwrap().parse().unwrap();
+        let state = generate_world(&params(template, orientation, seed), &mut |_, _| {});
+        if prof.is_some() {
+            zz_world_bench_prof::resume(500);
+        }
+        let mut o = Vec::new();
+        drop(timed(&mut o, "clone", || state.clone()));
+        timed(&mut o, "terrain_cache", || TerrainTileCache::build(&state));
+        timed(&mut o, "static_vector", || StaticVectorTileCache::build(&state));
+        timed(&mut o, "pre_tri_rivers", || pre_triangulate_rivers(&state));
+        timed(&mut o, "river_lines", || preproject_river_lines(&state));
+        let mut world = LoadedWorld::from_state(state);
+        let light = timed(&mut o, "light_jsb", || world.encode_world_light_jsb().expect("light"));
+        timed(&mut o, "ensure_tile_caches", || world.ensure_tile_caches());
+        let cache = timed(&mut o, "slice_cache", || SliceTileCache::build(&mut world));
+        let atlas = GlyphMetricsTable::ascii_default();
+        timed(&mut o, "gpu_terrain", || WorldTerrainGpuTables::build(&world));
+        timed(&mut o, "gpu_scene", || WorldGpuScene::build(&world, &cache));
+        timed(&mut o, "gpu_labels", || WorldGpuLabels::build(&world, &cache, &atlas));
+        timed(&mut o, "natural", || world.natural_landmarks_jsb().expect("natural"));
+        timed(&mut o, "polity_geo", || world.polity_geo_jsb().expect("polity"));
+        timed(&mut o, "territory_geo", || world.territory_geography_jsb().expect("territory"));
+        zz_world_bench_prof::pause();
+        println!("HANDOFF {spec} light_bytes={} {}", light.len(), o.join(" "));
+    }
+    if let Some(path) = prof {
+        zz_world_bench_prof::finish(&path);
+    }
+}

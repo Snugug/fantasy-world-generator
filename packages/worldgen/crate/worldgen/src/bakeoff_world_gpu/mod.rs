@@ -28,6 +28,7 @@ mod overlays;
 pub mod rural_site_scene;
 pub mod studio_layers;
 mod terrain_pack;
+mod warmup;
 pub mod terrain_tables;
 pub mod world_scene;
 mod world_scene_lines;
@@ -57,6 +58,7 @@ pub use terrain_tables::{
     WorldTerrainGpuTables, ESCARPMENT_HEADER_FLOATS, ESCARPMENT_PROFILE_STRIDE, TERRAIN_GPU_GRID_DIM,
     VOLCANO_SPEC_FLOATS,
 };
+pub use warmup::{SceneWarmup, WarmScene};
 pub use world_scene::{
     ChunkDrawRange, ChunkKey, ChunkedLineLayer, ChunkedPolyLayer, WorldChunkMeta, WorldGpuScene, WORLD_CHUNK_COUNT,
     WORLD_CHUNK_DIM, WORLD_CHUNK_SCALE,
@@ -85,9 +87,18 @@ pub struct WorldGpuCache {
 impl WorldGpuCache {
     /// Builds all upload-once world GPU buffers concurrently via Rayon (terrain tables, 16×16 RTC
     /// world geometry, and 9-layer world label records). Does NOT pre-synthesize any city or lazy overlay!
-    pub fn build(world: &mut LoadedWorld, slice_cache: &SliceTileCache, atlas: &GlyphMetricsTable) -> Self {
+    pub fn build(world: &LoadedWorld, slice_cache: &SliceTileCache, atlas: &GlyphMetricsTable) -> Self {
         world.ensure_tile_caches();
         Self::build_from_cached(world, slice_cache, atlas)
+    }
+
+    /// Completes a warmed scene with the labels, which wait on the glyph atlas.
+    pub fn from_warm(world: &LoadedWorld, warm: WarmScene, atlas: &GlyphMetricsTable) -> (Self, Arc<SliceTileCache>) {
+        let WarmScene { slice_cache, terrain, scene } = warm;
+        let labels = WorldGpuLabels::build(world, &slice_cache, atlas);
+        let cities = (0..slice_cache.settlements.len()).map(|_| RayonOnceCell::new()).collect();
+        let rural_sites = RuralSiteCache::build(&world.state);
+        (Self { terrain, scene, labels, overlays: WorldOverlaySlots::new(), cities, rural_sites }, slice_cache)
     }
 
     /// Builds `WorldGpuCache` from a shared `&LoadedWorld` whose tile caches were already

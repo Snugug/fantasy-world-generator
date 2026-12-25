@@ -91,6 +91,7 @@ function generateWithProgressAsync(
   const starts = new Map<LoadStage, number>();
   return generateWorldAsync(options, {
     deferHeavyGeometry: true,
+    warmRenderer: true,
     onIdleWhilePoolBoots: prewarmDefaultSdfGlyphs,
     onProgress: (e) => {
       const now = performance.now();

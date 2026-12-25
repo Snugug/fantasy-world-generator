@@ -3,14 +3,14 @@
 use fmg_worldgen::bakeoff_tiles::{GlyphMetricsTable, RawMesh, SliceTileCache, CLIPPED_SEGMENT_FLOATS};
 use fmg_worldgen::bakeoff_world_gpu::{
     pack_label_records_bytes, pack_label_records_u32, pack_share_nibbles, service_lane_code, ChunkedLineLayer,
-    ChunkedPolyLayer, CityGpuScene, GpuLabelRecord, StudioLayerId, WorldGpuCache, WorldGpuLabels, WorldGpuScene,
+    ChunkedPolyLayer, CityGpuScene, GpuLabelRecord, SceneWarmup, StudioLayerId, WarmScene, WorldGpuCache, WorldGpuLabels, WorldGpuScene,
     WorldTerrainGpuTables, GPU_LABEL_RECORD_WORDS, STUDIO_LAYER_COUNT, SYMBOL_KIND_ICON, SYMBOL_KIND_TEXT,
     WORLD_CHUNK_COUNT, WORLD_CHUNK_SCALE,
 };
 use fmg_worldgen::core::LandmassTemplate;
 use fmg_worldgen::loaded_world::LoadedWorld;
 use fmg_worldgen::pipeline::{generate_world, GenerateWorldParams};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 fn assert_send_sync<T: Send + Sync>() {}
 
@@ -30,6 +30,39 @@ fn shared_world() -> &'static (LoadedWorld, SliceTileCache, WorldGpuCache, Glyph
         let gpu_cache = WorldGpuCache::build(&mut world, &slice_cache, &atlas);
         (world, slice_cache, gpu_cache, atlas)
     })
+}
+
+/// The scene a renderer attaches is the same whether it was warmed on the pool while the caller
+/// did other work, or built in one go at attach.
+#[test]
+fn a_scene_warmed_on_the_pool_is_the_scene_built_at_attach() {
+    let (world, _, built, atlas) = shared_world();
+    let fresh = Arc::new(LoadedWorld::from_state(world.state.clone()));
+    let warm = SceneWarmup::start(Arc::clone(&fresh)).finish().expect("the pool builds the scene");
+    let (warmed, _) = WorldGpuCache::from_warm(&fresh, warm, atlas);
+    assert_eq!(format!("{:?}", warmed.terrain), format!("{:?}", built.terrain));
+    assert_eq!(format!("{:?}", warmed.scene), format!("{:?}", built.scene));
+    assert_eq!(format!("{:?}", warmed.labels), format!("{:?}", built.labels));
+}
+
+/// The tile caches built alongside a world's last generation stage are the ones its finished
+/// state gives: the same tiles and the same scene as that state loaded afresh.
+#[test]
+fn caches_built_during_the_last_stage_match_the_finished_world() {
+    for (template, world_seed) in [(LandmassTemplate::Continents, 7), (LandmassTemplate::Mediterranean, 31337)] {
+        let params =
+            GenerateWorldParams { world_seed, target_cell_count: Some(4_000), template: Some(template), ..Default::default() };
+        let params_jsb = fmg_worldgen::jsb::to_bytes(&params).expect("params encode");
+        let mut generated = LoadedWorld::generate_mesh_jsb(&params_jsb).expect("mesh");
+        generated.finish_generate(&mut |_, _| {});
+        let fresh = LoadedWorld::from_state(generated.state.clone());
+        for (z, x, y) in [(0, 0, 0), (3, 4, 3), (5, 16, 15)] {
+            assert_eq!(generated.compile_tile_bundle(z, x, y), fresh.compile_tile_bundle(z, x, y), "tile {z}/{x}/{y}");
+        }
+        let (early, late) = (WarmScene::build(&generated), WarmScene::build(&fresh));
+        assert_eq!(format!("{:?}", early.terrain), format!("{:?}", late.terrain));
+        assert_eq!(format!("{:?}", early.scene), format!("{:?}", late.scene));
+    }
 }
 
 #[test]

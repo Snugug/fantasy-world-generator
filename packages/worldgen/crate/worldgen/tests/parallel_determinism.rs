@@ -17,7 +17,7 @@ fn build_in_pool(threads: usize, params_jsb: &[u8]) -> WorldArtifact {
         .build()
         .expect("build rayon thread pool");
     pool.install(|| {
-        let mut loaded = LoadedWorld::generate_jsb(params_jsb, &mut |_, _| {})
+        let loaded = LoadedWorld::generate_jsb(params_jsb, &mut |_, _| {})
             .expect("generate world");
         let world_jsb = loaded.to_jsb().expect("encode world JSB");
         let tiles = [(2, 1, 1), (2, 2, 1)]

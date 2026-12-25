@@ -59,6 +59,12 @@ export interface RendererHostState {
   rafId: number | null;
   continueTimer: ReturnType<typeof setTimeout> | null;
   lastRenderMs: number;
+  /**
+   * Set while a newly attached world has not yet been drawn whole: `'stale-camera'` until the
+   * page frames it, then `'page-camera'`, when every missing terrain tile is drawn in one frame
+   * (the loading screen still covers the map, so there is no interaction to keep smooth).
+   */
+  firstPaint: 'stale-camera' | 'page-camera' | null;
   attachNonce: number;
   wasmReady: boolean;
 }
@@ -83,6 +89,7 @@ export function createRendererHostState(): RendererHostState {
     rafId: null,
     continueTimer: null,
     lastRenderMs: 0,
+    firstPaint: null,
     attachNonce: 0,
     wasmReady: false,
   };
