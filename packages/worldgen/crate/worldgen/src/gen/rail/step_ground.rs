@@ -152,7 +152,7 @@ pub struct HalfEdgeMetrics<'a> {
     /// Called once for each buildable half-edge as it is filled (the planner's tunnel rules).
     pub on_fill: Option<TunnelOnFill>,
     /// Room for reading the unread steps around one asked for (see `warm_around`).
-    pub(crate) warm: super::half_edge_metrics_par::WarmScratch,
+    pub(crate) warm: super::half_edge_warm::WarmScratch,
 }
 
 impl HalfEdgeMetrics<'_> {

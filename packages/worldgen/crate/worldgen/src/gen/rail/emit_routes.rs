@@ -3,6 +3,7 @@
 use super::dry_land::edge_key;
 use super::emit::{crosses_track, crosses_track_boxed, track_box, Emit};
 use super::emit_chains::Chain;
+use super::emit_route_parts::Parts;
 use super::emit_trunks::{OnTrunk, JUNCTION_THROATS_M};
 use super::emit_stems::insert_on_track;
 use super::lay_layers::JunctionEnds;
@@ -78,37 +79,6 @@ pub(super) fn add_point(t: &mut Route, k: usize, p: [f64; 2]) {
     let up = |x: u32| if x as usize >= k { x + 1 } else { x };
     for s in t.tunnel_spans.iter_mut().chain(t.shared_spans.iter_mut()).flatten() {
         *s = [up(s[0]), up(s[1])];
-    }
-}
-
-/// A route's points from its parts, the tunnels and the runs shared with other routes among them.
-#[derive(Default)]
-struct Parts {
-    coords: Vec<f32>,
-    tunnels: Vec<[u32; 2]>,
-    shared: Vec<[u32; 2]>,
-}
-
-impl Parts {
-    /// Appends part `pts` (its first point dropped after the first part) with its tunnels `tun`.
-    fn push(&mut self, pts: &[f32], tun: &[[i64; 2]], shared: bool) {
-        let skip: i64 = if !self.coords.is_empty() { 1 } else { 0 };
-        let base = (self.coords.len() / 2) as i64 - skip;
-        self.coords.extend_from_slice(&pts[(skip * 2) as usize..]);
-        for &[a, b] in tun.iter().filter(|&&[a, b]| a >= skip && b >= skip) {
-            self.tunnels.push([(base + a) as u32, (base + b) as u32]);
-        }
-        if shared {
-            self.shared.push([base.max(0) as u32, (self.coords.len() / 2 - 1) as u32]);
-        }
-    }
-
-    /// The trunk's points from the junction on to the station: `tl` read the other way.
-    fn push_reversed(&mut self, tl: &OnTrunk) {
-        let rev: Vec<f32> = tl.coords.chunks_exact(2).rev().flatten().copied().collect();
-        let n1 = (tl.coords.len() / 2) as i64 - 1;
-        let tun: Vec<[i64; 2]> = tl.tunnels.iter().map(|&[a, b]| [n1 - b, n1 - a]).collect();
-        self.push(&rev, &tun, true);
     }
 }
 
