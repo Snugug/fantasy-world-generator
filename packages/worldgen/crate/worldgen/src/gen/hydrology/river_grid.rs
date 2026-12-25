@@ -7,6 +7,8 @@ pub use super::oxbows_and_pruning::{
 use super::terrain_surface::{closest_point_on_segment, segments_cross, HydroSurface};
 use crate::core::GeoBounds;
 use crate::gen::spline::Point2D;
+use super::river_segment_store::{Bucket, BucketReads, GridFrame, SegmentStore};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RiverSegmentRef {
@@ -17,44 +19,16 @@ pub struct RiverSegmentRef {
     pub p1: Point2D,
 }
 
+
+/// The registered river segments of a map. Views made by `reading_view` share the segments and
+/// record the buckets their queries read, so the owner can tell whether what a view saw has
+/// changed since (`none_written_since`).
 pub struct RiverSpatialGrid {
-    min_lon: f64,
-    min_lat: f64,
-    inv_dx: f64,
-    inv_dy: f64,
-    cols: usize,
-    rows: usize,
-    has_any: bool,
-    /// Each bucket's segments, oldest first, as a chain through `segs`: one growing arena for the
-    /// whole map, so inserting a river allocates nothing per bucket it touches.
-    heads: Vec<u32>,
-    tails: Vec<u32>,
-    segs: Vec<RiverSegmentRef>,
-    next: Vec<u32>,
+    frame: GridFrame,
+    store: Arc<SegmentStore>,
+    reads: Option<BucketReads>,
 }
 
-/// The end of a bucket's chain.
-const NONE: u32 = u32::MAX;
-
-/// The segments registered in one bucket, oldest first.
-struct Bucket<'g> {
-    grid: &'g RiverSpatialGrid,
-    at: u32,
-}
-
-impl Iterator for Bucket<'_> {
-    type Item = RiverSegmentRef;
-
-    #[inline]
-    fn next(&mut self) -> Option<RiverSegmentRef> {
-        if self.at == NONE {
-            return None;
-        }
-        let i = self.at as usize;
-        self.at = self.grid.next[i];
-        Some(self.grid.segs[i])
-    }
-}
 
 impl RiverSpatialGrid {
     pub fn new(bounds: &GeoBounds, cols: usize, rows: usize) -> Self {
@@ -62,55 +36,74 @@ impl RiverSpatialGrid {
         let rows = rows.max(8);
         let span_lon = (bounds.max_lon - bounds.min_lon).max(1e-4);
         let span_lat = (bounds.max_lat - bounds.min_lat).max(1e-4);
-        Self {
+        let store = SegmentStore::new(cols * rows);
+        let frame = GridFrame {
             min_lon: bounds.min_lon,
             min_lat: bounds.min_lat,
             inv_dx: cols as f64 / span_lon,
             inv_dy: rows as f64 / span_lat,
             cols,
             rows,
-            has_any: false,
-            heads: vec![NONE; cols * rows],
-            tails: vec![NONE; cols * rows],
-            segs: Vec::new(),
-            next: Vec::new(),
-        }
+        };
+        Self { frame, store: Arc::new(store), reads: None }
+    }
+
+    /// The segments, for writing. Views are short-lived readers: none may be alive.
+    fn store_mut(&mut self) -> &mut SegmentStore {
+        Arc::get_mut(&mut self.store).expect("no view of the river grid outlives the queries it was made for")
     }
 
     /// Empties the grid, keeping its storage for the rivers inserted next.
     pub fn clear(&mut self) {
-        self.has_any = false;
-        self.heads.fill(NONE);
-        self.tails.fill(NONE);
-        self.segs.clear();
-        self.next.clear();
+        self.store_mut().clear();
+    }
+
+    /// A view of the same segments that records every bucket its queries read.
+    pub fn reading_view(&self) -> RiverSpatialGrid {
+        let reads = Some(BucketReads::new(self.store.heads.len()));
+        RiverSpatialGrid { frame: self.frame, store: Arc::clone(&self.store), reads }
+    }
+
+    /// Ends a reading view, giving the buckets it read (empty for the grid itself).
+    pub fn into_read_buckets(self) -> Vec<u64> {
+        self.reads.map(BucketReads::into_words).unwrap_or_default()
+    }
+
+    /// Opens a new write window and returns it: segments inserted from now on are written in
+    /// this window or a later one.
+    pub fn begin_write_window(&mut self) -> u32 {
+        let store = self.store_mut();
+        store.window += 1;
+        store.window
+    }
+
+    /// True if no bucket of `read_buckets` (from `into_read_buckets`) has had a segment inserted
+    /// in `window` or later: every query that view made before `window` opened, or while nothing
+    /// had yet been inserted in it, would give the same answer now.
+    pub fn none_written_since(&self, read_buckets: &[u64], window: u32) -> bool {
+        read_buckets.iter().enumerate().all(|(w, &word)| {
+            let mut bits = word;
+            while bits != 0 {
+                if self.store.written_in[w * 64 + bits.trailing_zeros() as usize] >= window {
+                    return false;
+                }
+                bits &= bits - 1;
+            }
+            true
+        })
     }
 
     #[inline]
     fn bucket(&self, b: usize) -> Bucket<'_> {
-        Bucket { grid: self, at: self.heads[b] }
-    }
-
-    /// Appends `sref` to bucket `b`'s chain.
-    #[inline]
-    fn push(&mut self, b: usize, sref: RiverSegmentRef) {
-        let i = self.segs.len() as u32;
-        self.segs.push(sref);
-        self.next.push(NONE);
-        match self.tails[b] {
-            NONE => self.heads[b] = i,
-            t => self.next[t as usize] = i,
+        if let Some(reads) = &self.reads {
+            reads.mark(b);
         }
-        self.tails[b] = i;
+        Bucket { store: &self.store, at: self.store.heads[b] }
     }
 
     #[inline]
     fn cell_range(&self, a: Point2D, b: Point2D) -> (usize, usize, usize, usize) {
-        let x0 = ((a[0].min(b[0]) - self.min_lon) * self.inv_dx).floor().clamp(0.0, (self.cols - 1) as f64) as usize;
-        let x1 = ((a[0].max(b[0]) - self.min_lon) * self.inv_dx).floor().clamp(0.0, (self.cols - 1) as f64) as usize;
-        let y0 = ((a[1].min(b[1]) - self.min_lat) * self.inv_dy).floor().clamp(0.0, (self.rows - 1) as f64) as usize;
-        let y1 = ((a[1].max(b[1]) - self.min_lat) * self.inv_dy).floor().clamp(0.0, (self.rows - 1) as f64) as usize;
-        (x0, x1, y0, y1)
+        self.frame.cell_range(a, b)
     }
 
     pub fn insert_polyline(&mut self, river_idx: usize, pts: &[Point2D]) {
@@ -122,17 +115,19 @@ impl RiverSpatialGrid {
     }
 
     fn insert_polyline_tagged(&mut self, river_idx: usize, pts: &[Point2D], is_main_stem: bool) {
+        let frame = self.frame;
+        let store = self.store_mut();
         if pts.len() >= 2 {
-            self.has_any = true;
+            store.has_any = true;
         }
         for i in 0..pts.len().saturating_sub(1) {
             let p0 = pts[i];
             let p1 = pts[i + 1];
             let sref = RiverSegmentRef { river_idx, seg_idx: i, is_main_stem, p0, p1 };
-            let (x0, x1, y0, y1) = self.cell_range(p0, p1);
+            let (x0, x1, y0, y1) = frame.cell_range(p0, p1);
             for gy in y0..=y1 {
                 for gx in x0..=x1 {
-                    self.push(gy * self.cols + gx, sref);
+                    store.push(gy * frame.cols + gx, sref);
                 }
             }
         }
@@ -151,7 +146,7 @@ impl RiverSpatialGrid {
         let mut best: Option<(usize, usize, Point2D, f64)> = None;
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for seg in self.bucket(gy * self.cols + gx) {
+                for seg in self.bucket(gy * self.frame.cols + gx) {
                     if !seg.is_main_stem {
                         continue;
                     }
@@ -178,7 +173,7 @@ impl RiverSpatialGrid {
         let (x0, x1, y0, y1) = self.cell_range(a, b);
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for seg in self.bucket(gy * self.cols + gx) {
+                for seg in self.bucket(gy * self.frame.cols + gx) {
                     if ignore_river == Some(seg.river_idx) {
                         if ignore_v == usize::MAX
                             || (seg.is_main_stem && (seg.seg_idx == ignore_v || seg.seg_idx + 1 == ignore_v))
@@ -217,7 +212,7 @@ impl RiverSpatialGrid {
             let (x0, x1, y0, y1) = self.cell_range(a, b);
             for gy in y0..=y1 {
                 for gx in x0..=x1 {
-                    for seg in self.bucket(gy * self.cols + gx) {
+                    for seg in self.bucket(gy * self.frame.cols + gx) {
                         if ignore_river == Some(seg.river_idx) {
                             if ignore_v == usize::MAX
                                 || (i == last_seg
@@ -249,7 +244,7 @@ impl RiverSpatialGrid {
         let mut bound_sq = (max_dist_m * 1.05) * (max_dist_m * 1.05);
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for seg in self.bucket(gy * self.cols + gx) {
+                for seg in self.bucket(gy * self.frame.cols + gx) {
                     // Cheap bbox reject in degrees before closest-point math.
                     let smin_x = seg.p0[0].min(seg.p1[0]);
                     let smax_x = seg.p0[0].max(seg.p1[0]);
@@ -292,7 +287,8 @@ impl RiverSpatialGrid {
         min_dist_m: f64,
         ignore_river: Option<usize>,
     ) -> bool {
-        if !self.has_any {
+        // A reading view goes on to read the (empty) buckets, so that what it read is on record.
+        if !self.store.has_any && self.reads.is_none() {
             return false;
         }
         let m_lon = surf.m_per_deg_lon(p[1]);
@@ -304,7 +300,7 @@ impl RiverSpatialGrid {
         let (x0, x1, y0, y1) = self.cell_range([p[0] - d_lon, p[1] - d_lat], [p[0] + d_lon, p[1] + d_lat]);
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for seg in self.bucket(gy * self.cols + gx) {
+                for seg in self.bucket(gy * self.frame.cols + gx) {
                     if ignore_river == Some(seg.river_idx) {
                         continue;
                     }

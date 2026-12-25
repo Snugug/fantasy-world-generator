@@ -26,7 +26,7 @@ pub(super) fn apply_or_fallback_delta(
     surf: &HydroSurface<'_>,
     finalized_grid: &RiverSpatialGrid,
     rivers: &[River],
-    delta_apex_by_id: &mut FxHashMap<u32, usize>,
+    delta_apex_by_id: &FxHashMap<u32, usize>,
     r_slot: usize,
     ev: &mut EvolvedMainStem,
     mouth_blends: &mut Vec<f64>,
@@ -67,7 +67,6 @@ pub(super) fn apply_or_fallback_delta(
         rng,
     ) {
         out.delta_apex_idx = Some(delta.apex_idx);
-        delta_apex_by_id.insert(ev.id, delta.apex_idx);
         ev.pts.truncate(delta.apex_idx);
         ev.flux.truncate(delta.apex_idx);
         ev.widths.truncate(delta.apex_idx);
