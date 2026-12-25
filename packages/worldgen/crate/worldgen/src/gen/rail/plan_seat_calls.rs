@@ -54,8 +54,8 @@ impl<'a> Plan<'a> {
             .copied()
             .filter(|x| {
                 !on_lines.contains(&x.cell_id)
-                    && !self.args.no_home_seats.contains(&x.id)
-                    && (self.args.seats_first.contains(&x.id) || self.branches.major_places.iter().any(|m| std::ptr::eq(*m, *x)))
+                    && !self.args.no_home_seat(x.id)
+                    && (self.args.seat_first(x.id) || self.branches.major_places.iter().any(|m| std::ptr::eq(*m, *x)))
                     && self.legs.lands.contains(&self.world.land_comp[x.cell_id as usize])
             })
             .collect();
@@ -84,10 +84,10 @@ impl<'a> Plan<'a> {
                         && w.dist(a, m) <= far
                         && w.dist(m, b) <= far
                         && via <= SEAT_CALL_SHARE * ab
-                        && !self.args.late_banned.contains(&LateBan::Beside(m.id, lo, hi))
+                        && !self.args.late_ban(LateBan::Beside(m.id, lo, hi))
                     {
                         // Laid again through the seat; where that was barred, a line through the seat beside it.
-                        let beside = self.args.late_banned.contains(&LateBan::Call(m.id, lo, hi));
+                        let beside = self.args.late_ban(LateBan::Call(m.id, lo, hi));
                         options.push(SeatOption { li, ia, ib: k, a, b, extra: via - ab, beside });
                     }
                 }

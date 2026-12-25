@@ -16,6 +16,7 @@ use crate::gen::rail::plan_gaps::PlanGaps;
 use crate::gen::rail::plan_hours::PlanHours;
 use crate::gen::rail::plan_legs::PlanLegs;
 use crate::gen::rail::plan_relay::PlanRelay;
+use crate::gen::rail::plan_resume::ResumeAt;
 use crate::gen::rail::plan_route_line::PlanRouteLine;
 use crate::gen::rail::plan_straighten::PlanStraighten;
 use crate::gen::rail::plan_through_running::PlanThroughRunning;
@@ -116,17 +117,42 @@ impl<'a> Plan<'a> {
         self.plan_hours();
         self.plan_through_running();
         self.plan_straighten();
-        self.plan_trunks();
-        self.plan_branches();
-        self.plan_seats();
-        self.plan_gaps();
-        self.plan_relay();
-        self.plan_tidy();
+        let from = self.resume();
+        self.lay_lines_from(from);
+        self.keep_asked();
         // No track built: nothing to emit.
         if !self.plan_built() {
             return Vec::new();
         }
         self.plan_emit()
+    }
+
+    /// The parts that lay lines, from `from` on. A mark is left before each part a plan can be
+    /// picked up at (the place a plan is picked up at has its mark already).
+    fn lay_lines_from(&mut self, from: ResumeAt<'a>) {
+        let rank = from.rank();
+        if rank == 0 {
+            self.plan_trunks();
+            self.plan_branches();
+        }
+        if rank <= 1 {
+            self.join_major_places_late(from);
+        }
+        for at in [ResumeAt::Seats, ResumeAt::Gaps, ResumeAt::Relay, ResumeAt::Tidy] {
+            if rank > at.rank() {
+                continue;
+            }
+            if rank < at.rank() {
+                self.mark(|| at.clone());
+            }
+            match at {
+                ResumeAt::Seats => self.plan_seats(),
+                ResumeAt::Gaps => self.plan_gaps(),
+                ResumeAt::Relay => self.plan_relay(),
+                ResumeAt::Tidy => self.plan_tidy(),
+                ResumeAt::Start | ResumeAt::SecondPass { .. } => {}
+            }
+        }
     }
 
     /// Ends the plan: the memo's pieces moved into the parts go back to the memo, the report to the

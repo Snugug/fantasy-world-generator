@@ -56,6 +56,8 @@ pub struct PlanHours {
     pub(crate) snaps: Vec<HoursSnap>,
     pub(crate) cells_since_snap: usize,
     pub(crate) spare_hours: Vec<Vec<f64>>,
+    /// Every line this plan has taken, in order.
+    pub(crate) lines: Vec<LegHours>,
 }
 
 impl PlanHours {
@@ -212,6 +214,7 @@ impl<'a> Plan<'a> {
                 kept.taken_keeps = true;
                 kept.taken_cells = taken_cells;
                 kept.settled_at = 0;
+                kept.lines.clear();
                 self.hours = kept;
                 return;
             }
@@ -249,6 +252,7 @@ impl<'a> Plan<'a> {
             snaps: Vec::new(),
             cells_since_snap: 0,
             spare_hours: Vec::new(),
+            lines: Vec::new(),
         };
     }
 
@@ -292,6 +296,7 @@ impl<'a> Plan<'a> {
         let taken = args.memo.taken.get_or_insert_with(Vec::new);
         let step = hp.taken_at;
         hp.taken_at += 1;
+        hp.lines.push(LegHours { stops: stops.to_vec(), hours: leg_hours.to_vec() });
         if hp.taken_follows {
             if taken.get(step).is_some_and(|had| had.stops == stops && had.hours == leg_hours) {
                 return;

@@ -34,7 +34,7 @@ impl<'a> Candidate<'a> {
 }
 
 /// The trunk stage's state.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PlanTrunks<'a> {
     /// The km of rail each landmass is to have.
     pub target_km: FxHashMap<i32, f64>,
@@ -126,7 +126,7 @@ impl<'a> Plan<'a> {
         let mut candidates: Vec<Candidate<'a>> = Vec::with_capacity(pairs.len());
         for &(i, j) in pairs {
             let (a, b) = (ends[i], ends[j]);
-            if self.args.crowding_lines.contains(&pair_key_of(a.id, b.id)) {
+            if self.args.crowding_line(pair_key_of(a.id, b.id)) {
                 continue;
             }
             candidates.push(Candidate::new(a, b, lc(a)));

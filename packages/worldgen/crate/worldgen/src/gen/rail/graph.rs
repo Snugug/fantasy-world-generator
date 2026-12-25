@@ -16,6 +16,7 @@ pub use super::graph_nodes::{NodeNbs, RailSegmentMerc, RingCache};
 pub(crate) const RAIL_GRID_SIZE: usize = 64;
 
 /// The track laid so far on the mesh, what it bars, and the axis of each station.
+#[derive(Clone)]
 pub struct PlanarRailGraphState<'a> {
     pub(crate) tg: &'a TerrainGround,
     pub(crate) state: &'a WorldState,

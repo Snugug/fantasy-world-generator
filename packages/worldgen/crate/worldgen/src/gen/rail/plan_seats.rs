@@ -133,7 +133,7 @@ impl<'a> Plan<'a> {
         self.crowding.rings_are_no_journey = true;
         let mut joined = false;
         for (&a, cached) in starts.iter().zip(tried_paths.iter()) {
-            if self.args.late_banned.contains(&LateBan::To(p.id, a.id)) {
+            if self.args.late_ban(LateBan::To(p.id, a.id)) {
                 continue;
             }
             let Some(path) = cached else { continue };
@@ -198,7 +198,7 @@ impl<'a> Plan<'a> {
             if t.id == c.id || !(self.is_line_end(t) || self.world.stations.contains(&t.id)) {
                 continue;
             }
-            if self.args.crowding_lines.contains(&pair_key_of(c.id, t.id)) {
+            if self.args.crowding_line(pair_key_of(c.id, t.id)) {
                 continue;
             }
             let d = self.world.dist(c, t);
@@ -228,7 +228,7 @@ impl<'a> Plan<'a> {
                     && lands.contains(&self.world.land_comp[x.cell_id as usize])
             })
             .filter(|&x| {
-                self.args.seats_first.contains(&x.id)
+                self.args.seat_first(x.id)
                     || self.world.stations.iter().any(|&id| {
                         let t = self.world.settlement_by_id[&id];
                         t.polity_id == x.polity_id

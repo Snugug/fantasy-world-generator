@@ -37,6 +37,10 @@ pub struct RailPlanArgs<'a> {
     pub run_on_first: BTreeSet<(u32, u32)>,
     /// Ends `(a, b)` (a < b) of main or bulk lines not laid again.
     pub crowding_lines: FxHashSet<(u32, u32)>,
+    /// Every question the plan has asked of the five sets above, in order (see plan_bans.rs).
+    pub asked: std::cell::RefCell<Vec<crate::gen::rail::plan_bans::BanAsk>>,
+    /// What the last plan left to carry on from (see plan_resume.rs).
+    pub resume: crate::gen::rail::plan_resume::PlanResume<'a>,
     pub memo: RailPlanMemo<'a>,
     /// The world's terrain-ground cache, shared by every part.
     pub ground: &'a TerrainGround,

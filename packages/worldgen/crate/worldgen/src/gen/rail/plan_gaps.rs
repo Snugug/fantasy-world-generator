@@ -55,7 +55,7 @@ impl<'a> Plan<'a> {
             }
             let mut from_cap: Option<FxHashMap<u32, f64>> = None;
             for seat in self.home_seats(cap) {
-                if self.args.no_home_seats.contains(&seat.id) {
+                if self.args.no_home_seat(seat.id) {
                     continue;
                 }
                 let by = from_cap.get_or_insert_with(|| self.home_rail_from(cap.id));
@@ -267,7 +267,7 @@ impl<'a> Plan<'a> {
             .min_by(nearer_first);
         let Some((_, t)) = nearest else { return };
         let key = pair_key_of(me.id, t.id);
-        if tried.contains(&key) || self.args.crowding_lines.contains(&key) || self.world.rail_graph.edges.contains(&edge_key(end_cell, t.cell_id)) {
+        if tried.contains(&key) || self.args.crowding_line(key) || self.world.rail_graph.edges.contains(&edge_key(end_cell, t.cell_id)) {
             return;
         }
         tried.insert(key);
@@ -290,9 +290,9 @@ impl<'a> Plan<'a> {
             return;
         }
         // The stations it stopped short of, by id.
-        let tos: Vec<u32> = self.args.run_on_first.range((me.id, 0)..=(me.id, u32::MAX)).map(|k| k.1).collect();
+        let tos: Vec<u32> = self.args.run_ons_of(me.id);
         for to_id in tos {
-            if self.args.late_banned.contains(&LateBan::To(me.id, to_id)) {
+            if self.args.late_ban(LateBan::To(me.id, to_id)) {
                 continue;
             }
             let Some(&t) = self.world.settlement_by_id.get(&to_id) else { continue };

@@ -119,7 +119,7 @@ impl<'a> Plan<'a> {
     /// Whether the line `path` would lay runs between ends barred as a crowding line.
     pub fn ends_crowding(&self, path: &[u32]) -> bool {
         let stops = self.stops_on(path);
-        stops.len() >= 2 && self.args.crowding_lines.contains(&pair_key_of(stops[0].id, stops[stops.len() - 1].id))
+        stops.len() >= 2 && self.args.crowding_line(pair_key_of(stops[0].id, stops[stops.len() - 1].id))
     }
 
     /// The station cells of `path`, in order.
