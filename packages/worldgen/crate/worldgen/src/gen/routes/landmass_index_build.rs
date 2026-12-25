@@ -2,7 +2,6 @@
 
 use super::land_clearance_at::{point_in_ring_2d, LandmassBucketEdge, LandmassPolygonIndex, LandmassRingBox, LANDMASS_GRID_SIZE};
 use crate::core::WorldState;
-use std::cell::RefCell;
 
 /// The index of a world with no landmass polygons.
 fn empty_index() -> LandmassPolygonIndex {
@@ -25,7 +24,6 @@ fn empty_index() -> LandmassPolygonIndex {
         bucket_offsets: vec![0; 2],
         bucket_edges: Vec::new(),
         bucket_status: vec![0; 1],
-        edge_stamp: RefCell::new((Vec::new(), 0)),
         plain_from: vec![1],
         bucket_entries: Vec::new(),
     }
@@ -310,7 +308,6 @@ pub(super) fn build_landmass_index(state: &WorldState, poly_count: usize) -> Lan
         bucket_offsets,
         bucket_edges,
         bucket_status,
-        edge_stamp: RefCell::new((vec![0; total_edges], 0)),
         plain_from,
         bucket_entries,
     }

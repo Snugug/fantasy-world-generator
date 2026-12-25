@@ -7,7 +7,7 @@ use crate::core::{GeoBounds, WorldState};
 use crate::gen::road_graph::{get_route_spatial_cache, RouteSpatialCache};
 use crate::gen::spline::Point2D;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub fn segment_crosses_drawn_coast(idx: &LandmassPolygonIndex, ax: f64, ay: f64, bx: f64, by: f64) -> bool {
     if idx.empty {
@@ -193,20 +193,22 @@ pub fn find_nearest_drawn_coast_point(
 }
 
 thread_local! {
-    /// `oceanClearanceCache`, keyed by the route spatial cache object.
-    static OCEAN_CLEARANCE_CACHE: RefCell<Option<(std::sync::Arc<RouteSpatialCache>, Rc<OceanClearance>)>> = const { RefCell::new(None) };
+    /// This thread's handle on the grid, keyed by the route spatial cache object that owns it.
+    static OCEAN_CLEARANCE_CACHE: RefCell<Option<(Arc<RouteSpatialCache>, Arc<OceanClearance>)>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn clear_ocean_clearance_tls() {
     OCEAN_CLEARANCE_CACHE.with(|c| *c.borrow_mut() = None);
 }
 
-pub fn ocean_clearance_of(state: &WorldState) -> Rc<OceanClearance> {
+/// The world's ocean clearance grid. It is built once per world and shared by every thread
+/// through the route spatial cache; each thread keeps a handle so later calls take no lock.
+pub fn ocean_clearance_of(state: &WorldState) -> Arc<OceanClearance> {
     let owner = get_route_spatial_cache(state);
-    if let Some(had) = OCEAN_CLEARANCE_CACHE.with(|c| c.borrow().as_ref().filter(|(o, _)| std::sync::Arc::ptr_eq(o, &owner)).map(|(_, v)| v.clone())) {
+    if let Some(had) = OCEAN_CLEARANCE_CACHE.with(|c| c.borrow().as_ref().filter(|(o, _)| Arc::ptr_eq(o, &owner)).map(|(_, v)| v.clone())) {
         return had;
     }
-    let built = Rc::new(build_ocean_clearance(state));
-    OCEAN_CLEARANCE_CACHE.with(|c| *c.borrow_mut() = Some((owner, built.clone())));
-    built
+    let shared = owner.ocean_clearance.get_or_init(|| Arc::new(build_ocean_clearance(state))).clone();
+    OCEAN_CLEARANCE_CACHE.with(|c| *c.borrow_mut() = Some((owner, shared.clone())));
+    shared
 }

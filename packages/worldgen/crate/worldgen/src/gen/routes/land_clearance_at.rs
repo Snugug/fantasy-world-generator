@@ -1,7 +1,6 @@
 //! Land clearance at (`OceanClearance`, `LandmassRingBox`, `are_mesh_neighbors_or_equal`, `clamp_floor`) for routes.
 
 use crate::core::{MeshGraph, WorldState};
-use std::cell::RefCell;
 
 pub const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 
@@ -114,8 +113,6 @@ pub struct LandmassPolygonIndex {
     pub bucket_edges: Vec<u32>,
     /// 0 = strictly outside landmass, 1 = strictly inside landmass, 2 = contains coastline edge(s).
     pub bucket_status: Vec<u8>,
-    /// `edgeStamp` and `stampTick` (per-call edge dedupe).
-    pub edge_stamp: RefCell<(Vec<u32>, u32)>,
     pub plain_from: Vec<i32>,
     /// `bucket_edges` again, each entry with its edge's ends and the first bucket column the
     /// edge covers (the same in every row): what `is_inside_drawn_landmass` reads, in one place.

@@ -282,6 +282,8 @@ fn build(state: &WorldState, stamp_values: [f64; 7]) -> RouteSpatialCache {
     RouteSpatialCache {
         stamp_values,
         ocean_crossings: Mutex::default(),
+        landmass_index: Mutex::default(),
+        ocean_clearance: std::sync::OnceLock::new(),
         deep_ocean,
         deep_dry,
         is_coastal_land: measures.is_coastal_land,

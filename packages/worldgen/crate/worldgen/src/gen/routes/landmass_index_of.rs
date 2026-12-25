@@ -5,19 +5,22 @@ use super::landmass_index_build::build_landmass_index;
 use crate::core::WorldState;
 use crate::gen::road_graph::{get_route_spatial_cache, RouteSpatialCache};
 use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 thread_local! {
-    /// `landmassIndexCache`: keyed by the route spatial cache object (held, so its identity is stable).
-    static LANDMASS_INDEX_CACHE: RefCell<Option<(Arc<RouteSpatialCache>, Rc<LandmassPolygonIndex>)>> = const { RefCell::new(None) };
+    /// This thread's handle on the index, keyed by the route spatial cache object that owns it
+    /// (held, so its identity is stable).
+    static LANDMASS_INDEX_CACHE: RefCell<Option<(Arc<RouteSpatialCache>, Arc<LandmassPolygonIndex>)>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn clear_landmass_index_tls() {
     LANDMASS_INDEX_CACHE.with(|c| *c.borrow_mut() = None);
 }
 
-pub fn landmass_index_of(state: &WorldState) -> Rc<LandmassPolygonIndex> {
+/// The index over the world's drawn landmass. It is built once per world (again if the number of
+/// landmass polygons changes) and shared by every thread through the route spatial cache; each
+/// thread keeps a handle so later calls take no lock.
+pub fn landmass_index_of(state: &WorldState) -> Arc<LandmassPolygonIndex> {
     let owner = get_route_spatial_cache(state);
     let poly_count = state.landmass_polygons.len();
     let cached = LANDMASS_INDEX_CACHE.with(|c| c.borrow().as_ref().filter(|(o, _)| Arc::ptr_eq(o, &owner)).map(|(_, i)| i.clone()));
@@ -26,9 +29,19 @@ pub fn landmass_index_of(state: &WorldState) -> Rc<LandmassPolygonIndex> {
             return cached;
         }
     }
-    let built = Rc::new(build_landmass_index(state, poly_count));
-    LANDMASS_INDEX_CACHE.with(|c| *c.borrow_mut() = Some((owner, built.clone())));
-    built
+    let shared = {
+        let mut slot = owner.landmass_index.lock().unwrap();
+        match slot.as_ref().filter(|idx| idx.ring_count == poly_count) {
+            Some(idx) => idx.clone(),
+            None => {
+                let built = Arc::new(build_landmass_index(state, poly_count));
+                *slot = Some(built.clone());
+                built
+            }
+        }
+    };
+    LANDMASS_INDEX_CACHE.with(|c| *c.borrow_mut() = Some((owner, shared.clone())));
+    shared
 }
 
 pub fn is_inside_drawn_landmass(idx: &LandmassPolygonIndex, lon: f64, lat: f64) -> bool {
