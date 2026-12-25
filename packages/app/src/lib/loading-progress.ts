@@ -38,19 +38,19 @@ export function stagesForMode(mode: WorkerGenerationMode): LoadStage[] {
   return [...head, ...TAIL_STAGES];
 }
 
-// Measured (ms) on unloaded cold single-pass loads of the default 32k-cell world, production build,
-// desktop Chrome with multi-threaded Rayon WASM (COOP/COEP crossOriginIsolated).
+// Measured (ms) in a production build in desktop Chrome with multi-threaded Rayon WASM (COOP/COEP
+// crossOriginIsolated): the median of cold loads of twelve 32k-cell worlds across the templates.
 // `spatial-index` is built lazily on demand after initial tiles paint and is omitted from TAIL_STAGES.
 export const DEFAULT_STAGE_WEIGHTS_MS: Record<LoadStage, number> = {
-  mesh: 90,
-  topology: 145,
-  'climate-hydrology': 1500,
-  biomes: 3,
-  'settlements-polities': 140,
-  'routes-economies': 3000,
+  mesh: 40,
+  topology: 120,
+  'climate-hydrology': 700,
+  biomes: 4,
+  'settlements-polities': 100,
+  'routes-economies': 2500,
   remap: 29,
   climate: 96,
-  'tile-pipeline': 2,
+  'tile-pipeline': 4,
   'spatial-index': 1,
   'first-tiles': 360,
 };
