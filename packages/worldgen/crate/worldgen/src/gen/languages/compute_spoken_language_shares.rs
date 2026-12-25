@@ -98,7 +98,7 @@ fn add_trade_contact_weights(
         let j = e1.to_idx;
         let nb = &settlements[j];
         let nb_lid = primary_living[j];
-        let trade_factor = f64::max(0.0, f64::min(1.0, e1.trade));
+        let trade_factor = crate::math::clamp_nan_hi(e1.trade, 0.0, 1.0);
         let pop_ratio = (f64::max(200.0, nb.population) / s_pop).sqrt();
         let is_port_or_border = e1.medium.is(RouteMedium::Sea)
             || e1.medium.is(RouteMedium::River)
@@ -117,7 +117,7 @@ fn add_trade_contact_weights(
                 }
                 let nb2 = &settlements[k];
                 let total_cost = e1.base_cost + e2.base_cost;
-                let t2 = f64::max(0.0, f64::min(1.0, f64::min(e1.trade, e2.trade)));
+                let t2 = crate::math::clamp_nan_hi(f64::min(e1.trade, e2.trade), 0.0, 1.0);
                 let c2 = f64::min(
                     0.2,
                     f64::exp(-total_cost / 420.0) * (0.35 + 0.65 * t2) * (f64::max(200.0, nb2.population) / s_pop).sqrt(),

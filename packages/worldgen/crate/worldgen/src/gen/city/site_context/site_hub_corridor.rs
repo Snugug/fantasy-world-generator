@@ -135,7 +135,7 @@ impl SiteBuild<'_> {
         let probe = CorridorProbe {
             q: &self.q,
             center: self.q.center,
-            plaza_clear_r: f64::max(16.0, f64::min(84.0, self.base_radius_m * 0.16)) * 1.3 + 30.0,
+            plaza_clear_r: crate::math::clamp_nan_hi(self.base_radius_m * 0.16, 16.0, 84.0) * 1.3 + 30.0,
             base_radius_m: self.base_radius_m,
             px,
             py,

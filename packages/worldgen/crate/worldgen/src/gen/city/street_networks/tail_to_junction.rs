@@ -48,7 +48,7 @@ impl CutLineState<'_, '_> {
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
                 let l2 = dx * dx + dy * dy;
-                let t = if l2 > 1e-9 { f64::max(0.0, f64::min(1.0, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2)) } else { 0.0 };
+                let t = if l2 > 1e-9 { crate::math::clamp_nan_hi(((e[0] - a[0]) * dx + (e[1] - a[1]) * dy) / l2, 0.0, 1.0) } else { 0.0 };
                 let q: Pt = [a[0] + dx * t, a[1] + dy * t];
                 let d = crate::math::len2(q[0] - e[0], q[1] - e[1]);
                 if d <= max_d {

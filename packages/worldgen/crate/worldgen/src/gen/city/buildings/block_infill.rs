@@ -26,7 +26,7 @@ impl BuildingPlacer<'_, '_> {
     pub(super) fn infill_blocks(&mut self, rng: &mut Prng, occupancy: &mut CircleOccupancyGrid, profile: &CityStyleProfile) {
         let (base_radius_m, band_size_mult) = (self.base_radius_m, self.band_size_mult);
         let avg_footprint = (profile.bldg_min_w + profile.bldg_max_w + profile.bldg_min_d + profile.bldg_max_d) * 0.25 * band_size_mult;
-        let max_attempts = f64::min(1800.0, f64::max((self.ideal_target - self.building_count()) * 3.0, 280.0));
+        let max_attempts = crate::math::clamp_nan_lo((self.ideal_target - self.building_count()) * 3.0, 280.0, 1800.0);
         let envelope_r = f64::max(base_radius_m * 0.86, avg_footprint * 5.0);
         let core_span = f64::min(envelope_r * 0.88, f64::max(220.0, base_radius_m * 0.72));
         let mut pass = 0;

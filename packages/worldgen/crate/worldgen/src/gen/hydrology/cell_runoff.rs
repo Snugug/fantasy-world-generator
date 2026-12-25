@@ -34,7 +34,7 @@ pub struct HydrologyCellRunoff {
 /// waterbodies, and river source initiation.
 pub fn hydrology_cell_runoff(state: &mut WorldState, mb: &mut HydrologyMajorBasins) -> HydrologyCellRunoff {
     let n = mb.n;
-    let flux_threshold = f64::min(26.0, f64::max(11.5, 13.5 * f64::powf(n as f64 / 4000.0, -0.10)));
+    let flux_threshold = (13.5 * f64::powf(n as f64 / 4000.0, -0.10)).clamp(11.5, 26.0);
     let (downhill, outlets) = {
         let WorldState { mesh, cells, .. } = state;
         find_lake_spill_sills(mesh, cells, mb);

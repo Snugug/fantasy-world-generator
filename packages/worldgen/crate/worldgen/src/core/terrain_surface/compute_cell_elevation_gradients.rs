@@ -140,7 +140,7 @@ pub fn compute_cell_elevation_gradients_with_elev(state: &WorldState, elev: &[f3
 }
 
 pub fn smoothstep01(t: f64) -> f64 {
-    let c = f64::max(0.0, f64::min(1.0, t));
+    let c = crate::math::clamp_nan_hi(t, 0.0, 1.0);
     c * c * (3.0 - 2.0 * c)
 }
 

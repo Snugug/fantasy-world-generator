@@ -122,7 +122,7 @@ fn settlement_shares(settlements: &[Settlement]) -> SettlementShares {
         sorted.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         for &(rid, share) in &sorted {
             s_ids.push(rid as u16);
-            s_weights.push((f64::min(255.0, f64::max(1.0, (share * 255.0).round()))) as u8);
+            s_weights.push(crate::math::clamp_nan_lo((share * 255.0).round(), 1.0, 255.0) as u8);
         }
         s_offsets[i + 1] = s_ids.len() as u32;
     }

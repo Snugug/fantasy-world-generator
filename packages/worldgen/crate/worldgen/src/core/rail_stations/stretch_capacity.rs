@@ -121,7 +121,7 @@ pub fn plan_goods(
         };
     }
     let sidings =
-        f64::min(MAX_GOODS_SIDINGS, f64::max(1.0, (tonnes / f64::max(params.goods_tonnes_per_siding, 1e-9) - 1e-9).ceil()));
+        crate::math::clamp_nan_lo((tonnes / f64::max(params.goods_tonnes_per_siding, 1e-9) - 1e-9).ceil(), 1.0, MAX_GOODS_SIDINGS);
     let separate_reason = if sidings > params.max_yard_sidings {
         Some(SeparateReason::Sidings)
     } else if quay_distance_m.is_some_and(|q| {

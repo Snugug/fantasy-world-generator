@@ -192,11 +192,11 @@ fn add_neighbor_minorities(
             continue;
         }
 
-        let trade_factor = f64::min(1.0, f64::max(0.0, edge.trade));
+        let trade_factor = crate::math::clamp_nan_lo(edge.trade, 0.0, 1.0);
         let raw_contact = f64::exp(-edge.base_cost / 440.0)
             * (0.35 + 0.65 * trade_factor)
             * (f64::max(100.0, nb.population) / f64::max(600.0, s.population)).sqrt();
-        let mut contact = f64::min(0.38, f64::max(0.0, raw_contact));
+        let mut contact = crate::math::clamp_nan_lo(raw_contact, 0.0, 0.38);
         if edge.medium.is(RouteMedium::Sea) || edge.medium.is(RouteMedium::River) || is_harbor[i] == 1 {
             contact *= 1.4;
         }
@@ -233,11 +233,11 @@ fn add_two_hop_minorities(
                 continue;
             }
             let total_cost = e1.base_cost + e2.base_cost;
-            let trade_factor = f64::min(1.0, f64::max(0.0, f64::min(e1.trade, e2.trade)));
+            let trade_factor = crate::math::clamp_nan_lo(f64::min(e1.trade, e2.trade), 0.0, 1.0);
             let raw_contact = f64::exp(-total_cost / 440.0)
                 * (0.35 + 0.65 * trade_factor)
                 * (f64::max(100.0, nb2.population) / f64::max(600.0, s.population)).sqrt();
-            let mut contact = f64::min(0.38, f64::max(0.0, raw_contact)) * 0.35;
+            let mut contact = crate::math::clamp_nan_lo(raw_contact, 0.0, 0.38) * 0.35;
             if e1.medium.is(RouteMedium::Sea) || e2.medium.is(RouteMedium::Sea) {
                 contact *= 1.3;
             }

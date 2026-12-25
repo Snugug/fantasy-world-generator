@@ -172,8 +172,8 @@ pub(crate) fn emit_connected_urban_canals(
     // Anchor on the nearest real waterfront (harbor shore or nearest urban river bank).
     let Some((anchor, base_inward)) = canal_waterfront_anchor(ctx, cx, cy, base_r) else { return };
 
-    let canal_len = f64::min(210.0, f64::max(95.0, base_r * 0.30));
-    let inner_ring_r = f64::max(60.0, f64::min(base_r * 0.23, 260.0));
+    let canal_len = crate::math::clamp_nan_lo(base_r * 0.30, 95.0, 210.0);
+    let inner_ring_r = crate::math::clamp_nan_hi(base_r * 0.23, 60.0, 260.0);
     let min_center_clear = inner_ring_r + 65.0;
     let base_ang = f64::atan2(base_inward[1], base_inward[0]);
 

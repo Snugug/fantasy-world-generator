@@ -38,7 +38,7 @@ pub(super) fn classify_rural_land_use(
     let classifier = LandUseClassifier {
         state,
         seed,
-        cluster_freq: f64::max(0.75, f64::min(6.5, 36.0 / f64::max(1.0, b.max_lon - b.min_lon))),
+        cluster_freq: crate::math::clamp_nan_hi(36.0 / f64::max(1.0, b.max_lon - b.min_lon), 0.75, 6.5),
         has_seismic,
         culture_by_id,
         settlement_by_id: state.settlements.iter().enumerate().map(|(i, s)| (s.id, i)).collect(),

@@ -167,7 +167,7 @@ fn min_edge_distance(ring: &[Pt], p: Pt) -> f64 {
         let edy = eb[1] - ea[1];
         let el2 = edx * edx + edy * edy;
         let u = if el2 > 1e-6 {
-            f64::max(0.0, f64::min(1.0, ((p[0] - ea[0]) * edx + (p[1] - ea[1]) * edy) / el2))
+            crate::math::clamp_nan_hi(((p[0] - ea[0]) * edx + (p[1] - ea[1]) * edy) / el2, 0.0, 1.0)
         } else {
             0.0
         };

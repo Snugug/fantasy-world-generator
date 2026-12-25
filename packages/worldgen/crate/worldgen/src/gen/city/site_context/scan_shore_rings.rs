@@ -46,7 +46,7 @@ impl SiteBuild<'_> {
         let shore_search_r_sq = self.shore_search_r_sq;
         let [cx0, cy0] = self.q.center;
         let edge_len = l2.sqrt();
-        let samples = f64::max(2.0, f64::min(20.0, (edge_len / 55.0).ceil()));
+        let samples = crate::math::clamp_nan_hi((edge_len / 55.0).ceil(), 2.0, 20.0);
         let mut s = 0.0;
         while s <= samples {
             let t = s / samples;
@@ -92,7 +92,7 @@ impl SiteBuild<'_> {
                 if l2 < 1e-4 {
                     continue;
                 }
-                let u_closest = f64::max(0.0, f64::min(1.0, ((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2));
+                let u_closest = crate::math::clamp_nan_hi(((cx0 - a[0]) * dx + (cy0 - a[1]) * dy) / l2, 0.0, 1.0);
                 let near_x = a[0] + u_closest * dx;
                 let near_y = a[1] + u_closest * dy;
                 let near_d_sq = (near_x - cx0) * (near_x - cx0) + (near_y - cy0) * (near_y - cy0);

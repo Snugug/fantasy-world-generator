@@ -47,7 +47,7 @@ pub fn scale_traffic(tonnes: f64, max_tonnes: f64) -> f64 {
         return 0.0;
     }
     let v = f64::ln_1p(f64::max(0.0, tonnes)) / f64::ln_1p(max_tonnes);
-    f64::min(1.0, f64::max(0.0, v))
+    crate::math::clamp_nan_lo(v, 0.0, 1.0)
 }
 
 /// `laneKey(mode, a, b)` as `(is sea, low, high)`.

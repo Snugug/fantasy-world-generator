@@ -44,7 +44,7 @@ fn sample_shore_berths(wf: &HarborWaterfront, s: f64) -> Vec<ShoreBerth> {
     let tx0 = -wf.water_normal[1];
     let ty0 = wf.water_normal[0];
     let ang0 = orient(wf.tangent_angle_rad, wf.water_normal[0], wf.water_normal[1]);
-    let step = f64::min(60.0, f64::max(22.0, s * 1.1));
+    let step = crate::math::clamp_nan_lo(s * 1.1, 22.0, 60.0);
     let offsets = [0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0, 3.0, -3.0];
     for k in offsets {
         let off = k * step;
@@ -74,7 +74,7 @@ fn sample_shore_berths(wf: &HarborWaterfront, s: f64) -> Vec<ShoreBerth> {
             ny = -ny;
         }
         let seg_ang = orient(f64::atan2(-nx, ny), nx, ny);
-        let steps = f64::max(1.0, f64::min(6.0, (seg_l / 35.0).ceil()));
+        let steps = crate::math::clamp_nan_hi((seg_l / 35.0).ceil(), 1.0, 6.0);
         let mut k = 0.0;
         while k <= steps {
             let t = k / steps;

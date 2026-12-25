@@ -113,9 +113,9 @@ fn target_crossing_count(lm_a: &LandmassPorts, lm_b: &LandmassPorts, scale_boost
     let min_ports = lm_a.ports.len().min(lm_b.ports.len()) as f64;
     let is_major_pair = lm_a.ports.len() >= 3 && lm_b.ports.len() >= 3;
     if is_major_pair {
-        f64::min(8.0, f64::max(3.0, (f64::min(5.0, (min_ports * 0.65).ceil()) * scale_boost).round()))
+        crate::math::clamp_nan_lo((f64::min(5.0, (min_ports * 0.65).ceil()) * scale_boost).round(), 3.0, 8.0)
     } else {
-        f64::min(3.0, f64::max(1.0, (f64::min(2.0, min_ports) * if scale_boost > 1.2 { 1.4 } else { 1.0 }).round()))
+        (f64::min(2.0, min_ports) * if scale_boost > 1.2 { 1.4 } else { 1.0 }).round().clamp(1.0, 3.0)
     }
 }
 

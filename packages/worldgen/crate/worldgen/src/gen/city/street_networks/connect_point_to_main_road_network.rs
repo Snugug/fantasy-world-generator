@@ -79,7 +79,7 @@ impl StreetNetworkState {
         if l2 < 1e-4 {
             return;
         }
-        let u = f64::max(0.0, f64::min(1.0, ((hub_pt[0] - a[0]) * sdx + (hub_pt[1] - a[1]) * sdy) / l2));
+        let u = crate::math::clamp_nan_hi(((hub_pt[0] - a[0]) * sdx + (hub_pt[1] - a[1]) * sdy) / l2, 0.0, 1.0);
         let jx = a[0] + u * sdx;
         let jy = a[1] + u * sdy;
         let d = crate::math::len2(jx - hub_pt[0], jy - hub_pt[1]);

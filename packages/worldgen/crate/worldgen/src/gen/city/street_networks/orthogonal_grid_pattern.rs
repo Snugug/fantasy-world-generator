@@ -107,8 +107,8 @@ impl StreetNetworkState {
 
         // 2. Interior grid avenues ordered from nearest-to-center outward so major interior
         //    Secondary avenues propose aligned river crossings before outer wall-hugging streets.
-        let n_x = f64::max(1.0, f64::min(9.0, ((rect_half_w * 0.94) / step).floor())) as i32;
-        let n_y = f64::max(1.0, f64::min(9.0, ((rect_half_h * 0.94) / step).floor())) as i32;
+        let n_x = crate::math::clamp_nan_hi(((rect_half_w * 0.94) / step).floor(), 1.0, 9.0) as i32;
+        let n_y = crate::math::clamp_nan_hi(((rect_half_h * 0.94) / step).floor(), 1.0, 9.0) as i32;
         let max_n = n_x.max(n_y);
         for mag in 1..=max_n {
             for sgn in [1, -1] {
@@ -177,7 +177,7 @@ impl StreetNetworkState {
         }
 
         // 2. Interior orthogonal grid avenues ordered from center outward
-        let n_lines = f64::max(1.0, f64::min(9.0, ((half_span * 0.94) / step).floor())) as i32;
+        let n_lines = crate::math::clamp_nan_hi(((half_span * 0.94) / step).floor(), 1.0, 9.0) as i32;
         for mag in 1..=n_lines {
             for sgn in [1, -1] {
                 let k = (mag * sgn) as f64;

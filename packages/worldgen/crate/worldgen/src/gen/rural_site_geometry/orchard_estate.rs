@@ -162,7 +162,7 @@ impl<'a> RuralSiteGeometry<'a> {
         if span_v < 5.0 {
             return;
         }
-        let row_step = f64::max(6.8, f64::min(9.2, span_v / 14.0));
+        let row_step = crate::math::clamp_nan_hi(span_v / 14.0, 6.8, 9.2);
         let mut v = min_v + row_step * 0.5;
         while v <= max_v - row_step * 0.35 {
             let (u_min, u_max) = row_extent(&local_pts, v);
@@ -188,8 +188,8 @@ impl<'a> RuralSiteGeometry<'a> {
     /// Orchard trees: a grid of round canopies inside the parcel.
     fn push_tree_grid(&mut self, canopy_inset: &[Pt], c_stats: &PolyStats, axis: RowAxis) {
         let RowAxis { angle: solar_axis, cos_s, sin_s } = axis;
-        let step = f64::max(9.0, f64::min(13.5, (c_stats.area / 145.0).sqrt()));
-        let tree_r = f64::max(3.6, f64::min(5.0, step * 0.42));
+        let step = crate::math::clamp_nan_hi((c_stats.area / 145.0).sqrt(), 9.0, 13.5);
+        let tree_r = crate::math::clamp_nan_hi(step * 0.42, 3.6, 5.0);
         let mut min_u = f64::INFINITY;
         let mut max_u = f64::NEG_INFINITY;
         let mut min_v = f64::INFINITY;

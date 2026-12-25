@@ -21,9 +21,9 @@ pub(crate) fn point_near_harbor_quay(hw: &HarborWaterfront, base_radius_m: f64, 
         return true;
     }
     let quay_len = if hw.is_ocean {
-        f64::min(440.0, f64::max(150.0, base_radius_m * 0.36))
+        crate::math::clamp_nan_lo(base_radius_m * 0.36, 150.0, 440.0)
     } else {
-        f64::min(160.0, f64::max(65.0, base_radius_m * 0.18))
+        crate::math::clamp_nan_lo(base_radius_m * 0.18, 65.0, 160.0)
     };
     let quay_w = if hw.is_ocean { 22.0 } else { 11.0 };
     let [nx, ny] = hw.water_normal;

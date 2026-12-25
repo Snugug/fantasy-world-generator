@@ -110,7 +110,7 @@ impl StreetNetworkState {
         }
         if allow_alley {
             let step = profile.block_size_m;
-            let n_lines = f64::max(1.0, f64::min(6.0, ((max_sq * 0.9) / step).floor()));
+            let n_lines = crate::math::clamp_nan_hi(((max_sq * 0.9) / step).floor(), 1.0, 6.0);
             let mut k = -n_lines;
             while k <= n_lines {
                 if k != 0.0 {

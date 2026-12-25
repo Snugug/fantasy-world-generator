@@ -87,7 +87,7 @@ impl SiteBuild<'_> {
                 pref,
                 &[0.33, 0.50, 0.65, 0.28],
                 840.0,
-                f64::max(150.0, f64::min(480.0, self.base_radius_m * 0.24)),
+                crate::math::clamp_nan_hi(self.base_radius_m * 0.24, 150.0, 480.0),
                 34.0,
             );
             teleport_hub_meters = Some(hub);

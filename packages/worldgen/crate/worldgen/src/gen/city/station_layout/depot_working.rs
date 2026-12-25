@@ -17,7 +17,7 @@ fn dist_to_polyline(q: Pt, pts: &[Pt]) -> f64 {
         let dx = bx - ax;
         let dy = by - ay;
         let l2 = dx * dx + dy * dy;
-        let t = if l2 > 0.0 { f64::max(0.0, f64::min(1.0, ((q[0] - ax) * dx + (q[1] - ay) * dy) / l2)) } else { 0.0 };
+        let t = if l2 > 0.0 { crate::math::clamp_nan_hi(((q[0] - ax) * dx + (q[1] - ay) * dy) / l2, 0.0, 1.0) } else { 0.0 };
         m = f64::min(m, crate::math::len2(ax + dx * t - q[0], ay + dy * t - q[1]));
         i += 1;
     }

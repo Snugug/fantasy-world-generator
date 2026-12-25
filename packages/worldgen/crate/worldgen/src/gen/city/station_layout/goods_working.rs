@@ -35,7 +35,7 @@ fn pos_nearest(p: &StationServicePath, cum: &[f64], q: Pt) -> f64 {
         let dx = b[0] - a[0];
         let dy = b[1] - a[1];
         let l2 = dx * dx + dy * dy;
-        let t = if l2 > 0.0 { f64::max(0.0, f64::min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2)) } else { 0.0 };
+        let t = if l2 > 0.0 { crate::math::clamp_nan_hi(((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2, 0.0, 1.0) } else { 0.0 };
         let d = crate::math::len2(a[0] + dx * t - q[0], a[1] + dy * t - q[1]);
         if d < best_d {
             best_pos = cum[i] + t * l2.sqrt();
@@ -53,7 +53,7 @@ fn point_and_weight_at(p: &StationServicePath, cum: &[f64], pos: f64) -> (Pt, f6
         i += 1;
     }
     let seg = cum[i + 1] - cum[i];
-    let t = if seg > 0.0 { f64::max(0.0, f64::min(1.0, (pos - cum[i]) / seg)) } else { 0.0 };
+    let t = if seg > 0.0 { crate::math::clamp_nan_hi((pos - cum[i]) / seg, 0.0, 1.0) } else { 0.0 };
     let a = p.pts[i];
     let b = p.pts[i + 1];
     ([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], p.end_weights[i] + (p.end_weights[i + 1] - p.end_weights[i]) * t)

@@ -44,7 +44,11 @@ pub fn half_edge_grade(state: &WorldState, u: usize, v: usize, half_edge_index: 
 }
 
 fn grade_on(spatial: &RouteSpatialCache, u: usize, v: usize, half_edge_index: usize) -> f64 {
-    let run = f64::min(GRADE_MAX_RUN_METERS, f64::max(GRADE_MIN_RUN_METERS, spatial.half_edge_dist_meters[half_edge_index] as f64));
+    let run = crate::math::clamp_nan_lo(
+        spatial.half_edge_dist_meters[half_edge_index] as f64,
+        GRADE_MIN_RUN_METERS,
+        GRADE_MAX_RUN_METERS,
+    );
     rise_fall_on(spatial, u, v, half_edge_index) / run
 }
 

@@ -101,7 +101,7 @@ pub fn dist_point_to_segment_sq(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by:
     if len_sq < 1e-8 {
         return (px - ax) * (px - ax) + (py - ay) * (py - ay);
     }
-    let t = f64::max(0.0, f64::min(1.0, ((px - ax) * dx + (py - ay) * dy) / len_sq));
+    let t = crate::math::clamp_nan_hi(((px - ax) * dx + (py - ay) * dy) / len_sq, 0.0, 1.0);
     let cx = ax + t * dx;
     let cy = ay + t * dy;
     (px - cx) * (px - cx) + (py - cy) * (py - cy)

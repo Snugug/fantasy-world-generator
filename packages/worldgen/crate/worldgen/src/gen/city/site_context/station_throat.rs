@@ -21,7 +21,7 @@ pub(crate) fn guard_rail_plaza_and_harbor(
         return;
     }
     let [cx, cy] = q.center;
-    let plaza_r = f64::max(16.0, f64::min(84.0, base_radius_m * 0.16)) * 1.3 + 10.0;
+    let plaza_r = crate::math::clamp_nan_hi(base_radius_m * 0.16, 16.0, 84.0) * 1.3 + 10.0;
     let orig_clear_plaza = raw_pts
         .windows(2)
         .all(|w| dist_point_to_segment_sq(cx, cy, w[0][0], w[0][1], w[1][0], w[1][1]) >= plaza_r * plaza_r);
@@ -154,7 +154,7 @@ impl StationThroat {
                 continue;
             }
             let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
-            let n = f64::max(1.0, f64::min(48.0, (len / step).ceil()));
+            let n = crate::math::clamp_nan_hi((len / step).ceil(), 1.0, 48.0);
             let mut k = 1.0;
             while k <= n {
                 sub.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);

@@ -17,7 +17,7 @@ fn is_capped_mystery(r: &Religion, pol_state_rel: Option<u32>) -> bool {
 
 /// `cap_of(ineq)`: the largest share a capped mystery cult may hold.
 fn cap_of(ineq: f64) -> f64 {
-    f64::min(0.25, f64::max(0.05, 0.08 + ineq * 0.22))
+    crate::math::clamp_nan_lo(0.08 + ineq * 0.22, 0.05, 0.25)
 }
 
 pub fn normalize_settlement_shares(

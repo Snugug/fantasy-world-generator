@@ -122,7 +122,7 @@ impl<'a> BurgPlacer<'a> {
         }
         let polity_len = tp.polities.len() as f64;
         let max_provincials_per_polity =
-            f64::min(6.0, f64::max(3.0, ((target_settlement_count / f64::max(1.0, polity_len)) * 0.085).round())) as usize;
+            crate::math::clamp_nan_lo(((target_settlement_count / f64::max(1.0, polity_len)) * 0.085).round(), 3.0, 6.0) as usize;
         let max_municipals_total = f64::max(polity_len * 3.0, (target_settlement_count * 0.34).round()) as usize;
         let capital_is_coastal_by_polity = coastal_capitals(state, tp);
         let mut coastal_prov_count_by_polity: FxHashMap<u32, usize> = FxHashMap::default();

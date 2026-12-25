@@ -76,6 +76,6 @@ impl<'t> ServiceAssignmentState<'t> {
             _ => ab(&self.inp.zone_m, e),
         };
         let outer = f64::max(inner + 1.0, toe_at);
-        f64::max(0.0, f64::min(1.0, (along - inner) / (outer - inner)))
+        crate::math::clamp_nan_hi((along - inner) / (outer - inner), 0.0, 1.0)
     }
 }

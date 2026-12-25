@@ -56,17 +56,14 @@ impl PeriUrbanBelt<'_, '_> {
         while ring < ring_count {
             let base_frac = (ring + 0.5) / ring_count;
             let approx_r = mean_urban_r + base_depth * base_frac;
-            let count = f64::max(10.0, f64::min(34.0, ((2.0 * PI * approx_r) / cell_spacing).round()));
+            let count = crate::math::clamp_nan_hi(((2.0 * PI * approx_r) / cell_spacing).round(), 10.0, 34.0);
             let phase = (ring % 2.0) * (PI / count) + ctx.primary_axis_rad;
             let mut i = 0.0;
             while i < count {
                 let a = phase + (i / count) * PI * 2.0 + self.rng.range(-0.28 / count, 0.28 / count) * PI * 2.0;
                 let in_r = self.inner_r_at(a);
                 let out_r = self.outer_r_at(a);
-                let frac = f64::max(
-                    0.08,
-                    f64::min(0.94, base_frac + self.rng.range(-0.14 / ring_count, 0.14 / ring_count)),
-                );
+                let frac = crate::math::clamp_nan_hi(base_frac + self.rng.range(-0.14 / ring_count, 0.14 / ring_count), 0.08, 0.94);
                 let r = in_r + (out_r - in_r) * frac;
                 let x = center[0] + f64::cos(a) * r;
                 let y = center[1] + f64::sin(a) * r;
@@ -87,9 +84,10 @@ impl PeriUrbanBelt<'_, '_> {
     fn seed_outer_guard_ring(&mut self) {
         let center = self.center;
         let (cell_spacing, base_depth, mean_urban_r) = (self.cell_spacing, self.apron.base_depth, self.mean_urban_r);
-        let outer_guard_count = f64::max(
+        let outer_guard_count = crate::math::clamp_nan_hi(
+            ((2.0 * PI * (mean_urban_r + base_depth)) / (cell_spacing * 0.9)).round(),
             20.0,
-            f64::min(48.0, ((2.0 * PI * (mean_urban_r + base_depth)) / (cell_spacing * 0.9)).round()),
+            48.0,
         );
         let mut i = 0.0;
         while i < outer_guard_count {
@@ -161,7 +159,7 @@ impl PeriUrbanBelt<'_, '_> {
             0.0
         } else {
             let share = livestock_val / f64::max(1.0, livestock_val + grain_val * 0.45);
-            f64::max(-0.18, f64::min(0.28, share - 0.35))
+            crate::math::clamp_nan_hi(share - 0.35, -0.18, 0.28)
         };
         let prefs = [
             prefers_silk.then_some(OrchardPrefer::Silk),

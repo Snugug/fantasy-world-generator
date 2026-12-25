@@ -32,7 +32,7 @@ pub(crate) struct ApproachObstacles<'a> {
 /// (`build_plaza_ring`): the wide corners of a trapezoid one, `2.1` plaza radii wide and `1.65`
 /// deep, lie furthest out; no other shape reaches as far.
 pub(crate) fn plaza_reach_m(base_radius_m: f64) -> f64 {
-    f64::max(16.0, f64::min(84.0, base_radius_m * 0.16)) * crate::math::len2(2.1 * 0.5, 1.65 * 0.5)
+    crate::math::clamp_nan_hi(base_radius_m * 0.16, 16.0, 84.0) * crate::math::len2(2.1 * 0.5, 1.65 * 0.5)
 }
 
 impl ApproachObstacles<'_> {

@@ -36,7 +36,7 @@ pub fn settle_early_peoples(state: &mut WorldState, pc: &CultureStage, ac: &Peop
     for &ci in &ac.living_cultures {
         culture_by_id.insert(ac.arena[ci].id, ci);
     }
-    let river_threshold = f64::min(26.0, f64::max(9.5, 13.5 * f64::powf(f64::max(1.0, n as f64) / 4000.0, -0.22)));
+    let river_threshold = (13.5 * f64::powf(f64::max(1.0, n as f64) / 4000.0, -0.22)).clamp(9.5, 26.0);
     let major_river_flux = river_threshold * 1.5;
     let mut flood = SettlerFlood {
         epoch1_cost: vec![1e15f64; n],

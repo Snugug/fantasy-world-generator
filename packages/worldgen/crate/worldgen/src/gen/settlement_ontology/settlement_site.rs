@@ -170,7 +170,7 @@ fn draw_inequality(s: &Settlement, rng: &mut Prng, style: ArchitecturalStyle) ->
         })
         + rng.next() * 0.15
         + style_spec.inequality_modifier;
-    f64::min(0.92, f64::max(0.08, raw_inequality))
+    crate::math::clamp_nan_lo(raw_inequality, 0.08, 0.92)
 }
 
 /// Picks the wall topology and the manmade water features (a ruin or conquest overlay keeps its

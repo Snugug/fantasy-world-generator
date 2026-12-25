@@ -219,7 +219,7 @@ impl StreetNetworkState {
             return false;
         }
         let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
-        let steps = f64::max(2.0, f64::min(18.0, (len / 28.0).ceil()));
+        let steps = crate::math::clamp_nan_hi((len / 28.0).ceil(), 2.0, 18.0);
         let mut s = 1.0;
         while s < steps {
             let t = s / steps;
@@ -237,7 +237,7 @@ impl StreetNetworkState {
             return false;
         }
         let len = crate::math::len2(b[0] - a[0], b[1] - a[1]);
-        let steps = f64::max(2.0, f64::min(14.0, (len / 32.0).ceil()));
+        let steps = crate::math::clamp_nan_hi((len / 32.0).ceil(), 2.0, 14.0);
         let mut s = 1.0;
         while s < steps {
             let t = s / steps;

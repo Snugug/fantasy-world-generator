@@ -104,9 +104,9 @@ fn prominence_score(cand: &SacredCandidate) -> f64 {
     let (elev, area) = (cand.elevation_meters, cand.area_km2);
     match cand.kind {
         SacredKind::Volcano => f64::min(90.0, elev / 40.0 + if cand.active_volcano { 30.0 } else { 0.0 }),
-        SacredKind::Peak => f64::min(85.0, f64::max(0.0, (elev - 1000.0) / 30.0)),
+        SacredKind::Peak => crate::math::clamp_nan_lo((elev - 1000.0) / 30.0, 0.0, 85.0),
         SacredKind::Lake => f64::min(80.0, f64::max(1.0, area).ln_1p() * 10.0),
-        SacredKind::Forest => f64::max(5.0, f64::min(55.0, 55.0 - (area - 2200.0).abs() / 150.0)),
+        SacredKind::Forest => crate::math::clamp_nan_hi(55.0 - (area - 2200.0).abs() / 150.0, 5.0, 55.0),
     }
 }
 

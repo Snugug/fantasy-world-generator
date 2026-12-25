@@ -125,7 +125,7 @@ pub fn throughput_per_head(s: &Settlement) -> f64 {
 pub fn settlement_prosperity(s: &Settlement) -> f64 {
     let base = prosperity_from_income(&s.economy.production, s.economy.trade_throughput, s.population);
     let bonus = if s.administrative_tier == AdministrativeTier::Capital { CAPITAL_PROSPERITY_BONUS } else { 0.0 };
-    f64::min(SETTLEMENT_PROSPERITY_MAX, f64::max(SETTLEMENT_PROSPERITY_MIN, base + bonus))
+    crate::math::clamp_nan_lo(base + bonus, SETTLEMENT_PROSPERITY_MIN, SETTLEMENT_PROSPERITY_MAX)
 }
 
 /// `{ landTrade, seaTrade }`.

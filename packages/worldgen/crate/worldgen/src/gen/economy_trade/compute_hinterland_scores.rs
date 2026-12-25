@@ -154,14 +154,12 @@ fn build_settlement_hinterland_scores(
     scores[TradeGood::Wool as usize] = WOOL_LIVESTOCK_FRACTION * (t.wool_acc / n);
     scores[TradeGood::Spices as usize] = t.spice_share / n;
     scores[TradeGood::RawSilk as usize] = silk_score;
-    let food = f64::min(
+    let food = crate::math::clamp_nan_lo(
+        FOOD_SCORE_WEIGHTS_GRAIN * p.grain_score
+            + FOOD_SCORE_WEIGHTS_MARITIME * p.maritime_score
+            + FOOD_SCORE_WEIGHTS_LIVESTOCK * p.livestock_score,
+        0.0,
         1.0,
-        f64::max(
-            0.0,
-            FOOD_SCORE_WEIGHTS_GRAIN * p.grain_score
-                + FOOD_SCORE_WEIGHTS_MARITIME * p.maritime_score
-                + FOOD_SCORE_WEIGHTS_LIVESTOCK * p.livestock_score,
-        ),
     );
     HinterlandScores { scores, food, olive_eligible, wine_eligible, cider_eligible }
 }

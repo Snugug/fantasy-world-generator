@@ -177,8 +177,8 @@ fn project_mesh_graph(
         cell_vertex_offsets[c] = start as u32;
         if cells.cell_into(c, &mut poly, &mut scratch) {
             for p in &poly {
-                let u = f64::max(0.0, f64::min(1.0, p[0] * inv_x));
-                let v = f64::max(0.0, f64::min(1.0, p[1] * inv_y));
+                let u = crate::math::clamp_nan_hi(p[0] * inv_x, 0.0, 1.0);
+                let v = crate::math::clamp_nan_hi(p[1] * inv_y, 0.0, 1.0);
                 if u <= 1e-5 || u >= 1.0 - 1e-5 || v <= 1e-5 || v >= 1.0 - 1e-5 {
                     cell_boundary_flags[c] = 1;
                 }

@@ -254,7 +254,7 @@ pub fn smooth_single_road_chain_coords(state: &WorldState, chain_cells: &[usize]
 
 /// Runoff-flux threshold above which a cell counts as a river for road costing.
 pub fn river_threshold_for(state: &WorldState) -> f64 {
-    f64::min(26.0, f64::max(11.5, 13.5 * f64::powf(state.mesh.cell_count as f64 / 4000.0, -0.1))) * 1.5
+    (13.5 * f64::powf(state.mesh.cell_count as f64 / 4000.0, -0.1)).clamp(11.5, 26.0) * 1.5
 }
 
 #[derive(Clone, Debug, PartialEq)]

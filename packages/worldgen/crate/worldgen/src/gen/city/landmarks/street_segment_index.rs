@@ -225,5 +225,5 @@ pub fn scale_size_meters(scale: InstitutionScale, mult: f64) -> f64 {
         InstitutionScale::Standard => 24.0,
         InstitutionScale::Minor => 16.0,
     };
-    base * f64::max(0.75, f64::min(2.6, mult))
+    base * crate::math::clamp_nan_hi(mult, 0.75, 2.6)
 }

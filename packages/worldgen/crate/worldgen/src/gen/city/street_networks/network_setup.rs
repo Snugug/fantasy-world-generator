@@ -39,7 +39,7 @@ fn dry_inner_radius_sq(ctx: &CitySiteContext) -> f64 {
             let ddy = b[1] - a[1];
             let l2 = ddx * ddx + ddy * ddy;
             let u = if l2 > 1e-8 {
-                f64::max(0.0, f64::min(1.0, ((cx - a[0]) * ddx + (cy - a[1]) * ddy) / l2))
+                crate::math::clamp_nan_hi(((cx - a[0]) * ddx + (cy - a[1]) * ddy) / l2, 0.0, 1.0)
             } else {
                 0.0
             };
@@ -114,7 +114,7 @@ impl StreetNetworkState {
         let is_village = scale_band == SettlementScaleBand::Village;
         let ring_count = ring_count_for(scale_band);
         let allow_alley = !is_village;
-        let inner_ring_r = f64::max(60.0, f64::min(base_radius_m * (if is_village { 0.28 } else { 0.23 }), 260.0));
+        let inner_ring_r = crate::math::clamp_nan_hi(base_radius_m * (if is_village { 0.28 } else { 0.23 }), 60.0, 260.0);
         let outer_ring_r = base_radius_m * 0.76;
         let dry_inner_r_sq = dry_inner_radius_sq(ctx);
         StreetNetworkState {

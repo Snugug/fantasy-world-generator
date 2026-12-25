@@ -92,7 +92,7 @@ impl NearestCoastEdge {
             let dx = ex - ax;
             let dy = ey - ay;
             let l2 = dx * dx + dy * dy;
-            let t = if l2 > 1e-18 { f64::max(0.0, f64::min(1.0, ((lon - ax) * dx + (lat - ay) * dy) / l2)) } else { 0.0 };
+            let t = if l2 > 1e-18 { crate::math::clamp_nan_hi(((lon - ax) * dx + (lat - ay) * dy) / l2, 0.0, 1.0) } else { 0.0 };
             let cx = ax + dx * t;
             let cy = ay + dy * t;
             let d2 = (lon - cx) * (lon - cx) + (lat - cy) * (lat - cy);

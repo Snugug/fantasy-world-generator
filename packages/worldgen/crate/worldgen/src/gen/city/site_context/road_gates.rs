@@ -77,8 +77,8 @@ impl SiteBuild<'_> {
             }
             let sqrt_d = disc.sqrt();
             for t in [(-bb - sqrt_d) / (2.0 * aa), (-bb + sqrt_d) / (2.0 * aa)] {
-                if t >= -1e-6 && t <= 1.0 + 1e-6 {
-                    let tc = f64::max(0.0, f64::min(1.0, t));
+                if (-1e-6..=1.0 + 1e-6).contains(&t) {
+                    let tc = crate::math::clamp_nan_hi(t, 0.0, 1.0);
                     let gx = a[0] + tc * dx;
                     let gy = a[1] + tc * dy;
                     if self.is_dry_gate_ground(gx, gy) {
