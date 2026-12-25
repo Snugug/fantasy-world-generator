@@ -14,6 +14,13 @@ use crate::gen::land_network::LandNetwork;
 use crate::gen::road_graph::get_route_spatial_cache;
 use std::f64::consts::PI;
 
+/// What every search of one upgrade step (cart or paved) shares.
+pub(super) struct UpgradeStep<'a> {
+    pub(super) state: &'a WorldState,
+    pub(super) tier: UpgradeTier,
+    pub(super) river_threshold: f64,
+}
+
 pub(super) struct PoolEntry {
     pub(super) link_idx: usize,
     pub(super) link_id: u32,
@@ -47,15 +54,12 @@ pub(super) fn better_entry(x: &PoolEntry, y: &PoolEntry) -> bool {
 
 /// Refreshes `pool[best_idx]` only if an upgrade since `c.version` overlapped `c.valid_box`.
 /// Returns `true` when `pool[best_idx]` stays the top candidate to apply.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn refresh_if_dirty(
-    state: &WorldState,
+    step: &UpgradeStep<'_>,
     net: &LandNetwork,
     pool: &mut Vec<PoolEntry>,
     best_idx: usize,
     dirty_boxes: &[[f64; 4]],
-    tier: UpgradeTier,
-    river_threshold: f64,
     eligible: &impl Fn(&LandNetwork, usize) -> bool,
     searches: &mut u32,
 ) -> bool {
@@ -68,7 +72,7 @@ pub(super) fn refresh_if_dirty(
     }
     *searches += 1;
     let (li, w) = (c.link_idx, c.w);
-    let Some(line) = find_upgrade_line(state, net, li, tier, w, river_threshold, false) else {
+    let Some(line) = find_upgrade_line(step.state, net, li, step.tier, w, step.river_threshold, false) else {
         pool.remove(best_idx);
         return false;
     };

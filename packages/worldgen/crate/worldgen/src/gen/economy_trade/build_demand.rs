@@ -157,9 +157,9 @@ pub fn build_demand(
 ) -> Vec<DemandPair> {
     let sorted = in_id_order(settlements);
     let market_cost = |a: usize, b: usize| market_cost(sorted[a].id, sorted[b].id);
-    let nearest = (0..sorted.len()).map(|si| nearest_market_pair(&sorted, si, &market_cost)).collect();
+    let nearest = (0..sorted.len()).map(|si| nearest_market_pair(&sorted, si, market_cost)).collect();
     let mut pairs: Vec<DemandPair> = Vec::new();
-    append_market_demand(&sorted, nearest, neighbour_pairs, &market_cost, &mut pairs);
+    append_market_demand(&sorted, nearest, neighbour_pairs, market_cost, &mut pairs);
     append_state_demand(&sorted, bordering_capital_pairs, &mut pairs);
     append_goods_demand(&sorted, |a, b| cost(sorted[a].id, sorted[b].id), &mut pairs);
     pairs

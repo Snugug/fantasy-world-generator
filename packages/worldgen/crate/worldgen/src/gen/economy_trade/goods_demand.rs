@@ -174,3 +174,73 @@ pub(super) fn append_goods_demand_in_parallel(
         pairs.extend(shipped);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::total_order_key;
+    use crate::core::{AdministrativeTier, GoodTonnes, TradeGood};
+    use crate::gen::economy_trade::{build_demand, build_demand_by_position, DemandPair, EconSettlement, SettlementGoods};
+
+    #[test]
+    fn sort_keys_order_as_total_cmp_does() {
+        let xs = [f64::NEG_INFINITY, -2.5, -0.0, 0.0, 1e-300, 1.0, 1.000_000_000_000_000_2, f64::INFINITY];
+        for &a in &xs {
+            for &b in &xs {
+                assert_eq!(total_order_key(a).cmp(&total_order_key(b)), a.total_cmp(&b), "{a} against {b}");
+            }
+        }
+    }
+
+    /// A delivered cost with many ties between pairs.
+    fn cost(a: usize, b: usize) -> f64 {
+        ((a * 37 + b * 91) % 23) as f64
+    }
+
+    /// Eighty settlements, alternately selling and buying grain in differing amounts.
+    fn grain_traders() -> Vec<SettlementGoods> {
+        (0..80)
+            .map(|i| {
+                let mut goods = SettlementGoods { production: GoodTonnes::new(), demand: GoodTonnes::new(), surplus_deficit: GoodTonnes::new() };
+                let tonnes = 5.0 + ((i * 13) % 17) as f64;
+                goods.surplus_deficit.set(TradeGood::Grain, if i % 2 == 0 { tonnes } else { -tonnes });
+                goods
+            })
+            .collect()
+    }
+
+    /// The shipments made by taking every seller-buyer pair in order of cost, then seller, then buyer.
+    fn shipments_in_plain_order(goods: &[SettlementGoods]) -> Vec<(u32, u32, f64)> {
+        let mut left: Vec<f64> = goods.iter().map(|g| g.surplus_deficit.get_or0(TradeGood::Grain)).collect();
+        let mut all: Vec<(usize, usize)> = Vec::new();
+        for f in (0..left.len()).filter(|&f| left[f] > 0.0) {
+            all.extend((0..left.len()).filter(|&t| left[t] < 0.0).map(|t| (f, t)));
+        }
+        all.sort_by(|x, y| cost(x.0, x.1).total_cmp(&cost(y.0, y.1)).then(x.cmp(y)));
+        let mut shipped = Vec::new();
+        for (f, t) in all {
+            let tonnes = f64::min(left[f], -left[t]);
+            if tonnes > 0.0 {
+                left[f] -= tonnes;
+                left[t] += tonnes;
+                shipped.push((f as u32, t as u32, tonnes));
+            }
+        }
+        shipped
+    }
+
+    #[test]
+    fn goods_ship_in_order_of_cost_whether_asked_by_id_or_by_position() {
+        let goods = grain_traders();
+        let settlements: Vec<EconSettlement<'_>> = goods
+            .iter()
+            .enumerate()
+            .map(|(i, g)| EconSettlement { id: i as u32, polity_id: 1, tier: AdministrativeTier::None, population: 100.0, goods: g })
+            .collect();
+        let by_id = build_demand(&settlements, |a, b| cost(a as usize, b as usize), &[], &[], |_, _| f64::INFINITY);
+        let by_position = build_demand_by_position(&settlements, cost, &[], &[], |_, _| f64::INFINITY);
+        assert_eq!(by_id, by_position);
+        let shipped: Vec<(u32, u32, f64)> = by_position.iter().map(|p: &DemandPair| (p.from_id, p.to_id, p.tonnes)).collect();
+        assert_eq!(shipped, shipments_in_plain_order(&goods));
+        assert!(shipped.len() > 40, "the trade should take more than one batch of candidates");
+    }
+}

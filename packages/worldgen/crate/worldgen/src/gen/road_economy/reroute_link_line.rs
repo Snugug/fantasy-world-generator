@@ -24,6 +24,20 @@ pub(super) struct LinkLine<'a> {
     pub(super) line_km: f64,
 }
 
+/// One search for other road between a stretch's ends: the stretch's own edges, which it may
+/// not use (`use_set`: they are in the scratch's `run_set`), the lowest surface code it may run
+/// over, where it is going, and how far it may go.
+#[derive(Clone, Copy)]
+struct AltSearch<'k> {
+    run_keys: &'k [RoadEdgeKey],
+    use_set: bool,
+    min_code: u8,
+    to: usize,
+    gen: u32,
+    limit: f64,
+    heur_scale: f64,
+}
+
 impl LinkLine<'_> {
     /// The stretches `[i, j]` (cell positions) of the run of cells `run_start..=run_end` that
     /// start and end at the run's ends (unless `junctions_only`) or at junctions with other road:
@@ -92,17 +106,16 @@ impl LinkLine<'_> {
         alt
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Offers every neighbour of `c` (reached after `g_c` km) the way through `c`.
     fn relax_alt_neighbors(
         &self,
         sc: &mut super::reroute_onto_existing_road::RerouteScratch,
         net: &LandNetwork,
-        run_keys: &[RoadEdgeKey],
-        use_set: bool,
-        min_code: u8,
-        (c, to, gen): (usize, usize, u32),
-        (g_c, limit, heur_scale): (f64, f64, f64),
+        search: &AltSearch<'_>,
+        c: usize,
+        g_c: f64,
     ) {
+        let AltSearch { run_keys, use_set, min_code, to, gen, limit, heur_scale } = *search;
         let mesh = &self.pass.state.mesh;
         let edge_he = &net.road_graph.edge_by_half_edge;
         let dist_m = &self.pass.spatial.half_edge_dist_meters;
@@ -176,7 +189,7 @@ impl LinkLine<'_> {
                 if c == to {
                     return Some(Self::trace_prev(&sc.prev, from, to));
                 }
-                self.relax_alt_neighbors(sc, net, run_keys, use_set, min_code, (c, to, gen), (g_c, limit, heur_scale));
+                self.relax_alt_neighbors(sc, net, &AltSearch { run_keys, use_set, min_code, to, gen, limit, heur_scale }, c, g_c);
             }
             None
         })

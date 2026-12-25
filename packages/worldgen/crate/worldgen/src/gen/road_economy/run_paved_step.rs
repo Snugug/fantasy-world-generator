@@ -5,7 +5,7 @@ use super::TransportBuild;
 use super::find_upgrade_line::{apply_upgrade_line_with_users, find_upgrade_line, EdgeUsers, UpgradeLine};
 use super::through_towns_on_the_way::link_is_at_least;
 use super::upgrade_valid_box::{
-    bbox_of_cells, benefit_per_cost, better_entry, refresh_if_dirty, union_box, PoolEntry,
+    bbox_of_cells, benefit_per_cost, better_entry, refresh_if_dirty, union_box, PoolEntry, UpgradeStep,
 };
 use crate::core::{AdministrativeTier, Settlement, WorldState};
 use crate::gen::economy_trade::{
@@ -64,13 +64,10 @@ const FIRST_LOOK_MIN_BATCH: usize = 4;
 /// Lazy greedy order (fix round 1, rule 3) with exact spatial invalidation: an upgrade whose
 /// modified edges lie strictly outside a candidate's `valid_box` (without flipping `surface_flags`)
 /// cannot change `find_upgrade_line`, so distant links skip redundant re-searches bit-exactly.
-#[allow(clippy::too_many_arguments)]
 fn greedy_upgrades(
-    state: &WorldState,
+    step: &UpgradeStep<'_>,
     net: &mut LandNetwork,
     first: Vec<FirstLook>,
-    tier: UpgradeTier,
-    river_threshold: f64,
     eligible: impl Fn(&LandNetwork, usize) -> bool,
     mut decide: impl FnMut(&mut LandNetwork, usize, &UpgradeLine) -> bool,
 ) -> u32 {
@@ -94,13 +91,13 @@ fn greedy_upgrades(
             .max_by(|&a, &b| if better_entry(&pool[a], &pool[b]) { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Less });
         let Some(best_idx) = best_idx else { break };
         if pool[best_idx].version != dirty_boxes.len() as u32
-            && !refresh_if_dirty(state, net, &mut pool, best_idx, &dirty_boxes, tier, river_threshold, &eligible, &mut searches)
+            && !refresh_if_dirty(step, net, &mut pool, best_idx, &dirty_boxes, &eligible, &mut searches)
         {
             continue;
         }
         let c = pool.remove(best_idx);
-        let old_box = bbox_of_cells(state, &net.links[c.link_idx].cells);
-        let new_box = bbox_of_cells(state, &c.line.cells);
+        let old_box = bbox_of_cells(step.state, &net.links[c.link_idx].cells);
+        let new_box = bbox_of_cells(step.state, &c.line.cells);
         if decide(net, c.link_idx, &c.line) {
             dirty_boxes.push(union_box(old_box, new_box));
         }
@@ -154,11 +151,9 @@ pub fn run_cart_step(
     let first = parallel_first_look(state, net, &todo, UpgradeTier::UnpavedRoad, river_threshold);
     let mut decisions: Vec<UpgradeDecision> = Vec::new();
     searches += greedy_upgrades(
-        state,
+        &UpgradeStep { state, tier: UpgradeTier::UnpavedRoad, river_threshold },
         net,
         first,
-        UpgradeTier::UnpavedRoad,
-        river_threshold,
         |_, _| true,
         |net, li, line| {
             let d = decide_cart_upgrades(std::slice::from_ref(&line.candidate)).remove(0);
@@ -233,11 +228,9 @@ pub fn run_paved_step(
     };
     let mut decisions: Vec<UpgradeDecision> = Vec::new();
     searches += greedy_upgrades(
-        state,
+        &UpgradeStep { state, tier: UpgradeTier::PavedRoad, river_threshold },
         net,
         first,
-        UpgradeTier::PavedRoad,
-        river_threshold,
         eligible,
         |net, li, line| {
             let d = decide_paved_upgrades(std::slice::from_ref(&line.candidate), &mut available).remove(0);
