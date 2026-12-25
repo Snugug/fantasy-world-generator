@@ -16,6 +16,16 @@ use crate::gen::rail::rules::RAIL_PLAN_RULES;
 /// Most cells of the hours kept in `memo.taken`.
 const TAKEN_CELLS_MOST: usize = 12_000_000;
 
+/// The whole hours are kept each time the lines kept since they last were have changed this many
+/// times their cells.
+const SNAP_AFTER_HOURS: usize = 4;
+
+/// The hours as they stand with the first `lines` of `memo.taken` taken in.
+pub(crate) struct HoursSnap {
+    lines: usize,
+    h: Vec<f64>,
+}
+
 /// The hours part: hours between every two settlements as lines are taken in, and the trade between them.
 #[derive(Default)]
 pub struct PlanHours {
@@ -38,16 +48,59 @@ pub struct PlanHours {
     pub(crate) from_line: Vec<f64>,
     /// What lines would save, kept by the lines taken before they were asked.
     pub(crate) saved: SavedKept,
+    /// While the plan follows the memo: how many of its lines `h` has taken in. The rest wait
+    /// until the hours are read (see `settle`).
+    pub(crate) settled_at: usize,
+    /// The hours at points along `memo.taken`, in order, the cells its lines have changed since
+    /// the last of them, and spare room for more.
+    pub(crate) snaps: Vec<HoursSnap>,
+    pub(crate) cells_since_snap: usize,
+    pub(crate) spare_hours: Vec<Vec<f64>>,
 }
 
 impl PlanHours {
-    /// Replays a line the memo kept at this step, if it is the same line: whether it was.
-    fn replay(&mut self, had: Option<&TakenLine>, stops: &[u32], leg_hours: &[f64]) -> bool {
-        let Some(had) = had.filter(|had| had.stops == stops && had.hours == leg_hours) else { return false };
-        for (&c, &v) in had.cells.iter().zip(&had.values) {
-            self.h[c as usize] = v;
+    /// Brings the hours to where they stand with the first `upto` lines of `taken` in, while the
+    /// plan follows them: from the last hours kept on the way where that is further on than the
+    /// hours stand, then by the cells each later line changed.
+    pub(crate) fn settle(&mut self, taken: &[TakenLine], upto: usize) {
+        if !self.taken_follows || self.settled_at >= upto {
+            return;
         }
-        true
+        let mut from = self.settled_at;
+        if let Some(snap) = self.snaps.iter().rev().find(|snap| snap.lines <= upto).filter(|snap| snap.lines > from) {
+            self.h.copy_from_slice(&snap.h);
+            from = snap.lines;
+        }
+        for line in &taken[from..upto] {
+            for (&c, &v) in line.cells.iter().zip(&line.values) {
+                self.h[c as usize] = v;
+            }
+        }
+        self.settled_at = upto;
+    }
+
+    /// Leaves the memo's lines after the first `step` behind: the hours kept past them go, and
+    /// the cells changed since the last kept are counted again.
+    fn part_from(&mut self, taken: &[TakenLine], step: usize) {
+        while self.snaps.last().is_some_and(|snap| snap.lines > step) {
+            self.spare_hours.extend(self.snaps.pop().map(|snap| snap.h));
+        }
+        let last = self.snaps.last().map_or(0, |snap| snap.lines);
+        self.cells_since_snap = taken[last..step].iter().map(|t| t.cells.len()).sum();
+    }
+
+    /// Counts the `cells` the line just kept (the `lines`th) changed, and keeps the whole hours
+    /// once enough have changed since they last were.
+    fn count_kept(&mut self, cells: usize, lines: usize) {
+        self.cells_since_snap += cells;
+        if self.cells_since_snap < SNAP_AFTER_HOURS * self.h.len() {
+            return;
+        }
+        let mut h = self.spare_hours.pop().unwrap_or_default();
+        h.clear();
+        h.extend_from_slice(&self.h);
+        self.snaps.push(HoursSnap { lines, h });
+        self.cells_since_snap = 0;
     }
 
     /// Takes the line into the hours: every journey that is quicker by it. The cells it changed
@@ -82,21 +135,33 @@ impl PlanHours {
         self.changed_cells()
     }
 
-    /// The cells of the hours that differ from `before` (in order) and their hours, read off the
-    /// rows `changed` counts a difference in.
+    /// The cells of the hours that differ from `before` (in order) and their hours. `changed`
+    /// counts each row's, so each row has its own stretch of the two lists and the rows are
+    /// shared out over the thread pool.
     fn changed_cells(&self) -> (Vec<u32>, Vec<f64>) {
         let n = self.n;
         let total = self.changed.iter().sum();
-        let (mut cells, mut hours) = (Vec::with_capacity(total), Vec::with_capacity(total));
-        for (a, _) in self.changed.iter().enumerate().filter(|&(_, &count)| count > 0) {
-            let row = a * n..a * n + n;
-            for (b, (&now, &was)) in self.h[row.clone()].iter().zip(&self.before[row]).enumerate() {
-                if now != was {
-                    cells.push((a * n + b) as u32);
-                    hours.push(now);
-                }
-            }
+        let (mut cells, mut hours) = (vec![0u32; total], vec![0.0f64; total]);
+        let mut stretches = Vec::with_capacity(n);
+        let (mut cells_left, mut hours_left) = (cells.as_mut_slice(), hours.as_mut_slice());
+        for &count in &self.changed {
+            let (row_cells, rest) = cells_left.split_at_mut(count);
+            cells_left = rest;
+            let (row_hours, rest) = hours_left.split_at_mut(count);
+            hours_left = rest;
+            stretches.push((row_cells, row_hours));
         }
+        let rows = self.h.par_chunks(n).zip(self.before.par_chunks(n)).zip(stretches).enumerate();
+        rows.with_min_len(ROWS_AT_ONCE).for_each(|(a, ((row, before), (row_cells, row_hours)))| {
+            if row_cells.is_empty() {
+                return;
+            }
+            let differing = row.iter().zip(before).enumerate().filter(|(_, (now, was))| now != was);
+            for (slot, (b, (&now, _))) in differing.enumerate() {
+                row_cells[slot] = (a * n + b) as u32;
+                row_hours[slot] = now;
+            }
+        });
         (cells, hours)
     }
 }
@@ -146,6 +211,7 @@ impl<'a> Plan<'a> {
                 kept.taken_follows = true;
                 kept.taken_keeps = true;
                 kept.taken_cells = taken_cells;
+                kept.settled_at = 0;
                 self.hours = kept;
                 return;
             }
@@ -179,6 +245,10 @@ impl<'a> Plan<'a> {
             changed: Vec::new(),
             from_line: Vec::new(),
             saved: SavedKept::new(),
+            settled_at: 0,
+            snaps: Vec::new(),
+            cells_since_snap: 0,
+            spare_hours: Vec::new(),
         };
     }
 
@@ -214,15 +284,20 @@ impl<'a> Plan<'a> {
         last
     }
 
-    /// Takes a line through `stops` into the hours of the whole system (read back from the memo
-    /// where the plan so far follows the last one).
+    /// Takes a line through `stops` into the hours of the whole system. Where the plan so far
+    /// follows the last one and this is the line it took next, the memo has what the line changes:
+    /// the hours take it in when they are next read.
     pub fn take_line(&mut self, stops: &[u32], leg_hours: &[f64]) {
         let Plan { hours: hp, args, .. } = self;
         let taken = args.memo.taken.get_or_insert_with(Vec::new);
         let step = hp.taken_at;
         hp.taken_at += 1;
-        if hp.taken_follows && hp.replay(taken.get(step), stops, leg_hours) {
-            return;
+        if hp.taken_follows {
+            if taken.get(step).is_some_and(|had| had.stops == stops && had.hours == leg_hours) {
+                return;
+            }
+            hp.settle(taken, step);
+            hp.part_from(taken, step);
         }
         // From here this plan is its own: what later lines change is kept anew, and what lines
         // would save once this one is taken is no longer what the last plan read.
@@ -241,6 +316,7 @@ impl<'a> Plan<'a> {
             return;
         }
         hp.taken_cells += cells.len();
+        hp.count_kept(cells.len(), step + 1);
         taken.push(TakenLine { stops: stops.to_vec(), hours: leg_hours.to_vec(), cells, values });
         // Past this much kept, the rest of this plan's lines are worked out each time.
         if hp.taken_cells > TAKEN_CELLS_MOST {

@@ -175,6 +175,9 @@ impl Plan<'_> {
         let mut out: Vec<Option<f64>> = keys.iter().map(|k| hp.saved[step].get(k).copied()).collect();
         out.resize(lines.len(), None);
         let asked: Vec<usize> = (0..lines.len()).filter(|&i| out[i].is_none()).collect();
+        if !asked.is_empty() {
+            hp.settle(self.args.memo.taken.as_deref().unwrap_or(&[]), step);
+        }
         let hours: &PlanHours = hp;
         let found: Vec<f64> = match asked.as_slice() {
             [] => Vec::new(),
