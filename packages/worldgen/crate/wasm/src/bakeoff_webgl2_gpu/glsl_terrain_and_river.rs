@@ -205,7 +205,6 @@ pub fn hypsometric_tint_fs(manual_bilinear: bool) -> String {
 pub const RIVER_WATER_FS: &str = r#"
 in float v_mouthBlend;
 flat in float v_mouthTarget;
-flat in float v_cat;
 in vec2 v_worldWaterPos;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
@@ -253,7 +252,6 @@ void main() {
 pub const RIVER_BAR_FS: &str = r#"
 in float v_mouthBlend;
 flat in float v_mouthTarget;
-flat in float v_cat;
 in vec2 v_worldWaterPos;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAux;
