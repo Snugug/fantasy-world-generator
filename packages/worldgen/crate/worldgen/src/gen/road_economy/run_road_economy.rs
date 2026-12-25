@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 
 /// Income per head (see PROSPERITY_*), from a settlement's own fields; 0 people earn 0 per head.
 pub fn income_per_head(production: &GoodTonnes, throughput: f64, population: f64) -> f64 {
-    if !(population > 0.0) {
+    if population <= 0.0 || population.is_nan() {
         return 0.0;
     }
     let mut value = TRADE_MARGIN * throughput;

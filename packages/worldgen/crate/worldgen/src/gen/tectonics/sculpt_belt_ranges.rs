@@ -159,7 +159,7 @@ fn subduction_belt_mask(ctx: &TectonicTopologyFindNearestCell<'_, '_>) -> Vec<u8
     let mut sub_belt_mask = vec![0u8; n];
     for c in 0..n {
         let d = ctx.fields.sub_cont_field.dist[c] as f64;
-        if ctx.args.gen.h[c] as f64 >= 20.5 && d >= 0.038 && d <= 0.160 {
+        if ctx.args.gen.h[c] as f64 >= 20.5 && (0.038..=0.160).contains(&d) {
             let p = &ctx.plates[ctx.args.cells.plate_id[c] as usize - 1];
             let v_len = crate::math::len2(p.vx, p.vy);
             if v_len > 0.05 && is_cont {
@@ -222,7 +222,7 @@ fn sample_range_ends(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, land_cel
         let a = land_cells[ctx.rng.int(0.0, (land_cells.len() - 1) as f64) as usize];
         let b = land_cells[ctx.rng.int(0.0, (land_cells.len() - 1) as f64) as usize];
         let d = crate::math::len2(ctx.cell_x[b] as f64 - ctx.cell_x[a] as f64, ctx.cell_y[b] as f64 - ctx.cell_y[a] as f64);
-        if d >= 0.12 && d <= 0.44 && d > best_d {
+        if (0.12..=0.44).contains(&d) && d > best_d {
             best_a = a as i64;
             best_b = b as i64;
             best_d = d;

@@ -46,7 +46,7 @@ pub fn holding_point_span_m(single_track: bool, params: &RailEraParams) -> f64 {
 pub fn holding_points_along(k: f64, length_m: f64, from_clear_m: f64, to_clear_m: f64, span_m: f64) -> Vec<f64> {
     let open_m = length_m - from_clear_m - to_clear_m;
     let span = f64::max(span_m, 1e-9);
-    if !(k > 0.0) || !(open_m >= span) {
+    if k <= 0.0 || k.is_nan() || open_m < span || open_m.is_nan() {
         return Vec::new();
     }
     let n = f64::min(k.round(), f64::max(1.0, (open_m / span).floor() - 1.0));

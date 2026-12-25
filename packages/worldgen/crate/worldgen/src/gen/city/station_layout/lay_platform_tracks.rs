@@ -19,7 +19,7 @@ fn refuge_loops_asked(input: &StationLayoutInput<'_>, terminus: bool, axis_rad: 
                 Some(c) => c,
                 None => continue,
             };
-            if !(c.refuge_loops_at_ends > 0.0) {
+            if c.refuge_loops_at_ends <= 0.0 || c.refuge_loops_at_ends.is_nan() {
                 continue;
             }
             // true: aToB.

@@ -135,7 +135,7 @@ impl StreetNetworkState {
             let ry = a[1] - self.cy;
             let t = (rx * ey - ry * ex) / denom;
             let u = (rx * dy - ry * dx) / denom;
-            if t > 1e-4 && u >= -1e-6 && u <= 1.0 + 1e-6 && t < best_t {
+            if t > 1e-4 && (-1e-6..=1.0 + 1e-6).contains(&u) && t < best_t {
                 best_t = t;
             }
         }

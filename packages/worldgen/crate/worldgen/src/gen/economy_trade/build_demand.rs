@@ -236,7 +236,7 @@ pub fn assign_traffic(graph: &TransportGraph, pairs: &[DemandPair], paths: &mut 
 
     let mut edges_back: Vec<usize> = Vec::new();
     for pair in pairs {
-        if pair.from_id == pair.to_id || !(pair.tonnes > 0.0) {
+        if pair.from_id == pair.to_id || pair.tonnes <= 0.0 || pair.tonnes.is_nan() {
             continue;
         }
         let (Some(&from), Some(&to)) =

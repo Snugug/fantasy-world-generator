@@ -123,7 +123,7 @@ fn audit_oblique_detour(rt: &Route, pts: &[[f64; 2]], (s_idx, e_idx): (usize, us
         return;
     }
     let turn_in = turn_deg_lonlat(pts[s_idx - 1], pts[s_idx], pts[e_idx]);
-    if !(turn_in >= 70.0) {
+    if turn_in < 70.0 || turn_in.is_nan() {
         return;
     }
     let (bank_run_m, k) = bank_run_before(pts, s_idx, river_idx, r);

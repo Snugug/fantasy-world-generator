@@ -43,7 +43,7 @@ pub fn record_road_economy(state: &mut WorldState, result: &RoadEconomyResult) {
 
 /// log1p(tonnes) / log1p(maxTonnes), clamped to 0..1; 0 when maxTonnes is 0.
 pub fn scale_traffic(tonnes: f64, max_tonnes: f64) -> f64 {
-    if !(max_tonnes > 0.0) {
+    if max_tonnes <= 0.0 || max_tonnes.is_nan() {
         return 0.0;
     }
     let v = f64::ln_1p(f64::max(0.0, tonnes)) / f64::ln_1p(max_tonnes);

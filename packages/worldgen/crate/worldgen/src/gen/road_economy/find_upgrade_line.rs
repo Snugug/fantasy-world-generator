@@ -180,7 +180,7 @@ pub fn find_upgrade_line(
         return None;
     }
     let w = f64::max(0.0, weighted_tonnes);
-    if !(w > 0.0) && !force {
+    if (w <= 0.0 || w.is_nan()) && !force {
         return None;
     }
     if link_is_at_least(net, link, tier) {

@@ -188,7 +188,7 @@ impl<'g> TransportPaths<'g> {
         let mut sources: Vec<usize> = Vec::new();
         let mut seen: FxHashSet<usize> = FxHashSet::default();
         for p in pairs {
-            if p.from_id == p.to_id || !(p.tonnes > 0.0) {
+            if p.from_id == p.to_id || p.tonnes <= 0.0 || p.tonnes.is_nan() {
                 continue;
             }
             if let (Some(&from), Some(_)) =
@@ -203,7 +203,7 @@ impl<'g> TransportPaths<'g> {
         let mut land_needed: Vec<usize> = Vec::new();
         let mut land_seen: FxHashSet<usize> = FxHashSet::default();
         for p in pairs {
-            if p.cls != TrafficClass::Market || p.from_id == p.to_id || !(p.tonnes > 0.0) {
+            if p.cls != TrafficClass::Market || p.from_id == p.to_id || p.tonnes <= 0.0 || p.tonnes.is_nan() {
                 continue;
             }
             if let (Some(&from), Some(&to)) =
@@ -314,7 +314,7 @@ pub fn settlement_cost_matrices(
 
 /// Share of market-class tonnage that travels at per-tonne delivered cost `cost`.
 pub fn market_distance_factor(cost: f64) -> f64 {
-    if !(cost > 0.0) {
+    if cost <= 0.0 || cost.is_nan() {
         return 1.0;
     }
     1.0 / (1.0 + (cost / MARKET_REFERENCE_COST).powf(MARKET_DECAY_EXPONENT))

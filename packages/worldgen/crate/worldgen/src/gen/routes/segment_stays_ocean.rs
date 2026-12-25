@@ -43,7 +43,7 @@ fn land_free_reach_deg(state: &WorldState, clearance: &OceanClearance, lon64: f6
     let dy_c = mesh.cell_lat[hint] as f64 - lat64;
     let d = (dx_c * dx_c + dy_c * dy_c).sqrt();
     let mut reach = (clearance.clear_deg[by * clearance.size + bx] as f64 - d) / 2.0 - 2e-4;
-    if !(reach > 0.0) {
+    if reach <= 0.0 || reach.is_nan() {
         reach = (land_clearance_at(state, clearance, lon64, lat64) * (1.0 - 1e-9) - d) / 2.0 - 2e-4;
     }
     reach

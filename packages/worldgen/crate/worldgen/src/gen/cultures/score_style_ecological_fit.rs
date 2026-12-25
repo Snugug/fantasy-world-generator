@@ -59,7 +59,7 @@ pub fn score_style_ecological_fit(
         is_coast_or_wetland: ocean_neighbors > 0 || biome == Biome::Wetland,
         is_arid_or_savanna,
         is_grassland: biome == Biome::TemperateGrassland,
-        is_lush_valley: elev < 450.0 && temp >= 5.0 && temp <= 25.0 && precip >= 450.0 && !is_arid_or_savanna,
+        is_lush_valley: elev < 450.0 && (5.0..=25.0).contains(&temp) && precip >= 450.0 && !is_arid_or_savanna,
     };
 
     match style {
@@ -154,7 +154,7 @@ impl SiteEcology<'_> {
             S::GrecoRoman => {
                 (if ocean_neighbors > 0 { 1.9 } else { 0.25 })
                     + b(biome == Biome::MediterraneanScrub, 0.8)
-                    + b(temp >= 10.0 && temp <= 23.0, 0.4)
+                    + b((10.0..=23.0).contains(&temp), 0.4)
             }
             S::SoutheastAsian => {
                 (if is_coast_or_wetland { 1.8 } else { 0.2 })
@@ -216,15 +216,15 @@ impl SiteEcology<'_> {
                     1.9
                 } else {
                     0.3
-                }) + b(temp >= 5.0 && temp <= 18.0, 0.5)
+                }) + b((5.0..=18.0).contains(&temp), 0.5)
             }
             S::HillsideBurrow => {
-                (if is_lush_valley { 2.3 } else { 0.2 }) + b(elev >= 80.0 && elev < 450.0 && max_relief < 220.0, 0.6)
+                (if is_lush_valley { 2.3 } else { 0.2 }) + b((80.0..450.0).contains(&elev) && max_relief < 220.0, 0.6)
             }
             S::SouthAsian => (if is_lush_valley { 2.1 } else { 0.2 }) + b(temp > 17.0 && (flux > 4.0 || precip > 750.0), 0.7),
-            S::EastAsian => (if is_lush_valley { 2.2 } else { 0.25 }) + b(temp >= 8.0 && temp <= 21.0 && flux > 4.0, 0.6),
+            S::EastAsian => (if is_lush_valley { 2.2 } else { 0.25 }) + b((8.0..=21.0).contains(&temp) && flux > 4.0, 0.6),
             S::CentralMexican => {
-                (if is_lush_valley { 1.9 } else { 0.25 }) + b(elev >= 200.0 && elev <= 1100.0, 0.6) + b(lake_neighbors > 0, 0.4)
+                (if is_lush_valley { 1.9 } else { 0.25 }) + b((200.0..=1100.0).contains(&elev), 0.6) + b(lake_neighbors > 0, 0.4)
             }
             _ => unreachable!("not a valley style"),
         }
@@ -233,7 +233,7 @@ impl SiteEcology<'_> {
     /// Clockwork automata: flat mineral plateaus far from the sea.
     fn clockwork_style_fit(&self) -> f64 {
         let &SiteEcology { elev, hood, is_arid_or_savanna, is_grassland, .. } = self;
-        let is_flat_plateau = elev >= 350.0 && elev <= 1150.0 && hood.max_relief <= 160.0;
+        let is_flat_plateau = (350.0..=1150.0).contains(&elev) && hood.max_relief <= 160.0;
         let is_mineral_interior = (is_arid_or_savanna || is_grassland) && hood.ocean_neighbors == 0;
         let is_geometric_nexus = hood.land_neighbors >= 6 && hood.ocean_neighbors == 0;
         (if is_flat_plateau {

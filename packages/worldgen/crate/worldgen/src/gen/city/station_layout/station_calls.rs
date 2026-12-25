@@ -210,7 +210,7 @@ pub fn station_calls(
             let adjacent: Vec<u32> = before.into_iter().chain(after).copied().collect();
             let list = ends_used(approaches, &adjacent, axis_rad, terminus);
             let mut trains = trains_per_day;
-            if !(trains > 0.0) {
+            if trains <= 0.0 || trains.is_nan() {
                 if !fallback_when_zero {
                     return;
                 }

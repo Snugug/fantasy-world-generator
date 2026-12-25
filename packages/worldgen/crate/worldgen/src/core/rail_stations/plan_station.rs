@@ -161,7 +161,7 @@ fn stretch_trains(state: &WorldState, params: &RailEraParams) -> (FxHashMap<u32,
     let mut main_stretch: FxHashSet<u32> = FxHashSet::default();
     let mut traffic: FxHashMap<u32, (f64, f64)> = FxHashMap::default();
     let mut add = |rid: u32, kind: RailServiceKind, n: f64| {
-        if !(n > 0.0) {
+        if n <= 0.0 || n.is_nan() {
             return;
         }
         let t = traffic.entry(rid).or_insert((0.0, 0.0));

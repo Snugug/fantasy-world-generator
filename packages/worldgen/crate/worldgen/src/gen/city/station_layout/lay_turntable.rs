@@ -112,10 +112,10 @@ impl<'s, 'a> StationLayoutContext<'s, 'a> {
                 }
             }
         }
-        match best {
-            Some(b) if !(b.1 * side < -0.1) => Some(b),
-            _ => None,
-        }
+        best.filter(|b| {
+            let across = b.1 * side;
+            across >= -0.1 || across.is_nan()
+        })
     }
 
     /// The engine road and pit clear of everything but the track the road leaves (from half the turnout on), dry, off the plaza.

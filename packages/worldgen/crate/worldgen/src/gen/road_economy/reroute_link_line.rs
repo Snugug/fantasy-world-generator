@@ -230,7 +230,7 @@ impl LinkLine<'_> {
             .copied()
             .fold(f64::NEG_INFINITY, f64::max);
         let limit = alt_limit * (1.0 + 1e-12);
-        if !(limit > 0.0) || from == to {
+        if limit <= 0.0 || limit.is_nan() || from == to {
             return false;
         }
         let Some(alt) = self.alternative_road(net, run_keys, min_tier, (from, to), limit, tracked_box) else { return false };

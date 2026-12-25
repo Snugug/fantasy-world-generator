@@ -41,7 +41,7 @@ pub fn decide_paved_upgrades(cands: &[UpgradeCandidate], budget: &mut BTreeMap<u
             shortfall += v - p;
         }
         for &id in c.end_polity_ids.as_deref().unwrap_or(&[]) {
-            if !(shortfall > 0.0) {
+            if shortfall <= 0.0 || shortfall.is_nan() {
                 break;
             }
             let spare = f64::max(0.0, budget.get(&id).copied().unwrap_or(0.0)) - paid.get(&id).copied().unwrap_or(0.0);

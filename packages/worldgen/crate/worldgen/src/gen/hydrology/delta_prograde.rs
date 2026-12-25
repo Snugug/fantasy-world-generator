@@ -83,7 +83,7 @@ pub fn classify_river_mouth(
         && (shelf_slope >= 0.020
             || (shelf_slope >= 0.0115 && s_coast_ref >= 0.00032)
             || (shelf_slope >= 0.0065 && coastal_relief >= 25.0 && s_coast_ref >= 0.00060)
-            || (coastal_relief >= 45.0 && s_coast_ref >= 0.00050 && s_coast_ref <= 0.018))
+            || (coastal_relief >= 45.0 && (0.00050..=0.018).contains(&s_coast_ref)))
     {
         RiverMouthKind::Ria
     } else {

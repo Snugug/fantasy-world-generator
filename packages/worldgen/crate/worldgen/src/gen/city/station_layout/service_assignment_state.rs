@@ -157,7 +157,7 @@ impl<'t> ServiceAssignmentState<'t> {
 
     /// Assigns one call to its track (or two, one per direction) and appends its path(s).
     fn assign_call(&mut self, call: &StationCall, goods_path_weight: f64) {
-        if !(call.trains_per_day > 0.0) || call.ends.is_empty() {
+        if call.trains_per_day <= 0.0 || call.trains_per_day.is_nan() || call.ends.is_empty() {
             return;
         }
         let goods = call.kind == RailServiceKind::Goods;

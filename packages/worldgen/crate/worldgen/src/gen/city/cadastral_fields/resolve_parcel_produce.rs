@@ -46,8 +46,7 @@ impl Site {
             || ((style == S::GrecoRoman || style == S::IslamicPersianate) && temp_c >= 11.5)
             || (temp_c >= 14.5 && precip_mm <= 920.0 && biome != B::Desert && biome != B::Tundra);
         let is_wine_climate = is_med_or_olive_climate
-            || (temp_c >= 10.5
-                && temp_c <= 24.5
+            || ((10.5..=24.5).contains(&temp_c)
                 && precip_mm <= 1250.0
                 && biome != B::Desert
                 && biome != B::Tundra

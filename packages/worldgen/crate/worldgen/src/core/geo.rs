@@ -73,7 +73,7 @@ pub fn haversine_lat_lower_bound_meters(lon1: f64, lat1: f64, lon2: f64, lat2: f
         return 0.0;
     }
     let d_lat = deg_to_rad(lat2 - lat1).abs();
-    if !(d_lat <= std::f64::consts::PI) {
+    if d_lat > std::f64::consts::PI || d_lat.is_nan() {
         return 0.0;
     }
     radius_meters * d_lat * (1.0 - 1e-6)

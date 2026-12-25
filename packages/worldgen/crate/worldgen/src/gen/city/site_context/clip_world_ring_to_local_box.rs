@@ -111,7 +111,7 @@ pub fn build_ring_bands(item: &MeterRingWithBbox) -> Option<RingBands> {
     }
     let min_y = item.bbox[1];
     let span = item.bbox[3] - min_y;
-    if !(span > 0.0) || !span.is_finite() {
+    if span <= 0.0 || !span.is_finite() {
         return None;
     }
     for p in ring {

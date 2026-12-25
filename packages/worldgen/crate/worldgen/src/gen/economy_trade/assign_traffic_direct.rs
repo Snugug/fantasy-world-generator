@@ -84,7 +84,7 @@ fn group_pairs_by_origin(
 ) -> (Vec<usize>, Vec<usize>, Vec<(u32, u32, u32, u32)>) {
     let mut counts = vec![0usize; graph.node_count];
     for p in pairs {
-        if p.from_id == p.to_id || !(p.tonnes > 0.0) {
+        if p.from_id == p.to_id || p.tonnes <= 0.0 || p.tonnes.is_nan() {
             continue;
         }
         if let (Some(&from), Some(_)) =
@@ -107,7 +107,7 @@ fn group_pairs_by_origin(
     let mut cursor = offsets[..origins.len()].to_vec();
     let mut items = vec![(0u32, 0u32, 0u32, 0u32); total];
     for (pi, p) in pairs.iter().enumerate() {
-        if p.from_id == p.to_id || !(p.tonnes > 0.0) {
+        if p.from_id == p.to_id || p.tonnes <= 0.0 || p.tonnes.is_nan() {
             continue;
         }
         if let (Some(&from), Some(&to)) =

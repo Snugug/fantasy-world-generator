@@ -104,7 +104,7 @@ fn offshore_ocean_cells(ctx: &TectonicTopologyFindNearestCell<'_, '_>, min_u: f6
     for c in 0..ctx.n {
         let u = ctx.cell_u[c] as f64;
         let v = ctx.cell_v[c] as f64;
-        if u >= min_u && u <= max_u && v >= 0.10 && v <= 0.90 && is_clear_offshore_cell(ctx, c) {
+        if u >= min_u && u <= max_u && (0.10..=0.90).contains(&v) && is_clear_offshore_cell(ctx, c) {
             out.push(c);
         }
     }
@@ -163,7 +163,7 @@ fn stamp_island_chain(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, anchor:
         let c = ctx.find_nearest_cell(x, y, None);
         let cu = ctx.cell_u[c] as f64;
         let cv = ctx.cell_v[c] as f64;
-        if cu >= 0.13 && cu <= 0.72 && cv >= 0.08 && cv <= 0.92 && is_clear_offshore_cell(ctx, c) {
+        if (0.13..=0.72).contains(&cu) && (0.08..=0.92).contains(&cv) && is_clear_offshore_cell(ctx, c) {
             let is_major = step == 0 || step == 3;
             let peak = if is_major { ctx.rng.range(40.0, 48.0) } else { ctx.rng.range(36.0, 44.0) };
             let pow = if is_major { major_pow } else { islet_pow };
