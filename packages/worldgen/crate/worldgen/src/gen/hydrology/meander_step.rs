@@ -4,7 +4,7 @@
 
 use super::meander_confinement::{
     compact_width_scale, fine_width_gate_bounds, is_valid_migration_pt_at, local_normal_and_ds, signed_curvature_m,
-    taper_wall_blocked_disp,
+    taper_wall_blocked_disp, ChainVertex, MigrationLimits, MigrationGround,
 };
 use super::meander_disp::{biharmonic_base, gates, raw_displacement};
 use super::meander_evolution::MeanderPass;
@@ -183,7 +183,14 @@ impl MeanderStep {
             for k in 0..disp_c.len() {
                 let i = base_i + k;
                 let mut c_hint = if ch_c[k] != 0 { ch_c[k] } else { carry_cell };
-                match vertex_move(pass, prev, prof, f, (upstream_min[i], &mut c_hint), &mut st_c[k], &mut sampler, i) {
+                match vertex_move(
+                    pass,
+                    StepStart { prev, prof, f },
+                    (upstream_min[i], &mut c_hint),
+                    &mut st_c[k],
+                    &mut sampler,
+                    i,
+                ) {
                     Move::Hold => {}
                     Move::To(p, d) => {
                         base_c[k] = p;
@@ -230,18 +237,24 @@ impl MeanderStep {
     }
 }
 
+/// What one migration step starts from: the previous centerline, its channel profile and its curvature field.
+#[derive(Clone, Copy)]
+struct StepStart<'p> {
+    prev: &'p [Point2D],
+    prof: &'p ChannelProfile,
+    f: &'p CurvatureField,
+}
+
 /// Vertex `i`'s move in this step, from the previous centerline `prev`.
-#[allow(clippy::too_many_arguments)]
 fn vertex_move(
     pass: &MeanderPass<'_>,
-    prev: &[Point2D],
-    prof: &ChannelProfile,
-    f: &CurvatureField,
+    from: StepStart<'_>,
     (upstream_min, cell_hint): (f64, &mut usize),
     st_cache: &mut (Point2D, (usize, f64)),
     sampler: &mut GroundSampler<'_>,
     i: usize,
 ) -> Move {
+    let StepStart { prev, prof, f } = from;
     let n = prev.len();
     let Some(g) = gates(pass, prof, i, n) else { return Move::Hold };
     let (cur_v, cur_dist) = if st_cache.0 == prev[i] {
@@ -260,19 +273,17 @@ fn vertex_move(
     }
     let cand_station = pass.valley.station_near(pass.surf, cand, Some(cur_v));
     let valid = is_valid_migration_pt_at(
-        pass.surf,
-        pass.grid,
+        MigrationGround { surf: pass.surf, grid: pass.grid, valley: pass.valley, h_source: pass.h_source },
         cand,
-        pass.valley,
         cand_station,
-        pass.h_source,
-        upstream_min,
-        g.freedom,
-        prof.widths[i],
-        pass.belt_mult,
-        pass.capture_oxbows,
-        i,
-        n,
+        MigrationLimits {
+            upstream_elev: upstream_min,
+            freedom: g.freedom,
+            width_m: prof.widths[i],
+            belt_mult: pass.belt_mult,
+            is_fine_pass: pass.capture_oxbows,
+        },
+        ChainVertex { idx: i, n },
         cell_hint,
         sampler,
     );

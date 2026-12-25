@@ -1,14 +1,15 @@
 //! Post-Phase-3 global river-crossing guard & post-finalization global oxbow sweeping helpers
 //! for `finalize_rivers.rs`.
 
+use super::finalize_ahead::StemWater;
 use super::confluence_hydraulics::enforce_tributary_confluence_widths;
-use super::confluence_join::{attach_acute_confluence_to_parent, ConfluenceResult};
+use super::confluence_join::{attach_acute_confluence_to_parent, ConfluenceResult, ParentJoinHint};
 use super::meander_resample::compute_slopes_and_widths_capped;
 use super::oxbow_validate::{build_world_oxbow_context, OxbowSetting};
 use super::river_grid::{prune_local_self_crossings, relax_sharp_bends, ExcisedOxbow, RiverSpatialGrid};
 use super::finalize_rivers::EvolvedMainStem;
 use super::terrain_surface::HydroSurface;
-use crate::core::{River, RiverChannel, RiverMouthKind, RiverWaterPolygon};
+use crate::core::{River, RiverMouthKind};
 use crate::gen::spline::Point2D;
 use crate::jsb::Float32Array;
 use rayon::prelude::*;
@@ -80,9 +81,7 @@ impl CrossingGuard<'_> {
                 surf,
                 finalized_grid,
                 rivers,
-                p_slot,
-                pv,
-                max_pv,
+                ParentJoinHint { parent_slot: p_slot, raw_v_hint: pv, max_parent_v: max_pv },
                 &mut ev.pts,
                 &mut ev.flux,
             ) else {
@@ -115,9 +114,7 @@ impl CrossingGuard<'_> {
             self.surf,
             self.finalized_grid,
             self.rivers,
-            hit_r,
-            hint,
-            max_pv,
+            ParentJoinHint { parent_slot: hit_r, raw_v_hint: hint, max_parent_v: max_pv },
             &mut ev.pts,
             &mut ev.flux,
         ) else {
@@ -256,18 +253,15 @@ pub(super) fn smooth_post_branching_seams(
 
 /// Registers a finalized stem and ALL its finalized channels in `finalized_grid`, queues any
 /// excised oxbows for global post-finalization sweeping, and packs the final `River` struct.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn register_and_pack_river(
     ev: EvolvedMainStem,
     r_slot: usize,
     mouth_blends: Vec<f64>,
-    mouth_opening_span: Option<[[f64; 2]; 2]>,
-    source_opening_span: Option<[[f64; 2]; 2]>,
-    all_channels: Vec<RiverChannel>,
-    all_polys: Vec<RiverWaterPolygon>,
+    water: StemWater,
     finalized_grid: &mut RiverSpatialGrid,
     pending_oxbows: &mut Vec<PendingOxbows>,
 ) -> River {
+    let StemWater { mouth_opening_span, source_opening_span, all_channels, all_polys } = water;
     if !ev.excised_oxbows.is_empty() {
         let w_end = ev.widths.last().copied().unwrap_or(24.0);
         let estuary_lb = if ev.mouth_wid == 0 { (w_end * 40.0).clamp(4500.0, 14000.0) } else { 0.0 };

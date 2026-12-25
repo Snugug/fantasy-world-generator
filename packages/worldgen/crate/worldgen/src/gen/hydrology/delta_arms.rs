@@ -4,10 +4,10 @@
 
 use super::delta_clearance::{arm_retouches_existing, ExistingDeltaArm};
 use super::delta_emit::BuiltDeltaArm;
-use super::delta_fan::angle_diff;
+use super::delta_fan::{angle_diff, DeltaSetting};
 use super::delta_fork::fork_headings;
 use super::delta_profile::{compute_delta_arm_profile, compute_delta_opening_span};
-use super::delta_sectors::{split_midfan_sectors, ChildSplitPair};
+use super::delta_sectors::{split_midfan_sectors, ChildSplitPair, FanSplit, ArmCourse};
 use super::delta_trace::trace_sinuous_distributary;
 use super::river_grid::{prune_local_self_crossings, relax_sharp_bends, RiverSpatialGrid};
 use super::terrain_surface::HydroSurface;
@@ -116,19 +116,19 @@ fn trace_arm(
     let seek_shore = !plan.should_split;
     let trace = |target: f64, calm: f64, salt: f64| {
         let (pts, reached_water, shore, end_heading) = trace_sinuous_distributary(
-            site.surf,
-            site.world_grid,
-            site.self_river_idx,
-            arm.start,
-            arm.start_heading,
-            target,
-            arm.ang_min,
-            arm.ang_max,
-            plan.expected_len,
-            plan.w_base,
+            DeltaSetting { surf: site.surf, world_grid: site.world_grid, self_river_idx: site.self_river_idx },
+            ArmCourse {
+                start: arm.start,
+                start_heading: arm.start_heading,
+                target_angle: target,
+                ang_min: arm.ang_min,
+                ang_max: arm.ang_max,
+                expected_len_m: plan.expected_len,
+                arm_w_m: plan.w_base,
+                seek_shore,
+                calm_factor: calm,
+            },
             site.mouth_wid,
-            seek_shore,
-            calm,
             existing,
             salt,
         );
@@ -220,7 +220,15 @@ fn fork_children(
     let collar = if m >= 3 { vec![(parent.pts[m - 3], parent.widths[m - 3]), (parent.pts[m - 2], parent.widths[m - 2])] } else { Vec::new() };
     let rem = (plan.ray_dist_m - plan.expected_len).max(4_200.0);
     let s: ChildSplitPair =
-        split_midfan_sectors(site.surf, end_pt, end_heading, arm.ang_min, arm.ang_max, rem, site.fan_len * 2.1, site.mouth_wid, arm.is_primary, rng);
+        split_midfan_sectors(
+            site.surf,
+            FanSplit { end_pt, end_heading, ang_min: arm.ang_min, ang_max: arm.ang_max },
+            rem,
+            site.fan_len * 2.1,
+            site.mouth_wid,
+            arm.is_primary,
+            rng,
+        );
     let heads = fork_headings(end_heading, &[(s.sec_ang, 1.0 - s.dom_share), (s.dom_ang, s.dom_share)]);
     let child = |head: f64, (lo, hi, ang, dist): (f64, f64, f64, f64), share: f64, w: f64, dominant: bool| ArmSpec {
         start: end_pt,

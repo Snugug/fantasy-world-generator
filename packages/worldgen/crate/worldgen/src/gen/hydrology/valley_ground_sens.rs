@@ -67,6 +67,26 @@ fn finish_eval(land_mode: u8, w_sum: f64, h_sum: f64, land_w: f64, land_h: f64, 
     raw + (coastal_floor.max(raw) - raw) * shelf_blend
 }
 
+/// A point on the ground and the cell it lies in.
+#[derive(Clone, Copy)]
+struct GroundSpot {
+    cell: usize,
+    lon: f64,
+    lat: f64,
+}
+
+/// A cell and the height it is moved to.
+#[derive(Clone, Copy)]
+struct CellMove {
+    moved_id: u32,
+    moved_h: f64,
+}
+
+impl CellMove {
+    /// No cell moved.
+    const NONE: CellMove = CellMove { moved_id: u32::MAX, moved_h: 0.0 };
+}
+
 impl SensScratch {
     /// Clears cached cell gradient bases at the start of each polyline (elevations are read-only
     /// across all vertices of a polyline within a pass, so each cell's `GradBase` is built once).
@@ -87,18 +107,16 @@ impl SensScratch {
         idx
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn prepare_point(
         &mut self,
         state: &WorldState,
         elev: &[f32],
         is_low: bool,
-        cell: usize,
-        lon: f64,
-        lat: f64,
+        spot: GroundSpot,
         land_mode: u8,
         cover: &[GroundCand],
     ) {
+        let GroundSpot { cell, lon, lat } = spot;
         let mut cands = if is_low { std::mem::take(&mut self.low_pt.cands) } else { std::mem::take(&mut self.at_pt.cands) };
         cands.clear();
         let (mut w_sum, mut h_sum, mut land_w, mut land_h) = (0.0, 0.0, 0.0, 0.0);
@@ -134,17 +152,16 @@ impl SensScratch {
         *dst = EvalPoint { cell, land_mode, at_site_id, w_sum, h_sum, land_w, land_h, cands };
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn eval_point_delta(
         pt: &EvalPoint,
         grads: &[GradBase],
         nbs: &[NbGeom],
         elev: &[f32],
-        moved_id: u32,
-        moved_h: f64,
+        moved: CellMove,
         affected: &[(u8, u16, u16)],
         want_low: u8,
     ) -> f64 {
+        let CellMove { moved_id, moved_h } = moved;
         if let Some(site_id) = pt.at_site_id {
             return if site_id == moved_id as usize { moved_h } else { elev[site_id] as f64 };
         }
@@ -181,20 +198,22 @@ impl SensScratch {
         cells: &[usize],
         parts: &mut Vec<f64>,
     ) {
-        self.prepare_point(state, elev, false, at_info.0, at_info.1, at_info.2, at_info.3, at_info.4);
-        self.prepare_point(state, elev, true, low_info.0, low_info.1, low_info.2, low_info.3, low_info.4);
-        let base_at = Self::eval_point_delta(&self.at_pt, &self.grads, &self.nbs, elev, u32::MAX, 0.0, &[], 0);
-        let base_low = Self::eval_point_delta(&self.low_pt, &self.grads, &self.nbs, elev, u32::MAX, 0.0, &[], 1);
+        let at = GroundSpot { cell: at_info.0, lon: at_info.1, lat: at_info.2 };
+        let low = GroundSpot { cell: low_info.0, lon: low_info.1, lat: low_info.2 };
+        self.prepare_point(state, elev, false, at, at_info.3, at_info.4);
+        self.prepare_point(state, elev, true, low, low_info.3, low_info.4);
+        let base_at = Self::eval_point_delta(&self.at_pt, &self.grads, &self.nbs, elev, CellMove::NONE, &[], 0);
+        let base_low = Self::eval_point_delta(&self.low_pt, &self.grads, &self.nbs, elev, CellMove::NONE, &[], 1);
         let before = base_at - base_low;
         self.build_hit_index(state, cells);
         parts.clear();
         for (ci, &c) in cells.iter().enumerate() {
             let (s, len, has_low) = self.hit_ranges[ci];
             let affected = &self.hits[s as usize..(s + len) as usize];
-            let (moved_id, moved_h) = (c as u32, (elev[c] - 1.0) as f64);
-            let at_h = Self::eval_point_delta(&self.at_pt, &self.grads, &self.nbs, elev, moved_id, moved_h, affected, 0);
+            let moved = CellMove { moved_id: c as u32, moved_h: (elev[c] - 1.0) as f64 };
+            let at_h = Self::eval_point_delta(&self.at_pt, &self.grads, &self.nbs, elev, moved, affected, 0);
             let low_h = if has_low || self.low_pt.cell == c || self.low_pt.at_site_id == Some(c) {
-                Self::eval_point_delta(&self.low_pt, &self.grads, &self.nbs, elev, moved_id, moved_h, affected, 1)
+                Self::eval_point_delta(&self.low_pt, &self.grads, &self.nbs, elev, moved, affected, 1)
             } else {
                 base_low
             };

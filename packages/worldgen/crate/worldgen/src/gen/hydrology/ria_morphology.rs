@@ -85,20 +85,27 @@ pub fn offshore_shelf_depth_near(surf: &HydroSurface<'_>, p: Point2D) -> f64 {
     if cnt > 0 { sum / cnt as f64 } else { -120.0 }
 }
 
+/// A ria's banks along its centerline: each bank's half-width, the distance from the mouth and the
+/// mouth blend at each vertex.
+#[derive(Clone, Copy)]
+pub struct RiaBanks<'p> {
+    pub left_hw: &'p [f64],
+    pub right_hw: &'p [f64],
+    pub dist_from_mouth: &'p [f64],
+    pub mouth_blends: &'p [f64],
+}
+
 /// Generates 2–5 drowned dendritic lateral valley side-cove polygons branching off a Ria's
 /// inundated lower reach, following local lower-elevation side gullies on `TerrainGround`.
-#[allow(clippy::too_many_arguments)]
 pub fn build_ria_drowned_coves(
     surf: &HydroSurface<'_>,
     pts: &[Point2D],
-    left_hw: &[f64],
-    right_hw: &[f64],
-    dist_from_mouth: &[f64],
-    mouth_blends: &[f64],
+    banks: RiaBanks<'_>,
     lb: f64,
     mouth_target: u8,
     rng: &mut Prng,
 ) -> Vec<RiverWaterPolygon> {
+    let RiaBanks { left_hw, right_hw, dist_from_mouth, mouth_blends } = banks;
     let n = pts.len();
     if n < 8 {
         return Vec::new();

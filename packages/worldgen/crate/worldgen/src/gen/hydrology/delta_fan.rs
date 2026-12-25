@@ -76,19 +76,25 @@ impl CoastalFanArc {
     }
 }
 
+/// Where a delta is built: the ground, the rivers already laid, and which of them this river is.
+#[derive(Clone, Copy)]
+pub struct DeltaSetting<'p> {
+    pub surf: &'p HydroSurface<'p>,
+    pub world_grid: &'p RiverSpatialGrid,
+    pub self_river_idx: usize,
+}
+
 /// Casts 33 rays spanning `±120°` around `shore_ang` from `apex_pt` to discover the real
 /// contiguous seaward prograded cape arc (immune to oblique approach angles and `±PI` wraparound).
-#[allow(clippy::too_many_arguments)]
 pub fn discover_coastal_fan_arc(
-    surf: &HydroSurface<'_>,
-    world_grid: &RiverSpatialGrid,
-    self_river_idx: usize,
+    setting: DeltaSetting<'_>,
     apex_pt: Point2D,
     init_tangent: f64,
     shore_pt: Point2D,
     fan_len: f64,
     mouth_wid: i32,
 ) -> CoastalFanArc {
+    let DeltaSetting { surf, world_grid, self_river_idx } = setting;
     let m_lon = surf.m_per_deg_lon(apex_pt[1]);
     let shore_ang = ((shore_pt[1] - apex_pt[1]) * surf.m_per_deg_lat)
         .atan2((shore_pt[0] - apex_pt[0]) * m_lon);

@@ -8,21 +8,28 @@ use crate::core::{Prng, RiverChannel, RiverChannelKind, RiverIslandKind};
 use crate::gen::spline::Point2D;
 use crate::jsb::Float32Array;
 
+/// Where a braid's bars may lie about its spine: the belt's outer edge on each side and the main
+/// thread's offset at each vertex, and the side the main thread keeps to.
+#[derive(Clone, Copy)]
+pub struct BarLanes<'p> {
+    pub left_outer: &'p [f64],
+    pub right_outer: &'p [f64],
+    pub main_off_arr: &'p [f64],
+    pub main_side: f64,
+}
+
 /// Synthesizes `2..=7` staggered dry gravel & alluvial bar polygon holes strictly inside the
 /// braidplain and strictly clear of the navigable main thalweg `main_off_arr`.
-#[allow(clippy::too_many_arguments)]
 pub fn synthesize_braid_bars(
     surf: &HydroSurface<'_>,
     orig_spine: &[Point2D],
-    left_outer: &[f64],
-    right_outer: &[f64],
-    main_off_arr: &[f64],
-    main_side: f64,
+    belt: BarLanes<'_>,
     w_avg: f64,
     max_belt_hw: f64,
     span_m: f64,
     rng: &mut Prng,
 ) -> Vec<(Vec<Point2D>, RiverIslandKind)> {
+    let BarLanes { left_outer, right_outer, main_off_arr, main_side } = belt;
     let seg_n = orig_spine.len();
     let mut bars: Vec<(Vec<Point2D>, RiverIslandKind)> = Vec::new();
     let n_rows = if max_belt_hw >= 230.0 { 2usize } else { 1usize };

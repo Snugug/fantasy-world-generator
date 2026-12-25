@@ -2,7 +2,7 @@
 //! on one side and a secondary channel on the other.
 
 use super::bank_polygons::{build_streamlined_island, teardrop_envelope};
-use super::branching_braid::{quintic_bell, unit_normal_at};
+use super::branching_braid::{quintic_bell, unit_normal_at, SplitReach};
 use super::terrain_surface::HydroSurface;
 use crate::core::{Prng, RiverChannel, RiverChannelKind};
 use crate::gen::spline::Point2D;
@@ -39,18 +39,15 @@ pub(super) type BuiltIslandSplit = (Vec<Point2D>, RiverChannel, Vec<(f64, f64)>)
 ///    everywhere!) with `C²` quintic end ramps -> mathematically impossible to pinch shut!
 /// 3. Shifts `pts[start..=end]` strictly along the open-water main thalweg and returns exact
 ///    `(left_hw, right_hw)` measured from the shifted `pts` so the trunk sweeps as ONE continuous ribbon!
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_coupled_island_split(
     surf: &HydroSurface<'_>,
     pts: &mut [Point2D],
-    flux: &[f64],
-    widths: &[f64],
-    start: usize,
-    end: usize,
+    reach: SplitReach<'_>,
     island_w_m: f64,
     nav_threshold: f64,
     rng: &mut Prng,
 ) -> Option<BuiltIslandSplit> {
+    let SplitReach { flux, widths, start, end } = reach;
     let seg_n = end - start + 1;
     let side_sign = if rng.next() < 0.5 { 1.0 } else { -1.0 }; // +1 => secondary LEFT, main RIGHT
     let sec_share = 0.28 + 0.16 * rng.next();

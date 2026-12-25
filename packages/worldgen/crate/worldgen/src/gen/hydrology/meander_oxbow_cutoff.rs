@@ -8,7 +8,7 @@
 
 use super::meander_confinement::{
     belt_half_width_m, is_valid_migration_pt, local_normal_and_ds, signed_curvature_m, smooth_erodibility,
-    taper_wall_blocked_disp,
+    taper_wall_blocked_disp, ChainVertex, MigrationLimits, MigrationGround,
 };
 use super::meander_resample::{compute_dist_to_mouth, compute_slopes_and_widths, floodplain_freedom, smooth_centerline_dry, smoothstep};
 use super::river_grid::{excise_neck_cutoffs, ExcisedOxbow, RiverSpatialGrid};
@@ -18,19 +18,16 @@ use crate::gen::spline::Point2D;
 
 /// Evolves up to `2` mature flat-floodplain bend apices locally under Howard–Knutson migration
 /// to genuine neck-cutoff excision, committing ONLY when a clean horseshoe cutoff occurs.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn mature_floodplain_bend_cutoffs(
-    surf: &HydroSurface<'_>,
-    grid: &RiverSpatialGrid,
+    ground: MigrationGround<'_>,
     pts: &mut Vec<Point2D>,
     flux: &mut Vec<f64>,
-    valley: &ValleyAxis<'_>,
-    h_source: f64,
     is_lake_outlet: bool,
     is_ocean_mouth: bool,
     decay_min_m: f64,
     oxbows: &mut Vec<ExcisedOxbow>,
 ) {
+    let MigrationGround { surf, grid, valley, h_source } = ground;
     if !oxbows.is_empty() || pts.len() < 48 {
         return;
     }
@@ -262,18 +259,16 @@ impl BendCutoffTrial<'_> {
             let (base_p, disp) = self.bank_migration(s, trial_widths[i], i, freedom, win_taper);
             let cand = surf.offset_m(base_p, -s.normals[i - o][0] * disp, -s.normals[i - o][1] * disp);
             if is_valid_migration_pt(
-                surf,
-                self.grid,
+                MigrationGround { surf, grid: self.grid, valley: self.valley, h_source: self.h_source },
                 cand,
-                self.valley,
-                self.h_source,
-                run_min_e,
-                freedom,
-                trial_widths[i],
-                22.0,
-                true,
-                i,
-                m,
+                MigrationLimits {
+                    upstream_elev: run_min_e,
+                    freedom,
+                    width_m: trial_widths[i],
+                    belt_mult: 22.0,
+                    is_fine_pass: true,
+                },
+                ChainVertex { idx: i, n: m },
                 &mut cell_hint,
             ) {
                 s.step_base[i - o] = base_p;

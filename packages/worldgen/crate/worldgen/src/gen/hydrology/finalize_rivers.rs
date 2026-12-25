@@ -57,20 +57,25 @@ impl EvolvedMainStem {
     }
 }
 
+/// The evolved main stems, and the emptied grid they are registered in afresh as they are finalized.
+pub struct EvolvedStems {
+    pub stems: Vec<EvolvedMainStem>,
+    pub grid: RiverSpatialGrid,
+}
+
 /// Finalizes all evolved rivers in strict topological order (parents before tributaries) using a
 /// emptied `finalized_grid`, sweeps globally-disjoint oxbows, reconciles freshwater lakes,
 /// incises valleys, and detects 4-regime waterfalls.
-#[allow(clippy::too_many_arguments)]
 pub fn finalize_evolved_rivers(
     state: &mut WorldState,
     tg: &mut TerrainGround,
     hydro_static: &HydroStaticData,
     mb: &HydrologyMajorBasins,
     cr: &mut HydrologyCellRunoff,
-    evolved: Vec<EvolvedMainStem>,
-    (_pending_deltas, mut finalized_grid): (&[(usize, i32)], RiverSpatialGrid),
+    evolved: EvolvedStems,
     river_nav_threshold: f64,
 ) {
+    let EvolvedStems { stems: evolved, grid: mut finalized_grid } = evolved;
     let order = topological_order_stems(&evolved);
     let pinned_offset = cr.rivers.len() - evolved.len();
     let mut finalized_slot_by_id: FxHashMap<u32, usize> = FxHashMap::default();

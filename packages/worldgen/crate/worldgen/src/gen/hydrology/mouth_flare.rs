@@ -3,7 +3,7 @@
 
 use super::bank_polygons::build_streamlined_island;
 use super::delta_prograde::dry_coastal_slope;
-use super::ria_morphology::build_ria_drowned_coves;
+use super::ria_morphology::{build_ria_drowned_coves, RiaBanks};
 use super::terrain_surface::HydroSurface;
 use crate::core::{Prng, RiverIslandKind, RiverMouthKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
@@ -206,10 +206,12 @@ impl<'a> MouthFlare<'a> {
         self.extra_polys.extend(build_ria_drowned_coves(
             surf,
             pts,
-            &self.left_hw,
-            &self.right_hw,
-            &self.dist_from_mouth,
-            &self.mouth_blends,
+            RiaBanks {
+                left_hw: &self.left_hw,
+                right_hw: &self.right_hw,
+                dist_from_mouth: &self.dist_from_mouth,
+                mouth_blends: &self.mouth_blends,
+            },
             lb,
             mouth_target,
             rng,

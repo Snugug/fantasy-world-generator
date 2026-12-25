@@ -17,23 +17,28 @@ pub struct EndpointAlignResult {
     pub shore_outward_normal: Option<[f64; 2]>,
 }
 
+/// A main stem's per-vertex arrays, all the same length: centerline, flux, width, slope and mouth blend.
+pub struct StemArrays<'p> {
+    pub pts: &'p mut Vec<Point2D>,
+    pub flux: &'p mut Vec<f64>,
+    pub widths: &'p mut Vec<f64>,
+    pub slopes: &'p mut Vec<f64>,
+    pub mouth_blends: &'p mut Vec<f64>,
+}
+
 /// Aligns a river's lake source head (if `source_lake_wid.is_some()`) and ocean/lake mouth tail
 /// (if `mouth_wid >= 0 && mouth_kind != Delta`) strictly against rendered `WaterBoundaryIndex`
 /// rings. Mutates all parallel per-vertex vectors atomically!
-#[allow(clippy::too_many_arguments)]
 pub fn align_river_endpoints(
     surf: &HydroSurface<'_>,
     finalized_grid: &RiverSpatialGrid,
-    pts: &mut Vec<Point2D>,
-    flux: &mut Vec<f64>,
-    widths: &mut Vec<f64>,
-    slopes: &mut Vec<f64>,
-    mouth_blends: &mut Vec<f64>,
+    stem: StemArrays<'_>,
     source_lake_wid: Option<i32>,
     mouth_wid: i32,
     mouth_kind: RiverMouthKind,
     last_conf_idx: Option<usize>,
 ) -> EndpointAlignResult {
+    let StemArrays { pts, flux, widths, slopes, mouth_blends } = stem;
     let mut prepended_lake_start = false;
     let mut source_opening_span = None;
     let mut shore_pt = None;

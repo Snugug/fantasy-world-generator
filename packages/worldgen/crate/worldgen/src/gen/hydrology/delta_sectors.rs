@@ -138,21 +138,27 @@ fn two_way_apex_sectors(fan: &CoastalFanArc, left_room: f64, right_room: f64, fa
     ]
 }
 
+/// Where a distributary splits mid-fan: the point, its heading there, and the sector it may spread over.
+#[derive(Clone, Copy)]
+pub struct FanSplit {
+    pub end_pt: Point2D,
+    pub end_heading: f64,
+    pub ang_min: f64,
+    pub ang_max: f64,
+}
+
 /// Partitions a mid-fan arm sector `[ang_min, ang_max]` into two well-separated child sectors
 /// (`>= 12°..24°` gap) validated against real rendered coastlines via `raycast_sector_from`.
-#[allow(clippy::too_many_arguments)]
 pub fn split_midfan_sectors(
     surf: &HydroSurface<'_>,
-    end_pt: Point2D,
-    end_heading: f64,
-    ang_min: f64,
-    ang_max: f64,
+    split: FanSplit,
     rem_fallback: f64,
     max_ray: f64,
     mouth_wid: i32,
     is_primary: bool,
     rng: &mut Prng,
 ) -> ChildSplitPair {
+    let FanSplit { end_pt, end_heading, ang_min, ang_max } = split;
     let sector_span = (ang_max - ang_min).abs();
     let mid_ang = 0.5 * (ang_min + ang_max) + (rng.next() - 0.5) * sector_span * 0.14;
     let h_gap = (sector_span * 0.15).clamp(0.10, 0.21);
@@ -197,4 +203,19 @@ pub fn split_midfan_sectors(
             sec_dist: left_d,
         }
     }
+}
+
+/// The course asked of one distributary: where and which way it starts, the bearing it makes for and
+/// the sector it must keep to, its expected length and width, and how it wanders.
+#[derive(Clone, Copy)]
+pub struct ArmCourse {
+    pub start: Point2D,
+    pub start_heading: f64,
+    pub target_angle: f64,
+    pub ang_min: f64,
+    pub ang_max: f64,
+    pub expected_len_m: f64,
+    pub arm_w_m: f64,
+    pub seek_shore: bool,
+    pub calm_factor: f64,
 }

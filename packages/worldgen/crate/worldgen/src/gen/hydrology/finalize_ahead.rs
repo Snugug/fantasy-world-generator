@@ -11,7 +11,7 @@ use super::finalize_rivers::EvolvedMainStem;
 use super::finalize_stem::{ConfluenceHints, FinalizedStem, StemFinalizer};
 use super::river_grid::RiverSpatialGrid;
 use super::terrain_surface::HydroSurface;
-use crate::core::River;
+use crate::core::{River, RiverChannel, RiverWaterPolygon};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -118,10 +118,12 @@ impl FinalizedRivers<'_> {
             stem.ev,
             r_slot,
             stem.mouth_blends,
-            stem.mouth_opening_span,
-            stem.source_opening_span,
-            stem.channels,
-            stem.polys,
+            StemWater {
+                mouth_opening_span: stem.mouth_opening_span,
+                source_opening_span: stem.source_opening_span,
+                all_channels: stem.channels,
+                all_polys: stem.polys,
+            },
             self.finalized_grid,
             &mut self.pending_oxbows,
         );
@@ -139,4 +141,12 @@ fn window_len(rest: &[usize], waiting: &[Option<EvolvedMainStem>], index_by_id: 
     };
     let more = rest.iter().take(WINDOW).skip(1).take_while(|&&ei| !parent_waits(ei)).count();
     1 + more
+}
+
+/// A finalized stem's water: the openings at its mouth and source, its channels and its water polygons.
+pub(crate) struct StemWater {
+    pub(crate) mouth_opening_span: Option<[[f64; 2]; 2]>,
+    pub(crate) source_opening_span: Option<[[f64; 2]; 2]>,
+    pub(crate) all_channels: Vec<RiverChannel>,
+    pub(crate) all_polys: Vec<RiverWaterPolygon>,
 }

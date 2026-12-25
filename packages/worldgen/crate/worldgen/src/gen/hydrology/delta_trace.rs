@@ -4,8 +4,9 @@
 //! (zero periodic sine waves, zero straight CAD rays!), and smooth coastline-normal steering
 //! (`incidence >= 40°`).
 
+use super::delta_sectors::ArmCourse;
 use super::delta_clearance::{violates_arm_clearance, ExistingDeltaArm};
-use super::delta_fan::angle_diff;
+use super::delta_fan::{angle_diff, DeltaSetting};
 use super::delta_profile::align_delta_mouth_incidence;
 use super::delta_trace_course::{FanPeel, OuDrift};
 use super::river_grid::RiverSpatialGrid;
@@ -43,24 +44,25 @@ struct ArmTracer<'a> {
 
 /// Traces a single organically curving delta distributary leaving its fork along
 /// `start_heading`, avoiding both sibling delta arms and ALL other rivers in `world_grid`.
-#[allow(clippy::too_many_arguments)]
 pub fn trace_sinuous_distributary(
-    surf: &HydroSurface<'_>,
-    world_grid: &RiverSpatialGrid,
-    self_river_idx: usize,
-    start: Point2D,
-    start_heading: f64,
-    target_angle: f64,
-    ang_min: f64,
-    ang_max: f64,
-    expected_len_m: f64,
-    arm_w_m: f64,
+    setting: DeltaSetting<'_>,
+    course: ArmCourse,
     mouth_wid: i32,
-    seek_shore: bool,
-    calm_factor: f64,
     existing_arms: &[ExistingDeltaArm<'_>],
     salt: f64,
 ) -> (Vec<Point2D>, bool, Option<Point2D>, f64) {
+    let ArmCourse {
+        start,
+        start_heading,
+        target_angle,
+        ang_min,
+        ang_max,
+        expected_len_m,
+        arm_w_m,
+        seek_shore,
+        calm_factor,
+    } = course;
+    let DeltaSetting { surf, world_grid, self_river_idx } = setting;
     let eff_len = expected_len_m.max(2_600.0);
     let step_m = (arm_w_m * 1.45).clamp(210.0, 320.0);
     let step_budget = if seek_shore { eff_len * 2.85 } else { eff_len * 1.45 };
@@ -249,9 +251,7 @@ impl ArmTracer<'_> {
         }
         self.pts.push(shore);
         align_delta_mouth_incidence(
-            surf,
-            world_grid,
-            self.self_river_idx,
+            DeltaSetting { surf, world_grid, self_river_idx: self.self_river_idx },
             self.start,
             self.arm_w_m,
             self.existing_arms,

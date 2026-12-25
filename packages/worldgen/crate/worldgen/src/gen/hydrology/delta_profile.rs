@@ -1,6 +1,7 @@
 //! Delta distributary width profiles (`C¹` Hermite bifurcation tapers with zero `|--|` step-seams),
 //! parent-collar ribbon welding, mouth-bar islands, and exact coastal opening spans.
 
+use super::delta_fan::DeltaSetting;
 use super::delta_clearance::{violates_arm_clearance, ExistingDeltaArm};
 use super::river_grid::RiverSpatialGrid;
 use super::terrain_surface::HydroSurface;
@@ -166,11 +167,8 @@ pub fn compute_delta_arm_profile(
 
 /// Ensures the final coastal approach of a delta distributary meets the shoreline cleanly
 /// (`incidence >= 40°`) without crossing sibling arms or other rivers.
-#[allow(clippy::too_many_arguments)]
 pub fn align_delta_mouth_incidence(
-    surf: &HydroSurface<'_>,
-    world_grid: &RiverSpatialGrid,
-    self_river_idx: usize,
+    setting: DeltaSetting<'_>,
     start: Point2D,
     arm_w_m: f64,
     existing_arms: &[ExistingDeltaArm<'_>],
@@ -178,6 +176,7 @@ pub fn align_delta_mouth_incidence(
     shore: Point2D,
     wn: [f64; 2],
 ) {
+    let DeltaSetting { surf, world_grid, self_river_idx } = setting;
     let n = pts.len();
     if n < 5 {
         return;

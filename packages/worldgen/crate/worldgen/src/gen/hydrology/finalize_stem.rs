@@ -2,17 +2,17 @@
 //! re-routing, shoreline alignment, crossing guards, delta and branching, and trunk sweeping.
 //! Nothing here changes the finalized rivers: the finished stem is handed back to be registered.
 
-use super::branching::generate_river_branching;
+use super::branching::{generate_river_branching, ChainMarks};
 use super::confluence_hydraulics::{
     collect_parent_confluence_verts, enforce_parent_confluence_continuity, enforce_tributary_confluence_widths,
     project_confluence_targets,
 };
-use super::confluence_join::attach_acute_confluence_to_parent;
+use super::confluence_join::{attach_acute_confluence_to_parent, ParentJoinHint};
 use super::meander_resample::compute_slopes_and_widths_capped;
-use super::outlets_and_banks::build_outlets_and_trunk_polygons;
+use super::outlets_and_banks::{build_outlets_and_trunk_polygons, TrunkCover, StemEnds};
 use super::river_grid::{prune_local_self_crossings, relax_sharp_bends, RiverSpatialGrid};
-use super::shoreline_entry::{align_river_endpoints, EndpointAlignResult};
-use super::stem_delta::apply_or_fallback_delta;
+use super::shoreline_entry::{align_river_endpoints, EndpointAlignResult, StemArrays};
+use super::stem_delta::{apply_or_fallback_delta, ConfluenceSpan, DeltaWorld};
 use super::finalize_rivers::EvolvedMainStem;
 use super::crossing_guard::{smooth_post_branching_seams, CrossingGuard};
 use super::terrain_surface::HydroSurface;
@@ -133,11 +133,13 @@ impl StemFinalizer<'_> {
         let align = align_river_endpoints(
             surf,
             self.finalized_grid,
-            &mut ev.pts,
-            &mut ev.flux,
-            &mut ev.widths,
-            &mut ev.slopes,
-            &mut mouth_blends,
+            StemArrays {
+                pts: &mut ev.pts,
+                flux: &mut ev.flux,
+                widths: &mut ev.widths,
+                slopes: &mut ev.slopes,
+                mouth_blends: &mut mouth_blends,
+            },
             ev.source_lake_wid,
             ev.mouth_wid,
             ev.mouth_kind,
@@ -179,9 +181,7 @@ impl StemFinalizer<'_> {
             self.surf,
             self.finalized_grid,
             self.rivers,
-            p_slot,
-            hint_v,
-            max_pv,
+            ParentJoinHint { parent_slot: p_slot, raw_v_hint: hint_v, max_parent_v: max_pv },
             &mut ev.pts,
             &mut ev.flux,
         )?;
@@ -230,15 +230,16 @@ impl StemFinalizer<'_> {
         let last_conf = conf_verts.iter().copied().max();
         let wf_verts = predetect_knickpoint_verts(surf, &ev.pts, &ev.flux);
         let delta_out = apply_or_fallback_delta(
-            surf,
-            self.finalized_grid,
-            self.rivers,
-            self.delta_apex_by_id,
+            DeltaWorld {
+                surf,
+                finalized_grid: self.finalized_grid,
+                rivers: self.rivers,
+                delta_apex_by_id: self.delta_apex_by_id,
+            },
             r_slot,
             ev,
             mouth_blends,
-            first_conf,
-            last_conf,
+            ConfluenceSpan { first_conf, last_conf },
             self.river_nav_threshold,
             rng,
         );
@@ -254,9 +255,7 @@ impl StemFinalizer<'_> {
             &mut ev.pts,
             &ev.flux,
             &mut ev.widths,
-            &ev.slopes,
-            &wf_verts,
-            conf_verts,
+            ChainMarks { slopes: &ev.slopes, waterfall_verts: &wf_verts, confluence_verts: conf_verts },
             self.river_nav_threshold,
             rng,
         );
@@ -301,14 +300,18 @@ impl StemFinalizer<'_> {
             &ev.pts,
             &ev.flux,
             &mut ev.widths,
-            &water.covered,
-            &water.bank_overrides,
-            water.trunk_islands,
-            align.prepended_lake_start,
-            ev.source_lake_wid,
-            ev.mouth_wid,
-            ev.mouth_kind,
-            align.shore_outward_normal,
+            TrunkCover {
+                poly_covered: &water.covered,
+                bank_overrides: &water.bank_overrides,
+                trunk_islands: water.trunk_islands,
+            },
+            StemEnds {
+                prepended_lake_start: align.prepended_lake_start,
+                source_lake_wid: ev.source_lake_wid,
+                mouth_wid: ev.mouth_wid,
+                mouth_kind: ev.mouth_kind,
+                shore_outward_normal: align.shore_outward_normal,
+            },
             rng,
         );
         if !water.used_delta {

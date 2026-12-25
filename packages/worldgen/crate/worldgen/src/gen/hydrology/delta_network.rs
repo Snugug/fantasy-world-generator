@@ -6,10 +6,9 @@
 use super::delta_arms::{grow_distributaries, ArmSpec, DeltaSite};
 use super::delta_clearance::pick_seaward_apex_idx;
 use super::delta_emit::finalize_and_emit_delta;
-use super::delta_fan::discover_coastal_fan_arc;
+use super::delta_fan::{discover_coastal_fan_arc, DeltaSetting};
 use super::delta_fork::fork_headings;
 use super::delta_sectors::{build_apex_sectors, ApexSector};
-use super::river_grid::RiverSpatialGrid;
 use super::terrain_surface::HydroSurface;
 use crate::core::{compute_river_width_meters, Prng, RiverChannel, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
@@ -37,27 +36,39 @@ struct DeltaApex {
     fan_len: f64,
 }
 
+/// The main stem a delta grows from: its centerline, with the flux and width at each vertex.
+#[derive(Clone, Copy)]
+pub struct ParentStem<'p> {
+    pub pts: &'p [Point2D],
+    pub flux: &'p [f64],
+    pub parent_widths: &'p [f64],
+}
+
 /// Builds a Nile/Mississippi-style multi-island sinuous delta network across the discovered
 /// seaward prograded coastal fan arc (strictly downstream of `last_conf`).
-#[allow(clippy::too_many_arguments)]
 pub fn build_organic_delta(
-    surf: &HydroSurface<'_>,
-    world_grid: &RiverSpatialGrid,
-    self_river_idx: usize,
-    pts: &[Point2D],
-    flux: &[f64],
-    parent_widths: &[f64],
+    setting: DeltaSetting<'_>,
+    stem: ParentStem<'_>,
     mouth_wid: i32,
     shore_pt: Point2D,
     last_conf: Option<usize>,
     nav_threshold: f64,
     rng: &mut Prng,
 ) -> Option<DeltaResult> {
+    let ParentStem { pts, flux, parent_widths } = stem;
+    let DeltaSetting { surf, world_grid, self_river_idx } = setting;
     if pts.len() < 12 {
         return None;
     }
     let apex = locate_delta_apex(surf, pts, flux, parent_widths, shore_pt, last_conf)?;
-    let fan = discover_coastal_fan_arc(surf, world_grid, self_river_idx, apex.pt, apex.tangent, shore_pt, apex.fan_len, mouth_wid);
+    let fan = discover_coastal_fan_arc(
+        setting,
+        apex.pt,
+        apex.tangent,
+        shore_pt,
+        apex.fan_len,
+        mouth_wid,
+    );
     let sectors = build_apex_sectors(&fan, apex.tangent, apex.shore_ang, apex.fan_len, apex.flux, rng);
     let site = DeltaSite { surf, world_grid, self_river_idx, mouth_wid, shore_pt, fan_len: apex.fan_len };
     let queue = apex_arm_specs(&apex, sectors, root_collar(pts, parent_widths, &apex));

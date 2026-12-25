@@ -4,7 +4,7 @@
 //!   into the continuous trunk bank-envelope profile (zero butt-joint seams, zero pinched channels,
 //!   and `rv.coordinates` shifted strictly along the open-water main thalweg BEFORE sweeping!).
 
-use super::branching_braid::build_bank_first_braid;
+use super::branching_braid::{build_bank_first_braid, SplitReach};
 use super::island_split::build_coupled_island_split;
 use super::terrain_surface::HydroSurface;
 use crate::core::{compute_river_mean_discharge_m3s, Prng, RiverChannel, RiverIslandKind, RiverWaterPolygon};
@@ -23,20 +23,26 @@ pub struct BranchingOutput {
     pub trunk_islands: Vec<(Vec<Point2D>, RiverIslandKind)>,
 }
 
+/// What marks the centerline's vertices for branching: the slope at each, and which are waterfalls and confluences.
+#[derive(Clone, Copy)]
+pub struct ChainMarks<'p> {
+    pub slopes: &'p [f64],
+    pub waterfall_verts: &'p [usize],
+    pub confluence_verts: &'p [usize],
+}
+
 /// Generates non-overlapping `braid` and coupled clearance-conserving `island-split` formations
 /// strictly clear of both `waterfall_verts` (`±5`) and `confluence_verts` (`±8`).
-#[allow(clippy::too_many_arguments)]
 pub fn generate_river_branching(
     surf: &HydroSurface<'_>,
     pts: &mut [Point2D],
     flux: &[f64],
     widths: &mut [f64],
-    slopes: &[f64],
-    waterfall_verts: &[usize],
-    confluence_verts: &[usize],
+    marks: ChainMarks<'_>,
     river_nav_threshold: f64,
     rng: &mut Prng,
 ) -> BranchingOutput {
+    let ChainMarks { slopes, waterfall_verts, confluence_verts } = marks;
     let n = pts.len();
     let mut out = BranchingOutput {
         channels: Vec::new(),
@@ -151,7 +157,7 @@ impl BranchingReach<'_> {
                 if end >= start + 8 && span_m >= 3200.0 && river_braid_roll < accept_p {
                     let braid_intensity = ((s / s_crit - 1.0).clamp(0.0, 2.0) * 0.45 + 0.35 * rng.next()).clamp(0.22, 1.0);
                     if let Some((b_polys, threads)) =
-                        build_bank_first_braid(surf, pts, flux, widths, start, end, braid_intensity, rng)
+                        build_bank_first_braid(surf, pts, SplitReach { flux, widths, start, end }, braid_intensity, rng)
                     {
                         out.water_polygons.extend(b_polys);
                         out.channels.extend(threads);
@@ -228,7 +234,14 @@ impl BranchingReach<'_> {
             let span_m = cum_s[end] - cum_s[i];
             if end >= i + 9 && !occupied[end] && span_m >= island_w * 4.0 {
                 if let Some((isl_ring, side_ch, env_ov)) =
-                    build_coupled_island_split(surf, pts, flux, widths, i, end, island_w, river_nav_threshold, rng)
+                    build_coupled_island_split(
+                        surf,
+                        pts,
+                        SplitReach { flux, widths, start: i, end },
+                        island_w,
+                        river_nav_threshold,
+                        rng,
+                    )
                 {
                     out.trunk_islands.push((isl_ring, RiverIslandKind::Alluvial));
                     out.channels.push(side_ch);

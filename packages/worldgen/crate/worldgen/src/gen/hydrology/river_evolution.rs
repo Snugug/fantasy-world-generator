@@ -10,10 +10,10 @@ use super::river_grid::RiverSpatialGrid;
 use super::evolution_waves::{
     compute_chain_bbox, run_evolution_wave, try_prepare_task, EvolvedRiverOutput, PaddedBbox, RiverTask,
 };
-use super::finalize_rivers::{finalize_evolved_rivers, EvolvedMainStem};
+use super::finalize_rivers::{finalize_evolved_rivers, EvolvedMainStem, EvolvedStems};
 use super::river_chain_trace::rank_river_sources;
 use super::terrain_surface::HydroSurface;
-use crate::core::{create_prng, derive_seed, River, RiverMouthKind, WorldState};
+use crate::core::{create_prng, derive_seed, River, WorldState};
 use crate::gen::terrain_ground::TerrainGround;
 use crate::jsb::Float32Array;
 use rustc_hash::FxHashSet;
@@ -26,24 +26,22 @@ pub fn evolve_main_stems(state: &mut WorldState, mb: &HydrologyMajorBasins, cr: 
     let source_ranks = rank_river_sources(state, mb, cr);
 
     let mut grid = RiverSpatialGrid::new(&state.meta.bounds, 256, 192);
-    let mut pending_deltas: Vec<(usize, i32)> = Vec::new();
     let river_nav_threshold = 22.0;
     let mut evolved: Vec<EvolvedMainStem> = Vec::new();
 
     let hydro_static = HydroStaticData::new(state, &cr.downhill, mb.hydro_seed);
-    let mut sink = CommitSink { grid: &mut grid, pending_deltas: &mut pending_deltas, evolved: &mut evolved };
+    let mut sink = CommitSink { grid: &mut grid, evolved: &mut evolved };
     evolve_in_waves(state, (&tg, &hydro_static), mb, cr, &source_ranks, &mut sink);
 
     // Finalization registers every river afresh, in the evolution grid's storage.
     grid.clear();
-    let pending = (&pending_deltas[..], grid);
-    finalize_evolved_rivers(state, &mut tg, &hydro_static, mb, cr, evolved, pending, river_nav_threshold);
+    let evolved = EvolvedStems { stems: evolved, grid };
+    finalize_evolved_rivers(state, &mut tg, &hydro_static, mb, cr, evolved, river_nav_threshold);
 }
 
 /// Where committed rivers go, besides the cell runoff.
 struct CommitSink<'a> {
     grid: &'a mut RiverSpatialGrid,
-    pending_deltas: &'a mut Vec<(usize, i32)>,
     evolved: &'a mut Vec<EvolvedMainStem>,
 }
 
@@ -132,7 +130,7 @@ fn commit_evolved_river(
     (next_river_id, cell_owner_river_id, rivers): (&mut u32, &mut [u32], &mut Vec<River>),
     sink: &mut CommitSink<'_>,
 ) {
-    let CommitSink { grid, pending_deltas, evolved } = sink;
+    let CommitSink { grid, evolved } = sink;
     let id = *next_river_id;
     *next_river_id += 1;
     let mut name_rng = create_prng(derive_seed(hydro_seed as f64, &format!("river-name:{id}")));
@@ -167,9 +165,6 @@ fn commit_evolved_river(
         water_polygons: None,
         pinned: false,
     });
-    if out.mouth_kind == RiverMouthKind::Delta && out.mouth_wid == 0 {
-        pending_deltas.push((evolved.len(), out.mouth_wid));
-    }
     evolved.push(EvolvedMainStem {
         id,
         name,

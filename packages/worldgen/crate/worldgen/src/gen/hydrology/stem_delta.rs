@@ -1,8 +1,9 @@
 //! Phase 4 delta construction, apex smoothing, and Estuary/Lake fallback guard for `finalize_rivers`.
 
-use super::delta_network::build_organic_delta;
+use super::delta_fan::DeltaSetting;
+use super::delta_network::{build_organic_delta, ParentStem};
 use super::river_grid::{prune_local_self_crossings, relax_sharp_bends, RiverSpatialGrid};
-use super::shoreline_entry::align_river_endpoints;
+use super::shoreline_entry::{align_river_endpoints, StemArrays};
 use super::finalize_rivers::EvolvedMainStem;
 use super::crossing_guard::CrossingGuard;
 use super::terrain_surface::HydroSurface;
@@ -19,22 +20,36 @@ pub(super) struct DeltaApplyOutcome {
     pub(super) water_polygons: Vec<RiverWaterPolygon>,
 }
 
+/// What a stem's delta is built against: the ground, the rivers finalized so far and their grid, and
+/// the delta apex vertex of each river that has one.
+#[derive(Clone, Copy)]
+pub(super) struct DeltaWorld<'p> {
+    pub(super) surf: &'p HydroSurface<'p>,
+    pub(super) finalized_grid: &'p RiverSpatialGrid,
+    pub(super) rivers: &'p [River],
+    pub(super) delta_apex_by_id: &'p FxHashMap<u32, usize>,
+}
+
+/// The first and last confluence vertex on a stem, if it has any.
+#[derive(Clone, Copy)]
+pub(super) struct ConfluenceSpan {
+    pub(super) first_conf: Option<usize>,
+    pub(super) last_conf: Option<usize>,
+}
+
 /// Attempts world-grid-aware organic delta construction on a `Delta` river; if unsuitable,
 /// falls back cleanly to an aligned `Estuary`/`Lake` mouth with full crossing-guard validation.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_or_fallback_delta(
-    surf: &HydroSurface<'_>,
-    finalized_grid: &RiverSpatialGrid,
-    rivers: &[River],
-    delta_apex_by_id: &FxHashMap<u32, usize>,
+    world: DeltaWorld<'_>,
     r_slot: usize,
     ev: &mut EvolvedMainStem,
     mouth_blends: &mut Vec<f64>,
-    first_conf: Option<usize>,
-    last_conf: Option<usize>,
+    confluences: ConfluenceSpan,
     river_nav_threshold: f64,
     rng: &mut Prng,
 ) -> DeltaApplyOutcome {
+    let ConfluenceSpan { first_conf, last_conf } = confluences;
+    let DeltaWorld { surf, finalized_grid, rivers, delta_apex_by_id } = world;
     let mut out = DeltaApplyOutcome {
         keep_river: true,
         used_delta: false,
@@ -54,12 +69,8 @@ pub(super) fn apply_or_fallback_delta(
         .map(|(p, _, _)| p)
         .unwrap_or(p_out);
     if let Some(delta) = build_organic_delta(
-        surf,
-        finalized_grid,
-        r_slot,
-        &ev.pts,
-        &ev.flux,
-        &ev.widths,
+        DeltaSetting { surf, world_grid: finalized_grid, self_river_idx: r_slot },
+        ParentStem { pts: &ev.pts, flux: &ev.flux, parent_widths: &ev.widths },
         ev.mouth_wid,
         shore_pt,
         last_conf,
@@ -139,11 +150,13 @@ fn fall_back_to_plain_mouth(
     let _ = align_river_endpoints(
         surf,
         guard.finalized_grid,
-        &mut ev.pts,
-        &mut ev.flux,
-        &mut ev.widths,
-        &mut ev.slopes,
-        mouth_blends,
+        StemArrays {
+            pts: &mut ev.pts,
+            flux: &mut ev.flux,
+            widths: &mut ev.widths,
+            slopes: &mut ev.slopes,
+            mouth_blends,
+        },
         None,
         ev.mouth_wid,
         ev.mouth_kind,

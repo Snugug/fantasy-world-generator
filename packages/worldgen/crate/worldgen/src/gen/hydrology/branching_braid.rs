@@ -5,7 +5,7 @@
 
 use super::bank_polygons::sweep_river_ribbon;
 use super::braid_threads::BraidPlain;
-use super::branching_braid_bars::{constrain_channel_inside_braid, smooth_channel_dry, synthesize_braid_bars};
+use super::branching_braid_bars::{constrain_channel_inside_braid, smooth_channel_dry, synthesize_braid_bars, BarLanes};
 use super::terrain_surface::HydroSurface;
 use crate::core::{Prng, RiverChannel, RiverIslandKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
@@ -27,19 +27,26 @@ pub fn quintic_bell(u: f64) -> f64 {
     t * t * t * (10.0 - 15.0 * t + 6.0 * t * t)
 }
 
+/// The reach a channel is split over: the flux and width at each vertex of the centerline, and the
+/// reach's first and last vertex.
+#[derive(Clone, Copy)]
+pub struct SplitReach<'p> {
+    pub flux: &'p [f64],
+    pub widths: &'p [f64],
+    pub start: usize,
+    pub end: usize,
+}
+
 /// Builds a variable-topology planar braidplain reach with `2..=5` staggered threads, curvilinear
 /// cross-ties strictly bounded inside the braidplain, and `2..=7` dry gravel/alluvial bar holes.
-#[allow(clippy::too_many_arguments)]
 pub fn build_bank_first_braid(
     surf: &HydroSurface<'_>,
     pts: &mut [Point2D],
-    flux: &[f64],
-    widths: &[f64],
-    start: usize,
-    end: usize,
+    reach: SplitReach<'_>,
     braid_intensity: f64,
     rng: &mut Prng,
 ) -> Option<(Vec<RiverWaterPolygon>, Vec<RiverChannel>)> {
+    let SplitReach { flux, widths, start, end } = reach;
     let seg_n = end - start + 1;
     let span_m: f64 = (start..end).map(|k| surf.dist_m(pts[k], pts[k + 1])).sum();
     if seg_n < 8 || span_m < 3200.0 {
@@ -64,10 +71,7 @@ pub fn build_bank_first_braid(
     let bars = synthesize_braid_bars(
         surf,
         &orig_spine,
-        &left_outer,
-        &right_outer,
-        &main_off_arr,
-        main_side,
+        BarLanes { left_outer: &left_outer, right_outer: &right_outer, main_off_arr: &main_off_arr, main_side },
         w_avg,
         max_belt_hw,
         span_m,
