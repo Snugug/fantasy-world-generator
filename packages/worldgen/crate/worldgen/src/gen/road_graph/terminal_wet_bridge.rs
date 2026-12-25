@@ -59,7 +59,7 @@ pub(crate) fn emit_terminal_wet_run(
             for k in range {
                 let h = wet_hits[k].unwrap();
                 if let Some(moved) =
-                    deflect_out_of_water(state, idx, dense[k], h.axis_pt, h.tangent, h.width_m, cur_ref, m_per_deg, false)
+                    deflect_out_of_water(state, idx, dense[k], &h, cur_ref, m_per_deg, false)
                 {
                     deflected.push(moved);
                     cur_ref = moved;
@@ -77,7 +77,7 @@ pub(crate) fn emit_terminal_wet_run(
             let mh = wet_hits[mid_idx].unwrap();
             let (a_ref, b_ref) = if at_start { (dense[0], dry_ref) } else { (dry_ref, dense[run_end]) };
             if let Some((b0, b1, _)) =
-                snap_perpendicular_crossing(state, idx, a_ref, dense[mid_idx], b_ref, mh.tangent, max_w, m_per_deg)
+                snap_perpendicular_crossing(state, idx, [a_ref, dense[mid_idx], b_ref], mh.tangent, max_w, m_per_deg)
             {
                 push_pt_dedup(clean, if at_start { b1 } else { b0 });
             }

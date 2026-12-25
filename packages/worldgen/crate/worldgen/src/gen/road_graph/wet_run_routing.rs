@@ -87,17 +87,7 @@ impl WetRunRouter<'_> {
     /// Moves point `k` of the road out of the water onto the bank `bank_ref` is on.
     fn deflect_point(&self, k: usize, bank_ref: Point2D) -> Option<Point2D> {
         let h = self.wet_hits[k].unwrap();
-        deflect_out_of_water(
-            self.state,
-            self.idx,
-            self.dense[k],
-            h.axis_pt,
-            h.tangent,
-            h.width_m,
-            bank_ref,
-            self.m_per_deg,
-            false,
-        )
+        deflect_out_of_water(self.state, self.idx, self.dense[k], &h, bank_ref, self.m_per_deg, false)
     }
 
     /// Moves the points `ks` of a wet run onto one bank, each following the one before
@@ -126,16 +116,7 @@ impl WetRunRouter<'_> {
                 .copied()
                 .or_else(|| deflected_pts.last().copied())
                 .unwrap_or(entry_dry);
-            if let Some((b0, b1, span)) = snap_perpendicular_crossing(
-                self.state,
-                self.idx,
-                approach_pt,
-                self.dense[pk],
-                exit_dry,
-                ph.tangent,
-                ph.width_m,
-                self.m_per_deg,
-            ) {
+            if let Some((b0, b1, span)) = snap_perpendicular_crossing(self.state, self.idx, [approach_pt, self.dense[pk], exit_dry], ph.tangent, ph.width_m, self.m_per_deg) {
                 if best_cross.is_none_or(|(_, _, bs, _)| span < bs) {
                     best_cross = Some((b0, b1, span, pk - run.start));
                 }
@@ -219,16 +200,7 @@ impl WetRunRouter<'_> {
 
         if is_longitudinal {
             self.emit_along_bank(run, same_bank, clean);
-        } else if let Some((b0, b1, _)) = snap_perpendicular_crossing(
-            self.state,
-            self.idx,
-            entry_dry,
-            dense[mid_idx],
-            exit_dry,
-            mid_hit.tangent,
-            max_w,
-            m_per_deg,
-        ) {
+        } else if let Some((b0, b1, _)) = snap_perpendicular_crossing(self.state, self.idx, [entry_dry, dense[mid_idx], exit_dry], mid_hit.tangent, max_w, m_per_deg) {
             let cx = CrossingCtx {
                 state: self.state,
                 idx: self.idx,

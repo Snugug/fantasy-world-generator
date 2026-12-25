@@ -20,18 +20,16 @@ pub struct BridgedLandRoute {
 
 /// Moves a river-immersed waypoint onto the dry valley flank on the same side as `ref_dry`
 /// (strictly one-sided unless `allow_opposite_side` is true, preventing cross-river ping-pong!).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn deflect_out_of_water(
     state: &WorldState,
     idx: &RiverCrossingIndex,
     pt: Point2D,
-    axis_pt: Point2D,
-    tangent: [f64; 2],
-    width_m: f64,
+    hit: &RiverWaterHit,
     ref_dry: Point2D,
     m_per_deg: f64,
     allow_opposite_side: bool,
 ) -> Option<Point2D> {
+    let (axis_pt, tangent, width_m) = (hit.axis_pt, hit.tangent, hit.width_m);
     let cos_lat = f64::cos(pt[1] * DEG_TO_RAD).max(0.15);
     let m_lon = m_per_deg * cos_lat;
     let nx = -tangent[1];
@@ -114,13 +112,10 @@ pub(crate) fn deflect_around_waterfall(
 
 /// Casts perpendicular bank-to-bank rays from `mid` along the river normal to find exact dry
 /// abutments `(b_entry, b_exit)` aligned with the incoming direction `(entry_pt -> exit_pt)`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn snap_perpendicular_crossing(
     state: &WorldState,
     idx: &RiverCrossingIndex,
-    entry_pt: Point2D,
-    mid: Point2D,
-    exit_pt: Point2D,
+    [entry_pt, mid, exit_pt]: [Point2D; 3],
     tangent: [f64; 2],
     width_m: f64,
     m_per_deg: f64,
@@ -297,7 +292,7 @@ pub(crate) fn emit_smooth_dry_approach(
             ((omt * omt * from_pt[1] + 2.0 * omt * t * ctrl[1] + t * t * to_pt[1]) as f32 as f64),
         ];
         if let Some(h) = idx.query_river_water(p[0], p[1], 4.0, min_bridge_w) {
-            if let Some(moved) = deflect_out_of_water(state, idx, p, h.axis_pt, h.tangent, h.width_m, bank_ref, m_per_deg, false) {
+            if let Some(moved) = deflect_out_of_water(state, idx, p, &h, bank_ref, m_per_deg, false) {
                 p = moved;
             } else {
                 continue;

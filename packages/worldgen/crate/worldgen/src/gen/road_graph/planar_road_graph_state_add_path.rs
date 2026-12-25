@@ -119,7 +119,7 @@ fn bucket_crosses_since(self_: &PlanarRoadGraphState, bucket: &[u32], (u, v): (u
         if seg.u == u || seg.u == v || seg.v == u || seg.v == v {
             continue;
         }
-        if segments_properly_cross_2d(ax, ay, bx, by, seg.ax, seg.ay, seg.bx, seg.by) {
+        if segments_properly_cross_2d([ax, ay], [bx, by], [seg.ax, seg.ay], [seg.bx, seg.by]) {
             return true;
         }
     }
@@ -166,7 +166,7 @@ pub(crate) fn planar_road_graph_state_crosses_since(self_: &PlanarRoadGraphState
                     if seg.u == u || seg.u == v || seg.v == u || seg.v == v {
                         continue;
                     }
-                    if segments_properly_cross_2d(ax, ay, bx, by, seg.ax, seg.ay, seg.bx, seg.by) {
+                    if segments_properly_cross_2d([ax, ay], [bx, by], [seg.ax, seg.ay], [seg.bx, seg.by]) {
                         return true;
                     }
                 }

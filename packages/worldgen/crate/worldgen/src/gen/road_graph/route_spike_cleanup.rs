@@ -140,7 +140,7 @@ impl SpikeCleanup<'_> {
     /// `p_start`'s bank of the river `h` (both ends being on that bank).
     fn same_bank_bypass(&self, h: &super::river_crossing_index::RiverWaterHit, mid: Point2D, p_start: Point2D, p_end: Point2D) -> Option<Vec<Point2D>> {
         let (idx, lake_idx, r, min_bridge_w) = (self.idx, self.lake_idx, self.r, self.min_bridge_w);
-        let wp = deflect_out_of_water(self.state, idx, mid, h.axis_pt, h.tangent, h.width_m, p_start, self.m_per_deg, false)?;
+        let wp = deflect_out_of_water(self.state, idx, mid, h, p_start, self.m_per_deg, false)?;
         if !seg_has_river_water(idx, p_start, wp, r, min_bridge_w)
             && !seg_has_river_water(idx, wp, p_end, r, min_bridge_w)
             && !lake_idx.segment_crosses_any_lake(p_start, wp)
@@ -163,7 +163,7 @@ impl SpikeCleanup<'_> {
             let p_end2 = cur[e2];
             let mid2 = [(p_start[0] + p_end2[0]) * 0.5, (p_start[1] + p_end2[1]) * 0.5];
             if let Some(h2) = self.idx.query_river_water(mid2[0], mid2[1], 140.0, self.min_bridge_w) {
-                if let Some((b0, b1, _)) = snap_perpendicular_crossing(self.state, self.idx, p_start, h2.axis_pt, p_end2, h2.tangent, h2.width_m, self.m_per_deg) {
+                if let Some((b0, b1, _)) = snap_perpendicular_crossing(self.state, self.idx, [p_start, h2.axis_pt, p_end2], h2.tangent, h2.width_m, self.m_per_deg) {
                     if !self.lake_idx.segment_crosses_any_lake(p_start, b0) && !self.lake_idx.segment_crosses_any_lake(b1, p_end2) {
                         return Some((s0, e2, vec![p_start, b0, b1, p_end2]));
                     }

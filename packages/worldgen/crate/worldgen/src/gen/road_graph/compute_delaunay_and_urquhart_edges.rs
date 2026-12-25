@@ -35,8 +35,7 @@ pub fn road_edge_key(u: usize, v: usize) -> RoadEdgeKey {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn segments_properly_cross_2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> bool {
+pub fn segments_properly_cross_2d([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2], [dx, dy]: [f64; 2]) -> bool {
     let min_abx = f64::min(ax, bx);
     let max_abx = f64::max(ax, bx);
     let min_cdx = f64::min(cx, dx);
