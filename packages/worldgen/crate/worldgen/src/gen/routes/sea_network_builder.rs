@@ -211,13 +211,10 @@ fn add_regional_sea_links<'s>(state: &'s WorldState, part: &mut RoutesEmitSeaRou
     }
 }
 
-/// Builds per-ocean-basin maritime spanning trees and regional coastal cabotage routes.
-pub(super) fn build_sea_network_routes<'s>(state: &'s WorldState, part: &mut RoutesEmitSeaRoute<'s>) {
-    // 2A. Group harbors by connected ocean basin.
+/// 2A. Groups the harbors by connected ocean basin and spans each basin with a maritime tree.
+pub(super) fn span_ocean_basins<'s>(state: &'s WorldState, part: &mut RoutesEmitSeaRoute<'s>) {
     let ocean_comp = label_ocean_basins(state);
     let harbors_by_basin = group_harbors_by_basin(state, part, &ocean_comp);
-
-    // Maritime spanning tree per ocean basin.
     for basin_harbors in harbors_by_basin.values() {
         if basin_harbors.len() < 2 {
             continue;
@@ -225,8 +222,10 @@ pub(super) fn build_sea_network_routes<'s>(state: &'s WorldState, part: &mut Rou
         span_basin_with_sea_routes(state, part, basin_harbors);
     }
     part.harbors_by_basin = harbors_by_basin;
+}
 
-    // 2B. Regional coastal cabotage & cross-sea trade routes.
+/// 2B. Regional coastal cabotage & cross-sea trade routes (reads the land network's distances).
+pub(super) fn add_regional_sea_routes<'s>(state: &'s WorldState, part: &mut RoutesEmitSeaRoute<'s>) {
     let harbors = part.harbors.clone();
     for &a in &harbors {
         if a.administrative_tier == AdministrativeTier::None {

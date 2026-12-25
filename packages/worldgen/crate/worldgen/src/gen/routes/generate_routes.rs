@@ -13,13 +13,13 @@ pub fn generate_routes(state: &mut WorldState) {
     let input = {
         let _memo = crate::memo::MemoScope::enter();
         let state_ref: &WorldState = &*state;
-        let mut emit_sea_route_part = routes_emit_sea_route(state_ref);
+        let (mut emit_sea_route_part, land_network) = routes_emit_sea_route(state_ref);
         let diag_meters = build_cross_sea_corridors(state_ref, &mut emit_sea_route_part);
         if !emit_sea_route_part.harbors.is_empty() && !state_ref.rivers.is_empty() {
             let mouth_resolver = RiverMouthExitResolver::new(state_ref, diag_meters);
             route_river_network(state_ref, &mut emit_sea_route_part, &mouth_resolver);
         }
-        let RoutesEmitSeaRoute { land_network, next_route_id, river_threshold, routes, .. } = emit_sea_route_part;
+        let RoutesEmitSeaRoute { next_route_id, river_threshold, routes, .. } = emit_sea_route_part;
         WaterLanesInput { land_network, next_route_id, river_threshold, routes }
     };
     routes_water_lanes(state, input);

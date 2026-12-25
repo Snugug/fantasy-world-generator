@@ -3,10 +3,12 @@
 use super::build_safe_sea_coordinates::build_safe_sea_coordinates;
 use super::find_sea_path::{polyline_length_meters, NetworkAdj, SeaEdgeSet, SeaPathResult};
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
-use super::sea_network_builder::build_sea_network_routes;
+use super::sea_network_builder::{add_regional_sea_routes, span_ocean_basins};
 use crate::core::{AdministrativeTier, Route, RouteMedium, RouteTraffic, Settlement, WorldState};
 use crate::gen::land_network::{build_trail_web, LandNetwork};
-use crate::gen::road_graph::{create_route_search_scratch, get_route_spatial_cache, half_edge_index, river_threshold_for, RouteSearchScratch};
+use crate::gen::road_graph::{
+    create_route_search_scratch, get_river_crossing_index, get_route_spatial_cache, half_edge_index, river_threshold_for, RouteSearchScratch,
+};
 use crate::jsb::{Float32Array, Uint32Array};
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
@@ -59,7 +61,6 @@ pub struct RoutesEmitSeaRoute<'s> {
     pub harbor_id_set: FxHashSet<u32>,
     pub harbors: Vec<&'s Settlement>,
     pub harbors_by_basin: BTreeMap<i32, Vec<&'s Settlement>>,
-    pub land_network: LandNetwork,
     /// `nextRouteId.now`.
     pub next_route_id: u32,
     pub ordered_settlements: Vec<&'s Settlement>,
@@ -181,47 +182,65 @@ fn add_trail_web_links(state: &WorldState, land_network: &LandNetwork, land_netw
     }
 }
 
-/// Initializes pinned routes, builds the land trail web, resolves coastal harbors, and seeds
-/// the primary sea-lane network.
-pub fn routes_emit_sea_route<'s>(state: &'s WorldState) -> RoutesEmitSeaRoute<'s> {
-    let meta = &state.meta;
-    let mesh = &state.mesh;
-    let settlements = &state.settlements;
+/// The pinned routes kept from the previous run, each with its length, and what they connect.
+fn pinned_routes_of(state: &WorldState) -> (Vec<Route>, PinnedRouteIndex) {
     let mut routes: Vec<Route> = state.routes.iter().filter(|r| r.pinned).cloned().collect();
+    let mut pinned = PinnedRouteIndex::default();
+    pinned.index_routes(&mut routes, state.meta.planet_radius_meters);
+    (routes, pinned)
+}
+
+/// The settlements by administrative tier (capitals first), then id.
+fn settlements_by_tier(state: &WorldState) -> Vec<&Settlement> {
+    let mut ordered: Vec<&Settlement> = state.settlements.iter().collect();
+    ordered.sort_by(|a, b| tier_rank(b.administrative_tier).total_cmp(&tier_rank(a.administrative_tier)).then(a.id.cmp(&b.id)));
+    ordered
+}
+
+/// Initializes pinned routes, builds the land trail web, resolves coastal harbors, and seeds
+/// the primary sea-lane network. Returns the stage's state and the trail web.
+///
+/// The trail web reads nothing the harbors and the ocean-basin spanning trees write (and the
+/// other way round), so it is built on a pool thread while those run here; the regional sea
+/// links, which compare against the trail web's distances, follow once both are done.
+pub fn routes_emit_sea_route<'s>(state: &'s WorldState) -> (RoutesEmitSeaRoute<'s>, LandNetwork) {
+    let (routes, pinned) = pinned_routes_of(state);
     let next_route_id = routes.iter().fold(0u32, |m, r| m.max(r.id)) + 1;
     let river_threshold = river_threshold_for(state);
-    let route_scratch = create_route_search_scratch(mesh.cell_count as usize);
-    let mut pinned = PinnedRouteIndex::default();
-    pinned.index_routes(&mut routes, meta.planet_radius_meters);
-    let PinnedRouteIndex { existing_sea_edges, connected_pairs, mut land_network_adj } = pinned;
-    let mut ordered_settlements: Vec<&'s Settlement> = settlements.iter().collect();
-    ordered_settlements.sort_by(|a, b| tier_rank(b.administrative_tier).total_cmp(&tier_rank(a.administrative_tier)).then(a.id.cmp(&b.id)));
-    // 1. Trail web (§6.4).
-    let land_network = build_trail_web(state, river_threshold);
-    add_trail_web_links(state, &land_network, &mut land_network_adj);
-    // 2. Maritime sea network + navigable river-estuary shipping.
-    let mut harbor_cache: HarborCache = HarborCache::default();
-    let harbors: Vec<&'s Settlement> =
-        ordered_settlements.iter().copied().filter(|s| resolve_settlement_harbor(state, s, Some(&mut harbor_cache)).is_some()).collect();
-    let harbor_id_set: FxHashSet<u32> = harbors.iter().map(|h| h.id).collect();
-
+    let PinnedRouteIndex { existing_sea_edges, connected_pairs, land_network_adj } = pinned;
+    // Both sides read these world caches: build them before the work splits.
+    let _ = (get_route_spatial_cache(state), get_river_crossing_index(state));
     let mut part = RoutesEmitSeaRoute {
         connected_pairs,
         existing_sea_edges,
-        harbor_cache,
-        harbor_id_set,
-        harbors,
+        harbor_cache: HarborCache::default(),
+        harbor_id_set: FxHashSet::default(),
+        harbors: Vec::new(),
         harbors_by_basin: BTreeMap::new(),
-        land_network,
         next_route_id,
-        ordered_settlements,
+        ordered_settlements: settlements_by_tier(state),
         river_threshold,
-        route_scratch,
-        routes: std::mem::take(&mut routes),
+        route_scratch: create_route_search_scratch(state.mesh.cell_count as usize),
+        routes,
         sea_network_adj: NetworkAdj::default(),
         land_network_adj,
     };
-
-    build_sea_network_routes(state, &mut part);
-    part
+    let mut trail_web: Option<LandNetwork> = None;
+    rayon::in_place_scope(|scope| {
+        // 1. Trail web (§6.4).
+        scope.spawn(|_| {
+            let _memo = crate::memo::MemoScope::enter();
+            trail_web = Some(build_trail_web(state, river_threshold));
+        });
+        // 2. Maritime sea network + navigable river-estuary shipping.
+        let harbor_cache = &mut part.harbor_cache;
+        part.harbors =
+            part.ordered_settlements.iter().copied().filter(|s| resolve_settlement_harbor(state, s, Some(&mut *harbor_cache)).is_some()).collect();
+        part.harbor_id_set = part.harbors.iter().map(|h| h.id).collect();
+        span_ocean_basins(state, &mut part);
+    });
+    let land_network = trail_web.expect("the trail web task ran");
+    add_trail_web_links(state, &land_network, &mut part.land_network_adj);
+    add_regional_sea_routes(state, &mut part);
+    (part, land_network)
 }
