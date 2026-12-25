@@ -12,6 +12,7 @@ use super::lake_shore_field::LakeShoreField;
 use crate::core::{GeoBounds, WorldState};
 use crate::gen::spline::{sample_centripetal_catmull_rom, Point2D};
 use crate::gen::terrain_ground::{ground_sampler, TerrainGround};
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 /// Extracts smooth, topographically conforming, strictly simple CCW lake shoreline rings for `lake`.
@@ -66,22 +67,23 @@ pub fn extract_lake_contours(
 
     // Strictly C¹-continuous scalar field (`phi < 0` inside lake, `phi > 0` outside lake).
     // ZERO discrete `if is_lake_cell` branching -> zero Voronoi wall cliffs, zero axis-aligned snapping!
+    // Each node's value depends on nothing but its position, so the rows are filled in parallel.
     let mut field = vec![0.0_f64; nx * ny];
-    let mut sampler = ground_sampler(tg, state);
-    for j in 0..ny {
+    field.par_chunks_mut(nx).enumerate().for_each(|(j, row)| {
+        let mut sampler = ground_sampler(tg, state);
         let lat = y0 + j as f64 * dy;
         let edge_j = j.min(ny - 1 - j);
-        for i in 0..nx {
+        for (i, node) in row.iter_mut().enumerate() {
             let lon = x0 + i as f64 * dx;
             let edge_i = i.min(nx - 1 - i);
             let edge_cells = edge_i.min(edge_j);
-            if edge_cells == 0 {
-                field[j * nx + i] = fp.max_depth + 60.0;
-                continue;
-            }
-            field[j * nx + i] = shore.phi_at(&mut sampler, lon, lat, edge_cells);
+            *node = if edge_cells == 0 {
+                fp.max_depth + 60.0
+            } else {
+                shore.phi_at(&mut sampler, lon, lat, edge_cells)
+            };
         }
-    }
+    });
 
     let raw_loops = trace_marching_squares(&field, nx, ny, x0, y0, dx, dy);
     shoreline_rings(raw_loops, &fp.centroids, bounds, eps_lon, eps_lat)
