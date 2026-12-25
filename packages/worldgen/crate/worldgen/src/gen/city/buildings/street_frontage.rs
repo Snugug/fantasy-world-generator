@@ -98,7 +98,7 @@ impl BuildingPlacer<'_, '_> {
                 self.max_clamped_d,
                 rng.range(probe_style.profile.bldg_min_d, probe_style.profile.bldg_max_d) * band_size_mult * core_size_boost,
             );
-            let side = if side_toggle % 2 == 0 { 1.0 } else { -1.0 };
+            let side = if side_toggle.is_multiple_of(2) { 1.0 } else { -1.0 };
             side_toggle += 1;
             let plot = FrontagePlot { base_x, base_y, nx, ny, seg_ang, seg_half_line_w, ward_setback, w, d };
             self.front_both_sides(rng, occupancy, &plot, side, cap, &mut placed_here);

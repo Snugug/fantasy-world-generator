@@ -84,7 +84,7 @@ impl<'a> RuralSiteGeometry<'a> {
 
     /// Bocage: the whole cell as one hedged paddock, every third one pasture.
     fn push_bocage_paddock(&mut self, idx: usize, poly: &[Pt]) {
-        let k = if idx % 3 == 0 { CityGroundKind::Pasture } else { CityGroundKind::Field };
+        let k = if idx.is_multiple_of(3) { CityGroundKind::Pasture } else { CityGroundKind::Field };
         let p = self.roll_parcel_produce(k);
         self.push_ground(poly, k, (idx % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
         self.push_enclosure(poly, 1.3, 12.0);
@@ -92,7 +92,7 @@ impl<'a> RuralSiteGeometry<'a> {
 
     /// Milpa agroforestry: the whole cell as one plot, every fourth an orchard, dotted with trees.
     fn push_milpa_plot(&mut self, idx: usize, poly: &[Pt], stats: &PolyStats) {
-        let k = if idx % 4 == 0 { CityGroundKind::Orchard } else { CityGroundKind::Field };
+        let k = if idx.is_multiple_of(4) { CityGroundKind::Orchard } else { CityGroundKind::Field };
         let p = self.roll_parcel_produce(k);
         self.push_ground(poly, k, (idx % 4) as f64, 9.0, Some(p.label), p.trade_good, None);
         let inset = inset_convex_poly(poly, 10.0);

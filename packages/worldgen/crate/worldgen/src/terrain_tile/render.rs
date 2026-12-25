@@ -156,7 +156,7 @@ pub fn build_terrain_field_tile_cancellable(
     let mut out = vec![0.0_f32; TERRAIN_TILE_SIZE * TERRAIN_TILE_SIZE * 4];
     let (lon_of_col, lat_of_row) = tile_axes(z, x, y);
     let Some(frame) = TileFrame::new(state, cache, z, lon_of_col, lat_of_row) else {
-        for px in out.chunks_exact_mut(4) {
+        for px in out.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&ABYSS);
         }
         return Some(out);
@@ -197,7 +197,7 @@ pub fn build_terrain_field_tile_flat_cancellable(
     let mut out = vec![0.0_f32; TERRAIN_TILE_SIZE * TERRAIN_TILE_SIZE * 4];
     let (lon_of_col, lat_of_row) = tile_axes(z, x, y);
     let Some(frame) = TileFrame::new(state, cache, z, lon_of_col, lat_of_row) else {
-        for px in out.chunks_exact_mut(4) {
+        for px in out.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&ABYSS);
         }
         return Some(out);

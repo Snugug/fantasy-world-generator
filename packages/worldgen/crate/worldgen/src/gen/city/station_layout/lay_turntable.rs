@@ -3,7 +3,7 @@
 
 use super::building_and_turntable::{SegPart, SegStreet};
 use super::layout_context::StationLayoutContext;
-use super::station_layout::{
+use super::layout_types::{
     diverge_length, diverge_pts, StationEnd, StationPlatformArea, StationPlatformKind, StationTrackRole, StationTurntable,
     STATION_BANK_CLEARANCE_M, TRACK_HALF_WIDTH_M,
 };

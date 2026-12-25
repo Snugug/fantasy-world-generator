@@ -87,7 +87,7 @@ pub fn compute_production_and_demand(
         }
 
         let mut budget: GoodTonnes = if first_pass {
-            production.clone()
+            production
         } else {
             inputs_available.get(&s.id).cloned().unwrap_or_default()
         };

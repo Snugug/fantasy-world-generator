@@ -23,9 +23,7 @@ fn add_path_nodes(self_: &mut PlanarRoadGraphState, state: &WorldState, cell_pat
             let e = mesh.cell_neighbor_offsets[c + 1] as usize;
             for k in s..e {
                 let nb = mesh.cell_neighbor_ids[k] as usize;
-                if self_.near_road_node_count[nb] < 255 {
-                    self_.near_road_node_count[nb] += 1;
-                }
+                self_.near_road_node_count[nb] = self_.near_road_node_count[nb].saturating_add(1);
             }
         }
     }

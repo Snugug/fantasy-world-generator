@@ -23,9 +23,7 @@ struct BestBypass {
 
 /// The abutments, middle and perpendicular span of a strictly verified river crossing for a link, if there is one.
 fn verified_link_bridge(ctx: &CitySiteContext, bp: &BestPair, max_span: f64) -> Option<(Pt, Pt, Pt, f64)> {
-    let Some((p_a, p_b, perp_span)) = ctx.queries.resolve_verified_river_crossing(bp.a, bp.b, max_span) else {
-        return None;
-    };
+    let (p_a, p_b, perp_span) = ctx.queries.resolve_verified_river_crossing(bp.a, bp.b, max_span)?;
     let bdx = p_b[0] - p_a[0];
     let bdy = p_b[1] - p_a[1];
     let span = crate::math::len2(bdx, bdy);

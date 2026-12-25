@@ -131,14 +131,14 @@ pub(crate) fn orphan_pieces(
         }
         for &nb in nbs {
             if !visited.contains(&road_edge_key(c, nb)) {
-                chains.push(walk_orphan_chain(&orphan_adj, &is_break, &mut visited, c, nb));
+                chains.push(walk_orphan_chain(&orphan_adj, is_break, &mut visited, c, nb));
             }
         }
     }
     for (&c, nbs) in &orphan_adj {
         for &nb in nbs {
             if !visited.contains(&road_edge_key(c, nb)) {
-                chains.push(walk_orphan_chain(&orphan_adj, &is_break, &mut visited, c, nb));
+                chains.push(walk_orphan_chain(&orphan_adj, is_break, &mut visited, c, nb));
             }
         }
     }

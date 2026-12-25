@@ -100,10 +100,9 @@ impl BankMaskGrid {
             for (dx, dy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
                 let nx = gx as isize + dx;
                 let ny = gy as isize + dy;
-                if nx >= 0 && ny >= 0 && nx < GRID_N as isize && ny < GRID_N as isize {
-                    if self.comp_id[ny as usize * GRID_N + nx as usize] == 1 {
-                        return true;
-                    }
+                if nx >= 0 && ny >= 0 && nx < GRID_N as isize && ny < GRID_N as isize
+                    && self.comp_id[ny as usize * GRID_N + nx as usize] == 1 {
+                    return true;
                 }
             }
         }

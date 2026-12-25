@@ -50,7 +50,7 @@ impl Prng {
         let t = a.wrapping_add(b);
         let na = b ^ (b >> 9);
         let nb = c.wrapping_add(c << 3);
-        let mut nc = (c << 21) | (c >> 11);
+        let mut nc = c.rotate_right(11);
         let nd = d.wrapping_add(1);
         let res = t.wrapping_add(nd);
         nc = nc.wrapping_add(res);

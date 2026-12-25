@@ -213,7 +213,7 @@ fn random_points(rng: &mut impl FnMut() -> f64, b: &GeoBounds, n: usize) -> Vec<
 /// Spatial micro-benchmarks catching algorithmic regressions in nearest-cell & YStripRing.
 fn measure_spatial_queries(state: &WorldState) -> [StageSample; 2] {
     let b = &state.meta.bounds;
-    let mut prng = create_prng(2026_999);
+    let mut prng = create_prng(2_026_999);
     let mut rng = || prng.next();
     let queries_10k = random_points(&mut rng, b, 10_000);
     // Warm spatial grid once before measuring queries.

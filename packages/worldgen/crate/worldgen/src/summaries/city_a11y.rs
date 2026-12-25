@@ -73,7 +73,7 @@ pub fn city_a11y_details(frame: CityFrame, wards: &[CityWardPolygon], landmarks:
             let [lon, lat] = frame.to_lon_lat(w.centroid[0], w.centroid[1]);
             let outline = w
                 .ring
-                .chunks_exact(2)
+                .as_chunks::<2>().0.iter()
                 .flat_map(|p| frame.to_lon_lat(p[0] as f64 / CITY_METER_SCALE, p[1] as f64 / CITY_METER_SCALE))
                 .collect();
             CityA11yWard { id: w.ward_id.clone(), name: w.name.clone(), land_use: w.land_use, lon, lat, outline }

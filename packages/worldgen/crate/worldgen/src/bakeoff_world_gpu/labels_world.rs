@@ -192,8 +192,8 @@ fn collect_rural_and_mine_drafts(
     cands: &mut Vec<MonotonicCandidate>,
 ) {
     let sites = world.state.rural_sites.as_deref().unwrap_or(&[]);
-    let mut mine_idx = 0u32;
-    for s in sites.iter().filter(|s| s.category == RuralSiteCategory::Mining && !s.name.is_empty()) {
+    let mines = sites.iter().filter(|s| s.category == RuralSiteCategory::Mining && !s.name.is_empty());
+    for (mine_idx, s) in (0u32..).zip(mines) {
         let prio64 = if s.kind == RuralSiteKind::Mine { 76.0 } else { 68.0 };
         let [nx, ny] = lon_lat_to_mercator_normalized(s.lon, s.lat);
         push_point_draft(
@@ -206,10 +206,9 @@ fn collect_rural_and_mine_drafts(
             },
             nx, ny, 4, 4, prio64,
         );
-        mine_idx += 1;
     }
-    let mut rural_idx = 0u32;
-    for s in sites.iter().filter(|s| s.category != RuralSiteCategory::Mining && !s.name.is_empty()) {
+    let others = sites.iter().filter(|s| s.category != RuralSiteCategory::Mining && !s.name.is_empty());
+    for (rural_idx, s) in (0u32..).zip(others) {
         let cat = match s.category {
             RuralSiteCategory::Agriculture => 40,
             RuralSiteCategory::Orchard => 41,
@@ -229,7 +228,6 @@ fn collect_rural_and_mine_drafts(
             },
             nx, ny, 5, base_min_z, prio64,
         );
-        rural_idx += 1;
     }
 }
 

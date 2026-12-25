@@ -53,7 +53,7 @@ pub fn generate_municipality_name(
     };
 
     let base_name = if !seat_name.trim().is_empty() { capitalize_word(seat_name.trim()) } else { "Township".to_string() };
-    let mut used_names = options.used_names;
+    let used_names = options.used_names;
     let mut name = base_name.clone();
     if let Some(u) = used_names.as_deref() {
         if u.contains(&name) {
@@ -66,7 +66,7 @@ pub fn generate_municipality_name(
             }
         }
     }
-    if let Some(u) = used_names.as_deref_mut() {
+    if let Some(u) = used_names {
         u.insert(name.clone());
     }
     let full_name = format!("{form} of {name}");

@@ -33,12 +33,8 @@ pub(crate) fn pop_cell(heap: &mut MinHeap) -> Option<(usize, f64)> {
 /// Mesh half-edge index from `u` to `v`, or `None` when they are not neighbours.
 pub fn mesh_step(state: &WorldState, u: usize, v: usize) -> Option<usize> {
     let mesh = &state.mesh;
-    for i in mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize {
-        if mesh.cell_neighbor_ids[i] as usize == v {
-            return Some(i);
-        }
-    }
-    None
+    let steps = mesh.cell_neighbor_offsets[u] as usize..mesh.cell_neighbor_offsets[u + 1] as usize;
+    steps.into_iter().find(|&i| mesh.cell_neighbor_ids[i] as usize == v)
 }
 
 /// What bending a line through the towns beside it reads: the callers' `buildable` and

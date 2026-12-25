@@ -4,7 +4,7 @@
 use super::route_train::{route_train, TrainStart, TrainState, TurnAllowed};
 use super::service_assignment_state::ServiceAssignmentState;
 use super::service_bands_and_goods::{track_len, AxisProj};
-use super::station_layout::StationTrackRole;
+use super::layout_types::StationTrackRole;
 use crate::gen::city::geom_helpers::Pt;
 
 /// The distance from a point to a polyline.
@@ -77,7 +77,7 @@ impl<'t> ServiceAssignmentState<'t> {
             Some(lt) => vec![lt, lp[lp.len() - 1]],
             None => vec![lp[lp.len() - 2], lp[lp.len() - 1]],
         };
-        let start = self.from_buffers(bank_road);
+        let start = self.start_from_buffers(bank_road);
         let to_longest = self.route(
             axis,
             train_m,

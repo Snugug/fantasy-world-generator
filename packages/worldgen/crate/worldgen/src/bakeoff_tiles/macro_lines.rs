@@ -51,7 +51,7 @@ fn tile_units_per_meter(lat: f64, z: u32, radius_m: f64) -> f64 {
 
 fn project_q_ring(ring: &[i16], ox: f64, oy: f64, scale: f64) -> Vec<[f64; 2]> {
     let mut out = Vec::with_capacity(ring.len() / 2);
-    for pair in ring.chunks_exact(2) {
+    for pair in ring.as_chunks::<2>().0 {
         out.push([ox + (pair[0] as f64 / CITY_METER_SCALE) * scale, oy - (pair[1] as f64 / CITY_METER_SCALE) * scale]);
     }
     out

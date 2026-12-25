@@ -84,8 +84,10 @@ pub(super) fn mulberry_silk_score(b: Biome, temp_c: f64, precip_mm: f64) -> f64 
 pub(super) fn silk_culture_factor(style: Option<ArchitecturalStyle>, seed_roll: f64) -> f64 {
     match style {
         Some(ArchitecturalStyle::EastAsian | ArchitecturalStyle::SouthAsian | ArchitecturalStyle::XianxiaCelestial) => 1.0,
-        Some(ArchitecturalStyle::SoutheastAsian | ArchitecturalStyle::IslamicPersianate | ArchitecturalStyle::GrecoRoman) => {
-            if seed_roll < 0.35 { 0.55 } else { 0.0 }
+        Some(ArchitecturalStyle::SoutheastAsian | ArchitecturalStyle::IslamicPersianate | ArchitecturalStyle::GrecoRoman)
+            if seed_roll < 0.35 =>
+        {
+            0.55
         }
         _ => 0.0,
     }

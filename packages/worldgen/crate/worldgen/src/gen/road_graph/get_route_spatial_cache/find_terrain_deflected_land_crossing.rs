@@ -67,14 +67,12 @@ fn segment_stays_dry_land_uncached(state: &WorldState, p0: Point2D, p1: Point2D,
         if !is_dry_land_cell(state, hint) {
             return false;
         }
-        if s == 4 || s == 8 || s == 12 {
-            if !is_dry_land_cell(state, mesh.nearest_cell(lon + eps, lat, hint))
+        if (s == 4 || s == 8 || s == 12)
+            && (!is_dry_land_cell(state, mesh.nearest_cell(lon + eps, lat, hint))
                 || !is_dry_land_cell(state, mesh.nearest_cell(lon - eps, lat, hint))
                 || !is_dry_land_cell(state, mesh.nearest_cell(lon, lat + eps, hint))
-                || !is_dry_land_cell(state, mesh.nearest_cell(lon, lat - eps, hint))
-            {
-                return false;
-            }
+                || !is_dry_land_cell(state, mesh.nearest_cell(lon, lat - eps, hint))) {
+            return false;
         }
     }
     true

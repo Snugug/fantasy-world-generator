@@ -2,7 +2,7 @@
 //! alongside or beyond the platforms for exchange sidings.
 
 use super::layout_context::StationLayoutContext;
-use super::station_layout::{diverge_length, diverge_pts, ladder_toes, StationEnd, STATION_BANK_CLEARANCE_M, TRACK_HALF_WIDTH_M};
+use super::layout_types::{diverge_length, diverge_pts, ladder_toes, StationEnd, STATION_BANK_CLEARANCE_M, TRACK_HALF_WIDTH_M};
 use super::throat_fan::{FanToe, OuterOn};
 use super::yard_choice::YardChoice;
 use crate::core::{goods_train_length_for, platform_faces, station_building_size};

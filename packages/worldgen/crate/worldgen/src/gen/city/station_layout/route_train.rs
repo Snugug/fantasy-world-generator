@@ -1,6 +1,6 @@
 //! Shortest-path train routing over station tracks, accounting for engine orientation, shunting, and run-rounds.
 
-use super::station_layout::StationTrack;
+use super::layout_types::StationTrack;
 use super::track_graph::{RouteGraph, TrackGeometry, TrackNodes};
 use crate::gen::city::geom_helpers::Pt;
 

@@ -311,6 +311,7 @@ impl RouteClearanceIndex {
     /// - `Watermill` / `TanneryDyeworks`: snaps to exact flowing riverbank (`+y` riverward, dry, road-clear)
     /// - `Saltworks`: snaps to ocean coast or `SaltwaterLake` (`+y` seaward/lakeward, dry, road-clear)
     /// - All other 10 kinds: ensures rendered dry land, river/waterfall clearance, and road/junction setback
+    ///
     /// Always re-binds `cell_id` to the nearest dry Voronoi cell after snapping/offsetting!
     pub fn resolve_rural_site_coords(
         &self,

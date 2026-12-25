@@ -4,7 +4,7 @@
 use super::route_train::{RoutePiece, TrainStart, TrainState};
 use super::service_assignment_state::ServiceAssignmentState;
 use super::service_bands_and_goods::AxisProj;
-use super::station_layout::{StationDir, StationServicePath, StationServicePathRole};
+use super::layout_types::{StationDir, StationServicePath, StationServicePathRole};
 use crate::gen::city::geom_helpers::Pt;
 
 use rustc_hash::FxHashMap;

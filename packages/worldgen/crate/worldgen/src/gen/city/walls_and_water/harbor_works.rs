@@ -191,9 +191,10 @@ pub(super) fn emit_harbor_works(part: &mut WallsAndWaterState, ctx: &CitySiteCon
         || settlement.institutions.iter().any(|inst| inst.kind == InstitutionKind::Harbor || inst.kind == InstitutionKind::NavalYard);
     if let (Some(hw), true) = (ctx.harbor_waterfront.as_ref(), has_port_feature) {
         emit_port(part, ctx, hw);
-    } else if settlement.physical_form.terrain_features.contains(&SettlementTerrainFeature::RiverCrossing)
-        && ctx.harbor_waterfront.is_some()
-    {
-        push_quay_line(part, &ctx.harbor_waterfront.as_ref().unwrap().shore_arc, 8.0, 11);
+    } else if let (true, Some(hw)) = (
+        settlement.physical_form.terrain_features.contains(&SettlementTerrainFeature::RiverCrossing),
+        ctx.harbor_waterfront.as_ref(),
+    ) {
+        push_quay_line(part, &hw.shore_arc, 8.0, 11);
     }
 }

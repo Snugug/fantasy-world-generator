@@ -3,7 +3,7 @@
 use super::building_and_turntable::{SegPart, SegStreet};
 use super::layout_context::StationLayoutContext;
 use super::service_assignment_state::{assign_station_services, AssignInput, AssignLane};
-use super::station_layout::{StationDir, StationGoodsLayout, StationPlatformKind, AB, TRACK_HALF_WIDTH_M};
+use super::layout_types::{StationDir, StationGoodsLayout, StationPlatformKind, AB, TRACK_HALF_WIDTH_M};
 use crate::core::trip_service_id_for;
 use crate::gen::city::geom_helpers::Pt;
 
@@ -88,10 +88,9 @@ impl<'s, 'a> StationLayoutContext<'s, 'a> {
         let to_world = move |s: f64, y: f64| -> Pt { [hub[0] + u[0] * s + l[0] * y, hub[1] + u[1] * s + l[1] * y] };
         let lanes = self.assign_lanes();
         let goods_platform_tracks = self.goods_platform_tracks();
-        let goods_side = if self.goods_choice.goods_layout == StationGoodsLayout::Yard && self.goods_choice.yard_choice.is_some() {
-            Some(self.goods_choice.yard_choice.unwrap().side)
-        } else {
-            self.goods_choice.exchange_choice.map(|ex| ex.yard.side)
+        let goods_side = match self.goods_choice.yard_choice {
+            Some(yard) if self.goods_choice.goods_layout == StationGoodsLayout::Yard => Some(yard.side),
+            _ => self.goods_choice.exchange_choice.map(|ex| ex.yard.side),
         };
         let exchange_trailing = self.exchange_trailing();
         let crossover_m = AB {

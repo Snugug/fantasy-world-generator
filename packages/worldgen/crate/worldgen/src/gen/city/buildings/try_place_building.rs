@@ -111,10 +111,7 @@ impl BuildingPlacer<'_, '_> {
                 return false;
             }
         }
-        if self.check_ocean_lake && ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(px, py) {
-            return false;
-        }
-        true
+        !(self.check_ocean_lake && ctx.has_ocean_or_lake_water && ctx.is_in_ocean_or_lake(px, py))
     }
 
     /// `None` when the point lies in a water area; otherwise whether one is within `river_pad`.

@@ -61,12 +61,10 @@ impl CorridorProbe<'_> {
             if self.check_plaza && self.in_plaza_at(s) {
                 return false;
             }
-            if lateral_m > 0.0 && s >= -span_neg * 0.65 && s <= span_pos * 0.65 {
-                if !self.check(sx + nx * lateral_m, sy + ny * lateral_m, margin * 0.5)
-                    || !self.check(sx - nx * lateral_m, sy - ny * lateral_m, margin * 0.5)
-                {
-                    return false;
-                }
+            if lateral_m > 0.0 && s >= -span_neg * 0.65 && s <= span_pos * 0.65
+                && (!self.check(sx + nx * lateral_m, sy + ny * lateral_m, margin * 0.5)
+                    || !self.check(sx - nx * lateral_m, sy - ny * lateral_m, margin * 0.5)) {
+                return false;
             }
         }
         true

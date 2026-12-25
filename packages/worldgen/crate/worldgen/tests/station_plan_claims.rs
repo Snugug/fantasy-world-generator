@@ -7,7 +7,7 @@ use fmg_worldgen::core::{
     plan_station, DirCounts, EndCounts, GoodsKind, RailEraParams, RailServiceKind, RunRoundFor,
     SeparateReason, StationCall, StationPlan, StationSite, VICTORIAN_RAIL_PARAMS,
 };
-use fmg_worldgen::gen::city::station_layout::station_layout::StationEnd;
+use fmg_worldgen::gen::city::station_layout::StationEnd;
 
 const P: RailEraParams = VICTORIAN_RAIL_PARAMS;
 const NO_SITE: StationSite = StationSite { quay_distance_m: None, refuge_loops: None };

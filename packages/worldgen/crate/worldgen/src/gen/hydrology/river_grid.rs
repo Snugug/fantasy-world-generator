@@ -174,12 +174,10 @@ impl RiverSpatialGrid {
         for gy in y0..=y1 {
             for gx in x0..=x1 {
                 for seg in self.bucket(gy * self.frame.cols + gx) {
-                    if ignore_river == Some(seg.river_idx) {
-                        if ignore_v == usize::MAX
-                            || (seg.is_main_stem && (seg.seg_idx == ignore_v || seg.seg_idx + 1 == ignore_v))
-                        {
-                            continue;
-                        }
+                    if ignore_river == Some(seg.river_idx)
+                        && (ignore_v == usize::MAX
+                            || (seg.is_main_stem && (seg.seg_idx == ignore_v || seg.seg_idx + 1 == ignore_v))) {
+                        continue;
                     }
                     if segments_cross(a, b, seg.p0, seg.p1) {
                         return true;
@@ -213,14 +211,12 @@ impl RiverSpatialGrid {
             for gy in y0..=y1 {
                 for gx in x0..=x1 {
                     for seg in self.bucket(gy * self.frame.cols + gx) {
-                        if ignore_river == Some(seg.river_idx) {
-                            if ignore_v == usize::MAX
+                        if ignore_river == Some(seg.river_idx)
+                            && (ignore_v == usize::MAX
                                 || (i == last_seg
                                     && seg.is_main_stem
-                                    && (seg.seg_idx == ignore_v || seg.seg_idx + 1 == ignore_v))
-                            {
-                                continue;
-                            }
+                                    && (seg.seg_idx == ignore_v || seg.seg_idx + 1 == ignore_v))) {
+                            continue;
                         }
                         if segments_cross(a, b, seg.p0, seg.p1) {
                             return Some((i, seg.river_idx, seg.seg_idx + 1, seg.is_main_stem));

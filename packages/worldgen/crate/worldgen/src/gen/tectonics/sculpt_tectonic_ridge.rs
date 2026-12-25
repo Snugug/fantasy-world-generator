@@ -19,8 +19,7 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
                     self.cell_y[c] as f64 * 10.5 - ridge_salt * 2.3,
                     3,
                 );
-        let prominence = (0.62 + 0.38 * end_taper) * pass_dip_a * pass_dip_b * ridge_mod;
-        prominence
+        (0.62 + 0.38 * end_taper) * pass_dip_a * pass_dip_b * ridge_mod
     }
 
     /// Sprout natural branching lateral spur ridges (FMG signature!): up to two random steps

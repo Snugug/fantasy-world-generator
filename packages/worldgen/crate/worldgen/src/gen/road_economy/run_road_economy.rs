@@ -125,10 +125,10 @@ impl<'a> EconomyWorld<'a> {
         let matrices = settlement_cost_matrices_only(&transport.graph, &self.settlement_ids);
         *pairs = build_demand(
             econ,
-            &|a, b| matrices.goods[index[&a]][index[&b]],
+            |a, b| matrices.goods[index[&a]][index[&b]],
             &self.border_pairs,
             &self.neighbour_pairs,
-            &|a, b| matrices.market[index[&a]][index[&b]],
+            |a, b| matrices.market[index[&a]][index[&b]],
         );
         let first = assign_traffic_direct(&transport.graph, pairs);
         for &li in &self.link_order {

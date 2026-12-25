@@ -255,7 +255,7 @@ pub(crate) fn consolidate_redundant_roads_tracked(
     state: &WorldState,
     net: &mut LandNetwork,
     river_threshold: f64,
-    mut prev_boxes: Option<&mut [([f64; 4], bool)]>,
+    prev_boxes: Option<&mut [([f64; 4], bool)]>,
     external_dirty: Option<[f64; 4]>,
 ) -> (u32, [f64; 4]) {
     let mut is_settlement = vec![0u8; state.mesh.cell_count as usize];
@@ -306,7 +306,7 @@ pub(crate) fn consolidate_redundant_roads_tracked(
             break;
         }
     }
-    if let Some(pb) = prev_boxes.as_deref_mut() {
+    if let Some(pb) = prev_boxes {
         for li in 0..net.links.len() {
             pb[li] = if checked_ver[li] > 0 { (link_box[li], true) } else { (EMPTY_BOX, false) };
         }

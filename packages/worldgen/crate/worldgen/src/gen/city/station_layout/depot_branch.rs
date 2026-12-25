@@ -3,7 +3,7 @@
 use super::layout_context::StationLayoutContext;
 use super::plan_depot::DepotMeasures;
 use super::station_calls::arc_towards;
-use super::station_layout::{diverge_length, diverge_pts, DepotPlan, StationEnd};
+use super::layout_types::{diverge_length, diverge_pts, DepotPlan, StationEnd};
 
 /// One way of reaching one depot target: the search state shared by every end, curve and depot site tried.
 pub(super) struct DepotApproach<'p, 's, 'a> {
@@ -71,10 +71,7 @@ impl<'p, 's, 'a> DepotApproach<'p, 's, 'a> {
                 return false;
             }
         }
-        if self.once.is_water(w[0], w[1], r) {
-            return false;
-        }
-        true
+        !self.once.is_water(w[0], w[1], r)
     }
 
     /// Whether a polyline, sampled every 8 m or so, is free to build on; segments from `first_free` on must be off the station too.
@@ -135,14 +132,9 @@ impl<'p, 's, 'a> DepotApproach<'p, 's, 'a> {
     }
 
     /// The depot on a branch leaving one station end.
-    pub(super) fn from_end(&self, end: StationEnd) -> Option<DepotPlan> {
+    pub(super) fn plan_from_end(&self, end: StationEnd) -> Option<DepotPlan> {
         let bs = self.branch_start(end)?;
-        for &r in &[200.0] {
-            if let Some(plan) = self.along_arc(&bs, r) {
-                return Some(plan);
-            }
-        }
-        None
+        self.along_arc(&bs, 200.0)
     }
 
     /// The depot on a branch curving at radius `r` towards the target, then running straight to it.

@@ -1,7 +1,7 @@
 //! Service assignment entry point, working state, and main-line call assignment.
 
 use super::service_track_assignment::other;
-use super::station_layout::{
+use super::layout_types::{
     StationDir, StationEnd, StationServicePath, StationServicePathRole, StationTrack, StationTrackRole, AB,
 };
 use crate::core::{RailEraParams, RailServiceKind, StationCall};

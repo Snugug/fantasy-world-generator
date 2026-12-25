@@ -2,7 +2,7 @@
 
 use super::exchange_choice::ExchangeChoice;
 use super::station_calls::{Lane, PlatformBox, StationLayoutInput};
-use super::station_layout::{
+use super::layout_types::{
     DepotPlan, FootprintSeg, StationBuilding, StationGoodsLayout, StationPlatformArea, StationRect, StationServicePath,
     StationTrack, StationTurntable, AB,
 };

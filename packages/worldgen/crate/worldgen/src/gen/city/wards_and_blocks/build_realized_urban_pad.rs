@@ -68,7 +68,7 @@ impl PadSamples {
     }
 
     /// 1. All placed buildings (covers interior blocks AND buildings just outside the outer ring).
-    /// Returns each building's distance from the center, sorted.
+    ///    Returns each building's distance from the center, sorted.
     fn sample_buildings(&mut self, buildings: &[CityBuildingFootprint]) -> Vec<f64> {
         let mut bldg_radii: Vec<f64> = Vec::with_capacity(buildings.len());
         for b in buildings {

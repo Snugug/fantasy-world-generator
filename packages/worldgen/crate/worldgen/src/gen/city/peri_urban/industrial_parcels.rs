@@ -79,7 +79,7 @@ impl PeriUrbanBelt<'_, '_> {
         let prod = &settlement.economy.production;
         let ci = body.ci;
         let is_foundry = self.extraction.wants_mine || prod.get_or0(TradeGood::Metalware) >= prod.get_or0(TradeGood::Pottery);
-        let is_brick = !is_foundry && ci % 2 == 0;
+        let is_brick = !is_foundry && ci.is_multiple_of(2);
         let label = if is_foundry {
             "Iron Foundry"
         } else if is_brick {

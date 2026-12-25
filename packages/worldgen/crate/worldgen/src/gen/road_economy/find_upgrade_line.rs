@@ -86,11 +86,10 @@ impl LineUpgrade<'_> {
         let spatial = &*get_route_spatial_cache(state);
         let mut edge_cost = |u: usize, v: usize, i: usize| -> f64 {
             let surface = surfaces.of_step(u, v, i);
-            let cost;
-            match surface {
+            let cost = match surface {
                 Some(s) if s != RoadSurface::Trail && surface_rank(s) >= tier_rank => {
                     let per_tonne = road_effective_km_with(state, spatial, u, v, i, s) * mode_cost_per_tonne_km(mode_of_surface(s));
-                    cost = w * per_tonne * REUSE_TRAVEL_SHARE;
+                    w * per_tonne * REUSE_TRAVEL_SHARE
                 }
                 _ => {
                     if has_pinned && pinned.contains(&road_edge_key(u, v)) {
@@ -104,9 +103,9 @@ impl LineUpgrade<'_> {
                         full
                     };
                     let per_tonne = road_effective_km_with(state, spatial, u, v, i, tier) * tier_mode_cost;
-                    cost = search_build + w * per_tonne * if on_road { REUSE_TRAVEL_SHARE } else { 1.0 };
+                    search_build + w * per_tonne * if on_road { REUSE_TRAVEL_SHARE } else { 1.0 }
                 }
-            }
+            };
             if v != goal && is_settlement_cell[v] == 1 {
                 cost * SETTLEMENT_PULL_SHARE
             } else {

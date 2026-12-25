@@ -118,7 +118,7 @@ pub(crate) fn points_same_bank(q: &SiteQueries, a: Pt, b: Pt, raw_prefix: &[Pt])
             }
         }
     }
-    cross % 2 == 0
+    cross.is_multiple_of(2)
 }
 
 pub(crate) fn route_local_from_station(b: &SiteBuild<'_>, route_id: u32, min_keep_m: f64) -> Option<(Vec<Pt>, f64)> {

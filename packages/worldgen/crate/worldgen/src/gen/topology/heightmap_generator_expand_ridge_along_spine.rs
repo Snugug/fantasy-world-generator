@@ -95,8 +95,7 @@ impl<'m> HeightmapGenerator<'m> {
                     self.raw_ny[c] as f64 * 11.0 - ridge_salt * 2.3,
                     3,
                 );
-        let prominence = (0.64 + 0.36 * end_taper) * pass_dip_a * pass_dip_b * ridge_mod;
-        prominence
+        (0.64 + 0.36 * end_taper) * pass_dip_a * pass_dip_b * ridge_mod
     }
 
     /// Sprout occasional lateral spur ridges (Azgaar FMG `i % 6 === 0`): up to two random steps

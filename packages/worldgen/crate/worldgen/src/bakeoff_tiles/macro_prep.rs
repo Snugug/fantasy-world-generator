@@ -108,7 +108,7 @@ pub(super) fn push_projected_run(
 }
 
 pub(super) fn route_points(r: &Route) -> Vec<[f64; 2]> {
-    r.coordinates[..].chunks_exact(2).map(|c| [c[0] as f64, c[1] as f64]).collect()
+    r.coordinates[..].as_chunks::<2>().0.iter().map(|c| [c[0] as f64, c[1] as f64]).collect()
 }
 
 fn land_span_kinds(r: &Route, n_pts: usize) -> Option<Vec<u8>> {

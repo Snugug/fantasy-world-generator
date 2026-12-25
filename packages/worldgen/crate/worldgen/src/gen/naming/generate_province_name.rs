@@ -18,15 +18,14 @@ pub fn generate_culture_ethnonym(
     let is_taken = |used: &NameSet, name: &str| used.contains(name) || avoid.is_some_and(|a| a.contains(name));
 
     for attempt in 0..24usize {
-        let candidate: String;
-        if options.qualifier && options.parent_stem.as_ref().is_some_and(|p| !p.is_empty()) {
+        let candidate: String = if options.qualifier && options.parent_stem.as_ref().is_some_and(|p| !p.is_empty()) {
             let quals = ethnonym_qualifiers(culture_type);
             let qual = quals[((rng.int(0.0, quals.len() as f64 - 1.0) as usize) + attempt) % quals.len()];
-            candidate = format!("{qual} {}", options.parent_stem.as_ref().unwrap());
+            format!("{qual} {}", options.parent_stem.as_ref().unwrap())
         } else {
             let stem = generate_markov_word(base, rng, None);
-            candidate = form_ethnonym(&stem, rng, attempt);
-        }
+            form_ethnonym(&stem, rng, attempt)
+        };
         if !is_taken(used_names, &candidate) {
             used_names.insert(candidate.clone());
             return candidate;

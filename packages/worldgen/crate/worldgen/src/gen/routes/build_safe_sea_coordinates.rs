@@ -188,7 +188,7 @@ pub fn build_safe_sea_coordinates_with_tangent(
     from_tangent: Option<[f64; 2]>,
 ) -> Float32Array {
     let from_harbor = resolve_settlement_harbor(state, from_settlement, harbor_cache.as_deref_mut());
-    let to_harbor = resolve_settlement_harbor(state, to_settlement, harbor_cache.as_deref_mut());
+    let to_harbor = resolve_settlement_harbor(state, to_settlement, harbor_cache);
     let from = SeaLaneEnd {
         settlement: from_settlement,
         sea_pt: from_sea_pt_override.or_else(|| from_harbor.as_ref().map(|h| h.sea_pt)),

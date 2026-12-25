@@ -157,10 +157,7 @@ impl NearestCoastEdge {
         let probe = 1.5e-4;
         let pos_in = is_inside_drawn_landmass(idx, best_cx + nx * probe, best_cy + ny * probe);
         let neg_in = is_inside_drawn_landmass(idx, best_cx - nx * probe, best_cy - ny * probe);
-        if pos_in && !neg_in {
-            nx = -nx;
-            ny = -ny;
-        } else if pos_in == neg_in && nx * (best_cx - lon) + ny * (best_cy - lat) < 0.0 {
+        if (pos_in && !neg_in) || (pos_in == neg_in && nx * (best_cx - lon) + ny * (best_cy - lat) < 0.0) {
             nx = -nx;
             ny = -ny;
         }

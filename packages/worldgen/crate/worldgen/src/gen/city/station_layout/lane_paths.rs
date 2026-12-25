@@ -2,7 +2,7 @@
 
 use super::service_assignment_state::ServiceAssignmentState;
 use super::service_track_assignment::ab;
-use super::station_layout::{diverge_length, diverge_pts, StationDir, StationEnd, StationTrack, StationTrackRole};
+use super::layout_types::{diverge_length, diverge_pts, StationDir, StationEnd, StationTrack, StationTrackRole};
 use crate::gen::city::geom_helpers::Pt;
 
 impl<'t> ServiceAssignmentState<'t> {

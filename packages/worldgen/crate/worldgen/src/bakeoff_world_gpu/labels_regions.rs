@@ -93,7 +93,7 @@ pub(super) fn append_province_and_muni_labels(
     records: &mut Vec<GpuLabelRecord>,
 ) {
     let prov_names: FxHashMap<u32, &str> = world.state.provinces.iter().map(|p| (p.id, p.name.as_str())).collect();
-    for (fi, chunk) in world.province_label_anchors().chunks_exact(3).enumerate() {
+    for (fi, chunk) in world.province_label_anchors().as_chunks::<3>().0.iter().enumerate() {
         let id = chunk[0].round() as u32;
         let Some(&name) = prov_names.get(&id) else { continue };
         let [nx, ny] = lon_lat_to_mercator_normalized(chunk[1], chunk[2]);
@@ -104,7 +104,7 @@ pub(super) fn append_province_and_muni_labels(
         );
     }
     let muni_names: FxHashMap<u32, &str> = world.state.municipalities.iter().map(|m| (m.id, m.name.as_str())).collect();
-    for (fi, chunk) in world.municipality_label_anchors().chunks_exact(3).enumerate() {
+    for (fi, chunk) in world.municipality_label_anchors().as_chunks::<3>().0.iter().enumerate() {
         let id = chunk[0].round() as u32;
         let Some(&name) = muni_names.get(&id) else { continue };
         let [nx, ny] = lon_lat_to_mercator_normalized(chunk[1], chunk[2]);

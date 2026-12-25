@@ -49,10 +49,9 @@ impl StreetNetworkState {
                     if self.link_pair(ctx, bp) {
                         linked_any = true;
                     }
-                } else if best_pair.is_none() && ctx.station.is_some() {
-                    if self.bypass_station(ctx, comp, primary) {
-                        linked_any = true;
-                    }
+                } else if best_pair.is_none() && ctx.station.is_some()
+                    && self.bypass_station(ctx, comp, primary) {
+                    linked_any = true;
                 }
             }
             if !linked_any {

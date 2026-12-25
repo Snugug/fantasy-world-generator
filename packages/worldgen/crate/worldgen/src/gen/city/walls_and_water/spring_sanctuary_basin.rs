@@ -35,10 +35,7 @@ fn spring_clear_of_wall_and_rail(
             }
         }
     }
-    if on_station_footprint(ctx.station.as_ref(), px, py, clear_r, false) {
-        return false;
-    }
-    true
+    !on_station_footprint(ctx.station.as_ref(), px, py, clear_r, false)
 }
 
 /// A small stone spring-head basin at the first non-lake river source inside the peri-urban

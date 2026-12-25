@@ -3,7 +3,7 @@
 //! Lanes and platform boxes are constructed in station coordinates (`s` along the axis, `y` across it).
 
 use super::station_calls::{Lane, LaneRelease, PlatformBox};
-use super::station_layout::{StationEnd, StationPlatformKind, StationTrackRole, AB};
+use super::layout_types::{StationEnd, StationPlatformKind, StationTrackRole, AB};
 use crate::core::StationPlan;
 
 /// The spacings the faces are laid with, and which side of the axis the town is on.

@@ -1,7 +1,7 @@
 //! Public entry point (`layout_station`), station input types, service-call extraction, and approach helpers.
 
 use super::layout_station_once::layout_station_once;
-use super::station_layout::{diverge_length, StationEnd, StationLayout, StationPlatformKind, StationTrackRole, TRACK_HALF_WIDTH_M};
+use super::layout_types::{diverge_length, StationEnd, StationLayout, StationPlatformKind, StationTrackRole, TRACK_HALF_WIDTH_M};
 use crate::core::{
     stations_along_service, AdministrativeTier, RailEraParams, RailService, RailServiceKind, RailServicePattern,
     RailStretchCapacity, Settlement, StationCall, NO_GOODS_TONNES_PER_DAY, VICTORIAN_RAIL_PARAMS,

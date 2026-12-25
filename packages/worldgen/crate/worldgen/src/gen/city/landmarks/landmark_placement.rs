@@ -46,13 +46,11 @@ impl<'s, 'a: 's> LandmarkPlacer<'s, 'a> {
             it.rail_mode = sb.mode;
             it.pos = Some(sb.center);
             it.angle = sb.angle_rad;
-        } else if it.item.kind == InstitutionKind::Skyport && ctx.transit_hubs.skyport_hub_meters.is_some() {
-            let h = ctx.transit_hubs.skyport_hub_meters.unwrap();
+        } else if let (InstitutionKind::Skyport, Some(h)) = (it.item.kind, ctx.transit_hubs.skyport_hub_meters) {
             let p = [h[0], h[1]];
             it.pos = Some(p);
             it.angle = f64::atan2(p[1] - center[1], p[0] - center[0]);
-        } else if it.item.kind == InstitutionKind::TeleportationCircle && ctx.transit_hubs.teleport_hub_meters.is_some() {
-            let h = ctx.transit_hubs.teleport_hub_meters.unwrap();
+        } else if let (InstitutionKind::TeleportationCircle, Some(h)) = (it.item.kind, ctx.transit_hubs.teleport_hub_meters) {
             it.pos = Some([h[0], h[1]]);
             it.angle = ctx.primary_axis_rad;
         } else if it.item.kind == InstitutionKind::Harbor || it.item.kind == InstitutionKind::NavalYard {

@@ -129,12 +129,10 @@ impl IslandSplit<'_> {
 
         let p_main = if k == 0 || k + 1 == seg_n { p } else { surf.offset_m(p, nx * d_main, ny * d_main) };
         let p_sec = if k == 0 || k + 1 == seg_n { p } else { surf.offset_m(p, nx * d_sec, ny * d_sec) };
-        if k > 0 && k + 1 < seg_n {
-            if !surf.is_strictly_inland(p_main, surf.nearest_cell(p_main[0], p_main[1], 0))
-                || !surf.is_strictly_inland(p_sec, surf.nearest_cell(p_sec[0], p_sec[1], 0))
-            {
-                return None;
-            }
+        if k > 0 && k + 1 < seg_n
+            && (!surf.is_strictly_inland(p_main, surf.nearest_cell(p_main[0], p_main[1], 0))
+                || !surf.is_strictly_inland(p_sec, surf.nearest_cell(p_sec[0], p_sec[1], 0))) {
+            return None;
         }
 
         // Bank half-widths measured directly from shifted `p_main` -> reconstructs exact smooth outer banks!

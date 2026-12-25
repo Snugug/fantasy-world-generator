@@ -31,7 +31,7 @@ pub(super) fn mature_floodplain_bend_cutoffs(
     decay_min_m: f64,
     oxbows: &mut Vec<ExcisedOxbow>,
 ) {
-    if oxbows.len() >= 1 || pts.len() < 48 {
+    if !oxbows.is_empty() || pts.len() < 48 {
         return;
     }
     let (elevs, slopes, widths) = compute_slopes_and_widths(surf, pts, flux, is_lake_outlet);
@@ -58,7 +58,7 @@ pub(super) fn mature_floodplain_bend_cutoffs(
     let trial = BendCutoffTrial { surf, grid, valley, h_source, decay_min_m, tail_excl, elevs: &elevs, slopes: &slopes };
 
     for peak in chosen {
-        if oxbows.len() >= 1 || pts.len() < 48 || peak + 14 >= pts.len() || peak < 14 {
+        if !oxbows.is_empty() || pts.len() < 48 || peak + 14 >= pts.len() || peak < 14 {
             continue;
         }
         let mut trial_pts = pts.clone();
@@ -113,7 +113,7 @@ fn choose_mature_bend_apices(
             && !surf.water_boundary.has_shoreline_within(pts[idx], 2000.0, 0)
         {
             chosen.push(idx);
-            if chosen.len() >= 1 {
+            if !chosen.is_empty() {
                 break;
             }
         }
@@ -292,7 +292,7 @@ impl BendCutoffTrial<'_> {
         let ds = s.seg_ds[i - o].max(80.0);
         let inv_alpha = (width_m * 1.85).max(ds * 2.50).max(self.decay_min_m);
         // Bank erosion is the bank's own erodibility times the near-bank flow (Ikeda et al. 1981).
-        let r_eff = s.erod[i - o] * (-1.0 * s.r0[i - o] + 2.65 * s.upstream_weighted_curvature(i, inv_alpha));
+        let r_eff = s.erod[i - o] * (-s.r0[i - o] + 2.65 * s.upstream_weighted_curvature(i, inv_alpha));
         let mut raw_disp = r_eff * ds * ds * 1.05 * freedom * win_taper;
         let belt_hw = belt_half_width_m(surf, prev[i - o], width_m, freedom, 22.0, true);
         let cur_dist = self.valley.station(surf, prev[i - o]).1;

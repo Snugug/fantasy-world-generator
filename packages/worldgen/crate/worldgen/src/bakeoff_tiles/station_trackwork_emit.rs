@@ -160,7 +160,7 @@ pub fn detect_settlement_buffer_stops(geom: &RealizedSettlementGeometry) -> Vec<
         if !st.freight.unwrap_or(false) && st.tier != CityStreetTier::RailSpur { continue; }
         if st.coords.len() < 4 { continue; }
         let pts: Vec<[f64; 2]> = st.coords[..]
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|c| [c[0] as f64 / CITY_METER_SCALE, c[1] as f64 / CITY_METER_SCALE])
             .collect();
         if pts.len() >= 2 { tracks.push(pts); }
@@ -184,13 +184,13 @@ pub fn detect_settlement_buffer_stops(geom: &RealizedSettlementGeometry) -> Vec<
         if g.kind != CityGroundKind::Platform || g.ring.len() < 24 { continue; }
         let n = g.ring.len() >> 1;
         let (mut sx, mut sy) = (0.0, 0.0);
-        for c in g.ring[..].chunks_exact(2) {
+        for c in g.ring[..].as_chunks::<2>().0 {
             sx += c[0] as f64 / CITY_METER_SCALE;
             sy += c[1] as f64 / CITY_METER_SCALE;
         }
         let (cx, cy) = (sx / n as f64, sy / n as f64);
         let mut max_r = 0.0_f64;
-        for c in g.ring[..].chunks_exact(2) {
+        for c in g.ring[..].as_chunks::<2>().0 {
             max_r = max_r.max(len2(c[0] as f64 / CITY_METER_SCALE - cx, c[1] as f64 / CITY_METER_SCALE - cy));
         }
         if (6.0..=24.0).contains(&max_r) { pits.push(TurntablePit { cx, cy, r: max_r }); }

@@ -52,7 +52,7 @@ pub(super) fn flush_local_lines(mut queued: Vec<LocalQueuedLine>, sort: bool) ->
         append_run_as_clipped_segments(&scratch, [q.fid, q.cat], DEFAULT_MAX_MITER as f32, &mut out);
         if q.min_zoom > 0 {
             let z_bits = (q.min_zoom.min(31)) << 3;
-            for seg in out[start_f..].chunks_exact_mut(16) {
+            for seg in out[start_f..].as_chunks_mut::<16>().0 {
                 let base = (seg[14].round() as u32) & 7;
                 seg[14] = (base | z_bits) as f32;
             }

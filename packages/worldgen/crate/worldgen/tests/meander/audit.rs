@@ -225,7 +225,7 @@ fn check_wavelengths(label: &str, s: &Samples, x: &Summary) {
 }
 
 /// 5. Slope-dependent sinuosity bounds (anti-straight CAD AND anti-spaghetti), lowland and upland
-/// judged reach by reach.
+///    judged reach by reach.
 fn check_sinuosity(label: &str, s: &Samples, x: &Summary) {
     let Summary { med_all_sinu, max_all_sinu, med_low_sinu, med_up_sinu, .. } = *x;
     let (lowland_sinu, upland_sinu) = (&s.lowland_sinu, &s.upland_sinu);

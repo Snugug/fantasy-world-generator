@@ -260,7 +260,7 @@ fn site_start_triangles(delaunay: &Triangulation, total: usize) -> Vec<i32> {
 /// triangulation neighbour: a point that close is nearer it than any other cell.
 fn min_half_dist_sq(delaunay: &Triangulation, pts: &[f64], n: usize) -> Vec<f64> {
     let mut min_half_dist_sq = vec![f64::INFINITY; n];
-    for tri in delaunay.triangles.chunks_exact(3) {
+    for tri in delaunay.triangles.as_chunks::<3>().0 {
         let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
         let (ax, ay) = (pts[a * 2], pts[a * 2 + 1]);
         let (bx, by) = (pts[b * 2], pts[b * 2 + 1]);

@@ -103,8 +103,8 @@ pub fn choose_ward_seed(
     let water_bias = rule.map(|r| r.water_bias).unwrap_or(0.0);
     let elevation_bias = rule.map(|r| r.elevation_bias).unwrap_or(0.0);
     let route_approach_bias = rule.map(|r| r.route_approach_bias).unwrap_or(0.0);
-    if water_bias > 0.35 && ctx.water_bearing_rad.is_some() {
-        angle = ctx.water_bearing_rad.unwrap() + rng.range(-0.35, 0.35);
+    if let (true, Some(water_bearing_rad)) = (water_bias > 0.35, ctx.water_bearing_rad) {
+        angle = water_bearing_rad + rng.range(-0.35, 0.35);
     } else if elevation_bias > 0.35 {
         angle = ctx.uphill_angle_rad + rng.range(-0.35, 0.35);
     } else if elevation_bias < -0.35 {

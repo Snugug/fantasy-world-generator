@@ -121,7 +121,7 @@ fn bevel_sharp_kink(pts: &mut Vec<Point2D>, flux: &mut Vec<f64>, widths: &mut Ve
         pts.insert(i + 1, p_r);
         flux.insert(i + 1, f_r);
         widths.insert(i + 1, w_r);
-        if i + 1 <= blends.len() {
+        if i < blends.len() {
             blends.insert(i + 1, b_r);
         }
         true

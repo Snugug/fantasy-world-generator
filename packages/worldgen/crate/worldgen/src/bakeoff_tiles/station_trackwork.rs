@@ -323,7 +323,7 @@ pub fn compile_settlement_trackwork(geom: &RealizedSettlementGeometry) -> Compil
         if !st.freight.unwrap_or(false) && st.tier != CityStreetTier::RailSpur { continue; }
         if st.coords.len() < 4 { continue; }
         let pts: Vec<[f64; 2]> = st.coords[..]
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|c| [c[0] as f64 / CITY_METER_SCALE, c[1] as f64 / CITY_METER_SCALE])
             .collect();
         raw.push(RawStationTrack {

@@ -139,7 +139,7 @@ fn build_city_medium_override(
         if max_nx < lo[0] - pad || min_nx > hi[0] + pad || max_ny < lo[1] - pad || min_ny > hi[1] + pad {
             continue;
         }
-        let sa = (r.traffic.trade + r.traffic.administrative) as f64;
+        let sa = r.traffic.trade + r.traffic.administrative;
         for run in adjust_hub_runs(vec![local], cities) {
             for clipped in clip_tile_polyline_with_phase(&run, out_clip, 0.0) {
                 build_line_pts(&clipped, sa, 0.0, &mut scratch);

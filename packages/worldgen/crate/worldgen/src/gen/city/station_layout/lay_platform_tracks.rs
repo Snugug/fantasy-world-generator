@@ -5,7 +5,7 @@ use super::layout_context::{
 };
 use super::platform_faces::{lay_bays, lay_goods_run_round, lay_terminus_faces, lay_through_faces, FaceGeometry};
 use super::station_calls::{end_of, station_calls, station_goods_tonnes_per_day, StationLayoutInput};
-use super::station_layout::{StationEnd, AB};
+use super::layout_types::{StationEnd, AB};
 use crate::core::{plan_station, DirCounts, RailEraParams, StationCall, StationPlan, StationSite, VICTORIAN_RAIL_PARAMS};
 use crate::gen::city::geom_helpers::Pt;
 

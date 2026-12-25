@@ -157,13 +157,13 @@ pub fn evaluate_volcanic_relief_at_canonical(field: &VolcanoReliefField, cx: f64
     total
 }
 
-pub fn filter_volcano_specs_for_box<'a>(
-    field: &'a VolcanoReliefField,
+pub fn filter_volcano_specs_for_box(
+    field: &VolcanoReliefField,
     min_lon: f64,
     max_lon: f64,
     min_lat: f64,
     max_lat: f64,
-) -> Vec<&'a VolcanoReliefSpec> {
+) -> Vec<&VolcanoReliefSpec> {
     field
         .specs
         .iter()

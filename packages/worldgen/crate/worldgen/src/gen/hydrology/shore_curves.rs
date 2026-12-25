@@ -134,12 +134,10 @@ fn validate_coastal_candidate(
                 break;
             }
         }
-        if !is_last {
-            if !surf.water_boundary.is_inside_landmass(surf.state, cand)
-                || surf.water_boundary.containing_lake(surf.state, cand).is_some()
-            {
-                return None;
-            }
+        if !is_last
+            && (!surf.water_boundary.is_inside_landmass(surf.state, cand)
+                || surf.water_boundary.containing_lake(surf.state, cand).is_some()) {
+            return None;
         }
         out.push(cand);
         prev = cand;

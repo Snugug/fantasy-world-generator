@@ -3,7 +3,7 @@
 use super::exchange_choice::ExchangeChoice;
 use super::lay_yard::{YardFrame, YardOpts};
 use super::layout_context::StationLayoutContext;
-use super::station_layout::{diverge_pts, StationEnd, StationTrack, StationTrackRole};
+use super::layout_types::{diverge_pts, StationEnd, StationTrack, StationTrackRole};
 use super::yard_choice::YardChoice;
 use crate::gen::city::geom_helpers::Pt;
 

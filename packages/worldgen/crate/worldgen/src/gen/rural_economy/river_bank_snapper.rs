@@ -45,7 +45,7 @@ pub(super) struct StretchBox {
 impl StretchBox {
     fn of(coords: &[f32]) -> Self {
         let mut b = Self { min_lon: f32::INFINITY, max_lon: f32::NEG_INFINITY, min_lat: f32::INFINITY, max_lat: f32::NEG_INFINITY };
-        for xy in coords.chunks_exact(2) {
+        for xy in coords.as_chunks::<2>().0 {
             if xy[0].is_nan() || xy[1].is_nan() {
                 return Self { min_lon: f32::NEG_INFINITY, max_lon: f32::INFINITY, min_lat: f32::NEG_INFINITY, max_lat: f32::INFINITY };
             }

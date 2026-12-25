@@ -1,7 +1,7 @@
 //! Throat turnout-fan geometry, station coordinate helpers, and goods track sizing.
 
 use super::layout_context::StationLayoutContext;
-use super::station_layout::{
+use super::layout_types::{
     diverge_length, ladder_toes, StationEnd, StationGoodsLayout, StationTrack, StationTrackRole, MAX_DRAWN_SIDINGS,
     TRACK_HALF_WIDTH_M,
 };

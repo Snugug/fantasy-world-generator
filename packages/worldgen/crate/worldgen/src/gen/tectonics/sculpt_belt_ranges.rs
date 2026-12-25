@@ -236,7 +236,7 @@ fn sample_range_ends(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, land_cel
 }
 
 /// 3) Ancient craton interior ranges: up to `target` of them, one per continental plate, tall
-/// when fewer than two `belt_ranges` were built.
+///    when fewer than two `belt_ranges` were built.
 fn sculpt_interior_ranges(ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, target: u32, belt_ranges: u32, volc_score: &mut [f32], volc_setting: &mut [u8]) {
     let orog = ctx.regime.orogeny_scale;
     let mut interior_built = 0;

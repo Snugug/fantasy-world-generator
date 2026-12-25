@@ -2,7 +2,7 @@
 
 use super::route_train::{route_train, RoutePiece, TrainStart, TrainState, TurnAllowed};
 use super::service_assignment_state::ServiceAssignmentState;
-use super::station_layout::{
+use super::layout_types::{
     StationDir, StationEnd, StationServicePath, StationServicePathEndBands, StationServicePathRole, StationTrackRole,
     StationTrackService,
 };
@@ -169,7 +169,7 @@ impl<'t> ServiceAssignmentState<'t> {
     }
 
     /// A start in a siding at its buffers, heading out of it (its last 12 m travelled away from the buffers).
-    pub(super) fn from_buffers(&self, ti: usize) -> TrainStart {
+    pub(super) fn start_from_buffers(&self, ti: usize) -> TrainStart {
         let sp = &self.inp.tracks[ti].pts;
         let e1 = sp[sp.len() - 1];
         let e0 = sp[sp.len() - 2];
@@ -228,7 +228,7 @@ impl<'t> ServiceAssignmentState<'t> {
         let goods_calling = self.goods_calling.clone();
         for service_id in goods_calling {
             // Wagons first into the road (the engine pushing them in from its end).
-            let start_out = self.from_buffers(out_road);
+            let start_out = self.start_from_buffers(out_road);
             let worked = self.leave_own(
                 axis,
                 train_m,
@@ -238,7 +238,7 @@ impl<'t> ServiceAssignmentState<'t> {
                 self.inp.exchange_trailing,
             );
             if worked && out_road != in_road {
-                let start = self.from_buffers(in_road);
+                let start = self.start_from_buffers(in_road);
                 let shunt = self.route(
                     axis,
                     train_m,
@@ -256,7 +256,7 @@ impl<'t> ServiceAssignmentState<'t> {
     /// Routes the trip train from the exchange road onto the branch, through the depot, and back to the exchange road.
     fn work_trip(&mut self, w: &GoodsWorking, trip: u32, train_m: f64, in_road: usize, out_road: usize) {
         let (axis, branch_track) = (w.axis, w.branch_track);
-        let start = self.from_buffers(in_road);
+        let start = self.start_from_buffers(in_road);
         let out = self.route(
             axis,
             train_m,

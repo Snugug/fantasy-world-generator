@@ -45,10 +45,7 @@ impl SiteBuild<'_> {
                 }
             }
         }
-        if on_station_footprint(self.station_layout.as_ref(), px, py, apron_r + 35.0, false) {
-            return false;
-        }
-        true
+        !on_station_footprint(self.station_layout.as_ref(), px, py, apron_r + 35.0, false)
     }
 
     /// The radius of the wall ring about the centre, when the settlement is walled.

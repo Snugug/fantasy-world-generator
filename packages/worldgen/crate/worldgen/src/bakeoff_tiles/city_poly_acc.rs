@@ -24,7 +24,7 @@ pub fn project_quantized_into(coords: &[i16], ox: f64, oy: f64, scale: f64, out:
     out.clear();
     let inv_s = scale / CITY_METER_SCALE;
     out.reserve(coords.len() / 2);
-    for pair in coords.chunks_exact(2) {
+    for pair in coords.as_chunks::<2>().0 {
         out.push([ox + (pair[0] as f64) * inv_s, oy - (pair[1] as f64) * inv_s]);
     }
 }

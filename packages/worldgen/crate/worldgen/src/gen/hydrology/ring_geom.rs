@@ -40,7 +40,7 @@ pub fn point_in_ring(p: Point2D, ring: &[Point2D]) -> bool {
 }
 
 /// Ensures a polygon ring has strictly positive (CCW) signed area, reversing `blends` in tandem.
-pub fn ensure_ccw_with_blends(pts: &mut Vec<Point2D>, blends: &mut Vec<f32>) {
+pub fn ensure_ccw_with_blends(pts: &mut [Point2D], blends: &mut [f32]) {
     if ring_signed_area(pts) < 0.0 {
         pts.reverse();
         blends.reverse();
@@ -48,7 +48,7 @@ pub fn ensure_ccw_with_blends(pts: &mut Vec<Point2D>, blends: &mut Vec<f32>) {
 }
 
 /// Ensures an island hole ring has strictly negative (CW) signed area.
-pub fn ensure_cw(pts: &mut Vec<Point2D>) {
+pub fn ensure_cw(pts: &mut [Point2D]) {
     if ring_signed_area(pts) > 0.0 {
         pts.reverse();
     }

@@ -1,7 +1,7 @@
 //! Footprint segment recording, station building placement (plan rule 12), and engine turntable placement (rule 14).
 
 use super::layout_context::StationLayoutContext;
-use super::station_layout::{StationBuilding, StationEnd, StationGoodsLayout, StationTrackRole, TRACK_HALF_WIDTH_M};
+use super::layout_types::{StationBuilding, StationEnd, StationGoodsLayout, StationTrackRole, TRACK_HALF_WIDTH_M};
 use crate::core::{platform_faces, station_building_size, StationBuildingSize};
 use crate::gen::city::geom_helpers::{Pt, SegmentClearanceGrid};
 

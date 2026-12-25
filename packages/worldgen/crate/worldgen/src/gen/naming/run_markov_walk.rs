@@ -314,17 +314,16 @@ pub fn run_markov_walk(
         let prefer_backoff =
             small_corpus && attempt > 0 && valid1.len() > 1 && (valid2.len() <= 1 || rng.next() < 0.35);
 
-        let chosen: char;
-        if !prefer_backoff && !valid2.is_empty() {
-            chosen = *rng.pick(&valid2);
+        let chosen: char = if !prefer_backoff && !valid2.is_empty() {
+            *rng.pick(&valid2)
         } else if !valid1.is_empty() {
-            chosen = *rng.pick(&valid1);
+            *rng.pick(&valid1)
         } else if chars.len() >= min_len && is_next_char_allowed(&chars, END, min_len, max_len, repeatable, max_consonant_run)
         {
-            chosen = END;
+            END
         } else {
-            chosen = pick_bridge_char(model, &chars, min_len, max_len, repeatable, rng)?;
-        }
+            pick_bridge_char(model, &chars, min_len, max_len, repeatable, rng)?
+        };
 
         if chosen == END {
             break;

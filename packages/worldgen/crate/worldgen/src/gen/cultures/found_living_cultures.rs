@@ -187,11 +187,12 @@ fn settler_style(
         let sphere_fit = if inherited_plausible { site.fit(architectural_style) } else { -10.0 };
         let (best_alt, best_alt_fit) =
             best_alternative_style(site, architectural_style, inherited_plausible, is_major, style_pool);
-        if !inherited_plausible && best_alt_fit > f64::NEG_INFINITY {
-            architectural_style = best_alt;
-        } else if best_alt != architectural_style
-            && best_alt_fit >= sphere_fit + 0.75
-            && epoch_rng.next() < (if is_major { 0.3 } else { 0.55 })
+        // The roll is drawn only when the inherited style is plausible and a clearly better one exists.
+        let must_replace = !inherited_plausible && best_alt_fit > f64::NEG_INFINITY;
+        if must_replace
+            || (best_alt != architectural_style
+                && best_alt_fit >= sphere_fit + 0.75
+                && epoch_rng.next() < (if is_major { 0.3 } else { 0.55 }))
         {
             architectural_style = best_alt;
         }

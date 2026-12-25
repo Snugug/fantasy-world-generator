@@ -134,10 +134,7 @@ impl ArmTracer<'_> {
         self.pts.push(cand);
         self.arc_m += self.step_m;
         self.cur = cand;
-        if !self.seek_shore && self.arc_m >= self.eff_len {
-            return false;
-        }
-        true
+        !(!self.seek_shore && self.arc_m >= self.eff_len)
     }
 
     /// Turns the heading toward the target angle plus `meander_off`, blending toward the local

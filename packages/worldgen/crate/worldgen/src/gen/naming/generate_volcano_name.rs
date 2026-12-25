@@ -85,7 +85,7 @@ pub fn generate_volcano_name(base: &Namebase, kind: VolcanoKind, rng: &mut Prng,
     }
 
     let final_name = if use_mount_prefix { format!("Mount {fallback_stem}") } else { format!("{fallback_stem} {suffix}") };
-    if let Some(u) = used_names.as_deref_mut() {
+    if let Some(u) = used_names {
         u.insert(final_name.clone());
     }
     final_name

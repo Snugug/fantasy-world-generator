@@ -112,7 +112,7 @@ pub(crate) fn find_hit_river<'a>(
     best_river
 }
 
-fn resolve_route<'a>(state: &'a WorldState, rref: RouteRef) -> &'a Route {
+fn resolve_route(state: &WorldState, rref: RouteRef) -> &Route {
     if rref.is_rural {
         &state.rural_routes.as_deref().unwrap()[rref.idx as usize]
     } else {

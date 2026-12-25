@@ -68,8 +68,8 @@ fn compute_stretch_flips(
         while let Some(r) = q.pop_front() {
             let f = flip[&r];
             for &(to, odd) in links.get(&r).map(Vec::as_slice).unwrap_or(&[]) {
-                if !flip.contains_key(&to) {
-                    flip.insert(to, f != odd);
+                if let std::collections::hash_map::Entry::Vacant(e) = flip.entry(to) {
+                    e.insert(f != odd);
                     q.push_back(to);
                 }
             }

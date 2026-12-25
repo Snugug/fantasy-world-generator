@@ -2,7 +2,7 @@
 //! start states, and adjacency lists.
 
 use super::route_train::{TrainStart, TrainState};
-use super::station_layout::{StationTrack, StationTrackRole};
+use super::layout_types::{StationTrack, StationTrackRole};
 use crate::gen::city::geom_helpers::Pt;
 
 use rustc_hash::FxHashMap;

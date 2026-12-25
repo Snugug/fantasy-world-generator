@@ -51,7 +51,7 @@ impl SiteQueries {
                     inside_count += 1;
                 }
             }
-            if inside_count % 2 == 0 {
+            if inside_count.is_multiple_of(2) {
                 return true;
             }
         } else if self.sample_elevation(x, y) < 0.0 {
@@ -182,12 +182,12 @@ impl SiteQueries {
 
     #[inline]
     pub fn is_on_allowed_bank(&self, x: f64, y: f64) -> bool {
-        self.bank_grid.as_ref().map_or(true, |g| g.is_on_allowed_bank(x, y))
+        self.bank_grid.as_ref().is_none_or(|g| g.is_on_allowed_bank(x, y))
     }
 
     #[inline]
     pub fn same_bank_as_center(&self, x: f64, y: f64) -> bool {
-        self.bank_grid.as_ref().map_or(true, |g| g.same_component_as_center(x, y))
+        self.bank_grid.as_ref().is_none_or(|g| g.same_component_as_center(x, y))
     }
 
     #[inline]

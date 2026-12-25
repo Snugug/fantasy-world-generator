@@ -126,7 +126,7 @@ pub fn build_ria_drowned_coves(
         let nx = -uy;
         let ny = ux;
 
-        let prefer_left = ria.lower_bank_is_left(st, [nx, ny], used_stations.len() % 2 == 0);
+        let prefer_left = ria.lower_bank_is_left(st, [nx, ny], used_stations.len().is_multiple_of(2));
 
         for &side in if prefer_left { &[1.0_f64, -1.0_f64] } else { &[-1.0_f64, 1.0_f64] } {
             if let Some(poly) = ria.cove_on_side(st, d_shore, [nx, ny], side, rng) {

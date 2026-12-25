@@ -290,7 +290,7 @@ impl GlyphMetricsTable {
         let mut ascii = [None; 128];
         let mut glyphs = FxHashMap::default();
         if data.len() > 2 {
-            for rec in data[2..].chunks_exact(10) {
+            for rec in data[2..].as_chunks::<10>().0 {
                 let cp = rec[0].round() as u32;
                 let e = GlyphEntry {
                     u0: rec[1], v0: rec[2], u1: rec[3], v1: rec[4],

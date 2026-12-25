@@ -65,7 +65,7 @@ impl BuildingPlacer<'_, '_> {
         let in_inner_core = pass == 0 && kf < infill.pass_attempts * 0.78;
         let active_r = if in_inner_core { infill.core_span } else { infill.envelope_r };
 
-        let (px, py, angle_rad) = if self.is_radial_pattern || pass == 1 || k % 3 == 0 {
+        let (px, py, angle_rad) = if self.is_radial_pattern || pass == 1 || k.is_multiple_of(3) {
             self.spiral_candidate(rng, infill, kf, in_inner_core, active_r)
         } else {
             self.grid_candidate(rng, infill, active_r)

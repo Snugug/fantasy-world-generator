@@ -72,14 +72,12 @@ fn find_hit_building(
 ) -> Option<HitBuildingDetails> {
     for (bi, b) in geom.buildings.iter().enumerate() {
         let base = bi * 4;
-        if base + 3 < bboxes.len() {
-            if dx_m < bboxes[base] as f64
+        if base + 3 < bboxes.len()
+            && (dx_m < bboxes[base] as f64
                 || dx_m > bboxes[base + 2] as f64
                 || dy_m < bboxes[base + 1] as f64
-                || dy_m > bboxes[base + 3] as f64
-            {
-                continue;
-            }
+                || dy_m > bboxes[base + 3] as f64) {
+            continue;
         }
         let holes = b.holes.as_ref().and_then(|h| h.as_deref());
         if point_in_quantized_polygon(dx_m, dy_m, b.ring.as_slice(), holes) {

@@ -192,7 +192,7 @@ pub fn find_sea_path(
     let goal_oceans: &[usize] = match goal_oceans_override {
         Some(s) => s,
         None => {
-            goal_harbor = resolve_settlement_harbor(state, to_settlement, harbor_cache.as_deref_mut());
+            goal_harbor = resolve_settlement_harbor(state, to_settlement, harbor_cache);
             goal_harbor.as_ref().map_or(&[], |h| &h.ocean_cells[..])
         }
     };

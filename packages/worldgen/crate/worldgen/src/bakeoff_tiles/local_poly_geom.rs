@@ -137,7 +137,7 @@ pub fn project_and_clip_ring(
 pub fn make_local_poly(outer: Vec<f64>, holes: Vec<Vec<f64>>) -> LocalWaterPoly {
     let (mut min_x, mut min_y, mut max_x, mut max_y) =
         (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for pair in outer.chunks_exact(2) {
+    for pair in outer.as_chunks::<2>().0 {
         min_x = min_x.min(pair[0]);
         min_y = min_y.min(pair[1]);
         max_x = max_x.max(pair[0]);
@@ -163,7 +163,7 @@ pub fn dequantize_ring(raw: &[i16]) -> Option<LocalWaterPoly> {
         return None;
     }
     let mut outer = Vec::with_capacity(n * 2);
-    for pair in raw.chunks_exact(2) {
+    for pair in raw.as_chunks::<2>().0 {
         outer.push(pair[0] as f64 / CITY_METER_SCALE);
         outer.push(pair[1] as f64 / CITY_METER_SCALE);
     }

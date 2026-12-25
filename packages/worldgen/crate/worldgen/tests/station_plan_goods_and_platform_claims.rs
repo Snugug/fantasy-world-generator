@@ -6,7 +6,7 @@ use fmg_worldgen::core::{
     plan_station, platform_faces, DirCounts, GoodsKind, RailEraParams, RailServiceKind, SeparateReason, StationCall,
     StationPlan, StationSite, VICTORIAN_RAIL_PARAMS,
 };
-use fmg_worldgen::gen::city::station_layout::station_layout::StationEnd;
+use fmg_worldgen::gen::city::station_layout::StationEnd;
 
 const P: RailEraParams = VICTORIAN_RAIL_PARAMS;
 const NO_SITE: StationSite = StationSite { quay_distance_m: None, refuge_loops: None };
@@ -107,7 +107,7 @@ fn a_main_line_train_stopping_lengthens_the_platforms_and_one_passing_through_do
     assert!((with_main - branch - extra).abs() < 1e-6);
     let passing = call(2, 1.0, RailServiceKind::Passenger, vec![StationEnd::A, StationEnd::B], false);
     assert!((plan(&[through(1, 4.0), main(passing)], 0.0).platform_length_m - branch).abs() < 1e-6);
-    assert!(P.carriages_per_main_train > P.carriages_per_branch_train);
+    const { assert!(P.carriages_per_main_train > P.carriages_per_branch_train) };
 }
 
 #[test]

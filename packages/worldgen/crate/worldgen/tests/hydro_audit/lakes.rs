@@ -1,5 +1,5 @@
 //! 8. Waterfalls (kinds, crest on the river vertex) and 9. lakes: zero frame edges, zero SI,
-//! no flat or grid-bordered walls, geomorphic naming, outflowing lakes have inflows.
+//!    no flat or grid-bordered walls, geomorphic naming, outflowing lakes have inflows.
 
 use super::{dist_m, World, WorldAuditReport};
 use fmg_worldgen::core::{Waterbody, WaterbodyKind, WaterfallKind, WorldState};
