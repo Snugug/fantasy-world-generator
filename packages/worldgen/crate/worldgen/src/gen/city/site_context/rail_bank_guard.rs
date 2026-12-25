@@ -191,12 +191,12 @@ fn project_wet_run_onto_bank(q: &SiteQueries, branch: &mut [Pt], zone: GuardZone
     let GuardZone { hub, zone_r, .. } = zone;
     let ref_dry = branch[w_start - 1];
     let target_comp = q.bank_grid.as_ref().map_or(0, |bg| bg.component_at(ref_dry[0], ref_dry[1]));
-    for k in w_start..=w_end {
-        if crate::math::len2(branch[k][0] - hub[0], branch[k][1] - hub[1]) <= zone_r {
-            if let Some(moved) = project_onto_dry_bank(q, branch[k], ref_dry, target_comp) {
-                branch[k] = moved;
+    for p in branch.iter_mut().take(w_end + 1).skip(w_start) {
+        if crate::math::len2(p[0] - hub[0], p[1] - hub[1]) <= zone_r {
+            if let Some(moved) = project_onto_dry_bank(q, *p, ref_dry, target_comp) {
+                *p = moved;
             } else {
-                branch[k] = ref_dry;
+                *p = ref_dry;
             }
         }
     }

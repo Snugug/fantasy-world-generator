@@ -119,8 +119,7 @@ impl<'a> ValleyAxis<'a> {
         if let Some(h) = hint_v {
             let lo = h.saturating_sub(1);
             let hi = (h + 1).min(self.pts.len() - 1);
-            for i in lo..=hi {
-                let v = self.pts[i];
+            for (i, &v) in self.pts.iter().enumerate().take(hi + 1).skip(lo) {
                 let sq = ((v[0] - p[0]) * m_lon_p).powi(2) + ((v[1] - p[1]) * m_lat).powi(2);
                 if sq < best_sq || (sq == best_sq && i < best) {
                     (best, best_sq, best_d) = (i, sq, sq.sqrt());

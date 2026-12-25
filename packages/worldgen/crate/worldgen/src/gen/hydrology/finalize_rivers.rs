@@ -76,10 +76,10 @@ pub fn finalize_evolved_rivers(
     let mut finalized_slot_by_id: FxHashMap<u32, usize> = FxHashMap::default();
 
     // An empty spatial grid: ONLY finalized stems & channels are inserted after finalization!
-    for pi in 0..pinned_offset {
-        let ppts = unpack_river_pts(&cr.rivers[pi]);
+    for (pi, pinned) in cr.rivers.iter().enumerate().take(pinned_offset) {
+        let ppts = unpack_river_pts(pinned);
         finalized_grid.insert_polyline(pi, &ppts);
-        finalized_slot_by_id.insert(cr.rivers[pi].id, pi);
+        finalized_slot_by_id.insert(pinned.id, pi);
     }
 
     let dropped_slots = {

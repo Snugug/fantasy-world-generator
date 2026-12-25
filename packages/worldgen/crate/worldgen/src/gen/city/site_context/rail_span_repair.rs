@@ -73,24 +73,25 @@ fn project_span_onto_bank(q: &SiteQueries, branch: &mut [Pt], lo: usize, hi: usi
     let p1 = branch[hi];
     let steps = hi - lo;
     let target_comp = q.bank_grid.as_ref().map_or(0, |bg| bg.component_at(p0[0], p0[1]));
-    for k in (lo + 1)..hi {
+    for (k, p) in branch.iter_mut().enumerate().take(hi).skip(lo + 1) {
+        let at = *p;
         let wrong_bank = target_comp > 0
             && q.bank_grid.as_ref().is_some_and(|bg| {
-                let c = bg.component_at(branch[k][0], branch[k][1]);
+                let c = bg.component_at(at[0], at[1]);
                 c > 0 && c != target_comp
             });
-        if is_rail_wet(q, branch[k][0], branch[k][1], 5.5) || wrong_bank {
-            if let Some(moved) = project_onto_dry_bank(q, branch[k], p0, target_comp) {
-                branch[k] = moved;
+        if is_rail_wet(q, at[0], at[1], 5.5) || wrong_bank {
+            if let Some(moved) = project_onto_dry_bank(q, at, p0, target_comp) {
+                *p = moved;
             } else {
                 let u = (k - lo) as f64 / steps as f64;
                 let lin = [p0[0] + (p1[0] - p0[0]) * u, p0[1] + (p1[1] - p0[1]) * u];
                 if !is_rail_wet(q, lin[0], lin[1], 5.5) {
-                    branch[k] = lin;
+                    *p = lin;
                 } else if let Some(moved) = project_onto_dry_bank(q, lin, p0, target_comp) {
-                    branch[k] = moved;
+                    *p = moved;
                 } else {
-                    branch[k] = if u < 0.5 { p0 } else { p1 };
+                    *p = if u < 0.5 { p0 } else { p1 };
                 }
             }
         }

@@ -119,13 +119,13 @@ impl TrackNodes {
             self.node(i, 0.0);
             self.node(i, geo.len_of(i));
             for (end, pos) in [(pts[0], 0.0), (pts[pts.len() - 1], geo.len_of(i))] {
-                for j in 0..tracks.len() {
-                    if j == i || tracks[j].pts.len() < 2 {
+                for (j, other) in tracks.iter().enumerate() {
+                    if j == i || other.pts.len() < 2 {
                         continue;
                     }
                     let q = geo.project(j, end);
                     // A reversing goods-branch leaves its parent track by a turnout at pos 0.
-                    if tracks[j].role == StationTrackRole::GoodsBranch && q.0 > 0.5 && q.0 < 20.0 {
+                    if other.role == StationTrackRole::GoodsBranch && q.0 > 0.5 && q.0 < 20.0 {
                         continue;
                     }
                     if q.1 <= JOIN_M {

@@ -104,8 +104,8 @@ pub fn measure_polyline_curvature(pts: &[[f64; 2]]) -> PolylineCurvatureStats {
         if ti.abs() < 20.0 {
             continue;
         }
-        for j in (i + 1)..(i + 4).min(turns.len()) {
-            let tj = turns[j].to_degrees();
+        for turn in turns.iter().take(i + 4).skip(i + 1) {
+            let tj = turn.to_degrees();
             if tj.abs() >= 20.0 && ti * tj < 0.0 {
                 zigzag_count += 1;
                 break;

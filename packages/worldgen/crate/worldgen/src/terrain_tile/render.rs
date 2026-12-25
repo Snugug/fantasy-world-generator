@@ -55,12 +55,12 @@ fn tile_axes(z: u32, x: u32, y: u32) -> ([f64; TERRAIN_TILE_SIZE], [f64; TERRAIN
     let skirt_center = TERRAIN_TILE_SKIRT as f64 - 0.5;
     let mut lon_of_col = [0.0_f64; TERRAIN_TILE_SIZE];
     let mut lat_of_row = [0.0_f64; TERRAIN_TILE_SIZE];
-    for col in 0..TERRAIN_TILE_SIZE {
-        lon_of_col[col] = mercator_lon((x as f64 + (col as f64 - skirt_center) / TERRAIN_TILE_INNER as f64) / scale);
+    for (col, lon) in lon_of_col.iter_mut().enumerate() {
+        *lon = mercator_lon((x as f64 + (col as f64 - skirt_center) / TERRAIN_TILE_INNER as f64) / scale);
     }
-    for row in 0..TERRAIN_TILE_SIZE {
+    for (row, lat) in lat_of_row.iter_mut().enumerate() {
         let ny = ((y as f64 + (row as f64 - skirt_center) / TERRAIN_TILE_INNER as f64) / scale).clamp(1e-9, 1.0 - 1e-9);
-        lat_of_row[row] = mercator_lat(ny);
+        *lat = mercator_lat(ny);
     }
     (lon_of_col, lat_of_row)
 }

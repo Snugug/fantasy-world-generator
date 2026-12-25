@@ -138,23 +138,23 @@ impl<'m> HeightmapGenerator<'m> {
     pub fn modify(&mut self, target: ModifyTarget, add: f64, mult: f64) {
         self.has_data = true;
         let n = self.mesh.cell_count as usize;
-        for c in 0..n {
-            let cur = self.h[c] as f64;
+        for h in self.h.iter_mut().take(n) {
+            let cur = *h as f64;
             match target {
                 ModifyTarget::Land => {
                     if cur < 20.0 {
                         continue;
                     }
-                    self.h[c] = clamp(20.0 + (cur - 20.0) * mult + add, 0.0, 100.0) as f32;
+                    *h = clamp(20.0 + (cur - 20.0) * mult + add, 0.0, 100.0) as f32;
                 }
                 ModifyTarget::Ocean => {
                     if cur >= 20.0 {
                         continue;
                     }
-                    self.h[c] = clamp(cur * mult + add, 0.0, 100.0) as f32;
+                    *h = clamp(cur * mult + add, 0.0, 100.0) as f32;
                 }
                 ModifyTarget::All => {
-                    self.h[c] = clamp(cur * mult + add, 0.0, 100.0) as f32;
+                    *h = clamp(cur * mult + add, 0.0, 100.0) as f32;
                 }
             }
         }

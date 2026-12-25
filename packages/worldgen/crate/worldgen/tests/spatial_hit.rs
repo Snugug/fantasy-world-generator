@@ -361,8 +361,9 @@ fn rail_palette_hex_matches_ts_reference() {
         "#d91c1c", "#f5850a", "#d9b800", "#219633", "#9ed91a",
         "#e3219e", "#944ad6", "#141414", "#fc99b8", "#00cccc",
     ];
-    for i in 0..RAIL_SERVICE_PALETTE.len() {
-        assert_eq!(palette_hex(i), expected[i], "palette index {i} mismatch");
+    assert_eq!(RAIL_SERVICE_PALETTE.len(), expected.len());
+    for (i, hex) in expected.iter().enumerate() {
+        assert_eq!(palette_hex(i), *hex, "palette index {i} mismatch");
     }
 }
 

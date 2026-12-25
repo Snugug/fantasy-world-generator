@@ -180,8 +180,7 @@ fn dedup_ring_f32(ring: &mut Vec<Point2D>, blends: &mut Vec<f32>) {
     }
     let mut out_p: Vec<Point2D> = Vec::with_capacity(ring.len());
     let mut out_b = Vec::with_capacity(blends.len());
-    for i in 0..ring.len() {
-        let p = ring[i];
+    for (i, &p) in ring.iter().enumerate() {
         if let Some(&prev) = out_p.last() {
             if (p[0] - prev[0]).abs() + (p[1] - prev[1]).abs() < 1e-10 {
                 continue;

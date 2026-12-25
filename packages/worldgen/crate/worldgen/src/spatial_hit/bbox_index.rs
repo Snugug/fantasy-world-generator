@@ -159,8 +159,7 @@ impl<T> StaticBBoxIndex<T> {
                     }
                 }
             } else {
-                for c in start..end {
-                    let cb = self.boxes[c];
+                for (c, cb) in self.boxes.iter().enumerate().take(end).skip(start) {
                     if max_x >= cb[0] && min_x <= cb[2] && max_y >= cb[1] && min_y <= cb[3] {
                         stack.push(c);
                     }
@@ -192,8 +191,7 @@ impl<T> StaticBBoxIndex<T> {
                     }
                 }
             } else {
-                for c in start..end {
-                    let cb = self.boxes[c];
+                for (c, cb) in self.boxes.iter().enumerate().take(end).skip(start) {
                     if max_x >= cb[0] && min_x <= cb[2] && max_y >= cb[1] && min_y <= cb[3] {
                         stack.push(c);
                     }

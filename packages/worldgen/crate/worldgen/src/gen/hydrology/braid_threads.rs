@@ -147,8 +147,8 @@ impl BraidPlain<'_> {
     /// `[-right_outer[k] + tie_w * 0.65, +left_outer[k] - tie_w * 0.65]` & verified inside `braid_outer`.
     pub(super) fn build_cross_ties(&self, thread_paths: &[ThreadPath], rng: &mut Prng, channels: &mut Vec<RiverChannel>) {
         let n_ties = (1 + (rng.next() * 3.5).floor() as usize).clamp(1, 4).min(thread_paths.len());
-        for ci in 0..n_ties {
-            let Some(plan) = self.draw_tie_plan(&thread_paths[ci], rng) else { continue };
+        for path in thread_paths.iter().take(n_ties) {
+            let Some(plan) = self.draw_tie_plan(path, rng) else { continue };
             let Some((mut tie, tie_ks)) = self.trace_tie(&plan) else { continue };
             if !constrain_channel_inside_braid(self.braid_outer, self.orig_spine, self.main_woven, &tie_ks, &mut tie) {
                 continue;

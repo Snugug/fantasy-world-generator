@@ -134,12 +134,12 @@ fn relax_ocean_points(ocean_pts: &mut [[f64; 2]], cont_centers: &[[f64; 2]], min
             let mut fx = 0.0;
             let mut fy = 0.0;
             let p = ocean_pts[i];
-            for j in 0..ocean_pts.len() {
+            for (j, other) in ocean_pts.iter().enumerate() {
                 if i == j {
                     continue;
                 }
-                let dx = p[0] - ocean_pts[j][0];
-                let dy = p[1] - ocean_pts[j][1];
+                let dx = p[0] - other[0];
+                let dy = p[1] - other[1];
                 let d = hypot_or(dx, dy, 1e-4);
                 if d < min_sep {
                     fx += (dx / d) * (min_sep - d) * 0.35;

@@ -292,11 +292,11 @@ impl RingSmoother<'_> {
             } else {
                 let displaced = fractal_displace_chain(&run_chain, false, self.contour_seed, min_lon, min_lat, max_lon, max_lat);
                 let curved = sample_centripetal_catmull_rom(&displaced, 2.0, false);
-                for k in 0..curved.len().saturating_sub(1) {
+                for (k, c) in curved.iter().enumerate().take(curved.len().saturating_sub(1)) {
                     if k == 0 {
                         out_pts.push(run_chain[0]);
                     } else {
-                        out_pts.push([clamp(curved[k][0], min_lon, max_lon), clamp(curved[k][1], min_lat, max_lat)]);
+                        out_pts.push([clamp(c[0], min_lon, max_lon), clamp(c[1], min_lat, max_lat)]);
                     }
                 }
             }

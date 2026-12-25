@@ -32,9 +32,9 @@ fn calibrate_sea_contour(gen: &mut HeightmapGenerator<'_>, mesh: &MeshGraph, min
     let idx = clamp(((1.0 - target_frac) * len).floor(), 0.0, len - 1.0) as usize;
     let (_, raw_sea_h_ref, _) = interior.select_nth_unstable_by(idx, |a, b| a.total_cmp(b));
     let rescale = SeaRescale::new(*raw_sea_h_ref);
-    for c in 0..n {
+    for (c, h) in gen.h.iter_mut().enumerate().take(n) {
         if counted(c) {
-            gen.h[c] = rescale.apply(gen.h[c] as f64) as f32;
+            *h = rescale.apply(*h as f64) as f32;
         }
     }
 }

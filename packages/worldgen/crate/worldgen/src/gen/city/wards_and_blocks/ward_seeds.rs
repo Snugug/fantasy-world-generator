@@ -76,8 +76,7 @@ pub(crate) fn partition_wards_from_seeds(ctx: &CitySiteContext, rng: &mut Prng) 
     // Reserve id 1 for the realized urban-pad prepended after buildings are placed
     let mut ground = WardGround { ctx, rng, ground_areas: Vec::new(), ground_id: 2 };
 
-    for i in 0..source_wards.len() {
-        let w = &source_wards[i];
+    for (i, w) in source_wards.iter().enumerate() {
         let valid = ward_cell_ring(&base_poly, &seeds, i, ctx.base_radius_m);
         let centroid = polygon_centroid(&valid);
         let ward_style = ctx.palimpsest.ward_style(w, i);
@@ -139,11 +138,11 @@ fn separated_ward_seeds(ctx: &CitySiteContext, rng: &mut Prng) -> Vec<Pt> {
 fn ward_cell_ring(base_poly: &[Pt], seeds: &[Pt], i: usize, base_radius_m: f64) -> Vec<Pt> {
     let seed_a = seeds[i];
     let mut poly: Vec<Pt> = base_poly.to_vec();
-    for j in 0..seeds.len() {
+    for (j, &seed_b) in seeds.iter().enumerate() {
         if i == j {
             continue;
         }
-        poly = clip_polygon_by_bisector(&poly, seed_a, seeds[j]);
+        poly = clip_polygon_by_bisector(&poly, seed_a, seed_b);
         if poly.len() < 3 {
             break;
         }

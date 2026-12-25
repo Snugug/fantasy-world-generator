@@ -179,11 +179,10 @@ fn connect_isolated_settlements(state: &WorldState, adj: &mut [Vec<GraphEdge>]) 
         let mut same_land: Vec<(usize, f64)> = Vec::new();
         let mut best_cross_idx: i64 = -1;
         let mut best_cross_km = f64::INFINITY;
-        for j in 0..count {
+        for (j, sj) in settlements.iter().enumerate().take(count) {
             if i == j {
                 continue;
             }
-            let sj = &settlements[j];
             let km = f64::max(
                 1.0,
                 haversine_meters(si.lon, si.lat, sj.lon, sj.lat, state.meta.planet_radius_meters) / 1000.0,

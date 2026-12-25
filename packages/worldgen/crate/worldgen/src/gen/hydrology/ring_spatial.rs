@@ -195,10 +195,9 @@ fn bucket_edges_by_strip(raw: Vec<[f64; 4]>, offsets: &[u32], min_y: f64, inv_sy
             let y_hi = e[1].max(e[3]);
             let s0 = (((y_lo - min_y) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
             let s1 = (((y_hi - min_y) * inv_sy).floor() as isize).clamp(0, max_s) as usize;
-            for s in s0..=s1 {
-                let pos = cursor[s] as usize;
-                edges[pos] = e;
-                cursor[s] += 1;
+            for next in cursor.iter_mut().take(s1 + 1).skip(s0) {
+                edges[*next as usize] = e;
+                *next += 1;
             }
         }
     }

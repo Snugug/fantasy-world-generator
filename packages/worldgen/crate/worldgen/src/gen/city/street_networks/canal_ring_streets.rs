@@ -18,8 +18,8 @@ impl StreetNetworkState {
         let outer_fracs: &[f64] = if is_village { &[0.56] } else { &[0.42, 0.58, 0.74] };
         let mut ring_radii: Vec<f64> = vec![inner_ring_r];
         ring_radii.extend(outer_fracs.iter().map(|f| base_radius_m * f));
-        for r in 1..ring_radii.len() {
-            self.add_arc_ring(ctx, ring_radii[r], 30.0, CityStreetTier::Secondary, profile.secondary_width_m, 0.025);
+        for &ring_r in ring_radii.iter().skip(1) {
+            self.add_arc_ring(ctx, ring_r, 30.0, CityStreetTier::Secondary, profile.secondary_width_m, 0.025);
         }
         let mut spoke_angles: Vec<f64> = self.real_gate_angles.clone();
         let target_spokes: usize = if is_village { 6 } else { 8 };
@@ -36,8 +36,7 @@ impl StreetNetworkState {
             }
             i += 1;
         }
-        for k in 0..self.transit_hub_angles.len() {
-            let ha = self.transit_hub_angles[k];
+        for &ha in &self.transit_hub_angles {
             if !spoke_angles.iter().any(|&a| angular_dist(a, ha) < 0.25) {
                 spoke_angles.push(ha);
             }

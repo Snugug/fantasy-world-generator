@@ -76,25 +76,25 @@ fn mark_guarded_vertices(
     confluence_verts: &[usize],
 ) {
     let n = occupied.len();
-    for k in 0..head_guard {
-        occupied[k] = true;
+    for guarded in occupied.iter_mut().take(head_guard) {
+        *guarded = true;
     }
-    for k in n.saturating_sub(tail_guard)..n {
-        occupied[k] = true;
+    for guarded in occupied.iter_mut().skip(n.saturating_sub(tail_guard)) {
+        *guarded = true;
     }
     for &wv in waterfall_verts {
         let lo = wv.saturating_sub(5);
         let hi = (wv + 6).min(n);
-        for k in lo..hi {
-            occupied[k] = true;
+        for guarded in occupied.iter_mut().take(hi).skip(lo) {
+            *guarded = true;
         }
     }
     // Keep braid/split windows strictly `±6` vertices clear of every tributary confluence!
     for &cv in confluence_verts {
         let lo = cv.saturating_sub(6);
         let hi = (cv + 7).min(n);
-        for k in lo..hi {
-            occupied[k] = true;
+        for guarded in occupied.iter_mut().take(hi).skip(lo) {
+            *guarded = true;
         }
     }
 }

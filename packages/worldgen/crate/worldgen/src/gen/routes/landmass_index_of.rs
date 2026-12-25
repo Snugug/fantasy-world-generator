@@ -69,8 +69,8 @@ pub fn is_inside_drawn_landmass(idx: &LandmassPolygonIndex, lon: f64, lat: f64) 
     // in, max(bx, its first column), and skipped in the others. The parity is the same.
     for x in bx..stop {
         let b = row + x;
-        for k in idx.bucket_offsets[b] as usize..idx.bucket_offsets[b + 1] as usize {
-            let e = &idx.bucket_entries[k];
+        let (first, end) = (idx.bucket_offsets[b] as usize, idx.bucket_offsets[b + 1] as usize);
+        for e in idx.bucket_entries.iter().take(end).skip(first) {
             if x > bx && (e.first_col as usize) < x {
                 continue;
             }

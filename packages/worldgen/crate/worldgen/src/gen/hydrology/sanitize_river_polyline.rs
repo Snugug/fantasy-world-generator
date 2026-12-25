@@ -23,9 +23,8 @@ pub fn clean_river_cell_chain(mesh: &MeshGraph, raw_chain: &[usize], in_river_co
     let mut index_by_cell: rustc_hash::FxHashMap<usize, usize> = rustc_hash::FxHashMap::default();
     for &cid in raw_chain {
         if let Some(&prev_idx) = index_by_cell.get(&cid) {
-            for k in prev_idx + 1..chain.len() {
-                let dropped = chain[k];
-                index_by_cell.remove(&dropped);
+            for dropped in chain.iter().skip(prev_idx + 1) {
+                index_by_cell.remove(dropped);
             }
             chain.truncate(prev_idx + 1);
         } else {

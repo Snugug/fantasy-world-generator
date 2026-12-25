@@ -118,11 +118,9 @@ fn union_touching(raw_lines: &[RawStreetLine], indices: &[usize], bboxes: &[[f64
 
 /// The components (raw-line indices and total length of each), longest first.
 fn components_by_length(raw_lines: &[RawStreetLine], indices: &[usize], parent: &mut [usize]) -> Vec<(Vec<usize>, f64)> {
-    let n = indices.len();
     let mut by_root: BTreeMap<usize, (Vec<usize>, f64)> = BTreeMap::new();
-    for i in 0..n {
+    for (i, &raw_idx) in indices.iter().enumerate() {
         let r = find(parent, i);
-        let raw_idx = indices[i];
         let len = polyline_length(&raw_lines[raw_idx].pts);
         let entry = by_root.entry(r).or_insert_with(|| (Vec::new(), 0.0));
         entry.0.push(raw_idx);

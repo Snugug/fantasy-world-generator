@@ -97,8 +97,8 @@ fn boost_fall_line_scores(state: &WorldState, scores: &mut [f32]) {
 /// Every cell's habitability score, with the fall-line bonus.
 fn habitability_scores(state: &WorldState, n: usize) -> Vec<f32> {
     let mut scores = vec![0f32; n];
-    for c in 0..n {
-        scores[c] = score_cell_habitability(state, c) as f32;
+    for (c, score) in scores.iter_mut().enumerate() {
+        *score = score_cell_habitability(state, c) as f32;
     }
     boost_fall_line_scores(state, &mut scores);
     scores
@@ -106,10 +106,9 @@ fn habitability_scores(state: &WorldState, n: usize) -> Vec<f32> {
 
 /// The cells a settlement may stand on, most habitable first.
 fn ranked_candidates(scores: &[f32]) -> Vec<usize> {
-    let n = scores.len();
     let mut candidates: Vec<usize> = Vec::new();
-    for c in 0..n {
-        if scores[c] as f64 > 0.12 {
+    for (c, &score) in scores.iter().enumerate() {
+        if score as f64 > 0.12 {
             candidates.push(c);
         }
     }

@@ -134,11 +134,11 @@ pub fn enforce_tributary_confluence_widths(
     if widths[n - 1] > cap {
         let blend_lo = n.saturating_sub(24);
         let span = (n - 1 - blend_lo).max(1) as f64;
-        for k in blend_lo..n {
+        for (k, w) in widths.iter_mut().enumerate().skip(blend_lo) {
             let u = (k - blend_lo) as f64 / span;
             let s = u * u * (3.0 - 2.0 * u);
-            let target = widths[k].min(cap);
-            widths[k] = widths[k] * (1.0 - s) + target * s;
+            let target = w.min(cap);
+            *w = *w * (1.0 - s) + target * s;
         }
         widths[n - 1] = widths[n - 1].min(cap);
     }

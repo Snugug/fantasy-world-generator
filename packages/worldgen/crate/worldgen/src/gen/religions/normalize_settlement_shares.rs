@@ -77,9 +77,9 @@ fn exclusivity_weights(religions: &[Religion], raw_row: &[f64]) -> (Vec<f64>, f6
 let mut weights = vec![0f64; r_count];
 let mut total = 0.0;
 let mut max_raw = 0.0;
-for ri in 0..r_count {
-    if raw_row[ri] > max_raw {
-        max_raw = raw_row[ri];
+for &v in raw_row.iter().take(r_count) {
+    if v > max_raw {
+        max_raw = v;
     }
 }
 let min_raw_threshold = f64::min(0.04, max_raw * 0.15);
@@ -143,11 +143,11 @@ for ri in 1..r_count {
     }
 }
 let mut kept_sum = 0.0;
-for ri in 0..r_count {
-    if ri != best_idx && shares[ri] < 0.03 {
-        shares[ri] = 0.0;
+for (ri, share) in shares.iter_mut().enumerate() {
+    if ri != best_idx && *share < 0.03 {
+        *share = 0.0;
     } else {
-        kept_sum += shares[ri];
+        kept_sum += *share;
     }
 }
     (best_idx, kept_sum)

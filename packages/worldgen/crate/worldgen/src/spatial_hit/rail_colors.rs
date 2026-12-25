@@ -128,14 +128,14 @@ fn palette_color_distance(a: usize, b: usize) -> f64 {
 fn pick_best_service_palette_index(near: &[usize], used: &[usize; 10]) -> usize {
     let mut best: Option<usize> = None;
     let mut best_key = (0u8, 0.0_f64, 0isize);
-    for k in 0..RAIL_SERVICE_PALETTE.len() {
+    for (k, &times_used) in used.iter().enumerate().take(RAIL_SERVICE_PALETTE.len()) {
         let free = if near.contains(&k) { 0u8 } else { 1u8 };
         let gap = if near.is_empty() {
             1.0
         } else {
             near.iter().map(|&c| palette_color_distance(k, c)).fold(f64::INFINITY, f64::min)
         };
-        let neg_used = -(used[k] as isize);
+        let neg_used = -(times_used as isize);
         let better = match best {
             None => true,
             Some(_) => {

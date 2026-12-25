@@ -189,10 +189,9 @@ impl Triangulation {
         let inedge = self.inedges(n);
         let mut offsets = Vec::with_capacity(n + 1);
         let mut list = Vec::with_capacity(self.triangles.len());
-        for i in 0..n {
+        for &e0 in inedge.iter().take(n) {
             offsets.push(list.len() as u32);
             let start = list.len();
-            let e0 = inedge[i];
             let mut e = e0;
             while e != NONE {
                 list.push(self.triangles[e as usize]);

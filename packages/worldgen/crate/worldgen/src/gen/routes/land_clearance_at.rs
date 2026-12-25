@@ -52,8 +52,9 @@ pub fn land_clearance_at(state: &WorldState, clearance: &OceanClearance, lon: f6
             while x <= bx + ring {
                 if x >= 0 && x < size {
                     let b = (y * size + x) as usize;
-                    for k in clearance.land_offsets[b] as usize..clearance.land_offsets[b + 1] as usize {
-                        let c = clearance.land_cells[k] as usize;
+                    let (first, end) = (clearance.land_offsets[b] as usize, clearance.land_offsets[b + 1] as usize);
+                    for &cell in clearance.land_cells.iter().take(end).skip(first) {
+                        let c = cell as usize;
                         let dx = mesh.cell_lon[c] as f64 - lon;
                         let dy = mesh.cell_lat[c] as f64 - lat;
                         let d2 = dx * dx + dy * dy;
