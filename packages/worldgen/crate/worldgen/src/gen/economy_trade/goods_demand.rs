@@ -2,7 +2,8 @@
 //! cheapest delivered cost first.
 
 use super::compute_production_and_demand::{reach_cost, DemandPair, EconSettlement, TrafficClass, MIN_SHIPMENT_TONNES};
-use crate::core::{TRADE_GOODS, TRADE_GOOD_SPECS};
+use crate::core::{TradeGood, TRADE_GOODS, TRADE_GOOD_SPECS};
+use rayon::prelude::*;
 
 /// `f64::total_cmp`'s order as an unsigned integer: `total_order_key(x) < total_order_key(y)`
 /// exactly when `x.total_cmp(&y)` is `Less` (the same bit transform, with the sign bit flipped so
@@ -66,8 +67,8 @@ fn collect_candidates(
     buyers.extend((0..sorted.len()).filter(|&ti| remaining[ti].unwrap_or(0.0) < 0.0).map(|ti| ti as u32));
     candidates.clear();
     let mut sellers = 0;
-    for fi in 0..sorted.len() {
-        if remaining[fi].unwrap_or(0.0) <= 0.0 {
+    for (fi, left) in remaining.iter().enumerate() {
+        if left.unwrap_or(0.0) <= 0.0 {
             continue;
         }
         sellers += 1;
@@ -122,21 +123,54 @@ fn ship_good(
     }
 }
 
-pub(super) fn append_goods_demand(sorted: &[&EconSettlement<'_>], cost: impl Fn(usize, usize) -> f64, pairs: &mut Vec<DemandPair>) {
-    // Goods: cheapest delivered cost first, within the good's reach. `remaining` is a Map keyed by
-    // settlement id; only lookups are made, so a dense array by sorted position serves.
-    let mut scratch = ShipScratch { remaining: vec![None; sorted.len()], ..Default::default() };
-    for &good in TRADE_GOODS {
-        let reach = reach_cost(TRADE_GOOD_SPECS[good as usize].value_to_weight);
-        scratch.remaining.fill(None);
-        for (i, s) in sorted.iter().enumerate() {
-            let v = s.goods.surplus_deficit.get_or0(good);
-            if v.abs() > MIN_SHIPMENT_TONNES {
-                scratch.remaining[i] = Some(v);
-            }
+/// Appends to `pairs` the shipments of `good`, cheapest delivered cost first, within its reach.
+fn append_good(
+    sorted: &[&EconSettlement<'_>],
+    cost: impl Fn(usize, usize) -> f64,
+    good: TradeGood,
+    scratch: &mut ShipScratch,
+    pairs: &mut Vec<DemandPair>,
+) {
+    // `remaining` is a Map keyed by settlement id; only lookups are made, so a dense array by
+    // sorted position serves.
+    let reach = reach_cost(TRADE_GOOD_SPECS[good as usize].value_to_weight);
+    scratch.remaining.clear();
+    scratch.remaining.resize(sorted.len(), None);
+    for (i, s) in sorted.iter().enumerate() {
+        let v = s.goods.surplus_deficit.get_or0(good);
+        if v.abs() > MIN_SHIPMENT_TONNES {
+            scratch.remaining[i] = Some(v);
         }
-        ship_good(sorted, &cost, reach, &mut scratch, |from_id, to_id, tonnes| {
-            pairs.push(DemandPair { from_id, to_id, tonnes, cls: TrafficClass::Goods, good: Some(good) });
-        });
+    }
+    ship_good(sorted, cost, reach, scratch, |from_id, to_id, tonnes| {
+        pairs.push(DemandPair { from_id, to_id, tonnes, cls: TrafficClass::Goods, good: Some(good) });
+    });
+}
+
+/// Goods demand: every good in turn.
+pub(super) fn append_goods_demand(sorted: &[&EconSettlement<'_>], cost: impl Fn(usize, usize) -> f64, pairs: &mut Vec<DemandPair>) {
+    let mut scratch = ShipScratch::default();
+    for &good in TRADE_GOODS {
+        append_good(sorted, &cost, good, &mut scratch, pairs);
+    }
+}
+
+/// `append_goods_demand` with each good's shipments worked out on the rayon pool. A good's
+/// shipments depend on no other good's, and they are appended in the goods' order.
+pub(super) fn append_goods_demand_in_parallel(
+    sorted: &[&EconSettlement<'_>],
+    cost: impl Fn(usize, usize) -> f64 + Sync,
+    pairs: &mut Vec<DemandPair>,
+) {
+    let per_good: Vec<Vec<DemandPair>> = TRADE_GOODS
+        .par_iter()
+        .map_init(ShipScratch::default, |scratch, &good| {
+            let mut shipped = Vec::new();
+            append_good(sorted, &cost, good, scratch, &mut shipped);
+            shipped
+        })
+        .collect();
+    for shipped in per_good {
+        pairs.extend(shipped);
     }
 }
