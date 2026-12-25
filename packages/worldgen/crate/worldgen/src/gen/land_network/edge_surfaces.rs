@@ -2,7 +2,9 @@
 
 pub use super::edge_surfaces_map::EdgeSurfaces;
 use crate::core::{Biome, LandRouteSurface, WorldState};
+use crate::gen::road_graph::river_crossing_index::RiverCrossingIndex;
 use crate::gen::road_graph::{get_river_crossing_index, get_route_spatial_cache, PlanarRoadGraphState, RouteSpatialCache};
+use std::sync::Arc;
 
 /// `'trail' | 'unpaved-road' | 'paved-road'`.
 pub type RoadSurface = LandRouteSurface;
@@ -102,13 +104,17 @@ pub fn switchback_factor(grade: f64, tier: RoadSurface) -> f64 {
 
 /// Effective length (km) of a road at `tier` along a half-edge.
 pub fn road_effective_km(state: &WorldState, u: usize, v: usize, half_edge_index: usize, tier: RoadSurface) -> f64 {
-    let spatial = get_route_spatial_cache(state);
+    road_effective_km_with(state, &get_route_spatial_cache(state), u, v, half_edge_index, tier)
+}
+
+/// `road_effective_km` for a caller that holds `state`'s route spatial cache.
+pub fn road_effective_km_with(state: &WorldState, spatial: &RouteSpatialCache, u: usize, v: usize, half_edge_index: usize, tier: RoadSurface) -> f64 {
     if !is_step(state, u, v, half_edge_index) {
-        return road_effective_km_on(&spatial, u, v, half_edge_index, tier);
+        return road_effective_km_on(spatial, u, v, half_edge_index, tier);
     }
     let n = state.mesh.cell_neighbor_ids.len();
     spatial.memo_half_edge(crate::memo::HE_ROAD_EFFECTIVE_KM + surface_slot(tier), 0, half_edge_index, n, || {
-        road_effective_km_on(&spatial, u, v, half_edge_index, tier)
+        road_effective_km_on(spatial, u, v, half_edge_index, tier)
     })
 }
 
@@ -159,9 +165,38 @@ pub fn trail_cost_per_meter(
     river_threshold: f64,
     context: &TrailCostContext,
 ) -> f64 {
+    let caches = TrailCostCaches::of(state);
+    trail_cost_per_meter_with(state, &caches, u, v, half_edge_index, river_threshold, context)
+}
+
+/// The world's cached measures that `trail_cost_per_meter` reads on every edge.
+pub struct TrailCostCaches {
+    pub(crate) spatial: Arc<RouteSpatialCache>,
+    hydro: Arc<RiverCrossingIndex>,
+}
+
+impl TrailCostCaches {
+    pub fn of(state: &WorldState) -> Self {
+        Self { spatial: get_route_spatial_cache(state), hydro: get_river_crossing_index(state) }
+    }
+}
+
+/// `trail_cost_per_meter` for a caller that holds `state`'s caches.
+pub fn trail_cost_per_meter_with(
+    state: &WorldState,
+    caches: &TrailCostCaches,
+    u: usize,
+    v: usize,
+    half_edge_index: usize,
+    river_threshold: f64,
+    context: &TrailCostContext,
+) -> f64 {
     let cells = &state.cells;
-    let spatial = get_route_spatial_cache(state);
-    if context.forbid_ice_and_summits && Some(v) != context.goal_cell && is_trail_forbidden_cell(state, v) {
+    let (spatial, hydro_idx) = (&*caches.spatial, &*caches.hydro);
+    if context.forbid_ice_and_summits
+        && Some(v) != context.goal_cell
+        && (cells.biome_id[v] == ice_biome() || spatial.peak_class[v] == 4)
+    {
         return f64::INFINITY;
     }
     // `(1 + G * grade) * (1 + altitude) * biome`: the leading products of the TS expression (same
@@ -169,9 +204,9 @@ pub fn trail_cost_per_meter(
     let step = is_step(state, u, v, half_edge_index);
     let base = if step {
         let n = state.mesh.cell_neighbor_ids.len();
-        spatial.memo_half_edge(crate::memo::HE_TRAIL_BASE, 0, half_edge_index, n, || trail_base_cost(state, &spatial, u, v, half_edge_index))
+        spatial.memo_half_edge(crate::memo::HE_TRAIL_BASE, 0, half_edge_index, n, || trail_base_cost(state, spatial, u, v, half_edge_index))
     } else {
-        trail_base_cost(state, &spatial, u, v, half_edge_index)
+        trail_base_cost(state, spatial, u, v, half_edge_index)
     };
     let peak = if Some(v) == context.goal_cell { 0 } else { spatial.peak_class[v] };
     let summit = if peak == 4 {
@@ -181,7 +216,6 @@ pub fn trail_cost_per_meter(
     } else {
         1.0
     };
-    let hydro_idx = get_river_crossing_index(state);
     let hydro = if step {
         hydro_idx.edge_hydro_cost_cached(state, u, v, half_edge_index)
     } else {
@@ -237,7 +271,22 @@ pub fn build_cost(state: &WorldState, u: usize, v: usize, half_edge_index: usize
     if !is_step(state, u, v, half_edge_index) {
         return build_cost_uncached(state, u, v, half_edge_index, tier, river_threshold);
     }
-    let spatial = get_route_spatial_cache(state);
+    build_cost_with(state, &get_route_spatial_cache(state), u, v, half_edge_index, tier, river_threshold)
+}
+
+/// `build_cost` for a caller that holds `state`'s route spatial cache.
+pub fn build_cost_with(
+    state: &WorldState,
+    spatial: &RouteSpatialCache,
+    u: usize,
+    v: usize,
+    half_edge_index: usize,
+    tier: RoadSurface,
+    river_threshold: f64,
+) -> f64 {
+    if !is_step(state, u, v, half_edge_index) {
+        return build_cost_uncached(state, u, v, half_edge_index, tier, river_threshold);
+    }
     let n = state.mesh.cell_neighbor_ids.len();
     spatial.memo_half_edge(crate::memo::HE_BUILD_COST + surface_slot(tier), river_threshold.to_bits(), half_edge_index, n, || {
         build_cost_uncached(state, u, v, half_edge_index, tier, river_threshold)

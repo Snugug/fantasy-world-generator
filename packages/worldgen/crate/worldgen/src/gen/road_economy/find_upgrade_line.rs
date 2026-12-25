@@ -14,8 +14,8 @@ use super::through_towns_on_the_way::{
 use super::upgrade_valid_box::{bbox_of_cells, search_ellipse_box, union_box};
 use crate::core::WorldState;
 use crate::gen::economy_trade::{mode_cost_per_tonne_km, UpgradeCandidate, UpgradeTier};
-use crate::gen::land_network::{build_cost, build_cost_per_km, road_effective_km, LandLink, LandNetwork, RoadSurface};
-use crate::gen::road_graph::{find_mesh_path, half_edge_index, road_edge_key, FindMeshPathOpts, MeshPathResult};
+use crate::gen::land_network::{build_cost, build_cost_per_km, build_cost_with, road_effective_km_with, LandLink, LandNetwork, RoadSurface};
+use crate::gen::road_graph::{find_mesh_path, get_route_spatial_cache, half_edge_index, road_edge_key, FindMeshPathOpts, MeshPathResult};
 use std::collections::BTreeMap;
 
 /// What `onLine` returns for an edge on the upgraded line.
@@ -83,12 +83,13 @@ impl LineUpgrade<'_> {
         let tier_mode_cost = mode_cost_per_tonne_km(mode_of_surface(tier));
         let surfaces = &net.surface_of_edge;
         let pinned = &net.pinned_edges;
+        let spatial = &*get_route_spatial_cache(state);
         let mut edge_cost = |u: usize, v: usize, i: usize| -> f64 {
             let surface = surfaces.of_step(u, v, i);
             let cost;
             match surface {
                 Some(s) if s != RoadSurface::Trail && surface_rank(s) >= tier_rank => {
-                    let per_tonne = road_effective_km(state, u, v, i, s) * mode_cost_per_tonne_km(mode_of_surface(s));
+                    let per_tonne = road_effective_km_with(state, spatial, u, v, i, s) * mode_cost_per_tonne_km(mode_of_surface(s));
                     cost = w * per_tonne * REUSE_TRAVEL_SHARE;
                 }
                 _ => {
@@ -96,13 +97,13 @@ impl LineUpgrade<'_> {
                         return f64::INFINITY;
                     }
                     let on_road = matches!(surface, Some(s) if s != RoadSurface::Trail);
-                    let full = build_cost(state, u, v, i, tier, river_threshold);
+                    let full = build_cost_with(state, spatial, u, v, i, tier, river_threshold);
                     let search_build = if on_road {
-                        f64::max(0.0, full - build_cost(state, u, v, i, surface.unwrap(), river_threshold))
+                        f64::max(0.0, full - build_cost_with(state, spatial, u, v, i, surface.unwrap(), river_threshold))
                     } else {
                         full
                     };
-                    let per_tonne = road_effective_km(state, u, v, i, tier) * tier_mode_cost;
+                    let per_tonne = road_effective_km_with(state, spatial, u, v, i, tier) * tier_mode_cost;
                     cost = search_build + w * per_tonne * if on_road { REUSE_TRAVEL_SHARE } else { 1.0 };
                 }
             }
