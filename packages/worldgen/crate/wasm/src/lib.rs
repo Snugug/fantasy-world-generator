@@ -3,13 +3,17 @@
 
 pub mod bakeoff_runtime;
 pub mod bakeoff_webgl2_gpu;
+mod glyph_atlas;
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use bakeoff_webgl2_gpu::BakeoffWebGl2GpuEngine;
 use fmg_worldgen::bakeoff_tiles::SliceTileCache;
 use fmg_worldgen::bakeoff_world_gpu::SceneWarmup;
+use fmg_worldgen::glyph_atlas::GlyphAtlas;
 use fmg_worldgen::pipeline;
+use glyph_atlas::GlyphAtlasView;
 use wasm_bindgen::prelude::*;
 
 pub use wasm_bindgen_rayon::init_thread_pool;
@@ -57,6 +61,8 @@ pub struct WorldHandle {
     slice_cache: Option<Arc<SliceTileCache>>,
     /// The render scene being built on the pool since `start_render_warmup`.
     warmup: Option<SceneWarmup>,
+    /// This world's glyph atlas, built when first asked for.
+    glyph_atlas: Option<Rc<GlyphAtlas>>,
 }
 
 #[wasm_bindgen]
@@ -67,6 +73,7 @@ impl WorldHandle {
             world: Arc::new(pipeline::LoadedWorld::from_jsb(state).map_err(err)?),
             slice_cache: None,
             warmup: None,
+            glyph_atlas: None,
         })
     }
 
@@ -81,6 +88,7 @@ impl WorldHandle {
             world: Arc::new(pipeline::LoadedWorld::generate_jsb(params, &mut progress).map_err(err)?),
             slice_cache: None,
             warmup: None,
+            glyph_atlas: None,
         })
     }
 
@@ -90,6 +98,7 @@ impl WorldHandle {
             world: Arc::new(pipeline::LoadedWorld::generate_mesh_jsb(params).map_err(err)?),
             slice_cache: None,
             warmup: None,
+            glyph_atlas: None,
         })
     }
 
@@ -105,6 +114,7 @@ impl WorldHandle {
         world.finish_generate(&mut progress);
         self.slice_cache = None;
         self.warmup = None;
+        self.glyph_atlas = None;
         Ok(())
     }
 
@@ -116,36 +126,29 @@ impl WorldHandle {
         }
     }
 
+    fn atlas(&mut self) -> Rc<GlyphAtlas> {
+        let world = &self.world;
+        let atlas = self.glyph_atlas.get_or_insert_with(|| Rc::new(glyph_atlas::build_atlas(&world.glyph_atlas_charset())));
+        Rc::clone(atlas)
+    }
+
+    /// The glyph atlas this world's labels and markers are drawn from: every character of its
+    /// names. Built on the first call (or by `attach_to_renderer`) and kept.
+    pub fn glyph_atlas(&mut self) -> GlyphAtlasView {
+        GlyphAtlasView::new(self.atlas())
+    }
+
     /// Attaches this resident `WorldHandle` directly to the Rust WebGL2 GPU-First renderer with
-    /// zero `WorldState` duplication. Returns `[min_lon, min_lat, max_lon, max_lat]`.
-    pub fn attach_to_renderer(
-        &mut self,
-        engine: &mut BakeoffWebGl2GpuEngine,
-        packed_glyph_metrics: &[f32],
-        glyph_atlas_r8: &[u8],
-        atlas_w: u32,
-        atlas_h: u32,
-    ) -> Result<Vec<f64>, JsError> {
+    /// zero `WorldState` duplication, with its glyph atlas. Returns `[min_lon, min_lat, max_lon, max_lat]`.
+    pub fn attach_to_renderer(&mut self, engine: &mut BakeoffWebGl2GpuEngine) -> Result<Vec<f64>, JsError> {
+        let atlas = self.atlas();
+        let (metrics, width, height) = (atlas.packed_metrics(), atlas.width as u32, atlas.height as u32);
         if let Some(warm) = self.warmup.take().and_then(SceneWarmup::finish) {
             self.slice_cache = Some(Arc::clone(&warm.slice_cache));
-            return engine.attach_warm_world(
-                Arc::clone(&self.world),
-                warm,
-                packed_glyph_metrics,
-                glyph_atlas_r8,
-                atlas_w,
-                atlas_h,
-            );
+            return engine.attach_warm_world(Arc::clone(&self.world), warm, &metrics, &atlas.texels, width, height);
         }
         let cache = Arc::clone(self.slice_cache.get_or_insert_with(|| Arc::new(SliceTileCache::build(&self.world))));
-        engine.attach_loaded_world(
-            Arc::clone(&self.world),
-            cache,
-            packed_glyph_metrics,
-            glyph_atlas_r8,
-            atlas_w,
-            atlas_h,
-        )
+        engine.attach_loaded_world(Arc::clone(&self.world), cache, &metrics, &atlas.texels, width, height)
     }
 
     /// Encodes the resident world to JSB bytes.

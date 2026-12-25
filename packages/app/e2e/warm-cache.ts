@@ -19,8 +19,8 @@ export const CHROMIUM_LAUNCH_ARGS = [
 ];
 
 /**
- * Directory holding the pre-warmed Chromium profile (IndexedDB world + glyph atlas + overview
- * tiles, with session slices cleared) for the current generator + tile source fingerprint and port.
+ * Directory holding the pre-warmed Chromium profile (IndexedDB world + overview tiles, with
+ * session slices cleared) for the current generator + tile source fingerprint and port.
  */
 export function getWarmProfileDir(): string {
   const worldFp = hashSources(PACKAGES_DIR, WORLD_SOURCES);

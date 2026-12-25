@@ -17,12 +17,12 @@ import type {
   CityA11yLandmark,
   CityA11yWard,
   GenerationStage,
+  GlyphAtlasMetrics,
   NaturalLandmarkSummary,
   PolityGeoSummary,
   TerritoryGeographySummary,
 } from '@fantasy-maps/worldgen';
 import type { HitTestResult } from '../lib/renderer/hit-types.js';
-import type { SdfGlyphAtlas } from '../lib/renderer/sdf-glyph-atlas.js';
 
 export type LoadStage =
   | GenerationStage
@@ -140,7 +140,7 @@ export interface WorldSummary {
   settlements: Settlement[];
   riverCount: number;
   routeCount: number;
-  glyphAtlas: SdfGlyphAtlas;
+  glyphAtlas: GlyphAtlasMetrics;
 }
 
 export type WorkerResponse =

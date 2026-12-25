@@ -201,7 +201,7 @@ function makeSummary(): WorldSummary {
     settlements: [s1, s2],
     riverCount: 0,
     routeCount: 0,
-    glyphAtlas: { width: 1, height: 1, baseFontSize: 24, glyphs: {}, alphaTexels: new Uint8Array(1) },
+    glyphAtlas: { baseFontSize: 24, buffer: 3, glyphs: {} },
   } as unknown as WorldSummary;
 }
 

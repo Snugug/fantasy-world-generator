@@ -1,7 +1,6 @@
 import type { WorldState } from '@fantasy-maps/core';
 import type { getWasm } from '@fantasy-maps/worldgen';
 import { STUDIO_LAYER_INDEX } from '../../lib/renderer/layer-mask.js';
-import type { SdfGlyphAtlas } from '../../lib/renderer/sdf-glyph-atlas.js';
 
 type BaseWebGl2GpuEngine = ReturnType<
   ReturnType<typeof getWasm>['BakeoffWebGl2GpuEngine']['new_context']
@@ -43,7 +42,7 @@ export interface ViewportSnapshot {
 export interface RendererHostState {
   engine: StudioWebGl2GpuEngine | null;
   attachedState: WorldState | null;
-  pendingWorld: { state: WorldState; glyphAtlas: SdfGlyphAtlas } | null;
+  pendingWorld: { state: WorldState } | null;
   currentStyleId: string;
   currentMaskLo: number | null;
   currentMaskHi: number | null;

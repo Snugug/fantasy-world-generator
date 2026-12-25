@@ -1,6 +1,5 @@
 import type { WorldState } from '@fantasy-maps/core';
 import { attachWorldToRendererWasm, getWasm, initWorldgen } from '@fantasy-maps/worldgen';
-import { packGlyphMetricsForWasm, type SdfGlyphAtlas } from '../../lib/renderer/sdf-glyph-atlas.js';
 import type { WorkerRequest, WorkerResponse } from '../protocol.js';
 import {
   applyCachedEngineState,
@@ -78,20 +77,8 @@ function disposeEngine(): void {
   host.attachedState = null;
 }
 
-function uploadWorldToEngine(
-  eng: StudioWebGl2GpuEngine,
-  state: WorldState,
-  glyphAtlas: SdfGlyphAtlas,
-): void {
-  const packed = packGlyphMetricsForWasm(glyphAtlas);
-  attachWorldToRendererWasm(
-    state,
-    eng,
-    packed,
-    glyphAtlas.alphaTexels,
-    glyphAtlas.width,
-    glyphAtlas.height,
-  );
+function uploadWorldToEngine(eng: StudioWebGl2GpuEngine, state: WorldState): void {
+  attachWorldToRendererWasm(state, eng);
   host.attachedState = state;
   host.firstPaint = 'stale-camera';
   applyCachedEngineState(host, eng, state);
@@ -113,7 +100,7 @@ function createEngineForCanvas(msg: Extract<WorkerRequest, { type: 'attachCanvas
   host.engine = eng;
   applyCachedEngineState(host, eng);
   if (host.pendingWorld !== null) {
-    uploadWorldToEngine(eng, host.pendingWorld.state, host.pendingWorld.glyphAtlas);
+    uploadWorldToEngine(eng, host.pendingWorld.state);
   }
 }
 
@@ -133,14 +120,14 @@ export function handleAttachCanvas(msg: Extract<WorkerRequest, { type: 'attachCa
   });
 }
 
-export function attachWorldToRenderer(state: WorldState, glyphAtlas: SdfGlyphAtlas): void {
+export function attachWorldToRenderer(state: WorldState): void {
   clearRetryTimer();
   host.inFlightFrame = null;
   host.dirtyWhileInFlight = false;
-  host.pendingWorld = { state, glyphAtlas };
+  host.pendingWorld = { state };
   host.pendingHighlightRing = null;
   if (!host.engine) return;
-  uploadWorldToEngine(host.engine, state, glyphAtlas);
+  uploadWorldToEngine(host.engine, state);
 }
 
 function postFrameRendered(

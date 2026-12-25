@@ -9,8 +9,8 @@ export { expect };
 export const coldTest = base;
 
 /**
- * Playwright `test` whose browser profile starts with the default 32k world, its SDF glyph atlas,
- * and overview tiles pre-warmed in IndexedDB (session slices and OPFS saves are empty).
+ * Playwright `test` whose browser profile starts with the default 32k world and overview tiles
+ * pre-warmed in IndexedDB (session slices and OPFS saves are empty).
  * Each test gets its own isolated profile copy, so reloads, multi-tab contexts, OPFS saves,
  * and `addInitScript` calls never leak across tests.
  */

@@ -50,6 +50,12 @@ export type {
   WasmTileBundleBuffers,
 } from './river-triangulate-decode.js';
 export {
+  prewarmDefaultGlyphs,
+  worldGlyphAtlas,
+  type GlyphAtlasMetrics,
+  type GlyphMetrics,
+} from './glyph-atlas.js';
+export {
   attachWorldToRendererWasm,
   compileTileBundleWasm,
   decodeWorldFromJsb,

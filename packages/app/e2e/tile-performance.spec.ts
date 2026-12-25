@@ -65,7 +65,7 @@ async function sampleCanvasColors(
   });
 }
 
-async function countWorldAndAtlasCaches(page: Page): Promise<{ worlds: number; atlases: number }> {
+async function countKeptWorlds(page: Page): Promise<number> {
   return page.evaluate(async () => {
     const made = new Set((await indexedDB.databases()).map((d) => d.name));
     const countStore = (dbName: string, storeName: string): Promise<number> =>
@@ -96,11 +96,7 @@ async function countWorldAndAtlasCaches(page: Page): Promise<{ worlds: number; a
           };
         };
       });
-    const [worlds, atlases] = await Promise.all([
-      countStore('fantasy-maps-world-cache', 'worlds'),
-      countStore('fantasy-maps-glyph-atlas-cache', 'atlases'),
-    ]);
-    return { worlds, atlases };
+    return countStore('fantasy-maps-world-cache', 'worlds');
   });
 }
 
@@ -180,15 +176,8 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
   await zoomCenterTo(page, mapCanvas, 16.0);
   await waitForTilesSettled(page, mapCanvas);
 
-  await expect
-    .poll(async () => {
-      const stats = await countWorldAndAtlasCaches(page);
-      return stats.worlds > 0 && stats.atlases > 0;
-    }, { timeout: 5_000 })
-    .toBe(true);
-  const cacheStats = await countWorldAndAtlasCaches(page);
-  expect(cacheStats.worlds).toBeGreaterThan(0);
-  expect(cacheStats.atlases).toBeGreaterThan(0);
+  await expect.poll(() => countKeptWorlds(page), { timeout: 5_000 }).toBeGreaterThan(0);
+  const keptWorlds = await countKeptWorlds(page);
 
   await page.reload();
   await waitForWorld(page);
@@ -200,7 +189,7 @@ test('zero black pops on rapid zoom-out and reload-resistant city/world tile cac
   expect(reloadedZ16.nearBlack).toBe(0);
   expect(reloadedZ16.uniqueBuckets).toBeGreaterThan(4);
   console.log(
-    `[tile-perf] coldZoomToZ16=${coldZ16Ms}ms | warmReloadZ16Settle=${warmZ16SettleMs}ms | cachedWorlds=${cacheStats.worlds} | cachedAtlases=${cacheStats.atlases}`,
+    `[tile-perf] coldZoomToZ16=${coldZ16Ms}ms | warmReloadZ16Settle=${warmZ16SettleMs}ms | cachedWorlds=${keptWorlds}`,
   );
 
   expect(pageErrors).toEqual([]);
