@@ -77,7 +77,7 @@ impl ContinuingFirst<'_, '_> {
     fn built_meters_from(&mut self, id: u32) -> &FxHashMap<u32, f64> {
         if !self.rail_from.contains_key(&id) {
             self.search.run(self.built_links, id);
-            self.rail_from.insert(id, self.search.found.meters.clone());
+            self.rail_from.insert(id, self.search.found.by_station());
         }
         &self.rail_from[&id]
     }

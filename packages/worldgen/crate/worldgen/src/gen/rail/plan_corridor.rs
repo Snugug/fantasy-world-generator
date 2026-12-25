@@ -167,9 +167,9 @@ impl<'a> Plan<'a> {
         let search = &mut self.crowding.meters_search;
         for i in 0..on_net.len() {
             search.run(&links, on_net[i]);
-            let back = &search.found.meters;
+            let back = &search.found;
             for j in i + 1..on_net.len() {
-                let Some(&m) = back.get(&on_net[j]) else { continue };
+                let Some(m) = back.to(on_net[j]) else { continue };
                 best = f64::min(best, m + (along[index_of[&on_net[j]]] - along[index_of[&on_net[i]]]).abs());
             }
         }

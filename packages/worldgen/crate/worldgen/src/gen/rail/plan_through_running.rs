@@ -226,7 +226,7 @@ impl<'a> Plan<'a> {
             end_search.run(links, id);
             let mut stop_err = false;
             for &o in &end_search.found.order {
-                let m = end_search.found.meters[&o];
+                let Some(m) = end_search.found.to(o) else { continue };
                 let so: &'a Settlement = self.world.settlement_by_id[&o];
                 if o == id || !self.stops_short_of(me, so, m, path) || !(dot(ahead, self.world.dir_of(me.cell_id, so.cell_id)) >= cone_cos) {
                     continue;

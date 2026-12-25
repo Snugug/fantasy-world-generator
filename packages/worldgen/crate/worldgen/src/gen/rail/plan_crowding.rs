@@ -105,9 +105,9 @@ fn tree_meters(links: &RailLinks, inside: &[u32], own: u32, search: &mut RailMet
     let (mut mst, mut last) = (0.0, first);
     while in_tree.len() < inside.len() {
         search.run(links, last);
-        let from = &search.found.meters;
+        let from = &search.found;
         for &id in inside.iter().filter(|id| !in_tree.contains(id)) {
-            let b = f64::min(best.get(&id).copied().unwrap_or(f64::INFINITY), from.get(&id).copied().unwrap_or(f64::INFINITY));
+            let b = f64::min(best.get(&id).copied().unwrap_or(f64::INFINITY), from.to(id).unwrap_or(f64::INFINITY));
             best.insert(id, b);
         }
         let mut next: Option<u32> = None;
