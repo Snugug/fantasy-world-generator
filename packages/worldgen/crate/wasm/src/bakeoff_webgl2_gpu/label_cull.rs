@@ -34,7 +34,7 @@ pub struct LabelCullGrid {
 impl LabelCullGrid {
     /// Resets the per-frame micro-label collision grid while preserving the quantized-zoom world
     /// layout cache across pan & fractional-zoom frames.
-    pub fn reset(&mut self, _viewport_w: f64, _viewport_h: f64) {
+    pub fn reset(&mut self) {
         self.micro_grid.clear();
         self.pending_seed_world = self.world_ran_this_frame;
     }

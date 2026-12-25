@@ -1,14 +1,10 @@
 //! Lazy on-demand per-city & standalone rural-site GPU scene compiler/uploader (`CityGpuManager`,
 //! `GpuCity`, `GpuRuralSite`) with unlimited `f64` per-chunk Mercator override box queries.
 
-#[path = "cities_rural.rs"]
-mod cities_rural;
-
-pub use cities_rural::{filter_chunk_override_boxes, CityOverrideBox, GpuRuralSite};
+pub use super::cities_rural::{filter_chunk_override_boxes, CityOverrideBox, GpuRuralSite};
 
 use std::sync::{Arc, Mutex};
 
-use cities_rural::RuralSiteGpuStore;
 use fmg_worldgen::bakeoff_tiles::{GlyphMetricsTable, SliceTileCache};
 use fmg_worldgen::bakeoff_world_gpu::{CityGpuScene, WorldGpuCache};
 use fmg_worldgen::loaded_world::LoadedWorld;
@@ -16,8 +12,27 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer, WebGlVertexArrayObject};
 
+use super::cities_rural::RuralSiteGpuStore;
 use super::gl_helpers::f32_slice_as_bytes;
 use super::world_gpu::{configure_symbol_vao, next_gpu_tag, GpuLineBuf, GpuPolyMesh};
+
+/// The world data that settlement and rural-site scenes are compiled from.
+#[derive(Clone, Copy)]
+pub struct SiteSources<'a> {
+    pub world: &'a Arc<LoadedWorld>,
+    pub slice_cache: &'a Arc<SliceTileCache>,
+    pub atlas: &'a Arc<GlyphMetricsTable>,
+    pub world_gpu: &'a Arc<WorldGpuCache>,
+}
+
+/// The part of the world a frame shows, and whether scenes missing from it are compiled
+/// before the frame draws (`allow_sync`) or on the pool for a later frame.
+#[derive(Clone, Copy)]
+pub struct SiteView {
+    pub bounds: [f64; 4],
+    pub zoom: f64,
+    pub allow_sync: bool,
+}
 
 /// Upload-once GPU buffers for one settlement (`z = 7..20`).
 pub struct GpuCity {
@@ -158,23 +173,18 @@ impl CityGpuManager {
         self.uploaded.insert(idx, entry);
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_visible(
         &mut self,
         gl: &GL,
-        view_bounds: [f64; 4],
-        zoom: f64,
-        allow_sync: bool,
-        world: &Arc<LoadedWorld>,
-        slice_cache: &Arc<SliceTileCache>,
-        atlas: &Arc<GlyphMetricsTable>,
-        world_gpu: &Arc<WorldGpuCache>,
+        view: SiteView,
+        src: &SiteSources<'_>,
         out_visible: &mut Vec<usize>,
     ) {
+        let SiteSources { world, slice_cache, atlas, world_gpu } = *src;
         out_visible.clear();
         self.drain_ready(gl);
-        if zoom < 7.0 { return; }
-        let [min_nx, min_ny, max_nx, max_ny] = view_bounds;
+        if view.zoom < 7.0 { return; }
+        let [min_nx, min_ny, max_nx, max_ny] = view.bounds;
         slice_cache.grids.settlements.collect_sorted([min_nx, min_ny], [max_nx, max_ny], &mut self.cand_scratch);
 
         let mut missing = Vec::new();
@@ -193,40 +203,29 @@ impl CityGpuManager {
                 missing.push(idx);
             }
         }
-        self.schedule_missing(gl, missing, allow_sync, world, slice_cache, atlas, world_gpu, out_visible);
+        self.schedule_missing(gl, missing, view.allow_sync, src, out_visible);
     }
 
     /// Resolves visible standalone `RuralSite` indices intersecting `view_bounds` (`z >= 9`).
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_visible_rural(
         &mut self,
         gl: &GL,
-        view_bounds: [f64; 4],
-        zoom: f64,
-        allow_sync: bool,
-        world: &Arc<LoadedWorld>,
-        atlas: &Arc<GlyphMetricsTable>,
-        world_gpu: &Arc<WorldGpuCache>,
+        view: SiteView,
+        src: &SiteSources<'_>,
         out_visible_rural: &mut Vec<usize>,
     ) {
-        self.rural.prepare_visible(
-            gl, view_bounds, zoom, allow_sync, world, atlas, world_gpu,
-            &self.shared_label_ebo, out_visible_rural,
-        );
+        self.rural.prepare_visible(gl, view, src, &self.shared_label_ebo, out_visible_rural);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn schedule_missing(
         &mut self,
         gl: &GL,
         missing: Vec<usize>,
         allow_sync: bool,
-        world: &Arc<LoadedWorld>,
-        slice_cache: &Arc<SliceTileCache>,
-        atlas: &Arc<GlyphMetricsTable>,
-        world_gpu: &Arc<WorldGpuCache>,
+        src: &SiteSources<'_>,
         out_visible: &mut Vec<usize>,
     ) {
+        let SiteSources { world, slice_cache, atlas, world_gpu } = *src;
         if missing.is_empty() { return; }
         if allow_sync {
             let compiled: Vec<_> = missing

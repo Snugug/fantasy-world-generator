@@ -7,6 +7,9 @@
 //!   GPU ward highlight ring, and synchronous visible-symbol picking snapshots
 
 pub mod cities;
+mod cities_rural;
+mod city_layers;
+pub mod draw_cmd;
 mod engine_attach;
 mod engine_invalidate;
 mod engine_ops;
@@ -68,7 +71,7 @@ use world_gpu::next_gpu_tag;
 
 #[wasm_bindgen]
 pub struct BakeoffWebGl2GpuEngine {
-    _canvas: OffscreenCanvas,
+    canvas: OffscreenCanvas,
     gl: GL,
     caps: GlCaps,
     camera: CameraState,
@@ -129,7 +132,7 @@ impl BakeoffWebGl2GpuEngine {
         let theme = ThemeId::from_style_str(style_id);
 
         Ok(Self {
-            _canvas: canvas,
+            canvas,
             gl,
             caps,
             camera: cam,
@@ -206,8 +209,8 @@ impl BakeoffWebGl2GpuEngine {
         self.camera.height_px = height_px.max(1.0);
         self.camera.dpr = dpr.max(1.0);
         let (fb_w, fb_h) = (self.camera.fb_width(), self.camera.fb_height());
-        self._canvas.set_width(fb_w);
-        self._canvas.set_height(fb_h);
+        self.canvas.set_width(fb_w);
+        self.canvas.set_height(fb_h);
     }
 
     pub fn set_camera(&mut self, center_lon: f64, center_lat: f64, zoom: f64) {

@@ -16,6 +16,14 @@ use super::terrain_rtt::TerrainRttGpu;
 use super::world_gpu::{next_gpu_tag, GpuWorldBuffers};
 use super::BakeoffWebGl2GpuEngine;
 
+/// The glyph atlas as one 8-bit distance value per texel, row by row.
+#[derive(Clone, Copy)]
+pub struct GlyphAtlasImage<'a> {
+    pub r8: &'a [u8],
+    pub width: u32,
+    pub height: u32,
+}
+
 pub(super) struct AttachedWorld {
     pub(super) world: Arc<LoadedWorld>,
     pub(super) slice_cache: Arc<SliceTileCache>,
@@ -43,7 +51,8 @@ impl BakeoffWebGl2GpuEngine {
         let atlas = decode_glyph_atlas(packed_glyph_metrics);
         world.ensure_tile_caches();
         let world_gpu = Arc::new(WorldGpuCache::build_from_cached(&world, &cache, &atlas));
-        self.attach_world_gpu(world, cache, world_gpu, atlas, glyph_atlas_r8, atlas_w, atlas_h)
+        let image = GlyphAtlasImage { r8: glyph_atlas_r8, width: atlas_w, height: atlas_h };
+        self.attach_world_gpu(world, cache, world_gpu, atlas, image)
     }
 
     /// Attaches a world whose scene was warmed on the pool: only its labels are still to build.
@@ -61,20 +70,18 @@ impl BakeoffWebGl2GpuEngine {
         }
         let atlas = decode_glyph_atlas(packed_glyph_metrics);
         let (world_gpu, cache) = WorldGpuCache::from_warm(&world, warm, &atlas);
-        self.attach_world_gpu(world, cache, Arc::new(world_gpu), atlas, glyph_atlas_r8, atlas_w, atlas_h)
+        let image = GlyphAtlasImage { r8: glyph_atlas_r8, width: atlas_w, height: atlas_h };
+        self.attach_world_gpu(world, cache, Arc::new(world_gpu), atlas, image)
     }
 
     /// Rust-internal direct attachment from an already-compiled `Arc<WorldGpuCache>`.
-    #[allow(clippy::too_many_arguments)]
     pub fn attach_world_gpu(
         &mut self,
         world: Arc<LoadedWorld>,
         slice_cache: Arc<SliceTileCache>,
         world_gpu: Arc<WorldGpuCache>,
         atlas: Arc<GlyphMetricsTable>,
-        glyph_atlas_r8: &[u8],
-        atlas_w: u32,
-        atlas_h: u32,
+        image: GlyphAtlasImage<'_>,
     ) -> Result<Vec<f64>, JsError> {
         if self.disposed {
             return Err(JsError::new("BakeoffWebGl2GpuEngine already disposed"));
@@ -94,7 +101,7 @@ impl BakeoffWebGl2GpuEngine {
             .map_err(|e| JsError::new(&e))?;
         let cities = CityGpuManager::new(&self.gl).map_err(|e| JsError::new(&e))?;
 
-        if let Some(tex) = upload_glyph_atlas(&self.gl, glyph_atlas_r8, atlas_w, atlas_h)
+        if let Some(tex) = upload_glyph_atlas(&self.gl, image.r8, image.width, image.height)
             .map_err(|e| JsError::new(&e))?
         {
             self.glyph_atlas_tex = Some((tex, next_gpu_tag()));

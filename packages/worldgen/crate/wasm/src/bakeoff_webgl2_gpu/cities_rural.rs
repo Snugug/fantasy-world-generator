@@ -1,17 +1,15 @@
 //! Upload-once GPU buffers & lazy manager for standalone countryside `RuralSiteGpuScene`s (`z >= 9`),
-//! included by `cities.rs`.
+//! owned by the `CityGpuManager` of `cities.rs`.
 
 use std::sync::{Arc, Mutex};
 
-use fmg_worldgen::bakeoff_tiles::GlyphMetricsTable;
-use fmg_worldgen::bakeoff_world_gpu::{RuralSiteGpuScene, WorldGpuCache};
-use fmg_worldgen::loaded_world::LoadedWorld;
+use fmg_worldgen::bakeoff_world_gpu::RuralSiteGpuScene;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer, WebGlVertexArrayObject};
 
-use super::upload_city_micro_labels;
-use super::super::world_gpu::{GpuLineBuf, GpuPolyMesh};
+use super::cities::{upload_city_micro_labels, SiteSources, SiteView};
+use super::world_gpu::{GpuLineBuf, GpuPolyMesh};
 
 /// Exact `f64` world-Mercator override AABB for one loaded city (zero 8-city cap, zero `f32` drift).
 #[derive(Clone, Copy, Debug)]
@@ -124,23 +122,19 @@ impl RuralSiteGpuStore {
         self.uploaded.insert(idx, entry);
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_visible(
         &mut self,
         gl: &GL,
-        view_bounds: [f64; 4],
-        zoom: f64,
-        allow_sync: bool,
-        world: &Arc<LoadedWorld>,
-        atlas: &Arc<GlyphMetricsTable>,
-        world_gpu: &Arc<WorldGpuCache>,
+        view: SiteView,
+        src: &SiteSources<'_>,
         shared_label_ebo: &WebGlBuffer,
         out_visible: &mut Vec<usize>,
     ) {
+        let SiteSources { world, atlas, world_gpu, .. } = *src;
         out_visible.clear();
         self.drain_ready(gl, shared_label_ebo);
-        if zoom < 9.0 { return; }
-        let [min_nx, min_ny, max_nx, max_ny] = view_bounds;
+        if view.zoom < 9.0 { return; }
+        let [min_nx, min_ny, max_nx, max_ny] = view.bounds;
         world_gpu.rural_sites.grid.collect_sorted([min_nx, min_ny], [max_nx, max_ny], &mut self.cand_scratch);
 
         let mut missing = Vec::new();
@@ -160,7 +154,7 @@ impl RuralSiteGpuStore {
             }
         }
         if missing.is_empty() { return; }
-        if allow_sync {
+        if view.allow_sync {
             let compiled: Vec<_> = missing
                 .into_par_iter()
                 .map(|idx| (idx, world_gpu.resolve_rural_site_scene(world, atlas, idx)))

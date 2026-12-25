@@ -1,17 +1,18 @@
 //! Per-frame work of `BakeoffWebGl2GpuEngine`: lazy overlay GPU uploads, terrain RTT tile
 //! batching, lazy city preparation, scene execution and capture.
 
-use std::sync::Arc;
-
 use rayon::prelude::*;
 use wasm_bindgen::JsError;
 use web_sys::WebGl2RenderingContext as GL;
 
-use crate::bakeoff_runtime::{resolve_slots_into, studio_draw_plan_ref, visible_world_bounds_nx_ny, TileKey};
+use crate::bakeoff_runtime::{
+    resolve_slots_into, studio_draw_plan_ref, visible_world_bounds_nx_ny, LruTileCache, TileKey,
+};
 
+use super::cities::{SiteSources, SiteView};
 use super::gl_helpers::flip_rgba_rows_top_down;
 use super::render_exec::{execute_frame_draws, ExecCtx, FrameGlState};
-use super::render_plan::record_frame_draws;
+use super::render_plan::{record_frame_draws, FrameInputs};
 use super::terrain_rtt::{compute_terrain_tile_elev_cpu, upload_terrain_tile_elev, TerrainTileTex};
 use super::world_gpu::next_gpu_tag;
 use super::BakeoffWebGl2GpuEngine;
@@ -47,56 +48,38 @@ impl BakeoffWebGl2GpuEngine {
         self.missing_scratch.len()
     }
 
-    fn insert_terrain_tile(&mut self, key: TileKey, tile: TerrainTileTex) {
-        for (_, evicted) in self.terrain_cache.insert_default_pinned(key, tile) {
-            evicted.dispose(&self.gl);
-        }
-    }
-
     fn rasterize_missing_batch(&mut self, budget: usize) {
-        if self.attached.is_none() || self.empty_vao.is_none() {
+        let (Some(att), Some(empty_vao)) = (self.attached.as_ref(), self.empty_vao.as_ref()) else {
             return;
-        }
+        };
+        let (gl, float_linear) = (&self.gl, self.caps.float_linear);
+        let cache = &mut self.terrain_cache;
+        let keys = &self.missing_scratch[..budget];
         let use_gpu_rtt = self.caps.color_buffer_float
             && !self.caps.is_software_renderer
-            && self.attached.as_ref().unwrap().terrain_rtt.begin_rtt_batch(
-                &self.gl,
-                &self.programs,
-                self.empty_vao.as_ref().unwrap(),
-            );
+            && att.terrain_rtt.begin_rtt_batch(gl, &self.programs, empty_vao);
 
         if use_gpu_rtt {
-            for i in 0..budget {
-                let key = self.missing_scratch[i];
-                let res = self.attached.as_ref().unwrap().terrain_rtt.rasterize_tile_gpu(
-                    &self.gl,
-                    key,
-                    self.caps.float_linear,
-                    next_gpu_tag(),
-                );
-                if let Ok(tile) = res {
-                    self.insert_terrain_tile(key, tile);
+            for &key in keys {
+                if let Ok(tile) = att.terrain_rtt.rasterize_tile_gpu(gl, key, float_linear, next_gpu_tag()) {
+                    insert_terrain_tile(gl, cache, key, tile);
                 }
             }
-            if let Some(att) = self.attached.as_ref() {
-                att.terrain_rtt.end_rtt_batch(&self.gl);
-            }
+            att.terrain_rtt.end_rtt_batch(gl);
             return;
         }
 
         // Software WebGL2 (SwiftShader/llvmpipe) or no EXT_color_buffer_float: rasterize batch in
         // parallel across the Rayon pool, then upload each R32F texture sequentially.
-        let keys: Vec<TileKey> = self.missing_scratch[..budget].to_vec();
-        let world = Arc::clone(&self.attached.as_ref().unwrap().world);
+        let world = &*att.world;
         let planes: Vec<(TileKey, Result<Vec<f32>, String>)> = keys
             .par_iter()
-            .map(|&key| (key, compute_terrain_tile_elev_cpu(&world, key)))
+            .map(|&key| (key, compute_terrain_tile_elev_cpu(world, key)))
             .collect();
         for (key, plane) in planes {
-            if let Ok(elev) = plane {
-                if let Ok(tile) = upload_terrain_tile_elev(&self.gl, &elev, self.caps.float_linear, next_gpu_tag()) {
-                    self.insert_terrain_tile(key, tile);
-                }
+            let Ok(elev) = plane else { continue };
+            if let Ok(tile) = upload_terrain_tile_elev(gl, &elev, float_linear, next_gpu_tag()) {
+                insert_terrain_tile(gl, cache, key, tile);
             }
         }
     }
@@ -110,30 +93,31 @@ impl BakeoffWebGl2GpuEngine {
             .overlays
             .ensure_visible(&self.gl, self.visibility_mask, &att.world, &att.world_gpu);
 
-        let view_bounds = visible_world_bounds_nx_ny(&self.camera);
-        att.cities.prepare_visible(
-            &self.gl, view_bounds, self.camera.zoom, allow_sync_cities,
-            &att.world, &att.slice_cache, &att.atlas, &att.world_gpu,
-            &mut self.frame_scratch.visible_cities,
-        );
-        att.cities.prepare_visible_rural(
-            &self.gl, view_bounds, self.camera.zoom, allow_sync_cities,
-            &att.world, &att.atlas, &att.world_gpu, &mut self.frame_scratch.visible_rural,
-        );
-        let draw_plan = studio_draw_plan_ref(self.theme);
-        record_frame_draws(
-            &self.camera,
-            draw_plan,
-            self.visibility_mask,
-            &self.layer_opacities,
-            &self.slots_scratch,
-            &att.world_gpu,
-            &att.world_bufs,
-            &att.cities,
-            &self.highlight_ring,
-            &mut self.ubos,
-            &mut self.frame_scratch,
-        );
+        let view = SiteView {
+            bounds: visible_world_bounds_nx_ny(&self.camera),
+            zoom: self.camera.zoom,
+            allow_sync: allow_sync_cities,
+        };
+        let src = SiteSources {
+            world: &att.world,
+            slice_cache: &att.slice_cache,
+            atlas: &att.atlas,
+            world_gpu: &att.world_gpu,
+        };
+        att.cities.prepare_visible(&self.gl, view, &src, &mut self.frame_scratch.visible_cities);
+        att.cities.prepare_visible_rural(&self.gl, view, &src, &mut self.frame_scratch.visible_rural);
+        let inputs = FrameInputs {
+            cam: &self.camera,
+            draw_plan: studio_draw_plan_ref(self.theme),
+            visibility_mask: self.visibility_mask,
+            layer_opacities: &self.layer_opacities,
+            terrain_slots: &self.slots_scratch,
+            world_gpu: &att.world_gpu,
+            world_bufs: &att.world_bufs,
+            cities: &att.cities,
+            highlight_ring: &self.highlight_ring,
+        };
+        record_frame_draws(&inputs, &mut self.ubos, &mut self.frame_scratch);
         let ctx = ExecCtx {
             gl: &self.gl,
             programs: &self.programs,
@@ -197,5 +181,12 @@ impl BakeoffWebGl2GpuEngine {
             .map_err(|e| JsError::new(&format!("readPixels failed: {e:?}")))?;
         flip_rgba_rows_top_down(&mut rgba, w, h);
         Ok((w as u32, h as u32, rgba))
+    }
+}
+
+/// Caches a freshly drawn terrain tile, releasing the textures of any tile it pushes out.
+fn insert_terrain_tile(gl: &GL, cache: &mut LruTileCache<TerrainTileTex>, key: TileKey, tile: TerrainTileTex) {
+    for (_, evicted) in cache.insert_default_pinned(key, tile) {
+        evicted.dispose(gl);
     }
 }
