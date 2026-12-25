@@ -135,11 +135,19 @@ impl<'a> KnickpointProfile<'a> {
     /// Whether vertex `i` lies within about a cell of a tectonic boundary.
     fn is_near_fault(&self, i: usize) -> bool {
         let surf = self.surf;
+        let p = self.pts[i];
+        let reach_m = surf.avg_cell_spacing_m * 1.1;
+        // A point further away in latitude alone than `reach_m` (with a margin far above
+        // rounding error) cannot be within it, so its distance is not worked out.
+        let reach_lat_m = reach_m * (1.0 + 1e-9);
         surf.state.tectonic_boundaries.iter().any(|b| {
             let coords = &b.coordinates;
             let mut k = 0usize;
             while k + 1 < coords.len() {
-                if surf.dist_m(self.pts[i], [coords[k] as f64, coords[k + 1] as f64]) < surf.avg_cell_spacing_m * 1.1 {
+                let lat = coords[k + 1] as f64;
+                if ((lat - p[1]) * surf.m_per_deg_lat).abs() <= reach_lat_m
+                    && surf.dist_m(p, [coords[k] as f64, lat]) < reach_m
+                {
                     return true;
                 }
                 k += 4;
