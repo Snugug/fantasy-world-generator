@@ -162,6 +162,7 @@ pub fn precompute_half_edge_metrics<'a>(
         river_idx: get_river_crossing_index(state),
         lake_idx: get_lake_polygon_index(state),
         on_fill: None,
+        warm: Default::default(),
     }
 }
 
@@ -200,6 +201,13 @@ impl HalfEdgeMetrics<'_> {
         self.filled[h] = 1;
         if let Some(code) = self.from_kept(h) {
             return code;
+        }
+        // A step no plan has read: those around it are read with it (and kept), where the ground is kept.
+        if self.has_kept {
+            self.warm_around(h);
+            if let Some(code) = self.from_kept(h) {
+                return code;
+            }
         }
         let (u, v) = (self.origin[h], self.state.mesh.cell_neighbor_ids[h]);
         if !self.can_build(h, u, v) {
