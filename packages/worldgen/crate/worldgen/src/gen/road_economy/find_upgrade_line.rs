@@ -2,7 +2,7 @@
 
 use crate::gen::road_economy::EdgeSurfacesExt;
 use super::{
-    link_current_cost, mode_of_surface, per_tonne_cost, scratch_for, surface_changes_per_tonne, surface_rank,
+    link_current_cost, mode_of_surface, per_tonne_cost, scratch_for, surface_changes_per_tonne, surface_rank, StepCosts,
     REUSE_TRAVEL_SHARE, SETTLEMENT_PULL_SHARE, UPGRADE_SEARCH_BOUND_RATIO,
 };
 use super::settlement_cells_cache::settlement_cells_for;
@@ -191,14 +191,15 @@ pub fn find_upgrade_line(
     }
 
     let upgrade = LineUpgrade { state, tier, w, river_threshold };
-    let (current_length_km, current_per_tonne) = link_current_cost(state, net, link, river_threshold);
+    let costs = StepCosts::new(state, net, river_threshold);
+    let (current_length_km, current_per_tonne) = link_current_cost(&costs, link);
     let ellipse_box = search_ellipse_box(state, start, goal, current_length_km);
     let min_cost_per_meter = upgrade.min_cost_per_meter(net, ellipse_box);
     valid_box = union_box(valid_box, ellipse_box);
     let status_quo = w
         * f64::min(
             current_per_tonne,
-            network_per_tonne(state, net, start, goal, river_threshold, current_per_tonne, Some(&mut valid_box)),
+            network_per_tonne(&costs, start, goal, current_per_tonne, Some(&mut valid_box)),
         );
     let sett_lookup = settlement_cells_for(state);
     let scratch = scratch_for(state);

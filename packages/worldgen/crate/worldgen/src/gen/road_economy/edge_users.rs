@@ -228,8 +228,6 @@ fn remove_unused_edge(state: &WorldState, net: &mut LandNetwork, key: RoadEdgeKe
         return;
     }
     let (u, v) = key;
-    let cc = net.road_graph.cell_count;
-    net.road_graph.edge_numbers.remove(&(u * cc + v));
     detach_directed_edge(state, net, u, v);
     detach_directed_edge(state, net, v, u);
     net.surface_of_edge.set(key, RoadSurface::Trail);

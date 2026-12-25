@@ -1,6 +1,6 @@
 //! Post roads between bordering capitals (rework E) and scalar clamp helper.
 
-use super::{link_current_cost, surface_of, WaterLane};
+use super::{link_current_cost, surface_of, StepCosts, WaterLane};
 use super::find_upgrade_line::{apply_upgrade_line_with_users, find_upgrade_line, EdgeUsers};
 use super::run_paved_step::{bordering_capital_pairs, links_by_id};
 use super::through_towns_on_the_way::{ends_joined_by_road, link_is_at_least, pop_cell};
@@ -81,11 +81,12 @@ fn settlements_joined_by_lanes(lanes: &[WaterLane]) -> FxHashMap<i32, i32> {
 /// `cb`, or `None` when no links join them.
 fn cheapest_link_path(state: &WorldState, net: &LandNetwork, links: &[usize], river_threshold: f64, ca: usize, cb: usize) -> Option<Vec<usize>> {
     let mut adj: FxHashMap<usize, Vec<(usize, usize, f64)>> = FxHashMap::default();
+    let costs = StepCosts::new(state, net, river_threshold);
     for &li in links {
         let link = &net.links[li];
         let u = link.cells[0];
         let v = link.cells[link.cells.len() - 1];
-        let cost = link_current_cost(state, net, link, river_threshold).1;
+        let cost = link_current_cost(&costs, link).1;
         adj.entry(u).or_default().push((v, li, cost));
         adj.entry(v).or_default().push((u, li, cost));
     }

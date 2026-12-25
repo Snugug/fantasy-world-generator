@@ -232,12 +232,15 @@ pub struct PlanarRoadGraphState {
     pub node_nx: Vec<f64>,
     pub node_ny: Vec<f64>,
     pub cell_count: usize,
-    /// `edges` again, as `low * cellCount + high`.
-    pub edge_numbers: FxHashSet<usize>,
     /// `would_cross_existing_at`'s answers by half-edge: `(segments_checked << 1) | crossed`.
     cross_by_half_edge: Vec<AtomicU32>,
     /// `edges` again, by mesh half-edge (both halves of each edge between mesh neighbours).
     pub edge_by_half_edge: Vec<bool>,
+    /// The grid bucket `[x, y]` of each node; empty when some node coordinate is NaN (the bucket
+    /// of the lesser of two coordinates is then not the lesser of their buckets).
+    pub(crate) node_bucket: Vec<[u8; 2]>,
+    /// One past the highest segment index listed in each grid bucket (0 when it lists none).
+    pub(crate) seg_bucket_end: Vec<u32>,
 }
 
 impl PlanarRoadGraphState {
@@ -249,7 +252,7 @@ impl PlanarRoadGraphState {
         let span_y = f64::max(1e-6, (ny1 - ny0).abs());
         let n = state.mesh.cell_count as usize;
         let he_len = state.mesh.cell_neighbor_ids.len();
-        PlanarRoadGraphState {
+        let mut graph = PlanarRoadGraphState {
             edges: BTreeSet::new(),
             nodes: BTreeSet::new(),
             near_road_node_count: vec![0; n],
@@ -265,10 +268,17 @@ impl PlanarRoadGraphState {
             node_nx,
             node_ny,
             cell_count: n,
-            edge_numbers: FxHashSet::default(),
             cross_by_half_edge: (0..he_len).map(|_| AtomicU32::new(0)).collect(),
             edge_by_half_edge: vec![false; he_len],
+            node_bucket: Vec::new(),
+            seg_bucket_end: vec![0; ROAD_GRID_SIZE * ROAD_GRID_SIZE],
+        };
+        if graph.node_nx.iter().chain(graph.node_ny.iter()).all(|c| !c.is_nan()) {
+            graph.node_bucket = (0..graph.node_nx.len().min(graph.node_ny.len()))
+                .map(|c| [graph.bucket_coord_x(graph.node_nx[c]) as u8, graph.bucket_coord_y(graph.node_ny[c]) as u8])
+                .collect();
         }
+        graph
     }
 
     pub fn bucket_coord_x(&self, nx: f64) -> usize {
@@ -310,8 +320,8 @@ impl PlanarRoadGraphState {
         if k == now {
             return crossed;
         }
-        let cc = self.cell_count;
-        let crosses = if self.edge_numbers.contains(&(if u < v { u * cc + v } else { v * cc + u })) {
+        // `i` is the half-edge from `u` to `v`, so `edge_by_half_edge[i]` says whether (u, v) is an edge.
+        let crosses = if self.edge_by_half_edge[i] {
             false
         } else if crossed {
             true
