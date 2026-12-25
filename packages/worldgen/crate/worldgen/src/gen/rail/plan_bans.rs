@@ -115,3 +115,29 @@ impl RailPlanArgs<'_> {
         self.crowding_lines.contains(&pair)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn questions_are_alike_up_to_the_first_one_a_new_ban_answers_differently() {
+        let before = BanSets::default();
+        let mut after = BanSets::default();
+        after.late_banned.insert(LateBan::To(7, 9));
+        let asked = [BanAsk::NoHome(7), BanAsk::Crowding(3, 7), BanAsk::Late(LateBan::To(7, 9)), BanAsk::Late(LateBan::To(7, 4))];
+        assert_eq!(before.alike_through(&after, &asked), 2);
+        assert_eq!(before.alike_through(&after, &asked[..2]), 2, "a ban no question reached leaves every answer alike");
+    }
+
+    #[test]
+    fn an_end_run_on_to_one_more_station_answers_its_run_on_question_differently() {
+        let mut before = BanSets::default();
+        before.run_on_first.insert((5, 11));
+        let mut after = before.clone();
+        after.run_on_first.insert((5, 12));
+        after.run_on_first.insert((8, 2));
+        assert_eq!(before.alike_through(&after, &[BanAsk::RunOn(4), BanAsk::RunOn(5)]), 1);
+        assert_eq!(before.alike_through(&after, &[BanAsk::RunOn(4), BanAsk::RunOn(6)]), 2);
+    }
+}
