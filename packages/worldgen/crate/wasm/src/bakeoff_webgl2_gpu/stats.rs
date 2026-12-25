@@ -1,7 +1,6 @@
 //! High-performance WebGL2 context initialization, timing helpers, and exact Stage 1C
 //! `BakeoffFrameStats` JSON serialization for Contender D.
 
-use std::fmt::Write as _;
 
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -99,51 +98,4 @@ pub fn wasm_memory_bytes() -> u64 {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wasm_memory_bytes() -> u64 {
     0
-}
-
-/// Per-tile terrain RTT (or CPU fallback) timing sample matching Stage 1C `TileTimingSample`.
-#[derive(Clone, Copy, Debug)]
-pub struct TileTimingSample {
-    pub z: u32,
-    pub x: u32,
-    pub y: u32,
-    pub total_ms: f64,
-    pub gpu_compute_ms: Option<f64>,
-    pub cpu_prep_ms: Option<f64>,
-    pub upload_ms: f64,
-}
-
-/// Formats `BakeoffFrameStats` JSON matching `packages/app/src/bakeoff/types.ts` (Stage 1C schema).
-pub fn format_stats_json(
-    pending_tiles: usize,
-    cached_tiles: usize,
-    draw_calls: u32,
-    wasm_memory_bytes: u64,
-    tracked_gpu_bytes: u64,
-    samples: &[TileTimingSample],
-) -> String {
-    let mut out = String::with_capacity(160 + samples.len() * 104);
-    let _ = write!(
-        out,
-        "{{\"pendingTiles\":{pending_tiles},\"cachedTiles\":{cached_tiles},\"drawCalls\":{draw_calls},\"wasmMemoryBytes\":{wasm_memory_bytes},\"trackedGpuBytes\":{tracked_gpu_bytes},\"tileSamples\":["
-    );
-    for (i, s) in samples.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        let _ = write!(
-            out,
-            "{{\"z\":{},\"x\":{},\"y\":{},\"totalMs\":{:.3}",
-            s.z, s.x, s.y, s.total_ms
-        );
-        if let Some(gc) = s.gpu_compute_ms {
-            let _ = write!(out, ",\"gpuComputeMs\":{gc:.3}");
-        }
-        if let Some(cp) = s.cpu_prep_ms {
-            let _ = write!(out, ",\"cpuPrepMs\":{cp:.3}");
-        }
-        let _ = write!(out, ",\"uploadMs\":{:.3}}}", s.upload_ms);
-    }
-    out.push_str("]}");
-    out
 }

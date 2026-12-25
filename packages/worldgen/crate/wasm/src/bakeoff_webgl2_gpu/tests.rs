@@ -1,7 +1,7 @@
 //! Unit tests for the Studio WebGL2 GPU-First Engine (`bakeoff_webgl2_gpu`): GLSL 300 es
 //! composition across all 14 programs, `std140` UBO alignment, 2048-wide 2D data textures,
 //! highlight ring RTC geometry, fast 8×8 px `u64` label collision with visibility masks &
-//! `DrawnSymbolBox` snapshots, and Stage 1C `stats_json` formatting.
+//! and `DrawnSymbolBox` snapshots.
 
 use fmg_worldgen::bakeoff_world_gpu::{
     GpuLabelRecord, StudioLayerId, SYMBOL_KIND_ICON, SYMBOL_KIND_TEXT,
@@ -16,7 +16,6 @@ use super::label_cull::{
     DRAWN_SYMBOL_STRIDE, WORLD_SYMBOL_LAYER_COUNT,
 };
 use super::programs::{shader_sources_for, ProgramId, PROGRAM_COUNT};
-use super::stats::{format_stats_json, TileTimingSample};
 use super::terrain_rtt::{
     data_tex_coord, data_tex_height, populate_tile_rtt_uniforms, TerrainRttUniforms, DATA_TEX_MASK,
     DATA_TEX_SHIFT, DATA_TEX_WIDTH,
@@ -296,27 +295,6 @@ fn label_cull_prevents_pan_flicker_fractional_zoom_flicker_and_micro_overlap() {
     let micro_n = grid.cull_into(&cam14, vis14, &[ward_overlap, ward_clear], &(0..12).collect::<Vec<u32>>(), &mut micro_out);
     assert_eq!(micro_n, 1, "overlapping ward must yield to visible world city name while clear ward survives");
     assert_eq!(micro_out, (6..12).collect::<Vec<u32>>());
-}
-
-#[test]
-fn stats_json_emits_stage_1c_schema() {
-    let samples = [TileTimingSample {
-        z: 5,
-        x: 15,
-        y: 16,
-        total_ms: 0.42,
-        gpu_compute_ms: Some(0.42),
-        cpu_prep_ms: None,
-        upload_ms: 0.0,
-    }];
-    let json = format_stats_json(0, 12, 87, 67_108_864, 14_500_000, &samples);
-    assert!(json.contains("\"pendingTiles\":0"));
-    assert!(json.contains("\"cachedTiles\":12"));
-    assert!(json.contains("\"drawCalls\":87"));
-    assert!(json.contains("\"wasmMemoryBytes\":67108864"));
-    assert!(json.contains("\"trackedGpuBytes\":14500000"));
-    assert!(json.contains("\"gpuComputeMs\":0.420"));
-    assert!(json.contains("\"uploadMs\":0.000"));
 }
 
 #[test]

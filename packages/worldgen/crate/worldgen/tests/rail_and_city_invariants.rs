@@ -56,7 +56,7 @@ fn shared_full_tech_world() -> &'static (LoadedWorld, SliceTileCache, WorldGpuCa
             ..Default::default()
         };
         let state = generate_world(&params, &mut |_, _| {});
-        let mut world = LoadedWorld::from_state(state);
+        let world = LoadedWorld::from_state(state);
         let slice_cache = SliceTileCache::build(&world);
         let atlas = GlyphMetricsTable::ascii_default();
         let gpu_cache = WorldGpuCache::build(&world, &slice_cache, &atlas);

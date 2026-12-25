@@ -7,6 +7,7 @@
 //!   GPU ward highlight ring, and synchronous visible-symbol picking snapshots
 
 pub mod cities;
+mod engine_attach;
 mod engine_invalidate;
 mod engine_ops;
 pub mod gl_helpers;
@@ -53,14 +54,12 @@ use crate::bakeoff_runtime::{
     LruTileCache, RenderSlot, ThemeId, TileKey, DEFAULT_TILE_CACHE_CAPACITY,
 };
 
-use engine_ops::AttachedWorld;
+use engine_attach::AttachedWorld;
 use highlight_gpu::HighlightRingGpu;
 use programs::ProgramBank;
 use render_plan::FrameScratch;
 use state_cache::{GlStateCache, TimerQueryRing};
-use stats::{
-    create_webgl2_gpu_context, format_stats_json, wasm_memory_bytes, GlCaps, TileTimingSample,
-};
+use stats::{create_webgl2_gpu_context, GlCaps};
 use targets::MrtTargets;
 use terrain_rtt::TerrainTileTex;
 use ubo_ring::UboRing;
@@ -91,7 +90,6 @@ pub struct BakeoffWebGl2GpuEngine {
     slots_scratch: Vec<RenderSlot>,
     missing_scratch: Vec<TileKey>,
     frame_scratch: FrameScratch,
-    tile_samples: Vec<TileTimingSample>,
     last_draw_calls: u32,
     in_flight_sync: Option<WebGlSync>,
     disposed: bool,
@@ -157,7 +155,6 @@ impl BakeoffWebGl2GpuEngine {
             slots_scratch: Vec::with_capacity(24),
             missing_scratch: Vec::with_capacity(24),
             frame_scratch: FrameScratch::default(),
-            tile_samples: Vec::new(),
             last_draw_calls: 0,
             in_flight_sync: None,
             disposed: false,
@@ -294,19 +291,6 @@ impl BakeoffWebGl2GpuEngine {
             return true;
         }
         false
-    }
-
-    pub fn stats_json(&self) -> String {
-        let tracked = self.tracked_gpu_bytes();
-        let pending = self.attached.as_ref().map(|a| a.cities.pending_count()).unwrap_or(0);
-        format_stats_json(
-            pending,
-            self.terrain_cache.len(),
-            self.last_draw_calls,
-            wasm_memory_bytes(),
-            tracked,
-            &self.tile_samples,
-        )
     }
 
     pub fn capture_rgba(&mut self) -> Result<Vec<u8>, JsError> {

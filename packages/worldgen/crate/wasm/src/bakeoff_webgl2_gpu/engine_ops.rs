@@ -1,158 +1,22 @@
-//! Internal frame/resource orchestration helpers for `BakeoffWebGl2GpuEngine` (`AttachedWorld`,
-//! direct `Arc<LoadedWorld>` attachment, lazy overlay GPU uploads, terrain RTT tile batching,
-//! lazy city preparation, scene execution, and GPU byte accounting).
+//! Per-frame work of `BakeoffWebGl2GpuEngine`: lazy overlay GPU uploads, terrain RTT tile
+//! batching, lazy city preparation, scene execution, capture and GPU byte accounting.
 
 use std::sync::Arc;
 
-use fmg_worldgen::bakeoff_tiles::{GlyphMetricsTable, SliceTileCache};
-use fmg_worldgen::bakeoff_world_gpu::{WarmScene, WorldGpuCache};
-use fmg_worldgen::loaded_world::LoadedWorld;
-use wasm_bindgen::JsError;
-
-use crate::bakeoff_runtime::{
-    clamp_lat, decode_glyph_atlas, resolve_slots_into, studio_draw_plan_ref,
-    visible_world_bounds_nx_ny, TileKey,
-};
-
-use super::cities::CityGpuManager;
-use super::gl_helpers::{flip_rgba_rows_top_down, upload_glyph_atlas};
-use super::render_exec::{execute_frame_draws, ExecCtx};
-use web_sys::WebGl2RenderingContext as GL;
-use super::render_plan::record_frame_draws;
-use super::stats::{now_ms, TileTimingSample};
-use super::terrain_rtt::{compute_terrain_tile_elev_cpu, upload_terrain_tile_elev, TerrainRttGpu, TerrainTileTex};
-use super::world_gpu::{next_gpu_tag, GpuWorldBuffers};
 use rayon::prelude::*;
+use wasm_bindgen::JsError;
+use web_sys::WebGl2RenderingContext as GL;
+
+use crate::bakeoff_runtime::{resolve_slots_into, studio_draw_plan_ref, visible_world_bounds_nx_ny, TileKey};
+
+use super::gl_helpers::flip_rgba_rows_top_down;
+use super::render_exec::{execute_frame_draws, ExecCtx};
+use super::render_plan::record_frame_draws;
+use super::terrain_rtt::{compute_terrain_tile_elev_cpu, upload_terrain_tile_elev, TerrainTileTex};
+use super::world_gpu::next_gpu_tag;
 use super::BakeoffWebGl2GpuEngine;
 
-pub(super) struct AttachedWorld {
-    pub(super) world: Arc<LoadedWorld>,
-    pub(super) slice_cache: Arc<SliceTileCache>,
-    pub(super) atlas: Arc<GlyphMetricsTable>,
-    pub(super) world_gpu: Arc<WorldGpuCache>,
-    pub(super) terrain_rtt: TerrainRttGpu,
-    pub(super) world_bufs: GpuWorldBuffers,
-    pub(super) cities: CityGpuManager,
-}
-
 impl BakeoffWebGl2GpuEngine {
-    /// Rust-internal direct world attachment (reused by `attach_world` and `WorldHandle`).
-    pub fn attach_loaded_world(
-        &mut self,
-        world: Arc<LoadedWorld>,
-        cache: Arc<SliceTileCache>,
-        packed_glyph_metrics: &[f32],
-        glyph_atlas_r8: &[u8],
-        atlas_w: u32,
-        atlas_h: u32,
-    ) -> Result<Vec<f64>, JsError> {
-        if self.disposed {
-            return Err(JsError::new("BakeoffWebGl2GpuEngine already disposed"));
-        }
-        let atlas = decode_glyph_atlas(packed_glyph_metrics);
-        world.ensure_tile_caches();
-        let world_gpu = Arc::new(WorldGpuCache::build_from_cached(&world, &cache, &atlas));
-        self.attach_world_gpu(world, cache, world_gpu, atlas, glyph_atlas_r8, atlas_w, atlas_h)
-    }
-
-    /// Attaches a world whose scene was warmed on the pool: only its labels are still to build.
-    pub fn attach_warm_world(
-        &mut self,
-        world: Arc<LoadedWorld>,
-        warm: WarmScene,
-        packed_glyph_metrics: &[f32],
-        glyph_atlas_r8: &[u8],
-        atlas_w: u32,
-        atlas_h: u32,
-    ) -> Result<Vec<f64>, JsError> {
-        if self.disposed {
-            return Err(JsError::new("BakeoffWebGl2GpuEngine already disposed"));
-        }
-        let atlas = decode_glyph_atlas(packed_glyph_metrics);
-        let (world_gpu, cache) = WorldGpuCache::from_warm(&world, warm, &atlas);
-        self.attach_world_gpu(world, cache, Arc::new(world_gpu), atlas, glyph_atlas_r8, atlas_w, atlas_h)
-    }
-
-    /// Rust-internal direct attachment from an already-compiled `Arc<WorldGpuCache>`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn attach_world_gpu(
-        &mut self,
-        world: Arc<LoadedWorld>,
-        slice_cache: Arc<SliceTileCache>,
-        world_gpu: Arc<WorldGpuCache>,
-        atlas: Arc<GlyphMetricsTable>,
-        glyph_atlas_r8: &[u8],
-        atlas_w: u32,
-        atlas_h: u32,
-    ) -> Result<Vec<f64>, JsError> {
-        if self.disposed {
-            return Err(JsError::new("BakeoffWebGl2GpuEngine already disposed"));
-        }
-        self.programs.finish_links(&self.gl).map_err(|e| JsError::new(&e))?;
-        self.clear_attached();
-
-        let b = &world.state.meta.bounds;
-        let bounds = vec![b.min_lon, b.min_lat, b.max_lon, b.max_lat];
-        self.camera.center_lon = (b.min_lon + b.max_lon) * 0.5;
-        self.camera.center_lat = clamp_lat((b.min_lat + b.max_lat) * 0.5);
-        self.camera.planet_radius_m = world.state.meta.planet_radius_meters;
-
-        let terrain_rtt = TerrainRttGpu::upload(&self.gl, &world_gpu.terrain)
-            .map_err(|e| JsError::new(&e))?;
-        let world_bufs = GpuWorldBuffers::upload(&self.gl, &world_gpu.scene, &world_gpu.labels)
-            .map_err(|e| JsError::new(&e))?;
-        let cities = CityGpuManager::new(&self.gl).map_err(|e| JsError::new(&e))?;
-
-        if let Some((tex, bytes)) = upload_glyph_atlas(&self.gl, glyph_atlas_r8, atlas_w, atlas_h)
-            .map_err(|e| JsError::new(&e))?
-        {
-            self.glyph_atlas_tex = Some((tex, next_gpu_tag()));
-            self.glyph_atlas_bytes = bytes;
-        }
-        self.attached = Some(AttachedWorld {
-            world,
-            slice_cache,
-            atlas,
-            world_gpu,
-            terrain_rtt,
-            world_bufs,
-            cities,
-        });
-        Ok(bounds)
-    }
-
-    pub(super) fn clear_attached(&mut self) {
-        self.highlight_ring.clear(&self.gl);
-        for (_, tile) in self.terrain_cache.clear() {
-            tile.dispose(&self.gl);
-        }
-        self.terrain_tile_bytes = 0;
-        self.tile_samples.clear();
-        if let Some((tex, _)) = self.glyph_atlas_tex.take() {
-            self.gl.delete_texture(Some(&tex));
-        }
-        self.glyph_atlas_bytes = 0;
-        if let Some(mut att) = self.attached.take() {
-            att.cities.dispose(&self.gl);
-            att.world_bufs.dispose(&self.gl);
-            att.terrain_rtt.dispose(&self.gl);
-        }
-    }
-
-    pub(super) fn tracked_gpu_bytes(&self) -> u64 {
-        let mut total = self.terrain_tile_bytes
-            + self.glyph_atlas_bytes
-            + self.highlight_ring.gpu_bytes
-            + self.targets.tracked_gpu_bytes()
-            + self.ubos.gpu_bytes();
-        if let Some(att) = self.attached.as_ref() {
-            total += att.terrain_rtt.table_gpu_bytes
-                + att.world_bufs.tracked_gpu_bytes()
-                + att.cities.total_gpu_bytes;
-        }
-        total
-    }
-
     pub(super) fn ensure_visible_terrain_tiles(&mut self, max_rtt_tiles: u32) -> usize {
         resolve_slots_into(
             &self.camera,
@@ -183,21 +47,12 @@ impl BakeoffWebGl2GpuEngine {
         self.missing_scratch.len()
     }
 
-    fn insert_terrain_tile(&mut self, key: TileKey, tile: TerrainTileTex, elapsed: f64, is_gpu: bool) {
+    fn insert_terrain_tile(&mut self, key: TileKey, tile: TerrainTileTex) {
         self.terrain_tile_bytes += tile.gpu_bytes;
         for (_, evicted) in self.terrain_cache.insert_default_pinned(key, tile) {
             self.terrain_tile_bytes = self.terrain_tile_bytes.saturating_sub(evicted.gpu_bytes);
             evicted.dispose(&self.gl);
         }
-        self.tile_samples.push(TileTimingSample {
-            z: key.z,
-            x: key.x,
-            y: key.y,
-            total_ms: elapsed,
-            gpu_compute_ms: is_gpu.then_some(elapsed),
-            cpu_prep_ms: (!is_gpu).then_some(elapsed),
-            upload_ms: 0.0,
-        });
     }
 
     fn rasterize_missing_batch(&mut self, budget: usize) {
@@ -215,7 +70,6 @@ impl BakeoffWebGl2GpuEngine {
         if use_gpu_rtt {
             for i in 0..budget {
                 let key = self.missing_scratch[i];
-                let t0 = now_ms();
                 let res = self.attached.as_ref().unwrap().terrain_rtt.rasterize_tile_gpu(
                     &self.gl,
                     key,
@@ -223,8 +77,7 @@ impl BakeoffWebGl2GpuEngine {
                     next_gpu_tag(),
                 );
                 if let Ok(tile) = res {
-                    let elapsed = (now_ms() - t0).max(0.0);
-                    self.insert_terrain_tile(key, tile, elapsed, true);
+                    self.insert_terrain_tile(key, tile);
                 }
             }
             if let Some(att) = self.attached.as_ref() {
@@ -237,16 +90,14 @@ impl BakeoffWebGl2GpuEngine {
         // parallel across the Rayon pool, then upload each R32F texture sequentially.
         let keys: Vec<TileKey> = self.missing_scratch[..budget].to_vec();
         let world = Arc::clone(&self.attached.as_ref().unwrap().world);
-        let t0 = now_ms();
         let planes: Vec<(TileKey, Result<Vec<f32>, String>)> = keys
             .par_iter()
             .map(|&key| (key, compute_terrain_tile_elev_cpu(&world, key)))
             .collect();
-        let per_tile_ms = (now_ms() - t0).max(0.0) / (planes.len().max(1) as f64);
         for (key, plane) in planes {
             if let Ok(elev) = plane {
                 if let Ok(tile) = upload_terrain_tile_elev(&self.gl, &elev, self.caps.float_linear, next_gpu_tag()) {
-                    self.insert_terrain_tile(key, tile, per_tile_ms, false);
+                    self.insert_terrain_tile(key, tile);
                 }
             }
         }

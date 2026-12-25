@@ -24,7 +24,7 @@ fn shared_world() -> &'static (LoadedWorld, SliceTileCache, WorldGpuCache, Glyph
             ..Default::default()
         };
         let state = generate_world(&params, &mut |_, _| {});
-        let mut world = LoadedWorld::from_state(state);
+        let world = LoadedWorld::from_state(state);
         let slice_cache = SliceTileCache::build(&world);
         let atlas = GlyphMetricsTable::ascii_default();
         let gpu_cache = WorldGpuCache::build(&world, &slice_cache, &atlas);
@@ -353,7 +353,7 @@ fn assert_line_overlay_valid(gpu: &WorldGpuCache, world: &LoadedWorld, layer: St
 #[test]
 fn lazy_world_overlays_have_zero_startup_cost_and_valid_geometry() {
     let (world, slice_cache, _, atlas) = shared_world();
-    let mut fresh_world = LoadedWorld::from_state(world.state.clone());
+    let fresh_world = LoadedWorld::from_state(world.state.clone());
     let fresh_gpu = WorldGpuCache::build(&fresh_world, slice_cache, atlas);
 
     let poly_overlays = [

@@ -59,7 +59,7 @@ fn seed_2026_rotated_world() -> &'static (LoadedWorld, WorldGpuLabels) {
             ..Default::default()
         };
         let state = generate_world(&params, &mut |_, _| {});
-        let mut world = LoadedWorld::from_state(state);
+        let world = LoadedWorld::from_state(state);
         let slice_cache = SliceTileCache::build(&world);
         let atlas = proportional_atlas();
         let labels = WorldGpuLabels::build(&world, &slice_cache, &atlas);
