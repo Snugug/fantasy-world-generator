@@ -199,9 +199,19 @@ export function handleRenderFrame(msg: Extract<WorkerRequest, { type: 'renderFra
   };
   if (host.inFlightFrame !== null) host.dirtyWhileInFlight = true;
   if (!host.engine || !host.attachedState) return;
-  if (host.firstPaint === 'stale-camera') host.firstPaint = 'page-camera';
+  const firstOfWorld = msg.firstOfWorld === true && host.firstPaint === 'stale-camera';
+  if (firstOfWorld) host.firstPaint = 'page-camera';
   syncCameraAndViewport(host, host.engine, host.lastCamera);
-  scheduleRenderFrame();
+  // A new world's first frame is painted now, not on the next animation frame: whatever else the
+  // page has asked for by then (what lies under the cursor) would otherwise be answered first.
+  if (firstOfWorld) {
+    // A frame of the camera before this world may still be with the GPU: this one does not wait on it.
+    if (host.inFlightFrame !== null) {
+      postFrameRendered(host.inFlightFrame.frameSeq, Math.max(1, host.inFlightFrame.pendingTiles));
+      host.inFlightFrame = null;
+    }
+    executeRenderFrame();
+  } else scheduleRenderFrame();
 }
 
 export function handleResize(msg: Extract<WorkerRequest, { type: 'resize' }>): void {

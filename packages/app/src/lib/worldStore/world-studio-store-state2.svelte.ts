@@ -78,6 +78,8 @@ export class WorldStudioStoreState2 extends WorldStudioStoreState1 {
   static readonly FIRST_TILES_TIMEOUT_MS = 10_000;
 
   awaitingFirstPaint = false;
+  /** Where to inspect once a new world's first tiles are painted (the map is shown first). */
+  hoverAfterFirstTiles: { lon: number; lat: number } | null = null;
 
   workerReadyMarked = false;
 

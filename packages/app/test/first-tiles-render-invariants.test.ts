@@ -91,6 +91,7 @@ function createBaseStoreState(
     pendingTileCount: 0,
     visibleSymbolsVersion: 0,
     awaitingFirstPaint: false,
+    hoverAfterFirstTiles: null as { lon: number; lat: number } | null,
     firstTilesTimer: null as ReturnType<typeof setTimeout> | null,
     targetCellCount: 5000,
     prewarmedSettlementIds: new Set<number>(),
@@ -118,6 +119,7 @@ function createStoreHarness(opts: { withRenderScheduler?: boolean } = {}) {
     setLayerVisibility: vi.fn(),
     updateVisibleSymbols: vi.fn((snap: Float32Array) => updatedSnapshots.push(snap)),
     renderFrame: vi.fn(() => renderedFrames.push(renderedFrames.length + 1)),
+    renderFirstFrameOfWorld: vi.fn(() => renderedFrames.push(renderedFrames.length + 1)),
   } as unknown as StudioRendererClient;
 
   const base = createBaseStoreState(
@@ -172,6 +174,8 @@ describe('first-tiles pure-Rust frameRendered invariants', () => {
     expect(h.renderedFrames.length).toBe(1);
     expect(h.raw.pendingTileCount).toBe(1);
     expect(h.raw.progress?.current).toBe('first-tiles');
+    // Nothing else is asked of the worker ahead of the map: what lies under the cursor waits.
+    expect(h.raw.inspectAt).not.toHaveBeenCalled();
 
     // Intermediate frameRendered with pending tiles keeps loading overlay open.
     worldStudioStoreHandleWorkerMessage(h.store, {
@@ -181,6 +185,7 @@ describe('first-tiles pure-Rust frameRendered invariants', () => {
     });
     expect(h.raw.pendingTileCount).toBe(2);
     expect(h.raw.progress).not.toBeNull();
+    expect(h.raw.inspectAt).not.toHaveBeenCalled();
 
     // Settled frameRendered with visibleSymbols updates snapshot and dismisses overlay immediately.
     const snap = new Float32Array(DRAWN_SYMBOL_STRIDE);
@@ -202,6 +207,7 @@ describe('first-tiles pure-Rust frameRendered invariants', () => {
 
     expect(h.raw.pendingTileCount).toBe(0);
     expect(h.raw.progress).toBeNull();
+    expect(h.raw.inspectAt).toHaveBeenCalledTimes(1);
     expect(h.updatedSnapshots).toEqual([snap]);
     expect(h.raw.visibleSymbolsVersion).toBe(1);
     expect(h.getRenderSchedulerCalls()).toBeGreaterThan(0);

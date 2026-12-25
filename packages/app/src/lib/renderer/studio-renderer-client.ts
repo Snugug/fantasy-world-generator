@@ -234,6 +234,17 @@ export class StudioRendererClient implements MapRendererLike {
     this.dispatchRenderFrame();
   }
 
+  /**
+   * Dispatches the frame that shows a world just given to the page, at the camera now set for it.
+   * The worker paints it at once and whole, ahead of anything else asked of it.
+   */
+  renderFirstFrameOfWorld(): void {
+    if (this.disposed) return;
+    this.htmlOverlay?.render();
+    this.sceneDirty = true;
+    this.dispatchRenderFrame(true);
+  }
+
   /** Requests an RGBA8 top-down framebuffer capture from the worker (for E2E verification). */
   captureRgba(): Promise<{ width: number; height: number; rgba: Uint8Array }> {
     return this.transport.captureRgba();
@@ -268,7 +279,7 @@ export class StudioRendererClient implements MapRendererLike {
     return seq;
   }
 
-  private dispatchRenderFrame(): void {
+  private dispatchRenderFrame(firstOfWorld = false): void {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const cssW = Math.max(1, this.camera.widthPx);
     const cssH = Math.max(1, this.camera.heightPx);
@@ -291,6 +302,7 @@ export class StudioRendererClient implements MapRendererLike {
       widthCssPx: cssW,
       heightCssPx: cssH,
       dpr,
+      ...(firstOfWorld ? { firstOfWorld: true as const } : {}),
     });
   }
 }
