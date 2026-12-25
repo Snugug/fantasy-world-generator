@@ -6,12 +6,13 @@
 use super::bank_cleanup::count_ring_self_intersections_f32;
 use super::bank_polygons::{point_in_ring, sweep_river_ribbon};
 use super::oxbow_crescent::{fit_smooth_crescent_bezier, strip_inflection_tails, validate_single_lobe_curvature};
-use super::oxbows_and_pruning::{uniform_centripetal_resample, vertex_turn_deg, ExcisedOxbow};
+use super::oxbows_and_pruning::{uniform_centripetal_resample, ExcisedOxbow};
 use super::river_grid::RiverSpatialGrid;
 use super::sweep_intersect::{find_first_open_crossing, rings_edges_intersect_sweep};
-use super::terrain_surface::{closest_point_on_segment, HydroSurface};
+use super::terrain_surface::HydroSurface;
 use crate::core::{River, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
+use rayon::prelude::*;
 
 /// Precomputed bounding box + unpacked ring for fast polygon-polygon disjointness checks.
 pub struct ExistingPolyRing {
@@ -82,59 +83,95 @@ pub fn build_world_oxbow_context(
     (existing_polys, ocean_mouths, confluences)
 }
 
-/// Sweeps genuinely excised fine-scale alluvial horseshoe loops into validated crescent oxbow
-/// polygons guaranteed disjoint from ALL rivers, channels, shorelines, and water polygons.
-#[allow(clippy::too_many_arguments)]
-pub fn sweep_excised_oxbow_polygons(
-    surf: &HydroSurface<'_>,
-    oxbows: &[ExcisedOxbow],
-    live_pts: &[Point2D],
-    finalized_grid: &RiverSpatialGrid,
-    existing_polys: &mut Vec<ExistingPolyRing>,
-    ocean_mouths: &[Point2D],
-    confluences: &[Point2D],
-    mouth_wid: i32,
-    estuary_lb: f64,
-) -> Vec<RiverWaterPolygon> {
-    let mut polys = Vec::new();
-    let lake_wids: Vec<i32> = surf
-        .state
-        .waterbodies
-        .iter()
-        .filter(|wb| wb.id >= 1 && !wb.polygon_rings.is_empty())
-        .map(|wb| wb.id as i32)
-        .collect();
-    let own_ocean_mouth = if mouth_wid == 0 { live_pts.last().copied() } else { None };
-    let mouth_excl_m = estuary_lb.max(6000.0);
-    let setting = OxbowSetting { surf, live_pts, finalized_grid, ocean_mouths, confluences, lake_wids, own_ocean_mouth, mouth_excl_m };
+/// A crescent water polygon that passed every check of its own, with its ring for overlap checks.
+pub(super) type Crescent = (RiverWaterPolygon, ExistingPolyRing);
 
-    for ox in oxbows.iter().rev() {
-        if polys.len() >= 4 {
-            break;
-        }
-        let Some((poly, er)) = setting.crescent_polygon(ox, existing_polys) else { continue };
-        existing_polys.push(er);
-        polys.push(poly);
-    }
-    polys
-}
+/// How many excised loops of a river are worked into crescents at once, and the most crescents a
+/// river keeps: a river's newest loops are always all tried up to this many.
+const OXBOWS_PER_RIVER: usize = 4;
 
 /// The river an oxbow was cut from and everything its crescent must keep clear of.
-struct OxbowSetting<'a> {
-    surf: &'a HydroSurface<'a>,
-    live_pts: &'a [Point2D],
-    finalized_grid: &'a RiverSpatialGrid,
-    ocean_mouths: &'a [Point2D],
-    confluences: &'a [Point2D],
-    lake_wids: Vec<i32>,
-    own_ocean_mouth: Option<Point2D>,
-    mouth_excl_m: f64,
+pub(super) struct OxbowSetting<'a> {
+    pub(super) surf: &'a HydroSurface<'a>,
+    pub(super) live_pts: &'a [Point2D],
+    pub(super) finalized_grid: &'a RiverSpatialGrid,
+    pub(super) ocean_mouths: &'a [Point2D],
+    pub(super) confluences: &'a [Point2D],
+    pub(super) lake_wids: Vec<i32>,
+    pub(super) own_ocean_mouth: Option<Point2D>,
+    pub(super) mouth_excl_m: f64,
+}
+
+impl<'a> OxbowSetting<'a> {
+    /// The setting of the river whose finalized course is `live_pts`, among the world's
+    /// `(ocean mouths, confluences)`.
+    pub(super) fn new(
+        surf: &'a HydroSurface<'a>,
+        live_pts: &'a [Point2D],
+        finalized_grid: &'a RiverSpatialGrid,
+        (ocean_mouths, confluences): (&'a [Point2D], &'a [Point2D]),
+        mouth_wid: i32,
+        estuary_lb: f64,
+    ) -> Self {
+        let lake_wids: Vec<i32> = surf
+            .state
+            .waterbodies
+            .iter()
+            .filter(|wb| wb.id >= 1 && !wb.polygon_rings.is_empty())
+            .map(|wb| wb.id as i32)
+            .collect();
+        let own_ocean_mouth = if mouth_wid == 0 { live_pts.last().copied() } else { None };
+        let mouth_excl_m = estuary_lb.max(6000.0);
+        OxbowSetting { surf, live_pts, finalized_grid, ocean_mouths, confluences, lake_wids, own_ocean_mouth, mouth_excl_m }
+    }
+
+    /// The crescents of the river's newest loops (the last of `oxbows`), newest first: the ones
+    /// `keep_disjoint` starts from. They depend on nothing another river's oxbows decide.
+    pub(super) fn newest_crescents(&self, oxbows: &[ExcisedOxbow]) -> Vec<Option<Crescent>> {
+        oxbows.rchunks(OXBOWS_PER_RIVER).next().map(|newest| self.crescents(newest)).unwrap_or_default()
+    }
+
+    /// The crescent of each loop of `oxbows`, last first.
+    fn crescents(&self, oxbows: &[ExcisedOxbow]) -> Vec<Option<Crescent>> {
+        oxbows.par_iter().rev().map(|ox| self.crescent_polygon(ox)).collect()
+    }
+
+    /// Sweeps genuinely excised fine-scale alluvial horseshoe loops into validated crescent oxbow
+    /// polygons guaranteed disjoint from ALL rivers, channels, shorelines, and water polygons:
+    /// the river's loops newest first (`newest` being `newest_crescents(oxbows)`), keeping each
+    /// crescent that overlaps none of `existing_polys` and adding it to them, up to
+    /// `OXBOWS_PER_RIVER`.
+    pub(super) fn keep_disjoint(
+        &self,
+        oxbows: &[ExcisedOxbow],
+        newest: Vec<Option<Crescent>>,
+        existing_polys: &mut Vec<ExistingPolyRing>,
+    ) -> Vec<RiverWaterPolygon> {
+        let mut polys = Vec::new();
+        let mut newest = Some(newest);
+        for older in oxbows.rchunks(OXBOWS_PER_RIVER) {
+            let crescents = newest.take().unwrap_or_else(|| self.crescents(older));
+            for (poly, er) in crescents.into_iter().flatten() {
+                if polys.len() >= OXBOWS_PER_RIVER {
+                    return polys;
+                }
+                if !existing_polys.iter().any(|other| er.overlaps(other)) {
+                    existing_polys.push(er);
+                    polys.push(poly);
+                }
+            }
+            if polys.len() >= OXBOWS_PER_RIVER {
+                break;
+            }
+        }
+        polys
+    }
 }
 
 impl OxbowSetting<'_> {
     /// The validated crescent water polygon for one excised loop, with its ring for later
-    /// overlap checks; `None` if the loop fails any check.
-    fn crescent_polygon(&self, ox: &ExcisedOxbow, existing_polys: &[ExistingPolyRing]) -> Option<(RiverWaterPolygon, ExistingPolyRing)> {
+    /// overlap checks; `None` if the loop fails any check of its own.
+    fn crescent_polygon(&self, ox: &ExcisedOxbow) -> Option<Crescent> {
         if ox.width_m < 30.0 || ox.slope > 0.0032 {
             return None;
         }
@@ -152,7 +189,7 @@ impl OxbowSetting<'_> {
         if !self.sits_beside_live_channel(ox, &pts) {
             return None;
         }
-        self.sweep_disjoint_polygon(ox, &pts, existing_polys)
+        self.sweep_clear_polygon(ox, &pts)
     }
 
     /// 1. Extract longest strictly-inland sub-arc separated by exact point-to-segment distance
@@ -207,80 +244,8 @@ impl OxbowSetting<'_> {
         Some(pts)
     }
 
-    /// Whether `q` is inland, set back from mouths, confluences and shorelines, and at least
-    /// `min_clear` metres from every finalized river.
-    fn point_is_set_back(&self, q: Point2D, min_clear: f64) -> bool {
-        let surf = self.surf;
-        let c = surf.nearest_cell(q[0], q[1], 0);
-        if !surf.is_strictly_inland(q, c) {
-            return false;
-        }
-        if self.own_ocean_mouth.is_some_and(|mp| surf.dist_m(q, mp) < self.mouth_excl_m) {
-            return false;
-        }
-        if self.ocean_mouths.iter().any(|&mp| surf.dist_m(q, mp) < 2000.0) {
-            return false;
-        }
-        if self.confluences.iter().any(|&cp| surf.dist_m(q, cp) < 1500.0) {
-            return false;
-        }
-        if surf.water_boundary.has_shoreline_within(q, 1500.0, 0) {
-            return false;
-        }
-        if self.lake_wids.iter().any(|&lw| surf.water_boundary.has_shoreline_within(q, 1500.0, lw)) {
-            return false;
-        }
-        self.finalized_grid.min_dist_to_any_segment(surf, q, min_clear) >= min_clear
-    }
-
-    /// 4. Verify coastal/mouth/lake/confluence setback AND exact point-to-segment clearance + 0 crossings.
-    fn crescent_is_set_back(&self, pts: &[Point2D], min_clear: f64) -> bool {
-        pts.iter().enumerate().all(|(k, &p)| {
-            if !self.point_is_set_back(p, min_clear) {
-                return false;
-            }
-            if k + 1 < pts.len() {
-                let b = pts[k + 1];
-                let mid = [(p[0] + b[0]) * 0.5, (p[1] + b[1]) * 0.5];
-                if !self.point_is_set_back(mid, min_clear) || self.finalized_grid.crosses_any_river(p, b, None, 0) {
-                    return false;
-                }
-            }
-            true
-        })
-    }
-
-    /// 5. Verify proximity to its own live channel & zero V-kink on the adjacent live reach.
-    fn sits_beside_live_channel(&self, ox: &ExcisedOxbow, pts: &[Point2D]) -> bool {
-        let (surf, live_pts) = (self.surf, self.live_pts);
-        let max_near_horn_d = (ox.width_m * 24.0).max(1000.0);
-        let max_far_horn_d = (ox.width_m * 46.0).max(1600.0);
-        let max_mid_d = (ox.width_m * 88.0).max(4400.0);
-        let m = pts.len();
-        let d_start = dist_point_to_polyline_m(surf, pts[0], live_pts);
-        let d_end = dist_point_to_polyline_m(surf, pts[m - 1], live_pts);
-        let d_mid = dist_point_to_polyline_m(surf, pts[m / 2], live_pts);
-        let near_horn = d_start.min(d_end);
-        let far_horn = d_start.max(d_end);
-        if near_horn > max_near_horn_d
-            || far_horn > max_far_horn_d
-            || d_mid < (ox.width_m * 1.2).max(140.0)
-            || d_mid > max_mid_d
-        {
-            return false;
-        }
-        let ox_c = [
-            pts.iter().map(|p| p[0]).sum::<f64>() / m as f64,
-            pts.iter().map(|p| p[1]).sum::<f64>() / m as f64,
-        ];
-        (1..live_pts.len().saturating_sub(1)).all(|k| {
-            surf.dist_m(live_pts[k], ox_c) > 3200.0
-                || vertex_turn_deg(surf, live_pts[k - 1], live_pts[k], live_pts[k + 1]) <= 64.0
-        })
-    }
-
-    /// 6. Sweep crescent water polygon & verify post-f32 simplicity + exact disjointness from ALL rivers & polygons.
-    fn sweep_disjoint_polygon(&self, ox: &ExcisedOxbow, pts: &[Point2D], existing_polys: &[ExistingPolyRing]) -> Option<(RiverWaterPolygon, ExistingPolyRing)> {
+    /// 6. Sweep crescent water polygon & verify post-f32 simplicity + exact disjointness from ALL rivers.
+    fn sweep_clear_polygon(&self, ox: &ExcisedOxbow, pts: &[Point2D]) -> Option<Crescent> {
         let (surf, finalized_grid) = (self.surf, self.finalized_grid);
         let m = pts.len();
         let mut lhw = Vec::with_capacity(m);
@@ -303,18 +268,6 @@ impl OxbowSetting<'_> {
             !finalized_grid.crosses_any_river(a, b, None, 0)
                 && finalized_grid.min_dist_to_any_segment(surf, a, outer_clear) >= outer_clear
         });
-        if !ring_clear_ok || existing_polys.iter().any(|other| er.overlaps(other)) {
-            return None;
-        }
-        Some((poly, er))
+        ring_clear_ok.then_some((poly, er))
     }
-}
-
-fn dist_point_to_polyline_m(surf: &HydroSurface<'_>, p: Point2D, poly: &[Point2D]) -> f64 {
-    let mut best = f64::INFINITY;
-    for w in poly.windows(2) {
-        let q = closest_point_on_segment(p, w[0], w[1]);
-        best = best.min(surf.dist_m(p, q));
-    }
-    best
 }

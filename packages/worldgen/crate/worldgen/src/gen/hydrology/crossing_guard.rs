@@ -4,13 +4,14 @@
 use super::confluence_hydraulics::enforce_tributary_confluence_widths;
 use super::confluence_join::{attach_acute_confluence_to_parent, ConfluenceResult};
 use super::meander_resample::compute_slopes_and_widths_capped;
-use super::oxbow_validate::{build_world_oxbow_context, sweep_excised_oxbow_polygons};
+use super::oxbow_validate::{build_world_oxbow_context, OxbowSetting};
 use super::river_grid::{prune_local_self_crossings, relax_sharp_bends, ExcisedOxbow, RiverSpatialGrid};
 use super::finalize_rivers::EvolvedMainStem;
 use super::terrain_surface::HydroSurface;
 use crate::core::{River, RiverChannel, RiverMouthKind, RiverWaterPolygon};
 use crate::gen::spline::Point2D;
 use crate::jsb::Float32Array;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub(super) struct PendingOxbows {
@@ -196,30 +197,28 @@ fn clamp_tributary_tail_flux(flux: &mut [f64]) {
 
 /// Sweeps all pending excised oxbows globally AFTER every river stem, channel, and water polygon
 /// in the world is finalized so oxbows are 100% disjoint regardless of finalization order.
+/// Each river's newest loops are worked into crescents together, as no crescent depends on
+/// another; which of them are kept is then settled river by river, in order.
 pub(super) fn sweep_all_pending_oxbows(
     surf: &HydroSurface<'_>,
     finalized_grid: &RiverSpatialGrid,
     rivers: &mut [River],
     dropped_slots: &FxHashSet<usize>,
-    pending_oxbows: Vec<PendingOxbows>,
+    mut pending_oxbows: Vec<PendingOxbows>,
 ) {
     let (mut existing_polys, ocean_mouths, confluences) = build_world_oxbow_context(rivers);
-    for po in pending_oxbows {
-        if dropped_slots.contains(&po.r_slot) {
-            continue;
-        }
-        let live_pts = unpack_river_pts(&rivers[po.r_slot]);
-        let ox_polys = sweep_excised_oxbow_polygons(
-            surf,
-            &po.oxbows,
-            &live_pts,
-            finalized_grid,
-            &mut existing_polys,
-            &ocean_mouths,
-            &confluences,
-            po.mouth_wid,
-            po.estuary_lb,
-        );
+    pending_oxbows.retain(|po| !dropped_slots.contains(&po.r_slot));
+    let live_pts: Vec<Vec<Point2D>> = pending_oxbows.iter().map(|po| unpack_river_pts(&rivers[po.r_slot])).collect();
+    let world = (&ocean_mouths[..], &confluences[..]);
+    let settings: Vec<OxbowSetting<'_>> = pending_oxbows
+        .iter()
+        .zip(&live_pts)
+        .map(|(po, live)| OxbowSetting::new(surf, live, finalized_grid, world, po.mouth_wid, po.estuary_lb))
+        .collect();
+    let newest: Vec<_> =
+        settings.par_iter().zip(&pending_oxbows).map(|(setting, po)| setting.newest_crescents(&po.oxbows)).collect();
+    for ((po, setting), newest) in pending_oxbows.iter().zip(&settings).zip(newest) {
+        let ox_polys = setting.keep_disjoint(&po.oxbows, newest, &mut existing_polys);
         if !ox_polys.is_empty() {
             rivers[po.r_slot].water_polygons.get_or_insert_with(Vec::new).extend(ox_polys);
         }

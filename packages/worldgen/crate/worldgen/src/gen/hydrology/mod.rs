@@ -62,6 +62,7 @@ mod meander_step;
 mod mouth_flare;
 pub mod outlets_and_banks;
 pub mod oxbow_crescent;
+mod oxbow_setback;
 pub mod oxbow_validate;
 pub mod oxbows_and_pruning;
 mod priority_flood;
