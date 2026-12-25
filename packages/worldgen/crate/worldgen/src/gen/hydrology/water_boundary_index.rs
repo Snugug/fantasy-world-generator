@@ -16,8 +16,19 @@ pub(super) struct EdgeRef {
     pub(super) b: Point2D,
 }
 
+/// The edges of a set of rings, grouped by the grid bucket they span: bucket `b` holds
+/// `edges[offsets[b]..offsets[b + 1]]`, in ring order.
 pub(super) struct RingGroup {
-    pub(super) buckets: Vec<Vec<EdgeRef>>,
+    offsets: Vec<u32>,
+    edges: Vec<EdgeRef>,
+}
+
+impl RingGroup {
+    /// The edges spanning grid bucket `b`, in ring order.
+    #[inline]
+    pub(super) fn bucket(&self, b: usize) -> &[EdgeRef] {
+        &self.edges[self.offsets[b] as usize..self.offsets[b + 1] as usize]
+    }
 }
 
 struct LakeEntry {
@@ -184,16 +195,15 @@ impl WaterBoundaryIndex {
     }
 }
 
-fn build_ring_group(
+/// Calls `visit(bucket, edge)` for every grid bucket each non-degenerate edge of `rings` spans,
+/// edges in ring order.
+fn for_each_edge_bucket(
     rings: &[Vec<[f64; 2]>],
-    min_lon: f64,
-    min_lat: f64,
-    inv_dx: f64,
-    inv_dy: f64,
-    cols: usize,
-    rows: usize,
-) -> RingGroup {
-    let mut buckets = vec![Vec::new(); cols * rows];
+    (min_lon, min_lat): (f64, f64),
+    (inv_dx, inv_dy): (f64, f64),
+    (cols, rows): (usize, usize),
+    mut visit: impl FnMut(usize, EdgeRef),
+) {
     for (ri, ring) in rings.iter().enumerate() {
         if ring.len() < 3 {
             continue;
@@ -212,12 +222,41 @@ fn build_ring_group(
             for gy in y0..=y1 {
                 let row = gy * cols;
                 for gx in x0..=x1 {
-                    buckets[row + gx].push(eref);
+                    visit(row + gx, eref);
                 }
             }
         }
     }
-    RingGroup { buckets }
+}
+
+/// Indexes the edges of `rings` by the grid buckets they span: counts each bucket's edges, then
+/// places them, so the whole index is two allocations.
+fn build_ring_group(
+    rings: &[Vec<[f64; 2]>],
+    min_lon: f64,
+    min_lat: f64,
+    inv_dx: f64,
+    inv_dy: f64,
+    cols: usize,
+    rows: usize,
+) -> RingGroup {
+    let (origin, inv, dims) = ((min_lon, min_lat), (inv_dx, inv_dy), (cols, rows));
+    let mut offsets = vec![0u32; cols * rows + 1];
+    for_each_edge_bucket(rings, origin, inv, dims, |b, _| offsets[b + 1] += 1);
+    for b in 1..offsets.len() {
+        offsets[b] += offsets[b - 1];
+    }
+    let total = offsets[cols * rows] as usize;
+    let Some(first) = rings.iter().find(|r| r.len() >= 3).map(|r| r[0]) else {
+        return RingGroup { offsets, edges: Vec::new() };
+    };
+    let mut edges = vec![EdgeRef { ring_idx: 0, seg_idx: 0, a: first, b: first }; total];
+    let mut cursor = offsets[..cols * rows].to_vec();
+    for_each_edge_bucket(rings, origin, inv, dims, |b, eref| {
+        edges[cursor[b] as usize] = eref;
+        cursor[b] += 1;
+    });
+    RingGroup { offsets, edges }
 }
 
 /// Indexes every lake that has shoreline rings: lake id to entry, the entries themselves, and

@@ -3,7 +3,6 @@
 use super::fractal_displace_chain::{clamp, fractal_displace_chain, is_on_map_boundary};
 use crate::core::{MeshGraph, WorldMeta};
 use crate::gen::spline::{sample_centripetal_catmull_rom, Point2D};
-use rustc_hash::{FxHashMap, FxHashSet};
 
 /// `extractContourPolygons(state, isInside, contourSeed)` (`state` given as its `meta` and `mesh`).
 pub fn extract_contour_polygons(
@@ -20,10 +19,8 @@ pub fn extract_contour_polygons(
     let cell_count = mesh.cell_count as usize;
     let inside_flags: Vec<u8> = (0..cell_count).map(|c| u8::from(is_inside(c))).collect();
 
-    // Parallel chunked boundary-edge extraction (<=32 chunk Vecs instead of 32k per-cell Vecs).
-    let per_cell_edges: Vec<Vec<(u32, u32)>> = vec![scan_boundary_edges(mesh, &inside_flags, v_stride, 0..cell_count)];
-
-    let raw_rings = chain_boundary_rings(mesh, v_stride, per_cell_edges);
+    let boundary_edges = scan_boundary_edges(mesh, &inside_flags, v_stride, 0..cell_count);
+    let raw_rings = chain_boundary_rings(mesh, &boundary_edges);
 
     let smoother = RingSmoother { mesh, min_lon, min_lat, max_lon, max_lat, eps_lon, eps_lat, contour_seed };
     let rings: Vec<Vec<[f64; 2]>> = raw_rings.into_iter().filter_map(|ids| smoother.smooth_ring(ids)).collect();
@@ -106,28 +103,69 @@ fn gather_inside_neighbor_edges(
     stack_len
 }
 
-/// Chains the boundary edges into closed rings of vertex ids (first vertex not repeated).
-fn chain_boundary_rings(mesh: &MeshGraph, v_stride: u64, per_cell_edges: Vec<Vec<(u32, u32)>>) -> Vec<Vec<u32>> {
-    let mut next_vertex: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
-    let mut start_edges: Vec<(u32, u32)> = Vec::new();
-    for edges in per_cell_edges {
-        for (va, vb) in edges {
-            next_vertex.entry(va).or_default().push(vb);
-            start_edges.push((va, vb));
+/// The directed boundary edges grouped by their start vertex: vertex `v` leads to
+/// `targets[offsets[v]..offsets[v + 1]]`, in the order the edges were found, each with whether a
+/// ring has walked it.
+struct OutgoingEdges {
+    offsets: Vec<u32>,
+    targets: Vec<u32>,
+    used: Vec<bool>,
+}
+
+impl OutgoingEdges {
+    fn new(vertex_count: usize, edges: &[(u32, u32)]) -> Self {
+        let mut offsets = vec![0u32; vertex_count + 1];
+        for &(va, _) in edges {
+            offsets[va as usize + 1] += 1;
+        }
+        for v in 1..offsets.len() {
+            offsets[v] += offsets[v - 1];
+        }
+        let mut cursor = offsets[..vertex_count].to_vec();
+        let mut targets = vec![0u32; edges.len()];
+        for &(va, vb) in edges {
+            targets[cursor[va as usize] as usize] = vb;
+            cursor[va as usize] += 1;
+        }
+        OutgoingEdges { offsets, targets, used: vec![false; edges.len()] }
+    }
+
+    fn slots(&self, v: u32) -> std::ops::Range<usize> {
+        self.offsets[v as usize] as usize..self.offsets[v as usize + 1] as usize
+    }
+
+    /// Whether the edge `from -> to` has been walked.
+    fn is_used(&self, from: u32, to: u32) -> bool {
+        self.slots(from).any(|s| self.targets[s] == to && self.used[s])
+    }
+
+    /// Marks the edge `from -> to` walked.
+    fn mark_used(&mut self, from: u32, to: u32) {
+        for s in self.slots(from) {
+            if self.targets[s] == to {
+                self.used[s] = true;
+            }
         }
     }
 
-    let mut used: FxHashSet<u64> = FxHashSet::default();
+    /// The first unwalked edge out of `from`, in the order the edges were found.
+    fn first_unused(&self, from: u32) -> Option<u32> {
+        self.slots(from).find(|&s| !self.used[s]).map(|s| self.targets[s])
+    }
+}
+
+/// Chains the boundary edges into closed rings of vertex ids (first vertex not repeated).
+fn chain_boundary_rings(mesh: &MeshGraph, edges: &[(u32, u32)]) -> Vec<Vec<u32>> {
+    let mut outgoing = OutgoingEdges::new(mesh.vertex_count as usize, edges);
     let mut raw_rings: Vec<Vec<u32>> = Vec::new();
 
-    for &(s_a, s_b) in &start_edges {
-        let first_key = s_a as u64 * v_stride + s_b as u64;
-        if used.contains(&first_key) {
+    for &(s_a, s_b) in edges {
+        if outgoing.is_used(s_a, s_b) {
             continue;
         }
 
         let mut ring_ids: Vec<u32> = vec![s_a, s_b];
-        used.insert(first_key);
+        outgoing.mark_used(s_a, s_b);
         let mut curr = s_b;
         let mut guard = 0u64;
 
@@ -136,16 +174,8 @@ fn chain_boundary_rings(mesh: &MeshGraph, v_stride: u64, per_cell_edges: Vec<Vec
             guard += 1;
             g < mesh.vertex_count as u64 + 5
         } {
-            let Some(candidates) = next_vertex.get(&curr) else { break };
-            let mut nxt: Option<u32> = None;
-            for &cand in candidates {
-                if !used.contains(&(curr as u64 * v_stride + cand as u64)) {
-                    nxt = Some(cand);
-                    break;
-                }
-            }
-            let Some(nxt) = nxt else { break };
-            used.insert(curr as u64 * v_stride + nxt as u64);
+            let Some(nxt) = outgoing.first_unused(curr) else { break };
+            outgoing.mark_used(curr, nxt);
             ring_ids.push(nxt);
             curr = nxt;
         }

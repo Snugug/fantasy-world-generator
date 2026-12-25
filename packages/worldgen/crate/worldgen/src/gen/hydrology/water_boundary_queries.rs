@@ -20,7 +20,7 @@ impl WaterBoundaryIndex {
         let mut best: Option<(f64, Point2D, EdgeRef)> = None;
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for &e in &grp.buckets[gy * self.cols + gx] {
+                for &e in grp.bucket(gy * self.cols + gx) {
                     if let Some((t, pt)) = segment_intersection(p_in, p_out, e.a, e.b) {
                         if best.is_none_or(|(bt, _, _)| t < bt) {
                             best = Some((t, pt, e));
@@ -86,7 +86,7 @@ impl WaterBoundaryIndex {
         let mut best: Option<(f64, Point2D, EdgeRef)> = None;
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for &e in &grp.buckets[gy * self.cols + gx] {
+                for &e in grp.bucket(gy * self.cols + gx) {
                     let near = closest_point_on_segment(origin, e.a, e.b);
                     let vx = (near[0] - origin[0]) * m_lon;
                     let vy = (near[1] - origin[1]) * self.m_per_deg_lat;
@@ -129,7 +129,7 @@ impl WaterBoundaryIndex {
         let mut best: Option<(f64, Point2D, EdgeRef)> = None;
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for &e in &grp.buckets[gy * self.cols + gx] {
+                for &e in grp.bucket(gy * self.cols + gx) {
                     if e.a[0].max(e.b[0]) < min_x
                         || e.a[0].min(e.b[0]) > max_x
                         || e.a[1].max(e.b[1]) < min_y
@@ -169,7 +169,7 @@ impl WaterBoundaryIndex {
         let (x0, x1, y0, y1) = self.cell_range([min_x, min_y], [max_x, max_y]);
         for gy in y0..=y1 {
             for gx in x0..=x1 {
-                for &e in &grp.buckets[gy * self.cols + gx] {
+                for &e in grp.bucket(gy * self.cols + gx) {
                     if e.a[0].max(e.b[0]) < min_x
                         || e.a[0].min(e.b[0]) > max_x
                         || e.a[1].max(e.b[1]) < min_y
