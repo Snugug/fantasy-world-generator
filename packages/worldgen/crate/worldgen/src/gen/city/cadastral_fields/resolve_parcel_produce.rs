@@ -56,19 +56,25 @@ impl Site {
     }
 }
 
+/// The climate a parcel is farmed in: mean temperature and yearly precipitation.
+#[derive(Clone, Copy)]
+pub struct ParcelClimate {
+    pub temp_c: f64,
+    pub precip_mm: f64,
+}
+
 /// Resolves a historically, climatically, and culturally grounded single-crop, orchard,
 /// vineyard, livestock, or market-garden label, parcel form, and primary `TradeGood`.
-#[allow(clippy::too_many_arguments)]
 pub fn resolve_parcel_produce(
     kind: CityGroundKind,
     regime: AgrarianRegime,
     style: S,
     biome: B,
-    temp_c: f64,
-    precip_mm: f64,
+    climate: ParcelClimate,
     roll: f64,
     ctx: Option<&ParcelProduceContext>,
 ) -> ParcelProduceInfo {
+    let ParcelClimate { temp_c, precip_mm } = climate;
     let site = Site::new(style, biome, temp_c, precip_mm, roll);
     match kind {
         CityGroundKind::Orchard => orchard_produce(&site),

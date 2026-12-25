@@ -61,19 +61,25 @@ pub(super) fn seg_key(ka: u64, kb: u64) -> (u64, u64) {
     if ka < kb { (ka, kb) } else { (kb, ka) }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A rail run's flags, all false for any other line: in tunnel, single track, and which ends are portals.
+#[derive(Clone, Copy, Default)]
+pub(super) struct RailRunFlags {
+    pub(super) is_tunnel: bool,
+    pub(super) is_single_track: bool,
+    pub(super) portal_start: bool,
+    pub(super) portal_end: bool,
+}
+
 pub(super) fn push_projected_run(
     out: &mut Vec<PreprojectedMacroLine>,
     route_id: u32,
     cat: f32,
     scalar_a: f32,
     scalar_b: f32,
-    is_tunnel: bool,
-    is_single_track: bool,
-    portal_start: bool,
-    portal_end: bool,
+    flags: RailRunFlags,
     pts: &[[f64; 2]],
 ) {
+    let RailRunFlags { is_tunnel, is_single_track, portal_start, portal_end } = flags;
     if pts.len() < 2 { return; }
     let (mut nx, mut ny) = (Vec::with_capacity(pts.len()), Vec::with_capacity(pts.len()));
     let (mut min_nx, mut min_ny, mut max_nx, mut max_ny) =
@@ -148,13 +154,13 @@ fn append_surface_route(
         let (ka, kb) = (quant_pt(pts[i][0], pts[i][1]), quant_pt(pts[i + 1][0], pts[i + 1][1]));
         if ka == kb { continue; }
         if !seen.insert(seg_key(ka, kb)) {
-            push_projected_run(out, r.id, surface_cat, scalar_a, run_b, false, false, false, false, &run);
+            push_projected_run(out, r.id, surface_cat, scalar_a, run_b, RailRunFlags::default(), &run);
             run.clear();
             continue;
         }
         let seg_b = span_kinds.as_ref().map(|k| if k[i] != 0 { k[i] as f32 } else { base_b }).unwrap_or(base_b);
         if !run.is_empty() && seg_b != run_b {
-            push_projected_run(out, r.id, surface_cat, scalar_a, run_b, false, false, false, false, &run);
+            push_projected_run(out, r.id, surface_cat, scalar_a, run_b, RailRunFlags::default(), &run);
             run.clear();
         }
         if run.is_empty() {
@@ -165,7 +171,7 @@ fn append_surface_route(
             run.push(pts[i + 1]);
         }
     }
-    push_projected_run(out, r.id, surface_cat, scalar_a, run_b, false, false, false, false, &run);
+    push_projected_run(out, r.id, surface_cat, scalar_a, run_b, RailRunFlags::default(), &run);
 }
 
 /// Preprojects and deduplicates all land, sea, and river routes in surface-priority order.

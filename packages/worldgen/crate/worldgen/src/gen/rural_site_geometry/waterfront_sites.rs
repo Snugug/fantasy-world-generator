@@ -6,6 +6,7 @@
 //! live strictly on the landward side while millraces, rinsing channels, and brine intake canals
 //! connect directly into the measured local water bank `bank_y` on `+y`.
 
+use super::build_estate_voronoi::{ParcelUse, LocalRect};
 use super::build_estate_voronoi::BuildingShape as Sh;
 use super::fence_material_for_style::to_world;
 use super::synthesize_rural_site_geometry::RuralSiteGeometry;
@@ -80,56 +81,31 @@ impl<'a> RuralSiteGeometry<'a> {
         // All dry facilities strictly LANDWARD (-y <= race_y - 12):
         let mill_y = (race_y - 16.0).min(-2.0);
         self.push_parcel(
-            4.0,
-            -30.0,
-            74.0,
-            46.0,
-            GK::IndustrialYard,
-            0.0,
-            true,
-            0.0,
-            Some("Mill Yard"),
-            primary_good,
-            Some(site_type_label),
+            LocalRect { lx: 4.0, ly: -30.0, w: 74.0, d: 46.0, rot_offset: 0.0 }, GK::IndustrialYard, 0.0, true,
+            ParcelUse {
+                detail_label: Some("Mill Yard"), produce_good: primary_good, parcel_form: Some(site_type_label),
+            },
         );
         // Mill Meadow sits strictly LANDWARD (never plunging +y into the river!).
         self.push_parcel(
-            0.0,
-            -88.0,
-            122.0,
-            54.0,
-            GK::Pasture,
-            1.0,
-            true,
-            0.0,
-            Some("Mill Meadow"),
-            Some(TradeGood::Livestock),
-            Some("Water-meadow"),
+            LocalRect { lx: 0.0, ly: -88.0, w: 122.0, d: 54.0, rot_offset: 0.0 }, GK::Pasture, 1.0, true,
+            ParcelUse {
+                detail_label: Some("Mill Meadow"), produce_good: Some(TradeGood::Livestock),
+                parcel_form: Some("Water-meadow"),
+            },
         );
         self.push_lane(&[w(-r * 0.68, -54.0), w(r * 0.68, -54.0)], 3.5, 11.0);
         self.push_building(
-            0.0,
-            mill_y,
-            24.0,
-            15.0,
-            if site_type_label == "Sawmill" { BK::Sawmill } else { BK::Mill },
-            Sh::L,
-            3,
-            1.0,
-            0.0,
+            LocalRect { lx: 0.0, ly: mill_y, w: 24.0, d: 15.0, rot_offset: 0.0 },
+            if site_type_label == "Sawmill" { BK::Sawmill } else { BK::Mill }, Sh::L, 3, 1.0,
         );
         self.push_building(
-            26.0,
-            -30.0,
-            18.0,
-            12.0,
-            if site_type_label == "Watermill" { BK::Granary } else { BK::Barn },
-            Sh::Rect,
-            2,
-            2.0,
-            0.0,
+            LocalRect { lx: 26.0, ly: -30.0, w: 18.0, d: 12.0, rot_offset: 0.0 },
+            if site_type_label == "Watermill" { BK::Granary } else { BK::Barn }, Sh::Rect, 2, 2.0,
         );
-        self.push_building(-20.0, -32.0, 15.0, 11.0, BK::Residential, Sh::Rect, 2, 0.0, 0.0);
+        self.push_building(
+            LocalRect { lx: -20.0, ly: -32.0, w: 15.0, d: 11.0, rot_offset: 0.0 }, BK::Residential, Sh::Rect, 2, 0.0,
+        );
     }
 
     pub(crate) fn synthesize_tannery_dyeworks(&mut self) {
@@ -175,17 +151,11 @@ impl<'a> RuralSiteGeometry<'a> {
         // Tanning / Dye Yard, soaking vats, buildings & access lane strictly LANDWARD on dry ground!
         let vat_y = (chan_y - 18.0).min(0.0);
         self.push_parcel(
-            0.0,
-            -34.0,
-            116.0,
-            60.0,
-            GK::IndustrialYard,
-            1.0,
-            true,
-            0.0,
-            Some(if site_type_label == "Dyeworks" { "Dye Yard" } else { "Tanning Yard" }),
-            primary_good,
-            Some(site_type_label),
+            LocalRect { lx: 0.0, ly: -34.0, w: 116.0, d: 60.0, rot_offset: 0.0 }, GK::IndustrialYard, 1.0, true,
+            ParcelUse {
+                detail_label: Some(if site_type_label == "Dyeworks" { "Dye Yard" } else { "Tanning Yard" }),
+                produce_good: primary_good, parcel_form: Some(site_type_label),
+            },
         );
         for i in -2i32..=2 {
             let [vx, vy] = w(i as f64 * 18.0, vat_y);
@@ -195,9 +165,15 @@ impl<'a> RuralSiteGeometry<'a> {
             }
         }
         self.push_lane(&[w(-r * 0.68, -68.0), w(r * 0.68, -68.0)], 3.6, 11.0);
-        self.push_building(-24.0, -38.0, 28.0, 14.0, BK::Tannery, Sh::Rect, 2, 2.0, 0.0);
-        self.push_building(16.0, -36.0, 26.0, 14.0, BK::Tannery, Sh::L, 3, 1.0, 0.0);
-        self.push_building(44.0, -40.0, 14.0, 11.0, BK::Warehouse, Sh::Rect, 1, 0.0, 0.0);
+        self.push_building(
+            LocalRect { lx: -24.0, ly: -38.0, w: 28.0, d: 14.0, rot_offset: 0.0 }, BK::Tannery, Sh::Rect, 2, 2.0,
+        );
+        self.push_building(
+            LocalRect { lx: 16.0, ly: -36.0, w: 26.0, d: 14.0, rot_offset: 0.0 }, BK::Tannery, Sh::L, 3, 1.0,
+        );
+        self.push_building(
+            LocalRect { lx: 44.0, ly: -40.0, w: 14.0, d: 11.0, rot_offset: 0.0 }, BK::Warehouse, Sh::Rect, 1, 0.0,
+        );
     }
 
     pub(crate) fn synthesize_saltworks(&mut self) {
@@ -215,17 +191,12 @@ impl<'a> RuralSiteGeometry<'a> {
                 let lx = -96.0 + c as f64 * (pan_w + 6.0);
                 let ly = -44.0 + rr as f64 * (pan_h + 6.0);
                 self.push_parcel(
-                    lx,
-                    ly,
-                    pan_w,
-                    pan_h,
-                    GK::SaltPan,
-                    ((rr + c) % 4) as f64,
+                    LocalRect { lx, ly, w: pan_w, d: pan_h, rot_offset: 0.0 }, GK::SaltPan, ((rr + c) % 4) as f64,
                     false,
-                    0.0,
-                    Some(pan_label),
-                    Some(TradeGood::Salt),
-                    Some("Saltworks"),
+                    ParcelUse {
+                        detail_label: Some(pan_label), produce_good: Some(TradeGood::Salt),
+                        parcel_form: Some("Saltworks"),
+                    },
                 );
             }
         }
@@ -246,19 +217,16 @@ impl<'a> RuralSiteGeometry<'a> {
 
         // Salt Yard, Warehouse, and Boiling Kiln strictly clear of all feeder canals (x >= +95 m).
         self.push_parcel(
-            123.0,
-            0.0,
-            56.0,
-            68.0,
-            GK::IndustrialYard,
-            0.0,
-            true,
-            0.0,
-            Some("Salt Yard"),
-            Some(TradeGood::Salt),
-            Some("Saltworks"),
+            LocalRect { lx: 123.0, ly: 0.0, w: 56.0, d: 68.0, rot_offset: 0.0 }, GK::IndustrialYard, 0.0, true,
+            ParcelUse {
+                detail_label: Some("Salt Yard"), produce_good: Some(TradeGood::Salt), parcel_form: Some("Saltworks"),
+            },
         );
-        self.push_building(122.0, 14.0, 24.0, 14.0, BK::Warehouse, Sh::Rect, 2, 0.0, 0.0);
-        self.push_building(122.0, -14.0, 18.0, 12.0, BK::Kiln, Sh::Rect, 2, 2.0, 0.0);
+        self.push_building(
+            LocalRect { lx: 122.0, ly: 14.0, w: 24.0, d: 14.0, rot_offset: 0.0 }, BK::Warehouse, Sh::Rect, 2, 0.0,
+        );
+        self.push_building(
+            LocalRect { lx: 122.0, ly: -14.0, w: 18.0, d: 12.0, rot_offset: 0.0 }, BK::Kiln, Sh::Rect, 2, 2.0,
+        );
     }
 }

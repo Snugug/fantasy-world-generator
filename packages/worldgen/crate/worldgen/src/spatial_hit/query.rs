@@ -8,9 +8,9 @@ use super::query_assemble::{
     build_out_of_bounds_ocean_result, classify_water, resolve_admin_ids, resolve_rail_extras,
     resolve_terrain_extras,
 };
-use super::query_features::{MarkerTolerance, 
-    find_best_route, find_best_rural_site, find_closest_marker, find_hit_river,
-    find_nearest_cell_mercator, find_settlement_hit, resolve_hit_elevation, LineTolerances,
+use super::query_features::{
+    MarkerTolerance, find_best_route, find_best_rural_site, find_closest_marker, find_hit_river,
+    find_nearest_cell_mercator, find_settlement_hit, resolve_hit_elevation, LineTolerances, HitPoint,
 };
 use super::settlement_details::SettlementDetailHits;
 use super::surface::reconcile_cell_with_surface_masks;
@@ -54,8 +54,8 @@ fn resolve_point_features<'a>(
         .map(|i| &wfs[i])
     });
     let rural_site = find_best_rural_site(
-        index, world, lon, lat, zoom, tol, marker_tol_lon, marker_tol_lat, marker_tol_sq,
-        has_settlement, details,
+        index, world, HitPoint { lon, lat, zoom }, tol,
+        MarkerTolerance { lon: marker_tol_lon, lat: marker_tol_lat, sq: marker_tol_sq }, has_settlement, details,
     );
     PointFeatureHits { volcano, waterfall, rural_site }
 }
@@ -106,26 +106,38 @@ pub fn query_features_at<'a>(
     };
     let best_route = find_best_route(index, state, lon, lat, &tol, &deflected);
     assemble_in_bounds_result(
-        index, world, lon, lat, zoom, cell_id, surface_override, best_settlement, best_river, best_route,
-        &tol, &mut details,
+        index, world, HitPoint { lon, lat, zoom }, HitCell { cell_id, surface_override },
+        BestFeatures { best_settlement, best_river, best_route }, &tol, &mut details,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn assemble_in_bounds_result<'a>(
-    index: &'a SpatialHitIndex,
-    world: &'a LoadedWorld,
-    lon: f64,
-    lat: f64,
-    zoom: f64,
-    cell_id: usize,
-    surface_override: Option<Biome>,
+/// The settlement, river and route nearest the hit, where one is within reach.
+#[derive(Clone, Copy)]
+struct BestFeatures<'a> {
     best_settlement: Option<&'a Settlement>,
     best_river: Option<&'a River>,
     best_route: Option<&'a Route>,
+}
+
+/// The cell under the hit, and the surface drawn there when it differs from the cell's own.
+#[derive(Clone, Copy)]
+struct HitCell {
+    cell_id: usize,
+    surface_override: Option<Biome>,
+}
+
+fn assemble_in_bounds_result<'a>(
+    index: &'a SpatialHitIndex,
+    world: &'a LoadedWorld,
+    at: HitPoint,
+    cell: HitCell,
+    best: BestFeatures<'a>,
     tol: &LineTolerances,
     details: &mut SettlementDetailHits,
 ) -> HitTestResult<'a> {
+    let HitCell { cell_id, surface_override } = cell;
+    let BestFeatures { best_settlement, best_river, best_route } = best;
+    let HitPoint { lon, lat, zoom } = at;
     let state = &world.state;
     let cells = &state.cells;
     let water = classify_water(index, state, cell_id, surface_override);

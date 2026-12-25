@@ -56,7 +56,13 @@ fn expand_union_bounds(bounds: &mut [f64; 4], cx: f64, cy: f64, radius: f64) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Each cell's canonical sheet coordinates, where the world keeps them.
+#[derive(Clone, Copy)]
+pub struct CanonicalCellUv<'p> {
+    pub u: Option<&'p [f32]>,
+    pub v: Option<&'p [f32]>,
+}
+
 pub fn build_volcano_relief_field_from_parts(
     volcanoes: &[Volcano],
     world_seed: u32,
@@ -64,9 +70,9 @@ pub fn build_volcano_relief_field_from_parts(
     aspect_ratio: f64,
     rot: u8,
     bounds: &GeoBounds,
-    canonical_cell_u: Option<&[f32]>,
-    canonical_cell_v: Option<&[f32]>,
+    cell_uv: CanonicalCellUv<'_>,
 ) -> VolcanoReliefField {
+    let CanonicalCellUv { u: canonical_cell_u, v: canonical_cell_v } = cell_uv;
     let template_height_km = default_map_width_km_for_template(template) / aspect_ratio;
     let [nx_min, ny_south] = lon_lat_to_mercator_normalized(bounds.min_lon, bounds.min_lat);
     let [nx_max, ny_north] = lon_lat_to_mercator_normalized(bounds.max_lon, bounds.max_lat);
@@ -121,14 +127,11 @@ pub fn build_volcano_relief_field(state: &WorldState) -> VolcanoReliefField {
     let aspect_ratio = span_x / span_y;
     let rot = sheet_uv_transform_flags(&state.meta);
     build_volcano_relief_field_from_parts(
-        &state.volcanoes,
-        state.meta.world_seed,
-        state.meta.params.template,
-        aspect_ratio,
-        rot,
-        &state.meta.bounds,
-        state.mesh.canonical_cell_u.as_ref().map(|v| v.as_slice()),
-        state.mesh.canonical_cell_v.as_ref().map(|v| v.as_slice()),
+        &state.volcanoes, state.meta.world_seed, state.meta.params.template, aspect_ratio, rot, &state.meta.bounds,
+        CanonicalCellUv {
+            u: state.mesh.canonical_cell_u.as_ref().map(|v| v.as_slice()),
+            v: state.mesh.canonical_cell_v.as_ref().map(|v| v.as_slice()),
+        },
     )
 }
 

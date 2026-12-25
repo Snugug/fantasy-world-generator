@@ -4,7 +4,7 @@ use super::layout_context::{
     FreightTracks, GoodsChoice, GoodsSizes, StationFeatures, StationGround, StationLayoutContext, StationThroats,
 };
 use super::platform_faces::{lay_bays, lay_goods_run_round, lay_terminus_faces, lay_through_faces, FaceGeometry};
-use super::station_calls::{end_of, station_calls, station_goods_tonnes_per_day, StationLayoutInput};
+use super::station_calls::{end_of, station_calls, station_goods_tonnes_per_day, StationLayoutInput, StationSetting};
 use super::layout_types::{StationEnd, AB};
 use crate::core::{plan_station, DirCounts, RailEraParams, StationCall, StationPlan, StationSite, VICTORIAN_RAIL_PARAMS};
 use crate::gen::city::geom_helpers::Pt;
@@ -85,14 +85,8 @@ fn station_traffic_plan(input: &StationLayoutInput, params: &RailEraParams) -> (
     let (hub, terminus, axis_rad) = (input.hub, input.terminus, input.axis_rad);
     let goods_tonnes_per_day = station_goods_tonnes_per_day(settlement);
     let calls = station_calls(
-        settlement,
-        input.rail_services,
-        input.route_ends,
-        input.approaches,
-        axis_rad,
-        terminus,
-        goods_tonnes_per_day,
-        params,
+        settlement, input.rail_services, input.route_ends,
+        StationSetting { approaches: input.approaches, axis_rad, terminus, goods_tonnes_per_day }, params,
         input.main_line_service_ids,
     );
     // Rule 9b measures from the station to the quays; rule 11's refuge loops come from the stretches

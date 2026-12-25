@@ -213,20 +213,25 @@ where
     best
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Where the map was hit and at what zoom.
+#[derive(Clone, Copy)]
+pub(crate) struct HitPoint {
+    pub(crate) lon: f64,
+    pub(crate) lat: f64,
+    pub(crate) zoom: f64,
+}
+
 pub(crate) fn find_best_rural_site<'a>(
     index: &SpatialHitIndex,
     world: &'a LoadedWorld,
-    lon: f64,
-    lat: f64,
-    zoom: f64,
+    at: HitPoint,
     tol: &LineTolerances,
-    marker_tol_lon: f64,
-    marker_tol_lat: f64,
-    marker_tol_sq: f64,
+    marker_tol: MarkerTolerance,
     has_settlement: bool,
     details: &mut SettlementDetailHits,
 ) -> Option<&'a RuralSite> {
+    let MarkerTolerance { lon: marker_tol_lon, lat: marker_tol_lat, sq: marker_tol_sq } = marker_tol;
+    let HitPoint { lon, lat, zoom } = at;
     let sites = world.state.rural_sites.as_deref()?;
     if sites.is_empty() || has_settlement {
         return None;

@@ -125,18 +125,20 @@ fn malachite() -> MineDepositInfo {
     gem("Malachite", "Malachite Mine", &["Malachite Mine", "Malachite Pits"])
 }
 
+/// The ground a rural site stands on: its height, temperature and seismicity, whether the world
+/// has tectonics, and whether the site is on the coast.
+#[derive(Clone, Copy)]
+pub struct SiteGround {
+    pub elev: f64,
+    pub temp_c: f64,
+    pub seismic: f64,
+    pub has_tectonics: bool,
+    pub on_coast: bool,
+}
+
 /// `resolveMineDeposit`.
-#[allow(clippy::too_many_arguments)]
-pub fn resolve_mine_deposit(
-    style: ArchitecturalStyle,
-    biome: Biome,
-    elev: f64,
-    temp_c: f64,
-    seismic: f64,
-    has_tectonics: bool,
-    on_coast: bool,
-    roll: f64,
-) -> MineDepositInfo {
+pub fn resolve_mine_deposit(style: ArchitecturalStyle, biome: Biome, ground: SiteGround, roll: f64) -> MineDepositInfo {
+    let SiteGround { elev, temp_c, seismic, has_tectonics, on_coast } = ground;
     let gem_threshold = if seismic >= 95.0 || elev >= 1100.0 {
         0.46
     } else if has_tectonics {

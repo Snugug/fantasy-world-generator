@@ -42,7 +42,7 @@ pub use gpu_tables::{
     compile_clipped_segments, export_terrain_gpu_tables, ClippedSegmentsBundle, TerrainGpuTables,
 };
 pub use types::{
-    CompiledSliceTile, GlyphEntry, GlyphMetricsTable, LayerKind, RawMesh, SliceLayerId, CLIPPED_SEGMENT_FLOATS,
+    CompiledSliceTile, GlyphEntry, GlyphMetricsTable, GlyphRun, LayerKind, RawMesh, SliceLayerId, CLIPPED_SEGMENT_FLOATS,
     LINE_LAYER_COUNT, RANK_MARKER_CHARS, SLICE_LAYER_COUNT,
 };
 

@@ -98,19 +98,23 @@ impl RunBuilder {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A river line's per-vertex attributes: discharge, and width and mouth blend where it has them.
+#[derive(Clone, Copy)]
+pub(crate) struct RiverLineAttrs<'p> {
+    pub(crate) discharges: &'p [f32],
+    pub(crate) widths: Option<&'p [f32]>,
+    pub(crate) mouth_blends: Option<&'p [f32]>,
+}
+
 pub(crate) fn clip_river_line_with_attrs(
     coords: &[f32],
-    discharges: &[f32],
-    widths: Option<&[f32]>,
-    mouth_blends: Option<&[f32]>,
+    attrs: RiverLineAttrs<'_>,
     map_width_km: f64,
-    origin_lon: f64,
-    origin_lat: f64,
-    m_per_deg_lon: f64,
-    m_per_deg_lat: f64,
+    [origin_lon, origin_lat]: [f64; 2],
+    [m_per_deg_lon, m_per_deg_lat]: [f64; 2],
     bound_m: f64,
 ) -> Vec<(Vec<Pt>, Vec<f64>, Vec<f64>)> {
+    let RiverLineAttrs { discharges, widths, mouth_blends } = attrs;
     let count = coords.len() >> 1;
     if count < 2 {
         return Vec::new();

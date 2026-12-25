@@ -204,17 +204,12 @@ impl<'a> MouthFlare<'a> {
         }
         // Synthesize 2..5 drowned dendritic lateral valley coves!
         self.extra_polys.extend(build_ria_drowned_coves(
-            surf,
-            pts,
+            surf, pts,
             RiaBanks {
-                left_hw: &self.left_hw,
-                right_hw: &self.right_hw,
-                dist_from_mouth: &self.dist_from_mouth,
+                left_hw: &self.left_hw, right_hw: &self.right_hw, dist_from_mouth: &self.dist_from_mouth,
                 mouth_blends: &self.mouth_blends,
             },
-            lb,
-            mouth_target,
-            rng,
+            lb, mouth_target, rng,
         ));
     }
 

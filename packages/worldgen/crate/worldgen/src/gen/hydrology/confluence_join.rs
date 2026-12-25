@@ -51,12 +51,8 @@ pub fn attach_acute_confluence(
         (pi, vi)
     };
     attach_acute_confluence_to_parent(
-        surf,
-        grid,
-        rivers,
-        ParentJoinHint { parent_slot: parent_idx, raw_v_hint: raw_v_idx, max_parent_v: None },
-        pts,
-        flux,
+        surf, grid, rivers, ParentJoinHint { parent_slot: parent_idx, raw_v_hint: raw_v_idx, max_parent_v: None },
+        pts, flux,
     )
 }
 

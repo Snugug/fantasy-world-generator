@@ -5,7 +5,7 @@ use super::river_bridge_probes::{compute_wet_run_alignment, deflect_out_of_water
 use super::river_crossing_index::{RiverCrossingIndex, RiverWaterHit};
 use super::route_bridge_cleanup::smooth_deflected_bank_run;
 use super::square_crossing::{emit_crossing, CrossingCtx};
-use super::terminal_wet_bridge::emit_terminal_wet_run;
+use super::terminal_wet_bridge::{emit_terminal_wet_run, TerminalWetRun, BridgeLimits};
 use crate::core::WorldState;
 use crate::core::geo::haversine_meters;
 use crate::gen::spline::Point2D;
@@ -278,17 +278,11 @@ pub(super) fn deflect_and_snap_pass(
         let run = router.wet_run_from(i);
         if run.start == 0 || run.end + 1 == dense.len() {
             emit_terminal_wet_run(
-                state,
-                idx,
-                dense,
-                &wet_hits,
-                run.start,
-                run.end,
-                run.len_m,
-                run.max_w,
-                min_bridge_w,
-                m_per_deg,
-                &mut clean,
+                state, idx,
+                TerminalWetRun {
+                    dense, wet_hits: &wet_hits, run_start: run.start, run_end: run.end, run_len_m: run.len_m,
+                },
+                BridgeLimits { max_w: run.max_w, min_bridge_w, m_per_deg }, &mut clean,
             );
             i = run.end + 1;
             continue;

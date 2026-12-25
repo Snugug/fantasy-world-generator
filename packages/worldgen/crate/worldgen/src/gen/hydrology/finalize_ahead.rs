@@ -115,17 +115,12 @@ impl FinalizedRivers<'_> {
             self.delta_apex_by_id.insert(id, apex);
         }
         self.rivers[r_slot] = register_and_pack_river(
-            stem.ev,
-            r_slot,
-            stem.mouth_blends,
+            stem.ev, r_slot, stem.mouth_blends,
             StemWater {
-                mouth_opening_span: stem.mouth_opening_span,
-                source_opening_span: stem.source_opening_span,
-                all_channels: stem.channels,
-                all_polys: stem.polys,
+                mouth_opening_span: stem.mouth_opening_span, source_opening_span: stem.source_opening_span,
+                all_channels: stem.channels, all_polys: stem.polys,
             },
-            self.finalized_grid,
-            &mut self.pending_oxbows,
+            self.finalized_grid, &mut self.pending_oxbows,
         );
         self.finalized_slot_by_id.insert(id, r_slot);
     }

@@ -3,7 +3,7 @@
 //! includes passing loops (`scalar_b = -2`), and emits tunnel portals (`scalar_b = 1..4`).
 
 use super::cache::SliceTileCache;
-use super::city_macro_ctx::{dedup_local_runs, emit_local_rail_runs, RailStationLookup};
+use super::city_macro_ctx::{dedup_local_runs, emit_local_rail_runs, OverrideWindow, RailStationLookup, RailRunLook};
 use super::macro_adjust::{adjust_rail_runs_full, CityHubAdjustCtx};
 use super::macro_prep::{
     build_station_zones, rail_route_mode_runs, SINGLE_TRACK_BRIDGE_SCALAR_B, SINGLE_TRACK_RAIL_SCALAR_B,
@@ -13,28 +13,31 @@ use super::warped_rail_bridges::{tag_warped_rail_bridges, RAIL_BRIDGE_SCALAR_B};
 use crate::core::rail_stations::{rail_stretch_capacities, VICTORIAN_RAIL_PARAMS};
 use crate::core::{Route, RouteMedium};
 use crate::loaded_world::LoadedWorld;
-use crate::tile_clip::ClipBox;
 use rustc_hash::FxHashSet;
 
 fn project_to_local(nx: &[f64], ny: &[f64], origin_nx: f64, origin_ny: f64, inv_mpm: f64) -> Vec<[f64; 2]> {
     nx.iter().zip(ny).map(|(&x, &y)| [(x - origin_nx) * inv_mpm, (y - origin_ny) * inv_mpm]).collect()
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What one city's rail runs are written to and deduplicated against: the segments already drawn,
+/// the scratch for through runs and line points, and the open-line and through-station outputs.
+struct RailRunSinks<'a> {
+    seen_local: &'a mut FxHashSet<(i64, i64, i64, i64)>,
+    through: &'a mut Vec<Vec<[f64; 2]>>,
+    scratch: &'a mut Vec<crate::tile_lines::LinePt>,
+    city_rails: &'a mut Vec<f32>,
+    city_rails_through: &'a mut Vec<f32>,
+}
+
 fn emit_route_mode_run(
     run_spec: super::macro_prep::RawRailModeRun,
     drawn_for: &[u32],
     rail_cities: &[CityHubAdjustCtx],
-    origin_nx: f64,
-    origin_ny: f64,
-    inv_mpm: f64,
-    out_clip: ClipBox,
-    seen_local: &mut FxHashSet<(i64, i64, i64, i64)>,
-    through: &mut Vec<Vec<[f64; 2]>>,
-    scratch: &mut Vec<crate::tile_lines::LinePt>,
-    city_rails: &mut Vec<f32>,
-    city_rails_through: &mut Vec<f32>,
+    window: OverrideWindow,
+    sinks: RailRunSinks<'_>,
 ) {
+    let OverrideWindow { origin_nx, origin_ny, inv_mpm, out_clip, .. } = window;
+    let RailRunSinks { seen_local, through, scratch, city_rails, city_rails_through } = sinks;
     let local = project_to_local(&run_spec.nx, &run_spec.ny, origin_nx, origin_ny, inv_mpm);
     if local.len() < 2 { return; }
     through.clear();
@@ -50,38 +53,46 @@ fn emit_route_mode_run(
         (deduped, Vec::new())
     };
     emit_local_rail_runs(
-        &plain_runs, out_clip, [run_spec.fid, 5.0], f64::from(run_spec.scalar_a), f64::from(run_spec.scalar_b),
-        run_spec.is_tunnel, run_spec.portal_start, run_spec.portal_end, false, city_rails, scratch,
+        &plain_runs, out_clip,
+        RailRunLook {
+            style: [run_spec.fid, 5.0], sa: f64::from(run_spec.scalar_a), sb: f64::from(run_spec.scalar_b),
+            is_tunnel: run_spec.is_tunnel, portal_start: run_spec.portal_start, portal_end: run_spec.portal_end,
+            is_passing_loop: false,
+        },
+        city_rails, scratch,
     );
     if !bridge_runs.is_empty() {
         let bridge_sb = if run_spec.is_single_track { SINGLE_TRACK_BRIDGE_SCALAR_B } else { RAIL_BRIDGE_SCALAR_B };
         emit_local_rail_runs(
-            &bridge_runs, out_clip, [run_spec.fid, 5.0], f64::from(run_spec.scalar_a), f64::from(bridge_sb),
-            false, false, false, false, city_rails, scratch,
+            &bridge_runs, out_clip,
+            RailRunLook {
+                style: [run_spec.fid, 5.0], sa: f64::from(run_spec.scalar_a), sb: f64::from(bridge_sb),
+                is_tunnel: false, portal_start: false, portal_end: false, is_passing_loop: false,
+            },
+            city_rails, scratch,
         );
     }
     if !through.is_empty() {
         let through_dedup = dedup_local_runs(std::mem::take(through), seen_local);
         emit_local_rail_runs(
-            &through_dedup, out_clip, [run_spec.fid, 5.0], f64::from(run_spec.scalar_a),
-            f64::from(STATION_THROUGH_SCALAR_B), false, false, false, false, city_rails_through, scratch,
+            &through_dedup, out_clip,
+            RailRunLook {
+                style: [run_spec.fid, 5.0], sa: f64::from(run_spec.scalar_a), sb: f64::from(STATION_THROUGH_SCALAR_B),
+                is_tunnel: false, portal_start: false, portal_end: false, is_passing_loop: false,
+            },
+            city_rails_through, scratch,
         );
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn compile_city_rails(
     world: &LoadedWorld,
     slice_cache: &SliceTileCache,
     rail_cities: &[CityHubAdjustCtx],
     lookup: &RailStationLookup,
-    lo: [f64; 2],
-    hi: [f64; 2],
-    origin_nx: f64,
-    origin_ny: f64,
-    inv_mpm: f64,
-    out_clip: ClipBox,
+    window: OverrideWindow,
 ) -> (Vec<f32>, Vec<f32>) {
+    let OverrideWindow { lo, hi, origin_nx, origin_ny, inv_mpm, out_clip, .. } = window;
     let mut cands = Vec::new();
     slice_cache.grids.rails.collect_sorted(lo, hi, &mut cands);
     let mut route_ids = FxHashSet::default();
@@ -94,8 +105,12 @@ pub fn compile_city_rails(
         if l.is_passing_loop {
             let local = project_to_local(&l.nx, &l.ny, origin_nx, origin_ny, inv_mpm);
             emit_local_rail_runs(
-                &[local], out_clip, [l.fid, l.cat], f64::from(l.scalar_a), f64::from(l.scalar_b),
-                false, false, false, true, &mut city_rails, &mut scratch,
+                &[local], out_clip,
+                RailRunLook {
+                    style: [l.fid, l.cat], sa: f64::from(l.scalar_a), sb: f64::from(l.scalar_b), is_tunnel: false,
+                    portal_start: false, portal_end: false, is_passing_loop: true,
+                },
+                &mut city_rails, &mut scratch,
             );
         } else {
             route_ids.insert(l.route_id);
@@ -117,10 +132,14 @@ pub fn compile_city_rails(
     for r in routes {
         let drawn_for = lookup.route_settlements.get(&r.id).map(Vec::as_slice).unwrap_or(&[]);
         for run_spec in rail_route_mode_runs(r, is_single(r), m_per_deg_lat, &zones) {
-            emit_route_mode_run(
-                run_spec, drawn_for, rail_cities, origin_nx, origin_ny, inv_mpm, out_clip,
-                &mut seen_local, &mut through, &mut scratch, &mut city_rails, &mut city_rails_through,
-            );
+            let sinks = RailRunSinks {
+                seen_local: &mut seen_local,
+                through: &mut through,
+                scratch: &mut scratch,
+                city_rails: &mut city_rails,
+                city_rails_through: &mut city_rails_through,
+            };
+            emit_route_mode_run(run_spec, drawn_for, rail_cities, window, sinks);
         }
     }
     (city_rails, city_rails_through)

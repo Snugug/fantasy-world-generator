@@ -1,6 +1,7 @@
 //! Geometry probes for land-route river & waterfall sanitation: valley-flank dry deflection,
 //! waterfall avoidance, and perpendicular bank-to-bank crossing snapping.
 
+use super::terminal_wet_bridge::BridgeLimits;
 use super::river_crossing_index::{RiverCrossingIndex, RiverWaterHit};
 use crate::core::WorldState;
 use crate::core::geo::haversine_meters;
@@ -244,24 +245,30 @@ pub(crate) fn compute_wet_run_alignment(
     if align_w > 1e-3 { align_sum / align_w } else { 0.0 }
 }
 
+/// A road's approach to a bridge: the two points it runs between, which of them is the abutment,
+/// and the direction the bridge leaves the abutment in.
+#[derive(Clone, Copy)]
+pub(crate) struct BridgeApproach {
+    pub(crate) from_pt: Point2D,
+    pub(crate) to_pt: Point2D,
+    pub(crate) abut_is_to: bool,
+    pub(crate) abut_out_dir: [f64; 2],
+}
+
 /// Emits a short, smooth dry-land quadratic approach curve connecting an oblique highway bank
 /// entry/exit (`from_pt` -> `to_pt`) into a perpendicular bridge abutment without sawtooth stairs
 /// or long bank-parallel detours. If `push_end` is false, omits pushing `to_pt` (outer loop pushes).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_smooth_dry_approach(
     state: &WorldState,
     idx: &RiverCrossingIndex,
     out: &mut Vec<Point2D>,
-    from_pt: Point2D,
-    to_pt: Point2D,
-    abut_is_to: bool,
-    abut_out_dir: [f64; 2],
-    max_w: f64,
-    min_bridge_w: f64,
+    approach: BridgeApproach,
+    limits: BridgeLimits,
     r: f64,
-    m_per_deg: f64,
     push_end: bool,
 ) {
+    let BridgeApproach { from_pt, to_pt, abut_is_to, abut_out_dir } = approach;
+    let BridgeLimits { max_w, min_bridge_w, m_per_deg } = limits;
     let dist = haversine_meters(from_pt[0], from_pt[1], to_pt[0], to_pt[1], r);
     if dist <= 45.0 {
         if push_end {

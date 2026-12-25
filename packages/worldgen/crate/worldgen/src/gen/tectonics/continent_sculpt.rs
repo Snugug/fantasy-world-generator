@@ -3,7 +3,7 @@
 
 use super::build_warp_grid::{clamp, smoothstep};
 use super::find_nearest_cell::TectonicTopologyFindNearestCell;
-use super::free_hill_bfs::{sculpt_free_hill, FreeHillConsts, TectonicTopologySculptFreeHillSculptFreeHill};
+use super::free_hill_bfs::{sculpt_free_hill, FreeHillConsts, TectonicTopologySculptFreeHillSculptFreeHill, HillSeed};
 use std::f64::consts::PI;
 
 /// The continent being sculpted: the constants, the land placed before it, its core cell's site
@@ -73,7 +73,11 @@ impl Continent<'_> {
 
     /// Raises a free hill of `peak` and blob power `pow` from `cell` into `buf`.
     fn hill(&self, ctx: &mut TectonicTopologyFindNearestCell<'_, '_>, buf: &mut [f32], cell: usize, peak: f64, pow: f64) {
-        sculpt_free_hill(self.k, ctx, buf, cell, peak, pow, self.prev_land_dist, self.idx as i64, self.k.max_shield_free);
+        sculpt_free_hill(
+            self.k, ctx, buf,
+            HillSeed { start_cell: cell, peak_h: peak, base_pow: pow, max_cap: self.k.max_shield_free },
+            self.prev_land_dist, self.idx as i64,
+        );
     }
 }
 

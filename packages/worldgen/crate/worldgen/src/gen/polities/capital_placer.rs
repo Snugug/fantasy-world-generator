@@ -1,7 +1,7 @@
 //! Capital placement helper extracted from `try_place_capital.rs`.
 
 use super::settlement_anchors::SettlementAnchors;
-use super::create_stub_settlement::create_stub_settlement;
+use super::create_stub_settlement::{create_stub_settlement, StubSite};
 use super::resolve_settlement_anchor::{resolve_settlement_anchor, PALETTE, REGIMES};
 use super::try_place_capital::first_living_culture_id;
 use crate::core::{
@@ -78,14 +78,7 @@ impl CapitalPlacer<'_> {
         self.placed_cells.push(c);
         self.placed_cell_set.insert(c);
         self.settlements.push(create_stub_settlement(
-            sid,
-            cap_name,
-            c,
-            lon,
-            lat,
-            pid,
-            cell_culture,
-            meta.world_seed,
+            sid, cap_name, StubSite { cell_id: c, lon, lat }, pid, cell_culture, meta.world_seed,
             AdministrativeTier::Capital,
         ));
         self.polities.push(sovereign_polity(pid, polity_name, regime, sid, dominant_culture_id));

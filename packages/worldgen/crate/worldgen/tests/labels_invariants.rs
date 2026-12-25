@@ -259,8 +259,8 @@ fn no_livestock_tie_break_bias_over_agriculture_or_orchard() {
     assert_eq!(winner.category, 50);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn test_rec(
+/// The fields of a label record a test sets.
+struct TestRec {
     nx: f32,
     ny: f32,
     hw: f32,
@@ -277,7 +277,13 @@ fn test_rec(
     placements: u32,
     monotonic: bool,
     adv_px: f32,
-) -> GpuLabelRecord {
+}
+
+fn test_rec(spec: TestRec) -> GpuLabelRecord {
+    let TestRec {
+        nx, ny, hw, hh, priority, min_zoom, max_zoom, category, first_index, index_count, layer, entity_id,
+        symbol_kind, placements, monotonic, adv_px,
+    } = spec;
     GpuLabelRecord {
         anchor_nx: nx,
         anchor_ny: ny,
@@ -300,16 +306,21 @@ fn test_rec(
 
 #[test]
 fn country_titles_never_cull_point_symbols_and_dodge_capitals_via_realm_shifts() {
-    let cap_icon = test_rec(
-        0.5, 0.5, 6.66, 6.66, 40.0, 0.0, 11.0, 14, 0, 6, StudioLayerId::CityLabels, 1, SYMBOL_KIND_ICON, 1, true, 0.0,
-    );
-    let cap_text = test_rec(
-        0.5, 0.5, 45.0, 12.45, 40.0, 0.0, 14.5, 4, 6, 24, StudioLayerId::CityLabels, 1, SYMBOL_KIND_TEXT, 4, false, 83.0,
-    );
-    let country = test_rec(
-        0.5, 0.5, 72.0, 18.65, 100.0, 0.0, 22.0, 5, 102, 30, StudioLayerId::CountryLabels, 1, SYMBOL_KIND_TEXT,
-        REALM_TITLE_SHIFTS.len() as u32, false, 128.0,
-    );
+    let cap_icon = test_rec(TestRec {
+        nx: 0.5, ny: 0.5, hw: 6.66, hh: 6.66, priority: 40.0, min_zoom: 0.0, max_zoom: 11.0, category: 14,
+        first_index: 0, index_count: 6, layer: StudioLayerId::CityLabels, entity_id: 1, symbol_kind: SYMBOL_KIND_ICON,
+        placements: 1, monotonic: true, adv_px: 0.0,
+    });
+    let cap_text = test_rec(TestRec {
+        nx: 0.5, ny: 0.5, hw: 45.0, hh: 12.45, priority: 40.0, min_zoom: 0.0, max_zoom: 14.5, category: 4,
+        first_index: 6, index_count: 24, layer: StudioLayerId::CityLabels, entity_id: 1,
+        symbol_kind: SYMBOL_KIND_TEXT, placements: 4, monotonic: false, adv_px: 83.0,
+    });
+    let country = test_rec(TestRec {
+        nx: 0.5, ny: 0.5, hw: 72.0, hh: 18.65, priority: 100.0, min_zoom: 0.0, max_zoom: 22.0, category: 5,
+        first_index: 102, index_count: 30, layer: StudioLayerId::CountryLabels, entity_id: 1,
+        symbol_kind: SYMBOL_KIND_TEXT, placements: REALM_TITLE_SHIFTS.len() as u32, monotonic: false, adv_px: 128.0,
+    });
     let mask = StudioLayerId::CityLabels.bit() | StudioLayerId::CountryLabels.bit();
     let layout = solve_world_label_layout(&[country, cap_icon, cap_text], 4, mask);
     assert_eq!(layout.placed.len(), 3, "capital icon, capital text, and shifted country title must all survive");

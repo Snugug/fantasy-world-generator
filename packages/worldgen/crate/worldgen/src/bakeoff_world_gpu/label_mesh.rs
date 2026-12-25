@@ -1,6 +1,7 @@
 //! SDF glyph quad builder, text measurement, and city micro-label builder shared by `labels.rs`
 //! and `city_scene.rs`.
 
+use crate::bakeoff_tiles::GlyphRun;
 use super::labels::{GpuLabelRecord, SYMBOL_KIND_TEXT};
 use super::studio_layers::StudioLayerId;
 use crate::bakeoff_tiles::{GlyphMetricsTable, RawMesh};
@@ -28,18 +29,14 @@ impl GlyphMeshBuilder {
         self.v_count += 4;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn push_text_run(
         &mut self,
         atlas: &GlyphMetricsTable,
         anchor: [f32; 2],
-        text: &str,
-        start_x: f64,
-        baseline_y: f64,
-        font_size: f64,
-        tracking: f64,
+        run: GlyphRun<'_>,
         params: [f32; 4],
     ) -> (u32, u32) {
+        let GlyphRun { text, start_x, baseline_y, font_size, tracking } = run;
         let first_index = self.indices.len() as u32;
         let base = f64::from(atlas.base_font_size);
         let pad = f64::from(atlas.atlas_pad);
@@ -132,7 +129,10 @@ pub(super) fn build_city_micro_labels(
         let adv = measure_text(text, atlas, fs, tracking);
         let params = [fs as f32, halo, lbl.priority as f32, cat as f32];
         let (first_index, index_count) =
-            builder.push_text_run(atlas, [rx, ry], text, -adv * 0.5, fs * 0.34, fs, tracking, params);
+            builder.push_text_run(
+                atlas, [rx, ry],
+                GlyphRun { text, start_x: -adv * 0.5, baseline_y: fs * 0.34, font_size: fs, tracking }, params,
+            );
         if index_count > 0 {
             records.push(GpuLabelRecord {
                 anchor_nx: nx,

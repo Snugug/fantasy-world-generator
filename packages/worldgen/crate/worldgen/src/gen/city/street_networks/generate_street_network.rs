@@ -1,5 +1,6 @@
 //! Street-network generation entry point (`generate_street_network`) and shared `StreetNetworkState`.
 
+use super::street_line_emitter::LineLimits;
 use std::rc::Rc;
 
 use super::raw_street_line::{GatePoint, RailStationAnchor, RawStreetLine, StreetNetworkResult};
@@ -120,7 +121,7 @@ impl StreetNetworkState {
             self.rot_pt(-rad, rad),
             self.rot_pt(-rad, -rad),
         ];
-        self.add_line(ctx, tier, pts, w, true, true, false);
+        self.add_line(ctx, tier, pts, w, LineLimits { check_dry: true, clip_to_city: true, allow_station: false });
     }
 }
 

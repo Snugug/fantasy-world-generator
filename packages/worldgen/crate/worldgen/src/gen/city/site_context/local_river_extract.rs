@@ -3,7 +3,7 @@
 
 use super::clip_world_ring_to_local_box::point_in_ring_with_bbox;
 use super::get_world_water_index::{CachedWorldWaterIndex, LocalRiverRun, MeterRingWithBbox};
-use super::river_line_clip::clip_river_line_with_attrs;
+use super::river_line_clip::{clip_river_line_with_attrs, RiverLineAttrs};
 use super::river_polygons::{poly_area_abs, LocalRiverWaterPoly};
 use crate::core::{compute_river_half_width_m, River, RiverIslandKind, RiverWaterPolygon, Settlement, WorldState};
 use crate::gen::city::geom_helpers::{clip_ring_to_square_box, ring_bbox, Pt};
@@ -182,14 +182,8 @@ impl RiverClipFrame {
         let map_width_km = self.map_width_km;
         let runs = clip_river_line_with_attrs(
             line.coords,
-            line.discharges,
-            line.widths,
-            line.blends,
-            map_width_km,
-            self.origin_lon,
-            self.origin_lat,
-            self.m_per_deg_lon,
-            self.m_per_deg_lat,
+            RiverLineAttrs { discharges: line.discharges, widths: line.widths, mouth_blends: line.blends },
+            map_width_km, [self.origin_lon, self.origin_lat], [self.m_per_deg_lon, self.m_per_deg_lat],
             self.river_limit,
         );
         if runs.is_empty() {

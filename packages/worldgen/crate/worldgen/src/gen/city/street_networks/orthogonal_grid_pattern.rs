@@ -1,5 +1,6 @@
 //! Orthogonal grid street patterns (rectangular walled grids and circular-perimeter grids) and adaptive approach curves.
 
+use super::street_line_emitter::LineLimits;
 use super::generate_street_network::StreetNetworkState;
 use super::raw_street_line::{angular_dist, GatePoint};
 use crate::core::CityStreetTier;
@@ -72,12 +73,18 @@ impl StreetNetworkState {
             self.rot_pt(-inner_sq, inner_sq),
             self.rot_pt(-inner_sq, -inner_sq),
         ];
-        self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m * 0.9, true, false, false);
+        self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m * 0.9, LineLimits {
+            check_dry: true, clip_to_city: false, allow_station: false,
+        });
         // Full orthogonal cardinal axes through the civic core out to the perimeter gates
         let pts = vec![self.rot_pt(-rect_half_w, 0.0), self.rot_pt(rect_half_w, 0.0)];
-        self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m, true, false, false);
+        self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m, LineLimits {
+            check_dry: true, clip_to_city: false, allow_station: false,
+        });
         let pts = vec![self.rot_pt(0.0, -rect_half_h), self.rot_pt(0.0, rect_half_h)];
-        self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m, true, false, false);
+        self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m, LineLimits {
+            check_dry: true, clip_to_city: false, allow_station: false,
+        });
         let outer_ends: [Pt; 4] = [
             self.rot_pt(rect_half_w, 0.0),
             self.rot_pt(0.0, rect_half_h),
@@ -117,13 +124,17 @@ impl StreetNetworkState {
                     let off = k * step;
                     let (tier, w) = grid_avenue_tier(&profile, allow_alley, k);
                     let pts = vec![self.rot_pt(off, -rect_half_h), self.rot_pt(off, rect_half_h)];
-                    self.add_line(ctx, tier, pts, w, true, false, false);
+                    self.add_line(ctx, tier, pts, w, LineLimits {
+                        check_dry: true, clip_to_city: false, allow_station: false,
+                    });
                 }
                 if mag <= n_y {
                     let off = k * step;
                     let (tier, w) = grid_avenue_tier(&profile, allow_alley, k);
                     let pts = vec![self.rot_pt(-rect_half_w, off), self.rot_pt(rect_half_w, off)];
-                    self.add_line(ctx, tier, pts, w, true, false, false);
+                    self.add_line(ctx, tier, pts, w, LineLimits {
+                        check_dry: true, clip_to_city: false, allow_station: false,
+                    });
                 }
             }
         }
@@ -135,7 +146,9 @@ impl StreetNetworkState {
             self.rot_pt(-rect_half_w, rect_half_h),
             self.rot_pt(-rect_half_w, -rect_half_h),
         ];
-        self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m, true, false, false);
+        self.add_line(ctx, T::Arterial, pts, profile.arterial_width_m, LineLimits {
+            check_dry: true, clip_to_city: false, allow_station: false,
+        });
     }
 
     /// Circular-perimeter grid: adaptive cardo & decumanus, interior avenues, then ring boulevard.
@@ -165,7 +178,9 @@ impl StreetNetworkState {
                 v.extend_from_slice(&b.0[1..]);
                 v
             };
-            self.add_line(ctx, T::Arterial, combined, profile.arterial_width_m, true, false, false);
+            self.add_line(ctx, T::Arterial, combined, profile.arterial_width_m, LineLimits {
+                check_dry: true, clip_to_city: false, allow_station: false,
+            });
             self.gate_points.push(GatePoint { pos: a.1, angle_rad: a.2 });
             self.gate_points.push(GatePoint { pos: b.1, angle_rad: b.2 });
         }
@@ -186,9 +201,13 @@ impl StreetNetworkState {
                 if chord >= step * 0.65 {
                     let (tier, w) = grid_avenue_tier(&profile, allow_alley, k);
                     let pts = vec![self.rot_pt(off, -chord), self.rot_pt(off, chord)];
-                    self.add_line(ctx, tier, pts, w, true, false, false);
+                    self.add_line(ctx, tier, pts, w, LineLimits {
+                        check_dry: true, clip_to_city: false, allow_station: false,
+                    });
                     let pts = vec![self.rot_pt(-chord, off), self.rot_pt(chord, off)];
-                    self.add_line(ctx, tier, pts, w, true, false, false);
+                    self.add_line(ctx, tier, pts, w, LineLimits {
+                        check_dry: true, clip_to_city: false, allow_station: false,
+                    });
                 }
             }
         }

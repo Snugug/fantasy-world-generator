@@ -131,19 +131,12 @@ impl StemFinalizer<'_> {
         let mut mouth_blends = vec![0.0_f64; ev.pts.len()];
         let pre_last_conf = conf_verts.iter().copied().max();
         let align = align_river_endpoints(
-            surf,
-            self.finalized_grid,
+            surf, self.finalized_grid,
             StemArrays {
-                pts: &mut ev.pts,
-                flux: &mut ev.flux,
-                widths: &mut ev.widths,
-                slopes: &mut ev.slopes,
+                pts: &mut ev.pts, flux: &mut ev.flux, widths: &mut ev.widths, slopes: &mut ev.slopes,
                 mouth_blends: &mut mouth_blends,
             },
-            ev.source_lake_wid,
-            ev.mouth_wid,
-            ev.mouth_kind,
-            pre_last_conf,
+            ev.source_lake_wid, ev.mouth_wid, ev.mouth_kind, pre_last_conf,
         );
 
         // Phase 3: Full-range self-crossing removal & sharp-bend relaxation (`> 66°`) BEFORE sweeping!
@@ -178,11 +171,8 @@ impl StemFinalizer<'_> {
         let hint_v = ev.confluence_vertex_index.unwrap_or(1) as usize;
         let max_pv = self.delta_apex_by_id.get(&pid).map(|a| a.saturating_sub(2));
         let res = attach_acute_confluence_to_parent(
-            self.surf,
-            self.finalized_grid,
-            self.rivers,
-            ParentJoinHint { parent_slot: p_slot, raw_v_hint: hint_v, max_parent_v: max_pv },
-            &mut ev.pts,
+            self.surf, self.finalized_grid, self.rivers,
+            ParentJoinHint { parent_slot: p_slot, raw_v_hint: hint_v, max_parent_v: max_pv }, &mut ev.pts,
             &mut ev.flux,
         )?;
         ev.parent_river_id = Some(res.parent_river_id);
@@ -231,17 +221,10 @@ impl StemFinalizer<'_> {
         let wf_verts = predetect_knickpoint_verts(surf, &ev.pts, &ev.flux);
         let delta_out = apply_or_fallback_delta(
             DeltaWorld {
-                surf,
-                finalized_grid: self.finalized_grid,
-                rivers: self.rivers,
+                surf, finalized_grid: self.finalized_grid, rivers: self.rivers,
                 delta_apex_by_id: self.delta_apex_by_id,
             },
-            r_slot,
-            ev,
-            mouth_blends,
-            ConfluenceSpan { first_conf, last_conf },
-            self.river_nav_threshold,
-            rng,
+            r_slot, ev, mouth_blends, ConfluenceSpan { first_conf, last_conf }, self.river_nav_threshold, rng,
         );
         if !delta_out.keep_river {
             return None;
@@ -251,13 +234,9 @@ impl StemFinalizer<'_> {
         let mut all_polys = delta_out.water_polygons;
 
         let branch_out = generate_river_branching(
-            surf,
-            &mut ev.pts,
-            &ev.flux,
-            &mut ev.widths,
+            surf, &mut ev.pts, &ev.flux, &mut ev.widths,
             ChainMarks { slopes: &ev.slopes, waterfall_verts: &wf_verts, confluence_verts: conf_verts },
-            self.river_nav_threshold,
-            rng,
+            self.river_nav_threshold, rng,
         );
         all_channels.extend(branch_out.channels);
         all_polys.extend(branch_out.water_polygons);
@@ -296,21 +275,14 @@ impl StemFinalizer<'_> {
         let mut all_polys = water.polys;
         // Sweep continuous trunk + outlet polygons (NEVER mutates `pts`!).
         let out = build_outlets_and_trunk_polygons(
-            self.surf,
-            &ev.pts,
-            &ev.flux,
-            &mut ev.widths,
+            self.surf, &ev.pts, &ev.flux, &mut ev.widths,
             TrunkCover {
-                poly_covered: &water.covered,
-                bank_overrides: &water.bank_overrides,
+                poly_covered: &water.covered, bank_overrides: &water.bank_overrides,
                 trunk_islands: water.trunk_islands,
             },
             StemEnds {
-                prepended_lake_start: align.prepended_lake_start,
-                source_lake_wid: ev.source_lake_wid,
-                mouth_wid: ev.mouth_wid,
-                mouth_kind: ev.mouth_kind,
-                shore_outward_normal: align.shore_outward_normal,
+                prepended_lake_start: align.prepended_lake_start, source_lake_wid: ev.source_lake_wid,
+                mouth_wid: ev.mouth_wid, mouth_kind: ev.mouth_kind, shore_outward_normal: align.shore_outward_normal,
             },
             rng,
         );

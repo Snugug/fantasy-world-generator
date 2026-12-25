@@ -1,7 +1,7 @@
 //! Inter-continental and cross-sea maritime trade corridor generation.
 
 use super::emit_sea_route::{pair_key_for, RoutesEmitSeaRoute};
-use super::find_sea_path::{find_sea_path, shortest_land_network_distance};
+use super::find_sea_path::{find_sea_path, shortest_land_network_distance, OceanCellOverrides, SeaEnds};
 use crate::core::geo::haversine_meters;
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldMeta, WorldState};
 use std::collections::{BTreeMap, BTreeSet};
@@ -244,14 +244,9 @@ impl<'a, 's> LandmassCrossings<'a, 's> {
             cand_dist * 3.8
         };
         let Some(sea_result) = find_sea_path(
-            state,
-            a,
-            b,
-            &part.existing_sea_edges,
-            max_m,
+            state, SeaEnds { from_settlement: a, to_settlement: b }, &part.existing_sea_edges, max_m,
             Some(&mut part.route_scratch),
-            None,
-            None,
+            OceanCellOverrides { start_oceans_override: None, goal_oceans_override: None },
             Some(&mut part.harbor_cache),
         ) else {
             return;

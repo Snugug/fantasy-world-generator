@@ -1,5 +1,6 @@
 //! Top-level parcel population dispatcher, orchard cluster emission, and mine-fringe pasture.
 
+use super::peri_emit::PeriFootprint;
 use super::belt_context::PeriUrbanBelt;
 use super::orchard_canopies::OrchardCluster;
 use super::parcel_classification::{classify_parcel_proximity, ParcelBody};
@@ -50,7 +51,10 @@ impl PeriUrbanBelt<'_, '_> {
                 } else {
                     CityBuildingKind::Barn
                 };
-                self.push_peri_building(spot[0], spot[1], 14.0, 9.5, c_axis, b_kind, PeriShape::Rect, 2, 1);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 14.0, d: 9.5, ang: c_axis }, b_kind, PeriShape::Rect,
+                    2, 1,
+                );
             }
         }
     }

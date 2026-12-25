@@ -235,12 +235,7 @@ impl BranchingReach<'_> {
             if end >= i + 9 && !occupied[end] && span_m >= island_w * 4.0 {
                 if let Some((isl_ring, side_ch, env_ov)) =
                     build_coupled_island_split(
-                        surf,
-                        pts,
-                        SplitReach { flux, widths, start: i, end },
-                        island_w,
-                        river_nav_threshold,
-                        rng,
+                        surf, pts, SplitReach { flux, widths, start: i, end }, island_w, river_nav_threshold, rng,
                     )
                 {
                     out.trunk_islands.push((isl_ring, RiverIslandKind::Alluvial));

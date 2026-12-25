@@ -1,6 +1,8 @@
 //! The street patterns of the non-human settlements, split out of `street_network_patterns.rs`:
 //! delvings, canopy webs, crag bridges, hives, vein spirals and gear lattices.
 
+use super::street_line_emitter::LineLimits;
+use super::street_primitives::Spoke;
 use std::f64::consts::PI;
 
 use super::generate_street_network::StreetNetworkState;
@@ -17,17 +19,17 @@ impl StreetNetworkState {
         let center: Pt = [cx, cy];
         self.add_arc_ring(ctx, inner_ring_r, 16.0, T::Arterial, profile.arterial_width_m, 0.0);
         let gate_dir = ctx.land_bearings.first().copied().unwrap_or(ctx.uphill_angle_rad + PI);
-        self.add_spoke(ctx, gate_dir, inner_ring_r, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
+        self.add_spoke(
+            ctx, Spoke { angle: gate_dir, r_start: inner_ring_r, r_end: outer_ring_r, curve_amt: 0.0 }, T::Arterial,
+            profile.arterial_width_m, true,
+        );
         let delve_dir = ctx.uphill_angle_rad;
         for ang in [delve_dir, delve_dir + PI * 0.38, delve_dir - PI * 0.38] {
             self.add_line(
-                ctx,
-                T::Subterranean,
+                ctx, T::Subterranean,
                 vec![center, [cx + f64::cos(ang) * outer_ring_r, cy + f64::sin(ang) * outer_ring_r]],
                 profile.arterial_width_m * 0.9,
-                false,
-                true,
-                false,
+                LineLimits { check_dry: false, clip_to_city: true, allow_station: false },
             );
         }
         self.add_arc_ring(ctx, base_radius_m * 0.45, 8.0, T::Subterranean, profile.secondary_width_m, 0.0);
@@ -49,7 +51,10 @@ impl StreetNetworkState {
         let mut i = 0.0;
         while i < spokes {
             let a = primary_axis_rad + (i / spokes) * PI * 2.0;
-            self.add_spoke(ctx, a, inner_r, outer_ring_r, T::CanopyWalk, profile.secondary_width_m, 0.10, true);
+            self.add_spoke(
+                ctx, Spoke { angle: a, r_start: inner_r, r_end: outer_ring_r, curve_amt: 0.10 }, T::CanopyWalk,
+                profile.secondary_width_m, true,
+            );
             i += 1.0;
         }
         let max_loops = f64::min(4.0, ring_count + 1.0);
@@ -73,11 +78,15 @@ impl StreetNetworkState {
             let start_pt: Pt = [cx + f64::cos(a) * inner_ring_r, cy + f64::sin(a) * inner_ring_r];
             let np: Pt = [cx + f64::cos(a) * d, cy + f64::sin(a) * d];
             nodes.push(np);
-            self.add_line(ctx, T::Bridge, vec![start_pt, np], profile.secondary_width_m, false, true, false);
+            self.add_line(ctx, T::Bridge, vec![start_pt, np], profile.secondary_width_m, LineLimits {
+                check_dry: false, clip_to_city: true, allow_station: false,
+            });
         }
         for i in 0..nodes.len() {
             let next = (i + 1) % nodes.len();
-            self.add_line(ctx, T::Bridge, vec![nodes[i], nodes[next]], profile.alley_width_m * 1.3, false, true, false);
+            self.add_line(ctx, T::Bridge, vec![nodes[i], nodes[next]], profile.alley_width_m * 1.3, LineLimits {
+                check_dry: false, clip_to_city: true, allow_station: false,
+            });
         }
     }
 
@@ -89,8 +98,14 @@ impl StreetNetworkState {
         let mut i = 0.0;
         while i < spokes {
             let a = (i / spokes) * PI * 2.0 + primary_axis_rad;
-            self.add_spoke(ctx, a, inner_ring_r, outer_ring_r, T::Arterial, profile.arterial_width_m, 0.0, true);
-            self.add_spoke(ctx, a + PI / 6.0, inner_ring_r, outer_ring_r * 0.9, T::Subterranean, profile.secondary_width_m, 0.0, true);
+            self.add_spoke(
+                ctx, Spoke { angle: a, r_start: inner_ring_r, r_end: outer_ring_r, curve_amt: 0.0 }, T::Arterial,
+                profile.arterial_width_m, true,
+            );
+            self.add_spoke(
+                ctx, Spoke { angle: a + PI / 6.0, r_start: inner_ring_r, r_end: outer_ring_r * 0.9, curve_amt: 0.0 },
+                T::Subterranean, profile.secondary_width_m, true,
+            );
             i += 1.0;
         }
         let mut r = 1.0;
@@ -117,7 +132,7 @@ impl StreetNetworkState {
             }
             let (tier, w) =
                 if i % 2 == 0 { (T::Arterial, profile.arterial_width_m) } else { (T::Secondary, profile.secondary_width_m) };
-            self.add_line(ctx, tier, pts, w, true, true, false);
+            self.add_line(ctx, tier, pts, w, LineLimits { check_dry: true, clip_to_city: true, allow_station: false });
         }
         let mut r = 1.0;
         while r <= ring_count {
@@ -142,7 +157,9 @@ impl StreetNetworkState {
             let a = primary_axis_rad + (i as f64 / spokes as f64) * PI * 2.0;
             let (tier, w) =
                 if i % 2 == 0 { (T::Arterial, profile.arterial_width_m) } else { (T::Secondary, profile.secondary_width_m) };
-            self.add_spoke(ctx, a, inner_ring_r, outer_ring_r, tier, w, 0.0, true);
+            self.add_spoke(
+                ctx, Spoke { angle: a, r_start: inner_ring_r, r_end: outer_ring_r, curve_amt: 0.0 }, tier, w, true,
+            );
         }
         let mut r = 1.0;
         while r <= ring_count {

@@ -1,5 +1,6 @@
 //! Links isolated main-road components to the primary component via straight roads, verified bridges, or station throat bypasses.
 
+use super::street_line_emitter::LineLimits;
 use super::generate_street_network::{EmittedBridge, StreetNetworkState};
 use super::river_crossing_plan::{bridge_budget_for_scale, conflicts_with_any_bridge_or_rail, max_bridge_span_for};
 use crate::core::CityStreetTier;
@@ -139,10 +140,14 @@ impl StreetNetworkState {
         if conflict.is_none() && self.emitted_bridges.len() < budget {
             self.emitted_bridges.push(EmittedBridge { pts: vec![b0, b1], width_m: bw, mid });
             if crate::math::len2(bp.a[0] - b0[0], bp.a[1] - b0[1]) > 3.0 {
-                self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, b0], bw, true, false, true);
+                self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, b0], bw, LineLimits {
+                    check_dry: true, clip_to_city: false, allow_station: true,
+                });
             }
             if crate::math::len2(bp.b[0] - b1[0], bp.b[1] - b1[1]) > 3.0 {
-                self.add_line(ctx, CityStreetTier::Arterial, vec![b1, bp.b], bw, true, false, true);
+                self.add_line(ctx, CityStreetTier::Arterial, vec![b1, bp.b], bw, LineLimits {
+                    check_dry: true, clip_to_city: false, allow_station: true,
+                });
             }
             return true;
         } else if let Some(ci) = conflict.filter(|&c| c < self.emitted_bridges.len()) {
@@ -156,10 +161,14 @@ impl StreetNetworkState {
                 (e1, e0)
             };
             if crate::math::len2(bp.a[0] - na[0], bp.a[1] - na[1]) > 3.0 {
-                self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, na], bw, true, false, true);
+                self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, na], bw, LineLimits {
+                    check_dry: true, clip_to_city: false, allow_station: true,
+                });
             }
             if crate::math::len2(bp.b[0] - nb[0], bp.b[1] - nb[1]) > 3.0 {
-                self.add_line(ctx, CityStreetTier::Arterial, vec![nb, bp.b], bw, true, false, true);
+                self.add_line(ctx, CityStreetTier::Arterial, vec![nb, bp.b], bw, LineLimits {
+                    check_dry: true, clip_to_city: false, allow_station: true,
+                });
             }
             return true;
         }
@@ -172,7 +181,9 @@ impl StreetNetworkState {
         let before = self.raw_lines.len();
         let before_br = self.emitted_bridges.len();
         // End cleanly at both receiving road centerlines
-        self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, bp.b], profile.arterial_width_m * 0.92, true, false, true);
+        self.add_line(ctx, CityStreetTier::Arterial, vec![bp.a, bp.b], profile.arterial_width_m * 0.92, LineLimits {
+            check_dry: true, clip_to_city: false, allow_station: true,
+        });
         let linked_directly = if bp.crosses_riv {
             self.emitted_bridges.len() > before_br
         } else {
@@ -256,7 +267,10 @@ impl StreetNetworkState {
         if let Some(bb) = best_bypass {
             let before = self.raw_lines.len();
             let before_br = self.emitted_bridges.len();
-            self.add_line(ctx, CityStreetTier::Arterial, vec![bb.a, bb.wp, bb.b], profile.arterial_width_m * 0.92, true, false, true);
+            self.add_line(
+                ctx, CityStreetTier::Arterial, vec![bb.a, bb.wp, bb.b], profile.arterial_width_m * 0.92,
+                LineLimits { check_dry: true, clip_to_city: false, allow_station: true },
+            );
             if self.raw_lines.len() > before || self.emitted_bridges.len() > before_br {
                 return true;
             }

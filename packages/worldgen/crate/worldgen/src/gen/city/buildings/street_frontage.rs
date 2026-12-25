@@ -2,7 +2,7 @@
 //! and places buildings on alternating sides of each street.
 
 use super::build_footprint_geometry::find_ward_id_at;
-use super::try_place_building::BuildingPlacer;
+use super::try_place_building::{BuildingPlacer, BuildingPlot};
 use crate::core::{Prng, SettlementScaleBand};
 use crate::gen::city::geom_helpers::CircleOccupancyGrid;
 use crate::gen::city::style_profiles::BuildingArchetype;
@@ -128,17 +128,9 @@ impl BuildingPlacer<'_, '_> {
             let final_style = self.resolve_plot_style(&final_ward_id, px, py, self.bldg_id as f64);
             let ang = seg_ang + rng.range(-0.14, 0.14) * final_style.profile.jitter;
             if self.try_place_building(
-                rng,
-                occupancy,
-                px,
-                py,
-                w,
-                d,
-                ang,
-                self.frontage_gap,
-                0.55,
-                Some(final_style),
-                Some(final_ward_id),
+                rng, occupancy,
+                BuildingPlot { px, py, w, d, angle_rad: ang, gap: self.frontage_gap, street_scale: 0.55 },
+                Some(final_style), Some(final_ward_id),
             ) {
                 *placed_here += 1.0;
             }

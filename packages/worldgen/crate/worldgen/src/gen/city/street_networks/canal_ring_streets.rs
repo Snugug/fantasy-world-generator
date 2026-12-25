@@ -1,5 +1,6 @@
 //! The amphibious canal-ring streets.
 
+use super::street_primitives::Spoke;
 use std::f64::consts::PI;
 
 use super::generate_street_network::StreetNetworkState;
@@ -32,7 +33,10 @@ impl StreetNetworkState {
                 spoke_angles.push(cand);
                 let (tier, w) =
                     if i % 2 == 0 { (CityStreetTier::Causeway, profile.arterial_width_m) } else { (CityStreetTier::Secondary, profile.secondary_width_m) };
-                self.add_spoke(ctx, cand, inner_ring_r, outer_ring_r, tier, w, 0.0, true);
+                self.add_spoke(
+                    ctx, Spoke { angle: cand, r_start: inner_ring_r, r_end: outer_ring_r, curve_amt: 0.0 }, tier, w,
+                    true,
+                );
             }
             i += 1;
         }
@@ -53,7 +57,11 @@ impl StreetNetworkState {
                     gap += PI * 2.0;
                 }
                 if gap > 0.42 {
-                    self.add_spoke(ctx, a0 + gap * 0.5, alley_start_r, alley_end_r, CityStreetTier::Alley, profile.alley_width_m, 0.0, true);
+                    self.add_spoke(
+                        ctx,
+                        Spoke { angle: a0 + gap * 0.5, r_start: alley_start_r, r_end: alley_end_r, curve_amt: 0.0 },
+                        CityStreetTier::Alley, profile.alley_width_m, true,
+                    );
                 }
             }
         }

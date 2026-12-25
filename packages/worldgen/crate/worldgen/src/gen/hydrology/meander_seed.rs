@@ -43,13 +43,7 @@ fn displacement_path_valid(
     for k in 1..=steps {
         let frac = k as f64 / steps as f64;
         let cand = surf.offset_m(origin, nx * d_try * frac, ny * d_try * frac);
-        if !is_valid_migration_pt(
-            ground,
-            cand,
-            limits,
-            vertex,
-            &mut hint,
-        ) {
+        if !is_valid_migration_pt(ground, cand, limits, vertex, &mut hint) {
             return false;
         }
     }
@@ -250,14 +244,10 @@ impl MeanderSeeder<'_> {
             MigrationGround { surf: self.surf, grid: self.grid, valley: self.valley, h_source: self.h_source },
             SidewaysPush { origin: self.init_pts[i], nx, ny, d_try, ds: sc.ds_arr[i] },
             MigrationLimits {
-                upstream_elev: sc.run_mins[i],
-                freedom: sc.freedoms[i],
-                width_m: self.widths0[i],
-                belt_mult: self.belt_mult,
-                is_fine_pass: self.capture_oxbows,
+                upstream_elev: sc.run_mins[i], freedom: sc.freedoms[i], width_m: self.widths0[i],
+                belt_mult: self.belt_mult, is_fine_pass: self.capture_oxbows,
             },
-            ChainVertex { idx: i, n: self.init_pts.len() },
-            cell_hint,
+            ChainVertex { idx: i, n: self.init_pts.len() }, cell_hint,
         )
     }
 

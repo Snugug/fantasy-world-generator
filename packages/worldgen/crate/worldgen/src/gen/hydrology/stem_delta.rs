@@ -70,12 +70,8 @@ pub(super) fn apply_or_fallback_delta(
         .unwrap_or(p_out);
     if let Some(delta) = build_organic_delta(
         DeltaSetting { surf, world_grid: finalized_grid, self_river_idx: r_slot },
-        ParentStem { pts: &ev.pts, flux: &ev.flux, parent_widths: &ev.widths },
-        ev.mouth_wid,
-        shore_pt,
-        last_conf,
-        river_nav_threshold,
-        rng,
+        ParentStem { pts: &ev.pts, flux: &ev.flux, parent_widths: &ev.widths }, ev.mouth_wid, shore_pt, last_conf,
+        river_nav_threshold, rng,
     ) {
         out.delta_apex_idx = Some(delta.apex_idx);
         ev.pts.truncate(delta.apex_idx);
@@ -148,19 +144,11 @@ fn fall_back_to_plain_mouth(
         RiverMouthKind::Lake
     };
     let _ = align_river_endpoints(
-        surf,
-        guard.finalized_grid,
+        surf, guard.finalized_grid,
         StemArrays {
-            pts: &mut ev.pts,
-            flux: &mut ev.flux,
-            widths: &mut ev.widths,
-            slopes: &mut ev.slopes,
-            mouth_blends,
+            pts: &mut ev.pts, flux: &mut ev.flux, widths: &mut ev.widths, slopes: &mut ev.slopes, mouth_blends,
         },
-        None,
-        ev.mouth_wid,
-        ev.mouth_kind,
-        last_conf,
+        None, ev.mouth_wid, ev.mouth_kind, last_conf,
     );
     prune_local_self_crossings(&mut ev.pts, &mut ev.flux, &mut ev.widths, mouth_blends);
     relax_sharp_bends(surf, &mut ev.pts, &mut ev.flux, &mut ev.widths, mouth_blends, 66.0);

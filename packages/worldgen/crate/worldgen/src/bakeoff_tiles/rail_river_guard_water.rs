@@ -240,7 +240,7 @@ pub fn segment_hits_ocean_or_lake(water: &CityLocalWaterIndex, ax: f64, ay: f64,
         for e in water.shore_edges.as_chunks::<4>().0 {
             if e[0].max(e[2]) < s_min_x || e[0].min(e[2]) > s_max_x { continue; }
             if e[1].max(e[3]) < s_min_y || e[1].min(e[3]) > s_max_y { continue; }
-            let d2 = seg_seg_dist_sq(ax, ay, bx, by, e[0], e[1], e[2], e[3]);
+            let d2 = seg_seg_dist_sq([ax, ay], [bx, by], [e[0], e[1]], [e[2], e[3]]);
             if if pad_m > 0.0 { d2 < pad2 } else { d2 <= 1e-12 } { return true; }
         }
     }

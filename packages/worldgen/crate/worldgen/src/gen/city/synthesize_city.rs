@@ -1,6 +1,6 @@
 //! Synthesize city (`CityStage`, `CityFabric`, `synthesize_settlement_geometry`, `synthesize_settlement_geometry_upto`) for city.
 
-use super::buildings::generate_city_buildings;
+use super::buildings::{generate_city_buildings, BuiltSoFar};
 use super::city_labels_and_bounds::{feature_bounds_meters, micro_labels};
 use super::geom_helpers::CircleOccupancyGrid;
 use super::landmarks::place_city_landmarks;
@@ -153,14 +153,8 @@ impl<'c, 'a> CitySynthesis<'c, 'a> {
         clip_streets_outside_ponds(walls_water, streets);
         let buildings = if upto >= CityStage::Buildings {
             generate_city_buildings(
-                ctx,
-                profile,
-                ward_part,
-                streets,
-                walls_water,
-                &mut occupancy,
+                ctx, profile, BuiltSoFar { ward_part, streets, walls_water, landmarks: &landmarks }, &mut occupancy,
                 &mut self.bldg_rng,
-                &landmarks,
             )
         } else {
             Vec::new()

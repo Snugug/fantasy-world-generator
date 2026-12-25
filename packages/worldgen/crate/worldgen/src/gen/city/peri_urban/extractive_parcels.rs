@@ -1,5 +1,7 @@
 //! Dedicated peri-urban Mine, Stone Quarry, or Saltworks complex (uphill/outer rocky fringe!)
 
+use super::peri_emit::PeriFootprint;
+use crate::gen::rural_economy::resolve_mine_deposit::SiteGround;
 use super::belt_context::{ExtractiveKind, PeriUrbanBelt};
 use super::parcel_classification::ParcelBody;
 use super::parcel_seeding::PeriShape;
@@ -15,13 +17,11 @@ impl PeriUrbanBelt<'_, '_> {
         let (style, biome) = (self.style, self.biome);
         let mine_roll = if self.extraction.wants_gems { self.rng.range(0.01, 0.21) } else { self.rng.next() };
         let dep = resolve_mine_deposit(
-            style,
-            biome,
-            self.climate.elev,
-            self.climate.temp_c,
-            self.extraction.seismic,
-            self.extraction.has_tectonics,
-            self.extraction.on_coast,
+            style, biome,
+            SiteGround {
+                elev: self.climate.elev, temp_c: self.climate.temp_c, seismic: self.extraction.seismic,
+                has_tectonics: self.extraction.has_tectonics, on_coast: self.extraction.on_coast,
+            },
             mine_roll,
         );
         let mine_form = if dep.is_gem { "Gem mine" } else { "Ore mine" };
@@ -53,11 +53,20 @@ impl PeriUrbanBelt<'_, '_> {
             let p0 = rim[0];
             let p1 = rim[i1];
             let p2 = rim[i2];
-            self.push_peri_building(p0[0], p0[1], 14.0, 14.0, cell_ang, CityBuildingKind::MineHead, PeriShape::Oct, 3, 2);
-            self.push_peri_building(p1[0], p1[1], 19.0, 12.0, cell_ang, CityBuildingKind::Smelter, PeriShape::L, 2, 1);
+            self.push_peri_building(
+                PeriFootprint { x: p0[0], y: p0[1], w: 14.0, d: 14.0, ang: cell_ang }, CityBuildingKind::MineHead,
+                PeriShape::Oct, 3, 2,
+            );
+            self.push_peri_building(
+                PeriFootprint { x: p1[0], y: p1[1], w: 19.0, d: 12.0, ang: cell_ang }, CityBuildingKind::Smelter,
+                PeriShape::L, 2, 1,
+            );
             // `p2 !== p0 && p2 !== p1`: the rim's corners are distinct objects, so this compares positions in the rim.
             if i2 != 0 && i2 != i1 {
-                self.push_peri_building(p2[0], p2[1], 15.0, 10.0, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 0);
+                self.push_peri_building(
+                    PeriFootprint { x: p2[0], y: p2[1], w: 15.0, d: 10.0, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::Rect, 2, 0,
+                );
             }
         }
     }
@@ -85,7 +94,10 @@ impl PeriUrbanBelt<'_, '_> {
             }
         }
         if let Some(spot) = body.pick_interior_corner(10.0) {
-            self.push_peri_building(spot[0], spot[1], 16.0, 10.0, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 1);
+            self.push_peri_building(
+                PeriFootprint { x: spot[0], y: spot[1], w: 16.0, d: 10.0, ang: cell_ang }, CityBuildingKind::Barn,
+                PeriShape::Rect, 2, 1,
+            );
         }
     }
 
@@ -100,7 +112,10 @@ impl PeriUrbanBelt<'_, '_> {
         }
         self.push_enclosure(poly, Some(WallMaterial::DryStone));
         if let Some(spot) = body.pick_interior_corner(12.0) {
-            self.push_peri_building(spot[0], spot[1], 16.0, 10.0, cell_ang, CityBuildingKind::Kiln, PeriShape::Rect, 2, 1);
+            self.push_peri_building(
+                PeriFootprint { x: spot[0], y: spot[1], w: 16.0, d: 10.0, ang: cell_ang }, CityBuildingKind::Kiln,
+                PeriShape::Rect, 2, 1,
+            );
         }
     }
 

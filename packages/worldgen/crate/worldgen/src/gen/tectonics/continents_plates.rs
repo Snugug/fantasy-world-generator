@@ -1,7 +1,7 @@
 //! Plate layout for the `continents` and `continent` regimes: two or three continental plates
 //! drifting apart, ringed by oceanic plates.
 
-use super::add_plate::{pair_key, RegimePlatesAddPlate};
+use super::add_plate::{pair_key, RegimePlatesAddPlate, PlateSpec};
 use super::build_regime_plates::BuildRegimePlatesArgs;
 use super::build_warp_grid::{clamp, ContinentTier};
 use super::regime_plate_layouts::hypot_or;
@@ -180,7 +180,10 @@ fn add_continental_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimeP
         let tier = if i == 0 { ContinentTier::Primary } else { ContinentTier::Secondary };
         let weight = args.rng.range(1.12, 1.26);
         let hemi = if dx >= 0.0 { 1 } else { -1 };
-        let p = ap.add_plate(args, cc[0], cc[1], Continental, vx, vy, weight, 0.13, tier, hemi);
+        let p = ap.add_plate(args, PlateSpec {
+            cx: cc[0], cy: cc[1], crust_kind: Continental, vx, vy, weight, sub_seed_spread: 0.13, tier,
+            hemisphere: hemi,
+        });
         cont_plates.push(p);
         cont_specs.push(ContSpec { x: cc[0], y: cc[1], vx, vy });
     }
@@ -205,7 +208,10 @@ fn add_oceanic_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlate
         let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, [mean_cx, mean_cy], *pt, edge_clear, 1.95);
         let w = args.rng.range(0.90, 1.06);
         let hemi = if pt[0] >= mean_cx { 1 } else { -1 };
-        ap.add_plate(args, pt[0], pt[1], Oceanic, vx, vy, w, 0.24, ContinentTier::None, hemi);
+        ap.add_plate(args, PlateSpec {
+            cx: pt[0], cy: pt[1], crust_kind: Oceanic, vx, vy, weight: w, sub_seed_spread: 0.24,
+            tier: ContinentTier::None, hemisphere: hemi,
+        });
     }
 }
 
@@ -221,7 +227,10 @@ fn add_rim_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut RegimePlatesAdd
     for [ax, ay] in [a0, a1, a2, a3] {
         let [vx, vy] = compute_oceanic_velocity(args, cont_specs, min_sep, [mean_cx, mean_cy], [ax, ay], 0.0, 2.35);
         let hemi = if ax >= mean_cx { 1 } else { -1 };
-        ap.add_plate(args, ax, ay, Oceanic, vx, vy, 0.78, 0.22, ContinentTier::None, hemi);
+        ap.add_plate(args, PlateSpec {
+            cx: ax, cy: ay, crust_kind: Oceanic, vx, vy, weight: 0.78, sub_seed_spread: 0.22,
+            tier: ContinentTier::None, hemisphere: hemi,
+        });
     }
 }
 

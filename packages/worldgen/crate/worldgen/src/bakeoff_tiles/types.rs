@@ -328,3 +328,14 @@ impl GlyphMetricsTable {
         }
     }
 }
+
+/// A run of text to lay out: where its first glyph starts and its baseline sits about the anchor, its
+/// font size and its tracking.
+#[derive(Clone, Copy)]
+pub struct GlyphRun<'p> {
+    pub text: &'p str,
+    pub start_x: f64,
+    pub baseline_y: f64,
+    pub font_size: f64,
+    pub tracking: f64,
+}

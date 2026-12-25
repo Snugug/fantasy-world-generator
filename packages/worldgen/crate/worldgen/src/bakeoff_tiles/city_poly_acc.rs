@@ -106,6 +106,23 @@ pub struct PolyMeshAcc {
     v_count: u32,
 }
 
+/// A quantized polygon and where it lies: its outer ring and holes, the origin they are offset from
+/// and the scale they are drawn at.
+#[derive(Clone, Copy)]
+pub struct QuantizedPoly<'p> {
+    pub outer_q: &'p [i16],
+    pub holes_q: Option<&'p Option<Vec<Int16Array>>>,
+    pub ox: f64,
+    pub oy: f64,
+    pub scale: f64,
+}
+
+/// The scratch buffers a polygon is clipped and triangulated in.
+pub struct PolyScratch<'p> {
+    pub clip: &'p mut CityClipScratch,
+    pub fill: &'p mut FillScratch,
+}
+
 impl PolyMeshAcc {
     fn emit_triangulated(&mut self, pts: &[[f64; 2]], tris: &[[u32; 3]], shift: f64, [fid, cat, sa, sb]: [f32; 4]) {
         let base = self.v_count;
@@ -121,19 +138,15 @@ impl PolyMeshAcc {
     }
 
     /// Clips and triangulates a quantized polygon (outer ring + optional holes) using zero-alloc scratch.
-    #[allow(clippy::too_many_arguments)]
     pub fn push_quantized_poly(
         &mut self,
-        outer_q: &[i16],
-        holes_q: Option<&Option<Vec<Int16Array>>>,
-        ox: f64,
-        oy: f64,
-        scale: f64,
+        poly: QuantizedPoly<'_>,
         shift: f64,
         attrs: [f32; 4],
-        clip: &mut CityClipScratch,
-        fill: &mut FillScratch,
+        scratch: PolyScratch<'_>,
     ) -> bool {
+        let PolyScratch { clip, fill } = scratch;
+        let QuantizedPoly { outer_q, holes_q, ox, oy, scale } = poly;
         project_quantized_into(outer_q, ox, oy, scale, &mut clip.outer);
         clip.pts.clear();
         clip.ring_starts.clear();
@@ -158,21 +171,17 @@ impl PolyMeshAcc {
     }
 
     /// Triangulates an interior building/landmark ONCE and emits both building & offset shadow.
-    #[allow(clippy::too_many_arguments)]
     pub fn push_with_shadow(
         &mut self,
         shadows: &mut Self,
-        outer_q: &[i16],
-        holes_q: Option<&Option<Vec<Int16Array>>>,
-        ox: f64,
-        oy: f64,
-        scale: f64,
+        poly: QuantizedPoly<'_>,
         sh: f64,
         b_attrs: [f32; 4],
         sh_attrs: [f32; 4],
-        clip: &mut CityClipScratch,
-        fill: &mut FillScratch,
+        scratch: PolyScratch<'_>,
     ) {
+        let PolyScratch { clip, fill } = scratch;
+        let QuantizedPoly { outer_q, holes_q, ox, oy, scale } = poly;
         project_quantized_into(outer_q, ox, oy, scale, &mut clip.outer);
         if clip.outer.len() < 3 {
             return;
@@ -205,8 +214,12 @@ impl PolyMeshAcc {
             }
             return;
         }
-        shadows.push_quantized_poly(outer_q, holes_q, ox, oy, scale, sh, sh_attrs, clip, fill);
-        self.push_quantized_poly(outer_q, holes_q, ox, oy, scale, 0.0, b_attrs, clip, fill);
+        shadows.push_quantized_poly(poly, sh, sh_attrs, PolyScratch {
+            clip, fill,
+        });
+        self.push_quantized_poly(poly, 0.0, b_attrs, PolyScratch {
+            clip, fill,
+        });
     }
 
     pub fn append(&mut self, other: &Self) {

@@ -69,13 +69,9 @@ pub fn build_bank_first_braid(
     // 2. Synthesize 2..=7 staggered dry gravel bar holes & sweep `braid_poly` FIRST so every
     //    emitted braid channel can be strictly verified inside `braid_poly.outer_ring`!
     let bars = synthesize_braid_bars(
-        surf,
-        &orig_spine,
+        surf, &orig_spine,
         BarLanes { left_outer: &left_outer, right_outer: &right_outer, main_off_arr: &main_off_arr, main_side },
-        w_avg,
-        max_belt_hw,
-        span_m,
-        rng,
+        w_avg, max_belt_hw, span_m, rng,
     );
     let braid_poly = belt.sweep_braidplain(pts, widths, start..=end, &left_outer, &right_outer, bars)?;
     let braid_outer = braidplain_outer_ring(&braid_poly)?;

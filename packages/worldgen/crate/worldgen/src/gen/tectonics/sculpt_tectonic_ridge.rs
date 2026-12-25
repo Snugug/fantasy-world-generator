@@ -5,6 +5,14 @@ use super::find_nearest_cell::TectonicTopologyFindNearestCell;
 
 use std::f64::consts::PI;
 
+/// Where ranges leave their volcano marks: the tectonic setting they are raised in, and each cell's
+/// volcano score and setting, written as ridges are sculpted.
+pub struct VolcanoMarks<'p> {
+    pub setting_code: u8,
+    pub score: &'p mut [f32],
+    pub setting: &'p mut [u8],
+}
+
 impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
     /// How high the ridge stands at the spine cell `c`, a fraction `u` along it: tapered at the
     /// ends, dipped at the two passes `pass_pos` and roughened by ridged noise.
@@ -101,17 +109,17 @@ impl<'g, 'm> TectonicTopologyFindNearestCell<'g, 'm> {
     }
 
     /// FMG `expandRidgeAlongSpine` along a tectonic spine (`sculptTectonicRidge`).
-    #[allow(clippy::too_many_arguments)]
     pub fn sculpt_tectonic_ridge(
         &mut self,
         spine: &[usize],
         peak_base: f64,
         ridge_salt: f64,
         prefer_land: bool,
-        volc_setting_code: u8,
-        volc_score_out: &mut [f32],
-        volc_setting_out: &mut [u8],
+        volcanoes: VolcanoMarks<'_>,
     ) {
+        let VolcanoMarks {
+            setting_code: volc_setting_code, score: volc_score_out, setting: volc_setting_out,
+        } = volcanoes;
         if spine.len() < 3 {
             return;
         }

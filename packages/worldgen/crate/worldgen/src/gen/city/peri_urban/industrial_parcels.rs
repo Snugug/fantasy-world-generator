@@ -1,6 +1,7 @@
 //! The peri-urban industrial quarter's parcels: the railside yard, the tannery or dyeworks,
 //! and the kilns or foundry.
 
+use super::peri_emit::PeriFootprint;
 use super::belt_context::{IndustrialRole, PeriUrbanBelt};
 use super::parcel_classification::ParcelBody;
 use super::parcel_seeding::PeriShape;
@@ -29,7 +30,10 @@ impl PeriUrbanBelt<'_, '_> {
         for (yi, yard) in yards.iter().enumerate() {
             let ys = polygon_stats(yard);
             let kind = if yi == 0 && has_timber { CityBuildingKind::Sawmill } else { CityBuildingKind::Warehouse };
-            self.push_peri_building(ys.cx, ys.cy, 20.0, 11.0, cell_ang, kind, PeriShape::Rect, 2, yi as u32);
+            self.push_peri_building(
+                PeriFootprint { x: ys.cx, y: ys.cy, w: 20.0, d: 11.0, ang: cell_ang }, kind, PeriShape::Rect, 2,
+                yi as u32,
+            );
         }
     }
 
@@ -67,7 +71,9 @@ impl PeriUrbanBelt<'_, '_> {
             } else {
                 (CityBuildingKind::Warehouse, PeriShape::Rect)
             };
-            self.push_peri_building(ys.cx, ys.cy, 20.0, 12.0, cell_ang, kind, shape, 2, yi as u32);
+            self.push_peri_building(
+                PeriFootprint { x: ys.cx, y: ys.cy, w: 20.0, d: 12.0, ang: cell_ang }, kind, shape, 2, yi as u32,
+            );
         }
     }
 
@@ -111,7 +117,9 @@ impl PeriUrbanBelt<'_, '_> {
                 CityBuildingKind::Workshop
             };
             let shape = if bk == CityBuildingKind::Kiln { PeriShape::Round } else { PeriShape::L };
-            self.push_peri_building(ys.cx, ys.cy, 19.0, 12.0, cell_ang, bk, shape, 2, yi as u32 + 1);
+            self.push_peri_building(
+                PeriFootprint { x: ys.cx, y: ys.cy, w: 19.0, d: 12.0, ang: cell_ang }, bk, shape, 2, yi as u32 + 1,
+            );
         }
     }
 

@@ -8,20 +8,35 @@ use super::route_bridge_cleanup::smooth_deflected_bank_run;
 use crate::core::WorldState;
 use crate::gen::spline::Point2D;
 
-#[allow(clippy::too_many_arguments)]
+/// What a road may bridge: the widest water it crosses, the narrowest it needs a bridge for, and
+/// the metres in a degree there.
+#[derive(Clone, Copy)]
+pub(crate) struct BridgeLimits {
+    pub(crate) max_w: f64,
+    pub(crate) min_bridge_w: f64,
+    pub(crate) m_per_deg: f64,
+}
+
+/// A run of a densified road that lies in water: the road and the water each point hits, the run's
+/// first and last point, and its length.
+#[derive(Clone, Copy)]
+pub(crate) struct TerminalWetRun<'p> {
+    pub(crate) dense: &'p [Point2D],
+    pub(crate) wet_hits: &'p [Option<RiverWaterHit>],
+    pub(crate) run_start: usize,
+    pub(crate) run_end: usize,
+    pub(crate) run_len_m: f64,
+}
+
 pub(crate) fn emit_terminal_wet_run(
     state: &WorldState,
     idx: &RiverCrossingIndex,
-    dense: &[Point2D],
-    wet_hits: &[Option<RiverWaterHit>],
-    run_start: usize,
-    run_end: usize,
-    run_len_m: f64,
-    max_w: f64,
-    min_bridge_w: f64,
-    m_per_deg: f64,
+    run: TerminalWetRun<'_>,
+    limits: BridgeLimits,
     clean: &mut Vec<Point2D>,
 ) {
+    let TerminalWetRun { dense, wet_hits, run_start, run_end, run_len_m } = run;
+    let BridgeLimits { max_w, min_bridge_w, m_per_deg } = limits;
     let at_start = run_start == 0;
     let dry_ref_opt = if at_start {
         dense.get(run_end + 1).copied()

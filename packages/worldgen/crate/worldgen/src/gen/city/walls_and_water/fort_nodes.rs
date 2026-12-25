@@ -131,23 +131,31 @@ fn wall_segment_points(seg: &CityWallSegment) -> Vec<Pt> {
     pts
 }
 
+/// How a wall circuit is built: its thickness, rank, material and style, whether it is bastioned,
+/// and whether it is ruined in part or in whole.
+#[derive(Clone, Copy)]
+pub(crate) struct CircuitStyle {
+    pub(crate) thickness: f64,
+    pub(crate) rank: u32,
+    pub(crate) material: WallMaterial,
+    pub(crate) wall_style_index: u32,
+    pub(crate) is_bastion_style: bool,
+    pub(crate) is_ruined_circuit: bool,
+    pub(crate) ruin_only_circuit: bool,
+}
+
 /// Emits bastions/towers anchored strictly onto realized wall segments starting at `walls_start_idx`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_wall_anchored_fort_nodes(
     walls: &[CityWallSegment],
     walls_start_idx: usize,
     fort_nodes: &mut Vec<CityFortNode>,
     fort_id: &mut u32,
-    cx: f64,
-    cy: f64,
-    thickness: f64,
-    rank: u32,
-    material: WallMaterial,
-    wall_style_index: u32,
-    is_bastion_style: bool,
-    is_ruined_circuit: bool,
-    ruin_only_circuit: bool,
+    [cx, cy]: [f64; 2],
+    style: CircuitStyle,
 ) {
+    let CircuitStyle {
+        thickness, rank, material, wall_style_index, is_bastion_style, is_ruined_circuit, ruin_only_circuit,
+    } = style;
     let tower_radius = thickness * if is_bastion_style { 1.15 } else { 0.9 };
     let min_node_gap = if ruin_only_circuit {
         110.0

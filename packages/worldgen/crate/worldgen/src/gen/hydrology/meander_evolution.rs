@@ -216,19 +216,12 @@ impl MeanderPass<'_> {
         // Pass 1 gently seeds valley-scale bends; Pass 2 seeds ONLY wide flat lowland alluvial
         // reaches at long Leopold-Wolman scales (`>= 11 * ds`) so narrow creeks never squiggle.
         seed_meander_asymmetry(
-            MigrationGround { surf, grid: self.grid, valley: self.valley, h_source: self.h_source },
-            pts,
+            MigrationGround { surf, grid: self.grid, valley: self.valley, h_source: self.h_source }, pts,
             SeedProfile {
-                elevs0: &p0.elevs,
-                slopes0: &p0.slopes,
-                widths0: &p0.widths,
-                dist_mouth0: &p0.dist_mouth,
+                elevs0: &p0.elevs, slopes0: &p0.slopes, widths0: &p0.widths, dist_mouth0: &p0.dist_mouth,
                 damp_len0: p0.damp_len,
             },
-            self.is_ocean_mouth,
-            self.capture_oxbows,
-            self.decay_min_m,
-            self.belt_mult,
+            self.is_ocean_mouth, self.capture_oxbows, self.decay_min_m, self.belt_mult,
         );
         Some(p0.damp_len)
     }
@@ -301,13 +294,8 @@ impl MeanderPass<'_> {
         let surf = self.surf;
         if self.capture_oxbows {
             mature_floodplain_bend_cutoffs(
-                MigrationGround { surf, grid: self.grid, valley: self.valley, h_source: self.h_source },
-                pts,
-                flux,
-                self.is_lake_outlet,
-                self.is_ocean_mouth,
-                self.decay_min_m,
-                oxbows,
+                MigrationGround { surf, grid: self.grid, valley: self.valley, h_source: self.h_source }, pts, flux,
+                self.is_lake_outlet, self.is_ocean_mouth, self.decay_min_m, oxbows,
             );
             smooth_centerline_dry(surf, pts, 1, 0.16);
         } else {

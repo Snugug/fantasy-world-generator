@@ -2,7 +2,7 @@
 
 use super::build_safe_sea_coordinates::build_safe_sea_coordinates_with_tangent;
 use super::emit_sea_route::RoutesEmitSeaRoute;
-use super::find_sea_path::find_sea_path;
+use super::find_sea_path::{find_sea_path, OceanCellOverrides, SeaEnds};
 use super::land_clearance_at::DEG_TO_RAD;
 use super::river_mouth_exit::RiverMouthExit;
 use super::river_mouth_seam::smooth_mouth_seam;
@@ -73,14 +73,12 @@ impl MouthToHarborLeg<'_> {
         virtual_mouth.lon = mouth_exit.mouth_sea_pt[0];
         virtual_mouth.lat = mouth_exit.mouth_sea_pt[1];
         let Some(sea_leg) = find_sea_path(
-            state,
-            &virtual_mouth,
-            mouth_port,
-            &part.existing_sea_edges,
-            self.d_sea.max(5_000.0) * 4.5,
-            Some(&mut part.route_scratch),
-            Some(&[mouth_exit.mouth_ocean_cell]),
-            Some(&port_harbor.ocean_cells),
+            state, SeaEnds { from_settlement: &virtual_mouth, to_settlement: mouth_port }, &part.existing_sea_edges,
+            self.d_sea.max(5_000.0) * 4.5, Some(&mut part.route_scratch),
+            OceanCellOverrides {
+                start_oceans_override: Some(&[mouth_exit.mouth_ocean_cell]),
+                goal_oceans_override: Some(&port_harbor.ocean_cells),
+            },
             Some(&mut part.harbor_cache),
         ) else {
             return false;
@@ -89,13 +87,8 @@ impl MouthToHarborLeg<'_> {
             return false;
         }
         let sea_coords = build_safe_sea_coordinates_with_tangent(
-            state,
-            &sea_leg.ocean_path,
-            &virtual_mouth,
-            mouth_port,
-            Some(mouth_exit.mouth_sea_pt),
-            Some(port_harbor.sea_pt),
-            Some(&mut part.harbor_cache),
+            state, &sea_leg.ocean_path, SeaEnds { from_settlement: &virtual_mouth, to_settlement: mouth_port },
+            Some(mouth_exit.mouth_sea_pt), Some(port_harbor.sea_pt), Some(&mut part.harbor_cache),
             Some(mouth_exit.exit_dir),
         );
         let mut k = 0usize;

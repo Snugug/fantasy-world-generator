@@ -53,8 +53,7 @@ pub fn dist_sq_point_to_flat_ring(x: f64, y: f64, ring: &[f64]) -> f64 {
     best
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn seg_seg_dist_sq(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> f64 {
+pub fn seg_seg_dist_sq([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2], [dx, dy]: [f64; 2]) -> f64 {
     let d1 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     let d2 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
     if (d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0) {
@@ -206,7 +205,7 @@ pub fn segment_near_ring_edges(ax: f64, ay: f64, bx: f64, by: f64, ring: &[f64],
         if clip_r > 0.0 && is_clip_boundary_edge(ex0, ey0, ex1, ey1, clip_r) { continue; }
         if ex0.max(ex1) < s_min_x || ex0.min(ex1) > s_max_x { continue; }
         if ey0.max(ey1) < s_min_y || ey0.min(ey1) > s_max_y { continue; }
-        let d2 = seg_seg_dist_sq(ax, ay, bx, by, ex0, ey0, ex1, ey1);
+        let d2 = seg_seg_dist_sq([ax, ay], [bx, by], [ex0, ey0], [ex1, ey1]);
         if if pad_m > 0.0 { d2 < pad2 } else { d2 <= 1e-12 } {
             return true;
         }

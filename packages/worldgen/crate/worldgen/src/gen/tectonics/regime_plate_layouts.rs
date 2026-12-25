@@ -1,6 +1,6 @@
 //! Plate layouts for the `shattered` and `fractious` tectonic regimes.
 
-use super::add_plate::{pair_key, RegimePlatesAddPlate};
+use super::add_plate::{pair_key, RegimePlatesAddPlate, PlateSpec};
 use super::build_regime_plates::BuildRegimePlatesArgs;
 use super::build_warp_grid::ContinentTier;
 use crate::core::TectonicCrustKind::{Continental, Oceanic};
@@ -36,7 +36,10 @@ fn add_shattered_fragments(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Regime
         let vx = (dx / len) * rng.range(0.62, 0.92) + rng.range(-0.18, 0.18);
         let vy = (dy / len) * rng.range(0.62, 0.92) + rng.range(-0.18, 0.18);
         let w = rng.range(0.84, 1.02);
-        cont_plates.push(ap.add_plate(args, px, py, Continental, vx, vy, w, 0.12, ContinentTier::Micro, 0));
+        cont_plates.push(ap.add_plate(args, PlateSpec {
+            cx: px, cy: py, crust_kind: Continental, vx, vy, weight: w, sub_seed_spread: 0.12,
+            tier: ContinentTier::Micro, hemisphere: 0,
+        }));
     }
     for i in 0..cont_plates.len() {
         for j in i + 1..cont_plates.len() {
@@ -51,13 +54,25 @@ pub(super) fn add_shattered_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mu
     let (sx, sy) = (args.span_x, args.span_y);
     add_shattered_fragments(args, ap);
     let vy = args.rng.range(-0.16, 0.16);
-    ap.add_plate(args, 0.00 * sx, 0.50 * sy, Oceanic, 0.82, vy, 1.06, 0.22, ContinentTier::None, 0);
+    ap.add_plate(args, PlateSpec {
+        cx: 0.00 * sx, cy: 0.50 * sy, crust_kind: Oceanic, vx: 0.82, vy, weight: 1.06, sub_seed_spread: 0.22,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
     let vy = args.rng.range(-0.16, 0.16);
-    ap.add_plate(args, 1.00 * sx, 0.50 * sy, Oceanic, -0.82, vy, 1.06, 0.22, ContinentTier::None, 0);
+    ap.add_plate(args, PlateSpec {
+        cx: 1.00 * sx, cy: 0.50 * sy, crust_kind: Oceanic, vx: -0.82, vy, weight: 1.06, sub_seed_spread: 0.22,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
     let vx = args.rng.range(-0.16, 0.16);
-    ap.add_plate(args, 0.50 * sx, 1.00 * sy, Oceanic, vx, -0.78, 1.04, 0.22, ContinentTier::None, 0);
+    ap.add_plate(args, PlateSpec {
+        cx: 0.50 * sx, cy: 1.00 * sy, crust_kind: Oceanic, vx, vy: -0.78, weight: 1.04, sub_seed_spread: 0.22,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
     let vx = args.rng.range(-0.16, 0.16);
-    ap.add_plate(args, 0.50 * sx, 0.00 * sy, Oceanic, vx, 0.78, 1.04, 0.22, ContinentTier::None, 0);
+    ap.add_plate(args, PlateSpec {
+        cx: 0.50 * sx, cy: 0.00 * sy, crust_kind: Oceanic, vx, vy: 0.78, weight: 1.04, sub_seed_spread: 0.22,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
 }
 
 /// The six continental plates of `fractious`, each drifting its own way; alternate pairs diverge.
@@ -72,7 +87,10 @@ fn add_fractious_continents(args: &mut BuildRegimePlatesArgs<'_>, ap: &mut Regim
         let ang = rng.range(0.0, PI * 2.0);
         let spd = rng.range(0.45, 0.82);
         let w = rng.range(0.92, 1.12);
-        cont_plates.push(ap.add_plate(args, px, py, Continental, f64::cos(ang) * spd, f64::sin(ang) * spd, w, 0.18, ContinentTier::Secondary, 0));
+        cont_plates.push(ap.add_plate(args, PlateSpec {
+            cx: px, cy: py, crust_kind: Continental, vx: f64::cos(ang) * spd, vy: f64::sin(ang) * spd, weight: w,
+            sub_seed_spread: 0.18, tier: ContinentTier::Secondary, hemisphere: 0,
+        }));
     }
     for i in 0..cont_plates.len() {
         for j in i + 1..cont_plates.len() {
@@ -89,15 +107,33 @@ pub(super) fn add_fractious_plates(args: &mut BuildRegimePlatesArgs<'_>, ap: &mu
     let (sx, sy) = (args.span_x, args.span_y);
     add_fractious_continents(args, ap);
     let (y, vx, vy) = ((0.50 + args.rng.range(-0.08, 0.08)) * sy, args.rng.range(-0.45, 0.45), args.rng.range(-0.45, 0.45));
-    ap.add_plate(args, 0.36 * sx, y, Oceanic, vx, vy, 0.88, 0.20, ContinentTier::None, 0);
+    ap.add_plate(args, PlateSpec {
+        cx: 0.36 * sx, cy: y, crust_kind: Oceanic, vx, vy, weight: 0.88, sub_seed_spread: 0.20,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
     let (y, vx, vy) = ((0.48 + args.rng.range(-0.08, 0.08)) * sy, args.rng.range(-0.45, 0.45), args.rng.range(-0.45, 0.45));
-    ap.add_plate(args, 0.74 * sx, y, Oceanic, vx, vy, 0.86, 0.20, ContinentTier::None, 0);
+    ap.add_plate(args, PlateSpec {
+        cx: 0.74 * sx, cy: y, crust_kind: Oceanic, vx, vy, weight: 0.86, sub_seed_spread: 0.20,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
     let (vx, vy) = (args.rng.range(0.55, 0.82), args.rng.range(-0.2, 0.2));
-    ap.add_plate(args, -0.08 * sx, 0.50 * sy, Oceanic, vx, vy, 0.94, 0.22, ContinentTier::None, 0);
+    ap.add_plate(args, PlateSpec {
+        cx: -0.08 * sx, cy: 0.50 * sy, crust_kind: Oceanic, vx, vy, weight: 0.94, sub_seed_spread: 0.22,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
     let (vx, vy) = (-args.rng.range(0.55, 0.82), args.rng.range(-0.2, 0.2));
-    ap.add_plate(args, 1.08 * sx, 0.50 * sy, Oceanic, vx, vy, 0.94, 0.22, ContinentTier::None, 0);
+    ap.add_plate(args, PlateSpec {
+        cx: 1.08 * sx, cy: 0.50 * sy, crust_kind: Oceanic, vx, vy, weight: 0.94, sub_seed_spread: 0.22,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
     let (vx, vy) = (args.rng.range(-0.2, 0.2), args.rng.range(0.05, 0.2));
-    ap.add_plate(args, 0.50 * sx, 1.16 * sy, Oceanic, vx, vy, 0.88, 0.22, ContinentTier::None, 0);
+    ap.add_plate(args, PlateSpec {
+        cx: 0.50 * sx, cy: 1.16 * sy, crust_kind: Oceanic, vx, vy, weight: 0.88, sub_seed_spread: 0.22,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
     let (vx, vy) = (args.rng.range(-0.2, 0.2), -args.rng.range(0.05, 0.2));
-    ap.add_plate(args, 0.50 * sx, -0.16 * sy, Oceanic, vx, vy, 0.88, 0.22, ContinentTier::None, 0);
+    ap.add_plate(args, PlateSpec {
+        cx: 0.50 * sx, cy: -0.16 * sy, crust_kind: Oceanic, vx, vy, weight: 0.88, sub_seed_spread: 0.22,
+        tier: ContinentTier::None, hemisphere: 0,
+    });
 }

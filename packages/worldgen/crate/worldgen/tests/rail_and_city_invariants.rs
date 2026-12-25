@@ -174,7 +174,7 @@ fn throat_guard_blocks_same_bank_river_intrusion() {
         la: 60.0, lb: 60.0, lead: 60.0, bend: 320.0, reach: 440.0,
         between: ThroatBetween::Fade,
     };
-    let mapped = map_and_guard_throat_point([-10.0, -80.0], &throat, 1, &bell, 0.0, 0.0, 1.0, Some(&guard));
+    let mapped = map_and_guard_throat_point([-10.0, -80.0], &throat, 1, &bell, [0.0, 0.0], 1.0, Some(&guard));
     assert!(
         !classify_point_in_river(&guard, mapped[0], -mapped[1], 0.0).0,
         "throat guard must keep same-bank point out of river: {mapped:?}"

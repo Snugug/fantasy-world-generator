@@ -2,6 +2,7 @@
 //! priorities, prominence thresholds, min/max zooms, 4-way point label placements, and 5-shift
 //! realm title placements (`REALM_TITLE_SHIFTS`).
 
+use crate::bakeoff_tiles::GlyphRun;
 use super::label_mesh::{measure_text, GlyphMeshBuilder};
 use super::labels::{GpuLabelRecord, SYMBOL_KIND_ICON, SYMBOL_KIND_TEXT};
 use super::labels_monotonic::{point_label_text_origins, MonotonicCandidate};
@@ -274,7 +275,11 @@ pub(super) fn emit_point_drafts(
         let first_index = builder.indices.len() as u32;
         let mut per_slot_count = 0u32;
         for (sx, by) in origins {
-            let (_, cnt) = builder.push_text_run(atlas, [d.nx, d.ny], &d.name, sx, by, d.font_size, 0.0, params);
+            let (_, cnt) = builder.push_text_run(
+                atlas, [d.nx, d.ny],
+                GlyphRun { text: &d.name, start_x: sx, baseline_y: by, font_size: d.font_size, tracking: 0.0 },
+                params,
+            );
             per_slot_count = cnt;
         }
         if per_slot_count > 0 {

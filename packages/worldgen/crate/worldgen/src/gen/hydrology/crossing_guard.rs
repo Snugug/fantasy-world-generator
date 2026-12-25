@@ -78,11 +78,8 @@ impl CrossingGuard<'_> {
         if finalized_grid.find_first_crossing_except(&ev.pts, Some(p_slot), pv).is_some() {
             let max_pv = self.delta_apex_by_id.get(&p.id).map(|a| a.saturating_sub(2));
             let Some(res) = attach_acute_confluence_to_parent(
-                surf,
-                finalized_grid,
-                rivers,
-                ParentJoinHint { parent_slot: p_slot, raw_v_hint: pv, max_parent_v: max_pv },
-                &mut ev.pts,
+                surf, finalized_grid, rivers,
+                ParentJoinHint { parent_slot: p_slot, raw_v_hint: pv, max_parent_v: max_pv }, &mut ev.pts,
                 &mut ev.flux,
             ) else {
                 return false;
@@ -111,12 +108,8 @@ impl CrossingGuard<'_> {
         let max_pv = self.delta_apex_by_id.get(&tr_id).map(|a| a.saturating_sub(2));
         let hint = if is_stem { hit_v } else { max_pv.unwrap_or(1) };
         let Some(res) = attach_acute_confluence_to_parent(
-            self.surf,
-            self.finalized_grid,
-            self.rivers,
-            ParentJoinHint { parent_slot: hit_r, raw_v_hint: hint, max_parent_v: max_pv },
-            &mut ev.pts,
-            &mut ev.flux,
+            self.surf, self.finalized_grid, self.rivers,
+            ParentJoinHint { parent_slot: hit_r, raw_v_hint: hint, max_parent_v: max_pv }, &mut ev.pts, &mut ev.flux,
         ) else {
             return false;
         };

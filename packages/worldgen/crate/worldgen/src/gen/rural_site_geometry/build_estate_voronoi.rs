@@ -1,5 +1,6 @@
 //! Build estate voronoi types (`BuildingShape`) for rural site geometry.
 
+use crate::gen::city::cadastral_fields::resolve_parcel_produce::ParcelClimate;
 use super::fence_material_for_style::to_world;
 use super::synthesize_rural_site_geometry::RuralSiteGeometry;
 use crate::core::{encode_meter_ring, rural_site_type_label, CityBuildingFootprint, CityBuildingKind, CityGroundKind, TradeGood};
@@ -23,6 +24,24 @@ pub enum BuildingShape {
     Courtyard,
 }
 
+/// A rectangle in a site's own frame: its centre, width and depth, and its turn from the site's bearing.
+#[derive(Clone, Copy)]
+pub struct LocalRect {
+    pub lx: f64,
+    pub ly: f64,
+    pub w: f64,
+    pub d: f64,
+    pub rot_offset: f64,
+}
+
+/// What a parcel is used for: its label, the good it produces, and its form.
+#[derive(Clone, Copy)]
+pub struct ParcelUse<'p> {
+    pub detail_label: Option<&'p str>,
+    pub produce_good: Option<TradeGood>,
+    pub parcel_form: Option<&'p str>,
+}
+
 impl<'a> RuralSiteGeometry<'a> {
     /// Populates site type label and primary trade good metadata before building estate parcels.
     pub(super) fn init_estate_metadata(&mut self) {
@@ -31,19 +50,15 @@ impl<'a> RuralSiteGeometry<'a> {
     }
 
     /// `pushBuilding(lx, ly, w, d, kind, shape = 'rect', heightClass = 2, roofTone = 0, rotOffset = 0)`.
-    #[allow(clippy::too_many_arguments)]
     pub fn push_building(
         &mut self,
-        lx: f64,
-        ly: f64,
-        w: f64,
-        d: f64,
+        rect: LocalRect,
         kind: CityBuildingKind,
         shape: BuildingShape,
         height_class: u8,
         roof_tone: f64,
-        rot_offset: f64,
     ) {
+        let LocalRect { lx, ly, w, d, rot_offset } = rect;
         let [cx, cy] = to_world(lx, ly, self.cos_a, self.sin_a);
         let b_ang = self.ang + rot_offset;
         let mut hole: Option<Vec<Pt>> = None;
@@ -94,21 +109,16 @@ impl<'a> RuralSiteGeometry<'a> {
     }
 
     /// `pushParcel(lx, ly, w, d, kind, tone, enclosed = false, rotOffset = 0, detailLabel?, produceGood?, parcelForm?)`.
-    #[allow(clippy::too_many_arguments)]
     pub fn push_parcel(
         &mut self,
-        lx: f64,
-        ly: f64,
-        w: f64,
-        d: f64,
+        rect: LocalRect,
         kind: CityGroundKind,
         tone: f64,
         enclosed: bool,
-        rot_offset: f64,
-        detail_label: Option<&str>,
-        produce_good: Option<TradeGood>,
-        parcel_form: Option<&str>,
+        parcel_use: ParcelUse<'_>,
     ) {
+        let ParcelUse { detail_label, produce_good, parcel_form } = parcel_use;
+        let LocalRect { lx, ly, w, d, rot_offset } = rect;
         let [cx, cy] = to_world(lx, ly, self.cos_a, self.sin_a);
         let poly = rect_poly(w, d, self.ang + rot_offset, cx, cy);
         // Unconditional dry-land (including rivers!) and passing road/rail corridor clearance!
@@ -129,12 +139,15 @@ impl<'a> RuralSiteGeometry<'a> {
                 | CityGroundKind::Garden
         ) {
             let roll = self.rng.next();
-            let p = resolve_parcel_produce(kind, site.regime, site.style, self.biome, self.temp_c, self.precip, roll, None);
+            let p = resolve_parcel_produce(
+                kind, site.regime, site.style, self.biome,
+                ParcelClimate { temp_c: self.temp_c, precip_mm: self.precip }, roll, None,
+            );
             (p.label.to_owned(), p.trade_good, p.form.to_owned())
         } else {
             (format!("{} {}", site.specialty, site_type_label), self.primary_good, site_type_label.to_owned())
         };
-        self.push_ground(&poly, kind, tone, 9.0, Some(&label), good, Some(&form));
+        self.push_ground(&poly, kind, tone, Some(&label), good, Some(&form));
         if enclosed {
             self.push_enclosure(&poly, 1.3, 12.0);
         }

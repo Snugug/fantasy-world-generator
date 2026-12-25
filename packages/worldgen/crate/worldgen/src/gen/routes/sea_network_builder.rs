@@ -2,7 +2,7 @@
 //! routes (2B), extracted from `emit_sea_route.rs`.
 
 use super::emit_sea_route::{pair_key_for, RoutesEmitSeaRoute};
-use super::find_sea_path::{find_sea_path, shortest_land_network_distance};
+use super::find_sea_path::{find_sea_path, shortest_land_network_distance, OceanCellOverrides, SeaEnds};
 use super::resolve_settlement_harbor::resolve_settlement_harbor;
 use super::segment_stays_ocean::find_safe_ocean_crossing_in;
 use crate::core::{AdministrativeTier, RouteMedium, Settlement, WorldState};
@@ -131,14 +131,9 @@ fn span_basin_with_sea_routes<'s>(state: &'s WorldState, part: &mut RoutesEmitSe
         let mut bridged = false;
         for &(src, dst, _) in bridge_cands.iter().take(4) {
             let sea_result = find_sea_path(
-                state,
-                src,
-                dst,
-                &part.existing_sea_edges,
-                f64::INFINITY,
+                state, SeaEnds { from_settlement: src, to_settlement: dst }, &part.existing_sea_edges, f64::INFINITY,
                 Some(&mut part.route_scratch),
-                None,
-                None,
+                OceanCellOverrides { start_oceans_override: None, goal_oceans_override: None },
                 Some(&mut part.harbor_cache),
             );
             if let Some(sea_result) = sea_result {
@@ -197,7 +192,12 @@ fn add_regional_sea_links<'s>(state: &'s WorldState, part: &mut RoutesEmitSeaRou
             continue;
         }
         let max_m = regional_sea_max_meters(cand_dist, existing_sea_dist, land_dist, port_links);
-        let Some(sea_result) = find_sea_path(state, a, b, &part.existing_sea_edges, max_m, Some(&mut part.route_scratch), None, None, Some(&mut part.harbor_cache)) else {
+        let Some(sea_result) = find_sea_path(
+            state, SeaEnds { from_settlement: a, to_settlement: b }, &part.existing_sea_edges, max_m,
+            Some(&mut part.route_scratch),
+            OceanCellOverrides { start_oceans_override: None, goal_oceans_override: None },
+            Some(&mut part.harbor_cache),
+        ) else {
             continue;
         };
         if sea_result.ocean_path.is_empty()

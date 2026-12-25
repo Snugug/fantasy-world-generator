@@ -6,7 +6,9 @@ use super::site_build::SiteBuild;
 use super::rail_approach_curve::ApproachObstacles;
 use super::rail_approach_direct::shore_splice_s;
 use super::rail_approach_helpers::{corridor_bank_info, cum_arc, route_local_from_station, sample_at_arc};
-use super::rail_approach_junctions::{finalize_merged_approach, solve_converging_approach, JunctionMergeChoice};
+use super::rail_approach_junctions::{
+    finalize_merged_approach, solve_converging_approach, JunctionMergeChoice, MergeSearch, EnteringRoute,
+};
 use crate::core::{CityRailApproach, CityTransitRailApproaches, RailThroatEnd, RailThroatEnds};
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::station_layout::station_calls::end_of;
@@ -260,8 +262,9 @@ impl<'s, 'a> Solver<'s, 'a> {
         let base_b_s = (j_arc + 460.0).max(f.min_r_hub).max(f.min_dry_s.unwrap_or(0.0)).min(f.max_s);
         let fracs = [base_frac, (base_frac * 0.52).max(0.06), (base_frac * 1.25).min(0.88)];
         let best = solve_converging_approach(
-            &self.b.q, &|sb| self.obs(sb), &ent.pts, &ent.cum, trunk_app,
-            &fracs, base_b_s, j_arc + 220.0, f.max_s, j_raw_idx, f.sb_comp, f.min_dry_s,
+            &self.b.q, &|sb| self.obs(sb),
+            EnteringRoute { ent_pts: &ent.pts, ent_cum: &ent.cum, raw_start_idx: j_raw_idx }, trunk_app,
+            MergeSearch { fracs: &fracs, base_b_s, min_b_s: j_arc + 220.0, max_s: f.max_s }, f.sb_comp, f.min_dry_s,
         )
         .filter(JunctionMergeChoice::is_clean_merge)?;
         Some(finalize_merged_approach(ent.route_id, ent.end, ent.pts[j_raw_idx], trunk_app, best))
@@ -277,8 +280,9 @@ impl<'s, 'a> Solver<'s, 'a> {
         let (trunk_app, _) = &self.solved[&trunk_i];
         let base_b_s = (f.min_r_hub + 220.0).max(f.min_dry_s.unwrap_or(0.0)).min(f.max_s);
         let best = solve_converging_approach(
-            &self.b.q, &|sb| self.obs(sb), &ent.pts, &ent.cum, trunk_app,
-            &[0.55, 0.35, 0.75], base_b_s, 260.0, f.max_s, 0, f.sb_comp, f.min_dry_s,
+            &self.b.q, &|sb| self.obs(sb), EnteringRoute { ent_pts: &ent.pts, ent_cum: &ent.cum, raw_start_idx: 0 },
+            trunk_app, MergeSearch { fracs: &[0.55, 0.35, 0.75], base_b_s, min_b_s: 260.0, max_s: f.max_s },
+            f.sb_comp, f.min_dry_s,
         )
         .filter(JunctionMergeChoice::is_clean_merge)?;
         Some(finalize_merged_approach(ent.route_id, ent.end, ent.pts[0], trunk_app, best))

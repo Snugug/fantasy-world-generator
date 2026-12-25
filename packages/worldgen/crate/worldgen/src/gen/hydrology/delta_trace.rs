@@ -52,15 +52,7 @@ pub fn trace_sinuous_distributary(
     salt: f64,
 ) -> (Vec<Point2D>, bool, Option<Point2D>, f64) {
     let ArmCourse {
-        start,
-        start_heading,
-        target_angle,
-        ang_min,
-        ang_max,
-        expected_len_m,
-        arm_w_m,
-        seek_shore,
-        calm_factor,
+        start, start_heading, target_angle, ang_min, ang_max, expected_len_m, arm_w_m, seek_shore, calm_factor,
     } = course;
     let DeltaSetting { surf, world_grid, self_river_idx } = setting;
     let eff_len = expected_len_m.max(2_600.0);
@@ -251,13 +243,8 @@ impl ArmTracer<'_> {
         }
         self.pts.push(shore);
         align_delta_mouth_incidence(
-            DeltaSetting { surf, world_grid, self_river_idx: self.self_river_idx },
-            self.start,
-            self.arm_w_m,
-            self.existing_arms,
-            &mut self.pts,
-            shore,
-            wn,
+            DeltaSetting { surf, world_grid, self_river_idx: self.self_river_idx }, self.start, self.arm_w_m,
+            self.existing_arms, &mut self.pts, shore, wn,
         );
         let p_prev = self.pts[self.pts.len().saturating_sub(2)];
         let m_lon = surf.m_per_deg_lon(shore[1]);

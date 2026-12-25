@@ -1,5 +1,6 @@
 //! Ordered anchor points of a sea lane with the ocean cell hint of each.
 
+use super::find_sea_path::SeaEnds;
 use super::resolve_settlement_harbor::{resolve_settlement_harbor, HarborCache};
 use super::sea_lane_refine::refine_sea_lane;
 use super::sea_smooth::pick_tangent_lead_to_target;
@@ -176,17 +177,16 @@ impl SeaLaneEnds<'_> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn build_safe_sea_coordinates_with_tangent(
     state: &WorldState,
     ocean_path: &[usize],
-    from_settlement: &Settlement,
-    to_settlement: &Settlement,
+    ends: SeaEnds<'_>,
     from_sea_pt_override: Option<Point2D>,
     to_sea_pt_override: Option<Point2D>,
     mut harbor_cache: Option<&mut HarborCache>,
     from_tangent: Option<[f64; 2]>,
 ) -> Float32Array {
+    let SeaEnds { from_settlement, to_settlement } = ends;
     let from_harbor = resolve_settlement_harbor(state, from_settlement, harbor_cache.as_deref_mut());
     let to_harbor = resolve_settlement_harbor(state, to_settlement, harbor_cache);
     let from = SeaLaneEnd {

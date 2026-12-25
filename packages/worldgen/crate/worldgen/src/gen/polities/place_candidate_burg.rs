@@ -1,6 +1,6 @@
 //! What `settlementsAndPolitiesPlaceCandidateBurg` hands on.
 
-use super::create_stub_settlement::create_stub_settlement;
+use super::create_stub_settlement::{create_stub_settlement, StubSite};
 use super::enforce_polity_culture_majority::enforce_polity_culture_majority;
 use super::name_hydro_and_volcanoes::assign_river_waterfall_and_volcano_names;
 use super::resolve_settlement_anchor::{is_coastal_land_cell, resolve_settlement_anchor, terrain_expansion_multiplier};
@@ -219,15 +219,7 @@ impl<'a> BurgPlacer<'a> {
         let sid = tp.next_settlement_id;
         tp.next_settlement_id += 1;
         tp.settlements.push(create_stub_settlement(
-            sid,
-            burg_name,
-            c,
-            lon,
-            lat,
-            pid,
-            burg_culture_id,
-            state.meta.world_seed,
-            tier,
+            sid, burg_name, StubSite { cell_id: c, lon, lat }, pid, burg_culture_id, state.meta.world_seed, tier,
         ));
     }
 

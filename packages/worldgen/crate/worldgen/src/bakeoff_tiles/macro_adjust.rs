@@ -95,20 +95,35 @@ pub fn adjust_road_runs_ctx(
     runs
 }
 
-#[allow(clippy::too_many_arguments)]
-fn bring_run_into_throat(
-    run: Vec<[f64; 2]>,
-    city: &CityHubAdjustCtx,
-    th: &StationThroat,
+/// Which run this is: its route, the service it carries if it is a service line, whether it calls at
+/// this station, and whether it is in tunnel.
+#[derive(Clone, Copy)]
+struct RunIdentity {
     route_id: u32,
     service_id: Option<u32>,
     for_this_station: bool,
     is_tunnel: bool,
+}
+
+/// How a run is walked into a throat: the squared distance within which it visits the station, and
+/// the longest step it is resampled to.
+#[derive(Clone, Copy)]
+struct ThroatSteps {
     visit_thresh_sq: f64,
     max_step: f64,
+}
+
+fn bring_run_into_throat(
+    run: Vec<[f64; 2]>,
+    city: &CityHubAdjustCtx,
+    th: &StationThroat,
+    id: RunIdentity,
+    steps: ThroatSteps,
     next_runs: &mut Vec<Vec<[f64; 2]>>,
     through_runs: &mut Vec<Vec<[f64; 2]>>,
 ) {
+    let ThroatSteps { visit_thresh_sq, max_step } = steps;
+    let RunIdentity { route_id, service_id, for_this_station, is_tunnel } = id;
     let is_service = service_id.is_some();
     let between = if let Some(sid) = service_id {
         if !city.services_on_tracks.contains(&sid) { ThroatBetween::Keep } else { th.between }
@@ -145,7 +160,7 @@ fn bring_run_into_throat(
     let fine = subdivide_about_station(&bent, th, (12.0 * city.scale).min(max_step).max(6.0));
     let swing = |piece: Vec<[f64; 2]>, use_guard: bool| -> Vec<[f64; 2]> {
         let g = if use_guard { guard } else { None };
-        piece.into_iter().map(|p| map_and_guard_throat_point(p, th, forced_side, &bell, city.origin_x, city.origin_y, city.scale, g)).collect()
+        piece.into_iter().map(|p| map_and_guard_throat_point(p, th, forced_side, &bell, [city.origin_x, city.origin_y], city.scale, g)).collect()
     };
     if eff_between == ThroatBetween::Keep {
         next_runs.push(swing(fine, true));
@@ -178,7 +193,8 @@ pub fn adjust_rail_runs_full(
         if let Some(ref th) = city.throat {
             for run in runs {
                 bring_run_into_throat(
-                    run, city, th, route_id, service_id, for_this, is_tunnel, visit_thresh_sq, max_step, &mut next, through_runs,
+                    run, city, th, RunIdentity { route_id, service_id, for_this_station: for_this, is_tunnel },
+                    ThroatSteps { visit_thresh_sq, max_step }, &mut next, through_runs,
                 );
             }
         } else {

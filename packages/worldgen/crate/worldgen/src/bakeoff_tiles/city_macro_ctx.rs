@@ -139,7 +139,10 @@ fn build_one_city_ctx(
 
     let (hub_shift, deflect_r, has_hub) = hub_target_params(&geom, target, scale);
     let throat = if target == HubTarget::Rail && has_hub {
-        build_station_throat(&geom, s.id, origin_x, origin_y, scale, hub_shift, deflect_r, ref_origin_nx, ref_origin_ny, inv_ref, rail_nodes)
+        build_station_throat(
+            &geom, s.id, PlacedCity { origin_x, origin_y, scale }, hub_shift, deflect_r,
+            RefFrame { ref_origin_nx, ref_origin_ny, inv_ref }, rail_nodes,
+        )
     } else { None };
     let (route_ends, services_on_tracks) = extract_rail_service_maps(&geom);
     let mut max_influence = road_handoff_r.max(deflect_r + len2(hub_shift[0], hub_shift[1]) + 60.0 * scale);
@@ -159,20 +162,33 @@ fn build_one_city_ctx(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_station_throat(
-    geom: &RealizedSettlementGeometry,
-    settlement_id: u32,
+/// A city placed in the reference city's metres: its origin there and the scale of its own metres.
+#[derive(Clone, Copy)]
+struct PlacedCity {
     origin_x: f64,
     origin_y: f64,
     scale: f64,
-    hub_shift: [f64; 2],
-    deflect_r: f64,
+}
+
+/// The reference city's frame: its Mercator origin and its metres per Mercator unit.
+#[derive(Clone, Copy)]
+struct RefFrame {
     ref_origin_nx: f64,
     ref_origin_ny: f64,
     inv_ref: f64,
+}
+
+fn build_station_throat(
+    geom: &RealizedSettlementGeometry,
+    settlement_id: u32,
+    placed: PlacedCity,
+    hub_shift: [f64; 2],
+    deflect_r: f64,
+    frame: RefFrame,
     rail_nodes: &FxHashMap<u32, [f64; 2]>,
 ) -> Option<StationThroat> {
+    let RefFrame { ref_origin_nx, ref_origin_ny, inv_ref } = frame;
+    let PlacedCity { origin_x, origin_y, scale } = placed;
     let hubs = geom.transit_hubs.as_ref()?;
     let ta = hubs.rail_throat_ends_m.a.max(0.0);
     let tb = hubs.rail_throat_ends_m.b.max(0.0);
@@ -195,22 +211,32 @@ fn build_station_throat(
     })
 }
 
-/// Resolves ALL settlements whose padded bounds overlap `[lo, hi]` into `CityHubAdjustCtx`s in
-/// `(origin_nx, origin_ny, merc_per_meter)` city-local meter space.
-#[allow(clippy::too_many_arguments)]
+/// The square about a city that its line overrides are compiled for: its corners `lo` and `hi` and
+/// its centre in normalized Mercator, the Mercator units in a metre there and how many metres one
+/// unit is, and the box the city-local lines are clipped to, in metres.
+#[derive(Clone, Copy)]
+pub struct OverrideWindow {
+    pub lo: [f64; 2],
+    pub hi: [f64; 2],
+    pub origin_nx: f64,
+    pub origin_ny: f64,
+    pub merc_per_meter: f64,
+    pub inv_mpm: f64,
+    pub out_clip: ClipBox,
+}
+
+/// Resolves ALL settlements whose padded bounds overlap the window into `CityHubAdjustCtx`s in the
+/// window's city-local meter space.
 pub fn build_overlapping_city_ctxs(
     world: &LoadedWorld,
     slice_cache: &SliceTileCache,
     self_s: &IndexedSettlement,
     self_geom: &Arc<RealizedSettlementGeometry>,
-    lo: [f64; 2],
-    hi: [f64; 2],
-    origin_nx: f64,
-    origin_ny: f64,
-    merc_per_meter: f64,
+    window: OverrideWindow,
     target: HubTarget,
     rail_nodes: &FxHashMap<u32, [f64; 2]>,
 ) -> Vec<CityHubAdjustCtx> {
+    let OverrideWindow { lo, hi, origin_nx, origin_ny, merc_per_meter, .. } = window;
     let pad = (hi[0] - lo[0]).max(hi[1] - lo[1]) * 0.5;
     let mut cands = Vec::new();
     slice_cache.grids.settlements.collect_sorted([lo[0] - pad, lo[1] - pad], [hi[0] + pad, hi[1] + pad], &mut cands);
@@ -259,21 +285,28 @@ pub fn dedup_local_runs(runs: Vec<Vec<[f64; 2]>>, seen: &mut FxHashSet<(i64, i64
     out
 }
 
+/// How a rail run is drawn: its style pair and two line scalars, whether it is a tunnel and which of
+/// its ends are portals, and whether it is a passing loop.
+#[derive(Clone, Copy)]
+pub struct RailRunLook {
+    pub style: [f32; 2],
+    pub sa: f64,
+    pub sb: f64,
+    pub is_tunnel: bool,
+    pub portal_start: bool,
+    pub portal_end: bool,
+    pub is_passing_loop: bool,
+}
+
 /// Emits local override runs with clip-aware tunnel portal flags & remaining length or passing-loop end taper.
-#[allow(clippy::too_many_arguments)]
 pub fn emit_local_rail_runs(
     runs: &[Vec<[f64; 2]>],
     clip: ClipBox,
-    style: [f32; 2],
-    sa: f64,
-    sb: f64,
-    is_tunnel: bool,
-    portal_start: bool,
-    portal_end: bool,
-    is_passing_loop: bool,
+    look: RailRunLook,
     out: &mut Vec<f32>,
     scratch: &mut Vec<LinePt>,
 ) {
+    let RailRunLook { style, sa, sb, is_tunnel, portal_start, portal_end, is_passing_loop } = look;
     for run in runs {
         if run.len() < 2 { continue; }
         let mut full_len = 0.0;

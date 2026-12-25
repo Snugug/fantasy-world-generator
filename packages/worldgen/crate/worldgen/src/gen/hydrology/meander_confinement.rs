@@ -155,15 +155,7 @@ pub(super) fn is_valid_migration_pt(
     let MigrationGround { surf, valley, .. } = ground;
     let (v_idx, dist_axis) = valley.station(surf, cand);
     let mut sampler = crate::gen::terrain_ground::ground_sampler(surf.tg, surf.state);
-    is_valid_migration_pt_at(
-        ground,
-        cand,
-        (v_idx, dist_axis),
-        limits,
-        vertex,
-        cell_hint,
-        &mut sampler,
-    )
+    is_valid_migration_pt_at(ground, cand, (v_idx, dist_axis), limits, vertex, cell_hint, &mut sampler)
 }
 
 /// What a meandering river moves over: the ground, the other rivers, its valley axis and its source height.

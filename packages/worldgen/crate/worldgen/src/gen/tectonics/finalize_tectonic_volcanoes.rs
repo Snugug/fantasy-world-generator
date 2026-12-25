@@ -1,5 +1,6 @@
 //! Finalizes volcano elevations and cleans 1-cell coastal spikes after sea-contour calibration.
 
+use crate::core::terrain_surface::volcanic_relief::CanonicalCellUv;
 use crate::core::terrain_surface::volcanic_relief::{
     build_volcano_relief_field_from_parts, evaluate_volcanic_relief_at_canonical,
 };
@@ -140,14 +141,8 @@ fn raise_volcanic_relief(meta: &WorldMeta, mesh: &MeshGraph, elev: &mut [f32], p
         let aspect_ratio = span_x / span_y;
         let rot = sheet_uv_transform_flags(meta);
         let field = build_volcano_relief_field_from_parts(
-            kept,
-            meta.world_seed,
-            meta.params.template,
-            aspect_ratio,
-            rot,
-            &meta.bounds,
-            Some(cu.as_slice()),
-            Some(cv.as_slice()),
+            kept, meta.world_seed, meta.params.template, aspect_ratio, rot, &meta.bounds,
+            CanonicalCellUv { u: Some(cu.as_slice()), v: Some(cv.as_slice()) },
         );
         let r = field.aspect_ratio;
         for c in 0..n {

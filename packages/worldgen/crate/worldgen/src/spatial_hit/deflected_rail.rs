@@ -128,18 +128,22 @@ fn min_station_rail_spur_dist_sq(geom: &RealizedSettlementGeometry, dx_m: f64, d
     best
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The nearest rail route found so far and its squared distance, updated in place.
+struct BestRail<'p> {
+    best_rail: &'p mut Option<usize>,
+    best_dist_sq_m: &'p mut f64,
+}
+
 fn hit_test_deflected_route(
     cand: &Settlement,
     rt_idx: usize,
     rt: &Route,
     ctx: &RailDeflectionContext,
-    dx_m: f64,
-    dy_m: f64,
+    [dx_m, dy_m]: [f64; 2],
     radius_m: f64,
-    best_rail: &mut Option<usize>,
-    best_dist_sq_m: &mut f64,
+    best: BestRail<'_>,
 ) {
+    let BestRail { best_rail, best_dist_sq_m } = best;
     let c = rt.coordinates.as_slice();
     let pt_count = c.len() >> 1;
     for k in 0..pt_count.saturating_sub(1) {
@@ -253,17 +257,9 @@ fn hit_test_city_rail_candidate(
     for rt_idx in city_rail_indices {
         let rt = &world.state.routes[rt_idx];
         hit.suppressed_rail_ids.insert(rt.id);
-        hit_test_deflected_route(
-            cand,
-            rt_idx,
-            rt,
-            &ctx,
-            dx_m,
-            dy_m,
-            radius_m,
-            &mut hit.best_rail_idx,
-            &mut hit.best_dist_sq_m,
-        );
+        hit_test_deflected_route(cand, rt_idx, rt, &ctx, [dx_m, dy_m], radius_m, BestRail {
+            best_rail: &mut hit.best_rail_idx, best_dist_sq_m: &mut hit.best_dist_sq_m,
+        });
     }
 }
 

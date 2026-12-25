@@ -1,11 +1,12 @@
 //! Post-pattern transit hub avenues, harbor promenade, station tracks, gate deduplication, and railway crossing geometry.
 
+use super::street_primitives::Spoke;
 use std::f64::consts::PI;
 
 use super::connect_point_to_main_road_network::ConnectOptions;
 use super::generate_street_network::{CrossingEnd, RailHit, StreetNetworkState};
 use super::raw_street_line::{GatePoint, RailAnchorMode, RailStationAnchor, RawStreetLine};
-use super::street_line_emitter::raw_line;
+use super::street_line_emitter::{raw_line, LineLimits};
 use crate::core::{CityRailCrossing, CityStreetTier};
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::landmarks::rail_station_building;
@@ -27,13 +28,11 @@ impl StreetNetworkState {
         if profile.subsurface_flavor == SubsurfaceFlavor::Kiva || profile.subsurface_flavor == SubsurfaceFlavor::Burrow {
             self.add_spoke(
                 ctx,
-                self.contour_angle_rad + PI * 0.25,
-                0.0,
-                self.base_radius_m * 0.55,
-                CityStreetTier::Subterranean,
-                profile.alley_width_m,
-                0.0,
-                true,
+                Spoke {
+                    angle: self.contour_angle_rad + PI * 0.25, r_start: 0.0, r_end: self.base_radius_m * 0.55,
+                    curve_amt: 0.0,
+                },
+                CityStreetTier::Subterranean, profile.alley_width_m, true,
             );
         }
     }
@@ -52,7 +51,9 @@ impl StreetNetworkState {
                 ConnectOptions { allow_station: Some(true), edge_offset_m: Some(0.0), skip_dist_m: Some(12.0), prepend_pts: None },
             );
             let prom_pts: Vec<Pt> = hw.shore_arc.iter().map(|&[px, py]| [px - wn[0] * 16.0, py - wn[1] * 16.0]).collect();
-            self.add_line(ctx, CityStreetTier::Arterial, prom_pts, profile.arterial_width_m, true, false, true);
+            self.add_line(ctx, CityStreetTier::Arterial, prom_pts, profile.arterial_width_m, LineLimits {
+                check_dry: true, clip_to_city: false, allow_station: true,
+            });
         }
     }
 

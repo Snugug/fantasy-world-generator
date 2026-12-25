@@ -6,19 +6,25 @@ use crate::core::{
 };
 use std::collections::BTreeMap;
 
+/// Where a stub settlement stands: its cell and coordinates.
+#[derive(Clone, Copy)]
+pub struct StubSite {
+    pub cell_id: usize,
+    pub lon: f64,
+    pub lat: f64,
+}
+
 /// `createStubSettlement`.
-#[allow(clippy::too_many_arguments)]
 pub fn create_stub_settlement(
     id: u32,
     name: String,
-    cell_id: usize,
-    lon: f64,
-    lat: f64,
+    site: StubSite,
     polity_id: u32,
     culture_id: u32,
     world_seed: u32,
     administrative_tier: AdministrativeTier,
 ) -> Settlement {
+    let StubSite { cell_id, lon, lat } = site;
     let wealth_shares = WealthShares { destitute: 0.1, poor: 0.35, modest: 0.35, affluent: 0.15, elite: 0.05 };
     Settlement {
         id,

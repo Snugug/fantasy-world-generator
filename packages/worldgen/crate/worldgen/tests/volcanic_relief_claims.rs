@@ -4,7 +4,7 @@
 
 use fmg_worldgen::core::terrain_surface::volcanic_relief::{
     build_volcano_relief_field, build_volcano_relief_field_from_parts, evaluate_volcanic_relief_at_canonical,
-    evaluate_volcanic_relief_at_lon_lat, VolcanoReliefField,
+    evaluate_volcanic_relief_at_lon_lat, CanonicalCellUv, VolcanoReliefField,
 };
 use fmg_worldgen::core::terrain_surface::volcanic_relief_profiles::{sample_volcano_spec_canonical, VolcanoReliefSpec};
 use fmg_worldgen::core::world_state::template_map_width::default_map_width_km_for_template;
@@ -57,7 +57,9 @@ fn volcano(id: u32, kind: VolcanoKind, setting: VolcanoTectonicSetting, (lon, la
 
 fn field_of(v: Volcano, template: LandmassTemplate, b: &GeoBounds) -> VolcanoReliefField {
     let aspect_ratio = get_format_landscape_ratio(MapFormatId::R16x9);
-    build_volcano_relief_field_from_parts(&[v], 2026, template, aspect_ratio, 0, b, None, None)
+    build_volcano_relief_field_from_parts(&[v], 2026, template, aspect_ratio, 0, b, CanonicalCellUv {
+        u: None, v: None,
+    })
 }
 
 /// The relief of one volcano of `kind` at the middle of a 6400 km continents map.

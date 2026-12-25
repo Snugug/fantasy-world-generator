@@ -1,6 +1,7 @@
 //! Voronoi parcel seeding, crop/livestock preference resolution, and orchard orientation for
 //! the peri-urban agrarian apron.
 
+use crate::gen::city::cadastral_fields::resolve_parcel_produce::ParcelClimate;
 use super::belt_context::PeriUrbanBelt;
 use super::split_poly_across_segments::fence_material_for_style;
 use crate::core::{AgrarianRegime, ArchitecturalStyle, Biome, CityGroundKind, TradeGood};
@@ -244,12 +245,18 @@ impl PeriUrbanBelt<'_, '_> {
             near_river: Some(near_river),
             is_draft_paddock: Some(is_draft_paddock),
         };
-        resolve_parcel_produce(kind, self.regime, self.style, self.biome, self.climate.temp_c, self.climate.precip, roll, Some(&pctx))
+        resolve_parcel_produce(
+            kind, self.regime, self.style, self.biome,
+            ParcelClimate { temp_c: self.climate.temp_c, precip_mm: self.climate.precip }, roll, Some(&pctx),
+        )
     }
 
     /// Resolves parcel produce with no extra parcel context flags.
     pub fn produce_no_ctx(&self, kind: CityGroundKind, roll: f64) -> ParcelProduceInfo {
-        resolve_parcel_produce(kind, self.regime, self.style, self.biome, self.climate.temp_c, self.climate.precip, roll, None)
+        resolve_parcel_produce(
+            kind, self.regime, self.style, self.biome,
+            ParcelClimate { temp_c: self.climate.temp_c, precip_mm: self.climate.precip }, roll, None,
+        )
     }
 
     pub fn pick_pasture_roll(&self, raw_roll: f64) -> f64 {

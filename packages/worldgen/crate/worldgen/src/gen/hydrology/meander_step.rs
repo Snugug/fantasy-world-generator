@@ -184,12 +184,7 @@ impl MeanderStep {
                 let i = base_i + k;
                 let mut c_hint = if ch_c[k] != 0 { ch_c[k] } else { carry_cell };
                 match vertex_move(
-                    pass,
-                    StepStart { prev, prof, f },
-                    (upstream_min[i], &mut c_hint),
-                    &mut st_c[k],
-                    &mut sampler,
-                    i,
+                    pass, StepStart { prev, prof, f }, (upstream_min[i], &mut c_hint), &mut st_c[k], &mut sampler, i,
                 ) {
                     Move::Hold => {}
                     Move::To(p, d) => {
@@ -273,19 +268,13 @@ fn vertex_move(
     }
     let cand_station = pass.valley.station_near(pass.surf, cand, Some(cur_v));
     let valid = is_valid_migration_pt_at(
-        MigrationGround { surf: pass.surf, grid: pass.grid, valley: pass.valley, h_source: pass.h_source },
-        cand,
+        MigrationGround { surf: pass.surf, grid: pass.grid, valley: pass.valley, h_source: pass.h_source }, cand,
         cand_station,
         MigrationLimits {
-            upstream_elev: upstream_min,
-            freedom: g.freedom,
-            width_m: prof.widths[i],
-            belt_mult: pass.belt_mult,
+            upstream_elev: upstream_min, freedom: g.freedom, width_m: prof.widths[i], belt_mult: pass.belt_mult,
             is_fine_pass: pass.capture_oxbows,
         },
-        ChainVertex { idx: i, n },
-        cell_hint,
-        sampler,
+        ChainVertex { idx: i, n }, cell_hint, sampler,
     );
     if valid {
         *st_cache = (cand, cand_station);

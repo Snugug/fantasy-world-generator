@@ -118,19 +118,11 @@ fn trace_arm(
         let (pts, reached_water, shore, end_heading) = trace_sinuous_distributary(
             DeltaSetting { surf: site.surf, world_grid: site.world_grid, self_river_idx: site.self_river_idx },
             ArmCourse {
-                start: arm.start,
-                start_heading: arm.start_heading,
-                target_angle: target,
-                ang_min: arm.ang_min,
-                ang_max: arm.ang_max,
-                expected_len_m: plan.expected_len,
-                arm_w_m: plan.w_base,
-                seek_shore,
+                start: arm.start, start_heading: arm.start_heading, target_angle: target, ang_min: arm.ang_min,
+                ang_max: arm.ang_max, expected_len_m: plan.expected_len, arm_w_m: plan.w_base, seek_shore,
                 calm_factor: calm,
             },
-            site.mouth_wid,
-            existing,
-            salt,
+            site.mouth_wid, existing, salt,
         );
         TracedArm { pts, reached_water, shore, end_heading }
     };
@@ -221,13 +213,8 @@ fn fork_children(
     let rem = (plan.ray_dist_m - plan.expected_len).max(4_200.0);
     let s: ChildSplitPair =
         split_midfan_sectors(
-            site.surf,
-            FanSplit { end_pt, end_heading, ang_min: arm.ang_min, ang_max: arm.ang_max },
-            rem,
-            site.fan_len * 2.1,
-            site.mouth_wid,
-            arm.is_primary,
-            rng,
+            site.surf, FanSplit { end_pt, end_heading, ang_min: arm.ang_min, ang_max: arm.ang_max }, rem,
+            site.fan_len * 2.1, site.mouth_wid, arm.is_primary, rng,
         );
     let heads = fork_headings(end_heading, &[(s.sec_ang, 1.0 - s.dom_share), (s.dom_ang, s.dom_share)]);
     let child = |head: f64, (lo, hi, ang, dist): (f64, f64, f64, f64), share: f64, w: f64, dominant: bool| ArmSpec {

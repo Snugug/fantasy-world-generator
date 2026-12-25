@@ -1,6 +1,7 @@
 //! Building, landmark, fortification node, peri-urban belt, and micro-label emitters for `city_layers.rs`.
 //! Uses single-triangulation + shadow-offset emission for interior structures and reusable clip scratch.
 
+use super::city_poly_acc::{PolyScratch, QuantizedPoly};
 use super::city_codes::{
     building_role_code, fort_node_role_code, landmark_role_code, project_quantized_into, CITY_CLIP_MAX,
     CITY_CLIP_MIN, LINE_KIND_DIRT_TRACK, ROLE_RUIN_MASONRY, ROLE_SHADOW,
@@ -31,16 +32,8 @@ pub fn emit_buildings(acc: &mut CityTileAcc, p: &CityPlace, list: &[CityBuilding
         let b_attrs = [b.id as f32, style, building_role_code(b.kind), (b.min_zoom * 10 + (b.roof_tone & 3)) as f32];
         acc.buildings.push_with_shadow(
             &mut acc.shadows,
-            &b.ring[..],
-            b.holes.as_ref(),
-            p.ox,
-            p.oy,
-            p.scale,
-            sh,
-            b_attrs,
-            sh_attrs,
-            &mut acc.clip,
-            &mut acc.scratch,
+            QuantizedPoly { outer_q: &b.ring[..], holes_q: b.holes.as_ref(), ox: p.ox, oy: p.oy, scale: p.scale }, sh,
+            b_attrs, sh_attrs, PolyScratch { clip: &mut acc.clip, fill: &mut acc.scratch },
         );
     }
 }
@@ -74,15 +67,8 @@ pub fn emit_fort_nodes(acc: &mut CityTileAcc, p: &CityPlace, geom: &RealizedSett
             (fn_node.min_zoom * 10 + u32::from(ruined) * 3) as f32,
         ];
         acc.buildings.push_quantized_poly(
-            &fn_node.ring[..],
-            None,
-            p.ox,
-            p.oy,
-            p.scale,
-            0.0,
-            attrs,
-            &mut acc.clip,
-            &mut acc.scratch,
+            QuantizedPoly { outer_q: &fn_node.ring[..], holes_q: None, ox: p.ox, oy: p.oy, scale: p.scale }, 0.0,
+            attrs, PolyScratch { clip: &mut acc.clip, fill: &mut acc.scratch },
         );
     }
 }
@@ -114,28 +100,17 @@ pub fn emit_landmarks(acc: &mut CityTileAcc, p: &CityPlace, geom: &RealizedSettl
                 let sh_attrs = [fid, style, ROLE_SHADOW, (lm.min_zoom * 10 + u32::from(part.height_class)) as f32];
                 acc.buildings.push_with_shadow(
                     &mut acc.shadows,
-                    &part.ring[..],
-                    part.holes.as_ref(),
-                    p.ox,
-                    p.oy,
-                    p.scale,
-                    sh,
-                    b_attrs,
-                    sh_attrs,
-                    &mut acc.clip,
-                    &mut acc.scratch,
+                    QuantizedPoly {
+                        outer_q: &part.ring[..], holes_q: part.holes.as_ref(), ox: p.ox, oy: p.oy, scale: p.scale,
+                    },
+                    sh, b_attrs, sh_attrs, PolyScratch { clip: &mut acc.clip, fill: &mut acc.scratch },
                 );
             } else {
                 acc.buildings.push_quantized_poly(
-                    &part.ring[..],
-                    part.holes.as_ref(),
-                    p.ox,
-                    p.oy,
-                    p.scale,
-                    0.0,
-                    b_attrs,
-                    &mut acc.clip,
-                    &mut acc.scratch,
+                    QuantizedPoly {
+                        outer_q: &part.ring[..], holes_q: part.holes.as_ref(), ox: p.ox, oy: p.oy, scale: p.scale,
+                    },
+                    0.0, b_attrs, PolyScratch { clip: &mut acc.clip, fill: &mut acc.scratch },
                 );
             }
         }

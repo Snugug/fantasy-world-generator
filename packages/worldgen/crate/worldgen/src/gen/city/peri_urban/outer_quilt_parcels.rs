@@ -1,6 +1,7 @@
 //! Outer agrarian quilt: river water-meadows, broad regional arable fields, and extensive outer
 //! pastures, each laid out the way the settlement's agrarian regime works its land.
 
+use super::peri_emit::PeriFootprint;
 use super::belt_context::PeriUrbanBelt;
 use super::parcel_classification::{ParcelBody, ParcelProximity};
 use super::parcel_seeding::PeriShape;
@@ -63,7 +64,10 @@ impl PeriUrbanBelt<'_, '_> {
         self.push_enclosure(poly, None);
         if self.rng.next() < 0.28 {
             if let Some(spot) = body.pick_interior_corner(15.0) {
-                self.push_peri_building(spot[0], spot[1], 16.0, 10.0, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 1);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 16.0, d: 10.0, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::Rect, 2, 1,
+                );
             }
         }
     }
@@ -76,7 +80,10 @@ impl PeriUrbanBelt<'_, '_> {
         self.push_enclosure(poly, None);
         if self.rng.next() < 0.26 {
             if let Some(spot) = body.pick_interior_corner(16.0) {
-                self.push_peri_building(spot[0], spot[1], 17.0, 11.0, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 1);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 17.0, d: 11.0, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::Rect, 2, 1,
+                );
             }
         }
     }
@@ -92,7 +99,10 @@ impl PeriUrbanBelt<'_, '_> {
         }
         if self.rng.next() < 0.25 {
             if let Some(spot) = body.pick_interior_corner(14.0) {
-                self.push_peri_building(spot[0], spot[1], 13.0, 9.0, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 1, 0);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 13.0, d: 9.0, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::Rect, 1, 0,
+                );
             }
         }
     }
@@ -139,7 +149,10 @@ impl PeriUrbanBelt<'_, '_> {
         }
         if self.rng.next() < 0.28 {
             if let Some(spot) = body.pick_interior_corner(16.0) {
-                self.push_peri_building(spot[0], spot[1], 16.0, 10.0, cell_ang, CityBuildingKind::Barn, PeriShape::L, 2, 1);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 16.0, d: 10.0, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::L, 2, 1,
+                );
             }
         }
     }
@@ -221,11 +234,17 @@ impl PeriUrbanBelt<'_, '_> {
         }
         if self.rng.next() < 0.24 {
             if let Some(spot) = body.pick_interior_corner(16.0) {
-                self.push_peri_building(spot[0], spot[1], 17.0, 10.5, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 1);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 17.0, d: 10.5, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::Rect, 2, 1,
+                );
                 let cot_x = spot[0] + f64::cos(cell_ang) * 16.0;
                 let cot_y = spot[1] + f64::sin(cell_ang) * 16.0;
                 if point_in_poly(cot_x, cot_y, poly) {
-                    self.push_peri_building(cot_x, cot_y, 11.0, 8.5, cell_ang, CityBuildingKind::Residential, PeriShape::Rect, 1, 0);
+                    self.push_peri_building(
+                        PeriFootprint { x: cot_x, y: cot_y, w: 11.0, d: 8.5, ang: cell_ang },
+                        CityBuildingKind::Residential, PeriShape::Rect, 1, 0,
+                    );
                 }
             }
         }

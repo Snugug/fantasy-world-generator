@@ -259,17 +259,11 @@ impl BendCutoffTrial<'_> {
             let (base_p, disp) = self.bank_migration(s, trial_widths[i], i, freedom, win_taper);
             let cand = surf.offset_m(base_p, -s.normals[i - o][0] * disp, -s.normals[i - o][1] * disp);
             if is_valid_migration_pt(
-                MigrationGround { surf, grid: self.grid, valley: self.valley, h_source: self.h_source },
-                cand,
+                MigrationGround { surf, grid: self.grid, valley: self.valley, h_source: self.h_source }, cand,
                 MigrationLimits {
-                    upstream_elev: run_min_e,
-                    freedom,
-                    width_m: trial_widths[i],
-                    belt_mult: 22.0,
-                    is_fine_pass: true,
+                    upstream_elev: run_min_e, freedom, width_m: trial_widths[i], belt_mult: 22.0, is_fine_pass: true,
                 },
-                ChainVertex { idx: i, n: m },
-                &mut cell_hint,
+                ChainVertex { idx: i, n: m }, &mut cell_hint,
             ) {
                 s.step_base[i - o] = base_p;
                 s.step_disp[i - o] = disp;

@@ -2,10 +2,11 @@
 //! square to its river, or within the slight slant a masonry arch stands, and the road makes for
 //! it from well back, as roads did for the bridges of the Roman, medieval and Renaissance worlds.
 
+use super::terminal_wet_bridge::BridgeLimits;
 use super::bridge_approach_curve::{
     approach_curve, back_off_to_approach_start, push_all, rejoin_after_bridge, LocalMetres,
 };
-use super::river_bridge_probes::{emit_smooth_dry_approach, push_pt_dedup};
+use super::river_bridge_probes::{emit_smooth_dry_approach, push_pt_dedup, BridgeApproach};
 use super::river_crossing_index::RiverCrossingIndex;
 use crate::core::WorldState;
 use crate::gen::polities::rendered_dry_land_index::{get_rendered_dry_land_index, RenderedDryLandIndex};
@@ -55,7 +56,11 @@ pub(super) fn emit_crossing(
         None => {
             *clean = kept;
             let out_in = [-along[0], -along[1]];
-            emit_smooth_dry_approach(cx.state, cx.idx, clean, entry_dry, b0, true, out_in, cx.max_w, cx.min_bridge_w, cx.r, cx.m_per_deg, true);
+            emit_smooth_dry_approach(
+                cx.state, cx.idx, clean,
+                BridgeApproach { from_pt: entry_dry, to_pt: b0, abut_is_to: true, abut_out_dir: out_in },
+                BridgeLimits { max_w: cx.max_w, min_bridge_w: cx.min_bridge_w, m_per_deg: cx.m_per_deg }, cx.r, true,
+            );
         }
     }
     push_pt_dedup(clean, b1);
@@ -73,7 +78,11 @@ pub(super) fn emit_crossing(
             j + 1
         }
         None => {
-            emit_smooth_dry_approach(cx.state, cx.idx, clean, b1, cx.dense[exit_i], false, along, cx.max_w, cx.min_bridge_w, cx.r, cx.m_per_deg, false);
+            emit_smooth_dry_approach(
+                cx.state, cx.idx, clean,
+                BridgeApproach { from_pt: b1, to_pt: cx.dense[exit_i], abut_is_to: false, abut_out_dir: along },
+                BridgeLimits { max_w: cx.max_w, min_bridge_w: cx.min_bridge_w, m_per_deg: cx.m_per_deg }, cx.r, false,
+            );
             exit_i
         }
     }

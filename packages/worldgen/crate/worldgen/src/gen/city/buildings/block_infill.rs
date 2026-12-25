@@ -2,7 +2,7 @@
 //! focused in the urban core (0.08..0.72R) and tapering naturally to the margins.
 
 use super::build_footprint_geometry::find_ward_id_at;
-use super::try_place_building::BuildingPlacer;
+use super::try_place_building::{BuildingPlacer, BuildingPlot};
 use crate::core::{Prng, SettlementScaleBand};
 use crate::gen::city::geom_helpers::CircleOccupancyGrid;
 use crate::gen::city::style_profiles::{BuildingArchetype, CityStyleProfile};
@@ -85,17 +85,11 @@ impl BuildingPlacer<'_, '_> {
         let w = f64::min(self.max_clamped_w, rng.range(cand_style.profile.bldg_min_w, cand_style.profile.bldg_max_w) * size_mult);
         let d = f64::min(self.max_clamped_d, rng.range(cand_style.profile.bldg_min_d, cand_style.profile.bldg_max_d) * size_mult);
         self.try_place_building(
-            rng,
-            occupancy,
-            px,
-            py,
-            w,
-            d,
-            angle_rad,
-            infill.gap,
-            if pass == 0 { 0.62 } else { 0.42 },
-            Some(cand_style),
-            Some(cand_ward_id),
+            rng, occupancy,
+            BuildingPlot {
+                px, py, w, d, angle_rad, gap: infill.gap, street_scale: if pass == 0 { 0.62 } else { 0.42 },
+            },
+            Some(cand_style), Some(cand_ward_id),
         );
     }
 

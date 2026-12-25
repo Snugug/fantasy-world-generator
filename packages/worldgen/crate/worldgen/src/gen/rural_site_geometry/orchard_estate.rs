@@ -1,6 +1,6 @@
 //! Orchard estate for rural site geometry.
 
-use super::build_estate_voronoi::BuildingShape;
+use super::build_estate_voronoi::{BuildingShape, ParcelUse, LocalRect};
 use super::fence_material_for_style::to_world;
 use super::synthesize_rural_site_geometry::RuralSiteGeometry;
 use crate::core::{encode_meter_polyline, AgrarianRegime, CityBuildingKind, CityGroundKind, CityWallSegment, TradeGood};
@@ -65,13 +65,7 @@ impl<'a> RuralSiteGeometry<'a> {
         let axis = RowAxis { angle: solar_axis, cos_s: f64::cos(solar_axis), sin_s: f64::sin(solar_axis) };
         for (ci, poly) in cells.iter().enumerate() {
             self.push_ground(
-                poly,
-                CityGroundKind::Orchard,
-                0.0,
-                9.0,
-                Some(&estate_label),
-                Some(estate_good),
-                Some(site_type_label),
+                poly, CityGroundKind::Orchard, 0.0, Some(&estate_label), Some(estate_good), Some(site_type_label),
             );
             self.push_exterior_fences(ci, &cells);
 
@@ -87,10 +81,24 @@ impl<'a> RuralSiteGeometry<'a> {
             }
         }
         // Estate house, fruit/wine/oil press-house, drying barn
-        self.push_parcel(0.0, 0.0, 56.0, 38.0, CityGroundKind::Plaza, 0.0, true, 0.0, Some("Press Court"), primary_good, Some("Press court"));
-        self.push_building(-14.0, 2.0, 20.0, 14.0, CityBuildingKind::Residential, BuildingShape::Courtyard, 2, 0.0, 0.0);
-        self.push_building(14.0, 4.0, 22.0, 13.0, CityBuildingKind::Brewery, BuildingShape::Rect, 2, 1.0, 0.0);
-        self.push_building(12.0, -11.0, 16.0, 10.0, CityBuildingKind::Barn, BuildingShape::Rect, 1, 2.0, 0.0);
+        self.push_parcel(
+            LocalRect { lx: 0.0, ly: 0.0, w: 56.0, d: 38.0, rot_offset: 0.0 }, CityGroundKind::Plaza, 0.0, true,
+            ParcelUse {
+                detail_label: Some("Press Court"), produce_good: primary_good, parcel_form: Some("Press court"),
+            },
+        );
+        self.push_building(
+            LocalRect { lx: -14.0, ly: 2.0, w: 20.0, d: 14.0, rot_offset: 0.0 }, CityBuildingKind::Residential,
+            BuildingShape::Courtyard, 2, 0.0,
+        );
+        self.push_building(
+            LocalRect { lx: 14.0, ly: 4.0, w: 22.0, d: 13.0, rot_offset: 0.0 }, CityBuildingKind::Brewery,
+            BuildingShape::Rect, 2, 1.0,
+        );
+        self.push_building(
+            LocalRect { lx: 12.0, ly: -11.0, w: 16.0, d: 10.0, rot_offset: 0.0 }, CityBuildingKind::Barn,
+            BuildingShape::Rect, 1, 2.0,
+        );
     }
 
     /// Only draw perimeter fence along exterior edges (never windbreaks cutting through the contiguous grove!)
@@ -172,13 +180,7 @@ impl<'a> RuralSiteGeometry<'a> {
                 let wx = c_stats.cx + u_mid * cos_s - v * sin_s;
                 let wy = c_stats.cy + u_mid * sin_s + v * cos_s;
                 self.push_ground(
-                    &rect_poly(row_len, 3.1, solar_axis, wx, wy),
-                    CityGroundKind::CanopyZone,
-                    3.0,
-                    11.0,
-                    None,
-                    None,
-                    None,
+                    &rect_poly(row_len, 3.1, solar_axis, wx, wy), CityGroundKind::CanopyZone, 3.0, None, None, None,
                 );
             }
             v += row_step;
@@ -220,13 +222,7 @@ impl<'a> RuralSiteGeometry<'a> {
                 let ty = c_stats.cy + lx * sin_s + ly * cos_s;
                 if point_in_poly(tx, ty, canopy_inset) {
                     self.push_ground(
-                        &regular_poly(6.0, tree_r, solar_axis, tx, ty),
-                        CityGroundKind::CanopyZone,
-                        3.0,
-                        11.0,
-                        None,
-                        None,
-                        None,
+                        &regular_poly(6.0, tree_r, solar_axis, tx, ty), CityGroundKind::CanopyZone, 3.0, None, None, None,
                     );
                 }
                 lx += step;

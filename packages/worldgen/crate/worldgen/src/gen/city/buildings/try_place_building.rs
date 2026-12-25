@@ -83,6 +83,19 @@ fn near_any_pt(x: f64, y: f64, pts: &[Pt], radius_m: f64) -> bool {
     false
 }
 
+/// The plot a building is tried on: its centre, width and depth, its bearing, the gap kept to its
+/// neighbours, and the scale of the street it fronts.
+#[derive(Clone, Copy)]
+pub(super) struct BuildingPlot {
+    pub(super) px: f64,
+    pub(super) py: f64,
+    pub(super) w: f64,
+    pub(super) d: f64,
+    pub(super) angle_rad: f64,
+    pub(super) gap: f64,
+    pub(super) street_scale: f64,
+}
+
 impl BuildingPlacer<'_, '_> {
     fn is_blocked_water_area(&self, x: f64, y: f64) -> bool {
         for e in &self.water_area_entries {
@@ -218,21 +231,15 @@ impl BuildingPlacer<'_, '_> {
         resolve_ward_building_kind(base_kind, land_use, &self.ctx.settlement.economy, rng)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn try_place_building(
         &mut self,
         rng: &mut Prng,
         occupancy: &mut CircleOccupancyGrid,
-        px: f64,
-        py: f64,
-        w: f64,
-        d: f64,
-        angle_rad: f64,
-        gap: f64,
-        street_scale: f64,
+        plot: BuildingPlot,
         ward_style_override: Option<PlotStyle>,
         resolved_ward_id: Option<String>,
     ) -> bool {
+        let BuildingPlot { px, py, w, d, angle_rad, gap, street_scale } = plot;
         let footprint_radius = crate::math::len2(w, d) * 0.46;
         let river_pad = footprint_radius * 1.18 + 1.0;
         if !self.ground_is_open(px, py, footprint_radius, river_pad) {

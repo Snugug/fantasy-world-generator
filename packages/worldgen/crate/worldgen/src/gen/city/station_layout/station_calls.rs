@@ -178,19 +178,26 @@ fn least_trains(params: &RailEraParams, kind: RailServiceKind, ends: usize) -> f
     }
 }
 
+/// The station the calls are worked out for: its approaches and axis, whether it is a terminus, and
+/// the goods it handles a day.
+#[derive(Clone, Copy)]
+pub struct StationSetting<'p> {
+    pub approaches: &'p [StationApproach],
+    pub axis_rad: f64,
+    pub terminus: bool,
+    pub goods_tonnes_per_day: f64,
+}
+
 /// Extracts per-pass station calls from the world's rail services and their short workings.
-#[allow(clippy::too_many_arguments)]
 pub fn station_calls(
     settlement: &Settlement,
     services: &[RailService],
     route_ends: &dyn Fn(u32) -> Option<[u32; 2]>,
-    approaches: &[StationApproach],
-    axis_rad: f64,
-    terminus: bool,
-    goods_tonnes_per_day: f64,
+    station: StationSetting<'_>,
     params: &RailEraParams,
     main_line_service_ids: Option<&FxHashSet<u32>>,
 ) -> Vec<StationCall> {
+    let StationSetting { approaches, axis_rad, terminus, goods_tonnes_per_day } = station;
     let mut calls: Vec<StationCall> = Vec::new();
     let handles_goods = goods_tonnes_per_day > NO_GOODS_TONNES_PER_DAY;
     let mut call_of = |service_id: u32,

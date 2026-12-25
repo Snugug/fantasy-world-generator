@@ -3,12 +3,21 @@
 use std::f64::consts::PI;
 
 use super::generate_street_network::StreetNetworkState;
-use super::street_line_emitter::raw_line;
+use super::street_line_emitter::{raw_line, LineLimits};
 use crate::core::{CityStreetTier, SettlementScaleBand};
 use crate::gen::architectural_styles::StreetNetworkPattern;
 use crate::gen::city::geom_helpers::Pt;
 use crate::gen::city::site_context::CitySiteContext;
 use crate::gen::city::style_profiles::WallShape;
+
+/// A radial street: its bearing from the centre, the radii it runs between, and how much it curves.
+#[derive(Clone, Copy)]
+pub(crate) struct Spoke {
+    pub(crate) angle: f64,
+    pub(crate) r_start: f64,
+    pub(crate) r_end: f64,
+    pub(crate) curve_amt: f64,
+}
 
 impl StreetNetworkState {
     /// Computes unstretched core ring radius, active street pattern, axis trig, rectangular grid
@@ -61,18 +70,15 @@ impl StreetNetworkState {
 
     /// Emits a radial spoke from `r_start` to `r_end` along `angle`, stepping inward if needed so
     /// river-crossing spokes begin on dry ground.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_spoke(
         &mut self,
         ctx: &CitySiteContext,
-        angle: f64,
-        r_start: f64,
-        r_end: f64,
+        spoke: Spoke,
         tier: CityStreetTier,
         w: f64,
-        curve_amt: f64,
         clip_to_city: bool,
     ) {
+        let Spoke { angle, r_start, r_end, curve_amt } = spoke;
         if r_end <= r_start + 8.0 {
             return;
         }
@@ -105,7 +111,7 @@ impl StreetNetworkState {
             let a = angle + f64::sin(t * PI) * curve_amt;
             pts.push([cx + f64::cos(a) * r, cy + f64::sin(a) * r]);
         }
-        self.add_line(ctx, tier, pts, w, true, clip_to_city, false);
+        self.add_line(ctx, tier, pts, w, LineLimits { check_dry: true, clip_to_city, allow_station: false });
     }
 
     /// Exact ray-polygon distance from `center` to a polygon along `angle`.
@@ -160,7 +166,7 @@ impl StreetNetworkState {
         }
         // Use clipToCity=false so dry land never tears holes in a circular ring road, while
         // checkDry=true still clips cleanly at genuine ocean/lake shorelines and bridges rivers.
-        self.add_line(ctx, tier, pts, w, true, false, false);
+        self.add_line(ctx, tier, pts, w, LineLimits { check_dry: true, clip_to_city: false, allow_station: false });
     }
 
     /// Emits a circular arc street between angles `a0` and `a1`.
@@ -184,7 +190,7 @@ impl StreetNetworkState {
             let a = a0 + (diff * s as f64) / steps;
             pts.push([self.cx + f64::cos(a) * eff_radius, self.cy + f64::sin(a) * eff_radius]);
         }
-        self.add_line(ctx, tier, pts, w, true, false, false);
+        self.add_line(ctx, tier, pts, w, LineLimits { check_dry: true, clip_to_city: false, allow_station: false });
     }
 
     /// Caps a rectangular grid half-extent inside the envelope along `axis_angle` and its opposite.

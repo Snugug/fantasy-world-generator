@@ -10,7 +10,7 @@ use super::symbol_layout::{
     compute_icon_box, emit_glyph_run, measure_text, settlement_zoom_scale, try_emit_centered, BoxCollisionIndex,
     CenteredSpec, SymbolAcc, PX_TO_TILE,
 };
-use super::types::{GlyphMetricsTable, RawMesh, RANK_MARKER_CHARS};
+use super::types::{GlyphMetricsTable, GlyphRun, RawMesh, RANK_MARKER_CHARS};
 use crate::tile_clip::{ClipBox, TileFrame, TILE_EXTENT};
 
 const SYMBOL_BUF: f64 = 1024.0;
@@ -183,7 +183,10 @@ fn compile_city_labels(cache: &SliceTileCache, atlas: &GlyphMetricsTable, frame:
         tree.insert(bx);
         if s.in_tile {
             let params = [s.font_size as f32, s.halo_width, s.priority, s.text_cat];
-            emit_glyph_run(&mut acc, atlas, s.pt, s.name, sx, by, s.font_size, 0.0, params);
+            emit_glyph_run(
+                &mut acc, atlas, s.pt,
+                GlyphRun { text: s.name, start_x: sx, baseline_y: by, font_size: s.font_size, tracking: 0.0 }, params,
+            );
         }
     }
     acc.into_raw()

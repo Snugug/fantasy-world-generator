@@ -3,7 +3,7 @@
 use super::default_radius_meters_for::default_radius_meters_for;
 use super::describe_rural_site::describe_rural_site;
 use super::generate_rural_economy::PinnedRuralState;
-use super::resolve_mine_deposit::{resolve_agrarian_regime, SiteDescriptor};
+use super::resolve_mine_deposit::{resolve_agrarian_regime, SiteDescriptor, SiteGround};
 use super::route_clearance::RouteClearanceIndex;
 use super::snap_waterfront::ResolvedSiteCoords;
 use super::rural_cell_state::RuralCellState;
@@ -42,15 +42,11 @@ impl SiteSetting<'_> {
     /// `describeRuralSite` for this setting with the given roll.
     fn describe(&self, roll: f64) -> SiteDescriptor {
         describe_rural_site(
-            self.kind,
-            self.regime,
-            self.biome,
-            self.style,
-            self.elev,
-            self.temp,
-            self.seismic,
-            self.on_coast,
-            self.has_tectonics,
+            self.kind, self.regime, self.biome, self.style,
+            SiteGround {
+                elev: self.elev, temp_c: self.temp, seismic: self.seismic, has_tectonics: self.has_tectonics,
+                on_coast: self.on_coast,
+            },
             roll,
         )
     }

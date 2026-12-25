@@ -1,6 +1,7 @@
 //! Inner Von Thünen belt hugging the town edge: market gardens, draft paddocks, riverside
 //! meadows and town pastures.
 
+use super::peri_emit::PeriFootprint;
 use super::belt_context::PeriUrbanBelt;
 use super::parcel_classification::{ParcelBody, ParcelProximity};
 use super::parcel_seeding::PeriShape;
@@ -24,7 +25,10 @@ impl PeriUrbanBelt<'_, '_> {
                 self.push_enclosure(plot, None);
                 let p_stats = polygon_stats(plot);
                 if p_stats.area >= 1200.0 {
-                    self.push_peri_building(p_stats.cx, p_stats.cy, 12.0, 8.0, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 1, 1);
+                    self.push_peri_building(
+                        PeriFootprint { x: p_stats.cx, y: p_stats.cy, w: 12.0, d: 8.0, ang: cell_ang },
+                        CityBuildingKind::Barn, PeriShape::Rect, 1, 1,
+                    );
                 }
             } else {
                 let roll = self.rng.next();
@@ -35,7 +39,10 @@ impl PeriUrbanBelt<'_, '_> {
         }
         if self.quotas.windmills_placed < self.quotas.max_windmills && self.rng.next() < 0.25 {
             self.quotas.windmills_placed += 1;
-            self.push_peri_building(stats.cx, stats.cy, 13.0, 13.0, cell_ang, CityBuildingKind::Mill, PeriShape::Oct, 3, 2);
+            self.push_peri_building(
+                PeriFootprint { x: stats.cx, y: stats.cy, w: 13.0, d: 13.0, ang: cell_ang }, CityBuildingKind::Mill,
+                PeriShape::Oct, 3, 2,
+            );
         }
     }
 
@@ -47,7 +54,10 @@ impl PeriUrbanBelt<'_, '_> {
         self.push_enclosure(poly, None);
         if self.rng.next() < 0.45 {
             if let Some(spot) = body.pick_interior_corner(14.0) {
-                self.push_peri_building(spot[0], spot[1], 16.0, 10.0, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 2);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 16.0, d: 10.0, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::Rect, 2, 2,
+                );
             }
         }
     }
@@ -74,7 +84,10 @@ impl PeriUrbanBelt<'_, '_> {
         }
         if self.rng.next() < 0.45 {
             if let Some(spot) = body.pick_interior_corner(14.0) {
-                self.push_peri_building(spot[0], spot[1], 16.0, 10.0, cell_ang, CityBuildingKind::Barn, PeriShape::Rect, 2, 2);
+                self.push_peri_building(
+                    PeriFootprint { x: spot[0], y: spot[1], w: 16.0, d: 10.0, ang: cell_ang }, CityBuildingKind::Barn,
+                    PeriShape::Rect, 2, 2,
+                );
             }
         }
     }
@@ -91,7 +104,10 @@ impl PeriUrbanBelt<'_, '_> {
         }
         if self.quotas.windmills_placed < self.quotas.max_windmills && self.rng.next() < 0.30 {
             self.quotas.windmills_placed += 1;
-            self.push_peri_building(stats.cx, stats.cy, 13.0, 13.0, cell_ang, CityBuildingKind::Mill, PeriShape::Oct, 3, 2);
+            self.push_peri_building(
+                PeriFootprint { x: stats.cx, y: stats.cy, w: 13.0, d: 13.0, ang: cell_ang }, CityBuildingKind::Mill,
+                PeriShape::Oct, 3, 2,
+            );
         }
     }
 

@@ -112,13 +112,11 @@ impl<'a> RuralSiteGeometry<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn push_ground(
         &mut self,
         raw_pts: &[Pt],
         kind: CityGroundKind,
         tone: f64,
-        _min_zoom: f64,
         detail_label: Option<&str>,
         produce_good: Option<TradeGood>,
         parcel_form: Option<&str>,

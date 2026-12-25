@@ -61,14 +61,7 @@ pub fn build_organic_delta(
         return None;
     }
     let apex = locate_delta_apex(surf, pts, flux, parent_widths, shore_pt, last_conf)?;
-    let fan = discover_coastal_fan_arc(
-        setting,
-        apex.pt,
-        apex.tangent,
-        shore_pt,
-        apex.fan_len,
-        mouth_wid,
-    );
+    let fan = discover_coastal_fan_arc(setting, apex.pt, apex.tangent, shore_pt, apex.fan_len, mouth_wid);
     let sectors = build_apex_sectors(&fan, apex.tangent, apex.shore_ang, apex.fan_len, apex.flux, rng);
     let site = DeltaSite { surf, world_grid, self_river_idx, mouth_wid, shore_pt, fan_len: apex.fan_len };
     let queue = apex_arm_specs(&apex, sectors, root_collar(pts, parent_widths, &apex));
