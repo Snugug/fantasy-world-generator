@@ -10,7 +10,7 @@ use web_sys::WebGl2RenderingContext as GL;
 use crate::bakeoff_runtime::{resolve_slots_into, studio_draw_plan_ref, visible_world_bounds_nx_ny, TileKey};
 
 use super::gl_helpers::flip_rgba_rows_top_down;
-use super::render_exec::{execute_frame_draws, ExecCtx};
+use super::render_exec::{execute_frame_draws, ExecCtx, FrameGlState};
 use super::render_plan::record_frame_draws;
 use super::terrain_rtt::{compute_terrain_tile_elev_cpu, upload_terrain_tile_elev, TerrainTileTex};
 use super::world_gpu::next_gpu_tag;
@@ -101,7 +101,7 @@ impl BakeoffWebGl2GpuEngine {
         }
     }
 
-    pub(super) fn prepare_and_draw_scene(&mut self, now: f64, allow_sync_cities: bool) -> usize {
+    pub(super) fn prepare_and_draw_scene(&mut self, allow_sync_cities: bool) -> usize {
         let Some(att) = self.attached.as_mut() else { return 0 };
         let Some(empty_vao) = self.empty_vao.as_ref() else { return 0 };
 
@@ -150,21 +150,17 @@ impl BakeoffWebGl2GpuEngine {
             &ctx,
             self.theme,
             &self.camera,
-            &mut self.ubos,
-            &mut self.state_cache,
+            FrameGlState {
+                ubos: &mut self.ubos,
+                state: &mut self.state_cache,
+                label_streams: &mut self.label_streams,
+            },
             &self.frame_scratch,
-            now,
         );
         att.cities.pending_count()
     }
 
-    pub(super) fn render_frame_inner(
-        &mut self,
-        now: f64,
-        max_rtt_tiles: u32,
-        allow_sync_cities: bool,
-        wait_gpu_done: bool,
-    ) -> u32 {
+    pub(super) fn render_frame_inner(&mut self, max_rtt_tiles: u32) -> u32 {
         if self.disposed || self.attached.is_none() {
             return 0;
         }
@@ -173,25 +169,22 @@ impl BakeoffWebGl2GpuEngine {
             return 0;
         }
         let remaining_tiles = self.ensure_visible_terrain_tiles(max_rtt_tiles);
-        let pending_cities = self.prepare_and_draw_scene(now, allow_sync_cities);
+        let pending_cities = self.prepare_and_draw_scene(false);
         if let Some(sync) = self.in_flight_sync.take() {
             self.gl.delete_sync(Some(&sync));
         }
-        if wait_gpu_done {
-            self.gl.finish();
-        } else {
-            self.in_flight_sync = self.gl.fence_sync(GL::SYNC_GPU_COMMANDS_COMPLETE, 0);
-            self.gl.flush();
-        }
+        self.in_flight_sync = self.gl.fence_sync(GL::SYNC_GPU_COMMANDS_COMPLETE, 0);
+        self.gl.flush();
         (remaining_tiles + pending_cities) as u32
     }
 
-    pub(super) fn capture_rgba_inner(&mut self) -> Result<Vec<u8>, JsError> {
+    /// Returns `(width, height, RGBA rows top-down)` of the freshly drawn default framebuffer.
+    pub(super) fn capture_rgba_inner(&mut self) -> Result<(u32, u32, Vec<u8>), JsError> {
         if self.disposed || self.attached.is_none() {
             return Err(JsError::new("BakeoffWebGl2GpuEngine not ready for capture"));
         }
         let _ = self.ensure_visible_terrain_tiles(0);
-        let _ = self.prepare_and_draw_scene(0.0, true);
+        let _ = self.prepare_and_draw_scene(true);
         self.gl.finish();
 
         let (w, h) = (self.camera.fb_width() as usize, self.camera.fb_height() as usize);
@@ -203,6 +196,6 @@ impl BakeoffWebGl2GpuEngine {
             )
             .map_err(|e| JsError::new(&format!("readPixels failed: {e:?}")))?;
         flip_rgba_rows_top_down(&mut rgba, w, h);
-        Ok(rgba)
+        Ok((w as u32, h as u32, rgba))
     }
 }

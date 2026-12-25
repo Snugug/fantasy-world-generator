@@ -9,6 +9,7 @@ use super::gl_helpers::{
 };
 
 use super::programs::{ProgramBank, ProgramId};
+use super::render_plan::MAX_CITY_OVERRIDES;
 use super::targets::MrtTargets;
 
 /// Tracks active GL pipeline state to eliminate redundant driver calls across draw passes.
@@ -21,7 +22,9 @@ pub struct GlStateCache {
     scissor_rect: Option<[i32; 4]>,
     aux_write_enabled: Option<bool>,
     tex0_tag: u64,
+    blend: Option<bool>,
     override_count: i32,
+    override_boxes: [f32; MAX_CITY_OVERRIDES * 4],
 }
 
 impl GlStateCache {
@@ -33,6 +36,7 @@ impl GlStateCache {
         self.scissor_rect = None;
         self.aux_write_enabled = None;
         self.tex0_tag = 0;
+        self.blend = None;
         self.override_count = -1;
     }
 
@@ -117,18 +121,35 @@ impl GlStateCache {
     }
 
     #[inline]
-    pub fn set_line_overrides(&mut self, gl: &GL, bank: &ProgramBank, count: i32, boxes: &[f32]) {
-        if self.override_count == count && count == 0 {
+    pub fn set_blend(&mut self, gl: &GL, enabled: bool) {
+        if self.blend == Some(enabled) {
             return;
         }
-        if let Some(ref loc) = bank.line_override_count_loc {
-            gl.uniform1i(Some(loc), count);
+        if enabled {
+            gl.enable(GL::BLEND);
+        } else {
+            gl.disable(GL::BLEND);
+        }
+        self.blend = Some(enabled);
+    }
+
+    /// Sets the `LinePull` program's city override boxes (`[x0, y0, x1, y1]` each, at most
+    /// `MAX_CITY_OVERRIDES`); the program must be the one in use.
+    #[inline]
+    pub fn set_line_overrides(&mut self, gl: &GL, bank: &ProgramBank, boxes: &[f32]) {
+        let boxes = &boxes[..boxes.len().min(self.override_boxes.len())];
+        let count = (boxes.len() / 4) as i32;
+        let same_count = self.override_count == count;
+        if same_count && self.override_boxes[..boxes.len()] == *boxes {
+            return;
+        }
+        if !same_count {
+            gl.uniform1i(bank.line_override_count_loc.as_ref(), count);
+            self.override_count = count;
         }
         if count > 0 {
-            if let Some(ref loc) = bank.line_override_boxes_loc {
-                gl.uniform4fv_with_f32_array(Some(loc), boxes);
-            }
+            gl.uniform4fv_with_f32_array(bank.line_override_boxes_loc.as_ref(), boxes);
+            self.override_boxes[..boxes.len()].copy_from_slice(boxes);
         }
-        self.override_count = count;
     }
 }

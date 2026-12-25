@@ -111,7 +111,7 @@ pub(super) fn exec_city_line(
     state.set_stencil_mode(ctx.gl, stencil);
     state.set_scissor(ctx.gl, None);
     if prog == ProgramId::LinePull {
-        state.set_line_overrides(ctx.gl, ctx.programs, 0, &[]);
+        state.set_line_overrides(ctx.gl, ctx.programs, &[]);
     }
     state.bind_vao(ctx.gl, buf.vao_tag, Some(&buf.vao));
     ubos.bind_slot(ctx.gl, ubo_off);
@@ -138,7 +138,7 @@ pub(super) fn exec_highlight_ring(
     }
     if let Some(stroke) = ctx.highlight_ring.stroke.as_ref() {
         if state.use_program(ctx.gl, ctx.programs, ProgramId::LinePull) {
-            state.set_line_overrides(ctx.gl, ctx.programs, 0, &[]);
+            state.set_line_overrides(ctx.gl, ctx.programs, &[]);
             state.bind_vao(ctx.gl, stroke.vao_tag, Some(&stroke.vao));
             ubos.bind_slot(ctx.gl, casing_ubo);
             ctx.gl.draw_arrays_instanced(GL::TRIANGLES, 0, 6, stroke.seg_count);

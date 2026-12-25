@@ -12,7 +12,7 @@ use crate::bakeoff_runtime::{
 
 use super::cities::CityGpuManager;
 use super::highlight_gpu::HighlightRingGpu;
-use super::label_cull::upload_visible_label_indices;
+use super::label_cull::LabelIndexStreams;
 use super::programs::{ProgramBank, ProgramId};
 use super::render_exec_city::{exec_city_line, exec_city_poly, exec_highlight_ring};
 use super::render_plan::{DrawCmd, FrameScratch};
@@ -35,19 +35,23 @@ pub struct ExecCtx<'a> {
     pub highlight_ring: &'a HighlightRingGpu,
 }
 
-fn begin_scene_fbo(gl: &GL, targets: &MrtTargets, theme: ThemeId, fb_w: i32, fb_h: i32) {
-    targets.bind_scene_fbo(gl);
+/// Binds and clears the scene targets. Whatever ran since the last frame (terrain RTT, buffer
+/// uploads) left the pipeline in a state the cache did not see, so the cache starts over here.
+/// The depth test is never enabled, the stencil clear value is never changed from `0`, and the
+/// blend function is set once at context creation, so none of them is touched per frame.
+fn begin_scene_fbo(ctx: &ExecCtx<'_>, state: &mut GlStateCache, theme: ThemeId, fb_w: i32, fb_h: i32) {
+    let gl = ctx.gl;
+    state.reset();
+    ctx.targets.bind_scene_fbo(gl);
+    state.set_aux_write(gl, ctx.targets, true);
     gl.viewport(0, 0, fb_w, fb_h);
-    gl.disable(GL::SCISSOR_TEST);
-    gl.disable(GL::DEPTH_TEST);
+    state.set_scissor(gl, None);
     let bg = theme_globals(theme).background_color;
     gl.stencil_mask(0xff);
-    gl.clear_stencil(0);
     gl.clear_color(bg[0], bg[1], bg[2], bg[3]);
     gl.clear(GL::COLOR_BUFFER_BIT | GL::STENCIL_BUFFER_BIT);
     gl.clear_bufferfv_with_f32_array(GL::COLOR, 1, &[0.0, 0.0, 0.0, 0.0]);
-    gl.enable(GL::BLEND);
-    gl.blend_func_separate(GL::SRC_ALPHA, GL::ONE_MINUS_SRC_ALPHA, GL::ONE, GL::ONE_MINUS_SRC_ALPHA);
+    state.set_blend(gl, true);
 }
 
 fn exec_terrain(
@@ -113,14 +117,10 @@ fn exec_world_line(
     state.set_stencil_mode(ctx.gl, stencil);
     state.set_scissor(ctx.gl, None);
     if prog == ProgramId::LinePull {
-        if override_count > 0 {
-            let s = override_start as usize;
-            let e = s + (override_count as usize) * 4;
-            let slice = scratch.chunk_override_boxes_fb.get(s..e).unwrap_or(&[]);
-            state.set_line_overrides(ctx.gl, ctx.programs, i32::from(override_count), slice);
-        } else {
-            state.set_line_overrides(ctx.gl, ctx.programs, 0, &[]);
-        }
+        let s = override_start as usize;
+        let e = s + usize::from(override_count) * 4;
+        let boxes = scratch.chunk_override_boxes_fb.get(s..e).unwrap_or(&[]);
+        state.set_line_overrides(ctx.gl, ctx.programs, boxes);
     }
     state.bind_vao(ctx.gl, chunk.vao_tag, Some(&chunk.vao));
     ubos.bind_slot(ctx.gl, ubo_off);
@@ -196,25 +196,38 @@ fn exec_draw_cmd(
     }
 }
 
-fn draw_post_process(ctx: &ExecCtx<'_>, theme: ThemeId, fb_w: i32, fb_h: i32) {
+fn draw_post_process(
+    ctx: &ExecCtx<'_>,
+    state: &mut GlStateCache,
+    theme: ThemeId,
+    fb_w: i32,
+    fb_h: i32,
+) {
     let gl = ctx.gl;
-    gl.disable(GL::SCISSOR_TEST);
-    gl.disable(GL::STENCIL_TEST);
+    state.set_scissor(gl, None);
+    state.set_stencil_mode(gl, StencilMode::None);
     ctx.targets.resolve_and_invalidate(gl);
 
     gl.bind_framebuffer(GL::FRAMEBUFFER, None);
     gl.viewport(0, 0, fb_w, fb_h);
-    gl.disable(GL::BLEND);
+    state.set_blend(gl, false);
     let post_id = ProgramId::from_post_process(post_process_for_theme(theme));
-    let Some(prog) = ctx.programs.get(post_id) else { return };
-    gl.use_program(Some(prog));
-    gl.active_texture(GL::TEXTURE0);
-    gl.bind_texture(GL::TEXTURE_2D, ctx.targets.color_tex());
-    gl.active_texture(GL::TEXTURE1);
-    gl.bind_texture(GL::TEXTURE_2D, ctx.targets.aux_tex());
-    gl.bind_vertex_array(Some(ctx.empty_vao));
-    gl.draw_arrays(GL::TRIANGLES, 0, 3);
-    gl.bind_vertex_array(None);
+    if state.use_program(gl, ctx.programs, post_id) {
+        gl.active_texture(GL::TEXTURE0);
+        gl.bind_texture(GL::TEXTURE_2D, ctx.targets.color_tex());
+        gl.active_texture(GL::TEXTURE1);
+        gl.bind_texture(GL::TEXTURE_2D, ctx.targets.aux_tex());
+        state.bind_vao(gl, ctx.empty_vao_tag, Some(ctx.empty_vao));
+        gl.draw_arrays(GL::TRIANGLES, 0, 3);
+    }
+    state.bind_vao(gl, 0, None);
+}
+
+/// The engine's GL-side bookkeeping that a frame updates as it draws.
+pub struct FrameGlState<'a> {
+    pub ubos: &'a mut UboRing,
+    pub state: &'a mut GlStateCache,
+    pub label_streams: &'a mut LabelIndexStreams,
 }
 
 /// Uploads the frame UBO ring + culled label EBOs, runs all recorded draws, and post-processes.
@@ -222,26 +235,25 @@ pub fn execute_frame_draws(
     ctx: &ExecCtx<'_>,
     theme: ThemeId,
     cam: &CameraState,
-    ubos: &mut UboRing,
-    state: &mut GlStateCache,
+    glst: FrameGlState<'_>,
     scratch: &FrameScratch,
-    now_ms: f64,
 ) {
+    let FrameGlState { ubos, state, label_streams } = glst;
     let (fb_w, fb_h) = (cam.fb_width() as i32, cam.fb_height() as i32);
-    let frame_ubo = build_frame_uniforms(theme, cam, (now_ms * 0.001) as f32);
-    ubos.upload_frame_and_ring(ctx.gl, &frame_ubo);
+    ubos.upload_frame_and_ring(ctx.gl, &build_frame_uniforms(theme, cam));
 
-    ctx.gl.bind_vertex_array(None);
-    upload_visible_label_indices(ctx.gl, &ctx.world_bufs.world_labels.ebo, &scratch.world_label_indices);
-    upload_visible_label_indices(ctx.gl, &ctx.cities.shared_label_ebo, &scratch.city_label_indices);
+    let world_labels = &ctx.world_bufs.world_labels;
+    label_streams.world.upload(ctx.gl, &world_labels.ebo, world_labels.ebo_tag, &scratch.world_label_indices);
+    label_streams.city.upload(
+        ctx.gl,
+        &ctx.cities.shared_label_ebo,
+        ctx.cities.shared_label_ebo_tag,
+        &scratch.city_label_indices,
+    );
 
-    begin_scene_fbo(ctx.gl, ctx.targets, theme, fb_w, fb_h);
-    state.reset();
-
+    begin_scene_fbo(ctx, state, theme, fb_w, fb_h);
     for &cmd in &scratch.commands {
         exec_draw_cmd(ctx, ubos, state, scratch, cam.zoom, cmd);
     }
-    state.set_aux_write(ctx.gl, ctx.targets, true);
-    state.bind_vao(ctx.gl, 0, None);
-    draw_post_process(ctx, theme, fb_w, fb_h);
+    draw_post_process(ctx, state, theme, fb_w, fb_h);
 }

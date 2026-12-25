@@ -119,6 +119,7 @@ pub struct CityGpuManager {
     ready: ReadyCityQueue,
     rural: RuralSiteGpuStore,
     pub shared_label_ebo: WebGlBuffer,
+    pub shared_label_ebo_tag: u64,
     cand_scratch: Vec<u32>,
 }
 
@@ -133,6 +134,7 @@ impl CityGpuManager {
             ready: Arc::new(Mutex::new(Vec::new())),
             rural: RuralSiteGpuStore::new(),
             shared_label_ebo,
+            shared_label_ebo_tag: next_gpu_tag(),
             cand_scratch: Vec::with_capacity(16),
         })
     }

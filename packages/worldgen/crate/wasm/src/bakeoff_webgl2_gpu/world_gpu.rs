@@ -130,6 +130,7 @@ pub struct GpuWorldLabelsBuf {
     pub vao_tag: u64,
     pub vbo: Option<WebGlBuffer>,
     pub ebo: WebGlBuffer,
+    pub ebo_tag: u64,
 }
 
 impl GpuWorldLabelsBuf {
@@ -138,7 +139,7 @@ impl GpuWorldLabelsBuf {
         gl.bind_buffer(GL::ELEMENT_ARRAY_BUFFER, Some(&ebo));
         gl.buffer_data_with_i32(GL::ELEMENT_ARRAY_BUFFER, 4, GL::STREAM_DRAW);
         if labels.mesh.vertices.is_empty() {
-            return Ok(Self { vao: None, vao_tag: 0, vbo: None, ebo });
+            return Ok(Self { vao: None, vao_tag: 0, vbo: None, ebo, ebo_tag: next_gpu_tag() });
         }
         let vao = gl.create_vertex_array().ok_or("create_vertex_array (world labels) failed")?;
         let vbo = gl.create_buffer().ok_or("create_buffer (world label VBO) failed")?;
@@ -148,7 +149,7 @@ impl GpuWorldLabelsBuf {
         gl.buffer_data_with_u8_array(GL::ARRAY_BUFFER, vb, GL::STATIC_DRAW);
         configure_symbol_vao(gl, &vbo, &ebo);
         gl.bind_vertex_array(None);
-        Ok(Self { vao: Some(vao), vao_tag: next_gpu_tag(), vbo: Some(vbo), ebo })
+        Ok(Self { vao: Some(vao), vao_tag: next_gpu_tag(), vbo: Some(vbo), ebo, ebo_tag: next_gpu_tag() })
     }
 
     pub fn dispose(self, gl: &GL) {

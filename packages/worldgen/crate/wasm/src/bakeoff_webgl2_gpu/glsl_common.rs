@@ -13,7 +13,7 @@ layout(std140) uniform FrameBlock {
   float pixel_ratio;
   vec2 sun_dir;
   float px_per_meter;
-  float time;
+  float _pad_time;
   uint theme_mode;
   uint _pad0;
   float grain_strength;

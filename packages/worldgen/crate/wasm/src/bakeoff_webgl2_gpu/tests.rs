@@ -1,7 +1,7 @@
 //! Unit tests for the Studio WebGL2 GPU-First Engine (`bakeoff_webgl2_gpu`): GLSL 300 es
 //! composition across all 14 programs, `std140` UBO alignment, 2048-wide 2D data textures,
 //! highlight ring RTC geometry, fast 8×8 px `u64` label collision with visibility masks &
-//! and `DrawnSymbolBox` snapshots.
+//! and drawn-symbol snapshots.
 
 use fmg_worldgen::bakeoff_world_gpu::{
     GpuLabelRecord, StudioLayerId, SYMBOL_KIND_ICON, SYMBOL_KIND_TEXT,
@@ -201,8 +201,8 @@ fn label_cull_respects_visibility_mask_priority_and_records_drawn_snapshot() {
     assert_eq!(buckets[city_bucket], (0..18).collect::<Vec<u32>>());
     assert!(buckets[volc_bucket].is_empty());
 
-    // Verify 12-float DrawnSymbolBox snapshot.
-    let snap = grid.pack_drawn_symbols_f32();
+    // Verify the 12-float drawn-symbol snapshot.
+    let snap = grid.drawn_symbols_packed();
     assert_eq!(snap.len(), 2 * DRAWN_SYMBOL_STRIDE);
     assert_eq!(snap[8], 14.0);
     assert_eq!(snap[9], StudioLayerId::CityLabels as u32 as f32);
@@ -226,7 +226,7 @@ fn label_cull_respects_visibility_mask_priority_and_records_drawn_snapshot() {
     let accepted2 = grid.cull_world_into(&cam, vis_both, &[hidden_volc, icon, name, dup], &src_indices, &mut buckets);
     assert_eq!(accepted2, 3);
     assert_eq!(buckets[volc_bucket], (24..30).collect::<Vec<u32>>());
-    assert_eq!(grid.drawn_symbols().len(), 3);
+    assert_eq!(grid.drawn_symbols_packed().len(), 3 * DRAWN_SYMBOL_STRIDE);
 }
 
 #[test]
@@ -359,4 +359,15 @@ fn region_invalidation_tile_overlap_matches_mercator_footprints() {
     assert!(tile_overlaps_merc_bounds(TileKey::new(2, 1, 1), bounds));
     assert!(!tile_overlaps_merc_bounds(TileKey::new(2, 0, 0), bounds));
     assert!(!tile_overlaps_merc_bounds(TileKey::new(2, 2, 2), bounds));
+}
+
+#[test]
+fn label_index_stream_uploads_only_when_the_buffer_would_change() {
+    let mut stream = super::label_cull::LabelIndexStream::default();
+    assert!(stream.needs_upload(7, &[0, 1, 2]), "first indices must be sent");
+    assert!(!stream.needs_upload(7, &[0, 1, 2]), "a still camera sends nothing");
+    assert!(!stream.needs_upload(7, &[]), "nothing drawn leaves the buffer alone");
+    assert!(!stream.needs_upload(7, &[0, 1, 2]), "the buffer still holds the last indices");
+    assert!(stream.needs_upload(7, &[0, 1, 5]), "changed indices must be sent");
+    assert!(stream.needs_upload(8, &[0, 1, 5]), "a new buffer holds nothing yet");
 }

@@ -130,8 +130,8 @@ pub struct FrameUniforms {
     pub sun_dir: [f32; 2],
     /// CSS pixels per physical meter at viewport center latitude (offset 24, 4 B).
     pub px_per_meter: f32,
-    /// Animation time in seconds (`nowMs * 0.001`) (offset 28, 4 B).
-    pub time: f32,
+    /// Unused slot (`0.0`) that keeps `theme_mode` at offset 32 (offset 28, 4 B).
+    pub _pad_time: f32,
     /// Theme mode (`0u` = Clean Atlas, `1u` = Fantasy Parchment) (offset 32, 4 B).
     pub theme_mode: u32,
     /// Alignment padding (`0u`) (offset 36, 4 B).

@@ -22,7 +22,7 @@ fn frame_uniforms_exact_128_byte_std140_layout() {
     assert_eq!(offset_of!(FrameUniforms, pixel_ratio), 12);
     assert_eq!(offset_of!(FrameUniforms, sun_dir), 16);
     assert_eq!(offset_of!(FrameUniforms, px_per_meter), 24);
-    assert_eq!(offset_of!(FrameUniforms, time), 28);
+    assert_eq!(offset_of!(FrameUniforms, _pad_time), 28);
     assert_eq!(offset_of!(FrameUniforms, theme_mode), 32);
     assert_eq!(offset_of!(FrameUniforms, _pad0), 36);
     assert_eq!(offset_of!(FrameUniforms, grain_strength), 40);

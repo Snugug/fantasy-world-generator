@@ -11,6 +11,8 @@ import {
 } from './renderer-host-state.js';
 
 const EMPTY_RING = new Float64Array(0);
+/** Workers have `requestAnimationFrame` wherever an `OffscreenCanvas` draws; tests may not. */
+const HAS_RAF = typeof requestAnimationFrame === 'function';
 const host = createRendererHostState();
 
 function recordFrameSeq(seq?: number): void {
@@ -34,7 +36,7 @@ function scheduleRenderFrame(): void {
     clearTimeout(host.continueTimer);
     host.continueTimer = null;
   }
-  if (typeof requestAnimationFrame === 'function') {
+  if (HAS_RAF) {
     host.rafId = requestAnimationFrame(() => {
       host.rafId = null;
       executeRenderFrame();
@@ -96,7 +98,7 @@ function createEngineForCanvas(msg: Extract<WorkerRequest, { type: 'attachCanvas
     msg.heightCssPx,
     msg.dpr,
     msg.styleId,
-  ) as StudioWebGl2GpuEngine;
+  );
   host.engine = eng;
   applyCachedEngineState(host, eng);
   if (host.pendingWorld !== null) {
@@ -149,10 +151,8 @@ function postFrameRendered(
 function executeRenderFrame(): void {
   clearRetryTimer();
   if (!host.engine || !host.attachedState) return;
-  const hasRaf = typeof requestAnimationFrame === 'function';
   if (host.inFlightFrame !== null) {
-    const done = typeof host.engine.poll_gpu_fence === 'function' ? host.engine.poll_gpu_fence() : true;
-    if (!done) {
+    if (!host.engine.poll_gpu_fence()) {
       scheduleContinuationFrame(host.lastRenderMs);
       return;
     }
@@ -169,13 +169,12 @@ function executeRenderFrame(): void {
   const frameStart = performance.now();
   const tileBudget = host.firstPaint === 'page-camera' ? 0 : MAX_RTT_TILES_PER_FRAME;
   // Terrain tiles still to draw plus towns still to prepare, as the engine counts them.
-  const pendingTiles = host.engine.render_frame(frameStart, tileBudget, false, false);
+  const pendingTiles = host.engine.render_frame(tileBudget);
   const renderMs = performance.now() - frameStart;
   host.lastRenderMs = renderMs;
   if (pendingTiles === 0) host.firstPaint = null;
   const visibleSymbols = host.engine.visible_symbols_snapshot();
-  const signaled =
-    !hasRaf || typeof host.engine.poll_gpu_fence !== 'function' ? true : host.engine.poll_gpu_fence();
+  const signaled = !HAS_RAF || host.engine.poll_gpu_fence();
   if (signaled && !host.dirtyWhileInFlight) {
     postFrameRendered(frameSeq, pendingTiles, visibleSymbols);
     if (pendingTiles > 0) scheduleContinuationFrame(renderMs);
@@ -314,13 +313,12 @@ export function handleCaptureRgba(msg: Extract<WorkerRequest, { type: 'captureRg
     self.postMessage(err);
     return;
   }
-  const rgba = host.engine.capture_rgba();
-  const dims = host.engine.capture_dims();
+  const { width, height, rgba } = host.engine.capture_rgba();
   const response: WorkerResponse = {
     type: 'capturedRgba',
     requestId: msg.requestId,
-    width: dims[0] ?? 0,
-    height: dims[1] ?? 0,
+    width,
+    height,
     rgba,
   };
   if (rgba.buffer instanceof ArrayBuffer) {

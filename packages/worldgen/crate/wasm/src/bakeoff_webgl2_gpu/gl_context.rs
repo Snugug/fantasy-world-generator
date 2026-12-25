@@ -60,5 +60,7 @@ pub fn create_webgl2_gpu_context(canvas: &OffscreenCanvas) -> Result<(GL, GlCaps
         float_linear: has("OES_texture_float_linear"),
         is_software_renderer: detect_software_renderer(&gl),
     };
+    // The one blend function every blended pass uses; nothing changes it afterwards.
+    gl.blend_func_separate(GL::SRC_ALPHA, GL::ONE_MINUS_SRC_ALPHA, GL::ONE, GL::ONE_MINUS_SRC_ALPHA);
     Ok((gl, caps))
 }
