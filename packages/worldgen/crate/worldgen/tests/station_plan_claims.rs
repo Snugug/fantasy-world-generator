@@ -137,7 +137,10 @@ fn a_non_stopping_goods_train_at_a_victorian_country_station_needs_no_through_tr
 
 // ---- Track counts move the right way with traffic and the cap
 
-fn scenarios() -> Vec<(&'static str, fn(f64) -> Vec<StationCall>)> {
+/// A named traffic pattern: the calls it makes at `n` trains a day.
+type Scenario = (&'static str, fn(f64) -> Vec<StationCall>);
+
+fn scenarios() -> Vec<Scenario> {
     vec![
         ("one through service", |n| vec![through(1, n)]),
         ("three through services", |n| vec![through(1, n), through(2, n), through(3, n)]),

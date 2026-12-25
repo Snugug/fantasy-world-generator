@@ -320,10 +320,10 @@ impl RouteClearanceIndex {
         lon: f64,
         lat: f64,
         hint_cell: u32,
-    ) -> Option<(u32, f64, f64, Option<f64>, bool, Option<bool>)> {
+    ) -> Option<super::snap_waterfront::ResolvedSiteCoords> {
         use super::snap_shoreline::{find_nearest_dry_cell, is_near_real_river, snap_saltworks_to_shoreline};
-        use super::snap_waterfront::snap_to_flowing_river_bank;
-        let (final_lon, final_lat, orient, on_river, on_coast_opt) = match kind {
+        use super::snap_waterfront::{snap_to_flowing_river_bank, ResolvedSiteCoords};
+        let (lon, lat, waterfront_orient, on_river, on_coast) = match kind {
             RuralSiteKind::Watermill => {
                 let s = snap_to_flowing_river_bank(state, self, lon, lat, 12_000.0, true)?;
                 (s.lon, s.lat, Some(s.orientation_rad), true, Some(false))
@@ -343,7 +343,7 @@ impl RouteClearanceIndex {
                 (dx, dy, None, near_riv, None)
             }
         };
-        let bound_cell = find_nearest_dry_cell(state, final_lon, final_lat, hint_cell);
-        Some((bound_cell, final_lon, final_lat, orient, on_river, on_coast_opt))
+        let cell = find_nearest_dry_cell(state, lon, lat, hint_cell);
+        Some(ResolvedSiteCoords { cell, lon, lat, waterfront_orient, on_river, on_coast })
     }
 }

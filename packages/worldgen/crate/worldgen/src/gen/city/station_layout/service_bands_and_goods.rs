@@ -46,6 +46,11 @@ struct GoodsWorking {
 }
 
 /// Records `id` under key `k` at most once while preserving insertion order.
+/// The sorted service ids on each track.
+type TrackBandIds = FxHashMap<usize, Vec<u32>>;
+/// The sorted service ids on each throat-end running line.
+type RunBandIds = FxHashMap<(StationEnd, StationDir), Vec<u32>>;
+
 fn note_id<K: std::hash::Hash + Eq>(m: &mut FxHashMap<K, Vec<u32>>, k: K, id: u32) {
     let l = m.entry(k).or_default();
     if !l.contains(&id) {
@@ -56,8 +61,8 @@ fn note_id<K: std::hash::Hash + Eq>(m: &mut FxHashMap<K, Vec<u32>>, k: K, id: u3
 /// Sets a path's stripe bands: its slot among its track's services blended into its slot on each end's running line.
 fn set_path_bands(
     p: &mut StationServicePath,
-    on_track_ids: &FxHashMap<usize, Vec<u32>>,
-    on_run_ids: &FxHashMap<(StationEnd, StationDir), Vec<u32>>,
+    on_track_ids: &TrackBandIds,
+    on_run_ids: &RunBandIds,
 ) {
     let own = &on_track_ids[&p.track];
     let n_t = own.len() as f64;
@@ -293,9 +298,9 @@ impl<'t> ServiceAssignmentState<'t> {
     }
 
     /// Collects sorted service ids per track and per throat-end running line for stripe band layout.
-    fn band_ids(&self) -> (FxHashMap<usize, Vec<u32>>, FxHashMap<(StationEnd, StationDir), Vec<u32>>) {
-        let mut on_track_ids: FxHashMap<usize, Vec<u32>> = FxHashMap::default();
-        let mut on_run_ids: FxHashMap<(StationEnd, StationDir), Vec<u32>> = FxHashMap::default();
+    fn band_ids(&self) -> (TrackBandIds, RunBandIds) {
+        let mut on_track_ids = TrackBandIds::default();
+        let mut on_run_ids = RunBandIds::default();
         for p in &self.paths {
             note_id(&mut on_track_ids, p.track, p.service_id);
             if let Some(f) = p.from {

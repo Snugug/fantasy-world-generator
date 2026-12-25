@@ -14,8 +14,12 @@ use crate::gen::city::site_context::get_world_water_index::{get_world_water_inde
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// What a cached water index was built from: the world seed, the river count and the first
+/// river's length.
+type WaterIndexKey = (u32, usize, usize);
+
 thread_local! {
-    static RURAL_WATER_IDX_CACHE: RefCell<Option<((u32, usize, usize), Rc<CachedWorldWaterIndex>)>> =
+    static RURAL_WATER_IDX_CACHE: RefCell<Option<(WaterIndexKey, Rc<CachedWorldWaterIndex>)>> =
         const { RefCell::new(None) };
 }
 

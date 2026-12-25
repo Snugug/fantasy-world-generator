@@ -5,6 +5,7 @@ use super::describe_rural_site::describe_rural_site;
 use super::generate_rural_economy::PinnedRuralState;
 use super::resolve_mine_deposit::{resolve_agrarian_regime, SiteDescriptor};
 use super::route_clearance::RouteClearanceIndex;
+use super::snap_waterfront::ResolvedSiteCoords;
 use super::rural_cell_state::RuralCellState;
 use super::site_candidates::{IsTooClose, SiteCandidate, SiteCandidatePool};
 use crate::core::{
@@ -135,7 +136,7 @@ impl<'a> RuralSitePlacer<'a> {
         let Some(resolved) = self.route_clear.resolve_rural_site_coords(state, kind, raw_lon, raw_lat, orig_c) else {
             return false;
         };
-        let (c, lon, lat) = (resolved.0, resolved.1, resolved.2);
+        let (c, lon, lat) = (resolved.cell, resolved.lon, resolved.lat);
         if self.used_site_cells.contains(&c) || self.is_too_close.call(lon, lat, spacing_mult) {
             return false;
         }
@@ -169,14 +170,10 @@ impl<'a> RuralSitePlacer<'a> {
     }
 
     /// Reads the culture, climate and terrain of the resolved cell and derives the site's seed.
-    fn site_setting(
-        &self,
-        kind: RuralSiteKind,
-        resolved: (u32, f64, f64, Option<f64>, bool, Option<bool>),
-    ) -> SiteSetting<'a> {
+    fn site_setting(&self, kind: RuralSiteKind, resolved: ResolvedSiteCoords) -> SiteSetting<'a> {
         let (state, b_part) = (self.state, &*self.b_part);
         let cells = &state.cells;
-        let (c, lon, lat, waterfront_orient, on_river, on_coast_opt) = resolved;
+        let ResolvedSiteCoords { cell: c, lon, lat, waterfront_orient, on_river, on_coast: on_coast_opt } = resolved;
         let cu = c as usize;
         let culture_id = cells.culture_id[cu] as u32;
         let culture = b_part.culture_by_id.get(&culture_id).map(|&i| &state.cultures[i]);

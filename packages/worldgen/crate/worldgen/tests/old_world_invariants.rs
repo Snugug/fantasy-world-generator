@@ -65,7 +65,10 @@ struct OldWorldMetrics {
     max_elev: f32,
 }
 
-fn edge_fractions(state: &WorldState, su: &[f32], sv: &[f32]) -> (Vec<(f32, bool, usize)>, Vec<(f32, bool, usize)>, f64, f64) {
+/// An edge cell: its position along the edge, whether it is land, and its index.
+type EdgeCell = (f32, bool, usize);
+
+fn edge_fractions(state: &WorldState, su: &[f32], sv: &[f32]) -> (Vec<EdgeCell>, Vec<EdgeCell>, f64, f64) {
     let mesh = &state.mesh;
     let elev = &state.cells.elevation_meters;
     let (mut west, mut east) = (Vec::new(), Vec::new());

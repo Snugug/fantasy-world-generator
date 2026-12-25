@@ -14,6 +14,20 @@ use std::f64::consts::PI;
 
 const DEG_TO_RAD: f64 = PI / 180.0;
 
+/// Where a rural site stands once snapped to its waterfront or cleared of water and roads.
+#[derive(Clone, Copy, Debug)]
+pub struct ResolvedSiteCoords {
+    /// The nearest dry cell to the resolved point.
+    pub cell: u32,
+    pub lon: f64,
+    pub lat: f64,
+    /// The waterward orientation of a waterfront site.
+    pub waterfront_orient: Option<f64>,
+    pub on_river: bool,
+    /// Whether a waterfront site stands on the coast (`None` away from the water).
+    pub on_coast: Option<bool>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct WaterfrontSnap {
     pub lon: f64,

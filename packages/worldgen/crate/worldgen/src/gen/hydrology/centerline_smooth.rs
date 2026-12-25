@@ -4,10 +4,13 @@ use super::terrain_surface::HydroSurface;
 use crate::gen::spline::Point2D;
 use crate::gen::terrain_ground::ground_sampler;
 
+/// A centerline's points, their elevations and upstream minima, and each vertex's nearest cell.
+type SmoothScratch = (Vec<Point2D>, Vec<f64>, Vec<f64>, Vec<usize>);
+
 thread_local! {
     /// The previous centerline, its elevations and upstream minima, and each vertex's last nearest
     /// cell (where its next nearest-cell search starts), reused across calls on a thread.
-    static SMOOTH: std::cell::RefCell<(Vec<Point2D>, Vec<f64>, Vec<f64>, Vec<usize>)> = std::cell::RefCell::default();
+    static SMOOTH: std::cell::RefCell<SmoothScratch> = std::cell::RefCell::default();
 }
 
 /// Applies gentle dry-land & elevation-monotonic Laplacian smoothing to a river centerline

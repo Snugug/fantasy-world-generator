@@ -7,6 +7,9 @@ use crate::gen::city::cadastral_fields::point_in_poly;
 use crate::gen::city::geom_helpers::{polyline_length, Pt};
 use crate::gen::city::site_context::CitySiteContext;
 
+/// A rail bridge deck: its line, and whether it is a branch (when known).
+pub(crate) type BridgeDeck = (Vec<Pt>, Option<bool>);
+
 /// Sanitizes all `CityStreetTier::RailSpur` raw lines against water and forbidden banks:
 /// - Tracks on dry allowed ground stay untouched.
 /// - Clean dry-river-dry crossings (`<= 280 m`, zero ocean/lake) emit an explicit `rail_bridge` deck.
@@ -14,8 +17,8 @@ use crate::gen::city::site_context::CitySiteContext;
 pub(crate) fn sanitize_rail_spurs_over_water(
     ctx: &CitySiteContext,
     raw_lines: Vec<RawStreetLine>,
-) -> (Vec<RawStreetLine>, Vec<(Vec<Pt>, Option<bool>)>) {
-    let mut bridge_decks: Vec<(Vec<Pt>, Option<bool>)> = Vec::new();
+) -> (Vec<RawStreetLine>, Vec<BridgeDeck>) {
+    let mut bridge_decks: Vec<BridgeDeck> = Vec::new();
     let mut sanitized: Vec<RawStreetLine> = Vec::with_capacity(raw_lines.len());
     let station_fallback_wet = ctx.station.as_ref().is_some_and(|s| s.on_dry_land == Some(false));
     for item in raw_lines {

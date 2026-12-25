@@ -76,12 +76,16 @@ fn build_settlement_index(graph: &TransportGraph) -> SettlementIndex {
     SettlementIndex { ids, slot_of_id, slot_at_node }
 }
 
+/// A demand pair as its origin's searches read it: the pair's index, the destination node, and
+/// the origin and destination settlement slots.
+type PairSlots = (u32, u32, u32, u32);
+
 /// Groups active pair indices by `from_node` in CSR form, ascending `from_node`.
 fn group_pairs_by_origin(
     graph: &TransportGraph,
     sidx: &SettlementIndex,
     pairs: &[DemandPair],
-) -> (Vec<usize>, Vec<usize>, Vec<(u32, u32, u32, u32)>) {
+) -> (Vec<usize>, Vec<usize>, Vec<PairSlots>) {
     let mut counts = vec![0usize; graph.node_count];
     for p in pairs {
         if p.from_id == p.to_id || p.tonnes <= 0.0 || p.tonnes.is_nan() {

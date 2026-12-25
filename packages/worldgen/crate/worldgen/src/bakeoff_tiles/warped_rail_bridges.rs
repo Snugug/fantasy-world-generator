@@ -119,11 +119,14 @@ fn bridge_stretches_of_run(run: &[[f64; 2]], cum: &[f64], near: &[&RiverCityEntr
     expanded
 }
 
+/// The points of one drawn run of track.
+type Run = Vec<[f64; 2]>;
+
 fn split_one_run_for_bridges(
     run: &[[f64; 2]],
     river_cities: &[RiverCityEntry<'_>],
-    plain_runs: &mut Vec<Vec<[f64; 2]>>,
-    bridge_runs: &mut Vec<Vec<[f64; 2]>>,
+    plain_runs: &mut Vec<Run>,
+    bridge_runs: &mut Vec<Run>,
 ) {
     if run.len() < 2 { return; }
     let (mut r_min_x, mut r_min_y, mut r_max_x, mut r_max_y) =
@@ -166,7 +169,7 @@ fn split_one_run_for_bridges(
 pub fn tag_warped_rail_bridges(
     runs: &[Vec<[f64; 2]>],
     cities: &[CityHubAdjustCtx],
-) -> (Vec<Vec<[f64; 2]>>, Vec<Vec<[f64; 2]>>) {
+) -> (Vec<Run>, Vec<Run>) {
     let river_cities: Vec<RiverCityEntry<'_>> = cities
         .iter()
         .filter_map(|city| {

@@ -29,6 +29,10 @@ struct SplitStation {
     bank_hw: (f64, f64),
 }
 
+/// An island split: the island's ring, the secondary channel round it, and the trunk's
+/// `(left, right)` half-widths at each vertex of the split.
+pub(super) type BuiltIslandSplit = (Vec<Point2D>, RiverChannel, Vec<(f64, f64)>);
+
 /// Builds a coupled clearance-conserving island split:
 /// 1. Builds the smooth pinned-tip teardrop island FIRST (`>= 24` stations, zero prow chop).
 /// 2. Derives BOTH outer banks directly from `island_edge + channel_width` (`>= 0.28 * w_orig`
@@ -46,7 +50,7 @@ pub(super) fn build_coupled_island_split(
     island_w_m: f64,
     nav_threshold: f64,
     rng: &mut Prng,
-) -> Option<(Vec<Point2D>, RiverChannel, Vec<(f64, f64)>)> {
+) -> Option<BuiltIslandSplit> {
     let seg_n = end - start + 1;
     let side_sign = if rng.next() < 0.5 { 1.0 } else { -1.0 }; // +1 => secondary LEFT, main RIGHT
     let sec_share = 0.28 + 0.16 * rng.next();

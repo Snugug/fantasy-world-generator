@@ -197,7 +197,8 @@ fn collect_trunks_and_branches(
     branches: &FxHashMap<u32, BranchSpec>,
     drawn_pts: &FxHashMap<u32, Vec<[f64; 2]>>,
 ) {
-    let (mut b_riders, mut b_way): (FxHashMap<u32, Vec<(u32, i32, u32)>>, FxHashMap<u32, bool>) = (FxHashMap::default(), FxHashMap::default());
+    let mut b_riders: FxHashMap<u32, Vec<(u32, i32, u32)>> = FxHashMap::default();
+    let mut b_way: FxHashMap<u32, bool> = FxHashMap::default();
     for (&id, b) in branches {
         let Some(along) = drawn_pts.get(&b.trunk) else { continue };
         let same = runs_same_way(&b.shared, along);

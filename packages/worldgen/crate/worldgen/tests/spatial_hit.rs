@@ -162,12 +162,14 @@ fn dry_land_and_demographics_hit_schema() {
     assert!(expect_num(&hit, "elevationMeters") >= 0.0);
 }
 
+type LonLat = [f64; 2];
+
 fn probe_settlement_targets(
     world: &mut LoadedWorld,
     s_idx: usize,
     s_lon: f64,
     s_lat: f64,
-) -> (Option<(String, [f64; 2])>, Option<[f64; 2]>, Option<[f64; 2]>) {
+) -> (Option<(String, LonLat)>, Option<LonLat>, Option<LonLat>) {
     let radius_m = world.state.meta.planet_radius_meters;
     let geom = world
         .synthesize_settlement_geometry_cached(s_idx)

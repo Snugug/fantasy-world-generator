@@ -96,9 +96,12 @@ fn has_parallel_branch_or_cycle(routes: &[&Route]) -> bool {
     false
 }
 
+/// A route between a pair of settlements: its id, surface and vertex count.
+type ParallelRoute = (u32, Option<LandRouteSurface>, usize);
+
 /// Finds settlement pairs with duplicate parallel overland routes (parallel branches, cycles, or
 /// multiple paths between the same pair).
-fn duplicate_parallel_land_pairs(state: &WorldState) -> Vec<((i32, i32), Vec<(u32, Option<LandRouteSurface>, usize)>)> {
+fn duplicate_parallel_land_pairs(state: &WorldState) -> Vec<((i32, i32), Vec<ParallelRoute>)> {
     let mut by_pair: BTreeMap<(i32, i32), Vec<&Route>> = BTreeMap::new();
     for r in overland_intersettlement_routes(state) {
         let a = r.from_settlement_id.min(r.to_settlement_id);
