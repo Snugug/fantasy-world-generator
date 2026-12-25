@@ -257,8 +257,8 @@ impl LinkLine<'_> {
             return false;
         }
         move_link(users, net, self.li, next);
-        settle_surfaces(net, keys, Some(users));
-        prune_unused_edges(self.pass.state, net, keys, Some(users));
+        settle_surfaces(net, keys, users);
+        prune_unused_edges(self.pass.state, net, keys, users);
         if !stretch_is_all_trail {
             with_reroute_scratch(|sc| sc.invalidate_comps());
         }

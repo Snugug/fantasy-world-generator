@@ -82,8 +82,8 @@ fn apply_bend(
     let before = net.links[li].cells.clone();
     move_link(u, net, li, cells);
     let keys = edge_keys_of(&before);
-    settle_surfaces(net, &keys, Some(u));
-    prune_unused_edges(state, net, &keys, Some(u));
+    settle_surfaces(net, &keys, u);
+    prune_unused_edges(state, net, &keys, u);
 }
 
 /// `users` must hold the links using each edge of `net` (see `build_edge_users`); it is kept in step.

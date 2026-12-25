@@ -255,6 +255,6 @@ pub fn apply_upgrade_line_with_users(
     }
     let keys = edge_keys_of(&net.links[link_idx].cells);
     move_link(users, net, link_idx, line.cells.clone());
-    settle_surfaces(net, &keys, Some(users));
-    prune_unused_edges(state, net, &keys, Some(users));
+    settle_surfaces(net, &keys, users);
+    prune_unused_edges(state, net, &keys, users);
 }

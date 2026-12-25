@@ -37,7 +37,29 @@ fn lowest_user(users: &EdgeUsers, key: &RoadEdgeKey) -> f64 {
     low
 }
 
-/// What the pass reads from the world for every stretch of road.
+/// A link's line as the pass walks it: its cells, its edges, and what has been looked up of each
+/// edge so far (its surface and the lowest id among the links using it). The network does not
+/// change while a line is walked (the walk ends with the first stretch given up), so each edge is
+/// looked up once however many stretch ends are tested against it.
+struct LineWalk<'a> {
+    cells: &'a [usize],
+    keys: &'a [RoadEdgeKey],
+    marks: Vec<Option<(RoadSurface, f64)>>,
+}
+
+impl LineWalk<'_> {
+    /// The surface of the line's edge `k` and the lowest id among the links using it.
+    fn mark(&mut self, net: &LandNetwork, users: &EdgeUsers, k: usize) -> (RoadSurface, f64) {
+        if let Some(mark) = self.marks[k] {
+            return mark;
+        }
+        let key = &self.keys[k];
+        let mark = (net.surface_of_edge.surface(key).unwrap_or(RoadSurface::Trail), lowest_user(users, key));
+        self.marks[k] = Some(mark);
+        mark
+    }
+}
+
 /// A road surface with its tier code (its rank plus one).
 #[derive(Clone, Copy)]
 struct TierSurface {
@@ -45,6 +67,7 @@ struct TierSurface {
     code: u8,
 }
 
+/// What the pass reads from the world for every stretch of road.
 struct Consolidation<'a> {
     state: &'a WorldState,
     spatial: Arc<RouteSpatialCache>,
@@ -61,17 +84,11 @@ impl Consolidation<'_> {
 
     /// True when a line's stretch ends at its cell `k`: at the line's end, at a settlement, or
     /// where the surface or the lowest-numbered link using the road changes.
-    fn is_stretch_end(&self, net: &LandNetwork, users: &EdgeUsers, cells: &[usize], cell_keys: &[RoadEdgeKey], k: usize) -> bool {
+    fn is_stretch_end(&self, net: &LandNetwork, users: &EdgeUsers, line: &mut LineWalk<'_>, k: usize) -> bool {
         k == 0
-            || k == cells.len() - 1
-            || self.settlement_cells.contains(&cells[k])
-            || {
-                let before = &cell_keys[k - 1];
-                let after = &cell_keys[k];
-                net.surface_of_edge.surface(before).unwrap_or(RoadSurface::Trail)
-                    != net.surface_of_edge.surface(after).unwrap_or(RoadSurface::Trail)
-                    || lowest_user(users, before) != lowest_user(users, after)
-            }
+            || k == line.cells.len() - 1
+            || self.is_settlement[line.cells[k]] == 1
+            || line.mark(net, users, k - 1) != line.mark(net, users, k)
     }
 
     /// Walks link `li` stretch by stretch and gives up the first redundant one. Returns the
@@ -80,10 +97,11 @@ impl Consolidation<'_> {
         let cells = net.links[li].cells.clone();
         let cell_keys = edge_keys_of(&cells);
         let mut visited_box = bbox_of_cells(self.state, &cells);
+        let mut line = LineWalk { cells: &cells, keys: &cell_keys, marks: vec![None; cell_keys.len()] };
         let mut start = 0usize;
         let mut k = 1usize;
         while k < cells.len() {
-            if !self.is_stretch_end(net, users, &cells, &cell_keys, k) {
+            if !self.is_stretch_end(net, users, &mut line, k) {
                 k += 1;
                 continue;
             }
