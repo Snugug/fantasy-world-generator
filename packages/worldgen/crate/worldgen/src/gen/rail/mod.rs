@@ -4,6 +4,7 @@ pub mod drawn_crowding;
 pub mod drawn_far_round;
 mod drawn_far_round_search;
 pub mod drawn_idle;
+pub mod by_coords;
 pub mod drawn_readings;
 pub mod drawn_steps;
 pub mod dry_land;

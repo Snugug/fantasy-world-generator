@@ -6,6 +6,7 @@ use crate::gen::economy_trade::{
     build_demand, settlement_cost_matrices_only, EconSettlement, SettlementGoods, TrafficClass, TransportEdge,
     TransportGraph, TransportMode,
 };
+use crate::gen::rail::by_coords::ByCoords;
 use crate::gen::road_economy::bordering_capital_pairs;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
@@ -57,7 +58,7 @@ fn settlements_in_id_order(state: &WorldState) -> Vec<&Settlement> {
 /// The demand between settlements and what each pair pays today, from the state and the land, sea
 /// and river routes.
 pub fn build_rail_economy(state: &WorldState, routes: &[Route]) -> RailEconomy {
-    let (graph, neighbour_pairs) = rail_economy_graph(state, routes);
+    let (graph, neighbour_pairs) = rail_economy_graph(state, routes, &mut ByCoords::default());
     rail_economy_on(state, graph, &neighbour_pairs)
 }
 
@@ -81,9 +82,13 @@ fn edge_mode(r: &Route) -> TransportMode {
 
 /// What `build_rail_economy` reads of the routes: the transport graph and the neighbour pairs.
 /// (The settlements' nodes come first, the same for every call on a world.)
-fn rail_economy_graph(state: &WorldState, routes: &[Route]) -> (TransportGraph, Vec<[u32; 2]>) {
+/// A route's km is read once and kept in `km_kept` by its coordinates.
+fn rail_economy_graph(state: &WorldState, routes: &[Route], km_kept: &mut RouteKm) -> (TransportGraph, Vec<[u32; 2]>) {
     let r_planet = state.meta.planet_radius_meters;
-    let edge = |id: usize, a: usize, b: usize, r: &Route| TransportEdge { id, a, b, length_km: route_km(r, r_planet), mode: edge_mode(r) };
+    let mut edge = |id: usize, a: usize, b: usize, r: &Route| {
+        let length_km = *km_kept.of(&r.coordinates).get_or_insert_with(|| route_km(r, r_planet));
+        TransportEdge { id, a, b, length_km, mode: edge_mode(r) }
+    };
     let settlements = settlements_in_id_order(state);
     // `nodeOfCell`: only looked up and counted.
     let mut node_of_cell: FxHashMap<u32, usize> = FxHashMap::default();
@@ -192,7 +197,12 @@ fn rail_economy_on(state: &WorldState, graph: TransportGraph, neighbour_pairs: &
 #[derive(Default)]
 pub struct RailEconomyCache {
     kept: Vec<(EconomyKey, std::rc::Rc<RailEconomy>)>,
+    /// Each route's km, by its coordinates.
+    route_km: RouteKm,
 }
+
+/// Routes' lengths in km, kept by their coordinates.
+type RouteKm = ByCoords<Option<f64>>;
 
 /// The graph an economy was built on (edge lengths by their bits).
 #[derive(PartialEq)]
@@ -206,7 +216,7 @@ const ECONOMIES_KEPT: usize = 3;
 
 /// `buildRailEconomy(state, routes)`, through the world's cache.
 pub fn build_rail_economy_kept(state: &WorldState, routes: &[Route], cache: &mut RailEconomyCache) -> std::rc::Rc<RailEconomy> {
-    let (graph, neighbour_pairs) = rail_economy_graph(state, routes);
+    let (graph, neighbour_pairs) = rail_economy_graph(state, routes, &mut cache.route_km);
     let key = EconomyKey {
         node_count: graph.node_count,
         edges: graph.edges.iter().map(|e| (e.a, e.b, e.length_km.to_bits(), e.mode)).collect(),
