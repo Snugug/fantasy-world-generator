@@ -223,7 +223,8 @@ impl<'a> Plan<'a> {
             far_detour: RAIL_PLAN_RULES.far_detour,
             through_deg: RAILWAY_ENGINEERING_RULES.max_rendered_vertex_deflection_deg,
         };
-        junction_triangle_chords(self.args.state, &rr, self.args.start_route_id + emitted.len() as u32, &interchange, &limits)
+        let kept = &mut self.args.memo.detours.borrow_mut();
+        junction_triangle_chords(self.args.state, &rr, self.args.start_route_id + emitted.len() as u32, &interchange, &limits, kept)
     }
 
     /// A spur no line can run onto: a stretch off a line to a dead end where a train off it would

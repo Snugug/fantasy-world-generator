@@ -3,7 +3,7 @@
 use crate::core::{LandRouteSurface, Route, RouteMedium, Settlement, WorldState};
 use crate::core::geo::haversine_meters;
 use crate::gen::economy_trade::{
-    build_demand, settlement_cost_matrices_only, EconSettlement, SettlementGoods, TrafficClass, TransportEdge,
+    build_demand_by_position, settlement_cost_matrices_only, EconSettlement, SettlementGoods, TrafficClass, TransportEdge,
     TransportGraph, TransportMode,
 };
 use crate::gen::rail::by_coords::ByCoords;
@@ -161,7 +161,14 @@ fn rail_economy_on(state: &WorldState, graph: TransportGraph, neighbour_pairs: &
         .collect();
     let goods_cost = |a: u32, b: u32| -> f64 { matrices.goods[index[&a]][index[&b]] };
     let market_cost = |a: u32, b: u32| -> f64 { matrices.market[index[&a]][index[&b]] };
-    let demand = build_demand(&econ, goods_cost, &bordering_capital_pairs(state), neighbour_pairs, market_cost);
+    // The matrices are in id order, the order the demand is built in.
+    let demand = build_demand_by_position(
+        &econ,
+        |a, b| matrices.goods[a][b],
+        &bordering_capital_pairs(state),
+        neighbour_pairs,
+        |a, b| matrices.market[a][b],
+    );
 
     let mut pairs: Vec<RailDemandPair> = Vec::new();
     let mut pairs_of: FxHashMap<u32, Vec<usize>> = FxHashMap::default();

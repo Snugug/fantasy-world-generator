@@ -4,6 +4,7 @@ use std::f64::consts::PI;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::by_coords::ByCoords;
 use crate::core::{Route, Settlement, WorldState};
 use crate::gen::min_heap::MinHeap;
 use crate::math::dot;
@@ -48,6 +49,15 @@ fn tangent(r: &Route, s: &Settlement) -> [f64; 2] {
         }
     }
     [0.0, 0.0]
+}
+
+/// What the detour check works out of stations and drawn routes that no plan of a world changes.
+#[derive(Debug, Default)]
+pub struct DetourKept {
+    /// Km between stations `.0 < .1` as the crow flies.
+    pair_km: FxHashMap<(u32, u32), f64>,
+    /// Each route's drawn km, by its coordinates.
+    route_km: ByCoords<Option<f64>>,
 }
 
 /// The drawn length of a route, km.
@@ -179,6 +189,7 @@ fn network<'n>(
     routes: &[&Route],
     is_interchange: impl Fn(u32) -> bool,
     limits: &'n DetourLimits,
+    route_km_kept: &mut ByCoords<Option<f64>>,
 ) -> Network<'n> {
     let mut ids: Vec<u32> = routes
         .iter()
@@ -194,7 +205,7 @@ fn network<'n>(
         if r.from_settlement_id == r.to_settlement_id {
             continue;
         }
-        len_km[ri] = route_km(r, r_km);
+        len_km[ri] = *route_km_kept.of(&r.coordinates).get_or_insert_with(|| route_km(r, r_km));
         let (from, to) = (r.from_settlement_id as u32, r.to_settlement_id as u32);
         let (fi, ti) = (idx_of(from), idx_of(to));
         let t_from = tangent(r, by_id[&from]);
@@ -216,13 +227,14 @@ fn network<'n>(
 /// rail than the detour rules allow.
 pub fn detour_breaches(
     state: &WorldState,
+    by_id: &FxHashMap<u32, &Settlement>,
     routes: &[&Route],
     is_interchange: impl Fn(u32) -> bool,
     l: &DetourLimits,
+    kept: &mut DetourKept,
 ) -> FxHashSet<(u32, u32)> {
-    let by_id: FxHashMap<u32, &Settlement> = state.settlements.iter().map(|s| (s.id, s)).collect();
     let r_km = state.meta.planet_radius_meters / 1000.0;
-    let net = network(&by_id, r_km, routes, is_interchange, l);
+    let net = network(by_id, r_km, routes, is_interchange, l, &mut kept.route_km);
     let n = net.ids.len();
     let mut out: FxHashSet<(u32, u32)> = FxHashSet::default();
     let mut sc = DetourScratch::new(routes.len() * 2);
@@ -233,8 +245,8 @@ pub fn detour_breaches(
         let from = net.ids[from_i];
         let a = by_id[&from];
         near.clear();
-        for to_i in (from_i + 1)..n {
-            let d = haversine_km(a, by_id[&net.ids[to_i]], r_km);
+        for (to_i, &to) in net.ids.iter().enumerate().skip(from_i + 1) {
+            let d = *kept.pair_km.entry((from, to)).or_insert_with(|| haversine_km(a, by_id[&to], r_km));
             if d < l.far_km {
                 near.push((to_i, d));
             }
