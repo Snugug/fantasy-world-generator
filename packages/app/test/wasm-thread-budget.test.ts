@@ -1,18 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { rayonThreadsFor, wasmThreadBudget } from '../src/worker/wasm-thread-budget.js';
+import { worldRayonThreads } from '../src/worker/wasm-thread-budget.js';
 
-describe('the Rayon thread budget of the generator workers', () => {
-  it('starts at most hardwareConcurrency threads across the world worker and the tile workers, each pool at least one', () => {
+describe("the world worker's Rayon threads", () => {
+  it('leave a core to the page, and are at least one and at most eight', () => {
     for (let cores = 2; cores <= 64; cores++) {
-      const b = wasmThreadBudget(cores);
-      expect(b.world).toBeGreaterThanOrEqual(1);
-      expect(b.tile).toBeGreaterThanOrEqual(1);
-      expect(b.tileWorkers).toBeGreaterThanOrEqual(1);
-      expect(b.world + b.tileWorkers * b.tile).toBeLessThanOrEqual(cores);
+      const threads = worldRayonThreads(cores);
+      expect(threads).toBeGreaterThanOrEqual(1);
+      expect(threads).toBeLessThanOrEqual(Math.min(8, cores - 1));
     }
   });
 
-  it('refuses a worker it has no share for', () => {
-    expect(() => rayonThreadsFor('', 8)).toThrow(/No thread share/);
+  it('are three where the browser does not say how many cores there are', () => {
+    expect(worldRayonThreads(undefined)).toBe(3);
   });
 });
