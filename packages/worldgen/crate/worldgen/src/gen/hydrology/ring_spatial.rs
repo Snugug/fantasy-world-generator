@@ -80,10 +80,12 @@ impl YStripRing {
             return Self::empty();
         }
         let span_y = bb[3] - bb[1];
+        // Strips only decide which edges a test looks at, never its answer: fine enough that a
+        // continent's coastline is a few dozen edges a strip, not hundreds.
         let strip_count = if raw.len() <= 24 || span_y <= 1e-12 {
             1
         } else {
-            (raw.len() / 6).clamp(16, 512)
+            (raw.len() / 6).clamp(16, 2048)
         };
         let inv_sy = if strip_count == 1 { 0.0 } else { strip_count as f64 / span_y };
 
