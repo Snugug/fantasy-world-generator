@@ -232,16 +232,18 @@ pub fn pave_for_rail_with_land(state: &WorldState, routes: &mut [Route], land: &
     let rail_pair = rail_pair_km(routes, &path);
     let ctx = PavingContext { land, rail: &rail, stations: &stations, seats: &seats, rail_pair_km: &rail_pair };
     let mut net = PavedNetwork::new(state, routes, |r| path.route_km(r));
+    // A landmass with paved road enough for its rail takes no more, and paving only adds to it:
+    // its candidates leave the list for good.
+    let filled = |paved: &FxHashMap<i32, f64>, l: i32| {
+        paved.get(&l).copied().unwrap_or(0.0) >= rail.get(&l).copied().unwrap_or(0.0) / RAIL_SHARE_OF_PAVED
+    };
+    let land_of = |r: &Route| land[r.cell_path[0] as usize];
     let mut remaining = eligible_paving_candidates(routes, &path);
+    remaining.retain(|&(ri, _)| !filled(&paved, land_of(&routes[ri])));
 
     while !remaining.is_empty() {
         let mut best: Option<(usize, CandidateKey)> = None;
         for (pos, &(ri, km)) in remaining.iter().enumerate() {
-            let l = land[routes[ri].cell_path[0] as usize];
-            let need = rail.get(&l).copied().unwrap_or(0.0) / RAIL_SHARE_OF_PAVED;
-            if paved.get(&l).copied().unwrap_or(0.0) >= need {
-                continue;
-            }
             let best_tier = best.map_or(0, |(_, b)| b.tier);
             if let Some(score) = ctx.score(&routes[ri], km, &mut net, best_tier) {
                 if best.is_none_or(|(_, b)| score.beats(&b)) {
@@ -251,10 +253,13 @@ pub fn pave_for_rail_with_land(state: &WorldState, routes: &mut [Route], land: &
         }
         let Some((pos, _)) = best else { break };
         let (ri, km) = remaining.swap_remove(pos);
-        let l = land[routes[ri].cell_path[0] as usize];
+        let l = land_of(&routes[ri]);
         promote_route(&mut routes[ri], LandRouteSurface::PavedRoad);
         net.record_paved(&routes[ri], km);
         *paved.entry(l).or_insert(0.0) += km;
+        if filled(&paved, l) {
+            remaining.retain(|&(ri, _)| land_of(&routes[ri]) != l);
+        }
     }
 
     smooth_sandwiched_trails(routes, &ctx, &path, &mut net);

@@ -186,6 +186,7 @@ fn commit_lay_jobs(emit: &mut Emit<'_, '_>, jobs: Vec<ParLayJob<'_>>) {
                 emit.args.memo.laid.insert(uk, us);
             }
         }
+        emit.args.laid_ground.chords.reserve(local_chords.len());
         for (ck, cv) in local_chords {
             emit.args.laid_ground.chords.entry(ck).or_insert(cv);
         }
