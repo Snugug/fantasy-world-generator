@@ -122,6 +122,18 @@ impl YStripRing {
         self.strip_count == 0
     }
 
+    /// Whether any edge's bounding box overlaps the box from `lo` to `hi`.
+    pub fn any_edge_near_box(&self, lo: [f64; 2], hi: [f64; 2]) -> bool {
+        if self.strip_count == 0 || hi[0] < self.bb[0] || lo[0] > self.bb[2] || hi[1] < self.bb[1] || lo[1] > self.bb[3] {
+            return false;
+        }
+        let strip = |lat: f64| (((lat - self.bb[1]) * self.inv_sy).floor() as isize).clamp(0, (self.strip_count - 1) as isize) as usize;
+        let (s0, s1) = if self.strip_count == 1 { (0, 0) } else { (strip(lo[1]), strip(hi[1])) };
+        self.edges[self.offsets[s0] as usize..self.offsets[s1 + 1] as usize].iter().any(|e| {
+            e[0].max(e[2]) >= lo[0] && e[0].min(e[2]) <= hi[0] && e[1].max(e[3]) >= lo[1] && e[1].min(e[3]) <= hi[1]
+        })
+    }
+
     /// Exact even-odd ray-cast test (identical to scanning all ring edges).
     #[inline]
     pub fn contains(&self, lon: f64, lat: f64) -> bool {

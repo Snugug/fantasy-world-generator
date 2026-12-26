@@ -172,3 +172,33 @@ fn a_resized_worlds_railways_run_over_no_sea_or_lake() {
     let st = audit_rail_water(&state);
     assert!(st.rail_longitudinal_or_ocean_intrusions.is_empty(), "{:#?}", st.rail_longitudinal_or_ocean_intrusions);
 }
+
+/// Track in open water is moved to the nearest dry ground within reach, and the search is skipped
+/// where the map says the water has no shore that near. That answer must never hide dry ground.
+#[test]
+fn water_with_no_shore_within_reach_has_no_dry_land_within_that_reach() {
+    let state = build_full_world(2026, LandmassTemplate::Continents, 32_000);
+    let dry = fmg_worldgen::gen::polities::rendered_dry_land_index::get_rendered_dry_land_index(&state);
+    let b = &state.meta.bounds;
+    let reach = [0.02, 0.02];
+    let (mut open_water, mut dry_found) = (0usize, Vec::new());
+    for iy in 0..120 {
+        for ix in 0..160 {
+            let p = [
+                b.min_lon + (ix as f64 + 0.5) / 160.0 * (b.max_lon - b.min_lon),
+                b.min_lat + (iy as f64 + 0.5) / 120.0 * (b.max_lat - b.min_lat),
+            ];
+            if !dry.in_water_with_no_shore_within(p, reach) {
+                continue;
+            }
+            open_water += 1;
+            let steps = (-4..=4).map(|k| k as f64 / 4.0);
+            let around = steps.clone().flat_map(|fx| steps.clone().map(move |fy| [p[0] + fx * reach[0], p[1] + fy * reach[1]]));
+            dry_found.extend(around.filter(|q| dry.is_dry_land(q[0], q[1])));
+        }
+    }
+    assert!(open_water > 100, "the sample should reach open water: {open_water}");
+    assert!(dry_found.is_empty(), "dry land within reach of water said to have no shore near: {dry_found:?}");
+    let on_land = state.settlements.iter().filter(|s| dry.in_water_with_no_shore_within([s.lon, s.lat], reach)).count();
+    assert_eq!(on_land, 0, "a settlement's site is not open water");
+}

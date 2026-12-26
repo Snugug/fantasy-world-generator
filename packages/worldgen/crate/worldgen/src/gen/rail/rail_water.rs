@@ -120,6 +120,15 @@ pub(super) struct Waters<'a> {
     pub m_per_deg: f64,
 }
 
+/// The search for dry ground beside track in sea or lake: steps out to either side of the line.
+const LINE_STEPS: u32 = 64;
+const LINE_STEP_M: f64 = 22.0;
+/// And, failing that, rings around the point.
+const RING_STEPS: u32 = 36;
+const RING_STEP_M: f64 = 40.0;
+/// Added to the search's reach in degrees, well over what rounding a point to `f32` moves it.
+const REACH_PAD_DEG: f64 = 1e-3;
+
 impl Waters<'_> {
     pub fn meters(&self, a: Point2D, b: Point2D) -> f64 {
         haversine_meters(a[0], a[1], b[0], b[1], self.r)
@@ -236,10 +245,15 @@ impl Waters<'_> {
         let dy = (next[1] - prev[1]) * m_per_deg;
         let dl = crate::math::len2(dx, dy).max(1e-6);
         let (nx, ny) = (-dy / dl, dx / dl);
+        // Sea or lake with no shore within the search's reach has no ground to find.
+        let reach_m = f64::max(LINE_STEPS as f64 * LINE_STEP_M, RING_STEPS as f64 * RING_STEP_M);
+        if self.dry.in_water_with_no_shore_within(p, [reach_m / m_lon + REACH_PAD_DEG, reach_m / m_per_deg + REACH_PAD_DEG]) {
+            return None;
+        }
         let offset = |ex: f64, ey: f64| round_f32([p[0] + ex / m_lon, p[1] + ey / m_per_deg]);
         for &rv_m in &[12.0, 2.0] {
-            for step in 1..=64 {
-                let d = step as f64 * 22.0;
+            for step in 1..=LINE_STEPS {
+                let d = step as f64 * LINE_STEP_M;
                 for sgn in [1.0, -1.0] {
                     let cand = offset(nx * d * sgn, ny * d * sgn);
                     if self.is_clear_ground(cand, rv_m) {
@@ -247,8 +261,8 @@ impl Waters<'_> {
                     }
                 }
             }
-            for step in 1..=36 {
-                let rad = step as f64 * 40.0;
+            for step in 1..=RING_STEPS {
+                let rad = step as f64 * RING_STEP_M;
                 for k in 0..12 {
                     let a = (k as f64) * std::f64::consts::TAU / 12.0;
                     let cand = offset(a.cos() * rad, a.sin() * rad);
